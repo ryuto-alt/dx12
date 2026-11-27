@@ -62,7 +62,7 @@ src/gui/UiTestHarness.cpp 2
 src/editor/LauncherScreen.cpp 23
 src/editor/UiWidgets.cpp 21
 src/editor/WhatsNewScreen.cpp 2
-src/editor/nodegraph/GraphViewDraw.cpp 10
+src/editor/nodegraph/GraphViewDraw.cpp 9
 src/editor/nodegraph/GraphViewUi.cpp 1
 src/editor/panels/AnimationEditorPanel.cpp 1
 src/editor/panels/MaterialGraphPanel.cpp 1
