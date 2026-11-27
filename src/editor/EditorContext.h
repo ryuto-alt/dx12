@@ -746,6 +746,10 @@ public:
     // ライティング・パネル（シーンの光を1画面で詰める）。VfxEditor 等と同じ独立フローティング窓
     // として開くので AnyToolWindowOpen には含めない＝右下タブ領域を占有しない。
     bool showLighting = false;
+    // ライティング / マテリアルエディタ（既定はフローティング）を、ワークスペースが右カラムなどへドックする指定の間だけ true（WorkspaceManager が毎フレーム更新）。
+    // false の間は NoDocking のまま浮かせ、パレットやドラッグでビューポート中央のドックへ吸い込まれないようにする。
+    bool lightingDocked = false;
+    bool materialEditorDocked = false;
     // シーンビューで全ライトの影響範囲（点=半径リング / スポット=コーン）を薄いワイヤで常時表示。
     // 選択中でなくても見えるので「どこまで光が届くか」を一望できる。
     bool lightWireAll = false;

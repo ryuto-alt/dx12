@@ -289,7 +289,7 @@ void RenderLightingPanel(Scene* scene,
 
     ImGui::SetNextWindowSize(ui::Px(430.0f, 760.0f), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("ライティング###LightingPanelFloating",
-                      &ctx.showLighting, ImGuiWindowFlags_None))
+                      &ctx.showLighting, ctx.lightingDocked ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoDocking))
     {
         ImGui::End();
         return;

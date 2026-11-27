@@ -337,7 +337,7 @@ void MaterialEditorPanel::RenderWindow(EditorContext& ctx, const std::string& as
 
     ImGui::SetNextWindowSize(ui::Px(1300.0f, 980.0f), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("\xe3\x83\x9e\xe3\x83\x86\xe3\x83\xaa\xe3\x82\xa2\xe3\x83\xab\xe3\x82\xa8\xe3\x83\x87\xe3\x82\xa3\xe3\x82\xbf###MaterialEditorFloating",  // マテリアルエディタ
-                      &ctx.showMaterialEditor, ImGuiWindowFlags_None))
+                      &ctx.showMaterialEditor, ctx.materialEditorDocked ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoDocking))
     {
         ImGui::End();
         return;

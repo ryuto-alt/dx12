@@ -55,6 +55,7 @@ public:
     // ---- 問い合わせ / 操作（メニュー・テスト用）----
     ws::Slot SlotOf(const tools::Desc& d) const;                 // 実効の配置先（既定 + ユーザーの上書き）
     void     SetToolSlot(EditorContext& ctx, const tools::Desc& d, ws::Slot slot);   // 配置先を変える（保存もされる）
+    void     SyncDockedFlags(EditorContext& ctx) const;          // ctx.lightingDocked / materialEditorDocked を配置先から更新
     static bool IsMovable(const tools::Desc& d);                 // 配置先を選べる窓か（既定が右タブで、ドック用の窓名を持つもの）
     ws::Layout Snapshot(const EditorContext& ctx) const;         // 今の状態（開いている窓・比・配置先・下部タブ）
     const ws::Layout& CurrentLayout() const { return m_layout; }

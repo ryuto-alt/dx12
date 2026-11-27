@@ -373,12 +373,22 @@ void WorkspaceManager::DeleteNamed(EditorContext& ctx, const std::string& name)
     ctx.Notify(ui::ToastKind::Info, "レイアウト「" + name + "」を削除しました");
 }
 
+void WorkspaceManager::SyncDockedFlags(EditorContext& ctx) const
+{
+    auto docked = [&](const char* id) {
+        const tools::Desc* d = tools::Find(id);
+        return d && IsMovable(*d) && SlotOf(*d) != ws::Slot::Floating;
+    };
+    ctx.lightingDocked = docked("lighting");
+    ctx.materialEditorDocked = docked("material");
+}
+
 void WorkspaceManager::SetToolSlot(EditorContext& ctx, const tools::Desc& d, ws::Slot slot)
 {
-    (void)ctx;
     if (!IsMovable(d)) return;
     const ws::Slot was = SlotOf(d);
     ws::SetSlot(m_layout, d.id, slot, DefaultSlot(d));
+    SyncDockedFlags(ctx);   // 同じフレームの Begin から NoDocking を外す（DockBuilderDockWindow が無視されないように）
     if (was != slot && m_nodeLeft != 0) DockWindowTo(d.imguiName, slot);
 }
 
@@ -473,6 +483,7 @@ bool WorkspaceManager::BeginFrame(EditorContext& ctx)
         if (m_bottomMax) { m_bottomMax = false; ctx.bottomDockMaximized = false; }
         rebuild = true;
     }
+    SyncDockedFlags(ctx);
     return rebuild;
 }
 
