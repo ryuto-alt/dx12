@@ -2553,6 +2553,20 @@ void Application::Shutdown()
     }
     m_scriptEngine.reset();
     m_audioSystem.reset();
+    // 上の明示破棄から漏れていた GPU リソース保持者。~Application のメンバー破棄まで生き残ると、
+    // DeferredRelease が無効な今は即時解放になり、下の m_graphicsDevice.reset() で消えた D3D12MA アロケータへ
+    // Allocation::Release して落ちる（終了時のクラッシュ。dx12_crash.log の LightCookieSystem::~LightCookieSystem →
+    // DeferredRelease::Defer → D3D12MA::Allocation::ReleaseThis。デバイス消失で終了する経路も同じ）。
+    // m_particleSystem は m_scriptEngine が生ポインタを持つので、スクリプトエンジンの破棄より後に置く。
+    m_lightCookies.reset();
+    m_particleSystem.reset();
+    m_linearCapture.reset();
+    m_offscreenOutRT.reset();
+    m_renderDebugPass.reset();
+    m_thumbRenderer.reset();
+    m_ddgi.reset();
+    m_skinningCompute.reset();
+    m_gpuTimer.reset();
     m_shadowSkinnedPipelineState.reset();
     m_shadowPipelineState.reset();
     m_shadowMap.Reset();
