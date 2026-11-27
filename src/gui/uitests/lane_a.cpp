@@ -1948,6 +1948,8 @@ void T_WorkspacesDockPanels(ImGuiTestContext* ctx)
                     continue;
                 }
                 ++docked;
+                if (std::strcmp(d.id, id) == 0 && !w->DockTabIsVisible)   // そのワークスペースの主役のタブが前面（インスペクターのままにしない）
+                    IM_ERRORF("ワークスペース %s: 主役のタブ '%s' が前面でない", id, w->Name);
                 if (w->WasActive && overlap(rectOf(w), vpRect) > 0.0f)
                     IM_ERRORF("ワークスペース %s: 窓 '%s' が 3D の矩形に重なる", id, w->Name);
             }

@@ -327,6 +327,11 @@ void WorkspaceManager::SwitchWorkspace(EditorContext& ctx, const std::string& id
     if (!ws::SwitchTo(m_state, id, Snapshot(ctx), out)) return;
     ctx.currentWorkspace = m_state.current;
     ApplyLayout(ctx, out, /*arrange=*/true);
+    // そのワークスペースの主役のタブを前面へ（右カラムのタブはインスペクターが選択されたままになる）。窓が出るまで数フレーム待つ。
+    m_focusToolName.clear();
+    if (const char* main = id == "lighting" ? "lighting" : id == "material" ? "material" : nullptr)
+        if (const tools::Desc* d = tools::Find(main))
+            if (IsMovable(*d) && SlotOf(*d) != ws::Slot::Floating) { m_focusToolName = d->imguiName; m_focusToolFrames = 8; }
     prefs::SetString(kPrefWorkspace, ws::StateToJson(m_state));
 }
 
@@ -512,6 +517,12 @@ void WorkspaceManager::RenderBottomTabs(EditorContext& ctx)
         }
     }
     if (m_focusBottomFrames > 0 && --m_focusBottomFrames == 0) m_focusBottomId.clear();
+    if (m_focusToolFrames > 0)
+    {
+        if (ImGuiWindow* w = ImGui::FindWindowByName(m_focusToolName.c_str()))
+            if (w->WasActive || w->Active) ImGui::FocusWindow(w);
+        if (--m_focusToolFrames == 0) m_focusToolName.clear();
+    }
 }
 
 void WorkspaceManager::ArrangeNewFloating(float ax, float ay, float aw, float ah)

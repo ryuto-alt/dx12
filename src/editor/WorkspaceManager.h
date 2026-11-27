@@ -106,6 +106,8 @@ private:
     std::set<std::string> m_bottomDocked;
     std::string m_focusBottomId;   // 開いた直後 / 復元直後に選択状態にする登録タブ
     int         m_focusBottomFrames = 0;
+    std::string m_focusToolName;   // ワークスペース切替の直後に前面（選択タブ）へ出すツール窓の ImGui 窓名（ライティング / マテリアルエディタ）
+    int         m_focusToolFrames = 0;
 
     // ワークスペース切替の整列（新しく開いたフローティング窓を重ねて置く）
     std::set<ImGuiID> m_arrangeBefore;
