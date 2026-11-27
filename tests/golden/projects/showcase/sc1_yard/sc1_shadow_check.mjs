@@ -7,11 +7,14 @@
 //   High（RT OFF）: W1 は記録だけ（合否にしない。W2 の LS-02b で合否にする）。
 // 起動済みのエンジンへ繋ぐ（--port）。--exe を渡すと、このスクリプトがヘッドレスで 1 台起動して終わりに落とす
 // （tools/bench/lib/engine.mjs の launchEngine。自分の PID だけを止める）。
-// ★set_quality_preset は「シーンの設定へ反映」するので、シーンは保存しない（撮り終えたら開き直せば元に戻る）。
+// ★set_quality_preset は「シーンの設定へ反映」し、MCP の自動保存（2 秒）がシーン JSON を書き換える（DF-W1-R1B-02）。
+//   --exe: プロジェクトを一時フォルダへコピーして開く（リポジトリのシーンは触らない）。
+//   --port: set_quality_preset を呼んだ回数だけ undo する（保存される内容を測る前と同じにする）。リポジトリ内の本物を開いたエンジンへは繋がないこと。
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { copyProjectToTemp, trackPresetCalls, undoPresetCalls } from "./sc1_shadow_guard.mjs";
 import { REPO_ROOT, connect, launchEngine, sleep } from "../../../../../tools/bench/lib/engine.mjs";
 
 const require = createRequire(import.meta.url);
@@ -55,7 +58,7 @@ function lumAt(img, x, y, r = 2) {
 }
 
 async function measure(c, label, preset) {
-  const q = await c.call("set_quality_preset", { preset });
+  const q = await tr.call("set_quality_preset", { preset });
   await c.call("set_editor_camera", CAM);
   await c.call("step_frames", { frames: 90, deterministic: true }, 300_000);
   const file = path.join(REPO_ROOT, "build", "golden-out", `sc1_tower_shadow.${label}.png`);
@@ -92,14 +95,16 @@ async function measure(c, label, preset) {
   };
 }
 
-let eng = null, port = Number(arg("--port") || 8854);
+let eng = null, tmp = null, port = Number(arg("--port") || 8854);
 if (arg("--exe")) {
-  eng = await launchEngine({ exe: arg("--exe"), project: path.join(HERE), scene: "scenes/sc1_yard.json", name: "sc1-shadow" });
+  tmp = copyProjectToTemp(HERE);
+  eng = await launchEngine({ exe: arg("--exe"), project: tmp.dir, scene: "scenes/sc1_yard.json", name: "sc1-shadow" });
   port = eng.port;
 }
-let rc = 0;
+let rc = 0, c = null, tr = null;
 try {
-  const c = await connect(port);
+  c = await connect(port);
+  tr = trackPresetCalls(c);
   if ((await c.call("ping")).currentScene !== "scenes/sc1_yard.json") await c.call("open_scene", { path: "scenes/sc1_yard.json" }, 300_000);
   await sleep(1500);
   const dxr = await c.call("get_dxr");
@@ -114,8 +119,12 @@ try {
   console.log(JSON.stringify(out, null, 2));
   if (results[0].pass === false) rc = 1;
   if (WRITE) fs.writeFileSync(path.join(HERE, "shadow_baseline.json"), JSON.stringify(out, null, 2) + "\n");
-  c.close();
 } finally {
+  if (c && tr) {
+    try { const r = await undoPresetCalls(c, tr); if (!r.restored) console.error("警告: " + r.reason); await sleep(2500); } catch (e) { console.error("警告: 元に戻せなかった: " + e.message); }
+  }
+  try { c?.close(); } catch { /* 無視 */ }
   eng?.kill();
+  tmp?.cleanup();
 }
 process.exit(rc);

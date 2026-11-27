@@ -7,7 +7,7 @@ W1 のショーケース。プリミティブと engine 同梱の資産だけで
 - 組み立て: `node tests/golden/projects/showcase/sc1_yard/build_sc1.mjs [--port 8854]`（このプロジェクトを開いたエンジンへ MCP で繋ぐ。
   呼び出しの記録は `build_calls.json`。MCP-14r の課題の素材）。
 - 塔の影の試験: `node tests/golden/projects/showcase/sc1_yard/sc1_shadow_check.mjs [--port N | --exe <DX12Engine.exe>] [--write]`
-  （Epic は合否、High は記録だけ。記録は `shadow_baseline.json`）。
+  （Epic は合否、High は記録だけ。記録は `shadow_baseline.json`）。`--exe` は一時コピーを開き、`--port` は終わりに undo で戻す（リポジトリ内の本物を開いたエンジンへは繋がないこと）。
 - ゴールデン: `tests/golden/entries/sc1_{tower,yard,fire}.json`（`group:"repeat"`。`node tools/bench/golden.mjs --group repeat --only sc1_tower,sc1_yard,sc1_fire`）。
 - 風見と人形の Lua（`assets/components/sc1_*.lua`）は Play 中だけ動く。エディタでの撮影は静止ポーズ。
 - 焚き火・松明のプリセットは `assets/engine/vfx2/presets/`（エンジン側）を参照する。`ASSETS_DIR` にそれが無いビルドでは `vfx_place` も読み込みも失敗する。
