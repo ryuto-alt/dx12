@@ -431,11 +431,13 @@ bool Chip(const char* id, const char* label, bool selected, float widthPx)
 // ---------------------------------------------------------------------------
 bool PrimaryButton(const char* label, const ImVec2& size)
 {
-    ImGui::PushStyleColor(ImGuiCol_Button,        th::Accent);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, th::AccentHover);
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive,  th::AccentPressed);
-    ImGui::PushStyleColor(ImGuiCol_Text,          th::OnAccent);
-    ImGui::PushStyleColor(ImGuiCol_Border,        ImVec4(0, 0, 0, 0));
+    // Graphite: 黄で塗らない（GG §1.4。黄の予算）。面 primaryBtn + 1px 縁 primaryBtnEdge + 文字 t1
+    const th::gg::GgChrome* gc = th::CurrentSpec().gg ? &th::CurrentSpec().gg->chrome : nullptr;
+    ImGui::PushStyleColor(ImGuiCol_Button,        gc ? gc->primaryBtn       : th::Accent);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, gc ? gc->primaryBtnHover  : th::AccentHover);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive,  gc ? gc->primaryBtnActive : th::AccentPressed);
+    ImGui::PushStyleColor(ImGuiCol_Text,          gc ? th::Text             : th::OnAccent);
+    ImGui::PushStyleColor(ImGuiCol_Border,        gc ? gc->primaryBtnEdge   : ImVec4(0, 0, 0, 0));
     const bool r = ImGui::Button(label, size);
     ImGui::PopStyleColor(5);
     {
@@ -546,8 +548,11 @@ bool Checkbox(const char* label, bool* v)
     const float r = Px(2.0f);
     if (*v)
     {
-        const ImVec4& fill = held ? th::AccentPressed : hov ? th::AccentHover : th::Accent;
+        // Graphite: 黄で塗らない。bg4 の面 + controlEdge の縁 + t1 の ✓（GG §4 チェック）
+        const bool gg = th::CurrentSpec().gg != nullptr;
+        const ImVec4& fill = gg ? th::Bg4 : held ? th::AccentPressed : hov ? th::AccentHover : th::Accent;
         dl->AddRectFilled(b0, b1, Col(fill), r);
+        if (gg) dl->AddRect(b0, b1, Col(th::CurrentSpec().gg->chrome.controlEdge), r, 0, Px(1.0f));
         {
             // B = 上が明るいガラスの艶 + 光の縁 / 既定 = ホバー・フォーカスでネオンのにじみ / C = 装飾なし（平たいシグナル塗り）
             if (th::CurrentVariant() == th::Variant::B)
@@ -560,7 +565,7 @@ bool Checkbox(const char* label, bool* v)
                 deco::Glow(dl, b0, b1, r, th::Accent, 0.30f + 0.70f * deco::Ease(ImGui::GetItemID(), 0, hov ? 1.0f : 0.0f));
         }
         // ✓（太さ 2px の折れ線。フォントに頼らないので大きさが常に箱に対して一定。既定は白 / C は暗色）
-        const ImU32 white = Col(th::OnAccent);
+        const ImU32 white = Col(th::CurrentSpec().gg ? th::Text : th::OnAccent);
         const ImVec2 a(b0.x + box * 0.24f, b0.y + box * 0.52f);
         const ImVec2 m(b0.x + box * 0.43f, b0.y + box * 0.71f);
         const ImVec2 e(b0.x + box * 0.77f, b0.y + box * 0.30f);

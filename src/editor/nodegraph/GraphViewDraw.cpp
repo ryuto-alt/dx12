@@ -1014,8 +1014,8 @@ void GraphView::DrawMinimap(ImDrawList* dl)
     }
     // ビューポート枠
     const ImVec2 v0 = toMap(vis.min), v1 = toMap(vis.max);
-    dl->AddRectFilled(v0, v1, AlphaMul(m_tok.accent, 0.08f), 2.0f);
-    dl->AddRect(v0, v1, AlphaMul(m_tok.accentHover, 0.9f), 2.0f, 0, b1 * 1.2f);
+    dl->AddRectFilled(v0, v1, m_tok.mapViewFill, 2.0f);
+    dl->AddRect(v0, v1, m_tok.mapViewEdge, 2.0f, 0, b1 * 1.2f);
     dl->PopClipRect();
     dl->AddRect(mn, mx, m_tok.popupBorder, R, 0, b1);
 }

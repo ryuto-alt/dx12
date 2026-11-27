@@ -23,6 +23,7 @@ struct GraphTokens
     ImU32 pinType[kPinTypeSlots];          // ピン・ワイヤの型色
     ImU32 commentFill[kCommentColors], commentBorder[kCommentColors], commentTitle[kCommentColors];
     ImU32 popupBg, popupBorder;
+    ImU32 mapViewFill, mapViewEdge;        // ミニマップのビューポート枠（Graphite は無彩色。黄の予算）
     float glow = 0.0f;                     // 0 = グロー無し（案 C 等）。選択・ホバー・ワイヤの発光の強さ
     ImVec4 accentV;                        // ImGui へ渡す用
 };
@@ -74,10 +75,11 @@ inline GraphTokens MakeGraphTokens()
     t.accentV = theme::Accent;
 
     // カテゴリ色: 種別色（Type*）を再利用する。定数=琥珀 / パラメータ=マゼンタ / テクスチャ=ティール / 座標=青 /
-    // 数学=紫 / ベクトル=緑 / 色=橙 / ユーティリティ=灰 / その他=中性 / 出力=アクセント。
+    // 数学=紫 / ベクトル=緑 / 色=橙 / ユーティリティ=灰 / その他=中性 / 出力=アクセント（Graphite は無彩色）。
     const ImVec4 catBase[kCategorySlots] = {
         theme::TypeLight, theme::TypeUi, theme::TypeAudio, theme::TypeCamera, theme::TypeScript,
-        theme::TypePhysics, theme::TypeScene, theme::TypeMesh, theme::TypeEmpty, theme::Accent};
+        theme::TypePhysics, theme::TypeScene, theme::TypeMesh, theme::TypeEmpty,
+        theme::CurrentSpec().gg ? theme::TextMid : theme::Accent};   // 出力ノード: Graphite は黄にしない
     for (int i = 0; i < kCategorySlots; ++i)
     {
         t.headerCat[i]       = U(Lerp(bg2, catBase[i], 0.46f));
@@ -104,6 +106,11 @@ inline GraphTokens MakeGraphTokens()
         t.commentFill[i]   = UA(cm[i], 0.085f);
         t.commentBorder[i] = UA(cm[i], 0.55f);
         t.commentTitle[i]  = UA(Lerp(bg1, cm[i], 0.34f), 0.92f);
+    }
+    {
+        const bool gg = theme::CurrentSpec().gg != nullptr;
+        t.mapViewFill = UA(gg ? theme::Text : theme::Accent, gg ? 0.06f : 0.08f);
+        t.mapViewEdge = UA(gg ? theme::Text : theme::AccentHover, 0.9f);
     }
     t.popupBg = U(theme::Bg2);
     t.popupBorder = U(theme::BorderStrong);

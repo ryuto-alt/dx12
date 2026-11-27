@@ -8,8 +8,10 @@
 #include "editor/EditorTheme.h"
 #include "editor/ThemeGraphite.h"
 #include "editor/UiType.h"
+#include "editor/nodegraph/GraphTokens.h"   // DF-W1-R1A-02: グラフ側の黄の禁止
 #include "editor/ThemeGraphite.gen.h"   // 値を直接読む（Graphite の固定値・黄の予算・コントラスト）
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -462,6 +464,31 @@ void TestStartupVariantAndType()
 }
 } // namespace
 
+// DF-W1-R1A-02: Graphite ではノードグラフの出力ノード（カテゴリ 9）のヘッダとミニマップのビューポート枠を黄にしない（GG §1.4）。
+static int Chroma8(ImU32 c)
+{
+    const int r = int(c & 0xFF), g = int((c >> 8) & 0xFF), b = int((c >> 16) & 0xFF);
+    return std::max(r, std::max(g, b)) - std::min(r, std::min(g, b));
+}
+static void TestGraphiteGraphNoYellow()
+{
+    const th::Variant keep = th::CurrentVariant();
+    th::SetVariant(th::Variant::Graphite);
+    const dx12e::ng::GraphTokens t = dx12e::ng::MakeGraphTokens();
+    const int last = dx12e::ng::kCategorySlots - 1;
+    CHECKF(Chroma8(t.headerCat[last]) < 40, "Graphite の出力ノードのヘッダは無彩色 (chroma=%d)", Chroma8(t.headerCat[last]));
+    CHECKF(Chroma8(t.headerCatBright[last]) < 40, "Graphite の出力ノードの上端は無彩色 (chroma=%d)", Chroma8(t.headerCatBright[last]));
+    CHECKF(Chroma8(t.mapViewEdge) < 40, "ミニマップのビューポート枠は無彩色 (chroma=%d)", Chroma8(t.mapViewEdge));
+    CHECKF(Chroma8(t.mapViewFill) < 40, "ミニマップのビューポート塗りは無彩色 (chroma=%d)", Chroma8(t.mapViewFill));
+    const th::gg::GgChrome& c = th::GraphiteSpec().gg->chrome;
+    const ImU32 pb = ImGui::ColorConvertFloat4ToU32(c.primaryBtn), pe = ImGui::ColorConvertFloat4ToU32(c.primaryBtnEdge);
+    CHECKF(Chroma8(pb) < 40 && Chroma8(pe) < 40, "PrimaryButton の面と縁は黄でない");
+    th::SetVariant(th::Variant::Default);   // 旧テーマは従来どおりアクセント
+    const dx12e::ng::GraphTokens o = dx12e::ng::MakeGraphTokens();
+    CHECK(o.mapViewEdge == ImGui::ColorConvertFloat4ToU32(ImVec4(th::AccentHover.x, th::AccentHover.y, th::AccentHover.z, 0.9f)));
+    th::SetVariant(keep);
+}
+
 int main()
 {
     th::RegisterGraphite();   // Gui ライブラリの ThemeGraphite.cpp（製品と同じ Spec。静的初期化でも登録済み）
@@ -475,6 +502,7 @@ int main()
     TestGraphiteShape();
     TestGraphiteValues();
     TestStartupVariantAndType();
+    TestGraphiteGraphNoYellow();
     if (g_fail == 0) std::printf("ThemeVariantTests: all passed\n");
     else std::printf("ThemeVariantTests: %d failure(s)\n", g_fail);
     return g_fail == 0 ? 0 : 1;
