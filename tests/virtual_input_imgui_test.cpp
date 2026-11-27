@@ -11,6 +11,7 @@
 //   (6) ホイール: そのフレームだけ io.MouseWheel に乗る
 //   (7) 仮想カーソル: 位置が決まってから描かれ、クリックで波紋が増える。ForegroundDrawList に描く
 //   (8) find: ウィンドウ一覧に位置とサイズが出る / アンカー登録は仮想モード ON の間だけ
+//   (10) ドックされた窓も find の一覧に出る
 //   (9) 仮想モード ON で ImGui にカーソル形状を触らせない（OS のカーソルに触らない）
 //
 // 実行: ctest --output-on-failure -R VirtualInputImGui
@@ -297,6 +298,47 @@ int main()
         Check(vinput_gui::VkToImGuiKey(0x2E) == ImGuiKey_Delete && vinput_gui::VkToImGuiKey(0x25) == ImGuiKey_LeftArrow,
               "VK Delete/Left");
         Check(vinput_gui::VkToImGuiKey(0xFF) == ImGuiKey_None, "未知の VK は None");
+    }
+
+    // ===== (10) find: ドックされた窓も一覧に出る（DF-W1-R1B-05） =====
+    //   ドック中の窓は ImGui が内部で ChildWindow フラグを立てる。それを子ウィンドウと取り違えて落とすと、
+    //   ヒエラルキー / インスペクター等のパネルが imgui_find で引けなくなる。
+    {
+        io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        bool built = false;
+        for (int i = 0; i < 6; ++i)
+        {
+            ImGui::NewFrame();
+            const ImGuiID dock = ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport());
+            if (!built)
+            {
+                built = true;
+                ImGui::DockBuilderRemoveNode(dock);
+                ImGui::DockBuilderAddNode(dock, ImGuiDockNodeFlags_DockSpace);
+                ImGui::DockBuilderSetNodeSize(dock, ImGui::GetMainViewport()->Size);
+                ImGui::DockBuilderDockWindow("DockedPanelA", dock);
+                ImGui::DockBuilderDockWindow("DockedPanelB", dock);
+                ImGui::DockBuilderFinish(dock);
+            }
+            ImGui::Begin("DockedPanelA"); ImGui::End();
+            ImGui::Begin("DockedPanelB"); ImGui::End();
+            ImGui::EndFrame();
+        }
+        const auto wins = vinput_gui::CollectWindows(false);
+        const vinput_gui::WindowInfo* a = nullptr;
+        const vinput_gui::WindowInfo* b = nullptr;
+        for (const auto& x : wins)
+        {
+            if (x.name == "DockedPanelA") a = &x;
+            if (x.name == "DockedPanelB") b = &x;
+        }
+        Check(a != nullptr && b != nullptr, "(10) ドックされた窓が CollectWindows(false) に出る");
+        if (a && b)
+        {
+            Check(a->docked && b->docked, "(10) docked フラグが立つ");
+            Check(a->visible != b->visible, "(10) 前面のタブだけ visible");
+            Check(a->hasTabRect && b->hasTabRect, "(10) タブ見出しの矩形が取れる");
+        }
     }
 
     // ===== モードを切ると設定が戻る =====

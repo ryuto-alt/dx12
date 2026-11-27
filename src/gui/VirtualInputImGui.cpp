@@ -310,7 +310,9 @@ std::vector<WindowInfo> CollectWindows(bool includeChildren)
     for (ImGuiWindow* w : g->Windows)
     {
         if (!w) continue;
-        const bool child = (w->Flags & ImGuiWindowFlags_ChildWindow) != 0;
+        // ドックされた窓は ImGui が内部で ChildWindow フラグを立てる（ドックホストの子として描く）。
+        // それは本物の子ウィンドウ（BeginChild）ではないので、一覧から落とさない（DF-W1-R1B-05）。
+        const bool child = (w->Flags & ImGuiWindowFlags_ChildWindow) != 0 && !w->DockIsActive;
         if (child && !includeChildren) continue;
         WindowInfo wi;
         wi.name    = w->Name ? w->Name : "";
