@@ -2568,6 +2568,15 @@ if(TARGET Editor)
         target_compile_definitions(WorkspaceLogicTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME WorkspaceLogicTests COMMAND WorkspaceLogicTests)
+
+    # パディングを除いた構造体の指紋（scene/PodHash.h）。Play → Stop で保存済みシーンが「未保存」になる不具合の回帰
+    add_executable(PodHashTests pod_hash_test.cpp)
+    target_include_directories(PodHashTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${CMAKE_CURRENT_SOURCE_DIR}/..)
+    if(MSVC)
+        target_compile_options(PodHashTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(PodHashTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME PodHashTests COMMAND PodHashTests)
 endif()
 
 # ============================================================================

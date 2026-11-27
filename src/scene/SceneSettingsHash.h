@@ -3,6 +3,7 @@
 #include "scene/Scene.h"
 #include "core/Types.h"
 #include "scene/PostV2Fields.h"
+#include "scene/PodHash.h"
 
 #include <cstddef>
 #include <string>
@@ -25,13 +26,12 @@ inline u64 SceneSettingsFingerprint(const Scene& scene)
         const auto* b = static_cast<const unsigned char*>(p);
         for (size_t i = 0; i < n; ++i) { v ^= b[i]; v *= 1099511628211ull; }
     };
-    // ponytail: trivially copyable なものは構造体ごとバイト列で混ぜる。パディングまで
-    // 見るので理論上は偽陽性がありうるが、偽陽性＝「保存しますか」と余計に聞くだけ。
-    // 偽陰性（変更を見落として黙って捨てる）だけは作らない。
-    auto pod = [&mix](const auto& s) {
+    // trivially copyable なものは構造体ごとバイト列で混ぜる。ただしパディングは除く（KeepMask。中身が未規定で、
+    // シーンを読み直すだけで変わるため）。メンバーの値は 1 バイトも落とさない（偽陰性は作らない）。
+    auto pod = [&v](const auto& s) {
         static_assert(std::is_trivially_copyable_v<std::decay_t<decltype(s)>>,
                       "trivially copyable でない設定はここでは扱えない（下の post/skybox のように個別に混ぜる）");
-        mix(&s, sizeof(s));
+        settingshash::MixPod(v, s);
     };
 
     // PostProcessSettings は std::string(lutPath) を持つので、既存の名前表(X マクロ)を
