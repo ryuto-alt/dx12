@@ -852,7 +852,7 @@ void Application::RegisterMcpEditorMethods()
             };
         });
 
-    McpDefine("step_frames", "deterministic:bool,dt:number,frames:any,hold:bool,n:int", DX12E_MCP_HANDLER
+    McpDefine("step_frames", "deterministic:bool,dt:number,frames:any,hold:bool,n:int,reset_particles:bool", DX12E_MCP_HANDLER
         {
             // N フレーム進めてから応答する同期バリア(遅延応答)。key_down/press の後に呼ぶと
             // 入力がシミュレーションに効いてから get_entity/project_world_to_screen で結果を見られる。
@@ -887,10 +887,15 @@ void Application::RegisterMcpEditorMethods()
                 //   「同じ初期状態 + 同じフレーム数」にする（taa_torture の火花が別起動でビット一致しなかった）。Play 中の粒子には触れない。
                 if (m_particleSystem && m_scene && m_engineMode == EngineMode::Editor && !m_isGameMode)
                 {
+                    // 実 dt で進んだ後の最初の 1 回だけ初期化する（分割ステップ 30+30 が 60 一括と連続になる）。
+                    if (!m_detStepPrimed || params.value("reset_particles", false))
+                    {
                     m_particleSystem->ResetForDeterministicStep();
                     auto& peReg = m_scene->GetRegistry();
                     for (auto pe : peReg.view<ParticleEmitter>())
                         for (ParticleLayer& l : peReg.get<ParticleEmitter>(pe).layers) l._emitAccum = 0.0f;
+                    }
+                    m_detStepPrimed = true;
                 }
                 if (m_editorCtx) m_editorCtx->paused = false;   // これから N フレーム進める
                 m_mcpStepHold = params.value("hold", true);

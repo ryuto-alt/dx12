@@ -1501,6 +1501,7 @@ void FillManifestChunk12(ManifestRows& o)
             P("dt", "number", false, nullptr, nullptr, nullptr, nullptr, "固定 dt(秒)。既定 1/60 = 0.016667。deterministic:true のときだけ有効。"),
             P("hold", "bool", false, nullptr, nullptr, nullptr, nullptr, "進めた後に時間を止めるか(既定 true)。deterministic:true のときだけ有効。false で従来どおり走らせ続ける。"),
             P("n", "int", false, nullptr, nullptr, nullptr, nullptr, nullptr),
+            P("reset_particles", "bool", false, nullptr, nullptr, nullptr, nullptr, "true でエディタの粒子・乱数列・放出の端数を初期へ戻してから進める。deterministic:true のときだけ有効。省略時は実 dt で進んだ後の最初の 1 回だけ自動で戻す(分割ステップは連続する)。"),
         })});
     o.push_back({"stop", M("Playing → Editor へ切り替える(再生前のスナップショットに復元)。フレーム境界で実処理され {mode:'Editor', sceneGeneration} を同期で返す。",
         "stop 再生停止",

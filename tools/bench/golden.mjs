@@ -134,7 +134,7 @@ export async function captureScene(eng, s, tag) {
   // 「温める間に何フレーム分の実時間が過ぎたか」で撮れる絵が回ごとに揺れる（taa_torture の差画素 0.06〜0.23%）。
   // 既定は従来どおり（他のシーンのビット一致を壊さない）。
   if (s.warmupFrames > 0)
-    await eng.call("step_frames", s.deterministicWarmup ? { frames: s.warmupFrames, deterministic: true } : { frames: s.warmupFrames }, 300_000);
+    await eng.call("step_frames", s.deterministicWarmup ? { frames: s.warmupFrames, deterministic: true, reset_particles: true } : { frames: s.warmupFrames }, 300_000);
   const file = path.join(OUT_DIR, `${s.name}${tag}.native.png`);
   const r = await eng.call("screenshot_final",
     { deterministic: true, gizmos: false, settleFrames: s.settleFrames, path: file }, 300_000);

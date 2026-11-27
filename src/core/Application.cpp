@@ -2682,6 +2682,9 @@ void Application::Update()
     const bool paused     = (!m_isGameMode && m_engineMode == EngineMode::Playing
                              && m_editorCtx->paused);
     const bool simRunning = (m_engineMode == EngineMode::Playing) && !paused;
+    // MCP 決定論ステップの hold は Editor では EditorContext::paused だけが立つ（paused は Playing 専用）。
+    // エディタの粒子はこの間も実 dt で進んでしまうので、hold 中は放出も前進も止める（分割ステップの連続性）。
+    const bool edStepHeld = (!m_isGameMode && m_engineMode == EngineMode::Editor && m_editorCtx && m_editorCtx->paused);
 
     // 一時停止の切り替わりでマウスキャプチャを退避／復元する（下の Editor 分岐が
     // 「右ドラッグしていない＝解除」を毎フレームやるので、覚えておかないと戻せない）。
@@ -2912,8 +2915,9 @@ void Application::Update()
     // 配置パーティクル放出器（ParticleEmitter）を駆動。
     // ループはエディタで常時プレビュー（実 dt で放出/前進）し、Play では _active に従う。
     // ワンショット（looping=false）はエディタでも Play でも duration で止まる（BUG-12）。
-    if (m_particleSystem && !paused)   // 一時停止中は放出も止める（止めないと同じ位置に溜まる）
+    if (m_particleSystem && !paused && !edStepHeld)   // 一時停止中は放出も止める（止めないと同じ位置に溜まる）
     {
+        if (!m_mcpStepFixedDt) m_detStepPrimed = false;   // 実 dt で進んだ＝次の決定論ステップで再初期化が要る
         auto& peReg = m_scene->GetRegistry();
         const bool pedPlaying = (m_engineMode == EngineMode::Playing);
         auto peView = peReg.view<ParticleEmitter, Transform>();
@@ -3018,7 +3022,7 @@ void Application::Update()
     // ★決定論キャプチャ中は前進させない（#31。粒子が動くと 2 枚が一致しない）。
     if (m_particleSystem)
         { DX12_PROFILE_ZONE_N("Particles/Sim");
-          m_particleSystem->Update((m_deterministicCapture || paused) ? 0.0f : dt); }
+          m_particleSystem->Update((m_deterministicCapture || paused || edStepHeld) ? 0.0f : dt); }
 
     // 物理更新（プレイモードのみ。一時停止中は止める）
     if (simRunning && m_physicsSystem->IsInitialized())

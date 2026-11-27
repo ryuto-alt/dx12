@@ -250,6 +250,6 @@ test("captureScene: deterministicWarmup が真のときだけ温めの step_fram
     catch { /* 撮った PNG が無いので readPng で落ちる。呼び出し列だけ見る */ }
     return e.calls.find((c) => c[0] === "step_frames")[1];
   };
-  assert.deepEqual(await run({ deterministicWarmup: true }), { frames: 5, deterministic: true });
+  assert.deepEqual(await run({ deterministicWarmup: true }), { frames: 5, deterministic: true, reset_particles: true });
   assert.deepEqual(await run({}), { frames: 5 });
 });
