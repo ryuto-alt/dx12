@@ -16,6 +16,8 @@
 #include "renderer/LinearCapturePass.h"  // Q2: 線形 HDR スクリーンショットの読み出し
 #include "renderer/pt/PtImageIO.h"      // Q2: PFM / EXR の書き出し（パストレーサーの出力と同じ規約・同じ実装を共有）
 
+#include "core/mcp/McpReadOnly.h"
+
 #include <algorithm>
 #include <unordered_set>
 
@@ -26,60 +28,6 @@ using namespace appdetail;
 
 namespace
 {
-// シーンのデータを変えない method（未保存フラグ / トランザクション確定待ちの受付判定に使う）。
-// ★読み取り専用リストの方を持つ（新しい書き込み系メソッドが増えたときに黙って漏れる側にしない）。
-bool IsMcpReadOnlyMethod(const std::string& method)
-{
-    static const std::unordered_set<std::string> kReadOnly = {
-        "ping", "get_mode", "get_log", "get_entity", "get_hierarchy", "list_entities",
-        "list_scenes", "list_assets", "list_lights", "query_entities", "find_entity",
-        "get_bounds", "get_editor_camera", "get_scene_settings", "get_post_process",
-        "get_ssao", "get_ssr", "get_ssgi", "get_taa", "get_upscaler", "get_contact_shadow",
-        "get_normal_filter", "get_shading",
-        "get_shadow_pcss", "get_volumetric_fog", "get_dxr", "get_device_caps", "get_physics_state",
-        "audio_state",
-        "brain_state",
-        // ビルドは出力フォルダへ書くだけでシーンのデータは変えない（未保存扱いにしない）。
-        "build_game", "get_build_status", "cancel_build",
-        "get_anim_state", "get_lua_component_state", "get_script_errors",
-        "get_play_session", "read_lua_component", "read_shader", "describe_components",
-        "describe_lua_api", "describe_anim_graph", "describe_mcp_params", "describe_mcp_manifest",
-        "asset_info", "perf_stats", "diagnose", "validate_scene", "raycast",
-        "raycast_precise", "overlap_box", "overlap_sphere", "pick",
-        "project_world_to_screen", "screenshot", "screenshot_final",
-        "screenshot_game_view", "read_texture", "preview_model", "ui_tree", "perceive",
-        "ui_screenshot", "terrain_sample", "terrain_splat_info", "net_status",
-        // トランザクションの開閉と状態はシーンのデータを変えない（rollback と undo/redo は変える）。
-        "transaction_status", "transaction_begin", "transaction_commit",
-        // play/stop はシーンを汚さない（Stop がスナップショットへ戻す）。
-        // undo/redo は状態を変えるので入れない（安全側に倒す）。
-        // アセット操作: シーンを汚すのは move_asset が参照を実際に書き換えたときだけで、
-        // その場合はハンドラ内で MarkEdited を呼んでいる。ここで一律に汚すと
-        // 「参照していないアセットを整理しただけ」で未保存扱いになる。
-        "move_asset", "delete_asset", "import_asset",
-        "benchmark", "step_frames", "play", "stop", "save_scene", "select_entity",
-        "focus_camera", "look_at", "set_editor_camera", "key_down",
-        "key_up", "key_press", "mouse_move", "render_debug", "eval_lua",
-        // reload_scripts は env を作り直すだけでシーンのデータは変えない。
-        // reload_assets も同じ（MeshRenderer の参照先を新しい実体へ差し替えるだけで、
-        // シリアライズされる値は 1 つも変わらない＝未保存扱いにしてはいけない）。
-        "reload_scripts", "reload_assets",
-        // 仮想入力（imgui_*）は UI を触るだけでシーンのデータは変えない（編集は UI 経由で Undo に積まれる）。
-        "imgui_virtual_input", "imgui_pointer", "imgui_key", "imgui_find", "imgui_screenshot",
-        // M7: エディタ操作。実際の編集は UI と同じ経路（Undo に積まれ、EditSeq が進む）で起きるので、ここで一律に汚さない。
-        //     editor_command_run が window.* を開いただけで「未保存」にしない。
-        "editor_command_list", "editor_command_run", "editor_command_run_guarded", "editor_state", "editor_notify", "editor_select", "editor_modal",
-        // M5: 安全性の method はシーンのメモリを変えない。★journal_restore を入れないと、戻したシーンファイルを
-        //     自動保存がメモリ上のシーンで上書きしてしまう（復元が無かったことになる）。
-        "guard_token", "journal_list", "journal_restore", "cancel",
-        // シーケンサー: 文書(.dxseq)・エディタのスクラブ・Play の再生はシーンの保存されるデータを変えない
-        // （スクラブは PreAnimatedState が保存の直前に必ず戻す）。sequence_autoplay だけはシーンを変えるので入れない（ハンドラ内で MarkEdited）。
-        "sequence_list", "sequence_load", "sequence_save", "sequence_get", "sequence_eval",
-        "sequence_scrub", "sequence_play", "sequence_stop", "sequence_apply_op",
-    };
-    return kReadOnly.find(method) != kReadOnly.end();
-}
-
 // Undo スタックそのものを操作する method。呼び出し 1 回ぶんの横取り（AI エントリ化）はしない。
 bool IsMcpUndoControlMethod(const std::string& method)
 {

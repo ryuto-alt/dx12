@@ -353,6 +353,16 @@ else()
     target_compile_options(AutosaveOriginTests PRIVATE -Wall -Wextra -Werror)
 endif()
 add_test(NAME AutosaveOriginTests COMMAND AutosaveOriginTests)
+# DF-W1-R2B-02: 読み取り専用の MCP method が未保存・自動保存を起こさない（表の漏れ止め）。エンジン非リンク。
+add_executable(McpReadOnlyTests mcp_read_only_test.cpp)
+target_include_directories(McpReadOnlyTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_definitions(McpReadOnlyTests PRIVATE DX12E_MCP_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../src/core/mcp")
+if(MSVC)
+    target_compile_options(McpReadOnlyTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(McpReadOnlyTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME McpReadOnlyTests COMMAND McpReadOnlyTests)
 
 # --- W05-03: Agility SDK（F0-1）---
 # gpu ラベルのテスト exe（デバイスを作るもの）には、Agility の export とランタイム（D3D12\）と AgilityTestGuard を足す。
