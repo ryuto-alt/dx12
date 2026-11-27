@@ -52,4 +52,4 @@ $cfg = @('-S', $root, '-B', (Join-Path $root $Dir), '-DUNO_GATE=ON', '-DUNO_ENAB
 Write-Host "[gate] cmake $($cfg -join ' ')"
 & cmd /c "chcp 65001>nul && cmake $(($cfg | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' ')"
 if ($LASTEXITCODE -ne 0) { Write-Host "[gate] configure が失敗 (exit $LASTEXITCODE)"; exit $LASTEXITCODE }
-Write-Host '[gate] OK。続けて tools\build.ps1 -Tests → tools\ctest.ps1 -Gpu -Ui。終わったら tools\gate_skip_audit.ps1'
+Write-Host '[gate] OK。続けて tools\build.ps1 -Tests → tools\ctest.ps1 -Gpu -Ui。終わったら tools\gate_skip_audit.ps1。ドッグフードの前に tools\check_engine_fresh.ps1 で DX12Engine.exe が古くないことを確かめる（ctest -R のビルドでは DX12Engine が再リンクされない）'
