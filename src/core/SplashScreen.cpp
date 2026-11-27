@@ -26,6 +26,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "core/Logger.h"
 #include "core/SplashAudio.h"
 #include "core/SplashCommon.h"
+#include "core/SplashInfoText.h"
 #include "core/SplashControl.h"
 #include "core/SplashDiag.h"
 #include "core/SplashDirector.h"
@@ -481,11 +482,9 @@ DWORD WINAPI SplashThread(LPVOID)
         ginfo.isNew = g.isNew;
         ginfo.projectName = g.projectName;
         ginfo.version = g.version;
-        std::wstring dn = g.version;
-        if (!dn.empty() && (dn[0] == L'v' || dn[0] == L'V')) dn.erase(0, 1);
-        ginfo.drawingNo = L"UN-" + dn;
+        ginfo.drawingNo = sp::DrawingNumberFromVersion(g.version);   // UN-<major>.<minor>.<patch>
         ginfo.verLines.push_back(sp::BuildInfoText());
-        ginfo.verLines.push_back(gsurf->AdapterName() + (gsurf->UsedWarp() ? L" · WARP" : L""));
+        ginfo.verLines.push_back(gsurf->GpuInfoLine());
         const double prevMs = ReadStartupMsRaw();
         if (prevMs > 0.0)
         {

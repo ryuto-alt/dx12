@@ -19,6 +19,7 @@
 #include "core/SplashAudio.h"
 #include "core/SplashBrandGeometry.h"
 #include "core/SplashCommon.h"
+#include "core/SplashInfoText.h"
 #include "core/SplashControl.h"
 #include "core/SplashDirector.h"
 #include "core/SplashGaugeRenderer.h"
@@ -169,8 +170,9 @@ sp::SplashInfo MakeDumpInfo(const Options& o)
     info.projectName = o.projectName;
     info.sceneName = L"scenes/main.json";
     info.version = L"v" + sp::Utf8ToWide(kEngineVersion);
-    info.drawingNo = L"UN-" + sp::Utf8ToWide(kEngineVersion);
-    info.verLines = { L"2026-11-27 12:00 ビルド", L"GPU 8 GB · Driver 0.00", L"前回 3.78 s" };
+    info.drawingNo = sp::DrawingNumberFromVersion(sp::Utf8ToWide(kEngineVersion));   // UN-<major>.<minor>.<patch>
+    // 決定論の固定文（実機の GPU 名・ドライバは入れない。ゴールデンを安定させる）
+    info.verLines = { L"2026-11-27 12:00 ビルド", L"Fixture GPU · 8 GB · Driver 581.42", L"前回 3.78 s" };
     info.fontFile = FindSplashFont();
     const int n = sp::GaugeStepCount(o.projectMode, false);
     for (int i = 0; i < n; ++i)

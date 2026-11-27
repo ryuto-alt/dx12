@@ -17,6 +17,7 @@
 
 #include "core/SplashBrandGeometry.h"
 #include "core/SplashDiag.h"
+#include "core/SplashInfoText.h"
 #include "core/SplashFonts.h"
 
 #pragma comment(lib, "d2d1.lib")
@@ -946,6 +947,7 @@ struct GaugeSurface::Impl
     std::string err;
     bool warp = false, comInit = false;
     std::wstring adapter;
+    std::wstring gpuLine;      // "<名前> · <VRAM> GB · Driver <版>"
     ComPtr<ID3D11Device> d3d;
     ComPtr<ID2D1Factory1> factory;
     ComPtr<ID2D1Device> d2dDev;
@@ -994,7 +996,16 @@ struct GaugeSurface::Impl
         {
             ComPtr<IDXGIAdapter> ad;
             DXGI_ADAPTER_DESC d{};
-            if (SUCCEEDED(dxgi->GetAdapter(&ad)) && SUCCEEDED(ad->GetDesc(&d))) adapter = d.Description;
+            if (SUCCEEDED(dxgi->GetAdapter(&ad)) && SUCCEEDED(ad->GetDesc(&d)))
+            {
+                adapter = d.Description;
+                LARGE_INTEGER umd{};
+                std::wstring drv = L"unknown";
+                if (SUCCEEDED(ad->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd)))
+                    drv = FormatDriverVersion(d.VendorId, static_cast<unsigned>((umd.HighPart >> 16) & 0xFFFF), static_cast<unsigned>(umd.HighPart & 0xFFFF),
+                                              static_cast<unsigned>((umd.LowPart >> 16) & 0xFFFF), static_cast<unsigned>(umd.LowPart & 0xFFFF));
+                gpuLine = FormatGpuLine(adapter, static_cast<std::uint64_t>(d.DedicatedVideoMemory), drv);
+            }
         }
         D2D1_FACTORY_OPTIONS fo{};
         if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &fo, reinterpret_cast<void**>(factory.GetAddressOf()))))
@@ -1085,6 +1096,12 @@ bool GaugeSurface::OnDpiChanged(float dpiScale)
 const std::string& GaugeSurface::LastError() const { return p_->err; }
 bool GaugeSurface::UsedWarp() const { return p_->warp; }
 std::wstring GaugeSurface::AdapterName() const { return p_->adapter; }
+std::wstring GaugeSurface::GpuInfoLine() const
+{
+    std::wstring s = p_->gpuLine.empty() ? FormatGpuLine(p_->adapter, 0, L"unknown") : p_->gpuLine;
+    if (p_->warp) s += L" · WARP";
+    return s;
+}
 unsigned GaugeSurface::StaticBakeCount() const { return p_->renderer.StaticBakeCount(); }
 
 } // namespace dx12e::splash

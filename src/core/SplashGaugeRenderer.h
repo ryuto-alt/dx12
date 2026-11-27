@@ -165,6 +165,8 @@ public:
     const std::string& LastError() const;
     bool UsedWarp() const;
     std::wstring AdapterName() const;    // 例: L"NVIDIA GeForce RTX 5060"（版情報の 2 行目用）
+    // 版情報の GPU 行 "<名前> · <VRAM> GB · Driver <版>"（WARP なら末尾に " · WARP"）。ドライバ版はアダプタの UMD バージョンから（取れなければ unknown）
+    std::wstring GpuInfoLine() const;
     unsigned StaticBakeCount() const;
 
 private:

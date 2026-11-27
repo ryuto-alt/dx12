@@ -969,6 +969,14 @@ if(TARGET Core)
     add_test(NAME SplashGaugeRendererTests COMMAND SplashGaugeRendererTests ${DX12_REPO_ROOT})
     set_tests_properties(SplashGaugeRendererTests PROPERTIES TIMEOUT 300)
 endif()
+# 起動画面の表題欄・版情報の文言（図番 UN-x.y.z・GPU 行・ドライバ版の整形。core/SplashInfoText.h）。ヘッダオンリー・GPU 不要。
+add_executable(SplashInfoTextTests splash_info_text_test.cpp)
+target_include_directories(SplashInfoTextTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(SplashInfoTextTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(SplashInfoTextTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME SplashInfoTextTests COMMAND SplashInfoTextTests)
 # 起動音 Calibrate の音を主時計にする純ロジック（W1-BD5。core/SplashSequencer.h）: 速い経路のビット一致・遅い経路 6 シナリオ・スキップ・
 # ステムの再構築・時計の換算（モック）・鳴らさない条件。音デバイスは開かない。ヘッダオンリー・GPU 不要。
 add_executable(SplashSequencerTests splash_sequencer_test.cpp)
