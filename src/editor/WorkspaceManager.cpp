@@ -121,7 +121,10 @@ ws::Slot WorkspaceManager::SlotOf(const tools::Desc& d) const
 
 bool WorkspaceManager::IsMovable(const tools::Desc& d)
 {
-    return d.slot == tools::DockSlot::RightTab && d.imguiName && d.imguiName[0];
+    if (!d.imguiName || !d.imguiName[0]) return false;
+    if (d.slot == tools::DockSlot::RightTab) return true;
+    // 既定はフローティングのまま、ワークスペースのプリセットがドックへ置ける窓（DF-W1-R1A-12。浮かせるとヒエラルキー / インスペクターに被る）
+    return std::strcmp(d.id, "lighting") == 0 || std::strcmp(d.id, "material") == 0 || std::strcmp(d.id, "materialGraph") == 0;
 }
 
 ws::Layout WorkspaceManager::Snapshot(const EditorContext& ctx) const
@@ -300,7 +303,7 @@ void WorkspaceManager::ApplyLayout(EditorContext& ctx, const ws::Layout& in, boo
         for (const tools::Desc& d : tools::kAll)
         {
             if (!IsMovable(d)) continue;
-            const ws::Slot was = ws::SlotFor(before, d.id, ws::Slot::RightTab);
+            const ws::Slot was = ws::SlotFor(before, d.id, DefaultSlot(d));
             const ws::Slot now = SlotOf(d);
             if (was != now) DockWindowTo(d.imguiName, now);
         }
@@ -375,7 +378,7 @@ void WorkspaceManager::SetToolSlot(EditorContext& ctx, const tools::Desc& d, ws:
     (void)ctx;
     if (!IsMovable(d)) return;
     const ws::Slot was = SlotOf(d);
-    ws::SetSlot(m_layout, d.id, slot, ws::Slot::RightTab);
+    ws::SetSlot(m_layout, d.id, slot, DefaultSlot(d));
     if (was != slot && m_nodeLeft != 0) DockWindowTo(d.imguiName, slot);
 }
 
@@ -696,7 +699,7 @@ void WorkspaceManager::DrawWindows(EditorContext& ctx)
             if (ImGui::Button("すべて既定に戻す"))
             {
                 for (const tools::Desc& d : tools::kAll)
-                    if (IsMovable(d)) SetToolSlot(ctx, d, ws::Slot::RightTab);
+                    if (IsMovable(d)) SetToolSlot(ctx, d, DefaultSlot(d));
             }
         }
         ImGui::End();

@@ -128,6 +128,20 @@ void TestPresets()
     CHECK(FindPreset("nope") == nullptr, "未知の id");
     CHECK(FindPreset("level")->layout.open.empty(), "レベル編集 = 全部閉じる（既定）");
     CHECK(FindPreset("animation")->layout.ratios.bottom > Ratios{}.bottom, "アニメ・シーケンサーは下部ドックが厚い");
+
+    // v3.0.1 / DF-W1-R1A-12: ライティング・マテリアルは窓を浮かせず、ドックへ置く（浮かせるとヒエラルキー等に被って文字が欠ける）
+    const Layout& lit = FindPreset("lighting")->layout;
+    CHECK(Contains(lit.open, "lighting") && SlotFor(lit, "lighting", Slot::Floating) == Slot::RightTab, "ライティング窓は右カラムのタブ");
+    const Layout& mat = FindPreset("material")->layout;
+    CHECK(SlotFor(mat, "material", Slot::Floating) == Slot::RightTab, "マテリアルエディタは右カラムのタブ");
+    CHECK(SlotFor(mat, "materialGraph", Slot::Floating) == Slot::BottomTab, "マテリアルグラフは下部ドック");
+    CHECK(mat.ratios.bottom >= 0.45f, "グラフを広く取る");
+    for (const char* id : {"lighting", "material"})
+    {
+        const Layout& l = FindPreset(id)->layout;
+        for (const std::string& w : l.open)
+            CHECK(SlotFor(l, w, Slot::RightTab) != Slot::Floating, "%s ワークスペースで浮かせる窓が無い: %s", id, w.c_str());
+    }
 }
 
 void TestSwitch()
