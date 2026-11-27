@@ -17,7 +17,7 @@ function Invoke-Step([string]$name, [scriptblock]$run) {
     & $run 2>&1 | ForEach-Object { if ("$_" -match 'FAIL|FAILED|not ok|✖') { Write-Host "$_" } }
     if ($LASTEXITCODE -ne 0) { $script:failed += $name; Write-Host "  -> FAILED ($LASTEXITCODE)" } else { Write-Host '  -> ok' }
 }
-$ps = @('changed_map_test.ps1', 'build_env_test.ps1', 'build_slots_test.ps1')
+$ps = @('changed_map_test.ps1', 'build_env_test.ps1', 'build_slots_test.ps1', 'arglist_test.ps1')
 if (-not $Quick) { $ps += @('slot_lock_test.ps1', 'kit_test.ps1') }
 foreach ($t in $ps) { Invoke-Step $t { pwsh -NoProfile -File (Join-Path $PSScriptRoot $t) } }
 Push-Location $root

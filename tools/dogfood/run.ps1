@@ -82,8 +82,9 @@ if ($Action -eq 'idle_exit') {
 }
 
 # --- 引数の組み立て（start / restart / run 共通）
-# pwsh -File では配列がカンマ連結の 1 本の文字列で来るので、カンマで分ける（引数にカンマを含めない）
-$extra = @($ExtraArgs | ForEach-Object { $_ -split ',' } | Where-Object { $_ -ne '' } | ForEach-Object { if ($EvidenceDir) { $_.Replace('{evidence}', $EvidenceDir) } else { $_ } })
+# pwsh -File では配列がカンマ連結の 1 本の文字列で来る。値のカンマ(--splash-skip-at 300,800,1200)は割らずに、フラグの区切りだけで引数へ組み直す(tools/lib/ArgList.ps1)
+. (Join-Path $root 'tools\lib\ArgList.ps1')
+$extra = @(ConvertTo-DxArgList $ExtraArgs | ForEach-Object { if ($EvidenceDir) { $_.Replace('{evidence}', $EvidenceDir) } else { $_ } })
 if ($Dpi -gt 0) { $extra += @('--dpi-scale', ([string]::Format($Inv, '{0}', $Dpi))) }
 # --idle-exit は最後に置く（main.cpp は後勝ち）
 if ($IdleExitMin -gt 0 -and $Action -ne 'run') { $extra += @('--idle-exit', ([string]::Format($Inv, '{0}', $IdleExitMin))) }

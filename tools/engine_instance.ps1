@@ -135,8 +135,10 @@ $env:DX12E_DATA_DIR = Join-Path $dir 'data'
 $env:DX12E_NO_SPLASH = '1'   # 起動画面(スプラッシュ)を前面へ出さない
 $args2 = @("--$Mode", '--mcp-port', "$Port", '--idle-exit', "$IdleExitMin")
 if ($Project) { $args2 += @('--project', $Project) }
-$args2 += $ExtraArgs
-$proc = Start-Process -FilePath (Join-Path $dir 'DX12Engine.exe') -ArgumentList $args2 -WorkingDirectory $dir -WindowStyle Hidden -PassThru
+# -File では string[] が 1 本のカンマ連結で届く。値のカンマ(300,800,1200)を割らずに引数へ組み直す(tools/lib/ArgList.ps1)
+. (Join-Path $PSScriptRoot 'lib\ArgList.ps1')
+$args2 += ConvertTo-DxArgList $ExtraArgs
+$proc = Start-Process -FilePath (Join-Path $dir 'DX12Engine.exe') -ArgumentList (ConvertTo-DxProcessArgs $args2) -WorkingDirectory $dir -WindowStyle Hidden -PassThru
 Set-Content -Path (Join-Path $dir 'engine.pid') -Value $proc.Id
 try { $proc.PriorityClass = $slotPrio } catch {}
 Write-Output (@{ name = $Name; pid = $proc.Id; port = $Port; dir = $dir; mode = $Mode; slot = $slotInfo } | ConvertTo-Json -Compress)
