@@ -9,6 +9,7 @@
     1. 依存入りの python を決める: -Python → tools/parity/.venv（無ければ tools/parity/setup.ps1 で作る）。
     2. その python で VfxBakePyTests(numpy,pytest) / SplashAvPyTests(numpy,PIL) / ParityHarnessPyTests(scipy,skimage,flip_evaluator,...) の依存を確かめる。足りなければ失敗。
     3. cmake -DUNO_GATE=ON -DSPLASH_AV_REQUIRED=ON -DVFX_BAKE_REQUIRED=ON -DPARITY_REQUIRED=ON と各 *_PYTHON を渡して構成し直す（キャッシュに残るので、以後の tools\build.ps1 -Tests も同じ構成）。
+  4. third_party/dlss(pwsh tools/fetch_dlss.ps1)が無ければ失敗。ビルドは tools/build.ps1 -Dlss require で DLSS 付きを保証する。
   ゲートの ctest が終わったら tools/gate_skip_audit.ps1 でスキップ 0 を確かめる。
 #>
 param(
@@ -39,9 +40,13 @@ foreach ($c in $checks) {
     if ($LASTEXITCODE -eq 0) { Write-Host "[gate] OK   $($c.test): $($c.mods)" }
     else { Write-Host "[gate] NG   $($c.test): $($c.mods) が $Python に無い（pwsh tools/parity/setup.ps1 で入る）"; $bad++ }
 }
+# DLSS SDK: §2.8/§2.10-5 の性能判定は DLSS の列で行うので、SDK 無しのゲートビルドは失敗にする。
+$dlssLib = Join-Path $root 'third_party\dlss\lib\Windows_x86_64/rel/nvngx_dlss.dll'
+if (Test-Path $dlssLib) { Write-Host '[gate] OK   DLSS SDK (third_party/dlss)' }
+else { Write-Host '[gate] NG   DLSS SDK が無い（pwsh tools/fetch_dlss.ps1。性能ゲートは DLSS の列で判定する）'; $bad++ }
 if ($bad -gt 0) { exit 1 }
 if ($CheckOnly) { exit 0 }
-$cfg = @('-S', $root, '-B', (Join-Path $root $Dir), '-DUNO_GATE=ON',
+$cfg = @('-S', $root, '-B', (Join-Path $root $Dir), '-DUNO_GATE=ON', '-DUNO_ENABLE_DLSS=ON',
          '-DSPLASH_AV_REQUIRED=ON', '-DVFX_BAKE_REQUIRED=ON', '-DPARITY_REQUIRED=ON',
          "-DSPLASH_AV_PYTHON=$Python", "-DVFX_BAKE_PYTHON=$Python", "-DPARITY_PYTHON=$Python")
 Write-Host "[gate] cmake $($cfg -join ' ')"
