@@ -103,6 +103,9 @@ void T_ViewportToolUnderlineHosted(ImGuiTestContext* ctx);    // FU-E-11
 void T_ConsoleDefaults(ImGuiTestContext* ctx);                // W1-A13
 void T_ViewportQualityPreset(ImGuiTestContext* ctx);          // W1-A8
 void T_GraphiteChrome(ImGuiTestContext* ctx);                 // W1-A7
+void T_PlayFrameGutterFill(ImGuiTestContext* ctx);            // v3.0.1 ui-1 / ui-4
+void T_PlayWorkspaceKeepClean(ImGuiTestContext* ctx);         // v3.0.1 ui-2
+void T_WorkspacesDockPanels(ImGuiTestContext* ctx);           // v3.0.1 ui-3
 // ==== lane-A:decl end ====
 // ==== lane-B:decl begin ====
 void T_SaveAsOverwriteConfirm(ImGuiTestContext* ctx);   // W05-12

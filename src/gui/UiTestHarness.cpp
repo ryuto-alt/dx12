@@ -4966,6 +4966,9 @@ const DiagReg kTests[] = {
     { "editor-ux", "console_defaults", "エディタ操作", "コンソール: 例文が動く・情報が既定で表示・自動スクロール・背景モードのインポートで案内", uitest::T_ConsoleDefaults },
     { "panel", "viewport_quality_preset", "パネル", "ビューポート帯の品質: ドロップダウンで Epic を選ぶ→Undo 1 回で元の品質に戻る。同じ値の選び直しは Undo を積まない", uitest::T_ViewportQualityPreset },
     { "panel", "graphite_chrome", "パネル", "Graphite の計器のクロム: 主尺・フォーカス・キャリパー・22px のステータスバー・16px のロゴ・黄の予算（線 9 本以下 / 画素比 1.5% 以下 / 面 0）。既定テーマでは出ない", uitest::T_GraphiteChrome },
+    { "panel", "play_frame_gutter_fill", "パネル", "再生枠: Play 中だけ黄の閉じ枠が出る・3D の矩形は Editor ⇄ Play で揺れない・Play もフィット（16:9 の黒帯なし）", uitest::T_PlayFrameGutterFill },
+    { "workspace", "play_workspace_keep_clean", "ワークスペース", "ワークスペース切替・Play・Stop だけでは保存したシーンが未保存にならない", uitest::T_PlayWorkspaceKeepClean },
+    { "workspace", "ws_dock_panels", "ワークスペース", "ライティング / マテリアルのワークスペースは窓をすべてドックへ置き、3D・主要パネルに被らない（DPI 1.0 / 1.5）", uitest::T_WorkspacesDockPanels },
     // ==== lane-A end ====
     // ==== lane-B begin ====
     { "panel", "save_as_overwrite_confirm", "パネル", "名前を付けて保存: 既存の名前で確認 → キャンセルでファイル不変 / 上書き", uitest::T_SaveAsOverwriteConfirm },
