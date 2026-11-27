@@ -311,6 +311,7 @@ int RunGaugeDump(const Options& o)
         const double prog = std::min(0.995, sp::Clamp01(t / std::max(1.0, o.finishAtMs)) * 0.995);
         sp::GaugeFrame f;
         bool locked = false;
+        double dispProg = prog;
         if (o.reduce)
         {
             const double finMs = finishReq ? o.finishAtMs : std::nan("");
@@ -344,19 +345,24 @@ int RunGaugeDump(const Options& o)
             }
             f = drv.Frame(t);
             const double lw = drv.LockWallMs();
-            locked = !std::isnan(lw) && t >= lw;
+            // 完了要求の前にスキップしても「完了」の扱いにしない（窓の SplashScreen.cpp と同じ。読み込みはまだ続いている）
+            locked = drv.FinishObserved() && !std::isnan(lw) && t >= lw;
+            // 工程・進捗の表示は絵のタイムラインに合わせる（スキップで絵が先へ飛んだ分、読み込みも進んだ扱い。
+            // 100% と「完了」の文言だけが先に進み、工程の帯と表題欄が 02/05・校正中のまま残らないように。スキップなしでは t と同じ）
+            if (drv.Skipped()) dispProg = std::min(0.995, sp::Clamp01(static_cast<double>(f.timelineMs) / std::max(1.0, o.finishAtMs)) * 0.995);
         }
-        const int step = std::min(n - 1, static_cast<int>(prog * n));
+        const int step = std::min(n - 1, static_cast<int>(dispProg * n));
         if (step > lastStep)
         {
-            if (lastStep >= 0) info.steps[static_cast<size_t>(lastStep)].sec = 0.20 + 0.11 * lastStep;
+            // スキップで工程が飛んだときも、飛ばした工程の秒数を自然に通ったときと同じ値で埋める
+            for (int k = std::max(0, lastStep); lastStep >= 0 && k < step; ++k) info.steps[static_cast<size_t>(k)].sec = 0.20 + 0.11 * k;
             lastStep = step;
         }
         info.stepCur = std::max(0, lastStep);
         static const wchar_t* const kTitles[5] = { L"コアを初期化中", L"グラフィックスデバイスを初期化中", L"シェーダーとパイプラインを構築中", L"アセットを読み込み中", L"エディタUIを初期化中" };
         info.stepTitle = locked ? L"校正完了" : kTitles[std::min(info.stepCur, 4)];
         info.stepDetail = locked ? L"すべての工程が完了しました" : L"8,536 / 12,480 件";
-        info.progress = locked ? 1.0 : prog;
+        info.progress = locked ? 1.0 : dispProg;
         if (wi >= times.size() || std::fabs(t - times[wi]) > 1e-9) continue;
         ++wi;
         const double d0 = wall();

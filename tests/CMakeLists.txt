@@ -983,6 +983,9 @@ set_tests_properties(SplashSequencerTests PROPERTIES TIMEOUT 300)
 # （DX12Engine は親の CMakeLists でこの後に定義されるので、TARGET では判定せず生成式で参照する）
 add_test(NAME SplashDumpAvShape COMMAND ${CMAKE_COMMAND} -DENGINE=$<TARGET_FILE:DX12Engine> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/splash_dump_av -P ${CMAKE_CURRENT_SOURCE_DIR}/splash_dump_av_check.cmake)
 set_tests_properties(SplashDumpAvShape PROPERTIES TIMEOUT 300)
+# 早いスキップ後の絵が自然なロックの絵と一致する（DF-W1-R1B-10 / G19）。
+add_test(NAME SplashDumpSkipMatchesNatural COMMAND ${CMAKE_COMMAND} -DENGINE=$<TARGET_FILE:DX12Engine> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/splash_dump_skip -P ${CMAKE_CURRENT_SOURCE_DIR}/splash_dump_skip_check.cmake)
+set_tests_properties(SplashDumpSkipMatchesNatural PROPERTIES TIMEOUT 300)
 # ==== lane-B end ====
 
 # .dxmat(マテリアルアセット)JSON往復テスト。Resource(GPU非依存の純ロジック部分のみ使用)をリンクするため、
