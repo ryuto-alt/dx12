@@ -182,6 +182,30 @@ static void TestSkip()
     CHECK(ul::ShouldPromptUpdate("1.10.0", "1.9.0"));           // 数値比較: 1.10.0 > 1.9.0 → 案内する
 }
 
+// ---------------- 更新判定（semver・prerelease） ----------------
+static void TestIsNewerRelease()
+{
+    CHECK(!ul::IsNewerRelease("3.0.0-pre", "3.0.0"));           // pre < 正式
+    CHECK(ul::IsNewerRelease("3.0.0", "3.0.0-pre"));
+    CHECK(ul::IsNewerRelease("v3.0.1", "3.0.0-pre"));           // 次のパッチ > 前の pre
+    CHECK(!ul::IsNewerRelease("3.0.0-pre", "3.0.1"));
+    CHECK(!ul::IsNewerRelease("3.0.0", "3.0.0"));               // 同じ → 新しくない
+    CHECK(!ul::IsNewerRelease("v3.0.0-pre", "3.0.0-pre"));
+    CHECK(ul::IsNewerRelease("3.0.0-pre.2", "3.0.0-pre.1"));
+    CHECK(ul::IsNewerRelease("3.0.0-pre.10", "3.0.0-pre.9"));   // 数値比較
+    CHECK(ul::IsNewerRelease("3.0.0-rc", "3.0.0-beta"));
+    CHECK(ul::IsNewerRelease("3.0.0-pre.1", "3.0.0-pre"));      // 短い方が小さい
+    CHECK(ul::IsNewerRelease("1.10.0", "1.9.0"));
+    CHECK(ul::IsNewerRelease("3.1.0", "3.0.9"));
+    CHECK(!ul::IsNewerRelease("3.0.0+b2", "3.0.0+b1"));         // +build は無視
+    CHECK(!ul::IsNewerRelease("", "3.0.0"));                    // 不正 → 新しくない
+    CHECK(!ul::IsNewerRelease("latest", "3.0.0"));
+    CHECK(!ul::IsNewerRelease("3.0.1", "garbage"));
+    CHECK(!ul::IsNewerRelease("3.0.x", "3.0.0"));
+    CHECK(!ul::IsNewerRelease("3.0.1-", "3.0.0"));
+    CHECK(!ul::IsNewerRelease("3.0.0.1", "3.0.0"));
+}
+
 // ---------------- 進捗の表示 ----------------
 static void TestProgress()
 {
@@ -220,6 +244,7 @@ int main()
     TestMarkdown();
     TestGithubBody();
     TestSkip();
+    TestIsNewerRelease();
     TestProgress();
     std::printf("UpdateUxTests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -33,6 +33,35 @@ namespace dx12e
 {
 namespace
 {
+// ---- 起動時ログの保留 ----
+// RunStartupCheck は Logger::Init（Application::Initialize）より前に走るため、その間の Logger 呼び出しは捨てられていた。
+// ここへ溜めておき、Logger 起動後に Updater::FlushPendingLog() で書き出す（以後は直接書く）。
+// ★トークン・個人情報は書かない（版・タグ・HTTP の状態コード / WinHTTP エラー番号のみ）。
+struct PendingLog { int level; std::string msg; };
+std::vector<PendingLog>& PendingLogs() { static std::vector<PendingLog> v; return v; }
+bool g_loggerReady = false;
+std::string g_netDiag;   // 直近のネットワーク失敗の要約（"fetch: http_status=403" 等）
+
+void ULogImpl(int level, const std::string& msg)
+{
+    if (g_loggerReady)
+    {
+        if (level >= 3) Logger::Warn("{}", msg); else Logger::Info("{}", msg);
+        return;
+    }
+    PendingLogs().push_back({ level, msg });
+}
+template<typename... Args>
+void ULogInfo(spdlog::format_string_t<Args...> fmt, Args&&... args)
+{
+    ULogImpl(2, fmt::format(fmt, std::forward<Args>(args)...));
+}
+template<typename... Args>
+void ULogWarn(spdlog::format_string_t<Args...> fmt, Args&&... args)
+{
+    ULogImpl(3, fmt::format(fmt, std::forward<Args>(args)...));
+}
+
 std::wstring Widen(const std::string& s)
 {
     if (s.empty()) return {};
@@ -96,11 +125,12 @@ std::string FetchLatestTagViaRedirect(const std::string& owner, const std::strin
     HINTERNET hSession = WinHttpOpen(L"DX12Engine-Updater/1.0",
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!hSession) return {};
+    if (!hSession) { g_netDiag = "redirect: WinHttpOpen failed, winhttp_error=" + std::to_string(GetLastError()); return {}; }
     WinHttpSetTimeouts(hSession, 4000, 4000, 15000, 15000);
 
     std::string tag;
     HINTERNET hConnect = WinHttpConnect(hSession, L"github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+    if (!hConnect) g_netDiag = "redirect: WinHttpConnect failed, winhttp_error=" + std::to_string(GetLastError());
     if (hConnect)
     {
         HINTERNET hReq = WinHttpOpenRequest(hConnect, L"GET", path.c_str(), nullptr,
@@ -113,13 +143,19 @@ std::string FetchLatestTagViaRedirect(const std::string& owner, const std::strin
 
             BOOL ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
                 WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
-            if (ok) ok = WinHttpReceiveResponse(hReq, nullptr);
+            if (!ok) g_netDiag = "redirect: send failed, winhttp_error=" + std::to_string(GetLastError());
+            if (ok)
+            {
+                ok = WinHttpReceiveResponse(hReq, nullptr);
+                if (!ok) g_netDiag = "redirect: receive failed, winhttp_error=" + std::to_string(GetLastError());
+            }
 
             if (ok)
             {
                 DWORD status = 0, sz = sizeof(status);
                 WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                     WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX);
+                if (!(status >= 300 && status < 400)) g_netDiag = "redirect: unexpected http_status=" + std::to_string(status);
 
                 if (status >= 300 && status < 400)
                 {
@@ -156,12 +192,12 @@ bool UrlExists(const std::wstring& url)
     wchar_t path[4096] = {};
     uc.lpszHostName = host;  uc.dwHostNameLength = _countof(host);
     uc.lpszUrlPath  = path;  uc.dwUrlPathLength  = _countof(path);
-    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc)) return false;
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc)) { g_netDiag = "fetch: bad url"; return false; }
 
     HINTERNET hSession = WinHttpOpen(L"DX12Engine-Updater/1.0",
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!hSession) return false;
+    if (!hSession) { g_netDiag = "fetch: WinHttpOpen failed, winhttp_error=" + std::to_string(GetLastError()); return false; }
     WinHttpSetTimeouts(hSession, 4000, 4000, 15000, 15000);
 
     bool exists = false;
@@ -189,35 +225,6 @@ bool UrlExists(const std::wstring& url)
     }
     WinHttpCloseHandle(hSession);
     return exists;
-}
-
-// "vX.Y.Z" / "X.Y.Z" → 数値 3 要素（足りない分は 0）。
-void ParseSemver(const std::string& s, int out[3])
-{
-    out[0] = out[1] = out[2] = 0;
-    size_t i = 0;
-    while (i < s.size() && !(s[i] >= '0' && s[i] <= '9')) ++i;  // 先頭の 'v' 等を飛ばす
-    int idx = 0;
-    while (i < s.size() && idx < 3)
-    {
-        int v = 0; bool any = false;
-        while (i < s.size() && s[i] >= '0' && s[i] <= '9') { v = v * 10 + (s[i] - '0'); ++i; any = true; }
-        if (any) out[idx++] = v;
-        while (i < s.size() && !(s[i] >= '0' && s[i] <= '9')) ++i;
-    }
-}
-
-bool IsNewer(const std::string& latest, const std::string& current)
-{
-    int a[3], b[3];
-    ParseSemver(latest, a);
-    ParseSemver(current, b);
-    for (int i = 0; i < 3; ++i)
-    {
-        if (a[i] > b[i]) return true;
-        if (a[i] < b[i]) return false;
-    }
-    return false;
 }
 
 // HTTPS GET（リダイレクト追従）。outFile 指定時はファイルへ、未指定時は outBytes へ。status 200 のみ成功。
@@ -253,12 +260,20 @@ bool HttpsFetch(const std::wstring& url, std::vector<char>* outBytes, const std:
             const wchar_t* hdr = L"Accept: application/vnd.github+json\r\n";
             BOOL ok = WinHttpSendRequest(hReq, hdr, (DWORD)-1L,
                 WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
-            if (ok) ok = WinHttpReceiveResponse(hReq, nullptr);
+            if (!ok) g_netDiag = "fetch: send failed, winhttp_error=" + std::to_string(GetLastError());
+            if (ok)
+            {
+                ok = WinHttpReceiveResponse(hReq, nullptr);
+                if (!ok) g_netDiag = "fetch: receive failed, winhttp_error=" + std::to_string(GetLastError());
+            }
 
             DWORD status = 0, sz = sizeof(status);
             if (ok)
+            {
                 WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                     WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX);
+                if (status != 200) g_netDiag = "fetch: http_status=" + std::to_string(status);
+            }
 
             if (ok && status == 200)
             {
@@ -519,6 +534,17 @@ bool LaunchUpdaterBatch(const fs::path& srcDir, const fs::path& installDir, cons
 }
 } // namespace
 
+void Updater::FlushPendingLog()
+{
+    g_loggerReady = true;
+    auto& v = PendingLogs();
+    for (const auto& e : v)
+    {
+        if (e.level >= 3) Logger::Warn("{}", e.msg); else Logger::Info("{}", e.msg);
+    }
+    v.clear();
+}
+
 bool Updater::RunStartupCheck()
 {
     std::error_code ec;
@@ -533,33 +559,39 @@ bool Updater::RunStartupCheck()
     // 1) 最新タグを取得。api.github.com はレート制限の共有枯渇で無言で使えなくなることがあるため、
     //    まず github.com の releases/latest リダイレクトで確認する（レート制限を受けない）。
     //    それが失敗した場合のみ REST API にフォールバックする。
+    ULogInfo("Updater: startup check. current={} repo={}/{}", kEngineVersion, kUpdateRepoOwner, kUpdateRepoName);
+    g_netDiag.clear();
     std::string tag = FetchLatestTagViaRedirect(kUpdateRepoOwner, kUpdateRepoName);
+    if (!tag.empty()) ULogInfo("Updater: latest tag (releases/latest redirect) = {}", tag);
     std::string latestJson;  // フォールバック時のみ埋まる（後段のアセット探索でも再利用する）
 
     if (tag.empty())
     {
-        Logger::Info("Updater: redirect check failed. falling back to REST API.");
+        ULogInfo("Updater: redirect check failed ({}). falling back to REST API.", g_netDiag.empty() ? "no redirect/tag" : g_netDiag);
+        g_netDiag.clear();
         std::wstring apiUrl = L"https://api.github.com/repos/" +
             Widen(kUpdateRepoOwner) + L"/" + Widen(kUpdateRepoName) + L"/releases/latest";
         std::vector<char> body;
         if (!HttpsFetch(apiUrl, &body, nullptr) || body.empty())
         {
-            Logger::Info("Updater: no release info (offline / none / private / rate-limited). skip.");
+            ULogInfo("Updater: no release info (offline / none / private / rate-limited). skip. detail={}", g_netDiag.empty() ? "empty body" : g_netDiag);
             return false;
         }
         latestJson.assign(body.begin(), body.end());
         tag = JsonString(latestJson, "tag_name");
         if (tag.empty())
         {
-            Logger::Info("Updater: latest release has no tag_name. skip.");
+            ULogInfo("Updater: latest release has no tag_name. skip.");
             return false;
         }
     }
-    if (!IsNewer(tag, kEngineVersion))
+    if (!updatelogic::IsNewerRelease(tag, kEngineVersion))
     {
-        Logger::Info("Updater: up to date (current={}, latest={}).", kEngineVersion, tag);
+        ULogInfo("Updater: decision=no update (current={}, latest={}; not newer or unparsable).", kEngineVersion, tag);
         return false;
     }
+
+    ULogInfo("Updater: decision=newer release available (current={}, latest={}).", kEngineVersion, tag);
 
     // このタグへの適用を既に一度試みたのに、まだ古い版で動いている
     // = リリース zip 内の exe が版を据え置き（公開時の版上げ忘れ等）か、上書き処理の失敗
@@ -569,7 +601,7 @@ bool Updater::RunStartupCheck()
     bool retryingStuckUpdate = (ReadLastUpdateTag() == tag);
     if (retryingStuckUpdate)
     {
-        Logger::Warn("Updater: 更新 {} を適用済みのはずですが、実行中の版が {} のままです。"
+        ULogWarn("Updater: 更新 {} を適用済みのはずですが、実行中の版が {} のままです。"
                      "通知は継続し、再試行するかユーザーに確認します。", tag, kEngineVersion);
     }
 
@@ -598,14 +630,14 @@ bool Updater::RunStartupCheck()
     }
     if (assetUrl.empty())
     {
-        Logger::Warn("Updater: リリース {} に .zip がないためスキップします。", tag);
+        ULogWarn("Updater: リリース {} に .zip がないためスキップします。", tag);
         return false;
     }
 
     // この版は「飛ばす」と記録済みなら、もっと新しい版が出るまで案内しない。
     if (!updatelogic::ShouldPromptUpdate(tag, ReadSkippedTag()))
     {
-        Logger::Info("Updater: {} は「この版を飛ばす」で記録済みのため案内しません。", tag);
+        ULogInfo("Updater: {} は「この版を飛ばす」で記録済みのため案内しません。", tag);
         return false;
     }
 
@@ -645,13 +677,13 @@ bool Updater::RunStartupCheck()
     if (choice == updateui::Choice::SkipVersion)
     {
         WriteSkippedTag(tag);
-        Logger::Info("Updater: user skipped version {} (will ask again only for a newer version).", tag);
+        ULogInfo("Updater: user skipped version {} (will ask again only for a newer version).", tag);
         win.Destroy();
         return false;
     }
     if (choice != updateui::Choice::UpdateNow)
     {
-        Logger::Info("Updater: user postponed update to {}.", tag);
+        ULogInfo("Updater: user postponed update to {}.", tag);
         win.Destroy();
         return false;
     }
@@ -664,7 +696,7 @@ bool Updater::RunStartupCheck()
     // 失敗の通知。戻り値 true = もう一度やる。
     auto askRetry = [&](const char* detail) -> bool
     {
-        Logger::Warn("Updater: {}", detail);
+        ULogWarn("Updater: {}", detail);
         if (haveUi) return win.ShowError("更新できませんでした", detail) == updateui::Choice::Retry;
         MessageBoxW(nullptr, (Widen(detail) + L"\n通常起動します。").c_str(), L"Uno Engine アップデート", MB_OK | MB_ICONWARNING | MB_TOPMOST);
         return false;
@@ -680,7 +712,7 @@ bool Updater::RunStartupCheck()
 
         // ダウンロード（速度と残り時間は直近 3 秒の受信量から見積もる）
         std::wstring zipW = zip.wstring();
-        Logger::Info("Updater: downloading {} ...", assetUrl);
+        ULogInfo("Updater: downloading {} ...", assetUrl);
         updatelogic::RateTracker rate(3.0);
         LARGE_INTEGER qf, q0;
         QueryPerformanceFrequency(&qf);
@@ -739,7 +771,7 @@ bool Updater::RunStartupCheck()
     }
 
     win.Destroy();
-    Logger::Info("Updater: applying update to {}. exiting for restart.", tag);
+    ULogInfo("Updater: applying update to {}. exiting for restart.", tag);
     return true;  // 呼び出し側（main）は即終了する
 }
 
@@ -764,15 +796,15 @@ bool Updater::RunDemo(bool fail)
     updateui::UpdateWindow win;
     if (!win.Create(logoPath))
     {
-        Logger::Warn("Updater(demo): 更新の窓を作れませんでした。");
+        ULogWarn("Updater(demo): 更新の窓を作れませんでした。");
         return false;
     }
-    Logger::Info("Updater(demo): 更新の流れの見本を表示します（実際の更新は行いません）。");
+    ULogInfo("Updater(demo): 更新の流れの見本を表示します（実際の更新は行いません）。");
 
     const updateui::Choice choice = win.Prompt(kEngineVersion, nextVer, bodyMd, !bodyMd.empty(), false);
     if (choice != updateui::Choice::UpdateNow)
     {
-        Logger::Info("Updater(demo): 「{}」が選ばれました。通常どおり起動します。",
+        ULogInfo("Updater(demo): 「{}」が選ばれました。通常どおり起動します。",
                      choice == updateui::Choice::SkipVersion ? "この版を飛ばす" : "後で");
         win.Destroy();
         return false;
@@ -816,7 +848,7 @@ bool Updater::RunDemo(bool fail)
     win.SetApplying();
     for (ULONGLONG until = GetTickCount64() + 1200; GetTickCount64() < until; ) { win.Pump(); Sleep(16); }
     win.Destroy();
-    Logger::Info("Updater(demo): 見本の更新が終わりました（ファイルは変えていません）。");
+    ULogInfo("Updater(demo): 見本の更新が終わりました（ファイルは変えていません）。");
     return true;
 }
 } // namespace dx12e

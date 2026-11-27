@@ -152,6 +152,95 @@ bool ShouldPromptUpdate(const std::string& latest, const std::string& skipped)
     return relnotes::IsNewer(latest, skipped);
 }
 
+namespace
+{
+struct Semver
+{
+    long long n[3] = { 0, 0, 0 };
+    bool hasPre = false;
+    std::vector<std::string> pre;
+};
+
+bool IsDigits(const std::string& s)
+{
+    if (s.empty()) return false;
+    for (char c : s) if (c < '0' || c > '9') return false;
+    return true;
+}
+
+bool ParseSemverStrict(const std::string& in, Semver& out)
+{
+    std::string s = in;
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.erase(s.begin());
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) s.pop_back();
+    if (!s.empty() && (s[0] == 'v' || s[0] == 'V')) s.erase(s.begin());
+    const size_t plus = s.find('+');
+    if (plus != std::string::npos) s.erase(plus);
+    std::string core = s, pre;
+    const size_t dash = s.find('-');
+    if (dash != std::string::npos) { core = s.substr(0, dash); pre = s.substr(dash + 1); out.hasPre = true; if (pre.empty()) return false; }
+    size_t pos = 0; int idx = 0;
+    while (true)
+    {
+        const size_t dot = core.find('.', pos);
+        const std::string part = core.substr(pos, dot == std::string::npos ? std::string::npos : dot - pos);
+        if (!IsDigits(part) || part.size() > 9 || idx >= 3) return false;
+        out.n[idx++] = std::stoll(part);
+        if (dot == std::string::npos) break;
+        pos = dot + 1;
+    }
+    if (out.hasPre)
+    {
+        size_t p = 0;
+        while (true)
+        {
+            const size_t dot = pre.find('.', p);
+            const std::string id = pre.substr(p, dot == std::string::npos ? std::string::npos : dot - p);
+            if (id.empty()) return false;
+            for (char c : id)
+                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-')) return false;
+            out.pre.push_back(id);
+            if (dot == std::string::npos) break;
+            p = dot + 1;
+        }
+    }
+    return true;
+}
+
+// a と b の prerelease 比較（両方 hasPre の前提）。-1 / 0 / 1
+int ComparePre(const std::vector<std::string>& a, const std::vector<std::string>& b)
+{
+    const size_t n = a.size() < b.size() ? a.size() : b.size();
+    for (size_t i = 0; i < n; ++i)
+    {
+        const bool an = IsDigits(a[i]), bn = IsDigits(b[i]);
+        if (an && bn)
+        {
+            const long long x = a[i].size() > 9 ? 999999999LL : std::stoll(a[i]);
+            const long long y = b[i].size() > 9 ? 999999999LL : std::stoll(b[i]);
+            if (x != y) return x < y ? -1 : 1;
+        }
+        else if (an != bn) return an ? -1 : 1;     // 数字 < 英字
+        else if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
+    }
+    if (a.size() == b.size()) return 0;
+    return a.size() < b.size() ? -1 : 1;
+}
+} // namespace
+
+bool IsNewerRelease(const std::string& latest, const std::string& current)
+{
+    Semver a, b;
+    if (!ParseSemverStrict(latest, a) || !ParseSemverStrict(current, b)) return false;
+    for (int i = 0; i < 3; ++i)
+    {
+        if (a.n[i] != b.n[i]) return a.n[i] > b.n[i];
+    }
+    if (a.hasPre != b.hasPre) return !a.hasPre;      // 正式版 > prerelease
+    if (!a.hasPre) return false;
+    return ComparePre(a.pre, b.pre) > 0;
+}
+
 void RateTracker::Add(double nowSec, uint64_t doneBytes)
 {
     if (!m_s.empty() && (nowSec < m_s.back().t || doneBytes < m_s.back().b)) m_s.clear();   // 巻き戻り（再試行）

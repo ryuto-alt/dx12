@@ -41,6 +41,12 @@ BodyView FormatGithubBody(const std::string& markdown, int maxLines = 6);
 //   skipped が空 → 案内する / latest が skipped より新しい → 案内する / 同じか古い → 案内しない。
 bool ShouldPromptUpdate(const std::string& latest, const std::string& skipped);
 
+// 自動更新の「新しい版か」判定（semver 準拠の prerelease 対応）。
+//   "vX.Y.Z[-pre][+build]"。同じ数字なら prerelease < 正式版（3.0.0-pre < 3.0.0 < 3.0.1）。
+//   prerelease 同士は semver の識別子規則（数字は数値比較・数字 < 英字・短い方が小さい）。+build は無視。
+//   どちらかが不正（空・数字なし・余計な文字）なら false。同じ版も false。
+bool IsNewerRelease(const std::string& latest, const std::string& current);
+
 // ---- 進捗 ----
 // 直近 windowSec 秒の受信量から速度（B/s）を出す。時刻は呼び出し側が渡す（テスト可能）。
 class RateTracker

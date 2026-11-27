@@ -6,6 +6,7 @@
 #include "core/ApplicationInternal.h"
 #include "renderer/FrameConstants.h"
 #include "core/SplashScreen.h"   // 直接 include（ApplicationInternal.h 経由に頼らない。W05-01）
+#include "core/Updater.h"        // FlushPendingLog（Logger 前の更新確認ログの書き出し）
 #include "ecs/ParticleOneShot.h"   // ワンショットの寿命・再生（W1-A12）
 #include "core/AtomicFileJson.h"
 #include "core/OffscreenShot.h"   // --view-size（offshot::Cli）
@@ -73,6 +74,7 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
 {
     // ロガー初期化
     Logger::Init();
+    Updater::FlushPendingLog();   // Logger 前に走った更新確認のログをここで書き出す
     // 再帰削除を断ったら必ずログに残す（2026-10-02 の C ドライブ再帰削除の再発防止。src/core/SafeRemove.h）
     saferm::SetRefusalHook([](const std::string& msg) { Logger::Error("{}", msg); });
     m_isGameMode = gameMode;

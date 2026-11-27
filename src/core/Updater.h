@@ -19,6 +19,10 @@ public:
     // 起動時アップデートチェック。更新を開始して本体を終了すべきなら true。
     static bool RunStartupCheck();
 
+    // RunStartupCheck は Logger 起動前に走るため、その間の "Updater:" ログは内部に保留している。
+    // Logger::Init の直後に 1 度呼ぶと保留分をログへ書き出し、以後は直接ログに書く。
+    static void FlushPendingLog();
+
     // 更新の流れの見本（--demo-update[=error]）。本物の案内窓で 案内 → ダウンロード → 展開 → 適用 を
     // 模擬的に動かすだけで、ネットワークにもファイルにも一切触れない。fail=true なら途中で失敗させて
     // 「もう一度 / このまま起動」も見せる。「今すぐ更新」で最後まで進んだら true（呼び出し側が更新内容の画面を出す）。
