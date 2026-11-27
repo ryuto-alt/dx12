@@ -90,6 +90,9 @@ if (Test-Path (Join-Path $src 'D3D12')) {
     robocopy (Join-Path $src 'D3D12') (Join-Path $dir 'D3D12') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
 }
 robocopy (Join-Path $root 'assets') (Join-Path $dir 'assets') /MIR /XF 'splash_d.*' /NFL /NDL /NJH /NJS /NP | Out-Null
+# UI 書体（IBM Plex）。assets の /MIR では入らないので build 出力 / third_party から足す（DF-W1-R1B-01）。/MIR の後に呼ぶ。
+Import-Module (Join-Path $PSScriptRoot 'lib\UiFonts.psm1') -Force
+Copy-DxUiFonts -BuildDir $src -RepoRoot $root -InstanceDir $dir
 # UI 書体（IBM Plex）。assets/ の /MIR では入らない（POST_BUILD が build 側の exe 隣へ置くだけ）ので、build 出力 → 無ければ third_party のサブセットを assets/editor/fonts/ui へ足す。
 # FindUiFontFile は exe 隣の assets/editor/fonts/ui を最初に見る。無いと旧書体へ縮退し、UI ゴールデン・UI テストが旧書体で撮れる（DF-W1-R1A-01）。
 $uiFontDst = Join-Path (Join-Path $dir 'assets') 'editor\fonts\ui'

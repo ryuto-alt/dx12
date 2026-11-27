@@ -109,13 +109,9 @@ if ($Action -eq 'run') {
         robocopy $src $instDir DX12Engine.exe GameRuntime.exe gh.exe *.dll /NFL /NDL /NJH /NJS /NP | Out-Null
         robocopy (Join-Path $src 'shaders') (Join-Path $instDir 'shaders') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
         robocopy (Join-Path $root 'assets') (Join-Path $instDir 'assets') /MIR /XF 'splash_d.*' /NFL /NDL /NJH /NJS /NP | Out-Null
-        # UI 書体（IBM Plex）。assets/ の /MIR では入らない（POST_BUILD が build 側の exe 隣へ置くだけ）ので、build 出力 → 無ければ third_party のサブセットを assets/editor/fonts/ui へ足す。
-        # FindUiFontFile は exe 隣の assets/editor/fonts/ui を最初に見る。無いと旧書体へ縮退し、UI ゴールデン・UI テストが旧書体で撮れる（DF-W1-R1A-01）。
-        $uiFontDst = Join-Path (Join-Path $instDir 'assets') 'editor\fonts\ui'
-        $uiFontSrc = Join-Path $src 'assets\editor\fonts\ui'
-        New-Item -ItemType Directory -Force $uiFontDst | Out-Null
-        if (Test-Path $uiFontSrc) { robocopy $uiFontSrc $uiFontDst *.ttf /NFL /NDL /NJH /NJS /NP | Out-Null }
-        else { foreach ($g in 'ibm-plex','plemoljp','noto-sans-jp') { $gs = Join-Path $root "third_party\fonts\$g\subset"; if (Test-Path $gs) { robocopy $gs $uiFontDst *.ttf /NFL /NDL /NJH /NJS /NP | Out-Null } } }
+        # UI 書体（IBM Plex）。assets の /MIR の後に足す（DF-W1-R1A-01 / DF-W1-R1B-01）。
+        Import-Module (Join-Path (Split-Path $PSScriptRoot -Parent) 'lib\UiFonts.psm1') -Force
+        Copy-DxUiFonts -BuildDir $src -RepoRoot $root -InstanceDir $instDir
         robocopy (Join-Path $root 'shaders') (Join-Path $instDir 'shaders-src') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
     }
     if (-not (Test-Path $exe)) { Write-Host "[dogfood] インスタンスのコピーを作れません: $instDir"; exit 4 }

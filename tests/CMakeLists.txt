@@ -421,6 +421,14 @@ if(COMMAND uno_agility_test_exe)
         COMMAND AgilityPolicyCheck $<TARGET_FILE:DX12Engine> $<TARGET_FILE:GameRuntime>)
     set_tests_properties(AgilityVersionPolicy PROPERTIES TIMEOUT 60)
 
+    # UiFontsCopy（GPU 不要 / DF-W1-R1B-01）: engine_instance.ps1 と dogfood/run.ps1 が assets の /MIR の後に UI 書体を足す。
+    find_program(DX12_PWSH_EXE pwsh)
+    if(DX12_PWSH_EXE)
+        add_test(NAME UiFontsCopy
+            COMMAND ${DX12_PWSH_EXE} -NoProfile -File ${CMAKE_CURRENT_SOURCE_DIR}/ui_fonts_copy_test.ps1 -RepoRoot ${CMAKE_SOURCE_DIR})
+        set_tests_properties(UiFontsCopy PROPERTIES TIMEOUT 60)
+    endif()
+
     # AgilityGuardNegative（gpu）: AgilityTestGuard が実際に落とす（D3D12\ 無しで 98、継承した UNO_DEBUG_LAYER_FAILED は無視）。
     find_program(DX12_PWSH_EXE pwsh)
     if(DX12_PWSH_EXE)
