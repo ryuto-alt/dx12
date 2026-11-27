@@ -882,6 +882,16 @@ void Application::RegisterMcpEditorMethods()
                 //   既にあるので、それを借りて往復の間を凍らせる。
                 //   ★止めるのはシミュレーションだけ。描画も MCP も動き続けるので、
                 //     この間にスクショも取れるし設定も読める。
+                // DF-W1-R1B-03 続き: エディタの配置エミッタ（ParticleEmitter）は実 dt で放出・前進していて、ここへ来るまでの間に使った
+                //   乱数の数と端数の放出量が実行ごとに違う。決定論ステップの開始で粒子・乱数列・端数を初期へ戻し、
+                //   「同じ初期状態 + 同じフレーム数」にする（taa_torture の火花が別起動でビット一致しなかった）。Play 中の粒子には触れない。
+                if (m_particleSystem && m_scene && m_engineMode == EngineMode::Editor && !m_isGameMode)
+                {
+                    m_particleSystem->ResetForDeterministicStep();
+                    auto& peReg = m_scene->GetRegistry();
+                    for (auto pe : peReg.view<ParticleEmitter>())
+                        for (ParticleLayer& l : peReg.get<ParticleEmitter>(pe).layers) l._emitAccum = 0.0f;
+                }
                 if (m_editorCtx) m_editorCtx->paused = false;   // これから N フレーム進める
                 m_mcpStepHold = params.value("hold", true);
                 float dt = params.value("dt", 1.0f / 60.0f);

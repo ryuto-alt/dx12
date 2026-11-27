@@ -149,6 +149,9 @@ public:
     void TrailPoint(u64 id, const DirectX::XMFLOAT3& pos, const TrailParams& tp);
     void Update(f32 dt);
     void Clear();
+    // 決定論ステップ（step_frames deterministic:true）の開始用: 粒子を消し、乱数列も初期シードへ戻す。
+    // Clear() だけだと、実 dt で回っていた間に使った乱数の数（= 放出した粒子の数）が撮影ごとに違い、火花の絵がずれる。
+    void ResetForDeterministicStep() { Clear(); m_rng.seed(1337u); }
 
     // light=true の生存粒子から明るい順に最大 maxCount 個を返す（forward のポイントライト空き枠用）。
     u32 CollectLights(u32 maxCount, LightInfo* out) const;
