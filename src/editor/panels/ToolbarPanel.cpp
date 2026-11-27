@@ -1,4 +1,5 @@
 #include "editor/panels/ToolbarPanel.h"
+#include "gui/UiVersionText.h"
 #include "core/VirtualGuard.h"
 #include "gui/VirtualInputImGui.h"   // dx12_imgui_find 用アンカー   // 仮想入力モード中は ShellExecute / ダイアログを実行しない
 #include "editor/EditorContext.h"
@@ -396,7 +397,7 @@ void ToolbarPanel::Render(bool isPlaying,
             // 未保存なら先頭に * を出す（エディタの慣習。ここが唯一の常時見える手掛かり）
             if (ctx.IsSceneDirty()) title = "*" + title;
             // 版は Version.cpp が単一ソース。題字の右に薄く添える（上段のロゴ + 題字で 1 か所にまとめた）。
-            const std::string ver = std::string("v") + kEngineVersion;
+            const std::string ver = std::string("v") + ui::DisplayEngineVersion();   // 決定論モードは固定（UI ゴールデン）
             const ImVec2 ts = ImGui::CalcTextSize(title.c_str());
             const ImVec2 vs = ImGui::CalcTextSize(ver.c_str());
             const float totalW = ts.x + ui::Px(10.0f) + vs.x;

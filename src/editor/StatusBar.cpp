@@ -1,4 +1,5 @@
 #include "editor/StatusBar.h"
+#include "gui/UiVersionText.h"
 #include "editor/EditorChromeLogic.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
@@ -282,7 +283,7 @@ void RenderGraphite(const Input& in)
         s.value = (det || g_probe.gpuName.empty()) ? std::string() : g_probe.gpuName;
         segs.push_back(s);
     }
-    { Seg s; s.label = ""; s.priority = 7; s.value = chrome::DrawingNumber(kEngineVersion); segs.push_back(s); }
+    { Seg s; s.label = ""; s.priority = 7; s.value = chrome::DrawingNumber(ui::DisplayDrawingVersion()); segs.push_back(s); }
 
     const float cellW = ui::Px(5.0f), cellH = ui::Px(6.0f);
     const float gapIn = ui::Px(6.0f), gapSeg = ui::Px(20.0f);

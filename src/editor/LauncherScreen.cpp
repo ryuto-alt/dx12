@@ -6,6 +6,7 @@
 //   ・動きは指数補間（launcher::SmoothTo）と臨界減衰スプリング。linear は使わない。設定でアニメを切ると即座に目標値へ。
 //   ・重い処理（git/gh の存在確認・GitHub ログイン確認・クローン）はワーカースレッド。画面は止めない。
 #include "editor/LauncherScreen.h"
+#include "gui/UiVersionText.h"
 #include "editor/UiWidgets.h"
 #include "gui/UiClock.h"
 #include "editor/EditorTheme.h"
@@ -950,7 +951,7 @@ void DrawNav(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float navW
             dl->AddRectFilled(lp, ImVec2(lp.x + logo, lp.y + logo), U(th::Bg2), logo * 0.22f);
         DText(FBold(), 20.0f, ImVec2(lp.x + logo + P(12.0f), lp.y + P(1.0f)), U(White()), kEngineName);
         char ver[48];
-        std::snprintf(ver, sizeof(ver), "v%s", kEngineVersion);
+        std::snprintf(ver, sizeof(ver), "v%s", ui::DisplayEngineVersion());
         DText(FMono(), 12.5f, ImVec2(lp.x + logo + P(12.0f), lp.y + P(24.0f)), U(th::TextDim), ver);
     }
 
@@ -2265,7 +2266,7 @@ void DrawNewsTab(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float 
                 cdl->AddImageRounded(static_cast<ImTextureID>(host.logo), lp, ImVec2(lp.x + logo, lp.y + logo), ImVec2(0, 0), ImVec2(1, 1), U(White()), logo * 0.22f);
             DText(FBold(), 20.0f, ImVec2(lp.x + logo + P(16.0f), top + P(22.0f)), U(White()), kEngineName);
             char ver[64];
-            std::snprintf(ver, sizeof(ver), "バージョン %s", kEngineVersion);
+            std::snprintf(ver, sizeof(ver), "バージョン %s", ui::DisplayEngineVersion());
             DText(FMono(), 13.5f, ImVec2(lp.x + logo + P(16.0f), top + P(50.0f)), U(th::TextDim), ver);
             const std::string stat = std::string("GitHub: ") + (s.ghUser.empty() ? "未ログイン" : ("@" + s.ghUser));
             DText(FBody(), 12.5f, ImVec2(lp.x + logo + P(16.0f), top + P(72.0f)), U(th::TextFaint), stat.c_str());
