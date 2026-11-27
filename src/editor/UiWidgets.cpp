@@ -1006,7 +1006,7 @@ void PlayFrame(ImDrawList* dl, ImVec2 mn, ImVec2 mx, bool paused)
     const float K = std::max(1.0f, std::floor(th::KeylinePx() + 0.5f));
     const float F = std::max(1.0f, std::floor(th::PlayFramePx() + 0.5f));
     const ImU32 cFrame = sp.gg ? Col(sp.gg->chrome.playFrame) : Col(th::Accent);
-    const ImU32 cKey   = sp.gg ? Col(sp.gg->chrome.playKeyline) : IM_COL32(10, 10, 9, 217);
+    const ImU32 cKey   = sp.gg ? Col(sp.gg->chrome.playKeyline) : ColA(th::Bg0, 0.85f);
     const float x0 = std::floor(mn.x + 0.5f), y0 = std::floor(mn.y + 0.5f);
     const float x1 = std::floor(mx.x + 0.5f), y1 = std::floor(mx.y + 0.5f);
     const float dashOn = std::max(2.0f, std::floor(Px(10.0f) + 0.5f)), dashOff = std::max(2.0f, std::floor(Px(6.0f) + 0.5f));
