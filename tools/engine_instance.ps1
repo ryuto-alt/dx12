@@ -90,6 +90,13 @@ if (Test-Path (Join-Path $src 'D3D12')) {
     robocopy (Join-Path $src 'D3D12') (Join-Path $dir 'D3D12') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
 }
 robocopy (Join-Path $root 'assets') (Join-Path $dir 'assets') /MIR /XF 'splash_d.*' /NFL /NDL /NJH /NJS /NP | Out-Null
+# UI 書体（IBM Plex）。assets/ の /MIR では入らない（POST_BUILD が build 側の exe 隣へ置くだけ）ので、build 出力 → 無ければ third_party のサブセットを assets/editor/fonts/ui へ足す。
+# FindUiFontFile は exe 隣の assets/editor/fonts/ui を最初に見る。無いと旧書体へ縮退し、UI ゴールデン・UI テストが旧書体で撮れる（DF-W1-R1A-01）。
+$uiFontDst = Join-Path (Join-Path $dir 'assets') 'editor\fonts\ui'
+$uiFontSrc = Join-Path $src 'assets\editor\fonts\ui'
+New-Item -ItemType Directory -Force $uiFontDst | Out-Null
+if (Test-Path $uiFontSrc) { robocopy $uiFontSrc $uiFontDst *.ttf /NFL /NDL /NJH /NJS /NP | Out-Null }
+else { foreach ($g in 'ibm-plex','plemoljp','noto-sans-jp') { $gs = Join-Path $root "third_party\fonts\$g\subset"; if (Test-Path $gs) { robocopy $gs $uiFontDst *.ttf /NFL /NDL /NJH /NJS /NP | Out-Null } } }
 # HLSL ソース（配布版の shaders-src/ と同じ置き場）。マテリアルグラフ（GraphMaterialSystem）が ForwardGraph.hlsl などを実行時に DXC でコンパイルする。
 # exe 隣に assets/ があると「配布レイアウト」とみなされ、ソースの場所は exe 隣の shaders-src/ になる。
 robocopy (Join-Path $root 'shaders') (Join-Path $dir 'shaders-src') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null

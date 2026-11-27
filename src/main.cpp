@@ -675,7 +675,7 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                         if (argv[i][9] == L'=') value = toUtf8(argv[i] + 10);
                         else if (i + 1 < argc)  value = toUtf8(argv[++i]);
                         if (value == "legacy")    dx12e::theme::g_uiFontLegacy = true;
-                        else if (value == "plex") dx12e::theme::g_uiFontLegacy = false;
+                        else if (value == "plex") { dx12e::theme::g_uiFontLegacy = false; dx12e::theme::g_uiFontPlexRequired = true; }
                         else OutputDebugStringA(("--ui-font の値が不正です（legacy | plex）: " + value + "\n").c_str());
                     }
                     else if (wcscmp(argv[i], L"--viewport-aspect") == 0 && i + 1 < argc)

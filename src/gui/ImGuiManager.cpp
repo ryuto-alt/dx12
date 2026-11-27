@@ -9,6 +9,7 @@
 #include "core/WindowTitleBar.h"   // ダークタイトルバー（W1-A7）
 #include "gui/ImGuizmo.h"
 #include <vector>
+#include <stdexcept>
 #include <set>
 #include <unordered_map>
 #include <algorithm>
@@ -405,6 +406,11 @@ bool LoadEditorFonts(ImGuiIO& io)
     // W1-A14: 既定は IBM Plex（--ui-font legacy で旧書体を強制。Plex の資産が無いときも旧書体へ戻す）。
     g_plexFonts = false;
     if (!g_uiFontLegacy && LoadPlexFonts(io)) return true;
+    if (!g_uiFontLegacy && g_uiFontPlexRequired)
+    {
+        Logger::Error("--ui-font plex が指定されたが IBM Plex の書体が読み込めません。旧書体へは縮退せず停止します");
+        throw std::runtime_error("--ui-font plex: IBM Plex の書体ファイルが見つかりません");
+    }
     const float base = size::kFontBase;
 
     const FontSrc latin     = FirstExisting({ {WinFontPath("segoeui.ttf")} });

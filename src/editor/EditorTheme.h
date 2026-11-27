@@ -42,6 +42,8 @@ inline int  g_pendingVariant = -1;
 // g_plexFonts   : ImGuiManager が IBM Plex の書体一式を読み込めたとき true（FontSizeBase と行高の決め方が変わる）。
 inline bool g_uiFontLegacy = false;
 inline bool g_plexFonts    = false;
+// g_uiFontPlexRequired: --ui-font plex を明示した。Plex が見つからないとき旧書体へ黙って縮退せず、エラーで止める（ゴールデン・UI テストを旧書体で撮らないため）。
+inline bool g_uiFontPlexRequired = false;
 // --theme-variant を明示した（= 保存済みの設定を読まない）。
 inline bool g_variantExplicit = false;
 inline void RequestVariant(Variant v) { g_pendingVariant = static_cast<int>(v); }

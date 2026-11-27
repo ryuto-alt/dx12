@@ -1,0 +1,20 @@
+# DF-W1-R1A-01: engine_instance.ps1 / dogfood/run.ps1 が、インスタンスの assets/editor/fonts/ui へ IBM Plex を置くこと
+# （置かないと FindUiFontFile が見つけられず旧書体へ縮退する）。--ui-font plex 明示時は縮退せずエラーにすること。
+# 使い方: cmake -DREPO_ROOT=<リポジトリ> -P ui_font_instance_check.cmake
+foreach(_f tools/engine_instance.ps1 tools/dogfood/run.ps1)
+    file(READ "${REPO_ROOT}/${_f}" _s)
+    string(FIND "${_s}" [=[editor\fonts\ui]=] _p)
+    if(_p EQUAL -1)
+        message(FATAL_ERROR "${_f}: インスタンスの assets/editor/fonts/ui へ書体を置く処理が無い")
+    endif()
+endforeach()
+file(READ "${REPO_ROOT}/src/gui/ImGuiManager.cpp" _im)
+string(FIND "${_im}" "g_uiFontPlexRequired" _p)
+if(_p EQUAL -1)
+    message(FATAL_ERROR "ImGuiManager.cpp: --ui-font plex 明示時のハードエラーが無い")
+endif()
+file(READ "${REPO_ROOT}/src/main.cpp" _mn)
+string(FIND "${_mn}" "g_uiFontPlexRequired = true" _p)
+if(_p EQUAL -1)
+    message(FATAL_ERROR "main.cpp: --ui-font plex で g_uiFontPlexRequired を立てていない")
+endif()
