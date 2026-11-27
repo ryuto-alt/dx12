@@ -169,6 +169,28 @@ void TestWiring()
 #endif
 }
 
+// DF-W1-R1B-03: 決定論撮影の開始は RT 影 / RT 反射 / DDGI の履歴も捨て、乱数のシードと DDGI の予算を固定する（配線の回帰）。
+void TestDeterministicCaptureWiring()
+{
+#ifdef UI_LINT_ROOT
+    const fs::path root = fs::path(UI_LINT_ROOT) / "src";
+    const std::string editor = ReadAll(root / "core" / "mcp" / "ApplicationMcpEditor.cpp");
+    const std::string shot   = ReadAll(root / "core" / "ApplicationOffscreenShot.cpp");
+    const std::string pipe   = ReadAll(root / "core" / "ApplicationPipeline.cpp");
+    const std::string render = ReadAll(root / "core" / "ApplicationRender.cpp");
+    const std::string ddgi   = ReadAll(root / "renderer" / "DdgiVolume.cpp");
+    CHECK(!editor.empty() && !shot.empty() && !pipe.empty() && !render.empty() && !ddgi.empty());
+    auto count = [](const std::string& h, const std::string& n) { size_t c = 0, p = 0; while ((p = h.find(n, p)) != std::string::npos) { ++c; p += n.size(); } return c; };
+    CHECK(count(editor, "BeginDeterministicHistory();") == 2);   // screenshot_final の決定論 2 経路
+    CHECK(count(shot, "BeginDeterministicHistory();") == 1);     // オフスクリーン撮影
+    CHECK(pipe.find("InvalidateShadowHistory()") != std::string::npos);
+    CHECK(pipe.find("m_ddgi->ResetForDeterministicCapture()") != std::string::npos);
+    CHECK(render.find("m_ddgi->SetDeterministic(m_deterministicCapture)") != std::string::npos);
+    CHECK(render.find("(taaActive && !m_deterministicCapture)") != std::string::npos);
+    CHECK(ddgi.find("if (m_deterministic) m_budget = total;") != std::string::npos);
+#endif
+}
+
 // 未応答の遅延応答の数え上げ（FU-E-15）
 void TestPendingReplies()
 {
@@ -209,6 +231,7 @@ int main()
     TestCombine();
     TestStepFramesUnchanged();
     TestWiring();
+    TestDeterministicCaptureWiring();
     TestPendingReplies();
     if (g_fail) { std::printf("frame_throttle_test: %d failure(s)\n", g_fail); return 1; }
     std::printf("frame_throttle_test: OK\n");

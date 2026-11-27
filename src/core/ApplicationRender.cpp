@@ -5580,6 +5580,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     {
         // 前方向 = ビュー行列（LH・行優先）の第 3 列。窓を地面寄りへ置く地面レイが使う。
         const XMFLOAT3 viewFwd{view.view._13, view.view._23, view.view._33};
+        m_ddgi->SetDeterministic(m_deterministicCapture);   // DF-W1-R1B-03: 撮影中は GPU 時間の実測で更新プローブ数を決めない
         m_ddgi->PlanFrame(m_scene->GetDdgiSettings(), m_scene->GetGiSettings().mode == GiMode::New, viewPos, viewFwd,
                           m_gpuTimer ? m_gpuTimer->GetMs(GpuTimer::Ddgi) : 0.0f);
     }
@@ -6178,7 +6179,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             si.zFar     = viewFar;
             si.width    = rW;
             si.height   = rH;
-            si.frameSeq = taaActive ? static_cast<u32>(m_perfTotalFrames & 0xFFFFull) : 0u;
+            si.frameSeq = (taaActive && !m_deterministicCapture) ? static_cast<u32>(m_perfTotalFrames & 0xFFFFull) : 0u;
             SsaoGeneratePass ssaoPass(si);
             ssaoPass.Execute(passCtx);
             aoSrv = ssaoPass.ResultSrv();
@@ -6241,7 +6242,8 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             rd.vpLeft = 0; rd.vpTop = 0; rd.vpW = rW; rd.vpH = rH;
             rd.frameIndex  = frameIndex;
             // 時間ディザは TAA が有効なときだけ回す（無効時に回すとチラつくだけ。PCSS と同じ方針）。
-            rd.frameJitter = taaActive
+            //   決定論キャプチャ中は 0 に固定（DF-W1-R1B-03: 影デノイザの時間ディザが 2 回の撮影でずれていた）。
+            rd.frameJitter = (taaActive && !m_deterministicCapture)
                 ? std::fmod(static_cast<f32>(m_perfTotalFrames & 0xFFFFull) * 0.61803398875f, 1.0f)
                 : 0.0f;
             rd.debugRange  = m_renderDebugDepthRange;
@@ -6430,7 +6432,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         // ★太陽の PCSS が OFF でも位相は回す: ローカルライトの柔らかい影（Lighting.hlsli の
         //   SamplePoint/SpotShadowSoft）が同じ .z で円盤を回して TAA に均させる（2026-11-06）。
         //   太陽側は .x = 0 なら .z を読まないので、ここを緩めても太陽の絵は変わらない。
-        if (pcss.temporalDither && taaActive && !viewOrtho)
+        if (pcss.temporalDither && taaActive && !viewOrtho && !m_deterministicCapture)
             phase = std::fmod(static_cast<f32>(m_perfTotalFrames & 0xFFFFull) * 0.61803398875f, 1.0f);
         fc.pcssParams = {
             pcssOn ? (std::max)(pcss.lightTanAngle, 1e-4f) : 0.0f,

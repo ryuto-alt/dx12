@@ -169,6 +169,14 @@ public:
     bool MatchesGrid(const DdgiSettings& s) const;
     // 履歴を捨てる（シーン切替 / 設定変更）。次の更新で hysteresis 無しで埋め直す。
     void InvalidateHistory() { m_historyValid = false; m_requestResetAll = true; }
+    // ---- 決定論キャプチャ（DF-W1-R1B-03）----
+    // 撮影の収束フレームのあいだ true にする（PlanFrame の前に毎フレーム）。GPU 時間の実測で決まる予算（= 更新プローブ数）と、
+    // 窓の中心のなめらかな追従（15%/フレーム）を使わず、「毎回全プローブを更新・窓は目標へ即座に」にして、
+    // 同じ入力なら同じプローブの値になるようにする（そうしないと撮るたびに GPU の速さで絵がずれる）。
+    void SetDeterministic(bool on) { m_deterministic = on; }
+    // 決定論撮影の開始時: 履歴を捨てたうえで、前の撮影やカメラの動きが残らないよう計画の状態（地面レイの読み戻し・窓のずらし・
+    // ラウンドロビンの位置）も初期値へ戻す。
+    void ResetForDeterministicCapture();
 
     // ---- GI S4: カメラ追従のスクロール格子 + 2 カスケード / 更新の間引き ----
     // フレームで 1 回、b1 を書く前に呼ぶ（主ビュー）。窓をカメラへ合わせ（はみ出した列だけ履歴を捨てる印を立てる）、
@@ -294,6 +302,7 @@ private:
     bool m_hitPlanValid = false;     // 今フレームの Update が更新計画バッファを書いた（RT 反射が DDGI を引いてよい）
     u32  m_hitPlanRing  = 0;
     bool m_requestResetAll = false;  // InvalidateHistory が呼ばれた
+    bool m_deterministic = false;    // 決定論キャプチャ中（SetDeterministic）
     u32  m_planCascades = 1;
     int  m_counts[3] = {1, 1, 1};    // 1 カスケードの格子数
     ddgi::Window m_win[kMaxCascades];

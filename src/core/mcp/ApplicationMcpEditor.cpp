@@ -269,7 +269,7 @@ void Application::RegisterMcpEditorMethods()
                 //   位相を固定しただけでは「ピンポンの偶奇」と「撮る前に何フレーム回っていたか」で
                 //   結果がわずかに残るので（実測 240 フレーム回しても 1% 残った）、
                 //   **同じ初期状態 + 同じフレーム数** にして完全に再現させる。
-                InvalidateTemporalHistory();
+                BeginDeterministicHistory();   // DF-W1-R1B-03: RT 影 / 反射 / DDGI の履歴も初期値へ
                 m_deterministicFramesLeft = std::clamp(params.value("settleFrames", 8), 1, 240) + iblWait;
                 m_deterministicCapture    = true;
                 isDeferred = true;
@@ -349,7 +349,7 @@ void Application::RegisterMcpEditorMethods()
                 //   位相を固定しただけでは「ピンポンの偶奇」と「撮る前に何フレーム回っていたか」で
                 //   結果がわずかに残るので（実測 240 フレーム回しても 1% 残った）、
                 //   **同じ初期状態 + 同じフレーム数** にして完全に再現させる。
-                InvalidateTemporalHistory();
+                BeginDeterministicHistory();   // DF-W1-R1B-03: RT 影 / 反射 / DDGI の履歴も初期値へ
                 m_deterministicFramesLeft = std::clamp(params.value("settleFrames", 8), 1, 240) + iblWait;
                 m_deterministicCapture    = true;
             }

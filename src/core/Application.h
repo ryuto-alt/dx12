@@ -963,6 +963,8 @@ private:
     // false で bias なし(カメラの深度プリパス)。RecreateShadowPsos / RecreateDepthPrepassPsos が呼ぶ。
     void RecreateDepthMaskPsos(bool forShadow);
     void RecreateVelocityPsos();         // m_velocityPSO / Inst / Skinned（深度+速度プリパス）
+    // 決定論撮影の開始: InvalidateTemporalHistory に加え、RT 影 / RT 反射のデノイザ履歴と DDGI の計画状態も初期値へ戻す（DF-W1-R1B-03）。
+    void BeginDeterministicHistory();
     void InvalidateTemporalHistory(bool includeDdgi = true);    // TAA 履歴 + 前フレーム行列を捨てる（シーン切替/Play遷移/リサイズ）
 
     // ---- レンダー解像度と表示解像度の分離（#16）----

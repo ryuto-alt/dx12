@@ -164,7 +164,7 @@ void Application::ServiceOffscreenShot()
         fs.offApplied = true;
         if (fs.deterministic)
         {
-            InvalidateTemporalHistory();
+            BeginDeterministicHistory();   // DF-W1-R1B-03
             m_deterministicFramesLeft = fs.offSettle;
             m_deterministicCapture    = true;
         }

@@ -602,6 +602,15 @@ void DdgiVolume::BuildList(const DdgiSettings& s)
         m_hyst[c] = c < nc ? ddgi::EffectiveHysteresis(h, perCasc, sp.k[c]) : m_hyst[0];
 }
 
+void DdgiVolume::ResetForDeterministicCapture()
+{
+    InvalidateHistory();
+    m_groundHits = ddgi::GroundHits{};
+    for (u32 f = 0; f < kPlanRing; ++f) m_groundPending[f] = false;   // 飛行中の読み戻しは前のカメラのもの。読まない
+    for (auto& o : m_anchorOffset) o[0] = o[1] = o[2] = 0.0f;
+    for (auto& cu : m_cursor) cu = 0;
+}
+
 void DdgiVolume::PlanFrame(const DdgiSettings& s, bool giNew, const XMFLOAT3& cam, const XMFLOAT3& camFwd,
                            float lastGpuMs)
 {
@@ -674,7 +683,7 @@ void DdgiVolume::PlanFrame(const DdgiSettings& s, bool giNew, const XMFLOAT3& ca
             {
                 const float target = anchor[a] - camv[a];
                 float& off = m_anchorOffset[c][a];
-                off += (target - off) * 0.15f;
+                off = m_deterministic ? target : off + (target - off) * 0.15f;   // 決定論撮影は即座に目標へ（追従の途中経過を絵に残さない）
                 if (target == 0.0f && std::fabs(off) < 1.0e-3f) off = 0.0f;   // 地上に戻ったら厳密に 0（従来と同じ窓）
                 pos[a] = camv[a] + off;
             }
@@ -701,7 +710,7 @@ void DdgiVolume::PlanFrame(const DdgiSettings& s, bool giNew, const XMFLOAT3& ca
 
     // ---- 予算: GPU 時間の実測（kLag フレーム遅れ）から 1 プローブの費用を見積もり、更新するプローブ数を決める ----
     constexpr u32 kLag = 3;   // GpuTimer::kFrames
-    if (lastGpuMs > 0.0f)
+    if (lastGpuMs > 0.0f && !m_deterministic)
     {
         const u32 cnt = m_countHist[(m_planSeq - kLag) & 7u];
         if (cnt > 0)
@@ -711,7 +720,8 @@ void DdgiVolume::PlanFrame(const DdgiSettings& s, bool giNew, const XMFLOAT3& ca
         }
     }
     if (m_budget == 0) m_budget = total;
-    m_budget = ddgi::NextProbeBudget(m_budget, m_costPerProbe, std::max(s.budgetMs, 0.05f),
+    if (m_deterministic) m_budget = total;   // 実測の GPU 時間で間引かない（毎回全プローブ）
+    else m_budget = ddgi::NextProbeBudget(m_budget, m_costPerProbe, std::max(s.budgetMs, 0.05f),
                                      std::min<u32>(total, 64u), total);
 
     // ---- ライトグリッドの置き場所（窓の和 + 1 セルの余白。セルの大きさ = 最も粗い間隔）----

@@ -599,6 +599,16 @@ bool Application::ScreenSpaceViewSupported() const
     return !(m_editorCtx && m_editorCtx->view2D) && m_camera && !m_camera->IsOrthographic();
 }
 
+void Application::BeginDeterministicHistory()
+{
+    InvalidateTemporalHistory();
+    // 「撮る前に何フレーム回っていたか」を絵に残さない: ここに入れないと RT 影のデノイザが前の撮影の履歴（実乱数のシードで
+    // 溜めたもの）を混ぜ、DDGI は GPU 時間の実測で間引いた状態から始まって、撮るたびに絵がずれる。
+    if (m_rtScreenPass) m_rtScreenPass->InvalidateShadowHistory();
+    if (m_rtReflection) m_rtReflection->InvalidateHistory();
+    if (m_ddgi)         m_ddgi->ResetForDeterministicCapture();
+}
+
 void Application::InvalidateTemporalHistory(bool includeDdgi)
 {
     if (m_taaPass) m_taaPass->InvalidateHistory();

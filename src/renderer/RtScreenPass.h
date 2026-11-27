@@ -110,6 +110,8 @@ public:
     // 戻り時、出力 RT は PIXEL_SHADER_RESOURCE。RT/ビューポート/RootSig は呼び出し側で再設定すること。
     // RtSettings::shadowDenoise が true で G-Buffer と速度があれば、トレース → 時間蓄積 → 空間フィルタ。
     // timer が非 null ならデノイズ 2 パスを GpuTimer::RtShadowDenoise で挟む。
+    // 影デノイザの時間蓄積の履歴を捨てる（決定論撮影の開始時。前の撮影の絵を次の撮影へ持ち越さない）。
+    void InvalidateShadowHistory() { m_shHistAny = false; }
     u32 GenerateShadow(ID3D12GraphicsCommandList* cmd, const GenerateDesc& d, const RtSettings& s,
                        GpuTimer* timer = nullptr);
     u32 GenerateAo    (ID3D12GraphicsCommandList* cmd, const GenerateDesc& d, const RtSettings& s);
