@@ -255,7 +255,7 @@ public:
     struct ViewportPrefs
     {
         bool  barVisible      = true;    // 上端の帯（表示 > ビューポートの帯）。false なら従来と同じ矩形
-        int   aspectIndex     = vp::g_startupAspect;   // vp::kAspects の番号（既定 = フィット。--viewport-aspect で変えられる。Play 中は常に 16:9）
+        int   aspectIndex     = vp::g_startupAspect;   // vp::kAspects の番号（既定 = フィット。--viewport-aspect で変えられる。Play 中も同じ選択に従う）
         float fovDeg          = 45.0f;   // エディタカメラの視野角（縦・度）。既定は従来の固定値と同じ
         // 表示フラグ（既定は全部従来どおり）
         bool  showGizmo       = true;    // 変形ギズモ

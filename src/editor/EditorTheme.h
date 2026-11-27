@@ -266,6 +266,8 @@ inline float HairPx()      { return (std::max)(1.0f, std::floor(Scale() + 1e-4f)
 inline float AccentPx()    { return (std::max)(2.0f, std::floor(2.0f * Scale() + 0.5f)); }
 inline float PlayFramePx() { return (std::max)(3.0f, std::floor(3.0f * Scale() + 0.5f)); }
 inline float KeylinePx()   { return HairPx(); }
+// 再生枠のガター G = F + 2K（GG §5.3 / C5。タブ中身の外周に常設し、3D の矩形はその内側。Play で枠を足してもゲームの画素を覆わず、矩形も揺れない）
+inline float PlayGutterPx() { return PlayFramePx() + 2.0f * KeylinePx(); }
 inline float TickAlphaScale() { return HairPx() >= 2.0f ? 0.75f : 1.0f; }
 // 案ごとのフォントサイズ（論理 px）。旧案は size::kFontBase / kFontMono と同じ（16 / 14）、Graphite は 17 / 15。
 inline float FontBaseOf() { return CurrentSpec().m.fontBase; }

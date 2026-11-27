@@ -620,7 +620,7 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
     sameLine(2.0f);
     {
         const int ai = std::clamp(ctx.vpPrefs.aspectIndex, 0, vp::kAspectCount - 1);
-        if (ui::LabelDropdownButton("vpAspect", ICON_RATIO, nullptr, "ビューポートのアスペクト比（Play 中は常に 16:9）", ai != vp::kAspectDefault, btn, vp::kAspects[ai].label))
+        if (ui::LabelDropdownButton("vpAspect", ICON_RATIO, nullptr, "ビューポートのアスペクト比（Play 中も同じ。既定「フィット」）", ai != vp::kAspectDefault, btn, vp::kAspects[ai].label))
             ImGui::OpenPopup("##vpAspectPop");
         vinput_gui::AnchorLastItem("button", "ビュー:アスペクト");
         openUnder("##vpAspectPop");
