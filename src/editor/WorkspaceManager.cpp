@@ -379,8 +379,11 @@ void WorkspaceManager::SyncDockedFlags(EditorContext& ctx) const
         const tools::Desc* d = tools::Find(id);
         return d && IsMovable(*d) && SlotOf(*d) != ws::Slot::Floating;
     };
-    ctx.lightingDocked = docked("lighting");
-    ctx.materialEditorDocked = docked("material");
+    const bool lit = docked("lighting"), mat = docked("material");
+    if (ctx.lightingDocked && !lit) ctx.lightingUndocked = true;
+    if (ctx.materialEditorDocked && !mat) ctx.materialEditorUndocked = true;
+    ctx.lightingDocked = lit;
+    ctx.materialEditorDocked = mat;
 }
 
 void WorkspaceManager::SetToolSlot(EditorContext& ctx, const tools::Desc& d, ws::Slot slot)

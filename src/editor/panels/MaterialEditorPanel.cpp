@@ -336,6 +336,15 @@ void MaterialEditorPanel::RenderWindow(EditorContext& ctx, const std::string& as
     if (!ctx.showMaterialEditor) return;
 
     ImGui::SetNextWindowSize(ui::Px(1300.0f, 980.0f), ImGuiCond_FirstUseEver);
+    if (ctx.materialEditorUndocked)   // ドックから戻した: 右カラムの細い大きさのまま浮かせず、既定の大きさ・位置へ
+    {
+        ctx.materialEditorUndocked = false;
+        if (!ctx.materialEditorDocked)   // また右カラムへ置く指定なら触らない
+        {
+            ImGui::SetNextWindowSize(ui::Px(1300.0f, 980.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowPos(ui::Px(60.0f, 76.0f), ImGuiCond_Always);
+        }
+    }
     if (!ImGui::Begin("\xe3\x83\x9e\xe3\x83\x86\xe3\x83\xaa\xe3\x82\xa2\xe3\x83\xab\xe3\x82\xa8\xe3\x83\x87\xe3\x82\xa3\xe3\x82\xbf###MaterialEditorFloating",  // マテリアルエディタ
                       &ctx.showMaterialEditor, ctx.materialEditorDocked ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoDocking))
     {

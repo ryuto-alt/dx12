@@ -750,6 +750,9 @@ public:
     // false の間は NoDocking のまま浮かせ、パレットやドラッグでビューポート中央のドックへ吸い込まれないようにする。
     bool lightingDocked = false;
     bool materialEditorDocked = false;
+    // ドックから浮かせた窓へ戻した直後（次に開いた Begin で、ドック中の細い大きさではなく既定の大きさ・位置へ戻す。一度だけ使う）
+    bool lightingUndocked = false;
+    bool materialEditorUndocked = false;
     // シーンビューで全ライトの影響範囲（点=半径リング / スポット=コーン）を薄いワイヤで常時表示。
     // 選択中でなくても見えるので「どこまで光が届くか」を一望できる。
     bool lightWireAll = false;
