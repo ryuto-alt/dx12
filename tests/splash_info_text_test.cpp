@@ -32,6 +32,7 @@ int main()
 
     CHECK(sp::FormatGpuLine(L"NVIDIA GeForce RTX 5060", 8ull << 30, L"581.42") == L"NVIDIA GeForce RTX 5060 · 8 GB · Driver 581.42");
     CHECK(sp::FormatGpuLine(L"Microsoft Basic Render Driver", 0, L"10.0.1.2") == L"Microsoft Basic Render Driver · Driver 10.0.1.2");
+    CHECK(sp::FormatGpuLine(L"WARP", 0, L"—") == L"WARP · Driver —");   // WARP の行（GaugeSurface::GpuInfoLine）
     CHECK(sp::FormatGpuLine(L"", 0, L"") == L"GPU · Driver unknown");
 
     std::printf("SplashInfoTextTests: %d checks, %d failures\n", g_checks, g_failures);

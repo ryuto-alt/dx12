@@ -946,6 +946,7 @@ struct GaugeSurface::Impl
     int W = 0, H = 0;
     std::string err;
     bool warp = false, comInit = false;
+    double driverQueryMs = 0.0;   // CheckInterfaceSupport（UMD の版の取得）の所要。selftest が 5ms 以内を検査する
     std::wstring adapter;
     std::wstring gpuLine;      // "<名前> · <VRAM> GB · Driver <版>"
     ComPtr<ID3D11Device> d3d;
@@ -1001,7 +1002,13 @@ struct GaugeSurface::Impl
                 adapter = d.Description;
                 LARGE_INTEGER umd{};
                 std::wstring drv = L"unknown";
-                if (SUCCEEDED(ad->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd)))
+                LARGE_INTEGER q0{}, q1{}, qf{};
+                QueryPerformanceCounter(&q0);
+                const bool umdOk = SUCCEEDED(ad->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd));
+                QueryPerformanceCounter(&q1);
+                QueryPerformanceFrequency(&qf);
+                if (qf.QuadPart > 0) driverQueryMs = 1000.0 * static_cast<double>(q1.QuadPart - q0.QuadPart) / static_cast<double>(qf.QuadPart);
+                if (umdOk)
                     drv = FormatDriverVersion(d.VendorId, static_cast<unsigned>((umd.HighPart >> 16) & 0xFFFF), static_cast<unsigned>(umd.HighPart & 0xFFFF),
                                               static_cast<unsigned>((umd.LowPart >> 16) & 0xFFFF), static_cast<unsigned>(umd.LowPart & 0xFFFF));
                 gpuLine = FormatGpuLine(adapter, static_cast<std::uint64_t>(d.DedicatedVideoMemory), drv);
@@ -1098,10 +1105,11 @@ bool GaugeSurface::UsedWarp() const { return p_->warp; }
 std::wstring GaugeSurface::AdapterName() const { return p_->adapter; }
 std::wstring GaugeSurface::GpuInfoLine() const
 {
-    std::wstring s = p_->gpuLine.empty() ? FormatGpuLine(p_->adapter, 0, L"unknown") : p_->gpuLine;
-    if (p_->warp) s += L" · WARP";
-    return s;
+    // WARP（ソフトウェア）はアダプタ名もドライバ版も意味を持たないので "WARP · Driver —" に固定する
+    if (p_->warp) return FormatGpuLine(L"WARP", 0, L"—");
+    return p_->gpuLine.empty() ? FormatGpuLine(p_->adapter, 0, L"unknown") : p_->gpuLine;
 }
+double GaugeSurface::DriverQueryMs() const { return p_->driverQueryMs; }
 unsigned GaugeSurface::StaticBakeCount() const { return p_->renderer.StaticBakeCount(); }
 
 } // namespace dx12e::splash
