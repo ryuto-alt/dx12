@@ -19,3 +19,10 @@ qualityPresetTools.test.ts
 ../bench/temporal_metrics.test.mjs
 mcpCoverage.test.ts
 guideVfxSequence.test.ts
+
+# NB-P(lane-f)が足すテスト。ここだけに書く(NB0 が作った枠)
+# ==== lane-D:p begin ====
+# ==== lane-D:p end ====
+# NB-S(lane-g)が足すテスト
+# ==== lane-D:s begin ====
+# ==== lane-D:s end ====
