@@ -262,6 +262,7 @@ public:
     // メニュー経由の操作は「シーンを開く」等が Win32 のモーダルダイアログを開き、
     // 自動テストがそこで永久に固まる。テストからはこれらで状態を直接動かす。
     EditorContext* GetEditorContext()  { return m_editorCtx.get(); }
+    EditorIconRenderer* GetEditorIconRenderer() { return m_editorIconRenderer.get(); }   // 回帰テスト用（視錐台の数など）
     // ゲーム内 UI。UI 自動テストが合成ポインタを流し込み、WantsNav() を読むのに使う
     //（ゲーム UI の入力は Play 中しか走らないので、テストは Play へ入ってから触ること）。
     UISystem*      GetUiSystem()       { return m_uiSystem.get(); }
@@ -1613,6 +1614,11 @@ private:
     // dx12_set_editor_camera が Play 中にカメラを固定している間 true（アクティブ CameraComponent の
     // 毎フレーム同期を止める）。Play/Stop の遷移と {"release":true} で解除。
     bool m_mcpCameraOverride = false;
+    // 直近の Play 中の同期で、ビューをそのカメラの視点へ合わせた CameraComponent のエンティティと、そのとき書いた姿勢。
+    // 一時停止中のシーンビューが「まだそのカメラの視点のまま」か（＝自分の枠を描かない）の判定に使う。
+    entt::entity m_viewLockCamEntity = entt::null;
+    DirectX::XMFLOAT3 m_viewLockPos{0.0f, 0.0f, 0.0f};
+    f32 m_viewLockYaw = 0.0f, m_viewLockPitch = 0.0f;
 
     // ---- Play 中の一時停止（F1 / ツールバー「一時停止」。実体は EditorContext::paused）----
     // ★エディタのカメラ分岐は「右ドラッグしていない＝キャプチャ解除」を毎フレームやるので、

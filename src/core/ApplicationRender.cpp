@@ -8403,7 +8403,17 @@ void Application::RenderViewportOverlays(RenderFrameContext& frame)
         m_commandList->SetViewportAndScissor(vpLeft, vpTop, vpW, vpH);
 
         m_editorIconRenderer->BeginFrame();
-        m_editorIconRenderer->CollectFromRegistry(m_scene->GetRegistry(), *m_editorCtx);
+        // いまビューがそのカメラの視点のままなら（一時停止した直後など）、そのカメラ自身の視錐台は描かない。
+        // 飛び回って視点が離れたら、従来どおり枠を描く（ゲームカメラの向きを外から確かめる機能）。
+        entt::entity viewThroughCam = entt::null;
+        if (m_engineMode == EngineMode::Playing && m_viewLockCamEntity != entt::null && m_scene->GetRegistry().valid(m_viewLockCamEntity))
+        {
+            const XMFLOAT3 cp = m_camera->GetPosition();
+            const f32 dp = std::fabs(cp.x - m_viewLockPos.x) + std::fabs(cp.y - m_viewLockPos.y) + std::fabs(cp.z - m_viewLockPos.z);
+            const f32 da = std::fabs(m_camera->GetYaw() - m_viewLockYaw) + std::fabs(m_camera->GetPitch() - m_viewLockPitch);
+            if (dp < 1e-3f && da < 1e-3f) viewThroughCam = m_viewLockCamEntity;
+        }
+        m_editorIconRenderer->CollectFromRegistry(m_scene->GetRegistry(), *m_editorCtx, viewThroughCam);
 
         XMFLOAT4X4 vpIcon;
         // エディタアイコンはポスト後のバックバッファ＝TAA の対象外なのでジッタなし

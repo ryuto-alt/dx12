@@ -30,6 +30,7 @@
 #include "editor/panels/MaterialGraphPanel.h"
 #include "editor/EditorContext.h"
 #include "editor/ToolWindows.h"
+#include "editor/EditorIconRenderer.h"
 #include "editor/ViewportLogic.h"
 #include "editor/UndoSystem.h"
 #include "editor/QualityPresetUi.h"
@@ -1974,5 +1975,103 @@ void T_WorkspacesDockPanels(ImGuiTestContext* ctx)
     ctx->Yield(20);
 }
 
+
+// 再生中（一時停止）のシーンビュー: 描画に使っているカメラ自身の視錐台の枠は描かない。
+// 編集中に選んだカメラの枠は従来どおり出る。一時停止して飛び回り、視点がそのカメラから離れたら枠はまた出る。
+void T_PlayOwnCameraFrustumHidden(ImGuiTestContext* ctx)
+{
+    EditorContext* ed  = Editor();
+    Application*   app = App();
+    IM_CHECK(ed != nullptr && app != nullptr && app->GetScene() != nullptr && app->GetEditorIconRenderer() != nullptr);
+    if (!ed || !app || !app->GetScene() || !app->GetEditorIconRenderer()) return;
+    auto& reg = app->GetScene()->GetRegistry();
+
+    entt::entity cam = entt::null;
+    for (auto e : reg.view<CameraComponent, Transform>())
+        if (reg.get<CameraComponent>(e).isActive) { cam = e; break; }
+    if (cam == entt::null)
+    {
+        cam = reg.create();
+        reg.emplace<NameTag>(cam, NameTag{"UiTestFrustumCam"});
+        reg.emplace<Transform>(cam);
+        CameraComponent cc; cc.isActive = true;
+        reg.emplace<CameraComponent>(cam, cc);
+    }
+    V301GoWorkspace(ctx, ed, "level");
+    ed->Select(cam);
+    ctx->Yield(8);
+    LogStep(ctx, "編集中: 選んだカメラの枠は出る（従来どおり）");
+    IM_CHECK_EQ(app->GetEditorIconRenderer()->FrustumCountThisFrame(), 1);
+
+    app->RequestMode(Application::EngineMode::Playing);
+    IM_CHECK(V301WaitMode(ctx, app, Application::EngineMode::Playing));
+    ctx->Yield(6);
+    ed->paused = true;   // F1 と同じ
+    ctx->Yield(12);
+    LogStep(ctx, "一時停止直後（視点はそのカメラのまま）: 枠は出ない");
+    IM_CHECK_EQ(app->GetEditorIconRenderer()->FrustumCountThisFrame(), 0);
+
+    AppAccess::NudgeViewCameraForTest(*app, 3.0f);
+    ctx->Yield(6);
+    LogStep(ctx, "飛び回って視点が離れた: 枠は出る");
+    IM_CHECK_EQ(app->GetEditorIconRenderer()->FrustumCountThisFrame(), 1);
+
+    app->RequestMode(Application::EngineMode::Editor);
+    IM_CHECK(V301WaitMode(ctx, app, Application::EngineMode::Editor));
+    ctx->Yield(6);
+    IM_CHECK_EQ(app->GetEditorIconRenderer()->FrustumCountThisFrame(), 1);
+}
+
+// マテリアルのワークスペース（右の狭い列にドックされたマテリアルエディタ）: プレビューは列の幅と高さに収まる正方形で、
+// 上のボタン行（新規 / 画像から作成… / マテリアルグラフ…）は右端で切れない。DPI 1.0 / 1.5 / 2.0。
+void T_MaterialEditorNoClip(ImGuiTestContext* ctx)
+{
+    EditorContext* ed  = Editor();
+    Application*   app = App();
+    IM_CHECK(ed != nullptr && app != nullptr);
+    if (!ed || !app) return;
+    const float origOverride = dpi::Override();
+
+    for (float sc : {1.0f, 1.5f, 2.0f})
+    {
+        LogStep(ctx, "倍率 %.2f", sc);
+        V301SetScale(ctx, app, sc);
+        V301GoWorkspace(ctx, ed, "level");
+        V301GoWorkspace(ctx, ed, "material");
+        ctx->Yield(30);
+
+        const tools::Desc* d = tools::Find("material");
+        IM_CHECK(d != nullptr);
+        if (!d) break;
+        ImGuiWindow* w = ImGui::FindWindowByName(d->imguiName);
+        IM_CHECK(w != nullptr && w->WasActive);
+        if (!w || !w->WasActive) break;
+        const ImRect inner = w->InnerRect;
+        LogStep(ctx, "マテリアルエディタの窓 幅 %.0f 高さ %.0f（画面 %.0f）", w->Size.x, w->Size.y, ImGui::GetMainViewport()->Size.x);
+        IM_CHECK_LT(w->Size.x, ImGui::GetMainViewport()->Size.x * 0.45f);   // 狭い右の列にいる
+
+        auto within = [&](const char* what, const char* leaf, bool square) {
+            const std::string path = std::string(kWinMaterial) + "/" + leaf;
+            const ImGuiTestItemInfo it = ctx->ItemInfo(path.c_str(), ImGuiTestOpFlags_NoError);
+            if (it.ID == 0) { IM_ERRORF("倍率 %.2f: '%s' が見つからない", sc, what); return; }
+            const ImRect r = it.RectFull;
+            if (r.Min.x < inner.Min.x - 1.0f || r.Max.x > inner.Max.x + 1.0f)
+                IM_ERRORF("倍率 %.2f: '%s' が窓の幅に収まらない（%.0f..%.0f / 窓 %.0f..%.0f）", sc, what, r.Min.x, r.Max.x, inner.Min.x, inner.Max.x);
+            if (r.Min.y < inner.Min.y - 1.0f || r.Max.y > inner.Max.y + 1.0f)
+                IM_ERRORF("倍率 %.2f: '%s' が窓の高さに収まらない（%.0f..%.0f / 窓 %.0f..%.0f）", sc, what, r.Min.y, r.Max.y, inner.Min.y, inner.Max.y);
+            if (square && std::fabs(r.GetWidth() - r.GetHeight()) > 1.5f)
+                IM_ERRORF("倍率 %.2f: '%s' が正方形でない（%.0f x %.0f）", sc, what, r.GetWidth(), r.GetHeight());
+            IM_CHECK_GT(r.GetWidth(), ui::Px(40.0f));   // 潰れていない
+        };
+        within("プレビュー", "##previewOrbit", true);
+        within("新規", "新規 New", false);
+        within("画像から作成", "画像から作成... Import Image", false);
+        within("マテリアルグラフ", "マテリアルグラフ... Node Graph", false);
+    }
+
+    V301GoWorkspace(ctx, ed, "level");
+    app->SetUiScaleOverride(origOverride);
+    ctx->Yield(20);
+}
 } // namespace uitest
 } // namespace dx12e

@@ -463,4 +463,12 @@ void AppAccess::OnSceneMarkedClean(Application& app)
     st.lastSavedSeq = ctx->sceneSavedSeq;
     st.lastSavedSeqValid = true;
 }
+
+void AppAccess::NudgeViewCameraForTest(Application& app, float dx)
+{
+    if (!app.m_camera) return;
+    DirectX::XMFLOAT3 p = app.m_camera->GetPosition();
+    p.x += dx;
+    app.m_camera->SetPosition(p);
+}
 } // namespace dx12e

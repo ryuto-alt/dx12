@@ -2916,7 +2916,15 @@ void Application::Update()
         if (!m_mcpCameraOverride)
         {
             const entt::entity activeCam = FindActiveCameraEntity();
-            if (activeCam != entt::null) ApplyCameraTransformToGlobal(activeCam);
+            if (activeCam != entt::null)
+            {
+                ApplyCameraTransformToGlobal(activeCam);
+                // 一時停止したとき、ビューがまだこのカメラの視点のままか判る（自分の視錐台の枠を描かないため）
+                m_viewLockCamEntity = activeCam;
+                m_viewLockPos   = m_camera->GetPosition();
+                m_viewLockYaw   = m_camera->GetYaw();
+                m_viewLockPitch = m_camera->GetPitch();
+            }
         }
     }
 

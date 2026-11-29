@@ -225,6 +225,7 @@ void EditorIconRenderer::BeginFrame()
 {
     m_vertices.clear();
     m_billboardVerts.clear();
+    m_frustumCount = 0;
 }
 
 // ========== Primitives ==========
@@ -495,9 +496,10 @@ void EditorIconRenderer::AddPointLightSphere(const XMFLOAT3& center,
 // ========== Collect ==========
 
 void EditorIconRenderer::CollectFromRegistry(entt::registry& registry,
-                                             const EditorContext& ctx)
+                                             const EditorContext& ctx,
+                                             entt::entity viewThroughCamera)
 {
-    const XMFLOAT3 colorDefault   = { 0.8f, 0.8f, 0.8f };
+    const XMFLOAT3 colorDefault  = { 0.8f, 0.8f, 0.8f };
     const XMFLOAT3 colorSelected  = { 1.0f, 0.9f, 0.0f };
     const XMFLOAT3 colorDirLight  = { 1.0f, 0.9f, 0.2f };
     const XMFLOAT3 colorPointLight = { 1.0f, 0.6f, 0.1f };
@@ -539,8 +541,10 @@ void EditorIconRenderer::CollectFromRegistry(entt::registry& registry,
             //    ★短く切る。farClip は 400m 等になりがちで、そのまま描くと線が画面全体を
             //      覆って「どっちを向いているか」がかえって読めなくなる。
             const bool pausedActive = ctx.paused && cam.isActive && !selected;
-            if (selected || pausedActive)
+            // ★いま描画に使っているカメラ自身の枠は描かない（その視点から自分の枠を見ると画面いっぱいのトンネルになる）
+            if ((selected || pausedActive) && entity != viewThroughCamera)
             {
+                ++m_frustumCount;
                 const f32 farVis = pausedActive ? (cam.farClip < 6.0f ? cam.farClip : 6.0f)
                                                 : cam.farClip;
                 AddCameraFrustum(tf.position, quat, cam.fovDegrees, cam.nearClip, farVis,

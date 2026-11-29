@@ -45,7 +45,14 @@ public:
 
     void BeginFrame();
 
-    void CollectFromRegistry(entt::registry& registry, const EditorContext& ctx);
+    // viewThroughCamera: いまビューがその視点・向きで描かれているカメラのエンティティ（無ければ entt::null）。
+    //   そのカメラ自身の視錐台の枠は描かない（自分の視点から自分の枠を見ると、画面いっぱいのトンネルになる）。
+    //   別のカメラの枠・選択したカメラの枠をシーンビューから眺める挙動は変えない。
+    void CollectFromRegistry(entt::registry& registry, const EditorContext& ctx,
+                             entt::entity viewThroughCamera = entt::null);
+
+    // 直近の CollectFromRegistry で積んだカメラ視錐台の数（回帰テスト用。BeginFrame で 0 に戻る）
+    int FrustumCountThisFrame() const { return m_frustumCount; }
 
     void Render(ID3D12GraphicsCommandList* cmdList,
                 const DirectX::XMFLOAT4X4& viewProj,
@@ -93,6 +100,7 @@ private:
 
     // 3D ライン（選択時の補助線: フラスタム / 範囲球 / 矢印）
     std::vector<IconLineVertex> m_vertices;
+    int m_frustumCount = 0;   // 今フレームに積んだカメラ視錐台の数（テスト用）
     Microsoft::WRL::ComPtr<ID3D12Resource>       m_vertexBuffer;
     D3D12_VERTEX_BUFFER_VIEW                     m_vbView{};
     Microsoft::WRL::ComPtr<ID3D12RootSignature>  m_rootSignature;

@@ -52,6 +52,8 @@ struct AppAccess
     // UI テスト用: 読み込んだ .dxseq の文書を閉じる / その assets 相対パス（テストが一覧に文書を残さないため）。
     static void SequenceCloseDocForTest(Application&, const std::string& nameOrRel);
     static std::string SequenceDocRelForTest(Application&, const std::string& nameOrRel);   // 開いていなければ空
+    // v3.0.1: UI テスト用。シーンビューのカメラ（一時停止中に飛び回る視点）を dx だけ横へ動かす。
+    static void NudgeViewCameraForTest(Application&, float dx);
     // ==== lane-A end ====
 
     // ==== lane-B begin ====

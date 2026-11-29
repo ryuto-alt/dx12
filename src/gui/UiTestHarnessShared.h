@@ -106,6 +106,8 @@ void T_GraphiteChrome(ImGuiTestContext* ctx);                 // W1-A7
 void T_PlayFrameGutterFill(ImGuiTestContext* ctx);            // v3.0.1 ui-1 / ui-4
 void T_PlayWorkspaceKeepClean(ImGuiTestContext* ctx);         // v3.0.1 ui-2
 void T_WorkspacesDockPanels(ImGuiTestContext* ctx);           // v3.0.1 ui-3
+void T_PlayOwnCameraFrustumHidden(ImGuiTestContext* ctx);     // v3.0.1: 描画中のカメラ自身の枠は描かない
+void T_MaterialEditorNoClip(ImGuiTestContext* ctx);           // v3.0.1: マテリアルのワークスペースで切れない
 // ==== lane-A:decl end ====
 // ==== lane-B:decl begin ====
 void T_SaveAsOverwriteConfirm(ImGuiTestContext* ctx);   // W05-12

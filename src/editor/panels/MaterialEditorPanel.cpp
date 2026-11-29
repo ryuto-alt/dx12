@@ -139,7 +139,7 @@ void MaterialEditorPanel::DrawTextureSlot(const std::string& assetsDir, const ch
     bool hasTex = !texRelPath.empty();
     u64 gpuHandle = (hasTex && m_assetBrowser) ? m_assetBrowser->GetOrQueueThumbnail(assetsDir + texRelPath) : 0;
 
-    ImGui::Text("%s", label);
+    ImGui::TextWrapped("%s", label);   // 長いラベルは狭い列で切れないよう折り返す
     bool clicked;
     if (gpuHandle != 0)
         clicked = ImGui::ImageButton("##thumb", static_cast<ImTextureID>(gpuHandle), ImVec2(kThumbSize, kThumbSize));
@@ -169,7 +169,7 @@ void MaterialEditorPanel::DrawTextureSlot(const std::string& assetsDir, const ch
     {
         ImGui::SameLine();
         ImGui::BeginGroup();
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ui::Px(180.0f));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + (std::max)(ui::Px(60.0f), (std::min)(ui::Px(180.0f), ImGui::GetContentRegionAvail().x)));
         ImGui::TextWrapped("%s", texRelPath.c_str());
         ImGui::PopTextWrapPos();
         if (ImGui::SmallButton("x")) { texRelPath.clear(); changed = true; }
@@ -358,23 +358,37 @@ void MaterialEditorPanel::RenderWindow(EditorContext& ctx, const std::string& as
                                | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem
                                | ImGuiHoveredFlags_AllowWhenBlockedByPopup))
         ctx.floatingToolWindowHoveredThisFrame = true;
-
-    if (ImGui::Button("\xe6\x96\xb0\xe8\xa6\x8f New")) NewAsset();  // 新規
-    ImGui::SameLine();
-    if (ImGui::Button("\xe7\x94\xbb\xe5\x83\x8f\xe3\x81\x8b\xe3\x82\x89\xe4\xbd\x9c\xe6\x88\x90... Import Image"))  // 画像から作成...
+    // 上のボタン行: 狭い列（ドックの右カラム）でも切れないよう、次のボタンが残りの幅に入らなければ次の行へ折り返す。
+    // 1 つで行より長い場合は残りの幅に縮める。
+    auto rowButton = [](const char* label, bool first) {
+        const ImGuiStyle& st = ImGui::GetStyle();
+        float w = ImGui::CalcTextSize(label, nullptr, true).x + st.FramePadding.x * 2.0f;
+        if (!first)
+        {
+            if (ImGui::GetContentRegionAvail().x >= st.ItemSpacing.x + w) ImGui::SameLine();
+        }
+        w = (std::min)(w, (std::max)(ImGui::GetContentRegionAvail().x, ui::Px(40.0f)));
+        return ImGui::Button(label, ImVec2(w, 0.0f));
+    };
+    if (rowButton("\xe6\x96\xb0\xe8\xa6\x8f New", true)) NewAsset();  // 新規
+    if (rowButton("\xe7\x94\xbb\xe5\x83\x8f\xe3\x81\x8b\xe3\x82\x89\xe4\xbd\x9c\xe6\x88\x90... Import Image", false))  // 画像から作成...
         ImportFromImage(assetsDir);
-    ImGui::SameLine();
     // ノードで組むマテリアル（マテリアルグラフ窓。G3）への導線。既存の .dxmat の編集は従来どおりこの窓で行う。
-    if (ImGui::Button("マテリアルグラフ... Node Graph"))
+    if (rowButton("マテリアルグラフ... Node Graph", false))
     {
         ctx.showMaterialGraph = true;
         ctx.pendingNewMatGraph = true;
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("ノードを繋いでマテリアルを組む窓を開く（.dxmg）");
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", m_currentPath.empty() ? "(unsaved)" : m_currentPath.c_str());
+    // 保存先のパスは長いので、残りの幅で折り返す（切れない）
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", m_currentPath.empty() ? "(unsaved)" : m_currentPath.c_str());
+    ImGui::PopStyleColor();
 
     ImGui::Separator();
+
+    // 横に並べるのは、プレビュー（最大 512）と右の設定が両方入る幅があるときだけ。狭い列では設定をプレビューの下へ回す。
+    const bool sideBySide = ImGui::GetContentRegionAvail().x >= ui::Px(static_cast<float>(MaterialPreviewRenderer::kPreviewSize) + 400.0f);
 
     // ---- 左: 3Dプレビュー(球体/平面、オービットドラッグ) ----
     ImGui::BeginGroup();
@@ -391,7 +405,10 @@ void MaterialEditorPanel::RenderWindow(EditorContext& ctx, const std::string& as
             // ウィンドウ移動として扱われ、回転操作と一緒に窓ごと動いてしまう。InvisibleButton を
             // 敷いてドラッグをアイテムとして捕捉し(=アクティブアイテム化)、画像は DrawList で重ね描きする。
             // DPI: RT 解像度はそのまま、画面上の表示寸法だけ倍率に比例させる
-            const float previewSize = ui::Px(static_cast<float>(MaterialPreviewRenderer::kPreviewSize));
+            // 使える幅と高さに収まる正方形（最大は RT の 512）。高さは下の説明の 1 行ぶんを残す。
+            const ImVec2 pvAvail = ImGui::GetContentRegionAvail();
+            const float previewSize = (std::max)(ui::Px(48.0f), (std::min)({ui::Px(static_cast<float>(MaterialPreviewRenderer::kPreviewSize)),
+                                                                             pvAvail.x, pvAvail.y - ImGui::GetTextLineHeightWithSpacing() - ImGui::GetStyle().ItemSpacing.y}));
             const ImVec2 imgPos = ImGui::GetCursorScreenPos();
             ImGui::InvisibleButton("##previewOrbit", ImVec2(previewSize, previewSize));
             ImGui::GetWindowDrawList()->AddImage(
@@ -454,18 +471,29 @@ void MaterialEditorPanel::RenderWindow(EditorContext& ctx, const std::string& as
     }
     ImGui::EndGroup();
 
-    ImGui::SameLine();
+    if (sideBySide) ImGui::SameLine();
     ImGui::BeginGroup();
 
-    ImGui::SetNextItemWidth(ui::Px(240.0f));
-    ui::InputText("\xe5\x90\x8d\xe5\x89\x8d Name", m_nameBuf, sizeof(m_nameBuf));  // 名前
-    ImGui::SameLine();
-    if (ImGui::Button("\xe4\xbf\x9d\xe5\xad\x98 Save"))
+    // 名前の入力欄・ラベル・保存ボタンが 1 行に収まるよう、入力欄の幅を残りの幅から決める（入らなければ保存を次の行へ）。
     {
-        if (SaveAsset(assetsDir))
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const char* nameLabel = "\xe5\x90\x8d\xe5\x89\x8d Name";   // 名前
+        const char* saveLabel = "\xe4\xbf\x9d\xe5\xad\x98 Save";   // 保存
+        const float labelW = ImGui::CalcTextSize(nameLabel, nullptr, true).x;
+        const float saveW  = ImGui::CalcTextSize(saveLabel, nullptr, true).x + st.FramePadding.x * 2.0f;
+        const float rowW   = ImGui::GetContentRegionAvail().x;
+        const float fieldW = (std::min)(ui::Px(240.0f), rowW - labelW - saveW - st.ItemSpacing.x * 2.0f);
+        const bool saveSameLine = fieldW >= ui::Px(60.0f);
+        ImGui::SetNextItemWidth(saveSameLine ? fieldW : (std::max)(ui::Px(40.0f), (std::min)(ui::Px(240.0f), rowW - labelW - st.ItemSpacing.x)));
+        ui::InputText(nameLabel, m_nameBuf, sizeof(m_nameBuf));
+        if (saveSameLine) ImGui::SameLine();
+        if (ImGui::Button(saveLabel))
         {
-            m_statusMsg = "\xe4\xbf\x9d\xe5\xad\x98\xe3\x81\x97\xe3\x81\xbe\xe3\x81\x97\xe3\x81\x9f: " + m_current.name;  // 保存しました:
-            m_statusFlash = 2.0f;
+            if (SaveAsset(assetsDir))
+            {
+                m_statusMsg = "\xe4\xbf\x9d\xe5\xad\x98\xe3\x81\x97\xe3\x81\xbe\xe3\x81\x97\xe3\x81\x9f: " + m_current.name;  // 保存しました:
+                m_statusFlash = 2.0f;
+            }
         }
     }
 
