@@ -560,10 +560,17 @@ float DrawPreviewPane(State& s, float pad)
         if (ui::Chip(envs[i].id, envs[i].label, static_cast<int>(s.pv.env) == i)) s.pv.env = static_cast<mat::PreviewEnv>(i);
         Anchor("chip", std::string("mg:pv:env:") + envs[i].anchor);
     }
-    ImGui::SameLine();
+    // 右列が狭いと最後のチップが切れる（DF-W1-R1A-10）。収まらないなら次の行へ折り返す。
+    const auto sameLineIfFits = [](const char* label)
+    {
+        const float need = ImGui::CalcTextSize(label).x + ui::Px(30.0f);
+        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + need <= right) ImGui::SameLine();
+    };
+    sameLineIfFits("自動回転");
     if (ui::Chip("##mgAuto", "自動回転", s.pv.autoRotate)) s.pv.autoRotate = !s.pv.autoRotate;
     Anchor("chip", "mg:pv:auto");
-    ImGui::SameLine();
+    sameLineIfFits("ノード内プレビュー");
     if (ui::Chip("##mgThumbs", "ノード内プレビュー", s.thumbsOn))
     {
         s.thumbsOn = !s.thumbsOn;

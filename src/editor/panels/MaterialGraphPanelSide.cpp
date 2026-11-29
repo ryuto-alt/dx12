@@ -1,6 +1,7 @@
 // マテリアルグラフ窓: 左（ノードパレット）と右（詳細）、Custom / テクスチャのモーダル。
 
 #include "core/PathResolver.h"
+#include "editor/TextFit.h"
 #include "editor/EditorIcons.h"
 #include "editor/EditorTheme.h"
 #include "editor/FuzzyMatch.h"
@@ -410,8 +411,8 @@ void DrawPinTable(State& s, ng::NodeId id, const char* tableId)
         ImGui::PopStyleVar();
         return;
     }
-    ImGui::TableSetupColumn("##pin", ImGuiTableColumnFlags_WidthStretch, 0.34f);
-    ImGui::TableSetupColumn("##type", ImGuiTableColumnFlags_WidthStretch, 0.2f);
+    ImGui::TableSetupColumn("##pin", ImGuiTableColumnFlags_WidthStretch, 0.38f);
+    ImGui::TableSetupColumn("##type", ImGuiTableColumnFlags_WidthStretch, 0.16f);
     ImGui::TableSetupColumn("##src", ImGuiTableColumnFlags_WidthStretch, 0.46f);
     for (size_t i = 0; i < n->desc->inputs.size(); ++i)
     {
@@ -421,7 +422,11 @@ void DrawPinTable(State& s, ng::NodeId id, const char* tableId)
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
         ImGui::PushStyleColor(ImGuiCol_Text, theme::TextMid);
-        ImGui::TextUnformatted(pd.name.c_str());
+        {   // 狭い右列でも ピン名が字の途中で切れない（DPI 1.5 / 2.0 の「AmbientOcclusio」: DF-W1-R1A-10）。収まらなければ「…」とツールチップ
+            const std::string shown = text::EllipsizeEnd(pd.name, ImGui::GetContentRegionAvail().x, ImGui::GetFont(), ImGui::GetFontSize());
+            ImGui::TextUnformatted(shown.c_str());
+            if (shown != pd.name && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", pd.name.c_str());
+        }
         ImGui::PopStyleColor();
         ImGui::TableSetColumnIndex(1);
         const ng::PinType rt = m.ResolvedPinType(pin);
