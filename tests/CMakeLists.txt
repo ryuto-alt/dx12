@@ -679,6 +679,10 @@ endif()
 
 # ==== lane-A end ====
 
+# ==== lane-A:av begin ====
+# AV（W2 の副レーン）のテストはここへ足す（lane-A の外・兄弟。入れ子にしない）。
+# ==== lane-A:av end ====
+
 # シーンファイル形式 v2（既定値の省略・最短 float・整形・補完）の純関数テスト。GPU 不要。
 # 生成モード: SceneFormatV2Tests --emit-defaults <out.json> で src/scene/scene_defaults_v2.json の初期値を作る。
 if(TARGET Scene)

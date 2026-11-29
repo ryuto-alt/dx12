@@ -271,4 +271,20 @@ private:
     McpTxClosed m_lastClosed;
 };
 
+// ── W2-A1: AiUndoEntry を UndoCore のトランザクションの上に載せる口 ──
+// MCP の 1 要求（または AI の 1 まとまりの操作）の間に PushCommand された物を、「AI: <label>」の AiUndoEntry 1 個にまとめる。
+// UndoSystem::BeginTransaction / EndTransaction（UndoCore.h）へ委譲するだけ。IsAi() の意味は変えない。
+// McpUndoRouter の BeginCall / EndCall（横取り）とは別の口で、この IF では誰も使わない（使うのは A3 以降）。
+// 入れ子は外側だけが有効（UndoSystem の規則）。
+class AiTransactionScope
+{
+public:
+    AiTransactionScope(UndoSystem& undo, const char* label) : m_undo(undo) { m_undo.BeginTransaction(label, true); }
+    ~AiTransactionScope() { m_undo.EndTransaction(); }
+    AiTransactionScope(const AiTransactionScope&) = delete;
+    AiTransactionScope& operator=(const AiTransactionScope&) = delete;
+private:
+    UndoSystem& m_undo;
+};
+
 } // namespace dx12e

@@ -13,6 +13,8 @@ namespace dx12e
 {
 enum class QualityPresetId : u8;   // renderer/QualityPreset.h
 struct QualityScenePack;          // core/QualityPresetScene.h
+struct McpDeferred;               // core/mcp/McpDeferred.h（W2-A1: QueueImageEncode の引数。使う TU が include する）
+struct ImageEncodeOpts;           // A13 が定義する（画像の書き出しの指定）。宣言だけなのでここは前方宣言
 struct AppAccess
 {
     // ==== lane-A begin ====
@@ -54,7 +56,20 @@ struct AppAccess
     static std::string SequenceDocRelForTest(Application&, const std::string& nameOrRel);   // 開いていなければ空
     // v3.0.1: UI テスト用。シーンビューのカメラ（一時停止中に飛び回る視点）を dx だけ横へ動かす。
     static void NudgeViewCameraForTest(Application&, float dx);
+    // ---- W2-A1: W2 の口（IF チャンク）。本体は後の項目が入れる（OnSceneEntitiesRebuilt だけはこの IF で空の定義）----
+    //   EditorGridOverlayActive … ビューポートの床グリッドの重ねを描く状態か（A5。vpPrefs.grid.enabled とビューの種類・Play 中の判定を 1 か所に集める）。
+    //   PrimaryViewForOverlay   … 重ねの描画が使う主ビューの記述。C の ctx の結線が間に合わないときの予備（無ければ nullptr）。
+    //   OnSceneEntitiesRebuilt  … シーンのエンティティを作り直した後（A3 の GuidIndex の作り直し）。呼ぶのは BS の RQ-B4。この IF では空。
+    static bool EditorGridOverlayActive(const Application&);
+    static const ViewDesc* PrimaryViewForOverlay(const Application&);
+    static void OnSceneEntitiesRebuilt(Application&);
     // ==== lane-A end ====
+
+    // ==== lane-A:av begin ====
+    // AV（W2 の副レーン）の宣言はここへ足す（lane-A ブロックの外・兄弟。入れ子にしない）。
+    //   QueueImageEncode … 画像の符号化（PNG / JPEG など）を保留キューへ積み、フレーム境界の外で書き出して McpDeferred へ返す（A13）。
+    static void QueueImageEncode(Application&, const McpDeferred&, const ImageEncodeOpts&);
+    // ==== lane-A:av end ====
 
     // ==== lane-B begin ====
     // W05-13: モデルのサムネイルのキャッシュ済みハンドル（0 = まだ無い）。UI テスト用。

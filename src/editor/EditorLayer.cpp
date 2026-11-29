@@ -110,6 +110,7 @@ void EditorLayer::Initialize(EditorContext* ctx,
                              DescriptorHeap* srvHeap)
 {
     m_ctx = ctx;
+    InstallUiUndoClock();   // 履歴の時刻（W2-A1。UndoSystem::Entries の tsMs）
 
     m_toolbar      = std::make_unique<ToolbarPanel>();
     m_hierarchy    = std::make_unique<HierarchyPanel>();

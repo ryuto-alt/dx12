@@ -4,11 +4,138 @@
 #include "scene/Entity.h"
 #include "scene/SceneSerializer.h"
 #include "core/Logger.h"
+#include "gui/UiClock.h"   // InstallUiUndoClock（履歴の時刻。W2-A1）
 
 #include <optional>
 
 namespace dx12e
 {
+
+// ── 履歴の時刻（W2-A1）──
+namespace
+{
+u64 UiUndoClockMs()
+{
+    // --ui-deterministic: 実時間に依存しない「積んだ順の番号」（0 から 1 ずつ）。通常: ui::clock の秒をミリ秒に。
+    static u64 s_seq = 0;
+    if (ui::clock::Deterministic()) return s_seq++;
+    return static_cast<u64>(ui::clock::Now() * 1000.0);
+}
+} // namespace
+
+void InstallUiUndoClock() { SetUndoClock(&UiUndoClockMs); }
+
+// ── EntityRef（W2-A1。guid == 0 の間は hint をそのまま返す。guid を振って引き直すのは A3）──
+static_assert(static_cast<entt::entity>(0xFFFFFFFFu) == static_cast<entt::entity>(entt::null),
+              "EntityRef::hint の既定値は entt::null と同じでなければならない");
+entt::entity EntityRef::Resolve(entt::registry&) const
+{
+    return hint;
+}
+bool operator==(const EntityRef& a, const entt::null_t& n) { return a.hint == n; }
+bool operator!=(const EntityRef& a, const entt::null_t& n) { return a.hint != n; }
+
+// ── TransformCommand ──
+void TransformCommand::Undo()
+{
+    if (m_reg->valid(m_entity) && m_reg->all_of<Transform>(m_entity))
+        m_reg->get<Transform>(m_entity) = m_before;
+}
+
+void TransformCommand::Redo()
+{
+    if (m_reg->valid(m_entity) && m_reg->all_of<Transform>(m_entity))
+        m_reg->get<Transform>(m_entity) = m_after;
+}
+
+// ── PBRCommand ──
+void PBRCommand::Undo() { Apply(m_before); }
+void PBRCommand::Redo() { Apply(m_after); }
+
+void PBRCommand::Apply(const PbrOverrides& v)
+{
+    if (m_reg->valid(m_entity) && m_reg->all_of<MeshRenderer>(m_entity))
+        v.ApplyTo(m_reg->get<MeshRenderer>(m_entity));
+}
+
+// ── GroupCommand ──
+void GroupCommand::Undo()
+{
+    for (const auto& [child, oldParent] : m_children)
+        if (m_reg->valid(child) && m_reg->all_of<Transform>(child))
+            m_reg->get<Transform>(child).parent = oldParent;
+    if (m_reg->valid(m_group)) m_reg->destroy(m_group);
+    m_group = entt::null;
+}
+
+void GroupCommand::Redo()
+{
+    if (!m_reg->valid(m_group))   // Undo 後: 空の親を作り直す
+    {
+        m_group = m_reg->create();
+        m_reg->emplace<NameTag>(m_group, NameTag{m_name});
+        Transform gt{};
+        // 元の入れ子位置を保つ。親が消えていればルートへ（安全側）。
+        if (m_groupParent != entt::null && m_reg->valid(m_groupParent))
+            gt.parent = m_groupParent;
+        m_reg->emplace<Transform>(m_group, gt);
+    }
+    for (const auto& [child, oldParent] : m_children)
+    {
+        (void)oldParent;
+        if (m_reg->valid(child) && m_reg->all_of<Transform>(child))
+            m_reg->get<Transform>(child).parent = m_group;
+    }
+}
+
+// ── RenameRefsCommand ──
+void RenameRefsCommand::Undo() { if (m_reg) RewriteEntityNameRefs(*m_reg, m_new, m_old); }
+void RenameRefsCommand::Redo() { if (m_reg) RewriteEntityNameRefs(*m_reg, m_old, m_new); }
+
+// ── AttachScriptCommand ──
+void AttachScriptCommand::Undo()
+{
+    if (!m_reg->valid(m_entity)) return;
+    if (m_hadBefore)
+    {
+        LuaScript ls;
+        ls.scriptPath = m_oldPath;
+        ls.enabled    = m_oldEnabled;
+        m_reg->emplace_or_replace<LuaScript>(m_entity, std::move(ls));
+    }
+    else
+    {
+        if (m_reg->all_of<LuaScript>(m_entity))
+            m_reg->remove<LuaScript>(m_entity);
+    }
+}
+
+void AttachScriptCommand::Redo()
+{
+    if (!m_reg->valid(m_entity)) return;
+    LuaScript ls;
+    ls.scriptPath = m_newPath;
+    ls.enabled    = true;
+    m_reg->emplace_or_replace<LuaScript>(m_entity, std::move(ls));
+}
+
+// ── DetachScriptCommand ──
+void DetachScriptCommand::Undo()
+{
+    if (!m_reg->valid(m_entity)) return;
+    LuaScript ls;
+    ls.scriptPath = m_oldPath;
+    ls.enabled    = m_oldEnabled;
+    ls.props      = m_oldProps;   // 詰めた値ごと戻す
+    m_reg->emplace_or_replace<LuaScript>(m_entity, std::move(ls));
+}
+
+void DetachScriptCommand::Redo()
+{
+    if (!m_reg->valid(m_entity)) return;
+    if (m_reg->all_of<LuaScript>(m_entity))
+        m_reg->remove<LuaScript>(m_entity);
+}
 
 // ── MeshRendererLook ──
 MeshRendererLook MeshRendererLook::From(const MeshRenderer& mr)
@@ -198,7 +325,7 @@ namespace
 // 「消す前に今の姿を JSON 化 → 子から順に削除 → 与えられた JSON を展開 → 外部親を復元」
 // という Undo/Redo 対称の手順を 1 箇所にまとめたもの。
 void SwapSubtree(Scene* scene, const std::string& assetsDir, const std::string& incomingJson,
-                 std::string& outCapturedJson, std::vector<entt::entity>& entities,
+                 std::string& outCapturedJson, RefVec<EntityRef>& entities,
                  entt::entity externalParent)
 {
     auto& reg = scene->GetRegistry();

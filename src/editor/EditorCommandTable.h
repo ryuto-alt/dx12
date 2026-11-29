@@ -62,6 +62,10 @@ inline constexpr Def kCommands[] = {
     {"file.newScript",   "新規スクリプト",                   "New Script Lua",    "ファイル", "Ctrl+L",       "", "新しい Lua スクリプトを作る",           Scope::Editor, KeyMode::Global},
     // ==== lane-A begin ====
     // ==== lane-A end ====
+
+    // ==== lane-A:av begin ====
+    // AV（W2 の副レーン）のコマンドの行はここへ足す（lane-A ブロックの外・兄弟。入れ子にしない）。
+    // ==== lane-A:av end ====
     {"file.newShader",   "新規シェーダー",                   "New Shader HLSL",   "ファイル", "",             "", "",                                     Scope::Editor, KeyMode::Global},
     {"file.closeProject","プロジェクトを閉じる（ランチャーに戻る）", "Close Project", "ファイル", "",        "", "",                                     Scope::Editor, KeyMode::Global},
 

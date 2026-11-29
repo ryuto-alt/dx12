@@ -10,6 +10,7 @@
 #include "ecs/Components.h"
 #include "editor/UndoCore.h"
 #include "editor/UndoValueTraits.h"
+#include "editor/undo/EntityRef.h"
 
 namespace dx12e
 {
@@ -21,6 +22,38 @@ class Scene;
 
 // Undo の値の持ち方（UndoValueTraits / EmplaceValue）は editor/UndoValueTraits.h（MCP の Undo と共有）。
 
+// ── 履歴の時刻（W2-A1）──
+// UndoCore.h の UndoSystem は積んだ時刻を UndoClockFn から取る（UI の時計を include しないため）。起動時に 1 度これを呼ぶと
+// ui::clock の時刻が入る（--ui-deterministic では呼ぶたびに 0 から 1 ずつ増える番号。UI ゴールデンが揺れない）。
+// 呼ぶのは EditorLayer::Initialize。呼ばなければ時刻は 0 のまま。
+void InstallUiUndoClock();
+
+// ── EntityRef のコンテナ（W2-A1）──
+// コマンドのコンストラクタは entt::entity の vector / pair の vector を受け取って初期化子で渡す。
+// メンバを EntityRef 化しても初期化子を書き換えずに済むよう、変換するコンテナを挟む（A3 が guid を振るのは .cpp だけ）。
+template<typename Elem>
+struct RefVec : std::vector<Elem>
+{
+    RefVec() = default;
+    template<typename Src>
+    RefVec(const std::vector<Src>& src)
+    {
+        this->reserve(src.size());
+        for (const auto& e : src) this->emplace_back(e);
+    }
+};
+
+// ── コンポーネント編集コマンドの「持つ値」のトレイト（W2-A1。特殊化は A3 の undo/ComponentEditTraits.h）──
+// 実行時のハンドルを持つ型を JSON の断片で持つために、Stored（コマンドが持つ形）と Capture / Apply を型ごとに差し替えられる。
+// 既定は今と同じ値のコピー（UndoValueTraits<T> の Capture / Merge）なので、特殊化が無い型の挙動は変わらない。
+template<typename T>
+struct UndoComponentTraits
+{
+    using Stored = T;
+    static Stored Capture(const T& v) { return UndoValueTraits<T>::Capture(v); }
+    static void   Apply(entt::registry&, entt::entity, T& live, const Stored& stored) { UndoValueTraits<T>::Merge(live, stored); }
+};
+
 // ── Transform 変更コマンド ──
 class TransformCommand : public IUndoCommand
 {
@@ -29,23 +62,14 @@ public:
                      const Transform& before, const Transform& after)
         : m_reg(reg), m_entity(entity), m_before(before), m_after(after) {}
 
-    void Undo() override
-    {
-        if (m_reg->valid(m_entity) && m_reg->all_of<Transform>(m_entity))
-            m_reg->get<Transform>(m_entity) = m_before;
-    }
-
-    void Redo() override
-    {
-        if (m_reg->valid(m_entity) && m_reg->all_of<Transform>(m_entity))
-            m_reg->get<Transform>(m_entity) = m_after;
-    }
+    void Undo() override;
+    void Redo() override;
 
     const char* GetName() const override { return "Transform"; }
 
 private:
     entt::registry* m_reg;
-    entt::entity    m_entity;
+    EntityRef    m_entity;
     Transform       m_before;
     Transform       m_after;
 };
@@ -119,20 +143,16 @@ public:
                const PbrOverrides& before, const PbrOverrides& after)
         : m_reg(reg), m_entity(entity), m_before(before), m_after(after) {}
 
-    void Undo() override { Apply(m_before); }
-    void Redo() override { Apply(m_after); }
+    void Undo() override;
+    void Redo() override;
 
     const char* GetName() const override { return "PBR"; }
 
 private:
-    void Apply(const PbrOverrides& v)
-    {
-        if (m_reg->valid(m_entity) && m_reg->all_of<MeshRenderer>(m_entity))
-            v.ApplyTo(m_reg->get<MeshRenderer>(m_entity));
-    }
+    void Apply(const PbrOverrides& v);
 
     entt::registry* m_reg;
-    entt::entity    m_entity;
+    EntityRef    m_entity;
     PbrOverrides    m_before;
     PbrOverrides    m_after;
 };
@@ -170,8 +190,8 @@ private:
     Scene*                           m_scene;
     std::string                      m_assetsDir;
     std::vector<DeletedEntityRecord> m_records;
-    std::vector<entt::entity>        m_entities;       // 現在の entity ID (Redo 用)
-    entt::entity                     m_externalParent; // ルートの親（サブツリー外）
+    RefVec<EntityRef>        m_entities;       // 現在の entity ID (Redo 用)
+    EntityRef                     m_externalParent; // ルートの親（サブツリー外）
 };
 
 // ── エンティティ生成コマンド（Undo で削除 / Redo で再生成） ──
@@ -191,9 +211,9 @@ public:
 private:
     Scene*       m_scene;
     std::string  m_assetsDir;
-    entt::entity m_entity;
+    EntityRef m_entity;
     std::string  m_snapshot;                          // Undo 時に確定（Redo 用の JSON）
-    entt::entity m_externalParent = entt::null;       // ルートの親（サブツリー外）。Undo 時に捕捉
+    EntityRef m_externalParent;       // ルートの親（サブツリー外）。Undo 時に捕捉
 };
 
 // ── グループ化コマンド（空の親を作って選択をぶら下げる / Undo で親を消して元へ戻す） ──
@@ -210,44 +230,18 @@ public:
         : m_reg(reg), m_name(std::move(name)), m_group(group),
           m_groupParent(groupParent), m_children(std::move(children)) {}
 
-    void Undo() override
-    {
-        for (const auto& [child, oldParent] : m_children)
-            if (m_reg->valid(child) && m_reg->all_of<Transform>(child))
-                m_reg->get<Transform>(child).parent = oldParent;
-        if (m_reg->valid(m_group)) m_reg->destroy(m_group);
-        m_group = entt::null;
-    }
-
-    void Redo() override
-    {
-        if (!m_reg->valid(m_group))   // Undo 後: 空の親を作り直す
-        {
-            m_group = m_reg->create();
-            m_reg->emplace<NameTag>(m_group, NameTag{m_name});
-            Transform gt{};
-            // 元の入れ子位置を保つ。親が消えていればルートへ（安全側）。
-            if (m_groupParent != entt::null && m_reg->valid(m_groupParent))
-                gt.parent = m_groupParent;
-            m_reg->emplace<Transform>(m_group, gt);
-        }
-        for (const auto& [child, oldParent] : m_children)
-        {
-            (void)oldParent;
-            if (m_reg->valid(child) && m_reg->all_of<Transform>(child))
-                m_reg->get<Transform>(child).parent = m_group;
-        }
-    }
+    void Undo() override;
+    void Redo() override;
 
     const char* GetName() const override { return "Group"; }
 
 private:
     entt::registry* m_reg;
     std::string     m_name;
-    entt::entity    m_group;
-    entt::entity    m_groupParent;   // グループ自身の親（全員同じ親だった場合のみ非 null）
+    EntityRef    m_group;
+    EntityRef    m_groupParent;   // グループ自身の親（全員同じ親だった場合のみ非 null）
     // (子, グループ化する前の親)。Undo で元の親へ戻すために両方持つ。
-    std::vector<std::pair<entt::entity, entt::entity>> m_children;
+    RefVec<std::pair<EntityRef, EntityRef>> m_children;
 };
 
 // ── プレハブ生成コマンド（サブツリー対応。Undo で全エンティティ削除 / Redo で再生成） ──
@@ -270,9 +264,9 @@ public:
 private:
     Scene*                    m_scene;
     std::string               m_assetsDir;
-    std::vector<entt::entity> m_entities;   // 生成した全エンティティ（root 先頭）
+    RefVec<EntityRef> m_entities;   // 生成した全エンティティ（root 先頭）
     std::string               m_snapshot;   // Undo 時に確定（Redo 用のサブツリー JSON）
-    entt::entity              m_externalParent = entt::null;  // ルートの親（サブツリー外）。Undo 時に捕捉
+    EntityRef              m_externalParent;  // ルートの親（サブツリー外）。Undo 時に捕捉
 };
 
 // ── プレハブ Revert コマンド（サブツリーを丸ごと入れ替える） ──
@@ -297,8 +291,8 @@ private:
     std::string               m_assetsDir;
     std::string               m_before;     // Revert 前のサブツリー JSON
     std::string               m_after;      // Undo 時に確定（Redo 用）
-    std::vector<entt::entity> m_entities;   // 現在シーンにいるサブツリー（root 先頭）
-    entt::entity              m_externalParent = entt::null;
+    RefVec<EntityRef> m_entities;   // 現在シーンにいるサブツリー（root 先頭）
+    EntityRef              m_externalParent;
 };
 
 // ── モデル差し替えコマンド ──
@@ -348,7 +342,7 @@ private:
 
     Scene*           m_scene;
     entt::registry*  m_reg;
-    entt::entity     m_entity;
+    EntityRef     m_entity;
     MeshRendererLook m_before, m_after;
 };
 
@@ -370,7 +364,7 @@ private:
 
     Scene*       m_scene;
     std::string  m_assetsDir;
-    entt::entity m_entity;    // 現在の entity ID（swap ごとに更新）
+    EntityRef m_entity;    // 現在の entity ID（swap ごとに更新）
     std::string  m_oldPath;
     std::string  m_newPath;
 };
@@ -385,8 +379,8 @@ public:
     RenameRefsCommand(entt::registry* reg, std::string oldName, std::string newName)
         : m_reg(reg), m_old(std::move(oldName)), m_new(std::move(newName)) {}
 
-    void Undo() override { if (m_reg) RewriteEntityNameRefs(*m_reg, m_new, m_old); }
-    void Redo() override { if (m_reg) RewriteEntityNameRefs(*m_reg, m_old, m_new); }
+    void Undo() override;
+    void Redo() override;
     const char* GetName() const override { return "RenameRefs"; }
 
 private:
@@ -402,28 +396,28 @@ public:
     ComponentEditCommand(entt::registry* reg, entt::entity entity,
                          const T& before, const T& after, const char* name)
         : m_reg(reg), m_entity(entity),
-          m_before(UndoValueTraits<T>::Capture(before)),
-          m_after(UndoValueTraits<T>::Capture(after)), m_name(name) {}
+          m_before(UndoComponentTraits<T>::Capture(before)),
+          m_after(UndoComponentTraits<T>::Capture(after)), m_name(name) {}
 
     void Undo() override
     {
         if (m_reg->valid(m_entity) && m_reg->all_of<T>(m_entity))
-            UndoValueTraits<T>::Merge(m_reg->get<T>(m_entity), m_before);
+            UndoComponentTraits<T>::Apply(*m_reg, m_entity, m_reg->get<T>(m_entity), m_before);
     }
 
     void Redo() override
     {
         if (m_reg->valid(m_entity) && m_reg->all_of<T>(m_entity))
-            UndoValueTraits<T>::Merge(m_reg->get<T>(m_entity), m_after);
+            UndoComponentTraits<T>::Apply(*m_reg, m_entity, m_reg->get<T>(m_entity), m_after);
     }
 
     const char* GetName() const override { return m_name; }
 
 private:
     entt::registry* m_reg;
-    entt::entity    m_entity;
-    T               m_before;
-    T               m_after;
+    EntityRef    m_entity;
+    typename UndoComponentTraits<T>::Stored m_before;
+    typename UndoComponentTraits<T>::Stored m_after;
     const char*     m_name;
 };
 
@@ -453,7 +447,7 @@ public:
 
 private:
     entt::registry* m_reg;
-    entt::entity    m_entity;
+    EntityRef    m_entity;
     T               m_value;
     const char*     m_name;
 };
@@ -484,7 +478,7 @@ public:
 
 private:
     entt::registry* m_reg;
-    entt::entity    m_entity;
+    EntityRef    m_entity;
     T               m_value;
     const char*     m_name;
 };
@@ -500,37 +494,14 @@ public:
           m_hadBefore(hadBefore), m_oldPath(std::move(oldPath)),
           m_oldEnabled(oldEnabled), m_newPath(std::move(newPath)) {}
 
-    void Undo() override
-    {
-        if (!m_reg->valid(m_entity)) return;
-        if (m_hadBefore)
-        {
-            LuaScript ls;
-            ls.scriptPath = m_oldPath;
-            ls.enabled    = m_oldEnabled;
-            m_reg->emplace_or_replace<LuaScript>(m_entity, std::move(ls));
-        }
-        else
-        {
-            if (m_reg->all_of<LuaScript>(m_entity))
-                m_reg->remove<LuaScript>(m_entity);
-        }
-    }
-
-    void Redo() override
-    {
-        if (!m_reg->valid(m_entity)) return;
-        LuaScript ls;
-        ls.scriptPath = m_newPath;
-        ls.enabled    = true;
-        m_reg->emplace_or_replace<LuaScript>(m_entity, std::move(ls));
-    }
+    void Undo() override;
+    void Redo() override;
 
     const char* GetName() const override { return "AttachScript"; }
 
 private:
     entt::registry* m_reg;
-    entt::entity    m_entity;
+    EntityRef    m_entity;
     bool            m_hadBefore;
     std::string     m_oldPath;
     bool            m_oldEnabled;
@@ -555,28 +526,14 @@ public:
           m_oldPath(std::move(oldPath)), m_oldEnabled(oldEnabled),
           m_oldProps(std::move(oldProps)) {}
 
-    void Undo() override
-    {
-        if (!m_reg->valid(m_entity)) return;
-        LuaScript ls;
-        ls.scriptPath = m_oldPath;
-        ls.enabled    = m_oldEnabled;
-        ls.props      = m_oldProps;   // 詰めた値ごと戻す
-        m_reg->emplace_or_replace<LuaScript>(m_entity, std::move(ls));
-    }
-
-    void Redo() override
-    {
-        if (!m_reg->valid(m_entity)) return;
-        if (m_reg->all_of<LuaScript>(m_entity))
-            m_reg->remove<LuaScript>(m_entity);
-    }
+    void Undo() override;
+    void Redo() override;
 
     const char* GetName() const override { return "DetachScript"; }
 
 private:
     entt::registry* m_reg;
-    entt::entity    m_entity;
+    EntityRef    m_entity;
     std::string     m_oldPath;
     bool            m_oldEnabled;
     std::vector<ScriptProp> m_oldProps;   // Detach で失うのは主にここ（詰めた値）

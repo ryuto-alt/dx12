@@ -7,3 +7,7 @@ target_sources(Graphics PRIVATE
     DeviceCaps.cpp          # W05-04: デバイスの機能（caps）の判定
 )
 target_include_directories(Graphics PRIVATE "${UNO_AGILITY_GEN_DIR}")
+
+# ==== lane-A:av begin ====
+# AV（W2 の副レーン）の追加ソースはここへ足す（入れ子にしない）。
+# ==== lane-A:av end ====

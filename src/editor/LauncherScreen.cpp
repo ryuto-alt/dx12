@@ -20,6 +20,7 @@
 #include "core/VirtualGuard.h"
 #include "core/CrashHandler.h"
 
+#include <imgui_internal.h>   // ImRect（LogoRectScreen / NavLogoRect。W2-A1）
 #include <Windows.h>
 #include <ShlObj.h>
 #include <shellapi.h>
@@ -930,6 +931,15 @@ void DrawBackground(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz)
 // ===========================================================================
 struct NavItem { Tab tab; const char* icon; const char* label; };
 
+// 左ナビ上端のロゴの矩形（スクリーンの物理 px）。O = ランチャーの窓の左上（メインビューポートの Pos）。
+// DrawNav の描画と LauncherScreen::LogoRectScreen() が同じ値を使う（W2-A1。A11 が配置を変えるときはここだけを直す）。
+ImRect NavLogoRect(ImVec2 O)
+{
+    const float logo = P(42.0f);
+    const ImVec2 lp(O.x + P(22.0f), O.y + P(46.0f));
+    return ImRect(lp, ImVec2(lp.x + logo, lp.y + logo));
+}
+
 void DrawNav(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float navW)
 {
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -941,8 +951,9 @@ void DrawNav(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float navW
 
     // ブランド
     {
-        const float logo = P(42.0f);
-        const ImVec2 lp(O.x + P(22.0f), O.y + P(46.0f));
+        const ImRect logoRect = NavLogoRect(O);
+        const float logo = logoRect.GetWidth();
+        const ImVec2 lp = logoRect.Min;
         GlowCircle(dl, ImVec2(lp.x + logo * 0.5f, lp.y + logo * 0.5f), P(52.0f), th::Accent, 0.55f);
         if (host.logo)
             dl->AddImageRounded(static_cast<ImTextureID>(host.logo), lp, ImVec2(lp.x + logo, lp.y + logo), ImVec2(0, 0), ImVec2(1, 1),
@@ -2327,6 +2338,12 @@ void DrawNewsTab(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float 
 // ===========================================================================
 // 公開 API
 // ===========================================================================
+ImRect LauncherScreen::LogoRectScreen()
+{
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    return NavLogoRect(vp ? vp->Pos : ImVec2(0.0f, 0.0f));
+}
+
 LauncherAction LauncherScreen::Render(ProjectInfo& outInfo, const LauncherHost& host)
 {
     State& s = St();

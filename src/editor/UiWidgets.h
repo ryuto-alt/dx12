@@ -23,6 +23,8 @@
 #include <cstddef>
 #include <cstdint>
 
+struct ImGuiWindow;   // imgui_internal.h（deco::TabNumber の宣言用。W2-A1）
+
 namespace dx12e::ui
 {
 
@@ -217,5 +219,68 @@ GaugeSpinnerInfo DrawGaugeSpinner(ImDrawList* dl, ImVec2 center, ImGuiID id, uin
 // レイアウトに置く形。showElapsed なら右に「×n」と経過秒（10 秒進まなければ「応答待ち 10 s」）を添える。
 void GaugeSpinner(const char* id, uint32_t eventCount, float pxLogical = 20.0f, bool showElapsed = false,
                   double elapsedSec = -1.0, double sinceEventSec = -1.0);
+
+
+// ===========================================================================
+// W2-A1: GG の新しい部品の宣言だけ（GRAPHITE_GAUGE_SPEC §4.20 の形。本体は A9 / A9b / A10 が UiWidgets.cpp へ入れる）
+// ---------------------------------------------------------------------------
+// ★この節は宣言だけ。誰も呼ばなければリンクは変わらない（定義が無いまま呼ぶとリンクエラーになるので、本体を入れる項目が先）。
+// ★今ある SearchField / SectionHeader / RowFace / NeedleBar / ProgressBar の形は変えない。
+// ===========================================================================
+
+// ---- 状態（deco::InkLine などが読む）----
+enum class State  : uint8_t { Default, Hover, Active, Focus, Disabled, Mixed, On };
+enum class Status : uint8_t { Info, Good, Warn, Bad };
+
+// ---- §4.4 数値ドラッグ ----
+// 欄全体がドラッグ域。左に軸札（deco::AxisTag）。v は 3 要素。unit は単位（"m" など。nullptr 可）。
+// mixedMask の bit0..2 が立った軸は「—」（複数選択で値が違う）。値が変わったら true。
+bool DragFloat3(const char* id, float v[3], float speed, const char* unit, uint8_t mixedMask = 0);
+
+// ---- §4.5 ドロップダウン（検索つき）----
+// n が threshold 以上のとき検索欄を先頭に出し、開いた瞬間にフォーカス。選ばれたら *idx を書いて true。
+bool ComboSearch(const char* id, int* idx, const char* const items[], int n, int threshold = 12);
+
+// ---- §4.8 表 ----
+// BeginTable の直前で Push、EndTable の後で Pop（ペア）。
+void PushTableStyle();
+void PopTableStyle();
+
+// ---- §4.9 スクロールバーの目印 ----
+// y01 = 内容の高さに対する位置（0..1）。selected は選択中の行の目印。contentH = 内容の全高（物理 px）。
+struct ScrollMark { float y01; Status s; bool selected; };
+void ScrollMarks(const ScrollMark* marks, int n, float contentH);
+
+// ---- §4.14 ツールチップ ----
+// 空の項目（nullptr）は出さない。
+struct TooltipDesc { const char* title; const char* body; const char* path; const char* defaultVal; const char* range; const char* current; };
+void RichTooltip(const TooltipDesc& d);
+
+// ---- §4.17 確認モーダル（BeginPopupModal を包む）----
+// 破壊的（destructive）な確認は安全側（キャンセル）に初期フォーカス。暗幕は BeginOverlayScrim が描く。
+enum class ConfirmResult : uint8_t { None, Cancel, Confirm };
+struct ConfirmDesc { const char* title; const char* body; const char* confirmLabel; const char* sideEffect; bool destructive; };
+ConfirmResult ConfirmModal(const char* id, const ConfirmDesc& d);
+
+// ---- §5.3 暗幕 ----
+// パレット / 確認モーダルを Begin した後（同じフレーム）で呼ぶ。scrimAlpha は 0..1。描画できたら true（そのときだけ End を呼ぶ）。
+bool BeginOverlayScrim(const char* overlayWindowName, float scrimAlpha);
+void EndOverlayScrim();
+
+// ---- §4.19 生存ティック ----
+// GaugeSpinner の絵を motion の規則（作業 1 件ごとに 30° 刻む・時間では回さない）で動かす。
+// id は状態のキー、eventCount は出来事の累計、pxLogical は 14 / 20 / 32 / 56（近い方へ丸める）。
+void GaugeTicker(const char* id, uint32_t eventCount, float pxLogical = 20.0f, double elapsedSec = -1.0);
+
+// ---- deco:: に足すもの（§4.2 / §4.4 / §4.6）----
+namespace deco
+{
+// 入力欄の記入線。a = 左端、w = 幅（物理 px）。error なら bad 2px。編集中（State::Active / Focus）は黄 2px（予算 05）。
+void InkLine(ImDrawList* dl, ImVec2 a, float w, State s, bool error);
+// 軸札（左 15px）。axis = 0:X 1:Y 2:Z、drag = ドラッグ中（軸色 18% の面）。
+void AxisTag(ImDrawList* dl, ImVec2 mn, ImVec2 mx, int axis, bool drag);
+// ドックのタブの番号（「03 シーン」の 03）。docked = タブを持つ窓、tabNo = ToolWindows::Desc::tabNo、instance = 同じ番号の何個目か。
+void TabNumber(ImGuiWindow* docked, uint8_t tabNo, uint8_t instance);
+} // namespace deco
 
 } // namespace dx12e::ui

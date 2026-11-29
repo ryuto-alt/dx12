@@ -21,6 +21,8 @@
 #include <functional>
 #include <string>
 
+struct ImRect;   // imgui_internal.h（戻り値の宣言だけなので前方宣言で足りる。呼ぶ側が imgui_internal.h を include する）
+
 namespace dx12e
 {
 
@@ -66,6 +68,11 @@ class LauncherScreen
 public:
     // 1 フレーム分の描画。OpenExisting / CreateNew / Skip のとき outInfo を埋めて返す。
     static LauncherAction Render(ProjectInfo& outInfo, const LauncherHost& host);
+
+    // W2-A1（K2 / RQ-A2）: 起動画面のロゴの矩形。スクリーン座標の物理 px（EditorChrome::LogoRectScreen() と同じ形）。
+    // 起動画面 → エディタのタイトルバーの引き渡し（A12）の出発点。今の実装は今のランチャーのロゴ（左ナビの上端）の位置を返す。
+    // A11 が GG の配置に合わせて値を直す。ImGui の文脈があれば、ランチャーを描いていないときも同じ矩形を返す。
+    static ImRect LogoRectScreen();
 
     // ---- 検証 / UI 自動テスト用 ----
     static LauncherDebugState Debug();

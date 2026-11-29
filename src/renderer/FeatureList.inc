@@ -3,6 +3,9 @@
 //   このファイルを include する側（FeatureList.cpp、W05-25）が X マクロを定義する。
 // ==== lane-A begin ====
 // ==== lane-A end ====
+
+// ==== lane-A:av begin ====
+// ==== lane-A:av end ====
 // ==== lane-B begin ====
 X(VfxFeature, "UnoFX")   // W1-BD4: AfterDepthPrepass で粒子を進め、AfterTranslucent で描く
 // ==== lane-B end ====

@@ -144,6 +144,20 @@ struct PendingModelSwap
     std::string  newModelPath;         // 絶対 or assets 相対(処理側で正規化)
 };
 
+// ---- W2-A1: W2 で要るフィールドを一度に足す（値の意味と使い方は各項目。重ヘッダなのでこの 1 回だけ）----
+// ビューポートの床グリッド（A5）。ViewportPrefs::grid。
+struct GridOverlayPrefs
+{
+    bool enabled    = true;
+    bool snapLinked = true;
+    f32  opacity    = 1.0f;
+};
+// 起動画面からエディタの枠への引き継ぎ（A12）。0=未着地 1=着地中 2=完了。
+struct ChromeHandoffState
+{
+    u8  phase = 0;
+    f64 t0    = 0.0;
+};
 
 class EditorContext
 {
@@ -268,8 +282,12 @@ public:
         bool  hoverHighlight  = true;    // ホバーの弱いアウトライン
         // ビューモード（0=ライティングあり 1=デプス 2=法線 3=ラフネス 4=メタリック 5=AO 6=ワイヤ）
         int   viewMode        = 0;
+        // W2-A1: 床グリッド（A5）と選択のトンボ（A7）。
+        GridOverlayPrefs grid;
+        bool  selectionMarks  = true;    // A7
     };
     ViewportPrefs vpPrefs;
+    ChromeHandoffState chromeHandoff;   // A12
     int pendingBookmarkJump = 0;   // 1..9（コマンド表 / 帯のボタンが立て、ViewportToolbar が消化する）
     int pendingBookmarkSet  = 0;
 
@@ -378,6 +396,7 @@ public:
     bool showBuildSettings  = false;   // ビルド設定（Unity の Build Settings 相当）
     bool showNetworkStatus  = false;   // マルチプレイ状態モニタ窓（接続一覧/tick/帯域、フェーズ⑧）
     bool showNetworkSettings = false;  // マルチプレイ設定窓（snapshotRate/port等、assets/network.json、フェーズ⑨）
+    bool showUndoHistory     = false;  // W2-A1: 履歴の窓（A4。ToolWindows の flag が指す。窓の中の状態＝検索・展開はパネルのクラスが持つ）
 
     // ---- マルチプレイのローカルテストループ（ツールバーPlayドロップダウン、フェーズ⑨）----
     NetTestRole netTestRole = NetTestRole::Offline;   // 次にPlayした時に自動でHost/Joinするか
