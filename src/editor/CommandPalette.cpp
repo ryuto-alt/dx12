@@ -252,7 +252,7 @@ void CommandPalette::BuildCommandItems(EditorContext& ctx, const std::string& q,
         add(id, label, t.keywords ? std::string("window ") + t.keywords : std::string("window"), "ウィンドウ", "");
     }
     for (const cmd::CreateItem& c : cmd::kCreateItems)
-        add(c.id, std::string("作成: ") + c.label, std::string("create add spawn ") + c.labelEn, "作成", "");
+        add(c.id, std::string("作成: ") + c.label, std::string("create add spawn ") + c.labelEn + " " + c.group, "作成", "");
 }
 
 void CommandPalette::BuildEntityItems(entt::registry& reg, const std::string& q, std::vector<Item>& out)

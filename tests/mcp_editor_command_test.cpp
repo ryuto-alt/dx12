@@ -92,6 +92,16 @@ void TestCoverage()
     CHECK(mc::KindOf("window.doesNotExist").empty(), "未知の window の種別は空");
     CHECK(mc::KindOf("create.doesNotExist").empty(), "未知の create の種別は空");
 
+    // 「ライト」で光源の作成と ライティング窓が引ける（DF-W1-R1A-11。区切り名・窓のキーワードも検索対象）
+    {
+        mc::ListFilter f;
+        f.query = "ライト";
+        const std::vector<mc::Row> hit = mc::Filter(rows, f);
+        CHECK(Find(hit, "create.pointLight") != nullptr, "「ライト」で create.pointLight が出ない");
+        CHECK(Find(hit, "create.spotLight") != nullptr, "「ライト」で create.spotLight が出ない");
+        CHECK(Find(hit, "window.lighting") != nullptr, "「ライト」で window.lighting が出ない");
+    }
+
     // JSON（compact / detail）が最低限のキーを持つ
     for (const mc::Row& r : rows)
     {

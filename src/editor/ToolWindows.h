@@ -61,7 +61,7 @@ inline constexpr Desc kAll[] = {
     // ==== lane-B begin ====
     // ==== lane-B end ====
     {"fog",            "Volumetric Fog",           "Volumetric Fog",          ICON_T_FOG,     "レンダリング", &EditorContext::showVolumetricFog,     DockSlot::RightTab, MenuHome::View,  "霧 フォグ"},
-    {"lighting",       "ライティング",             "ライティング###LightingPanelFloating",                        ICON_T_LIGHT,   "レンダリング", &EditorContext::showLighting,          DockSlot::Floating, MenuHome::View,  "lighting sun shadow 太陽 影"},
+    {"lighting",       "ライティング",             "ライティング###LightingPanelFloating",                        ICON_T_LIGHT,   "レンダリング", &EditorContext::showLighting,          DockSlot::Floating, MenuHome::View,  "lighting light lights ライト 照明 sun shadow 太陽 影"},
     // ---- プロジェクト・システム ----
     {"engineSettings", "エンジン設定",             "エンジン設定",            ICON_SETTINGS,  "プロジェクト", &EditorContext::showEngineSettings,    DockSlot::RightTab, MenuHome::View,  "engine settings 設定"},
     {"buildSettings",  "ビルド設定",               "ビルド設定",              ICON_HAMMER,    "プロジェクト", &EditorContext::showBuildSettings,     DockSlot::RightTab, MenuHome::View,  "build 配布 パッケージ"},
