@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 process.env.DX12_MCP_PORT = "1";
+process.env.DX12_MCP_SURFACE ??= "full";   // 既定は core(MOD-MCP-07)。このテストは full 面を前提にする
 process.env.DX12_MCP_CONNECT_BACKOFF_MS = "0";
 await import("./toolset/all.ts");
 const { buildCatalog } = await import("./catalog.ts");

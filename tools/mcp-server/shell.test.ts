@@ -30,6 +30,7 @@ const mock = await startMockEngine({
   } as any],
 });
 process.env.DX12_MCP_PORT = String(mock.port);
+process.env.DX12_MCP_SURFACE = "full";   // 既定は core(MOD-MCP-07)。このテストは full 面の dx12_call の挙動を見る
 await import("./toolset/all.ts");
 const { shell, manifestStore } = await import("./toolset/shell.ts");
 const { TOOL_REGISTRY } = await import("./toolRuntime.ts");
@@ -173,7 +174,7 @@ console.log("[2] 全ツールの callTemplate が事前検証を通る");
 // ── [3] stdio e2e ─────────────────────────────────────────────────────
 console.log("[3] stdio の MCP クライアントで一巡");
 {
-  const proc = spawn(process.execPath, [path.join(here, "index.ts")], { env: { ...process.env, DX12_MCP_PORT: String(mock.port) }, stdio: ["pipe", "pipe", "pipe"] });
+  const proc = spawn(process.execPath, [path.join(here, "index.ts")], { env: { ...process.env, DX12_MCP_SURFACE: "full", DX12_MCP_PORT: String(mock.port) }, stdio: ["pipe", "pipe", "pipe"] });
   let buf = ""; let nid = 1; const pend = new Map<number, (m: any) => void>();
   proc.stdout.setEncoding("utf8");
   proc.stdout.on("data", (d: string) => { buf += d; let i: number; while ((i = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!l) continue; const m = JSON.parse(l); pend.get(m.id)?.(m); } });

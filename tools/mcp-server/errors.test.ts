@@ -39,6 +39,7 @@ const mock = await startMockEngine({
   ] as any,
 });
 process.env.DX12_MCP_PORT = String(mock.port);
+process.env.DX12_MCP_SURFACE ??= "full";   // 既定は core(MOD-MCP-07)。このテストは full 面を前提にする
 process.env.DX12_MCP_CONNECT_BACKOFF_MS = "0";   // 接続失敗の再試行待ちを省く(テストを速くする)
 const portFile = path.join(os.tmpdir(), `dx12_mcp_test_${process.pid}.port`);
 process.env.DX12_MCP_PORT_FILE = portFile;       // 実エンジンのポートファイルは触らない

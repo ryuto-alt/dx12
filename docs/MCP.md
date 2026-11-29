@@ -21,7 +21,7 @@ AI がシーンを読み・エンティティを生成し・コンポーネン�
 
 ツールは 200 本を超える。AI が名前を推測せず、**常時ロードの shell 5 本**で探して撃つ(設計は `docs/MCP_ENHANCEMENT_DESIGN.md` §4.1.4)。
 旧 220 ツールは**名前・引数・成功時の返り値とも従来のまま**登録されている(`DX12_MCP_SURFACE` で見せ方を切り替えられる。§0-5)。
-**主力 28 本だけを `tools/list` に出す `core` 面**(M3。既定は `full` のまま)もある。
+**主力 28 本だけを `tools/list` に出す `core` 面**(M3。既定は `full` のまま)もある。 W2-DN7: core 面は tools/list を 60KB 以下に詰める実装済み(`DX12_MCP_SURFACE=core`)。既定を core にする切替は M3 評価(MCP-14 と同じ run_e2e)の合格数確認待ちで、`toolRuntime.ts` の `DEFAULT_SURFACE` 1 行で行う。
 
 | ツール | 使いどころ | 返り値 |
 |---|---|---|

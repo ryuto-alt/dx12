@@ -85,7 +85,7 @@ class McpStdio {
 
   constructor(port: number) {
     this.proc = spawn(process.execPath, [INDEX_TS], {
-      env: { ...process.env, DX12_MCP_PORT: String(port), DX12_MCP_HOST: "127.0.0.1", DX12_ASSETS_DIR: "" },
+      env: { ...process.env, DX12_MCP_SURFACE: "full", DX12_MCP_PORT: String(port), DX12_MCP_HOST: "127.0.0.1", DX12_ASSETS_DIR: "" },
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.proc.stdout.setEncoding("utf8");
