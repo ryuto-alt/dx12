@@ -480,7 +480,7 @@ void TestFpsTemplateFlameIntensity()
 }
 
 // FPS テンプレートの title.json の DecoTarget_* が床から浮かない（DG1 G16: scene_lint FLOATING 2）。
-// 箱（scale.y = 1.1）の底面が床（y = 0）に付く高さ 0.55 であること。
+// 箱（scale.y = 1.1）が床へ潜らず（上下動 0.12 込み）、浮きすぎない（lift <= 0.5*高さ）こと。
 void TestFpsTemplateTitleDecoGrounded()
 {
     std::string body;
@@ -498,7 +498,8 @@ void TestFpsTemplateTitleDecoGrounded()
         std::strtod(body.c_str() + k + 13, &e1);                 // x
         const double y = std::strtod(e1 + 1, &e2);               // y（x の後ろの "," を飛ばす）
         CHECK(e1 != body.c_str() + k + 13 && e2 != e1 + 1);
-        CHECK_NEAR(y, 0.55, 1e-3);
+        CHECK(y - 0.55 - 0.12 >= 0.0);          // Target.lua の上下動（0.12）でも床へ潜らない
+        CHECK(y - 0.55 <= 0.5 * 1.1);           // scene_lint FLOATING にならない
         ++decos;
         pos = k;
     }
