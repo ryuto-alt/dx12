@@ -1,15 +1,16 @@
 // 時間方向の画質指標（PI-01b / W1-NB4）。静止カメラ（または決まった動き）の N フレームを MCP で連写し、
-// ちらつき・残光（ゴースト）・カット直後の収束（マスク内 SSIM）・DoF / ブルーム / モーションブラーのエネルギー比を JSON で出す。
+// ちらつき・残光（ゴースト）・カット直後の収束（マスク内 SSIM）・粒子の尾（trail）・DoF / ブルーム / モーションブラーのエネルギー比を JSON で出す。
 // PI-03（TAA v2）、PI-05（Bloom v2）ほかの「受け入れの物差し」。数値の計算は Python（tools/bench/temporal_metrics.py と energy_check.py。numpy。-I で実行）。
 //
-//   node tools/bench/temporal_metrics.mjs --scene taa_torture [--phase flicker,ghost,ssim,energy] [--repeat 2]
+//   node tools/bench/temporal_metrics.mjs --scene taa_torture [--phase flicker,ghost,ssim,energy,thin_wire,particle_trail,particle_trail_fx] [--repeat 2]
 //        [--out <dir>] [--json <file>] [--exe <DX12Engine.exe>] [--port N] [--settings '{"taa":{"feedbackMax":0.9},"post":{"bloomOn":false}}']
 //        [--keep-frames] [--python <python.exe>]
-//   --scene all で 4 シーン（taa_torture / dof_chart / mb_wheel / hdr_range）すべて
+//   --scene all で 5 シーン（taa_torture / taa_torture_fx / dof_chart / mb_wheel / hdr_range）すべて
+//   taa_torture_fx（W2-NB-B2）= taa_torture のゴールデンを変えないための別シーン。細い形状 thin_wire、動く粒子の尾 particle_trail、UnoFX の焚き火の尾 particle_trail_fx の段階を持つ
 //   --repeat 2 で同じ手順を 2 回走らせ、指標の差（maxRelDiff）が 1% 以内か（within1pct）も出す（決定論の確認）
 //
 // 撮り方:
-//   * シーンは tests/golden/entries/<scene>.json（golden.mjs と同じ入口）。プロジェクトは一時フォルダへコピーしてから開く
+//   * シーンは tests/golden/entries/<scene>.json（golden.mjs と同じ入口）。ゴールデンに登録しないシーン（taa_torture_fx）は手順の entry.from で他の入口を借りる。プロジェクトは一時フォルダへコピーしてから開く
 //     （MCP の編集で自動保存が走っても、リポジトリのシーン JSON を書き換えない）。
 //   * 1 枚 = step_frames{1, deterministic, hold} と screenshot_final{pfm} を**続けて送る**（応答を待たずに 2 本を同じ読み取りに載せる）。
 //     こうすると撮影がステップしたそのフレームに載り、MCP の往復で余計に描かれるフレームが入らない（TAA の蓄積枚数が毎回同じになる）。
@@ -101,9 +102,21 @@ export function energyCheck(python, aPfm, bPfm, { region, center, rmax, bins, ex
 /** phase 名 + 撮れたファイル → manifest の phases の 1 要素。 */
 export function phaseManifest(name, spec, files, extra = {}) {
   const base = { files, region: spec.region ?? null };
-  if (name === "ghost") return { ...base, peakIndex: spec.visibleFrames - 1, bgCount: spec.bgCount ?? 4, ...extra };
-  if (name === "ssim") return { ...base, refCount: spec.refCount ?? 4, ...extra };
+  if (spec.kind) base.kind = spec.kind;          // 段階名と計算の種類が違うとき（thin_wire = flicker、particle_trail = trail）
+  const kind = spec.kind ?? name;
+  if (kind === "trail") return { ...base, moveFrames: spec.moveFrames, bgCount: spec.bgCount ?? 4, peakWindow: spec.peakWindow ?? 4, ...extra };
+  if (kind === "ghost") return { ...base, peakIndex: spec.visibleFrames - 1, bgCount: spec.bgCount ?? 4, ...extra };
+  if (kind === "ssim") return { ...base, refCount: spec.refCount ?? 4, ...extra };
   return { ...base, ...extra };
+}
+
+/** 段階の計算の種類（spec.kind。省略時は段階名）。 */
+export const phaseKind = (name, spec) => spec.kind ?? name;
+
+/** 動く放出器の k フレーム目の位置（path.start + perFrame * k）。path が無ければ visiblePosition（静止）。 */
+export function trailPosition(p, k) {
+  if (!p.path) return p.visiblePosition;
+  return p.path.start.map((v, i) => v + (p.path.perFrame?.[i] ?? 0) * k);
 }
 
 /** drive（entity の回転・カメラのパン）の k フレーム目の姿勢。 */
@@ -134,23 +147,30 @@ async function applySettings(eng, settings) {
   if (settings.upscaler) await eng.call("set_upscaler", settings.upscaler);
 }
 
-class Rig {
-  constructor(eng, cam, common, outDir) { this.eng = eng; this.cam = cam; this.dt = common.dt; this.outDir = outDir; this.n = 0; }
+export class Rig {
+  constructor(eng, cam, common, outDir, home = {}) { this.eng = eng; this.cam = cam; this.dt = common.dt; this.outDir = outDir; this.n = 0; this.home = home; }
   setCamera(cam) { this.cam = cam; return this.eng.call("set_editor_camera", { position: cam.position, target: cam.target }); }
   async hide(entity, pos) { await this.eng.call("set_transform", { name: entity, position: pos }); }
   async rotate(entity, rotation) { await this.eng.call("set_transform", { name: entity, rotation }); }
-  /** 時間を進めて（固定 dt・止める）N フレーム。 */
-  async advance(n) {
+  /** シーンの初期の位置へ戻す（粒子の段階が退避させたものを戻す。シーン JSON にある名前だけ）。 */
+  async restore(names) { for (const e of names) if (this.home[e]) await this.hide(e, this.home[e]); }
+  /** 時間を進めて（固定 dt・止める）N フレーム。resetParticles は最初のステップだけ旧系の粒子を初期へ戻す。 */
+  async advance(n, { resetParticles = false } = {}) {
     while (n > 0) {
       const c = Math.min(n, 600);
-      await this.eng.call("step_frames", { frames: c, deterministic: true, dt: this.dt, hold: true }, 300_000);
+      const a = { frames: c, deterministic: true, dt: this.dt, hold: true };
+      if (resetParticles) a.reset_particles = true;
+      await this.eng.call("step_frames", a, 300_000);
+      resetParticles = false;
       n -= c;
     }
   }
   /** 1 フレーム進めたそのフレームを PFM で撮る（2 本を続けて送る）。 */
-  async capture(tag) {
+  async capture(tag, { resetParticles = false } = {}) {
     const file = path.join(this.outDir, `${tag}_${String(this.n++).padStart(3, "0")}.png`);
-    const p1 = this.eng.call("step_frames", { frames: 1, deterministic: true, dt: this.dt, hold: true }, 300_000);
+    const sa = { frames: 1, deterministic: true, dt: this.dt, hold: true };
+    if (resetParticles) sa.reset_particles = true;
+    const p1 = this.eng.call("step_frames", sa, 300_000);
     const p2 = this.eng.call("screenshot_final", { format: "pfm", gizmos: false, path: file }, 300_000);
     const [, r] = await Promise.all([p1, p2]);
     const pfm = r.files?.pfm ?? r.path;
@@ -165,8 +185,7 @@ async function runPhases(rig, sc, entry, common, want, python, tmpDir, settings)
   const camOf = () => ({ position: entry.camera.position, target: entry.camera.target });
   const reset = async () => { await rig.setCamera(camOf()); };
 
-  if (phases.flicker && want("flicker")) {
-    const p = phases.flicker;
+  const runFlicker = async (name, p) => {
     await reset();
     for (const e of p.hide ?? []) await rig.hide(e, [0, -50, 0]);
     if (p.drive) await rig.rotate(p.drive.entity, [0, 0, 0]);
@@ -181,8 +200,9 @@ async function runPhases(rig, sc, entry, common, want, python, tmpDir, settings)
       if (p.drive) await rig.rotate(p.drive.entity, driveState(p.drive, common.settleFrames + k).rotation);
       files.push(await rig.capture("flicker"));
     }
-    out.flicker = phaseManifest("flicker", p, files);
-  }
+    out[name] = phaseManifest(name, p, files);
+  };
+  if (phases.flicker && want("flicker")) await runFlicker("flicker", phases.flicker);
 
   if (phases.ghost && want("ghost")) {
     const p = phases.ghost;
@@ -207,7 +227,42 @@ async function runPhases(rig, sc, entry, common, want, python, tmpDir, settings)
     for (let k = 0; k < p.frames; k++) files.push(await rig.capture("ssim"));
     out.ssim = phaseManifest("ssim", p, files);
   }
+
+  // 名前の違う段階（thin_wire など）。kind で計算を選ぶ。既存の 3 段階（flicker / ghost / ssim）の後に、手順の並びの順で撮る。
+  for (const [name, p] of Object.entries(phases)) {
+    if (["flicker", "ghost", "ssim"].includes(name) || !want(name)) continue;
+    const kind = phaseKind(name, p);
+    if (kind === "flicker") await runFlicker(name, p);
+    else if (kind === "trail") out[name] = await runTrail(rig, name, p, camOf, common);
+    else throw new Error(`知らない kind: ${kind}（段階 ${name}）`);
+  }
   return out;
+}
+
+/**
+ * 粒子の尾の段階（W2-NB-B2）。放出器（または UnoFX の焚き火）を moveFrames 枚ぶん見せてから消し、afterFrames 枚の尾を撮る。
+ *   * 動かす: p.path（start + perFrame * k）。静止: p.visiblePosition。UnoFX は p.vfxSeek.t で時刻を固定する（vfx_seek。entity の名前で）。
+ *   * 消す: 退避位置（hiddenPosition）へ移し、同じステップで旧系の粒子を初期へ戻す（reset_particles）。UnoFX は vfx_seek で 0 秒へ戻して粒を消す。
+ *   * 他の粒子源（p.hide）は最初に退避し、最後にシーンの位置へ戻す（同じセッションで続く段階に影響しない）。
+ */
+export async function runTrail(rig, name, p, camOf, common) {
+  const hidden = p.hiddenPosition ?? [0, -50, 0];
+  const reset = p.resetParticles !== false;
+  await rig.setCamera(camOf());
+  for (const e of p.hide ?? []) await rig.hide(e, hidden);
+  await rig.hide(p.entity, hidden);
+  await rig.advance(common.warmupFrames + common.settleFrames, { resetParticles: reset });
+  if (p.vfxSeek) await rig.eng.call("vfx_seek", { name: p.entity, t: p.vfxSeek.t });
+  const files = [];
+  for (let k = 0; k < p.moveFrames; k++) {
+    await rig.hide(p.entity, trailPosition(p, k));
+    files.push(await rig.capture(name));
+  }
+  await rig.hide(p.entity, hidden);
+  if (p.vfxSeek) await rig.eng.call("vfx_seek", { name: p.entity, t: 0 });
+  for (let k = 0; k < p.afterFrames; k++) files.push(await rig.capture(name, { resetParticles: reset && k === 0 }));
+  await rig.restore([...(p.hide ?? []), p.entity]);
+  return phaseManifest(name, p, files);
 }
 
 async function runEnergy(rig, sc, entry, common, python, eng) {
@@ -243,12 +298,31 @@ async function runEnergy(rig, sc, entry, common, python, eng) {
   return { a, b, center, args: { region: en.region, center, rmax: en.rmax, bins: en.bins, exposure: common.exposure } };
 }
 
+/** 手順のシーンの入口。entries/<scene>.json があればそれ。無ければ手順の entry.from の入口を借りて scene だけ差し替える（ゴールデンに登録しないシーン用）。 */
+export function resolveEntry(name, sc, entries) {
+  const own = entries.find((e) => e.name === name);
+  if (own) return own;
+  if (sc.entry?.from) {
+    const base = entries.find((e) => e.name === sc.entry.from);
+    if (!base) throw new Error(`${name}: entry.from の ${sc.entry.from} が entries に無い`);
+    return { ...base, name, scene: sc.entry.scene ?? base.scene };
+  }
+  throw new Error(`tests/golden/entries/${name}.json が無い（手順の entry.from も無い）`);
+}
+
+/** シーン JSON のエンティティ名 → 初期位置（段階が退避させたものを戻すため）。 */
+export function scenePositions(projectDir, scene) {
+  const j = JSON.parse(fs.readFileSync(path.join(projectDir, "assets", scene), "utf8"));
+  const r = {};
+  for (const e of j.entities ?? []) if (e.name && e.transform?.position) r[e.name] = e.transform.position;
+  return r;
+}
+
 // ─── 1 シーン ─────────────────────────────────────────────────────────────
 async function runScene(name, args, cfg, entries, python, outRoot, tmpDir) {
   const sc = cfg.scenes[name];
   if (!sc) throw new Error(`手順が無いシーン: ${name}（${Object.keys(cfg.scenes).join(", ")}）`);
-  const entry = entries.find((e) => e.name === name);
-  if (!entry) throw new Error(`tests/golden/entries/${name}.json が無い`);
+  const entry = resolveEntry(name, sc, entries);
   const common = cfg.common;
   const wantSet = args.phases ? new Set(args.phases) : null;
   const want = (p) => !wantSet || wantSet.has(p);
@@ -259,6 +333,7 @@ async function runScene(name, args, cfg, entries, python, outRoot, tmpDir) {
   fs.rmSync(projCopy, { recursive: true, force: true });
   fs.cpSync(srcProject, projCopy, { recursive: true });
 
+  const home = scenePositions(projCopy, entry.scene);
   const results = [];
   for (let rep = 0; rep < args.repeat; rep++) {
     const outDir = path.join(outRoot, name, `run${rep}`);
@@ -270,13 +345,13 @@ async function runScene(name, args, cfg, entries, python, outRoot, tmpDir) {
       conn = await connect(eng.port);
       await openScene(conn, entry.scene);
       await applySettings(conn, args.settings);
-      const rig = new Rig(conn, { position: entry.camera.position, target: entry.camera.target }, common, outDir);
+      const rig = new Rig(conn, { position: entry.camera.position, target: entry.camera.target }, common, outDir, home);
       const t0 = Date.now();
       const manifestPhases = await runPhases(rig, sc, entry, common, want, python, tmpDir, args.settings);
       const res = { scene: name, run: rep, exe: path.relative(REPO_ROOT, exe).replace(/\\/g, "/"), settings: args.settings ?? null };
       if (Object.keys(manifestPhases).length) {
         const m = analyzeManifest(python, { exposure: common.exposure, phases: manifestPhases }, tmpDir);
-        Object.assign(res, { flicker: m.flicker, ghost: m.ghost, ssim: m.ssim });
+        for (const [k, v] of Object.entries(m)) if (k !== "version" && k !== "exposure") res[k] = v;
       }
       if (sc.energy && want("energy")) {
         const e = await runEnergy(rig, sc, entry, common, python, conn);
@@ -295,7 +370,12 @@ async function runScene(name, args, cfg, entries, python, outRoot, tmpDir) {
   if (results.length > 1) {
     out.determinism = [];
     for (let i = 1; i < results.length; i++) {
-      const strip = (r) => ({ flicker: r.flicker, ghost: r.ghost, ssim: r.ssim, energy: r.energy ? { total: r.energy.total } : undefined });
+      const strip = (r) => {
+        const o = {};
+        for (const [k, v] of Object.entries(r)) if (v && typeof v === "object" && ["flicker", "ghost", "ssim", "trail"].includes(phaseKind(k, sc.phases?.[k] ?? {}))) o[k] = v;
+        if (r.energy) o.energy = { total: r.energy.total };
+        return o;
+      };
       out.determinism.push(compareResults(python, strip(results[0]), strip(results[i]), tmpDir));
     }
   }
@@ -305,7 +385,7 @@ async function runScene(name, args, cfg, entries, python, outRoot, tmpDir) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help || !args.scenes.length) {
-    console.log("node tools/bench/temporal_metrics.mjs --scene taa_torture|dof_chart|mb_wheel|hdr_range|all [--phase flicker,ghost,ssim,energy] [--repeat 2] [--out dir] [--json file] [--exe path] [--port N] [--settings JSON] [--keep-frames]");
+    console.log("node tools/bench/temporal_metrics.mjs --scene taa_torture|taa_torture_fx|dof_chart|mb_wheel|hdr_range|all [--phase flicker,ghost,ssim,energy,thin_wire,particle_trail,particle_trail_fx] [--repeat 2] [--out dir] [--json file] [--exe path] [--port N] [--settings JSON] [--keep-frames]");
     return args.help ? 0 : 1;
   }
   const cfg = loadScenarios();
@@ -326,6 +406,12 @@ async function main() {
         if (r0.flicker) console.log(`  flicker  meanStd=${r0.flicker.meanStd.toFixed(5)} p95=${r0.flicker.p95Std.toFixed(5)} level=${r0.flicker.meanLevel.toFixed(3)}`);
         if (r0.ghost) console.log(`  ghost    meanRatio=${r0.ghost.meanRatio.toFixed(4)} halfLife=${r0.ghost.halfLifeFrames ?? ">" + r0.ghost.ratio.length}f`);
         if (r0.ssim) console.log(`  ssim     first=${r0.ssim.firstFrame.toFixed(4)} min=${r0.ssim.min.toFixed(4)} mean=${r0.ssim.mean.toFixed(4)}`);
+        for (const [k, sp] of Object.entries(cfg.scenes[n].phases ?? {})) {
+          const v = r0[k];
+          if (!v || ["flicker", "ghost", "ssim"].includes(k)) continue;
+          if (phaseKind(k, sp) === "flicker") console.log(`  ${k}  meanStd=${v.meanStd.toFixed(5)} p95=${v.p95Std.toFixed(5)} level=${v.meanLevel.toFixed(3)}`);
+          else if (phaseKind(k, sp) === "trail") console.log(`  ${k}  tailEnergy=${v.tailEnergy.toExponential(4)} tailRatio=${v.tailRatio.toFixed(4)} halfLife=${v.halfLifeFrames ?? ">" + v.ratio.length}f`);
+        }
         if (r0.energy) console.log(`  energy   ratio=${r0.energy.total.ratio?.toFixed(4)}${r0.energy.profile ? ` halfR a/b=${r0.energy.profile.halfRadius.a?.toFixed(4)}/${r0.energy.profile.halfRadius.b?.toFixed(4)}` : ""}`);
         for (const d of r.determinism ?? []) console.log(`  決定論   maxRelDiff=${(d.maxRelDiff * 100).toFixed(3)}%（${d.worst}）${d.within1pct ? "1% 以内" : "1% 超"}`);
       } catch (e) {

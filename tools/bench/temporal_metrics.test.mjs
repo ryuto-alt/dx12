@@ -9,7 +9,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { REPO_ROOT } from "./lib/engine.mjs";
 import { loadGoldenEntries } from "./lib/goldenStore.mjs";
-import { parseArgs, findPython, driveState, phaseManifest, loadScenarios, analyzeManifest, compareResults, energyCheck } from "./temporal_metrics.mjs";
+import { parseArgs, findPython, driveState, phaseManifest, phaseKind, runTrail, Rig, trailPosition, resolveEntry, scenePositions, loadScenarios, analyzeManifest, compareResults, energyCheck } from "./temporal_metrics.mjs";
 
 const python = findPython(null);
 const hasNumpy = (() => { try { return spawnSync(python, ["-I", "-c", "import numpy"], { encoding: "utf8" }).status === 0; } catch { return false; } })();
@@ -62,8 +62,7 @@ test("手順のシーンは tests/golden/entries に有り、動かす対象は�
   const cfg = loadScenarios();
   const entries = loadGoldenEntries(path.join(REPO_ROOT, "tests", "golden")).scenes;
   for (const [name, sc] of Object.entries(cfg.scenes)) {
-    const e = entries.find((x) => x.name === name);
-    assert.ok(e, `entries に ${name} が無い`);
+    const e = resolveEntry(name, sc, entries);
     const scene = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, e.project, "assets", e.scene), "utf8"));
     const names = new Set(scene.entities.map((x) => x.name));
     const need = [];
@@ -73,6 +72,52 @@ test("手順のシーンは tests/golden/entries に有り、動かす対象は�
     for (const n of need) assert.ok(names.has(n), `${name}: エンティティ ${n} がシーンに無い`);
     for (const p of Object.values(sc.phases ?? {})) if (p.region) assert.ok(p.region.length === 4 && p.region.every((v) => v >= 0 && v <= 1), `${name}: region`);
   }
+});
+
+test("phaseKind / phaseManifest: 段階名と計算の種類が違う段階（thin_wire / particle_trail）", () => {
+  assert.equal(phaseKind("ghost", {}), "ghost");
+  assert.equal(phaseKind("thin_wire", { kind: "flicker" }), "flicker");
+  const m = phaseManifest("particle_trail", { kind: "trail", moveFrames: 12, region: [0, 0, 1, 1] }, ["a"]);
+  assert.deepEqual([m.kind, m.moveFrames, m.bgCount, m.peakWindow], ["trail", 12, 4, 4]);
+  assert.equal(phaseManifest("thin_wire", { kind: "flicker" }, ["a"]).kind, "flicker");
+  assert.equal(phaseManifest("ghost", { visibleFrames: 5 }, ["a"]).kind, undefined);   // 既存の段階の manifest は変わらない
+});
+
+test("trailPosition: path は start + perFrame * k、無ければ visiblePosition", () => {
+  assert.deepEqual(trailPosition({ path: { start: [-1.6, 2.4, -0.5], perFrame: [0.2, 0, 0] } }, 5).map((v) => +v.toFixed(6)), [-0.6, 2.4, -0.5]);
+  assert.deepEqual(trailPosition({ visiblePosition: [0, 0.05, -1] }, 7), [0, 0.05, -1]);
+});
+
+test("resolveEntry: 自分の入口 > entry.from（scene だけ差し替え）> エラー", () => {
+  const entries = [{ name: "taa_torture", scene: "scenes/taa_torture.json", camera: { position: [0, 1, 0], target: [0, 1, 1] } }];
+  assert.equal(resolveEntry("taa_torture", {}, entries), entries[0]);
+  const fx = resolveEntry("taa_torture_fx", { entry: { from: "taa_torture", scene: "scenes/taa_torture_fx.json" } }, entries);
+  assert.equal(fx.name, "taa_torture_fx"); assert.equal(fx.scene, "scenes/taa_torture_fx.json"); assert.deepEqual(fx.camera, entries[0].camera);
+  assert.throws(() => resolveEntry("nope", {}, entries), /entries/);
+  assert.throws(() => resolveEntry("x", { entry: { from: "zzz" } }, entries), /entry\.from/);
+});
+
+test("taa_torture_fx: taa_torture の全エンティティを同じ順で含み、足したものは画面の外（y=-50）か左端に置く", () => {
+  const dir = path.join(REPO_ROOT, "tests", "golden", "projects", "post_image");
+  const base = JSON.parse(fs.readFileSync(path.join(dir, "assets", "scenes", "taa_torture.json"), "utf8"));
+  const fx = JSON.parse(fs.readFileSync(path.join(dir, "assets", "scenes", "taa_torture_fx.json"), "utf8"));
+  assert.deepEqual(fx.entities.slice(0, base.entities.length), base.entities);
+  assert.deepEqual(fx.taa, base.taa);
+  const pos = scenePositions(dir, "scenes/taa_torture_fx.json");
+  assert.deepEqual(pos.TrailEmitter, [0, -50, 0]);
+  assert.deepEqual(pos.Campfire, [0, -50, 0]);
+  const names = fx.entities.map((e) => e.name);
+  assert.equal(new Set(names).size, names.length, "名前が重複している");
+  for (const n of ["WireMesh", "PowerLine", "WireMesh_V_24", "WireMesh_H_18", "PowerLine_2_17"]) assert.ok(names.includes(n), n);
+  assert.ok(fx.entities.find((e) => e.name === "Campfire").vfx.asset.endsWith("p_campfire.uvfx"));
+  assert.ok(fs.existsSync(path.join(REPO_ROOT, "assets", fx.entities.find((e) => e.name === "Campfire").vfx.asset)));
+  // 細い棒は画素より細い（0.02 m 未満）
+  for (const e of fx.entities.filter((x) => /^(WireMesh_[VH]_|PowerLine_\d+_)/.test(x.name))) assert.ok(Math.min(...e.transform.scale) <= 0.012 + 1e-9, e.name);
+  // 退避させる粒子源と動かす放出器は、すべて taa_torture_fx のシーンにある（上の「動かす対象」の検査が見る）
+  const cfg = loadScenarios();
+  const sp = cfg.scenes.taa_torture_fx.phases;
+  assert.equal(sp.particle_trail.moveFrames, 12); assert.equal(sp.particle_trail.afterFrames, 24);
+  assert.equal(sp.thin_wire.kind, "flicker");
 });
 
 test("Python: 合成の PFM から指標が出て、2 回の差が 1% 以内になる", { skip: !hasNumpy && "numpy が無い" }, () => {
@@ -99,4 +144,60 @@ test("Python: 合成の PFM から指標が出て、2 回の差が 1% 以内に�
     const e = energyCheck(python, still[0], writePfm(path.join(dir, "b.pfm"), W, H, () => 0.5 * 1.1), {});
     assert.ok(Math.abs(e.total.ratio - 1.1) < 1e-4);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("Python: particle_trail（kind trail）は消した後の尾の合計を出し、尾が無ければ 0、2 回の差は 0", { skip: !hasNumpy && "numpy が無い" }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tm-trail-"));
+  try {
+    const W = 64, H = 48;
+    const blob = (lvl) => (x, y) => 0.1 + (x >= 20 && x < 40 && y >= 10 && y < 30 ? lvl : 0);
+    const mk = (tag, tail) => {
+      const files = [];
+      for (let i = 0; i < 8; i++) files.push(writePfm(path.join(dir, `${tag}${i}.pfm`), W, H, blob(10)));
+      for (let i = 0; i < 12; i++) files.push(writePfm(path.join(dir, `${tag}${8 + i}.pfm`), W, H, blob(tail * Math.pow(0.5, i))));
+      return files;
+    };
+    const spec = { kind: "trail", moveFrames: 8, region: [0, 0, 1, 1] };
+    const none = analyzeManifest(python, { exposure: 1, phases: { particle_trail: phaseManifest("particle_trail", spec, mk("n", 0)) } }, dir).particle_trail;
+    const tail = analyzeManifest(python, { exposure: 1, phases: { particle_trail: phaseManifest("particle_trail", spec, mk("t", 5)) } }, dir);
+    assert.equal(none.tailEnergy, 0);
+    const t = tail.particle_trail;
+    // 尾の初項 5 の半減（5 → 2.5 → ...）。ピーク 10 に対して合計は 1 + 0.5 + 0.25 ...（しきい値 1% で下の方は数えない）
+    assert.ok(t.tailRatio > 0.9 && t.tailRatio < 1.01, `tailRatio=${t.tailRatio}`);
+    assert.equal(t.halfLifeFrames, 1);   // 初項 5 は ピーク 10 の半分（しきい値の 1% を引くので 0.495 < 0.5）
+    assert.ok(Math.abs(t.tailEnergy / t.peakEnergy - t.tailRatio) < 1e-12);
+    assert.equal(compareResults(python, tail, tail, dir).maxRelDiff, 0);
+    assert.throws(() => analyzeManifest(python, { exposure: 1, phases: { x: { kind: "trail", files: mk("e", 1).slice(0, 8), moveFrames: 8, region: null } } }, dir), /moveFrames/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("runTrail: 偽のエンジンで呼び出しの順を確かめる（退避 → 助走 → 動かす → 消して粒子を戻す → 尾 → 戻す）", async () => {
+  const calls = [];
+  const eng = { call: async (m, a) => { calls.push([m, a]); return m === "screenshot_final" ? { path: a.path } : {}; } };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tm-fake-"));
+  fs.writeFileSync(path.join(dir, "x.pfm"), "x");
+  try {
+    const rig = new Rig(eng, { position: [0, 1, 0], target: [0, 1, 1] }, { dt: 1 / 60 }, dir, { Sparks: [1.8, 0.3, 1.0], TrailEmitter: [0, -50, 0] });
+    rig.capture = async (tag, o = {}) => { calls.push(["capture", o.resetParticles ? "reset" : ""]); return "f.pfm"; };
+    const p = { kind: "trail", entity: "TrailEmitter", moveFrames: 3, afterFrames: 2, path: { start: [0, 2, 0], perFrame: [1, 0, 0] }, hide: ["Sparks"], hiddenPosition: [0, -50, 0], resetParticles: true, region: [0, 0, 1, 1] };
+    const m = await runTrail(rig, "particle_trail", p, () => ({ position: [0, 1, 0], target: [0, 1, 1] }), { warmupFrames: 4, settleFrames: 2 });
+    const seq = calls.map(([k, a]) => (k === "set_transform" ? `T:${a.name}:${a.position.join(",")}` : k === "step_frames" ? `S:${a.frames}${a.reset_particles ? "r" : ""}` : k === "capture" ? `C${a ? a : ""}` : k));
+    assert.deepEqual(seq, ["set_editor_camera", "T:Sparks:0,-50,0", "T:TrailEmitter:0,-50,0", "S:6r",
+      "T:TrailEmitter:0,2,0", "C", "T:TrailEmitter:1,2,0", "C", "T:TrailEmitter:2,2,0", "C",
+      "T:TrailEmitter:0,-50,0", "Creset", "C", "T:Sparks:1.8,0.3,1", "T:TrailEmitter:0,-50,0"]);
+    assert.equal(m.files.length, 5); assert.equal(m.moveFrames, 3); assert.equal(m.kind, "trail");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("runTrail: UnoFX は vfx_seek で時刻を固定してから出し、消すときは 0 秒へ戻す", async () => {
+  const calls = [];
+  const eng = { call: async (m, a) => { calls.push([m, a]); return {}; } };
+  const rig = new Rig(eng, { position: [0, 1, 0], target: [0, 1, 1] }, { dt: 1 / 60 }, ".", {});
+  rig.capture = async () => "f.pfm";
+  const p = { entity: "Campfire", moveFrames: 2, afterFrames: 2, visiblePosition: [0, 0.05, -1], vfxSeek: { t: 2 }, hiddenPosition: [0, -50, 0], hide: [], resetParticles: true, region: null };
+  await runTrail(rig, "particle_trail_fx", p, () => ({ position: [0, 1, 0], target: [0, 1, 1] }), { warmupFrames: 2, settleFrames: 1 });
+  const seeks = calls.filter(([k]) => k === "vfx_seek").map(([, a]) => `${a.name}:${a.t}`);
+  assert.deepEqual(seeks, ["Campfire:2", "Campfire:0"]);
+  const iSeek2 = calls.findIndex(([k, a]) => k === "vfx_seek" && a.t === 2), iPlace = calls.findIndex(([k, a]) => k === "set_transform" && a.position[1] === 0.05);
+  assert.ok(iSeek2 >= 0 && iPlace > iSeek2, "時刻を固定してから置く（撮る前に両方済む）");
 });

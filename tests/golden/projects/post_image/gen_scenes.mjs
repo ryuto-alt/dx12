@@ -1,7 +1,7 @@
 // post_image のシーン JSON を生成する（手で JSON を書き換えず、ここを直して再生成する）。
 //   node tests/golden/projects/post_image/gen_scenes.mjs
-// 4 シーン（taa_torture / dof_chart / mb_wheel / hdr_range）。どれも既定のポストを基本にし、検証したい効果だけを足す。
-// 動きは入れない（静止画のゴールデン）。動かす対象の名前（FenceHub / GhostOrb / Wheel）は tools/bench/temporal_metrics.scenarios.json と対。
+// 5 シーン（taa_torture / taa_torture_fx / dof_chart / mb_wheel / hdr_range）。どれも既定のポストを基本にし、検証したい効果だけを足す。
+// 動きは入れない（静止画のゴールデン）。taa_torture_fx は時間方向の指標（temporal_metrics）専用でゴールデンには登録しない。動かす対象の名前（FenceHub / GhostOrb / Wheel）は tools/bench/temporal_metrics.scenarios.json と対。
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,7 +32,8 @@ const sky = { iblIntensity: 1.0, skyboxIntensity: 1.0, drawSkybox: true };
 //    - FenceHub: 細い棒 12 本の円筒の柵。Y 軸まわりに回る（背景の縞の前を横切る → 遮蔽解除）
 //    - Sparks: 高速で細長い粒（stretch）の火花。Ember: 発光する小球
 //    - GhostOrb: 明るい発光球。temporal_metrics が途中で消して、残光（ゴースト）のエネルギーを測る
-{
+const taaSettings = { enabled: true, sampleCount: 8, feedbackMin: 0.88, feedbackMax: 0.97, varianceGamma: 1.0, jitterScale: 1.0 };
+const taaTortureEntities = () => {
   const es = [sun([-0.35, -0.7, 0.4], 4.0), ground(40, [0.35, 0.35, 0.37])];
   for (let i = 0; i < 40; i++)
     es.push(box(`Stripe_${i}`, [-3.9 + i * 0.2, 1.0, 4.5], [0.03, 2.0, 0.03], i % 2 ? [0.9, 0.9, 0.9] : [0.05, 0.05, 0.06], 0.0, 0.7));
@@ -50,8 +51,44 @@ const sky = { iblIntensity: 1.0, skyboxIntensity: 1.0, drawSkybox: true };
   });
   es.push(emissive("Ember", [0.4, 1.6, 1.0], 0.05, [1.0, 0.6, 0.25], 30.0));
   es.push(emissive("GhostOrb", [0.0, 1.2, 2.0], 0.25, [1.0, 0.9, 0.7], 12.0));
-  write("taa_torture", { skybox: sky, entities: es, shadows: true,
-    taa: { enabled: true, sampleCount: 8, feedbackMin: 0.88, feedbackMax: 0.97, varianceGamma: 1.0, jitterScale: 1.0 } });
+  return es;
+};
+write("taa_torture", { skybox: sky, entities: taaTortureEntities(), shadows: true, taa: taaSettings });
+
+// 1b) taa_torture_fx（W2-NB-B2）: taa_torture の全部（そのまま）に、粒子の尾と細い形状の試験を足した、時間方向の指標専用のシーン。
+//     taa_torture のゴールデンを変えないため別シーンにしてある（ゴールデンには登録しない。temporal_metrics.scenarios.json の entry.from で taa_torture のカメラを借りる）。
+//     足したものはシーンの初期状態では画面の外（y=-50、地面の下）に置いてあり、temporal_metrics の段階が必要なときに動かす:
+//     - TrailEmitter: 動く加算の粒子の放出器（旧系の粒子。kind 0 の柔らかい光）。段階 particle_trail が空を横切らせてから消し、尾のエネルギーを測る
+//     - Campfire: UnoFX の焚き火（p_campfire）1 基。段階 particle_trail_fx が vfx_seek で時刻を固定して出し入れする
+//     - WireMesh_*（金網）/ PowerLine_*（電線）: 画素より細い棒（段階 thin_wire。BD-B7 の FSR との比較にも使う）。画面の左側に静止で置く
+{
+  const es = taaTortureEntities();
+  es.push({
+    name: "TrailEmitter", transform: tf([0, -50, 0]),
+    particleEmitter: { kind: 0, blend: 0, rate: 240, dir: [0.0, 1.0, 0.0], spread: 0.35, speed: 0.4, speedVar: 0.3, size: 0.14,
+      sizeEnd: 0.03, life: 0.35, lifeVar: 0.1, color: [0.45, 0.85, 1.0], colorEnd: [0.1, 0.25, 1.0], intensity: 6.0,
+      gravity: 0.0, drag: 1.0, stretch: 0.0, looping: true, playOnStart: true, gpu: false },
+  });
+  es.push({ name: "Campfire", transform: tf([0, -50, 0]), vfx: { asset: "engine/vfx2/presets/p_campfire.uvfx" } });
+  // 金網: 太さ 0.012 m の縦 25 本と横 19 本（距離 7.5 m で画素の約 0.75 倍）。左端（x -6.5〜-3.5）、地面から高さ 2.4 m
+  const meshIdx = es.length;
+  es.push({ name: "WireMesh", transform: tf([-5.0, 0.1, 2.5]) });
+  for (let i = 0; i < 25; i++)
+    es.push({ ...box(`WireMesh_V_${i}`, [-1.5 + i * 0.125, 1.2, 0], [0.012, 2.4, 0.012], [0.16, 0.16, 0.18], 0.8, 0.4), parent: meshIdx });
+  for (let j = 0; j < 19; j++)
+    es.push({ ...box(`WireMesh_H_${j}`, [0, j * (2.4 / 18), 0], [3.0, 0.012, 0.012], [0.16, 0.16, 0.18], 0.8, 0.4), parent: meshIdx });
+  // 電線: 3 本のたるんだ線（x -9〜9、高さ約 3.5〜3.9 m、縞（z=4.5）の少し奥に 0.2 m 間隔で並べる）。18 区間の折れ線
+  const lineIdx = es.length;
+  es.push({ name: "PowerLine", transform: tf([0, 0, 0]) });
+  for (let c = 0; c < 3; c++) {
+    const sag = (x) => 3.9 - 0.4 * (1 - (x / 9) * (x / 9));
+    for (let i = 0; i < 18; i++) {
+      const x0 = -9 + i, x1 = -8 + i, y0 = sag(x0), y1 = sag(x1);
+      const ang = (Math.atan2(y1 - y0, x1 - x0) * 180) / Math.PI;
+      es.push({ ...box(`PowerLine_${c}_${i}`, [(x0 + x1) / 2, (y0 + y1) / 2 - c * 0.12, 4.7 + c * 0.2], [1.02, 0.012, 0.012], [0.12, 0.12, 0.14], 0.7, 0.45, {}, [0, 0, ang]), parent: lineIdx });
+    }
+  }
+  write("taa_torture_fx", { skybox: sky, entities: es, shadows: true, taa: taaSettings });
 }
 
 // 2) dof_chart: 合焦面のテストチャートと、遠くの点光源の格子（ボケの形とエネルギー）
@@ -107,4 +144,4 @@ const sky = { iblIntensity: 1.0, skyboxIntensity: 1.0, drawSkybox: true };
   write("hdr_range", { skybox: { iblIntensity: 3000.0, skyboxIntensity: 6000.0, drawSkybox: true }, entities: es, shadows: true,
     postProcess: { enabled: true, lightingUnits: 1, exposureMode: 1, ev100: 15.0, evComp: 0.0, bloomOn: true, bloom: 0.5 } });
 }
-console.log("post_image: 4 シーンを書いた");
+console.log("post_image: 5 シーンを書いた");

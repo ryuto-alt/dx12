@@ -126,6 +126,57 @@ def test_run_manifest_phases(tmp_path):
     assert set(out) >= {"flicker", "ghost", "ssim"} and out["ssim"]["min"] == pytest.approx(1.0, abs=1e-6)
 
 
+def trail_seq(tmp_path, tag, move, tail0, decay=0.5, after=12):
+    """move 枚の間 orb(10)、その後は orb(tail0 * decay^i) の連番（尾の減り方を指定した合成）。"""
+    return seq(tmp_path, tag, [orb(10.0)] * move + [orb(tail0 * decay ** i) for i in range(after)])
+
+
+def test_trail_no_tail_and_decaying_tail(tmp_path):
+    reg = [0.3, 0.3, 0.7, 0.7]
+    none = tm.trail_metrics(trail_seq(tmp_path, "n", 8, 0.0), reg, 8)
+    assert none["tailEnergy"] == 0.0 and none["tailRatio"] == 0.0 and none["halfLifeFrames"] == 1
+    t = tm.trail_metrics(trail_seq(tmp_path, "t", 8, 5.0), reg, 8)
+    # ピーク = 消す直前 4 枚の平均。尾の合計はその 0.9〜1.0 倍（初項 0.5、公比 0.5 → 1.0 に近づく。しきい値の 1% 未満は数えない）
+    assert 0.9 < t["tailRatio"] < 1.01 and t["tailEnergy"] == pytest.approx(t["tailRatio"] * t["peakEnergy"])
+    assert t["peakFrames"] == 4 and len(t["energy"]) == 12
+    # 尾が長ければ合計は増える（quality=0 比の合否の物差しとして単調。背景は最後の 4 枚の中央値なので、長い尾の末尾は背景に吸われて 3 倍までは出ない）
+    long = tm.trail_metrics(trail_seq(tmp_path, "l", 8, 5.0, decay=0.85), reg, 8)
+    assert long["tailEnergy"] > 1.5 * t["tailEnergy"]
+
+
+def test_trail_peak_is_mean_of_last_moving_frames(tmp_path):
+    reg = [0.3, 0.3, 0.7, 0.7]
+    frames = [orb(2.0)] * 4 + [orb(10.0)] * 4 + [orb(0.0)] * 8     # 動かしている間に明るさが変わる（最初の 4 枚は数えない）
+    t = tm.trail_metrics(seq(tmp_path, "p", frames), reg, 8, peak_window=4)
+    base = tm.trail_metrics(seq(tmp_path, "q", [orb(10.0)] * 8 + [orb(0.0)] * 8), reg, 8, peak_window=4)
+    assert t["peakEnergy"] == pytest.approx(base["peakEnergy"])
+
+
+def test_trail_rejects_bad_arguments(tmp_path):
+    f = trail_seq(tmp_path, "b", 8, 1.0, after=2)
+    with pytest.raises(ValueError):
+        tm.trail_metrics(f, None, 10)                                 # 消した後が 2 枚に満たない
+    with pytest.raises(ValueError):
+        tm.trail_metrics(seq(tmp_path, "e", [flat(0.1)] * 10), None, 5)   # 粒子が無い（region が通り道を外している）
+
+
+def test_run_manifest_kinds_and_compare_floors(tmp_path):
+    man = {"exposure": 1.0, "phases": {
+        "thin_wire": {"kind": "flicker", "files": seq(tmp_path, "w", [flat(0.5)] * 5), "region": None},
+        "particle_trail": {"kind": "trail", "files": trail_seq(tmp_path, "r", 6, 4.0), "region": [0.3, 0.3, 0.7, 0.7], "moveFrames": 6}}}
+    out = tm.run_manifest(man)
+    assert out["thin_wire"]["meanStd"] == pytest.approx(0.0, abs=1e-9) and out["particle_trail"]["tailRatio"] > 0.5
+    with pytest.raises(ValueError):
+        tm.run_manifest({"phases": {"x": {"kind": "nope", "files": []}}})
+    # 尾がほぼ無いとき（尾の合計がピークの 24 枚ぶんの 1% 未満）の揺れは決定論の乱れに数えない。尾があるときは 1% 超の差を検出する
+    a = {"particle_trail": {"tailEnergy": 1.0, "peakEnergy": 1000.0, "tailRatio": 0.001}}
+    b = {"particle_trail": {"tailEnergy": 2.0, "peakEnergy": 1000.0, "tailRatio": 0.002}}
+    assert tm.compare(a, b)["within1pct"]
+    c = {"particle_trail": {"tailEnergy": 300.0, "peakEnergy": 1000.0, "tailRatio": 0.3}}
+    d = {"particle_trail": {"tailEnergy": 310.0, "peakEnergy": 1000.0, "tailRatio": 0.31}}
+    assert not tm.compare(c, d)["within1pct"] and tm.compare(c, c)["within1pct"]
+
+
 # ─── energy_check ───────────────────────────────────────────────────────
 def point(sigma):
     yy, xx = np.mgrid[0:H, 0:W]

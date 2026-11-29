@@ -12,8 +12,10 @@ manifest（temporal_metrics.mjs が書く）:
     "phases": {
       "flicker": { "files": [..pfm..], "region": [x0,y0,x1,y1] },                 # 静止カメラ・静止領域の N フレーム
       "ghost":   { "files": [..pfm..], "region": [..], "peakIndex": k, "bgCount": 4 },  # files[k] まで対象が見え、k+1 から消してある
-      "ssim":    { "files": [..pfm..], "region": [..], "refCount": 4 }              # 最後の refCount 枚の平均を参照にして、各枚のマスク内 SSIM
+      "ssim":    { "files": [..pfm..], "region": [..], "refCount": 4 },             # 最後の refCount 枚の平均を参照にして、各枚のマスク内 SSIM
+      "particle_trail": { "kind": "trail", "files": [..pfm..], "region": [..], "moveFrames": 12, "bgCount": 4, "peakWindow": 4 }
     } }
+  段階名は任意。"kind"（flicker / ghost / ssim / trail）で計算を選ぶ。省略時は段階名が kind。結果は段階名のキーで返る。
   region は 0..1 の割合の矩形 [x0,y0,x1,y1]。省略なら全面。
 
 指標（すべて region 内。2 回走らせた差は --compare で見る。決定論の受け入れは 1% 以内）:
@@ -21,6 +23,11 @@ manifest（temporal_metrics.mjs が書く）:
   ghost.peakEnergy / energy[k] / ratio[k] / halfLifeFrames / meanRatio : 対象が消えた後の残光エネルギー
         E_k = Σ max(L_k − L_bg − thr, 0)（L は線形輝度、L_bg は最後の bgCount 枚の中央値、thr = 対象のピーク輝度の 1%）、ratio = E_k / E_peak（peak は peakIndex の枚）
   ssim.perFrame / min / mean / firstFrame : 各枚と参照の、マスク内の平均 SSIM（7x7 の一様窓、畳んだ輝度）
+  <trail>.peakEnergy / tailEnergy / tailRatio / meanRatio / halfLifeFrames : 粒子（放出器）を消した後の尾（W2-NB-B2）
+        E_k は ghost と同じ（L_bg = 最後の bgCount 枚の中央値、thr = 動かしている間の最大の明るさの 1%）。
+        peakEnergy = 消す直前 peakWindow 枚（files[moveFrames-peakWindow .. moveFrames-1]）の E の平均、
+        tailEnergy = 消した後の全枚の E の合計（= 「放出器を消した後の差の積分」）、tailRatio = tailEnergy / peakEnergy（消えた後の枚数で割らない）、
+        meanRatio = 消した後の E_k / peakEnergy の平均。TAA v2 の合否は quality=0 の値との比（tailEnergy 同士）で取る。
 """
 from __future__ import annotations
 
@@ -156,6 +163,33 @@ def ghost_metrics(files, region, peak_index, bg_count=4) -> dict:
     }
 
 
+def trail_metrics(files, region, move_frames, bg_count=4, peak_window=4) -> dict:
+    """粒子を move_frames 枚ぶん動かしてから消した連番の、消えた後の尾のエネルギー（ghost と同じ E_k。ピークは複数枚の平均）。"""
+    n = len(files)
+    if not (1 <= move_frames <= n - 2):
+        raise ValueError(f"moveFrames={move_frames} は不正（枚数 {n}。消えた後が 2 枚以上要る）")
+    lin = _load(files)
+    m = region_mask(lin.shape[1:], region)
+    bg_n = max(1, min(bg_count, n - move_frames))
+    bg = np.median(lin[-bg_n:][:, m], axis=0)
+    pw = max(1, min(peak_window, move_frames))
+    moving = lin[move_frames - pw:move_frames][:, m] - bg[None, :]
+    thr = GHOST_THRESHOLD * float(np.max(moving))
+    energy = np.maximum(lin[:, m] - bg[None, :] - thr, 0.0).sum(axis=1)
+    peak = float(energy[move_frames - pw:move_frames].mean())
+    if peak <= 0:
+        raise ValueError("動かしている間のエネルギーが無い（region が粒子の通り道を含んでいない）")
+    after = energy[move_frames:]
+    ratio = after / peak
+    half = next((i + 1 for i, r in enumerate(ratio) if r < 0.5), None)
+    return {
+        "frames": n, "moveFrames": move_frames, "pixels": int(m.sum()), "peakEnergy": peak,
+        "threshold": float(thr), "energy": [float(x) for x in after], "ratio": [float(x) for x in ratio],
+        "tailEnergy": float(after.sum()), "tailRatio": float(after.sum() / peak),
+        "halfLifeFrames": half, "meanRatio": float(ratio.mean()), "bgFrames": bg_n, "peakFrames": pw,
+    }
+
+
 def ssim_metrics(files, region, ref_count=4, exposure=1.0) -> dict:
     n = len(files)
     ref_count = max(1, min(ref_count, n - 1))
@@ -171,16 +205,18 @@ def ssim_metrics(files, region, ref_count=4, exposure=1.0) -> dict:
 def run_manifest(man: dict) -> dict:
     exp = float(man.get("exposure", 1.0))
     out = {"version": 1, "exposure": exp}
-    ph = man.get("phases", {})
-    if "flicker" in ph:
-        p = ph["flicker"]
-        out["flicker"] = flicker_metrics(p["files"], p.get("region"), exp)
-    if "ghost" in ph:
-        p = ph["ghost"]
-        out["ghost"] = ghost_metrics(p["files"], p.get("region"), int(p["peakIndex"]), int(p.get("bgCount", 4)))
-    if "ssim" in ph:
-        p = ph["ssim"]
-        out["ssim"] = ssim_metrics(p["files"], p.get("region"), int(p.get("refCount", 4)), exp)
+    for name, p in man.get("phases", {}).items():
+        kind = p.get("kind", name)
+        if kind == "flicker":
+            out[name] = flicker_metrics(p["files"], p.get("region"), exp)
+        elif kind == "ghost":
+            out[name] = ghost_metrics(p["files"], p.get("region"), int(p["peakIndex"]), int(p.get("bgCount", 4)))
+        elif kind == "ssim":
+            out[name] = ssim_metrics(p["files"], p.get("region"), int(p.get("refCount", 4)), exp)
+        elif kind == "trail":
+            out[name] = trail_metrics(p["files"], p.get("region"), int(p["moveFrames"]), int(p.get("bgCount", 4)), int(p.get("peakWindow", 4)))
+        else:
+            raise ValueError(f"知らない kind: {kind}（段階 {name}）")
     return out
 
 
@@ -190,14 +226,14 @@ def _scalars(d: dict, prefix="") -> dict:
     for k, v in d.items():
         if isinstance(v, dict):
             r.update(_scalars(v, f"{prefix}{k}."))
-        elif isinstance(v, (int, float)) and not isinstance(v, bool) and k not in ("frames", "pixels", "version", "peakIndex", "bgFrames", "refFrames"):
+        elif isinstance(v, (int, float)) and not isinstance(v, bool) and k not in ("frames", "pixels", "version", "peakIndex", "bgFrames", "refFrames", "moveFrames", "peakFrames"):
             r[f"{prefix}{k}"] = float(v)
     return r
 
 
 # 相対差の分母の下限（値が小さい指標は、小さな絶対差を拡大して見せない）。キーの末尾で引く。
 #   ratio 系 = 残光が 1% 未満は「残光なし」で、その中の揺れは決定論の乱れではない / ssim 系 = 0..1 の値なので絶対差そのもの
-_FLOORS = {"meanRatio": 0.01, "meanStd": 1e-3, "p95Std": 1e-3, "min": 1.0, "mean": 1.0, "firstFrame": 1.0,
+_FLOORS = {"meanRatio": 0.01, "tailRatio": 0.24, "meanStd": 1e-3, "p95Std": 1e-3, "min": 1.0, "mean": 1.0, "firstFrame": 1.0,
            "halfLifeFrames": 4.0}
 
 
@@ -206,9 +242,12 @@ def compare(a: dict, b: dict) -> dict:
     sa, sb = _scalars(a), _scalars(b)
     rel = {}
     for k in sorted(set(sa) & set(sb)):
-        floor = _FLOORS.get(k.rsplit(".", 1)[-1], 1e-9)
+        leaf = k.rsplit(".", 1)[-1]
+        floor = _FLOORS.get(leaf, 1e-9)
         if k.startswith("ssim."):
             floor = 1.0
+        if leaf == "tailEnergy":          # 尾の合計がピークの 24 枚ぶんの 1%（= 0.24 倍。tailRatio の下限と同じ）未満は「尾なし」。その中の揺れは決定論の乱れではない
+            floor = 0.24 * max(sa.get(k.replace("tailEnergy", "peakEnergy"), 0.0), sb.get(k.replace("tailEnergy", "peakEnergy"), 0.0))
         rel[k] = abs(sa[k] - sb[k]) / max(abs(sa[k]), abs(sb[k]), floor)
     worst = max(rel, key=rel.get) if rel else None
     return {"relDiff": rel, "maxRelDiff": rel[worst] if worst else 0.0, "worst": worst,
