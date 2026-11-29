@@ -1,6 +1,8 @@
 // ドッグフードの結果の検証・証拠の収集・不具合の採番（W05-38）。依存なし。LLM は呼ばない。
-//   node tools/dogfood/collect.mjs validate-checklist [--wave w05|w1 | --file <path>]
-//   node tools/dogfood/collect.mjs collect --wave w05 --results <results.json> [--evidence-root <dir>] [--out <dir>] [--checklist <path>]
+//   node tools/dogfood/collect.mjs validate-checklist [--wave w05|w1|w2 | --file <path>]
+//   node tools/dogfood/collect.mjs collect --wave w05 --results <results.json> [--evidence-root <dir>] [--out <dir>] [--checklist <path>] [--merged A15,C8 | --ref <git ref>]
+//   node tools/dogfood/collect.mjs applicability --wave w2 [--merged ... | --ref ...]   # どのチェックが n/a か（項目のマージの有無）
+//   node tools/dogfood/collect.mjs judges [--check]                                  # 判定の台帳の実体の確認（実体の無い行は item のマージ待ち）
 // 出力: <out>/{results.json, bugs.json, shots/, logs/, json/}。既定の <out> は %USERPROFILE%\dx12-scorecard\dogfood\<wave>\
 // 不具合は DF-<WAVE>-NN。再実行では既存の bugs.json を保ち、同じチェック・同じ DPI の open の不具合は増やさない（不具合は ID + DPI の単位）。
 // 終了コード 1: blocker/major の open、証拠の欠落、または blocker/major が緑でない（未実施・blocked・skip・fail。--gate で対象を絞れる）。
@@ -8,8 +10,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+export const repoRoot = path.resolve(here, "..", "..");
+export const NA_STATUS = "n/a"; // 結果に書くのは collect だけ。チェックの requires の項目がマージされていないとき（skip ではない）
+export const ITEM_ID = /^[A-Z][A-Za-z0-9.-]*$/;
 export const SEVERITIES = ["blocker", "major", "minor"];
 export const EVIDENCE_KINDS = ["screenshot", "json", "log"];
 export const STATUSES = ["pass", "fail", "skip", "blocked"];
@@ -28,6 +34,8 @@ export const STEP_KINDS = {
   engine: { req: ["action"], opt: ["args", "env", "idleMin", "freshData"], actions: ["start", "stop", "restart", "kill", "idle_exit", "run"] },
   screenshot: { req: ["id"], opt: [] },
   note: { req: ["text"], opt: [] },
+  // 合否を決める関数の呼び出し。ref は judges.json の行。数値の期待は台帳が指す既存のテスト・スクリプトが持つ（ここには書かない）
+  judge: { req: ["ref"], opt: ["args"] },
 };
 // 実マウス・フォーカス・前面化を要求する語（手順の文言にも入れない）
 const FORBIDDEN = /SendInput|mouse_event|SetCursorPos|SetForegroundWindow|computer-use|PrintWindow|実マウス|実キーボード|前面化して|フォーカスを(?:移|奪|与)/;
@@ -81,12 +89,20 @@ function validateHashOrder(c, w, errs) {
   }
 }
 
-export function validateChecklist(doc) {
+const KNOWN_TOP = ["wave", "source", "version", "checks", "strictJudge", "pendingMethods"];
+
+// opts.judges: judges.json の judges（あれば judge 手順の ref の実在を検査する）
+export function validateChecklist(doc, opts = {}) {
   const errs = [];
   if (!doc || typeof doc !== "object") return ["チェックリストがオブジェクトでない"];
   if (typeof doc.wave !== "string" || !doc.wave) errs.push("wave が無い");
   if (!Number.isInteger(doc.version)) errs.push("version が整数でない");
   if (!Array.isArray(doc.checks) || doc.checks.length === 0) return [...errs, "checks が空"];
+  for (const k of Object.keys(doc)) if (!KNOWN_TOP.includes(k)) errs.push(`不明な最上位のキー ${k}`);
+  if (doc.pendingMethods !== undefined) {
+    const pm = doc.pendingMethods;
+    if (!pm || typeof pm !== "object" || Array.isArray(pm) || !Object.values(pm).every((v) => Array.isArray(v) && v.length && v.every((x) => typeof x === "string"))) errs.push("pendingMethods が {method: [チェック ID...]} の形でない");
+  }
   const seen = new Set();
   for (const c of doc.checks) {
     const w = `check ${c?.id ?? "?"}`;
@@ -102,6 +118,18 @@ export function validateChecklist(doc) {
     for (const k of CHECK_REQUIRED) if (c[k] === undefined) errs.push(`${w}: ${k} が無い`);
     if (Array.isArray(c.steps)) validateHashOrder(c, w, errs);
     if (c.gate !== undefined && !(Array.isArray(c.gate) && c.gate.every((g) => typeof g === "string" && g))) errs.push(`${w}: gate が文字列の配列でない`);
+    if (c.requires !== undefined && !(Array.isArray(c.requires) && c.requires.length && c.requires.every((r) => typeof r === "string" && ITEM_ID.test(r)))) errs.push(`${w}: requires が項目 ID の配列でない`);
+    if (c.acceptance !== undefined && !(typeof c.acceptance === "string" && c.acceptance)) errs.push(`${w}: acceptance が文字列でない`);
+    if (c.noJudge !== undefined && !(typeof c.noJudge === "string" && c.noJudge)) errs.push(`${w}: noJudge が理由の文字列でない`);
+    if (doc.strictJudge) {
+      // 期待値を手で書かない: 判定の関数を呼ぶ手順が 1 つ要る。無いなら noJudge に理由を書く
+      if (typeof c.acceptance !== "string" || !c.acceptance) errs.push(`${w}: strictJudge では acceptance（EXEC の受け入れとの対応）が要る`);
+      const hasJudge = Array.isArray(c.steps) && c.steps.some((s) => s?.kind === "judge");
+      if (!hasJudge && !c.noJudge) errs.push(`${w}: judge 手順が無い（noJudge に理由が要る）`);
+      if (hasJudge && c.noJudge) errs.push(`${w}: judge 手順があるのに noJudge がある`);
+      if (!(Array.isArray(c.gate) && c.gate.length)) errs.push(`${w}: strictJudge では gate が要る`);
+    }
+    if (opts.judges) for (const s of c.steps ?? []) if (s?.kind === "judge" && !Object.hasOwn(opts.judges, s.ref)) errs.push(`${w}: judge の ref が台帳に無い ${s.ref}`);
     if (c.dpi !== undefined && !(Array.isArray(c.dpi) && c.dpi.every((d) => typeof d === "number" && d > 0))) errs.push(`${w}: dpi が不正`);
   }
   for (const c of doc.checks) for (const r of c.reuse ?? []) if (!seen.has(r) && !String(r).match(/^[A-Z][0-9]+[a-z]?$/)) errs.push(`check ${c.id}: reuse が不正 ${r}`);
@@ -244,11 +272,83 @@ export function evaluateGreen(checklist, mergedResults, gate) {
   return { scope: scope.map((c) => c.id), ...bucket, notGreenBlockerMajor: ng, notGreenMinor: warn };
 }
 
-export function collect({ checklistPath, resultsPath, evidenceRoot, outDir, gate, now = new Date().toISOString() }) {
+// ---- 項目のマージの有無（「入った場合のみ」のチェックを skip ではなく n/a にする）
+// 先端（ref）の履歴にある [W2-<ID>] で始まるコミットの件名から、マージ済みの項目の集合を作る。
+export function detectMergedItems(root = repoRoot, ref = "HEAD", wave = "w2") {
+  // 別の Wave（W0.5 / W1）の同名 ID を数えない。チェックリストの Wave（w2 → W2）だけを見る
+  const tag = String(wave).toUpperCase().replace(/\./g, "\\.");
+  const out = execFileSync("git", ["-C", root, "log", "--format=%s", `--grep=^\\[${tag}-`, ref], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const set = new Set();
+  const re = new RegExp(`^\\[${tag}-([A-Za-z0-9.-]+)\\]`);
+  for (const line of out.split(/\r?\n/)) { const m = re.exec(line); if (m) set.add(m[1]); }
+  return set;
+}
+
+// requires の項目が 1 つでも merged に無いチェック → Map(id → 足りない項目)
+export function notApplicable(checklist, merged) {
+  const na = new Map();
+  for (const c of checklist.checks) {
+    const missing = (c.requires ?? []).filter((r) => !merged.has(r));
+    if (missing.length) na.set(c.id, missing);
+  }
+  return na;
+}
+
+// ---- 判定の台帳（judges.json）。数値の合否は台帳が指す既存の関数が持つ
+export function loadJudges(file = path.join(here, "judges.json")) { return readJson(file).judges; }
+
+function listFiles(dir, exts, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const f = path.join(dir, e.name);
+    if (e.isDirectory()) { if (e.name !== "node_modules" && e.name !== "__pycache__") listFiles(f, exts, out); } else if (exts.some((x) => e.name.endsWith(x))) out.push(f);
+  }
+  return out;
+}
+
+// 各行の実体の確認。item を持つ行は、実体が無ければ pending（その項目のマージ待ち）。item の無い行は実体が要る。
+export function checkJudgeRegistry(judges, root = repoRoot) {
+  const errors = [], pending = [], resolved = [];
+  let cmake = null, uiText = null;
+  for (const [ref, j] of Object.entries(judges)) {
+    const w = `judge ${ref}`;
+    if (!j || !["script", "ctest", "uitest"].includes(j.kind)) { errors.push(`${w}: kind が不正`); continue; }
+    if (typeof j.target !== "string" || !j.target) { errors.push(`${w}: target が無い`); continue; }
+    if (typeof j.run !== "string" || !j.run) errors.push(`${w}: run（呼び方）が無い`);
+    if (j.item !== undefined && !ITEM_ID.test(j.item)) errors.push(`${w}: item の形が不正`);
+    if (/[A-Za-z]:[\\/]|[\\/]Users[\\/]/.test(JSON.stringify(j))) errors.push(`${w}: 個人のパスを書かない`);
+    let ok = false;
+    if (j.kind === "script") {
+      const f = path.join(root, j.target);
+      ok = fs.existsSync(f);
+      if (ok && j.symbol && fs.statSync(f).isFile() && !fs.readFileSync(f, "utf8").includes(j.symbol.replace(/^def /, ""))) { errors.push(`${w}: ${j.target} に ${j.symbol} が無い`); continue; }
+      if (ok && j.limits && !fs.existsSync(path.join(root, j.limits))) ok = false;
+    } else if (j.kind === "ctest") {
+      cmake ??= ["tests/CMakeLists.txt", "CMakeLists.txt"].map((r) => { const f = path.join(root, r); return fs.existsSync(f) ? fs.readFileSync(f, "utf8") : ""; }).join("\n");
+      ok = new RegExp(`\\b${j.target}\\b`, "i").test(cmake);
+    } else {
+      uiText ??= listFiles(path.join(root, "src", "gui"), [".cpp"]).map((f) => fs.readFileSync(f, "utf8")).join("\n");
+      ok = uiText.includes(`"${j.target}"`);
+    }
+    // 呼べる判定が無い script の行（symbol も実コマンドも無い）は、ファイルが在っても解決済みにしない
+    if (ok && j.kind === "script" && !j.symbol && !/^(node|pwsh|python)\s/.test(j.run)) { pending.push(ref); continue; }
+    if (ok) resolved.push(ref);
+    else if (j.item) pending.push(ref);
+    else errors.push(`${w}: 実体が無い（${j.kind} ${j.target}）。まだ無いなら item（マージ待ちの項目）を書く`);
+  }
+  return { errors, pending, resolved };
+}
+
+export function collect({ checklistPath, resultsPath, evidenceRoot, outDir, gate, merged: mergedItems, now = new Date().toISOString() }) {
   const checklist = readJson(checklistPath);
   const ce = validateChecklist(checklist);
   if (ce.length) throw new Error("チェックリストが不正:\n" + ce.join("\n"));
+  // requires の項目がマージされていなければ n/a（skip ではない。緑の判定の対象外）
+  const mergedSet = mergedItems ?? (checklist.checks.some((c) => c.requires) ? detectMergedItems(repoRoot, "HEAD", checklist.wave) : new Set());
+  const na = notApplicable(checklist, mergedSet);
   const results = normalizeResults(readJson(resultsPath), checklist);
+  const ignoredNa = (results.results ?? []).filter((r) => na.has(r?.id)).map((r) => r.id);
+  if (Array.isArray(results.results)) results.results = results.results.filter((r) => !na.has(r?.id));
   const re = validateResults(results, checklist);
   if (re.length) throw new Error("結果が不正:\n" + re.join("\n"));
   if (results.wave !== checklist.wave) throw new Error(`wave が食い違う: ${results.wave} / ${checklist.wave}`);
@@ -268,9 +368,11 @@ export function collect({ checklistPath, resultsPath, evidenceRoot, outDir, gate
     const keep = (old.results ?? []).filter((o) => !results.results.some((n) => n.id === o.id && (n.dpi ?? "") === (o.dpi ?? "")));
     merged = { ...results, results: [...keep, ...results.results] };
   }
+  // n/a は保存した結果に残さず、毎回その時のマージの有無で作り直す（後から項目が入れば notRun に戻る）
+  merged = { ...merged, results: [...merged.results.filter((r) => r.status !== NA_STATUS && !na.has(r.id)), ...[...na].map(([id, missing]) => ({ id, status: NA_STATUS, requires: missing, notes: `項目 ${missing.join(", ")} がマージされていない` }))] };
   fs.writeFileSync(resPath, JSON.stringify(merged, null, 2) + "\n");
   fs.writeFileSync(bugsPath, JSON.stringify(bugs, null, 2) + "\n");
-  const green = evaluateGreen(checklist, merged.results, gate);
+  const green = evaluateGreen({ ...checklist, checks: checklist.checks.filter((c) => !na.has(c.id)) }, merged.results, gate);
   const cnt = (st) => merged.results.filter((r) => r.status === st).length;
   const summary = {
     wave: checklist.wave,
@@ -279,6 +381,8 @@ export function collect({ checklistPath, resultsPath, evidenceRoot, outDir, gate
     fail: cnt("fail"),
     blocked: cnt("blocked"),
     skip: cnt("skip"),
+    notApplicable: [...na].map(([id, missing]) => ({ id, requires: missing })),
+    ignoredNaResults: ignoredNa,
     notRun: green.notRun,
     notGreenBlockerMajor: green.notGreenBlockerMajor,
     notGreenMinor: green.notGreenMinor,
@@ -293,15 +397,24 @@ export function exitCodeOf(s) { return s.openBlockerMajor > 0 || s.missingEviden
 
 function arg(args, name) { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; }
 
+// --merged A15,C8 は検出を置き換える（テスト・手動用）。--ref はマージの検出に使う git の ref（既定 HEAD）
+function mergedOf(args) {
+  const m = arg(args, "--merged");
+  if (m !== undefined) return new Set(m.split(",").map((x) => x.trim()).filter(Boolean));
+  const ref = arg(args, "--ref");
+  return ref ? detectMergedItems(repoRoot, ref, arg(args, "--wave") ?? "w2") : undefined;
+}
+
 function main(args) {
   const cmd = args[0];
   const wave = arg(args, "--wave");
   const checklistPath = arg(args, "--checklist") ?? arg(args, "--file") ?? (wave ? path.join(here, "checklists", `${wave}.json`) : undefined);
   if (cmd === "validate-checklist") {
-    const files = checklistPath ? [checklistPath] : ["w05", "w1"].map((w) => path.join(here, "checklists", `${w}.json`));
+    const files = checklistPath ? [checklistPath] : ["w05", "w1", "w2"].map((w) => path.join(here, "checklists", `${w}.json`));
+    const judges = loadJudges();
     let bad = 0;
     for (const f of files) {
-      const errs = validateChecklist(readJson(f));
+      const errs = validateChecklist(readJson(f), { judges });
       console.log(`${path.basename(f)}: ${errs.length ? "NG" : "OK"}`);
       for (const e of errs) console.log("  " + e);
       bad += errs.length;
@@ -311,11 +424,24 @@ function main(args) {
   if (cmd === "collect") {
     const resultsPath = arg(args, "--results");
     if (!wave || !resultsPath) { console.error("--wave と --results が要る"); return 2; }
-    const s = collect({ checklistPath, resultsPath, evidenceRoot: arg(args, "--evidence-root"), gate: arg(args, "--gate"), outDir: arg(args, "--out") ?? defaultOut(wave) });
+    const s = collect({ checklistPath, resultsPath, evidenceRoot: arg(args, "--evidence-root"), gate: arg(args, "--gate"), merged: mergedOf(args), outDir: arg(args, "--out") ?? defaultOut(wave) });
     console.log(JSON.stringify(s, null, 2));
     return exitCodeOf(s);
   }
-  console.error("使い方: collect.mjs validate-checklist [--wave w05|w1] | collect --wave <w> --results <file> [--evidence-root d] [--out d] [--gate dg05a]");
+  if (cmd === "applicability") {
+    if (!checklistPath) { console.error("--wave か --checklist が要る"); return 2; }
+    const cl = readJson(checklistPath);
+    const mergedSet = mergedOf(args) ?? detectMergedItems(repoRoot, "HEAD", cl.wave);
+    const na = notApplicable(cl, mergedSet);
+    console.log(JSON.stringify({ wave: cl.wave, merged: [...mergedSet].sort(), notApplicable: [...na].map(([id, requires]) => ({ id, requires })), applicable: cl.checks.filter((c) => !na.has(c.id)).length }, null, 2));
+    return 0;
+  }
+  if (cmd === "judges") {
+    const r = checkJudgeRegistry(loadJudges());
+    console.log(JSON.stringify({ resolved: r.resolved.length, pending: r.pending, errors: r.errors }, null, 2));
+    return r.errors.length ? 1 : 0;
+  }
+  console.error("使い方: collect.mjs validate-checklist [--wave w05|w1|w2] | applicability | judges | collect --wave <w> --results <file> [--evidence-root d] [--out d] [--gate dg05a]");
   return 2;
 }
 

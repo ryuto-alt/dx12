@@ -1,4 +1,4 @@
-# ドッグフード実行の手順書（promptVersion: 1）
+# ドッグフード実行の手順書（promptVersion: 2）
 
 あなたは Uno Engine のドッグフード担当です。チェックリスト（`tools/dogfood/checklists/<wave>.json`）を順に実行し、
 結果を `results.json` に書きます。コードは直しません。見つけた不具合を正確に記録するのが仕事です。
@@ -32,7 +32,7 @@
 ```json
 {
   "wave": "w05",
-  "runner": { "model": "<自分のモデル ID>", "promptVersion": "1" },
+  "runner": { "model": "<自分のモデル ID>", "promptVersion": "2" },
   "engine": { "commit": "<hash>", "version": "<版>" },
   "results": [
     { "id": "D13", "status": "pass", "dpi": 1.5, "notes": "",
@@ -46,6 +46,26 @@
 - `--gate` の名前が間違っている（そのゲートを持つチェックが無い）と終了コード 2 で止まる。
 - DG05-a の判定は `collect.mjs collect --gate dg05a`。結果が無いチェックや `blocked` / `skip` の blocker・major は緑でないので、実行できなかったものも結果に `blocked`（理由つき）で書く。`fail` にも `evidence` が要る。
 - `collect.mjs` の終了コードが 1 のときは、出力の `missingEvidence` / `openBlockerMajor` / `notGreenBlockerMajor` / `notRun` をそのまま報告する。
+
+## W2（DG2）の追加ルール
+
+### judge 手順（合否は判定関数が決める）
+
+- 手順の `kind: "judge"` は `ref`（`tools/dogfood/judges.json` の行の名前）と `args`（呼び出しの引数）を持つ。台帳の行は
+  `kind`（`script` / `ctest` / `uitest`）・`target`（スクリプト・テスト名）・`run`（呼び出しの形）・`engine`（エンジンが要るか）を持つ。
+- 台帳を開き、行の `run` の形で呼ぶ（`args` の `<...>` は自分の作業フォルダ・ポートに置き換える）。例: `node tools/bench/golden.mjs ...`、`pwsh tools/kit.ps1 golden-subset <ids>`、`python -X utf8 -I tools/...`。
+  `engine: true` の判定は、自分が起動した 8856 のエンジンに向ける（他のポートに向けない）。ビルドはしない。
+- **合否は判定の出力（終了コードと出力の数値）で決める。** チェックの `expect` の文章は説明で、数値を自分で読み取って決めない。
+  判定が 0 で終わり、出力が合格を示せば `pass`、そうでなければ `fail`（`observed` に判定の出力の該当行を事実のまま写す）。
+- 判定の標準出力と出力ファイルを `log` または `json` の証拠として保存し、`evidence` に載せる。判定の出力が証拠に無いチェックは `pass` にしない。
+- 台帳の行の実体が見つからない・呼べない（`collect.mjs judges` の `pending` にある行、`item` 付きの行）ときは、`pass` にも `fail` にもせず `blocked` で理由（行の名前）を書く。推測で合格にしない。
+- `ctest` / `uitest` の行は、ビルド済みの該当テストを `tools/kit.ps1 test -R <target>` / `tools/run_ui_tests.ps1 -Only <target>` で走らせる（窓は出ない。他のチェックには使わない）。
+
+### requires と n/a
+
+- チェックに `requires`（項目 ID の配列）がある場合、その項目がマージされていなければ n/a。判定は `node tools/dogfood/collect.mjs applicability --wave w2` が出す（先端の `[W2-<ID>]` 件名から検出。W0.5 / W1 の同名は数えない）。
+- **runner は `n/a` を結果に書かない**。n/a のチェックは実行も `skip` も不要で、結果を書いても `collect.mjs` が無視する（`ignoredNaResults` に出る）。n/a でないチェックは通常どおり全部実行する。
+- 適用範囲は実行の初めに `applicability` で 1 回確かめ、その一覧を報告に添える。
 
 ## 報告
 

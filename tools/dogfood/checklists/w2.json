@@ -1,0 +1,3396 @@
+{
+  "wave": "w2",
+  "source": "EXEC_W2 2.14 (G1-G60)",
+  "version": 1,
+  "strictJudge": true,
+  "pendingMethods": {
+    "edit_command": [
+      "G3"
+    ],
+    "editor_sfx_log": [
+      "G17"
+    ],
+    "get_reactive_stats": [
+      "G21"
+    ],
+    "get_rt": [
+      "G59"
+    ],
+    "get_rt_stats": [
+      "G39"
+    ],
+    "get_scene_time": [
+      "G53"
+    ],
+    "get_shadow_csm": [
+      "G30"
+    ],
+    "get_shadow_stats": [
+      "G30"
+    ],
+    "get_startup_sound_mode": [
+      "G16"
+    ],
+    "get_taa_v2": [
+      "G27",
+      "G59"
+    ],
+    "get_taau_stats": [
+      "G22"
+    ],
+    "get_undo_history": [
+      "G3"
+    ],
+    "get_undo_state": [
+      "G1",
+      "G42"
+    ],
+    "get_vram_budget": [
+      "G38"
+    ],
+    "image_encode": [
+      "G13"
+    ],
+    "set_editor_sfx_mode": [
+      "G17"
+    ],
+    "set_exposure": [
+      "G41"
+    ],
+    "set_frame_latency": [
+      "G50"
+    ],
+    "set_rt": [
+      "G31",
+      "G49"
+    ],
+    "set_shadow_csm": [
+      "G30"
+    ],
+    "set_startup_sound_mode": [
+      "G16"
+    ],
+    "set_taa_v2": [
+      "G20",
+      "G23",
+      "G27"
+    ],
+    "set_viewport_prefs": [
+      "G4",
+      "G51"
+    ],
+    "vfx_library": [
+      "G40"
+    ],
+    "vfx_preview": [
+      "G42"
+    ],
+    "vfx_probe": [
+      "G24"
+    ]
+  },
+  "checks": [
+    {
+      "id": "G1",
+      "area": "editor-undo",
+      "target": [
+        "A2"
+      ],
+      "title": "ImGui 1.93 の後の旧テーマと、ドラッグ中の取り消し",
+      "acceptance": "A2 受け入れ（旧テーマの UI ゴールデンのビット一致、Esc / 右クリックの取り消し）",
+      "steps": [
+        {
+          "kind": "judge",
+          "ref": "ui_golden_legacy_theme"
+        },
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "note",
+          "text": "Inspector の数値欄をドラッグ中に Esc、もう一度ドラッグ中に右クリックする（仮想入力）。前後で undoDepth を読む"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_undo_state"
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        }
+      ],
+      "expect": "旧テーマの UI ゴールデンがビット一致。ドラッグ中の Esc / 右クリックで値が戻り、undoDepth が操作の前後で不変",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G2",
+      "area": "editor-undo",
+      "target": [
+        "A3"
+      ],
+      "title": "20 操作 → Play → Stop → Undo ×20 と選択の復元",
+      "acceptance": "A3 受け入れ（BUG-05、BUG-32）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart",
+          "freshData": true
+        },
+        {
+          "kind": "note",
+          "text": "20 操作（作る・消す・親子・グループ・プレハブ・色・位置・Lua のプロパティ）を MCP と仮想入力で行い、選択とヒエラルキーの開閉を記録する"
+        },
+        {
+          "kind": "mcp",
+          "method": "play"
+        },
+        {
+          "kind": "mcp",
+          "method": "stop"
+        },
+        {
+          "kind": "mcp",
+          "method": "undo",
+          "params": {
+            "count": 20
+          }
+        },
+        {
+          "kind": "note",
+          "text": "選択（selection）を get_entity と imgui の表示で記録し、Stop の前と比べる"
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_undo_guid"
+        },
+        {
+          "kind": "judge",
+          "ref": "ui_undo_play_roundtrip"
+        }
+      ],
+      "expect": "Undo ×20 で全部戻る。選択とヒエラルキーの開閉が Stop の前と同じ。選んで消す → Ctrl+Z → 消す前の選択が戻る",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "blocker",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G3",
+      "area": "editor-undo",
+      "target": [
+        "A4"
+      ],
+      "title": "Undo 履歴のパネルのジャンプと AI の印",
+      "acceptance": "A4 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "note",
+          "text": "Transform を 3 回変え、Undo 履歴のパネルで 2 番目をダブルクリック → 最新をダブルクリック。AI（MCP）で 1 回編集して印と内訳を見る"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_undo_history"
+        },
+        {
+          "kind": "mcp",
+          "method": "edit_command",
+          "params": {
+            "command": "edit.undoTo",
+            "index": 1
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "ui_undo_history_panel"
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        }
+      ],
+      "expect": "2 番目のダブルクリックで Transform が 2 回目の値。最新のダブルクリックで戻る。AI の項目に印と内訳。MCP の edit.undoTo でも同じ結果",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G4",
+      "area": "editor-grid",
+      "target": [
+        "A5"
+      ],
+      "title": "グリッドの TAA・露出・スナップ・撮影経路",
+      "acceptance": "A5 受け入れ（BUG-44、K16）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_taa",
+          "params": {
+            "enabled": true
+          }
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_viewport_prefs",
+          "params": {
+            "grid": {
+              "enabled": true
+            }
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "screenshot_final",
+          "params": {
+            "gizmos": false
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "screenshot_game_view"
+        },
+        {
+          "kind": "mcp",
+          "method": "ui_screenshot"
+        },
+        {
+          "kind": "judge",
+          "ref": "ui_editor_grid",
+          "args": {
+            "cases": [
+              "taa_onoff_line_pixels",
+              "exposure_mask_bitexact",
+              "snap_025",
+              "capture_paths",
+              "origin_line_luma",
+              "pref_off"
+            ]
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_viewport_prefs",
+          "params": {
+            "grid": {
+              "enabled": false
+            }
+          }
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        }
+      ],
+      "expect": "線の画素数の差が TAA ON / OFF で 5% 以内。EV100・自動露出・DoF を変えてもグリッドのマスクがビット一致。スナップ 0.25 でグリッドも 0.25。screenshot_final gizmos:false と screenshot_game_view にグリッドが写らず、ui_screenshot とエディタのビューポートには写る。物理大気 ON ＋ EV15 で原点線の輝度が背景より明るい。grid.enabled:false で消える",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G5",
+      "area": "editor-grid",
+      "target": [
+        "A5",
+        "NB-A3"
+      ],
+      "title": "地平線すれすれのグリッドのモアレと点滅",
+      "acceptance": "A5 受け入れ / NB-A3（旧比 50% 以下）",
+      "steps": [
+        {
+          "kind": "judge",
+          "ref": "temporal_metrics",
+          "args": {
+            "scene": "editor_grid_grazing",
+            "phase": "grid_temporal_std",
+            "frames": 32,
+            "repeat": 2
+          }
+        }
+      ],
+      "expect": "領域の時間方向の標準偏差が旧比 50% 以下。2 回の差が 1% 以内",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "minor",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G6",
+      "area": "editor-icons",
+      "target": [
+        "A6"
+      ],
+      "title": "ビューポートのアイコンの線幅と当たり判定",
+      "acceptance": "A6 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart",
+          "args": [
+            "--dpi-scale",
+            "2.0"
+          ]
+        },
+        {
+          "kind": "judge",
+          "ref": "ui_viewport_icons",
+          "args": {
+            "cases": [
+              "edge_width_dpi2",
+              "halo_pick_inside_1px",
+              "halo_pick_outside_3px",
+              "occluded_alpha"
+            ]
+          }
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        }
+      ],
+      "expect": "全種類のアイコンが DPI 2.0 で、線の縁の 10〜90% の幅が 1.5 物理 px 以下（または UI ゴールデンと一致）。光輪の縁の 1px 内側のクリックで選べ、3px 外側では選べない。物の後ろのアイコンの α が O3 の値",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ],
+      "dpi": [
+        2
+      ]
+    },
+    {
+      "id": "G7",
+      "area": "editor-theme",
+      "target": [
+        "A6",
+        "A7",
+        "A9",
+        "A12"
+      ],
+      "title": "編集中の画面の黄の検査",
+      "acceptance": "A9 / A7 受け入れ（黄の線 9 本以下、画素比 1.5% 以下、黄の面 0）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "note",
+          "text": "次の 4 つの状態を撮る: ギズモのホバー中、ライトのハンドルのドラッグ中、選択マークの L 段、着地の後のキャリパー"
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        },
+        {
+          "kind": "judge",
+          "ref": "yellow_check",
+          "args": {
+            "mode": "edit",
+            "note": "状態ごとに 1 枚"
+          }
+        }
+      ],
+      "expect": "どの状態でも黄の線 9 本以下、画素比 1.5% 以下、黄の面 0（判定は splash_golden.py の check_yellow と同じ関数）",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G8",
+      "area": "editor-inspector",
+      "target": [
+        "A8",
+        "C8"
+      ],
+      "title": "Inspector の全節と登録口",
+      "acceptance": "A8 受け入れ（insp.order、登録口）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_inspector_registry"
+        },
+        {
+          "kind": "judge",
+          "ref": "ui_inspector_open_all"
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        }
+      ],
+      "expect": "Inspector の全節が出る。insp.order が保たれる。C の新しい節（FogVolume）が登録口から出る",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G9",
+      "area": "editor-theme",
+      "target": [
+        "A9"
+      ],
+      "title": "lint の棚が許可の分だけ",
+      "acceptance": "A9 受け入れ（ui_token_lint）",
+      "steps": [
+        {
+          "kind": "judge",
+          "ref": "ui_token_lint"
+        }
+      ],
+      "expect": "[yellow_legacy] と [accent_lines] は 0。float[4] も数える。許可の棚の外に直書きの色が無い",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G10",
+      "area": "launcher",
+      "target": [
+        "A10",
+        "A11"
+      ],
+      "title": "初回起動のランチャーが Graphite",
+      "acceptance": "A11 受け入れ（launcher_graphite）/ A10（BUG-34）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart",
+          "freshData": true
+        },
+        {
+          "kind": "judge",
+          "ref": "ui_launcher_graphite"
+        },
+        {
+          "kind": "note",
+          "text": "新規のプロジェクトを作ってすぐ閉じる → サムネイルのファイルが無いことを file で確かめる。更新内容の画面を開く。ui::clock を進めて不定の進捗が時間で回らないことを見る"
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        }
+      ],
+      "expect": "launcher_graphite の要素（表題欄の図番 UN-x.y.z、主ボタン「開く  Enter」、未読の「● 未読」が accent でない、ダウンロードが数値だけ、選択カードのトンボ 4 本）。新規作成してすぐ閉じてもサムネイルが書かれない。更新内容の画面が開く。不定の進捗が時間で回らない",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G11",
+      "area": "startup",
+      "target": [
+        "BD-B5",
+        "A12"
+      ],
+      "title": "引き継ぎの 3 時刻と Reduce Motion",
+      "acceptance": "BD-B5 / A12 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "run",
+          "args": [
+            "--splash-selftest",
+            "{evidence}",
+            "--handoff-rect",
+            "8,4,16,16"
+          ]
+        },
+        {
+          "kind": "judge",
+          "ref": "splash_av",
+          "args": {
+            "checks": [
+              "phase_1_2_3",
+              "overlap_2148ms"
+            ]
+          }
+        },
+        {
+          "kind": "engine",
+          "action": "run",
+          "args": [
+            "--splash-selftest",
+            "{evidence}",
+            "--handoff-rect",
+            "-1900,4,16,16"
+          ]
+        },
+        {
+          "kind": "judge",
+          "ref": "splash_av",
+          "args": {
+            "checks": [
+              "completes"
+            ]
+          }
+        },
+        {
+          "kind": "engine",
+          "action": "run",
+          "args": [
+            "--splash-selftest",
+            "{evidence}",
+            "--handoff-rect",
+            "8,4,16,16",
+            "--reduce-motion"
+          ]
+        },
+        {
+          "kind": "judge",
+          "ref": "splash_av",
+          "args": {
+            "checks": [
+              "reduce_motion_crossfade_160ms",
+              "phase2_first_frame"
+            ]
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "ui_golden_handoff_3times"
+        }
+      ],
+      "expect": "phase が 1 → 2 → 3、重なった時刻が 2,148±17ms。左のモニタ（x=-1900）でも完走。着地の 3 時刻の UI ゴールデンが一致（主尺が刻まれ、キャリパーが入る）。Reduce Motion で飛ばずに 160ms のクロスフェード、phase が 1 フレーム目で 2、着地も即時",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ],
+      "dpi": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "G12",
+      "area": "startup",
+      "target": [
+        "BD-B5"
+      ],
+      "title": "遅れた目標への縮退",
+      "acceptance": "BD-B5 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "run",
+          "args": [
+            "--splash-selftest",
+            "{evidence}",
+            "--splash-delay-ms",
+            "1900"
+          ]
+        },
+        {
+          "kind": "judge",
+          "ref": "splash_av",
+          "args": {
+            "checks": [
+              "pin_matches_arrival_pm1frame",
+              "no_click_noise"
+            ]
+          }
+        },
+        {
+          "kind": "engine",
+          "action": "run",
+          "args": [
+            "--splash-selftest",
+            "{evidence}",
+            "--splash-delay-ms",
+            "2600"
+          ]
+        },
+        {
+          "kind": "judge",
+          "ref": "splash_av",
+          "args": {
+            "checks": [
+              "fallback_zoom_fade",
+              "pin_silent",
+              "no_click_noise"
+            ]
+          }
+        }
+      ],
+      "expect": "目標 1,900ms ではピンが到着に合う（音のダンプで ±1 フレーム）。2,600ms では拡大フェードへ縮退してピンが鳴らない。どちらもクリックノイズが無い",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G13",
+      "area": "mcp-capture",
+      "target": [
+        "A13"
+      ],
+      "title": "JPEG 撮影と image_encode",
+      "acceptance": "A13 受け入れ（K24）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "screenshot_final",
+          "params": {
+            "format": "jpeg",
+            "maxEdge": "std"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "screenshot_final",
+          "params": {
+            "format": "png"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "screenshot_final"
+        },
+        {
+          "kind": "mcp",
+          "method": "image_encode",
+          "params": {
+            "format": "jpeg"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "perf_stats"
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_mcp_image_encode"
+        },
+        {
+          "kind": "judge",
+          "ref": "mcp_capture_bytes",
+          "args": {
+            "views": 4,
+            "maxTotalKB": 450
+          }
+        }
+      ],
+      "expect": "jpeg / maxEdge:std の 4 視点が合計 450KB 以下。引数なしと format:png / exr は前と同じ。撮影の間のフレームの p99 の増加が 2ms 以下。image_encode で PNG → JPEG",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G14",
+      "area": "editor-ux",
+      "target": [
+        "A15"
+      ],
+      "title": "imgui_find の語一致と create.terrain",
+      "acceptance": "A15（P1）受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "imgui_find",
+          "params": {
+            "label": "Rate",
+            "match": "word"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "create_entity",
+          "params": {
+            "type": "terrain"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "undo"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_entity",
+          "params": {
+            "name": "Terrain"
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "ui_imgui_find_word"
+        }
+      ],
+      "expect": "label:Rate / match:word が Crate に当たらない。パーティクルエディタのレイヤー節が見つかる。create.terrain で地形が 1 体でき、Undo で消える。地形の Inspector に Mass / Gravity が無い",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ],
+      "requires": [
+        "A15"
+      ]
+    },
+    {
+      "id": "G15",
+      "area": "startup",
+      "target": [
+        "BD-B3"
+      ],
+      "title": "DComp の提示経路",
+      "acceptance": "BD-B3 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "run",
+          "args": [
+            "--splash-selftest",
+            "{evidence}"
+          ]
+        },
+        {
+          "kind": "judge",
+          "ref": "splash_av",
+          "args": {
+            "checks": [
+              "presenter_dcomp",
+              "readback_bytes_0",
+              "cpu_ms_2"
+            ]
+          }
+        },
+        {
+          "kind": "engine",
+          "action": "run",
+          "args": [
+            "--splash-selftest",
+            "{evidence}"
+          ],
+          "env": [
+            "UNO_SPLASH_NO_DCOMP=1"
+          ]
+        },
+        {
+          "kind": "judge",
+          "ref": "splash_av",
+          "args": {
+            "checks": [
+              "presenter_ulw"
+            ]
+          }
+        },
+        {
+          "kind": "engine",
+          "action": "run",
+          "args": [
+            "--splash-selftest",
+            "{evidence}"
+          ],
+          "env": [
+            "UNO_SPLASH_FORCE_GDI=1"
+          ]
+        },
+        {
+          "kind": "judge",
+          "ref": "splash_av",
+          "args": {
+            "checks": [
+              "presenter_gdiplus",
+              "font_delay_5ms"
+            ]
+          }
+        }
+      ],
+      "expect": "presenter が dcomp、readbackBytes が 0、CPU 2.0ms 以下。UNO_SPLASH_NO_DCOMP=1 で ulw、UNO_SPLASH_FORCE_GDI=1 で gdi+、どれも完走（窓は出ない）。書体の遅れの増分 5ms 以下",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G16",
+      "area": "startup-audio",
+      "target": [
+        "BD-B4"
+      ],
+      "title": "起動音のモードと旧設定の移行",
+      "acceptance": "BD-B4 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_startup_sound_mode",
+          "params": {
+            "mode": "off"
+          }
+        },
+        {
+          "kind": "engine",
+          "action": "run",
+          "args": [
+            "--splash-selftest",
+            "{evidence}",
+            "--mock-audio-device"
+          ]
+        },
+        {
+          "kind": "judge",
+          "ref": "splash_av",
+          "args": {
+            "checks": [
+              "audio_device_not_opened"
+            ]
+          }
+        },
+        {
+          "kind": "note",
+          "text": "startupSound:false だけの古い設定ファイルを置いて起動 → get_startup_sound_mode を読む"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_startup_sound_mode"
+        }
+      ],
+      "expect": "set_startup_sound_mode off の次の selftest で音声デバイスを開かない（モック）。startupSound:false だけの古い設定で mode が off",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G17",
+      "area": "editor-sfx",
+      "target": [
+        "BD-B6",
+        "BD-B6b"
+      ],
+      "title": "UI 効果音の記録と音声バスの分離",
+      "acceptance": "BD-B6 / BD-B6b 受け入れ（r2: 実際の操作の結線）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_editor_sfx_mode",
+          "params": {
+            "mode": "standard"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "play"
+        },
+        {
+          "kind": "mcp",
+          "method": "stop"
+        },
+        {
+          "kind": "note",
+          "text": "確定のクリックを仮想入力で行う"
+        },
+        {
+          "kind": "mcp",
+          "method": "editor_sfx_log"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_editor_sfx_mode",
+          "params": {
+            "mode": "subtle"
+          }
+        },
+        {
+          "kind": "note",
+          "text": "もう一度確定のクリック"
+        },
+        {
+          "kind": "mcp",
+          "method": "editor_sfx_log"
+        },
+        {
+          "kind": "mcp",
+          "method": "eval_lua",
+          "params": {
+            "code": "audio.StopAllSFX(); return audio.CreateBus('editor')"
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_editor_sfx_logic"
+        }
+      ],
+      "expect": "「標準」で editor_sfx_log に play.start / play.stop / click.confirm、Submit 0（Play / Stop は MCP でなく実際の操作の結線で記録される）。「控えめ」で click.confirm が reason:mode で捨てられる。Play 中に Lua の audio.StopAllSFX() でも editor バスのボイスが減らない。audio.CreateBus(\"editor\") が false",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G18",
+      "area": "startup",
+      "target": [
+        "BD-B8"
+      ],
+      "title": "リッチな起動演出（ベゼル）",
+      "acceptance": "BD-B8 受け入れ（W1-NB6 のモックとの照合）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "run",
+          "args": [
+            "--splash-selftest",
+            "{evidence}"
+          ],
+          "freshData": false
+        },
+        {
+          "kind": "judge",
+          "ref": "splash_av",
+          "args": {
+            "checks": [
+              "rich_layer_default",
+              "gpu_delta_ms_0_6",
+              "flicker",
+              "yellow"
+            ]
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "yellow_check",
+          "args": {
+            "mode": "boot"
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "splash_material_compare",
+          "args": {
+            "keyframes_ms": [
+              1628,
+              2148
+            ]
+          }
+        }
+      ],
+      "expect": "設定ファイルの無い状態の selftest が rich の層を通る。GPU の増分 0.6ms 以下、明滅の検査と黄の検査が緑。「標準」でキーフレームがビット一致。ベゼル: キーフレーム 1,628 / 2,148 で鏡面の帯の平均輝度 ±10% 以内、縁のコントラスト比 0.9 倍以上、ΔE2000 の平均 3 以下",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G19",
+      "area": "startup",
+      "target": [
+        "BD-B1"
+      ],
+      "title": "SplashGaugeTokens の同期",
+      "acceptance": "BD-B1 受け入れ",
+      "steps": [
+        {
+          "kind": "judge",
+          "ref": "ctest_splash_gauge_tokens"
+        },
+        {
+          "kind": "note",
+          "text": "tokens.json を 1 色だけ書き換えて生成し直し、同じテストが赤になることを確かめる。確認の後は必ず元に戻す（git の差分が空であること）"
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_splash_gauge_tokens",
+          "args": {
+            "mutated": true,
+            "expectRed": true
+          }
+        }
+      ],
+      "expect": "ctest -R SplashGaugeTokens が緑。tokens.json を 1 色だけ書き換えて生成し直すと赤（確認の後は戻す）",
+      "evidence": [
+        "log"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G20",
+      "area": "taa",
+      "target": [
+        "BD-B2",
+        "NB-B2",
+        "D3"
+      ],
+      "title": "TAA v2 の粒子の尾と DLSS 列",
+      "acceptance": "BD-B2 / NB-B2 / D3 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "open_scene",
+          "params": {
+            "path": "scenes/taa_torture_fx.json"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_taa_v2",
+          "params": {
+            "quality": 0
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "temporal_metrics",
+          "args": {
+            "scene": "taa_torture_fx",
+            "phase": "particle_trail,flicker",
+            "baseline": "quality0"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_taa_v2",
+          "params": {
+            "quality": 1
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "temporal_metrics",
+          "args": {
+            "scene": "taa_torture_fx",
+            "phase": "particle_trail,flicker",
+            "compare": "quality0"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_taa_v2",
+          "params": {
+            "quality": 0
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "golden_bitexact",
+          "args": {
+            "ids": [
+              "taa_torture_fx"
+            ]
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "undo"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_upscaler",
+          "params": {
+            "mode": "dlss"
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "temporal_metrics",
+          "args": {
+            "scene": "taa_torture_fx",
+            "phase": "particle_trail",
+            "compare": "velocity_write_off"
+          }
+        }
+      ],
+      "expect": "quality:1 で particle_trail が quality=0 比 30% 以下、flicker が 70% 以下。quality:0 に戻すとゴールデンがビット一致。Ctrl+Z で設定が戻る。DLSS 列: velocity.write ON の火花の particle_trail が OFF 比 −40% 以上",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G21",
+      "area": "taa",
+      "target": [
+        "BD-B2",
+        "D3"
+      ],
+      "title": "リアクティブ被覆と火花の尾",
+      "acceptance": "BD-B2 / D3 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "open_scene",
+          "params": {
+            "path": "scenes/ls_e_fog_room.json"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "get_reactive_stats"
+        },
+        {
+          "kind": "mcp",
+          "method": "perf_stats"
+        },
+        {
+          "kind": "mcp",
+          "method": "vfx_place",
+          "params": {
+            "preset": "p_sparks_weld"
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "temporal_metrics",
+          "args": {
+            "scene": "taa_torture_fx",
+            "phase": "particle_trail",
+            "frames_after": 10,
+            "compare": "reactive_off"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "render_debug",
+          "params": {
+            "mode": "reactive"
+          }
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        }
+      ],
+      "expect": "粒子 0 のとき get_reactive_stats の被覆が 0、Reactive のスコープが記録されない。TAA ON で速い火花に尾が出ない（10 フレーム後の尾の画素数が被覆の口なし比 −70% 以上。render_debug のリアクティブ表示に VFX の被覆が入る）。DLSS 列でも G20 の DLSS 列と同じ判定",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G22",
+      "area": "taau",
+      "target": [
+        "BD-B7"
+      ],
+      "title": "自作 TAAU の寸法と縮退",
+      "acceptance": "BD-B7 受け入れ（RQ-M4）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_upscaler",
+          "params": {
+            "mode": "taau"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "get_taau_stats"
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_taau_math"
+        },
+        {
+          "kind": "note",
+          "text": "DLSS の無い環境（--no-dlss）で Epic に切り替えて upscaler が taau に落ちることを get_taau_stats で確かめる"
+        }
+      ],
+      "expect": "get_taau_stats が内部 1280×720 / 表示 1920×1080 / 位相 18。ポストが表示解像度で走る。DLSS が無い環境で Epic が TAAU に落ちる（RQ-M4 の後）",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G23",
+      "area": "taa",
+      "target": [
+        "BD-B2",
+        "BD-B7"
+      ],
+      "title": "カメラのカット直後の残像",
+      "acceptance": "BD-B2 / BD-B7 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_taa_v2",
+          "params": {
+            "quality": 1
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_editor_camera",
+          "params": {
+            "position": [
+              0,
+              2,
+              0
+            ]
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "step_frames",
+          "params": {
+            "n": 1
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_editor_camera",
+          "params": {
+            "position": [
+              50,
+              2,
+              0
+            ]
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "temporal_metrics",
+          "args": {
+            "phase": "ssim",
+            "mode": "taa_v2"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_upscaler",
+          "params": {
+            "mode": "taau"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_editor_camera",
+          "params": {
+            "position": [
+              0,
+              2,
+              0
+            ]
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "temporal_metrics",
+          "args": {
+            "phase": "ssim",
+            "mode": "taau"
+          }
+        }
+      ],
+      "expect": "カメラが 50m 飛んだ直後に前の絵の残像が無い（SSIM 0.98 以上）。TAA v2 と TAAU の両方",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G24",
+      "area": "vfx",
+      "target": [
+        "D1"
+      ],
+      "title": "粒子の衝突（階段の溶接火花）",
+      "acceptance": "D1 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "note",
+          "text": "階段のあるシーンを開く"
+        },
+        {
+          "kind": "mcp",
+          "method": "vfx_place",
+          "params": {
+            "preset": "p_sparks_weld"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "vfx_seek",
+          "params": {
+            "t": 1
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "vfx_probe"
+        },
+        {
+          "kind": "mcp",
+          "method": "vfx_seek",
+          "params": {
+            "t": 1
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "vfx_probe"
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_vfx_collision"
+        }
+      ],
+      "expect": "面の下の粒子 0.5% 以下、collided 30% 以上。2 回でバイト一致",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G25",
+      "area": "vfx",
+      "target": [
+        "D2"
+      ],
+      "title": "煙の柱の前後と VFX 無しのビット一致",
+      "acceptance": "D2 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "open_scene",
+          "params": {
+            "path": "scenes/vfx_smoke_sort.json"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "vfx_seek",
+          "params": {
+            "t": 2
+          }
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_vfx_sort"
+        },
+        {
+          "kind": "judge",
+          "ref": "golden_bitexact",
+          "args": {
+            "ids": [
+              "vfx_smoke_sort",
+              "lookdev_grid"
+            ]
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "perf_stats"
+        }
+      ],
+      "expect": "交差する 2 本の煙の柱で前後が正しい（sort:none の変種で崩れるのが見える）。VFX の無いシーンで VfxSim / VfxDraw のスコープが記録されず、3D ゴールデンがビット一致",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G26",
+      "area": "vfx",
+      "target": [
+        "D3"
+      ],
+      "title": "半解像度の煙",
+      "acceptance": "D3 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_quality_preset",
+          "params": {
+            "preset": "epic"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "vfx_stats"
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_vfx_lowres_math"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_quality_preset",
+          "params": {
+            "preset": "cinematic"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "vfx_stats"
+        }
+      ],
+      "expect": "Epic で vfx_stats.lowResInstances が 0 より大きく、縁にハローが無い。Cinematic で全解像度に戻る",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G27",
+      "area": "scene-format",
+      "target": [
+        "C2",
+        "BD-B2"
+      ],
+      "title": "既存シーンの保存し直しと V2 の設定の往復",
+      "acceptance": "C2 受け入れ（resave 比較）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "judge",
+          "ref": "resave_check",
+          "args": {
+            "mode": "compare",
+            "note": "W1 のタグのビルドで --record した一覧と比べる"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_shading",
+          "params": {
+            "shadingRevision": 2
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_quality_preset",
+          "params": {
+            "preset": "epic"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_taa_v2",
+          "params": {
+            "quality": 1
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "save_scene"
+        },
+        {
+          "kind": "mcp",
+          "method": "open_scene",
+          "params": {
+            "path": "scenes/default.json"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "get_shading"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_taa_v2"
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_scene_settings_v2"
+        }
+      ],
+      "expect": "既存シーンを開いて保存し直すとバイト列が一致。shadingRevision:2 / epic / taa_v2 quality:1 を保存 → 開き直すと値が残る（matchesScene が true）",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "blocker",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G28",
+      "area": "shading",
+      "target": [
+        "C3"
+      ],
+      "title": "V2 のシェーダーの再生成",
+      "acceptance": "C3 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_shading",
+          "params": {
+            "shadingRevision": 2
+          }
+        },
+        {
+          "kind": "note",
+          "text": "shaders/BrdfV2.hlsli を 1 文字書き換えて保存し、警告が出ずに V2 の PSO だけ作り直されることを get_log で見る。確認の後は元に戻す"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_log",
+          "params": {
+            "tail": 200
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_shading_brdf"
+        },
+        {
+          "kind": "judge",
+          "ref": "golden_bitexact",
+          "args": {
+            "ids": [
+              "lookdev_grid_v2"
+            ],
+            "note": "配布ビルドのグラフ材質が V2 の絵"
+          }
+        }
+      ],
+      "expect": "rev=2 のシーンで BrdfV2.hlsli を書き換えると警告なしで V2 の PSO が作り直される。配布ビルドのグラフ材質が V2 の絵",
+      "evidence": [
+        "json",
+        "log"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G29",
+      "area": "shadows",
+      "target": [
+        "C4"
+      ],
+      "title": "コンタクトシャドウ（mode 1）",
+      "acceptance": "C4 受け入れ（LS-B）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "open_scene",
+          "params": {
+            "path": "scenes/ls_b_contact.json"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_contact_shadow",
+          "params": {
+            "mode": 0
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "parity_lighting_eval",
+          "args": {
+            "scene": "LS-B",
+            "metric": "hdr_flip",
+            "baseline": "mode0"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_contact_shadow",
+          "params": {
+            "mode": 1
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "parity_lighting_eval",
+          "args": {
+            "scene": "LS-B",
+            "metric": "hdr_flip",
+            "compare": "mode0"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_sun",
+          "params": {
+            "direction": "behind_camera"
+          }
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_screen_shadow_math"
+        }
+      ],
+      "expect": "LS-B の接地のマスクで HDR-FLIP が PT 比で mode 0 から −20% 以上、平らな床の自己遮蔽の画素が 0.5% 未満。太陽をカメラの背後へ回しても、画素の欠けと二重の覆いが 0",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G30",
+      "area": "shadows",
+      "target": [
+        "C5",
+        "C6"
+      ],
+      "title": "High の CSM キャッシュ",
+      "acceptance": "C5 / C6 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_quality_preset",
+          "params": {
+            "preset": "high"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "get_shadow_stats"
+        },
+        {
+          "kind": "note",
+          "text": "カメラを 50m 歩かせ、キャッシュ ON / OFF で撮る"
+        },
+        {
+          "kind": "judge",
+          "ref": "shadow_cache_diff",
+          "args": {
+            "threshold_255": 1,
+            "pixel_ratio_max": 0.001
+          }
+        },
+        {
+          "kind": "note",
+          "text": "箱を動かして止め、120 フレーム後に静的層へ移ることを確かめる"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_shadow_csm"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_shadow_csm",
+          "params": {
+            "sunMode": 1
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_csm_cache"
+        }
+      ],
+      "expect": "カメラを 50m 歩かせても 1/255 を超える差の画素が 0.1% 未満（キャッシュ OFF と比べて）。箱を動かして止めた 120 フレーム後に静的層へ移っても、OFF との差が閾値内。sunMode=1 で影の先端の移動が 1 フレーム 2px 以下",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G31",
+      "area": "shadows",
+      "target": [
+        "C5",
+        "C7"
+      ],
+      "title": "RT 影と光芒のコントラスト",
+      "acceptance": "C5 / C7 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_quality_preset",
+          "params": {
+            "preset": "epic"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "open_scene",
+          "params": {
+            "path": "scenes/ls_e_fog_room.json"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_rt",
+          "params": {
+            "enabled": true
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "shadow_contrast",
+          "args": {
+            "region": "window_shaft",
+            "tolerance_pct": 10,
+            "vs": "rt_off"
+          }
+        }
+      ],
+      "expect": "Epic（RT ON）で LS-E の窓の光芒の影のコントラストが RT OFF の Epic と ±10% 以内",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G32",
+      "area": "fog",
+      "target": [
+        "C7"
+      ],
+      "title": "ボリュームフォグ v2",
+      "acceptance": "C7 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_volumetric_fog",
+          "params": {
+            "version": 2,
+            "ambientMode": 2
+          }
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_volumetric_fog"
+        },
+        {
+          "kind": "mcp",
+          "method": "perf_stats"
+        },
+        {
+          "kind": "judge",
+          "ref": "golden_bitexact",
+          "args": {
+            "ids": [
+              "fog_v2"
+            ]
+          }
+        }
+      ],
+      "expect": "窓のない部屋の霧が暗くなる。雲＋フォグで手前のフォグが雲に掛かる。ゴッドレイのスコープが記録されない",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G33",
+      "area": "fog",
+      "target": [
+        "C8"
+      ],
+      "title": "FogVolume のエンティティ",
+      "acceptance": "C8（P1）受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "create_entity",
+          "params": {
+            "type": "fogVolume"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "undo"
+        },
+        {
+          "kind": "mcp",
+          "method": "eval_lua",
+          "params": {
+            "code": "entity.SetFogDensity('FogBox', 0.2)"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_component",
+          "params": {
+            "component": "Light",
+            "field": "volumetricScale",
+            "value": 0
+          }
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_fog_volume"
+        }
+      ],
+      "expect": "create_entity fogVolume → 霧の箱 → Ctrl+Z で消える。Lua で density を変えられる。灯の volumetricScale を 0 → 光芒だけ消え、床の明るさは不変",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ],
+      "requires": [
+        "C8"
+      ]
+    },
+    {
+      "id": "G34",
+      "area": "shading",
+      "target": [
+        "C9"
+      ],
+      "title": "BRDF v2 の白い炉と球光",
+      "acceptance": "C9 受け入れ（lookdev_check、shading_brdf_test）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "judge",
+          "ref": "lookdev_check",
+          "args": {
+            "scene": "lookdev_grid",
+            "revision": 2
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "open_scene",
+          "params": {
+            "path": "scenes/lookdev_sphere_light.json"
+          }
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_shading_brdf",
+          "args": {
+            "case": "b2"
+          }
+        }
+      ],
+      "expect": "rev=2 の lookdev_grid の白い炉が 0.97〜1.01。球光（0.2m）の roughness 0.05 の床のハイライトの縦横比が 0.9〜1.1、直径が理論値の ±10%。F0=0.04 の誘電体の拡散が黒くつぶれない（shading_brdf_test の (b2) が緑）",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G35",
+      "area": "vfx",
+      "target": [
+        "C10"
+      ],
+      "title": "煙の照明（影と灯の色）",
+      "acceptance": "C10 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "open_scene",
+          "params": {
+            "path": "scenes/vfx_lit_smoke.json"
+          }
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        },
+        {
+          "kind": "note",
+          "text": "煙の柱を壁の影へ半分入れる → 赤い灯を近づける"
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        },
+        {
+          "kind": "mcp",
+          "method": "perf_stats"
+        },
+        {
+          "kind": "judge",
+          "ref": "vfx_shimmer",
+          "args": {
+            "check": "lit_ratio"
+          }
+        }
+      ],
+      "expect": "煙の柱を壁の影へ半分入れると影側が暗い。赤い灯を近づけると赤く染まる。粒子 0 のとき VfxLighting のスコープが無い",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G36",
+      "area": "pso-cache",
+      "target": [
+        "CF1"
+      ],
+      "title": "PSO キャッシュの A/B",
+      "acceptance": "CF1 受け入れ（ドライバのキャッシュが温まった状態の OFF 比 50% 減を暫定の目標、40% 以上で合格）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "perf_stats"
+        },
+        {
+          "kind": "engine",
+          "action": "restart",
+          "args": [
+            "--no-pso-cache"
+          ]
+        },
+        {
+          "kind": "mcp",
+          "method": "perf_stats"
+        },
+        {
+          "kind": "note",
+          "text": "キャッシュのファイルを壊して起動し、落ちずに作り直すことを get_log で見る"
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_pso_cache"
+        },
+        {
+          "kind": "judge",
+          "ref": "pso_cache_ab",
+          "args": {
+            "min_reduction_pct": 40,
+            "min_hit_ratio": 0.95
+          }
+        }
+      ],
+      "expect": "ON の perf_stats.psoCache.hits が 95% 以上、PSO の作成時間の合計が OFF 比で CF1 の受け入れの値だけ減る。キャッシュのファイルを壊して起動しても落ちずに作り直す",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G37",
+      "area": "barriers",
+      "target": [
+        "CF2"
+      ],
+      "title": "バリアの一括とレガシー経路のビット一致",
+      "acceptance": "CF2 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart",
+          "args": [
+            "--force-legacy-barriers"
+          ]
+        },
+        {
+          "kind": "judge",
+          "ref": "golden_bitexact",
+          "args": {
+            "ids": [
+              "vg_scene"
+            ],
+            "label": "legacy"
+          }
+        },
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "judge",
+          "ref": "golden_bitexact",
+          "args": {
+            "ids": [
+              "vg_scene"
+            ],
+            "label": "default"
+          }
+        },
+        {
+          "kind": "engine",
+          "action": "restart",
+          "env": [
+            "DX12_D3D_DEBUG=1"
+          ]
+        },
+        {
+          "kind": "mcp",
+          "method": "get_log",
+          "params": {
+            "tail": 400
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_barrier_batch"
+        }
+      ],
+      "expect": "--force-legacy-barriers と既定の 2 回で VG のシーンを撮るとビット一致。DX12_D3D_DEBUG=1 でエラー 0 件",
+      "evidence": [
+        "json",
+        "log"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G38",
+      "area": "vram",
+      "target": [
+        "CF3",
+        "CF4"
+      ],
+      "title": "VRAM の予算の値と大量のテクスチャ読み込み",
+      "acceptance": "CF3 / CF4 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_vram_budget"
+        },
+        {
+          "kind": "judge",
+          "ref": "vram_dxgi_compare",
+          "args": {
+            "tolerance_pct": 1
+          }
+        },
+        {
+          "kind": "note",
+          "text": "テクスチャを大量に読み込む間のフレーム時間を記録する"
+        },
+        {
+          "kind": "mcp",
+          "method": "perf_stats"
+        }
+      ],
+      "expect": "get_vram_budget が DXGI と ±1%。テクスチャを大量に読み込む間、エディタが固まらない（25ms 超のフレーム 1 件以下）",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G39",
+      "area": "rt",
+      "target": [
+        "CF6"
+      ],
+      "title": "地形の BLAS と rtDiff",
+      "acceptance": "CF6 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "terrain_generate"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_editor_camera",
+          "params": {
+            "position": [
+              30,
+              5,
+              30
+            ]
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "render_debug",
+          "params": {
+            "mode": "rtDiff"
+          }
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_rt_stats"
+        },
+        {
+          "kind": "judge",
+          "ref": "temporal_metrics",
+          "args": {
+            "scene": "terrain_rtdiff",
+            "phase": "flicker",
+            "target": "rtDiff"
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "rt_blas_compaction",
+          "args": {
+            "compare": "before_after_compaction"
+          }
+        }
+      ],
+      "expect": "地形を生成して移動しても render_debug rtDiff にモアレが無い。get_rt_stats の BLAS のバイト数が compaction の後に減る",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G40",
+      "area": "vfx",
+      "target": [
+        "DN5"
+      ],
+      "title": "DN5 の 7 種のプリセット",
+      "acceptance": "DN5 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "vfx_library"
+        },
+        {
+          "kind": "judge",
+          "ref": "vfx_preset_all_seek",
+          "args": {
+            "presets": 7
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "vfx_library_count",
+          "args": {
+            "expect": 33
+          }
+        }
+      ],
+      "expect": "DN5 の 7 種を順に置いて seek すると全部写る。dx12_vfx_library の 33 件は不変",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G41",
+      "area": "shot-review",
+      "target": [
+        "DN1",
+        "DN6"
+      ],
+      "title": "dx12_shot_review のループ",
+      "acceptance": "DN1 / DN6 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "open_scene",
+          "params": {
+            "path": "scenes/sc2_courtyard.json"
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "shot_review",
+          "args": {
+            "case": "baseline",
+            "maxBlocking": 0,
+            "maxKB": 450,
+            "images": 1
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_exposure",
+          "params": {
+            "ev": 2
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "shot_review",
+          "args": {
+            "case": "overexposed",
+            "expectRule": "OVEREXPOSED"
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "shot_review",
+          "args": {
+            "case": "apply_fix"
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "shot_review",
+          "args": {
+            "case": "autoFix_undo_once"
+          }
+        }
+      ],
+      "expect": "SC-2 の中庭でブロッキング 0、450KB 以下、画像 1 枚。露出 +2EV で OVEREXPOSED と fix が出る → fix を呼ぶ → 再 review で消える。autoFix:true でも Undo 1 回で戻る",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G42",
+      "area": "shot-review",
+      "target": [
+        "DN1"
+      ],
+      "title": "vfx_preview の副作用が無い",
+      "acceptance": "DN1 受け入れ（BUG-39。W1 の G9 を含む）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_undo_state"
+        },
+        {
+          "kind": "file",
+          "path": "assets/scenes/main.json",
+          "check": "record_hash"
+        },
+        {
+          "kind": "mcp",
+          "method": "vfx_preview",
+          "params": {
+            "measure": true
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "get_undo_state"
+        },
+        {
+          "kind": "file",
+          "path": "assets/scenes/main.json",
+          "check": "hash_unchanged"
+        },
+        {
+          "kind": "judge",
+          "ref": "vfx_preview_tx"
+        }
+      ],
+      "expect": "vfx_preview の測定で、床が退避されず、他の放出器が止まり、undoDepth と main.json が不変",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G43",
+      "area": "license",
+      "target": [
+        "DN3"
+      ],
+      "title": "license_audit と fetch_kit",
+      "acceptance": "DN3 受け入れ",
+      "steps": [
+        {
+          "kind": "judge",
+          "ref": "license_audit"
+        },
+        {
+          "kind": "note",
+          "text": "ライセンスの無いダミーを assets/ に置いて license_audit.py が exit 1 になることを確かめ、ダミーを消す"
+        },
+        {
+          "kind": "judge",
+          "ref": "license_audit",
+          "args": {
+            "dummy": true,
+            "expectExit": 1
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "fetch_kit",
+          "args": {
+            "runs": 2
+          }
+        }
+      ],
+      "expect": "license_audit.py が 0 件。ライセンスの無いダミーを assets/ に置くと exit 1。fetch_kit.py を 2 回実行して 2 回目はダウンロード 0",
+      "evidence": [
+        "log"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G44",
+      "area": "mcp-coverage",
+      "target": [
+        "DN2",
+        "NB-A1",
+        "NB-B4",
+        "NB-C2"
+      ],
+      "title": "mcp_feature_coverage の網羅",
+      "acceptance": "DN2 受け入れ（許可リストを増やして緑にしない）",
+      "steps": [
+        {
+          "kind": "judge",
+          "ref": "feature_coverage",
+          "args": {
+            "mode": "check"
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "feature_coverage",
+          "args": {
+            "mode": "fake_method_red"
+          }
+        }
+      ],
+      "expect": "feature_coverage.mjs --check が緑（新しい引数 format:jpeg / quality / maxEdge / crop / source / match、新しいメソッド get/set_viewport_prefs、get/set_splash_style、get/set_frame_latency、get/set_shadow_csm、set_rt の shadowDenoiseV2、edit.history / edit.undoTo、C / CF / BD の新しいメソッドを含む。A15 が入れば mods / phase も）。偽のメソッドで赤",
+      "evidence": [
+        "log"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G45",
+      "area": "showcase",
+      "target": [
+        "DN6"
+      ],
+      "title": "SC-2 の 3 シーンとデバッグレイヤー",
+      "acceptance": "DN6 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart",
+          "env": [
+            "DX12_D3D_DEBUG=1"
+          ]
+        },
+        {
+          "kind": "mcp",
+          "method": "open_scene",
+          "params": {
+            "path": "scenes/sc2_courtyard.json"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "screenshot_final"
+        },
+        {
+          "kind": "mcp",
+          "method": "open_scene",
+          "params": {
+            "path": "scenes/sc2_hall.json"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "screenshot_final"
+        },
+        {
+          "kind": "mcp",
+          "method": "open_scene",
+          "params": {
+            "path": "scenes/sc2_gate.json"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "screenshot_final"
+        },
+        {
+          "kind": "file",
+          "path": "dx12_engine.log",
+          "check": "contains",
+          "base": "instance",
+          "pattern": "Debug Layer enabled"
+        },
+        {
+          "kind": "judge",
+          "ref": "d3d_debug_errors",
+          "args": {
+            "max": 0
+          }
+        }
+      ],
+      "expect": "SC-2 の 3 シーンで 3 視点を撮る。ログに「Debug Layer enabled」があり、デバッグレイヤーのエラー 0",
+      "evidence": [
+        "json",
+        "screenshot",
+        "log"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G46",
+      "area": "regression-w1",
+      "target": [
+        "W1"
+      ],
+      "title": "W1 の回帰（DG1 の G1〜G20）",
+      "acceptance": "W1 のチェックリスト（checklists/w1.json）の再実行",
+      "steps": [
+        {
+          "kind": "note",
+          "text": "checklists/w1.json の G1〜G20 を同じ手順で再実行して results に書く（G9 は本リストの G42 に含む。G14 は W1-A13 の分）"
+        },
+        {
+          "kind": "judge",
+          "ref": "dogfood_regression",
+          "args": {
+            "wave": "w1",
+            "ids": "G1-G20",
+            "skip": [
+              "G9"
+            ]
+          }
+        }
+      ],
+      "expect": "DG1 の G1〜G20 が全て緑（W2 の G42 が G9 を含む）",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G47",
+      "area": "regression-w05",
+      "target": [
+        "W0.5"
+      ],
+      "title": "W0.5 の回帰（データ損失ほか）",
+      "acceptance": "DG05 の D1、D1b、D2〜D8、D11、D16",
+      "steps": [
+        {
+          "kind": "note",
+          "text": "checklists/w05.json の D1、D1b、D2〜D8、D11（Agility）、D16 を同じ手順で再実行して results に書く"
+        },
+        {
+          "kind": "judge",
+          "ref": "dogfood_regression",
+          "args": {
+            "wave": "w05",
+            "ids": [
+              "D1",
+              "D1b",
+              "D2",
+              "D3",
+              "D4",
+              "D5",
+              "D6",
+              "D7",
+              "D8",
+              "D11",
+              "D16"
+            ]
+          }
+        }
+      ],
+      "expect": "DG05 の D1、D1b、D2〜D8、D11、D16 が全て緑",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "blocker",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G48",
+      "area": "startup",
+      "target": [
+        "BS0"
+      ],
+      "title": "起動画面の表題欄に版・GPU・ドライバ・シーン名",
+      "acceptance": "BS0 受け入れ（dump は固定値なので dump では判定しない）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "run",
+          "args": [
+            "--splash-selftest",
+            "{evidence}"
+          ]
+        },
+        {
+          "kind": "judge",
+          "ref": "splash_av",
+          "args": {
+            "checks": [
+              "titleblock_fields"
+            ]
+          }
+        }
+      ],
+      "expect": "--splash-selftest の JSON で、表題欄に図番 UN-x.y.z、GPU の名前、ドライバの版、SetProjectInfo で渡したシーン名が出る",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G49",
+      "area": "shadows",
+      "target": [
+        "CF7"
+      ],
+      "title": "RT 影の V2（デノイザ）",
+      "acceptance": "CF7 受け入れ（BUG-46）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_rt",
+          "params": {
+            "shadowDenoiseV2": true
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "open_scene",
+          "params": {
+            "path": "scenes/ls_a_penumbra.json"
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "parity_lighting_eval",
+          "args": {
+            "scene": "LS-A",
+            "metric": "edge_width_error",
+            "compare": "v1",
+            "max_ratio": 0.5
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "parity_lighting_eval",
+          "args": {
+            "scene": "bug46_root_bleed",
+            "metric": "flip",
+            "compare": "v1",
+            "max_delta_pct": -20
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "render_debug",
+          "params": {
+            "mode": "rtShadowRadius"
+          }
+        }
+      ],
+      "expect": "全面が日向の床で半影の半径が下限の 1px のまま（番兵の扱い）。LS-A で縁の幅の誤差が PT 比で V1 の半分以下。BUG-46 の根元のにじみの領域の FLIP が −20%",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G50",
+      "area": "swapchain",
+      "target": [
+        "CF5"
+      ],
+      "title": "フレームレイテンシ",
+      "acceptance": "CF5 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_frame_latency",
+          "params": {
+            "n": 3
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "frame_time_distribution",
+          "args": {
+            "label": "n3"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "set_frame_latency",
+          "params": {
+            "n": 2
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "frame_time_distribution",
+          "args": {
+            "label": "n2",
+            "metric": "input_to_display"
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_swapchain_latency"
+        },
+        {
+          "kind": "note",
+          "text": "出さない窓で ResizeBuffers を 6 通り続けて止まらないことを確かめる（全画面の切り替えはオーナーがいるときだけ）"
+        }
+      ],
+      "expect": "n:3 でフレームの間隔の分布が W1 と同じ（A/B）、n:2 で入力から表示までの遅延が減る（記録）。出さない窓で ResizeBuffers を 6 通り続けても止まらない",
+      "evidence": [
+        "json"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G51",
+      "area": "editor-marks",
+      "target": [
+        "A7"
+      ],
+      "title": "選択マークの段",
+      "acceptance": "A7 受け入れ（selection_marks_logic）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_selection_marks_logic"
+        },
+        {
+          "kind": "note",
+          "text": "L / M / S / XS の各段になる距離で選び、5 個の複数選択も撮る。ゲームビューも撮る"
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        },
+        {
+          "kind": "mcp",
+          "method": "screenshot_game_view"
+        },
+        {
+          "kind": "mcp",
+          "method": "set_viewport_prefs",
+          "params": {
+            "selectionMarks": false
+          }
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        }
+      ],
+      "expect": "L 段でトンボ 4 本と寸法線 1 本と札 1 枚、M 段でトンボ 4 本と札、S 段でトンボ 4 本だけ、XS 段で輪郭だけ。5 個の複数選択で「×5」の札が 1 枚。ゲームビューで 0 本。selectionMarks:false で消える",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "minor",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G52",
+      "area": "editor-ux",
+      "target": [
+        "A10",
+        "A11"
+      ],
+      "title": "窓の旧 ID と更新内容のカード",
+      "acceptance": "A10 / A11 受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "imgui_find",
+          "params": {
+            "label": "###Hierarchy"
+          }
+        },
+        {
+          "kind": "judge",
+          "ref": "ui_window_id_compat"
+        },
+        {
+          "kind": "note",
+          "text": "ドックの配置が改名の後も保たれることを確かめる。更新内容の画面を開き、Reduce Motion を ON にして開き直す"
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        }
+      ],
+      "expect": "6 窓が旧 ID（### の後ろ）で imgui_find から見つかり、ドックの配置が改名の後も保たれる。更新内容の画面のカードが stagger で入り、Reduce Motion で即時",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "minor",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G53",
+      "area": "mcp-capture",
+      "target": [
+        "A5",
+        "A13"
+      ],
+      "title": "ゲームビューの撮影と決定論のステップ",
+      "acceptance": "A5 / A13 受け入れ（BUG-52）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "mcp",
+          "method": "screenshot_game_view"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_scene_time"
+        },
+        {
+          "kind": "mcp",
+          "method": "step_frames",
+          "params": {
+            "n": 60,
+            "deterministic": true
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "get_scene_time"
+        },
+        {
+          "kind": "judge",
+          "ref": "ui_editor_grid",
+          "args": {
+            "cases": [
+              "game_view_clean"
+            ]
+          }
+        }
+      ],
+      "expect": "screenshot_game_view にグリッドとアイコンが写らない。step_frames{n:60, deterministic:true} でシーンの時刻がちょうど 1.0 s 進む",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G54",
+      "area": "vfx-bake",
+      "target": [
+        "DN4"
+      ],
+      "title": "VFX の焼き込みの再現性",
+      "acceptance": "DN4 受け入れ",
+      "steps": [
+        {
+          "kind": "judge",
+          "ref": "vfx_bake_pytest"
+        },
+        {
+          "kind": "judge",
+          "ref": "vfx_bake_verify"
+        },
+        {
+          "kind": "judge",
+          "ref": "vfx_preset_assets_present"
+        }
+      ],
+      "expect": "pytest tools/vfx_bake/tests が緑、--verify でコミット済みの sha256 と一致、DN5 のプリセットが使う焼き込みの資産が全部ある（欠けると vfx_place がエラー）",
+      "evidence": [
+        "log"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G55",
+      "area": "editor-theme",
+      "target": [
+        "A9",
+        "A7",
+        "W1-A14"
+      ],
+      "title": "エディタの GG の照合",
+      "acceptance": "A9 のモックとの照合の表（MAIN_NOTES）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "note",
+          "text": "A9 の照合の表の全要素を imgui_find と imgui_screenshot で確かめる。ビューポートの 16:9 の黒帯と書体を見る"
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        },
+        {
+          "kind": "judge",
+          "ref": "ui_gg_mock_crosscheck"
+        },
+        {
+          "kind": "judge",
+          "ref": "yellow_check",
+          "args": {
+            "mode": "edit"
+          }
+        }
+      ],
+      "expect": "A9 のモックとの照合の表で要素の欠けが 0、ビューポートの 16:9 の黒帯が無い（W1-A14）、書体が GG の書体、トンボと寸法線が A7 のとおり。番号付きタブは A9b が入った場合のみ（G57）",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "minor",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G56",
+      "area": "editor-sfx",
+      "target": [
+        "NB-B1",
+        "NB-B5"
+      ],
+      "title": "UI 効果音の音量",
+      "acceptance": "NB-B1 受け入れ（cues.json が正）",
+      "steps": [
+        {
+          "kind": "judge",
+          "ref": "sfxsynth_pytest"
+        },
+        {
+          "kind": "judge",
+          "ref": "check_ui_sfx",
+          "args": {
+            "tolerance_frames": 1
+          }
+        }
+      ],
+      "expect": "27 種の各音の LUFS-M が cues.json の表の ±0.5、ピークが −1dBFS ± 0.1（NB-B1 の pytest。check_ui_sfx.py の時刻の突き合わせ ±1 フレーム）",
+      "evidence": [
+        "log"
+      ],
+      "severityIfFail": "minor",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G57",
+      "area": "editor-ux",
+      "target": [
+        "A9b"
+      ],
+      "title": "番号付きタブ",
+      "acceptance": "A9b（P1）受け入れ（tool_windows_tabno_test）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "judge",
+          "ref": "ui_tool_windows_tabno"
+        },
+        {
+          "kind": "note",
+          "text": "Alt+1〜0 でタブへ飛ぶ（仮想入力）。Alt 単独でメニュー層が切り替わらないことを見る"
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        }
+      ],
+      "expect": "Alt+1〜0 でタブへ飛ぶ。全窓の番号が tabIds（43 の Undo 履歴を含む）と一致、Alt 単独でメニュー層が切り替わらない",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "minor",
+      "gate": [
+        "dg2"
+      ],
+      "requires": [
+        "A9b"
+      ]
+    },
+    {
+      "id": "G58",
+      "area": "editor-ux",
+      "target": [
+        "A14"
+      ],
+      "title": "階層とアセットの複数選択",
+      "acceptance": "A14（P1）受け入れ",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "judge",
+          "ref": "ui_multiselect_hierarchy"
+        },
+        {
+          "kind": "note",
+          "text": "1 万行のヒエラルキーで ListClipper が効くことをフレーム時間で確かめる。アセットブラウザのタイルを矩形選択する"
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        }
+      ],
+      "expect": "ヒエラルキーで Shift の範囲、Ctrl のトグル、矩形選択、Esc で解除。1 万行で ListClipper が効く。アセットブラウザのタイルの矩形選択",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "minor",
+      "gate": [
+        "dg2"
+      ],
+      "requires": [
+        "A14"
+      ]
+    },
+    {
+      "id": "G59",
+      "area": "scene-defaults",
+      "target": [
+        "C1b"
+      ],
+      "title": "見える変化: 新規シーンの V2 の既定",
+      "acceptance": "§2.17 の表 / C1b（RQ-C19）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart",
+          "freshData": true
+        },
+        {
+          "kind": "mcp",
+          "method": "new_scene",
+          "params": {
+            "quality": "epic"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "get_taa_v2"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_volumetric_fog"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_contact_shadow"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_shading"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_rt"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_entity",
+          "params": {
+            "name": "Sun"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "open_scene",
+          "params": {
+            "path": "scenes/sc1.json"
+          }
+        },
+        {
+          "kind": "mcp",
+          "method": "get_shading"
+        },
+        {
+          "kind": "mcp",
+          "method": "get_volumetric_fog"
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_scene_settings_v2",
+          "args": {
+            "table": "section_2_17"
+          }
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        }
+      ],
+      "expect": "新規シーン（Epic）で get_taa_v2（TAA のとき quality:1）/ get_volumetric_fog（version:2）/ get_contact_shadow（mode:1）/ get_shading（shadingRevision:2、BRDF v2 の各フラグ）/ get_rt（shadowDenoiseV2:true）が表のとおり V2 の値を返し、太陽に SunDisk が付いている。SC-1 を W2 のビルドで開くと「既存シーン」の列のとおり（V1 のまま変わらない機能は変わらず、グリッド・アイコン・選択マーク・GG は効いている）",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "major",
+      "gate": [
+        "dg2"
+      ]
+    },
+    {
+      "id": "G60",
+      "area": "editor-gizmo",
+      "target": [
+        "A6b"
+      ],
+      "title": "ギズモの大きさと札",
+      "acceptance": "A6b（P1）受け入れ（gizmo_overlay_logic）",
+      "steps": [
+        {
+          "kind": "engine",
+          "action": "restart"
+        },
+        {
+          "kind": "judge",
+          "ref": "ctest_gizmo_overlay_logic"
+        },
+        {
+          "kind": "note",
+          "text": "DPI 1.0 / 2.0 とビューポートの大きさを変えてギズモの画素数を測る。ドラッグ中だけ札とスナップの目盛りが出ることを見る"
+        },
+        {
+          "kind": "input",
+          "op": "screenshot"
+        },
+        {
+          "kind": "judge",
+          "ref": "yellow_check",
+          "args": {
+            "mode": "edit"
+          }
+        }
+      ],
+      "expect": "ギズモの大きさが DPI 1.0 / 2.0 とビューポートの大きさによらず 80〜104 px、ドラッグ中だけ札「Y +0.350」とスナップの目盛りが出る。黄の線が増えない",
+      "evidence": [
+        "json",
+        "screenshot"
+      ],
+      "severityIfFail": "minor",
+      "gate": [
+        "dg2"
+      ],
+      "requires": [
+        "A6b"
+      ]
+    }
+  ]
+}
