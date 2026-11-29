@@ -10,7 +10,7 @@ import { OUTPUTS, METAL_NORMAL, SPHERE_LIGHT, THREE_PATHS, FOV_V_DEG } from "./l
 import { rockMesh, treeMesh, writeGlb, triangleCount } from "./lib/glb.mjs";
 import { buildProject } from "./lib/c9_project.mjs";
 import { component, countHorizonLeaks, highlightTheory, hitSphere, judgeHighlight, judgeLeaks, makeCamera, measureHighlight, shapeOf, writePfm, readPfm } from "./lib/c9_metrics.mjs";
-import { main, parseArgs, exitCodeOf } from "./c9_measure.mjs";
+import { main, parseArgs, exitCodeOf, waitVgCook } from "./c9_measure.mjs";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "c9-test-"));
 const W = 480, H = 270;
@@ -264,5 +264,81 @@ test("偽のエンジンへ接続して撮影し、(e)(f) を判定する。撮�
     assert.equal(await main(["all", "--from-dir", out]), 0);                  // 撮影済みから再計算(エンジン無し。paths は撮影が無く記録だけ)
     const all = read();
     assert.equal(all.paths.cameras.terrain.v1.skipped, "撮影が無い");
+  } finally { server.close(); fs.rmSync(out, { recursive: true, force: true }); }
+});
+
+// ── 実機の応答形に合わせた偽のエンジンで paths の撮影の流れを通す ─────────────────
+// 形と範囲は実エンジンに合わせてある: terrain_generate.frequency は 0.0001..1(範囲外は InvalidParam)、
+// vg_stats.autoCook.active は job の配列(vg_cook 直後の最初の 1〜2 回はまだ積まれていない)、recent は完了 job の配列。
+function fakePathsEngine() {
+  const state = { calls: [], prepare: [], vgPolls: 0, cookAt: null };
+  const server = net.createServer((sock) => {
+    let buf = "";
+    sock.on("data", (d) => {
+      buf += d.toString();
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const msg = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+        state.calls.push(msg.method);
+        let result = {}, err = null;
+        const P = msg.params ?? {};
+        if (msg.method === "terrain_generate") {
+          if (!(P.frequency >= 0.0001 && P.frequency <= 1)) err = "InvalidParam: frequency は 0.0001..1";
+          else state.prepare.push(msg.method);
+        } else if (msg.method === "foliage_scatter" || msg.method === "set_virtual_geometry") state.prepare.push(msg.method);
+        else if (msg.method === "vg_cook") { state.prepare.push(msg.method); state.cookAt = state.vgPolls; state.cookModel = P.path; }
+        else if (msg.method === "vg_stats") {
+          const n = state.vgPolls++ - (state.cookAt ?? 0);   // vg_cook からの経過ポーリング数
+          const job = { model: state.cookModel, stage: "cook", manual: true, elapsedSec: n };
+          let active = [], recent = [];
+          if (state.cookAt != null) { if (n >= 2 && n < 4) active = [job]; else if (n >= 4) recent = [{ ...job, result: "Ready", vgeo: "x.vgeo" }]; }
+          result = { autoCook: { enabled: true, active, recent, skipped: [] } };
+        } else if (msg.method === "screenshot_final") {
+          const f = `${P.path}.${P.format}`;
+          if (P.format === "png") fs.writeFileSync(f, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+          else writePfm(f, synthSpheres(0.3));
+          result = { files: { [P.format]: f } };
+        } else if (msg.method === "render_reference") state.pt = P.output;
+        else if (msg.method === "render_reference_status") result = { state: "done" };
+        sock.write(JSON.stringify(err ? { id: msg.id, ok: false, error: { message: err } } : { id: msg.id, ok: true, result }) + "\n");
+      }
+    });
+  });
+  return { server, state };
+}
+
+test("THREE_PATHS の準備パラメータは実エンジンの範囲内(terrain_generate.frequency は 0.0001..1)", () => {
+  const t = THREE_PATHS.prepare.find((p) => p.method === "terrain_generate");
+  assert.ok(t.params.frequency >= 0.0001 && t.params.frequency <= 1);
+});
+
+test("waitVgCook: active は配列。job が積まれる前の空の応答では終わらず、完了(recent に現れる)で抜ける", async () => {
+  let n = 0;
+  const conn = { call: async () => {
+    n++;
+    if (n <= 1) return { autoCook: { active: [], recent: [] } };                       // まだ積まれていない
+    if (n <= 3) return { autoCook: { active: [{ model: "m.glb" }], recent: [] } };      // 実行中
+    return { autoCook: { active: [], recent: [{ model: "m.glb", result: "Ready" }] } };
+  } };
+  await waitVgCook(conn, "m.glb", 30, 20);
+  assert.equal(n, 4);
+});
+
+test("waitVgCook: 積まれないまま猶予が過ぎたら(キャッシュ命中)抜ける。終わらなければ時間切れ", async () => {
+  await waitVgCook({ call: async () => ({ autoCook: { active: [], recent: [] } }) }, "m.glb", 30, 0);
+  await assert.rejects(waitVgCook({ call: async () => ({ autoCook: { active: [{ model: "m.glb" }] } }) }, "m.glb", 0, 0), /時間切れ/);
+});
+
+test("偽のエンジンで paths を撮影まで通す(準備 4 手順・VG の完了待ち・3 カメラ x V1/V2 の撮影と PT)", async () => {
+  const { server, state } = fakePathsEngine();
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const out = tmp();
+  try {
+    await main(["paths", "--attach", String(server.address().port), "--out", out]);
+    assert.deepEqual(state.prepare, ["terrain_generate", "foliage_scatter", "vg_cook", "set_virtual_geometry"]);
+    assert.ok(state.vgPolls >= 5);                                   // 完了を見てから先へ進む
+    assert.ok(state.calls.indexOf("set_virtual_geometry") > state.calls.lastIndexOf("vg_stats") - 1);
+    assert.equal(state.calls.filter((m) => m === "render_reference").length, 6);
+    assert.equal(fs.readdirSync(out).filter((f) => /^lookdev_three_paths\.\w+\.v[12]\.png$/.test(f)).length, 6);
   } finally { server.close(); fs.rmSync(out, { recursive: true, force: true }); }
 });

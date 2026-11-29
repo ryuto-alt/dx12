@@ -165,13 +165,23 @@ async function renderPt(conn, a, base) {
   }
 }
 
-async function waitVgCook(conn, timeoutSec) {
+// vg_stats.autoCook は { active: [job...], recent: [job...] }(job.model = assets 相対パス)。
+// vg_cook 直後は job がまだ積まれていないことがあるので、model が active か recent に現れてから active が空になるまで待つ。
+// 猶予内に現れなければ、すでに cook 済み(キャッシュ命中)とみなして抜ける。
+export async function waitVgCook(conn, model, timeoutSec, graceSec = 20) {
   const t0 = Date.now();
+  let seen = false;
   for (;;) {
     const st = await conn.call("vg_stats", {}, 30_000);
     const ac = st.autoCook ?? {};
-    if (!ac.active && !(ac.queued > 0)) return st;
-    if (Date.now() - t0 > timeoutSec * 1000) throw new Error("VG の cook が時間切れ");
+    const active = Array.isArray(ac.active) ? ac.active : (ac.active ? [ac.active] : []);
+    const recent = Array.isArray(ac.recent) ? ac.recent : [];
+    const has = (xs) => xs.some((j) => j && j.model === model);
+    if (has(active)) seen = true;
+    if (active.length === 0 && (seen || has(recent))) return st;
+    const el = (Date.now() - t0) / 1000;
+    if (active.length === 0 && !seen && el > graceSec) return st;
+    if (el > timeoutSec) throw new Error("VG の cook が時間切れ");
     await sleep(1000);
   }
 }
@@ -189,7 +199,7 @@ async function capture(a, conn, scenes) {
     await openScene(conn, scenes.lookdev_three_paths);
     for (const p of THREE_PATHS.prepare) {
       await conn.call(p.method, p.params, 300_000);
-      if (p.method === "vg_cook") await waitVgCook(conn, THREE_PATHS.vgWait.timeoutSec);
+      if (p.method === "vg_cook") await waitVgCook(conn, p.params.path, THREE_PATHS.vgWait.timeoutSec, THREE_PATHS.vgWait.queueGraceSec);
     }
     await conn.call("step_frames", { frames: 120 }, 300_000);
     for (const cam of THREE_PATHS.cameras) for (const rev of [1, 2]) {

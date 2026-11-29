@@ -174,7 +174,7 @@
           "params": {
             "name": "PathTerrain",
             "amplitude": 0.35,
-            "frequency": 3,
+            "frequency": 0.05,
             "octaves": 5,
             "seed": 11
           }

@@ -54,14 +54,14 @@ export const THREE_PATHS = {
   ],
   // 準備の MCP 呼び出し(open_scene の後に、この順で)。seed を固定して 2 回で同じ絵にする。
   prepare: [
-    { method: "terrain_generate", params: { name: "PathTerrain", amplitude: 0.35, frequency: 3, octaves: 5, seed: 11 } },
+    { method: "terrain_generate", params: { name: "PathTerrain", amplitude: 0.35, frequency: 0.05, octaves: 5, seed: 11 } },
     { method: "foliage_scatter", params: {
       name: "PathTrees", model: "models/lookdev_tree_lod0.glb;models/lookdev_tree_lod1.glb", surface: "terrain", terrain: "PathTerrain",
       region: [-30, -30, 30, 30], density: 0.02, minSpacing: 5, scaleMin: 0.8, scaleMax: 1.3, seed: 5, maxCount: 400, windEnabled: false } },
     { method: "vg_cook", params: { path: "models/lookdev_vg_rock.glb", force: false } },
     { method: "set_virtual_geometry", params: { enabled: true } },
   ],
-  vgWait: { statsMethod: "vg_stats", timeoutSec: 180 },
+  vgWait: { statsMethod: "vg_stats", timeoutSec: 180, queueGraceSec: 20 },
 };
 
 const postOff = { enabled: false, lightingUnits: 0 };
