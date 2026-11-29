@@ -139,9 +139,10 @@ reg(
     deterministic: z.boolean().optional().describe("true で dt を固定し、再現するステップにする。"),
     dt: z.number().optional().describe("固定 dt(秒)。既定 1/60 = 0.016667。deterministic:true のときだけ有効。"),
     hold: z.boolean().optional().describe("進めた後に時間を止めるか(既定 true)。deterministic:true のときだけ有効。false で従来どおり走らせ続ける。"),
+    reset_particles: z.boolean().optional().describe("true でエディタの粒子・乱数列・放出の端数を初期へ戻してから進める。deterministic:true のときだけ有効。省略時は実 dt で進んだ後の最初の 1 回だけ自動で戻す(分割ステップは連続する)。"),
   },
   {},
-  ({ frames, deterministic, dt, hold }) => run(() => engine.call("step_frames", { frames, deterministic, dt, hold })),
+  ({ frames, deterministic, dt, hold, reset_particles }) => run(() => engine.call("step_frames", { frames, deterministic, dt, hold, reset_particles })),
 );
 
 reg(

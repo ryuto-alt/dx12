@@ -2046,6 +2046,8 @@ void T_MaterialEditorNoClip(ImGuiTestContext* ctx)
         ImGuiWindow* w = ImGui::FindWindowByName(d->imguiName);
         IM_CHECK(w != nullptr && w->WasActive);
         if (!w || !w->WasActive) break;
+        ImGui::SetScrollY(w, 0.0f);   // 前のテストが窓をスクロールしたままでも、先頭から見る
+        ctx->Yield(6);
         const ImRect inner = w->InnerRect;
         LogStep(ctx, "マテリアルエディタの窓 幅 %.0f 高さ %.0f（画面 %.0f）", w->Size.x, w->Size.y, ImGui::GetMainViewport()->Size.x);
         IM_CHECK_LT(w->Size.x, ImGui::GetMainViewport()->Size.x * 0.45f);   // 狭い右の列にいる
