@@ -1,13 +1,15 @@
 // 時間方向アップスケーラ（DLSS）の純関数テスト（renderer/UpscalerMath.h。GPU 不要）。
 //
 // 守る不変条件:
-//   (A) ジッタの位相数は 8 ×（出力/内部）²（DLAA 8 / Quality 18 / Performance 32）で、下限 8・上限 64。
+//   (A) ジッタの位相数は 8 ×（出力/内部）²（DLAA 8 / Quality 18 / Performance 32）で、下限 8・上限 72（W2: UltraPerf 3.0 倍の 72 位相）。
 //   (B) テクスチャのミップバイアスは log2(内部/出力) - 1.0（DLAA でも -1.0。適用は DLSS のフレームだけ）。
 //   (C) NDC のジッタ → 内部解像度のピクセルへの変換が TaaJitter.h の規約（jx = 2*hx/W, jy = -2*hy/H）の逆になっている。
 //   (D) 品質モードの公称倍率と文字列の往復。
 // 実行: ctest --output-on-failure
 
 #include "renderer/UpscalerMath.h"
+#include "renderer/TaauMath.h"
+#include "renderer/TaaSettings.h"
 #include "renderer/TaaJitter.h"
 
 #include <cmath>
@@ -37,7 +39,8 @@ int main()
     Check(JitterPhaseCount(1280, 1920) == 18, "Quality(1.5x) は 18 位相");
     Check(JitterPhaseCount(960, 1920) == 32,  "Performance(2x) は 32 位相");
     Check(JitterPhaseCount(1114, 1920) >= 23 && JitterPhaseCount(1114, 1920) <= 24, "Balanced(≒1.72x) は 24 前後");
-    Check(JitterPhaseCount(400, 1920) == 64,  "上限 64");
+    Check(JitterPhaseCount(640, 1920) == 72,  "UltraPerf(3.0x) は 72 位相（上限に届く）");
+    Check(JitterPhaseCount(400, 1920) == 72,  "上限 72");
     Check(JitterPhaseCount(0, 1920) == 8,     "0 除算しない");
 
     // (B) ミップバイアス
@@ -78,6 +81,52 @@ int main()
     DlssQuality dummy{};
     Check(!ParseQuality("ultra", dummy), "知らない名前は false");
     Check(ClampQuality(9) == DlssQuality::Performance && ClampQuality(-3) == DlssQuality::Dlaa, "範囲外は丸める");
+
+    // (E) W2-BD-B0: Kind::Taau と PlanRenderSizes（Application::ComputeRenderSizes と同じ結果）
+    Check(static_cast<int>(Kind::Taa) == 0 && static_cast<int>(Kind::Dlss) == 1 && static_cast<int>(Kind::Taau) == 2, "Kind の値");
+    {
+        RenderPlanIn in;
+        in.dispW = 1920; in.dispH = 1080;
+        // 空間スケール（ComputeRenderSizes の非 DLSS の枝）
+        in.kind = Kind::Taa; in.renderScale = 1.0f;
+        RenderPlanOut o = PlanRenderSizes(in);
+        Check(o.renderW == 1920 && o.renderH == 1080 && o.postW == 1920 && o.postH == 1080, "renderScale=1 は等倍");
+        in.renderScale = 0.5f;
+        o = PlanRenderSizes(in);
+        Check(o.renderW == 960 && o.renderH == 540 && o.postW == 960 && o.postH == 540, "空間スケールはポスト = 内部");
+        in.renderScale = 0.01f;   // 0.25 へ clamp
+        o = PlanRenderSizes(in);
+        Check(o.renderW == 480 && o.renderH == 270, "renderScale の下限 0.25");
+        in.renderScale = 5.0f;    // 1.0 へ clamp
+        o = PlanRenderSizes(in);
+        Check(o.renderW == 1920 && o.renderH == 1080, "renderScale の上限 1.0");
+        in.dispW = 20; in.dispH = 20; in.renderScale = 0.25f;
+        o = PlanRenderSizes(in);
+        Check(o.renderW == 16 && o.renderH == 16, "内部の最小 16");
+        in.dispW = 0; in.dispH = 0;
+        o = PlanRenderSizes(in);
+        Check(o.renderW == 16 && o.postW == 16, "0 は 1 に丸めて最小 16");
+        // DLSS: ポスト = 表示、内部 = NGX の答え
+        in = RenderPlanIn{};
+        in.dispW = 1920; in.dispH = 1080; in.kind = Kind::Dlss; in.dlssRenderW = 1280; in.dlssRenderH = 720; in.renderScale = 0.5f;
+        o = PlanRenderSizes(in);
+        Check(o.renderW == 1280 && o.renderH == 720 && o.postW == 1920 && o.postH == 1080, "DLSS は空間スケールを使わない");
+        in.dlssRenderW = 4; in.dlssRenderH = 4;
+        o = PlanRenderSizes(in);
+        Check(o.renderW == 16 && o.renderH == 16, "DLSS の内部も最小 16");
+        // TAAU: ポスト = 表示、内部 = 表示 × taauScale
+        in = RenderPlanIn{};
+        in.dispW = 1920; in.dispH = 1080; in.kind = Kind::Taau; in.taauScale = 0.67f; in.renderScale = 0.5f;
+        o = PlanRenderSizes(in);
+        Check(o.renderW == 1286 && o.renderH == 724 && o.postW == 1920 && o.postH == 1080, "TAAU 0.67 → 1286x724（renderScale は使わない）");
+        in.taauScale = 9.0f;
+        o = PlanRenderSizes(in);
+        Check(o.renderW == 1920 && o.renderH == 1080, "TAAU は表示を超えない");
+        // 既定の TaaV2 は quality 0 / 実体は 44 バイトでパディング無し（SceneSettingsHash が pod で畳む）
+        const TaaV2 v2{};
+        Check(v2.quality == 0 && v2.taauScale == 0.67f && sizeof(TaaV2) == 44, "TaaV2 の既定と大きさ");
+        Check(PlanRenderSizes(RenderPlanIn{}).renderW == 16, "既定の入力でも落ちない");
+    }
 
     std::printf("UpscalerMathTests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

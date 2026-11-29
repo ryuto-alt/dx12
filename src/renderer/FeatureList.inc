@@ -6,6 +6,9 @@
 // ==== lane-B begin ====
 X(VfxFeature, "UnoFX")   // W1-BD4: AfterDepthPrepass で粒子を進め、AfterTranslucent で描く
 // ==== lane-B end ====
+
+// ==== lane-B:bs begin ====
+// ==== lane-B:bs end ====
 // ==== lane-C begin ====
 // ==== lane-C end ====
 

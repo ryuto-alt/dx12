@@ -812,5 +812,9 @@ void T_LuaPropUndo(ImGuiTestContext* ctx)
                  && after[i].vec.x == before[i].vec.x && after[i].vec.y == before[i].vec.y);
 }
 
+// ==== lane-B:bs begin ====
+// BS（W2 の副レーン）の UI テストの本体はここへ足す（入れ子にしない）。
+// ==== lane-B:bs end ====
+
 } // namespace uitest
 } // namespace dx12e

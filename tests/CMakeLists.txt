@@ -996,6 +996,10 @@ add_test(NAME SplashDumpSkipMatchesNatural COMMAND ${CMAKE_COMMAND} -DENGINE=$<T
 set_tests_properties(SplashDumpSkipMatchesNatural PROPERTIES TIMEOUT 300)
 # ==== lane-B end ====
 
+# ==== lane-B:bs begin ====
+# BS（W2 の副レーン）のテストはここへ足す（lane-B の外・兄弟。入れ子にしない）。
+# ==== lane-B:bs end ====
+
 # .dxmat(マテリアルアセット)JSON往復テスト。Resource(GPU非依存の純ロジック部分のみ使用)をリンクするため、
 # エンジン本体と一緒にビルドする構成でのみ有効(スタンドアロン構成では Resource が無いのでスキップ)。
 if(TARGET Resource)

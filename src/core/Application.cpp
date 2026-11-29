@@ -1574,6 +1574,8 @@ void Application::Run()
     {
         m_frameStart = std::chrono::high_resolution_clock::now();
 
+        AppAccess::BackendFrameTick(*this);   // W2-CF3（RQ-B1）: 毎フレームの VRAM 予算の問い合わせ（フレームの先頭。既定では何もしない）
+
         // AI(MCP)から溜まったコマンドをメインスレッドで処理(scene/scriptengine を安全に触れる)。
         // ★波括弧が無く、if が効いていたのは CpuScopeTimer の宣言 1 行だけだった。
         //   Poll は**無条件**に呼ばれるため、MCP ブリッジを起動しないゲームモード
@@ -1779,6 +1781,8 @@ void Application::Run()
                 m_mcpModeReply = {};
             }
         }
+
+        AppAccess::WaitFrameLatency(*this);   // W2-CF5（RQ-B1）: 入力を読む前のフレーム遅延の待ち（既定では何もしない）
 
         // 入力状態リセット（前フレームのdeltaクリア + prevKeys保存 + XInputポーリング）
         m_inputSystem->Update(m_gameClock.GetDeltaTime());

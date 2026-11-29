@@ -71,6 +71,10 @@ struct AppAccess
                          const std::string& name, entt::entity& outEntity, std::string& outAsset, std::string& err);
     // ==== lane-B end ====
 
+    // ==== lane-B:bs begin ====
+    // BS（W2 の副レーン。起動画面・UI 効果音）の宣言はここへ足す（lane-B ブロックの外・兄弟。入れ子にしない）。
+    // ==== lane-B:bs end ====
+
     // ==== lane-C begin ====
     // W1-C1: 品質プリセット（定義は core/QualityPresetApply.cpp。自由関数の窓口は core/QualityPresetApply.h）。
     //   QualityPresetId は renderer/QualityPreset.h（使う TU が include する。ここは前方宣言で重くしない）。

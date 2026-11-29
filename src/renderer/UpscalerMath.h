@@ -21,6 +21,7 @@ enum class Kind : int
 {
     Taa  = 0,   // エンジン内蔵 TAA（従来。空間レンダースケールと組み合わせる）
     Dlss = 1,   // NVIDIA DLSS Super Resolution / DLAA（使えなければ実行時に Taa へ縮退）
+    Taau = 2,   // W2-BD-B0: エンジン内蔵の TAAU（内部 < 表示の時間方向アップスケール。DLSS の無い PC 用。本体は BD-B7）
 };
 
 // DLSS の品質モード（内部解像度 / 表示解像度の比）。
@@ -83,13 +84,13 @@ inline void NominalRenderSize(u32 outW, u32 outH, DlssQuality q, u32& rw, u32& r
 }
 
 // ジッタの位相数。目安は 8 ×（表示/内部）²（NVIDIA の DLSS ガイド・AMD FSR と同じ考え方）。
-// DLAA は 8、Quality(1.5x) は 18、Balanced(1.72x) は 24、Performance(2x) は 32。上限 64。
+// DLAA は 8、Quality(1.5x) は 18、Balanced(1.72x) は 24、Performance(2x) は 32。上限 72（W2: UltraPerf 3.0 倍 = 72 位相に届かせる）。
 inline u32 JitterPhaseCount(u32 renderW, u32 outW)
 {
     if (renderW == 0 || outW == 0) return 8;
     const double r = static_cast<double>(outW) / static_cast<double>(renderW);
     const u32 n = static_cast<u32>(std::ceil(8.0 * r * r - 1e-9));
-    return std::clamp(n, 8u, 64u);
+    return std::clamp(n, 8u, 72u);
 }
 
 // テクスチャのミップバイアス = log2(内部 / 表示) - 1.0 + kMipBiasEpsilon（NVIDIA DLSS ガイドの推奨式）。
