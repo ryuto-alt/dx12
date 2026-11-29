@@ -32,7 +32,7 @@ enum class Slot : int { RightTab = 0, RightSplit = 1, BottomTab = 2, Floating = 
 inline constexpr int kSlotCount = 4;
 
 // A10: アニメ・シーケンサーの下部タブ（id "timeline"）に出す暫定の案内。シーケンサー本体（W3）が同じ id で差し替える。
-inline constexpr const char* kTimelineGuidance = "シーケンサーは W3 で入ります。いまは .dxseq をアセットブラウザからダブルクリックすると再生できます。";
+inline constexpr const char* kTimelineGuidance = "シーケンサー本体は今後のバージョンで入ります。いまは .dxseq をアセットブラウザからダブルクリックすると再生できます。";
 
 inline const char* SlotKey(Slot s)
 {

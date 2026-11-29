@@ -405,7 +405,7 @@ void T_MatgraphZoomStress(ImGuiTestContext* ctx)
 }
 
 // W1-A10 / BUG-02 / BUG-42: アニメ・シーケンサーの暫定の案内、.dxseq / .uvfx の種別、.dxseq の再生要求。
-//   (1) 下部タブ「timeline」: 登録タイトルに「ダミー」が無く、描かれた案内の文面が ws::kTimelineGuidance（W3 と .dxseq のダブルクリックを案内）。
+//   (1) 下部タブ「timeline」: 登録タイトルに「ダミー」が無く、描かれた案内の文面が ws::kTimelineGuidance（今後のバージョンと .dxseq のダブルクリックを案内）。
 //   (2) .dxseq = 「シーケンス」+ ICON_T_SEQUENCE + アニメ系の色 / .uvfx = 「VFX」+ ICON_T_PARTICLE + 光り物の色。
 //   (3) アセットブラウザの本物のダブルクリック → .dxseq は assets 相対パスで再生が始まる / .uvfx は pendingVfxPlace が立つ（消すのは BD4）。
 void T_WsAnimationPlaceholder(ImGuiTestContext* ctx)
@@ -457,7 +457,7 @@ void T_WsAnimationPlaceholder(ImGuiTestContext* ctx)
     {
         const std::string g = ws::kTimelineGuidance;
         IM_CHECK(g.find("ダミー") == std::string::npos);
-        IM_CHECK(g.find("W3") != std::string::npos);
+        IM_CHECK(g.find("今後のバージョン") != std::string::npos);
         IM_CHECK(g.find(".dxseq") != std::string::npos);
         IM_CHECK(g.find("ダブルクリック") != std::string::npos);
 
