@@ -2,14 +2,14 @@
   "kind": "ui",
   "nativeWidth": 1920,
   "nativeHeight": 1080,
-  "nativeSha256": "9ca6989d3628741c97def169cc1f320520cab0a53f0f1b11ae5d556313715a7b",
-  "compareSha256": "df29cc56f9d179d791519e8d02588ddb50cfd3152f9e6f0bd489b04b958a8653",
+  "nativeSha256": "266e519183b3b20cc0a0759a70d3848bb4c754cc1943b14ea02a8cae4e2dacca",
+  "compareSha256": "3d83ac3d9cf36942b099b543e0e0a1b771b150aa93af1a3b5d0feec00d8d43e8",
   "width": 640,
   "height": 360,
   "dpi": 1,
   "theme": "graphite",
   "uiFont": "plex",
-  "commit": "7e0ce5a",
-  "capturedAt": "2026-11-27T10:10:01.051Z",
+  "commit": "65498b48",
+  "capturedAt": "2026-11-29T13:08:07.050Z",
   "deterministicInSession": true
 }
