@@ -284,7 +284,7 @@ std::vector<Row> BuildRows(const EditorContext& ctx, const RunEnv& env)
         Row r;
         r.id = c.id;
         r.label = std::string("作成: ") + c.label;
-        r.labelEn = std::string("create add spawn ") + c.labelEn;
+        r.labelEn = std::string("create add spawn ") + c.labelEn + " " + c.group;   // 区切り名（ライト 等）でも引ける（DF-W1-R1A-11）
         r.kind = "create"; r.category = "作成";
         r.help = std::string("エンティティ「") + c.label + "」を作る（" + c.group + "）";
         r.scope = "editor"; r.keyMode = "global";

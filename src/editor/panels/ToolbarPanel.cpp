@@ -27,6 +27,7 @@
 #include "project/ProjectManager.h"
 #include "editor/panels/ShaderTemplates.h"
 
+#include <array>
 #include <commdlg.h>
 #include <ShlObj.h>
 #include <shellapi.h>
@@ -92,21 +93,52 @@ void OpenInVSCode(const std::string& filePath)
 namespace dx12e
 {
 
+// Graphite Gauge の主マーク（単色。GG brand/logo_mark_mono.svg の幾何: viewBox 16 0 68 94 の U ＋ 指針 ＋ ハブ）。
+// 旧ロゴ（青い PNG）は Graphite の語彙に無いので、Graphite ではこの単色マークを線で描く（DF-W1-R1A-14）。
+// 高さ sz の箱の中央に、縦横比 68:94 で置く。
+static void DrawGgLogoMark(ImDrawList* dl, ImVec2 boxMin, float sz, ImU32 col)
+{
+    const float k = sz / 94.0f;
+    const float ox = boxMin.x + (sz - 68.0f * k) * 0.5f - 16.0f * k;   // viewBox の x 起点 16 を箱の左へ
+    const auto P = [&](float x, float y) { return ImVec2(ox + x * k, boxMin.y + y * k); };
+    // U: 中心線（x=28 → 弧(中心 (50,60) 半径 22) → x=72）を太さ 12 でなぞる（外 28 / 内 16 の半径と一致）。脚の上端は平ら。
+    dl->PathLineTo(P(28.0f, 30.0f));
+    dl->PathLineTo(P(28.0f, 60.0f));
+    constexpr float kPi = 3.14159265f;
+    dl->PathArcTo(P(50.0f, 60.0f), 22.0f * k, kPi, 0.0f, 24);   // 画面座標（y 下向き）では角度 π → 0 が下側を回る（左端 → 底 → 右端）
+    dl->PathLineTo(P(72.0f, 30.0f));
+    dl->PathStroke(col, ImDrawFlags_None, 12.0f * k);
+    // 指針（細い台形）とハブ
+    dl->AddConvexPolyFilled(std::array<ImVec2, 4>{P(47.8f, 57.6f), P(48.8f, 6.0f), P(51.2f, 6.0f), P(52.2f, 57.6f)}.data(), 4, col);
+    dl->AddCircleFilled(P(50.0f, 60.0f), 5.5f * k, col, 16);
+}
+
 // レジストリ（editor/ToolWindows.h）の窓をカテゴリ見出し付きのトグル項目として描く。
 // home 指定なら「表示」「ツール」のどちらに置く窓だけ、allHomes=true なら全部（ツールバーの「窓▾」）。
 static void DrawToolWindowItems(EditorContext& ctx, tools::MenuHome home, bool allHomes)
 {
-    const char* cat = nullptr;
+    // 見出しは最初に現れた順に 1 回だけ出す。表の途中に別カテゴリの窓が挟まっても（pathTracer など）、
+    // 同じ見出しが 2 度出ない（DF-W1-R1A-14「制作ツール」の重複）。
+    const char* cats[16] = {};
+    int nCats = 0;
     for (const tools::Desc& d : tools::kAll)
     {
         if (!allHomes && d.home != home) continue;
-        if (!cat || std::strcmp(cat, d.category) != 0)
+        bool seen = false;
+        for (int i = 0; i < nCats; ++i)
+            if (std::strcmp(cats[i], d.category) == 0) { seen = true; break; }
+        if (!seen && nCats < 16) cats[nCats++] = d.category;
+    }
+    for (int i = 0; i < nCats; ++i)
+    {
+        if (i > 0) ImGui::Separator();   // 最初の見出しの前には出さない（呼び出し側が区切る）
+        ImGui::TextDisabled("%s", cats[i]);
+        for (const tools::Desc& d : tools::kAll)
         {
-            if (cat) ImGui::Separator();   // 最初の見出しの前には出さない（呼び出し側が区切る）
-            ImGui::TextDisabled("%s", d.category);
-            cat = d.category;
+            if (!allHomes && d.home != home) continue;
+            if (std::strcmp(cats[i], d.category) != 0) continue;
+            ui::MenuItem(d.icon, d.title, nullptr, &(ctx.*(d.flag)));
         }
-        ui::MenuItem(d.icon, d.title, nullptr, &(ctx.*(d.flag)));
     }
 }
 
@@ -223,8 +255,7 @@ void ToolbarPanel::Render(bool isPlaying,
             const ImVec2 logoMin(cur.x, std::floor(titleBarRect.GetCenter().y - kLogoSz * 0.5f + 0.5f));
             if (th_isGraphite)
             {
-                ImGui::GetWindowDrawList()->AddImage(static_cast<ImTextureID>(ctx.icons->logo), logoMin,
-                                                     ImVec2(logoMin.x + kLogoSz, logoMin.y + kLogoSz));
+                DrawGgLogoMark(ImGui::GetWindowDrawList(), logoMin, kLogoSz, ImGui::GetColorU32(theme::Text));
                 EditorChrome::NoteLogoRect(logoMin, ImVec2(logoMin.x + kLogoSz, logoMin.y + kLogoSz));
             }
             else
@@ -691,11 +722,13 @@ void ToolbarPanel::Render(bool isPlaying,
     // ===== Status =====
     x += ui::Px(8.0f);
     {
-        const char* st = isPlaying ? ICON_PLAY " プレイ中" : "エディタ";
+        // 一時停止中はゲームの時間が止まっている。ラベルも「プレイ中」のままにせず状態を正しく出す（DF-W1-R1A-13）。
+        const bool pausedNow = isPlaying && ctx.paused;
+        const char* st = pausedNow ? ICON_PAUSE " 一時停止中" : isPlaying ? ICON_PLAY " プレイ中" : "エディタ";
         put(ImGui::CalcTextSize(st).x + ui::Px(16.0f), lineH);
         if (isPlaying)
         {
-            ImGui::PushStyleColor(ImGuiCol_Text, th::Good);
+            ImGui::PushStyleColor(ImGuiCol_Text, pausedNow ? th::Warn : th::Good);
             ImGui::TextUnformatted(st);
             ImGui::PopStyleColor();
         }

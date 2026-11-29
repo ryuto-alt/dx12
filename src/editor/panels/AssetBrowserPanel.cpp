@@ -1308,7 +1308,7 @@ void AssetBrowserPanel::HandleItemInteraction(EditorContext& ctx, const Entry& e
         ImGui::BeginTooltip();
         ImGui::TextUnformatted(e.name.c_str());
         ImGui::PushStyleColor(ImGuiCol_Text, KindColor(e.kind));
-        ImGui::Text("[%s]", abl::KindShortName(e.kind));
+        ImGui::Text("[%s]", abl::KindLabel(e.kind));
         ImGui::PopStyleColor();
         if (!isUp)
         {
