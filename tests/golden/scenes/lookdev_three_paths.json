@@ -1,0 +1,115 @@
+{
+  "skybox": {
+    "iblIntensity": 1,
+    "skyboxIntensity": 1,
+    "drawSkybox": true
+  },
+  "entities": [
+    {
+      "name": "Sun",
+      "directionalLight": {
+        "direction": [
+          -0.45,
+          -0.6,
+          0.5
+        ],
+        "color": [
+          1,
+          0.97,
+          0.9
+        ],
+        "intensity": 3.5,
+        "ambient": 0
+      },
+      "transform": {
+        "position": [
+          0,
+          12,
+          0
+        ],
+        "rotation": [
+          55,
+          -30,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "PathTerrain",
+      "terrain": {
+        "resolution": 128,
+        "worldSize": 60,
+        "maxHeight": 4,
+        "heightmapPath": "",
+        "uvScale": 24,
+        "color": [
+          0.34,
+          0.38,
+          0.24,
+          1
+        ]
+      },
+      "transform": {
+        "position": [
+          -30,
+          0,
+          -30
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "PathVgRock",
+      "meshRenderer": {
+        "modelPath": "models/lookdev_vg_rock.glb"
+      },
+      "transform": {
+        "position": [
+          0,
+          1,
+          14
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1.4,
+          1.4,
+          1.4
+        ]
+      }
+    }
+  ],
+  "shadows": true,
+  "postProcess": {
+    "enabled": false,
+    "lightingUnits": 0
+  },
+  "virtualGeometry": {
+    "enabled": true,
+    "lodPixelError": 1,
+    "hzbCulling": true,
+    "coneCulling": true,
+    "instanceMinPx": 0.5,
+    "vramBudgetMB": 3072
+  },
+  "taa": {
+    "enabled": false
+  }
+}

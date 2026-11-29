@@ -1,0 +1,230 @@
+{
+  "skybox": {
+    "iblIntensity": 0,
+    "skyboxIntensity": 0,
+    "drawSkybox": false
+  },
+  "entities": [
+    {
+      "name": "Sun",
+      "directionalLight": {
+        "direction": [
+          -0.9,
+          -0.3,
+          0.3
+        ],
+        "color": [
+          1,
+          0.97,
+          0.9
+        ],
+        "intensity": 4,
+        "ambient": 0
+      },
+      "transform": {
+        "position": [
+          0,
+          12,
+          0
+        ],
+        "rotation": [
+          55,
+          -30,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "Metal_0",
+      "primitive": "sphere",
+      "primitiveSize": 0.55,
+      "color": [
+        0.95,
+        0.93,
+        0.88
+      ],
+      "material": {
+        "metallic": 1,
+        "roughness": 0.15
+      },
+      "materialAssets": [
+        "materials/lookdev_metal_normal_r0.dxmat"
+      ],
+      "transform": {
+        "position": [
+          -3,
+          0.55,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "Metal_1",
+      "primitive": "sphere",
+      "primitiveSize": 0.55,
+      "color": [
+        0.95,
+        0.93,
+        0.88
+      ],
+      "material": {
+        "metallic": 1,
+        "roughness": 0.3
+      },
+      "materialAssets": [
+        "materials/lookdev_metal_normal_r1.dxmat"
+      ],
+      "transform": {
+        "position": [
+          -1.5,
+          0.55,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "Metal_2",
+      "primitive": "sphere",
+      "primitiveSize": 0.55,
+      "color": [
+        0.95,
+        0.93,
+        0.88
+      ],
+      "material": {
+        "metallic": 1,
+        "roughness": 0.45
+      },
+      "materialAssets": [
+        "materials/lookdev_metal_normal_r2.dxmat"
+      ],
+      "transform": {
+        "position": [
+          0,
+          0.55,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "Metal_3",
+      "primitive": "sphere",
+      "primitiveSize": 0.55,
+      "color": [
+        0.95,
+        0.93,
+        0.88
+      ],
+      "material": {
+        "metallic": 1,
+        "roughness": 0.6
+      },
+      "materialAssets": [
+        "materials/lookdev_metal_normal_r3.dxmat"
+      ],
+      "transform": {
+        "position": [
+          1.5,
+          0.55,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "Metal_4",
+      "primitive": "sphere",
+      "primitiveSize": 0.55,
+      "color": [
+        0.95,
+        0.93,
+        0.88
+      ],
+      "material": {
+        "metallic": 1,
+        "roughness": 0.8
+      },
+      "materialAssets": [
+        "materials/lookdev_metal_normal_r4.dxmat"
+      ],
+      "transform": {
+        "position": [
+          3,
+          0.55,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    }
+  ],
+  "shadows": false,
+  "postProcess": {
+    "enabled": false,
+    "lightingUnits": 0
+  },
+  "taa": {
+    "enabled": false
+  },
+  "ssao": {
+    "enabled": false
+  },
+  "ssr": {
+    "enabled": false
+  },
+  "ssgi": {
+    "enabled": false
+  }
+}

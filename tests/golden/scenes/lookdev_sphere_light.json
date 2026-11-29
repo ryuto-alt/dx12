@@ -1,0 +1,90 @@
+{
+  "skybox": {
+    "iblIntensity": 0,
+    "skyboxIntensity": 0,
+    "drawSkybox": false
+  },
+  "entities": [
+    {
+      "name": "Floor",
+      "primitive": "plane",
+      "primitiveSize": 24,
+      "color": [
+        0.05,
+        0.05,
+        0.05
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.05
+      },
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "SphereLight",
+      "pointLight": {
+        "color": [
+          1,
+          1,
+          1
+        ],
+        "intensity": 500,
+        "range": 20,
+        "sourceRadius": 0.2
+      },
+      "transform": {
+        "position": [
+          0,
+          1,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    }
+  ],
+  "shadows": false,
+  "postProcess": {
+    "enabled": false,
+    "lightingUnits": 1,
+    "exposureMode": 1,
+    "ev100": 10,
+    "evComp": 0
+  },
+  "taa": {
+    "enabled": false
+  },
+  "ssao": {
+    "enabled": false
+  },
+  "ssr": {
+    "enabled": false
+  },
+  "ssgi": {
+    "enabled": false
+  }
+}
