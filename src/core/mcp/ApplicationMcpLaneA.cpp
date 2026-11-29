@@ -471,4 +471,12 @@ void AppAccess::NudgeViewCameraForTest(Application& app, float dx)
     p.x += dx;
     app.m_camera->SetPosition(p);
 }
+
+// W2-A1: シーンのエンティティを作り直した後の通知（A3 が GuidIndex の作り直しを入れる）。この IF では何もしない。
+void AppAccess::OnSceneEntitiesRebuilt(Application&) {}
+
+// ==== lane-A:av begin ====
+// AV（W2 の副レーン）の MCP / AppAccess の定義はここへ足す（入れ子にしない）。
+// ==== lane-A:av end ====
+
 } // namespace dx12e

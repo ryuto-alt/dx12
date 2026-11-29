@@ -530,4 +530,8 @@ RunOutcome Run(EditorContext& ctx, const Env& env, std::string_view id, const Ru
     return o;
 }
 
+// ==== lane-A:av begin ====
+// AV（W2 の副レーン）の定義はここへ足す（入れ子にしない）。
+// ==== lane-A:av end ====
+
 } // namespace dx12e::cmd::mcp

@@ -124,6 +124,43 @@ inline ImVec4 AxisX     = SpecOf(Variant::Default).ext.axisX;
 inline ImVec4 AxisY     = SpecOf(Variant::Default).ext.axisY;
 inline ImVec4 AxisZ     = SpecOf(Variant::Default).ext.axisZ;
 
+// ---- W2-A1: GG-5 で要る可変グローバル（宣言だけ。Graphite の値は GG-5 の項目が g_applyVariantGlobalsFn を通して入れる）----
+// ★tokens（ThemeGraphite.gen.h）に数値としてあるものだけを足す。無いもの（ブラシのカーソルの色など）は作らない（A9 / §2.16 O3）。
+// 旧案（Default / A / B / C）では既存のトークンから導いた値（下の ResetGgGlobals）。直書きの色リテラルは足さない（ui_token_lint の棚）。
+// ビューポートの床グリッド（color.viewport.gridMinor / gridMajor / gridOrigin）。
+inline ImVec4 GridMinor   = InLine;
+inline ImVec4 GridMajor   = Border;
+inline ImVec4 GridOrigin  = BorderStrong;
+// タイムライン（color.timeline の NEW 行: rulerTick / rulerTickMajor / range / outOfRange / key / keyEdge / keySel）。
+inline ImVec4 TlTick       = Border;
+inline ImVec4 TlTickMajor  = BorderStrong;
+inline ImVec4 TlRange      = Selection;
+inline ImVec4 TlOutOfRange = Bg0;
+inline ImVec4 TlKey        = Text;
+inline ImVec4 TlKeyEdge    = Bg0;
+inline ImVec4 TlKeySel     = Accent;
+// 状態色の面・縁（color.status の goodBg / warnBg / badBg / infoBg と、*Edge）。文字色は Good / Warn / Bad / Info / WarnText / BadText。
+inline ImVec4 StatusGoodBg   = Bg2;
+inline ImVec4 StatusWarnBg   = Bg2;
+inline ImVec4 StatusBadBg    = Bg2;
+inline ImVec4 StatusInfoBg   = Bg2;
+inline ImVec4 StatusGoodEdge = Good;
+inline ImVec4 StatusWarnEdge = Warn;
+inline ImVec4 StatusBadEdge  = Bad;
+inline ImVec4 StatusInfoEdge = Info;
+
+// 上のグローバルを旧案の導出値へ戻す（SetVariant が呼ぶ）。
+inline void ResetGgGlobals()
+{
+    GridMinor = InLine; GridMajor = Border; GridOrigin = BorderStrong;
+    TlTick = Border; TlTickMajor = BorderStrong; TlRange = Selection; TlOutOfRange = Bg0;
+    TlKey = Text; TlKeyEdge = Bg0; TlKeySel = Accent;
+    StatusGoodBg = StatusWarnBg = StatusBadBg = StatusInfoBg = Bg2;
+    StatusGoodEdge = Good; StatusWarnEdge = Warn; StatusBadEdge = Bad; StatusInfoEdge = Info;
+}
+// SetVariant の最後に呼ぶ口（ThemeGraphite.cpp が Graphite のときの値を入れるために登録する。GG-5。登録が無ければ何もしない）。
+inline void (*g_applyVariantGlobalsFn)(Variant) = nullptr;
+
 // 案を切り替える（トークンを書き換える）。ImGuiStyle への反映は ApplyStyle（と ImGuiManager::SetThemeVariant）が行う。
 inline void SetVariant(Variant v)
 {
@@ -146,6 +183,8 @@ inline void SetVariant(Variant v)
     const Extra& x = SpecOf(v).ext;
     NeedleDim = x.needleDim; InLine = x.inLine; Info = x.info; WarnText = x.warnText; BadText = x.badText;
     AxisX = x.axisX; AxisY = x.axisY; AxisZ = x.axisZ;
+    ResetGgGlobals();
+    if (g_applyVariantGlobalsFn) g_applyVariantGlobalsFn(v);
 }
 
 // ---- 寸法トークン ----

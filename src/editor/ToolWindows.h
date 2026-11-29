@@ -47,6 +47,7 @@ struct Desc
     DockSlot           slot;
     MenuHome           home;
     const char*        keywords;   // パレット検索用の別名（英語など）
+    u8                 tabNo = 0;  // W2-A1: 右カラムのタブの番号（番号付きタブ。0 = 番号なし。A9b が使う）
 };
 
 inline constexpr Desc kAll[] = {
@@ -55,6 +56,10 @@ inline constexpr Desc kAll[] = {
     {"postParams",     "Post Process パラメータ",  "Post Process パラメータ", ICON_T_SLIDERS, "レンダリング", &EditorContext::showPostParams,        DockSlot::RightTab, MenuHome::View,  "post process parameters"},
     // ==== lane-A begin ====
     // ==== lane-A end ====
+
+    // ==== lane-A:av begin ====
+    // AV（W2 の副レーン）の窓の行はここへ足す（lane-A ブロックの外・兄弟。入れ子にしない）。
+    // ==== lane-A:av end ====
     {"skybox",         "Skybox / IBL",             "Skybox / IBL",            ICON_T_SUN,     "レンダリング", &EditorContext::showSkybox,            DockSlot::RightTab, MenuHome::View,  "空 環境光 sky ibl"},
     {"ssao",           "SSAO",                     "SSAO",                    ICON_T_GRID,    "レンダリング", &EditorContext::showSSAO,              DockSlot::RightTab, MenuHome::View,  "ambient occlusion"},
     {"ssr",            "SSR / SSGI",               "SSR / SSGI",              ICON_T_MONITOR, "レンダリング", &EditorContext::showScreenSpaceGi,     DockSlot::RightTab, MenuHome::View,  "反射 reflection gi"},

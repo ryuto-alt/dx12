@@ -1,4 +1,5 @@
 #include "editor/panels/InspectorPanel.h"
+#include "editor/InspectorSectionRegistry.h"   // 登録された節（W2-A1）
 #include "core/VirtualGuard.h"   // 仮想入力モード中は ShellExecute / ダイアログを実行しない
 #include "core/SplashScreen.h"   // 「起動音」設定（エンジン設定 > 設定）
 #include "editor/EditorContext.h"
@@ -1848,6 +1849,30 @@ void InspectorPanel::RenderAddComponent(entt::registry& reg, EditorContext& ctx)
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
+}
+
+// ── 登録された節の表（W2-A1。InspectorSectionRegistry.h）──
+// 条件と描画の関数は表から宣言を起こす（本体は節ごとの .cpp）。
+#define X(id, order, applies, draw) bool applies(const entt::registry&, const EditorContext&); void draw(InspectorSectionCtx&);
+#include "editor/panels/inspector/InspectorSectionList.inc"
+#undef X
+
+std::span<const InspectorSectionDesc> InspectorSections()
+{
+    // 末尾の番兵（表が空でも配列の大きさが 0 にならない）。defaultOrder の昇順（同順位は表の並び）に 1 度だけ並べる。
+    static const InspectorSectionDesc kRaw[] = {
+#define X(id, order, applies, draw) { id, order, applies, draw },
+#include "editor/panels/inspector/InspectorSectionList.inc"
+#undef X
+        { nullptr, 0, nullptr, nullptr },
+    };
+    static const std::vector<InspectorSectionDesc> kSorted = []
+    {
+        std::vector<InspectorSectionDesc> v(kRaw, kRaw + (sizeof(kRaw) / sizeof(kRaw[0]) - 1));
+        std::stable_sort(v.begin(), v.end(), [](const InspectorSectionDesc& a, const InspectorSectionDesc& b) { return a.defaultOrder < b.defaultOrder; });
+        return v;
+    }();
+    return std::span<const InspectorSectionDesc>(kSorted.data(), kSorted.size());
 }
 
 void InspectorPanel::Render(entt::registry& reg,
@@ -5319,6 +5344,14 @@ void InspectorPanel::Render(entt::registry& reg,
         // LuaScript（複数選択のときは出さない: スクリプトの中身は全員へは伝わらない）
         if (ctx.selectedEntities.size() <= 1)
             DrawLuaScriptSection(reg, ctx.selectedEntity, ctx, m_scriptEngine, m_assetsDir);
+
+        // 登録された節（InspectorSectionRegistry.h）を既存の節の後に流す（W2-A1。表が空の間は何も出ない）。
+        for (const InspectorSectionDesc& sec : InspectorSections())
+        {
+            if (sec.applies && !sec.applies(reg, ctx)) continue;
+            InspectorSectionCtx sc{reg, ctx, scene, *this};
+            sec.draw(sc);
+        }
 
         // --- Add Component（検索付きポップアップ。実体は RenderAddComponent）---
         RenderAddComponent(reg, ctx);

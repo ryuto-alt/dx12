@@ -376,4 +376,8 @@ json ToastsJson(size_t limit)
     return {{"live", live}, {"recent", std::move(recent)}};
 }
 
+// ==== lane-A:av begin ====
+// AV（W2 の副レーン）の定義はここへ足す（入れ子にしない）。
+// ==== lane-A:av end ====
+
 } // namespace dx12e::edstate
