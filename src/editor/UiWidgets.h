@@ -163,6 +163,10 @@ void ScaleRuler(ImDrawList* dl, ImVec2 mn, ImVec2 mx);
 // 線は主尺の主目盛りの上に乗る。focused=false は NeedleDim。呼び出し箇所は EditorChrome.cpp の 1 か所だけ（tests/editor_chrome_test が固定）。
 void Caliper(ImDrawList* dl, float x0, float x1, float yBottom, bool focused);
 
+// 再生枠（GG §5.3 / C5）。外周のガター [mn, mx]（幅 G = PlayGutterPx）に「暗い縁 K + 黄 F + 暗い縁 K」の閉じ枠を敷く。ゲームの画素は覆わない。
+// paused = 一時停止（黄を破線 10 / 6 にする）。Play 中だけ呼ぶこと。
+void PlayFrame(ImDrawList* dl, ImVec2 mn, ImVec2 mx, bool paused);
+
 // 浮遊するカード（トースト等）。影 + 面 + 縁。Default は従来のトーストと同じ描画。
 // face = 面の色（alpha 込み）、alpha = 全体のフェード。
 void FloatingCard(ImDrawList* dl, ImVec2 mn, ImVec2 mx, float rounding, const ImVec4& face, float alpha);

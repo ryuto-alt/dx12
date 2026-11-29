@@ -264,14 +264,20 @@ inline const std::vector<Preset>& Presets()
             Layout l;
             v.push_back({"level", "レベル編集", "level 既定 default", l});
         }
-        {   // マテリアル: マテリアルエディタ + グラフ（浮かぶ窓。ライブラリ（Poly Haven）は必要な時に足す）
+        {   // マテリアル: マテリアルエディタ（右カラムのタブ）+ グラフ（下部ドック。広く取る）。ライブラリ（Poly Haven）は必要な時に足す。
+            // 浮かせるとビューポート帯・ヒエラルキー・インスペクターに被って文字が欠ける（DF-W1-R1A-12）ので、必ずドックへ置く。
             Layout l;
             l.open = {"material", "materialGraph"};
+            l.slots = {{"material", Slot::RightTab}, {"materialGraph", Slot::BottomTab}};
+            l.ratios.right = 0.30f;
+            l.ratios.bottom = 0.50f;
             v.push_back({"material", "マテリアル", "material shader グラフ", l});
         }
-        {   // ライティング: ライティング窓 + ポスト + 空（右タブ）
+        {   // ライティング: ライティング窓 + ポスト + 空（すべて右カラムのタブ。浮かせるとヒエラルキーに被る）
             Layout l;
             l.open = {"lighting", "postProcess", "skybox", "ssao"};
+            l.slots = {{"lighting", Slot::RightTab}};
+            l.ratios.right = 0.36f;   // 5 枚のタブ（インスペクター・ライティング・Post Process・Skybox / IBL・SSAO）の題が省略されない幅
             v.push_back({"lighting", "ライティング", "lighting light sun ポスト 空", l});
         }
         {   // アニメ・シーケンサー: 下部ドックを厚くしてタイムライン（W1 は案内のタブ / W3 でシーケンサー）。大きな浮かぶ窓で下部ドックを隠さないよう、窓は開かない

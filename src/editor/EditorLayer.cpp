@@ -397,6 +397,17 @@ void EditorLayer::Render(bool isPlaying,
         if (nodeSize.x < 1.0f) nodeSize.x = 1.0f;
         if (nodeSize.y < 1.0f) nodeSize.y = 1.0f;
 
+        // ★再生枠のガター（GG §5.3 / C5）: タブ中身の外周 G = F + 2K を常設する。帯と 3D の矩形はその内側。
+        //   Play で黄の枠を足してもゲームの画素を覆わず、Editor ⇄ Play で 3D の矩形が揺れない。
+        m_gutterPos  = nodePos;
+        m_gutterSize = nodeSize;
+        {
+            const float g = (std::min)(std::floor(theme::PlayGutterPx() + 0.5f), (std::min)(nodeSize.x, nodeSize.y) * 0.25f);
+            nodePos.x += g; nodePos.y += g;
+            nodeSize.x = (std::max)(nodeSize.x - 2.0f * g, 1.0f);
+            nodeSize.y = (std::max)(nodeSize.y - 2.0f * g, 1.0f);
+        }
+
         // ★ビューポート専用ツールバー（フェーズ 1a）は 3D の「上端の別帯」。帯の高さぶんだけ 3D の矩形を縮める
         //   （ゲームの絵に何も重ねない）。帯を隠せば従来とまったく同じ矩形（決定論スクショの前提）。
         //   Play 中も帯は同じ高さで出す（Editor ⇄ Play で 3D の矩形を揺らさない）。
@@ -404,9 +415,10 @@ void EditorLayer::Render(bool isPlaying,
         m_viewportBar->Update(*m_ctx, camera, scene, isPlaying, ImGui::GetIO().DeltaTime);
 
         // アスペクト: 既定は「フィット」（W1-A14。中央ノードいっぱい。16:9 などを選ぶと、収まる最大の矩形を中央寄せで余白は帯）。
-        // エディタ中は帯のメニューで 16:10 / 21:9 / 4:3 / 1:1 / 縦 / フィット を選べる。Play 中は常に 16:9（ゲームの絵と揃える）。
+        // エディタ中は帯のメニューで 16:10 / 21:9 / 4:3 / 1:1 / 縦 / フィット を選べる。Play 中も同じ選択に従う（既定「フィット」= 左右に黒帯を出さず、エディタと同じ矩形いっぱい）。
+        //   ゲーム側が固定のアスペクトを指定する仕組みは無いので、固定したいときは帯のメニューで 16:9 を選ぶ。
         const int aspIdx = std::clamp(m_ctx->vpPrefs.aspectIndex, 0, vp::kAspectCount - 1);
-        const float aspect = isPlaying ? vp::kAspects[vp::kAspectPlay].ratio : vp::kAspects[aspIdx].ratio;
+        const float aspect = vp::kAspects[aspIdx].ratio;
         const vp::Rect fit = vp::FitAspect(nodePos.x, nodePos.y + barH, nodeSize.x, nodeSize.y - barH, aspect);
         const ImVec2 vpSize(fit.w, fit.h);
 
@@ -437,6 +449,11 @@ void EditorLayer::Render(bool isPlaying,
     // ===== ビューポート専用ツールバー + ビューキューブ（3D の上端の別帯。ゲームの絵には重ならない）=====
     theme::RestoreMainScale();
     m_viewportBar->Render(*m_ctx, camera, scene, physicsDebugDraw, isPlaying, m_viewportBarPos, m_viewportBarW, m_viewportBarH);
+
+    // 再生枠: ガター（中央ノードの外周）に黄の閉じ枠。背景の描画リストなので、ドック窓・ポップアップより下（ゲームの画素は覆わない）。
+    if (isPlaying && m_gutterSize.x > 1.0f && m_gutterSize.y > 1.0f)
+        ui::deco::PlayFrame(ImGui::GetBackgroundDrawList(ImGui::GetMainViewport()), m_gutterPos,
+                            ImVec2(m_gutterPos.x + m_gutterSize.x, m_gutterPos.y + m_gutterSize.y), m_ctx->paused);
 
     // ※ ビューポートに重ねていた HUD（FPS/objects/draws/culled のピルと選択名ラベル）は
     //    下部ステータスバーへ移設した。3D ビューの上には何も置かない

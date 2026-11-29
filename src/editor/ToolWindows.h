@@ -61,7 +61,7 @@ inline constexpr Desc kAll[] = {
     // ==== lane-B begin ====
     // ==== lane-B end ====
     {"fog",            "Volumetric Fog",           "Volumetric Fog",          ICON_T_FOG,     "レンダリング", &EditorContext::showVolumetricFog,     DockSlot::RightTab, MenuHome::View,  "霧 フォグ"},
-    {"lighting",       "ライティング",             "",                        ICON_T_LIGHT,   "レンダリング", &EditorContext::showLighting,          DockSlot::Floating, MenuHome::View,  "lighting sun shadow 太陽 影"},
+    {"lighting",       "ライティング",             "ライティング###LightingPanelFloating",                        ICON_T_LIGHT,   "レンダリング", &EditorContext::showLighting,          DockSlot::Floating, MenuHome::View,  "lighting sun shadow 太陽 影"},
     // ---- プロジェクト・システム ----
     {"engineSettings", "エンジン設定",             "エンジン設定",            ICON_SETTINGS,  "プロジェクト", &EditorContext::showEngineSettings,    DockSlot::RightTab, MenuHome::View,  "engine settings 設定"},
     {"buildSettings",  "ビルド設定",               "ビルド設定",              ICON_HAMMER,    "プロジェクト", &EditorContext::showBuildSettings,     DockSlot::RightTab, MenuHome::View,  "build 配布 パッケージ"},
@@ -83,7 +83,7 @@ inline constexpr Desc kAll[] = {
     {"uiAnim",         "UIアニメーション",         "",                        ICON_T_ANIM,    "制作ツール",   &EditorContext::showAnimEditor,        DockSlot::Floating, MenuHome::Tools, "ui animation timeline"},
     {"spriteSheet",    "スプライトシート",         "",                        ICON_T_SPRITE,  "制作ツール",   &EditorContext::showSpriteSheetEditor, DockSlot::Floating, MenuHome::Tools, "sprite sheet"},
     {"transition",     "トランジション",           "トランジション",          ICON_FILM,      "制作ツール",   &EditorContext::showTransitionPreview, DockSlot::Floating, MenuHome::Tools, "transition シーン切り替え"},
-    {"material",       "マテリアルエディタ",       "",                        ICON_T_MATERIAL,"制作ツール",   &EditorContext::showMaterialEditor,    DockSlot::Floating, MenuHome::Tools, "material editor"},
+    {"material",       "マテリアルエディタ",       "マテリアルエディタ###MaterialEditorFloating",                        ICON_T_MATERIAL,"制作ツール",   &EditorContext::showMaterialEditor,    DockSlot::Floating, MenuHome::Tools, "material editor"},
     {"materialLib",    "マテリアルライブラリ (Poly Haven)", "",               ICON_PACKAGE,   "制作ツール",   &EditorContext::showMaterialLibrary,   DockSlot::Floating, MenuHome::Tools, "material library polyhaven"},
     {"materialGraph",  "マテリアルグラフ",         "マテリアルグラフ###MaterialGraph", ICON_T_SPLINE, "制作ツール", &EditorContext::showMaterialGraph,  DockSlot::Floating, MenuHome::Tools, "material graph node shader dxmg マテリアル グラフ ノード シェーダー"},
     {"nodeGraphSandbox", "ノードグラフ サンドボックス", "ノードグラフ サンドボックス###NodeGraphSandbox", ICON_T_SPLINE, "制作ツール", &EditorContext::showNodeGraphSandbox, DockSlot::Floating, MenuHome::Tools, "node graph sandbox ノード ワイヤ material graph 開発用"},

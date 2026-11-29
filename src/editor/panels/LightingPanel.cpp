@@ -288,8 +288,17 @@ void RenderLightingPanel(Scene* scene,
     if (!ctx.showLighting || !scene) return;
 
     ImGui::SetNextWindowSize(ui::Px(430.0f, 760.0f), ImGuiCond_FirstUseEver);
+    if (ctx.lightingUndocked)   // ドックから戻した: 右カラムの細い大きさのまま浮かせず、既定の大きさ・位置へ
+    {
+        ctx.lightingUndocked = false;
+        if (!ctx.lightingDocked)   // また右カラムへ置く指定なら触らない（ドックへ入る窓に位置・大きさを強制しない）
+        {
+            ImGui::SetNextWindowSize(ui::Px(430.0f, 760.0f), ImGuiCond_Always);
+            ImGui::SetNextWindowPos(ui::Px(60.0f, 76.0f), ImGuiCond_Always);
+        }
+    }
     if (!ImGui::Begin("ライティング###LightingPanelFloating",
-                      &ctx.showLighting, ImGuiWindowFlags_NoDocking))
+                      &ctx.showLighting, ctx.lightingDocked ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoDocking))
     {
         ImGui::End();
         return;

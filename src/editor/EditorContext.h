@@ -255,7 +255,7 @@ public:
     struct ViewportPrefs
     {
         bool  barVisible      = true;    // 上端の帯（表示 > ビューポートの帯）。false なら従来と同じ矩形
-        int   aspectIndex     = vp::g_startupAspect;   // vp::kAspects の番号（既定 = フィット。--viewport-aspect で変えられる。Play 中は常に 16:9）
+        int   aspectIndex     = vp::g_startupAspect;   // vp::kAspects の番号（既定 = フィット。--viewport-aspect で変えられる。Play 中も同じ選択に従う）
         float fovDeg          = 45.0f;   // エディタカメラの視野角（縦・度）。既定は従来の固定値と同じ
         // 表示フラグ（既定は全部従来どおり）
         bool  showGizmo       = true;    // 変形ギズモ
@@ -746,6 +746,13 @@ public:
     // ライティング・パネル（シーンの光を1画面で詰める）。VfxEditor 等と同じ独立フローティング窓
     // として開くので AnyToolWindowOpen には含めない＝右下タブ領域を占有しない。
     bool showLighting = false;
+    // ライティング / マテリアルエディタ（既定はフローティング）を、ワークスペースが右カラムなどへドックする指定の間だけ true（WorkspaceManager が毎フレーム更新）。
+    // false の間は NoDocking のまま浮かせ、パレットやドラッグでビューポート中央のドックへ吸い込まれないようにする。
+    bool lightingDocked = false;
+    bool materialEditorDocked = false;
+    // ドックから浮かせた窓へ戻した直後（次に開いた Begin で、ドック中の細い大きさではなく既定の大きさ・位置へ戻す。一度だけ使う）
+    bool lightingUndocked = false;
+    bool materialEditorUndocked = false;
     // シーンビューで全ライトの影響範囲（点=半径リング / スポット=コーン）を薄いワイヤで常時表示。
     // 選択中でなくても見えるので「どこまで光が届くか」を一望できる。
     bool lightWireAll = false;

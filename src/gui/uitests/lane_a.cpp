@@ -29,6 +29,8 @@
 #include "editor/nodegraph/GraphTextQuant.h"
 #include "editor/panels/MaterialGraphPanel.h"
 #include "editor/EditorContext.h"
+#include "editor/ToolWindows.h"
+#include "editor/ViewportLogic.h"
 #include "editor/UndoSystem.h"
 #include "editor/QualityPresetUi.h"
 #include "renderer/QualityPreset.h"
@@ -1767,6 +1769,209 @@ void T_GraphiteChrome(ImGuiTestContext* ctx)
 
     th::SetVariant(prev);
     ctx->Yield(6);
+}
+
+
+// ============================================================================
+// v3.0.1 エディタ UI の修正の回帰テスト（再生枠 / 未保存フラグ / ワークスペースのドック / Play のフィット）
+// ============================================================================
+namespace
+{
+bool V301WaitMode(ImGuiTestContext* ctx, Application* app, Application::EngineMode m)
+{
+    for (int i = 0; i < 300 && app->GetEngineMode() != m; ++i) ctx->Yield();
+    ctx->Yield(10);
+    return app->GetEngineMode() == m;
+}
+void V301SetScale(ImGuiTestContext* ctx, Application* app, float sc)
+{
+    app->SetUiScaleOverride(sc);
+    for (int f = 0; f < 90; ++f)
+    {
+        ctx->Yield(1);
+        const bool sizeOk = !app->IsBackground() || (std::fabs(static_cast<float>(app->GetClientWidthPx()) - 1920.0f * sc) < 1.5f
+                                                     && std::fabs(static_cast<float>(app->GetClientHeightPx()) - 1080.0f * sc) < 1.5f);
+        if (std::fabs(app->GetUiScale() - sc) < 0.001f && sizeOk && f >= 4) break;
+    }
+    ctx->Yield(10);
+}
+void V301GoWorkspace(ImGuiTestContext* ctx, EditorContext* ed, const char* id)
+{
+    ed->pendingWorkspace = id;
+    ctx->Yield(30);
+}
+} // namespace
+
+// 再生枠と Play のフィット: Play 中は背景描画リストに黄の閉じ枠（play.frame）が出て、編集中は出ない。
+// 3D の矩形は Editor ⇄ Play で揺れず（枠はガターの中）、既定「フィット」のままなので左右に黒帯が出ない（16:9 固定にならない）。
+void T_PlayFrameGutterFill(ImGuiTestContext* ctx)
+{
+    namespace th = dx12e::theme;
+    EditorContext* ed  = Editor();
+    Application*   app = App();
+    IM_CHECK(ed != nullptr && app != nullptr);
+    if (!ed || !app) return;
+    const th::Spec& sp = th::CurrentSpec();
+    if (!sp.gg) LogStep(ctx, "Graphite でないテーマ: 再生枠の色の検査は省く");
+
+    V301GoWorkspace(ctx, ed, "level");
+    const ImU32 frameCol = sp.gg ? ImGui::GetColorU32(sp.gg->chrome.playFrame) : 0u;
+    ImDrawList* bg = ImGui::GetBackgroundDrawList(ImGui::GetMainViewport());
+    const int editFrameVerts = sp.gg ? CountVertsWithColor(bg, frameCol) : 0;
+    const float ex = ed->viewportX, ey = ed->viewportY, ew = ed->viewportW, eh = ed->viewportH;
+    LogStep(ctx, "編集中の 3D 矩形 %.0f,%.0f %.0fx%.0f / 黄の頂点 %d", ex, ey, ew, eh, editFrameVerts);
+    IM_CHECK_EQ(editFrameVerts, 0);
+    IM_CHECK(ed->vpPrefs.aspectIndex == vp::kAspectFit);
+
+    app->RequestMode(Application::EngineMode::Playing);
+    IM_CHECK(V301WaitMode(ctx, app, Application::EngineMode::Playing));
+    ctx->Yield(6);
+    if (sp.gg)
+    {
+        bg = ImGui::GetBackgroundDrawList(ImGui::GetMainViewport());
+        const int playVerts = CountVertsWithColor(bg, frameCol);
+        LogStep(ctx, "Play 中の黄の頂点 %d", playVerts);
+        IM_CHECK_GE(playVerts, 4 * 4);   // 4 辺ぶんの矩形（各 4 頂点）
+    }
+    LogStep(ctx, "Play 中の 3D 矩形 %.0f,%.0f %.0fx%.0f", ed->viewportX, ed->viewportY, ed->viewportW, ed->viewportH);
+    IM_CHECK_LT(std::fabs(ed->viewportX - ex), 1.0f);
+    IM_CHECK_LT(std::fabs(ed->viewportY - ey), 1.0f);
+    IM_CHECK_LT(std::fabs(ed->viewportW - ew), 1.0f);
+    IM_CHECK_LT(std::fabs(ed->viewportH - eh), 1.0f);
+    // 黒帯なし: 16:9 に絞られていない（中央ノードは 16:9 より横長）→ 帯の幅いっぱい
+    IM_CHECK_GT(std::fabs(ed->viewportW / ed->viewportH - 16.0f / 9.0f), 0.02f);
+
+    app->RequestMode(Application::EngineMode::Editor);
+    IM_CHECK(V301WaitMode(ctx, app, Application::EngineMode::Editor));
+    if (sp.gg)
+    {
+        bg = ImGui::GetBackgroundDrawList(ImGui::GetMainViewport());
+        IM_CHECK_EQ(CountVertsWithColor(bg, frameCol), 0);   // Stop で枠は消える
+    }
+}
+
+// ワークスペースの切替・Play・Stop だけでは、保存したシーンの指紋は変わらない（タイトルの * が付かない）。
+void T_PlayWorkspaceKeepClean(ImGuiTestContext* ctx)
+{
+    namespace fs = std::filesystem;
+    EditorContext* ed  = Editor();
+    Application*   app = App();
+    IM_CHECK(ed != nullptr && app != nullptr && app->GetScene() != nullptr);
+    if (!ed || !app || !app->GetScene()) return;
+
+    const fs::path probe = fs::path(PathResolver::AssetsDir()) / "scenes" / "_v301_clean_probe.json";
+    std::error_code ec;
+    fs::remove(probe, ec);
+    SceneStateGuard guard{ed, app, ed->currentScenePath};
+    ed->currentScenePath = probe.string();
+
+    LogStep(ctx, "Ctrl+S で保存して「保存済み」にする");
+    ctx->SetRef(kWinHierarchy);
+    ctx->KeyPress(ImGuiKey_S | ImGuiMod_Ctrl);
+    ctx->Yield(8);
+    IM_CHECK(fs::exists(probe, ec));
+    IM_CHECK(!ed->IsSceneDirty());
+
+    auto report = [&](const char* what, const char* id) {
+        if (ed->IsSceneDirty())
+            IM_ERRORF("%s (ws=%s editSeq=%llu saved=%llu settings=%llu savedSettings=%llu)", what, id,
+                      static_cast<unsigned long long>(ed->undoSystem.EditSeq()), static_cast<unsigned long long>(ed->sceneSavedSeq),
+                      static_cast<unsigned long long>(ed->settingsHash), static_cast<unsigned long long>(ed->savedSettingsHash));
+    };
+
+    for (const char* id : {"material", "lighting", "vfx", "ui", "animation", "level"})
+    {
+        LogStep(ctx, "ワークスペース %s へ切り替え", id);
+        V301GoWorkspace(ctx, ed, id);
+        IM_CHECK(ed->currentWorkspace == id);
+        report("ワークスペースを切り替えただけで未保存になった", id);
+    }
+
+    for (const char* id : {"level", "lighting", "material"})
+    {
+        V301GoWorkspace(ctx, ed, id);
+        LogStep(ctx, "ワークスペース %s で Play → Stop", id);
+        app->RequestMode(Application::EngineMode::Playing);
+        IM_CHECK(V301WaitMode(ctx, app, Application::EngineMode::Playing));
+        ctx->Yield(20);
+        report("Play に入っただけで未保存になった", id);
+        app->RequestMode(Application::EngineMode::Editor);
+        IM_CHECK(V301WaitMode(ctx, app, Application::EngineMode::Editor));
+        ctx->Yield(20);
+        report("Stop で戻ったら未保存になった", id);
+    }
+    V301GoWorkspace(ctx, ed, "level");
+    fs::remove(probe, ec);
+}
+
+// ライティング / マテリアルのワークスペースは、開いた窓をすべてドックへ置く（浮かせない）。
+// 窓は 3D の矩形と重ならず、DPI 1.0 / 1.5 のどちらでも、ヒエラルキー・インスペクター・アセットブラウザが互いに重ならない。
+void T_WorkspacesDockPanels(ImGuiTestContext* ctx)
+{
+    EditorContext* ed  = Editor();
+    Application*   app = App();
+    IM_CHECK(ed != nullptr && app != nullptr);
+    if (!ed || !app) return;
+    const float origOverride = dpi::Override();
+
+    auto overlap = [](const ImRect& a, const ImRect& b) {
+        const float ix = std::min(a.Max.x, b.Max.x) - std::max(a.Min.x, b.Min.x);
+        const float iy = std::min(a.Max.y, b.Max.y) - std::max(a.Min.y, b.Min.y);
+        return (ix > 1.0f && iy > 1.0f) ? ix * iy : 0.0f;
+    };
+    auto rectOf = [](const ImGuiWindow* w) { return ImRect(w->Pos, ImVec2(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y)); };
+
+    for (float sc : {1.0f, 1.5f})
+    {
+        LogStep(ctx, "倍率 %.2f", sc);
+        V301SetScale(ctx, app, sc);
+        for (const char* id : {"lighting", "material"})
+        {
+            LogStep(ctx, "ワークスペース %s（倍率 %.2f）", id, sc);
+            V301GoWorkspace(ctx, ed, "level");
+            V301GoWorkspace(ctx, ed, id);
+            ctx->Yield(20);
+
+            int toolsOpen = 0, docked = 0;
+            const ImRect vpRect(ImVec2(ed->viewportX, ed->viewportY), ImVec2(ed->viewportX + ed->viewportW, ed->viewportY + ed->viewportH));
+            for (const tools::Desc& d : tools::kAll)
+            {
+                if (!(ed->*(d.flag)) || !d.imguiName || !d.imguiName[0]) continue;
+                if (std::strcmp(d.id, "diagnostics") == 0) continue;
+                ++toolsOpen;
+                ImGuiWindow* w = ImGui::FindWindowByName(d.imguiName);
+                IM_CHECK(w != nullptr);
+                if (!w) continue;
+                if (w->DockNode == nullptr && !w->DockIsActive)
+                {
+                    IM_ERRORF("ワークスペース %s: 浮いている窓が残っている: %s", id, w->Name);
+                    continue;
+                }
+                ++docked;
+                if (std::strcmp(d.id, id) == 0 && !w->DockTabIsVisible)   // そのワークスペースの主役のタブが前面（インスペクターのままにしない）
+                    IM_ERRORF("ワークスペース %s: 主役のタブ '%s' が前面でない", id, w->Name);
+                if (w->WasActive && overlap(rectOf(w), vpRect) > 0.0f)
+                    IM_ERRORF("ワークスペース %s: 窓 '%s' が 3D の矩形に重なる", id, w->Name);
+            }
+            IM_CHECK_GT(toolsOpen, 0);
+            IM_CHECK_EQ(docked, toolsOpen);
+
+            ImGuiWindow* panels[3] = {ImGui::FindWindowByName(kWinHierarchyName), ImGui::FindWindowByName("インスペクター"), ImGui::FindWindowByName("アセットブラウザ")};
+            for (int a = 0; a < 3; ++a)
+            {
+                IM_CHECK(panels[a] != nullptr && panels[a]->WasActive);
+                if (!panels[a]) continue;
+                IM_CHECK_GT(panels[a]->Size.x, ui::Px(120.0f));
+                for (int b = a + 1; b < 3; ++b)
+                    if (panels[b] && overlap(rectOf(panels[a]), rectOf(panels[b])) > 0.0f)
+                        IM_ERRORF("ワークスペース %s: '%s' と '%s' が重なる", id, panels[a]->Name, panels[b]->Name);
+            }
+        }
+        V301GoWorkspace(ctx, ed, "level");
+    }
+
+    app->SetUiScaleOverride(origOverride);
+    ctx->Yield(20);
 }
 
 } // namespace uitest

@@ -135,6 +135,9 @@ private:
     ImVec2 m_viewportBarPos = {0, 0};
     float  m_viewportBarW = 0.0f;
     float  m_viewportBarH = 0.0f;
+    // 再生枠のガター（タブ中身の外周。3D の矩形と帯はこの内側。Play 中だけ枠を描く）
+    ImVec2 m_gutterPos  = {0, 0};
+    ImVec2 m_gutterSize = {0, 0};
 
     std::unique_ptr<ToolbarPanel>      m_toolbar;
     std::unique_ptr<HierarchyPanel>    m_hierarchy;

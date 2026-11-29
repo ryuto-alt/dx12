@@ -25,6 +25,7 @@
 
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"     // 見た目部品（スライダー/チェック/コンボ等の自前描画）
+#include "editor/TextFit.h"          // 長いラベルを「…」で省略（左列に収まらないとき。全文はツールチップ）
 #include "editor/InspectorLogic.h"   // 行の右クリック / Mixed / 検索の純ロジック（フェーズ 1b）
 #include "gui/VirtualInputImGui.h"   // find 用アンカー登録（仮想入力モード ON の間だけ働く）
 
@@ -362,8 +363,21 @@ inline void LabelCore(const char* label, const char* tip, bool counted)
     // 検索中は一致した行のラベルをアクセントに（バイパス中は全行が一致なので色を変えない）
     const bool hl = !s.filter.empty() && !s.bypass;
     ImGui::PushStyleColor(ImGuiCol_Text, hl ? theme::AccentHover : theme::TextMid);
-    ImGui::TextUnformatted(label);
+    // 左列に収まらない長いラベルは窓の縁で黙って欠けさせず、「…」で省略して全文をツールチップへ（DF-W1-R1A-12）。
+    std::string shownLabel;
+    bool labelCut = false;
+    {
+        const float availW = ImGui::GetContentRegionAvail().x - (tip ? ImGui::CalcTextSize(ICON_HELP).x + theme::Px(8.0f) : 0.0f);
+        if (availW > theme::Px(24.0f) && ImGui::CalcTextSize(label).x > availW)
+        {
+            shownLabel = text::EllipsizeEnd(label, availW, ImGui::GetFont(), ImGui::GetFontSize());
+            labelCut = !shownLabel.empty();
+        }
+    }
+    ImGui::TextUnformatted(labelCut ? shownLabel.c_str() : label);
     ImGui::PopStyleColor();
+    if (labelCut && !tip && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+        ImGui::SetTooltip("%s", label);
     const ImVec2 anchorLabelMin = ImGui::GetItemRectMin();   // dx12_imgui_find 用（ラベル文字の矩形）
     const ImVec2 anchorLabelMax = ImGui::GetItemRectMax();
     s.labelMin = anchorLabelMin;

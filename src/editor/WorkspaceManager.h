@@ -55,6 +55,7 @@ public:
     // ---- 問い合わせ / 操作（メニュー・テスト用）----
     ws::Slot SlotOf(const tools::Desc& d) const;                 // 実効の配置先（既定 + ユーザーの上書き）
     void     SetToolSlot(EditorContext& ctx, const tools::Desc& d, ws::Slot slot);   // 配置先を変える（保存もされる）
+    void     SyncDockedFlags(EditorContext& ctx) const;          // ctx.lightingDocked / materialEditorDocked を配置先から更新
     static bool IsMovable(const tools::Desc& d);                 // 配置先を選べる窓か（既定が右タブで、ドック用の窓名を持つもの）
     ws::Layout Snapshot(const EditorContext& ctx) const;         // 今の状態（開いている窓・比・配置先・下部タブ）
     const ws::Layout& CurrentLayout() const { return m_layout; }
@@ -105,6 +106,8 @@ private:
     std::set<std::string> m_bottomDocked;
     std::string m_focusBottomId;   // 開いた直後 / 復元直後に選択状態にする登録タブ
     int         m_focusBottomFrames = 0;
+    std::string m_focusToolName;   // ワークスペース切替の直後に前面（選択タブ）へ出すツール窓の ImGui 窓名（ライティング / マテリアルエディタ）
+    int         m_focusToolFrames = 0;
 
     // ワークスペース切替の整列（新しく開いたフローティング窓を重ねて置く）
     std::set<ImGuiID> m_arrangeBefore;

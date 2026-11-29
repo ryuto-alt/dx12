@@ -701,7 +701,7 @@ void Application::RenderSceneSettingsWindows()
             }
             pg::Checkbox("ブラー Blur", &ss.blur);
             ImGui::EndDisabled();
-            pg::Checkbox("Multi-bounce（拡散 AO の albedo 補正）", &ss.multiBounce);
+            pg::Checkbox("Multi-bounce", &ss.multiBounce, "拡散 AO の albedo 補正（Jimenez 2016）。明るい色の面の隙間が黒く潰れない");
             pg::End();
         }
         ImGui::End();

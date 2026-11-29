@@ -121,7 +121,10 @@ ws::Slot WorkspaceManager::SlotOf(const tools::Desc& d) const
 
 bool WorkspaceManager::IsMovable(const tools::Desc& d)
 {
-    return d.slot == tools::DockSlot::RightTab && d.imguiName && d.imguiName[0];
+    if (!d.imguiName || !d.imguiName[0]) return false;
+    if (d.slot == tools::DockSlot::RightTab) return true;
+    // 既定はフローティングのまま、ワークスペースのプリセットがドックへ置ける窓（DF-W1-R1A-12。浮かせるとヒエラルキー / インスペクターに被る）
+    return std::strcmp(d.id, "lighting") == 0 || std::strcmp(d.id, "material") == 0 || std::strcmp(d.id, "materialGraph") == 0;
 }
 
 ws::Layout WorkspaceManager::Snapshot(const EditorContext& ctx) const
@@ -300,7 +303,7 @@ void WorkspaceManager::ApplyLayout(EditorContext& ctx, const ws::Layout& in, boo
         for (const tools::Desc& d : tools::kAll)
         {
             if (!IsMovable(d)) continue;
-            const ws::Slot was = ws::SlotFor(before, d.id, ws::Slot::RightTab);
+            const ws::Slot was = ws::SlotFor(before, d.id, DefaultSlot(d));
             const ws::Slot now = SlotOf(d);
             if (was != now) DockWindowTo(d.imguiName, now);
         }
@@ -324,6 +327,11 @@ void WorkspaceManager::SwitchWorkspace(EditorContext& ctx, const std::string& id
     if (!ws::SwitchTo(m_state, id, Snapshot(ctx), out)) return;
     ctx.currentWorkspace = m_state.current;
     ApplyLayout(ctx, out, /*arrange=*/true);
+    // そのワークスペースの主役のタブを前面へ（右カラムのタブはインスペクターが選択されたままになる）。窓が出るまで数フレーム待つ。
+    m_focusToolName.clear();
+    if (const char* main = id == "lighting" ? "lighting" : id == "material" ? "material" : nullptr)
+        if (const tools::Desc* d = tools::Find(main))
+            if (IsMovable(*d) && SlotOf(*d) != ws::Slot::Floating) { m_focusToolName = d->imguiName; m_focusToolFrames = 8; }
     prefs::SetString(kPrefWorkspace, ws::StateToJson(m_state));
 }
 
@@ -370,12 +378,25 @@ void WorkspaceManager::DeleteNamed(EditorContext& ctx, const std::string& name)
     ctx.Notify(ui::ToastKind::Info, "レイアウト「" + name + "」を削除しました");
 }
 
+void WorkspaceManager::SyncDockedFlags(EditorContext& ctx) const
+{
+    auto docked = [&](const char* id) {
+        const tools::Desc* d = tools::Find(id);
+        return d && IsMovable(*d) && SlotOf(*d) != ws::Slot::Floating;
+    };
+    const bool lit = docked("lighting"), mat = docked("material");
+    if (ctx.lightingDocked && !lit) ctx.lightingUndocked = true;
+    if (ctx.materialEditorDocked && !mat) ctx.materialEditorUndocked = true;
+    ctx.lightingDocked = lit;
+    ctx.materialEditorDocked = mat;
+}
+
 void WorkspaceManager::SetToolSlot(EditorContext& ctx, const tools::Desc& d, ws::Slot slot)
 {
-    (void)ctx;
     if (!IsMovable(d)) return;
     const ws::Slot was = SlotOf(d);
-    ws::SetSlot(m_layout, d.id, slot, ws::Slot::RightTab);
+    ws::SetSlot(m_layout, d.id, slot, DefaultSlot(d));
+    SyncDockedFlags(ctx);   // 同じフレームの Begin から NoDocking を外す（DockBuilderDockWindow が無視されないように）
     if (was != slot && m_nodeLeft != 0) DockWindowTo(d.imguiName, slot);
 }
 
@@ -470,6 +491,7 @@ bool WorkspaceManager::BeginFrame(EditorContext& ctx)
         if (m_bottomMax) { m_bottomMax = false; ctx.bottomDockMaximized = false; }
         rebuild = true;
     }
+    SyncDockedFlags(ctx);
     return rebuild;
 }
 
@@ -495,6 +517,12 @@ void WorkspaceManager::RenderBottomTabs(EditorContext& ctx)
         }
     }
     if (m_focusBottomFrames > 0 && --m_focusBottomFrames == 0) m_focusBottomId.clear();
+    if (m_focusToolFrames > 0)
+    {
+        if (ImGuiWindow* w = ImGui::FindWindowByName(m_focusToolName.c_str()))
+            if (w->WasActive || w->Active) ImGui::FocusWindow(w);
+        if (--m_focusToolFrames == 0) m_focusToolName.clear();
+    }
 }
 
 void WorkspaceManager::ArrangeNewFloating(float ax, float ay, float aw, float ah)
@@ -696,7 +724,7 @@ void WorkspaceManager::DrawWindows(EditorContext& ctx)
             if (ImGui::Button("すべて既定に戻す"))
             {
                 for (const tools::Desc& d : tools::kAll)
-                    if (IsMovable(d)) SetToolSlot(ctx, d, ws::Slot::RightTab);
+                    if (IsMovable(d)) SetToolSlot(ctx, d, DefaultSlot(d));
             }
         }
         ImGui::End();

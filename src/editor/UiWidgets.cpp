@@ -999,6 +999,41 @@ void Caliper(ImDrawList* dl, float x0, float x1, float yBottom, bool focused)
         NeedleBar(dl, ImVec2(r.x0, r.y0), ImVec2(r.x1, r.y1), col);
 }
 
+void PlayFrame(ImDrawList* dl, ImVec2 mn, ImVec2 mx, bool paused)
+{
+    if (!dl || !(mx.x - mn.x > 0.0f) || !(mx.y - mn.y > 0.0f)) return;
+    const th::Spec& sp = th::CurrentSpec();
+    const float K = std::max(1.0f, std::floor(th::KeylinePx() + 0.5f));
+    const float F = std::max(1.0f, std::floor(th::PlayFramePx() + 0.5f));
+    const ImU32 cFrame = sp.gg ? Col(sp.gg->chrome.playFrame) : Col(th::Accent);
+    const ImU32 cKey   = sp.gg ? Col(sp.gg->chrome.playKeyline) : ColA(th::Bg0, 0.85f);
+    const float x0 = std::floor(mn.x + 0.5f), y0 = std::floor(mn.y + 0.5f);
+    const float x1 = std::floor(mx.x + 0.5f), y1 = std::floor(mx.y + 0.5f);
+    const float dashOn = std::max(2.0f, std::floor(Px(10.0f) + 0.5f)), dashOff = std::max(2.0f, std::floor(Px(6.0f) + 0.5f));
+    // 線分 [a, b) を、破線なら dashOn / dashOff で刻んで太さ t の帯として塗る（horizontal=true なら x 方向）
+    auto bar = [&](float a, float b, float other, float t, bool horizontal, ImU32 col, bool dashed) {
+        if (!(b > a)) return;
+        for (float p = a; p < b; p += dashed ? (dashOn + dashOff) : (b - a))
+        {
+            const float e = dashed ? std::min(p + dashOn, b) : b;
+            if (horizontal) dl->AddRectFilled(ImVec2(p, other), ImVec2(e, other + t), col);
+            else            dl->AddRectFilled(ImVec2(other, p), ImVec2(other + t, e), col);
+        }
+    };
+    // 1 つの閉じた枠（外形は [x0, y0]-[x1, y1] を inset だけ内へ、太さ t）
+    auto ring = [&](float inset, float t, ImU32 col, bool dashed) {
+        const float ax0 = x0 + inset, ay0 = y0 + inset, ax1 = x1 - inset, ay1 = y1 - inset;
+        if (!(ax1 - ax0 > 2.0f * t) || !(ay1 - ay0 > 2.0f * t)) return;
+        bar(ax0, ax1, ay0, t, true, col, dashed);
+        bar(ax0, ax1, ay1 - t, t, true, col, dashed);
+        bar(ay0 + t, ay1 - t, ax0, t, false, col, dashed);
+        bar(ay0 + t, ay1 - t, ax1 - t, t, false, col, dashed);
+    };
+    ring(0.0f, K, cKey, false);          // 外側の暗い縁
+    ring(K + F, K, cKey, false);         // 内側の暗い縁（ゲームの絵との境）
+    ring(K, F, cFrame, paused);          // 黄（一時停止は破線。隙間は外側・内側の縁の間が空く）
+}
+
 void SelectionBar(ImDrawList* dl, ImVec2 mn, ImVec2 mx)
 {
     if (th::CurrentVariant() == th::Variant::B)
