@@ -1,0 +1,539 @@
+{
+ "id": "LS-E-FV",
+ "title": "LS-E-FV 窓から光が差す霧の部屋(FogVolume 版)",
+ "description": "LS-E と同じ部屋。霧を高さフォグでなく、部屋の内側にぴったり置いた FogVolume(箱)で作る。窓から差す光芒(日向の柱)と影の単一散乱を閉形式で作り、光芒と影のコントラスト比(±10%)と、箱の透過率(3%)を測る。FogVolume(C8)が入るまで pending。",
+ "spec": {
+  "version": 1,
+  "name": "ls_e",
+  "verify": false,
+  "entities": [
+   {
+    "name": "LVL_Floor",
+    "kind": "box",
+    "group": "LVL",
+    "at": [
+     0,
+     -0.1,
+     0
+    ],
+    "size": [
+     8.4,
+     0.2,
+     6.4
+    ],
+    "color": "#8a6a4c",
+    "material": {
+     "roughness": 0.6
+    }
+   },
+   {
+    "name": "LVL_Ceiling",
+    "kind": "box",
+    "group": "LVL",
+    "at": [
+     0,
+     3.3,
+     0
+    ],
+    "size": [
+     8.4,
+     0.2,
+     6.4
+    ],
+    "color": "#d8d4cc",
+    "material": {
+     "roughness": 0.9
+    }
+   },
+   {
+    "name": "LVL_Wall_N",
+    "kind": "box",
+    "group": "LVL",
+    "at": [
+     0,
+     1.6,
+     3.1
+    ],
+    "size": [
+     8.4,
+     3.2,
+     0.2
+    ],
+    "color": "#d8d4cc",
+    "material": {
+     "roughness": 0.9
+    }
+   },
+   {
+    "name": "LVL_Wall_S",
+    "kind": "box",
+    "group": "LVL",
+    "at": [
+     0,
+     1.6,
+     -3.1
+    ],
+    "size": [
+     8.4,
+     3.2,
+     0.2
+    ],
+    "color": "#d8d4cc",
+    "material": {
+     "roughness": 0.9
+    }
+   },
+   {
+    "name": "LVL_Wall_E",
+    "kind": "box",
+    "group": "LVL",
+    "at": [
+     4.1,
+     1.6,
+     0
+    ],
+    "size": [
+     0.2,
+     3.2,
+     6.4
+    ],
+    "color": "#3f8a4a",
+    "material": {
+     "roughness": 0.9
+    }
+   },
+   {
+    "name": "LVL_Wall_W_Lo",
+    "kind": "box",
+    "group": "LVL",
+    "at": [
+     -4.1,
+     0.5,
+     0
+    ],
+    "size": [
+     0.2,
+     1.0,
+     6.4
+    ],
+    "color": "#d8d4cc",
+    "material": {
+     "roughness": 0.9
+    }
+   },
+   {
+    "name": "LVL_Wall_W_Hi",
+    "kind": "box",
+    "group": "LVL",
+    "at": [
+     -4.1,
+     2.8,
+     0
+    ],
+    "size": [
+     0.2,
+     0.8,
+     6.4
+    ],
+    "color": "#d8d4cc",
+    "material": {
+     "roughness": 0.9
+    }
+   },
+   {
+    "name": "LVL_Wall_W_L",
+    "kind": "box",
+    "group": "LVL",
+    "at": [
+     -4.1,
+     1.7,
+     -2.1
+    ],
+    "size": [
+     0.2,
+     1.4,
+     2.2
+    ],
+    "color": "#d8d4cc",
+    "material": {
+     "roughness": 0.9
+    }
+   },
+   {
+    "name": "LVL_Wall_W_R",
+    "kind": "box",
+    "group": "LVL",
+    "at": [
+     -4.1,
+     1.7,
+     2.1
+    ],
+    "size": [
+     0.2,
+     1.4,
+     2.2
+    ],
+    "color": "#d8d4cc",
+    "material": {
+     "roughness": 0.9
+    }
+   },
+   {
+    "name": "LVL_Ground",
+    "kind": "box",
+    "group": "LVL",
+    "at": [
+     0,
+     -0.45,
+     0
+    ],
+    "size": [
+     40,
+     0.2,
+     40
+    ],
+    "color": "#6e6a5e",
+    "material": {
+     "roughness": 0.95
+    }
+   },
+   {
+    "name": "ENV_Rug",
+    "kind": "box",
+    "group": "LVL",
+    "at": [
+     -1.7,
+     0.015,
+     0
+    ],
+    "size": [
+     2.2,
+     0.03,
+     2.2
+    ],
+    "color": "#c02a22",
+    "material": {
+     "roughness": 0.9
+    }
+   },
+   {
+    "name": "LGT_Sun",
+    "kind": "light",
+    "light": "directional",
+    "group": "LGT",
+    "at": [
+     0,
+     20,
+     0
+    ],
+    "rotation": [
+     -33,
+     270,
+     0
+    ],
+    "components": {
+     "directionalLight": {
+      "intensity": 3.0,
+      "ambient": 0.0
+     }
+    }
+   }
+  ]
+ },
+ "sun": {
+  "azimuth": 270,
+  "elevation": 33,
+  "intensity": 3.0,
+  "ambient": 0,
+  "color": [
+   1.0,
+   1.0,
+   1.0
+  ]
+ },
+ "ddgi": {
+  "min": [
+   -4.0,
+   0.0,
+   -3.0
+  ],
+  "max": [
+   4.0,
+   3.2,
+   3.0
+  ],
+  "spacing": 0.8
+ },
+ "cameras": [
+  {
+   "name": "main",
+   "position": [
+    3.3,
+    1.7,
+    -2.7
+   ],
+   "target": [
+    -2,
+    0.9,
+    1
+   ]
+  },
+  {
+   "name": "across",
+   "position": [
+    0.0,
+    1.6,
+    -2.8
+   ],
+   "target": [
+    -4.0,
+    1.4,
+    2.0
+   ]
+  }
+ ],
+ "regions": {
+  "walls": {
+   "entities": [
+    "LVL_Wall_N",
+    "LVL_Wall_S",
+    "LVL_Wall_E"
+   ]
+  },
+  "floor": {
+   "entities": [
+    "LVL_Floor"
+   ]
+  },
+  "rug": {
+   "entities": [
+    "ENV_Rug"
+   ]
+  }
+ },
+ "criteria": {},
+ "conditions": [],
+ "harness": "fog_eval",
+ "kind": "analytic_box",
+ "requires": [
+  "FogVolume"
+ ],
+ "fogVolumes": [
+  {
+   "name": "FOG_Room",
+   "at": [
+    0.0,
+    1.6,
+    0.0
+   ],
+   "size": [
+    8.0,
+    3.2,
+    6.0
+   ],
+   "fogVolume": {
+    "shape": 0,
+    "density": 0.05,
+    "edgeFade": 0.0,
+    "albedo": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "emission": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "noiseStrength": 0.0,
+    "noiseScale": 1.0,
+    "noiseWind": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   }
+  }
+ ],
+ "geometry": {
+  "surface": {
+   "kind": "room_box",
+   "min": [
+    -4.0,
+    0.0,
+    -3.0
+   ],
+   "max": [
+    4.0,
+    3.2,
+    3.0
+   ],
+   "openings": [
+    {
+     "axis": "x",
+     "value": -4.0,
+     "range": {
+      "y": [
+       1.0,
+       2.4
+      ],
+      "z": [
+       -1.0,
+       1.0
+      ]
+     },
+     "tol": 0.05
+    }
+   ]
+  },
+  "medium": {
+   "min": [
+    -4.0,
+    0.0,
+    -3.0
+   ],
+   "max": [
+    4.0,
+    3.2,
+    3.0
+   ]
+  },
+  "windows": [
+   {
+    "axis": "x",
+    "values": [
+     -4.0,
+     -4.2
+    ],
+    "range": {
+     "y": [
+      1.0,
+      2.4
+     ],
+     "z": [
+      -1.0,
+      1.0
+     ]
+    }
+   }
+  ]
+ },
+ "fogBase": {
+  "enabled": true,
+  "heightFalloff": 0.0,
+  "heightRef": 0.0,
+  "distance": 40.0,
+  "depthDistribution": 2.0,
+  "lightScattering": false,
+  "temporal": false,
+  "extendBeyondRange": false,
+  "debugMode": 0,
+  "density": 0.0
+ },
+ "versions": {
+  "2": {
+   "version": 2,
+   "sliceCount": 128,
+   "ambientMode": 0,
+   "cloudShadow": false,
+   "varianceClip": false,
+   "stbnJitter": false,
+   "godRaysAuto": false,
+   "composeOrderV2": false,
+   "dropletDiameterUm": 20.0
+  }
+ },
+ "checks": [
+  {
+   "id": "shaft_inscatter",
+   "title": "光芒 + 影の単一散乱(窓の柱の中だけ太陽が届く)",
+   "kind": "inscatter",
+   "fog": {
+    "density": 0.05,
+    "albedo": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "anisotropy": 0.3,
+    "ambient": [
+     0.2,
+     0.24,
+     0.32
+    ],
+    "sunIntensity": 1.0
+   },
+   "phase": {
+    "2": "hg_draine"
+   },
+   "tolerance": {
+    "median_rel": 0.1,
+    "p95_rel": 0.25
+   },
+   "judge": {
+    "2": "judge"
+   },
+   "useWindows": true
+  },
+  {
+   "id": "shaft_contrast",
+   "title": "光芒と影のコントラスト比 = 日向の弦あたりの散乱 / 日陰の弦あたりの散乱(解析式と ±10%)",
+   "kind": "contrast",
+   "fog": {
+    "density": 0.05,
+    "albedo": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "anisotropy": 0.3,
+    "ambient": [
+     0.2,
+     0.24,
+     0.32
+    ],
+    "sunIntensity": 1.0
+   },
+   "phase": {
+    "2": "hg_draine"
+   },
+   "tolerance": {
+    "ratio_rel": 0.1
+   },
+   "judge": {
+    "2": "judge"
+   },
+   "useWindows": true,
+   "litFractionHi": 0.15,
+   "litFractionLo": 0.02
+  },
+  {
+   "id": "transmittance",
+   "title": "箱の透過率 exp(-σ_t·弦)(C8 の 3%)",
+   "kind": "transmittance",
+   "fog": {
+    "density": 0.05,
+    "albedo": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "anisotropy": 0.3,
+    "ambient": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "sunIntensity": 0.0
+   },
+   "tolerance": {
+    "median_rel": 0.03,
+    "p95_rel": 0.08
+   },
+   "judge": {
+    "2": "judge"
+   }
+  }
+ ],
+ "minExpectedFrac": 0.02
+}

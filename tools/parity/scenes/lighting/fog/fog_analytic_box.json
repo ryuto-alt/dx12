@@ -1,0 +1,274 @@
+{
+ "id": "FOG-BOX",
+ "title": "FOG-BOX 均質な箱の体積光(閉形式)",
+ "description": "暗い床 1 枚(40m 角)と太陽 1 灯。媒質は床の上の一様な箱(高さの減衰 0)。視線が床に当たるまでの弦の長さで、単一散乱・環境散乱・透過率の閉形式を作り、エンジンの fog あり / なしの 2 枚の差(= 散乱光)と比べる。カメラは太陽側(後方散乱でなく前方寄りの cosθ)と反対側の 2 台。version=1 の値は記録するだけ(C7 の前)。version=2 は C7 が入ったら 5%(散乱)・3%(透過率)で判定する。",
+ "spec": {
+  "version": 1,
+  "name": "fog_box",
+  "verify": false,
+  "entities": [
+   {
+    "name": "LVL_Floor",
+    "kind": "box",
+    "group": "LVL",
+    "at": [
+     0,
+     -0.1,
+     0
+    ],
+    "size": [
+     40,
+     0.2,
+     40
+    ],
+    "color": "#0a0a0a",
+    "material": {
+     "roughness": 0.9
+    }
+   },
+   {
+    "name": "LGT_Sun",
+    "kind": "light",
+    "light": "directional",
+    "group": "LGT",
+    "at": [
+     0,
+     20,
+     0
+    ],
+    "rotation": [
+     -33,
+     120,
+     0
+    ],
+    "components": {
+     "directionalLight": {
+      "intensity": 3.0,
+      "ambient": 0.0
+     }
+    }
+   }
+  ]
+ },
+ "sun": {
+  "azimuth": 120,
+  "elevation": 35,
+  "intensity": 3.0,
+  "ambient": 0,
+  "color": [
+   1.0,
+   1.0,
+   1.0
+  ]
+ },
+ "ddgi": {
+  "min": [
+   -4.0,
+   0.0,
+   -3.0
+  ],
+  "max": [
+   4.0,
+   3.2,
+   3.0
+  ],
+  "spacing": 1.0
+ },
+ "cameras": [
+  {
+   "name": "toward_sun",
+   "position": [
+    0,
+    4.0,
+    0
+   ],
+   "target": [
+    7.1,
+    0.0,
+    -4.1
+   ]
+  },
+  {
+   "name": "away_from_sun",
+   "position": [
+    0,
+    4.0,
+    0
+   ],
+   "target": [
+    -7.1,
+    0.0,
+    4.1
+   ]
+  }
+ ],
+ "regions": {
+  "floor": {
+   "entities": [
+    "LVL_Floor"
+   ]
+  }
+ },
+ "criteria": {},
+ "conditions": [],
+ "harness": "fog_eval",
+ "kind": "analytic_box",
+ "geometry": {
+  "surface": {
+   "kind": "plane",
+   "point": [
+    0,
+    0,
+    0
+   ],
+   "normal": [
+    0,
+    1,
+    0
+   ],
+   "bounds": {
+    "x": [
+     -20,
+     20
+    ],
+    "z": [
+     -20,
+     20
+    ]
+   }
+  },
+  "medium": {
+   "min": [
+    -40,
+    0,
+    -40
+   ],
+   "max": [
+    40,
+    40,
+    40
+   ]
+  }
+ },
+ "fogBase": {
+  "enabled": true,
+  "heightFalloff": 0.0,
+  "heightRef": 0.0,
+  "distance": 150.0,
+  "depthDistribution": 2.0,
+  "lightScattering": false,
+  "temporal": false,
+  "extendBeyondRange": false,
+  "debugMode": 0
+ },
+ "versions": {
+  "1": {},
+  "2": {
+   "version": 2,
+   "sliceCount": 128,
+   "ambientMode": 0,
+   "cloudShadow": false,
+   "varianceClip": false,
+   "stbnJitter": false,
+   "godRaysAuto": false,
+   "composeOrderV2": false,
+   "dropletDiameterUm": 20.0
+  }
+ },
+ "checks": [
+  {
+   "id": "sun_inscatter",
+   "title": "太陽の単一散乱(HG / HG+Draine)。環境光 0",
+   "kind": "inscatter",
+   "fog": {
+    "density": 0.08,
+    "albedo": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "anisotropy": 0.6,
+    "ambient": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "sunIntensity": 1.0
+   },
+   "phase": {
+    "1": "hg",
+    "2": "hg_draine"
+   },
+   "tolerance": {
+    "median_rel": 0.05,
+    "p95_rel": 0.15
+   },
+   "judge": {
+    "1": "record",
+    "2": "judge"
+   }
+  },
+  {
+   "id": "ambient_inscatter",
+   "title": "環境散乱(等方)。太陽の散乱 0",
+   "kind": "inscatter",
+   "fog": {
+    "density": 0.08,
+    "albedo": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "anisotropy": 0.6,
+    "ambient": [
+     0.2,
+     0.24,
+     0.32
+    ],
+    "sunIntensity": 0.0
+   },
+   "phase": {
+    "1": "hg",
+    "2": "hg_draine"
+   },
+   "tolerance": {
+    "median_rel": 0.05,
+    "p95_rel": 0.15
+   },
+   "judge": {
+    "1": "record",
+    "2": "judge"
+   }
+  },
+  {
+   "id": "transmittance",
+   "title": "箱の透過率 exp(-σ_t·弦)(散乱 0 の吸収だけ)",
+   "kind": "transmittance",
+   "fog": {
+    "density": 0.08,
+    "albedo": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "anisotropy": 0.6,
+    "ambient": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "sunIntensity": 0.0
+   },
+   "tolerance": {
+    "median_rel": 0.03,
+    "p95_rel": 0.08
+   },
+   "judge": {
+    "1": "record",
+    "2": "judge"
+   }
+  }
+ ],
+ "minExpectedFrac": 0.02,
+ "lightExtinctionInfo": true
+}
