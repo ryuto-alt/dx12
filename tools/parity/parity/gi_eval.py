@@ -10,6 +10,10 @@
 
 ★構成(CONFIGS): legacy = GI 全 OFF(SSAO/SSGI/SSR/DDGI/RT 影 すべて OFF・CSM 影)/ ddgi_current = DDGI ON・多重バウンス 0.85・RT 影 ON・SSGI/SSR OFF /
   gi_new = S3 以降の新モード(エンジンに `set_gi_mode` が入るまで未実装として飛ばす)。
+★shadingRevision=2 の構成(NB-C4。C9 の受け入れ (f) 用): `<構成>_v2`(legacy_v2 / ddgi_current_v2 / gi_new_v2)= 同じ構成 + `set_shading {shadingRevision: 2}`。
+  V2 のラスタは V2 の PT(`pt_v2.pfm`。V2 の PT 経路で撮る。PT の参照は V2 の PT で撮ること)と比べる。V1 の構成は従来どおり `pt.pfm`(V1)と比べる。
+  GR-1 の凹部(floor_near_rug)の EV が ±0.1 以内か、V1 構成より改善していれば C9f_recess が pass。
+  `--snapshot <lane>/<sha>` で NB はスナップショット(K28)からエンジンを起動する(他レーンの build フォルダからは起動しない)。
 ★ラスタの撮り方(--capture-mode): free(既定)= step_frames で十分回して DDGI を収束させてから非決定論で撮る(deterministic:true は DDGI のレイ回転を
   frameIndex=0 に固定するので、64 本の固定パターンしか使えず積分が荒い。時間平均で収束させる free のほうが実際に見える絵に近い)/ det = deterministic:true・settleFrames=240。
 """
@@ -30,7 +34,7 @@ from . import gi_scene as GS
 from . import heatmap as H
 from . import paths
 from . import tonemap as T
-from .engine import EngineClient, EngineError, PwshLauncher, wait_ping
+from .engine import EngineClient, EngineError, PwshLauncher, _ps_quote, wait_ping
 from .imgio import load_image, save_png
 
 SCENES_DIR = paths.TOOL_DIR / "scenes" / "gi"
@@ -202,10 +206,75 @@ for _sp0, _sp1, _n in ((0.8, 2.0, (20, 10, 20)), (0.6, 1.5, (16, 12, 16)), (0.7,
         _sp0, _sp1, _n[0], _n[1], _n[2], f"追従 近 {_sp0}m / 遠 {_sp1}m 各 {_n[0]}x{_n[1]}x{_n[2]}")
 
 
+# ── shadingRevision=2 の構成(NB-C4) ───────────────────────────────────────────
+RECESS_CAMERA = "main"
+RECESS_REGION = "floor_near_rug"   # GR-1 の「凹部」= 敷物の縁と床の接する谷(W1-C5 の持ち越し。--recess-region で変えられる)
+C9F_RECESS_EV = 0.1                # C9 (f): 凹部の EV(ラスタ - PT)が ±0.1 以内、または V1 の構成より改善
+
+
+def _with_shading(base_name: str, rev: int) -> dict:
+    """構成 base_name に set_shading を足した構成を作る(元の構成は変えない)。"""
+    base = CONFIGS[base_name]
+    return {
+        "title": f"{base['title']} + shadingRevision={rev}",
+        "requires": base.get("requires"),
+        "set": list(base["set"]) + [("set_shading", {"shadingRevision": rev})],
+        "reset": list(base.get("reset", [])) + [("set_shading", {"shadingRevision": 1})],
+        "shadingRevision": rev,
+        "base": base_name,
+    }
+
+
+for _bn in ("legacy", "ddgi_current", "gi_new"):
+    CONFIGS[f"{_bn}_v2"] = _with_shading(_bn, 2)
+
+
+def config_revision(name: str) -> int:
+    return int(CONFIGS[name].get("shadingRevision", 1))
+
+
+def config_requires(name: str) -> list[str]:
+    """構成が使う MCP method の一覧(未実装なら飛ばす判定に使う)。"""
+    cfg = CONFIGS[name]
+    req = [cfg["requires"]] if cfg.get("requires") else []
+    if config_revision(name) != 1:
+        req.append("set_shading")
+    return req
+
+
+def config_available(client, name: str) -> bool:
+    return all(client.has_method(m) for m in config_requires(name))
+
+
 def _grid_params(ddgi: dict) -> dict:
     g = GS.ddgi_grid(ddgi)
     return {"ddgiFollowCamera": False, "ddgiSpacing": g["spacing"], "ddgiProbeCountX": g["probeCountX"], "ddgiProbeCountY": g["probeCountY"],
             "ddgiProbeCountZ": g["probeCountZ"], "ddgiOriginX": g["originX"], "ddgiOriginY": g["originY"], "ddgiOriginZ": g["originZ"]}
+
+
+class SnapshotLauncher(PwshLauncher):
+    """engine_instance.ps1 -FromSnapshot <lane>/<sha> で起動する(K28。ビルドしないレーンは他レーンの build フォルダから起動しない)。"""
+
+    def __init__(self, snapshot: str, **kw):
+        super().__init__(**kw)
+        self.snapshot = snapshot
+
+    def start(self, project: str | None, extra_args: list[str] | None = None) -> dict:
+        self.stop()
+        parts = [f"-Name {_ps_quote(self.name)}", f"-Port {int(self.port)}", f"-Mode {self.mode}",
+                 f"-FromSnapshot {_ps_quote(self.snapshot)}"]
+        if project:
+            parts.append(f"-Project {_ps_quote(str(project))}")
+        if extra_args:
+            parts.append("-ExtraArgs @(" + ",".join(_ps_quote(a) for a in extra_args) + ")")
+        r = self._run(" ".join(parts))
+        if r.returncode != 0:
+            # 3 = 枠が空かなかった(あとでもう一度)/ 4 = スナップショットが無い
+            raise EngineError(f"engine_instance.ps1 -FromSnapshot の起動に失敗(exit {r.returncode}): {(r.stderr or r.stdout).strip()[:500]}")
+        try:
+            return json.loads(r.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            return {"name": self.name, "port": self.port, "raw": r.stdout.strip()[:300]}
 
 
 # ── エンジン操作 ────────────────────────────────────────────────────────────
@@ -304,13 +373,16 @@ def capture_all(a, scenes: list[GS.GiScene], out: Path, log) -> dict:
             port = a.attach
         else:
             port = a.port
-            state["launcher"] = PwshLauncher(name=DEFAULT_NAME, port=port, mode="headless", build_dir=getattr(a, "build_dir", None))
+            snap = getattr(a, "snapshot", None)
+            if snap:
+                state["launcher"] = SnapshotLauncher(snap, name=DEFAULT_NAME, port=port, mode="headless")
+            else:
+                state["launcher"] = PwshLauncher(name=DEFAULT_NAME, port=port, mode="headless", build_dir=getattr(a, "build_dir", None))
             log(f"エンジンを起動: name={DEFAULT_NAME} port={port}")
             state["launcher"].start(str(proj))
         state["client"] = EngineClient(port, connect_timeout=(30 if a.attach else 120))
         manifest["engine"] = {"ping": wait_ping(state["client"], 240.0)}
-        manifest["configAvailable"] = {c: (CONFIGS[c].get("requires") is None or state["client"].has_method(CONFIGS[c]["requires"]))
-                                       for c in a.configs}
+        manifest["configAvailable"] = {c: config_available(state["client"], c) for c in a.configs}
 
     def stop():
         if state["client"] is not None:
@@ -336,9 +408,19 @@ def capture_all(a, scenes: list[GS.GiScene], out: Path, log) -> dict:
                 step(client, 30)
                 log(f"  カメラ {cam['name']}: PT {a.spp}spp / {a.bounces} bounces")
                 entry["pt"] = render_pt(client, cdir / "pt", size, a.spp, a.bounces, a.seed, a.frame_budget_ms, a.pt_timeout, log)
+                if any(config_revision(c) == 2 for c in a.configs) and client.has_method("set_shading"):
+                    # V2 の構成の参照は V2 の PT(PT_BRDF_V2)で撮る。リビジョンの切替は次フレーム先頭なので温めてから撮り、終わったら V1 へ戻す
+                    client.call("set_shading", {"shadingRevision": 2}, timeout=60)
+                    step(client, 60)
+                    log(f"  カメラ {cam['name']}: PT(V2) {a.spp}spp / {a.bounces} bounces")
+                    try:
+                        entry["pt_v2"] = render_pt(client, cdir / "pt_v2", size, a.spp, a.bounces, a.seed, a.frame_budget_ms, a.pt_timeout, log)
+                    finally:
+                        client.call("set_shading", {"shadingRevision": 1}, timeout=60)
+                    step(client, 30)
             for cn in a.configs:
                 if not have_methods[cn]:
-                    entry["configs"][cn] = {"skipped": f"エンジンに MCP method '{CONFIGS[cn]['requires']}' が無い(未実装)"}
+                    entry["configs"][cn] = {"skipped": f"エンジンに MCP method {config_requires(cn)} のどれかが無い(未実装)"}
                     log(f"  構成 {cn}: 未実装(飛ばす)")
                     continue
                 apply_config(client, cn, s)
@@ -449,6 +531,11 @@ def evaluate(a, scenes: list[GS.GiScene], out: Path, manifest: dict, log) -> dic
                 rs["cameras"][cam["name"]] = {"error": "PT の画像が無い"}
                 continue
             pt = load_image(pt_file, "linear").rgb
+            pt2_file = (ce.get("pt_v2") or {}).get("file")
+            if not pt2_file or not Path(pt2_file).exists():
+                cand2 = cdir / "pt_v2.pfm"
+                pt2_file = str(cand2) if cand2.exists() else None
+            pt2 = load_image(pt2_file, "linear").rgb if pt2_file else None
             h, w = pt.shape[:2]
             masks = GS.build_masks(s, cam, w, h)
             ev_disp = _display_ev(pt, cam)
@@ -466,28 +553,35 @@ def evaluate(a, scenes: list[GS.GiScene], out: Path, manifest: dict, log) -> dic
                     rc["configs"][cn] = {"skipped": cc.get("skipped") or "ラスタの画像が無い"}
                     continue
                 ras = load_image(rf, "linear").rgb
-                if ras.shape != pt.shape:
-                    rc["configs"][cn] = {"error": f"解像度が違う: raster {ras.shape[:2]} / PT {pt.shape[:2]}"}
+                rev = config_revision(cn)
+                ref = pt2 if rev == 2 else pt          # V2 の構成は V2 の PT と比べる(V1 の PT と比べると BRDF の違いが誤差に混ざる)
+                if ref is None:
+                    rc["configs"][cn] = {"skipped": "V2 の PT(pt_v2.pfm)が無い"}
                     continue
-                flip_map, flip_used, flip_err = (None, None, "--no-flip") if a.no_flip else compute_flip(pt, ras)
-                regions = GM.all_region_stats(ras, pt, masks, flip_map)
-                glob = GM.global_stats(ras, pt, flip_map)
+                if ras.shape != ref.shape:
+                    rc["configs"][cn] = {"error": f"解像度が違う: raster {ras.shape[:2]} / PT {ref.shape[:2]}"}
+                    continue
+                flip_map, flip_used, flip_err = (None, None, "--no-flip") if a.no_flip else compute_flip(ref, ras)
+                regions = GM.all_region_stats(ras, ref, masks, flip_map)
+                glob = GM.global_stats(ras, ref, flip_map)
                 if flip_map is not None:
                     glob["flip_hdr_p95"] = float(np.percentile(flip_map, 95))
                     H.save_error_heatmap(cdir / f"flip_{cn}.png", flip_map, 1.0, "HDR-FLIP error")
-                sheet = H.contact_sheet([(f"raster [{cn}]  (EV {ev_disp:+.1f})", _tm(ras, ev_disp)), ("path tracer", pt_disp),
-                                         ("log2(raster/PT)  red=raster brighter  +-3EV", signed_ev_map(ras, pt))],
+                sheet = H.contact_sheet([(f"raster [{cn}]  (EV {ev_disp:+.1f})", _tm(ras, ev_disp)), (f"path tracer{' (V2)' if rev == 2 else ''}", _tm(ref, ev_disp) if rev == 2 else pt_disp),
+                                         ("log2(raster/PT)  red=raster brighter  +-3EV", signed_ev_map(ras, ref))],
                                         cdir / f"sheet_{cn}.png", max_width=3000)
-                rc["configs"][cn] = {"file": rf, "regions": regions, "global": glob, "flipError": flip_err,
+                rc["configs"][cn] = {"file": rf, "shadingRevision": rev, "regions": regions, "global": glob, "flipError": flip_err,
                                      "flipParams": flip_used, "sheet": str(sheet)}
                 stats_all.setdefault(s.id, {}).setdefault(cn, {})[cam["name"]] = {"regions": regions}
             rs["cameras"][cam["name"]] = rc
         result["scenes"][s.id] = rs
-    result["criteria"] = judge_all(scenes, stats_all, a.configs, manifest)
+    result["criteria"] = judge_all(scenes, stats_all, a.configs, manifest,
+                                   getattr(a, "recess_region", RECESS_REGION), RECESS_CAMERA)
     return result
 
 
-def judge_all(scenes: list[GS.GiScene], stats_all: dict, configs: list[str], manifest: dict) -> dict:
+def judge_all(scenes: list[GS.GiScene], stats_all: dict, configs: list[str], manifest: dict,
+              recess_region: str = RECESS_REGION, recess_camera: str = RECESS_CAMERA) -> dict:
     """構成ごとに A1〜A4(+情報)を判定する。構成が飛ばされた(未実装)なら全項目 未実装。"""
     avail = manifest.get("configAvailable", {})
     byid = {s.id: s for s in scenes}
@@ -535,8 +629,36 @@ def judge_all(scenes: list[GS.GiScene], stats_all: dict, configs: list[str], man
                 info[sid] = GM.judge_information(cam_stats(sid, ic["cameras"]), ic["regions"])
         if info:
             row["information"] = info
+        if config_revision(cn) == 2:
+            row["C9f_recess"] = judge_recess(stats_all, cn, byid, recess_region, recess_camera)
         out[cn] = row
     return out
+
+
+def judge_recess(stats_all: dict, cn: str, byid: dict, region: str = RECESS_REGION, camera: str = RECESS_CAMERA) -> dict:
+    """C9 (f): GR-1 の凹部(既定 floor_near_rug)の EV(ラスタ - PT)が ±0.1 以内、または V1 の同じ構成より改善(絶対値が小さい)。
+    V2 のラスタは V2 の PT、V1 のラスタは V1 の PT と比べた EV どうしを比べる(構成の対応は CONFIGS[cn]['base'])。"""
+    if "gr1" not in byid:
+        return {"status": GM.UNJUDGEABLE, "reason": "GR-1 が評価対象に無い"}
+    base = CONFIGS[cn].get("base")
+
+    def region_of(name: str):
+        return stats_all.get("gr1", {}).get(name, {}).get(camera, {}).get("regions", {}).get(region)
+
+    s2 = region_of(cn)
+    s1 = region_of(base) if base else None
+    if not s2 or not s2.get("evaluable"):
+        return {"status": GM.UNJUDGEABLE, "reason": f"{camera}/{region} の領域が小さすぎる / V2 の撮影が無い"}
+    ev2 = float(s2["ev_mean"])
+    ev1 = float(s1["ev_mean"]) if s1 and s1.get("evaluable") else None
+    if abs(ev2) <= C9F_RECESS_EV:
+        return {"status": GM.PASS, "ev_v2": ev2, "ev_v1": ev1, "reason": f"{region} の EV {ev2:+.3f}(許容 ±{C9F_RECESS_EV:g})"}
+    if ev1 is None:
+        return {"status": GM.UNJUDGEABLE, "ev_v2": ev2,
+                "reason": f"{region} の EV {ev2:+.3f} が ±{C9F_RECESS_EV:g} の外で、比べる V1 の構成({base})が無い(--configs に足す)"}
+    ok = abs(ev2) < abs(ev1)
+    return {"status": GM.PASS if ok else GM.FAIL, "ev_v2": ev2, "ev_v1": ev1,
+            "reason": f"{region} の EV V2 {ev2:+.3f} / V1 {ev1:+.3f}(±{C9F_RECESS_EV:g} の外なので V1 より改善が要る)"}
 
 
 # ── 表示 ────────────────────────────────────────────────────────────────────
@@ -548,6 +670,8 @@ def format_summary(result: dict, configs: list[str]) -> str:
     lines.append(f"{'':14}" + "".join(f"{c:>16}" for c in configs))
     for k in ("A1", "A2", "A3", "A4"):
         lines.append(f"{k:14}" + "".join(f"{crit.get(c, {}).get(k, {}).get('status', '-'):>16}" for c in configs))
+    if any("C9f_recess" in crit.get(c, {}) for c in configs):
+        lines.append(f"{'C9f_recess':14}" + "".join(f"{crit.get(c, {}).get('C9f_recess', {}).get('status', '-'):>16}" for c in configs))
     lines.append("")
     lines.append("== 領域別 平均輝度の EV 差(ラスタ - PT。+ = ラスタが明るい) ==")
     for sid, rs in result["scenes"].items():
@@ -602,6 +726,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--attach", type=int, help="起動済みエンジンへ接続だけ(起動も停止もしない)")
     ap.add_argument("--build-dir", help="engine_instance.ps1 -BuildDir(exe + DLL + shaders のスナップショット。A/B 比較用)")
+    ap.add_argument("--snapshot", help="engine_instance.ps1 -FromSnapshot <lane>/<sha>(ビルドしないレーンはこれで起動する。--build-dir とは同時に使えない)")
+    ap.add_argument("--recess-region", default=RECESS_REGION, help=f"C9f_recess で見る GR-1 の領域(既定 {RECESS_REGION})")
     ap.add_argument("--no-flip", action="store_true")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
@@ -612,6 +738,8 @@ def main(argv: list[str] | None = None) -> int:
             pass
     log = (lambda m: None) if a.quiet else (lambda m: print(m, flush=True))
 
+    if a.snapshot and a.build_dir:
+        raise SystemExit("--snapshot と --build-dir は同時に使えない")
     a.configs = [c.strip() for c in a.configs.split(",") if c.strip()]
     for c in a.configs:
         if c not in CONFIGS:
@@ -636,10 +764,12 @@ def main(argv: list[str] | None = None) -> int:
                 ce = manifest["scenes"].setdefault(s.id, {"cameras": {}})["cameras"].setdefault(cam["name"], {"configs": {}})
                 if (cdir / "pt.pfm").exists():
                     ce.setdefault("pt", {"file": str(cdir / "pt.pfm")})
+                if (cdir / "pt_v2.pfm").exists():
+                    ce.setdefault("pt_v2", {"file": str(cdir / "pt_v2.pfm")})
                 for cn in a.configs:
                     if (cdir / f"raster_{cn}.pfm").exists():
                         ce["configs"].setdefault(cn, {"file": str(cdir / f"raster_{cn}.pfm")})
-        manifest["configAvailable"] = {c: any(out.glob(f"*/*/raster_{c}.pfm")) or CONFIGS[c].get("requires") is None for c in a.configs}
+        manifest["configAvailable"] = {c: any(out.glob(f"*/*/raster_{c}.pfm")) or not config_requires(c) for c in a.configs}
     else:
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
         out = Path(a.out).resolve() if a.out else (paths.REPO_ROOT / ".dx12" / "parity" / "gi" / stamp)
@@ -653,10 +783,10 @@ def main(argv: list[str] | None = None) -> int:
     log("指標を計算中(HDR-FLIP を含む)…")
     result = evaluate(a, scenes, out, manifest, log)
     result["meta"] = {"configs": a.configs, "captureMode": a.capture_mode if not a.from_dir else "(from-dir)", "spp": a.spp, "bounces": a.bounces,
-                      "size": [a.width, a.height], "out": str(out), "configAvailable": manifest.get("configAvailable"),
+                      "size": [a.width, a.height], "out": str(out), "recessRegion": getattr(a, "recess_region", RECESS_REGION), "configAvailable": manifest.get("configAvailable"),
                       "engine": (manifest.get("engine") or {}).get("ping", {}),
                       "thresholds": {"A1_ev_abs": GM.A1_EV_ABS, "A2_black_pt": GM.A2_BLACK_PT, "A2_ev_max": GM.A2_EV_MAX,
-                                     "A3_ratio_tol": GM.A3_RATIO_TOL, "A4_ev_max": GM.A4_EV_MAX, "eps": GM.EV_EPS, "black_y": GM.BLACK_Y}}
+                                     "A3_ratio_tol": GM.A3_RATIO_TOL, "A4_ev_max": GM.A4_EV_MAX, "C9f_recess_ev": C9F_RECESS_EV, "eps": GM.EV_EPS, "black_y": GM.BLACK_Y}}
     (out / "gi_eval.json").write_text(json.dumps(result, indent=1, ensure_ascii=False, default=_json_default), encoding="utf-8")
     summary = format_summary(result, a.configs)
     (out / "summary.txt").write_text(summary + "\n", encoding="utf-8")
