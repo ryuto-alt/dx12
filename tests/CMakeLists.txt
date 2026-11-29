@@ -1513,6 +1513,10 @@ else()
     add_test(NAME GoldenScenesCheck COMMAND ${CMAKE_COMMAND} -E false)
 endif()
 # ==== lane-C end ====
+
+# ==== lane-C:cf begin ====
+# CF（W2 の副レーン）のテストはここへ足す（lane-C の外・兄弟。入れ子にしない）。
+# ==== lane-C:cf end ====
 # ==== lane-D begin ====
 # ゲート(§2.10 / DG1 G11): cmake -DUNO_GATE=ON で、Python の依存が無くて「スキップ（= 走らなかったのに緑）」になる 3 本
 # (VfxBakePyTests / SplashAvPyTests / ParityHarnessPyTests)を失敗扱いにする。個別に -D<名前>_REQUIRED=ON でも同じ。

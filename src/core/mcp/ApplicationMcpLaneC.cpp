@@ -280,4 +280,17 @@ void Append(Application& app, nlohmann::json& reply)
 }
 } // namespace mcpibl
 
+// ---- W2-C1: W2 の口の空の定義（本体は後の項目が入れる。空の間は何も記録せず、perf_stats の返り値も 1 バイトも変わらない）----
+// C5: 静的 CSM 層の毎フレームの更新。
+void AppAccess::CsmStaticCacheTick(Application&) {}
+// perf_stats に C / CF の欄を足す口（ApplicationMcpEditor.cpp の perf_stats の本体の末尾から呼ぶ）。
+void AppAccess::AppendPerfStatsLaneC(Application&, nlohmann::json&) {}
+
+// ==== lane-C:cf begin ====
+// CF（W2 の副レーン）の MCP / AppAccess の定義はここへ足す（lane-C の外・兄弟。入れ子にしない）。
+// C1 の空の定義（本体は CF の項目が入れる）。
+// C4: 波面方式の画面空間影（RT の画面パスの直後に C1b の RQ-C17 が呼ぶ）。
+void AppAccess::ScreenSpaceShadowRun(Application&, ID3D12GraphicsCommandList*, u32) {}
+// ==== lane-C:cf end ====
+
 } // namespace dx12e

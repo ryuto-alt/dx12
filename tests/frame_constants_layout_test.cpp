@@ -43,6 +43,8 @@ int main()
     CHECK(static_cast<u32>(PfSlot::FoliageWind1) == 1);
     CHECK(static_cast<u32>(PfSlot::ContactMip) == 8);
     CHECK(static_cast<u32>(PfSlot::MultiScatter) == 9);
+    CHECK(static_cast<u32>(PfSlot::VfxFrame) == 10);
+    CHECK(static_cast<u32>(PfSlot::ShadingV2b) == 11);   // W2-C1 (K11)
     CHECK(static_cast<u32>(PfSlot::ReflectionProbe) == 34);
     FrameConstantsData fc{};
     Pf(fc, PfSlot::ReflectionProbe).x = 2.0f;

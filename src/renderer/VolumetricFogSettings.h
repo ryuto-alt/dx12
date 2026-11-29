@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/Types.h"
+
 #include <DirectXMath.h>
 
 namespace dx12e
@@ -32,6 +34,19 @@ struct VolumetricFogSettings
     // 目視検証用の一時トグル（シリアライズしない）:
     //   0=off / 1=in-scattering のみ / 2=transmittance のみ / 3=froxel スライスの縞
     int   debugMode         = 0;
+
+    // ▼ W2-C1: LS-05（フォグ V2）と C10 の欄。読むのは V2 の .cso とそれを使う C7 / C10 だけ。既定は従来の挙動＝絵は変わらない。
+    int   version           = 1;      // 1 = 従来の .cso / 2 = LS-05 の V2 の .cso
+    int   sliceCount        = 64;     // froxel の奥行きの分割数
+    int   ambientMode       = 0;      // 0 = 手動 / 1 = 空 / 2 = 空 + DDGI
+    bool  cloudShadow       = false;  // 雲の影をフォグへ掛ける
+    bool  varianceClip      = false;  // 時間再投影の分散クリップ
+    bool  stbnJitter        = false;  // STBN のジッタ
+    bool  godRaysAuto       = false;  // ゴッドレイを自動で足す
+    bool  composeOrderV2    = false;  // 合成順 V2（C7）
+    u8    particleFogMode   = 0;      // C10: 旧系の粒子のフォグ。0 = Off
+    u8    _pad[2]           = {};
+    float dropletDiameterUm = 20.0f;  // C7: HG + Draine の位相関数の水滴径 [um]（V2 だけ読む）
 };
 
 } // namespace dx12e

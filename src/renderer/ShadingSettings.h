@@ -33,6 +33,14 @@ struct ShadingSettings
     bool horizonOcclusion  = true;   // 地平線オクルージョン（反射ベクトルが面の下へ潜る分を落とす。horizonK で強さ）
     bool gtso              = true;   // GTSO（AO から作る指向性スペキュラオクルージョン）
 
+    // ▼ BRDF v2 の機能ごとの切り替え（W2-C1。重ヘッダなのでこの 1 回だけ足した。読むのは C3 / C9。C1 では誰も読まない＝絵は変わらない）。
+    //   「V2 のときだけ読む」。V1（shadingRevision=1）は無視する。PfSlot::ShadingV2b.z の BRDF v2 のフラグの bit に 1 対 1 で対応する。
+    //   既定 ON は「V2 を選んだときに全部効く」の意味（新規シーンのルックと Epic だけが V2 を選ぶ）。
+    bool brdfV2         = true;   // bit0 height-correlated Smith（C3）
+    bool eonDiffuse     = true;   // bit1 EON の拡散（C3）。bit2 の対称 albedo scaling は brdfV2 と同じスイッチ
+    bool sphereRepPoint = true;   // bit3 球光の representative point（C9）
+    bool sunDisk        = true;   // bit4 太陽の円盤（C9）
+
     u8 _pad[3] = {};
 
     f32 microShadowK = 1.0f;   // 0 .. 2（0 = 効果なし相当、1 = 標準）

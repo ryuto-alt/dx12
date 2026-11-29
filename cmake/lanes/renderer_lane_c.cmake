@@ -9,3 +9,7 @@ option(UNO_TESTING "試験用の描画フィーチャ（矩形）を FeatureList
 if(UNO_TESTING)
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/FeatureList.cpp PROPERTIES COMPILE_DEFINITIONS UNO_TESTING)
 endif()
+
+# ==== lane-C:cf begin ====
+# CF（W2 の副レーン）の追加ソースはここへ足す（入れ子にしない）。
+# ==== lane-C:cf end ====

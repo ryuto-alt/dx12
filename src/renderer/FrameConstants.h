@@ -97,7 +97,10 @@ enum class PfSlot : u32
     ReservedC7   = 7,   // C: LS-14 / LS-16 用
     ContactMip   = 8, MultiScatter = 9,   // 既存
     VfxFrame     = 10,  // BD: VFX の共通値
-    // 11..33 は W8 以降のために空けておく
+    ShadingV2b   = 11,  // C（W2-C1。K11）: x=太陽の角半径 θs [rad] y=sin θs z=BRDF v2 のフラグ（asuint。bit0 height-correlated Smith / bit1 EON /
+                        //   bit2 対称の albedo scaling / bit3 球光の representative point / bit4 太陽の円盤） w=予約。
+                        //   [2].w は W1-C6 が受光側の係数（8 ビット x3）で使い切ったため別枠にした。0 埋め = 従来（V1）と同じ。
+    // 12..33 は W8 以降のために空けておく
     ReflectionProbe = 34  // 既存（C++ 側だけ。HLSL では名前付きの欄）
 };
 

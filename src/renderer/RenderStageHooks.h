@@ -1,7 +1,7 @@
 #pragma once
 // ===========================================================================
 // 描画ステージのフック（W05-25 / PROGRAM_PLAN W0.5-α3 R-00a）。
-//   ApplicationRender.cpp の既存のパスとパスの間に 14 か所の「ステージ」を置き、
+//   ApplicationRender.cpp の既存のパスとパスの間に 15 か所の「ステージ」を置き、
 //   IRenderFeature を登録した機能がそこへ描画コマンドを足せるようにする。
 //   ★既存のパスの中身は変えない。登録が 0 件のステージは何も記録しない（コマンドは 1 命令も増えない）。
 //   ★このヘッダは Application.h から include されない（Application.h は前方宣言と削除関数だけを持つ）。
@@ -29,6 +29,9 @@
 //                                 水が無いシーン: 不透明と半透明が 1 つのパスのため、2 つは「パスの直後で続けて」呼ばれる。
 //                                 つまり AfterForwardOpaque は、水が無いシーンでは半透明まで描かれた絵を見る
 //                                 （水が有るシーンでは見ない）。屈折・不透明コピー系の機能はこの差を前提にすること。
+//   BeforeParticles            : W2-C1（RQ-C6）。位置は「フォグ・エアリアルパースペクティブ・雲の合成の全部の後、粒子の前」（主ビュー・副ビューとも。
+//                                 粒子が無いビューでも呼ぶ。フォグ合成の順が変わってもこの位置は動かさない）。
+//                                 sceneColor / sceneRtv が有効で入口状態は RENDER_TARGET。depth は有効（入口状態は通常 DEPTH_WRITE）。
 //   BeforeTemporal, AfterUpscale, PostPreBloom, PostPreUber（ポスト）:
 //                                 sceneRtv=0。sceneColor は sceneRT で入口状態は読み取り（PIXEL | NON_PIXEL）。
 //                                 「今のチェーンの絵」は sceneColorSrv。depth は有効、depthSrv は読める位置のときだけ有効。
@@ -36,6 +39,9 @@
 //                                 撮影用 RT）。入口状態は RENDER_TARGET で、機能もその状態で返す（RequireSceneColor は null）。
 //                                 outW / outH はその出力先の大きさ。
 //   EditorOverlay, EditorPreview: sceneColor / sceneRtv はバックバッファ（RENDER_TARGET）。outW / outH はバックバッファ（ウィンドウ）の大きさ。
+//                                 W2-C1（RQ-C1）: EditorOverlay には主ビューの view（ジッタなしの ViewDesc。そのフレームの間だけ有効）、
+//                                 depth / depthSrv（入口状態は DEPTH_WRITE。遷移は RequireDepth）、internalW / internalH（主ビューのレンダー解像度）を詰める。
+//                                 主ビューが描かれなかったフレームは view / depth が null のまま。EditorPreview は従来どおり view / depth を持たない。
 //
 // 提供の範囲（W05-25 時点）:
 //   - perFrameGpuVa / perFrameCpu: b1 は BeforeShadows 〜 AfterDepthPrepass の時点では未作成（0 / null）。BeforeForwardOpaque 〜
@@ -90,10 +96,11 @@ enum class Stage : u8
     PostPostUber,
     EditorOverlay,
     EditorPreview,
+    BeforeParticles,   // W2-C1（RQ-C6）: 値を動かさないため末尾（Count の直前）に足した。フォグ・AP・雲の合成の後、粒子の前
     Count
 };
 inline constexpr u32 kStageCount = static_cast<u32>(Stage::Count);
-static_assert(kStageCount == 14, "ステージは 14 個");
+static_assert(kStageCount == 15, "ステージは 15 個");
 
 using StageMask = u32;
 constexpr StageMask StageBit(Stage s) { return 1u << static_cast<u32>(s); }
@@ -117,6 +124,7 @@ inline const char* StageName(Stage s)
     case Stage::PostPostUber:        return "PostPostUber";
     case Stage::EditorOverlay:       return "EditorOverlay";
     case Stage::EditorPreview:       return "EditorPreview";
+    case Stage::BeforeParticles:     return "BeforeParticles";
     default:                         return "?";
     }
 }
@@ -174,6 +182,31 @@ public:
     }
 };
 
+// ---- W2-C1: 他の機能が読む口（既定は null。誰も書かなければ誰も読まず、絵は変わらない）。
+//      値を詰める側（LS-05 / C5 / VFX-05）は後の項目。読む側が null を必ず確認すること。 ----
+// froxel フォグの積分結果（LS-05 → VFX-05 / BD）。
+struct VolumetricFogView
+{
+    D3D12_GPU_DESCRIPTOR_HANDLE integratedSrv{};
+    u32   dims[3]{};
+    float farDist = 0, depthDist = 0;
+};
+// 静的 CSM キャッシュ（C5）。
+struct CsmStaticView
+{
+    D3D12_GPU_DESCRIPTOR_HANDLE srv{};
+    u32 res = 0, cascades = 0;
+    const DirectX::XMFLOAT4X4* viewProj = nullptr;
+};
+// 半透明のライティング体積（VFX-05 → BD の VfxDraw。K9）。
+struct TranslucencyLightingView
+{
+    u32   srvIndex[4]{};      // A, B, C, フォグの積分（ResourceDescriptorHeap の添字）
+    float gridParams[4]{};
+    u32   dims[3]{};
+    bool  valid = false;      // false のフレームは読む側が仮の値で描く（ビット一致の条件）
+};
+
 // F3（レンダーグラフ）へ移すための宣言の口。今は何も受け取らない。
 struct StageResourceDecl
 {
@@ -182,7 +215,7 @@ struct StageResourceDecl
 struct StageCtx
 {
     ID3D12GraphicsCommandList* cmd = nullptr;
-    const ViewDesc*            view = nullptr;           // 主ビュー / 副ビュー。オーバーレイなど ViewDesc を持たない位置では null
+    const ViewDesc*            view = nullptr;           // 主ビュー / 副ビュー。EditorPreview など ViewDesc を持たない位置では null（EditorOverlay は主ビューを描いたフレームだけ有効。W2-C1）
     u32                        internalW = 0, internalH = 0;   // レンダー解像度
     u32                        outW = 0, outH = 0;             // 出力（ポスト）解像度
     u32                        frameIndex = 0;
@@ -202,13 +235,23 @@ struct StageCtx
     D3D12_CPU_DESCRIPTOR_HANDLE depthDsvReadOnly{};
     D3D12_GPU_DESCRIPTOR_HANDLE hiZSrv{};                  // Hi-Z が作られたフレームの AfterDepthPrepass 以降（ポスト含む）。無ければ ptr==0
     D3D12_GPU_DESCRIPTOR_HANDLE velocitySrv{};             // 速度プリパスのフレームの AfterDepthPrepass 以降（ポスト含む）。無ければ ptr==0
+    // W2-C1（RQ-C13）: 速度バッファへ書く口。AfterTranslucent の主ビューで、速度プリパスがあるフレームだけ有効（無ければ ptr==0）。
+    // 入口の状態は velocityState。書く前に RequireVelocity(RENDER_TARGET) を呼ぶ（出口で呼び出し側が入口の状態へ戻す）。
+    D3D12_CPU_DESCRIPTOR_HANDLE velocityRtv{};
+    D3D12_RESOURCE_STATES       velocityState = D3D12_RESOURCE_STATE_COMMON;
     // 入口の状態（sceneColor / depth が null のときは意味を持たない）。変えるときは Require* を使う。
     D3D12_RESOURCE_STATES       sceneColorState = D3D12_RESOURCE_STATE_COMMON;
     D3D12_RESOURCE_STATES       depthResState   = D3D12_RESOURCE_STATE_COMMON;
     // 呼び出し側の追跡と同期して遷移する口。null のとき（PostPostUber / エディタ系の sceneColor など）は遷移できない。
     void (*TransitionSceneColorFn)(void* user, D3D12_RESOURCE_STATES to) = nullptr;
     void (*TransitionDepthFn)(void* user, D3D12_RESOURCE_STATES to) = nullptr;
+    void (*TransitionVelocityFn)(void* user, D3D12_RESOURCE_STATES to) = nullptr;   // velocityRtv が有効なときだけ非 null
     void* stateUser = nullptr;
+    bool RequireVelocity(D3D12_RESOURCE_STATES to)
+    {
+        if (!TransitionVelocityFn || velocityRtv.ptr == 0) return false;
+        TransitionVelocityFn(stateUser, to); velocityState = to; return true;
+    }
     bool RequireSceneColor(D3D12_RESOURCE_STATES to)
     {
         if (!TransitionSceneColorFn || !sceneColor) return false;
@@ -231,6 +274,11 @@ struct StageCtx
     ForwardPsoProvider*         forwardPso = nullptr;
     const DeviceCaps*           caps = nullptr;            // W05-04 の DeviceCaps。機能がバリアの方式を選ぶために読む（F1 以降）
     ID3D12CommandQueue*         asyncCompute = nullptr;    // W4 の ASYNC-1 で入れる。それまでは null
+
+    // W2-C1: 読み取りの口。null = このフレーム / このステージでは無い（K9。誰も詰めなければ従来どおり）。
+    const VolumetricFogView*        fog       = nullptr;   // LS-05 → VFX-05 / BD
+    const CsmStaticView*            csmStatic = nullptr;   // C5
+    const TranslucencyLightingView* tlv       = nullptr;   // VFX-05 → BD の VfxDraw
 
     // 灯をクラスタへ足す口（自分の self を渡して呼ぶ。null なら未提供）
     void (*AppendClusterLights)(void* self, const ClusterLight* lights, u32 n) = nullptr;

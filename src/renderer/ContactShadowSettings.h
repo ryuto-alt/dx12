@@ -25,6 +25,14 @@ struct ContactShadowSettings
     //   対象は影スロットを持つ灯のうち先頭 3 灯（スポット → ポイントの順）。厚み / バイアス / ステップ数 / 強さ / 距離は太陽と共通。
     bool  localLights     = false;
     float localRayLength  = 0.30f;  // 光源方向へ辿る長さ(m)。伸ばすほどサンプル間隔が粗くなりノイズが増える
+
+    // ▼ W2-C1: LS-03（波面方式のスクリーンスペース影）の欄。読むのは C4。mode=0 は現行のレイマーチ＝既定では絵が変わらない。
+    int   mode              = 0;       // 0 = 現行のマーチ / 1 = 波面方式 LS-03
+    int   ssSamples         = 60;      // 波面方式のサンプル数
+    float surfaceThickness  = 0.005f;  // 表面の厚み（深度に対する比）
+    float bilinearThreshold = 0.02f;   // 二線形の補間を使う深度差の閾値
+    float shadowContrast    = 4.0f;    // 影の締まり
+    bool  ignoreEdgePixels  = true;    // 画面端の画素の誤った影を無視する
 };
 
 } // namespace dx12e

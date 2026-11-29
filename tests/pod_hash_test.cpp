@@ -13,6 +13,7 @@
 #include "renderer/SsgiSettings.h"
 #include "renderer/RtSettings.h"
 #include "renderer/TaaSettings.h"
+#include "renderer/VolumetricFogSettings.h"
 #include "renderer/atmosphere/AtmosphereSettings.h"
 
 #include <cstdio>
@@ -101,6 +102,7 @@ int main()
     TestType<SsgiSettings>("SsgiSettings");
     TestType<RtSettings>("RtSettings");
     TestType<TaaSettings>("TaaSettings");
+    TestType<VolumetricFogSettings>("VolumetricFogSettings");   // W2-C1: V2 の欄を足した（パディングを明示。偽の「未保存」を作らない）
     TestType<AtmosphereSettings>("AtmosphereSettings");
 
     // 値の変更は指紋に出る
@@ -110,6 +112,28 @@ int main()
     s1 = s0;
     s1.multiBounce = !s1.multiBounce;
     CHECK(HashOf(s0) != HashOf(s1), "bool メンバーを変えたら指紋が変わる");
+
+    // W2-C1: IF で足した欄。既定は全部「従来の挙動」（読む側が無い / 0 / OFF / V1）で、値を変えれば指紋が変わる。
+    {
+        const ShadingSettings sh{};
+        CHECK(sh.brdfV2 && sh.eonDiffuse && sh.sphereRepPoint && sh.sunDisk, "ShadingSettings の V2 の機能の既定は ON（V1 は無視する）");
+        CHECK(sh.shadingRevision == 1, "既定の shadingRevision は 1（V1）");
+        ShadingSettings sh1; sh1.sunDisk = false;
+        CHECK(HashOf(sh) != HashOf(sh1), "sunDisk を変えたら指紋が変わる");
+        const ShadowPcssSettings pc{};
+        CHECK(pc.staticCacheMode == 0 && pc.staticCacheRes == 1024 && pc.receiverPlaneBias && !pc.staticCacheDebugFreeze, "ShadowPcss の新しい欄の既定");
+        ShadowPcssSettings pc1; pc1.staticCacheMode = 1;
+        CHECK(HashOf(pc) != HashOf(pc1), "staticCacheMode を変えたら指紋が変わる");
+        CHECK(PaddingBytes<ShadowPcssSettings>() == 0, "ShadowPcssSettings に暗黙のパディングが無い（_pad を明示）: %zu", PaddingBytes<ShadowPcssSettings>());
+        const ContactShadowSettings cs{};
+        CHECK(cs.mode == 0 && cs.ssSamples == 60 && cs.ignoreEdgePixels, "ContactShadow の mode は 0（現行のマーチ）");
+        const VolumetricFogSettings vf{};
+        CHECK(vf.version == 1 && vf.sliceCount == 64 && vf.ambientMode == 0 && !vf.cloudShadow && !vf.varianceClip && !vf.stbnJitter &&
+              !vf.godRaysAuto && !vf.composeOrderV2 && vf.particleFogMode == 0 && vf.dropletDiameterUm == 20.0f, "VolumetricFog の新しい欄の既定");
+        VolumetricFogSettings vf1; vf1.version = 2;
+        CHECK(HashOf(vf) != HashOf(vf1), "フォグの version を変えたら指紋が変わる");
+        CHECK(!SsgiSettings{}.temporalFix && !RtSettings{}.shadowDenoiseV2, "ssgi.temporalFix / rt.shadowDenoiseV2 の既定は false");
+    }
 
     std::printf("pod_hash_test: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
