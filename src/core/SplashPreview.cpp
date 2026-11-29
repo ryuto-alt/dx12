@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 #include "core/DpiScale.h"
 #include "core/SplashAudio.h"
 #include "core/SplashBrandGeometry.h"
@@ -26,6 +28,7 @@
 #include "core/SplashProgress.h"
 #include "core/SplashRenderer.h"
 #include "core/SplashSequencer.h"
+#include "core/SplashTitleBlock.h"
 #include "core/SplashScreen.h"
 #include "core/Version.h"
 
@@ -73,6 +76,30 @@ std::string Narrow(const std::wstring& w)
     s.reserve(w.size());
     for (wchar_t c : w) s.push_back(c < 128 ? static_cast<char>(c) : '?');
     return s;
+}
+
+std::string WideToUtf8Local(const std::wstring& w)
+{
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    std::string s(static_cast<size_t>(std::max(n, 0)), '\0');
+    if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+// 表題欄に個人の情報（PC 名・ユーザー名）が出ていないか。出ていれば true
+bool ContainsPersonalInfo(const std::vector<std::wstring>& lines)
+{
+    std::vector<std::wstring> needles;
+    wchar_t buf[256] = {};
+    DWORD n = 256;
+    if (GetComputerNameW(buf, &n) && n >= 3) needles.emplace_back(buf, n);
+    n = GetEnvironmentVariableW(L"USERNAME", buf, 256);
+    if (n >= 4 && n < 256) needles.emplace_back(buf, n);
+    for (const auto& l : lines)
+        for (const auto& nd : needles)
+            if (l.find(nd) != std::wstring::npos) return true;
+    return false;
 }
 
 bool ParseArgs(int argc, wchar_t** argv, Options& o, bool& requested)
@@ -162,7 +189,8 @@ std::wstring FindSplashFont()
     return {};
 }
 
-// 台本の文言（決定論。実機の GPU 名などは入れない）
+// 台本の文言（決定論。実機の GPU 名などは入れない）。
+// dump は固定値（「Fixture GPU · 8 GB · Driver 581.42」など）。実機の図番・GPU・ドライバ・シーン名は --splash-selftest の JSON（selftest.json）で検査する。
 sp::SplashInfo MakeDumpInfo(const Options& o)
 {
     sp::SplashInfo info;
@@ -467,10 +495,12 @@ bool RunSelfTest(int argc, wchar_t** argv, int& exitCode)
     for (wchar_t c : logo) logoU8.push_back(c < 128 ? static_cast<char>(c) : '?');   // 検証用: 非 ASCII のパスは想定しない
 
     SplashScreen::SetTestNoShow(true);
+    const std::wstring kSelftestScene = L"scenes/selftest_scene.json";
     const double w0 = wallSec(), c0 = cpuSec();
     SplashScreen::Show(kEngineName, std::string("v") + kEngineVersion, logoU8);
     log << "IsShowing after Show: " << (SplashScreen::IsShowing() ? "yes" : "no") << "\n";
     if (!SplashScreen::IsShowing()) { log << "FAIL: スレッドが起動しない\n"; return true; }
+    SplashScreen::SetProjectInfo("selftest", WideToUtf8Local(kSelftestScene));   // 表題欄のシーン名（本番と同じ口）
 
     // 初期化の流れを模す（メインスレッドがブロックしても止まらないことを確かめるため、途中で 700ms 固まる）
     const sp::Stage seq[] = { sp::Stage::UpdateCheck, sp::Stage::Window, sp::Stage::Graphics, sp::Stage::Audio, sp::Stage::Physics,
@@ -530,6 +560,38 @@ bool RunSelfTest(int argc, wchar_t** argv, int& exitCode)
     else
     {
         ok = (st.d2d || forcedGdi) && st.frames > 100 && cbAt >= expectCb - 0.05 && cbAt < expectCb + 0.5 && doneAt > cbAt && doneAt < expectCb + tp.transitionDur + 0.6;
+    }
+    // 表題欄（W2-BS0 / G48）: 本番の経路（SplashScreen のスレッドが組んだ図番・GPU 行・シーン名）を JSON に出して検査する。
+    //   図番 = UN-<版>、GPU 行 = 名前と Driver（WARP は "WARP · Driver —"）、シーン名 = SetProjectInfo の値、ドライバ版の取得は 5 ms 未満、個人情報なし
+    if (gaugeStyle)
+    {
+        const sp::TitleBlockSnapshot tb = sp::GetTitleBlockSnapshotForTest();
+        const std::wstring expectNo = sp::DrawingNumberFromVersion(sp::Utf8ToWide(kEngineVersion));
+        const std::wstring gpuLine = tb.verLines.size() >= 2 ? tb.verLines[1] : std::wstring();
+        const bool noOk = tb.valid && tb.drawingNo.rfind(L"UN-", 0) == 0 && tb.drawingNo == expectNo;
+        const bool gpuOk = !gpuLine.empty() && gpuLine.find(L"Driver ") != std::wstring::npos &&
+                           (tb.warp ? gpuLine == L"WARP · Driver —" : (!tb.adapterName.empty() && gpuLine.rfind(tb.adapterName, 0) == 0));
+        const bool sceneOk = tb.sceneName == kSelftestScene;
+        const bool timeOk = tb.driverQueryMs < 5.0;
+        const bool privOk = !ContainsPersonalInfo(tb.verLines);
+        nlohmann::json j;
+        j["drawingNo"] = WideToUtf8Local(tb.drawingNo);
+        j["expectedDrawingNo"] = WideToUtf8Local(expectNo);
+        nlohmann::json vl = nlohmann::json::array();
+        for (const auto& l : tb.verLines) vl.push_back(WideToUtf8Local(l));
+        j["verLines"] = vl;
+        j["gpuLine"] = WideToUtf8Local(gpuLine);
+        j["adapterName"] = WideToUtf8Local(tb.adapterName);
+        j["warp"] = tb.warp;
+        j["sceneName"] = WideToUtf8Local(tb.sceneName);
+        j["driverQueryMs"] = tb.driverQueryMs;
+        j["checks"] = { {"drawingNo", noOk}, {"gpuLine", gpuOk}, {"sceneName", sceneOk}, {"driverQueryUnder5ms", timeOk}, {"noPersonalInfo", privOk} };
+        std::ofstream jf(dir / "selftest.json", std::ios::binary);
+        jf << j.dump(2) << "\n";
+        log << "title block: drawingNo=" << j["drawingNo"].get<std::string>() << " gpu=" << j["gpuLine"].get<std::string>()
+            << " scene=" << j["sceneName"].get<std::string>() << " driverQueryMs=" << tb.driverQueryMs
+            << " checks(no/gpu/scene/time/priv)=" << noOk << gpuOk << sceneOk << timeOk << privOk << "\n";
+        ok = ok && noOk && gpuOk && sceneOk && timeOk && privOk;
     }
     // 700ms 固まっている間も描画が続いていたか（フレーム数が 60fps 相当なら止まっていない）
     ok = ok && static_cast<double>(before.frames) > 60.0 * 0.8 * (initElapsed - 0.3);

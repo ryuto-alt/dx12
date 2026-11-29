@@ -34,6 +34,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "core/SplashProgress.h"
 #include "core/SplashRenderer.h"
 #include "core/SplashSequencer.h"
+#include "core/SplashTitleBlock.h"
 
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "dwmapi.lib")
@@ -43,6 +44,10 @@ namespace dx12e
 namespace
 {
 namespace sp = splash;
+
+// --splash-selftest 用の表題欄の写し（SetTestNoShow(true) のときだけ置く）
+std::mutex gTitleBlockMu;
+sp::TitleBlockSnapshot gTitleBlock;
 
 // ---------------------------------------------------------------- スレッド間の共有状態
 
@@ -554,6 +559,20 @@ DWORD WINAPI SplashThread(LPVOID)
             ginfo.sceneName = g.sceneName;
             if (!g.projectName.empty()) ginfo.projectName = g.projectName;
         }
+        if (gauge && g.testNoShow.load())
+        {
+            // --splash-selftest の検査用（本番では置かない）。スレッド内で組んだ表題欄の写しを渡す
+            sp::TitleBlockSnapshot snap;
+            snap.valid = true;
+            snap.drawingNo = ginfo.drawingNo;
+            snap.verLines = ginfo.verLines;
+            snap.sceneName = ginfo.sceneName;
+            snap.adapterName = gsurf->AdapterName();
+            snap.warp = gsurf->UsedWarp();
+            snap.driverQueryMs = gsurf->DriverQueryMs();
+            std::lock_guard<std::mutex> lk(gTitleBlockMu);
+            gTitleBlock = std::move(snap);
+        }
         const double finishAt = g.finishAt.load();
         const bool finishReq = finishAt >= 0.0;
         const sp::CalibrateEvents& ev = sp::DefaultCalibrateEvents();
@@ -840,7 +859,15 @@ void SplashScreen::StopSound()
 
 void SplashScreen::SetTestNoShow(bool on) { S().testNoShow.store(on); }
 
-namespace splash { void RequestSplashSkip() { S().skipReq.store(true); } }
+namespace splash
+{
+void RequestSplashSkip() { S().skipReq.store(true); }
+TitleBlockSnapshot GetTitleBlockSnapshotForTest()
+{
+    std::lock_guard<std::mutex> lk(gTitleBlockMu);
+    return gTitleBlock;
+}
+}
 
 SplashScreen::TestStats SplashScreen::GetTestStats()
 {
