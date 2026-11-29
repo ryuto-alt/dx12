@@ -1,5 +1,5 @@
 {
-  "_comment": "temporal_metrics.mjs の撮影手順（シーンごと）。座標・領域は 0..1 の画面の割合。数値の判定（合否）はここに置かない（PI-03 / PI-05 などの受け入れは各項目が持つ）。動かす対象の名前は tests/golden/projects/post_image/gen_scenes.mjs と対。",
+  "_comment": "temporal_metrics.mjs の撮影手順（シーンごと）。座標・領域は 0..1 の画面の割合。数値の判定（合否）はここに置かない（PI-03 / PI-05 などの受け入れは各項目が持つ）。動かす対象の名前は tests/golden/projects/post_image/gen_scenes.mjs と対。 段階の kind（省略時は段階名）: flicker = 静止カメラのちらつき / ghost = 出して消した後の残光 / ssim = カット直後の収束 / trail = 動く（または固定した）粒子を消した後の尾のエネルギー。taa_torture_fx は taa_torture のゴールデンを変えないための別シーン（entry.from でカメラと入口を借りる）。",
   "common": {
     "dt": 0.016666668,
     "warmupFrames": 60,
@@ -205,6 +205,165 @@
           "taa": {
             "enabled": true
           }
+        }
+      }
+    },
+    "taa_torture_fx": {
+      "entry": {
+        "from": "taa_torture",
+        "scene": "scenes/taa_torture_fx.json"
+      },
+      "phases": {
+        "flicker": {
+          "_comment": "静止カメラ。右の縞（静止した細い縦縞）の領域のちらつき。柵は回し続け（遮蔽解除の負荷）、ゴースト用の球は隠す",
+          "frames": 32,
+          "region": [
+            0.62,
+            0.36,
+            0.76,
+            0.52
+          ],
+          "hide": [
+            "GhostOrb"
+          ],
+          "drive": {
+            "entity": "FenceHub",
+            "rotationPerFrame": [
+              0,
+              3,
+              0
+            ]
+          }
+        },
+        "ghost": {
+          "_comment": "球が見えている状態から、visibleFrames 枚目の後に消す。消えた後の残光のエネルギーを測る。柵は止める",
+          "visibleFrames": 12,
+          "afterFrames": 24,
+          "region": [
+            0.4,
+            0.3,
+            0.6,
+            0.6
+          ],
+          "entity": "GhostOrb",
+          "hiddenPosition": [
+            0,
+            -50,
+            0
+          ],
+          "visiblePosition": [
+            0,
+            1.2,
+            2.0
+          ]
+        },
+        "ssim": {
+          "_comment": "カメラのカット（別のカメラ位置へ飛ばす）の直後から、収束した絵（最後の refCount 枚の平均）とのマスク内 SSIM",
+          "frames": 24,
+          "refCount": 4,
+          "region": [
+            0,
+            0,
+            1,
+            1
+          ],
+          "cut": {
+            "position": [
+              3.0,
+              1.6,
+              -4.0
+            ],
+            "target": [
+              -0.5,
+              1.1,
+              1.0
+            ]
+          }
+        },
+        "thin_wire": {
+          "_comment": "静止カメラ。左の金網（縦 25・横 19 本、太さ 0.012 m）と、その上を横切る電線 3 本のちらつき。細い形状が TAA（や FSR / TAAU）でちぎれて明滅しないかを見る。FLIP は BD-B7 側が参照（renderScale 2.0 の蓄積）と比べる。region は左 3 割（金網の x -6.5〜-3.5 と電線の左半分）",
+          "kind": "flicker",
+          "frames": 32,
+          "region": [
+            0.03,
+            0.2,
+            0.32,
+            0.66
+          ]
+        },
+        "particle_trail": {
+          "_comment": "動く加算の粒子の放出器 TrailEmitter を空の手前で moveFrames 枚だけ動かしてから消し（hiddenPosition へ退避し、同じステップで粒子も初期へ戻す）、消えた後の afterFrames 枚の尾のエネルギーを測る。他の粒子源（Sparks / Ember / GhostOrb / FenceHub）は退避する。時刻はすべて固定 dt のステップ",
+          "kind": "trail",
+          "entity": "TrailEmitter",
+          "moveFrames": 12,
+          "afterFrames": 24,
+          "bgCount": 4,
+          "peakWindow": 4,
+          "path": {
+            "start": [
+              -1.6,
+              2.4,
+              -0.5
+            ],
+            "perFrame": [
+              0.2,
+              0,
+              0
+            ]
+          },
+          "hiddenPosition": [
+            0,
+            -50,
+            0
+          ],
+          "hide": [
+            "Sparks",
+            "Ember",
+            "GhostOrb",
+            "FenceHub"
+          ],
+          "resetParticles": true,
+          "region": [
+            0.22,
+            0.08,
+            0.7,
+            0.44
+          ]
+        },
+        "particle_trail_fx": {
+          "_comment": "UnoFX の焚き火 Campfire を visiblePosition に置き、vfx_seek で時刻 t（秒）に固定したまま moveFrames 枚撮ってから、退避して vfx_seek で 0 秒へ戻して粒を消し（静止した絵の TAA の尾）、afterFrames 枚の尾を測る",
+          "kind": "trail",
+          "entity": "Campfire",
+          "moveFrames": 12,
+          "afterFrames": 24,
+          "bgCount": 4,
+          "peakWindow": 4,
+          "visiblePosition": [
+            0,
+            0.05,
+            -1.0
+          ],
+          "vfxSeek": {
+            "t": 2.0
+          },
+          "hiddenPosition": [
+            0,
+            -50,
+            0
+          ],
+          "hide": [
+            "Sparks",
+            "Ember",
+            "GhostOrb",
+            "FenceHub"
+          ],
+          "resetParticles": true,
+          "region": [
+            0.33,
+            0.45,
+            0.67,
+            0.88
+          ]
         }
       }
     }

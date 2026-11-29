@@ -1,0 +1,4958 @@
+{
+  "skybox": {
+    "iblIntensity": 1,
+    "skyboxIntensity": 1,
+    "drawSkybox": true
+  },
+  "entities": [
+    {
+      "name": "Sun",
+      "directionalLight": {
+        "direction": [
+          -0.35,
+          -0.7,
+          0.4
+        ],
+        "color": [
+          1,
+          0.97,
+          0.9
+        ],
+        "intensity": 4,
+        "ambient": 0
+      },
+      "transform": {
+        "position": [
+          0,
+          12,
+          0
+        ],
+        "rotation": [
+          55,
+          -30,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "Ground",
+      "primitive": "plane",
+      "primitiveSize": 40,
+      "color": [
+        0.35,
+        0.35,
+        0.37
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.85
+      },
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "Stripe_0",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -3.9,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_1",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -3.6999999999999997,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_2",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -3.5,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_3",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -3.3,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_4",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -3.0999999999999996,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_5",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -2.9,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_6",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -2.6999999999999997,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_7",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -2.5,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_8",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -2.3,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_9",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -2.0999999999999996,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_10",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -1.9,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_11",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -1.6999999999999997,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_12",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -1.4999999999999996,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_13",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -1.2999999999999998,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_14",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -1.0999999999999996,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_15",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -0.8999999999999999,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_16",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -0.6999999999999997,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_17",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -0.49999999999999956,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_18",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -0.2999999999999998,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_19",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          -0.09999999999999964,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_20",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          0.10000000000000009,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_21",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          0.30000000000000027,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_22",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          0.5000000000000004,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_23",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          0.7000000000000006,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_24",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          0.9000000000000008,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_25",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          1.1,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_26",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          1.3000000000000003,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_27",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          1.5000000000000004,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_28",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          1.7000000000000006,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_29",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          1.9000000000000008,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_30",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          2.1,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_31",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          2.3000000000000003,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_32",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          2.5000000000000004,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_33",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          2.7000000000000006,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_34",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          2.900000000000001,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_35",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          3.1,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_36",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          3.3000000000000003,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_37",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          3.5000000000000004,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_38",
+      "primitive": "box",
+      "color": [
+        0.05,
+        0.05,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          3.7000000000000006,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "Stripe_39",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.9,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      "transform": {
+        "position": [
+          3.900000000000001,
+          1,
+          4.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.03,
+          2,
+          0.03
+        ]
+      }
+    },
+    {
+      "name": "FenceHub",
+      "transform": {
+        "position": [
+          -1.4,
+          0,
+          1
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "Bar_0",
+      "primitive": "box",
+      "color": [
+        0.85,
+        0.8,
+        0.7
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5
+      },
+      "transform": {
+        "position": [
+          0.9,
+          1,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.025,
+          2,
+          0.025
+        ]
+      },
+      "parent": 42
+    },
+    {
+      "name": "Bar_1",
+      "primitive": "box",
+      "color": [
+        0.85,
+        0.8,
+        0.7
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5
+      },
+      "transform": {
+        "position": [
+          0.7794228634059949,
+          1,
+          0.44999999999999996
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.025,
+          2,
+          0.025
+        ]
+      },
+      "parent": 42
+    },
+    {
+      "name": "Bar_2",
+      "primitive": "box",
+      "color": [
+        0.85,
+        0.8,
+        0.7
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5
+      },
+      "transform": {
+        "position": [
+          0.4500000000000001,
+          1,
+          0.7794228634059948
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.025,
+          2,
+          0.025
+        ]
+      },
+      "parent": 42
+    },
+    {
+      "name": "Bar_3",
+      "primitive": "box",
+      "color": [
+        0.85,
+        0.8,
+        0.7
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5
+      },
+      "transform": {
+        "position": [
+          5.5109105961630896e-17,
+          1,
+          0.9
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.025,
+          2,
+          0.025
+        ]
+      },
+      "parent": 42
+    },
+    {
+      "name": "Bar_4",
+      "primitive": "box",
+      "color": [
+        0.85,
+        0.8,
+        0.7
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5
+      },
+      "transform": {
+        "position": [
+          -0.4499999999999998,
+          1,
+          0.7794228634059949
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.025,
+          2,
+          0.025
+        ]
+      },
+      "parent": 42
+    },
+    {
+      "name": "Bar_5",
+      "primitive": "box",
+      "color": [
+        0.85,
+        0.8,
+        0.7
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5
+      },
+      "transform": {
+        "position": [
+          -0.7794228634059949,
+          1,
+          0.44999999999999996
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.025,
+          2,
+          0.025
+        ]
+      },
+      "parent": 42
+    },
+    {
+      "name": "Bar_6",
+      "primitive": "box",
+      "color": [
+        0.85,
+        0.8,
+        0.7
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5
+      },
+      "transform": {
+        "position": [
+          -0.9,
+          1,
+          1.1021821192326179e-16
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.025,
+          2,
+          0.025
+        ]
+      },
+      "parent": 42
+    },
+    {
+      "name": "Bar_7",
+      "primitive": "box",
+      "color": [
+        0.85,
+        0.8,
+        0.7
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5
+      },
+      "transform": {
+        "position": [
+          -0.7794228634059948,
+          1,
+          -0.4500000000000001
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.025,
+          2,
+          0.025
+        ]
+      },
+      "parent": 42
+    },
+    {
+      "name": "Bar_8",
+      "primitive": "box",
+      "color": [
+        0.85,
+        0.8,
+        0.7
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5
+      },
+      "transform": {
+        "position": [
+          -0.4500000000000004,
+          1,
+          -0.7794228634059946
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.025,
+          2,
+          0.025
+        ]
+      },
+      "parent": 42
+    },
+    {
+      "name": "Bar_9",
+      "primitive": "box",
+      "color": [
+        0.85,
+        0.8,
+        0.7
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5
+      },
+      "transform": {
+        "position": [
+          -1.6532731788489269e-16,
+          1,
+          -0.9
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.025,
+          2,
+          0.025
+        ]
+      },
+      "parent": 42
+    },
+    {
+      "name": "Bar_10",
+      "primitive": "box",
+      "color": [
+        0.85,
+        0.8,
+        0.7
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5
+      },
+      "transform": {
+        "position": [
+          0.4500000000000001,
+          1,
+          -0.7794228634059948
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.025,
+          2,
+          0.025
+        ]
+      },
+      "parent": 42
+    },
+    {
+      "name": "Bar_11",
+      "primitive": "box",
+      "color": [
+        0.85,
+        0.8,
+        0.7
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5
+      },
+      "transform": {
+        "position": [
+          0.7794228634059945,
+          1,
+          -0.4500000000000004
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.025,
+          2,
+          0.025
+        ]
+      },
+      "parent": 42
+    },
+    {
+      "name": "Sparks",
+      "transform": {
+        "position": [
+          1.8,
+          0.3,
+          1
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "particleEmitter": {
+        "kind": 3,
+        "blend": 0,
+        "rate": 160,
+        "dir": [
+          0,
+          1,
+          0
+        ],
+        "spread": 0.55,
+        "speed": 9,
+        "speedVar": 0.5,
+        "size": 0.05,
+        "sizeEnd": 0.01,
+        "life": 0.7,
+        "lifeVar": 0.3,
+        "color": [
+          1,
+          0.75,
+          0.35
+        ],
+        "colorEnd": [
+          1,
+          0.2,
+          0.05
+        ],
+        "intensity": 10,
+        "gravity": -9,
+        "drag": 0.4,
+        "stretch": 0.12,
+        "looping": true,
+        "playOnStart": true,
+        "gpu": false
+      }
+    },
+    {
+      "name": "Ember",
+      "primitive": "sphere",
+      "primitiveSize": 0.05,
+      "color": [
+        0.02,
+        0.02,
+        0.02
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5,
+        "emissiveColor": [
+          1,
+          0.6,
+          0.25
+        ],
+        "emissiveIntensity": 30
+      },
+      "transform": {
+        "position": [
+          0.4,
+          1.6,
+          1
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "GhostOrb",
+      "primitive": "sphere",
+      "primitiveSize": 0.25,
+      "color": [
+        0.02,
+        0.02,
+        0.02
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5,
+        "emissiveColor": [
+          1,
+          0.9,
+          0.7
+        ],
+        "emissiveIntensity": 12
+      },
+      "transform": {
+        "position": [
+          0,
+          1.2,
+          2
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "TrailEmitter",
+      "transform": {
+        "position": [
+          0,
+          -50,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "particleEmitter": {
+        "kind": 0,
+        "blend": 0,
+        "rate": 240,
+        "dir": [
+          0,
+          1,
+          0
+        ],
+        "spread": 0.35,
+        "speed": 0.4,
+        "speedVar": 0.3,
+        "size": 0.14,
+        "sizeEnd": 0.03,
+        "life": 0.35,
+        "lifeVar": 0.1,
+        "color": [
+          0.45,
+          0.85,
+          1
+        ],
+        "colorEnd": [
+          0.1,
+          0.25,
+          1
+        ],
+        "intensity": 6,
+        "gravity": 0,
+        "drag": 1,
+        "stretch": 0,
+        "looping": true,
+        "playOnStart": true,
+        "gpu": false
+      }
+    },
+    {
+      "name": "Campfire",
+      "transform": {
+        "position": [
+          0,
+          -50,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "vfx": {
+        "asset": "engine/vfx2/presets/p_campfire.uvfx"
+      }
+    },
+    {
+      "name": "WireMesh",
+      "transform": {
+        "position": [
+          -5,
+          0.1,
+          2.5
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "WireMesh_V_0",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          -1.5,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_1",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          -1.375,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_2",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          -1.25,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_3",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          -1.125,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_4",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          -1,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_5",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          -0.875,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_6",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          -0.75,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_7",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          -0.625,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_8",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          -0.5,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_9",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          -0.375,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_10",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          -0.25,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_11",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          -0.125,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_12",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_13",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0.125,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_14",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0.25,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_15",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0.375,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_16",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0.5,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_17",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0.625,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_18",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0.75,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_19",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0.875,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_20",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          1,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_21",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          1.125,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_22",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          1.25,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_23",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          1.375,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_V_24",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          1.5,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.012,
+          2.4,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_0",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_1",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          0.13333333333333333,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_2",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          0.26666666666666666,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_3",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          0.4,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_4",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          0.5333333333333333,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_5",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          0.6666666666666666,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_6",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          0.8,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_7",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          0.9333333333333333,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_8",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          1.0666666666666667,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_9",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          1.2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_10",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          1.3333333333333333,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_11",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          1.4666666666666666,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_12",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          1.6,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_13",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          1.7333333333333334,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_14",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          1.8666666666666667,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_15",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          2,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_16",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          2.1333333333333333,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_17",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          2.2666666666666666,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "WireMesh_H_18",
+      "primitive": "box",
+      "color": [
+        0.16,
+        0.16,
+        0.18
+      ],
+      "material": {
+        "metallic": 0.8,
+        "roughness": 0.4
+      },
+      "transform": {
+        "position": [
+          0,
+          2.4,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 60
+    },
+    {
+      "name": "PowerLine",
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "PowerLine_0_0",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -8.5,
+          3.8580246913580245,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          -4.798763741606775
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_0_1",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -7.5,
+          3.7790123456790123,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          -4.236394799058834
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_0_2",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -6.5,
+          3.7098765432098766,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          -3.673206950172878
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_0_3",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -5.5,
+          3.6506172839506172,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          -3.1093074509352454
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_0_4",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -4.5,
+          3.6012345679012343,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          -2.544804379813112
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_0_5",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -3.5,
+          3.5617283950617282,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          -1.979806515293487
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_0_6",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -2.5,
+          3.5320987654320986,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          -1.4144232114021615
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_0_7",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -1.5,
+          3.5123456790123457,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          -0.8487642715535759
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_0_8",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -0.5,
+          3.5024691358024693,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          -0.2829398210940682
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_0_9",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          0.5,
+          3.5024691358024693,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          0.2829398210940682
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_0_10",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          1.5,
+          3.5123456790123457,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          0.8487642715535759
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_0_11",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          2.5,
+          3.5320987654320986,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          1.4144232114021615
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_0_12",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          3.5,
+          3.5617283950617282,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          1.979806515293487
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_0_13",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          4.5,
+          3.6012345679012343,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          2.544804379813112
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_0_14",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          5.5,
+          3.6506172839506172,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          3.1093074509352454
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_0_15",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          6.5,
+          3.7098765432098766,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          3.673206950172878
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_0_16",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          7.5,
+          3.7790123456790123,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          4.236394799058834
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_0_17",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          8.5,
+          3.8580246913580245,
+          4.7
+        ],
+        "rotation": [
+          0,
+          0,
+          4.798763741606775
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_0",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -8.5,
+          3.7380246913580244,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          -4.798763741606775
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_1",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -7.5,
+          3.6590123456790122,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          -4.236394799058834
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_2",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -6.5,
+          3.5898765432098765,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          -3.673206950172878
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_3",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -5.5,
+          3.530617283950617,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          -3.1093074509352454
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_4",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -4.5,
+          3.481234567901234,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          -2.544804379813112
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_5",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -3.5,
+          3.441728395061728,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          -1.979806515293487
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_6",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -2.5,
+          3.4120987654320984,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          -1.4144232114021615
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_7",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -1.5,
+          3.3923456790123456,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          -0.8487642715535759
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_8",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -0.5,
+          3.382469135802469,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          -0.2829398210940682
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_9",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          0.5,
+          3.382469135802469,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          0.2829398210940682
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_10",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          1.5,
+          3.3923456790123456,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          0.8487642715535759
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_11",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          2.5,
+          3.4120987654320984,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          1.4144232114021615
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_12",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          3.5,
+          3.441728395061728,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          1.979806515293487
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_13",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          4.5,
+          3.481234567901234,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          2.544804379813112
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_14",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          5.5,
+          3.530617283950617,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          3.1093074509352454
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_15",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          6.5,
+          3.5898765432098765,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          3.673206950172878
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_16",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          7.5,
+          3.6590123456790122,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          4.236394799058834
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_1_17",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          8.5,
+          3.7380246913580244,
+          4.9
+        ],
+        "rotation": [
+          0,
+          0,
+          4.798763741606775
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_0",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -8.5,
+          3.6180246913580243,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          -4.798763741606775
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_1",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -7.5,
+          3.539012345679012,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          -4.236394799058834
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_2",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -6.5,
+          3.4698765432098764,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          -3.673206950172878
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_3",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -5.5,
+          3.410617283950617,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          -3.1093074509352454
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_4",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -4.5,
+          3.361234567901234,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          -2.544804379813112
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_5",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -3.5,
+          3.3217283950617285,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          -1.979806515293487
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_6",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -2.5,
+          3.2920987654320983,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          -1.4144232114021615
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_7",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -1.5,
+          3.2723456790123455,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          -0.8487642715535759
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_8",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          -0.5,
+          3.262469135802469,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          -0.2829398210940682
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_9",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          0.5,
+          3.262469135802469,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          0.2829398210940682
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_10",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          1.5,
+          3.2723456790123455,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          0.8487642715535759
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_11",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          2.5,
+          3.2920987654320983,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          1.4144232114021615
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_12",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          3.5,
+          3.3217283950617285,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          1.979806515293487
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_13",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          4.5,
+          3.361234567901234,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          2.544804379813112
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_14",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          5.5,
+          3.410617283950617,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          3.1093074509352454
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_15",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          6.5,
+          3.4698765432098764,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          3.673206950172878
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_16",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          7.5,
+          3.539012345679012,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          4.236394799058834
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    },
+    {
+      "name": "PowerLine_2_17",
+      "primitive": "box",
+      "color": [
+        0.12,
+        0.12,
+        0.14
+      ],
+      "material": {
+        "metallic": 0.7,
+        "roughness": 0.45
+      },
+      "transform": {
+        "position": [
+          8.5,
+          3.6180246913580243,
+          5.1000000000000005
+        ],
+        "rotation": [
+          0,
+          0,
+          4.798763741606775
+        ],
+        "scale": [
+          1.02,
+          0.012,
+          0.012
+        ]
+      },
+      "parent": 105
+    }
+  ],
+  "shadows": true,
+  "taa": {
+    "enabled": true,
+    "sampleCount": 8,
+    "feedbackMin": 0.88,
+    "feedbackMax": 0.97,
+    "varianceGamma": 1,
+    "jitterScale": 1
+  }
+}
