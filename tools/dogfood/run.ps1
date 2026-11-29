@@ -21,7 +21,7 @@
   - -DryRun: 検査と起動コマンドの表示だけ（エンジンは起動しない）。
 #>
 param(
-    [Parameter(Mandatory)][ValidateSet('w05', 'w1')][string]$Wave,
+    [Parameter(Mandatory)][ValidateSet('w05', 'w1', 'w2')][string]$Wave,
     [ValidateSet('start', 'restart', 'stop', 'kill', 'idle_exit', 'run', 'status')][string]$Action = 'start',
     [string]$Project = '',
     [double]$Dpi = 0,

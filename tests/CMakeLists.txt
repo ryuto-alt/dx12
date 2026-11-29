@@ -1544,6 +1544,12 @@ set_tests_properties(SplashAvPyTests PROPERTIES
     TIMEOUT 900)
 # ==== lane-D end ====
 
+# ==== lane-D:p begin ====
+# ==== lane-D:p end ====
+
+# ==== lane-D:s begin ====
+# ==== lane-D:s end ====
+
 # 頂点スカルプト（素体生成 / 溶接・隣接 / 各ブラシ / 法線の部分再計算 / 対称 / .smsh 往復）テスト。
 # SculptMesh.cpp も純ロジック（重み関数とノイズだけ TerrainBrush と共有）なので、
 # TerrainTests と同じくライブラリをリンクせず直接ビルドする。

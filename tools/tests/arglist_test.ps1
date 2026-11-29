@@ -22,6 +22,10 @@ Assert-That ((J (ConvertTo-DxArgList '300,800')) -eq '300,800') 'bare list stays
 Assert-That ((J (ConvertTo-DxArgList '--n,-5')) -eq '--n|-5') 'negative number is a value, not a flag'
 Assert-That ((J (ConvertTo-DxArgList @('--splash-skip-at', '300,800,1200'))) -eq '--splash-skip-at|300,800,1200') 'real array: elements untouched'
 Assert-That ((@(ConvertTo-DxArgList @('--a', 'x,y', '--b'))).Count -eq 3) 'real array: count preserved'
+Assert-That ((J (ConvertTo-DxArgList '--a --b')) -eq '--a|--b') 'single string with a space: 2 args'
+Assert-That ((J (ConvertTo-DxArgList '--p "C:\x y\z" --q')) -eq '--p|C:\x y\z|--q') 'quoted value with a space stays 1 arg'
+Assert-That ((J (ConvertTo-DxArgList '--splash-skip-at 300,800,1200 --x')) -eq '--splash-skip-at|300,800,1200|--x') 'space-separated flag with a comma list value'
+Assert-That ((@(ConvertTo-DxArgList @('--a b', '--c'))).Count -eq 2) 'real array: elements are not split on spaces'
 Assert-That ((J (ConvertTo-DxProcessArgs @('--p', 'C:\a b\c', '1,2'))) -eq '--p|"C:\a b\c"|1,2') 'process args quote only whitespace'
 
 Write-Host '(b) pwsh -File delivery'

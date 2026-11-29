@@ -1,0 +1,393 @@
+{
+  "_comment": "ドッグフードの判定の台帳。チェックの judge 手順の ref が指す。数値の合否はここが指す既存のテスト・スクリプトの判定関数が決める（チェックリストにも TS にも期待値を書かない）。item を持つ行は、その項目がマージされるまで実体が無くてよい。",
+  "judges": {
+    "yellow_check": {
+      "kind": "script",
+      "target": "tools/splash_golden.py",
+      "symbol": "check_yellow",
+      "run": "python -X utf8 -I tools/splash_golden.py yellow <png...> --mode <boot|edit|play>",
+      "limits": "tools/splash_av_limits.json"
+    },
+    "splash_av": {
+      "kind": "script",
+      "target": "tools/check_splash_av.py",
+      "symbol": "def run",
+      "run": "python -X utf8 -I tools/check_splash_av.py <dump dir> ...",
+      "limits": "tools/splash_av_limits.json",
+      "engine": true
+    },
+    "splash_material_compare": {
+      "kind": "script",
+      "target": "tools/splash_material_compare.py",
+      "run": "python -X utf8 -I tools/splash_material_compare.py ...",
+      "item": "BD-B8"
+    },
+    "temporal_metrics": {
+      "kind": "script",
+      "target": "tools/bench/temporal_metrics.mjs",
+      "run": "node tools/bench/temporal_metrics.mjs --scene <scene> --phase <phases> --repeat 2",
+      "limits": "tools/bench/temporal_metrics.scenarios.json",
+      "engine": true
+    },
+    "vfx_shimmer": {
+      "kind": "script",
+      "target": "tools/bench/vfx_shimmer.mjs",
+      "run": "node tools/bench/vfx_shimmer.mjs ...",
+      "limits": "tools/bench/vfx_shimmer.limits.json",
+      "engine": true
+    },
+    "golden_bitexact": {
+      "kind": "script",
+      "target": "tools/bench/golden.mjs",
+      "run": "pwsh tools/kit.ps1 golden-subset <ids>",
+      "engine": true
+    },
+    "resave_check": {
+      "kind": "script",
+      "target": "tools/bench/resave_check.mjs",
+      "run": "node tools/bench/resave_check.mjs --compare <manifest.json> --port <mcp>",
+      "engine": true
+    },
+    "lookdev_check": {
+      "kind": "script",
+      "target": "tools/lookdev_check.ps1",
+      "run": "pwsh tools/lookdev_check.ps1 -Only <scene> -Port <mcp>",
+      "engine": true
+    },
+    "feature_coverage": {
+      "kind": "script",
+      "target": "tools/mcp-server/scripts/feature_coverage.mjs",
+      "run": "node tools/mcp-server/scripts/feature_coverage.mjs --check"
+    },
+    "parity_lighting_eval": {
+      "kind": "script",
+      "target": "tools/parity/lighting_eval.ps1",
+      "run": "pwsh tools/parity/lighting_eval.ps1 ...",
+      "engine": true
+    },
+    "shot_review": {
+      "kind": "script",
+      "target": "tools/mcp-server/shotReview.ts",
+      "run": "dx12_shot_review（MCP）。判定は reviewRules.limits.json",
+      "item": "DN1",
+      "limits": "tools/mcp-server/reviewRules.limits.json",
+      "engine": true
+    },
+    "vfx_preview_tx": {
+      "kind": "script",
+      "target": "tools/mcp-server/vfxPreviewTx.test.ts",
+      "run": "node tools/mcp-server/vfxPreviewTx.test.ts"
+    },
+    "license_audit": {
+      "kind": "script",
+      "target": "tools/license_audit.py",
+      "run": "python -X utf8 -I tools/license_audit.py",
+      "item": "DN3"
+    },
+    "fetch_kit": {
+      "kind": "script",
+      "target": "tools/fetch_kit.py",
+      "run": "python -X utf8 -I tools/fetch_kit.py",
+      "item": "DN3"
+    },
+    "vfx_bake_pytest": {
+      "kind": "script",
+      "target": "tools/vfx_bake/tests",
+      "run": "python -X utf8 -I -m pytest tools/vfx_bake/tests"
+    },
+    "vfx_bake_verify": {
+      "kind": "script",
+      "target": "tools/vfx_bake",
+      "run": "python -X utf8 -I tools/vfx_bake/<bake>.py --verify",
+      "item": "DN4"
+    },
+    "vfx_preset_all_seek": {
+      "kind": "script",
+      "target": "tools/mcp-server/toolset/vfx.ts",
+      "run": "vfx_place → vfx_seek を DN5 の 7 種で順に呼び、写った画素を数える（shot_review の判定と同じ関数）",
+      "item": "DN5",
+      "engine": true
+    },
+    "vfx_library_count": {
+      "kind": "script",
+      "target": "tools/mcp-server/toolset/vfx.ts",
+      "run": "dx12_vfx_library の件数を読む（33 件）",
+      "engine": false
+    },
+    "vfx_preset_assets_present": {
+      "kind": "script",
+      "target": "tools/vfx_bake",
+      "run": "プリセットが参照する焼き込みの資産の存在を確かめる",
+      "item": "DN5"
+    },
+    "sfxsynth_pytest": {
+      "kind": "script",
+      "target": "tools/sfxsynth/test_sfxsynth.py",
+      "run": "python -X utf8 -I -m pytest tools/sfxsynth",
+      "item": "NB-B1"
+    },
+    "check_ui_sfx": {
+      "kind": "script",
+      "target": "tools/check_ui_sfx.py",
+      "run": "python -X utf8 -I tools/check_ui_sfx.py",
+      "item": "NB-B5"
+    },
+    "dogfood_regression": {
+      "kind": "script",
+      "target": "tools/dogfood/collect.mjs",
+      "symbol": "validateChecklist",
+      "run": "前の Wave のチェックリストを同じ手順で再実行（checklists/<wave>.json）"
+    },
+    "mcp_capture_bytes": {
+      "kind": "script",
+      "target": "tools/mcp-server/toolset/capture.ts",
+      "run": "4 視点の撮影の合計バイトを数える",
+      "item": "A13",
+      "engine": true
+    },
+    "shadow_cache_diff": {
+      "kind": "script",
+      "target": "tools/bench/golden.mjs",
+      "run": "キャッシュ ON / OFF の差の画素の比（imageDiff）",
+      "item": "C5",
+      "engine": true
+    },
+    "shadow_contrast": {
+      "kind": "script",
+      "target": "tools/bench/lib/imageDiff.mjs",
+      "run": "窓の光芒の影のコントラストの比",
+      "item": "C7",
+      "engine": true
+    },
+    "pso_cache_ab": {
+      "kind": "script",
+      "target": "tools/mcp-server/toolset/diag.ts",
+      "run": "perf_stats.psoCache の A/B",
+      "item": "CF1",
+      "engine": true
+    },
+    "vram_dxgi_compare": {
+      "kind": "script",
+      "target": "tools/mcp-server/toolset/diag.ts",
+      "run": "get_vram_budget と DXGI の比較",
+      "item": "CF3",
+      "engine": true
+    },
+    "frame_time_distribution": {
+      "kind": "script",
+      "target": "tools/scorecard/capture_engine.mjs",
+      "run": "フレーム間隔の分布",
+      "engine": true
+    },
+    "d3d_debug_errors": {
+      "kind": "script",
+      "target": "tools/mcp-server/toolset/diag.ts",
+      "run": "dx12_engine.log のデバッグレイヤーのエラー行を数える",
+      "engine": true
+    },
+    "ctest_undo_guid": {
+      "kind": "ctest",
+      "target": "undo_guid",
+      "run": "pwsh tools/ctest.ps1 -R undo_guid",
+      "item": "A3"
+    },
+    "ctest_inspector_registry": {
+      "kind": "ctest",
+      "target": "inspector_registry",
+      "run": "pwsh tools/ctest.ps1 -R inspector_registry",
+      "item": "A8"
+    },
+    "ctest_mcp_image_encode": {
+      "kind": "ctest",
+      "target": "mcp_image_encode",
+      "run": "pwsh tools/ctest.ps1 -R mcp_image_encode",
+      "item": "A13"
+    },
+    "ctest_editor_sfx_logic": {
+      "kind": "ctest",
+      "target": "editor_sfx_logic",
+      "run": "pwsh tools/ctest.ps1 -R editor_sfx_logic",
+      "item": "BD-B6"
+    },
+    "ctest_splash_gauge_tokens": {
+      "kind": "ctest",
+      "target": "SplashGaugeTokens",
+      "run": "pwsh tools/ctest.ps1 -R SplashGaugeTokens",
+      "item": "BD-B1"
+    },
+    "ctest_taau_math": {
+      "kind": "ctest",
+      "target": "taau_math",
+      "run": "pwsh tools/ctest.ps1 -R taau_math",
+      "item": "BD-B7"
+    },
+    "ctest_vfx_collision": {
+      "kind": "ctest",
+      "target": "vfx_collision",
+      "run": "pwsh tools/ctest.ps1 -R vfx_collision",
+      "item": "D1"
+    },
+    "ctest_vfx_sort": {
+      "kind": "ctest",
+      "target": "vfx_sort",
+      "run": "pwsh tools/ctest.ps1 -R vfx_sort",
+      "item": "D2"
+    },
+    "ctest_vfx_lowres_math": {
+      "kind": "ctest",
+      "target": "vfx_lowres_math",
+      "run": "pwsh tools/ctest.ps1 -R vfx_lowres_math",
+      "item": "D3"
+    },
+    "ctest_scene_settings_v2": {
+      "kind": "ctest",
+      "target": "scene_settings_v2",
+      "run": "pwsh tools/ctest.ps1 -R scene_settings_v2",
+      "item": "C2"
+    },
+    "ctest_shading_brdf": {
+      "kind": "ctest",
+      "target": "shading_brdf",
+      "run": "pwsh tools/ctest.ps1 -R shading_brdf",
+      "item": "C3"
+    },
+    "ctest_screen_shadow_math": {
+      "kind": "ctest",
+      "target": "screen_shadow_math",
+      "run": "pwsh tools/ctest.ps1 -R screen_shadow_math",
+      "item": "C4"
+    },
+    "ctest_csm_cache": {
+      "kind": "ctest",
+      "target": "csm_cache",
+      "run": "pwsh tools/ctest.ps1 -R csm_cache",
+      "item": "C5"
+    },
+    "ctest_fog_volume": {
+      "kind": "ctest",
+      "target": "fog_volume",
+      "run": "pwsh tools/ctest.ps1 -R fog_volume",
+      "item": "C8"
+    },
+    "ctest_pso_cache": {
+      "kind": "ctest",
+      "target": "pso_cache",
+      "run": "pwsh tools/ctest.ps1 -R pso_cache",
+      "item": "CF1"
+    },
+    "ctest_barrier_batch": {
+      "kind": "ctest",
+      "target": "barrier_batch",
+      "run": "pwsh tools/ctest.ps1 -R barrier_batch",
+      "item": "CF2"
+    },
+    "ctest_swapchain_latency": {
+      "kind": "ctest",
+      "target": "swapchain_latency",
+      "run": "pwsh tools/ctest.ps1 -R swapchain_latency",
+      "item": "CF5"
+    },
+    "ctest_selection_marks_logic": {
+      "kind": "ctest",
+      "target": "selection_marks_logic",
+      "run": "pwsh tools/ctest.ps1 -R selection_marks_logic",
+      "item": "A7"
+    },
+    "ctest_gizmo_overlay_logic": {
+      "kind": "ctest",
+      "target": "gizmo_overlay_logic",
+      "run": "pwsh tools/ctest.ps1 -R gizmo_overlay_logic",
+      "item": "A6b"
+    },
+    "ui_golden_legacy_theme": {
+      "kind": "uitest",
+      "target": "ui_golden_legacy_theme",
+      "run": "pwsh tools/run_ui_tests.ps1 -Only ui_golden_legacy_theme",
+      "item": "A2"
+    },
+    "ui_undo_play_roundtrip": {
+      "kind": "uitest",
+      "target": "undo_play_roundtrip",
+      "run": "pwsh tools/run_ui_tests.ps1 -Only undo_play_roundtrip",
+      "item": "A3"
+    },
+    "ui_undo_history_panel": {
+      "kind": "uitest",
+      "target": "undo_history_panel",
+      "run": "pwsh tools/run_ui_tests.ps1 -Only undo_history_panel",
+      "item": "A4"
+    },
+    "ui_editor_grid": {
+      "kind": "uitest",
+      "target": "editor_grid_ui",
+      "run": "pwsh tools/run_ui_tests.ps1 -Only editor_grid_ui",
+      "item": "A5"
+    },
+    "ui_viewport_icons": {
+      "kind": "uitest",
+      "target": "viewport_icons_ui",
+      "run": "pwsh tools/run_ui_tests.ps1 -Only viewport_icons_ui",
+      "item": "A6"
+    },
+    "ui_inspector_open_all": {
+      "kind": "uitest",
+      "target": "inspector_open_all",
+      "run": "pwsh tools/run_ui_tests.ps1 -Only inspector_open_all"
+    },
+    "ui_token_lint": {
+      "kind": "uitest",
+      "target": "ui_token_lint",
+      "run": "pwsh tools/run_ui_tests.ps1 -Only ui_token_lint",
+      "item": "A9"
+    },
+    "ui_launcher_graphite": {
+      "kind": "uitest",
+      "target": "launcher_graphite",
+      "run": "pwsh tools/run_ui_tests.ps1 -Only launcher_graphite",
+      "item": "A11"
+    },
+    "ui_golden_handoff_3times": {
+      "kind": "uitest",
+      "target": "chrome_handoff",
+      "run": "pwsh tools/run_ui_tests.ps1 -Only chrome_handoff",
+      "item": "A12"
+    },
+    "ui_imgui_find_word": {
+      "kind": "uitest",
+      "target": "imgui_find_word",
+      "run": "pwsh tools/run_ui_tests.ps1 -Only imgui_find_word",
+      "item": "A15"
+    },
+    "ui_window_id_compat": {
+      "kind": "uitest",
+      "target": "window_id_compat",
+      "run": "pwsh tools/run_ui_tests.ps1 -Only window_id_compat",
+      "item": "A10"
+    },
+    "ui_gg_mock_crosscheck": {
+      "kind": "uitest",
+      "target": "gg_mock_crosscheck",
+      "run": "pwsh tools/run_ui_tests.ps1 -Only gg_mock_crosscheck",
+      "item": "A9"
+    },
+    "ui_tool_windows_tabno": {
+      "kind": "uitest",
+      "target": "tool_windows_tabno_test",
+      "run": "pwsh tools/run_ui_tests.ps1 -Only tool_windows_tabno_test",
+      "item": "A9b"
+    },
+    "ui_multiselect_hierarchy": {
+      "kind": "uitest",
+      "target": "multiselect_hierarchy",
+      "run": "pwsh tools/run_ui_tests.ps1 -Only multiselect_hierarchy",
+      "item": "A14"
+    },
+    "rt_blas_compaction": {
+      "kind": "script",
+      "target": "tools/mcp-server/toolset/diag.ts",
+      "run": "get_rt_stats の BLAS のバイト数を compaction の前後で比べる",
+      "item": "CF6",
+      "engine": true
+    }
+  }
+}
