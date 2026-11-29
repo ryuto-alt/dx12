@@ -4,7 +4,7 @@
 #   pwsh -NoProfile -File tools/parity/fog_eval.ps1 --offline                         # エンジン無し(位相関数の積分だけ)
 #   pwsh -NoProfile -File tools/parity/fog_eval.ps1 --from-dir .dx12\parity\fog\<日時>   # 撮影済みから指標だけ再計算
 #   pwsh -NoProfile -File tools/parity/fog_eval.ps1 --compare a\fog_eval.json b\fog_eval.json
-# 出力: <repo>/.dx12/parity/fog/<日時>/(git 管理外)。エンジンは engine_instance.ps1 で背景起動(name=fogeval・既定 port 8858)して終わりに必ず停止する。窓は出ない。
+# 出力: <repo>/.dx12/parity/fog/<日時>/(git 管理外)。エンジンは engine_instance.ps1 で背景起動(name=fogeval・既定 port 8854(レーン G の MCP 帯))して終わりに必ず停止する。窓は出ない。
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $py = Join-Path $here '.venv\Scripts\python.exe'
 if (-not (Test-Path $py)) {

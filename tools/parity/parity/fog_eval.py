@@ -39,7 +39,7 @@ from .engine import EngineClient, EngineError, PwshLauncher, wait_ping
 from .imgio import load_image
 
 SCENES_DIR = paths.TOOL_DIR / "scenes" / "lighting" / "fog"
-DEFAULT_PORT = 8858
+DEFAULT_PORT = 8854
 DEFAULT_NAME = "fogeval"
 SCHEMA = 1
 FOV_V = 45.0
