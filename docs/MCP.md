@@ -121,13 +121,13 @@ Core にも載せたい method だけ `McpMeta.expose = "core"` を付けると�
 
 ### 0-5. ツール面(surface)3 モードと Core
 
-`tools/list` に何を出すかを環境変数 `DX12_MCP_SURFACE` で選ぶ(MCP 設定の `env` に書く)。**既定は `full`(現状互換)**。`core` を既定にするかは M3 合格後の別判断。
+`tools/list` に何を出すかを環境変数 `DX12_MCP_SURFACE` で選ぶ(MCP 設定の `env` に書く)。**既定は `core`**(MOD-MCP-07 / W2-DN7。以前は `full`)。`DX12_MCP_SURFACE=full` で従来の全ツール面に戻せる(旧名 `DX12_MCP_TOOLSET` も有効)。
 どの面でも旧 220 名は `dx12_call` の別名として**恒久サポート**(名前・引数・返り値の形は不変)。
 
 | 面 | `tools/list` | 本数 / サイズ(実測) | 使いどころ |
 |---|---|---:|---|
-| `full`(既定) | shell 5 + 旧 220(情報の無い共通 `outputSchema` を削っただけ) | 225 本 / 350,762 B(M0 408,638 B 比 85.8%) | 従来どおり。許可リストに旧名を書いている人 |
-| `core` | shell 5 + **フリート 2** + **ジョブ 3** + Core 28(**エディタ操作 2 を含む**)+ `dx12_batch` + `dx12_call_guarded` | **40 本(上限ちょうど)** | 通常の AI 作業。長尾は `dx12_tool_search` → `dx12_call` |
+| `full`(`DX12_MCP_SURFACE=full` で明示) | shell 5 + 旧 220(情報の無い共通 `outputSchema` を削っただけ) | 225 本 / 350,762 B(M0 408,638 B 比 85.8%) | 従来どおり。許可リストに旧名を書いている人 |
+| `core`(**既定**) | shell 5 + **フリート 2** + **ジョブ 3** + Core 28(**エディタ操作 2 を含む**)+ `dx12_batch` + `dx12_call_guarded` | **40 本(上限ちょうど)** / 約 60,000 B(60KB 以下。`tools/list` の応答だけ、SDK の定型と引数の説明の 2 文目以降を詰める。全文は `dx12_tool_describe`。`defaultSurface.test.ts` が実測) | 通常の AI 作業。長尾は `dx12_tool_search` → `dx12_call` |
 | `shell` | shell 5 | 5 本 / 6,708 B | 最小(全部 `dx12_call` 経由) |
 | `legacy` | 旧 220 のみ | 220 本 / 408,638 B | 回帰基準(M0 と同一) |
 

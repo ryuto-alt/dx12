@@ -28,4 +28,4 @@
 束縛が無ければ、従来どおり `DX12_MCP_PORT` → ポートファイル(`%TEMP%\dx12_mcp.port`)→ 8787 の順で手動起動のエンジンへ繋ぐ。`DX12_FLEET_DISABLE=1` でフリートのツールごと止められる。
 
 ## Codex CLI など、ツール検索が無いクライアント
-`DX12_MCP_SURFACE=core`(Core 40 本。`dx12_engine_*` 5 本を含む)が推奨。Core に無い操作は `dx12_call {name, args}`(`dx12_engine_use` もここ)。
+既定の `core` 面(Core 40 本。`dx12_engine_*` 5 本を含む。`DX12_MCP_SURFACE` を書かなければ core)。Core に無い操作は `dx12_call {name, args}`(`dx12_engine_use` もここ)。

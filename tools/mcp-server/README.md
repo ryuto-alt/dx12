@@ -68,16 +68,17 @@ args = ["C:\\Users\\<you>\\dx12-mcp\\index.ts"]
 | `dx12_guide {topic}` | 目的別の最短手順・危険操作の注意・仮想入力の運用ルール(`guides/*.md`) |
 
 エラーは `{error_code, error, cause, fix:[{tool,args}], didYouMean, validValues, retryable}` の JSON で返り、`fix[0]` をそのまま `dx12_call` に渡して撃ち直せる。
-詳細は [docs/MCP.md §0](https://github.com/ryuto-alt/dx12/blob/main/docs/MCP.md)。`DX12_MCP_SURFACE=full|core|shell|legacy` で見せ方を切り替える(既定 full = shell 5 + 旧 220。`DX12_MCP_TOOLSET` は旧名の互換)。
+詳細は [docs/MCP.md §0](https://github.com/ryuto-alt/dx12/blob/main/docs/MCP.md)。`DX12_MCP_SURFACE=full|core|shell|legacy` で見せ方を切り替える(既定 core = 40 本。full = shell 5 + 旧 220。`DX12_MCP_TOOLSET` は旧名の互換)。
 
 ### ツール面(surface): full / core / shell
 | 面 | `tools/list` | サイズ(実測) |
 |---|---|---|
-| `full`(既定) | shell 5 + 旧 220(共通の `outputSchema` だけ削った。名前・引数・説明は従来のまま)+ 末尾にパストレーサー 3・仮想ジオメトリ 2・フリート 6・ジョブ 6・エディタ操作 5 | 247 本 |
-| `core` | shell 5 + フリート 2 + **ジョブ 3** + Core 28(**エディタ操作 2 を含む**)+ `dx12_batch` + `dx12_call_guarded` | **40 本(上限)** |
+| `full`(別名で残す。`DX12_MCP_SURFACE=full`) | shell 5 + 旧 220(共通の `outputSchema` だけ削った。名前・引数・説明は従来のまま)+ 末尾にパストレーサー 3・仮想ジオメトリ 2・フリート 6・ジョブ 6・エディタ操作 5 | 247 本 |
+| `core`(**既定**。MOD-MCP-07) | shell 5 + フリート 2 + **ジョブ 3** + Core 28(**エディタ操作 2 を含む**)+ `dx12_batch` + `dx12_call_guarded` | **40 本(上限)** / 約 59 KB(60 KB 以下。引数の説明は先頭の 1 文に詰め、全文は `dx12_tool_describe`) |
 | `shell` | shell 5 | 5 本 / 約 6.7 KB |
 
-**`core` を試す**: MCP の登録に `DX12_MCP_SURFACE=core` を足す(登録し直す: `claude mcp remove dx12-engine -s user` → `claude mcp add dx12-engine -s user -e DX12_MCP_SURFACE=core -- node <index.ts のパス>`。または `.mcp.json` の `"env": {"DX12_MCP_SURFACE": "core"}`)→ **Claude Code を再起動**。
+**既定は `core`**(env を書かなければ core。旧 220 名は `dx12_call` で旧名・旧引数のまま呼べる)。以前の全ツール面に戻すなら `full` を明示する。
+**`core` を明示する(従来の登録を core にしたいとき)**: MCP の登録に `DX12_MCP_SURFACE=core` を足す(登録し直す: `claude mcp remove dx12-engine -s user` → `claude mcp add dx12-engine -s user -e DX12_MCP_SURFACE=core -- node <index.ts のパス>`。または `.mcp.json` の `"env": {"DX12_MCP_SURFACE": "core"}`)→ **Claude Code を再起動**。
 戻すときは `full`(または env を消す)。core でも旧 220 名は `dx12_call {name:"dx12_set_ssao", …}` のように**旧名・旧引数のまま**呼べる。
 Core = 一覧・取得・生成・変形・コンポーネント・削除・シーン開閉/保存・ルック/マテリアル/VFX・地形・Lua・UI・Play/Stop・品質ゲート・ログ・性能・撮影・描画設定(統合)・エディタ操作(`dx12_editor_command` / `dx12_editor_state`)・エディタ UI(仮想入力)。M7 で `dx12_play_script` と `dx12_engine_list` は長尾(`dx12_call`)へ移した。一覧と alias 表は `docs/MCP.md` §0-5。
 guarded(git push・`eval_lua`・`delete_asset`・`build_game` 等)は core 面では `dx12_call` に `confirm:true` を付けても通らず、`dx12_call_guarded`(毎回ユーザー承認)から実行する。

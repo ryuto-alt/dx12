@@ -75,5 +75,6 @@ if (Test-Path $agentsSrc) {
 Write-Host ""
 Write-Host "セットアップ完了。クライアントを再起動すると dx12_* ツールが出ます。"
 Write-Host "接続確認: エディタを起動して dx12_ping"
+Write-Host "ツール面は既定で core(tools/list 60KB 以下。旧 220 名は dx12_call で呼べる)。従来の全ツール面に戻すなら env DX12_MCP_SURFACE=full を足す。"
 Write-Host "別マシンの Windows エディタを叩く場合は env DX12_MCP_HOST=<そのIP> を足す。"
 Write-Host "使い方の詳細: docs/MCP.md"

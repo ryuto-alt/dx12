@@ -4,20 +4,24 @@ import type { ToolEntry } from "./catalog.ts";
 
 /**
  * 公開するツール面(surface)。環境変数 DX12_MCP_SURFACE(または互換の DX12_MCP_TOOLSET)で選ぶ。
- *   full   … shell 5 本 + 旧 220 本(既定。M1〜M3 の間は何も壊さない。outputSchema だけ削っている)
- *   core   … shell 5 本 + Core 28 本 + dx12_batch + dx12_call_guarded(計 35 本)。旧 220 名は dx12_call の別名で恒久サポート
+ *   core   … 既定(MOD-MCP-07 / W2-DN7)。shell 5 本 + フリート・ジョブ・エディタ操作 + Core 28 本 + dx12_batch + dx12_call_guarded(計 40 本)。
+ *            旧 220 名は dx12_call の別名で恒久サポート(名前・引数・返り値は旧ツールのまま)
+ *   full   … shell 5 本 + 旧 220 本。DX12_MCP_SURFACE=full で明示すれば従来どおり(outputSchema だけ削っている)
  *   shell  … shell 5 本だけ(旧ツールも Core も dx12_call 経由。tools/list は約 10 KB)
  *   legacy … 旧 220 本だけ(shell も instructions も出さない。outputSchema も残す = M0 と同一の回帰基準)
  */
 export type Surface = "full" | "core" | "shell" | "legacy";
+
+/** 既定の面。MOD-MCP-07 で full から core へ変えた(full の tools/list は約 400KB でクライアントの文脈を食うため)。 */
+export const DEFAULT_SURFACE: Surface = "core";
 
 export function parseSurface(surface: string | undefined, toolset?: string | undefined): Surface {
   const pick = (v: string | undefined): Surface | null => {
     const s = (v ?? "").trim().toLowerCase();
     return s === "full" || s === "core" || s === "shell" || s === "legacy" ? s : null;
   };
-  // DX12_MCP_SURFACE が有効ならそれが正。無ければ従来の DX12_MCP_TOOLSET(full/legacy/shell、設計書どおり core も可)。
-  return pick(surface) ?? pick(toolset) ?? "full";
+  // DX12_MCP_SURFACE が有効ならそれが正。無ければ従来の DX12_MCP_TOOLSET(full/legacy/shell/core)。どちらも無ければ core。
+  return pick(surface) ?? pick(toolset) ?? DEFAULT_SURFACE;
 }
 
 export const SURFACE: Surface = parseSurface(process.env.DX12_MCP_SURFACE, process.env.DX12_MCP_TOOLSET);

@@ -16,6 +16,7 @@ import {
 } from "./coreSpec.ts";
 import { DIALECT_PATTERN } from "./errors.ts";
 import { INSTRUCTIONS, INSTRUCTIONS_CORE } from "./instructions.ts";
+import { compactTool } from "./listCompact.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let failed = 0;
@@ -31,7 +32,7 @@ const snap = JSON.parse(fs.readFileSync(path.join(here, "legacy-tools.snapshot.j
 const SNAP_BY_NAME = new Map<string, any>(snap.tools.map((t: any) => [t.name, t]));
 const LEGACY_NAMES: string[] = snap.tools.map((t: any) => t.name);
 const M0_BYTES: number = snap.totalBytes;
-const CORE_MAX_BYTES = 120 * 1024;   // 設計書 §5.2 M3 (d)① / §4.1.7
+const CORE_MAX_BYTES = 60 * 1024;   // MOD-MCP-07(W2-DN7): 既定の core 面は 60KB 以下(以前は 120KB)   // 設計書 §5.2 M3 (d)① / §4.1.7
 
 // DXR パストレーサー(Q1a)。toolset/pathTracer.ts が full / core / shell 面の末尾へ足す(legacy 面には出さない)。
 const PT_TOOLS = ["dx12_render_reference", "dx12_render_reference_status", "dx12_render_reference_cancel"];
@@ -113,7 +114,10 @@ check("shell の alwaysLoad は 5 本ちょうど(増やさない)", core.tools.
   const same = CORE_LEGACY.filter((n) => {
     const c = core.tools.find((t: any) => t.name === n);
     const l = legacy.tools.find((t: any) => t.name === n);
-    return c && l && sha(c.inputSchema) === sha(l.inputSchema) && eq(c.annotations, l.annotations);
+    // core の tools/list は listCompact(MOD-MCP-07)で詰めてある。旧ツールを同じ関数に通したものと同一であること
+    // (型・enum・必須・範囲は旧ツールのまま。変わるのは定型の $schema と引数の説明の長さだけ)。
+    const lc = l && compactTool(l);
+    return c && l && sha(c.inputSchema) === sha(lc.inputSchema) && eq(c.annotations, lc.annotations);
   });
   check(`旧ツールのまま Core に入る ${CORE_LEGACY.length} 本は inputSchema と annotations が旧ツールと同一`, same.length === CORE_LEGACY.length, CORE_LEGACY.filter((n) => !same.includes(n)));
 }
@@ -160,6 +164,7 @@ check("core 面の dx12_call は guarded を実行できない旨を説明して
 
 console.log("[5] alias 網羅: 旧 220 名がすべて dx12_call で解決できる");
 process.env.DX12_MCP_PORT = "1";   // エンジンには繋がない(同梱スナップショット + 登録済みツールだけ)
+process.env.DX12_MCP_SURFACE ??= "full";   // 既定は core(MOD-MCP-07)。このテストは full 面を前提にする
 await import("./toolset/all.ts");
 const { shell } = await import("./toolset/shell.ts");
 {

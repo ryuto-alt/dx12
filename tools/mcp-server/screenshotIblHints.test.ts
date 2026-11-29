@@ -1,6 +1,7 @@
 // FU-E-36: dx12_screenshot / dx12_screenshot_final の waitIblRebake に例と検索語があることの検査。エンジン不要・決定論。
 // 実行: node screenshotIblHints.test.ts
 process.env.DX12_MCP_PORT = "1";
+process.env.DX12_MCP_SURFACE ??= "full";   // 既定は core(MOD-MCP-07)。このテストは full 面を前提にする
 process.env.DX12_MCP_CONNECT_BACKOFF_MS = "0";
 await import("./toolset/all.ts");
 const { shell } = await import("./toolset/shell.ts");

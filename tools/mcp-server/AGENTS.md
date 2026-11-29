@@ -42,7 +42,7 @@ dx12_engine_stop {}                         → 終わったら止める(閉じ�
 - **他のエンジンを見る**: `dx12_engine_attach {port|engine}` は**読み取り専用**(`effect:"read"` の method だけ)。持ち主が接続している間は `E_ENGINE_BUSY`(単一クライアントの枠を奪わない)。書き込みが要るなら自分専用を起動する。
 - **複数持つとき**: `dx12_call {name, args, engine:"<id|name|port>"}` でその 1 回だけ別のエンジンへ。既定の切替は `dx12_call {name:"dx12_engine_use", args:{engine}}`(`"none"` で従来の探索へ)。
 - **従来どおりの運用**(ユーザーが手で起動して繋ぐ)も動く: 束縛が無ければ `DX12_MCP_PORT` → ポートファイル → 8787 の順に探す。
-- Codex CLI など**ツール検索が無いクライアント**は `DX12_MCP_SURFACE=core`(40 本にフリート 2 本とジョブ 3 本とエディタ操作 2 本を含む)を使い、Core に無い操作は `dx12_call {name, args}`。設定例は README と `docs/MCP.md` §0-7。手順は `dx12_guide {topic:"fleet"}`。
+- Codex CLI など**ツール検索が無いクライアント**向けの `core` 面(40 本にフリート 2 本とジョブ 3 本とエディタ操作 2 本を含む)が**既定**(`DX12_MCP_SURFACE` を書かなければ core。旧 220 名は `dx12_call` で使える)。Core に無い操作はCore に無い操作は `dx12_call {name, args}`。設定例は README と `docs/MCP.md` §0-7。手順は `dx12_guide {topic:"fleet"}`。
 
 ---
 
@@ -56,7 +56,7 @@ dx12_engine_stop {}                         → 終わったら止める(閉じ�
 - **エラーは `error_code` / `fix` / `didYouMean` / `validValues` を読み、`fix[0]`(tool + args)をそのまま `dx12_call` に渡して撃ち直す。同じ呼び出しを繰り返さない。**
   `retryable:false` は引数か状態を直さない限り通らない。`E_ENGINE_TIMEOUT` はエンジンが処理を続けている可能性があるので、`dx12_ping` と結果を確認してから撃ち直す(遅れて届いた結果は次の `meta.lateResults`)。
 - 手順は `dx12_guide {topic}`(`build_scene` `test` `lighting` `ui` `editor` `safety` `errors` `perf` `engine_dev`)。コード表は `docs/MCP.md` §0-2。
-- **ツール面(`DX12_MCP_SURFACE`)**: 既定 `full` は従来どおり shell 5 + 旧 220。**`core`** は shell 5 + フリート 2 + ジョブ 3 + **Core 28 本**(エディタ操作 2 本を含む。+ `dx12_batch` + `dx12_call_guarded`)だけを `tools/list` に出す。
+- **ツール面(`DX12_MCP_SURFACE`)**: 既定は **`core`**(MOD-MCP-07。`tools/list` は 60KB 以下。引数の説明は先頭の 1 文に詰めてあり、全文は `dx12_tool_describe {name}`)。`DX12_MCP_SURFACE=full` で従来の shell 5 + 旧 220 に戻せる。**`core`** は shell 5 + フリート 2 + ジョブ 3 + **Core 28 本**(エディタ操作 2 本を含む。+ `dx12_batch` + `dx12_call_guarded`)だけを `tools/list` に出す。
   Core に無い操作(undo・アニメ・ナビ・Blender・アセット・git …)は `dx12_tool_search` → `dx12_call {name:"dx12_undo"}` のように**旧名・旧引数のまま**呼ぶ。統合ツール(`dx12_set_render_settings {target, values}` / `dx12_capture {view}` /
   `dx12_edit_terrain {op}` / `dx12_imgui {op}` / `dx12_get_perf {mode}`)の引数は `dx12_tool_describe {name, target:"<target|op|view>"}` で引く。**core 面の guarded は `dx12_call_guarded` から**(`dx12_call` の `confirm:true` では通らない。先に `dryRun:true`)。
   一覧・alias 表・命名規約は `docs/MCP.md` §0-5。エンジンに method を足す最短手順は §0-6 / `dx12_guide {topic:"engine_dev"}`。
