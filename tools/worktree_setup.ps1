@@ -4,6 +4,8 @@
     pwsh tools/worktree_setup.ps1 -Lane A                       # %USERPROFILE%\dx12-wt\lane-a、ブランチ wave-lane-a
     pwsh tools/worktree_setup.ps1 -Lane D                       # ビルドしないレーン(NB)。既定で configure しない(-NoBuild)
     pwsh tools/worktree_setup.ps1 -Lane D -WhatIf               # 何もせず、ポート・junction・npm ci の予定だけ表示
+    pwsh tools/worktree_setup.ps1 -Lane E                       # W2 の副レーン(E = AV / B2 = BS / CF)。lane-e、ブランチ w2/av
+    pwsh tools/worktree_setup.ps1 -Lane F                       # W2 の NB(F = NB-P / G = NB-S)。D と同じくビルドしない(-NoBuild)
     pwsh tools/worktree_setup.ps1 -Lane B -Branch wave1/lane-b -Base overhaul/wave0
     pwsh tools/worktree_setup.ps1 -Path %USERPROFILE%\dx12-wt\wt-selftest -Branch wt-selftest   # レーン外(使い捨て)
     pwsh tools/worktree_setup.ps1 -Path ... -Remove             # worktree を片付ける(--force)
@@ -18,12 +20,16 @@
        -Remove は junction を先に外し、リンク先(本体側)を消さない)。
     5. tools/mcp-server で npm ci(-NoNpm で省略)。
     6. VCPKG_DEFAULT_BINARY_CACHE を共通の固定パス(%USERPROFILE%\dx12-vcpkg-cache。tools/build.ps1 も同じ既定を使う)にそろえる。
-    7. ポートを表示する(エンジン MCP: A 8851 / B 8852 / C 8853 / D 8855、UI テスト: A〜D = 8911〜8914。
-       ドッグフードと E2E 専用は MCP 8856 / UI 8915 でレーンには割り当てない)。
+    7. ポートを表示する(下の表 $mcpPortsW / $uiPortsW が 1 か所の正。9 レーンで重ならないことも検査する)。
+         エンジン MCP: A 8851 / B 8852 / C 8853 / D 8855 / E 8857 / B2 8858 / CF 8859 / F 8850 / G 8854
+         UI テスト   : A〜D = 8911〜8914 / E 8916 / B2 8917 / CF 8918 / F 8919 / G 8920
+         ドッグフードと E2E 専用は MCP 8856 / UI 8915 でレーンには割り当てない。
+         エージェントが tools/kit.ps1 engine-start で使う 8881〜8889 と、MCP フリートの自動割当帯 8860〜8899 も避ける。
+         W2 の新レーンのブランチの既定は w2/<名前>(E = av / B2 = bs / CF = cf / F = nbp / G = nbs)。A〜D は従来どおり wave-lane-<x>。
   ビルドは configure 後に `pwsh tools/build.ps1`(PC 全体で直列化される)。本体の build\release は触らない。
 #>
 param(
-    [ValidateSet('A', 'B', 'C', 'D', '')][string]$Lane = '',
+    [ValidateSet('A', 'B', 'C', 'D', 'E', 'B2', 'CF', 'F', 'G', '')][string]$Lane = '',
     [string]$Path = '',
     [string]$Branch = '',
     [string]$Base = 'HEAD',   # 本体 worktree の HEAD(実行元 worktree の HEAD ではない)
@@ -42,9 +48,11 @@ $main = (Split-Path -Parent $common) -replace '/', '\'
 
 if ($Lane) {
     $Lane = $Lane.ToUpper()
-    if ($Lane -eq 'D') { $NoConfigure = $true }   # NB レーンはビルドしない
+    if ($Lane -in @('D', 'F', 'G')) { $NoConfigure = $true }   # NB レーン(NB-T / NB-P / NB-S)はビルドしない
     if (-not $Path)   { $Path = Join-Path (Join-Path (Split-Path -Parent $main) 'dx12-wt') "lane-$($Lane.ToLower())" }
-    if (-not $Branch) { $Branch = "wave-lane-$($Lane.ToLower())" }
+    # A〜D は従来の既定(wave-lane-<x>)のまま。W2 で足したレーンは w2/<名前>。
+    $w2Branch = @{ E = 'av'; B2 = 'bs'; CF = 'cf'; F = 'nbp'; G = 'nbs' }
+    if (-not $Branch) { $Branch = if ($w2Branch.ContainsKey($Lane)) { "w2/$($w2Branch[$Lane])" } else { "wave-lane-$($Lane.ToLower())" } }
 }
 if (-not $Path) { Write-Host '[wt] -Lane か -Path を指定してください'; exit 2 }
 $Path = [IO.Path]::GetFullPath($Path)
@@ -88,11 +96,30 @@ if ($Remove) {
     exit 0
 }
 
-$mcpPortsW = @{ A = 8851; B = 8852; C = 8853; D = 8855 }
-$uiPortsW  = @{ A = 8911; B = 8912; C = 8913; D = 8914 }
+# ポートの表(ここが 1 か所の正。docs/PARALLEL_WORK.md の表も同じ値)。
+#   MCP: 手動用の帯 8850〜8859 の中(8856 はドッグフードと E2E 専用なので使わない)。E / B2 / CF = 8857〜8859、F = 8850、G = 8854。
+#        EXEC_W2 の案(8857〜8861)の 8860 / 8861 は MCP フリートの自動割当帯(8860〜8899)に入るので使わない。
+#   UI テスト: 8911〜8920(8915 は専用)。フリートの帯の外。
+#   エージェントの tools/kit.ps1 engine-start は 8881〜8889 を使うので、どちらの表もそこに掛からない。
+$mcpPortsW = @{ A = 8851; B = 8852; C = 8853; D = 8855; E = 8857; B2 = 8858; CF = 8859; F = 8850; G = 8854 }
+$uiPortsW  = @{ A = 8911; B = 8912; C = 8913; D = 8914; E = 8916; B2 = 8917; CF = 8918; F = 8919; G = 8920 }
+# 表の自己検査: 重複と予約帯(8856 / 8915 の専用ポート、フリート 8860〜8899、kit 8881〜8889)に掛からないこと。
+$portProblems = @()
+foreach ($tbl in @(@('MCP', $mcpPortsW), @('UI', $uiPortsW))) {
+    $seen = @{}
+    foreach ($k in ($tbl[1].Keys | Sort-Object)) {
+        $v = [int]$tbl[1][$k]
+        if ($seen.ContainsKey($v)) { $portProblems += "$($tbl[0]) ポート $v が $($seen[$v]) と $k で重複" } else { $seen[$v] = $k }
+        if ($v -in 8856, 8915) { $portProblems += "$($tbl[0]) ポート $v($k)はドッグフード専用" }
+        if ($v -ge 8860 -and $v -le 8899) { $portProblems += "$($tbl[0]) ポート $v($k)は MCP フリート / kit の帯(8860〜8899)の中" }
+    }
+}
+if ($portProblems.Count -gt 0) { $portProblems | ForEach-Object { Write-Host "[wt] ポート表の誤り: $_" }; exit 1 }
 if ($WhatIf) {
     Write-Host "[wt] WhatIf: path=$Path branch=$Branch configure=$(-not $NoConfigure)"
     if ($Lane) { Write-Host ("[wt] WhatIf: lane {0}: engine MCP port {1}, UI test port {2}" -f $Lane, $mcpPortsW[$Lane], $uiPortsW[$Lane]) }
+    Write-Host ("[wt] WhatIf: all lanes: {0}" -f ((($mcpPortsW.Keys | Sort-Object) | ForEach-Object { "{0}=mcp{1}/ui{2}" -f $_, $mcpPortsW[$_], $uiPortsW[$_] }) -join ' '))
+    Write-Host ("[wt] WhatIf: ports unique across {0} lanes = True (MCP 8856 / UI 8915 are reserved, fleet 8860-8899 and kit 8881-8889 are avoided)" -f $mcpPortsW.Count)
     foreach ($j in $junctionNames) {
         $src = Join-Path $main $j
         Write-Host ("[wt] WhatIf: junction {0} -> {1} ({2})" -f $j, $src, $(if (Test-Path $src) { 'あり' } else { '本体に無いので張らない' }))
@@ -127,7 +154,7 @@ Copy-Item (Join-Path $main $key) (Join-Path $Path $key)
 $gh = Join-Path $main 'third_party\gh-cli'
 if (Test-Path $gh) { Copy-Item -Recurse -Force $gh (Join-Path $Path 'third_party\gh-cli') }
 
-# ポートの案内（MCP: A 8851 / B 8852 / C 8853 / D 8855、UI: A〜D = 8911〜8914。8856 / 8915 はドッグフードと E2E 専用）
+# ポートの案内（値は上の表。8856 / 8915 はドッグフードと E2E 専用）
 $mcpPorts = $mcpPortsW; $uiPorts = $uiPortsW   # 上の表を再利用
 if ($Lane) { Write-Host ("[wt] lane {0}: engine MCP port {1}, UI test port {2}" -f $Lane, $mcpPorts[$Lane], $uiPorts[$Lane]) }
 

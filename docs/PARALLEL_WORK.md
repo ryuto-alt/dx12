@@ -12,8 +12,17 @@
 | BD(L2) | シーン・Undo・レジストリ | `lane-b` | `lane-B` | 8852 | 8912 |
 | C(L3) | 描画の土台 | `lane-c` | `lane-C` | 8853 | 8913 |
 | NB | ビルドしない(別セッション) | `lane-d` | `lane-D` | 8855 | 8914 |
+| AV(W2) | 起動画面・UI の仕上げ | `lane-e` | `lane-A:av` | 8857 | 8916 |
+| BS(W2) | BD の副レーン | `lane-b2` | `lane-B:bs` | 8858 | 8917 |
+| CF(W2) | C の副レーン(フレーム・キャッシュ) | `lane-cf` | `lane-C:cf` | 8859 | 8918 |
+| NB-P(W2) | ビルドしない(Python の合成器・素材) | `lane-f` | `lane-D:p` | 8850 | 8919 |
+| NB-S(W2) | ビルドしない(検証シーン・納品物) | `lane-g` | `lane-D:s` | 8854 | 8920 |
 
 - ドッグフードと MCP-14 の E2E 専用は **MCP 8856 / UI 8915**。レーンには割り当てない。
+- W2 の新レーンの MCP ポートは手動用の帯 8850〜8859 の中から選んだ(EXEC_W2 の案 8857〜8861 のうち 8860 / 8861 は MCP フリートの自動割当帯 8860〜8899 に入るため、F / G は 8850 / 8854)。
+  エージェントが `tools/kit.ps1 engine-start` で使う 8881〜8889 とも重ならない。表は `tools/worktree_setup.ps1` の `$mcpPortsW` / `$uiPortsW` が正で、`tools/tests/snapshot_test.ps1` が 9 レーンの重複を検査する。
+- W2 の新レーンのブランチの既定は `w2/<名前>`(E = av / B2 = bs / CF = cf / F = nbp / G = nbs)。D の既定は従来どおり `wave-lane-d`。F / G(と D)は `-NoBuild`。
+- NB のエンジンは元のレーンのビルドから直接起動しない(K28)。`tools/engine_instance.ps1 -Snapshot -Lane <レーン>` で `%USERPROFILE%\dx12-snap\<レーン>\<sha>\` へ写し、`-FromSnapshot <レーン>/<sha>` で起動する(各レーン 3 つまで保持)。
 - 8911〜8915 は MCP フリートの自動割当帯(8860〜8899)の外。
 - アンカーの書式は、どのファイルでも次の形に統一する(コメント記号だけがファイルの種類で変わる)。
 
@@ -48,6 +57,7 @@
 pwsh tools/worktree_setup.ps1 -Lane A      # %USERPROFILE%\dx12-wt\lane-a
 pwsh tools/worktree_setup.ps1 -Lane B -Branch w05/lane-b -Base overhaul/wave0
 pwsh tools/worktree_setup.ps1 -Lane D      # ビルドしないレーン。既定で configure しない(-NoBuild)
+pwsh tools/worktree_setup.ps1 -Lane E      # W2 の新レーン: E / B2 / CF(ビルドする)、F / G(ビルドしない)
 pwsh tools/worktree_setup.ps1 -Lane D -WhatIf   # 何も作らず、ポート・junction・npm ci の予定だけ表示
 pwsh tools/worktree_setup.ps1 -Path %USERPROFILE%\dx12-wt\wt-foo -Branch wt-foo   # レーン外・使い捨て
 pwsh tools/worktree_setup.ps1 -Path %USERPROFILE%\dx12-wt\wt-foo -Remove           # 片付け
