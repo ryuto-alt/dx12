@@ -21,6 +21,7 @@ struct SsgiSettings
     float clampValue  = 4.0f;   // 積分結果の輝度クランプ（firefly / 発散対策）
     float feedback    = 0.92f;  // 時間蓄積の履歴比率(0.8..0.98)。0.98 超は TAA と二重残像
     bool  iblFallback = true;   // レイがミスしたら irradiance キューブを積む（★カメラ回転で明るさが変動しないために必須）
+    bool  temporalFix = false;  // W2-C1: C12 の時間蓄積の修正（読むのは C12。既定 false = 従来）
 };
 
 } // namespace dx12e

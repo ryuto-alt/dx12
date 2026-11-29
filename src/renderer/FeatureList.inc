@@ -8,5 +8,8 @@ X(VfxFeature, "UnoFX")   // W1-BD4: AfterDepthPrepass で粒子を進め、After
 // ==== lane-B end ====
 // ==== lane-C begin ====
 // ==== lane-C end ====
+
+// ==== lane-C:cf begin ====
+// ==== lane-C:cf end ====
 // ==== lane-D begin ====
 // ==== lane-D end ====

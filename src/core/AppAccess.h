@@ -104,7 +104,24 @@ struct AppAccess
     // W1-C8: 新規シーンのルック（定義は QualityPresetApply.cpp。自由関数の窓口は core/QualityPresetApply.h）。
     //   プロファイルの Scene への書き込み + 時間履歴の破棄。settings.json（品質プリセット id・render_scale）は書かない。Undo は積まない。
     static void ApplyNewSceneLookState(Application&, const struct QualityPlan& plan, bool epic, bool giNewApplied);
+    // ---- W2-C1: W2 の口（IF チャンク）。どれも C1 では空の定義（ApplicationMcpLaneC.cpp / ApplicationPipeline.cpp の lane-C:cf）。本体は後の項目が入れる ----
+    //   CsmStaticCacheTick     … C5: 静的 CSM 層の毎フレームの更新（定義は C の .cpp）。
+    //   PsoPrewarmTick         … CF1: PSO の事前生成の進行（定義は CF の .cpp）。
+    //   WaitFrameLatency       … CF5: 入力を読む前のフレーム遅延の待ち（呼ぶのは BD-B0 の RQ-B1。Run ループ）。
+    //   BackendFrameTick       … CF3: 毎フレームの VRAM 予算の問い合わせ（呼ぶのは RQ-B1）。
+    //   ScreenSpaceShadowRun   … C4: 波面方式の画面空間影。RT の画面パスの直後に C1b の RQ-C17 が呼ぶ。引数は C1b / CF の C4 が確定する（今は cmd と frameIndex だけ）。
+    //   AppendPerfStatsLaneC   … perf_stats に C / CF の欄を足す口（ApplicationMcpEditor.cpp の perf_stats の本体の末尾から呼ぶ。空の間は返り値が 1 バイトも変わらない）。
+    static void CsmStaticCacheTick(Application&);
+    static void PsoPrewarmTick(Application&);
+    static void WaitFrameLatency(Application&);
+    static void BackendFrameTick(Application&);
+    static void ScreenSpaceShadowRun(Application&, ID3D12GraphicsCommandList* cmd, u32 frameIndex);
+    static void AppendPerfStatsLaneC(Application&, nlohmann::json& out);
     // ==== lane-C end ====
+
+    // ==== lane-C:cf begin ====
+    // CF（W2 の副レーン）の宣言はここへ足す（lane-C ブロックの外・兄弟。入れ子にしない）。
+    // ==== lane-C:cf end ====
 
     // ==== lane-D begin ====
     // ==== lane-D end ====

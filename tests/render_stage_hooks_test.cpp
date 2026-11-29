@@ -44,8 +44,26 @@ private:
 int main()
 {
     // ステージ数と名前。
-    CHECK(kStageCount == 14);
+    CHECK(kStageCount == 15);
     for (u32 i = 0; i < kStageCount; ++i) CHECK(std::strcmp(StageName(static_cast<Stage>(i)), "?") != 0);
+
+    // W2-C1: 既存のステージの値は動かない（末尾に足しただけ）。BeforeParticles は Count の直前。新しい口は既定が null / 無効。
+    {
+        CHECK(static_cast<u32>(Stage::EditorPreview) == 13);
+        CHECK(static_cast<u32>(Stage::BeforeParticles) == 14 && static_cast<u32>(Stage::Count) == 15);
+        CHECK(std::strcmp(StageName(Stage::BeforeParticles), "BeforeParticles") == 0);
+        StageCtx c;
+        CHECK(c.fog == nullptr && c.csmStatic == nullptr && c.tlv == nullptr);
+        CHECK(c.velocityRtv.ptr == 0 && !c.RequireVelocity(D3D12_RESOURCE_STATE_RENDER_TARGET));
+        const TranslucencyLightingView t{};
+        CHECK(!t.valid);
+        // 帯（K12 / RQ-C3）。VFX-05 は AfterTranslucent の VfxDraw（帯 100〜）の前の C の帯に収まる。
+        using namespace stage_priority;
+        CHECK(kBeforeTranslucent_C.Contains(kVfxLightingVolume) && kVfxLightingVolume == 50);
+        CHECK(kEditorOverlay_A.lo == 300 && kEditorOverlay_A.hi == 399);
+        CHECK(kBeforeParticles_BdB.lo == 200 && kBeforeParticles_BdB.hi == 299);
+        CHECK(kVfxLightingVolume < kAfterTranslucent_Vfx.lo);
+    }
 
     // FU-E-21: 読み取り専用 DSV。既定は 0（得られない）。記述子は READ_ONLY_DEPTH / D32_FLOAT。
     {

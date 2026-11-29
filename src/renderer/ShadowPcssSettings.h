@@ -42,7 +42,16 @@ struct ShadowPcssSettings
     // カスケード境界のブレンド帯を IGN のディザで片方だけサンプルする（TAA / DLSS に平均させる）。
     bool cascadeDitherBlend = true;
 
-    u8 _pad[2] = {};
+    // ---- W2-C1: LS-07 / C5 / C6 が使う欄を先に足した（読むのは C5 以降。既定は従来と同じ挙動＝何も読まなければ絵はビット一致）。 ----
+    // 受光面の傾き（深度の微分）で影の深度バイアスを補正する（V2 のときだけ読む）。
+    bool receiverPlaneBias = true;
+    // 静的キャッシュのデバッグ用の凍結（保存してよいが既定 false）。
+    bool staticCacheDebugFreeze = false;
+
+    // 静的層の使い方。0 = 無し（従来）/ 1 = Epic の体積光・半透明・水用の静的層 / 2 = High の主の影。
+    u8 staticCacheMode = 0;
+    u8 _pad[1] = {};
+    u16 staticCacheRes = 1024;   // 静的層の 1 カスケードの解像度（正方）
 
     // 太陽の角半径の tan。0.5 度（実際の太陽）だと tan≒0.0044 で影がほぼ硬いので、
     // ゲーム的な見栄えのため既定は誇張してある。0.05 ≒ 2.9 度。

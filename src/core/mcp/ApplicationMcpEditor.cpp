@@ -1073,6 +1073,7 @@ void Application::RegisterMcpEditorMethods()
                 {"gpuTimerValid", m_gpuTimer && m_gpuTimer->IsValid()},
                 {"mode", m_engineMode == EngineMode::Playing ? "Playing" : "Editor"},
             };
+            AppAccess::AppendPerfStatsLaneC(*this, rep);   // W2-C1: C / CF の欄の口（空の間は返り値が変わらない。定義は ApplicationMcpLaneC.cpp）
             resp["ok"] = true;
             resp["result"] = rep;
         });

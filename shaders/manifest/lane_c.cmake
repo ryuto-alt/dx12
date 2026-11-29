@@ -27,3 +27,7 @@ uno_shader(NAME WaterSurfacePhysV2_PS FILE water/WaterSurface.hlsl ENTRY PSMain 
 uno_shader(NAME WaterUnderV2_PS       FILE water/WaterUnder.hlsl ENTRY PSUnder PROFILE ps_6_0 DEFINES UNO_SHADING_V2=1 NEW)
 uno_shader(NAME WaterUnderPhysV2_PS   FILE water/WaterUnder.hlsl ENTRY PSUnder PROFILE ps_6_0 DEFINES UNO_PHYSICAL_LIGHTS=1 UNO_SHADING_V2=1 NEW)
 # ==== lane-C:shaders end ====
+
+# ==== lane-C:cf begin ====
+# CF（W2 の副レーン）のシェーダ登録はここへ足す（lane-C:shaders の外・兄弟。入れ子にしない）。
+# ==== lane-C:cf end ====

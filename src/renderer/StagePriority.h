@@ -29,6 +29,16 @@ inline constexpr Band kAfterTranslucent_C       {   0,  99 };   // C: MH-7 の�
 inline constexpr Band kAfterTranslucent_Vfx     { 100, 199 };   // BD-VFX: 描画 -> VFX-07 の合成 -> VFX-10 の屈折（VfxDraw は帯の先頭）
 inline constexpr Band kAfterTranslucent_BdB     { 200, 299 };   // BD-B: PI-03 の後ろのコピー
 
+// ---- BeforeTranslucent（W2-C1。K12）----
+inline constexpr Band kBeforeTranslucent_C      {   0,  99 };   // C: VFX-05 のライティング体積など（CSM・クラスタ・フォグの後、AfterTranslucent の VfxDraw の前）
+inline constexpr i32  kVfxLightingVolume = 50;                  // C: VFX-05 VfxLightingVolumePass（予約。W2 の C10 が使う）
+
+// ---- BeforeParticles（W2-C1。RQ-C6 / K12）----
+inline constexpr Band kBeforeParticles_BdB      { 200, 299 };   // BD-B: PI-03 の TAA v2 のリアクティブの前のコピーなど
+
+// ---- EditorOverlay（W2-C1。RQ-C3 / K12）----
+inline constexpr Band kEditorOverlay_A          { 300, 399 };   // A: グリッド 300、アイコン 310、補助線 320
+
 // ---- 他のステージ（既定の帯。必要になった Wave の IF チャンクで細かく割り当てる）----
 inline constexpr Band kDefault_C   {   0,  99 };
 inline constexpr Band kDefault_Vfx { 100, 199 };

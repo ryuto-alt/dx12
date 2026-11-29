@@ -2831,6 +2831,12 @@ struct Application::RenderFrameContext
     ID3D12Resource*             backBuffer = nullptr;
     D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
     FrameConstants              mainConstants{};   // メインビューの b1（カメラプレビューが流用する）
+    // W2-C1（RQ-C1）: EditorOverlay のステージへ渡す主ビューの値。主ビューを描いたフレームだけ mainViewValid=true。
+    //   mainView はジッタなしの ViewDesc のコピー（Render() の一時オブジェクトの寿命を超えて持つため）。深度は出口で DEPTH_WRITE に戻っている。
+    ViewDesc                    mainView{};
+    bool                        mainViewValid = false;
+    ID3D12Resource*             mainDepth = nullptr;
+    u32                         mainDepthSrvIndex = 0xFFFFFFFFu;
 };
 
 // RenderView → RenderPostChain へ渡す値（ポスト一式が読む RenderView のローカル変数だけ）。
@@ -5499,7 +5505,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         u32                       velocitySrv = 0xFFFFFFFFu;
     } wiring;
     wiring.app = this;
-    struct StageStateOps { CommandList* cl; RenderTarget* rt; TrackedState* depth; } stateOps{m_commandList.get(), sceneRT, &depthState};
+    struct StageStateOps { CommandList* cl; RenderTarget* rt; TrackedState* depth; RenderTarget* vel; } stateOps{m_commandList.get(), sceneRT, &depthState, nullptr};   // vel: W2-C1（RQ-C13）AfterTranslucent の速度 RT
     auto runStage = [&](Stage st)
     {
         if (!m_features || m_features->Empty(st)) return;
@@ -5533,6 +5539,19 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             sc.depthDsvReadOnly = AcquireStageReadOnlyDsv(m_graphicsDevice->GetDevice(), depthRes);
         if (wiring.hiZSrv != 0xFFFFFFFFu)      sc.hiZSrv      = m_srvHeap->GetGpuHandle(wiring.hiZSrv);
         if (wiring.velocitySrv != 0xFFFFFFFFu) sc.velocitySrv = m_srvHeap->GetGpuHandle(wiring.velocitySrv);
+        // W2-C1 / RQ-C13: AfterTranslucent の主ビューで、速度プリパスがあるフレームだけ速度 RT へ書く口を渡す（読み取り専用 DSV と同じ場所）。
+        //   入口は読み取り状態（velocitySrv と同じ）。機能は RequireVelocity(RENDER_TARGET) で遷移し、出口でここが入口の状態へ戻す。
+        RenderTarget* const stageVelRt = (st == Stage::AfterTranslucent && primary && wiring.velocitySrv != 0xFFFFFFFFu && m_taaPass)
+                                             ? m_taaPass->GetVelocityRT() : nullptr;
+        const D3D12_RESOURCE_STATES entryVelState = stageVelRt ? stageVelRt->GetState() : D3D12_RESOURCE_STATE_COMMON;
+        stateOps.vel = stageVelRt;
+        if (stageVelRt)
+        {
+            sc.velocityRtv   = stageVelRt->GetRtv();
+            sc.velocityState = entryVelState;
+            sc.TransitionVelocityFn = [](void* u, D3D12_RESOURCE_STATES to)
+            { auto* o = static_cast<StageStateOps*>(u); o->vel->Transition(*o->cl, to); };
+        }
         sc.perFrameGpuVa = stagePfVa;
         sc.perFrameCpu   = stagePfCpu;   // const（読み取り専用）
         sc.descriptors   = m_srvHeap.get();
@@ -5565,6 +5584,8 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         // 機能が遷移していたら入口の状態へ戻す（後段の既存コードは入口の状態を前提にしている）。
         if (wiring.depthValid) depthState.Require(*m_commandList, entryDepthState);
         if (wiring.sceneValid) sceneRT->Transition(*m_commandList, entrySceneState);
+        if (stageVelRt) stageVelRt->Transition(*m_commandList, entryVelState);   // W2-C1: 速度 RT も入口の状態へ（Transition は同じ状態なら何もしない）
+        stateOps.vel = nullptr;
         // 機能が張り替えたかもしれないので、後段のために SRV ヒープだけ張り直す。
         m_commandList->SetDescriptorHeap(m_srvHeap->GetHeap());
     };
@@ -7024,6 +7045,9 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     // 遠景まで froxel フォグを伸ばす（extendBeyondRange）と両方が掛かるので、大気モードでは volumetricFog.extendBeyondRange を切るか density を下げること。
     if (atmoSky) AtmosphereDrawAerialPerspective(view, passCtx, depthSrvIndex);
     if (atmoSky) AtmosphereDrawClouds(view, passCtx, depthSrvIndex);   // ボリュメトリッククラウド（clouds.enabled のときだけ。OFF なら即 return）
+    // W2-C1 / RQ-C6: フォグ・AP・雲の合成の全部の後、粒子の前（BD-B2 の TAA v2 のリアクティブの前のコピーがここで取られる）。
+    //   フォグ合成の順を変える項目（C7）も、この呼び出しは合成の全部の後に置いたままにすること。登録 0 件なら何も記録しない。
+    runStage(Stage::BeforeParticles);
     if (view.Has(kViewParticles) && m_particleSystem)
     {
         ParticlesPass::Inputs pi{};
@@ -7266,6 +7290,10 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         frame.backBuffer    = backBuffer;
         frame.rtv           = rtv;
         frame.mainConstants = fc;
+        frame.mainView          = view;          // W2-C1（RQ-C1）: EditorOverlay の ctx 用
+        frame.mainViewValid     = true;
+        frame.mainDepth         = depthRes;
+        frame.mainDepthSrvIndex = depthSrvIndex;
     }
 }
 
@@ -8378,7 +8406,27 @@ void Application::RenderViewportOverlays(RenderFrameContext& frame)
         sc.sceneColor = backBuffer; sc.sceneRtv = rtv;
         sc.descriptors = m_srvHeap.get(); sc.timer = m_gpuTimer.get();
         sc.vpLeft = vpLeft; sc.vpTop = vpTop; sc.vpW = vpW; sc.vpH = vpH;
+        // W2-C1 / RQ-C1: 主ビューの view（ジッタなし）・深度・レンダー解像度。主ビューを描かなかったフレームは null / 0 のまま。
+        //   深度の入口の状態は DEPTH_WRITE（RenderView の出口の契約）。機能が RequireDepth で遷移したら、出口でここが DEPTH_WRITE へ戻す。
+        struct OverlayDepthOps { CommandList* cl; TrackedState* depth; };
+        TrackedState overlayDepth{frame.mainDepth, D3D12_RESOURCE_STATE_DEPTH_WRITE};
+        OverlayDepthOps overlayOps{m_commandList.get(), &overlayDepth};
+        if (frame.mainViewValid)
+        {
+            sc.view      = &frame.mainView;
+            sc.internalW = frame.rW; sc.internalH = frame.rH;
+            if (frame.mainDepth)
+            {
+                sc.depth         = frame.mainDepth;
+                sc.depthResState = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+                if (frame.mainDepthSrvIndex != 0xFFFFFFFFu && m_srvHeap) sc.depthSrv = m_srvHeap->GetGpuHandle(frame.mainDepthSrvIndex);
+                sc.TransitionDepthFn = [](void* u, D3D12_RESOURCE_STATES to)
+                { auto* o = static_cast<OverlayDepthOps*>(u); o->depth->Require(*o->cl, to); };
+                sc.stateUser = &overlayOps;
+            }
+        }
         m_features->Run(Stage::EditorOverlay, sc);
+        if (frame.mainViewValid && frame.mainDepth) overlayDepth.Require(*m_commandList, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         m_commandList->SetDescriptorHeap(m_srvHeap->GetHeap());
         m_commandList->SetRenderTarget(rtv);
         m_commandList->SetViewportAndScissor(m_window->GetWidth(), m_window->GetHeight());
