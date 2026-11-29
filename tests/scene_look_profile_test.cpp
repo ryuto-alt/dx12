@@ -123,6 +123,21 @@ int main()
         CHECK(h.atmo.timeOfDay == 12.0f && h.atmo.sunMode == 1);   // 時刻では太陽が動かない
     }
 
+    // ---- R1B-09: 夜は従来単位の物理大気でも月が見える明るさ。物理単位・昼のプリセットは月に触らない ----
+    {
+        SceneLookPack k;
+        k.atmo.enabled = true; k.atmo.moonIlluminance = 0.25f; k.post.lightingUnits = 0;
+        CHECK(Apply(*night, k).atmo.moonIlluminance == FindSceneLook("night")->moonLux);
+        CHECK(FindSceneLook("night")->moonLux * dx12e::atmosphere::kClassicUnitScale > 0.1f);   // 月の直射が実際に見える強さ
+        CHECK(Apply(*day, k).atmo.moonIlluminance == 0.25f);
+        SceneLookPack kp = k; kp.post.lightingUnits = 1;
+        CHECK(Apply(*night, kp).atmo.moonIlluminance == 0.25f);   // 物理単位は実際の月（自動露出が前提）
+        SceneLookPack ko = k; ko.atmo.enabled = false;
+        CHECK(Apply(*night, ko).atmo.moonIlluminance == 0.25f);   // 物理大気 OFF は触らない
+        const SceneLookPack a1 = Apply(*night, k);
+        CHECK(Apply(*night, a1).atmo.moonIlluminance == a1.atmo.moonIlluminance);   // 冪等
+    }
+
     // ---- 適用順に依らない: horror→night / indoor→day が、何も当てていないシーンへの night / day と一致 ----
     {
         SceneLookPack k;

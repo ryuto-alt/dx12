@@ -45,6 +45,11 @@ struct SceneLookProfile
     f32  fogHeightFalloff;
     DirectX::XMFLOAT3 fogAlbedo;
     DirectX::XMFLOAT3 fogAmbient;   // 環境散乱の色
+    // 月の照度[lux]（物理大気 ON かつ従来単位 lightingUnits != 1 のときだけ書く。< 0 = 触らない）。
+    //   従来単位では 1 lux が 3e-5（kClassicUnitScale）なので、実際の満月 0.25 lux は 7.5e-6 で真っ黒になる
+    //   （DG1 R1B-09: 夜のプリセットが物理大気 ON で近黒）。固定露出でも夜の質感が見える「絵作りの月」にする。
+    //   物理単位（lightingUnits == 1）は自動露出が前提なので、実際の値のままにする。
+    f32  moonLux = -1.0f;
 };
 
 // ライティング・プリセットごとのルック（LightingPreset と同じ並び・同じ id）。
@@ -52,7 +57,7 @@ inline const SceneLookProfile kLightingLooks[] = {
     // id       時刻   空     IBL    EV(自動) EV(手動) fog    濃さ    g     高減衰  albedo               ambient
     {"day",     12.0f, 1.00f, 1.00f,  0.0f, 0.0f, false, 0.020f, 0.30f, 0.10f, {1.00f, 1.00f, 1.00f}, {0.20f, 0.24f, 0.32f}},
     {"dusk",    17.5f, 1.00f, 0.90f, -0.5f, 0.0704f, true,  0.008f, 0.55f, 0.08f, {1.00f, 0.82f, 0.66f}, {0.22f, 0.16f, 0.14f}},
-    {"night",    1.0f, 0.25f, 0.15f, -2.0f, -0.152f, true,  0.012f, 0.25f, 0.12f, {0.62f, 0.72f, 1.00f}, {0.03f, 0.04f, 0.07f}},
+    {"night",    1.0f, 0.25f, 0.15f, -2.0f, -0.152f, true,  0.012f, 0.25f, 0.12f, {0.62f, 0.72f, 1.00f}, {0.03f, 0.04f, 0.07f}, 8000.0f},
     {"indoor",  -1.0f, 0.60f, 0.50f,  0.0f, 0.0f, false, 0.020f, 0.30f, 0.10f, {1.00f, 0.92f, 0.80f}, {0.20f, 0.17f, 0.14f}},
     {"horror",  -1.0f, 0.08f, 0.06f, -2.5f, -0.322f, true,  0.050f, 0.20f, 0.25f, {0.55f, 0.62f, 0.70f}, {0.010f, 0.015f, 0.025f}},
     {"studio",  -1.0f, 0.60f, 1.00f,  0.0f, 0.0f, false, 0.020f, 0.30f, 0.10f, {1.00f, 1.00f, 1.00f}, {0.20f, 0.24f, 0.32f}},
@@ -116,6 +121,9 @@ inline SceneLookPack ApplySceneLook(const SceneLookProfile& look, const SceneLoo
         else
             out.atmo.sunMode = 1;   // 向きを直接指定するプリセット: 時刻で太陽が動かないようにする（set_sun の方位指定と同じ）
     }
+
+    if (out.atmo.enabled && look.moonLux >= 0.0f && out.post.lightingUnits != 1)
+        out.atmo.moonIlluminance = look.moonLux;
 
     if (out.post.exposureMode == 1)
         out.post.evComp = look.evManual;
