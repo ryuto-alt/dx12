@@ -1,0 +1,168 @@
+{
+ "id": "FOG-CLOUD",
+ "title": "FOG-CLOUD 雲とフォグの合成順",
+ "description": "空に雲を出し、地平から上を見る。version=1 は froxel → AP → 雲の順(雲が手前のフォグの上に乗る = フォグが雲に掛からない)、version=2 + composeOrderV2 は 雲 → AP → froxel の順(手前のフォグが雲に掛かる)。雲の芯の画素で、フォグあり / なしの差がどれだけ出るかを、雲の無い空の画素の差と比べる。",
+ "spec": {
+  "version": 1,
+  "name": "fog_cloud",
+  "verify": false,
+  "entities": [
+   {
+    "name": "LVL_Floor",
+    "kind": "box",
+    "group": "LVL",
+    "at": [
+     0,
+     -0.1,
+     0
+    ],
+    "size": [
+     40,
+     0.2,
+     40
+    ],
+    "color": "#0a0a0a",
+    "material": {
+     "roughness": 0.9
+    }
+   },
+   {
+    "name": "LGT_Sun",
+    "kind": "light",
+    "light": "directional",
+    "group": "LGT",
+    "at": [
+     0,
+     20,
+     0
+    ],
+    "rotation": [
+     -33,
+     200,
+     0
+    ],
+    "components": {
+     "directionalLight": {
+      "intensity": 3.0,
+      "ambient": 0.0
+     }
+    }
+   }
+  ]
+ },
+ "sun": {
+  "azimuth": 200,
+  "elevation": 35,
+  "intensity": 3.0,
+  "ambient": 0,
+  "color": [
+   1.0,
+   1.0,
+   1.0
+  ]
+ },
+ "ddgi": {
+  "min": [
+   -4.0,
+   0.0,
+   -3.0
+  ],
+  "max": [
+   4.0,
+   3.2,
+   3.0
+  ],
+  "spacing": 1.0
+ },
+ "cameras": [
+  {
+   "name": "sky",
+   "position": [
+    0,
+    2.0,
+    0
+   ],
+   "target": [
+    0,
+    24.0,
+    60.0
+   ]
+  }
+ ],
+ "regions": {
+  "floor": {
+   "entities": [
+    "LVL_Floor"
+   ]
+  }
+ },
+ "criteria": {
+  "cloud_fog_ratio": {
+   "min": 0.5,
+   "coreFraction": 0.5,
+   "judge": {
+    "1": "record",
+    "2": "judge"
+   }
+  }
+ },
+ "conditions": [],
+ "harness": "fog_eval",
+ "kind": "compose_order",
+ "sceneSettings": {
+  "clouds_on": {
+   "atmosphere": {
+    "enabled": true,
+    "clouds": {
+     "enabled": true,
+     "coverage": 0.7,
+     "density": 1.0
+    }
+   }
+  },
+  "clouds_off": {
+   "atmosphere": {
+    "enabled": true,
+    "clouds": {
+     "enabled": false
+    }
+   }
+  }
+ },
+ "fogBase": {
+  "enabled": true,
+  "heightFalloff": 0.0,
+  "heightRef": 0.0,
+  "distance": 150.0,
+  "depthDistribution": 2.0,
+  "lightScattering": false,
+  "temporal": false,
+  "extendBeyondRange": false,
+  "debugMode": 0
+ },
+ "fog": {
+  "density": 0.01,
+  "albedo": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "anisotropy": 0.3,
+  "ambient": [
+   0.2,
+   0.24,
+   0.32
+  ],
+  "sunIntensity": 1.0
+ },
+ "versions": {
+  "1": {},
+  "2": {
+   "version": 2,
+   "sliceCount": 128,
+   "ambientMode": 0,
+   "composeOrderV2": true,
+   "dropletDiameterUm": 20.0
+  }
+ }
+}

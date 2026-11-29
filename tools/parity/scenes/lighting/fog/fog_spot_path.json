@@ -1,0 +1,211 @@
+{
+ "id": "FOG-SPOT",
+ "title": "FOG-SPOT 速く動くスポットライトの残像",
+ "description": "暗い部屋の床の上 3m を、真下を向いたスポットが x=-8 → 8 を 24 フレーム(0.7m/フレーム = 42 m/s)で横切り、24 フレーム目の後に消える(0,-50,0 へ退避)。消えたあとのフォグの残像(時間再投影の尾)を、version=1 と version=2(分散クリップ・STBN)で比べる。太陽は 0(強さ 0)。",
+ "spec": {
+  "version": 1,
+  "name": "fog_spot",
+  "verify": false,
+  "entities": [
+   {
+    "name": "LVL_Floor",
+    "kind": "box",
+    "group": "LVL",
+    "at": [
+     0,
+     -0.1,
+     0
+    ],
+    "size": [
+     40,
+     0.2,
+     40
+    ],
+    "color": "#303030",
+    "material": {
+     "roughness": 0.9
+    }
+   },
+   {
+    "name": "LGT_Sun",
+    "kind": "light",
+    "light": "directional",
+    "group": "LGT",
+    "at": [
+     0,
+     20,
+     0
+    ],
+    "rotation": [
+     -33,
+     0,
+     0
+    ],
+    "components": {
+     "directionalLight": {
+      "intensity": 3.0,
+      "ambient": 0.0
+     }
+    }
+   },
+   {
+    "name": "LGT_Spot",
+    "kind": "light",
+    "light": "spot",
+    "group": "LGT",
+    "at": [
+     -8.0,
+     3.0,
+     6.0
+    ],
+    "rotation": [
+     0,
+     0,
+     0
+    ],
+    "components": {
+     "spotLight": {
+      "intensity": 120.0,
+      "range": 14.0,
+      "color": [
+       1.0,
+       1.0,
+       1.0
+      ],
+      "direction": [
+       0.0,
+       -1.0,
+       0.0
+      ],
+      "innerConeDeg": 20.0,
+      "outerConeDeg": 32.0,
+      "castShadows": false
+     }
+    }
+   }
+  ]
+ },
+ "sun": {
+  "azimuth": 0,
+  "elevation": 60,
+  "intensity": 0.0,
+  "ambient": 0,
+  "color": [
+   1.0,
+   1.0,
+   1.0
+  ]
+ },
+ "ddgi": {
+  "min": [
+   -4.0,
+   0.0,
+   -3.0
+  ],
+  "max": [
+   4.0,
+   3.2,
+   3.0
+  ],
+  "spacing": 1.0
+ },
+ "cameras": [
+  {
+   "name": "main",
+   "position": [
+    0,
+    3.5,
+    -8.0
+   ],
+   "target": [
+    0,
+    1.5,
+    6.0
+   ]
+  }
+ ],
+ "regions": {
+  "floor": {
+   "entities": [
+    "LVL_Floor"
+   ]
+  }
+ },
+ "criteria": {
+  "ghost_reduction": {
+   "min": 0.5,
+   "judge": {
+    "1": "record",
+    "2": "judge"
+   }
+  }
+ },
+ "conditions": [],
+ "harness": "fog_eval",
+ "kind": "spot_path",
+ "fogBase": {
+  "enabled": true,
+  "heightFalloff": 0.0,
+  "heightRef": 0.0,
+  "distance": 60.0,
+  "depthDistribution": 2.0,
+  "lightScattering": true,
+  "temporal": true,
+  "extendBeyondRange": false,
+  "debugMode": 0,
+  "temporalBlend": 0.08
+ },
+ "fog": {
+  "density": 0.06,
+  "albedo": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "anisotropy": 0.6,
+  "ambient": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "sunIntensity": 0.0
+ },
+ "versions": {
+  "1": {},
+  "2": {
+   "version": 2,
+   "sliceCount": 128,
+   "ambientMode": 0,
+   "varianceClip": true,
+   "stbnJitter": true,
+   "dropletDiameterUm": 20.0
+  }
+ },
+ "path": {
+  "entity": "LGT_Spot",
+  "from": [
+   -8.0,
+   3.0,
+   6.0
+  ],
+  "to": [
+   8.0,
+   3.0,
+   6.0
+  ],
+  "visibleFrames": 24,
+  "afterFrames": 24,
+  "hiddenPosition": [
+   0.0,
+   -50.0,
+   0.0
+  ],
+  "warmupFrames": 30,
+  "region": [
+   0.0,
+   0.0,
+   1.0,
+   1.0
+  ]
+ }
+}
