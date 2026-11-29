@@ -226,6 +226,7 @@ void EditorIconRenderer::BeginFrame()
     m_vertices.clear();
     m_billboardVerts.clear();
     m_frustumCount = 0;
+    m_cameraIconCount = 0;
 }
 
 // ========== Primitives ==========
@@ -533,7 +534,12 @@ void EditorIconRenderer::CollectFromRegistry(entt::registry& registry,
             }
 
             // 常時: カメラの向きに追従する 3D カメラアイコン（斜め下を向けばアイコンも斜め下）
-            AddCameraIcon(tf.position, quat, selected ? colorSelected : iconColor);
+            // ★いま描画に使っているカメラ自身のアイコンも描かない（その視点からは自分の本体・レンズの線が壁のように見える）
+            if (entity != viewThroughCamera)
+            {
+                ++m_cameraIconCount;
+                AddCameraIcon(tf.position, quat, selected ? colorSelected : iconColor);
+            }
 
             // フラスタム線画（3D）。正射は箱、透視は台形。
             //  ・選択時          : farClip までそのまま（画角の確認用）

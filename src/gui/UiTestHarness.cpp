@@ -4969,7 +4969,7 @@ const DiagReg kTests[] = {
     { "panel", "play_frame_gutter_fill", "パネル", "再生枠: Play 中だけ黄の閉じ枠が出る・3D の矩形は Editor ⇄ Play で揺れない・Play もフィット（16:9 の黒帯なし）", uitest::T_PlayFrameGutterFill },
     { "workspace", "play_workspace_keep_clean", "ワークスペース", "ワークスペース切替・Play・Stop だけでは保存したシーンが未保存にならない", uitest::T_PlayWorkspaceKeepClean },
     { "workspace", "ws_dock_panels", "ワークスペース", "ライティング / マテリアルのワークスペースは窓をすべてドックへ置き、3D・主要パネルに被らない（DPI 1.0 / 1.5）", uitest::T_WorkspacesDockPanels },
-    { "panel", "play_own_camera_frustum_hidden", "パネル", "再生（一時停止）のシーンビュー: 描画に使っているカメラ自身の視錐台の枠は描かない。編集中の選択カメラの枠・離れた視点からの枠は従来どおり出る", uitest::T_PlayOwnCameraFrustumHidden },
+    { "panel", "play_own_camera_frustum_hidden", "パネル", "再生（一時停止）のシーンビュー: 描画に使っているカメラ自身のアイコンと視錐台の枠は描かない。編集中の選択カメラ・離れた視点からのアイコンと枠は従来どおり出る", uitest::T_PlayOwnCameraFrustumHidden },
     { "workspace", "material_editor_noclip", "ワークスペース", "マテリアルのワークスペース: 右の狭い列でプレビューが幅と高さに収まる正方形・上のボタン行が右端で切れない（DPI 1.0 / 1.5 / 2.0）", uitest::T_MaterialEditorNoClip },
     // ==== lane-A end ====
     // ==== lane-B begin ====

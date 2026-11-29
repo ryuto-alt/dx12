@@ -2000,7 +2000,8 @@ void T_PlayOwnCameraFrustumHidden(ImGuiTestContext* ctx)
     V301GoWorkspace(ctx, ed, "level");
     ed->Select(cam);
     ctx->Yield(8);
-    LogStep(ctx, "編集中: 選んだカメラの枠は出る（従来どおり）");
+    LogStep(ctx, "編集中: 選んだカメラのアイコンと枠は出る（従来どおり）");
+    IM_CHECK_EQ(app->GetEditorIconRenderer()->CameraIconCountThisFrame(), 1);
     IM_CHECK_EQ(app->GetEditorIconRenderer()->FrustumCountThisFrame(), 1);
 
     app->RequestMode(Application::EngineMode::Playing);
@@ -2008,12 +2009,14 @@ void T_PlayOwnCameraFrustumHidden(ImGuiTestContext* ctx)
     ctx->Yield(6);
     ed->paused = true;   // F1 と同じ
     ctx->Yield(12);
-    LogStep(ctx, "一時停止直後（視点はそのカメラのまま）: 枠は出ない");
+    LogStep(ctx, "一時停止直後（視点はそのカメラのまま）: アイコンも枠も出ない");
+    IM_CHECK_EQ(app->GetEditorIconRenderer()->CameraIconCountThisFrame(), 0);
     IM_CHECK_EQ(app->GetEditorIconRenderer()->FrustumCountThisFrame(), 0);
 
     AppAccess::NudgeViewCameraForTest(*app, 3.0f);
     ctx->Yield(6);
-    LogStep(ctx, "飛び回って視点が離れた: 枠は出る");
+    LogStep(ctx, "飛び回って視点が離れた: アイコンも枠も出る");
+    IM_CHECK_EQ(app->GetEditorIconRenderer()->CameraIconCountThisFrame(), 1);
     IM_CHECK_EQ(app->GetEditorIconRenderer()->FrustumCountThisFrame(), 1);
 
     app->RequestMode(Application::EngineMode::Editor);
