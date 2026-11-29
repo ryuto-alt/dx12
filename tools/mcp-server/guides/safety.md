@@ -4,7 +4,7 @@
 ## guarded(`dx12_call` は `confirm:true` が無いと拒否)
 `git_commit` / `git_push` / `git_pull` / `git_fetch` / `git_checkout` / `git_merge` / `git_merge_abort` / `eval_lua` / `delete_asset` / `build_game` / `net_launch_test_client`。
 手順: ① `dx12_call {name, args, dryRun:true}` で影響を確認 → ② ユーザーの承認を得る → ③ `confirm:true` を付けて撃つ。
-**core 面(既定。`DX12_MCP_SURFACE=core`)**: `dx12_call` では `confirm:true` でも通らない(E_GUARDED)。`dx12_call_guarded {name, args}` から実行する(毎回ユーザーが承認する。先に `dryRun:true`)。`dx12_batch` に guarded な op が混じると 1 つも実行せず E_GUARDED。
+**core 面(`DX12_MCP_SURFACE=core`)**: `dx12_call` では `confirm:true` でも通らない(E_GUARDED)。`dx12_call_guarded {name, args}` から実行する(毎回ユーザーが承認する。先に `dryRun:true`)。`dx12_batch` に guarded な op が混じると 1 つも実行せず E_GUARDED。
 (旧ツールとして直接呼ぶ場合は、クライアントの権限設定(名前ベースの allow/deny)が効く。)
 **エンジン側にも最終ゲートがある**(M5): guarded な method は、1 回限り・60 秒有効の確認トークン(`guard_token` → `confirm_token`)が無いとエンジンが `E_GUARDED` で拒否する。トークンは、ゲートを通った呼び出し(`dx12_call_guarded` / `dx12_call {confirm:true}` / guarded な旧ツールの直接呼び出し)の中でだけ TS が自動で取って付ける。`dx12_batch` の op は承認済みにならないので、生 TCP でも `dx12_batch` でも guarded は実行できない。`dx12_job_start {kind:"external"}`(任意の外部プロセス)も guarded 扱い。
 

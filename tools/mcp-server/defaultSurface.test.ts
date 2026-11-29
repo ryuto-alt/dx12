@@ -25,7 +25,8 @@ const methods: MockMethod[] = [
 const mock = await startMockEngine({ methods });
 // 面の指定を空にして「既定」を引く(stdioClient は未指定のテスト向けに full を入れるので、空文字で上書きする)。
 const blank = { DX12_MCP_PORT: String(mock.port), DX12_MCP_SURFACE: "", DX12_MCP_TOOLSET: "" };
-const dflt = startMcp(blank);
+const dflt = startMcp({ ...blank, DX12_MCP_SURFACE: "core" });   // 既定は M3 評価まで full。core 面は明示で確かめる
+const unset = startMcp(blank);
 const full = startMcp({ ...blank, DX12_MCP_SURFACE: "full" });
 const oldName = startMcp({ ...blank, DX12_MCP_TOOLSET: "full" });
 
@@ -35,7 +36,10 @@ try {
   const dl = (await dflt.rpc("tools/list")).result.tools as any[];
   const dBytes = Buffer.byteLength(JSON.stringify({ tools: dl }), "utf8");
   console.log(`  (実測) 既定 tools/list = ${dl.length} 本 / ${dBytes} バイト(${(dBytes / 1024).toFixed(1)} KB)`);
-  check("DEFAULT_SURFACE が core", DEFAULT_SURFACE === "core");
+  check("DEFAULT_SURFACE は M3 評価まで full", DEFAULT_SURFACE === "full");
+  await unset.initialize();
+  const ul = (await unset.rpc("tools/list")).result.tools as any[];
+  check("面の指定なしは full(220 本超)", ul.length > 200, ul.length);
   check("既定の tools/list は 40 本(core)", dl.length === 40, dl.length);
   check(`既定の tools/list は 60KB 以下`, dBytes <= LIST_BUDGET_BYTES, dBytes);
   check("shell 5 本 + dx12_call_guarded + dx12_batch が先頭側にある", ["dx12_doctor", "dx12_tool_search", "dx12_tool_describe", "dx12_call", "dx12_guide", "dx12_call_guarded", "dx12_batch"].every((n) => dl.some((t) => t.name === n)));
@@ -63,8 +67,8 @@ try {
   check("旧名 dx12_get_ssao は core の tools/list には出ない(別名だけ)", !dl.some((t) => t.name === "dx12_get_ssao"));
 
   console.log("[4] parseSurface の優先順位");
-  check("指定なし → core", parseSurface(undefined, undefined) === "core");
-  check("不正値 → core", parseSurface("bogus", "nope") === "core");
+  check("指定なし → DEFAULT_SURFACE", parseSurface(undefined, undefined) === DEFAULT_SURFACE);
+  check("不正値 → DEFAULT_SURFACE", parseSurface("bogus", "nope") === DEFAULT_SURFACE);
   check("SURFACE=full → full", parseSurface("full", undefined) === "full");
   check("TOOLSET=full(旧名)→ full", parseSurface(undefined, "full") === "full");
   check("SURFACE が TOOLSET に勝つ", parseSurface("shell", "full") === "shell");
@@ -91,7 +95,7 @@ try {
   check("dx12_tool_describe は詰める前の引数説明の全文を返す", JSON.stringify(desc).includes("assets/sequences/<name>.dxseq"), JSON.stringify(desc).slice(0, 300));
   check("full の tools/list は詰めていない(従来どおり。$schema が全ツールに残る)", fl.every((x) => x.inputSchema?.$schema !== undefined));
 } finally {
-  dflt.close(); full.close(); oldName.close(); await mock.close();
+  dflt.close(); unset.close(); full.close(); oldName.close(); await mock.close();
 }
 
 if (failed) { console.log(`\nNG: ${failed} 件失敗`); process.exit(1); }
