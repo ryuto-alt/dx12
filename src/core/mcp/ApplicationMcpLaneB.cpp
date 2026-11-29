@@ -293,4 +293,8 @@ uint64_t AppAccess::ModelThumbHandle(Application& app, const std::string& path)
 {
     return app.m_thumbRenderer ? app.m_thumbRenderer->GetCachedHandle(path) : 0;
 }
+
+// ==== lane-B:bs begin ====
+// BS（W2 の副レーン）の MCP / AppAccess の定義はここへ足す（入れ子にしない）。
+// ==== lane-B:bs end ====
 } // namespace dx12e

@@ -14,3 +14,7 @@ uno_shader(NAME VfxSpriteDraw_VS FILE vfx/VfxSpriteDraw.hlsl ENTRY VSMain PROFIL
 uno_shader(NAME VfxSpriteDraw_PS FILE vfx/VfxSpriteDraw.hlsl ENTRY PSMain PROFILE ps_6_6 NEW)
 uno_shader(NAME VfxFlipbookProbe_CS FILE vfx/VfxFlipbookProbe.hlsl ENTRY CSProbe PROFILE cs_6_6 NEW)
 # ==== lane-B:shaders end ====
+
+# ==== lane-B:bs begin ====
+# BS（W2 の副レーン）のシェーダ登録はここへ足す（lane-B:shaders の外・兄弟。入れ子にしない）。
+# ==== lane-B:bs end ====
