@@ -563,7 +563,7 @@ float DrawPreviewPane(State& s, float pad)
     // 右列が狭いと最後のチップが切れる（DF-W1-R1A-10）。収まらないなら次の行へ折り返す。
     const auto sameLineIfFits = [](const char* label)
     {
-        const float need = ImGui::CalcTextSize(label).x + ui::Px(30.0f);
+        const float need = ImGui::CalcTextSize(label).x + ui::Px(14.0f); // ui::Chip の実幅（UiWidgets.cpp）と同じ
         const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
         if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + need <= right) ImGui::SameLine();
     };
