@@ -274,10 +274,13 @@ export function evaluateGreen(checklist, mergedResults, gate) {
 
 // ---- 項目のマージの有無（「入った場合のみ」のチェックを skip ではなく n/a にする）
 // 先端（ref）の履歴にある [W2-<ID>] で始まるコミットの件名から、マージ済みの項目の集合を作る。
-export function detectMergedItems(root = repoRoot, ref = "HEAD") {
-  const out = execFileSync("git", ["-C", root, "log", "--format=%s", "--grep=^\\[W[0-9.]*-", ref], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+export function detectMergedItems(root = repoRoot, ref = "HEAD", wave = "w2") {
+  // 別の Wave（W0.5 / W1）の同名 ID を数えない。チェックリストの Wave（w2 → W2）だけを見る
+  const tag = String(wave).toUpperCase().replace(/\./g, "\\.");
+  const out = execFileSync("git", ["-C", root, "log", "--format=%s", `--grep=^\\[${tag}-`, ref], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   const set = new Set();
-  for (const line of out.split(/\r?\n/)) { const m = /^\[W[0-9.]+-([A-Za-z0-9.-]+)\]/.exec(line); if (m) set.add(m[1]); }
+  const re = new RegExp(`^\\[${tag}-([A-Za-z0-9.-]+)\\]`);
+  for (const line of out.split(/\r?\n/)) { const m = re.exec(line); if (m) set.add(m[1]); }
   return set;
 }
 
@@ -327,6 +330,8 @@ export function checkJudgeRegistry(judges, root = repoRoot) {
       uiText ??= listFiles(path.join(root, "src", "gui"), [".cpp"]).map((f) => fs.readFileSync(f, "utf8")).join("\n");
       ok = uiText.includes(`"${j.target}"`);
     }
+    // 呼べる判定が無い script の行（symbol も実コマンドも無い）は、ファイルが在っても解決済みにしない
+    if (ok && j.kind === "script" && !j.symbol && !/^(node|pwsh|python)\s/.test(j.run)) { pending.push(ref); continue; }
     if (ok) resolved.push(ref);
     else if (j.item) pending.push(ref);
     else errors.push(`${w}: 実体が無い（${j.kind} ${j.target}）。まだ無いなら item（マージ待ちの項目）を書く`);
@@ -339,7 +344,7 @@ export function collect({ checklistPath, resultsPath, evidenceRoot, outDir, gate
   const ce = validateChecklist(checklist);
   if (ce.length) throw new Error("チェックリストが不正:\n" + ce.join("\n"));
   // requires の項目がマージされていなければ n/a（skip ではない。緑の判定の対象外）
-  const mergedSet = mergedItems ?? (checklist.checks.some((c) => c.requires) ? detectMergedItems() : new Set());
+  const mergedSet = mergedItems ?? (checklist.checks.some((c) => c.requires) ? detectMergedItems(repoRoot, "HEAD", checklist.wave) : new Set());
   const na = notApplicable(checklist, mergedSet);
   const results = normalizeResults(readJson(resultsPath), checklist);
   const ignoredNa = (results.results ?? []).filter((r) => na.has(r?.id)).map((r) => r.id);
@@ -397,7 +402,7 @@ function mergedOf(args) {
   const m = arg(args, "--merged");
   if (m !== undefined) return new Set(m.split(",").map((x) => x.trim()).filter(Boolean));
   const ref = arg(args, "--ref");
-  return ref ? detectMergedItems(repoRoot, ref) : undefined;
+  return ref ? detectMergedItems(repoRoot, ref, arg(args, "--wave") ?? "w2") : undefined;
 }
 
 function main(args) {
@@ -426,7 +431,7 @@ function main(args) {
   if (cmd === "applicability") {
     if (!checklistPath) { console.error("--wave か --checklist が要る"); return 2; }
     const cl = readJson(checklistPath);
-    const mergedSet = mergedOf(args) ?? detectMergedItems();
+    const mergedSet = mergedOf(args) ?? detectMergedItems(repoRoot, "HEAD", cl.wave);
     const na = notApplicable(cl, mergedSet);
     console.log(JSON.stringify({ wave: cl.wave, merged: [...mergedSet].sort(), notApplicable: [...na].map(([id, requires]) => ({ id, requires })), applicable: cl.checks.filter((c) => !na.has(c.id)).length }, null, 2));
     return 0;

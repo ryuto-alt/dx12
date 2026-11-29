@@ -75,7 +75,7 @@ async function main(args) {
   if (!wave || !args.includes("--fake")) { console.error("使い方: walk.mjs --wave <w> --fake [--merged A,B | --ref <git ref>] [--json <file>]（偽エンジン専用）"); return 2; }
   const checklist = JSON.parse(fs.readFileSync(path.join(here, "checklists", `${wave}.json`), "utf8"));
   const m = arg(args, "--merged");
-  const merged = m !== undefined ? new Set(m.split(",").map((x) => x.trim()).filter(Boolean)) : detectMergedItems(repoRoot, arg(args, "--ref") ?? "HEAD");
+  const merged = m !== undefined ? new Set(m.split(",").map((x) => x.trim()).filter(Boolean)) : detectMergedItems(repoRoot, arg(args, "--ref") ?? "HEAD", checklist.wave);
   const { startMockEngine } = await import("../mcp-server/mockEngine.ts");
   const names = [...new Set(checklist.checks.flatMap((c) => c.steps.filter((s) => s.kind === "mcp").map((s) => s.method)))];
   const eng = await startMockEngine({ methods: names.map((name) => ({ name, category: "dogfood", summary: `fake ${name}`, effect: "write_scene", mode: "any", timeoutMs: 8000, params: [], source: "meta" })) });

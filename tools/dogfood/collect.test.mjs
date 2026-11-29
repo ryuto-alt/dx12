@@ -337,9 +337,10 @@ check("チェックリスト全文に実マウス・フォーカスの語が無�
   try {
     const git = (...a) => spawnSync("git", ["-C", tmpRepo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...a], { encoding: "utf8" });
     git("init", "-q");
-    for (const m of ["[W2-A15] x", "[W2-BD-B2] y", "[W1-A3] z", "[W2-merge] m", "unrelated [W2-C8]"]) git("commit", "--allow-empty", "-q", "-m", m);
+    for (const m of ["[W2-A15] x", "[W2-BD-B2] y", "[W1-A3] z", "[W1-A14] w1", "[W0.5-C8] w05", "[W2-merge] m", "unrelated [W2-C8]"]) git("commit", "--allow-empty", "-q", "-m", m);
     const got = detectMergedItems(tmpRepo, "HEAD");
-    check("コミット件名の [W2-<ID>] からマージ済みの項目を検出する", got.has("A15") && got.has("BD-B2") && got.has("A3") && got.has("merge") && !got.has("C8"), [...got]);
+    check("コミット件名の [W2-<ID>] からマージ済みの項目を検出する", got.has("A15") && got.has("BD-B2") && !got.has("A3") && !got.has("A14") && !got.has("C8") && got.has("merge"), [...got]);
+    check("[W1-A14] のコミットは w2 の G58 を適用にしない", notApplicable(w2, got).has("G58") && detectMergedItems(tmpRepo, "HEAD", "w1").has("A14"), [...got]);
   } finally { fs.rmSync(tmpRepo, { recursive: true, force: true }); }
 
   // collect: n/a は skip ではなく、緑の判定と notRun から外れる。後から項目が入れば notRun に戻る
