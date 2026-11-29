@@ -197,7 +197,7 @@ try {
     if ($res.Count -gt 0) {
         Write-Host ("[ctest] summary: {0} run, {1} passed, {2} skipped, {3} NEW RED, {4} known red, {5:n0}s" -f $res.Count, $passed.Count, $skipped.Count, $newRed.Count, $knownRedNames.Count, $sw.Elapsed.TotalSeconds)
         foreach ($tn in $newRed) { Write-Host "  NEW RED: $tn" }
-        foreach ($tn in $notRun) { Write-Host "  NOT RUN (exe missing?): $tn" }
+        foreach ($tn in $notRun) { Write-Host "  NOT RUN (exe missing, or the test returned SKIP_RETURN_CODE 77 = environment skip; see the test output): $tn" }
         foreach ($tn in $knownRedNames) { Write-Host "  known red: $tn ($($kr.Active[$tn]))" }
         foreach ($tn in $kr.Expired) { if ($res.Contains($tn) -and $res[$tn] -eq 'failed') { Write-Host "  EXPIRED known red (counts as new): $tn" } }
         foreach ($tn in $fixed) { Write-Host "  now passing - remove from tools/known_red.json: $tn" }

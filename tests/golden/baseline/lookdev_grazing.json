@@ -1,11 +1,11 @@
 {
-  "nativeWidth": 977,
-  "nativeHeight": 550,
-  "nativeSha256": "2ca9cb9f15db612e76a5f65afdb7bfa53047e5c7207db7827cdc39403ce10c18",
-  "compareSha256": "2e9137b310504e38295012607a61c5d24a5f0997f81105c3ef5ca796d22c1005",
+  "nativeWidth": 960,
+  "nativeHeight": 540,
+  "nativeSha256": "21734bc166a465848abf72276f75974fb7691e26b1e57b52c17a67979dca522a",
+  "compareSha256": "eeec4fc3b155ea9df7afb5412537e18ea218c1e3f85c1aefdfaa1deb1ddb7280",
   "width": 640,
   "height": 360,
-  "commit": "3179384",
-  "capturedAt": "2026-11-26T15:35:14.843Z",
-  "deterministicInSession": true
+  "commit": "aba85d99",
+  "capturedAt": "2026-11-29T13:54:23.383Z",
+  "deterministicInSession": null
 }

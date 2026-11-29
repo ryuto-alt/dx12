@@ -228,6 +228,8 @@ $bundle = @(
   @{ Src = "hardware/firmware/UnoLinkGeneric/"; Dst = "hardware\firmware\UnoLinkGeneric" },
   @{ Src = "hardware/firmware/README.md"; Dst = "hardware\firmware\README.md" }
 )
+# git の出力（日本語のファイル名）を UTF-8 で読む。コンソールが CP932 のままだと名前が化けて Copy-Item が失敗する。
+$prevOutEnc = [Console]::OutputEncoding; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 foreach ($b in $bundle) {
   $files = @(& git -C $repoRoot -c core.quotepath=off ls-files -- $b.Src)
   if ($files.Count -eq 0) { Write-Error "配布に入れるファイルが git にありません: $($b.Src)" }
@@ -235,9 +237,10 @@ foreach ($b in $bundle) {
     $rel = $f.Substring($b.Src.TrimEnd('/').Length).TrimStart('/')
     $dst = if ($rel) { Join-Path (Join-Path $stage $b.Dst) ($rel -replace '/', '\') } else { Join-Path $stage $b.Dst }
     New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
-    Copy-Item (Join-Path $repoRoot ($f -replace '/', '\')) -Destination $dst
+    Copy-Item -LiteralPath (Join-Path $repoRoot ($f -replace '/', '\')) -Destination $dst
   }
 }
+[Console]::OutputEncoding = $prevOutEnc
 # version.txt（更新後の確認用）
 Set-Content -Path (Join-Path $stage "version.txt") -Value $version -NoNewline
 
