@@ -479,6 +479,32 @@ void TestFpsTemplateFlameIntensity()
     CHECK(flames == 4);   // main の Flame_1/2 と title の Flame_L/R
 }
 
+// FPS テンプレートの title.json の DecoTarget_* が床から浮かない（DG1 G16: scene_lint FLOATING 2）。
+// 箱（scale.y = 1.1）の底面が床（y = 0）に付く高さ 0.55 であること。
+void TestFpsTemplateTitleDecoGrounded()
+{
+    std::string body;
+    for (const auto& f : dx12e::templates::GetFiles("fps"))
+        if (std::string(f.relPath) == "assets/scenes/title.json") body = f.content;
+    CHECK(!body.empty());
+    int decos = 0;
+    size_t pos = 0;
+    while ((pos = body.find("\"name\": \"DecoTarget", pos)) != std::string::npos)
+    {
+        const size_t k = body.find("\"position\": [", pos);
+        CHECK(k != std::string::npos);
+        if (k == std::string::npos) break;
+        char* e1 = nullptr; char* e2 = nullptr;
+        std::strtod(body.c_str() + k + 13, &e1);                 // x
+        const double y = std::strtod(e1 + 1, &e2);               // y（x の後ろの "," を飛ばす）
+        CHECK(e1 != body.c_str() + k + 13 && e2 != e1 + 1);
+        CHECK_NEAR(y, 0.55, 1e-3);
+        ++decos;
+        pos = k;
+    }
+    CHECK(decos == 2);
+}
+
 // ---------------------------------------------------------------- 動き
 void TestMotion()
 {
@@ -592,6 +618,7 @@ int main()
     TestThumbnail();
     TestTemplates();
     TestFpsTemplateFlameIntensity();
+    TestFpsTemplateTitleDecoGrounded();
     TestMotion();
     TestNews();
     if (g_fail == 0) std::printf("LauncherTests: all passed\n");
