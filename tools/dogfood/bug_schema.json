@@ -188,6 +188,26 @@
             }
           },
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "ref"
+          ],
+          "properties": {
+            "kind": {
+              "const": "judge"
+            },
+            "ref": {
+              "type": "string",
+              "description": "judges.json の行。合否は台帳が指す既存のテスト・スクリプトの判定関数が決める（期待値をここに書かない）"
+            },
+            "args": {
+              "type": "object"
+            }
+          },
+          "additionalProperties": false
         }
       ]
     },
@@ -259,6 +279,23 @@
           "items": {
             "type": "string"
           }
+        },
+        "requires": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Za-z0-9.-]*$"
+          },
+          "description": "これらの項目がマージされていなければ n/a（skip ではない）。[W2-<ID>] のコミット件名から collect.mjs が検出する"
+        },
+        "acceptance": {
+          "type": "string",
+          "description": "EXEC の受け入れとの対応（strictJudge のチェックリストでは必須）"
+        },
+        "noJudge": {
+          "type": "string",
+          "description": "judge 手順を持たない理由（strictJudge）"
         }
       }
     },
@@ -283,6 +320,20 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/check"
+          }
+        },
+        "strictJudge": {
+          "type": "boolean",
+          "description": "true なら全チェックに acceptance と gate と judge 手順（または noJudge）を要求する"
+        },
+        "pendingMethods": {
+          "type": "object",
+          "description": "実エンジンの manifest にまだ無い method → それを使うチェック ID。マージで manifest に入ったら外す",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }

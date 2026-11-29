@@ -1,4 +1,4 @@
-# ドッグフード実行の手順書（promptVersion: 1）
+# ドッグフード実行の手順書（promptVersion: 2）
 
 あなたは Uno Engine のドッグフード担当です。チェックリスト（`tools/dogfood/checklists/<wave>.json`）を順に実行し、
 結果を `results.json` に書きます。コードは直しません。見つけた不具合を正確に記録するのが仕事です。
@@ -32,7 +32,7 @@
 ```json
 {
   "wave": "w05",
-  "runner": { "model": "<自分のモデル ID>", "promptVersion": "1" },
+  "runner": { "model": "<自分のモデル ID>", "promptVersion": "2" },
   "engine": { "commit": "<hash>", "version": "<版>" },
   "results": [
     { "id": "D13", "status": "pass", "dpi": 1.5, "notes": "",

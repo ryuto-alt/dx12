@@ -6,8 +6,10 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
   validateChecklist, validateResults, normalizeResults, deriveBugs, nextBugNumber, makeBugId, collect, evaluateGreen, exitCodeOf,
+  notApplicable, detectMergedItems, checkJudgeRegistry, loadJudges, NA_STATUS, repoRoot,
   SEVERITIES, STATUSES, BUG_STATUSES, EVIDENCE_KINDS, CHECK_REQUIRED, RESULT_REQUIRED, BUG_REQUIRED, STEP_KINDS, FILE_BASES,
 } from "./collect.mjs";
+import { walkChecklist, callMcp } from "./walk.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let failed = 0;
@@ -272,7 +274,7 @@ try {
 }
 
 // [6] 手順に実マウス・フォーカスの要求が無い（実ファイルの全文）
-const allText = fs.readFileSync(path.join(here, "checklists", "w05.json"), "utf8") + fs.readFileSync(path.join(here, "checklists", "w1.json"), "utf8");
+const allText = fs.readFileSync(path.join(here, "checklists", "w05.json"), "utf8") + fs.readFileSync(path.join(here, "checklists", "w1.json"), "utf8") + fs.readFileSync(path.join(here, "checklists", "w2.json"), "utf8");
 check("チェックリスト全文に実マウス・フォーカスの語が無い", !/SendInput|mouse_event|SetCursorPos|SetForegroundWindow|computer-use|PrintWindow|実マウス/.test(allText));
 
 // [7] G20 は UI テスト vfx_apply_confirm を指す（MCP の仮想入力では確認モーダルが出ない）
@@ -284,6 +286,111 @@ check("チェックリスト全文に実マウス・フォーカスの語が無�
   const prompt = fs.readFileSync(new URL("./AGENT_PROMPT.md", import.meta.url), "utf8");
   check("AGENT_PROMPT.md が G20 の UI-TEST-RUN 手順を許している", /UI-TEST-RUN/.test(prompt) && /run_ui_tests\.ps1/.test(prompt) && /-Action stop/.test(prompt) && /UI-TEST-RUN/.test(txt));
   check("G20 の合格基準が終了コード・実出力行・未実行数の注記を含む", /終了コード 0/.test(txt) && /1 run, 0 failed/.test(txt) && /foreground window unchanged/.test(txt) && /not run/.test(txt));
+}
+
+// [13] W2（DG2）のチェックリストと n/a・台帳・偽エンジンの一巡（NB-A2）
+{
+  const w2 = load("w2");
+  const judges = loadJudges();
+  check("w2.json が台帳つきで検証を通る", validateChecklist(w2, { judges }).length === 0, validateChecklist(w2, { judges }));
+  const want = Array.from({ length: 60 }, (_, i) => `G${i + 1}`);
+  check("w2 に G1〜G60 が全部あり、他の ID が無い", w2.checks.length === 60 && want.every((id) => w2.checks.some((c) => c.id === id)), w2.checks.map((c) => c.id));
+  check("w2 の全チェックが gate dg2 を持つ", w2.checks.every((c) => c.gate?.includes("dg2")));
+  const naIds = w2.checks.filter((c) => c.requires).map((c) => c.id).sort().join();
+  check("「入った場合のみ」の G14 / G33 / G57 / G58 / G60 だけが requires を持つ", naIds === ["G14", "G33", "G57", "G58", "G60"].sort().join(), naIds);
+  check("requires の項目: G14=A15 G33=C8 G57=A9b G58=A14 G60=A6b", [["G14", "A15"], ["G33", "C8"], ["G57", "A9b"], ["G58", "A14"], ["G60", "A6b"]].every(([id, it]) => w2.checks.find((c) => c.id === id).requires.join() === it));
+  check("w2 は strictJudge で、judge の無いチェックが 0", w2.strictJudge === true && w2.checks.every((c) => c.steps.some((s) => s.kind === "judge")));
+  check("台帳の実体が（item の無い行は）全部ある", checkJudgeRegistry(judges).errors.length === 0, checkJudgeRegistry(judges).errors);
+  check("台帳の全行が run を持ち、個人のパスが無い", Object.values(judges).every((j) => j.run) && !/[A-Za-z]:[\\/]|Users/.test(JSON.stringify(judges)));
+  const used = new Set(w2.checks.flatMap((c) => c.steps.filter((s) => s.kind === "judge").map((s) => s.ref)));
+  check("台帳に使われていない行が無い", Object.keys(judges).every((k) => used.has(k)), Object.keys(judges).filter((k) => !used.has(k)));
+  const bad = JSON.parse(JSON.stringify(w2));
+  bad.checks[0].steps = bad.checks[0].steps.filter((s) => s.kind !== "judge");
+  check("judge 手順の無いチェック（noJudge も無い）を落とす", validateChecklist(bad, { judges }).some((e) => /judge 手順が無い/.test(e)));
+  bad.checks[0].noJudge = "理由";
+  check("noJudge に理由があれば通る", validateChecklist(bad, { judges }).length === 0, validateChecklist(bad, { judges }));
+  const bad2 = JSON.parse(JSON.stringify(w2)); bad2.checks[1].steps.push({ kind: "judge", ref: "no_such_judge" });
+  check("台帳に無い ref を落とす", validateChecklist(bad2, { judges }).some((e) => /台帳に無い/.test(e)));
+  const bad3 = JSON.parse(JSON.stringify(w2)); bad3.checks[2].requires = ["a b"];
+  check("requires の形の不正を落とす", validateChecklist(bad3, { judges }).some((e) => /requires/.test(e)));
+  const j2 = { ...judges, ghost: { kind: "script", target: "tools/no_such_judge.py", run: "x" } };
+  check("実体が無く item も無い台帳の行を赤にする", checkJudgeRegistry(j2).errors.some((e) => /ghost/.test(e)));
+  check("実体が無くても item があれば pending", checkJudgeRegistry({ ghost: { ...j2.ghost, item: "ZZ9" } }).pending.join() === "ghost");
+
+  // method 名: manifest か pendingMethods にある（綴りの誤りを拾う）。manifest に入ったのに pending に残る行は警告だけ
+  const inc = fs.readFileSync(path.join(repoRoot, "src", "core", "mcp", "ApplicationMcpManifestData.inc"), "utf8");
+  const methods = [...new Set(w2.checks.flatMap((c) => c.steps.filter((s) => s.kind === "mcp").map((s) => s.method)))];
+  const unknown = methods.filter((m) => !inc.includes(JSON.stringify(m)) && !(m in (w2.pendingMethods ?? {})));
+  check("mcp の method が manifest か pendingMethods にある", unknown.length === 0, unknown);
+  const stale = Object.keys(w2.pendingMethods ?? {}).filter((m) => inc.includes(JSON.stringify(m)));
+  if (stale.length) console.log(`  WARN pendingMethods に残っているが manifest に入った: ${stale.join(", ")}（外す）`);
+  const unused = Object.keys(w2.pendingMethods ?? {}).filter((m) => !methods.includes(m));
+  check("pendingMethods の行が全部使われている", unused.length === 0, unused);
+  check("pendingMethods の ID が実在する", Object.values(w2.pendingMethods ?? {}).flat().every((id) => w2.checks.some((c) => c.id === id)));
+
+  // 項目のマージの検出
+  const na = notApplicable(w2, new Set(["A15", "C8"]));
+  check("A15 と C8 だけマージ済みなら G57 / G58 / G60 が n/a", [...na.keys()].sort().join() === "G57,G58,G60", [...na.keys()]);
+  check("全部マージ済みなら n/a が 0", notApplicable(w2, new Set(["A15", "C8", "A9b", "A14", "A6b"])).size === 0);
+  check("何もマージされていなければ 5 つが n/a で、足りない項目が出る", notApplicable(w2, new Set()).size === 5 && notApplicable(w2, new Set()).get("G14").join() === "A15");
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "dfmerge-"));
+  try {
+    const git = (...a) => spawnSync("git", ["-C", tmpRepo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...a], { encoding: "utf8" });
+    git("init", "-q");
+    for (const m of ["[W2-A15] x", "[W2-BD-B2] y", "[W1-A3] z", "[W2-merge] m", "unrelated [W2-C8]"]) git("commit", "--allow-empty", "-q", "-m", m);
+    const got = detectMergedItems(tmpRepo, "HEAD");
+    check("コミット件名の [W2-<ID>] からマージ済みの項目を検出する", got.has("A15") && got.has("BD-B2") && got.has("A3") && got.has("merge") && !got.has("C8"), [...got]);
+  } finally { fs.rmSync(tmpRepo, { recursive: true, force: true }); }
+
+  // collect: n/a は skip ではなく、緑の判定と notRun から外れる。後から項目が入れば notRun に戻る
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dfna-"));
+  try {
+    const clf = path.join(tmp, "cl.json");
+    const mini = { wave: "w2", version: 1, checks: [
+      { id: "G1", area: "a", steps: [{ kind: "note", text: "x" }], expect: "e", evidence: ["json"], severityIfFail: "major" },
+      { id: "G2", area: "a", steps: [{ kind: "note", text: "x" }], expect: "e", evidence: ["json"], severityIfFail: "major", requires: ["A15"] }] };
+    fs.writeFileSync(clf, JSON.stringify(mini));
+    const rf = path.join(tmp, "r.json");
+    fs.writeFileSync(path.join(tmp, "e.json"), "{}");
+    const runner2 = { model: "m", promptVersion: "2" };
+    // エージェントが n/a のチェックに結果（fail）を書いても無視される
+    fs.writeFileSync(rf, JSON.stringify({ wave: "w2", runner: runner2, results: [{ id: "G1", status: "pass", evidence: [{ kind: "json", path: "e.json" }] }, { id: "G2", status: "fail", observed: "x", evidence: [{ kind: "json", path: "e.json" }] }] }));
+    const out = path.join(tmp, "out");
+    const s1 = collect({ checklistPath: clf, resultsPath: rf, evidenceRoot: tmp, outDir: out, merged: new Set() });
+    check("A15 が無いと G2 は n/a（skip でも fail でもない）", s1.notApplicable.length === 1 && s1.notApplicable[0].id === "G2" && s1.skip === 0 && s1.fail === 0 && s1.ignoredNaResults.join() === "G2", s1);
+    check("n/a のチェックは notRun と緑の判定に入らず、不具合も作らない", s1.notRun.length === 0 && exitCodeOf(s1) === 0 && s1.openBugs === 0, s1);
+    const saved = JSON.parse(fs.readFileSync(path.join(out, "results.json"), "utf8"));
+    check("results.json に status n/a と足りない項目が残る", saved.results.some((r) => r.id === "G2" && r.status === NA_STATUS && r.requires.join() === "A15"));
+    // A15 が入った後の再集計（G2 の結果は書かない）: n/a が notRun に戻り、major なので赤
+    fs.writeFileSync(rf, JSON.stringify({ wave: "w2", runner: runner2, results: [{ id: "G1", status: "pass", evidence: [{ kind: "json", path: "e.json" }] }] }));
+    const s2 = collect({ checklistPath: clf, resultsPath: rf, evidenceRoot: tmp, outDir: out, merged: new Set(["A15"]) });
+    check("項目が入ると n/a が外れ、未実施（notRun）で赤になる", s2.notApplicable.length === 0 && s2.notRun.join() === "G2" && exitCodeOf(s2) === 1, s2);
+    const saved2 = JSON.parse(fs.readFileSync(path.join(out, "results.json"), "utf8"));
+    check("保存済みの n/a は残らない", !saved2.results.some((r) => r.status === NA_STATUS));
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+
+  // 偽エンジンで一巡（mcp 手順が全部届き、n/a が外れ、judge の参照が引ける）
+  {
+    const { startMockEngine } = await import("../mcp-server/mockEngine.ts");
+    const mk = (names) => startMockEngine({ methods: names.map((name) => ({ name, category: "dogfood", summary: name, effect: "write_scene", mode: "any", timeoutMs: 8000, params: [], source: "meta" })) });
+    const eng = await mk(methods);
+    try {
+      const rep = await walkChecklist({ checklist: w2, merged: new Set(["A15"]), judges, call: (m, p) => callMcp(eng.port, m, p) });
+      check("偽エンジン: 全 mcp 手順が届く（未知 method 0）", rep.mcpFailed.length === 0, rep.mcpFailed);
+      check("偽エンジン: n/a の 4 件（C8 / A9b / A14 / A6b）を外して 56 件を歩く", rep.walked === 56 && rep.notApplicable.map((x) => x.id).sort().join() === "G33,G57,G58,G60", [rep.walked, rep.notApplicable]);
+      check("偽エンジン: judge の参照が全部引ける", rep.judgeMissing.length === 0);
+      check("偽エンジン: 実際に呼び出しが記録された", eng.received.some((r) => r.method === "set_viewport_prefs"));
+    } finally { await eng.close(); }
+    // 負の例: エンジンに無い method を拾う
+    const eng2 = await mk(methods.filter((m) => m !== "set_viewport_prefs"));
+    try {
+      const rep2 = await walkChecklist({ checklist: w2, merged: new Set(), judges, call: (m, p) => callMcp(eng2.port, m, p) });
+      check("偽エンジン: エンジンに無い method（set_viewport_prefs を外す）を拾う", rep2.mcpFailed.some((f) => f.method === "set_viewport_prefs"), rep2.mcpFailed.slice(0, 3));
+      const broken = JSON.parse(JSON.stringify(w2)); broken.checks[0].steps.push({ kind: "judge", ref: "ghost_ref" });
+      const rep3 = await walkChecklist({ checklist: broken, merged: new Set(), judges, call: async () => ({ ok: true }) });
+      check("一巡: 台帳に無い judge の参照を拾う", rep3.judgeMissing.some((x) => x.ref === "ghost_ref"));
+    } finally { await eng2.close(); }
+  }
 }
 
 console.log(failed ? `\nFAILED: ${failed}` : "\nall OK");
