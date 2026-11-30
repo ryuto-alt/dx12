@@ -132,7 +132,8 @@ if ($Changed -and $tests.Count -gt 0) {
         $sel = Get-DxCtestSelection -Changed $ch.Files -Tests $eligible -SourceMap $smap -Rules $rules -CMakeNames $cmNames -Stamp $stamp -TestSourceText $srcText -RepoRoot $root
         $selMode = $sel.Mode
         Write-Host ("[ctest] -Changed vs {0} ({1} files): mode={2}, {3}/{4} tests" -f $ch.Base, $ch.Files.Count, $sel.Mode, $sel.Names.Count, $eligible.Count)
-        foreach ($r in ($sel.Reasons | Select-Object -First 12)) { Write-Host "         - $r" }
+        # ★ループ変数を $r にしない: PowerShell は大文字小文字を区別しないので、パラメーター $R(-R の正規表現)を上書きして「-Changed と -R の両方に合うテストは無い」になり、選んだテストが 0 件で緑になる
+        foreach ($reasonLine in ($sel.Reasons | Select-Object -First 12)) { Write-Host "         - $reasonLine" }
         if ($sel.Mode -ne 'full') { $selectedNames = @($sel.Names) }
         if ($Plan) {
             @{ base = $ch.Base; mode = $sel.Mode; tests = $sel.Names; reasons = $sel.Reasons; files = $ch.Files } | ConvertTo-Json -Depth 4 -Compress
