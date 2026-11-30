@@ -111,6 +111,9 @@ void T_ViewportIconPick(ImGuiTestContext* ctx)
         kinds[i].add(e);
         ents.push_back(e);
     }
+    // 描いた位置と当たりの位置のずれやすい 2 種: オフセット付きのトリガー・デカール（箱の上面ではなく原点が当たり）
+    reg.get<Trigger>(ents[6]).offset = {0.0f, 2.0f, 0.5f};
+    reg.get<Transform>(ents[7]).scale = {2.0f, 3.0f, 2.0f};
 
     Camera cam;
     cam.SetPerspective(XMConvertToRadians(60.0f), 1280.0f / 720.0f, 0.1f, 100.0f);
@@ -157,6 +160,21 @@ void T_ViewportIconPick(ImGuiTestContext* ctx)
             IM_CHECK_EQ(static_cast<int>(icons.size()), static_cast<int>(kinds.size()));
             const bool hovered = st.hovered == ents[3];
             if (dx < R) IM_CHECK(hovered); else IM_CHECK(!hovered);
+        }
+
+        // 描いたアイコンの中心 = ScenePick の当たりの位置（Transform 原点）。全エンティティで、集めたアイコンの中心が原点と一致する
+        {
+            cv.hasMouse = false;
+            std::vector<editoricons::IconInstance> icons; std::vector<editoricons::LineInstance> lines; editoricons::CollectStats st;
+            editoricons::CollectIconsAndLines(reg, *ed, entt::null, cv, icons, lines, st);
+            for (size_t i = 0; i < ents.size(); ++i)
+            {
+                const XMFLOAT3 p = reg.get<Transform>(ents[i]).position;
+                bool found = false;
+                for (const auto& ic : icons)
+                    if (std::fabs(ic.center[0] - p.x) < 1e-3f && std::fabs(ic.center[1] - p.y) < 1e-3f && std::fabs(ic.center[2] - p.z) < 1e-3f) { found = true; break; }
+                if (!found) IM_ERRORF("%s DPI %.1f: 描いたアイコンの中心が当たりの位置（Transform 原点）とずれている", kinds[i].name, static_cast<double>(dpi));
+            }
         }
     }
 }

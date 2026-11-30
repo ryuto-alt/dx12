@@ -52,11 +52,10 @@ std::wstring FindAtlasPath()
 class EditorIconsFeature final : public IRenderFeature
 {
 public:
-    ~EditorIconsFeature() override
-    {
-        // SRV は DescriptorHeap の遅延返却で返す（GPU が前フレームでまだ読んでいても上書きされない）。Application は機能（m_features）を SRV ヒープより先に壊す。
-        if (m_heap && m_atlasIndex != DescriptorHeap::kInvalidIndex) m_heap->Free(m_atlasIndex);
-    }
+    // ★デストラクタで DescriptorHeap（m_heap）に触らない。Application::Shutdown が m_srvHeap を先に reset し、
+    //   m_features は ~Application で後から壊れるため、Free すると解放済みヒープを読む。
+    //   アトラスの SRV は 1 枠で、ヒープごと消えるので返さなくてよい（機能は Application の寿命の間ずっと 1 つ）。
+    ~EditorIconsFeature() override = default;
     const char* Name() const override { return "EditorIcons"; }   // ApplicationRender.cpp の RQ-C4 が名前で探す
     StageMask   Stages() const override { return StageBit(Stage::EditorOverlay); }
     i32         Priority(Stage) const override { return stage_priority::kEditorOverlay_A.lo + 10; }   // グリッド 300 の次（アイコン 310 / 補助線 320 を 1 機能で）

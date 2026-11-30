@@ -320,7 +320,7 @@ void CollectIconsAndLines(entt::registry& reg, const EditorContext& ctx, entt::e
         if (skip(e)) continue;
         const V3 w = WorldPos(reg, e, tf);
         const V3 c{w.x + tr.offset.x, w.y + tr.offset.y, w.z + tr.offset.z};
-        addIcon(e, c, vi::kVpIcon_vp_trigger, cPhysics);
+        addIcon(e, w, vi::kVpIcon_vp_trigger, cPhysics);   // アイコンは ScenePick の当たり（Transform 原点）と同じ位置。範囲線だけ offset を含む
         if (!ctx.IsSelected(e)) continue;
         if (tr.shape == static_cast<int>(TriggerShape::Sphere))
         {
@@ -344,7 +344,9 @@ void CollectIconsAndLines(entt::registry& reg, const EditorContext& ctx, entt::e
         const XMMATRIX world = tf.parent != entt::null && reg.valid(tf.parent) ? ComputeWorldMatrix(reg, e) : tf.GetWorldMatrix();
         V3 top;
         XMStoreFloat3(&top, XMVector3TransformCoord(XMVectorSet(0.0f, 0.5f, 0.0f, 1.0f), world));
-        addIcon(e, top, vi::kVpIcon_vp_decal, cNeutral);
+        V3 origin;
+        XMStoreFloat3(&origin, world.r[3]);
+        addIcon(e, origin, vi::kVpIcon_vp_decal, cNeutral);   // ScenePick の当たり（Transform 原点）と同じ位置
         if (!ctx.IsSelected(e)) continue;
         V3 p[8];
         for (int i = 0; i < 8; ++i)
