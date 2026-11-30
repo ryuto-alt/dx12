@@ -1048,6 +1048,23 @@ if(TARGET Core)
     add_test(NAME SplashPresenterTests COMMAND SplashPresenterTests)
     set_tests_properties(SplashPresenterTests PROPERTIES TIMEOUT 120)
 endif()
+# 起動画面 → エディタの引き継ぎ（W2 BD-B5。core/SplashHandoff.h）: 目標の受け渡し（seqlock）・軌道（単調・C1・補正）・速い経路 / 遅着 / 縮退 / Reduce Motion・
+# リングのフェード。ヘッダオンリー・GPU 不要。
+add_executable(SplashHandoffTests splash_handoff_test.cpp)
+target_include_directories(SplashHandoffTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(SplashHandoffTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(SplashHandoffTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME SplashHandoffTests COMMAND SplashHandoffTests)
+set_tests_properties(SplashHandoffTests PROPERTIES TIMEOUT 120)
+# 引き継ぎの絵（--splash-dump --handoff-rect。窓なし・WARP）: 飛行の前は従来の絵とビット一致 / 飛行中は U が消えて飛行窓の絵が出る / 遅着・縮退・Reduce Motion・負の座標。
+# （DX12Engine は親の CMakeLists でこの後に定義されるので、生成式で参照する）
+add_test(NAME SplashHandoffDump COMMAND ${CMAKE_COMMAND} -DENGINE=$<TARGET_FILE:DX12Engine> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/splash_handoff_dump -P ${CMAKE_CURRENT_SOURCE_DIR}/splash_handoff_dump_check.cmake)
+set_tests_properties(SplashHandoffDump PROPERTIES TIMEOUT 600)
+# 引き継ぎの実窓のコード（--splash-selftest --handoff-rect。窓は表示しない）: phase の順序・重なりの誤差・飛行窓の VRAM・Reduce Motion。GPU を使う。
+add_test(NAME SplashHandoffSelftest COMMAND ${CMAKE_COMMAND} -DENGINE=$<TARGET_FILE:DX12Engine> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/splash_handoff_selftest -P ${CMAKE_CURRENT_SOURCE_DIR}/splash_handoff_selftest_check.cmake)
+set_tests_properties(SplashHandoffSelftest PROPERTIES LABELS gpu TIMEOUT 600)
 # ==== lane-B:bs end ====
 
 # .dxmat(マテリアルアセット)JSON往復テスト。Resource(GPU非依存の純ロジック部分のみ使用)をリンクするため、

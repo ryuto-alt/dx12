@@ -43,6 +43,10 @@ UNO_CALIBRATE_CLICK_20 RCDATA "../assets/editor/sounds/calibrate/stems/click_20.
 UNO_CALIBRATE_CLICK_21 RCDATA "../assets/editor/sounds/calibrate/stems/click_21.wav"
 UNO_CALIBRATE_CLICK_22 RCDATA "../assets/editor/sounds/calibrate/stems/click_22.wav"
 UNO_CALIBRATE_CLICK_23 RCDATA "../assets/editor/sounds/calibrate/stems/click_23.wav"
+// 引き継ぎ（W2 BD-B5）: 遅着の経路の音。素材は NB-B1 が tools/gen_boot_sound_calibrate.py に足す（graphite_1_noping.wav と stems/ping.wav）。
+// 2 つのファイルが assets に入ったら、次の 2 行のコメントを外す（無いまま外すとリソースのコンパイルが失敗する。SplashAudio.cpp は無くても動く）。
+// UNO_CALIBRATE_NOPING RCDATA "../assets/editor/sounds/calibrate/graphite_1_noping.wav"
+// UNO_CALIBRATE_PING RCDATA "../assets/editor/sounds/calibrate/stems/ping.wav"
 // ==== lane-B end ====
 // ==== lane-C begin ====
 // ==== lane-C end ====

@@ -705,6 +705,98 @@ void TestPanLaw()
         CHECK(std::fabs(x.gainL * x.gainL + x.gainR * x.gainR - 1.0f) < 1e-5f);
     }
 }
+// ---- W2 BD-B5: 遅着の引き継ぎの音。素材（graphite_1_noping.wav / stems/ping.wav）はまだ無いので、実の full から合成する:
+//   noping = 実の full、ping = 4,000 フレームのバースト、full' = noping + ping（ピンのフレームに足す）。
+void TestHandoffAudio(const std::shared_ptr<const sp::CalibrateBank>& real)
+{
+    const std::int64_t pingFrame = sp::calibrate::kEvents[sp::calibrate::kEventCount - 2].sample;   // Ping（2,148.0045ms）
+    CHECK(sp::calibrate::kEvents[sp::calibrate::kEventCount - 2].kind == sp::calibrate::EventKind::Ping);
+    auto bank = std::make_shared<sp::CalibrateBank>(*real);
+    CHECK(!bank->HasHandoffAudio());   // 素材が無いときは何もしない
+    {
+        sp::CalibrateSequencer s(bank);
+        s.Begin();
+        CHECK(!s.SwapToNoPing(1698.0));
+        CHECK(!s.SchedulePing(2148.0));
+        const std::vector<float> out = RenderAll(s, bank->FullFrames());
+        CHECK(EqualRange(out, 0, bank->full, 0, bank->FullFrames()));   // 持ち替えも予約も効かず、master のまま（ビット一致）
+    }
+    const std::int64_t burstLen = 4000;
+    std::vector<float> burst(static_cast<size_t>(burstLen) * 2);
+    for (std::int64_t i = 0; i < burstLen; ++i)
+    {
+        const float v = 0.25f * static_cast<float>(std::sin(i * 0.2)) * static_cast<float>(std::exp(-static_cast<double>(i) / 900.0));
+        burst[static_cast<size_t>(i) * 2] = v;
+        burst[static_cast<size_t>(i) * 2 + 1] = v;
+    }
+    bank->noping = real->full;
+    bank->ping = burst;
+    for (std::int64_t i = 0; i < burstLen; ++i)
+    {
+        bank->full[static_cast<size_t>(pingFrame + i) * 2] += burst[static_cast<size_t>(i) * 2];
+        bank->full[static_cast<size_t>(pingFrame + i) * 2 + 1] += burst[static_cast<size_t>(i) * 2 + 1];
+    }
+    CHECK(bank->HasHandoffAudio());
+
+    // 速い経路（目標が T_dec までに来た）: 何も持ち替えない。master のピンのまま
+    {
+        sp::CalibrateSequencer s(bank);
+        s.Begin();
+        const std::vector<float> out = RenderAll(s, bank->FullFrames());
+        CHECK(EqualRange(out, 0, bank->full, 0, bank->FullFrames()));
+    }
+    // 遅着: T_dec（1,698ms）で持ち替え、着地（2,148 と 2,300）にピンの stem をサンプル単位で予約
+    for (double landMs : { 2148.0045, 2300.0, 2500.0 })
+    {
+        sp::CalibrateSequencer s(bank);
+        s.Begin();
+        std::vector<float> out;
+        std::vector<float> tmp(441 * 2);
+        auto fillTo = [&](std::int64_t frames) { while (static_cast<std::int64_t>(out.size() / 2) < frames) { s.Render(tmp.data(), 441); out.insert(out.end(), tmp.begin(), tmp.end()); } };
+        fillTo(sp::seq::MsToFrame(1698.0));          // 音は T_dec まで描き置き
+        CHECK(s.SwapToNoPing(1698.0));
+        CHECK(!s.SwapToNoPing(1700.0));               // 2 回目は何もしない
+        fillTo(sp::seq::MsToFrame(1900.0));
+        CHECK(s.SchedulePing(landMs));
+        const std::int64_t want = sp::seq::MsToFrame(landMs);
+        CHECK(s.PingFrame() == want);                // サンプル単位（絵のピンと同じフレーム）
+        fillTo(bank->FullFrames());
+        // ピンの前: 持ち替えのクロスフェードを含めて noping と一致（等ゲイン。重みの和が 1 なので同じ信号はそのまま）。差は -60dBFS よりずっと小さい
+        double maxd = 0.0;
+        for (std::int64_t i = 0; i < want * 2; ++i)
+            maxd = std::max(maxd, std::fabs(static_cast<double>(out[static_cast<size_t>(i)]) - static_cast<double>(bank->noping[static_cast<size_t>(i)])));
+        CHECK_MSG(maxd < 1e-6, "pre-ping diff %.3g (land %.1f)", maxd, landMs);
+        // ピン: noping + ping が want から（立ち上がりのフレームが予約と一致）
+        double maxp = 0.0;
+        for (std::int64_t i = 0; i < burstLen; ++i)
+            for (int c = 0; c < 2; ++c)
+                maxp = std::max(maxp, std::fabs(static_cast<double>(out[static_cast<size_t>((want + i) * 2 + c)]) -
+                                                 (static_cast<double>(bank->noping[static_cast<size_t>((want + i) * 2 + c)]) + static_cast<double>(burst[static_cast<size_t>(i) * 2 + c]))));
+        CHECK_MSG(maxp < 1e-6, "ping mismatch %.3g (land %.1f)", maxp, landMs);
+        // クリックノイズが無い: 持ち替えの区間（1,698〜1,728ms）の隣り合うサンプルの差が、noping 自身の最大の差を超えない
+        const float srcStep = MaxStep(bank->noping, sp::seq::MsToFrame(1690.0), sp::seq::MsToFrame(1740.0));
+        const float outStep = MaxStep(out, sp::seq::MsToFrame(1690.0), sp::seq::MsToFrame(1740.0));
+        CHECK_MSG(outStep <= srcStep * 1.0001f + 1e-7f, "crossfade click: out %.6g src %.6g", outStep, srcStep);
+        CHECK(s.NoPingSwapped());
+    }
+    // ピンを予約しない（縮退）: 持ち替えのあと、noping のまま最後まで（ピンは鳴らない）
+    {
+        sp::CalibrateSequencer s(bank);
+        s.Begin();
+        std::vector<float> out;
+        std::vector<float> tmp(441 * 2);
+        while (static_cast<std::int64_t>(out.size() / 2) < sp::seq::MsToFrame(1698.0)) { s.Render(tmp.data(), 441); out.insert(out.end(), tmp.begin(), tmp.end()); }
+        CHECK(s.SwapToNoPing(1698.0));
+        while (static_cast<std::int64_t>(out.size() / 2) < bank->FullFrames()) { s.Render(tmp.data(), 441); out.insert(out.end(), tmp.begin(), tmp.end()); }
+        CHECK(EqualRange(out, sp::seq::MsToFrame(1800.0), bank->noping, sp::seq::MsToFrame(1800.0), bank->FullFrames() - sp::seq::MsToFrame(1800.0)));
+    }
+    // Reduce Motion は持ち替えない
+    {
+        sp::CalibrateSequencer s(bank, true);
+        s.Begin();
+        CHECK(!s.SwapToNoPing(1698.0));
+    }
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -722,6 +814,7 @@ int main(int argc, char** argv)
         TestLateHandover(bank);
         TestSkip(bank);
         TestCancelAndSteal(bank);
+        TestHandoffAudio(bank);
     }
     TestClockMap();
     TestTimelineClock();

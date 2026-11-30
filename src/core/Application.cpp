@@ -6,6 +6,7 @@
 #include "core/ApplicationInternal.h"
 #include "renderer/FrameConstants.h"
 #include "core/SplashScreen.h"   // 直接 include（ApplicationInternal.h 経由に頼らない。W05-01）
+#include "core/SplashHandoffTarget.h"   // 起動画面 → エディタの引き継ぎの目標（W2 BD-B5）
 #include "core/Updater.h"        // FlushPendingLog（Logger 前の更新確認ログの書き出し）
 #include "ecs/ParticleOneShot.h"   // ワンショットの寿命・再生（W1-A12）
 #include "core/AtomicFileJson.h"
@@ -2087,9 +2088,18 @@ void Application::Run()
             m_deferredFirstShow = false;
             // ready の演出（リング完成 → ハイライト → ポン）のあと、演出が PumpMainThread 経由でこのラムダを呼び、
             // メイン窓を出して、その上でスプラッシュが拡大しながらフェードアウトする。スプラッシュが無ければ即出す。
-            SplashScreen::Finish([this] { if (m_window) m_window->Show(); });   // 最大化。直後の微小リサイズは描画継続中に処理される
+            // 引き継ぎ（W2 BD-B5）: 窓は隠れているが、ここまでに数フレーム描き済みで ImGui のレイアウトは確定している。
+            // ロゴの目標（ランチャーの左の帯のロゴ）を先に渡し、飛行の開始の判定（ロックから 70ms）に間に合わせる。窓を出す直前と出したあとにも渡し直す（最大化で位置が動く）。
+            if (m_window && !m_headless) splash::PublishHandoffTarget(m_window->GetHwnd(), m_showLauncher);
+            SplashScreen::Finish([this]
+            {
+                if (!m_window) return;
+                if (!m_headless) splash::PublishHandoffTarget(m_window->GetHwnd(), m_showLauncher);
+                m_window->Show();   // 最大化。直後の微小リサイズは描画継続中に処理される
+            });
         }
         SplashScreen::PumpMainThread();
+        if (!m_headless) splash::TrackHandoffTarget();   // 窓が出て最大化されたあとのタイトルバーの位置の補正（飛行が終わるまで）
 
         // ★決定論キャプチャ（#31）: 時間依存を固定したまま N フレーム回して履歴を収束させ、
         //   0 になった時点で撮る。sceneRT はここで直接読めるが、バックバッファは Render() の

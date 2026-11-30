@@ -55,6 +55,10 @@ struct GaugeFrame
     float tomboT = 0.f;             // 四隅のトンボの進み 0..1（8〜148、linear）
     float fadeOutT = 0.f;           // 窓の退場 0..1（2,148〜2,328 の α フェード。alpha = 1 - fadeOutT）
     float timelineMs = 0.f;         // この絵の正規タイムライン上の時刻。単調（Slow はロックまで lockMs-1e-6 で止まり、ロックで lockMs から再開する）。演出の reveal はこれで決める
+    // --- 窓をまたぐ引き継ぎ（W2 BD-B5。SplashHandoff.h の Driver が決める。既定の 0 のとき絵は従来と同じ） ---
+    float handoffT = 0.f;           // 飛行の進み 0..1（時間に対して線形。目盛りのリング単位のフェードの元: handoff::RingAlpha）
+    int handoffPhase = 0;           // PollHandoff().phase と同じ（-1 縮退 / 0 / 1 飛行中 / 2 重なった / 3 完了）。1 以上ではスプラッシュの窓の U を描かない（飛行窓が持つ）
+    std::array<float, 4> logoRectPx{};   // 飛ぶロゴの箱 x, y, w, h（w == h。スプラッシュの窓の左上を原点とする物理 px。窓の外にもなる）。phase 1〜3 のとき有効
 
     bool operator==(const GaugeFrame&) const = default;
 };

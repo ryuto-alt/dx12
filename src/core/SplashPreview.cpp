@@ -25,6 +25,7 @@
 #include "core/SplashControl.h"
 #include "core/SplashDirector.h"
 #include "core/SplashGaugeRenderer.h"
+#include "core/SplashHandoff.h"
 #include "core/SplashPresenter.h"
 #include "core/SplashProgress.h"
 #include "core/SplashRenderer.h"
@@ -59,6 +60,11 @@ struct Options
     bool warp = false;                       // --splash-warp（WARP で測る）
     bool reduce = false;                     // --splash-reduce（Reduce Motion の姿）
     bool classic = false;                    // --splash-style classic
+    // ---- 窓をまたぐ引き継ぎ（W2 BD-B5）
+    std::vector<double> handoffRect;         // --handoff-rect x,y,w,h[,dpi]（スクリーン座標の物理 px。負も可）。空なら引き継ぎなし（従来の絵のまま）
+    double handoffAtMs = -1.0;               // --handoff-at-ms N: 目標がロックの絵からこの ms 後に届く（既定 -1 = 最初から届いている。遅着の確認用）
+    std::vector<double> handoffOrigin;       // --handoff-origin x,y: スプラッシュの窓の左上（画面座標）。既定は 2560x1440 の中央
+    bool reduceMotionArg = false;            // --reduce-motion（--splash-selftest。UNO_SPLASH_REDUCE_MOTION=1 と同じ）
 };
 
 std::vector<double> ParseNumList(const std::wstring& w)
@@ -119,6 +125,9 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o, bool& requested)
         else if (a == L"--splash-tier") { if (next(v)) o.tier = Narrow(v); }
         else if (a == L"--splash-warp") o.warp = true;
         else if (a == L"--splash-reduce") o.reduce = true;
+        else if (a == L"--handoff-rect") { if (next(v)) o.handoffRect = ParseNumList(v); }
+        else if (a == L"--handoff-at-ms") { if (next(v)) o.handoffAtMs = _wtof(v.c_str()); }
+        else if (a == L"--handoff-origin") { if (next(v)) o.handoffOrigin = ParseNumList(v); }
         else if (a == L"--splash-style") { if (next(v)) o.classic = (v == L"classic"); }
         else if (a == L"--dpi-scale") { if (next(v)) { float s = 1.0f; if (dpi::ParseScale(Narrow(v), s)) o.dpi = s; } }
         else if (a.rfind(L"--dpi-scale=", 0) == 0) { float s = 1.0f; if (dpi::ParseScale(Narrow(a.substr(12)), s)) o.dpi = s; }
@@ -130,7 +139,7 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o, bool& requested)
     return requested && !o.dir.empty();
 }
 
-bool WritePng(const std::filesystem::path& path, const uint8_t* bgra, int w, int h)
+bool WritePng(const std::filesystem::path& path, const uint8_t* bgra, int w, int h, bool premultiplied = false)
 {
     ComPtr<IWICImagingFactory> wic;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return false;
@@ -144,7 +153,7 @@ bool WritePng(const std::filesystem::path& path, const uint8_t* bgra, int w, int
     if (FAILED(enc->CreateNewFrame(&fr, nullptr))) return false;
     if (FAILED(fr->Initialize(nullptr))) return false;
     if (FAILED(fr->SetSize(static_cast<UINT>(w), static_cast<UINT>(h)))) return false;
-    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+    WICPixelFormatGUID fmt = premultiplied ? GUID_WICPixelFormat32bppPBGRA : GUID_WICPixelFormat32bppBGRA;
     if (FAILED(fr->SetPixelFormat(&fmt))) return false;
     if (FAILED(fr->WritePixels(static_cast<UINT>(h), static_cast<UINT>(w * 4), static_cast<UINT>(w * 4 * h), const_cast<BYTE*>(bgra)))) return false;
     if (FAILED(fr->Commit())) return false;
@@ -283,6 +292,23 @@ int RunGaugeDump(const Options& o)
     const int n = static_cast<int>(info.steps.size());
     const sp::CalibrateEvents& ev = sp::DefaultCalibrateEvents();
     sp::GaugeFastDriver drv;
+    // ---- 窓をまたぐ引き継ぎ（W2 BD-B5）: --handoff-rect があるときだけ。実窓（SplashScreen.cpp）と同じ Driver と ApplyToFrame を通す
+    const bool haveHandoff = o.handoffRect.size() >= 4;
+    sp::handoff::Driver hdrv(o.reduce);
+    sp::handoff::LogoBox hTargetBox, hStartBox;
+    double hOriginX = 0.0, hOriginY = 0.0, hAnchor = -1.0, hFinishSeen = -1.0;
+    sp::handoff::IRect hFlightRect;
+    sp::handoff::DriverOutput hLast;
+    nlohmann::json hRows = nlohmann::json::array();
+    if (haveHandoff)
+    {
+        const double hsc = static_cast<double>(o.dpi) * static_cast<double>(lay.fit);
+        hOriginX = o.handoffOrigin.size() >= 2 ? o.handoffOrigin[0] : std::floor((2560.0 - surf.Width()) * 0.5);
+        hOriginY = o.handoffOrigin.size() >= 2 ? o.handoffOrigin[1] : std::floor((1440.0 - surf.Height()) * 0.5);
+        hTargetBox = sp::handoff::BoxFromRect(o.handoffRect[0], o.handoffRect[1], o.handoffRect[2], o.handoffRect[3]);
+        hStartBox = sp::handoff::StartBoxFromHub(hOriginX + lay.geo.dcx * hsc, hOriginY + lay.geo.dcy * hsc, lay.geo.K * hsc);
+        hFlightRect = sp::handoff::FlightWindowRect(hStartBox, hTargetBox);
+    }
     // A/V 検証用の音（W1-BD8）: 実デバイスを開かず、実窓と同じ CalibrateSequencer をオフラインで回す。窓の経路（SplashScreen.cpp）と同じ順序でコマンドを出す
     std::unique_ptr<sp::CalibrateSequencer> aseq;
     std::vector<float> audio;   // ステレオ interleaved。先頭サンプル = タイムライン 0ms
@@ -383,6 +409,27 @@ int RunGaugeDump(const Options& o)
             // 100% と「完了」の文言だけが先に進み、工程の帯と表題欄が 02/05・校正中のまま残らないように。スキップなしでは t と同じ）
             if (drv.Skipped()) dispProg = std::min(0.995, sp::Clamp01(static_cast<double>(f.timelineMs) / std::max(1.0, o.finishAtMs)) * 0.995);
         }
+        if (haveHandoff)
+        {
+            if (finishReq && hFinishSeen < 0.0) hFinishSeen = t;
+            if (o.reduce) f.fadeOutT = static_cast<float>(sp::Clamp01(static_cast<double>(f.fadeOutT) * (sp::gauge::kFadeOutMs / sp::handoff::kFadeMs)));
+            if (locked)
+            {
+                if (hAnchor < 0.0) hAnchor = o.reduce ? t : std::max(drv.LockWallMs(), hFinishSeen);
+                sp::handoff::DriverInput in;
+                in.sinceLockMs = t - hAnchor;
+                in.hasTarget = o.handoffAtMs < 0.0 || in.sinceLockMs >= o.handoffAtMs;
+                in.targetGen = 1;
+                in.target = hTargetBox;
+                in.startValid = true;
+                in.start = hStartBox;
+                in.flightAvailable = true;
+                hLast = hdrv.Update(in);
+                if (aseq && hLast.swapToNoPing) aseq->SwapToNoPing(t);
+                if (aseq && hLast.schedulePing) aseq->SchedulePing(hAnchor + hLast.pingSinceLockMs);
+                sp::handoff::ApplyToFrame(hLast, f, hOriginX, hOriginY);
+            }
+        }
         const int step = std::min(n - 1, static_cast<int>(dispProg * n));
         if (step > lastStep)
         {
@@ -424,7 +471,37 @@ int RunGaugeDump(const Options& o)
                       locked ? "locked" : (finishReq ? "finish" : "gauge"), info.progress * 100.0, evs.c_str(),
                       std::lround(tlMs * o.fps / 1000.0), surf.LastGpuMs(), d1 - d0);
         csv << row;
+        if (haveHandoff)
+        {
+            nlohmann::json hr = { {"tMs", t}, {"file", name}, {"phase", f.handoffPhase}, {"handoffT", f.handoffT}, {"pinT", f.pinT}, {"fadeOutT", f.fadeOutT} };
+            if (f.handoffPhase >= 1 && f.logoRectPx[2] > 0.f)
+            {
+                hr["boxScreen"] = { hLast.box.x, hLast.box.y, hLast.box.sz };
+                std::vector<std::uint8_t> fpx;
+                if (surf.DumpFlight(f, hFlightRect.w, hFlightRect.h, static_cast<float>(hOriginX - hFlightRect.x), static_cast<float>(hOriginY - hFlightRect.y), fpx))
+                {
+                    char fname[64];
+                    std::snprintf(fname, sizeof(fname), "flight_%04d_ms.png", static_cast<int>(std::lround(t)));
+                    WritePng(o.dir / fname, fpx.data(), hFlightRect.w, hFlightRect.h, /*premultiplied*/ true);
+                    hr["flightFile"] = fname;
+                }
+            }
+            hRows.push_back(std::move(hr));
+        }
         ++written;
+    }
+    if (haveHandoff)
+    {
+        nlohmann::json hj = {
+            {"version", 1}, {"origin", {hOriginX, hOriginY}}, {"reduce", o.reduce}, {"anchorMs", hAnchor},
+            {"path", static_cast<int>(hdrv.GetPath())}, {"degradeReason", static_cast<int>(hdrv.Reason())},
+            {"startBox", {hStartBox.x, hStartBox.y, hStartBox.sz}}, {"targetBox", {hTargetBox.x, hTargetBox.y, hTargetBox.sz}},
+            {"flightRect", {hFlightRect.x, hFlightRect.y, hFlightRect.w, hFlightRect.h}},
+            {"flightStartSinceLockMs", hdrv.FlightStartSinceLockMs()}, {"pinSinceLockMs", hdrv.PinSinceLockMs()},
+            {"noPingSwapped", aseq ? aseq->NoPingSwapped() : false}, {"pingFrame", aseq ? aseq->PingFrame() : -1},
+            {"rows", hRows} };
+        std::ofstream hf(o.dir / "handoff.json", std::ios::binary);
+        hf << hj.dump(2) << "\n";
     }
     // av.json / audio.wav（tools/check_splash_av.py の契約）。layout は画素の縁を原点とする連続座標。regions（黄の許可領域）は出さない
     {
@@ -458,14 +535,27 @@ bool RunSelfTest(int argc, wchar_t** argv, int& exitCode)
     float dpiScale = 1.0f;
     bool requested = false;
     std::vector<double> skipAtMs;      // --splash-skip-at ms,...: Show からの経過時刻で SplashScreen::Skip() を呼ぶ（仮想入力）
+    std::vector<double> handoffRect;   // --handoff-rect x,y,w,h[,dpi]（W2 BD-B5）
+    double handoffAtMs = -1.0;
     for (int i = 1; i < argc; ++i)
     {
         const std::wstring a = argv[i];
         if (a == L"--splash-skip-at" && i + 1 < argc) skipAtMs = ParseNumList(argv[++i]);
         else if (a == L"--splash-selftest" && i + 1 < argc) { dir = argv[++i]; requested = true; }
         else if (a == L"--dpi-scale" && i + 1 < argc) { float s = 1.0f; if (dpi::ParseScale(Narrow(argv[++i]), s)) dpiScale = s; }
+        else if (a == L"--handoff-rect" && i + 1 < argc) handoffRect = ParseNumList(argv[++i]);   // x,y,w,h[,dpi]（スクリーン座標の物理 px）
+        else if (a == L"--handoff-at-ms" && i + 1 < argc) handoffAtMs = _wtof(argv[++i]);       // Finish からこの ms 後に目標を渡す（既定 = Finish の前に渡す）
+        else if (a == L"--reduce-motion") SetEnvironmentVariableW(L"UNO_SPLASH_REDUCE_MOTION", L"1");   // この selftest だけ（OS の設定は触らない）
     }
     if (!requested) return false;
+    const bool haveHandoff = handoffRect.size() >= 4;
+    auto sendTarget = [&] {
+        splash::HandoffTarget t;
+        t.x = static_cast<int>(std::lround(handoffRect[0])); t.y = static_cast<int>(std::lround(handoffRect[1]));
+        t.w = static_cast<int>(std::lround(handoffRect[2])); t.h = static_cast<int>(std::lround(handoffRect[3]));
+        t.dpi = handoffRect.size() >= 5 ? static_cast<float>(handoffRect[4]) : 1.0f;
+        splash::SetHandoffTarget(t);
+    };
     exitCode = 1;
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
@@ -528,10 +618,13 @@ bool RunSelfTest(int argc, wchar_t** argv, int& exitCode)
     // 終了: リング完成 → 周回 → ポン → メイン窓（コールバック）→ 退場
     double cbAt = -1.0;
     const double finishReq = wallSec();
+    if (haveHandoff && handoffAtMs < 0.0) sendTarget();   // 本番と同じく、Finish を呼ぶ側（メインスレッド）が目標を渡す
     SplashScreen::Finish([&] { cbAt = wallSec() - finishReq; });
     double doneAt = -1.0;
+    bool targetSent = haveHandoff && handoffAtMs < 0.0;
     while (wallSec() - finishReq < 6.0)
     {
+        if (haveHandoff && !targetSent && (wallSec() - finishReq) * 1000.0 >= handoffAtMs) { sendTarget(); targetSent = true; }
         pumpSkips();
         SplashScreen::PumpMainThread();
         if (!SplashScreen::IsShowing()) { doneAt = wallSec() - finishReq; break; }
@@ -635,6 +728,54 @@ bool RunSelfTest(int argc, wchar_t** argv, int& exitCode)
             << "% interval p50/p99=" << ps.base.intervalP50Ms << "/" << ps.base.intervalP99Ms << " ms jitterP99=" << ps.jitterP99Ms << " ms verdict="
             << sp::VerdictName(ps.verdict) << " samples=" << ps.intervalSamples << " multiBeat=" << ps.multiBeat << " fontLoad=" << ps.fontLoadMs << " ms\n";
         ok = ok && nameOk && readOk && cpuOk && intervalOk && fontOk;
+    }
+    // 窓をまたぐ引き継ぎ（W2 BD-B5）: phase の順序（1 → 2 → 3）と時刻、重なった時刻の目標との差、飛行窓の VRAM（増分が引き継ぎの間だけで 30MB 以下・終了後に戻る）
+    if (gaugeStyle)
+    {
+        const sp::handoff::HandoffStats hs = sp::handoff::GetHandoffStats();
+        const sp::HandoffState ps = sp::PollHandoff();
+        auto num = [](double v) { return v < 0.0 ? nlohmann::json(nullptr) : nlohmann::json(v); };
+        nlohmann::json h = nlohmann::json::object();
+        h["requested"] = haveHandoff;
+        h["reduceMotion"] = hs.reduceMotion;
+        h["path"] = hs.path;              // 0 未判定 / 1 速い経路 / 2 遅着 / 3 遅着の待ち / 4 縮退 / 5 Reduce Motion
+        h["degradeReason"] = hs.degradeReason;
+        h["finalPhase"] = hs.finalPhase;
+        h["pollPhase"] = ps.phase;
+        h["flightWindowCreated"] = hs.flightWindowCreated;
+        h["noPingSwapped"] = hs.noPingSwapped;
+        h["pingScheduled"] = hs.pingScheduled;
+        h["lockTimelineMs"] = num(hs.lockTimelineMs);
+        h["decisionTimelineMs"] = num(hs.decisionTimelineMs);
+        h["flightStartTimelineMs"] = num(hs.flightStartTimelineMs);
+        h["overlapTimelineMs"] = num(hs.overlapTimelineMs);
+        h["doneTimelineMs"] = num(hs.doneTimelineMs);
+        h["overlapSinceLockMs"] = (hs.overlapTimelineMs >= 0.0 && hs.lockTimelineMs >= 0.0) ? nlohmann::json(hs.overlapTimelineMs - hs.lockTimelineMs) : nlohmann::json(nullptr);
+        h["overlapErrorPx"] = num(hs.overlapErrorPx);
+        h["phaseSequence"] = { hs.phaseSequence[0], hs.phaseSequence[1], hs.phaseSequence[2], hs.phaseSequence[3] };   // phase 1 / 2 / 3 / -1 を見た順（0 = 見ていない）
+        h["vramBeforeMb"] = num(hs.vramBeforeMb);
+        h["vramPeakMb"] = num(hs.vramPeakMb);
+        h["vramAfterMb"] = num(hs.vramAfterMb);
+        h["flightW"] = hs.flightW;
+        h["flightH"] = hs.flightH;
+        h["retargets"] = hs.retargets;
+        h["targetSeen"] = hs.targetSeen;
+        // 検査: 引き継ぎが要求され、飛行窓が使えた（縮退でも Reduce Motion でもない）ときだけ順序・誤差・VRAM を判定する。縮退・Reduce は「完走した」ことだけ
+        const bool flew = haveHandoff && hs.flightWindowCreated && (hs.path == 1 || hs.path == 2);
+        const bool orderOk = !flew || (hs.phaseSequence[0] > 0 && hs.phaseSequence[1] > hs.phaseSequence[0] && hs.phaseSequence[2] > hs.phaseSequence[1]);
+        const bool errOk = !flew || (hs.overlapErrorPx >= 0.0 && hs.overlapErrorPx <= 0.5);
+        const double vramInc = (hs.vramBeforeMb >= 0.0 && hs.vramPeakMb >= 0.0) ? hs.vramPeakMb - hs.vramBeforeMb : -1.0;
+        const double vramRes = (hs.vramBeforeMb >= 0.0 && hs.vramAfterMb >= 0.0) ? hs.vramAfterMb - hs.vramBeforeMb : -1.0;
+        const bool vramOk = !flew || vramInc < 0.0 || (vramInc <= 30.0 && vramRes <= 4.0);   // 4MB = ドライバの確保の揺れ
+        const bool reduceOk = !(haveHandoff && hs.reduceMotion) || (hs.path == 5 && hs.phaseSequence[1] > 0 && !hs.flightWindowCreated);
+        h["vramIncreaseMb"] = num(vramInc);
+        h["vramResidualMb"] = num(vramRes);
+        h["checks"] = { {"phaseOrder", orderOk}, {"overlapWithin0_5px", errOk}, {"vramWithin30Mb", vramOk}, {"reduceMotionNoFlight", reduceOk} };
+        j["handoff"] = h;
+        log << "handoff: path=" << hs.path << " phases(1/2/3/-1 order)=" << hs.phaseSequence[0] << hs.phaseSequence[1] << hs.phaseSequence[2] << hs.phaseSequence[3]
+            << " overlapSinceLock=" << (hs.overlapTimelineMs - hs.lockTimelineMs) << " ms err=" << hs.overlapErrorPx << " px vram +" << vramInc << " / residual " << vramRes
+            << " MB checks(order/err/vram/reduce)=" << orderOk << errOk << vramOk << reduceOk << "\n";
+        ok = ok && orderOk && errOk && vramOk && reduceOk;
     }
     {
         std::ofstream jf(dir / "selftest.json", std::ios::binary);
