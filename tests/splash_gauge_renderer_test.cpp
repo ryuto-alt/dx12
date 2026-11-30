@@ -30,6 +30,7 @@
 
 #include "core/SplashCommon.h"
 #include "core/SplashFonts.h"
+#include "core/SplashHandoff.h"
 
 #pragma comment(lib, "windowscodecs.lib")
 
@@ -326,11 +327,42 @@ void Test_Pure(const fs::path& root)
 constexpr double kKeyMs[10] = { 0, 148, 268, 834, 1110, 1543, 1585, 1628, 1748, 2148 };
 constexpr float kDpis[3] = { 1.0f, 1.5f, 2.0f };
 
-std::string KeyName(double ms, float dpi)
+// 引き継ぎ（W2 BD-B5）のキーフレーム: 目標（タイトルバーのロゴ）が T_dec までに届く速い経路。1,748 = 飛行の開始 / 1,948 = 飛行の中ほど /
+// 2,148 = ピンで重なる / 2,228 = 重なったあと（窓のフェード）。名前は kfh_*（従来の kf_* は引き継ぎ無しの絵で、ビット一致のまま）。
+// ゴールデンは承認の後にメインが撮り直す（--update-golden）。撮り直すまでは「ゴールデンが読めない」で落ちる。
+constexpr int kHandoffKeyCount = 4;
+constexpr double kHandoffKeyMs[kHandoffKeyCount] = { 1748, 1948, 2148, 2228 };
+
+std::string KeyName(double ms, float dpi, bool handoff = false)
 {
     char b[64];
-    std::snprintf(b, sizeof(b), "kf_%04d_dpi%02d.png", static_cast<int>(ms), static_cast<int>(dpi * 10 + 0.5f));
+    std::snprintf(b, sizeof(b), "%s_%04d_dpi%02d.png", handoff ? "kfh" : "kf", static_cast<int>(ms), static_cast<int>(dpi * 10 + 0.5f));
     return b;
+}
+
+// 実窓（SplashScreen.cpp）・--splash-dump と同じ handoff::Driver / ApplyToFrame を、固定の目標で 60Hz に進めて ms の絵を作る。
+// 窓の左上を原点、目標は窓の左上に近い (8,4) 16x16（論理 px）の箱とする（絵に出るのはスプラッシュの窓の中の U と目盛りのフェードだけ）。
+void ApplyHandoffForKey(sp::GaugeFrame& f, double ms, const sp::GaugeLayout& lay, float dpi)
+{
+    namespace ho = sp::handoff;
+    const double sc = static_cast<double>(dpi) * static_cast<double>(lay.fit);
+    const ho::LogoBox target = ho::BoxFromRect(8.0 * dpi, 4.0 * dpi, 16.0 * dpi, 16.0 * dpi);
+    const ho::LogoBox start = ho::StartBoxFromHub(lay.geo.dcx * sc, lay.geo.dcy * sc, lay.geo.K * sc);
+    ho::Driver drv(false);
+    ho::DriverOutput o;
+    auto step = [&](double t) {
+        ho::DriverInput in;
+        in.sinceLockMs = t - ho::kLockMs;
+        in.hasTarget = true;
+        in.targetGen = 1;
+        in.target = target;
+        in.startValid = true;
+        in.start = start;
+        o = drv.Update(in);
+    };
+    for (double t = 0.0; t < ms; t += 1000.0 / 60.0) step(t);
+    step(ms);
+    ho::ApplyToFrame(o, f, 0.0, 0.0);
 }
 
 void Test_Render(const fs::path& root, bool updateGolden)
@@ -354,9 +386,12 @@ void Test_Render(const fs::path& root, bool updateGolden)
         CHECK(surf.UsedWarp());
         const SplashInfo info = HeroInfo(font);
         double yellowMax = 0; long faceMax = 0;
-        for (double ms : kKeyMs)
+        for (int ki = 0; ki < 10 + kHandoffKeyCount; ++ki)
         {
+            const bool withHandoff = ki >= 10;
+            const double ms = withHandoff ? kHandoffKeyMs[ki - 10] : kKeyMs[ki];
             GaugeFrame f = EvaluateGauge(GaugePath::Fast, ms, 0.f);
+            if (withHandoff) ApplyHandoffForKey(f, ms, lay, dpi);
             SplashInfo inf = info;
             inf.drawingNo = L"UN-0.9.3";
             inf.progress = f.locked ? 1.0 : 0.684;
@@ -365,7 +400,7 @@ void Test_Render(const fs::path& root, bool updateGolden)
             CHECK(Render(surf, f, inf, im));
             CHECK(Render(surf, f, inf, again));
             CHECK_MSG(im.bgra == again.bgra, "決定論 t=%.0f dpi=%.1f", ms, dpi);   // 同じ入力で同じ画素（静的な層のキャッシュ込み）
-            const fs::path gp = goldenDir / KeyName(ms, dpi);
+            const fs::path gp = goldenDir / KeyName(ms, dpi, withHandoff);
             if (updateGolden) { CHECK(WritePng(gp, im)); continue; }
             Image gold;
             if (!ReadPng(gp, gold)) { CHECK_MSG(false, "ゴールデンが読めない: %s", gp.string().c_str()); continue; }

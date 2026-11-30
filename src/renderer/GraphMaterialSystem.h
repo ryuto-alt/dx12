@@ -111,6 +111,14 @@ public:
     //   値が変わったら Forward 種別のインスタンスを作り直す（描ける版が出来るまでは旧版で描き続ける）。毎フレーム呼んでよい（同じ値なら何もしない）。
     void SetShadingRevision(u8 rev);
     u8   ShadingRevision() const { return m_shadingRev; }
+    // W2-C9: 描ける版を持つ Forward 種別のインスタンスが全部、今の shadingRevision で作った版か（V2 の変種が未完・失敗なら旧版 = V1 の PSO が描き続けるので false）。
+    //   LUT v2 入りの IBL ブロックを張ってよいかの判定に使う。
+    bool ForwardActiveMatchesRevision() const
+    {
+        for (const auto& kv : m_instances)
+            if (kv.second && kv.second->kind == Kind::Forward && kv.second->active && kv.second->active->rev != m_shadingRev) return false;
+        return true;
+    }
     bool StagedCompile() const { return m_staged; }
     int  WorkerCount() const { return static_cast<int>(m_workers.size()); }
 

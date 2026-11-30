@@ -102,6 +102,11 @@ struct AppAccess
     // BS（W2 の副レーン。起動画面・UI 効果音）の宣言はここへ足す（lane-B ブロックの外・兄弟。入れ子にしない）。
     // W2-BD-B4: get/set_startup_sound_mode の登録（定義は mcp/ApplicationMcpLaneB.cpp の lane-B:bs。Application.h は凍結なのでここ経由）。
     static void BsRegisterMcp(Application&);
+    // W2-BD-B6: UI テスト用の窓口（定義は mcp/ApplicationMcpLaneB.cpp の lane-B:bs）。Application.h は凍結なのでここ経由。
+    static AudioSystem*  BsAudio(Application&);
+    static ScriptEngine* BsScript(Application&);
+    // W2-BD-B6b: UI テスト用。ビルドが成功で終わった状態の BuildJob を置く（実ビルドは走らせない）。通知は次の PollBuildGame が実経路どおり出す。
+    static void BsMockBuildSucceeded(Application&);
     // ==== lane-B:bs end ====
 
     // ==== lane-C begin ====
@@ -120,10 +125,19 @@ struct AppAccess
     static void UpdateShadingRevision(Application&);
     // W1-C6: Epic の動的 CSM（2048 D16 x3 + pancaking）の切り替え。UpdateShadingRevision の先頭から呼ぶ（フレーム外。定義は ApplicationPipeline.cpp）。
     static void UpdateEpicCsm(Application&);
+    // W2-C6: 今フレーム、適用済みの状態が全面 V2 か（UpdateEpicCsm が毎フレーム書く。静的層を主の影として読んでよいか。定義は ApplicationPipeline.cpp）。
+    static bool EpicCsmSceneV2();
     // W1-C3: 今 PSO に反映済みの revision と、V2 の .cso から作れた PSO の数（フォワード / スキンド / 地形）。MCP の get_shading 用。
     //   FU-E-25: 水 / 植生 / 仮想ジオメトリの V2 PSO の本数も返す（実体が無い / V1 のときは 0）。
     static void QueryShadingPsos(const Application&, int& appliedRevision, int& v2Forward, int& v2Skinned, int& v2Terrain,
                                  int& v2Water, int& v2Foliage, int& v2Vg);
+    // W2-C9: 今 PSO に反映済みの shadingRevision（1 / 2）。IBL のテーブルに LUT v2 入りのブロックを張るのは、V2 の PSO が実際に載っているときだけ
+    //   （シーンを 2 へ切り替えた直後の 1 フレームは V1 の PSO のまま。そこへ LUT v2 を張ると V1 の式が別の並びの LUT を読んでしまう）。定義は ApplicationPipeline.cpp。
+    static int AppliedShadingRevision();
+    // W2-C9: LUT v2 入りの IBL ブロックを張ってよいか（フラグ ShadingV2b.z の bit0/bit2 を立てるかも同じ判定）。V1 の PSO が 1 本でも同じテーブルで描かれうるなら false
+    //   （V1 の式は LUT v2 を別の並び・別の UV で読むので壊れる）: V2 が適用済み + brdfV2 + LUT v2 が焼けている + 縮退した V2 PSO が無い（フォワード / スキンド / 地形）
+    //   + 水・植生が V2 PSO を持つ + 全グラフ材質（Forward）の描ける版が V2。VG は自分の resolve PSO が V2 のとき（V2PsoCount）だけ呼び側で足す。定義は ApplicationPipeline.cpp。
+    static bool LutV2Usable(const Application&);
     // W1-C9: 撮影が IBL の焼き直しを待つために足すフレーム数（0 = 待たない。定義は core/ApplicationAtmosphere.cpp）。
     static int IblRebakeWaitFrames(Application&);
     // FU-E-24: freeze_time で描画の時間依存を固定している最中か（screenshot_final が「決定論キャプチャ中」と取り違えないため。定義は mcp/ApplicationMcpLaneC.cpp）。
@@ -144,7 +158,12 @@ struct AppAccess
     //   BackendFrameTick       … CF3: 毎フレームの VRAM 予算の問い合わせ（呼ぶのは RQ-B1）。
     //   ScreenSpaceShadowRun   … C4: 波面方式の画面空間影。RT の画面パスの直後に C1b の RQ-C17 が呼ぶ。引数は C1b / CF の C4 が確定する（今は cmd と frameIndex だけ）。
     //   AppendPerfStatsLaneC   … perf_stats に C / CF の欄を足す口（ApplicationMcpEditor.cpp の perf_stats の本体の末尾から呼ぶ。空の間は返り値が 1 バイトも変わらない）。
-    static void CsmStaticCacheTick(Application&);
+    static void CsmStaticCacheTick(Application&);   // フレーム外（UpdateShadingRevision の隣）: staticCacheMode / 解像度に合わせて層を作る・捨てる
+    //   CsmStaticCacheRecord … フレーム内（CSM の影パスの直前。primary だけ）: 光 / カスケード / 描画物から描き直す片を決めて描く。
+    //   CsmStaticCacheStats  … get_shadow_stats / get_shadow_csm の統計。
+    static void CsmStaticCacheRecord(Application&, ID3D12GraphicsCommandList* cmd, u32 frameIndex, const DirectX::XMFLOAT3& lightDir,
+                                     const DirectX::XMFLOAT4X4& view, const DirectX::XMFLOAT3& camPos, f32 camNear);
+    static nlohmann::json CsmStaticCacheStats(const Application&);
     static void PsoPrewarmTick(Application&);
     static void WaitFrameLatency(Application&);
     static void BackendFrameTick(Application&);
@@ -162,7 +181,7 @@ struct AppAccess
     //   WaitUploadPendingOnDirect … フレームの先頭（Direct キューへこのフレームのコマンドを積む前）に呼ぶ。CF4 の本体は
     //                               `if (auto* ur = UploadRing::Active()) ur->WaitPendingOnDirect(*m_commandQueue);`（GPU 側の待ち。CPU は待たない）
     static void SetResidencyHigh(Application&, ID3D12Resource*) {}
-    static void WaitUploadPendingOnDirect(Application&) {}
+    static void WaitUploadPendingOnDirect(Application&);   // W2-CF4: 本体は ApplicationPipeline.cpp の lane-C:cf（RQ-C16 の宣言ごとの差し替え）
     // ==== lane-C end ====
 
     // ==== lane-C:cf begin ====

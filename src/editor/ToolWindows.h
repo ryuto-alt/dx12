@@ -52,7 +52,7 @@ struct Desc
 
 inline constexpr Desc kAll[] = {
     // ---- レンダリング ----
-    {"postProcess",    "Post Process",             "Post Process",            ICON_T_LAYERS,  "レンダリング", &EditorContext::showPostProcess,       DockSlot::RightTab, MenuHome::View,  "ポストプロセス bloom tonemap"},
+    {"postProcess",    "Post Process",             "Post Process###Post Process", ICON_T_LAYERS,  "レンダリング", &EditorContext::showPostProcess,       DockSlot::RightTab, MenuHome::View,  "ポストプロセス bloom tonemap"},
     {"postParams",     "Post Process パラメータ",  "Post Process パラメータ", ICON_T_SLIDERS, "レンダリング", &EditorContext::showPostParams,        DockSlot::RightTab, MenuHome::View,  "post process parameters"},
     // ==== lane-A begin ====
     // ==== lane-A end ====
@@ -60,15 +60,15 @@ inline constexpr Desc kAll[] = {
     // ==== lane-A:av begin ====
     // AV（W2 の副レーン）の窓の行はここへ足す（lane-A ブロックの外・兄弟。入れ子にしない）。
     // ==== lane-A:av end ====
-    {"skybox",         "Skybox / IBL",             "Skybox / IBL",            ICON_T_SUN,     "レンダリング", &EditorContext::showSkybox,            DockSlot::RightTab, MenuHome::View,  "空 環境光 sky ibl"},
-    {"ssao",           "SSAO",                     "SSAO",                    ICON_T_GRID,    "レンダリング", &EditorContext::showSSAO,              DockSlot::RightTab, MenuHome::View,  "ambient occlusion"},
-    {"ssr",            "SSR / SSGI",               "SSR / SSGI",              ICON_T_MONITOR, "レンダリング", &EditorContext::showScreenSpaceGi,     DockSlot::RightTab, MenuHome::View,  "反射 reflection gi"},
+    {"skybox",         "Skybox / IBL",             "Skybox / IBL###Skybox / IBL", ICON_T_SUN,     "レンダリング", &EditorContext::showSkybox,            DockSlot::RightTab, MenuHome::View,  "空 環境光 sky ibl"},
+    {"ssao",           "SSAO",                     "SSAO###SSAO",             ICON_T_GRID,    "レンダリング", &EditorContext::showSSAO,              DockSlot::RightTab, MenuHome::View,  "ambient occlusion"},
+    {"ssr",            "SSR / SSGI",               "SSR / SSGI###SSR / SSGI", ICON_T_MONITOR, "レンダリング", &EditorContext::showScreenSpaceGi,     DockSlot::RightTab, MenuHome::View,  "反射 reflection gi"},
     // ==== lane-B begin ====
     // ==== lane-B end ====
-    {"fog",            "Volumetric Fog",           "Volumetric Fog",          ICON_T_FOG,     "レンダリング", &EditorContext::showVolumetricFog,     DockSlot::RightTab, MenuHome::View,  "霧 フォグ"},
+    {"fog",            "Volumetric Fog",           "Volumetric Fog###Volumetric Fog", ICON_T_FOG,     "レンダリング", &EditorContext::showVolumetricFog,     DockSlot::RightTab, MenuHome::View,  "霧 フォグ"},
     {"lighting",       "ライティング",             "ライティング###LightingPanelFloating",                        ICON_T_LIGHT,   "レンダリング", &EditorContext::showLighting,          DockSlot::Floating, MenuHome::View,  "lighting light lights ライト 照明 sun shadow 太陽 影"},
     // ---- プロジェクト・システム ----
-    {"engineSettings", "エンジン設定",             "エンジン設定",            ICON_SETTINGS,  "プロジェクト", &EditorContext::showEngineSettings,    DockSlot::RightTab, MenuHome::View,  "engine settings 設定"},
+    {"engineSettings", "エンジン設定",             "エンジン設定###エンジン設定", ICON_SETTINGS,  "プロジェクト", &EditorContext::showEngineSettings,    DockSlot::RightTab, MenuHome::View,  "engine settings 設定"},
     {"buildSettings",  "ビルド設定",               "ビルド設定",              ICON_HAMMER,    "プロジェクト", &EditorContext::showBuildSettings,     DockSlot::RightTab, MenuHome::View,  "build 配布 パッケージ"},
     // ==== lane-C begin ====
     // ==== lane-C end ====

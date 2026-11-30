@@ -71,6 +71,39 @@ int main(int argc, char** argv)
     CHECK(r2.ok);
     CHECK(SerializeUvfx(r2.asset) == s1);
 
+    // W2-D2: sort / sortPriority。既定（auto / 8）は書かない（既存のアセットの書き出しを変えない）。指定すれば往復する。範囲外・未知の値はエラー
+    CHECK(e.render.sort == SortMode::Auto && e.render.sortPriority == 8u);
+    CHECK(s1.find("\"sort") == std::string::npos);
+    {
+        std::string t = kGood;
+        const std::string key = "\"fade\": \"linear\",";
+        t.replace(t.find(key), key.size(), key + " \"sort\": \"viewDistance\", \"sortPriority\": 15,");
+        const ParseResult rs = ParseUvfx(t);
+        CHECK(rs.ok);
+        if (rs.ok)
+        {
+            const RenderDesc& rd = rs.asset.emitters[0].render;
+            CHECK(rd.sort == SortMode::ViewDistance && rd.sortPriority == 15u);
+            const std::string ss1 = SerializeUvfx(rs.asset);
+            CHECK(ss1.find("\"sort\": \"viewDistance\"") != std::string::npos && ss1.find("\"sortPriority\": 15") != std::string::npos);
+            const ParseResult rs2 = ParseUvfx(ss1);
+            CHECK(rs2.ok && SerializeUvfx(rs2.asset) == ss1 && rs2.asset.emitters[0].render.sort == SortMode::ViewDistance);
+        }
+        for (const char* bad : { "\"sort\": \"random\",", "\"sortPriority\": 16,", "\"sortPriority\": -1,", "\"sortPriority\": 2.5," })
+        {
+            std::string tb = kGood;
+            tb.replace(tb.find(key), key.size(), key + " " + bad);
+            CHECK(!ParseUvfx(tb).ok);
+        }
+        for (const char* m : { "auto", "viewDepth", "oldestFirst", "none" })
+        {
+            std::string tm = kGood;
+            tm.replace(tm.find(key), key.size(), key + " \"sort\": \"" + m + "\",");
+            const ParseResult rm = ParseUvfx(tm);
+            CHECK(rm.ok && rm.warnings.empty());
+        }
+    }
+
     // フリップブックの既定値と規約（W1-BD7）: channels の既定は color（中心）、mvRange は NB2 の焼き込みと同じ 0.5
     CHECK(e.render.flipChannels == "color" && e.render.flipFrames == 0 && e.render.flipMv.empty() && e.render.flipMvRange == 0.5f);
     CHECK(!e.render.AnchorBottom());

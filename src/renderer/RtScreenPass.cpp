@@ -445,6 +445,15 @@ u32 RtScreenPass::Run(ID3D12GraphicsCommandList* cmd, const GenerateDesc& d, con
 u32 RtScreenPass::GenerateShadow(ID3D12GraphicsCommandList* cmd, const GenerateDesc& d, const RtSettings& s,
                                  GpuTimer* timer)
 {
+    const u32 r = GenerateShadowImpl(cmd, d, s, timer);
+    m_lastShadowSrv    = r;
+    m_lastShadowSerial = d.frameSerial;
+    return r;
+}
+
+u32 RtScreenPass::GenerateShadowImpl(ID3D12GraphicsCommandList* cmd, const GenerateDesc& d, const RtSettings& s,
+                                     GpuTimer* timer)
+{
     const bool canDenoise = s.shadowDenoise && d.gbufferValid && d.velocitySrv.ptr != 0
                           && m_psoShadowTrace && m_psoShadowTemporal && m_psoShadowSpatial
                           && m_srvHeap && m_device && EnsureShadowTargets(*m_device);

@@ -136,7 +136,7 @@ void RenderSnapshots(AudioSystem& a)
     if (ImGui::Button("切り替え") && !names.empty()) a.SetSnapshot(names[static_cast<size_t>(s_sel)], s_sec);
     ImGui::Text("現在: %s → %s", st.current.c_str(), st.target.c_str());
     ImGui::SameLine();
-    ImGui::ProgressBar(st.progress, ui::Px(120.0f, 0.0f));
+    ui::ProgressBar("##snapProgress", st.progress, ui::Px(120.0f, 0.0f));
     if (st.defined.size() <= 1)
         ImGui::TextDisabled("スナップショットは Lua の audio:defineSnapshot で定義する（Play 中に出る）");
 }
@@ -154,7 +154,9 @@ void RenderReverb(AudioSystem& a)
     ImGui::TextDisabled("既定 %s / wet %.2f", rv.defaultPreset.c_str(), rv.defaultWet);
     char buf[64];
     std::snprintf(buf, sizeof(buf), "wet %.2f → %.2f", rv.currentWet, rv.targetWet);
-    ImGui::ProgressBar(rv.currentWet, ui::Px(200.0f, 0.0f), buf);
+    ui::ProgressBar("##reverbWet", rv.currentWet, ui::Px(200.0f, 0.0f));
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", buf);
     ImGui::SameLine();
     ImGui::Text("残響 %.2f 秒", rv.current.decayTime);
     for (const auto& z : rv.zones)

@@ -180,8 +180,12 @@ const EXTRA_NEXT: Record<string, { tool: string; when?: string }[]> = {
 
 /** エンジンのマニフェストに examples が無いツールに、TS 側で足す例(MCP の完了の条件: 例 1 件以上)。キーは dx12_ 付きのツール名。 */
 const EXTRA_EXAMPLES: Record<string, { args: Record<string, unknown>; note?: string }[]> = {
-  dx12_screenshot: [{ args: { waitIblRebake: true, path: "shots/after_sunset.png" }, note: "物理大気の ON/OFF・時刻を変えた直後に撮るとき。IBL の焼き直しが終わるまで待つ(未了のときだけ決定論経路になり、待ちフレームが settleFrames に足される。定常状態では何も足さない)" }],
-  dx12_screenshot_final: [{ args: { waitIblRebake: true, path: "shots/after_sunset_final.png" }, note: "大気/時刻を変えた直後の最終画。焼き直し前の暗い絵を避ける。deterministic を付けなくても未了のときだけ待つ" }],
+  dx12_screenshot: [{ args: { waitIblRebake: true, path: "shots/after_sunset.png" }, note: "物理大気の ON/OFF・時刻を変えた直後に撮るとき。IBL の焼き直しが終わるまで待つ(未了のときだけ決定論経路になり、待ちフレームが settleFrames に足される。定常状態では何も足さない)" },
+    { args: { source: "final", format: "jpeg", maxEdge: "std" }, note: "ポスト後の最終画を JPEG(長辺 1568px)で軽く返す。source:\"final\" は dx12_screenshot_final と同じ経路。既定の source:\"scene\" はポスト前。JPEG / maxEdge / crop は deterministic や waitIblRebake と同時には使えない(source:\"final\" にする)" }],
+  dx12_screenshot_final: [{ args: { waitIblRebake: true, path: "shots/after_sunset_final.png" }, note: "大気/時刻を変えた直後の最終画。焼き直し前の暗い絵を避ける。deterministic を付けなくても未了のときだけ待つ" },
+    { args: { format: "jpeg", maxEdge: "std", quality: 85 }, note: "見るだけなら JPEG + 長辺 1568px が軽い(返りは image/jpeg。結果に mime / encodedW / encodedH / bytes / scale)。引数なしの旧の呼び出しは原寸 PNG のまま" },
+    { args: { format: "jpeg", crop: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 }, maxEdge: "hi" }, note: "画面中央の 1/4 だけ切り出して細部を見る(crop は 0〜1 の比。切り出し → 縮小の順)" }],
+  dx12_image_encode: [{ args: { in: ".dx12/shots/sheet.png", out: ".dx12/shots/sheet.jpg", format: "jpeg", maxEdge: "std" }, note: "ディスク上の PNG を JPEG に縮める(長辺 1568px。拡大はしない)。in / out は <project>/.dx12 か一時フォルダの中だけ。撮ってすぐ小さく返すなら screenshot_final に format:\"jpeg\", maxEdge:\"std\" を直接付ける" }],
   dx12_get_device_caps: [{ args: {}, note: "GPU の機能(Agility・SM6.9・Enhanced Barriers・DXR・SER・OMM など)を読む。読み取り専用。経路は切り替わらない" }],
   dx12_get_upscaler: [{ args: {}, note: "mode と effective が違えばフォールバック中。理由は dlss.fallbackReason" }],
   dx12_get_quality_preset: [{ args: {}, note: "現在のプリセット。high/epic/cinematic は hasBudget:true で予算(目標 fps・p95/p99・VFX)付き。low/medium は hasBudget:false で予算なし。applied:false は C7 まで絵に未反映の意味" }],
@@ -199,6 +203,19 @@ const EXTRA_EXAMPLES: Record<string, { args: Record<string, unknown>; note?: str
   dx12_frame_step: [{ args: { frames: 8 }, note: "止めたまま固定 dt で 8 フレーム進め、また止めてから応答する(凍結していなければ自動で凍結)。最大 600。静止した連続フレームを撮る用" }],
   dx12_vfx_stats: [{ args: {}, note: "プール使用量・放出数と生存数(数フレーム遅れ)・VRAM。gpuFailed:true なら lastError を読む。読み取り専用" }],
   dx12_editor_state: [{ args: { scope: "mode" }, note: "結果の autosave.blockedByHumanEdits が true なら人の未保存の変更あり。人に保存を依頼する(dx12_guide {topic:'autosave'})" }],
+  // W2 で足した method(統合で feature_coverage の欠けを埋めた)
+  dx12_get_shadow_csm: [{ args: {}, note: "CSM の静的キャッシュの設定と統計を読む。読み取り専用" }],
+  dx12_set_shadow_csm: [{ args: { staticCacheMode: 1, staticCacheRes: 1024 }, note: "Epic の静的層を使う(epicDynamicCsm が有効なときだけ作られる)。2 は High の主の影。未指定のフィールドは現状維持" }],
+  dx12_get_shadow_stats: [{ args: {}, note: "静的層の更新回数・描き直した画素数・無効化の理由を読む。静的層が無いときは active:false" }],
+  dx12_vfx_probe: [{ args: { name: "Campfire_A", maxCount: 256 }, note: "dx12_vfx_seek の後に粒子の位置・速度・flags を読み戻す。ready:false なら数フレーム後にもう一度呼ぶ" }],
+  dx12_get_editor_sfx: [{ args: {}, note: "UI 効果音のモード(off / subtle / standard / detailed)と avSyncDelayMs を読む" }],
+  dx12_set_editor_sfx: [{ args: { mode: "subtle" }, note: "既定の控えめに戻す。off で鳴らさない。即反映して保存する" }],
+  dx12_editor_sfx_play: [{ args: { cue: "play.start", dryRun: true }, note: "鳴らさずに「今なら」の判定だけ返す。--background / --headless ではデバイスを開かない" }],
+  dx12_editor_sfx_log: [{ args: { since: 0 }, note: "判定のログを古い順に読む。次は返った最後の seq を since に渡す" }],
+  dx12_get_splash_style: [{ args: {}, note: "起動画面の絵の質(rich / standard)の実効の値を読む" }],
+  dx12_set_splash_style: [{ args: { style: "standard" }, note: "起動画面を従来の絵にする(次の起動から)。既定は rich" }],
+  dx12_get_startup_sound_mode: [{ args: {}, note: "起動音のモード(full / always / off)を読む" }],
+  dx12_set_startup_sound_mode: [{ args: { mode: "off" }, note: "起動音を鳴らさない(次の起動から。デバイスも開かない)" }],
 };
 
 /** 統合ツールの代表の副作用(実際の呼び出しは、振り分け先の旧ツールの副作用で判定する)。 */

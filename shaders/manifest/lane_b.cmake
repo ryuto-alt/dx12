@@ -17,6 +17,15 @@ uno_shader(NAME VfxFlipbookProbe_CS FILE vfx/VfxFlipbookProbe.hlsl ENTRY CSProbe
 uno_shader(NAME TaaV2_CS          FILE post/TaaV2.hlsl         ENTRY CSResolve PROFILE cs_6_6 NEW)
 uno_shader(NAME ReactiveCopy_CS   FILE post/ReactiveCopy.hlsl  ENTRY CSCopy    PROFILE cs_6_6 NEW)
 uno_shader(NAME ReactiveMask_PS   FILE post/ReactiveMask.hlsl  ENTRY PSMain    PROFILE ps_6_6 NEW)
+# UnoFX グローバルソート + ソート済みの描画（W2-D2 / VFX-04b）。VfxSortedDraw は VFX-05 の窓口（VfxLighting.hlsli）を include する唯一のシェーダ
+uno_shader(NAME VfxSortKeys_CS   FILE vfx/VfxSort.hlsl ENTRY CSSortKeys          PROFILE cs_6_6 NEW)
+uno_shader(NAME VfxSortLocal_CS  FILE vfx/VfxSort.hlsl ENTRY CSBitonicLocal      PROFILE cs_6_6 NEW)
+uno_shader(NAME VfxSortGlobal_CS FILE vfx/VfxSort.hlsl ENTRY CSBitonicGlobal     PROFILE cs_6_6 NEW)
+uno_shader(NAME VfxSortMerge_CS  FILE vfx/VfxSort.hlsl ENTRY CSBitonicMergeLocal PROFILE cs_6_6 NEW)
+uno_shader(NAME VfxSortArgs_CS   FILE vfx/VfxSort.hlsl ENTRY CSSortArgs          PROFILE cs_6_6 NEW)
+uno_shader(NAME VfxSortedDraw_VS FILE vfx/VfxSortedDraw.hlsl ENTRY VSMain PROFILE vs_6_6 NEW)
+uno_shader(NAME VfxSortedDraw_PS FILE vfx/VfxSortedDraw.hlsl ENTRY PSMain PROFILE ps_6_6 NEW)
+>>>>>>> overhaul/wave0
 # ==== lane-B:shaders end ====
 
 # ==== lane-B:bs begin ====

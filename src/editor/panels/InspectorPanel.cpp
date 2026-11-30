@@ -1,5 +1,6 @@
 #include "editor/panels/inspector/InspectorCommon.h"
 #include "editor/panels/inspector/InspectorEditOps.h"
+#include "editor/WindowIdMigrate.h"
 
 namespace
 {
@@ -940,7 +941,9 @@ void InspectorPanel::RenderEngineSettings(EditorContext& ctx,
                                           bool& showCascadeDebug,
                                           GameClock* /*clock*/)  // ビルド節を移設して未使用に
 {
-    ImGui::Begin("\xe3\x82\xa8\xe3\x83\xb3\xe3\x82\xb8\xe3\x83\xb3\xe8\xa8\xad\xe5\xae\x9a");  // エンジン設定
+    // エンジン設定（旧名は ### 無しの "エンジン設定"。保存済みの位置・ドックを引き継ぐ）
+    ui::MigrateLegacyWindowSettings("エンジン設定", "エンジン設定###エンジン設定");
+    ImGui::Begin("エンジン設定###エンジン設定");
 
     // --- Camera ---
     if (IconHeader(ctx.icons, ctx.icons ? ctx.icons->entCamera : 0,

@@ -17,6 +17,24 @@
 #include "../forward/BrdfExt.hlsli"
 #include "../forward/UnoSurface.hlsli"
 
+// ---- W2-C9 / MH-2: PT_BRDF_V2（-D PT_BRDF_V2=1 UNO_SHADING_V2=1 UNO_BRDFV2_MATH_ONLY=1 の別 .cso。V1 の PT は 1 文字も変わらない）----
+//   フォワードの BRDF v2（BrdfV2.hlsli）と同じ式。LUT は v2（64 x 66。PathTracer が brdfLutSrv に v2 を渡す）。
+//   （-D は PT_BRDF_V2=1 だけ。UNO_SHADING_V2 / UNO_BRDFV2_MATH_ONLY は下で定義する）
+//   GGX の鏡面葉は NDF から球冠の VNDF のサンプリングへ替える（MOD-MAT-15）。
+#ifdef PT_BRDF_V2
+#define UNO_SHADING_V2 1          // BrdfV2.hlsli の純関数だけを使う（PerFrame の cbuffer を読む関数は UNO_BRDFV2_MATH_ONLY で除外）
+#define UNO_BRDFV2_MATH_ONLY 1
+#include "../forward/BrdfV2.hlsli"
+static const uint PT_BRDF2_FLAGS = UNO_BRDF2_CORRELATED | UNO_BRDF2_EON | UNO_BRDF2_SYMALBEDO;
+#define PT_LUT_UV(mu, r)   UnoV2LutUv((mu), (r))
+#define PT_LUT_E(l)        ((l).b)
+#define PT_LUT_SHEEN(l)    ((l).a)
+#else
+#define PT_LUT_UV(mu, r)   float2((mu), (r))
+#define PT_LUT_E(l)        ((l).a)
+#define PT_LUT_SHEEN(l)    ((l).b)
+#endif
+
 static const float PT_PI      = 3.14159265359;
 static const float PT_TWO_PI  = 6.28318530718;
 static const float PT_INV_PI  = 0.31830988618;
@@ -213,6 +231,9 @@ struct PtSurf
     float3 anisoT; float3 anisoB; float at; float ab;
     float3 sheenColor; float sheenRoughness; float sheenScaleV;
     float  coat; float coatRoughness; float3 Nc; float coatAttenV; float coatMs; float pCoat;
+#ifdef PT_BRDF_V2
+    float3 v2EFo; float3 v2EFavg;   // 視線側の鏡面層の方向アルベド E_F(mu_o) と E_F,avg（PtFinalizeSurf が LUT v2 から作る）
+#endif
 };
 
 // 8 DWORD の拡張を PtSurf の材質値へ（視線に依る量は PtFinalizeSurf）。誘電体の F0 / F90 もここで直す。
@@ -224,6 +245,9 @@ void PtApplyShadingExt(inout PtSurf s, uint4 e0, uint4 e1)
     s.anisoT = float3(1, 0, 0); s.anisoB = float3(0, 1, 0); s.at = 1.0; s.ab = 1.0;
     s.sheenColor = 0.0.xxx; s.sheenRoughness = 0.0; s.sheenScaleV = 1.0;
     s.coat = 0.0; s.coatRoughness = 0.04; s.Nc = float3(0, 0, 1); s.coatAttenV = 1.0; s.coatMs = 1.0; s.pCoat = 0.0;
+#ifdef PT_BRDF_V2
+    s.v2EFo = 0.0.xxx; s.v2EFavg = 0.0.xxx;
+#endif
     UnoSurface u = UnoSurfaceDefault();
     UnoApplyShadingExt(u, e0, e1);
     // 誘電体の F0（フォワード: lerp(0.08·specular·specularTint, albedo, metallic)）。既定なら 0.04 のまま
@@ -252,8 +276,15 @@ void PtApplyShadingExt(inout PtSurf s, uint4 e0, uint4 e1)
 float4 PtSampleLut(float NoV, float r)
 {
     Texture2D<float4> lut = ResourceDescriptorHeap[gBrdfLutSrv];
-    return lut.SampleLevel(gSampClamp, float2(NoV, r), 0);
+    return lut.SampleLevel(gSampClamp, PT_LUT_UV(NoV, r), 0);
 }
+#ifdef PT_BRDF_V2
+float2 PtSampleLutAvg(float r)
+{
+    Texture2D<float4> lut = ResourceDescriptorHeap[gBrdfLutSrv];
+    return lut.SampleLevel(gSampClamp, UnoV2LutAvgUv(r), 0).rg;
+}
+#endif
 
 // 視線に依る量（フォワードの UnoShadeLighting と同じ式）。N = シェーディング法線（視線側）/ Nv = 頂点法線（コート用）
 // T / Tw = 頂点の接線と符号（異方性の向きの基準）
@@ -276,9 +307,19 @@ void PtFinalizeSurf(inout PtSurf s, float3 N, float3 V, float3 Nv, float3 T, flo
     }
     // マルチスキャッタ: PT の BSDF は直接光と同じ G（k = (r+1)²/8）なので LUT .a の E で割る（フォワードの直接光と同じ）
     if (lut && (gFlags & PT_FLAG_MULTISCATTER) != 0u)
-        s.msComp = UnoBxMultiScatterComp(s.F0, PtSampleLut(nvMs, rMs).a);
+        s.msComp = UnoBxMultiScatterComp(s.F0, PT_LUT_E(PtSampleLut(nvMs, rMs)));
     if ((s.flags & UNO_EXT_SHEEN) != 0u && lut)
-        s.sheenScaleV = 1.0 - UnoBxMax3(s.sheenColor) * PtSampleLut(NoV, s.sheenRoughness).b;
+        s.sheenScaleV = 1.0 - UnoBxMax3(s.sheenColor) * PT_LUT_SHEEN(PtSampleLut(NoV, s.sheenRoughness));
+#ifdef PT_BRDF_V2
+    // 対称の層の合成の視線側（フォワードの UnoShadeLighting と同じ）
+    if (lut)
+    {
+        const float4 lo = PtSampleLut(NoV, s.roughness);
+        const float2 av = PtSampleLutAvg(s.roughness);
+        s.v2EFo   = UnoV2LayerAlbedo(s.F0, s.F90, lo.r, lo.g, ((gFlags & PT_FLAG_MULTISCATTER) != 0u) ? lo.b : 1.0);
+        s.v2EFavg = s.F0 * av.x + s.F90 * av.y;
+    }
+#endif
     if ((s.flags & UNO_EXT_COAT) != 0u)
     {
         float3 Nc = normalize(Nv);
@@ -289,7 +330,7 @@ void PtFinalizeSurf(inout PtSurf s, float3 N, float3 V, float3 Nv, float3 T, flo
         s.coatAttenV = 1.0 - s.coat * Fcv;
         if (lut && (gFlags & PT_FLAG_MULTISCATTER) != 0u)
         {
-            s.coatMs = UnoBxMultiScatterComp(float3(0.04, 0.04, 0.04), PtSampleLut(NcV, s.coatRoughness).a).x;
+            s.coatMs = UnoBxMultiScatterComp(float3(0.04, 0.04, 0.04), PT_LUT_E(PtSampleLut(NcV, s.coatRoughness))).x;
         }
         // コートの葉を選ぶ確率（重要度サンプリングの効率だけに効く）
         s.pCoat = clamp(s.coat * Fcv * 2.0, 0.1, 0.9);
@@ -320,8 +361,16 @@ float3 PtEvalBrdfCos(float3 N, float3 V, float3 L, PtSurf s)
         const float G   = PtG1(max(dot(N, V), 0.0), s.roughness) * PtG1(NdotL, s.roughness);
         spec = (NDF * G * F) / (4.0 * NdotV * NdotL + 0.0001);
     }
+#ifdef PT_BRDF_V2
+    // 相関型 Smith の鏡面（等方）+ EON の拡散 + 対称の層の合成。式は BrdfV2.hlsli（フォワードの UnoShadePunctualCtxV2 と同じ）
+    if ((s.flags & UNO_EXT_ANISO) == 0u)
+        spec = UnoV2Specular(NdotV, NdotL, NdotH, F, s.roughness * s.roughness, 1.0, PT_BRDF2_FLAGS);
+    float3 col = UnoV2Diffuse(NdotV, NdotL, dot(L, V), VdotH, s.albedo, s.F0, s.F90, s.metallic, s.roughness, s.v2EFo, s.v2EFavg, PT_BRDF2_FLAGS)
+               + spec * s.msComp;
+#else
     const float3 kD = (1.0 - F) * (1.0 - s.metallic);
     float3 col = kD * s.albedo * PT_INV_PI + spec * s.msComp;
+#endif
     if ((s.flags & UNO_EXT_SHEEN) != 0u)
     {
         const float Ds = UnoBxD_Charlie(s.sheenRoughness, NdotH);
@@ -364,6 +413,11 @@ float PtSpecLobePdf(float3 N, float3 V, float3 H, PtSurf s)
     float D;
     if ((s.flags & UNO_EXT_ANISO) != 0u) D = UnoBxD_GGXAniso(NdotH, dot(s.anisoT, H), dot(s.anisoB, H), s.at, s.ab);
     else                                  D = PtD_GGX(NdotH, s.roughness);
+#ifdef PT_BRDF_V2
+    // 等方は VNDF（見える法線）から引くので pdf_L = D G1(V) / (4 NoV)
+    if ((s.flags & UNO_EXT_ANISO) == 0u)
+        return D * UnoV2SmithG1(max(dot(N, V), 1.0e-4), s.roughness * s.roughness) / (4.0 * max(dot(N, V), 1.0e-4));
+#endif
     return D * NdotH / (4.0 * VdotH);
 }
 
@@ -424,8 +478,16 @@ bool PtSampleBsdf(float3 N, float3 V, PtSurf s, float pSpec, inout uint rng,
         }
         else
         {
+#ifdef PT_BRDF_V2
+            // 見える法線（球冠の VNDF。Dupuy and Benyoub 2023）から半ベクトルをサンプル（MOD-MAT-15）。
+            float3 vt, vb;
+            PtBasis(N, vt, vb);
+            const float3 Hl = UnoV2SampleVndfCap(float3(dot(V, vt), dot(V, vb), dot(V, N)), s.roughness * s.roughness, u3.xy);
+            L = reflect(-V, vt * Hl.x + vb * Hl.y + N * Hl.z);
+#else
             // GGX NDF から半ベクトルをサンプル(Walter 2007)。
             L = reflect(-V, PtToWorld(PtSampleGgxH(u3.xy, s.roughness), N));
+#endif
         }
     }
     else

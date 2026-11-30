@@ -17,6 +17,7 @@ X(ReactiveMaskFeature, "ReactiveMask")   // W2-BD-B2: TAA v2 / TAAU / DLSS の�
 // ==== lane-C end ====
 
 // ==== lane-C:cf begin ====
+X(ScreenSpaceShadowFeature, "ScreenShadow")   // W2-C4: LS-03 の結果を AfterDepthPrepass で t11 の差し込み口へ渡す
 // ==== lane-C:cf end ====
 // ==== lane-D begin ====
 // ==== lane-D end ====

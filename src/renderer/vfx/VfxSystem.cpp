@@ -22,6 +22,7 @@
 #include "renderer/vfx/VfxFlipbook.h"
 #include "renderer/FrameConstants.h"
 #include "renderer/vfx/VfxRuntime.h"
+#include "renderer/vfx/VfxSort.h"
 #include "resource/ShaderCompiler.h"
 
 using Microsoft::WRL::ComPtr;
@@ -70,6 +71,13 @@ struct DrawCB
 };
 static_assert(sizeof(DrawCB) == 36 * 4, "DrawCB は 36 DWORD");
 
+// ソート済みの描画のインスタンスの表（gInst。shaders/vfx/VfxSortedDraw.hlsl と一致）: 先頭 256B の共通の欄 + 240B x 最大 256 件（DrawCB 144B + FlipCB 96B）
+constexpr u32 kInstHeaderBytes = 256;   // CBV の境界（先頭の共通の欄は 48B 使う）
+constexpr u32 kInstStride = 240;
+constexpr u32 kDrawInstSlot = kInstHeaderBytes + kInstStride * kSortMaxInstances;   // 61,696。リング 1 本（256B 境界へ丸めて使う）
+constexpr u32 kDrawInstSlotAligned = (kDrawInstSlot + 255u) & ~255u;
+constexpr u32 kSortInstSlot = sizeof(SortInstGpu) * kSortMaxInstances;              // 8,192
+
 constexpr DXGI_FORMAT kSceneColorFmt = DXGI_FORMAT_R16G16B16A16_FLOAT;   // kSceneColorFormat と同じ
 constexpr u32 kNone = 0xFFFFFFFFu;
 
@@ -112,12 +120,14 @@ VfxSystem::~VfxSystem()
 {
     if (m_opsMapped && m_opsUpload) m_opsUpload->Unmap(0, nullptr);
     if (m_simViewMapped && m_simViewUpload) m_simViewUpload->Unmap(0, nullptr);
+    if (m_sortInstMapped && m_sortInstUpload) m_sortInstUpload->Unmap(0, nullptr);
+    if (m_drawInstMapped && m_drawInstUpload) m_drawInstUpload->Unmap(0, nullptr);
     for (int i = 0; i < 4; ++i)
         if (m_readbackMapped[i] && m_readback[i]) m_readback[i]->Unmap(0, nullptr);
     // GPU がまだ使っているかもしれないものは、フェンスを待つ DeferredRelease へ渡す（無効のときは即時解放）。
     // 記述子（m_curlSrv / m_dummyDepthSrv）は返さない: VfxSystem は FeatureRegistry の最後のメンバで、SRV ヒープは
     // Application の終了処理で先に破棄済み。VfxSystem は 1 つだけで再確保もしないので、ヒープごと消えるのが正。
-    ComPtr<ID3D12Resource>* const owned[] = { &m_pool, &m_stats, &m_opsUpload, &m_curl, &m_dummyDepth, &m_simViewUpload, &m_probeRb, &m_readback[0], &m_readback[1], &m_readback[2], &m_readback[3] };
+    ComPtr<ID3D12Resource>* const owned[] = { &m_pool, &m_stats, &m_opsUpload, &m_curl, &m_dummyDepth, &m_simViewUpload, &m_sortKeys, &m_sortMeta, &m_sortInstUpload, &m_drawInstUpload, &m_probeRb, &m_readback[0], &m_readback[1], &m_readback[2], &m_readback[3] };
     for (ComPtr<ID3D12Resource>* r : owned)
         if (*r) DeferredRelease::Defer(std::move(*r), nullptr);
     for (auto& kv : m_flipTex)
@@ -349,6 +359,8 @@ bool VfxSystem::EnsureGpu(StageCtx& ctx, bool wait)
         }
         // 64^3 のカール場の生成（約 240 万回のノイズ評価）は別スレッドへ。出来るまで今フレームは見送る
         m_curlFuture = std::async(std::launch::async, [] { return GenerateCurlFieldHalf(); });
+        m_sortAvail = CreateSortResources(dev.Get());
+        if (!m_sortAvail) Logger::Warn("UnoFX: ソート用のシェーダ / バッファを作れない（Shaders を先にビルド）。alpha の粒子はソートなしで描く");
         m_gpuBase = true;
     }
     if (!wait && m_curlFuture.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
@@ -653,14 +665,14 @@ void VfxSystem::BeginCompute(StageCtx& ctx)
     cmd->SetComputeRootConstantBufferView(4, m_simViewVa);
 }
 
-void VfxSystem::UploadSimView(StageCtx& ctx)
+void VfxSystem::UploadSimView(StageCtx& ctx, bool withDepth)
 {
     using namespace DirectX;
     SimViewCB cb{};
     const ViewDesc* v = ctx.view;
     u32 depthIdx = m_dummyDepthSrv;
     bool hasDepth = false;
-    if (v && ctx.depth && ctx.depthSrv.ptr != 0 && ctx.internalW > 0 && ctx.internalH > 0)
+    if (withDepth && v && ctx.depth && ctx.depthSrv.ptr != 0 && ctx.internalW > 0 && ctx.internalH > 0)
     {
         // 深度を SRV として読む: DEPTH_READ を含む状態へ（入口は DEPTH_WRITE。出口で呼び出し側が戻す）
         if (ctx.RequireDepth(D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
@@ -869,6 +881,9 @@ void VfxSystem::PublishStats(ID3D12GraphicsCommandList* cmd)
     st.gpuFailed = m_gpuFailed;
     st.poolCapacity = kPoolCapacity;
     st.vramBytes = m_gpuReady ? m_vram : 0;
+    st.sorted = static_cast<u32>(m_sortedKeys.size());
+    st.sortOverflow = m_sortOverflow;
+    st.sortCapacity = m_sortN;
     for (const auto& kv : m_instances)
     {
         const Instance& in = kv.second;
@@ -999,12 +1014,14 @@ void VfxSystem::Update(StageCtx& ctx)
                     in->finished = true;
             }
         }
-        if (!work.empty())
+        const bool simViewReady = !work.empty();
+        if (simViewReady)
         {
             UploadSimView(ctx);   // 深度は 1 フレームの値。seek の全ステップが同じ深度で進む（決定論）
             ++m_computeSerial;
         }
         Execute(ctx, work);
+        RecordSort(ctx, simViewReady);   // W2-D2: sim の後、同じ VfxSim のスコープの中（主ビューだけ）
     }
     // vfx_probe: seek の直後と、要求があったときだけ、プールの範囲を読み戻しへ積む（毎フレームは読まない）
     if (rt.TakeProbeWanted() || anySeek) RecordProbeCopy(ctx.cmd);
@@ -1018,6 +1035,275 @@ void VfxSystem::Update(StageCtx& ctx)
     }
     ++m_frame;
     PublishStats(ctx.cmd);
+}
+
+bool VfxSystem::CreateSortResources(ID3D12Device* dev)
+{
+    const std::wstring dir = PathResolver::ShaderDirW();
+    if (!CreateSortRootSignature(dev, m_sortRS)) return false;
+    static const wchar_t* kSortCso[kSortPsoCount] = { L"VfxSortKeys_CS.cso", L"VfxSortLocal_CS.cso", L"VfxSortGlobal_CS.cso", L"VfxSortMerge_CS.cso", L"VfxSortArgs_CS.cso" };
+    for (u32 i = 0; i < kSortPsoCount; ++i)
+    {
+        auto bc = ShaderCompiler::LoadFromFile(dir + kSortCso[i]);
+        if (bc.GetSize() == 0) return false;
+        D3D12_COMPUTE_PIPELINE_STATE_DESC pso{};
+        pso.pRootSignature = m_sortRS.Get();
+        pso.CS = { bc.GetData(), bc.GetSize() };
+        if (FAILED(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&m_psoSort[i])))) return false;
+    }
+    {
+        // 描画: t0 = プール、t1 = ソート済みのキー、t2 = インスタンスの表（root SRV）、b0 = 全件共通の ViewCB、b1 = 先頭の共通の欄（root CBV。VS だけ）。s0 = 線形クランプ
+        D3D12_ROOT_PARAMETER p[5]{};
+        for (u32 i = 0; i < 3; ++i) { p[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV; p[i].Descriptor.ShaderRegister = i; }
+        for (u32 i = 3; i < 5; ++i)
+        {
+            p[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; p[i].Descriptor.ShaderRegister = i - 3;
+            p[i].ShaderVisibility = i == 3 ? D3D12_SHADER_VISIBILITY_VERTEX : D3D12_SHADER_VISIBILITY_ALL;   // b0（ViewCB）は VS だけ。b1（HdrCB）は PS も読む
+        }
+        D3D12_STATIC_SAMPLER_DESC ss{};
+        ss.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+        ss.AddressU = ss.AddressV = ss.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        ss.MaxLOD = D3D12_FLOAT32_MAX;
+        ss.ShaderRegister = 0;
+        ss.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+        ss.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+        D3D12_ROOT_SIGNATURE_DESC d{};
+        d.NumParameters = 5; d.pParameters = p; d.NumStaticSamplers = 1; d.pStaticSamplers = &ss;
+        d.Flags = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED
+                | D3D12_ROOT_SIGNATURE_FLAG_DENY_HULL_SHADER_ROOT_ACCESS
+                | D3D12_ROOT_SIGNATURE_FLAG_DENY_DOMAIN_SHADER_ROOT_ACCESS
+                | D3D12_ROOT_SIGNATURE_FLAG_DENY_GEOMETRY_SHADER_ROOT_ACCESS;
+        ComPtr<ID3DBlob> blob, err;
+        if (FAILED(D3D12SerializeRootSignature(&d, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err))) return false;
+        if (FAILED(dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&m_sortedDrawRS)))) return false;
+    }
+    auto vs = ShaderCompiler::LoadFromFile(dir + L"VfxSortedDraw_VS.cso");
+    auto ps = ShaderCompiler::LoadFromFile(dir + L"VfxSortedDraw_PS.cso");
+    if (vs.GetSize() == 0 || ps.GetSize() == 0) return false;
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC g{};
+    g.pRootSignature = m_sortedDrawRS.Get();
+    g.VS = { vs.GetData(), vs.GetSize() };
+    g.PS = { ps.GetData(), ps.GetSize() };
+    g.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    g.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    g.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    g.RasterizerState.DepthClipEnable = TRUE;
+    auto& rt = g.BlendState.RenderTarget[0];
+    rt.BlendEnable = TRUE;
+    rt.SrcBlend = D3D12_BLEND_ONE;  rt.DestBlend = D3D12_BLEND_INV_SRC_ALPHA; rt.BlendOp = D3D12_BLEND_OP_ADD;
+    rt.SrcBlendAlpha = D3D12_BLEND_ZERO; rt.DestBlendAlpha = D3D12_BLEND_ONE; rt.BlendOpAlpha = D3D12_BLEND_OP_ADD;   // シーンの α は変えない（従来と同じ）
+    rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    g.DepthStencilState.DepthEnable = FALSE;
+    g.SampleMask = UINT_MAX;
+    g.NumRenderTargets = 1;
+    g.RTVFormats[0] = kSceneColorFmt;
+    g.SampleDesc = {1, 0};
+    if (FAILED(dev->CreateGraphicsPipelineState(&g, IID_PPV_ARGS(&m_psoSorted)))) return false;
+    // 読み取り専用の DSV でテストする版（LESS_EQUAL・書き込みなし）。隠れた四角形をハードウェアで捨てる
+    g.DepthStencilState.DepthEnable = TRUE;
+    g.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+    g.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+    g.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+    if (FAILED(dev->CreateGraphicsPipelineState(&g, IID_PPV_ARGS(&m_psoSortedDepth)))) return false;
+
+    D3D12_INDIRECT_ARGUMENT_DESC arg{};
+    arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
+    D3D12_COMMAND_SIGNATURE_DESC cs{};
+    cs.ByteStride = sizeof(D3D12_DRAW_ARGUMENTS); cs.NumArgumentDescs = 1; cs.pArgumentDescs = &arg;
+    if (FAILED(dev->CreateCommandSignature(&cs, nullptr, IID_PPV_ARGS(&m_drawSig)))) return false;
+
+    // バッファ（COMMON で作る。最初の使用の前に明示の遷移を入れる）。メタは 0 初期化（件数 0）
+    if (!CreateBuffer(dev, D3D12_HEAP_TYPE_DEFAULT, u64(kSortMax) * 8, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON, m_sortKeys)) return false;
+    if (!CreateBuffer(dev, D3D12_HEAP_TYPE_DEFAULT, kSortMetaBytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON, m_sortMeta)) return false;
+    m_keysState = m_metaState = D3D12_RESOURCE_STATE_COMMON;
+    const D3D12_RANGE none{0, 0};
+    if (!CreateBuffer(dev, D3D12_HEAP_TYPE_UPLOAD, u64(kSortInstSlot) * 3, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ, m_sortInstUpload)) return false;
+    if (!CreateBuffer(dev, D3D12_HEAP_TYPE_UPLOAD, u64(kDrawInstSlotAligned) * 3, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ, m_drawInstUpload)) return false;
+    void* m1 = nullptr; void* m2 = nullptr;
+    if (FAILED(m_sortInstUpload->Map(0, &none, &m1)) || FAILED(m_drawInstUpload->Map(0, &none, &m2))) return false;
+    m_sortInstMapped = static_cast<u8*>(m1); m_drawInstMapped = static_cast<u8*>(m2);
+    std::memset(m1, 0, u64(kSortInstSlot) * 3); std::memset(m2, 0, u64(kDrawInstSlotAligned) * 3);
+    m_vram += u64(kSortMax) * 8 + kSortMetaBytes + u64(kSortInstSlot) * 3 + u64(kDrawInstSlotAligned) * 3;
+    return true;
+}
+
+// Update（主ビュー）の VfxSim のスコープの中、sim の後: ソートの対象のインスタンスを選び、キー列を作って並べる。
+//   追記（CSSortKeys）→ 並べ替え（Local / Global / MergeLocal）→ DRAW の引数（CSSortArgs）。キーとメタは UAV、プールは SRV の状態で読む。
+//   描画（DrawSorted）が同じフレームの AfterTranslucent で、キーを SRV、メタを INDIRECT_ARGUMENT の状態にして使う。
+void VfxSystem::RecordSort(StageCtx& ctx, bool simViewReady)
+{
+    m_sortRecorded = false;
+    m_sortedKeys.clear();
+    m_sortN = 0;
+    m_sortOverflow = 0;
+    if (!m_sortAvail || !ctx.primary || !ctx.view || !ctx.cmd) return;
+
+    struct Item { u64 key; u32 base, limit, priority, mode; };
+    std::vector<Item> items;
+    std::vector<SortCandidate> cands;
+    const ViewDesc& v = *ctx.view;
+    for (const auto& kv : m_instances)
+    {
+        const Instance& in = kv.second;
+        if (!in.touched || in.finished || in.clk.spawned == 0) continue;
+        auto ai = m_assets.find(in.assetPath);
+        if (ai == m_assets.end() || !ai->second.ok || in.emitter >= ai->second.asset.emitters.size()) continue;
+        const RenderDesc& r = ai->second.asset.emitters[in.emitter].render;
+        SortKeyMode mode;
+        if (!ResolveSortMode(r.blend, r.sort, mode)) continue;
+        Item it{ kv.first, in.base, std::min(in.clk.spawned, in.cap), r.sortPriority, static_cast<u32>(mode) };
+        SortCandidate c;
+        c.id = static_cast<u32>(items.size());
+        c.cap = in.cap;
+        const float dx = in.prevPos[0] - v.position.x, dy = in.prevPos[1] - v.position.y, dz = in.prevPos[2] - v.position.z;
+        c.distSq = dx * dx + dy * dy + dz * dz;
+        items.push_back(it);
+        cands.push_back(c);
+    }
+    if (items.empty()) return;
+
+    const SortSelection sel = SelectSortInstances(cands);
+    m_sortOverflow = static_cast<u32>(sel.overflow.size());
+    if (m_sortOverflow > 0 && !m_sortOverflowWarned)
+    {
+        m_sortOverflowWarned = true;
+        Logger::Warn("UnoFX: ソート対象の粒子の上限（{}）を超えた。{} 個のインスタンスは、ソートなしの従来の経路で描く（カメラに近いものを優先してソート）", kSortMax, m_sortOverflow);
+    }
+    if (sel.sorted.empty()) return;
+
+    m_sortSlot = m_sortRing++ % 3u;
+    SortInstGpu* tbl = reinterpret_cast<SortInstGpu*>(m_sortInstMapped + u64(m_sortSlot) * kSortInstSlot);
+    u32 cum = 0;
+    for (u32 idx = 0; idx < sel.sorted.size(); ++idx)
+    {
+        const Item& it = items[sel.sorted[idx]];
+        tbl[idx] = SortInstGpu{ cum, it.base, it.limit, idx, it.priority, it.mode, 0, 0 };
+        cum += it.limit;
+        m_sortedKeys.push_back(it.key);
+    }
+    if (cum == 0) { m_sortedKeys.clear(); return; }
+    const u32 N = SortCapacity(sel.totalCap);
+    m_sortN = N;
+
+    ID3D12GraphicsCommandList* cmd = ctx.cmd;
+    if (!simViewReady) UploadSimView(ctx, false);   // 深度は読まない（カメラの行列と near / sortFar だけ）
+    Transition(cmd, m_pool.Get(), m_poolState, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    m_poolState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    Transition(cmd, m_sortKeys.Get(), m_keysState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    m_keysState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    Transition(cmd, m_sortMeta.Get(), m_metaState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);   // INDIRECT_ARGUMENT -> UAV
+    m_metaState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+
+    cmd->SetComputeRootSignature(m_sortRS.Get());
+    m_computeBound = false;   // sim のルートシグネチャではなくなった
+    cmd->SetComputeRootShaderResourceView(kSortRootInst, m_sortInstUpload->GetGPUVirtualAddress() + u64(m_sortSlot) * kSortInstSlot);
+    cmd->SetComputeRootShaderResourceView(kSortRootPool, m_pool->GetGPUVirtualAddress());
+    cmd->SetComputeRootUnorderedAccessView(kSortRootKeys, m_sortKeys->GetGPUVirtualAddress());
+    cmd->SetComputeRootUnorderedAccessView(kSortRootMeta, m_sortMeta->GetGPUVirtualAddress());
+    cmd->SetComputeRootConstantBufferView(kSortRootView, m_simViewVa);
+
+    SortCB cb{};
+    cb.a[0] = N; cb.a[3] = static_cast<u32>(sel.sorted.size()); cb.b[0] = cum;
+    cmd->SetPipelineState(m_psoSort[kPsoKeys].Get());
+    cmd->SetComputeRoot32BitConstants(kSortRootConsts, 8, &cb, 0);
+    cmd->Dispatch((cum + 127u) / 128u, 1, 1);
+    {
+        D3D12_RESOURCE_BARRIER b[2]{};
+        b[0].Type = b[1].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        b[0].UAV.pResource = m_sortKeys.Get(); b[1].UAV.pResource = m_sortMeta.Get();
+        cmd->ResourceBarrier(2, b);
+    }
+    ID3D12PipelineState* pso[kSortPsoCount];
+    for (u32 i = 0; i < kSortPsoCount; ++i) pso[i] = m_psoSort[i].Get();
+    RecordBitonicPasses(cmd, pso, m_sortKeys.Get(), N);
+    cmd->SetPipelineState(m_psoSort[kPsoArgs].Get());
+    cmd->SetComputeRoot32BitConstants(kSortRootConsts, 8, &cb, 0);
+    cmd->Dispatch(1, 1, 1);
+    m_sortRecorded = true;
+}
+
+// Draw（主ビュー）: ソート済みの 1 回の描画。インスタンスの表（gInst）をフレームに 1 回アップロードして、ExecuteIndirect で描く。
+void VfxSystem::DrawSorted(StageCtx& ctx, bool hasDepth, u32 depthIdx)
+{
+    ID3D12GraphicsCommandList* cmd = ctx.cmd;
+    const ViewDesc& v = *ctx.view;
+    u8* const tbl = m_drawInstMapped + u64(m_sortSlot) * kDrawInstSlotAligned;
+    std::memset(tbl, 0, kDrawInstSlot);
+
+    // 先頭の共通の欄（VFX-05: StageCtx::tlv。無い / valid=false のフレームは 0 のまま＝仮の値で描く）
+    {
+        // HdrCB（16 DWORD）: tlvSrv[4] / gridParams[4] / hdr（x = tlv が有効, y = 深度の SRV 番号）/ proj（A, B）
+        u32 hdr[16] = {};
+        if (ctx.tlv && ctx.tlv->valid)
+        {
+            std::memcpy(hdr + 0, ctx.tlv->srvIndex, sizeof(u32) * 4);
+            std::memcpy(hdr + 4, ctx.tlv->gridParams, sizeof(float) * 4);
+            hdr[8] = 1u;
+        }
+        hdr[9] = depthIdx;
+        std::memcpy(hdr + 12, &v.proj._33, sizeof(float));
+        std::memcpy(hdr + 13, &v.proj._43, sizeof(float));
+        std::memcpy(tbl, hdr, sizeof(hdr));
+    }
+    // 共通の DrawCB（従来の経路と同じ）
+    DrawCB cbBase{};
+    DirectX::XMFLOAT4X4 vpT;
+    DirectX::XMStoreFloat4x4(&vpT, DirectX::XMMatrixTranspose(DirectX::XMLoadFloat4x4(&v.viewProjJittered)));
+    std::memcpy(cbBase.viewProj, &vpT, sizeof(cbBase.viewProj));
+    cbBase.camRight[0] = v.view._11; cbBase.camRight[1] = v.view._21; cbBase.camRight[2] = v.view._31;
+    cbBase.camUp[0]    = v.view._12; cbBase.camUp[1]    = v.view._22; cbBase.camUp[2]    = v.view._32;
+    cbBase.params2[0] = v.proj._33; cbBase.params2[1] = v.proj._43;
+    cbBase.uP[1] = depthIdx;
+    std::memcpy(tbl + kInstHeaderBytes, &cbBase, sizeof(cbBase));   // 1 件目の欄は ViewCB（ルート CBV）が読む。1 件目の粒子が無くても共通の値が入るよう、先に書いておく
+    for (u32 idx = 0; idx < m_sortedKeys.size(); ++idx)
+    {
+        auto ii = m_instances.find(m_sortedKeys[idx]);
+        if (ii == m_instances.end()) continue;
+        const Instance& in = ii->second;
+        auto ai = m_assets.find(in.assetPath);
+        if (ai == m_assets.end() || !ai->second.ok || in.emitter >= ai->second.asset.emitters.size()) continue;
+        const RenderDesc& r = ai->second.asset.emitters[in.emitter].render;
+        DrawCB cb = cbBase;
+        float fade = 3.0f;
+        switch (r.fade) { case Fade::None: fade = 0.0f; break; case Fade::Linear: fade = 1.0f; break; case Fade::Quad: fade = 2.0f; break; default: break; }
+        cb.params[0] = r.intensity; cb.params[1] = r.softDistance; cb.params[2] = fade; cb.params[3] = r.stretch;
+        cb.uP[0] = 0;   // 粒子の位置はキーが持つ（プールの添字）
+        cb.params2[2] = r.nearFadeStart; cb.params2[3] = r.nearFadeLen;
+        // uP.z: bit0 alpha, bit1 正射, bit2..3 softMode, bit4 フリップブック（ソート済みの描画だけ）。uP.w: bit0 実深度あり, 上位 16bit = softContrast（half）
+        u32 flipCb[24] = {};
+        const bool flipbook = BindFlipbook(r, flipCb, ctx);
+        if (r.kind == RenderKind::Flipbook && !flipbook && m_flipWarned.insert(in.assetPath + "|" + r.texture).second)
+            Logger::Warn("UnoFX: flipbook のテクスチャ / シェーダが無いので、スプライトで描く（{}）", in.assetPath);
+        cb.uP[2] = (r.blend == Blend::Alpha ? 1u : 0u) | (v.orthographic ? 2u : 0u) | (static_cast<u32>(r.softMode) << 2) | (flipbook ? 16u : 0u);
+        cb.uP[3] = (hasDepth ? 1u : 0u) | (static_cast<u32>(DirectX::PackedVector::XMConvertFloatToHalf(r.softContrast)) << 16);
+        u8* e = tbl + kInstHeaderBytes + u64(idx) * kInstStride;
+        std::memcpy(e, &cb, sizeof(cb));
+        if (flipbook) std::memcpy(e + sizeof(cb), flipCb, sizeof(flipCb));
+    }
+
+    Transition(cmd, m_sortKeys.Get(), m_keysState, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    m_keysState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    Transition(cmd, m_sortMeta.Get(), m_metaState, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    m_metaState = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+
+    const bool dsv = ctx.depthDsvReadOnly.ptr != 0 && m_psoSortedDepth;
+    ID3D12DescriptorHeap* heaps[] = { ctx.descriptors->GetHeap() };
+    cmd->SetDescriptorHeaps(1, heaps);
+    cmd->SetGraphicsRootSignature(m_sortedDrawRS.Get());
+    cmd->SetPipelineState(dsv ? m_psoSortedDepth.Get() : m_psoSorted.Get());
+    cmd->SetGraphicsRootShaderResourceView(0, m_pool->GetGPUVirtualAddress());
+    cmd->SetGraphicsRootShaderResourceView(1, m_sortKeys->GetGPUVirtualAddress());
+    const D3D12_GPU_VIRTUAL_ADDRESS instVa = m_drawInstUpload->GetGPUVirtualAddress() + u64(m_sortSlot) * kDrawInstSlotAligned;
+    cmd->SetGraphicsRootShaderResourceView(2, instVa);
+    cmd->SetGraphicsRootConstantBufferView(3, instVa + kInstHeaderBytes);   // ViewCB: 1 件目の DrawCB の先頭（viewProj / camRight / camUp。どの件も同じ値）
+    cmd->SetGraphicsRootConstantBufferView(4, instVa);                      // HdrCB: 先頭の共通の欄（tlv）
+    cmd->OMSetRenderTargets(1, &ctx.sceneRtv, FALSE, dsv ? &ctx.depthDsvReadOnly : nullptr);
+    const D3D12_VIEWPORT vp{0.0f, 0.0f, float(ctx.internalW), float(ctx.internalH), 0.0f, 1.0f};
+    const D3D12_RECT sc{0, 0, LONG(ctx.internalW), LONG(ctx.internalH)};
+    cmd->RSSetViewports(1, &vp);
+    cmd->RSSetScissorRects(1, &sc);
+    cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    cmd->ExecuteIndirect(m_drawSig.Get(), 1, m_sortMeta.Get(), kSortMetaArgsOffset, nullptr, 0);
 }
 
 void VfxSystem::Draw(StageCtx& ctx)
@@ -1037,9 +1323,12 @@ void VfxSystem::Draw(StageCtx& ctx)
     // 深度（奥の断片の破棄とソフトパーティクル）。無いビューではダミー SRV を渡し、uP.w = 0 で読ませない
     u32 depthIdx = m_dummyDepthSrv;
     bool hasDepth = false;
+    // W2-D2: ソート済みの描画は読み取り専用の DSV でテストするので、深度は DEPTH_READ を含む状態にする（SRV としても読める）。従来の経路だけのフレームは今のまま
+    const bool useSorted = m_sortRecorded && ctx.primary && !m_sortedKeys.empty() && m_psoSorted;
     if (ctx.depth && ctx.depthSrv.ptr != 0)
     {
-        ctx.RequireDepth(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        ctx.RequireDepth(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
+                         (useSorted && ctx.depthDsvReadOnly.ptr != 0 ? D3D12_RESOURCE_STATE_DEPTH_READ : D3D12_RESOURCE_STATES(0)));
         const u64 start = ctx.descriptors->GetGpuHandle(0).ptr;
         depthIdx = static_cast<u32>((ctx.depthSrv.ptr - start) / ctx.descriptors->GetDescriptorSize());
         hasDepth = true;
@@ -1074,6 +1363,8 @@ void VfxSystem::Draw(StageCtx& ctx)
     {
         const Instance& in = kv.second;
         if (in.finished || in.clk.spawned == 0) continue;
+        // ソート済みの描画へ入ったインスタンスは、最後の 1 回の描画で描く（m_sortedKeys は m_instances の鍵の昇順）
+        if (useSorted && std::binary_search(m_sortedKeys.begin(), m_sortedKeys.end(), kv.first)) continue;
         auto ai = m_assets.find(in.assetPath);
         if (ai == m_assets.end() || !ai->second.ok || in.emitter >= ai->second.asset.emitters.size()) continue;
         const RenderDesc& r = ai->second.asset.emitters[in.emitter].render;
@@ -1099,6 +1390,12 @@ void VfxSystem::Draw(StageCtx& ctx)
         if (flipbook) cmd->SetGraphicsRoot32BitConstants(2, 24, flipCb, 0);
         cmd->SetGraphicsRoot32BitConstants(0, 36, &cb, 0);
         cmd->DrawInstanced(6, std::min(in.clk.spawned, in.cap), 0, 0);
+    }
+    // ソート済みの 1 回の描画（従来の経路で描くもの［additive・ソートなし・上限を超えたもの］の後）
+    if (useSorted)
+    {
+        DrawSorted(ctx, hasDepth, depthIdx);
+        m_sortRecorded = false;   // 主ビューで 1 回だけ使う
     }
 }
 

@@ -267,6 +267,9 @@ std::shared_ptr<const seqd::CalibrateBank> LoadCalibrateBank()
         swprintf_s(n, L"UNO_CALIBRATE_CLICK_%02d", i);
         if (!LoadBlob(n, b.click[i])) return nullptr;
     }
+    // 引き継ぎ用（W2 BD-B5。任意。resources/editor.rc の lane-B ブロックに RCDATA があるときだけ）
+    LoadBlob(L"UNO_CALIBRATE_NOPING", b.noping);
+    LoadBlob(L"UNO_CALIBRATE_PING", b.ping);
     auto bank = std::make_shared<seqd::CalibrateBank>();
     if (!seqd::BuildCalibrateBank(b, *bank)) return nullptr;
     return bank;
@@ -626,6 +629,20 @@ void CalibrateSound::CancelCues(const std::vector<std::uint32_t>& ids)
     CalState& c = CS();
     std::lock_guard<std::mutex> lk(c.mu);
     if (c.seq) for (std::uint32_t id : ids) c.seq->CancelCue(id);
+}
+
+bool CalibrateSound::SwapToNoPing(double nowMs)
+{
+    CalState& c = CS();
+    std::lock_guard<std::mutex> lk(c.mu);
+    return c.seq ? c.seq->SwapToNoPing(nowMs) : false;
+}
+
+bool CalibrateSound::SchedulePing(double atMs)
+{
+    CalState& c = CS();
+    std::lock_guard<std::mutex> lk(c.mu);
+    return c.seq ? c.seq->SchedulePing(atMs) : false;
 }
 
 bool CalibrateSound::Skip(double tMs, double* usedMs)

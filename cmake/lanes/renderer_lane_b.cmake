@@ -7,6 +7,7 @@ target_sources(Renderer PRIVATE
     vfx/VfxSystem.cpp     # W1-BD4: GPU リソースとシミュレーション・描画の記録
     vfx/VfxFlipbook.cpp   # W1-BD7: フリップブックの算術（CPU 参照）と DDS の読み込み
     vfx/VfxFeature.cpp    # W1-BD4: IRenderFeature（UnoFX）
+    vfx/VfxSort.cpp       # W2-D2: ソートのキー・計画・CPU 参照
     vfx/VfxCoverage.cpp   # W2-BD-B0: 反応マスクへの被覆の口（本体は D3）
     ReactiveMaskFeature.cpp   # W2-BD-B2: TAA v2 / TAAU / DLSS のリアクティブマスク
 )

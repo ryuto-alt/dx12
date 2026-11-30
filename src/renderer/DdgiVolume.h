@@ -155,6 +155,10 @@ public:
     // irradiance アトラスの SRV index（可視化とライティングパスが読む）。
     u32 GetIrradianceSrvIndex() const;
     u32 GetDistanceSrvIndex() const;
+    // W2-C7: フォグ V2 が計算から読むためのバリア用（状態は更新の出口の PIXEL_SHADER_RESOURCE。呼び出し側が NON_PIXEL を足して戻す）。
+    ID3D12Resource* IrradianceResource() const { return m_irradiance.Get(); }
+    ID3D12Resource* DistanceResource() const { return m_distance.Get(); }
+    ID3D12Resource* ProbeDataResource() const { return m_probeData.Get(); }
     // 任意のディスクリプタ位置へ irradiance アトラスの SRV を作る（段階1）。
     // フォワードの t22 は slot11 テーブルの中なので、専用 index ではなくここへ書く必要がある。
     // アトラスが未確保なら false（呼び出し側が黒ダミーで埋める）。

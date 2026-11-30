@@ -474,15 +474,32 @@ void Application::RegisterMcpRenderMethods()
                 {"sunIntensity", f.sunIntensity}, {"lightScattering", f.lightScattering},
                 {"temporal", f.temporal}, {"temporalBlend", f.temporalBlend},
                 {"extendBeyondRange", f.extendBeyondRange}, {"debugMode", f.debugMode},
+                // W2-C7 LS-05a（V2。version=1 のときは読まれない）
+                {"version", f.version}, {"sliceCount", f.sliceCount}, {"ambientMode", f.ambientMode},
+                {"cloudShadow", f.cloudShadow}, {"varianceClip", f.varianceClip}, {"stbnJitter", f.stbnJitter},
+                {"godRaysAuto", f.godRaysAuto}, {"composeOrderV2", f.composeOrderV2}, {"dropletDiameterUm", f.dropletDiameterUm},
                 // ON でも実際に走らない条件を明示する（誤診断を防ぐ）
                 {"active", f.enabled && f.density > 0.0f && m_volumetricFogPass
                            && !m_camera->IsOrthographic()
-                           && !(m_editorCtx && m_editorCtx->view2D)}};
+                           && !(m_editorCtx && m_editorCtx->view2D)},
+                // 今動いている版と V2 の診断（3D テクスチャの VRAM / 読み書きの回数 = froxel 全体 1 回を 1 として数える）
+                {"v2", m_volumetricFogPass ? nlohmann::json{
+                    {"running", m_volumetricFogPass->V2Active()},
+                    {"slices", m_volumetricFogPass->GetV2Stats().slices},
+                    {"volumeBytes", m_volumetricFogPass->V2VolumeBytes()},
+                    {"texReadsPerFrame", m_volumetricFogPass->GetV2Stats().texReads},
+                    {"texWritesPerFrame", m_volumetricFogPass->GetV2Stats().texWrites},
+                    {"stbn", m_volumetricFogPass->GetV2Stats().stbn},
+                    {"varianceClip", m_volumetricFogPass->GetV2Stats().varianceClip},
+                    {"burstFramesLeft", m_volumetricFogPass->GetV2Stats().burstLeft},
+                    {"historyReset", m_volumetricFogPass->GetV2Stats().historyReset}} : nlohmann::json(nullptr)}};
         });
 
     McpDefine("set_volumetric_fog", "albedo:any,ambient:any,anisotropy:any,debugMode:any,density:any,depthDistribution:any,"
               "distance:any,enabled:any,extendBeyondRange:any,heightFalloff:any,heightRef:any,"
-              "lightScattering:any,sunIntensity:any,temporal:any,temporalBlend:any", DX12E_MCP_HANDLER
+              "lightScattering:any,sunIntensity:any,temporal:any,temporalBlend:any,"
+              "version:any,sliceCount:any,ambientMode:any,cloudShadow:any,varianceClip:any,stbnJitter:any,godRaysAuto:any,"
+              "composeOrderV2:any,dropletDiameterUm:any", DX12E_MCP_HANDLER
         {
             auto& f = m_scene->GetVolumetricFogSettings();
             auto vec3 = [&](const char* key, DirectX::XMFLOAT3& dst)
@@ -509,6 +526,17 @@ void Application::RegisterMcpRenderMethods()
             f.temporalBlend     = params.value("temporalBlend",     f.temporalBlend);
             f.extendBeyondRange = params.value("extendBeyondRange", f.extendBeyondRange);
             f.debugMode         = params.value("debugMode",         f.debugMode);
+            // W2-C7 LS-05a（V2）。範囲外は丸める（SceneSettingsV2.cpp の読み込みと同じ範囲）。
+            if (params.contains("version"))     f.version     = (params.value("version", f.version) == 2) ? 2 : 1;
+            if (params.contains("sliceCount"))  f.sliceCount  = std::clamp(params.value("sliceCount", f.sliceCount), 8, 128);
+            if (params.contains("ambientMode")) f.ambientMode = std::clamp(params.value("ambientMode", f.ambientMode), 0, 2);
+            f.cloudShadow      = params.value("cloudShadow",    f.cloudShadow);
+            f.varianceClip     = params.value("varianceClip",   f.varianceClip);
+            f.stbnJitter       = params.value("stbnJitter",     f.stbnJitter);
+            f.godRaysAuto      = params.value("godRaysAuto",    f.godRaysAuto);
+            f.composeOrderV2   = params.value("composeOrderV2", f.composeOrderV2);
+            if (params.contains("dropletDiameterUm"))
+                f.dropletDiameterUm = std::clamp(params.value("dropletDiameterUm", f.dropletDiameterUm), 1.0f, 100.0f);
             resp["ok"] = true;
             resp["result"] = {{"applied", true}};
         });
@@ -596,7 +624,15 @@ void Application::RegisterMcpRenderMethods()
                               {"staticCacheRes", p.staticCacheRes},
                               {"receiverPlaneBias", p.receiverPlaneBias},
                               {"staticCacheDebugFreeze", p.staticCacheDebugFreeze},
-                              {"applied", method == "set_shadow_csm"}};
+                              {"applied", method == "set_shadow_csm"},
+                              {"stats", AppAccess::CsmStaticCacheStats(*this)}};   // W2-C5: モード切替は次のフレームの先頭で反映
+        });
+
+    // W2-C5（MOD-SH-10）: 静的層の統計（更新の回数・帯の画素数・無効化の理由・各カスケードの窓）。
+    McpDefine("get_shadow_stats", "", DX12E_MCP_HANDLER
+        {
+            resp["ok"] = true;
+            resp["result"] = AppAccess::CsmStaticCacheStats(*this);
         });
 
     McpDefine("get_dxr|set_dxr", "aoCombineWithSsao:any,aoDenoise:any,aoDenoiseRadius:number,"

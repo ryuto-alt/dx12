@@ -90,6 +90,11 @@ void PublishFontLoadMs(double ms)
     std::lock_guard<std::mutex> lk(gStatsMu);
     gStats.fontLoadMs = ms;
 }
+void PublishStyle(const char* styleName)
+{
+    std::lock_guard<std::mutex> lk(gStatsMu);
+    gStats.style = styleName ? styleName : "rich";
+}
 void ResetPresenterStats()
 {
     std::lock_guard<std::mutex> lk(gStatsMu);
@@ -298,6 +303,37 @@ public:
     }
 
     PresenterKind Kind() const override { return PresenterKind::DComp; }
+    bool SupportsFlight() const override { return dev_ != nullptr; }
+    bool AttachFlight(void* hwnd, IUnknown* swapChain, std::string& err) override
+    {
+        if (!dev_ || !swapChain || !hwnd) { err = "no device"; return false; }
+        DetachFlight();
+        if (FAILED(dev_->CreateTargetForHwnd(static_cast<HWND>(hwnd), TRUE, &ftarget_))) { err = "CreateTargetForHwnd(flight)"; return false; }
+        if (FAILED(dev_->CreateVisual(&fvisual_))) { err = "CreateVisual(flight)"; DetachFlight(); return false; }
+        if (FAILED(fvisual_->SetContent(swapChain))) { err = "SetContent(flight)"; DetachFlight(); return false; }
+        if (FAILED(ftarget_->SetRoot(fvisual_.Get()))) { err = "SetRoot(flight)"; DetachFlight(); return false; }
+        fvisual_.As(&fvisual3_);
+        if (FAILED(dev_->Commit())) { err = "Commit(flight)"; DetachFlight(); return false; }
+        lastFlightOpacity_ = -1.f;
+        return true;
+    }
+    void SetFlightAlpha(double alpha) override
+    {
+        if (!fvisual3_) return;
+        const float a = static_cast<float>(std::min(1.0, std::max(0.0, alpha)));
+        if (a == lastFlightOpacity_) return;
+        fvisual3_->SetOpacity(a);
+        dev_->Commit();
+        lastFlightOpacity_ = a;
+    }
+    void DetachFlight() override
+    {
+        const bool had = ftarget_ || fvisual_;
+        fvisual3_.Reset();
+        fvisual_.Reset();
+        ftarget_.Reset();
+        if (had && dev_) dev_->Commit();
+    }
     bool OwnsPacing() const override { return pace_ != PaceMode::Timer; }
     bool IsHdr() const override { return hdr_; }
     double RefreshHz() const override { return refreshHz_; }
@@ -442,6 +478,10 @@ private:
     ComPtr<IDCompositionTarget> target_;
     ComPtr<IDCompositionVisual2> visual_;
     ComPtr<IDCompositionVisual3> visual3_;
+    ComPtr<IDCompositionTarget> ftarget_;       // 引き継ぎの飛行窓（BD-B5）
+    ComPtr<IDCompositionVisual2> fvisual_;
+    ComPtr<IDCompositionVisual3> fvisual3_;
+    float lastFlightOpacity_ = -1.f;
     HANDLE waitable_ = nullptr;
     PaceMode pace_ = PaceMode::Timer;
     bool hdr_ = false, finalized_ = false;

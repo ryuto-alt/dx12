@@ -26,8 +26,22 @@ uno_shader(NAME WaterSurfaceV2_PS     FILE water/WaterSurface.hlsl ENTRY PSMain 
 uno_shader(NAME WaterSurfacePhysV2_PS FILE water/WaterSurface.hlsl ENTRY PSMain PROFILE ps_6_0 DEFINES UNO_PHYSICAL_LIGHTS=1 UNO_SHADING_V2=1 NEW)
 uno_shader(NAME WaterUnderV2_PS       FILE water/WaterUnder.hlsl ENTRY PSUnder PROFILE ps_6_0 DEFINES UNO_SHADING_V2=1 NEW)
 uno_shader(NAME WaterUnderPhysV2_PS   FILE water/WaterUnder.hlsl ENTRY PSUnder PROFILE ps_6_0 DEFINES UNO_PHYSICAL_LIGHTS=1 UNO_SHADING_V2=1 NEW)
+# --- W2-C9 / MH-2: BRDF LUT v2（64 x 66。IBLBaker が V2 のシーンがあるときだけ焼いて、V2 のビューの t7 に張る）---------------
+#   （UNO_SHADING_V2 / UNO_BRDFV2_MATH_ONLY は .hlsl / PtCommon.hlsli の中で定義する。-D には出さない。ps の *V2_PS の規則 = NEW 付きとは別物）
+uno_shader(NAME IntegrateBRDFV2_CS    FILE ibl/IntegrateBRDFV2.hlsl ENTRY CSMainV2 PROFILE cs_6_0)
+# パストレーサーの BRDF v2（PT_BRDF_V2。相関型 Smith / EON / 対称の層の合成 / 球冠 VNDF）。V2 のシーンの PT の参照はこちらで撮る。V1 の PathTrace*_CS は変えない。
+uno_shader(NAME PathTraceV2_CS        FILE pt/PathTrace.hlsl ENTRY PathTraceCS PROFILE cs_6_6 DEFINES PT_BRDF_V2=1)
+uno_shader(NAME PathTraceAtmosV2_CS   FILE pt/PathTrace.hlsl ENTRY PathTraceCS PROFILE cs_6_6 DEFINES PT_ATMOSPHERE=1 PT_BRDF_V2=1)
+# フォグ V2（W2-C7 LS-05a。volumetricFog.version=2 のときだけ使う。cs_6_6 = バインドレス）
+uno_shader(NAME FogScatterV2_CS    FILE fog/FogScatter.hlsl  ENTRY CSScatter   PROFILE cs_6_6 DEFINES UNO_FOG_V2=1 NEW)
+uno_shader(NAME FogTemporalV2_CS   FILE fog/FogIntegrate.hlsl ENTRY CSTemporal  PROFILE cs_6_6 DEFINES UNO_FOG_V2=1 NEW)
+uno_shader(NAME FogIntegrateV2_CS  FILE fog/FogIntegrate.hlsl ENTRY CSIntegrate PROFILE cs_6_6 DEFINES UNO_FOG_V2=1 NEW)
+uno_shader(NAME FogSkyShV2_CS      FILE fog/FogSkySh.hlsl    ENTRY CSSkySh     PROFILE cs_6_6 DEFINES UNO_FOG_V2=1 NEW)
 # ==== lane-C:shaders end ====
 
 # ==== lane-C:cf begin ====
 # CF（W2 の副レーン）のシェーダ登録はここへ足す（lane-C:shaders の外・兄弟。入れ子にしない）。
+# W2-C4: LS-03 波面方式の画面空間影（掃引と詰め。専用 RS、SM 6.6）
+uno_shader(NAME ScreenSpaceShadowSweep_CS FILE shadow/ScreenSpaceShadow.hlsl ENTRY CSSweep PROFILE cs_6_6 NEW)
+uno_shader(NAME ScreenSpaceShadowPack_CS  FILE shadow/ScreenSpaceShadow.hlsl ENTRY CSPack  PROFILE cs_6_6 NEW)
 # ==== lane-C:cf end ====

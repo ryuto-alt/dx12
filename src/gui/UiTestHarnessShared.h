@@ -108,6 +108,7 @@ void T_PlayWorkspaceKeepClean(ImGuiTestContext* ctx);         // v3.0.1 ui-2
 void T_WorkspacesDockPanels(ImGuiTestContext* ctx);           // v3.0.1 ui-3
 void T_PlayOwnCameraFrustumHidden(ImGuiTestContext* ctx);     // v3.0.1: 描画中のカメラ自身の枠は描かない
 void T_MaterialEditorNoClip(ImGuiTestContext* ctx);           // v3.0.1: マテリアルのワークスペースで切れない
+void T_WindowNamesLegacyIds(ImGuiTestContext* ctx);           // W2-A10
 // ==== lane-A:decl end ====
 // ==== lane-B:decl begin ====
 void T_SaveAsOverwriteConfirm(ImGuiTestContext* ctx);   // W05-12
@@ -116,6 +117,8 @@ void T_NewSceneCancelKeepsNoPath(ImGuiTestContext* ctx); // W05-12
 void T_PlayStopKeepsUndo(ImGuiTestContext* ctx);        // W05-11
 void T_AssetRenameKeepsExt(ImGuiTestContext* ctx);      // W05-13
 void T_LuaPropUndo(ImGuiTestContext* ctx);               // W05-14
+void T_EditorSfxBackground(ImGuiTestContext* ctx);       // W2-BD-B6
+void T_EditorSfxWired(ImGuiTestContext* ctx);            // W2-BD-B6b
 // ==== lane-B:decl end ====
 // ==== lane-C:decl begin ====
 void T_CreateEntitySelects(ImGuiTestContext* ctx);   // W05-21

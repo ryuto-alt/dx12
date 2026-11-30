@@ -6,7 +6,9 @@
 export const SEARCH_HINTS: Record<string, string> = {
   // 視覚回帰と性能ゲート(MCP-01)
   visual: "視覚回帰 ビジュアルリグレッション ゴールデン golden 基準画像 baseline approve 承認 compare 比較 差分 見た目が変わっていないか FLIP bitExact スクショ比較",
-  perf_gate: "性能ゲート 性能予算 budget 合否 16.6ms フレーム時間 p95 GPU 予算 VRAM 回帰 regression ABAB A/B DLSS TAA 計測窓 Epic",
+  // 視覚レビュー(MCP-03b / DN1)
+  shot_review: "視覚レビュー 絵を確認 見た目を確認 スクショで確認 4 視点 シート 露出 白飛び 黒つぶれ 色かぶり 彩度 ちらつき 時間の安定 被写体が見えているか 絵が変 仕上がり確認 レビュー review visual qa contact sheet fix autoFix 閉じたループ",
+  perf_gate:"性能ゲート 性能予算 budget 合否 16.6ms フレーム時間 p95 GPU 予算 VRAM 回帰 regression ABAB A/B DLSS TAA 計測窓 Epic",
   // shell 5 本
   tool_search: "ツール検索 探す どのツール 名前が分からない 検索 search find tool 目的のツール",
   tool_describe: "ツール詳細 仕様 引数 スキーマ 例 describe 使い方を調べる 引数の確認",
@@ -220,8 +222,9 @@ export const SEARCH_HINTS: Record<string, string> = {
   ui_screenshot: "UI スクリーンショット ゲーム内UIの撮影",
   install_font: "フォント 導入 日本語フォント Noto Google Fonts 書体",
   // キャプチャ
-  screenshot: "スクリーンショット スクショ 撮影 キャプチャ シーンビュー ポスト前 画像 撮る IBL 焼き直し 大気 時刻 反映待ち waitIblRebake",
-  screenshot_final: "最終画 スクリーンショット ポスト込み 人が見る 見た目 最終的な絵 撮影 仕上がり画面 撮る IBL 焼き直し 大気 時刻 反映待ち 暗い 撮り直し waitIblRebake",
+  screenshot: "スクリーンショット スクショ 撮影 キャプチャ シーンビュー ポスト前 画像 撮る IBL 焼き直し 大気 時刻 反映待ち waitIblRebake JPEG 軽く返す 縮小 小さく 画像を軽く トークン節約 長辺 maxEdge crop 切り出し 一部だけ 品質 quality 最終画で撮る source",
+  screenshot_final: "最終画 スクリーンショット ポスト込み 人が見る 見た目 最終的な絵 撮影 仕上がり画面 撮る IBL 焼き直し 大気 時刻 反映待ち 暗い 撮り直し waitIblRebake JPEG jpeg 軽く返す 縮小 小さく 画像を軽く トークン節約 長辺 maxEdge crop 切り出し 一部だけ 拡大して見る 品質 quality",
+  image_encode: "画像を軽くする 縮小 JPEG 変換 PNG から JPEG 圧縮 リサイズ 切り出し トリミング maxEdge crop quality コンタクトシートを軽く サイズを小さく 画像の返却",
   screenshot_game_view: "ゲームビュー スクリーンショット ゲーム画面 カメラ",
   screenshot_from: "視点を指定して撮る ある視点から 位置とターゲット カメラ位置 アングル 撮影 スクショ 指定カメラ",
   focus_and_screenshot: "エンティティを写す フォーカスして撮影 対象を撮る 近くから",
@@ -273,6 +276,19 @@ export const SEARCH_HINTS: Record<string, string> = {
   net_status: "マルチプレイ 状態 ネットワーク サーバ クライアント",
   net_setup: "マルチプレイ 設定 ホスト 接続",
   net_launch_test_client: "テストクライアント 起動 2窓 マルチプレイ確認",
+  // W2 で足した method(統合で feature_coverage の欠けを埋めた)
+  get_shadow_csm: "CSM 影 静的キャッシュ 静的層 設定 読む 受光面バイアス",
+  set_shadow_csm: "CSM 影 静的キャッシュ 静的層 High の影 4096 受光面バイアス 凍結 影の設定",
+  get_shadow_stats: "CSM 影 静的層 統計 更新回数 描き直し 無効化の理由 カスケード",
+  vfx_probe: "VFX 粒子 位置 速度 読み戻し 衝突 着地 静止 深度 検証",
+  get_editor_sfx: "UI 効果音 モード 読む 控えめ 標準 詳細 切",
+  set_editor_sfx: "UI 効果音 モード 切り替え オフ 控えめ 標準 詳細 音を遅らせる",
+  editor_sfx_play: "UI 効果音 鳴らす 判定 試す キュー 乾式",
+  editor_sfx_log: "UI 効果音 ログ 判定の履歴 鳴ったか",
+  get_splash_style: "起動画面 スプラッシュ 質感 リッチ 標準 読む",
+  set_splash_style: "起動画面 スプラッシュ 質感 リッチ 標準 切り替え",
+  get_startup_sound_mode: "起動音 モード 読む 鳴らす 鳴らさない",
+  set_startup_sound_mode: "起動音 モード 切り替え 毎回鳴らす 鳴らさない オフ",
 };
 
 // 英語の言い回し(同じ意味の日本語は上の表)。Claude は英語で検索することも多いので、主要なツールに足してある。
@@ -324,8 +340,9 @@ export const SEARCH_HINTS_EN: Record<string, string> = {
   terrain_set_layers: "terrain layers snow rock grass dirt textures splat",
   create_lua_component: "lua script create write component behavior spin rotate attach new script code",
   ui_compose: "ui compose build screen menu main menu title screen hud buttons interface layout",
-  screenshot: "screenshot capture image scene view pre-post take screenshot grab frame wait IBL rebake atmosphere time of day",
-  screenshot_final: "final screenshot capture image what the player sees rendered frame postprocessed take screenshot wait IBL rebake atmosphere time of day settle waitIblRebake",
+  screenshot: "screenshot capture image scene view pre-post take screenshot grab frame wait IBL rebake atmosphere time of day jpeg small light shrink downscale max edge crop region quality token saving source final",
+  screenshot_final: "final screenshot capture image what the player sees rendered frame postprocessed take screenshot wait IBL rebake atmosphere time of day settle waitIblRebake jpeg small light shrink downscale max edge crop region quality token saving",
+  image_encode: "image encode jpeg png convert shrink resize downscale compress crop trim max edge quality contact sheet smaller file lighter image",
   screenshot_from: "screenshot from camera position viewpoint angle capture image specific",
   focus_and_screenshot: "focus entity screenshot close up",
   perf_stats: "fps performance profile bottleneck frame time cpu gpu stats slow how many fps",
@@ -378,4 +395,16 @@ export const SEARCH_HINTS_EN: Record<string, string> = {
   hw_config_set: "ハードウェア arduino esp32 設定 hardware.json 書く 登録 デバイス config set register device actions pins",
   hw_flash: "ハードウェア arduino esp32 書き込み ファーム スケッチ アップロード コンパイル arduino-cli flash upload sketch firmware ino",
   hw_flash_status: "ハードウェア arduino esp32 書き込み 進捗 状態 ログ arduino-cli flash status progress",
+  get_shadow_csm: "csm shadow static cache layer settings read receiver plane bias",
+  set_shadow_csm: "csm shadow static cache layer high quality 4096 receiver plane bias freeze shadow settings",
+  get_shadow_stats: "csm shadow static layer stats updates redraw invalidation reason cascades",
+  vfx_probe: "vfx particle position velocity readback collision collided resting depth verify",
+  get_editor_sfx: "editor ui sound effects sfx mode read off subtle standard detailed",
+  set_editor_sfx: "editor ui sound effects sfx mode set off subtle standard detailed av sync delay",
+  editor_sfx_play: "editor ui sound effect sfx play cue decision dry run test",
+  editor_sfx_log: "editor ui sound effect sfx log decision history",
+  get_splash_style: "splash screen startup style rich standard read",
+  set_splash_style: "splash screen startup style rich standard set switch",
+  get_startup_sound_mode: "startup sound splash sound mode read full always off",
+  set_startup_sound_mode: "startup sound splash sound mode set full always off mute",
 };

@@ -287,6 +287,31 @@ public:
     // バスのメーター（dBFS、-120 = 無音）。無いバスは false。
     bool GetBusLevel(const std::string& name, f32& peakDb, f32& rmsDb) const;
 
+    // ---- editor バス（UI 効果音専用。W2-BD-B6）----
+    // 親はマスタリングボイス（ゲームの master の外）。m_buses には入れない＝FindBus / CreateBus / 音量 / 同時発音 /
+    // スナップショット / StopAllSFX / ResetMixForStop / GetBuses から見えないし触れない。名前 "editor" は予約。
+    // ソースボイスは枠ごとに先に作っておく（Submit は Stop/Flush/Submit/Start だけ）。PCM は呼び出し側が持つ
+    // （デバイスの作り直しでも PCM を作り直さない。作り直し後は Initialize が枠のボイスを作り直す）。
+    static constexpr const char* kEditorBusName = "editor";
+    static constexpr u32 kEditorSampleRate = 48000;       // 素材の形式（48kHz / 16bit / モノラル）
+    static constexpr u32 kEditorMaxDelayFrames = 4096;    // 遅延（無音のバッファ）の上限
+    static bool IsReservedBusName(const std::string& name) { return name == kEditorBusName; }
+    struct EditorBusInfo
+    {
+        bool enabled = false;
+        bool deviceReady = false;    // 枠のソースボイスを持っている
+        u32  slots = 0;
+        u32  liveVoices = 0;         // いま鳴っている（デバイスが無ければ見積り）枠の数
+        u64  submitted = 0;          // SubmitEditorSfx の累計（--background では 0）
+        f32  volume = 1.0f;          // 読み取り専用
+        const char* parent = "mastering voice";
+    };
+    // 枠の数を決めて有効化する。何度呼んでもよい。デバイスが無ければ論理の枠だけ。
+    bool EnableEditorBus(u32 slotCount);
+    // 1 本鳴らす。同じ枠が鳴っていれば止めて差し替える。gain は線形、pitch は周波数比。
+    bool SubmitEditorSfx(u32 slot, const i16* pcm, u32 frames, u32 delayFrames, f32 gain, f32 pitch);
+    EditorBusInfo GetEditorBusInfo() const;
+
     // ---- リバーブ ----
     // ゾーンの外で使う既定の響き。preset は "none" / "room" / "hallway" / "cave" ...（未知は false）。
     bool SetDefaultReverb(const std::string& preset, f32 wet);
@@ -388,6 +413,20 @@ private:
     // ソースボイスの送り先（バス）。デバイスが無ければ null を返す＝呼び出し側は作らない。
     IXAudio2Voice* BusOutputVoice(i32 busIndex) const;
     std::vector<std::string> m_warnedUnknownBus;
+
+    // ---- editor バス ----
+    struct EditorSlot
+    {
+        IXAudio2SourceVoice* src = nullptr;
+        f64 liveUntilMs = 0.0;     // 鳴り終わる見積り（steady clock のミリ秒）
+    };
+    bool                 m_editorEnabled = false;
+    IXAudio2SubmixVoice* m_editorVoice = nullptr;
+    std::vector<EditorSlot> m_editorSlots;
+    u64                  m_editorSubmitted = 0;
+    bool                 m_editorErrorLogged = false;
+    void CreateEditorVoices();
+    void DestroyEditorVoices();
 
     // ---- ボイス ----
     struct Voice

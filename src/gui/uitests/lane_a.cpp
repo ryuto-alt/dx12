@@ -2078,5 +2078,42 @@ void T_MaterialEditorNoClip(ImGuiTestContext* ctx)
     app->SetUiScaleOverride(origOverride);
     ctx->Yield(20);
 }
+
+// W2-A10: 窓名を「表示名###旧ID」にしても、旧 ID（### から後ろ）で 6 窓すべてが引ける。
+//   ・imguiName に ### が入っている（保存位置・ドックのキーが ### から後ろで決まる形）
+//   ・"###" + 旧 ID の検索が、レジストリの窓名の検索と同じ窓を返す
+void T_WindowNamesLegacyIds(ImGuiTestContext* ctx)
+{
+    EditorContext* ed = Editor();
+    IM_CHECK(ed != nullptr);
+    struct Row { const char* id; const char* legacy; };
+    const Row rows[] = {
+        {"postProcess", "Post Process"}, {"skybox", "Skybox / IBL"}, {"ssao", "SSAO"},
+        {"ssr", "SSR / SSGI"}, {"fog", "Volumetric Fog"}, {"engineSettings", "エンジン設定"},
+    };
+    std::vector<std::pair<bool EditorContext::*, bool>> restore;
+    for (const Row& r : rows)
+    {
+        const tools::Desc* d = nullptr;
+        for (const tools::Desc& x : tools::kAll) if (std::strcmp(x.id, r.id) == 0) d = &x;
+        IM_CHECK(d != nullptr);
+        restore.push_back({d->flag, ed->*(d->flag)});
+        ed->*(d->flag) = true;
+    }
+    ctx->Yield(8);
+    for (const Row& r : rows)
+    {
+        const tools::Desc* d = nullptr;
+        for (const tools::Desc& x : tools::kAll) if (std::strcmp(x.id, r.id) == 0) d = &x;
+        const std::string expect = std::string(r.legacy) + "###" + r.legacy;
+        if (std::string(d->imguiName) != expect) IM_ERRORF("%s: 窓名が '%s' ではない（%s）", r.id, expect.c_str(), d->imguiName);
+        ImGuiWindow* byName = ImGui::FindWindowByName(d->imguiName);
+        ImGuiWindow* byLegacy = ImGui::FindWindowByName((std::string("###") + r.legacy).c_str());
+        if (byName == nullptr) IM_ERRORF("%s: 窓が出ていない", r.id);
+        if (byLegacy != byName) IM_ERRORF("%s: 旧 ID '%s' で同じ窓が引けない", r.id, r.legacy);
+    }
+    for (const auto& [flag, was] : restore) ed->*flag = was;
+    ctx->Yield(6);
+}
 } // namespace uitest
 } // namespace dx12e

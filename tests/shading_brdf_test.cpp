@@ -10,10 +10,12 @@
 //   4. 量子化の往復（PackShadingExt → シェーダの UnoApplyShadingExt と同じ復元）
 // ★シェーダの式を変えたらここも同じに直すこと（ここはフォワード / PT が同じ式であることの外部の物差し）。
 #include "renderer/ShadingExt.h"
+#include "renderer/ShadingV2Math.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <vector>
 
 using namespace dx12e;
 
@@ -414,6 +416,363 @@ void Test_V2DirectionalAlbedo()
     }
 }
 
+// ===========================================================================
+// W2-C9 / MH-2: 直接光の BRDF v2（相関型 Smith / EON / 対称の albedo scaling / 球光 / 太陽の円盤 / VNDF）。CPU の写し = renderer/ShadingV2Math.h。
+// ===========================================================================
+namespace sv2 = dx12e::shadingv2;
+
+// LUT v2（1024 サンプルで焼いた CPU 版）。テストの全体で 1 回だけ作る。
+const std::vector<sv2::LutV2Texel>& Lut()
+{
+    static std::vector<sv2::LutV2Texel> lut = [] {
+        std::vector<sv2::LutV2Texel> t(static_cast<size_t>(sv2::kLutV2W) * sv2::kLutV2H);
+        sv2::BuildLutV2(t.data(), 32768);   // GPU の CSMainV2 と同じ 1024 x 32（4096 サンプルだと標本の揺れが 6e-3 出て 1e-3 を満たせない）
+        return t;
+    }();
+    return lut;
+}
+sv2::LutV2Texel LutAt(double mu, double r)
+{
+    float u, v;
+    sv2::LutV2Uv(static_cast<float>(mu), static_cast<float>(r), u, v);
+    return sv2::LutV2Bilinear(Lut().data(), u, v);
+}
+sv2::LutV2Texel LutAvg(double r)
+{
+    float u, v;
+    sv2::LutV2AvgUv(static_cast<float>(r), u, v);
+    return sv2::LutV2Bilinear(Lut().data(), u, v);
+}
+
+struct V2Mat
+{
+    double albedo = 1.0, metallic = 0.0, rough = 0.5, F0 = 0.04, F90 = 1.0;
+    bool eon = true;
+    bool analyticView = false;   // true: E_F(mu_o) も解析近似で引く（相反性の検査用。LUT と解析の差が非対称を作るのを避ける）
+    bool specComp = true;        // 鏡面へのマルチスキャッタ補償（視線だけで決まる係数なので、相反性の検査では切る）
+    bool withDiffuse = true, withSpec = true;
+};
+
+// UnoV2DirectBrdf(BrdfV2.hlsli)の写し × NoL。N = +Z。戻り値 = f · cos。
+double EvalV2Cos(const V2Mat& m, V3 V, V3 L)
+{
+    const float NoV = static_cast<float>(std::max(V.z, 1e-3)), NoL = static_cast<float>(std::max(L.z, 0.0));
+    if (NoL <= 0.0f) return 0.0;
+    const V3 H = Norm(V + L);
+    const float NoH = static_cast<float>(std::max(H.z, 0.0)), VoH = static_cast<float>(std::max(Dot(H, V), 0.0));
+    const float LoV = static_cast<float>(Dot(L, V));
+    const float r = static_cast<float>(m.rough), alpha = r * r, F0 = static_cast<float>(m.F0), F90 = static_cast<float>(m.F90);
+    const float F = F0 + (F90 - F0) * std::pow(1.0f - VoH, 5.0f);
+    // 視線側の LUT / 解析
+    float Ao, Bo;
+    if (m.analyticView) { Ao = sv2::AnalyticA(NoV, r); Bo = sv2::AnalyticB(NoV, r); }
+    else { const sv2::LutV2Texel t = LutAt(NoV, r); Ao = t.r; Bo = t.g; }
+    const float E1o = Ao + Bo;
+    const float comp = m.specComp ? 1.0f + F0 * (1.0f / std::max(E1o, 0.05f) - 1.0f) : 1.0f;
+    double o = 0.0;
+    if (m.withSpec) o += static_cast<double>(sv2::DGgx(NoH, alpha) * sv2::VisSmithCorrelated(NoL, NoV, alpha) * F * comp) * NoL;
+    if (m.withDiffuse)
+    {
+        const float EFo = sv2::LayerAlbedo(F0, F90, Ao, Bo, E1o);
+        const float Ai = sv2::AnalyticA(NoL, r), Bi = sv2::AnalyticB(NoL, r);
+        const float EFi = sv2::LayerAlbedo(F0, F90, Ai, Bi, Ai + Bi);
+        const sv2::LutV2Texel av = LutAvg(r);
+        const float EFavg = F0 * av.r + F90 * av.g;
+        const float kD = sv2::SymmetricKd(EFo, EFi, EFavg) * static_cast<float>(1.0 - m.metallic);
+        const float fd = m.eon ? sv2::EonDiffuse(static_cast<float>(m.albedo), r, NoV, NoL, LoV) : static_cast<float>(m.albedo) * 0.31830988f;
+        o += static_cast<double>(kD * fd) * NoL;
+    }
+    return o;
+}
+
+// 混合重要度サンプル（拡散 = コサイン / 鏡面 = GGX の NDF）の方向アルベド
+double AlbedoV2(const V2Mat& m, double NoV, unsigned n = 1u << 17)
+{
+    const V3 V{std::sqrt(1.0 - NoV * NoV), 0.0, NoV};
+    const double r = m.rough;
+    // 鏡面と拡散を別々に積分して足す（混合のサンプルは、鏡面の尖った葉で 1% 偏った）。層別の格子（u1 x phi）で、各項は自分に合う分布から:
+    //   鏡面 = GGX の NDF の半ベクトル / 拡散 = コサイン。
+    const unsigned ns = static_cast<unsigned>(std::sqrt(static_cast<double>(n)));
+    double total = 0.0;
+    for (int part = 0; part < 2; ++part)
+    {
+        V2Mat mm = m;
+        mm.withSpec = (part == 0) && m.withSpec;
+        mm.withDiffuse = (part == 1) && m.withDiffuse;
+        if (!mm.withSpec && !mm.withDiffuse) continue;
+        double sum = 0.0;
+        for (unsigned i = 0; i < ns * ns; ++i)
+        {
+            const double u1 = (i / ns + 0.5) / ns, u2 = (i % ns + 0.5) / ns;
+            V3 L;
+            double pdf;
+            if (part == 1)
+            {
+                const double ph = 2.0 * kPi * u2, sr2 = std::sqrt(u1);
+                L = V3{sr2 * std::cos(ph), sr2 * std::sin(ph), std::sqrt(1.0 - u1)};
+                pdf = L.z / kPi;
+            }
+            else
+            {
+                const V3 H = SampleGgxH(u1, u2, r);
+                L = Reflect(V, H);
+                pdf = D_GGX(H.z, r) * H.z / (4.0 * std::max(Dot(V, H), 1e-6));
+            }
+            if (L.z <= 0.0) continue;
+            sum += EvalV2Cos(mm, V, L) / pdf;
+        }
+        total += sum / (static_cast<double>(ns) * ns);
+    }
+    return total;
+}
+
+void Test_V2Lut()
+{
+    // 64 x 64 の LUT を双線形で引いた値が、細かい基準（4096 サンプル、512 の格子の座標）と近いこと。
+    double worst = 0.0, worstRough = 0.0;
+    for (int j = 1; j < 512; j += 37)
+        for (int i = 3; i < 512; i += 29)
+        {
+            const double mu = (i + 0.5) / 512, r = (j + 0.5) / 512;
+            float A, B;
+            sv2::IntegrateAB(static_cast<float>(mu), static_cast<float>(r), 32768, A, B);
+            const sv2::LutV2Texel t = LutAt(mu, r);
+            const double e = std::max(std::fabs(t.r - A), std::fabs(t.g - B));
+            worst = std::max(worst, e);
+            if (r >= 0.15 && mu >= 0.15) worstRough = std::max(worstRough, e);
+        }
+    std::printf("LUT v2 の双線形の誤差（基準 4096 サンプル）: 全体 %.5f / roughness >= 0.15 かつ N.V >= 0.15 で %.5f\n", worst, worstRough);
+    // EXEC §2: 1e-3 以内。外れの正体は双線形の補間ではなく LUT 自身の標本数（4096 だと 6e-3 の揺れ。32768 = 1024 x 32 で補間誤差だけの 3e-4 級）。
+    CHECK_MSG(worstRough <= 1e-3, "LUT v2（64^2 の双線形）と 512 の基準の差 <= 1e-3（roughness >= 0.15, N.V >= 0.15）: %.5f", worstRough);
+    CHECK_MSG(worst <= 0.03, "LUT v2 の最悪の差 <= 0.03（N.V < 0.05 の掠める角度が上限。ここは E の重みが小さい）: %.5f", worst);
+    // E_1 = A + B は 1 以下で、粗いほど小さい
+    const sv2::LutV2Texel s = LutAt(0.5, 0.1), g = LutAt(0.5, 1.0);
+    CHECK_MSG(s.b <= 1.001f && g.b < s.b, "E_1 は粗いほど小さい: %.3f -> %.3f", s.b, g.b);
+    // 行 64 の平均は A, B, E_1 とも本体の半球平均（2 mu 重み）
+    const sv2::LutV2Texel av = LutAvg(0.5);
+    double a = 0.0, e1 = 0.0, aLut = 0.0;
+    for (int i = 0; i < 4096; ++i)
+    {
+        const double mu = (i + 0.5) / 4096;
+        a += 2.0 * mu * sv2::AnalyticA(static_cast<float>(mu), 0.5f) / 4096;
+        aLut += 2.0 * mu * LutAt(mu, 0.5).r / 4096;
+        e1 += 2.0 * mu * LutAt(mu, 0.5).b / 4096;
+    }
+    CHECK_MSG(std::fabs(av.r - a) < 1.5e-3, "A_avg の行 64 = 解析近似の半球平均: %.4f vs %.4f", av.r, a);
+    CHECK_MSG(std::fabs(av.r - aLut) < 0.01, "A_avg の行 64 は LUT 本体の平均とも近い: %.4f vs %.4f", av.r, aLut);
+    CHECK_MSG(std::fabs(av.b - e1) < 2e-3, "E_1 の平均の行 64 と本体の積分: %.4f vs %.4f", av.b, e1);
+    // 解析近似の A, B（光ごとの E_F 用）。LUT に対して RMS と最悪値を見る
+    double sse = 0.0, worstAn = 0.0, worstEF = 0.0;
+    int cnt = 0;
+    for (int j = 0; j < 64; ++j)
+        for (int i = 0; i < 64; ++i)
+        {
+            const double mu = (i + 0.5) / 64, r = 0.04 + 0.96 * (j + 0.5) / 64;
+            const sv2::LutV2Texel t = LutAt(mu, r);
+            const double da = sv2::AnalyticA(static_cast<float>(mu), static_cast<float>(r)) - t.r;
+            const double db = sv2::AnalyticB(static_cast<float>(mu), static_cast<float>(r)) - t.g;
+            sse += da * da + db * db; ++cnt;
+            worstAn = std::max(worstAn, std::max(std::fabs(da), std::fabs(db)));
+            worstEF = std::max(worstEF, std::fabs(0.04 * da + db));   // 誘電体（F0 = 0.04）の E_F の誤差
+        }
+    const double rms = std::sqrt(sse / (2.0 * cnt));
+    std::printf("解析 A / B の誤差: RMS %.4f / 最悪 %.4f / 誘電体の E_F の最悪 %.4f\n", rms, worstAn, worstEF);
+    CHECK_MSG(rms < 0.012, "解析 A / B の RMS < 0.012: %.4f", rms);
+    CHECK_MSG(worstEF < 0.04, "誘電体の E_F の最悪誤差 < 0.04（掠める角度の角）: %.4f", worstEF);
+}
+
+void Test_Eon()
+{
+    // 単一散乱の方向アルベド E(mu) = Af (1 + r G(mu)) を、Fujii 型の BRDF の半球積分（基準）と突き合わせる。
+    for (double r : {0.2, 0.6, 1.0})
+        for (double mu : {0.1, 0.4, 0.7, 1.0})
+        {
+            const V3 V{std::sqrt(1.0 - mu * mu), 0.0, mu};
+            const double Af = 1.0 / (1.0 + sv2::kEonC1 * r);
+            const double ref = IntegrateHemisphere([&](V3 L) {
+                const double s = Dot(L, V) - L.z * V.z;
+                const double t = s > 0.0 ? std::max(L.z, V.z) : 1.0;
+                return Af * (1.0 + r * s / t) / kPi * L.z;
+            }, 1024);
+            const double fit = sv2::EonAlbedo(static_cast<float>(mu), static_cast<float>(r));
+            CHECK_MSG(std::fabs(ref - fit) < 2.5e-3, "EON の単一散乱のアルベド r=%.1f mu=%.1f: 基準 %.4f / 近似 %.4f", r, mu, ref, fit);
+        }
+    // 半球平均
+    for (double r : {0.3, 1.0})
+    {
+        double acc = 0.0;
+        for (int i = 0; i < 2000; ++i) { const double mu = (i + 0.5) / 2000; acc += 2.0 * mu * sv2::EonAlbedo(static_cast<float>(mu), static_cast<float>(r)) / 2000; }
+        CHECK_MSG(std::fabs(acc - sv2::EonAvg(static_cast<float>(r))) < 1e-3, "EON の半球平均 r=%.1f: %.4f vs %.4f", r, acc, sv2::EonAvg(static_cast<float>(r)));
+    }
+    // rho = 1 の全体（単一散乱 + 多重散乱）のアルベドがほぼ 1（エネルギー保存）、rho < 1 は rho 以下
+    for (double r : {0.0, 0.3, 0.6, 1.0})
+        for (double mu : {0.1, 0.5, 0.95})
+        {
+            const V3 V{std::sqrt(1.0 - mu * mu), 0.0, mu};
+            const double a1 = IntegrateHemisphere([&](V3 L) {
+                return sv2::EonDiffuse(1.0f, static_cast<float>(r), static_cast<float>(V.z), static_cast<float>(L.z), static_cast<float>(Dot(L, V))) * L.z;
+            }, 512);
+            const double a5 = IntegrateHemisphere([&](V3 L) {
+                return sv2::EonDiffuse(0.5f, static_cast<float>(r), static_cast<float>(V.z), static_cast<float>(L.z), static_cast<float>(Dot(L, V))) * L.z;
+            }, 512);
+            std::printf("  EON rho=1 r=%.1f mu=%.2f: %.4f\n", r, mu, a1);
+            CHECK_MSG(std::fabs(a1 - 1.0) < 0.012, "EON rho=1 の方向アルベド ~ 1 r=%.1f mu=%.2f: %.4f", r, mu, a1);
+            CHECK_MSG(a5 < 0.5 + 0.005 && a5 > 0.4, "EON rho=0.5 のアルベド <= 0.5 r=%.1f mu=%.2f: %.4f", r, mu, a5);
+        }
+    // r = 0 は Lambert
+    CHECK_MSG(std::fabs(sv2::EonDiffuse(0.8f, 0.0f, 0.6f, 0.3f, 0.2f) - 0.8f / 3.14159265f) < 1e-5f, "EON r=0 は Lambert");
+}
+
+void Test_V2Furnace()
+{
+    std::printf("BrdfV2 の白い炉（拡散 + 鏡面 + 対称の層の合成。LUT v2 の CPU 版）\n");
+    double lo = 10.0, hi = 0.0, loM = 10.0, hiM = 0.0;
+    for (double r : {0.05, 0.1, 0.2, 0.35, 0.5, 0.7, 0.85, 1.0})
+        for (double nov : {0.05, 0.2, 0.4, 0.6, 0.8, 0.95})
+        {
+            V2Mat d; d.rough = r;                                   // 白い誘電体
+            V2Mat mt; mt.rough = r; mt.metallic = 1.0; mt.F0 = 1.0;    // 白い金属
+            const double ad = AlbedoV2(d, nov), am = AlbedoV2(mt, nov);
+            lo = std::min(lo, ad); hi = std::max(hi, ad);
+            loM = std::min(loM, am); hiM = std::max(hiM, am);
+            CHECK_MSG(ad >= 0.97 && ad <= 1.01, "V2 白い誘電体 0.97..1.01 r=%.2f NoV=%.2f: %.4f", r, nov, ad);
+            CHECK_MSG(am >= 0.97 && am <= 1.01, "V2 白い金属 0.97..1.01 r=%.2f NoV=%.2f: %.4f", r, nov, am);
+        }
+    std::printf("  誘電体 %.4f..%.4f / 金属 %.4f..%.4f\n", lo, hi, loM, hiM);
+}
+
+void Test_V2Reciprocity()
+{
+    const V3 Vs[] = {Norm(V3{0.3, -0.5, 0.8}), Norm(V3{0.9, 0.1, 0.25}), Norm(V3{-0.2, 0.2, 0.95})};
+    const V3 Ls[] = {Norm(V3{-0.6, 0.2, 0.7}), Norm(V3{0.1, 0.5, 0.4}), Norm(V3{0.7, -0.6, 0.35})};
+    double worst = 0.0;
+    for (const V3 V : Vs)
+        for (const V3 L : Ls)
+            for (double r : {0.1, 0.4, 0.9})
+                for (double metal : {0.0, 1.0})
+                {
+                    V2Mat m; m.rough = r; m.metallic = metal; m.F0 = metal > 0.5 ? 0.9 : 0.04; m.analyticView = true; m.specComp = false;
+                    m.albedo = 0.8;
+                    const double a = EvalV2Cos(m, V, L) / L.z, b = EvalV2Cos(m, L, V) / V.z;
+                    worst = std::max(worst, std::fabs(a - b) / std::max(std::max(a, b), 1e-3));
+                }
+    std::printf("V2 の相反性の最悪の相対差: %.2e\n", worst);
+    CHECK_MSG(worst <= 1e-4, "V2 の相反性（f(V,L) = f(L,V)。拡散 + 鏡面 + 層の合成）<= 1e-4: %.2e", worst);
+}
+
+void Test_V2DielectricDiffuse()
+{
+    // (b2) 誘電体（F0 = 0.04）の拡散が残る: kD の cos 加重の半球平均 (1/pi)∫ kD cos dw >= 0.9（粗さ 0.05）
+    for (double r : {0.05, 0.3, 0.9})
+        for (double nov : {0.3, 0.7})
+        {
+            const float F0 = 0.04f, F90 = 1.0f, rr = static_cast<float>(r);
+            const sv2::LutV2Texel to = LutAt(nov, r), av = LutAvg(r);
+            const float EFo = sv2::LayerAlbedo(F0, F90, to.r, to.g, to.b), EFavg = F0 * av.r + F90 * av.g;
+            // 誤り（F0 = 1 の E_1 を層の合成に使う）: E_F = E_1 ≒ 0.9..1 → kD ≒ 0
+            const float EFoBad = to.b, EFavgBad = av.b;
+            const double good = IntegrateHemisphere([&](V3 L) {
+                const float Ai = sv2::AnalyticA(static_cast<float>(L.z), rr), Bi = sv2::AnalyticB(static_cast<float>(L.z), rr);
+                return sv2::SymmetricKd(EFo, sv2::LayerAlbedo(F0, F90, Ai, Bi, Ai + Bi), EFavg) * L.z / kPi;
+            }, 256);
+            const double bad = IntegrateHemisphere([&](V3 L) {
+                const float Ai = sv2::AnalyticA(static_cast<float>(L.z), rr), Bi = sv2::AnalyticB(static_cast<float>(L.z), rr);
+                return sv2::SymmetricKd(EFoBad, Ai + Bi, EFavgBad) * L.z / kPi;
+            }, 256);
+            // (1 - E_F(mo)) が上限。F0 = 0.04 の誘電体は N.V = 0.3（72 度）で Fresnel だけで 2 割が鏡面へ行くので、0.9 は N.V >= 0.5 で見る（0.3 は 0.75）
+            std::printf("  誘電体の kD の半球平均 r=%.2f NoV=%.1f: %.4f（1 - E_F(mo) = %.4f）\n", r, nov, good, 1.0f - EFo);
+            CHECK_MSG(good >= (nov >= 0.5 ? 0.9 : 0.75), "誘電体の拡散のアルベド r=%.2f NoV=%.1f: %.4f", r, nov, good);
+            CHECK_MSG(std::fabs(good - (1.0 - EFo)) < 0.02, "kD の半球平均 = 1 - E_F(mo)（対称の合成の規格化）r=%.2f NoV=%.1f: %.4f vs %.4f", r, nov, good, 1.0f - EFo);
+            if (r <= 0.3)
+                CHECK_MSG(bad < 0.5, "【逆の検査】F0=1 の E_1 を層の合成に使うと拡散が潰れる（赤になる）r=%.2f: %.4f", r, bad);
+        }
+}
+
+void Test_V2Vndf()
+{
+    // (b3) MOD-MAT-15: 球冠の VNDF の鏡面葉。NDF のサンプルと平均が一致し、粗さ 0.1 の分散が下がる。
+    for (double r : {0.1, 0.4})
+        for (double nov : {0.25, 0.6, 0.95})
+        {
+            const V3 V{std::sqrt(1.0 - nov * nov), 0.0, nov};
+            const double alpha = r * r;
+            const unsigned n = 1u << 20;
+            double mN = 0, m2N = 0, mV = 0, m2V = 0;
+            for (unsigned i = 0; i < n; ++i)
+            {
+                const double u1 = (i + 0.5) / n, u2 = Radical(i);
+                {   // NDF: w = f cos / pdf_L = 4 Vis NoL VoH / NoH（F = 1）
+                    const V3 H = SampleGgxH(u1, u2, r);
+                    const V3 L = Reflect(V, H);
+                    double w = 0.0;
+                    if (L.z > 0.0 && Dot(V, H) > 0.0)
+                        w = 4.0 * sv2::VisSmithCorrelated(static_cast<float>(L.z), static_cast<float>(nov), static_cast<float>(alpha)) * L.z * Dot(V, H) / std::max(H.z, 1e-9);
+                    mN += w; m2N += w * w;
+                }
+                {   // VNDF: w = f cos / pdf_L = G_corr / G1(V)
+                    const sv2::Vec3f h = sv2::SampleVndfCap({static_cast<float>(V.x), 0.0f, static_cast<float>(V.z)}, static_cast<float>(alpha),
+                                                            static_cast<float>(u1), static_cast<float>(u2));
+                    const V3 H{h.x, h.y, h.z};
+                    const V3 L = Reflect(V, H);
+                    double w = 0.0;
+                    if (L.z > 0.0)
+                        w = 4.0 * sv2::VisSmithCorrelated(static_cast<float>(L.z), static_cast<float>(nov), static_cast<float>(alpha)) * L.z * nov
+                          / sv2::SmithG1(static_cast<float>(nov), static_cast<float>(alpha));
+                    mV += w; m2V += w * w;
+                }
+            }
+            mN /= n; mV /= n;
+            const double varN = m2N / n - mN * mN, varV = m2V / n - mV * mV;
+            std::printf("  VNDF r=%.1f NoV=%.2f  平均 NDF %.4f / VNDF %.4f  分散 NDF %.5f / VNDF %.5f (比 %.2f)\n", r, nov, mN, mV, varN, varV, varV / std::max(varN, 1e-12));
+            CHECK_MSG(std::fabs(mN - mV) < 0.01 * std::max(mN, 0.05), "VNDF と NDF の平均が一致 r=%.1f NoV=%.2f: %.4f vs %.4f", r, nov, mN, mV);
+            if (r < 0.2)
+                CHECK_MSG(varV <= 0.7 * varN, "粗さ 0.1 の分散が NDF 比で 30%% 以上下がる NoV=%.2f: 比 %.2f", nov, varV / std::max(varN, 1e-12));
+        }
+}
+
+void Test_V2LightShapes()
+{
+    // 太陽の円盤: 円盤の中は L のまま、外は縁の方向（L との角度がちょうど theta）
+    const float theta = 0.5f * 0.0093f;   // 角直径 ~ 0.53 度の半角[rad]
+    const float ct = std::cos(theta), st = std::sin(theta);
+    const sv2::Vec3f L{0.0f, 0.6f, 0.8f};
+    const sv2::Vec3f Rin{0.0f, 0.6f, 0.8f};
+    const sv2::Vec3f o1 = sv2::SunDiskSpecDir(L, Rin, ct, st);
+    CHECK_MSG(std::fabs(o1.y - 0.6f) < 1e-6f && std::fabs(o1.z - 0.8f) < 1e-6f, "円盤の中ならそのまま");
+    const sv2::Vec3f Rout{0.3f, 0.5f, 0.81f};
+    const float ln = std::sqrt(Rout.x * Rout.x + Rout.y * Rout.y + Rout.z * Rout.z);
+    const sv2::Vec3f Rn{Rout.x / ln, Rout.y / ln, Rout.z / ln};
+    const sv2::Vec3f o2 = sv2::SunDiskSpecDir(L, Rn, ct, st);
+    const float cosEdge = o2.x * L.x + o2.y * L.y + o2.z * L.z;
+    CHECK_MSG(std::fabs(cosEdge - ct) < 1e-6f, "円盤の外は縁の方向（L との cos = cos theta）: %.8f vs %.8f", cosEdge, ct);
+    // 球光の alpha' と正規化: 半径 0 なら恒等、半径が大きいほど (alpha/alpha')^2 は小さい
+    const float a = 0.05f * 0.05f;
+    CHECK_MSG(sv2::SphereLightAlphaPrime(a, 0.0f, 2.0f) == a && sv2::SpecNormalization(a, a) == 1.0f, "半径 0 の球光は点光源と同じ");
+    const float ap = sv2::SphereLightAlphaPrime(a, 0.2f, 2.0f);
+    CHECK_MSG(ap > a && sv2::SpecNormalization(a, ap) < 1.0f, "球光で alpha が広がり、鏡面の強さは下がる");
+    // ハイライトの直径の理論値（鏡面反射で見た光源の見かけの角半径 = atan(r / d) の 2 倍）: Karis の式は粗さ 0 でも円盤の大きさを持つ
+    //   （代表点が球面上へ動ける範囲 = centerToRay のクランプが半径 r）。この範囲 = 角半径 asin(r/d) が (e) の直径の理論値。
+    const double d = 2.0, rad = 0.2;
+    CHECK_MSG(std::fabs(std::asin(rad / d) - std::atan(rad / std::sqrt(d * d - rad * rad))) < 1e-9, "asin(r/d) = atan(r/sqrt(d^2-r^2))");
+    // 地平線の漏れ: 幾何法線の面より下の光（NgoL <= -0.05）は 0、面の上（>= 0.05）は 1、k = 0 は恒等
+    CHECK_MSG(sv2::GeoTerminator(-0.06f, 1.0f) == 0.0f && sv2::GeoTerminator(0.06f, 1.0f) == 1.0f, "GeoTerminator の両端");
+    CHECK_MSG(sv2::GeoTerminator(-0.5f, 0.0f) == 1.0f, "GeoTerminator k=0 は恒等");
+    CHECK_MSG(std::fabs(sv2::GeoTerminator(0.0f, 1.0f) - 0.5f) < 1e-6f && std::fabs(sv2::GeoTerminator(0.0f, 0.5f) - 0.75f) < 1e-6f, "GeoTerminator の中間と強さ");
+    // 球光 / 太陽の円盤のとき D の分母の下限も gain 倍に縮める（頂点が潰れない）: alpha = 0.0025、alpha' = 0.0692 で D · gain は 60 以上、gain = 1 は V1 の頭打ち（a2 / 1e-7 = 62.5）
+    {
+        const float al = 0.0025f, alP = sv2::SphereLightAlphaPrime(al, 0.2f, 1.0f), g = sv2::SpecNormalization(al, alP);
+        CHECK_MSG(sv2::DGgx(1.0f, al, g) * g >= 60.0f, "球光の像の頂点 D*gain >= 60: %.2f", sv2::DGgx(1.0f, al, g) * g);
+        CHECK_MSG(std::fabs(sv2::DGgx(1.0f, al) - 62.5f) < 0.5f, "点光源の D は V1 と同じ頭打ち 62.5: %.2f", sv2::DGgx(1.0f, al));
+    }
+    // ShadingSettings -> フラグ
+    dx12e::ShadingSettings s;
+    CHECK_MSG(sv2::PackBrdfFlags(s) == 0u, "V1（shadingRevision=1）は BRDF v2 のフラグ 0");
+    s.shadingRevision = 2;
+    CHECK_MSG(sv2::PackBrdfFlags(s) == 0x1Fu && sv2::UsesLutV2(s), "V2 で全 ON はフラグ 0x1F + LUT v2");
+    s.brdfV2 = false;
+    CHECK_MSG(!sv2::UsesLutV2(s) && (sv2::PackBrdfFlags(s) & sv2::kBrdfSymAlbedo) == 0u, "brdfV2 OFF は LUT v1（bit0 / bit2 とも落ちる）");
+}
+
 void Test_Pack()
 {
     ShadingExt e;
@@ -434,6 +793,13 @@ int main()
     Test_Reciprocity();
     Test_Furnace();
     Test_V2DirectionalAlbedo();
+    Test_V2Lut();
+    Test_Eon();
+    Test_V2Furnace();
+    Test_V2Reciprocity();
+    Test_V2DielectricDiffuse();
+    Test_V2Vndf();
+    Test_V2LightShapes();
     Test_Pack();
     std::printf("ShadingBrdfTests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
