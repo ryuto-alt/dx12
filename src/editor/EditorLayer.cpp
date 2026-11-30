@@ -108,7 +108,8 @@ namespace
 // フレームの頭（パネルが走る前）の選択。エディタの削除経路（Del キー、メニュー、右クリック）は pendingDeletions へ積む前に
 // 選択を外すので、フレーム末尾の遅延削除で DeleteEntityCommand を作る時点では選択が空になっている。
 // 現在の選択が空のときだけ、この値を使う（BUG-32(a)）。
-std::vector<u64> g_frameStartSelection;
+// 生の entt id のまま持つ（guid への変換は削除のときだけ。毎フレーム全選択に guid を振ると 10 万体の全選択で O(N) の無駄になる）。
+std::vector<entt::entity> g_frameStartSelection;
 
 // 今の選択を guid の配列にする（主選択が先頭。続きは選択リストの並びで主選択を除く）。guid が無ければ確定させる。
 void CaptureSelectionGuids(void* user, entt::registry& reg, std::vector<u64>& out)
@@ -126,8 +127,8 @@ void CaptureSelectionGuids(void* user, entt::registry& reg, std::vector<u64>& ou
     if (out.empty())
     {
         // 削除の経路が選択を外した後: フレームの頭の選択で、まだ存在するものを使う
-        for (u64 g : g_frameStartSelection)
-            if (GuidIndex::Find(reg, g) != entt::null) out.push_back(g);
+        // 主選択が先頭。まだ存在するものだけ guid を確定して使う
+        for (entt::entity e : g_frameStartSelection) push(e);
     }
 }
 // 解決できた選択を戻す。選択リストは「主選択が最後」の並び（AddToSelection と同じ）へ。
@@ -240,16 +241,10 @@ void EditorLayer::Render(bool isPlaying,
     g_frameStartSelection.clear();
     if (scene)
     {
-        auto& selReg = scene->GetRegistry();
-        auto pushSel = [&](entt::entity e)
-        {
-            if (e == entt::null || !selReg.valid(e)) return;
-            const u64 g = GuidIndex::Ensure(selReg, e);
-            if (g != 0) g_frameStartSelection.push_back(g);
-        };
-        pushSel(m_ctx->selectedEntity);
+        g_frameStartSelection.reserve(m_ctx->selectedEntities.size() + 1);
+        if (m_ctx->selectedEntity != entt::null) g_frameStartSelection.push_back(m_ctx->selectedEntity);
         for (entt::entity e : m_ctx->selectedEntities)
-            if (e != m_ctx->selectedEntity) pushSel(e);
+            if (e != m_ctx->selectedEntity) g_frameStartSelection.push_back(e);
     }
     m_ctx->isPlaying = isPlaying;   // 各パネルが「Play 中は押せない」を判定するのに使う
 

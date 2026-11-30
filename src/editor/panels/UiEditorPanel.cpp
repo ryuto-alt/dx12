@@ -10,6 +10,7 @@
 #include "editor/EditorContext.h"
 #include "editor/UiEditUtil.h"
 #include "editor/UndoSystem.h"
+#include "editor/undo/ComponentEditTraits.h"   // Transform の汎用編集コマンドを禁止（TransformCommand を使う）
 #include "editor/panels/AssetBrowserPanel.h"
 #include "ui/UISystem.h"
 
@@ -466,8 +467,8 @@ void UiEditorPanel::DrawHierarchyPane(entt::registry& reg, EditorContext& ctx)
         {
             const auto* trAfter = reg.try_get<Transform>(touched[0]);
             if (trAfter && trAfter->parent != trBefore.parent)
-                composite->Add(std::make_unique<ComponentEditCommand<Transform>>(
-                    &reg, touched[0], trBefore, *trAfter, "UI Reparent"));
+                composite->Add(std::make_unique<TransformCommand>(
+                    &reg, touched[0], trBefore, *trAfter));
         }
         for (const auto& [e, before] : rectBefore)
         {

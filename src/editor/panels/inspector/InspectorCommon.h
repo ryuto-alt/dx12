@@ -20,6 +20,7 @@
 #include "gui/VirtualInputImGui.h"
 #include "editor/UiEditUtil.h"
 #include "editor/UndoSystem.h"
+#include "editor/undo/ComponentEditTraits.h"   // Transform の汎用編集コマンドを禁止（TransformCommand を使う）
 #include "editor/undo/ScriptPropertyUndo.h"   // Lua プロパティの Undo（W05-14）
 #include "editor/AssetDrop.h"
 #include "ecs/Components.h"
@@ -129,6 +130,20 @@ void FlushLuaPropDragIfStale(entt::registry& reg, EditorContext& ctx, entt::enti
 bool ScriptPicker(EditorContext& ctx, entt::entity e, const std::string& assetsDir);
 
 
+// 汎用の編集コマンドを作る。Transform だけは parent が entt の id なので TransformCommand（guid で持つ）にする
+// （ComponentEditCommand<Transform> は undo/ComponentEditTraits.h で作れなくしてある。W2-A3）。
+template<typename T>
+std::unique_ptr<IUndoCommand> MakeEditCommand(entt::registry* reg, entt::entity e, const T& before, const T& after, const char* name)
+{
+    if constexpr (std::is_same_v<T, Transform>)
+    {
+        (void)name;
+        return std::make_unique<TransformCommand>(reg, e, before, after);
+    }
+    else
+        return std::make_unique<ComponentEditCommand<T>>(reg, e, before, after, name);
+}
+
 // ── コンポーネント編集 Undo 追跡ヘルパー ──
 // 描画前に BeginEdit でスナップショットを取り、描画後に EndEdit で
 // 「即時変更 (checkbox/combo)」または「ドラッグ終了」を検出して Undo に積む
@@ -216,7 +231,7 @@ void EndEdit(entt::registry& reg, EditorContext& ctx, entt::entity e,
         {
             if (!same)
             {
-                ctx.undoSystem.PushCommand(std::make_unique<ComponentEditCommand<T>>(
+                ctx.undoSystem.PushCommand(MakeEditCommand<T>(
                     &reg, e, state.snapshot, cur, name));
             }
             return;
@@ -226,7 +241,7 @@ void EndEdit(entt::registry& reg, EditorContext& ctx, entt::entity e,
         //   ばらばらに積むと 40 灯いじった後の Ctrl+Z を 40 回押す羽目になる。
         auto composite = std::make_unique<CompositeCommand>(name);
         if (!same)
-            composite->Add(std::make_unique<ComponentEditCommand<T>>(
+            composite->Add(MakeEditCommand<T>(
                 &reg, e, state.snapshot, cur, name));
         for (const auto& [other, before] : state.othersBefore)
         {
@@ -238,7 +253,7 @@ void EndEdit(entt::registry& reg, EditorContext& ctx, entt::entity e,
             else
                 oSame = (std::memcmp(&before, &oCur, sizeof(T)) == 0);
             if (!oSame)
-                composite->Add(std::make_unique<ComponentEditCommand<T>>(
+                composite->Add(MakeEditCommand<T>(
                     &reg, other, before, oCur, name));
         }
         state.othersBefore.clear();
@@ -327,7 +342,7 @@ void SetComponentOnSelection(entt::registry& reg, EditorContext& ctx, entt::enti
         if constexpr (std::is_same_v<T, Transform>)
             after.parent = before.parent;   // 親子関係は貼り付け / リセットで変えない
         reg.get<T>(t) = after;
-        composite->Add(std::make_unique<ComponentEditCommand<T>>(&reg, t, before, after, name));
+        composite->Add(MakeEditCommand<T>(&reg, t, before, after, name));
     };
     bool primaryDone = false;
     for (entt::entity o : ctx.selectedEntities)
@@ -377,7 +392,7 @@ bool ComponentRemoveMenu(entt::registry& reg, EditorContext& ctx,
                     if constexpr (std::is_same_v<T, Transform>)
                         after.parent = before.parent;
                     r.get<T>(t) = after;
-                    out.Add(std::make_unique<ComponentEditCommand<T>>(&r, t, before, after, name));
+                    out.Add(MakeEditCommand<T>(&r, t, before, after, name));
                 }
                 else
                 {

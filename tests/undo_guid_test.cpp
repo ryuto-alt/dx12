@@ -13,6 +13,7 @@
 #include "editor/UndoCore.h"
 #include "editor/UndoSystem.h"
 #include "editor/HierarchyCommands.h"
+#include "editor/undo/ComponentEditTraits.h"
 #include "editor/undo/GuidIndex.h"
 #include "editor/undo/ScriptPropertyUndo.h"
 #include "editor/undo/UndoSelectionBridge.h"
@@ -434,6 +435,41 @@ int main()
         CHECK(reg.get<Transform>(na).position.x == 10.0f);
         CHECK(reg.get<Transform>(nb).parent == na);
         CHECK(reg.get<Transform>(na).parent == nf);
+    }
+
+    std::puts("section 3b: Transform の汎用編集コマンドは禁止（生の parent を履歴へ流さない）");
+    {
+        // ComponentEditTraits.h が UndoComponentTraits<Transform> の Capture を delete している（作ろうとするとコンパイルエラー）
+        static_assert(![]<typename T>(T*) { return requires(const Transform& t) { UndoComponentTraits<T>::Capture(t); }; }(static_cast<Transform*>(nullptr)));
+        // Transform の親の付け替えは TransformCommand（guid で持つ）。Stop で id がずれても Undo / Redo が正しい親へ戻る
+        Scene scene;
+        auto& reg = scene.GetRegistry();
+        UndoSystem undo;
+        const entt::entity p = AddPlain(scene, "P", 1.0f);
+        const entt::entity ch = AddPlain(scene, "Ch", 2.0f);
+        undo.PushCommand(std::make_unique<SpawnEntityCommand>(&scene, "", p));
+        undo.PushCommand(std::make_unique<SpawnEntityCommand>(&scene, "", ch));
+        const uint64_t ps = undo.PushSeq(), hs = undo.LastHumanEditSeq();
+        {
+            const Transform before = reg.get<Transform>(ch);
+            reg.get<Transform>(ch).parent = p;
+            undo.PushCommand(std::make_unique<TransformCommand>(&reg, ch, before, reg.get<Transform>(ch)));
+        }
+        // 親付けを積んだ状態から Play 相当（ここでは積んだ分を残す = Play の前の操作）
+        (void)ps; (void)hs;
+        const uint64_t ps2 = undo.PushSeq(), hs2 = undo.LastHumanEditSeq();
+        const std::string snap = SceneSerializer::SaveToString(scene, "", true);
+        StopWithShiftedIds(scene, snap);
+        undo.TruncateTo(ps2, hs2);
+        undo.Undo();   // 親付けを戻す
+        entt::entity nch = entt::null;
+        for (auto [e, n] : reg.view<NameTag>().each()) if (n.name == "Ch") nch = e;
+        CHECK(nch != entt::null && reg.get<Transform>(nch).parent == entt::null);
+        undo.Redo();
+        entt::entity np = entt::null;
+        for (auto [e, n] : reg.view<NameTag>().each()) if (n.name == "P") np = e;
+        for (auto [e, n] : reg.view<NameTag>().each()) if (n.name == "Ch") nch = e;
+        CHECK(np != entt::null && reg.get<Transform>(nch).parent == np);
     }
 
     std::puts("section 4: GuidIndex rebuild with 10000 entities");

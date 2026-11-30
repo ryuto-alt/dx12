@@ -547,6 +547,20 @@ void AppAccess::OnSceneEntitiesRebuilt(Application& app)
     if (app.m_scene) GuidIndex::Rebuild(app.m_scene->GetRegistry());
 }
 
+void AppAccess::OnStopRestoreUndo(Application& app, bool idsPreserved)
+{
+    OnSceneEntitiesRebuilt(app);
+    if (!app.m_editorCtx) return;
+    app.m_editorCtx->undoSystem.TruncateTo(app.m_editorCtx->playUndoSeq, app.m_editorCtx->playHumanSeq);
+    if (idsPreserved) return;
+    // 生の entt id を持つコマンド（地形 / スカルプト / 植生 / ライティング）が残っていると、ずれた id で別の物を書く。
+    // 全部 guid で引くなら残し、1 つでもあれば従来どおり履歴を捨てる。
+    if (ClearUndoIfIdBound(app.m_editorCtx->undoSystem, {"ライティング・プリセット", "3点ライト"}))
+        Logger::Warn("Stop: エンティティ id を復元できず、id で持つコマンドが履歴にあったため Undo 履歴を破棄しました");
+    else
+        Logger::Info("Stop: エンティティ id は変わりましたが、Undo 履歴は guid で引き直すので残します");
+}
+
 void AppAccess::HierarchySetOpenForTest(Application& app, entt::entity e, bool open)
 {
     if (app.m_editorLayer)
