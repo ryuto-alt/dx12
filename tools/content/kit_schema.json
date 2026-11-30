@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "uno/content_kit@1",
+  "title": "Uno Engine content kit manifest",
+  "type": "object",
+  "required": ["schema", "assets"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "uno/content_kit@1" },
+    "assets": { "type": "array", "items": { "$ref": "#/$defs/asset" } }
+  },
+  "$defs": {
+    "asset": {
+      "type": "object",
+      "required": ["id", "kind", "source", "license", "licenseEvidenceUrl", "author", "cooked", "tags"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_]{1,63}$" },
+        "kind": { "enum": ["hdri", "material", "model", "anim", "decal", "flipbook", "sfx"] },
+        "source": { "enum": ["polyhaven", "ambientcg", "quaternius", "self"] },
+        "url": { "type": "string", "pattern": "^https://[^\\s]+$" },
+        "apiId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "license": { "const": "CC0-1.0" },
+        "licenseEvidenceUrl": { "type": "string", "pattern": "^https://[^\\s]+$" },
+        "author": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "sha256Raw": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "cooked": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_./-]*$" }
+        },
+        "tags": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+        "resolution": { "type": "string", "pattern": "^[0-9]+[kK]$" },
+        "texelDensity": { "type": "number", "minimum": 0 },
+        "tris": { "type": "integer", "minimum": 0 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "source": { "const": "self" } }, "required": ["source"] },
+          "else": { "required": ["url", "apiId", "sha256Raw"] }
+        }
+      ]
+    }
+  }
+}
