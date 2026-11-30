@@ -1744,4 +1744,33 @@ enum `ParticleKind`: Glow/Fire/Smoke/Spark/Magic/Electric/Ring/Star ／ `Particl
 
 ---
 
+<!-- ==== lane-A begin ==== -->
+<!-- ==== lane-A end ==== -->
+
+<!-- ==== lane-B begin ==== -->
+## TAA v2 とリアクティブマスク（W2-BD-B2）
+
+`quality = 0`（既定）は従来の TAA と 1 命令も変わらない。`quality = 1` で compute の TAA v2（`shaders/post/TaaV2.hlsl`）になる。TAA が有効（`set_taa enabled:true`）で、速度プリパスが走るフレームから効く。
+
+| 項目 | 内容 |
+|---|---|
+| MCP `get_taa_v2` / `set_taa_v2` | `quality` / `reactiveEnabled` / `reactiveScale`（1）/ `reactiveThreshold`（0.05）/ `reactiveMax`（0.9）/ `disoccRelDepth`（0.03）/ `velFeedbackPx`（8）/ `stableGammaMin`（0.75）/ `stableFrames`（16）/ `mipBiasOffset`（-0.5）ほか。Undo 1 件 |
+| MCP `get_reactive_stats` | マスクを書いたフレーム数・pre のコピー数・解像度・VRAM・VFX の被覆を描いたか・v2 の履歴の VRAM |
+| Lua `taa.v2.get(name)` / `set(name, v)` / `setMany{}` / `names()` | 項目名は MCP と同じ |
+
+- リアクティブマスクは「TAA（v2）・TAAU・DLSS のどれか有効、主ビュー、粒子（旧系）か UnoFX の生きている粒子が 1 つ以上」のフレームだけ作る。それ以外は何も記録しない。
+  `BeforeParticles` でシーン色を R11G11B10 へ写し、`AfterTranslucent` で差分から R8 を書く（`d = max_rgb(|post-pre|) / max(max_rgb(post), 0.05)`、`r = saturate(d * reactiveScale)`、しきい値未満は 0、上限は `reactiveMax`。歪みの画素は `reactiveMax`）。
+- **半透明のメッシュ（`sortKey == 3`）はマスクに入らない**（`BeforeParticles` より前に描かれるため）。この対策は W3 の MH-7 と PI-07 で入れる。
+- DLSS には `pInBiasCurrentColorMask` を渡さない（`pInTransparencyMask` の A/B は W3 の PI-07）。
+- v2 の履歴は自前の RGBA16F 2 枚（a = 安定度）と前の線形深度 R16F 2 枚。カメラのカット・リサイズ・シーンの読み込みで `TaaPass::InvalidateHistory()` が全部捨てる。
+<!-- ==== lane-B end ==== -->
+
+<!-- ==== lane-C begin ==== -->
+<!-- ==== lane-C end ==== -->
+
+<!-- ==== lane-D begin ==== -->
+<!-- ==== lane-D end ==== -->
+
+---
+
 *このドキュメントは `src/scripting/ScriptEngine.cpp` / `src/ecs/Components.h` / `src/main.cpp` / `docs/MCP.md` および各モジュールの公開ヘッダ（`src/**/*.h`）から抽出。API を追加・変更したら本ファイルも更新すること。*

@@ -981,6 +981,31 @@ if(TARGET Renderer)
     add_test(NAME VfxGpuTests COMMAND VfxGpuTests ${DX12_REPO_ROOT}/assets/engine/vfx)
     set_tests_properties(VfxGpuTests PROPERTIES LABELS gpu TIMEOUT 120)
 endif()
+# TAA v2 の純関数（W2-BD-B2。renderer/TaauMath.h。ヘッダオンリー・GPU 不要）。
+add_executable(TaaV2MathTests taa_v2_math_test.cpp)
+target_include_directories(TaaV2MathTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(TaaV2MathTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(TaaV2MathTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME TaaV2MathTests COMMAND TaaV2MathTests)
+# ReactiveMaskGpuTests（gpu）: 本番と同じ ReactiveCopy_CS / ReactiveMask_PS で、粒子 0 個 = 全面 0、加算の粒子 1 つの被覆が面積の ±20%、
+# 濃いフォグで粒子の無い領域が 0、歪みの画素が reactiveMax になることを確かめる。GPU が無ければ SKIP。
+if(TARGET Renderer)
+    add_executable(ReactiveMaskGpuTests reactive_mask_gpu_test.cpp)
+    target_include_directories(ReactiveMaskGpuTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(ReactiveMaskGpuTests PRIVATE Renderer Microsoft::DirectXMath)
+    target_compile_definitions(ReactiveMaskGpuTests PRIVATE DX12E_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/")
+    if(TARGET Shaders)
+        add_dependencies(ReactiveMaskGpuTests Shaders)
+    endif()
+    if(MSVC)
+        target_compile_options(ReactiveMaskGpuTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(ReactiveMaskGpuTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME ReactiveMaskGpuTests COMMAND ReactiveMaskGpuTests)
+    set_tests_properties(ReactiveMaskGpuTests PROPERTIES LABELS gpu TIMEOUT 120)
+endif()
 # 起動画面 Graphite Gauge の描画器（W1-BD3）: 段階 L/M/S・工程の対応・トークンの一致・キーフレーム 10 枚 x DPI 3 種のゴールデン・
 # 参照画像との SSIM・WARP の描画時間・黄の予算・スキップ。窓は作らない（D3D11 の WARP + D2D のオフスクリーン）。
 # ゴールデンの更新: SplashGaugeRendererTests <repo-root> --update-golden

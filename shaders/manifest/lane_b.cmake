@@ -13,6 +13,10 @@ uno_shader(NAME VfxCurlProbe_CS FILE vfx/VfxCurlProbe.hlsl ENTRY CSProbe PROFILE
 uno_shader(NAME VfxSpriteDraw_VS FILE vfx/VfxSpriteDraw.hlsl ENTRY VSMain PROFILE vs_6_6 NEW)
 uno_shader(NAME VfxSpriteDraw_PS FILE vfx/VfxSpriteDraw.hlsl ENTRY PSMain PROFILE ps_6_6 NEW)
 uno_shader(NAME VfxFlipbookProbe_CS FILE vfx/VfxFlipbookProbe.hlsl ENTRY CSProbe PROFILE cs_6_6 NEW)
+# TAA v2 とリアクティブマスク（W2-BD-B2）。TAA.hlsl（V1）は変えない。
+uno_shader(NAME TaaV2_CS          FILE post/TaaV2.hlsl         ENTRY CSResolve PROFILE cs_6_6 NEW)
+uno_shader(NAME ReactiveCopy_CS   FILE post/ReactiveCopy.hlsl  ENTRY CSCopy    PROFILE cs_6_6 NEW)
+uno_shader(NAME ReactiveMask_PS   FILE post/ReactiveMask.hlsl  ENTRY PSMain    PROFILE ps_6_6 NEW)
 # ==== lane-B:shaders end ====
 
 # ==== lane-B:bs begin ====

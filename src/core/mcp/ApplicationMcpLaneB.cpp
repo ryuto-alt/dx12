@@ -17,6 +17,11 @@
 #include "ecs/components/VfxComponent.h"
 #include "editor/UndoSystem.h"
 #include "renderer/QualityPreset.h"
+#include "renderer/ReactiveMaskFeature.h"
+#include "renderer/TaaPass.h"
+#include "renderer/ParticleSystem.h"
+#include "graphics/DescriptorHeap.h"
+#include "graphics/RenderTarget.h"
 #include "renderer/vfx/VfxAsset.h"
 #include "renderer/vfx/VfxRuntime.h"
 
@@ -67,6 +72,16 @@ nlohmann::json VfxStatsJson()
         j["list"].push_back({ {"entity", s.entity}, {"emitter", s.emitter}, {"cap", s.cap}, {"spawned", s.spawned},
                               {"alive", s.alive}, {"time", s.time}, {"paused", s.paused}, {"finished", s.finished} });
     return j;
+}
+
+nlohmann::json TaaV2Json(const TaaV2& v)
+{
+    return { {"quality", v.quality}, {"reactiveEnabled", v.reactiveEnabled}, {"rcasEnabled", v.rcasEnabled},
+             {"disocclusionMode", v.disocclusionMode}, {"reactiveScale", v.reactiveScale},
+             {"reactiveThreshold", v.reactiveThreshold}, {"reactiveMax", v.reactiveMax},
+             {"disoccRelDepth", v.disoccRelDepth}, {"velFeedbackPx", v.velFeedbackPx},
+             {"stableGammaMin", v.stableGammaMin}, {"stableFrames", v.stableFrames},
+             {"mipBiasOffset", v.mipBiasOffset}, {"taauScale", v.taauScale}, {"rcasSharpness", v.rcasSharpness} };
 }
 } // namespace
 
@@ -129,6 +144,7 @@ void AppAccess::VfxBindHost(Application& app)
 void AppAccess::VfxTick(Application& app)
 {
     vfx::Runtime& rt = vfx::Runtime::Get();
+    ReactiveBindHost(app);                 // W2-BD-B2: リアクティブマスクの問い合わせ口（初回だけ結線）
     if (!rt.HasHost()) VfxBindHost(app);   // 起動時の結線（MCP の初回コマンドを待たない）
     rt.SetTickDriven(true);
     // 保留中の配置は、フレームの更新（コマンド記録の外）で消化する
@@ -341,7 +357,103 @@ void Application::RegisterMcpLaneBMethods()
             resp["result"] = VfxStatsJson();
         });
 
+    // ---- W2-BD-B2: TAA v2 / リアクティブマスク ----
+    McpDefine("get_taa_v2", "", DX12E_MCP_HANDLER
+        {
+            resp["ok"] = true;
+            resp["result"] = TaaV2Json(m_scene->GetTaaSettings().v2);
+        });
+
+    McpDefine("set_taa_v2", "disoccRelDepth:any,disocclusionMode:any,mipBiasOffset:any,quality:any,rcasEnabled:any,rcasSharpness:any,"
+              "reactiveEnabled:any,reactiveMax:any,reactiveScale:any,reactiveThreshold:any,stableFrames:any,stableGammaMin:any,"
+              "taauScale:any,velFeedbackPx:any", DX12E_MCP_HANDLER
+        {
+            TaaV2 v = m_scene->GetTaaSettings().v2;
+            auto boolParam = [&](const char* k, bool& dst)
+            {
+                if (!params.contains(k)) return;
+                if (!params[k].is_boolean()) throw McpError(McpErr::InvalidParam, std::string(k) + " must be a bool", "true か false を渡す");
+                dst = params[k].get<bool>();
+            };
+            boolParam("reactiveEnabled", v.reactiveEnabled);
+            boolParam("rcasEnabled", v.rcasEnabled);
+            v.quality          = static_cast<u8>(McpIntParam(params, "quality", v.quality, 0, 1));
+            v.disocclusionMode = static_cast<u8>(McpIntParam(params, "disocclusionMode", v.disocclusionMode, 0, 1));
+            v.reactiveScale     = McpFloatParam(params, "reactiveScale",     v.reactiveScale,     0.0f, 16.0f);
+            v.reactiveThreshold = McpFloatParam(params, "reactiveThreshold", v.reactiveThreshold, 0.0f, 1.0f);
+            v.reactiveMax       = McpFloatParam(params, "reactiveMax",       v.reactiveMax,       0.0f, 1.0f);
+            v.disoccRelDepth    = McpFloatParam(params, "disoccRelDepth",    v.disoccRelDepth,    0.0f, 1.0f);
+            v.velFeedbackPx     = McpFloatParam(params, "velFeedbackPx",     v.velFeedbackPx,     0.1f, 256.0f);
+            v.stableGammaMin    = McpFloatParam(params, "stableGammaMin",    v.stableGammaMin,    0.1f, 4.0f);
+            v.stableFrames      = McpFloatParam(params, "stableFrames",      v.stableFrames,      1.0f, 256.0f);
+            v.mipBiasOffset     = McpFloatParam(params, "mipBiasOffset",     v.mipBiasOffset,     -2.0f, 1.0f);
+            v.taauScale         = McpFloatParam(params, "taauScale",         v.taauScale,         0.33f, 1.0f);
+            v.rcasSharpness     = McpFloatParam(params, "rcasSharpness",     v.rcasSharpness,     0.0f, 2.0f);
+            const bool qualityChanged = v.quality != m_scene->GetTaaSettings().v2.quality;
+            m_scene->GetTaaSettings().v2 = v;
+            if (qualityChanged) InvalidateTemporalHistory(/*includeDdgi*/ false);   // v1 <-> v2 で履歴の中身が違う
+            resp["ok"] = true;
+            resp["result"] = TaaV2Json(v);
+            resp["result"]["note"] = "quality=1 の v2 は TAA が有効（dx12_set_taa enabled:true）で、速度プリパスが走るフレームから効く。反映は次のフレームから";
+        });
+
+    McpDefine("get_reactive_stats", "", DX12E_MCP_HANDLER
+        {
+            const ReactiveStats st = ReactiveMaskFeature::Stats();
+            const TaaV2& v = m_scene->GetTaaSettings().v2;
+            resp["ok"] = true;
+            resp["result"] = { {"quality", v.quality}, {"reactiveEnabled", v.reactiveEnabled},
+                               {"recordedFrames", st.recordedFrames}, {"copyRecorded", st.copyRecorded},
+                               {"width", st.width}, {"height", st.height}, {"vramBytes", st.vramBytes},
+                               {"coverageDrawn", st.coverageDrawn},
+                               {"v2HistoryActive", m_taaPass ? m_taaPass->V2Active() : false},
+                               {"v2HistoryVramBytes", m_taaPass ? m_taaPass->V2VramBytes() : u64(0)},
+                               {"particleDrawCount", AppAccess::ParticleDrawCount(*this)} };
+        });
+
     AppAccess::BsRegisterMcp(*this);   // W2-BD-B4: get/set_startup_sound_mode（定義は lane-B:bs ブロック）
+}
+
+// ---- W2-BD-B2: リアクティブマスク / TAA v2 の口 ----
+TaaPass* AppAccess::TaaPassOf(Application& app) { return app.m_taaPass.get(); }
+
+int AppAccess::ParticleDrawCount(const Application& app)
+{
+    int n = app.m_particleSystem ? app.m_particleSystem->AliveCount() : 0;
+    n += static_cast<int>(vfx::Runtime::Get().GetStats().poolUsed);   // UnoFX の生きている粒子（数フレーム遅れ）
+    return n;
+}
+
+bool AppAccess::DistortionSrv(const Application& app, D3D12_GPU_DESCRIPTOR_HANDLE& out)
+{
+    if (!app.m_distortRT || !app.m_srvHeap || !app.m_particleSystem || !app.m_particleSystem->HasDistortion()) return false;
+    out = app.m_srvHeap->GetGpuHandle(app.m_distortRT->GetSrvIndex());
+    return true;
+}
+
+void AppAccess::ReactiveBindHost(Application& app)
+{
+    static const Application* s_bound = nullptr;
+    if (s_bound == &app) return;
+    s_bound = &app;
+    ReactiveHost h;
+    h.user = &app;
+    h.query = [](void* u, ReactiveFrame& f) -> bool
+    {
+        Application* a = static_cast<Application*>(u);
+        if (!a->m_scene || !a->m_taaPass || !a->m_camera) return false;
+        const TaaSettings& t = a->m_scene->GetTaaSettings();
+        f.taaEnabled = t.enabled && a->m_taaPass->IsReady() && !a->m_camera->IsOrthographic()
+                    && !(a->m_editorCtx && a->m_editorCtx->view2D);
+        f.dlss = a->m_dlssThisFrame;
+        f.taau = AppAccess::TaauWanted(*a);
+        f.v2 = t.v2;
+        f.taa = a->m_taaPass.get();
+        f.particlesAlive = AppAccess::ParticleDrawCount(*a) > 0;
+        f.distortDrawn = AppAccess::DistortionSrv(*a, f.distortSrv);
+        return true;
+    };
+    SetReactiveHost(h);
 }
 
 uint64_t AppAccess::ModelThumbHandle(Application& app, const std::string& path)
