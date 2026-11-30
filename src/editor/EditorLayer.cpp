@@ -2,6 +2,7 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
+#include "editor/UiWidgetsGg.h"
 #include "editor/UiTokens.h"
 #include <directx/d3d12.h>
 #include <wrl/client.h>

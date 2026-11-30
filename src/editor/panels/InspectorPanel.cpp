@@ -1,4 +1,5 @@
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/UiTokens.h"
 #include "editor/panels/inspector/InspectorEditOps.h"
 #include "editor/WindowIdMigrate.h"
 

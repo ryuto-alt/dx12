@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/PropertyGrid.h"   // フェーズ 1b: キーの数値編集を pg:: 2 カラムへ
 #include "editor/panels/AnimationEditorPanel.h"
 
@@ -718,7 +719,7 @@ void AnimationEditorPanel::DrawTimeline(entt::registry& reg, EditorContext& /*ct
         const ImU32 lineCol = ui::tok::U(ui::tok::K::TlPlayhead);
         if (theme::CurrentSpec().gg)
         {
-            NeedlePlayhead(dl, x, origin.y, origin.y + rowsH, ui::PxF(2.0f), headCol);
+            NeedlePlayhead(dl, x, origin.y, origin.y + rowsH, theme::AccentPx(), headCol);
         }
         else
         {

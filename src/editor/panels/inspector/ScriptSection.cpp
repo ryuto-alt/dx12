@@ -1,6 +1,7 @@
 // インスペクターの Lua スクリプトの節（W2-A8a。InspectorPanel.cpp の無名名前空間にあった LuaScript の描画と、プロパティの Undo の道具を移した）。
 // 本体は移す前のまま。ScriptPropertyUndo.* の呼び出しもここ。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/UiTokens.h"
 
 namespace
 {

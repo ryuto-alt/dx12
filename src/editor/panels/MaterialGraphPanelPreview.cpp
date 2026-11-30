@@ -9,6 +9,7 @@
 //            └ 構造の変更: 250 ms のデバウンス → CompileResult を送る（PreviewLite の変種をワーカーが DXC + PSO）→ 旧版のまま描き続け、出来たら差し替え
 //          描画（RenderGpu）: プレビュー RT（512 固定のうち pixels x pixels）→ 表示テクスチャ（ACES + ガンマ）/ サムネイルのアトラス（64px タイル）
 #include "editor/panels/MaterialGraphPanelInternal.h"
+#include "editor/UiTokens.h"
 
 #include <nlohmann/json.hpp>
 

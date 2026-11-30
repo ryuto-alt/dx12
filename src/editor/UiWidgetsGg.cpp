@@ -1,8 +1,10 @@
-// Graphite Gauge の新しい部品の本体（W2-A9 / GG-5。宣言は UiWidgets.h の「W2-A1: GG の新しい部品」の節、仕様は GG §4.2 / 4.4 / 4.5 / 4.8 / 4.9 / 4.14 / 4.17 / 5.3）。
+// Graphite Gauge の新しい部品の本体（W2-A9 / GG-5。宣言は UiWidgets.h（と UiWidgetsGg.h）の「W2-A1: GG の新しい部品」の節、仕様は GG §4.2 / 4.4 / 4.5 / 4.8 / 4.9 / 4.14 / 4.17 / 5.3）。
 //   UiWidgets.cpp（A9b / A10 が同時に触る）と分けた別 TU。
 //   ★旧テーマ（th::Spec::gg == nullptr）では、どの部品も今の ImGui の素の描画をそのまま呼ぶ（旧 UI のビット一致）。
 //   ★寸法は gg::GgLayout / GgDeco、時間と曲線は ui::anim::dur（motion トークン）から読む。C++ に数値を書かない（論理 px の既定の組み立てだけは Px を通す）。
 #include "editor/UiWidgets.h"
+#include "editor/UiWidgetsGg.h"
+#include "editor/UiTokens.h"
 #include "editor/UiMotion.h"
 #include "editor/ThemeGraphite.gen.h"
 
@@ -32,6 +34,10 @@ ImU32 ColA(const ImVec4& c, float a) { return ImGui::GetColorU32(ImVec4(c.x, c.y
 const th::gg::GgSpec* Gg() { return th::CurrentSpec().gg; }
 const th::Palette& Pal() { return th::CurrentSpec().pal; }
 float Lx(int logical) { return Px(static_cast<float>(logical)); }   // gg の論理 px（int）→ 物理 px
+// 旧テーマ（Graphite 以外）の従来値。Graphite は gg のトークンから引くので、これは旧テーマの見た目を変えないためだけに残す
+constexpr float kLegacyTooltipW = 360.0f;
+constexpr float kLegacyConfirmWrapW = 380.0f;
+constexpr float kLegacyConfirmBtnW = 104.0f;
 } // namespace
 
 // ===========================================================================
@@ -78,7 +84,7 @@ void AxisTag(ImDrawList* dl, ImVec2 mn, ImVec2 mx, int axis, bool drag)
     const float w = Lx(g->layout.axisTagW);
     const float bar = std::max(th::HairPx(), th::AccentPx());
     const float r = ImGui::GetStyle().FrameRounding;
-    if (drag) dl->AddRectFilled(mn, ImVec2(mn.x + w, mx.y), ColA(c, 0.18f), r, ImDrawFlags_RoundCornersLeft);
+    if (drag) dl->AddRectFilled(mn, ImVec2(mn.x + w, mx.y), ColA(c, g->deco.scaleMajorAlpha), r, ImDrawFlags_RoundCornersLeft);
     dl->AddRectFilled(mn, ImVec2(mn.x + bar, mx.y), Col(c), r, ImDrawFlags_RoundCornersLeft);
     static const char kNames[4][2] = { "X", "Y", "Z", "W" };
     const char* t = kNames[axis < 0 ? 0 : (axis > 3 ? 3 : axis)];
@@ -246,13 +252,12 @@ void RichTooltip(const TooltipDesc& d)
     const th::Palette& p = Pal();
     if (g)
     {
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, Px(5.0f));
         ImGui::PushStyleColor(ImGuiCol_PopupBg, p.popupBg);
         ImGui::PushStyleColor(ImGuiCol_Border, p.borderStrong);
     }
     if (ImGui::BeginTooltip())
     {
-        ImGui::PushTextWrapPos(g ? Lx(g->layout.tooltipMaxW) : Px(360.0f));
+        ImGui::PushTextWrapPos(g ? Lx(g->layout.tooltipMaxW) : Px(kLegacyTooltipW));
         if (d.title) { PushBold(); ImGui::TextUnformatted(d.title); PopBold(); }
         if (d.body)
         {
@@ -287,7 +292,6 @@ void RichTooltip(const TooltipDesc& d)
     if (g)
     {
         ImGui::PopStyleColor(2);
-        ImGui::PopStyleVar();
     }
 }
 
@@ -304,6 +308,8 @@ struct ScrimState
     float   factor = 0.0f;  // 0..1（1 = トークンの最大）
 };
 ScrimState g_scrim;
+bool g_modalCalled = false;   // このフレームに BeginModal（Graphite）が窓を開いたか
+ImVec4 g_dimSaved;            // ImGui の暗幕の元の色（BeginModal のフレームだけ透明にするため）
 
 // 暗幕の窓を 1 枚描く。overlay が null のとき（閉じた後のフェード）は main viewport に全面で描き、表示順の調整はしない。
 bool DrawScrim(ImGuiWindow* overlay, float factor, bool palette)
@@ -350,6 +356,19 @@ float ModalScrimFactor() { return g_scrim.factor; }
 void ModalScrimTick()
 {
     static const ImGuiID kScrimKey = ImHashStr("##uiModalScrim");
+    // ImGui 自身の暗幕は EndFrame で描かれる。BeginModal が暗幕を持つフレームだけ透明にし、持たない（素の BeginPopupModal の）フレームは元の色へ戻す。
+    {
+        ImVec4& dim = ImGui::GetStyle().Colors[ImGuiCol_ModalWindowDimBg];
+        if (Gg() && g_modalCalled)
+        {
+            if (dim.w != 0.0f) { g_dimSaved = dim; dim = ImVec4(); }
+        }
+        else if (dim.w == 0.0f && g_dimSaved.w > 0.0f)
+        {
+            dim = g_dimSaved;
+        }
+        g_modalCalled = false;
+    }
     if (!Gg() || g_scrim.active == 0) return;
     if (ImGui::IsPopupOpen(g_scrim.popupId, ImGuiPopupFlags_None)) return;   // 開いている間は BeginModal が駆動する
     const float f = anim::Animate(kScrimKey, 0.0f, anim::dur::kPaletteOut);
@@ -385,10 +404,9 @@ bool BeginModal(const char* id, ImGuiWindowFlags flags, ModalKind kind)
         ImGui::SetNextWindowPos(ImVec2(vp->GetCenter().x, vp->Pos.y + Lx(L.modalTop)), ImGuiCond_Appearing, ImVec2(0.5f, 0.0f));
         ImGui::SetNextWindowSizeConstraints(ImVec2(Lx(L.modalMinW), 0.0f), ImVec2(Lx(L.modalMaxW), FLT_MAX));
         const float a = anim::Animate(ImGui::GetID("##uiModalIn"), open ? 1.0f : 0.0f, anim::dur::kPaletteIn);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, Px(5.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, th::HairPx());
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * a);
-        pushedVars = 3;
+        pushedVars = 2;
         ImGui::PushStyleColor(ImGuiCol_PopupBg, Pal().popupBg);
         ImGui::PushStyleColor(ImGuiCol_Border, Pal().borderStrong);
         pushedCols = 2;
@@ -397,6 +415,7 @@ bool BeginModal(const char* id, ImGuiWindowFlags flags, ModalKind kind)
     if (pushedCols) ImGui::PopStyleColor(pushedCols);
     if (pushedVars) ImGui::PopStyleVar(pushedVars);
 
+    if (shown) g_modalCalled = true;
     if (shown) DrawScrim(ImGui::GetCurrentWindow(), factor, kind == ModalKind::Palette);
     return shown;
 }
@@ -422,19 +441,20 @@ ConfirmResult ConfirmModal(const char* id, const ConfirmDesc& d)
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const float minorStep = Lx(g->deco.scaleMinorStep), majorStep = Lx(g->deco.scaleMajorStep);
         const float hair = th::HairPx();
+        const float gap = ImGui::GetStyle().ItemSpacing.y;   // 主尺の上下の余白（スタイルの行間 = gg の itemSpacingY）
         for (float x = 0.0f; x < w; x += minorStep)
         {
             const bool major = std::fmod(x + 0.5f, majorStep) < minorStep * 0.5f;
             const float h = Lx(major ? g->deco.scaleMajorH : g->deco.scaleMinorH);
-            dl->AddRectFilled(ImVec2(a.x + std::floor(x), a.y + Px(2.0f)), ImVec2(a.x + std::floor(x) + hair, a.y + Px(2.0f) + h),
+            dl->AddRectFilled(ImVec2(a.x + std::floor(x), a.y + gap), ImVec2(a.x + std::floor(x) + hair, a.y + gap + h),
                               Col(major ? g->chrome.tickMajor : g->chrome.tickMinor));
         }
-        ImGui::Dummy(ImVec2(w, Px(2.0f) + Lx(g->deco.scaleMajorH) + Px(6.0f)));
+        ImGui::Dummy(ImVec2(w, gap + Lx(g->deco.scaleMajorH) + gap));
     }
     if (d.body)
     {
         ImGui::PushStyleColor(ImGuiCol_Text, p.textMid);
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + (g ? Lx(g->layout.modalMinW) - Px(24.0f) : Px(380.0f)));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + (g ? Lx(g->layout.modalMinW) - ImGui::GetStyle().WindowPadding.x * 2.0f : Px(kLegacyConfirmWrapW)));
         ImGui::TextUnformatted(d.body);
         ImGui::PopTextWrapPos();
         ImGui::PopStyleColor();
@@ -454,7 +474,7 @@ ConfirmResult ConfirmModal(const char* id, const ConfirmDesc& d)
     ImGui::TextUnformatted("Esc \xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab  \xc2\xb7  Tab \xe7\xa7\xbb\xe5\x8b\x95");
     ImGui::PopStyleColor();
     ImGui::SameLine();
-    const float btnW = Px(104.0f);
+    const float btnW = g ? Lx(g->layout.modalMinW) / 4.0f : Px(kLegacyConfirmBtnW);   // 下の 2 つのボタンで幅の半分
     const float right = ImGui::GetContentRegionMax().x;
     ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right - btnW * 2.0f - ImGui::GetStyle().ItemSpacing.x));
     const bool cancel = ImGui::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", ImVec2(btnW, 0.0f));   // キャンセル

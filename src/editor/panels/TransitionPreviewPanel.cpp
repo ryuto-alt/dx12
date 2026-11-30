@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/PropertyGrid.h"   // フェーズ 1b: 再生設定を pg:: 2 カラムへ
 #include "editor/panels/TransitionPreviewPanel.h"
 #include "editor/EditorContext.h"

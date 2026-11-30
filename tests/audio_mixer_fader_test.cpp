@@ -44,6 +44,9 @@ int main()
     CHECK(Near(FaderToVolume(1.0f, 0.5f), 2.0f));
     CHECK(Near(FaderToVolume(0.8f, 1.0f), 0.8f));
     CHECK(Near(FaderToVolume(0.8f, 0.0f), 0.8f));
+    CHECK(Near(FaderToVolume(2.0f, 0.1f), kFaderMax));   // 補正が小さくても従来の範囲（0..2）を超えない
+    CHECK(Near(FaderToVolume(-1.0f, 1.0f), 0.0f));
+    CHECK(!FaderEditable(true, 1.0f) && !FaderEditable(false, 0.0f) && FaderEditable(false, 1.0f));
 
     // 保存 → 開き直し（別の保存先ファイルを読み直す）
     {

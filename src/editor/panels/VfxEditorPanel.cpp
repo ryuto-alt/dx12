@@ -1,4 +1,6 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiWidgetsGg.h"
+#include "editor/UiTokens.h"
 #include "editor/PropertyGrid.h"   // pg:: 2 カラム（フェーズ 1b: 生の ImGui フォームをインスペクタと同じ見た目へ）
 #include "editor/panels/VfxEditorPanel.h"
 #include "core/AtomicFileJson.h"
@@ -762,13 +764,12 @@ void VfxEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const
         ImGui::OpenPopup("レイヤー 0 を置き換えます###VfxReplaceLayer0Popup");
         m_openReplaceConfirm = false;
     }
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ui::BeginModal("レイヤー 0 を置き換えます###VfxReplaceLayer0Popup", ImGuiWindowFlags_AlwaysAutoResize))
+    // GG の確認の語彙（題 + 主尺 + 本文 + Esc / Tab の案内 + 破壊的は取り消しが先にフォーカス）。W2-A9
+    const ui::ConfirmDesc replaceDesc{ "レイヤー 0 を置き換えます", "選択中の放出器のレイヤー 0 を、このアセットの内容で置き換えます。", "置き換え",
+                                       "Ctrl+Z で元に戻せます。残したいときは「レイヤーとして追加」を使ってください。", true };
+    const ui::ConfirmResult replaceRes = ui::ConfirmModal("レイヤー 0 を置き換えます###VfxReplaceLayer0Popup", replaceDesc);
     {
-        ImGui::TextUnformatted("選択中の放出器のレイヤー 0 を、このアセットの内容で置き換えます。");
-        ImGui::TextDisabled("Ctrl+Z で元に戻せます。残したいときは「レイヤーとして追加」を使ってください。");
-        ImGui::Spacing();
-        if (ui::DangerButton("置き換え", ui::Px(120.0f, 0.0f)))
+        if (replaceRes == ui::ConfirmResult::Confirm)
         {
             // 確認中に選択が変わっても、確認を出した相手に適用する
             // シーンが入れ替わっていたら（別レジストリ、または同じ id の別の放出器）適用せず閉じる
@@ -784,15 +785,11 @@ void VfxEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const
                 m_statusFlash = 3.0f;
             }
             m_confirmEntity = entt::null; m_confirmReg = nullptr; m_confirmBefore = ParticleEmitter{};
-            ImGui::CloseCurrentPopup();
         }
-        ImGui::SameLine();
-        if (ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        else if (replaceRes == ui::ConfirmResult::Cancel)
         {
             m_confirmEntity = entt::null; m_confirmReg = nullptr; m_confirmBefore = ParticleEmitter{};
-            ImGui::CloseCurrentPopup();
         }
-        ImGui::EndPopup();
     }
 
     ImGui::EndChild();

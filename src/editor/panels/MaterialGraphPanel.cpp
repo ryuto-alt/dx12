@@ -5,6 +5,7 @@
 #include "editor/EditorIcons.h"
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
+#include "editor/UiWidgetsGg.h"
 #include "editor/panels/AssetBrowserPanel.h"
 #include "editor/panels/MaterialGraphPanelInternal.h"
 #include "gui/VirtualInputImGui.h"

@@ -298,7 +298,10 @@ bool IsLineishCallName(const std::string& name)
 {
     std::string l;
     for (char c : name) l.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-    if (l.rfind("needle", 0) == 0 || l.find("filled") != std::string::npos) return false;
+    // 正規の入口 deco::Needle / NeedleBar だけを除く。名前が Needle で始まるローカルのラッパー（NeedleRect / NeedleGlow 等）は
+    // 中で生の AddRect 等へ流すだけなので、呼び出しを数える（名前で lint を逃れない）。
+    if (l == "needle" || l == "needlebar" || l.find("filled") != std::string::npos) return false;
+    if (l.rfind("needle", 0) == 0) return true;
     static const char* kExact[] = { "addrect", "addcircle", "addtriangle", "addquad", "addngon", "addbeziercubic", "addbezierquadratic", "addpolyline", "pathstroke" };
     for (const char* e : kExact) if (l == e) return true;
     static const char* kSub[] = { "line", "edge", "stroke", "glow", "border" };
@@ -345,9 +348,9 @@ int CountAccentLineCalls(const std::string& s, std::vector<int>* lines = nullptr
                     else break;
                 }
                 const bool isDef = k < s.size() && s[k] == '{';
-                if (id.rfind("Needle", 0) == 0)
+                if (isDef && id.rfind("Needle", 0) == 0)
                 {
-                    if (isDef) { i = MatchBrace(s, k); continue; }   // deco::Needle の本体は数えない
+                    i = MatchBrace(s, k); continue;   // Needle* の本体は数えない（呼び出し側で数える）
                 }
                 else if (!isDef && IsLineishCallName(id))
                 {

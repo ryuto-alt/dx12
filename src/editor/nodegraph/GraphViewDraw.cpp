@@ -2,6 +2,7 @@
 // 色は GraphTokens（theme:: 由来）だけ。寸法は GraphLayout の論理単位 × (zoom * dpi)。
 
 #include "editor/nodegraph/GraphView.h"
+#include "editor/UiTokens.h"
 
 #include "editor/UiWidgets.h"
 #include "editor/nodegraph/GraphTextQuant.h"

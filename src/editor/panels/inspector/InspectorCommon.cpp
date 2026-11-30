@@ -1,5 +1,7 @@
 // インスペクターの節で共有する部品の本体（W2-A8a。InspectorPanel.cpp の無名名前空間にあったものを移した）。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/UiWidgetsGg.h"
+#include "editor/UiTokens.h"
 
 namespace dx12e
 {

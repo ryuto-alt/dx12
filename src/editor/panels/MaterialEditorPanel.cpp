@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/panels/MaterialEditorPanel.h"
 #include "editor/EditorContext.h"
 #include "editor/panels/AssetBrowserPanel.h"

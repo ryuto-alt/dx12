@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/PropertyGrid.h"   // フェーズ 1b: シーケンスのプロパティを pg:: 2 カラムへ
 #include "editor/panels/SpriteSheetEditorPanel.h"
 

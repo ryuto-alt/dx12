@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/UiMotion.h"
 #include "editor/EditorChromeLogic.h"
 #include "editor/ThemeGraphite.gen.h"   // GgLayout の寸法（progressH 等）だけ読む
@@ -790,6 +791,8 @@ bool SectionHeader(const char* label, const char* glyph, const ImVec4* tint, ImG
 
 bool CollapsingHeader(const char* label, ImGuiTreeNodeFlags flags)
 {
+    // 旧テーマは素の ImGui のまま（見た目を変えない。O2 が承認したのはグリッドの差分だけ）。Graphite だけ GG の見出しにする
+    if (!th::CurrentSpec().gg) return ImGui::CollapsingHeader(label, flags);
     return SectionHeader(label, nullptr, nullptr, flags);
 }
 

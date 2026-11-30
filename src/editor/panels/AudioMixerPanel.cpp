@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/panels/AudioMixerPanel.h"
 
 #include "audio/AudioSystem.h"
@@ -85,14 +86,18 @@ void RenderBusStrips(AudioSystem& a)
         ImGui::SameLine(0.0f, ui::Px(4.0f));
         // つまみは表示の dB（実効ゲイン）と同じ値で置く。−99.9 dB（実効 0）なら最小（BUG-40）
         float vol = FaderPosition(b.effectiveGain);
+        const bool editable = FaderEditable(b.muted, b.snapshotGain);
+        if (!editable) ImGui::BeginDisabled();
         if (ImGui::VSliderFloat("##fader", ImVec2(ui::Px(22.0f), meterH), &vol, 0.0f, kFaderMax, ""))
         {
             const float v = FaderToVolume(vol, b.snapshotGain);
             a.SetBusVolume(b.name, v);
             prefs::SetFloat(FaderPrefKey(b.name).c_str(), v);
         }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("音量 %.2f（%.1f dB）\nスナップショット補正 ×%.2f / 実効 ×%.2f",
+        if (!editable) ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s音量 %.2f（%.1f dB）\nスナップショット補正 ×%.2f / 実効 ×%.2f",
+                              editable ? "" : "（ミュート中 / スナップショット補正 0 のため操作できません）\n",
                               b.volume, audio::LinearToDb(b.volume), b.snapshotGain, b.effectiveGain);
         if (ImGui::IsItemClicked(ImGuiMouseButton_Right))   // 右クリックで 0dB
         {
@@ -267,13 +272,16 @@ void RenderAudioMixerPanel(AudioSystem* audio, EditorContext& ctx)
                             ss.audioSecondsDecoded > 0.0 ? ss.decodeMs / ss.audioSecondsDecoded : 0.0);
     ImGui::TextDisabled("フェーダーの値はエディタの設定に保存され、開き直しても戻ります（Play 中は Lua の setBusVolume と同じ値）");
 
-    // 保存済みのフェーダーの値を、この窓を最初に出したときに 1 回だけ戻す（BUG-40）
-    static bool s_restored = false;
-    if (!s_restored)
+    // 保存済みのフェーダーの値を、バスごとに「そのバスを最初に見たとき」1 回だけ戻す（BUG-40）。
+    // バスが後から登録される / AudioSystem が作り直される場合に備えて、AudioSystem のインスタンスごとに覚える。
     {
-        s_restored = true;
+        static const AudioSystem* s_owner = nullptr;
+        static std::vector<std::string> s_restoredBuses;
+        if (s_owner != &a) { s_owner = &a; s_restoredBuses.clear(); }
         for (const auto& b : a.GetBuses())
         {
+            if (std::find(s_restoredBuses.begin(), s_restoredBuses.end(), b.name) != s_restoredBuses.end()) continue;
+            s_restoredBuses.push_back(b.name);
             const std::string key = FaderPrefKey(b.name);
             if (prefs::Has(key.c_str())) a.SetBusVolume(b.name, prefs::GetFloat(key.c_str(), b.volume));
         }

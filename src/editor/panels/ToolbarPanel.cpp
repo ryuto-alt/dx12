@@ -1,4 +1,5 @@
 #include "editor/panels/ToolbarPanel.h"
+#include "editor/UiTokens.h"
 #include "gui/UiVersionText.h"
 #include "core/VirtualGuard.h"
 #include "gui/VirtualInputImGui.h"   // dx12_imgui_find 用アンカー   // 仮想入力モード中は ShellExecute / ダイアログを実行しない
@@ -6,6 +7,7 @@
 #include "editor/EditorTheme.h"
 #include "editor/EditorChrome.h"   // 計器のクロム（W1-A7）
 #include "editor/UiWidgets.h"
+#include "editor/UiWidgetsGg.h"
 #include "editor/UiMotion.h"      // アクティブツールの下線のスライド（kToolUnderline）
 #include "editor/EditorCommands.h"   // メニュー/ショートカットはコマンド表から描く
 #include "editor/ToolWindows.h"      // ツール窓レジストリ（表示 / ツール / 窓▾ の共通の表）

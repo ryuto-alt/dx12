@@ -39,7 +39,9 @@
 #include "editor/InspectorLogic.h"
 #include "editor/InspectorSectionRegistry.h"
 #include "editor/UiMotion.h"
+#include "gui/UiClock.h"
 #include "editor/UiWidgets.h"
+#include "editor/UiWidgetsGg.h"
 #include "editor/EditorChrome.h"
 #include "editor/ThemeGraphite.gen.h"
 #include "ecs/Components.h"
@@ -2499,10 +2501,11 @@ void T_InspectorRegistrySections(ImGuiTestContext* ctx)
     ctx->Yield(6);
 }
 
-// W2-A9 / GG §5.3: モーダル（コマンドパレット）の暗幕は ui::BeginOverlayScrim が描き、scrimIn（120ms）で最大に、
-//   閉じて paletteOut（90ms）で 0 になる。旧テーマは ImGui 自身の暗幕のままで、この部品は何も描かない。
-//   時刻は ui::clock（--ui-deterministic ではフレーム番号 × 1/60 秒）。動きを使わないとき（決定論 / --background）は即時なので、
-//   「最大までのフレーム数」は上限（時間のトークン ÷ フレーム + 余裕）以内であることを確かめる。
+// W2-A9 / GG §5.3: モーダルの暗幕は ui::BeginOverlayScrim が描き、scrimIn（120ms）で最大に、閉じて paletteOut（90ms）で 0 になる。
+//   旧テーマは ImGui 自身の暗幕のままで、この部品は何も描かない。
+//   動きを使う（ui::anim::SetMotionOverride(0)。時計は --ui-deterministic ならフレーム × 1/60 秒のまま）状態で、
+//   トリガから最大 / 0 までの所要時間を ui::clock で測り、トークンの時間と合うことを確かめる（0ms や別のトークンでは赤になる）。
+//   コマンドパレット（ModalKind::Palette）と、Dialog 種別の ui::BeginModal（ヘルプ > ショートカット一覧）の両方で測る。
 void T_ConfirmModalScrim(ImGuiTestContext* ctx)
 {
     EditorContext* ed = Editor();
@@ -2510,37 +2513,68 @@ void T_ConfirmModalScrim(ImGuiTestContext* ctx)
     if (!ed) return;
     namespace th = dx12e::theme;
     const th::Variant prev = th::CurrentVariant();
+    struct MotionGuard { MotionGuard() { ui::anim::SetMotionOverride(0); } ~MotionGuard() { ui::anim::SetMotionOverride(-1); } } motionGuard;
 
     // 時間のトークン（C++ に数値を書かない）
-    const float scrimInMs = ui::anim::dur::kScrimIn.ms, outMs = ui::anim::dur::kPaletteOut.ms;
-    IM_CHECK(scrimInMs == 120.0f && outMs == 90.0f);
-    const int openLimit = static_cast<int>(std::ceil(scrimInMs / (1000.0f / 60.0f))) + 3;
-    const int closeLimit = static_cast<int>(std::ceil(outMs / (1000.0f / 60.0f))) + 3;
+    const double inMs = ui::anim::dur::kScrimIn.ms, outMs = ui::anim::dur::kPaletteOut.ms;
+    IM_CHECK(inMs == 120.0 && outMs == 90.0);
+    const double frameMs = 1000.0 * ui::clock::kFixedDt;
 
-    LogStep(ctx, "Graphite: Ctrl+K でパレットを開く → 暗幕が scrimIn 内で最大（1.0）になる");
     th::SetVariant(th::Variant::Graphite);
     ctx->Yield(8);
-    IM_CHECK(!ed->paletteOpen);
     IM_CHECK(ui::ModalScrimFactor() == 0.0f);
-    ctx->KeyPress(ImGuiKey_K | ImGuiMod_Ctrl);
-    int frames = 0;
-    float last = -1.0f;
-    bool monotonic = true;
-    while (ui::ModalScrimFactor() < 1.0f && frames < 60)
+
+    struct Timing { double openMs = -1.0, closeMs = -1.0; bool monoOpen = true, monoClose = true; };
+    auto cycle = [&](auto&& open, auto&& close) -> Timing
     {
-        ctx->Yield();
-        ++frames;
-        const float f = ui::ModalScrimFactor();
-        if (f < last - 1e-4f) monotonic = false;
-        last = f;
-    }
-    ctx->LogInfo("scrim reached max in %d frames (limit %d)", frames, openLimit);
+        Timing t;
+        const double t0 = ui::clock::Now();
+        open();
+        float last = -1.0f;
+        int guard = 0;
+        while (ui::ModalScrimFactor() < 1.0f && guard++ < 120)
+        {
+            ctx->Yield();
+            const float f = ui::ModalScrimFactor();
+            if (f < last - 1e-4f) t.monoOpen = false;
+            last = f;
+        }
+        t.openMs = (ui::clock::Now() - t0) * 1000.0;
+        ctx->Yield(2);
+        const double t1 = ui::clock::Now();
+        close();
+        last = 2.0f;
+        guard = 0;
+        while (ui::ModalScrimFactor() > 0.0f && guard++ < 120)
+        {
+            ctx->Yield();
+            const float f = ui::ModalScrimFactor();
+            if (f > last + 1e-4f) t.monoClose = false;
+            last = f;
+        }
+        t.closeMs = (ui::clock::Now() - t1) * 1000.0;
+        return t;
+    };
+
+    // ---- Palette（Ctrl+K / Esc）----
+    auto openPal = [&]() { ctx->KeyPress(ImGuiKey_K | ImGuiMod_Ctrl); };
+    auto closePal = [&]() { ctx->KeyPress(ImGuiKey_Escape); };
+    LogStep(ctx, "Palette: 1 周ならして（初回は状態を作るだけ）から、開く → 最大・閉じる → 0 の所要時間を測る");
+    cycle(openPal, closePal);
+    ctx->Yield(4);
+    IM_CHECK(!ed->paletteOpen && ui::ModalScrimFactor() == 0.0f);
+    const Timing pal = cycle(openPal, closePal);
+    ctx->LogInfo("palette: scrim max after %.1f ms (token %.0f), zero after %.1f ms (token %.0f)", pal.openMs, inMs, pal.closeMs, outMs);
+    IM_CHECK(pal.monoOpen && pal.monoClose);
+    IM_CHECK(pal.openMs >= inMs - frameMs && pal.openMs <= inMs + 8.0 * frameMs);
+    IM_CHECK(pal.closeMs >= outMs - frameMs && pal.closeMs <= outMs + 8.0 * frameMs);
+    IM_CHECK(!ed->paletteOpen);
+
+    // 開いている間: 暗幕の窓が出ていて、描画リストにトークンの濃さ（scrimPalette）の頂点がある
+    ctx->KeyPress(ImGuiKey_K | ImGuiMod_Ctrl);
+    ctx->Yield(14);
     IM_CHECK(ed->paletteOpen);
     IM_CHECK(ui::ModalScrimFactor() == 1.0f);
-    IM_CHECK(monotonic);
-    IM_CHECK(frames <= openLimit);
-    // 暗幕の窓が出ていて、描画リストにトークンの濃さ（scrimPalette）の頂点がある
-    ctx->Yield(2);
     ImGuiWindow* scrim = ImGui::FindWindowByName("##ScrimPlayFrame");
     IM_CHECK(scrim != nullptr && scrim->Active);
     if (scrim)
@@ -2553,28 +2587,30 @@ void T_ConfirmModalScrim(ImGuiTestContext* ctx)
         ctx->LogInfo("scrim verts with scrimPalette colour: %d", hits);
         IM_CHECK(hits >= 4);
     }
-
-    LogStep(ctx, "Esc で閉じる → paletteOut 内で 0 になり、暗幕の窓も消える");
     ctx->KeyPress(ImGuiKey_Escape);
-    frames = 0;
-    last = 2.0f;
-    monotonic = true;
-    while (ui::ModalScrimFactor() > 0.0f && frames < 60)
-    {
-        ctx->Yield();
-        ++frames;
-        const float f = ui::ModalScrimFactor();
-        if (f > last + 1e-4f) monotonic = false;
-        last = f;
-    }
-    ctx->LogInfo("scrim reached 0 in %d frames (limit %d)", frames, closeLimit);
-    IM_CHECK(!ed->paletteOpen);
-    IM_CHECK(ui::ModalScrimFactor() == 0.0f);
-    IM_CHECK(monotonic);
-    IM_CHECK(frames <= closeLimit);
-    ctx->Yield(4);
+    ctx->Yield(14);
+    IM_CHECK(!ed->paletteOpen && ui::ModalScrimFactor() == 0.0f);
     ImGuiWindow* scrim2 = ImGui::FindWindowByName("##ScrimPlayFrame");
     IM_CHECK(scrim2 == nullptr || !scrim2->WasActive);
+
+    // ---- Dialog 種別（ヘルプ > バージョン情報。ui::BeginModal の Dialog）----
+    auto openDlg = [&]() { ctx->SetRef("##Toolbar"); ctx->MenuClick("ヘルプ/バージョン情報"); };
+    // 「閉じる」ボタンはテストエンジンの項目表に載らない（Alpha を動かす窓）ので、ポップアップの階層を直接閉じる（押したときと同じ経路）
+    auto closeDlg = [&]() { ImGui::ClosePopupToLevel(0, true); ctx->Yield(); };
+    LogStep(ctx, "Dialog: 同じ測定（バージョン情報）");
+    cycle(openDlg, closeDlg);
+    ctx->Yield(4);
+    ctx->LogInfo("dialog warm-up: factor=%.3f topModal=%s", ui::ModalScrimFactor(),
+                 ImGui::GetTopMostPopupModal() ? ImGui::GetTopMostPopupModal()->Name : "(none)");
+    IM_CHECK(ui::ModalScrimFactor() == 0.0f);
+    const Timing dlg = cycle(openDlg, closeDlg);
+    ctx->LogInfo("dialog: scrim max after %.1f ms, zero after %.1f ms", dlg.openMs, dlg.closeMs);
+    IM_CHECK(dlg.monoOpen && dlg.monoClose);
+    // 開く側はメニュー操作（MenuClick 自体が 200ms 超かかる）を含むので、下限（0ms 実装を落とす）と大づかみな上限だけ見る。
+    // 時間のトークンに対する厳密な検査は、トリガが 1 回のキー押しの Palette（上）と、閉じる側（ClosePopupToLevel の 1 フレーム後から）で行う。
+    IM_CHECK(dlg.openMs >= inMs - frameMs && dlg.openMs <= inMs + 600.0);
+    IM_CHECK(dlg.closeMs >= outMs - frameMs && dlg.closeMs <= outMs + 8.0 * frameMs);
+    IM_CHECK(ImGui::GetTopMostPopupModal() == nullptr);
 
     LogStep(ctx, "旧テーマ: 暗幕の部品は何も描かない（ImGui 自身の暗幕のまま）");
     th::SetVariant(th::Variant::Default);

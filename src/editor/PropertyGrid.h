@@ -24,6 +24,7 @@
 //   （フィールドごとの追加コードは要らない）。文脈が無い行は従来どおり。
 
 #include "editor/EditorTheme.h"
+#include "editor/UiTokens.h"
 #include "editor/UiWidgets.h"     // 見た目部品（スライダー/チェック/コンボ等の自前描画）
 #include "editor/TextFit.h"          // 長いラベルを「…」で省略（左列に収まらないとき。全文はツールチップ）
 #include "editor/InspectorLogic.h"   // 行の右クリック / Mixed / 検索の純ロジック（フェーズ 1b）

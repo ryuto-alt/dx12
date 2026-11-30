@@ -37,10 +37,16 @@ inline float FaderPosition(float effectiveGain)   // つまみの値（線形 0.
     return effectiveGain > kFaderMax ? kFaderMax : effectiveGain;
 }
 // つまみを動かした値（実効ゲイン）から、保存・設定する音量（ユーザー設定）へ戻す。スナップショット補正が 0 に近いときは補正を掛けない。
+// 結果は従来の音量の範囲（0..kFaderMax）に収める（スナップショット補正が小さいと割り算で範囲外の大きな値になるため）。
+inline constexpr float kFaderSnapshotEps = 1e-4f;
 inline float FaderToVolume(float faderValue, float snapshotGain)
 {
-    return snapshotGain > 1e-4f ? faderValue / snapshotGain : faderValue;
+    const float v = snapshotGain > kFaderSnapshotEps ? faderValue / snapshotGain : faderValue;
+    return v < 0.0f ? 0.0f : (v > kFaderMax ? kFaderMax : v);
 }
+// つまみで音量を変えられる状態か。ミュート中・スナップショット補正が 0 のときは、つまみの位置（実効ゲイン）が 0 に張り付き、
+// 動かしても聞こえる音が変わらないので操作させない（見えない所で保存値が変わるのを防ぐ）。
+inline bool FaderEditable(bool muted, float snapshotGain) { return !muted && snapshotGain > kFaderSnapshotEps; }
 // 保存先（EditorPrefs。シーンのファイルの形は W2 で誰も変えないので、シーンを開き直しても同じ値へ戻すための置き場）
 inline std::string FaderPrefKey(const std::string& bus) { return "audio.bus." + bus + ".volume"; }
 

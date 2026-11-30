@@ -36,3 +36,11 @@ src/editor/LauncherScreen.cpp 23
 src/editor/WhatsNewScreen.cpp 2
 src/editor/panels/SceneViewPanel.cpp 3
 src/editor/panels/ViewportToolbar.cpp 3
+# A9: Needle* のローカルのラッパー（NeedleRect / NeedleGlow / NeedleHair / NeedleLine / NeedleCircle）の呼び出し。正規の入口 deco::Needle / NeedleBar 以外は数える。
+# 旧テーマだけの枝・Graphite の操作点（Chip 選択 / Checkbox のフォーカス輪 / OutlineRect active / ノードの選択 / コンソール › / プレイヘッド）が含まれる。予算（kGgSpec.budget）との突き合わせはメインの裁定待ち。
+src/editor/UiWidgets.cpp 21
+src/editor/nodegraph/GraphViewDraw.cpp 9
+src/editor/nodegraph/GraphViewUi.cpp 1
+src/editor/panels/AnimationEditorPanel.cpp 1
+src/editor/panels/MaterialGraphPanel.cpp 1
+src/editor/panels/SpriteSheetEditorPanel.cpp 1

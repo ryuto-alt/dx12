@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/panels/MaterialLibraryPanel.h"
 #include "core/CrashHandler.h"
 #include "editor/EditorContext.h"

@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/panels/ConsolePanel.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorCommands.h"   // cmd::IsBlockingModalOpen
@@ -255,7 +256,7 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
                             const float dash = ui::Px(static_cast<float>(gg->deco.warnBarDashLen));
                             const float gap  = ui::Px(static_cast<float>(gg->deco.warnBarDashGap));
                             for (float y = rowMin.y; y < rowMax.y; y += dash + gap)
-                                dl->AddRectFilled(ImVec2(rowMin.x, y), ImVec2(rowMin.x + ui::Px(2.0f), (std::min)(y + dash, rowMax.y)),
+                                dl->AddRectFilled(ImVec2(rowMin.x, y), ImVec2(rowMin.x + theme::AccentPx(), (std::min)(y + dash, rowMax.y)),
                                                   ImGui::GetColorU32(theme::Warn));
                         }
                         else
