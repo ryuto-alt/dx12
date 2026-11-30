@@ -10,6 +10,7 @@
 #include "editor/ViewportLogic.h"   // 矩形選択のしきい値・判定
 #include "editor/EditorTheme.h"
 #include "editor/ThemeGraphite.gen.h"
+#include "editor/viewport/SelectionMarks.h"   // W2-A7
 #include "core/CpuScope.h"
 #include "ecs/Components.h"
 #include "ecs/EditorFlags.h"   // [H] ロック / 非表示（ビューポートで選択・ギズモの対象外）
@@ -864,6 +865,9 @@ void SceneViewPanel::UpdateMarquee(entt::registry& reg, EditorContext& ctx, Came
 void SceneViewPanel::UpdateHover(entt::registry& reg, EditorContext& ctx, Camera* camera,
                                  f32 vpX, f32 vpY, f32 vpW, f32 vpH)
 {
+    // W2-A7: 選択マーク（トンボ・寸法線・札）。エディタのシーンビューの分岐（EditorLayer の !isPlaying）からしか呼ばれない＝ゲームビューには描かない。
+    selmarks::DrawInViewport(reg, ctx, camera, vpX, vpY, vpW, vpH, m_toolConsumed);
+
     ImGuiIO& io = ImGui::GetIO();
     const ImVec2 mp = io.MousePos;
     const bool anyDown = io.MouseDown[0] || io.MouseDown[1] || io.MouseDown[2];
