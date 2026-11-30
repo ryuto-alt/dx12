@@ -40,7 +40,15 @@ set(DX12_COMPILE_DEFS UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 # Release も /DEBUG + /OPT:REF,ICF で従来の /Zi 構成と同じ PDB が出る。
 if(MSVC)
     set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,Release>:Embedded>")
-    add_link_options("$<$<CONFIG:Release>:/DEBUG>" "$<$<CONFIG:Release>:/OPT:REF>" "$<$<CONFIG:Release>:/OPT:ICF>")
+    # UNO_DEV_LINK(レーンの worktree 用の開発リンク。既定 OFF。統合・ゲート・リリースは OFF のまま):
+    #   /OPT:NOICF /OPT:NOREF /INCREMENTAL。バイナリの配置は変わるが描画結果は変わらない。
+    #   (/INCREMENTAL は /OPT:REF と /OPT:ICF があると無視されるので 3 つ組。ICF だけ外す案はリンクの数秒短縮のみ)
+    option(UNO_DEV_LINK "開発用リンカ設定(/OPT:NOICF /OPT:NOREF /INCREMENTAL)。レーンの worktree だけ ON" OFF)
+    if(UNO_DEV_LINK)
+        add_link_options("$<$<CONFIG:Release>:/DEBUG>" "$<$<CONFIG:Release>:/OPT:NOREF>" "$<$<CONFIG:Release>:/OPT:NOICF>" "$<$<CONFIG:Release>:/INCREMENTAL>")
+    else()
+        add_link_options("$<$<CONFIG:Release>:/DEBUG>" "$<$<CONFIG:Release>:/OPT:REF>" "$<$<CONFIG:Release>:/OPT:ICF>")
+    endif()
 endif()
 
 # Dependencies
@@ -385,3 +393,13 @@ target_compile_definitions(Core PRIVATE
     ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets/"
     SCRIPTS_DIR="${CMAKE_SOURCE_DIR}/scripts/"
 )
+# CoreApp(Application の実装。src/core/CMakeLists.txt の末尾で Core から分けた)にも同じ定義を渡す
+get_target_property(_core_defs Core COMPILE_DEFINITIONS)
+target_compile_definitions(CoreApp PRIVATE ${_core_defs})
+# 本体の 2 つの exe は Application を持つ(テストは Core だけで足りる。足りないテストは Application を呼ぶライブラリ経由で CoreApp を引く)
+target_link_libraries(DX12Engine PRIVATE CoreApp)
+target_link_libraries(GameRuntime PRIVATE CoreApp)
+
+# ビルド / リンクの高速化設定(テスト exe のデバッグ情報、UnoAllNoGameRuntime)。他のターゲットを足す記述より後に置くこと。
+include(${CMAKE_SOURCE_DIR}/cmake/UnoDevBuild.cmake)
+include(${CMAKE_SOURCE_DIR}/cmake/UnoCoreSplit.cmake)
