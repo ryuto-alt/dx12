@@ -1,0 +1,21 @@
+{
+  "_doc": "splash_material_compare.py の設定。幾何は SplashGaugeTokens.h の L 段階（DIP、1600x900）と同じ値で、tests が見張る。閾値は BD-B8 の受け入れ（EXEC_W2 §2.7）。",
+  "geometry": {
+    "designWidth": 1600,
+    "designHeight": 900,
+    "dcx": 520.0,
+    "dcy": 450.0,
+    "rBezel": 268.0,
+    "ringInnerDip": 256.0,
+    "ringOuterDip": 269.0
+  },
+  "bandTopFraction": 0.15,
+  "edgeWidthDip": 2.0,
+  "thresholds": {
+    "bandMeanRatioMin": 0.90,
+    "bandMeanRatioMax": 1.10,
+    "edgeContrastRatioMin": 0.90,
+    "deltaE2000MeanMax": 3.0
+  },
+  "keyframes": [1628, 2148]
+}
