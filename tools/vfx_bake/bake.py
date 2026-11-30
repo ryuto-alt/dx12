@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""VFX-02a 焼き込み: 炎・煙(6-way + MV)・火花・火の粉・カール場 → assets/engine/vfx/。
+"""VFX-02a / 02b 焼き込み: 炎・煙(6-way + MV)・火花・火の粉・カール場、W2 の降水・ほこり・霧・煙の柱・溶接の火花・蛍・歪みの法線 → assets/engine/vfx/。
 
 使い方:
   python tools/vfx_bake/bake.py                 # 全量(数分)。assets/engine/vfx/ へ書く
@@ -8,6 +8,7 @@
   python tools/vfx_bake/bake.py --only fire,curl
   python tools/vfx_bake/bake.py --verify        # 全量を一時フォルダへ焼き、コミット済みの sha256 と照合
   python tools/vfx_bake/bake.py --preview DIR   # 目視用の PNG も出す(コミットしない)
+  python tools/vfx_bake/bake.py --jobs 1        # 直列で焼く(既定は 3 並列。結果は同じ。全量は 20 分以内)
 
 自作・CC0。乱数は固定シードで、同じ環境(numpy の版)では毎回同じ sha256 になる。numpy の版や CPU の SIMD が違うと
 浮動小数の末尾がずれて sha が変わりうるので、資産の真正性はコミット済みの manifest の sha256 で見る。
@@ -26,7 +27,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import ddsio  # noqa: E402
+import distort  # noqa: E402
 import flipbook as fb  # noqa: E402
+import precip  # noqa: E402
 import sprites  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -35,7 +38,10 @@ GENERATOR_VERSION = 1
 FPS = 12  # 想定の再生速度(36 枠で 3 秒のループ。MV 補間で滑らかに見える。ゲーム側が変えてよい)
 MV_RANGE = 0.5  # MV の SNORM 1.0 が表す枠 uv の変位
 
-ALL = ("fire", "smoke", "sparks", "embers", "curl")
+W1_ALL = ("fire", "smoke", "sparks", "embers", "curl")
+W2_ALL = ("rain_streak", "rain_splash", "snowflake", "dust_puff", "mist_6way", "smoke_column",
+          "weld_spark", "glow_soft", "heat_haze_n", "shockwave_n")
+ALL = W1_ALL + W2_ALL
 
 CONVENTIONS = {
     "atlasLayout": "枠は左上から行優先(frame = row*cols + col)。枠内の uv は左上が (0,0)、v は下向き。ミップ無し。",
@@ -52,6 +58,18 @@ CONVENTIONS = {
     "anchoring": "炎と煙は地面(枠の下端)に根元がある『根元固定』の枠で、下端の行に不透明度が残る(炎は最大約 0.6、煙は約 0.85)。"
                  "地面・ソケット・発生面に置くこと。宙に浮くビルボードに使う場合は、下端をフェードさせるか枠を上へずらして使う。",
     "curl": "RGBA16 SNORM の 64³、軸は [z][y][x]、xyz が速度(周期、ラップでタイル)、w は追加のスカラーノイズ。xyz は snorm * curlScale の意味ではなく snorm そのまま(-1..1)。",
+    # ---- W2(DN4)で足した規約。上の既存の項目は変えない ----
+    "tallFrames": "縦長の枠(entry の frameHeight が frameSize(= 枠の幅)の 2 倍など)は、アトラスの枠の幅 = frameSize、高さ = frameHeight。"
+                  "枠 uv は幅・高さそれぞれ 0..1 に正規化(MV の d も同じ。v 方向は枠の高さに対する割合)。",
+    "spriteFamily": "降水・光の玉のスプライト(rain_streak / rain_splash / snowflake / weld_spark / glow_soft)は fire family と同じ並び: "
+                    "R = 明るさ(温度)、G = 不透明度、B = 浸食場、A = 自己発光の重み。枠は左上から行優先。rain_streak は縦長(32x128)で頭が下。"
+                    "rain_splash は着弾直後から消える直前までの時間順、snowflake は 16 種(6 回対称)で、種は枠の番号で選ぶ(時間ではない)。",
+    "W2Flipbooks": "dust_puff / mist_6way / smoke_column は smoke6way + motionVectors と同じ規約(RLU / DBF / MV)。いずれもループ(最後の枠は 0 番へ)。"
+                   "smoke_column は縦 1:2 の枠(tallFrames)。mist_6way は大きく半解像度で使う霧用。"
+                   "地面に根元がある煙なので、下から来る光(DBF の R)は地面の遮蔽で entry の groundBounce 倍に落としてある(上から照らすと下から照らすより明るい)。",
+    "distortNormals": "heat_haze_n / shockwave_n: R16G16B16A16_SNORM。xyz = 単位法線(snorm そのまま。x 右・y 上・z 手前。長さ 1 ± 1/255)、A = |xy| / 最大(0..1)。"
+                      "歪ませる向きは xy。テクスチャの v は下向きなので v 方向のずれは -y。heat_haze_n は wrap でタイル可能(端は厳密に周期)。"
+                      "shockwave_n は枠いっぱいの輪(最大傾きは entry の maxTilt)で、輪の外側は外向き。端は (0,0,1)。",
 }
 
 
@@ -121,7 +139,116 @@ def bake_curl(quick, outdir, files):
           dict(kind="curl3D", size=n, wrap="periodic"), files)
 
 
-def run(outdir, quick, only, preview=None):
+# ---------------------------------------------------------------- W2(DN4)の資産
+W2 = {"wave": "W2"}
+
+
+def _sprite_entry(frames, cols, rows, kind, **extra):
+    h, w = frames.shape[1:3]
+    return dict(W2, kind=kind, cols=cols, rows=rows, frames=int(frames.shape[0]), frameSize=int(w), frameHeight=int(h), **extra)
+
+
+def _save_sprites(outdir, name, frames, cols, rows, files, **extra):
+    _save(outdir, name, ddsio.DXGI_R8G8B8A8_UNORM, ddsio.unorm8(fb.pack_atlas(frames, cols, rows)),
+          _sprite_entry(frames, cols, rows, "spriteFamily", **extra), files)
+
+
+def bake_rain_streak(quick, outdir, files):
+    w, h = (16, 64) if quick else (32, 128)
+    _save_sprites(outdir, "rain_streak.dds", precip.rain_streak(16, w, h), 4, 4, files,
+                  note="縦長の動きのブラーの筋 16 種。頭が下。落下の向きへ回して使う。")
+
+
+def bake_rain_splash(quick, outdir, files):
+    _save_sprites(outdir, "rain_splash.dds", precip.rain_splash(16, 32 if quick else 64), 4, 4, files,
+                  note="時間順の 16 枠(着弾 → 王冠 → 水滴 → 消える)。横から見た図で、接地線は枠の中ほどの少し下。")
+
+
+def bake_snowflake(quick, outdir, files):
+    _save_sprites(outdir, "snowflake.dds", precip.snowflake(16, 32 if quick else 64), 4, 4, files,
+                  note="6 回対称の雪片 16 種(枠は時間ではなく種)。60° の回転で一致する。")
+
+
+def bake_weld_spark(quick, outdir, files):
+    _save_sprites(outdir, "weld_spark.dds", sprites.weld_spark(32 if quick else 64), 2, 1, files,
+                  note="枠 0 = 明るい芯の筋(頭が +u)、枠 1 = 溶けた玉。")
+
+
+def bake_glow_soft(quick, outdir, files):
+    _save_sprites(outdir, "glow_soft.dds", sprites.glow_soft(32 if quick else 64), 3, 1, files,
+                  note="枠 0 = 蛍、1 = 柔らかい光の玉、2 = 尾の長いグレア。")
+
+
+def _bake_w2_fluid(kind, prefix, quick, outdir, files):
+    st = fb.W2_FLIPBOOKS[kind][1 if quick else 0]
+    seq = fb.loop_blend(fb.bake_sequence(kind, st), st)
+    common = dict(W2, cols=st.cols, rows=st.rows, frames=st.frames, fps=FPS, frameSize=st.res, frameHeight=st.res_h,
+                  groundBounce=fb.PRESETS[kind]["ground"])
+    gain = fb.PRESETS[kind].get("mv_gain", fb.MV_GAIN)
+    _save(outdir, f"{prefix}_6way_rlu.dds", ddsio.DXGI_R8G8B8A8_UNORM, ddsio.unorm8(fb.pack_atlas(seq["tex"], st.cols, st.rows)),
+          dict(common, kind="sixWayRLU", pairsWith=f"{prefix}_6way_dbf.dds"), files)
+    _save(outdir, f"{prefix}_6way_dbf.dds", ddsio.DXGI_R8G8B8A8_UNORM, ddsio.unorm8(fb.pack_atlas(seq["tex2"], st.cols, st.rows)),
+          dict(common, kind="sixWayDBF", pairsWith=f"{prefix}_6way_rlu.dds"), files)
+    mv_name = "mist_mv.dds" if prefix == "mist" else f"{prefix}_mv.dds"
+    _save(outdir, mv_name, ddsio.DXGI_R16G16_SNORM, _mv_snorm(fb.pack_atlas(seq["mv"], st.cols, st.rows)),
+          dict(common, kind="motionVectors", frameSize=st.mv_res, frameHeight=st.mv_res * st.aspect, mvRange=MV_RANGE, mvGain=gain,
+               pairsWith=f"{prefix}_6way_rlu.dds"), files)
+    files[f"{prefix}_6way_rlu.dds"]["sim"] = files[f"{prefix}_6way_dbf.dds"]["sim"] = files[mv_name]["sim"] =         {"grid": st.grid, "spf": st.spf, "overlap": st.overlap, "warmup": st.warmup, "seed": st.seed}
+
+
+def bake_dust_puff(quick, outdir, files):
+    _bake_w2_fluid("dust_puff", "dust_puff", quick, outdir, files)
+
+
+def bake_mist_6way(quick, outdir, files):
+    _bake_w2_fluid("mist", "mist", quick, outdir, files)
+
+
+def bake_smoke_column(quick, outdir, files):
+    _bake_w2_fluid("smoke_column", "smoke_column", quick, outdir, files)
+
+
+def bake_heat_haze_n(quick, outdir, files):
+    n = 64 if quick else 256
+    _save(outdir, "heat_haze_n.dds", ddsio.DXGI_R16G16B16A16_SNORM, distort.heat_haze_n(n),
+          dict(W2, kind="distortNormal", wrap="periodic", maxTilt=distort.TILT_HAZE, source="curl2D"), files)
+
+
+def bake_shockwave_n(quick, outdir, files):
+    n = 128 if quick else 512
+    _save(outdir, "shockwave_n.dds", ddsio.DXGI_R16G16B16A16_SNORM, distort.shockwave_n(n),
+          dict(W2, kind="distortNormal", wrap="clamp", maxTilt=distort.TILT_SHOCK, ringRadius=0.60), files)
+
+
+def _bake_dispatch(name, quick, outdir, files):
+    st = fb.QUICK if quick else fb.FULL
+    if name == "fire":
+        bake_fire(st, outdir, files)
+    elif name == "smoke":
+        bake_smoke(st, outdir, files)
+    elif name == "sparks":
+        bake_sparks(quick, outdir, files)
+    elif name == "embers":
+        bake_embers(quick, outdir, files)
+    elif name == "curl":
+        bake_curl(quick, outdir, files)
+    else:
+        globals()["bake_" + name](quick, outdir, files)
+
+
+# 全量の所要の目安(重い順に投げるための相対値。秒の実測に近い)
+_COST = {"fire": 200, "smoke": 220, "mist_6way": 330, "smoke_column": 200, "dust_puff": 120}
+
+
+def _bake_one(name, quick, outdir):
+    """1 資産を焼く(別プロセスから呼べる。fb.QUICK などの差し替えは子へ引き継がれないので jobs > 1 のときだけ使う)。"""
+    t0 = time.time()
+    files = {}
+    _bake_dispatch(name, quick, outdir, files)
+    return name, files, round(time.time() - t0, 1)
+
+
+def run(outdir, quick, only, preview=None, jobs=1):
     st = fb.QUICK if quick else fb.FULL
     os.makedirs(outdir, exist_ok=True)
     files, times = {}, {}
@@ -131,20 +258,23 @@ def run(outdir, quick, only, preview=None):
             prev = json.load(f)
         if prev.get("quick") == quick and prev.get("generatorVersion") == GENERATOR_VERSION:
             files.update({k: v for k, v in prev["files"].items() if os.path.exists(os.path.join(outdir, k))})
-    for name in only:
-        t0 = time.time()
-        if name == "fire":
-            bake_fire(st, outdir, files)
-        elif name == "smoke":
-            bake_smoke(st, outdir, files)
-        elif name == "sparks":
-            bake_sparks(quick, outdir, files)
-        elif name == "embers":
-            bake_embers(quick, outdir, files)
-        elif name == "curl":
-            bake_curl(quick, outdir, files)
-        times[name] = round(time.time() - t0, 1)
-        print(f"  {name}: {times[name]}s", flush=True)
+    if jobs > 1 and len(only) > 1:
+        # 重い順に投げる(最後に重いものが 1 本だけ残らないように)。結果は名前順に並べ直すので、出力は jobs に依らない
+        from concurrent.futures import ProcessPoolExecutor
+        order = sorted(only, key=lambda n: -_COST.get(n, 1))
+        with ProcessPoolExecutor(max_workers=jobs) as ex:
+            futs = {n: ex.submit(_bake_one, n, quick, outdir) for n in order}
+            for n in only:
+                _n, f, secs = futs[n].result()
+                files.update(f)
+                times[n] = secs
+                print(f"  {n}: {secs}s", flush=True)
+    else:
+        for name in only:
+            t0 = time.time()
+            _bake_dispatch(name, quick, outdir, files)
+            times[name] = round(time.time() - t0, 1)
+            print(f"  {name}: {times[name]}s", flush=True)
     manifest = {
         "generatorVersion": GENERATOR_VERSION,
         "quick": quick,
@@ -189,6 +319,7 @@ def main():
     ap.add_argument("--only")
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--preview")
+    ap.add_argument("--jobs", type=int, default=3, help="資産を並列で焼くプロセス数(既定 3。1 で直列。結果は jobs に依らず同じ)")
     a = ap.parse_args()
     only = tuple(a.only.split(",")) if a.only else ALL
     for o in only:
@@ -198,14 +329,14 @@ def main():
         with open(os.path.join(DEFAULT_OUT, "vfx_bake_manifest.json"), encoding="utf-8") as f:
             committed = json.load(f)
         with tempfile.TemporaryDirectory() as tmp:
-            m = run(tmp, False, only)
+            m = run(tmp, False, only, jobs=a.jobs)
         bad = [k for k, v in m["files"].items() if committed["files"].get(k, {}).get("sha256") != v["sha256"]]
         print("一致" if not bad else "不一致: " + ", ".join(bad))
         return 1 if bad else 0
     out = a.out or (os.path.join(tempfile.gettempdir(), "vfx_bake_quick") if a.quick else DEFAULT_OUT)
     t0 = time.time()
     print(f"焼き込み({'quick' if a.quick else 'full'}) → {out}")
-    run(out, a.quick, only, a.preview)
+    run(out, a.quick, only, a.preview, jobs=a.jobs)
     print(f"完了 {time.time() - t0:.1f}s")
     return 0
 

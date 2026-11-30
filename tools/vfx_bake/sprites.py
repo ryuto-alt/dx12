@@ -101,3 +101,47 @@ def curl_field(n=64, seed=55, modes=40, kmax=4):
     sc = noise.fbm3([noise.make_lattice(seed + 9 + i, 16) for i in range(2)], gx * 16, gy * 16, gz * 16)
     w = (sc - 0.5) * 2.0
     return np.concatenate([vel, w[..., None]], axis=-1).astype(np.float32)
+
+
+def weld_spark(res=64, seed=91):
+    """溶接の火花 2 種(枠 0 = 明るい芯の筋、枠 1 = 溶けた玉)。fire family(R 温度、G 不透明度、B 浸食、A 自己発光)。
+    筋は +u(右)が頭。"""
+    lats = [noise.make_lattice(seed + i) for i in range(2)]
+    x, y = _grid(res)
+    out = []
+    # 0: 筋。細く白い芯 + 橙の縁、尾へ細る
+    t = np.clip((x + 0.90) / 1.65, 0, 1)                     # 0 尾 .. 1 頭(頭は x = 0.75)
+    core = np.exp(-((y / (0.035 + 0.05 * t)) ** 2)) * _smooth(0.0, 0.5, t) * (1 - _smooth(0.97, 1.0, t))
+    halo = np.exp(-((y / (0.13 + 0.07 * t)) ** 2)) * _smooth(0.05, 0.7, t) * 0.55 * (1 - _smooth(0.97, 1.0, t))
+    head = np.exp(-(((x - 0.75) / 0.11) ** 2 + (y / 0.11) ** 2)) * 0.7
+    a = np.clip(core + halo + head, 0, 1)
+    temp = np.clip(0.35 + 0.65 * np.clip(core * 1.4 + head, 0, 1), 0, 1) * (a > 0.01)
+    n = noise.fbm3(lats, (x + 1) * 3.0, (y + 1) * 3.0, np.full_like(x, 0.6), base=1.0)
+    eros = np.clip(0.55 * (1 - t) + 0.45 * n, 0, 1) * (a > 0.01)
+    out.append(np.stack([temp, a, eros, np.clip(a * (0.7 + 0.3 * t), 0, 1)], axis=-1))
+    # 1: 溶けた玉。丸い芯(最高温)と、縁へ向かって赤くなる殻
+    r = np.sqrt(x * x + y * y)
+    ball = 1 - _smooth(0.22, 0.34, r)
+    glow = np.exp(-((r / 0.42) ** 2)) * 0.5
+    a = np.clip(ball + glow, 0, 1)
+    temp = np.clip(1.0 - 0.55 * _smooth(0.0, 0.34, r), 0, 1) * (a > 0.01)
+    n = noise.fbm3(lats, (x + 1) * 3.5, (y + 1) * 3.5, np.full_like(x, 1.7), base=1.0)
+    eros = np.clip(0.5 * (r / 0.5) + 0.5 * n, 0, 1) * (a > 0.01)
+    out.append(np.stack([temp, a, eros, np.clip(ball * 0.9 + glow, 0, 1)], axis=-1))
+    return np.stack(out).astype(np.float32)
+
+
+def glow_soft(res=64, seed=93):
+    """放射状に減衰する光の玉 3 種(0 = 蛍(小さな芯 + 広いかすみ)、1 = 柔らかい光の玉、2 = 尾の長いグレア)。
+    R = 明るさ、G = 不透明度、B = 浸食(縁ほど先に削れる = 外側ほど大)、A = 自己発光の重み。"""
+    x, y = _grid(res)
+    r = np.sqrt(x * x + y * y)
+    edge = 1 - _smooth(0.82, 1.0, r)             # 枠の縁で必ず 0
+    out = []
+    a0 = (np.exp(-((r / 0.26) ** 2)) + 0.35 * np.exp(-((r / 0.62) ** 2))) / 1.35 * edge
+    a1 = (1 - _smooth(0.0, 0.92, r)) ** 1.5 * edge
+    a2 = (1.0 / (1.0 + (r / 0.13) ** 2) ** 1.2) * edge
+    for a, tone in ((a0, 1.0 - 0.25 * r), (a1, 0.9 - 0.2 * r), (a2, 1.0 - 0.4 * r)):
+        a = np.clip(a, 0, 1)
+        out.append(np.stack([np.clip(tone, 0, 1) * (a > 0.004), a, np.clip(r, 0, 1) * (a > 0.004), a], axis=-1))
+    return np.stack(out).astype(np.float32)

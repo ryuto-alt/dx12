@@ -25,10 +25,15 @@ class Settings:
     overlap: int = 9      # ループの継ぎ目を混ぜる枠数
     warmup: int = 70      # 定常状態まで回すステップ
     seed: int = 7
+    aspect: int = 1       # 枠の縦横比(縦 = res * aspect。smoke_column は 2)。シムは立方体のまま、描画だけ縦に引き伸ばす
 
     @property
     def frames(self):
         return self.cols * self.rows
+
+    @property
+    def res_h(self):
+        return self.res * self.aspect
 
 
 # 奥行きで平均した気体の速度は、見かけの絵の動きより大きい(半ラグランジュの拡散と、手前ほど遅く見える効果)。
@@ -45,6 +50,28 @@ FIRE = dict(vfade=0.1, top0=0.78, fade_rate=0.12, side0=0.8, drag=0.07, vin=1.6,
 SMOKE = dict(vfade=0.2, top0=0.62, fade_rate=0.45, side0=0.5, drag=0.035, vin=1.2, buoy_T=0.09, buoy_D=0.004, cool=0.012, d_decay=0.035, vort=0.6, src_r=0.115, jitter=0.4,
              src_T=0.9, src_D=1.0)
 
+# ---- W2(DN4)の追加プリセット。fire / smoke の値は触らない(既存資産の sha を保つ)。
+# 煙の描画系(6-way + MV)で焼く。seed_off は kind ごとの乱数のずらし(smoke は従来どおり 1000)、mv_gain は MV の倍率(補間の PSNR で調整)
+# 値は tools/vfx_bake/tests の PSNR(MV の補間がクロスフェードより +3dB 以上)を満たすように掃引して決めた。
+# ほこりは横風に流され(一定の風 = コヒーレントな動き)、霧は大きな塊がゆっくり立ち上がって崩れる。
+DUST_PUFF = dict(vfade=0.15, top0=0.458, fade_rate=0.704, side0=0.468, drag=0.05, vin=1.001, buoy_T=0.025, buoy_D=0.0, cool=0.03, d_decay=0.03, vort=0.783, src_r=0.17, jitter=1.463,
+                 src_T=0.8, src_D=1.0, seed_off=2000, mv_gain=0.487, opacity=7.234, ground=0.40, wind=(0.149, 0.014))
+MIST = dict(vfade=0.10, top0=0.729, fade_rate=0.201, side0=0.88, drag=0.04, vin=1.501, buoy_T=0.067, buoy_D=0.0, cool=0.010, d_decay=0.022, vort=0.389, src_r=0.222, jitter=0.355,
+            src_T=0.5, src_D=0.66, seed_off=3000, mv_gain=0.64, opacity=3.345, ground=0.50)
+SMOKE_COLUMN = dict(vfade=0.2, top0=0.57, fade_rate=0.55, side0=0.55, drag=0.03, vin=1.324, buoy_T=0.12, buoy_D=0.003, cool=0.010, d_decay=0.022, vort=0.734, src_r=0.082, jitter=0.209,
+                    src_T=1.0, src_D=1.0, seed_off=4000, mv_gain=0.612, opacity=7.84, ground=0.45)
+PRESETS = {"fire": FIRE, "smoke": SMOKE, "dust_puff": DUST_PUFF, "mist": MIST, "smoke_column": SMOKE_COLUMN}
+
+# 資産ごとの設定(フル / quick)。cols * rows = 枠数。quick は 60 秒以内に収めるための縮小版(格子・解像度・枠数を減らす)
+W2_FLIPBOOKS = {
+    "dust_puff": (Settings(grid=64, res=64, mv_res=32, cols=8, rows=4, spf=4, overlap=4, warmup=50, seed=41),
+                  Settings(grid=24, res=32, mv_res=16, cols=4, rows=2, spf=2, overlap=2, warmup=16, seed=41)),
+    "mist": (Settings(grid=96, res=128, mv_res=64, cols=4, rows=4, spf=4, overlap=3, warmup=30, seed=43),
+             Settings(grid=24, res=32, mv_res=16, cols=2, rows=2, spf=3, overlap=1, warmup=12, seed=43)),
+    "smoke_column": (Settings(grid=64, res=80, mv_res=40, cols=6, rows=6, spf=4, overlap=6, warmup=50, seed=47, aspect=2),
+                     Settings(grid=24, res=32, mv_res=16, cols=3, rows=2, spf=2, overlap=2, warmup=16, seed=47, aspect=2)),
+}
+
 
 def _edge_fade(sim, side0=0.8, top0=0.78):
     n = sim.n
@@ -58,10 +85,10 @@ def _edge_fade(sim, side0=0.8, top0=0.78):
 
 def run_sim(kind, st, total_frames):
     """warmup の後、spf 刻みで total_frames 回、シムの状態(Fluid3D。すぐ使うこと)を返すジェネレータ。"""
-    P = FIRE if kind == "fire" else SMOKE
+    P = PRESETS[kind]
     sim = Fluid3D(st.grid)
     n = st.grid
-    rng = np.random.default_rng(st.seed + (0 if kind == "fire" else 1000))
+    rng = np.random.default_rng(st.seed + (0 if kind == "fire" else P.get("seed_off", 1000)))
     cx = cz = (n - 1) / 2
     fade = _edge_fade(sim, P["side0"], P["top0"])
     scale = n / 64.0  # 速度などは 64 を基準に格子へ換算(格子が変わってもシムの絵が変わりにくいように)
@@ -91,6 +118,10 @@ def run_sim(kind, st, total_frames):
         oz[fresh] = sim.gz[fresh]
         # 力
         sim["v"][:] += dt * (P["buoy_T"] * T - P["buoy_D"] * D) * scale
+        wind = P.get("wind")
+        if wind:  # 一定の風(コヒーレントな流れ。MV の補間が効きやすい)。W2 の追加プリセットだけが持つ
+            sim["u"][:] += np.float32(wind[0] * scale * dt)
+            sim["w"][:] += np.float32(wind[1] * scale * dt)
         sim.vorticity_confinement(P["vort"], dt)
         sim.project(30)
         sim.advect(dt)
@@ -122,8 +153,8 @@ def _zoom_axis(a, axis, m):
     return np.take(a, i0, axis=axis) * (1 - f) + np.take(a, i0 + 1, axis=axis) * f
 
 
-def upsample_xy(a, m):
-    return _zoom_axis(_zoom_axis(a, 0, m), 1, m)
+def upsample_xy(a, m, mh=None):
+    return _zoom_axis(_zoom_axis(a, 0, m), 1, m if mh is None else mh)
 
 
 def to_image(a):
@@ -144,12 +175,13 @@ class Detail:
 def _volume(sim, st, detail, kind):
     """描画解像度の (R,R,Z) の体積。z は手前(+z)が先頭。"""
     R = st.res
+    Rh = st.res_h
     n = st.grid
 
     def up(a):
-        return upsample_xy(a, R)[:, :, ::-1]
+        return upsample_xy(a, R, Rh)[:, :, ::-1]
     D, T, age, ox, oz, u, v = (up(sim[k]) for k in ("D", "T", "age", "ox", "oz", "u", "v"))
-    yy = (np.arange(R, dtype=np.float32) + 0.5) * n / R
+    yy = (np.arange(Rh, dtype=np.float32) + 0.5) * n / Rh
     ygrid = np.broadcast_to(yy[None, :, None], D.shape)
     d = detail(ox, oz, age, ygrid)
     if kind == "fire":
@@ -211,12 +243,14 @@ def _lit(sig, kappa, side):
     return 0.04 + 0.96 * np.exp(-tau * kappa * 0.8)
 
 
-def render_smoke(sim, st, detail):
+def render_smoke(sim, st, detail, opacity=9.0, ground=1.0):
     sig, T, age, u, v, d = _volume(sim, st, detail, "smoke")
-    kappa = 9.0 / st.grid
+    kappa = opacity / st.grid
     w, _Tv, a = _composite(sig, kappa)
     yfrac = _yfrac(sig.shape)
     lit = {s: _wavg(w, _lit(sig, kappa, s), a) for s in SIX}
+    if ground != 1.0:  # 地面に根元がある煙: 下から来る光は地面が遮り、照り返しの分だけ残る
+        lit["bottom"] = lit["bottom"] * np.float32(ground)
     eros = _wavg(w, np.clip(0.3 * (1 - yfrac) + 0.7 * d, 0, 1), a)
     rlu = np.stack([lit["right"], lit["left"], lit["top"], np.clip(a, 0, 1)], axis=-1)
     dbf = np.stack([lit["bottom"], lit["back"], lit["front"], eros], axis=-1)
@@ -238,9 +272,10 @@ def finish_mv(vel, alpha, st, iters=10):
     """MV を mv_res へ縮め、輪郭の外へ押し広げる(補間で輪郭外の画素が引く先にも MV が要る)。"""
     f = st.res // st.mv_res
     h = vel.shape[0] // f
+    w = vel.shape[1] // f
     wgt = alpha[..., None]
-    vs = (vel * wgt).reshape(h, f, h, f, 2).sum(axis=(1, 3))
-    ws = wgt.reshape(h, f, h, f, 1).sum(axis=(1, 3))
+    vs = (vel * wgt).reshape(h, f, w, f, 2).sum(axis=(1, 3))
+    ws = wgt.reshape(h, f, w, f, 1).sum(axis=(1, 3))
     valid = ws[..., 0] > 1e-4
     mv = np.where(valid[..., None], vs / np.maximum(ws, 1e-6), 0.0)
     for _ in range(iters):
@@ -259,17 +294,18 @@ def bake_sequence(kind, st, frames=None):
     frames = frames if frames is not None else st.frames + st.overlap
     detail = Detail(st.seed + 31)
     tex, tex2, mvs = [], [], []
+    gain = PRESETS[kind].get("mv_gain", MV_GAIN)
     for sim in run_sim(kind, st, frames):
         if kind == "fire":
             rgba, vel = render_fire(sim, st, detail)
             tex.append(rgba)
             alpha = rgba[..., 1]
         else:
-            rlu, dbf, vel = render_smoke(sim, st, detail)
+            rlu, dbf, vel = render_smoke(sim, st, detail, PRESETS[kind].get("opacity", 9.0), PRESETS[kind].get("ground", 1.0))
             tex.append(rlu)
             tex2.append(dbf)
             alpha = rlu[..., 3]
-        mvs.append(finish_mv(vel * MV_GAIN, alpha, st))
+        mvs.append(finish_mv(vel * gain, alpha, st))
     out = {"tex": np.stack(tex), "mv": np.stack(mvs)}
     if tex2:
         out["tex2"] = np.stack(tex2)
