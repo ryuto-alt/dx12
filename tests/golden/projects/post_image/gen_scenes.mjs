@@ -54,6 +54,9 @@ const taaTortureEntities = () => {
   return es;
 };
 write("taa_torture", { skybox: sky, entities: taaTortureEntities(), shadows: true, taa: taaSettings });
+// 1a) taau_torture（W2-BD-B7）: taa_torture と同じ中身を TAAU（内部 0.67 → 表示解像度の履歴 + RCAS。決定 2 の検証）で撮る。
+//     TAAU は settingsV2 の taa.upscalerV2 で選ぶ（古いビルドは TAA のまま開く）。TAA のゴールデン（taa_torture）は変えない。
+write("taau_torture", { skybox: sky, entities: taaTortureEntities(), shadows: true, taa: taaSettings, settingsV2: { taa: { upscalerV2: "taau" } } });
 
 // 1b) taa_torture_fx（W2-NB-B2）: taa_torture の全部（そのまま）に、粒子の尾と細い形状の試験を足した、時間方向の指標専用のシーン。
 //     taa_torture のゴールデンを変えないため別シーンにしてある（ゴールデンには登録しない。temporal_metrics.scenarios.json の entry.from で taa_torture のカメラを借りる）。

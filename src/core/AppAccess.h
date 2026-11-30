@@ -196,8 +196,11 @@ struct AppAccess
     //   TaauResolveCapable … TaaPass が表示解像度への TAAU 解決を持っているか。BD-B7 がこの定義を差し替える（C のブロックなので RQ で C へ）。
     //   TaauOutputSize     … TAAU の解決の出力サイズ（RQ-C10。BD-B7 が TaaPass の OutW / OutH を返す本体に差し替える）。false なら pW / pH を触らない。
     //   TaauWanted         … 今フレーム TAAU で描くか（DlssWanted の TAAU 版。TAAU を選んでいない既定では常に false。定義は ApplicationMcpLaneC.cpp）。
-    static bool TaauResolveCapable(const Application&) { return false; }
-    static bool TaauOutputSize(const Application&, u32& /*w*/, u32& /*h*/) { return false; }
+    //   W2-BD-B7: 2 つの本体は mcp/ApplicationMcpLaneB.cpp（lane-B）へ移した（C1b の空の inline をこの 2 行だけ宣言に差し替え）。
+    static bool TaauResolveCapable(const Application&);
+    static bool TaauOutputSize(const Application&, u32& w, u32& h);
+    // W2-BD-B7: get_taau_stats の本体（定義は mcp/ApplicationMcpLaneB.cpp）。
+    static nlohmann::json TaauStats(const Application&);
     static bool TaauWanted(const Application&);
     // ---- W2-C1b（RQ-C15 / RQ-C16）: CF3 / CF4 の入口（C のブロックに置く。lane-C:cf は CF の所有なので触らない）。本体が入るまでは空の inline。CF は RQ 行で宣言ごと差し替える ----
     //   SetResidencyHigh          … 画面サイズの RT / 深度を作った直後に呼ぶ。CF3 の本体は `if (auto* vb = VramBudget::Active()) vb->SetResidencyHigh(res);`
