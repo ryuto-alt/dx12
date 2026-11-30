@@ -26,6 +26,7 @@ param(
     [string[]]$Compare = @(),
     [string]$ShaderRoot = '',
     [string]$Dxc = '',
+    [ValidateSet('V1','V2','All')][string]$Set = 'V1',   # W2-C3: V1 = 従来の対象 / V2 = UNO_SHADING_V2=1 の .cso（shaders/manifest/lane_c.cmake の *V2_PS）/ All = 両方
     [switch]$ListTargets
 )
 $ErrorActionPreference = 'Stop'
@@ -50,6 +51,27 @@ $targets = @(
     @('ForwardGrid_VS',          'forward/ForwardGrid.hlsl',      'VSMain', 'vs_6_0', @()),
     @('ForwardGrid_PS',          'forward/ForwardGrid.hlsl',      'PSMain', 'ps_6_0', @())
 )
+
+# W2-C3: UNO_SHADING_V2=1 の対象（lane_c.cmake の *V2_PS と同じ FILE / ENTRY / PROFILE / DEFINES。-HV 2021 は付けない = 命令列の比較用）。
+#   BrdfV2.hlsli の移動などの前後で、V2 の .cso の DXIL が同値であることを確かめる（V1 の対象は下の -Set V1 が従来どおり見る）。
+$targetsV2 = @(
+    @('ForwardV2_PS',                'forward/Forward.hlsl',                'PSMain',    'ps_6_0', @('UNO_SHADING_V2=1')),
+    @('ForwardPhysV2_PS',            'forward/Forward.hlsl',                'PSMain',    'ps_6_0', @('UNO_PHYSICAL_LIGHTS=1', 'UNO_SHADING_V2=1')),
+    @('ForwardMaskV2_PS',            'forward/Forward.hlsl',                'PSMain',    'ps_6_0', @('ALPHA_TEST=1', 'UNO_SHADING_V2=1')),
+    @('ForwardMaskPhysV2_PS',        'forward/Forward.hlsl',                'PSMain',    'ps_6_0', @('ALPHA_TEST=1', 'UNO_PHYSICAL_LIGHTS=1', 'UNO_SHADING_V2=1')),
+    @('TerrainV2_PS',                'forward/Terrain.hlsl',                'PSMain',    'ps_6_0', @('UNO_SHADING_V2=1')),
+    @('TerrainPhysV2_PS',            'forward/Terrain.hlsl',                'PSMain',    'ps_6_0', @('UNO_PHYSICAL_LIGHTS=1', 'UNO_SHADING_V2=1')),
+    @('VgResolveV2_PS',              'vg/VgResolve.hlsl',                   'PSMain',    'ps_6_6', @('UNO_SHADING_V2=1')),
+    @('ForwardFoliageV2_PS',         'foliage/ForwardFoliage_PS.hlsl',      'FoliagePS', 'ps_6_0', @('UNO_SHADING_V2=1')),
+    @('ForwardFoliagePhysV2_PS',     'foliage/ForwardFoliage_PS.hlsl',      'FoliagePS', 'ps_6_0', @('UNO_PHYSICAL_LIGHTS=1', 'UNO_SHADING_V2=1')),
+    @('ForwardFoliageMaskV2_PS',     'foliage/ForwardFoliage_PS.hlsl',      'FoliagePS', 'ps_6_0', @('FOLIAGE_MASK=1', 'UNO_SHADING_V2=1')),
+    @('ForwardFoliageMaskPhysV2_PS', 'foliage/ForwardFoliage_PS.hlsl',      'FoliagePS', 'ps_6_0', @('FOLIAGE_MASK=1', 'UNO_PHYSICAL_LIGHTS=1', 'UNO_SHADING_V2=1')),
+    @('WaterSurfaceV2_PS',           'water/WaterSurface.hlsl',             'PSMain',    'ps_6_0', @('UNO_SHADING_V2=1')),
+    @('WaterSurfacePhysV2_PS',       'water/WaterSurface.hlsl',             'PSMain',    'ps_6_0', @('UNO_PHYSICAL_LIGHTS=1', 'UNO_SHADING_V2=1')),
+    @('WaterUnderV2_PS',             'water/WaterUnder.hlsl',               'PSUnder',   'ps_6_0', @('UNO_SHADING_V2=1')),
+    @('WaterUnderPhysV2_PS',         'water/WaterUnder.hlsl',               'PSUnder',   'ps_6_0', @('UNO_PHYSICAL_LIGHTS=1', 'UNO_SHADING_V2=1'))
+)
+if ($Set -eq 'V2') { $targets = $targetsV2 } elseif ($Set -eq 'All') { $targets = @($targets) + @($targetsV2) }
 
 if ($ListTargets) { $targets | ForEach-Object { '{0}  {1}  {2}  {3}  {4}' -f $_[0], $_[1], $_[2], $_[3], ($_[4] -join ' ') }; exit 0 }
 
@@ -188,5 +210,5 @@ if ($Compare.Count -eq 2) {
     exit 0
 }
 
-Write-Host 'usage: -Snapshot <dir> [-ShaderRoot <shaders>] | -Compare <dirA>,<dirB> | -ListTargets'
+Write-Host 'usage: [-Set V1|V2|All] -Snapshot <dir> [-ShaderRoot <shaders>] | -Compare <dirA>,<dirB> | -ListTargets'
 exit 2

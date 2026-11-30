@@ -4,7 +4,7 @@
 //      DEFINES に UNO_SHADING_V2=1 が 1 つ増えただけ。NEW が付いている（-HV 2021 -WX）。
 //   2. V1 の宣言に UNO_SHADING_V2 が入っていない（V1 の .cso を変えていない）。
 //   3. ApplicationPipeline.cpp が、結線済みの V2 の .cso 名をすべて参照している。
-//   4. BrdfV2.hlsli が UNO_SHADING_V2 で守られた枠になっている。
+//   4. BrdfV2.hlsli が UNO_SHADING_V2 で守られた区画で、include するのは Lighting.hlsli だけ（W2-C3）。ShaderRegistry の staticDeps と BakeForBuild の V2 対応。
 //   5. GraphMaterialSystem が rev=1 のキーを変えない形になっている（|sv の接尾辞は rev>1 のときだけ）。
 //
 // 実行: ctest --output-on-failure -R ShadingV2Axis
@@ -165,8 +165,9 @@ int main()
     Check(brdf.find("#ifdef UNO_SHADING_V2") != std::string::npos, "BrdfV2.hlsli が UNO_SHADING_V2 で守られていない");
     Check(brdf.find("#ifndef UNO_BRDF_V2_HLSLI") != std::string::npos, "BrdfV2.hlsli にインクルードガードが無い");
 
-    // BrdfV2.hlsli を #include するシェーダが現れたら、配布ビルド（GraphMaterialSystem::BakeForBuild は V1 のみ焼く）と
-    // エディタの描画が分かれる。BakeForBuild を V2 対応にするまで、この検査で止める（C5 / MH-2 は同じ変更で直す）。
+    // W2-C3: BrdfV2.hlsli を #include してよいのは forward/Lighting.hlsli だけ（UnoV2* の本体はここへ移った）。
+    //   include するシェーダを増やすときは、同じ変更で ShaderRegistry の staticDeps（ShaderIncludeDeps が検出）と
+    //   GraphMaterialSystem::BakeForBuild の V2 対応（下で検査）が済んでいること。
     {
         namespace fs = std::filesystem;
         std::error_code ec;
@@ -178,9 +179,34 @@ int main()
             if (it->path().filename() == "BrdfV2.hlsli") continue;
             const std::string rel = fs::relative(it->path(), DX12E_SOURCE_ROOT).generic_string();
             const std::string src = ReadFile(rel);
-            Check(src.find("BrdfV2.hlsli") == std::string::npos,
-                  rel + " が BrdfV2.hlsli を include している: GraphMaterialSystem::BakeForBuild の V2 対応と ShaderRegistry の staticDeps が先");
+            const bool includes = src.find("#include \"BrdfV2.hlsli\"") != std::string::npos || src.find("forward/BrdfV2.hlsli\"") != std::string::npos;
+            if (rel == "shaders/forward/Lighting.hlsli")
+                Check(includes, "Lighting.hlsli が BrdfV2.hlsli を include していない（UnoV2* の本体は BrdfV2.hlsli）");
+            else
+                Check(!includes, rel + " が BrdfV2.hlsli を直接 include している（許可は Lighting.hlsli だけ）");
         }
+        // UnoV2* の本体は BrdfV2.hlsli にあり、Lighting.hlsli には残っていない
+        const std::string lighting = ReadFile("shaders/forward/Lighting.hlsli");
+        for (const char* f : {"uint UnoV2Flags()", "float UnoV2MicroShadow(", "float UnoV2HorizonOcclusion(", "float UnoV2CapsIntersection(", "float UnoV2Gtso(", "static const uint UNO_V2_FLAG_CASCADE_DITHER"})
+        {
+            Check(brdf.find(f) != std::string::npos, std::string("BrdfV2.hlsli に無い: ") + f);
+            Check(lighting.find(f) == std::string::npos, std::string("Lighting.hlsli に本体が残っている: ") + f);
+        }
+    }
+
+    // 配布ビルド: Lighting.hlsli 経由で V2 の .cso / グラフ材質が BrdfV2.hlsli を使うので、
+    //   ShaderRegistry の staticDeps に載り、BakeForBuild が V2 の版も焼く（pak のキーは _V2_PS.cso）。
+    {
+        const std::string reg = ReadFile("src/resource/ShaderRegistry.cpp");
+        Check(reg.find("\"forward/BrdfV2.hlsli\"") != std::string::npos, "ShaderRegistry の staticDeps に forward/BrdfV2.hlsli が無い");
+        for (const char* n : {"ForwardMaskV2_PS", "ForwardMaskPhysV2_PS", "TerrainPhysV2_PS"})
+            Check(reg.find(std::string("L\"") + n + ".cso\"") != std::string::npos, std::string("ShaderRegistry.cpp に V2 の .cso が無い: ") + n);
+        const std::string gms2 = ReadFile("src/renderer/GraphMaterialSystem.cpp");
+        Check(gms2.find("ProjectUsesShadingV2") != std::string::npos, "BakeForBuild が shadingRevision=2 のシーンを判定していない");
+        Check(gms2.find("_V2_PS.cso") != std::string::npos, "V2 のグラフ材質の pak キー（_V2_PS.cso）が無い");
+        Check(gms2.find("job.rev = rev;") != std::string::npos, "BakeForBuild が V2 のジョブを作っていない");
+        const std::string pipe2 = ReadFile("src/core/ApplicationPipeline.cpp");
+        Check(pipe2.find("WarnReloadAtV2") == std::string::npos, "V2 のホットリロードの警告（WarnReloadAtV2）が残っている");
     }
 
     // ForwardGraph: rev=1 のキーを変えない

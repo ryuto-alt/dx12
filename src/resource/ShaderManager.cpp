@@ -100,6 +100,8 @@ bool ShaderManager::CompileSourceAllVariants(const ShaderSource& src, const std:
             req.defines.push_back(variant.define);
         if (variant.define2)
             req.defines.push_back(variant.define2);
+        if (variant.define3)
+            req.defines.push_back(variant.define3);
         req.includeDirs = includeDirs;
 
         ShaderRuntimeCompiler::CompileResult result = m_compiler.Compile(req);

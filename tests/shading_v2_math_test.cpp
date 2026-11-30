@@ -115,7 +115,8 @@ void Test_Gtso()
 
 void Test_ShaderWiring()
 {
-    const std::string lighting = ReadFile("shaders/forward/Lighting.hlsli");
+    // W2-C3: UnoV2* とフラグ定数は BrdfV2.hlsli へ移った（Lighting.hlsli が include する）ので、2 つを続けて見る。
+    const std::string lighting = ReadFile("shaders/forward/Lighting.hlsli") + "\n" + ReadFile("shaders/forward/BrdfV2.hlsli");
     const std::string shade    = ReadFile("shaders/forward/ForwardShade.hlsli");
     CHECK_MSG(lighting.find("UNO_V2_FLAG_MICRO_SHADOW = 1u << 0") != std::string::npos, "HLSL のフラグ 0 = マイクロシャドウ");
     CHECK_MSG(lighting.find("UNO_V2_FLAG_HORIZON_OCC  = 1u << 1") != std::string::npos, "HLSL のフラグ 1 = 地平線");

@@ -14,6 +14,7 @@ struct ShaderVariant
     const wchar_t* profile;           // 例: L"vs_6_0" / L"ps_6_0" / L"cs_6_0"
     const wchar_t* define = nullptr;  // 例: L"LDR_OUTPUT=1"。無ければ nullptr
     const wchar_t* define2 = nullptr; // 2 つ目の define（例: L"UNO_SHADING_V2=1"）。無ければ nullptr（W1-FU-E-26）
+    const wchar_t* define3 = nullptr; // 3 つ目の define（例: ALPHA_TEST=1 + UNO_PHYSICAL_LIGHTS=1 + UNO_SHADING_V2=1 の ForwardMaskPhysV2。W2-C3）
 };
 
 // 1つの .hlsl ソースと、そこから生成される全バリアント。

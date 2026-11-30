@@ -78,7 +78,7 @@ Run ループの先頭（フレーム外）→ EnsureSplitResources → AppAcces
 | 項目 | 内容 | 入る場所 |
 |---|---|---|
 | C4 | ルックデブのハーネス（V1 / V2 の比較の土台） | `tests/golden/scenes/lookdev_*` |
-| C5 | マイクロシャドウ、GTSO、horizon occlusion（`PfSlot::ShadingV2` のフラグで個別に切る） | **入った（W1-C5）。§9**。置き場は `Lighting.hlsli` / `ForwardShade.hlsli`（`BrdfV2.hlsli` は未使用の枠のまま。理由は §9.4） |
+| C5 | マイクロシャドウ、GTSO、horizon occlusion（`PfSlot::ShadingV2` のフラグで個別に切る） | **入った（W1-C5）。§9**。置き場は `BrdfV2.hlsli`（W2-C3 で `Lighting.hlsli` から移動。`Lighting.hlsli` が include する。§9.4）と `ForwardShade.hlsli` |
 | MH-2 | 直接光の BRDF v2 | `BrdfV2.hlsli` |
 
 `BrdfV2.hlsli` を `#include` するときは、同じ変更で `src/resource/ShaderRegistry.cpp` の依存表（`staticDeps`）に
@@ -102,7 +102,7 @@ Run ループの先頭（フレーム外）→ EnsureSplitResources → AppAcces
 - 水・植生・VG の V2 結線、`shadingRevision` の保存、ShaderRegistry の V2 エントリ: 指摘は正しい。C3 では直さず、保存は FU-E-27（lane-C のサイドカー）、ShaderRegistry は FU-E-26 で対応した。
 - ホットリロード: rev=2 のとき警告を出す。FU-E-26 で ForwardV2 / ForwardPhysV2 / TerrainV2 は再コンパイル表に入った。警告は残りの ForwardMaskV2 / ForwardMaskPhysV2 / TerrainPhysV2 / 水・植生・VG の V2 を名指しする。
 - `s_v2PsoCount[2]` は地形の .cso が無い早期 return でも 0 に戻すようにした。
-- BrdfV2.hlsli を include するシェーダが現れると `ShadingV2AxisTests` が失敗する（BakeForBuild の V2 対応が先）。
+- BrdfV2.hlsli を include してよいのは `Lighting.hlsli` だけ（W2-C3。ほかが include すると `ShadingV2AxisTests` が失敗する）。
 - C3 の残り確認（FU-E-28、2026-11）: `shadingRevision=2` で V2 の 3 機能（microShadow / horizonOcclusion / gtso）を全部 OFF にすると、golden_core の core_pbr_spheres / core_csm_shadows / core_transparency / core_post_stack は V1 とネイティブ解像度で画素 SHA-256 が一致（appliedRevision=2・v2PsoCount=16）。機能を ON にすると差が出る（意図どおり）。GPU の `GraphMaterialTests`（§9 の shadingRevision の節を含む）は合格。
 
 ## 9. C5: マイクロシャドウ・GTSO・地平線オクルージョン（W1-C5）
@@ -127,12 +127,15 @@ CPU の写しは `src/renderer/ShadingV2Math.h`、性質の検査は `ShadingV2M
 `set_shading` / `get_shading` に `microShadow` / `horizonOcclusion` / `gtso`（bool、既定 true）と `microShadowK` / `horizonK`（0..2、既定 1。範囲外は `E_OUT_OF_RANGE`）。シーン JSON の `shading` に保存する（FU-E-27。既定と違う値だけ書く）。
 TS 側（`tools/mcp-server/toolset/shading.ts` の shape）は NB の担当。それまでは `dx12_call` か生の MCP で使う。
 
-### 9.4 BrdfV2.hlsli を使わない理由
-`BrdfV2.hlsli` を include するには `ShaderRegistry.cpp` の `staticDeps`（所有者なし）と `BakeForBuild` の V2 対応が先に要る（`ShadingV2AxisTests` が止める）。
-C5 は所有範囲に収めるため、既に全消費者の依存表に載っている `Lighting.hlsli` / `ForwardShade.hlsli` の `#ifdef UNO_SHADING_V2` の中に置いた。MH-2 で `BrdfV2.hlsli` へ移すときに一緒に整理する。
+### 9.4 BrdfV2.hlsli（W2-C3 で配管が済んだ）
+`Lighting.hlsli` の V2 の区画にあった `UnoV2*` の関数とフラグ定数を、式を 1 文字も変えずに `BrdfV2.hlsli` へ移した（`Lighting.hlsli` はそれを `#include` する）。
+同じ変更で次の 3 つを済ませた。
+- `ShaderRegistry.cpp` の `staticDeps`（Forward / ForwardSkinned / ForwardGrid / ForwardInstanced / Terrain）に `forward/BrdfV2.hlsli` を足し、V2 の .cso（Forward / Mask / 物理 / Terrain の 6 本）を再コンパイルの表に載せた。V2 のシーンでの再読込みの警告は無い。
+- `GraphMaterialSystem::BakeForBuild` は、`assets/scenes` の `.json` に `shadingRevision=2` が 1 つでもあれば、グラフ材質を V1（`shaders/graph/<ハッシュ>_PS.cso`）と V2（`..._V2_PS.cso`）の両方で焼く。無ければ従来の pak と同じ。
+- DXIL 同値は `tools\shader_dxil_equiv.ps1 -Set V1|V2|All` で確かめる。
 
 ### 9.5 配布ビルド
-`BakeForBuild` は V1 だけ焼く。V2 のシーンのグラフ材質は配布先で V1 の絵になる（`shadingRevision` はシーンに保存される（FU-E-27）が、配布ビルドの焼き込みは V1 だけなので配布先の絵は V1）。
+`BakeForBuild` は、プロジェクトのシーンに `shadingRevision=2` が 1 つでもあれば V1 と V2 の両方を焼く（W2-C3。§9.4）。V2 のシーンが無ければ V1 だけ（従来どおり）。
 
 ### 9.6 適用範囲（W1 時点）
 地平線オクルージョンはベース層の `specularIBL` / `probeSpec` だけ。クリアコート層の IBL・プローブ・SSR（`UNO_EXT_COAT` の中）には掛けていないので、法線マップ付きの金属にコートを載せると地平線の下を映すことがある。

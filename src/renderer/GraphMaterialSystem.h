@@ -223,7 +223,8 @@ public:
     // ---- 配布ビルド ----
     // assets 内の全グラフ材質（.dxmat の graph キー）の HLSL を DXC で DXIL にして返す（PSO は作らない。ディスクキャッシュを使う）。
     //   relPath は pak のキー（"shaders/graph/<HLSL ハッシュ>_PS.cso" と共通の "shaders/graph/vs.cso"）。1 つでも失敗したら false + errors
-    //   （BuildGame はビルドを止める = 壊れたグラフを出荷しない）。ゲームモードの GraphMaterialSystem（allowCompile=false）は同じ名前で pak から読んで PSO を作る。
+    //   （BuildGame はビルドを止める = 壊れたグラフを出荷しない）。
+    //   W2-C3: プロジェクトのシーン（assets/scenes/**.json）に shadingRevision=2 が 1 つでもあれば V2 の版（"shaders/graph/<ハッシュ>_V2_PS.cso"）も焼く。ゲームモードの GraphMaterialSystem（allowCompile=false）は同じ名前で pak から読んで PSO を作る。
     struct BakedBlob { std::string relPath; std::vector<u8> bytes; };
     bool BakeForBuild(std::vector<BakedBlob>& out, std::vector<std::string>& errors);
 

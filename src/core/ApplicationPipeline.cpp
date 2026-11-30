@@ -1233,14 +1233,9 @@ void AppAccess::QueryShadingPsos(const Application& app, int& appliedRevision, i
     v2Vg = app.m_vg ? app.m_vg->V2PsoCount() : 0;
 }
 
-// shadingRevision=2 のとき、実行時の再コンパイル表（ShaderRegistry）に V2 の .cso があるのは
-// ForwardV2 / ForwardPhysV2 / TerrainV2 だけ（FU-E-26）。それ以外（ForwardMaskV2 / ForwardMaskPhysV2 / TerrainPhysV2 /
-// 水・植生・VG の V2）はソースを編集しても再コンパイルされず、再読込みは古い V2 の .cso を読み直す（docs/SHADING_V2.md §8）。
-static void WarnReloadAtV2()
-{
-    if (s_shadingRevApplied == 2)
-        Logger::Warn("shadingRevision=2: シェーダのホットリロードは ForwardV2 / ForwardPhysV2 / TerrainV2 以外の V2 の .cso（ForwardMaskV2 / ForwardMaskPhysV2 / TerrainPhysV2 / 水・植生・VG）は再コンパイルしません（ShaderRegistry に未登録）。tools/build.ps1 で再ビルドしてください");
-}
+// W2-C3: ForwardV2 / ForwardPhysV2 / ForwardMaskV2 / ForwardMaskPhysV2 / TerrainV2 / TerrainPhysV2 は ShaderRegistry に載った
+//   （Lighting.hlsli が include する BrdfV2.hlsli も staticDeps に入った）。V2 のシーンでの再読込みに警告は出ない。
+//   水・植生・VG の V2 の .cso は V1 もホットリロードの表に無い（従来どおり。tools/build.ps1 で再ビルド）。
 
 void Application::RegisterShaderReloadHandlers()
 {
@@ -1251,17 +1246,17 @@ void Application::RegisterShaderReloadHandlers()
         { L"Forward_VS.cso", L"Forward_PS.cso", L"ForwardLdr_PS.cso", L"ForwardInstanced_VS.cso",
           L"ForwardMask_PS.cso", L"ForwardPhys_PS.cso", L"ForwardMaskPhys_PS.cso",
           L"ForwardV2_PS.cso", L"ForwardMaskV2_PS.cso", L"ForwardPhysV2_PS.cso", L"ForwardMaskPhysV2_PS.cso" },
-        [this]() { WarnReloadAtV2(); RecreateForwardPsos(); });
+        [this]() { RecreateForwardPsos(); });
     m_shaderManager->RegisterReloadHandler(
         { L"ForwardSkinned_VS.cso", L"Forward_PS.cso", L"ForwardMask_PS.cso", L"ForwardPhys_PS.cso", L"ForwardMaskPhys_PS.cso",
           L"ForwardV2_PS.cso", L"ForwardMaskV2_PS.cso", L"ForwardPhysV2_PS.cso", L"ForwardMaskPhysV2_PS.cso" },
-        [this]() { WarnReloadAtV2(); RecreateSkinnedPsos(); });
+        [this]() { RecreateSkinnedPsos(); });
     m_shaderManager->RegisterReloadHandler(
         { L"ForwardGrid_VS.cso", L"ForwardGrid_PS.cso" },
         [this]() { RecreateGridPso(); });
     m_shaderManager->RegisterReloadHandler(
         { L"Terrain_VS.cso", L"Terrain_PS.cso", L"TerrainPhys_PS.cso", L"TerrainV2_PS.cso", L"TerrainPhysV2_PS.cso" },
-        [this]() { WarnReloadAtV2(); RecreateTerrainPsos(); });
+        [this]() { RecreateTerrainPsos(); });
     m_shaderManager->RegisterReloadHandler(
         { L"Emissive_VS.cso", L"Emissive_PS.cso" },
         [this]() { RecreateEmissivePso(); });
