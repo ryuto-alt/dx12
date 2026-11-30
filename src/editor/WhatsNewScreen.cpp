@@ -9,13 +9,31 @@
 #include "core/Version.h"
 #include "editor/EditorIcons.h"
 #include "editor/EditorTheme.h"
+#include "editor/LauncherGg.h"
+#include "editor/ThemeGraphite.gen.h"
+#include "editor/UiMotion.h"
 #include "editor/UiWidgets.h"
+#include "gui/UiClock.h"
 
 namespace dx12e::whatsnew
 {
 namespace
 {
 namespace th = dx12e::theme;
+
+// Graphite Gauge（GG §6.2 / §5）のとき true。旧テーマの描画は従来のまま。
+inline bool GG() { return th::CurrentVariant() == th::Variant::Graphite; }
+// 旧テーマの「光の色」（ネオンの青）。Graphite は黄を予算の外に使わないので無彩色の文字色へ寄せる（LauncherScreen.cpp と同じ規則）。
+inline const ImVec4& Hue()   { return GG() ? th::TextMid : th::Accent; }
+inline const ImVec4& HueHi() { return GG() ? th::Text    : th::AccentHover; }
+// 角丸。Graphite は gg.deco.roundButton（3px）、旧テーマは従来の論理 px。
+inline float Rd(float legacyLogical)
+{
+    const th::Spec& sp = th::CurrentSpec();
+    return sp.gg ? ui::PxF(sp.gg->deco.roundButton) : ui::Px(legacyLogical);
+}
+
+EnterDebug g_enterDbg;
 
 float P(float v) { return ui::Px(v); }
 ImU32 U(const ImVec4& c, float a = 1.0f) { ImVec4 v = c; v.w *= a; return ImGui::ColorConvertFloat4ToU32(v); }
@@ -53,14 +71,14 @@ const char* AreaIcon(const std::string& a)
 ImVec4 AreaTint(const std::string& a)
 {
     if (a == "lighting") return th::TypeLight;
-    if (a == "editor")   return th::AccentHover;
+    if (a == "editor")   return HueHi();
     if (a == "physics")  return th::TypePhysics;
     if (a == "world")    return th::TypeScript;
     if (a == "render")   return th::TypeLight;
     if (a == "audio")    return th::TypeAudio;
     if (a == "ai")       return th::TypeScript;
     if (a == "script")   return th::TypeScript;
-    if (a == "mcp")      return th::AccentHover;
+    if (a == "mcp")      return HueHi();
     if (a == "perf")     return th::Good;
     return th::TextMid;
 }
@@ -68,7 +86,7 @@ ImVec4 KindTint(relnotes::Kind k)
 {
     switch (k)
     {
-    case relnotes::Kind::Feature:     return th::AccentHover;   // 新機能 = アクセント
+    case relnotes::Kind::Feature:     return HueHi();   // 新機能 = アクセント
     case relnotes::Kind::Improvement: return th::Good;          // 改善 = 緑
     default:                          return th::Warn;          // 修正 = 琥珀
     }
@@ -98,7 +116,10 @@ void Setup(State& s, const std::string& from, const std::string& to, bool manual
     s.releases = manual ? relnotes::History(relnotes::All(), to) : relnotes::Range(relnotes::All(), from, to);
     s.expanded.assign(s.releases.size(), 0);
     if (!s.expanded.empty()) s.expanded[0] = 1;      // 新しい版だけ開く
+    s.enterClockSec = -1.0;                          // 次の Draw で入場の時計を今に置く（開くたびにカードが入り直す）
 }
+
+EnterDebug DebugEnter() { return g_enterDbg; }
 
 std::string TitleText(const State& s)
 {
@@ -117,6 +138,18 @@ Action Draw(State& s)
     const float pad = P(26.0f);
     const float contentW = ws.x - pad * 2.0f;
     const relnotes::Release* top = s.releases.empty() ? nullptr : s.releases.front();
+
+    // 注目カードの入場（Graphite）。時計は最初の Draw から。Reduce Motion は即時（入場の進み = 1）
+    const bool isGg = GG();
+    const bool reduceMotion = ui::anim::ReduceMotion();
+    if (s.enterClockSec < 0.0) s.enterClockSec = ui::clock::Now();
+    const float clockMs = static_cast<float>((ui::clock::Now() - s.enterClockSec) * 1000.0);
+    int cardIdx = 0;
+    g_enterDbg = EnterDebug{};
+    g_enterDbg.graphite = isGg;
+    g_enterDbg.reduceMotion = reduceMotion;
+    g_enterDbg.clockMs = clockMs;
+    g_enterDbg.stepMs = launchergg::StaggerStepMs();
 
     // ================= 見出し =================
     float hy = wp.y + P(24.0f);
@@ -138,13 +171,13 @@ Action Draw(State& s)
             x += P(12.0f);
             ui::DrawIconCentered(dl, ICON_ARROW_RIGHT, ImVec2(x + P(9.0f), hy + P(px) * 0.5f + P(1.0f)), U(th::TextFaint), P(18.0f));
             x += P(30.0f);
-            seg(vTo.c_str(), th::AccentHover);
+            seg(vTo.c_str(), HueHi());
             x += P(10.0f);
             seg("に更新しました", th::Text);
         }
         else
         {
-            seg(vTo.c_str(), th::AccentHover);
+            seg(vTo.c_str(), HueHi());
             x += P(10.0f);
             seg("の更新内容", th::Text);
         }
@@ -162,7 +195,8 @@ Action Draw(State& s)
             hy += Wrapped(dl, FBody(), 12.5f, ImVec2(wp.x + pad, hy), U(th::TextDim), note, contentW) + P(2.0f);
         }
         hy += P(14.0f);
-        ui::deco::EdgeLine(dl, ImVec2(wp.x + pad, hy), ImVec2(wp.x + ws.x - pad, hy), th::Accent, 0.55f);
+        if (isGg) dl->AddRectFilled(ImVec2(wp.x + pad, hy), ImVec2(wp.x + ws.x - pad, hy + th::HairPx()), U(th::Border));   // Graphite: 光の線にせず 1px の溝
+        else ui::deco::EdgeLine(dl, ImVec2(wp.x + pad, hy), ImVec2(wp.x + ws.x - pad, hy), Hue(), 0.55f);
         hy += P(1.0f);
     }
 
@@ -170,7 +204,7 @@ Action Draw(State& s)
     const float footerH = P(62.0f);
     ImGui::SetCursorScreenPos(ImVec2(wp.x, hy));
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, P(8.0f));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4());
     const float bodyH = (wp.y + ws.y) - hy - footerH;
     if (ImGui::BeginChild("##whatsnew_body", ImVec2(ws.x, bodyH), ImGuiChildFlags_None, ImGuiWindowFlags_NoNavInputs))
     {
@@ -198,12 +232,12 @@ Action Draw(State& s)
                 if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                 if (clicked) { s.expanded[ri] = open ? 0 : 1; open = !open; }
                 const float h = ui::deco::Ease(ImGui::GetItemID(), 0, hov ? 1.0f : 0.0f);
-                cdl->AddRectFilled(a, b, U(Mix(th::Bg2, th::Bg3, h)), P(6.0f));
-                cdl->AddRect(a, b, U(Mix(th::Border, th::AccentHover, h * 0.6f)), P(6.0f), 0, 1.0f);
+                cdl->AddRectFilled(a, b, U(Mix(th::Bg2, th::Bg3, h)), Rd(6.0f));
+                cdl->AddRect(a, b, U(Mix(th::Border, HueHi(), h * 0.6f)), Rd(6.0f), 0, 1.0f);
                 ui::DrawIconCentered(cdl, open ? ICON_CHEVRON_DOWN : ICON_CHEVRON_RIGHT, ImVec2(a.x + P(20.0f), a.y + rh * 0.5f), U(th::TextDim), P(14.0f));
                 const std::string v = "v" + r.version;
                 const float vw = TextW(FBold(), 15.0f, v.c_str());
-                cdl->AddText(FBold(), P(15.0f), ImVec2(a.x + P(38.0f), a.y + (rh - P(15.0f)) * 0.5f - P(1.0f)), U(ri == 0 ? th::AccentHover : th::Text), v.c_str());
+                cdl->AddText(FBold(), P(15.0f), ImVec2(a.x + P(38.0f), a.y + (rh - P(15.0f)) * 0.5f - P(1.0f)), U(ri == 0 ? HueHi() : th::Text), v.c_str());
                 cdl->AddText(FMono(), P(12.5f), ImVec2(a.x + P(38.0f) + vw + P(12.0f), a.y + (rh - P(12.5f)) * 0.5f), U(th::TextFaint), r.date.c_str());
                 // 件数のラベル（右寄せ）。幅が足りなければ見出し文を優先して省く。
                 float rx = b.x - P(12.0f);
@@ -269,8 +303,9 @@ Action Draw(State& s)
                         const bool hov = ImGui::IsItemHovered();
                         const float h = ui::deco::Ease(ImGui::GetItemID(), 0, hov ? 1.0f : 0.0f);
                         const ImVec4 tint = AreaTint(hl.area);
-                        cdl->AddRectFilled(a, b, U(Mix(th::Bg2, th::Bg3, h * 0.7f)), P(8.0f));
-                        cdl->AddRect(a, b, U(Mix(th::Border, tint, 0.25f + 0.45f * h)), P(8.0f), 0, 1.0f);
+                        const int vtx0 = cdl->VtxBuffer.Size;   // このカードの頂点の始まり（入場の +2px 用）
+                        cdl->AddRectFilled(a, b, U(Mix(th::Bg2, th::Bg3, h * 0.7f)), Rd(8.0f));
+                        cdl->AddRect(a, b, U(Mix(th::Border, tint, 0.25f + 0.45f * h)), Rd(8.0f), 0, 1.0f);
                         // アイコン（分野の色のうすい円）
                         const ImVec2 ic(a.x + cpad + iconD * 0.5f, a.y + cpad + iconD * 0.5f);
                         cdl->AddCircleFilled(ic, iconD * 0.5f, U(tint, 0.16f), 32);
@@ -293,6 +328,21 @@ Action Draw(State& s)
                                 ImGui::EndTooltip();
                             }
                         }
+                        if (isGg)
+                        {
+                            // 入場（popupIn: 器ごとのフェード + 2px）。i 番目は stagger の間隔でずらして始める。Reduce Motion は即時。
+                            // フェードは、地（popup の bg1）を重ねて薄めて表す（カードの描画を一つずつ α にしない）。
+                            const float t = launchergg::CardEnterT(cardIdx, clockMs, reduceMotion);
+                            const float e = ui::anim::Ease(ui::anim::dur::kPopupIn.curve, t);
+                            if (e < 1.0f)
+                            {
+                                cdl->AddRectFilled(a, b, U(th::Bg1, 1.0f - e), Rd(8.0f));
+                                const float rise = ui::PxF(launchergg::CardRisePxLogical()) * (1.0f - e);
+                                for (int v = vtx0; v < cdl->VtxBuffer.Size; ++v) cdl->VtxBuffer[v].pos.y += rise;
+                            }
+                            g_enterDbg.cardT.push_back(t);
+                        }
+                        ++cardIdx;
                         ImGui::PopID();
                     }
                     y += rowH + gap;

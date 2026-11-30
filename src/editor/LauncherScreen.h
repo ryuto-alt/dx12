@@ -20,6 +20,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 struct ImRect;   // imgui_internal.h（戻り値の宣言だけなので前方宣言で足りる。呼ぶ側が imgui_internal.h を include する）
 
@@ -44,9 +45,28 @@ struct LauncherHost
     std::function<LauncherImage(const std::string& absPath)> loadImage;
 };
 
+// W2-A11: Graphite（GG §6.2）で直前のフレームに「描いたもの」の記録。UI テスト launcher_graphite が要素を 1 つずつ確かめる。
+// 旧テーマでは graphite=false のまま（何も記録しない）。
+struct LauncherGgAudit
+{
+    bool graphite = false;
+    std::vector<std::string> headings;       // 本体の見出し（番号なし）
+    std::vector<std::string> figNos;         // プロジェクトのカードの表題欄の図番 UN-x.y.z
+    std::vector<std::string> createdTexts;   // カードの「UN-x.y.z で作成」
+    std::string primaryLabel;                // 詳細の主ボタンの文字（「開く  Enter」）
+    int  progressBars = 0;                   // ProgressBar を描いた数（0 でなければならない。進捗は数値だけ）
+    std::string downloadText;                // ダウンロード / クローンの数値の文言
+    int  unreadMarks = 0;                    // 未読の印の数
+    std::string unreadText;                  // 未読の印の文言（「● 未読」）
+    bool unreadIsAccent = false;             // 未読の印が accent（黄）で描かれた
+    int  selectedCards = 0;                  // 選択カード（最近）の数
+    int  selectedTrimMarks = 0;              // 選択カードのトンボの隅の数（4。予算 06）
+};
+
 // 検証・自動テスト用の内部状態の覗き窓（UI 自動テストとレポート用。画面の動作には影響しない）。
 struct LauncherDebugState
 {
+    LauncherGgAudit gg;            // W2-A11
     int  tab = 0;                  // 0=最近 1=新規 2=開く 3=Git 4=ニュース
     int  templateIndex = 0;
     int  recentCount = 0;
@@ -70,8 +90,9 @@ public:
     static LauncherAction Render(ProjectInfo& outInfo, const LauncherHost& host);
 
     // W2-A1（K2 / RQ-A2）: 起動画面のロゴの矩形。スクリーン座標の物理 px（EditorChrome::LogoRectScreen() と同じ形）。
-    // 起動画面 → エディタのタイトルバーの引き渡し（A12）の出発点。今の実装は今のランチャーのロゴ（左ナビの上端）の位置を返す。
-    // A11 が GG の配置に合わせて値を直す。ImGui の文脈があれば、ランチャーを描いていないときも同じ矩形を返す。
+    // 起動画面 → エディタのタイトルバーの引き渡し（BA-7 / A12）の出発点。BD は描画のファイルを触らず、この 1 関数だけを読む。
+    // W2-A11: Graphite は画素版マーク 16px（論理 px × DPI。ナビの左上）。旧テーマは従来のロゴ（左ナビの上端・42px）の位置。
+    // ImGui の文脈があれば、ランチャーを描いていないときも同じ矩形を返す。
     static ImRect LogoRectScreen();
 
     // ---- 検証 / UI 自動テスト用 ----
@@ -83,6 +104,10 @@ public:
     static void DebugSetAnimations(bool on);                          // 保存はしない（画面の状態だけ）
     static void DebugReloadRecents();
     static void DebugRequestOpen(const std::string& projectPathOrFolder);   // 次のフレームでそのプロジェクトを開く（UI 自動テスト用）
+    static void DebugSelectFirstRecent();                             // W2-A11: 先頭の最近のプロジェクトを選ぶ（選択カードのトンボの検査用）
+    static void DebugSetNewsSeen(const std::string& version);         // W2-A11: ニュースを最後に見た版（空 = 未読へ）。保存はしない
+    static void DebugSimulateDownload(bool on, double doneBytes, double totalBytes, double etaSec);   // W2-A11: クローンの行にダウンロードの数値を出す
+    static double DebugEnterClock();                                  // W2-A11: ランチャーを表示してからの経過秒（表示のたびに 0 へ戻る）
 };
 
 } // namespace dx12e

@@ -7,17 +7,15 @@
 # W2-A9 の時点で残るのは次の 3 種類だけ（それ以外のパネル・部品は ui::tok::K のトークン経由で 0 件）。
 #   (1) 内容を表す色 / 定義そのもの: PostPresetSwatch.h（見本）、LightingPanel.cpp（W2 は誰も触らない）、EditorTheme.h・ThemeVariants.h（テーマの定義）、
 #       ImGuiManager.cpp（旧テーマの初期値）、ImGuizmo.cpp（A6 でスタイルから入れる）、UiTestHarness.cpp・VirtualInputImGui.cpp（テスト用）。
-#   (2) 他レーンの所有（W2 の AV）: LauncherScreen.cpp・WhatsNewScreen.cpp（A11）、SceneViewPanel.cpp・LightHandles.cpp・ViewportToolbar.cpp（A5 / A6）。
+#   (2) 他レーンの所有（W2 の AV。LauncherScreen.cpp・WhatsNewScreen.cpp は W2-A11 で 0 件にした）: SceneViewPanel.cpp・LightHandles.cpp・ViewportToolbar.cpp（A5 / A6）。
 #   (3) W3 で作り直す: SelectionOutline.h（RM-W2B3 / R6 の選択輪郭の既定色。W2-A9 の対象外）。
 
 [colors]
 src/editor/EditorTheme.h 5
-src/editor/LauncherScreen.cpp 7
 src/editor/LightHandles.cpp 5
 src/editor/PostPresetSwatch.h 8
 src/editor/SelectionOutline.h 4
 src/editor/ThemeVariants.h 2
-src/editor/WhatsNewScreen.cpp 1
 src/editor/panels/LightingPanel.cpp 1
 src/editor/panels/SceneViewPanel.cpp 3
 src/gui/ImGuiManager.cpp 31
@@ -30,8 +28,6 @@ src/editor/panels/LightingPanel.cpp 1
 src/gui/UiTestHarness.cpp 2
 
 [accent_lines]
-src/editor/LauncherScreen.cpp 23
-src/editor/WhatsNewScreen.cpp 2
 # A9: Needle* のローカルのラッパー（NeedleRect / NeedleGlow / NeedleHair / NeedleLine / NeedleCircle）の呼び出し。正規の入口 deco::Needle / NeedleBar 以外は数える。
 # 旧テーマだけの枝・Graphite の操作点（Chip 選択 / Checkbox のフォーカス輪 / OutlineRect active / ノードの選択 / コンソール › / プレイヘッド）が含まれる。予算（kGgSpec.budget）との突き合わせはメインの裁定待ち。
 src/editor/UiWidgets.cpp 21

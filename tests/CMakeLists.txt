@@ -814,6 +814,17 @@ if(MSVC)
     target_compile_definitions(SelectionMarksLogicTests PRIVATE ${DX12_COMPILE_DEFS})
 endif()
 add_test(NAME SelectionMarksLogicTests COMMAND SelectionMarksLogicTests)
+# ランチャーと更新内容の画面の Graphite 化（W2-A11）の純ロジック: 図番 UN-x.y.z・マークの矩形（DPI 1.0 / 1.5 / 2.0 で 16px × DPI）・カードの入場（stagger）・
+# 未読・サムネイルを書く条件（BUG-34）・選択タイルのトンボ・ダウンロードの数値。ヘッダオンリー・GPU 不要。ソースの grep の検査も含む。
+add_executable(LauncherGraphiteTests launcher_graphite_test.cpp)
+target_include_directories(LauncherGraphiteTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_definitions(LauncherGraphiteTests PRIVATE UI_LINT_ROOT="${DX12_REPO_ROOT}")
+if(MSVC)
+    target_compile_options(LauncherGraphiteTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(LauncherGraphiteTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME LauncherGraphiteTests COMMAND LauncherGraphiteTests)
+set_tests_properties(LauncherGraphiteTests PROPERTIES TIMEOUT 60)
 # SDF アトラス・セルの定数・json が生成元（gg_icons.json + EXTRA）と一致しているか（W1 の GgIconsGenCheck と同じ形）。
 if(Python3_EXECUTABLE)
     add_test(NAME ViewportIconsGenCheck COMMAND ${Python3_EXECUTABLE} -I ${DX12_REPO_ROOT}/tools/theme/gen_viewport_icons.py --check)

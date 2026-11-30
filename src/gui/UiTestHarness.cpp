@@ -4980,6 +4980,8 @@ const DiagReg kTests[] = {
     { "panel", "window_names_legacy_ids", "パネル", "窓名は「表示名###旧ID」: Post Process / Skybox / SSAO / SSR / Volumetric Fog / エンジン設定の 6 窓が旧 ID で引ける", uitest::T_WindowNamesLegacyIds },
     { "panel", "ui_confirm_modal_scrim", "パネル", "モーダル（パレット）の暗幕は ui::BeginOverlayScrim が描く: scrimIn（120ms）で最大・閉じて paletteOut（90ms）で 0。旧テーマは何も描かない（W2-A9 / GG §5.3）", uitest::T_ConfirmModalScrim },
     { "panel", "ui_confirm_esc_closes", "パネル", "確認ダイアログ（削除 / 名前変更・移動 / 上書き）は Esc で閉じ、ファイルは動かない（W2-A9）", uitest::T_ConfirmEscCloses },
+    { "launcher", "launcher_graphite", "ランチャー", "Graphite のランチャー（GG §6.2）: カードの表題欄に UN-x.y.z・主ボタン「開く  Enter」・未読「● 未読」が accent でない・ダウンロードは数値だけ（ProgressBar 0）・選択カードのトンボ 4 本・見出しに番号なし・LogoRectScreen() が DPI 1.0 / 1.5 / 2.0 で論理 16px × DPI（W2-A11）", uitest::T_LauncherGraphite },
+    { "launcher", "whatsnew_graphite_stagger", "ランチャー", "更新内容の画面（Graphite）: 注目カードが stagger の間隔で順に入り、Reduce Motion では最初のフレームから即時（W2-A11）", uitest::T_WhatsNewGraphiteStagger },
     // ==== lane-A end ====
     // ==== lane-B begin ====
     { "panel", "save_as_overwrite_confirm", "パネル", "名前を付けて保存: 既存の名前で確認 → キャンセルでファイル不変 / 上書き", uitest::T_SaveAsOverwriteConfirm },
