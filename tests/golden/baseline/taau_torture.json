@@ -1,0 +1,11 @@
+{
+  "nativeWidth": 960,
+  "nativeHeight": 540,
+  "nativeSha256": "8f3b9dd1a96b88c0aeb85ba772ca7c943f5da67858fa55e6844730d5288dc979",
+  "compareSha256": "5a43482f8d64f24e1f14db8d8a0e9e6c67403c9882114d5d2c06282473e7e013",
+  "width": 640,
+  "height": 360,
+  "commit": "4577ce1c",
+  "capturedAt": "2026-11-30T19:54:09.624Z",
+  "deterministicInSession": null
+}

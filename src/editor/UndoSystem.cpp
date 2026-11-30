@@ -5,6 +5,8 @@
 #include "scene/SceneSerializer.h"
 #include "core/Logger.h"
 #include "gui/UiClock.h"   // InstallUiUndoClock（履歴の時刻。W2-A1）
+#include "editor/undo/GuidIndex.h"
+#include "editor/undo/UndoSelectionBridge.h"
 
 #include <optional>
 
@@ -25,27 +27,27 @@ u64 UiUndoClockMs()
 
 void InstallUiUndoClock() { SetUndoClock(&UiUndoClockMs); }
 
-// ── EntityRef（W2-A1。guid == 0 の間は hint をそのまま返す。guid を振って引き直すのは A3）──
-static_assert(static_cast<entt::entity>(0xFFFFFFFFu) == static_cast<entt::entity>(entt::null),
-              "EntityRef::hint の既定値は entt::null と同じでなければならない");
-entt::entity EntityRef::Resolve(entt::registry&) const
-{
-    return hint;
-}
-bool operator==(const EntityRef& a, const entt::null_t& n) { return a.hint == n; }
-bool operator!=(const EntityRef& a, const entt::null_t& n) { return a.hint != n; }
-
 // ── TransformCommand ──
 void TransformCommand::Undo()
 {
-    if (m_reg->valid(m_entity) && m_reg->all_of<Transform>(m_entity))
-        m_reg->get<Transform>(m_entity) = m_before;
+    const entt::entity e = m_entity.Resolve(*m_reg);
+    if (e != entt::null && m_reg->all_of<Transform>(e))
+    {
+        Transform& t = m_reg->get<Transform>(e);
+        t = m_before;
+        t.parent = m_beforeParent.Resolve(*m_reg);
+    }
 }
 
 void TransformCommand::Redo()
 {
-    if (m_reg->valid(m_entity) && m_reg->all_of<Transform>(m_entity))
-        m_reg->get<Transform>(m_entity) = m_after;
+    const entt::entity e = m_entity.Resolve(*m_reg);
+    if (e != entt::null && m_reg->all_of<Transform>(e))
+    {
+        Transform& t = m_reg->get<Transform>(e);
+        t = m_after;
+        t.parent = m_afterParent.Resolve(*m_reg);
+    }
 }
 
 // ── PBRCommand ──
@@ -54,37 +56,45 @@ void PBRCommand::Redo() { Apply(m_after); }
 
 void PBRCommand::Apply(const PbrOverrides& v)
 {
-    if (m_reg->valid(m_entity) && m_reg->all_of<MeshRenderer>(m_entity))
-        v.ApplyTo(m_reg->get<MeshRenderer>(m_entity));
+    const entt::entity e = m_entity.Resolve(*m_reg);
+    if (e != entt::null && m_reg->all_of<MeshRenderer>(e))
+        v.ApplyTo(m_reg->get<MeshRenderer>(e));
 }
 
 // ── GroupCommand ──
 void GroupCommand::Undo()
 {
-    for (const auto& [child, oldParent] : m_children)
-        if (m_reg->valid(child) && m_reg->all_of<Transform>(child))
-            m_reg->get<Transform>(child).parent = oldParent;
-    if (m_reg->valid(m_group)) m_reg->destroy(m_group);
-    m_group = entt::null;
+    for (const auto& [childRef, oldParentRef] : m_children)
+    {
+        const entt::entity child = childRef.Resolve(*m_reg);
+        if (child != entt::null && m_reg->all_of<Transform>(child))
+            m_reg->get<Transform>(child).parent = oldParentRef.Resolve(*m_reg);
+    }
+    const entt::entity group = m_group.Resolve(*m_reg);
+    if (group != entt::null) m_reg->destroy(group);
+    m_group.hint = entt::null;   // guid は残す（Redo の作り直しで同じ guid を付ける）
 }
 
 void GroupCommand::Redo()
 {
-    if (!m_reg->valid(m_group))   // Undo 後: 空の親を作り直す
+    entt::entity group = m_group.Resolve(*m_reg);
+    if (group == entt::null)   // Undo 後: 空の親を作り直す（同じ guid で）
     {
-        m_group = m_reg->create();
-        m_reg->emplace<NameTag>(m_group, NameTag{m_name});
+        group = m_reg->create();
+        m_reg->emplace<NameTag>(group, NameTag{m_name});
         Transform gt{};
         // 元の入れ子位置を保つ。親が消えていればルートへ（安全側）。
-        if (m_groupParent != entt::null && m_reg->valid(m_groupParent))
-            gt.parent = m_groupParent;
-        m_reg->emplace<Transform>(m_group, gt);
+        const entt::entity gp = m_groupParent.Resolve(*m_reg);
+        if (gp != entt::null) gt.parent = gp;
+        m_reg->emplace<Transform>(group, gt);
+        m_group = AdoptRef(*m_reg, group, m_group.guid);
     }
-    for (const auto& [child, oldParent] : m_children)
+    for (const auto& [childRef, oldParentRef] : m_children)
     {
-        (void)oldParent;
-        if (m_reg->valid(child) && m_reg->all_of<Transform>(child))
-            m_reg->get<Transform>(child).parent = m_group;
+        (void)oldParentRef;
+        const entt::entity child = childRef.Resolve(*m_reg);
+        if (child != entt::null && m_reg->all_of<Transform>(child))
+            m_reg->get<Transform>(child).parent = group;
     }
 }
 
@@ -95,46 +105,50 @@ void RenameRefsCommand::Redo() { if (m_reg) RewriteEntityNameRefs(*m_reg, m_old,
 // ── AttachScriptCommand ──
 void AttachScriptCommand::Undo()
 {
-    if (!m_reg->valid(m_entity)) return;
+    const entt::entity e = m_entity.Resolve(*m_reg);
+    if (e == entt::null) return;
     if (m_hadBefore)
     {
         LuaScript ls;
         ls.scriptPath = m_oldPath;
         ls.enabled    = m_oldEnabled;
-        m_reg->emplace_or_replace<LuaScript>(m_entity, std::move(ls));
+        m_reg->emplace_or_replace<LuaScript>(e, std::move(ls));
     }
     else
     {
-        if (m_reg->all_of<LuaScript>(m_entity))
-            m_reg->remove<LuaScript>(m_entity);
+        if (m_reg->all_of<LuaScript>(e))
+            m_reg->remove<LuaScript>(e);
     }
 }
 
 void AttachScriptCommand::Redo()
 {
-    if (!m_reg->valid(m_entity)) return;
+    const entt::entity e = m_entity.Resolve(*m_reg);
+    if (e == entt::null) return;
     LuaScript ls;
     ls.scriptPath = m_newPath;
     ls.enabled    = true;
-    m_reg->emplace_or_replace<LuaScript>(m_entity, std::move(ls));
+    m_reg->emplace_or_replace<LuaScript>(e, std::move(ls));
 }
 
 // ── DetachScriptCommand ──
 void DetachScriptCommand::Undo()
 {
-    if (!m_reg->valid(m_entity)) return;
+    const entt::entity e = m_entity.Resolve(*m_reg);
+    if (e == entt::null) return;
     LuaScript ls;
     ls.scriptPath = m_oldPath;
     ls.enabled    = m_oldEnabled;
     ls.props      = m_oldProps;   // 詰めた値ごと戻す
-    m_reg->emplace_or_replace<LuaScript>(m_entity, std::move(ls));
+    m_reg->emplace_or_replace<LuaScript>(e, std::move(ls));
 }
 
 void DetachScriptCommand::Redo()
 {
-    if (!m_reg->valid(m_entity)) return;
-    if (m_reg->all_of<LuaScript>(m_entity))
-        m_reg->remove<LuaScript>(m_entity);
+    const entt::entity e = m_entity.Resolve(*m_reg);
+    if (e == entt::null) return;
+    if (m_reg->all_of<LuaScript>(e))
+        m_reg->remove<LuaScript>(e);
 }
 
 // ── MeshRendererLook ──
@@ -181,8 +195,10 @@ bool MeshRendererLook::operator==(const MeshRendererLook& o) const
 
 void MeshRendererLookCommand::Apply(const MeshRendererLook& v)
 {
-    if (!m_reg || !m_reg->valid(m_entity) || !m_reg->all_of<MeshRenderer>(m_entity)) return;
-    auto& mr = m_reg->get<MeshRenderer>(m_entity);
+    if (!m_reg) return;
+    const entt::entity e = m_entity.Resolve(*m_reg);
+    if (e == entt::null || !m_reg->all_of<MeshRenderer>(e)) return;
+    auto& mr = m_reg->get<MeshRenderer>(e);
     v.ApplyTo(mr);
     // ★uvScale は頂点へ焼く方式なので、値を戻すだけでは絵が戻らない。焼き直す。
     if (m_scene && m_scene->GetDevice())
@@ -194,6 +210,26 @@ void MeshRendererLookCommand::Undo() { Apply(m_before); }
 void MeshRendererLookCommand::Redo() { Apply(m_after); }
 
 // ── DeleteEntityCommand ──
+namespace
+{
+entt::registry* RegistryOf(Scene* scene) { return scene ? &scene->GetRegistry() : nullptr; }
+} // namespace
+
+DeleteEntityCommand::DeleteEntityCommand(Scene* scene, std::string assetsDir,
+                                         std::vector<DeletedEntityRecord> records,
+                                         std::vector<entt::entity> entities,
+                                         entt::entity externalParent)
+    : m_scene(scene),
+      m_assetsDir(std::move(assetsDir)),
+      m_records(std::move(records)),
+      m_entities(RegistryOf(scene), entities),
+      m_externalParent(MakeRef(RegistryOf(scene), externalParent))
+{
+    // BUG-32: 削除の前の選択を guid で控える（呼び出し側は削除の「前」にこのコマンドを作る。選択はまだ生きている）。
+    if (entt::registry* reg = RegistryOf(scene))
+        m_selectionGuids = GetUndoSelectionBridge().Capture(*reg);
+}
+
 void DeleteEntityCommand::Undo()
 {
     if (m_records.empty()) return;
@@ -206,6 +242,7 @@ void DeleteEntityCommand::Undo()
     // 大量の復元（巨大なグループの削除の Undo）で、名前の重複検査が体数の 2 乗にならないようにする
     std::optional<SceneSerializer::NameIndexScope> nameScope;
     if (m_records.size() > 32) nameScope.emplace(*m_scene);
+    const entt::entity externalParent = m_externalParent.Resolve(reg);
     for (size_t i = 0; i < m_records.size(); ++i)
     {
         // ★同じエンティティの復元なので guid を引き継ぐ。落とすと、このエンティティを
@@ -219,48 +256,75 @@ void DeleteEntityCommand::Undo()
             Logger::Warn("[Undo] スナップショットからのエンティティ復元に失敗しました");
             continue;
         }
+        // スナップショットが guid を持たなかった（削除の直前まで guid の無いエンティティだった）ときは、
+        // コマンドが作った時点で確定させた guid を付ける。以後の Undo / Redo は guid で引ける。
+        if (i < m_entities.size())
+            m_entities[i] = AdoptRef(reg, e, m_entities[i].guid);
 
         int pIdx = m_records[i].parentLocalIndex;
         entt::entity parent = entt::null;
         if (pIdx >= 0 && pIdx < static_cast<int>(restored.size()))
             parent = restored[static_cast<size_t>(pIdx)];
-        else if (m_externalParent != entt::null && reg.valid(m_externalParent))
-            parent = m_externalParent;
+        else if (externalParent != entt::null)
+            parent = externalParent;
 
         if (parent != entt::null && reg.all_of<Transform>(e))
             reg.get<Transform>(e).parent = parent;
     }
 
-    // 注意: 新しい entity ID になるため、スタック内の他コマンドが持つ
-    // 旧 ID は無効化される（各コマンドは valid() ガードで no-op になる）
-    m_entities = std::move(restored);
+    // 復元に失敗した要素は参照をそのまま残す（Redo は解決できなければ何もしない）。
+    // records と entities の並びが合わない呼び出し（テスト）は、復元した順に作り直す。
+    if (m_entities.size() != m_records.size())
+    {
+        m_entities.clear();
+        for (entt::entity e : restored) m_entities.push_back(MakeRef(reg, e));
+    }
     Logger::Info("[Undo] Restored {} entity(ies)", m_entities.size());
+
+    // BUG-32: 削除の前の選択を戻す。解決できない guid は捨てる（主選択が先頭）。
+    if (!m_selectionGuids.empty())
+    {
+        std::vector<entt::entity> sel;
+        for (u64 g : m_selectionGuids)
+        {
+            const entt::entity se = GuidIndex::Find(reg, g);
+            if (se != entt::null) sel.push_back(se);
+        }
+        GetUndoSelectionBridge().Restore(sel);
+    }
 }
 
 void DeleteEntityCommand::Redo()
 {
     auto& reg = m_scene->GetRegistry();
-    for (auto e : m_entities)
+    for (const auto& ref : m_entities)
     {
-        if (reg.valid(e))
+        const entt::entity e = ref.Resolve(reg);
+        if (e != entt::null)
             m_scene->Remove(Entity(e, &reg));
     }
     Logger::Info("[Redo] Re-deleted {} entity(ies)", m_entities.size());
 }
 
 // ── SpawnEntityCommand ──
+SpawnEntityCommand::SpawnEntityCommand(Scene* scene, std::string assetsDir, entt::entity entity)
+    : m_scene(scene), m_assetsDir(std::move(assetsDir)), m_entity(MakeRef(RegistryOf(scene), entity))
+{
+}
+
 void SpawnEntityCommand::Undo()
 {
     auto& reg = m_scene->GetRegistry();
-    if (reg.valid(m_entity))
+    const entt::entity e = m_entity.Resolve(reg);
+    if (e != entt::null)
     {
         // SerializeEntity は外部親（サブツリー外の Transform::parent）を含めないため、
         // Redo で親子関係を復元できるよう削除前にここで捕捉する
-        if (const auto* t = reg.try_get<Transform>(m_entity))
-            m_externalParent = t->parent;
+        if (const auto* t = reg.try_get<Transform>(e))
+            m_externalParent = MakeRef(reg, t->parent);
         // Redo 用にスナップショットを取ってから削除する
-        m_snapshot = SceneSerializer::SerializeEntity(*m_scene, m_entity, m_assetsDir);
-        m_scene->Remove(Entity(m_entity, &reg));
+        m_snapshot = SceneSerializer::SerializeEntity(*m_scene, e, m_assetsDir);
+        m_scene->Remove(Entity(e, &reg));
     }
 }
 
@@ -273,32 +337,41 @@ void SpawnEntityCommand::Redo()
                                                         /*keepGuid=*/true);
     if (e != entt::null)
     {
-        m_entity = e;  // 新しい ID に更新
+        m_entity = AdoptRef(reg, e, m_entity.guid);   // 同じ guid のまま新しい ID に更新
         // 外部親を張り直す（親が既に消えていれば黙って null のまま＝安全）
-        if (m_externalParent != entt::null && reg.valid(m_externalParent)
-            && reg.all_of<Transform>(e))
-            reg.get<Transform>(e).parent = m_externalParent;
+        const entt::entity ep = m_externalParent.Resolve(reg);
+        if (ep != entt::null && reg.all_of<Transform>(e))
+            reg.get<Transform>(e).parent = ep;
     }
 }
 
 // ── SpawnPrefabCommand ──
+SpawnPrefabCommand::SpawnPrefabCommand(Scene* scene, std::string assetsDir, std::vector<entt::entity> entities)
+    : m_scene(scene), m_assetsDir(std::move(assetsDir)), m_entities(RegistryOf(scene), entities)
+{
+}
+
 void SpawnPrefabCommand::Undo()
 {
     auto& reg = m_scene->GetRegistry();
     // Redo 用にサブツリー全体をスナップショット（root から子孫を辿って自己完結 JSON 化）
-    if (!m_entities.empty() && reg.valid(m_entities[0]))
+    const entt::entity root = m_entities.empty() ? entt::null : m_entities[0].Resolve(reg);
+    if (root != entt::null)
     {
         // SerializeSubtree は root の外部親（サブツリー外の Transform::parent）を含めない
         // ため、Redo で親子関係を復元できるよう削除前にここで捕捉する
-        if (const auto* t = reg.try_get<Transform>(m_entities[0]))
-            m_externalParent = t->parent;
-        m_snapshot = SceneSerializer::SerializeSubtree(*m_scene, m_entities[0], m_assetsDir);
+        if (const auto* t = reg.try_get<Transform>(root))
+            m_externalParent = MakeRef(reg, t->parent);
+        m_snapshot = SceneSerializer::SerializeSubtree(*m_scene, root, m_assetsDir);
     }
 
     // 子 → 親 の順で削除（Scene::Remove はカスケードしないので全要素を明示削除）
     for (auto it = m_entities.rbegin(); it != m_entities.rend(); ++it)
-        if (reg.valid(*it))
-            m_scene->Remove(Entity(*it, &reg));
+    {
+        const entt::entity e = it->Resolve(reg);
+        if (e != entt::null)
+            m_scene->Remove(Entity(e, &reg));
+    }
     m_entities.clear();
 }
 
@@ -310,12 +383,12 @@ void SpawnPrefabCommand::Redo()
     // keepGuids=true: Undo/Redo で戻すのは「同じエンティティ」。guid を振り直すと、
     // 参照が guid を向いた瞬間に Undo のたびに黙って参照が切れる。
     SceneSerializer::InstantiateSubtree(*m_scene, m_snapshot, m_assetsDir, &all, /*keepGuids*/ true);
-    m_entities = std::move(all);  // 新しい ID 群に更新
+    m_entities = RefVec<EntityRef>(&reg, all);  // 同じ guid のまま新しい ID 群に更新
     // root（先頭）の外部親を張り直す（親が既に消えていれば黙って null のまま＝安全）
-    if (!m_entities.empty() && reg.valid(m_entities[0])
-        && m_externalParent != entt::null && reg.valid(m_externalParent)
-        && reg.all_of<Transform>(m_entities[0]))
-        reg.get<Transform>(m_entities[0]).parent = m_externalParent;
+    const entt::entity root = m_entities.empty() ? entt::null : m_entities[0].Resolve(reg);
+    const entt::entity ep = m_externalParent.Resolve(reg);
+    if (root != entt::null && ep != entt::null && reg.all_of<Transform>(root))
+        reg.get<Transform>(root).parent = ep;
 }
 
 // ── PrefabRevertCommand ──
@@ -326,27 +399,39 @@ namespace
 // という Undo/Redo 対称の手順を 1 箇所にまとめたもの。
 void SwapSubtree(Scene* scene, const std::string& assetsDir, const std::string& incomingJson,
                  std::string& outCapturedJson, RefVec<EntityRef>& entities,
-                 entt::entity externalParent)
+                 const EntityRef& externalParentRef)
 {
     auto& reg = scene->GetRegistry();
-    if (!entities.empty() && reg.valid(entities[0]))
-        outCapturedJson = SceneSerializer::SerializeSubtree(*scene, entities[0], assetsDir);
+    const entt::entity root = entities.empty() ? entt::null : entities[0].Resolve(reg);
+    if (root != entt::null)
+        outCapturedJson = SceneSerializer::SerializeSubtree(*scene, root, assetsDir);
 
     for (auto it = entities.rbegin(); it != entities.rend(); ++it)
-        if (reg.valid(*it)) scene->Remove(Entity(*it, &reg));
+    {
+        const entt::entity e = it->Resolve(reg);
+        if (e != entt::null) scene->Remove(Entity(e, &reg));
+    }
     entities.clear();
 
     if (incomingJson.empty()) return;
     std::vector<entt::entity> all;
     // keepGuids=true: Undo/Redo で戻すのは「同じエンティティ」（上の Redo と同じ理由）。
     SceneSerializer::InstantiateSubtree(*scene, incomingJson, assetsDir, &all, /*keepGuids*/ true);
-    entities = std::move(all);
+    entities = RefVec<EntityRef>(&reg, all);
 
-    if (!entities.empty() && reg.valid(entities[0]) && externalParent != entt::null
-        && reg.valid(externalParent) && reg.all_of<Transform>(entities[0]))
-        reg.get<Transform>(entities[0]).parent = externalParent;
+    const entt::entity newRoot = entities.empty() ? entt::null : entities[0].Resolve(reg);
+    const entt::entity externalParent = externalParentRef.Resolve(reg);
+    if (newRoot != entt::null && externalParent != entt::null && reg.all_of<Transform>(newRoot))
+        reg.get<Transform>(newRoot).parent = externalParent;
 }
 } // namespace
+
+PrefabRevertCommand::PrefabRevertCommand(Scene* scene, std::string assetsDir, std::string beforeJson,
+                                         std::vector<entt::entity> after, entt::entity externalParent)
+    : m_scene(scene), m_assetsDir(std::move(assetsDir)), m_before(std::move(beforeJson)),
+      m_entities(RegistryOf(scene), after), m_externalParent(MakeRef(RegistryOf(scene), externalParent))
+{
+}
 
 void PrefabRevertCommand::Undo()
 {
@@ -359,13 +444,21 @@ void PrefabRevertCommand::Redo()
 }
 
 // ── ModelSwapCommand ──
+ModelSwapCommand::ModelSwapCommand(Scene* scene, std::string assetsDir, entt::entity entity,
+                                   std::string oldModelPath, std::string newModelPath)
+    : m_scene(scene), m_assetsDir(std::move(assetsDir)), m_entity(MakeRef(RegistryOf(scene), entity)),
+      m_oldPath(std::move(oldModelPath)), m_newPath(std::move(newModelPath))
+{
+}
+
 void ModelSwapCommand::Swap(const std::string& path)
 {
     auto& reg = m_scene->GetRegistry();
-    if (!reg.valid(m_entity)) return;
-    entt::entity ne = SceneSerializer::SwapEntityModel(*m_scene, m_entity, path, m_assetsDir);
+    const entt::entity cur = m_entity.Resolve(reg);
+    if (cur == entt::null) return;
+    entt::entity ne = SceneSerializer::SwapEntityModel(*m_scene, cur, path, m_assetsDir);
     if (ne != entt::null)
-        m_entity = ne;   // 新しい ID に更新（失敗時は旧エンティティが残るので据え置き）
+        m_entity = AdoptRef(reg, ne, m_entity.guid);   // swap は guid を引き継がない（作り直す）ので同じ guid を付ける
     else
         Logger::Warn("[Undo/Redo] モデル差し替えに失敗しました: {}", path);
 }

@@ -11,4 +11,5 @@ target_sources(Renderer PRIVATE
     vfx/VfxCoverage.cpp   # W2-BD-B0: 反応マスクへの被覆の口（W2-D3: 本体は VfxSystem::DrawCoverage）
     vfx/VfxLowRes.cpp     # W2-D3: 半解像度の RT・深度の縮小・nearest-depth の合成
     ReactiveMaskFeature.cpp   # W2-BD-B2: TAA v2 / TAAU / DLSS のリアクティブマスク
+    RcasFeature.cpp           # W2-BD-B7: TAAU の後の RCAS（AfterUpscale）
 )

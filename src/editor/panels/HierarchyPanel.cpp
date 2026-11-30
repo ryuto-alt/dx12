@@ -5,6 +5,7 @@
 #include "editor/UiMotion.h"      // 選択行の左指針のスライド（kSelectionSlide）
 #include "editor/EntityGlyph.h"
 #include "editor/UndoSystem.h"
+#include "editor/undo/GuidIndex.h"   // 開閉の状態を guid で持つ（BUG-32）
 #include "editor/EditorCommands.h"   // 作成メニュー（エンティティ追加と共用）/ コピー・貼り付け
 #include "editor/TransformMath.h"    // ワールド位置を保つ親替え
 #include "editor/HierarchyActions.h" // 目 / 鍵 / フォルダ / 並べ替え（Undo つき）
@@ -173,9 +174,42 @@ void HierarchyPanel::SetSubtreeOpen(entt::entity root, bool open)
 // ★10 万体で毎フレーム O(N) の走査 + 兄弟ソートをしていたのをやめる。指紋は「Transform / NameTag の数 + Undo の編集通番 +
 //   Undo/Redo の深さ + このパネルの操作」。Undo を積まない変更（Lua の Play 中の付け替えなど）は Play 中 6 フレーム、
 //   編集中 90 フレームごとの定期更新で拾う（MCP の書き込みは EditSeq を進めるので即時）。
+// BUG-32: Play の開始で開閉の状態を guid で退避し、Stop の後で戻す。Stop は id を保つとは限らない
+// （保てなければ m_openNodes の id が別のエンティティを指す）ので、guid を橋にする。
+void HierarchyPanel::SyncOpenStateWithPlay(entt::registry& reg, bool isPlaying)
+{
+    if (isPlaying == m_wasPlaying) return;
+    m_wasPlaying = isPlaying;
+    if (isPlaying)
+    {
+        m_openGuidsAtPlay.clear();
+        for (entt::entity e : m_openNodes)
+            if (reg.valid(e))
+                if (const auto* g = reg.try_get<EntityGuid>(e); g && g->value != 0) m_openGuidsAtPlay.insert(g->value);
+        return;
+    }
+    // Stop: 退避した guid から引き直す。引けない（Play 中に消えた・Stop で消えた）ものは捨てる。
+    m_openNodes.clear();
+    for (u64 g : m_openGuidsAtPlay)
+    {
+        const entt::entity e = GuidIndex::Find(reg, g);
+        if (e != entt::null) m_openNodes.insert(e);
+    }
+    m_openGuidsAtPlay.clear();
+    ++m_openVersion;
+    m_dirty = true;   // 索引（親→子）も作り直す
+}
+
+bool HierarchyPanel::IsOpenByGuid(entt::registry& reg, uint64_t guid) const
+{
+    const entt::entity e = GuidIndex::Find(reg, guid);
+    return e != entt::null && m_openNodes.count(e) != 0;
+}
+
 void HierarchyPanel::RefreshModel(entt::registry& reg, EditorContext& ctx)
 {
     ++m_frame;
+    SyncOpenStateWithPlay(reg, ctx.isPlaying);
     // ★Undo / Redo は EditSeq を進めず、削除の取り消し / やり直しで「数も深さも同じだがエンティティ番号だけ違う」状態になりうる。
     //   プールの先頭と末尾の番号も指紋へ混ぜる。それでも取りこぼした分は、描画中に無効な行を見つけた時（m_dirty）に作り直す。
     const auto& namePool = reg.storage<NameTag>();
@@ -335,6 +369,7 @@ void HierarchyPanel::DrawEntityNode(entt::registry& reg, EditorContext& ctx, ent
     // リネーム中はインライン入力を表示
     if (m_renamingEntity == e)
     {
+        m_renameDrawn = true;
         // ウォームアップ中は SetKeyboardFocusHere を毎フレーム呼ぶ
         // (初回フレームでフォーカスが安定しない問題の回避)
         if (m_renameWarmup > 0)
@@ -1205,6 +1240,10 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
     // 実際の削除は pendingDeletions 経由でフレーム境界に行われ、Undo も積まれる。
     // ★フォーカスのあるパネルだけが反応する（ビューポート側の Del は focusedPanel==None のときだけ）。
     //   名前フィルタなどテキスト入力中は反応しない（"Del" で文字を消したいだけなのに削除される事故を防ぐ）。
+    // 改名の対象が消えた・畳まれて描かれない（Undo / Stop / 親の折りたたみ）まま取り残されると、Del / Ctrl+G が効かなくなる。
+    if (m_renamingEntity != entt::null && m_renameWarmup == 0 && !m_renameDrawn)
+        m_renamingEntity = entt::null;
+    m_renameDrawn = false;
     const bool keyOk = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
                     && m_renamingEntity == entt::null
                     && !ImGui::GetIO().WantTextInput;

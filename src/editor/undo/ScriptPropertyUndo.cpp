@@ -1,4 +1,5 @@
 #include "editor/undo/ScriptPropertyUndo.h"
+#include "editor/undo/GuidIndex.h"   // 線形走査の FindEntityByGuid の代わり（W2-A3）
 
 namespace dx12e
 {
@@ -17,7 +18,7 @@ entt::entity Resolve(entt::registry& reg, const ScriptPropertyChange& c)
 {
     if (c.entityGuid != 0)
     {
-        const entt::entity f = FindEntityByGuid(reg, c.entityGuid);
+        const entt::entity f = GuidIndex::Find(reg, c.entityGuid);
         if (f != entt::null) return f;
         return entt::null;   // GUID が引けない = 消えたエンティティ。ハンドルは再利用されうるので使わない
     }
@@ -48,7 +49,7 @@ bool MakeScriptPropertyChange(entt::registry& reg, entt::entity e, const std::st
     if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) return false;
     if (ScriptPropValueEquals(before, after)) return false;
     out = {};
-    if (const auto* g = reg.try_get<EntityGuid>(e)) out.entityGuid = g->value;
+    out.entityGuid = GuidIndex::Ensure(reg, e);   // 無ければここで確定させる（保存しないエンティティは 0 のまま）
     out.entityHandle = e;
     out.propName = name;
     out.oldValue = before;

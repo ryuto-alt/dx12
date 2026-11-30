@@ -6,6 +6,7 @@
 //        [--out <dir>] [--json <file>] [--exe <DX12Engine.exe>] [--port N] [--settings '{"taa":{"feedbackMax":0.9},"post":{"bloomOn":false}}']
 //        [--keep-frames] [--python <python.exe>]
 //   --scene all で 5 シーン（taa_torture / taa_torture_fx / dof_chart / mb_wheel / hdr_range）すべて
+//   editor_grid_horizon（W2-NB-A3）= 床グリッドの時間方向の標準偏差（地平線すれすれ・32 フレーム。段階 grid_horizon = kind region_std。線のマスク内の meanStd / rmsStd と、旧のグリッド（baseline）との比）
 //   taa_torture_fx（W2-NB-B2）= taa_torture のゴールデンを変えないための別シーン。細い形状 thin_wire、動く粒子の尾 particle_trail、UnoFX の焚き火の尾 particle_trail_fx の段階を持つ
 //   --repeat 2 で同じ手順を 2 回走らせ、指標の差（maxRelDiff）が 1% 以内か（within1pct）も出す（決定論の確認）
 //
@@ -37,7 +38,7 @@ export function loadScenarios(file = SCENARIOS_FILE) {
 
 // ─── 引数 ─────────────────────────────────────────────────────────────
 export function parseArgs(argv) {
-  const a = { scenes: [], phases: null, repeat: 1, out: null, json: null, exe: null, port: null, settings: null, keepFrames: false, python: null, help: false };
+  const a = { scenes: [], phases: null, repeat: 1, out: null, json: null, exe: null, port: null, settings: null, keepFrames: false, python: null, maxRatio: null, help: false };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const v = () => { if (i + 1 >= argv.length) throw new Error(`${k} に値が要る`); return argv[++i]; };
@@ -50,6 +51,7 @@ export function parseArgs(argv) {
     else if (k === "--port") a.port = Number(v());
     else if (k === "--settings") a.settings = JSON.parse(v());
     else if (k === "--python") a.python = v();
+    else if (k === "--max-ratio") { a.maxRatio = Number(v()); if (!(a.maxRatio > 0)) throw new Error("--max-ratio は正の数"); }
     else if (k === "--keep-frames") a.keepFrames = true;
     else if (k === "--help" || k === "-h") a.help = true;
     else throw new Error(`知らない引数: ${k}`);
@@ -167,16 +169,18 @@ export class Rig {
     }
   }
   /** 1 フレーム進めたそのフレームを PFM で撮る（2 本を続けて送る）。 */
-  async capture(tag, { resetParticles = false } = {}) {
+  async capture(tag, { resetParticles = false, gizmos = false, format = "pfm" } = {}) {
     const file = path.join(this.outDir, `${tag}_${String(this.n++).padStart(3, "0")}.png`);
     const sa = { frames: 1, deterministic: true, dt: this.dt, hold: true };
     if (resetParticles) sa.reset_particles = true;
     const p1 = this.eng.call("step_frames", sa, 300_000);
-    const p2 = this.eng.call("screenshot_final", { format: "pfm", gizmos: false, path: file }, 300_000);
+    // format "png" = post・エディタ overlay 後の表示値（新グリッドと maskOnly が入るのはここだけ。PFM はトーンマップ前で overlay が入らない）
+    const sa2 = format === "png" ? { gizmos, path: file } : { format: "pfm", gizmos, path: file };
+    const p2 = this.eng.call("screenshot_final", sa2, 300_000);
     const [, r] = await Promise.all([p1, p2]);
-    const pfm = r.files?.pfm ?? r.path;
-    if (!pfm || !fs.existsSync(pfm)) throw new Error(`PFM が書かれていない: ${JSON.stringify(r).slice(0, 200)}`);
-    return pfm;
+    const out = format === "png" ? (r.path ?? file) : (r.files?.pfm ?? r.path);
+    if (!out || !fs.existsSync(out)) throw new Error(`${format.toUpperCase()} が書かれていない: ${JSON.stringify(r).slice(0, 200)}`);
+    return out;
   }
 }
 
@@ -235,6 +239,7 @@ async function runPhases(rig, sc, entry, common, want, python, tmpDir, settings)
     const kind = phaseKind(name, p);
     if (kind === "flicker") await runFlicker(name, p);
     else if (kind === "trail") out[name] = await runTrail(rig, name, p, camOf, common);
+    else if (kind === "region_std") Object.assign(out, await runRegionStd(rig, name, p, camOf, common));
     else throw new Error(`知らない kind: ${kind}（段階 ${name}）`);
   }
   return out;
@@ -264,6 +269,57 @@ export async function runTrail(rig, name, p, camOf, common) {
   for (let k = 0; k < p.afterFrames; k++) files.push(await rig.capture(name, { resetParticles: reset && k === 0 }));
   await rig.restore([...(p.hide ?? []), p.entity]);
   return phaseManifest(name, p, files);
+}
+
+/** 段階 spec の calls（{method, params}[]）を順に呼ぶ。 */
+async function applyCalls(rig, calls) { for (const c of calls ?? []) await rig.eng.call(c.method, c.params ?? {}, 60_000); }
+
+/**
+ * 領域の時間方向の標準偏差の段階（W2-NB-A3。kind "region_std"。グリッドのモアレ・点滅）。
+ *   * p.camera（position/target）があればそのカメラ（地平線すれすれなど）。無ければシーンの入口のカメラ。
+ *   * p.calls = 測る側の設定（MCP の呼び出しの並び）、p.restoreCalls = 終わったら戻す呼び出し。p.gizmos（既定 true。グリッドはギズモの層）。
+ *   * p.mask = {calls, restoreCalls}: その設定で 1 枚だけ撮り（線だけを黒地に白で出す maskOnly など）、その画素だけを測る。マスクは基準側にも同じものを使う。
+ *   * p.baseline = {calls, restoreCalls}: 同じ手順を別の設定（旧のグリッドなど）でも撮り、段階名 + "_baseline" に入れる（比は stdRatio / --ratio）。
+ * 返り値は manifest の phases に足す形 { [name]: ..., [name_baseline]?: ... }。
+ */
+export async function runRegionStd(rig, name, p, camOf, common) {
+  const gizmos = p.gizmos !== false;
+  const cam = p.camera ? { position: p.camera.position, target: p.camera.target } : camOf();
+  const out = {};
+  const settle = async () => {
+    await rig.setCamera(cam);
+    await rig.advance(common.warmupFrames + common.settleFrames);
+  };
+  let maskFile = null;
+  if (p.mask) {
+    await applyCalls(rig, p.mask.calls);
+    await settle();
+    maskFile = await rig.capture(`${name}_mask`, { gizmos, format: "png" });
+    await applyCalls(rig, p.mask.restoreCalls);
+  }
+  const series = async (tag, calls) => {
+    await applyCalls(rig, calls);
+    await settle();
+    const files = [];
+    for (let k = 0; k < p.frames; k++) files.push(await rig.capture(tag, { gizmos, format: "png" }));
+    return files;
+  };
+  const extra = maskFile ? { maskFile, maskThreshold: p.maskThreshold ?? 0.25 } : {};
+  out[name] = phaseManifest(name, p, await series(name, p.calls), extra);
+  await applyCalls(rig, p.restoreCalls);
+  if (p.baseline) {
+    out[`${name}_baseline`] = phaseManifest(name, p, await series(`${name}_baseline`, p.baseline.calls), extra);
+    await applyCalls(rig, p.baseline.restoreCalls);
+  }
+  return out;
+}
+
+/** 新 / 旧の時間標準偏差の比（純関数。判定の数値は呼び出し側が持つ）。old が 0 なら Infinity（新も 0 なら 0）。 */
+export function stdRatio(a, b, maxRatio = null) {
+  const div = (x, y) => (y > 0 ? x / y : (x > 0 ? Infinity : 0));
+  const r = { meanStd: div(a.meanStd, b.meanStd), rmsStd: div(a.rmsStd, b.rmsStd), newMeanStd: a.meanStd, oldMeanStd: b.meanStd };
+  if (maxRatio != null) { r.maxRatio = maxRatio; r.pass = r.meanStd <= maxRatio && r.rmsStd <= maxRatio; }
+  return r;
 }
 
 async function runEnergy(rig, sc, entry, common, python, eng) {
@@ -353,6 +409,10 @@ async function runScene(name, args, cfg, entries, python, outRoot, tmpDir) {
       if (Object.keys(manifestPhases).length) {
         const m = analyzeManifest(python, { exposure: common.exposure, phases: manifestPhases }, tmpDir);
         for (const [k, v] of Object.entries(m)) if (k !== "version" && k !== "exposure") res[k] = v;
+        // region_std の段階に基準（baseline）があれば、新 / 旧の比も入れる（判定の数値は手順の maxRatio。無ければ pass を出さない）
+        for (const [k, p] of Object.entries(sc.phases ?? {})) {
+          if (res[k] && res[`${k}_baseline`] && p.kind === "region_std") res[k].ratioVsBaseline = stdRatio(res[k], res[`${k}_baseline`], args.maxRatio ?? null);
+        }
       }
       if (sc.energy && want("energy")) {
         const e = await runEnergy(rig, sc, entry, common, python, conn);
@@ -373,7 +433,7 @@ async function runScene(name, args, cfg, entries, python, outRoot, tmpDir) {
     for (let i = 1; i < results.length; i++) {
       const strip = (r) => {
         const o = {};
-        for (const [k, v] of Object.entries(r)) if (v && typeof v === "object" && ["flicker", "ghost", "ssim", "trail"].includes(phaseKind(k, sc.phases?.[k] ?? {}))) o[k] = v;
+        for (const [k, v] of Object.entries(r)) if (v && typeof v === "object" && (["flicker", "ghost", "ssim", "trail", "region_std"].includes(phaseKind(k, sc.phases?.[k] ?? {})) || (k.endsWith("_baseline") && v.rmsStd !== undefined))) o[k] = v;
         if (r.energy) o.energy = { total: r.energy.total };
         return o;
       };
@@ -386,7 +446,7 @@ async function runScene(name, args, cfg, entries, python, outRoot, tmpDir) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help || !args.scenes.length) {
-    console.log("node tools/bench/temporal_metrics.mjs --scene taa_torture|taa_torture_fx|dof_chart|mb_wheel|hdr_range|all [--phase flicker,ghost,ssim,energy,thin_wire,particle_trail,particle_trail_fx] [--repeat 2] [--out dir] [--json file] [--exe path] [--port N] [--settings JSON] [--keep-frames]");
+    console.log("node tools/bench/temporal_metrics.mjs --scene taa_torture|taa_torture_fx|dof_chart|mb_wheel|hdr_range|all [--phase flicker,ghost,ssim,energy,thin_wire,particle_trail,particle_trail_fx,grid_horizon] [--repeat 2] [--out dir] [--json file] [--exe path] [--port N] [--settings JSON] [--max-ratio 0.5（region_std の新/旧の合否）] [--keep-frames]");
     return args.help ? 0 : 1;
   }
   const cfg = loadScenarios();
@@ -410,6 +470,12 @@ async function main() {
         for (const [k, sp] of Object.entries(cfg.scenes[n].phases ?? {})) {
           const v = r0[k];
           if (!v || ["flicker", "ghost", "ssim"].includes(k)) continue;
+          if (phaseKind(k, sp) === "region_std") {
+            console.log(`  ${k}  meanStd=${v.meanStd.toFixed(5)} rms=${v.rmsStd.toFixed(5)} regionMeanStd=${v.regionMeanStd.toFixed(5)} pixels=${v.pixels}`);
+            const b = r0[`${k}_baseline`];
+            if (b) console.log(`  ${k}_baseline  meanStd=${b.meanStd.toFixed(5)} rms=${b.rmsStd.toFixed(5)} -> 比(新/旧) mean=${v.ratioVsBaseline.meanStd.toFixed(3)} rms=${v.ratioVsBaseline.rmsStd.toFixed(3)}${v.ratioVsBaseline.pass === undefined ? "" : v.ratioVsBaseline.pass ? " 合格" : " 不合格"}`);
+            continue;
+          }
           if (phaseKind(k, sp) === "flicker") console.log(`  ${k}  meanStd=${v.meanStd.toFixed(5)} p95=${v.p95Std.toFixed(5)} level=${v.meanLevel.toFixed(3)}`);
           else if (phaseKind(k, sp) === "trail") console.log(`  ${k}  tailEnergy=${v.tailEnergy.toExponential(4)} tailRatio=${v.tailRatio.toFixed(4)} halfLife=${v.halfLifeFrames ?? ">" + v.ratio.length}f`);
         }

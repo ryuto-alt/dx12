@@ -17,6 +17,7 @@ class TaaPass;                    // renderer/TaaPass.h（W2-BD-B2）
 struct McpDeferred;               // core/mcp/McpDeferred.h（W2-A1: QueueImageEncode の引数。使う TU が include する）
 struct ImageEncodeOpts;           // A13 が定義する（画像の書き出しの指定）。宣言だけなのでここは前方宣言
 namespace editorgrid { struct GridFrameInputs; }   // editor/viewport/GridFrame.h（A5）
+namespace editoricons { struct IconsFrameInputs; struct IconsLastStats; }   // editor/viewport/IconsFrame.h（A6）
 struct AppAccess
 {
     // ==== lane-A begin ====
@@ -65,6 +66,11 @@ struct AppAccess
     static bool EditorGridOverlayActive(const Application&);
     static const ViewDesc* PrimaryViewForOverlay(const Application&);
     static void OnSceneEntitiesRebuilt(Application&);
+    // W2-A3: Stop の復元の後に GuidIndex を作り直し、Play 中に積まれた Undo を捨てる（id を保てず生 id のコマンドがあれば全部捨てる）。
+    static void OnStopRestoreUndo(Application&, bool idsPreserved);
+    // W2-A3 / BUG-32（UI テスト用）: ヒエラルキーの開閉の状態。IsOpen は 0 = 閉 / 1 = 開 / -1 = パネルが無い。
+    static void HierarchySetOpenForTest(Application&, entt::entity e, bool open);
+    static int  HierarchyIsOpenForTest(Application&, uint64_t guid);
     // ==== lane-A end ====
 
     // ==== lane-A:av begin ====
@@ -83,6 +89,12 @@ struct AppAccess
     //   EditorGridSetMaskOnly … デバッグ出力: ビューポートを黒で塗ってグリッドの被覆だけを白で描く。set_viewport_prefs {grid:{maskOnly}}。
     static void EditorGridSetMaskOnly(bool maskOnly);
     static bool EditorGridMaskOnly();
+    //   EditorIconsFrame … このフレームのビューポートのアイコン / 補助線（EditorIconsFeature。A6）を描くか・元になるレジストリ / 選択 / ホバーの位置を詰める。
+    //                      描かないフレームは直近の数（EditorIconsLastStats）を 0 に戻す。結ばれていなければ false。
+    //   EditorIconsReport … Feature が集めた数を残す（UI テスト用）。EditorIconsLastStats … それを読む。
+    static bool EditorIconsFrame(editoricons::IconsFrameInputs&);
+    static void EditorIconsReport(const editoricons::IconsLastStats&);
+    static editoricons::IconsLastStats EditorIconsLastStats();
     // ==== lane-A:av end ====
 
     // ==== lane-B begin ====
@@ -184,8 +196,11 @@ struct AppAccess
     //   TaauResolveCapable … TaaPass が表示解像度への TAAU 解決を持っているか。BD-B7 がこの定義を差し替える（C のブロックなので RQ で C へ）。
     //   TaauOutputSize     … TAAU の解決の出力サイズ（RQ-C10。BD-B7 が TaaPass の OutW / OutH を返す本体に差し替える）。false なら pW / pH を触らない。
     //   TaauWanted         … 今フレーム TAAU で描くか（DlssWanted の TAAU 版。TAAU を選んでいない既定では常に false。定義は ApplicationMcpLaneC.cpp）。
-    static bool TaauResolveCapable(const Application&) { return false; }
-    static bool TaauOutputSize(const Application&, u32& /*w*/, u32& /*h*/) { return false; }
+    //   W2-BD-B7: 2 つの本体は mcp/ApplicationMcpLaneB.cpp（lane-B）へ移した（C1b の空の inline をこの 2 行だけ宣言に差し替え）。
+    static bool TaauResolveCapable(const Application&);
+    static bool TaauOutputSize(const Application&, u32& w, u32& h);
+    // W2-BD-B7: get_taau_stats の本体（定義は mcp/ApplicationMcpLaneB.cpp）。
+    static nlohmann::json TaauStats(const Application&);
     static bool TaauWanted(const Application&);
     // ---- W2-C1b（RQ-C15 / RQ-C16）: CF3 / CF4 の入口（C のブロックに置く。lane-C:cf は CF の所有なので触らない）。本体が入るまでは空の inline。CF は RQ 行で宣言ごと差し替える ----
     //   SetResidencyHigh          … 画面サイズの RT / 深度を作った直後に呼ぶ。CF3 の本体は `if (auto* vb = VramBudget::Active()) vb->SetResidencyHigh(res);`

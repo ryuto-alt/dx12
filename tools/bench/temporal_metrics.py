@@ -13,13 +13,18 @@ manifest（temporal_metrics.mjs が書く）:
       "flicker": { "files": [..pfm..], "region": [x0,y0,x1,y1] },                 # 静止カメラ・静止領域の N フレーム
       "ghost":   { "files": [..pfm..], "region": [..], "peakIndex": k, "bgCount": 4 },  # files[k] まで対象が見え、k+1 から消してある
       "ssim":    { "files": [..pfm..], "region": [..], "refCount": 4 },             # 最後の refCount 枚の平均を参照にして、各枚のマスク内 SSIM
-      "particle_trail": { "kind": "trail", "files": [..pfm..], "region": [..], "moveFrames": 12, "bgCount": 4, "peakWindow": 4 }
+      "particle_trail": { "kind": "trail", "files": [..pfm..], "region": [..], "moveFrames": 12, "bgCount": 4, "peakWindow": 4 },
+      "grid_horizon": { "kind": "region_std", "files": [..pfm..], "region": [..], "maskFile": "mask.pfm", "maskThreshold": 0.25 }
     } }
-  段階名は任意。"kind"（flicker / ghost / ssim / trail）で計算を選ぶ。省略時は段階名が kind。結果は段階名のキーで返る。
+  段階名は任意。"kind"（flicker / ghost / ssim / trail / region_std）で計算を選ぶ。省略時は段階名が kind。結果は段階名のキーで返る。
   region は 0..1 の割合の矩形 [x0,y0,x1,y1]。省略なら全面。
 
 指標（すべて region 内。2 回走らせた差は --compare で見る。決定論の受け入れは 1% 以内）:
   flicker.meanStd / p95Std / meanLevel : 各画素の「畳んだ輝度」の時間標準偏差の平均 / 95 パーセンタイル / 領域の平均の明るさ（参考）
+  <region_std>.meanStd / p95Std / rmsStd / regionMeanStd / meanLevel / pixels : 領域（maskFile があれば、その中で明るい画素だけ）の「時間方向の標準偏差」（W2-NB-A3。グリッドの線のモアレ・点滅の物差し）
+        meanStd = 各画素の時間標準偏差の平均 / rmsStd = 各画素の分散の平均の平方根（外れ値の画素に敏感）/ regionMeanStd = 領域の平均輝度そのものの時間標準偏差（面全体の明滅）。
+        畳んだ輝度（flicker と同じ squash）で測る。maskFile = 同じ構図で線だけを撮った PFM（黒地に白。畳んだ輝度が maskThreshold を超えた画素が対象。空ならエラー）。
+        2 つの結果の比（新 / 旧）は --ratio で出す（「旧比 50% 以下」のような判定の数値は呼び出し側が --max-ratio で渡す。ここには置かない）。
   ghost.peakEnergy / energy[k] / ratio[k] / halfLifeFrames / meanRatio : 対象が消えた後の残光エネルギー
         E_k = Σ max(L_k − L_bg − thr, 0)（L は線形輝度、L_bg は最後の bgCount 枚の中央値、thr = 対象のピーク輝度の 1%）、ratio = E_k / E_peak（peak は peakIndex の枚）
   ssim.perFrame / min / mean / firstFrame : 各枚と参照の、マスク内の平均 SSIM（7x7 の一様窓、畳んだ輝度）
@@ -64,6 +69,65 @@ def read_pfm(path) -> np.ndarray:
     if ch == 1:
         a = np.repeat(a[:, :, None], 3, axis=2)
     return np.nan_to_num(a, nan=0.0, posinf=65504.0, neginf=0.0)
+
+
+def read_png(path) -> np.ndarray:
+    """PNG（8bit・非インターレース・グレー / RGB / RGBA）→ float32 HxWx3（0..1、表示値のまま）。外部ライブラリ無し。"""
+    import struct
+    import zlib
+    raw = Path(path).read_bytes()
+    if raw[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError(f"PNG ではない: {path}")
+    pos, idat, w = 8, b"", 0
+    h = ct = bd = il = 0
+    while pos < len(raw):
+        n, typ = struct.unpack(">I4s", raw[pos:pos + 8])
+        body = raw[pos + 8:pos + 8 + n]
+        pos += 12 + n
+        if typ == b"IHDR":
+            w, h, bd, ct, _, _, il = struct.unpack(">IIBBBBB", body)
+        elif typ == b"IDAT":
+            idat += body
+    if bd != 8 or il != 0 or ct not in (0, 2, 6):
+        raise ValueError(f"未対応の PNG（8bit・非インターレースのグレー / RGB / RGBA のみ）: {path}")
+    ch = {0: 1, 2: 3, 6: 4}[ct]
+    stride = w * ch
+    data = zlib.decompress(idat)
+    img = np.zeros((h, stride), dtype=np.uint8)
+    prev = np.zeros(stride, dtype=np.int32)
+    p = 0
+    for y in range(h):
+        ft = data[p]
+        line = np.frombuffer(data, dtype=np.uint8, count=stride, offset=p + 1).astype(np.int32)
+        p += 1 + stride
+        if ft == 0:
+            cur = line
+        elif ft == 2:
+            cur = (line + prev) & 255
+        else:
+            cur = line.copy()
+            for i in range(stride):
+                a = cur[i - ch] if i >= ch else 0
+                b = prev[i]
+                c = prev[i - ch] if i >= ch else 0
+                if ft == 1:
+                    pr = a
+                elif ft == 3:
+                    pr = (a + b) >> 1
+                else:
+                    pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                    pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                cur[i] = (cur[i] + pr) & 255
+        img[y] = cur
+        prev = cur
+    a = img.reshape(h, w, ch).astype(np.float32) / 255.0
+    if ch == 1:
+        a = np.repeat(a, 3, axis=2)
+    return a[:, :, :3]
+
+
+def read_any(path) -> np.ndarray:
+    return read_png(path) if str(path).lower().endswith(".png") else read_pfm(path)
 
 
 def luma(rgb: np.ndarray) -> np.ndarray:
@@ -136,6 +200,57 @@ def flicker_metrics(files, region, exposure=1.0) -> dict:
         "meanStd": float(std.mean()), "p95Std": float(np.percentile(std, 95)),
         "meanLevel": float(mean.mean()),
     }
+
+
+def region_std_metrics(files, region, exposure=1.0, mask_file=None, mask_threshold=0.25) -> dict:
+    """領域（と、あれば線のマスク）の、畳んだ輝度の時間標準偏差。flicker と同じ量だが、マスクで対象の画素に絞れ、面全体の明滅（regionMeanStd）と RMS も出す。"""
+    if len(files) < 3:
+        raise ValueError("region_std は 3 枚以上要る")
+    ldr = str(files[0]).lower().endswith(".png")   # PNG = post・overlay 後の表示値（新グリッドはここで初めて入る）。PFM = トーンマップ前（squash で畳む）
+    frames = [luma(read_any(f)) for f in files]
+    shape = frames[0].shape
+    for f, fr in zip(files, frames):
+        if fr.shape != shape:
+            raise ValueError(f"フレームの大きさが揃っていない: {f}")
+    fold = (lambda v: v) if ldr else (lambda v: squash(v, exposure))
+    m = region_mask(shape, region)
+    if mask_file:
+        mk = fold(luma(read_any(mask_file)))
+        if mk.shape != shape:
+            raise ValueError(f"マスクの大きさがフレームと違う: {mask_file}")
+        m = m & (mk > mask_threshold)
+        if not m.any():
+            raise ValueError("マスクが領域と重ならない（線の画素が 0。region かカメラを見直す）")
+    t = fold(np.stack(frames))[:, m]
+    std = t.std(axis=0)
+    out = {
+        "frames": len(files), "pixels": int(m.sum()),
+        "meanStd": float(std.mean()), "p95Std": float(np.percentile(std, 95)),
+        "rmsStd": float(math.sqrt(float((std * std).mean()))),
+        "regionMeanStd": float(t.mean(axis=1).std()),
+        "meanLevel": float(t.mean()),
+    }
+    if mask_file:
+        out["masked"] = True
+    return out
+
+
+def ratio_metrics(new: dict, old: dict, max_ratio=None) -> dict:
+    """2 つの結果（run_manifest の出力）の region_std 指標の比 new / old（段階名が両方にあるもの）。max_ratio があれば meanStd と rmsStd の比がそれ以下かを pass で返す。"""
+    out = {}
+    for name, a in new.items():
+        b = old.get(name)
+        if not (isinstance(a, dict) and isinstance(b, dict) and "rmsStd" in a and "rmsStd" in b):
+            continue
+        r = {k: float(a[k]) / max(float(b[k]), 1e-12) for k in ("meanStd", "p95Std", "rmsStd", "regionMeanStd") if k in a and k in b}
+        r["newMeanStd"], r["oldMeanStd"] = float(a["meanStd"]), float(b["meanStd"])
+        if max_ratio is not None:
+            r["maxRatio"] = float(max_ratio)
+            r["pass"] = bool(r["meanStd"] <= max_ratio and r["rmsStd"] <= max_ratio)
+        out[name] = r
+    if not out:
+        raise ValueError("比べられる region_std の段階が無い")
+    return {"ratio": out}
 
 
 def ghost_metrics(files, region, peak_index, bg_count=4) -> dict:
@@ -213,6 +328,8 @@ def run_manifest(man: dict) -> dict:
             out[name] = ghost_metrics(p["files"], p.get("region"), int(p["peakIndex"]), int(p.get("bgCount", 4)))
         elif kind == "ssim":
             out[name] = ssim_metrics(p["files"], p.get("region"), int(p.get("refCount", 4)), exp)
+        elif kind == "region_std":
+            out[name] = region_std_metrics(p["files"], p.get("region"), exp, p.get("maskFile"), float(p.get("maskThreshold", 0.25)))
         elif kind == "trail":
             out[name] = trail_metrics(p["files"], p.get("region"), int(p["moveFrames"]), int(p.get("bgCount", 4)), int(p.get("peakWindow", 4)))
         else:
@@ -233,7 +350,7 @@ def _scalars(d: dict, prefix="") -> dict:
 
 # 相対差の分母の下限（値が小さい指標は、小さな絶対差を拡大して見せない）。キーの末尾で引く。
 #   ratio 系 = 残光が 1% 未満は「残光なし」で、その中の揺れは決定論の乱れではない / ssim 系 = 0..1 の値なので絶対差そのもの
-_FLOORS = {"meanRatio": 0.01, "tailRatio": 0.24, "meanStd": 1e-3, "p95Std": 1e-3, "min": 1.0, "mean": 1.0, "firstFrame": 1.0,
+_FLOORS = {"rmsStd": 1e-3, "regionMeanStd": 1e-3, "meanRatio": 0.01, "tailRatio": 0.24, "meanStd": 1e-3, "p95Std": 1e-3, "min": 1.0, "mean": 1.0, "firstFrame": 1.0,
            "halfLifeFrames": 4.0}
 
 
@@ -259,10 +376,14 @@ def main(argv=None) -> int:
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--manifest", help="撮った PFM の一覧と領域（temporal_metrics.mjs が書く）")
     g.add_argument("--compare", nargs=2, metavar=("A.json", "B.json"), help="2 回の結果の差")
+    g.add_argument("--ratio", nargs=2, metavar=("NEW.json", "OLD.json"), help="region_std の比 new / old（run_manifest の出力 2 つ）")
+    ap.add_argument("--max-ratio", type=float, help="--ratio の合否（meanStd と rmsStd の比がこれ以下）。省略で pass を出さない")
     ap.add_argument("--out", help="JSON の出力先（省略で標準出力）")
     args = ap.parse_args(argv)
     if args.manifest:
         res = run_manifest(json.loads(Path(args.manifest).read_text(encoding="utf-8")))
+    elif args.ratio:
+        res = ratio_metrics(*(json.loads(Path(p).read_text(encoding="utf-8")) for p in args.ratio), max_ratio=args.max_ratio)
     else:
         res = compare(*(json.loads(Path(p).read_text(encoding="utf-8")) for p in args.compare))
     text = json.dumps(res, ensure_ascii=False, indent=2)

@@ -14,6 +14,8 @@
 #include "editor/WorkspaceLogic.h"     // ws::kTimelineGuidance
 #include "editor/BottomDock.h"
 #include "editor/EditorPrefs.h"
+#include "editor/undo/GuidIndex.h"
+#include "editor/undo/UndoSelectionBridge.h"   // 削除の Undo が選択を戻す橋（W2-A3 / BUG-32）
 #include "gui/FloatingGuard.h"   // フローティング窓の収容領域
 #include "ecs/Components.h"
 #include "editor/panels/ToolbarPanel.h"
@@ -100,8 +102,51 @@ static DirectX::XMFLOAT3 ScreenToWorldOnGroundPlane(
     return result;
 }
 
+// ── 削除の Undo が選択を戻す橋（W2-A3 / BUG-32）──
+namespace
+{
+// フレームの頭（パネルが走る前）の選択。エディタの削除経路（Del キー、メニュー、右クリック）は pendingDeletions へ積む前に
+// 選択を外すので、フレーム末尾の遅延削除で DeleteEntityCommand を作る時点では選択が空になっている。
+// 現在の選択が空のときだけ、この値を使う（BUG-32(a)）。
+// 生の entt id のまま持つ（guid への変換は削除のときだけ。毎フレーム全選択に guid を振ると 10 万体の全選択で O(N) の無駄になる）。
+std::vector<entt::entity> g_frameStartSelection;
+
+// 今の選択を guid の配列にする（主選択が先頭。続きは選択リストの並びで主選択を除く）。guid が無ければ確定させる。
+void CaptureSelectionGuids(void* user, entt::registry& reg, std::vector<u64>& out)
+{
+    const auto* ctx = static_cast<const EditorContext*>(user);
+    auto push = [&](entt::entity e)
+    {
+        if (e == entt::null || !reg.valid(e)) return;
+        const u64 g = GuidIndex::Ensure(reg, e);
+        if (g != 0) out.push_back(g);
+    };
+    push(ctx->selectedEntity);
+    for (entt::entity e : ctx->selectedEntities)
+        if (e != ctx->selectedEntity) push(e);
+    if (out.empty())
+    {
+        // 削除の経路が選択を外した後: フレームの頭の選択で、まだ存在するものを使う
+        // 主選択が先頭。まだ存在するものだけ guid を確定して使う
+        for (entt::entity e : g_frameStartSelection) push(e);
+    }
+}
+// 解決できた選択を戻す。選択リストは「主選択が最後」の並び（AddToSelection と同じ）へ。
+void RestoreSelection(void* user, const std::vector<entt::entity>& primaryFirst)
+{
+    auto* ctx = static_cast<EditorContext*>(user);
+    ctx->ClearSelection();
+    for (size_t i = 1; i < primaryFirst.size(); ++i) ctx->AddToSelection(primaryFirst[i]);
+    ctx->AddToSelection(primaryFirst.front());
+}
+} // namespace
+
 EditorLayer::EditorLayer() = default;
-EditorLayer::~EditorLayer() { prefs::FlushNow(); }   // 保留中の設定（レイアウトなど）を確実に書く
+EditorLayer::~EditorLayer()
+{
+    GetUndoSelectionBridge().Uninstall(m_ctx);
+    prefs::FlushNow();   // 保留中の設定（レイアウトなど）を確実に書く
+}
 
 void EditorLayer::Initialize(EditorContext* ctx,
                              const std::string& assetsDir,
@@ -111,6 +156,7 @@ void EditorLayer::Initialize(EditorContext* ctx,
 {
     m_ctx = ctx;
     InstallUiUndoClock();   // 履歴の時刻（W2-A1。UndoSystem::Entries の tsMs）
+    GetUndoSelectionBridge().Install(&CaptureSelectionGuids, &RestoreSelection, m_ctx);   // 削除の Undo が選択を戻す（BUG-32）
 
     m_toolbar      = std::make_unique<ToolbarPanel>();
     m_hierarchy    = std::make_unique<HierarchyPanel>();
@@ -191,6 +237,15 @@ void EditorLayer::Render(bool isPlaying,
                          DescriptorHeap* srvHeap,
                          ID3D12GraphicsCommandList* cmdList)
 {
+    // 削除の Undo が戻す選択の控え（パネルが選択を外す前に取る。CaptureSelectionGuids の説明を参照）
+    g_frameStartSelection.clear();
+    if (scene)
+    {
+        g_frameStartSelection.reserve(m_ctx->selectedEntities.size() + 1);
+        if (m_ctx->selectedEntity != entt::null) g_frameStartSelection.push_back(m_ctx->selectedEntity);
+        for (entt::entity e : m_ctx->selectedEntities)
+            if (e != m_ctx->selectedEntity) g_frameStartSelection.push_back(e);
+    }
     m_ctx->isPlaying = isPlaying;   // 各パネルが「Play 中は押せない」を判定するのに使う
 
     // ステータスバー（Graphite）の VRAM / GPU 名の問い合わせ先。デバイスは 1 度だけ cmdList から得る（所有しない）。

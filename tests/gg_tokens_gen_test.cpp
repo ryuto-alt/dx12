@@ -397,7 +397,7 @@ int main()
 {
     const json tok = LoadTokens();
     if (tok.empty()) return 1;
-    CHECK(tok["meta"]["version"].get<std::string>() == "3.1.0");
+    CHECK(tok["meta"]["version"].get<std::string>() == "3.1.1");
     TestColors(tok);
     TestFieldMap(tok);
     TestContrast();

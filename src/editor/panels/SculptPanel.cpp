@@ -5,6 +5,7 @@
 #include "editor/PropertyGrid.h"
 #include "editor/RayGeometry.h"
 #include "editor/UndoSystem.h"
+#include "editor/undo/GuidIndex.h"
 #include "core/Logger.h"
 #include "core/PathResolver.h"
 #include "ecs/Components.h"
@@ -86,6 +87,7 @@ private:
     std::vector<XMFLOAT3> m_before;
     std::vector<XMFLOAT3> m_after;
     const char*           m_label;
+    RawIdCommandTag       m_rawIdTag;   // 生の entt id（W2-A3）
 };
 
 // ==========================================================================
