@@ -8,6 +8,7 @@
 #include "core/Window.h"
 #include "graphics/AgilityRuntime.h"
 #include "graphics/DredReport.h"
+#include "graphics/UploadRing.h"
 #include "graphics/VramBudget.h"
 
 #include <filesystem>
@@ -48,6 +49,7 @@ GraphicsDevice::~GraphicsDevice()
 {
     if (m_allocator)
     {
+        UploadRing::Destroy(m_device.Get());   // W2-CF4: Copy キューの転送の完了を待ってから、予算より先に消す
         VramBudget::Destroy(m_allocator);   // W2-CF3: アロケータを指している予算の問い合わせを先に消す
         m_allocator->Release();
         m_allocator = nullptr;
@@ -265,6 +267,7 @@ void GraphicsDevice::Initialize(Window& /*window*/, const GraphicsDeviceOptions&
         ThrowIfFailed(D3D12MA::CreateAllocator(&allocatorDesc, &m_allocator));
         VramBudget::NoteTightAlignment(tight);
         VramBudget::Create(m_adapter.Get(), m_device.Get(), m_allocator);   // Active() をここで設定する
+        UploadRing::Create(*this);   // W2-CF4: Copy キューと 64MB のリング（リング本体は最初の転送で確保）。Active() をここで設定する
         Logger::Info("D3D12 Memory Allocator initialized (tightAlignment={})", tight);
     }
 
