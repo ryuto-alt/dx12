@@ -109,6 +109,7 @@ void T_WorkspacesDockPanels(ImGuiTestContext* ctx);           // v3.0.1 ui-3
 void T_PlayOwnCameraFrustumHidden(ImGuiTestContext* ctx);     // v3.0.1: 描画中のカメラ自身の枠は描かない
 void T_MaterialEditorNoClip(ImGuiTestContext* ctx);           // v3.0.1: マテリアルのワークスペースで切れない
 void T_GridOverlay(ImGuiTestContext* ctx);                    // W2-A5（uitests/lane_a_av.cpp）
+void T_ViewportIconPick(ImGuiTestContext* ctx);               // W2-A6（uitests/lane_a_av.cpp）
 void T_WindowNamesLegacyIds(ImGuiTestContext* ctx);           // W2-A10
 // ==== lane-A:decl end ====
 // ==== lane-B:decl begin ====

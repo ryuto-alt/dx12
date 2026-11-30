@@ -6,6 +6,7 @@
 
 // ==== lane-A:av begin ====
 X(EditorGridFeature, "EditorGrid")   // W2-A5: 床グリッドをポスト後のバックバッファへ重ねる（EditorOverlay の帯 300）
+X(EditorIconsFeature, "EditorIcons") // W2-A6: アイコン（SDF）と補助線（幅つき AA）を重ねる（帯 310。名前 "EditorIcons" を ApplicationRender.cpp の RQ-C4 が探す）
 // ==== lane-A:av end ====
 // ==== lane-B begin ====
 X(VfxFeature, "UnoFX")   // W1-BD4: AfterDepthPrepass で粒子を進め、AfterTranslucent で描く

@@ -4971,6 +4971,7 @@ const DiagReg kTests[] = {
     { "workspace", "ws_dock_panels", "ワークスペース", "ライティング / マテリアルのワークスペースは窓をすべてドックへ置き、3D・主要パネルに被らない（DPI 1.0 / 1.5）", uitest::T_WorkspacesDockPanels },
     { "panel", "play_own_camera_frustum_hidden", "パネル", "再生（一時停止）のシーンビュー: 描画に使っているカメラ自身のアイコンと視錐台の枠は描かない。編集中の選択カメラ・離れた視点からのアイコンと枠は従来どおり出る", uitest::T_PlayOwnCameraFrustumHidden },
     { "workspace", "material_editor_noclip", "ワークスペース", "マテリアルのワークスペース: 右の狭い列でプレビューが幅と高さに収まる正方形・上のボタン行が右端で切れない（DPI 1.0 / 1.5 / 2.0）", uitest::T_MaterialEditorNoClip },
+    { "panel", "viewport_icon_pick", "ビューポート", "アイコン（SDF）のピッキング: 全種類 × DPI 1.0 / 1.5 / 2.0 で、光輪の縁の 1px 内側で選べ・ホバーが付き、3px 外側では選べない（見た目とピッキングは同じ定数）", uitest::T_ViewportIconPick },
     { "panel", "grid_overlay", "ビューポート", "床グリッド（後段）: エディタでは描く・設定 OFF / Play 中は描かない・旧の経路では後段が担当しない（画素の検査は tests/editor_grid/grid_overlay.mjs）", uitest::T_GridOverlay },
     { "panel", "window_names_legacy_ids", "パネル", "窓名は「表示名###旧ID」: Post Process / Skybox / SSAO / SSR / Volumetric Fog / エンジン設定の 6 窓が旧 ID で引ける", uitest::T_WindowNamesLegacyIds },
     // ==== lane-A end ====
