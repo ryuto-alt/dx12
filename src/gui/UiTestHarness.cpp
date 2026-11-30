@@ -1858,7 +1858,7 @@ void T_ToolDockSlots(ImGuiTestContext* ctx)
     EditorContext* ed = Ed();
     IM_CHECK(ed != nullptr);
     W_ResetLayout(ctx, ed);
-    const char* kSkybox = "Skybox / IBL";
+    const char* kSkybox = "Skybox / IBL###Skybox / IBL";
     const f32 vpW0 = ed->viewportW, vpH0 = ed->viewportH;
     ImGuiWindow* insp = ImGui::FindWindowByName("インスペクター");
     IM_CHECK(insp != nullptr && insp->DockNode != nullptr);
@@ -4971,6 +4971,7 @@ const DiagReg kTests[] = {
     { "workspace", "ws_dock_panels", "ワークスペース", "ライティング / マテリアルのワークスペースは窓をすべてドックへ置き、3D・主要パネルに被らない（DPI 1.0 / 1.5）", uitest::T_WorkspacesDockPanels },
     { "panel", "play_own_camera_frustum_hidden", "パネル", "再生（一時停止）のシーンビュー: 描画に使っているカメラ自身のアイコンと視錐台の枠は描かない。編集中の選択カメラ・離れた視点からのアイコンと枠は従来どおり出る", uitest::T_PlayOwnCameraFrustumHidden },
     { "workspace", "material_editor_noclip", "ワークスペース", "マテリアルのワークスペース: 右の狭い列でプレビューが幅と高さに収まる正方形・上のボタン行が右端で切れない（DPI 1.0 / 1.5 / 2.0）", uitest::T_MaterialEditorNoClip },
+    { "panel", "window_names_legacy_ids", "パネル", "窓名は「表示名###旧ID」: Post Process / Skybox / SSAO / SSR / Volumetric Fog / エンジン設定の 6 窓が旧 ID で引ける", uitest::T_WindowNamesLegacyIds },
     // ==== lane-A end ====
     // ==== lane-B begin ====
     { "panel", "save_as_overwrite_confirm", "パネル", "名前を付けて保存: 既存の名前で確認 → キャンセルでファイル不変 / 上書き", uitest::T_SaveAsOverwriteConfirm },
