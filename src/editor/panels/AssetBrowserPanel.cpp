@@ -2166,6 +2166,7 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
     ImGui::SetNextWindowSize(ui::Px(400.0f, 0.0f), ImGuiCond_Appearing);
     if (ui::BeginModal("##DeleteAssetConfirm",ImGuiWindowFlags_AlwaysAutoResize))
     {
+        ui::ConfirmHeader("アセットを削除", true);
         const size_t n = m_pendingDelete.size();
         if (n == 1)
             ImGui::Text("「%s」を削除しますか？", m_pendingDelete[0].filename().string().c_str());
@@ -2202,6 +2203,7 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
             ImGui::PopStyleColor();
         }
 
+        ui::ConfirmFooterHint();
         if (ui::DangerButton("削除", ui::Px(120.0f, 0.0f)))
         {
             // ごみ箱へ。失敗しても完全削除へフォールバックしない（戻せない操作に化けるため）。
@@ -2243,7 +2245,9 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
             }
         }
         ImGui::SameLine();
-        if (ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f)))
+        const bool deleteCancel = ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f));
+        ui::ConfirmSafeFocus();
+        if (deleteCancel)
         {
             m_pendingDelete.clear();
             m_deleteError.clear();
@@ -2262,6 +2266,7 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
     ImGui::SetNextWindowSize(ui::Px(440.0f, 0.0f), ImGuiCond_Appearing);
     if (ui::BeginModal("##RenameExtConfirm",ImGuiWindowFlags_AlwaysAutoResize))
     {
+        ui::ConfirmHeader("拡張子が変わります", true);
         {
             const std::string oldName = g_extChange.src.filename().string();
             const size_t pos = abl::ExtensionPos(oldName);
@@ -2275,6 +2280,7 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
         if (!g_extChange.keepName.empty())
             ImGui::TextDisabled("「拡張子を保つ」の場合の名前: %s", g_extChange.keepName.c_str());
         ImGui::Separator();
+        ui::ConfirmFooterHint();
         if (ui::DangerButton("名前変更する", ui::Px(140.0f, 0.0f)))
         {
             const std::filesystem::path src = g_extChange.src;
@@ -2296,7 +2302,9 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
         }
         ImGui::SameLine();
         const bool escCancel = ImGui::IsKeyPressed(ImGuiKey_Escape);
-        if (ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f)) || escCancel)
+        const bool extCancelBtn = ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f));
+        ui::ConfirmSafeFocus();
+        if (extCancelBtn || escCancel)
         {
             g_extChange = PendingExtChange{};
             ImGui::CloseCurrentPopup();
@@ -2314,6 +2322,7 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
     ImGui::SetNextWindowSize(ui::Px(440.0f, 0.0f), ImGuiCond_Appearing);
     if (ui::BeginModal("##RelocateConfirm",ImGuiWindowFlags_AlwaysAutoResize))
     {
+        ui::ConfirmHeader(m_relocate.isRename ? "名前変更の確認" : "移動の確認", true);
         const bool one = m_relocate.ops.size() == 1;
         if (one) ImGui::Text("「%s」を%sしますか？", m_relocate.ops[0].src.filename().string().c_str(), m_relocate.isRename ? "名前変更" : "移動");
         else ImGui::Text("%zu 個を移動しますか？", m_relocate.ops.size());
@@ -2326,6 +2335,7 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
         for (size_t i = 0; i < show; ++i) ImGui::BulletText("%s", m_relocate.refs[i].c_str());
         if (m_relocate.refs.size() > show) ImGui::TextDisabled("ほか %zu 件", m_relocate.refs.size() - show);
         ImGui::Separator();
+        ui::ConfirmFooterHint();
         if (ui::DangerButton(m_relocate.isRename ? "名前変更する" : "移動する", ui::Px(140.0f, 0.0f)))
         {
             ExecuteRelocate(&ctx, m_relocate.ops);
@@ -2334,7 +2344,9 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f)))
+        const bool relocCancel = ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f));
+        ui::ConfirmSafeFocus();
+        if (relocCancel)
         {
             m_relocate = PendingRelocate{};
             m_relocateOpen = false;

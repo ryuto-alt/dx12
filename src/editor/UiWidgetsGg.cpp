@@ -36,8 +36,7 @@ const th::Palette& Pal() { return th::CurrentSpec().pal; }
 float Lx(int logical) { return Px(static_cast<float>(logical)); }   // gg の論理 px（int）→ 物理 px
 // 旧テーマ（Graphite 以外）の従来値。Graphite は gg のトークンから引くので、これは旧テーマの見た目を変えないためだけに残す
 constexpr float kLegacyTooltipW = 360.0f;
-constexpr float kLegacyConfirmWrapW = 380.0f;
-constexpr float kLegacyConfirmBtnW = 104.0f;
+constexpr float kLegacyConfirmBtnW = 120.0f;
 } // namespace
 
 // ===========================================================================
@@ -420,41 +419,79 @@ bool BeginModal(const char* id, ImGuiWindowFlags flags, ModalKind kind)
     return shown;
 }
 
+void ConfirmHeader(const char* title, bool destructive)
+{
+    const th::gg::GgSpec* g = Gg();
+    if (!g) return;   // 旧テーマは足さない（ビット一致）
+    const th::Extra& ex = th::CurrentSpec().ext;
+    // 題（破壊的は warn の △ を前に置く: 形と色を一致）
+    PushBold();
+    if (destructive) { ImGui::TextColored(ex.warnText, "\xe2\x96\xb3"); ImGui::SameLine(); }
+    ImGui::TextUnformatted(title ? title : "");
+    PopBold();
+    // 題の下の主尺（gauge.tickMinor / tickMajor）
+    const ImVec2 a = ImGui::GetCursorScreenPos();
+    const float w = ImGui::GetContentRegionAvail().x;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float minorStep = Lx(g->deco.scaleMinorStep), majorStep = Lx(g->deco.scaleMajorStep);
+    const float hair = th::HairPx();
+    const float gap = ImGui::GetStyle().ItemSpacing.y;   // 主尺の上下の余白（スタイルの行間 = gg の itemSpacingY）
+    for (float x = 0.0f; x < w; x += minorStep)
+    {
+        const bool major = std::fmod(x + 0.5f, majorStep) < minorStep * 0.5f;
+        const float h = Lx(major ? g->deco.scaleMajorH : g->deco.scaleMinorH);
+        dl->AddRectFilled(ImVec2(a.x + std::floor(x), a.y + gap), ImVec2(a.x + std::floor(x) + hair, a.y + gap + h),
+                          Col(major ? g->chrome.tickMajor : g->chrome.tickMinor));
+    }
+    ImGui::Dummy(ImVec2(w, gap + Lx(g->deco.scaleMajorH) + gap));
+}
+
+void ConfirmFooterHint()
+{
+    if (!Gg()) return;
+    ImGui::PushStyleColor(ImGuiCol_Text, Pal().textFaint);
+    ImGui::TextUnformatted("Esc \xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab  \xc2\xb7  Tab \xe7\xa7\xbb\xe5\x8b\x95");
+    ImGui::PopStyleColor();
+}
+
+void ConfirmSafeFocus()
+{
+    if (!Gg()) return;
+    ImGui::SetItemDefaultFocus();
+    ImGui::SetNavCursorVisible(true);
+}
+
 ConfirmResult ConfirmModal(const char* id, const ConfirmDesc& d)
 {
     ConfirmResult res = ConfirmResult::None;
-    if (!BeginModal(id, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) return res;
     const th::gg::GgSpec* g = Gg();
     const th::Palette& p = Pal();
-    const th::Extra& ex = th::CurrentSpec().ext;
-
-    // 題（破壊的は warn の △ を前に置く: 形と色を一致）
-    PushBold();
-    if (d.destructive) { ImGui::TextColored(g ? ex.warnText : ui::tok::V(ui::tok::K::TextWarnD), "\xe2\x96\xb3"); ImGui::SameLine(); }
-    ImGui::TextUnformatted(d.title ? d.title : "");
-    PopBold();
-    if (g)
+    if (!g)
     {
-        // 題の下の主尺（gauge.tickMinor / tickMajor）
-        const ImVec2 a = ImGui::GetCursorScreenPos();
-        const float w = ImGui::GetContentRegionAvail().x;
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const float minorStep = Lx(g->deco.scaleMinorStep), majorStep = Lx(g->deco.scaleMajorStep);
-        const float hair = th::HairPx();
-        const float gap = ImGui::GetStyle().ItemSpacing.y;   // 主尺の上下の余白（スタイルの行間 = gg の itemSpacingY）
-        for (float x = 0.0f; x < w; x += minorStep)
-        {
-            const bool major = std::fmod(x + 0.5f, majorStep) < minorStep * 0.5f;
-            const float h = Lx(major ? g->deco.scaleMajorH : g->deco.scaleMinorH);
-            dl->AddRectFilled(ImVec2(a.x + std::floor(x), a.y + gap), ImVec2(a.x + std::floor(x) + hair, a.y + gap + h),
-                              Col(major ? g->chrome.tickMajor : g->chrome.tickMinor));
-        }
-        ImGui::Dummy(ImVec2(w, gap + Lx(g->deco.scaleMajorH) + gap));
+        // 旧テーマ: 素の BeginPopupModal の窓に、本文 + 淡い補足 + 破壊 / 取り消しの 2 ボタン（従来の確認ダイアログそのまま。題・主尺・案内は足さない）
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        if (!BeginModal(id, ImGuiWindowFlags_AlwaysAutoResize)) return res;
+        if (d.body) ImGui::TextUnformatted(d.body);
+        if (d.sideEffect) ImGui::TextDisabled("%s", d.sideEffect);
+        ImGui::Spacing();
+        const ImVec2 btn = Px(kLegacyConfirmBtnW, 0.0f);
+        const char* confirmLabel = d.confirmLabel ? d.confirmLabel : "OK";
+        const bool confirm = d.destructive ? DangerButton(confirmLabel, btn) : ImGui::Button(confirmLabel, btn);
+        ImGui::SameLine();
+        const bool cancel = ImGui::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", btn) || ImGui::IsKeyPressed(ImGuiKey_Escape);
+        if (confirm) res = ConfirmResult::Confirm;
+        else if (cancel) res = ConfirmResult::Cancel;
+        if (res != ConfirmResult::None) ImGui::CloseCurrentPopup();
+        EndModal();
+        return res;
     }
+    if (!BeginModal(id, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) return res;
+
+    ConfirmHeader(d.title, d.destructive);
     if (d.body)
     {
         ImGui::PushStyleColor(ImGuiCol_Text, p.textMid);
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + (g ? Lx(g->layout.modalMinW) - ImGui::GetStyle().WindowPadding.x * 2.0f : Px(kLegacyConfirmWrapW)));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + Lx(g->layout.modalMinW) - ImGui::GetStyle().WindowPadding.x * 2.0f);
         ImGui::TextUnformatted(d.body);
         ImGui::PopTextWrapPos();
         ImGui::PopStyleColor();
@@ -474,11 +511,11 @@ ConfirmResult ConfirmModal(const char* id, const ConfirmDesc& d)
     ImGui::TextUnformatted("Esc \xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab  \xc2\xb7  Tab \xe7\xa7\xbb\xe5\x8b\x95");
     ImGui::PopStyleColor();
     ImGui::SameLine();
-    const float btnW = g ? Lx(g->layout.modalMinW) / 4.0f : Px(kLegacyConfirmBtnW);   // 下の 2 つのボタンで幅の半分
+    const float btnW = Lx(g->layout.modalMinW) / 4.0f;   // 下の 2 つのボタンで幅の半分
     const float right = ImGui::GetContentRegionMax().x;
     ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right - btnW * 2.0f - ImGui::GetStyle().ItemSpacing.x));
     const bool cancel = ImGui::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", ImVec2(btnW, 0.0f));   // キャンセル
-    if (d.destructive) { ImGui::SetItemDefaultFocus(); ImGui::SetNavCursorVisible(true); }
+    if (d.destructive) ConfirmSafeFocus();
     ImGui::SameLine();
     const char* confirmLabel = d.confirmLabel ? d.confirmLabel : "OK";
     const bool confirm = d.destructive ? DangerButton(confirmLabel, ImVec2(btnW, 0.0f)) : PrimaryButton(confirmLabel, ImVec2(btnW, 0.0f));

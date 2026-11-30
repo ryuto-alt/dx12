@@ -966,9 +966,11 @@ void ToolbarPanel::Render(bool isPlaying,
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ui::BeginModal("名前を付けて保存###SaveAsOverwritePopup", ImGuiWindowFlags_AlwaysAutoResize))
     {
+        ui::ConfirmHeader("上書きの確認", true);
         const std::string name = std::filesystem::path(ctx.saveAsOverwrite.path).filename().string();
         ImGui::Text("%s は既にあります。上書きしますか？", name.c_str());
         ImGui::Separator();
+        ui::ConfirmFooterHint();
         if (ImGui::Button("上書き", ui::Px(120.0f, 0.0f)))
         {
             saveSceneAs(ctx.saveAsOverwrite.path);
@@ -976,7 +978,9 @@ void ToolbarPanel::Render(bool isPlaying,
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f)))
+        const bool overwriteCancel = ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f));
+        ui::ConfirmSafeFocus();
+        if (overwriteCancel)
         {
             ctx.saveAsOverwrite.path.clear();   // ファイルには触れない
             ImGui::CloseCurrentPopup();
@@ -1159,6 +1163,7 @@ void ToolbarPanel::Render(bool isPlaying,
     ImGui::SetNextWindowSize(ui::Px(440.0f, 0.0f), ImGuiCond_Appearing);
     if (ui::BeginModal("##UnsavedConfirm", ImGuiWindowFlags_AlwaysAutoResize))
     {
+        ui::ConfirmHeader("未保存の変更", true);
         ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnD),
             "\xe4\xbf\x9d\xe5\xad\x98\xe3\x81\x97\xe3\x81\xa6\xe3\x81\x84\xe3\x81\xaa\xe3\x81\x84\xe5\xa4\x89\xe6\x9b\xb4\xe3\x81\x8c\xe3\x81\x82\xe3\x82\x8a\xe3\x81\xbe\xe3\x81\x99");  // 保存していない変更があります
         ImGui::Spacing();
@@ -1180,6 +1185,7 @@ void ToolbarPanel::Render(bool isPlaying,
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
+        ui::ConfirmFooterHint();
 
         if (!canSave) ImGui::BeginDisabled();
         if (ImGui::Button("\xe4\xbf\x9d\xe5\xad\x98\xe3\x81\x97\xe3\x81\xa6\xe7\xb6\x9a\xe8\xa1\x8c", ui::Px(132.0f, 0.0f)))  // 保存して続行
@@ -1201,8 +1207,9 @@ void ToolbarPanel::Render(bool isPlaying,
         ImGui::PopStyleColor(2);
 
         ImGui::SameLine();
-        if (ImGui::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", ui::Px(120.0f, 0.0f))  // キャンセル
-            || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        const bool unsavedCancel = ImGui::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", ui::Px(120.0f, 0.0f));  // キャンセル
+        ui::ConfirmSafeFocus();
+        if (unsavedCancel || ImGui::IsKeyPressed(ImGuiKey_Escape))
         {
             ctx.unsavedChoice = EditorContext::UnsavedChoice::Cancel;
             ImGui::CloseCurrentPopup();

@@ -252,11 +252,13 @@ void DrawFileDialogs(State& s)
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ui::BeginModal("未保存の変更###mgConfirm",ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
     {
+        ui::ConfirmHeader("未保存の変更", true);
         ImGui::Text("「%s」に保存していない変更があります。", s.ed.DisplayName().c_str());
         ImGui::PushStyleColor(ImGuiCol_Text, theme::TextDim);
         ImGui::TextUnformatted("続けると、この変更は失われます（Undo 履歴も消えます）。");
         ImGui::PopStyleColor();
         ImGui::Dummy(ui::Px(0.0f, 4.0f));
+        ui::ConfirmFooterHint();
         if (ui::PrimaryButton("保存して続ける", ui::Px(140.0f, 0.0f)))
         {
             if (DoSave(s, false)) { s.pending.push_back("!" + s.confirmAction); ImGui::CloseCurrentPopup(); }
@@ -271,7 +273,9 @@ void DrawFileDialogs(State& s)
         }
         Anchor("button", "mg:btn:confirmDiscard");
         ImGui::SameLine();
-        if (ImGui::Button("キャンセル", ui::Px(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        const bool mgCancel = ImGui::Button("キャンセル", ui::Px(100.0f, 0.0f));
+        ui::ConfirmSafeFocus();
+        if (mgCancel || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         Anchor("button", "mg:btn:confirmCancel");
         ImGui::EndPopup();
     }

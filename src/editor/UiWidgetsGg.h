@@ -28,4 +28,10 @@ float ModalScrimFactor();
 // 毎フレーム 1 回（EditorLayer::Render が呼ぶ）。モーダルが閉じた後の暗幕を paletteOut で 0 まで落とす。
 void ModalScrimTick();
 
+// ---- 確認ダイアログの語彙の部品（ConfirmModal に収まらない形の窓用: 本文が動的・ボタンが 3 つ以上など）----
+// どれも旧テーマでは何もしない（旧ダイアログのビット一致）。本文とボタンは呼び出し側に残す。
+void ConfirmHeader(const char* title, bool destructive);   // 窓の先頭で。Graphite: 太字の題（破壊的は △）+ 主尺
+void ConfirmFooterHint();                                  // 区切り線のあと、ボタンの前で。Graphite: 「Esc キャンセル · Tab 移動」
+void ConfirmSafeFocus();                                   // 取り消しボタンの直後で。Graphite: 取り消しに初期フォーカス（破壊的な確認用）
+
 }  // namespace dx12e::ui
