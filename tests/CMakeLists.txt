@@ -1802,6 +1802,19 @@ if(TARGET Graphics)
     add_test(NAME VramBudgetTests COMMAND VramBudgetTests)
     set_tests_properties(VramBudgetTests PROPERTIES LABELS gpu TIMEOUT 120)
 endif()
+# W2-CF2: BarrierBatchTests（gpu）。legacy <-> Enhanced の写像、同じ呼び出し列を両経路で実行して結果一致、API 呼び出し数、
+#   UAV バリアの合流、DX12_D3D_DEBUG=1 でデバッグレイヤーのエラー 0 件。
+if(TARGET Graphics)
+    add_executable(BarrierBatchTests barrier_batch_test.cpp)
+    target_include_directories(BarrierBatchTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(BarrierBatchTests PRIVATE Graphics Input)
+    if(MSVC)
+        target_compile_options(BarrierBatchTests PRIVATE ${DX12_COMPILE_OPTIONS} /utf-8)
+        target_compile_definitions(BarrierBatchTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME BarrierBatchTests COMMAND BarrierBatchTests)
+    set_tests_properties(BarrierBatchTests PROPERTIES LABELS gpu TIMEOUT 120 ENVIRONMENT "DX12_D3D_DEBUG=1")
+endif()
 # W2-CF4: UploadRingTests（gpu）。RingAllocator の純ロジック（完了したフェンスの値だけで巻き戻る）、描画しながら 200 枚のテクスチャを読み込む
 #   テストシーン（25ms 超 1 件以下、WaitIdle 0 回、内容の一致）、GPU Upload Heap の合計 32MB 以下。
 if(TARGET Graphics)
