@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include <DirectXPackedVector.h>
+
 #include "core/Logger.h"
 #include "core/PathResolver.h"
 #include "core/vfs/Vfs.h"
@@ -41,6 +43,21 @@ struct SimCB
     u32   uD[4];   // curlSrv
 };
 static_assert(sizeof(SimCB) == 36 * 4, "SimCB は 36 DWORD");
+
+// HLSL の SimViewCB（VfxCollision.hlsli の b1）と一致（52 DWORD = 208B。ルート CBV なので 64 DWORD の枠には数えない）。
+//   EXEC D1 の「40 DWORD」は欄の数え漏れ（viewProj 16 + invViewProj 16 + 4 + 4 + スカラー 7 + camPos 3 = 50 → float4 に詰めて 52）。
+struct SimViewCB
+{
+    float viewProj[16];      // ジッタ無し。転置済み
+    float invViewProj[16];
+    float viewRowZ[4];
+    float screen[4];         // W, H, 1/W, 1/H
+    u32   u[4];              // x = 深度の SRV 番号, y = bit0: 深度あり, bit1: 正射
+    float nf[4];             // near, far, projA, projB
+    float cam[4];            // xyz = カメラ位置, w = sortFar
+};
+static_assert(sizeof(SimViewCB) == 52 * 4, "SimViewCB は 52 DWORD");
+constexpr u32 kSimViewSlot = 256;   // リング 1 本の大きさ（CBV の 256B 境界）
 
 struct DrawCB
 {
@@ -94,12 +111,13 @@ VfxSystem::VfxSystem() = default;
 VfxSystem::~VfxSystem()
 {
     if (m_opsMapped && m_opsUpload) m_opsUpload->Unmap(0, nullptr);
+    if (m_simViewMapped && m_simViewUpload) m_simViewUpload->Unmap(0, nullptr);
     for (int i = 0; i < 4; ++i)
         if (m_readbackMapped[i] && m_readback[i]) m_readback[i]->Unmap(0, nullptr);
     // GPU がまだ使っているかもしれないものは、フェンスを待つ DeferredRelease へ渡す（無効のときは即時解放）。
     // 記述子（m_curlSrv / m_dummyDepthSrv）は返さない: VfxSystem は FeatureRegistry の最後のメンバで、SRV ヒープは
     // Application の終了処理で先に破棄済み。VfxSystem は 1 つだけで再確保もしないので、ヒープごと消えるのが正。
-    ComPtr<ID3D12Resource>* const owned[] = { &m_pool, &m_stats, &m_opsUpload, &m_curl, &m_dummyDepth, &m_readback[0], &m_readback[1], &m_readback[2], &m_readback[3] };
+    ComPtr<ID3D12Resource>* const owned[] = { &m_pool, &m_stats, &m_opsUpload, &m_curl, &m_dummyDepth, &m_simViewUpload, &m_probeRb, &m_readback[0], &m_readback[1], &m_readback[2], &m_readback[3] };
     for (ComPtr<ID3D12Resource>* r : owned)
         if (*r) DeferredRelease::Defer(std::move(*r), nullptr);
     for (auto& kv : m_flipTex)
@@ -112,12 +130,13 @@ VfxSystem::~VfxSystem()
 bool VfxSystem::CreatePipelines(ID3D12Device* dev)
 {
     {
-        D3D12_ROOT_PARAMETER p[4]{};
+        D3D12_ROOT_PARAMETER p[5]{};
         p[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         p[0].Constants.ShaderRegister = 0; p[0].Constants.Num32BitValues = 36;
         p[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;   p[1].Descriptor.ShaderRegister = 0;   // t0 = ops
         p[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;   p[2].Descriptor.ShaderRegister = 0;   // u0 = pool
         p[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;   p[3].Descriptor.ShaderRegister = 1;   // u1 = stats
+        p[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;   p[4].Descriptor.ShaderRegister = 1;   // b1 = SimViewCB（W2-D1。36 + 6 + 2 = 44 DWORD）
         D3D12_STATIC_SAMPLER_DESC s{};
         s.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
         s.AddressU = s.AddressV = s.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
@@ -125,7 +144,7 @@ bool VfxSystem::CreatePipelines(ID3D12Device* dev)
         s.ShaderRegister = 0;
         s.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
         D3D12_ROOT_SIGNATURE_DESC d{};
-        d.NumParameters = 4; d.pParameters = p; d.NumStaticSamplers = 1; d.pStaticSamplers = &s;
+        d.NumParameters = 5; d.pParameters = p; d.NumStaticSamplers = 1; d.pStaticSamplers = &s;
         d.Flags = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
         ComPtr<ID3DBlob> blob, err;
         if (FAILED(D3D12SerializeRootSignature(&d, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err))) return false;
@@ -218,6 +237,14 @@ bool VfxSystem::CreateBuffers(ID3D12Device* dev, StageCtx& ctx)
     const D3D12_RANGE none{0, 0};
     if (FAILED(m_opsUpload->Map(0, &none, &mapped))) return false;
     m_opsMapped = static_cast<GOp*>(mapped);
+    if (!CreateBuffer(dev, D3D12_HEAP_TYPE_UPLOAD, u64(kSimViewSlot) * 3, D3D12_RESOURCE_FLAG_NONE,
+                      D3D12_RESOURCE_STATE_GENERIC_READ, m_simViewUpload)) return false;
+    {
+        void* vm = nullptr;
+        if (FAILED(m_simViewUpload->Map(0, &none, &vm))) return false;
+        m_simViewMapped = static_cast<u8*>(vm);
+        std::memset(vm, 0, u64(kSimViewSlot) * 3);
+    }
     for (int i = 0; i < 4; ++i)
     {
         if (!CreateBuffer(dev, D3D12_HEAP_TYPE_READBACK, kMaxStatSlots * sizeof(u32), D3D12_RESOURCE_FLAG_NONE,
@@ -623,6 +650,115 @@ void VfxSystem::BeginCompute(StageCtx& ctx)
     cmd->SetComputeRootShaderResourceView(1, m_opsUpload->GetGPUVirtualAddress());
     cmd->SetComputeRootUnorderedAccessView(2, m_pool->GetGPUVirtualAddress());
     cmd->SetComputeRootUnorderedAccessView(3, m_stats->GetGPUVirtualAddress());
+    cmd->SetComputeRootConstantBufferView(4, m_simViewVa);
+}
+
+void VfxSystem::UploadSimView(StageCtx& ctx)
+{
+    using namespace DirectX;
+    SimViewCB cb{};
+    const ViewDesc* v = ctx.view;
+    u32 depthIdx = m_dummyDepthSrv;
+    bool hasDepth = false;
+    if (v && ctx.depth && ctx.depthSrv.ptr != 0 && ctx.internalW > 0 && ctx.internalH > 0)
+    {
+        // 深度を SRV として読む: DEPTH_READ を含む状態へ（入口は DEPTH_WRITE。出口で呼び出し側が戻す）
+        if (ctx.RequireDepth(D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE))
+        {
+            const u64 start = ctx.descriptors->GetGpuHandle(0).ptr;
+            depthIdx = static_cast<u32>((ctx.depthSrv.ptr - start) / ctx.descriptors->GetDescriptorSize());
+            hasDepth = true;
+        }
+    }
+    if (v)
+    {
+        const XMMATRIX vp = XMLoadFloat4x4(&v->viewProj);
+        XMFLOAT4X4 t;
+        XMStoreFloat4x4(&t, XMMatrixTranspose(vp));
+        std::memcpy(cb.viewProj, &t, sizeof(cb.viewProj));
+        XMStoreFloat4x4(&t, XMMatrixTranspose(XMMatrixInverse(nullptr, vp)));
+        std::memcpy(cb.invViewProj, &t, sizeof(cb.invViewProj));
+        cb.viewRowZ[0] = v->view._13; cb.viewRowZ[1] = v->view._23; cb.viewRowZ[2] = v->view._33; cb.viewRowZ[3] = v->view._43;
+        cb.nf[0] = v->nearZ; cb.nf[1] = v->farZ; cb.nf[2] = v->proj._33; cb.nf[3] = v->proj._43;
+        cb.cam[0] = v->position.x; cb.cam[1] = v->position.y; cb.cam[2] = v->position.z;
+        cb.cam[3] = std::min(v->farZ, 2000.0f);   // sortFar（D2 のソートの深度の範囲）
+    }
+    cb.screen[0] = float(ctx.internalW); cb.screen[1] = float(ctx.internalH);
+    cb.screen[2] = ctx.internalW ? 1.0f / float(ctx.internalW) : 0.0f;
+    cb.screen[3] = ctx.internalH ? 1.0f / float(ctx.internalH) : 0.0f;
+    cb.u[0] = depthIdx;
+    cb.u[1] = (hasDepth ? 1u : 0u) | ((v && v->orthographic) ? 2u : 0u);
+    const u32 slot = m_simViewRing++ % 3u;
+    std::memcpy(m_simViewMapped + u64(slot) * kSimViewSlot, &cb, sizeof(cb));
+    m_simViewVa = m_simViewUpload->GetGPUVirtualAddress() + u64(slot) * kSimViewSlot;
+}
+
+void VfxSystem::RecordProbeCopy(ID3D12GraphicsCommandList* cmd)
+{
+    ComPtr<ID3D12Device> dev;
+    if (!cmd || !m_gpuReady || FAILED(cmd->GetDevice(IID_PPV_ARGS(&dev)))) return;
+    m_probeRanges.clear();
+    u64 total = 0;
+    for (const auto& kv : m_instances)
+    {
+        const Instance& in = kv.second;
+        ProbeRange r;
+        r.entity = static_cast<u32>(entt::to_integral(in.entity)); r.emitter = in.emitter; r.cap = in.cap;
+        r.count = std::min(in.cap, kProbeMaxParticles);
+        r.offset = total;
+        total += u64(r.count) * sizeof(GPart);
+        m_probeRanges.push_back(r);
+    }
+    if (total == 0) return;
+    if (m_probeRb) DeferredRelease::Defer(std::move(m_probeRb), nullptr);
+    if (!CreateBuffer(dev.Get(), D3D12_HEAP_TYPE_READBACK, total, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, m_probeRb))
+    { m_probeRanges.clear(); return; }
+    const D3D12_RESOURCE_STATES prev = m_poolState;
+    Transition(cmd, m_pool.Get(), prev, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    size_t idx = 0;
+    for (const auto& kv : m_instances)
+    {
+        const ProbeRange& r = m_probeRanges[idx++];
+        cmd->CopyBufferRegion(m_probeRb.Get(), r.offset, m_pool.Get(), u64(kv.second.base) * sizeof(GPart), u64(r.count) * sizeof(GPart));
+    }
+    Transition(cmd, m_pool.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, prev);
+    m_probeCopyFrame = m_frame;
+    m_probeSerial = m_computeSerial;
+    m_probePending = true;
+}
+
+void VfxSystem::PollProbe()
+{
+    // 4 フレーム待てば、フレーム N-3 のフェンスで読み戻しが済んでいる（PublishStats と同じ理屈）
+    if (!m_probePending || !m_probeRb || m_frame < m_probeCopyFrame + 4) return;
+    m_probePending = false;
+    u64 total = 0;
+    for (const ProbeRange& r : m_probeRanges) total = std::max(total, r.offset + u64(r.count) * sizeof(GPart));
+    const D3D12_RANGE rd{0, static_cast<SIZE_T>(total)};
+    void* mapped = nullptr;
+    if (FAILED(m_probeRb->Map(0, &rd, &mapped)) || !mapped) return;
+    ProbeSnapshot snap;
+    snap.valid = true;
+    snap.computeSerial = m_probeSerial;
+    for (const ProbeRange& r : m_probeRanges)
+    {
+        ProbeInstance pi;
+        pi.entity = r.entity; pi.emitter = r.emitter; pi.cap = r.cap; pi.truncated = r.cap > r.count;
+        const GPart* src = reinterpret_cast<const GPart*>(static_cast<const u8*>(mapped) + r.offset);
+        for (u32 i = 0; i < r.count; ++i)
+        {
+            const GPart& g = src[i];
+            if (!(g.life > 0.0f)) continue;
+            ProbeParticle pp;
+            std::memcpy(pp.pos, g.pos, sizeof(pp.pos)); std::memcpy(pp.vel, g.vel, sizeof(pp.vel));
+            pp.age = g.age; pp.life = g.life; pp.id = g.id; pp.flags = g.flags;
+            pi.alive.push_back(pp);
+        }
+        snap.list.push_back(std::move(pi));
+    }
+    const D3D12_RANGE none{0, 0};
+    m_probeRb->Unmap(0, &none);
+    Runtime::Get().PublishProbe(std::move(snap));
 }
 
 VfxSystem::PendingStep VfxSystem::PlanStep(Instance& inst, const AssetEntry& a, const EmitterDesc& em, const AssetEntry::Em& aem,
@@ -728,6 +864,7 @@ void VfxSystem::PublishStats(ID3D12GraphicsCommandList* cmd)
             std::memcpy(m_alive, m_readbackMapped[(m_readbackWritten - 4) % 4], sizeof(m_alive));
     }
     Stats st;
+    st.computeSerial = m_computeSerial;
     st.gpuReady = m_gpuReady;
     st.gpuFailed = m_gpuFailed;
     st.poolCapacity = kPoolCapacity;
@@ -792,6 +929,7 @@ void VfxSystem::Update(StageCtx& ctx)
     if (host.quality) host.quality(host.user, emissionMul, qualityCap);
 
     m_computeBound = false;
+    bool anySeek = false;
     for (auto& kv : m_instances) kv.second.touched = false;
 
     {
@@ -830,6 +968,7 @@ void VfxSystem::Update(StageCtx& ctx)
                 if (in->fresh) { w.clear = true; in->fresh = false; }   // 確保の直後: 再利用した範囲に残る前の粒子を消す
                 if (sk)
                 {
+                    anySeek = true;
                     // 決定論の seek: 巻き戻して、固定ステップで t まで再シミュレーションする（放出体は今の位置に固定）
                     w.clear = true;
                     in->clk = SpawnClock{};
@@ -860,8 +999,16 @@ void VfxSystem::Update(StageCtx& ctx)
                     in->finished = true;
             }
         }
+        if (!work.empty())
+        {
+            UploadSimView(ctx);   // 深度は 1 フレームの値。seek の全ステップが同じ深度で進む（決定論）
+            ++m_computeSerial;
+        }
         Execute(ctx, work);
     }
+    // vfx_probe: seek の直後と、要求があったときだけ、プールの範囲を読み戻しへ積む（毎フレームは読まない）
+    if (rt.TakeProbeWanted() || anySeek) RecordProbeCopy(ctx.cmd);
+    PollProbe();
 
     // 消えたエンティティ / コンポーネントのインスタンスを返す
     for (auto it = m_instances.begin(); it != m_instances.end();)
@@ -919,10 +1066,8 @@ void VfxSystem::Draw(StageCtx& ctx)
     cb.camRight[0] = v.view._11; cb.camRight[1] = v.view._21; cb.camRight[2] = v.view._31;
     cb.camUp[0]    = v.view._12; cb.camUp[1]    = v.view._22; cb.camUp[2]    = v.view._32;
     cb.params2[0] = v.proj._33; cb.params2[1] = v.proj._43;
-    cb.params2[2] = ctx.internalW ? 1.0f / float(ctx.internalW) : 0.0f;
-    cb.params2[3] = ctx.internalH ? 1.0f / float(ctx.internalH) : 0.0f;
+    // params2.zw は nearFade（開始 m, 長さ m）。以前の 1/W, 1/H はシェーダが使っていなかった（CB の大きさは 36 DWORD のまま）
     cb.uP[1] = depthIdx;
-    cb.uP[3] = hasDepth ? 1u : 0u;
 
     bool curFlip = false;
     for (auto& kv : m_instances)
@@ -936,7 +1081,10 @@ void VfxSystem::Draw(StageCtx& ctx)
         switch (r.fade) { case Fade::None: fade = 0.0f; break; case Fade::Linear: fade = 1.0f; break; case Fade::Quad: fade = 2.0f; break; default: break; }
         cb.params[0] = r.intensity; cb.params[1] = r.softDistance; cb.params[2] = fade; cb.params[3] = r.stretch;
         cb.uP[0] = in.base;
-        cb.uP[2] = (r.blend == Blend::Alpha ? 1u : 0u) | (v.orthographic ? 2u : 0u);
+        cb.params2[2] = r.nearFadeStart; cb.params2[3] = r.nearFadeLen;
+        // uP.z: bit0 alpha, bit1 正射, bit2..3 softMode。uP.w: bit0 実深度あり, 上位 16bit = softContrast（half）
+        cb.uP[2] = (r.blend == Blend::Alpha ? 1u : 0u) | (v.orthographic ? 2u : 0u) | (static_cast<u32>(r.softMode) << 2);
+        cb.uP[3] = (hasDepth ? 1u : 0u) | (static_cast<u32>(DirectX::PackedVector::XMConvertFloatToHalf(r.softContrast)) << 16);
         u32 flipCb[24];
         const bool flipbook = BindFlipbook(r, flipCb, ctx);
         if (r.kind == RenderKind::Flipbook && !flipbook && m_flipWarned.insert(in.assetPath + "|" + r.texture).second)

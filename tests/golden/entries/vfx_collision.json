@@ -1,0 +1,21 @@
+{
+  "name": "vfx_collision",
+  "project": "tests/golden/projects/golden_core",
+  "scene": "scenes/vfx_collision.json",
+  "vfxSeek": {
+    "t": 1
+  },
+  "camera": {
+    "position": [
+      0,
+      3,
+      -3
+    ],
+    "target": [
+      0,
+      0.5,
+      1.8
+    ]
+  },
+  "note": "W2-D1: 階段に火花（collision + plane）と、階段の表面から出る塵（shape depthSurface）。全 VFX を vfx_seek t=1.0 で止めて撮る。粒子が面の上にいること・collided の割合・2 回の一致は vfx_collision_check.mjs（vfx_probe）で確かめる。"
+}

@@ -52,7 +52,10 @@ struct RenderDesc
     RenderKind kind  = RenderKind::Sprite;
     Blend      blend = Blend::Additive;
     Fade       fade  = Fade::InOut;
-    float softDistance = 0.5f;   // 深度との差でフェードする距離（m）。0 でソフトなし
+    float softDistance = 0.5f;   // 深度との差でフェードする距離（m）。0 でソフトなし（Sphere は使わない）
+    SoftMode softMode = SoftMode::Linear;   // W2-D1: linear（既定。従来の式）/ contrast / sphere
+    float softContrast = 2.0f;   // contrast の指数 p（0.1..16）
+    float nearFadeStart = 0.1f, nearFadeLen = 0.3f;   // カメラに近い粒子を薄くする: ビュー深度が start で 0、start+len で 1（m。len 0 は段）。正射では効かない
     float intensity    = 1.0f;   // 色の倍率（HDR）
     float stretch      = 0.0f;   // 速度方向への伸ばし（0 で伸ばさない）
     // フリップブック（BD7）。kind=flipbook のとき使う。texture = 炎族 / RLU / 色のアトラス。

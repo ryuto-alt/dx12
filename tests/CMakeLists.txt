@@ -931,6 +931,16 @@ add_test(NAME VfxAssetTests COMMAND VfxAssetTests
     ${DX12_REPO_ROOT}/assets/engine/vfx_core/p_core_flipbook_fire.uvfx)
 add_test(NAME VfxSpawnMathTests COMMAND VfxSpawnMathTests)
 set_tests_properties(VfxAssetTests VfxSpawnMathTests PROPERTIES TIMEOUT 120)
+# VfxCollisionTests（W2-D1）: 深度による衝突の純ロジック（shaders/vfx/VfxCollision.hlsli を C++ として直接 include）と、collision / plane / depthSurface / softMode の .uvfx。GPU 不要。
+add_executable(VfxCollisionTests vfx_collision_test.cpp ../src/renderer/vfx/VfxAsset.cpp)
+target_include_directories(VfxCollisionTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_link_libraries(VfxCollisionTests PRIVATE nlohmann_json::nlohmann_json)
+if(MSVC)
+    target_compile_options(VfxCollisionTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(VfxCollisionTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME VfxCollisionTests COMMAND VfxCollisionTests)
+set_tests_properties(VfxCollisionTests PROPERTIES TIMEOUT 120)
 # VfxRuntimeTests（FU-E-19）: GPU 初期化の失敗が統計（vfx_stats）へ出る。GPU 不要。
 if(TARGET Renderer AND TARGET ECS)
     add_executable(VfxRuntimeTests vfx_runtime_test.cpp)
@@ -1002,6 +1012,18 @@ set_tests_properties(SplashDumpSkipMatchesNatural PROPERTIES TIMEOUT 300)
 
 # ==== lane-B:bs begin ====
 # BS（W2 の副レーン）のテストはここへ足す（lane-B の外・兄弟。入れ子にしない）。
+# 起動画面の色表（SplashGaugeTokens.h）と GG の生成物（ThemeGraphite.gen.h）の一致（W2 BD-B1）。GPU 不要。ImGui を引くのはこのテストの TU だけ。
+if(TARGET Gui)
+    add_executable(SplashGaugeTokensTests splash_gauge_tokens_test.cpp)
+    target_link_libraries(SplashGaugeTokensTests PRIVATE Gui)
+    target_include_directories(SplashGaugeTokensTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_compile_definitions(SplashGaugeTokensTests PRIVATE GG_TEST_ROOT="${DX12_REPO_ROOT}")
+    if(MSVC)
+        target_compile_options(SplashGaugeTokensTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(SplashGaugeTokensTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME SplashGaugeTokensTests COMMAND SplashGaugeTokensTests)
+endif()
 # ==== lane-B:bs end ====
 
 # .dxmat(マテリアルアセット)JSON往復テスト。Resource(GPU非依存の純ロジック部分のみ使用)をリンクするため、
@@ -1503,6 +1525,15 @@ if(TARGET Scene)
         target_compile_definitions(SceneShadingPersistTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME SceneShadingPersistTests COMMAND SceneShadingPersistTests)
+    # W2-C2: settingsV2（SceneSettingsV2Fields.h の表）の全欄の往復・既定は書かない・旧シーンは V1・丸め。GPU 不要。
+    add_executable(SceneSettingsV2Tests scene_settings_v2_test.cpp)
+    target_link_libraries(SceneSettingsV2Tests PRIVATE Core Graphics Renderer Resource Animation ECS Audio Input Hardware Terrain Nav AI Scene Scripting Physics Network Gui Ui Editor ProjectLib)
+    target_include_directories(SceneSettingsV2Tests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(SceneSettingsV2Tests PRIVATE ${DX12_COMPILE_OPTIONS} /utf-8)
+        target_compile_definitions(SceneSettingsV2Tests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME SceneSettingsV2Tests COMMAND SceneSettingsV2Tests)
 endif()
 # C4: ルックデブの純関数テスト（node --test）と、gen_scenes.mjs の出力が assets/scenes と一致するかの確認。
 # node が無い環境は黙って省かず、必ず失敗するテストとして登録する（cmake -E false は終了コード 1）。

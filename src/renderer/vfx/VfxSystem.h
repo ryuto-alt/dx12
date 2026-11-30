@@ -112,6 +112,11 @@ private:
     };
     struct Work { Instance* in = nullptr; bool clear = false; std::vector<PendingStep> steps; };
     void BeginCompute(StageCtx& ctx);
+    // 主ビューの深度・行列をシミュレーションへ渡す（SimViewCB。b1）。work が空なら呼ばない。深度を読むなら RequireDepth で DEPTH_READ を含む状態にする
+    void UploadSimView(StageCtx& ctx);
+    // vfx_probe: 全インスタンスの範囲を読み戻しへ積む / 数フレーム後に取り出す
+    void RecordProbeCopy(ID3D12GraphicsCommandList* cmd);
+    void PollProbe();
     PendingStep PlanStep(Instance& inst, const AssetEntry& a, const EmitterDesc& em, const AssetEntry::Em& aem,
                          const float rows[12], const float curPos[3], double stepDt, bool isLast, float emissionMul);
     void Execute(StageCtx& ctx, std::vector<Work>& work);
@@ -130,6 +135,18 @@ private:
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoEmit, m_psoSim, m_psoClear, m_psoStatClear, m_psoDraw, m_psoFlip;
     Microsoft::WRL::ComPtr<ID3D12Resource> m_pool, m_stats, m_opsUpload, m_curl, m_dummyDepth;
     Microsoft::WRL::ComPtr<ID3D12Resource> m_readback[4];
+    Microsoft::WRL::ComPtr<ID3D12Resource> m_simViewUpload;   // SimViewCB の 3 本のリング（256B 刻み）
+    u8*   m_simViewMapped = nullptr;
+    u32   m_simViewRing = 0;
+    D3D12_GPU_VIRTUAL_ADDRESS m_simViewVa = 0;
+    u64   m_computeSerial = 0;
+    // vfx_probe の読み戻し（1 枚だけ。新しい要求が来たら作り直す）
+    struct ProbeRange { u32 entity = 0, emitter = 0, cap = 0, count = 0; u64 offset = 0; };
+    Microsoft::WRL::ComPtr<ID3D12Resource> m_probeRb;
+    std::vector<ProbeRange> m_probeRanges;
+    u32   m_probeCopyFrame = 0;
+    u64   m_probeSerial = 0;
+    bool  m_probePending = false;
     GOp*  m_opsMapped = nullptr;
     u32   m_opsUsed = 0;
     u32   m_curlSrv = 0xFFFFFFFFu, m_dummyDepthSrv = 0xFFFFFFFFu;

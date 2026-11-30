@@ -1,0 +1,115 @@
+{
+  "uvfx": 1,
+  "name": "p_sparks_stairs",
+  "duration": 3,
+  "loop": false,
+  "emitters": [
+    {
+      "name": "sparks",
+      "maxParticles": 1024,
+      "spawn": {
+        "rate": 0,
+        "bursts": [
+          {
+            "t": 0,
+            "count": 600
+          }
+        ]
+      },
+      "init": [
+        {
+          "module": "shape",
+          "kind": "sphere",
+          "radius": 0.35
+        },
+        {
+          "module": "velocity",
+          "mode": "direction",
+          "direction": [
+            0,
+            -1,
+            0
+          ],
+          "speed": [
+            1,
+            4
+          ],
+          "spread": 70
+        },
+        {
+          "module": "lifetime",
+          "range": [
+            1.6,
+            2.4
+          ]
+        },
+        {
+          "module": "size",
+          "start": [
+            0.04,
+            0.07
+          ],
+          "end": [
+            0.02,
+            0.03
+          ]
+        },
+        {
+          "module": "color",
+          "start": [
+            7,
+            3,
+            0.8,
+            1
+          ],
+          "end": [
+            1.5,
+            0.2,
+            0,
+            0
+          ],
+          "variation": 0.1
+        }
+      ],
+      "update": [
+        {
+          "module": "gravity",
+          "value": [
+            0,
+            -9.8,
+            0
+          ]
+        },
+        {
+          "module": "drag",
+          "coefficient": 0.3
+        },
+        {
+          "module": "plane",
+          "normal": [
+            0,
+            1,
+            0
+          ],
+          "d": 0
+        },
+        {
+          "module": "collision",
+          "restitution": 0.35,
+          "friction": 0.4,
+          "thickness": 0.25,
+          "response": "bounce",
+          "maxSteps": 4
+        }
+      ],
+      "render": {
+        "kind": "sprite",
+        "blend": "additive",
+        "fade": "quad",
+        "softDistance": 0.1,
+        "intensity": 1,
+        "stretch": 1
+      }
+    }
+  ]
+}
