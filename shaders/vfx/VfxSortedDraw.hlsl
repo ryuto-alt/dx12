@@ -33,7 +33,20 @@ cbuffer HdrCB : register(b1)
     float4 gridParams;
     uint4  hdr;        // x = tlv が有効, y = 深度の SRV 番号（0xFFFFFFFF で無し）
     float4 proj;       // x = projA, y = projB（ソフトパーティクルの線形深度。透視は d = A + B / z、正射は d = A * z + B）
+    // W2-D3（速度の組だけが読む。ジッタなしの viewProj と前フレームの viewProj。HLSL の mul 用に転置済みの行ではなく、メモリの並びのまま:
+    //   clip_j = dot(float4(p, 1), row_j)）。velP.x = 前の位置を出す dt（pos - vel * dt）
+    float4 cvp0, cvp1, cvp2, cvp3;
+    float4 pvp0, pvp1, pvp2, pvp3;
+    float4 velP;
 };
+// W2-D3: 描画する組。x = 0 全解像度の組だけ / 1 半解像度の組だけ / 2 すべて（従来どおり）/ 3 速度を書く全解像度の組だけ
+//        y = 半解像度の最小 / 最大の深度の SRV（R16G16F。x = 最小の線形深度）。z = 被覆の倍率（asfloat。VFX_COVERAGE のとき）
+cbuffer GroupCB : register(b2)
+{
+    uint4 grp;
+};
+static const uint kFlagHalf = 32u;       // uP.z の bit5: 半解像度の組
+static const uint kFlagVelocity = 64u;   // uP.z の bit6: 速度を書く（alphaMin は DrawCB.camUp.w = gInst の +92）
 
 // gInst の並び（src/renderer/vfx/VfxSystem.cpp の kInstHeaderBytes / kInstStride と一致）
 //   先頭 256B（CBV の境界）: uint4 tlvSrv; float4 gridParams; uint4 hdr（x = tlv が有効）; 残りは予備
@@ -83,7 +96,41 @@ struct VSOut
     //   （全件共通の projA / projB / 深度の SRV は HdrCB。インスタンスの表の読み込みはフリップブックの分岐の中だけ）
     nointerpolation float3 nf     : TEXCOORD12;   // x = softDistance（params.y）, y = nearFade の開始, z = nearFade の長さ
     nointerpolation uint   flags  : TEXCOORD13;   // bit0..7 = uP.z（bit0 alpha, bit1 正射, bit2..3 softMode, bit4 フリップブック）, bit8 = uP.w の bit0（実深度あり）, bit16..31 = softContrast（half）
+#if VFX_VELOCITY
+    nointerpolation float3 velo   : TEXCOORD14;   // xy = 画面の速度（速度 RT と同じ規約）, z = alphaMin
+#endif
 };
+
+#if VFX_VELOCITY
+float4 ProjectRows(float4 r0, float4 r1, float4 r2, float4 r3, float3 p)
+{
+    const float4 v = float4(p, 1.0);
+    return float4(dot(v, r0), dot(v, r1), dot(v, r2), dot(v, r3));
+}
+#endif
+
+// 半解像度の組の PS 用のソフトパーティクル（W2-D3）。シーンの深度は半解像度の最小の線形深度（R16G16F の x）。
+//   隠れた断片の破棄は、最大の深度で作った半解像度の D32 でハードウェアがする。式は ApplyDepthSoft と同じ（線形深度が最初から要る点だけ違う）。
+float ApplyDepthSoftHalf(float a, uint flags, float softDistance, float viewZ, float ndcZ, float2 c, float sizeW, float2 svXY)
+{
+    if ((flags & 256u) == 0u || grp.y == 0xFFFFFFFFu) return a;
+    Texture2D<float2> mm = ResourceDescriptorHeap[grp.y];
+    const float sceneZ = mm.Load(int3(int2(svXY), 0)).x;
+    const bool orthoView = (flags & 2u) != 0u;
+    const float A = proj.x, B = proj.y;
+    const uint softMode = (flags >> 2) & 3u;
+    const float selfZ = orthoView ? (abs(A) > 1e-12 ? (ndcZ - B) / A : 0.0) : viewZ;
+    if (softMode == 2u)
+    {
+        if (abs(A) > 1e-12) a *= SoftSphere(sizeW, c, selfZ, sceneZ, -B / A);
+    }
+    else if (softDistance > 0.0)
+    {
+        const float x = saturate((sceneZ - selfZ) / softDistance);
+        a *= softMode == 1u ? SoftContrast(x, f16tof32(flags >> 16)) : x;
+    }
+    return a;
+}
 
 VSOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID)
 {
@@ -94,12 +141,25 @@ VSOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID)
     VSOut o;
     o.color = 0; o.c = 0; o.viewZ = 0; o.sizeW = 0; o.inst = ii; o.tLife = 0; o.lightB = 0; o.frames = 0; o.ft = 0;
     o.amb = 0; o.sunScale = 1; o.fogT = 1; o.fogIn = 0; o.nf = 0; o.flags = 0;
+#if VFX_VELOCITY
+    o.velo = 0;
+#endif
     if (p.life <= 0.0 || p.age >= p.life)
     {
         o.pos = float4(2.0, 2.0, 2.0, 1.0);   // クリップ外（四角形ごと捨てる）
         return o;
     }
     const InstCommon d = LoadCommon(ii);
+    {
+        // W2-D3: 組ごとに捨てる（全部の組を描くときは何もしない = 従来と同じ）
+        const bool isHalf = (d.uP.z & kFlagHalf) != 0u;
+        const bool isVel = (d.uP.z & kFlagVelocity) != 0u;
+        if ((grp.x == 0u && isHalf) || (grp.x == 1u && !isHalf) || (grp.x == 3u && (isHalf || !isVel)))
+        {
+            o.pos = float4(2.0, 2.0, 2.0, 1.0);
+            return o;
+        }
+    }
     o.nf = float3(d.params.y, d.params2.z, d.params2.w);
     o.flags = (d.uP.z & 0xFFu) | ((d.uP.w & 1u) << 8) | (d.uP.w & 0xFFFF0000u);
     const bool flipbook = (d.uP.z & 16u) != 0u;
@@ -137,6 +197,17 @@ VSOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID)
     o.viewZ = o.pos.w;
     o.sizeW = size;
     o.tLife = t;
+#if VFX_VELOCITY
+    {
+        // 粒子の中心の画面の速度: project(pos) - project_prev(pos - vel * dtPrev)（構造体に前の位置を持たない）。ジッタなしの行列
+        const float4 cc = ProjectRows(cvp0, cvp1, cvp2, cvp3, p.pos);
+        const float4 pc = ProjectRows(pvp0, pvp1, pvp2, pvp3, p.pos - p.vel * velP.x);
+        float2 sv = float2(0.0, 0.0);
+        if (cc.w > 1e-6 && pc.w > 1e-6)
+            sv = (cc.xy / cc.w - pc.xy / pc.w) * float2(0.5, -0.5);
+        o.velo = float3(sv, asfloat(gInst.Load(kInstHeader + ii * kInstStride + 92u)));
+    }
+#endif
 
     // VFX-05: 粒子の中心の 1 点でライティング体積を引く（valid=false の間は何もしない = 従来の値）
     if (hdr.x != 0u)
@@ -151,7 +222,13 @@ VSOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID)
     return o;
 }
 
+#if VFX_VELOCITY
+float2 PSMain(VSOut i) : SV_Target
+#elif VFX_COVERAGE
 float4 PSMain(VSOut i) : SV_Target
+#else
+float4 PSMain(VSOut i) : SV_Target
+#endif
 {
     const bool flipbook = (i.flags & 16u) != 0u;
     const bool alphaBlend = (i.flags & 1u) != 0u;
@@ -178,13 +255,33 @@ float4 PSMain(VSOut i) : SV_Target
     }
     if (!orthoView) a *= saturate((i.viewZ - i.nf.y) / max(i.nf.z, 1e-6));   // nearFade
     // ApplyDepthSoft は DrawCB の欄（params.y、params2.xy、uP.yzw）で受ける。全件共通の値は HdrCB、インスタンスごとの値は nf / flags から組み直す
-    a = ApplyDepthSoft(float4(0.0, i.nf.x, 0.0, 0.0), float4(proj.x, proj.y, 0.0, 0.0),
-                       uint4(0u, hdr.y, i.flags & 0xFFu, ((i.flags >> 8) & 1u) | (i.flags & 0xFFFF0000u)), i.pos, i.viewZ, i.c, i.sizeW, a);
+    if (grp.x == 1u)   // W2-D3: 半解像度の組（シーンの深度は半解像度の最小の線形深度）
+        a = ApplyDepthSoftHalf(a, i.flags, i.nf.x, i.viewZ, i.pos.z, i.c, i.sizeW, i.pos.xy);
+    else
+        a = ApplyDepthSoft(float4(0.0, i.nf.x, 0.0, 0.0), float4(proj.x, proj.y, 0.0, 0.0),
+                           uint4(0u, hdr.y, i.flags & 0xFFu, ((i.flags >> 8) & 1u) | (i.flags & 0xFFFF0000u)), i.pos, i.viewZ, i.c, i.sizeW, a);
+#if VFX_VELOCITY
+    // 速度の組: 不透明度が alphaMin を超える画素だけ書く
+    if (a <= i.velo.z) discard;
+    return i.velo.xy;
+#else
     float3 rgb = baseRgb * a;
+#if VFX_COVERAGE
+    // 反応マスクの被覆（K8）: α 粒子は min(α * scale, 0.9)、加算は min(luma(rgb) * scale, 0.9)（VfxLowResMath.h の CoverageValue）
+    {
+        const float scale = asfloat(grp.z);
+        const float v = alphaBlend ? a * scale : dot(rgb, float3(0.2126, 0.7152, 0.0722)) * scale;
+        const float cv = clamp(v, 0.0, 0.9);
+        if (cv <= 0.0) discard;
+        return float4(cv, 0.0, 0.0, 0.0);
+    }
+#else
     if (hdr.x != 0u)   // VFX-05: ライティング体積が有効なフレームだけフォグを掛ける（無効なら従来と同じ値）
     {
         rgb *= i.fogT;
         if (alphaBlend) rgb += i.fogIn * a;   // フォグの散乱光は遮る粒子（alpha ブレンド）にだけ足す
     }
     return float4(rgb, alphaBlend ? a : 0.0);
+#endif   // VFX_COVERAGE
+#endif   // VFX_VELOCITY
 }

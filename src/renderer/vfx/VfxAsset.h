@@ -58,6 +58,9 @@ struct RenderDesc
     float nearFadeStart = 0.1f, nearFadeLen = 0.3f;   // カメラに近い粒子を薄くする: ビュー深度が start で 0、start+len で 1（m。len 0 は段）。正射では効かない
     SortMode sort = SortMode::Auto;   // W2-D2: auto（alpha は viewDepth、additive は none）/ viewDepth / viewDistance / oldestFirst / none
     u32   sortPriority = 8;           // 0..15。大きいほど後に描く（手前に乗る）。深度より優先
+    Resolution resolution = Resolution::Auto;   // W2-D3: auto / full / half（半解像度の組は低解像度の RT へ描き、深度を見て合成する）
+    bool  velocityWrite = false;      // W2-D3: true なら、不透明度が velocityAlphaMin を超える画素だけ速度の RT へ粒子の動きを書く（全解像度の組だけ）
+    float velocityAlphaMin = 0.5f;
     float intensity    = 1.0f;   // 色の倍率（HDR）
     float stretch      = 0.0f;   // 速度方向への伸ばし（0 で伸ばさない）
     // フリップブック（BD7）。kind=flipbook のとき使う。texture = 炎族 / RLU / 色のアトラス。
@@ -108,6 +111,8 @@ struct ParseResult
 
 // JSON 文字列から読む。失敗したら ok=false（asset は未定義）。
 ParseResult ParseUvfx(const std::string& text);
+// 終わりの大きさ（init の size モジュールの end の上限）。無ければ 0。W2-D3 の resolution: auto の判定に使う。
+float EmitterEndSize(const EmitterDesc& e);
 // 正規形で書き出す（インデント 2）。
 std::string SerializeUvfx(const VfxAsset&);
 

@@ -21,6 +21,8 @@
 #include "core/Types.h"
 #include "renderer/RenderStageHooks.h"
 #include "renderer/vfx/VfxAsset.h"
+#include "renderer/vfx/VfxLowRes.h"
+#include "renderer/vfx/VfxLowResMath.h"
 #include "renderer/vfx/VfxSort.h"
 #include "renderer/vfx/VfxSortGpu.h"
 #include "renderer/vfx/VfxSpawnMath.h"
@@ -47,13 +49,22 @@ public:
     bool WantsUpdate() const;
     bool WantsDraw() const;
 
+    // ---- W2-D3 ----
+    // 速度を書くエミッタ（velocity.write）が 1 つ以上あるか。BeforeShadows で速度プリパスを要求するかの判定
+    bool WantsVelocity() const;
+    void RequestVelocity(StageCtx& ctx);   // BeforeShadows（主ビューだけ）: ctx.RequestVelocityPrepass()
+    // リアクティブマスクの被覆（K8。PI-03 の ReactiveMaskFeature が vfx::DrawReactiveCoverage 経由で呼ぶ）。描いたら true。VFX が無い / 今フレーム描いていない: false
+    bool DrawCoverage(StageCtx& ctx, D3D12_CPU_DESCRIPTOR_HANDLE r8Rtv, float reactiveScale);
+    // 今動いているシステム（1 つだけ。VfxCoverage.cpp が引く）。無ければ nullptr
+    static VfxSystem* Active();
+
 private:
     struct AssetEntry
     {
         bool        ok = false;
         std::string error;
         VfxAsset    asset;
-        struct Em { u32 initStart = 0, initCount = 0, updStart = 0, updCount = 0; float maxLife = 1.0f; };
+        struct Em { u32 initStart = 0, initCount = 0, updStart = 0, updCount = 0; float maxLife = 1.0f; float endSize = 0.0f; };
         std::vector<Em> em;
         u64 hash = 0;   // ファイル内容のハッシュ（再読み込みの判定）
         u32 gen = 0;    // 最後に内容を見直したときのアセット世代
@@ -119,7 +130,11 @@ private:
     // ---- グローバルソート（W2-D2）----
     bool CreateSortResources(ID3D12Device* dev);
     void RecordSort(StageCtx& ctx, bool simViewReady);          // Update（主ビュー）: キー列の作成と並べ替え。VfxSim のスコープの中
-    void DrawSorted(StageCtx& ctx, bool hasDepth, u32 depthIdx);   // Draw（主ビュー）: ソート済みの 1 回の描画
+    void DrawSorted(StageCtx& ctx, bool hasDepth, u32 depthIdx);   // Draw（主ビュー）: ソート済みの描画（半解像度の組 -> 合成 -> 全解像度の組 -> 速度の組）
+    // W2-D3: ソート済みの描画の 1 本（組 = GroupCB.x。0 全解像度 / 1 半解像度 / 2 すべて / 3 速度）
+    void BindSortedCommon(StageCtx& ctx, D3D12_GPU_VIRTUAL_ADDRESS instVa);
+    void ExecSortedGroup(ID3D12GraphicsCommandList* cmd, u32 group, u32 minmaxSrv, float covScale);
+    bool EnsureLowRes(StageCtx& ctx);
     // vfx_probe: 全インスタンスの範囲を読み戻しへ積む / 数フレーム後に取り出す
     void RecordProbeCopy(ID3D12GraphicsCommandList* cmd);
     void PollProbe();
@@ -178,6 +193,28 @@ private:
     std::vector<u64> m_sortedKeys;                 // ソート済みのインスタンス（m_instances の鍵。instIdx の順）
     u32   m_sortN = 0, m_sortOverflow = 0;         // 今の並べる件数、従来の経路へ回したインスタンスの数
     bool  m_sortOverflowWarned = false;
+
+    // ---- 半解像度の合成・速度・被覆（W2-D3）----
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoSortedHalf, m_psoVelocity, m_psoCoverage;   // 半解像度の RT / 速度の RT / 反応マスク（R8）へ描く、ソート済みの描画の版
+    LowRes m_lowRes;
+    bool   m_lowResWarned = false;
+    bool   m_halfRes = false;                      // 品質プリセットの vfx.halfRes（Update が毎フレーム読む）
+    float  m_lastDt = 0.0f;                        // 前の位置の復元に使う dt（直近の Update の実時間 dt）
+    DirectX::XMFLOAT4X4 m_prevViewProj{};          // 前フレームの主ビューのジッタなし viewProj
+    bool   m_havePrevViewProj = false;
+    u32    m_statHalf = 0, m_statVelocity = 0;     // 今フレームの半解像度の組 / 速度を書く組のインスタンス数
+    bool   m_statLowResActive = false, m_statLowResFallback = false;
+    float  m_statEdgePct = 0.0f;
+    // 被覆の口が使う、今フレームのソート済みの描画の記録（Draw が書き、BeforeTemporal の DrawCoverage が読む）
+    struct CoverageFrame
+    {
+        bool valid = false;
+        D3D12_GPU_VIRTUAL_ADDRESS instVa = 0;
+        bool anyFull = false, anyHalf = false;
+        float projA = 1.0f, projB = 0.0f;
+        bool ortho = false;
+        u32  fullW = 0, fullH = 0;
+    } m_cov;
 
     // ---- CPU ----
     std::map<std::string, AssetEntry> m_assets;

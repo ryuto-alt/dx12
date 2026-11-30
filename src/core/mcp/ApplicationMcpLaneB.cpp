@@ -71,6 +71,12 @@ nlohmann::json VfxStatsJson()
     j["vramBytes"] = st.vramBytes;
     j["sorted"] = st.sorted;
     j["sortOverflow"] = st.sortOverflow;
+    j["halfInstances"] = st.halfInstances;
+    j["lowResActive"] = st.lowResActive;
+    j["lowResEdgePct"] = st.lowResEdgePct;
+    j["lowResSize"] = { st.lowResWidth, st.lowResHeight };
+    j["lowResFallback"] = st.lowResFallback;
+    j["velocityInstances"] = st.velocityInstances;
     j["sortCapacity"] = st.sortCapacity;
     if (!st.lastError.empty()) j["lastError"] = st.lastError;
     j["list"] = nlohmann::json::array();
@@ -113,6 +119,17 @@ void AppAccess::VfxBindHost(Application& app)
         const QualityPreset& p = GetPreset(GetQualityPreset(*a));
         mul = p.emissionMultiplier;
         maxParticles = p.hasBudget ? p.maxParticles : 0;   // 0 = 上限なし
+    };
+    h.qualityEx = [](void* u, vfx::QualityEx& out)
+    {
+        Application* a = static_cast<Application*>(u);
+        const QualityPresetId id = GetQualityPreset(*a);
+        out.halfRes = false;
+        // QualityPresetTable.inc の UNO_QP_VFX_EXT（preset, halfRes, sortMax, collision）。vfx に書いたプリセットだけ true になりうる（Low / Medium は行が無い = false）
+#define UNO_QP_VFX_EXT(preset, halfRes_, sortMax_, collision_) \
+        if (id == qualitydetail::IdFromKey(#preset)) out.halfRes = (halfRes_) != 0;
+#include "renderer/QualityPresetTable.inc"
+#undef UNO_QP_VFX_EXT
     };
     h.readAsset = [](void*, const std::string& rel) { return ReadVfxAssetBytes(rel); };
     h.pollPending = [](void* u)

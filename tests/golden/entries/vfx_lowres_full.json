@@ -1,0 +1,22 @@
+{
+  "name": "vfx_lowres_full",
+  "project": "tests/golden/projects/golden_core",
+  "scene": "scenes/vfx_lowres_full.json",
+  "vfxSeek": {
+    "t": 1
+  },
+  "camera": {
+    "position": [
+      0,
+      2.0,
+      -6.0
+    ],
+    "target": [
+      0,
+      1.5,
+      0
+    ]
+  },
+  "note": "W2-D3: 煙の壁（alpha の sprite 400 個、静止）と、深度の段差を作る柱 / 箱。 resolution:full（全解像度の参照。ゴールデンではない。vfx_lowres_check.mjs が vfx_lowres と比べる）。",
+  "group": "negative"
+}

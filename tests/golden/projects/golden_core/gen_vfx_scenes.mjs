@@ -130,3 +130,45 @@ for (const [suffix, sort] of [["", undefined], ["_none", "none"]])
   fs.writeFileSync(path.join(VFX_DIR, `p_smoke_col_b${suffix}.uvfx`), JSON.stringify(smokeCol(`p_smoke_col_b${suffix}`, colB, sort), null, 2) + "\n");
   write(`vfx_smoke_sort${suffix}`, smokeScene(suffix));
 }
+
+// ---- vfx_lowres（W2-D3 / VFX-07）----
+//   煙の壁（幅 8m・高さ 3m・厚み 1.2m。alpha の sprite 400 個）の手前に、深度の段差を作る柱（箱）を立てる。
+//   vfx_lowres      : resolution "half"（Epic でも Cinematic でも半解像度の組へ入れる = 検査を品質に依らせない）。
+//   vfx_lowres_full : 同じ配置で resolution "full"（全解像度の参照。FLIP と縁のハローの比較用。ゴールデンには登録しない）。
+//   vfx_lowres_vel  : 全解像度の煙の壁で velocity.write（render_debug の速度の表示に値が出ることの確認用。+X へ 0.8m/s で流れる）。
+//   vfx_lowres / vfx_lowres_full の粒子は止まっている（速さ 0）ので決定論で、カメラの位置だけで見え方が決まる。
+const wall = (name, render, speed = [0.0, 0.0]) => ({
+  uvfx: 1, name, duration: 8.0, loop: true,
+  emitters: [{
+    name: "wall", maxParticles: 512,
+    spawn: { rate: 0, bursts: [{ t: 0.0, count: 400 }] },
+    init: [
+      { module: "shape", kind: "box", size: [4.0, 1.5, 0.6] },
+      { module: "velocity", mode: "direction", direction: [1, 0, 0], speed },
+      { module: "lifetime", range: [8.0, 8.0] },
+      { module: "size", start: [0.9, 1.3], end: [0.9, 1.3] },
+      { module: "color", start: [0.45, 0.44, 0.43, 0.12], end: [0.45, 0.44, 0.43, 0.12], variation: 0.1 },
+    ],
+    update: [],
+    render: { kind: "sprite", blend: "alpha", fade: "none", softDistance: 0.4, intensity: 1.0, ...render },
+  }],
+});
+const lowresScene = (asset) => ({
+  skybox: { iblIntensity: 0.3, skyboxIntensity: 0.2, drawSkybox: true },
+  shadows: false,
+  ssao: { enabled: true },   // 深度プリパスを走らせる（読み取り専用の DSV と深度の SRV の経路。velocity.write も使う）
+  entities: [
+    { name: "Sun", directionalLight: { direction: [-0.3, -1.0, 0.4], color: [1.0, 0.95, 0.85], intensity: 1.2, ambient: 0.0 },
+      transform: tf([0, 12, 0], [60, -20, 0]) },
+    { name: "Ground", primitive: "plane", primitiveSize: 30, color: [0.3, 0.28, 0.26], material: { metallic: 0.0, roughness: 0.9 }, transform: tf([0, 0, 0]) },
+    { name: "Pillar", primitive: "box", color: [0.55, 0.15, 0.1], material: { metallic: 0.0, roughness: 0.6 }, transform: tf([-1.6, 1.2, -1.8], [0, 15, 0], [0.7, 2.4, 0.7]) },
+    { name: "Block", primitive: "box", color: [0.1, 0.3, 0.55], material: { metallic: 0.0, roughness: 0.6 }, transform: tf([1.8, 0.6, 1.4], [0, -20, 0], [1.2, 1.2, 1.2]) },
+    { name: "SmokeWall", transform: tf([0, 1.6, 0]), vfx: { asset } },
+  ],
+});
+fs.writeFileSync(path.join(VFX_DIR, "p_smoke_wall.uvfx"), JSON.stringify(wall("p_smoke_wall", { resolution: "half" }), null, 2) + "\n");
+fs.writeFileSync(path.join(VFX_DIR, "p_smoke_wall_full.uvfx"), JSON.stringify(wall("p_smoke_wall_full", { resolution: "full" }), null, 2) + "\n");
+fs.writeFileSync(path.join(VFX_DIR, "p_smoke_wall_vel.uvfx"), JSON.stringify(wall("p_smoke_wall_vel", { resolution: "full", velocity: { write: true, alphaMin: 0.3 } }, [0.8, 0.8]), null, 2) + "\n");
+write("vfx_lowres", lowresScene("vfx/p_smoke_wall.uvfx"));
+write("vfx_lowres_full", lowresScene("vfx/p_smoke_wall_full.uvfx"));
+write("vfx_lowres_vel", lowresScene("vfx/p_smoke_wall_vel.uvfx"));

@@ -92,5 +92,7 @@ enum class Fade : u8 { None, Linear, Quad, InOut };
 enum class SoftMode : u8 { Linear, Contrast, Sphere };
 // 描画の並べ方（W2-D2）。Auto = alpha は ViewDepth、additive は None。ViewDepth / ViewDistance / OldestFirst はソート済みの 1 回の描画へ入る
 enum class SortMode : u8 { Auto, ViewDepth, ViewDistance, OldestFirst, None };
+// 描画の解像度（W2-D3 / VFX-07）。Auto = 品質プリセットの vfx.halfRes が true で、alpha で、終わりの大きさが 0.4m 以上のエミッタだけ半解像度（VfxLowResMath.h の ResolveHalfRes）
+enum class Resolution : u8 { Auto, Full, Half };
 
 } // namespace dx12e::vfx
