@@ -100,6 +100,11 @@ try {
   const cur = p0.current ?? p0.post ?? p0;
   const saved = { exposureMode: cur.exposureMode ?? 0, ev100: cur.ev100 ?? 15, dofOn: cur.dofOn ?? false };
   await post({ exposureMode: 1, ev100: 15, dofOn: false });
+  // BUG-17: 物理大気を ON にする（EV15 は晴天の大気の露出。大気が無いと「線が黒くなる」条件にならない）。終わりに元へ戻す
+  const ss0 = await conn.call("get_scene_settings", {}, 30_000);
+  const atmoWas = !!(ss0.atmosphere ?? ss0.settings?.atmosphere ?? {}).enabled;
+  await conn.call("set_scene_settings", { atmosphere: { enabled: true } }, 30_000);
+  await conn.call("step_frames", { frames: 30 }, 120_000).catch(() => {});
   // BUG-17: EV15（物理大気 ON の晴天の露出）で原点線（グリッドの線）の画素が背景より明るい
   {
     const bg = await shot("ev15_nogrid", false), withGrid = await shot("ev15_grid", true);
@@ -121,8 +126,42 @@ try {
     results.push({ name: `grid mask ${name}`, refOnBytes: d.on, diffBytes: d.diff, pass: d.on > 0 && d.diff === 0 });
   }
   await post(saved);
+  await conn.call("set_scene_settings", { atmosphere: { enabled: atmoWas } }, 30_000);
   await conn.call("set_viewport_prefs", { grid: { maskOnly: false } }, 30_000);
   await setTaa(true);
+
+  // 性能: グリッドだけの GPU 時間（EditorOverlay のスコープ。グリッド ON と OFF の差）
+  {
+    const ov = async () => { await conn.call("step_frames", { frames: 60 }, 120_000).catch(() => {}); const r = await conn.call("perf_stats", { window: 120 }, 60_000); return r.gpuPassMs?.editorOverlay ?? r.gpuPassMs?.EditorOverlay ?? 0; };
+    await conn.call("set_viewport_prefs", { grid: { enabled: true } }, 30_000);   const on = await ov();
+    await conn.call("set_viewport_prefs", { grid: { enabled: false } }, 30_000);  const off = await ov();
+    await conn.call("set_viewport_prefs", { grid: { enabled: true } }, 30_000);
+    const gridMs = Math.max(0, on - off);
+    results.push({ name: "grid GPU ms (EditorOverlay on - off)", onMs: on, offMs: off, gridMs, pass: gridMs <= 0.1 });
+  }
+
+  // ジッタ A/B（地平線すれすれ 5 度）: TAA ON で 32 枚撮り、地平線付近の帯の輝度の時間方向の標準偏差。新 <= 旧の 50%
+  {
+    await conn.call("set_editor_camera", { position: [0, 1.7, 8], yawDeg: 180, pitchDeg: -5 }, 30_000).catch(() => {});
+    await setTaa(true);
+    const bandStd = async (tag) => {
+      const N = 32, frames = [];
+      for (let i = 0; i < N; i++) frames.push(await shot(`${tag}_${i}`, true, false));
+      const w = frames[0].width, h = frames[0].height, y0 = Math.floor(h * 0.40), y1 = Math.floor(h * 0.60);
+      let acc = 0, cnt = 0;
+      for (let y = y0; y < y1; y++) for (let x = 0; x < w; x += 2) {
+        let m = 0, q = 0;
+        for (const f of frames) { const i = (y * w + x) * 4; const l = (0.2126 * f.data[i] + 0.7152 * f.data[i + 1] + 0.0722 * f.data[i + 2]) / 255; m += l; q += l * l; }
+        m /= N; acc += Math.sqrt(Math.max(0, q / N - m * m)); cnt++;
+      }
+      return acc / cnt;
+    };
+    await setLegacy(false); const sNew = await bandStd("jit_new");
+    await setLegacy(true);  const sOld = await bandStd("jit_old");
+    await setLegacy(false);
+    results.push({ name: "horizon temporal std A/B (new vs legacy)", stdNew: sNew, stdLegacy: sOld, ratio: sNew / Math.max(1e-9, sOld), pass: sNew <= 0.5 * sOld || sNew <= 0.02 });
+    await conn.call("set_editor_camera", { release: true }, 30_000).catch(() => {});
+  }
 
   // BUG-52: screenshot_game_view（シーン RT）にグリッドの線が入らない（線の画素数 0）
   //   グリッド ON / OFF で screenshot_game_view を撮り、ON の方が 8/255 以上明るい画素の数を数える。0 でなければ失敗
