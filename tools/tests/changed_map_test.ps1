@@ -80,6 +80,13 @@ add_test(NAME GammaTests COMMAND GammaTests)
     Assert-That (($s.Mode -eq 'subset') -and (Same $s.Names @('AnchorLint'))) "tools script named in a test command -> that test ($($s.Mode): $($s.Names -join ','))"
     $s = Get-DxCtestSelection -Changed @('src/core/Alpha.cpp') -Tests $tests2 -SourceMap $smap -Stamp $stampOk
     Assert-That (Same $s.Names @('AlphaTests', 'AnchorLint')) 'script tests always run when something changed'
+    # 重い script テスト(Rules.heavyScriptTests)は「常に」から外れ、rules に合うファイルを変えたときだけ流れる
+    $heavyRules = [pscustomobject]@{ heavyScriptTests = '^HeavyPy$'; rules = @([pscustomobject]@{ pattern = '^tools/heavy/'; tests = @('^HeavyPy$') }) }
+    $tests3 = $tests2 + @([pscustomobject]@{ name = 'HeavyPy'; exe = 'C:\Python\python.exe'; args = @('x.py'); labels = @() })
+    $s = Get-DxCtestSelection -Changed @('src/core/Alpha.cpp') -Tests $tests3 -SourceMap $smap -Stamp $stampOk -Rules $heavyRules
+    Assert-That (Same $s.Names @('AlphaTests', 'AnchorLint')) 'heavy script test is not run just because something changed'
+    $s = Get-DxCtestSelection -Changed @('tools/heavy/a.py') -Tests $tests3 -SourceMap $smap -Rules $heavyRules
+    Assert-That (($s.Mode -eq 'subset') -and (Same $s.Names @('AnchorLint', 'HeavyPy'))) "heavy script test runs when its input changes ($($s.Names -join ','))"
     $s = Get-DxCtestSelection -Changed @('tools/never_heard_of.py') -Tests $tests2 -SourceMap $smap
     Assert-That ($s.Mode -eq 'full') 'unmapped path -> full (never an empty green)'
     $s = Get-DxCtestSelection -Changed @('Dockerfile') -Tests $tests -SourceMap $smap

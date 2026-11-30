@@ -133,8 +133,12 @@ pwsh tools/ctest.ps1 -Changed -Base master    # 基準を指定(既定: DX12_BAS
 
 - **迷ったら全件**です。選んだ理由は、先頭の 12 行を出します。
 - 合格した exe の署名(更新時刻とサイズ)は `<ビルドディレクトリ>\.ctest-pass-stamp.json` に記録します。
-- `-j6` になるのは、**テストの枠 2 以降(離席中に取れた分。Idle 優先度)**のときだけです。枠 1 は `-j3` のままです(枠 3 本 × `-j6` の過多と、
-  戻ってきた後も `-j6` のまま残るのを避ける)。`-Jobs` で上書きできます。
+- 並列数: CPU だけのテスト(`gpu` / `ui` ラベル無し)は `-j10`(`-Jobs` で上書き)。操作中(テストの枠 1)は **E コアだけに固定**して流し(i7-14700F。
+  `GetLogicalProcessorInformationEx` の EfficiencyClass が最小のコア。検出できなければ固定しない。`DX12_CTEST_NO_PIN=1` で固定しない)、優先度は BelowNormal(枠 2 以降は Idle)。
+  `-Gpu` / `-Ui` のときは、CPU グループの後に **gpu / ui ラベルのテストを `-j1`(1 本ずつ・固定なし)** で流す。ctest は 2 回に分かれるが、要約・known_red・終了コードは 1 回分。
+- 重い python テスト(`ParityHarnessPyTests` / `SplashAvPyTests` / `VfxBakePyTests`。`tools/ctest_changed_map.json` の `heavyScriptTests`)は、
+  「何か変更があれば常に流す」から外してあり、**入力のファイル(rules に書いた `tools/parity/` `tools/vfx_bake/` `tools/check_splash_av.py` など)を変えたとき**だけ流れます。
+  入力が増えたら同じ json の rules へ足します。統合・ゲート(全件)では常に流れます。
 - 統合とゲートでは `-Changed` を使いません。
 
 ### 3.2 run_ui_tests.ps1 -Auto

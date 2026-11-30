@@ -1,8 +1,12 @@
 {
   "_comment": "ctest.ps1 -Changed の対応表。pattern は変更ファイル(repo 相対・スラッシュ区切り)への正規表現。tests は選ぶテスト名の正規表現(複数可)。ignore:true なら、そのファイルは対応づけに使わない。書いた表は docs/AGENT_KIT.md を参照。迷ったら全件になるので、ここは「確実に分かるもの」だけ足す。",
+  "heavyScriptTests": "^(ParityHarnessPyTests|SplashAvPyTests|VfxBakePyTests)$",
+  "heavyScriptTests_comment": "5〜20 秒かかる pytest 系。『何か変更があれば常に流す』から外し、下の rules に合うファイルを変えたときだけ流す(入力が増えたらここの rules に足す)。統合とゲートは全件。",
   "rules": [
     { "pattern": "^shaders/", "tests": ["(?i)shader|dxil|hlsl"] },
-    { "pattern": "^tools/(parity|vfx_bake)/", "tests": ["(?i)ParityHarnessPy|VfxBakePy"] },
+    { "pattern": "^(tools/(parity/|pytest_parallel[.]py$|bench/temporal_metrics[.]py$|engine_instance[.]ps1$)|assets/engine/characters/mannequin/)", "tests": ["^ParityHarnessPyTests$"] },
+    { "pattern": "^(tools/(vfx_bake/|pytest_parallel[.]py$)|assets/engine/vfx/)", "tests": ["^VfxBakePyTests$"] },
+    { "pattern": "^(tools/(check_splash_av|splash_golden|splash_av_preview|test_splash_av|pytest_parallel)[.]py$|tools/(splash_av_limits|splash_av_weights)[.]json$|tools/run_splash_av_tests[.]cmake$|assets/editor/theme/gg/tokens[.]json$|assets/editor/sounds/calibrate/)", "tests": ["^SplashAvPyTests$"] },
     { "pattern": "^hardware/", "tests": ["(?i)hardware"] },
     { "pattern": "^assets/(icons|fonts)/", "ignore": true }
   ]

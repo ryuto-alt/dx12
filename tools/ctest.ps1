@@ -15,7 +15,10 @@
   やっていること:
     1. VS 同梱の ctest.exe を自動で探す（PATH の ctest は使わない）。
     2. プロセス優先度を BelowNormal にする（子プロセスに継承される）。
-    3. -j3 --timeout 300 --output-on-failure。利用者が離席中(DX12_BUILD_IDLE_MIN 分以上無操作)なら -j6（-Jobs 指定で上書き）。
+    3. --timeout 300 --output-on-failure。CPU だけのテスト(gpu / ui ラベル無し)は -j10（-Jobs 指定で上書き）で、操作中(枠 1)は
+       E コアだけに固定して流す（i7-14700F など。GetLogicalProcessorInformationEx で EfficiencyClass の低いコアを検出。検出できなければ固定しない。
+       DX12_CTEST_NO_PIN=1 で固定しない）。gpu / ui ラベルのテストは、その後に -j1(1 本ずつ。GPU のロックを守る)で、固定なしで流す。
+       -Gpu / -Ui が無ければ ctest は 1 回(CPU グループだけ)。2 回に分けても、要約・終了コード・known_red・合格の記録は 1 回分として扱う。
     4. 既定で -LE "^(gpu|ui)$"（ラベルは小文字。-Gpu で gpu、-Ui で ui を除外から外す）。
     5. テストの枠(Global\dx12-test。昼 1 本・離席中 最大 3 本。枠 2 以降は Idle 優先度)を取ってから走らせる。
        -Gpu / -Ui のときは先に GPU の枠(Global\dx12-gpu)も取る(順序は常に gpu -> test)。DX12_SLOTS_DISABLE=1 で従来どおり。
@@ -46,7 +49,7 @@ param(
     [switch]$StrictRed,
     [string]$KnownRed = '',
     [string]$Dir = 'build\release',
-    [int]$Jobs = 3,
+    [int]$Jobs = 10,   # CPU だけのテストの並列数。gpu / ui のテストは常に 1 本ずつ
     [int]$Timeout = 300,
     [int]$SlotWaitMinutes = -1,  # -1 = 既定: DX12_SLOT_WAIT_MIN > 8 分(エージェントの前景ツールは 10 分で切れる。取れなければ終了コード 3 + retry の案内)
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest
@@ -141,7 +144,6 @@ if ($Changed -and $tests.Count -gt 0) {
 if ($Plan -and -not $selectedNames) { @{ mode = $selMode; tests = @($eligible | ForEach-Object name) } | ConvertTo-Json -Compress; exit 0 }
 
 $args2 = @('--test-dir', $buildDir, '--timeout', "$Timeout", '--output-on-failure')
-if ($exclude.Count -gt 0) { $args2 += @('-LE', ('^(' + ($exclude -join '|') + ')$')) }
 $rx = $R
 if ($selectedNames) {
     $alt = ($selectedNames | Where-Object { $_ -match $(if ($R) { $R } else { '.' }) } | ForEach-Object { [regex]::Escape($_) }) -join '|'
@@ -153,9 +155,61 @@ if ($N) { $args2 += '-N' }
 if ($Rest) { $args2 += $Rest }
 
 if ($N) {
+    if ($exclude.Count -gt 0) { $args2 += @('-LE', ('^(' + ($exclude -join '|') + ')$')) }
     Write-Host "[ctest] $ctest $($args2 -join ' ')"
     & $ctest @args2
     exit $LASTEXITCODE
+}
+
+# --- E コア(EfficiencyClass が最小のコア)のアフィニティマスク。全コア同じ(ハイブリッドでない)・複数のプロセッサグループ・失敗なら $null
+function Get-DxEfficiencyCoreMask {
+    try {
+        if (-not ('Dx12CoreInfo' -as [type])) {
+            Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class Dx12CoreInfo {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetLogicalProcessorInformationEx(int rel, IntPtr buf, ref int len);
+    // コアごとに (EfficiencyClass, マスク) を並べた配列。グループが 1 つでないときは null
+    public static long[] Cores() {
+        int len = 0;
+        GetLogicalProcessorInformationEx(0, IntPtr.Zero, ref len);   // RelationProcessorCore = 0
+        if (len <= 0) return null;
+        IntPtr buf = Marshal.AllocHGlobal(len);
+        try {
+            if (!GetLogicalProcessorInformationEx(0, buf, ref len)) return null;
+            var list = new System.Collections.Generic.List<long>();
+            int off = 0;
+            while (off < len) {
+                int rel = Marshal.ReadInt32(buf, off);
+                int size = Marshal.ReadInt32(buf, off + 4);
+                if (size <= 0) break;
+                if (rel == 0) {
+                    int eff = Marshal.ReadByte(buf, off + 9);
+                    int groups = Marshal.ReadInt16(buf, off + 30);
+                    if (groups != 1) return null;
+                    long mask = Marshal.ReadInt64(buf, off + 32);
+                    list.Add(eff); list.Add(mask);
+                }
+                off += size;
+            }
+            return list.ToArray();
+        } finally { Marshal.FreeHGlobal(buf); }
+    }
+}
+"@
+        }
+        $c = [Dx12CoreInfo]::Cores()
+        if (-not $c -or $c.Count -lt 4) { return $null }
+        $effs = @(); for ($i = 0; $i -lt $c.Count; $i += 2) { $effs += $c[$i] }
+        $min = ($effs | Measure-Object -Minimum).Minimum; $max = ($effs | Measure-Object -Maximum).Maximum
+        if ($min -eq $max) { return $null }
+        [long]$mask = 0
+        for ($i = 0; $i -lt $c.Count; $i += 2) { if ($c[$i] -eq $min) { $mask = $mask -bor $c[$i + 1] } }
+        if ($mask -eq 0) { return $null }
+        return $mask
+    } catch { return $null }
 }
 
 # --- 5. 枠(gpu -> test の順)
@@ -170,21 +224,58 @@ try {
     if (-not $testSlot) { Write-Host '[ctest] retry: テストの枠が空かなかった。しばらくしてからこのコマンドをもう一度(終了コード 3)'; exit 3 }
     # --- 2. 優先度(枠 2 以降は Idle)
     try { (Get-Process -Id $PID).PriorityClass = $(if ($testSlot.Priority -eq 'Idle' -or ($gpuSlot -and $gpuSlot.Priority -eq 'Idle')) { 'Idle' } else { 'BelowNormal' }) } catch {}
-    $jobs2 = $Jobs
-    # -j6 は枠 2 以降(離席中に取れた分。Idle 優先度)だけ。枠 1 は -j3 のまま(枠 3 本 x -j6 の同時過多と、戻ってきた後に -j6 のまま残るのを避ける)
-    if (-not $PSBoundParameters.ContainsKey('Jobs') -and $testSlot.Slot -ge 2) { $jobs2 = 6 }
-    $args2 = @('-j', "$jobs2") + $args2
-    $junit = Join-Path ([IO.Path]::GetTempPath()) ("dx12-ctest-" + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.xml')
-    $args2 += @('--output-junit', $junit)
-
-    Write-Host "[ctest] $ctest $($args2 -join ' ')"
+    $serialLabel = '^(gpu|ui)$'
+    # グループ分け: 一覧が読めて -Rest(ctest へ素通しの追加引数)が無いときだけ、CPU グループと gpu/ui グループの 2 回に分ける。
+    # 分けないとき(一覧が読めない等)は 1 回で、gpu / ui を含むなら 1 本ずつ。
+    $serialNames = @()
+    $split = ($tests.Count -gt 0) -and (-not $Rest)
+    if ($split -and ($Gpu -or $Ui)) {
+        $serialNames = @($eligible | Where-Object { $_.labels | Where-Object { $_ -eq 'gpu' -or $_ -eq 'ui' } } |
+            Where-Object { (-not $selectedNames) -or ($selectedNames -contains $_.name) } |
+            Where-Object { (-not $R) -or ($_.name -match $R) } | ForEach-Object name)
+    }
+    $groups = @()   # @{ Name; Args; Jobs; Pin; Junit }
+    $tmpBase = Join-Path ([IO.Path]::GetTempPath()) ("dx12-ctest-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    if ($split) {
+        $groups += @{ Name = 'cpu'; Args = @('-LE', $serialLabel); Jobs = $Jobs; Pin = $true; Junit = "$tmpBase-cpu.xml" }
+        if ($serialNames.Count -gt 0) {
+            $sa = @('-L', $serialLabel)
+            if ($exclude.Count -gt 0) { $sa += @('-LE', ('^(' + ($exclude -join '|') + ')$')) }
+            $groups += @{ Name = 'gpu/ui'; Args = $sa; Jobs = 1; Pin = $false; Junit = "$tmpBase-gpu.xml" }
+        }
+    } else {
+        $fa = @()
+        if ($exclude.Count -gt 0) { $fa = @('-LE', ('^(' + ($exclude -join '|') + ')$')) }
+        $groups += @{ Name = 'all'; Args = $fa; Jobs = $(if ($Gpu -or $Ui) { 1 } else { $Jobs }); Pin = (-not ($Gpu -or $Ui)); Junit = "$tmpBase-all.xml" }
+    }
+    $pinMask = $null
+    if ($testSlot.Slot -le 1 -and $env:DX12_CTEST_NO_PIN -ne '1') { $pinMask = Get-DxEfficiencyCoreMask }
+    $origAffinity = $null
+    try { $origAffinity = (Get-Process -Id $PID).ProcessorAffinity } catch {}
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    & $ctest @args2
-    $code = $LASTEXITCODE
+    $code = 0
+    $junits = @()
+    foreach ($g in $groups) {
+        $ga = @('-j', "$($g.Jobs)") + $args2 + $g.Args + @('--output-junit', $g.Junit)
+        $pinned = $false
+        if ($g.Pin -and $pinMask) {
+            try { (Get-Process -Id $PID).ProcessorAffinity = [IntPtr]$pinMask; $pinned = $true } catch {}
+        }
+        Write-Host ("[ctest] [{0}] {1} {2}{3}" -f $g.Name, $ctest, ($ga -join ' '), $(if ($pinned) { ("  (E core affinity: 0x{0:X})" -f $pinMask) } else { '' }))
+        & $ctest @ga
+        $c = $LASTEXITCODE
+        if ($pinned -and $origAffinity) { try { (Get-Process -Id $PID).ProcessorAffinity = $origAffinity } catch {} }
+        if ($c -ne 0 -and $code -eq 0) { $code = $c }
+        $junits += $g.Junit
+    }
 
     # --- 6/7. 結果の集計
-    $res = Read-DxJunit $junit
-    Remove-Item -LiteralPath $junit -Force -ErrorAction SilentlyContinue
+    $res = [ordered]@{}
+    foreach ($j in $junits) {
+        $one = Read-DxJunit $j
+        foreach ($k in $one.Keys) { $res[$k] = $one[$k] }
+        Remove-Item -LiteralPath $j -Force -ErrorAction SilentlyContinue
+    }
     $red = @($res.Keys | Where-Object { $res[$_] -eq 'failed' })
     $passed = @($res.Keys | Where-Object { $res[$_] -eq 'passed' })
     $skipped = @($res.Keys | Where-Object { $res[$_] -eq 'skipped' })
