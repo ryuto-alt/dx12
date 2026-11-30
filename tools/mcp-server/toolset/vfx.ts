@@ -8,6 +8,8 @@ import os from "node:os";
 import fs from "node:fs";
 import { guardApproval } from "../guardCtx.ts";
 import { buildContactSheet } from "../contactSheet.ts";
+import { REVIEW_FLAG_DESC, withMiniReview } from "../reviewHook.ts";
+import { avoidOcclusion } from "../shotReview.ts";
 import { engine, entityId, entityRef, errResult, reg, regRaw, run } from "./core.ts";
 import type { ToolResult } from "./core.ts";
 
@@ -121,10 +123,13 @@ reg(
     light: z.boolean().optional().describe("実ポイントライト化の強制 ON/OFF(省略でレシピのまま)。同じ効果を大量に置くときは false にして予算を守る。"),
     replaceLayers: z.boolean().optional().describe("既存の放出器に付けるとき、余ったレイヤーを消すか(既定 true)。false なら残す。"),
     dryRun: z.boolean().optional().describe("true で【何も変更せず】適用予定の値だけ返す。値を確かめてから撃ちたいとき。"),
+    review: z.boolean().optional().describe(REVIEW_FLAG_DESC),
   },
   {},
-  ({ preset, entity, name, position, entityName, parentName, scale, rate, intensity, color,
-     oneShot, duration, life, light, replaceLayers, dryRun }) => run(async () => {
+  async ({ preset, entity, name, position, entityName, parentName, scale, rate, intensity, color,
+     oneShot, duration, life, light, replaceLayers, dryRun, review }) => {
+   let reviewTarget: string | number | undefined;
+   const res = await run(async () => {
     const r = resolveVfx(preset, { scale, rate, intensity, color, oneShot, duration, life, light });
     if (dryRun) {
       return {
@@ -209,6 +214,7 @@ reg(
     }
 
     const oneShotNow = r.layers.length > 0 && r.layers.every((l) => l.looping === false);
+    reviewTarget = (targetName as string | undefined) ?? (targetId as number | undefined);
     return {
       applied: true,
       preset: r.preset.id, title: r.preset.title,
@@ -224,7 +230,10 @@ reg(
           + "Trigger の PlayEffect(type:4, target:このエンティティ名) で鳴らす配線をすること"
         : "dx12_vfx_preview で『本当に出ているか』を確認する(粒は静止画 1 枚では判断できない)",
     };
-  }),
+   });
+   // review:true — 置いた後に hero 1 視点のミニレビュー（dryRun は何も置かないので付けない）。
+   return review === true && !dryRun && reviewTarget !== undefined ? withMiniReview(res, reviewTarget) : res;
+  },
 );
 
 // プレビュー: 時間を進めながら連写して 1 枚の格子画像 + 計測値を返す。
@@ -278,6 +287,24 @@ regRaw(
       if (ownTx && method === "set_component") ownComponentWrites++;
       return engine.call(method, params);
     };
+    // BUG-39: レイヤーの rate を 0 にして止め、控えた値で戻す。
+    type Silenced = { ref: Record<string, unknown>; layer: number; rate: number };
+    const ownSilenced: Silenced[] = [];   // この放出器自身(基準画のとき)
+    const soloed: Silenced[] = [];        // ほかの放出器(測定の間じゅう)
+    let carriesOther = false;             // 放出器のエンティティが床・メッシュ・子を抱えているか(動かさずに止める)
+    const silenceLayers = async (r: Record<string, unknown>, ls: any[], into: Silenced[]) => {
+      for (let i = 0; i < ls.length; i++) {
+        const rate = ls[i]?.rate;
+        if (typeof rate !== "number" || rate === 0) continue;
+        await call("set_component", { ...r, component: "particleEmitter", layer: i, data: { rate: 0 } });
+        into.push({ ref: r, layer: i, rate });
+      }
+    };
+    const restoreLayers = async (from: Silenced[]) => {
+      for (const s of from.splice(0)) {
+        await call("set_component", { ...s.ref, component: "particleEmitter", layer: s.layer, data: { rate: s.rate } }).catch(() => {});
+      }
+    };
     try {
       if (entity === undefined && !name) {
         throw argError("entity か name のどちらかが要る", "放出器のエンティティを指定する");
@@ -311,6 +338,7 @@ regRaw(
       }
       const pos: number[] = info?.transform?.position ?? info?.position ?? [0, 0, 0];
       const layers: any[] = info?.particleEmitter?.layers ?? [];
+      carriesOther = !!(info?.meshRenderer || info?.mesh || (info?.children?.length ?? 0) > 0 || (info?.childCount ?? 0) > 0);
       const dist = Math.max(0.3, distance ?? 3);
       const lookY = height ?? 0.5;
       const nFrames = Math.max(2, Math.min(12, Math.round(frames ?? 6)));
@@ -320,8 +348,19 @@ regRaw(
       let shotIndex = 0;
 
       // カメラを 3/4 の位置へ。target は少し上(立ち上る効果を画角に入れるため)。
-      const camPos: [number, number, number] = [pos[0] + dist * 0.75, pos[1] + dist * 0.45, pos[2] + dist * 0.75];
+      let camPos: [number, number, number] = [pos[0] + dist * 0.75, pos[1] + dist * 0.45, pos[2] + dist * 0.75];
       const camTarget: [number, number, number] = [pos[0], pos[1] + lookY, pos[2]];
+      // ★BUG-39(3): 放出器の手前に別のエンティティ(壁・家具)があるとカメラがそれを撮ってしまう。光線で調べ、yaw を ±15° ずつずらして避ける。
+      {
+        const ids = new Set<number>();
+        const myId = typeof info?.entityId === "number" ? info.entityId : entity;
+        if (typeof myId === "number") ids.add(myId);
+        const av = await avoidOcclusion(engine, { position: camPos, target: camTarget }, ids, Math.max(0.5, lookY), undefined).catch(() => null);
+        if (av) {
+          if (av.shiftedDeg) { camPos = av.position; preNotes.push(`手前に別のエンティティがあったので、カメラを ${av.shiftedDeg}° 回して避けた。`); }
+          else if (av.occluded) preNotes.push("★どの角度から見ても手前に別のエンティティがある。distance を縮めるか、遮蔽物を動かすこと。");
+        }
+      }
       // 撮影用にカメラを動かす前に、人が見ているエディタカメラを控える(set_editor_camera は Undo に載らず rollback でも戻らない)。
       try {
         const cam = await call("get_editor_camera", {}) as any;
@@ -356,14 +395,36 @@ regRaw(
       const settleSec = Math.min(2.0, maxParticleLife(layers) + 0.2);
       const settleFrames = Math.max(6, Math.round(settleSec * 60));
 
+      // ★BUG-39(2): 測るとき、ほかの放出器は solo で止める(rate を 0 にする。finally で必ず戻す)。
+      //   ほかの炎・煙が基準画と撮影画の差に混ざると、効果の面積・明るさが嘘になる。
+      try {
+        const lr = await call("list_entities", { component_type: "particleEmitter", limit: 200 }) as any;
+        const myId = typeof info?.entityId === "number" ? info.entityId : entity;
+        for (const e of (lr?.entities ?? lr?.items ?? []) as any[]) {
+          const id = e?.entityId ?? e?.id;
+          if (typeof id !== "number" || id === myId) continue;
+          const other = await call("get_entity", { entity: id }) as any;
+          await silenceLayers({ entity: id }, other?.particleEmitter?.layers ?? [], soloed);
+        }
+        if (soloed.length > 0) preNotes.push(`ほかの放出器の ${new Set(soloed.map((s) => JSON.stringify(s.ref))).size} 個を測定の間だけ止めた(終われば元に戻す)。`);
+      } catch { /* 列挙できないエンジンでは solo にしない */ }
+
       // ── baseline(効果が無いときの絵)──
       let baselineBuf: Buffer | undefined;
       if (baseline !== false) {
         if (isOneShot && !fire) {
           // ワンショットはまだ鳴っていない＝今の絵がそのまま基準画
           baselineBuf = await shoot();
+        } else if (carriesOther) {
+          // ★BUG-39(1): 放出器のエンティティが床・メッシュ・子を抱えているとき、動かすとそれらも一緒に消える。
+          //   動かさずに、この放出器のレイヤーだけ rate 0 にして粒が消えるのを待つ(退避は VFX の粒だけ)。
+          await silenceLayers(ref, layers, ownSilenced);
+          await step(settleFrames);
+          baselineBuf = await shoot();
+          await restoreLayers(ownSilenced);
+          await step(settleFrames);
         } else {
-          // 放出器を遠くへ退けて、生きている粒が寿命で消えるまで待ってから撮る
+          // 放出器を遠くへ退けて、生きている粒が寿命で消えるまで待ってから撮る(VFX だけのエンティティ)
           await call("set_transform", { ...ref, position: [pos[0], pos[1] + 5000, pos[2]] });
           restorePos = pos;
           await step(settleFrames);
@@ -452,6 +513,8 @@ regRaw(
       if (restorePos) {
         await call("set_transform", { ...ref, position: restorePos }).catch(() => {});
       }
+      await restoreLayers(ownSilenced);   // BUG-39: 止めた rate は必ず戻す(solo の分も)
+      await restoreLayers(soloed);
       if (playing) {
         await call("stop", {}).catch(() => {});
         for (const idx of firedLayers) {
