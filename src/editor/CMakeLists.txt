@@ -1,6 +1,7 @@
 add_library(Editor STATIC
     EditorLayer.cpp
     UndoSystem.cpp
+    undo/GuidIndex.cpp           # guid → entt の索引 / EntityRef の解決（W2-A3）
     UiEditUtil.cpp
     ScenePick.cpp
     ModelThumbnailRenderer.cpp

@@ -615,7 +615,7 @@ add_test(NAME ParticleOneShotTests COMMAND ParticleOneShotTests)
 set_tests_properties(ParticleOneShotTests PROPERTIES TIMEOUT 60)
 
 # --- パーティクルエディタの「適用」の確認と Undo（W1-A15 / BUG-21 の暫定策）。純ロジック。GPU 不要 ---
-add_executable(ParticleApplyUndoTests particle_apply_undo_test.cpp ../src/editor/UndoSystem.cpp)
+add_executable(ParticleApplyUndoTests particle_apply_undo_test.cpp ../src/editor/UndoSystem.cpp ../src/editor/undo/GuidIndex.cpp)
 target_link_libraries(ParticleApplyUndoTests PRIVATE Scene)
 target_include_directories(ParticleApplyUndoTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 target_compile_definitions(ParticleApplyUndoTests PRIVATE UI_LINT_ROOT="${DX12_REPO_ROOT}")
@@ -689,6 +689,18 @@ if(TARGET Editor)
     add_test(NAME InspectorRegistryTests COMMAND InspectorRegistryTests)
 endif()
 
+# guid 参照の Undo（W2-A3）: 作る→動かす→消す→Undo、消した先を指すコマンド、Stop で id がずれても全部戻る、GuidIndex 1 万体、保存点、ランダム列。GPU 不要。
+if(TARGET Scene)
+    add_executable(UndoGuidTests undo_guid_test.cpp ../src/editor/UndoSystem.cpp ../src/editor/undo/GuidIndex.cpp ../src/editor/undo/ScriptPropertyUndo.cpp)
+    target_link_libraries(UndoGuidTests PRIVATE Scene)
+    target_include_directories(UndoGuidTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(UndoGuidTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(UndoGuidTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME UndoGuidTests COMMAND UndoGuidTests)
+    set_tests_properties(UndoGuidTests PROPERTIES TIMEOUT 120)
+endif()
 # ==== lane-A end ====
 
 # ==== lane-A:av begin ====
@@ -799,7 +811,7 @@ if(TARGET ProjectLib)
 endif()
 # Play -> Stop で Undo 履歴と選択を保つ（W05-11）: "_eid" の往復で entt id が一致 / TruncateTo。GPU 不要。
 if(TARGET Scene)
-    add_executable(PlayStopUndoTests play_stop_undo_test.cpp)
+    add_executable(PlayStopUndoTests play_stop_undo_test.cpp ../src/editor/undo/GuidIndex.cpp)
     target_link_libraries(PlayStopUndoTests PRIVATE Scene)
     target_include_directories(PlayStopUndoTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
     if(MSVC)
@@ -811,7 +823,7 @@ if(TARGET Scene)
 endif()
 # Undo コマンドは実行時ハンドル（Mesh* / bodyId / Lua 環境）を持たない（W05-11 恒久策）。Stop をまたぐ往復。GPU 不要。
 if(TARGET Scene)
-    add_executable(UndoHandleFreeTests undo_handle_free_test.cpp ../src/editor/UndoSystem.cpp)
+    add_executable(UndoHandleFreeTests undo_handle_free_test.cpp ../src/editor/UndoSystem.cpp ../src/editor/undo/GuidIndex.cpp)
     target_link_libraries(UndoHandleFreeTests PRIVATE Scene)
     target_include_directories(UndoHandleFreeTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
     if(MSVC)
@@ -823,7 +835,7 @@ if(TARGET Scene)
 endif()
 # Lua 公開プロパティの Undo（W05-14）: 値の往復 / GUID で引く / ホットリロードで例外なし / 既定値に戻すは複合 1 件。GPU 不要。
 if(TARGET ECS)
-    add_executable(ScriptPropertyUndoTests script_property_undo_test.cpp ../src/editor/undo/ScriptPropertyUndo.cpp)
+    add_executable(ScriptPropertyUndoTests script_property_undo_test.cpp ../src/editor/undo/ScriptPropertyUndo.cpp ../src/editor/undo/GuidIndex.cpp)
     target_link_libraries(ScriptPropertyUndoTests PRIVATE ECS)
     target_include_directories(ScriptPropertyUndoTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
     if(MSVC)
@@ -2706,7 +2718,7 @@ add_test(NAME InspectorLogicTests COMMAND InspectorLogicTests)
 #   シーン JSON の互換(フラグ無しは 1 キーも増えない・旧 JSON・往復)。Scene(GPU 不要)をリンクする。
 # ============================================================================
 if(TARGET Scene)
-    add_executable(HierarchyLogicTests hierarchy_logic_test.cpp)
+    add_executable(HierarchyLogicTests hierarchy_logic_test.cpp ../src/editor/undo/GuidIndex.cpp)
     target_link_libraries(HierarchyLogicTests PRIVATE Scene)
     target_include_directories(HierarchyLogicTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
     if(MSVC)
