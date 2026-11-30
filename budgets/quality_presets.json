@@ -339,7 +339,19 @@
         "capGb": 6,
         "marginGb": 0.6,
         "precheckGb": 6.5,
-        "totalGb": 4.8
+        "totalGb": 4.8,
+        "ledgerMb": [
+          {
+            "id": "ShadowW2",
+            "mb": 6,
+            "note": "W2 で増える影の分（C4 / C5。PP §3.3 の影 0.05GB の内数）"
+          },
+          {
+            "id": "VolumetricFogV2",
+            "mb": 44,
+            "note": "体積光 v2（C7。128 スライス。PP §3.3 のフォグ 56MB の内数）"
+          }
+        ]
       },
       "cpu": {
         "gameThreadP95Ms": 6,
@@ -354,13 +366,18 @@
         ],
         "vramGb": 0.1
       },
+      "look": {
+        "_note": "EXEC_W2 §2.17 の Epic / High の列（W2 RQ-M5）。記録の正で、生成器はまだ出力しない（実装の値は C の QualityPresetPlan.h と SceneLookProfile）",
+        "volumetricFog.version": 2,
+        "contactShadow.mode": 1
+      },
       "expectedTotalMs": {
         "dlss": 15.4,
         "taau": 14.95
       }
     },
     "high_1080p60": {
-      "_note": "暫定: PROGRAM_PLAN に High の表は無い（High は RT なし。4096 の CSM と Gather PCSS の行は W2 の LS-02b でメインが足す）。それまでは Epic と同じ値で判定する",
+      "_note": "W2 RQ-M5: High は RT なし（EXEC_W2 §2.12）。Epic と違う行は ShadowCsm（4096 の静的層。C5 の mode 2）、RtShadow（0）、RtReflect（SSR の枠）、VolumetricFog（96 スライス）の 4 行だけ。ほかの行は Epic と同じ値。SSR の 0.2 は 1080p・RTX 5060・golden_core の pbr_spheres で SSR の ON/OFF を 3 回ずつ測った値（screenSpaceGi の葉 0.14ms、gpu の合計 +0.20ms）を丸めた案。VolumetricFog の 0.6 は Epic の 0.8（128 スライス）をスライス数の比 96/128 で縮めた案。どちらも W2 の夜間の perf_gate high_1080p60 で実測に置き換える",
       "label": "High",
       "targetFps": 60,
       "output": [
@@ -428,12 +445,12 @@
         },
         {
           "id": "ShadowCsm",
-          "ms": 0.25,
+          "ms": 0.45,
           "leaves": [
             "shadowCsm"
           ],
           "degrade": "3 枚目のカスケードを 2 フレームに 1 回",
-          "owner": "LS-02a"
+          "owner": "LS-02a、W2-C5（High の 4096 の静的層。案 0.45。p99 は 2 倍以下を C5 で見る）"
         },
         {
           "id": "ShadowLocal",
@@ -446,13 +463,13 @@
         },
         {
           "id": "RtShadow",
-          "ms": 0.55,
+          "ms": 0,
           "leaves": [
             "rtShadow",
             "rtShadowDenoise"
           ],
-          "degrade": "2spp の適応を切る",
-          "owner": "既存、LS-10"
+          "degrade": "なし（High は RT 影を使わない。コスト 0 は葉が記録されないことで判定する。PP §3.5）",
+          "owner": "既存、LS-10（High は対象外）"
         },
         {
           "id": "ScreenShadow",
@@ -484,12 +501,12 @@
         },
         {
           "id": "RtReflect",
-          "ms": 0.75,
+          "ms": 0.2,
           "leaves": [
             "rtReflection"
           ],
-          "degrade": "SSR にする",
-          "owner": "既存、LS-14"
+          "degrade": "SSR の最大ステップを半分にする",
+          "owner": "既存（High は RT 反射なし。SSR の枠。SSR の実測は screenSpaceGi の葉に出る）"
         },
         {
           "id": "Atmosphere",
@@ -512,13 +529,13 @@
         },
         {
           "id": "VolumetricFog",
-          "ms": 0.8,
+          "ms": 0.6,
           "leaves": [
             "volFog",
             "godRays"
           ],
-          "degrade": "96 スライスにする",
-          "owner": "LS-05"
+          "degrade": "64 スライスにする",
+          "owner": "LS-05、W2-C7（High は 96 スライス）"
         },
         {
           "id": "Water",
@@ -695,7 +712,14 @@
       "vram": {
         "capGb": 6,
         "marginGb": 0.6,
-        "precheckGb": 6.5
+        "precheckGb": 6.5,
+        "ledgerMb": [
+          {
+            "id": "CsmCrossfadeTemp",
+            "mb": 32,
+            "note": "High の CSM の段階更新のクロスフェードの一時の層（4096 D16 の 1 枚。段階更新の 8 フレームの間だけ。C5）"
+          }
+        ]
       },
       "cpu": {
         "gameThreadP95Ms": 6,
@@ -710,9 +734,13 @@
         ],
         "vramGb": 0.1
       },
+      "look": {
+        "_note": "EXEC_W2 §2.17 の High の列（W2 RQ-M5）。記録の正で、生成器はまだ出力しない（実装の値は C の QualityPresetPlan.h）",
+        "volumetricFog.version": 2
+      },
       "expectedTotalMs": {
-        "dlss": 15.4,
-        "taau": 14.95
+        "dlss": 14.3,
+        "taau": 13.85
       }
     },
     "cinematic_1080p30": {

@@ -13,7 +13,7 @@
     "dlss": {
       "gate": "gate",
       "renderScale": 0.6667,
-      "totalMs": 15.4,
+      "totalMs": 14.3,
       "rows": [
         {
           "id": "DepthPrepass",
@@ -79,12 +79,12 @@
         },
         {
           "id": "ShadowCsm",
-          "ms": 0.25,
+          "ms": 0.45,
           "leaves": [
             "shadowCsm"
           ],
           "degrade": "3 枚目のカスケードを 2 フレームに 1 回",
-          "owner": "LS-02a",
+          "owner": "LS-02a、W2-C5（High の 4096 の静的層。案 0.45。p99 は 2 倍以下を C5 で見る）",
           "leavesPending": false
         },
         {
@@ -99,13 +99,13 @@
         },
         {
           "id": "RtShadow",
-          "ms": 0.55,
+          "ms": 0,
           "leaves": [
             "rtShadow",
             "rtShadowDenoise"
           ],
-          "degrade": "2spp の適応を切る",
-          "owner": "既存、LS-10",
+          "degrade": "なし（High は RT 影を使わない。コスト 0 は葉が記録されないことで判定する。PP §3.5）",
+          "owner": "既存、LS-10（High は対象外）",
           "leavesPending": false
         },
         {
@@ -141,12 +141,12 @@
         },
         {
           "id": "RtReflect",
-          "ms": 0.75,
+          "ms": 0.2,
           "leaves": [
             "rtReflection"
           ],
-          "degrade": "SSR にする",
-          "owner": "既存、LS-14",
+          "degrade": "SSR の最大ステップを半分にする",
+          "owner": "既存（High は RT 反射なし。SSR の枠。SSR の実測は screenSpaceGi の葉に出る）",
           "leavesPending": false
         },
         {
@@ -172,13 +172,13 @@
         },
         {
           "id": "VolumetricFog",
-          "ms": 0.8,
+          "ms": 0.6,
           "leaves": [
             "volFog",
             "godRays"
           ],
-          "degrade": "96 スライスにする",
-          "owner": "LS-05",
+          "degrade": "64 スライスにする",
+          "owner": "LS-05、W2-C7（High は 96 スライス）",
           "leavesPending": false
         },
         {
@@ -321,7 +321,7 @@
     "taau": {
       "gate": "gateAfterW2BD",
       "renderScale": 0.6667,
-      "totalMs": 14.95,
+      "totalMs": 13.85,
       "rows": [
         {
           "id": "DepthPrepass",
@@ -387,12 +387,12 @@
         },
         {
           "id": "ShadowCsm",
-          "ms": 0.25,
+          "ms": 0.45,
           "leaves": [
             "shadowCsm"
           ],
           "degrade": "3 枚目のカスケードを 2 フレームに 1 回",
-          "owner": "LS-02a",
+          "owner": "LS-02a、W2-C5（High の 4096 の静的層。案 0.45。p99 は 2 倍以下を C5 で見る）",
           "leavesPending": false
         },
         {
@@ -407,13 +407,13 @@
         },
         {
           "id": "RtShadow",
-          "ms": 0.55,
+          "ms": 0,
           "leaves": [
             "rtShadow",
             "rtShadowDenoise"
           ],
-          "degrade": "2spp の適応を切る",
-          "owner": "既存、LS-10",
+          "degrade": "なし（High は RT 影を使わない。コスト 0 は葉が記録されないことで判定する。PP §3.5）",
+          "owner": "既存、LS-10（High は対象外）",
           "leavesPending": false
         },
         {
@@ -449,12 +449,12 @@
         },
         {
           "id": "RtReflect",
-          "ms": 0.75,
+          "ms": 0.2,
           "leaves": [
             "rtReflection"
           ],
-          "degrade": "SSR にする",
-          "owner": "既存、LS-14",
+          "degrade": "SSR の最大ステップを半分にする",
+          "owner": "既存（High は RT 反射なし。SSR の枠。SSR の実測は screenSpaceGi の葉に出る）",
           "leavesPending": false
         },
         {
@@ -480,13 +480,13 @@
         },
         {
           "id": "VolumetricFog",
-          "ms": 0.8,
+          "ms": 0.6,
           "leaves": [
             "volFog",
             "godRays"
           ],
-          "degrade": "96 スライスにする",
-          "owner": "LS-05",
+          "degrade": "64 スライスにする",
+          "owner": "LS-05、W2-C7（High は 96 スライス）",
           "leavesPending": false
         },
         {
@@ -630,7 +630,7 @@
     "taaNative": {
       "gate": "record",
       "renderScale": 1,
-      "totalMs": 14.9,
+      "totalMs": 13.8,
       "rows": [
         {
           "id": "DepthPrepass",
@@ -696,12 +696,12 @@
         },
         {
           "id": "ShadowCsm",
-          "ms": 0.25,
+          "ms": 0.45,
           "leaves": [
             "shadowCsm"
           ],
           "degrade": "3 枚目のカスケードを 2 フレームに 1 回",
-          "owner": "LS-02a",
+          "owner": "LS-02a、W2-C5（High の 4096 の静的層。案 0.45。p99 は 2 倍以下を C5 で見る）",
           "leavesPending": false
         },
         {
@@ -716,13 +716,13 @@
         },
         {
           "id": "RtShadow",
-          "ms": 0.55,
+          "ms": 0,
           "leaves": [
             "rtShadow",
             "rtShadowDenoise"
           ],
-          "degrade": "2spp の適応を切る",
-          "owner": "既存、LS-10",
+          "degrade": "なし（High は RT 影を使わない。コスト 0 は葉が記録されないことで判定する。PP §3.5）",
+          "owner": "既存、LS-10（High は対象外）",
           "leavesPending": false
         },
         {
@@ -758,12 +758,12 @@
         },
         {
           "id": "RtReflect",
-          "ms": 0.75,
+          "ms": 0.2,
           "leaves": [
             "rtReflection"
           ],
-          "degrade": "SSR にする",
-          "owner": "既存、LS-14",
+          "degrade": "SSR の最大ステップを半分にする",
+          "owner": "既存（High は RT 反射なし。SSR の枠。SSR の実測は screenSpaceGi の葉に出る）",
           "leavesPending": false
         },
         {
@@ -789,13 +789,13 @@
         },
         {
           "id": "VolumetricFog",
-          "ms": 0.8,
+          "ms": 0.6,
           "leaves": [
             "volFog",
             "godRays"
           ],
-          "degrade": "96 スライスにする",
-          "owner": "LS-05",
+          "degrade": "64 スライスにする",
+          "owner": "LS-05、W2-C7（High は 96 スライス）",
           "leavesPending": false
         },
         {
