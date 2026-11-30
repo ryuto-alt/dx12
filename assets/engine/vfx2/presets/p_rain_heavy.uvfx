@@ -1,0 +1,53 @@
+{
+  "uvfx": 1,
+  "name": "p_rain_heavy",
+  "duration": 0,
+  "loop": true,
+  "budget": { "maxParticles": 26000, "epicMs": 0.35, "peakMs": 0.7, "vramMB": 2.6 },
+  "emitters": [
+    {
+      "name": "streaks",
+      "maxParticles": 24000,
+      "spawn": { "rate": 14000 },
+      "init": [
+        { "module": "shape", "kind": "box", "size": [8.0, 5.0, 8.0] },
+        { "module": "velocity", "mode": "direction", "direction": [-0.12, -1, 0.04], "speed": [13.0, 16.0], "spread": 2 },
+        { "module": "lifetime", "range": [1.4, 1.7] },
+        { "module": "size", "start": [0.05, 0.08], "end": [0.05, 0.08] },
+        { "module": "color", "start": [1.0, 1.0, 1.0, 0.55], "end": [1.0, 1.0, 1.0, 0.55], "variation": 0.1 },
+        { "module": "rotation", "angle": [0, 0], "rate": [0, 0] }
+      ],
+      "update": [
+        { "module": "collision", "restitution": 0.0, "friction": 0.0, "thickness": 0.25, "radiusScale": 1.0, "response": "kill", "restSpeed": 0.05, "maxSteps": 1 }
+      ],
+      "render": {
+        "kind": "flipbook", "blend": "additive", "fade": "inout", "softDistance": 0.05, "softMode": "linear",
+        "sort": "none", "intensity": 0.6, "stretch": 4.0,
+        "texture": "engine/vfx/rain_streak.dds",
+        "flipbook": { "cols": 4, "rows": 4, "frames": 16, "fps": 0.01, "channels": "fire", "anchor": "center",
+                      "tempMin": 6200, "tempMax": 8000, "emission": 0.7, "erodeStart": 0.9, "erodeWidth": 0.1 }
+      }
+    },
+    {
+      "name": "splash",
+      "maxParticles": 2000,
+      "spawn": { "rate": 600 },
+      "init": [
+        { "module": "shape", "kind": "depthSurface", "size": [8.0, 6.0, 8.0] },
+        { "module": "velocity", "mode": "shape", "direction": [0, 1, 0], "speed": [0.0, 0.2], "spread": 0 },
+        { "module": "lifetime", "range": [0.35, 0.5] },
+        { "module": "size", "start": [0.2, 0.32], "end": [0.2, 0.32] },
+        { "module": "color", "start": [1.0, 1.0, 1.0, 0.6], "end": [1.0, 1.0, 1.0, 0.6], "variation": 0.1 },
+        { "module": "rotation", "angle": [0, 0], "rate": [0, 0] }
+      ],
+      "update": [],
+      "render": {
+        "kind": "flipbook", "blend": "additive", "fade": "none", "softDistance": 0.05, "softMode": "linear",
+        "sort": "none", "intensity": 0.9,
+        "texture": "engine/vfx/rain_splash.dds",
+        "flipbook": { "cols": 4, "rows": 4, "frames": 16, "fps": 0, "channels": "fire", "anchor": "center",
+                      "tempMin": 6200, "tempMax": 8000, "emission": 0.7, "erodeStart": 0.9, "erodeWidth": 0.1 }
+      }
+    }
+  ]
+}

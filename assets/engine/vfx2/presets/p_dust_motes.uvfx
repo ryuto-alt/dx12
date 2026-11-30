@@ -1,0 +1,33 @@
+{
+  "uvfx": 1,
+  "name": "p_dust_motes",
+  "duration": 0,
+  "loop": true,
+  "budget": { "maxParticles": 3000, "epicMs": 0.10, "peakMs": 0.2, "vramMB": 0.3 },
+  "emitters": [
+    {
+      "name": "motes",
+      "maxParticles": 3000,
+      "spawn": { "rate": 280, "bursts": [{ "t": 0, "count": 1500 }] },
+      "init": [
+        { "module": "shape", "kind": "box", "size": [4.0, 2.0, 4.0] },
+        { "module": "velocity", "mode": "direction", "direction": [0, 1, 0], "speed": [0.02, 0.09], "spread": 180 },
+        { "module": "lifetime", "range": [8.0, 12.0] },
+        { "module": "size", "start": [0.014, 0.03], "end": [0.014, 0.03] },
+        { "module": "color", "start": [1.0, 0.92, 0.76, 0.8], "end": [1.0, 0.92, 0.76, 0.0], "variation": 0.15 },
+        { "module": "rotation", "angle": [0, 0], "rate": [0, 0] }
+      ],
+      "update": [
+        { "module": "drag", "coefficient": 0.8 },
+        { "module": "curlNoise", "strength": 0.14, "scale": 0.4, "speed": 0.05 }
+      ],
+      "render": {
+        "kind": "flipbook", "blend": "additive", "fade": "inout", "softDistance": 0.15, "softMode": "sphere",
+        "sort": "none", "intensity": 0.8,
+        "texture": "engine/vfx/glow_soft.dds",
+        "flipbook": { "cols": 3, "rows": 1, "frames": 2, "fps": 0.01, "channels": "fire", "anchor": "center",
+                      "tempMin": 3200, "tempMax": 4400, "emission": 1.2, "erodeStart": 0.85, "erodeWidth": 0.15 }
+      }
+    }
+  ]
+}

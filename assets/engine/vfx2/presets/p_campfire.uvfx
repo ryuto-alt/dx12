@@ -18,7 +18,7 @@
       ],
       "update": [],
       "render": {
-        "kind": "flipbook", "blend": "additive", "fade": "inout", "softDistance": 0.3, "intensity": 1.0,
+        "kind": "flipbook", "blend": "additive", "fade": "inout", "softDistance": 0.3, "intensity": 1.0, "velocity": { "write": true, "alphaMin": 0.5 },
         "texture": "engine/vfx/fire_flipbook.dds",
         "flipbook": { "cols": 6, "rows": 6, "frames": 36, "fps": 12, "channels": "fire", "mv": "engine/vfx/fire_mv.dds", "mvRange": 0.5,
                       "anchor": "bottom", "tempMin": 1000, "tempMax": 2400, "emission": 10.0, "erodeStart": 0.6, "erodeWidth": 0.15 }
@@ -41,7 +41,7 @@
         { "module": "curlNoise", "strength": 0.6, "scale": 0.8, "speed": 0.3 }
       ],
       "render": {
-        "kind": "flipbook", "blend": "alpha", "fade": "inout", "softDistance": 0.5, "intensity": 1.0,
+        "kind": "flipbook", "blend": "alpha", "fade": "inout", "softDistance": 0.5, "intensity": 1.0, "velocity": { "write": true, "alphaMin": 0.5 },
         "texture": "engine/vfx/smoke_6way_rlu.dds",
         "flipbook": { "cols": 6, "rows": 6, "frames": 36, "fps": 12, "channels": "smoke6way", "dbf": "engine/vfx/smoke_6way_dbf.dds",
                       "mv": "engine/vfx/smoke_mv.dds", "mvRange": 0.5, "anchor": "bottom", "rootFade": 0.15, "erodeStart": 0.5, "erodeWidth": 0.2 }
@@ -64,7 +64,7 @@
         { "module": "curlNoise", "strength": 2.6, "scale": 2.0, "speed": 0.8 },
         { "module": "floor", "height": 0.0, "bounce": 0.3, "friction": 0.4 }
       ],
-      "render": { "kind": "sprite", "blend": "additive", "fade": "quad", "softDistance": 0.2, "intensity": 1.0, "stretch": 1.0 }
+      "render": { "kind": "sprite", "blend": "additive", "fade": "quad", "softDistance": 0.2, "intensity": 1.0, "stretch": 1.0, "velocity": { "write": true, "alphaMin": 0.5 } }
     },
     {
       "name": "embers",
@@ -83,7 +83,7 @@
         { "module": "curlNoise", "strength": 1.4, "scale": 1.1, "speed": 0.4 }
       ],
       "render": {
-        "kind": "flipbook", "blend": "additive", "fade": "inout", "softDistance": 0.2, "intensity": 1.0,
+        "kind": "flipbook", "blend": "additive", "fade": "inout", "softDistance": 0.2, "intensity": 1.0, "velocity": { "write": true, "alphaMin": 0.5 },
         "texture": "engine/vfx/embers.dds",
         "flipbook": { "cols": 4, "rows": 4, "frames": 16, "fps": 0, "channels": "fire", "anchor": "center",
                       "tempMin": 900, "tempMax": 1800, "emission": 14.0, "erodeStart": 0.7, "erodeWidth": 0.2 }
