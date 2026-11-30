@@ -8667,7 +8667,9 @@ void Application::RenderViewportOverlays(RenderFrameContext& frame)
                 sc.stateUser = &overlayOps;
             }
         }
+        GpuMarker::Begin(nativeCmdList, m_gpuTimer.get(), GpuTimer::EditorOverlay);   // UI の内数（W05-26 で予約済みのスコープ）
         m_features->Run(Stage::EditorOverlay, sc);
+        GpuMarker::End(nativeCmdList, m_gpuTimer.get(), GpuTimer::EditorOverlay);
         if (frame.mainViewValid && frame.mainDepth) overlayDepth.Require(*m_commandList, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         m_commandList->SetDescriptorHeap(m_srvHeap->GetHeap());
         m_commandList->SetRenderTarget(rtv);

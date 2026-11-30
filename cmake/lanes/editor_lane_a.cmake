@@ -25,4 +25,8 @@ target_sources(Editor PRIVATE
 
 # ==== lane-A:av begin ====
 # AV（W2 の副レーン）の追加ソースはここへ足す（入れ子にしない）。
+target_sources(Editor PRIVATE
+    viewport/EditorGridDraw.cpp      # W2-A5 床グリッドの描画の本体（D3D12 だけに依存）
+    viewport/EditorGridFeature.cpp   # W2-A5 IRenderFeature（EditorOverlay の帯 300）
+)
 # ==== lane-A:av end ====

@@ -8,4 +8,7 @@ target_sources(Gui PRIVATE
 
 # ==== lane-A:av begin ====
 # AV（W2 の副レーン）の追加ソースはここへ足す（入れ子にしない）。
+target_sources(Gui PRIVATE
+    uitests/lane_a_av.cpp   # W2-A5 grid_overlay
+)
 # ==== lane-A:av end ====
