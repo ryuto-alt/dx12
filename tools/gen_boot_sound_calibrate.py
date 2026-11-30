@@ -10,6 +10,8 @@ Graphite Gauge の起動サウンドロゴ「Calibrate」（試作 1）を、決
 1 回の合成で次を作る（assets/editor/sounds/calibrate/ と src/core/）:
   graphite_1.wav       full。速い経路（ロードが 24 クリックの間に終わる）でそのまま 1 ボイスで鳴らす完成した master
   graphite_1_rm.wav    Reduce Motion 版。指針の風切り（帯域ノイズ）の層だけを外し、同じ master 処理を通したもの
+  graphite_1_noping.wav  [NB-B1 / K23] full から ping（A6、ロック + 520ms）の寄与を引いたもの（遅着の経路用）
+  stems/ping.wav       [NB-B1 / K23] ping の寄与だけ（ping の開始サンプルから終端。noping と足すと full に ±1 LSB）
   stems/bed.wav        遅い経路のロック前だけに使う「ベッド」（エア + うなり + そのリバーブ。ステレオ。0〜ロック）。
                        events.json の loop 区間でループする（区間の長さは 55Hz の 22 周期ぴったり）
   stems/click_00..23.wav  遅い経路のロック前だけに使うクリック 24 個（パン前のモノラル。master のゲインを掛け済み）
@@ -367,6 +369,7 @@ def master(bus: Bus, total, *, rev_seed, t60=1.2, wet_gain=1.0, tail_fade=0.35, 
     out = fades(out)
     if aux is not None:
         aux["lin"] = out                                   # 非線形（飽和・リミッタ・ゲイン）を通す前の線形な信号
+        aux["fades"] = fades                               # [NB-B1] ping のステムにも同じ頭・尾のフェードを掛ける
     ceil = db(PEAK_DB)
     base = db(LUFS_TARGET - lufs(out))
     extra = 0.0
@@ -523,6 +526,8 @@ def synth_calibrate(sweep=True, aux=None):
     ping = modal(rng, 1760.0, 0.2, [(1.0, 1.0, 0.025), (2.76, 0.12, 0.010)], attack=0.001)
     bus.put(T + 0.52, ping, gain=db(-30.0 + 8.0), wet=0.25,
             ev=dict(kind="ping", index=0, pan=0.0, gainDb=-22.0, note="A6 1760Hz"))
+    if aux is not None:                                    # [NB-B1] 遅着の経路（ping を別ステムにする）のために、ping の素の信号を渡す
+        aux["ping"] = dict(t0=T + 0.52, sig=ping, gain=db(-30.0 + 8.0), wet=0.25)
 
     # 層Aの duck（ロックでエアを 0.4 倍へ。layer_air が t >= T で切り替える最初のサンプル）と、終端
     duck_sample = int(np.argmax(np.arange(bus.n) / SR >= T))
@@ -593,6 +598,24 @@ def build_outputs():
         click_pcm.append(pcm)
         files[rel(STEM_DIR / f"click_{i:02d}.wav")] = wav_bytes(pcm)
     files[rel(STEM_DIR / "lock_tail.wav")] = wav_bytes(pcm_full[tl:])        # full の master の T_lock 以降をサンプル単位で切り出す
+
+    # [NB-B1 / K23] 遅着の経路（BD-B5）: ping（A6、T_lock + 520ms）だけを別ステムにして、遅れて着いたときに差し替えられるようにする。
+    #   graphite_1_noping.wav = full から ping の寄与（リバーブの尾を含む）を引いたもの
+    #   stems/ping.wav        = その寄与だけ（ping の開始サンプルから終端まで。ステレオ）
+    #   noping + ping（開始サンプルに置く）は full に ±1 LSB 以内で一致する（引いて量子化するだけなので、ゲインの推定の誤差は残らない）。
+    #   寄与のゲインは master の非線形（飽和・リミッタ）の、ping 以降の実効ゲイン（full の線形な信号に対する最小二乗のスカラー）。
+    pg = aux["ping"]
+    pbus = Bus(TOTAL + 0.2, seed=31001)
+    pbus.put(pg["t0"], pg["sig"], gain=pg["gain"], wet=pg["wet"])
+    n_tot = full["n_total"]
+    plin = aux["fades"](linear_chain(pbus, 31500)[:, :n_tot])        # (2, n)。master と同じ線形の鎖と頭・尾のフェード
+    ps = int(round((pg["t0"] + LEAD) * SR))                           # events.json の ping の sample と同じ
+    flin = aux["lin"][:, ps:n_tot]
+    g_ping = float(np.sum(y[ps:n_tot].T * flin) / np.sum(flin * flin))
+    contrib = (plin * g_ping).T                                       # (n, 2)
+    contrib[:ps] = 0.0     # 線形な鎖の FFT フィルタ（零位相）が開始前に滲ませる前リンギングは捨てる（開始前は noping = full のまま。ステムも開始から）
+    files[rel(OUT_DIR / "graphite_1_noping.wav")] = wav_bytes(to_i16(y - contrib))
+    files[rel(STEM_DIR / "ping.wav")] = wav_bytes(to_i16(contrib[ps:]))
 
     evs = sorted(full["bus"].events, key=lambda e: (e["sample"], KIND_ORDER.index(e["kind"]), e["index"]))
     events = []
@@ -786,7 +809,7 @@ def check_events(log, doc, header_text):
 def check_assets(log):
     """コミット済みの資産だけを見る検査（標準ライブラリだけ）。"""
     print("== calibrate assets (stdlib)")
-    names = ["graphite_1.wav", "graphite_1_rm.wav", "stems/bed.wav", "stems/lock_tail.wav", "events.json"] + \
+    names = ["graphite_1.wav", "graphite_1_rm.wav", "graphite_1_noping.wav", "stems/ping.wav", "stems/bed.wav", "stems/lock_tail.wav", "events.json"] + \
             [f"stems/click_{i:02d}.wav" for i in range(24)]
     miss = [n for n in names if not (OUT_DIR / n).is_file()]
     log.ok(not miss, f"資産が揃っている（欠け: {miss}）")
@@ -799,6 +822,18 @@ def check_assets(log):
     ch_r, rm = read_wav_i16(OUT_DIR / "graphite_1_rm.wav")
     ch_t, tail = read_wav_i16(OUT_DIR / "stems/lock_tail.wav")
     ch_b, bed = read_wav_i16(OUT_DIR / "stems/bed.wav")
+    # [NB-B1 / K23] 遅着の経路: noping + ping のステム（ping の開始サンプルに置く）= full（±1 LSB）
+    ch_n, noping = read_wav_i16(OUT_DIR / "graphite_1_noping.wav")
+    ch_p, pingw = read_wav_i16(OUT_DIR / "stems/ping.wav")
+    ps = next(e["sample"] for e in doc["events"] if e["kind"] == "ping")
+    log.ok(ch_n == 2 and len(noping) == len(full), "graphite_1_noping.wav は full と同じ長さのステレオ")
+    log.ok(ch_p == 2 and len(pingw) // 2 == n_total - ps, f"stems/ping.wav はステレオで、ping の開始（sample {ps}）から終端まで")
+    if ch_n == 2 and ch_p == 2 and len(noping) == len(full) and len(pingw) // 2 == n_total - ps:
+        worst = max(abs(full[2 * ps + i] - noping[2 * ps + i] - pingw[i]) for i in range(len(pingw)))
+        log.ok(worst <= 1, f"noping + ping のステム = full（最大差 {worst} LSB。1 以下）")
+        log.ok(list(noping[:2 * ps]) == list(full[:2 * ps]), "noping は ping の開始より前が full と同じ")
+        log.ok(max(abs(v) for v in pingw[-8:]) <= 1, "ping のステムの尾が 0 に着いている")
+        log.ok(max(abs(v) for v in pingw[:2 * 441]) > 200, "ping のステムの頭に ping の音がある（無音ではない）")
     log.ok(ch_f == 2 and len(full) // 2 == n_total, f"graphite_1.wav はステレオ・{n_total} サンプル（3,750ms）")
     log.ok(ch_r == 2 and len(rm) == len(full), "graphite_1_rm.wav は full と同じ長さ")
     log.ok(full != rm, "graphite_1_rm.wav は full と違う（風切りの層を外してある）")
