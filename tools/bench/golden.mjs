@@ -395,7 +395,13 @@ async function main() {
         try {
           if (s.newScene) await createNewScene(conn, s.newSceneArgs ?? {}); else await openScene(conn, s.scene);
           // UnoFX（W1-BD7）: 粒の時刻は実時間 dt で進むので、entries の vfxSeek（例 {name:"Fire", t:2}）で決定論の時刻へ移して止める
-          if (s.vfxSeek) await conn.call("vfx_seek", s.vfxSeek);
+          // seek は次に描かれるフレームの深度・カメラで衝突を解く（W2-D1）。captureScene より前に撃つので、先に撮影のカメラを張って
+          // 1 フレーム流す。これが無いと、前のシーンのカメラ（ゴールデンの並び順）で seek され、粒子の位置が順序依存になる。
+          if (s.vfxSeek) {
+            await conn.call("set_editor_camera", { position: s.camera.position, target: s.camera.target });
+            await conn.call("step_frames", { frames: 2, deterministic: true }, 300_000);
+            await conn.call("vfx_seek", s.vfxSeek);
+          }
           const shots = [];
           for (let k = 0; k < args.repeat; k++)
             shots.push(await captureScene(conn, s, args.repeat > 1 ? `.${k}` : ""));
