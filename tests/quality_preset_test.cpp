@@ -1,6 +1,7 @@
 // 品質プリセットの本体（W1-C7 RM-C3）: 計画（機能の有無と縮退）、生成表との一致、予算の合計（DLSS 列 / TAAU 列）、VRAM の上限、
 // Scene への適用・一致判定・Undo 用の写しの往復。Scene（GPU 不要）だけで完結する。
 #include "core/QualityPresetScene.h"
+#include "renderer/EpicCsm.h"
 #include "renderer/Mesh.h"   // Scene のデストラクタが Mesh の完全型を要る
 #include "scene/Scene.h"
 
@@ -72,7 +73,41 @@ int main()
         // Low / Medium は表の行が無いので解像度スケールを触らない
         CHECK(!BuildQualityPlan(QualityPresetId::Low, {true, true}).setRenderScale);
         CHECK(!BuildQualityPlan(QualityPresetId::Medium, {true, true}).setRenderScale);
-        CHECK(BuildQualityPlan(QualityPresetId::High, {true, true}).shadingRevision == 1);   // High は従来のシェーディング
+        CHECK(BuildQualityPlan(QualityPresetId::High, {true, true}).keepShadingRevision);   // High はシーンの shadingRevision を保つ（静的層は V2 のシーンだけ）
+        for (QualityPresetId id : { QualityPresetId::Low, QualityPresetId::Medium, QualityPresetId::Epic, QualityPresetId::Cinematic })
+            CHECK(!BuildQualityPlan(id, {true, true}).keepShadingRevision);
+        // W2-C6: High の太陽影 = 動的 CSM + 静的層（mode 2）。RT の太陽影・反射は DXR があっても使わない。DXR の有無で変わらない。
+        for (const QualityCaps& caps : { QualityCaps{true, true}, QualityCaps{false, false}, QualityCaps{true, false} })
+        {
+            const QualityPlan h = BuildQualityPlan(QualityPresetId::High, caps);
+            CHECK(h.epicDynamicCsm && h.staticCacheMode == 2 && !h.rtShadow && !h.rtReflect);
+            for (u8 i = 0; i < h.degradeCount; ++i)   // 縮退の表に RT の太陽影 / 反射の行を載せない（High に RT の行は無い）
+                CHECK(std::strcmp(h.degrades[i].row, "RtShadow") != 0 && std::strcmp(h.degrades[i].row, "RtReflect") != 0 && std::strcmp(h.degrades[i].row, "Raytracing") != 0);
+        }
+        // 静的層を使うのは High だけ（Epic の mode 1 は C5 / 別の項目。ここでは変えない）
+        for (QualityPresetId id : { QualityPresetId::Low, QualityPresetId::Medium, QualityPresetId::Epic, QualityPresetId::Cinematic })
+            CHECK(BuildQualityPlan(id, {true, true}).staticCacheMode == 0);
+        // 適用 / 一致判定 / Undo の往復（V1 のままの High でも設定は書かれる。効くのは V2 のシーンだけ: epiccsm::DynamicCsmWanted）
+        Scene sc;
+        const QualityScenePack orig = CaptureQualityScenePack(sc);
+        const QualityPlan hp = BuildQualityPlan(QualityPresetId::High, {true, true});
+        ApplyQualityPlanToScene(hp, sc);
+        CHECK(sc.GetShadowPcssSettings().staticCacheMode == 2 && sc.GetShadowPcssSettings().epicDynamicCsm);
+        CHECK(QualityPlanMatchesScene(hp, sc));
+        sc.GetShadowPcssSettings().staticCacheMode = 0;
+        CHECK(!QualityPlanMatchesScene(hp, sc));
+        RestoreQualityScenePack(sc, orig);
+        CHECK(sc.GetShadowPcssSettings().staticCacheMode == 0);
+        // High を選んでも shadingRevision は変わらない（V2 -> V2 のまま / V1 -> V1 のまま）。静的層の経路は V2 のシーンだけ
+        for (u8 rev : { u8(1), u8(2) })
+        {
+            Scene s3;
+            s3.GetShadingSettings().shadingRevision = rev;
+            ApplyQualityPlanToScene(hp, s3);
+            CHECK(s3.GetShadingSettings().shadingRevision == rev);
+            CHECK(QualityPlanMatchesScene(hp, s3));
+            CHECK(epiccsm::DynamicCsmWanted(s3.GetShadowPcssSettings().epicDynamicCsm, s3.GetShadowPcssSettings().staticCacheMode, s3.GetShadingSettings().shadingRevision) == (rev == 2));
+        }
     }
 
     // ---- DXR が無いときの縮退の表: RT の行が全部ある・予算の行に実在する・文が空でない ----
@@ -150,7 +185,7 @@ int main()
                 const QualityPlan p = BuildQualityPlan(id, caps);
                 ApplyQualityPlanToScene(p, scene);
                 CHECK(QualityPlanMatchesScene(p, scene));
-                CHECK(scene.GetShadingSettings().shadingRevision == p.shadingRevision);
+                CHECK(p.keepShadingRevision || scene.GetShadingSettings().shadingRevision == p.shadingRevision);
                 CHECK(scene.GetRtSettings().shadowEnabled == p.rtShadow && scene.GetDdgiSettings().enabled == p.ddgi);
             }
         const QualityPlan epic = BuildQualityPlan(QualityPresetId::Epic, {true, true});

@@ -64,8 +64,7 @@ const docOf = (n: string) => (catalog.docs as any[]).find((d) => d.method === n)
 // (メインの決定 7)ので、それまでは「スナップショットに無くても例に書いてよい」引数として許す。作り直したら下の表を空にする
 // (作り直し後も表に残っていて、実在する引数があれば下の [4b] が赤にする)。
 const SNAPSHOT_PENDING: Record<string, string[]> = {
-  screenshot: ["format", "quality", "maxEdge", "crop", "source"],
-  screenshot_final: ["quality", "maxEdge", "crop"],
+  // W2 の最終の統合でスナップショットを作り直したので空(screenshot / screenshot_final の引数はスナップショットに入った)
 };
 for (const n of W1_METHODS) {
   const d = docOf(n);

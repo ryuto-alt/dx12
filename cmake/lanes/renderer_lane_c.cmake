@@ -13,4 +13,7 @@ endif()
 
 # ==== lane-C:cf begin ====
 # CF（W2 の副レーン）の追加ソースはここへ足す（入れ子にしない）。
+target_sources(Renderer PRIVATE
+    ScreenSpaceShadowPass.cpp   # W2-C4: LS-03 波面方式の画面空間影
+)
 # ==== lane-C:cf end ====

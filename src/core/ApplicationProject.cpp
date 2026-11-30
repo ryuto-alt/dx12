@@ -7,6 +7,7 @@
 #include "editor/PropertyGrid.h"   // フェーズ 1b: ビルド設定窓を pg:: 2 カラムへ
 #include "core/ApplicationInternal.h"
 #include "core/SplashScreen.h"   // 直接 include（ApplicationInternal.h 経由に頼らない。W05-01）
+#include "core/SplashHandoffTarget.h"   // 起動画面 → エディタの引き継ぎの目標（W2 BD-B5）
 #include "core/VirtualGuard.h"   // 仮想入力モード中は ShellExecute / ダイアログを実行しない
 #include "resource/AssetPrewarmer.h"   // BeginAssetPrewarm / Stop
 #include "resource/VgAutoCook.h"       // 仮想ジオメトリの自動 cook の設定（vg_auto / vg_auto_min_triangles）
@@ -274,7 +275,14 @@ void Application::UpdateProjectLoad(f32 dt)
             Logger::Info("読み込みの内訳（裏のスレッドも含む延べ）: {}", prof);
         // メイン窓は ready の演出のあとにスプラッシュが呼ぶ（PumpMainThread）。スプラッシュが無ければ即出す。
         // ★ヘッドレスでは窓を出さない（人の作業している画面を奪わない）。
-        SplashScreen::Finish([this] { if (m_window && !m_headless) m_window->Show(); });
+        // 引き継ぎ（W2 BD-B5）: 目標はエディタのタイトルバーのロゴ。読み込み中は窓を隠していたので、前回の位置（無ければ既定位置）で飛び、窓が出たあと Application.cpp が補正する
+        if (m_window && !m_headless) splash::PublishHandoffTarget(m_window->GetHwnd(), false);
+        SplashScreen::Finish([this]
+        {
+            if (!m_window || m_headless) return;
+            splash::PublishHandoffTarget(m_window->GetHwnd(), false);
+            m_window->Show();
+        });
 
         // --scene: プロジェクトを開き終えた直後に指定シーンを開く。
         // ★ここで直接ロードせず pending にする。この関数はロード完了処理の途中なので、

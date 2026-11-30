@@ -12,6 +12,7 @@
 #include "renderer/QualityPreset.h"
 #include "renderer/QualityPresetPlan.h"
 #include "renderer/CsmStaticCache.h"        // W2-C5
+#include "renderer/EpicCsm.h"               // W2-C6
 #include "renderer/ClusterTableLayout.h"
 #include "renderer/ClusteredLightCulling.h"
 #include "graphics/RenderBackendExt.h"
@@ -61,7 +62,9 @@ nlohmann::json QualityPlanJson(const QualityPlan& p, bool matchesScene)
     j["upscaler"]    = UpscalerName(p.upscaler);
     if (p.upscaler == QualityUpscaler::Dlss) j["dlssQuality"] = upscale::QualityName(upscale::ClampQuality(p.dlssQuality));
     j["shadingRevision"] = p.shadingRevision;
+    if (p.keepShadingRevision) j["keepShadingRevision"] = true;   // W2-C6: High はシーンの値を保つ（他のプリセットは従来の返り値のまま）
     j["shadows"]     = { {"pcss", p.pcss}, {"dynamicCsm", p.epicDynamicCsm}, {"rtSun", p.rtShadow}, {"contact", p.contactShadow} };
+    if (p.staticCacheMode != 0) j["shadows"]["staticCacheMode"] = p.staticCacheMode;   // W2-C6: 0 のプリセットは従来の返り値のまま
     j["gi"]          = { {"ddgi", p.ddgi}, {"ssgi", p.ssgi}, {"ssao", p.ssao} };
     j["reflections"] = { {"ssr", p.ssr}, {"rt", p.rtReflect}, {"rtHalfRes", p.rtReflectHalfRes} };
     if (p.setRenderScale) j["renderScale"] = p.renderScale;
@@ -493,6 +496,10 @@ nlohmann::json AppAccess::CsmStaticCacheStats(const Application& app)
     j["mode"] = c->Mode();
     j["res"] = c->Res();
     j["bytes"] = c->Bytes();
+    // W2-C6: 影の VRAM の合計（動的 CSM + 静的層）。High（2048 D16 x3 + 4096 D16 x3）= 120MiB が目標（旧経路 64MiB）。
+    const bool epicOn = app.m_backendExt && app.m_backendExt->epicCsm.active;
+    j["dynamicBytes"] = epiccsm::MapBytes(epicOn, app.m_shadowMapSize);
+    j["totalShadowBytes"] = epiccsm::MapBytes(epicOn, app.m_shadowMapSize) + c->Bytes();
     j["validMask"] = c->ValidMask();
     j["fullRedraws"] = s.fullRedraws;
     j["stripUpdates"] = s.stripUpdates;
@@ -542,7 +549,7 @@ bool AppAccess::EditorGridOverlayActive(const Application&) { return false; }
 // CF（W2 の副レーン）の MCP / AppAccess の定義はここへ足す（lane-C の外・兄弟。入れ子にしない）。
 // C1 の空の定義（本体は CF の項目が入れる）。
 // C4: 波面方式の画面空間影（RT の画面パスの直後に C1b の RQ-C17 が呼ぶ）。
-void AppAccess::ScreenSpaceShadowRun(Application&, ID3D12GraphicsCommandList*, u32) {}
+// W2-C4: AppAccess::ScreenSpaceShadowRun の本体は core/ApplicationScreenShadow.cpp（C の所有ファイルへ include を足さないため、ここには置かない）。
 // W2-CF3: 本体は graphics/VramBudget.cpp（C の所有ファイルへ include を足さないため、ここは宣言だけ）。
 nlohmann::json VramBudgetReport();
 // W2-CF5: get/set_frame_latency の返り値（waitable swapchain の最大遅延 N と、待ち / Present の統計）。

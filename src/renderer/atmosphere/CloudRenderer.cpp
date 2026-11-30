@@ -587,6 +587,7 @@ u32 CloudRenderer::RecordShadow(ID3D12GraphicsCommandList* cmd, u32 frameIndex, 
     cmd->SetPipelineState(m_psoShadowMap.Get());
     cmd->Dispatch(kShadowRes / 8, kShadowRes / 8, 1);
     Barrier(cmd, sm, 1, kSrvState);
+    m_shadowRecorded = true;   // W2-C7: フォグ V2 が読めるようになる
 
     // 2) 適用: 深度 → ワールド位置 → 影マップ。前段のマスク(RT 影 / コンタクトシャドウ)に掛けて R8 へ
     Tex* mk[1] = {&m_mask};

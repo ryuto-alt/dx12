@@ -1,7 +1,7 @@
 {
  "_doc": "旧 220 ツールの tools/list を固定したスナップショット(scripts/gen_legacy_snapshot.mjs で生成/--check で検査)。sha256 は M0 時点の tools/list の 1 ツール分の JSON.stringify(legacy モードと完全一致)。semSha256 は outputSchema と M3 が足した destructiveHint を外した『意味的な同一性』のハッシュ(full / core 面の旧ツールはこちらで比較)。outputSchemaBytes は M3 で削った outputSchema の JSON バイト数。",
  "count": 220,
- "totalBytes": 433730,
+ "totalBytes": 434536,
  "outputSchemaBytesTotal": 61509,
  "tools": [
   {
@@ -1822,8 +1822,8 @@
   },
   {
    "name": "dx12_set_volumetric_fog",
-   "sha256": "73159c3415fbd4cfa4cc75f91caf6a57629ab5e5c03a3aea00fc9aeb9c1ab1ba",
-   "semSha256": "0508ad03e599fe67621198f79f1fe57b8c1b9707016cd836bcffd9aa11d5a3a9",
+   "sha256": "ac9d0517fafa2dbde77e64eec29f9a946ccdf75bcb8b5f1f58f3217f932fdf1c",
+   "semSha256": "ff895f340234549b327514abc4154fdebeb6cf34e2ac067ee59c2f430a7643c1",
    "outputSchemaBytes": 303,
    "argKeys": [
     "enabled",
@@ -1840,7 +1840,16 @@
     "temporal",
     "temporalBlend",
     "extendBeyondRange",
-    "debugMode"
+    "debugMode",
+    "version",
+    "sliceCount",
+    "ambientMode",
+    "cloudShadow",
+    "varianceClip",
+    "stbnJitter",
+    "godRaysAuto",
+    "composeOrderV2",
+    "dropletDiameterUm"
    ],
    "annotations": {
     "title": "ボリュメトリックフォグ設定変更",

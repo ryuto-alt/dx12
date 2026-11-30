@@ -167,6 +167,41 @@ bool UseGaugeStyle()
     return ParseGaugeStyle(GetCommandLineW(), env);
 }
 
+bool ParseSplashStyleOverride(std::wstring_view cmd, std::wstring_view env, SplashStyle& out)
+{
+    auto lower = [](std::wstring_view v) {
+        std::wstring o(v);
+        for (auto& c : o) c = static_cast<wchar_t>(::towlower(c));
+        return o;
+    };
+    auto kind = [](const std::wstring& rest, SplashStyle& s) {
+        if (rest.rfind(L"standard", 0) == 0) { s = SplashStyle::Standard; return true; }
+        if (rest.rfind(L"rich", 0) == 0) { s = SplashStyle::Rich; return true; }
+        return false;
+    };
+    const std::wstring c = lower(cmd);
+    const std::wstring key = L"--splash-style";
+    for (size_t pos = c.find(key); pos != std::wstring::npos; pos = c.find(key, pos + 1))
+    {
+        size_t i = pos + key.size();
+        if (i < c.size() && (c[i] == L' ' || c[i] == L'=' || c[i] == L'\t'))
+        {
+            while (i < c.size() && (c[i] == L' ' || c[i] == L'=' || c[i] == L'\t' || c[i] == L'"')) ++i;
+            if (kind(c.substr(i, 8), out)) return true;
+        }
+    }
+    return kind(lower(env), out);
+}
+
+SplashStyle ResolveSplashStyle(bool haveSaved, SplashStyle saved)
+{
+    wchar_t env[16] = {};
+    GetEnvironmentVariableW(L"UNO_SPLASH_STYLE", env, 16);
+    SplashStyle s = haveSaved ? saved : SplashStyle::Rich;
+    ParseSplashStyleOverride(GetCommandLineW(), env, s);
+    return s;
+}
+
 bool ReduceMotionRequested()
 {
     wchar_t env[8] = {};

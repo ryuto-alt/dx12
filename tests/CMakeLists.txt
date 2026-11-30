@@ -1087,6 +1087,77 @@ if(TARGET Core)
     add_test(NAME SplashPresenterTests COMMAND SplashPresenterTests)
     set_tests_properties(SplashPresenterTests PROPERTIES TIMEOUT 120)
 endif()
+# 起動画面の質感の上乗せ層「リッチ」（W2 BD-B8。core/SplashMaterialLayer.*）: 純ロジック・「標準」のゴールデンとの画素一致・「リッチ」のゴールデン（10 枚 x DPI 3 種）・
+# 決定論・キャッシュ・黄・明滅・GPU の増分（ハードウェアがあるときだけ）。窓は作らない（WARP + D2D のオフスクリーン）。
+# ゴールデンの更新: SplashMaterialTests <repo-root> --update-golden
+if(TARGET Core)
+    add_executable(SplashMaterialTests splash_material_test.cpp)
+    target_link_libraries(SplashMaterialTests PRIVATE Core)
+    target_include_directories(SplashMaterialTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(SplashMaterialTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(SplashMaterialTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME SplashMaterialTests COMMAND SplashMaterialTests ${DX12_REPO_ROOT})
+    set_tests_properties(SplashMaterialTests PROPERTIES TIMEOUT 600)
+    # GPU の増分（<= 0.6ms）の測定は実 GPU を使うので別エントリ・LABELS gpu（昼の CPU ctest に混ぜない）
+    add_test(NAME SplashMaterialGpuTiming COMMAND SplashMaterialTests ${DX12_REPO_ROOT} --gpu-timing)
+    set_tests_properties(SplashMaterialGpuTiming PROPERTIES LABELS gpu TIMEOUT 300 RUN_SERIAL TRUE)
+endif()
+# 起動画面 → エディタの引き継ぎ（W2 BD-B5。core/SplashHandoff.h）: 目標の受け渡し（seqlock）・軌道（単調・C1・補正）・速い経路 / 遅着 / 縮退 / Reduce Motion・
+# リングのフェード。ヘッダオンリー・GPU 不要。
+add_executable(SplashHandoffTests splash_handoff_test.cpp)
+target_include_directories(SplashHandoffTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(SplashHandoffTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(SplashHandoffTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME SplashHandoffTests COMMAND SplashHandoffTests)
+set_tests_properties(SplashHandoffTests PROPERTIES TIMEOUT 120)
+# 引き継ぎの音（オフライン。音デバイス不使用）: ピンの立ち上がりと重なるフレームの差 ±1 フレーム（速い経路 + 遅着 3 時刻）/ クロスフェードにクリックが無い / noping と full の差が -60dBFS 以下。
+add_test(NAME SplashHandoffAudio COMMAND SplashSyncDump --handoff ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_CURRENT_BINARY_DIR}/splash_handoff_audio)
+set_tests_properties(SplashHandoffAudio PROPERTIES TIMEOUT 120)
+# 引き継ぎの絵（--splash-dump --handoff-rect。窓なし・WARP）: 飛行の前は従来の絵とビット一致 / 飛行中は U が消えて飛行窓の絵が出る / 遅着・縮退・Reduce Motion・負の座標。
+# （DX12Engine は親の CMakeLists でこの後に定義されるので、生成式で参照する）
+add_test(NAME SplashHandoffDump COMMAND ${CMAKE_COMMAND} -DENGINE=$<TARGET_FILE:DX12Engine> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/splash_handoff_dump -P ${CMAKE_CURRENT_SOURCE_DIR}/splash_handoff_dump_check.cmake)
+set_tests_properties(SplashHandoffDump PROPERTIES TIMEOUT 600)
+# 引き継ぎの実窓のコード（--splash-selftest --handoff-rect。窓は表示しない）: phase の順序・重なりの誤差・飛行窓の VRAM・Reduce Motion。GPU を使う。
+add_test(NAME SplashHandoffSelftest COMMAND ${CMAKE_COMMAND} -DENGINE=$<TARGET_FILE:DX12Engine> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/splash_handoff_selftest -P ${CMAKE_CURRENT_SOURCE_DIR}/splash_handoff_selftest_check.cmake)
+set_tests_properties(SplashHandoffSelftest PROPERTIES LABELS gpu TIMEOUT 600)
+# 配布ゲームの起動画面（W2-GR1）: アクセント色・splash.json・進捗の計画・文言（純ロジック。ヘッダオンリー）
+add_executable(SplashGameTests splash_game_test.cpp)
+target_include_directories(SplashGameTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(SplashGameTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(SplashGameTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME SplashGameTests COMMAND SplashGameTests)
+# 配布ゲームの起動画面の自己検査（窓なし）: 重い初期化の前に 1 枚目が出る・固まっている間も描く・音なし・Finish で最短退場・Tips を出さない。
+# 実体はエンジン共通の SplashPreview.cpp なので DX12Engine で走らせる（GameRuntime も同じ入口を持つ）。時間の閾値は負荷で揺れるので広くとる。
+# GDI は UNO_SPLASH_FORCE_GDI=1 の縮退経路（classic カード）でもエディタ向けの Tips / 文言が出ないことを見る。
+add_test(NAME SplashGameSelftest COMMAND DX12Engine --background --splash-game-selftest ${CMAKE_CURRENT_BINARY_DIR}/splash_game_selftest --splash-game-max-ms 3000)
+set_tests_properties(SplashGameSelftest PROPERTIES TIMEOUT 120)
+add_test(NAME SplashGameSelftestGdi COMMAND DX12Engine --background --splash-game-selftest ${CMAKE_CURRENT_BINARY_DIR}/splash_game_selftest_gdi --splash-game-max-ms 3000)
+set_tests_properties(SplashGameSelftestGdi PROPERTIES TIMEOUT 120 ENVIRONMENT "UNO_SPLASH_FORCE_GDI=1")
+# 実ブート経路（pak のマウント → 起動画面 → Application → Finish → 窓の表示要求 → 最初のゲームフレーム）。GameRuntime が無ければ 77 でスキップ。
+find_program(DX12_PWSH_EXE pwsh)
+if(DX12_PWSH_EXE)
+    add_test(NAME GameBootSplash COMMAND ${DX12_PWSH_EXE} -NoProfile -File ${CMAKE_CURRENT_SOURCE_DIR}/game_boot_splash_test.ps1 -EngineExe $<TARGET_FILE:DX12Engine>)
+    set_tests_properties(GameBootSplash PROPERTIES LABELS gpu TIMEOUT 300 SKIP_RETURN_CODE 77)
+endif()
+# UI 効果音の判定（W2 BD-B6）: モード x 群・重なり・回数の上限・まとめ・同時発音・再生中の減衰・揺らぎの決定論・CPU。ヘッダだけ（デバイス不要）。
+add_executable(EditorSfxLogicTests editor_sfx_logic_test.cpp)
+target_include_directories(EditorSfxLogicTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_definitions(EditorSfxLogicTests PRIVATE SFX_TEST_ASSETS="${DX12_REPO_ROOT}/assets/editor/sounds")
+if(MSVC)
+    target_compile_options(EditorSfxLogicTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(EditorSfxLogicTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME EditorSfxLogicTests COMMAND EditorSfxLogicTests)
+# 起動画面の絵の質（W2 BD-B8）の実窓コード: 設定ファイルの無い状態の既定が rich / --splash-style standard|rich（--splash-selftest の JSON の style）。GPU を使う。
+add_test(NAME SplashStyleSelftest COMMAND ${CMAKE_COMMAND} -DENGINE=$<TARGET_FILE:DX12Engine> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/splash_style_selftest -P ${CMAKE_CURRENT_SOURCE_DIR}/splash_style_selftest_check.cmake)
+set_tests_properties(SplashStyleSelftest PROPERTIES LABELS gpu TIMEOUT 600)
 # ==== lane-B:bs end ====
 
 # .dxmat(マテリアルアセット)JSON往復テスト。Resource(GPU非依存の純ロジック部分のみ使用)をリンクするため、
@@ -1606,6 +1677,14 @@ if(MSVC)
     target_compile_definitions(CsmCacheTests PRIVATE ${DX12_COMPILE_DEFS})
 endif()
 add_test(NAME CsmCacheTests COMMAND CsmCacheTests)
+# W2-C7 LS-05a: フォグ V2 の位相関数（HG + Draine の球面積分 = 1 ± 1e-3）/ 均質媒質の閉形式 / 時間フィルタの係数。GPU 不要。
+add_executable(FogV2MathTests fog_v2_math_test.cpp)
+target_include_directories(FogV2MathTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(FogV2MathTests PRIVATE ${DX12_COMPILE_OPTIONS} /utf-8)
+    target_compile_definitions(FogV2MathTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME FogV2MathTests COMMAND FogV2MathTests)
 # C4: ルックデブの純関数テスト（node --test）と、gen_scenes.mjs の出力が assets/scenes と一致するかの確認。
 # node が無い環境は黙って省かず、必ず失敗するテストとして登録する（cmake -E false は終了コード 1）。
 find_program(DX12_NODE_EXE_C node)
@@ -1651,6 +1730,19 @@ if(TARGET Graphics)
     add_test(NAME PsoCacheTests COMMAND PsoCacheTests)
     set_tests_properties(PsoCacheTests PROPERTIES LABELS gpu TIMEOUT 120)
 endif()
+# W2-CF4: UploadRingTests（gpu）。RingAllocator の純ロジック（完了したフェンスの値だけで巻き戻る）、描画しながら 200 枚のテクスチャを読み込む
+#   テストシーン（25ms 超 1 件以下、WaitIdle 0 回、内容の一致）、GPU Upload Heap の合計 32MB 以下。
+if(TARGET Graphics)
+    add_executable(UploadRingTests upload_ring_test.cpp)
+    target_include_directories(UploadRingTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(UploadRingTests PRIVATE Graphics Input)
+    if(MSVC)
+        target_compile_options(UploadRingTests PRIVATE ${DX12_COMPILE_OPTIONS} /utf-8)
+        target_compile_definitions(UploadRingTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME UploadRingTests COMMAND UploadRingTests)
+    set_tests_properties(UploadRingTests PROPERTIES LABELS gpu TIMEOUT 180)
+endif()
 # W2-CF5: SwapchainLatencyTests（gpu）。待ちの上限（100ms）/ 遮蔽のモック / 出さない窓での ResizeBuffers 6 通り（0x0 を含む）/ N の切り替え。
 if(TARGET Graphics)
     add_executable(SwapchainLatencyTests swapchain_latency_test.cpp)
@@ -1663,6 +1755,14 @@ if(TARGET Graphics)
     add_test(NAME SwapchainLatencyTests COMMAND SwapchainLatencyTests)
     set_tests_properties(SwapchainLatencyTests PROPERTIES LABELS gpu TIMEOUT 120)
 endif()
+# W2-C4: ScreenShadowMathTests。LS-03（波面方式の画面空間影）の区画分割が全画素をちょうど 1 回覆うこと（画面内・外・背後・無限遠）。GPU 不要。
+add_executable(ScreenShadowMathTests screen_shadow_math_test.cpp)
+target_include_directories(ScreenShadowMathTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(ScreenShadowMathTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(ScreenShadowMathTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME ScreenShadowMathTests COMMAND ScreenShadowMathTests)
 # ==== lane-C:cf end ====
 # ==== lane-D begin ====
 # ゲート(§2.10 / DG1 G11): cmake -DUNO_GATE=ON で、Python の依存が無くて「スキップ（= 走らなかったのに緑）」になる 3 本

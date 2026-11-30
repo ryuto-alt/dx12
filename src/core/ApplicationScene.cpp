@@ -5,7 +5,8 @@
 // ===========================================================================
 #include "core/SplitScreen.h"
 #include "core/ApplicationInternal.h"
-#include "core/AppAccess.h"            // RQ-B4: OnSceneEntitiesRebuilt（GuidIndex の作り直しの通知）
+#include "editor/EditorSfxControl.h"   // W2-BD-B6b: play.start / play.stop（エディタの Play / Stop だけ）
+#include "core/AppAccess.h"           // RQ-B4: OnSceneEntitiesRebuilt（GuidIndex の作り直しの通知）
 #include "core/AtomicFileJson.h"
 #include "resource/AssetPrewarmer.h"   // BeginAssetPrewarm（バックグラウンドの BC 圧縮先読み）
 #include "resource/EnvironmentConvert.h" // .hdr / .exr の判別（スカイボックス）
@@ -1872,12 +1873,16 @@ void Application::EnterPlayMode()
 
     m_engineMode = EngineMode::Playing;
     Logger::Info("Entered PLAY mode");
+    // W2-BD-B6b: エディタの Play 開始の 1 音（A 群＝控えめでも鳴る）。配布ゲームでは鳴らさない。カメラ無しで中止した経路では鳴らない。
+    if (!m_isGameMode) ui::sfx::Play(ui::sfx::Cue::PlayStart);
 }
 
 void Application::EnterEditorMode()
 {
     DX_ASSERT(!m_playSceneJson.empty(),
               "EnterEditorMode requires a prior EnterPlayMode snapshot");
+    // W2-BD-B6b: エディタの Play 停止の 1 音（Play 中からの Stop だけ。ゲームモードでは鳴らさない）。
+    if (!m_isGameMode && m_engineMode == EngineMode::Playing) ui::sfx::Play(ui::sfx::Cue::PlayStop);
 
     InvalidateTemporalHistory();   // Play の絵を Editor の履歴に持ち越さない
     m_mcpCameraOverride = false;   // MCP の撮影用カメラ固定はモード遷移で必ず解除する

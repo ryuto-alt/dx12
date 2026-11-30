@@ -2898,6 +2898,7 @@ struct Application::PostChainInputs
     TrackedState*   depthState    = nullptr;
     bool taaActive            = false;
     bool taaResolveActive     = false;
+    bool suppressGodRays      = false;   // W2-C7（godRaysAuto）: V2 のフォグが動いたフレームは画面空間のゴッドレイを走らせない
     bool dlssResolveActive    = false;   // TAA の解決の代わりに DLSS（出力はポスト解像度 m_postW x m_postH）
     bool velocityPrepass      = false;
     bool particleDistortDrawn = false;
@@ -5553,6 +5554,8 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         bool                      prepassActive = false; // 深度プリパスが走ったフレームか（PSO の LESS / LESS_EQUAL）
         u32                       hiZSrv      = 0xFFFFFFFFu;
         u32                       velocitySrv = 0xFFFFFFFFu;
+        VolumetricFogView         fog{};                 // W2-C7: V2 が動いたフレームだけ（StageCtx::fog へ）
+        bool                      fogValid    = false;
     } wiring;
     wiring.app = this;
     struct StageStateOps { CommandList* cl; RenderTarget* rt; TrackedState* depth; RenderTarget* vel; } stateOps{m_commandList.get(), sceneRT, &depthState, nullptr};   // vel: W2-C1（RQ-C13）AfterTranslucent の速度 RT
@@ -5567,6 +5570,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         sc.frameIndex = frameIndex;
         sc.primary    = primary;
         if (primary && m_backendExt && m_backendExt->csmCache) sc.csmStatic = m_backendExt->csmCache->View();   // W2-C5（null = 静的層なし）
+        if (primary && wiring.fogValid) sc.fog = &wiring.fog;   // W2-C7（積分の SRV。V2 が動いたフレームだけ。null = 従来）
         // sceneColor は RENDER_TARGET に遷移してクリアした後（BeforeForwardOpaque 以降）だけ有効。それ以前は読み取り状態で未描画。
         if (wiring.sceneValid)
         {
@@ -5988,6 +5992,14 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             }
             // W2-C5: 静的層が全カスケード有効なら、動的 CSM は静的な物を描かない（C6 が読む側を結んだときだけ true。C5 は常に false）
             CsmStaticCache* const csmCacheW = (m_backendExt && m_backendExt->csmCache) ? m_backendExt->csmCache.get() : nullptr;
+            // W2-C6: High（mode 2）は、静的層を読む側（V2 のフォワード系）が全部そろっているときだけ動的 CSM から静的な物を外す。
+            //   水とフォグ（froxel）は今は動的 CSM しか読まない（C7 が静的層を読むまで）ので、どちらかがあるフレームは外さない（影が消えない側へ倒す）。
+            if (csmCacheW)
+            {
+                const ShadowPcssSettings& pcsC6 = m_scene->GetShadowPcssSettings();
+                csmCacheW->SetDynamicSkipsStatic(epiccsm::StaticLayerReceives(epicSt != nullptr && pcsC6.epicDynamicCsm && AppAccess::EpicCsmSceneV2(), pcsC6.staticCacheMode, csmCacheW->Mode(), csmCacheW->Created())
+                                                 && !m_water && !m_scene->GetVolumetricFogSettings().enabled);
+            }
             if (csmCacheW && csmCacheW->DynamicSkipsStatic()) csmCacheW->Override().filter = CsmStaticCache::PassOverride::Filter::ExcludeStatic;
             ShadowMapPass(std::move(csmIn)).Execute(passCtx);
             if (csmCacheW) csmCacheW->Override() = CsmStaticCache::PassOverride{};
@@ -6870,6 +6882,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
                             && m_clusteredLighting && m_clusteredLighting->IsReady()
                             && viewSupportsScreenSpace;
     bool volFogBuilt = false;
+    bool fogV2Built  = false;   // W2-C7: V2 が今フレーム動いた（合成順 / ゴッドレイの自動停止の判定）
     // ViewParams は XMMATRIX を持つのでパスに値で持たせず、ここのローカルを Execute の間だけ貸す。
     VolumetricFogPass::ViewParams fv{};
     if (volFogActive)
@@ -6904,6 +6917,75 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         // t9,t10 と同じ「スポット影配列 → ポイント影キューブ配列」の 2 本連番。
         fv.punctualShadowSrv = m_srvHeap->GetGpuHandle(m_spotShadowSrvIndex);
 
+        // ---- W2-C7 LS-05a: version=2 の入力（V1 は下を 1 つも読まない。version=1 のときはここを通らない）----
+        if (fogCfg.version == 2)
+        {
+            fv.sliceCount        = static_cast<u32>(std::clamp(fogCfg.sliceCount, 8, 128));
+            fv.csmSrvIndex       = m_shadowSrvIndex;
+            fv.clusterSrvIndex   = m_clusteredLighting->GetSrvTableIndex(frameIndex);
+            fv.punctualSrvIndex  = m_spotShadowSrvIndex;
+            fv.deterministic     = m_deterministicCapture;
+            fv.skyIblIntensity   = fc.iblIntensity;   // DDGI の有無に関わらず空の SH（ambientMode 1 / 2）へ掛ける
+            // 静的 CSM 層（C5。Epic の RT ON では RT が担当する静的な影はここにしか無い = AUD-03）
+            if (m_backendExt && m_backendExt->csmCache)
+            {
+                const CsmStaticCache* cache = m_backendExt->csmCache.get();
+                const CsmStaticView*  sv = cache->View();
+                if (sv && sv->viewProj && cache->SrvIndex() != 0xFFFFFFFFu)
+                {
+                    const u32 mask = cache->ValidMask();
+                    fv.csmStaticSrvIndex = cache->SrvIndex();
+                    for (u32 c = 0; c < 3; ++c)
+                    {
+                        fv.staticViewProj[c] = sv->viewProj[c];
+                        const XMFLOAT4 w = cache->WrapOffsets()[c];
+                        fv.staticWrap[c] = {w.x, w.y, ((mask >> c) & 1u) ? 1.0f : 0.0f, 0.0f};
+                    }
+                    fv.staticCsmValid = mask != 0;
+                    fv.AddExtra(cache->Resource(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                }
+            }
+            // 大気（太陽の色づけ / 雲の影 / 空の SH）
+            if (m_atmo && AtmosphereSkyUsable(view))
+            {
+                const AtmosphereSettings& as = m_scene->GetAtmosphereSettings();
+                fv.atmosphereOn      = true;
+                fv.atmosphereSrvBase = m_atmo->renderer.SrvBlockBase();
+                if (fogCfg.cloudShadow && AtmosphereCloudShadowWanted(view) && m_atmo->clouds.ShadowMapReady())
+                {
+                    fv.cloudShadowSrvIndex  = m_atmo->clouds.ShadowMapSrvIndex();
+                    fv.cloudBaseKm          = as.clouds.baseAltitudeKm;
+                    fv.cloudThickKm         = as.clouds.thicknessKm;
+                    fv.cloudShadowStrength  = as.clouds.shadowStrength;
+                    // 雲の影マップは PIXEL | NON_PIXEL の読み取り状態（RecordShadow の出口）なのでバリアは要らない
+                }
+                if (as.driveIBL && m_atmo->iblValid && m_atmo->renderer.SkyCubeResource())
+                {
+                    fv.skyCubeSrvIndex = m_atmo->renderer.SkyCubeSrvIndex();
+                    fv.skyCubeMip      = 2.0f;
+                    fv.AddExtra(m_atmo->renderer.SkyCubeResource(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                }
+            }
+            // DDGI（GI モード「新」だけ。プローブデータが無い従来の固定ボリュームは読まない）
+            if (m_ddgi && m_ddgiActiveThisFrame && fc.ddgiOrigin.w > 0.0f && fc.giParams.x > 0.5f)
+            {
+                const u32 blk = m_clusteredLighting->GetSrvTableIndex(frameIndex);
+                fv.ddgiActive          = true;
+                fv.ddgiIrradianceIndex = blk + ClusteredLightCulling::kDdgiSrvOffset;
+                fv.ddgiDistanceIndex   = blk + ClusteredLightCulling::kDdgiDistSrvOffset;
+                fv.ddgiProbeDataIndex  = blk + ClusteredLightCulling::kDdgiProbeSrvOffset;
+                fv.ddgi[0] = fc.ddgiOrigin;  fv.ddgi[1] = fc.ddgiSpacing; fv.ddgi[2] = fc.ddgiCounts;
+                fv.ddgi[3] = fc.ddgiC1;      fv.ddgi[4] = fc.ddgiScroll0; fv.ddgi[5] = fc.ddgiScroll1;
+                fv.ddgi[6] = fc.ddgiC2;      fv.ddgi[7] = fc.ddgiC3;      fv.ddgi[8] = fc.ddgiScroll2; fv.ddgi[9] = fc.ddgiScroll3;
+                fv.ddgiViewBias   = fc.giParams.y;
+                fv.ddgiNormalBias = fc.giParams.z;
+                fv.ddgiUnitScale  = (fc.giParams2.w > 0.0f) ? fc.giParams2.w : 1.0f;
+                fv.AddExtra(m_ddgi->IrradianceResource(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                fv.AddExtra(m_ddgi->DistanceResource(),   D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                fv.AddExtra(m_ddgi->ProbeDataResource(),  D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            }
+        }
+
         // 影マップ 3 種の NON_PIXEL 往復はパスの中（出口で PIXEL_SHADER_RESOURCE へ戻す）。
         VolumetricFogBuildPass::Inputs fi{};
         fi.fog          = m_volumetricFogPass.get();
@@ -6915,6 +6997,18 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         fi.pointShadows = m_pointShadowMap.Get();
         VolumetricFogBuildPass(fi).Execute(passCtx);
         volFogBuilt = m_volumetricFogPass->VolumesAllocated();
+        fogV2Built  = volFogBuilt && m_volumetricFogPass->V2Active();
+        if (fogV2Built)
+        {
+            // StageCtx::fog（VFX-05 と BD の VFX が読む積分の SRV）。V2 が動いたフレームだけ。
+            wiring.fog.integratedSrv = m_volumetricFogPass->IntegratedSrvGpu();
+            wiring.fog.dims[0] = VolumetricFogPass::kFroxelX;
+            wiring.fog.dims[1] = VolumetricFogPass::kFroxelY;
+            wiring.fog.dims[2] = m_volumetricFogPass->SliceCount();
+            wiring.fog.farDist   = (std::max)(fogCfg.distance, 1.0f);
+            wiring.fog.depthDist = std::clamp(fogCfg.depthDistribution, 1.0f, 4.0f);
+            wiring.fogValid = true;
+        }
     }
 
     // ===== Skybox（不透明描画の前に全画面塗り。深度テスト OFF なので後続不透明が上書き）=====
@@ -7108,7 +7202,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     gpuBegin(GpuTimer::Particles);
     bool particleDistortDrawn = false;
     // パーティクルより「前」なので、加算合成のパーティクルにはフォグがかからない（意図どおり）。
-    if (volFogBuilt)
+    const auto composeFog = [&]()
     {
         FogCompositePass::Inputs ci{};
         ci.fog        = m_volumetricFogPass.get();
@@ -7118,12 +7212,26 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         ci.width  = rW;
         ci.height = rH;
         FogCompositePass(ci).Execute(passCtx);
-    }
+    };
+    // W2-C7（MOD-SKY-02、composeOrderV2）: V2 のフォグが動いたフレームだけ 雲 → AP → froxel の順にする（手前のフォグが雲に掛かる）。
+    //   それ以外（version=1 / composeOrderV2=false / フォグ無し）は従来の froxel → AP → 雲のまま（コマンドは 1 つも変わらない）。
+    const bool composeOrderV2 = fogV2Built && fogCfg.composeOrderV2;
+    if (volFogBuilt && !composeOrderV2) composeFog();
     // 物理大気のエアリアルパースペクティブ（遠景の霞）。フォグ合成の直後・同じ合成の作法（Forward は触らない）。
     // 二重に霞まない規則: 物理大気の AP は froxel フォグ / 距離フォグとは独立に掛かる（AP は大気の光、froxel フォグはユーザーが置く局所のフォグ）。
     // 遠景まで froxel フォグを伸ばす（extendBeyondRange）と両方が掛かるので、大気モードでは volumetricFog.extendBeyondRange を切るか density を下げること。
-    if (atmoSky) AtmosphereDrawAerialPerspective(view, passCtx, depthSrvIndex);
-    if (atmoSky) AtmosphereDrawClouds(view, passCtx, depthSrvIndex);   // ボリュメトリッククラウド（clouds.enabled のときだけ。OFF なら即 return）
+    //   （V2 は大気が ON なら extendBeyondRange を自動で切る。VolumetricFogPass::BuildVolumesV2）
+    if (composeOrderV2)
+    {
+        if (atmoSky) AtmosphereDrawClouds(view, passCtx, depthSrvIndex);
+        if (atmoSky) AtmosphereDrawAerialPerspective(view, passCtx, depthSrvIndex);
+        composeFog();
+    }
+    else
+    {
+        if (atmoSky) AtmosphereDrawAerialPerspective(view, passCtx, depthSrvIndex);
+        if (atmoSky) AtmosphereDrawClouds(view, passCtx, depthSrvIndex);   // ボリュメトリッククラウド（clouds.enabled のときだけ。OFF なら即 return）
+    }
     // W2-C1 / RQ-C6: フォグ・AP・雲の合成の全部の後、粒子の前（BD-B2 の TAA v2 のリアクティブの前のコピーがここで取られる）。
     //   フォグ合成の順を変える項目（C7）も、この呼び出しは合成の全部の後に置いたままにすること。登録 0 件なら何も記録しない。
     runStage(Stage::BeforeParticles);
@@ -7353,6 +7461,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         pci.taaActive            = taaActive;
         pci.taaResolveActive     = taaResolveActive;
         pci.dlssResolveActive    = dlssResolveActive;
+        pci.suppressGodRays      = fogV2Built && fogCfg.godRaysAuto;   // W2-C7
         pci.velocityPrepass      = velocityPrepass;
         pci.particleDistortDrawn = particleDistortDrawn;
         if (useDepthPrepass && useHiZ && m_hiZPass) pci.hiZSrvIndex = m_hiZPass->GetSrvIndex();
@@ -7513,6 +7622,9 @@ void Application::RenderPostChain(const PostChainInputs& in, ID3D12Resource*& ou
         // TAA 解決済みの絵に FXAA を掛けると輪郭が二重にぼける。TAA が走るなら FXAA は落とす。
         const bool taaResolve = taaResolveActive;
         if (taaResolve) ppApplied.fxaaOn = false;
+        // W2-C7（MOD-PI-17、godRaysAuto）: V2 のフォグが動いたフレームは画面空間のゴッドレイを走らせない（体積光が光芒を出すので二重にしない）。
+        //   適用後のコピー（ppApplied）だけ落とす。PostProcessSettings 本体は変えない。version=1 / godRaysAuto=false は従来どおり。
+        if (in.suppressGodRays) ppApplied.godraysOn = false;
 
         // ---- 画面全体のカスタムシェーダー（CameraComponent::screenShaderPath）----
         // ★ポストと同じ思想で Scene ビューにも同じものを掛ける。
@@ -8133,6 +8245,31 @@ void Application::FillSceneFrameConstants(FrameConstants& fc, const RenderFrameC
                         b2.y = std::sin(th);
                     }
                 }
+            }
+        }
+        // W2-C6: High の静的層（staticCacheMode=2）を主の影として読む。枠は PfSlot::CsmStaticMat..CsmStaticInfo。無効なフレームは info 枠を 0 にする（シェーダは読まない）。
+        {
+            DirectX::XMFLOAT4& w1 = Pf(fc, PfSlot::CsmStaticWrap1);
+            DirectX::XMFLOAT4& inf = Pf(fc, PfSlot::CsmStaticInfo);
+            w1 = {}; inf = {};
+            const CsmStaticCache* const sc = (m_backendExt && m_backendExt->csmCache) ? m_backendExt->csmCache.get() : nullptr;
+            const CsmStaticView* const sv = sc ? sc->View() : nullptr;
+            const bool sceneV2 = m_backendExt && m_backendExt->epicCsm.active && AppAccess::EpicCsmSceneV2();
+            if (sv && sv->viewProj && sc->ZSpan() > 0.0f && m_scene && m_scene->GetShadowsEnabled() && !m_shadowMapDirty &&
+                epiccsm::StaticLayerReceives(epicRecv && sceneV2, pcs.staticCacheMode, sc->Mode(), sc->Created()))
+            {
+                const u32 mask = sc->ValidMask();
+                for (u32 c = 0; c < csmcache::kCascades; ++c)
+                {
+                    const DirectX::XMFLOAT4X4& m = sv->viewProj[c];
+                    Pf(fc, static_cast<PfSlot>(static_cast<u32>(PfSlot::CsmStaticMat) + 3 * c + 0)) = {m._11, m._21, m._31, m._41};
+                    Pf(fc, static_cast<PfSlot>(static_cast<u32>(PfSlot::CsmStaticMat) + 3 * c + 1)) = {m._12, m._22, m._32, m._42};
+                    Pf(fc, static_cast<PfSlot>(static_cast<u32>(PfSlot::CsmStaticMat) + 3 * c + 2)) = {m._13, m._23, m._33, m._43};
+                }
+                const DirectX::XMFLOAT4* wr = sc->WrapOffsets();
+                Pf(fc, PfSlot::CsmStaticWrap0) = {wr[0].x, wr[0].y, wr[1].x, wr[1].y};
+                w1 = {wr[2].x, wr[2].y, std::bit_cast<float>(epiccsm::PackStaticInfo(mask, pcs.receiverPlaneBias)), static_cast<f32>(sc->Res())};
+                inf = {epiccsm::StaticTexelRatio(static_cast<f32>(m_shadowMapSize), static_cast<f32>(sc->Res()), csmcache::kWindowMargin), sc->ZSpan(), 0.0f, 0.0f};
             }
         }
         // 各カスケードの 1 テクセルが何 m か（受光側の法線オフセット用。V1 は読まない）

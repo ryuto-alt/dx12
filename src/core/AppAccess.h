@@ -92,6 +92,11 @@ struct AppAccess
     // BS（W2 の副レーン。起動画面・UI 効果音）の宣言はここへ足す（lane-B ブロックの外・兄弟。入れ子にしない）。
     // W2-BD-B4: get/set_startup_sound_mode の登録（定義は mcp/ApplicationMcpLaneB.cpp の lane-B:bs。Application.h は凍結なのでここ経由）。
     static void BsRegisterMcp(Application&);
+    // W2-BD-B6: UI テスト用の窓口（定義は mcp/ApplicationMcpLaneB.cpp の lane-B:bs）。Application.h は凍結なのでここ経由。
+    static AudioSystem*  BsAudio(Application&);
+    static ScriptEngine* BsScript(Application&);
+    // W2-BD-B6b: UI テスト用。ビルドが成功で終わった状態の BuildJob を置く（実ビルドは走らせない）。通知は次の PollBuildGame が実経路どおり出す。
+    static void BsMockBuildSucceeded(Application&);
     // ==== lane-B:bs end ====
 
     // ==== lane-C begin ====
@@ -110,6 +115,8 @@ struct AppAccess
     static void UpdateShadingRevision(Application&);
     // W1-C6: Epic の動的 CSM（2048 D16 x3 + pancaking）の切り替え。UpdateShadingRevision の先頭から呼ぶ（フレーム外。定義は ApplicationPipeline.cpp）。
     static void UpdateEpicCsm(Application&);
+    // W2-C6: 今フレーム、適用済みの状態が全面 V2 か（UpdateEpicCsm が毎フレーム書く。静的層を主の影として読んでよいか。定義は ApplicationPipeline.cpp）。
+    static bool EpicCsmSceneV2();
     // W1-C3: 今 PSO に反映済みの revision と、V2 の .cso から作れた PSO の数（フォワード / スキンド / 地形）。MCP の get_shading 用。
     //   FU-E-25: 水 / 植生 / 仮想ジオメトリの V2 PSO の本数も返す（実体が無い / V1 のときは 0）。
     static void QueryShadingPsos(const Application&, int& appliedRevision, int& v2Forward, int& v2Skinned, int& v2Terrain,
@@ -164,7 +171,7 @@ struct AppAccess
     //   WaitUploadPendingOnDirect … フレームの先頭（Direct キューへこのフレームのコマンドを積む前）に呼ぶ。CF4 の本体は
     //                               `if (auto* ur = UploadRing::Active()) ur->WaitPendingOnDirect(*m_commandQueue);`（GPU 側の待ち。CPU は待たない）
     static void SetResidencyHigh(Application&, ID3D12Resource*) {}
-    static void WaitUploadPendingOnDirect(Application&) {}
+    static void WaitUploadPendingOnDirect(Application&);   // W2-CF4: 本体は ApplicationPipeline.cpp の lane-C:cf（RQ-C16 の宣言ごとの差し替え）
     // ==== lane-C end ====
 
     // ==== lane-C:cf begin ====

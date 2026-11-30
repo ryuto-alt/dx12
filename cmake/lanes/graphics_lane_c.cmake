@@ -8,5 +8,6 @@ target_sources(Graphics PRIVATE
 target_sources(Graphics PRIVATE
     ${CMAKE_SOURCE_DIR}/src/graphics/VramBudget.cpp   # W2-CF3
     ${CMAKE_SOURCE_DIR}/src/graphics/PsoCache.cpp     # W2-CF1
+    ${CMAKE_SOURCE_DIR}/src/graphics/UploadRing.cpp   # W2-CF4
 )
 # ==== lane-C:cf end ====

@@ -4,12 +4,20 @@
 #include "graphics/DescriptorHeap.h"
 #include "graphics/Buffer.h"
 #include "graphics/FrameResources.h"
+#include "graphics/Texture.h"
+#include "graphics/DeferredRelease.h"
 #include "resource/ShaderCompiler.h"
+#include "renderer/VolumetricFogMath.h"
+#include "core/PathResolver.h"
 #include "core/Assert.h"
 #include "core/Logger.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <vector>
 
 namespace dx12e
 {
@@ -214,9 +222,14 @@ void VolumetricFogPass::Initialize(GraphicsDevice& device, DescriptorHeap* srvHe
     //   ビューの生成はボリュームを遅延確保する EnsureVolumes 側で行う。
     m_srvBlock = m_srvHeap->AllocateBlock(kSrvBlockSize);
     m_uavBlock = m_srvHeap->AllocateBlock(kUavBlockSize);
+    // W2-C7: V2 のディスクリプタ（世代 2 組。ボリュームの作り直しで飛行中のフレームが読む方を壊さないため）
+    m_v2Block[0] = m_srvHeap->AllocateBlock(kV2BlockSize);
+    m_v2Block[1] = m_srvHeap->AllocateBlock(kV2BlockSize);
 
     m_fogCB = std::make_unique<ConstantBuffer>();
     m_fogCB->Initialize(device, sizeof(FogParamsCB), FrameResources::kFrameCount);
+    m_fogCBV2 = std::make_unique<ConstantBuffer>();
+    m_fogCBV2->Initialize(device, 576u /* sizeof(FogV2ParamsCB) */, FrameResources::kFrameCount);
 
     Logger::Info("VolumetricFogPass initialized (froxel {}x{}x{}, volumes are allocated on first use)",
                  kFroxelX, kFroxelY, kFroxelZ);
@@ -228,7 +241,14 @@ void VolumetricFogPass::Shutdown()
     {
         if (m_srvBlock != DescriptorHeap::kInvalidIndex) m_srvHeap->FreeBlock(m_srvBlock, kSrvBlockSize);
         if (m_uavBlock != DescriptorHeap::kInvalidIndex) m_srvHeap->FreeBlock(m_uavBlock, kUavBlockSize);
+        for (u32 g = 0; g < 2; ++g)
+            if (m_v2Block[g] != DescriptorHeap::kInvalidIndex) m_srvHeap->FreeBlock(m_v2Block[g], kV2BlockSize);
     }
+    m_v2Block[0] = m_v2Block[1] = DescriptorHeap::kInvalidIndex;
+    m_v2X.Reset(); m_v2H[0].Reset(); m_v2H[1].Reset(); m_v2Sh.Reset(); m_v2Stbn.reset();
+    m_v2PsoScatter.Reset(); m_v2PsoTemporal.Reset(); m_v2PsoIntegrate.Reset(); m_v2PsoSh.Reset(); m_v2RS.Reset();
+    m_fogCBV2.reset();
+    m_v2Active = false;
     m_srvBlock = DescriptorHeap::kInvalidIndex;
     m_uavBlock = DescriptorHeap::kInvalidIndex;
     m_media.Reset();
@@ -408,6 +428,13 @@ void VolumetricFogPass::BuildVolumes(ID3D12GraphicsCommandList* cmd, GraphicsDev
                                      u32 frameIndex)
 {
     if (!cmd || !IsReady()) return;
+    // W2-C7: version=2 は別経路（V1 の .cso・定数バッファ・3D テクスチャには触れない）。作れなければ V1 へ戻す。
+    m_v2Active = false;
+    if (s.version == 2 && !m_v2PsoFailed && EnsureV2(device, v.sliceCount, cmd))
+    {
+        BuildVolumesV2(cmd, device, s, v, frameIndex);
+        return;
+    }
     if (!EnsureVolumes(device)) return;
 
     const u32 cur  = m_cur;
@@ -559,7 +586,7 @@ void VolumetricFogPass::Composite(ID3D12GraphicsCommandList* cmd,
                                   D3D12_GPU_DESCRIPTOR_HANDLE depthSrvGpu,
                                   u32 vpLeft, u32 vpTop, u32 vpW, u32 vpH, u32 frameIndex)
 {
-    if (!cmd || !m_psoComposite || !m_integrated) return;
+    if (!cmd || !m_psoComposite || !(m_v2Active ? m_v2X != nullptr : m_integrated != nullptr)) return;
     if (vpW == 0 || vpH == 0) return;
 
     // ★ビューポートをシーンのサブ矩形に合わせる。こうすると FSTriVS の uv がそのまま
@@ -580,8 +607,479 @@ void VolumetricFogPass::Composite(ID3D12GraphicsCommandList* cmd,
     cmd->SetPipelineState(m_psoComposite.Get());
     cmd->SetGraphicsRootConstantBufferView(0, m_fogCB->GetGpuAddress(frameIndex));
     cmd->SetGraphicsRootDescriptorTable(1, depthSrvGpu);
-    cmd->SetGraphicsRootDescriptorTable(2, m_srvHeap->GetGpuHandle(m_srvBlock + 6));
+    cmd->SetGraphicsRootDescriptorTable(2, IntegratedSrvGpu());   // V1: m_srvBlock + 6（従来と同じ）/ V2: X の SRV
     cmd->DrawInstanced(3, 1, 0, 0);
+}
+
+// ===========================================================================
+// W2-C7 LS-05a: フォグ V2（volumetricFog.version=2）。V1 の経路・.cso・定数バッファには 1 バイトも触れない。
+//   3D テクスチャは 3 枚（スライス数 Z、160x90xZ の RGBA16F）:
+//     X       … 散乱の出力（CSScatter）→ 時間フィルタが読む → 積分の出力（CSIntegrate）。X は時間フィルタの後は読まれないので別名で使い回せる。
+//     H0 / H1 … 履歴のピンポン（前 = 再投影で読む / 次 = 時間フィルタが書く）。同じテクスチャを読みながら書かない
+//               （隣のタイルの書き込みの有無で結果が変わる非決定を避ける。D3D12 は 1 つのサブリソースを SRV と UAV で同時に張れない）。
+//   バインドレス（ルートシグネチャは CBV b0 / b1 と静的サンプラだけ）。
+// ===========================================================================
+namespace
+{
+
+// shaders/fog/FogV2.hlsli の cbuffer FogV2Params(b1) とバイト単位で一致させること。
+struct FogV2ParamsCB
+{
+    u32 idxA[4];          //   0
+    u32 idxB[4];          //  16
+    u32 idxC[4];          //  32
+    u32 vol[4];           //  48
+    u32 vol2[4];          //  64
+    u32 dims[4];          //  80
+    XMFLOAT4 phaseA;      //  96
+    XMFLOAT4 cloud;       // 112
+    XMFLOAT4 temporal;    // 128
+    XMFLOAT4 ddgi[10];    // 144
+    XMFLOAT4 ddgiBias;    // 304
+    XMFLOAT4X4 staticVP[3];   // 320
+    XMFLOAT4 staticWrap[3];   // 512
+    XMFLOAT4 sh;          // 560
+};
+static_assert(sizeof(FogV2ParamsCB) == 576, "FogV2ParamsCB must match shaders/fog/FogV2.hlsli");
+
+constexpr u32 kV2FlagStbn = 1u, kV2FlagVarClip = 2u, kV2FlagCloud = 4u, kV2FlagAtmos = 8u, kV2FlagDdgi = 16u,
+              kV2FlagStaticCsm = 32u, kV2FlagSkySh = 64u;
+constexpr u32 kNone = VolumetricFogPass::ViewParams::kNoIndex;
+
+// STBN（tools/gen/blue_noise.py の出力。DX10 ヘッダ付き DDS の R8_UNORM Texture2DArray 64x64x32）を読む。失敗なら空。
+std::vector<u8> LoadStbnDds()
+{
+    const std::string path = PathResolver::AssetsDir() + "engine/noise/stbn_scalar_64x64x32.dds";
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return {};
+    std::vector<u8> all((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    constexpr size_t kHeader = 4 + 124 + 20, kBytes = 64u * 64u * 32u;
+    if (all.size() < kHeader + kBytes) return {};
+    auto rd = [&](size_t off) { u32 v; std::memcpy(&v, all.data() + off, 4); return v; };
+    //   DDS_HEADER: dwSize@4 / dwHeight@12 / dwWidth@16 / ddspf.dwFourCC@84。DDS_HEADER_DXT10（@128）: dxgiFormat@128 / arraySize@140。
+    if (rd(0) != 0x20534444u /* 'DDS ' */ || rd(4) != 124u || rd(84) != 0x30315844u /* 'DX10' */) return {};
+    if (rd(12) != 64u || rd(16) != 64u) return {};
+    if (rd(128) != static_cast<u32>(DXGI_FORMAT_R8_UNORM) || rd(140) != 32u) return {};
+    return std::vector<u8>(all.begin() + static_cast<std::ptrdiff_t>(kHeader),
+                           all.begin() + static_cast<std::ptrdiff_t>(kHeader + kBytes));
+}
+
+} // namespace
+
+VolumetricFogPass::VolumetricFogPass() = default;
+VolumetricFogPass::~VolumetricFogPass() = default;
+
+bool VolumetricFogPass::CreateV2Pipelines(GraphicsDevice& device)
+{
+    if (m_v2PsoScatter && m_v2PsoTemporal && m_v2PsoIntegrate && m_v2PsoSh) return true;
+    if (m_v2PsoFailed) return false;
+    auto* dev = device.GetDevice();
+    try
+    {
+        if (!m_v2RS)
+        {
+            D3D12_ROOT_PARAMETER params[2]{};
+            for (u32 i = 0; i < 2; ++i)
+            {
+                params[i].ParameterType             = D3D12_ROOT_PARAMETER_TYPE_CBV;
+                params[i].Descriptor.ShaderRegister = i;   // b0 = FogParams / b1 = FogV2Params
+                params[i].ShaderVisibility          = D3D12_SHADER_VISIBILITY_ALL;
+            }
+            D3D12_STATIC_SAMPLER_DESC samp[2]{};
+            samp[0].Filter           = D3D12_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;   // s0: 影の比較（バイリニア = 2x2 PCF）
+            samp[0].AddressU = samp[0].AddressV = samp[0].AddressW = D3D12_TEXTURE_ADDRESS_MODE_BORDER;
+            samp[0].ComparisonFunc   = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+            samp[0].BorderColor      = D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE;
+            samp[0].MaxLOD           = D3D12_FLOAT32_MAX;
+            samp[0].ShaderRegister   = 0;
+            samp[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+            samp[1].Filter           = D3D12_FILTER_MIN_MAG_MIP_LINEAR;                    // s1: LINEAR CLAMP
+            samp[1].AddressU = samp[1].AddressV = samp[1].AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+            samp[1].ComparisonFunc   = D3D12_COMPARISON_FUNC_NEVER;
+            samp[1].BorderColor      = D3D12_STATIC_BORDER_COLOR_TRANSPARENT_BLACK;
+            samp[1].MaxLOD           = D3D12_FLOAT32_MAX;
+            samp[1].ShaderRegister   = 1;
+            samp[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+            D3D12_ROOT_SIGNATURE_DESC desc{};
+            desc.NumParameters     = _countof(params);
+            desc.pParameters       = params;
+            desc.NumStaticSamplers = _countof(samp);
+            desc.pStaticSamplers   = samp;
+            desc.Flags             = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
+            Microsoft::WRL::ComPtr<ID3DBlob> serialized, error;
+            ThrowIfFailed(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &error));
+            ThrowIfFailed(dev->CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(),
+                                                   IID_PPV_ARGS(&m_v2RS)));
+        }
+        auto makeCS = [&](const wchar_t* cso, Microsoft::WRL::ComPtr<ID3D12PipelineState>& out)
+        {
+            auto bc = ShaderCompiler::LoadFromFile(m_shaderDir + cso);
+            D3D12_COMPUTE_PIPELINE_STATE_DESC pso{};
+            pso.pRootSignature = m_v2RS.Get();
+            pso.CS = { bc.GetData(), bc.GetSize() };
+            ThrowIfFailed(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&out)));
+        };
+        makeCS(L"FogScatterV2_CS.cso",   m_v2PsoScatter);
+        makeCS(L"FogTemporalV2_CS.cso",  m_v2PsoTemporal);
+        makeCS(L"FogIntegrateV2_CS.cso", m_v2PsoIntegrate);
+        makeCS(L"FogSkyShV2_CS.cso",     m_v2PsoSh);
+    }
+    catch (const std::exception& e)
+    {
+        Logger::Warn("VolumetricFogPass: フォグ V2 のシェーダを用意できませんでした（{}）。V1 の経路へ戻します", e.what());
+        m_v2PsoScatter.Reset(); m_v2PsoTemporal.Reset(); m_v2PsoIntegrate.Reset(); m_v2PsoSh.Reset();
+        m_v2PsoFailed = true;
+        return false;
+    }
+    return true;
+}
+
+bool VolumetricFogPass::EnsureV2(GraphicsDevice& device, u32 sliceCount, ID3D12GraphicsCommandList* cmd)
+{
+    if (!CreateV2Pipelines(device)) return false;
+    if (m_v2Block[0] == DescriptorHeap::kInvalidIndex || m_v2Block[1] == DescriptorHeap::kInvalidIndex) return false;
+    sliceCount = (std::min)((std::max)(sliceCount, 8u), 128u);
+    auto* dev = device.GetDevice();
+
+    const bool needVolumes = !m_v2X || m_v2Z != sliceCount;
+    if (!needVolumes && m_v2Sh && m_v2StbnTried) return true;
+
+    if (needVolumes)
+    {
+        // 作り直し: 古いテクスチャは GPU が使い終わるまで遅延解放。ディスクリプタは別の世代のブロックへ書く
+        // （飛行中のフレームが読んでいる方は触らない）。
+        const bool regen = (m_v2X != nullptr);
+        if (regen)
+        {
+            DeferredRelease::Defer(std::move(m_v2X), nullptr);
+            DeferredRelease::Defer(std::move(m_v2H[0]), nullptr);
+            DeferredRelease::Defer(std::move(m_v2H[1]), nullptr);
+            m_v2Gen ^= 1u;
+        }
+        auto makeVolume = [&](Microsoft::WRL::ComPtr<ID3D12Resource>& out, const wchar_t* name)
+        {
+            D3D12_HEAP_PROPERTIES heap{};
+            heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+            D3D12_RESOURCE_DESC desc{};
+            desc.Dimension        = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+            desc.Width            = kFroxelX;
+            desc.Height           = kFroxelY;
+            desc.DepthOrArraySize = static_cast<UINT16>(sliceCount);
+            desc.MipLevels        = 1;
+            desc.Format           = kVolumeFormat;
+            desc.SampleDesc       = {1, 0};
+            desc.Layout           = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+            desc.Flags            = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+            ThrowIfFailed(dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&out)));
+            out->SetName(name);
+        };
+        makeVolume(m_v2X,    L"FogV2Scatter");
+        makeVolume(m_v2H[0], L"FogV2History0");
+        makeVolume(m_v2H[1], L"FogV2History1");
+        m_v2XState = m_v2HState[0] = m_v2HState[1] = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        m_v2Z = sliceCount;
+        m_v2Warmup = 2;
+        m_v2Cur = 0;
+
+        D3D12_SHADER_RESOURCE_VIEW_DESC s{};
+        s.Format = kVolumeFormat; s.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
+        s.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        s.Texture3D.MipLevels = 1;
+        D3D12_UNORDERED_ACCESS_VIEW_DESC u{};
+        u.Format = kVolumeFormat; u.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+        u.Texture3D.WSize = sliceCount;
+        ID3D12Resource* vols[3] = { m_v2X.Get(), m_v2H[0].Get(), m_v2H[1].Get() };
+        const u32 b = m_v2Block[m_v2Gen];
+        for (u32 i = 0; i < 3; ++i)
+        {
+            dev->CreateShaderResourceView(vols[i], &s, m_srvHeap->GetCpuHandle(b + i * 2));
+            dev->CreateUnorderedAccessView(vols[i], nullptr, &u, m_srvHeap->GetCpuHandle(b + i * 2 + 1));
+        }
+        const double mib = 3.0 * kFroxelX * kFroxelY * sliceCount * 8.0 / (1024.0 * 1024.0);
+        Logger::Info("VolumetricFogPass: フォグ V2 のボリュームを確保しました（{}x{}x{} x3 = {:.1f} MiB）", kFroxelX, kFroxelY, sliceCount, mib);
+    }
+
+    // 空の SH（64B。RWByteAddressBuffer + 生の SRV）と STBN は 1 度だけ作る。
+    if (!m_v2Sh)
+    {
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC d{};
+        d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; d.Width = 64; d.Height = 1; d.DepthOrArraySize = 1; d.MipLevels = 1;
+        d.SampleDesc = {1, 0}; d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR; d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        ThrowIfFailed(dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr,
+                                                   IID_PPV_ARGS(&m_v2Sh)));
+        m_v2Sh->SetName(L"FogV2SkySh");
+        m_v2ShState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    }
+    if (!m_v2StbnTried && cmd)
+    {
+        m_v2StbnTried = true;
+        const std::vector<u8> data = LoadStbnDds();
+        if (!data.empty())
+        {
+            D3D12_RESOURCE_DESC d{};
+            d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; d.Width = 64; d.Height = 64; d.DepthOrArraySize = 32; d.MipLevels = 1;
+            d.Format = DXGI_FORMAT_R8_UNORM; d.SampleDesc = {1, 0}; d.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+            std::vector<D3D12_SUBRESOURCE_DATA> sub(32);
+            for (u32 i = 0; i < 32; ++i)
+            {
+                sub[i].pData = data.data() + static_cast<size_t>(i) * 4096u;
+                sub[i].RowPitch = 64;
+                sub[i].SlicePitch = 4096;
+            }
+            m_v2Stbn = std::make_unique<Texture>();
+            m_v2Stbn->Initialize(device, cmd, d, sub.data(), 32);
+            m_v2Stbn->FinishUpload();
+            // 計算から引くので PIXEL に NON_PIXEL を足した読み取り状態に置く（以後ずっとこの状態）
+            D3D12_RESOURCE_BARRIER b{};
+            b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            b.Transition.pResource = m_v2Stbn->GetResource();
+            b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            b.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            b.Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            cmd->ResourceBarrier(1, &b);
+            m_v2StbnReady = true;
+        }
+        else
+            Logger::Warn("VolumetricFogPass: STBN（assets/engine/noise/stbn_scalar_64x64x32.dds）を読めません。stbnJitter は Halton のジッタのままです");
+    }
+    // 世代ごとのディスクリプタ（SH / STBN）。
+    {
+        const u32 b = m_v2Block[m_v2Gen];
+        D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+        sv.Format = DXGI_FORMAT_R32_TYPELESS; sv.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+        sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        sv.Buffer.NumElements = 16; sv.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+        dev->CreateShaderResourceView(m_v2Sh.Get(), &sv, m_srvHeap->GetCpuHandle(b + 7));
+        D3D12_UNORDERED_ACCESS_VIEW_DESC uv{};
+        uv.Format = DXGI_FORMAT_R32_TYPELESS; uv.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+        uv.Buffer.NumElements = 16; uv.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+        dev->CreateUnorderedAccessView(m_v2Sh.Get(), nullptr, &uv, m_srvHeap->GetCpuHandle(b + 8));
+        if (m_v2Stbn) m_v2Stbn->CreateArraySRV(device, m_srvHeap->GetCpuHandle(b + 6));
+    }
+    return true;
+}
+
+D3D12_GPU_DESCRIPTOR_HANDLE VolumetricFogPass::IntegratedSrvGpu() const
+{
+    if (m_v2Active && m_srvHeap) return m_srvHeap->GetGpuHandle(m_v2Block[m_v2Gen] + 0);
+    if (m_srvHeap && m_srvBlock != DescriptorHeap::kInvalidIndex) return m_srvHeap->GetGpuHandle(m_srvBlock + 6);
+    return {};
+}
+
+u32 VolumetricFogPass::IntegratedSrvIndex() const
+{
+    if (m_v2Active) return m_v2Block[m_v2Gen] + 0;
+    if (m_integrated && m_srvBlock != DescriptorHeap::kInvalidIndex) return m_srvBlock + 6;
+    return DescriptorHeap::kInvalidIndex;
+}
+
+u64 VolumetricFogPass::V2VolumeBytes() const
+{
+    return m_v2X ? 3ull * kFroxelX * kFroxelY * m_v2Z * 8ull : 0ull;
+}
+
+void VolumetricFogPass::BuildVolumesV2(ID3D12GraphicsCommandList* cmd, GraphicsDevice& device,
+                                       const VolumetricFogSettings& s, const ViewParams& v, u32 frameIndex)
+{
+    (void)device;
+    const u32 Z    = m_v2Z;
+    const u32 prev = 1u - m_v2Cur;   // 履歴（前）
+    const u32 next = m_v2Cur;        // 履歴（次）
+    const u32 blk  = m_v2Block[m_v2Gen];
+
+    // --- b0（FogParams。V1 と同じ配置）---
+    FogParamsCB cb{};
+    XMStoreFloat4x4(&cb.invView, XMMatrixTranspose(XMMatrixInverse(nullptr, v.view)));
+    XMStoreFloat4x4(&cb.prevViewProj, XMMatrixTranspose(v.prevViewProj));
+    for (u32 i = 0; i < 4; ++i)
+    {
+        XMMATRIX c = v.cascadeViewProj ? XMLoadFloat4x4(&v.cascadeViewProj[i]) : XMMatrixIdentity();
+        XMStoreFloat4x4(&cb.cascadeViewProj[i], XMMatrixTranspose(c));
+    }
+    cb.cascadeSplits = v.cascadeSplits;
+    cb.shadowParams  = v.shadowParams;
+    const float fogFar = (std::max)(s.distance, 1.0f);
+    cb.cameraPos  = v.cameraPos;
+    cb.fogFar     = fogFar;
+    cb.sunDir     = v.sunDir;
+    cb.depthPower = (std::min)((std::max)(s.depthDistribution, 1.0f), 4.0f);
+    cb.sunColor   = v.sunColor;
+    cb.anisotropy = (std::min)((std::max)(s.anisotropy, -0.9f), 0.9f);   // V2 のシェーダは位相関数に使わない（HG + Draine）
+    cb.albedo     = s.albedo;
+    cb.density    = (std::max)(s.density, 0.0f);
+    cb.ambient    = s.ambient;
+    cb.heightFalloff = (std::max)(s.heightFalloff, 0.0f);
+
+    const bool temporalOn = s.temporal;
+    const bool resetHist  = v.deterministic || m_v2Warmup > 0 || !temporalOn;
+    const u64  frame      = v.deterministic ? 0u : m_frameCounter;
+    if (temporalOn)
+    {
+        const u32 j = static_cast<u32>(frame % 16) + 1;   // 決定論の撮影は位相 0 に固定される
+        cb.jitter = {Halton(j, 2) - 0.5f, Halton(j, 3) - 0.5f, Halton(j, 5) - 0.5f, 1.0f};
+    }
+    else
+        cb.jitter = {0.0f, 0.0f, 0.0f, 1.0f};
+    cb.jitter.w = 1.0f;   // V2 の時間フィルタの比率は FogV2Params の temporal を読む
+    cb.misc = {s.heightRef, s.extendBeyondRange ? 1.0f : 0.0f, static_cast<float>(s.debugMode), (std::max)(s.sunIntensity, 0.0f)};
+    cb.projParams = {1.0f / ((v.proj11 != 0.0f) ? v.proj11 : 1.0f), 1.0f / ((v.proj22 != 0.0f) ? v.proj22 : 1.0f),
+                     v.spotShadowTexel, v.pointShadowNear};
+    cb.clusterParams = v.clusterParams;
+    cb.clusterGrid   = v.clusterGrid;
+    if (!s.lightScattering) cb.clusterGrid.w = 0.0f;
+    cb.lightCounts = {static_cast<float>(v.numLights), static_cast<float>(v.maxPerCluster), v.physicalUnits ? 1.0f : 0.0f, 0.0f};
+    for (u32 i = 0; i < 4; ++i)
+    {
+        if (v.spotShadowMatrixTransposed) cb.spotShadowMatrix[i] = v.spotShadowMatrixTransposed[i];
+        else                              XMStoreFloat4x4(&cb.spotShadowMatrix[i], XMMatrixIdentity());
+    }
+    cb.rect     = {static_cast<float>(v.vpLeft), static_cast<float>(v.vpTop), static_cast<float>(v.vpW), static_cast<float>(v.vpH)};
+    cb.depthLin = {v.nearZ, v.farZ, 0.0f, 0.0f};
+    // 大気が ON のとき extendBeyondRange は自動で切る（遠景は AP に任せる。二重に霞まない）
+    if (s.extendBeyondRange && !v.atmosphereOn)
+    {
+        const float iso = 1.0f / (4.0f * 3.14159265359f);
+        cb.extend = {(s.ambient.x + v.sunColor.x * cb.misc.w) * iso * s.albedo.x,
+                     (s.ambient.y + v.sunColor.y * cb.misc.w) * iso * s.albedo.y,
+                     (s.ambient.z + v.sunColor.z * cb.misc.w) * iso * s.albedo.z, cb.density};
+    }
+    else cb.extend = {0.0f, 0.0f, 0.0f, 0.0f};
+    m_fogCB->Update(&cb, sizeof(cb), frameIndex);
+
+    // --- 時間フィルタの混ぜ率: 太陽が 0.5° 以上動いた / 色が 5% 以上変わったら 4 フレームだけ 0.5 ---
+    {
+        if (m_haveLastSun)
+        {
+            const XMVECTOR a = XMVector3Normalize(XMLoadFloat3(&v.sunDir));
+            const XMVECTOR b = XMVector3Normalize(XMLoadFloat3(&m_lastSunDir));
+            const float c = (std::min)((std::max)(XMVectorGetX(XMVector3Dot(a, b)), -1.0f), 1.0f);
+            const float ang = std::acos(c) * 180.0f / 3.14159265f;
+            const XMVECTOR c0 = XMLoadFloat3(&m_lastSunColor), c1 = XMLoadFloat3(&v.sunColor);
+            const float denom = (std::max)(XMVectorGetX(XMVector3Length(c0)), 1.0e-4f);
+            const float dc = XMVectorGetX(XMVector3Length(XMVectorSubtract(c1, c0))) / denom;
+            if (ang >= fogmath::kSunMoveDegrees || dc >= fogmath::kSunColorChange)
+                m_v2Burst = static_cast<u32>(fogmath::kTemporalBurstFrames);
+        }
+        m_lastSunDir = v.sunDir; m_lastSunColor = v.sunColor; m_haveLastSun = true;
+    }
+    float blendBase = (std::min)((std::max)(s.temporalBlend, 0.01f), 1.0f);
+    if (s.varianceClip) blendBase = (std::min)(blendBase, 0.05f);   // 分散クリップがあるので履歴を長く効かせてよい（Epic 0.05）
+    const float alpha = resetHist ? 1.0f : fogmath::TemporalBlend(blendBase, static_cast<int>(m_v2Burst));
+
+    // --- b1（FogV2Params）---
+    const bool skyShOn = s.ambientMode >= 1 && v.skyCubeSrvIndex != kNone;
+    FogV2ParamsCB c2{};
+    const bool staticOn = v.staticCsmValid && v.csmStaticSrvIndex != kNone;
+    c2.idxA[0] = v.csmSrvIndex; c2.idxA[1] = staticOn ? v.csmStaticSrvIndex : kNone;
+    c2.idxA[2] = v.clusterSrvIndex; c2.idxA[3] = v.punctualSrvIndex;
+    const bool cloudOn = s.cloudShadow && v.cloudShadowSrvIndex != kNone && v.atmosphereSrvBase != kNone;
+    c2.idxB[0] = cloudOn ? v.cloudShadowSrvIndex : kNone;
+    const bool stbnOn = s.stbnJitter && temporalOn && m_v2StbnReady;
+    c2.idxB[1] = stbnOn ? blk + 6 : kNone;
+    c2.idxB[2] = skyShOn ? blk + 7 : kNone;
+    c2.idxB[3] = v.atmosphereSrvBase;
+    const bool ddgiOn = s.ambientMode == 2 && v.ddgiActive && v.ddgiIrradianceIndex != kNone
+                     && v.ddgiDistanceIndex != kNone && v.ddgiProbeDataIndex != kNone;
+    c2.idxC[0] = v.ddgiIrradianceIndex; c2.idxC[1] = v.ddgiDistanceIndex; c2.idxC[2] = v.ddgiProbeDataIndex; c2.idxC[3] = 0;
+    c2.vol[0] = blk + 1;                        // X の UAV
+    c2.vol[1] = blk + 0;                        // X の SRV
+    c2.vol[2] = blk + 2 + 2 * prev;             // 履歴（前）の SRV
+    c2.vol[3] = blk + 3 + 2 * next;             // 履歴（次）の UAV
+    c2.vol2[0] = blk + 2 + 2 * next;            // 履歴（次）の SRV
+    c2.vol2[1] = v.skyCubeSrvIndex;
+    c2.vol2[2] = blk + 8;                       // SH の UAV
+    u32 flags = 0;
+    if (stbnOn) flags |= kV2FlagStbn;
+    if (s.varianceClip) flags |= kV2FlagVarClip;
+    if (cloudOn) flags |= kV2FlagCloud;
+    if (v.atmosphereOn && v.atmosphereSrvBase != kNone) flags |= kV2FlagAtmos;
+    if (ddgiOn) flags |= kV2FlagDdgi;
+    if (staticOn) flags |= kV2FlagStaticCsm;
+    if (skyShOn) flags |= kV2FlagSkySh;
+    c2.dims[0] = Z; c2.dims[1] = static_cast<u32>(frame & 0xFFFFFFFFu); c2.dims[2] = flags;
+    c2.dims[3] = static_cast<u32>((std::min)((std::max)(s.ambientMode, 0), 2));
+    const fogmath::MiePhaseParams ph = fogmath::MiePhaseFromDiameter(s.dropletDiameterUm);
+    c2.phaseA = {ph.gHg, ph.gD, ph.alpha, ph.w};
+    c2.cloud = {v.cloudBaseKm, v.cloudThickKm, v.cloudShadowStrength, 0.0f};
+    c2.temporal = {alpha, 1.25f, resetHist ? 1.0f : 0.0f, 0.0f};
+    for (u32 i = 0; i < 10; ++i) c2.ddgi[i] = v.ddgi[i];
+    c2.ddgiBias = {v.ddgiViewBias, v.ddgiNormalBias, v.skyIblIntensity, v.ddgiUnitScale};
+    for (u32 i = 0; i < 3; ++i)
+    {
+        XMStoreFloat4x4(&c2.staticVP[i], XMMatrixTranspose(XMLoadFloat4x4(&v.staticViewProj[i])));
+        c2.staticWrap[i] = v.staticWrap[i];
+    }
+    c2.sh = {v.skyCubeMip, 0.0f, 0.0f, 0.0f};
+    m_fogCBV2->Update(&c2, sizeof(c2), frameIndex);
+
+    // --- バリア: 外部のリソース（影 / 雲の影 / DDGI / 空キューブ）は計算から読むので NON_PIXEL を足す ---
+    auto externalBarriers = [&](bool toCompute)
+    {
+        D3D12_RESOURCE_BARRIER b[8]{};
+        u32 n = 0;
+        for (u32 i = 0; i < v.extraCount; ++i)
+        {
+            const auto& e = v.extra[i];
+            if (!e.res || (e.state & D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) continue;
+            b[n].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            b[n].Transition.pResource = e.res;
+            b[n].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            b[n].Transition.StateBefore = toCompute ? e.state : (e.state | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            b[n].Transition.StateAfter  = toCompute ? (e.state | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) : e.state;
+            ++n;
+        }
+        if (n) cmd->ResourceBarrier(n, b);
+    };
+    externalBarriers(true);
+
+    constexpr u32 kGx = (kFroxelX + 7) / 8;
+    constexpr u32 kGy = (kFroxelY + 7) / 8;
+    cmd->SetComputeRootSignature(m_v2RS.Get());
+    cmd->SetComputeRootConstantBufferView(0, m_fogCB->GetGpuAddress(frameIndex));
+    cmd->SetComputeRootConstantBufferView(1, m_fogCBV2->GetGpuAddress(frameIndex));
+
+    // ① 空の SH L1（ambientMode >= 1）
+    if (skyShOn)
+    {
+        Transition(cmd, m_v2Sh.Get(), m_v2ShState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        cmd->SetPipelineState(m_v2PsoSh.Get());
+        cmd->Dispatch(1, 1, 1);
+        Transition(cmd, m_v2Sh.Get(), m_v2ShState, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    }
+    // ② 注入 + 散乱（X へ書く）
+    Transition(cmd, m_v2X.Get(), m_v2XState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    cmd->SetPipelineState(m_v2PsoScatter.Get());
+    cmd->Dispatch(kGx, kGy, Z);
+    // ③ 時間フィルタ（X の 3x3x3 近傍へ履歴（前）をクリップ → 履歴（次））
+    Transition(cmd, m_v2X.Get(), m_v2XState, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    Transition(cmd, m_v2H[prev].Get(), m_v2HState[prev], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    Transition(cmd, m_v2H[next].Get(), m_v2HState[next], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    cmd->SetPipelineState(m_v2PsoTemporal.Get());
+    cmd->Dispatch(kGx, kGy, 1);
+    // ④ Z 積分（履歴（次）を読んで X へ書く）
+    Transition(cmd, m_v2H[next].Get(), m_v2HState[next], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    Transition(cmd, m_v2X.Get(), m_v2XState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    cmd->SetPipelineState(m_v2PsoIntegrate.Get());
+    cmd->Dispatch(kGx, kGy, 1);
+    Transition(cmd, m_v2X.Get(), m_v2XState,
+               D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+    externalBarriers(false);
+
+    m_v2Cur = prev;            // 次のフレームでは今の「次」が「前」になる
+    ++m_frameCounter;
+    if (m_v2Warmup > 0) --m_v2Warmup;
+    if (m_v2Burst > 0) --m_v2Burst;
+    m_v2Active = true;
+    // 3D テクスチャの読み書き（froxel 全体 1 回 = 1。時間フィルタの暈は 10x10 / 8x8 = 1.5625 倍で読む）
+    m_v2Stats.texWrites = 3.0f;                       // 散乱 / 履歴（次）/ 積分
+    m_v2Stats.texReads  = 1.5625f + 1.0f + 1.0f;      // 近傍の暈 / 履歴の再投影 / 積分の読み
+    m_v2Stats.slices = Z; m_v2Stats.varianceClip = s.varianceClip; m_v2Stats.stbn = stbnOn;
+    m_v2Stats.burstLeft = m_v2Burst; m_v2Stats.historyReset = resetHist;
 }
 
 } // namespace dx12e

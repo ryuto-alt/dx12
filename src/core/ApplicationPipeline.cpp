@@ -1127,11 +1127,16 @@ static bool BuildEpicCsmPsos(ID3D12RootSignature* rootSig, GraphicsDevice& gdev,
     return true;
 }
 
+static bool s_epicCsmSceneV2 = false;   // W2-C6: UpdateEpicCsm が毎フレーム書く（RenderBackendExt.h の形は変えない）
+bool AppAccess::EpicCsmSceneV2() { return s_epicCsmSceneV2; }
+
 void AppAccess::UpdateEpicCsm(Application& app)
 {
+    s_epicCsmSceneV2 = false;
     if (!app.m_scene || !app.m_commandQueue || !app.m_graphicsDevice || !app.m_rootSignature) return;
     const ShadowPcssSettings& pc = app.m_scene->GetShadowPcssSettings();
-    const bool want = pc.epicDynamicCsm;
+    // W2-C6: High の構成（staticCacheMode=2）は shadingRevision=2 のシーンだけ。V1 のシーンは旧経路（D32 x4 の PCF）のまま。
+    const bool want = epiccsm::DynamicCsmWanted(pc.epicDynamicCsm, pc.staticCacheMode, app.m_scene->GetShadingSettings().shadingRevision);
     if (!want && !(app.m_backendExt && app.m_backendExt->epicCsm.active)) return;   // 既定: 何もしない
     if (!app.m_backendExt) app.m_backendExt.reset(new RenderBackendExt());
     EpicCsmState& st = app.m_backendExt->epicCsm;
@@ -1141,6 +1146,7 @@ void AppAccess::UpdateEpicCsm(Application& app)
         && s_v2PsoCount[0] > 0 && s_v2PsoCount[1] > 0 && !s_v2Degraded[0] && !s_v2Degraded[1] && !s_v2Degraded[2]
         && (!app.m_water || !app.m_water->IsReady() || app.m_water->V2PsoCount() > 0)
         && (!app.m_foliage || !app.m_foliage->ShadingV2Requested() || app.m_foliage->V2PsoCount() > 0 || app.m_foliage->LayerCount() == 0);
+    s_epicCsmSceneV2 = sceneV2;   // W2-C6: 静的層を主の影として読んでよいか（V2 の PSO が 1 つでも V1 へ縮退していたら読めない）
     const int rev = sceneV2 ? 2 : 1;
     const f32 scale = epiccsm::CasterBiasScale(want, rev, pc.casterBiasScaleV2);
     const epiccsm::CasterBias cb = epiccsm::CasterBiasFor(DXGI_FORMAT_D16_UNORM, scale);
@@ -2165,6 +2171,13 @@ void VramBudgetFrameTick();   // graphics/VramBudget.cpp（C の所有ファイ�
 void AppAccess::BackendFrameTick(Application&)
 {
     VramBudgetFrameTick();
+}
+// CF4（RQ-C16）: Copy キューの転送を Direct キューが GPU 側で待つ（フレームの先頭。CPU は待たない）。
+//   同じ待ちは CommandQueue::ExecuteCommandList でも積まれる（フレーム中に読み込んだ分）。積み済みなら何もしない。
+void UploadRingWaitPendingOnDirect(CommandQueue& direct);   // graphics/UploadRing.cpp（C の所有ファイルへ include を足さないため宣言だけ）
+void AppAccess::WaitUploadPendingOnDirect(Application& app)
+{
+    if (app.m_commandQueue) UploadRingWaitPendingOnDirect(*app.m_commandQueue);
 }
 // ==== lane-C:cf end ====
 
