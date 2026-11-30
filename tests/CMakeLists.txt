@@ -1100,6 +1100,9 @@ if(TARGET Core)
     endif()
     add_test(NAME SplashMaterialTests COMMAND SplashMaterialTests ${DX12_REPO_ROOT})
     set_tests_properties(SplashMaterialTests PROPERTIES TIMEOUT 600)
+    # GPU の増分（<= 0.6ms）の測定は実 GPU を使うので別エントリ・LABELS gpu（昼の CPU ctest に混ぜない）
+    add_test(NAME SplashMaterialGpuTiming COMMAND SplashMaterialTests ${DX12_REPO_ROOT} --gpu-timing)
+    set_tests_properties(SplashMaterialGpuTiming PROPERTIES LABELS gpu TIMEOUT 300 RUN_SERIAL TRUE)
 endif()
 # 起動画面 → エディタの引き継ぎ（W2 BD-B5。core/SplashHandoff.h）: 目標の受け渡し（seqlock）・軌道（単調・C1・補正）・速い経路 / 遅着 / 縮退 / Reduce Motion・
 # リングのフェード。ヘッダオンリー・GPU 不要。

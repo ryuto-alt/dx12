@@ -536,24 +536,33 @@ void Test_GpuCost(const fs::path& root)
 
 int main(int argc, char** argv)
 {
-    if (argc < 2) { std::printf("usage: SplashMaterialTests <repo-root> [--update-golden] [--dump <dir>]\n"); return 2; }
+    if (argc < 2) { std::printf("usage: SplashMaterialTests <repo-root> [--update-golden] [--dump <dir>] [--gpu-timing]\n"); return 2; }
     const fs::path root = argv[1];
     bool update = false;
     fs::path dump;
+    bool gpuTiming = false;
     for (int i = 2; i < argc; ++i)
     {
-        if (std::strcmp(argv[i], "--update-golden") == 0) update = true;
+        if (std::strcmp(argv[i], "--gpu-timing") == 0) gpuTiming = true;
+        else if (std::strcmp(argv[i], "--update-golden") == 0) update = true;
         else if (std::strcmp(argv[i], "--dump") == 0 && i + 1 < argc) dump = argv[++i];
     }
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    Test_Pure();
-    Test_Render(root, update, dump);
-    if (!update)
+    if (gpuTiming)
     {
-        Test_NoFlicker(root);
-        Test_Tiers(root);
-        Test_Hdr(root);
+        // GPU の増分の測定だけ（実 GPU を使うので ctest は別エントリ SplashMaterialGpuTiming・LABELS gpu）
         Test_GpuCost(root);
+    }
+    else
+    {
+        Test_Pure();
+        Test_Render(root, update, dump);
+        if (!update)
+        {
+            Test_NoFlicker(root);
+            Test_Tiers(root);
+            Test_Hdr(root);
+        }
     }
     if (g_fail) { std::printf("SplashMaterialTests: %d 件失敗\n", g_fail); return 1; }
     std::printf("SplashMaterialTests: OK\n");
