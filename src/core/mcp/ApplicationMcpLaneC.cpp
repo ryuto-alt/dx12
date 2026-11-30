@@ -12,6 +12,10 @@
 #include "renderer/QualityPreset.h"
 #include "renderer/QualityPresetPlan.h"
 #include "renderer/CsmStaticCache.h"        // W2-C5
+#include "renderer/ScreenSpaceShadowPass.h" // W2-C4
+#include "renderer/ContactShadowPass.h"
+#include "renderer/RtScreenPass.h"
+#include "graphics/DescriptorHeap.h"
 #include "renderer/ClusterTableLayout.h"
 #include "renderer/ClusteredLightCulling.h"
 #include "graphics/RenderBackendExt.h"
@@ -539,7 +543,21 @@ bool AppAccess::EditorGridOverlayActive(const Application&) { return false; }
 // CF（W2 の副レーン）の MCP / AppAccess の定義はここへ足す（lane-C の外・兄弟。入れ子にしない）。
 // C1 の空の定義（本体は CF の項目が入れる）。
 // C4: 波面方式の画面空間影（RT の画面パスの直後に C1b の RQ-C17 が呼ぶ）。
-void AppAccess::ScreenSpaceShadowRun(Application&, ID3D12GraphicsCommandList*, u32) {}
+//   ContactShadowPass::Generate（mode 1）が預けた入力で、灯ごとに掃いて RGBA8 へ詰める。結果は AfterDepthPrepass の機能
+//   （MakeScreenSpaceShadowFeature）が t11 の差し込み口へ渡す。フォワードが G/B/A を読む条件（t11 == m_contactLocalSrv）もここで揃える。
+//   預けた深度が主ビューの深度でないとき（副ビュー）は何もしない（白＝影なしのまま）。
+void AppAccess::ScreenSpaceShadowRun(Application& app, ID3D12GraphicsCommandList* cmd, u32 /*frameIndex*/)
+{
+    if (!app.m_contactShadowPass || !app.m_srvHeap || !app.m_depthBuffer || app.m_depthSrvIndex == DescriptorHeap::kInvalidIndex) return;
+    ScreenSpaceShadowPass* sss = app.m_contactShadowPass->Sss();
+    if (!sss || !sss->Staged().valid) return;
+    if (sss->Staged().depthSrv.ptr != app.m_srvHeap->GetGpuHandle(app.m_depthSrvIndex).ptr) return;
+    const u32 rtSun = app.m_rtScreenPass ? app.m_rtScreenPass->LastShadowSrv(app.m_perfTotalFrames) : ScreenSpaceShadowPass::kInvalid;
+    GpuMarker::Begin(cmd, app.m_gpuTimer.get(), GpuTimer::ScreenShadow);
+    const u32 srv = sss->Run(cmd, app.m_depthBuffer.Get(), rtSun);
+    GpuMarker::End(cmd, app.m_gpuTimer.get(), GpuTimer::ScreenShadow);
+    if (srv != ScreenSpaceShadowPass::kInvalid) app.m_contactLocalSrv = srv;
+}
 // W2-CF3: 本体は graphics/VramBudget.cpp（C の所有ファイルへ include を足さないため、ここは宣言だけ）。
 nlohmann::json VramBudgetReport();
 // W2-CF5: get/set_frame_latency の返り値（waitable swapchain の最大遅延 N と、待ち / Present の統計）。
