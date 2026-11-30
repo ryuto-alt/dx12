@@ -1,8 +1,8 @@
 #pragma once
 // ReactiveMaskFeature（W2-BD-B2 / PI-03）: TAA v2 / TAAU / DLSS 用のリアクティブマスク（R8）を差分方式で作る IRenderFeature。
 //   BeforeParticles    : シーン色を R11G11B10 の pre へ写す（ReactiveCopy.hlsl）
-//   AfterTranslucent   : post と pre の差から R8 を書き（ReactiveMask.hlsl）、VFX の被覆を MAX で重ねる（vfx::DrawReactiveCoverage）
-//   BeforeTemporal     : TaaPass::SetReactive でマスクと深度の口を渡す（コマンドは記録しない）
+//   BeforeTemporal     : (ポストの中 = PostFX の内数) post と pre の差から R8 を書き（ReactiveMask.hlsl）、VFX の被覆を MAX で重ねる（vfx::DrawReactiveCoverage）
+//                        そのあと TaaPass::SetReactive でマスクと深度の口を渡す
 //   BeforeShadows      : quality>=1 の TAA native のとき、ミップバイアス（mipBiasOffset）を ctx.SetTexMipBias で足す（DLSS のフレームは呼ばない）
 //   生成するのは「TAA / TAAU / DLSS のどれかが有効・主ビュー・粒子（旧系 / UnoFX）が 1 つ以上」のフレームだけ。それ以外はスコープも記録されない。
 //   半透明のメッシュ（sortKey==3）は BeforeParticles より前に描かれるのでマスクに入らない（仕様。docs/API_REFERENCE.md）。

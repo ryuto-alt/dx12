@@ -62,7 +62,7 @@ public:
     const char* Name() const override { return "ReactiveMask"; }
     StageMask Stages() const override
     {
-        return StageBit(Stage::BeforeShadows) | StageBit(Stage::BeforeParticles) | StageBit(Stage::AfterTranslucent) | StageBit(Stage::BeforeTemporal);
+        return StageBit(Stage::BeforeShadows) | StageBit(Stage::BeforeParticles) | StageBit(Stage::BeforeTemporal);
     }
     i32 Priority(Stage s) const override
     {
@@ -82,9 +82,10 @@ public:
         switch (s)
         {
         case Stage::BeforeShadows:    return NativeV2(f);
-        case Stage::BeforeTemporal:   return NativeV2(f);   // TaaPass へ深度とマスクの口を渡す（コマンドなし）
-        case Stage::BeforeParticles:  return true;   // マスクの有効フラグをフレームごとに落とすため常に呼ぶ（記録は Wanted のときだけ）
-        case Stage::AfterTranslucent: return Wanted(f) && m_copyDone;
+        // BeforeTemporal はポストの中（GpuTimer::PostFX の内側）。マスクの書きはここで行い、Reactive を PostFX の内数に収める。
+        // m_maskReady が残っているフレームも呼ぶのは、古いマスクを落とすため（前フレームがマスクのフレームだった次の 1 回だけ）。
+        case Stage::BeforeTemporal:   return NativeV2(f) || m_maskReady || (Wanted(f) && m_copyDone);
+        case Stage::BeforeParticles:  return Wanted(f);   // マスクの要らないフレームは何も記録しない（コスト 0）
         default:                      return false;
         }
     }
@@ -99,16 +100,13 @@ public:
             if (NativeV2(f)) ctx.SetTexMipBias(f.v2.mipBiasOffset);   // primary でなければ無視される
             break;
         case Stage::BeforeTemporal:
-            if (ctx.primary && f.taa)
+            m_maskReady = false;   // 前フレームのマスクを必ず落とす（DLSS/TAAU でも古いマスクを返さない）
+            if (ctx.primary && Wanted(f) && m_copyDone) RecordMask(ctx, f);
+            if (ctx.primary && f.taa && NativeV2(f))
                 f.taa->SetReactive(MaskGpu(), m_maskReady, ctx.depth);   // マスクが無いフレームも深度の口だけは渡す（v2 の CS が深度を読む）
-            m_maskReady = false;
             break;
         case Stage::BeforeParticles:
-            if (ctx.primary) m_maskReady = false;   // フレームごとに必ず落とす（DLSS/TAAU でも古いマスクを返さない）
             if (ctx.primary && Wanted(f)) RecordCopy(ctx);
-            break;
-        case Stage::AfterTranslucent:
-            if (ctx.primary && Wanted(f) && m_copyDone) RecordMask(ctx, f);
             break;
         default: break;
         }

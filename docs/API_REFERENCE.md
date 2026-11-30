@@ -1759,7 +1759,7 @@ enum `ParticleKind`: Glow/Fire/Smoke/Spark/Magic/Electric/Ring/Star ／ `Particl
 | Lua `taa.v2.get(name)` / `set(name, v)` / `setMany{}` / `names()` | 項目名は MCP と同じ |
 
 - リアクティブマスクは「TAA（v2）・TAAU・DLSS のどれか有効、主ビュー、粒子（旧系）か UnoFX の生きている粒子が 1 つ以上」のフレームだけ作る。それ以外は何も記録しない。
-  `BeforeParticles` でシーン色を R11G11B10 へ写し、`AfterTranslucent` で差分から R8 を書く（`d = max_rgb(|post-pre|) / max(max_rgb(post), 0.05)`、`r = saturate(d * reactiveScale)`、しきい値未満は 0、上限は `reactiveMax`。歪みの画素は `reactiveMax`）。
+  `BeforeParticles` でシーン色を R11G11B10 へ写し、ポストの中（`BeforeTemporal`。`GpuTimer::PostFX` の内数）で差分から R8 を書く（`d = max_rgb(|post-pre|) / max(max_rgb(post), 0.05)`、`r = saturate(d * reactiveScale)`、しきい値未満は 0、上限は `reactiveMax`。歪みの画素は `reactiveMax`）。
 - **半透明のメッシュ（`sortKey == 3`）はマスクに入らない**（`BeforeParticles` より前に描かれるため）。この対策は W3 の MH-7 と PI-07 で入れる。
 - DLSS には `pInBiasCurrentColorMask` を渡さない（`pInTransparencyMask` の A/B は W3 の PI-07）。
 - v2 の履歴は自前の RGBA16F 2 枚（a = 安定度）と前の線形深度 R16F 2 枚。カメラのカット・リサイズ・シーンの読み込みで `TaaPass::InvalidateHistory()` が全部捨てる。

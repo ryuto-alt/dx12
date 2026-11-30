@@ -311,7 +311,7 @@ std::vector<u8> RunMask(Gpu& g, const Pipelines& p, const Scene& pre, const Scen
     c->SetComputeRoot32BitConstants(2, 4, sz, 0);
     c->Dispatch((W + 7) / 8, (H + 7) / 8, 1);
     Barrier(c, preTex.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kRead);
-    // AfterTranslucent: マスク
+    // BeforeTemporal: マスク
     Barrier(c, mask.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET);
     c->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
     D3D12_VIEWPORT vp{0, 0, float(W), float(H), 0, 1}; D3D12_RECT sc{0, 0, LONG(W), LONG(H)};
