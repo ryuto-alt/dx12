@@ -5,7 +5,7 @@
   "compareSha256": "589f5d5888b810330528ffe278efa400d69953cbec1a5767584e2379e6ee893c",
   "width": 640,
   "height": 360,
-  "commit": "5dc1fa62",
-  "capturedAt": "2026-11-30T01:13:00.914Z",
-  "deterministicInSession": null
+  "commit": "d82b86e0",
+  "capturedAt": "2026-11-30T01:36:40.619Z",
+  "deterministicInSession": true
 }

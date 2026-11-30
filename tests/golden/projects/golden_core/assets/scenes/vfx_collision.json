@@ -309,16 +309,16 @@
     "temporalBlend": 0.08
   },
   "entities": [
-{"directionalLight":{"ambient":0.0,"color":[0.6,0.68,1.0],"direction":[-0.3,-1.0,0.4],"intensity":0.5},"guid":"3a42c9c81ef94c28","name":"Moon","transform":{"position":[0.0,12.0,0.0],"rotation":[60.0,-20.0,0.0]}},
-{"color":[0.18,0.17,0.16],"guid":"e41e76135716358e","material":{"metallic":0.0,"roughness":0.9},"name":"Ground","primitive":"plane","primitiveSize":30.0,"transform":{"position":[0.0,0.0,0.0]}},
-{"color":[0.42,0.4,0.38],"guid":"3624bce53378a2ed","material":{"metallic":0.0,"roughness":0.85},"name":"Step0","primitive":"box","transform":{"position":[0.0,0.09,0.3],"scale":[4.0,0.18,0.6]}},
-{"color":[0.42,0.4,0.38],"guid":"4deaca2c6ac87b50","material":{"metallic":0.0,"roughness":0.85},"name":"Step1","primitive":"box","transform":{"position":[0.0,0.18,0.9],"scale":[4.0,0.36,0.6]}},
-{"color":[0.42,0.4,0.38],"guid":"9228e431f3baccc4","material":{"metallic":0.0,"roughness":0.85},"name":"Step2","primitive":"box","transform":{"position":[0.0,0.27,1.5],"scale":[4.0,0.54,0.6]}},
-{"color":[0.42,0.4,0.38],"guid":"0002e92d32ca81aa","material":{"metallic":0.0,"roughness":0.85},"name":"Step3","primitive":"box","transform":{"position":[0.0,0.36,2.1],"scale":[4.0,0.72,0.6]}},
-{"color":[0.42,0.4,0.38],"guid":"e23f7d8a819d2ea4","material":{"metallic":0.0,"roughness":0.85},"name":"Step4","primitive":"box","transform":{"position":[0.0,0.45,2.7],"scale":[4.0,0.9,0.6]}},
-{"color":[0.42,0.4,0.38],"guid":"48c587af41961600","material":{"metallic":0.0,"roughness":0.85},"name":"Step5","primitive":"box","transform":{"position":[0.0,0.54,3.3],"scale":[4.0,1.08,0.6]}},
-{"guid":"fc8032f38f8ae7e3","name":"Sparks","transform":{"position":[0.0,2.2,1.2]},"vfx":{"asset":"vfx/p_sparks_stairs.uvfx"}},
-{"guid":"c1403a4d6beca1ec","name":"Dust","transform":{"position":[0.0,0.54,1.8]},"vfx":{"asset":"vfx/p_dust_stairs.uvfx"}},
-{"gridPlane":{"size":20000.0},"guid":"894238611c9a4043","name":"Grid","primitive":"plane","primitiveSize":20000.0,"transform":{"position":[0.0,0.0,0.0]}}
+{"directionalLight":{"ambient":0.0,"color":[0.6,0.68,1.0],"direction":[-0.3,-1.0,0.4],"intensity":0.5},"guid":"39225c23345867be","name":"Moon","transform":{"position":[0.0,12.0,0.0],"rotation":[60.0,-20.0,0.0]}},
+{"color":[0.18,0.17,0.16],"guid":"684f925851429e67","material":{"metallic":0.0,"roughness":0.9},"name":"Ground","primitive":"plane","primitiveSize":30.0,"transform":{"position":[0.0,0.0,0.0]}},
+{"color":[0.42,0.4,0.38],"guid":"6d98903a48539bfa","material":{"metallic":0.0,"roughness":0.85},"name":"Step0","primitive":"box","transform":{"position":[0.0,0.09,0.3],"scale":[4.0,0.18,0.6]}},
+{"color":[0.42,0.4,0.38],"guid":"e9c694eb26d0cc92","material":{"metallic":0.0,"roughness":0.85},"name":"Step1","primitive":"box","transform":{"position":[0.0,0.18,0.9],"scale":[4.0,0.36,0.6]}},
+{"color":[0.42,0.4,0.38],"guid":"714283ebcbf0cbf4","material":{"metallic":0.0,"roughness":0.85},"name":"Step2","primitive":"box","transform":{"position":[0.0,0.27,1.5],"scale":[4.0,0.54,0.6]}},
+{"color":[0.42,0.4,0.38],"guid":"62e15322a2bb40e6","material":{"metallic":0.0,"roughness":0.85},"name":"Step3","primitive":"box","transform":{"position":[0.0,0.36,2.1],"scale":[4.0,0.72,0.6]}},
+{"color":[0.42,0.4,0.38],"guid":"07ae9ad9ad8c7614","material":{"metallic":0.0,"roughness":0.85},"name":"Step4","primitive":"box","transform":{"position":[0.0,0.45,2.7],"scale":[4.0,0.9,0.6]}},
+{"color":[0.42,0.4,0.38],"guid":"dddde0aaaa8f2b28","material":{"metallic":0.0,"roughness":0.85},"name":"Step5","primitive":"box","transform":{"position":[0.0,0.54,3.3],"scale":[4.0,1.08,0.6]}},
+{"guid":"01b8acffefdc84b3","name":"Sparks","transform":{"position":[0.0,2.2,1.2]},"vfx":{"asset":"vfx/p_sparks_stairs.uvfx"}},
+{"guid":"168cdbf9c6411de6","name":"Dust","transform":{"position":[0.0,0.54,1.8]},"vfx":{"asset":"vfx/p_dust_stairs.uvfx"}},
+{"gridPlane":{"size":20000.0},"guid":"5996836a66781a8e","name":"Grid","primitive":"plane","primitiveSize":20000.0,"transform":{"position":[0.0,0.0,0.0]}}
   ]
 }
