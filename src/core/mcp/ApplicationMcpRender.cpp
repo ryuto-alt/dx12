@@ -169,13 +169,18 @@ void Application::RegisterMcpRenderMethods()
                               {"intensity", c.intensity}, {"steps", c.steps},
                               {"maxDistance", c.maxDistance}, {"fadeDistance", c.fadeDistance},
                               {"localLights", c.localLights}, {"localRayLength", c.localRayLength},
+                              // W2-RQ-C18（C4）: LS-03（波面方式）の欄
+                              {"mode", c.mode}, {"ssSamples", c.ssSamples}, {"surfaceThickness", c.surfaceThickness},
+                              {"bilinearThreshold", c.bilinearThreshold}, {"shadowContrast", c.shadowContrast},
+                              {"ignoreEdgePixels", c.ignoreEdgePixels},
                               // ★RT サン影が ON だと t11 スロットを取られて無効になる
                               {"active", (c.enabled || c.localLights) && ScreenSpaceViewSupported()
-                                         && !m_scene->GetRtSettings().shadowEnabled}};
+                                         && (c.mode == 1 || !m_scene->GetRtSettings().shadowEnabled)}};
         });
 
     McpDefine("set_contact_shadow", "bias:any,enabled:any,fadeDistance:any,intensity:any,localLights:any,localRayLength:any,"
-              "maxDistance:any,rayLength:any,steps:any,thickness:any", DX12E_MCP_HANDLER
+              "maxDistance:any,rayLength:any,steps:any,thickness:any,mode:any,ssSamples:any,surfaceThickness:any,bilinearThreshold:any,shadowContrast:any,"
+              "ignoreEdgePixels:any", DX12E_MCP_HANDLER
         {
             auto& c = m_scene->GetContactShadowSettings();
             c.enabled      = params.value("enabled",      c.enabled);
@@ -188,6 +193,13 @@ void Application::RegisterMcpRenderMethods()
             c.fadeDistance = params.value("fadeDistance", c.fadeDistance);
             c.localLights    = params.value("localLights",    c.localLights);
             c.localRayLength = params.value("localRayLength", c.localRayLength);
+            // W2-RQ-C18（C4）: LS-03 の欄。値の解析だけ（範囲はシーン読み込みの丸め SanitizeContactShadow と同じ）。
+            if (params.contains("mode"))              c.mode              = static_cast<int>(McpIntParam(params, "mode", c.mode, 0, 1));
+            if (params.contains("ssSamples"))         c.ssSamples         = static_cast<int>(McpIntParam(params, "ssSamples", c.ssSamples, 8, 256));
+            if (params.contains("surfaceThickness"))  c.surfaceThickness  = McpFloatParam(params, "surfaceThickness", c.surfaceThickness, 0.0001f, 0.5f);
+            if (params.contains("bilinearThreshold")) c.bilinearThreshold = McpFloatParam(params, "bilinearThreshold", c.bilinearThreshold, 0.0f, 1.0f);
+            if (params.contains("shadowContrast"))    c.shadowContrast    = McpFloatParam(params, "shadowContrast", c.shadowContrast, 0.0f, 32.0f);
+            c.ignoreEdgePixels = params.value("ignoreEdgePixels", c.ignoreEdgePixels);
             resp["ok"] = true;
             resp["result"] = {{"applied", true}};
         });
@@ -426,7 +438,8 @@ void Application::RegisterMcpRenderMethods()
                 if      (m == "off")  { t.enabled = false; }
                 else if (m == "taa")  { t.enabled = true; t.upscaler = static_cast<int>(upscale::Kind::Taa); }
                 else if (m == "dlss") { t.enabled = true; t.upscaler = static_cast<int>(upscale::Kind::Dlss); }
-                else throw McpError(McpErr::InvalidParam, "mode は off | taa | dlss", "例: mode:'dlss', quality:'quality'");
+                else if (m == "taau") { t.enabled = true; t.upscaler = static_cast<int>(upscale::Kind::Taau); }   // W2-RQ-C11（BD-B7）: 内蔵 TAAU
+                else throw McpError(McpErr::InvalidParam, "mode は off | taa | dlss | taau", "例: mode:'dlss', quality:'quality' / mode:'taau'");
             }
             if (params.contains("quality"))
             {
@@ -561,6 +574,31 @@ void Application::RegisterMcpRenderMethods()
                                        "時間ディザは TAA 有効時のみ効く"}};
         });
 
+    // W2-RQ-C21（MOD-SH-10）: CSM の静的キャッシュの欄の読み書き（値の解析だけ。ShadowPcssSettings に保存。中身（統計・動作）は C5 が入れる）。
+    //   get_shadow_stats は無いので、ここは get_shadow_pcss の隣に置く。C5 はこのハンドラの結果へ stats を足す。
+    McpDefine("get_shadow_csm|set_shadow_csm", "staticCacheMode:any,staticCacheRes:any,receiverPlaneBias:any,staticCacheDebugFreeze:any", DX12E_MCP_HANDLER
+        {
+            auto& p = m_scene->GetShadowPcssSettings();
+            if (method == "set_shadow_csm")
+            {
+                ShadowPcssSettings np = p;   // 検証で弾かれても半端に書き換えない
+                if (params.contains("staticCacheMode"))
+                    np.staticCacheMode = static_cast<u8>(McpIntParam(params, "staticCacheMode", np.staticCacheMode, 0, 2));
+                if (params.contains("staticCacheRes"))
+                    np.staticCacheRes = static_cast<u16>(McpIntParam(params, "staticCacheRes", np.staticCacheRes, 256, 4096));
+                np.receiverPlaneBias      = params.value("receiverPlaneBias", np.receiverPlaneBias);
+                np.staticCacheDebugFreeze = params.value("staticCacheDebugFreeze", np.staticCacheDebugFreeze);
+                McpUndo().TrackSceneValue(p);
+                p = np;
+            }
+            resp["ok"] = true;
+            resp["result"] = {{"staticCacheMode", p.staticCacheMode},
+                              {"staticCacheRes", p.staticCacheRes},
+                              {"receiverPlaneBias", p.receiverPlaneBias},
+                              {"staticCacheDebugFreeze", p.staticCacheDebugFreeze},
+                              {"applied", method == "set_shadow_csm"}};
+        });
+
     McpDefine("get_dxr|set_dxr", "aoCombineWithSsao:any,aoDenoise:any,aoDenoiseRadius:number,"
               "ddgiEnabled:any,ddgiSpacing:number,ddgiRayLength:number,ddgiHysteresis:number,"
               "ddgiIntensity:number,ddgiProbeCountX:any,ddgiProbeCountY:any,ddgiProbeCountZ:any,"
@@ -569,7 +607,7 @@ void Application::RegisterMcpRenderMethods()
               "aoEnabled:any,aoIntensity:number,aoPower:number,aoRadius:number,"
               "aoRayCount:any,forceBuildTlas:any,maxInstances:any,shadowEnabled:any,"
               "shadowIntensity:number,shadowMaxDistance:number,shadowNormalBias:number,"
-              "shadowSunAngle:number,shadowDenoise:any,reflectionsEnabled:any,reflectionMaxRoughness:number,"
+              "shadowSunAngle:number,shadowDenoise:any,shadowDenoiseV2:any,reflectionsEnabled:any,reflectionMaxRoughness:number,"
               "reflectionMaxDistance:number,reflectionHalfRes:any,reflectionIntensity:number", DX12E_MCP_HANDLER
         {
             // get/set を 1 本のハンドラで捌く（"a|b" 登録）。
@@ -608,6 +646,7 @@ void Application::RegisterMcpRenderMethods()
                 }
                 r.shadowEnabled = params.value("shadowEnabled", r.shadowEnabled);
                 r.shadowDenoise = params.value("shadowDenoise", r.shadowDenoise);
+                r.shadowDenoiseV2 = params.value("shadowDenoiseV2", r.shadowDenoiseV2);   // W2-RQ-C21（CF7）: RT 影のデノイザ V2（hitT を渡す .cso）
                 if (params.contains("shadowSunAngle"))
                     r.shadowSunAngle = McpFloatParam(params, "shadowSunAngle", r.shadowSunAngle, 0.0f, 20.0f);
                 if (params.contains("shadowNormalBias"))
@@ -764,6 +803,7 @@ void Application::RegisterMcpRenderMethods()
                               {"shadowMaxDistance", r.shadowMaxDistance},
                               {"shadowIntensity", r.shadowIntensity},
                               {"shadowDenoise", r.shadowDenoise},
+                              {"shadowDenoiseV2", r.shadowDenoiseV2},
                               {"aoEnabled", r.aoEnabled},
                               {"aoRadius", r.aoRadius},
                               {"aoRayCount", r.aoRayCount},
@@ -843,14 +883,16 @@ nlohmann::json Application::UpscalerJson()
     const TaaSettings* t = m_scene ? &m_scene->GetTaaSettings() : nullptr;
     const bool enabled = t && t->enabled;
     const bool askDlss = enabled && t->upscaler == static_cast<int>(upscale::Kind::Dlss);
+    const bool askTaau = enabled && t->upscaler == static_cast<int>(upscale::Kind::Taau);   // W2-RQ-C11
+    const bool taauOn  = askTaau && AppAccess::TaauWanted(*this);
     std::string why;
     const bool dlssOk = askDlss && DlssWanted(&why);
     const upscale::DlssQuality q = upscale::ClampQuality(t ? t->dlssQuality : 1);
     nlohmann::json j = {
-        {"mode",      !enabled ? "off" : (askDlss ? "dlss" : "taa")},
+        {"mode",      !enabled ? "off" : (askDlss ? "dlss" : (askTaau ? "taau" : "taa"))},
         {"quality",   upscale::QualityName(q)},
         // 実際に今フレーム解決しているもの（DLSS が使えない環境では taa に落ちる）
-        {"effective", !enabled ? "off" : (m_dlssThisFrame ? "dlss" : "taa")},
+        {"effective", !enabled ? "off" : (m_dlssThisFrame ? "dlss" : (taauOn ? "taau" : "taa"))},
         {"renderResolution", {{"width", m_renderW}, {"height", m_renderH}}},
         {"outputResolution", {{"width", m_postW},   {"height", m_postH}}},
         {"renderScaleUsed",  !dlssOk},   // DLSS の間は空間レンダースケール(render_scale)を使わない
@@ -873,6 +915,9 @@ nlohmann::json Application::UpscalerJson()
         d["cameraCuts"]    = m_upscaler->CutCount();   // カメラカットとして履歴を捨てた回数
     }
     if (askDlss && !dlssOk) d["fallbackReason"] = why;
+    // W2-RQ-C11: TAAU（頼んだか / 今動いているか / 内部解像度の比）。TaaPass の TAAU 解決が入るまでは active が false のまま（TAA で描く）。
+    j["taau"] = {{"requested", askTaau}, {"active", taauOn}, {"scale", t ? t->v2.taauScale : 0.67f},
+                 {"resolveCapable", AppAccess::TaauResolveCapable(*this)}};
     j["dlss"] = d;
     j["gpuMs"] = (m_gpuTimer ? m_gpuTimer->GetMs(GpuTimer::Upscale) : 0.0f);
     return j;

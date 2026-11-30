@@ -1022,6 +1022,12 @@ void FillManifestChunk10(ManifestRows& o)
             P("fadeDistance", "number", false, nullptr, nullptr, nullptr, nullptr, "フェードにかける距離(m)。"),
             P("localLights", "bool", false, nullptr, nullptr, nullptr, nullptr, "影付きスポット/ポイント(影スロットの先頭 3 灯)にもコンタクトシャドウを掛ける。既定 false。enabled(太陽)とは独立。RT サン影が ON のときは走らない。"),
             P("localRayLength", "number", false, nullptr, nullptr, nullptr, nullptr, "ローカル光のレイ長(m)。光源方向へ辿る長さ。既定 0.3。伸ばすほどノイズが増える。"),
+            P("mode", "int", false, nullptr, "0", "1", nullptr, "0 = 現行のレイマーチ(既定。絵は変わらない) / 1 = 波面方式 LS-03(RT 影と併用できる)。"),
+            P("ssSamples", "int", false, nullptr, "8", "256", nullptr, "波面方式のサンプル数。既定 60(High は 32)。"),
+            P("surfaceThickness", "number", false, nullptr, "0.0001", "0.5", nullptr, "波面方式の表面の厚み(深度に対する比)。既定 0.005。"),
+            P("bilinearThreshold", "number", false, nullptr, "0", "1", nullptr, "二線形の補間を使う深度差の閾値。既定 0.02。"),
+            P("shadowContrast", "number", false, nullptr, "0", "32", nullptr, "影の締まり。既定 4。"),
+            P("ignoreEdgePixels", "bool", false, nullptr, nullptr, nullptr, nullptr, "画面端の画素の誤った影を無視する。既定 true。"),
         })});
     o.push_back({"set_depth_prepass", M("深度プリパスを単独で走らせる。通常は SSAO / コンタクトシャドウ / TAA / SSR / SSGI / DXR のどれかが要求したときだけ走る。",
         "set depth prepass 深度プリパス単独トグル",
@@ -1039,6 +1045,7 @@ void FillManifestChunk10(ManifestRows& o)
             P("shadowMaxDistance", "number", false, nullptr, nullptr, nullptr, nullptr, "影レイの最大距離(m)。0..100000 にクランプ。既定 0 = 無限。遠景の遮蔽物を追わない分だけ速くなる。"),
             P("shadowIntensity", "number", false, nullptr, nullptr, nullptr, nullptr, "RT 影の強さ。0..1 にクランプ。既定 1(RT 影のみ)。0 で無効、途中の値は CSM とのブレンド(デバッグ用)。"),
             P("shadowDenoise", "bool", false, nullptr, nullptr, nullptr, nullptr, "RT 影の専用デノイザ(時間蓄積 + 半影の幅に比例した空間フィルタ)を使うか。既定 true。false で従来経路(R8 へ直接トレース、TAA だけが平均する)に戻る=ビット一致。G-Buffer と速度が書かれないフレームは自動で従来経路。"),
+            P("shadowDenoiseV2", "bool", false, nullptr, nullptr, nullptr, nullptr, "RT 影のデノイザ V2（hitT を渡す .cso。CF7）。既定 false（V1）。新規シーン（Epic のプロファイル）は true。"),
             P("aoEnabled", "bool", false, nullptr, nullptr, nullptr, nullptr, "RT-AO を使うか(既定 false)。ON の間は SSAO 枠(t8)を RT-AO が埋める。"),
             P("aoRadius", "number", false, nullptr, nullptr, nullptr, nullptr, "半球レイの長さ(m)。0.01..100 にクランプ。既定 1。"),
             P("aoRayCount", "int", false, nullptr, nullptr, nullptr, nullptr, "1px あたりのレイ本数。1..8 にクランプ。既定 2。増やすほど滑らかで重い。"),
@@ -1422,7 +1429,7 @@ void FillManifestChunk12(ManifestRows& o)
         "set upscaler アップスケーラ DLSS DLAA 切替 品質 quality performance upscale",
         "render", "render_setting", "taa", McpEffect::WriteSetting, "any", 10000, true, false,
         "none", "", {
-            P("mode", "enum", false, "off|taa|dlss", nullptr, nullptr, nullptr, "off / taa / dlss。省略で現状維持。"),
+            P("mode", "enum", false, "off|taa|dlss|taau", nullptr, nullptr, nullptr, "off / taa / dlss / taau（エンジン内蔵の時間方向アップスケール。TaaPass の TAAU 解決が入るまでは TAA で描く）。省略で現状維持。"),
             P("quality", "enum", false, "dlaa|quality|balanced|performance", nullptr, nullptr, nullptr, "DLSS の品質モード。dlaa=100% / quality=66.7% / balanced=58% / performance=50%(内部解像度 / 出力)。"),
             P("debugJitterSign", "number", false, nullptr, "-1", "1", nullptr, "検証用(保存しない)。DLSS へ渡すジッタの符号。1(既定)/-1。"),
         })});
@@ -1810,6 +1817,20 @@ void FillGeneratedManifestRows(ManifestRows& o)
             P("frames", "int", false, nullptr, nullptr, nullptr, nullptr, "進めるフレーム数（既定 1、最大 600）。"),
             P("dt", "number", false, nullptr, nullptr, nullptr, nullptr, "1 フレームあたりの秒（既定 1/60。0 より大きく 0.1 以下）。"),
             P("pinRender", "bool", false, nullptr, nullptr, nullptr, nullptr, "描画の時間依存も固定するか（既定: 凍結中なら今の設定、でなければ true）。"),
+        })});
+    o.push_back({"get_shadow_csm", M("CSM の静的キャッシュの設定(staticCacheMode / staticCacheRes / receiverPlaneBias / staticCacheDebugFreeze)を返す。統計は C5 が足す。",
+        "get shadow csm CSM静的キャッシュ設定取得",
+        "render", "render_setting", "shadow_csm", McpEffect::Read, "any", 8000, true, false,
+        "none", "", {
+        })});
+    o.push_back({"set_shadow_csm", M("CSM の静的キャッシュのフィールドを指定分だけ更新する(未指定は現状維持)。値の保存だけで、動作は C5 以降。",
+        "set shadow csm CSM静的キャッシュ設定変更",
+        "render", "render_setting", "shadow_csm", McpEffect::WriteSetting, "any", 8000, true, false,
+        "none", "", {
+            P("staticCacheMode", "int", false, nullptr, "0", "2", nullptr, "静的層の使い方。0 = 無し(従来) / 1 = Epic の静的層 / 2 = High の主の影。"),
+            P("staticCacheRes", "int", false, nullptr, "256", "4096", nullptr, "静的層の 1 カスケードの解像度(正方)。既定 1024。"),
+            P("receiverPlaneBias", "bool", false, nullptr, nullptr, nullptr, nullptr, "受光面の傾きで影の深度バイアスを補正する(V2 のときだけ効く)。既定 true。"),
+            P("staticCacheDebugFreeze", "bool", false, nullptr, nullptr, nullptr, nullptr, "静的キャッシュの更新を凍結する(デバッグ用)。既定 false。"),
         })});
     // ==== lane-C end ====
     // ==== lane-D begin ====

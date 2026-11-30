@@ -7,6 +7,7 @@
 #include "renderer/ShadingV2Math.h"
 #include "renderer/EpicCsm.h"
 #include "graphics/RenderBackendExt.h"
+#include "core/AppAccess.h"
 #include "renderer/VelocityPolicy.h"
 #include "core/GameUiFont.h"
 #include "core/SafeRemove.h"   // 再帰削除の最後の砦（ルート・ホームなどは消さない）
@@ -32,6 +33,7 @@
 #include "core/SequencerHost.h"   // シーケンサー S1b: ポスト / DoF の描画時上書き
 #include "scene/GiMigration.h"   // S5: 新規シーンの既定を GI モード「新」にする
 
+#include <cstring>
 #include <unordered_set>
 #include "core/Profiler.h"
 #include "editor/PostPresets.h"
@@ -1860,7 +1862,7 @@ void Application::RenderSceneMeshes(ID3D12GraphicsCommandList* nativeCmdList, u3
     // 床全体へ半透明の膜を被せず、グリッド表示だけ維持する。
     // グリッドは描画リスト対象外なので従来どおり registry を直接走査（エディタのみ・少数）。
     // ★gizmos:false のスクショ中はグリッドも描かない（エディタ専用のデバッグ描画なので）。
-    if (m_meshPhase != 1 && !isGameView && !McpHidingGizmos())   // 水パスの前（phase 1）は描かない（グリッドは半透明と同じ側 = 水の後）
+    if (m_meshPhase != 1 && !isGameView && !McpHidingGizmos() && !AppAccess::EditorGridOverlayActive(*this))   // W2-RQ-C2: 後段のグリッドを描くときは旧グリッドを描かない。水パスの前（phase 1）は描かない（グリッドは半透明と同じ側 = 水の後）
     {
         for (auto [e, transform, renderer] : renderView.each())
         {
@@ -2864,6 +2866,9 @@ struct Application::PostChainInputs
     u32  hiZSrvIndex          = 0xFFFFFFFFu;   // W05-25: Hi-Z が作られたフレームだけ有効（ステージ ctx 用）
 };
 
+// W2-RQ-C4: 機能登録簿に "EditorIcons" があるか（Render() の初回に決める）
+static bool s_editorIconsFeature = false;
+
 void Application::Render()
 {
     // W05-25: ステージフックの登録簿（初回のフレームで 1 回だけ作る。登録 0 件なら以後のフックは何も記録しない）
@@ -2871,7 +2876,13 @@ void Application::Render()
     {
         m_features.reset(new FeatureRegistry());
         RegisterAllFeatures(*m_features);
+        // W2-RQ-C4: "EditorIcons"（AV A6 の EditorIconsFeature の Name()）が登録されたか。登録時に 1 回だけ調べる（ヘッダは触らない）。
+        s_editorIconsFeature = false;
+        for (u32 st = 0; st < kStageCount && !s_editorIconsFeature; ++st)
+            for (const char* n : m_features->OrderOf(static_cast<Stage>(st)))
+                if (n && std::strcmp(n, "EditorIcons") == 0) { s_editorIconsFeature = true; break; }
     }
+    AppAccess::WaitUploadPendingOnDirect(*this);   // W2-RQ-C16（CF4）: Copy キューの転送を Direct キューが GPU 側で待つ（このフレームのコマンドを積む前。CPU は待たない）
     RenderFrameContext frame{};
     BeginRenderFrame(frame);
     // ★MCP / エディタの遅延コマンド（生成・削除・複製・Undo・シーンロード等）のドレインは
@@ -5039,7 +5050,8 @@ void Application::PrepareFrame(RenderFrameContext& frame)
     //   ジッタ量は ±0.5px 固定（jitterScale は TAA 専用の調整）。
     if (m_dlssThisFrame)  m_taaJitterNdc = m_upscaler->NextJitterNdc(rW, rH, (m_postW > 0) ? m_postW : rW);
     else if (taaActive)   m_taaJitterNdc = m_taaPass->NextJitterNdc(
-        static_cast<u32>(taaCfg.sampleCount), rW, rH, taaCfg.jitterScale);
+        AppAccess::TaauWanted(*this) ? upscale::JitterPhaseCount(rW, (m_postW > 0) ? m_postW : rW)   // W2-RQ-C9: TAAU は DLSS と同じ位相数（8 × (出力/内部)²）
+                                     : static_cast<u32>(taaCfg.sampleCount), rW, rH, taaCfg.jitterScale);
     else                  m_taaJitterNdc = {0.0f, 0.0f};
     const XMFLOAT2 jitterNdc = m_taaJitterNdc;
 
@@ -5990,7 +6002,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     //   先に書いた方が捨てられるだけ（RT 影は接地の遮蔽も正しく拾うので上位互換）。
     const bool useContactShadow = (csCfg.enabled || csCfg.localLights) && m_contactShadowPass
                                 && m_contactShadowPass->IsReady()
-                                && viewSupportsScreenSpace && !useRtShadow;
+                                && viewSupportsScreenSpace && (!useRtShadow || csCfg.mode == 1);   // W2-RQ-C17: mode=1（LS-03）は RT 影と併用できる
     // 雲の影（atmosphere.clouds.enabled && shadows）。深度から世界位置を出して影マスク(t11)に掛けるので深度プリパスが要る。
     // RT 影 / コンタクトシャドウが無いフレームでも、このパスが作る R8 を t11 にする（フォワードのシェーダは無改造）。
     const bool useCloudShadow = primary && viewSupportsScreenSpace && AtmosphereCloudShadowWanted(view);
@@ -6299,6 +6311,8 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             if (rtPass.AoSrv()     != DescriptorHeap::kInvalidIndex) aoSrv = rtPass.AoSrv();
             if (useRtDebug) rtDebugSrv = rtPass.DebugSrv();
         }
+        if (useContactShadow && csCfg.mode == 1)   // W2-RQ-C17: 波面方式の画面空間影（C4。本体は CF。RT の画面パスの直後）
+            AppAccess::ScreenSpaceShadowRun(*this, nativeCmdList, frameIndex);
 
         // --- 雲の影: 影マスク(t11)に、雲層を太陽方向に通した透過率を掛ける ---
         //   RT 影 / コンタクトシャドウの結果(あれば)を読んで掛けた R8 を新しい t11 にする。どちらも無いフレームは白に掛ける。
@@ -7522,6 +7536,11 @@ void Application::RenderPostChain(const PostChainInputs& in, ID3D12Resource*& ou
         // ブルーム / ゴッドレイ / レンズフレア / uber）は出力解像度で走る（ApplyRenderResolution がその寸法で確保済み）。
         // 失敗したフレームは内部解像度の絵のまま後段へ流す（uber が表示矩形へ拡大する＝真っ黒にはしない）。
         u32 pW = rW, pH = rH;
+        if (taaResolve)   // W2-RQ-C10: TAAU は TaaPass が表示解像度へ解決する（DLSS の pW = m_upscaler->OutW() と同じ形）
+        {
+            u32 taauW = 0, taauH = 0;
+            if (AppAccess::TaauWanted(*this) && AppAccess::TaauOutputSize(*this, taauW, taauH)) { pW = taauW; pH = taauH; }
+        }
         if (in.dlssResolveActive && m_upscaler)
         {
             if (m_gpuTimer) GpuMarker::Begin(nativeCmdList, m_gpuTimer.get(), GpuTimer::Upscale);
@@ -8442,6 +8461,7 @@ void Application::RenderViewportOverlays(RenderFrameContext& frame)
     //   選択解除では消せなかったのが元の痛み）。撮り終われば自動で戻る。
     if ((m_engineMode == EngineMode::Editor || iconsWhilePaused) && !m_isGameMode
         && !McpHidingGizmos()
+        && !s_editorIconsFeature   // W2-RQ-C4: EditorIconsFeature（AV A6）が登録されていれば旧アイコン描画は呼ばない
         && (!m_editorCtx || m_editorCtx->vpPrefs.showIcons))   // 帯 > 表示 > ライト・カメラのアイコン
     {
         // ★DSV は張らない。アイコンは DepthEnable=FALSE で深度テストをしないうえ、
