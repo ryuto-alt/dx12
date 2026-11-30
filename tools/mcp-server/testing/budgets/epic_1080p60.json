@@ -972,5 +972,12 @@
     "gameThreadP95Ms": 6,
     "renderRecordP95Ms": 4,
     "editorUiP95Ms": 1.5
+  },
+  "editor": {
+    "overlayGpuMs": 0.3,
+    "overlayLeaves": [
+      "editorOverlay"
+    ],
+    "vramGb": 0.1
   }
 }

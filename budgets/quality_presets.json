@@ -346,6 +346,14 @@
         "renderRecordP95Ms": 4,
         "editorUiP95Ms": 1.5
       },
+      "editor": {
+        "_note": "PP §3.4（オーバーレイの GPU 0.3ms）と §3.3（エディタの VRAM 0.1GB）。ゲームのフレームの外なので列の rows / totalMs には足さない（W2 RQ-M3）。editorUi の CPU は cpu.editorUiP95Ms",
+        "overlayGpuMs": 0.3,
+        "overlayLeaves": [
+          "editorOverlay"
+        ],
+        "vramGb": 0.1
+      },
       "expectedTotalMs": {
         "dlss": 15.4,
         "taau": 14.95
@@ -693,6 +701,14 @@
         "gameThreadP95Ms": 6,
         "renderRecordP95Ms": 4,
         "editorUiP95Ms": 1.5
+      },
+      "editor": {
+        "_note": "PP §3.4（オーバーレイの GPU 0.3ms）と §3.3（エディタの VRAM 0.1GB）。ゲームのフレームの外なので列の rows / totalMs には足さない（W2 RQ-M3）。editorUi の CPU は cpu.editorUiP95Ms",
+        "overlayGpuMs": 0.3,
+        "overlayLeaves": [
+          "editorOverlay"
+        ],
+        "vramGb": 0.1
       },
       "expectedTotalMs": {
         "dlss": 15.4,
@@ -1072,6 +1088,14 @@
         "gameThreadP95Ms": 6,
         "renderRecordP95Ms": 4,
         "editorUiP95Ms": 1.5
+      },
+      "editor": {
+        "_note": "PP §3.4（オーバーレイの GPU 0.3ms）と §3.3（エディタの VRAM 0.1GB）。ゲームのフレームの外なので列の rows / totalMs には足さない（W2 RQ-M3）。editorUi の CPU は cpu.editorUiP95Ms",
+        "overlayGpuMs": 0.3,
+        "overlayLeaves": [
+          "editorOverlay"
+        ],
+        "vramGb": 0.1
       },
       "expectedTotalMs": {
         "dlss": 24.2

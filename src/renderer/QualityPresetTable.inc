@@ -9,6 +9,7 @@
 //   UNO_QP_VFX(preset, emissionMultiplier, maxParticles, vfxSimMs, vfxDrawMs, peakMs)
 //   UNO_QP_VRAM(preset, hasCap, capGb, marginGb, precheckGb)   hasCap=0 のとき capGb は無視（固定上限なし）。実効上限 = min(capGb, 予算 - marginGb)
 //   UNO_QP_DEGRADE(preset, row, text)          行が予算を超えたときの縮退（行ごとに 1 つ。列をまたいで共通）
+//   UNO_QP_EDITOR(preset, overlayGpuMs, vramGb)   エディタだけの上限（列の合計には入らない。editor の無いプリセットは出ない）
 #ifdef UNO_QP_PRESET
 UNO_QP_PRESET(epic_1080p60, "Epic", 60.0, 1920, 1080, 15.5, 16.6)
 UNO_QP_PRESET(high_1080p60, "High", 60.0, 1920, 1080, 15.5, 16.6)
@@ -498,4 +499,9 @@ UNO_QP_DEGRADE(cinematic_1080p30, VfxSim, "放出の倍率を 0.75 にする")
 UNO_QP_DEGRADE(cinematic_1080p30, VfxDraw, "放出の倍率を 0.75 にする")
 UNO_QP_DEGRADE(cinematic_1080p30, VfxVolume, "体積の炎を 64³ にする")
 UNO_QP_DEGRADE(cinematic_1080p30, Upscale, "DLAA をやめて DLSS Quality にする")
+#endif
+#ifdef UNO_QP_EDITOR
+UNO_QP_EDITOR(epic_1080p60, 0.3, 0.1)
+UNO_QP_EDITOR(high_1080p60, 0.3, 0.1)
+UNO_QP_EDITOR(cinematic_1080p30, 0.3, 0.1)
 #endif

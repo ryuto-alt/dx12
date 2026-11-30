@@ -46,6 +46,9 @@
 //                                            precheckGb: 計測の前提確認のしきい値（予算 - 他プロセスの使用量 がこれ未満なら計測を中止）。
 //                                            この 3 つは JSON と .inc の両方へ出す（TS / C++ に 0.6 / 6.5 を書かない）
 //       "cpu": { "gameThreadP95Ms": 6.0, "renderRecordP95Ms": 4.0, "editorUiP95Ms": 1.5 },
+//       "editor": { "overlayGpuMs": 0.3, "overlayLeaves": ["editorOverlay"], "vramGb": 0.1 },
+//                                            任意（W2 RQ-M3。PP §3.4 / §3.3）。エディタだけの上限。列の rows と totalMs には足さない
+//                                            （ゲームのフレームの予算の外）。overlayLeaves 省略時は ["editorOverlay"]。JSON と .inc（UNO_QP_EDITOR）へ出す
 //       "expectedTotalMs": { "dlss": 15.4 }  任意。列の合計（共通の行 + VFX の行 + 列の行）がこの値と 0.05ms 以内で一致しなければ赤
 //     }
 //   }
@@ -178,6 +181,16 @@ export function validate(input) {
       if (!isNum(p.vram.precheckGb) || p.vram.precheckGb <= 0) e(`${w}.vram.precheckGb は正の数`);
     }
     if (!p.cpu || !isNum(p.cpu.gameThreadP95Ms)) e(`${w}.cpu.gameThreadP95Ms`);
+    if (p.editor !== undefined) {
+      const ed = p.editor;
+      if (!ed || typeof ed !== "object" || Array.isArray(ed)) e(`${w}.editor はオブジェクト`);
+      else {
+        if (!isNum(ed.overlayGpuMs) || ed.overlayGpuMs <= 0) e(`${w}.editor.overlayGpuMs は正の数`);
+        if (!isNum(ed.vramGb) || ed.vramGb <= 0) e(`${w}.editor.vramGb は正の数`);
+        if (ed.overlayLeaves !== undefined && (!Array.isArray(ed.overlayLeaves) || !ed.overlayLeaves.length || ed.overlayLeaves.some((l) => typeof l !== "string" || !l)))
+          e(`${w}.editor.overlayLeaves は空でない文字列の配列`);
+      }
+    }
     const structOk = errs.length === errsBefore && Array.isArray(p.rows) && Array.isArray(p.vfx?.rows) && cols && typeof cols === "object";
     if (structOk) {
       for (const [cn, c] of Object.entries(cols)) {
@@ -234,8 +247,11 @@ export function buildBudgetJson(pid, p) {
     },
     vram: { capGb: p.vram.capGb, marginGb: p.vram.marginGb, precheckGb: p.vram.precheckGb, ...(p.vram.totalGb !== undefined ? { totalGb: p.vram.totalGb } : {}) },
     cpu: p.cpu,
+    ...(p.editor ? { editor: { overlayGpuMs: p.editor.overlayGpuMs, overlayLeaves: editorLeaves(p.editor), vramGb: p.editor.vramGb } } : {}),
   };
 }
+
+const editorLeaves = (ed) => (Array.isArray(ed.overlayLeaves) && ed.overlayLeaves.length ? ed.overlayLeaves : ["editorOverlay"]);
 
 const cstr = (s) => JSON.stringify(s);
 const cident = (s) => s.replace(/[^A-Za-z0-9_]/g, "_");
@@ -253,6 +269,7 @@ export function buildInc(input) {
   L.push("//   UNO_QP_VFX(preset, emissionMultiplier, maxParticles, vfxSimMs, vfxDrawMs, peakMs)");
   L.push("//   UNO_QP_VRAM(preset, hasCap, capGb, marginGb, precheckGb)   hasCap=0 のとき capGb は無視（固定上限なし）。実効上限 = min(capGb, 予算 - marginGb)");
   L.push("//   UNO_QP_DEGRADE(preset, row, text)          行が予算を超えたときの縮退（行ごとに 1 つ。列をまたいで共通）");
+  L.push("//   UNO_QP_EDITOR(preset, overlayGpuMs, vramGb)   エディタだけの上限（列の合計には入らない。editor の無いプリセットは出ない）");
   const ifdef = (name, body) => { L.push(`#ifdef ${name}`); body(); L.push("#endif"); };
   const gateId = { gate: "Gate", gateAfterW2BD: "GateAfterW2BD", record: "Record" };
   const entries = Object.entries(input.presets);
@@ -303,6 +320,12 @@ export function buildInc(input) {
       }
     }
   });
+  if (entries.some(([, p]) => p.editor)) {
+    ifdef("UNO_QP_EDITOR", () => {
+      for (const [pid, p] of entries)
+        if (p.editor) L.push(`UNO_QP_EDITOR(${cident(pid)}, ${num(p.editor.overlayGpuMs)}, ${num(p.editor.vramGb)})`);
+    });
+  }
   return L.join("\n") + "\n";
 }
 
@@ -361,6 +384,11 @@ export function checkLeaves(input, leaves, parents = new Set()) {
         else if (!leaves.has(l)) errs.push(`${pid}: 行 ${r.id} の葉 "${l}" が GpuTimer に無い`);
       }
     }
+    if (p.editor)
+      for (const l of editorLeaves(p.editor)) {
+        if (parents.has(l)) errs.push(`${pid}: editor.overlayLeaves の "${l}" は親のスコープ（葉ではない）`);
+        else if (!leaves.has(l)) errs.push(`${pid}: editor.overlayLeaves の葉 "${l}" が GpuTimer に無い`);
+      }
   }
   return [...new Set(errs)];
 }
@@ -388,6 +416,7 @@ export function exampleInput() {
     },
     vram,
     cpu: { gameThreadP95Ms: 6.0, renderRecordP95Ms: 4.0, editorUiP95Ms: 1.5 },
+    editor: { overlayGpuMs: 0.3, vramGb: 0.1 },
   });
   return {
     schema: 1,
@@ -467,7 +496,13 @@ function selfTest() {
   t("vram.marginGb 欠落を検出", has(mut((p) => { delete p.vram.marginGb; }), "marginGb"));
   t("vram.precheckGb 欠落を検出", has(mut((p) => { delete p.vram.precheckGb; }), "precheckGb"));
   t("vram.capGb が undefined を検出", has(mut((p) => { delete p.vram.capGb; }), "capGb"));
-  const lv = new Set(["depthPrepass", "hiZ", "clusterCull", "vgCull", "raytracing", "mainScene", "ddgi", "upscale"]);
+  t("JSON に editor（葉の既定 editorOverlay）", b.editor && b.editor.overlayGpuMs === 0.3 && b.editor.vramGb === 0.1 && b.editor.overlayLeaves.join() === "editorOverlay");
+  t("editor は列の合計に入らない", Math.abs(b.columns.dlss.totalMs - 7.35) < 0.0011 && !b.columns.dlss.rows.some((r) => r.id === "EditorOverlay"));
+  t("inc に UNO_QP_EDITOR", /UNO_QP_EDITOR\(epic_1080p60, 0\.3, 0\.1\)/.test(inc));
+  t("editor の無いプリセットは UNO_QP_EDITOR を出さない", !/#ifdef UNO_QP_EDITOR/.test(generate((() => { const c = structuredClone(ex); for (const p of Object.values(c.presets)) delete p.editor; return c; })()).get("inc")));
+  t("editor.overlayGpuMs 欠落を検出", has(mut((p) => { delete p.editor.overlayGpuMs; }), "editor.overlayGpuMs"));
+  t("editor.overlayLeaves の型違いを検出", has(mut((p) => { p.editor.overlayLeaves = []; }), "editor.overlayLeaves"));
+  const lv = new Set(["depthPrepass", "hiZ", "clusterCull", "vgCull", "raytracing", "mainScene", "ddgi", "upscale", "editorOverlay"]);
   t("葉検査（全部ある）", checkLeaves(ex, lv).length === 0);
   t("親のスコープを指す行は赤", checkLeaves(ex, lv, new Set(["mainScene"])).some((m) => m.includes("親のスコープ") && m.includes("mainScene")));
   lv.delete("ddgi");
