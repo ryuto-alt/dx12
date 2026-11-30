@@ -8,6 +8,7 @@
 #include "core/Window.h"
 #include "graphics/AgilityRuntime.h"
 #include "graphics/DredReport.h"
+#include "graphics/VramBudget.h"
 
 #include <filesystem>
 
@@ -47,6 +48,7 @@ GraphicsDevice::~GraphicsDevice()
 {
     if (m_allocator)
     {
+        VramBudget::Destroy(m_allocator);   // W2-CF3: アロケータを指している予算の問い合わせを先に消す
         m_allocator->Release();
         m_allocator = nullptr;
     }
@@ -254,12 +256,16 @@ void GraphicsDevice::Initialize(Window& /*window*/, const GraphicsDeviceOptions&
         D3D12MA::ALLOCATOR_DESC allocatorDesc{};
         allocatorDesc.pDevice  = m_device.Get();
         allocatorDesc.pAdapter = m_adapter.Get();
-        // F0 は D3D12MA 3.3 の配置の自動変更（タイトなアライメント）を使わない。VRAM の統計・エイリアス・
-        // スコアカードの数字が動くため。有効にするのは F1 で、個別の A/B と VRAM の差分を取ってから。
-        allocatorDesc.Flags    = D3D12MA::ALLOCATOR_FLAG_DONT_USE_TIGHT_ALIGNMENT;
+        // Tight Alignment（D3D12MA 3.3 の配置の自動変更）は既定 OFF（VRAM の統計・エイリアス・スコアカードの数字が動くため）。
+        // W2-CF3: エンジン設定 gpu.tightAlignment（既定 false）/ 環境変数 DX12E_GPU_TIGHT_ALIGNMENT で ON にできる（再起動後に反映）。
+        //   既定を true にするかは W3 の IF が、ON / OFF の VRAM の差とゴールデンの結果を見て決める。
+        const bool tight = VramBudget::TightAlignmentRequested();
+        allocatorDesc.Flags    = tight ? D3D12MA::ALLOCATOR_FLAG_NONE : D3D12MA::ALLOCATOR_FLAG_DONT_USE_TIGHT_ALIGNMENT;
 
         ThrowIfFailed(D3D12MA::CreateAllocator(&allocatorDesc, &m_allocator));
-        Logger::Info("D3D12 Memory Allocator initialized");
+        VramBudget::NoteTightAlignment(tight);
+        VramBudget::Create(m_adapter.Get(), m_device.Get(), m_allocator);   // Active() をここで設定する
+        Logger::Info("D3D12 Memory Allocator initialized (tightAlignment={})", tight);
     }
 
     QueryCapabilities();
