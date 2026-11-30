@@ -1,0 +1,22 @@
+{
+  "name": "vfx2_smoke_column",
+  "project": "tests/golden/projects/golden_core",
+  "scene": "scenes/vfx2_smoke_column.json",
+  "vfxSeek": {
+    "name": "Preset",
+    "t": 3
+  },
+  "camera": {
+    "position": [
+      0,
+      1.8,
+      -6
+    ],
+    "target": [
+      0,
+      1.6,
+      0
+    ]
+  },
+  "note": "W2-DN5: p_smoke_column（6-way 煙の柱）を夜の地面で。粒の時刻は vfxSeek t=3 で決定論にする。"
+}

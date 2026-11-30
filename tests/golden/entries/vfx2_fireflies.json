@@ -1,0 +1,22 @@
+{
+  "name": "vfx2_fireflies",
+  "project": "tests/golden/projects/golden_core",
+  "scene": "scenes/vfx2_fireflies.json",
+  "vfxSeek": {
+    "name": "Preset",
+    "t": 2
+  },
+  "camera": {
+    "position": [
+      0,
+      1.5,
+      -4.5
+    ],
+    "target": [
+      0,
+      1.2,
+      0
+    ]
+  },
+  "note": "W2-DN5: p_fireflies（蛍。加算・ソートなし）を夜の地面で。vfxSeek t=2。"
+}

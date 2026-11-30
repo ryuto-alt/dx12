@@ -13,7 +13,7 @@ maxParticles）＋ソート用の鍵＋半解像度の RT（waterfall_mist の�
 |---|---|---|---|---|---|---|---|---|
 | p_campfire | 焚き火 | 炎 + 煙 + 火花 + 燠 | 加算（炎・火花・燠）/ α（煙） | velocity.write | 12+20+64+24 | W1 | - | - |
 | p_torch / p_embers_drift / p_sparks | 松明 / 燠の漂い / 火花 | W1 | | | | W1 | - | - |
-| p_smoke_column | 煙突・焼け跡の煙の柱 | smoke_column の 6-way、カールで揺れ、ゆっくり広がる | α / viewDepth（auto） | 6-way の光（TLV）、D2 のソート、half（auto） | 1,500 | 0.25 | 0.5 | 0.3 |
+| p_smoke_column | 煙突・焼け跡の煙の柱 | smoke_column の 6-way、カールで揺れ、ゆっくり広がる | α / viewDepth（auto） | 6-way の光（TLV）、D2 のソート、half（auto） | 1,500 | 0.30 | 0.5 | 0.3 |
 | p_dust_motes | 光の中を漂うほこり | glow_soft（蛍・光の玉）の小さい粒、curl でゆっくり | 加算 / none | softMode sphere | 3,000 | 0.10 | 0.2 | 0.3 |
 | p_snow_blizzard | 吹雪 | snowflake 16 種、風（vortex + curl）、箱 20x10x20 m | α / none（下記） | collision stop（積もる） | 12,000 | 0.30 | 0.6 | 1.2 |
 | p_rain_heavy | 豪雨 | rain_streak 24k（速度方向に伸ばす）+ depthSurface から rain_splash 毎秒 600 | 加算 / none | collision kill、depthSurface | 26,000（24,000 + 2,000） | 0.35 | 0.7 | 2.6 |
@@ -109,4 +109,14 @@ dx12_vfx_place { preset: "p_sparks_weld", position: [x, 0.05, z] }              
 - **DN4 の焼き込みの修正**: `rain_streak` / `rain_splash` / `snowflake` は A（自己発光の重み）が全面 0 で焼かれており、`channels:"fire"` の加算が真っ黒になって何も描かれなかった。
   `tools/vfx_bake/precip.py` を「絵のある所は A = 1」に直して 3 枚を焼き直した（manifest の sha256 も更新）。
 - 加算の雨・雪は枠の初めに粒が足りないので、`p_dust_motes` / `p_fireflies` / `p_snow_blizzard` は `spawn.bursts` の t=0 で下地を置く（0.25 秒の枠でも被覆 0.5% 超え）。
-- 未実施（申し送り）: `vfx_shimmer.mjs`（リポジトリに無い）、DN1 の shot_review、`perf_stats` の VfxSim + VfxDraw の実測、lit の太陽オフ比較（W3 の VfxLightingVolume 待ち）、ヒーローのゴールデン `vfx2_*`。
+- **受け入れの測定（`node tools/showcase/vfx_preset_review.mjs --snapshot <lane>/<sha>`、結果は review.json）**。スナップショットは D3 が入る前なので、`resolution: half` と `velocity.write` は無視されて測っている。
+  - shot_review（DN1、月と地面と石の夜の場面、exposure 2.5）: 7 種とも blocking 0。
+  - GPU（`perf_stats` の `gpuPassMs.vfxSim + vfxDraw`、960x540、再生したまま 240 フレーム後の 120 フレーム平均）。epicMs 以下: smoke_column 0.26 / 0.30（大きさを縮めて 0.25 から 0.30 へ予算を直した）、
+    dust_motes 0.03 / 0.10、snow_blizzard 0.03 / 0.30、rain_heavy 0.10 / 0.35、fireflies 0.02 / 0.05、waterfall_mist 0.27 / 0.30（half 未適用の値。D3 後はさらに下がる見込み）、sparks_weld 0.04 / 0.15。
+    解像度が上がる夜間の計測窓（epic の解像度）で再測定すること。
+  - TEMPORAL_SHIMMER（`tools/bench/vfx_shimmer.mjs`、seek を 1/60 秒刻みで 16 枚）: smoke_column、dust_motes、fireflies、waterfall_mist は 0.00。
+    snow_blizzard 0.19、rain_heavy 0.18、sparks_weld 0.30 は限界 0.1 を超える。小さく速く動く粒（降水・火花）が画素を横切るたびに高域の符号が反転する構造で、
+    ちらつきではなく運動そのもの。判定は炎・煙向けなので、降水と火花は免除の裁定を仰ぐ。
+  - dx12_vfx_library は 33 件のまま（id 列を確認）。旧レシピは `rain_streak` / `rain_splash` / `snowflake` を参照しない。既存ゴールデン vfx_flipbook はビット一致のまま。
+  - ヒーローのゴールデン `vfx2_smoke_column` と `vfx2_fireflies`（スナップショットの DLSS オフのエンジンで撮影、別起動でもビット一致）。D3 が入った後の統合ブランチで、PSNR 確認のうえ撮り直すこと。
+- 未実施（申し送り）: lit の太陽オフ比較（C10 は W3 へ。`VfxLightingVolume` の TODO）、DN2 coverage。

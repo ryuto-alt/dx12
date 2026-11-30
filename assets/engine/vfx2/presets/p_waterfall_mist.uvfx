@@ -13,7 +13,7 @@
         { "module": "shape", "kind": "disc", "radius": 1.2 },
         { "module": "velocity", "mode": "direction", "direction": [0, 1, 0], "speed": [0.4, 0.9], "spread": 40 },
         { "module": "lifetime", "range": [10.0, 14.0] },
-        { "module": "size", "start": [1.2, 1.8], "end": [3.5, 4.5] },
+        { "module": "size", "start": [0.9, 1.4], "end": [2.7, 3.4] },
         { "module": "color", "start": [0.86, 0.9, 0.94, 0.45], "end": [0.8, 0.85, 0.9, 0.0], "variation": 0.06 },
         { "module": "rotation", "angle": [0, 0], "rate": [0, 0] }
       ],
