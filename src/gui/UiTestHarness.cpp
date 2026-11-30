@@ -4980,6 +4980,8 @@ const DiagReg kTests[] = {
     { "panel", "play_stop_keeps_undo", "パネル", "Box を作り位置とマテリアルを編集 → Play → Stop → 選択と Undo 履歴が残り、Ctrl+Z を 1 回ずつで全部戻る", uitest::T_PlayStopKeepsUndo },
     { "panel", "asset_rename_keeps_ext", "パネル", "アセットブラウザ: F2 の名前変更で拡張子が残る（初期選択は拡張子の前まで / .glb は Model のまま / 拡張子を変えると確認）", uitest::T_AssetRenameKeepsExt },
     { "panel", "lua_prop_undo", "パネル", "Lua プロパティ: スライダー → Ctrl+Z で戻る / Ctrl+Y で進む / 既定値に戻す → Ctrl+Z 1 回で全部戻る", uitest::T_LuaPropUndo },
+    { "audio", "editor_sfx_background", "音", "UI 効果音（editor バス）: --background では判定の記録だけで Submit 0。play.start / play.stop / 確定のクリックがログに残る。ゲームの StopAllSFX / ResetMixForStop で editor バスは止まらず、Lua の createBus(\"editor\") は拒否される", uitest::T_EditorSfxBackground },
+    { "audio", "editor_sfx_wired", "音", "UI 効果音の結線: 実際の Play → Stop・ビルド成功（モック）で play.start / play.stop / build.ok が editor_sfx_log に記録され Submit は 0。「切」では 0 件", uitest::T_EditorSfxWired },
     // ==== lane-B end ====
     // ==== lane-C begin ====
     { "basic", "create_entity_selects", "基本操作", "新しく作ったエンティティが選択される（W05-21）", uitest::T_CreateEntitySelects },

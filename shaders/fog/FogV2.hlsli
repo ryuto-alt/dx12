@@ -31,7 +31,7 @@ cbuffer FogV2Params : register(b1)
     float4 gV2Cloud;     // x=雲底[km] y=雲の厚さ[km] z=雲の影の強さ w=未使用
     float4 gV2Temporal;  // x=現フレームの比率 y=γ z=履歴を捨てる(1/0) w=未使用
     float4 gV2Ddgi[10];  // origin0 / spacing0(w=法線バイアス) / counts(w=カスケード数) / c1 / scroll0 / scroll1 / c2 / c3 / scroll2 / scroll3
-    float4 gV2DdgiBias;  // x=viewBias y=normalBias z=未使用 w=単位倍率
+    float4 gV2DdgiBias;  // x=viewBias y=normalBias z=空の SH に掛ける iblIntensity w=単位倍率
     float4x4 gV2StaticVP[3];   // 静的層のカスケードごとの world→clip（転置済み）
     float4 gV2StaticWrap[3];   // xy=窓の UV のずれ z=有効(1/0)
     float4 gV2Sh;        // x=SH 射影の立方体の mip y=立方体の面ごとのテクセル数 zw=未使用

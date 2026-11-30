@@ -105,6 +105,23 @@ void Application::RegisterMcpAudioMethods()
             }
             r["buses"] = std::move(buses);
 
+            // W2-BD-B6: editor バス（UI 効果音）。m_buses の外にあるので buses[] には入らない。読み取り専用
+            // （audio_set_bus_* などの書き込みの口には出さない。名前 "editor" は予約）。
+            {
+                const AudioSystem::EditorBusInfo eb = a.GetEditorBusInfo();
+                r["editorBus"] = {
+                    {"name",        AudioSystem::kEditorBusName},
+                    {"readOnly",    true},
+                    {"parent",      eb.parent},
+                    {"enabled",     eb.enabled},
+                    {"deviceReady", eb.deviceReady},
+                    {"slots",       eb.slots},
+                    {"liveVoices",  eb.liveVoices},
+                    {"submitted",   eb.submitted},
+                    {"volume",      R(eb.volume)},
+                };
+            }
+
             json voices = json::array();
             for (const auto& v : a.GetVoices())
             {

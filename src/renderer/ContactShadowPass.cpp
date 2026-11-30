@@ -1,4 +1,5 @@
 #include "renderer/ContactShadowPass.h"
+#include "renderer/ScreenSpaceShadowPass.h"
 #include "graphics/GraphicsDevice.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/RenderTarget.h"
@@ -35,6 +36,9 @@ static_assert(sizeof(ContactShadowParamsCB) % 16 == 0, "ContactShadowParamsCB mu
 static_assert(sizeof(ContactShadowParamsCB) == 272, "layout mismatch with ContactShadow.hlsl");
 
 static constexpr DXGI_FORMAT kShadowFormat = DXGI_FORMAT_R8G8B8A8_UNORM;   // R=太陽 / GBA=ローカル光
+
+ContactShadowPass::ContactShadowPass() = default;
+ContactShadowPass::~ContactShadowPass() = default;
 
 void ContactShadowPass::Initialize(GraphicsDevice& device, DescriptorHeap* rtvHeap, DescriptorHeap* srvHeap,
                                    u32 width, u32 height, const std::wstring& shaderDir)
@@ -97,6 +101,18 @@ void ContactShadowPass::Initialize(GraphicsDevice& device, DescriptorHeap* rtvHe
     m_paramCB = std::make_unique<ConstantBuffer>();
     m_paramCB->Initialize(device, sizeof(ContactShadowParamsCB), FrameResources::kFrameCount);
 
+    // W2-C4: LS-03（mode 1）。CSO が無い等で失敗しても mode 0 は動かす（mode 1 は白へ縮退）。
+    try
+    {
+        m_sss = std::make_unique<ScreenSpaceShadowPass>();
+        m_sss->Initialize(device, srvHeap, m_width, m_height, shaderDir);
+    }
+    catch (const std::exception& e)
+    {
+        Logger::Warn("ScreenSpaceShadowPass の初期化に失敗（mode 1 は無効）: {}", e.what());
+        m_sss.reset();
+    }
+
     Logger::Info("ContactShadowPass initialized ({}x{})", m_width, m_height);
 }
 
@@ -129,6 +145,7 @@ void ContactShadowPass::RecreatePipelines(GraphicsDevice& device)
     pso.SampleDesc            = { 1, 0 };
 
     ThrowIfFailed(dev->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_pso)));
+    if (m_sss) m_sss->RecreatePipelines(device);
 }
 
 void ContactShadowPass::Resize(GraphicsDevice& device, u32 width, u32 height)
@@ -138,6 +155,7 @@ void ContactShadowPass::Resize(GraphicsDevice& device, u32 width, u32 height)
     m_height = height;
     if (m_rt) m_rt->Resize(device, width, height);
     m_rtState = D3D12_RESOURCE_STATE_RENDER_TARGET;  // 再作成直後は RENDER_TARGET
+    if (m_sss) m_sss->Resize(device, width, height);
 }
 
 u32 ContactShadowPass::Generate(ID3D12GraphicsCommandList* cmd,
@@ -150,6 +168,28 @@ u32 ContactShadowPass::Generate(ID3D12GraphicsCommandList* cmd,
 {
     // 未準備（PSO/RT 未生成）時は無効 index を返し、呼び出し側で白ダミー(1.0)へフォールバックさせる。
     if (!m_pso || !m_rt) return DescriptorHeap::kInvalidIndex;
+
+    // W2-C4: mode 1（波面方式 LS-03）。マーチは走らせず入力を預けるだけ。描くのは RT の画面パスの直後の ScreenSpaceShadowRun。
+    //   mode 0 の経路は 1 行も変えない（ビット一致）。
+    if (s.mode == 1)
+    {
+        if (m_sss && m_sss->IsReady())
+        {
+            ScreenSpaceShadowPass::Frame fr{};
+            fr.depthSrv = depthSrvGpu;
+            fr.settings = s;
+            XMStoreFloat4x4(&fr.view, view);
+            XMStoreFloat4x4(&fr.proj, proj);
+            fr.lightDir = lightDirWorld;
+            fr.vpLeft = vpLeft; fr.vpTop = vpTop; fr.vpW = vpW; fr.vpH = vpH;
+            fr.frameIndex = frameIndex;
+            fr.sunEnabled = sunEnabled;
+            fr.localCount = (localLights && localCount > 3) ? 3 : (localLights ? localCount : 0);
+            for (u32 i = 0; i < fr.localCount; ++i) fr.locals[i] = localLights[i];
+            m_sss->Stage(fr);
+        }
+        return DescriptorHeap::kInvalidIndex;
+    }
 
     const float invW = 1.0f / static_cast<float>(m_width);
     const float invH = 1.0f / static_cast<float>(m_height);

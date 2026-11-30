@@ -5,6 +5,7 @@
 // ===========================================================================
 #include "core/ApplicationInternal.h"
 #include "renderer/FrameConstants.h"
+#include "core/SplashGame.h"     // 配布ゲームの起動画面の計測（W2-GR1）
 #include "core/SplashScreen.h"   // 直接 include（ApplicationInternal.h 経由に頼らない。W05-01）
 #include "core/SplashHandoffTarget.h"   // 起動画面 → エディタの引き継ぎの目標（W2 BD-B5）
 #include "core/Updater.h"        // FlushPendingLog（Logger 前の更新確認ログの書き出し）
@@ -31,6 +32,7 @@
 #include "core/mcp/McpPendingReplies.h"   // FU-E-15: 未応答の遅延応答 / editor_command_run の待ち（間引きの busy 判定）
 #include "editor/FrameThrottle.h"   // W1-A11: 裏に回ったときのフレーム間引き（純ロジック）
 #include "editor/EditorPrefs.h"      // W1-A11: 「常にリアルタイム」の設定（perf.alwaysRealtime）
+#include "editor/EditorSfxControl.h"   // W2-BD-B6: UI 効果音（エディタ専用。ゲームモードでは Init しない＝editor バスも素材の読み込みも起きない）
 #include "core/mcp/McpIblShot.h"   // W1-FU-E-30: IBL 待ちの応答欄（呼び出し 1 か所のみ）
 #include "editor/panels/MaterialGraphPanel.h"   // マテリアルグラフ G2c: ライブプレビュー / サムネイルの GPU 側（InitializeGpu / ShutdownGpu）
 
@@ -217,7 +219,9 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
     // エディタ起動時はメインウィンドウの表示を初期化完了まで遅延する
     // （スプラッシュが進行状況を見せるので、白い未応答ウィンドウを出さない）。
     // ゲーム/ヘッドレスビルドはスプラッシュを出さないので従来どおり即表示。
-    const bool deferMainWindow = !gameMode && !buildMode;
+    // 配布ゲーム（W2-GR1）: main.cpp が起動画面を出している間（IsShowing）は、ゲームの窓も初期化完了まで隠しておく
+    //   （空の窓を見せない。最初のフレームを描いてから Finish → PumpMainThread が窓を出す）。--background / 抑止のときは従来どおり即表示。
+    const bool deferMainWindow = (!gameMode && !buildMode) || (gameMode && !buildMode && SplashScreen::IsShowing());
     SplashScreen::SetStage(splash::Stage::Window);
     // ゲーム(GameRuntime)は最大化せずビルド設定の解像度のまま表示する。最大化すると
     // クライアント領域が 16:9 より横長になり、UI の ScaleToFit が左右に余白を作るため。
@@ -329,6 +333,9 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
     SplashScreen::SetStage(splash::Stage::Audio);
     m_audioSystem = std::make_unique<AudioSystem>();
     m_audioSystem->Initialize(PathResolver::AssetsDir());
+    // W2-BD-B6: UI 効果音（editor バス）。ゲームモードでは作らない。--headless / --background はデバイスの枠を作らず判定の記録だけ。
+    if (!gameMode)
+        ui::sfx::Init(m_audioSystem.get(), m_headless || m_bgOptions.Active());
 
     // Physics System
     SplashScreen::SetStage(splash::Stage::Physics);
@@ -1146,6 +1153,9 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
                                     m_window->GetWidth(), m_window->GetHeight(),
                                     PathResolver::ShaderDirW());
 
+        // 配布ゲームの起動画面: Renderer 段階の中の実測の進み（初回は PSO 群で 10 秒前後。止まって見せない。W2-GR1）
+        if (m_isGameMode) SplashScreen::SetStageProgress(0.15f);
+
         // DXR レイトレーシング（計画09 Step 1〜3）。6 段ゲートを全部通ったときだけ作る。
         //   Gate 1/2: Tier >= 1.1 かつ SM >= 6.5（GraphicsDevice::SupportsInlineRaytracing）
         //   Gate 3/6: Device5 と加速構造バッファの確保（RaytracingScene::Initialize）
@@ -1229,6 +1239,8 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
             }
         }
 
+        if (m_isGameMode) SplashScreen::SetStageProgress(0.55f);   // RT（RtScreen / 反射 / スキニング / DDGI）が済んだ
+
         // GI モード「新」が使えるか（S5）。新規シーンの既定は「新」だが、使えない環境では従来（legacy）で作る。
         // 判定はここで 1 回。新規シーン作成（ApplicationRender）も同じ条件で見る。
         if (!m_dxrEnabled)
@@ -1272,6 +1284,7 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
                                              m_ssBlackTex.get());
         }
         m_decalSrvDirty = true;
+        if (m_isGameMode) SplashScreen::SetStageProgress(0.8f);   // クラスタ・フォグ・デカールが済んだ
 
         // 反射プローブ（撮影用 RT / キューブ配列。テーブルの +12/+13 = t33/t34 をここで有効なディスクリプタで埋める）
         InitReflectionProbes();
@@ -2090,13 +2103,28 @@ void Application::Run()
             // メイン窓を出して、その上でスプラッシュが拡大しながらフェードアウトする。スプラッシュが無ければ即出す。
             // 引き継ぎ（W2 BD-B5）: 窓は隠れているが、ここまでに数フレーム描き済みで ImGui のレイアウトは確定している。
             // ロゴの目標（ランチャーの左の帯のロゴ）を先に渡し、飛行の開始の判定（ロックから 70ms）に間に合わせる。窓を出す直前と出したあとにも渡し直す（最大化で位置が動く）。
-            if (m_window && !m_headless) splash::PublishHandoffTarget(m_window->GetHwnd(), m_showLauncher);
+            // 配布ゲーム（W2-GR1）にはエディタ / ランチャーのロゴが無いので、引き継ぎの目標は渡さない（通常の退場）。
+            if (m_window && !m_headless && !m_isGameMode) splash::PublishHandoffTarget(m_window->GetHwnd(), m_showLauncher);
+            if (m_isGameMode)
+                Logger::Info("GameBoot: Finish 呼び出し @ {:.0f} ms（起動画面の 1 枚目 {:.0f} ms）", splash::GameSplashProcessAgeMs(), splash::GameSplashFirstFrameProcessMs());
             SplashScreen::Finish([this]
             {
+                if (m_isGameMode) Logger::Info("GameBoot: メイン窓の表示 @ {:.0f} ms{}", splash::GameSplashProcessAgeMs(), splash::GameSplashTestNoShow() ? "（検査: 表示しない）" : "");
+                if (m_isGameMode && splash::GameSplashTestNoShow()) return;   // 検査では窓を出さない（W2-GR1）
                 if (!m_window) return;
-                if (!m_headless) splash::PublishHandoffTarget(m_window->GetHwnd(), m_showLauncher);
+                if (!m_headless && !m_isGameMode) splash::PublishHandoffTarget(m_window->GetHwnd(), m_showLauncher);
                 m_window->Show();   // 最大化。直後の微小リサイズは描画継続中に処理される
             });
+        }
+        if (m_isGameMode)
+        {
+            // このループは Update + Render の後ろ（= 1 フレーム描き終えた後）。最初の 1 回だけ時刻を残す
+            static bool bootFrameLogged = false;
+            if (!bootFrameLogged)
+            {
+                bootFrameLogged = true;
+                Logger::Info("GameBoot: 最初のゲームフレーム @ {:.0f} ms", splash::GameSplashProcessAgeMs());
+            }
         }
         SplashScreen::PumpMainThread();
         if (!m_headless) splash::TrackHandoffTarget();   // 窓が出て最大化されたあとのタイトルバーの位置の補正（飛行が終わるまで）
@@ -2566,6 +2594,7 @@ void Application::Shutdown()
         reg.remove<UITweenState>(twView.begin(), twView.end());
     }
     m_scriptEngine.reset();
+    ui::sfx::Shutdown();   // W2-BD-B6: AudioSystem より先（バックエンドが参照を持つ）
     m_audioSystem.reset();
     // 上の明示破棄から漏れていた GPU リソース保持者。~Application のメンバー破棄まで生き残ると、
     // DeferredRelease が無効な今は即時解放になり、下の m_graphicsDevice.reset() で消えた D3D12MA アロケータへ
@@ -3164,6 +3193,8 @@ void Application::Update()
     //   位置がずれる（音声デバイスが無いときの位置も実時間と合わなくなる）。
     if (m_audioSystem)
         { DX12_PROFILE_ZONE_N("Audio/Tick"); m_audioSystem->Tick(m_gameClock.GetRawDeltaTime()); }
+    // W2-BD-B6: エディタで Play 中は UI 効果音を減衰する（B / C は鳴らさない）。代入 1 回。
+    if (!m_isGameMode) ui::sfx::SetGamePlaying(m_engineMode == EngineMode::Playing);
 
     // Trigger の Post や接触 Post を同フレーム内で配信（Playing のみ）。
     if (simRunning)

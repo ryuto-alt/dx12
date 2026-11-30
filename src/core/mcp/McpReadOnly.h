@@ -61,7 +61,7 @@ inline bool IsMcpReadOnlyMethod(const std::string& method)
         // 開いただけのシーンが書き換わる（エディタの Grid が足され、太陽の色が丸め直される）。
         // 新しい get_* / *_stats / *_status / list_* / describe_* を足したらここへも足す（tests/mcp_read_only_test.cpp が漏れを検出する）。
         "vfx_stats", "vg_stats", "foliage_stats", "reflection_probe_stats", "navmesh_info",
-        "get_quality_preset", "get_startup_sound_mode", "get_gi_mode", "get_render_scale", "get_depth_prepass", "get_occlusion", "get_wind",
+        "get_quality_preset", "get_startup_sound_mode", "get_editor_sfx", "editor_sfx_log", "get_splash_style", "get_gi_mode", "get_render_scale", "get_depth_prepass", "get_occlusion", "get_wind",
         "git_status", "hw_status", "hw_flash_status", "material_graph_status", "render_reference_status",
         "list_shader_templates", "describe_shader_contract", "list_particle_layers",
     };

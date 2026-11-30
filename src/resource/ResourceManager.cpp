@@ -6,6 +6,7 @@
 #include "core/PathResolver.h"
 #include "core/vfs/Vfs.h"
 #include "graphics/Texture.h"
+#include "graphics/UploadRing.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/GraphicsDevice.h"
 #include "resource/TextureLoader.h"
@@ -228,8 +229,13 @@ Texture* ResourceManager::GetOrLoadTexture(
 
     // VFS 経由で読み込みを試みる（ゲームモード: pak から復号+展開、ディスクモード: ルーズファイル）。
     // 経路は再読込と共通（LoadTextureFromDisk のコメント参照）。
-    std::unique_ptr<Texture> texture =
-        LoadTextureFromDisk(*m_device, cmdList, filePath, srgb, usage, maxDimension);
+    // W2-CF4: UploadContext を渡す＝転送を Copy キューへ出し、Direct キューは次の Execute の前に GPU 側で待つ（WaitIdle なし）。
+    //   再読込（ReloadChangedAssets）・IBL などのキューブは範囲の外＝従来の同期の経路のまま。
+    std::unique_ptr<Texture> texture;
+    {
+        UploadContext uploadCtx;
+        texture = LoadTextureFromDisk(*m_device, cmdList, filePath, srgb, usage, maxDimension);
+    }
 
     if (!texture)
     {
@@ -459,8 +465,12 @@ Texture* ResourceManager::GetOrLoadEmbeddedTexture(
     if (it != m_textureCache.end())
         return it->second.texture.get();
 
-    auto texture = TextureLoader::LoadFromMemory(*m_device, cmdList, data, dataSize, formatHint,
-                                                 srgb, usage, /*cacheKey=*/key);
+    std::unique_ptr<Texture> texture;
+    {
+        UploadContext uploadCtx;   // W2-CF4: Copy キューへの転送（GetOrLoadTexture と同じ）
+        texture = TextureLoader::LoadFromMemory(*m_device, cmdList, data, dataSize, formatHint,
+                                                srgb, usage, /*cacheKey=*/key);
+    }
     if (!texture) return nullptr;
 
     u32 srvIdx = m_srvHeap->AllocateIndex();

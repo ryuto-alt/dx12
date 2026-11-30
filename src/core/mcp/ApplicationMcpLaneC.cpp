@@ -546,7 +546,7 @@ bool AppAccess::EditorGridOverlayActive(const Application&) { return false; }
 // CF（W2 の副レーン）の MCP / AppAccess の定義はここへ足す（lane-C の外・兄弟。入れ子にしない）。
 // C1 の空の定義（本体は CF の項目が入れる）。
 // C4: 波面方式の画面空間影（RT の画面パスの直後に C1b の RQ-C17 が呼ぶ）。
-void AppAccess::ScreenSpaceShadowRun(Application&, ID3D12GraphicsCommandList*, u32) {}
+// W2-C4: AppAccess::ScreenSpaceShadowRun の本体は core/ApplicationScreenShadow.cpp（C の所有ファイルへ include を足さないため、ここには置かない）。
 // W2-CF3: 本体は graphics/VramBudget.cpp（C の所有ファイルへ include を足さないため、ここは宣言だけ）。
 nlohmann::json VramBudgetReport();
 // W2-CF5: get/set_frame_latency の返り値（waitable swapchain の最大遅延 N と、待ち / Present の統計）。
