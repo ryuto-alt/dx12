@@ -119,4 +119,5 @@ dx12_vfx_place { preset: "p_sparks_weld", position: [x, 0.05, z] }              
     ちらつきではなく運動そのもの。判定は炎・煙向けなので、降水と火花は免除の裁定を仰ぐ。
   - dx12_vfx_library は 33 件のまま（id 列を確認）。旧レシピは `rain_streak` / `rain_splash` / `snowflake` を参照しない。既存ゴールデン vfx_flipbook はビット一致のまま。
   - ヒーローのゴールデン `vfx2_smoke_column` と `vfx2_fireflies`（スナップショットの DLSS オフのエンジンで撮影、別起動でもビット一致）。D3 が入った後の統合ブランチで、PSNR 確認のうえ撮り直すこと。
-- 未実施（申し送り）: lit の太陽オフ比較（C10 は W3 へ。`VfxLightingVolume` の TODO）、DN2 coverage。
+- DN2 coverage: `node scripts/feature_coverage.mjs --check` は緑（欠け 426 / 許可 426 / baseline 426。このブランチで増減なし）。
+- 未実施（申し送り）: lit の太陽オフ比較（C10 は W3 へ。`VfxLightingVolume` の TODO）。降水・火花の TEMPORAL_SHIMMER 超過は免除の裁定待ち。
