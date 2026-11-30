@@ -1080,6 +1080,12 @@ nlohmann::json McpLuaApi()
         "糖衣: Post.bloom = 0.8 / Ssao.enabled = true（メタテーブル経由。Tween の対象にできる）",
         "Play 中の変更は Stop でシーンJSONごと巻き戻る（エディタの値は壊れない）",
     })));
+    objects.push_back(O("taa", "global ('.' で呼ぶ)。項目名は MCP の set_taa_v2 と同一", json::array({
+        "taa.v2.get(name) -> value|nil  /  taa.v2.set(name, value) -> bool",
+        "taa.v2.setMany{ quality=1, reactiveScale=1.5 } -> 適用数",
+        "taa.v2.names() -> table  (quality, reactiveEnabled, reactiveScale, reactiveThreshold, reactiveMax, disoccRelDepth, velFeedbackPx, stableGammaMin, stableFrames, mipBiasOffset ほか)",
+        "quality=0 は従来の TAA（1 命令も変わらない）/ 1 = compute の TAA v2。TAA が有効（enabled）なときだけ効く",
+    })));
     objects.push_back(O("events", "global (Play 中のみ)", json::array({
         "events:on(name,fn) -> id", "events:off(id)", "events:emit(name,data?)", "events:clear()",
     })));

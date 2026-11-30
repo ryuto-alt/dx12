@@ -13,6 +13,7 @@ namespace dx12e
 {
 enum class QualityPresetId : u8;   // renderer/QualityPreset.h
 struct QualityScenePack;          // core/QualityPresetScene.h
+class TaaPass;                    // renderer/TaaPass.h（W2-BD-B2）
 struct McpDeferred;               // core/mcp/McpDeferred.h（W2-A1: QueueImageEncode の引数。使う TU が include する）
 struct ImageEncodeOpts;           // A13 が定義する（画像の書き出しの指定）。宣言だけなのでここは前方宣言
 namespace editorgrid { struct GridFrameInputs; }   // editor/viewport/GridFrame.h（A5）
@@ -95,6 +96,15 @@ struct AppAccess
     //   VfxTick     … ★毎フレーム 1 回、Editor / ゲームの更新（コマンド記録の外）から呼んでほしい（依頼: Application.cpp の持ち主へ）。
     //                 初回に VfxBindHost を呼び（MCP を使わない起動でも VFX が出る）、保留中の配置（pendingVfxPlace）を Editor モードだけで消化する。
     static void VfxTick(Application&);
+    // W2-BD-B2（定義は mcp/ApplicationMcpLaneB.cpp）:
+    //   TaaPassOf         … TaaPass（無ければ nullptr）。
+    //   ParticleDrawCount … 旧系の粒子の生きている数 + UnoFX の生きている粒子数（0 ならリアクティブのコストは 0）。
+    //   DistortionSrv     … 歪みを描いたフレームの歪みバッファの SRV（描いていなければ false）。
+    //   ReactiveBindHost  … ReactiveMaskFeature の問い合わせ口を結線する（VfxTick が初回に呼ぶ）。
+    static TaaPass* TaaPassOf(Application&);
+    static int  ParticleDrawCount(const Application&);
+    static bool DistortionSrv(const Application&, D3D12_GPU_DESCRIPTOR_HANDLE& out);
+    static void ReactiveBindHost(Application&);
     static bool VfxPlace(Application&, const std::string& presetOrAsset, const DirectX::XMFLOAT3& worldPos, entt::entity parent,
                          const std::string& name, entt::entity& outEntity, std::string& outAsset, std::string& err);
     // ==== lane-B end ====

@@ -9,6 +9,7 @@ X(EditorGridFeature, "EditorGrid")   // W2-A5: 床グリッドをポスト後の
 // ==== lane-A:av end ====
 // ==== lane-B begin ====
 X(VfxFeature, "UnoFX")   // W1-BD4: AfterDepthPrepass で粒子を進め、AfterTranslucent で描く
+X(ReactiveMaskFeature, "ReactiveMask")   // W2-BD-B2: TAA v2 / TAAU / DLSS のリアクティブマスク（BeforeParticles / AfterTranslucent）
 // ==== lane-B end ====
 
 // ==== lane-B:bs begin ====
