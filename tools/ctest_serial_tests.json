@@ -8,6 +8,7 @@
     { "name": "ScriptUdpTests", "reason": "UDP の待ち時間に頼る" },
     { "name": "EnetLoopbackTests", "reason": "ループバック通信の待ち時間に頼る" },
     { "name": "NodeGraphTests", "reason": "索引の再構築が 5ms 未満" },
-    { "name": "MatGraphEditorImGuiTests", "reason": "見本の描画 CPU が 6ms 未満" }
+    { "name": "MatGraphEditorImGuiTests", "reason": "見本の描画 CPU が 6ms 未満" },
+    { "name": "MatGraphG2cGpuTests", "reason": "GPU の実測の時間に頼る(負荷で偽の赤が出る)" }
   ]
 }

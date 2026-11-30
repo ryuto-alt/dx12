@@ -147,6 +147,13 @@ void Test_Pure()
     CHECK(sp::CpuWithinBudget(1.9, 14.0));
     CHECK(!sp::CpuWithinBudget(2.1, 5.0));
     CHECK(!sp::CpuWithinBudget(1.0, 16.0));
+    // 高リフレッシュ: 1 コアの割合の上限はレートに比例（60Hz 以下は 15% のまま。1 フレームの 2.0ms は変わらない）
+    CHECK(Near(sp::CpuCoreBudgetPct(60.0), 15.0) && Near(sp::CpuCoreBudgetPct(30.0), 15.0) && Near(sp::CpuCoreBudgetPct(0.0), 15.0));
+    CHECK(Near(sp::CpuCoreBudgetPct(120.0), 30.0) && Near(sp::CpuCoreBudgetPct(165.0), 41.25));
+    CHECK(sp::CpuWithinBudget(1.0, 16.0, 165.0));     // 1.0ms x 165Hz = 16.5%
+    CHECK(!sp::CpuWithinBudget(2.1, 16.0, 165.0));    // 1 フレームの上限は不変
+    CHECK(!sp::CpuWithinBudget(1.0, 45.0, 165.0));
+    CHECK(!sp::CpuWithinBudget(1.0, 16.0, 60.0));
 }
 
 // ---------------------------------------------------------------- (2) スワップチェーンのモード（WARP）

@@ -726,7 +726,9 @@ bool RunSelfTest(int argc, wchar_t** argv, int& exitCode)
         const std::string expect = forcedGdi ? "gdi+" : ((!gaugeStyle || noDcomp) ? "ulw" : "dcomp");
         const bool nameOk = name == expect;
         const bool readOk = name != "dcomp" || ps.base.readbackBytes == 0;
-        const bool cpuOk = name != "dcomp" || sp::CpuWithinBudget(ps.base.cpuAvgMs, ps.base.cpuCorePct);
+        // 1 コアの割合の上限は実際に描いたレート（リフレッシュと上限の小さい方）に比例させる（165Hz で 60Hz 基準の 15% は厳しすぎる）
+        const double budgetHz = (ps.capHz > 0.0 && ps.base.refreshHz > ps.capHz) ? ps.capHz : ps.base.refreshHz;
+        const bool cpuOk = name != "dcomp" || sp::CpuWithinBudget(ps.base.cpuAvgMs, ps.base.cpuCorePct, budgetHz);
         const bool intervalOk = ps.verdict != sp::IntervalVerdict::Fail;
         const bool vramOk = name != "dcomp" || ps.peakVramMb <= 40.0;   // 参考: プロセス全体の値
         const bool fontOk = ps.fontLoadMs < 0.0 || ps.fontLoadMs <= 5.0;
@@ -736,6 +738,7 @@ bool RunSelfTest(int argc, wchar_t** argv, int& exitCode)
         j["cpuAvgMs"] = ps.base.cpuAvgMs;
         j["cpuMaxMs"] = ps.base.cpuMaxMs;
         j["cpuCorePct"] = ps.base.cpuCorePct;
+        j["cpuCoreBudgetPct"] = sp::CpuCoreBudgetPct(budgetHz);
         j["intervalP50Ms"] = num(ps.base.intervalP50Ms);
         j["intervalP99Ms"] = num(ps.base.intervalP99Ms);
         j["intervalJitterP99Ms"] = num(ps.jitterP99Ms);

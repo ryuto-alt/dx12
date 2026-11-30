@@ -1121,17 +1121,8 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
 
         // 時間方向アップスケーラ（DLSS）。NGX の初期化に失敗しても例外にしない（DLSS を選んだシーンは TAA へ縮退）。
         // 出力 / MV のテクスチャは DLSS を最初に使うフレームまで確保しない。
-        m_upscaler = std::make_unique<UpscalerPass>();
-        try
-        {
-            m_upscaler->Initialize(*m_graphicsDevice, m_srvHeap.get(), PathResolver::ShaderDirW(),
-                                   PathResolver::Utf8ToWide(ProjectManager::DataDir() + "/ngx"));
-        }
-        catch (const std::exception& e)
-        {
-            Logger::Warn("UpscalerPass の初期化に失敗（DLSS は使わない）: {}", e.what());
-            m_upscaler.reset();
-        }
+        // W2-GR2（GR-3）: 配布ゲームでシーンが DLSS を使わなければ作らない（NGX の初期化が重い）。使うときに Tick が作る。
+        AppAccess::LazyFeatureAtInit(*this, AppAccess::LazyFeature::Upscaler);
 
         // G-Buffer（速度プリパスの RTV1）。速度 PSO は常に MRT=2 なので、速度プリパスが
         // 走るときは必ずここへも書かれる＝常に確保しておく（分岐を作らない）。
@@ -1148,10 +1139,8 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
 
         // SSR / SSGI（前フレームカラー退避 + ハーフトレース + 時間蓄積 + アップサンプル）。
         // RTV は 8 枚使う（フル 3 + ハーフ 5）。既定 OFF なのでパスは走らない。
-        m_screenSpaceGi = std::make_unique<ScreenSpaceGiPass>();
-        m_screenSpaceGi->Initialize(*m_graphicsDevice, m_offscreenRtvHeap.get(), m_srvHeap.get(),
-                                    m_window->GetWidth(), m_window->GetHeight(),
-                                    PathResolver::ShaderDirW());
+        // W2-GR2（GR-3）: 配布ゲームでシーンが SSR / SSGI を使わなければ作らない（使うときに Tick が作る）。
+        AppAccess::LazyFeatureAtInit(*this, AppAccess::LazyFeature::ScreenSpaceGi);
 
         // 配布ゲームの起動画面: Renderer 段階の中の実測の進み（初回は PSO 群で 10 秒前後。止まって見せない。W2-GR1）
         if (m_isGameMode) SplashScreen::SetStageProgress(0.15f);
@@ -1163,81 +1152,9 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
         //   Gate 4  : ID3D12GraphicsCommandList4（初回 Build 時）
         // どれかが落ちたら m_dxrEnabled=false のままで、以後 DXR のパスは 1 つも走らない。
         // 既存の白 1x1 ダミーがそのまま t8/t11 に貼られる＝フォワード PS は 1 行も変わらない。
-        if (m_graphicsDevice->SupportsInlineRaytracing())
-        {
-            m_rtScene = std::make_unique<RaytracingScene>();
-            if (m_rtScene->Initialize(*m_graphicsDevice))
-            {
-                try
-                {
-                    m_rtScreenPass = std::make_unique<RtScreenPass>();
-                    m_rtScreenPass->Initialize(*m_graphicsDevice, m_offscreenRtvHeap.get(), m_srvHeap.get(),
-                                               m_window->GetWidth(), m_window->GetHeight(),
-                                               PathResolver::ShaderDirW());
-                    m_dxrEnabled = m_rtScreenPass->IsReady();
-                    // RT 反射（R2）。バインドレス（Dynamic Resources）が無い GPU では IsReady が false のまま＝走らない。
-                    try
-                    {
-                        m_rtReflection = std::make_unique<RtReflectionPass>();
-                        m_rtReflection->Initialize(*m_graphicsDevice, m_offscreenRtvHeap.get(), m_srvHeap.get(),
-                                                   m_window->GetWidth(), m_window->GetHeight(),
-                                                   PathResolver::ShaderDirW());
-                    }
-                    catch (const std::exception& e)
-                    {
-                        Logger::Warn("RT 反射のシェーダを読めませんでした: {}", e.what());
-                        m_rtReflection.reset();
-                    }
-                }
-                catch (const std::exception& e)
-                {
-                    // .cso が無い / 壊れている（Gate 5）。エラーではなく機能の不在として扱う。
-                    Logger::Warn("レイトレーシングのシェーダを読めませんでした: {}", e.what());
-                    m_rtScreenPass.reset();
-    m_rtReflection.reset();
-                    m_dxrEnabled = false;
-                }
-            }
-            if (!m_dxrEnabled)
-            {
-                m_rtScene.reset();
-                m_rtScreenPass.reset();
-    m_rtReflection.reset();
-            }
-            else
-            {
-                // compute スキニング（計画09 Step 4）。DXR が生きているときだけ意味があるので
-                // ここで作る。失敗しても DXR 自体は静的メッシュで動き続ける（スキンドが
-                // TLAS に入らなくなるだけ＝Step 3 までと同じ挙動）。
-                try
-                {
-                    m_skinningCompute = std::make_unique<SkinningCompute>();
-                    m_skinningCompute->Initialize(*m_graphicsDevice, PathResolver::ShaderDirW());
-                    if (!m_skinningCompute->IsReady())
-                        m_skinningCompute.reset();
-                }
-                catch (const std::exception& e)
-                {
-                    Logger::Warn("compute スキニングを初期化できませんでした: {}", e.what());
-                    m_skinningCompute.reset();
-                }
-
-                // DDGI（計画09 Step 6）。バインドレスのヒット読み取りを使うので
-                // Dynamic Resources が要る。作れなくても DXR 自体は動き続ける。
-                try
-                {
-                    m_ddgi = std::make_unique<DdgiVolume>();
-                    if (!m_ddgi->Initialize(*m_graphicsDevice, m_srvHeap.get(),
-                                            PathResolver::ShaderDirW()))
-                        m_ddgi.reset();
-                }
-                catch (const std::exception& e)
-                {
-                    Logger::Warn("DDGI を初期化できませんでした: {}", e.what());
-                    m_ddgi.reset();
-                }
-            }
-        }
+        // 本体は core/ApplicationLazyFeatures.cpp（W2-GR2 / GR-3: そこへ移した。エディタは従来どおりここで作る。配布ゲームは
+        // シーンが RT を使うときだけここで作り、使わなければ作らずに始める＝使うとき Tick が作る）。
+        AppAccess::LazyFeatureAtInit(*this, AppAccess::LazyFeature::Raytracing);
 
         if (m_isGameMode) SplashScreen::SetStageProgress(0.55f);   // RT（RtScreen / 反射 / スキニング / DDGI）が済んだ
 
@@ -1245,6 +1162,8 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
         // 判定はここで 1 回。新規シーン作成（ApplicationRender）も同じ条件で見る。
         if (!m_dxrEnabled)
             Logger::Info("GI: この GPU はレイトレーシング（DXR 1.1 / SM 6.5）を使えないため、新規シーンは従来の GI（旧）で作ります");
+        else if (!m_rtScene)
+            Logger::Info("GI: レイトレーシング一式は、シーンが使うときに初期化します（遅延初期化。新規シーンは従来の GI（旧）で作ります）");
         else if (!m_ddgi || !m_ddgi->SupportsGiNew())
             Logger::Info("GI: DDGI（新モード）を初期化できなかったため、新規シーンは従来の GI（旧）で作ります");
         else
@@ -2654,6 +2573,10 @@ void Application::Update()
     f32 dt = m_gameClock.GetDeltaTime();
 
     m_framesSinceStart++;
+
+    // W2-GR2（GR-3）: 遅延していた描画機能（RT / DLSS / SSR・SSGI）を、シーン / 設定 / MCP が初めて要求したフレームで作る。
+    // 何も遅延していなければ数個の bool を見るだけ。コマンドリストを記録する前（Update の頭）に置く。
+    AppAccess::LazyFeaturesTick(*this);
 
     // 連番アニメの再生位置を進める（Sprite2D / UIImage / MeshRenderer 共通。ここ1箇所だけで
     // 加算する = 描画側が複数回走っても二重に進まない。エディタ中もプレビュー再生する）。
