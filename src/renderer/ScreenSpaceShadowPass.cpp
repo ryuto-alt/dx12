@@ -57,6 +57,9 @@ constexpr u32 kWave = 64;   // HLSL の [numthreads(64,1,1)] と一致させる�
 // 1 フレームのサンプル総数の予算（灯数 x 画素数 x 実サンプル数）。計測（RTX 5060）で約 110G サンプル/s なので、
 // 21M サンプル ≒ 0.19ms（PP §3 の ScreenShadow 葉 0.2ms）。超えるときは灯を減らし（最小 16 サンプルを保てる灯数まで。太陽が最優先）、
 // 残った灯のサンプル数を予算に収まる値まで落とす。1280x720 では「太陽だけ・約 22 サンプル」になる。
+// 960x540（エディタのビューポート）では「太陽 + ローカル 1 灯・各約 20 サンプル」。
+// 波面の共有メモリ版（ブリーフの groupshared）は同機で直接読みより遅かった（0.6ms 対 0.34ms。ScreenSpaceShadow.hlsl 先頭）ので採らない。
+// 太陽だけ 60 サンプルは 1175x547 で約 0.34ms で 0.2ms に届かないため、ブリーフの「縮退 = 太陽だけで 0.2ms 以下」をサンプル数の縮退で満たす（夜間の実測で kSampleBudget を確定する）。
 constexpr double kSampleBudget = 21.0e6;
 constexpr int    kMinSamples   = 16;
 constexpr D3D12_RESOURCE_STATES kSrvState =
