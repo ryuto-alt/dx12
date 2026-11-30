@@ -4,7 +4,6 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
-#include "graphics/VramBudget.h"
 #include "resource/ShaderDiagnostics.h"
 #include "core/SplitScreen.h"
 #include "core/AppAccess.h"
@@ -2028,9 +2027,10 @@ u32 Application::EnsureTerrainSrv(entt::entity e, const Terrain& terrain,
 void AppAccess::PsoPrewarmTick(Application&) {}      // CF1: PSO の事前生成の進行
 void AppAccess::WaitFrameLatency(Application&) {}    // CF5: 入力を読む前のフレーム遅延の待ち
 // CF3: 毎フレームの VRAM 予算の問い合わせ（QueryVideoMemoryInfo ×2 + D3D12MA GetBudget。割り当てなし。計測は get_vram_budget の tickUs）。
+void VramBudgetFrameTick();   // graphics/VramBudget.cpp（C の所有ファイルへ include を足さないため宣言だけ）
 void AppAccess::BackendFrameTick(Application&)
 {
-    if (VramBudget* vb = VramBudget::Active()) vb->Tick();
+    VramBudgetFrameTick();
 }
 // ==== lane-C:cf end ====
 

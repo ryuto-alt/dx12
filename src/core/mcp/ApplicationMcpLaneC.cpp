@@ -11,7 +11,6 @@
 #include "renderer/atmosphere/IblRebakePolicy.h"
 #include "renderer/QualityPreset.h"
 #include "renderer/QualityPresetPlan.h"
-#include "graphics/VramBudget.h"
 
 #include <chrono>
 
@@ -130,7 +129,6 @@ void AppAccess::FreezeTick(Application& app)
     FreezeApply(app, false, false);
 }
 
-
 void Application::RegisterMcpLaneCMethods()
 {
     using namespace appdetail;
@@ -241,8 +239,6 @@ void Application::RegisterMcpLaneCMethods()
             m_mcpStepReply = deferred;
             isDeferred     = true;
         });
-
-    AppAccess::RegisterCfMcp(*this);   // W2-CF3: get_vram_budget（定義は下の lane-C:cf ブロック）
 }
 
 // ---------------------------------------------------------------------------
@@ -295,61 +291,8 @@ void AppAccess::AppendPerfStatsLaneC(Application&, nlohmann::json&) {}
 // C1 の空の定義（本体は CF の項目が入れる）。
 // C4: 波面方式の画面空間影（RT の画面パスの直後に C1b の RQ-C17 が呼ぶ）。
 void AppAccess::ScreenSpaceShadowRun(Application&, ID3D12GraphicsCommandList*, u32) {}
-// W2-CF3: get_vram_budget の本体（デバイス無しでも返せる形。Active() が無ければ available:false）。
-namespace
-{
-nlohmann::json VramSegmentJson(const VramSegment& s)
-{
-    return { {"dxgi", {{"budgetBytes", s.budget}, {"usageBytes", s.usage},
-                       {"availableForReservationBytes", s.availableForReservation}, {"currentReservationBytes", s.currentReservation}}},
-             {"d3d12ma", {{"budgetBytes", s.maBudget}, {"usageBytes", s.maUsage}, {"blockBytes", s.maBlockBytes},
-                          {"allocationBytes", s.maAllocationBytes}, {"blockCount", s.maBlockCount},
-                          {"allocationCount", s.maAllocationCount}}} };
-}
-
-nlohmann::json VramBudgetJson()
-{
-    VramBudget* vb = VramBudget::Active();
-    nlohmann::json j = nlohmann::json::object();
-    if (!vb) { j["available"] = false; return j; }
-    const VramSnapshot s = vb->Snapshot();
-    VramSegment dxLocal, dxNon;
-    vb->QueryDxgiNow(dxLocal, dxNon);
-    const VramOtherProcesses other = vb->QueryOtherProcesses();
-    const VramMeasureGate gate = VramMeasureGateFor(s.local.budget, other.known ? other.bytes : 0);
-
-    j["available"] = true;
-    j["local"]     = VramSegmentJson(s.local);
-    j["nonLocal"]  = VramSegmentJson(s.nonLocal);
-    j["pressure"]  = { {"level", VramPressureName(s.pressure)},
-                       {"usedRatio", s.local.budget ? static_cast<double>(s.local.usage) / static_cast<double>(s.local.budget) : 0.0},
-                       {"highAt", kVramPressureHigh}, {"criticalAt", kVramPressureCritical}, {"events", s.pressureEvents} };
-    j["dedicatedTotalBytes"]  = s.dedicatedTotalBytes;
-    j["gpuUploadHeapBytes"]   = s.gpuUploadHeapBytes;   // CF4。ローカルの VRAM の内数（PP §3.3 の「エンジンの基盤」の内数）
-    j["residencyHighCount"]   = s.residencyHighCount;
-    j["budgetChangeEvents"]   = s.budgetChangeEvents;
-    // DXGI の直接の値（今この瞬間）と D3D12MA 経由の値の差。±1% に収まる（受け入れ）。
-    j["dxgiCrossCheck"] = { {"budgetDiffPercent", VramDiffPercent(s.local.budget, dxLocal.budget)},
-                            {"usageDiffPercent",  VramDiffPercent(s.local.usage,  dxLocal.usage)},
-                            {"d3d12maBudgetDiffPercent", VramDiffPercent(s.local.maBudget, dxLocal.budget)},
-                            {"d3d12maUsageDiffPercent",  VramDiffPercent(s.local.maUsage,  dxLocal.usage)},
-                            {"direct", {{"budgetBytes", dxLocal.budget}, {"usageBytes", dxLocal.usage}}},
-                            {"note", "d3d12ma.usageBytes は D3D12MA が一定回数の確保ごとにしか更新しないキャッシュ値（差が出てよい）。比べるのは dxgi の値"} };
-    j["tightAlignment"] = { {"requested", VramBudget::TightAlignmentRequested()}, {"active", vb->TightAlignmentActive()},
-                            {"setting", "gpu.tightAlignment"}, {"env", "DX12E_GPU_TIGHT_ALIGNMENT"},
-                            {"note", "アロケータ作成時に決まる。変えたら再起動"} };
-    // perf_gate（NB）が読む実行時の確認（PP §3.3）: Budget − 他のプロセスの使用量 < 6.5GiB なら計測を中止して記録する。
-    j["measureGate"] = { {"thresholdBytes", kVramMeasureGateBytes}, {"budgetBytes", s.local.budget},
-                         {"otherProcessesBytes", other.known ? nlohmann::json(other.bytes) : nlohmann::json(nullptr)},
-                         {"otherProcessesSource", other.known ? "pdh" : "unavailable"},
-                         {"adapterUsageBytes", other.known ? nlohmann::json(other.adapterUsageBytes) : nlohmann::json(nullptr)},
-                         {"availableBytes", gate.availableBytes}, {"ok", gate.ok},
-                         {"verdict", gate.ok ? "measure" : "abort"} };
-    j["tickUs"] = { {"last", s.tickUsLast}, {"avg", s.tickUsAvg}, {"max", s.tickUsMax}, {"frames", s.frames}, {"budgetUs", 50.0} };
-    return j;
-}
-} // namespace
-
+// W2-CF3: 本体は graphics/VramBudget.cpp（C の所有ファイルへ include を足さないため、ここは宣言だけ）。
+nlohmann::json VramBudgetReport();
 // W2-CF3: CF の MCP method の登録（RegisterMcpLaneCMethods の末尾から呼ぶ）。
 void AppAccess::RegisterCfMcp(Application& app)
 {
@@ -357,7 +300,7 @@ void AppAccess::RegisterCfMcp(Application& app)
                                             McpDeferred&, bool&, bool) -> void
         {
             resp["ok"]     = true;
-            resp["result"] = VramBudgetJson();
+            resp["result"] = VramBudgetReport();
         });
 }
 // ==== lane-C:cf end ====

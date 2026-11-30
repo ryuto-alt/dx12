@@ -20,6 +20,8 @@
 #include <wrl/client.h>
 #include <D3D12MemAlloc.h>
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <atomic>
 #include <mutex>
 #include <string>
@@ -122,7 +124,10 @@ public:
     //   優先順: 環境変数 DX12E_GPU_TIGHT_ALIGNMENT → エンジン設定 gpu.tightAlignment（editor_state.json の prefs）→ false。
     static bool TightAlignmentRequested();
     // 今のアロケータが Tight Alignment を有効にして作られたか（Create が記録）。
+    //   実際に効いているか = 要求された && D3D12MA::Allocator::IsTightAlignmentSupported()（ドライバ / デバイスが非対応なら false）。
     bool TightAlignmentActive() const { return m_tightActive; }
+    // ドライバ / デバイスが Tight Alignment に対応しているか（要求とは独立）。
+    bool TightAlignmentSupported() const { return m_tightSupported; }
     // Create の前に GraphicsDevice が「これから有効にするか」を渡す（Create の引数を増やさないための 1 行）。
     static void NoteTightAlignment(bool active);
 
@@ -142,6 +147,8 @@ private:
     HANDLE                                 m_budgetEvent = nullptr;
     DWORD                                  m_budgetCookie = 0;
     bool                                   m_tightActive = false;
+    bool                                   m_tightSupported = false;
+    u32                                    m_frameIndex = 0;   // D3D12MA::SetCurrentFrameIndex へ渡す（予算のキャッシュを毎フレーム更新させる）
 
     mutable std::mutex                     m_mutex;
     VramSnapshot                           m_snap;
@@ -155,5 +162,9 @@ private:
     VramOtherProcesses                     m_other;
     u64                                    m_otherAtTickMs = 0;
 };
+
+// ---- AppAccess（lane-C:cf のブロック）から使う自由関数。C の所有ファイルへ VramBudget.h を include させないための窓口 ----
+void VramBudgetFrameTick();                  // Active() があれば Tick()
+nlohmann::json VramBudgetReport();           // get_vram_budget の result
 
 } // namespace dx12e

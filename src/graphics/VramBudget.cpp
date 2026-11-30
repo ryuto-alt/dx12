@@ -117,7 +117,9 @@ VramBudget* VramBudget::Create(IDXGIAdapter1* adapter, ID3D12Device* device, D3D
 {
     std::unique_ptr<VramBudget> vb(new VramBudget());
     vb->m_allocator = allocator;
-    vb->m_tightActive = g_noteTight;
+    vb->m_tightSupported = allocator && allocator->IsTightAlignmentSupported();
+    vb->m_tightActive = g_noteTight && vb->m_tightSupported;
+    Logger::Info("Tight Alignment: requested={} supported={} active={}", g_noteTight, vb->m_tightSupported, vb->m_tightActive);
     if (adapter)
     {
         adapter->QueryInterface(IID_PPV_ARGS(&vb->m_adapter3));
@@ -203,6 +205,8 @@ void VramBudget::Tick()
 
     if (m_allocator)
     {
+        // D3D12MA は DXGI の予算と使用量を内部へキャッシュし、フレーム番号が変わったときだけ更新する。毎フレーム進める。
+        m_allocator->SetCurrentFrameIndex(++m_frameIndex);
         D3D12MA::Budget l{}, n{};
         m_allocator->GetBudget(&l, &n);
         local.maBudget = l.BudgetBytes;       local.maUsage = l.UsageBytes;
@@ -359,6 +363,69 @@ bool VramBudget::TightAlignmentRequested()
     if (!f) return false;
     const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     return VramReadTightAlignmentPref(text, false);
+}
+
+// ---- lane-C:cf から使う窓口 ----------------------------------------------------------------------------------
+
+void VramBudgetFrameTick()
+{
+    if (VramBudget* vb = VramBudget::Active()) vb->Tick();
+}
+
+namespace
+{
+nlohmann::json VramSegmentJson(const VramSegment& s)
+{
+    return { {"dxgi", {{"budgetBytes", s.budget}, {"usageBytes", s.usage},
+                       {"availableForReservationBytes", s.availableForReservation}, {"currentReservationBytes", s.currentReservation}}},
+             {"d3d12ma", {{"budgetBytes", s.maBudget}, {"usageBytes", s.maUsage}, {"blockBytes", s.maBlockBytes},
+                          {"allocationBytes", s.maAllocationBytes}, {"blockCount", s.maBlockCount},
+                          {"allocationCount", s.maAllocationCount}}} };
+}
+} // namespace
+
+nlohmann::json VramBudgetReport()
+{
+    VramBudget* vb = VramBudget::Active();
+    nlohmann::json j = nlohmann::json::object();
+    if (!vb) { j["available"] = false; return j; }
+    const VramSnapshot s = vb->Snapshot();
+    VramSegment dxLocal, dxNon;
+    vb->QueryDxgiNow(dxLocal, dxNon);
+    const VramOtherProcesses other = vb->QueryOtherProcesses();
+    const VramMeasureGate gate = VramMeasureGateFor(s.local.budget, other.known ? other.bytes : 0);
+
+    j["available"] = true;
+    j["local"]     = VramSegmentJson(s.local);
+    j["nonLocal"]  = VramSegmentJson(s.nonLocal);
+    j["pressure"]  = { {"level", VramPressureName(s.pressure)},
+                       {"usedRatio", s.local.budget ? static_cast<double>(s.local.usage) / static_cast<double>(s.local.budget) : 0.0},
+                       {"highAt", kVramPressureHigh}, {"criticalAt", kVramPressureCritical}, {"events", s.pressureEvents} };
+    j["dedicatedTotalBytes"]  = s.dedicatedTotalBytes;
+    j["gpuUploadHeapBytes"]   = s.gpuUploadHeapBytes;   // CF4。ローカルの VRAM の内数（PP §3.3 の「エンジンの基盤」の内数）
+    j["residencyHighCount"]   = s.residencyHighCount;
+    j["budgetChangeEvents"]   = s.budgetChangeEvents;
+    // DXGI の直接の値（今この瞬間）と、毎フレームの Tick が取った値（DXGI / D3D12MA 経由）の差。どれも ±1% に収まる（受け入れ）。
+    j["dxgiCrossCheck"] = { {"budgetDiffPercent", VramDiffPercent(s.local.budget, dxLocal.budget)},
+                            {"usageDiffPercent",  VramDiffPercent(s.local.usage,  dxLocal.usage)},
+                            {"d3d12maBudgetDiffPercent", VramDiffPercent(s.local.maBudget, dxLocal.budget)},
+                            {"d3d12maUsageDiffPercent",  VramDiffPercent(s.local.maUsage,  dxLocal.usage)},
+                            {"direct", {{"budgetBytes", dxLocal.budget}, {"usageBytes", dxLocal.usage}}},
+                            {"note", "D3D12MA の値は Tick が SetCurrentFrameIndex で毎フレーム更新する。差は直近の Tick からの経過分だけ"} };
+    j["tightAlignment"] = { {"requested", VramBudget::TightAlignmentRequested()},
+                            {"supported", vb->TightAlignmentSupported()},
+                            {"active", vb->TightAlignmentActive()},   // 要求された && 対応している（実際に効いているか）
+                            {"setting", "gpu.tightAlignment"}, {"env", "DX12E_GPU_TIGHT_ALIGNMENT"},
+                            {"note", "アロケータ作成時に決まる。変えたら再起動"} };
+    // perf_gate（NB）が読む実行時の確認（PP §3.3）: Budget − 他のプロセスの使用量 < 6.5GiB なら計測を中止して記録する。
+    j["measureGate"] = { {"thresholdBytes", kVramMeasureGateBytes}, {"budgetBytes", s.local.budget},
+                         {"otherProcessesBytes", other.known ? nlohmann::json(other.bytes) : nlohmann::json(nullptr)},
+                         {"otherProcessesSource", other.known ? "pdh" : "unavailable"},
+                         {"adapterUsageBytes", other.known ? nlohmann::json(other.adapterUsageBytes) : nlohmann::json(nullptr)},
+                         {"availableBytes", gate.availableBytes}, {"ok", gate.ok},
+                         {"verdict", gate.ok ? "measure" : "abort"} };
+    j["tickUs"] = { {"last", s.tickUsLast}, {"avg", s.tickUsAvg}, {"max", s.tickUsMax}, {"frames", s.frames}, {"budgetUs", 50.0} };
+    return j;
 }
 
 } // namespace dx12e

@@ -86,6 +86,7 @@ int main()
         CHECK(vb != nullptr, "Initialize 後に Active() が設定される");
         if (!vb) return 1;
         CHECK(!vb->TightAlignmentActive(), "OFF 指定では Tight Alignment は無効");
+        std::printf("INFO: tightAlignment supported=%d\n", vb->TightAlignmentSupported() ? 1 : 0);
 
         vb->Tick();
         VramSnapshot s = vb->Snapshot();
@@ -98,9 +99,33 @@ int main()
         CHECK(vb->QueryDxgiNow(dl, dn), "DXGI の直接の問い合わせ");
         CHECK(VramDiffPercent(s.local.budget, dl.budget) <= 1.0, "予算の差 %.3f%% > 1%%", VramDiffPercent(s.local.budget, dl.budget));
         CHECK(VramDiffPercent(s.local.maBudget, dl.budget) <= 1.0, "D3D12MA の予算の差 %.3f%% > 1%%", VramDiffPercent(s.local.maBudget, dl.budget));
+        CHECK(VramDiffPercent(s.local.usage, dl.usage) <= 1.0, "使用量の差 %.3f%% > 1%%", VramDiffPercent(s.local.usage, dl.usage));
+        CHECK(VramDiffPercent(s.local.maUsage, dl.usage) <= 1.0, "D3D12MA の使用量の差 %.3f%% > 1%%", VramDiffPercent(s.local.maUsage, dl.usage));
+
+        // 確保した直後でも D3D12MA の使用量が DXGI と ±1% で追従する（SetCurrentFrameIndex が毎 Tick で効いている）
         {
-            const u64 diff = s.local.usage > dl.usage ? s.local.usage - dl.usage : dl.usage - s.local.usage;
-            CHECK(VramDiffPercent(s.local.usage, dl.usage) <= 1.0 || diff <= 16ull * 1024 * 1024, "使用量の差が大きい");
+            D3D12MA::ALLOCATION_DESC ad{}; ad.HeapType = D3D12_HEAP_TYPE_DEFAULT;
+            D3D12_RESOURCE_DESC rd{};
+            rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; rd.Width = 256ull * 1024 * 1024; rd.Height = 1; rd.DepthOrArraySize = 1;
+            rd.MipLevels = 1; rd.SampleDesc.Count = 1; rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            D3D12MA::Allocation* alloc = nullptr;
+            Microsoft::WRL::ComPtr<ID3D12Resource> big;
+            const HRESULT hr = dev.GetAllocator()->CreateResource(&ad, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr, &alloc, IID_PPV_ARGS(&big));
+            CHECK(SUCCEEDED(hr), "256MB の確保");
+            if (SUCCEEDED(hr))
+            {
+                const u64 before = s.local.maUsage;
+                vb->Tick();
+                VramSnapshot s2 = vb->Snapshot();
+                VramSegment dl2, dn2;
+                vb->QueryDxgiNow(dl2, dn2);
+                std::printf("INFO: 確保後 maUsage %.1f -> %.1f MB / dxgi %.1f MB\n", before / 1048576.0, s2.local.maUsage / 1048576.0, dl2.usage / 1048576.0);
+                CHECK(s2.local.maUsage > before + 128ull * 1024 * 1024, "確保後に D3D12MA の使用量が増える");
+                CHECK(VramDiffPercent(s2.local.maUsage, dl2.usage) <= 1.0, "確保後の D3D12MA の使用量の差 %.3f%% > 1%%", VramDiffPercent(s2.local.maUsage, dl2.usage));
+                CHECK(VramDiffPercent(s2.local.usage, dl2.usage) <= 1.0, "確保後の DXGI の使用量の差");
+            }
+            big.Reset();
+            if (alloc) alloc->Release();
         }
         std::printf("INFO: budget(local)=%.1f MB usage=%.1f MB dedicated=%.1f MB nonLocalBudget=%.1f MB pressure=%s\n",
                     s.local.budget / 1048576.0, s.local.usage / 1048576.0, s.dedicatedTotalBytes / 1048576.0,
@@ -161,7 +186,15 @@ int main()
         try { dev.Initialize(window); }
         catch (...) { std::printf("FAIL: GraphicsDevice::Initialize（tight）\n"); return 1; }
         CHECK(VramBudget::TightAlignmentRequested(), "環境変数 1 で要求される");
-        CHECK(VramBudget::Active() && VramBudget::Active()->TightAlignmentActive(), "ON のアロケータ");
+        {
+            VramBudget* tvb = VramBudget::Active();
+            CHECK(tvb != nullptr, "Active()");
+            if (tvb)
+            {
+                std::printf("INFO: tightAlignment requested=1 supported=%d active=%d\n", tvb->TightAlignmentSupported() ? 1 : 0, tvb->TightAlignmentActive() ? 1 : 0);
+                CHECK(tvb->TightAlignmentActive() == tvb->TightAlignmentSupported(), "active = 要求 && 対応");
+            }
+        }
     }
     _putenv_s("DX12E_GPU_TIGHT_ALIGNMENT", "");
 
