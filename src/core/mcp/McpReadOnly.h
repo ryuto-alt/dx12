@@ -15,7 +15,7 @@ inline bool IsMcpReadOnlyMethod(const std::string& method)
         "list_scenes", "list_assets", "list_lights", "query_entities", "find_entity",
         "get_bounds", "get_editor_camera", "get_scene_settings", "get_post_process",
         "get_ssao", "get_ssr", "get_ssgi", "get_taa", "get_upscaler", "get_contact_shadow",
-        "get_normal_filter", "get_shading", "get_vram_budget", "get_frame_latency", "set_frame_latency", "get_rt_stats",
+        "get_normal_filter", "get_shading", "get_vram_budget", "get_frame_latency", "set_frame_latency", "get_rt_stats", "get_viewport_prefs",
         "get_shadow_pcss", "get_volumetric_fog", "get_dxr", "get_device_caps", "get_physics_state",
         "audio_state",
         "get_shadow_stats",   // W2-C5（C の 1 語。他レーンの行と混ざらないよう別の行にしてある）

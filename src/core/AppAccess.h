@@ -15,6 +15,7 @@ enum class QualityPresetId : u8;   // renderer/QualityPreset.h
 struct QualityScenePack;          // core/QualityPresetScene.h
 struct McpDeferred;               // core/mcp/McpDeferred.h（W2-A1: QueueImageEncode の引数。使う TU が include する）
 struct ImageEncodeOpts;           // A13 が定義する（画像の書き出しの指定）。宣言だけなのでここは前方宣言
+namespace editorgrid { struct GridFrameInputs; }   // editor/viewport/GridFrame.h（A5）
 struct AppAccess
 {
     // ==== lane-A begin ====
@@ -71,6 +72,16 @@ struct AppAccess
     static void QueueImageEncode(Application&, const McpDeferred&, const ImageEncodeOpts&);
     //   PumpImageEncode  … ワーカーの符号化が終わったものを McpBridge へ返す（メインスレッド。FinishFinalScreenshot が毎フレーム呼ぶ）。
     static void PumpImageEncode(Application&);
+    //   EditorGridBind  … 床グリッドの機能（EditorGridFeature）が読む Application を結ぶ（RegisterMcpLaneAMethods から 1 回。A5）。
+    //   EditorGridFrame … このフレーム後段のグリッドを描くか・高さ・濃さ・間隔を詰める（結ばれていなければ false）。
+    //   EditorGridSetLegacy … 旧の経路（フォワードのパス 2）を使う A/B の切替（既定 false = 後段のグリッド）。set_viewport_prefs {grid:{legacy}}。
+    static void EditorGridBind(Application&);
+    static bool EditorGridFrame(editorgrid::GridFrameInputs&);
+    static void EditorGridSetLegacy(bool legacy);
+    static bool EditorGridLegacy();
+    //   EditorGridSetMaskOnly … デバッグ出力: ビューポートを黒で塗ってグリッドの被覆だけを白で描く。set_viewport_prefs {grid:{maskOnly}}。
+    static void EditorGridSetMaskOnly(bool maskOnly);
+    static bool EditorGridMaskOnly();
     // ==== lane-A:av end ====
 
     // ==== lane-B begin ====
