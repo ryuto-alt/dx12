@@ -2052,15 +2052,11 @@ void Application::EnterEditorMode()
 
         // Undo 履歴の整理は Lua 状態を壊す前に済ませる（Play 中に積まれたエントリが sol の環境などを
         // 握ったまま lua_State が先に消えると、後始末が死んだ状態を触る。防御のための順序）。
-        // W05-11: id が保たれたなら Undo 履歴を残し、Play 中に積まれた分だけ捨てる。保てなかったときだけ従来どおり消す。
+        // W2-A3: Undo のコマンドは guid（EntityRef）でエンティティを引くので、id が変わっても履歴は使える。
+        //   常に Play 中に積まれた分だけ捨てる（以前は id を保てなかったときに Clear していた）。
+        //   復元で作り直したエンティティの索引（guid → entt）をここで作り直してから履歴を整理する。
         McpUndoAutoClose("play");
-        if (idsPreserved)
-            m_editorCtx->undoSystem.TruncateTo(m_editorCtx->playUndoSeq, m_editorCtx->playHumanSeq);
-        else
-        {
-            Logger::Warn("Stop: エンティティ id を復元できなかったため Undo 履歴を破棄しました");
-            m_editorCtx->undoSystem.Clear();
-        }
+        AppAccess::OnStopRestoreUndo(*this, idsPreserved);   // 索引の作り直しと履歴の整理（A3 の区画。本体は ApplicationMcpLaneA.cpp）
 
         m_scriptEngine->Shutdown();
         m_scriptEngine->Initialize(m_scene.get(), m_inputSystem.get(),

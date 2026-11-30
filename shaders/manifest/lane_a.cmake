@@ -5,4 +5,12 @@
 
 # ==== lane-A:av begin ====
 # AV（W2 の副レーン）のシェーダ登録はここへ足す（lane-A:shaders の外・兄弟。入れ子にしない）。
+# W2-A5: 床グリッド（ポスト後のオーバーレイ）。NEW = -HV 2021 -WX。旧の IconBillboard / ForwardGrid の登録は変えない。
+uno_shader(NAME EditorGrid_VS FILE editor/EditorGrid.hlsl ENTRY VSMain PROFILE vs_6_0 NEW)
+uno_shader(NAME EditorGrid_PS FILE editor/EditorGrid.hlsl ENTRY PSMain PROFILE ps_6_0 NEW)
+# W2-A6: ビューポートのアイコン（SDF）と補助線（幅つき AA）。IconBillboard.hlsl と、その登録（ShaderManifest.cmake）は変えない。
+uno_shader(NAME IconSdf_VS FILE editor/IconSdf.hlsl ENTRY VSMain PROFILE vs_6_0 NEW)
+uno_shader(NAME IconSdf_PS FILE editor/IconSdf.hlsl ENTRY PSMain PROFILE ps_6_0 NEW)
+uno_shader(NAME EditorLines_VS FILE editor/EditorLines.hlsl ENTRY VSMain PROFILE vs_6_0 NEW)
+uno_shader(NAME EditorLines_PS FILE editor/EditorLines.hlsl ENTRY PSMain PROFILE ps_6_0 NEW)
 # ==== lane-A:av end ====

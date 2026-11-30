@@ -210,3 +210,103 @@ def test_energy_size_mismatch(tmp_path):
     b = write_pfm(tmp_path / "b.pfm", np.ones((H + 1, W), np.float32))
     with pytest.raises(ValueError):
         ec.analyze(a, b)
+
+
+def _line_seq(tmp_path, tag, amp, n=12, seed=3):
+    """y=24 の 1 行だけ白い線（線の画素）。amp の大きさで毎フレーム明るさが揺れる。それ以外は 0.2 の一定の背景。"""
+    rng = np.random.default_rng(seed)
+    frames = []
+    for _ in range(n):
+        f = flat(0.2)
+        f[24, :] = 1.0 + amp * rng.uniform(-1, 1, W)
+        frames.append(f)
+    return seq(tmp_path, tag, frames)
+
+
+def test_region_std_masked_measures_only_line_pixels(tmp_path):
+    mask_img = flat(0.0)
+    mask_img[24, :] = 5.0
+    mask = write_pfm(tmp_path / "mask.pfm", mask_img)
+    noisy = _line_seq(tmp_path, "n", 0.8)
+    quiet = _line_seq(tmp_path, "q", 0.0)
+    a = tm.region_std_metrics(noisy, None, 1.0, mask, 0.25)
+    b = tm.region_std_metrics(quiet, None, 1.0, mask, 0.25)
+    assert a["pixels"] == W and a["masked"] is True
+    assert b["meanStd"] == pytest.approx(0.0, abs=1e-9) and b["rmsStd"] == pytest.approx(0.0, abs=1e-9)
+    assert a["meanStd"] > 0.02 and a["rmsStd"] >= a["meanStd"]
+    # マスク無しだと背景（一定）の画素が平均を薄める = マスクの方が大きい
+    assert tm.region_std_metrics(noisy, None, 1.0)["meanStd"] < a["meanStd"]
+
+
+def test_region_std_frame_mean_and_errors(tmp_path):
+    # 面全体が同じ位相で明滅する場合は regionMeanStd に出る
+    frames = [flat(0.3 if i % 2 else 0.6) for i in range(8)]
+    r = tm.region_std_metrics(seq(tmp_path, "b", frames), None, 1.0)
+    assert r["regionMeanStd"] > 0.05 and r["regionMeanStd"] == pytest.approx(r["meanStd"], rel=1e-6)
+    empty = write_pfm(tmp_path / "e.pfm", flat(0.0))
+    with pytest.raises(ValueError):
+        tm.region_std_metrics(seq(tmp_path, "b", frames), None, 1.0, empty, 0.25)
+    with pytest.raises(ValueError):
+        tm.region_std_metrics(seq(tmp_path, "b", frames[:2]), None, 1.0)
+
+
+def test_region_std_ratio_and_run_manifest(tmp_path):
+    mask_img = flat(0.0)
+    mask_img[24, :] = 5.0
+    mask = write_pfm(tmp_path / "mask.pfm", mask_img)
+    man = lambda files: {"exposure": 1.0, "phases": {"g": {"kind": "region_std", "files": files, "region": [0, 0, 1, 1], "maskFile": mask}}}
+    new = tm.run_manifest(man(_line_seq(tmp_path, "n", 0.2)))
+    old = tm.run_manifest(man(_line_seq(tmp_path, "o", 0.8, seed=4)))
+    r = tm.ratio_metrics(new, old, 0.5)["ratio"]["g"]
+    assert r["meanStd"] < 0.5 and r["pass"] is True and r["maxRatio"] == 0.5
+    assert "pass" not in tm.ratio_metrics(new, old)["ratio"]["g"]
+    assert tm.ratio_metrics(old, new, 0.5)["ratio"]["g"]["pass"] is False
+    again = tm.run_manifest(man(_line_seq(tmp_path, "n", 0.2)))
+    assert tm.compare(new, again)["maxRelDiff"] == 0.0
+    with pytest.raises(ValueError):
+        tm.ratio_metrics({"x": {"a": 1}}, {"y": {"a": 1}})
+
+
+def write_png(path, a8, filt=0):
+    """8bit RGB の PNG を書く（filt: 0=None 1=Sub 2=Up。デコーダのフィルタを通すため）。"""
+    import struct
+    import zlib
+    a8 = np.asarray(a8, dtype=np.uint8)
+    if a8.ndim == 2:
+        a8 = np.stack([a8] * 3, axis=-1)
+    h, w, _ = a8.shape
+    rows, prev = [], np.zeros(w * 3, np.int32)
+    for y in range(h):
+        cur = a8[y].reshape(-1).astype(np.int32)
+        if filt == 1:
+            f = cur.copy(); f[3:] = (cur[3:] - cur[:-3]) & 255
+        elif filt == 2:
+            f = (cur - prev) & 255
+        else:
+            f = cur
+        rows.append(bytes([filt]) + f.astype(np.uint8).tobytes())
+        prev = cur
+    def chunk(t, d):
+        c = struct.pack(">I", len(d)) + t + d
+        return c + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
+    Path(path).write_bytes(png)
+    return str(path)
+
+
+def test_region_std_png_measures_post_overlay_values(tmp_path):
+    # PNG = overlay 後の表示値。マスクは白（255）の線の行だけ。PFM と違い squash は掛けない
+    m = np.zeros((H, W), np.uint8); m[24, :] = 255
+    mask = write_png(tmp_path / "mask.png", m, filt=1)
+    def series(tag, amp, filt):
+        out = []
+        for i in range(8):
+            f = np.full((H, W), 40, np.uint8)
+            f[24, :] = 200 + (amp if i % 2 else -amp)
+            out.append(write_png(tmp_path / f"{tag}{i}.png", f, filt=filt))
+        return out
+    a = tm.region_std_metrics(series("a", 5, 2), None, 1.0, mask, 0.25)
+    b = tm.region_std_metrics(series("b", 40, 0), None, 1.0, mask, 0.25)
+    assert a["pixels"] == W and b["pixels"] == W
+    assert a["meanStd"] == pytest.approx(5 / 255, rel=1e-4) and b["meanStd"] == pytest.approx(40 / 255, rel=1e-4)
+    assert a["meanLevel"] == pytest.approx(200 / 255, rel=1e-4)

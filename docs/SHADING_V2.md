@@ -178,7 +178,7 @@ CPU の写しと性質は `src/renderer/EpicCsm.h` / `tests/shadow_bias_math_tes
 TS 側（`tools/mcp-server`）は NB の担当。
 
 ### 10.4 既知の範囲外
-- GPU 駆動のインスタンス群（`GpuInstDrawDepth` → `GpuInstCull`、`ApplicationInstanceGpu.cpp`）のカリングは near 面を外していない（所有者のいないファイル）。旧経路と同じく、光に近い側で箱の外の群は落ちる。
+- GPU 駆動のインスタンス群（`GpuInstDrawDepth` → `GpuInstCull`、`ApplicationInstanceGpu.cpp`）のカリングは、W2-CF2 から Epic の動的 CSM + pancaking のカスケード（`texelWorld > 0`）で near 面を外す（CPU / VG / 植生と同じ規則）。それ以外のパスと、Epic でないときは従来どおり 6 面で判定する（光に近い側で箱の外の群は落ちる）。
 - 夜間に測る項目（ShadowCsm ≤ 0.25ms、静止 8 フレームの差、LS-A のスキンドの影の縁の幅、LS-F の夕方の cascade0）は GPU を占有する窓で行う。
 
 ### 10.5 Epic の見た目の変化（意図した挙動）

@@ -16,6 +16,7 @@
 #include "renderer/ClusterTableLayout.h"
 #include "renderer/ClusteredLightCulling.h"
 #include "graphics/RenderBackendExt.h"
+#include "graphics/BarrierBatch.h"
 #include "graphics/GpuMarker.h"
 #include "graphics/GpuTimer.h"
 
@@ -523,7 +524,8 @@ nlohmann::json AppAccess::CsmStaticCacheStats(const Application& app)
     return j;
 }
 // perf_stats に C / CF の欄を足す口（ApplicationMcpEditor.cpp の perf_stats の本体の末尾から呼ぶ）。
-void AppAccess::AppendPerfStatsLaneC(Application&, nlohmann::json&) {}
+static void CfAppendPerfStats(nlohmann::json& out);   // 定義は lane-C:cf（W2-CF2）
+void AppAccess::AppendPerfStatsLaneC(Application&, nlohmann::json& out) { CfAppendPerfStats(out); }
 
 // W2-C1b: 今フレーム TAAU で描くか（Application::DlssWanted の TAAU 版）。TAAU を選んでいない既定では最初の比較で false を返す。
 //   TaaPass が TAAU の解決を持つまでは TaauResolveCapable が false なので、TAAU を選んでも従来の TAA のまま（内部解像度も変わらない）。
@@ -538,12 +540,29 @@ bool AppAccess::TaauWanted(const Application& app)
     return true;
 }
 
-// W2-C1b（RQ-C2）: A5 が本体を入れるまでの仮の定義（旧グリッドを描き続ける＝従来どおり）。
-//   A5（AV）が lane-A の .cpp に本体を入れるときは、この定義を消すこと（二重定義になる）。
-bool AppAccess::EditorGridOverlayActive(const Application&) { return false; }
+// W2-A5: EditorGridOverlayActive の本体は mcp/ApplicationMcpLaneA.cpp（lane-A:av）へ移した（C1b の仮の定義はここから消した）。
 
 // ==== lane-C:cf begin ====
 // CF（W2 の副レーン）の MCP / AppAccess の定義はここへ足す（lane-C の外・兄弟。入れ子にしない）。
+// W2-CF2: perf_stats の barrierCalls / barriers（BarrierBatch の累計。Owner 別。2 点の差で 1 フレームあたりを出す）。
+static void CfAppendPerfStats(nlohmann::json& out)
+{
+    nlohmann::json bb = nlohmann::json::object();
+    bb["forceLegacy"] = BarrierBatch::ForceLegacyGlobal();
+    const struct { const char* name; BarrierBatch::Owner o; } rows[] = {
+        {"vg", BarrierBatch::Owner::Vg}, {"instanceGpu", BarrierBatch::Owner::InstanceGpu}, {"other", BarrierBatch::Owner::Other}};
+    u64 calls = 0, bars = 0;
+    for (const auto& r : rows)
+    {
+        const BarrierBatch::Stats s = BarrierBatch::GetStats(r.o);
+        bb[r.name] = {{"barrierCalls", s.calls}, {"barriers", s.barriers}};
+        calls += s.calls;
+        bars += s.barriers;
+    }
+    out["barrierCalls"] = calls;
+    out["barriers"] = bars;
+    out["barrierBatch"] = bb;
+}
 // C1 の空の定義（本体は CF の項目が入れる）。
 // C4: 波面方式の画面空間影（RT の画面パスの直後に C1b の RQ-C17 が呼ぶ）。
 // W2-C4: AppAccess::ScreenSpaceShadowRun の本体は core/ApplicationScreenShadow.cpp（C の所有ファイルへ include を足さないため、ここには置かない）。

@@ -4,6 +4,7 @@
 // ==== lane-A end ====
 // ==== lane-B begin ====
 UNO_LUA_BIND(BindPost)   // post.* / ssao.*（bind/Post.cpp）
+UNO_LUA_BIND(BindTaaV2)  // taa.v2.*（bind/TaaV2.cpp。W2-BD-B2）
 // ==== lane-B end ====
 // ==== lane-C begin ====
 // ==== lane-C end ====

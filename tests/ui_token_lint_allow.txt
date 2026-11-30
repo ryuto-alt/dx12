@@ -10,7 +10,7 @@ src/editor/CommandPalette.cpp 4
 src/editor/EditorLayer.cpp 6
 src/editor/EditorTheme.h 5
 src/editor/LauncherScreen.cpp 7
-src/editor/LightHandles.cpp 13
+src/editor/LightHandles.cpp 5
 src/editor/PostPresetSwatch.h 8
 src/editor/PropertyGrid.h 10
 src/editor/ThemeVariants.h 2
@@ -33,7 +33,7 @@ src/editor/panels/MaterialGraphPanelSide.cpp 1
 src/editor/panels/MaterialLibraryPanel.cpp 5
 src/editor/panels/NavMeshPanel.cpp 1
 src/editor/panels/PathTracerPanel.cpp 1
-src/editor/panels/SceneViewPanel.cpp 9
+src/editor/panels/SceneViewPanel.cpp 3
 src/editor/panels/SculptPanel.cpp 3
 src/editor/panels/SpriteSheetEditorPanel.cpp 2
 src/editor/panels/TerrainPanel.cpp 4
@@ -53,13 +53,11 @@ src/gui/VirtualInputImGui.cpp 7
 
 [yellow_legacy]
 src/editor/EditorLayer.cpp 1
-src/editor/LightHandles.cpp 3
 src/editor/panels/AnimationEditorPanel.cpp 1
 src/editor/panels/AudioMixerPanel.cpp 1
 src/editor/panels/HardwarePanel.cpp 1
 src/editor/panels/InspectorPanel.cpp 1
 src/editor/panels/LightingPanel.cpp 1
-src/editor/panels/SceneViewPanel.cpp 2
 src/editor/panels/TerrainPanel.cpp 3
 src/editor/panels/UiEditorPanel.cpp 2
 src/gui/UiTestHarness.cpp 2
@@ -72,7 +70,5 @@ src/editor/nodegraph/GraphViewDraw.cpp 9
 src/editor/nodegraph/GraphViewUi.cpp 1
 src/editor/panels/AnimationEditorPanel.cpp 1
 src/editor/panels/MaterialGraphPanel.cpp 1
-src/editor/panels/SceneViewPanel.cpp 3
 src/editor/panels/SpriteSheetEditorPanel.cpp 1
 src/editor/panels/UiEditorPanel.cpp 5
-src/editor/panels/ViewportToolbar.cpp 3
