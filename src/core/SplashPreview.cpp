@@ -603,6 +603,7 @@ bool RunSelfTest(int argc, wchar_t** argv, int& exitCode)
         const bool readOk = name != "dcomp" || ps.base.readbackBytes == 0;
         const bool cpuOk = name != "dcomp" || sp::CpuWithinBudget(ps.base.cpuAvgMs, ps.base.cpuCorePct);
         const bool intervalOk = ps.verdict != sp::IntervalVerdict::Fail;
+        const bool vramOk = name != "dcomp" || ps.peakVramMb <= 40.0;   // 参考: プロセス全体の値
         const bool fontOk = ps.fontLoadMs < 0.0 || ps.fontLoadMs <= 5.0;
         auto num = [](double v) { return v < 0.0 ? nlohmann::json(nullptr) : nlohmann::json(v); };
         j["presenter"] = name;
@@ -614,6 +615,9 @@ bool RunSelfTest(int argc, wchar_t** argv, int& exitCode)
         j["intervalJitterP99Ms"] = num(ps.jitterP99Ms);
         j["refreshHz"] = ps.base.refreshHz;
         j["readbackBytes"] = ps.base.readbackBytes;
+        j["intervalSource"] = ps.intervalSource;
+        j["peakVramMb"] = ps.peakVramMb;
+        j["vramWithin40Mb"] = vramOk;
         j["hdr"] = ps.base.hdr;
         j["pace"] = ps.pace;
         j["intervalVerdict"] = sp::VerdictName(ps.verdict);

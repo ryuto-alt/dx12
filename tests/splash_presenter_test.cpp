@@ -117,6 +117,19 @@ void Test_Pure()
         CHECK(s.jitterP99Ms < 0.01);
     }
     {
+        // 自分の Present の間隔: 落ちたフレーム（2 拍）は割らずに揺らぎに数える
+        std::vector<sp::PresentSample> v(200, sp::PresentSample{ p120, 1 });
+        sp::IntervalSummary ok = sp::SummarizePresentIntervals(v, p120);
+        CHECK(ok.jitterP99Ms < 0.01 && ok.multiBeat == 0);
+        CHECK(sp::JudgeInterval(ok, 120.0, true) == sp::IntervalVerdict::Pass);
+        for (int i = 0; i < 4; ++i) v[static_cast<size_t>(i) * 40] = { p120 * 2.0, 1 };   // 2% が落ちた
+        sp::IntervalSummary bad = sp::SummarizePresentIntervals(v, p120);
+        CHECK(bad.multiBeat == 4 && Near(bad.p99Ms, p120 * 2.0, 0.01));
+        CHECK(sp::JudgeInterval(bad, 120.0, true) == sp::IntervalVerdict::Fail);
+        v.assign(200, { p120 * 2.0, 2 });   // 2 つ Present を見逃した観測は 1 Present あたりに直す
+        CHECK(sp::SummarizePresentIntervals(v, p120).multiBeat == 0);
+    }
+    {
         // 60Hz 上限（120Hz の拍を 2 拍に 1 回）: stride = 2 で 16.67ms を基準にする
         std::vector<double> v(100, 2.0 * p120);
         const sp::IntervalSummary s = sp::SummarizeIntervals(v, p120, 2);

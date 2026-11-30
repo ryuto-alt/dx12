@@ -139,6 +139,7 @@ struct IntervalSummary
     double p50Ms = 0.0, p99Ms = 0.0;   // 1 フレームあたりの間隔（下の正規化のあと）
     double jitterP99Ms = 0.0;          // |間隔 − 周期| の p99
     size_t multiBeat = 0;              // 周期の 1.5 倍以上（2 拍以上）あいた観測の数
+    bool strict = false;               // true = 自分の Present の間隔（落ちたフレームを揺らぎに数える）。合否で multiBeat が 1% を超えたら不合格
 };
 // intervalsMs: DWM が合成したフレームの時刻（lastFrameTime）の、観測した値どうしの差（ms）。periodMs: 1 拍の周期。stride: 何拍に 1 回描くか（上限つきのとき 2）。
 // 差が n 拍ぶん（n = 最も近い整数）なら n で割って 1 フレームの間隔にする（合成クロックの拍で起きたあと統計の更新が追いつく前に読むと、
@@ -168,6 +169,33 @@ inline IntervalSummary SummarizeIntervals(const std::vector<double>& intervalsMs
     return s;
 }
 
+// 自分の Present の間隔（IDXGISwapChain::GetFrameStatistics の SyncQPCTime の差 dt、PresentCount の差 dp）の集計。
+// 1 Present あたり dt/dp。n 拍あいた（落ちた）フレームは割らずに |nT - T| を揺らぎとして数える。
+struct PresentSample { double dtMs; unsigned dp; };
+inline IntervalSummary SummarizePresentIntervals(const std::vector<PresentSample>& samples, double periodMs, int stride = 1)
+{
+    IntervalSummary s;
+    s.strict = true;
+    s.count = samples.size();
+    if (samples.empty()) return s;
+    const double target = periodMs * static_cast<double>(std::max(1, stride));
+    std::vector<double> per, dev;
+    for (const PresentSample& x : samples)
+    {
+        const double v = x.dtMs / static_cast<double>(std::max(1u, x.dp));
+        per.push_back(v);
+        if (target > 0.0)
+        {
+            if (v >= target * 1.5) ++s.multiBeat;
+            dev.push_back(std::fabs(v - target));
+        }
+    }
+    s.p50Ms = Percentile(per, 0.50);
+    s.p99Ms = Percentile(per, 0.99);
+    if (!dev.empty()) s.jitterP99Ms = Percentile(dev, 0.99);
+    return s;
+}
+
 enum class IntervalVerdict : int { Pass = 0, Fail = 1, RecordOnly = 2 };
 inline constexpr double kJitterLimitMs = 1.0;
 inline constexpr size_t kMinIntervalSamples = 30;
@@ -177,6 +205,7 @@ inline IntervalVerdict JudgeInterval(const IntervalSummary& s, double refreshHz,
 {
     if (!clockAdvanced || s.count < kMinIntervalSamples) return IntervalVerdict::RecordOnly;
     if (!(refreshHz >= 55.0)) return IntervalVerdict::RecordOnly;
+    if (s.strict && static_cast<double>(s.multiBeat) > 0.01 * static_cast<double>(s.count)) return IntervalVerdict::Fail;   // 落ちたフレームが 1% 超
     return s.jitterP99Ms <= kJitterLimitMs ? IntervalVerdict::Pass : IntervalVerdict::Fail;
 }
 inline const char* VerdictName(IntervalVerdict v)
@@ -211,6 +240,8 @@ struct PresenterStatsEx
     size_t multiBeat = 0;
     bool clockAdvanced = false;      // nextEstimatedFrameTime が進んだ
     IntervalVerdict verdict = IntervalVerdict::RecordOnly;
+    const char* intervalSource = "dwm-clock";   // own-present = このスワップチェーンの Present の統計 / dwm-clock = DWM 全体の合成クロック（参考値）
+    double peakVramMb = 0.0;         // 起動画面の間の VRAM 使用量（ローカル）の最大。PP の上限は 40MB（プロセス全体の値なので上限より大きければ要内訳）
     const char* pace = "timer";      // compositor-clock / waitable / timer
     bool sdrWhiteKnown = false;
     double sdrWhiteNits = 0.0;
@@ -222,6 +253,7 @@ struct PresenterStatsEx
 PresenterStatsEx GetPresenterStatsEx();
 // SplashScreen のスレッドが、終わりに CPU の値を渡す
 void PublishCpuStats(double cpuAvgMs, double cpuMaxMs, double cpuCorePct);
+void PublishVram(double mb);   // 起動画面中の VRAM 使用量（MB）の最大を更新
 // 表示器が決まったときに渡す（名前は PresenterName の静的な文字列）
 void PublishPresenterChoice(PresenterKind kind, double capHz, int trailLines);
 // 窓のあるモニタの SDR の白レベル（nit。取れなければ 0）

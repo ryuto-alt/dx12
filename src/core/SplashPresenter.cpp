@@ -28,7 +28,7 @@ std::mutex gStatsMu;
 PresenterStatsEx gStats;
 std::atomic<unsigned long long> gReadback{0};
 
-void PublishInterval(const IntervalSummary& s, double refreshHz, bool clockAdvanced, const char* pace, bool hdr)
+void PublishInterval(const IntervalSummary& s, double refreshHz, bool clockAdvanced, const char* pace, bool hdr, bool ownSource = false)
 {
     std::lock_guard<std::mutex> lk(gStatsMu);
     gStats.base.intervalP50Ms = s.count ? s.p50Ms : -1.0;
@@ -41,6 +41,7 @@ void PublishInterval(const IntervalSummary& s, double refreshHz, bool clockAdvan
     gStats.clockAdvanced = clockAdvanced;
     gStats.verdict = JudgeInterval(s, refreshHz, clockAdvanced);
     gStats.pace = pace;
+    gStats.intervalSource = ownSource ? "own-present" : "dwm-clock";
 }
 } // namespace
 
@@ -52,6 +53,12 @@ PresenterStatsEx GetPresenterStatsEx()
     return r;
 }
 PresenterStats GetPresenterStats() { return GetPresenterStatsEx().base; }
+
+void PublishVram(double mb)
+{
+    std::lock_guard<std::mutex> lk(gStatsMu);
+    gStats.peakVramMb = std::max(gStats.peakVramMb, mb);
+}
 
 void PublishCpuStats(double cpuAvgMs, double cpuMaxMs, double cpuCorePct)
 {
@@ -357,8 +364,49 @@ public:
             if (prevLast_ > 0 && polls_ > 30) intervals_.push_back(static_cast<double>(lf - prevLast_) * 1000.0 / f);
             prevLast_ = lf;
         }
+        PollOwnPresents();
+        PollVram();
         lastChosen_ = ChooseDisplayTimeMs(nextMs, nowMs, lastChosen_);
         return lastChosen_;
+    }
+
+    // 自分の Present の表示時刻（スワップチェーンの統計）。DWM 全体の合成クロックではなく、このスワップチェーンが実際に表示された時刻の差を取る
+    // 起動画面のプロセス内の VRAM 使用量（ローカル セグメント）の最大。
+    void PollVram()
+    {
+        if ((vramPolls_++ & 15) != 0 || !surf_ || !surf_->DxgiDevice()) return;
+        if (!adapter3_)
+        {
+            if (vramTried_) return;
+            vramTried_ = true;
+            ComPtr<IDXGIAdapter> ad;
+            if (FAILED(static_cast<IDXGIDevice*>(surf_->DxgiDevice())->GetAdapter(&ad))) return;
+            ad.As(&adapter3_);
+            if (!adapter3_) return;
+        }
+        DXGI_QUERY_VIDEO_MEMORY_INFO vi{};
+        if (SUCCEEDED(adapter3_->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &vi)))
+            PublishVram(static_cast<double>(vi.CurrentUsage) / (1024.0 * 1024.0));
+    }
+
+    void PollOwnPresents()
+    {
+        if (!sc_)
+        {
+            if (ownTried_ || !surf_ || !surf_->SwapChain()) return;
+            ownTried_ = true;
+            surf_->SwapChain()->QueryInterface(IID_PPV_ARGS(&sc_));
+            if (!sc_) return;
+        }
+        DXGI_FRAME_STATISTICS st{};
+        const HRESULT hrs = sc_->GetFrameStatistics(&st);
+        if (FAILED(hrs) && !statLogged_) { statLogged_ = true; { char b[96]; std::snprintf(b, sizeof(b), "IDXGISwapChain::GetFrameStatistics hr=0x%08X", static_cast<unsigned>(hrs)); SplashDiag(b); } }
+        if (FAILED(hrs) || st.SyncQPCTime.QuadPart <= 0 || st.PresentCount == lastPc_) return;
+        static const double freq = [] { LARGE_INTEGER f{}; QueryPerformanceFrequency(&f); return static_cast<double>(f.QuadPart); }();
+        if (lastPc_ != 0 && st.SyncQPCTime.QuadPart > lastSync_ && ownPolls_++ > 30)
+            own_.push_back({ static_cast<double>(st.SyncQPCTime.QuadPart - lastSync_) * 1000.0 / freq, st.PresentCount - lastPc_ });
+        lastPc_ = st.PresentCount;
+        lastSync_ = st.SyncQPCTime.QuadPart;
     }
 
     void Finalize() override
@@ -368,11 +416,13 @@ public:
         if (polls_ == 0) return;   // 1 フレームも出さずに捨てられた（縮退）: 統計は ULW の側が語る
         const double hz = refreshHz_;
         const double period = hz > 0.0 ? 1000.0 / hz : 0.0;
-        const IntervalSummary s = SummarizeIntervals(intervals_, period, stride_);
+        // 自分の Present の統計が取れたらそれで判定する。取れなければ DWM の合成クロックの差（参考値。落ちたフレームは検出できない）
+        const bool own = own_.size() >= kMinIntervalSamples;
+        const IntervalSummary s = own ? SummarizePresentIntervals(own_, period, stride_) : SummarizeIntervals(intervals_, period, stride_);
         // nextEstimatedFrameTime が進まない（非表示の窓などで DWM が拍を刻まない）なら、合否は「記録のみ」
-        const bool advanced = nextAdvances_ >= 10;
+        const bool advanced = own || nextAdvances_ >= 10;
         const char* pn = pace_ == PaceMode::CompositorClock ? "compositor-clock" : (pace_ == PaceMode::Waitable ? "waitable" : "timer");
-        PublishInterval(s, hz, advanced, pn, hdr_);
+        PublishInterval(s, hz, advanced, pn, hdr_, own);
     }
 
 private:
@@ -381,6 +431,14 @@ private:
     PFN_DCompositionWaitForCompositorClock waitClock_ = nullptr;
     ComPtr<IDCompositionDesktopDevice> dev_;
     ComPtr<IDCompositionDevice> stat_;
+    ComPtr<IDXGISwapChain> sc_;
+    ComPtr<IDXGIAdapter3> adapter3_;
+    bool vramTried_ = false;
+    unsigned vramPolls_ = 0;
+    bool ownTried_ = false, statLogged_ = false;
+    unsigned lastPc_ = 0, ownPolls_ = 0;
+    LONGLONG lastSync_ = 0;
+    std::vector<PresentSample> own_;
     ComPtr<IDCompositionTarget> target_;
     ComPtr<IDCompositionVisual2> visual_;
     ComPtr<IDCompositionVisual3> visual3_;
