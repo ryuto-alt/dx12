@@ -1,4 +1,5 @@
 #include "graphics/RootSignature.h"
+#include "graphics/PsoCache.h"   // W2-CF1
 #include "graphics/GraphicsDevice.h"
 #include "renderer/ClusterTableLayout.h"
 #include "core/Assert.h"
@@ -395,6 +396,7 @@ void RootSignature::Initialize(GraphicsDevice& device)
         m_serialized->GetBufferSize(),
         IID_PPV_ARGS(&m_rootSignature)));
 
+    PsoCacheTagRootSignature(m_rootSignature.Get(), m_serialized->GetBufferPointer(), m_serialized->GetBufferSize());   // W2-CF1: PSO の鍵に入れるハッシュ
     m_bindless = wantBindless;
     Logger::Info("RootSignature created (PBR: 14 slots, 62/64 DWORD, bindless={})", m_bindless ? "on" : "off");
 }
