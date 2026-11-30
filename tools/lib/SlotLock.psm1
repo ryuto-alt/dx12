@@ -36,15 +36,15 @@ function Get-DxSlotUserIdleSec {
     try {
         if (-not ('Dx12SlotIdle' -as [type])) {
             Add-Type -Name 'Dx12SlotIdle' -Namespace 'Dx12' -MemberDefinition @'
-[StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
-[DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO p);
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+[System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO p);
 public static double IdleSec() {
-    LASTINPUTINFO li = new LASTINPUTINFO(); li.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+    LASTINPUTINFO li = new LASTINPUTINFO(); li.cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(LASTINPUTINFO));
     if (!GetLastInputInfo(ref li)) return 0;
     uint now = unchecked((uint)Environment.TickCount64);
     return unchecked(now - li.dwTime) / 1000.0;
 }
-'@ -UsingNamespace 'System.Runtime.InteropServices'
+'@
         }
         return [Dx12.Dx12SlotIdle]::IdleSec()
     } catch { return 0 }

@@ -192,6 +192,17 @@ try {
     Assert-That ($orph.WaitForExit(15000)) 'waiter exits after its parent died'
     Stop-Holder $busy2
     Assert-That ((Get-Content $o2 -Raw) -notmatch 'ACQUIRED') 'orphan never acquired the slot'
+
+    Write-Host '(m) real idle detection compiles (Add-Type CS0105 regression) and Test-DxUserAway follows idle seconds'
+    $savedFake = $env:DX12_BUILD_FAKE_IDLE_SEC
+    Remove-Item Env:\DX12_BUILD_FAKE_IDLE_SEC -ErrorAction SilentlyContinue
+    $null = Get-DxSlotUserIdleSec
+    Assert-That (('Dx12.Dx12SlotIdle' -as [type]) -ne $null) 'Dx12SlotIdle type was compiled'
+    $env:DX12_BUILD_FAKE_IDLE_SEC = '99999'
+    Assert-That (Test-DxUserAway) 'away when idle is long (2nd slot allowed)'
+    $env:DX12_BUILD_FAKE_IDLE_SEC = '5'
+    Assert-That (-not (Test-DxUserAway)) 'not away when active'
+    if ($savedFake) { $env:DX12_BUILD_FAKE_IDLE_SEC = $savedFake }
 }
 finally {
     Get-Process pwsh -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID -and $_.MainWindowHandle -eq 0 -and $false } | Out-Null
