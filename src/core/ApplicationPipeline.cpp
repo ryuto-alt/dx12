@@ -1130,16 +1130,6 @@ static bool BuildEpicCsmPsos(ID3D12RootSignature* rootSig, GraphicsDevice& gdev,
 static bool s_epicCsmSceneV2 = false;   // W2-C6: UpdateEpicCsm が毎フレーム書く（RenderBackendExt.h の形は変えない）
 bool AppAccess::EpicCsmSceneV2() { return s_epicCsmSceneV2; }
 
-// UpdateEpicCsm と PsoPrewarmTick が同じ式で caster bias の倍率（rev）を決める（W2-CF1: 食い違うとキャッシュに当たらない）。
-// その時点の s_shadingRevApplied / s_v2* の状態で判定する。
-bool AppAccess::EpicCsmSceneIsV2(Application& app)
-{
-    return (app.m_scene->GetShadingSettings().shadingRevision == 2) && (s_shadingRevApplied == 2)
-        && s_v2PsoCount[0] > 0 && s_v2PsoCount[1] > 0 && !s_v2Degraded[0] && !s_v2Degraded[1] && !s_v2Degraded[2]
-        && (!app.m_water || !app.m_water->IsReady() || app.m_water->V2PsoCount() > 0)
-        && (!app.m_foliage || !app.m_foliage->ShadingV2Requested() || app.m_foliage->V2PsoCount() > 0 || app.m_foliage->LayerCount() == 0);
-}
-
 void AppAccess::UpdateEpicCsm(Application& app)
 {
     s_epicCsmSceneV2 = false;
@@ -1152,7 +1142,10 @@ void AppAccess::UpdateEpicCsm(Application& app)
     EpicCsmState& st = app.m_backendExt->epicCsm;
     // バイアスを下げてよいのは「実際に適用された状態が全面 V2」のときだけ。V2 の .cso が無くて V1 へ縮退した PSO
     // （フォワード / スキンド / 水 / 植生 / VG）が 1 つでも混ざるなら、受光側の法線オフセットが無いのでアクネが出る。
-    const bool sceneV2 = AppAccess::EpicCsmSceneIsV2(app);
+    const bool sceneV2 = (app.m_scene->GetShadingSettings().shadingRevision == 2) && (s_shadingRevApplied == 2)
+        && s_v2PsoCount[0] > 0 && s_v2PsoCount[1] > 0 && !s_v2Degraded[0] && !s_v2Degraded[1] && !s_v2Degraded[2]
+        && (!app.m_water || !app.m_water->IsReady() || app.m_water->V2PsoCount() > 0)
+        && (!app.m_foliage || !app.m_foliage->ShadingV2Requested() || app.m_foliage->V2PsoCount() > 0 || app.m_foliage->LayerCount() == 0);
     s_epicCsmSceneV2 = sceneV2;   // W2-C6: 静的層を主の影として読んでよいか（V2 の PSO が 1 つでも V1 へ縮退していたら読めない）
     const int rev = sceneV2 ? 2 : 1;
     const f32 scale = epiccsm::CasterBiasScale(want, rev, pc.casterBiasScaleV2);
@@ -2070,13 +2063,32 @@ u32 Application::EnsureTerrainSrv(entt::entity e, const Terrain& terrain,
 // W2-C1: 空の定義（呼ぶのは BD-B0 の RQ-B1 が Run ループへ入れる 1 行ずつ）。空の間はコマンドも状態も増えない。
 // CF1: シーンを開いたとき（m_sceneGeneration の変化）に、そのシーンが使う V2 のフォワード系 PSO を低優先度のワーカーで先に作る。
 //   完成前に要った PSO は PsoCache が横取りして同期で作る（今と同じ）。UpdateShadingRevision の先頭から呼ぶ。
+// CF1: UpdateEpicCsm（lane C）の sceneV2 と同じ式。その時点の s_shadingRevApplied / s_v2* で判定する（UpdateEpicCsm を変えないための複製。式を変えたら両方）。
 void AppAccess::PsoPrewarmTick(Application& app)
 {
+    // （private メンバーに触るので、AppAccess のメンバー内のラムダにする）
+    auto CfEpicCsmSceneIsV2 = [&app]() -> bool
+    {
+        return (app.m_scene->GetShadingSettings().shadingRevision == 2) && (s_shadingRevApplied == 2)
+            && s_v2PsoCount[0] > 0 && s_v2PsoCount[1] > 0 && !s_v2Degraded[0] && !s_v2Degraded[1] && !s_v2Degraded[2]
+            && (!app.m_water || !app.m_water->IsReady() || app.m_water->V2PsoCount() > 0)
+            && (!app.m_foliage || !app.m_foliage->ShadingV2Requested() || app.m_foliage->V2PsoCount() > 0 || app.m_foliage->LayerCount() == 0);
+    };
     PsoCache* cache = PsoCache::Active();
-    if (!cache || !cache->PrewarmAllowed() || !app.m_scene || !app.m_rootSignature || !app.m_graphicsDevice) return;
     static int s_lastGen = -1;
+    static int s_probeFrames = 0;   // シーンを開いたあと 4 フレーム、このティック（UpdateEpicCsm の直前）での hits/misses/作成時間を出す（Epic の PSO が先作りに当たっているか・ON/OFF の PSO 時間の比較。OFF でも作成時間は数える）
+    if (cache && app.m_scene && app.m_sceneGeneration != s_lastGen && !cache->PrewarmAllowed()) s_lastGen = app.m_sceneGeneration, s_probeFrames = 4;
+    if (cache && s_probeFrames > 0)
+    {
+        --s_probeFrames;
+        const PsoCacheStats ps = cache->Stats();
+        Logger::Info("PsoCache 計測: ティック hits={} misses={} createMs={:.0f} hitMs={:.0f}（Epic 動的 CSM 有効={}）", ps.hits, ps.misses, ps.createMsTotal, ps.hitMsTotal,
+                     (app.m_backendExt && app.m_backendExt->epicCsm.active) ? 1 : 0);
+    }
+    if (!cache || !cache->PrewarmAllowed() || !app.m_scene || !app.m_rootSignature || !app.m_graphicsDevice) return;
     if (app.m_sceneGeneration == s_lastGen) return;
     s_lastGen = app.m_sceneGeneration;
+    s_probeFrames = 4;
     const u8 want = (app.m_scene->GetShadingSettings().shadingRevision == 2) ? 2 : 1;
     const bool needFwd = (want != s_shadingRevApplied);   // 今の PSO のまま使うなら フォワード系の先作りは要らない
     const bool needEpic = app.m_scene->GetShadowPcssSettings().epicDynamicCsm && !(app.m_backendExt && app.m_backendExt->epicCsm.psosValid);
@@ -2084,6 +2096,8 @@ void AppAccess::PsoPrewarmTick(Application& app)
     const u8 savedRev = s_shadingRevApplied;
     const bool savedDeg[3] = { s_v2Degraded[0], s_v2Degraded[1], s_v2Degraded[2] };
     const int savedCnt[3] = { s_v2PsoCount[0], s_v2PsoCount[1], s_v2PsoCount[2] };
+    // フレーム N の UpdateEpicCsm は同期の切り替えの前に走るので、今（上書きする前）の状態で caster bias の rev が決まる
+    const int epicRevNow = needEpic ? (CfEpicCsmSceneIsV2() ? 2 : 1) : 1;
     if (needFwd) s_shadingRevApplied = want;
     PsoCache::BeginCapture();
     if (needFwd)
@@ -2097,9 +2111,17 @@ void AppAccess::PsoPrewarmTick(Application& app)
         try
         {
             const ShadowPcssSettings& pc = app.m_scene->GetShadowPcssSettings();
-            const epiccsm::CasterBias cb = epiccsm::CasterBiasFor(DXGI_FORMAT_D16_UNORM, epiccsm::CasterBiasScale(true, AppAccess::EpicCsmSceneIsV2(app) ? 2 : 1, pc.casterBiasScaleV2));   // UpdateEpicCsm と同じ rev（実際に適用される状態。上の収集で s_* は want 側）
+            // 同期の切り替えのあと（フレーム N+1）の rev。収集で s_* は want 側になっている。違えば psoStale で作り直されるので、その分も先に作る
+            const int epicRevPost = CfEpicCsmSceneIsV2() ? 2 : 1;
+            const epiccsm::CasterBias cb = epiccsm::CasterBiasFor(DXGI_FORMAT_D16_UNORM, epiccsm::CasterBiasScale(true, epicRevNow, pc.casterBiasScaleV2));
             EpicCsmState tmp;
             BuildEpicCsmPsos(app.m_rootSignature->Get(), *app.m_graphicsDevice, tmp, cb, pc.pancaking);
+            if (epicRevPost != epicRevNow)
+            {
+                const epiccsm::CasterBias cb2 = epiccsm::CasterBiasFor(DXGI_FORMAT_D16_UNORM, epiccsm::CasterBiasScale(true, epicRevPost, pc.casterBiasScaleV2));
+                EpicCsmState tmp2;
+                BuildEpicCsmPsos(app.m_rootSignature->Get(), *app.m_graphicsDevice, tmp2, cb2, pc.pancaking);
+            }
         }
         catch (...) { Logger::Warn("PsoCache: Epic CSM の収集に失敗（無視）"); }
     }

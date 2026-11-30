@@ -155,7 +155,6 @@ struct AppAccess
                                      const DirectX::XMFLOAT4X4& view, const DirectX::XMFLOAT3& camPos, f32 camNear);
     static nlohmann::json CsmStaticCacheStats(const Application&);
     static void PsoPrewarmTick(Application&);
-    static bool EpicCsmSceneIsV2(Application&);   // CF1: UpdateEpicCsm と PsoPrewarmTick が同じ式で caster bias の rev を決める
     static void WaitFrameLatency(Application&);
     static void BackendFrameTick(Application&);
     static void ScreenSpaceShadowRun(Application&, ID3D12GraphicsCommandList* cmd, u32 frameIndex);
