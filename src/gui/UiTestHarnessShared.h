@@ -111,6 +111,7 @@ void T_MaterialEditorNoClip(ImGuiTestContext* ctx);           // v3.0.1: マテ�
 void T_GridOverlay(ImGuiTestContext* ctx);                    // W2-A5（uitests/lane_a_av.cpp）
 void T_UndoPlayStopFull(ImGuiTestContext* ctx);               // W2-A3 / BUG-05 / BUG-32
 void T_UndoDeleteRestoresSelection(ImGuiTestContext* ctx);    // W2-A3 / BUG-32(a)
+void T_InspectorRegistrySections(ImGuiTestContext* ctx);      // W2-A8b / G8 / RQ-C5
 void T_WindowNamesLegacyIds(ImGuiTestContext* ctx);           // W2-A10
 // ==== lane-A:decl end ====
 // ==== lane-B:decl begin ====

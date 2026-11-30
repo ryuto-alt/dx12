@@ -4974,6 +4974,7 @@ const DiagReg kTests[] = {
     { "panel", "grid_overlay", "ビューポート", "床グリッド（後段）: エディタでは描く・設定 OFF / Play 中は描かない・旧の経路では後段が担当しない（画素の検査は tests/editor_grid/grid_overlay.mjs）", uitest::T_GridOverlay },
     { "panel", "undo_play_stop_full", "パネル", "20 件の操作（作成・位置・色・親子付け・Group・Lua のプロパティ・削除）→ Play → Stop → Ctrl+Z を 20 回で全部戻る。選択とヒエラルキーの開閉は Stop の前と同じ", uitest::T_UndoPlayStopFull },
     { "panel", "undo_delete_restores_selection", "パネル", "選択して削除（edit.delete が先に選択を外す経路）→ Ctrl+Z で選択（主選択と並び）が戻る（BUG-32）", uitest::T_UndoDeleteRestoresSelection },
+    { "panel", "inspector_registry_sections", "パネル", "Inspector の節は InspectorSectionList.inc の表から出る: 条件が真の節の見出しが defaultOrder の順に出て、対象外の lane-C の節（SunDisk）が後ろに続く（G8 / RQ-C5 の雛形）", uitest::T_InspectorRegistrySections },
     { "panel", "window_names_legacy_ids", "パネル", "窓名は「表示名###旧ID」: Post Process / Skybox / SSAO / SSR / Volumetric Fog / エンジン設定の 6 窓が旧 ID で引ける", uitest::T_WindowNamesLegacyIds },
     // ==== lane-A end ====
     // ==== lane-B begin ====
