@@ -41,6 +41,10 @@ uno_shader(NAME FogSkyShV2_CS      FILE fog/FogSkySh.hlsl    ENTRY CSSkySh     P
 
 # ==== lane-C:cf begin ====
 # CF（W2 の副レーン）のシェーダ登録はここへ足す（lane-C:shaders の外・兄弟。入れ子にしない）。
+# --- W2-CF7: RT 影デノイザ V2（hitT を渡す + STBN）。V1 の .cso は 1 文字も変えない。
+#   選ぶのは RtScreenPass.cpp（RtSettings::shadowDenoiseV2 かつ STBN を読めたとき）。ShaderRegistry.cpp と同期。
+uno_shader(NAME RtShadowTraceV2_PS   FILE raytracing/RtShadow.hlsl        ENTRY PSMain PROFILE ps_6_6 DEFINES RT_SHADOW_RG=1 RT_SHADOW_V2=1)
+uno_shader(NAME RtShadowSpatialV2_PS FILE raytracing/RtShadowSpatial.hlsl ENTRY PSMain PROFILE ps_6_6 DEFINES RT_SHADOW_V2=1)
 # W2-C4: LS-03 波面方式の画面空間影（掃引と詰め。専用 RS、SM 6.6）
 uno_shader(NAME ScreenSpaceShadowSweep_CS FILE shadow/ScreenSpaceShadow.hlsl ENTRY CSSweep PROFILE cs_6_6 NEW)
 uno_shader(NAME ScreenSpaceShadowPack_CS  FILE shadow/ScreenSpaceShadow.hlsl ENTRY CSPack  PROFILE cs_6_6 NEW)
