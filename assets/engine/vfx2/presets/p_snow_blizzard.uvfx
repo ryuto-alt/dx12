@@ -8,7 +8,7 @@
     {
       "name": "flakes",
       "maxParticles": 12000,
-      "spawn": { "rate": 1500 },
+      "spawn": { "rate": 1500, "bursts": [{ "t": 0, "count": 600 }] },
       "init": [
         { "module": "shape", "kind": "box", "size": [10.0, 5.0, 10.0] },
         { "module": "velocity", "mode": "direction", "direction": [-0.3, -1, 0.1], "speed": [1.4, 2.6], "spread": 14 },

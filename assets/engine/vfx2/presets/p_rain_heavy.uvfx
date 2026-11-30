@@ -13,7 +13,7 @@
         { "module": "shape", "kind": "box", "size": [8.0, 5.0, 8.0] },
         { "module": "velocity", "mode": "direction", "direction": [-0.12, -1, 0.04], "speed": [13.0, 16.0], "spread": 2 },
         { "module": "lifetime", "range": [1.4, 1.7] },
-        { "module": "size", "start": [0.1, 0.16], "end": [0.1, 0.16] },
+        { "module": "size", "start": [0.05, 0.08], "end": [0.05, 0.08] },
         { "module": "color", "start": [1.0, 1.0, 1.0, 0.55], "end": [1.0, 1.0, 1.0, 0.55], "variation": 0.1 },
         { "module": "rotation", "angle": [0, 0], "rate": [0, 0] }
       ],
@@ -22,7 +22,7 @@
       ],
       "render": {
         "kind": "flipbook", "blend": "additive", "fade": "inout", "softDistance": 0.05, "softMode": "linear",
-        "sort": "none", "intensity": 0.9, "stretch": 1.0,
+        "sort": "none", "intensity": 0.6, "stretch": 4.0,
         "texture": "engine/vfx/rain_streak.dds",
         "flipbook": { "cols": 4, "rows": 4, "frames": 16, "fps": 0.01, "channels": "fire", "anchor": "center",
                       "tempMin": 6200, "tempMax": 8000, "emission": 0.7, "erodeStart": 0.9, "erodeWidth": 0.1 }

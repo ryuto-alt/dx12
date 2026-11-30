@@ -8,7 +8,7 @@
     {
       "name": "motes",
       "maxParticles": 3000,
-      "spawn": { "rate": 280 },
+      "spawn": { "rate": 280, "bursts": [{ "t": 0, "count": 1500 }] },
       "init": [
         { "module": "shape", "kind": "box", "size": [4.0, 2.0, 4.0] },
         { "module": "velocity", "mode": "direction", "direction": [0, 1, 0], "speed": [0.02, 0.09], "spread": 180 },

@@ -8,7 +8,7 @@
     {
       "name": "flies",
       "maxParticles": 200,
-      "spawn": { "rate": 38 },
+      "spawn": { "rate": 38, "bursts": [{ "t": 0, "count": 100 }] },
       "init": [
         { "module": "shape", "kind": "box", "size": [6.0, 1.2, 6.0] },
         { "module": "velocity", "mode": "direction", "direction": [0, 1, 0], "speed": [0.05, 0.22], "spread": 180 },

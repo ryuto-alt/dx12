@@ -99,3 +99,14 @@ dx12_vfx_place { preset: "p_rain_heavy", position: [camX, groundY + 3.5, camZ] }
 dx12_vfx_place { preset: "p_smoke_column", position: [x, groundY, z] }              // 根元が地面
 dx12_vfx_place { preset: "p_sparks_weld", position: [x, 0.05, z] }                  // 地面は y=0 の平面。別の高さは plane.d を直す
 ```
+
+## 検証の記録（DN5、K28 のスナップショットで撮影）
+
+- 撮り方: `node tools/showcase/vfx_preset_sheet.mjs --snapshot <lane>/<sha>`（`vfx_place` → `vfx_seek` 0.25 / 0.5 / 1 / 1.5 / 2 / 3 秒 → 決定論スクリーンショット。シーンは `lookdev_metal_normal`、
+  headless）→ `python -X utf8 tools/showcase/vfx_preset_coverage.py <出力先>` で被覆とシートを出す。全 7 種 × 6 枠で、背景との差が 12/255 を超える画素の割合が 0.5% を超える。
+  サムネイルは `assets/engine/vfx2/thumbs/<名前>.png`（6 枠のシート）。
+- スナップショットのエンジンの `ASSETS_DIR` はビルド元を指すので、撮影の道具は `assets/engine/{vfx,vfx2}` を使い捨てプロジェクトの assets へ写して読ませる。
+- **DN4 の焼き込みの修正**: `rain_streak` / `rain_splash` / `snowflake` は A（自己発光の重み）が全面 0 で焼かれており、`channels:"fire"` の加算が真っ黒になって何も描かれなかった。
+  `tools/vfx_bake/precip.py` を「絵のある所は A = 1」に直して 3 枚を焼き直した（manifest の sha256 も更新）。
+- 加算の雨・雪は枠の初めに粒が足りないので、`p_dust_motes` / `p_fireflies` / `p_snow_blizzard` は `spawn.bursts` の t=0 で下地を置く（0.25 秒の枠でも被覆 0.5% 超え）。
+- 未実施（申し送り）: `vfx_shimmer.mjs`（リポジトリに無い）、DN1 の shot_review、`perf_stats` の VfxSim + VfxDraw の実測、lit の太陽オフ比較（W3 の VfxLightingVolume 待ち）、ヒーローのゴールデン `vfx2_*`。
