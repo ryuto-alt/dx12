@@ -22,7 +22,6 @@ Texture2D<float4> gShTemp  : register(t7);   // 時間蓄積の出力
 //     半影の見積もりは遮蔽されたサンプル（tt > 0）だけで、hitT の最小値と平均を半分ずつ混ぜる（PCSS と同じ。平均だけだと根元が太る）。
 //     遮蔽されたサンプルが 0 個なら半径は下限の 1px ちょうど（履歴の短さによる拡大も掛けない）。
 //   ・フィルタの回転は STBN（t8 = Texture2DArray<float2>。トレースのパスと同じ）。
-//   ・8x8 のタイルが全部「完全な日向」または「完全な影」で分散が閾値未満なら、空間フィルタを丸ごと飛ばす。
 Texture2DArray<float2> gStbn : register(t8);
 #endif
 
