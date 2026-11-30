@@ -3,4 +3,5 @@
 target_sources(Scripting PRIVATE
     LuaBindingRegistry.cpp
     bind/Post.cpp
+    bind/TaaV2.cpp
 )

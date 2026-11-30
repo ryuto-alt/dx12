@@ -10,6 +10,7 @@
 
 #include "core/Application.h"
 #include "core/AppAccess.h"
+#include "editor/viewport/IconsFrame.h"   // W2-A6: アイコンの数は EditorIconsFeature が報告する（AppAccess::EditorIconsLastStats）
 #include "core/DpiScale.h"
 #include "core/PathResolver.h"
 #include "core/SceneBackup.h"
@@ -36,6 +37,8 @@
 #include "editor/undo/ScriptPropertyUndo.h"   // W2-A3
 #include "editor/QualityPresetUi.h"
 #include "renderer/QualityPreset.h"
+#include "editor/InspectorLogic.h"
+#include "editor/InspectorSectionRegistry.h"
 #include "editor/UiMotion.h"
 #include "editor/UiWidgets.h"
 #include "editor/EditorChrome.h"
@@ -2002,8 +2005,8 @@ void T_PlayOwnCameraFrustumHidden(ImGuiTestContext* ctx)
     ed->Select(cam);
     ctx->Yield(8);
     LogStep(ctx, "編集中: 選んだカメラのアイコンと枠は出る（従来どおり）");
-    IM_CHECK_EQ(app->GetEditorIconRenderer()->CameraIconCountThisFrame(), 1);
-    IM_CHECK_EQ(app->GetEditorIconRenderer()->FrustumCountThisFrame(), 1);
+    IM_CHECK_EQ(AppAccess::EditorIconsLastStats().cameraIcons, 1);
+    IM_CHECK_EQ(AppAccess::EditorIconsLastStats().frustums, 1);
 
     app->RequestMode(Application::EngineMode::Playing);
     IM_CHECK(V301WaitMode(ctx, app, Application::EngineMode::Playing));
@@ -2011,19 +2014,19 @@ void T_PlayOwnCameraFrustumHidden(ImGuiTestContext* ctx)
     ed->paused = true;   // F1 と同じ
     ctx->Yield(12);
     LogStep(ctx, "一時停止直後（視点はそのカメラのまま）: アイコンも枠も出ない");
-    IM_CHECK_EQ(app->GetEditorIconRenderer()->CameraIconCountThisFrame(), 0);
-    IM_CHECK_EQ(app->GetEditorIconRenderer()->FrustumCountThisFrame(), 0);
+    IM_CHECK_EQ(AppAccess::EditorIconsLastStats().cameraIcons, 0);
+    IM_CHECK_EQ(AppAccess::EditorIconsLastStats().frustums, 0);
 
     AppAccess::NudgeViewCameraForTest(*app, 3.0f);
     ctx->Yield(6);
     LogStep(ctx, "飛び回って視点が離れた: アイコンも枠も出る");
-    IM_CHECK_EQ(app->GetEditorIconRenderer()->CameraIconCountThisFrame(), 1);
-    IM_CHECK_EQ(app->GetEditorIconRenderer()->FrustumCountThisFrame(), 1);
+    IM_CHECK_EQ(AppAccess::EditorIconsLastStats().cameraIcons, 1);
+    IM_CHECK_EQ(AppAccess::EditorIconsLastStats().frustums, 1);
 
     app->RequestMode(Application::EngineMode::Editor);
     IM_CHECK(V301WaitMode(ctx, app, Application::EngineMode::Editor));
     ctx->Yield(6);
-    IM_CHECK_EQ(app->GetEditorIconRenderer()->FrustumCountThisFrame(), 1);
+    IM_CHECK_EQ(AppAccess::EditorIconsLastStats().frustums, 1);
 }
 
 // マテリアルのワークスペース（右の狭い列にドックされたマテリアルエディタ）: プレビューは列の幅と高さに収まる正方形で、
@@ -2410,6 +2413,90 @@ void T_WindowNamesLegacyIds(ImGuiTestContext* ctx)
         if (byLegacy != byName) IM_ERRORF("%s: 旧 ID '%s' で同じ窓が引けない", r.id, r.legacy);
     }
     for (const auto& [flag, was] : restore) ed->*flag = was;
+    ctx->Yield(6);
+}
+
+// W2-A8b / G8 / RQ-C5（他レーンが節を足す口の雛形）: InspectorSectionList.inc の表（InspectorSections()）が Inspector の描画の元であること。
+//   ・出す条件（applies）が真の節は、見出しが実際に出る（既存の節 4 種 + lane-C ブロックの SunDisk を、表の側から数える）
+//   ・並べ替えの対象の節は defaultOrder の昇順に並び、対象外（kInspectorOrderableBelow 以上）の節はその後ろに続く
+//   他レーンが表へ節を足したときの UI テストは、このテストの「見出しが出る」「並びの後ろに続く」の組み立てを真似る（InspectorPanel.cpp は触らない）。
+void T_InspectorRegistrySections(ImGuiTestContext* ctx)
+{
+    EditorContext* ed = Editor();
+    Application* app = App();
+    Scene* scene = app ? app->GetScene() : nullptr;
+    IM_CHECK(ed != nullptr && scene != nullptr);
+    if (!ed || !scene) return;
+    auto& reg = scene->GetRegistry();
+
+    LogStep(ctx, "Box を作って、コライダー 2 種と平行光を足して選ぶ");
+    std::set<entt::entity> before;
+    for (auto [e, n] : reg.view<NameTag>().each()) before.insert(e);
+    AddEntity(ctx, "Box");
+    entt::entity a = entt::null;
+    for (auto [e, n] : reg.view<NameTag>().each())
+        if (before.count(e) == 0) a = e;
+    IM_CHECK(a != entt::null);
+    if (a == entt::null) return;
+    reg.emplace<BoxCollider>(a);
+    reg.emplace<SphereCollider>(a);
+    reg.emplace<DirectionalLight>(a);
+    ed->Select(a);
+    ctx->Yield(8);
+
+    LogStep(ctx, "表の登録に重複が無く、出す条件が真の節を数える");
+    std::set<std::string> ids;
+    int applies = 0;
+    float prevY = -1.0f;
+    int prevOrder = -1;
+    float lastOrderableY = -1.0f;
+    bool sunDiskSeen = false;
+    ctx->SetRef(kWinInspector);
+    // 見出しの文字列（IconHeader の表示名）。表の id と表示名が違う節は、見出しが出ることだけを別に確かめる。
+    struct Probe { const char* id; const char* label; };
+    const Probe probes[] = { {"Transform", "Transform"}, {"MeshRenderer", "MeshRenderer"}, {"BoxCollider", "Box Collider"}, {"SphereCollider", "Sphere Collider"} };
+    for (const InspectorSectionDesc& s : InspectorSections())
+    {
+        IM_CHECK(ids.insert(s.id).second);
+        if (s.applies && !s.applies(reg, *ed)) continue;
+        ++applies;
+    }
+    IM_CHECK(applies >= 5);   // 上の 4 + SunDisk
+
+    LogStep(ctx, "出す条件が真の節の見出しが出て、defaultOrder の順に並ぶ");
+    for (const Probe& p : probes)
+    {
+        const InspectorSectionDesc* d = nullptr;
+        for (const InspectorSectionDesc& s : InspectorSections()) if (std::strcmp(s.id, p.id) == 0) d = &s;
+        IM_CHECK(d != nullptr);
+        if (!d) continue;
+        IM_CHECK(!d->applies || d->applies(reg, *ed));
+        IM_CHECK(ctx->ItemExists(p.label));
+        if (!ctx->ItemExists(p.label)) continue;
+        const float y = ctx->ItemInfo(p.label).RectFull.Min.y;
+        IM_CHECK(d->defaultOrder > prevOrder);
+        IM_CHECK(y > prevY);
+        prevOrder = d->defaultOrder;
+        prevY = y;
+        lastOrderableY = y;
+    }
+
+    LogStep(ctx, "並べ替え対象外の lane-C の節（SunDisk）は登録口から出て、対象の節の後ろに続く");
+    for (const InspectorSectionDesc& s : InspectorSections())
+    {
+        if (std::strcmp(s.id, "SunDisk") != 0) continue;
+        IM_CHECK(s.defaultOrder >= insp::kInspectorOrderableBelow);
+        IM_CHECK(s.applies && s.applies(reg, *ed));
+        sunDiskSeen = true;
+    }
+    IM_CHECK(sunDiskSeen);
+    IM_CHECK(ctx->ItemExists("SunDisk を付ける（太陽の円盤）"));
+    if (ctx->ItemExists("SunDisk を付ける（太陽の円盤）"))
+        IM_CHECK(ctx->ItemInfo("SunDisk を付ける（太陽の円盤）").RectFull.Min.y > lastOrderableY);
+
+    ed->pendingDeletions.push_back(a);
+    ed->selectedEntities.clear();
+    ed->selectedEntity = entt::null;
     ctx->Yield(6);
 }
 } // namespace uitest

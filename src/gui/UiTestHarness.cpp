@@ -4971,10 +4971,13 @@ const DiagReg kTests[] = {
     { "workspace", "ws_dock_panels", "ワークスペース", "ライティング / マテリアルのワークスペースは窓をすべてドックへ置き、3D・主要パネルに被らない（DPI 1.0 / 1.5）", uitest::T_WorkspacesDockPanels },
     { "panel", "play_own_camera_frustum_hidden", "パネル", "再生（一時停止）のシーンビュー: 描画に使っているカメラ自身のアイコンと視錐台の枠は描かない。編集中の選択カメラ・離れた視点からのアイコンと枠は従来どおり出る", uitest::T_PlayOwnCameraFrustumHidden },
     { "workspace", "material_editor_noclip", "ワークスペース", "マテリアルのワークスペース: 右の狭い列でプレビューが幅と高さに収まる正方形・上のボタン行が右端で切れない（DPI 1.0 / 1.5 / 2.0）", uitest::T_MaterialEditorNoClip },
+    { "panel", "viewport_icon_pick", "ビューポート", "アイコン（SDF）のピッキング: 全種類 × DPI 1.0 / 1.5 / 2.0 で、光輪の縁の 1px 内側で選べ・ホバーが付き、3px 外側では選べない（見た目とピッキングは同じ定数）", uitest::T_ViewportIconPick },
     { "panel", "grid_overlay", "ビューポート", "床グリッド（後段）: エディタでは描く・設定 OFF / Play 中は描かない・旧の経路では後段が担当しない（画素の検査は tests/editor_grid/grid_overlay.mjs）", uitest::T_GridOverlay },
-    { "panel", "undo_history_jump", "パネル", "Undo 履歴の窓: 物体を 6 回動かす → 2 番目をダブルクリック → Transform が 2 回目の値 → 最新をダブルクリックで戻る / 初期状態へ / 履歴を空にしても落ちない / AI の項目の内訳と検索（W2-A4）", uitest::T_UndoHistoryJump },
+    { "panel", "selection_marks_tiers", "ビューポート", "選択マーク（GG §5.4）の段: L = トンボ 4 + 寸法線 1 + 札 1 / M = トンボ 4 + 札 1 / S = トンボ 4 / XS = 輪郭だけ・ヒステリシス・5 個の複数選択で「×5」の札 1 枚・設定 OFF とゲームビューで 0", uitest::T_SelectionMarksTiers },
     { "panel", "undo_play_stop_full", "パネル", "20 件の操作（作成・位置・色・親子付け・Group・Lua のプロパティ・削除）→ Play → Stop → Ctrl+Z を 20 回で全部戻る。選択とヒエラルキーの開閉は Stop の前と同じ", uitest::T_UndoPlayStopFull },
     { "panel", "undo_delete_restores_selection", "パネル", "選択して削除（edit.delete が先に選択を外す経路）→ Ctrl+Z で選択（主選択と並び）が戻る（BUG-32）", uitest::T_UndoDeleteRestoresSelection },
+    { "panel", "inspector_registry_sections", "パネル", "Inspector の節は InspectorSectionList.inc の表から出る: 条件が真の節の見出しが defaultOrder の順に出て、対象外の lane-C の節（SunDisk）が後ろに続く（G8 / RQ-C5 の雛形）", uitest::T_InspectorRegistrySections },
+    { "panel", "undo_history_jump", "パネル", "Undo 履歴の窓: 物体を 6 回動かす → 2 番目をダブルクリック → Transform が 2 回目の値 → 最新をダブルクリックで戻る / 初期状態へ / 履歴を空にしても落ちない / AI の項目の内訳と検索（W2-A4）", uitest::T_UndoHistoryJump },
     { "panel", "window_names_legacy_ids", "パネル", "窓名は「表示名###旧ID」: Post Process / Skybox / SSAO / SSR / Volumetric Fog / エンジン設定の 6 窓が旧 ID で引ける", uitest::T_WindowNamesLegacyIds },
     // ==== lane-A end ====
     // ==== lane-B begin ====

@@ -9,6 +9,8 @@
 #include "editor/UndoSystem.h"
 #include "editor/ViewportLogic.h"   // 矩形選択のしきい値・判定
 #include "editor/EditorTheme.h"
+#include "editor/ThemeGraphite.gen.h"
+#include "editor/viewport/SelectionMarks.h"   // W2-A7
 #include "core/CpuScope.h"
 #include "ecs/Components.h"
 #include "ecs/EditorFlags.h"   // [H] ロック / 非表示（ビューポートで選択・ギズモの対象外）
@@ -53,7 +55,7 @@ namespace
         const ImVec2 bmin(pos.x - ui::Px(6.0f), pos.y - ui::Px(4.0f));
         const ImVec2 bmax(pos.x + ts.x + ui::Px(6.0f), pos.y + ts.y + ui::Px(4.0f));
         dl->AddRectFilled(bmin, bmax, IM_COL32(18, 20, 26, 225), ui::Px(4.0f));
-        dl->AddRect(bmin, bmax, IM_COL32(255, 204, 26, 200), ui::Px(4.0f));
+        dl->AddRect(bmin, bmax, ImGui::ColorConvertFloat4ToU32(theme::gg::kViewport.dimLine), ui::Px(4.0f));   // 縁は寸法線の色（黄にしない。GG §5.5）
         dl->AddText(pos, IM_COL32(255, 255, 255, 255), text);
     }
 
@@ -74,9 +76,9 @@ namespace
     constexpr f32 kUiHandleHitHalf = 6.0f;   // ハンドルの当たり判定半径（掴みやすく描画より広め）
 
     // 選択アウトライン / ハンドルの色（テーマの Accent 0x4c8dff に合わせる）
-    constexpr ImU32 kUiAccentCol    = IM_COL32(76, 141, 255, 255);
+    inline ImU32 UiSelCol() { return ImGui::ColorConvertFloat4ToU32(theme::gg::kViewport.selOutline); }   // UI 編集の選択枠・ハンドルの縁（GG §5.5。accent / 黄にしない）
     constexpr ImU32 kUiHandleCol    = IM_COL32(255, 255, 255, 255);
-    constexpr ImU32 kUiHandleHotCol = IM_COL32(255, 204, 26, 255);   // ImGuizmo の SELECTION 相当
+    inline ImU32 UiHandleHotCol() { return ImGui::ColorConvertFloat4ToU32(theme::gg::kAxis.hot); }   // ImGuizmo の SELECTION と同じ axis.hot
 }
 
 void SceneViewPanel::RenderUiPreview(entt::registry& reg,
@@ -174,24 +176,26 @@ void SceneViewPanel::RenderGizmo(entt::registry& reg,
     const bool gizmoHovered = ImGuizmo::IsUsing() || ImGuizmo::IsOver(op);
     {
         ImGuizmo::Style& gz = ImGuizmo::GetStyle();
-        const float boost = gizmoHovered ? 1.5f : 1.0f;
-        gz.RotationLineThickness      = ui::PxF(4.0f) * boost;   // 軸リング（既定2.0）
-        gz.RotationOuterLineThickness = ui::PxF(3.0f) * boost;   // 外周のスクリーン回転円
-        gz.TranslationLineThickness   = ui::PxF(4.0f) * boost;
-        gz.ScaleLineThickness         = ui::PxF(4.0f) * boost;
-        gz.CenterCircleSize           = ui::PxF(gizmoHovered ? 8.0f : 6.0f);
-        gz.TranslationLineArrowSize   = ui::PxF(6.0f);   // DPI: 矢じり
+        // GG §5.5: 太さ・矢じり・中心は Style の値（TranslationLineThickness 2.2 / ArrowSize 6.5 / CenterCircleSize 4.5 /
+        // RotationOuterLineThickness 1.5。すべて × scale）。ホバー中の軸だけ 2.2 → 3px（Style は全軸共通なので、ホバー中は全体を 3/2.2 倍）。
+        const float boost = gizmoHovered ? (3.0f / 2.2f) : 1.0f;
+        gz.RotationLineThickness      = ui::PxF(2.2f) * boost;   // 軸リング
+        gz.RotationOuterLineThickness = ui::PxF(1.5f) * boost;   // 外周のスクリーン回転円
+        gz.TranslationLineThickness   = ui::PxF(2.2f) * boost;
+        gz.ScaleLineThickness         = ui::PxF(2.2f) * boost;
+        gz.CenterCircleSize           = ui::PxF(4.5f);
+        gz.TranslationLineArrowSize   = ui::PxF(6.5f);   // DPI: 矢じり
         gz.ScaleLineCircleSize        = ui::PxF(6.0f);
         ImGuizmo::SetScreenScale(ui::Scale());           // DPI: 当たり判定の許容距離・小円の半径など
-        // 軸の色は XYZ の慣習（赤 / 緑 / 青）を保ちつつ、エディタの XYZ 色帯（PropertyGrid）と同系統の少し落ち着いた彩度へ。
-        // 掴める / 掴んでいる強調（SELECTION）はテーマのアクセント（ネオンの青）に揃える＝選択の輪郭・パネルのフォーカスと同じ「光る色」。
-        gz.Colors[ImGuizmo::DIRECTION_X] = ImVec4(0.93f, 0.29f, 0.30f, 1.0f); // X 赤
-        gz.Colors[ImGuizmo::DIRECTION_Y] = ImVec4(0.38f, 0.83f, 0.42f, 1.0f); // Y 緑
-        gz.Colors[ImGuizmo::DIRECTION_Z] = ImVec4(0.27f, 0.52f, 0.98f, 1.0f); // Z 青（アクセントの青と見分けが付く濃さ）
-        {
-            const ImVec4& acc = gizmoHovered ? theme::AccentHover : theme::Accent;
-            gz.Colors[ImGuizmo::SELECTION] = ImVec4(acc.x, acc.y, acc.z, gizmoHovered ? 1.0f : 0.92f);
-        }
+        // 軸色は GG の axis.x / y / z、掴める / 掴んでいる強調（SELECTION）は axis.hot（黄のアクセントにしない。GG §5.5 の黄の移行）。
+        namespace gg = theme::gg;
+        gz.Colors[ImGuizmo::DIRECTION_X] = gg::kAxis.x;
+        gz.Colors[ImGuizmo::DIRECTION_Y] = gg::kAxis.y;
+        gz.Colors[ImGuizmo::DIRECTION_Z] = gg::kAxis.z;
+        gz.Colors[ImGuizmo::PLANE_X] = gg::kAxis.planeX;
+        gz.Colors[ImGuizmo::PLANE_Y] = gg::kAxis.planeY;
+        gz.Colors[ImGuizmo::PLANE_Z] = gg::kAxis.planeZ;
+        gz.Colors[ImGuizmo::SELECTION] = gg::kAxis.hot;
     }
     ImGuizmo::SetGizmoSizeClipSpace(0.15f);   // 既定0.1より大きく＝掴みやすく・見やすく
 
@@ -632,7 +636,7 @@ void SceneViewPanel::HandleUiEditing(entt::registry& reg,
     {
         ImDrawList* dl = ImGui::GetBackgroundDrawList(ImGui::GetMainViewport());
         dl->PushClipRect(ImVec2(vpX, vpY), ImVec2(vpX + vpW, vpY + vpH), true);
-        uiedit::DrawResolvedOutline(dl, *selRect, kUiAccentCol, ui::PxF(2.0f));
+        uiedit::DrawResolvedOutline(dl, *selRect, UiSelCol(), ui::PxF(2.0f));
         for (int i = 0; !selRect->hasXform && i < 8; ++i)
         {
             const bool hot = (m_uiDragEdges > kUiDragMove)
@@ -640,8 +644,8 @@ void SceneViewPanel::HandleUiEditing(entt::registry& reg,
                 : (i == hoveredHandle);
             const ImVec2 hmin(handles[i].x - ui::Px(kUiHandleHalf), handles[i].y - ui::Px(kUiHandleHalf));
             const ImVec2 hmax(handles[i].x + ui::Px(kUiHandleHalf), handles[i].y + ui::Px(kUiHandleHalf));
-            dl->AddRectFilled(hmin, hmax, hot ? kUiHandleHotCol : kUiHandleCol);
-            dl->AddRect(hmin, hmax, kUiAccentCol);
+            dl->AddRectFilled(hmin, hmax, hot ? UiHandleHotCol() : kUiHandleCol);
+            dl->AddRect(hmin, hmax, UiSelCol());
         }
         dl->PopClipRect();
     }
@@ -692,9 +696,9 @@ void SceneViewPanel::HandlePicking(entt::registry& reg,
 
     // 三角形単位の精密ピッキング（ScenePick）。ブロードフェーズに Application の描画リストを
     // 使うので、旧実装のように 10 万体ぶんの ComputeWorldMatrix を回し直すことはもう無い。
-    // DPI: アイコンの当たり半径は描画（EditorIconRenderer の倍率比例）と揃える
+    // アイコンの当たり半径は描画（光輪の半径 13 論理 px × DPI）と同じ定数から出す（W2-A6。ScenePick.h の IconPickRadiusPx）
     ScenePickOptions pickOpt;
-    pickOpt.iconPixelRadius = ui::Px(pickOpt.iconPixelRadius);
+    pickOpt.iconPixelRadius = IconPickRadiusPx(ui::Scale());
     const std::vector<ScenePickHit> hits = RaycastScene(
         reg, ctx.drawItems, *camera, vpX, vpY, vpW, vpH, mousePos.x, mousePos.y, pickOpt);
 
@@ -853,14 +857,17 @@ void SceneViewPanel::UpdateMarquee(entt::registry& reg, EditorContext& ctx, Came
         ctx.marqueeX0 = m.x0; ctx.marqueeY0 = m.y0; ctx.marqueeX1 = m.x1; ctx.marqueeY1 = m.y1;
         ImDrawList* dl = ImGui::GetBackgroundDrawList(ImGui::GetMainViewport());
         const ImVec2 a(m.x0, m.y0), b(m.x1, m.y1);
-        dl->AddRectFilled(a, b, ImGui::GetColorU32(theme::WithAlpha(theme::Accent, 0.10f)));
-        dl->AddRect(a, b, ImGui::GetColorU32(theme::WithAlpha(theme::AccentHover, 0.85f)), 0.0f, 0, ui::PxF(1.0f));
+        dl->AddRectFilled(a, b, ImGui::GetColorU32(theme::WithAlpha(ImVec4(theme::gg::kViewport.selOutline.x, theme::gg::kViewport.selOutline.y, theme::gg::kViewport.selOutline.z, 1.0f), 0.10f)));
+        dl->AddRect(a, b, ImGui::GetColorU32(theme::WithAlpha(ImVec4(theme::gg::kViewport.selOutline.x, theme::gg::kViewport.selOutline.y, theme::gg::kViewport.selOutline.z, 1.0f), 0.85f)), 0.0f, 0, ui::PxF(1.0f));
     }
 }
 
 void SceneViewPanel::UpdateHover(entt::registry& reg, EditorContext& ctx, Camera* camera,
                                  f32 vpX, f32 vpY, f32 vpW, f32 vpH)
 {
+    // W2-A7: 選択マーク（トンボ・寸法線・札）。エディタのシーンビューの分岐（EditorLayer の !isPlaying）からしか呼ばれない＝ゲームビューには描かない。
+    selmarks::DrawInViewport(reg, ctx, camera, vpX, vpY, vpW, vpH, m_toolConsumed);
+
     ImGuiIO& io = ImGui::GetIO();
     const ImVec2 mp = io.MousePos;
     const bool anyDown = io.MouseDown[0] || io.MouseDown[1] || io.MouseDown[2];
@@ -989,8 +996,8 @@ void SceneViewPanel::HandleTextureContextMenu(entt::registry& reg,
         if (inViewport && camera)
         {
             // メッシュに限らずライト/カメラのアイコンも対象にする（左クリックの選択と同じ当たり判定）
-            ScenePickOptions pickOpt;   // DPI: アイコン当たり半径は倍率に比例
-            pickOpt.iconPixelRadius = ui::Px(pickOpt.iconPixelRadius);
+            ScenePickOptions pickOpt;   // アイコンの当たり半径 = 光輪の半径 × DPI + 余裕（左クリックの選択と同じ定数）
+            pickOpt.iconPixelRadius = IconPickRadiusPx(ui::Scale());
             const std::vector<ScenePickHit> hits = RaycastScene(
                 reg, ctx.drawItems, *camera, vpX, vpY, vpW, vpH, mp.x, mp.y, pickOpt);
             if (!hits.empty())

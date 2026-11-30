@@ -1745,4 +1745,59 @@ enum `ParticleKind`: Glow/Fire/Smoke/Spark/Magic/Electric/Ring/Star ／ `Particl
 
 ---
 
+<!-- ==== lane-A begin ==== -->
+<!-- ==== lane-A end ==== -->
+
+<!-- ==== lane-B begin ==== -->
+## TAA v2 とリアクティブマスク（W2-BD-B2）
+
+`quality = 0`（既定）は従来の TAA と 1 命令も変わらない。`quality = 1` で compute の TAA v2（`shaders/post/TaaV2.hlsl`）になる。TAA が有効（`set_taa enabled:true`）で、速度プリパスが走るフレームから効く。
+
+| 項目 | 内容 |
+|---|---|
+| MCP `get_taa_v2` / `set_taa_v2` | `quality` / `reactiveEnabled` / `reactiveScale`（1）/ `reactiveThreshold`（0.05）/ `reactiveMax`（0.9）/ `disoccRelDepth`（0.03）/ `velFeedbackPx`（8）/ `stableGammaMin`（0.75）/ `stableFrames`（16）/ `mipBiasOffset`（-0.5）ほか。Undo 1 件 |
+| MCP `get_reactive_stats` | マスクを書いたフレーム数・pre のコピー数・解像度・VRAM・VFX の被覆を描いたか・v2 の履歴の VRAM |
+| Lua `taa.v2.get(name)` / `set(name, v)` / `setMany{}` / `names()` | 項目名は MCP と同じ |
+
+- リアクティブマスクは「TAA（v2）・TAAU・DLSS のどれか有効、主ビュー、粒子（旧系）か UnoFX の生きている粒子が 1 つ以上」のフレームだけ作る。それ以外は何も記録しない。
+  `BeforeParticles` でシーン色を R11G11B10 へ写し、ポストの中（`BeforeTemporal`。`GpuTimer::PostFX` の内数）で差分から R8 を書く（`d = max_rgb(|post-pre|) / max(max_rgb(post), 0.05)`、`r = saturate(d * reactiveScale)`、しきい値未満は 0、上限は `reactiveMax`。歪みの画素は `reactiveMax`）。
+- **半透明のメッシュ（`sortKey == 3`）はマスクに入らない**（`BeforeParticles` より前に描かれるため）。この対策は W3 の MH-7 と PI-07 で入れる。
+- DLSS には `pInBiasCurrentColorMask` を渡さない（`pInTransparencyMask` の A/B は W3 の PI-07）。
+- v2 の履歴は自前の RGBA16F 2 枚（a = 安定度）と前の線形深度 R16F 2 枚。カメラのカット・リサイズ・シーンの読み込みで `TaaPass::InvalidateHistory()` が全部捨てる。
+
+## TAAU（表示解像度の履歴）と RCAS（W2-BD-B7）
+
+DLSS の無い PC 向けの、エンジン内蔵の時間方向アップスケール。内部解像度 = 表示 × `taauScale`（既定 0.67）で描き、履歴を**表示解像度**で持つ。
+選ぶのは `set_upscaler {mode:"taau"}`（`taa.enabled` が要る）。保存は `settingsV2.taa.upscalerV2 = "taau"`（古いビルドは TAA のまま開く。`SceneSerializer` の `taa.upscaler` には `"taa"` で落ちる）。
+`quality`（v2 の native）とは独立で、TAAU は常に v2 の compute（`shaders/post/TaaV2.hlsl` の `TAAU` 版 = `TaaV2Taau_CS.cso`）で解く。
+
+| 項目 | 内容 |
+|---|---|
+| MCP `set_upscaler {mode:"taau"}` / `get_upscaler` の `taau` | 選択と現状（C の所有。`resolveCapable` は TaaPass が TAAU の PSO を持つか） |
+| MCP `get_taau_stats` | `requested` / `active` / `resolvedByTaau`、`internal` と `display` の解像度、`phaseCount`（0.67 で 18）、`mipBias`（TAAU）と `dlssMipBias`（差は常に 0.5）、`rcas`（`applied` / `sharpness` / `ms` = `GpuTimer::Upscale`）、`taaMs`、`historyVramBytes` |
+| 設定 | `set_taa_v2` の `taauScale`（0.33..1）/ `rcasEnabled` / `rcasSharpness`（stops。0 = 最も強い）/ `mipBiasOffset` |
+| C++ | `upscale::PlanRenderSizes`（大きさの計画。画面も撮影中のオフスクリーンもこの 1 関数）、`TaauMipBias`、`TaauGatherWeights`、`TaauAlpha`、`RcasLobe*`（`renderer/TaauMath.h`）。`TaaPass::Resize(dev, rW, rH, oW, oH)` / `SetTaauOutput` / `OutW` / `OutH` |
+
+- 出力の画素の中心 `q = (o + 0.5) * (内部 / 表示)`（内部 px・角が 0）。画素 i の本当の位置は `i + 0.5 - jitter`。中心の内部画素 `i0 = floor(q + jitter)` の 3x3 を、距離 `d` の重み `exp(-2.29 (k d)²)` で再構成する。
+  **設計の式は `k = 1`（内部 px の単位）。実装は `k = kTaauKernelScale = 1.5`**（`taa_torture_fx` の FLIP で 1.0 / 1.5 / 2.0 を比べ、1.0 は眠いので 1.5。2.0 は 1.5 と同等）。HLSL の `TAAU_KS` と C++ の定数は同じ値にすること。
+- 混ぜる比率 `alpha = (1 - feedback) * saturate(W_center / W_ref)`（`W_ref` は d = 0.5 の重み）。履歴が無効 / 遮蔽解除は 1。リアクティブは内部解像度のままバイリニアで読む。
+- 遮蔽解除は、期待の深度を前フレームの履歴の位置の 3x3 の [最小, 最大] と比べる。**奥へ外れた（手前の物が退いた）ときだけ**捨て、手前へ外れた（新しい面）のは動く画素だけ捨てる
+  （内部 0.67 倍では細い線が位相ごとに当たったり外れたりするので、手前側で捨てると線が毎フレーム点線になる）。静止した細い形状（前フレームの近傍に深度の段差がある画素）は、履歴を近傍の箱へ切らない。
+- ミップバイアス = `log2(内部 / 表示) + mipBiasOffset`（0.67 で約 -1.08。DLSS の `log2(r/d) - 1.0` より 0.5 段甘い）。`ReactiveMaskFeature` が `BeforeShadows` で張る。DLSS の作成中に TAA へ縮退したフレームは TAAU でも DLSS でもないので native v2 の値（`mipBiasOffset` のみ）へ戻る。
+- ジッタの位相数 = `JitterPhaseCount(内部, 表示)`（0.67 で 18。`ApplicationRender.cpp` の RQ-C9）。
+- **RCAS**（FidelityFX の RCAS。MIT。`third_party/NOTICE`）: TAAU の出力を可逆のトーンマップ `x / (1 + max(rgb))` の中で鮮鋭化して戻す（HDR のリニアへ直接かけない）。履歴は鮮鋭化しない（帰還させない）。
+  書き込みは `RcasFeature`（`AfterUpscale`、帯 200）が `GpuTimer::Upscale` の中で行い、`TaaPass::Resolve` は RCAS の出力テクスチャの SRV を返す（`RcasFeature` が居ない環境では Resolve の中で書く）。
+- VRAM（1080p・内部 1286x724）: 履歴 16.6MB x 2 + prevZ 4.1MB x 2 + RCAS の出力 16.6MB = 約 58MB。
+- 計測（1080p・内部 1286x724、RTX 5060、窓なし）: `Taa` 0.26ms + `Upscale`（RCAS）0.06ms。
+- 画質の比較: `node tools/bench/taau_eval.mjs`（参照 = 表示の 2 倍で 64 フレーム蓄積。要 `pip install flip-evaluator`）と `tools/bench/temporal_metrics.mjs --settings '{"upscaler":{"mode":"taau"}}'`。
+<!-- ==== lane-B end ==== -->
+
+<!-- ==== lane-C begin ==== -->
+<!-- ==== lane-C end ==== -->
+
+<!-- ==== lane-D begin ==== -->
+<!-- ==== lane-D end ==== -->
+
+---
+
 *このドキュメントは `src/scripting/ScriptEngine.cpp` / `src/ecs/Components.h` / `src/main.cpp` / `docs/MCP.md` および各モジュールの公開ヘッダ（`src/**/*.h`）から抽出。API を追加・変更したら本ファイルも更新すること。*

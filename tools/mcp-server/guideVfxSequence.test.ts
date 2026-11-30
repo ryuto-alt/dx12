@@ -22,7 +22,7 @@ function check(label: string, cond: boolean, detail?: unknown) {
 
 const topics = shell.guideTopics();
 console.log("[1] 一覧と大きさ");
-for (const id of ["vfx", "sequence"]) {
+for (const id of ["vfx", "sequence", "audio"]) {
   const t = topics.find((x) => x.id === id);
   check(`${id}: トピック一覧にある(title / summary つき)`, !!t && t.title.length > 0 && t.summary.length > 0, t);
   const text = (shell.guide({ topic: id }).content[0] as any).text as string;
@@ -32,6 +32,7 @@ for (const id of ["vfx", "sequence"]) {
 const bodies: Record<string, string> = {
   vfx: fs.readFileSync(path.join(here, "guides", "vfx.md"), "utf8"),
   sequence: fs.readFileSync(path.join(here, "guides", "sequence.md"), "utf8"),
+  audio: fs.readFileSync(path.join(here, "guides", "audio.md"), "utf8"),
 };
 
 console.log("[2] 案内するツール名が実在する");
@@ -46,7 +47,17 @@ for (const t of ["vfx_place", "vfx_seek", "vfx_stats", "sequence"]) check(`${t} 
 console.log("[3] 内容");
 check("vfx: place / seek / stats / プリセット / Play 中は断られる / resume を説明している",
   ["dx12_vfx_place", "dx12_vfx_seek", "dx12_vfx_stats", "p_campfire", "p_torch", "p_embers_drift", "p_sparks", "dx12_stop", "resume"].every((w) => bodies.vfx.includes(w)));
-const presetDir = path.join(here, "..", "..", "assets", "engine", "vfx2", "presets");
+// W2-NB-B4 (RQ-T1): D1 / D2 の新しいモジュールと render の欄。名前はエンジンの VfxAsset.cpp の表と合わせる
+check("vfx: collision / plane / depthSurface / sort / softMode / resolution / velocity を説明している",
+  ["collision", "plane", "depthSurface", "restitution", "maxSteps", "viewDepth", "oldestFirst", "sortOverflow", "softMode", "contrast", "sphere", "resolution", "velocity"].every((w) => bodies.vfx.includes(w)));
+{
+  const asset = fs.readFileSync(path.join(here, "..", "..", "src", "renderer", "vfx", "VfxAsset.cpp"), "utf8");
+  for (const k of ["restitution", "radiusScale", "restSpeed", "maxSteps", "depthSurface", "\"plane\"", "oldestFirst", "viewDistance", "contrast"])
+    check(`vfx guide が使う名前 ${k} がエンジンの VfxAsset.cpp に実在する`, asset.includes(k));
+}
+check("audio: editor_sfx の 4 本・起動音・起動画面・dryRun・headless・audio_state を説明している",
+  ["dx12_get_editor_sfx", "dx12_set_editor_sfx", "dx12_editor_sfx_play", "dx12_editor_sfx_log", "dx12_set_startup_sound_mode", "dx12_set_splash_style", "dryRun", "headless", "dx12_audio_state"].every((w) => bodies.audio.includes(w)));
+const presetDir =path.join(here, "..", "..", "assets", "engine", "vfx2", "presets");
 for (const p of ["p_campfire", "p_torch", "p_embers_drift", "p_sparks"]) check(`プリセット ${p}.uvfx が assets にある`, fs.existsSync(path.join(presetDir, p + ".uvfx")));
 check("sequence: 全 op・scrub は Editor 限定・.dxseq・autoplay を説明している",
   ["list", "load", "get", "edit", "eval", "scrub", "save", "play", "stop", "autoplay", ".dxseq", "Editor 限定", "docs/DXSEQ_FORMAT.md"].every((w) => bodies.sequence.includes(w)));

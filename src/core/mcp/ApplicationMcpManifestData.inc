@@ -1808,6 +1808,41 @@ void FillGeneratedManifestRows(ManifestRows& o)
         "vfx", "", "", McpEffect::Read, "any", 8000, true, false,
         "none", "", {
         })});
+    // W2-BD-B2: TAA v2 とリアクティブマスク
+    o.push_back({"get_taa_v2", M("TAA v2 の設定(quality 0=従来 / 1=v2 の compute 解決、リアクティブ・遮蔽解除・安定度・ミップバイアスのしきい値)を返す。",
+        "get taa v2 TAA v2 リアクティブ 遮蔽解除 安定度 設定取得",
+        "render", "render_setting", "taa", McpEffect::Read, "any", 10000, true, false,
+        "none", "", {
+        })});
+    o.push_back({"set_taa_v2", M("TAA v2 のフィールドを指定分だけ更新する(未指定は現状維持。Undo 1 件)。quality=1 で compute の TAA v2(リアクティブ・遮蔽解除・Blackman-Harris・安定度)。quality=0 は従来の TAA と 1 命令も変わらない。TAA(set_taa enabled:true)が前提。",
+        "set taa v2 TAA v2 quality リアクティブ 遮蔽解除 安定度 ミップバイアス",
+        "render", "render_setting", "taa", McpEffect::WriteSetting, "any", 10000, true, false,
+        "none", "", {
+            P("quality", "int", false, nullptr, "0", "1", nullptr, "0 = 従来 / 1 = v2。"),
+            P("reactiveEnabled", "bool", false, nullptr, nullptr, nullptr, nullptr, "粒子の差分から作るリアクティブマスクを使うか。"),
+            P("reactiveScale", "number", false, nullptr, "0", "16", nullptr, "差分の倍率（既定 1）。"),
+            P("reactiveThreshold", "number", false, nullptr, "0", "1", nullptr, "これ未満のリアクティブは 0（既定 0.05）。"),
+            P("reactiveMax", "number", false, nullptr, "0", "1", nullptr, "リアクティブの上限（既定 0.9）。"),
+            P("disoccRelDepth", "number", false, nullptr, "0", "1", nullptr, "遮蔽解除とみなす相対深度差（既定 0.03）。"),
+            P("velFeedbackPx", "number", false, nullptr, "0.1", "256", nullptr, "この速さ(px/フレーム)で履歴の比率が最小に届く（既定 8）。"),
+            P("stableGammaMin", "number", false, nullptr, "0.1", "4", nullptr, "安定した画素の分散クリップの γ（既定 0.75）。"),
+            P("stableFrames", "number", false, nullptr, "1", "256", nullptr, "安定度が 1 に届くフレーム数（既定 16）。"),
+            P("mipBiasOffset", "number", false, nullptr, "-2", "1", nullptr, "TAA native のミップバイアス（既定 -0.5。DLSS のフレームは足さない）。"),
+            P("disocclusionMode", "int", false, nullptr, "0", "1", nullptr, "0 = gather（既定）。"),
+            P("taauScale", "number", false, nullptr, "0.33", "1", nullptr, "TAAU の内部解像度の比（BD-B7 が使う）。"),
+            P("rcasEnabled", "bool", false, nullptr, nullptr, nullptr, nullptr, "TAAU の後の RCAS（BD-B7 が使う）。"),
+            P("rcasSharpness", "number", false, nullptr, "0", "2", nullptr, "RCAS の強さ（BD-B7 が使う）。"),
+        })});
+    o.push_back({"get_reactive_stats", M("リアクティブマスクの状態(マスクを書いたフレーム数・コピーの記録数・解像度・VRAM・VFX の被覆を描いたか・v2 の履歴の VRAM)を返す。読み取り専用。",
+        "get reactive stats リアクティブ マスク TAA v2 VRAM",
+        "render", "render_setting", "taa", McpEffect::Read, "any", 10000, true, false,
+        "none", "", {
+        })});
+    o.push_back({"get_taau_stats", M("TAAU(エンジン内蔵の時間方向アップスケール)の状態(内部と表示の解像度・ジッタの位相数・ミップバイアス・RCAS の有無と GPU ms・履歴の VRAM・TAAU で解決したか)を返す。読み取り専用。set_upscaler {mode:\"taau\"} で選ぶ。",
+        "get taau stats TAAU アップスケール 内部解像度 表示解像度 位相 ミップバイアス RCAS",
+        "render", "render_setting", "taa", McpEffect::Read, "any", 10000, true, false,
+        "none", "", {
+        })});
     // ==== lane-B end ====
     // ==== lane-B:bs begin ====
     o.push_back({"get_startup_sound_mode", M("起動音のモード(full / always / off)を返す。full = 速い経路でも遅い経路でも全部鳴らす(既定) / always = 2 回目以降の起動でも同じ長さで鳴らす / off = 鳴らさない(デバイスも開かない)。--no-splash-sound・UNO_NO_SPLASH_SOUND・ヘッドレス・--background・selftest・リモートデスクトップは、モードより優先して鳴らさない。読み取り専用。",

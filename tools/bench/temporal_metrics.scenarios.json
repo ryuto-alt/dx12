@@ -182,6 +182,102 @@
         }
       }
     },
+    "editor_grid_horizon": {
+      "_comment": "W2-NB-A3。床グリッド（エディタのオーバーレイ）の時間方向の標準偏差。地平線すれすれ（約 5 度）の固定カメラで 32 枚。線のマスク（maskOnly で撮った白）の画素だけを測り、旧のグリッド（grid.legacy）との比を出す。比の合否の数値は --max-ratio で渡す（A5 の受け入れは 0.5）。lookdev_grid の入口（球とカード）は借りるだけで、カメラは遠くから +z 向きに置く。",
+      "entry": {
+        "from": "lookdev_grid"
+      },
+      "phases": {
+        "grid_horizon": {
+          "kind": "region_std",
+          "frames": 32,
+          "gizmos": true,
+          "region": [
+            0.05,
+            0.4,
+            0.95,
+            0.6
+          ],
+          "camera": {
+            "position": [
+              0,
+              1.7,
+              -40
+            ],
+            "target": [
+              0,
+              0.825,
+              -30
+            ]
+          },
+          "maskThreshold": 0.25,
+          "mask": {
+            "calls": [
+              {
+                "method": "set_viewport_prefs",
+                "params": {
+                  "grid": {
+                    "legacy": false,
+                    "enabled": true,
+                    "maskOnly": true
+                  }
+                }
+              }
+            ],
+            "restoreCalls": [
+              {
+                "method": "set_viewport_prefs",
+                "params": {
+                  "grid": {
+                    "maskOnly": false
+                  }
+                }
+              }
+            ]
+          },
+          "calls": [
+            {
+              "method": "set_taa",
+              "params": {
+                "enabled": true
+              }
+            },
+            {
+              "method": "set_viewport_prefs",
+              "params": {
+                "grid": {
+                  "legacy": false,
+                  "enabled": true,
+                  "maskOnly": false
+                }
+              }
+            }
+          ],
+          "baseline": {
+            "calls": [
+              {
+                "method": "set_viewport_prefs",
+                "params": {
+                  "grid": {
+                    "legacy": true
+                  }
+                }
+              }
+            ],
+            "restoreCalls": [
+              {
+                "method": "set_viewport_prefs",
+                "params": {
+                  "grid": {
+                    "legacy": false
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
     "hdr_range": {
       "phases": {
         "flicker": {

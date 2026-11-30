@@ -2,6 +2,7 @@
 #include "scene/SceneSettingsV2.h"
 
 #include "scene/Scene.h"
+#include "renderer/UpscalerMath.h"
 #include "scene/SceneSettingsV2Fields.h"
 
 #include <nlohmann/json.hpp>
@@ -141,6 +142,13 @@ void SaveSceneSettingsV2(const Scene& scene, json& root)
 
     // ==== lane-B:taaSave begin ====
     // BD: "taa.upscalerV2"（"taau"）のような表に載らない文字列の保存はここ（既定と同じなら書かない）。
+    // W2-BD-B7: TAAU は SceneSerializer の taa.upscaler には "taa" として落ちる（古いビルドは TAA のまま開く）。TAAU のときだけここへ "taau"。
+    if (scene.GetTaaSettings().upscaler == static_cast<int>(upscale::Kind::Taau))
+    {
+        json& g = all["taa"];
+        if (!g.is_object()) g = json::object();
+        g["upscalerV2"] = "taau";
+    }
     // ==== lane-B:taaSave end ====
 
     if (!all.empty()) root["settingsV2"] = std::move(all);
@@ -169,6 +177,26 @@ void LoadSceneSettingsV2(Scene& scene, const json& root)
 
     // ==== lane-B:taaLoad begin ====
     // BD: "taa.upscalerV2" の読み込みと、v2 の範囲の丸めはここ。
+    {
+        TaaV2& v = scene.GetTaaSettings().v2;
+        const TaaV2 d{};
+        v.quality           = std::min<u8>(v.quality, 1);
+        v.disocclusionMode  = std::min<u8>(v.disocclusionMode, 1);
+        v.reactiveScale     = ClampF(v.reactiveScale,     0.0f,  16.0f,  d.reactiveScale);
+        v.reactiveThreshold = ClampF(v.reactiveThreshold, 0.0f,  1.0f,   d.reactiveThreshold);
+        v.reactiveMax       = ClampF(v.reactiveMax,       0.0f,  1.0f,   d.reactiveMax);
+        v.disoccRelDepth    = ClampF(v.disoccRelDepth,    0.0f,  1.0f,   d.disoccRelDepth);
+        v.velFeedbackPx     = ClampF(v.velFeedbackPx,     0.1f,  256.0f, d.velFeedbackPx);
+        v.stableGammaMin    = ClampF(v.stableGammaMin,    0.1f,  4.0f,   d.stableGammaMin);
+        v.stableFrames      = ClampF(v.stableFrames,      1.0f,  256.0f, d.stableFrames);
+        v.mipBiasOffset     = ClampF(v.mipBiasOffset,    -2.0f,  1.0f,   d.mipBiasOffset);
+        v.taauScale         = ClampF(v.taauScale,         0.33f, 1.0f,   d.taauScale);
+        v.rcasSharpness     = ClampF(v.rcasSharpness,     0.0f,  2.0f,   d.rcasSharpness);
+        // W2-BD-B7: "taa.upscalerV2" == "taau" なら TAAU。ほかの文字列 / 欠けは SceneSerializer が読んだ値（TAA / DLSS）のまま。
+        const json& tg = GroupIn(all, "taa");
+        if (tg.is_object() && tg.contains("upscalerV2") && tg["upscalerV2"].is_string() && tg["upscalerV2"].get<std::string>() == "taau")
+            scene.GetTaaSettings().upscaler = static_cast<int>(upscale::Kind::Taau);
+    }
     // ==== lane-B:taaLoad end ====
 }
 } // namespace dx12e

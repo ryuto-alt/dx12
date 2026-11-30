@@ -24,6 +24,18 @@ dx12_vfx_place {preset:"p_torch", parentName:"TorchPost_1", position:[0,1.2,0]} 
 | `p_sparks` | 火花 |
 - 一覧は `assets/engine/vfx2/presets/*.uvfx`(アセットブラウザの `.uvfx` もダブルクリックで置ける)。名前が合わないとエラーの `fix` に置ける場所が出る。
 - 自作は `.uvfx` を assets 配下へ置いて `asset:` で渡す。中身の誤りは読み込み時に場所つきで出る。
+- DN5 で `p_smoke_column`・`p_dust_motes`・`p_snow_blizzard`・`p_rain_heavy`・`p_fireflies`・`p_waterfall_mist`・`p_sparks_weld` が加わる（入ったらこの表へ足す）。`dx12_vfx_place` の `preset` は名前だけでよい。
+
+## `.uvfx` の衝突・面（update / init のモジュール）
+- `collision`（update の**最後に 1 個**）: 画面の深度で当たる。`restitution`(0..1) / `friction` / `thickness`(m) / `radiusScale` / `response`(`bounce`=跳ねる・`stop`=止まる・`kill`=消す) / `restSpeed` / `maxSteps`(1..4 の整数)。**画面に映っている面にだけ効く**。
+- `plane`（update。`collision` の**前**に最大 4 枚）: 画面の外でも効く平面。`normal`（正規化される。この側が自由）と `d`（`n・p + d = 0`）。係数は `collision` から借りるので、`plane` だけでは置けない。
+- `shape` の `kind:"depthSurface"`（init）: `size`＝放出体の箱の半寸法。画面に投影した矩形の中の深度の面から出す（雨のしぶき等）。
+- 当たったかは `dx12_vfx_probe` の `flags`（bit0 静止・bit1 衝突済み）で読む。
+
+## `.uvfx` の render の欄
+- `sort`: `auto`(alpha は `viewDepth`・加算は `none`) / `viewDepth` / `viewDistance` / `oldestFirst` / `none`。`sortPriority`(0..15)。**加算に `sort` を付けても無駄**（順序が結果に出ない）。`dx12_vfx_stats` の `sortOverflow` が増えたら上限超え。
+- `softMode`: `linear`(従来) / `contrast` / `sphere`(粒子を球とみなす厚み)。`softDistance`(m)・`softContrast`(0.1..16)。
+- `resolution`: `full`(書かない既定) / `half` / `auto`、`velocity`: `{write, alphaMin}`（粒子の速度を TAA へ渡す）。**W2-D3 の統合後に有効**。それまでは未知のキーとして警告つきで無視される。
 
 ## 時刻を固定して撮る
 ```
