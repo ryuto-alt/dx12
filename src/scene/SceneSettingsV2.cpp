@@ -169,6 +169,22 @@ void LoadSceneSettingsV2(Scene& scene, const json& root)
 
     // ==== lane-B:taaLoad begin ====
     // BD: "taa.upscalerV2" の読み込みと、v2 の範囲の丸めはここ。
+    {
+        TaaV2& v = scene.GetTaaSettings().v2;
+        const TaaV2 d{};
+        v.quality           = std::min<u8>(v.quality, 1);
+        v.disocclusionMode  = std::min<u8>(v.disocclusionMode, 1);
+        v.reactiveScale     = ClampF(v.reactiveScale,     0.0f,  16.0f,  d.reactiveScale);
+        v.reactiveThreshold = ClampF(v.reactiveThreshold, 0.0f,  1.0f,   d.reactiveThreshold);
+        v.reactiveMax       = ClampF(v.reactiveMax,       0.0f,  1.0f,   d.reactiveMax);
+        v.disoccRelDepth    = ClampF(v.disoccRelDepth,    0.0f,  1.0f,   d.disoccRelDepth);
+        v.velFeedbackPx     = ClampF(v.velFeedbackPx,     0.1f,  256.0f, d.velFeedbackPx);
+        v.stableGammaMin    = ClampF(v.stableGammaMin,    0.1f,  4.0f,   d.stableGammaMin);
+        v.stableFrames      = ClampF(v.stableFrames,      1.0f,  256.0f, d.stableFrames);
+        v.mipBiasOffset     = ClampF(v.mipBiasOffset,    -2.0f,  1.0f,   d.mipBiasOffset);
+        v.taauScale         = ClampF(v.taauScale,         0.33f, 1.0f,   d.taauScale);
+        v.rcasSharpness     = ClampF(v.rcasSharpness,     0.0f,  2.0f,   d.rcasSharpness);
+    }
     // ==== lane-B:taaLoad end ====
 }
 } // namespace dx12e
