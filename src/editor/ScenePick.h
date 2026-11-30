@@ -39,6 +39,13 @@ struct ScenePickHit
     u32               instanceIndex = kNoInstance;
 };
 
+// アイコンの光輪の半径（論理 px）と当たりの余裕（物理 px）。ビューポートのアイコンの見た目（光輪・ホバーの縁・選択の輪。
+// shaders/editor/IconSdf.hlsl / editor/viewport/EditorIconsDraw.h の kHaloRadiusLogical と同じ値）とピッキングの両方が
+// この 1 組から出る（W2-A6）。当たりの半径 = 光輪の半径 × DPI ＋ 余裕。
+inline constexpr f32 kIconHaloRadiusLogical = 13.0f;
+inline constexpr f32 kIconPickMarginPx      = 2.0f;
+inline constexpr f32 IconPickRadiusPx(f32 dpiScale) { return kIconHaloRadiusLogical * dpiScale + kIconPickMarginPx; }
+
 struct ScenePickOptions
 {
     // false にすると MeshRenderer 持ちだけを対象にする（マテリアル D&D / テクスチャメニュー用。
@@ -46,9 +53,10 @@ struct ScenePickOptions
     bool includeNonMesh  = true;
     // 三角形単位の精密判定。false ならメッシュ AABB 止まり（軽い代わりに従来どおり大雑把）。
     bool trianglePrecise = true;
-    // アイコン(Light/Camera/Empty)のスクリーン当たり半径(px)。EditorIconRenderer が描く
-    // ビルボードは一定スクリーンサイズなので、当たりもスクリーン基準にするのが正しい。
-    f32  iconPixelRadius = 18.0f;
+    // アイコン(Light/Camera/Empty)のスクリーン当たり半径(物理 px)。アイコンは一定スクリーンサイズの
+    // ビルボードなので、当たりもスクリーン基準にするのが正しい。既定は DPI 1.0 の値。DPI を掛けた値は
+    // IconPickRadiusPx(theme::Scale()) を直接入れる（ui::Px を通さない。余裕の 2px は倍率に比例させない）。
+    f32  iconPixelRadius = IconPickRadiusPx(1.0f);
     // ナローフェーズに掛けるブロードフェーズ候補の上限（病的なシーンでの最悪時間の歯止め）。
     u32  maxCandidates   = 64;
 };

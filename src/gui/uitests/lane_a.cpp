@@ -10,6 +10,7 @@
 
 #include "core/Application.h"
 #include "core/AppAccess.h"
+#include "editor/viewport/IconsFrame.h"   // W2-A6: アイコンの数は EditorIconsFeature が報告する（AppAccess::EditorIconsLastStats）
 #include "core/DpiScale.h"
 #include "core/PathResolver.h"
 #include "core/SceneBackup.h"
@@ -2004,8 +2005,8 @@ void T_PlayOwnCameraFrustumHidden(ImGuiTestContext* ctx)
     ed->Select(cam);
     ctx->Yield(8);
     LogStep(ctx, "編集中: 選んだカメラのアイコンと枠は出る（従来どおり）");
-    IM_CHECK_EQ(app->GetEditorIconRenderer()->CameraIconCountThisFrame(), 1);
-    IM_CHECK_EQ(app->GetEditorIconRenderer()->FrustumCountThisFrame(), 1);
+    IM_CHECK_EQ(AppAccess::EditorIconsLastStats().cameraIcons, 1);
+    IM_CHECK_EQ(AppAccess::EditorIconsLastStats().frustums, 1);
 
     app->RequestMode(Application::EngineMode::Playing);
     IM_CHECK(V301WaitMode(ctx, app, Application::EngineMode::Playing));
@@ -2013,19 +2014,19 @@ void T_PlayOwnCameraFrustumHidden(ImGuiTestContext* ctx)
     ed->paused = true;   // F1 と同じ
     ctx->Yield(12);
     LogStep(ctx, "一時停止直後（視点はそのカメラのまま）: アイコンも枠も出ない");
-    IM_CHECK_EQ(app->GetEditorIconRenderer()->CameraIconCountThisFrame(), 0);
-    IM_CHECK_EQ(app->GetEditorIconRenderer()->FrustumCountThisFrame(), 0);
+    IM_CHECK_EQ(AppAccess::EditorIconsLastStats().cameraIcons, 0);
+    IM_CHECK_EQ(AppAccess::EditorIconsLastStats().frustums, 0);
 
     AppAccess::NudgeViewCameraForTest(*app, 3.0f);
     ctx->Yield(6);
     LogStep(ctx, "飛び回って視点が離れた: アイコンも枠も出る");
-    IM_CHECK_EQ(app->GetEditorIconRenderer()->CameraIconCountThisFrame(), 1);
-    IM_CHECK_EQ(app->GetEditorIconRenderer()->FrustumCountThisFrame(), 1);
+    IM_CHECK_EQ(AppAccess::EditorIconsLastStats().cameraIcons, 1);
+    IM_CHECK_EQ(AppAccess::EditorIconsLastStats().frustums, 1);
 
     app->RequestMode(Application::EngineMode::Editor);
     IM_CHECK(V301WaitMode(ctx, app, Application::EngineMode::Editor));
     ctx->Yield(6);
-    IM_CHECK_EQ(app->GetEditorIconRenderer()->FrustumCountThisFrame(), 1);
+    IM_CHECK_EQ(AppAccess::EditorIconsLastStats().frustums, 1);
 }
 
 // マテリアルのワークスペース（右の狭い列にドックされたマテリアルエディタ）: プレビューは列の幅と高さに収まる正方形で、

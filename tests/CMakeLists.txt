@@ -765,6 +765,26 @@ if(TARGET Graphics)
     endif()
     add_test(NAME EditorGridGpuTests COMMAND EditorGridGpuTests ${DX12_REPO_ROOT}/tests/data/editor_grid)
     set_tests_properties(EditorGridGpuTests PROPERTIES LABELS gpu TIMEOUT 120)
+    # ビューポートのアイコン（SDF）と補助線の GPU 試験（W2-A6。gpu）: アトラスの値・DPI 2.0 の縁の 10〜90% 幅が 1.5px 以下・補助線の AA と破線・
+    # 遮蔽 α 35%・性能（アイコン 256 + 範囲の円 32 で GPU 時間の中央値 0.3ms 以下）。
+    add_executable(EditorIconsGpuTests editor_icons_gpu_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/editor/viewport/EditorIconsDraw.cpp)
+    target_include_directories(EditorIconsGpuTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(EditorIconsGpuTests PRIVATE Graphics Microsoft::DirectXMath)
+    target_compile_definitions(EditorIconsGpuTests PRIVATE DX12E_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/" DX12E_ATLAS_PATH="${DX12_REPO_ROOT}/assets/editor/icons/viewport_sdf.dds")
+    if(TARGET Shaders)
+        add_dependencies(EditorIconsGpuTests Shaders)
+    endif()
+    if(MSVC)
+        target_compile_options(EditorIconsGpuTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(EditorIconsGpuTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME EditorIconsGpuTests COMMAND EditorIconsGpuTests)
+    set_tests_properties(EditorIconsGpuTests PROPERTIES LABELS gpu TIMEOUT 120)
+endif()
+# SDF アトラス・セルの定数・json が生成元（gg_icons.json + EXTRA）と一致しているか（W1 の GgIconsGenCheck と同じ形）。
+if(Python3_EXECUTABLE)
+    add_test(NAME ViewportIconsGenCheck COMMAND ${Python3_EXECUTABLE} -I ${DX12_REPO_ROOT}/tools/theme/gen_viewport_icons.py --check)
+    set_tests_properties(ViewportIconsGenCheck PROPERTIES TIMEOUT 60)
 endif()
 # ==== lane-A:av end ====
 
