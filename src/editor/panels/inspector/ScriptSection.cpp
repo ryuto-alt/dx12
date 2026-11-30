@@ -1,6 +1,7 @@
 // インスペクターの Lua スクリプトの節（W2-A8a。InspectorPanel.cpp の無名名前空間にあった LuaScript の描画と、プロパティの Undo の道具を移した）。
 // 本体は移す前のまま。ScriptPropertyUndo.* の呼び出しもここ。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/UiTokens.h"
 
 namespace
 {
@@ -188,7 +189,7 @@ void DrawLuaScriptSection(entt::registry& reg,
         }
         ImGui::SameLine();
         ImGui::TextColored(
-            ls.started ? ImVec4(0.4f, 1.0f, 0.4f, 1.0f) : ImVec4(0.7f, 0.7f, 0.7f, 1.0f),
+            dx12e::ui::tok::V(ls.started ? dx12e::ui::tok::K::ScriptRunning : dx12e::ui::tok::K::ScriptIdle),
             ls.started ? "RUNNING" : "IDLE");
         dx12e::pg::End();
     }
@@ -231,10 +232,10 @@ void DrawLuaScriptSection(entt::registry& reg,
     {
         // errorMessage は sol2 の traceback 込み。ログを見に行かせず、ここで本文を出す。
         // 長いので折り返し + コピーボタン（そのまま AI に貼れるように）。
-        ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "Lua エラー");
+        ImGui::TextColored(dx12e::ui::tok::V(dx12e::ui::tok::K::TextBadD), "Lua エラー");
         if (!ls.errorMessage.empty())
         {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.55f, 0.5f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, dx12e::ui::tok::V(dx12e::ui::tok::K::TextBadE));
             ImGui::TextWrapped("%s", ls.errorMessage.c_str());
             ImGui::PopStyleColor();
             if (ImGui::SmallButton("エラーをコピー##LuaScript"))

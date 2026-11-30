@@ -1,4 +1,5 @@
 #include "editor/ModelThumbnailRenderer.h"
+#include "editor/UiTokens.h"
 #include "renderer/FrameConstants.h"
 #include "editor/AssetBrowserLogic.h"
 #include "graphics/GraphicsDevice.h"
@@ -409,7 +410,8 @@ bool ModelThumbnailRenderer::RenderOne(const Req& req, ID3D12GraphicsCommandList
 
     // ===== 描画 =====
     // クリア
-    float clearColor[4] = {0.15f, 0.15f, 0.18f, 1.0f};
+    float clearColor[4];
+    dx12e::ui::tok::Fill4(dx12e::ui::tok::K::ThumbClear, clearColor);
     cmdList->ClearRenderTargetView(m_rtvHandle, clearColor, 0, nullptr);
     cmdList->ClearDepthStencilView(m_dsvHandle, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
 

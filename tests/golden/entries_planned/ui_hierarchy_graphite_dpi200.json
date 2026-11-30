@@ -1,0 +1,15 @@
+{
+  "name": "ui_hierarchy_graphite_dpi200",
+  "kind": "ui",
+  "dpi": 2,
+  "theme": "graphite",
+  "layout": "default",
+  "focusPanel": "hierarchy",
+  "masks": [
+    [0.178, 0.095, 0.806, 0.652],
+    [0.76, 0.972, 1, 1],
+    [0.808, 0.908, 0.985, 0.96]
+  ],
+  "maskNote": "3D ビューポート / 右下の FPS 表示 / 右下のトースト（ui_dpi*_graphite と同じ）",
+  "note": "W2-A9 が登録（撮るのは A16）。Graphite の hierarchy パネルの GG の語彙（EXEC §2.5.1 A9 (b) の表）を見るための絵。focusPanel のパネルを前面にして撮る。golden.mjs が focusPanel を解釈するまでは entries/ へ移さない（移すと baseline が無く不合格になる）。A16 が baseline と一緒に tests/golden/entries/ へ移す"
+}

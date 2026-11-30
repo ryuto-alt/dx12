@@ -92,6 +92,18 @@ public:
     bool TestDuplicate(const std::filesystem::path& src, std::filesystem::path* outCopy = nullptr);
     bool TestMove(const std::filesystem::path& src, const std::filesystem::path& destDir);
     bool TestDelete(const std::filesystem::path& path);   // ごみ箱を使わず完全削除（使い捨てプロジェクト専用）
+    // 確認ダイアログを実ファイルを動かさずに開く / 状態を見る（Esc で閉じる UI テスト用）
+    void TestRequestDelete(const std::filesystem::path& p) { m_pendingDelete.assign(1, p); }
+    void TestRequestRelocate(const std::filesystem::path& src, const std::filesystem::path& dst)
+    {
+        m_relocate = PendingRelocate{};
+        m_relocate.ops.push_back({src, dst});
+        m_relocate.refs.push_back("__esc_test_ref.json");
+        m_relocate.isRename = true;
+        m_relocate.open = true;
+    }
+    bool TestDeletePending() const { return !m_pendingDelete.empty(); }
+    bool TestRelocatePending() const { return m_relocateOpen || m_relocate.open || !m_relocate.ops.empty(); }
     void SetKindMask(uint32_t mask) { m_kindMask = mask; m_viewDirty = true; }
     uint32_t KindMask() const { return m_kindMask; }
     void SetListView(bool list) { m_listView = list; }

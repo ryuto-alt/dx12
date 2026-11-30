@@ -1,6 +1,7 @@
 // インスペクターの節: AudioReverbZone（W2-A8a。InspectorPanel.cpp のラムダだった節の本体を、そのまま member 関数へ移したもの）。
 // 登録は InspectorSectionList.inc。状態（m_*Edit など）が InspectorPanel の member なので、節は InspectorPanel::Sec<名前> として定義する。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/UiTokens.h"
 
 namespace dx12e
 {
@@ -35,7 +36,7 @@ void InspectorPanel::SecAudioReverbZone(entt::registry& reg, EditorContext& ctx,
                 }
                 for (const auto& s : labelStore) labels.push_back(s.c_str());
                 if (cur < 0)
-                    ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.4f, 1.0f),
+                    ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnA),
                                        "未知のプリセット '%s'（汎用で鳴ります）", z.preset.c_str());
                 int sel = (cur < 0) ? 0 : cur;
                 if (pg::Combo("プリセット Preset", &sel, labels.data(), static_cast<int>(labels.size()),

@@ -23,6 +23,11 @@ namespace dx12e::ng
 namespace
 {
 ImU32 Col(const ImVec4& c) { return ImGui::ColorConvertFloat4ToU32(c); }
+// 黄（accent）の縁を引く入口。名前を Needle で始め、UiTokenLint が数える「黄の線」の入口を一本化する（本体は数えない）。
+void NeedleRect(ImDrawList* dl, ImVec2 mn, ImVec2 mx, ImU32 col, float rounding, float thickness)
+{
+    dl->AddRect(mn, mx, col, rounding, 0, thickness);
+}
 
 const char* ShortcutFor(const char* id)
 {
@@ -186,7 +191,7 @@ void GraphView::DrawPalette()
                 ImDrawList* dl = ImGui::GetWindowDrawList();
                 const ImVec2 mx(p.x + sz.x, p.y + sz.y);
                 dl->AddRectFilled(p, mx, Col(active ? theme::Selection : (hov ? theme::Bg4 : theme::Bg3)), sz.y * 0.5f);
-                if (active) dl->AddRect(p, mx, Col(theme::AccentHover), sz.y * 0.5f, 0, ui::PxF(1.0f));
+                if (active) NeedleRect(dl, p, mx, Col(theme::AccentHover), sz.y * 0.5f, ui::PxF(1.0f));
                 dl->AddText(ImVec2(p.x + (sz.x - ts.x) * 0.5f, p.y + (sz.y - ts.y) * 0.5f), Col(active ? theme::Text : theme::TextDim), label);
                 return clicked;
             };

@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/panels/PathTracerPanel.h"
 
 #include "editor/EditorContext.h"
@@ -92,7 +93,7 @@ void Render(EditorContext& ctx)
     }
     if (ui.message[0])
     {
-        if (ui.phase == 5) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.40f, 1.0f));
+        if (ui.phase == 5) ImGui::PushStyleColor(ImGuiCol_Text, ui::tok::V(ui::tok::K::TextBadB));
         ImGui::TextWrapped("%s", ui.message);
         if (ui.phase == 5) ImGui::PopStyleColor();
     }

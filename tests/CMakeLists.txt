@@ -564,6 +564,31 @@ if(TARGET Gui)
     set_tests_properties(UiTokenLintTests PROPERTIES TIMEOUT 60)
 endif()
 
+# --- 生の ImGui 部品の grep の検査（W2-A9 / GG-5 の (b)）: panels/inspector/* の生の DragFloat3 / CollapsingHeader / BeginTable、
+#     src/editor・src/core の BeginPopupModal の直接の呼び出しが 0 件（ui::BeginModal / ConfirmModal の本体と BS の所有のファイルを除く）---
+add_executable(InspectorRawWidgetsTests inspector_raw_widgets_test.cpp)
+target_compile_definitions(InspectorRawWidgetsTests PRIVATE UI_LINT_ROOT="${DX12_REPO_ROOT}")
+if(MSVC)
+    target_compile_options(InspectorRawWidgetsTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(InspectorRawWidgetsTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME InspectorRawWidgetsTests COMMAND InspectorRawWidgetsTests)
+set_tests_properties(InspectorRawWidgetsTests PROPERTIES TIMEOUT 60)
+
+# --- ミキサーのフェーダー（BUG-40 / W2-A9）: 表示の dB とつまみの位置、保存して開き直すと同じ値 ---
+if(TARGET Editor)
+    add_executable(AudioMixerFaderTests audio_mixer_fader_test.cpp)
+    target_include_directories(AudioMixerFaderTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    # EditorPrefs.cpp が ProjectManager::LoadEditorSection を呼ぶので ProjectLib も要る
+    target_link_libraries(AudioMixerFaderTests PRIVATE Editor ProjectLib)
+    if(MSVC)
+        target_compile_options(AudioMixerFaderTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(AudioMixerFaderTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME AudioMixerFaderTests COMMAND AudioMixerFaderTests)
+    set_tests_properties(AudioMixerFaderTests PROPERTIES TIMEOUT 60)
+endif()
+
 # --- ui::anim（W1-A4 / GG-3）。曲線・ばね・retarget・Instant・Reduce Motion・状態の掃除。GPU 不要 ---
 if(TARGET Gui)
     add_executable(UiMotionTests ui_motion_test.cpp)

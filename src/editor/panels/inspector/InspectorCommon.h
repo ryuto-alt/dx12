@@ -6,6 +6,7 @@
 //   ・節の描画関数の宣言（INSPECTOR_LEGACY_DRAW）もここ。
 
 #include "editor/panels/InspectorPanel.h"
+#include "editor/UiTokens.h"   // 直書き色の置き場（W2-A9）
 #include "editor/InspectorSectionRegistry.h"   // 登録された節（W2-A1）
 #include "core/VirtualGuard.h"   // 仮想入力モード中は ShellExecute / ダイアログを実行しない
 #include "core/SplashScreen.h"   // 「起動音」設定（エンジン設定 > 設定）
@@ -363,6 +364,7 @@ bool ComponentRemoveMenu(entt::registry& reg, EditorContext& ctx,
 {
     if (g_ui.hiddenNow) return false;   // 検索で隠した見出しには何も重ねない
     SetPgContext<T>(reg, ctx, e);
+    pg::SetPrefabComponent(name);   // Graphite: プレハブの上書きをこのコンポーネントの行へ当てる
     if (g_ui.curBlockKey && (g_ui.drawn.empty() || g_ui.drawn.back() != g_ui.curBlockKey))
         g_ui.drawn.push_back(g_ui.curBlockKey);
     bool removed = false;

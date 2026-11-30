@@ -2,6 +2,8 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
+#include "editor/UiWidgetsGg.h"
+#include "editor/UiTokens.h"
 #include <directx/d3d12.h>
 #include <wrl/client.h>
 #include "editor/StatusBar.h"      // Graphite のステータスバー（W1-A7）
@@ -507,6 +509,8 @@ void EditorLayer::Render(bool isPlaying,
     m_viewportBar->Render(*m_ctx, camera, scene, physicsDebugDraw, isPlaying, m_viewportBarPos, m_viewportBarW, m_viewportBarH);
 
     // 再生枠: ガター（中央ノードの外周）に黄の閉じ枠。背景の描画リストなので、ドック窓・ポップアップより下（ゲームの画素は覆わない）。
+    ui::SetPlayFrameForScrim(isPlaying && m_gutterSize.x > 1.0f && m_gutterSize.y > 1.0f, m_gutterPos,
+                             ImVec2(m_gutterPos.x + m_gutterSize.x, m_gutterPos.y + m_gutterSize.y), m_ctx->paused);
     if (isPlaying && m_gutterSize.x > 1.0f && m_gutterSize.y > 1.0f)
         ui::deco::PlayFrame(ImGui::GetBackgroundDrawList(ImGui::GetMainViewport()), m_gutterPos,
                             ImVec2(m_gutterPos.x + m_gutterSize.x, m_gutterPos.y + m_gutterSize.y), m_ctx->paused);
@@ -542,9 +546,9 @@ void EditorLayer::Render(bool isPlaying,
             const ImVec2 imgMax = ImGui::GetItemRectMax();
             const ImVec2 ctr((imgMin.x + imgMax.x) * 0.5f, (imgMin.y + imgMax.y) * 0.5f);
             ImDrawList* dl = ImGui::GetWindowDrawList();
-            const ImU32 cFrame  = IM_COL32(255, 255, 255, 70);
-            const ImU32 cThird  = IM_COL32(255, 255, 255, 45);
-            const ImU32 cCross  = IM_COL32(255, 220, 60, 200);
+            const ImU32 cFrame  = ui::tok::U(ui::tok::K::GuideFrame);
+            const ImU32 cThird  = ui::tok::U(ui::tok::K::GuideThird);
+            const ImU32 cCross  = ui::tok::U(ui::tok::K::GuideCross);
             // 枠
             dl->AddRect(imgMin, imgMax, cFrame);
             // 三分割線
@@ -573,7 +577,7 @@ void EditorLayer::Render(bool isPlaying,
         ImGui::SetNextWindowPos(m_viewportPos, ImGuiCond_Always);
         ImGui::SetNextWindowSize(m_viewportSize, ImGuiCond_Always);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.2f, 0.4f, 0.8f, 0.1f));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ui::tok::V(ui::tok::K::DropTint));
         ImGui::Begin("##SceneDropTarget", nullptr,
             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoDecoration |
             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
@@ -779,6 +783,7 @@ void EditorLayer::Render(bool isPlaying,
     // どちらも最後に描く＝他のパネルより手前。トーストはステータスバーの上に積む。
     theme::RestoreMainScale();
     m_palette->Render(*m_ctx, cmdEnv, reg, m_assetBrowser.get());
+    ui::ModalScrimTick();   // 閉じたモーダルの暗幕を paletteOut（90ms）で 0 まで落とす（Graphite。旧テーマは何もしない）
     m_workspace->DrawWindows(*m_ctx);   // レイアウトを保存 / ツール窓の配置先（要求が立った時だけ出る独立窓）
     ui::RenderToasts(ImGui::GetIO().DeltaTime, StatusBarHeight());
 
@@ -914,9 +919,9 @@ void EditorLayer::RenderStatusBar(Scene* scene, Camera* camera, GameClock* clock
     snprintf(camLabel, sizeof(camLabel), "カメラ速度 %.1f", camera->GetMoveSpeed());
     const float camW = ImGui::CalcTextSize(camLabel).x + ImGui::GetStyle().FramePadding.x * 2.0f;
     ImGui::SetCursorScreenPos(ImVec2(statsLeft - ui::Px(18.0f) - camW, wp.y + std::floor((StatusBarHeight() - (lineH + ui::Px(4.0f))) * 0.5f)));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Button, ui::tok::V(ui::tok::K::Clear));
     ImGui::PushStyleColor(ImGuiCol_Text, theme::TextDim);
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Border, ui::tok::V(ui::tok::K::Clear));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ui::Px(8.0f, 2.0f));
     const bool camClicked = ImGui::Button(camLabel);
     ImGui::PopStyleVar();

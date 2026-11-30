@@ -258,6 +258,8 @@ void RichTooltip(const TooltipDesc& d);
 
 // ---- §4.17 確認モーダル（BeginPopupModal を包む）----
 // 破壊的（destructive）な確認は安全側（キャンセル）に初期フォーカス。暗幕は BeginOverlayScrim が描く。
+// 旧テーマでも Esc / Tab の案内と固定幅のボタンは出る（素の ImGui の窓そのものではない。ビット一致が要る既存ダイアログは BeginModal を直接使う）。
+// 窓の開き方・位置・暗幕は UiWidgetsGg.h の BeginModal が決める。
 enum class ConfirmResult : uint8_t { None, Cancel, Confirm };
 struct ConfirmDesc { const char* title; const char* body; const char* confirmLabel; const char* sideEffect; bool destructive; };
 ConfirmResult ConfirmModal(const char* id, const ConfirmDesc& d);

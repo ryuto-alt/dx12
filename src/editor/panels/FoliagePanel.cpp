@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/panels/FoliagePanel.h"
 
 #include "core/Logger.h"
@@ -233,7 +234,7 @@ bool HandleViewportBrush(const ViewportInput& in)
     }
     XMFLOAT3 hit{};
     const bool hasHit = in.inViewport && PickSurface(s, in, hit);
-    if (hasHit) DrawCursor(in, hit, s.radius, s.brushMode == 1 ? IM_COL32(255, 110, 92, 230) : IM_COL32(120, 230, 130, 230));
+    if (hasHit) DrawCursor(in, hit, s.radius, s.brushMode == 1 ? ui::tok::U(ui::tok::K::BrushErase) : ui::tok::U(ui::tok::K::BrushAdd));
 
     if (in.pressed && hasHit)
     {

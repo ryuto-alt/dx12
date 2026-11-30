@@ -1,6 +1,7 @@
 // インスペクターの節: SkeletalAnimation, AnimatorController, FootIK, NodeAnimationComp（W2-A8a。InspectorPanel.cpp のラムダだった節の本体を、そのまま member 関数へ移したもの）。
 // 登録は InspectorSectionList.inc。状態（m_*Edit など）が InspectorPanel の member なので、節は InspectorPanel::Sec<名前> として定義する。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/UiTokens.h"
 
 namespace dx12e
 {
@@ -68,13 +69,13 @@ void InspectorPanel::SecAnimatorController(entt::registry& reg, EditorContext& c
             }
 
             if (!reg.all_of<SkeletalAnimation>(ctx.selectedEntity))
-                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.4f, 1.0f),
+                ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnA),
                                    "SkeletalAnimation が無いと動きません");
 
             // --- 読み取り専用のライブ表示 ---
             if (ac._failed)
             {
-                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f),
+                ImGui::TextColored(ui::tok::V(ui::tok::K::TextBadA),
                                    ".animfsm の読み込みに失敗（ログを確認）");
             }
             else if (ac._state && ac._state->valid && reg.all_of<SkeletalAnimation>(ctx.selectedEntity))
@@ -160,10 +161,10 @@ void InspectorPanel::SecFootIK(entt::registry& reg, EditorContext& ctx, Scene*)
             }
 
             if (!reg.all_of<SkeletalAnimation>(ctx.selectedEntity))
-                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.4f, 1.0f),
+                ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnA),
                                    "SkeletalAnimation が無いと動きません");
             else if (ik._resolveFailed)
-                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f),
+                ImGui::TextColored(ui::tok::V(ui::tok::K::TextBadA),
                                    "足ボーンを特定できません。上のボーン名を明示指定してください"
                                    "（候補はログに出ています）");
 

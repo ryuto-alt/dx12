@@ -1,5 +1,7 @@
 // インスペクターの節で共有する部品の本体（W2-A8a。InspectorPanel.cpp の無名名前空間にあったものを移した）。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/UiWidgetsGg.h"
+#include "editor/UiTokens.h"
 
 namespace dx12e
 {
@@ -220,7 +222,7 @@ void ShaderIssueBox(const std::string& shaderRel, const char* contractId, const 
 
     if (!issue.empty())
     {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.42f, 0.38f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::tok::V(ui::tok::K::TextBadC));
         ImGui::TextUnformatted("このシェーダーは効いていません（既定の描画に戻しています）");
         ImGui::PopStyleColor();
 
@@ -228,7 +230,7 @@ void ShaderIssueBox(const std::string& shaderRel, const char* contractId, const 
         //   （TextUnformatted だと目で読むしかなく、行番号やレジスタ名を写経する羽目になる）
         //   バッファは ImGui が書き換えないので const_cast で渡してよい（コンソールの
         //   詳細ペインと同じ流儀）。
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.16f, 0.10f, 0.10f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ui::tok::V(ui::tok::K::IssueWellBg));
         const float h = ImGui::GetTextLineHeightWithSpacing() * 12.0f;
         ImGui::InputTextMultiline((std::string("##shaderIssue") + idSuffix).c_str(),
                                   const_cast<char*>(issue.c_str()), issue.size() + 1,
@@ -251,7 +253,7 @@ void ShaderIssueBox(const std::string& shaderRel, const char* contractId, const 
         ImGui::SetTooltip("このシェーダーで宣言してよいレジスタと約束事の一覧");
 
     ImGui::SetNextWindowSize(dx12e::theme::Px(720.0f, 520.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal(popupId.c_str(), nullptr, ImGuiWindowFlags_NoSavedSettings))
+    if (ui::BeginModal(popupId.c_str(),ImGuiWindowFlags_NoSavedSettings))
     {
         // ここも読み取り専用テキスト＝レジスタ名をそのまま選択コピーして HLSL へ貼れる。
         ImGui::InputTextMultiline("##helpBody", const_cast<char*>(help.c_str()), help.size() + 1,
@@ -361,7 +363,7 @@ bool DirectionEditor(const char* id, DirectX::XMFLOAT3& dir, bool& active)
     ImGui::PushID(id);
     ImGui::TextUnformatted("照らす方向 Direction");
     ImGui::SetNextItemWidth(-FLT_MIN);
-    changed |= ImGui::DragFloat3("##dir", &dir.x, 0.01f, -1.0f, 1.0f, "%.2f");
+    changed |= ui::DragFloat3("##dir", &dir.x, 0.01f, -1.0f, 1.0f, "%.2f");
     active  |= ImGui::IsItemActive();
 
     struct Preset { const char* label; float x, y, z; };

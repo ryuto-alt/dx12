@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/panels/TerrainPanel.h"
 
 #include "editor/EditorContext.h"
@@ -494,16 +495,16 @@ void DrawBrushCursor(const ViewportInput& in, const HeightField& hf,
             return;   // 一部でもカメラ後方なら描かない（画面を横切る変な線を出さない）
     }
 
-    dl->AddPolyline(pts, kSegments, IM_COL32(255, 214, 92, 220), ImDrawFlags_Closed, ui::PxF(2.0f));   // DPI
+    dl->AddPolyline(pts, kSegments, ui::tok::U(ui::tok::K::BrushRingTerrain), ImDrawFlags_Closed, ui::PxF(2.0f));   // DPI
 
     const XMFLOAT3 center{ origin.x + lcx, origin.y + hf.SampleHeight(lcx, lcz), origin.z + lcz };
     ImVec2 c;
     if (WorldToScreen(*in.camera, center, in.vpX, in.vpY, in.vpW, in.vpH, c))
     {
         dl->AddLine(ImVec2(c.x - ui::Px(6.0f), c.y), ImVec2(c.x + ui::Px(6.0f), c.y),
-                    IM_COL32(255, 214, 92, 220), ui::PxF(1.5f));
+                    ui::tok::U(ui::tok::K::BrushHandleTerrain), ui::PxF(1.5f));
         dl->AddLine(ImVec2(c.x, c.y - ui::Px(6.0f)), ImVec2(c.x, c.y + ui::Px(6.0f)),
-                    IM_COL32(255, 214, 92, 220), ui::PxF(1.5f));
+                    ui::tok::U(ui::tok::K::BrushHandleTerrain), ui::PxF(1.5f));
     }
 }
 
@@ -817,7 +818,7 @@ void Render(Scene& scene, EditorContext& ctx, const std::string& assetsDir,
                 pg::Group("浸食");
                 pg::SliderFloat("安息角", &s.brush.talusDeg, 5.0f, 80.0f, "%.0f deg");
                 pg::SliderInt("反復回数", &s.brush.erodeIterations, 1, 40);
-                ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.2f, 1.0f),
+                ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnB),
                                    "浸食は 強さ/ぼかし/ミラー/Shift を使いません");
             }
             pg::End();

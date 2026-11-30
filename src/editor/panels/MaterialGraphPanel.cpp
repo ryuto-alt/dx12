@@ -5,6 +5,7 @@
 #include "editor/EditorIcons.h"
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
+#include "editor/UiWidgetsGg.h"
 #include "editor/panels/AssetBrowserPanel.h"
 #include "editor/panels/MaterialGraphPanelInternal.h"
 #include "gui/VirtualInputImGui.h"
@@ -33,6 +34,11 @@ MaterialGraphPanel::ThumbnailProvider g_thumb;
 
 ImU32 Col(const ImVec4& c) { return ImGui::ColorConvertFloat4ToU32(c); }
 ImU32 ColA(const ImVec4& c, float a) { return ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, a)); }
+// 黄（accent）の縁を引く入口。名前を Needle で始め、UiTokenLint が数える「黄の線」の入口を一本化する（本体は数えない）。
+void NeedleRect(ImDrawList* dl, ImVec2 mn, ImVec2 mx, ImU32 col, float rounding, float thickness)
+{
+    dl->AddRect(mn, mx, col, rounding, 0, thickness);
+}
 
 std::string AssetsRoot()
 {
@@ -244,13 +250,15 @@ void DrawFileDialogs(State& s)
 
     // ---- 未保存の確認 ----
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("未保存の変更###mgConfirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
+    if (ui::BeginModal("未保存の変更###mgConfirm",ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
     {
+        ui::ConfirmHeader("未保存の変更", true);
         ImGui::Text("「%s」に保存していない変更があります。", s.ed.DisplayName().c_str());
         ImGui::PushStyleColor(ImGuiCol_Text, theme::TextDim);
         ImGui::TextUnformatted("続けると、この変更は失われます（Undo 履歴も消えます）。");
         ImGui::PopStyleColor();
         ImGui::Dummy(ui::Px(0.0f, 4.0f));
+        ui::ConfirmFooterHint();
         if (ui::PrimaryButton("保存して続ける", ui::Px(140.0f, 0.0f)))
         {
             if (DoSave(s, false)) { s.pending.push_back("!" + s.confirmAction); ImGui::CloseCurrentPopup(); }
@@ -265,7 +273,9 @@ void DrawFileDialogs(State& s)
         }
         Anchor("button", "mg:btn:confirmDiscard");
         ImGui::SameLine();
-        if (ImGui::Button("キャンセル", ui::Px(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        const bool mgCancel = ImGui::Button("キャンセル", ui::Px(100.0f, 0.0f));
+        ui::ConfirmSafeFocus();
+        if (mgCancel || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         Anchor("button", "mg:btn:confirmCancel");
         ImGui::EndPopup();
     }
@@ -273,7 +283,7 @@ void DrawFileDialogs(State& s)
     // ---- 開く ----
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ui::Px(560.0f, 480.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("マテリアルグラフを開く###mgOpen", nullptr, ImGuiWindowFlags_NoSavedSettings))
+    if (ui::BeginModal("マテリアルグラフを開く###mgOpen",ImGuiWindowFlags_NoSavedSettings))
     {
         if (!s.fileListScanned) ScanDxmg(s);
         ImGui::PushStyleColor(ImGuiCol_Text, theme::TextDim);
@@ -335,7 +345,7 @@ void DrawFileDialogs(State& s)
     // ---- 名前を付けて保存 ----
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ui::Px(560.0f, 0.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("名前を付けて保存###mgSaveAs", nullptr, ImGuiWindowFlags_NoSavedSettings))
+    if (ui::BeginModal("名前を付けて保存###mgSaveAs",ImGuiWindowFlags_NoSavedSettings))
     {
         ImGui::PushStyleColor(ImGuiCol_Text, theme::TextDim);
         ImGui::Text("保存先（assets からの相対パス。.dxmg は自動で付きます）");
@@ -531,7 +541,7 @@ void DrawToolbar(State& s, EditorContext& ctx, ImVec2 origin, float width, float
         const ImVec2 bmn(x - bw - ui::Px(8.0f), y), bmx(bmn.x + bw, y + ph);
         const ImVec4 acc = theme::Accent;
         dl->AddRectFilled(bmn, bmx, ColA(acc, 0.16f * badge), ph * 0.5f);
-        dl->AddRect(bmn, bmx, ColA(theme::AccentHover, 0.55f * badge), ph * 0.5f, 0, b1);
+        NeedleRect(dl, bmn, bmx, ColA(theme::AccentHover, 0.55f * badge), ph * 0.5f, b1);
         dl->AddText(ImVec2(bmn.x + padX, bmn.y + (ph - bs.y) * 0.5f), ColA(theme::AccentHover, badge), t);
         ImGui::SetCursorScreenPos(bmn);
         ImGui::InvisibleButton("##mgValueBadge", ImVec2(bw, ph));
