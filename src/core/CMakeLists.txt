@@ -131,3 +131,35 @@ include(${CMAKE_SOURCE_DIR}/cmake/lanes/core_lane_a.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/lanes/core_lane_b.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/lanes/core_lane_c.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/lanes/core_lane_d.cmake)
+
+# --- Core を CoreBase(= Core。テストが使う本体)と CoreApp(Application の実装)に分ける(L3) ---
+# static lib の mtime が変わると、それをリンクする exe が全部リンクし直しになる。Application*.cpp は変更が最も多く、
+# テスト約 73 本はそれを使わないので、別の lib に分けてテストへ波及させない。
+#   Core    … 従来の名前のまま(= CoreBase。CoreBase は別名)。テストと各ライブラリが今までどおりリンクする
+#   CoreApp … Application*.cpp と mcp/ApplicationMcp*.cpp(と McpUndoTrack.cpp)。リンクするのは DX12Engine / GameRuntime(と、Application を呼ぶライブラリ)
+# ★ソースの並びは動かさない。上の add_library(Core ...) / core_lane_*.cmake の target_sources は従来どおりで、
+#   ここで「ファイル名が Application*.cpp / mcp/ApplicationMcp*.cpp」のものを機械的に CoreApp へ移す
+#   (レーンが Application 系を Core の一覧へ足しても自動で CoreApp に入る)。
+get_target_property(_core_all_sources Core SOURCES)
+set(_core_base_sources "")
+set(_core_app_sources "")
+foreach(_s IN LISTS _core_all_sources)
+    # McpUndoTrack.cpp は Application.h を読む(sizeof(Application) の整合検査を引く)ので CoreApp 側
+    if(_s MATCHES "(^|/)Application[A-Za-z0-9_]*\.cpp$" OR _s MATCHES "(^|/)McpUndoTrack\.cpp$")
+        list(APPEND _core_app_sources "${_s}")
+    else()
+        list(APPEND _core_base_sources "${_s}")
+    endif()
+endforeach()
+set_target_properties(Core PROPERTIES SOURCES "${_core_base_sources}")
+add_library(CoreApp STATIC ${_core_app_sources})
+add_library(CoreBase ALIAS Core)
+target_link_libraries(CoreApp
+    PUBLIC Core
+    PRIVATE imgui::imgui bcrypt.lib Cabinet.lib ws2_32.lib gdiplus.lib
+            d2d1.lib d3d11.lib dwrite.lib windowscodecs.lib dxguid.lib winmm.lib ole32.lib shell32.lib)
+target_compile_options(CoreApp PRIVATE ${DX12_COMPILE_OPTIONS} /bigobj)
+target_compile_definitions(CoreApp PRIVATE ${DX12_COMPILE_DEFS})
+if(MSVC)
+    target_precompile_headers(CoreApp PRIVATE "${CMAKE_SOURCE_DIR}/src/pch.h")
+endif()

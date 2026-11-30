@@ -393,6 +393,13 @@ target_compile_definitions(Core PRIVATE
     ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets/"
     SCRIPTS_DIR="${CMAKE_SOURCE_DIR}/scripts/"
 )
+# CoreApp(Application の実装。src/core/CMakeLists.txt の末尾で Core から分けた)にも同じ定義を渡す
+get_target_property(_core_defs Core COMPILE_DEFINITIONS)
+target_compile_definitions(CoreApp PRIVATE ${_core_defs})
+# 本体の 2 つの exe は Application を持つ(テストは Core だけで足りる。足りないテストは Application を呼ぶライブラリ経由で CoreApp を引く)
+target_link_libraries(DX12Engine PRIVATE CoreApp)
+target_link_libraries(GameRuntime PRIVATE CoreApp)
 
 # ビルド / リンクの高速化設定(テスト exe のデバッグ情報、UnoAllNoGameRuntime)。他のターゲットを足す記述より後に置くこと。
 include(${CMAKE_SOURCE_DIR}/cmake/UnoDevBuild.cmake)
+include(${CMAKE_SOURCE_DIR}/cmake/UnoCoreSplit.cmake)
