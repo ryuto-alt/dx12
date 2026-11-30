@@ -25,7 +25,6 @@ uno_shader(NAME VfxSortMerge_CS  FILE vfx/VfxSort.hlsl ENTRY CSBitonicMergeLocal
 uno_shader(NAME VfxSortArgs_CS   FILE vfx/VfxSort.hlsl ENTRY CSSortArgs          PROFILE cs_6_6 NEW)
 uno_shader(NAME VfxSortedDraw_VS FILE vfx/VfxSortedDraw.hlsl ENTRY VSMain PROFILE vs_6_6 NEW)
 uno_shader(NAME VfxSortedDraw_PS FILE vfx/VfxSortedDraw.hlsl ENTRY PSMain PROFILE ps_6_6 NEW)
->>>>>>> overhaul/wave0
 # ==== lane-B:shaders end ====
 
 # ==== lane-B:bs begin ====
