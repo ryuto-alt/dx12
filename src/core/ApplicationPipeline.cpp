@@ -13,6 +13,9 @@
 #include "renderer/ShadingV2Math.h"   // W2-C9: UsesLutV2
 #include "renderer/TaauMath.h"
 #include "graphics/RenderBackendExt.h"
+#include "graphics/PsoCache.h"   // W2-CF1
+#include <chrono>
+#include <filesystem>
 #include "renderer/foliage/FoliageSystem.h"
 
 #include <iterator>
@@ -138,6 +141,8 @@ static std::wstring FwdPsNameRev(bool physical, bool v2, const wchar_t* normal, 
 
 void Application::RecreateForwardPsos()
 {
+    // W2-CF1（CF の 1 行。本体は末尾の lane-C:cf）: PsoCache を最初の PSO より前に開く / 起動時の PSO を並列に先作りする（再入は即戻る）
+    AppAccess::PsoCachePreamble(*this);
     const bool physUnits = (m_lightingUnitsApplied == 1);
     const bool v2 = (s_shadingRevApplied == 2);
     bool v2Ps = false, v2PsMask = false;
@@ -1190,6 +1195,7 @@ void AppAccess::UpdateShadingRevision(Application& app)
     AppAccess::FreezeTick(app);   // FU-E-24: freeze_time の約束へ毎フレーム合わせる（相乗り。Application.cpp は A の所有）
     AppAccess::UpdateEpicCsm(app);   // W1-C6: Epic の動的 CSM（D16 x3）の切り替え（既定 OFF のときは何もしない）
     AppAccess::CsmStaticCacheTick(app);   // W2-C5: CSM の静的層の作成 / 破棄（staticCacheMode 0 かつ未作成のときは何もしない）
+    AppAccess::PsoPrewarmTick(app);   // W2-CF1（CF の 1 行。本体は末尾の lane-C:cf）: シーンを開いたら、そのシーンの V2 PSO を先に作る
     if (!app.m_scene || !app.m_commandQueue || !app.m_graphicsDevice || !app.m_rootSignature) return;
     const u8 want = (app.m_scene->GetShadingSettings().shadingRevision == 2) ? 2 : 1;
     if (app.m_graphMaterials) app.m_graphMaterials->SetShadingRevision(want);
@@ -2049,7 +2055,87 @@ u32 Application::EnsureTerrainSrv(entt::entity e, const Terrain& terrain,
 // ==== lane-C:cf begin ====
 // CF（W2 の副レーン）の Application 側の入口はここへ足す（lane-C の外・兄弟。入れ子にしない。K6）。
 // W2-C1: 空の定義（呼ぶのは BD-B0 の RQ-B1 が Run ループへ入れる 1 行ずつ）。空の間はコマンドも状態も増えない。
-void AppAccess::PsoPrewarmTick(Application&) {}      // CF1: PSO の事前生成の進行
+// CF1: シーンを開いたとき（m_sceneGeneration の変化）に、そのシーンが使う V2 のフォワード系 PSO を低優先度のワーカーで先に作る。
+//   完成前に要った PSO は PsoCache が横取りして同期で作る（今と同じ）。UpdateShadingRevision の先頭から呼ぶ。
+void AppAccess::PsoPrewarmTick(Application& app)
+{
+    PsoCache* cache = PsoCache::Active();
+    if (!cache || !cache->PrewarmAllowed() || !app.m_scene || !app.m_rootSignature || !app.m_graphicsDevice) return;
+    static int s_lastGen = -1;
+    if (app.m_sceneGeneration == s_lastGen) return;
+    s_lastGen = app.m_sceneGeneration;
+    const u8 want = (app.m_scene->GetShadingSettings().shadingRevision == 2) ? 2 : 1;
+    if (want == s_shadingRevApplied) return;   // 今の PSO のまま使う＝先作りは要らない
+    const u8 savedRev = s_shadingRevApplied;
+    const bool savedDeg[3] = { s_v2Degraded[0], s_v2Degraded[1], s_v2Degraded[2] };
+    const int savedCnt[3] = { s_v2PsoCount[0], s_v2PsoCount[1], s_v2PsoCount[2] };
+    s_shadingRevApplied = want;
+    PsoCache::BeginCapture();
+    try { app.RecreateForwardPsos(); app.RecreateSkinnedPsos(); app.RecreateTerrainPsos(); }
+    catch (...) { Logger::Warn("PsoCache: 事前生成の収集に失敗（無視）"); }
+    std::vector<PrewarmJob> jobs = PsoCache::EndCapture();
+    s_shadingRevApplied = savedRev;
+    for (int i = 0; i < 3; ++i) { s_v2Degraded[i] = savedDeg[i]; s_v2PsoCount[i] = savedCnt[i]; }
+    Logger::Info("PsoCache: シーンの shadingRevision={} 用に {} 本を先作りに回す", static_cast<int>(want), jobs.size());
+    cache->Prewarm(std::move(jobs));
+}
+
+void AppAccess::AppendPerfStatsCf(Application&, nlohmann::json& out) { out["psoCache"] = PsoCacheReport(); }
+
+// CF1: PsoCache の Open（1 回）と、起動時の PSO の並列の先作り（1 回）。
+//   先作りは「dry run」: Recreate*Psos を PipelineStateBuilder::Build が desc だけ記録するモードで 1 度走らせ、集めた desc を
+//   ワーカー群で並列に作ってメモリとライブラリへ入れる。その後の本番の Recreate*Psos は全部ここで作った PSO を即座に受け取る。
+void AppAccess::PsoCachePreamble(Application& app)
+{
+    if (PsoCache::Capturing()) return;   // dry run 中の再入
+    if (!app.m_graphicsDevice || !app.m_rootSignature) return;
+    if (!app.m_backendExt) app.m_backendExt.reset(new RenderBackendExt());
+    RenderBackendExt& ext = *app.m_backendExt;
+    if (!ext.pso)
+    {
+        ext.pso.reset(new PsoCache());
+        ID3D12Device5* dev = app.m_graphicsDevice->GetDevice();
+        Microsoft::WRL::ComPtr<ID3D12Device1> d1;
+        dev->QueryInterface(IID_PPV_ARGS(&d1));
+        std::filesystem::path dir;
+        char* base = nullptr; size_t len = 0;
+        if (_dupenv_s(&base, &len, "LOCALAPPDATA") == 0 && base)
+        {
+            dir = std::filesystem::path(base) / "DX12Engine" / "psocache" / (app.m_isGameMode ? "game" : "editor");
+            free(base);
+        }
+        else dir = std::filesystem::temp_directory_path() / "DX12Engine_psocache";
+        ext.pso->Open(d1.Get(), dir, PsoCache::QueryAdapterKey(dev));
+        PsoCache::SetActive(ext.pso.get());
+    }
+    static const PsoCache* s_prewarmedFor = nullptr;
+    if (s_prewarmedFor == ext.pso.get() || !ext.pso->PrewarmAllowed()) return;
+    s_prewarmedFor = ext.pso.get();
+
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool savedDeg[3] = { s_v2Degraded[0], s_v2Degraded[1], s_v2Degraded[2] };
+    const int savedCnt[3] = { s_v2PsoCount[0], s_v2PsoCount[1], s_v2PsoCount[2] };
+    PsoCache::BeginCapture();
+    try
+    {
+        app.RecreateForwardPsos();   // 再入（Capturing なので Preamble は即戻る）
+        app.RecreateSkinnedPsos();
+        app.RecreateGridPso();
+        app.RecreateTerrainPsos();
+        app.RecreateEmissivePso();
+        app.RecreateShadowPsos();
+        app.RecreateDepthPrepassPsos();
+        app.RecreateVelocityPsos();
+    }
+    catch (...) { Logger::Warn("PsoCache: 起動時の事前生成の収集に失敗（同期の生成へ戻ります）"); }
+    std::vector<PrewarmJob> jobs = PsoCache::EndCapture();
+    for (int i = 0; i < 3; ++i) { s_v2Degraded[i] = savedDeg[i]; s_v2PsoCount[i] = savedCnt[i]; }
+    const size_t n = jobs.size();
+    ext.pso->PrewarmAndWait(std::move(jobs));
+    const PsoCacheStats st = ext.pso->Stats();
+    Logger::Info("PsoCache: 起動時の先作り {} 本 / {} スレッド / {:.0f} ms（収集込み {:.0f} ms）", n, st.prewarmThreads, st.prewarmWallMs,
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+}
 // CF5: 入力を読む前のフレーム遅延の待ち（waitable swapchain。上限 100ms で必ず戻る。スワップチェーンが無ければ素通し）。
 void AppAccess::WaitFrameLatency(Application& app)
 {

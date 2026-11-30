@@ -7,5 +7,6 @@ target_sources(Graphics PRIVATE
 # CF（W2 の副レーン）の追加ソースはここへ足す（入れ子にしない）。
 target_sources(Graphics PRIVATE
     ${CMAKE_SOURCE_DIR}/src/graphics/VramBudget.cpp   # W2-CF3
+    ${CMAKE_SOURCE_DIR}/src/graphics/PsoCache.cpp     # W2-CF1
 )
 # ==== lane-C:cf end ====

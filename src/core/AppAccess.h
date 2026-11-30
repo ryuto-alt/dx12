@@ -171,6 +171,9 @@ struct AppAccess
     // CF（W2 の副レーン）の宣言はここへ足す（lane-C ブロックの外・兄弟。入れ子にしない）。
     // W2-CF3: get_vram_budget の登録（定義は mcp/ApplicationMcpLaneC.cpp の lane-C:cf）。
     static void RegisterCfMcp(Application&);
+    // W2-CF1: RecreateForwardPsos の先頭から呼ぶ。PsoCache の Open / Active の設定（1 回）と、起動時の並列の事前生成（1 回）。
+    static void PsoCachePreamble(Application&);
+    static void AppendPerfStatsCf(Application&, nlohmann::json& out);   // perf_stats の CF の欄（psoCache）
     // ==== lane-C:cf end ====
 
     // ==== lane-D begin ====
