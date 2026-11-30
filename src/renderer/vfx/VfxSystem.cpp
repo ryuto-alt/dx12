@@ -1200,6 +1200,11 @@ void VfxSystem::RecordSort(StageCtx& ctx, bool simViewReady)
     std::vector<Item> items;
     std::vector<SortCandidate> cands;
     const ViewDesc& v = *ctx.view;
+    // W2-D3: 反応マスクの被覆（直近 3 フレームのうちに PI-03 が呼んだ）か velocity.write のあるエミッタは、ソートなし（加算・sort:none）でも
+    //   group の経路（ソート済みの 1 回の描画。キーは並べ替えない = 加算・none は優先度 0・深度 0 で先頭へ）に入れる。被覆・速度・合成後の描画がそこだけを対象にするため。
+    //   どちらも要らないフレームは従来の経路のまま（既定の絵はビット一致）。
+    const bool covWanted = m_covAge < 3u;
+    if (m_covAge < 1000u) ++m_covAge;
     for (const auto& kv : m_instances)
     {
         const Instance& in = kv.second;
@@ -1208,8 +1213,12 @@ void VfxSystem::RecordSort(StageCtx& ctx, bool simViewReady)
         if (ai == m_assets.end() || !ai->second.ok || in.emitter >= ai->second.asset.emitters.size()) continue;
         const RenderDesc& r = ai->second.asset.emitters[in.emitter].render;
         SortKeyMode mode;
-        if (!ResolveSortMode(r.blend, r.sort, mode)) continue;
-        Item it{ kv.first, in.base, std::min(in.clk.spawned, in.cap), r.sortPriority, static_cast<u32>(mode) };
+        u32 prio = r.sortPriority;
+        u32 modeU = 0;
+        if (ResolveSortMode(r.blend, r.sort, mode)) modeU = static_cast<u32>(mode);
+        else if (covWanted || r.velocityWrite) { modeU = 3u; prio = 0u; }   // ソートなしの group 経路
+        else continue;
+        Item it{ kv.first, in.base, std::min(in.clk.spawned, in.cap), prio, modeU };
         SortCandidate c;
         c.id = static_cast<u32>(items.size());
         c.cap = in.cap;
@@ -1491,6 +1500,7 @@ void VfxSystem::RequestVelocity(StageCtx& ctx)
 
 bool VfxSystem::DrawCoverage(StageCtx& ctx, D3D12_CPU_DESCRIPTOR_HANDLE r8Rtv, float reactiveScale)
 {
+    m_covAge = 0;   // 呼ばれたことを覚える（次の RecordSort が、加算 / sort:none も group の経路へ入れる）
     if (!m_cov.valid || m_instances.empty() || !m_psoCoverage || !m_gpuReady || !ctx.cmd || !ctx.descriptors || r8Rtv.ptr == 0) return false;
     if (!ctx.depth || ctx.depthSrv.ptr == 0) return false;
     // 全解像度の組の深度テストは PS が深度の SRV を読んで手動で行う（この段階は読み取り専用の DSV を持たない）。状態を整えられなければ描かない

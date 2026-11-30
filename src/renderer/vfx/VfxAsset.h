@@ -58,7 +58,7 @@ struct RenderDesc
     float nearFadeStart = 0.1f, nearFadeLen = 0.3f;   // カメラに近い粒子を薄くする: ビュー深度が start で 0、start+len で 1（m。len 0 は段）。正射では効かない
     SortMode sort = SortMode::Auto;   // W2-D2: auto（alpha は viewDepth、additive は none）/ viewDepth / viewDistance / oldestFirst / none
     u32   sortPriority = 8;           // 0..15。大きいほど後に描く（手前に乗る）。深度より優先
-    Resolution resolution = Resolution::Auto;   // W2-D3: auto / full / half（半解像度の組は低解像度の RT へ描き、深度を見て合成する）
+    Resolution resolution = Resolution::Full;   // W2-D3: auto / full / half（半解像度の組は低解像度の RT へ描き、深度を見て合成する）。書かない既存アセットは full（O7: 既存シーンの絵を自動では変えない）。auto は明示したときだけ品質の vfx.halfRes に従う
     bool  velocityWrite = false;      // W2-D3: true なら、不透明度が velocityAlphaMin を超える画素だけ速度の RT へ粒子の動きを書く（全解像度の組だけ）
     float velocityAlphaMin = 0.5f;
     float intensity    = 1.0f;   // 色の倍率（HDR）

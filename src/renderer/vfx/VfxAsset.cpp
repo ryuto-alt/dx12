@@ -445,8 +445,8 @@ bool ParseRender(const json& in, RenderDesc& r, std::string& err, std::vector<st
         r.nearFadeStart = a; r.nearFadeLen = l;
     }
     {
-        int rs = 0;
-        if (!strEnum("resolution", "auto|full|half", rs)) return false;
+        int rs = static_cast<int>(Resolution::Full);   // 書かない = full（O7）
+        if (in.contains("resolution") && !strEnum("resolution", "auto|full|half", rs)) return false;
         r.resolution = static_cast<Resolution>(rs);
     }
     if (in.contains("velocity"))
@@ -742,8 +742,8 @@ std::string SerializeUvfx(const VfxAsset& a)
             r["sort"] = kSortNames[static_cast<int>(e.render.sort)];
         }
         if (e.render.sortPriority != 8u) r["sortPriority"] = e.render.sortPriority;
-        // W2-D3: 既定（auto / velocity なし）のままなら書かない
-        if (e.render.resolution != Resolution::Auto) r["resolution"] = e.render.resolution == Resolution::Half ? "half" : "full";
+        // W2-D3: 既定（full / velocity なし）のままなら書かない
+        if (e.render.resolution != Resolution::Full) r["resolution"] = e.render.resolution == Resolution::Half ? "half" : "auto";
         if (e.render.velocityWrite || e.render.velocityAlphaMin != 0.5f)
             r["velocity"] = json{ {"write", e.render.velocityWrite}, {"alphaMin", e.render.velocityAlphaMin} };
         if (e.render.nearFadeStart != 0.1f || e.render.nearFadeLen != 0.3f) r["nearFade"] = json::array({ e.render.nearFadeStart, e.render.nearFadeLen });

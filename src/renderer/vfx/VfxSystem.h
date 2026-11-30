@@ -199,7 +199,8 @@ private:
     LowRes m_lowRes;
     bool   m_lowResWarned = false;
     bool   m_halfRes = false;                      // 品質プリセットの vfx.halfRes（Update が毎フレーム読む）
-    float  m_lastDt = 0.0f;                        // 前の位置の復元に使う dt（直近の Update の実時間 dt）
+    u32    m_covAge = 1000;                        // 被覆の口が最後に呼ばれてからの RecordSort の回数（呼ばれた直後 0）。加算を group の経路へ入れる判断に使う
+    float  m_lastDt = 0.0f;                       // 前の位置の復元に使う dt（直近の Update の実時間 dt）
     DirectX::XMFLOAT4X4 m_prevViewProj{};          // 前フレームの主ビューのジッタなし viewProj
     bool   m_havePrevViewProj = false;
     u32    m_statHalf = 0, m_statVelocity = 0;     // 今フレームの半解像度の組 / 速度を書く組のインスタンス数
