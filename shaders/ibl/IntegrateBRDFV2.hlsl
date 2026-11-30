@@ -56,7 +56,7 @@ void CSMainV2(uint3 dtid : SV_DispatchThreadID)
     {
         const float mu = (float(dtid.x) + 0.5) / 64.0;
         const float r  = (float(dtid.y) + 0.5) / 64.0;
-        const float2 ab = IntegrateABV2(mu, r, 128u, 32u);
+        const float2 ab = IntegrateABV2(mu, r, 1024u, 32u);
         outv = float4(ab, ab.x + ab.y, IntegrateSheenValue(max(mu, 1e-3), max(r, 0.07)));
     }
     else if (dtid.y == 64u)

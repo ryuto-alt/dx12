@@ -10,6 +10,7 @@
 #include "renderer/ShadingSettings.h"
 #include "renderer/GraphMaterialSystem.h"
 #include "renderer/EpicCsm.h"
+#include "renderer/ShadingV2Math.h"   // W2-C9: UsesLutV2
 #include "renderer/TaauMath.h"
 #include "graphics/RenderBackendExt.h"
 #include "renderer/foliage/FoliageSystem.h"
@@ -1222,6 +1223,20 @@ void AppAccess::UpdateShadingRevision(Application& app)
 }
 
 int AppAccess::AppliedShadingRevision() { return s_shadingRevApplied; }
+
+bool AppAccess::LutV2Usable(const Application& app)
+{
+    if (!app.m_scene || !app.m_iblReady || !app.m_iblBaker) return false;
+    if (s_shadingRevApplied != 2) return false;
+    if (!shadingv2::UsesLutV2(app.m_scene->GetShadingSettings(), app.m_iblBaker->IsBrdfLutV2Ready())) return false;
+    // V2 を要求したのに V1 の PS へ縮退した PSO が 1 本でもあれば、全体を V1 の LUT に戻す（V2 の PS もフラグが落ちて V1 の読み方をする）
+    if (s_v2Degraded[0] || s_v2Degraded[1] || s_v2Degraded[2]) return false;
+    if (app.m_water && app.m_water->IsReady() && app.m_water->V2PsoCount() <= 0) return false;
+    if (app.m_foliage && app.m_foliage->ShadingV2Requested() && app.m_foliage->LayerCount() > 0 && app.m_foliage->V2PsoCount() <= 0) return false;
+    // グラフ材質: V2 の変種がコンパイル中 / 失敗のあいだは V1 の PSO が描き続ける
+    if (app.m_graphMaterials && !app.m_graphMaterials->ForwardActiveMatchesRevision()) return false;
+    return true;
+}
 
 void AppAccess::QueryShadingPsos(const Application& app, int& appliedRevision, int& v2Forward, int& v2Skinned, int& v2Terrain,
                                  int& v2Water, int& v2Foliage, int& v2Vg)

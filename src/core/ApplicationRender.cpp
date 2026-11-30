@@ -6298,10 +6298,21 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
                 rd.velocitySrv = m_srvHeap->GetGpuHandle(m_taaPass->GetVelocitySrvIndex());
             rd.frameSerial = m_perfTotalFrames;
 
+            // W2-C9: 太陽に SunDisk（linkPenumbra）が付いていれば、RT 影の太陽の大きさ（gSunTan）も同じ θs（角直径）から作る。
+            //   RtSettings::shadowSunAngle は書き換えず、このパスへ渡す写しだけ差し替える（付いていない太陽は従来のまま）。V2 のシーンだけ。
+            RtSettings rtLinked;
+            const RtSettings* rtUse = &m_scene->GetRtSettings();
+            if (m_scene->GetShadingSettings().shadingRevision == 2)
+                if (const SunDisk* sd = FindSunDisk(m_scene->GetRegistry()); sd && sd->linkPenumbra)
+                {
+                    rtLinked = *rtUse;
+                    rtLinked.shadowSunAngle = sd->HalfAngleRad() * 2.0f * 57.29577951308232f;
+                    rtUse = &rtLinked;
+                }
             RtScreenGeneratePass::Inputs ri{};
             ri.rt          = m_rtScreenPass.get();
             ri.desc        = &rd;
-            ri.settings    = &m_scene->GetRtSettings();
+            ri.settings    = rtUse;
             ri.shadow      = useRtShadow;
             ri.ao          = useRtAo;
             ri.debug       = useRtDebug;
@@ -6924,8 +6935,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         if (fwd.hasIblTable)
         {
             // W2-C9: V2 のビュー（shadingRevision=2 かつ brdfV2）だけが LUT v2 入りのブロックを張る（PfSlot::ShadingV2b のフラグと同じ判定。RS の DWORD も t7 の宣言も同じ）。
-            const bool lutV2 = m_scene && AppAccess::AppliedShadingRevision() == 2
-                            && shadingv2::UsesLutV2(m_scene->GetShadingSettings(), m_iblBaker->IsBrdfLutV2Ready());
+            const bool lutV2 = AppAccess::LutV2Usable(*this);   // V1 の PSO が 1 本でも混ざるときは V1 のブロック
             fwd.iblTable        = m_srvHeap->GetGpuHandle(lutV2 ? m_iblBaker->GetIrradianceSrvV2() : m_iblBaker->GetIrradianceSrv());
         }
         fwd.hasClusterTable     = (m_clusteredLighting && m_clusteredLighting->IsReady());
@@ -8066,7 +8076,7 @@ void Application::FillSceneFrameConstants(FrameConstants& fc, const RenderFrameC
             b2 = {0.0f, 0.0f, 0.0f, 0.0f};
             if (shs.shadingRevision == 2)
             {
-                const bool lutV2 = m_iblReady && m_iblBaker && m_iblBaker->IsBrdfLutV2Ready();
+                const bool lutV2 = AppAccess::LutV2Usable(*this);   // テーブルを張る側（fwd.iblTable）と同じ判定
                 const std::uint32_t bf = shadingv2::PackBrdfFlags(shs, lutV2);
                 b2.z = std::bit_cast<float>(bf);
                 if (m_scene && (bf & shadingv2::kBrdfSunDisk) != 0u)

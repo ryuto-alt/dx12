@@ -13,9 +13,12 @@
 #include "renderer/ShadowPcssSettings.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <thread>
+#include <vector>
 
 namespace dx12e::shadingv2
 {
@@ -242,15 +245,26 @@ inline void IntegrateAB(float mu, float roughness, std::uint32_t numSamples, flo
 }
 
 // LUT v2 の CPU 版（64 x 66。a = シーンの方向アルベドは CPU の写しでは 0 のまま）。out は kLutV2W * kLutV2H 個。
-inline void BuildLutV2(LutV2Texel* out, std::uint32_t numSamples = 4096)
+//   numSamples の既定 32768 = GPU の CSMainV2 の 1024 x 32（4096 だと標本の揺れが 6e-3 出て、512 の基準との差 1e-3 を満たせない）。行ごとにスレッドへ割る（テスト用の CPU 版）。
+inline void BuildLutV2(LutV2Texel* out, std::uint32_t numSamples = 32768)
 {
-    for (int y = 0; y < 64; ++y)
-        for (int x = 0; x < 64; ++x)
-        {
-            float A, B;
-            IntegrateAB((static_cast<float>(x) + 0.5f) / 64.0f, (static_cast<float>(y) + 0.5f) / 64.0f, numSamples, A, B);
-            out[y * kLutV2W + x] = {A, B, A + B, 0.0f};
-        }
+    {
+        const unsigned nThreads = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+        std::atomic<int> nextRow{0};
+        auto worker = [&]() {
+            for (int y = nextRow.fetch_add(1); y < 64; y = nextRow.fetch_add(1))
+                for (int x = 0; x < 64; ++x)
+                {
+                    float A, B;
+                    IntegrateAB((static_cast<float>(x) + 0.5f) / 64.0f, (static_cast<float>(y) + 0.5f) / 64.0f, numSamples, A, B);
+                    out[y * kLutV2W + x] = {A, B, A + B, 0.0f};
+                }
+        };
+        std::vector<std::thread> pool;
+        for (unsigned i = 1; i < nThreads; ++i) pool.emplace_back(worker);
+        worker();
+        for (auto& t : pool) t.join();
+    }
     // 行 64: roughness = x の A_avg / B_avg / E_1 の平均（2 mu 重みの中点則）。
     //   ★A_avg と B_avg は「光ごとの E_F(mu_i) に使う解析近似 AnalyticA / AnalyticB」の半球平均にする（LUT の本当の平均ではない）。
     //     光の側の E_F が解析近似なので、同じ近似の平均で割ると ∫(1 - E_F(mi)) cos dw / (1 - E_F,avg) がちょうど π になり、近似の誤差が白い炉に出ない。

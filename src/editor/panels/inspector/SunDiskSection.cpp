@@ -25,10 +25,12 @@ void DrawSunDisk(InspectorSectionCtx& c)
 
     if (!reg.all_of<SunDisk>(e))
     {
-        // 太陽（DirectionalLight）に SunDisk を付ける入口（無い間は従来の点光源の太陽）。Undo は ctx の追加コマンドを使わず、そのまま付ける
-        //   （コンポーネント自体の追加は Add Component の目録が A の所有のため、ここでは付ける 1 ボタンだけ持つ）。
+        // 太陽（DirectionalLight）に SunDisk を付ける入口（無い間は従来の点光源の太陽）。Undo 対応（AddComponentCommand）。
         if (ImGui::Button("SunDisk を付ける（太陽の円盤）"))
+        {
             reg.emplace<SunDisk>(e);
+            ctx.undoSystem.PushCommand(std::make_unique<AddComponentCommand<SunDisk>>(&reg, e, SunDisk{}, "SunDisk"));
+        }
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("太陽の見かけの大きさ（角直径 0.5357 度）を持たせる。V2 のシェーディングで鏡面のハイライトが円盤の形になり、半影も同じ角度から作る");
         return;
@@ -39,7 +41,9 @@ void DrawSunDisk(InspectorSectionCtx& c)
     // 見出しの名前は IconTable（A の所有。icon_table_test が見出しの文字列リテラルを引く）に「SunDisk」の行が入るまで変数で渡す
     //   （未登録の名前は汎用のアイコンになるだけ）。A が IconTable に "SunDisk" を足したら、リテラルに戻してよい（引き継ぎは報告の needs_other_lane）。
     static const char* const kHeader = "SunDisk（太陽の円盤）";
-    if (IconHeader(ic, ic ? ic->entLight : 0, kHeader))
+    const bool open = IconHeader(ic, ic ? ic->entLight : 0, kHeader);
+    const bool removed = ComponentRemoveMenu<SunDisk>(reg, ctx, e, "SunDisk");   // 右クリック / 「⋯」から削除（Undo 対応）
+    if (open && !removed)
     {
         BeginEdit(reg, e, s_edit);
         SunDisk& sd = reg.get<SunDisk>(e);

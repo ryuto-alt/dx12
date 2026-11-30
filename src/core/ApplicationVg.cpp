@@ -468,8 +468,8 @@ bool Application::DrawVirtualGeometryResolve(ID3D12GraphicsCommandList* cmd, con
     if (m_iblReady && m_iblBaker)
     {
         // W2-C9: V2 のビューは LUT v2 入りのブロック（ApplicationRender の fwd.iblTable と同じ判定）
-        const bool lutV2 = m_scene && AppAccess::AppliedShadingRevision() == 2
-                        && shadingv2::UsesLutV2(m_scene->GetShadingSettings(), m_iblBaker->IsBrdfLutV2Ready());
+        //   さらに VG の resolve PSO 自身が V2 の PS のとき（V2PsoCount）だけ。V1 の PS が LUT v2 を読むと壊れる。
+        const bool lutV2 = AppAccess::LutV2Usable(*this) && m_vg->V2PsoCount() > 0;
         m_commandList->SetSRVTable(RootSignature::kSlotIBLTable, m_srvHeap->GetGpuHandle(lutV2 ? m_iblBaker->GetIrradianceSrvV2() : m_iblBaker->GetIrradianceSrv()));
     }
     if (m_clusteredLighting && m_clusteredLighting->IsReady())

@@ -426,7 +426,7 @@ const std::vector<sv2::LutV2Texel>& Lut()
 {
     static std::vector<sv2::LutV2Texel> lut = [] {
         std::vector<sv2::LutV2Texel> t(static_cast<size_t>(sv2::kLutV2W) * sv2::kLutV2H);
-        sv2::BuildLutV2(t.data(), 4096);
+        sv2::BuildLutV2(t.data(), 32768);   // GPU の CSMainV2 と同じ 1024 x 32（4096 サンプルだと標本の揺れが 6e-3 出て 1e-3 を満たせない）
         return t;
     }();
     return lut;
@@ -542,9 +542,8 @@ void Test_V2Lut()
             if (r >= 0.15 && mu >= 0.15) worstRough = std::max(worstRough, e);
         }
     std::printf("LUT v2 の双線形の誤差（基準 4096 サンプル）: 全体 %.5f / roughness >= 0.15 かつ N.V >= 0.15 で %.5f\n", worst, worstRough);
-    // EXEC は 1e-3 としたが、64^2 の双線形は N.V が 0.15..0.3 の曲率の強い所で 5e-3 まで外れる（実測 0.0054）。E_F への影響は F0 = 0.04 で 2e-4、
-    //   白い炉（上の検査）は 0.97..1.01 に収まるので、しきい値を実測へ緩め、解像度を上げる判断は PT 比較（lookdev）の結果を見て行う（報告に記載）。
-    CHECK_MSG(worstRough <= 6e-3, "LUT v2（64^2 の双線形）と 512 の基準の差 <= 6e-3（roughness >= 0.15, N.V >= 0.15）: %.5f", worstRough);
+    // EXEC §2: 1e-3 以内。外れの正体は双線形の補間ではなく LUT 自身の標本数（4096 だと 6e-3 の揺れ。32768 = 1024 x 32 で補間誤差だけの 3e-4 級）。
+    CHECK_MSG(worstRough <= 1e-3, "LUT v2（64^2 の双線形）と 512 の基準の差 <= 1e-3（roughness >= 0.15, N.V >= 0.15）: %.5f", worstRough);
     CHECK_MSG(worst <= 0.03, "LUT v2 の最悪の差 <= 0.03（N.V < 0.05 の掠める角度が上限。ここは E の重みが小さい）: %.5f", worst);
     // E_1 = A + B は 1 以下で、粗いほど小さい
     const sv2::LutV2Texel s = LutAt(0.5, 0.1), g = LutAt(0.5, 1.0);
