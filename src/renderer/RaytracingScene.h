@@ -3,6 +3,9 @@
 #include <directx/d3d12.h>
 #include <wrl/client.h>
 #include <DirectXMath.h>
+#include <atomic>
+#include <deque>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -29,6 +32,12 @@ class Mesh;
 //    compute スキニング（計画09 Step 4）が動いているフレームだけ入る。
 //    → 影は「TLAS に入るもの = RT / 入らないもの = CSM」の**排他ハイブリッド**にする
 //      （判定は DrawItem.h の IsRaytracedItem() に一本化してある）。
+//  - W2-CF6: 静的 BLAS は ALLOW_COMPACTION で建て、ビルド時に COMPACTED_SIZE を読み戻しバッファへ書く。
+//    そのフレームのフェンスが完了した後（DeferredRelease のコールバックで知る）、小さいバッファへ
+//    CopyRaytracingAccelerationStructure(COMPACT) して差し替える。元のバッファは差し替えと同じフレームで
+//    GpuResource::ReleaseResource → DeferredRelease に積まれる＝そのフレームまでの全 in-flight フレームが読み終えてから解放。
+//    差し替えたフレームは TLAS のインスタンス記述（BLAS のアドレス）が変わるので、静的キャッシュと TLAS の使い回しを捨てる。
+//    スキンドの BLAS は対象外（毎フレーム作り直すので）。
 //  - 不透明材質のジオメトリは `D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE`（従来と同じ。any-hit 無し）。
 //  - ★RT2: アルファテスト(MASK。葉・柵・金網)の材質だけ OPAQUE を外した BLAS を建てる（TLAS にも入る）。
 //    RayQuery の候補ループ（shaders/raytracing/RtBindless.hlsli の RT_PROCEED_WITH_ALPHA）が
@@ -119,11 +128,17 @@ public:
         // 静的部分（インスタンス記述 / GeometryInfo）を CPU 側キャッシュから写して TLAS を組み直したフレームの連続数。
         // 0 = このフレームは静的も作り直した（スキンドがいて静的が不変なら 1,2,3... と増える）。
         u32 tlasStaticReuseFrames = 0;
-        u64 blasBytes          = 0;   // BLAS 実サイズ合計（PrebuildInfo の実測値）
+        u64 blasBytes          = 0;   // BLAS 実サイズ合計（建てた直後は PrebuildInfo の値、コンパクション後は縮んだ値）
         u64 blasTriangles      = 0;   // BLAS に入っている三角形の総数
         u64 tlasBytes          = 0;
         u64 scratchBytes       = 0;
         u64 instanceDescBytes  = 0;
+        // W2-CF6: 静的 BLAS のコンパクション。
+        u32 compactedBlasCount   = 0;   // コンパクション済みで残っている静的 BLAS の個数
+        u32 compactPendingCount  = 0;   // COMPACTED_SIZE の読み戻し待ち / コピー待ちの BLAS の個数
+        u64 compactSavedBytes    = 0;   // コンパクションで減らした合計（blasBytes + これ = コンパクション無しだった場合の合計）
+        u32 compactedThisFrame   = 0;   // このフレームでコピーした個数（0 以外のフレームは TLAS を組み直す）
+        bool compactionActive    = false; // 今のデバイス・設定でコンパクションを仕掛けているか
     };
 
     // Gate 3（Device5）と Gate 6（AS バッファの確保）を見る。false = DXR を諦める。
@@ -210,6 +225,11 @@ public:
     // 使える = 同じハッシュで完全に（間引き無し・BLAS 遅延構築無しで）建てた静的キャッシュがある。
     bool CanReuseStatic(u64 staticHash) const;
 
+    // W2-CF6: COMPACTED_SIZE が読めるようになった BLAS があるか（GPU が建て終えた＝フェンス完了）。
+    // true の間は ReuseLastFrame() / CanReuseStatic() が false を返し、呼び出し元は組み直す経路へ入る
+    // （Build の頭でコンパクション用のコピーを積み、新しいアドレスで TLAS を建て直すため）。
+    bool HasCompactionReady() const;
+
     bool IsReady() const { return m_tlasValid; }
     D3D12_GPU_VIRTUAL_ADDRESS GetTlasAddress() const { return m_tlas.GetGpuAddress(); }
     // GeometryInfo テーブルの GPU アドレス（ルート SRV で渡す）。0 = このフレームは無効。
@@ -229,6 +249,11 @@ private:
         u32 triangles   = 0;
         u64 sizeInBytes = 0;
         u64 lastUsedFrame = 0;
+        // W2-CF6: コンパクションの追跡（静的 BLAS だけ）。
+        u64 serial = 0;                       // 建てるたびに一意（Mesh* の再利用で別物を取り違えない）
+        u32 compactSlot = 0xFFFFFFFFu;        // 読み戻しバッファの添字。0xFFFFFFFF = 追跡していない
+        u64 compactSaved = 0;                 // コンパクションで減らしたバイト数（0 = まだ / しなかった）
+        RtBuffer asCompact;                   // 差し替えの一時置き場（差し替え後は元のバッファが入り、すぐ Release する）
         u64 poseHash    = 0;   // スキンドのみ。前フレームと同じなら再構築を省く
         bool nonOpaque  = false;   // RT2: GEOMETRY_FLAG_OPAQUE を付けずに建てた（アルファテスト材質）
     };
@@ -249,6 +274,30 @@ private:
                                        u64 key, const Mesh* mesh,
                                        D3D12_GPU_VIRTUAL_ADDRESS deformedVb, u32 vertexCount,
                                        u64 poseHash, bool nonOpaque, u32& triangleBudget);
+
+    // ---- W2-CF6: コンパクション ----
+    // COMPACTED_SIZE の読み戻し。GPU 側の書き込み先（UAV）と CPU 側の読み戻し先を 1 本ずつ持ち、
+    // 添字（スロット）は BLAS 1 本ごとに 1 つ。建てたフレームの終わりに 1 回だけ全体をコピーする。
+    struct CompactJob { uintptr_t key = 0; u64 serial = 0; u32 slot = 0; };
+    struct CompactBatch
+    {
+        std::shared_ptr<std::atomic<bool>> done;   // そのフレームのフェンス完了で true（DeferredRelease のコールバック）
+        std::vector<CompactJob>            jobs;
+        size_t                             next = 0;   // jobs[next..] が未処理（1 フレームのコピー数に上限があるため）
+    };
+    static constexpr u32 kCompactSlots         = 1024;   // 同時に追跡できる BLAS の数（超えたらコンパクションを見送る）
+    static constexpr u32 kCompactMaxPerFrame   = 128;    // 1 フレームでコピーする BLAS の上限
+    bool EnsureCompactionBuffers(GraphicsDevice& device);
+    bool CompactionAvailable() const;
+    void ProcessCompaction(GraphicsDevice& device, ID3D12GraphicsCommandList4* cmd);
+    void FlushCompactionReadback(ID3D12GraphicsCommandList4* cmd);
+    RtBuffer                 m_compactSizeGpu;     // UAV。ビルドの postbuild info の書き込み先
+    RtBuffer                 m_compactSizeRb;      // READBACK。フェンス完了後に CPU が読む
+    std::vector<u32>         m_compactFreeSlots;
+    std::deque<CompactBatch> m_compactBatches;     // 送出済み（フェンス待ち）。古い順
+    CompactBatch             m_compactOpen;        // 今フレームで積み中（Build の終わりに Flush で送出）
+    bool                     m_compactBuffersFailed = false;
+    u64                      m_blasSerial = 0;
 
     std::unordered_map<uintptr_t, BlasEntry>   m_blas;   // キーは BlasKey(mesh, nonOpaque)
     std::unordered_map<u64, BlasEntry>         m_skinnedBlas;   // キーは呼び出し側が作る u64

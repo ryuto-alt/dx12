@@ -239,6 +239,10 @@ void Application::RegisterMcpLaneCMethods()
             m_mcpStepReply = deferred;
             isDeferred     = true;
         });
+
+    // W2-CF3 / CF5 / CF6: CF の MCP method（get_vram_budget / get/set_frame_latency / get_rt_stats）の登録。
+    //   定義は下の lane-C:cf。以前はこの呼び出しが無く、CF の method は unknown method のままだった。
+    AppAccess::RegisterCfMcp(*this);
 }
 
 // ---------------------------------------------------------------------------
@@ -334,9 +338,46 @@ static nlohmann::json FrameLatencyJson(const SwapChain* sc)
     return j;
 }
 
+// W2-CF6: get_rt_stats の返り値（レイトレの加速構造のメモリと、静的 BLAS のコンパクションの状況）。
+static nlohmann::json RtStatsJson(const RaytracingScene* rt)
+{
+    nlohmann::json j = nlohmann::json::object();
+    if (!rt || !rt->IsInitialized()) { j["available"] = false; return j; }
+    const RaytracingScene::Stats& s = rt->GetStats();
+    const u64 before = s.blasBytes + s.compactSavedBytes;   // コンパクションが無かった場合の BLAS の合計
+    j["available"]    = true;
+    j["blasCount"]    = s.blasCount;
+    j["blasBytes"]    = s.blasBytes;          // 今の合計（コンパクション後）
+    j["blasBytesUncompacted"] = before;       // コンパクション前の合計（blasBytes + 減らした分）
+    j["blasTriangles"] = s.blasTriangles;
+    j["tlasBytes"]    = s.tlasBytes;
+    j["scratchBytes"] = s.scratchBytes;
+    j["instanceDescBytes"] = s.instanceDescBytes;
+    j["skinnedBlasBytes"]  = s.skinnedBlasBytes;   // スキンドはコンパクションしない（毎フレーム作り直す）
+    j["bytesPerTriangle"]  = s.blasTriangles ? static_cast<double>(s.blasBytes) / static_cast<double>(s.blasTriangles) : 0.0;
+    j["instances"]    = s.instances;
+    j["compaction"] = {
+        {"active", s.compactionActive},
+        {"compactedBlasCount", s.compactedBlasCount},
+        {"pendingBlasCount", s.compactPendingCount},        // COMPACTED_SIZE の読み戻し待ち / コピー待ち
+        {"savedBytes", s.compactSavedBytes},
+        {"savedPercent", before ? 100.0 * static_cast<double>(s.compactSavedBytes) / static_cast<double>(before) : 0.0},
+        {"copiedThisFrame", s.compactedThisFrame},
+        {"tlasReuseFrames", s.tlasReuseFrames},
+    };
+    return j;
+}
+
 // W2-CF3: CF の MCP method の登録（RegisterMcpLaneCMethods の末尾から呼ぶ）。
 void AppAccess::RegisterCfMcp(Application& app)
 {
+    // W2-CF6: 加速構造のメモリと静的 BLAS のコンパクションの状況（読み取り専用）。
+    app.McpDefine("get_rt_stats", "", [&app](const nlohmann::json&, nlohmann::json& resp, const std::string&,
+                                             McpDeferred&, bool&, bool) -> void
+        {
+            resp["ok"]     = true;
+            resp["result"] = RtStatsJson(app.m_rtScene.get());
+        });
     app.McpDefine("get_vram_budget", "", [](const nlohmann::json&, nlohmann::json& resp, const std::string&,
                                             McpDeferred&, bool&, bool) -> void
         {

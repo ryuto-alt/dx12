@@ -1,11 +1,13 @@
 #include "renderer/RaytracingScene.h"
 
+#include "graphics/DeferredRelease.h"
 #include "graphics/GraphicsDevice.h"
 #include "renderer/Mesh.h"
 #include "renderer/SkinningCompute.h"   // kOutStride（変形後頂点のストライド）
 #include "core/Logger.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 namespace dx12e
@@ -49,6 +51,12 @@ void RaytracingScene::Shutdown()
     m_blas.clear();
     m_skinnedBlas.clear();
     m_blasScratch.Release();
+    m_compactSizeGpu.Release();
+    m_compactSizeRb.Release();
+    m_compactFreeSlots.clear();
+    m_compactBatches.clear();   // 送出済みのコールバックは shared_ptr を持っているので、シーンが先に消えても安全
+    m_compactOpen = CompactBatch{};
+    m_compactBuffersFailed = false;
     m_tlas.Release();
     m_tlasScratch.Release();
     for (auto& b : m_instanceDescs) b.Release();
@@ -87,6 +95,10 @@ void RaytracingScene::Invalidate()
     m_stats.blasCount        = 0;
     m_stats.skinnedBlasBytes = 0;
     m_stats.skinnedTriangles = 0;
+    m_stats.compactedBlasCount  = 0;
+    m_stats.compactPendingCount = 0;
+    m_stats.compactSavedBytes   = 0;
+    // 読み戻し待ちの job は m_blas に居なければ読み捨てる（スロットだけ返す）。送出前の job も同じ扱い。
 }
 
 void RaytracingScene::BeginFrame(const XMFLOAT3& cameraPos, u32 skippedSkinned, u32 skippedTransparent,
@@ -114,10 +126,19 @@ void RaytracingScene::BeginFrame(const XMFLOAT3& cameraPos, u32 skippedSkinned, 
     m_blasDeferred             = 0;
 }
 
+// W2-CF6: 読めるようになった COMPACTED_SIZE があるか（先頭の送出済みバッチのフェンスが完了している）。
+bool RaytracingScene::HasCompactionReady() const
+{
+    return !m_compactBatches.empty() && m_compactBatches.front().done
+        && m_compactBatches.front().done->load(std::memory_order_acquire);
+}
+
 bool RaytracingScene::CanReuseStatic(u64 staticHash) const
 {
+    // コンパクションを積むフレームは静的も作り直す（BLAS のアドレスが変わるので、キャッシュのインスタンス記述は使えない）。
     return m_initialized && staticHash != 0 && m_staticValid && staticHash == m_staticHash
-        && !m_staticDescs.empty() && m_staticDescs.size() == m_staticGeos.size();
+        && !m_staticDescs.empty() && m_staticDescs.size() == m_staticGeos.size()
+        && !HasCompactionReady();
 }
 
 // 前フレームの TLAS をそのまま使う。ヘッダのコメント参照。
@@ -127,6 +148,8 @@ bool RaytracingScene::ReuseLastFrame()
     // スキンド）なら使い回せない。
     if (!m_initialized || !m_cacheable || !m_tlasValid || m_stats.instances == 0) return false;
     if (!m_tlas.IsValid() || m_geoInfoAddress == 0) return false;
+    // W2-CF6: コンパクションのコピーを積む番。Build を通す（中でコピーして、新しいアドレスで TLAS を建て直す）。
+    if (HasCompactionReady()) return false;
 
     // ★フレームカウンタは進める。BLAS の lastUsedFrame（未使用 BLAS の掃除）が
     //   「使われ続けている」と正しく認識できるようにするため。
@@ -345,8 +368,21 @@ const RaytracingScene::BlasEntry* RaytracingScene::EnsureBlas(
     D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs{};
     inputs.Type           = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
     inputs.DescsLayout    = D3D12_ELEMENTS_LAYOUT_ARRAY;
-    // 静的ジオメトリなので FAST_TRACE。v1 ではコンパクションを実装しない（計画09 §3.2）。
-    inputs.Flags          = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+    // 静的ジオメトリなので FAST_TRACE。W2-CF6: 建てた後に小さくするので ALLOW_COMPACTION を付ける
+    // （フェンス完了を知る手段＝DeferredRelease が有効なときだけ。無効なら従来どおり）。
+    // 環境変数 DX12E_RT_COMPACT=0 でコンパクションを切れる（A/B の比較用。既定は ON）。
+    static const bool s_compactEnabled = []()
+    {
+        char* v = nullptr; size_t n = 0;
+        const bool off = (_dupenv_s(&v, &n, "DX12E_RT_COMPACT") == 0 && v && v[0] == '0');
+        std::free(v);
+        return !off;
+    }();
+    const bool compact = s_compactEnabled && DeferredRelease::IsEnabled()
+                      && EnsureCompactionBuffers(device) && !m_compactFreeSlots.empty();
+    inputs.Flags          = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE
+                          | (compact ? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_COMPACTION
+                                     : D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_NONE);
     inputs.NumDescs       = 1;
     inputs.pGeometryDescs = &geom;
 
@@ -376,10 +412,24 @@ const RaytracingScene::BlasEntry* RaytracingScene::EnsureBlas(
     build.ScratchAccelerationStructureData = m_blasScratch.GetGpuAddress();
     // ★VB/IB は Buffer.cpp の RecordBufferUpload が GENERIC_READ で置いていくので、
     //   AS ビルド入力のための遷移バリアは要らない（GENERIC_READ は NON_PIXEL_SHADER_RESOURCE を含む）。
-    cmd->BuildRaytracingAccelerationStructure(&build, 0, nullptr);
+    // W2-CF6: COMPACTED_SIZE をスロットへ書かせる（読み戻しは Build の終わり FlushCompactionReadback）。
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC post{};
+    u32 slot = 0xFFFFFFFFu;
+    if (compact)
+    {
+        slot = m_compactFreeSlots.back();
+        m_compactFreeSlots.pop_back();
+        post.DestBuffer = m_compactSizeGpu.GetGpuAddress() + static_cast<u64>(slot) * sizeof(u64);
+        post.InfoType   = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE;
+    }
+    cmd->BuildRaytracingAccelerationStructure(&build, compact ? 1u : 0u, compact ? &post : nullptr);
     // 同じスクラッチを次の BLAS でも使うので、必ずここで直列化する（計画09 R8）。
     RtUavBarrier(cmd);
 
+    entry.serial        = ++m_blasSerial;
+    entry.compactSlot   = slot;
+    entry.compactSaved  = 0;
+    if (compact) m_compactOpen.jobs.push_back({key, entry.serial, slot});
     entry.geometryVersion = mesh->GetGeometryVersion();
     entry.vbAddress     = vbView.BufferLocation;
     entry.ibAddress     = ibView.BufferLocation;
@@ -394,6 +444,132 @@ const RaytracingScene::BlasEntry* RaytracingScene::EnsureBlas(
     ++m_stats.blasBuiltThisFrame;
     --budget;
     return &entry;
+}
+
+// ---------------------------------------------------------------------------
+//  W2-CF6: 静的 BLAS のコンパクション
+// ---------------------------------------------------------------------------
+namespace
+{
+// DeferredRelease のコールバック: 「このコールバックを積んだフレームのフェンスが完了した」を立てる。
+// 引数 a は new した shared_ptr<atomic<bool>>*（コールバックが delete する）。
+void OnCompactBatchDone(u64 a, u32, u32)
+{
+    auto* h = reinterpret_cast<std::shared_ptr<std::atomic<bool>>*>(a);
+    if (h)
+    {
+        if (*h) (*h)->store(true, std::memory_order_release);
+        delete h;
+    }
+}
+} // namespace
+
+bool RaytracingScene::EnsureCompactionBuffers(GraphicsDevice& device)
+{
+    if (m_compactSizeGpu.IsValid() && m_compactSizeRb.IsValid()) return true;
+    if (m_compactBuffersFailed) return false;
+    const u64 bytes = static_cast<u64>(kCompactSlots) * sizeof(u64);
+    if (!m_compactSizeGpu.Initialize(device, bytes, RtBuffer::Kind::Scratch,  L"BLAS compact sizes (GPU)")
+     || !m_compactSizeRb.Initialize (device, bytes, RtBuffer::Kind::Readback, L"BLAS compact sizes (readback)")
+     || !m_compactSizeRb.GetMappedPtr())
+    {
+        m_compactSizeGpu.Release();
+        m_compactSizeRb.Release();
+        m_compactBuffersFailed = true;   // 以後は従来どおり（コンパクション無し）
+        return false;
+    }
+    m_compactFreeSlots.clear();
+    m_compactFreeSlots.reserve(kCompactSlots);
+    for (u32 i = kCompactSlots; i > 0; --i) m_compactFreeSlots.push_back(i - 1);   // back() = 0 から使う
+    return true;
+}
+
+// 今フレームで建てた BLAS の COMPACTED_SIZE（UAV）を、スロットごとに読み戻しバッファへ写す。
+// 写し終えたあと、このフレームのフェンス完了で done が立つようにコールバックを積む。
+void RaytracingScene::FlushCompactionReadback(ID3D12GraphicsCommandList4* cmd)
+{
+    if (m_compactOpen.jobs.empty() || !cmd) return;
+    ID3D12Resource* gpu = m_compactSizeGpu.GetResource();
+    ID3D12Resource* rb  = m_compactSizeRb.GetResource();
+    if (!gpu || !rb)
+    {
+        for (const CompactJob& j : m_compactOpen.jobs) m_compactFreeSlots.push_back(j.slot);
+        m_compactOpen = CompactBatch{};
+        return;
+    }
+
+    // postbuild info の書き込み（ビルドの一部）→ コピー元読み。
+    RtUavBarrier(cmd);
+    D3D12_RESOURCE_BARRIER b{};
+    b.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    b.Transition.pResource   = gpu;
+    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    b.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    cmd->ResourceBarrier(1, &b);
+    for (const CompactJob& j : m_compactOpen.jobs)   // 1 スロット 8 バイトずつ（他のスロットの読み戻しを上書きしない）
+        cmd->CopyBufferRegion(rb, static_cast<u64>(j.slot) * sizeof(u64), gpu, static_cast<u64>(j.slot) * sizeof(u64), sizeof(u64));
+    std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
+    cmd->ResourceBarrier(1, &b);
+
+    m_compactOpen.done = std::make_shared<std::atomic<bool>>(false);
+    DeferredRelease::Defer(&OnCompactBatchDone,
+                           reinterpret_cast<u64>(new std::shared_ptr<std::atomic<bool>>(m_compactOpen.done)), 0, 0);
+    m_compactBatches.push_back(std::move(m_compactOpen));
+    m_compactOpen = CompactBatch{};
+}
+
+// フェンスが完了したバッチの COMPACTED_SIZE を読み、小さいバッファへ COMPACT コピーして差し替える。
+// ★差し替え前のバッファは GpuResource::ReleaseResource → DeferredRelease（このフレームの送出フェンスまで生きる）。
+//   途中のフレーム（元の BLAS を TLAS 越しに読んでいる in-flight フレーム）は、すべてこのフレーム以前＝より小さいフェンス値なので、
+//   それらが終わるまで元のバッファは解放されない。このフレームの TLAS は新しいバッファを指す。
+void RaytracingScene::ProcessCompaction(GraphicsDevice& device, ID3D12GraphicsCommandList4* cmd)
+{
+    m_stats.compactedThisFrame = 0;
+    const u64* sizes = static_cast<const u64*>(m_compactSizeRb.GetMappedPtr());
+    u32 copies = 0;
+    while (sizes && !m_compactBatches.empty() && copies < kCompactMaxPerFrame)
+    {
+        CompactBatch& bat = m_compactBatches.front();
+        if (!bat.done || !bat.done->load(std::memory_order_acquire)) break;
+        while (bat.next < bat.jobs.size() && copies < kCompactMaxPerFrame)
+        {
+            const CompactJob job = bat.jobs[bat.next++];
+            const u64 compactedSize = sizes[job.slot];
+            m_compactFreeSlots.push_back(job.slot);   // 読んだので返す
+            auto it = m_blas.find(job.key);
+            if (it == m_blas.end()) continue;          // その間に捨てられた / 作り直された
+            BlasEntry& e = it->second;
+            if (e.serial != job.serial || e.compactSlot != job.slot) continue;
+            e.compactSlot = 0xFFFFFFFFu;
+            const u64 oldBytes = e.as.GetSizeInBytes();
+            if (compactedSize == 0 || ((compactedSize + kAsAlignment - 1) & ~(kAsAlignment - 1)) >= oldBytes)
+                continue;   // 縮まない（小さい BLAS）。そのまま使う
+            if (!e.asCompact.Initialize(device, compactedSize, RtBuffer::Kind::AccelStruct, L"BLAS (compacted)"))
+                continue;   // VRAM 不足など: 元のまま
+            cmd->CopyRaytracingAccelerationStructure(
+                e.asCompact.GetGpuAddress(), e.as.GetGpuAddress(),
+                D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);
+            e.as.SwapWith(e.asCompact);   // as = 小さい方、asCompact = 元
+            e.asCompact.Release();        // 元のバッファ: DeferredRelease へ（上の注意のとおり）
+            const u64 newBytes = e.as.GetSizeInBytes();
+            e.sizeInBytes   = newBytes;
+            e.compactSaved  = oldBytes - newBytes;
+            m_stats.blasBytes -= (std::min)(m_stats.blasBytes, oldBytes - newBytes);
+            ++copies;
+        }
+        if (bat.next >= bat.jobs.size()) m_compactBatches.pop_front();
+        else break;
+    }
+    if (copies > 0)
+    {
+        RtUavBarrier(cmd);   // コピー → 以後の TLAS ビルド / RayQuery
+        m_stats.compactedThisFrame = copies;
+        // インスタンス記述に入っている BLAS のアドレスが変わった＝静的キャッシュも TLAS の使い回しも捨てる。
+        m_staticValid = false;
+        m_cacheable   = false;
+        m_tlasValid   = false;
+    }
 }
 
 bool RaytracingScene::Build(GraphicsDevice& device, ID3D12GraphicsCommandList* cmd, const BuildDesc& d)
@@ -414,6 +590,13 @@ bool RaytracingScene::Build(GraphicsDevice& device, ID3D12GraphicsCommandList* c
     ++m_frameCounter;
     m_stats.blasCount = static_cast<u32>(m_blas.size());
 
+    // W2-CF6: このフレームで建てた BLAS の COMPACTED_SIZE を読み戻しバッファへ写す（途中で return しても必ず積む）。
+    struct CompactFlushGuard
+    {
+        RaytracingScene* self; ID3D12GraphicsCommandList4* c;
+        ~CompactFlushGuard() { self->FlushCompactionReadback(c); }
+    } compactFlushGuard{this, cmd4.Get()};
+
     const u32 limit = (std::min)((d.maxInstances > 0) ? d.maxInstances : kMaxRtInstances,
                                  kMaxRtInstances);
 
@@ -423,7 +606,9 @@ bool RaytracingScene::Build(GraphicsDevice& device, ID3D12GraphicsCommandList* c
     //                （Feed が静的の詰め込みを飛ばした）。判定は呼び出し元が CanReuseStatic で先に済ませている。
     const bool cacheMode   = (d.staticHash != 0);
     const bool reuseStatic = cacheMode && d.reuseStatic;
-    if (reuseStatic && !CanReuseStatic(d.staticHash))
+    // CanReuseStatic はコンパクション待ちのとき false を返す（呼び出し元が組み直す側へ来る）。ここは中身だけを見る。
+    if (reuseStatic && !(m_staticValid && d.staticHash == m_staticHash
+                         && !m_staticDescs.empty() && m_staticDescs.size() == m_staticGeos.size()))
     {
         // Feed と食い違った（起きないはず）。静的が欠けた TLAS を建てないよう、このフレームは諦める。
         m_staticValid = false;
@@ -435,6 +620,10 @@ bool RaytracingScene::Build(GraphicsDevice& device, ID3D12GraphicsCommandList* c
         m_pending.erase(std::remove_if(m_pending.begin(), m_pending.end(),
                         [](const PendingInstance& p) { return !p.dynamic && p.skinnedKey == 0; }), m_pending.end());
     }
+    // W2-CF6: 建て終えた BLAS を小さいバッファへ差し替える。静的キャッシュを使うフレームでは来ない
+    // （CanReuseStatic がコンパクション待ちのとき false を返すので、呼び出し元は静的も詰め直す）。
+    if (!reuseStatic)
+        ProcessCompaction(device, cmd4.Get());
     const u32 staticCached = reuseStatic ? static_cast<u32>(m_staticDescs.size()) : 0u;
     const u32 pendLimit    = (limit > staticCached) ? (limit - staticCached) : 0u;
 
@@ -611,7 +800,20 @@ bool RaytracingScene::Build(GraphicsDevice& device, ID3D12GraphicsCommandList* c
 
     m_stats.blasCount = static_cast<u32>(m_blas.size());
     m_stats.alphaTestBlasCount = 0;
-    for (const auto& kv : m_blas) if (kv.second.nonOpaque) ++m_stats.alphaTestBlasCount;
+    m_stats.compactedBlasCount = 0;
+    m_stats.compactSavedBytes  = 0;
+    for (const auto& kv : m_blas)
+    {
+        if (kv.second.nonOpaque) ++m_stats.alphaTestBlasCount;
+        if (kv.second.compactSaved > 0)
+        {
+            ++m_stats.compactedBlasCount;
+            m_stats.compactSavedBytes += kv.second.compactSaved;
+        }
+    }
+    m_stats.compactPendingCount = static_cast<u32>(m_compactOpen.jobs.size());
+    for (const auto& b : m_compactBatches) m_stats.compactPendingCount += static_cast<u32>(b.jobs.size() - b.next);
+    m_stats.compactionActive    = DeferredRelease::IsEnabled() && !m_compactBuffersFailed;
     if (count == 0) return false;
 
     // ---- TLAS を毎フレーム再構築 ----
