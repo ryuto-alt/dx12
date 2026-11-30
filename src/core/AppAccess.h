@@ -134,7 +134,12 @@ struct AppAccess
     //   BackendFrameTick       … CF3: 毎フレームの VRAM 予算の問い合わせ（呼ぶのは RQ-B1）。
     //   ScreenSpaceShadowRun   … C4: 波面方式の画面空間影。RT の画面パスの直後に C1b の RQ-C17 が呼ぶ。引数は C1b / CF の C4 が確定する（今は cmd と frameIndex だけ）。
     //   AppendPerfStatsLaneC   … perf_stats に C / CF の欄を足す口（ApplicationMcpEditor.cpp の perf_stats の本体の末尾から呼ぶ。空の間は返り値が 1 バイトも変わらない）。
-    static void CsmStaticCacheTick(Application&);
+    static void CsmStaticCacheTick(Application&);   // フレーム外（UpdateShadingRevision の隣）: staticCacheMode / 解像度に合わせて層を作る・捨てる
+    //   CsmStaticCacheRecord … フレーム内（CSM の影パスの直前。primary だけ）: 光 / カスケード / 描画物から描き直す片を決めて描く。
+    //   CsmStaticCacheStats  … get_shadow_stats / get_shadow_csm の統計。
+    static void CsmStaticCacheRecord(Application&, ID3D12GraphicsCommandList* cmd, u32 frameIndex, const DirectX::XMFLOAT3& lightDir,
+                                     const DirectX::XMFLOAT4X4& view, const DirectX::XMFLOAT3& camPos, f32 camNear);
+    static nlohmann::json CsmStaticCacheStats(const Application&);
     static void PsoPrewarmTick(Application&);
     static void WaitFrameLatency(Application&);
     static void BackendFrameTick(Application&);
