@@ -5,4 +5,7 @@
 
 # ==== lane-A:av begin ====
 # AV（W2 の副レーン）のシェーダ登録はここへ足す（lane-A:shaders の外・兄弟。入れ子にしない）。
+# W2-A5: 床グリッド（ポスト後のオーバーレイ）。NEW = -HV 2021 -WX。旧の IconBillboard / ForwardGrid の登録は変えない。
+uno_shader(NAME EditorGrid_VS FILE editor/EditorGrid.hlsl ENTRY VSMain PROFILE vs_6_0 NEW)
+uno_shader(NAME EditorGrid_PS FILE editor/EditorGrid.hlsl ENTRY PSMain PROFILE ps_6_0 NEW)
 # ==== lane-A:av end ====

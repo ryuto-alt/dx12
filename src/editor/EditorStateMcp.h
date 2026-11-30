@@ -57,4 +57,9 @@ nlohmann::json LayoutJson(const EditorContext& ctx, float dpiScale);
 nlohmann::json UndoJson(const EditorContext& ctx);
 nlohmann::json ToastsJson(size_t limit);
 
+// W2-A5: ビューポートの表示設定（床グリッドの {enabled, snapLinked, opacity} と選択のトンボ）。
+nlohmann::json ViewportPrefsJson(const EditorContext& ctx);
+// params の grid / selectionMarks を部分更新する（無いキーは触らない）。型が違えば false と err（何も変えない）。
+bool ApplyViewportPrefs(EditorContext& ctx, const nlohmann::json& params, std::string& err);
+
 } // namespace dx12e::edstate
