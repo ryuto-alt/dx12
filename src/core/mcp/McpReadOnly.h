@@ -60,7 +60,7 @@ inline bool IsMcpReadOnlyMethod(const std::string& method)
         // DF-W1-R2B-02: 値を返すだけの getter / 統計。これらが表に無いと、呼んだだけで MarkEdited と 2 秒の自動保存が走り、
         // 開いただけのシーンが書き換わる（エディタの Grid が足され、太陽の色が丸め直される）。
         // 新しい get_* / *_stats / *_status / list_* / describe_* を足したらここへも足す（tests/mcp_read_only_test.cpp が漏れを検出する）。
-        "vfx_stats", "get_taa_v2", "get_reactive_stats", "vg_stats", "foliage_stats", "reflection_probe_stats", "navmesh_info",
+        "vfx_stats", "get_taa_v2", "get_reactive_stats", "get_taau_stats", "vg_stats", "foliage_stats", "reflection_probe_stats", "navmesh_info",
         "get_quality_preset", "get_startup_sound_mode", "get_editor_sfx", "editor_sfx_log", "get_splash_style", "get_gi_mode", "get_render_scale", "get_depth_prepass", "get_occlusion", "get_wind",
         "git_status", "hw_status", "hw_flash_status", "material_graph_status", "render_reference_status",
         "list_shader_templates", "describe_shader_contract", "list_particle_layers",

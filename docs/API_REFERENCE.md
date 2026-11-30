@@ -1791,6 +1791,8 @@ DLSS の無い PC 向けの、エンジン内蔵の時間方向アップスケ�
 - 計測（1080p・内部 1286x724、RTX 5060、窓なし）: `Taa` 0.26ms + `Upscale`（RCAS）0.06ms。
 - 画質の比較: `node tools/bench/taau_eval.mjs`（参照 = 表示の 2 倍で 64 フレーム蓄積。要 `pip install flip-evaluator`）と `tools/bench/temporal_metrics.mjs --settings '{"upscaler":{"mode":"taau"}}'`。
 <!-- ==== lane-B end ==== -->
+
+<!-- ==== lane-C begin ==== -->
 <!-- ==== lane-C end ==== -->
 
 <!-- ==== lane-D begin ==== -->
