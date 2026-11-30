@@ -984,16 +984,6 @@ void Application::RegisterMcpEditorMethods()
             }
             m_mcpStepFramesLeft = n;
             m_mcpStepFramesRequested = n;
-            // BUG-52 / A13: 決定論ステップで進める時間は固定 dt × フレーム数ちょうど（実時間に依らない）。
-            //   応答側（Application.cpp）は float の積 usedDt*n（1/60*60 が 1.0000001 になる）を載せるので、ここで 1e-6 秒に丸めた
-            //   倍精度の値を相乗り（m_mcpStepExtra は応答の後勝ちで混ざる）させて、60 フレームで 1.0 s ちょうどにする。
-            if (deterministic)
-            {
-                const double fixedDt = static_cast<double>(m_gameClock.FixedDelta());
-                m_mcpStepExtra = nlohmann::json::object();
-                m_mcpStepExtra["simulatedSec"] = std::round(fixedDt * static_cast<double>(n) * 1.0e6) / 1.0e6;
-                m_mcpStepExtra["dtSource"]     = "fixed";
-            }
             m_mcpStepReply = deferred;
             isDeferred = true;
         });
