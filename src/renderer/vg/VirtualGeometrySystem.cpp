@@ -466,6 +466,34 @@ ID3D12PipelineState* VirtualGeometrySystem::GetRasterPso(bool useAs, bool count)
     return slot.Get();
 }
 
+// W2-CF2: 可視性バッファ（m_vis）は VG だけが触るので、最初から最後まで BarrierBatch のテクスチャ遷移（Enhanced では layout つき）で動かす。
+//   m_visState は 4 つの状態（COMMON = 作った直後 / UAV = リセットとクリア / RENDER_TARGET = ラスタ / SRV 読み取り）だけを取る。
+//   legacy の経路（--force-legacy-barriers など）では BarrierBatch が同じ遷移を ResourceBarrier へ写す（呼び出し数は従来と同じ）。
+//   これで Enhanced の経路で「別の ResourceBarrier」が増えない（旧: LegacyTransition が Flush ごとに +1 呼び出し）。
+static void VisTransition(BarrierBatch& bb, ID3D12Resource* vis, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to)
+{
+    struct Side { D3D12_BARRIER_LAYOUT layout; D3D12_BARRIER_SYNC sync; D3D12_BARRIER_ACCESS access; };
+    const auto side = [](D3D12_RESOURCE_STATES s, bool before) -> Side
+    {
+        switch (s)
+        {
+        case D3D12_RESOURCE_STATE_UNORDERED_ACCESS:   // リセット / ClearUnorderedAccessViewUint / K0（UAV の書き込み）
+            return {D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS, D3D12_BARRIER_SYNC_ALL_SHADING | D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS};
+        case D3D12_RESOURCE_STATE_RENDER_TARGET:
+            return {D3D12_BARRIER_LAYOUT_RENDER_TARGET, D3D12_BARRIER_SYNC_RENDER_TARGET, D3D12_BARRIER_ACCESS_RENDER_TARGET};
+        case D3D12_RESOURCE_STATE_COMMON:
+            return before ? Side{D3D12_BARRIER_LAYOUT_COMMON, D3D12_BARRIER_SYNC_NONE, D3D12_BARRIER_ACCESS_NO_ACCESS}
+                          : Side{D3D12_BARRIER_LAYOUT_COMMON, D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_COMMON};
+        default:   // PIXEL_SHADER_RESOURCE | NON_PIXEL_SHADER_RESOURCE（resolve / デバッグ表示 / 被覆の読み取り）
+            return {D3D12_BARRIER_LAYOUT_SHADER_RESOURCE, D3D12_BARRIER_SYNC_ALL_SHADING, D3D12_BARRIER_ACCESS_SHADER_RESOURCE};
+        }
+    };
+    const Side b = side(from, true), a = side(to, false);
+    D3D12_BARRIER_SUBRESOURCE_RANGE all{};
+    all.IndexOrFirstMipLevel = 0xFFFFFFFFu;   // 全サブリソース（1 mip / 1 スライスなので 0 番だけ）
+    bb.Texture(vis, all, b.layout, a.layout, b.sync, b.access, a.sync, a.access);
+}
+
 // 可視性バッファ（R32_UINT）とオーバードロー画像を用意する。寸法が変わったら作り直す（古い物は GPU の使用が終わるまで保持）。
 bool VirtualGeometrySystem::EnsureVisBuffers(uint32_t w, uint32_t h, bool overdraw)
 {
@@ -495,9 +523,9 @@ bool VirtualGeometrySystem::EnsureVisBuffers(uint32_t w, uint32_t h, bool overdr
         if (m_vis) m_retired.push_back({m_vis, m_overdraw, m_frameCounter});
         else if (m_overdraw) m_retired.push_back({nullptr, m_overdraw, m_frameCounter});
         m_vis.Reset(); m_overdraw.Reset();
-        if (!makeTex(m_vis, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, L"VgVisibility"))
+        if (!makeTex(m_vis, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON, L"VgVisibility"))
         { m_visW = m_visH = 0; return false; }
-        m_visState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        m_visState = D3D12_RESOURCE_STATE_COMMON;   // W2-CF2: COMMON（= layout COMMON）で作り、最初のラスタで UAV へ（BarrierBatch のテクスチャ遷移）
         m_visW = w; m_visH = h;
         D3D12_RENDER_TARGET_VIEW_DESC rv{};
         rv.Format = kVisFormat;
@@ -1298,7 +1326,7 @@ bool VirtualGeometrySystem::Execute(const ExecuteDesc& d)
 
     BindCompute(cmd, cbAddr);
     // W2-CF2: m_work / m_args（VG の内部だけが使うバッファ）のバリアは BarrierBatch（Enhanced / legacy）で動かす。
-    //   m_vis / 深度は他の経路と共有する legacy の追跡のテクスチャなので LegacyTransition（ResourceBarrier のまま）。
+    //   m_vis（VG だけが触る可視性バッファ）も VisTransition で BarrierBatch のテクスチャ遷移にした。深度は呼び出し側の legacy の追跡のまま（d.raster.depthToRaster 等）。
     BarrierBatch bb(cmd, BarrierBatch::Owner::Vg);
     auto setPass = [&](uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t b0, uint32_t b1, uint32_t b2, uint32_t b3)
     {
@@ -1341,7 +1369,7 @@ bool VirtualGeometrySystem::Execute(const ExecuteDesc& d)
     bb.Uav(nullptr);
     if (raster && m_visState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)   // 可視性バッファを UAV へ（リセットのバリアに同乗）
     {
-        bb.LegacyTransition(m_vis.Get(), m_visState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        VisTransition(bb, m_vis.Get(), m_visState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         m_visState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     }
     bb.Flush();
@@ -1359,7 +1387,7 @@ bool VirtualGeometrySystem::Execute(const ExecuteDesc& d)
             cpuOd.ptr += m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             cmd->ClearUnorderedAccessViewUint(GpuHandle(fb + 6), cpuOd, m_overdraw.Get(), zero, 0, nullptr);
         }
-        bb.LegacyTransition(m_vis.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_RENDER_TARGET);   // K0 のバリアに同乗
+        VisTransition(bb, m_vis.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_RENDER_TARGET);   // K0 のバリアに同乗
         m_visState = D3D12_RESOURCE_STATE_RENDER_TARGET;
     }
 
@@ -1483,7 +1511,7 @@ bool VirtualGeometrySystem::Execute(const ExecuteDesc& d)
         }
         // 可視性バッファを読み取り状態へ（デバッグ表示 / P4 の resolve / 読み戻しが読む）
         const D3D12_RESOURCE_STATES rd = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-        bb.LegacyTransition(m_vis.Get(), m_visState, rd);   // 計測が無ければ、下の統計の読み戻しの遷移に同乗する
+        VisTransition(bb, m_vis.Get(), m_visState, rd);   // 計測が無ければ、下の統計の読み戻しの遷移に同乗する
         m_visState = rd;
         // 被覆画素数（計測）
         if (measure)
