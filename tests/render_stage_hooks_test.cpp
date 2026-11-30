@@ -133,7 +133,6 @@ int main()
         reg.Add(std::make_unique<Probe>("C_glass", StageBit(Stage::AfterTranslucent), kAfterTranslucent_C.lo));
         reg.Add(std::make_unique<Probe>("V2_vfx", StageBit(Stage::AfterTranslucent), kAfterTranslucent_Vfx.lo));
         CHECK(reg.Count() == 4);
-        CHECK(reg.Has("C_glass") && reg.Has("B_bdb") && !reg.Has("EditorIcons") && !reg.Has(nullptr));   // W2-C1b（RQ-C4）: 名前での登録の問い合わせ
         CHECK(!reg.Empty(Stage::AfterTranslucent));
         CHECK(!reg.Empty(Stage::AfterDepthPrepass));
         CHECK(reg.Empty(Stage::BeforeShadows));

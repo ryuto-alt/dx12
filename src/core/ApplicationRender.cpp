@@ -33,6 +33,7 @@
 #include "core/SequencerHost.h"   // シーケンサー S1b: ポスト / DoF の描画時上書き
 #include "scene/GiMigration.h"   // S5: 新規シーンの既定を GI モード「新」にする
 
+#include <cstring>
 #include <unordered_set>
 #include "core/Profiler.h"
 #include "editor/PostPresets.h"
@@ -2865,6 +2866,9 @@ struct Application::PostChainInputs
     u32  hiZSrvIndex          = 0xFFFFFFFFu;   // W05-25: Hi-Z が作られたフレームだけ有効（ステージ ctx 用）
 };
 
+// W2-RQ-C4: 機能登録簿に "EditorIcons" があるか（Render() の初回に決める）
+static bool s_editorIconsFeature = false;
+
 void Application::Render()
 {
     // W05-25: ステージフックの登録簿（初回のフレームで 1 回だけ作る。登録 0 件なら以後のフックは何も記録しない）
@@ -2872,6 +2876,11 @@ void Application::Render()
     {
         m_features.reset(new FeatureRegistry());
         RegisterAllFeatures(*m_features);
+        // W2-RQ-C4: "EditorIcons"（AV A6 の EditorIconsFeature の Name()）が登録されたか。登録時に 1 回だけ調べる（ヘッダは触らない）。
+        s_editorIconsFeature = false;
+        for (u32 st = 0; st < kStageCount && !s_editorIconsFeature; ++st)
+            for (const char* n : m_features->OrderOf(static_cast<Stage>(st)))
+                if (n && std::strcmp(n, "EditorIcons") == 0) { s_editorIconsFeature = true; break; }
     }
     AppAccess::WaitUploadPendingOnDirect(*this);   // W2-RQ-C16（CF4）: Copy キューの転送を Direct キューが GPU 側で待つ（このフレームのコマンドを積む前。CPU は待たない）
     RenderFrameContext frame{};
@@ -8452,7 +8461,7 @@ void Application::RenderViewportOverlays(RenderFrameContext& frame)
     //   選択解除では消せなかったのが元の痛み）。撮り終われば自動で戻る。
     if ((m_engineMode == EngineMode::Editor || iconsWhilePaused) && !m_isGameMode
         && !McpHidingGizmos()
-        && !(m_features && m_features->Has("EditorIcons"))   // W2-RQ-C4: EditorIconsFeature（AV A6）が登録されていれば旧アイコン描画は呼ばない（Name() は "EditorIcons"）
+        && !s_editorIconsFeature   // W2-RQ-C4: EditorIconsFeature（AV A6）が登録されていれば旧アイコン描画は呼ばない
         && (!m_editorCtx || m_editorCtx->vpPrefs.showIcons))   // 帯 > 表示 > ライト・カメラのアイコン
     {
         // ★DSV は張らない。アイコンは DepthEnable=FALSE で深度テストをしないうえ、

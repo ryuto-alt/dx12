@@ -67,7 +67,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -355,14 +354,6 @@ public:
         for (const Entry& e : m_perStage[static_cast<u32>(s)])
             if (e.feature->Active(s)) return false;
         return true;
-    }
-    // W2-C1b（RQ-C4）: その名前（IRenderFeature::Name()）の機能が登録されているか。ステージごとの Active は見ない。
-    bool Has(const char* name) const
-    {
-        if (!name) return false;
-        for (const auto& f : m_owned)
-            if (f && std::strcmp(f->Name(), name) == 0) return true;
-        return false;
     }
     bool Empty() const { return m_owned.empty(); }
     size_t Count() const { return m_owned.size(); }

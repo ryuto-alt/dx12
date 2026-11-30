@@ -143,16 +143,16 @@ struct AppAccess
     static bool TaauResolveCapable(const Application&) { return false; }
     static bool TaauOutputSize(const Application&, u32& /*w*/, u32& /*h*/) { return false; }
     static bool TaauWanted(const Application&);
-    // ==== lane-C end ====
-
-    // ==== lane-C:cf begin ====
-    // CF（W2 の副レーン）の宣言はここへ足す（lane-C ブロックの外・兄弟。入れ子にしない）。
-    // ---- W2-C1b（RQ-C15 / RQ-C16）: CF3 / CF4 の入口。本体が入るまでは空の inline（呼び出しは 1 命令も増えない）。CF は本体を入れるとき宣言ごと差し替える ----
+    // ---- W2-C1b（RQ-C15 / RQ-C16）: CF3 / CF4 の入口（C のブロックに置く。lane-C:cf は CF の所有なので触らない）。本体が入るまでは空の inline。CF は RQ 行で宣言ごと差し替える ----
     //   SetResidencyHigh          … 画面サイズの RT / 深度を作った直後に呼ぶ。CF3 の本体は `if (auto* vb = VramBudget::Active()) vb->SetResidencyHigh(res);`
     //   WaitUploadPendingOnDirect … フレームの先頭（Direct キューへこのフレームのコマンドを積む前）に呼ぶ。CF4 の本体は
     //                               `if (auto* ur = UploadRing::Active()) ur->WaitPendingOnDirect(*m_commandQueue);`（GPU 側の待ち。CPU は待たない）
     static void SetResidencyHigh(Application&, ID3D12Resource*) {}
     static void WaitUploadPendingOnDirect(Application&) {}
+    // ==== lane-C end ====
+
+    // ==== lane-C:cf begin ====
+    // CF（W2 の副レーン）の宣言はここへ足す（lane-C ブロックの外・兄弟。入れ子にしない）。
     // ==== lane-C:cf end ====
 
     // ==== lane-D begin ====
