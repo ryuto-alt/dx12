@@ -2,6 +2,7 @@
 
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
+#include "editor/ThemeGraphite.gen.h"
 #include "editor/LightMath.h"
 #include "editor/ScenePick.h"     // ScreenRay
 #include "editor/UndoSystem.h"
@@ -44,18 +45,23 @@ constexpr f32 kMaxRange        = 500.0f;
 constexpr f32 kMaxWireRange    = kMaxRange;
 constexpr int kConeSegments    = 24;
 
-// テーマの種別カラー(theme::TypeLight = 0xf5b740)を軸にした配色
-constexpr ImU32 kColSpot      = IM_COL32(128, 216, 255, 200);
-constexpr ImU32 kColPoint     = IM_COL32(245, 183,  64, 200);
-constexpr ImU32 kColDir       = IM_COL32(255, 226,  92, 210);
-constexpr ImU32 kColHandle    = IM_COL32(250, 250, 252, 235);
-constexpr ImU32 kColHandleHot = IM_COL32(255, 204,  26, 255);   // ImGuizmo の SELECTION 相当
+// 色はテーマの種別色（ライト = TypeLight、スポットの錐 = TypeCamera 系の寒色）と GG のトークンから毎回作る（W2-A6。黄の直書きは無い）。
+//   ホバー / ドラッグ中のハンドル = axis.hot（= viewport.handleHot。GG §5.5 の「黄からの移行」）。
+inline ImU32 ThemeCol(const ImVec4& c, float aMul = 1.0f)
+{
+    return ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, c.w * aMul));
+}
+inline ImU32 ColSpot()        { return ThemeCol(theme::TypeCamera, 0.80f); }
+inline ImU32 ColPoint()       { return ThemeCol(theme::TypeLight, 0.80f); }
+inline ImU32 ColDir()         { return ThemeCol(theme::TypeLight, 0.82f); }
+inline ImU32 ColHandle()      { return ThemeCol(theme::gg::kViewport.handle, 0.92f); }
+inline ImU32 ColHandleHot()   { return ThemeCol(theme::gg::kAxis.hot); }   // ImGuizmo の SELECTION（axis.hot）と同じ
 constexpr ImU32 kColOutline   = IM_COL32(  0,   0,   0, 170);
 
 // 「全ライトを薄く」表示のときの色(選択中の実線と区別できるよう alpha を落とす)
-constexpr ImU32 kColSpotFaint  = IM_COL32(128, 216, 255, 60);
-constexpr ImU32 kColPointFaint = IM_COL32(245, 183,  64, 60);
-constexpr ImU32 kColDirFaint   = IM_COL32(255, 226,  92, 70);
+inline ImU32 ColSpotFaint()   { return ThemeCol(theme::TypeCamera, 0.24f); }
+inline ImU32 ColPointFaint()  { return ThemeCol(theme::TypeLight, 0.24f); }
+inline ImU32 ColDirFaint()    { return ThemeCol(theme::TypeLight, 0.27f); }
 
 enum class DragKind
 {
@@ -224,7 +230,7 @@ void LightHandlesFrame(entt::registry& reg, EditorContext& ctx, Camera* camera)
     auto drawHandle = [&](const XMFLOAT2& s, bool hot)
     {
         drawList->AddCircleFilled(ImVec2(s.x, s.y), theme::PxF(kHandleRadius),
-                                  hot ? kColHandleHot : kColHandle, 14);
+                                  hot ? ColHandleHot() : ColHandle(), 14);
         drawList->AddCircle(ImVec2(s.x, s.y), theme::PxF(kHandleRadius + 1.5f), kColOutline, 14, theme::PxF(1.5f));
     };
     // マウス脇の小さな数値ラベル(ギズモの増分表示と同じ流儀)
@@ -236,7 +242,7 @@ void LightHandlesFrame(entt::registry& reg, EditorContext& ctx, Camera* camera)
         const ImVec2 bmin(pos.x - theme::Px(6.0f), pos.y - theme::Px(4.0f));
         const ImVec2 bmax(pos.x + ts.x + theme::Px(6.0f), pos.y + ts.y + theme::Px(4.0f));
         drawList->AddRectFilled(bmin, bmax, IM_COL32(18, 20, 26, 225), theme::Px(4.0f));
-        drawList->AddRect(bmin, bmax, kColHandleHot, theme::Px(4.0f));
+        drawList->AddRect(bmin, bmax, ColHandleHot(), theme::Px(4.0f));
         drawList->AddText(pos, IM_COL32(255, 255, 255, 255), text);
     };
 
@@ -257,7 +263,7 @@ void LightHandlesFrame(entt::registry& reg, EditorContext& ctx, Camera* camera)
         {
             if (ctx.IsSelected(e)) continue;   // 選択中は下で実線＋ハンドルを描く
             drawRangeRing(WorldPositionOf(reg, e, tf),
-                          (std::min)(pl.range, kMaxWireRange), kColPointFaint, 1.0f);
+                          (std::min)(pl.range, kMaxWireRange), ColPointFaint(), 1.0f);
         }
         for (auto [e, sl, tf] : reg.view<const SpotLight, const Transform>().each())
         {
@@ -265,14 +271,14 @@ void LightHandlesFrame(entt::registry& reg, EditorContext& ctx, Camera* camera)
             const XMFLOAT3 pos = WorldPositionOf(reg, e, tf);
             const XMFLOAT3 dir = NormalizedOr(sl.direction, XMFLOAT3{0.0f, -1.0f, 0.0f});
             drawCone(pos, dir, (std::min)(sl.range, kMaxWireRange),
-                     (std::max)(sl.outerConeDeg, sl.innerConeDeg), kColSpotFaint, 1.0f);
+                     (std::max)(sl.outerConeDeg, sl.innerConeDeg), ColSpotFaint(), 1.0f);
         }
         for (auto [e, dirLight, tf] : reg.view<const DirectionalLight, const Transform>().each())
         {
             if (ctx.IsSelected(e)) continue;
             const XMFLOAT3 pos = WorldPositionOf(reg, e, tf);
             const XMFLOAT3 dir = NormalizedOr(dirLight.direction, XMFLOAT3{0.0f, -1.0f, 0.0f});
-            line3(pos, Offset(pos, dir, kDirArmLength), kColDirFaint, 1.0f);
+            line3(pos, Offset(pos, dir, kDirArmLength), ColDirFaint(), 1.0f);
         }
     }
 
@@ -361,7 +367,7 @@ void LightHandlesFrame(entt::registry& reg, EditorContext& ctx, Camera* camera)
             const ImVec2 bmin(pos.x - theme::Px(12.0f), pos.y - theme::Px(6.0f));
             const ImVec2 bmax(pos.x + ts.x + theme::Px(12.0f), pos.y + ts.y + theme::Px(6.0f));
             drawList->AddRectFilled(bmin, bmax, IM_COL32(18, 20, 26, 215), theme::Px(6.0f));
-            drawList->AddRect(bmin, bmax, kColDir, theme::Px(6.0f));
+            drawList->AddRect(bmin, bmax, ColDir(), theme::Px(6.0f));
             drawList->AddText(pos, IM_COL32(255, 244, 214, 255), buf);
         }
     }
@@ -415,8 +421,8 @@ void LightHandlesFrame(entt::registry& reg, EditorContext& ctx, Camera* camera)
             const f32 outerDeg  = (std::max)(sl.outerConeDeg, sl.innerConeDeg);
             const f32 innerDeg  = (std::min)(sl.innerConeDeg, outerDeg);
 
-            drawCone(pos, dir, wireLen, outerDeg, kColSpot, 1.7f);
-            drawCone(pos, dir, wireLen, innerDeg, kColSpot, 1.0f);
+            drawCone(pos, dir, wireLen, outerDeg, ColSpot(), 1.7f);
+            drawCone(pos, dir, wireLen, innerDeg, ColSpot(), 1.0f);
 
             // 外/内のハンドルは円周の反対側に置く(角度が近い時に重ならないように)
             addHandle(DragKind::SpotOuter, lm::ConeRimPoint(pos, dir, wireLen, outerDeg, 0.0f));
@@ -427,7 +433,7 @@ void LightHandlesFrame(entt::registry& reg, EditorContext& ctx, Camera* camera)
         {
             const PointLight& pl = reg.get<PointLight>(sel);
             const f32 wireLen = (std::min)(pl.range, kMaxWireRange);
-            drawRangeRing(pos, wireLen, kColPoint, 1.7f);
+            drawRangeRing(pos, wireLen, ColPoint(), 1.7f);
 
             // 掴んでいる間は軸を固定(カメラを動かしてもハンドルが飛ばない)
             const XMFLOAT3 axis = (st.drag == DragKind::PointRange)
@@ -439,7 +445,7 @@ void LightHandlesFrame(entt::registry& reg, EditorContext& ctx, Camera* camera)
             const DirectionalLight& dirLight = reg.get<DirectionalLight>(sel);
             const XMFLOAT3 dir = NormalizedOr(dirLight.direction, XMFLOAT3{0.0f, -1.0f, 0.0f});
             const XMFLOAT3 tip = Offset(pos, dir, kDirArmLength);
-            line3(pos, tip, kColDir, 2.0f);
+            line3(pos, tip, ColDir(), 2.0f);
             addHandle(DragKind::DirRotate, tip);
         }
 

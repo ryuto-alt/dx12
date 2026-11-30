@@ -17,6 +17,7 @@ class TaaPass;                    // renderer/TaaPass.h（W2-BD-B2）
 struct McpDeferred;               // core/mcp/McpDeferred.h（W2-A1: QueueImageEncode の引数。使う TU が include する）
 struct ImageEncodeOpts;           // A13 が定義する（画像の書き出しの指定）。宣言だけなのでここは前方宣言
 namespace editorgrid { struct GridFrameInputs; }   // editor/viewport/GridFrame.h（A5）
+namespace editoricons { struct IconsFrameInputs; struct IconsLastStats; }   // editor/viewport/IconsFrame.h（A6）
 struct AppAccess
 {
     // ==== lane-A begin ====
@@ -88,6 +89,12 @@ struct AppAccess
     //   EditorGridSetMaskOnly … デバッグ出力: ビューポートを黒で塗ってグリッドの被覆だけを白で描く。set_viewport_prefs {grid:{maskOnly}}。
     static void EditorGridSetMaskOnly(bool maskOnly);
     static bool EditorGridMaskOnly();
+    //   EditorIconsFrame … このフレームのビューポートのアイコン / 補助線（EditorIconsFeature。A6）を描くか・元になるレジストリ / 選択 / ホバーの位置を詰める。
+    //                      描かないフレームは直近の数（EditorIconsLastStats）を 0 に戻す。結ばれていなければ false。
+    //   EditorIconsReport … Feature が集めた数を残す（UI テスト用）。EditorIconsLastStats … それを読む。
+    static bool EditorIconsFrame(editoricons::IconsFrameInputs&);
+    static void EditorIconsReport(const editoricons::IconsLastStats&);
+    static editoricons::IconsLastStats EditorIconsLastStats();
     // ==== lane-A:av end ====
 
     // ==== lane-B begin ====

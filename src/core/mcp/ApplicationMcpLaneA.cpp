@@ -12,6 +12,7 @@
 #include "ecs/Components.h"
 #include "editor/EditorStateMcp.h"
 #include "editor/viewport/GridFrame.h"
+#include "editor/viewport/IconsFrame.h"
 #include "editor/viewport/GridMath.h"
 #include "editor/undo/GuidIndex.h"   // OnSceneEntitiesRebuilt（W2-A3）
 #include "editor/EditorLayer.h"
@@ -727,6 +728,57 @@ bool AppAccess::EditorGridFrame(editorgrid::GridFrameInputs& f)
             break;
         }
     }
+    f.draw = true;
+    return true;
+}
+
+// ---- W2-A6: ビューポートのアイコン / 補助線（EditorIconsFeature）----
+namespace
+{
+editoricons::IconsLastStats g_iconsStats;
+}
+
+void AppAccess::EditorIconsReport(const editoricons::IconsLastStats& s) { g_iconsStats = s; }
+editoricons::IconsLastStats AppAccess::EditorIconsLastStats() { return g_iconsStats; }
+
+// 旧の EditorIconRenderer を呼んでいた条件（ApplicationRender.cpp の「Editor Icon Draw」）と同じ:
+//   エディタ、または Play を一時停止中（F1）。ゲームのビュー・gizmos:false の撮影・表示 > アイコンの OFF では描かない。
+bool AppAccess::EditorIconsFrame(editoricons::IconsFrameInputs& f)
+{
+    f = editoricons::IconsFrameInputs{};
+    const Application* app = g_gridApp;   // 床グリッドと同じ（RegisterMcpLaneAMethods が結ぶ。EditorGridOverlayActive が毎フレーム結び直す）
+    if (!app || !app->m_editorCtx || !app->m_scene || app->m_isGameMode)
+    {
+        g_iconsStats = editoricons::IconsLastStats{};
+        return false;
+    }
+    const EditorContext& ctx = *app->m_editorCtx;
+    const bool iconsWhilePaused = (app->m_engineMode == Application::EngineMode::Playing && ctx.paused);
+    const bool gameViewShot = (app->m_mcpGameViewReply.client != 0);
+    if (!(app->m_engineMode == Application::EngineMode::Editor || iconsWhilePaused) || gameViewShot
+        || app->McpHidingGizmos() || !ctx.vpPrefs.showIcons)
+    {
+        g_iconsStats = editoricons::IconsLastStats{};
+        return true;
+    }
+    f.reg = &app->m_scene->GetRegistry();
+    f.ctx = &ctx;
+    // いまビューがそのカメラの視点のままなら（一時停止した直後など）、そのカメラ自身の視錐台とアイコンは描かない。
+    if (app->m_engineMode == Application::EngineMode::Playing && app->m_viewLockCamEntity != entt::null && f.reg->valid(app->m_viewLockCamEntity))
+    {
+        const DirectX::XMFLOAT3 cp = app->m_camera->GetPosition();
+        const f32 dp = std::fabs(cp.x - app->m_viewLockPos.x) + std::fabs(cp.y - app->m_viewLockPos.y) + std::fabs(cp.z - app->m_viewLockPos.z);
+        const f32 da = std::fabs(app->m_camera->GetYaw() - app->m_viewLockYaw) + std::fabs(app->m_camera->GetPitch() - app->m_viewLockPitch);
+        if (dp < 1e-3f && da < 1e-3f) f.viewThroughCamera = app->m_viewLockCamEntity;
+    }
+    for (auto [e, grid, tr] : f.reg->view<const GridPlane, const Transform>().each())
+    {
+        (void)e;
+        if (grid.enabled) f.groundY = tr.position.y;
+        break;
+    }
+    const ImVec2 mp = ImGui::GetIO().MousePos;
+    if (mp.x > -1e5f && ctx.IsCursorInViewport(mp.x, mp.y)) { f.hasMouse = true; f.mouseX = mp.x; f.mouseY = mp.y; }
     f.draw = true;
     return true;
 }
