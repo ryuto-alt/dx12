@@ -1,5 +1,5 @@
 // grid_overlay（W2-A5 / BUG-44 / BUG-52）: 起動中のエンジン（MCP ポート）で、床グリッドの線の画素数を測る。
-//   node tools/bench/grid_overlay.mjs --port 8881 [--out build/kit/grid_overlay] [--strict]
+//   node tests/editor_grid/grid_overlay.mjs --port 8881 [--out build/kit/grid_overlay] [--strict]
 //   engine は tools/kit.ps1 engine-start で起動したもの（--background。窓もマウスも使わない）。
 //
 // 「線の画素数」= screenshot_final を gizmos:true と gizmos:false で続けて撮り、ビューポートの切り抜きで
@@ -12,7 +12,7 @@
 import path from "node:path";
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import { connect, REPO_ROOT } from "./lib/engine.mjs";
+import { connect, REPO_ROOT } from "../../tools/bench/lib/engine.mjs";
 
 const require = createRequire(import.meta.url);
 const { PNG } = require(path.join(REPO_ROOT, "tools/mcp-server/node_modules/pngjs"));

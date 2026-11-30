@@ -653,6 +653,7 @@ bool AppAccess::EditorGridLegacy() { return g_gridLegacy; }
 //   UNO_LEGACY_GRID=1 でも旧の経路へ戻せる（A/B 用。起動時の環境変数。set_viewport_prefs の grid.legacy でも切り替わる）。
 bool AppAccess::EditorGridOverlayActive(const Application& app)
 {
+    g_gridApp = &app;   // MCP の表は初回の要求まで組まれない。毎フレーム呼ばれるここでも結ぶ（EditorGridBind と同じ）
     return !g_gridLegacy && app.m_editorCtx != nullptr && !app.m_isGameMode;
 }
 
