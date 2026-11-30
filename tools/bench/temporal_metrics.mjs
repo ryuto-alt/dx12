@@ -143,6 +143,7 @@ async function openScene(eng, scene) {
 async function applySettings(eng, settings) {
   if (!settings) return;
   if (settings.taa) await eng.call("set_taa", settings.taa);
+  if (settings.taaV2) await eng.call("set_taa_v2", settings.taaV2);
   if (settings.post && Object.keys(settings.post).length) await eng.call("set_post_process", settings.post);
   if (settings.upscaler) await eng.call("set_upscaler", settings.upscaler);
 }

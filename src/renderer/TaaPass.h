@@ -42,7 +42,7 @@ public:
 
     // 履歴を捨てる（リサイズ / シーンロード / Play↔Editor 遷移 / 初回）。
     // 忘れると「Play 開始直後に前のシーンが半透明で残る」という気味の悪いバグになる。
-    void InvalidateHistory() { m_historyValid = false; }
+    void InvalidateHistory() { m_historyValid = false; m_v2Valid = false; }   // W2-BD-B2: v2 の履歴（色・深度・安定度）も捨てる
 
     bool IsReady() const { return m_velocityRT != nullptr; }
     bool IsResolveReady() const { return m_resolvePso != nullptr && m_history[0] != nullptr; }
@@ -75,6 +75,18 @@ public:
                 u32 sceneW, u32 sceneH,
                 const TaaSettings& s);
 
+    // ---- W2-BD-B2: TAA v2（quality=1。compute）----
+    // ReactiveMaskFeature が BeforeTemporal で毎フレーム呼ぶ。srv = R8 のリアクティブ（valid=false なら読まない）。
+    // depth = 深度のリソース（入口の状態は PIXEL_SHADER_RESOURCE のみ。v2 の CS が読むときだけ NON_PIXEL を足し、終わったら戻す）。
+    // 値は次の Resolve で 1 回使うと捨てる（呼ばれないフレームは valid=false / depth=null になる＝v2 は使えず V1 へ縮退）。
+    void SetReactive(D3D12_GPU_DESCRIPTOR_HANDLE srv, bool valid, ID3D12Resource* depth)
+    {
+        m_reactiveSrv = srv; m_reactiveValid = valid; m_v2Depth = depth;
+    }
+    // v2 の履歴（RGBA16F x2 + prevZ R16F x2）の VRAM。作られていなければ 0。
+    u64 V2VramBytes() const;
+    bool V2Active() const { return m_v2Valid; }
+
     // ---- デバッグ可視化 ----
     // 現在バインドされている RT（バックバッファ想定）へ速度バッファを塗る。
     // 静止時に全面 (0.5,0.5,0.5) の均一グレーになるのが「ジッタが正しく除去されている」証拠。
@@ -95,6 +107,31 @@ public:
 private:
     void CreateResolveRootSignature(GraphicsDevice& device);
     void CreateDebugRootSignature(GraphicsDevice& device);
+
+    // ---- W2-BD-B2: v2 ----
+    struct V2Tex
+    {
+        Microsoft::WRL::ComPtr<ID3D12Resource> res;
+        u32 srv = 0xFFFFFFFFu, uav = 0xFFFFFFFFu;
+        D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
+    };
+    u32  ResolveV2(CommandList& cmd, D3D12_GPU_DESCRIPTOR_HANDLE sceneSrv, D3D12_GPU_DESCRIPTOR_HANDLE depthSrv,
+                   const DirectX::XMFLOAT4X4& invViewProjT, const DirectX::XMFLOAT4X4& prevViewProjT, const TaaSettings& s);
+    bool EnsureV2Textures();
+    void ReleaseV2Textures();
+    void CreateV2Pipeline(GraphicsDevice& device);
+    Microsoft::WRL::ComPtr<ID3D12RootSignature> m_v2RootSig;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_v2Pso;
+    V2Tex m_v2Hist[2];     // RGBA16F（a = 安定度）
+    V2Tex m_v2PrevZ[2];    // R16F（線形深度）
+    u32   m_v2Write = 0;
+    bool  m_v2Valid = false;
+    u32   m_v2W = 0, m_v2H = 0;
+    ID3D12Device* m_dev = nullptr;
+    D3D12_GPU_DESCRIPTOR_HANDLE m_reactiveSrv{};
+    bool  m_reactiveValid = false;
+    ID3D12Resource* m_v2Depth = nullptr;
+    DirectX::XMFLOAT2 m_lastJitterNdc{0.0f, 0.0f};
 
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_resolveRootSig;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_resolvePso;
