@@ -121,6 +121,10 @@ public:
     // true なら保留中の配置はアプリが毎フレームの更新（VfxTick）で消化する。false の間は VfxSystem が従来どおり描画中に消化する
     void SetTickDriven(bool v) { m_tickDriven = v; }
     bool TickDriven() const { return m_tickDriven; }
+    // W2-D3: VFX の反応マスクの被覆（K8）の opt-in。既定 false（TAA v2 quality=1 にしても被覆は描かず、加算 / sort:none も従来の経路のまま）。
+    //   set_taa_v2 vfxCoverage:true で ON。セッション限り（シーンへは保存しない）。残光 30% 削減が未達のため（MAIN 裁定）
+    void SetReactiveCoverage(bool v) { m_reactiveCoverage = v; }
+    bool ReactiveCoverage() const { return m_reactiveCoverage; }
     std::vector<SeekRequest> TakeSeeks() { std::vector<SeekRequest> v; v.swap(m_seeks); return v; }
 
     // vfx_probe: 要求（次の Update が、その時点のプールを読み戻しへ積む。数フレーム後に PublishProbe）
@@ -141,6 +145,7 @@ private:
     Host m_host;
     bool m_hasHost = false;
     bool m_tickDriven = false;
+    bool m_reactiveCoverage = false;
     u32  m_assetGen = 0;
     std::vector<SeekRequest> m_seeks;
     Stats m_stats;

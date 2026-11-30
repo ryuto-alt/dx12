@@ -4,7 +4,7 @@
 //   旧手順（--no-det --no-seq）は set_transform と vfx_seek が同じフレームに競合し、焚き火の見えが run ごとに 2 桁違った（peak 150〜380 と 9600）。
 //   残る揺れ: TAA のジッタ位相が run ごとにずれる（ピークは run 間で 0.1% 以内、尾は ±15%）。そのため 5 回の平均で比べる。--probe on|off で同じ設定の run 間の差を確かめる。
 //   使い方: node tools/bench/vfx_afterimage.mjs [--runs 5] [--json out.json] [--exe <exe>] [--extra '{"reactiveScale":1}'] [--probe on|off]
-//   被覆あり / なし = VFX の被覆（vfx::DrawReactiveCoverage）だけを切る（エンジンの環境変数 UNO_VFX_COVERAGE_OFF。reactiveEnabled は両方 ON、quality 1 の TAA v2）。
+//   被覆あり / なし = VFX の被覆（vfx::DrawReactiveCoverage）だけを切る（set_taa_v2 vfxCoverage。opt-in で既定 OFF。reactiveEnabled は両方 ON、quality 1 の TAA v2）。
 //   減り = 1 - 平均(あり) / 平均(なし)。
 //   要: DLSS OFF のビルド。エンジンは --background / --headless のみ（lib/engine.mjs）。
 import fs from "node:fs";
@@ -66,8 +66,6 @@ async function runTrailDet(rig, name, p, camOf, common) {
 }
 
 async function one(coverage, run) {
-  // VFX の被覆だけを切る A/B（エンジンの UNO_VFX_COVERAGE_OFF）。反応マスクの diff 側（reactiveEnabled）は両方 ON のまま
-  if (coverage) delete process.env.UNO_VFX_COVERAGE_OFF; else process.env.UNO_VFX_COVERAGE_OFF = "1";
   const eng = await launchEngine({ exe, project: proj, scene: entry.scene });
   let conn;
   try {
@@ -76,7 +74,7 @@ async function one(coverage, run) {
     // ジッタを 0 にする: step_frames の間に何フレーム余計に描かれたかでジッタ位相が run ごとにずれ、尾が ±15% 揺れるため（位相が効かなければ run は一致する）。
     // 尾は履歴の再投影と反応マスクで決まるので、ジッタ 0 でも A/B の意味は保たれる（--jitter 1 で従来のジッタに戻せる）
     await conn.call("set_taa", { enabled: true, jitterScale: Number(opt("--jitter", 0)) });
-    await conn.call("set_taa_v2", { quality: 1, reactiveEnabled: true, ...extra });
+    await conn.call("set_taa_v2", { quality: 1, reactiveEnabled: true, vfxCoverage: !!coverage, ...extra });   // VFX の被覆だけを切る A/B（opt-in の vfxCoverage）。反応マスクの diff 側は両方 ON
     const outDir = path.join(tmp, `${coverage ? "on" : "off"}${run}`);
     fs.mkdirSync(outDir, { recursive: true });
     const rig = new Rig(conn, { position: entry.camera.position, target: entry.camera.target }, cfg.common, outDir, home);

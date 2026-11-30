@@ -391,8 +391,13 @@ void Application::RegisterMcpLaneBMethods()
 
     McpDefine("set_taa_v2", "disoccRelDepth:any,disocclusionMode:any,mipBiasOffset:any,quality:any,rcasEnabled:any,rcasSharpness:any,"
               "reactiveEnabled:any,reactiveMax:any,reactiveScale:any,reactiveThreshold:any,stableFrames:any,stableGammaMin:any,"
-              "taauScale:any,velFeedbackPx:any", DX12E_MCP_HANDLER
+              "taauScale:any,velFeedbackPx:any,vfxCoverage:any", DX12E_MCP_HANDLER
         {
+            if (params.contains("vfxCoverage"))   // W2-D3: VFX の被覆の opt-in（セッション限り。Undo の対象外）
+            {
+                if (!params["vfxCoverage"].is_boolean()) throw McpError(McpErr::InvalidParam, "vfxCoverage must be a bool", "true か false を渡す");
+                vfx::Runtime::Get().SetReactiveCoverage(params["vfxCoverage"].get<bool>());
+            }
             McpUndo().TrackSceneValue(m_scene->GetTaaSettings());   // Undo 1 件（McpUndoTrack の汎用経路）
             TaaV2 v = m_scene->GetTaaSettings().v2;
             auto boolParam = [&](const char* k, bool& dst)

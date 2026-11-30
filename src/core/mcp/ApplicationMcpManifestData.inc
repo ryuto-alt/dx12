@@ -1832,6 +1832,7 @@ void FillGeneratedManifestRows(ManifestRows& o)
             P("taauScale", "number", false, nullptr, "0.33", "1", nullptr, "TAAU の内部解像度の比（BD-B7 が使う）。"),
             P("rcasEnabled", "bool", false, nullptr, nullptr, nullptr, nullptr, "TAAU の後の RCAS（BD-B7 が使う）。"),
             P("rcasSharpness", "number", false, nullptr, "0", "2", nullptr, "RCAS の強さ（BD-B7 が使う）。"),
+            P("vfxCoverage", "bool", false, nullptr, nullptr, nullptr, nullptr, "UnoFX の粒子をリアクティブマスクへ重ねる（opt-in。既定 false = 従来の挙動。セッション限りで保存しない）。"),
         })});
     o.push_back({"get_reactive_stats", M("リアクティブマスクの状態(マスクを書いたフレーム数・コピーの記録数・解像度・VRAM・VFX の被覆を描いたか・v2 の履歴の VRAM)を返す。読み取り専用。",
         "get reactive stats リアクティブ マスク TAA v2 VRAM",

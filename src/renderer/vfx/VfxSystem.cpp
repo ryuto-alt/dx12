@@ -1500,10 +1500,9 @@ void VfxSystem::RequestVelocity(StageCtx& ctx)
 
 bool VfxSystem::DrawCoverage(StageCtx& ctx, D3D12_CPU_DESCRIPTOR_HANDLE r8Rtv, float reactiveScale)
 {
+    // opt-in（既定 OFF。set_taa_v2 vfxCoverage:true）。OFF のときは何も覚えず描かない = TAA v2 quality=1 でも従来の挙動
+    if (!Runtime::Get().ReactiveCoverage()) return false;
     m_covAge = 0;   // 呼ばれたことを覚える（次の RecordSort が、加算 / sort:none も group の経路へ入れる）
-    // 測定用の A/B のつまみ（tools/bench/vfx_afterimage.mjs）: 反応マスクの diff 側は残し、VFX の被覆だけを切る。経路（group の描画）は ON のときと同じ
-    static const bool s_coverageOff = [] { char* v = nullptr; size_t n = 0; const bool on = _dupenv_s(&v, &n, "UNO_VFX_COVERAGE_OFF") == 0 && v != nullptr; std::free(v); return on; }();
-    if (s_coverageOff) return false;
     if (!m_cov.valid || m_instances.empty() || !m_psoCoverage || !m_gpuReady || !ctx.cmd || !ctx.descriptors || r8Rtv.ptr == 0) return false;
     if (!ctx.depth || ctx.depthSrv.ptr == 0) return false;
     // 全解像度の組の深度テストは PS が深度の SRV を読んで手動で行う（この段階は読み取り専用の DSV を持たない）。状態を整えられなければ描かない
