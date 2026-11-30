@@ -65,6 +65,11 @@ struct AppAccess
     static bool EditorGridOverlayActive(const Application&);
     static const ViewDesc* PrimaryViewForOverlay(const Application&);
     static void OnSceneEntitiesRebuilt(Application&);
+    // W2-A3: Stop の復元の後に GuidIndex を作り直し、Play 中に積まれた Undo を捨てる（id を保てず生 id のコマンドがあれば全部捨てる）。
+    static void OnStopRestoreUndo(Application&, bool idsPreserved);
+    // W2-A3 / BUG-32（UI テスト用）: ヒエラルキーの開閉の状態。IsOpen は 0 = 閉 / 1 = 開 / -1 = パネルが無い。
+    static void HierarchySetOpenForTest(Application&, entt::entity e, bool open);
+    static int  HierarchyIsOpenForTest(Application&, uint64_t guid);
     // ==== lane-A end ====
 
     // ==== lane-A:av begin ====
