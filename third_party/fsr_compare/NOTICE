@@ -1,0 +1,11 @@
+AMD FidelityFX Super Resolution 3.1 (FSR 3.1.6) - comparison only
+=================================================================
+This folder does not contain any AMD source code. A future harness will build against the MIT-licensed
+files of the AMD FidelityFX SDK (upscalers/fsr3/include/...) that the user obtains separately.
+
+FidelityFX SDK: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK
+Copyright (c) 2023 Advanced Micro Devices, Inc. All rights reserved.
+The files listed as MIT in the SDK's docs/license.md are licensed under the MIT License;
+all other files in the SDK (including the signed DLLs) are binary-redistribution-only and are NOT used here.
+
+This harness is an offline tool. It is not linked into DX12Engine, GameRuntime or the installer.

@@ -239,6 +239,21 @@ void TaaPass::Resize(GraphicsDevice& device, u32 width, u32 height)
     ReleaseV2Textures();      // W2-BD-B2: v2 の履歴は次の ResolveV2 で作り直す
 }
 
+void TaaPass::Resize(GraphicsDevice& device, u32 renderW, u32 renderH, u32 outW, u32 outH)
+{
+    Resize(device, renderW, renderH);
+    if (outW > 0 && outH > 0) { m_taauW = outW; m_taauH = outH; }
+}
+
+TaaPass::~TaaPass() { if (s_rcasOwner == this) s_rcasOwner = nullptr; }
+
+void TaaPass::SetTaauOutput(u32 w, u32 h)
+{
+    if (w == 0 || h == 0 || (w == m_taauW && h == m_taauH)) return;
+    m_taauW = w; m_taauH = h;
+    ReleaseV2Textures();   // 履歴の大きさが変わる = 捨てる
+}
+
 // ---------------------------------------------------------------------------
 // 速度バッファ
 // ---------------------------------------------------------------------------
@@ -285,9 +300,12 @@ u32 TaaPass::Resolve(CommandList& cmd,
         return DescriptorHeap::kInvalidIndex;
 
     // W2-BD-B2: quality>=1 は compute の v2。使えない（深度の口が来ていない / PSO が無い）ときは下の V1 へ落ちる。
-    if (s.v2.quality >= 1 && m_v2Pso && m_v2Depth && sceneW == m_width && sceneH == m_height)
+    // W2-BD-B7: TAAU（upscaler == Taau）は quality に依らず v2 の TAAU 版で解く（表示解像度の絵を返す）。
+    m_lastTaau = false; m_lastRcas = false;
+    const bool taau = s.upscaler == static_cast<int>(upscale::Kind::Taau) && m_taauPso && m_taauW > 0 && m_taauH > 0;
+    if ((taau || (s.v2.quality >= 1 && m_v2Pso)) && m_v2Depth && sceneW == m_width && sceneH == m_height)
     {
-        const u32 o = ResolveV2(cmd, sceneSrv, depthSrv, invViewProjT, prevViewProjT, s);
+        const u32 o = ResolveV2(cmd, sceneSrv, depthSrv, invViewProjT, prevViewProjT, s, taau);
         if (o != DescriptorHeap::kInvalidIndex) return o;
     }
 
@@ -410,16 +428,67 @@ void TaaPass::CreateV2Pipeline(GraphicsDevice& device)
     }
     auto cs = ShaderCompiler::LoadFromFile(m_shaderDir + L"TaaV2_CS.cso");
     m_v2Pso.Reset();
-    if (cs.GetSize() == 0) { Logger::Warn("TaaPass: TaaV2_CS.cso が無い（v2 は使わず V1 で解決する）"); return; }
+    m_taauPso.Reset();
+    if (cs.GetSize() == 0) Logger::Warn("TaaPass: TaaV2_CS.cso が無い（v2 は使わず V1 で解決する）");
+    else
+    {
+        D3D12_COMPUTE_PIPELINE_STATE_DESC pso{};
+        pso.pRootSignature = m_v2RootSig.Get();
+        pso.CS = { cs.GetData(), cs.GetSize() };
+        ThrowIfFailed(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&m_v2Pso)));
+    }
+    // W2-BD-B7: TAAU 版（同じルートシグネチャ）。無ければ TaauReady() が false のまま = TAAU を選んでも TAA で描く。
+    auto csTaau = ShaderCompiler::LoadFromFile(m_shaderDir + L"TaaV2Taau_CS.cso");
+    if (csTaau.GetSize() == 0) Logger::Warn("TaaPass: TaaV2Taau_CS.cso が無い（TAAU は使えない）");
+    else
+    {
+        D3D12_COMPUTE_PIPELINE_STATE_DESC pso{};
+        pso.pRootSignature = m_v2RootSig.Get();
+        pso.CS = { csTaau.GetData(), csTaau.GetSize() };
+        ThrowIfFailed(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&m_taauPso)));
+    }
+    CreateRcasPipeline(device);
+}
+
+void TaaPass::CreateRcasPipeline(GraphicsDevice& device)
+{
+    auto* dev = device.GetDevice();
+    m_rcasPso.Reset();
+    if (!m_rcasRootSig)
+    {
+        // t0 入力 / u0 出力 / b0（8 DWORD: float4 params + uint4 size）
+        D3D12_DESCRIPTOR_RANGE ranges[2]{};
+        ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; ranges[0].NumDescriptors = 1;
+        ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV; ranges[1].NumDescriptors = 1;
+        D3D12_ROOT_PARAMETER params[3]{};
+        for (u32 i = 0; i < 2; ++i)
+        {
+            params[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+            params[i].DescriptorTable.NumDescriptorRanges = 1;
+            params[i].DescriptorTable.pDescriptorRanges = &ranges[i];
+        }
+        params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        params[2].Constants.Num32BitValues = 8;
+        D3D12_ROOT_SIGNATURE_DESC desc{};
+        desc.NumParameters = _countof(params);
+        desc.pParameters = params;
+        Microsoft::WRL::ComPtr<ID3DBlob> serialized, error;
+        ThrowIfFailed(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &error));
+        ThrowIfFailed(dev->CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(), IID_PPV_ARGS(&m_rcasRootSig)));
+    }
+    auto cs = ShaderCompiler::LoadFromFile(m_shaderDir + L"Rcas_CS.cso");
+    if (cs.GetSize() == 0) { Logger::Warn("TaaPass: Rcas_CS.cso が無い（RCAS は掛けない）"); return; }
     D3D12_COMPUTE_PIPELINE_STATE_DESC pso{};
-    pso.pRootSignature = m_v2RootSig.Get();
+    pso.pRootSignature = m_rcasRootSig.Get();
     pso.CS = { cs.GetData(), cs.GetSize() };
-    ThrowIfFailed(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&m_v2Pso)));
+    ThrowIfFailed(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&m_rcasPso)));
 }
 
 void TaaPass::ReleaseV2Textures()
 {
-    for (V2Tex* t : { &m_v2Hist[0], &m_v2Hist[1], &m_v2PrevZ[0], &m_v2PrevZ[1] })
+    m_rcasPending = false;
+    if (s_rcasOwner == this) s_rcasOwner = nullptr;
+    for (V2Tex* t : { &m_v2Hist[0], &m_v2Hist[1], &m_v2PrevZ[0], &m_v2PrevZ[1], &m_rcasOut })
     {
         if (t->res) DeferredRelease::Defer(std::move(t->res), nullptr);
         if (m_srvHeap)
@@ -435,12 +504,13 @@ void TaaPass::ReleaseV2Textures()
 
 u64 TaaPass::V2VramBytes() const
 {
-    return m_v2Hist[0].res ? upscale::TaaV2HistoryBytes(m_v2W, m_v2H) : 0;
+    if (!m_v2Hist[0].res) return 0;
+    return upscale::TaaV2HistoryBytes(m_v2W, m_v2H) + (m_rcasOut.res ? u64(m_v2W) * m_v2H * 8u : 0u);
 }
 
-bool TaaPass::EnsureV2Textures()
+bool TaaPass::EnsureV2Textures(u32 texW, u32 texH)
 {
-    if (m_v2Hist[0].res && m_v2W == m_width && m_v2H == m_height) return true;
+    if (m_v2Hist[0].res && m_v2W == texW && m_v2H == texH) return true;
     if (!m_dev || !m_srvHeap) return false;
     ReleaseV2Textures();
     D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -448,7 +518,7 @@ bool TaaPass::EnsureV2Textures()
     {
         D3D12_RESOURCE_DESC d{};
         d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-        d.Width = m_width; d.Height = m_height; d.DepthOrArraySize = 1; d.MipLevels = 1;
+        d.Width = texW; d.Height = texH; d.DepthOrArraySize = 1; d.MipLevels = 1;
         d.Format = fmt; d.SampleDesc = {1, 0};
         d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         if (FAILED(m_dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&t.res))))
@@ -472,10 +542,71 @@ bool TaaPass::EnsureV2Textures()
             ReleaseV2Textures();
             return false;
         }
-    m_v2W = m_width; m_v2H = m_height;
+    m_v2W = texW; m_v2H = texH;
     m_v2Write = 0;
     m_v2Valid = false;
     return true;
+}
+
+// RCAS の出力（RGBA16F。表示解像度）。履歴ではないので ping-pong しない。
+bool TaaPass::EnsureRcasOut()
+{
+    if (m_rcasOut.res) return true;
+    if (!m_dev || !m_srvHeap || m_v2W == 0) return false;
+    D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC d{};
+    d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    d.Width = m_v2W; d.Height = m_v2H; d.DepthOrArraySize = 1; d.MipLevels = 1;
+    d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; d.SampleDesc = {1, 0};
+    d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    if (FAILED(m_dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&m_rcasOut.res))))
+        return false;
+    m_rcasOut.state = D3D12_RESOURCE_STATE_COMMON;
+    m_rcasOut.srv = m_srvHeap->AllocateIndex();
+    m_rcasOut.uav = m_srvHeap->AllocateIndex();
+    D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+    sv.Format = d.Format; sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    sv.Texture2D.MipLevels = 1;
+    m_dev->CreateShaderResourceView(m_rcasOut.res.Get(), &sv, m_srvHeap->GetCpuHandle(m_rcasOut.srv));
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uv{};
+    uv.Format = d.Format; uv.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+    m_dev->CreateUnorderedAccessView(m_rcasOut.res.Get(), nullptr, &uv, m_srvHeap->GetCpuHandle(m_rcasOut.uav));
+    return true;
+}
+
+// TAAU の出力（履歴の今フレームの側）を鮮鋭化して RCAS の出力へ書く。RcasFeature（AfterUpscale）か、Resolve の中から呼ばれる。
+//   入力は「いま書いた履歴」= m_v2Hist[m_v2Write ^ 1]（Resolve が m_v2Write を反転した後）。
+void TaaPass::RecordRcas(ID3D12GraphicsCommandList* cmd)
+{
+    if (!m_rcasPending) return;
+    m_rcasPending = false;
+    if (s_rcasOwner == this) s_rcasOwner = nullptr;
+    if (!cmd || !m_rcasPso || !m_rcasOut.res || !m_v2Hist[0].res) return;
+    V2Tex& in = m_v2Hist[m_v2Write ^ 1];
+    const D3D12_RESOURCE_STATES kRead = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    auto bar = [&](V2Tex& t, D3D12_RESOURCE_STATES to)
+    {
+        if (t.state == to) return;
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition.pResource = t.res.Get(); b.Transition.StateBefore = t.state; b.Transition.StateAfter = to;
+        b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        cmd->ResourceBarrier(1, &b);
+        t.state = to;
+    };
+    bar(in, kRead);
+    bar(m_rcasOut, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    struct { float params[4]; u32 size[4]; } cb{};
+    cb.params[0] = m_rcasCon; cb.params[1] = upscale::RcasLimit();
+    cb.size[0] = m_v2W; cb.size[1] = m_v2H;
+    cmd->SetComputeRootSignature(m_rcasRootSig.Get());
+    cmd->SetPipelineState(m_rcasPso.Get());
+    cmd->SetComputeRootDescriptorTable(0, m_srvHeap->GetGpuHandle(in.srv));
+    cmd->SetComputeRootDescriptorTable(1, m_srvHeap->GetGpuHandle(m_rcasOut.uav));
+    cmd->SetComputeRoot32BitConstants(2, 8, &cb, 0);
+    cmd->Dispatch((m_v2W + 7) / 8, (m_v2H + 7) / 8, 1);
+    bar(m_rcasOut, kRead);
 }
 
 u32 TaaPass::ResolveV2(CommandList& cmd,
@@ -483,9 +614,12 @@ u32 TaaPass::ResolveV2(CommandList& cmd,
                        D3D12_GPU_DESCRIPTOR_HANDLE depthSrv,
                        const XMFLOAT4X4& invViewProjT,
                        const XMFLOAT4X4& prevViewProjT,
-                       const TaaSettings& s)
+                       const TaaSettings& s,
+                       bool taau)
 {
-    if (!EnsureV2Textures()) return DescriptorHeap::kInvalidIndex;
+    // TAAU: 履歴・prevZ・出力は表示解像度、入力（色・深度・速度・リアクティブ）は内部解像度。native: すべて内部解像度。
+    const u32 texW = taau ? m_taauW : m_width, texH = taau ? m_taauH : m_height;
+    if (!EnsureV2Textures(texW, texH)) return DescriptorHeap::kInvalidIndex;
 
     V2Tex& dstH = m_v2Hist[m_v2Write];
     V2Tex& srcH = m_v2Hist[m_v2Write ^ 1];
@@ -496,8 +630,9 @@ u32 TaaPass::ResolveV2(CommandList& cmd,
     TaaV2CB cb{};
     std::memcpy(cb.invViewProj,  &invViewProjT,  sizeof(cb.invViewProj));
     std::memcpy(cb.prevViewProj, &prevViewProjT, sizeof(cb.prevViewProj));
-    const float W = static_cast<float>(m_width), H = static_cast<float>(m_height);
-    cb.sizeInv[0] = W; cb.sizeInv[1] = H; cb.sizeInv[2] = 1.0f / W; cb.sizeInv[3] = 1.0f / H;
+    const float W = static_cast<float>(m_width), H = static_cast<float>(m_height);   // 内部解像度（ジッタの単位）
+    const float TW = static_cast<float>(texW), TH = static_cast<float>(texH);        // 履歴 / 出力の解像度（native では W, H と同じ）
+    cb.sizeInv[0] = TW; cb.sizeInv[1] = TH; cb.sizeInv[2] = 1.0f / TW; cb.sizeInv[3] = 1.0f / TH;
     // ジッタ（内部 px）。投影行列へ clip の平行移動 +ndc を足したので、内容は右 / 上へずれる。y は NDC が上向き・画素が下向き。
     cb.jitterFlags[0] = m_lastJitterNdc.x * 0.5f * W;
     cb.jitterFlags[1] = -m_lastJitterNdc.y * 0.5f * H;
@@ -533,7 +668,7 @@ u32 TaaPass::ResolveV2(CommandList& cmd,
     native->ResourceBarrier(static_cast<UINT>(bars.size()), bars.data());
 
     native->SetComputeRootSignature(m_v2RootSig.Get());
-    native->SetPipelineState(m_v2Pso.Get());
+    native->SetPipelineState(taau ? m_taauPso.Get() : m_v2Pso.Get());
     native->SetComputeRootDescriptorTable(0, sceneSrv);
     native->SetComputeRootDescriptorTable(1, depthSrv);
     native->SetComputeRootDescriptorTable(2, m_srvHeap->GetGpuHandle(m_velocityRT->GetSrvIndex()));
@@ -544,7 +679,7 @@ u32 TaaPass::ResolveV2(CommandList& cmd,
     native->SetComputeRootDescriptorTable(6, m_srvHeap->GetGpuHandle(dstH.uav));
     native->SetComputeRootDescriptorTable(7, m_srvHeap->GetGpuHandle(dstZ.uav));
     native->SetComputeRoot32BitConstants(8, kTaaV2CBNum32, &cb, 0);
-    native->Dispatch((m_width + 7) / 8, (m_height + 7) / 8, 1);
+    native->Dispatch((texW + 7) / 8, (texH + 7) / 8, 1);
 
     bars.clear();
     addBar(dstH.res.Get(), dstH.state, kRead); dstH.state = kRead;
@@ -552,11 +687,25 @@ u32 TaaPass::ResolveV2(CommandList& cmd,
     addBar(m_v2Depth, kRead, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     native->ResourceBarrier(static_cast<UINT>(bars.size()), bars.data());
 
-    const u32 outSrv = dstH.srv;
+    u32 outSrv = dstH.srv;
     m_v2Write ^= 1;
     m_v2Valid = true;
     m_historyValid = false;   // V1 の履歴は更新していない。V1 へ戻ったときは新しく始める
     m_reactiveValid = false; m_v2Depth = nullptr; m_reactiveSrv = {};   // 1 フレーム限り
+    m_lastTaau = taau;
+
+    // ---- RCAS（TAAU のときだけ）。履歴は鮮鋭化しない。返すのは RCAS の出力 ----
+    if (taau && s.v2.rcasEnabled && m_rcasPso && EnsureRcasOut())
+    {
+        m_rcasCon = upscale::RcasConstant(s.v2.rcasSharpness);
+        m_rcasPending = true;
+        m_lastRcas = true;
+        outSrv = m_rcasOut.srv;
+        if (s_rcasFeatureAlive)
+            s_rcasOwner = this;   // AfterUpscale の RcasFeature が書く（GpuTimer::Upscale の区間は Taa と重ならない）
+        else
+            RecordRcas(native);   // 機能の無い環境（試験）: ここで書く
+    }
     return outSrv;
 }
 

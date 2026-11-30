@@ -31,6 +31,8 @@ public:
     // R16G16_SNORM は 1LSB = 0.06px 誤差になり履歴がズレ続けるので不可。
     static constexpr DXGI_FORMAT kVelocityFormat = DXGI_FORMAT_R16G16_FLOAT;
 
+    ~TaaPass();   // W2-BD-B7: RCAS の保留（s_rcasOwner）を外す。unique_ptr<RenderTarget> の完全型は .cpp にある
+
     void Initialize(GraphicsDevice& device, DescriptorHeap* rtvHeap, DescriptorHeap* srvHeap,
                     u32 width, u32 height, DXGI_FORMAT historyFormat, DXGI_FORMAT debugRtFormat,
                     const std::wstring& shaderDir);
@@ -39,6 +41,9 @@ public:
     void RecreatePipelines(GraphicsDevice& device);
 
     void Resize(GraphicsDevice& device, u32 width, u32 height);
+    // W2-BD-B7: 内部解像度（速度 RT・入力）と表示解像度（TAAU の履歴・出力）を別々に指定する。Resize(w,h) は残す
+    // （表示解像度の指定は変えない。TAAU の出力サイズは SetTaauOutput が毎フレーム同期する）。
+    void Resize(GraphicsDevice& device, u32 renderW, u32 renderH, u32 outW, u32 outH);
 
     // 履歴を捨てる（リサイズ / シーンロード / Play↔Editor 遷移 / 初回）。
     // 忘れると「Play 開始直後に前のシーンが半透明で残る」という気味の悪いバグになる。
@@ -83,9 +88,28 @@ public:
     {
         m_reactiveSrv = srv; m_reactiveValid = valid; m_v2Depth = depth;
     }
-    // v2 の履歴（RGBA16F x2 + prevZ R16F x2）の VRAM。作られていなければ 0。
+    // v2 の履歴（RGBA16F x2 + prevZ R16F x2）の VRAM（TAAU は表示解像度。RCAS の出力を含む）。作られていなければ 0。
     u64 V2VramBytes() const;
     bool V2Active() const { return m_v2Valid; }
+
+    // ---- W2-BD-B7: TAAU（履歴を表示解像度で持つ時間方向アップスケール）+ RCAS ----
+    // TaaSettings::upscaler == Taau のとき、Resolve は TaaV2Taau_CS で表示解像度の絵（OutW x OutH）を返す。
+    // 呼び出し側（AppAccess::TaauResolveCapable）が毎フレーム SetTaauOutput で表示解像度を渡す（同じ値なら何もしない）。
+    bool TaauReady() const { return m_taauPso != nullptr; }
+    void SetTaauOutput(u32 w, u32 h);
+    u32  OutW() const { return m_taauW; }
+    u32  OutH() const { return m_taauH; }
+    // 直近の Resolve が TAAU だったか / RCAS が掛かったか（get_taau_stats 用）。
+    bool LastResolveTaau() const { return m_lastTaau; }
+    bool LastRcasApplied() const { return m_lastRcas; }
+    // RCAS（Rcas.hlsl）。Resolve は RCAS の出力テクスチャの SRV を返し、書き込み自体は RcasFeature が AfterUpscale で行う
+    // （GpuTimer::Upscale の区間を Taa と重ねないため）。RcasFeature が居ない環境（試験）では Resolve の中で即座に書く。
+    //   RcasPending … Resolve が RCAS の出力を返したが、まだ書いていない。
+    //   RecordRcas  … 履歴（TAAU の出力）を鮮鋭化して RCAS の出力へ書く。書いたら pending を下ろす。
+    bool RcasPending() const { return m_rcasPending; }
+    void RecordRcas(ID3D12GraphicsCommandList* cmd);
+    static TaaPass* PendingRcasOwner() { return s_rcasOwner; }                 // RcasFeature が読む
+    static void SetRcasFeatureAlive(bool alive) { s_rcasFeatureAlive = alive; }  // RcasFeature の生存を知らせる
 
     // ---- デバッグ可視化 ----
     // 現在バインドされている RT（バックバッファ想定）へ速度バッファを塗る。
@@ -116,14 +140,26 @@ private:
         D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
     };
     u32  ResolveV2(CommandList& cmd, D3D12_GPU_DESCRIPTOR_HANDLE sceneSrv, D3D12_GPU_DESCRIPTOR_HANDLE depthSrv,
-                   const DirectX::XMFLOAT4X4& invViewProjT, const DirectX::XMFLOAT4X4& prevViewProjT, const TaaSettings& s);
-    bool EnsureV2Textures();
+                   const DirectX::XMFLOAT4X4& invViewProjT, const DirectX::XMFLOAT4X4& prevViewProjT, const TaaSettings& s, bool taau);
+    bool EnsureV2Textures(u32 w, u32 h);
+    bool EnsureRcasOut();
+    void CreateRcasPipeline(GraphicsDevice& device);
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_taauPso;      // TaaV2Taau_CS（m_v2RootSig を共有）
+    Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rcasRootSig;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_rcasPso;
+    u32   m_taauW = 0, m_taauH = 0;       // TAAU の出力（表示解像度）。0 = 未指定
+    bool  m_lastTaau = false, m_lastRcas = false;
+    bool  m_rcasPending = false;
+    float m_rcasCon = 1.0f;
+    static inline TaaPass* s_rcasOwner = nullptr;
+    static inline bool s_rcasFeatureAlive = false;
     void ReleaseV2Textures();
     void CreateV2Pipeline(GraphicsDevice& device);
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_v2RootSig;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_v2Pso;
     V2Tex m_v2Hist[2];     // RGBA16F（a = 安定度）
     V2Tex m_v2PrevZ[2];    // R16F（線形深度）
+    V2Tex m_rcasOut;       // W2-BD-B7: RCAS の出力（RGBA16F。表示解像度。履歴ではない）
     u32   m_v2Write = 0;
     bool  m_v2Valid = false;
     u32   m_v2W = 0, m_v2H = 0;
