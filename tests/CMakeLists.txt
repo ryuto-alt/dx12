@@ -931,6 +931,16 @@ add_test(NAME VfxAssetTests COMMAND VfxAssetTests
     ${DX12_REPO_ROOT}/assets/engine/vfx_core/p_core_flipbook_fire.uvfx)
 add_test(NAME VfxSpawnMathTests COMMAND VfxSpawnMathTests)
 set_tests_properties(VfxAssetTests VfxSpawnMathTests PROPERTIES TIMEOUT 120)
+# VfxCollisionTests（W2-D1）: 深度による衝突の純ロジック（shaders/vfx/VfxCollision.hlsli を C++ として直接 include）と、collision / plane / depthSurface / softMode の .uvfx。GPU 不要。
+add_executable(VfxCollisionTests vfx_collision_test.cpp ../src/renderer/vfx/VfxAsset.cpp)
+target_include_directories(VfxCollisionTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_link_libraries(VfxCollisionTests PRIVATE nlohmann_json::nlohmann_json)
+if(MSVC)
+    target_compile_options(VfxCollisionTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(VfxCollisionTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME VfxCollisionTests COMMAND VfxCollisionTests)
+set_tests_properties(VfxCollisionTests PROPERTIES TIMEOUT 120)
 # VfxRuntimeTests（FU-E-19）: GPU 初期化の失敗が統計（vfx_stats）へ出る。GPU 不要。
 if(TARGET Renderer AND TARGET ECS)
     add_executable(VfxRuntimeTests vfx_runtime_test.cpp)

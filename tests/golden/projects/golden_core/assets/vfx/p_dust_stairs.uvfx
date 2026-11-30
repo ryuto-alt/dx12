@@ -1,0 +1,87 @@
+{
+  "uvfx": 1,
+  "name": "p_dust_stairs",
+  "duration": 3,
+  "loop": false,
+  "emitters": [
+    {
+      "name": "dust",
+      "maxParticles": 512,
+      "spawn": {
+        "rate": 0,
+        "bursts": [
+          {
+            "t": 0,
+            "count": 300
+          }
+        ]
+      },
+      "init": [
+        {
+          "module": "shape",
+          "kind": "depthSurface",
+          "size": [
+            2,
+            0.54,
+            1.8
+          ]
+        },
+        {
+          "module": "velocity",
+          "mode": "direction",
+          "direction": [
+            0,
+            1,
+            0
+          ],
+          "speed": [
+            0,
+            0
+          ]
+        },
+        {
+          "module": "lifetime",
+          "range": [
+            2.5,
+            2.5
+          ]
+        },
+        {
+          "module": "size",
+          "start": [
+            0.03,
+            0.03
+          ],
+          "end": [
+            0.03,
+            0.03
+          ]
+        },
+        {
+          "module": "color",
+          "start": [
+            0.9,
+            0.8,
+            0.6,
+            0.8
+          ],
+          "end": [
+            0.9,
+            0.8,
+            0.6,
+            0.8
+          ]
+        }
+      ],
+      "update": [],
+      "render": {
+        "kind": "sprite",
+        "blend": "alpha",
+        "fade": "none",
+        "softDistance": 0,
+        "softMode": "sphere",
+        "intensity": 1
+      }
+    }
+  ]
+}
