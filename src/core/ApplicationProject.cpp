@@ -1809,11 +1809,24 @@ void Application::RenderBuildSettingsWindow()
         const bool indeterminate = (stage >= 4 && bp.total.load() == 0);
         char overlay[64];
         snprintf(overlay, sizeof(overlay), "%.0f%%  (%.0f 秒)", m_editorCtx->buildFraction * 100.0f, bp.ElapsedSec());
-        // 進みが読めない段（テクスチャの事前生成）は流れるバー。それ以外は割合。
-        ImGui::ProgressBar(indeterminate ? -1.0f * static_cast<float>(ImGui::GetTime()) : m_editorCtx->buildFraction,
-                           ImVec2(-1.0f, ui::Px(20.0f)), indeterminate ? "" : overlay);
         std::string detail;
         { std::lock_guard<std::mutex> lk(bp.mu); detail = bp.detail; }
+        // 進みが読めない段（テクスチャの事前生成）は生存ティック（時間では回さない。ジョブの報告 1 件で 1 目盛り）。それ以外は割合。
+        if (indeterminate)
+        {
+            // 段 4 は件数を持たないので、ジョブが detail を更新した回数を出来事として数える（段が変わったら数え直す）。
+            static int s_tickStage = 0;
+            static std::string s_tickDetail;
+            static uint32_t s_tickEvents = 0;
+            if (s_tickStage != stage) { s_tickStage = stage; s_tickDetail.clear(); s_tickEvents = 0; }
+            if (detail != s_tickDetail) { s_tickDetail = detail; ++s_tickEvents; }
+            ui::GaugeTicker("##buildTick", s_tickEvents, 20.0f, bp.ElapsedSec());
+        }
+        else
+        {
+            ui::ProgressBar("##buildProg", m_editorCtx->buildFraction);
+            ImGui::TextDisabled("%s", overlay);
+        }
         if (!detail.empty()) ImGui::TextDisabled("%s", detail.c_str());
         ImGui::TextDisabled("ビルド中も編集できますが、配布物には保存済みの内容が入ります。");
         if (ImGui::Button("キャンセル", ImVec2(-1.0f, ui::Px(30.0f))))

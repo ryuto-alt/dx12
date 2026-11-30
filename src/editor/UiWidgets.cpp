@@ -1488,4 +1488,10 @@ void GaugeSpinner(const char* id, uint32_t eventCount, float pxLogical, bool sho
         win->DrawList->AddText(ImVec2(p0.x + d + Px(8.0f), p0.y + (h - ImGui::GetFontSize()) * 0.5f), Col(th::TextDim), txt);
 }
 
+// GG §4.19。時刻では絵を決めない: 針は eventCount だけで動き（StepToward の目盛り数）、時計は経過秒の文字にしか使わない。
+void GaugeTicker(const char* id, uint32_t eventCount, float pxLogical, double elapsedSec)
+{
+    GaugeSpinner(id, eventCount, pxLogical, true, elapsedSec);
+}
+
 } // namespace dx12e::ui

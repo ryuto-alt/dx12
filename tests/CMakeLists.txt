@@ -591,6 +591,20 @@ if(TARGET Gui)
     set_tests_properties(TextFitTests PROPERTIES TIMEOUT 60)
 endif()
 
+# --- ui::GaugeTicker の出来事駆動と、ImGui::ProgressBar 直呼び・時刻駆動の進捗の lint（W2-A10）。GPU 不要 ---
+if(TARGET Editor)
+    add_executable(GaugeTickerTests gauge_ticker_test.cpp)
+    target_link_libraries(GaugeTickerTests PRIVATE Editor)
+    target_include_directories(GaugeTickerTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_compile_definitions(GaugeTickerTests PRIVATE UI_LINT_ROOT="${DX12_REPO_ROOT}")
+    if(MSVC)
+        target_compile_options(GaugeTickerTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(GaugeTickerTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME GaugeTickerTests COMMAND GaugeTickerTests)
+    set_tests_properties(GaugeTickerTests PROPERTIES TIMEOUT 60)
+endif()
+
 # --- 裏に回ったときのフレーム間引きの状態遷移（W1-A11 / MOD-ED-11）。純ロジック。GPU 不要 ---
 add_executable(FrameThrottleTests frame_throttle_test.cpp)
 target_include_directories(FrameThrottleTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
