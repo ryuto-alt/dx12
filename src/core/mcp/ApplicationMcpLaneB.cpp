@@ -10,6 +10,7 @@
 
 #include "core/ApplicationInternal.h"
 #include "core/AppAccess.h"
+#include "core/BuildJob.h"   // W2-BD-B6b: BsMockBuildSucceeded
 #include "core/QualityPresetApply.h"
 #include "core/SplashControl.h"
 #include "editor/EditorSfxControl.h"   // W2-BD-B6
@@ -450,5 +451,12 @@ void AppAccess::BsRegisterMcp(Application& app)
 
 AudioSystem* AppAccess::BsAudio(Application& app) { return app.m_audioSystem.get(); }
 ScriptEngine* AppAccess::BsScript(Application& app) { return app.m_scriptEngine.get(); }
+void AppAccess::BsMockBuildSucceeded(Application& app)
+{
+    auto job = std::make_shared<BuildJob>();   // worker は空（joinable でない）。input.fromUi=false なので成果物フォルダは開かない
+    job->progress.Begin("");
+    job->progress.Finish(BuildProgress::Succeeded);
+    app.m_buildJob = std::move(job);
+}
 // ==== lane-B:bs end ====
 } // namespace dx12e

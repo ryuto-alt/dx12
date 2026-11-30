@@ -95,6 +95,8 @@ struct AppAccess
     // W2-BD-B6: UI テスト用の窓口（定義は mcp/ApplicationMcpLaneB.cpp の lane-B:bs）。Application.h は凍結なのでここ経由。
     static AudioSystem*  BsAudio(Application&);
     static ScriptEngine* BsScript(Application&);
+    // W2-BD-B6b: UI テスト用。ビルドが成功で終わった状態の BuildJob を置く（実ビルドは走らせない）。通知は次の PollBuildGame が実経路どおり出す。
+    static void BsMockBuildSucceeded(Application&);
     // ==== lane-B:bs end ====
 
     // ==== lane-C begin ====

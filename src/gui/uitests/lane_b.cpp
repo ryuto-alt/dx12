@@ -909,8 +909,14 @@ void T_EditorSfxBackground(ImGuiTestContext* ctx)
 
     LogStep(ctx, "ログに play.start / play.stop / click.confirm が残り、Submit は 0");
     const auto es = since(seq0);
-    const auto* ps = find(es, ui::sfx::Cue::PlayStart);
-    const auto* pe = find(es, ui::sfx::Cue::PlayStop);
+    // W2-BD-B6b: 実際の Play / Stop も同じキューを記録するようになった。ここで検査するのは直接叩いた側（最後の 1 件）。
+    auto findLast = [&es](ui::sfx::Cue c) -> const ui::sfx::logic::LogEntry* {
+        const ui::sfx::logic::LogEntry* r = nullptr;
+        for (const auto& e : es) if (e.cue == c) r = &e;
+        return r;
+    };
+    const auto* ps = findLast(ui::sfx::Cue::PlayStart);
+    const auto* pe = findLast(ui::sfx::Cue::PlayStop);
     IM_CHECK(ps != nullptr && ps->play && ps->gamePlaying);
     IM_CHECK(pe != nullptr && pe->play && !pe->gamePlaying);
     int clicksPlayed = 0;
@@ -930,6 +936,62 @@ void T_EditorSfxBackground(ImGuiTestContext* ctx)
 
     ui::sfx::SetMode(origMode);
     ui::sfx::SetAvSyncDelayMs(origDelay);
+}
+
+// W2-BD-B6b: play.start / play.stop / build.ok を「実際の操作」（Play → Stop、ビルド成功のモック）の結線で記録する。ui::sfx::Play は直接叩かない。
+// --background では判定の記録だけで Submit 0。「切」では 0 件。
+void T_EditorSfxWired(ImGuiTestContext* ctx)
+{
+    Application* app = App();
+    IM_CHECK(app != nullptr);
+    if (!app) return;
+    IM_CHECK(ui::sfx::Initialized());
+    IM_CHECK(ui::sfx::IsHeadless());
+    if (app->GetEngineMode() != Application::EngineMode::Editor) { app->RequestMode(Application::EngineMode::Editor); ctx->Yield(8); }
+    IM_CHECK(app->GetEngineMode() == Application::EngineMode::Editor);
+
+    const ui::sfx::Mode origMode = ui::sfx::GetMode();
+    auto since = [](u64 seq) { std::vector<ui::sfx::logic::LogEntry> v; ui::sfx::LogSince(seq, v); return v; };
+    auto count = [](const std::vector<ui::sfx::logic::LogEntry>& v, ui::sfx::Cue c) { int n = 0; for (const auto& e : v) if (e.cue == c && e.play) ++n; return n; };
+    // Play → Stop → ビルド成功のモックを実経路で 1 周する。
+    auto cycle = [&]() {
+        app->RequestMode(Application::EngineMode::Playing);
+        for (int i = 0; i < 240 && app->GetEngineMode() != Application::EngineMode::Playing; ++i) ctx->Yield();
+        ctx->Yield(4);
+        app->RequestMode(Application::EngineMode::Editor);
+        for (int i = 0; i < 240 && app->GetEngineMode() != Application::EngineMode::Editor; ++i) ctx->Yield();
+        ctx->Yield(4);
+        AppAccess::BsMockBuildSucceeded(*app);
+        ctx->Yield(4);
+    };
+
+    LogStep(ctx, "標準: Play → Stop → ビルド成功で play.start / play.stop / build.ok が 1 回ずつ記録され、Submit は 0");
+    ui::sfx::SetMode(ui::sfx::Mode::Standard);
+    ctx->Yield(2);
+    const u64 seq0 = ui::sfx::GetStats().requested;
+    const u64 submits0 = ui::sfx::GetStats().submits;
+    cycle();
+    {
+        const auto es = since(seq0);
+        IM_CHECK(app->GetEngineMode() == Application::EngineMode::Editor);
+        IM_CHECK(count(es, ui::sfx::Cue::PlayStart) == 1);
+        IM_CHECK(count(es, ui::sfx::Cue::PlayStop) == 1);
+        IM_CHECK(count(es, ui::sfx::Cue::BuildOk) == 1);
+        for (const auto& e : es) IM_CHECK(!e.submitted);
+    }
+    IM_CHECK(ui::sfx::GetStats().submits == submits0);
+
+    LogStep(ctx, "切: 同じ操作で 1 件も鳴らさない");
+    ui::sfx::SetMode(ui::sfx::Mode::Off);
+    ctx->Yield(2);
+    const u64 played0 = ui::sfx::GetStats().played;
+    const u64 seq1 = ui::sfx::GetStats().requested;
+    cycle();
+    IM_CHECK(ui::sfx::GetStats().played == played0);
+    IM_CHECK(count(since(seq1), ui::sfx::Cue::PlayStart) == 0);
+    IM_CHECK(ui::sfx::GetStats().submits == submits0);
+
+    ui::sfx::SetMode(origMode);
 }
 // ==== lane-B:bs end ====
 
