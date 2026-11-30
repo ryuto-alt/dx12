@@ -622,8 +622,17 @@ bool RunSelfTest(int argc, wchar_t** argv, int& exitCode)
     SplashScreen::Finish([&] { cbAt = wallSec() - finishReq; });
     double doneAt = -1.0;
     bool targetSent = haveHandoff && handoffAtMs < 0.0;
+    double ph1At = -1.0, ph2At = -1.0, ph3At = -1.0;   // PollHandoff().phase が 1 / 2 / 3 以上になった最初の時刻（Finish からの壁時計 s。コールバックとの順序の検査用）
     while (wallSec() - finishReq < 6.0)
     {
+        if (haveHandoff)
+        {
+            const int phNow = sp::PollHandoff().phase;
+            const double nowS = wallSec() - finishReq;
+            if (phNow >= 1 && ph1At < 0.0) ph1At = nowS;
+            if (phNow >= 2 && ph2At < 0.0) ph2At = nowS;
+            if (phNow >= 3 && ph3At < 0.0) ph3At = nowS;
+        }
         if (haveHandoff && !targetSent && (wallSec() - finishReq) * 1000.0 >= handoffAtMs) { sendTarget(); targetSent = true; }
         pumpSkips();
         SplashScreen::PumpMainThread();
@@ -762,20 +771,37 @@ bool RunSelfTest(int argc, wchar_t** argv, int& exitCode)
         h["targetSeen"] = hs.targetSeen;
         // 検査: 引き継ぎが要求され、飛行窓が使えた（縮退でも Reduce Motion でもない）ときだけ順序・誤差・VRAM を判定する。縮退・Reduce は「完走した」ことだけ
         const bool flew = haveHandoff && hs.flightWindowCreated && (hs.path == 1 || hs.path == 2);
+        // 速い経路（目標が Finish の前に届く）を DComp で通す環境では、飛行窓が出て path = 1 で完走することを必須にする（沈黙の縮退で検査が素通りしないように）。
+        // DComp が使えない環境（GDI+ / ULW / UNO_SPLASH_NO_DCOMP）は、明示の環境スキップとして記録する。
+        const sp::PresenterStatsEx pse = sp::GetPresenterStatsEx();
+        const bool dcompOn = pse.base.presenter && std::string(pse.base.presenter) == "dcomp";
+        const bool expectFly = haveHandoff && !hs.reduceMotion && handoffAtMs < 0.0 && dcompOn;
+        const bool envSkip = haveHandoff && !hs.reduceMotion && handoffAtMs < 0.0 && !dcompOn;
+        const bool flyOk = !expectFly || (hs.flightWindowCreated && hs.path == 1 && hs.finalPhase == 3);
+        // Finish → メイン窓を出すコールバック → phase 1 → 2 → 3（コールバックは phase 1 より先。1 回の巡回 = 30ms の余裕）
+        const bool cbOrderOk = !expectFly || (cbAt >= 0.0 && ph1At >= 0.0 && cbAt <= ph1At + 0.03 && ph1At <= ph2At && ph2At <= ph3At);
         const bool orderOk = !flew || (hs.phaseSequence[0] > 0 && hs.phaseSequence[1] > hs.phaseSequence[0] && hs.phaseSequence[2] > hs.phaseSequence[1]);
         const bool errOk = !flew || (hs.overlapErrorPx >= 0.0 && hs.overlapErrorPx <= 0.5);
         const double vramInc = (hs.vramBeforeMb >= 0.0 && hs.vramPeakMb >= 0.0) ? hs.vramPeakMb - hs.vramBeforeMb : -1.0;
         const double vramRes = (hs.vramBeforeMb >= 0.0 && hs.vramAfterMb >= 0.0) ? hs.vramAfterMb - hs.vramBeforeMb : -1.0;
-        const bool vramOk = !flew || vramInc < 0.0 || (vramInc <= 30.0 && vramRes <= 4.0);   // 4MB = ドライバの確保の揺れ
+        // 飛ぶはずの環境では VRAM が読めなかったことも失敗にする（読めないまま素通りしない）
+        const bool vramOk = !flew || (vramInc < 0.0 ? !expectFly : (vramInc <= 30.0 && vramRes <= 4.0));   // 4MB = ドライバの確保の揺れ
         const bool reduceOk = !(haveHandoff && hs.reduceMotion) || (hs.path == 5 && hs.phaseSequence[1] > 0 && !hs.flightWindowCreated);
         h["vramIncreaseMb"] = num(vramInc);
         h["vramResidualMb"] = num(vramRes);
-        h["checks"] = { {"phaseOrder", orderOk}, {"overlapWithin0_5px", errOk}, {"vramWithin30Mb", vramOk}, {"reduceMotionNoFlight", reduceOk} };
+        h["checks"] = { {"phaseOrder", orderOk}, {"overlapWithin0_5px", errOk}, {"vramWithin30Mb", vramOk}, {"reduceMotionNoFlight", reduceOk},
+                        {"flewOnFastPath", flyOk}, {"callbackBeforeFlight", cbOrderOk} };
+        h["expectFly"] = expectFly;
+        h["envSkip"] = envSkip;   // DComp が無く、飛行の検査を行わなかった（環境スキップ）
+        h["callbackAtSec"] = num(cbAt);
+        h["phaseWallSec"] = { num(ph1At), num(ph2At), num(ph3At) };
         j["handoff"] = h;
         log << "handoff: path=" << hs.path << " phases(1/2/3/-1 order)=" << hs.phaseSequence[0] << hs.phaseSequence[1] << hs.phaseSequence[2] << hs.phaseSequence[3]
             << " overlapSinceLock=" << (hs.overlapTimelineMs - hs.lockTimelineMs) << " ms err=" << hs.overlapErrorPx << " px vram +" << vramInc << " / residual " << vramRes
             << " MB checks(order/err/vram/reduce)=" << orderOk << errOk << vramOk << reduceOk << "\n";
-        ok = ok && orderOk && errOk && vramOk && reduceOk;
+        if (envSkip) log << "handoff: SKIP（DComp が使えない環境。飛行の検査は行っていない）\n";
+        log << "handoff: expectFly=" << expectFly << " flyOk=" << flyOk << " cbAt=" << cbAt << " phase wall(1/2/3)=" << ph1At << "/" << ph2At << "/" << ph3At << " cbOrderOk=" << cbOrderOk << "\n";
+        ok = ok && orderOk && errOk && vramOk && reduceOk && flyOk && cbOrderOk;
     }
     {
         std::ofstream jf(dir / "selftest.json", std::ios::binary);

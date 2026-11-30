@@ -725,9 +725,10 @@ REF_MS = {"lock": 1628.0, "tok": 1630.0, "latch1": 1646.0, "ping": 2148.0,
 REF_TOL_MS = 0.5
 
 RC_NAMES = ["UNO_CALIBRATE_FULL", "UNO_CALIBRATE_RM", "UNO_CALIBRATE_BED", "UNO_CALIBRATE_LOCK_TAIL"] + \
-           [f"UNO_CALIBRATE_CLICK_{i:02d}" for i in range(24)]
+           [f"UNO_CALIBRATE_CLICK_{i:02d}" for i in range(24)] + ["UNO_CALIBRATE_NOPING", "UNO_CALIBRATE_PING"]   # NOPING / PING = 引き継ぎ（W2 BD-B5）の遅着の音
 RC_FILES = {"UNO_CALIBRATE_FULL": "graphite_1.wav", "UNO_CALIBRATE_RM": "graphite_1_rm.wav",
             "UNO_CALIBRATE_BED": "stems/bed.wav", "UNO_CALIBRATE_LOCK_TAIL": "stems/lock_tail.wav",
+            "UNO_CALIBRATE_NOPING": "graphite_1_noping.wav", "UNO_CALIBRATE_PING": "stems/ping.wav",
             **{f"UNO_CALIBRATE_CLICK_{i:02d}": f"stems/click_{i:02d}.wav" for i in range(24)}}
 
 

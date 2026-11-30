@@ -1119,7 +1119,13 @@ DWORD WINAPI SplashThread(LPVOID)
     }
     if (gsurf && gHandoffStats.flightWindowCreated)
     {
-        const double after = gsurf->LocalVramMb();
+        double after = gsurf->LocalVramMb();
+        // DWM が飛行窓のスワップチェーンの参照を離すのは非同期。検査（selftest）のときだけ、戻るまで最大 1 秒待って測る（本番は待たない）
+        for (int i = 0; g.testNoShow.load() && hVramBefore >= 0.0 && after >= 0.0 && after - hVramBefore > 4.0 && i < 20; ++i)
+        {
+            Sleep(50);
+            after = gsurf->LocalVramMb();
+        }
         auto lk = statsLock();
         gHandoffStats.vramAfterMb = after;   // 解放のあとの値で上書き（closeFlight の直後は GPU がまだ返していないことがある）
     }

@@ -1058,6 +1058,9 @@ if(MSVC)
 endif()
 add_test(NAME SplashHandoffTests COMMAND SplashHandoffTests)
 set_tests_properties(SplashHandoffTests PROPERTIES TIMEOUT 120)
+# 引き継ぎの音（オフライン。音デバイス不使用）: ピンの立ち上がりと重なるフレームの差 ±1 フレーム（速い経路 + 遅着 3 時刻）/ クロスフェードにクリックが無い / noping と full の差が -60dBFS 以下。
+add_test(NAME SplashHandoffAudio COMMAND SplashSyncDump --handoff ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_CURRENT_BINARY_DIR}/splash_handoff_audio)
+set_tests_properties(SplashHandoffAudio PROPERTIES TIMEOUT 120)
 # 引き継ぎの絵（--splash-dump --handoff-rect。窓なし・WARP）: 飛行の前は従来の絵とビット一致 / 飛行中は U が消えて飛行窓の絵が出る / 遅着・縮退・Reduce Motion・負の座標。
 # （DX12Engine は親の CMakeLists でこの後に定義されるので、生成式で参照する）
 add_test(NAME SplashHandoffDump COMMAND ${CMAKE_COMMAND} -DENGINE=$<TARGET_FILE:DX12Engine> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/splash_handoff_dump -P ${CMAKE_CURRENT_SOURCE_DIR}/splash_handoff_dump_check.cmake)
