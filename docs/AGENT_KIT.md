@@ -15,10 +15,14 @@
 
 | 種類 | Mutex 名 | 昼(操作中) | 離席中 | 取る処理 |
 |---|---|---|---|---|
-| ビルド | `Global\dx12-build`(2 本目は `-2`) | 1 本 | 2 本(`DX12_BUILD_SLOTS`、最大 3) | `tools/build.ps1` |
+| ビルド | `Global\dx12-build`(2 本目は `-2`) | 1 本 + E コア専用の 2 本目(空きメモリ 10GB 以上。下記) | 2 本(`DX12_BUILD_SLOTS`、最大 3) | `tools/build.ps1` |
 | GPU | `Global\dx12-gpu`(`-2`、`-3`) | 1 本 | 2 本(`DX12_GPU_SLOTS`、最大 3) | `golden.mjs`、`run_ui_tests.ps1`、`engine_instance.ps1`、`ctest.ps1 -Gpu/-Ui` |
 | テスト | `Global\dx12-test`(`-2`、`-3`) | 1 本 | 3 本(`DX12_TEST_SLOTS`、最大 3) | `ctest.ps1`、`with_slot.ps1`(npm test など) |
 
+- **E コアの 2 本目(操作中でも):** スロット 1 が埋まっていて、空き物理メモリが 10GB 以上なら、2 本目を E コアだけ(`GetLogicalProcessorInformationEx` の
+  `EfficiencyClass` が最小のコア)にアフィニティ固定し、Idle 優先度・`-j 10` で走らせます。cl.exe / link.exe へはプロセスのアフィニティの継承で効きます。
+  Mutex の名前とプロトコルは従来のままなので、古い `build.ps1`(操作中は 1 本と解釈して待つだけ)と混ざっても同時 2 本を超えません。
+  `build.ps1` は `[build] slot 2/2 (mode=ecore)` と出します。`-Tests -NoGameRuntime` は反復用で GameRuntime を建てません(統合・ゲート・build_game の UI テストでは付けない)。
 - **スロット 1 は常に使えます。** スロット 2 以降は、最後のキー・マウス入力から `DX12_BUILD_IDLE_MIN` 分(既定 10)以上たち、
   かつ空き物理メモリが `DX12_BUILD_MIN_FREE_GB`(既定 8)以上のときだけ取れます。
 - スロット 2 以降で取れた処理は **Idle 優先度**で走ります(スロット 1 は BelowNormal)。
@@ -69,6 +73,8 @@
 | `DX12_GPU_SLOTS` / `DX12_TEST_SLOTS` | 枠の数(1〜3。既定は GPU 2、テスト 3) |
 | `DX12_BUILD_IDLE_MIN` | 「離席」とみなす無操作の分数(既定 10。ビルドと共通) |
 | `DX12_BUILD_MIN_FREE_GB` | スロット 2 以降に要る空き物理メモリ(既定 8) |
+| `DX12_BUILD_ECORE_SLOT=0` | 操作中の E コア 2 本目をやめる(従来どおり、操作中は 1 本)。既定は有効 |
+| `DX12_BUILD_ECORE_MIN_FREE_GB` | E コア 2 本目に要る空き物理メモリ(既定 10) |
 | `DX12_BUILD_FAKE_IDLE_SEC` | テスト用: 最後の入力からの秒数を差し替える(ビルドと共通) |
 | `DX12_SLOT_WAIT_MIN` | 枠を待つ分数の既定(8)。前景ツールの 10 分に収めるための値 |
 | `DX12_GPU_MARKER_DIR` | テスト用: GPU 枠のマーカーの置き場(既定 `%TEMP%\uno-gpu-slot-holders`) |
@@ -176,7 +182,7 @@ pwsh tools/run_ui_tests.ps1 -Auto -AutoPlan    # 選んだテストだけを JSO
 | コマンド | 内容 |
 |---|---|
 | `status` | ブランチ、変更数、基準との差、離席か、枠の空き、エンジン、ビルドの古さ、使用中のポート |
-| `build [-Tests] [-Target a,b] [-Dir ...] [-Dlss off]` | `tools/build.ps1`。OK/FAILED、最初のエラー、枠の待ち時間 |
+| `build [-Tests [-NoGameRuntime]] [-Target a,b] [-Dir ...] [-Dlss off]` | `tools/build.ps1`。OK/FAILED、最初のエラー、枠の待ち時間 |
 | `test-changed [-Base ref] [-Gpu]` | `ctest.ps1 -Changed`。新しい赤と既知の赤を分けて表示 |
 | `test [-R regex]` | CPU の ctest 全件 |
 | `ui-auto [-Base ref]` | `run_ui_tests.ps1 -Auto` |
