@@ -8,11 +8,11 @@
 #include "core/ApplicationInternal.h"
 #include "core/OffscreenShot.h"
 #include "core/mcp/FleetGuard.h"
+#include "core/mcp/McpImageEncode.h"
 #include "renderer/LinearCapturePass.h"
 
 #include <algorithm>
 #include <cctype>
-#include <set>
 
 namespace dx12e
 {
@@ -51,29 +51,21 @@ bool Application::SetupFinalShotOptions(const nlohmann::json& params, std::strin
     auto& fs = m_mcpFinalShot;
 
     // ---- 出力形式 ----
-    std::set<std::string> fmts;
-    auto addFmt = [&](const nlohmann::json& v) -> bool
-    {
-        if (!v.is_string()) { err = "format must be a string (png | pfm | exr)"; return false; }
-        std::string s = v.get<std::string>();
-        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (s == "png" || s == "pfm" || s == "exr") { fmts.insert(s); return true; }
-        err = "unknown format: " + s + " (png | pfm | exr)";
-        return false;
-    };
-    if (params.contains("formats"))
-    {
-        const auto& v = params["formats"];
-        if (v.is_array()) { for (const auto& e : v) if (!addFmt(e)) return false; }
-        else if (!addFmt(v)) return false;
-    }
-    if (params.contains("format") && !addFmt(params["format"])) return false;
-    if (fmts.empty()) fmts.insert("png");
-    fs.wantPng = fmts.count("png") > 0;
-    fs.wantPfm = fmts.count("pfm") > 0;
-    fs.wantExr = fmts.count("exr") > 0;
+    // W2-A13: "jpeg" を足した。jpeg は wantPng = true として扱う（McpFinalShot に欄を足さない。Application.h は凍結）。
+    //   jpeg / maxEdge / crop の要求は McpImageEncode の表へ「遅延応答の鍵（client, 要求 id）」で置き、FinishFinalScreenshot が引く。
+    mcpimg::FormatSel     fsel;
+    mcpimg::EncodeParams  eparams;
+    if (!mcpimg::ParseFormats(params, fsel, err)) return false;
+    if (!mcpimg::ParseEncodeParams(params, fsel, eparams, err)) return false;
+    fs.wantPng = fsel.png || fsel.jpeg;
+    fs.wantPfm = fsel.pfm;
+    fs.wantExr = fsel.exr;
     fs.offFormats.clear();
-    for (const auto& f : fmts) { if (!fs.offFormats.empty()) fs.offFormats += ","; fs.offFormats += f; }
+    {
+        const std::pair<const char*, bool> names[] = {{"exr", fsel.exr}, {"jpeg", fsel.jpeg}, {"pfm", fsel.pfm}, {"png", fsel.png}};
+        for (const auto& n : names)
+            if (n.second) { if (!fs.offFormats.empty()) fs.offFormats += ","; fs.offFormats += n.first; }
+    }
 
     // ---- 解像度 ----
     uint32_t w = 0, h = 0;
@@ -109,6 +101,9 @@ bool Application::SetupFinalShotOptions(const nlohmann::json& params, std::strin
         const offshot::Verdict v = offshot::Validate((std::max)(rw, offshot::kMinSide), (std::max)(rh, offshot::kMinSide), true);
         if (v != offshot::Verdict::Ok && v != offshot::Verdict::TooSmall) { err = offshot::Describe(v, rw, rh); return false; }
     }
+    // 全ての検証を通ってから表へ置く（失敗した要求の取り残しを作らない）。旧の呼び出し（png / pfm / exr だけ）は何も置かない。
+    if (fs.reply.client != 0 && (fsel.jpeg || eparams.HasShaping()))
+        mcpimg::PutShotRequest(fs.reply.client, fs.reply.requestId, mcpimg::ShotRequest{fsel, eparams});
     return true;
 }
 

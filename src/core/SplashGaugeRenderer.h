@@ -26,6 +26,8 @@
 #include "core/SplashProgress.h"
 #include "core/SplashRenderer.h"
 
+struct IUnknown;
+
 namespace dx12e::splash
 {
 
@@ -130,6 +132,11 @@ public:
     bool Render(const GaugeFrame& frame, const SplashInfo& info) override;
     void OnDpiChanged(float dpi) override;
 
+    double FontLoadMs() const;   // 書体をメモリから読むのに掛かった時間（W1-BD10 の計測。--splash-selftest が出す）
+
+    // 指針の残像の本数の上限（既定 kTrailMaxLines = 12。WARP と RDP では 3。W2 BD-B3）
+    void SetTrailLimit(int maxLines);
+
     const std::string& LastError() const;
     // 直近に静的な層を焼き直した回数（キャッシュが効いているかのテスト用）
     unsigned StaticBakeCount() const;
@@ -169,6 +176,24 @@ public:
     std::wstring GpuInfoLine() const;
     double DriverQueryMs() const;        // ドライバ版の取得にかかった時間（ms。selftest の計測用）
     unsigned StaticBakeCount() const;
+    void SetTrailLimit(int maxLines);   // GaugeRenderer::SetTrailLimit へ
+    double FontLoadMs() const;
+
+    // ---- DirectComposition 用（W2 BD-B3）: 合成スワップチェーンのバックバッファへ直接描くモード。
+    // 読み戻し（CopyPixels）と DIB は使わない。D2D のターゲットはバックバッファ（GetBuffer(0)）から 1 回だけ作り、毎フレーム作り直さない
+    // （D3D11 のフリップモデルはランタイムがバッファ 0 を回す）。ResizeBuffers の前に必ず解放する。
+    // hdr: R16G16B16A16_FLOAT + scRGB（G10_NONE_P709）。SDR の絵は sdrWhiteScale（= SDR の白レベル nit / 80）を掛けて載せる。
+    // 失敗は false（LastError）。成功後の CopyPixels は使えない。
+    bool BindSwapChain(bool hdr, float sdrWhiteScale);
+    bool HasSwapChain() const;
+    bool IsHdr() const;
+    IUnknown* SwapChain() const;                // IDCompositionVisual::SetContent へ渡す
+    void* FrameLatencyWaitable() const;         // HANDLE（SetMaximumFrameLatency(1)）。無ければ nullptr
+    bool PresentSwapChain();                    // Present(1, 0)。デバイス消失は false
+    // 検査用: 描き終えたバックバッファを BGRA8（SDR のとき）で読む。FP16 のときは dstPitch = W*8 の half 配列。本番の経路では呼ばない
+    bool DebugReadBackbuffer(void* dst, int dstPitch);
+    void* DxgiDevice() const;                   // IDXGIDevice*（DComp のデバイス作成用。参照は増やさない）
+    void* Adapter() const;                      // IDXGIAdapter*（モニタの情報の問い合わせ用。参照は増やさない）
 
 private:
     struct Impl;

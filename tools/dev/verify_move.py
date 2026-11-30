@@ -8,6 +8,8 @@
 古い側 = git の --old-ref の --files の和、新しい側 = 作業ツリーの --files の和。コメントは無視して字句（トークン）で比べる。
   1. 関数の本体を「クラス名::関数名」（無ければ関数名）で対応させ、本体の字句が同じなら 移動（ファイルが変わった）/ 同じ場所のまま。
      本体が違えば 本体の差分（許す差分ではない）。
+  (W2-A8a) --sections: 古い側の `blocks.push_back({"名前", [&]() { 本体 }})` のラムダの本体と、新しい側の `InspectorPanel::Sec名前(...) { 本体 }` の
+     本体を字句で比べる。許す差は、先頭の `const EditorUiIcons* ic = ctx.icons;`（ラムダが捕まえていた ic の取り直し）だけ。
   2. 本体を取り除いた残り（宣言）を字句で比べ、差分の塊を分類する。
        型の置き換え … 古い側の字句が --replace の左辺、新しい側が右辺（A=B は「A という字句の並びを B に」）の組と同じ
                       （右辺は新しい側が左辺の位置で左辺の代わりに書いたもの。`= entt::null` の初期化子を伴う置き換えも許す）
@@ -27,7 +29,20 @@ TOKEN_RE = re.compile(
     re.S)
 
 
+def strip_pp(text):
+    """プリプロセッサの行（# で始まる行と、バックスラッシュで続く行）を落とす。#pragma warning(...) の括弧が関数の頭に見えるのを防ぐ。"""
+    out = []
+    cont = False
+    for line in text.split(chr(10)):
+        if cont or line.lstrip().startswith('#'):
+            cont = line.rstrip().endswith(chr(92))
+            continue
+        out.append(line)
+    return chr(10).join(out)
+
+
 def tokens(text):
+    text = strip_pp(text)
     out = []
     for m in TOKEN_RE.finditer(text):
         t = m.group(0)
@@ -179,6 +194,76 @@ def git_show(ref, path):
     return r.stdout.decode('utf-8', 'replace')
 
 
+def lambda_sections(toks):
+    """古い側: blocks.push_back({"名前", [&]() { 本体 }}) → {名前: 本体の字句}。"""
+    pair = match_braces(toks)
+    out = {}
+    pat = ['blocks', '.', 'push_back', '(', '{']
+    for i in range(len(toks) - 12):
+        if toks[i:i + 5] == pat and toks[i + 5].startswith('"') and toks[i + 6] == ','                 and toks[i + 7:i + 12] == ['[', '&', ']', '(', ')'] and toks[i + 12] == '{':
+            name = toks[i + 5].strip('"')
+            out[name] = tuple(toks[i + 13:pair[i + 12]])
+    return out
+
+
+def member_sections(toks):
+    """新しい側: InspectorPanel::Sec名前(...) { 本体 } → {名前: 本体の字句}。"""
+    pair = match_braces(toks)
+    out = {}
+    for i in range(len(toks) - 4):
+        if toks[i] == 'InspectorPanel' and toks[i + 1] == '::' and toks[i + 2].startswith('Sec') and toks[i + 3] == '(':
+            j = i + 3
+            d = 0
+            while True:
+                if toks[j] == '(':
+                    d += 1
+                elif toks[j] == ')':
+                    d -= 1
+                    if d == 0:
+                        break
+                j += 1
+            if toks[j + 1] == '{':
+                out[toks[i + 2][3:]] = tuple(toks[j + 2:pair[j + 1]])
+    return out
+
+
+def verify_sections(old_ref, old_file, new_files, quiet):
+    old = lambda_sections(tokens(git_show(old_ref, old_file)))
+    new = {}
+    for f in new_files:
+        new.update(member_sections(tokens(open(f, encoding='utf-8').read())))
+    prefix = tuple(tokens('const EditorUiIcons* ic = ctx.icons;'))
+    bad = 0
+    print(f'{"節":<24}{"古い側の字句":>12}{"新しい側の字句":>14}  結果')
+    for name in sorted(set(old) | set(new)):
+        o, n = old.get(name), new.get(name)
+        if o is None:
+            note = '新しい側だけ' if name != 'LuaScript' else '（LuaScript は呼び出しの 1 行だけの入口）'
+            if name != 'LuaScript':
+                bad += 1
+            print(f'{name:<24}{"-":>12}{len(n):>14}  {note}')
+            continue
+        if n is None:
+            bad += 1
+            print(f'{name:<24}{len(o):>12}{"-":>14}  新しい側に無い')
+            continue
+        if n[:len(prefix)] == prefix:
+            n = n[len(prefix):]
+            note = '同じ（ic の取り直しだけ追加）'
+        else:
+            note = '同じ'
+        if o != n:
+            bad += 1
+            ch = [(' '.join(o[a1:a2]), ' '.join(n[b1:b2])) for t, a1, a2, b1, b2 in
+                  difflib.SequenceMatcher(None, o, n, autojunk=False).get_opcodes() if t != 'equal']
+            note = '本体の差分: ' + '; '.join(f'[{x}] → [{y}]' for x, y in ch)[:300]
+        print(f'{name:<24}{len(o):>12}{len(n):>14}  {note}')
+    print()
+    print(f'節: 古い側 {len(old)} / 新しい側 {len(new)}')
+    print('結果: ' + ('合格（本体は字句が同じ）' if bad == 0 else f'不合格（{bad} 件）'))
+    return 0 if bad == 0 else 1
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--old-ref', default='HEAD')
@@ -186,8 +271,12 @@ def main():
     ap.add_argument('--replace', action='append', default=[])
     ap.add_argument('--allow-decl', action='append', default=[], help='宣言の差分の塊を許す。古い字句=>新しい字句')
     ap.add_argument('--quiet', action='store_true')
+    ap.add_argument('--sections', metavar='OLD_FILE', help='ラムダだった節の本体と InspectorPanel::Sec* の本体を比べる（古い側のファイル。--files が新しい側）')
     ap.add_argument('--allow-body', action='append', default=[], help='本体の差分を許す関数（理由を表に出す）。KEY=理由')
     a = ap.parse_args()
+
+    if a.sections:
+        return verify_sections(a.old_ref, a.sections, a.files, a.quiet)
 
     repl = []
     for r in a.replace or ['entt::entity=EntityRef']:

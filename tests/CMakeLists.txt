@@ -677,6 +677,18 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(GgIconsGenCheck PROPERTIES TIMEOUT 60)
 endif()
 
+# --- W2-A8a インスペクターの節の表（InspectorSectionRegistry）: id の一意 / 節の数 / defaultOrder の並び / insp.order の保存値の読み ---
+if(TARGET Editor)
+    add_executable(InspectorRegistryTests inspector_registry_test.cpp)
+    target_include_directories(InspectorRegistryTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(InspectorRegistryTests PRIVATE Core Graphics Renderer Resource Animation ECS Audio Input Hardware Terrain Nav AI Scene Scripting Physics Network Gui Ui Editor ProjectLib)   # McpUndoRegistryTests と同じリンク集合（節の本体が Scripting 等まで引く）
+    if(MSVC)
+        target_compile_options(InspectorRegistryTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(InspectorRegistryTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME InspectorRegistryTests COMMAND InspectorRegistryTests)
+endif()
+
 # ==== lane-A end ====
 
 # ==== lane-A:av begin ====
@@ -1023,6 +1035,18 @@ if(TARGET Gui)
         target_compile_definitions(SplashGaugeTokensTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME SplashGaugeTokensTests COMMAND SplashGaugeTokensTests)
+endif()
+# 起動画面の表示器（W2 BD-B3）: 間隔の統計・縮退の順・ペース・HDR の判定（純ロジック）+ 合成スワップチェーンのビット一致（WARP）+ DComp（窓は表示しない）。
+if(TARGET Core)
+    add_executable(SplashPresenterTests splash_presenter_test.cpp)
+    target_link_libraries(SplashPresenterTests PRIVATE Core)
+    target_include_directories(SplashPresenterTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(SplashPresenterTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(SplashPresenterTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME SplashPresenterTests COMMAND SplashPresenterTests)
+    set_tests_properties(SplashPresenterTests PROPERTIES TIMEOUT 120)
 endif()
 # ==== lane-B:bs end ====
 
@@ -2748,6 +2772,25 @@ else()
     target_compile_options(OffscreenShotTests PRIVATE -Wall -Wextra -Werror)
 endif()
 add_test(NAME OffscreenShotTests COMMAND OffscreenShotTests)
+
+# ============================================================================
+# W2-A13 MCP-03a: 画像の返却の縮小（format:"jpeg" / maxEdge / crop）と image_encode の部品（core/mcp/McpImageEncode.*）。
+#   引数の解析（format / formats の全組み合わせ）・縮小の計画（1920x1080 → std 1568x882）・パスの検査・WIC の符号化・ワーカーの join、
+#   固定 dt の GameClock（BUG-52: 60 フレームでちょうど 1.0 s）、撮影の経路に WaitIdle が無いこと（ソースの検査）。窓も GPU も無し。
+# ============================================================================
+find_package(nlohmann_json CONFIG REQUIRED)
+add_executable(McpImageEncodeTests mcp_image_encode_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/mcp/McpImageEncode.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/GameClock.cpp)
+target_include_directories(McpImageEncodeTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_definitions(McpImageEncodeTests PRIVATE
+    DX12E_MCP_CPP="${CMAKE_CURRENT_SOURCE_DIR}/../src/core/mcp/ApplicationMcp.cpp"
+    DX12E_MCP_ENCODE_CPP="${CMAKE_CURRENT_SOURCE_DIR}/../src/core/mcp/McpImageEncode.cpp")
+target_link_libraries(McpImageEncodeTests PRIVATE nlohmann_json::nlohmann_json windowscodecs ole32)
+if(MSVC)
+    target_compile_options(McpImageEncodeTests PRIVATE /W4 /WX /permissive- /utf-8)
+endif()
+add_test(NAME McpImageEncodeTests COMMAND McpImageEncodeTests)
 
 # ============================================================================
 # M7 エディタ操作の全面公開（dx12_editor_command / dx12_editor_state）の土台:

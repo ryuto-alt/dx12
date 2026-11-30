@@ -199,6 +199,19 @@ inline void ApplyEpicSceneLook(Scene& s, const QualityPlan& plan, bool giNewAppl
     p.evComp        = kEpicLookEvComp;
     p.aeLowPercent  = kEpicLookAeLowPercent;
     p.aeHighPercent = kEpicLookAeHighPercent;
+
+    // W2-C1b（RQ-C19。EXEC §2.17「見える変化の表」の新規シーンの列）: W2 の V2 機能の既定の切り替え。
+    //   どれも新規シーン（このプロファイル）だけ。既存シーンへは当てない（O7）。V2 の読み手（C4 / C7 / C10 / CF7 / BD）が入るまでは欄が立つだけで絵は変わらない。
+    //   太陽の円盤（SunDisk）は shadingRevision=2（計画が立てる）と ShadingSettings::sunDisk の既定（true）で効く。ssgi.temporalFix は C12 が入ってから足す。
+    s.GetContactShadowSettings().mode = 1;                 // LS-03（波面方式の画面空間影）
+    VolumetricFogSettings& vf = s.GetVolumetricFogSettings();
+    vf.version         = 2;                                // LS-05（体積光 v2）
+    vf.ambientMode     = 2;                                // 空 + DDGI
+    vf.particleFogMode = 1;                                // 旧系の粒子のフォグ
+    s.GetRtSettings().shadowDenoiseV2 = true;              // CF7（RT 影のデノイザ V2）
+    TaaSettings& tt = s.GetTaaSettings();
+    if (tt.enabled && tt.upscaler == static_cast<int>(upscale::Kind::Taa))
+        tt.v2.quality = 1;                                 // TAA v2（DLSS のときは対象外。TAA に縮退したら 1）
 }
 
 // プロファイルを適用する（Classic は何もしない）。

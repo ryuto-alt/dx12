@@ -4,6 +4,23 @@ target_sources(Editor PRIVATE
     EditorChrome.cpp       # W1-A7 計器のクロム（主尺・キャリパー・ロゴの矩形）
     IconTable.cpp          # W1-A6 アイコンの種別表（Graphite 専用の色の取得口。ThemeGraphite.gen.h をここだけが読む）
     StatusBar.cpp          # W1-A7 ステータスバー（Graphite。黄の指針 ProgressRole::StatusJob の唯一の呼び出し元）
+    panels/inspector/InspectorCommon.cpp       # W2-A8a インスペクターの節の共有部品
+    panels/inspector/InspectorSectionTable.cpp # W2-A8a InspectorSections()（InspectorSectionList.inc の表）
+    panels/inspector/TransformSection.cpp
+    panels/inspector/RenderSection.cpp
+    panels/inspector/SpriteSection.cpp
+    panels/inspector/UiSection.cpp
+    panels/inspector/AnimationSection.cpp
+    panels/inspector/AiSection.cpp
+    panels/inspector/AudioSection.cpp
+    panels/inspector/WorldSection.cpp
+    panels/inspector/ParticleSection.cpp
+    panels/inspector/NetworkSection.cpp
+    panels/inspector/CameraSection.cpp
+    panels/inspector/PhysicsSection.cpp
+    panels/inspector/ColliderSection.cpp
+    panels/inspector/MaterialSection.cpp
+    panels/inspector/ScriptSection.cpp
 )
 
 # ==== lane-A:av begin ====

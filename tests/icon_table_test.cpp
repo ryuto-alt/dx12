@@ -67,7 +67,10 @@ void TestAllComponentNamesCovered()
     for (const auto& n : names) CHECKF(Found(n), "メタ名 %s が IconTable に無い", n.c_str());
 
     // インスペクタの見出し（コンポーネント）
-    const std::string insp = ReadAll("src/editor/panels/InspectorPanel.cpp");
+    // W2-A8a: 節の本体は panels/inspector/*Section.cpp へ移した（InspectorPanel.cpp には見出し・タグ・Add Component が残る）
+    std::string insp = ReadAll("src/editor/panels/InspectorPanel.cpp");
+    for (const auto& ent : std::filesystem::directory_iterator(fs::path(UI_LINT_ROOT) / "src/editor/panels/inspector"))
+        if (ent.path().extension() == ".cpp") insp += ReadAll(("src/editor/panels/inspector/" + ent.path().filename().string()).c_str());
     const auto labels = Matches(insp, "IconHeader\\(ic, ic \\? ic->\\w+ : 0, \"([^\"]+)\"");
     CHECKF(labels.size() > 30, "見出しが少なすぎる: %zu", labels.size());
     for (const auto& l : labels) CHECKF(Found(l), "インスペクタの見出し %s が IconTable に無い", l.c_str());
@@ -220,7 +223,9 @@ void TestGgIcons()
 
 void TestNoStrstrLeft()
 {
-    const std::string insp = ReadAll("src/editor/panels/InspectorPanel.cpp");
+    std::string insp = ReadAll("src/editor/panels/InspectorPanel.cpp");
+    for (const auto& ent : std::filesystem::directory_iterator(fs::path(UI_LINT_ROOT) / "src/editor/panels/inspector"))
+        if (ent.path().extension() == ".cpp") insp += ReadAll(("src/editor/panels/inspector/" + ent.path().filename().string()).c_str());
     CHECK(insp.find("strstr(label") == std::string::npos);
     const std::string glyph = ReadAll("src/editor/EntityGlyph.h");
     CHECK(glyph.find("strstr") == std::string::npos);

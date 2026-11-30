@@ -233,6 +233,13 @@ int main()
             // アップスケーラ: DLSS があれば DLSS、無ければ TAA
             CHECK(scene.GetTaaSettings().enabled);
             CHECK(scene.GetTaaSettings().upscaler == static_cast<int>(c.dlss ? upscale::Kind::Dlss : upscale::Kind::Taa));
+            // W2-C1b（RQ-C19）: 新規シーン（Epic）の V2 の既定の切り替え（EXEC §2.17）。DLSS のときは TAA v2 は対象外。
+            CHECK(scene.GetContactShadowSettings().mode == 1);
+            CHECK(scene.GetVolumetricFogSettings().version == 2 && scene.GetVolumetricFogSettings().ambientMode == 2
+                  && scene.GetVolumetricFogSettings().particleFogMode == 1);
+            CHECK(scene.GetRtSettings().shadowDenoiseV2);
+            CHECK(scene.GetTaaSettings().v2.quality == (c.dlss ? 0 : 1));
+            CHECK(!scene.GetSsgiSettings().temporalFix);   // C12 が入るまで足さない
             // 品質プリセットの計画と一致している（Epic を選んだ状態と同じ）
             CHECK(QualityPlanMatchesScene(plan, scene));
         }

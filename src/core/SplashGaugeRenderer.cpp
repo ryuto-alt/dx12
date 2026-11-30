@@ -4,7 +4,8 @@
 #include <d2d1_1.h>
 #include <d3d11.h>
 #include <dwrite_3.h>
-#include <dxgi.h>
+#include <dxgi1_4.h>
+#include <d2d1effects_2.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -144,6 +145,7 @@ struct GaugeRenderer::Impl
     void DrawUiDynamic(const GaugeFrame& f, const GaugeReveal& rv, const SplashInfo& info);
     void DrawLayer(ID2D1Bitmap1* bmp, double opacity);
     bool Render(const GaugeFrame& f, const SplashInfo& info);
+    int trailLimit = gauge::kTrailMaxLines;
 };
 
 static std::uint64_t HashStr(std::uint64_t h, const std::wstring& s)
@@ -742,7 +744,7 @@ void GaugeRenderer::Impl::DrawDynamic(const GaugeFrame& f, const GaugeReveal& rv
     // 指針の残像（重ね描きのモーションブラー。面にしない。1px の線を blurDeg に応じて 1.2 度刻みで最大 12 本。BD6）
     if (f.needleShown && !f.locked)
     {
-        const int n = gauge::TrailLineCount(f.blurDeg);
+        const int n = std::min(gauge::TrailLineCount(f.blurDeg), trailLimit);
         const float len = g.rTickOut - 6.f;
         const double ang = f.needleDeg + gauge::OvershootDegOf(f.overshootPx);
         for (int i = 0; i < n; ++i)
@@ -932,6 +934,8 @@ GaugeRenderer::~GaugeRenderer() = default;
 void GaugeRenderer::SetLayout(const GaugeLayout& layout) { p_->layout = layout; p_->layersDirty = true; }
 bool GaugeRenderer::Init(ID2D1DeviceContext* dc, IDWriteFactory* dw, float dpi) { return p_->Init(dc, dw, dpi); }
 bool GaugeRenderer::Render(const GaugeFrame& frame, const SplashInfo& info) { return p_->Render(frame, info); }
+double GaugeRenderer::FontLoadMs() const { return p_->fonts.LoadMs(); }
+void GaugeRenderer::SetTrailLimit(int maxLines) { p_->trailLimit = std::max(0, std::min(maxLines, gauge::kTrailMaxLines)); }
 void GaugeRenderer::OnDpiChanged(float dpi) { p_->dpi = dpi < 0.5f ? 1.0f : (dpi > 4.0f ? 4.0f : dpi); p_->layersDirty = true; }
 const std::string& GaugeRenderer::LastError() const { return p_->err; }
 unsigned GaugeRenderer::StaticBakeCount() const { return p_->bakes; }
@@ -955,14 +959,112 @@ struct GaugeSurface::Impl
     ComPtr<ID2D1DeviceContext> dc;
     ComPtr<ID2D1Bitmap1> target, readback;
     ComPtr<IDWriteFactory> dw;
+    // ---- DirectComposition 用（BindSwapChain）
+    ComPtr<IDXGIDevice> dxgiDev;
+    ComPtr<IDXGIAdapter> adapterObj;
+    ComPtr<IDXGISwapChain1> swap;
+    HANDLE waitable = nullptr;           // swapchain が所有（閉じない）
+    bool scMode = false, hdr = false;
+    float whiteScale = 1.0f;
+    ComPtr<ID2D1Bitmap1> scTarget;       // バックバッファ（GetBuffer(0)）から作ったビットマップ。ResizeBuffers の前に解放する
+    ComPtr<ID2D1Effect> hdrCm, hdrFx;    // HDR: 8bit の絵（sRGB）を線形 scRGB へ換算（hdrCm）し、SDR の白レベルの倍率（hdrFx）を掛けて FP16 のバックバッファへ載せる
+    ComPtr<ID2D1ColorContext> ctxSrgb, ctxScrgb;
     GaugeRenderer renderer;
     // GPU タイマ（検証用。EnableGpuTiming）
     ComPtr<ID3D11DeviceContext> ctx;
     ComPtr<ID3D11Query> qDisjoint, qBegin, qEnd;
     bool timing = false, timingPending = false;
 
+    DXGI_FORMAT ScFormat() const { return hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM; }
+    UINT ScFlags() const { return DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT; }
+
+    // スワップチェーンのバックバッファを D2D のターゲットにする（読み戻しのビットマップは作らない）
+    bool MakeSwapTarget()
+    {
+        target.Reset(); readback.Reset(); scTarget.Reset();
+        GaugeWindowPixels(layout, dpi, W, H);
+        ComPtr<IDXGISurface> surf;
+        if (FAILED(swap->GetBuffer(0, IID_PPV_ARGS(&surf)))) { err = "GetBuffer(0)"; return false; }
+        float dx = 96.f, dy = 96.f;
+        dc->GetDpi(&dx, &dy);
+        const D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                                                                    D2D1::PixelFormat(ScFormat(), D2D1_ALPHA_MODE_PREMULTIPLIED), dx, dy);
+        if (FAILED(dc->CreateBitmapFromDxgiSurface(surf.Get(), &bp, &scTarget))) { err = "CreateBitmapFromDxgiSurface"; return false; }
+        if (!hdr)
+        {
+            target = scTarget;   // SDR: 直接描く
+        }
+        else
+        {
+            const D2D1_SIZE_U sz = D2D1::SizeU(static_cast<UINT32>(W), static_cast<UINT32>(H));
+            const D2D1_PIXEL_FORMAT pf = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED);
+            if (FAILED(dc->CreateBitmap(sz, nullptr, 0, D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, pf), &target))) { err = "CreateBitmap(target8)"; return false; }
+            if (!hdrFx)
+            {
+                if (FAILED(dc->CreateColorContext(D2D1_COLOR_SPACE_SRGB, nullptr, 0, &ctxSrgb)) || FAILED(dc->CreateColorContext(D2D1_COLOR_SPACE_SCRGB, nullptr, 0, &ctxScrgb)))
+                { err = "CreateColorContext"; return false; }
+                if (FAILED(dc->CreateEffect(CLSID_D2D1ColorManagement, &hdrCm)) || FAILED(dc->CreateEffect(CLSID_D2D1ColorMatrix, &hdrFx)))
+                { err = "CreateEffect(hdr)"; return false; }
+                hdrCm->SetValue(D2D1_COLORMANAGEMENT_PROP_SOURCE_COLOR_CONTEXT, ctxSrgb.Get());
+                hdrCm->SetValue(D2D1_COLORMANAGEMENT_PROP_DESTINATION_COLOR_CONTEXT, ctxScrgb.Get());
+                hdrFx->SetInputEffect(0, hdrCm.Get());
+            }
+            const float k = whiteScale;
+            const D2D1_MATRIX_5X4_F m = D2D1::Matrix5x4F(k, 0, 0, 0,  0, k, 0, 0,  0, 0, k, 0,  0, 0, 0, 1,  0, 0, 0, 0);
+            hdrFx->SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX, m);
+        }
+        dc->SetTarget(target.Get());
+        return true;
+    }
+
+    bool BindSwapChain(bool wantHdr, float white)
+    {
+        if (scMode) return true;
+        if (!dxgiDev || !adapterObj) { err = "no IDXGIDevice"; return false; }
+        hdr = wantHdr;
+        whiteScale = white > 0.f ? white : 1.0f;
+        ComPtr<IDXGIFactory2> fac;
+        if (FAILED(adapterObj->GetParent(IID_PPV_ARGS(&fac)))) { err = "IDXGIFactory2"; hdr = false; return false; }
+        DXGI_SWAP_CHAIN_DESC1 d{};
+        d.Width = static_cast<UINT>(W);
+        d.Height = static_cast<UINT>(H);
+        d.Format = ScFormat();
+        d.SampleDesc.Count = 1;
+        d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        d.BufferCount = 2;
+        d.Scaling = DXGI_SCALING_STRETCH;
+        d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+        d.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+        d.Flags = ScFlags();
+        if (FAILED(fac->CreateSwapChainForComposition(d3d.Get(), &d, nullptr, &swap))) { err = "CreateSwapChainForComposition"; hdr = false; return false; }
+        ComPtr<IDXGISwapChain2> sc2;
+        if (SUCCEEDED(swap.As(&sc2)))
+        {
+            sc2->SetMaximumFrameLatency(1);
+            waitable = sc2->GetFrameLatencyWaitableObject();
+        }
+        if (hdr)
+        {
+            ComPtr<IDXGISwapChain3> sc3;
+            if (FAILED(swap.As(&sc3)) || FAILED(sc3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709)))
+            { err = "SetColorSpace1"; swap.Reset(); waitable = nullptr; hdr = false; return false; }
+        }
+        dc->SetTarget(nullptr);
+        scMode = true;
+        if (!MakeSwapTarget())
+        {
+            scMode = false; swap.Reset(); waitable = nullptr; hdr = false;
+            const std::string keep = err;
+            MakeTarget();
+            err = keep;
+            return false;
+        }
+        return true;
+    }
+
     bool MakeTarget()
     {
+        if (scMode) return MakeSwapTarget();
         target.Reset(); readback.Reset();
         GaugeWindowPixels(layout, dpi, W, H);
         const D2D1_SIZE_U sz = D2D1::SizeU(static_cast<UINT32>(W), static_cast<UINT32>(H));
@@ -992,8 +1094,9 @@ struct GaugeSurface::Impl
             warp = SUCCEEDED(hr);
         }
         if (FAILED(hr)) { err = "D3D11CreateDevice"; return false; }
-        ComPtr<IDXGIDevice> dxgi;
+        ComPtr<IDXGIDevice>& dxgi = dxgiDev;
         if (FAILED(d3d.As(&dxgi))) { err = "IDXGIDevice"; return false; }
+        dxgi->GetAdapter(&adapterObj);
         {
             ComPtr<IDXGIAdapter> ad;
             DXGI_ADAPTER_DESC d{};
@@ -1051,6 +1154,20 @@ bool GaugeSurface::Draw(const GaugeFrame& frame, const SplashInfo& info)
     const bool ok = s.renderer.Render(frame, info);
     if (t) { s.ctx->End(s.qEnd.Get()); s.ctx->End(s.qDisjoint.Get()); s.timingPending = true; }
     if (!ok) { s.err = s.renderer.LastError(); return false; }
+    if (s.scMode && s.hdr)
+    {
+        // 8bit の絵（sRGB）を SDR の白レベルの倍率つきで FP16 のバックバッファへ載せる（D2D が sRGB → 線形 scRGB へ換算する）
+        s.dc->SetTarget(s.scTarget.Get());
+        s.dc->BeginDraw();
+        s.dc->SetTransform(D2D1::Matrix3x2F::Identity());
+        s.dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+        s.hdrCm->SetInput(0, s.target.Get());
+        s.dc->DrawImage(s.hdrFx.Get());
+        const HRESULT hr = s.dc->EndDraw();
+        s.hdrCm->SetInput(0, nullptr);
+        s.dc->SetTarget(s.target.Get());
+        if (FAILED(hr)) { s.err = "EndDraw(hdr)"; return false; }
+    }
     return true;
 }
 bool GaugeSurface::EnableGpuTiming(bool on)
@@ -1082,6 +1199,7 @@ double GaugeSurface::LastGpuMs() const
 bool GaugeSurface::CopyPixels(std::uint8_t* dst, int dstPitch)
 {
     Impl& s = *p_;
+    if (s.scMode || !s.readback) return false;   // スワップチェーンのモードでは読み戻さない
     if (FAILED(s.readback->CopyFromBitmap(nullptr, s.target.Get(), nullptr))) return false;
     D2D1_MAPPED_RECT m{};
     if (FAILED(s.readback->Map(D2D1_MAP_OPTIONS_READ, &m))) return false;
@@ -1096,7 +1214,18 @@ bool GaugeSurface::OnDpiChanged(float dpiScale)
     Impl& s = *p_;
     s.dpi = dpiScale < 0.5f ? 1.0f : (dpiScale > 4.0f ? 4.0f : dpiScale);
     s.dc->SetTarget(nullptr);
-    const bool ok = s.MakeTarget();   // 失敗したら描けない（呼び側が従来の経路へ切り替える。次の Draw も失敗を返す）
+    bool ok = false;
+    if (s.scMode)
+    {
+        // D2D のターゲット（バックバッファのビットマップ）を ResizeBuffers の前に必ず解放する
+        s.scTarget.Reset(); s.target.Reset();
+        if (!s.ctx) s.d3d->GetImmediateContext(&s.ctx);
+        if (s.ctx) { s.ctx->ClearState(); s.ctx->Flush(); }
+        GaugeWindowPixels(s.layout, s.dpi, s.W, s.H);
+        ok = SUCCEEDED(s.swap->ResizeBuffers(0, static_cast<UINT>(s.W), static_cast<UINT>(s.H), DXGI_FORMAT_UNKNOWN, s.ScFlags())) && s.MakeSwapTarget();
+        if (!ok) s.err = "ResizeBuffers";
+    }
+    else ok = s.MakeTarget();   // 失敗したら描けない（呼び側が従来の経路へ切り替える。次の Draw も失敗を返す）
     s.renderer.OnDpiChanged(s.dpi);
     return ok;
 }
@@ -1111,5 +1240,44 @@ std::wstring GaugeSurface::GpuInfoLine() const
 }
 double GaugeSurface::DriverQueryMs() const { return p_->driverQueryMs; }
 unsigned GaugeSurface::StaticBakeCount() const { return p_->renderer.StaticBakeCount(); }
+double GaugeSurface::FontLoadMs() const { return p_->renderer.FontLoadMs(); }
+void GaugeSurface::SetTrailLimit(int maxLines) { p_->renderer.SetTrailLimit(maxLines); }
+bool GaugeSurface::BindSwapChain(bool hdr, float sdrWhiteScale) { return p_->BindSwapChain(hdr, sdrWhiteScale); }
+bool GaugeSurface::HasSwapChain() const { return p_->scMode; }
+bool GaugeSurface::IsHdr() const { return p_->scMode && p_->hdr; }
+IUnknown* GaugeSurface::SwapChain() const { return p_->swap.Get(); }
+void* GaugeSurface::FrameLatencyWaitable() const { return p_->waitable; }
+void* GaugeSurface::DxgiDevice() const { return p_->dxgiDev.Get(); }
+void* GaugeSurface::Adapter() const { return p_->adapterObj.Get(); }
+bool GaugeSurface::PresentSwapChain()
+{
+    Impl& s = *p_;
+    if (!s.scMode) return false;
+    const HRESULT hr = s.swap->Present(1, 0);
+    if (FAILED(hr)) { s.err = "Present"; return false; }
+    return true;   // DXGI_STATUS_OCCLUDED などの成功コードは通す
+}
+bool GaugeSurface::DebugReadBackbuffer(void* dst, int dstPitch)
+{
+    Impl& s = *p_;
+    if (!s.scMode) return false;
+    ComPtr<ID3D11Texture2D> buf;
+    if (FAILED(s.swap->GetBuffer(0, IID_PPV_ARGS(&buf)))) return false;
+    D3D11_TEXTURE2D_DESC d{};
+    buf->GetDesc(&d);
+    d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; d.MiscFlags = 0;
+    ComPtr<ID3D11Texture2D> st;
+    if (FAILED(s.d3d->CreateTexture2D(&d, nullptr, &st))) return false;
+    if (!s.ctx) s.d3d->GetImmediateContext(&s.ctx);
+    s.ctx->CopyResource(st.Get(), buf.Get());
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(s.ctx->Map(st.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    const size_t row = static_cast<size_t>(s.W) * (s.hdr ? 8 : 4);
+    for (int y = 0; y < s.H; ++y)
+        std::memcpy(static_cast<std::uint8_t*>(dst) + static_cast<size_t>(y) * static_cast<size_t>(dstPitch),
+                    static_cast<const std::uint8_t*>(m.pData) + static_cast<size_t>(y) * m.RowPitch, row);
+    s.ctx->Unmap(st.Get(), 0);
+    return true;
+}
 
 } // namespace dx12e::splash

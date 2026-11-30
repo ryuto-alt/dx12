@@ -25,6 +25,7 @@
 #include "core/SplashControl.h"
 #include "core/SplashDirector.h"
 #include "core/SplashGaugeRenderer.h"
+#include "core/SplashPresenter.h"
 #include "core/SplashProgress.h"
 #include "core/SplashRenderer.h"
 #include "core/SplashSequencer.h"
@@ -263,6 +264,7 @@ int RunGaugeDump(const Options& o)
     lay.tier = o.tier == "M" ? sp::GaugeTier::M : (o.tier == "S" ? sp::GaugeTier::S : sp::GaugeTier::L);
     lay.geo = sp::MakeGaugeGeo(lay.tier);
     sp::GaugeSurface surf;
+    sp::OffscreenPresenter offscreen(surf);   // --splash-dump は窓なし（読み戻しで受ける）
     if (!surf.Init(o.dpi, lay, o.warp))
     {
         std::fprintf(stderr, "splash-dump: 描画面の初期化に失敗: %s\n", surf.LastError().c_str());
@@ -398,7 +400,7 @@ int RunGaugeDump(const Options& o)
         const double d0 = wall();
         if (!surf.Draw(f, info)) { std::fprintf(stderr, "splash-dump: 描画に失敗 (t=%.1f): %s\n", t, surf.LastError().c_str()); return 1; }
         const double d1 = wall();
-        if (!surf.CopyPixels(px.data(), W * 4)) { std::fprintf(stderr, "splash-dump: 読み戻しに失敗\n"); return 1; }
+        if (!offscreen.CopyTo(px.data(), W * 4)) { std::fprintf(stderr, "splash-dump: 読み戻しに失敗\n"); return 1; }
         const double d2 = wall();
         drawSum += d1 - d0; drawMax = std::max(drawMax, d1 - d0); copySum += d2 - d1;
         char name[64];
@@ -550,6 +552,7 @@ bool RunSelfTest(int argc, wchar_t** argv, int& exitCode)
     const bool forcedGdi = GetEnvironmentVariableW(L"UNO_SPLASH_FORCE_GDI", nullptr, 0) > 0;
     const bool gaugeStyle = sp::UseGaugeStyle() && !forcedGdi;
     bool ok = false;
+    nlohmann::json j = nlohmann::json::object();
     if (gaugeStyle)
     {
         // Graphite Gauge: 本体はロックの瞬間に出る（完了要求から 0.3〜1.7 秒の最終接近、または正規のタイムライン）。
@@ -574,7 +577,6 @@ bool RunSelfTest(int argc, wchar_t** argv, int& exitCode)
         const bool sceneOk = tb.sceneName == kSelftestScene;
         const bool timeOk = tb.driverQueryMs < 5.0;
         const bool privOk = !ContainsPersonalInfo(tb.verLines);
-        nlohmann::json j;
         j["drawingNo"] = WideToUtf8Local(tb.drawingNo);
         j["expectedDrawingNo"] = WideToUtf8Local(expectNo);
         nlohmann::json vl = nlohmann::json::array();
@@ -586,12 +588,57 @@ bool RunSelfTest(int argc, wchar_t** argv, int& exitCode)
         j["sceneName"] = WideToUtf8Local(tb.sceneName);
         j["driverQueryMs"] = tb.driverQueryMs;
         j["checks"] = { {"drawingNo", noOk}, {"gpuLine", gpuOk}, {"sceneName", sceneOk}, {"driverQueryUnder5ms", timeOk}, {"noPersonalInfo", privOk} };
-        std::ofstream jf(dir / "selftest.json", std::ios::binary);
-        jf << j.dump(2) << "\n";
         log << "title block: drawingNo=" << j["drawingNo"].get<std::string>() << " gpu=" << j["gpuLine"].get<std::string>()
             << " scene=" << j["sceneName"].get<std::string>() << " driverQueryMs=" << tb.driverQueryMs
             << " checks(no/gpu/scene/time/priv)=" << noOk << gpuOk << sceneOk << timeOk << privOk << "\n";
         ok = ok && noOk && gpuOk && sceneOk && timeOk && privOk;
+    }
+    // 表示器（W2 BD-B3 / G15）: DComp の合成スワップチェーン。読み戻し 0、CPU 2.0ms / 1 コア 15% 以下、間隔の揺らぎ、縮退の順
+    {
+        const sp::PresenterStatsEx ps = sp::GetPresenterStatsEx();
+        const std::string name = ps.base.presenter ? ps.base.presenter : "";
+        const bool noDcomp = GetEnvironmentVariableW(L"UNO_SPLASH_NO_DCOMP", nullptr, 0) > 0 || GetEnvironmentVariableW(L"UNO_SPLASH_FAIL_DCOMP", nullptr, 0) > 0;
+        const std::string expect = forcedGdi ? "gdi+" : ((!gaugeStyle || noDcomp) ? "ulw" : "dcomp");
+        const bool nameOk = name == expect;
+        const bool readOk = name != "dcomp" || ps.base.readbackBytes == 0;
+        const bool cpuOk = name != "dcomp" || sp::CpuWithinBudget(ps.base.cpuAvgMs, ps.base.cpuCorePct);
+        const bool intervalOk = ps.verdict != sp::IntervalVerdict::Fail;
+        const bool vramOk = name != "dcomp" || ps.peakVramMb <= 40.0;   // 参考: プロセス全体の値
+        const bool fontOk = ps.fontLoadMs < 0.0 || ps.fontLoadMs <= 5.0;
+        auto num = [](double v) { return v < 0.0 ? nlohmann::json(nullptr) : nlohmann::json(v); };
+        j["presenter"] = name;
+        j["cpuAvgMs"] = ps.base.cpuAvgMs;
+        j["cpuMaxMs"] = ps.base.cpuMaxMs;
+        j["cpuCorePct"] = ps.base.cpuCorePct;
+        j["intervalP50Ms"] = num(ps.base.intervalP50Ms);
+        j["intervalP99Ms"] = num(ps.base.intervalP99Ms);
+        j["intervalJitterP99Ms"] = num(ps.jitterP99Ms);
+        j["refreshHz"] = ps.base.refreshHz;
+        j["readbackBytes"] = ps.base.readbackBytes;
+        j["intervalSource"] = ps.intervalSource;
+        j["peakVramMb"] = ps.peakVramMb;
+        j["vramWithin40Mb"] = vramOk;
+        j["hdr"] = ps.base.hdr;
+        j["pace"] = ps.pace;
+        j["intervalVerdict"] = sp::VerdictName(ps.verdict);
+        j["intervalSamples"] = ps.intervalSamples;
+        j["multiBeatSamples"] = ps.multiBeat;
+        j["clockAdvanced"] = ps.clockAdvanced;
+        j["sdrWhiteNits"] = ps.sdrWhiteKnown ? nlohmann::json(ps.sdrWhiteNits) : nlohmann::json(nullptr);
+        j["trailLines"] = ps.trailLines;
+        j["capHz"] = ps.capHz;
+        j["fontLoadMs"] = num(ps.fontLoadMs);
+        j["firstFrameMs"] = num(ps.firstFrameMs);
+        j["presenterChecks"] = { {"presenter", nameOk}, {"readbackZero", readOk}, {"cpuBudget", cpuOk}, {"intervalJitter", intervalOk}, {"fontDelayUnder5ms", fontOk} };
+        log << "presenter: " << name << " (expected " << expect << ") pace=" << ps.pace << " refresh=" << ps.base.refreshHz << " Hz hdr=" << ps.base.hdr
+            << " readbackBytes=" << ps.base.readbackBytes << " cpuAvg=" << ps.base.cpuAvgMs << " ms cpuMax=" << ps.base.cpuMaxMs << " ms core=" << ps.base.cpuCorePct
+            << "% interval p50/p99=" << ps.base.intervalP50Ms << "/" << ps.base.intervalP99Ms << " ms jitterP99=" << ps.jitterP99Ms << " ms verdict="
+            << sp::VerdictName(ps.verdict) << " samples=" << ps.intervalSamples << " multiBeat=" << ps.multiBeat << " fontLoad=" << ps.fontLoadMs << " ms\n";
+        ok = ok && nameOk && readOk && cpuOk && intervalOk && fontOk;
+    }
+    {
+        std::ofstream jf(dir / "selftest.json", std::ios::binary);
+        jf << j.dump(2) << "\n";
     }
     // 700ms 固まっている間も描画が続いていたか（フレーム数が 60fps 相当なら止まっていない）
     ok = ok && static_cast<double>(before.frames) > 60.0 * 0.8 * (initElapsed - 0.3);
