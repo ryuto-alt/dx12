@@ -136,7 +136,7 @@ const bbCenterRadius = (min: Vec3, max: Vec3): Bounds => ({
   radius: Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2,
 });
 
-function collectIds(node: any, out: Set<number>) {
+export function collectIds(node: any, out: Set<number>) {
   if (!node || typeof node !== "object") return;
   const id = node.entityId ?? node.id;
   if (typeof id === "number") out.add(id);

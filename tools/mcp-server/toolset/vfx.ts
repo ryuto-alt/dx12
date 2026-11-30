@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { guardApproval } from "../guardCtx.ts";
 import { buildContactSheet } from "../contactSheet.ts";
 import { REVIEW_FLAG_DESC, withMiniReview } from "../reviewHook.ts";
-import { avoidOcclusion } from "../shotReview.ts";
+import { avoidOcclusion, collectIds } from "../shotReview.ts";
 import { engine, entityId, entityRef, errResult, reg, regRaw, run } from "./core.ts";
 import type { ToolResult } from "./core.ts";
 
@@ -338,7 +338,17 @@ regRaw(
       }
       const pos: number[] = info?.transform?.position ?? info?.position ?? [0, 0, 0];
       const layers: any[] = info?.particleEmitter?.layers ?? [];
-      carriesOther = !!(info?.meshRenderer || info?.mesh || (info?.children?.length ?? 0) > 0 || (info?.childCount ?? 0) > 0);
+      // 子の有無は get_entity では分からない(parent しか返らない)ので get_hierarchy で引く。子孫は遮蔽の無視集合にも使う。
+      const descendants = new Set<number>();
+      let hasChildren = false;
+      try {
+        const rootId = typeof info?.entityId === "number" ? info.entityId : entity;
+        const hier = await call("get_hierarchy", { root: rootId ?? name }) as any;
+        for (const root of hier?.roots ?? hier?.nodes ?? (hier ? [hier] : [])) {
+          for (const c of root?.children ?? []) { hasChildren = true; collectIds(c, descendants); }
+        }
+      } catch { /* 引けなければ子は無いものとして扱う */ }
+      carriesOther = !!(info?.meshRenderer || info?.mesh || hasChildren || (info?.children?.length ?? 0) > 0 || (info?.childCount ?? 0) > 0);
       const dist = Math.max(0.3, distance ?? 3);
       const lookY = height ?? 0.5;
       const nFrames = Math.max(2, Math.min(12, Math.round(frames ?? 6)));
@@ -355,6 +365,8 @@ regRaw(
         const ids = new Set<number>();
         const myId = typeof info?.entityId === "number" ? info.entityId : entity;
         if (typeof myId === "number") ids.add(myId);
+        // 自分の子(丸太・床・小物)は遮蔽物ではなく被写体の一部
+        descendants.forEach((d) => ids.add(d));
         const av = await avoidOcclusion(engine, { position: camPos, target: camTarget }, ids, Math.max(0.5, lookY), undefined).catch(() => null);
         if (av) {
           if (av.shiftedDeg) { camPos = av.position; preNotes.push(`手前に別のエンティティがあったので、カメラを ${av.shiftedDeg}° 回して避けた。`); }

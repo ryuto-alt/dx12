@@ -19,6 +19,7 @@ const png = (() => { const p = new PNG({ width: 8, height: 8 }); p.data.fill(60)
 type Ent = { id: number; name: string; mesh: boolean; rates: number[] };
 const st = {
   ents: [] as Ent[], undoDepth: 3, open: false, pending: 0, pendNames: [] as string[],
+  kids: [] as { id: number; parent: number }[], hitKid: false,
   moved: [] as any[], ratesAtShot: [] as Record<string, number[]>[], rays: 0, blockFirst: false, failAfter: -1, cams: [] as any[], saves: 0,
 };
 const fresh = (mesh: boolean) => {
@@ -27,6 +28,7 @@ const fresh = (mesh: boolean) => {
     { id: 6, name: "Torch", mesh: false, rates: [20] },
     { id: 7, name: "Fog", mesh: false, rates: [0, 8] },
   ];
+  st.kids = [];
   st.undoDepth = 3; st.open = false; st.pending = 0; st.pendNames = []; st.moved = []; st.ratesAtShot = []; st.rays = 0; st.cams = []; st.saves = 0;
 };
 const find = (p: any) => st.ents.find((e) => (p.entity !== undefined ? e.id === p.entity : e.name === p.name));
@@ -39,6 +41,11 @@ const entityJson = (e: Ent) => ({
 function handler(method: string, p: any): any {
   switch (method) {
     case "get_entity": { const e = find(p); if (!e) throw err(1, "not found"); return entityJson(e); }
+    case "get_hierarchy": {
+      const e = st.ents.find((x) => x.id === p.root);
+      if (!e) return { roots: [] };
+      return { roots: [{ entityId: e.id, name: e.name, children: st.kids.filter((k) => k.parent === e.id).map((k) => ({ entityId: k.id, name: "Kid" })) }] };
+    }
     case "list_entities": return { entities: st.ents.map((e) => ({ entityId: e.id, name: e.name })) };
     case "transaction_begin": if (st.open) throw err(3, "transaction already open"); st.open = true; st.pending = 0; st.pendNames = []; return { open: true };
     case "transaction_status": return { open: st.open, label: st.open ? "vfx_preview" : undefined, callNames: [...st.pendNames], humanEditsDuringTransaction: 0 };
@@ -55,6 +62,7 @@ function handler(method: string, p: any): any {
     case "step_frames": return { ok: true };
     case "raycast_precise": {
       st.rays++;
+      if (st.hitKid) return { hits: [{ entityId: 50, name: "Kid", distance: 0.5 }] };
       if (st.blockFirst && st.rays === 1) return { hits: [{ entityId: 99, name: "Wall", distance: 0.5 }] };
       return { hits: [] };
     }
@@ -134,6 +142,27 @@ try {
     assert.ok(Math.abs(Math.hypot(first.position[0], first.position[2]) - Math.hypot(plain[0], plain[2])) < 0.01, "水平距離は保つ");
     assert.ok(out.notes?.some((x: string) => /避けた/.test(x)), `note: ${JSON.stringify(out.notes)}`);
     pass("手前に別のエンティティがあれば yaw を回して避ける（note つき）");
+  }
+
+  console.log("[5] 放出器が子（床・丸太）を持つ → 動かさず、子は遮蔽物に数えない");
+  {
+    fresh(false);   // 自身は meshRenderer なし。子だけが居る
+    st.kids = [{ id: 50, parent: 5 }];
+    st.blockFirst = true;   // 最初の光線は id 99 の Wall に当たる（子ではない）
+    const out = payload(await mcp.call("dx12_vfx_preview", { name: "Fire", frames: 2, seconds: 0.2, distance: 3 }, 60000));
+    st.blockFirst = false;
+    assert.equal(st.moved.length, 0, "子を連れて +5000 へ退避しない");
+    assert.deepEqual(st.ratesAtShot[0].Fire, [0, 0], "基準画は粒だけ止める");
+    assert.deepEqual(Object.fromEntries(st.ents.map((e) => [e.name, e.rates])), orig());
+    assert.ok(out.notes, "notes あり");
+    // 遮蔽の無視集合: 光線が子（id 50）に当たっても遮られたとみなさない
+    fresh(false);
+    st.kids = [{ id: 50, parent: 5 }];
+    st.hitKid = true;
+    const out2 = payload(await mcp.call("dx12_vfx_preview", { name: "Fire", frames: 2, seconds: 0.2, distance: 3 }, 60000));
+    st.hitKid = false;
+    assert.ok(!(out2.notes ?? []).some((x: string) => /避けた/.test(x)), `子はカメラを避ける対象ではない: ${JSON.stringify(out2.notes)}`);
+    pass("子を持つ放出器は退避せず、子は遮蔽物に数えない");
   }
 } finally { mcp.kill(); engine.server.close(); }
 
