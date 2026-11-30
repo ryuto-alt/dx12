@@ -32,6 +32,7 @@ target_link_libraries(Graphics
         d3d12.lib
         dxgi.lib
         dxguid.lib
+        pdh.lib
 )
 
 target_compile_options(Graphics PRIVATE ${DX12_COMPILE_OPTIONS})

@@ -1833,6 +1833,13 @@ void FillGeneratedManifestRows(ManifestRows& o)
             P("staticCacheDebugFreeze", "bool", false, nullptr, nullptr, nullptr, nullptr, "静的キャッシュの更新を凍結する(デバッグ用)。既定 false。"),
         })});
     // ==== lane-C end ====
+    // ==== lane-C:cf begin ====
+    o.push_back({"get_vram_budget", M("VRAM の予算と使用量を返す(読み取り専用)。DXGI(QueryVideoMemoryInfo)と D3D12MA(GetBudget)のローカル / 非ローカル、圧力 pressure(85% 超 high / 95% 超 critical)、GPU Upload Heap の確保の合計 gpuUploadHeapBytes、SetResidencyPriority の回数、Tight Alignment の要求と有効(再起動で反映。設定 gpu.tightAlignment / 環境変数 DX12E_GPU_TIGHT_ALIGNMENT)、perf_gate 用の measureGate(Budget − 他のプロセスの使用量が 6.5GiB 未満なら verdict:abort)、毎フレームの問い合わせの CPU 時間 tickUs。",
+        "get vram budget VRAM 予算 使用量 圧力 pressure DXGI D3D12MA tight alignment gpuUploadHeapBytes measureGate",
+        "render", "render_setting", "vram_budget", McpEffect::Read, "any", 8000, true, false,
+        "none", "", {
+        })});
+    // ==== lane-C:cf end ====
     // ==== lane-D begin ====
     // ==== lane-D end ====
 }

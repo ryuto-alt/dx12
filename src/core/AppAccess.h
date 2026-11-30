@@ -153,6 +153,8 @@ struct AppAccess
 
     // ==== lane-C:cf begin ====
     // CF（W2 の副レーン）の宣言はここへ足す（lane-C ブロックの外・兄弟。入れ子にしない）。
+    // W2-CF3: get_vram_budget の登録（定義は mcp/ApplicationMcpLaneC.cpp の lane-C:cf）。
+    static void RegisterCfMcp(Application&);
     // ==== lane-C:cf end ====
 
     // ==== lane-D begin ====

@@ -2030,7 +2030,12 @@ u32 Application::EnsureTerrainSrv(entt::entity e, const Terrain& terrain,
 // W2-C1: 空の定義（呼ぶのは BD-B0 の RQ-B1 が Run ループへ入れる 1 行ずつ）。空の間はコマンドも状態も増えない。
 void AppAccess::PsoPrewarmTick(Application&) {}      // CF1: PSO の事前生成の進行
 void AppAccess::WaitFrameLatency(Application&) {}    // CF5: 入力を読む前のフレーム遅延の待ち
-void AppAccess::BackendFrameTick(Application&) {}    // CF3: 毎フレームの VRAM 予算の問い合わせ
+// CF3: 毎フレームの VRAM 予算の問い合わせ（QueryVideoMemoryInfo ×2 + D3D12MA GetBudget。割り当てなし。計測は get_vram_budget の tickUs）。
+void VramBudgetFrameTick();   // graphics/VramBudget.cpp（C の所有ファイルへ include を足さないため宣言だけ）
+void AppAccess::BackendFrameTick(Application&)
+{
+    VramBudgetFrameTick();
+}
 // ==== lane-C:cf end ====
 
 } // namespace dx12e

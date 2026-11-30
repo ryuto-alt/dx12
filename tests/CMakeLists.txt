@@ -1555,6 +1555,19 @@ endif()
 
 # ==== lane-C:cf begin ====
 # CF（W2 の副レーン）のテストはここへ足す（lane-C の外・兄弟。入れ子にしない）。
+# W2-CF3: VramBudgetTests（gpu）。圧力 / 計測の合否 / 設定の読み取りの純ロジックと、実デバイスでの DXGI との一致（±1%）、
+#   Tick の CPU 時間（0.05ms 未満）、SetResidencyHigh、Tight Alignment の切り替え。
+if(TARGET Graphics)
+    add_executable(VramBudgetTests vram_budget_test.cpp)
+    target_include_directories(VramBudgetTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(VramBudgetTests PRIVATE Graphics Input)
+    if(MSVC)
+        target_compile_options(VramBudgetTests PRIVATE ${DX12_COMPILE_OPTIONS} /utf-8)
+        target_compile_definitions(VramBudgetTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME VramBudgetTests COMMAND VramBudgetTests)
+    set_tests_properties(VramBudgetTests PROPERTIES LABELS gpu TIMEOUT 120)
+endif()
 # ==== lane-C:cf end ====
 # ==== lane-D begin ====
 # ゲート(§2.10 / DG1 G11): cmake -DUNO_GATE=ON で、Python の依存が無くて「スキップ（= 走らなかったのに緑）」になる 3 本

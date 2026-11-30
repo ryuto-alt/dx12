@@ -308,6 +308,18 @@ bool AppAccess::EditorGridOverlayActive(const Application&) { return false; }
 // C1 の空の定義（本体は CF の項目が入れる）。
 // C4: 波面方式の画面空間影（RT の画面パスの直後に C1b の RQ-C17 が呼ぶ）。
 void AppAccess::ScreenSpaceShadowRun(Application&, ID3D12GraphicsCommandList*, u32) {}
+// W2-CF3: 本体は graphics/VramBudget.cpp（C の所有ファイルへ include を足さないため、ここは宣言だけ）。
+nlohmann::json VramBudgetReport();
+// W2-CF3: CF の MCP method の登録（RegisterMcpLaneCMethods の末尾から呼ぶ）。
+void AppAccess::RegisterCfMcp(Application& app)
+{
+    app.McpDefine("get_vram_budget", "", [](const nlohmann::json&, nlohmann::json& resp, const std::string&,
+                                            McpDeferred&, bool&, bool) -> void
+        {
+            resp["ok"]     = true;
+            resp["result"] = VramBudgetReport();
+        });
+}
 // ==== lane-C:cf end ====
 
 } // namespace dx12e
