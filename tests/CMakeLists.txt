@@ -693,6 +693,32 @@ endif()
 
 # ==== lane-A:av begin ====
 # AV（W2 の副レーン）のテストはここへ足す（lane-A の外・兄弟。入れ子にしない）。
+# 床グリッド（W2-A5）の純関数: 間隔の丸め・フェード（距離 / 段 / 地平線）・床との交差・Pristine の被覆・遮蔽。ヘッダオンリー・GPU 不要。
+add_executable(EditorGridMathTests editor_grid_math_test.cpp)
+target_include_directories(EditorGridMathTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(EditorGridMathTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(EditorGridMathTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME EditorGridMathTests COMMAND EditorGridMathTests)
+# 床グリッドの GPU 試験（W2-A5。gpu）: 窓なしの D3D12 で EditorGridDraw を直接呼ぶ。固定カメラ 3 視点のゴールデン
+# （tests/data/editor_grid/）・地平線すれすれの 32 フレームのジッタで遠方の標準偏差 0.02 以下・深度の遮蔽（native と Q 0.67）。
+# ゴールデンの更新: EditorGridGpuTests <ゴールデンのフォルダ> --update-golden（DLSS ではなく窓なしの素のデバイスで撮る）。
+if(TARGET Graphics)
+    add_executable(EditorGridGpuTests editor_grid_gpu_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/editor/viewport/EditorGridDraw.cpp)
+    target_include_directories(EditorGridGpuTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(EditorGridGpuTests PRIVATE Graphics Microsoft::DirectXMath)
+    target_compile_definitions(EditorGridGpuTests PRIVATE DX12E_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/")
+    if(TARGET Shaders)
+        add_dependencies(EditorGridGpuTests Shaders)
+    endif()
+    if(MSVC)
+        target_compile_options(EditorGridGpuTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(EditorGridGpuTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME EditorGridGpuTests COMMAND EditorGridGpuTests ${DX12_REPO_ROOT}/tests/data/editor_grid)
+    set_tests_properties(EditorGridGpuTests PROPERTIES LABELS gpu TIMEOUT 120)
+endif()
 # ==== lane-A:av end ====
 
 # シーンファイル形式 v2（既定値の省略・最短 float・整形・補完）の純関数テスト。GPU 不要。

@@ -5,6 +5,7 @@
 // ==== lane-A end ====
 
 // ==== lane-A:av begin ====
+X(EditorGridFeature, "EditorGrid")   // W2-A5: 床グリッドをポスト後のバックバッファへ重ねる（EditorOverlay の帯 300）
 // ==== lane-A:av end ====
 // ==== lane-B begin ====
 X(VfxFeature, "UnoFX")   // W1-BD4: AfterDepthPrepass で粒子を進め、AfterTranslucent で描く

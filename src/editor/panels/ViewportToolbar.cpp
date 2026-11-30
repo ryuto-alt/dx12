@@ -536,16 +536,26 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
         PushPopoverStyle();
         if (ImGui::BeginPopup("##vpShowPop"))
         {
-            if (scene)
             {
-                auto& reg = scene->GetRegistry();
-                bool anyGrid = false, gridOn = true;
-                for (auto [e, gp] : reg.view<GridPlane>().each()) { anyGrid = true; gridOn = gp.enabled; break; }
-                if (anyGrid)
+                // W2-A5: 床グリッド。表示は設定（vpPrefs.grid.enabled）と GridPlane の有効の両方に効かせる（旧の経路と共通）。
+                bool gridOn = ctx.vpPrefs.grid.enabled;
+                if (scene)
                 {
-                    if (ui::Checkbox("グリッド##vpGrid", &gridOn))
-                        for (auto [e, gp] : reg.view<GridPlane>().each()) gp.enabled = gridOn;
+                    auto& reg = scene->GetRegistry();
+                    for (auto [e, gp] : reg.view<GridPlane>().each()) { gridOn = gridOn && gp.enabled; break; }
                 }
+                if (ui::Checkbox("グリッド##vpGrid", &gridOn))
+                {
+                    ctx.vpPrefs.grid.enabled = gridOn;
+                    if (scene)
+                        for (auto [e, gp] : scene->GetRegistry().view<GridPlane>().each()) gp.enabled = gridOn;
+                }
+                ImGui::BeginDisabled(!gridOn);
+                ui::Checkbox("線の間隔をスナップに合わせる##vpGridSnap", &ctx.vpPrefs.grid.snapLinked);
+                PopoverLabel("グリッドの濃さ");
+                ImGui::SetNextItemWidth(ui::Px(230.0f));
+                ui::SliderFloat("##vpGridOpacity", &ctx.vpPrefs.grid.opacity, 0.0f, 1.0f, "%.2f");
+                ImGui::EndDisabled();
             }
             ui::Checkbox("変形ギズモ##vpGizmo", &ctx.vpPrefs.showGizmo);
             ui::Checkbox("ライト・カメラのアイコン##vpIcons", &ctx.vpPrefs.showIcons);

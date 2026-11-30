@@ -299,9 +299,7 @@ bool AppAccess::TaauWanted(const Application& app)
     return true;
 }
 
-// W2-C1b（RQ-C2）: A5 が本体を入れるまでの仮の定義（旧グリッドを描き続ける＝従来どおり）。
-//   A5（AV）が lane-A の .cpp に本体を入れるときは、この定義を消すこと（二重定義になる）。
-bool AppAccess::EditorGridOverlayActive(const Application&) { return false; }
+// W2-A5: EditorGridOverlayActive の本体は mcp/ApplicationMcpLaneA.cpp（lane-A:av）へ移した（C1b の仮の定義はここから消した）。
 
 // ==== lane-C:cf begin ====
 // CF（W2 の副レーン）の MCP / AppAccess の定義はここへ足す（lane-C の外・兄弟。入れ子にしない）。

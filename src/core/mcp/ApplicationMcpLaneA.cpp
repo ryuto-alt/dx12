@@ -9,6 +9,10 @@
 #include "core/SceneBackup.h"
 #include "core/mcp/McpImageEncode.h"
 #include "core/mcp/McpManifestBuild.h"
+#include "ecs/Components.h"
+#include "editor/EditorStateMcp.h"
+#include "editor/viewport/GridFrame.h"
+#include "editor/viewport/GridMath.h"
 #include "graphics/DeviceCaps.h"
 #include "graphics/GraphicsDevice.h"
 #include "scene/SceneSettingsHash.h"
@@ -106,6 +110,55 @@ void Application::RegisterMcpLaneAMethods()
                 opts.out = PathToUtf8(outP);
                 AppAccess::QueueImageEncode(*this, deferred, opts);
                 isDeferred = true;
+            });
+    }
+
+    // W2-A5: 床グリッドの機能（EditorGridFeature）が読む Application を結ぶ（登録は 1 回きり。Application は 1 つ）。
+    AppAccess::EditorGridBind(*this);
+
+    // W2-A5: ビューポートの表示設定。グリッド（後段のオーバーレイ）の ON / OFF・スナップ連動・濃さと、選択のトンボ。
+    {
+        using mcpdata::P;
+        McpMeta g;
+        g.summary  = "ビューポートの表示設定を読む（床グリッド {enabled, snapLinked, opacity} と selectionMarks）。";
+        g.keywords = "viewport prefs grid overlay snap opacity selection marks グリッド 床 表示設定 ビューポート";
+        g.category = "editor";
+        g.target   = "viewport_prefs";
+        g.effect   = McpEffect::Read;
+        g.idempotent = true;
+        McpDefine("get_viewport_prefs", McpMeta(g), DX12E_MCP_HANDLER
+            {
+                if (!m_editorCtx) throw McpError(McpErr::Internal, "editor context not available", "エディタモードで呼ぶ");
+                resp["ok"]   = true;
+                resp["prefs"] = edstate::ViewportPrefsJson(*m_editorCtx);
+                resp["prefs"]["grid"]["legacy"] = AppAccess::EditorGridLegacy();
+            });
+
+        McpMeta s;
+        s.summary  = "ビューポートの表示設定を変える（部分更新）。grid.legacy:true は旧のグリッド（フォワードのパス 2。TAA で消える）へ戻す A/B 用。";
+        s.keywords = "viewport prefs grid overlay snap opacity selection marks legacy グリッド 床 表示設定 ビューポート";
+        s.category = "editor";
+        s.target   = "viewport_prefs";
+        s.effect   = McpEffect::WriteSetting;
+        s.idempotent = true;
+        s.params   = {P("grid", "object", false, nullptr, nullptr, nullptr, nullptr, "{enabled:bool, snapLinked:bool, opacity:0..1, legacy:bool}。snapLinked は細線の間隔をスナップの移動量へ合わせる。"),
+                      P("selectionMarks", "bool", false, nullptr, nullptr, nullptr, nullptr, "選択のトンボの表示。")};
+        s.next     = {{"get_viewport_prefs", "今の値を確かめる"}};
+        s.examples = {{"{\"grid\":{\"enabled\":true,\"snapLinked\":true,\"opacity\":0.8}}", "グリッドを少し薄くする"}};
+        McpDefine("set_viewport_prefs", McpMeta(s), DX12E_MCP_HANDLER
+            {
+                if (!m_editorCtx) throw McpError(McpErr::Internal, "editor context not available", "エディタモードで呼ぶ");
+                std::string err;
+                if (params.contains("grid") && params["grid"].is_object() && params["grid"].contains("legacy")
+                    && !params["grid"]["legacy"].is_boolean())
+                    throw McpError(McpErr::InvalidParam, "grid.legacy must be boolean", "grid.legacy は true / false");
+                if (!edstate::ApplyViewportPrefs(*m_editorCtx, params, err))
+                    throw McpError(McpErr::InvalidParam, err, "grid {enabled, snapLinked, opacity 0..1} / selectionMarks bool");
+                if (params.contains("grid") && params["grid"].is_object() && params["grid"].contains("legacy"))
+                    AppAccess::EditorGridSetLegacy(params["grid"]["legacy"].get<bool>());
+                resp["ok"]   = true;
+                resp["prefs"] = edstate::ViewportPrefsJson(*m_editorCtx);
+                resp["prefs"]["grid"]["legacy"] = AppAccess::EditorGridLegacy();
             });
     }
 }
@@ -574,6 +627,62 @@ void AppAccess::PumpImageEncode(Application& app)
             appdetail::FailMcp(app.m_mcpBridge.get(), d.reply, code, d.err.empty() ? "image encode failed" : d.err);
         }
     }
+}
+
+// ---- W2-A5: 床グリッドを後段のオーバーレイへ移す ----
+namespace
+{
+const Application* g_gridApp   = nullptr;   // EditorGridFeature が読む Application（RegisterMcpLaneAMethods が結ぶ）
+bool GridLegacyFromEnv()
+{
+    char* buf = nullptr; size_t len = 0;
+    const bool on = (_dupenv_s(&buf, &len, "UNO_LEGACY_GRID") == 0 && buf && buf[0] == '1');
+    std::free(buf);
+    return on;
+}
+bool               g_gridLegacy = GridLegacyFromEnv();   // 旧の経路（フォワードのパス 2）を使う A/B の切替
+}
+
+void AppAccess::EditorGridBind(Application& app) { g_gridApp = &app; }
+void AppAccess::EditorGridSetLegacy(bool legacy) { g_gridLegacy = legacy; }
+bool AppAccess::EditorGridLegacy() { return g_gridLegacy; }
+
+// 後段のグリッドが床グリッドの担当か。真なら旧のグリッド（フォワードのパス 2）は描かない（RQ-C2）。
+//   担当であることと「このフレーム描く」ことは別: ゲームビュー・Play・screenshot_game_view・gizmos:false のフレームでは
+//   担当のまま描かない（旧のグリッドが復活して写り込まないように。BUG-52）。
+//   UNO_LEGACY_GRID=1 でも旧の経路へ戻せる（A/B 用。起動時の環境変数。set_viewport_prefs の grid.legacy でも切り替わる）。
+bool AppAccess::EditorGridOverlayActive(const Application& app)
+{
+    return !g_gridLegacy && app.m_editorCtx != nullptr && !app.m_isGameMode;
+}
+
+bool AppAccess::EditorGridFrame(editorgrid::GridFrameInputs& f)
+{
+    f = editorgrid::GridFrameInputs{};
+    const Application* app = g_gridApp;
+    if (!app || !EditorGridOverlayActive(*app)) return false;
+    const EditorContext& ctx = *app->m_editorCtx;
+    const GridOverlayPrefs& gp = ctx.vpPrefs.grid;
+    f.opacity      = gp.opacity;
+    f.minorSpacing = editorgrid::MinorSpacing(ctx.snapTranslate, gp.snapLinked);
+    // 描かないフレーム: 設定 OFF / Play 中（ゲームの絵）/ screenshot_game_view / gizmos:false の撮影 / 2D ビュー
+    const bool gameViewShot = (app->m_mcpGameViewReply.client != 0);
+    if (!gp.enabled || app->m_engineMode != Application::EngineMode::Editor || gameViewShot || app->McpHidingGizmos() || ctx.view2D) return true;
+    // 床の高さ（GridPlane の Transform。無ければ y = 0）。GridPlane が無効なら描かない。
+    f.planeY = 0.0f;
+    if (app->m_scene)
+    {
+        const auto& reg = app->m_scene->GetRegistry();
+        for (auto [e, grid, tr] : reg.view<const GridPlane, const Transform>().each())
+        {
+            (void)e;
+            if (!grid.enabled) return true;
+            f.planeY = tr.position.y;
+            break;
+        }
+    }
+    f.draw = true;
+    return true;
 }
 // ==== lane-A:av end ====
 

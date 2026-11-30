@@ -378,6 +378,42 @@ json ToastsJson(size_t limit)
 
 // ==== lane-A:av begin ====
 // AV（W2 の副レーン）の定義はここへ足す（入れ子にしない）。
+
+// W2-A5: get / set_viewport_prefs の本体（EditorContext だけを読み書きする。legacy の A/B 切替は AppAccess 側）。
+json ViewportPrefsJson(const EditorContext& ctx)
+{
+    const auto& v = ctx.vpPrefs;
+    return {{"grid", {{"enabled", v.grid.enabled}, {"snapLinked", v.grid.snapLinked}, {"opacity", v.grid.opacity},
+                      {"snapTranslate", ctx.snapTranslate}}},
+            {"selectionMarks", v.selectionMarks}};
+}
+
+bool ApplyViewportPrefs(EditorContext& ctx, const json& params, std::string& err)
+{
+    auto& v = ctx.vpPrefs;
+    GridOverlayPrefs g = v.grid;
+    bool marks = v.selectionMarks;
+    if (params.contains("grid"))
+    {
+        const json& gj = params["grid"];
+        if (!gj.is_object()) { err = "grid は {enabled, snapLinked, opacity} のオブジェクト"; return false; }
+        if (gj.contains("enabled"))    { if (!gj["enabled"].is_boolean())    { err = "grid.enabled は true / false"; return false; }    g.enabled    = gj["enabled"].get<bool>(); }
+        if (gj.contains("snapLinked")) { if (!gj["snapLinked"].is_boolean()) { err = "grid.snapLinked は true / false"; return false; } g.snapLinked = gj["snapLinked"].get<bool>(); }
+        if (gj.contains("opacity"))
+        {
+            if (!gj["opacity"].is_number()) { err = "grid.opacity は 0..1 の数値"; return false; }
+            g.opacity = std::clamp(gj["opacity"].get<float>(), 0.0f, 1.0f);
+        }
+    }
+    if (params.contains("selectionMarks"))
+    {
+        if (!params["selectionMarks"].is_boolean()) { err = "selectionMarks は true / false"; return false; }
+        marks = params["selectionMarks"].get<bool>();
+    }
+    v.grid = g;
+    v.selectionMarks = marks;
+    return true;
+}
 // ==== lane-A:av end ====
 
 } // namespace dx12e::edstate
