@@ -139,9 +139,9 @@ void SaveSceneSettingsV2(const Scene& scene, json& root)
     UNO_SV2_SAVE_GROUP("taa",           UNO_SV2_TAA,           TaaSettings,           GetTaaSettings)
 #undef UNO_SV2_SAVE_GROUP
 
-    // ==== lane-B begin ====
+    // ==== lane-B:taaSave begin ====
     // BD: "taa.upscalerV2"（"taau"）のような表に載らない文字列の保存はここ（既定と同じなら書かない）。
-    // ==== lane-B end ====
+    // ==== lane-B:taaSave end ====
 
     if (!all.empty()) root["settingsV2"] = std::move(all);
 }
@@ -167,8 +167,8 @@ void LoadSceneSettingsV2(Scene& scene, const json& root)
     UNO_SV2_LOAD_GROUP("taa",           UNO_SV2_TAA,           TaaSettings,           GetTaaSettings,           (void)obj)
 #undef UNO_SV2_LOAD_GROUP
 
-    // ==== lane-B begin ====
+    // ==== lane-B:taaLoad begin ====
     // BD: "taa.upscalerV2" の読み込みと、v2 の範囲の丸めはここ。
-    // ==== lane-B end ====
+    // ==== lane-B:taaLoad end ====
 }
 } // namespace dx12e

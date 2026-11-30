@@ -12,7 +12,7 @@
 // 各表の引数は PostV2Fields.h と同じ 5 種（B = bool / F = float / I = 整数（u8 / u16 / int）/ V = XMFLOAT3 / S = std::string）。
 // 入れ子のメンバーは "v2.quality" のように書ける（キーも同じ文字列になる）。
 //
-// ★レーンのブロック: 自分のレーンの `==== lane-X begin/end ====` の中だけを編集する。入れ子にしない。
+// ★レーンのブロック: 自分のレーンの レーン名付きブロック の中だけを編集する。入れ子にしない。
 
 // ---- shading（BRDF v2 の機能ごとの切り替え。C3 / C9 が読む）----
 #define UNO_SV2_SHADING_LANE_C(B, F, I, V, S) \
@@ -65,8 +65,8 @@
 #define UNO_SV2_RT(B, F, I, V, S) UNO_SV2_RT_LANE_C(B, F, I, V, S)
 
 // ---- taa（BD。TAA v2 の各欄。"taa.upscalerV2" の文字列だけは表に載らないので SceneSettingsV2.cpp の lane-B ブロックへ）----
-// ==== lane-B begin ====
+// ==== lane-B:taaFields begin ====
 // BD が TaaV2 の各欄（"v2.quality" など）をここへ 1 行ずつ足す（既定と同じなら書かない）。C は触らない。
 #define UNO_SV2_TAA_LANE_B(B, F, I, V, S)
-// ==== lane-B end ====
+// ==== lane-B:taaFields end ====
 #define UNO_SV2_TAA(B, F, I, V, S) UNO_SV2_TAA_LANE_B(B, F, I, V, S)
