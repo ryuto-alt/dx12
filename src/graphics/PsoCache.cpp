@@ -669,7 +669,8 @@ void PsoCache::MaybeSerializeAsync()
     if (m_serThread.joinable()) m_serThread.join();   // 前回の保存は終わっている（m_serInFlight が false だった）
     m_serThread = std::thread([this]
     {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+        // 通常優先度で動かす。SerializeNow は m_mu を持つので、LOWEST だと CPU 飽和時に
+        // メインスレッドが優先度逆転で長く待たされる（CreateGraphics/Remember も m_mu を取る）
         SerializeNow();
         m_serInFlight.store(false);
     });
