@@ -1,0 +1,34 @@
+{
+  "uvfx": 1,
+  "name": "p_fireflies",
+  "duration": 0,
+  "loop": true,
+  "budget": { "maxParticles": 200, "epicMs": 0.05, "peakMs": 0.1, "vramMB": 0.1 },
+  "emitters": [
+    {
+      "name": "flies",
+      "maxParticles": 200,
+      "spawn": { "rate": 38 },
+      "init": [
+        { "module": "shape", "kind": "box", "size": [6.0, 1.2, 6.0] },
+        { "module": "velocity", "mode": "direction", "direction": [0, 1, 0], "speed": [0.05, 0.22], "spread": 180 },
+        { "module": "lifetime", "range": [3.5, 6.0] },
+        { "module": "size", "start": [0.07, 0.11], "end": [0.07, 0.11] },
+        { "module": "color", "start": [0.85, 1.7, 0.3, 1.0], "end": [1.3, 1.0, 0.2, 1.0], "variation": 0.12 },
+        { "module": "rotation", "angle": [0, 0], "rate": [0, 0] }
+      ],
+      "update": [
+        { "module": "drag", "coefficient": 0.6 },
+        { "module": "curlNoise", "strength": 0.4, "scale": 0.5, "speed": 0.15 },
+        { "module": "attractor", "position": [0, 1.2, 0], "strength": 0.35, "radius": 6.0, "softening": 0.8 }
+      ],
+      "render": {
+        "kind": "flipbook", "blend": "additive", "fade": "inout", "softDistance": 0.1, "softMode": "linear",
+        "sort": "none", "intensity": 2.0,
+        "texture": "engine/vfx/glow_soft.dds",
+        "flipbook": { "cols": 3, "rows": 1, "frames": 1, "fps": 0, "channels": "fire", "anchor": "center",
+                      "tempMin": 3600, "tempMax": 5200, "emission": 3.0, "erodeStart": 0.9, "erodeWidth": 0.1 }
+      }
+    }
+  ]
+}
