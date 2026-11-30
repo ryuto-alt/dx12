@@ -61,6 +61,9 @@ nlohmann::json VfxStatsJson()
     j["poolCapacity"] = st.poolCapacity;
     j["instances"] = st.instances;
     j["vramBytes"] = st.vramBytes;
+    j["sorted"] = st.sorted;
+    j["sortOverflow"] = st.sortOverflow;
+    j["sortCapacity"] = st.sortCapacity;
     if (!st.lastError.empty()) j["lastError"] = st.lastError;
     j["list"] = nlohmann::json::array();
     for (const vfx::InstanceStat& s : st.list)

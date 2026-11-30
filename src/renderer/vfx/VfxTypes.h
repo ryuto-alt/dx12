@@ -90,5 +90,7 @@ enum class RenderKind : u8 { Sprite, Flipbook };
 enum class Fade : u8 { None, Linear, Quad, InOut };
 // ソフトパーティクルの式（W2-D1）。Linear は従来と同じ。Contrast = Lorach の contrast 関数、Sphere = 粒子を球とみなした見かけの厚み
 enum class SoftMode : u8 { Linear, Contrast, Sphere };
+// 描画の並べ方（W2-D2）。Auto = alpha は ViewDepth、additive は None。ViewDepth / ViewDistance / OldestFirst はソート済みの 1 回の描画へ入る
+enum class SortMode : u8 { Auto, ViewDepth, ViewDistance, OldestFirst, None };
 
 } // namespace dx12e::vfx

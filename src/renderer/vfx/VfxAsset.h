@@ -56,6 +56,8 @@ struct RenderDesc
     SoftMode softMode = SoftMode::Linear;   // W2-D1: linear（既定。従来の式）/ contrast / sphere
     float softContrast = 2.0f;   // contrast の指数 p（0.1..16）
     float nearFadeStart = 0.1f, nearFadeLen = 0.3f;   // カメラに近い粒子を薄くする: ビュー深度が start で 0、start+len で 1（m。len 0 は段）。正射では効かない
+    SortMode sort = SortMode::Auto;   // W2-D2: auto（alpha は viewDepth、additive は none）/ viewDepth / viewDistance / oldestFirst / none
+    u32   sortPriority = 8;           // 0..15。大きいほど後に描く（手前に乗る）。深度より優先
     float intensity    = 1.0f;   // 色の倍率（HDR）
     float stretch      = 0.0f;   // 速度方向への伸ばし（0 で伸ばさない）
     // フリップブック（BD7）。kind=flipbook のとき使う。texture = 炎族 / RLU / 色のアトラス。

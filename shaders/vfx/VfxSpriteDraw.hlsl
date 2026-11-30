@@ -7,6 +7,7 @@
 #define UNO_VFX_NO_OPS
 #include "VfxCommon.hlsli"
 #include "VfxSixWay.hlsli"
+#include "VfxDrawCommon.hlsli"
 
 cbuffer DrawCB : register(b0)
 {
@@ -44,19 +45,6 @@ struct VSOut
     nointerpolation float  ft     : TEXCOORD5;   // 補間の t
     nointerpolation float  sizeW  : TEXCOORD6;   // 四角形の半寸法（m。sphere モード用）
 };
-
-static const float2 kCorners[6] = {
-    float2(-1, -1), float2(1, -1), float2(1, 1),
-    float2(-1, -1), float2(1,  1), float2(-1, 1)
-};
-
-float FadeCurve(float t, uint mode)
-{
-    if (mode == 1) return 1.0 - t;
-    if (mode == 2) return (1.0 - t) * (1.0 - t);
-    if (mode == 3) return smoothstep(0.0, 0.1, t) * (1.0 - t);
-    return 1.0;
-}
 
 VSOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID)
 {
@@ -121,29 +109,6 @@ VSOut VSMain(uint vid : SV_VertexID, uint iid : SV_InstanceID)
     o.frames = uint2(pick.a, pick.b);
     o.ft = pick.t;
     return o;
-}
-
-// W2-D1: ソートの前段のソフトパーティクルの式（D2 で VfxDrawCommon.hlsli へ移す）。x = 深度の差 / softDistance（0..1）
-float SoftContrast(float x, float p)
-{
-    const float m = x > 0.5 ? 1.0 - x : x;
-    const float f = 0.5 * pow(saturate(2.0 * m), p);   // Lorach の contrast 関数（x < 0.5 側を、x > 0.5 へ鏡映）
-    return x > 0.5 ? 1.0 - f : f;
-}
-// sphere: 粒子を半径 r（四角形の半寸法）の球とみなす。c = 四角形の中心からの正規化した位置（|c| < 1）。zc = 四角形の線形深度、zs = 面の線形深度
-float SoftSphere(float r, float2 c, float zc, float zs, float nearZ)
-{
-    const float d2 = dot(c, c);
-    const float T = 2.0 * r * sqrt(max(0.0, 1.0 - d2));
-    if (T <= 1e-6) return 1.0;
-    const float vis = clamp(min(zs, zc + 0.5 * T) - max(nearZ, zc - 0.5 * T), 0.0, T);
-    return vis / T;
-}
-
-float RootFadeV(float v, float fade)
-{
-    if (fade <= 0.0) return 1.0;
-    return smoothstep(0.0, fade, 1.0 - v);   // VfxFlipbook.h の RootFade と同じ
 }
 
 float4 PSMain(VSOut i) : SV_Target
