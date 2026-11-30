@@ -631,8 +631,15 @@ DWORD WINAPI SplashThread(LPVOID)
         gHandoffStats.vramAfterMb = after;
     };
     // 飛行窓を作る: 窓（作ってから 1 枚目を描くまで表示しない）→ 2 本目のスワップチェーン → DComp の 2 つ目のターゲット。失敗したら何も残さず false
-    auto createFlight = [&](const sp::handoff::LogoBox& target) -> bool {
-        fl.rect = sp::handoff::FlightWindowRect(hStart, target);
+    // 余白を 48px 足して、目標の小さな補正は窓の中に収める。収まらない補正は飛行中に窓を作り直す（grow = 古い窓との和）
+    auto createFlight = [&](const sp::handoff::LogoBox& target, const sp::handoff::IRect* grow = nullptr) -> bool {
+        fl.rect = sp::handoff::FlightWindowRect(hStart, target, sp::handoff::kFlightMarginPx + 48.0);
+        if (grow)
+        {
+            const int x0 = std::min(fl.rect.x, grow->x), y0 = std::min(fl.rect.y, grow->y);
+            const int x1 = std::max(fl.rect.x + fl.rect.w, grow->x + grow->w), y1 = std::max(fl.rect.y + fl.rect.h, grow->y + grow->h);
+            fl.rect.x = x0; fl.rect.y = y0; fl.rect.w = x1 - x0; fl.rect.h = y1 - y0;
+        }
         if (!sp::handoff::FlightWindowFits(fl.rect)) return false;
         static std::atomic<bool> classDone{false};
         if (!classDone.exchange(true))
@@ -855,6 +862,24 @@ DWORD WINAPI SplashThread(LPVOID)
                     hdrv.ForceDegrade();
                     ho = hdrv.Update(in);
                     ho.swapToNoPing = swapNoPing;
+                }
+            }
+            // 飛行中に目標が補正され、目標の箱が窓からはみ出すなら、窓を広げて作り直す（U の切れ・消えを防ぐ）。広げられなければ縮退
+            if (fl.live && !fl.failed && ho.phase != -1 && hdrv.Traj().Retargets() > 0)
+            {
+                const sp::handoff::LogoBox& t = in.target;
+                const double m = sp::handoff::kFlightMarginPx;
+                if (t.x - m < fl.rect.x || t.y - m < fl.rect.y || t.x + t.sz + m > fl.rect.x + fl.rect.w || t.y + t.sz + m > fl.rect.y + fl.rect.h)
+                {
+                    const sp::handoff::IRect old = fl.rect;
+                    closeFlight();
+                    fl.shown = false;
+                    if (!createFlight(t, &old))
+                    {
+                        fl.failed = true;
+                        hdrv.ForceDegrade();
+                        ho = hdrv.Update(in);
+                    }
                 }
             }
             if (audioLive)

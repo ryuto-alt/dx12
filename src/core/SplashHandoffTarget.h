@@ -31,6 +31,7 @@ struct Tracking
     HWND hwnd = nullptr;
     HandoffTarget last{};
     int frames = 0;
+    int settledFrame = -1;   // 窓が出て、ImGui のビューポートが実クライアント位置に追いついた最初のフレーム
 };
 inline Tracking& State()
 {
@@ -81,6 +82,7 @@ inline void PublishHandoffTarget(HWND hwnd, bool launcher)
     t.hwnd = hwnd;
     t.last = tg;
     t.frames = 0;
+    t.settledFrame = -1;
 }
 
 // 毎フレーム（メインスレッド。PumpMainThread のあと）。飛行が終わる（phase >= 2）か、縮退（-1）か、起動画面が無くなったら止める。
@@ -93,6 +95,21 @@ inline void TrackHandoffTarget()
     {
         t.active = false;
         return;
+    }
+    // 窓が出た直後は、ImGui がまだ新しい大きさで 1 フレームも描いていない（LogoRectScreen は隠れていた間の古い値）。
+    // ビューポートが実クライアント位置に追いつき、そこからさらに 1 フレーム描くまでは、作業領域からの推定値を保つ
+    if (t.hwnd && IsWindowVisible(t.hwnd) && ImGui::GetCurrentContext())
+    {
+        if (t.settledFrame < 0)
+        {
+            POINT o{ 0, 0 };
+            ClientToScreen(t.hwnd, &o);
+            const ImGuiViewport* vp = ImGui::GetMainViewport();
+            if (vp && std::fabs(vp->Pos.x - static_cast<float>(o.x)) < 1.5f && std::fabs(vp->Pos.y - static_cast<float>(o.y)) < 1.5f)
+                t.settledFrame = ImGui::GetFrameCount();
+            return;
+        }
+        if (ImGui::GetFrameCount() <= t.settledFrame + 1) return;
     }
     HandoffTarget tg;
     if (!handoff_host::ReadTarget(t.hwnd, t.launcher, tg) || handoff_host::Same(tg, t.last)) return;
