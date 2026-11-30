@@ -206,7 +206,9 @@ int main()
         Check(gms2.find("_V2_PS.cso") != std::string::npos, "V2 のグラフ材質の pak キー（_V2_PS.cso）が無い");
         Check(gms2.find("job.rev = rev;") != std::string::npos, "BakeForBuild が V2 のジョブを作っていない");
         const std::string pipe2 = ReadFile("src/core/ApplicationPipeline.cpp");
-        Check(pipe2.find("WarnReloadAtV2") == std::string::npos, "V2 のホットリロードの警告（WarnReloadAtV2）が残っている");
+        // 水・植生・VG の V2 は未登録（主の裁定待ち）なので、狭めた警告（それらが V2 の PSO を持つときだけ）が残っていること。
+        Check(pipe2.find("WarnReloadAtV2(int w, int f, int v)") != std::string::npos, "水・植生・VG 用の狭めた警告（WarnReloadAtV2）が無い");
+        Check(pipe2.find("ForwardV2_PS / ForwardPhysV2") == std::string::npos, "警告が登録済みの V2 の .cso まで名指ししている");
     }
 
     // ForwardGraph: rev=1 のキーを変えない
