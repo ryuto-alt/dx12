@@ -1567,6 +1567,14 @@ if(MSVC)
     target_compile_definitions(CsmCacheTests PRIVATE ${DX12_COMPILE_DEFS})
 endif()
 add_test(NAME CsmCacheTests COMMAND CsmCacheTests)
+# W2-C7 LS-05a: フォグ V2 の位相関数（HG + Draine の球面積分 = 1 ± 1e-3）/ 均質媒質の閉形式 / 時間フィルタの係数。GPU 不要。
+add_executable(FogV2MathTests fog_v2_math_test.cpp)
+target_include_directories(FogV2MathTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(FogV2MathTests PRIVATE ${DX12_COMPILE_OPTIONS} /utf-8)
+    target_compile_definitions(FogV2MathTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME FogV2MathTests COMMAND FogV2MathTests)
 # C4: ルックデブの純関数テスト（node --test）と、gen_scenes.mjs の出力が assets/scenes と一致するかの確認。
 # node が無い環境は黙って省かず、必ず失敗するテストとして登録する（cmake -E false は終了コード 1）。
 find_program(DX12_NODE_EXE_C node)

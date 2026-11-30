@@ -521,14 +521,24 @@ const std::vector<ShaderSource>& BuildRegistry()
         {
             // 散乱ライティング + 時間再投影 compute。ClusterCommon.hlsli はクラスタライトの散乱で使う。
             "fog/FogScatter.hlsl",
-            { { L"FogScatter_CS.cso", L"CSScatter", L"cs_6_0" } },
-            { "fog/FogCommon.hlsli", "forward/ClusterCommon.hlsli" },
+            { { L"FogScatter_CS.cso", L"CSScatter", L"cs_6_0" },
+              { L"FogScatterV2_CS.cso", L"CSScatter", L"cs_6_6", L"UNO_FOG_V2=1" } },   // W2-C7（lane_c.cmake と同期）
+            { "fog/FogCommon.hlsli", "forward/ClusterCommon.hlsli", "fog/FogV2.hlsli",
+              "atmosphere/AtmosphereCommon.hlsli", "ddgi/DdgiCommon.hlsli" },
         },
         {
             // Z 方向の解析積分 compute。
             "fog/FogIntegrate.hlsl",
-            { { L"FogIntegrate_CS.cso", L"CSIntegrate", L"cs_6_0" } },
-            { "fog/FogCommon.hlsli" },
+            { { L"FogIntegrate_CS.cso", L"CSIntegrate", L"cs_6_0" },
+              { L"FogTemporalV2_CS.cso", L"CSTemporal", L"cs_6_6", L"UNO_FOG_V2=1" },    // W2-C7
+              { L"FogIntegrateV2_CS.cso", L"CSIntegrate", L"cs_6_6", L"UNO_FOG_V2=1" } },
+            { "fog/FogCommon.hlsli", "fog/FogV2.hlsli", "atmosphere/AtmosphereCommon.hlsli", "ddgi/DdgiCommon.hlsli" },
+        },
+        {
+            // W2-C7: 空キューブの SH L1 の射影（V2 だけ）。
+            "fog/FogSkySh.hlsl",
+            { { L"FogSkyShV2_CS.cso", L"CSSkySh", L"cs_6_6", L"UNO_FOG_V2=1" } },
+            { "fog/FogCommon.hlsli", "fog/FogV2.hlsli", "atmosphere/AtmosphereCommon.hlsli", "ddgi/DdgiCommon.hlsli" },
         },
         {
             // シーン RT への合成（フルスクリーン三角形）。

@@ -26,6 +26,11 @@ uno_shader(NAME WaterSurfaceV2_PS     FILE water/WaterSurface.hlsl ENTRY PSMain 
 uno_shader(NAME WaterSurfacePhysV2_PS FILE water/WaterSurface.hlsl ENTRY PSMain PROFILE ps_6_0 DEFINES UNO_PHYSICAL_LIGHTS=1 UNO_SHADING_V2=1 NEW)
 uno_shader(NAME WaterUnderV2_PS       FILE water/WaterUnder.hlsl ENTRY PSUnder PROFILE ps_6_0 DEFINES UNO_SHADING_V2=1 NEW)
 uno_shader(NAME WaterUnderPhysV2_PS   FILE water/WaterUnder.hlsl ENTRY PSUnder PROFILE ps_6_0 DEFINES UNO_PHYSICAL_LIGHTS=1 UNO_SHADING_V2=1 NEW)
+# フォグ V2（W2-C7 LS-05a。volumetricFog.version=2 のときだけ使う。cs_6_6 = バインドレス）
+uno_shader(NAME FogScatterV2_CS    FILE fog/FogScatter.hlsl  ENTRY CSScatter   PROFILE cs_6_6 DEFINES UNO_FOG_V2=1 NEW)
+uno_shader(NAME FogTemporalV2_CS   FILE fog/FogIntegrate.hlsl ENTRY CSTemporal  PROFILE cs_6_6 DEFINES UNO_FOG_V2=1 NEW)
+uno_shader(NAME FogIntegrateV2_CS  FILE fog/FogIntegrate.hlsl ENTRY CSIntegrate PROFILE cs_6_6 DEFINES UNO_FOG_V2=1 NEW)
+uno_shader(NAME FogSkyShV2_CS      FILE fog/FogSkySh.hlsl    ENTRY CSSkySh     PROFILE cs_6_6 DEFINES UNO_FOG_V2=1 NEW)
 # ==== lane-C:shaders end ====
 
 # ==== lane-C:cf begin ====

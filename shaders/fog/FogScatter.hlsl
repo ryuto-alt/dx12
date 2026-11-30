@@ -8,6 +8,133 @@
 //   extinction を時間積分するほうがよい」。よって時間ブレンドは (scattering, extinction) に対して行い、
 //   transmittance は最後の積分パス（FogIntegrate.hlsl）で計算する。
 
+#ifdef UNO_FOG_V2
+// ===========================================================================
+// W2-C7 LS-05a: V2（FogScatterV2_CS。cs_6_6・バインドレス）。注入と散乱を 1 パスにする（媒質の 3D テクスチャは無い）。
+//   現在の値だけを書く（時間フィルタは FogIntegrate.hlsl の CSTemporal）。ジッタ・環境散乱・太陽（大気の色 / 雲の影 / 静的層 + 動的 CSM）・
+//   局所光（V1 と同じクラスタ参照・HG + Draine の位相関数）。
+// ===========================================================================
+#include "FogCommon.hlsli"
+#include "../forward/ClusterCommon.hlsli"
+#include "FogV2.hlsli"
+
+float FogV2SampleSpotShadow(int idx, float3 worldPos)
+{
+    float4 clip = mul(float4(worldPos, 1.0), gSpotShadowMatrix[idx]);
+    if (clip.w <= 0.0) return 1.0;
+    float3 ndc = clip.xyz / clip.w;
+    float2 uv  = ndc.xy * 0.5 + 0.5;
+    uv.y = 1.0 - uv.y;
+    if (any(uv < 0.0) || any(uv > 1.0)) return 1.0;
+    Texture2DArray<float> spot = ResourceDescriptorHeap[gV2IdxA.w];
+    return spot.SampleCmpLevelZero(g_fogShadowSamp, float3(uv, (float)idx), ndc.z - gShadowParams.y);
+}
+
+float FogV2SamplePointShadow(int idx, float3 fromLight, float range)
+{
+    float dist = max(max(abs(fromLight.x), abs(fromLight.y)), abs(fromLight.z));
+    float n = gProjParams.w;
+    float f = max(range, n + 0.01);
+    float current = (f / (f - n)) - (f * n) / (f - n) / max(dist, 0.0001) - gShadowParams.y;
+    TextureCubeArray<float> pt = ResourceDescriptorHeap[gV2IdxA.w + 1];
+    return pt.SampleCmpLevelZero(g_fogShadowSamp, float4(fromLight, (float)idx), current);
+}
+
+[numthreads(8, 8, 1)]
+void CSScatter(uint3 tid : SV_DispatchThreadID)
+{
+    if (any(tid >= uint3(FROXEL_X, FROXEL_Y, gV2Dims.x))) return;
+    if ((gV2Dims.z & (FOGV2_FLAG_ATMOS | FOGV2_FLAG_CLOUD)) != 0u) AtLoadParams();
+
+    // --- ジッタ: STBN（z）+ R2 列（xy）/ そうでなければ V1 と同じ Halton（CPU が gJitter へ詰める。時間再投影 OFF なら 0）---
+    float3 jit = gJitter.xyz;
+    if ((gV2Dims.z & FOGV2_FLAG_STBN) != 0u && gV2IdxB.y != FOG_V2_NONE)
+    {
+        Texture2DArray<float> stbn = ResourceDescriptorHeap[gV2IdxB.y];
+        const float n = stbn.Load(int4(int(tid.x & 63u), int(tid.y & 63u), int(gV2Dims.y & 31u), 0));
+        const float2 r2 = frac(float(gV2Dims.y) * float2(0.7548776662, 0.5698402910));
+        jit = float3(r2.x - 0.5, r2.y - 0.5, n - 0.5);
+    }
+
+    const float3 vp = FogV2FroxelToViewPos(float3(tid) + 0.5 + jit);
+    const float3 wp = FogViewToWorld(vp);
+
+    // --- 媒質（高さフォグ。局所ボリューム（C8）が入ったらここへ足す）---
+    const float h      = max(0.0, wp.y - gMisc.x);
+    const float sigmaT = max(gDensity * exp(-h * gHeightFalloff), 0.0);
+    const float3 sigmaS = sigmaT * gAlbedo;
+
+    const float3 toCam = gCameraPos - wp;
+    const float3 V = (dot(toCam, toCam) > 1e-10) ? normalize(toCam) : float3(0.0, 0.0, 1.0);
+
+    float3 inscatter = FogV2Ambient(wp, V);
+
+    // --- 太陽 ---
+    {
+        const float3 L = normalize(-gSunDir);
+        float shadow = FogV2SunShadow(wp, vp.z);
+        shadow *= FogV2CloudShadow(wp);
+        const float3 tint = FogV2SunTint(wp, L);
+        const float  phase = FogV2Phase(dot(-V, L));
+        inscatter += gSunColor * tint * gMisc.w * shadow * phase;
+    }
+
+    // --- 点光源 / スポット（V1 と同じクラスタ参照。位相関数だけ V2）---
+    if (gClusterGrid.w > 0.5)
+    {
+        StructuredBuffer<ClusterLight> lights = ResourceDescriptorHeap[gV2IdxA.z];
+        StructuredBuffer<uint>         lindex = ResourceDescriptorHeap[gV2IdxA.z + 1];
+        StructuredBuffer<uint>         lcount = ResourceDescriptorHeap[gV2IdxA.z + 2];
+        uint2 tile = (uint2)clamp(float2(tid.xy) / float2(FROXEL_X, FROXEL_Y) * gClusterGrid.xy,
+                                  float2(0.0, 0.0), gClusterGrid.xy - 1.0);
+        uint  slice = ClusterSliceFromViewZ(vp.z, gClusterParams.x, gClusterParams.z, gClusterParams.w, gClusterGrid.z);
+        uint  ci    = ClusterLinearIndex(tile.x, tile.y, slice, (uint)gClusterGrid.x, (uint)gClusterGrid.y);
+        uint  first = ci * (uint)gLightCounts.y;
+        uint  count = lcount[ci];
+
+        [loop]
+        for (uint k = 0; k < count; ++k)
+        {
+            ClusterLight Lt = lights[lindex[first + k]];
+            float3 d    = Lt.position - wp;
+            float  dist = length(d);
+            if (dist >= Lt.range) continue;
+            float3 Ldir = d / max(dist, 0.0001);
+
+            float att = saturate(1.0 - dist / Lt.range);
+            att *= att;
+            if (gLightCounts.z > 0.5)
+            {
+                const float srcR = max(Lt._pad, 0.5);
+                const float d2   = max(dist * dist, srcR * srcR);
+                const float xr   = dist / max(Lt.range, 1.0e-4);
+                const float win  = saturate(1.0 - xr * xr * xr * xr);
+                att = win * win / d2;
+            }
+            float3 radiance = Lt.color * att;
+
+            if (Lt.type > 0.5)
+            {
+                float cd   = dot(Lt.direction, -Ldir);
+                float cone = saturate((cd - Lt.cosOuter) / max(Lt.cosInner - Lt.cosOuter, 0.001));
+                cone *= cone;
+                if (cone <= 0.0) continue;
+                radiance *= cone;
+                if (Lt.shadowIndex >= 0.0) radiance *= FogV2SampleSpotShadow((int)Lt.shadowIndex, wp);
+            }
+            else
+            {
+                if (Lt.shadowIndex >= 0.0) radiance *= FogV2SamplePointShadow((int)Lt.shadowIndex, -d, Lt.range);
+            }
+            inscatter += radiance * FogV2Phase(dot(-V, Ldir));
+        }
+    }
+
+    RWTexture3D<float4> outScatter = ResourceDescriptorHeap[gV2Vol.x];
+    outScatter[tid] = float4(FogSanitize(inscatter * sigmaS), sigmaT);
+}
+
+#else   // ---- V1（従来。UNO_FOG_V2 が無い .cso は下だけを読む）----
 #define FOG_SCATTER 1
 #include "FogCommon.hlsli"
 #include "../forward/ClusterCommon.hlsli"
@@ -169,3 +296,5 @@ void CSScatter(uint3 tid : SV_DispatchThreadID)
 
     g_scatter[tid] = cur;
 }
+
+#endif // UNO_FOG_V2
