@@ -420,19 +420,24 @@ void AppAccess::CsmStaticCacheRecord(Application& app, ID3D12GraphicsCommandList
         o.center = d.center; o.radius = d.radius;
     }
     // GPU インスタンス群（境界が分からない）: 内容が変わったら静的層を作り直す
-    u64 gh = 1469598103934665603ull;
-    for (const GpuInstFrameGroup& g : app.m_gpuInst.frame)
+    //   moved は「前フレームから」だけなので、更新が描画より遅い群で true / false が交互になる。個々の物と同じ 120 フレームの
+    //   ヒステリシス（CsmStaticCache::UpdateGroups）を通し、静的な群の集合が変わったときだけ全面を作り直す。
+    static std::vector<CsmStaticCache::GroupIn> groupsIn;
+    static std::vector<u8> groupFlags;
+    groupsIn.resize(app.m_gpuInst.frame.size());
+    for (size_t i = 0; i < app.m_gpuInst.frame.size(); ++i)
     {
-        if (g.moved) continue;   // 動いている群は動的な物（静的層には描かない）。静止 → 動く / 動く → 静止の切り替わりでだけハッシュが変わる
-        gh = Fnv(gh, &g.guid, sizeof(g.guid));
-        gh = Fnv(gh, &g.count, sizeof(g.count));
-        gh = Fnv(gh, &g.groupWorld, sizeof(g.groupWorld));
+        const GpuInstFrameGroup& g = app.m_gpuInst.frame[i];
+        CsmStaticCache::GroupIn& o = groupsIn[i];
+        o.key = Fnv(Fnv(1469598103934665603ull, &g.e, sizeof(g.e)), &g.guid, sizeof(g.guid));
+        u64 h = Fnv(1469598103934665603ull, &g.guid, sizeof(g.guid));
+        h = Fnv(h, &g.count, sizeof(g.count));
+        h = Fnv(h, &g.groupWorld, sizeof(g.groupWorld));
         const void* sp = g.set.get();
-        gh = Fnv(gh, &sp, sizeof(sp));
+        o.contentHash = Fnv(h, &sp, sizeof(sp));
+        o.moved = g.moved;
     }
-    static u64 s_groupHash = 0;
-    const bool groupChanged = (gh != s_groupHash);
-    s_groupHash = gh;
+    const bool groupChanged = cache->UpdateGroups(frame, groupsIn, groupFlags);
     cache->UpdateItems(frame, items, flags, groupChanged);
 
     static std::vector<CsmStaticCache::Work> work;

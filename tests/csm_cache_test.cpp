@@ -156,6 +156,19 @@ void TestMisc()
     CHECK(cc::PickFullRedrawCascade(0, 0) == cc::kCascades, "待ちが無ければ無し");
     CHECK(cc::PickFullRedrawCascade(0b110, 0) == 1 && cc::PickFullRedrawCascade(0b110, 2) == 2 && cc::PickFullRedrawCascade(0b001, 5) == 0, "1 フレームに 1 本・先頭を回す");
     CHECK(!cc::IsStaticCaster(true, 119) && cc::IsStaticCaster(true, 120) && !cc::IsStaticCaster(false, 9999), "120 フレームで静的");
+    CHECK(!cc::IsStaticGroup(true, 9999) && !cc::IsStaticGroup(false, 119) && cc::IsStaticGroup(false, 120), "群も 120 フレームのヒステリシス（moved の交互では静的にならない）");
+    // 固定ステップ更新の群: moved が 1 フレームおきに true/false。false の側でも since < 120 なので静的にならない
+    {
+        u32 since = 0; bool everStatic = false;
+        for (u32 f = 0; f < 600; ++f)
+        {
+            const bool moved = (f % 2) == 0;
+            since = moved ? 0 : since + 1;
+            everStatic = everStatic || cc::IsStaticGroup(moved, since);
+        }
+        CHECK(!everStatic, "低レートで更新される群は静的層へ入らない");
+    }
+    CHECK(cc::EpicRollingDue(0.3f, 10, false, cc::kSunStepDegrees) && !cc::EpicRollingDue(0.2f, 10, false, cc::kSunStepDegrees), "High の段階更新は 0.25° ごと");
     auto r = cc::SphereToTexelRect(10.0f, 20.0f, 3.0f);
     CHECK(r.x0 <= 7 && r.x1 >= 13 && r.y0 <= 17 && r.y1 >= 23, "球の矩形は保守的");
     std::vector<cc::Piece> out;

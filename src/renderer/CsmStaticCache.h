@@ -96,6 +96,12 @@ public:
     void SetCascade(u32 c, const DirectX::XMFLOAT3& centerWorld, f32 radius);
     // 描画物。静的か否かの判定（120 フレーム）と、出入りの矩形の汚しを行う。outStatic[i] = items[i] が静的層にいるか。
     void UpdateItems(u32 frame, const std::vector<ItemIn>& items, std::vector<u8>& outStatic, bool groupsHashChanged);
+    // GPU インスタンス群。moved が true / false を行き来する群（描画より遅い更新）でも静的層へ混ざらないよう、
+    // 個々の物と同じ 120 フレームのヒステリシスを通す。outStatic[i] = groups[i] が静的層にいるか。
+    // 戻り値 = 静的な群の集合（鍵 + 内容のハッシュ）が前フレームから変わったか（UpdateItems の groupsHashChanged へ渡す）。
+    struct GroupIn { u64 key = 0; u64 contentHash = 0; bool moved = false; };
+    bool UpdateGroups(u32 frame, const std::vector<GroupIn>& groups, std::vector<u8>& outStatic);
+    const std::vector<u8>& StaticGroupFlags() const { return m_groupFlags; }
     // このフレームに描き直す片を集める（全面は 1 フレームに 1 カスケード）。集めた分は描いたものとして状態を進める。
     void CollectWork(u32 frame, std::vector<Work>& out);
 
@@ -179,6 +185,10 @@ private:
     Cascade m_cas[csmcache::kCascades];
     std::unordered_map<u64, Entry> m_entries;
     std::vector<u8> m_staticFlags;
+    struct GroupEntry { u64 contentHash = 0; i64 lastChange = 0; u32 seen = 0; };
+    std::unordered_map<u64, GroupEntry> m_groups;
+    std::vector<u8> m_groupFlags;
+    u64 m_groupSetHash = 0;
     PassOverride m_override;
     Stats m_stats;
     // 読む側の視点（RefreshView が値を詰める。viewProj / wrapOffset は m_matrices / m_wrap を指す）

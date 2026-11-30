@@ -86,6 +86,7 @@ void CsmStaticCache::Release(DescriptorHeap* srvHeap)
     m_haveState = false;
     m_entries.clear();
     m_staticFlags.clear();
+    m_groups.clear(); m_groupFlags.clear(); m_groupSetHash = 0;
     for (auto& c : m_cas) c = Cascade{};
 }
 
@@ -136,7 +137,9 @@ Invalidate CsmStaticCache::BeginFrame(u32 frame, int sceneGen, const DirectX::XM
     in.lightPrev = m_lightDir; in.lightNow = ld;
     in.sunContinuous = sunContinuous;
     // Epic の静的層の走る太陽: 光の方向では全面を無効化せず、古い内容を有効のまま持って 4 フレーム以上かけて描き直す
-    const bool rolling = (m_mode == kModeEpic) && sunContinuous;
+    //   High（C6 が読む 4096）も同じ: 0.25° ごとの段階更新を、全カスケード一斉の無効化ではなく 1 フレーム 1 カスケードの償却で行い、
+    //   描き直しの間も古い内容を有効のまま持つ（無効化の瞬間に静的層が全部消えて 4096x3 を一度に描く山を作らない）。
+    const bool rolling = sunContinuous;
     if (rolling) in.lightNow = in.lightPrev;
     Invalidate why = Invalidate::None;
     if (!freeze) why = DecideInvalidate(in);
@@ -158,7 +161,8 @@ Invalidate CsmStaticCache::BeginFrame(u32 frame, int sceneGen, const DirectX::XM
     {
         bool anyPending = false;
         for (const auto& k : m_cas) if (k.havePlace && k.pendingFull) anyPending = true;
-        if (EpicRollingDue(AngleDegrees(m_lightDir, ld), frame - m_lastRefreshFrame, anyPending))
+        if (EpicRollingDue(AngleDegrees(m_lightDir, ld), frame - m_lastRefreshFrame, anyPending,
+                           m_mode == kModeHigh ? kSunStepDegrees : kLightDirDegrees))
             StartRollingRefresh(frame, ld);
     }
     m_haveState = true;
@@ -387,6 +391,41 @@ void CsmStaticCache::UpdateItems(u32 frame, const std::vector<ItemIn>& items, st
     m_stats.staticItems = staticCount;
     m_staticFlags = outStatic;
     for (u32 c = 0; c < kCascades; ++c) FlushDirty(c);
+}
+
+bool CsmStaticCache::UpdateGroups(u32 frame, const std::vector<GroupIn>& groups, std::vector<u8>& outStatic)
+{
+    outStatic.assign(groups.size(), 0);
+    if (!Created()) { m_groupFlags.clear(); m_groupSetHash = 0; return false; }
+    if (m_frozen)
+    {
+        if (m_groupFlags.size() == groups.size()) outStatic = m_groupFlags;
+        return false;
+    }
+    u64 setHash = 0;
+    for (size_t i = 0; i < groups.size(); ++i)
+    {
+        const GroupIn& g = groups[i];
+        auto ins = m_groups.try_emplace(g.key);
+        GroupEntry& e = ins.first->second;
+        if (ins.second || e.contentHash != g.contentHash) { e.contentHash = g.contentHash; e.lastChange = static_cast<i64>(frame); }
+        if (g.moved) e.lastChange = static_cast<i64>(frame);
+        e.seen = frame + 1;
+        const u32 since = static_cast<u32>((std::max)(static_cast<i64>(0), static_cast<i64>(frame) - e.lastChange));
+        if (IsStaticGroup(g.moved, since))
+        {
+            outStatic[i] = 1;
+            u64 h = (g.key * 0x9E3779B97F4A7C15ull) ^ (g.contentHash + 0x632BE59BD9B4E019ull);
+            h ^= h >> 29; h *= 0xBF58476D1CE4E5B9ull; h ^= h >> 32;
+            setHash += h;   // 順序に依らない集合のハッシュ
+        }
+    }
+    for (auto it = m_groups.begin(); it != m_groups.end();)
+        it = (it->second.seen != frame + 1) ? m_groups.erase(it) : std::next(it);
+    const bool changed = (setHash != m_groupSetHash);
+    m_groupSetHash = setHash;
+    m_groupFlags = outStatic;
+    return changed;
 }
 
 void CsmStaticCache::CollectWork(u32 frame, std::vector<Work>& out)

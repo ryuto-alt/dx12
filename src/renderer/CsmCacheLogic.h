@@ -105,9 +105,10 @@ inline Invalidate DecideInvalidate(const InvalidateInputs& in)
 
 // Epic の静的層で走る太陽（sunMode=1）のときの全面の更新の開始条件。前の内容は読まれ続けるので、新しい内容が全部描けるまで古い内容を有効のまま持つ。
 // 光の方向が閾値を超えて動き、前の更新が終わっていて（待ちが無い）、前の開始から kEpicFullPeriod フレーム以上たっていること。
-inline bool EpicRollingDue(f32 angleDegrees, u32 framesSinceLastStart, bool anyPending)
+//   High（段階更新）は thresholdDegrees = kSunStepDegrees（0.25°）、Epic は既定の 0.03°。
+inline bool EpicRollingDue(f32 angleDegrees, u32 framesSinceLastStart, bool anyPending, f32 thresholdDegrees = kLightDirDegrees)
 {
-    return angleDegrees > kLightDirDegrees && !anyPending && framesSinceLastStart >= kEpicFullPeriod;
+    return angleDegrees > thresholdDegrees && !anyPending && framesSinceLastStart >= kEpicFullPeriod;
 }
 
 // 動的カスケードの球の半径（now）が、保存した半径（cached）の窓に収まるか。広がったら無効化。極端に縮んだときも（無駄なので）無効化。
@@ -351,6 +352,13 @@ inline u32 PickFullRedrawCascade(u32 pendingMask, u32 frame)
 inline bool IsStaticCaster(bool staticOpaque, u32 framesSinceMoved)
 {
     return staticOpaque && framesSinceMoved >= kStaticAfterFrames;
+}
+// GPU インスタンス群の振り分け。moved は「前フレームから動いた」だけなので、描画より遅い更新（固定ステップの物理など）で
+// moved が true / false を行き来しても静的に混ざらないよう、個々の物と同じ 120 フレームのヒステリシスを通す。
+// framesSinceChange = moved が最後に true だった、またはワールド / 内容のハッシュが最後に変わってからのフレーム数。
+inline bool IsStaticGroup(bool movedNow, u32 framesSinceChange)
+{
+    return !movedNow && framesSinceChange >= kStaticAfterFrames;
 }
 
 } // namespace dx12e::csmcache

@@ -2510,10 +2510,15 @@ void Application::RenderDepthOnlyScene(DirectX::XMMATRIX viewProj, PipelineState
             GpuInstDrawDepth(viewProj, instPsoForGpu, frameIndex, lodBias, cascadeTexelWorld, velocityMode, prevViewProj, jitterNdc);
         else
         {
-            const bool wantMoved = (csmFilter == CsmFilter::ExcludeStatic);
+            // 群が静的層にいるか = CsmStaticCache::UpdateGroups の 120 フレームのヒステリシスの結果（moved 単体では見ない）
+            const bool wantStaticGroups = (csmFilter == CsmFilter::StaticOnly);
+            const std::vector<u8>& gflags = csmc->StaticGroupFlags();
             std::vector<GpuInstFrameGroup> picked;
-            for (const GpuInstFrameGroup& g : m_gpuInst.frame)
-                if (g.moved == wantMoved) picked.push_back(g);
+            for (size_t gi = 0; gi < m_gpuInst.frame.size(); ++gi)
+            {
+                const bool st = gi < gflags.size() && gflags[gi] != 0;
+                if (st == wantStaticGroups) picked.push_back(m_gpuInst.frame[gi]);
+            }
             if (!picked.empty())
             {
                 m_gpuInst.frame.swap(picked);
