@@ -68,6 +68,7 @@ public:
         u32 eligibleItems = 0;
         u32 lastFramePieces = 0;
         u64 lastFrameTexels = 0;
+        u64 rollingRefreshes = 0;       // Epic の走る太陽: 全面の更新（古い内容を有効のまま）の開始回数
         u32 lastFrameStaticDraws = 0;   // 静的層の描画で積んだドロー数（Application が書く）
     };
 
@@ -104,6 +105,8 @@ public:
     void RefreshView(D3D12_GPU_DESCRIPTOR_HANDLE srvGpu);
     bool CascadeValid(u32 c) const { return c < csmcache::kCascades && m_cas[c].valid; }
     u32  ValidMask() const;
+    // 読む側用（RenderStageHooks.h の形を変えないため、validMask と窓のオフセットはここから取る）。cascades 本。xy = 窓の相対 UV に足して frac する量。
+    const DirectX::XMFLOAT4* WrapOffsets() const { return m_wrap; }
 
     PassOverride& Override() { return m_override; }
     const PassOverride& Override() const { return m_override; }
@@ -129,6 +132,10 @@ private:
         f32  radius = 0.0f, texel = 0.0f;
         csmcache::Int2 origin;
         DirectX::XMFLOAT4X4 viewProj{};   // サンプル用（shift = origin）
+        // Epic の走る太陽: 全面の更新を待つ間も、古い内容（valid のまま）を古い行列 / 原点で読ませる
+        bool refreshing = false;
+        DirectX::XMFLOAT4X4 sampleViewProj{};
+        csmcache::Int2 sampleOrigin;
         std::vector<csmcache::Piece> pieces;       // スクロールの帯の待ち
         std::vector<csmcache::Piece> dirtyPieces;  // 物の出入りの矩形の待ち
         std::vector<csmcache::RectI> dirty;    // 汚れた矩形（ライト空間テクセル）
@@ -145,6 +152,8 @@ private:
     };
 
     void ResetAll(u32 frame);
+    void StartRollingRefresh(u32 frame, const DirectX::XMFLOAT3& newLightDir);
+    u32  m_lastRefreshFrame = 0;
     void RebuildMatrix(u32 c);
     csmcache::RectI SphereRect(u32 c, const DirectX::XMFLOAT3& center, f32 radius) const;
     void MarkDirty(const DirectX::XMFLOAT3& center, f32 radius);

@@ -290,10 +290,40 @@ void Append(Application& app, nlohmann::json& reply)
 // C5: 静的 CSM 層。
 //   Tick（フレーム外）: staticCacheMode / 解像度に合わせて層を作る・捨てる。D16 の動的 CSM の PSO（W1-C6 の Epic 構成）が使える間だけ作る。
 //   Record（フレーム内）: 描き直す片を CsmStaticCache が決め、ここが RenderDepthOnlyScene で描く。静的層を書くのはこの 2 か所だけ。
+namespace
+{
+// slot11 の t49 を、全フレームのテーブルへ書く（res = null なら HLSL の宣言と同じ型のヌル SRV に戻す）。
+// 呼ぶ側は GPU が止まっている（WaitIdle の後）こと。作成時と解放時だけ。毎フレーム録画の途中では書かない（静的な記述子のテーブルの規則）。
+void WriteCsmStaticT49(ClusteredLightCulling* cl, DescriptorHeap* heap, ID3D12Device* dev, ID3D12Resource* res)
+{
+    if (!cl || !cl->IsReady() || !heap || !dev) return;
+    constexpr u32 off = ClusterTableOffsetOf(49);
+    for (u32 f = 0; f < ClusteredLightCulling::kFrameCount; ++f)
+    {
+        const u32 block = cl->GetSrvTableIndex(f);
+        if (block == DescriptorHeap::kInvalidIndex) continue;
+        const D3D12_CPU_DESCRIPTOR_HANDLE dst = heap->GetCpuHandle(block + off);
+        if (!res) { ClusteredLightCulling::WriteDummySrv(dev, ClusterDummyKindAt(off), dst); continue; }
+        D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+        sv.Format = DXGI_FORMAT_R16_UNORM;
+        sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+        sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        sv.Texture2DArray.MipLevels = 1;
+        sv.Texture2DArray.ArraySize = csmcache::kCascades;
+        dev->CreateShaderResourceView(res, &sv, dst);
+    }
+}
+bool g_csmT49Written = false;   // t49 が実体を指している間 true
+}
+
 void AppAccess::CsmStaticCacheTick(Application& app)
 {
     if (!app.m_scene || !app.m_graphicsDevice || !app.m_srvHeap || !app.m_commandQueue) return;
     CsmStaticCache* cache = (app.m_backendExt && app.m_backendExt->csmCache) ? app.m_backendExt->csmCache.get() : nullptr;
+    const auto writeT49 = [&app](ID3D12Resource* r)
+    {
+        WriteCsmStaticT49(app.m_clusteredLighting.get(), app.m_srvHeap.get(), app.m_graphicsDevice->GetDevice(), r);
+    };
     const ShadowPcssSettings& pc = app.m_scene->GetShadowPcssSettings();
     const bool epicOk = app.m_backendExt && app.m_backendExt->epicCsm.active && app.m_backendExt->epicCsm.psosValid;
     const u32 wantMode = (pc.staticCacheMode != 0 && epicOk && app.m_scene->GetShadowsEnabled()) ? pc.staticCacheMode : 0u;
@@ -303,15 +333,33 @@ void AppAccess::CsmStaticCacheTick(Application& app)
         if (cache && cache->Created())
         {
             app.m_commandQueue->WaitIdle();
+            writeT49(nullptr);   // 解放の前にヌルへ戻す（解放済みのリソースを指す記述子を残さない）
+            g_csmT49Written = false;
             cache->Release(app.m_srvHeap.get());
             Logger::Info("CSM 静的層: 解放");
         }
         return;   // 既定（mode 0 かつ未作成）はここで何もしない
     }
-    if (cache && cache->Created() && cache->Mode() == wantMode && cache->Res() == wantRes) return;
+    if (cache && cache->Created() && cache->Mode() == wantMode && cache->Res() == wantRes)
+    {
+        // クラスタのテーブルが後から用意された場合の取りこぼし
+        if (!g_csmT49Written && app.m_clusteredLighting && app.m_clusteredLighting->IsReady())
+        {
+            app.m_commandQueue->WaitIdle();
+            writeT49(cache->Resource());
+            g_csmT49Written = true;
+        }
+        return;
+    }
     app.m_commandQueue->WaitIdle();   // 差し替える前に、前のフレームが読み終わっていること
+    if (g_csmT49Written) { writeT49(nullptr); g_csmT49Written = false; }   // 作り直す前にヌルへ戻す
     if (!app.m_backendExt->csmCache) app.m_backendExt->csmCache.reset(new CsmStaticCache());
-    app.m_backendExt->csmCache->Create(app.m_graphicsDevice->GetDevice(), app.m_srvHeap.get(), wantMode, wantRes);
+    if (app.m_backendExt->csmCache->Create(app.m_graphicsDevice->GetDevice(), app.m_srvHeap.get(), wantMode, wantRes) &&
+        app.m_clusteredLighting && app.m_clusteredLighting->IsReady())
+    {
+        writeT49(app.m_backendExt->csmCache->Resource());
+        g_csmT49Written = true;
+    }
 }
 
 namespace
@@ -375,6 +423,7 @@ void AppAccess::CsmStaticCacheRecord(Application& app, ID3D12GraphicsCommandList
     u64 gh = 1469598103934665603ull;
     for (const GpuInstFrameGroup& g : app.m_gpuInst.frame)
     {
+        if (g.moved) continue;   // 動いている群は動的な物（静的層には描かない）。静止 → 動く / 動く → 静止の切り替わりでだけハッシュが変わる
         gh = Fnv(gh, &g.guid, sizeof(g.guid));
         gh = Fnv(gh, &g.count, sizeof(g.count));
         gh = Fnv(gh, &g.groupWorld, sizeof(g.groupWorld));
@@ -426,23 +475,7 @@ void AppAccess::CsmStaticCacheRecord(Application& app, ID3D12GraphicsCommandList
         GpuMarker::End(cmd, app.m_gpuTimer.get(), GpuTimer::ShadowCsm);
     }
     cache->RefreshView(srvGpu);
-
-    // t49（slot11 の CsmStatic）へ今フレームのテーブルに SRV を書く（読む側のシェーダは C6 / LS-05 以降。書くだけなら絵は変わらない）
-    if (app.m_clusteredLighting && app.m_clusteredLighting->IsReady() && app.m_srvHeap)
-    {
-        const u32 block = app.m_clusteredLighting->GetSrvTableIndex(frameIndex);
-        if (block != DescriptorHeap::kInvalidIndex)
-        {
-            D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
-            sv.Format = DXGI_FORMAT_R16_UNORM;
-            sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
-            sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-            sv.Texture2DArray.MipLevels = 1;
-            sv.Texture2DArray.ArraySize = csmcache::kCascades;
-            app.m_graphicsDevice->GetDevice()->CreateShaderResourceView(cache->Resource(), &sv,
-                app.m_srvHeap->GetCpuHandle(block + ClusterTableOffsetOf(49)));
-        }
-    }
+    // t49 は作成時 / 解放時に CsmStaticCacheTick が全フレームのテーブルへ書く（録画中のテーブルは書き換えない）
 }
 
 nlohmann::json AppAccess::CsmStaticCacheStats(const Application& app)
@@ -465,6 +498,7 @@ nlohmann::json AppAccess::CsmStaticCacheStats(const Application& app)
     j["lastFramePieces"] = s.lastFramePieces;
     j["lastFrameTexels"] = s.lastFrameTexels;
     j["lastFrameStaticDraws"] = s.lastFrameStaticDraws;
+    j["rollingRefreshes"] = s.rollingRefreshes;
     j["lastInvalidate"] = csmcache::InvalidateName(s.lastInvalidate);
     nlohmann::json inv = nlohmann::json::object();
     for (size_t i = 1; i < static_cast<size_t>(csmcache::Invalidate::Count); ++i)

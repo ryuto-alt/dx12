@@ -149,6 +149,10 @@ void TestMisc()
         prev = w;
     }
     CHECK(cc::CrossfadeWeight(0) == 0.0f && cc::CrossfadeWeight(cc::kCrossfadeFrames) == 1.0f, "端点");
+    CHECK(cc::EpicRollingDue(0.05f, 10, false), "Epic の走る太陽: 閾値超・待ち無し・間隔十分で開始");
+    CHECK(!cc::EpicRollingDue(0.02f, 10, false), "Epic の走る太陽: 閾値内は開始しない");
+    CHECK(!cc::EpicRollingDue(0.05f, 10, true), "Epic の走る太陽: 前の更新の待ちがあるうちは開始しない");
+    CHECK(!cc::EpicRollingDue(0.05f, cc::kEpicFullPeriod - 1, false) && cc::EpicRollingDue(0.05f, cc::kEpicFullPeriod, false), "Epic の走る太陽: 4 フレームに償却");
     CHECK(cc::PickFullRedrawCascade(0, 0) == cc::kCascades, "待ちが無ければ無し");
     CHECK(cc::PickFullRedrawCascade(0b110, 0) == 1 && cc::PickFullRedrawCascade(0b110, 2) == 2 && cc::PickFullRedrawCascade(0b001, 5) == 0, "1 フレームに 1 本・先頭を回す");
     CHECK(!cc::IsStaticCaster(true, 119) && cc::IsStaticCaster(true, 120) && !cc::IsStaticCaster(false, 9999), "120 フレームで静的");

@@ -196,11 +196,7 @@ struct CsmStaticView
 {
     D3D12_GPU_DESCRIPTOR_HANDLE srv{};
     u32 res = 0, cascades = 0;
-    const DirectX::XMFLOAT4X4* viewProj = nullptr;   // cascades 本。各カスケードが「描かれたときの」光の行列（サンプル用。窓の原点つき・非転置）
-    // W2-C5: 追加。validMask = 全面を描き終えたカスケード（bit c）。wrapOffset[c].xy = 窓の相対 UV に足して frac する量（csmcache::WrapOffset）。
-    //   読む側は validMask の bit が立つカスケードだけ読み、窓の相対 UV が [0,1] の外なら読まない。
-    u32 validMask = 0;
-    const DirectX::XMFLOAT4* wrapOffset = nullptr;
+    const DirectX::XMFLOAT4X4* viewProj = nullptr;
 };
 // 半透明のライティング体積（VFX-05 → BD の VfxDraw。K9）。
 struct TranslucencyLightingView

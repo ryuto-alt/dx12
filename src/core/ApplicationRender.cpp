@@ -2503,8 +2503,25 @@ void Application::RenderDepthOnlyScene(DirectX::XMMATRIX viewProj, PipelineState
 
     // GPU 駆動のインスタンス群（4-3）: DrawItem へ展開しなかった群をこのパスの視錐台で GPU カリング → ExecuteIndirect。
     // ★RT が担当するぶん（静的な不透明 = IsRaytracedItem）は CSM から外す規則を、群にも同じに適用する（skipRtCovered）。
-    if (!m_gpuInst.frame.empty() && instPsoForGpu && !skipRtCovered && csmFilter != CsmFilter::ExcludeStatic)   // W2-C5: 群は静的層が持つ
-        GpuInstDrawDepth(viewProj, instPsoForGpu, frameIndex, lodBias, cascadeTexelWorld, velocityMode, prevViewProj, jitterNdc);
+    // W2-C5: 動いている群（moved）は動的な物として扱う。静的層の描き直し（StaticOnly）では描かず、動的 CSM が ExcludeStatic のときも描く。
+    if (!m_gpuInst.frame.empty() && instPsoForGpu && !skipRtCovered)
+    {
+        if (csmFilter == CsmFilter::All)
+            GpuInstDrawDepth(viewProj, instPsoForGpu, frameIndex, lodBias, cascadeTexelWorld, velocityMode, prevViewProj, jitterNdc);
+        else
+        {
+            const bool wantMoved = (csmFilter == CsmFilter::ExcludeStatic);
+            std::vector<GpuInstFrameGroup> picked;
+            for (const GpuInstFrameGroup& g : m_gpuInst.frame)
+                if (g.moved == wantMoved) picked.push_back(g);
+            if (!picked.empty())
+            {
+                m_gpuInst.frame.swap(picked);
+                GpuInstDrawDepth(viewProj, instPsoForGpu, frameIndex, lodBias, cascadeTexelWorld, velocityMode, prevViewProj, jitterNdc);
+                m_gpuInst.frame.swap(picked);
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -107,7 +107,7 @@ void CsmStaticCache::ResetAll(u32 frame)
 {
     for (auto& c : m_cas)
     {
-        c.valid = false; c.pendingFull = true; c.havePlace = false;
+        c.valid = false; c.pendingFull = true; c.havePlace = false; c.refreshing = false;
         c.pieces.clear(); c.dirtyPieces.clear(); c.dirty.clear(); c.pendingTexels = 0;
     }
     for (auto& e : m_entries) { e.second.inStatic = false; e.second.lastChange = static_cast<i64>(frame); }   // 作り直し。静的の判定は最初の走査でやり直す
@@ -135,6 +135,9 @@ Invalidate CsmStaticCache::BeginFrame(u32 frame, int sceneGen, const DirectX::XM
     in.scenePrev = m_sceneGen; in.sceneNow = sceneGen;
     in.lightPrev = m_lightDir; in.lightNow = ld;
     in.sunContinuous = sunContinuous;
+    // Epic の静的層の走る太陽: 光の方向では全面を無効化せず、古い内容を有効のまま持って 4 フレーム以上かけて描き直す
+    const bool rolling = (m_mode == kModeEpic) && sunContinuous;
+    if (rolling) in.lightNow = in.lightPrev;
     Invalidate why = Invalidate::None;
     if (!freeze) why = DecideInvalidate(in);
     const bool build = !m_haveState;
@@ -151,11 +154,40 @@ Invalidate CsmStaticCache::BeginFrame(u32 frame, int sceneGen, const DirectX::XM
             m_stats.lastInvalidate = why;
         }
     }
+    else if (rolling && !freeze)
+    {
+        bool anyPending = false;
+        for (const auto& k : m_cas) if (k.havePlace && k.pendingFull) anyPending = true;
+        if (EpicRollingDue(AngleDegrees(m_lightDir, ld), frame - m_lastRefreshFrame, anyPending))
+            StartRollingRefresh(frame, ld);
+    }
     m_haveState = true;
     m_sceneGen = sceneGen; m_modePrev = m_mode; m_resPrev = m_res;
     m_override = PassOverride{};
     m_stats.lastFramePieces = 0; m_stats.lastFrameTexels = 0;
     return why;
+}
+
+void CsmStaticCache::StartRollingRefresh(u32 frame, const DirectX::XMFLOAT3& newLightDir)
+{
+    m_lightDir = newLightDir;
+    m_basis = MakeBasis(newLightDir);
+    m_haveZ = false;   // Z の範囲は光の向きの座標なので、UpdateItems が新しい基底で決め直す
+    m_lastRefreshFrame = frame;
+    ++m_stats.rollingRefreshes;
+    for (auto& k : m_cas)
+    {
+        if (!k.havePlace) continue;
+        if (k.valid && !k.refreshing)
+        {
+            k.sampleViewProj = k.viewProj;   // 描き直しが終わるまで、古い内容を古い行列 / 原点で読ませる
+            k.sampleOrigin = k.origin;
+            k.refreshing = true;
+        }
+        k.havePlace = false;                 // 次の SetCascade が新しい基底で原点を置き直す
+        k.pendingFull = true;
+        k.pieces.clear(); k.dirtyPieces.clear(); k.dirty.clear(); k.pendingTexels = 0;
+    }
 }
 
 void CsmStaticCache::RebuildMatrix(u32 c)
@@ -190,7 +222,8 @@ void CsmStaticCache::SetCascade(u32 c, const DirectX::XMFLOAT3& centerWorld, f32
         const LightTexel t0 = ToLightTexel(m_basis, m_origin, centerWorld, k.texel);
         k.origin = TargetOrigin(t0.x, t0.y, res);
         k.havePlace = true;
-        k.pendingFull = true; k.valid = false;
+        k.pendingFull = true;
+        if (!k.refreshing) k.valid = false;   // 古い内容を読ませ続ける更新の間は valid のまま
         k.pieces.clear(); k.dirtyPieces.clear(); k.dirty.clear();
         RebuildMatrix(c);
         return;
@@ -293,7 +326,7 @@ void CsmStaticCache::UpdateItems(u32 frame, const std::vector<ItemIn>& items, st
             for (u32 c = 0; c < kCascades; ++c)
             {
                 Cascade& k = m_cas[c];
-                k.valid = false; k.pendingFull = true; k.pieces.clear(); k.dirtyPieces.clear(); k.dirty.clear(); k.pendingTexels = 0;
+                k.valid = false; k.refreshing = false; k.pendingFull = true; k.pieces.clear(); k.dirtyPieces.clear(); k.dirty.clear(); k.pendingTexels = 0;
             }
             for (auto& e : m_entries) { e.second.inStatic = false; }
             m_z = FixZRange(zmin, zmax); m_haveZ = true;
@@ -386,7 +419,7 @@ void CsmStaticCache::CollectWork(u32 frame, std::vector<Work>& out)
             std::vector<Piece> ps;
             SplitToPieces({k.origin.x, k.origin.y, k.origin.x + res, k.origin.y + res}, res, ps);
             for (const Piece& p : ps) emit(c, p, true);
-            k.pendingFull = false; k.valid = true;
+            k.pendingFull = false; k.valid = true; k.refreshing = false;
             k.pieces.clear(); k.dirtyPieces.clear(); k.dirty.clear(); k.pendingTexels = 0;
             ++m_stats.fullRedraws;
             continue;
@@ -419,16 +452,15 @@ void CsmStaticCache::RefreshView(D3D12_GPU_DESCRIPTOR_HANDLE srvGpu)
     const u32 mask = ValidMask();
     for (u32 c = 0; c < kCascades; ++c)
     {
-        m_matrices[c] = m_cas[c].viewProj;
-        const DirectX::XMFLOAT2 w = WrapOffset(m_cas[c].origin, static_cast<int>(m_res ? m_res : 1));
+        const bool old = m_cas[c].refreshing;   // 全面の更新待ちの間は、古い内容に対応する古い行列 / 原点を渡す
+        m_matrices[c] = old ? m_cas[c].sampleViewProj : m_cas[c].viewProj;
+        const DirectX::XMFLOAT2 w = WrapOffset(old ? m_cas[c].sampleOrigin : m_cas[c].origin, static_cast<int>(m_res ? m_res : 1));
         m_wrap[c] = {w.x, w.y, 0.0f, 0.0f};
     }
     m_view.srv = srvGpu;
     m_view.res = m_res;
     m_view.cascades = kCascades;
     m_view.viewProj = m_matrices;
-    m_view.validMask = mask;
-    m_view.wrapOffset = m_wrap;
     m_viewValid = Created() && mask != 0;
 }
 
