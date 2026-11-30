@@ -77,6 +77,8 @@ struct State
 
     // 直近のラベル位置（変更あり印・右クリック範囲に使う）
     ImVec2 labelMin{0, 0}, labelMax{0, 0};
+    std::string lastLabel;         // 直近に描いたラベル文字（Graphite の「変更済み = 500 t1」の重ね描きに使う）
+    bool prefabOverridden = false; // 選択がプレハブのインスタンスで、元との差分がある（Graphite: 変更行の左に「[」）
 
     // 値コピーの内部バッファ（仮想入力中 / UI 自動テスト中は OS のクリップボードへ書かない。テストもこれを見る）
     std::string clip;
@@ -218,7 +220,25 @@ inline bool RowFooter(const RowSpec& r, const Probe& whole)
     const float rowBottom = (std::max)(s.labelMax.y, ImGui::GetItemRectMax().y) + theme::Px(2.0f);
 
     // 変更あり印（ラベルの左の余白。ラベルの高さの中央）
-    if (whole.inCtx && whole.modified)
+    if (whole.inCtx && whole.modified && theme::CurrentSpec().gg)
+    {
+        // Graphite（GG §6.4）: 変更済みのラベルは 500 t1。プレハブの上書きはラベルの左に「[」形の印（幅 3・上下 1px の端、kind.prefab）。
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ui::PushBold();
+        dl->AddText(s.labelMin, ImGui::GetColorU32(theme::Text), s.lastLabel.c_str());
+        ui::PopBold();
+        if (s.prefabOverridden)
+        {
+            const float w = (std::max)(1.0f, std::floor(theme::Px(3.0f) + 0.5f));
+            const float x = std::floor(s.labelMin.x - theme::Px(6.0f));
+            const float y0 = s.labelMin.y + 1.0f, y1 = s.labelMax.y - 1.0f;
+            const ImU32 c = ImGui::GetColorU32(theme::TypePrefab);
+            dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + 1.0f, y1), c);          // 縦線
+            dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + w, y0 + 1.0f), c);      // 上の端
+            dl->AddRectFilled(ImVec2(x, y1 - 1.0f), ImVec2(x + w, y1), c);      // 下の端
+        }
+    }
+    else if (whole.inCtx && whole.modified)
     {
         const float cy = std::floor((s.labelMin.y + s.labelMax.y) * 0.5f) + 0.5f;
         ImGui::GetWindowDrawList()->AddCircleFilled(
@@ -314,6 +334,8 @@ inline void ClearComponent()
     detail::State& s = detail::S();
     s.base = nullptr; s.size = 0; s.def = nullptr; s.others.clear(); s.mixedOk = false;
 }
+// 選択がプレハブのインスタンスで元との差分があるとき true（InspectorPanel が毎フレーム、節を描く前後で設定 / 解除）。
+inline void SetPrefabOverridden(bool on) { detail::S().prefabOverridden = on; }
 // 内部クリップボード（UI 自動テストが値のコピー / 貼り付けを確かめる）
 inline const std::string& InternalClipboard() { return detail::S().clip; }
 inline void SetInternalClipboard(const std::string& t) { detail::S().clip = t; }
@@ -392,6 +414,7 @@ inline void LabelCore(const char* label, const char* tip, bool counted)
     const ImVec2 anchorLabelMax = ImGui::GetItemRectMax();
     s.labelMin = anchorLabelMin;
     s.labelMax = anchorLabelMax;
+    s.lastLabel = labelCut ? shownLabel : std::string(label);
     if (tip)
     {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))

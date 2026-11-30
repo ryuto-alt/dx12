@@ -1107,7 +1107,13 @@ void AssetBrowserPanel::DrawListHeader()
     const float w = ImGui::GetContentRegionAvail().x;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH), ImGui::GetColorU32(th::Bg2));
+    // Graphite: 表の見出しは ui::PushTableStyle の色（見出し bg2・区切り）。旧テーマは従来の Bg2 のまま。
+    const bool ggTable = theme::CurrentSpec().gg != nullptr;
+    if (ggTable) ui::PushTableStyle();
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH), ggTable ? ImGui::GetColorU32(ImGuiCol_TableHeaderBg) : ImGui::GetColorU32(th::Bg2));
+    if (ggTable)
+        dl->AddRectFilled(ImVec2(p.x, p.y + rowH - 1.0f), ImVec2(p.x + w, p.y + rowH), ImGui::GetColorU32(ImGuiCol_TableBorderLight));
+    if (ggTable) ui::PopTableStyle();
 
     const float xType = w - ui::Px(300.0f), xMod = w - ui::Px(200.0f), xSize = w - ui::Px(70.0f);
     struct Col { const char* label; float x; abl::SortKey key; };
@@ -1193,7 +1199,17 @@ void AssetBrowserPanel::DrawListRows(EditorContext& ctx)
             ImDrawList* dl = ImGui::GetWindowDrawList();
             const ImRect ir = ImGui::GetCurrentWindowRead()->InnerRect;
             ui::deco::RowFace(dl, ImVec2(ir.Min.x, p.y), ImVec2(ir.Max.x, p.y + rowH), selected, hovered, held);
-            if (!selected && !hovered && (i & 1)) dl->AddRectFilled(ImVec2(ir.Min.x, p.y), ImVec2(ir.Max.x, p.y + rowH), ui::tok::U(ui::tok::K::HiWhite, 6));
+            if (!selected && !hovered && (i & 1))
+            {
+                ImU32 zebra = ui::tok::U(ui::tok::K::HiWhite, 6);
+                if (theme::CurrentSpec().gg)   // Graphite: ui::PushTableStyle の縞の色
+                {
+                    ui::PushTableStyle();
+                    zebra = ImGui::GetColorU32(ImGuiCol_TableRowBgAlt);
+                    ui::PopTableStyle();
+                }
+                dl->AddRectFilled(ImVec2(ir.Min.x, p.y), ImVec2(ir.Max.x, p.y + rowH), zebra);
+            }
 
             // アイコン or 小サムネイル
             const float ic = rowH - ui::Px(6.0f);
@@ -2247,7 +2263,7 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
         ImGui::SameLine();
         const bool deleteCancel = ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f));
         ui::ConfirmSafeFocus();
-        if (deleteCancel)
+        if (deleteCancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false))   // Esc で閉じる（フッターの案内どおり）
         {
             m_pendingDelete.clear();
             m_deleteError.clear();
@@ -2346,7 +2362,7 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
         ImGui::SameLine();
         const bool relocCancel = ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f));
         ui::ConfirmSafeFocus();
-        if (relocCancel)
+        if (relocCancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false))   // Esc で閉じる（フッターの案内どおり）
         {
             m_relocate = PendingRelocate{};
             m_relocateOpen = false;

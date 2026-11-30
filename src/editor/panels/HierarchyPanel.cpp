@@ -1233,12 +1233,21 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
             }
         }
         // Graphite: スクロールバーの溝の左に選択行の位置の印（GG §4.9。旧テーマは何も描かない）
-        if (theme::CurrentSpec().gg && ctx.HasSelection() && !m_rows.empty())
+        if (theme::CurrentSpec().gg && !m_rows.empty())
         {
             std::vector<ui::ScrollMark> marks;
             const float inv = 1.0f / static_cast<float>(m_rows.size());
             for (size_t si = 0; si < m_rows.size() && marks.size() < 256; ++si)
-                if (ctx.IsSelected(m_rows[si].e)) marks.push_back({ static_cast<float>(si) * inv, ui::Status::Info, true });
+            {
+                const entt::entity re = m_rows[si].e;
+                const bool sel = ctx.IsSelected(re);
+                // エラーの印: モデルのパスがあるのに読めていない（meshes が空 = 画面に出ない）。プリミティブは対象外。
+                bool bad = false;
+                if (const MeshRenderer* mr = reg.try_get<MeshRenderer>(re))
+                    bad = !mr->modelPath.empty() && mr->modelPath.rfind("__primitive", 0) != 0 && mr->meshes.empty();
+                if (bad) marks.push_back({ static_cast<float>(si) * inv, ui::Status::Bad, sel });
+                else if (sel) marks.push_back({ static_cast<float>(si) * inv, ui::Status::Info, true });
+            }
             ui::ScrollMarks(marks.data(), static_cast<int>(marks.size()), static_cast<float>(m_rows.size()) * ImGui::GetTextLineHeightWithSpacing());
         }
     }

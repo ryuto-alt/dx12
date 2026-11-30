@@ -509,6 +509,8 @@ void EditorLayer::Render(bool isPlaying,
     m_viewportBar->Render(*m_ctx, camera, scene, physicsDebugDraw, isPlaying, m_viewportBarPos, m_viewportBarW, m_viewportBarH);
 
     // 再生枠: ガター（中央ノードの外周）に黄の閉じ枠。背景の描画リストなので、ドック窓・ポップアップより下（ゲームの画素は覆わない）。
+    ui::SetPlayFrameForScrim(isPlaying && m_gutterSize.x > 1.0f && m_gutterSize.y > 1.0f, m_gutterPos,
+                             ImVec2(m_gutterPos.x + m_gutterSize.x, m_gutterPos.y + m_gutterSize.y), m_ctx->paused);
     if (isPlaying && m_gutterSize.x > 1.0f && m_gutterSize.y > 1.0f)
         ui::deco::PlayFrame(ImGui::GetBackgroundDrawList(ImGui::GetMainViewport()), m_gutterPos,
                             ImVec2(m_gutterPos.x + m_gutterSize.x, m_gutterPos.y + m_gutterSize.y), m_ctx->paused);

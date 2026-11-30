@@ -980,7 +980,7 @@ void ToolbarPanel::Render(bool isPlaying,
         ImGui::SameLine();
         const bool overwriteCancel = ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f));
         ui::ConfirmSafeFocus();
-        if (overwriteCancel)
+        if (overwriteCancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false))   // Esc で閉じる（フッターの案内どおり）
         {
             ctx.saveAsOverwrite.path.clear();   // ファイルには触れない
             ImGui::CloseCurrentPopup();

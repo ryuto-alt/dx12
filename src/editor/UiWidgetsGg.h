@@ -28,6 +28,9 @@ float ModalScrimFactor();
 // 毎フレーム 1 回（EditorLayer::Render が呼ぶ）。モーダルが閉じた後の暗幕を paletteOut で 0 まで落とす。
 void ModalScrimTick();
 
+// 暗幕の上に再生枠を描き直すための矩形（GG §2 09「暗くしない。暗幕より上に描く」）。EditorLayer が毎フレーム渡す。valid=false で描かない。
+void SetPlayFrameForScrim(bool valid, ImVec2 mn, ImVec2 mx, bool paused);
+
 // ---- 確認ダイアログの語彙の部品（ConfirmModal に収まらない形の窓用: 本文が動的・ボタンが 3 つ以上など）----
 // どれも旧テーマでは何もしない（旧ダイアログのビット一致）。本文とボタンは呼び出し側に残す。
 void ConfirmHeader(const char* title, bool destructive);   // 窓の先頭で。Graphite: 太字の題（破壊的は △）+ 主尺

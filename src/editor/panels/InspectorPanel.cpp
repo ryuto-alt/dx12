@@ -309,7 +309,28 @@ void InspectorPanel::RenderAddComponent(entt::registry& reg, EditorContext& ctx)
 {
     ImGui::Separator();
     // ✚ コンポーネント追加
-    if (ImGui::Button(ICON_PLUS " コンポーネント追加", ImVec2(-1, 0)))
+    bool addClicked;
+    if (theme::CurrentSpec().gg)
+    {
+        // Graphite: 下端のゴーストボタン「コンポーネントを追加  Ctrl T」（枠だけ・背景なし。ショートカットは右端に淡く）
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        addClicked = ImGui::Button("コンポーネントを追加", ImVec2(-1, 0));
+        ImGui::PopStyleColor(2);
+        const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+        const char* hint = "Ctrl T";
+        const ImVec2 ts = ImGui::CalcTextSize(hint);
+        ImGui::GetWindowDrawList()->AddText(ImVec2(mx.x - ts.x - ui::PxF(8.0f), mn.y + (mx.y - mn.y - ts.y) * 0.5f),
+                                            ImGui::GetColorU32(ImGuiCol_TextDisabled), hint);
+        // Ctrl T で開く（このパネルにフォーカスがあり、文字入力中でないとき）
+        if (!addClicked && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput
+            && ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift && !ImGui::GetIO().KeyAlt
+            && ImGui::IsKeyPressed(ImGuiKey_T, false))
+            addClicked = true;
+    }
+    else
+        addClicked = ImGui::Button(ICON_PLUS " コンポーネント追加", ImVec2(-1, 0));
+    if (addClicked)
     {
         ImGui::OpenPopup("AddComponentPopup");
         m_addQuery[0] = '\0';
@@ -546,8 +567,13 @@ void InspectorPanel::Render(entt::registry& reg,
         // --- プレハブインスタンス（PrefabLink 持ちのルートだけ）---
         // 変更点の一覧と 適用 / 元に戻す を最上段に出す。Unity のプレハブヘッダー相当で、
         // 「今どのプレハブの実体を触っているのか」を触る前に分からせるのが狙い。
+        pg::SetPrefabOverridden(false);
         if (scene && ctx.selectedEntities.size() <= 1 && reg.all_of<PrefabLink>(ctx.selectedEntity))
+        {
             RenderPrefabHeader(reg, ctx, *scene, ctx.selectedEntity);
+            // Graphite: 元との差分があるインスタンスは、変更済みの行の左に「[」を出す（節単位の近似。個別の欄の対応は A9b）
+            pg::SetPrefabOverridden(m_prefabDiffOk && !m_prefabDiff.empty());
+        }
 
         // 種別専用インスペクター（ライト/オーディオは専用UIを最前面に。共通部品はこの下）
         if (Common<PointLight>(reg, ctx) || Common<DirectionalLight>(reg, ctx) || Common<SpotLight>(reg, ctx))
@@ -580,6 +606,8 @@ void InspectorPanel::Render(entt::registry& reg,
             InspectorSectionCtx sc{reg, ctx, scene, *this};
             sec.draw(sc);
         }
+
+        pg::SetPrefabOverridden(false);
 
         // --- Add Component（検索付きポップアップ。実体は RenderAddComponent）---
         RenderAddComponent(reg, ctx);

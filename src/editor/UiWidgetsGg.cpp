@@ -253,6 +253,9 @@ void RichTooltip(const TooltipDesc& d)
     {
         ImGui::PushStyleColor(ImGuiCol_PopupBg, p.popupBg);
         ImGui::PushStyleColor(ImGuiCol_Border, p.borderStrong);
+        // GG §4.14: カーソルから 8px（論理）離す。ImGui 既定の置き方（約 16px）を使わない。
+        const ImVec2 mp = ImGui::GetIO().MousePos;
+        ImGui::SetNextWindowPos(ImVec2(mp.x + Px(8.0f), mp.y + Px(8.0f)));
     }
     if (ImGui::BeginTooltip())
     {
@@ -309,6 +312,8 @@ struct ScrimState
 ScrimState g_scrim;
 bool g_modalCalled = false;   // このフレームに BeginModal（Graphite）が窓を開いたか
 ImVec4 g_dimSaved;            // ImGui の暗幕の元の色（BeginModal のフレームだけ透明にするため）
+struct PlayFrameRect { bool valid = false; ImVec2 mn{}, mx{}; bool paused = false; };
+PlayFrameRect g_playFrameRect;   // 暗幕の上に再生枠を描き直す矩形（EditorLayer が毎フレーム更新）
 
 // 暗幕の窓を 1 枚描く。overlay が null のとき（閉じた後のフェード）は main viewport に全面で描き、表示順の調整はしない。
 bool DrawScrim(ImGuiWindow* overlay, float factor, bool palette)
@@ -329,6 +334,8 @@ bool DrawScrim(ImGuiWindow* overlay, float factor, bool palette)
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y),
                       ImGui::ColorConvertFloat4ToU32(ImVec4(base.x, base.y, base.z, base.w * std::clamp(factor, 0.0f, 1.0f))));
+    if (g_playFrameRect.valid)   // 再生枠は暗幕より上（暗くしない）
+        deco::PlayFrame(dl, g_playFrameRect.mn, g_playFrameRect.mx, g_playFrameRect.paused);
     ImGuiWindow* scrim = ImGui::GetCurrentWindow();
     ImGui::End();
     ImGui::PopStyleVar(2);
@@ -336,6 +343,11 @@ bool DrawScrim(ImGuiWindow* overlay, float factor, bool palette)
     return true;
 }
 } // namespace
+
+void SetPlayFrameForScrim(bool valid, ImVec2 mn, ImVec2 mx, bool paused)
+{
+    g_playFrameRect = { valid, mn, mx, paused };
+}
 
 bool BeginOverlayScrim(const char* overlayWindowName, float scrimAlpha)
 {
