@@ -44,6 +44,10 @@ execute_process(COMMAND "${_py}" -c "import numpy, pytest" RESULT_VARIABLE _r OU
 if(NOT _r EQUAL 0)
     _vfx_skip("numpy / pytest が足りない: ${_py}")
 endif()
+# 本番相当の重い検査(@pytest.mark.slow)は、ゲート構成(*_REQUIRED / UNO_GATE)か UNO_SLOW_TESTS=1 のときだけ走らせる。日常は縮小版(tests/conftest.py)
+if(VFX_BAKE_REQUIRED OR UNO_GATE)
+    set(ENV{UNO_SLOW_TESTS} 1)
+endif()
 execute_process(COMMAND "${_py}" -m pytest -q "${VFX_BAKE_DIR}/tests"
                 WORKING_DIRECTORY "${VFX_BAKE_DIR}" RESULT_VARIABLE _r)
 if(NOT _r EQUAL 0)

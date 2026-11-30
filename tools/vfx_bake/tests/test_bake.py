@@ -2,7 +2,6 @@
 import hashlib
 import json
 import os
-import time
 
 import numpy as np
 import pytest
@@ -61,21 +60,22 @@ def test_dds_roundtrip_2d_3d(tmp_path):
 
 
 # ---------------------------------------------------------------- 決定論(sha の安定)
-def test_bake_sha_stable(tmp_path):
-    m1 = bake.run(str(tmp_path / "a"), True, bake.ALL)
-    m2 = bake.run(str(tmp_path / "b"), True, bake.ALL)
-    s1 = {k: v["sha256"] for k, v in m1["files"].items()}
-    s2 = {k: v["sha256"] for k, v in m2["files"].items()}
-    assert s1 == s2 and len(s1) == 8
-    assert sha(tmp_path / "a" / "vfx_bake_manifest.json") == sha(tmp_path / "b" / "vfx_bake_manifest.json")
-    for k, v in m1["files"].items():
-        assert sha(tmp_path / "a" / k) == v["sha256"]
+def _check_sha_stable(r):
+    assert r["s1"] == r["s2"] and len(r["s1"]) == 8
+    assert r["manifest_same"]
+    assert r["files_match"]  # manifest に書いた sha が実ファイルと一致
 
 
-def test_quick_under_60s(tmp_path):
-    t0 = time.time()
-    bake.run(str(tmp_path), True, bake.ALL)
-    assert time.time() - t0 < 60
+# 日常は縮小設定(格子 16 など)で 2 回焼いて比べる。本番相当の quick 設定は slow(ゲートでは必ず走る)
+@pytest.mark.parametrize("sha_job", [True, pytest.param(False, marks=pytest.mark.slow)], indirect=True, ids=["tiny", "quick"])
+def test_bake_sha_stable(sha_job):
+    _check_sha_stable(sha_job)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("sha_job", [False], indirect=True, ids=["quick"])
+def test_quick_under_60s(sha_job):
+    assert sha_job["first_bake_s"] < 60
 
 
 # ---------------------------------------------------------------- 6-way の向き
@@ -112,13 +112,10 @@ def test_six_way_axes(quick_seq):
 
 
 # ---------------------------------------------------------------- MV の補間精度
-@pytest.mark.parametrize("kind", ["fire", "smoke"])
-def test_mv_blend_psnr_gain(dense_seq, kind):
-    """偶数枠だけをフリップブックとし、奇数枠(間の正解)を MV 補間とクロスフェードで再現して PSNR を比べる。
+def _gains(s, kind):
+    """偶数枠だけをフリップブックとし、奇数枠(間の正解)を MV 補間とクロスフェードで再現したときの PSNR 利得の列。
     MV は保存形式と同じ SNORM16 を通す(枠の間隔が STRIDE 倍なので MV も STRIDE 倍)。
     比べるのは、実際に合成される量(色 × 不透明度)。不透明度の低い画素の正規化された色はノイズで、見た目に効かない。"""
-    _st, seqs = dense_seq
-    s = seqs[kind]
     tex = s["tex"]
     mv = ddsio.snorm16(np.clip(s["mv"] * STRIDE / bake.MV_RANGE, -1, 1)).astype(np.float32) / 32767 * bake.MV_RANGE
     gains = []
@@ -127,6 +124,13 @@ def test_mv_blend_psnr_gain(dense_seq, kind):
         warp = premul(fb.blend_frames(tex[k], tex[k + STRIDE], mv[k], mv[k + STRIDE], 0.5), kind)
         cross = premul(fb.crossfade(tex[k], tex[k + STRIDE], 0.5), kind)
         gains.append(psnr(warp, truth) - psnr(cross, truth))
+    return gains
+
+
+@pytest.mark.parametrize("kind", ["fire", "smoke"])
+def test_mv_blend_psnr_gain(dense_seq, kind):
+    _st, seqs = dense_seq
+    gains = _gains(seqs[kind], kind)
     assert np.mean(gains) >= 3.0, f"{kind}: PSNR 利得 {np.mean(gains):.2f}dB"
     assert min(gains) > 0.0
 
@@ -230,17 +234,13 @@ def test_committed_curl_divergence():
     assert m["files"]["curl64.dds"]["depth"] == 64
 
 
-@pytest.mark.parametrize("kind", ["fire", "smoke"])
-def test_mv_blend_gain_heldout(kind):
-    """調整に使っていない系列(別の乱数シード・別の格子 48)でも PSNR 利得が 3dB 以上。"""
-    st = fb.Settings(grid=48, res=64, mv_res=32, cols=4, rows=3, spf=1, overlap=3, warmup=100, seed=23)
-    s = fb.bake_sequence(kind, st, frames=17)
-    tex = s["tex"]
-    mv = ddsio.snorm16(np.clip(s["mv"] * STRIDE / bake.MV_RANGE, -1, 1)).astype(np.float32) / 32767 * bake.MV_RANGE
-    gains = []
-    for k in range(0, len(tex) - STRIDE, STRIDE):
-        truth = premul(tex[k + STRIDE // 2], kind)
-        warp = premul(fb.blend_frames(tex[k], tex[k + STRIDE], mv[k], mv[k + STRIDE], 0.5), kind)
-        cross = premul(fb.crossfade(tex[k], tex[k + STRIDE], 0.5), kind)
-        gains.append(psnr(warp, truth) - psnr(cross, truth))
+# 調整に使っていない系列(別の乱数シード)でも PSNR 利得が 3dB 以上。日常は格子 32、本番相当(格子 48)は slow。
+@pytest.mark.parametrize("held_seq", [
+    pytest.param(("held32", "fire"), id="grid32-fire"), pytest.param(("held32", "smoke"), id="grid32-smoke"),
+    pytest.param(("held48", "fire"), id="grid48-fire", marks=pytest.mark.slow),
+    pytest.param(("held48", "smoke"), id="grid48-smoke", marks=pytest.mark.slow),
+], indirect=True)
+def test_mv_blend_gain_heldout(held_seq, request):
+    kind = request.node.callspec.params["held_seq"][1]
+    gains = _gains(held_seq, kind)
     assert np.mean(gains) >= 3.0, f"{kind}: 保持外の系列の PSNR 利得 {np.mean(gains):.2f}dB"
