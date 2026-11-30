@@ -1559,6 +1559,14 @@ if(TARGET Scene)
     endif()
     add_test(NAME SceneSettingsV2Tests COMMAND SceneSettingsV2Tests)
 endif()
+# W2-C5: CSM の静的キャッシュ（トロイダル・スクロール）の純関数。GPU 不要。
+add_executable(CsmCacheTests csm_cache_test.cpp)
+target_include_directories(CsmCacheTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(CsmCacheTests PRIVATE ${DX12_COMPILE_OPTIONS} /utf-8)
+    target_compile_definitions(CsmCacheTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME CsmCacheTests COMMAND CsmCacheTests)
 # C4: ルックデブの純関数テスト（node --test）と、gen_scenes.mjs の出力が assets/scenes と一致するかの確認。
 # node が無い環境は黙って省かず、必ず失敗するテストとして登録する（cmake -E false は終了コード 1）。
 find_program(DX12_NODE_EXE_C node)

@@ -596,7 +596,15 @@ void Application::RegisterMcpRenderMethods()
                               {"staticCacheRes", p.staticCacheRes},
                               {"receiverPlaneBias", p.receiverPlaneBias},
                               {"staticCacheDebugFreeze", p.staticCacheDebugFreeze},
-                              {"applied", method == "set_shadow_csm"}};
+                              {"applied", method == "set_shadow_csm"},
+                              {"stats", AppAccess::CsmStaticCacheStats(*this)}};   // W2-C5: モード切替は次のフレームの先頭で反映
+        });
+
+    // W2-C5（MOD-SH-10）: 静的層の統計（更新の回数・帯の画素数・無効化の理由・各カスケードの窓）。
+    McpDefine("get_shadow_stats", "", DX12E_MCP_HANDLER
+        {
+            resp["ok"] = true;
+            resp["result"] = AppAccess::CsmStaticCacheStats(*this);
         });
 
     McpDefine("get_dxr|set_dxr", "aoCombineWithSsao:any,aoDenoise:any,aoDenoiseRadius:number,"

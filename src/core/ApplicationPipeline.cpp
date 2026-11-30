@@ -1188,6 +1188,7 @@ void AppAccess::UpdateShadingRevision(Application& app)
 {
     AppAccess::FreezeTick(app);   // FU-E-24: freeze_time の約束へ毎フレーム合わせる（相乗り。Application.cpp は A の所有）
     AppAccess::UpdateEpicCsm(app);   // W1-C6: Epic の動的 CSM（D16 x3）の切り替え（既定 OFF のときは何もしない）
+    AppAccess::CsmStaticCacheTick(app);   // W2-C5: CSM の静的層の作成 / 破棄（staticCacheMode 0 かつ未作成のときは何もしない）
     if (!app.m_scene || !app.m_commandQueue || !app.m_graphicsDevice || !app.m_rootSignature) return;
     const u8 want = (app.m_scene->GetShadingSettings().shadingRevision == 2) ? 2 : 1;
     if (app.m_graphMaterials) app.m_graphMaterials->SetShadingRevision(want);
