@@ -11,6 +11,7 @@
 // ===========================================================================
 #include "renderer/QualityPreset.h"
 #include "renderer/UpscalerMath.h"
+#include "renderer/VolumetricFogMath.h"   // W2-C7: スライス数の定数
 
 #include <algorithm>
 #include <array>
@@ -55,6 +56,7 @@ struct QualityPlan
     bool pcss            = false;         // ShadowPcssSettings::enabled
     bool epicDynamicCsm  = false;         // Epic の動的 CSM（2048 D16 x3 + pancaking）
     bool contactShadow   = false;
+    u8   fogSlices       = 64;            // W2-C7: 体積光 v2 の froxel のスライス数（Epic / Cinematic 128、High 96、それ以下 64。version=1 は読まない）
     // ---- スクリーン空間と GI ----
     bool ssao = false;                    // GTAO / SSAO
     bool ssr  = false;
@@ -159,6 +161,8 @@ inline QualityPlan BuildQualityPlan(QualityPresetId id, QualityCaps caps)
     case QualityPresetId::Count: break;
     }
     p.ssgi = (p.id != QualityPresetId::Low && p.id != QualityPresetId::Medium) && !p.ddgi;   // BUG-04: DDGI があれば SSGI は OFF
+    p.fogSlices = static_cast<u8>(p.id == QualityPresetId::Epic || p.id == QualityPresetId::Cinematic ? fogmath::kSlicesEpic
+                                : p.id == QualityPresetId::High ? fogmath::kSlicesHigh : fogmath::kSlicesLow);
 
     // ---- 予算の列とアップスケーラの値（表から引く）----
     if (pre.hasBudget)

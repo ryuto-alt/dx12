@@ -98,6 +98,12 @@ public:
                              const float windOffsetKm[3], D3D12_GPU_VIRTUAL_ADDRESS atmCb, D3D12_GPU_DESCRIPTOR_HANDLE atmSrv,
                              ID3D12Resource* cube);
 
+    // W2-C7: 雲の影マップ（R16F・太陽に垂直な正射）の読み取り口。フォグ V2 が計算から引く（ワールドの位置を太陽に垂直な基底へ射影して引く）。
+    //   Ready = RecordShadow を 1 回でも走らせた（中身がある）。状態は PIXEL | NON_PIXEL の読み取り（RecordShadow の出口）。
+    bool ShadowMapReady() const { return m_ready && m_shadowMap.res && m_shadowRecorded; }
+    u32  ShadowMapSrvIndex() const { return m_srvBlock == 0xFFFFFFFFu ? 0xFFFFFFFFu : m_srvBlock + 9; }
+    ID3D12Resource* ShadowMapResource() const { return m_shadowMap.res.Get(); }
+
     u32 FrameCounter() const { return m_frameCounter; }
     bool NoiseReady() const { return m_noiseReady; }
 
@@ -141,6 +147,7 @@ private:
 
     std::unique_ptr<ConstantBuffer> m_cb;   // 3 フレーム × 16 サブ + ノイズ生成用 1
     bool m_noiseReady = false;
+    bool m_shadowRecorded = false;   // RecordShadow を走らせた（ShadowMapReady）
     u32  m_frameCounter = 0;   // 通常フレームの 4x4 位相
     u32  m_cur = 0;            // 直近に書いた履歴(0/1)
     bool m_histValid = false;
