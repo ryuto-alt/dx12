@@ -364,6 +364,7 @@ bool ComponentRemoveMenu(entt::registry& reg, EditorContext& ctx,
 {
     if (g_ui.hiddenNow) return false;   // 検索で隠した見出しには何も重ねない
     SetPgContext<T>(reg, ctx, e);
+    pg::SetPrefabComponent(name);   // Graphite: プレハブの上書きをこのコンポーネントの行へ当てる
     if (g_ui.curBlockKey && (g_ui.drawn.empty() || g_ui.drawn.back() != g_ui.curBlockKey))
         g_ui.drawn.push_back(g_ui.curBlockKey);
     bool removed = false;

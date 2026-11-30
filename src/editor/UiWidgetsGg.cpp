@@ -245,6 +245,8 @@ void ScrollMarks(const ScrollMark* marks, int n, float contentH)
 // ===========================================================================
 // §4.14 ツールチップ
 // ===========================================================================
+static ImVec2 s_tipLastSize(0.0f, 0.0f);   // 直近のリッチツールチップの大きさ（画面端での折り返しに使う）
+
 void RichTooltip(const TooltipDesc& d)
 {
     const th::gg::GgSpec* g = Gg();
@@ -254,8 +256,26 @@ void RichTooltip(const TooltipDesc& d)
         ImGui::PushStyleColor(ImGuiCol_PopupBg, p.popupBg);
         ImGui::PushStyleColor(ImGuiCol_Border, p.borderStrong);
         // GG §4.14: カーソルから 8px（論理）離す。ImGui 既定の置き方（約 16px）を使わない。
+        // API で位置を指定すると ImGui の画面内への収めが効かないので、前フレームの大きさで反対側へ折り返し、作業領域へ収める。
         const ImVec2 mp = ImGui::GetIO().MousePos;
-        ImGui::SetNextWindowPos(ImVec2(mp.x + Px(8.0f), mp.y + Px(8.0f)));
+        ImVec2 wmin = ImGui::GetMainViewport()->WorkPos;
+        ImVec2 wmax(wmin.x + ImGui::GetMainViewport()->WorkSize.x, wmin.y + ImGui::GetMainViewport()->WorkSize.y);
+        if (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
+            for (const ImGuiPlatformMonitor& m : ImGui::GetPlatformIO().Monitors)
+                if (mp.x >= m.MainPos.x && mp.y >= m.MainPos.y && mp.x < m.MainPos.x + m.MainSize.x && mp.y < m.MainPos.y + m.MainSize.y)
+                {
+                    wmin = m.WorkPos;
+                    wmax = ImVec2(m.WorkPos.x + m.WorkSize.x, m.WorkPos.y + m.WorkSize.y);
+                    break;
+                }
+        const ImVec2 s_lastSize = s_tipLastSize;
+        const float off = Px(8.0f);
+        ImVec2 pos(mp.x + off, mp.y + off);
+        if (pos.x + s_lastSize.x > wmax.x) pos.x = mp.x - off - s_lastSize.x;
+        if (pos.y + s_lastSize.y > wmax.y) pos.y = mp.y - off - s_lastSize.y;
+        pos.x = (std::max)(wmin.x, pos.x);
+        pos.y = (std::max)(wmin.y, pos.y);
+        ImGui::SetNextWindowPos(pos);
     }
     if (ImGui::BeginTooltip())
     {
@@ -289,6 +309,7 @@ void RichTooltip(const TooltipDesc& d)
             PopMono();
         }
         ImGui::PopTextWrapPos();
+        s_tipLastSize = ImGui::GetWindowSize();   // 次フレームの折り返し判定用
         ImGui::EndTooltip();
     }
     if (g)

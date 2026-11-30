@@ -76,7 +76,7 @@ inline constexpr const char* kWinVfxAssetList = "//パーティクルエディ�
 inline constexpr const char* kWinVfxMain      = "//パーティクルエディタ###VfxEditorPanelFloating/##VfxMain";
 inline constexpr const char* kWinVfxEmission  = "//パーティクルエディタ###VfxEditorPanelFloating/##VfxMain/##VfxEmission";
 inline constexpr const char* kBtnAddEntity    = ICON_PLUS " エンティティ追加";      // EditorIcons.h（Lucide グリフ + ラベル）
-inline constexpr const char* kBtnAddComponent = ICON_PLUS " コンポーネント追加";
+inline constexpr const char* kBtnAddComponent = "###AddComponent";
 inline constexpr const char* kMenuScript      = "スクリプト";
 
 // ---- 各レーンのテスト本体の宣言（void(ImGuiTestContext*)）----
@@ -116,6 +116,7 @@ void T_ViewportIconPick(ImGuiTestContext* ctx);               // W2-A6（uitests
 void T_SelectionMarksTiers(ImGuiTestContext* ctx);            // W2-A7（uitests/lane_a_av.cpp）
 void T_WindowNamesLegacyIds(ImGuiTestContext* ctx);           // W2-A10
 void T_ConfirmModalScrim(ImGuiTestContext* ctx);              // W2-A9 / GG §5.3
+void T_ConfirmEscCloses(ImGuiTestContext* ctx);               // W2-A9 / Esc で確認ダイアログが閉じる
 // ==== lane-A:decl end ====
 // ==== lane-B:decl begin ====
 void T_SaveAsOverwriteConfirm(ImGuiTestContext* ctx);   // W05-12

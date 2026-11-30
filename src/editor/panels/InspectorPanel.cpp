@@ -315,7 +315,7 @@ void InspectorPanel::RenderAddComponent(entt::registry& reg, EditorContext& ctx)
         // Graphite: 下端のゴーストボタン「コンポーネントを追加  Ctrl T」（枠だけ・背景なし。ショートカットは右端に淡く）
         ImGui::PushStyleColor(ImGuiCol_Button, ui::tok::V(ui::tok::K::Clear));
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        addClicked = ImGui::Button("コンポーネントを追加", ImVec2(-1, 0));
+        addClicked = ImGui::Button("コンポーネントを追加###AddComponent", ImVec2(-1, 0));
         ImGui::PopStyleColor(2);
         const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
         const char* hint = "Ctrl T";
@@ -329,7 +329,7 @@ void InspectorPanel::RenderAddComponent(entt::registry& reg, EditorContext& ctx)
             addClicked = true;
     }
     else
-        addClicked = ImGui::Button(ICON_PLUS " コンポーネント追加", ImVec2(-1, 0));
+        addClicked = ImGui::Button(ICON_PLUS " コンポーネント追加###AddComponent", ImVec2(-1, 0));
     if (addClicked)
     {
         ImGui::OpenPopup("AddComponentPopup");
@@ -567,12 +567,16 @@ void InspectorPanel::Render(entt::registry& reg,
         // --- プレハブインスタンス（PrefabLink 持ちのルートだけ）---
         // 変更点の一覧と 適用 / 元に戻す を最上段に出す。Unity のプレハブヘッダー相当で、
         // 「今どのプレハブの実体を触っているのか」を触る前に分からせるのが狙い。
-        pg::SetPrefabOverridden(false);
+        pg::SetPrefabOverrides(false);
         if (scene && ctx.selectedEntities.size() <= 1 && reg.all_of<PrefabLink>(ctx.selectedEntity))
         {
             RenderPrefabHeader(reg, ctx, *scene, ctx.selectedEntity);
-            // Graphite: 元との差分があるインスタンスは、変更済みの行の左に「[」を出す（節単位の近似。個別の欄の対応は A9b）
-            pg::SetPrefabOverridden(m_prefabDiffOk && !m_prefabDiff.empty());
+            // Graphite: ルート（entityIndex 0）の上書きを、描く節 / 行へ当てる（行頭の「[」と 500 t1 のラベル）
+            std::vector<std::pair<std::string, std::string>> ovr;
+            if (m_prefabDiffOk)
+                for (const auto& o : m_prefabDiff)
+                    if (o.entityIndex == 0) ovr.emplace_back(o.component, o.field);
+            pg::SetPrefabOverrides(m_prefabDiffOk, ovr);
         }
 
         // 種別専用インスペクター（ライト/オーディオは専用UIを最前面に。共通部品はこの下）
@@ -607,7 +611,7 @@ void InspectorPanel::Render(entt::registry& reg,
             sec.draw(sc);
         }
 
-        pg::SetPrefabOverridden(false);
+        pg::SetPrefabOverrides(false);
 
         // --- Add Component（検索付きポップアップ。実体は RenderAddComponent）---
         RenderAddComponent(reg, ctx);

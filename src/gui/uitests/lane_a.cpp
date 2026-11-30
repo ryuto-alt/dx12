@@ -2629,5 +2629,58 @@ void T_ConfirmModalScrim(ImGuiTestContext* ctx)
     th::SetVariant(prev);
     ctx->Yield(6);
 }
+
+// Esc で 3 つの確認ダイアログ（削除 / 名前変更・移動 / 上書き）が閉じる。実ファイルは動かない（W2-A9 / GG §5.3 フッターの案内どおり）。
+void T_ConfirmEscCloses(ImGuiTestContext* ctx)
+{
+    namespace fs = std::filesystem;
+    EditorContext* ed = Editor();
+    IM_CHECK(ed != nullptr && ed->assetBrowser != nullptr);
+    if (!ed || !ed->assetBrowser) return;
+    AssetBrowserPanel* ab = ed->assetBrowser;
+    const fs::path work = fs::path(PathResolver::AssetsDir()) / "__a9_esc_test.txt";
+    const fs::path dest = fs::path(PathResolver::AssetsDir()) / "__a9_esc_test_moved.txt";
+    std::error_code ec;
+    {
+        std::ofstream o(work, std::ios::binary);
+        o << "keep";
+    }
+    fs::remove(dest, ec);
+
+    LogStep(ctx, "削除の確認を開き、Esc で閉じる（消えていない）");
+    ab->TestRequestDelete(work);
+    ctx->Yield(6);
+    IM_CHECK(FocusWindow(ctx, "//##DeleteAssetConfirm") != 0);
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield(6);
+    IM_CHECK(FocusWindow(ctx, "//##DeleteAssetConfirm") == 0);
+    IM_CHECK(!ab->TestDeletePending());
+    IM_CHECK(fs::exists(work, ec));
+
+    LogStep(ctx, "名前変更の確認を開き、Esc で閉じる（動いていない）");
+    ab->TestRequestRelocate(work, dest);
+    ctx->Yield(6);
+    IM_CHECK(FocusWindow(ctx, "//##RelocateConfirm") != 0);
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield(6);
+    IM_CHECK(FocusWindow(ctx, "//##RelocateConfirm") == 0);
+    IM_CHECK(!ab->TestRelocatePending());
+    IM_CHECK(fs::exists(work, ec) && !fs::exists(dest, ec));
+
+    LogStep(ctx, "上書きの確認を開き、Esc で閉じる（ファイルが書かれない）");
+    const fs::path probe = fs::path(PathResolver::AssetsDir()) / "scenes" / "_a9_esc_overwrite.json";
+    fs::remove(probe, ec);
+    ed->saveAsOverwrite.path = probe.string();
+    ed->saveAsOverwrite.open = true;
+    ctx->Yield(6);
+    IM_CHECK(FocusWindow(ctx, "//名前を付けて保存###SaveAsOverwritePopup") != 0);
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield(6);
+    IM_CHECK(FocusWindow(ctx, "//名前を付けて保存###SaveAsOverwritePopup") == 0);
+    IM_CHECK(!fs::exists(probe, ec));
+
+    fs::remove(work, ec);
+    fs::remove(dest, ec);
+}
 } // namespace uitest
 } // namespace dx12e
