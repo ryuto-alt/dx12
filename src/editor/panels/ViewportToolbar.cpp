@@ -300,9 +300,9 @@ void ViewportToolbar::DrawViewCube(EditorContext& ctx, Camera* camera, Scene* sc
         // 面の向きで明るさを変える（真上 / 前 / 横で階調が付く）。色の主張はしない（節度）
         const ImVec4 base = th::Bg3;
         const float shade = (f.face == vp::CubeFace::PosY) ? 1.25f : (f.face == vp::CubeFace::NegY) ? 0.8f : 1.0f;
-        const ImVec4 fill = isHot ? th::WithAlpha(th::Accent, 0.55f) : ImVec4(std::min(1.0f, base.x * shade), std::min(1.0f, base.y * shade), std::min(1.0f, base.z * shade), 0.97f);
+        const ImVec4 fill = isHot ? th::WithAlpha(th::SelectionActive, 0.95f) : ImVec4(std::min(1.0f, base.x * shade), std::min(1.0f, base.y * shade), std::min(1.0f, base.z * shade), 0.97f);
         dl->AddConvexPolyFilled(pts, 4, U32(fill));
-        dl->AddPolyline(pts, 4, U32(isHot ? th::AccentHover : th::BorderStrong), ImDrawFlags_Closed, th::PxF(1.0f));
+        dl->AddPolyline(pts, 4, U32(isHot ? th::Text : th::BorderStrong), ImDrawFlags_Closed, th::PxF(1.0f));
         // ラベル（面の大きさに合わせた小さな字。小さすぎる面には出さない）
         float minX = pts[0].x, maxX = pts[0].x, minY = pts[0].y, maxY = pts[0].y;
         for (int k = 1; k < 4; ++k) { minX = std::min(minX, pts[k].x); maxX = std::max(maxX, pts[k].x); minY = std::min(minY, pts[k].y); maxY = std::max(maxY, pts[k].y); }
@@ -356,7 +356,7 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
     const ImVec2 wp = ImGui::GetWindowPos();
     // 下端の区切り（3D の絵との境目）と、既定テーマでは光の線
     dl->AddLine(ImVec2(wp.x, wp.y + barH - 1.0f), ImVec2(wp.x + nodeW, wp.y + barH - 1.0f), U32(th::Border));
-    ui::deco::EdgeLine(dl, ImVec2(wp.x, wp.y + barH - th::PxF(1.0f)), ImVec2(wp.x + nodeW, wp.y + barH - th::PxF(1.0f)), th::AccentHover, 0.35f);
+    ui::deco::EdgeLine(dl, ImVec2(wp.x, wp.y + barH - th::PxF(1.0f)), ImVec2(wp.x + nodeW, wp.y + barH - th::PxF(1.0f)), th::Text, 0.12f);
 
     const f32 btn = th::Px(th::size::kToolbarBtn);
     const f32 topPad = std::floor((barH - btn) * 0.5f);
@@ -536,16 +536,26 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
         PushPopoverStyle();
         if (ImGui::BeginPopup("##vpShowPop"))
         {
-            if (scene)
             {
-                auto& reg = scene->GetRegistry();
-                bool anyGrid = false, gridOn = true;
-                for (auto [e, gp] : reg.view<GridPlane>().each()) { anyGrid = true; gridOn = gp.enabled; break; }
-                if (anyGrid)
+                // W2-A5: 床グリッド。表示は設定（vpPrefs.grid.enabled）と GridPlane の有効の両方に効かせる（旧の経路と共通）。
+                bool gridOn = ctx.vpPrefs.grid.enabled;
+                if (scene)
                 {
-                    if (ui::Checkbox("グリッド##vpGrid", &gridOn))
-                        for (auto [e, gp] : reg.view<GridPlane>().each()) gp.enabled = gridOn;
+                    auto& reg = scene->GetRegistry();
+                    for (auto [e, gp] : reg.view<GridPlane>().each()) { gridOn = gridOn && gp.enabled; break; }
                 }
+                if (ui::Checkbox("グリッド##vpGrid", &gridOn))
+                {
+                    ctx.vpPrefs.grid.enabled = gridOn;
+                    if (scene)
+                        for (auto [e, gp] : scene->GetRegistry().view<GridPlane>().each()) gp.enabled = gridOn;
+                }
+                ImGui::BeginDisabled(!gridOn);
+                ui::Checkbox("線の間隔をスナップに合わせる##vpGridSnap", &ctx.vpPrefs.grid.snapLinked);
+                PopoverLabel("グリッドの濃さ");
+                ImGui::SetNextItemWidth(ui::Px(230.0f));
+                ui::SliderFloat("##vpGridOpacity", &ctx.vpPrefs.grid.opacity, 0.0f, 1.0f, "%.2f");
+                ImGui::EndDisabled();
             }
             ui::Checkbox("変形ギズモ##vpGizmo", &ctx.vpPrefs.showGizmo);
             ui::Checkbox("ライト・カメラのアイコン##vpIcons", &ctx.vpPrefs.showIcons);
@@ -764,7 +774,7 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
         const ImVec2 p0(hx - th::Px(8.0f), wp.y + (barH - ts.y) * 0.5f - th::Px(3.0f));
         const ImVec2 p1(hx + ts.x + th::Px(8.0f), wp.y + (barH + ts.y) * 0.5f + th::Px(3.0f));
         dl->AddRectFilled(p0, p1, U32A(th::Bg3, a), th::Px(3.0f));
-        dl->AddRect(p0, p1, U32A(th::AccentHover, 0.45f * a), th::Px(3.0f), 0, th::PxF(1.0f));
+        dl->AddRect(p0, p1, U32A(th::BorderStrong, a), th::Px(3.0f), 0, th::PxF(1.0f));
         dl->AddText(ImVec2(hx, wp.y + (barH - ts.y) * 0.5f), U32A(th::Text, a), ctx.vpHudText.c_str());
         ui::PopMono();
     }

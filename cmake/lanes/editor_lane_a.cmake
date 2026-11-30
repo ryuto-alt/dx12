@@ -3,7 +3,8 @@
 target_sources(Editor PRIVATE
     EditorChrome.cpp       # W1-A7 計器のクロム（主尺・キャリパー・ロゴの矩形）
     IconTable.cpp          # W1-A6 アイコンの種別表（Graphite 専用の色の取得口。ThemeGraphite.gen.h をここだけが読む）
-    StatusBar.cpp          # W1-A7 ステータスバー（Graphite。黄の指針 ProgressRole::StatusJob の唯一の呼び出し元）
+    undo/GuidIndex.cpp     # W2-A3 guid → entt の索引 / EntityRef の解決
+    StatusBar.cpp         # W1-A7 ステータスバー（Graphite。黄の指針 ProgressRole::StatusJob の唯一の呼び出し元）
     panels/inspector/InspectorCommon.cpp       # W2-A8a インスペクターの節の共有部品
     panels/inspector/InspectorSectionTable.cpp # W2-A8a InspectorSections()（InspectorSectionList.inc の表）
     panels/inspector/TransformSection.cpp
@@ -25,4 +26,12 @@ target_sources(Editor PRIVATE
 
 # ==== lane-A:av begin ====
 # AV（W2 の副レーン）の追加ソースはここへ足す（入れ子にしない）。
+target_sources(Editor PRIVATE
+    viewport/EditorGridDraw.cpp      # W2-A5 床グリッドの描画の本体（D3D12 だけに依存）
+    viewport/EditorGridFeature.cpp   # W2-A5 IRenderFeature（EditorOverlay の帯 300）
+    viewport/EditorIconsDraw.cpp     # W2-A6 アイコン（SDF）と補助線の描画の本体（D3D12 だけに依存）
+    viewport/EditorIconsCollect.cpp  # W2-A6 レジストリと選択からアイコン / 線分を集める（GPU に依存しない）
+    viewport/EditorIconsFeature.cpp  # W2-A6 IRenderFeature（EditorOverlay の帯 310。Name = "EditorIcons"）
+    viewport/SelectionMarks.cpp      # W2-A7 選択マーク（トンボ・寸法線・札。ImGui の背景 DrawList）
+)
 # ==== lane-A:av end ====

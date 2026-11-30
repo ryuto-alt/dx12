@@ -32,19 +32,20 @@ class TagPresenceCommand : public IUndoCommand
 {
 public:
     TagPresenceCommand(entt::registry* reg, entt::entity e, bool presentAfter, const char* name)
-        : m_reg(reg), m_e(e), m_after(presentAfter), m_name(name) {}
+        : m_reg(reg), m_e(MakeRef(reg, e)), m_after(presentAfter), m_name(name) {}
     void Undo() override { Apply(!m_after); }
     void Redo() override { Apply(m_after); }
     const char* GetName() const override { return m_name; }
 private:
     void Apply(bool present)
     {
-        if (!m_reg->valid(m_e)) return;
-        if (present) m_reg->emplace_or_replace<T>(m_e);
-        else         m_reg->remove<T>(m_e);
+        const entt::entity e = m_e.Resolve(*m_reg);
+        if (e == entt::null) return;
+        if (present) m_reg->emplace_or_replace<T>(e);
+        else         m_reg->remove<T>(e);
     }
     entt::registry* m_reg;
-    entt::entity    m_e;
+    EntityRef       m_e;
     bool            m_after;
     const char*     m_name;
 };

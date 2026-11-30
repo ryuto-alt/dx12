@@ -1,0 +1,23 @@
+{
+  "name": "taau_torture",
+  "project": "tests/golden/projects/post_image",
+  "scene": "scenes/taau_torture.json",
+  "camera": {
+    "position": [
+      0,
+      1.6,
+      -5
+    ],
+    "target": [
+      0,
+      1.1,
+      1
+    ]
+  },
+  "note": "W2-BD-B7: taa_torture と同じ中身（回る細い柵・高速パーティクル・発光の火花・サブピクセルの縞）を TAAU（内部 0.67 → 表示解像度の履歴 + RCAS）で撮る。TAAU は settingsV2 の taa.upscalerV2 で選ぶ。DLSS OFF のビルドで撮る。基準は統合役が撮る（新しい entry なので baseline は未登録）。火花は deterministicWarmup で温めを固定 dt にする（taa_torture と同じ）。",
+  "deterministicWarmup": true,
+  "tolerance": {
+    "maxDiffRatio": 0.006,
+    "maxMeanAbs": 0.2
+  }
+}

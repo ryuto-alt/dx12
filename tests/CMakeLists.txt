@@ -703,10 +703,97 @@ if(TARGET Editor)
     add_test(NAME InspectorRegistryTests COMMAND InspectorRegistryTests)
 endif()
 
+# guid 参照の Undo（W2-A3）: 作る→動かす→消す→Undo、消した先を指すコマンド、Stop で id がずれても全部戻る、GuidIndex 1 万体、保存点、ランダム列。GPU 不要。
+if(TARGET Scene)
+    add_executable(UndoGuidTests undo_guid_test.cpp ../src/editor/UndoSystem.cpp ../src/editor/undo/GuidIndex.cpp ../src/editor/undo/ScriptPropertyUndo.cpp)
+    target_link_libraries(UndoGuidTests PRIVATE Scene)
+    target_include_directories(UndoGuidTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(UndoGuidTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(UndoGuidTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME UndoGuidTests COMMAND UndoGuidTests)
+    set_tests_properties(UndoGuidTests PROPERTIES TIMEOUT 120)
+    # 診断用: 同じテスト（1,000 回のランダム列を含む）を AddressSanitizer で回す。既定ビルドには入れない（EXCLUDE_FROM_ALL）。
+    #   pwsh tools/build.ps1 -Target UndoGuidTestsAsan → build/release/tests/UndoGuidTestsAsan.exe（実行は vcvars64 済みのシェルで）
+    if(MSVC)
+        add_executable(UndoGuidTestsAsan EXCLUDE_FROM_ALL undo_guid_test.cpp ../src/editor/UndoSystem.cpp ../src/editor/undo/GuidIndex.cpp ../src/editor/undo/ScriptPropertyUndo.cpp)
+        target_link_libraries(UndoGuidTestsAsan PRIVATE Scene)
+        target_include_directories(UndoGuidTestsAsan PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+        target_compile_options(UndoGuidTestsAsan PRIVATE ${DX12_COMPILE_OPTIONS} /fsanitize=address /Zi)
+        # ASan 無しのライブラリ（Scene / imgui など）とリンクするので、コンテナの注釈の不一致（LNK2038）を避ける
+        target_compile_definitions(UndoGuidTestsAsan PRIVATE ${DX12_COMPILE_DEFS}
+            _DISABLE_VECTOR_ANNOTATION _DISABLE_STRING_ANNOTATION _DISABLE_OPTIONAL_ANNOTATION)
+    endif()
+endif()
+# EntityRef.h（UndoSystem.h 経由）が GuidIndex を呼ぶので、UndoSystem.h / EntityRef.h を使う他レーンのブロックのテストにも
+# GuidIndex.cpp が要る。それらのブロックは編集せず、ディレクトリの処理の最後（全ターゲットが出そろった後）にここから足す（W2-A3）。
+function(_a3_add_guid_index)
+    foreach(_t IN ITEMS ParticleApplyUndoTests PlayStopUndoTests UndoHandleFreeTests ScriptPropertyUndoTests HierarchyLogicTests)
+        if(TARGET ${_t})
+            target_sources(${_t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src/editor/undo/GuidIndex.cpp)
+        endif()
+    endforeach()
+endfunction()
+cmake_language(DEFER CALL _a3_add_guid_index)
 # ==== lane-A end ====
 
 # ==== lane-A:av begin ====
 # AV（W2 の副レーン）のテストはここへ足す（lane-A の外・兄弟。入れ子にしない）。
+# 床グリッド（W2-A5）の純関数: 間隔の丸め・フェード（距離 / 段 / 地平線）・床との交差・Pristine の被覆・遮蔽。ヘッダオンリー・GPU 不要。
+add_executable(EditorGridMathTests editor_grid_math_test.cpp)
+target_include_directories(EditorGridMathTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(EditorGridMathTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(EditorGridMathTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME EditorGridMathTests COMMAND EditorGridMathTests)
+# 床グリッドの GPU 試験（W2-A5。gpu）: 窓なしの D3D12 で EditorGridDraw を直接呼ぶ。固定カメラ 3 視点のゴールデン
+# （tests/data/editor_grid/）・地平線すれすれの 32 フレームのジッタで遠方の標準偏差 0.02 以下・深度の遮蔽（native と Q 0.67）。
+# ゴールデンの更新: EditorGridGpuTests <ゴールデンのフォルダ> --update-golden（DLSS ではなく窓なしの素のデバイスで撮る）。
+if(TARGET Graphics)
+    add_executable(EditorGridGpuTests editor_grid_gpu_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/editor/viewport/EditorGridDraw.cpp)
+    target_include_directories(EditorGridGpuTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(EditorGridGpuTests PRIVATE Graphics Microsoft::DirectXMath)
+    target_compile_definitions(EditorGridGpuTests PRIVATE DX12E_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/")
+    if(TARGET Shaders)
+        add_dependencies(EditorGridGpuTests Shaders)
+    endif()
+    if(MSVC)
+        target_compile_options(EditorGridGpuTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(EditorGridGpuTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME EditorGridGpuTests COMMAND EditorGridGpuTests ${DX12_REPO_ROOT}/tests/data/editor_grid)
+    set_tests_properties(EditorGridGpuTests PROPERTIES LABELS gpu TIMEOUT 120)
+    # ビューポートのアイコン（SDF）と補助線の GPU 試験（W2-A6。gpu）: アトラスの値・DPI 2.0 の縁の 10〜90% 幅が 1.5px 以下・補助線の AA と破線・
+    # 遮蔽 α 35%・性能（アイコン 256 + 範囲の円 32 で GPU 時間の中央値 0.3ms 以下）。
+    add_executable(EditorIconsGpuTests editor_icons_gpu_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/editor/viewport/EditorIconsDraw.cpp)
+    target_include_directories(EditorIconsGpuTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(EditorIconsGpuTests PRIVATE Graphics Microsoft::DirectXMath)
+    target_compile_definitions(EditorIconsGpuTests PRIVATE DX12E_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/" DX12E_ATLAS_PATH="${DX12_REPO_ROOT}/assets/editor/icons/viewport_sdf.dds")
+    if(TARGET Shaders)
+        add_dependencies(EditorIconsGpuTests Shaders)
+    endif()
+    if(MSVC)
+        target_compile_options(EditorIconsGpuTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(EditorIconsGpuTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME EditorIconsGpuTests COMMAND EditorIconsGpuTests)
+    set_tests_properties(EditorIconsGpuTests PROPERTIES LABELS gpu TIMEOUT 120)
+endif()
+# 選択マーク（W2-A7）の純関数: 段の境界とヒステリシス・段ごとに描く数・寸法線の辺の選び方・札の位置・複数選択の上限。ヘッダオンリー。
+add_executable(SelectionMarksLogicTests selection_marks_logic_test.cpp)
+target_include_directories(SelectionMarksLogicTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(SelectionMarksLogicTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(SelectionMarksLogicTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME SelectionMarksLogicTests COMMAND SelectionMarksLogicTests)
+# SDF アトラス・セルの定数・json が生成元（gg_icons.json + EXTRA）と一致しているか（W1 の GgIconsGenCheck と同じ形）。
+if(Python3_EXECUTABLE)
+    add_test(NAME ViewportIconsGenCheck COMMAND ${Python3_EXECUTABLE} -I ${DX12_REPO_ROOT}/tools/theme/gen_viewport_icons.py --check)
+    set_tests_properties(ViewportIconsGenCheck PROPERTIES TIMEOUT 60)
+endif()
 # ==== lane-A:av end ====
 
 # シーンファイル形式 v2（既定値の省略・最短 float・整形・補完）の純関数テスト。GPU 不要。
@@ -1019,6 +1106,39 @@ if(TARGET Renderer)
     endif()
     add_test(NAME VfxGpuTests COMMAND VfxGpuTests ${DX12_REPO_ROOT}/assets/engine/vfx)
     set_tests_properties(VfxGpuTests PROPERTIES LABELS gpu TIMEOUT 120)
+endif()
+# TAA v2 の純関数（W2-BD-B2。renderer/TaauMath.h。ヘッダオンリー・GPU 不要）。
+add_executable(TaaV2MathTests taa_v2_math_test.cpp)
+target_include_directories(TaaV2MathTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(TaaV2MathTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(TaaV2MathTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME TaaV2MathTests COMMAND TaaV2MathTests)
+# TAAU の純関数（W2-BD-B7。大きさの計画 / 位相数 / ミップバイアス / 再構成の重み / RCAS）。ヘッダオンリー・GPU 不要。
+add_executable(TaauMathTests taau_math_test.cpp)
+target_include_directories(TaauMathTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(TaauMathTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(TaauMathTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME TaauMathTests COMMAND TaauMathTests)
+# ReactiveMaskGpuTests（gpu）: 本番と同じ ReactiveCopy_CS / ReactiveMask_PS で、粒子 0 個 = 全面 0、加算の粒子 1 つの被覆が面積の ±20%、
+# 濃いフォグで粒子の無い領域が 0、歪みの画素が reactiveMax になることを確かめる。GPU が無ければ SKIP。
+if(TARGET Renderer)
+    add_executable(ReactiveMaskGpuTests reactive_mask_gpu_test.cpp)
+    target_include_directories(ReactiveMaskGpuTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(ReactiveMaskGpuTests PRIVATE Renderer Microsoft::DirectXMath)
+    target_compile_definitions(ReactiveMaskGpuTests PRIVATE DX12E_SHADER_DIR="${CMAKE_BINARY_DIR}/shaders/")
+    if(TARGET Shaders)
+        add_dependencies(ReactiveMaskGpuTests Shaders)
+    endif()
+    if(MSVC)
+        target_compile_options(ReactiveMaskGpuTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(ReactiveMaskGpuTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME ReactiveMaskGpuTests COMMAND ReactiveMaskGpuTests)
+    set_tests_properties(ReactiveMaskGpuTests PROPERTIES LABELS gpu TIMEOUT 120)
 endif()
 # 起動画面 Graphite Gauge の描画器（W1-BD3）: 段階 L/M/S・工程の対応・トークンの一致・キーフレーム 10 枚 x DPI 3 種のゴールデン・
 # 参照画像との SSIM・WARP の描画時間・黄の予算・スキップ。窓は作らない（D3D11 の WARP + D2D のオフスクリーン）。
@@ -1729,6 +1849,19 @@ if(TARGET Graphics)
     endif()
     add_test(NAME PsoCacheTests COMMAND PsoCacheTests)
     set_tests_properties(PsoCacheTests PROPERTIES LABELS gpu TIMEOUT 120)
+endif()
+# W2-CF2: BarrierBatchTests（gpu）。legacy <-> Enhanced の写像、同じ呼び出し列を両経路で実行して結果一致、API 呼び出し数、
+#   UAV バリアの合流、DX12_D3D_DEBUG=1 でデバッグレイヤーのエラー 0 件。
+if(TARGET Graphics)
+    add_executable(BarrierBatchTests barrier_batch_test.cpp)
+    target_include_directories(BarrierBatchTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(BarrierBatchTests PRIVATE Graphics Input)
+    if(MSVC)
+        target_compile_options(BarrierBatchTests PRIVATE ${DX12_COMPILE_OPTIONS} /utf-8)
+        target_compile_definitions(BarrierBatchTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME BarrierBatchTests COMMAND BarrierBatchTests)
+    set_tests_properties(BarrierBatchTests PROPERTIES LABELS gpu TIMEOUT 120 ENVIRONMENT "DX12_D3D_DEBUG=1")
 endif()
 # W2-CF4: UploadRingTests（gpu）。RingAllocator の純ロジック（完了したフェンスの値だけで巻き戻る）、描画しながら 200 枚のテクスチャを読み込む
 #   テストシーン（25ms 超 1 件以下、WaitIdle 0 回、内容の一致）、GPU Upload Heap の合計 32MB 以下。

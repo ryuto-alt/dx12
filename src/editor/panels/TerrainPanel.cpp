@@ -4,6 +4,7 @@
 #include "editor/EditorContext.h"
 #include "editor/PropertyGrid.h"
 #include "editor/UndoSystem.h"
+#include "editor/undo/GuidIndex.h"
 #include "core/Logger.h"
 #include "core/PathResolver.h"
 #include "ecs/Components.h"
@@ -94,6 +95,7 @@ private:
     entt::entity                 m_entity;
     std::vector<TerrainTileEdit> m_tiles;
     const char*                  m_label;
+    RawIdCommandTag              m_rawIdTag;   // 生の entt id（W2-A3）
 };
 
 // スプラット重み（RGBA8）のストローク単位 Undo。高さ版とまったく同じタイル方式。
@@ -144,6 +146,7 @@ private:
     entt::registry*            m_reg;
     entt::entity               m_entity;
     std::vector<SplatTileEdit> m_tiles;
+    RawIdCommandTag            m_rawIdTag;   // 生の entt id（W2-A3）
 };
 
 // ==========================================================================
