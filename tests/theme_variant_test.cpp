@@ -421,6 +421,26 @@ void TestGraphiteValues()
             const float r = th::ContrastRatio(t, *surfaces[si]);
             CHECKF(r >= 4.5f, "Graphite 状態文字 on 面 %d = %.2f", si, r);
         }
+    // W2-A9: 全パネルが ui::tok（UiTokens.cpp）で引く Graphite の文字色。Extra（warnText / badText / info）と種別の文字色を、
+    //   パネルの面（bg0〜bg4・popupBg・入力欄）の上で AA 4.5:1 以上に固定する（旧テーマの直書き色はここへ畳まれた）
+    {
+        const th::Extra& ex = sp.ext;
+        const ImVec4 a9Text[] = { ex.warnText, ex.badText, ex.info, gg::kKind.prefabText, gg::kKind.texture, p.accentHover };
+        const char* a9Name[] = { "warnText", "badText", "info", "kind.prefabText", "kind.texture", "accentHover" };
+        for (int ti = 0; ti < 6; ++ti)
+            for (int si = 0; si < 9; ++si)
+            {
+                const float r = th::ContrastRatio(a9Text[ti], *surfaces[si]);
+                CHECKF(r >= 4.5f, "Graphite A9 文字 %s on 面 %d = %.2f", a9Name[ti], si, r);
+            }
+        // 軸の色（軸札 / 色帯）とタイムラインのキーは図形なので 3:1（UI 境界）
+        const ImVec4 a9Graphic[] = { gg::kAxis.x, gg::kAxis.y, gg::kAxis.z, gg::kTimeline.key, gg::kTimeline.keySel };
+        for (const ImVec4& gcol : a9Graphic)
+        {
+            CHECKF(th::ContrastRatio(gcol, p.bg1) >= 3.0f, "Graphite A9 図形 on bg1 = %.2f", th::ContrastRatio(gcol, p.bg1));
+            CHECKF(th::ContrastRatio(gcol, p.bg2) >= 3.0f, "Graphite A9 図形 on bg2 = %.2f", th::ContrastRatio(gcol, p.bg2));
+        }
+    }
     CHECK(th::ContrastRatio(p.onAccent, p.accent) >= 4.5f && th::ContrastRatio(p.onAccent, p.accentHover) >= 4.5f);
     CHECK(th::ContrastRatio(p.onAccent, p.accentPressed) >= 4.5f);
     // UI 境界 3:1（入力欄の記入線 / 部品の外形 / 黄の線）

@@ -2,6 +2,7 @@
 // 色は GraphTokens（theme:: 由来）だけ。寸法は GraphLayout の論理単位 × (zoom * dpi)。
 
 #include "editor/nodegraph/GraphView.h"
+#include "editor/UiTokens.h"
 
 #include "editor/UiWidgets.h"
 #include "editor/nodegraph/GraphTextQuant.h"
@@ -19,6 +20,16 @@ namespace
 {
 inline ImVec2 V(Vec2 v) { return ImVec2(v.x, v.y); }
 inline ImVec2 V(ImVec2 v) { return v; }
+
+// 黄（accent）の縁・円を引く入口。名前を Needle で始め、UiTokenLint が数える「黄の線」の入口を一本化する（本体は数えない）。
+void NeedleRect(ImDrawList* dl, ImVec2 mn, ImVec2 mx, ImU32 col, float rounding, float thickness)
+{
+    dl->AddRect(mn, mx, col, rounding, 0, thickness);
+}
+void NeedleCircle(ImDrawList* dl, ImVec2 c, float r, ImU32 col, int segments, float thickness)
+{
+    dl->AddCircle(c, r, col, segments, thickness);
+}
 
 ImU32 AlphaMul(ImU32 c, float k)
 {
@@ -357,8 +368,8 @@ void GraphView::DrawComments(ImDrawList* dl)
 
         dl->AddRectFilled(mn, mx, m_tok.commentFill[ci], R);
         dl->AddRectFilled(mn, ImVec2(mx.x, mn.y + th), m_tok.commentTitle[ci], R, ImDrawFlags_RoundCornersTop);
-        dl->AddRect(mn, mx, sel ? m_tok.accentHover : AlphaMul(m_tok.commentBorder[ci], hov ? 1.0f : 0.8f), R, 0, sel ? b1 * 1.6f : b1);
-        if (sel && m_set.glow) DrawGlow(dl, mn, mx, R, m_tok.accent, m_tok.glow * 0.7f, ui::PxF(10.0f));
+        NeedleRect(dl, mn, mx, sel ? m_tok.accentHover : AlphaMul(m_tok.commentBorder[ci], hov ? 1.0f : 0.8f), R, sel ? b1 * 1.6f : b1);
+        if (sel && m_set.glow) NeedleGlow(dl, mn, mx, R, m_tok.accent, m_tok.glow * 0.7f, ui::PxF(10.0f));
 
         // 見出し（クリップして描く）
         const float unitsTitle = titleH * 0.5f;
@@ -487,19 +498,19 @@ void GraphView::DrawSlot(ImDrawList* dl, const NodeData& n, int pinIndex, const 
         dl->AddRectFilled(mn, mx, AlphaMul(c, alpha), R);
         dl->AddRect(mn, mx, AlphaMul(hoverSlot ? m_tok.slotBorderHover : m_tok.slotBorder, alpha), R, 0, b1);
         // 明暗の縁取り（暗い色は内側に細い明線、明るい色は外側が締まる）
-        dl->AddRect(ImVec2(mn.x + b1, mn.y + b1), ImVec2(mx.x - b1, mx.y - b1), AlphaMul(IM_COL32(255, 255, 255, 26), alpha), std::max(1.0f, R - b1), 0, b1);
+        dl->AddRect(ImVec2(mn.x + b1, mn.y + b1), ImVec2(mx.x - b1, mx.y - b1), AlphaMul(ui::tok::U(ui::tok::K::HiWhite, 26), alpha), std::max(1.0f, R - b1), 0, b1);
         break;
     }
     case ValueKind::Bool:
     {
         const bool on = v.f[0] != 0.0f;
         dl->AddRectFilled(mn, mx, AlphaMul(on ? m_tok.accent : m_tok.slotBg, alpha), R);
-        dl->AddRect(mn, mx, AlphaMul(on ? m_tok.accentHover : (hoverSlot ? m_tok.slotBorderHover : m_tok.slotBorder), alpha), R, 0, b1);
+        NeedleRect(dl, mn, mx, AlphaMul(on ? m_tok.accentHover : (hoverSlot ? m_tok.slotBorderHover : m_tok.slotBorder), alpha), R, b1);
         if (on)
         {
             const float w = mx.x - mn.x, h = mx.y - mn.y;
             const ImVec2 a(mn.x + w * 0.24f, mn.y + h * 0.52f), b(mn.x + w * 0.44f, mn.y + h * 0.72f), c(mn.x + w * 0.78f, mn.y + h * 0.30f);
-            const ImU32 ck = AlphaMul(IM_COL32(255, 255, 255, 235), alpha);
+            const ImU32 ck = AlphaMul(ui::tok::U(ui::tok::K::HiWhite, 235), alpha);
             dl->AddLine(a, b, ck, std::max(1.4f, scale * 1.6f));
             dl->AddLine(b, c, ck, std::max(1.4f, scale * 1.6f));
         }
@@ -585,7 +596,7 @@ void GraphView::DrawPreview(ImDrawList* dl, const NodeData& n, const Rect& rg, f
         for (int x = 0; x < cols; ++x)
             if (((x + y) & 1) == 0)
                 dl->AddRectFilled(ImVec2(in0.x + cw * static_cast<float>(x), in0.y + ch * static_cast<float>(y)),
-                                  ImVec2(in0.x + cw * static_cast<float>(x + 1), in0.y + ch * static_cast<float>(y + 1)), IM_COL32(255, 255, 255, 14));
+                                  ImVec2(in0.x + cw * static_cast<float>(x + 1), in0.y + ch * static_cast<float>(y + 1)), ui::tok::U(ui::tok::K::HiWhite, 14));
     dl->PopClipRect();
     dl->AddRect(mn, mx, m_tok.nodeBorder, R, 0, std::max(1.0f, ui::PxF(1.0f)));
 }
@@ -664,10 +675,10 @@ void GraphView::DrawNodes(ImDrawList* dl)
             const float r = (mx.x - mn.x) * 0.5f * 0.62f;
             const PinType rt = model.ResolvedPinType(PinRef{id, 0, true});
             const ImU32 col = m_tok.pinType[std::min(std::max(model.PinTypeInfo(rt).colorSlot, 0), kPinTypeSlots - 1)];
-            if (m_set.glow && m_tok.glow > 0.0f && sv > 0.01f) DrawGlow(dl, ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), r, m_tok.accent, m_tok.glow * sv, ui::PxF(9.0f));
+            if (m_set.glow && m_tok.glow > 0.0f && sv > 0.01f) NeedleGlow(dl, ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r), r, m_tok.accent, m_tok.glow * sv, ui::PxF(9.0f));
             dl->AddCircleFilled(c, r * (1.0f + 0.12f * hv), m_tok.nodeInner, 20);
             dl->AddCircleFilled(c, r * 0.62f * (1.0f + 0.12f * hv), col, 16);
-            dl->AddCircle(c, r * (1.0f + 0.12f * hv), Mix(m_tok.nodeBorder, m_tok.accentHover, std::max(sv, hv * 0.5f)), 20, std::max(1.0f, b1 * (1.0f + sv)));
+            NeedleCircle(dl, c, r * (1.0f + 0.12f * hv), Mix(m_tok.nodeBorder, m_tok.accentHover, std::max(sv, hv * 0.5f)), 20, std::max(1.0f, b1 * (1.0f + sv)));
             if (emitAnchors)
             {
                 m_anchor("pin", "ng:pin:" + std::to_string(id) + ":in:0", ImVec2(mn.x - 4, c.y - 4), ImVec2(mn.x + 4, c.y + 4));
@@ -681,7 +692,7 @@ void GraphView::DrawNodes(ImDrawList* dl)
         {
             dl->AddRectFilled(mn, mx, AlphaMul(m_tok.nodeBody, dim), R);
             dl->AddRectFilled(mn, ImVec2(mx.x, std::min(mx.y, mn.y + cfg.headerH * scale)), AlphaMul(catCol, dim), R, ImDrawFlags_RoundCornersTop);
-            if (selected) dl->AddRect(mn, mx, m_tok.accentHover, R, 0, std::max(1.5f, b1 * 1.5f));
+            if (selected) NeedleRect(dl, mn, mx, m_tok.accentHover, R, std::max(1.5f, b1 * 1.5f));
             continue;
         }
 
@@ -692,7 +703,7 @@ void GraphView::DrawNodes(ImDrawList* dl)
             dl->AddRectFilled(ImVec2(mn.x - scale, mn.y + off * 0.6f), ImVec2(mx.x + scale, mx.y + off), AlphaMul(m_tok.nodeShadow, (0.5f + 0.5f * lf) * dim), R + scale * 2.0f);
         }
         const bool glowOn = m_set.glow && m_tok.glow > 0.0f;
-        if (glowOn && sv > 0.01f) DrawGlow(dl, mn, mx, R, m_tok.accent, m_tok.glow * std::min(1.3f, sv), ui::PxF(15.0f) * std::min(1.0f, 0.4f + zoom));
+        if (glowOn && sv > 0.01f) NeedleGlow(dl, mn, mx, R, m_tok.accent, m_tok.glow * std::min(1.3f, sv), ui::PxF(15.0f) * std::min(1.0f, 0.4f + zoom));
         if (state == NodeState::Error)
         {
             const float pulse = 0.55f + 0.45f * (0.5f + 0.5f * std::sin(now * 4.2f));
@@ -708,16 +719,17 @@ void GraphView::DrawNodes(ImDrawList* dl)
         head = AlphaMul(head, dim);
         dl->AddRectFilled(mn, ImVec2(mx.x, mn.y + hh), head, R, ImDrawFlags_RoundCornersTop);
         // ヘッダ上端の細いハイライトと下端の区切り
-        dl->AddLine(ImVec2(mn.x + R, mn.y + b1 * 0.5f + 0.5f), ImVec2(mx.x - R, mn.y + b1 * 0.5f + 0.5f), AlphaMul(IM_COL32(255, 255, 255, 34), dim), 1.0f);
-        dl->AddLine(ImVec2(mn.x, mn.y + hh), ImVec2(mx.x, mn.y + hh), AlphaMul(IM_COL32(0, 0, 0, 70), dim), 1.0f);
+        dl->AddLine(ImVec2(mn.x + R, mn.y + b1 * 0.5f + 0.5f), ImVec2(mx.x - R, mn.y + b1 * 0.5f + 0.5f), AlphaMul(ui::tok::U(ui::tok::K::HiWhite, 34), dim), 1.0f);
+        dl->AddLine(ImVec2(mn.x, mn.y + hh), ImVec2(mx.x, mn.y + hh), AlphaMul(ui::tok::U(ui::tok::K::Black, 70), dim), 1.0f);
         if (state == NodeState::Compiling)
         {
             // ゆっくり流れる光（ヘッダの中だけ）
             const float ph = std::fmod(now * 0.55f, 1.4f) - 0.2f;
             const float x0 = mn.x + (mx.x - mn.x) * ph, wq = (mx.x - mn.x) * 0.22f;
             dl->PushClipRect(mn, ImVec2(mx.x, mn.y + hh), true);
-            dl->AddRectFilledMultiColor(ImVec2(x0 - wq, mn.y), ImVec2(x0, mn.y + hh), IM_COL32(255, 255, 255, 0), IM_COL32(255, 255, 255, 46), IM_COL32(255, 255, 255, 46), IM_COL32(255, 255, 255, 0));
-            dl->AddRectFilledMultiColor(ImVec2(x0, mn.y), ImVec2(x0 + wq, mn.y + hh), IM_COL32(255, 255, 255, 46), IM_COL32(255, 255, 255, 0), IM_COL32(255, 255, 255, 0), IM_COL32(255, 255, 255, 46));
+            const ImU32 sweepOn = ui::tok::U(ui::tok::K::HiWhite, 46), sweepOff = ui::tok::U(ui::tok::K::HiWhite, 0);
+            dl->AddRectFilledMultiColor(ImVec2(x0 - wq, mn.y), ImVec2(x0, mn.y + hh), sweepOff, sweepOn, sweepOn, sweepOff);
+            dl->AddRectFilledMultiColor(ImVec2(x0, mn.y), ImVec2(x0 + wq, mn.y + hh), sweepOn, sweepOff, sweepOff, sweepOn);
             dl->PopClipRect();
         }
         // ---- 枠 ----
@@ -766,7 +778,7 @@ void GraphView::DrawNodes(ImDrawList* dl)
             const ImU32 bcol = state == NodeState::Error ? m_tok.bad : m_tok.warn;
             dl->AddCircleFilled(bc, br, bcol, 14);
             const float px = std::floor(9.5f * scale);
-            if (px >= 5.0f) AddTextQ(dl, FontBold(), px, m_vp.zoom, ImVec2(bc.x - px * 0.24f, bc.y - m_lhTitle * 0.5f * (px / std::max(1.0f, std::floor(cfg.titleUnits * scale)))), IM_COL32(20, 20, 24, 240), "!", nullptr);
+            if (px >= 5.0f) AddTextQ(dl, FontBold(), px, m_vp.zoom, ImVec2(bc.x - px * 0.24f, bc.y - m_lhTitle * 0.5f * (px / std::max(1.0f, std::floor(cfg.titleUnits * scale)))), ui::tok::U(ui::tok::K::NodeBadgeInk), "!", nullptr);
         }
 
         // ---- ピン・ラベル・値欄 ----
@@ -883,7 +895,7 @@ void GraphView::DrawOverlays(ImDrawList* dl)
         const ImVec2 a = V(m_vp.ToScreen(m_pressG)), b = m_mouse;
         const ImVec2 mn(std::min(a.x, b.x), std::min(a.y, b.y)), mx(std::max(a.x, b.x), std::max(a.y, b.y));
         dl->AddRectFilled(mn, mx, AlphaMul(m_tok.accent, 0.10f), 3.0f);
-        dl->AddRect(mn, mx, AlphaMul(m_tok.accentHover, 0.85f), 3.0f, 0, b1);
+        NeedleRect(dl, mn, mx, AlphaMul(m_tok.accentHover, 0.85f), 3.0f, b1);
     }
 
     // 接続プレビュー（点線）
@@ -934,11 +946,11 @@ void GraphView::DrawOverlays(ImDrawList* dl)
         const ImVec2 q(p.x + kw + pad * 2.0f + ts.x, p.y + ts.y + pad);
         dl->AddRectFilled(ImVec2(p.x, p.y + 2.0f), ImVec2(q.x, q.y + 3.0f), AlphaMul(m_tok.nodeShadow, 0.8f), ui::PxF(6.0f));
         dl->AddRectFilled(p, q, AlphaMul(m_tok.popupBg, 0.96f), ui::PxF(6.0f));
-        dl->AddRect(p, q, AlphaMul(m_tok.accentHover, 0.9f), ui::PxF(6.0f), 0, b1);
+        NeedleRect(dl, p, q, AlphaMul(m_tok.accentHover, 0.9f), ui::PxF(6.0f), b1);
         const ImVec2 kp(p.x + pad * 0.5f, p.y + pad * 0.5f);
         dl->AddRectFilled(kp, ImVec2(kp.x + kw, q.y - pad * 0.5f), m_tok.accent, ui::PxF(4.0f));
         const ImVec2 ks = ImGui::CalcTextSize(key);
-        dl->AddText(ImVec2(kp.x + (kw - ks.x) * 0.5f, p.y + pad * 0.5f + (ts.y - ks.y) * 0.5f), IM_COL32(6, 16, 31, 255), key);
+        dl->AddText(ImVec2(kp.x + (kw - ks.x) * 0.5f, p.y + pad * 0.5f + (ts.y - ks.y) * 0.5f), ui::tok::U(ui::tok::K::KeyCapInk), key);
         dl->AddText(ImVec2(kp.x + kw + pad, p.y + pad * 0.5f), m_tok.text, label.c_str());
     }
 

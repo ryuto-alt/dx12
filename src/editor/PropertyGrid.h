@@ -24,6 +24,7 @@
 //   （フィールドごとの追加コードは要らない）。文脈が無い行は従来どおり。
 
 #include "editor/EditorTheme.h"
+#include "editor/UiTokens.h"
 #include "editor/UiWidgets.h"     // 見た目部品（スライダー/チェック/コンボ等の自前描画）
 #include "editor/TextFit.h"          // 長いラベルを「…」で省略（左列に収まらないとき。全文はツールチップ）
 #include "editor/InspectorLogic.h"   // 行の右クリック / Mixed / 検索の純ロジック（フェーズ 1b）
@@ -39,6 +40,7 @@
 #include <cstdio>
 #include <string>
 #include <vector>
+#include <cctype>
 #include <cstdarg>
 #include <cstring>
 #include <algorithm>
@@ -76,6 +78,13 @@ struct State
 
     // 直近のラベル位置（変更あり印・右クリック範囲に使う）
     ImVec2 labelMin{0, 0}, labelMax{0, 0};
+    std::string lastLabel;         // 直近に描いたラベル文字（Graphite の「変更済み = 500 t1」の重ね描きに使う）
+    // プレハブのインスタンス（ルート）の上書き一覧。(コンポーネント JSON キー, フィールド名) を ASCII 小文字英数字へ正規化したもの。
+    bool prefabActive = false;                                          // 選択がプレハブのインスタンス（差分を計算できた）
+    std::vector<std::pair<std::string, std::string>> prefabOvr;
+    std::vector<std::string> prefabCompFields;                          // いま描いているコンポーネントの上書きフィールド
+    bool rowOverridden = false;    // 直近の行がプレハブの上書き（「[」を出す）
+    bool rowEmph       = false;    // 直近の行のラベルを 500 t1 で描いた
 
     // 値コピーの内部バッファ（仮想入力中 / UI 自動テスト中は OS のクリップボードへ書かない。テストもこれを見る）
     std::string clip;
@@ -217,7 +226,23 @@ inline bool RowFooter(const RowSpec& r, const Probe& whole)
     const float rowBottom = (std::max)(s.labelMax.y, ImGui::GetItemRectMax().y) + theme::Px(2.0f);
 
     // 変更あり印（ラベルの左の余白。ラベルの高さの中央）
-    if (whole.inCtx && whole.modified)
+    if (theme::CurrentSpec().gg)
+    {
+        // Graphite（GG §6.4）: 変更済みのラベルは 500 t1（LabelCore が 1 回だけ描く）。
+        // プレハブの上書き（元のプレハブと値が違う欄）はラベルの左に「[」形の印（幅 3・上下 1px の端、kind.prefab）。
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        if (s.rowOverridden)
+        {
+            const float w = (std::max)(1.0f, std::floor(theme::Px(3.0f) + 0.5f));
+            const float x = std::floor(s.labelMin.x - theme::Px(6.0f));
+            const float y0 = s.labelMin.y + 1.0f, y1 = s.labelMax.y - 1.0f;
+            const ImU32 c = ImGui::GetColorU32(theme::TypePrefab);
+            dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + 1.0f, y1), c);          // 縦線
+            dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + w, y0 + 1.0f), c);      // 上の端
+            dl->AddRectFilled(ImVec2(x, y1 - 1.0f), ImVec2(x + w, y1), c);      // 下の端
+        }
+    }
+    else if (whole.inCtx && whole.modified)
     {
         const float cy = std::floor((s.labelMin.y + s.labelMax.y) * 0.5f) + 0.5f;
         ImGui::GetWindowDrawList()->AddCircleFilled(
@@ -270,11 +295,45 @@ inline bool RowFooter(const RowSpec& r, const Probe& whole)
 }
 
 // 型付きの行の入口。検索で除外された行は false（何も描かない）。
-inline void LabelCore(const char* label, const char* tip, bool counted = true);
-inline bool BeginRow(const char* label, const char* tip)
+inline void LabelCore(const char* label, const char* tip, bool counted = true, bool emph = false);
+
+// ASCII の英数字だけを小文字で残す（ラベル / JSON キーの突き合わせ用）。
+inline std::string NormAscii(const char* t)
+{
+    std::string r;
+    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(t); p && *p; ++p)
+        if (*p < 128 && std::isalnum(*p)) r.push_back(static_cast<char>(std::tolower(*p)));
+    return r;
+}
+
+// この行がプレハブの上書きか。ラベルの ASCII 部分をフィールド名（正規化済み）と突き合わせる。
+// ラベルに ASCII が無い（日本語だけ）行は名前では決められないので、値が既定値と違う行を、上書きのあるコンポーネントの中でだけ当てる。
+inline bool PrefabRowOverridden(const char* label, bool modified)
+{
+    const State& s = S();
+    if (!s.prefabActive || s.prefabCompFields.empty()) return false;
+    const std::string L = NormAscii(label);
+    if (L.empty()) return modified;
+    for (const std::string& f : s.prefabCompFields)
+        if (f == L || (L.size() >= 3 && f.find(L) != std::string::npos)) return true;
+    return false;
+}
+
+// p / n = この行の値の実体（変更済み判定。nullptr なら既定値との比較なし）。ラベルを 1 回だけ、強調するなら太字 t1 で描くため、描く前に判定する。
+inline bool BeginRow(const char* label, const char* tip, const void* p = nullptr, size_t n = 0)
 {
     if (!Passes(label)) return false;
-    LabelCore(label, tip);
+    State& s = S();
+    const bool modified = p && ProbeRange(p, n).modified;
+    s.rowOverridden = false;
+    bool emph = false;
+    if (theme::CurrentSpec().gg)
+    {
+        s.rowOverridden = PrefabRowOverridden(label, modified);
+        emph = s.prefabActive ? s.rowOverridden : modified;
+    }
+    LabelCore(label, tip, true, emph);
+    s.rowEmph = emph;
     return true;
 }
 } // namespace detail
@@ -307,11 +366,34 @@ inline void SetComponent(const void* base, size_t size, const void* def,
     s.others.clear();
     for (const void* o : others) s.others.push_back(static_cast<const unsigned char*>(o));
     s.mixedOk = mixedOk && !s.others.empty();
+    s.prefabCompFields.clear();
 }
 inline void ClearComponent()
 {
     detail::State& s = detail::S();
-    s.base = nullptr; s.size = 0; s.def = nullptr; s.others.clear(); s.mixedOk = false;
+    s.base = nullptr; s.size = 0; s.def = nullptr; s.others.clear(); s.mixedOk = false; s.prefabCompFields.clear();
+}
+// 選択がプレハブのインスタンスで元との差分があるとき true（InspectorPanel が毎フレーム、節を描く前後で設定 / 解除）。
+// ovr = ルート（entityIndex 0）の上書き (コンポーネント JSON キー, フィールド名)。active=false で解除。
+inline void SetPrefabOverrides(bool active, const std::vector<std::pair<std::string, std::string>>& ovr = {})
+{
+    detail::State& s = detail::S();
+    s.prefabActive = active;
+    s.prefabOvr.clear();
+    s.prefabCompFields.clear();
+    if (!active) return;
+    for (const auto& o : ovr)
+        s.prefabOvr.emplace_back(detail::NormAscii(o.first.c_str()), detail::NormAscii(o.second.c_str()));
+}
+// いま描くコンポーネントの表示名（"Box Collider" など。ASCII 英数字だけを小文字で JSON キーと突き合わせる）。見出しの直後に呼ぶ。
+inline void SetPrefabComponent(const char* name)
+{
+    detail::State& s = detail::S();
+    s.prefabCompFields.clear();
+    if (!s.prefabActive) return;
+    const std::string key = detail::NormAscii(name);
+    for (const auto& o : s.prefabOvr)
+        if (o.first == key && !o.second.empty()) s.prefabCompFields.push_back(o.second);
 }
 // 内部クリップボード（UI 自動テストが値のコピー / 貼り付けを確かめる）
 inline const std::string& InternalClipboard() { return detail::S().clip; }
@@ -323,8 +405,8 @@ inline void SetInternalClipboardOnly(bool on) { detail::S().internalOnly = on; }
 inline bool Begin(const char* id)
 {
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, theme::Px(6.0f, 3.0f));
-    ImGui::PushStyleColor(ImGuiCol_TableRowBg,    theme::Hex(0xffffff, 0.02f));
-    ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt, theme::Hex(0xffffff, 0.00f));
+    ImGui::PushStyleColor(ImGuiCol_TableRowBg,    ui::tok::V(ui::tok::K::RowZebra));
+    ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt, ui::tok::V(ui::tok::K::Clear));
     const ImGuiTableFlags flags = ImGuiTableFlags_Resizable
                                 | ImGuiTableFlags_RowBg
                                 | ImGuiTableFlags_BordersInnerV
@@ -335,8 +417,17 @@ inline bool Begin(const char* id)
         ImGui::PopStyleVar();
         return false;
     }
-    ImGui::TableSetupColumn("##label", ImGuiTableColumnFlags_WidthStretch, 0.42f);
-    ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 0.58f);
+    const float graphiteLabelW = ui::tok::InspectorLabelW();   // Graphite はラベル列を固定幅（inspectorLabelW = 86）。旧テーマは 0 で従来の比率
+    if (graphiteLabelW > 0.0f)
+    {
+        ImGui::TableSetupColumn("##label", ImGuiTableColumnFlags_WidthFixed, graphiteLabelW);
+        ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch);
+    }
+    else
+    {
+        ImGui::TableSetupColumn("##label", ImGuiTableColumnFlags_WidthStretch, 0.42f);
+        ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 0.58f);
+    }
     detail::S().hasPendingGroup = false;
     ++detail::S().tablesBegun;
     return true;
@@ -352,7 +443,7 @@ inline void End()
 
 namespace detail
 {
-inline void LabelCore(const char* label, const char* tip, bool counted)
+inline void LabelCore(const char* label, const char* tip, bool counted, bool emph)
 {
     State& s = S();
     FlushGroup();
@@ -362,7 +453,9 @@ inline void LabelCore(const char* label, const char* tip, bool counted)
     ImGui::AlignTextToFramePadding();
     // 検索中は一致した行のラベルをアクセントに（バイパス中は全行が一致なので色を変えない）
     const bool hl = !s.filter.empty() && !s.bypass;
-    ImGui::PushStyleColor(ImGuiCol_Text, hl ? theme::AccentHover : theme::TextMid);
+    const bool bold = emph && !hl && theme::CurrentSpec().gg;   // Graphite の変更済み / 上書き行: 太字 t1 で 1 回だけ描く
+    ImGui::PushStyleColor(ImGuiCol_Text, hl ? theme::AccentHover : (bold ? theme::Text : theme::TextMid));
+    if (bold) ui::PushBold();
     // 左列に収まらない長いラベルは窓の縁で黙って欠けさせず、「…」で省略して全文をツールチップへ（DF-W1-R1A-12）。
     std::string shownLabel;
     bool labelCut = false;
@@ -375,6 +468,7 @@ inline void LabelCore(const char* label, const char* tip, bool counted)
         }
     }
     ImGui::TextUnformatted(labelCut ? shownLabel.c_str() : label);
+    if (bold) ui::PopBold();
     ImGui::PopStyleColor();
     if (labelCut && !tip && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
         ImGui::SetTooltip("%s", label);
@@ -382,6 +476,7 @@ inline void LabelCore(const char* label, const char* tip, bool counted)
     const ImVec2 anchorLabelMax = ImGui::GetItemRectMax();
     s.labelMin = anchorLabelMin;
     s.labelMax = anchorLabelMax;
+    s.lastLabel = labelCut ? shownLabel : std::string(label);
     if (tip)
     {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
@@ -441,7 +536,7 @@ inline bool Float(const char* label, float* v, float speed = 0.01f,
                   float mn = 0.0f, float mx = 0.0f, const char* fmt = "%.3f",
                   bool* active = nullptr, const char* tip = nullptr)
 {
-    if (!detail::BeginRow(label, tip)) return false;
+    if (!detail::BeginRow(label, tip, v, sizeof(float))) return false;
     ImGui::PushID(label);
     const detail::Probe pr = detail::ProbeRange(v, sizeof(float));
     bool ch = ui::DragFloat("##v", v, speed, mn, mx, pr.mixed ? detail::kMixedText : fmt);
@@ -455,7 +550,7 @@ inline bool SliderFloat(const char* label, float* v, float mn, float mx,
                         const char* fmt = "%.3f", bool* active = nullptr,
                         const char* tip = nullptr)
 {
-    if (!detail::BeginRow(label, tip)) return false;
+    if (!detail::BeginRow(label, tip, v, sizeof(float))) return false;
     ImGui::PushID(label);
     const detail::Probe pr = detail::ProbeRange(v, sizeof(float));
     bool ch = ui::SliderFloat("##v", v, mn, mx, pr.mixed ? detail::kMixedText : fmt);
@@ -469,7 +564,7 @@ inline bool Int(const char* label, int* v, float speed = 1.0f,
                 int mn = 0, int mx = 0, bool* active = nullptr,
                 const char* tip = nullptr)
 {
-    if (!detail::BeginRow(label, tip)) return false;
+    if (!detail::BeginRow(label, tip, v, sizeof(int))) return false;
     ImGui::PushID(label);
     const detail::Probe pr = detail::ProbeRange(v, sizeof(int));
     bool ch = pr.mixed ? ui::DragInt("##v", v, speed, mn, mx, detail::kMixedText)
@@ -483,7 +578,7 @@ inline bool Int(const char* label, int* v, float speed = 1.0f,
 inline bool SliderInt(const char* label, int* v, int mn, int mx,
                       bool* active = nullptr, const char* tip = nullptr)
 {
-    if (!detail::BeginRow(label, tip)) return false;
+    if (!detail::BeginRow(label, tip, v, sizeof(int))) return false;
     ImGui::PushID(label);
     const detail::Probe pr = detail::ProbeRange(v, sizeof(int));
     bool ch = pr.mixed ? ui::SliderInt("##v", v, mn, mx, detail::kMixedText)
@@ -496,7 +591,7 @@ inline bool SliderInt(const char* label, int* v, int mn, int mx,
 
 inline bool Checkbox(const char* label, bool* v, const char* tip = nullptr)
 {
-    if (!detail::BeginRow(label, tip)) return false;
+    if (!detail::BeginRow(label, tip, v, sizeof(bool))) return false;
     ImGui::PushID(label);
     const detail::Probe pr = detail::ProbeRange(v, sizeof(bool));
     bool ch = ui::Checkbox("##v", v);
@@ -521,7 +616,7 @@ inline bool Checkbox(const char* label, bool* v, const char* tip = nullptr)
 inline bool Combo(const char* label, int* idx, const char* const items[], int count,
                   const char* tip = nullptr)
 {
-    if (!detail::BeginRow(label, tip)) return false;
+    if (!detail::BeginRow(label, tip, idx, sizeof(int))) return false;
     ImGui::PushID(label);
     const detail::Probe pr = detail::ProbeRange(idx, sizeof(int));
     bool ch = false;
@@ -537,7 +632,7 @@ inline bool Combo(const char* label, int* idx, const char* const items[], int co
     }
     else
     {
-        ch = ui::Combo("##v", idx, items, count);
+        ch = ui::ComboSearch("##v", idx, items, count);   // 12 件以上は検索欄つき（Graphite。旧テーマは ui::Combo と同じ）
     }
     ch |= detail::RowFooter({detail::Kind::Int, idx, 1, 0.0f, 0.0f, nullptr}, pr);
     ImGui::PopID();
@@ -546,7 +641,7 @@ inline bool Combo(const char* label, int* idx, const char* const items[], int co
 
 inline bool Color3(const char* label, float* col, ImGuiColorEditFlags flags = 0)
 {
-    if (!detail::BeginRow(label, nullptr)) return false;
+    if (!detail::BeginRow(label, nullptr, col, sizeof(float) * 3)) return false;
     ImGui::PushID(label);
     const detail::Probe pr = detail::ProbeRange(col, sizeof(float) * 3);
     bool ch = ui::ColorEdit3("##v", col, flags);
@@ -557,7 +652,7 @@ inline bool Color3(const char* label, float* col, ImGuiColorEditFlags flags = 0)
 
 inline bool Color4(const char* label, float* col, ImGuiColorEditFlags flags = 0)
 {
-    if (!detail::BeginRow(label, nullptr)) return false;
+    if (!detail::BeginRow(label, nullptr, col, sizeof(float) * 4)) return false;
     ImGui::PushID(label);
     const detail::Probe pr = detail::ProbeRange(col, sizeof(float) * 4);
     bool ch = ui::ColorEdit4("##v", col, flags);
@@ -596,22 +691,9 @@ inline bool FloatN(const char* label, float* v, int n, float speed,
                    float mn, float mx, const char* fmt, bool* active,
                    const char* tip = nullptr)
 {
-    // XYZ の色帯。C（インク・アンド・シグナル）だけは彩度を落とす（色は状態のためにとっておく）。
-    static const ImU32 axisColDefault[4] = {
-        IM_COL32(226,  84,  84, 255),   // X
-        IM_COL32(126, 204,  88, 255),   // Y
-        IM_COL32( 84, 132, 240, 255),   // Z
-        IM_COL32(160, 162, 170, 255),   // W
-    };
-    static const ImU32 axisColMuted[4] = {
-        IM_COL32(184, 118, 114, 255),
-        IM_COL32(148, 176, 128, 255),
-        IM_COL32(124, 148, 194, 255),
-        IM_COL32(150, 150, 150, 255),
-    };
+    // XYZ の色帯。値は ui::tok::AxisU32（旧テーマは従来の値、C は彩度を落とした値、Graphite は axis.x/y/z）。
     static const char* const axisNames[4] = {"X", "Y", "Z", "W"};
-    const ImU32* axisCol = (theme::CurrentVariant() == theme::Variant::C) ? axisColMuted : axisColDefault;
-    if (!detail::BeginRow(label, tip)) return false;
+    if (!detail::BeginRow(label, tip, v, sizeof(float) * static_cast<size_t>((std::min)(n, 4)))) return false;
     ImGui::PushID(label);
     const detail::Probe whole = detail::ProbeRange(v, sizeof(float) * static_cast<size_t>((std::min)(n, 4)));
     const ImGuiStyle& st = ImGui::GetStyle();
@@ -625,14 +707,25 @@ inline bool FloatN(const char* label, float* v, int n, float speed,
         ImGui::PushID(i);
         ImGui::SetNextItemWidth(std::max(w, theme::Px(32.0f)));
         const detail::Probe axis = detail::ProbeRange(v + i, sizeof(float));
+        // Graphite は左 15px に軸札（deco::AxisTag）を置くので、値の文字を札の右へ寄せる。旧テーマは 0
+        const float tagW = ui::tok::AxisTagW();
+        if (tagW > 0.0f) ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(st.FramePadding.x + tagW, st.FramePadding.y));
         ch |= ui::DragFloat("##v", v + i, speed, mn, mx, axis.mixed ? detail::kMixedText : fmt);
+        if (tagW > 0.0f) ImGui::PopStyleVar();
         detail::Track(active);
         const ImVec2 rmin = ImGui::GetItemRectMin();
         const ImVec2 rmax = ImGui::GetItemRectMax();
-        // 細い色帯（枠の内側 2px）。X/Y/Z の見分けだけを担い、入力欄の面を塗らない。
-        ImGui::GetWindowDrawList()->AddRectFilled(
-            ImVec2(rmin.x + theme::Px(1.0f), rmin.y + theme::Px(1.0f)), ImVec2(rmin.x + theme::Px(3.0f), rmax.y - theme::Px(1.0f)), axisCol[i],
-            st.FrameRounding, ImDrawFlags_RoundCornersLeft);
+        if (tagW > 0.0f)
+        {
+            ui::deco::AxisTag(ImGui::GetWindowDrawList(), rmin, rmax, i, ImGui::IsItemActive());
+        }
+        else
+        {
+            // 細い色帯（枠の内側 2px）。X/Y/Z の見分けだけを担い、入力欄の面を塗らない。
+            ImGui::GetWindowDrawList()->AddRectFilled(
+                ImVec2(rmin.x + theme::Px(1.0f), rmin.y + theme::Px(1.0f)), ImVec2(rmin.x + theme::Px(3.0f), rmax.y - theme::Px(1.0f)),
+                ui::tok::AxisU32(i), st.FrameRounding, ImDrawFlags_RoundCornersLeft);
+        }
         ImGui::PopID();
     }
     ch |= detail::RowFooter({detail::Kind::Float, v, (std::min)(n, 4), mn, mx, axisNames}, whole);

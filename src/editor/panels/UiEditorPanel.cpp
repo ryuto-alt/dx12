@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "UiEditorPanel.h"
 
 #include <algorithm>
@@ -34,18 +35,18 @@ namespace
     constexpr f32 kAnchorHitR    = 9.0f;   // 当たり判定半径
     constexpr f32 kAnchorSnapPx  = 6.0f;   // 0 / 0.5 / 1 へのスナップ（スクリーン px）
 
-    // 配色（テーマの Accent 0x4c8dff に合わせる。SceneView の UI 編集と同色）
-    constexpr ImU32 kAccentCol    = IM_COL32(76, 141, 255, 255);
-    constexpr ImU32 kHandleCol    = IM_COL32(255, 255, 255, 255);
-    constexpr ImU32 kHandleHotCol = IM_COL32(255, 204, 26, 255);
-    constexpr ImU32 kHoverCol     = IM_COL32(200, 200, 200, 160);
-    constexpr ImU32 kAnchorCol    = IM_COL32(255, 255, 255, 210);
-    constexpr ImU32 kAnchorHotCol = IM_COL32(255, 204, 26, 255);
-    constexpr ImU32 kScreenBorder = IM_COL32(110, 110, 120, 255);
-    constexpr ImU32 kRegionBg     = IM_COL32(24, 24, 27, 255);
-    constexpr ImU32 kScreenBgA    = IM_COL32(38, 38, 42, 255);   // 市松の明
-    constexpr ImU32 kScreenBgB    = IM_COL32(32, 32, 36, 255);   // 市松の暗
-    constexpr ImU32 kGridCol      = IM_COL32(255, 255, 255, 14);
+    // 配色（ui::tok のトークン。旧テーマは従来の値、Graphite は viewport.* / axis.hot。使う時点で引くので ImU32 へ暗黙変換される）
+    constexpr ui::tok::LazyU kSelCol       { ui::tok::K::UiEdSel };
+    constexpr ui::tok::LazyU kHandleCol    { ui::tok::K::UiEdHandle };
+    constexpr ui::tok::LazyU kHandleHotCol { ui::tok::K::UiEdHandleHot };
+    constexpr ui::tok::LazyU kHoverCol     { ui::tok::K::UiEdHover };
+    constexpr ui::tok::LazyU kAnchorCol    { ui::tok::K::UiEdAnchor };
+    constexpr ui::tok::LazyU kAnchorHotCol { ui::tok::K::UiEdHandleHot };
+    constexpr ui::tok::LazyU kScreenBorder { ui::tok::K::UiEdScreenBorder };
+    constexpr ui::tok::LazyU kRegionBg     { ui::tok::K::UiEdRegionBg };
+    constexpr ui::tok::LazyU kScreenBgA    { ui::tok::K::UiEdScreenBgA };   // 市松の明
+    constexpr ui::tok::LazyU kScreenBgB    { ui::tok::K::UiEdScreenBgB };   // 市松の暗
+    constexpr ui::tok::LazyU kGridCol      { ui::tok::K::UiEdGrid };
 
     // 画面サイズプリセット（w=0: Canvas 基準解像度、w<0: カスタム入力）
     struct ScreenSizePreset { const char* label; int w, h; };
@@ -158,7 +159,7 @@ namespace
     void DrawNameLabel(ImDrawList* dl, const ImVec2& rectMin, const char* text, ImU32 col)
     {
         const ImVec2 pos(rectMin.x, rectMin.y - ImGui::GetTextLineHeight() - ui::Px(3.0f));
-        dl->AddText(ImVec2(pos.x + ui::Px(1.0f), pos.y + ui::Px(1.0f)), IM_COL32(0, 0, 0, 200), text);
+        dl->AddText(ImVec2(pos.x + ui::Px(1.0f), pos.y + ui::Px(1.0f)), ui::tok::U(ui::tok::K::LabelShadow), text);
         dl->AddText(pos, col, text);
     }
 
@@ -346,11 +347,11 @@ void UiEditorPanel::DrawUiTreeNode(entt::registry& reg, EditorContext& ctx, entt
 
                 ImDrawList* fdl = ImGui::GetWindowDrawList();
                 if (zone == 1)
-                    fdl->AddRect(rmin, rmax, kAccentCol);
+                    fdl->AddRect(rmin, rmax, kSelCol);
                 else
                 {
                     const f32 y = (zone == 0) ? rmin.y : rmax.y;
-                    fdl->AddLine(ImVec2(rmin.x, y), ImVec2(rmax.x, y), kAccentCol, ui::PxF(2.0f));
+                    fdl->AddLine(ImVec2(rmin.x, y), ImVec2(rmax.x, y), kSelCol, ui::PxF(2.0f));
                 }
 
                 if (payload->IsDelivery())
@@ -955,7 +956,7 @@ void UiEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const 
     // ガイドも前フレームの計算結果をここで描くことで、線と要素のズレを無くしている。
     for (const auto& g : m_guides)
     {
-        constexpr ImU32 kGuideCol = IM_COL32(255, 70, 160, 220);
+        const ImU32 kGuideCol = ui::tok::U(ui::tok::K::UiEdGuide);
         if (g.vertical) dl->AddLine(ImVec2(g.pos, g.a), ImVec2(g.pos, g.b), kGuideCol, ui::Px(1.0f));
         else            dl->AddLine(ImVec2(g.a, g.pos), ImVec2(g.b, g.pos), kGuideCol, ui::Px(1.0f));
     }
@@ -972,9 +973,9 @@ void UiEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const 
         const ImVec2 s1 = ImGui::CalcTextSize(msg1);
         const ImVec2 s2 = ImGui::CalcTextSize(msg2);
         dl->AddText(ImVec2(regionCenter.x - s1.x * 0.5f, regionCenter.y - s1.y - ui::Px(4.0f)),
-                    IM_COL32(255, 255, 255, 170), msg1);
+                    ui::tok::U(ui::tok::K::UiEdHintStrong), msg1);
         dl->AddText(ImVec2(regionCenter.x - s2.x * 0.5f, regionCenter.y + ui::Px(4.0f)),
-                    IM_COL32(255, 255, 255, 110), msg2);
+                    ui::tok::U(ui::tok::K::UiEdHintWeak), msg2);
     }
 
     // ===== 編集（解決済み矩形ベース。SceneView の HandleUiEditing と同じ絶対値方式）=====
@@ -1389,14 +1390,14 @@ void UiEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const 
     {
         if (e == ctx.selectedEntity) continue;
         if (const UiResolvedRect* rr = findRect(e))
-            uiedit::DrawResolvedOutline(dl, *rr, kAccentCol, ui::PxF(1.0f));
+            uiedit::DrawResolvedOutline(dl, *rr, kSelCol, ui::PxF(1.0f));
     }
     // プライマリ選択: アウトライン + 名前 + 8 ハンドル + アンカーハンドル
     // （回転/スキュー中はハンドル無し = hasParentRect/handles とも上のガードで空）
     if (selRect)
     {
-        uiedit::DrawResolvedOutline(dl, *selRect, kAccentCol, ui::PxF(2.0f));
-        DrawNameLabel(dl, selRect->min, EntityName(reg, ctx.selectedEntity), kAccentCol);
+        uiedit::DrawResolvedOutline(dl, *selRect, kSelCol, ui::PxF(2.0f));
+        DrawNameLabel(dl, selRect->min, EntityName(reg, ctx.selectedEntity), kSelCol);
 
         if (hasParentRect)
         {
@@ -1418,12 +1419,12 @@ void UiEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const 
                                 anchorPosS[i].y - perp.y * anchorTriHalf);
                 const bool hot = (m_anchorDrag == i) || (m_anchorDrag < 0 && hoveredAnchor == i);
                 dl->AddTriangleFilled(tip, b1, b2, hot ? kAnchorHotCol : kAnchorCol);
-                dl->AddTriangle(tip, b1, b2, IM_COL32(0, 0, 0, 160));
+                dl->AddTriangle(tip, b1, b2, ui::tok::U(ui::tok::K::HandleHalo));
             }
             // 中央ハンドル（4 つまとめて移動）
             const bool hotC = (m_anchorDrag == 4) || (m_anchorDrag < 0 && hoveredAnchor == 4);
             dl->AddCircleFilled(anchorCenterS, ui::PxF(3.5f), hotC ? kAnchorHotCol : kAnchorCol);
-            dl->AddCircle(anchorCenterS, ui::PxF(3.5f), IM_COL32(0, 0, 0, 160));
+            dl->AddCircle(anchorCenterS, ui::PxF(3.5f), ui::tok::U(ui::tok::K::HandleHalo));
         }
 
         for (int i = 0; !selRect->hasXform && i < 8; ++i)
@@ -1434,13 +1435,13 @@ void UiEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const 
             const ImVec2 hmin(handles[i].x - ui::Px(kHandleHalf), handles[i].y - ui::Px(kHandleHalf));
             const ImVec2 hmax(handles[i].x + ui::Px(kHandleHalf), handles[i].y + ui::Px(kHandleHalf));
             dl->AddRectFilled(hmin, hmax, hot ? kHandleHotCol : kHandleCol);
-            dl->AddRect(hmin, hmax, kAccentCol);
+            dl->AddRect(hmin, hmax, kSelCol);
         }
     }
 
     // 操作ヒント（左下）
     dl->AddText(ImVec2(cPos.x + ui::Px(8.0f), cPos.y + avail.y - ImGui::GetTextLineHeight() - ui::Px(6.0f)),
-                IM_COL32(255, 255, 255, 90),
+                ui::tok::U(ui::tok::K::UiEdHintFaint),
                 "ホイール: ズーム   中/右ドラッグ: パン   クリック: 選択   矢印: 移動(Shift=10px)   Del: 削除   Ctrl+D: 複製");
 
     dl->PopClipRect();

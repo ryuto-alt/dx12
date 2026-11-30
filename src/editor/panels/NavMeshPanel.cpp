@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/panels/NavMeshPanel.h"
 
 #include "core/Logger.h"
@@ -261,7 +262,7 @@ void Render(Scene& scene, EditorContext& ctx)
 
     if (!st.error.empty())
     {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.40f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::tok::V(ui::tok::K::TextBadB));
         ImGui::TextWrapped("%s", st.error.c_str());
         ImGui::PopStyleColor();
     }

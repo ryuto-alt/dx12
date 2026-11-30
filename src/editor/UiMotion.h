@@ -73,6 +73,8 @@ void SetVirtualInput(bool on);        // 仮想入力モード
 // Reduce Motion の判定（SPI_GETCLIENTAREAANIMATION が FALSE のとき true）。テストでは上書きできる。
 bool ReduceMotion();
 void SetReduceMotionOverride(int v);  // -1 = OS に従う / 0 = 常に OFF / 1 = 常に ON
+// テスト用: Instant() 自体を上書きする（--ui-deterministic の時計のまま、動きを使った所要フレームを測るため）。-1 = 通常 / 0 = 動きを使う / 1 = 即時
+void SetMotionOverride(int v);
 
 // 診断・テスト用: いま保持している id 状態の数、全消去。
 int  StateCount();

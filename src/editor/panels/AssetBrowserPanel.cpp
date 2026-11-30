@@ -1,5 +1,7 @@
 #include "editor/panels/AssetBrowserPanel.h"
+#include "editor/UiTokens.h"
 #include "editor/UiWidgets.h"
+#include "editor/UiWidgetsGg.h"
 #include "editor/TextFit.h"
 #include "editor/IconTable.h"
 #include "core/VirtualGuard.h"   // 仮想入力モード中は ShellExecute / ダイアログを実行しない
@@ -800,10 +802,10 @@ void AssetBrowserPanel::DrawTreeNode(const std::filesystem::path& dir, const std
     const float rowX = ImGui::GetCursorScreenPos().x;
     ImGui::SetNextItemOpen(m_treeOpen[key], ImGuiCond_Always);   // TreeNodeEx の直前でないと効かない（ImGui の罠）
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ui::Px(4.0f, 3.0f));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));   // 標準の矢印と文字は隠して自前で描く
-    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Text, ui::tok::V(ui::tok::K::Clear));   // 標準の矢印と文字は隠して自前で描く
+    ImGui::PushStyleColor(ImGuiCol_Header, ui::tok::V(ui::tok::K::Clear));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ui::tok::V(ui::tok::K::Clear));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, ui::tok::V(ui::tok::K::Clear));
     const bool open = ImGui::TreeNodeEx("##node", flags, "%s", label.c_str());
     ImGui::PopStyleColor(4);
     ImGui::PopStyleVar();
@@ -857,7 +859,7 @@ void AssetBrowserPanel::DrawContent(EditorContext& ctx)
     if (m_listView) DrawListHeader();
 
     const float stripH = ImGui::GetTextLineHeight() + ui::Px(10.0f);
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::tok::V(ui::tok::K::Clear));
     ImGui::BeginChild("##Items", ImVec2(0, -stripH), ImGuiChildFlags_None, ImGuiWindowFlags_None);
     {
         // キーボード（このパネルにフォーカスがあるとき）
@@ -899,7 +901,7 @@ void AssetBrowserPanel::DrawBreadcrumb()
     const std::vector<abl::Crumb> crumbs = abl::Breadcrumbs(root, inScripts ? "scripts" : "assets", m_currentDir);
 
     // パンくずは平たい文字ボタン（面はホバーだけ）。区切りは薄い chevron。各階層はフォルダの移動先（D&D の的）にもなる。
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Button, ui::tok::V(ui::tok::K::Clear));
     ImGui::PushStyleColor(ImGuiCol_Text, th::TextMid);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
     for (size_t i = 0; i < crumbs.size(); ++i)
@@ -1105,7 +1107,13 @@ void AssetBrowserPanel::DrawListHeader()
     const float w = ImGui::GetContentRegionAvail().x;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH), ImGui::GetColorU32(th::Bg2));
+    // Graphite: 表の見出しは ui::PushTableStyle の色（見出し bg2・区切り）。旧テーマは従来の Bg2 のまま。
+    const bool ggTable = theme::CurrentSpec().gg != nullptr;
+    if (ggTable) ui::PushTableStyle();
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH), ggTable ? ImGui::GetColorU32(ImGuiCol_TableHeaderBg) : ImGui::GetColorU32(th::Bg2));
+    if (ggTable)
+        dl->AddRectFilled(ImVec2(p.x, p.y + rowH - 1.0f), ImVec2(p.x + w, p.y + rowH), ImGui::GetColorU32(ImGuiCol_TableBorderLight));
+    if (ggTable) ui::PopTableStyle();
 
     const float xType = w - ui::Px(300.0f), xMod = w - ui::Px(200.0f), xSize = w - ui::Px(70.0f);
     struct Col { const char* label; float x; abl::SortKey key; };
@@ -1191,7 +1199,17 @@ void AssetBrowserPanel::DrawListRows(EditorContext& ctx)
             ImDrawList* dl = ImGui::GetWindowDrawList();
             const ImRect ir = ImGui::GetCurrentWindowRead()->InnerRect;
             ui::deco::RowFace(dl, ImVec2(ir.Min.x, p.y), ImVec2(ir.Max.x, p.y + rowH), selected, hovered, held);
-            if (!selected && !hovered && (i & 1)) dl->AddRectFilled(ImVec2(ir.Min.x, p.y), ImVec2(ir.Max.x, p.y + rowH), IM_COL32(255, 255, 255, 6));
+            if (!selected && !hovered && (i & 1))
+            {
+                ImU32 zebra = ui::tok::U(ui::tok::K::HiWhite, 6);
+                if (theme::CurrentSpec().gg)   // Graphite: ui::PushTableStyle の縞の色
+                {
+                    ui::PushTableStyle();
+                    zebra = ImGui::GetColorU32(ImGuiCol_TableRowBgAlt);
+                    ui::PopTableStyle();
+                }
+                dl->AddRectFilled(ImVec2(ir.Min.x, p.y), ImVec2(ir.Max.x, p.y + rowH), zebra);
+            }
 
             // アイコン or 小サムネイル
             const float ic = rowH - ui::Px(6.0f);
@@ -1305,6 +1323,25 @@ void AssetBrowserPanel::HandleItemInteraction(EditorContext& ctx, const Entry& e
     // ツールチップ
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
     {
+        if (theme::CurrentSpec().gg)
+        {
+            // Graphite: ホバーカード（GG §4.14 / §6.3。題 = 名前、本文 = 操作の案内、経路 = 相対パス、現在 = サイズ・更新日）
+            std::string rel, cur, hint;
+            if (!isUp)
+            {
+                rel = AssetRelPath(e.path);
+                if (!e.isDir) cur = abl::FormatSize(e.size) + "  \xc2\xb7  " + FormatTicks(e.mtime);
+            }
+            if (e.kind == Kind::Model)       hint = "ダブルクリック: シーンに配置 / ドラッグ: シーンへドロップ";
+            else if (e.kind == Kind::Scene)  hint = "ダブルクリック: シーンを開く";
+            else if (e.kind == Kind::Script || e.kind == Kind::Shader) hint = "ダブルクリック: VS Code で開く";
+            else if (e.isDir)                hint = "ダブルクリック: 開く / ここへドロップ: 移動";
+            const std::string title = e.name + "  [" + abl::KindLabel(e.kind) + "]";
+            ui::TooltipDesc d{ title.c_str(), hint.empty() ? nullptr : hint.c_str(), rel.empty() ? nullptr : rel.c_str(),
+                               nullptr, nullptr, cur.empty() ? nullptr : cur.c_str() };
+            ui::RichTooltip(d);
+            return;
+        }
         ImGui::BeginTooltip();
         ImGui::TextUnformatted(e.name.c_str());
         ImGui::PushStyleColor(ImGuiCol_Text, KindColor(e.kind));
@@ -2143,8 +2180,9 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
         m_deletePopupOpen = true;
     }
     ImGui::SetNextWindowSize(ui::Px(400.0f, 0.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("##DeleteAssetConfirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("##DeleteAssetConfirm",ImGuiWindowFlags_AlwaysAutoResize))
     {
+        ui::ConfirmHeader("アセットを削除", true);
         const size_t n = m_pendingDelete.size();
         if (n == 1)
             ImGui::Text("「%s」を削除しますか？", m_pendingDelete[0].filename().string().c_str());
@@ -2181,6 +2219,7 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
             ImGui::PopStyleColor();
         }
 
+        ui::ConfirmFooterHint();
         if (ui::DangerButton("削除", ui::Px(120.0f, 0.0f)))
         {
             // ごみ箱へ。失敗しても完全削除へフォールバックしない（戻せない操作に化けるため）。
@@ -2222,7 +2261,9 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
             }
         }
         ImGui::SameLine();
-        if (ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f)))
+        const bool deleteCancel = ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f));
+        ui::ConfirmSafeFocus();
+        if (deleteCancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false))   // Esc で閉じる（フッターの案内どおり）
         {
             m_pendingDelete.clear();
             m_deleteError.clear();
@@ -2239,8 +2280,9 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
         g_extChange.open = false;
     }
     ImGui::SetNextWindowSize(ui::Px(440.0f, 0.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("##RenameExtConfirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("##RenameExtConfirm",ImGuiWindowFlags_AlwaysAutoResize))
     {
+        ui::ConfirmHeader("拡張子が変わります", true);
         {
             const std::string oldName = g_extChange.src.filename().string();
             const size_t pos = abl::ExtensionPos(oldName);
@@ -2254,6 +2296,7 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
         if (!g_extChange.keepName.empty())
             ImGui::TextDisabled("「拡張子を保つ」の場合の名前: %s", g_extChange.keepName.c_str());
         ImGui::Separator();
+        ui::ConfirmFooterHint();
         if (ui::DangerButton("名前変更する", ui::Px(140.0f, 0.0f)))
         {
             const std::filesystem::path src = g_extChange.src;
@@ -2275,7 +2318,9 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
         }
         ImGui::SameLine();
         const bool escCancel = ImGui::IsKeyPressed(ImGuiKey_Escape);
-        if (ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f)) || escCancel)
+        const bool extCancelBtn = ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f));
+        ui::ConfirmSafeFocus();
+        if (extCancelBtn || escCancel)
         {
             g_extChange = PendingExtChange{};
             ImGui::CloseCurrentPopup();
@@ -2291,8 +2336,9 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
         m_relocateOpen = true;
     }
     ImGui::SetNextWindowSize(ui::Px(440.0f, 0.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("##RelocateConfirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("##RelocateConfirm",ImGuiWindowFlags_AlwaysAutoResize))
     {
+        ui::ConfirmHeader(m_relocate.isRename ? "名前変更の確認" : "移動の確認", true);
         const bool one = m_relocate.ops.size() == 1;
         if (one) ImGui::Text("「%s」を%sしますか？", m_relocate.ops[0].src.filename().string().c_str(), m_relocate.isRename ? "名前変更" : "移動");
         else ImGui::Text("%zu 個を移動しますか？", m_relocate.ops.size());
@@ -2305,6 +2351,7 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
         for (size_t i = 0; i < show; ++i) ImGui::BulletText("%s", m_relocate.refs[i].c_str());
         if (m_relocate.refs.size() > show) ImGui::TextDisabled("ほか %zu 件", m_relocate.refs.size() - show);
         ImGui::Separator();
+        ui::ConfirmFooterHint();
         if (ui::DangerButton(m_relocate.isRename ? "名前変更する" : "移動する", ui::Px(140.0f, 0.0f)))
         {
             ExecuteRelocate(&ctx, m_relocate.ops);
@@ -2313,7 +2360,9 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f)))
+        const bool relocCancel = ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f));
+        ui::ConfirmSafeFocus();
+        if (relocCancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false))   // Esc で閉じる（フッターの案内どおり）
         {
             m_relocate = PendingRelocate{};
             m_relocateOpen = false;

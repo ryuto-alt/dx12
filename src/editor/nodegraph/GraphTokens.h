@@ -6,6 +6,7 @@
 // 寸法は GraphLayout の論理単位（GraphView が ui::Px / zoom を掛ける）なのでここには持たない。
 
 #include "editor/EditorTheme.h"
+#include "editor/UiTokens.h"
 #include "editor/nodegraph/GraphTypes.h"
 
 namespace dx12e::ng
@@ -42,7 +43,7 @@ inline GraphTokens MakeGraphTokens()
 {
     using namespace tokendetail;
     GraphTokens t;
-    const ImVec4 white(1, 1, 1, 1), black(0, 0, 0, 1);
+    const ImVec4 white = ui::tok::White(), black = ui::tok::Black();
 
     const ImVec4 bg0 = theme::Bg0, bg1 = theme::Bg1, bg2 = theme::Bg2, bg3 = theme::Bg3;
     t.canvasBg     = U(Lerp(bg0, black, 0.18f));

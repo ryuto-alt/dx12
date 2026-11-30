@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/panels/SculptPanel.h"
 
 #include "editor/EditorContext.h"
@@ -261,7 +262,7 @@ void DrawBrushCursor(const ViewportInput& in, const XMMATRIX& world,
         if (!WorldToScreen(*in.camera, wp, in.vpX, in.vpY, in.vpW, in.vpH, pts[i]))
             return;   // 一部でもカメラ後方なら描かない（画面を横切る変な線を出さない）
     }
-    dl->AddPolyline(pts, kSegments, IM_COL32(126, 204, 255, 220), ImDrawFlags_Closed, ui::PxF(2.0f));   // DPI
+    dl->AddPolyline(pts, kSegments, ui::tok::U(ui::tok::K::BrushRingSculpt), ImDrawFlags_Closed, ui::PxF(2.0f));   // DPI
 
     XMFLOAT3 wc;
     XMStoreFloat3(&wc, XMVector3TransformCoord(c, world));
@@ -269,9 +270,9 @@ void DrawBrushCursor(const ViewportInput& in, const XMMATRIX& world,
     if (WorldToScreen(*in.camera, wc, in.vpX, in.vpY, in.vpW, in.vpH, sc))
     {
         dl->AddLine(ImVec2(sc.x - ui::Px(6.0f), sc.y), ImVec2(sc.x + ui::Px(6.0f), sc.y),
-                    IM_COL32(126, 204, 255, 220), ui::PxF(1.5f));
+                    ui::tok::U(ui::tok::K::BrushHandleSculpt), ui::PxF(1.5f));
         dl->AddLine(ImVec2(sc.x, sc.y - ui::Px(6.0f)), ImVec2(sc.x, sc.y + ui::Px(6.0f)),
-                    IM_COL32(126, 204, 255, 220), ui::PxF(1.5f));
+                    ui::tok::U(ui::tok::K::BrushHandleSculpt), ui::PxF(1.5f));
     }
 }
 

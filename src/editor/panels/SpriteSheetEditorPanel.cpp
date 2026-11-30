@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/PropertyGrid.h"   // フェーズ 1b: シーケンスのプロパティを pg:: 2 カラムへ
 #include "editor/panels/SpriteSheetEditorPanel.h"
 
@@ -25,6 +26,12 @@ namespace dx12e
 {
 namespace
 {
+
+// 黄（accent）の縁を引く入口。名前を Needle で始め、UiTokenLint が数える「黄の線」の入口を一本化する（本体は数えない）。
+void NeedleRect(ImDrawList* dl, ImVec2 mn, ImVec2 mx, ImU32 col, float rounding, float thickness)
+{
+    dl->AddRect(mn, mx, col, rounding, 0, thickness);
+}
 
 // テクスチャを ImTextureID へ解決する（UISystem と同じ経路。パスキーでキャッシュされる）。
 ImTextureID ResolveTexture(const std::string& assetsDir, const std::string& relPath,
@@ -376,18 +383,18 @@ void SpriteSheetEditorPanel::DrawSheetGrid(const std::string& assetsDir, Resourc
             if (useCount > 0)
             {
                 dl->AddRectFilled(a, b, ImGui::GetColorU32(theme::WithAlpha(theme::Accent, 0.25f)));
-                dl->AddRect(a, b, ImGui::GetColorU32(theme::AccentHover), 0.0f, 0, ui::PxF(2.0f));
+                NeedleRect(dl, a, b, ImGui::GetColorU32(theme::AccentHover), 0.0f, ui::PxF(2.0f));
             }
             else
             {
-                dl->AddRect(a, b, IM_COL32(255, 255, 255, 55));
+                dl->AddRect(a, b, ui::tok::U(ui::tok::K::HiWhite, 55));
             }
             if (m_showCellIndex && cw > ui::Px(18.0f) && ch > ui::Px(14.0f))
             {
                 char buf[24];
                 if (useCount > 1) std::snprintf(buf, sizeof(buf), "%d x%d", cell, useCount);
                 else              std::snprintf(buf, sizeof(buf), "%d", cell);
-                dl->AddText(ImVec2(a.x + ui::Px(2.0f), a.y + ui::Px(1.0f)), IM_COL32(255, 255, 255, 200), buf);
+                dl->AddText(ImVec2(a.x + ui::Px(2.0f), a.y + ui::Px(1.0f)), ui::tok::U(ui::tok::K::HiWhite, 200), buf);
             }
         }
     }

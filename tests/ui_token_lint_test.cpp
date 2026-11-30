@@ -213,6 +213,7 @@ struct ScanResult
     int colorLiterals = 0;                 // IM_COL32( と色の ImVec4( の数
     std::vector<int> yellowLines;          // 黄系の直書きの行（1 始まり）
     int accentLineDraws = 0;               // 黄の線を引く呼び出しの数
+    std::vector<int> accentLineAt;         // その行（--lines 用）
 };
 
 int LineOf(const std::string& s, size_t pos)
@@ -297,7 +298,10 @@ bool IsLineishCallName(const std::string& name)
 {
     std::string l;
     for (char c : name) l.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-    if (l.rfind("needle", 0) == 0 || l.find("filled") != std::string::npos) return false;
+    // 正規の入口 deco::Needle / NeedleBar だけを除く。名前が Needle で始まるローカルのラッパー（NeedleRect / NeedleGlow 等）は
+    // 中で生の AddRect 等へ流すだけなので、呼び出しを数える（名前で lint を逃れない）。
+    if (l == "needle" || l == "needlebar" || l.find("filled") != std::string::npos) return false;
+    if (l.rfind("needle", 0) == 0) return true;
     static const char* kExact[] = { "addrect", "addcircle", "addtriangle", "addquad", "addngon", "addbeziercubic", "addbezierquadratic", "addpolyline", "pathstroke" };
     for (const char* e : kExact) if (l == e) return true;
     static const char* kSub[] = { "line", "edge", "stroke", "glow", "border" };
@@ -317,7 +321,7 @@ size_t MatchBrace(const std::string& s, size_t open)
 }
 
 // 呼び出し（引数は複数行可）の引数のどこかに accent 識別子があるものの数。s は Blank 済みの全文。
-int CountAccentLineCalls(const std::string& s)
+int CountAccentLineCalls(const std::string& s, std::vector<int>* lines = nullptr)
 {
     int n = 0;
     size_t i = 0;
@@ -344,15 +348,15 @@ int CountAccentLineCalls(const std::string& s)
                     else break;
                 }
                 const bool isDef = k < s.size() && s[k] == '{';
-                if (id.rfind("Needle", 0) == 0)
+                if (isDef && id.rfind("Needle", 0) == 0)
                 {
-                    if (isDef) { i = MatchBrace(s, k); continue; }   // deco::Needle の本体は数えない
+                    i = MatchBrace(s, k); continue;   // Needle* の本体は数えない（呼び出し側で数える）
                 }
                 else if (!isDef && IsLineishCallName(id))
                 {
                     bool hit = false;
                     for (const auto& a : args) if (LineHasAccentIdent(a)) { hit = true; break; }
-                    if (hit) { ++n; i = close + 1; continue; }
+                    if (hit) { ++n; if (lines) lines->push_back(LineOf(s, i)); i = close + 1; continue; }
                 }
             }
         }
@@ -414,6 +418,39 @@ ScanResult ScanText(const std::string& raw, bool countAccentLines, bool countHex
         if (IsYellow(float(v[0]), float(v[1]), float(v[2]))) r.yellowLines.push_back(LineOf(s, p));
     }
 
+    // float[4] の色の配列: `float <名前>[4] = { r, g, b, a }`（4 つが [0,1] の数値リテラル。名前に col / fill / line / tint / clear を含むもの。
+    //   `const` / `constexpr` / `static` 可）。selColor[4] / clearColor[4] 等（W2-A9。ImVec4 と同じく 1 件）。位置・矩形の float[4] は名前で外れる。
+    {
+        static const char kFloat[] = "float";
+        for (size_t p = s.find(kFloat); p != std::string::npos; p = s.find(kFloat, p + 1))
+        {
+            if (p > 0 && IsIdent(s[p - 1])) continue;
+            size_t i = p + sizeof(kFloat) - 1;
+            if (i < s.size() && IsIdent(s[i])) continue;
+            i = SkipSpace(s, i);
+            const size_t nameB = i;
+            while (i < s.size() && IsIdent(s[i])) ++i;
+            if (i == nameB) continue;
+            std::string name;
+            for (size_t k = nameB; k < i; ++k) name.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(s[k]))));
+            i = SkipSpace(s, i);
+            if (s.compare(i, 3, "[4]") != 0) continue;
+            i = SkipSpace(s, i + 3);
+            if (i < s.size() && s[i] == '=') i = SkipSpace(s, i + 1);
+            if (i >= s.size() || s[i] != '{') continue;
+            bool nameOk = false;
+            for (const char* w : { "col", "fill", "line", "tint", "clear" }) if (name.find(w) != std::string::npos) nameOk = true;
+            if (!nameOk) continue;
+            auto a = SplitArgs(s, i);
+            if (a.size() != 4) continue;
+            double v[3], alpha;
+            if (!(ParseNumber(a[0], v[0]) && ParseNumber(a[1], v[1]) && ParseNumber(a[2], v[2]) && ParseNumber(a[3], alpha))) continue;
+            if (v[0] < 0 || v[0] > 1 || v[1] < 0 || v[1] > 1 || v[2] < 0 || v[2] > 1) continue;
+            ++r.colorLiterals;
+            if (IsYellow(float(v[0]), float(v[1]), float(v[2]))) r.yellowLines.push_back(LineOf(s, p));
+        }
+    }
+
     // ImColor(r,g,b[,a]): 3 つが数値リテラル。小数点があれば [0,1]、無ければ 0..255 として黄を判定する。
     {
         static const char kImColor[] = "ImColor(";
@@ -448,7 +485,7 @@ ScanResult ScanText(const std::string& raw, bool countAccentLines, bool countHex
     }
 
     // 黄の線を引く呼び出し（仕様はファイル先頭の説明）
-    if (countAccentLines) r.accentLineDraws = CountAccentLineCalls(s);
+    if (countAccentLines) r.accentLineDraws = CountAccentLineCalls(s, &r.accentLineAt);
     return r;
 }
 
@@ -507,6 +544,7 @@ bool IsSource(const fs::path& p)
 bool IsThemeSource(const std::string& rel)
 {
     if (rel == "src/editor/EditorTheme.h" || rel == "src/editor/ThemeVariants.h") return true;
+    if (rel == "src/editor/UiTokens.cpp") return true;   // 直書き色の置き場（W2-A9。パネルの色の定義そのもの）
     return rel.size() > 6 && rel.compare(rel.size() - 6, 6, ".gen.h") == 0;
 }
 
@@ -613,6 +651,14 @@ void SelfTest()
     {
         auto r = ScanText("// IM_COL32(1,2,3,4)\n/* ImVec4(0,0,0,1) */\nconst char* s = \"IM_COL32(1,2,3,4)\";\nauto raw = R\"x(IM_COL32(1,2,3,4))x\";\n", true);
         CHECKF(r.colorLiterals == 0, "self: comments/strings got %d", r.colorLiterals);
+    }
+    // float[4] の色の配列（W2-A9）: 名前が色で、4 つが [0,1] の数値リテラルのものだけ。位置・変数混じり・名前違いは数えない
+    {
+        auto r = ScanText("float selColor[4] = { 0.38f, 0.71f, 1.0f, 1.0f };\nconstexpr float clearColor[4] = {0.05f, 0.05f, 0.06f, 1.0f};\n"
+                          "float pos[4] = {0.1f, 0.2f, 0.3f, 1.0f};\nfloat fillCol[4] = {a, b, c, d};\nfloat col[4] = {0.94f, 0.76f, 0.23f, 1.0f};\n"
+                          "float x[4] = {}, y[4] = {};\nconst float kFov[4] = { 30.0f, 45.0f, 60.0f, 90.0f };\n", true);
+        CHECKF(r.colorLiterals == 3, "self: float[4] color arrays got %d", r.colorLiterals);
+        CHECKF(r.yellowLines.size() == 1, "self: float[4] yellow got %zu", r.yellowLines.size());
     }
     // 識別子の一部・#define は数えない
     {
@@ -736,6 +782,12 @@ int main(int argc, char** argv)
         for (const auto& [k, v] : t.files) if (v.colorLiterals > 0) std::printf("%s %d\n", k.c_str(), v.colorLiterals);
         std::printf("\n[yellow_legacy]\n");
         for (const auto& [k, v] : t.files) if (!v.yellowLines.empty()) std::printf("%s %zu\n", k.c_str(), v.yellowLines.size());
+        if (argc > 2 && std::string(argv[2]) == "--lines")
+            for (const auto& [k, v] : t.files)
+            {
+                for (int ln : v.yellowLines) std::printf("yellow %s:%d\n", k.c_str(), ln);
+                for (int ln : v.accentLineAt) std::printf("accent %s:%d\n", k.c_str(), ln);
+            }
         std::printf("\n[accent_lines]\n");
         for (const auto& [k, v] : t.files) if (v.accentLineDraws > 0) std::printf("%s %d\n", k.c_str(), v.accentLineDraws);
         return 0;

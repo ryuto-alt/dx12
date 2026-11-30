@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/panels/MaterialEditorPanel.h"
 #include "editor/EditorContext.h"
 #include "editor/panels/AssetBrowserPanel.h"
@@ -178,7 +179,7 @@ void MaterialEditorPanel::DrawTextureSlot(const std::string& assetsDir, const ch
 
     if (ImGui::BeginPopup("MatEditTexPicker"))
     {
-        ImGui::TextDisabled("Select Texture");
+        ImGui::TextDisabled("テクスチャを選択 Select Texture");
         ImGui::Separator();
         if (ImGui::Selectable("(None)", !hasTex)) { texRelPath.clear(); changed = true; ImGui::CloseCurrentPopup(); }
 
@@ -464,7 +465,7 @@ void MaterialEditorPanel::RenderWindow(EditorContext& ctx, const std::string& as
         }
         else
         {
-            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.4f, 1.0f),
+            ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnA),
                 "\xe3\x83\x97\xe3\x83\xac\xe3\x83\x93\xe3\x83\xa5\xe3\x83\xbc\xe5\x88\x9d\xe6\x9c\x9f\xe5\x8c\x96\xe5\xa4\xb1\xe6\x95\x97");
                 // プレビュー初期化失敗
         }
@@ -498,11 +499,11 @@ void MaterialEditorPanel::RenderWindow(EditorContext& ctx, const std::string& as
     }
 
     ImGui::Spacing();
-    ImGui::TextDisabled("Textures");
-    DrawTextureSlot(assetsDir, "Albedo", m_current.albedoPath);
-    DrawTextureSlot(assetsDir, "Normal", m_current.normalPath);
-    DrawTextureSlot(assetsDir, "MetalRoughness (ARM: G=Rough/B=Metal)", m_current.metalRoughnessPath);
-    DrawTextureSlot(assetsDir, "Height (POM displacement, white=high)", m_current.heightPath);
+    ImGui::TextDisabled("テクスチャ Textures");
+    DrawTextureSlot(assetsDir, "アルベド Albedo", m_current.albedoPath);
+    DrawTextureSlot(assetsDir, "法線 Normal", m_current.normalPath);
+    DrawTextureSlot(assetsDir, "金属・粗さ MetalRoughness（ARM: G = 粗さ / B = 金属）", m_current.metalRoughnessPath);
+    DrawTextureSlot(assetsDir, "高さ Height（POM の変位。白 = 高い）", m_current.heightPath);
 
     ImGui::Spacing();
     ImGui::TextDisabled("Scalars");
@@ -534,15 +535,15 @@ void MaterialEditorPanel::RenderWindow(EditorContext& ctx, const std::string& as
     ImGui::TextDisabled("UV Tiling\xef\xbc\x88\xe5\x89\xb2\xe3\x82\x8a\xe5\xbd\x93\xe3\x81\xa6\xe6\x99\x82\xe3\x81\xae\xe5\x88\x9d\xe6\x9c\x9f\xe5\x80\xa4\xef\xbc\x89");
     liveSlider("U", &m_current.uvTilingU, 0.01f, 32.0f);
     liveSlider("V", &m_current.uvTilingV, 0.01f, 32.0f);
-    ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.2f, 1.0f), "%s",
+    ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnB), "%s",
         "\xe2\x80\xbb\xe3\x81\x93\xe3\x82\x8c\xe3\x81\x8b\xe3\x82\x89\xe5\x89\xb2\xe3\x82\x8a\xe5\xbd\x93\xe3\x81\xa6\xe3\x82\x8b\xe6\x99\x82\xe3\x81\xae\xe5\x88\x9d\xe6\x9c\x9f\xe5\x80\xa4\xe3\x81\xa7\xe3\x81\x99\xe3\x80\x82\xe6\x97\xa2\xe3\x81\xab\xe8\xb2\xbc\xe3\x81\xa3\xe3\x81\xa6\xe3\x81\x82\xe3\x82\x8b\xe3\x83\xa1\xe3\x83\x83\xe3\x82\xb7\xe3\x83\xa5\xe3\x81\xaf\xe5\xa4\x89\xe3\x82\x8f\xe3\x82\x8a\xe3\x81\xbe\xe3\x81\x9b\xe3\x82\x93");
-    ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.2f, 1.0f), "%s",
+    ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnB), "%s",
         "\xef\xbc\x88UV \xe3\x81\xaf\xe9\xa0\x82\xe7\x82\xb9\xe3\x81\xab\xe7\x84\xbc\xe3\x81\x8d\xe8\xbe\xbc\xe3\x82\x80\xe3\x81\x9f\xe3\x82\x81\xef\xbc\x89\xe3\x80\x82Inspector > MeshRenderer > UVTiling \xe3\x81\xa7\xe5\xa4\x89\xe3\x81\x88\xe3\x81\xa6\xe3\x81\x8f\xe3\x81\xa0\xe3\x81\x95\xe3\x81\x84\xe3\x80\x82");
 
     // 視差オクルージョン（POM）。Height に画像を入れて Depth(cm) > 0 にすると有効。0 = 無効（既定）。
     // 不透明の材質のみ・深度は書き換えない（シルエットは平らなまま）。保存は離した瞬間。
     ImGui::Spacing();
-    ImGui::TextDisabled("Parallax Occlusion (POM)");
+    ImGui::TextDisabled("視差遮蔽 Parallax Occlusion（POM）");
     {
         f32 depthCm = m_current.parallaxScale * 100.0f;
         if (ui::SliderFloat("Depth (cm)", &depthCm, 0.0f, 25.0f, "%.2f"))
@@ -556,7 +557,7 @@ void MaterialEditorPanel::RenderWindow(EditorContext& ctx, const std::string& as
         if (ImGui::IsItemDeactivatedAfterEdit() && !m_currentPath.empty())
             SaveAsset(assetsDir);
         if (m_current.heightPath.empty() && m_current.parallaxScale > 0.0f)
-            ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.2f, 1.0f), "%s", "Height texture is not set: POM stays off");
+            ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnB), "%s", "高さテクスチャが未設定です。POM は効きません");
     }
 
     // 拡張シェーディング（クリアコート / 異方性 / シーン(布) / スペキュラ・IOR。glTF の KHR_materials_* と同じ意味）。
@@ -616,7 +617,7 @@ void MaterialEditorPanel::RenderWindow(EditorContext& ctx, const std::string& as
     }
 
     if (m_currentPath.empty())
-        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),
+        ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnC),
             "\xe6\x9c\xaa\xe4\xbf\x9d\xe5\xad\x98\xe3\x81\xae\xe6\x96\xb0\xe8\xa6\x8f\xe3\x83\x9e\xe3\x83\x86\xe3\x83\xaa\xe3\x82\xa2\xe3\x83\xab"
             "\xe3\x81\xa7\xe3\x81\x99\xe3\x80\x82\xe5\x90\x8d\xe5\x89\x8d\xe3\x82\x92\xe4\xbb\x98\xe3\x81\x91\xe3\x81\xa6\xe4\xbf\x9d\xe5\xad\x98\xe3\x81\x97\xe3\x81\xa6\xe3\x81\x8f\xe3\x81\xa0\xe3\x81\x95\xe3\x81\x84");
             // 未保存の新規マテリアルです。名前を付けて保存してください
@@ -624,7 +625,7 @@ void MaterialEditorPanel::RenderWindow(EditorContext& ctx, const std::string& as
     if (m_statusFlash > 0.0f)
     {
         ImGui::Separator();
-        ImGui::TextColored(ImVec4(0.5f, 1.0f, 0.6f, 1.0f), "%s", m_statusMsg.c_str());
+        ImGui::TextColored(ui::tok::V(ui::tok::K::TextGoodC), "%s", m_statusMsg.c_str());
         m_statusFlash -= ImGui::GetIO().DeltaTime;
     }
 

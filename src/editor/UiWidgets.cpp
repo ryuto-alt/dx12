@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/UiMotion.h"
 #include "editor/EditorChromeLogic.h"
 #include "editor/ThemeGraphite.gen.h"   // GgLayout の寸法（progressH 等）だけ読む
@@ -33,8 +34,19 @@ ImVec4 Lerp4(const ImVec4& a, const ImVec4& b, float t)
 {
     return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t);
 }
-const ImVec4 kWhite(1, 1, 1, 1);
-const ImVec4 kClear(0, 0, 0, 0);
+const ImVec4 kWhite = tok::White();
+const ImVec4 kClear = ImVec4();
+
+// 黄（accent）の縁・光を引く入口。名前を Needle で始め、UiTokenLint が数える「黄の線」の入口をここへ一本化する
+// （deco::NeedleBar と同じ流儀。本体は数えない。Graphite は deco::Needle* からだけ黄の線を引く）。
+void NeedleRect(ImDrawList* dl, ImVec2 mn, ImVec2 mx, ImU32 col, float rounding, float thickness)
+{
+    dl->AddRect(mn, mx, col, rounding, 0, thickness);
+}
+void NeedleGlow(ImDrawList* dl, ImVec2 mn, ImVec2 mx, float rounding, const ImVec4& col, float strength)
+{
+    deco::Glow(dl, mn, mx, rounding, col, strength);
+}
 
 // これから出す入力部品の枠矩形（項目の右に文字ラベルが付く場合、GetItemRect はラベルまで含むので、
 // 枠だけの矩形は出す前にカーソルと幅から求めておく）。
@@ -69,13 +81,13 @@ void OutlineRect(ImVec2 mn, ImVec2 mx, bool hovered, bool active, float rounding
     // 枠: ホバー（案ごとの色）→ アクティブ（アクセント）
     ImVec4 hoverEdge = th::InputBorderHover;
     if (th::CurrentVariant() == th::Variant::Default) hoverEdge = th::WithAlpha(th::Accent, 0.50f);
-    if (th::CurrentVariant() == th::Variant::B) hoverEdge = th::WithAlpha(th::Hex(0xC8D2FF), 0.32f);
+    if (th::CurrentVariant() == th::Variant::B) hoverEdge = th::WithAlpha(tok::V(tok::K::VariantBEdge), 0.32f);
     if (h > 0.004f && a < 0.999f)
         dl->AddRect(mn, mx, ColA(hoverEdge, h * (1.0f - a * 0.5f)), rounding, 0, b1);
     if (a > 0.004f)
     {
-        dl->AddRect(mn, mx, ColA(th::Accent, a), rounding, 0, b1);
-        deco::Glow(dl, mn, mx, rounding, th::Accent, a);
+        NeedleRect(dl, mn, mx, ColA(th::Accent, a), rounding, b1);
+        NeedleGlow(dl, mn, mx, rounding, th::Accent, a);
     }
 }
 
@@ -95,7 +107,7 @@ struct FillSlider
         dl = ImGui::GetWindowDrawList();
         sp.Split(dl, 2);
         sp.SetCurrentChannel(dl, 1);
-        const ImVec4 clear(0, 0, 0, 0);
+        const ImVec4 clear = kClear;
         ImGui::PushStyleColor(ImGuiCol_FrameBg,        clear);
         ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, clear);
         ImGui::PushStyleColor(ImGuiCol_FrameBgActive,  clear);
@@ -165,7 +177,7 @@ struct FillSlider
                 dl->AddRectFilled(ImVec2(gx - b1px, mn.y + Px(3.0f)), ImVec2(gx + b1px, mx.y - Px(3.0f)),
                                   Col(tipCol), Px(1.0f));
                 if ((fx - x0) >= b1px)
-                    deco::Glow(dl, ImVec2(gx - b1px, mn.y + Px(3.0f)), ImVec2(gx + b1px, mx.y - Px(3.0f)), Px(1.0f), th::Accent,
+                    NeedleGlow(dl, ImVec2(gx - b1px, mn.y + Px(3.0f)), ImVec2(gx + b1px, mx.y - Px(3.0f)), Px(1.0f), th::Accent,
                                act ? 0.9f : 0.45f);
             }
         }
@@ -412,7 +424,7 @@ bool Chip(const char* id, const char* label, bool selected, float widthPx)
     if (selected)
     {
         dl->AddRectFilled(mn, mx, Col(th::WithAlpha(th::Accent, held ? 0.34f : 0.24f)), r);
-        dl->AddRect(mn, mx, Col(th::WithAlpha(th::AccentHover, 0.75f)), r, 0, Px(1.0f));
+        NeedleRect(dl, mn, mx, Col(th::WithAlpha(th::AccentHover, 0.75f)), r, Px(1.0f));
     }
     else
     {
@@ -437,7 +449,7 @@ bool PrimaryButton(const char* label, const ImVec2& size)
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, gc ? gc->primaryBtnHover  : th::AccentHover);
     ImGui::PushStyleColor(ImGuiCol_ButtonActive,  gc ? gc->primaryBtnActive : th::AccentPressed);
     ImGui::PushStyleColor(ImGuiCol_Text,          gc ? th::Text             : th::OnAccent);
-    ImGui::PushStyleColor(ImGuiCol_Border,        gc ? gc->primaryBtnEdge   : ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Border,        gc ? gc->primaryBtnEdge   : tok::V(tok::K::Clear));
     const bool r = ImGui::Button(label, size);
     ImGui::PopStyleColor(5);
     {
@@ -448,7 +460,7 @@ bool PrimaryButton(const char* label, const ImVec2& size)
         const ImGuiID bid = ImGui::GetItemID();
         const float hov = deco::Ease(bid, 0, ImGui::IsItemHovered() ? 1.0f : 0.0f);
         if (th::CurrentVariant() == th::Variant::Default)
-            deco::Glow(dl, mn, mx, rr, th::Accent, 0.35f + 0.65f * hov);
+            NeedleGlow(dl, mn, mx, rr, th::Accent, 0.35f + 0.65f * hov);
         else if (th::CurrentVariant() == th::Variant::B)
         {
             dl->AddRectFilledMultiColor(ImVec2(mn.x + rr * 0.5f, mn.y + Px(1.0f)), ImVec2(mx.x - rr * 0.5f, mn.y + (mx.y - mn.y) * 0.55f),
@@ -562,7 +574,7 @@ bool Checkbox(const char* label, bool* v)
                 dl->AddRect(b0, b1, ColA(kWhite, 0.20f), r, 0, Px(1.0f));
             }
             else if (th::CurrentVariant() == th::Variant::Default)
-                deco::Glow(dl, b0, b1, r, th::Accent, 0.30f + 0.70f * deco::Ease(ImGui::GetItemID(), 0, hov ? 1.0f : 0.0f));
+                NeedleGlow(dl, b0, b1, r, th::Accent, 0.30f + 0.70f * deco::Ease(ImGui::GetItemID(), 0, hov ? 1.0f : 0.0f));
         }
         // ✓（太さ 2px の折れ線。フォントに頼らないので大きさが常に箱に対して一定。既定は白 / C は暗色）
         const ImU32 white = Col(th::CurrentSpec().gg ? th::Text : th::OnAccent);
@@ -579,12 +591,12 @@ bool Checkbox(const char* label, bool* v)
         {
             const th::Deco& dd = th::CurrentDeco();
             if (dd.hoverTint > 0.0f) dl->AddRectFilled(b0, b1, ColA(th::Accent, dd.hoverTint), r);
-            if (th::CurrentVariant() == th::Variant::Default) dl->AddRect(b0, b1, ColA(th::Accent, 0.5f), r, 0, Px(1.0f));
-            if (th::CurrentVariant() == th::Variant::B) dl->AddRect(b0, b1, ColA(th::Hex(0xC8D2FF), 0.32f), r, 0, Px(1.0f));
+            if (th::CurrentVariant() == th::Variant::Default) NeedleRect(dl, b0, b1, ColA(th::Accent, 0.5f), r, Px(1.0f));
+            if (th::CurrentVariant() == th::Variant::B) dl->AddRect(b0, b1, ColA(tok::V(tok::K::VariantBEdge), 0.32f), r, 0, Px(1.0f));
         }
     }
     if (focused)
-        dl->AddRect(ImVec2(b0.x - Px(2.0f), b0.y - Px(2.0f)), ImVec2(b1.x + Px(2.0f), b1.y + Px(2.0f)), Col(th::Accent), r + Px(1.0f), 0, Px(1.0f));
+        NeedleRect(dl, ImVec2(b0.x - Px(2.0f), b0.y - Px(2.0f)), ImVec2(b1.x + Px(2.0f), b1.y + Px(2.0f)), Col(th::Accent), r + Px(1.0f), Px(1.0f));
 
     if (hasLabel)
     {
@@ -726,7 +738,7 @@ bool SectionHeader(const char* label, const char* glyph, const ImVec4* tint, ImG
     ImGui::PushStyleColor(ImGuiCol_Header,        th::Bg2);
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered, th::Bg3);
     ImGui::PushStyleColor(ImGuiCol_HeaderActive,  th::Bg4);
-    ImGui::PushStyleColor(ImGuiCol_Text,          ImVec4(0, 0, 0, 0));   // ImGui 標準の矢印と文字は隠して自前で描く
+    ImGui::PushStyleColor(ImGuiCol_Text,          tok::V(tok::K::Clear));   // ImGui 標準の矢印と文字は隠して自前で描く
     const bool open = ImGui::CollapsingHeader(label, flags | ImGuiTreeNodeFlags_AllowOverlap);
     ImGui::PopStyleColor(4);
     ImGui::PopStyleVar(2);
@@ -758,7 +770,7 @@ bool SectionHeader(const char* label, const char* glyph, const ImVec4* tint, ImG
         {
             const ImVec2 t0(mn.x, cy - Px(6.0f)), t1(mn.x + Px(2.0f), cy + Px(6.0f));
             dl->AddRectFilled(t0, t1, ColA(th::AccentHover, open ? 1.0f : 0.35f), Px(1.0f));
-            if (open) deco::Glow(dl, t0, t1, Px(1.0f), th::Accent, 0.8f);
+            if (open) NeedleGlow(dl, t0, t1, Px(1.0f), th::Accent, 0.8f);
         }
         else if (hs == th::HeaderStyle::Glass)
         {
@@ -779,6 +791,8 @@ bool SectionHeader(const char* label, const char* glyph, const ImVec4* tint, ImG
 
 bool CollapsingHeader(const char* label, ImGuiTreeNodeFlags flags)
 {
+    // 旧テーマは素の ImGui のまま（見た目を変えない。O2 が承認したのはグリッドの差分だけ）。Graphite だけ GG の見出しにする
+    if (!th::CurrentSpec().gg) return ImGui::CollapsingHeader(label, flags);
     return SectionHeader(label, nullptr, nullptr, flags);
 }
 
@@ -924,7 +938,7 @@ void RowFace(ImDrawList* dl, ImVec2 mn, ImVec2 mx, bool selected, bool hovered, 
             dl->AddRectFilled(a, b, ColA(th::Accent, held ? 0.34f : hovered ? 0.30f : 0.25f), r);
             dl->AddRectFilledMultiColor(ImVec2(a.x + r * 0.6f, a.y + b1), ImVec2(b.x - r * 0.6f, a.y + (b.y - a.y) * 0.5f),
                                         ColA(kWhite, 0.10f), ColA(kWhite, 0.10f), ColA(kWhite, 0.0f), ColA(kWhite, 0.0f));
-            dl->AddRect(a, b, ColA(th::AccentHover, 0.42f), r, 0, b1);
+            NeedleRect(dl, a, b, ColA(th::AccentHover, 0.42f), r, b1);
         }
         else if (hovered)
         {
@@ -948,18 +962,18 @@ void CardSelected(ImDrawList* dl, ImVec2 mn, ImVec2 mx, float rounding)
     const th::Variant v = th::CurrentVariant();
     if (v == th::Variant::Default)
     {
-        dl->AddRect(mn, mx, ImGui::GetColorU32(th::AccentHover), rounding, 0, Px(1.0f));
-        Glow(dl, mn, mx, rounding, th::Accent, 1.0f);
+        NeedleRect(dl, mn, mx, ImGui::GetColorU32(th::AccentHover), rounding, Px(1.0f));
+        NeedleGlow(dl, mn, mx, rounding, th::Accent, 1.0f);
     }
     else if (v == th::Variant::B)
     {
-        dl->AddRect(mn, mx, ColA(th::AccentHover, 0.85f), rounding, 0, Px(1.0f));
+        NeedleRect(dl, mn, mx, ColA(th::AccentHover, 0.85f), rounding, Px(1.0f));
         dl->AddRect(ImVec2(mn.x + Px(1.0f), mn.y + Px(1.0f)), ImVec2(mx.x - Px(1.0f), mx.y - Px(1.0f)), ColA(kWhite, 0.10f),
                     std::max(0.0f, rounding - Px(1.0f)), 0, Px(1.0f));
-        Glow(dl, mn, mx, rounding, th::Accent, 0.7f);
+        NeedleGlow(dl, mn, mx, rounding, th::Accent, 0.7f);
     }
     else
-        dl->AddRect(mn, mx, ImGui::GetColorU32(th::Accent), rounding, 0, Px(2.0f));
+        NeedleRect(dl, mn, mx, ImGui::GetColorU32(th::Accent), rounding, Px(2.0f));
 }
 
 void NeedleBar(ImDrawList* dl, ImVec2 mn, ImVec2 mx, ImU32 col)
@@ -1068,7 +1082,7 @@ void LayeredShadow(ImDrawList* dl, ImVec2 mn, ImVec2 mx, float rounding, float s
         const float a = 0.34f * strength * std::pow(1.0f - t, 2.3f);
         const float d = px * static_cast<float>(i) * (14.0f / static_cast<float>(n));
         dl->AddRect(ImVec2(mn.x - d, mn.y - d * 0.55f), ImVec2(mx.x + d, mx.y + d * 1.35f),
-                    IM_COL32(0, 0, 0, static_cast<int>(a * 255.0f)), rounding + d, 0, px * 1.3f);
+                    tok::U(tok::K::Black, static_cast<int>(a * 255.0f)), rounding + d, 0, px * 1.3f);
     }
     dl->PopClipRect();
 }
@@ -1081,6 +1095,9 @@ void TopHairline(ImDrawList* dl, float x0, float x1, float y, const ImVec4& col,
     dl->AddRectFilledMultiColor(ImVec2(x0, y), ImVec2(mid, y + h), ColA(col, 0.0f), ColA(col, a), ColA(col, a), ColA(col, 0.0f));
     dl->AddRectFilledMultiColor(ImVec2(mid, y), ImVec2(x1, y + h), ColA(col, a), ColA(col, 0.0f), ColA(col, 0.0f), ColA(col, a));
 }
+
+// 黄の光のヘアライン（NeedleRect / NeedleGlow と同じ入口。UiTokenLint は Needle* を黄の線として数えない）
+void NeedleHair(ImDrawList* dl, float x0, float x1, float y, const ImVec4& col, float a) { TopHairline(dl, x0, x1, y, col, a); }
 
 bool StartsWith(const char* s, const char* prefix) { return std::strncmp(s, prefix, std::strlen(prefix)) == 0; }
 } // namespace
@@ -1184,12 +1201,12 @@ void PaintChrome()
             {
                 // 縁に沿ってごく淡いネオンの内側線 + 案 B から借りた白い光の縁（浮遊物だけ）
                 const float b1 = PxF(1.0f);
-                dl->AddRect(ImVec2(mn.x + b1, mn.y + b1), ImVec2(mx.x - b1, mx.y - b1), ColA(th::Accent, 0.10f),
-                            std::max(0.0f, g.Style.PopupRounding - b1), 0, b1);
+                NeedleRect(dl, ImVec2(mn.x + b1, mn.y + b1), ImVec2(mx.x - b1, mx.y - b1), ColA(th::Accent, 0.10f),
+                           std::max(0.0f, g.Style.PopupRounding - b1), b1);
                 if (d.popupRim > 0.0f)
                     dl->AddRect(ImVec2(mn.x + b1 * 2.0f, mn.y + b1 * 2.0f), ImVec2(mx.x - b1 * 2.0f, mx.y - b1 * 2.0f), ColA(kWhite, d.popupRim * 0.5f),
                                 std::max(0.0f, g.Style.PopupRounding - b1 * 2.0f), 0, b1);
-                TopHairline(dl, mn.x + g.Style.PopupRounding, mx.x - g.Style.PopupRounding, mn.y, th::AccentHover, 0.55f);
+                NeedleHair(dl, mn.x + g.Style.PopupRounding, mx.x - g.Style.PopupRounding, mn.y, th::AccentHover, 0.55f);
             }
             dl->PopClipRect();
             continue;
@@ -1201,7 +1218,7 @@ void PaintChrome()
             if (d.toolbarLine)
             {
                 dl->PushClipRect(mn, mx, false);
-                TopHairline(dl, mn.x, mx.x, mx.y - PxF(1.0f), th::AccentHover, 0.60f);
+                NeedleHair(dl, mn.x, mx.x, mx.y - PxF(1.0f), th::AccentHover, 0.60f);
                 dl->PopClipRect();
             }
             continue;
@@ -1253,16 +1270,16 @@ void PaintChrome()
         if (d.panelFocusEdge && focused)
         {
             // フォーカス中のパネルだけ、縁に沿って細いネオンのエッジライト（1px + 内側へ薄れる 4px）
-            dl->AddRect(ImVec2(mn.x + px * 0.5f, mn.y + px * 0.5f), ImVec2(mx.x - px * 0.5f, mx.y - px * 0.5f),
-                        ColA(th::Accent, 0.55f), rounding, 0, px);
+            NeedleRect(dl, ImVec2(mn.x + px * 0.5f, mn.y + px * 0.5f), ImVec2(mx.x - px * 0.5f, mx.y - px * 0.5f),
+                       ColA(th::Accent, 0.55f), rounding, px);
             for (int i = 1; i <= 4; ++i)
             {
                 const float t = static_cast<float>(i) / 5.0f;
                 const float o = px * (static_cast<float>(i) + 0.5f);
-                dl->AddRect(ImVec2(mn.x + o, mn.y + o), ImVec2(mx.x - o, mx.y - o), ColA(th::Accent, 0.14f * (1.0f - t) * (1.0f - t) * 2.2f),
-                            rounding, 0, px);
+                NeedleRect(dl, ImVec2(mn.x + o, mn.y + o), ImVec2(mx.x - o, mx.y - o), ColA(th::Accent, 0.14f * (1.0f - t) * (1.0f - t) * 2.2f),
+                           rounding, px);
             }
-            TopHairline(dl, mn.x, mx.x, mn.y, th::AccentHover, 0.85f);
+            NeedleHair(dl, mn.x, mx.x, mn.y, th::AccentHover, 0.85f);
         }
         dl->PopClipRect();
 

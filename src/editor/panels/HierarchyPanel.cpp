@@ -1,4 +1,5 @@
 #include "editor/panels/HierarchyPanel.h"
+#include "editor/UiTokens.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
@@ -446,10 +447,10 @@ void HierarchyPanel::DrawEntityNode(entt::registry& reg, EditorContext& ctx, ent
     // ImGui 標準の矢印と文字は Text を透明にして隠し、開閉 chevron・種別アイコン・名前を自前で描く。
     // （標準の矢印は巨大な三角で UE 風に合わせられない。クリック判定・選択・D&D は TreeNodeEx がそのまま担う）
     // ID は PushID で一意化済みなので TreeNodeEx は固定文字列でOK
-    ImGui::PushStyleColor(ImGuiCol_Text,          ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_Header,        ImVec4(0, 0, 0, 0));   // 行の面は PaintRowBg が窓幅いっぱいに塗る
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_HeaderActive,  ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Text,          ui::tok::V(ui::tok::K::Clear));
+    ImGui::PushStyleColor(ImGuiCol_Header,        ui::tok::V(ui::tok::K::Clear));   // 行の面は PaintRowBg が窓幅いっぱいに塗る
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ui::tok::V(ui::tok::K::Clear));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive,  ui::tok::V(ui::tok::K::Clear));
     bool open = ImGui::TreeNodeEx("##node", flags, "%s", tag.name.c_str());   // 文字は透明（UI 自動テストが行名で引けるよう渡しておく）
     ImGui::PopStyleColor(4);
     hostWin->WorkRect.Max.x = oldWorkMaxX;
@@ -1156,7 +1157,7 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
         ImGui::GetWindowDrawList()->AddRectFilled(
             ImVec2(wp.x, p.y),
             ImVec2(wp.x + ImGui::GetWindowSize().x, p.y + rowH),
-            IM_COL32(255, 255, 255, 8));
+            ui::tok::U(ui::tok::K::HiWhite, 8));
     };
 
     // 階層ガイド線。どの行がどの親の下にいるのか、インデント量を数えずに追えるようにする。
@@ -1230,6 +1231,24 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
                 DrawEntityNode(reg, ctx, r.e, /*flat=*/false);
                 if (r.depth > 0) ImGui::Unindent(indentW * r.depth);
             }
+        }
+        // Graphite: スクロールバーの溝の左に選択行の位置の印（GG §4.9。旧テーマは何も描かない）
+        if (theme::CurrentSpec().gg && !m_rows.empty())
+        {
+            std::vector<ui::ScrollMark> marks;
+            const float inv = 1.0f / static_cast<float>(m_rows.size());
+            for (size_t si = 0; si < m_rows.size() && marks.size() < 256; ++si)
+            {
+                const entt::entity re = m_rows[si].e;
+                const bool sel = ctx.IsSelected(re);
+                // エラーの印: モデルのパスがあるのに読めていない（meshes が空 = 画面に出ない）。プリミティブは対象外。
+                bool bad = false;
+                if (const MeshRenderer* mr = reg.try_get<MeshRenderer>(re))
+                    bad = !mr->modelPath.empty() && mr->modelPath.rfind("__primitive", 0) != 0 && mr->meshes.empty();
+                if (bad) marks.push_back({ static_cast<float>(si) * inv, ui::Status::Bad, sel });
+                else if (sel) marks.push_back({ static_cast<float>(si) * inv, ui::Status::Info, true });
+            }
+            ui::ScrollMarks(marks.data(), static_cast<int>(marks.size()), static_cast<float>(m_rows.size()) * ImGui::GetTextLineHeightWithSpacing());
         }
     }
 

@@ -1,6 +1,7 @@
 // インスペクターの節: Sprite2D, SpriteAnimator（W2-A8a。InspectorPanel.cpp のラムダだった節の本体を、そのまま member 関数へ移したもの）。
 // 登録は InspectorSectionList.inc。状態（m_*Edit など）が InspectorPanel の member なので、節は InspectorPanel::Sec<名前> として定義する。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/UiTokens.h"
 
 namespace dx12e
 {
@@ -184,7 +185,7 @@ void InspectorPanel::SecSpriteAnimator(entt::registry& reg, EditorContext& ctx, 
                 pg::End();
             }
             if (!reg.any_of<Sprite2D, UIImage>(ctx.selectedEntity))
-                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.4f, 1.0f),
+                ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnA),
                                    "Sprite2D か UIImage が無いと何も表示されません");
             if (ImGui::Button("スプライトシートを開く"))
             {

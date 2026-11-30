@@ -104,6 +104,7 @@ constexpr uint64_t kExpireFrames     = 600;   // これだけ参照されなけ�
 std::atomic<bool> g_background{false};
 std::atomic<bool> g_virtual{false};
 std::atomic<int>  g_reduceOverride{-1};
+std::atomic<int>  g_motionOverride{-1};   // テスト用: Instant() を上書き（-1 = 通常 / 0 = 動きを使う / 1 = 即時）
 std::atomic<bool> g_toolUnderlineHosted{false};
 
 // Reduce Motion は「動きの時間を 0 にする」（トークン kReduceMotionDurationMs）。0 以外に変わったら短縮の実装が要る。
@@ -303,6 +304,7 @@ void SetToolUnderlineHosted(bool on){ g_toolUnderlineHosted.store(on); }
 bool ToolUnderlineHosted()          { return g_toolUnderlineHosted.load(); }
 void SetVirtualInput(bool on)       { g_virtual.store(on); }
 void SetReduceMotionOverride(int v) { g_reduceOverride.store(v); }
+void SetMotionOverride(int v)       { g_motionOverride.store(v); }
 
 bool ReduceMotion()
 {
@@ -329,6 +331,8 @@ bool ReduceMotion()
 
 bool Instant()
 {
+    const int o = g_motionOverride.load();
+    if (o >= 0) return o != 0;
     return clock::Deterministic() || g_background.load() || g_virtual.load() || ReduceMotion();
 }
 

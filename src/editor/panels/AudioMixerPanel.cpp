@@ -1,8 +1,10 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/panels/AudioMixerPanel.h"
 
 #include "audio/AudioSystem.h"
 #include "editor/EditorContext.h"
+#include "editor/EditorPrefs.h"
 
 #include <imgui.h>
 
@@ -26,9 +28,9 @@ float DbToMeter01(float db)
 
 ImU32 MeterColor(float db)
 {
-    if (db > -3.0f)  return IM_COL32(235, 80, 70, 255);    // 赤: 割れる手前
-    if (db > -12.0f) return IM_COL32(235, 200, 70, 255);   // 黄
-    return IM_COL32(90, 200, 120, 255);                    // 緑
+    if (db > -3.0f)  return ui::tok::U(ui::tok::K::MeterHot);    // 赤: 割れる手前
+    if (db > -12.0f) return ui::tok::U(ui::tok::K::MeterWarn);   // 黄（Graphite は status.warn。黄の予算の外）
+    return ui::tok::U(ui::tok::K::MeterOk);                      // 緑
 }
 
 // 縦メーター 1 本（RMS の帯 + ピークの線 + -12/-24/-48 の目盛り）
@@ -38,7 +40,7 @@ void DrawMeter(const char* id, float rmsDb, float peakDb, ImVec2 size)
     const ImVec2 a = ImGui::GetItemRectMin();
     const ImVec2 b = ImGui::GetItemRectMax();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(a, b, IM_COL32(24, 26, 30, 255), ui::PxF(2.0f));
+    dl->AddRectFilled(a, b, ui::tok::U(ui::tok::K::MeterWell), ui::PxF(2.0f));
     const float h = b.y - a.y;
     const float rmsY = b.y - h * DbToMeter01(rmsDb);
     if (rmsY < b.y - 0.5f)
@@ -51,9 +53,9 @@ void DrawMeter(const char* id, float rmsDb, float peakDb, ImVec2 size)
     for (float t : {-12.0f, -24.0f, -48.0f})
     {
         const float ty = b.y - h * DbToMeter01(t);
-        dl->AddLine(ImVec2(a.x, ty), ImVec2(a.x + ui::Px(4.0f), ty), IM_COL32(255, 255, 255, 60));
+        dl->AddLine(ImVec2(a.x, ty), ImVec2(a.x + ui::Px(4.0f), ty), ui::tok::U(ui::tok::K::HiWhite, 60));
     }
-    dl->AddRect(a, b, IM_COL32(255, 255, 255, 30), ui::PxF(2.0f));
+    dl->AddRect(a, b, ui::tok::U(ui::tok::K::HiWhite, 30), ui::PxF(2.0f));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("RMS %.1f dBFS / ピーク %.1f dBFS（-120 = 無音）", rmsDb, peakDb);
 }
@@ -82,19 +84,32 @@ void RenderBusStrips(AudioSystem& a)
         // メーターとフェーダーを横に並べる
         DrawMeter("##meter", b.rmsDb, b.peakDb, ImVec2(ui::Px(16.0f), meterH));
         ImGui::SameLine(0.0f, ui::Px(4.0f));
-        float vol = b.volume;
-        if (ImGui::VSliderFloat("##fader", ImVec2(ui::Px(22.0f), meterH), &vol, 0.0f, 2.0f, ""))
-            a.SetBusVolume(b.name, vol);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("音量 %.2f（%.1f dB）\nスナップショット補正 ×%.2f / 実効 ×%.2f",
+        // つまみは表示の dB（実効ゲイン）と同じ値で置く。−99.9 dB（実効 0）なら最小（BUG-40）
+        float vol = FaderPosition(b.effectiveGain);
+        const bool editable = FaderEditable(b.muted, b.snapshotGain);
+        if (!editable) ImGui::BeginDisabled();
+        if (ImGui::VSliderFloat("##fader", ImVec2(ui::Px(22.0f), meterH), &vol, 0.0f, kFaderMax, ""))
+        {
+            const float v = FaderToVolume(vol, b.snapshotGain);
+            a.SetBusVolume(b.name, v);
+            prefs::SetFloat(FaderPrefKey(b.name).c_str(), v);
+        }
+        if (!editable) ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s音量 %.2f（%.1f dB）\nスナップショット補正 ×%.2f / 実効 ×%.2f",
+                              editable ? "" : "（ミュート中 / スナップショット補正 0 のため操作できません）\n",
                               b.volume, audio::LinearToDb(b.volume), b.snapshotGain, b.effectiveGain);
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) a.SetBusVolume(b.name, 1.0f);   // 右クリックで 0dB
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right))   // 右クリックで 0dB
+        {
+            a.SetBusVolume(b.name, 1.0f);
+            prefs::SetFloat(FaderPrefKey(b.name).c_str(), 1.0f);
+        }
 
-        ImGui::Text("%+.1f", std::max(audio::LinearToDb(b.effectiveGain), -99.9f));
+        ImGui::Text("%+.1f", FaderDisplayDb(b.effectiveGain));
 
         // ミュート
         bool muted = b.muted;
-        if (muted) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.25f, 0.2f, 1.0f));
+        if (muted) ImGui::PushStyleColor(ImGuiCol_Button, ui::tok::V(ui::tok::K::MuteBtn));
         if (ImGui::Button("M", ImVec2(stripW * 0.45f, 0))) a.SetBusMute(b.name, !muted);
         if (muted) ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("ミュート");
@@ -175,7 +190,8 @@ void RenderVoices(AudioSystem& a)
     const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
                                   ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit |
                                   ImGuiTableFlags_Resizable;
-    if (!ImGui::BeginTable("##voices", 8, flags, ImVec2(0, ui::Px(220.0f)))) return;
+    ui::PushTableStyle();   // Graphite の表（見出し bg2・区切り・縞。旧テーマは何もしない）
+    if (!ImGui::BeginTable("##voices", 8, flags, ImVec2(0, ui::Px(220.0f)))) { ui::PopTableStyle(); return; }
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("音", ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableSetupColumn("バス");
@@ -202,14 +218,15 @@ void RenderVoices(AudioSystem& a)
         if (v.spatial) ImGui::Text("%.2f", v.occlusion); else ImGui::TextDisabled("-");
         ImGui::TableNextColumn();
         if (v.isVirtual)
-            ImGui::TextColored(ImVec4(0.7f, 0.7f, 0.75f, 1.0f), "仮想(%s)", v.virtualReason.c_str());
+            ImGui::TextColored(ui::tok::V(ui::tok::K::TextVirtual), "仮想(%s)", v.virtualReason.c_str());
         else
-            ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.55f, 1.0f), "%s%s%s", v.bgm ? "BGM " : "",
+            ImGui::TextColored(ui::tok::V(ui::tok::K::TextGoodMid), "%s%s%s", v.bgm ? "BGM " : "",
                                v.stream ? "ストリーム" : "実", v.paused ? " 停止中" : "");
         ImGui::TableNextColumn();
         ImGui::Text("%.1f/%.1f%s", v.positionSec, v.lengthSec, v.loop ? " ∞" : "");
     }
     ImGui::EndTable();
+    ui::PopTableStyle();
 }
 } // namespace
 
@@ -243,7 +260,7 @@ void RenderAudioMixerPanel(AudioSystem* audio, EditorContext& ctx)
     if (a.IsDeviceReady())
         ImGui::Text("出力 %u ch / %u Hz", a.GetOutputChannels(), a.GetOutputSampleRate());
     else
-        ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.4f, 1.0f), "音声デバイス無し（%s）。状態だけ追っています",
+        ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnA), "音声デバイス無し（%s）。状態だけ追っています",
                            a.GetDeviceStatus().c_str());
     ImGui::SameLine();
     ImGui::TextDisabled("  ボイス 実 %u / 仮想 %u（上限 %u）", real, virt, a.GetMaxVoices());
@@ -253,7 +270,22 @@ void RenderAudioMixerPanel(AudioSystem* audio, EditorContext& ctx)
                             ss.count, static_cast<double>(ss.memoryBytes) / (1024.0 * 1024.0),
                             static_cast<unsigned long long>(ss.underruns),
                             ss.audioSecondsDecoded > 0.0 ? ss.decodeMs / ss.audioSecondsDecoded : 0.0);
-    ImGui::TextDisabled("フェーダーの操作はシーンに保存されません（Play 中は Lua の setBusVolume と同じ値）");
+    ImGui::TextDisabled("フェーダーの値はエディタの設定に保存され、開き直しても戻ります（Play 中は Lua の setBusVolume と同じ値）");
+
+    // 保存済みのフェーダーの値を、バスごとに「そのバスを最初に見たとき」1 回だけ戻す（BUG-40）。
+    // バスが後から登録される / AudioSystem が作り直される場合に備えて、AudioSystem のインスタンスごとに覚える。
+    {
+        static const AudioSystem* s_owner = nullptr;
+        static std::vector<std::string> s_restoredBuses;
+        if (s_owner != &a) { s_owner = &a; s_restoredBuses.clear(); }
+        for (const auto& b : a.GetBuses())
+        {
+            if (std::find(s_restoredBuses.begin(), s_restoredBuses.end(), b.name) != s_restoredBuses.end()) continue;
+            s_restoredBuses.push_back(b.name);
+            const std::string key = FaderPrefKey(b.name);
+            if (prefs::Has(key.c_str())) a.SetBusVolume(b.name, prefs::GetFloat(key.c_str(), b.volume));
+        }
+    }
 
     if (ui::CollapsingHeader("バス", ImGuiTreeNodeFlags_DefaultOpen)) RenderBusStrips(a);
     if (ui::CollapsingHeader("スナップショット", ImGuiTreeNodeFlags_DefaultOpen)) RenderSnapshots(a);

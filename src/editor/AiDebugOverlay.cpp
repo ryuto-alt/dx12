@@ -5,6 +5,7 @@
 
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
+#include "editor/UiTokens.h"
 #include "editor/LightMath.h"
 #include "ecs/Components.h"
 #include "renderer/Camera.h"
@@ -75,8 +76,8 @@ void AiDebugOverlayFrame(entt::registry& reg, EditorContext& ctx, Camera* camera
         const XMFLOAT3 eye{ st->eye[0], st->eye[1], st->eye[2] };
         const f32 yaw = XMConvertToRadians(t.rotation.y);
         const f32 half = XMConvertToRadians((std::min)(cfg.sightFov, 360.0f) * 0.5f);
-        const ImU32 col = seen ? IM_COL32(255, 70, 60, 220) : (visible ? IM_COL32(255, 170, 40, 220)
-                                                                        : IM_COL32(255, 230, 90, 170));
+        namespace tk = ui::tok;
+        const ImU32 col = seen ? tk::U(tk::K::AiSeen) : (visible ? tk::U(tk::K::AiVisible) : tk::U(tk::K::AiSight));
         const int seg = 24;
         XMFLOAT3 prev{};
         for (int i = 0; i <= seg; ++i)
@@ -88,14 +89,15 @@ void AiDebugOverlayFrame(entt::registry& reg, EditorContext& ctx, Camera* camera
             prev = p;
         }
         if (cfg.nearSense > 0.0f)
-            circle3({ t.position.x, t.position.y + 0.05f, t.position.z }, cfg.nearSense, IM_COL32(255, 230, 90, 90), 1.0f);
+            circle3({ t.position.x, t.position.y + 0.05f, t.position.z }, cfg.nearSense, ui::tok::U(ui::tok::K::AiNear), 1.0f);
     }
 
     // ---- 最後の視線判定（緑 = 通った / 赤 = 遮られた / 灰 = 視野の外で撃っていない）----
     for (const auto& r : st->rays)
     {
-        const ImU32 col = !r.candidate ? IM_COL32(150, 150, 150, 90)
-                        : (r.blocked ? IM_COL32(255, 60, 60, 220) : IM_COL32(60, 255, 120, 230));
+        namespace tk = ui::tok;
+        const ImU32 col = !r.candidate ? tk::U(tk::K::AiRayIdle)
+                        : (r.blocked ? tk::U(tk::K::AiRayBlocked) : tk::U(tk::K::AiRayClear));
         line3({ r.from[0], r.from[1], r.from[2] }, { r.to[0], r.to[1], r.to[2] }, col, r.candidate ? 2.0f : 1.0f);
     }
 
@@ -105,7 +107,7 @@ void AiDebugOverlayFrame(entt::registry& reg, EditorContext& ctx, Camera* camera
     {
         const f64 age = ai->Time() - h.time;
         const int alpha = static_cast<int>(255.0 * std::clamp(1.0 - age / 6.0, 0.15, 1.0));
-        const ImU32 col = h.occluded ? IM_COL32(120, 160, 255, alpha) : IM_COL32(90, 220, 255, alpha);
+        const ImU32 col = ui::tok::U(h.occluded ? ui::tok::K::AiHeardOccluded : ui::tok::K::AiHeard, alpha);
         const XMFLOAT3 c{ h.pos[0], h.pos[1] + 0.1f, h.pos[2] };
         circle3(c, 0.4f + h.loudness * 1.2f, col, 2.0f, 20);
         ImVec2 sc;
@@ -122,7 +124,7 @@ void AiDebugOverlayFrame(entt::registry& reg, EditorContext& ctx, Camera* camera
     if (st->bb.Vec3("target.lastKnown", lk))
     {
         const XMFLOAT3 c{ lk.x, lk.y + 0.05f, lk.z };
-        const ImU32 col = IM_COL32(255, 120, 220, 230);
+        const ImU32 col = ui::tok::U(ui::tok::K::AiLastKnown);
         line3({ c.x - 0.5f, c.y, c.z - 0.5f }, { c.x + 0.5f, c.y, c.z + 0.5f }, col, 2.0f);
         line3({ c.x - 0.5f, c.y, c.z + 0.5f }, { c.x + 0.5f, c.y, c.z - 0.5f }, col, 2.0f);
     }
@@ -134,7 +136,7 @@ void AiDebugOverlayFrame(entt::registry& reg, EditorContext& ctx, Camera* camera
         for (size_t i = 0; i + 2 < ag->corners.size(); i += 3)
         {
             const XMFLOAT3 c{ ag->corners[i], ag->corners[i + 1] + 0.1f, ag->corners[i + 2] };
-            line3(prev, c, IM_COL32(80, 220, 255, 200), 1.5f);
+            line3(prev, c, ui::tok::U(ui::tok::K::AiPath), 1.5f);
             prev = c;
         }
     }
@@ -157,15 +159,15 @@ void AiDebugOverlayFrame(entt::registry& reg, EditorContext& ctx, Camera* camera
             const f32 lineH = ImGui::GetTextLineHeight();
             const int n = static_cast<int>((std::min)(order.size(), size_t(3)));
             const ImVec2 box0(head.x - theme::Px(90.0f), head.y - lineH * static_cast<f32>(n + 1) - theme::Px(6.0f));
-            dl->AddRectFilled(box0, ImVec2(head.x + theme::Px(150.0f), head.y), IM_COL32(10, 10, 14, 170), theme::Px(4.0f));
-            dl->AddText(ImVec2(box0.x + theme::Px(4.0f), box0.y + theme::Px(2.0f)), IM_COL32(255, 255, 255, 255), buf);
+            dl->AddRectFilled(box0, ImVec2(head.x + theme::Px(150.0f), head.y), ui::tok::U(ui::tok::K::AiLabelBg), theme::Px(4.0f));
+            dl->AddText(ImVec2(box0.x + theme::Px(4.0f), box0.y + theme::Px(2.0f)), ui::tok::U(ui::tok::K::AiLabelText), buf);
             for (int i = 0; i < n; ++i)
             {
                 const ai::ActionEval* a = order[static_cast<size_t>(i)];
                 std::snprintf(buf, sizeof(buf), "%-10s %.2f%s", a->name.c_str(), a->final,
                               a->cooldown ? " (cooldown)" : (a->bonus > 0.0f ? " (+粘り)" : ""));
                 dl->AddText(ImVec2(box0.x + theme::Px(4.0f), box0.y + theme::Px(2.0f) + lineH * static_cast<f32>(i + 1)),
-                            i == 0 ? IM_COL32(255, 230, 120, 255) : IM_COL32(200, 200, 200, 255), buf);
+                            i == 0 ? ui::tok::U(ui::tok::K::AiTopAction) : ui::tok::U(ui::tok::K::AiOtherAction), buf);
             }
         }
     }

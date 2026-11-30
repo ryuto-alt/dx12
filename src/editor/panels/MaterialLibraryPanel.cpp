@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "editor/UiTokens.h"
 #include "editor/panels/MaterialLibraryPanel.h"
 #include "core/CrashHandler.h"
 #include "editor/EditorContext.h"
@@ -426,7 +427,7 @@ void MaterialLibraryPanel::DrawGrid(EditorContext& /*ctx*/, const std::string& a
                 ImGui::Dummy(ImVec2(kCellSize, kCellSize));
                 ImDrawList* dl = ImGui::GetWindowDrawList();
                 ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
-                dl->AddRectFilled(mn, mx, IM_COL32(38, 40, 46, 255), ui::Px(4.0f));
+                dl->AddRectFilled(mn, mx, ui::tok::U(ui::tok::K::ThumbPlaceholder), ui::Px(4.0f));
             }
 
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + kCellSize);
@@ -447,7 +448,7 @@ void MaterialLibraryPanel::DrawGrid(EditorContext& /*ctx*/, const std::string& a
             }
             else if (downloaded)
             {
-                ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.5f, 1.0f), "\xe2\x9c\x93 \xe5\x8f\x96\xe5\xbe\x97\xe6\xb8\x88\xe3\x81\xbf");  // ✓ 取得済み
+                ImGui::TextColored(ui::tok::V(ui::tok::K::TextGoodSoft), "\xe2\x9c\x93 \xe5\x8f\x96\xe5\xbe\x97\xe6\xb8\x88\xe3\x81\xbf");  // ✓ 取得済み
             }
             else
             {
@@ -460,7 +461,7 @@ void MaterialLibraryPanel::DrawGrid(EditorContext& /*ctx*/, const std::string& a
             {
                 if (j->id == item->id && j->done.load() && j->phase.load() == -1)
                 {
-                    ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.5f, 1.0f), "%s", j->error.c_str());
+                    ImGui::TextColored(ui::tok::V(ui::tok::K::TextBadSoft), "%s", j->error.c_str());
                     break;
                 }
             }
@@ -507,7 +508,7 @@ void MaterialLibraryPanel::RenderWindow(EditorContext& ctx, const std::string& a
     }
     if (state == CatalogState::Failed)
     {
-        ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.5f, 1.0f),
+        ImGui::TextColored(ui::tok::V(ui::tok::K::TextBadSoft),
             "\xe3\x82\xaa\xe3\x83\x95\xe3\x83\xa9\xe3\x82\xa4\xe3\x83\xb3\xe3\x81\xa7\xe3\x81\x99\xe3\x80\x82"  // オフラインです。
             "\xe3\x83\x8d\xe3\x83\x83\xe3\x83\x88\xe3\x83\xaf\xe3\x83\xbc\xe3\x82\xaf\xe6\x8e\xa5\xe7\xb6\x9a\xe3\x82\x92\xe7\xa2\xba\xe8\xaa\x8d\xe3\x81\x97\xe3\x81\xa6\xe3\x81\x8f\xe3\x81\xa0\xe3\x81\x95\xe3\x81\x84\xe3\x80\x82");
         ImGui::SameLine();
@@ -547,7 +548,7 @@ void MaterialLibraryPanel::RenderWindow(EditorContext& ctx, const std::string& a
         {
             ImGui::SameLine();
             bool active = (m_activeCategory == cat);
-            if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.3f, 0.5f, 0.8f, 1.0f));
+            if (active) ImGui::PushStyleColor(ImGuiCol_Button, ui::tok::V(ui::tok::K::ChipActiveBtn));
             if (ImGui::SmallButton(cat[0] ? cat : "All")) m_activeCategory = cat;
             if (active) ImGui::PopStyleColor();
         }
