@@ -1221,6 +1221,8 @@ void AppAccess::UpdateShadingRevision(Application& app)
                  app.m_foliage ? app.m_foliage->V2PsoCount() : 0, app.m_vg ? app.m_vg->V2PsoCount() : 0);
 }
 
+int AppAccess::AppliedShadingRevision() { return s_shadingRevApplied; }
+
 void AppAccess::QueryShadingPsos(const Application& app, int& appliedRevision, int& v2Forward, int& v2Skinned, int& v2Terrain,
                                  int& v2Water, int& v2Foliage, int& v2Vg)
 {

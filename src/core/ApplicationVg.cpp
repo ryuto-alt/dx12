@@ -14,6 +14,8 @@
 #include "core/PathTracerHost.h"   // PtHost::Invalidate（張り替えでジョブを中止）
 #include "renderer/ViewDesc.h"
 #include "renderer/EpicCsm.h"
+#include "renderer/ShadingV2Math.h"   // W2-C9: UsesLutV2（LUT v2 入りの IBL ブロックを張るか）
+#include "core/AppAccess.h"           // W2-C9: AppliedShadingRevision
 #include "graphics/RenderBackendExt.h"
 #include "renderer/vg/VgEligibility.h"
 #include "renderer/vg/VgeoFormat.h"     // P4: 材質の flags（kMat*）/ テクスチャパスの安全検査
@@ -464,7 +466,12 @@ bool Application::DrawVirtualGeometryResolve(ID3D12GraphicsCommandList* cmd, con
     m_commandList->SetSRVTable(RootSignature::kSlotShadowSRV, m_srvHeap->GetGpuHandle(m_shadowSrvIndex));
     m_commandList->SetSRVTable(RootSignature::kSlotPunctualShadowSRV, m_srvHeap->GetGpuHandle(m_spotShadowSrvIndex));
     if (m_iblReady && m_iblBaker)
-        m_commandList->SetSRVTable(RootSignature::kSlotIBLTable, m_srvHeap->GetGpuHandle(m_iblBaker->GetIrradianceSrv()));
+    {
+        // W2-C9: V2 のビューは LUT v2 入りのブロック（ApplicationRender の fwd.iblTable と同じ判定）
+        const bool lutV2 = m_scene && AppAccess::AppliedShadingRevision() == 2
+                        && shadingv2::UsesLutV2(m_scene->GetShadingSettings(), m_iblBaker->IsBrdfLutV2Ready());
+        m_commandList->SetSRVTable(RootSignature::kSlotIBLTable, m_srvHeap->GetGpuHandle(lutV2 ? m_iblBaker->GetIrradianceSrvV2() : m_iblBaker->GetIrradianceSrv()));
+    }
     if (m_clusteredLighting && m_clusteredLighting->IsReady())
         m_commandList->SetSRVTable(RootSignature::kSlotClusterSRV, m_clusteredLighting->GetSrvTable(in.frameIndex));
     // RenderSceneMeshes と同じ AO / コンタクト / SSR / SSGI（無効時は白 / 黒ダミー）

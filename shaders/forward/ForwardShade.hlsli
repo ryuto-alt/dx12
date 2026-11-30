@@ -159,6 +159,18 @@ UnoShadeInput UnoMakeShadeInput(float3 worldPos, float3 worldNormal, float4 posi
 //   その命令順を 1 命令も動かさないために（DXIL 同値の検証）、2 段を直接呼んで間に自分で
 //   emissive を足す。結果は UnoShadeForward と同じ（加算の結合順も同じ）。
 //
+// BRDF LUT（t7）の読み方。V2 の .cso は、V2 のビューが LUT v2（64 x 66。BrdfV2.hlsli）を張っているとき（UNO_BRDF2_CORRELATED）だけ v2 の座標とチャンネルで読む。
+//   V1 の .cso は下の 3 つが従来の式そのまま（DXIL 不変）。v2Lut は UnoShadeLighting の局所変数。
+#ifdef UNO_SHADING_V2
+    #define UNO_LUT_UV(mu, r)    (v2Lut ? UnoV2LutUv((mu), (r)) : float2((mu), (r)))
+    #define UNO_LUT_E_DIRECT(l)  (v2Lut ? (l).b : (l).a)   // 直接光のマルチスキャッタ補償の E（v2 は相関型の E_1）
+    #define UNO_LUT_SHEEN(l)     (v2Lut ? (l).a : (l).b)   // シーンの方向アルベド
+#else
+    #define UNO_LUT_UV(mu, r)    float2((mu), (r))
+    #define UNO_LUT_E_DIRECT(l)  ((l).a)
+    #define UNO_LUT_SHEEN(l)     ((l).b)
+#endif
+
 // s : マテリアル評価の結果（baseColor / metallic / roughness / ao を使う。emissive / opacity は
 //     UnoShadeForward だけが読む。予約欄と normalTS / hasNormal は無視＝法線は N で受ける）
 // N : 解決済みのワールド空間シェーディング法線（デカール適用前）
@@ -209,6 +221,11 @@ float3 UnoShadeLighting(UnoSurface s, float3 normalWS, UnoShadeInput si)
     const bool  msOn  = (_clusterReserved[9].x < 0.5);
     UnoBrdfCtx bc = UnoBrdfCtxDefault(albedo, F0, metallic, roughness);
     bc.F90 = lerp(s.specularF90, 1.0, metallic);
+#ifdef UNO_SHADING_V2
+    const uint  brdf2Flags = UnoV2BrdfFlags();                          // W2-C9: BRDF v2 のフラグ（PfSlot::ShadingV2b.z）
+    const bool  v2Lut      = ((brdf2Flags & UNO_BRDF2_CORRELATED) != 0u);   // t7 が LUT v2 か
+    bc.v2Brdf = brdf2Flags;
+#endif
     float3 msCompIbl = float3(1.0, 1.0, 1.0);   // IBL（split-sum の G）の補償。直接光は bc.msComp（直接光の G）
     uint extFlags = 0u;
     if (s.clearCoat > 0.0)          extFlags |= UNO_EXT_COAT;
@@ -236,12 +253,23 @@ float3 UnoShadeLighting(UnoSurface s, float3 normalWS, UnoShadeInput si)
         const bool  anMs = ((extFlags & UNO_EXT_ANISO) != 0u);
         const float rMs  = anMs ? UnoBxAnisoEqRoughness(bc.at, bc.ab) : roughness;
         const float nvMs = anMs ? UnoBxAnisoMsNoV(NoVs, bc.at, bc.ab) : NoVs;
-        const float4 lut0 = g_brdfLUT.SampleLevel(g_brdfSampler, float2(nvMs, rMs), 0);
-        bc.msComp = UnoBxMultiScatterComp(F0, lut0.a);
+        const float4 lut0 = g_brdfLUT.SampleLevel(g_brdfSampler, UNO_LUT_UV(nvMs, rMs), 0);
+        bc.msComp = UnoBxMultiScatterComp(F0, UNO_LUT_E_DIRECT(lut0));
         // IBL の split-sum は元の (N·V, 粗さ) の A+B を使うので、補償も同じ座標の E で割る（異方性でも基底の粗さ）
-        const float2 abI = anMs ? g_brdfLUT.SampleLevel(g_brdfSampler, float2(NoVs, roughness), 0).rg : lut0.rg;
+        const float2 abI = anMs ? g_brdfLUT.SampleLevel(g_brdfSampler, UNO_LUT_UV(NoVs, roughness), 0).rg : lut0.rg;
         msCompIbl = UnoBxMultiScatterComp(F0, abI.x + abI.y);
     }
+#ifdef UNO_SHADING_V2
+    // W2-C9: 対称の層の合成の視線側。E_F(mu_o) = (F0 A + F90 B)(1 + F0 (1/E_1 - 1))、E_F,avg = F0 A_avg + F90 B_avg（LUT v2 の行 64）。
+    //   補償を切っているとき（msOn = false）は E_1 = 1（補償なし）。LUT が V1 のとき（brdfV2 OFF）は使わない（v2Brdf の SYMALBEDO ビットも立たない）。
+    [branch] if ((brdf2Flags & UNO_BRDF2_SYMALBEDO) != 0u)
+    {
+        const float4 lutO = g_brdfLUT.SampleLevel(g_brdfSampler, UnoV2LutUv(NoVs, roughness), 0);
+        const float2 avgO = g_brdfLUT.SampleLevel(g_brdfSampler, UnoV2LutAvgUv(roughness), 0).rg;
+        bc.v2EFo   = UnoV2LayerAlbedo(F0, bc.F90, lutO.r, lutO.g, msOn ? lutO.b : 1.0);
+        bc.v2EFavg = F0 * avgO.x + bc.F90 * avgO.y;
+    }
+#endif
     float coatMsIbl = 1.0;
     [branch] if (extFlags != 0u)
     {
@@ -249,7 +277,7 @@ float3 UnoShadeLighting(UnoSurface s, float3 normalWS, UnoShadeInput si)
         {
             bc.sheenColor     = saturate(s.sheenColor);
             bc.sheenRoughness = clamp(s.sheenRoughness, 0.07, 1.0);
-            sheenE = g_brdfLUT.SampleLevel(g_brdfSampler, float2(NoVs, bc.sheenRoughness), 0).b;
+            sheenE = UNO_LUT_SHEEN(g_brdfLUT.SampleLevel(g_brdfSampler, UNO_LUT_UV(NoVs, bc.sheenRoughness), 0));
             bc.sheenScaleV = 1.0 - UnoBxMax3(bc.sheenColor) * sheenE;
         }
         if ((extFlags & UNO_EXT_COAT) != 0u)
@@ -263,8 +291,8 @@ float3 UnoShadeLighting(UnoSurface s, float3 normalWS, UnoShadeInput si)
             bc.coatAttenV    = 1.0 - bc.coat * (0.04 + 0.96 * pow(saturate(1.0 - NcV), 5.0));
             if (msOn)
             {
-                const float4 lc = g_brdfLUT.SampleLevel(g_brdfSampler, float2(NcV, bc.coatRoughness), 0);
-                bc.coatMs = UnoBxMultiScatterComp(float3(0.04, 0.04, 0.04), lc.a).x;
+                const float4 lc = g_brdfLUT.SampleLevel(g_brdfSampler, UNO_LUT_UV(NcV, bc.coatRoughness), 0);
+                bc.coatMs = UnoBxMultiScatterComp(float3(0.04, 0.04, 0.04), UNO_LUT_E_DIRECT(lc)).x;
                 coatMsIbl = UnoBxMultiScatterComp(float3(0.04, 0.04, 0.04), lc.r + lc.g).x;
             }
         }
@@ -310,7 +338,23 @@ float3 UnoShadeLighting(UnoSurface s, float3 normalWS, UnoShadeInput si)
 #endif
 
     // Directional Light（影付き）
+#ifdef UNO_SHADING_V2
+    // W2-C9: 太陽の円盤（SunDisk コンポーネント。ShadingV2b.y = sin θs > 0 のときだけ）。反射ベクトルが円盤の外なら縁の方向、alpha' = saturate(alpha + sin θs / 3)。
+    float3 Lo;
+    [branch] if ((brdf2Flags & UNO_BRDF2_SUNDISK) != 0u && _clusterReserved[11].y > 0.0)
+    {
+        const float sinT   = _clusterReserved[11].y;
+        const float alphaV = roughness * roughness;
+        const float alphaS = saturate(alphaV + sinT / 3.0);
+        const float gainS  = (alphaV / max(alphaS, 1.0e-4)) * (alphaV / max(alphaS, 1.0e-4));
+        const float3 Ls    = UnoV2SunDiskDir(L, reflect(-V, N), sqrt(saturate(1.0 - sinT * sinT)), sinT);
+        Lo = UnoShadePunctualCtxV2(N, V, L, Ls, alphaS, gainS, lightColor * shadow, bc);
+    }
+    else
+        Lo = UnoShadePunctualCtx(N, V, L, lightColor * shadow, bc);
+#else
     float3 Lo = UnoShadePunctualCtx(N, V, L, lightColor * shadow, bc);
+#endif
 
 #ifdef UNO_SHADE_FOLIAGE_TRANSMISSION
     // ===== 薄い葉の透過光（植生専用。定義しない経路の DXIL は不変）=====
@@ -445,7 +489,7 @@ float3 UnoShadeLighting(UnoSurface s, float3 normalWS, UnoShadeInput si)
         }
 #endif
         prefiltered = lerp(prefiltered, ssrRgb, ssrConf);
-        float2 envBRDF = g_brdfLUT.SampleLevel(g_brdfSampler, float2(NoV, roughness), 0).rg;
+        float2 envBRDF = g_brdfLUT.SampleLevel(g_brdfSampler, UNO_LUT_UV(NoV, roughness), 0).rg;
         // ★GI モード New: split-sum の LUT（IntegrateBRDF.hlsl）は Fresnel を積分済み（A = ∫(1-Fc)G, B = ∫Fc G）なので、
         //   掛けるのは F0（Karis 2013 / UE と同じ）。視線依存の FresnelSchlickRoughness を掛けると Fresnel を二重に数え、
         //   斜めから見た誘電体（床・葉・壁）で鏡面の環境光が 2 倍前後になる（空の青白い反射が日陰の色を薄める）。
@@ -514,7 +558,7 @@ float3 UnoShadeLighting(UnoSurface s, float3 normalWS, UnoShadeInput si)
                 }
 #endif
                 pc = lerp(pc, ssrRgb, ssrConf);
-                const float2 ec = g_brdfLUT.SampleLevel(g_brdfSampler, float2(NcV, bc.coatRoughness), 0).rg;
+                const float2 ec = g_brdfLUT.SampleLevel(g_brdfSampler, UNO_LUT_UV(NcV, bc.coatRoughness), 0).rg;
                 const float  coatE = (0.04 * ec.x + ec.y) * coatMsIbl;
                 ambBase = ambBase * bc.coatAttenV + (bc.coat * coatE) * pc * aoSpec;
             }

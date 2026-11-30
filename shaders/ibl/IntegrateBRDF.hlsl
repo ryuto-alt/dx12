@@ -8,6 +8,7 @@
 
 #include "IBLCommon.hlsli"
 #include "../forward/BrdfExt.hlsli"
+#include "IntegrateSheen.hlsli"
 
 RWTexture2D<float4> g_lut : register(u0);
 static float g_lastEd;   // IntegrateBRDFValue が最後に積分した直接光の E（.a）
@@ -78,29 +79,7 @@ float2 IntegrateBRDFValue(float NdotV, float roughness)
     return float2(A, B) / float(NUM_SAMPLES);
 }
 
-// シーンの方向アルベド: ∫ D_charlie · V_charlie · (N·L) dω_L。L は一様半球サンプル（pdf = 1/2π）。
-// Charlie は粗さが小さいほどグレージングの尖った葉になるので、サンプル数を多めに取る（LUT は起動時に 1 回だけ）。
-float IntegrateSheenValue(float NdotV, float sheenRoughness)
-{
-    const float3 V = float3(sqrt(1.0 - NdotV * NdotV), 0.0, NdotV);
-    const uint NUM = 4096u;
-    float sum = 0.0;
-    for (uint i = 0u; i < NUM; ++i)
-    {
-        const float2 xi = Hammersley(i, NUM);
-        const float cosT = xi.x;                       // 一様半球: cosθ は [0,1) 一様
-        const float sinT = sqrt(max(0.0, 1.0 - cosT * cosT));
-        const float phi  = 2.0 * PI_IBL * xi.y;
-        const float3 L = float3(sinT * cos(phi), sinT * sin(phi), cosT);
-        const float NoL = L.z;
-        if (NoL <= 0.0) continue;
-        const float3 H = normalize(V + L);
-        const float D  = UnoBxD_Charlie(sheenRoughness, saturate(H.z));
-        const float Vs = UnoBxV_Charlie(NoL, NdotV, sheenRoughness);
-        sum += D * Vs * NoL;
-    }
-    return saturate(sum * (2.0 * PI_IBL) / float(NUM));
-}
+// シーンの方向アルベド（IntegrateSheenValue）は IntegrateSheen.hlsli（W2-C9 で移動。LUT v2 と共有。式は不変）。
 
 [numthreads(8, 8, 1)]
 void CSMain(uint3 dtid : SV_DispatchThreadID)

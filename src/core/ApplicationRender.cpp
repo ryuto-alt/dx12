@@ -32,6 +32,7 @@
 #include "core/PathTracerHost.h"   // DXR パストレーサー(リファレンスレンダー)。PtHost が無ければ何もしない
 #include "core/SequencerHost.h"   // シーケンサー S1b: ポスト / DoF の描画時上書き
 #include "scene/GiMigration.h"   // S5: 新規シーンの既定を GI モード「新」にする
+#include "scene/SunDiskQuery.h"  // W2-C9: 太陽の円盤（SunDisk）
 
 #include <cstring>
 #include <unordered_set>
@@ -6469,8 +6470,12 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         //   太陽側は .x = 0 なら .z を読まないので、ここを緩めても太陽の絵は変わらない。
         if (pcss.temporalDither && taaActive && !viewOrtho && !m_deterministicCapture)
             phase = std::fmod(static_cast<f32>(m_perfTotalFrames & 0xFFFFull) * 0.61803398875f, 1.0f);
+        // W2-C9: 太陽に SunDisk（linkPenumbra）が付いていれば、半影の角度も同じ θs から作る（付いていない既存シーンの誇張した 0.05 は変えない）。
+        f32 sunTan = pcss.lightTanAngle;
+        if (const SunDisk* sd = FindSunDisk(m_scene->GetRegistry()); sd && sd->linkPenumbra)
+            sunTan = std::tan(sd->HalfAngleRad());
         fc.pcssParams = {
-            pcssOn ? (std::max)(pcss.lightTanAngle, 1e-4f) : 0.0f,
+            pcssOn ? (std::max)(sunTan, 1e-4f) : 0.0f,
             (std::max)(pcss.maxPenumbraTexels,   1.0f),
             phase,
             (std::max)(pcss.blockerSearchTexels, 1.0f)};
@@ -6917,7 +6922,12 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         fwd.punctualShadowTable = m_srvHeap->GetGpuHandle(m_spotShadowSrvIndex);
         fwd.hasIblTable         = (m_iblReady && m_iblBaker);
         if (fwd.hasIblTable)
-            fwd.iblTable        = m_srvHeap->GetGpuHandle(m_iblBaker->GetIrradianceSrv());
+        {
+            // W2-C9: V2 のビュー（shadingRevision=2 かつ brdfV2）だけが LUT v2 入りのブロックを張る（PfSlot::ShadingV2b のフラグと同じ判定。RS の DWORD も t7 の宣言も同じ）。
+            const bool lutV2 = m_scene && AppAccess::AppliedShadingRevision() == 2
+                            && shadingv2::UsesLutV2(m_scene->GetShadingSettings(), m_iblBaker->IsBrdfLutV2Ready());
+            fwd.iblTable        = m_srvHeap->GetGpuHandle(lutV2 ? m_iblBaker->GetIrradianceSrvV2() : m_iblBaker->GetIrradianceSrv());
+        }
         fwd.hasClusterTable     = (m_clusteredLighting && m_clusteredLighting->IsReady());
         if (fwd.hasClusterTable)
             fwd.clusterTable    = m_clusteredLighting->GetSrvTable(frameIndex);
@@ -8049,6 +8059,27 @@ void Application::FillSceneFrameConstants(FrameConstants& fc, const RenderFrameC
         slot.y = v2.y; slot.z = v2.z;
         const bool epicRecv = (shs.shadingRevision == 2) && pcs.epicDynamicCsm;
         slot.w = epicRecv ? std::bit_cast<float>(epiccsm::PackReceiver(pcs.receiverNormalOffsetBase, pcs.receiverNormalOffsetSlope, pcs.gatherFilterTaps)) : 0.0f;
+        // W2-C9 / MH-2: BRDF v2 のフラグと太陽の円盤（PfSlot::ShadingV2b。x = θs[rad] / y = sin θs / z = フラグ（asuint）。V1 は読まない）。
+        //   LUT v2 が焼けていなければ bit0 / bit2 を立てない（IBL のテーブルを張る側 = UsesLutV2 と同じ判定）。
+        {
+            DirectX::XMFLOAT4& b2 = Pf(fc, PfSlot::ShadingV2b);
+            b2 = {0.0f, 0.0f, 0.0f, 0.0f};
+            if (shs.shadingRevision == 2)
+            {
+                const bool lutV2 = m_iblReady && m_iblBaker && m_iblBaker->IsBrdfLutV2Ready();
+                const std::uint32_t bf = shadingv2::PackBrdfFlags(shs, lutV2);
+                b2.z = std::bit_cast<float>(bf);
+                if (m_scene && (bf & shadingv2::kBrdfSunDisk) != 0u)
+                {
+                    if (const SunDisk* sd = FindSunDisk(m_scene->GetRegistry()))
+                    {
+                        const float th = sd->HalfAngleRad();
+                        b2.x = th;
+                        b2.y = std::sin(th);
+                    }
+                }
+            }
+        }
         // 各カスケードの 1 テクセルが何 m か（受光側の法線オフセット用。V1 は読まない）
         DirectX::XMFLOAT4& tx = Pf(fc, PfSlot::CsmTexel);
         const f32 invSize = 2.0f / static_cast<f32>((std::max)(m_shadowMapSize, 1u));

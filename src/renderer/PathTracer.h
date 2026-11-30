@@ -61,6 +61,7 @@ struct EnvDesc
     bool     nee = true;               // 環境の NEE(空が明るいなら true。真っ黒なら false で省く)
     uint32_t atmosSrvBase = kNoIndex;  // 物理大気(A1)の SRV ブロック先頭(AtmosphereRenderer::SrvBlockBase)。有効なら従来の cubeSrv / uniform は使わない
     uint32_t brdfLutSrv = kNoIndex;    // IBL の BRDF LUT（IBLBaker::GetBrdfLutSrv）。マルチスキャッタ / シーンの方向アルベドに使う
+    bool     brdfV2 = false;           // W2-C9: BRDF v2 の PT（PathTraceV2_CS）で撮る。brdfLutSrv には LUT v2（IBLBaker::GetBrdfLutSrvV2）を渡すこと
 };
 
 struct JobDesc
@@ -151,6 +152,8 @@ private:
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rootSig;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_pso;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoAtmos;   // 物理大気(A1)の空を引く版(PathTraceAtmos_CS.cso)
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoV2;        // W2-C9: BRDF v2（PT_BRDF_V2。PathTraceV2_CS.cso。無ければ V2 のシーンも従来の PT で撮る）
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoAtmosV2;   // 同 + 物理大気（PathTraceAtmosV2_CS.cso）
     Microsoft::WRL::ComPtr<ID3D12Fence> m_fence;
     uint64_t m_fenceValue = 0;
     void* m_fenceEvent = nullptr;
