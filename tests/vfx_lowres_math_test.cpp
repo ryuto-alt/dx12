@@ -165,11 +165,16 @@ void TestAsset()
     CHECK(SerializeUvfx(r2.asset) == s);
     // 既定のままなら書かない
     VfxAsset d = r.asset;
-    d.emitters[0].render.resolution = Resolution::Auto;
+    d.emitters[0].render.resolution = Resolution::Full;   // 書かない = full（O7: 既存アセットは自動で半解像度にならない）
     d.emitters[0].render.velocityWrite = false;
     d.emitters[0].render.velocityAlphaMin = 0.5f;
     const std::string sd = SerializeUvfx(d);
     CHECK(sd.find("resolution") == std::string::npos && sd.find("velocity") == std::string::npos);
+    CHECK(ParseUvfx(sd).asset.emitters[0].render.resolution == Resolution::Full);
+    // auto は明示したときだけ（書いて読み戻せる）
+    d.emitters[0].render.resolution = Resolution::Auto;
+    const std::string sa = SerializeUvfx(d);
+    CHECK(sa.find("\"auto\"") != std::string::npos && ParseUvfx(sa).asset.emitters[0].render.resolution == Resolution::Auto);
     // 不正な値はエラー
     std::string bad = kAsset;
     bad.replace(bad.find("\"half\""), 6, "\"quarter\"");
