@@ -33,6 +33,10 @@ public:
         Scratch,
         // CPU が毎フレーム書く（インスタンス記述など）。UPLOAD + 永続 Map。
         Upload,
+        // W2-CF6: GPU が書いた小さな値（COMPACTED_SIZE）の CPU 読み戻し。READBACK + 永続 Map。
+        //   初期状態 COPY_DEST（以後ずっとこの状態。CopyBufferRegion の宛先にだけ使う）。
+        //   読んでよいのは、書き込みを積んだフレームのフェンスが完了した後だけ。
+        Readback,
     };
 
     // 失敗しても throw しない。false を返したら呼び出し側が機能を諦めること。
@@ -50,7 +54,11 @@ public:
         return m_resource ? m_resource->GetGPUVirtualAddress() : 0;
     }
     u64   GetSizeInBytes() const { return m_size; }
-    void* GetMappedPtr()   const { return m_mapped; }   // Kind::Upload のみ非 null
+    void* GetMappedPtr()   const { return m_mapped; }   // Kind::Upload / Readback のみ非 null
+
+    // W2-CF6: 中身（リソース・サイズ・状態）を丸ごと入れ替える。コンパクション後のバッファへ差し替えるのに使う
+    // （RtBuffer は GpuResource 派生でムーブできないため）。Upload / Readback の永続 Map の組も一緒に入れ替わる。
+    void SwapWith(RtBuffer& other);
     bool  IsValid()        const { return m_resource != nullptr; }
 
 private:

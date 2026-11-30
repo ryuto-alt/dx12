@@ -1860,6 +1860,11 @@ void FillGeneratedManifestRows(ManifestRows& o)
             P("n", "int", false, nullptr, "1", "3", nullptr, "最大フレーム遅延(1..3)。省略すると変えない(reset だけ使うとき)"),
             P("reset", "bool", false, nullptr, nullptr, nullptr, nullptr, "統計を 0 に戻す"),
         })});
+    o.push_back({"get_rt_stats", M("レイトレの加速構造のメモリと、静的 BLAS のコンパクション(ALLOW_COMPACTION + COMPACTED_SIZE の読み戻し + COMPACT コピー)の状況を返す(読み取り専用)。blasBytes は今の合計(コンパクション後)、blasBytesUncompacted はコンパクション前の合計、compaction.savedPercent は減った割合、pendingBlasCount は読み戻し待ち / コピー待ちの BLAS 数(建ててから 2〜3 フレームで 0 になる)。スキンドの BLAS(skinnedBlasBytes)は毎フレーム作り直すのでコンパクションしない。",
+        "get rt stats BLAS コンパクション compaction 加速構造 メモリ blasBytes TLAS レイトレ",
+        "render", "render_setting", "rt_stats", McpEffect::Read, "any", 8000, true, false,
+        "none", "", {
+        })});
     // ==== lane-C:cf end ====
     // ==== lane-D begin ====
     // ==== lane-D end ====
