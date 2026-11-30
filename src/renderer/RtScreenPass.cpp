@@ -10,12 +10,73 @@
 #include "core/Assert.h"
 #include "core/Logger.h"
 
+#include "core/PathResolver.h"
+
 #include <algorithm>
+#include <cstring>
+#include <fstream>
+#include <iterator>
 #include <vector>
 
 namespace dx12e
 {
 using namespace DirectX;
+
+namespace
+{
+// STBN vec2（tools/gen/blue_noise.py の出力。DX10 ヘッダ付き DDS の R8G8_UNORM Texture2DArray 64x64x32）。失敗なら空。
+std::vector<u8> LoadStbnVec2Dds()
+{
+    const std::string path = PathResolver::AssetsDir() + "engine/noise/stbn_vec2_64x64x32.dds";
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return {};
+    std::vector<u8> all((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    constexpr size_t kHeader = 4 + 124 + 20, kBytes = 64u * 64u * 32u * 2u;
+    if (all.size() < kHeader + kBytes) return {};
+    auto rd = [&](size_t off) { u32 v; std::memcpy(&v, all.data() + off, 4); return v; };
+    if (rd(0) != 0x20534444u /* 'DDS ' */ || rd(4) != 124u || rd(84) != 0x30315844u /* 'DX10' */) return {};
+    if (rd(12) != 64u || rd(16) != 64u) return {};
+    if (rd(128) != static_cast<u32>(DXGI_FORMAT_R8G8_UNORM) || rd(140) != 32u) return {};
+    return std::vector<u8>(all.begin() + static_cast<std::ptrdiff_t>(kHeader),
+                           all.begin() + static_cast<std::ptrdiff_t>(kHeader + kBytes));
+}
+} // namespace
+
+bool RtScreenPass::EnsureStbn(ID3D12GraphicsCommandList* cmd)
+{
+    if (m_stbn) return true;
+    if (m_stbnTried || !cmd || !m_device || !m_srvHeap) return false;
+    m_stbnTried = true;
+    const std::vector<u8> data = LoadStbnVec2Dds();
+    if (data.empty())
+    {
+        Logger::Warn("RtScreenPass: STBN（assets/engine/noise/stbn_vec2_64x64x32.dds）を読めません。RT 影のデノイザ V2 は使わず V1 で描きます");
+        return false;
+    }
+    const u32 srv = m_srvHeap->AllocateIndex();
+    if (srv == DescriptorHeap::kInvalidIndex)
+    {
+        Logger::Warn("RtScreenPass: STBN の SRV を確保できません。RT 影のデノイザ V2 は使わず V1 で描きます");
+        return false;
+    }
+    D3D12_RESOURCE_DESC d{};
+    d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; d.Width = 64; d.Height = 64; d.DepthOrArraySize = 32; d.MipLevels = 1;
+    d.Format = DXGI_FORMAT_R8G8_UNORM; d.SampleDesc = {1, 0}; d.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    std::vector<D3D12_SUBRESOURCE_DATA> sub(32);
+    for (u32 i = 0; i < 32; ++i)
+    {
+        sub[i].pData      = data.data() + static_cast<size_t>(i) * 8192u;
+        sub[i].RowPitch   = 128;
+        sub[i].SlicePitch = 8192;
+    }
+    auto tex = std::make_unique<Texture>();
+    tex->Initialize(*m_device, cmd, d, sub.data(), 32);
+    tex->FinishUpload();   // 以後ずっとピクセルシェーダの読み取り状態（Texture::Initialize の既定）
+    tex->CreateArraySRV(*m_device, m_srvHeap->GetCpuHandle(srv));
+    m_stbn = std::move(tex);
+    m_stbnSrvIndex = srv;
+    return true;
+}
 
 // shaders/raytracing/RtCommon.hlsli の cbuffer RtParams とバイト単位で一致させること。
 struct RtParamsCB
@@ -264,6 +325,18 @@ void RtScreenPass::RecreatePipelines(GraphicsDevice& device)
     make(L"RtShadowTrace_PS.cso",    kShadowTraceFormat, m_psoShadowTrace);
     make(L"RtShadowTemporal_PS.cso", kShadowHistFormat,  m_psoShadowTemporal);
     make(L"RtShadowSpatial_PS.cso",  kMaskFormat,        m_psoShadowSpatial);
+    // W2-CF7: V2 の .cso（無ければ V1 で描く。ビルドし忘れでも落とさない）。
+    try
+    {
+        make(L"RtShadowTraceV2_PS.cso",   kShadowTraceFormat, m_psoShadowTraceV2);
+        make(L"RtShadowSpatialV2_PS.cso", kMaskFormat,        m_psoShadowSpatialV2);
+    }
+    catch (const std::exception& e)
+    {
+        Logger::Warn("RT 影デノイザ V2 の PSO を作れませんでした（V1 で描きます）: {}", e.what());
+        m_psoShadowTraceV2.Reset();
+        m_psoShadowSpatialV2.Reset();
+    }
     // ★アルベド可視化は Dynamic Resources が使えるときだけ作る。
     //   ルートシグネチャに HEAP_DIRECTLY_INDEXED が立っていない状態で
     //   ResourceDescriptorHeap[] を使うシェーダの PSO を作ると検証で落ちる。
@@ -451,9 +524,15 @@ u32 RtScreenPass::GenerateShadow(ID3D12GraphicsCommandList* cmd, const GenerateD
     if (!canDenoise)
         return Run(cmd, d, s, PassShadow);   // 従来経路（R8 へ直接トレース。ビット一致）
 
+    // W2-CF7: V2（hitT を渡すトレース + STBN + タイルの早期終了）。.cso か STBN が無ければ V1 のまま。
+    const bool useV2 = s.shadowDenoiseV2 && m_psoShadowTraceV2 && m_psoShadowSpatialV2 && EnsureStbn(cmd);
+    const D3D12_GPU_DESCRIPTOR_HANDLE stbnGpu = useV2 ? m_srvHeap->GetGpuHandle(m_stbnSrvIndex)
+                                                      : D3D12_GPU_DESCRIPTOR_HANDLE{};
+
     // ---- ① トレース（RG16F: x=可視率, y=遮蔽物までの距離）----
     Extra tr{};
-    tr.pso           = m_psoShadowTrace.Get();
+    tr.pso           = useV2 ? m_psoShadowTraceV2.Get() : m_psoShadowTrace.Get();
+    if (useV2) tr.shVel = stbnGpu;   // t8（トレースは速度を読まない）= STBN
     const u32 traceIdx = Run(cmd, d, s, PassShadowTrace, &tr);
     if (traceIdx == DescriptorHeap::kInvalidIndex) return Run(cmd, d, s, PassShadow);
     const auto traceGpu = m_srvHeap->GetGpuHandle(traceIdx);
@@ -497,7 +576,8 @@ u32 RtScreenPass::GenerateShadow(ID3D12GraphicsCommandList* cmd, const GenerateD
     if (tempIdx != DescriptorHeap::kInvalidIndex)
     {
         Extra sp{};
-        sp.pso        = m_psoShadowSpatial.Get();
+        sp.pso        = useV2 ? m_psoShadowSpatialV2.Get() : m_psoShadowSpatial.Get();
+        if (useV2) sp.shVel = stbnGpu;   // t8 = STBN（空間フィルタの回転）
         sp.shTrace    = traceGpu;
         sp.shHist     = m_srvHeap->GetGpuHandle(tempIdx);
         sp.pixelAngle = ortho ? -pxAngle : pxAngle;
