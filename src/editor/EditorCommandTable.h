@@ -67,6 +67,8 @@ inline constexpr Def kCommands[] = {
     // AV（W2 の副レーン）のコマンドの行はここへ足す（lane-A ブロックの外・兄弟。入れ子にしない）。
     // W2-A4: Undo 履歴の窓の開閉。キーは UndoHistoryPanel が見る（EditorCommands.cpp の Execute は W2 では凍結で、この id の分岐が無い。MCP は edit.history で開閉できる）。
     {"edit.history",     "Undo 履歴を開く / 閉じる",         "Undo History",      "編集",     "Ctrl+Alt+Z",   "", "Undo 履歴の窓を開閉（ダブルクリックで任意の時点へまとめて戻る）", Scope::Always, KeyMode::Typing},
+    // W2-A4: MCP 専用の引数つきコマンド（index が要る。パレットから選んでも引数が無いので何も起きない。MCP の edit.undoTo {index} が実体）
+    {"edit.undoTo",      "履歴の位置へ移動",                 "Undo To History",   "編集",     "",             "", "Undo 履歴の通し番号 index の時点まで移動（MCP: edit.undoTo {index}。-1 = 初期状態まで）", Scope::Editor, KeyMode::Global},
     // ==== lane-A:av end ====
     {"file.newShader",   "新規シェーダー",                   "New Shader HLSL",   "ファイル", "",             "", "",                                     Scope::Editor, KeyMode::Global},
     {"file.closeProject","プロジェクトを閉じる（ランチャーに戻る）", "Close Project", "ファイル", "",        "", "",                                     Scope::Editor, KeyMode::Global},

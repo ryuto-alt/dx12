@@ -480,12 +480,7 @@ void TestJumpTo()
         Check(!un[0].isAi && un[0].children == 0, "単独のコマンドは内訳 0");
         Check(un[1].isAi && un[1].name == "AI: set_many" && un[1].children == 3, "AI の項目は内訳 3");
         Check(!un[2].isAi && un[2].name == "Group" && un[2].children == 2, "人の束ねは内訳 2（AI ではない）");
-        std::vector<std::string> names;
-        Check(u.EntryChildNames(1, names) && names.size() == 3 && names[0] == "p" && names[2] == "r", "EntryChildNames: 内訳の名前（積んだ順）");
-        Check(!u.EntryChildNames(0, names) && names.empty(), "束ねない項目は内訳なし");
-        Check(!u.EntryChildNames(3, names) && !u.EntryChildNames(-1, names), "範囲外は false");
         Check(u.JumpTo(0) && a == 1 && b == 0 && c == 0, "AI の項目を挟んで戻る");
-        Check(u.EntryChildNames(1, names) && names.size() == 3, "redo 側の項目の内訳も引ける（通し番号は undo の後ろ）");
         Check(u.JumpTo(2) && a == 6 && b == 3 && c == 4, "AI の項目を挟んで進む");
     }
 }

@@ -968,11 +968,6 @@ void NeedleBar(ImDrawList* dl, ImVec2 mn, ImVec2 mx, ImU32 col)
     dl->AddRectFilled(ImVec2(snap(mn.x), snap(mn.y)), ImVec2(snap(mx.x), snap(mx.y)), col, 0.0f);
 }
 
-void RowNeedle(ImDrawList* dl, ImVec2 mn, ImVec2 mx, bool focused)
-{
-    NeedleBar(dl, mn, ImVec2(mn.x + th::AccentPx(), mx.y), ImGui::GetColorU32(focused ? th::Accent : th::NeedleDim));
-}
-
 void ScaleRuler(ImDrawList* dl, ImVec2 mn, ImVec2 mx)
 {
     const th::Spec& sp = th::CurrentSpec();

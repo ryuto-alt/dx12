@@ -14,16 +14,11 @@ namespace dx12e::cmd::mcp
 
 using json = nlohmann::json;
 
-// W2-A4: 履歴のコマンド（edit.history = 窓の開閉 / edit.undoTo = 履歴の位置へ移動）。本体は末尾の lane-A:av ブロック。
-// edit.undoTo は引数が要るのでコマンド表（パレットに並ぶ）には載せず、ここで表の一行として足す（EditorCommands.cpp の Execute を通らない）。
+// W2-A4 の履歴コマンド（本体は末尾の lane-A:av ブロック）。差し込みは TraitsFor / ParseArgs / Run の各 1 行だけ。
 namespace av
 {
-bool IsVirtualId(std::string_view id);
-bool Classify(std::string_view id, Traits& t);
-bool Enabled(const EditorContext& ctx, std::string_view id);
-std::string DisabledText(const EditorContext& ctx, std::string_view id);
-void AppendRows(const EditorContext& ctx, const RunEnv& env, std::vector<Row>& rows);
-bool ParseIndexArg(const json& v, RunArgs& out, std::string& error);
+void Classify(std::string_view id, Traits& t);
+bool ParseArgs(std::string_view id, const json& args, RunArgs& out, std::string& error, bool& handled);
 bool Run(EditorContext& ctx, std::string_view id, const RunArgs& args, RunOutcome& o);
 } // namespace av
 
@@ -123,7 +118,6 @@ std::vector<std::string> OverrideIds()
 
 std::string KindOf(std::string_view id)
 {
-    if (av::IsVirtualId(id)) return "command";
     if (StartsWith(id, "window."))
         return tools::Find(std::string(id.substr(7)).c_str()) ? "window" : "";
     if (StartsWith(id, "create."))
@@ -180,7 +174,7 @@ Traits TraitsFor(std::string_view id)
     }
     if (t.toggleState)
         t.args.push_back({"state", "enum", false, "on / off / toggle（既定 toggle）", {"on", "off", "toggle"}});
-    av::Classify(id, t);   // W2-A4: edit.history / edit.undoTo の分類と引数
+    av::Classify(id, t);
     return t;
 }
 
@@ -189,7 +183,6 @@ Traits TraitsFor(std::string_view id)
 // ---------------------------------------------------------------------------
 std::string DisabledReason(const EditorContext& ctx, std::string_view id)
 {
-    if (av::IsVirtualId(id)) return av::DisabledText(ctx, id);
     if (IsEnabled(ctx, id)) return {};
     if (StartsWith(id, "graph."))
         return "ノードグラフの窓（ノードグラフ サンドボックス / マテリアルグラフ）が開いていない。window.materialGraph で開く";
@@ -220,7 +213,7 @@ std::string BlockedNow(const Traits& t, const RunEnv& env, std::string_view id)
 {
     if (t.osDialog && env.virtualInput)
         return "仮想入力（--background）中は OS のダイアログを出せない。dx12_open_scene {path} を使う";
-    if (env.aiTxOpen && (id == "edit.undo" || id == "edit.redo" || id == "edit.undoTo"))
+    if (env.aiTxOpen && (id == "edit.undo" || id == "edit.redo"))
         return "AI のトランザクションが開いている。transaction_commit / transaction_rollback で閉じてから実行する";
     return {};
 }
@@ -241,7 +234,7 @@ const char* KeyModeName(KeyMode m)
 void FillState(const EditorContext& ctx, const RunEnv& env, Row& r)
 {
     r.traits = TraitsFor(r.id);
-    r.enabled = av::IsVirtualId(r.id) ? av::Enabled(ctx, r.id) : IsEnabled(ctx, r.id);
+    r.enabled = IsEnabled(ctx, r.id);
     if (!r.enabled) r.disabledReason = DisabledReason(ctx, r.id);
     r.blockedNow = BlockedNow(r.traits, env, r.id);
     if (r.kind == "window")
@@ -266,7 +259,6 @@ void FillState(const EditorContext& ctx, const RunEnv& env, Row& r)
             r.checked = IsChecked(ctx, r.id);
         }
     }
-    if (r.id == "edit.history") { r.hasOpen = true; r.open = ctx.showUndoHistory; }   // W2-A4: 窓の開閉コマンド
 }
 } // namespace
 
@@ -285,7 +277,6 @@ std::vector<Row> BuildRows(const EditorContext& ctx, const RunEnv& env)
         FillState(ctx, env, r);
         rows.push_back(std::move(r));
     }
-    av::AppendRows(ctx, env, rows);   // W2-A4: edit.undoTo（コマンド表の外の 1 行）
     for (const tools::Desc& t : tools::kAll)
     {
         Row r;
@@ -366,8 +357,6 @@ json RowToJson(const Row& r, bool detail)
         ex["args"] = a;
     }
     else if (r.traits.toggleState) ex["args"] = {{"state", "on"}};
-    else if (r.id == "edit.undoTo") ex["args"] = {{"index", 0}};            // W2-A4
-    else if (r.id == "edit.history") ex["args"] = {{"state", "open"}};
     j["example"] = std::move(ex);
     return j;
 }
@@ -443,13 +432,8 @@ std::vector<std::string> SuggestIds(const std::vector<Row>& rows, std::string_vi
 bool ParseArgs(std::string_view id, const json& args, RunArgs& out, std::string& error)
 {
     const Traits t = TraitsFor(id);
-    // 必須の引数（W2-A4: edit.undoTo の index。既存のコマンドに必須の引数は無い）
-    auto missingRequired = [&](const json& a) {
-        for (const ArgSpec& s : t.args)
-            if (s.required && !(a.is_object() && a.contains(s.name))) { error = "引数 '" + s.name + "' は必須"; return true; }
-        return false;
-    };
-    if (args.is_null() || (args.is_object() && args.empty())) return !missingRequired(json::object());
+    { bool handled = false; const bool ok = av::ParseArgs(id, args, out, error, handled); if (handled) return ok; }
+    if (args.is_null() || (args.is_object() && args.empty())) return true;
     if (!args.is_object()) { error = "args はオブジェクトで渡す"; return false; }
 
     auto accepted = [&]() {
@@ -498,12 +482,8 @@ bool ParseArgs(std::string_view id, const json& args, RunArgs& out, std::string&
                 if (!std::isfinite(out.position[i])) { error = "引数 '" + k + "' に有限でない数がある"; return false; }
             }
         }
-        else if (spec->type == "int")
-        {
-            if (!av::ParseIndexArg(v, out, error)) return false;
-        }
     }
-    return !missingRequired(args);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -514,7 +494,7 @@ RunOutcome Run(EditorContext& ctx, const Env& env, std::string_view id, const Ru
     RunOutcome o;
     const Traits t = TraitsFor(id);
 
-    if (av::Run(ctx, id, args, o)) return o;   // W2-A4: edit.history / edit.undoTo
+    if (av::Run(ctx, id, args, o)) return o;
     if (t.windowState)
     {
         const tools::Desc* d = tools::Find(std::string(id.substr(7)).c_str());
@@ -565,72 +545,50 @@ RunOutcome Run(EditorContext& ctx, const Env& env, std::string_view id, const Ru
 // ==== lane-A:av begin ====
 // AV（W2 の副レーン）の定義はここへ足す（入れ子にしない）。
 
-// W2-A4: 履歴のコマンド。
-//   edit.history … Undo 履歴の窓の開閉（args.state: open / close / toggle）。人のキー（Ctrl+Alt+Z）は UndoHistoryPanel が見る。
-//   edit.undoTo  … {index} 履歴の通し番号の時点まで JumpTo（引数あり・非危険。履歴の窓のダブルクリックと同じ経路）。
-//                  JumpTo はフレーム境界で実行する（要求を置くだけ。AppAccess::PumpUndoJump）。
+// W2-A4: 履歴のコマンド（コマンド表 EditorCommandTable.h の lane-A:av に行がある）。
+//   edit.history … Undo 履歴の窓の開閉（args.state: open / close / toggle）。
+//   edit.undoTo  … {index} 履歴の通し番号の時点まで移動（引数あり・非危険。窓のダブルクリックと同じ経路）。
+//                  移動は要求を置くだけ。窓の Pump が毎フレーム 1 歩ずつ pendingUndo / pendingRedo で進める。
+//   index は RunArgs.name に十進の文字列で運ぶ（RunArgs の形は変えない）。
 namespace av
 {
 
-bool IsVirtualId(std::string_view id) { return id == "edit.undoTo"; }
-
-bool Classify(std::string_view id, Traits& t)
+void Classify(std::string_view id, Traits& t)
 {
     if (id == "edit.undoTo")
     {
-        t.kind = "command";
         t.effect = "write_scene";
         t.args.push_back({"index", "int", true,
                           "移動先の通し番号（editor_state {scope:\"undo\"} の entries の index。0 = 最古、undo 側の末尾 = 今、-1 = 初期状態まで全部戻す）", {}});
-        return true;
     }
-    if (id == "edit.history")
+    else if (id == "edit.history")
     {
         t.effect = "write_setting";
         t.args.push_back({"state", "enum", false, "open（既定）/ close / toggle", {"open", "close", "toggle"}});
+    }
+}
+
+bool ParseArgs(std::string_view id, const json& args, RunArgs& out, std::string& error, bool& handled)
+{
+    handled = false;
+    if (id == "edit.undoTo")
+    {
+        handled = true;
+        if (args.is_object())
+        {
+            for (auto it = args.begin(); it != args.end(); ++it)
+                if (it.key() != "index") { error = "未知の引数 '" + it.key() + "'。受け付ける引数: index"; return false; }
+        }
+        if (!args.is_object() || !args.contains("index")) { error = "引数 'index' は必須"; return false; }
+        const json& v = args["index"];
+        if (!v.is_number_integer() || v.get<long long>() < -1 || v.get<long long>() > 100000)
+        {
+            error = "引数 'index' は -1 以上の整数（履歴の通し番号。editor_state {scope:\"undo\"} の entries の index）";
+            return false;
+        }
+        out.name = std::to_string(v.get<long long>());
         return true;
     }
-    return false;
-}
-
-bool Enabled(const EditorContext& ctx, std::string_view id)
-{
-    if (id == "edit.undoTo") return !ctx.isPlaying && (ctx.undoSystem.CanUndo() || ctx.undoSystem.CanRedo());
-    return true;
-}
-
-std::string DisabledText(const EditorContext& ctx, std::string_view id)
-{
-    if (Enabled(ctx, id)) return {};
-    if (ctx.isPlaying) return "Play 中は履歴を移動できない（play.stop で止めてから）";
-    return "履歴が無い";
-}
-
-void AppendRows(const EditorContext& ctx, const RunEnv& env, std::vector<Row>& rows)
-{
-    Row r;
-    r.id = "edit.undoTo";
-    r.label = "履歴の位置へ移動";
-    r.labelEn = "Undo To History Jump";
-    r.kind = "command";
-    r.category = "編集";
-    r.help = "Undo 履歴の通し番号 index の時点まで、まとめて戻す / 進める（Undo 履歴の窓のダブルクリックと同じ。"
-             "index は editor_state {scope:\"undo\"} の entries から選ぶ。-1 は初期状態まで）";
-    r.scope = "editor";
-    r.keyMode = "global";
-    FillState(ctx, env, r);
-    rows.push_back(std::move(r));
-}
-
-bool ParseIndexArg(const json& v, RunArgs& out, std::string& error)
-{
-    if (!v.is_number_integer() || v.get<long long>() < -1 || v.get<long long>() > 100000)
-    {
-        error = "引数 'index' は -1 以上の整数（履歴の通し番号。editor_state {scope:\"undo\"} の entries の index）";
-        return false;
-    }
-    out.hasIndex = true;
-    out.index = v.get<int>();
     return true;
 }
 
@@ -651,20 +609,22 @@ bool Run(EditorContext& ctx, std::string_view id, const RunArgs& args, RunOutcom
     {
         o.executed = false;
         const long long total = static_cast<long long>(ctx.undoSystem.UndoDepth() + ctx.undoSystem.RedoDepth());
-        if (ctx.isPlaying || !args.hasIndex || args.index < -1 || args.index >= total)
+        const bool has = !args.name.empty();
+        const long long index = has ? std::atoll(args.name.c_str()) : -2;
+        if (ctx.isPlaying || !has || index < -1 || index >= total)
         {
             o.note = ctx.isPlaying ? "Play 中は履歴を移動できない" : "index が履歴の範囲外（-1 .. " + std::to_string(total - 1) + "）";
             return true;
         }
-        if (args.index == static_cast<int>(ctx.undoSystem.UndoDepth()) - 1)
+        if (index == static_cast<long long>(ctx.undoSystem.UndoDepth()) - 1)
         {
             o.executed = true; o.changed = false;
             o.note = "既にその位置";
             return true;
         }
-        undohist::RequestJump(args.index);   // フレーム境界で AppAccess::PumpUndoJump が JumpTo を呼ぶ（失敗はトースト）
+        undohist::RequestJump(static_cast<i32>(index));
         o.executed = true; o.changed = true;
-        o.note = "履歴の移動を要求した（次のフレーム境界で実行。失敗はトースト）";
+        o.note = "履歴の移動を要求した（フレームごとに 1 歩ずつ進む。失敗はトースト）";
         return true;
     }
     return false;

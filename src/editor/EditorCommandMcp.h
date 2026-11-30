@@ -35,7 +35,7 @@ namespace dx12e::cmd::mcp
 struct ArgSpec
 {
     std::string              name;
-    std::string              type;          // "enum" | "string" | "vec3" | "int"
+    std::string              type;          // "enum" | "string" | "vec3"
     bool                     required = false;
     std::string              desc;
     std::vector<std::string> enumValues;
@@ -118,8 +118,6 @@ struct RunArgs
     bool        hasPosition = false;
     float       position[3] = {0.0f, 0.0f, 0.0f};
     std::string name;
-    bool        hasIndex = false;  // edit.undoTo の index（W2-A4。履歴の通し番号。-1 = 初期状態まで）
-    int         index = 0;
 };
 struct RunOutcome
 {

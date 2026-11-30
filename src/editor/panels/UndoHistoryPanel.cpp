@@ -5,6 +5,7 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorIcons.h"
 #include "editor/EditorTheme.h"
+#include "editor/GgTabIds.gen.h"
 #include "editor/UiWidgets.h"
 #include "gui/UiClock.h"
 
@@ -27,6 +28,9 @@ namespace
 
 namespace th = dx12e::theme;
 using namespace undohist;
+
+// タブ番号は GG の tabIds から引く。id が表から消える（sync で落ちる）と TabNoOf は 0 を返すので、ここでビルドを止める。
+static_assert(theme::gg::TabNoOf("undoHistory") == 43, "GG tokens.tabIds に 43 undoHistory が無い（GG final v3.1.1 / O3）");
 
 // 表の 1 行（描画の単位）。まとめた行・1 件・中身（AI の内訳）・初期状態の行がある。
 struct FlatRow
@@ -76,7 +80,7 @@ const UndoEntryInfo* EntryAt(const State& st, i32 idx)
     return nullptr;
 }
 
-void PushEntryRow(State& st, const UndoSystem& us, i32 idx, int depth)
+void PushEntryRow(State& st, const UndoSystem& /*us*/, i32 idx, int depth)
 {
     const UndoEntryInfo* e = EntryAt(st, idx);
     if (!e) return;
@@ -94,25 +98,12 @@ void PushEntryRow(State& st, const UndoSystem& us, i32 idx, int depth)
     const u32 childCount = e->children;
     st.flat.push_back(std::move(r));
     if (!open) return;
-    std::vector<std::string> names;
-    if (!us.EntryChildNames(idx, names)) return;
-    int n = 0;
-    for (const std::string& line : NameRuns(names))
-    {
-        FlatRow c;
-        c.idStr = "k" + std::to_string(idx) + "_" + std::to_string(n++);
-        c.label = line;
-        c.info = true; c.redo = redo; c.ai = false; c.depth = depth + 1;
-        st.flat.push_back(std::move(c));
-    }
-    if (childCount > names.size())
-    {
-        FlatRow c;
-        c.idStr = "k" + std::to_string(idx) + "_more";
-        c.label = "… 他 " + std::to_string(childCount - names.size()) + " 件";
-        c.info = true; c.redo = redo; c.depth = depth + 1;
-        st.flat.push_back(std::move(c));
-    }
+    // 中身の名前は UndoSystem が公開していない（UndoCore.h は A1 の IF 以外で形を変えない）ので、件数だけを 1 行で示す。
+    FlatRow c;
+    c.idStr = "k" + std::to_string(idx) + "_0";
+    c.label = std::to_string(childCount) + " 件の変更を束ねています";
+    c.info = true; c.redo = redo; c.ai = false; c.depth = depth + 1;
+    st.flat.push_back(std::move(c));
 }
 
 void Rebuild(State& st, const UndoSystem& us)
@@ -212,7 +203,8 @@ RowAct DrawRow(const State& st, const FlatRow& r, bool focused, bool determinist
     else if (rowHover && !r.info)   dl->AddRectFilled(p0, p1, Col(th::SelectionHover));
 
     // 現在位置の指針（黄の予算 04: 選択行の左指針。窓がフォーカス外なら NeedleDim。窓の中でこの 1 本だけ）
-    if (r.current) ui::deco::RowNeedle(dl, p0, p1, focused);
+    if (r.current)
+        ui::deco::NeedleBar(dl, p0, ImVec2(p0.x + th::AccentPx(), p1.y), ImGui::GetColorU32(focused ? th::Accent : th::NeedleDim));
 
     const float cy = (p0.y + p1.y) * 0.5f;
     if (r.chevron != 0)
@@ -258,7 +250,7 @@ void HandleShortcut(EditorContext& ctx)
 }
 
 // 選んだ行（無ければ現在位置）の詳細。束ねた中身の名前の一覧（Describe() が無いコマンドは名前だけ）。
-void DrawDetail(const State& st, const UndoSystem& us, double now, bool deterministic)
+void DrawDetail(const State& st, const UndoSystem& /*us*/, double now, bool deterministic)
 {
     const i32 cur = CurrentIndex(st.undo.size());
     const i32 idx = st.sel != -2 ? st.sel : cur;
@@ -281,16 +273,8 @@ void DrawDetail(const State& st, const UndoSystem& us, double now, bool determin
     const bool redo = static_cast<size_t>(idx) >= st.undo.size();
     const char* state = idx == cur ? "現在の位置" : redo ? "戻した先（やり直せる）" : "過去";
     ImGui::Text("%s  /  %s  /  %s", state, e->isAi ? "AI (MCP) の操作" : "人の操作", FormatTime(e->tsMs, now, deterministic).c_str());
-    std::vector<std::string> names;
-    if (us.EntryChildNames(idx, names))
-    {
-        ImGui::TextWrapped("内訳: %s", SummarizeNames(names).c_str());
-        if (e->children > names.size()) ImGui::Text("… 他 %u 件", static_cast<unsigned>(e->children - names.size()));
-    }
-    else
-    {
-        ImGui::TextUnformatted("内訳: なし（名前のみ）");
-    }
+    if (e->children > 0) ImGui::Text("内訳: %u 件の変更を束ねています", static_cast<unsigned>(e->children));
+    else                 ImGui::TextUnformatted("内訳: なし（名前のみ）");
     ImGui::PopStyleColor();
 }
 
@@ -309,8 +293,46 @@ void ResetUndoHistoryPanelForTest()
 
 int UndoHistoryPanelRowCountForTest() { return St().rowCount; }
 
+// 置かれた移動の要求を 1 フレーム 1 歩ずつ進める（窓が閉じていても毎フレーム呼ばれる）。
+// 実行は Application のフレーム境界の pendingUndo / pendingRedo 経路（cmdList を結んで Undo / Redo する）。
+void PumpJump(EditorContext& ctx)
+{
+    if (!HasPendingJump()) return;
+    static size_t lastU = static_cast<size_t>(-1);
+    static int stall = 0;
+    auto finish = [&]() { i32 dummy; TakeJump(dummy); lastU = static_cast<size_t>(-1); stall = 0; };
+    if (ctx.isPlaying)
+    {
+        finish();
+        ctx.Notify(ui::ToastKind::Warn, "Play 中は履歴を移動できません。停止してから操作してください");
+        return;
+    }
+    if (ctx.pendingUndo || ctx.pendingRedo) return;   // 前の 1 歩がまだ実行されていない
+    const i32 target = PendingJump().index;
+    const size_t u = ctx.undoSystem.UndoDepth();
+    const i64 total = static_cast<i64>(u + ctx.undoSystem.RedoDepth());
+    if (target < -1 || target >= total)
+    {
+        finish();
+        ctx.Notify(ui::ToastKind::Warn, JumpFailMessage("index_out_of_range"));
+        return;
+    }
+    const int dir = JumpStepDir(static_cast<i64>(u) - 1, target);
+    if (dir == 0) { finish(); return; }
+    if (u == lastU && ++stall > 5)
+    {
+        finish();
+        ctx.Notify(ui::ToastKind::Warn, JumpFailMessage("移動が進まない"));
+        return;
+    }
+    if (u != lastU) stall = 0;
+    lastU = u;
+    if (dir < 0) ctx.pendingUndo = true; else ctx.pendingRedo = true;
+}
+
 void RenderUndoHistoryPanel(EditorContext& ctx)
 {
+    PumpJump(ctx);
     HandleShortcut(ctx);
     State& st = St();
     if (!ctx.showUndoHistory) { st.rowCount = 0; return; }
@@ -367,7 +389,7 @@ void RenderUndoHistoryPanel(EditorContext& ctx)
             else
             {
                 st.sel = actRow->jump;
-                // ダブルクリック: JumpTo は要求として置く（モデルの再読み込みを伴うので、フレーム境界で AppAccess::PumpUndoJump が呼ぶ）
+                // ダブルクリック: JumpTo は要求として置く（モデルの再読み込みを伴うので、窓の Pump が 1 歩ずつ pendingUndo / pendingRedo で進める）
                 if (act == RowAct::Jump && actRow->jump != CurrentIndex(st.undo.size()))
                     RequestJump(actRow->jump);
             }

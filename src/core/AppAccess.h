@@ -87,10 +87,6 @@ struct AppAccess
     //   EditorGridSetMaskOnly … デバッグ出力: ビューポートを黒で塗ってグリッドの被覆だけを白で描く。set_viewport_prefs {grid:{maskOnly}}。
     static void EditorGridSetMaskOnly(bool maskOnly);
     static bool EditorGridMaskOnly();
-    //   PumpUndoJump … 履歴の窓（ダブルクリック）と edit.undoTo が置いた UndoSystem::JumpTo の要求を、フレーム境界で実行する（A4）。
-    //                  削除の取り消しはモデルの再読み込みを伴うので、cmdList を結び直してから呼ぶ（pendingUndo の処理の直後から毎フレーム 1 回）。
-    //                  Play 中・要求が無いときは何もしない（Play 中の要求は捨てて通知する）。
-    static void PumpUndoJump(Application&, ID3D12GraphicsCommandList* cmdList);
     // ==== lane-A:av end ====
 
     // ==== lane-B begin ====

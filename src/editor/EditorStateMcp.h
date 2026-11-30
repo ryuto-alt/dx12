@@ -55,9 +55,6 @@ nlohmann::json SelectionJson(const EditorContext& ctx, const entt::registry& reg
 nlohmann::json WindowsJson(const EditorContext& ctx);
 nlohmann::json LayoutJson(const EditorContext& ctx, float dpiScale);
 nlohmann::json UndoJson(const EditorContext& ctx);
-// W2-A4: undo スコープの entries（UndoSystem::Entries の最新 maxN 件。index は edit.undoTo / JumpTo の引数）。
-//   {current, undo:[{index,name,ai,tsMs,children,seq}（新しい順）], redo:[...（次に Redo されるものから）], undoTruncated, redoTruncated}
-nlohmann::json UndoEntriesJson(const EditorContext& ctx, size_t maxN);
 nlohmann::json ToastsJson(size_t limit);
 
 // W2-A5: ビューポートの表示設定（床グリッドの {enabled, snapLinked, opacity} と選択のトンボ）。

@@ -1,5 +1,6 @@
-// ★自動生成: tools/theme/gen_gg_tokens.py（入力 assets/editor/theme/gg/tokens.json、SHA256 = 3bdcaaf961b1dc8427029adabb577cc83b5a908576e747f4464f6d69264c419e）。手で直さない。
-// Graphite Gauge v3.1.0 のトークン。これを include してよいのは ThemeGraphite.cpp と、値を直接読むテスト・描画の .cpp だけ
+// ★自動生成: tools/theme/gen_gg_tokens.py（入力 assets/editor/theme/gg/tokens.json の tabIds）。手で直さない。
+// SHA を載せない（ToolWindows.h が読むので、tabIds が変わらない限り中身を変えず、再生成で再コンパイルを起こさない）。
+// Graphite Gauge v3.1.1 のトークン。これを include してよいのは ThemeGraphite.cpp と、値を直接読むテスト・描画の .cpp だけ
 // （EditorTheme.h / ThemeVariants.h などの重ヘッダから include しない。仕様の再生成で再コンパイルされる TU を最小に保つため）。
 #pragma once
 

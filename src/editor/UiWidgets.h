@@ -158,10 +158,6 @@ void SelectionBar(ImDrawList* dl, ImVec2 mn, ImVec2 mx);
 // Graphite の黄の指針（選択行の左バー・選択中ツールの下線）。端を整数 px へ丸める（スライド中も 2px 幅の線が滲まない = GG モーション則 01）。
 // 名前を Needle で始めるのは A3 の UiTokenLint が黄の線として数える入口を、ここへ一本化するため（本体は数えない）。
 void NeedleBar(ImDrawList* dl, ImVec2 mn, ImVec2 mx, ImU32 col);
-// 一覧の「今の行」の左指針（黄の予算 04: 選択行の左指針バー）。行の左端に AccentPx 幅。窓がフォーカス外なら NeedleDim。
-// 予算の線は 9 本で満杯（tests/editor_chrome_test が NeedleBar の呼び出し箇所を数える）。ヒエラルキー以外の一覧（Undo 履歴の窓の現在位置）は
-// 新しい黄の項目ではなく同じ 04 なので、NeedleBar を直接呼ばずこの入口を通す（Graphite 以外のテーマでも同じ細い指針）。
-void RowNeedle(ImDrawList* dl, ImVec2 mn, ImVec2 mx, bool focused);
 // 主尺（タイトルバー下端の目盛り。細 8px・高さ 3 / 主 40px・高さ 6。W1-A7）。bar = タイトルバーの矩形（物理 px）。下辺に沿って描く。
 // Graphite のときだけ呼ぶこと（色は gg::GgChrome の tickMinor / tickMajor）。
 void ScaleRuler(ImDrawList* dl, ImVec2 mn, ImVec2 mx);

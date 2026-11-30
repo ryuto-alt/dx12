@@ -4,9 +4,10 @@
 // 窓（UndoHistoryPanel.cpp）が描く行の組み立て・時刻の表記・検索の一致・ジャンプの要求の受け渡し。
 // 依存は UndoCore.h（UndoEntryInfo）と標準ライブラリだけ（ImGui にも EditorContext にも依存しない。tests/editor_ux_test.cpp が検証する）。
 //
-// ★窓は Undo のスタックを直接触らない。読むのは UndoSystem::Entries / EntryChildNames、動かすのは JumpTo だけ。
-//   JumpTo はモデルの再読み込みを伴うコマンド（削除の取り消し）があるので、フレーム境界（Application が cmdList を結び直した後）で
-//   呼ぶ必要がある。窓・MCP の edit.undoTo は RequestJump で要求を置き、AppAccess::PumpUndoJump がフレーム境界で TakeJump して実行する。
+// ★窓は Undo のスタックを直接触らない。読むのは UndoSystem::Entries（と ChildCount）だけ。動かすのは「移動の要求」だけ。
+//   削除の取り消しはモデルの再読み込みを伴い、フレーム境界（Application が cmdList を結び直した後）で動かす必要がある。
+//   そこで窓・MCP の edit.undoTo は RequestJump で行き先を置き、窓の Pump（UndoHistoryPanel.cpp）が毎フレーム 1 歩ずつ
+//   既存の pendingUndo / pendingRedo を立てて進める（Application 側の新しい呼び出しは要らない）。
 
 #include "editor/UndoCore.h"
 
@@ -133,7 +134,7 @@ inline std::string SummarizeNames(const std::vector<std::string>& names)
     return out;
 }
 
-// ---- ジャンプの要求（窓と MCP の edit.undoTo → フレーム境界の AppAccess::PumpUndoJump）----
+// ---- ジャンプの要求（窓と MCP の edit.undoTo → 窓の Pump が 1 歩ずつ実行）----
 // 同じフレームに複数来たら最後のものが勝つ（途中の行き先は意味が無い）。メインスレッドだけで使う。
 struct JumpRequest
 {
@@ -152,6 +153,10 @@ inline bool TakeJump(i32& undoIndex)
     r = {};
     return true;
 }
+
+// 現在位置 cur から行き先 target へ 1 歩進める向き（-1 = Undo / +1 = Redo / 0 = 着いた）。
+// 窓の Pump は 1 フレームに 1 歩ずつ、既存の pendingUndo / pendingRedo（フレーム境界で cmdList を結んで実行される経路）で動かす。
+inline int JumpStepDir(i64 cur, i64 target) { return cur > target ? -1 : cur < target ? 1 : 0; }
 
 // JumpTo が返す理由の識別子 → 人に見せる文面（トースト用）。
 inline std::string JumpFailMessage(const std::string& why)

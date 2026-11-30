@@ -1,11 +1,11 @@
 {
   "schema": "uno/gg_spec.lock@1",
   "sha256Normalization": "crlf->lf（*Sha256 は改行を LF にそろえてから数えた値。生のファイルの値は *Sha256Raw）",
-  "tokensSha256": "3bdcaaf961b1dc8427029adabb577cc83b5a908576e747f4464f6d69264c419e",
-  "tokensSha256Raw": "242f70c5c18928123ed46a6d580ec207f2ac7c0442735ee66532bc0bcfda0a86",
+  "tokensSha256": "d0cb1f27251a7c63d07dc31e13111fbd34589727a1c7d110db431a26a4cd72e8",
+  "tokensSha256Raw": "d4ce7198b696d53d9052711892a2da79db3ae5f8e1a97fa21860151e252c177a",
   "contrastSha256": "703953615ea16077abe599f081d41aa1a71f865c3433d15d74d4a89ef1db7b81",
   "contrastSha256Raw": "4f139d08cced8cc3cd42b1ad10154d956475bb0b5a11667c660688956194e152",
-  "metaVersion": "3.1.0",
+  "metaVersion": "3.1.1",
   "integrateCheck": {
     "sha256": "bcb4c0edf7afa93cb2df3e1c27143ee8ecd23c4e85d12dc64eeefa7e3f8d45cb",
     "sha256Raw": "dcf0f045f5cad4333bda04f4bdd43545c9b7e8af789a4ae511bd7032a49fad7d",
@@ -23,5 +23,5 @@
       "tabNoUnique": true
     }
   },
-  "syncedAt": "2026-11-30T17:31:25Z"
+  "syncedAt": "2026-11-30T18:37:16Z"
 }

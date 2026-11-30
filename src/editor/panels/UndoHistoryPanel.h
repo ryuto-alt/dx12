@@ -5,8 +5,8 @@
 //   ・現在位置は選択行の左の指針（deco::NeedleBar。窓がフォーカス外なら NeedleDim）。redo 側の行は文字を 1 段落とす。
 //   ・AI（MCP）の操作は雲のアイコン付きで、開くと中身（AiUndoEntry の内訳）が出る。同名の連続は「Transform ×12」にまとめ、開くと 1 件ずつ。
 //   ・検索は ui::SearchField。選んだ行の詳細（束ねた中身の一覧）は下の帯。
-//   ・Undo のスタックは直接触らない。読むのは UndoSystem::Entries / EntryChildNames、動かすのは JumpTo だけ
-//     （JumpTo は要求として置き、フレーム境界で AppAccess::PumpUndoJump が実行する。panels/UndoHistoryLogic.h）。
+//   ・Undo のスタックは直接触らない。読むのは UndoSystem::Entries だけ。動かすのは移動の要求だけで、毎フレーム 1 歩ずつ
+//     既存の pendingUndo / pendingRedo（フレーム境界の経路）で進める（panels/UndoHistoryLogic.h）。
 // 開閉は EditorContext::showUndoHistory（ToolWindows.h の行。Ctrl+Alt+Z / コマンド edit.history）。窓の中の状態（検索・開いている行）はこの TU が持つ。
 
 namespace dx12e

@@ -309,7 +309,8 @@ def gen_theme(tok, lock_sha, contrast_text):
 
     L = []
     A = L.append
-    A("// ★自動生成: tools/theme/gen_gg_tokens.py（入力 assets/editor/theme/gg/tokens.json、SHA256 = %s）。手で直さない。" % lock_sha)
+    A("// ★自動生成: tools/theme/gen_gg_tokens.py（入力 assets/editor/theme/gg/tokens.json の tabIds）。手で直さない。")
+    A("// SHA を載せない（ToolWindows.h が読むので、tabIds が変わらない限り中身を変えず、再生成で再コンパイルを起こさない）。")
     A("// Graphite Gauge v%s のトークン。これを include してよいのは ThemeGraphite.cpp と、値を直接読むテスト・描画の .cpp だけ" % tok["meta"]["version"])
     A("// （EditorTheme.h / ThemeVariants.h などの重ヘッダから include しない。仕様の再生成で再コンパイルされる TU を最小に保つため）。")
     A("#pragma once")
@@ -584,7 +585,8 @@ def gen_tabs(tok, lock_sha):
             rows.append((r["id"], n, r["title"]))
     L = []
     A = L.append
-    A("// ★自動生成: tools/theme/gen_gg_tokens.py（入力 assets/editor/theme/gg/tokens.json、SHA256 = %s）。手で直さない。" % lock_sha)
+    A("// ★自動生成: tools/theme/gen_gg_tokens.py（入力 assets/editor/theme/gg/tokens.json の tabIds）。手で直さない。")
+    A("// SHA を載せない（ToolWindows.h が読むので、tabIds が変わらない限り中身を変えず、再生成で再コンパイルを起こさない）。")
     A("// Graphite Gauge のタブ番号（tokens.tabIds）。番号は『パネルの種類に固定の ID』で、閉じても再利用しない。")
     A("// 同じ id が 2 行あるとき（material / lighting = コア番号と補助窓）は先に出た行が正。")
     A("#pragma once")
@@ -640,7 +642,8 @@ def gen_motion(tok, lock_sha):
     mo = tok["motion"]
     L = []
     A = L.append
-    A("// ★自動生成: tools/theme/gen_gg_tokens.py（入力 assets/editor/theme/gg/tokens.json、SHA256 = %s）。手で直さない。" % lock_sha)
+    A("// ★自動生成: tools/theme/gen_gg_tokens.py（入力 assets/editor/theme/gg/tokens.json の tabIds）。手で直さない。")
+    A("// SHA を載せない（ToolWindows.h が読むので、tabIds が変わらない限り中身を変えず、再生成で再コンパイルを起こさない）。")
     A("// Graphite Gauge のモーショントークン（tokens.motion）。曲線と時間の数値はここが正で、C++ に数値を書かない（ui::anim が読む）。")
     A("#pragma once")
     A("")

@@ -1,4 +1,5 @@
-// ★自動生成: tools/theme/gen_gg_tokens.py（入力 assets/editor/theme/gg/tokens.json、SHA256 = 3bdcaaf961b1dc8427029adabb577cc83b5a908576e747f4464f6d69264c419e）。手で直さない。
+// ★自動生成: tools/theme/gen_gg_tokens.py（入力 assets/editor/theme/gg/tokens.json の tabIds）。手で直さない。
+// SHA を載せない（ToolWindows.h が読むので、tabIds が変わらない限り中身を変えず、再生成で再コンパイルを起こさない）。
 // Graphite Gauge のタブ番号（tokens.tabIds）。番号は『パネルの種類に固定の ID』で、閉じても再利用しない。
 // 同じ id が 2 行あるとき（material / lighting = コア番号と補助窓）は先に出た行が正。
 #pragma once

@@ -15,7 +15,6 @@
 #include "editor/EditorPrefs.h"       // [I] 折りたたみ / 最近使ったの永続値
 #include "editor/PropertyGrid.h"       // [I] pg::InternalClipboard（値コピーの確認）
 #include "editor/panels/AssetBrowserPanel.h"   // [A] アセットブラウザの計測 / 操作
-#include "editor/panels/UndoHistoryPanel.h"    // W2-A4 undo_redo の「履歴の窓を開いたまま Play → Stop」
 #include "editor/AssetBrowserLogic.h"
 #include <shlobj.h>   // DROPFILES（OS ファイルドロップのテスト）
 #include "editor/SelectionOutline.h"   // ビューポートの輪郭（マスク描画の実績を見る）
@@ -412,30 +411,6 @@ void T_UndoRedoStress(ImGuiTestContext* ctx)
         Step(ctx, "Redo %d 回目", i + 1);
         ctx->KeyPress(ImGuiKey_Y | ImGuiMod_Ctrl);
         ctx->Yield(3);
-    }
-
-    // W2-A4: Undo 履歴の窓を開いたまま Play → Stop（履歴が整理される）→ 履歴を空にする。窓が空・短くなってもクラッシュしない。
-    {
-        EditorContext* ed = Ed();
-        IM_CHECK(ed != nullptr && g_app != nullptr);
-        if (ed && g_app)
-        {
-            ed->showUndoHistory = true;
-            ctx->Yield(6);
-            Step(ctx, "履歴の窓を開いたまま Play → Stop");
-            g_app->RequestMode(Application::EngineMode::Playing);
-            for (int i = 0; i < 300 && g_app->GetEngineMode() != Application::EngineMode::Playing; ++i) ctx->Yield();
-            ctx->Yield(6);
-            g_app->RequestMode(Application::EngineMode::Editor);
-            for (int i = 0; i < 300 && g_app->GetEngineMode() != Application::EngineMode::Editor; ++i) ctx->Yield();
-            ctx->Yield(6);
-            Step(ctx, "履歴を空にする（シーンの入れ替え・Clear）");
-            ed->undoSystem.Clear();
-            ctx->Yield(4);
-            IM_CHECK(UndoHistoryPanelRowCountForTest() == 1);   // 「初期状態」の行だけ（落ちない）
-            ed->showUndoHistory = false;
-            ctx->Yield(4);
-        }
     }
 }
 

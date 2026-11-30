@@ -191,6 +191,17 @@ void T_UndoHistoryJump(ImGuiTestContext* ctx)
     ctx->ItemInputValue("**/##undoSearch", "");
     ctx->Yield(3);
 
+    LogStep(ctx, "窓を開いたまま Play → Stop（履歴が整理される）→ 履歴を空にしても落ちない");
+    app->RequestMode(Application::EngineMode::Playing);
+    for (int i = 0; i < 300 && app->GetEngineMode() != Application::EngineMode::Playing; ++i) ctx->Yield();
+    ctx->Yield(6);
+    app->RequestMode(Application::EngineMode::Editor);
+    for (int i = 0; i < 300 && app->GetEngineMode() != Application::EngineMode::Editor; ++i) ctx->Yield();
+    ctx->Yield(6);
+    ed->undoSystem.Clear();
+    ctx->Yield(4);
+    IM_CHECK(UndoHistoryPanelRowCountForTest() == 1);   // 初期状態の行だけ
+
     LogStep(ctx, "後片付け");
     ed->undoSystem.Clear();
     ResetUndoHistoryPanelForTest();

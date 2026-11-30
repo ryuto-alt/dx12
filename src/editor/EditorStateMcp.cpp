@@ -353,6 +353,8 @@ json LayoutJson(const EditorContext& ctx, float dpiScale)
     return j;
 }
 
+json UndoEntriesJson(const EditorContext& ctx, size_t maxN);   // W2-A4（本体は末尾の lane-A:av ブロック）
+
 json UndoJson(const EditorContext& ctx)
 {
     const UndoSystem& u = ctx.undoSystem;
