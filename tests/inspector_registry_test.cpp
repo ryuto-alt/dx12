@@ -66,7 +66,7 @@ void TestTable()
     {
         CHECK(std::string(secs[i].id) == kLegacyBlocks[i], "%zu 番目: %s（期待 %s）", i, secs[i].id, kLegacyBlocks[i]);
         CHECK(secs[i].defaultOrder == static_cast<i32>((i + 1) * 10), "%s の defaultOrder = %d", secs[i].id, secs[i].defaultOrder);
-        CHECK(secs[i].defaultOrder < kInspectorOrderableBelow, "%s は並べ替えの対象", secs[i].id);
+        CHECK(secs[i].defaultOrder < insp::kInspectorOrderableBelow, "%s は並べ替えの対象", secs[i].id);
     }
     // 昇順
     for (size_t i = 1; i < secs.size(); ++i)
@@ -75,7 +75,7 @@ void TestTable()
     CHECK(secs.size() > kLegacyCount && std::string(secs[kLegacyCount].id) == "LuaScript", "LuaScript が 43 番目");
     if (secs.size() > kLegacyCount)
     {
-        CHECK(secs[kLegacyCount].defaultOrder >= kInspectorOrderableBelow && secs[kLegacyCount].defaultOrder < 1000, "LuaScript の番号は 900 台");
+        CHECK(secs[kLegacyCount].defaultOrder >= insp::kInspectorOrderableBelow && secs[kLegacyCount].defaultOrder < 1000, "LuaScript の番号は 900 台");
         CHECK(secs[kLegacyCount].applies != nullptr, "LuaScript は単独選択のときだけ出す条件を持つ");
     }
     // 他レーンの新しい節は 1000 以降
@@ -88,7 +88,7 @@ std::vector<std::string> Apply(const std::vector<std::string>& user)
     const auto secs = InspectorSections();
     std::vector<std::string> keys;
     for (const InspectorSectionDesc& s : secs)
-        if (s.defaultOrder < kInspectorOrderableBelow) keys.push_back(s.id);
+        if (s.defaultOrder < insp::kInspectorOrderableBelow) keys.push_back(s.id);
     const std::vector<size_t> ord = insp::EffectiveOrder(keys.size(), [&](size_t i) { return keys[i].c_str(); }, user);
     std::vector<std::string> out;
     for (size_t i : ord) out.push_back(keys[i]);

@@ -554,7 +554,7 @@ void InspectorPanel::Render(entt::registry& reg,
         blocks.reserve(64);
         for (const InspectorSectionDesc& sec : InspectorSections())
         {
-            if (sec.defaultOrder >= kInspectorOrderableBelow) break;
+            if (sec.defaultOrder >= insp::kInspectorOrderableBelow) break;
             blocks.push_back({sec.id, [&]() {
                 if (sec.applies && !sec.applies(reg, ctx)) return;
                 InspectorSectionCtx sc{reg, ctx, scene, *this};
@@ -567,7 +567,7 @@ void InspectorPanel::Render(entt::registry& reg,
         // 並べ替えの対象外の節（LuaScript = 複数選択のときは出さない、各レーンの新しい節）。
         for (const InspectorSectionDesc& sec : InspectorSections())
         {
-            if (sec.defaultOrder < kInspectorOrderableBelow) continue;
+            if (sec.defaultOrder < insp::kInspectorOrderableBelow) continue;
             if (sec.applies && !sec.applies(reg, ctx)) continue;
             InspectorSectionCtx sc{reg, ctx, scene, *this};
             sec.draw(sc);

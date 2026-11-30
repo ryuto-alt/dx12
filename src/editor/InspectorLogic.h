@@ -28,6 +28,11 @@ namespace dx12e::insp
 // 共通コンポーネントの表示・一括編集をしない（案内だけ出す）。
 inline constexpr size_t kMaxMultiEdit = 1000;
 
+// InspectorSectionDesc::defaultOrder の区分。
+//   ・kInspectorOrderableBelow 未満 = 見出しの右クリック「上へ / 下へ」で並べ替えられる節（prefs "insp.order"）。既存の 42 節（10 刻み）。
+//   ・kInspectorOrderableBelow 以上 = 並べ替えの対象外。並べ替えの節の後に defaultOrder の順で続けて描く。LuaScript = 900、各レーンの新しい節 = 1000 以降。
+inline constexpr int kInspectorOrderableBelow = 900;
+
 // ---------------------------------------------------------------------------
 // Add Component の目録
 // ---------------------------------------------------------------------------
