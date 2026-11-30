@@ -271,7 +271,7 @@
       "kind": "spriteFamily",
       "note": "時間順の 16 枠(着弾 → 王冠 → 水滴 → 消える)。横から見た図で、接地線は枠の中ほどの少し下。",
       "rows": 4,
-      "sha256": "e1ce6ab037467d2ccbf5b133c65cf93a93487d27fd7a1e259489fc342c628f26",
+      "sha256": "57809ad430a4fd5cb931de3c3faec8dab02c12fe71fb168ed5785f8913db5c40",
       "wave": "W2",
       "width": 256
     },
@@ -287,7 +287,7 @@
       "kind": "spriteFamily",
       "note": "縦長の動きのブラーの筋 16 種。頭が下。落下の向きへ回して使う。",
       "rows": 4,
-      "sha256": "1720717b43ab2c0174823e38fdf0c4200ed211b51a114f37a7101b9999e4672d",
+      "sha256": "5699d30136468b9a050eae2d382aa55ca37f7432fc98e2f46bffdedf556ad5ef",
       "wave": "W2",
       "width": 128
     },
@@ -442,7 +442,7 @@
       "kind": "spriteFamily",
       "note": "6 回対称の雪片 16 種(枠は時間ではなく種)。60° の回転で一致する。",
       "rows": 4,
-      "sha256": "ea9d125a34cc2e29ff7ea65e488cc22d86bbb2d5f31d77578c5db4ac9c237796",
+      "sha256": "94bf3f511ec48e1dd894a41a37b9c3fbbad30956779668883b5969fe59ff45de",
       "wave": "W2",
       "width": 256
     },

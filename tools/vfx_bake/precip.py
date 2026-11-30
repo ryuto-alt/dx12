@@ -56,7 +56,7 @@ def rain_streak(frames=16, w=32, h=128, seed=61):
         tone = np.clip(0.55 + 0.45 * t, 0, 1) * (a > 0.004)
         n = noise.fbm3(lats, (x + 1) * 2.0, yy * 6.0, np.full_like(x, i * 0.41), base=1.0)
         eros = np.clip(0.55 * (1 - t) + 0.45 * n, 0, 1) * (a > 0.004)
-        out.append(np.stack([tone, a, eros, np.zeros_like(a)], axis=-1))
+        out.append(np.stack([tone, a, eros, (a > 0.004).astype(np.float32)], axis=-1))   # A = 自己発光の重み(絵のある所は 1。0 だと fire チャンネルの加算が真っ黒になる)
     return np.stack(out).astype(np.float32)
 
 
@@ -120,7 +120,7 @@ def rain_splash(frames=16, res=64, seed=67):
         a = np.clip(a, 0, 1)
         n = noise.fbm3(lats, (x + 1) * 2.5, (y + 1) * 2.5, np.full_like(x, t * 2.0), base=1.0)
         eros = np.clip(0.45 * (1 - np.clip((yg - y) / 0.5, 0, 1)) + 0.55 * n, 0, 1) * (a > 0.004)
-        out.append(np.stack([np.clip(tone, 0, 1) * (a > 0.004), a, eros, np.zeros_like(a)], axis=-1))
+        out.append(np.stack([np.clip(tone, 0, 1) * (a > 0.004), a, eros, (a > 0.004).astype(np.float32)], axis=-1))
     return np.stack(out).astype(np.float32)
 
 
@@ -177,5 +177,5 @@ def snowflake(frames=16, res=64, seed=71):
         n = noise.fbm3(lats, X * 3.0 + 4, Y * 3.0 + 4, np.full_like(x, i * 0.3), base=1.0)  # 折り畳み座標のノイズ = 対称
         eros = np.clip(0.6 * r + 0.4 * n, 0, 1) * (a > 0.004)
         tone = np.clip(0.80 + 0.20 * a, 0, 1) * (a > 0.004)
-        out.append(np.stack([tone, a, eros, np.zeros_like(a)], axis=-1))
+        out.append(np.stack([tone, a, eros, (a > 0.004).astype(np.float32)], axis=-1))   # A = 自己発光の重み(絵のある所は 1。0 だと fire チャンネルの加算が真っ黒になる)
     return np.stack(out).astype(np.float32)
