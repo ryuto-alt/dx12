@@ -313,7 +313,7 @@ void InspectorPanel::RenderAddComponent(entt::registry& reg, EditorContext& ctx)
     if (theme::CurrentSpec().gg)
     {
         // Graphite: 下端のゴーストボタン「コンポーネントを追加  Ctrl T」（枠だけ・背景なし。ショートカットは右端に淡く）
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Button, ui::tok::V(ui::tok::K::Clear));
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         addClicked = ImGui::Button("コンポーネントを追加", ImVec2(-1, 0));
         ImGui::PopStyleColor(2);
