@@ -91,7 +91,7 @@ export function imageResult(pngPath: string, extra: Record<string, unknown>): To
   const data = fs.readFileSync(pngPath).toString("base64");
   return {
     content: [
-      { type: "image", data, mimeType: "image/png" },
+      { type: "image", data, mimeType: /\.jpe?g$/i.test(pngPath) ? "image/jpeg" : "image/png" },
       { type: "text", text: JSON.stringify({ path: pngPath, ...extra }) },
     ],
   };

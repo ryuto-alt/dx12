@@ -60,6 +60,8 @@ const SPREADS: Record<string, string[]> = {
   "...entityRef": ["entity", "name"],
   // dx12_screenshot / dx12_screenshot_final の共通引数($ref 回避でファクトリにしてある)。
   "...captureParams()": ["path", "deterministic", "settleFrames", "gizmos", "waitIblRebake"],
+  "...shapeParams()": ["quality", "maxEdge", "crop"],
+  "...shotOnlyParams()": ["format", "formats", "source"],
   // dx12_screenshot_final 専用(Q2 校正): 出力形式と任意解像度。
   "...finalOnlyParams()": ["format", "formats", "width", "height"],
   // ナビメッシュ: 生成パラメータ(build / settings が共有)と探索の許容ずれ(path / sample / raycast)。
@@ -94,6 +96,7 @@ const SHARED_BLOCK_KEYS: Record<string, string[]> = {
     "ddgiEnabled", "ddgiSpacing", "ddgiProbeCountX", "ddgiProbeCountY", "ddgiProbeCountZ",
     "ddgiOriginX", "ddgiOriginY", "ddgiOriginZ", "ddgiRayLength", "ddgiHysteresis",
     "ddgiIntensity", "ddgiNormalBias", "ddgiBounceIntensity", "ddgiFollowCamera", "ddgiSpacing1", "ddgiBudgetMs", "ddgiCascadeCount",
+    "shadowDenoiseV2",   // W2-RQ-C21（CF7）。get 側では相手 method のキー
     "reflectionsEnabled", "reflectionMaxRoughness", "reflectionMaxDistance", "reflectionHalfRes", "reflectionIntensity",
   ],
   // ApplicationMcp*.cpp(連結):6358 `terrain_paint || terrain_autopaint`

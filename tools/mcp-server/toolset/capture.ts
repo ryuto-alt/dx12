@@ -35,16 +35,35 @@ const captureParams = () => ({
     "true で、物理大気の ON/OFF・時刻の変更に伴う IBL の焼き直しが終わるまで待ってから撮る(焼き直しが未了のときだけ決定論経路へ回り、待ちフレームを settleFrames に足す)。既定 false。"),
 });
 
+// ── 画像の返却の縮小(W2-A13): dx12_screenshot / dx12_screenshot_final 共通。
+//   quality / maxEdge / crop が無ければ従来どおり原寸 PNG。
+const shapeParams = () => ({
+  quality: z.number().int().optional().describe("JPEG の品質 50..95(既定 85)。format:\"jpeg\" のときだけ効く。"),
+  maxEdge: z.union([z.number().int(), z.enum(["std", "hi"])]).optional().describe(
+    "長辺の上限 px(16..16384)か \"std\"(1568) / \"hi\"(2576)。切り出しの後に掛け、拡大はしない。"),
+  crop: z.object({
+    x: z.number().optional(), y: z.number().optional(), w: z.number().optional(), h: z.number().optional(),
+  }).optional().describe("切り出し {x,y,w,h}。元画像に対する 0..1 の比。"),
+});
+
+// ── dx12_screenshot 専用(W2-A13): 形式と撮影元
+const shotOnlyParams = () => ({
+  format: z.enum(["png", "jpeg"]).optional().describe("出力形式。png(既定) / jpeg。pfm / exr は dx12_screenshot_final。"),
+  formats: z.array(z.enum(["png", "jpeg"])).optional().describe("複数形式を同じフレームで撮る。"),
+  source: z.enum(["scene", "final"]).optional().describe(
+    "scene(既定。ポスト前のシーン RT) / final(ポスト後。dx12_screenshot_final と同じ経路)。"),
+});
+
 // ── dx12_screenshot_final 専用の引数(Q2 校正): 出力形式と任意解像度 ─────────────────────
 // ★線形 HDR(pfm/exr)と任意解像度は最終画(ポスト後のバックバッファ)側の機能。dx12_screenshot(ポスト前)には付けない。
 //   都度作る(captureParams と同じ理由: zod インスタンスの共有で JSON Schema が $ref に畳まれるのを避ける)。
 const finalOnlyParams = () => ({
-  format: z.enum(["png", "pfm", "exr"]).optional().describe(
+  format: z.enum(["png", "jpeg", "pfm", "exr"]).optional().describe(
     "出力形式。png(既定。表示色の 8bit。従来どおり画像で返る) / pfm / exr(★ポスト前の線形 float。トーンマップ前・露出前のシーン参照 Rec.709 RGB。"
     + "パストレーサー dx12_render_reference の PFM/EXR と同じ規約で、tools/parity(FLIP-HDR)がそのまま読める。"
     + "物理ライティング単位(lightingUnits:1)ならシーン値は nit)。pfm/exr のときは画像ブロックではなく JSON(files に形式ごとのパス)で返る。"
     + "path の拡張子は無視され、形式ごとに同じ基準名で書く(a.png → a.pfm)。"),
-  formats: z.array(z.enum(["png", "pfm", "exr"])).optional().describe(
+  formats: z.array(z.enum(["png", "jpeg", "pfm", "exr"])).optional().describe(
     "複数形式を同じフレームで撮る(例 [\"png\",\"pfm\"])。png を含めれば画像ブロックも返る。format と併用可。"),
   width: z.number().int().optional().describe(
     "任意解像度のオフスクリーン出力の幅(height と両方指定)。エディタ/ウィンドウ/16:9 レターボックスと無関係に、シーン系 RT をこのサイズで作って描き出す(撮影後に元へ戻る)。"
@@ -65,12 +84,12 @@ regRaw(
       + "こちらは『幾何とライティングの素の値』を見たいとき(ポストの化粧を剥がして原因を切り分けたいとき)に使う。"
       + "★Playing 中はアクティブなゲームカメラの絵になる。Editor 中はエディタのフライカメラ。"
       + "dx12_project_world_to_screen と同じカメラなので「player が画面中央/画面内か」を数値+絵の両方で確認できる。",
-    inputSchema: { ...captureParams() },
+    inputSchema: { ...captureParams(), ...shapeParams(), ...shotOnlyParams() },
     annotations: { title: "スクリーンショット(ポスト前)", openWorldHint: false, readOnlyHint: true },
   },
-  async ({ path: outPath, deterministic, settleFrames, gizmos, waitIblRebake }) => {
+  async ({ path: outPath, deterministic, settleFrames, gizmos, waitIblRebake, quality, maxEdge, crop, format, formats, source }) => {
     try {
-      const shot = await engine.call("screenshot", { path: outPath, deterministic, settleFrames, gizmos, waitIblRebake });
+      const shot = await engine.call("screenshot", { path: outPath, deterministic, settleFrames, gizmos, waitIblRebake, quality, maxEdge, crop, format, formats, source });
       if (!shot || !shot.path) throw new Error("screenshot が path を返さなかった");
       return imageResult(shot.path, {
         width: shot.width, height: shot.height,
@@ -95,12 +114,12 @@ regRaw(
       + "★遅延同期(1 フレーム描いてから返る。deterministic:true なら settleFrames ぶん回してから返る)。"
       + "★エディタのパネル込みが欲しいなら dx12_ui_screenshot、中間バッファの可視化は dx12_render_debug。"
       + "★Playing 中はアクティブなゲームカメラの絵になる(= 実際のゲーム画面のポスト後)。",
-    inputSchema: { ...captureParams(), ...finalOnlyParams() },
+    inputSchema: { ...captureParams(), ...shapeParams(), ...finalOnlyParams() },
     annotations: { title: "最終画スクリーンショット(ポスト後)", openWorldHint: false, readOnlyHint: true },
   },
-  async ({ path: outPath, deterministic, settleFrames, gizmos, waitIblRebake, format, formats, width, height }) => {
+  async ({ path: outPath, deterministic, settleFrames, gizmos, waitIblRebake, quality, maxEdge, crop, format, formats, width, height }) => {
     try {
-      const shot = await engine.call("screenshot_final", { path: outPath, deterministic, settleFrames, gizmos, waitIblRebake, format, formats, width, height });
+      const shot = await engine.call("screenshot_final", { path: outPath, deterministic, settleFrames, gizmos, waitIblRebake, quality, maxEdge, crop, format, formats, width, height });
       if (!shot || !shot.path) throw new Error("screenshot_final が path を返さなかった");
       const meta = {
         width: shot.width, height: shot.height,
@@ -116,7 +135,7 @@ regRaw(
         ...(shot.offscreen ? { offscreen: true } : {}),
       };
       // png を撮ったときは従来どおり画像ブロック付き。pfm/exr だけのときは JSON(パスと線形 HDR の規約)だけ返す。
-      const png: string | undefined = shot.files?.png ?? (String(shot.path).toLowerCase().endsWith(".png") ? shot.path : undefined);
+      const png: string | undefined = shot.files?.png ?? shot.files?.jpeg ?? shot.files?.jpg ?? (/\.(png|jpe?g)$/i.test(String(shot.path)) ? shot.path : undefined);
       if (png) return imageResult(png, { path: shot.path, ...meta });
       const linearOnly: ToolResult = { content: [{ type: "text", text: JSON.stringify({ path: shot.path, ...meta }) }] };
       return linearOnly;

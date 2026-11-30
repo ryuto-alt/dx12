@@ -25,8 +25,8 @@ const SHAPE: Record<string, z.ZodTypeAny> = {
   compareTo: z.enum(["baseline", "pt"]).optional().describe("任意の比較。baseline=<project>/.dx12/review_baselines/<baselineId>/<視点名>.png との画素差 / pt=同 review_reference の画像との FLIP(tools/parity の venv があるときだけ)。無ければ skipped。"),
   baselineId: z.string().optional().describe("compareTo の基準の置き場の名前。"),
   detail: z.enum(["standard", "high"]).optional().describe("シートの大きさ。standard=1568x868(画像トークン約 1,700) / high=2576x1456。"),
-  returnImages: z.enum(["sheet", "views", "none"]).optional().describe("返す画像。sheet=2x2 のシート 1 枚(既定) / views=各視点の縮小 JPEG / none=画像なし。原寸の PNG は inline では返さず、structuredContent.views[].file と resource_link で渡す。"),
-  autoFix: z.boolean().optional().describe("true で、blocking で『表示の設定だけ』(ポスト・TAA・露出)の fix を 1 トランザクションで当てて 1 回だけ撮り直す(Undo 1 回で戻る)。シーンのエンティティは変えない。既定 false。"),
+  returnImages: z.enum(["sheet", "views", "none"]).optional().describe("返す画像。sheet=2x2 のシート 1 枚(既定) / views=各視点の縮小 JPEG / none=画像なし。原寸の PNG は structuredContent.views[].file と resource_link で渡す。"),
+  autoFix: z.boolean().optional().describe("true で、blocking で『表示の設定だけ』(ポスト・TAA・露出)の fix を 1 トランザクションで当てて 1 回だけ撮り直す。シーンのエンティティは変えない。既定 false。"),
 };
 
 const DESCRIPTION =

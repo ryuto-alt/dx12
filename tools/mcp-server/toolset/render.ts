@@ -366,6 +366,12 @@ reg(
     fadeDistance: z.number().optional().describe("フェードにかける距離(m)。"),
     localLights: z.boolean().optional().describe("影付きのスポット / ポイント(影スロットを持つ灯の先頭 3 灯)にもコンタクトシャドウを掛ける。既定 false。enabled(太陽)とは独立で、どちらかが true なら走る。"),
     localRayLength: z.number().optional().describe("ローカル光のレイ長(m)。光源方向へ辿る長さ。既定 0.3。"),
+    mode: z.number().int().optional().describe("0=従来のレイマーチ / 1=波面方式(LS-03)。0..1 にクランプ。"),
+    ssSamples: z.number().int().optional().describe("波面方式のサンプル数。8..256。"),
+    surfaceThickness: z.number().optional().describe("波面方式の表面の厚み(m)。0.0001..0.5。"),
+    bilinearThreshold: z.number().optional().describe("波面方式のバイリニア閾値。0..1。"),
+    shadowContrast: z.number().optional().describe("波面方式の影のコントラスト。0..32。"),
+    ignoreEdgePixels: z.boolean().optional().describe("波面方式で画面端の画素を無視するか。"),
   },
   { idempotentHint: true },
   (a) => run(() => applyAndVerify("set_contact_shadow", "get_contact_shadow", a)),
@@ -550,6 +556,8 @@ reg(
       + "太陽の円盤をジッタした 1px 1 レイの生の影を、速度で再投影した履歴(最大 32 フレーム)と平滑化する。"
       + "★false で完全に従来経路(R8 へ直接トレース、TAA だけが平均)に戻る=ビット一致。"
       + "★G-Buffer と速度が書かれないフレームは自動で従来経路。GPU 時間は dx12_perf_stats の gpuPassMs.rtShadowDenoise。"),
+    shadowDenoiseV2: z.boolean().optional().describe(
+      "RT 影のデノイザ V2(hitT を渡す .cso)を使うか。shadowDenoise が true のときだけ意味を持つ。"),
     aoEnabled: z.boolean().optional().describe(
       "RT-AO を使うか(既定 false)。ON の間は SSAO 枠(t8)を RT-AO が埋める。"),
     aoRadius: z.number().optional().describe("半球レイの長さ(m)。0.01..100 にクランプ。既定 1。"),

@@ -270,8 +270,10 @@ await mcp.init();
   assert.ok(final, "dx12_screenshot_final が登録されていない");
   const want = ["deterministic", "gizmos", "path", "settleFrames", "waitIblRebake"];  // waitIblRebake は W1-C9
   // dx12_screenshot_final だけが Q2(校正)の出力形式 / 任意解像度(format, formats, width, height)を持つ。dx12_screenshot(ポスト前)には付けない。
-  assert.deepEqual(Object.keys(final.inputSchema?.properties ?? {}).sort(), [...want, "format", "formats", "height", "width"].sort());
-  assert.deepEqual(Object.keys(shot.inputSchema?.properties ?? {}).sort(), want);
+  // W2-A13: crop / maxEdge / quality は両方、format / formats / source(png|jpeg・scene|final)は dx12_screenshot にも付く。
+  const shape = ["crop", "maxEdge", "quality"];
+  assert.deepEqual(Object.keys(final.inputSchema?.properties ?? {}).sort(), [...want, ...shape, "format", "formats", "height", "width"].sort());
+  assert.deepEqual(Object.keys(shot.inputSchema?.properties ?? {}).sort(), [...want, ...shape, "format", "formats", "source"].sort());
   pass("dx12_screenshot / dx12_screenshot_final が {path, deterministic, settleFrames, gizmos} を宣言(final は + format/formats/width/height)");
 
   // gizmos:false は「この 1 枚だけ」= 撮り終われば必ず元へ戻る、が説明に書かれていること。

@@ -7,7 +7,7 @@ import { loadReviewLimits } from "./reviewRules.ts";
 import { runShotReview, type ReviewInput } from "./shotReview.ts";
 
 export const REVIEW_FLAG_DESC =
-  "true で適用後に hero 1 視点のミニレビュー(issue と fix つき)を付ける。既定 false。";
+  "true で適用後に 1 視点の簡易レビューを付ける。";
 
 export async function withMiniReview(result: ToolResult, target: ReviewInput["target"]): Promise<ToolResult> {
   if ((result as any).isError) return result;

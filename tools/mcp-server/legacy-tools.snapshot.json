@@ -1,7 +1,7 @@
 {
  "_doc": "旧 220 ツールの tools/list を固定したスナップショット(scripts/gen_legacy_snapshot.mjs で生成/--check で検査)。sha256 は M0 時点の tools/list の 1 ツール分の JSON.stringify(legacy モードと完全一致)。semSha256 は outputSchema と M3 が足した destructiveHint を外した『意味的な同一性』のハッシュ(full / core 面の旧ツールはこちらで比較)。outputSchemaBytes は M3 で削った outputSchema の JSON バイト数。",
  "count": 220,
- "totalBytes": 430672,
+ "totalBytes": 433289,
  "outputSchemaBytesTotal": 61509,
  "tools": [
   {
@@ -1618,8 +1618,8 @@
   },
   {
    "name": "dx12_set_contact_shadow",
-   "sha256": "ac80b57a4291d573c2121e84b874a41acafcc3e03552a7d429209cbc005fd18b",
-   "semSha256": "7ece9f268ff482477ca02220bc040a89f9d3b90a3b45e933c45ec76fa7d62518",
+   "sha256": "be3f0ba875d552e96892ec31a9b149288bf43fe03a0f2f141303b3b10db8dcd1",
+   "semSha256": "7adf8381aa3d5f8c58f8e879d77d1fc0a6f63de923cf538a7b80ae8a1e71cedc",
    "outputSchemaBytes": 303,
    "argKeys": [
     "enabled",
@@ -1631,7 +1631,13 @@
     "maxDistance",
     "fadeDistance",
     "localLights",
-    "localRayLength"
+    "localRayLength",
+    "mode",
+    "ssSamples",
+    "surfaceThickness",
+    "bilinearThreshold",
+    "shadowContrast",
+    "ignoreEdgePixels"
    ],
    "annotations": {
     "title": "コンタクトシャドウ設定変更",
@@ -1720,8 +1726,8 @@
   },
   {
    "name": "dx12_set_dxr",
-   "sha256": "958ee11b814314b830f8010b6b25e4a40f1bea2a08cffbe248e076cb8785dfb1",
-   "semSha256": "ef4ddb1a4fa63b5a98c6b3cfdb39d6951b45b206fad6f582864cffc1c0d7c602",
+   "sha256": "2b6b965a442de626969ee0f394df6e2120b7aaae579274a97e0a1dcd2c1285d9",
+   "semSha256": "bc00b10674718d8af8be1f63bec77806df8b9356aba09aab82f7ccfc8a7f20bc",
    "outputSchemaBytes": 303,
    "argKeys": [
     "shadowEnabled",
@@ -1730,6 +1736,7 @@
     "shadowMaxDistance",
     "shadowIntensity",
     "shadowDenoise",
+    "shadowDenoiseV2",
     "aoEnabled",
     "aoRadius",
     "aoRayCount",
@@ -2553,15 +2560,21 @@
   },
   {
    "name": "dx12_screenshot",
-   "sha256": "5c5b953d8aa8861d03a977bdc129af6f66875249968aa015eb9e849495973192",
-   "semSha256": "5c5b953d8aa8861d03a977bdc129af6f66875249968aa015eb9e849495973192",
+   "sha256": "0d0c1d69cd44a1e9cd009eff3cec075886e92d1f933dc79d27f5b05eaaed1309",
+   "semSha256": "0d0c1d69cd44a1e9cd009eff3cec075886e92d1f933dc79d27f5b05eaaed1309",
    "outputSchemaBytes": 0,
    "argKeys": [
     "path",
     "deterministic",
     "settleFrames",
     "gizmos",
-    "waitIblRebake"
+    "waitIblRebake",
+    "quality",
+    "maxEdge",
+    "crop",
+    "format",
+    "formats",
+    "source"
    ],
    "annotations": {
     "title": "スクリーンショット(ポスト前)",
@@ -2571,8 +2584,8 @@
   },
   {
    "name": "dx12_screenshot_final",
-   "sha256": "e4f719f8227bfd67eb3da1e0b86558ad27febaa317f1fc51e1713725b66fcc49",
-   "semSha256": "e4f719f8227bfd67eb3da1e0b86558ad27febaa317f1fc51e1713725b66fcc49",
+   "sha256": "50ea813368a35519aafa1d69cd0b4b44364811664ecca6dbc4c6fad21792662b",
+   "semSha256": "50ea813368a35519aafa1d69cd0b4b44364811664ecca6dbc4c6fad21792662b",
    "outputSchemaBytes": 0,
    "argKeys": [
     "path",
@@ -2580,6 +2593,9 @@
     "settleFrames",
     "gizmos",
     "waitIblRebake",
+    "quality",
+    "maxEdge",
+    "crop",
     "format",
     "formats",
     "width",
@@ -3092,8 +3108,8 @@
   },
   {
    "name": "dx12_vfx_apply",
-   "sha256": "2db37cef1a0260192eb481af8b682fd24c9a117f2c2bacec0450342b5942a01d",
-   "semSha256": "47317ddf7d14783d37d0b3b94cfc1f5f1d943fe8c0b46b4f11d5d9998e01dc07",
+   "sha256": "cb9c92461b884dfd04a5546afb4d2e6495c1c702d3f9d673238f0dd27aff9784",
+   "semSha256": "23ae5ce90aebac4046f6b17b967755a38ee20886b68d932bd0b29c0cd48b072d",
    "outputSchemaBytes": 303,
    "argKeys": [
     "preset",
@@ -3111,7 +3127,8 @@
     "life",
     "light",
     "replaceLayers",
-    "dryRun"
+    "dryRun",
+    "review"
    ],
    "annotations": {
     "title": "VFX レシピを置く / 貼る",
@@ -3179,11 +3196,12 @@
   },
   {
    "name": "dx12_apply_lighting_preset",
-   "sha256": "c734600d2cdd2c038b6da00ccd3a33bf5b0923197d20b786269429cb714be795",
-   "semSha256": "d66a9983fa4cd2dbf0efed7e7717d9d1ef9528545c9d58e745d5d6a598311a14",
+   "sha256": "0ffad6e312a0ba454620b900ba113cc25f07d92a355e1c99013bf21f78ac9b8d",
+   "semSha256": "3c2abb663736fe36d658deb1e64d1b80039852da76c9210a13831489b21ebf8c",
    "outputSchemaBytes": 303,
    "argKeys": [
-    "preset"
+    "preset",
+    "review"
    ],
    "annotations": {
     "title": "ライティング・プリセット適用",
