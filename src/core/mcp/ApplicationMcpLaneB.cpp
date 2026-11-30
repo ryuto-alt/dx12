@@ -11,6 +11,8 @@
 #include "core/ApplicationInternal.h"
 #include "core/AppAccess.h"
 #include "core/QualityPresetApply.h"
+#include "core/SplashControl.h"
+#include "core/SplashSequencer.h"
 #include "core/vfs/Vfs.h"
 #include "ecs/components/VfxComponent.h"
 #include "editor/UndoSystem.h"
@@ -338,6 +340,8 @@ void Application::RegisterMcpLaneBMethods()
             resp["ok"] = true;
             resp["result"] = VfxStatsJson();
         });
+
+    AppAccess::BsRegisterMcp(*this);   // W2-BD-B4: get/set_startup_sound_mode（定義は lane-B:bs ブロック）
 }
 
 uint64_t AppAccess::ModelThumbHandle(Application& app, const std::string& path)
@@ -347,5 +351,31 @@ uint64_t AppAccess::ModelThumbHandle(Application& app, const std::string& path)
 
 // ==== lane-B:bs begin ====
 // BS（W2 の副レーン）の MCP / AppAccess の定義はここへ足す（入れ子にしない）。
+
+// W2-BD-B4: 起動音のモード。UI は W3 の RM-B5（エディタ設定の窓）。保存は %APPDATA%\DX12Engine\editor_state.json の startupSoundMode
+// （古いキー startupSound も一緒に書く）。次の起動から効く。Application.h は凍結なので、登録は AppAccess 経由
+// （RegisterMcpLaneBMethods の末尾から 1 行で呼ぶ）。ハンドラは this を使わない。
+void AppAccess::BsRegisterMcp(Application& app)
+{
+    using namespace appdetail;
+    app.McpDefine("get_startup_sound_mode", "",
+        [](const nlohmann::json&, nlohmann::json& resp, const std::string&, McpDeferred&, bool&, bool)
+        {
+            const splash::StartupSoundMode m = splash::GetStartupSoundMode();
+            resp["ok"] = true;
+            resp["result"] = { {"mode", splash::StartupSoundModeName(m)}, {"modes", {"full", "always", "off"}} };
+        });
+    app.McpDefine("set_startup_sound_mode", "mode:string",
+        [](const nlohmann::json& params, nlohmann::json& resp, const std::string&, McpDeferred&, bool&, bool)
+        {
+            const std::string name = params.contains("mode") && params["mode"].is_string() ? params["mode"].get<std::string>() : std::string();
+            splash::StartupSoundMode m = splash::StartupSoundMode::Full;
+            if (!splash::ParseStartupSoundMode(name.c_str(), m))
+                throw McpError(McpErr::InvalidParam, "mode は full / always / off のどれか", "例: mode:\"off\"");
+            splash::SetStartupSoundMode(m);
+            resp["ok"] = true;
+            resp["result"] = { {"mode", splash::StartupSoundModeName(m)}, {"appliesFrom", "next launch"} };
+        });
+}
 // ==== lane-B:bs end ====
 } // namespace dx12e

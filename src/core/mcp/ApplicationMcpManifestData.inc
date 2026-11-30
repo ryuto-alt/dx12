@@ -1800,6 +1800,19 @@ void FillGeneratedManifestRows(ManifestRows& o)
         "none", "", {
         })});
     // ==== lane-B end ====
+    // ==== lane-B:bs begin ====
+    o.push_back({"get_startup_sound_mode", M("起動音のモード(full / always / off)を返す。full = 速い経路でも遅い経路でも全部鳴らす(既定) / always = 2 回目以降の起動でも同じ長さで鳴らす / off = 鳴らさない(デバイスも開かない)。--no-splash-sound・UNO_NO_SPLASH_SOUND・ヘッドレス・--background・selftest・リモートデスクトップは、モードより優先して鳴らさない。読み取り専用。",
+        "get startup sound mode 起動音 モード full always off",
+        "editor", "", "", McpEffect::Read, "any", 8000, true, false,
+        "none", "", {
+        })});
+    o.push_back({"set_startup_sound_mode", M("起動音のモード(full / always / off)を保存する(エディタ状態ファイル %APPDATA%/DX12Engine/editor_state.json の startupSoundMode。古いビルド用の startupSound も一緒に書く。他のキーは保つ)。次の起動から効く。",
+        "set startup sound mode 起動音 モード full always off",
+        "editor", "", "", McpEffect::WriteSetting, "any", 8000, true, false,
+        "none", "", {
+            P("mode", "enum", true, "full|always|off", nullptr, nullptr, nullptr, "起動音のモード。"),
+        })});
+    // ==== lane-B:bs end ====
     // ==== lane-C begin ====
     o.push_back({"get_quality_preset", M("現在の品質プリセット(low/medium/high/epic/cinematic)と、その予算(目標 fps・出力解像度・p95/p99・VFX の放出倍率と最大粒子数)を返す。plan(今の DXR / DLSS で入る構成と縮退)と、シーンが選択中のプリセットと一致しているか(matchesScene)も返す。読み取り専用。",
         "get quality preset 品質プリセット epic high cinematic 予算",
