@@ -5,12 +5,15 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <set>
 
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <Windows.h>
+#include <nlohmann/json.hpp>
 
 #include "core/Assert.h"
 #include "core/Logger.h"
@@ -580,7 +583,33 @@ bool GraphMaterialSystem::BuildPsos(Kind kind, const std::vector<u8>& vs, const 
 }
 
 // 配布ビルドの pak に焼くシェーダーのキー（BakeForBuild と ProcessJob が同じ名前を使う）
-static std::string BakedShaderRel(u64 hash) { return "shaders/graph/" + matgraph::Hex16(hash) + "_PS.cso"; }
+//   rev=1 は従来のキーのまま（V1 の pak の中身は 1 バイトも変えない）。rev=2（UNO_SHADING_V2=1）は "_V2_PS.cso"（W2-C3）。
+static std::string BakedShaderRel(u64 hash, u8 rev = 1)
+{
+    return "shaders/graph/" + matgraph::Hex16(hash) + (rev > 1 ? "_V2_PS.cso" : "_PS.cso");
+}
+
+// assets/scenes 配下のシーン（.json）に shadingRevision=2 が 1 つでもあるか（BakeForBuild が V2 の版も焼くかの判定）。
+// 重いシーン JSON を全部パースしないよう、先に文字列 "shadingRevision" の有無で足切りする（ApplicationBuild.cpp の ProjectUsesDlss と同じ流儀）。
+static bool ProjectUsesShadingV2(const fs::path& assetsDir)
+{
+    std::error_code ec;
+    const fs::path scenesDir = assetsDir / "scenes";
+    if (!fs::is_directory(scenesDir, ec)) return false;
+    for (fs::recursive_directory_iterator it(scenesDir, ec), end; !ec && it != end; it.increment(ec))
+    {
+        if (!it->is_regular_file(ec) || it->path().extension() != ".json") continue;
+        std::ifstream f(it->path(), std::ios::binary);
+        if (!f) continue;
+        const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        if (text.find("\"shadingRevision\"") == std::string::npos) continue;
+        const auto j = nlohmann::json::parse(text, nullptr, /*allow_exceptions*/ false);
+        if (j.is_object() && j.contains("shading") && j["shading"].is_object()
+            && j["shading"].value("shadingRevision", 1) == 2)
+            return true;
+    }
+    return false;
+}
 static const char* const kBakedVsRel = "shaders/graph/vs.cso";
 static const char* const kBakedVsInstRel = "shaders/graph/vs_inst.cso";   // 自動インスタンシング用 VS（無ければインスタンス PSO を作らない = 代理材質）
 
@@ -601,12 +630,12 @@ void GraphMaterialSystem::ProcessJob(const Job& job, ShaderRuntimeCompiler& comp
             return;
         }
         out.level = 2;
-        ps = vfs::ReadAsset(BakedShaderRel(job.hash));
+        ps = vfs::ReadAsset(BakedShaderRel(job.hash, job.rev));
         vs = vfs::ReadAsset(kBakedVsRel);
         vsInst = vfs::ReadAsset(kBakedVsInstRel);
         if (ps.empty() || vs.empty())
         {
-            out.errorLog = "配布ビルドにこのグラフのシェーダーが入っていません（" + BakedShaderRel(job.hash) + "）。エディタでゲームをビルドし直してください";
+            out.errorLog = "配布ビルドにこのグラフのシェーダーが入っていません（" + BakedShaderRel(job.hash, job.rev) + "）。エディタでゲームをビルドし直してください";
             return;
         }
         out.cacheHit = true;
@@ -631,12 +660,17 @@ bool GraphMaterialSystem::BakeForBuild(std::vector<BakedBlob>& out, std::vector<
         return false;
     }
     const std::string dxcVersion = compiler.GetVersionString();
-    std::set<u64> done;
+    std::set<u64> done;   // V1 の版（hash）
+    std::set<u64> doneV2; // V2 の版（hash）。V1 と同じ HLSL でも別の .cso
     std::vector<u8> vsShared, vsInstShared;
     bool ok = true;
     std::error_code ec;
     const std::string rootUtf8 = PathResolver::AssetsDir();
     const fs::path root(std::u8string(rootUtf8.begin(), rootUtf8.end()));
+    // W2-C3: シーンに shadingRevision=2 が 1 つでもあれば、グラフ材質を V1 と V2 の両方で焼く（ゲームは実行時のシーンの revision で選ぶ）。
+    //   無ければ V1 だけ = 従来の pak と同じ内容。
+    const bool bakeV2 = ProjectUsesShadingV2(root);
+    int bakedV2 = 0;
     for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
     {
         std::error_code fec;
@@ -658,22 +692,28 @@ bool GraphMaterialSystem::BakeForBuild(std::vector<BakedBlob>& out, std::vector<
             errors.push_back(rel + ": " + (tmp.errorLog.empty() ? std::string("グラフをコンパイルできません") : tmp.errorLog));
             continue;
         }
-        if (!done.insert(cr->hash).second) continue;
-        Job job;
-        job.hash = cr->hash;
-        job.hlsl = cr->hlsl;
-        JobResult jr;
-        std::vector<u8> vs, vsInst, ps;
-        if (!CompileBlobs(job, compiler, dxcVersion, jr, vs, vsInst, ps))
+        for (u8 rev = 1; rev <= (bakeV2 ? 2 : 1); ++rev)
         {
-            ok = false;
-            errors.push_back(rel + ": " + jr.errorLog);
-            continue;
+            if (!(rev == 1 ? done : doneV2).insert(cr->hash).second) continue;
+            Job job;
+            job.hash = cr->hash;
+            job.rev = rev;
+            job.hlsl = cr->hlsl;
+            JobResult jr;
+            std::vector<u8> vs, vsInst, ps;
+            if (!CompileBlobs(job, compiler, dxcVersion, jr, vs, vsInst, ps))
+            {
+                ok = false;
+                errors.push_back(rel + (rev > 1 ? " (shadingRevision=2): " : ": ") + jr.errorLog);
+                continue;
+            }
+            out.push_back({BakedShaderRel(cr->hash, rev), std::move(ps)});
+            if (rev > 1) ++bakedV2;
+            if (vsShared.empty()) vsShared = std::move(vs);
+            if (vsInstShared.empty()) vsInstShared = std::move(vsInst);
         }
-        out.push_back({BakedShaderRel(cr->hash), std::move(ps)});
-        if (vsShared.empty()) vsShared = std::move(vs);
-        if (vsInstShared.empty()) vsInstShared = std::move(vsInst);
     }
+    if (bakeV2) Logger::Info("マテリアルグラフ: shadingRevision=2 のシーンがあるので V2 のシェーダー {} 個も焼きました", bakedV2);
     if (!vsShared.empty()) out.push_back({kBakedVsRel, std::move(vsShared)});
     if (!vsInstShared.empty()) out.push_back({kBakedVsInstRel, std::move(vsInstShared)});
     return ok;

@@ -500,6 +500,29 @@ int main()
             CHECK(!b.bytes.empty());
         }
         CHECK(hasVs && hasPs);
+        {
+            // W2-C3: rev=1 のシーンだけ（ここでは scenes 無し）なら V2 のキーは 1 つも出ない。shadingRevision=2 のシーンを足すと V2 の版も焼かれ、V1 の集合は変わらない。
+            for (const auto& b : blobs) CHECK_MSG(b.relPath.find("_V2_PS.cso") == std::string::npos, "rev=2 のシーンが無いのに V2 を焼いた: %s", b.relPath.c_str());
+            WriteText(assets / "scenes" / "v1only.json", "{\"shading\":{\"shadingRevision\":1}}");
+            std::vector<GraphMaterialSystem::BakedBlob> blobsV1;
+            std::vector<std::string> errV1;
+            CHECK(sys->BakeForBuild(blobsV1, errV1));
+            CHECK_MSG(blobsV1.size() == blobs.size(), "rev=1 のシーンで焼く数が変わった（%zu -> %zu）", blobs.size(), blobsV1.size());
+            WriteText(assets / "scenes" / "v2.json", "{\"shading\":{\"shadingRevision\":2}}");
+            std::vector<GraphMaterialSystem::BakedBlob> blobsV2;
+            std::vector<std::string> errV2;
+            CHECK_MSG(sys->BakeForBuild(blobsV2, errV2), "rev=2 の BakeForBuild が失敗: %s", errV2.empty() ? "" : errV2[0].c_str());
+            size_t nV1 = 0, nV2 = 0;
+            for (const auto& b : blobsV2)
+            {
+                if (b.relPath.find("_V2_PS.cso") != std::string::npos) { ++nV2; CHECK(!b.bytes.empty()); }
+                else if (b.relPath.find("_PS.cso") != std::string::npos) ++nV1;
+            }
+            CHECK_MSG(nV1 == 1 && nV2 == 1, "rev=2 のシーンありで V1 %zu / V2 %zu 個（各 1 のはず）", nV1, nV2);
+            std::error_code rmEc;
+            fs::remove(assets / "scenes" / "v1only.json", rmEc);
+            fs::remove(assets / "scenes" / "v2.json", rmEc);
+        }
 
         const fs::path pakPath = proj / "game.pak";
         {

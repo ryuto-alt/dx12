@@ -148,7 +148,8 @@ void Test_Wiring()
 {
     const std::string pcss = ReadFile("shaders/forward/ShadowPcss.hlsli");
     const std::string shade = ReadFile("shaders/forward/ForwardShade.hlsli");
-    const std::string light = ReadFile("shaders/forward/Lighting.hlsli");
+    // W2-C3: フラグ定数は BrdfV2.hlsli へ移った（Lighting.hlsli が include する）。
+    const std::string light = ReadFile("shaders/forward/Lighting.hlsli") + "\n" + ReadFile("shaders/forward/BrdfV2.hlsli");
     // V1 を変えない: Gather 版は #ifdef UNO_SHADING_V2 の内側だけ
     const size_t gather = pcss.find("float SampleShadowPcssGather");
     const size_t v2open = pcss.rfind("#ifdef UNO_SHADING_V2", gather);

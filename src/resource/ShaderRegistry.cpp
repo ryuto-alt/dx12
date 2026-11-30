@@ -35,16 +35,19 @@ const std::vector<ShaderSource>& BuildRegistry()
                 // Q2: 物理ライティング単位バリアント（点/スポットが逆二乗。既定の .cso は無変更）
                 { L"ForwardPhys_PS.cso", L"PSMain", L"ps_6_0", L"UNO_PHYSICAL_LIGHTS=1" },
                 // W1-FU-E-26: UNO_SHADING_V2=1 版（shaders/manifest/lane_c.cmake の *V2_PS と同期。選ぶのは ApplicationPipeline.cpp）。
-                //   BrdfV2.hlsli を #include するシェーダが現れたら、下の staticDeps に "forward/BrdfV2.hlsli" も足すこと。
+                //   BrdfV2.hlsli（Lighting.hlsli が include する。W2-C3）は下の staticDeps に載せてある。
                 { L"ForwardV2_PS.cso", L"PSMain", L"ps_6_0", L"UNO_SHADING_V2=1" },
                 { L"ForwardPhysV2_PS.cso", L"PSMain", L"ps_6_0", L"UNO_PHYSICAL_LIGHTS=1", L"UNO_SHADING_V2=1" },
+                // W2-C3: マスク版（ALPHA_TEST）も載せる。V2 の .cso は lane_c.cmake の Forward / Terrain の 6 本すべてが再コンパイルの対象。
+                { L"ForwardMaskV2_PS.cso", L"PSMain", L"ps_6_0", L"ALPHA_TEST=1", L"UNO_SHADING_V2=1" },
+                { L"ForwardMaskPhysV2_PS.cso", L"PSMain", L"ps_6_0", L"ALPHA_TEST=1", L"UNO_PHYSICAL_LIGHTS=1", L"UNO_SHADING_V2=1" },
             },
             // ★DecalApply/DecalCommon を落としていた。Forward.hlsl も ForwardSkinned.hlsl も
             //   実際に #include しているのに、この手書き表に無いせいで DecalApply.hlsli を
             //   保存しても Terrain.hlsl しか再コンパイルされず、しかも
             //   「シェーダーホットリロード成功: forward/Terrain.hlsl」だけがログに出る。
             //   ズレは ShaderIncludeDepsTests が見張る。
-            { "forward/PBR.hlsli", "forward/Lighting.hlsli", "forward/BrdfExt.hlsli", "forward/ShadowPcss.hlsli", "forward/ClusterCommon.hlsli",
+            { "forward/PBR.hlsli", "forward/Lighting.hlsli", "forward/BrdfV2.hlsli", "forward/BrdfExt.hlsli", "forward/ShadowPcss.hlsli", "forward/ClusterCommon.hlsli",
               "forward/DecalCommon.hlsli", "forward/DecalApply.hlsli", "ddgi/DdgiCommon.hlsli",
               "forward/ForwardShade.hlsli", "forward/ReflectionProbe.hlsli", "forward/UnoSurface.hlsli" },
         },
@@ -59,7 +62,7 @@ const std::vector<ShaderSource>& BuildRegistry()
             //   保存しても Terrain.hlsl しか再コンパイルされず、しかも
             //   「シェーダーホットリロード成功: forward/Terrain.hlsl」だけがログに出る。
             //   ズレは ShaderIncludeDepsTests が見張る。
-            { "forward/PBR.hlsli", "forward/Lighting.hlsli", "forward/BrdfExt.hlsli", "forward/ShadowPcss.hlsli", "forward/ClusterCommon.hlsli",
+            { "forward/PBR.hlsli", "forward/Lighting.hlsli", "forward/BrdfV2.hlsli", "forward/BrdfExt.hlsli", "forward/ShadowPcss.hlsli", "forward/ClusterCommon.hlsli",
               "forward/DecalCommon.hlsli", "forward/DecalApply.hlsli", "ddgi/DdgiCommon.hlsli",
               "forward/ForwardShade.hlsli", "forward/ReflectionProbe.hlsli", "forward/UnoSurface.hlsli" },
         },
@@ -99,7 +102,7 @@ const std::vector<ShaderSource>& BuildRegistry()
                 { L"ForwardGrid_VS.cso", L"VSMain", L"vs_6_0" },
                 { L"ForwardGrid_PS.cso", L"PSMain", L"ps_6_0" },
             },
-            { "forward/PBR.hlsli", "forward/Lighting.hlsli", "forward/BrdfExt.hlsli", "forward/ShadowPcss.hlsli", "forward/ClusterCommon.hlsli", "ddgi/DdgiCommon.hlsli" },
+            { "forward/PBR.hlsli", "forward/Lighting.hlsli", "forward/BrdfV2.hlsli", "forward/BrdfExt.hlsli", "forward/ShadowPcss.hlsli", "forward/ClusterCommon.hlsli", "ddgi/DdgiCommon.hlsli" },
         },
         {
             // ★自動インスタンシング用の VS。長らく登録漏れで**ホットリロードの対象外**だった。
@@ -115,7 +118,7 @@ const std::vector<ShaderSource>& BuildRegistry()
             {
                 { L"ForwardInstanced_VS.cso", L"VSMain", L"vs_6_0" },
             },
-            { "forward/PBR.hlsli", "forward/Lighting.hlsli", "forward/BrdfExt.hlsli",
+            { "forward/PBR.hlsli", "forward/Lighting.hlsli", "forward/BrdfV2.hlsli", "forward/BrdfExt.hlsli",
               "forward/ClusterCommon.hlsli", "ddgi/DdgiCommon.hlsli" },
         },
         {
@@ -127,8 +130,9 @@ const std::vector<ShaderSource>& BuildRegistry()
                 { L"Terrain_VS.cso", L"VSMain", L"vs_6_0" },
                 { L"Terrain_PS.cso", L"PSMain", L"ps_6_0" },
                 { L"TerrainV2_PS.cso", L"PSMain", L"ps_6_0", L"UNO_SHADING_V2=1" },   // W1-FU-E-26
+                { L"TerrainPhysV2_PS.cso", L"PSMain", L"ps_6_0", L"UNO_PHYSICAL_LIGHTS=1", L"UNO_SHADING_V2=1" },   // W2-C3
             },
-            { "forward/PBR.hlsli", "forward/Lighting.hlsli", "forward/BrdfExt.hlsli", "forward/ShadowPcss.hlsli", "forward/ClusterCommon.hlsli",
+            { "forward/PBR.hlsli", "forward/Lighting.hlsli", "forward/BrdfV2.hlsli", "forward/BrdfExt.hlsli", "forward/ShadowPcss.hlsli", "forward/ClusterCommon.hlsli",
               "forward/DecalCommon.hlsli", "forward/DecalApply.hlsli", "ddgi/DdgiCommon.hlsli",
               "forward/ForwardShade.hlsli", "forward/ReflectionProbe.hlsli", "forward/UnoSurface.hlsli" },
         },
