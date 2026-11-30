@@ -309,7 +309,6 @@ void CSResolve(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint gi : 
     //     この位相で初めて当たっただけなので捨てない（捨てると線が毎フレーム点線になる）。
     const float linZ = LinearZ(uv, depth);
     bool disocc = false;
-    bool thinRange = false;   // 前フレームの履歴の位置の 3x3 に、深度が大きく違う画素（細い形状と背景の境）がある
     float zmin = 1e30, zmax = 0.0;
     if (histOk)
     {
@@ -322,7 +321,6 @@ void CSResolve(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint gi : 
                 zmin = min(zmin, z); zmax = max(zmax, z);
             }
         }
-        thinRange = zmax > zmin * (1.0 + 8.0 * fb.w);
     }
     if (histOk && !sky)
     {
@@ -343,10 +341,7 @@ void CSResolve(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint gi : 
     float3 cmin = max(mu - gamma * sigma, nmin);
     float3 cmax = min(mu + gamma * sigma, nmax);
     if (disocc) { cmin = nmin; cmax = nmax; }
-    // 静止した細い形状（速度 0・遮蔽解除でない・前フレームの近傍に深度の段差がある）は、履歴を今フレームの近傍の箱へ切らない。
-    // 内部 0.67 倍の疎なサンプルでは、細い線（柵・電線）が今フレームの 3x3 に入らない位相が必ずあり、箱へ切ると蓄積した線が毎回消える。
-    // 深度の段差が無い所（粒子の尾など）と動く画素は従来どおり切る（ゴースト・尾の対策）。
-    if (!disocc && velPx < 0.02 && thinRange) { cmin = -1e4; cmax = 1e4; }
+    // 静止した細い形状の履歴を箱で切らない案は、縁に残光（ghost +19%）を出すので採らない。常に切る（計測: ghost と FLIP の両方が良い）。
     hist = ClipAABB(cmin, cmax, hist);
     if (!histOk || disocc) hist = center;
 
