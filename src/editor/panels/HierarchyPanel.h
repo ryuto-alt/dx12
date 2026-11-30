@@ -35,6 +35,10 @@ public:
     // ---- テスト / 診断用 ----
     size_t VisibleRowCount() const { return m_filterActive ? m_filterRows.size() : m_rows.size(); }
     const hier::Index& IndexForTest() const { return m_index; }
+    // 開いている行の数と、guid で指した行が開いているか（BUG-32 のテスト用）。
+    size_t OpenNodeCount() const { return m_openNodes.size(); }
+    bool   IsOpenByGuid(entt::registry& reg, uint64_t guid) const;
+    void   SetOpenForTest(entt::entity e, bool open) { if (open) m_openNodes.insert(e); else m_openNodes.erase(e); ++m_openVersion; }
 
 private:
     // depth: ツリーの深さ（フィルタ中は 0）。flat=true: フィルタ中の行（子の開閉はしない。選択 / 右クリック / D&D / 改名は通常行と同じ）。
@@ -57,11 +61,17 @@ private:
     const std::vector<hier::Row>& VisibleRows() const { return m_rows; }
     // 選択（複数）の子孫まで含めて開く / 閉じる
     void SetSubtreeOpen(entt::entity root, bool open);
+    // Play の開始 / 終了で開閉の状態を guid で退避・復元する（RefreshModel の先頭で呼ぶ）。
+    void SyncOpenStateWithPlay(entt::registry& reg, bool isPlaying);
 
     // 展開状態は自前で持つ。ImGui 内部の storage だけだと「開いている行だけを
     // 平坦化した行リスト」が作れず、ListClipper で間引けないため。
     std::unordered_set<entt::entity> m_openNodes;
     uint32_t m_openVersion = 0;   // m_openNodes が変わったら進める（表示行のキャッシュ鍵）
+    // BUG-32: Play の間は entt の id が作り直されうるので、開閉の状態を guid で退避して Stop で戻す
+    //   （ctx.isPlaying の立ち上がりで退避、立ち下がりで復元。ApplicationScene.cpp は触らない）。
+    std::unordered_set<uint64_t> m_openGuidsAtPlay;
+    bool m_wasPlaying = false;
 
     // ---- モデル（キャッシュ）----
     hier::Index m_index;                       // 親→子の索引（CSR）

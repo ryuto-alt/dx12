@@ -5,6 +5,7 @@
 // ===========================================================================
 #include "core/SplitScreen.h"
 #include "core/ApplicationInternal.h"
+#include "editor/undo/GuidIndex.h"      // Stop の復元の区画（W2-A3）
 #include "core/AppAccess.h"            // RQ-B4: OnSceneEntitiesRebuilt（GuidIndex の作り直しの通知）
 #include "core/AtomicFileJson.h"
 #include "resource/AssetPrewarmer.h"   // BeginAssetPrewarm（バックグラウンドの BC 圧縮先読み）
@@ -2047,15 +2048,14 @@ void Application::EnterEditorMode()
 
         // Undo 履歴の整理は Lua 状態を壊す前に済ませる（Play 中に積まれたエントリが sol の環境などを
         // 握ったまま lua_State が先に消えると、後始末が死んだ状態を触る。防御のための順序）。
-        // W05-11: id が保たれたなら Undo 履歴を残し、Play 中に積まれた分だけ捨てる。保てなかったときだけ従来どおり消す。
+        // W2-A3: Undo のコマンドは guid（EntityRef）でエンティティを引くので、id が変わっても履歴は使える。
+        //   常に Play 中に積まれた分だけ捨てる（以前は id を保てなかったときに Clear していた）。
+        //   復元で作り直したエンティティの索引（guid → entt）をここで作り直してから履歴を整理する。
         McpUndoAutoClose("play");
-        if (idsPreserved)
-            m_editorCtx->undoSystem.TruncateTo(m_editorCtx->playUndoSeq, m_editorCtx->playHumanSeq);
-        else
-        {
-            Logger::Warn("Stop: エンティティ id を復元できなかったため Undo 履歴を破棄しました");
-            m_editorCtx->undoSystem.Clear();
-        }
+        AppAccess::OnSceneEntitiesRebuilt(*this);   // Stop の復元（A3 の区画）
+        if (!idsPreserved)
+            Logger::Info("Stop: エンティティ id は変わりましたが、Undo 履歴は guid で引き直すので残します");
+        m_editorCtx->undoSystem.TruncateTo(m_editorCtx->playUndoSeq, m_editorCtx->playHumanSeq);
 
         m_scriptEngine->Shutdown();
         m_scriptEngine->Initialize(m_scene.get(), m_inputSystem.get(),
@@ -2083,7 +2083,7 @@ void Application::EnterEditorMode()
     m_editorCtx->ClearSelection();
     for (uint64_t g : m_editorCtx->playSelectionGuids)
     {
-        const entt::entity ne = FindEntityByGuid(m_scene->GetRegistry(), g);
+        const entt::entity ne = GuidIndex::Find(m_scene->GetRegistry(), g);   // 復元の直後に作り直した索引で引く（W2-A3）
         if (ne != entt::null) m_editorCtx->AddToSelection(ne);
     }
     m_editorCtx->playSelectionGuids.clear();

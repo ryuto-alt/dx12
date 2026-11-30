@@ -40,6 +40,8 @@ class EditorLayer
 public:
     EditorLayer();
     ~EditorLayer();
+    // UI テスト用（W2-A3 / BUG-32）: ヒエラルキーの開閉の状態を読み書きする。
+    HierarchyPanel* HierarchyForTest() { return m_hierarchy.get(); }
 
     void Initialize(EditorContext* ctx,
                     const std::string& assetsDir,

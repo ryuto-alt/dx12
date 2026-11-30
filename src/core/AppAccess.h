@@ -63,6 +63,9 @@ struct AppAccess
     static bool EditorGridOverlayActive(const Application&);
     static const ViewDesc* PrimaryViewForOverlay(const Application&);
     static void OnSceneEntitiesRebuilt(Application&);
+    // W2-A3 / BUG-32（UI テスト用）: ヒエラルキーの開閉の状態。IsOpen は 0 = 閉 / 1 = 開 / -1 = パネルが無い。
+    static void HierarchySetOpenForTest(Application&, entt::entity e, bool open);
+    static int  HierarchyIsOpenForTest(Application&, uint64_t guid);
     // ==== lane-A end ====
 
     // ==== lane-A:av begin ====

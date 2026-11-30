@@ -14,6 +14,8 @@
 #include "editor/WorkspaceLogic.h"     // ws::kTimelineGuidance
 #include "editor/BottomDock.h"
 #include "editor/EditorPrefs.h"
+#include "editor/undo/GuidIndex.h"
+#include "editor/undo/UndoSelectionBridge.h"   // 削除の Undo が選択を戻す橋（W2-A3 / BUG-32）
 #include "gui/FloatingGuard.h"   // フローティング窓の収容領域
 #include "ecs/Components.h"
 #include "editor/panels/ToolbarPanel.h"
@@ -100,8 +102,39 @@ static DirectX::XMFLOAT3 ScreenToWorldOnGroundPlane(
     return result;
 }
 
+// ── 削除の Undo が選択を戻す橋（W2-A3 / BUG-32）──
+namespace
+{
+// 今の選択を guid の配列にする（主選択が先頭。続きは選択リストの並びで主選択を除く）。guid が無ければ確定させる。
+void CaptureSelectionGuids(void* user, entt::registry& reg, std::vector<u64>& out)
+{
+    const auto* ctx = static_cast<const EditorContext*>(user);
+    auto push = [&](entt::entity e)
+    {
+        if (e == entt::null || !reg.valid(e)) return;
+        const u64 g = GuidIndex::Ensure(reg, e);
+        if (g != 0) out.push_back(g);
+    };
+    push(ctx->selectedEntity);
+    for (entt::entity e : ctx->selectedEntities)
+        if (e != ctx->selectedEntity) push(e);
+}
+// 解決できた選択を戻す。選択リストは「主選択が最後」の並び（AddToSelection と同じ）へ。
+void RestoreSelection(void* user, const std::vector<entt::entity>& primaryFirst)
+{
+    auto* ctx = static_cast<EditorContext*>(user);
+    ctx->ClearSelection();
+    for (size_t i = 1; i < primaryFirst.size(); ++i) ctx->AddToSelection(primaryFirst[i]);
+    ctx->AddToSelection(primaryFirst.front());
+}
+} // namespace
+
 EditorLayer::EditorLayer() = default;
-EditorLayer::~EditorLayer() { prefs::FlushNow(); }   // 保留中の設定（レイアウトなど）を確実に書く
+EditorLayer::~EditorLayer()
+{
+    GetUndoSelectionBridge().Uninstall(m_ctx);
+    prefs::FlushNow();   // 保留中の設定（レイアウトなど）を確実に書く
+}
 
 void EditorLayer::Initialize(EditorContext* ctx,
                              const std::string& assetsDir,
@@ -111,6 +144,7 @@ void EditorLayer::Initialize(EditorContext* ctx,
 {
     m_ctx = ctx;
     InstallUiUndoClock();   // 履歴の時刻（W2-A1。UndoSystem::Entries の tsMs）
+    GetUndoSelectionBridge().Install(&CaptureSelectionGuids, &RestoreSelection, m_ctx);   // 削除の Undo が選択を戻す（BUG-32）
 
     m_toolbar      = std::make_unique<ToolbarPanel>();
     m_hierarchy    = std::make_unique<HierarchyPanel>();
