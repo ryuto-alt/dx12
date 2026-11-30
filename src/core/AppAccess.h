@@ -169,7 +169,7 @@ struct AppAccess
     //   WaitUploadPendingOnDirect … フレームの先頭（Direct キューへこのフレームのコマンドを積む前）に呼ぶ。CF4 の本体は
     //                               `if (auto* ur = UploadRing::Active()) ur->WaitPendingOnDirect(*m_commandQueue);`（GPU 側の待ち。CPU は待たない）
     static void SetResidencyHigh(Application&, ID3D12Resource*) {}
-    static void WaitUploadPendingOnDirect(Application&) {}
+    static void WaitUploadPendingOnDirect(Application&);   // W2-CF4: 本体は ApplicationPipeline.cpp の lane-C:cf（RQ-C16 の宣言ごとの差し替え）
     // ==== lane-C end ====
 
     // ==== lane-C:cf begin ====

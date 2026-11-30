@@ -2067,6 +2067,13 @@ void AppAccess::BackendFrameTick(Application&)
 {
     VramBudgetFrameTick();
 }
+// CF4（RQ-C16）: Copy キューの転送を Direct キューが GPU 側で待つ（フレームの先頭。CPU は待たない）。
+//   同じ待ちは CommandQueue::ExecuteCommandList でも積まれる（フレーム中に読み込んだ分）。積み済みなら何もしない。
+void UploadRingWaitPendingOnDirect(CommandQueue& direct);   // graphics/UploadRing.cpp（C の所有ファイルへ include を足さないため宣言だけ）
+void AppAccess::WaitUploadPendingOnDirect(Application& app)
+{
+    if (app.m_commandQueue) UploadRingWaitPendingOnDirect(*app.m_commandQueue);
+}
 // ==== lane-C:cf end ====
 
 } // namespace dx12e

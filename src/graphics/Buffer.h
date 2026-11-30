@@ -95,6 +95,7 @@ private:
     u8* m_mappedData   = nullptr;
     u32 m_alignedSize  = 0;
     u32 m_frameCount   = 0;
+    u32 m_gpuUploadReserved = 0;   // W2-CF4: GPU Upload Heap（ReBAR）に置いたときの予約バイト数（0 = 通常の UPLOAD ヒープ）
 };
 
 } // namespace dx12e
