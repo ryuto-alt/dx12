@@ -193,11 +193,9 @@ try {
     const sNew2 = await bandStd("jit_new2");   // 順序の影響（カメラ・TAA の落ち着き）を見るための 2 回目
     results.push({ name: "horizon temporal std breakdown (record only)", stdNoGrid: sNone, stdMaskOnly: sMask, stdNewAgain: sNew2, pass: true });
     results.push({ name: "horizon band temporal std (record only)", stdNew: sNew, stdLegacy: sOld, ratio: sNew / Math.max(1e-9, sOld), note: "背景の揺れが支配するので記録のみ", pass: true });
-    // 合格: 旧の 50% 以下。ただし背景自身の揺れ（グリッド無し）が旧の 50% を超えるポーズでは 50% に届きようがないので、
-    // その場合は「グリッドが背景の揺れに足す分が 25% 以内（= グリッド由来のジッタが無い）」で代える。どちらで通ったかを記録する。
-    const floorBound = lNone * 1.25;
-    const rel50 = lNew <= 0.5 * lOld, aboveFloor = lNew <= floorBound;
-    results.push({ name: "line-pixel temporal std A/B (new <= 50% of legacy, or no jitter above the no-grid floor)", linePixels: lineIdx.length, stdNew: lNew, stdLegacy: lOld, stdNoGridFloor: lNone, ratio: lNew / Math.max(1e-9, lOld), passedBy: rel50 ? "50% of legacy" : aboveFloor ? "no-grid floor x1.25" : "none", pass: lineIdx.length > 0 && (rel50 || (aboveFloor && 0.5 * lOld < lNone)) });
+    // 合格: 旧の 50% 以下（厳密。fallback なし）。no-grid の値は記録のみ。
+    const rel50 = lNew <= 0.5 * lOld;
+    results.push({ name: "line-pixel temporal std A/B (new <= 50% of legacy)", linePixels: lineIdx.length, stdNew: lNew, stdLegacy: lOld, stdNoGridFloor: lNone, ratio: lNew / Math.max(1e-9, lOld), pass: lineIdx.length > 0 && rel50 });
     await conn.call("set_editor_camera", { release: true }, 30_000).catch(() => {});
   }
 
