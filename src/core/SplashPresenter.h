@@ -249,6 +249,7 @@ struct PresenterStatsEx
     double capHz = 0.0;
     double firstFrameMs = -1.0;      // Show から 1 枚目を載せるまで（起動時間の回帰の確認用）。取れなければ負
     double fontLoadMs = -1.0;        // W1-BD10: 書体をメモリから読む時間（増分の上限 5ms）。取れなければ負
+    const char* style = "rich";      // W2 BD-B8: この起動で通った絵の質（"rich" / "standard"。静的な文字列）。既定は rich
 };
 PresenterStatsEx GetPresenterStatsEx();
 // SplashScreen のスレッドが、終わりに CPU の値を渡す
@@ -260,6 +261,7 @@ void PublishPresenterChoice(PresenterKind kind, double capHz, int trailLines);
 void PublishMonitor(double sdrWhiteNits);
 void PublishFontLoadMs(double ms);
 void PublishFirstFrameMs(double ms);
+void PublishStyle(const char* styleName);   // 静的な文字列（"rich" / "standard"）
 void ResetPresenterStats();
 
 // ---------------------------------------------------------------- 表示器（Windows 依存）

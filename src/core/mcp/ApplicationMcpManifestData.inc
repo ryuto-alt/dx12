@@ -1846,6 +1846,17 @@ void FillGeneratedManifestRows(ManifestRows& o)
             P("mode", "enum", false, "off|subtle|standard|detailed", nullptr, nullptr, nullptr, "切 / 控えめ / 標準 / 詳細。"),
             P("avSyncDelayMs", "number", false, nullptr, nullptr, nullptr, "25", "音を遅らせる量（ms）。0〜60。"),
         })});
+    o.push_back({"get_splash_style", M("起動画面の絵の質(rich / standard)を返す。rich = 質感の上乗せ層(ベゼルのヘアラインの鏡面・カバーガラス・指針の影・刻印・層ごとの視差。既定) / standard = 従来の絵(質感の層を通らない)。--splash-style・UNO_SPLASH_STYLE があればそれが優先した実効の値。読み取り専用。",
+        "get splash style 起動画面 質感 rich standard",
+        "editor", "", "", McpEffect::Read, "any", 8000, true, false,
+        "none", "", {
+        })});
+    o.push_back({"set_splash_style", M("起動画面の絵の質(rich / standard)を保存する(エディタ状態ファイル %APPDATA%/DX12Engine/editor_state.json の splashStyle。他のキーは保つ)。次の起動から効く。",
+        "set splash style 起動画面 質感 rich standard 切替",
+        "editor", "", "", McpEffect::WriteSetting, "any", 8000, true, false,
+        "none", "", {
+            P("style", "enum", true, "rich|standard", nullptr, nullptr, nullptr, "起動画面の絵の質。"),
+        })});
     // ==== lane-B:bs end ====
     // ==== lane-C begin ====
     o.push_back({"get_quality_preset", M("現在の品質プリセット(low/medium/high/epic/cinematic)と、その予算(目標 fps・出力解像度・p95/p99・VFX の放出倍率と最大粒子数)を返す。plan(今の DXR / DLSS で入る構成と縮退)と、シーンが選択中のプリセットと一致しているか(matchesScene)も返す。読み取り専用。",

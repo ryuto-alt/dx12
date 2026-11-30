@@ -144,6 +144,15 @@ public:
     // 直近に静的な層を焼き直した回数（キャッシュが効いているかのテスト用）
     unsigned StaticBakeCount() const;
 
+    // ---- 質感の上乗せ層「リッチ」（W2 BD-B8。SplashMaterialLayer.h）。既定は false（標準）で、true にしない限りこの層は 1 命令も通らない。最初の Render の前に呼ぶ。
+    void SetRich(bool rich);
+    bool IsRich() const;
+    bool MaterialReady() const;                // リッチで、素材と効果のグラフが作れている
+    unsigned MaterialGraphBuilds() const;      // 効果のグラフを作った回数（Init と DPI の変更のときだけ増える。毎フレームは増えない）
+    // HDR（FP16）: 鏡面は 8bit の絵へは描かず、DrawHdrSpecular が scRGB のターゲットへ SDR の白レベルを超えて足す（上限 peakScRgb）。
+    void SetHdrSpecular(bool on, float peakScRgb);
+    void DrawHdrSpecular();                    // 現在のターゲット（FP16 のバックバッファ）の BeginDraw ～ EndDraw の中で呼ぶ
+
 private:
     struct Impl;
     std::unique_ptr<Impl> p_;
@@ -187,7 +196,13 @@ public:
     // （D3D11 のフリップモデルはランタイムがバッファ 0 を回す）。ResizeBuffers の前に必ず解放する。
     // hdr: R16G16B16A16_FLOAT + scRGB（G10_NONE_P709）。SDR の絵は sdrWhiteScale（= SDR の白レベル nit / 80）を掛けて載せる。
     // 失敗は false（LastError）。成功後の CopyPixels は使えない。
-    bool BindSwapChain(bool hdr, float sdrWhiteScale);
+    // specularPeakScRgb: 「リッチ」の鏡面の上限（scRGB。HdrSpecularPeakScRgb = min(MaxLuminance, 300nit)/80）。0 なら 300nit。
+    bool BindSwapChain(bool hdr, float sdrWhiteScale, float specularPeakScRgb = 0.f);
+    // 「リッチ」（W2 BD-B8）。既定は標準（質感の層を通らない）。Init の後、最初の Draw の前に呼ぶ。
+    void SetRich(bool rich);
+    bool IsRich() const;
+    bool MaterialReady() const;
+    unsigned MaterialGraphBuilds() const;
     bool HasSwapChain() const;
     bool IsHdr() const;
     IUnknown* SwapChain() const;                // IDCompositionVisual::SetContent へ渡す

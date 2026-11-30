@@ -6,6 +6,8 @@
 #include <string_view>
 #include <vector>
 
+#include "core/SplashControl.h"
+
 namespace dx12e::splash
 {
 
@@ -37,6 +39,11 @@ float MonitorDpiScale(void* hmonitor);
 bool ParseGaugeStyle(std::wstring_view commandLine, std::wstring_view envValue);
 // 実プロセスの値で上を呼ぶ。
 bool UseGaugeStyle();
+// 絵の質（W2 BD-B8）: 「--splash-style rich|standard」（コマンドライン）> 環境変数 UNO_SPLASH_STYLE の rich|standard の順で決める純関数。
+// どちらも指定が無ければ false（out は変えない）。classic / gauge は質の指定ではないので無視する。
+bool ParseSplashStyleOverride(std::wstring_view commandLine, std::wstring_view envValue, SplashStyle& out);
+// 実プロセスの値で上を呼び、無ければ saved（設定ファイルの値。呼ぶ側が読む）、それも無ければ Rich（オーナーの決定）。
+SplashStyle ResolveSplashStyle(bool haveSaved, SplashStyle saved);
 // Reduce Motion（SPI_GETCLIENTAREAANIMATION が FALSE）。UNO_SPLASH_REDUCE_MOTION=1 でも有効（検証用）。
 bool ReduceMotionRequested();
 // 起動画面の書体（Uno Splash Mono）のパス。assetsRoot = <assets>。無ければ空。
