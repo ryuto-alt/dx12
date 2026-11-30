@@ -7,6 +7,7 @@
 #include "scene/PostV2Fields.h"
 #include "scene/ScenePartition.h"   // シーンの分割保存（§4.3）
 #include "scene/Scene.h"
+#include "scene/SceneSettingsV2.h"                  // W2-C2: V2 の欄（settingsV2）
 #include "scene/SceneShadingSerializerLaneC.h"   // W1-FU-E-27: shading V2 / LS-02a の欄（lane-C サイドカー）
 #include "ecs/Components.h"
 #include "physics/ColliderShape.h"         // ConvexHullCollider の頂点の間引き（collider::ReduceHullPoints。ヘッダのみ）
@@ -1507,6 +1508,7 @@ static json BuildSceneJson(const Scene& scene, const std::string& assetsDir, boo
             {"extendBeyondRange", vf.extendBeyondRange},
         };
     }
+    SaveSceneSettingsV2(scene, root);   // W2-C2
 
     // デカールアトラス（assets 相対の 1 枚）。空のときは書かない＝旧シーンと差分ゼロ。
     if (!scene.GetDecalAtlasPath().empty())
@@ -2581,6 +2583,7 @@ static bool ApplySceneJson(Scene& scene, json& root, const std::string& assetsDi
     catch (const json::exception& e) { Logger::Warn("volumetricFog 設定をスキップしました（型不正）: {}", e.what()); }
     try { LoadRtSettings(scene, root); }
     catch (const json::exception& e) { Logger::Warn("raytracing 設定をスキップしました（型不正）: {}", e.what()); }
+    LoadSceneSettingsV2(scene, root);   // W2-C2（V1 の各設定は構造体を作り直すので、必ずその後ろ）
     try { LoadGiSettings(scene, root); }
     catch (const json::exception& e) { Logger::Warn("gi 設定をスキップしました（型不正）: {}", e.what()); }
     try { LoadVirtualGeometrySettings(scene, root); }

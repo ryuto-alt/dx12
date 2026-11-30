@@ -1503,6 +1503,15 @@ if(TARGET Scene)
         target_compile_definitions(SceneShadingPersistTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME SceneShadingPersistTests COMMAND SceneShadingPersistTests)
+    # W2-C2: settingsV2（SceneSettingsV2Fields.h の表）の全欄の往復・既定は書かない・旧シーンは V1・丸め。GPU 不要。
+    add_executable(SceneSettingsV2Tests scene_settings_v2_test.cpp)
+    target_link_libraries(SceneSettingsV2Tests PRIVATE Core Graphics Renderer Resource Animation ECS Audio Input Hardware Terrain Nav AI Scene Scripting Physics Network Gui Ui Editor ProjectLib)
+    target_include_directories(SceneSettingsV2Tests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(SceneSettingsV2Tests PRIVATE ${DX12_COMPILE_OPTIONS} /utf-8)
+        target_compile_definitions(SceneSettingsV2Tests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME SceneSettingsV2Tests COMMAND SceneSettingsV2Tests)
 endif()
 # C4: ルックデブの純関数テスト（node --test）と、gen_scenes.mjs の出力が assets/scenes と一致するかの確認。
 # node が無い環境は黙って省かず、必ず失敗するテストとして登録する（cmake -E false は終了コード 1）。
