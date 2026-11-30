@@ -1776,6 +1776,15 @@ void FillGeneratedManifestRows(ManifestRows& o)
             P("name", "string", false, nullptr, nullptr, nullptr, nullptr, "エンティティ名(完全一致)。"),
             P("resume", "bool", false, nullptr, nullptr, nullptr, "false", "true で seek 後も再生を続ける。既定は止める。"),
         })});
+    o.push_back({"vfx_probe", M("UnoFX の粒子の位置・速度・flags(bit0=resting, bit1=collided)を読み戻して返す。読み取り専用。vfx_seek のたびに自動で記録され、数フレーム後に読める(未記録なら要求を積んで ready:false)。深度の衝突の検証用。",
+        "vfx probe 粒子 位置 速度 衝突 collided resting 読み戻し 深度 seek",
+        "vfx", "", "", McpEffect::Read, "any", 8000, true, false,
+        "none", "", {
+            P("entity", "entityRef", false, nullptr, nullptr, nullptr, nullptr, "エンティティ id(int)。name と排他。両方省略で全インスタンス。"),
+            P("name", "string", false, nullptr, nullptr, nullptr, nullptr, "エンティティ名(完全一致)。"),
+            P("emitter", "int", false, nullptr, "0", "7", nullptr, "エミッターの番号。省略で全部。"),
+            P("maxCount", "int", false, nullptr, "1", "16384", "4096", "返す粒子の最大数(インスタンスごと)。数え上げ(alive / collided / resting)は全粒子ぶん。"),
+        })});
     o.push_back({"vfx_stats", M("UnoFX の状態(プールの使用量・インスタンスごとの放出数と生存数(数フレーム遅れ)・時刻・停止中か・VRAM・GPU 初期化の失敗(gpuFailed / lastError))を返す。読み取り専用。",
         "vfx stats 粒子数 生存数 VRAM 状態",
         "vfx", "", "", McpEffect::Read, "any", 8000, true, false,
