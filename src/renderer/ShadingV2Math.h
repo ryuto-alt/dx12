@@ -190,11 +190,12 @@ inline float VisSmithCorrelated(float NoL, float NoV, float alpha)
     return 0.5f / std::max(gv + gl, 1.0e-5f);
 }
 
-inline float DGgx(float NoH, float alpha)
+// GGX の D（HLSL の UnoV2D）。分母の下限 1e-7 は V1 と同じ（小さい alpha の針の頂点を a2/1e-7 で頭打ち）。球光 / 太陽の円盤は gain = (alpha/alpha')^2 を掛けるので下限も gain 倍に縮める。
+inline float DGgx(float NoH, float alpha, float gain = 1.0f)
 {
     const float a2 = alpha * alpha;
     const float d = NoH * NoH * (a2 - 1.0f) + 1.0f;
-    return a2 / std::max(3.14159265f * d * d, 1.0e-7f);
+    return a2 / std::max(3.14159265f * d * d, 1.0e-7f * gain);
 }
 
 inline float AnalyticA(float mu, float roughness);   // 下で定義（BuildLutV2 の行 64 が使う）
@@ -340,6 +341,14 @@ inline float EonDiffuse(float rho, float r, float NoV, float NoL, float LoV)
     const float rhoMs = rho * rho * Ea / std::max(1.0f - rho * (1.0f - Ea), 1.0e-4f);
     const float fms = rhoMs * (1.0f - Eo) * (1.0f - Ei) / std::max(1.0f - Ea, 1.0e-4f);
     return (rho * fss + fms) * 0.31830988618f;
+}
+
+// ---- 幾何法線の面より下の光を当てない（地平線の漏れ。HLSL の UnoV2GeoTerminator）-----------------------------
+//   NgoL = dot(幾何法線, 光の向き)。-0.05 以下で 0、+0.05 以上で 1（その間は線形）。強さ k は 1 + k (g - 1)（k = 0 で恒等）。
+inline float GeoTerminator(float NgoL, float k)
+{
+    const float g = std::clamp((NgoL + 0.05f) * 10.0f, 0.0f, 1.0f);
+    return std::clamp(1.0f + k * (g - 1.0f), 0.0f, 1.0f);
 }
 
 // ---- 球光（Karis 2013 の representative point）と太陽の円盤 --------------------------------------------

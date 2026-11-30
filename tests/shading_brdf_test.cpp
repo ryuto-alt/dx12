@@ -755,6 +755,16 @@ void Test_V2LightShapes()
     //   （代表点が球面上へ動ける範囲 = centerToRay のクランプが半径 r）。この範囲 = 角半径 asin(r/d) が (e) の直径の理論値。
     const double d = 2.0, rad = 0.2;
     CHECK_MSG(std::fabs(std::asin(rad / d) - std::atan(rad / std::sqrt(d * d - rad * rad))) < 1e-9, "asin(r/d) = atan(r/sqrt(d^2-r^2))");
+    // 地平線の漏れ: 幾何法線の面より下の光（NgoL <= -0.05）は 0、面の上（>= 0.05）は 1、k = 0 は恒等
+    CHECK_MSG(sv2::GeoTerminator(-0.06f, 1.0f) == 0.0f && sv2::GeoTerminator(0.06f, 1.0f) == 1.0f, "GeoTerminator の両端");
+    CHECK_MSG(sv2::GeoTerminator(-0.5f, 0.0f) == 1.0f, "GeoTerminator k=0 は恒等");
+    CHECK_MSG(std::fabs(sv2::GeoTerminator(0.0f, 1.0f) - 0.5f) < 1e-6f && std::fabs(sv2::GeoTerminator(0.0f, 0.5f) - 0.75f) < 1e-6f, "GeoTerminator の中間と強さ");
+    // 球光 / 太陽の円盤のとき D の分母の下限も gain 倍に縮める（頂点が潰れない）: alpha = 0.0025、alpha' = 0.0692 で D · gain は 60 以上、gain = 1 は V1 の頭打ち（a2 / 1e-7 = 62.5）
+    {
+        const float al = 0.0025f, alP = sv2::SphereLightAlphaPrime(al, 0.2f, 1.0f), g = sv2::SpecNormalization(al, alP);
+        CHECK_MSG(sv2::DGgx(1.0f, al, g) * g >= 60.0f, "球光の像の頂点 D*gain >= 60: %.2f", sv2::DGgx(1.0f, al, g) * g);
+        CHECK_MSG(std::fabs(sv2::DGgx(1.0f, al) - 62.5f) < 0.5f, "点光源の D は V1 と同じ頭打ち 62.5: %.2f", sv2::DGgx(1.0f, al));
+    }
     // ShadingSettings -> フラグ
     dx12e::ShadingSettings s;
     CHECK_MSG(sv2::PackBrdfFlags(s) == 0u, "V1（shadingRevision=1）は BRDF v2 のフラグ 0");

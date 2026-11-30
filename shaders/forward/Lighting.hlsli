@@ -449,6 +449,9 @@ struct UnoBrdfCtx
     uint   v2Brdf;
     float3 v2EFo;         // 視線側の鏡面層の方向アルベド E_F(mu_o)（LUT v2 から）
     float3 v2EFavg;       // E_F,avg = F0 A_avg + F90 B_avg
+    // W2-C9: 幾何法線の面より下の光を当てない（地平線の漏れ。強さ 0 = 何もしない）
+    float3 v2Ng;          // 視線側へ向けた幾何法線
+    float  v2GeoK;
 #endif
 };
 
@@ -467,8 +470,8 @@ UnoBrdfCtx UnoBrdfCtxDefault(float3 albedo, float3 F0, float metallic, float rou
 
 #ifdef UNO_SHADING_V2
 // W2-C9: BRDF v2 の 1 灯ぶん。式は BrdfV2.hlsli（ここは呼び出しと、拡張（異方性 / シーン / コート）の重ね方だけ）。
-//   L = 拡散の向き（光源の中心）/ Ls = 鏡面の向き（球光 / 太陽の円盤は反射ベクトルに最も近い点。点光源は L と同じ）/ alphaS = 鏡面の D の alpha（広げた alpha'）/ specGain = 正規化 (alpha/alpha')^2。
-float3 UnoShadePunctualCtxV2(float3 N, float3 V, float3 L, float3 Ls, float alphaS, float specGain, float3 radiance, UnoBrdfCtx c)
+//   L = 拡散の向き（光源の中心）/ Ls = 鏡面の向き（球光 / 太陽の円盤は反射ベクトルに最も近い点。点光源は L と同じ）/ specGain = 正規化 (alpha/alpha')^2（点光源は 1）。
+float3 UnoShadePunctualCtxV2(float3 N, float3 V, float3 L, float3 Ls, float specGain, float3 radiance, UnoBrdfCtx c)
 {
     const float NdotV  = max(dot(N, V), 0.001);
     const float NdotL  = max(dot(N, L), 0.0);
@@ -494,7 +497,7 @@ float3 UnoShadePunctualCtxV2(float3 N, float3 V, float3 L, float3 Ls, float alph
     else
     {
         const float3 F = UnoBxFresnel(c.F0, c.F90, VoHs);
-        const float3 spec = UnoV2Specular(NdotV, NdotLs, max(dot(N, Hs), 0.0), F, alpha, alphaS, specGain, c.v2Brdf);
+        const float3 spec = UnoV2Specular(NdotV, NdotLs, max(dot(N, Hs), 0.0), F, alpha, specGain, c.v2Brdf);
         o = UnoV2Diffuse(NdotV, NdotL, dot(L, V), VoHd, c.albedo, c.F0, c.F90, c.metallic, c.roughness, c.v2EFo, c.v2EFavg, c.v2Brdf) * NdotL
           + spec * c.msComp * NdotLs;
     }
@@ -524,7 +527,7 @@ float3 UnoShadePunctualCtx(float3 N, float3 V, float3 L, float3 radiance, UnoBrd
 {
 #ifdef UNO_SHADING_V2
     [branch] if (c.v2Brdf != 0u)
-        return UnoShadePunctualCtxV2(N, V, L, L, c.roughness * c.roughness, 1.0, radiance, c);
+        return UnoShadePunctualCtxV2(N, V, L, L, 1.0, radiance, c);
 #endif
     [branch] if (c.flags == 0u)
         return ShadePunctualMS(N, V, L, radiance, c.albedo, c.F0, c.metallic, c.roughness, c.msComp);
@@ -677,13 +680,15 @@ float3 AccumulatePunctualLightsCtx(float3 N, float3 V, float3 worldPos, UnoBrdfC
 #ifdef UNO_SHADING_V2
         [branch] if (bc.v2MicroK > 0.0)
             radiance *= UnoV2MicroShadow(dot(N, Ldir), bc.v2Ao, bc.v2MicroK);
+        [branch] if (bc.v2GeoK > 0.0)
+            radiance *= UnoV2GeoTerminator(dot(bc.v2Ng, Ldir), bc.v2GeoK);
         // W2-C9: 球光（sourceRadius = L._pad）。鏡面の向きを反射ベクトルに最も近い球上の点へ、alpha' = saturate(alpha + r/(3d))、(alpha/alpha')^2 で正規化。拡散は点光源のまま。
         [branch] if ((bc.v2Brdf & UNO_BRDF2_SPHERE) != 0u && L._pad > 0.0)
         {
             const float alphaV2 = bc.roughness * bc.roughness;
             const float alphaP  = UnoV2SphereAlphaPrime(alphaV2, L._pad, dist);
             const float gainV2  = (alphaV2 / max(alphaP, 1.0e-4)) * (alphaV2 / max(alphaP, 1.0e-4));
-            Lo += UnoShadePunctualCtxV2(N, V, Ldir, UnoV2SphereRepDir(d, reflect(-V, N), L._pad), alphaP, gainV2, radiance, bc);
+            Lo += UnoShadePunctualCtxV2(N, V, Ldir, UnoV2SphereRepDir(d, reflect(-V, N), L._pad), gainV2, radiance, bc);
             continue;
         }
 #endif

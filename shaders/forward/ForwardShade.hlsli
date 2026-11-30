@@ -335,6 +335,16 @@ float3 UnoShadeLighting(UnoSurface s, float3 normalWS, UnoShadeInput si)
     bc.v2MicroK = ((v2Flags & UNO_V2_FLAG_MICRO_SHADOW) != 0u) ? _clusterReserved[2].y : 0.0;
     [branch] if (bc.v2MicroK > 0.0)
         shadow *= UnoV2MicroShadow(dot(N, L), v2Ao, bc.v2MicroK);
+    // W2-C9（W1-C5 の持ち越し。地平線の漏れ）: 幾何法線の面より下にある光は、法線マップで曲げた法線が光へ向いていても当てない（太陽 + ローカル光）。
+    //   強さは horizonK（地平線オクルージョンのスイッチと同じ）。BrdfV2.hlsli の UnoV2GeoTerminator。
+    {
+        float3 NgDirect = normalize(si.worldNormal);
+        if (dot(NgDirect, N) < 0.0) NgDirect = -NgDirect;
+        bc.v2Ng   = NgDirect;
+        bc.v2GeoK = ((v2Flags & UNO_V2_FLAG_HORIZON_OCC) != 0u) ? _clusterReserved[2].z : 0.0;
+        [branch] if (bc.v2GeoK > 0.0)
+            shadow *= UnoV2GeoTerminator(dot(NgDirect, L), bc.v2GeoK);
+    }
 #endif
 
     // Directional Light（影付き）
@@ -348,7 +358,7 @@ float3 UnoShadeLighting(UnoSurface s, float3 normalWS, UnoShadeInput si)
         const float alphaS = saturate(alphaV + sinT / 3.0);
         const float gainS  = (alphaV / max(alphaS, 1.0e-4)) * (alphaV / max(alphaS, 1.0e-4));
         const float3 Ls    = UnoV2SunDiskDir(L, reflect(-V, N), sqrt(saturate(1.0 - sinT * sinT)), sinT);
-        Lo = UnoShadePunctualCtxV2(N, V, L, Ls, alphaS, gainS, lightColor * shadow, bc);
+        Lo = UnoShadePunctualCtxV2(N, V, L, Ls, gainS, lightColor * shadow, bc);
     }
     else
         Lo = UnoShadePunctualCtx(N, V, L, lightColor * shadow, bc);

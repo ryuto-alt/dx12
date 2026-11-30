@@ -364,7 +364,7 @@ float3 PtEvalBrdfCos(float3 N, float3 V, float3 L, PtSurf s)
 #ifdef PT_BRDF_V2
     // 相関型 Smith の鏡面（等方）+ EON の拡散 + 対称の層の合成。式は BrdfV2.hlsli（フォワードの UnoShadePunctualCtxV2 と同じ）
     if ((s.flags & UNO_EXT_ANISO) == 0u)
-        spec = UnoV2Specular(NdotV, NdotL, NdotH, F, s.roughness * s.roughness, s.roughness * s.roughness, 1.0, PT_BRDF2_FLAGS);
+        spec = UnoV2Specular(NdotV, NdotL, NdotH, F, s.roughness * s.roughness, 1.0, PT_BRDF2_FLAGS);
     float3 col = UnoV2Diffuse(NdotV, NdotL, dot(L, V), VdotH, s.albedo, s.F0, s.F90, s.metallic, s.roughness, s.v2EFo, s.v2EFavg, PT_BRDF2_FLAGS)
                + spec * s.msComp;
 #else

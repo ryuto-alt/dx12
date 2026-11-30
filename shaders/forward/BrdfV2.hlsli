@@ -44,6 +44,14 @@ float UnoV2HorizonOcclusion(float rDotNg, float k)
     return h * h;
 }
 
+// 幾何法線の面より下にある光を当てない（地平線の漏れ。W2-C9）。NgoL = dot(幾何法線, 光の向き)。-0.05 以下で 0、+0.05 以上で 1（その間は線形）。
+//   法線マップで曲げたシェーディング法線が光へ向いていても、本当の面は光に背を向けている画素に光が出るのを防ぐ。強さ k は 1 + k (g - 1)（k = 0 で恒等）。
+float UnoV2GeoTerminator(float NgoL, float k)
+{
+    const float g = saturate((NgoL + 0.05) * 10.0);
+    return saturate(1.0 + k * (g - 1.0));
+}
+
 // 球面キャップの重なり（Oat & Sander 2007）。cosCap = キャップの半角の cos、cosDistance = 中心どうしの角度の cos。
 float UnoV2CapsIntersection(float cosCap1, float cosCap2, float cosDistance)
 {
@@ -107,11 +115,13 @@ float UnoV2Vis(float NoL, float NoV, float alpha)
     const float gl = NoV * sqrt(NoL * NoL * (1.0 - a2) + a2);
     return 0.5 / max(gv + gl, 1.0e-5);
 }
-float UnoV2D(float NoH, float alpha)
+// GGX の D。分母の下限 1e-7 は V1 と同じ（alpha が小さい面の点光源の針の頂点を a2 / 1e-7 で頭打ちにする）。球光 / 太陽の円盤は gain = (alpha/alpha')^2 を後で掛けるので、
+//   下限も gain 倍に縮める（D · gain の頭打ちが a2 / 1e-7 のまま = 広がった像の頂点が潰れない。gain = 1 なら V1 と同じ式）。
+float UnoV2D(float NoH, float alpha, float gain)
 {
     const float a2 = alpha * alpha;
     const float d = NoH * NoH * (a2 - 1.0) + 1.0;
-    return a2 / max(3.14159265 * d * d, 1.0e-7);
+    return a2 / max(3.14159265 * d * d, 1.0e-7 * gain);
 }
 
 // 光ごとの E_F(mu_i) 用の A, B の解析近似（tools/shading/brdf_v2_fit.py。mu と roughness 0.04..1 の有理式。LUT を引かない）。
@@ -187,8 +197,8 @@ float3 UnoV2Diffuse(float NoV, float NoL, float LoV, float VoH, float3 albedo, f
     const float3 fd = ((flags & UNO_BRDF2_EON) != 0u) ? UnoV2EonDiffuse(albedo, roughness, NoV, NoL, LoV) : albedo * 0.31830988618;
     return kD * fd;
 }
-// 鏡面: D · V · F。alphaD = D に使う alpha（球光 / 太陽の円盤は広げた alpha'）、gain = 正規化 (alpha/alpha')^2 × マルチスキャッタの補償。
-float3 UnoV2Specular(float NoV, float NoL, float NoH, float3 F, float alpha, float alphaD, float gain, uint flags)
+// 鏡面: D · V · F · gain。D は本来の alpha で評価する（球光 / 太陽の円盤は NoH を代表点の向きで取り、広がった alpha' は gain = (alpha/alpha')^2 の正規化だけに使う。Karis 2013 の式 (10)(14)）。
+float3 UnoV2Specular(float NoV, float NoL, float NoH, float3 F, float alpha, float gain, uint flags)
 {
     float vis;
     [branch] if ((flags & UNO_BRDF2_CORRELATED) != 0u)
@@ -198,7 +208,7 @@ float3 UnoV2Specular(float NoV, float NoL, float NoH, float3 F, float alpha, flo
         const float k = (sqrt(alpha) + 1.0) * (sqrt(alpha) + 1.0) / 8.0;   // V1 の分離型 G（BrdfExt.hlsli の UnoBxG1）と同じ
         vis = (NoV / (NoV * (1.0 - k) + k)) * (NoL / (NoL * (1.0 - k) + k)) / (4.0 * NoV * NoL + 0.0001);
     }
-    return UnoV2D(NoH, alphaD) * vis * F * gain;
+    return UnoV2D(NoH, alpha, gain) * vis * F * gain;
 }
 
 // ---- VNDF（球冠。Dupuy and Benyoub 2023）: PT_BRDF_V2 の等方 GGX の鏡面葉の半ベクトル（局所座標。z = 法線）----------------------
