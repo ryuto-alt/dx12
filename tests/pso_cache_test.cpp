@@ -43,23 +43,39 @@ static ComPtr<ID3DBlob> Compile(const char* src, const char* entry, const char* 
 struct Fixture
 {
     ComPtr<ID3D12Device1> dev;
+    ComPtr<ID3D12InfoQueue> iq;
+    bool debugLayer = false;
     ComPtr<ID3D12RootSignature> rs;
+    ComPtr<ID3D12RootSignature> rsUntagged;   // RootSignature::Initialize 以外で作った RS（blob のハッシュが付かない）
     ComPtr<ID3DBlob> vs, ps, vs2;
     std::vector<u8> vsCopy;   // 同じ中身の別のメモリ
     D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
 
     bool Init()
     {
+        {
+            ComPtr<ID3D12Debug> dbg;   // デバッグレイヤー（無い環境では素通し）。ライブラリの誤用は InfoQueue のエラーになる
+            if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&dbg)))) { dbg->EnableDebugLayer(); debugLayer = true; }
+        }
         ComPtr<ID3D12Device> d;
         if (FAILED(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&d)))) return false;
         d.As(&dev);
         if (!dev) return false;
+        dev.As(&iq);
         D3D12_ROOT_SIGNATURE_DESC rd{};
         rd.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
         ComPtr<ID3DBlob> blob, err;
         if (FAILED(D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err))) return false;
         if (FAILED(dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&rs)))) return false;
         PsoCacheTagRootSignature(rs.Get(), blob->GetBufferPointer(), blob->GetBufferSize());
+        {
+            // 同じ blob だとランタイムが同じ RS を返しうる（タグも共有）ので、別の blob（フラグ違い）で作る
+            D3D12_ROOT_SIGNATURE_DESC rd2 = rd;
+            rd2.Flags |= D3D12_ROOT_SIGNATURE_FLAG_DENY_HULL_SHADER_ROOT_ACCESS;
+            ComPtr<ID3DBlob> blob2, err2;
+            if (FAILED(D3D12SerializeRootSignature(&rd2, D3D_ROOT_SIGNATURE_VERSION_1, &blob2, &err2))) return false;
+            if (FAILED(dev->CreateRootSignature(0, blob2->GetBufferPointer(), blob2->GetBufferSize(), IID_PPV_ARGS(&rsUntagged)))) return false;
+        }
         vs = Compile("float4 main(float3 p:POSITION):SV_Position{return float4(p,1);}", "main", "vs_5_0");
         vs2 = Compile("float4 main(float3 p:POSITION):SV_Position{return float4(p*2,1);}", "main", "vs_5_0");
         ps = Compile("float4 main():SV_Target{return float4(1,0,0,1);}", "main", "ps_5_0");
@@ -225,6 +241,23 @@ static void Prewarm(Fixture& f)
     CHECK(q, "非同期の先作り中に要っても返る");
 }
 
+// RS のハッシュが付いていない PSO は、ライブラリを通さず素通しで作る（鍵に RS が入らないので、保存も引きもしない）。
+static void Untagged(Fixture& f)
+{
+    const auto file = TempFile("untagged.plib");
+    std::filesystem::remove(file);
+    PsoCache c;
+    if (!c.OpenFile(f.dev.Get(), file, PsoCache::QueryAdapterKey(f.dev.Get()))) { std::printf("SKIP: untagged（ライブラリ非対応）\n"); return; }
+    f.MakeDesc(f.vs.Get());
+    f.desc.pRootSignature = f.rsUntagged.Get();
+    CHECK(PsoCacheRootSignatureHash(f.rsUntagged.Get()) == 0, "未タグの RS のハッシュは 0");
+    auto a = c.CreateGraphics(f.desc, "u");
+    auto b = c.CreateGraphics(f.desc, "u");
+    CHECK(a && b, "未タグの RS でも PSO は作れる");
+    CHECK(c.Stats().hits == 0 && c.Stats().entries == 0, "未タグはライブラリへ入れない / 引かない（hits=%llu）", static_cast<unsigned long long>(c.Stats().hits));
+    f.MakeDesc(f.vs.Get());
+}
+
 // --bench: ドライバのキャッシュが冷えた状態の PSO 作成を、直列と並列で比べる（ctest では走らない）。
 //   ドライバのキャッシュのフォルダは消さない。代わりに「毎回違う定数を埋めたシェーダ」を使い、ドライバが初めて見るバイトコードにする。
 static void Bench(Fixture& f)
@@ -284,6 +317,24 @@ int main(int argc, char** argv)
     RoundTrip(f);
     Corruption(f);
     Prewarm(f);
+    Untagged(f);
+    if (f.iq)
+    {
+        const UINT64 n = f.iq->GetNumStoredMessagesAllowedByRetrievalFilter();
+        int errs = 0;
+        for (UINT64 i = 0; i < n; ++i)
+        {
+            SIZE_T len = 0;
+            if (FAILED(f.iq->GetMessage(i, nullptr, &len))) continue;
+            std::vector<char> buf(len);
+            auto* m = reinterpret_cast<D3D12_MESSAGE*>(buf.data());
+            if (FAILED(f.iq->GetMessage(i, m, &len))) continue;
+            if (m->Severity == D3D12_MESSAGE_SEVERITY_ERROR || m->Severity == D3D12_MESSAGE_SEVERITY_CORRUPTION)
+            { ++errs; std::printf("D3D12 %s\n", m->pDescription); }
+        }
+        CHECK(errs == 0, "デバッグレイヤーのエラー 0 件（%d 件）", errs);
+        std::printf("debugLayer=%d messages=%llu errors=%d\n", f.debugLayer ? 1 : 0, static_cast<unsigned long long>(n), errs);
+    }
     if (g_fail) { std::printf("PsoCacheTests: %d 件失敗\n", g_fail); return 1; }
     std::printf("PsoCacheTests: OK\n");
     return 0;

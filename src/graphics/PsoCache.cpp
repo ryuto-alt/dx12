@@ -395,7 +395,9 @@ ComPtr<ID3D12PipelineState> PsoCache::CreateGraphics(const D3D12_GRAPHICS_PIPELI
     (void)debugName;
     ComPtr<ID3D12PipelineState> pso;
     const u64 key = HashGraphics(desc);
-    if (!m_userDisabled)
+    // RS が RootSignature::Initialize 以外で作られ blob のハッシュが付いていない＝鍵に RS が入らない: ライブラリを使わない（素通し）
+    const bool keyable = PsoCacheRootSignatureHash(desc.pRootSignature) != 0;
+    if (!m_userDisabled && keyable)
     {
         WaitForInflight(key);
         std::lock_guard<std::mutex> lk(m_mu);
@@ -417,7 +419,8 @@ ComPtr<ID3D12PipelineState> PsoCache::CreateGraphics(const D3D12_GRAPHICS_PIPELI
                 m_hits.fetch_add(1);
                 return pso;
             }
-            pso.Reset();   // 版違い等で引けない: 作り直す（ライブラリは既に持っている名前なので Store はしない）
+            pso.Reset();   // 版違い等で引けない: 作り直す。古い名前は上書きできないので鍵から外し、保存時にファイルごと捨てる
+            m_keys.erase(key); m_staleLib.store(true);
         }
     }
     const auto t0 = Clock::now();
@@ -430,7 +433,7 @@ ComPtr<ID3D12PipelineState> PsoCache::CreateGraphics(const D3D12_GRAPHICS_PIPELI
     m_createUs.fetch_add(UsSince(t0));
     m_misses.fetch_add(1);
     ThrowIfFailed(hr);
-    if (!m_userDisabled) Remember(key, pso.Get());
+    if (!m_userDisabled && keyable) Remember(key, pso.Get());
     return pso;
 }
 
@@ -439,7 +442,8 @@ ComPtr<ID3D12PipelineState> PsoCache::CreateCompute(const D3D12_COMPUTE_PIPELINE
     (void)debugName;
     ComPtr<ID3D12PipelineState> pso;
     const u64 key = HashCompute(desc);
-    if (!m_userDisabled)
+    const bool keyable = PsoCacheRootSignatureHash(desc.pRootSignature) != 0;
+    if (!m_userDisabled && keyable)
     {
         WaitForInflight(key);
         std::lock_guard<std::mutex> lk(m_mu);
@@ -462,6 +466,7 @@ ComPtr<ID3D12PipelineState> PsoCache::CreateCompute(const D3D12_COMPUTE_PIPELINE
                 return pso;
             }
             pso.Reset();
+            m_keys.erase(key); m_staleLib.store(true);
         }
     }
     const auto t0 = Clock::now();
@@ -470,7 +475,7 @@ ComPtr<ID3D12PipelineState> PsoCache::CreateCompute(const D3D12_COMPUTE_PIPELINE
     m_createUs.fetch_add(UsSince(t0));
     m_misses.fetch_add(1);
     ThrowIfFailed(hr);
-    if (!m_userDisabled) Remember(key, pso.Get());
+    if (!m_userDisabled && keyable) Remember(key, pso.Get());
     return pso;
 }
 
@@ -566,6 +571,7 @@ void PsoCache::Prewarm(std::vector<PrewarmJob> jobs)
         for (auto& j : jobs)
         {
             BindJobPointers(j);
+            if (PsoCacheRootSignatureHash(j.rs.Get()) == 0) continue;   // 鍵に RS が入らない
             const u64 key = j.compute ? HashCompute(j.cs) : HashGraphics(j.gfx);
             if (m_jobs.count(key) || m_ready.count(key)) continue;
             auto p = std::make_shared<Pending>();
@@ -614,6 +620,7 @@ void PsoCache::PrewarmAndWait(std::vector<PrewarmJob> jobs, u32 threads)
         for (auto& j : jobs)
         {
             BindJobPointers(j);
+            if (PsoCacheRootSignatureHash(j.rs.Get()) == 0) continue;   // 鍵に RS が入らない
             const u64 key = j.compute ? HashCompute(j.cs) : HashGraphics(j.gfx);
             if (m_jobs.count(key) || m_ready.count(key)) continue;
             auto p = std::make_shared<Pending>();
@@ -675,6 +682,12 @@ bool PsoCache::SerializeNow()
 {
     if (!m_enabled) return false;
     std::lock_guard<std::mutex> sl(m_serMu);
+    if (m_staleLib.load())
+    {
+        // ライブラリが古い名前を抱えたまま（上書き不可）: 保存せずファイルを捨て、次の起動で空から作り直す
+        std::error_code ec; std::filesystem::remove(m_file, ec);
+        return false;
+    }
     std::vector<u8> payload;
     u32 keyCount = 0;
     const u32 dirtyAtStart = m_dirty.load();

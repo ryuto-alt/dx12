@@ -154,6 +154,7 @@ private:
     bool m_loaded       = false;
     bool m_rebuilt      = false;
     bool m_driverCacheOff = false;
+    std::atomic<bool> m_staleLib{false};   // Load が失敗した名前がある（保存時にファイルを捨てる）
 
     mutable std::mutex                       m_mu;          // ライブラリ / m_keys / m_ready / m_jobs
     std::condition_variable                  m_cv;

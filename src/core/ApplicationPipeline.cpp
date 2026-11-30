@@ -1193,9 +1193,9 @@ void AppAccess::UpdateEpicCsm(Application& app)
 void AppAccess::UpdateShadingRevision(Application& app)
 {
     AppAccess::FreezeTick(app);   // FU-E-24: freeze_time の約束へ毎フレーム合わせる（相乗り。Application.cpp は A の所有）
+    AppAccess::PsoPrewarmTick(app);   // W2-CF1（CF の 1 行。本体は末尾の lane-C:cf）: シーンを開いたら、そのシーンの V2 / Epic CSM の PSO を並列に先に作る（以下の同期の生成より前）
     AppAccess::UpdateEpicCsm(app);   // W1-C6: Epic の動的 CSM（D16 x3）の切り替え（既定 OFF のときは何もしない）
     AppAccess::CsmStaticCacheTick(app);   // W2-C5: CSM の静的層の作成 / 破棄（staticCacheMode 0 かつ未作成のときは何もしない）
-    AppAccess::PsoPrewarmTick(app);   // W2-CF1（CF の 1 行。本体は末尾の lane-C:cf）: シーンを開いたら、そのシーンの V2 PSO を先に作る
     if (!app.m_scene || !app.m_commandQueue || !app.m_graphicsDevice || !app.m_rootSignature) return;
     const u8 want = (app.m_scene->GetShadingSettings().shadingRevision == 2) ? 2 : 1;
     if (app.m_graphMaterials) app.m_graphMaterials->SetShadingRevision(want);
@@ -2065,19 +2065,38 @@ void AppAccess::PsoPrewarmTick(Application& app)
     if (app.m_sceneGeneration == s_lastGen) return;
     s_lastGen = app.m_sceneGeneration;
     const u8 want = (app.m_scene->GetShadingSettings().shadingRevision == 2) ? 2 : 1;
-    if (want == s_shadingRevApplied) return;   // 今の PSO のまま使う＝先作りは要らない
+    const bool needFwd = (want != s_shadingRevApplied);   // 今の PSO のまま使うなら フォワード系の先作りは要らない
+    const bool needEpic = app.m_scene->GetShadowPcssSettings().epicDynamicCsm && !(app.m_backendExt && app.m_backendExt->epicCsm.psosValid);
+    if (!needFwd && !needEpic) return;
     const u8 savedRev = s_shadingRevApplied;
     const bool savedDeg[3] = { s_v2Degraded[0], s_v2Degraded[1], s_v2Degraded[2] };
     const int savedCnt[3] = { s_v2PsoCount[0], s_v2PsoCount[1], s_v2PsoCount[2] };
-    s_shadingRevApplied = want;
+    if (needFwd) s_shadingRevApplied = want;
     PsoCache::BeginCapture();
-    try { app.RecreateForwardPsos(); app.RecreateSkinnedPsos(); app.RecreateTerrainPsos(); }
-    catch (...) { Logger::Warn("PsoCache: 事前生成の収集に失敗（無視）"); }
+    if (needFwd)
+    {
+        try { app.RecreateForwardPsos(); app.RecreateSkinnedPsos(); app.RecreateTerrainPsos(); }
+        catch (...) { Logger::Warn("PsoCache: 事前生成の収集に失敗（無視）"); }
+    }
+    // Epic の動的 CSM を使うシーンは、その影 PSO の束（D16・DepthClip の別バリアント）も集める（UpdateEpicCsm が同じ鍵で受け取る）
+    if (needEpic)
+    {
+        try
+        {
+            const ShadowPcssSettings& pc = app.m_scene->GetShadowPcssSettings();
+            const epiccsm::CasterBias cb = epiccsm::CasterBiasFor(DXGI_FORMAT_D16_UNORM, epiccsm::CasterBiasScale(true, static_cast<int>(want), pc.casterBiasScaleV2));
+            EpicCsmState tmp;
+            BuildEpicCsmPsos(app.m_rootSignature->Get(), *app.m_graphicsDevice, tmp, cb, pc.pancaking);
+        }
+        catch (...) { Logger::Warn("PsoCache: Epic CSM の収集に失敗（無視）"); }
+    }
     std::vector<PrewarmJob> jobs = PsoCache::EndCapture();
     s_shadingRevApplied = savedRev;
     for (int i = 0; i < 3; ++i) { s_v2Degraded[i] = savedDeg[i]; s_v2PsoCount[i] = savedCnt[i]; }
-    Logger::Info("PsoCache: シーンの shadingRevision={} 用に {} 本を先作りに回す", static_cast<int>(want), jobs.size());
-    cache->Prewarm(std::move(jobs));
+    Logger::Info("PsoCache: シーンの shadingRevision={} 用に {} 本を並列で先作り", static_cast<int>(want), jobs.size());
+    // 呼び出し元（UpdateShadingRevision）はこの直後に WaitIdle + 同期の Recreate*Psos を走らせるので、低優先度のワーカーへ回すと
+    // 優先度逆転になる。ここで並列に作り切ってから返す（同期の Recreate は m_ready から即受け取る）。
+    cache->PrewarmAndWait(std::move(jobs));
 }
 
 void AppAccess::AppendPerfStatsCf(Application&, nlohmann::json& out) { out["psoCache"] = PsoCacheReport(); }
