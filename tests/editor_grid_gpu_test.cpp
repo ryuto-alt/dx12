@@ -1,7 +1,7 @@
 // 床グリッド（W2-A5）の GPU テスト。窓なしの D3D12 デバイスで EditorGridDraw を直接呼ぶ（Application は作らない）。
 //   使い方: EditorGridGpuTests <ゴールデンのフォルダ> [--update-golden]
 //   ゴールデン: 固定カメラ 3 視点（俯瞰・斜め 30°・地平線すれすれの 5°）で、暗い灰色の RT へグリッドだけを描いた 256x144。
-//     平均差 1.0/255 以下、8x8 ブロックの平均差 24/255 以下で一致（GPU 間の導関数の差を許す）。
+//     平均差 0.25/255 以下、8x8 ブロックの平均差 6/255 以下で一致（実測はビット一致。GPU 間の導関数の差だけを許す）。
 //   そのほか: (a) 地平線すれすれで 32 フレームのサブピクセルのジッタ（固定シード）を掛けても、遠方の画素の時間方向の標準偏差が 0.02 以下
 //            (b) 深度の遮蔽: 左半分を最前面の深度にすると左半分に線が出ない（native と DLSS の Q = 0.67 の内部解像度の両方）
 //            (c) 深度へ書かない（DSV を束ねない）・描かない設定（opacity 0）で何も変わらない
@@ -388,8 +388,8 @@ int main(int argc, char** argv)
         double mean = 0, maxBlock = 0;
         Compare(im, gold, mean, maxBlock);
         std::printf("%s: lines=%d meanDiff=%.3f maxBlockDiff=%.3f\n", v.name, lines, mean, maxBlock);
-        CHECK(mean <= 1.0);
-        CHECK(maxBlock <= 24.0);
+        CHECK(mean <= 0.25);       // 実測 0.000（ビット一致）。GPU 間の導関数の差だけを許す
+        CHECK(maxBlock <= 6.0);
     }
 
     // (a) 地平線すれすぎ + 32 フレームのサブピクセルのジッタ: 遠方の時間方向の標準偏差
@@ -439,9 +439,10 @@ int main(int argc, char** argv)
     }
 
     // (b) 遮蔽: 左半分を最前面（z = 0）にすると左半分に線が出ない。native と DLSS の Q（内部 0.67）の両方
-    for (const bool quality : {false, true})
+    // 内部解像度 = native（1.0）/ DLSS の Q（0.67）/ TAAU（0.77）。出力解像度との換算を 3 通りで確かめる
+    for (const float scale : {1.0f, 0.67f, 0.77f})
     {
-        const UINT dw = quality ? static_cast<UINT>(kW * 0.67f) : kW, dh = quality ? static_cast<UINT>(kH * 0.67f) : kH;
+        const UINT dw = static_cast<UINT>(kW * scale), dh = static_cast<UINT>(kH * scale);
         GridDrawParams p = MakeParams(views[1].cam);
         p.internalW = dw; p.internalH = dh;
         Image im;
@@ -449,9 +450,27 @@ int main(int argc, char** argv)
         if (im.bgra.empty()) continue;
         const int left  = CountLinePixels(im, 0, 0, kW / 2 - 3, kH);
         const int right = CountLinePixels(im, kW / 2 + 3, 0, kW, kH);
-        std::printf("occlusion %s: left=%d right=%d\n", quality ? "Q0.67" : "native", left, right);
+        std::printf("occlusion scale=%.2f: left=%d right=%d\n", scale, left, right);
         CHECK(left == 0);
         CHECK(right > 50);
+    }
+
+    // (d) BUG-17: 露出・自動露出・DoF は入力に無い（GridDrawParams に露出の項が無い）ので、HDR の明るさに依らず線が出る。
+    //     原点線（俯瞰の中央列）の画素が背景より明るい。同じ入力を別のリング番号で描いたグリッドだけのマスクがビット一致
+    {
+        Image a, b;
+        CHECK(rig.Render(MakeParams(views[0].cam), kW, kH, 1.0f, 1.0f, a, 0));
+        CHECK(rig.Render(MakeParams(views[0].cam), kW, kH, 1.0f, 1.0f, b, 2));
+        if (!a.bgra.empty() && !b.bgra.empty())
+        {
+            CHECK(a.bgra == b.bgra);
+            int brighter = 0;
+            for (int y = 0; y < static_cast<int>(kH); ++y)
+                for (int x = kW / 2 - 2; x <= kW / 2 + 2; ++x)
+                    if (a.bgra[(static_cast<size_t>(y) * kW + x) * 4 + 1] > 38 + 6) { ++brighter; break; }
+            std::printf("origin line: %d / %d rows brighter than background\n", brighter, static_cast<int>(kH));
+            CHECK(brighter * 2 > static_cast<int>(kH));
+        }
     }
 
     // (c) 濃さ 0 では何も描かない（背景のまま）

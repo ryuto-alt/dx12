@@ -141,7 +141,7 @@ void Application::RegisterMcpLaneAMethods()
         s.target   = "viewport_prefs";
         s.effect   = McpEffect::WriteSetting;
         s.idempotent = true;
-        s.params   = {P("grid", "object", false, nullptr, nullptr, nullptr, nullptr, "{enabled:bool, snapLinked:bool, opacity:0..1, legacy:bool}。snapLinked は細線の間隔をスナップの移動量へ合わせる。"),
+        s.params   = {P("grid", "object", false, nullptr, nullptr, nullptr, nullptr, "{enabled:bool, snapLinked:bool, opacity:0..1, legacy:bool, maskOnly:bool}。maskOnly はデバッグ出力（ビューポートを黒で塗りグリッドの被覆だけを白で描く）。snapLinked は細線の間隔をスナップの移動量へ合わせる。"),
                       P("selectionMarks", "bool", false, nullptr, nullptr, nullptr, nullptr, "選択のトンボの表示。")};
         s.next     = {{"get_viewport_prefs", "今の値を確かめる"}};
         s.examples = {{"{\"grid\":{\"enabled\":true,\"snapLinked\":true,\"opacity\":0.8}}", "グリッドを少し薄くする"}};
@@ -152,13 +152,19 @@ void Application::RegisterMcpLaneAMethods()
                 if (params.contains("grid") && params["grid"].is_object() && params["grid"].contains("legacy")
                     && !params["grid"]["legacy"].is_boolean())
                     throw McpError(McpErr::InvalidParam, "grid.legacy must be boolean", "grid.legacy は true / false");
+                if (params.contains("grid") && params["grid"].is_object() && params["grid"].contains("maskOnly")
+                    && !params["grid"]["maskOnly"].is_boolean())
+                    throw McpError(McpErr::InvalidParam, "grid.maskOnly must be boolean", "grid.maskOnly は true / false");
                 if (!edstate::ApplyViewportPrefs(*m_editorCtx, params, err))
                     throw McpError(McpErr::InvalidParam, err, "grid {enabled, snapLinked, opacity 0..1} / selectionMarks bool");
                 if (params.contains("grid") && params["grid"].is_object() && params["grid"].contains("legacy"))
                     AppAccess::EditorGridSetLegacy(params["grid"]["legacy"].get<bool>());
+                if (params.contains("grid") && params["grid"].is_object() && params["grid"].contains("maskOnly"))
+                    AppAccess::EditorGridSetMaskOnly(params["grid"]["maskOnly"].get<bool>());
                 resp["ok"]   = true;
                 resp["prefs"] = edstate::ViewportPrefsJson(*m_editorCtx);
                 resp["prefs"]["grid"]["legacy"] = AppAccess::EditorGridLegacy();
+                resp["prefs"]["grid"]["maskOnly"] = AppAccess::EditorGridMaskOnly();
             });
     }
 }
@@ -641,7 +647,11 @@ bool GridLegacyFromEnv()
     return on;
 }
 bool               g_gridLegacy = GridLegacyFromEnv();   // 旧の経路（フォワードのパス 2）を使う A/B の切替
+bool               g_gridMaskOnly = false;               // デバッグ出力（グリッドの被覆だけ）
 }
+
+void AppAccess::EditorGridSetMaskOnly(bool maskOnly) { g_gridMaskOnly = maskOnly; }
+bool AppAccess::EditorGridMaskOnly() { return g_gridMaskOnly; }
 
 void AppAccess::EditorGridBind(Application& app) { g_gridApp = &app; }
 void AppAccess::EditorGridSetLegacy(bool legacy) { g_gridLegacy = legacy; }
@@ -665,6 +675,7 @@ bool AppAccess::EditorGridFrame(editorgrid::GridFrameInputs& f)
     const EditorContext& ctx = *app->m_editorCtx;
     const GridOverlayPrefs& gp = ctx.vpPrefs.grid;
     f.opacity      = gp.opacity;
+    f.maskOnly     = g_gridMaskOnly;
     f.minorSpacing = editorgrid::MinorSpacing(ctx.snapTranslate, gp.snapLinked);
     // 描かないフレーム: 設定 OFF / Play 中（ゲームの絵）/ screenshot_game_view / gizmos:false の撮影 / 2D ビュー
     const bool gameViewShot = (app->m_mcpGameViewReply.client != 0);

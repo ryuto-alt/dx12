@@ -79,6 +79,9 @@ struct AppAccess
     static bool EditorGridFrame(editorgrid::GridFrameInputs&);
     static void EditorGridSetLegacy(bool legacy);
     static bool EditorGridLegacy();
+    //   EditorGridSetMaskOnly … デバッグ出力: ビューポートを黒で塗ってグリッドの被覆だけを白で描く。set_viewport_prefs {grid:{maskOnly}}。
+    static void EditorGridSetMaskOnly(bool maskOnly);
+    static bool EditorGridMaskOnly();
     // ==== lane-A:av end ====
 
     // ==== lane-B begin ====

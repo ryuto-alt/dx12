@@ -1468,7 +1468,7 @@ Trigger の `PlayEffect` / `StopEffect` で発火・停止できる。
 | `dx12_screenshot` | **ポスト前**のシーン RT（幾何・ライティングの素の値を見るとき）。★W2-A5 の変更点: 床グリッドをポスト後のオーバーレイへ移したので、`gizmos:true` でもグリッドは**写らない**（以前はシーン RT にグリッドの線が入っていた）。グリッドを含めて見たいときは `dx12_screenshot_final`（`gizmos:true`）か `dx12_ui_screenshot` |
 | `dx12_screenshot_final` | **バックバッファ**（ポスト後）。**見た目の判断は必ずこちら**（TAA の解決結果もここ）。`gizmos:true`（既定）で床グリッドが写る（TAA ON でも消えない・露出に左右されない）。`gizmos:false` では写らない |
 | `dx12_screenshot_game_view` | アクティブなゲームカメラ視点（**Play せずに**構図を確認できる）。★W2-A5（BUG-52）: エディタの床グリッドとアイコンは写らない |
-| `dx12_get_viewport_prefs` / `dx12_set_viewport_prefs` | ビューポートの表示設定。`{grid:{enabled, snapLinked, opacity}, selectionMarks}`（部分更新）。`snapLinked` は細線の間隔を「ギズモのスナップ量（移動）」に合わせる。`grid.legacy:true` は旧のグリッド（フォワードのパス 2。TAA で消える）へ戻す A/B 用（環境変数 `UNO_LEGACY_GRID=1` でも起動時に切り替えられる） |
+| `dx12_get_viewport_prefs` / `dx12_set_viewport_prefs` | ビューポートの表示設定。`{grid:{enabled, snapLinked, opacity}, selectionMarks}`（部分更新）。`snapLinked` は細線の間隔を「ギズモのスナップ量（移動）」に合わせる。`grid.legacy:true` は旧のグリッド（フォワードのパス 2。TAA で消える）へ戻す A/B 用（環境変数 `UNO_LEGACY_GRID=1` でも起動時に切り替えられる）。`grid.maskOnly:true` はデバッグ出力（ビューポートを黒で塗り、グリッドの被覆だけを白で描く。`screenshot_final` の gizmos:true で撮る。露出・DoF に依らずビット一致する検査用） |
 | `dx12_screenshot_from` | 任意の視点から 1 枚 |
 | `dx12_ui_screenshot` | ウィンドウ全体（ImGui パネル / ギズモ込み）|
 | `dx12_render_debug` | 法線 / 深度 / ラフネス / メタリック / 速度 などの可視化バッファ |

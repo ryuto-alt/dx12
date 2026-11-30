@@ -79,6 +79,15 @@ public:
         if (!m_ok) return;
 
         FillColors(f);
+        if (f.maskOnly)   // デバッグ出力: ビューポートを黒で塗り、全部の線を不透明な白にする（= 被覆だけ）。露出・DoF に依らず同一になるはず
+        {
+            const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+            const D3D12_RECT rc{static_cast<LONG>(ctx.vpLeft), static_cast<LONG>(ctx.vpTop),
+                                static_cast<LONG>(ctx.vpLeft + ctx.vpW), static_cast<LONG>(ctx.vpTop + ctx.vpH)};
+            ctx.cmd->ClearRenderTargetView(ctx.sceneRtv, black, 1, &rc);
+            for (float* c : {f.colMinor, f.colMajor, f.colAxisX, f.colAxisZ}) { c[0] = c[1] = c[2] = c[3] = 1.0f; }
+            f.opacity = 1.0f;
+        }
         // 深度を読む（DEPTH_READ を含めること）。呼び出し側が出口で DEPTH_WRITE へ戻す。DSV は束ねない（書かない）。
         ctx.RequireDepth(D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         ID3D12DescriptorHeap* heap = ctx.descriptors->GetHeap();

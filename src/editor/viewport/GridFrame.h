@@ -11,6 +11,7 @@ struct GridFrameInputs
     bool  draw = false;            // このフレーム、後段のグリッドを描くか
     float planeY = 0.0f;           // GridPlane の高さ（既定 0）
     float opacity = 1.0f;          // 濃さ
+    bool  maskOnly = false;        // デバッグ出力: ビューポートを黒で塗り、グリッドの被覆だけを白で描く（露出・DoF に依らないことの検査用）
     float minorSpacing = 0.5f;     // 細線の間隔（snapLinked ならスナップを丸めた値）
     float hairPx = 1.0f;           // 細線の幅（theme::HairPx）
     float accentPx = 2.0f;         // 主線・原点線の幅（theme::AccentPx）
