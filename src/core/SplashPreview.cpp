@@ -279,8 +279,16 @@ int RunGaugeDump(const Options& o)
         std::fprintf(stderr, "splash-dump: 描画面の初期化に失敗: %s\n", surf.LastError().c_str());
         return 1;
     }
-    std::printf("splash-dump: dpi=%.2f tier=%s size=%dx%d px  %s%s\n", o.dpi, o.tier.c_str(), surf.Width(), surf.Height(),
-                surf.UsedWarp() ? "WARP" : "GPU", o.reduce ? " reduce" : "");
+    // 絵の質（W2 BD-B8）: --splash-style rich|standard / UNO_SPLASH_STYLE。既定は rich。ダンプは決定論のため、利用者の設定ファイルは読まない。
+    {
+        wchar_t envv[16] = {};
+        GetEnvironmentVariableW(L"UNO_SPLASH_STYLE", envv, 16);
+        sp::SplashStyle style = sp::SplashStyle::Rich;
+        sp::ParseSplashStyleOverride(GetCommandLineW(), envv, style);
+        surf.SetRich(style == sp::SplashStyle::Rich);
+    }
+    std::printf("splash-dump: dpi=%.2f tier=%s size=%dx%d px  %s%s style=%s\n", o.dpi, o.tier.c_str(), surf.Width(), surf.Height(),
+                surf.UsedWarp() ? "WARP" : "GPU", o.reduce ? " reduce" : "", surf.IsRich() ? "rich" : "standard");
 
     std::vector<double> times = o.times;
     if (times.empty())
@@ -709,6 +717,7 @@ bool RunSelfTest(int argc, wchar_t** argv, int& exitCode)
         const bool fontOk = ps.fontLoadMs < 0.0 || ps.fontLoadMs <= 5.0;
         auto num = [](double v) { return v < 0.0 ? nlohmann::json(nullptr) : nlohmann::json(v); };
         j["presenter"] = name;
+        j["style"] = ps.style;   // W2 BD-B8: 設定ファイルの無い状態の既定は "rich"（--splash-style standard で "standard"）
         j["cpuAvgMs"] = ps.base.cpuAvgMs;
         j["cpuMaxMs"] = ps.base.cpuMaxMs;
         j["cpuCorePct"] = ps.base.cpuCorePct;

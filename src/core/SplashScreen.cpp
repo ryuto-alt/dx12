@@ -32,6 +32,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "core/SplashDirector.h"
 #include "core/SplashGaugeRenderer.h"
 #include "core/SplashHandoff.h"
+#include "core/SplashMaterialLayer.h"
 #include "core/SplashPresenter.h"
 #include "core/SplashProgress.h"
 #include "core/SplashRenderer.h"
@@ -57,9 +58,6 @@ bool EnvOn(const wchar_t* name)
     const DWORD n = GetEnvironmentVariableW(name, v, 8);
     return n > 0 && v[0] != L'0';
 }
-
-// 起動画面の絵の質。BD-B8 が SetSplashStyle / GetSplashStyle の本体を入れるまで、既定の Rich（オーナーの決定）。
-bool StyleIsRich() { return true; }
 
 std::mutex gTitleBlockMu;
 sp::TitleBlockSnapshot gTitleBlock;
@@ -252,6 +250,45 @@ void WriteStartupSoundMode(sp::StartupSoundMode m)
     std::ofstream o(p, std::ios::trunc);
     if (o) o << j.dump(2);
 }
+
+// 起動画面の絵の質（W2 BD-B8）。設定 splashStyle（"rich"|"standard"。無ければ Rich = オーナーの決定）を editor_state.json から読む。
+// 実効の値は --splash-style > 環境変数 UNO_SPLASH_STYLE > この設定 > Rich（sp::ResolveSplashStyle）。
+bool ReadSavedSplashStyle(sp::SplashStyle& out)
+{
+    const auto p = EditorStatePath();
+    if (p.empty()) return false;
+    std::ifstream f(p);
+    if (!f) return false;
+    const nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
+    if (!j.is_object() || !j.contains("splashStyle") || !j["splashStyle"].is_string()) return false;
+    return sp::material::ParseStyleName(j["splashStyle"].get<std::string>().c_str(), out);
+}
+void WriteSavedSplashStyle(sp::SplashStyle s)
+{
+    const auto p = EditorStatePath();
+    if (p.empty()) return;
+    std::error_code ec;
+    std::filesystem::create_directories(p.parent_path(), ec);
+    nlohmann::json j = nlohmann::json::object();
+    {
+        std::ifstream f(p);
+        if (f)
+        {
+            nlohmann::json cur = nlohmann::json::parse(f, nullptr, false);
+            if (cur.is_object()) j = std::move(cur);     // 他のキーを保つ
+        }
+    }
+    j["splashStyle"] = sp::material::StyleName(s);
+    std::ofstream o(p, std::ios::trunc);
+    if (o) o << j.dump(2);
+}
+sp::SplashStyle EffectiveSplashStyle()
+{
+    sp::SplashStyle saved = sp::SplashStyle::Rich;
+    const bool have = ReadSavedSplashStyle(saved);
+    return sp::ResolveSplashStyle(have, saved);
+}
+bool StyleIsRich() { return EffectiveSplashStyle() == sp::SplashStyle::Rich; }
 
 // ---------------------------------------------------------------- 縮退用の GDI+ 描画（D2D が使えないときだけ）
 
@@ -462,10 +499,13 @@ DWORD WINAPI SplashThread(LPVOID)
     std::unique_ptr<sp::IPresenter> presenter;
     sp::UlwPresenter* ulw = nullptr;
     sp::CostCaps caps;
+    const bool richStyle = StyleIsRich();   // --splash-style > UNO_SPLASH_STYLE > 設定 splashStyle > rich
     if (gauge)
     {
         caps = sp::CapsFor(gsurf->UsedWarp(), GetSystemMetrics(SM_REMOTESESSION) != 0);
         gsurf->SetTrailLimit(caps.trailLines);
+        gsurf->SetRich(richStyle);
+        sp::PublishStyle(richStyle ? "rich" : "standard");
         if (caps.maxHz > 0.0) SplashDiag("WARP / リモートセッション: 60Hz 上限・残像 3 本");
     }
     if (gauge && wantKind == sp::PresenterKind::DComp)
@@ -474,9 +514,9 @@ DWORD WINAPI SplashThread(LPVOID)
         const sp::MonitorInfoEx mon = sp::QueryMonitorInfoEx(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY));
         sp::PublishMonitor(mon.sdrWhiteNits);
         // HDR は、窓のあるモニタが G2084 のときだけ（BA-13 のリッチのときだけ。標準は常に 8bit）。UNO_SPLASH_FORCE_HDR は検証用（SDR のモニタでも FP16 の経路を通す）
-        const bool hdr = EnvOn(L"UNO_SPLASH_FORCE_HDR") || sp::ShouldUseHdr(mon.colorSpace, StyleIsRich(), EnvOn(L"UNO_SPLASH_NO_HDR"));
+        const bool hdr = EnvOn(L"UNO_SPLASH_FORCE_HDR") || sp::ShouldUseHdr(mon.colorSpace, richStyle, EnvOn(L"UNO_SPLASH_NO_HDR"));
         const float white = sp::SdrWhiteScale(mon.sdrWhiteNits);
-        bool bound = gsurf->BindSwapChain(hdr, white);
+        bool bound = gsurf->BindSwapChain(hdr, white, static_cast<float>(sp::material::HdrSpecularPeakScRgb(mon.maxLuminance, white)));
         if (!bound && hdr) bound = gsurf->BindSwapChain(false, 1.0f);
         if (bound)
         {
@@ -496,6 +536,7 @@ DWORD WINAPI SplashThread(LPVOID)
                     return 0;
                 }
                 gsurf->SetTrailLimit(caps.trailLines);
+                gsurf->SetRich(richStyle);
             }
         }
         else why = gsurf->LastError();
@@ -1279,6 +1320,9 @@ HandoffStats GetHandoffStats()
 // 起動音のモード（W2-BD-B4）。保存先は editor_state.json（他のキーは保つ）。起動画面は表示のたびに読む。
 StartupSoundMode GetStartupSoundMode() { return ReadStartupSoundMode(); }
 void SetStartupSoundMode(StartupSoundMode m) { WriteStartupSoundMode(m); }
+// 絵の質（W2 BD-B8）。Get は実効の値（コマンドライン・環境変数の上書きを含む）。Set は設定ファイルへ保存（次の起動から効く）。
+SplashStyle GetSplashStyle() { return EffectiveSplashStyle(); }
+void SetSplashStyle(SplashStyle s) { WriteSavedSplashStyle(s); }
 TitleBlockSnapshot GetTitleBlockSnapshotForTest()
 {
     std::lock_guard<std::mutex> lk(gTitleBlockMu);

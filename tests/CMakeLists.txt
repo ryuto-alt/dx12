@@ -1087,6 +1087,20 @@ if(TARGET Core)
     add_test(NAME SplashPresenterTests COMMAND SplashPresenterTests)
     set_tests_properties(SplashPresenterTests PROPERTIES TIMEOUT 120)
 endif()
+# 起動画面の質感の上乗せ層「リッチ」（W2 BD-B8。core/SplashMaterialLayer.*）: 純ロジック・「標準」のゴールデンとの画素一致・「リッチ」のゴールデン（10 枚 x DPI 3 種）・
+# 決定論・キャッシュ・黄・明滅・GPU の増分（ハードウェアがあるときだけ）。窓は作らない（WARP + D2D のオフスクリーン）。
+# ゴールデンの更新: SplashMaterialTests <repo-root> --update-golden
+if(TARGET Core)
+    add_executable(SplashMaterialTests splash_material_test.cpp)
+    target_link_libraries(SplashMaterialTests PRIVATE Core)
+    target_include_directories(SplashMaterialTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(SplashMaterialTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(SplashMaterialTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME SplashMaterialTests COMMAND SplashMaterialTests ${DX12_REPO_ROOT})
+    set_tests_properties(SplashMaterialTests PROPERTIES TIMEOUT 600)
+endif()
 # 起動画面 → エディタの引き継ぎ（W2 BD-B5。core/SplashHandoff.h）: 目標の受け渡し（seqlock）・軌道（単調・C1・補正）・速い経路 / 遅着 / 縮退 / Reduce Motion・
 # リングのフェード。ヘッダオンリー・GPU 不要。
 add_executable(SplashHandoffTests splash_handoff_test.cpp)
@@ -1107,6 +1121,9 @@ set_tests_properties(SplashHandoffDump PROPERTIES TIMEOUT 600)
 # 引き継ぎの実窓のコード（--splash-selftest --handoff-rect。窓は表示しない）: phase の順序・重なりの誤差・飛行窓の VRAM・Reduce Motion。GPU を使う。
 add_test(NAME SplashHandoffSelftest COMMAND ${CMAKE_COMMAND} -DENGINE=$<TARGET_FILE:DX12Engine> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/splash_handoff_selftest -P ${CMAKE_CURRENT_SOURCE_DIR}/splash_handoff_selftest_check.cmake)
 set_tests_properties(SplashHandoffSelftest PROPERTIES LABELS gpu TIMEOUT 600)
+# 起動画面の絵の質（W2 BD-B8）の実窓コード: 設定ファイルの無い状態の既定が rich / --splash-style standard|rich（--splash-selftest の JSON の style）。GPU を使う。
+add_test(NAME SplashStyleSelftest COMMAND ${CMAKE_COMMAND} -DENGINE=$<TARGET_FILE:DX12Engine> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/splash_style_selftest -P ${CMAKE_CURRENT_SOURCE_DIR}/splash_style_selftest_check.cmake)
+set_tests_properties(SplashStyleSelftest PROPERTIES LABELS gpu TIMEOUT 600)
 # ==== lane-B:bs end ====
 
 # .dxmat(マテリアルアセット)JSON往復テスト。Resource(GPU非依存の純ロジック部分のみ使用)をリンクするため、

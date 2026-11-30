@@ -12,6 +12,7 @@
 #include "core/AppAccess.h"
 #include "core/QualityPresetApply.h"
 #include "core/SplashControl.h"
+#include "core/SplashMaterialLayer.h"
 #include "core/SplashSequencer.h"
 #include "core/vfs/Vfs.h"
 #include "ecs/components/VfxComponent.h"
@@ -378,6 +379,25 @@ void AppAccess::BsRegisterMcp(Application& app)
             splash::SetStartupSoundMode(m);
             resp["ok"] = true;
             resp["result"] = { {"mode", splash::StartupSoundModeName(m)}, {"appliesFrom", "next launch"} };
+        });
+    // W2-BD-B8: 起動画面の絵の質（rich = 質感の上乗せ層あり。既定 / standard = 従来の絵）。保存は editor_state.json の splashStyle。次の起動から効く。
+    // UI は W3 の RM-B5。--splash-style rich|standard と環境変数 UNO_SPLASH_STYLE はこの設定より優先する（get は実効の値を返す）。
+    app.McpDefine("get_splash_style", "",
+        [](const nlohmann::json&, nlohmann::json& resp, const std::string&, McpDeferred&, bool&, bool)
+        {
+            resp["ok"] = true;
+            resp["result"] = { {"style", splash::material::StyleName(splash::GetSplashStyle())}, {"styles", {"rich", "standard"}} };
+        });
+    app.McpDefine("set_splash_style", "style:string",
+        [](const nlohmann::json& params, nlohmann::json& resp, const std::string&, McpDeferred&, bool&, bool)
+        {
+            const std::string name = params.contains("style") && params["style"].is_string() ? params["style"].get<std::string>() : std::string();
+            splash::SplashStyle s = splash::SplashStyle::Rich;
+            if (!splash::material::ParseStyleName(name.c_str(), s))
+                throw McpError(McpErr::InvalidParam, "style は rich / standard のどちらか", "例: style:\"standard\"");
+            splash::SetSplashStyle(s);
+            resp["ok"] = true;
+            resp["result"] = { {"style", splash::material::StyleName(s)}, {"appliesFrom", "next launch"} };
         });
 }
 // ==== lane-B:bs end ====
