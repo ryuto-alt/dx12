@@ -60,7 +60,7 @@ public:
     u32 Pending() const { return m_count; }
 
     // ---- 全体の設定 / 統計 ----
-    // 起動引数 --force-legacy-barriers（main.cpp が立てる）。立っていると、どの BarrierBatch も legacy の経路を取る。
+    // 起動引数 --force-legacy-barriers / 環境変数 DX12_FORCE_LEGACY_BARRIERS=1（BarrierBatch.cpp が初回に見る。main.cpp は触らない）。立っていると、どの BarrierBatch も legacy の経路を取る。
     static void SetForceLegacyGlobal(bool on);
     static bool ForceLegacyGlobal();
 

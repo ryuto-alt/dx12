@@ -3,7 +3,9 @@
 #include <wrl/client.h>
 
 #include <atomic>
+#include <cstdlib>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "graphics/DeviceCaps.h"
@@ -13,6 +15,21 @@ namespace dx12e
 namespace
 {
 std::atomic<bool> g_forceLegacy{false};
+
+// 起動引数 --force-legacy-barriers または環境変数 DX12_FORCE_LEGACY_BARRIERS=1。
+// main.cpp は CF の所有外なので、初回にここで直接見る。
+bool ForceLegacyFromProcess()
+{
+    static const bool v = []
+    {
+        const wchar_t* cl = ::GetCommandLineW();
+        if (cl && std::wstring(cl).find(L"--force-legacy-barriers") != std::wstring::npos) return true;
+        char buf[8] = {};
+        size_t len = 0;
+        return ::getenv_s(&len, buf, sizeof(buf), "DX12_FORCE_LEGACY_BARRIERS") == 0 && len > 0 && buf[0] == '1';
+    }();
+    return v;
+}
 std::atomic<u64>  g_calls[static_cast<size_t>(BarrierBatch::Owner::Count)];
 std::atomic<u64>  g_barriers[static_cast<size_t>(BarrierBatch::Owner::Count)];
 
@@ -47,7 +64,7 @@ bool Has(u32 v, u32 bit) { return (v & bit) != 0; }
 BarrierBatch::BarrierBatch(ID3D12GraphicsCommandList* list, const DeviceCaps& caps, bool forceLegacy, Owner owner)
     : m_list(list), m_owner(owner)
 {
-    if (!forceLegacy && !g_forceLegacy.load(std::memory_order_relaxed) && list && caps.enhancedBarriers && caps.list7)
+    if (!forceLegacy && !BarrierBatch::ForceLegacyGlobal() && list && caps.enhancedBarriers && caps.list7)
     {
         m_list7 = AsList7(list);
         m_enhanced = (m_list7 != nullptr);
@@ -62,7 +79,7 @@ BarrierBatch::BarrierBatch(ID3D12GraphicsCommandList* list, Owner owner)
 BarrierBatch::~BarrierBatch() { Flush(); }
 
 void BarrierBatch::SetForceLegacyGlobal(bool on) { g_forceLegacy.store(on, std::memory_order_relaxed); }
-bool BarrierBatch::ForceLegacyGlobal() { return g_forceLegacy.load(std::memory_order_relaxed); }
+bool BarrierBatch::ForceLegacyGlobal() { return g_forceLegacy.load(std::memory_order_relaxed) || ForceLegacyFromProcess(); }
 
 BarrierBatch::Stats BarrierBatch::GetStats(Owner owner)
 {

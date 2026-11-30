@@ -7,7 +7,6 @@
 #include "core/SplashScreen.h"
 #include "core/SplashPreview.h"
 #include "core/Version.h"
-#include "graphics/BarrierBatch.h"   // --force-legacy-barriers（W2-CF2）
 #include "core/vfs/Vfs.h"
 #include "core/DpiScale.h"
 #include "gui/UiTestHarness.h"   // --ui-tests-skip（UI テストの除外指定）
@@ -615,8 +614,6 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                         headless = true;
                     else if (wcscmp(argv[i], L"--no-splash-sound") == 0)
                         dx12e::SplashScreen::SetSoundEnabled(false);   // 起動音を鳴らさない（既定は鳴らす）
-                    else if (wcscmp(argv[i], L"--force-legacy-barriers") == 0)
-                        dx12e::BarrierBatch::SetForceLegacyGlobal(true);   // W2-CF2: VG / InstanceGpu のバリアを legacy の経路にする（Enhanced との A/B 用）
                     else if (wcscmp(argv[i], L"--allow-autosave") == 0)
                         headlessAllowSave = true;
                     else if (wcscmp(argv[i], L"--virtual-input") == 0)
