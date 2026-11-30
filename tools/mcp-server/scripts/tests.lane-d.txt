@@ -21,6 +21,10 @@ mcpCoverage.test.ts
 scripts/feature_coverage.test.mjs
 guideVfxSequence.test.ts
 defaultSurface.test.ts
+shotMetrics.test.ts
+reviewRules.test.ts
+shotReview.test.ts
+vfxPreviewSolo.test.ts
 
 # NB-P(lane-f)が足すテスト。ここだけに書く(NB0 が作った枠)
 # ==== lane-D:p begin ====

@@ -131,7 +131,7 @@ function payload(res: any): any {
 
 const DXR_DEFAULTS = {
   shadowEnabled: false, shadowSunAngle: 0.53, shadowNormalBias: 0.02,
-  shadowMaxDistance: 0, shadowIntensity: 1, shadowDenoise: true,
+  shadowMaxDistance: 0, shadowIntensity: 1, shadowDenoise: true, shadowDenoiseV2: false,
   aoEnabled: false, aoRadius: 1, aoRayCount: 2, aoIntensity: 1, aoPower: 1.5,
   aoCombineWithSsao: false, aoDenoise: true, aoDenoiseRadius: 8,
   maxInstances: 0, forceBuildTlas: false,

@@ -1,0 +1,46 @@
+{
+  "schema": "uno/asset_licenses@1",
+  "note": "assets/ と third_party/fonts/ の既存の資産の出どころの索引。tools/content/license_audit.py が読む。新しい資産は、kit の manifest か、フォルダの LICENSE*(先頭に License: と Source: の行)か、ここの glob のどれかで覆うこと。許すライセンス: CC0-1.0 / OFL-1.1 / MIT / LicenseRef-UnoSelfMade(自作。CC0 として出す) / ISC(lucide のみ。licenseFile 必須)。",
+  "entries": [
+    { "glob": "assets/LICENSES.json", "license": "LicenseRef-UnoSelfMade", "source": "self: this index" },
+
+    { "glob": "assets/components/*.lua", "license": "LicenseRef-UnoSelfMade", "source": "self: hand-written Lua components" },
+
+    { "glob": "assets/editor/fonts/lucide.ttf", "license": "ISC", "source": "https://lucide.dev (Lucide Icons and Contributors)", "licenseFile": "assets/editor/fonts/LICENSE-lucide.txt" },
+    { "glob": "assets/editor/fonts/NotoSansJP-Regular.ttf", "license": "OFL-1.1", "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp (Noto Sans JP, subset)", "licenseFile": "assets/editor/fonts/LICENSE-NotoSansJP-OFL.txt" },
+    { "glob": "assets/editor/fonts/NotoSansJP-README.txt", "license": "LicenseRef-UnoSelfMade", "source": "self: provenance note for NotoSansJP-Regular.ttf" },
+
+    { "glob": "assets/editor/icons/*.png", "license": "LicenseRef-UnoSelfMade", "source": "self: tools/gen_icons.ps1 (System.Drawing glyphs)" },
+    { "glob": "assets/editor/icons/gg_icons.*", "license": "LicenseRef-UnoSelfMade", "source": "self: Graphite Gauge icon set (tools/theme/gen_gg_icons.py)" },
+    { "glob": "assets/editor/launcher/*.png", "license": "LicenseRef-UnoSelfMade", "source": "self: tools/launcher_art (engine renders of own scenes)" },
+
+    { "glob": "assets/editor/sounds/splash_?.wav", "license": "LicenseRef-UnoSelfMade", "source": "self: tools/gen_splash_sound.py (synthesised, no samples)" },
+    { "glob": "assets/editor/sounds/calibrate/**", "license": "LicenseRef-UnoSelfMade", "source": "self: tools/gen_boot_sound_calibrate.py (synthesised)" },
+    { "glob": "assets/editor/sounds/ui/**", "license": "LicenseRef-UnoSelfMade", "source": "self: tools/gen_ui_sounds.py / tools/sfxsynth (synthesised)" },
+
+    { "glob": "assets/editor/splash/bluenoise64.png", "license": "LicenseRef-UnoSelfMade", "source": "self: tools/gen/blue_noise.py (void-and-cluster)" },
+    { "glob": "assets/editor/splash/fonts/splash_subset.ttf", "license": "OFL-1.1", "source": "https://github.com/yuru7/PlemolJP (subset, renamed Uno Splash Mono)", "licenseFile": "third_party/licenses/PlemolJP-OFL.txt" },
+    { "glob": "assets/editor/splash/material/**", "license": "LicenseRef-UnoSelfMade", "source": "self: tools/gen/splash_material_tex.py" },
+
+    { "glob": "assets/editor/theme/gg/**", "license": "LicenseRef-UnoSelfMade", "source": "self: Graphite Gauge design tokens (tools/theme/sync_gg_spec.py)" },
+
+    { "glob": "assets/engine/characters/mannequin/*", "license": "LicenseRef-UnoSelfMade", "source": "self: tools/assets/mannequin/build_mannequin.py (procedural)" },
+    { "glob": "assets/engine/light/*", "license": "LicenseRef-UnoSelfMade", "source": "self: tools/gen_light_assets.py (procedural)" },
+    { "glob": "assets/engine/noise/**", "license": "LicenseRef-UnoSelfMade", "source": "self: tools/gen/blue_noise.py (STBN)" },
+    { "glob": "assets/engine/vfx/**", "license": "LicenseRef-UnoSelfMade", "source": "self: tools/vfx_bake (numpy, fixed seed)" },
+    { "glob": "assets/engine/vfx2/**", "license": "LicenseRef-UnoSelfMade", "source": "self: .uvfx parameter tables and engine screenshots" },
+    { "glob": "assets/engine/vfx_core/**", "license": "LicenseRef-UnoSelfMade", "source": "self: .uvfx parameter tables" },
+
+    { "glob": "assets/engine/kit/README.md", "license": "LicenseRef-UnoSelfMade", "source": "self: kit documentation" },
+    { "glob": "assets/engine/kit/CREDITS.md", "license": "LicenseRef-UnoSelfMade", "source": "self: generated from manifest.json" },
+    { "glob": "assets/engine/kit/manifest.json", "license": "LicenseRef-UnoSelfMade", "source": "self: content kit ledger" },
+    { "glob": "assets/engine/kit/thumbs/*.png", "license": "CC0-1.0", "source": "downsized previews of the CC0 kit assets listed in manifest.json" },
+
+    { "glob": "third_party/fonts/ibm-plex/**", "license": "OFL-1.1", "source": "https://github.com/IBM/plex (IBM Plex, subset, renamed Uno UI)", "licenseFile": "third_party/licenses/IBM-Plex-OFL.txt" },
+    { "glob": "third_party/fonts/plemoljp/**", "license": "OFL-1.1", "source": "https://github.com/yuru7/PlemolJP (subset, Plex code points only)", "licenseFile": "third_party/licenses/PlemolJP-OFL.txt" },
+    { "glob": "third_party/fonts/noto-sans-jp/**", "license": "OFL-1.1", "source": "https://github.com/google/fonts/tree/main/ofl/notosansjp (subset)", "licenseFile": "third_party/licenses/Noto-OFL.txt" },
+    { "glob": "third_party/fonts/*.txt", "license": "LicenseRef-UnoSelfMade", "source": "self: character sets for the font subsetter" },
+    { "glob": "third_party/fonts/README.md", "license": "LicenseRef-UnoSelfMade", "source": "self: font documentation" },
+    { "glob": "third_party/fonts/fonts.lock.json", "license": "LicenseRef-UnoSelfMade", "source": "self: font build lock (URLs and SHA-256)" }
+  ]
+}

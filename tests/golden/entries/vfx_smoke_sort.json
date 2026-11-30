@@ -1,0 +1,21 @@
+{
+  "name": "vfx_smoke_sort",
+  "project": "tests/golden/projects/golden_core",
+  "scene": "scenes/vfx_smoke_sort.json",
+  "vfxSeek": {
+    "t": 1
+  },
+  "camera": {
+    "position": [
+      3.0,
+      2.0,
+      -3.0
+    ],
+    "target": [
+      0,
+      1.5,
+      0
+    ]
+  },
+  "note": "W2-D2: 2 本の煙の柱（赤と青。alpha の sprite 220 個ずつ）が斜めから見て交差する。グローバルソート（既定 sort:auto = alpha は viewDepth）で、2 つのインスタンスの粒子が深度の順に混ざる。sort:\"none\"（scenes/vfx_smoke_sort_none.json）との FLIP の差が閾値を超えること、基準との FLIP が 0.03 以下であることは vfx_sort_check.mjs が確かめる。"
+}

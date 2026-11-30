@@ -9,6 +9,7 @@
 // ===========================================================================
 #include "core/ApplicationInternal.h"
 #include "core/BuildJob.h"
+#include "editor/EditorSfxControl.h"   // W2-BD-B6b: build.ok
 #include "core/SafeRemove.h"   // 再帰削除の最後の砦（ルート・ホームなどは消さない）
 #include "core/BundledFont.h"        // プロジェクトにフォントが無いとき同梱する日本語フォント
 #include "core/VirtualGuard.h"       // 仮想入力モード中は ShellExecute を実行しない
@@ -856,6 +857,7 @@ void Application::PollBuildGame()
     if (st == BuildProgress::Succeeded)
     {
         m_editorCtx->buildCompleteFlash = 3.0f;
+        if (!m_isGameMode) ui::sfx::Play(ui::sfx::Cue::BuildOk);   // W2-BD-B6b
         m_editorCtx->Notify(ui::ToastKind::Success, "ゲームをビルドしました: " + m_editorCtx->lastBuildDir);
         if (m_buildJob->input.fromUi && m_buildJob->input.openFolderAfter && !m_editorCtx->lastBuildDir.empty())
             dx12e::guard::ShellExecuteGuarded(nullptr, "open", m_editorCtx->lastBuildDir.c_str(),

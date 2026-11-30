@@ -85,7 +85,8 @@ void Render(EditorContext& ctx)
     {
         char overlay[96];
         std::snprintf(overlay, sizeof(overlay), "%d / %d spp  (%.0f%%)", ui.samplesDone, ui.samplesTarget, ui.progress * 100.0f);
-        ImGui::ProgressBar(std::clamp(ui.progress, 0.0f, 1.0f), ImVec2(-FLT_MIN, ui::Px(20)), overlay);
+        ui::ProgressBar("##ptProgress", std::clamp(ui.progress, 0.0f, 1.0f));
+        ImGui::TextDisabled("%s", overlay);
         if (ui.phase == 2)
             ImGui::Text("経過 %s  残り %s  (%.2f ms/spp)", FormatTime(ui.elapsedSec).c_str(), FormatTime(ui.etaSec).c_str(), ui.msPerSpp);
     }

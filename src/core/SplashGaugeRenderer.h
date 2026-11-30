@@ -134,12 +134,24 @@ public:
 
     double FontLoadMs() const;   // 書体をメモリから読むのに掛かった時間（W1-BD10 の計測。--splash-selftest が出す）
 
+    // 飛行窓の絵（W2 BD-B5）: 現在のターゲットへ、透明な地にロゴの U だけを描く。frame.logoRectPx（スプラッシュの窓の左上が原点）を (offX, offY) ずらす。
+    bool RenderFlight(const GaugeFrame& frame, float offX, float offY);
+
     // 指針の残像の本数の上限（既定 kTrailMaxLines = 12。WARP と RDP では 3。W2 BD-B3）
     void SetTrailLimit(int maxLines);
 
     const std::string& LastError() const;
     // 直近に静的な層を焼き直した回数（キャッシュが効いているかのテスト用）
     unsigned StaticBakeCount() const;
+
+    // ---- 質感の上乗せ層「リッチ」（W2 BD-B8。SplashMaterialLayer.h）。既定は false（標準）で、true にしない限りこの層は 1 命令も通らない。最初の Render の前に呼ぶ。
+    void SetRich(bool rich);
+    bool IsRich() const;
+    bool MaterialReady() const;                // リッチで、素材と効果のグラフが作れている
+    unsigned MaterialGraphBuilds() const;      // 効果のグラフを作った回数（Init と DPI の変更のときだけ増える。毎フレームは増えない）
+    // HDR（FP16）: 鏡面は 8bit の絵へは描かず、DrawHdrSpecular が scRGB のターゲットへ SDR の白レベルを超えて足す（上限 peakScRgb）。
+    void SetHdrSpecular(bool on, float peakScRgb);
+    void DrawHdrSpecular();                    // 現在のターゲット（FP16 のバックバッファ）の BeginDraw ～ EndDraw の中で呼ぶ
 
 private:
     struct Impl;
@@ -184,7 +196,13 @@ public:
     // （D3D11 のフリップモデルはランタイムがバッファ 0 を回す）。ResizeBuffers の前に必ず解放する。
     // hdr: R16G16B16A16_FLOAT + scRGB（G10_NONE_P709）。SDR の絵は sdrWhiteScale（= SDR の白レベル nit / 80）を掛けて載せる。
     // 失敗は false（LastError）。成功後の CopyPixels は使えない。
-    bool BindSwapChain(bool hdr, float sdrWhiteScale);
+    // specularPeakScRgb: 「リッチ」の鏡面の上限（scRGB。HdrSpecularPeakScRgb = min(MaxLuminance, 300nit)/80）。0 なら 300nit。
+    bool BindSwapChain(bool hdr, float sdrWhiteScale, float specularPeakScRgb = 0.f);
+    // 「リッチ」（W2 BD-B8）。既定は標準（質感の層を通らない）。Init の後、最初の Draw の前に呼ぶ。
+    void SetRich(bool rich);
+    bool IsRich() const;
+    bool MaterialReady() const;
+    unsigned MaterialGraphBuilds() const;
     bool HasSwapChain() const;
     bool IsHdr() const;
     IUnknown* SwapChain() const;                // IDCompositionVisual::SetContent へ渡す
@@ -194,6 +212,19 @@ public:
     bool DebugReadBackbuffer(void* dst, int dstPitch);
     void* DxgiDevice() const;                   // IDXGIDevice*（DComp のデバイス作成用。参照は増やさない）
     void* Adapter() const;                      // IDXGIAdapter*（モニタの情報の問い合わせ用。参照は増やさない）
+
+    // ---- 飛行窓（W2 BD-B5）: 2 枚目の合成スワップチェーン（BGRA8・premultiplied・バッファ 2 枚。2560x1440 で約 30MB）。引き継ぎの間だけ持つ。
+    // 描くのは透明な地にロゴの U だけ。DComp の 2 つ目のターゲットへは IPresenter::AttachFlight で付ける。BindSwapChain の後に呼ぶ。
+    bool CreateFlight(int w, int h);
+    bool HasFlight() const;
+    IUnknown* FlightSwapChain() const;
+    // frame.logoRectPx はスプラッシュの窓の左上が原点。offX/offY = スプラッシュの窓の左上 - 飛行窓の左上（物理 px）
+    bool DrawFlight(const GaugeFrame& frame, float offX, float offY);
+    bool PresentFlight();                       // Present(0, 0)（垂直同期を待たない。主のスワップチェーンの Present の前に呼ぶ）
+    void ReleaseFlight();                       // D2D のターゲットを解放してから、スワップチェーンを解放する
+    // 窓なし（--splash-dump）: 飛行窓の絵を w x h の BGRA8（premultiplied）で読む。スワップチェーンは使わない。
+    bool DumpFlight(const GaugeFrame& frame, int w, int h, float offX, float offY, std::vector<std::uint8_t>& bgra);
+    double LocalVramMb() const;                 // このデバイスのアダプタのローカル VRAM のプロセス使用量（MB）。取れなければ負（引き継ぎの VRAM の検査）
 
 private:
     struct Impl;

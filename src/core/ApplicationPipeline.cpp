@@ -10,6 +10,7 @@
 #include "renderer/ShadingSettings.h"
 #include "renderer/GraphMaterialSystem.h"
 #include "renderer/EpicCsm.h"
+#include "renderer/ShadingV2Math.h"   // W2-C9: UsesLutV2
 #include "renderer/TaauMath.h"
 #include "graphics/RenderBackendExt.h"
 #include "renderer/foliage/FoliageSystem.h"
@@ -1121,11 +1122,16 @@ static bool BuildEpicCsmPsos(ID3D12RootSignature* rootSig, GraphicsDevice& gdev,
     return true;
 }
 
+static bool s_epicCsmSceneV2 = false;   // W2-C6: UpdateEpicCsm が毎フレーム書く（RenderBackendExt.h の形は変えない）
+bool AppAccess::EpicCsmSceneV2() { return s_epicCsmSceneV2; }
+
 void AppAccess::UpdateEpicCsm(Application& app)
 {
+    s_epicCsmSceneV2 = false;
     if (!app.m_scene || !app.m_commandQueue || !app.m_graphicsDevice || !app.m_rootSignature) return;
     const ShadowPcssSettings& pc = app.m_scene->GetShadowPcssSettings();
-    const bool want = pc.epicDynamicCsm;
+    // W2-C6: High の構成（staticCacheMode=2）は shadingRevision=2 のシーンだけ。V1 のシーンは旧経路（D32 x4 の PCF）のまま。
+    const bool want = epiccsm::DynamicCsmWanted(pc.epicDynamicCsm, pc.staticCacheMode, app.m_scene->GetShadingSettings().shadingRevision);
     if (!want && !(app.m_backendExt && app.m_backendExt->epicCsm.active)) return;   // 既定: 何もしない
     if (!app.m_backendExt) app.m_backendExt.reset(new RenderBackendExt());
     EpicCsmState& st = app.m_backendExt->epicCsm;
@@ -1135,6 +1141,7 @@ void AppAccess::UpdateEpicCsm(Application& app)
         && s_v2PsoCount[0] > 0 && s_v2PsoCount[1] > 0 && !s_v2Degraded[0] && !s_v2Degraded[1] && !s_v2Degraded[2]
         && (!app.m_water || !app.m_water->IsReady() || app.m_water->V2PsoCount() > 0)
         && (!app.m_foliage || !app.m_foliage->ShadingV2Requested() || app.m_foliage->V2PsoCount() > 0 || app.m_foliage->LayerCount() == 0);
+    s_epicCsmSceneV2 = sceneV2;   // W2-C6: 静的層を主の影として読んでよいか（V2 の PSO が 1 つでも V1 へ縮退していたら読めない）
     const int rev = sceneV2 ? 2 : 1;
     const f32 scale = epiccsm::CasterBiasScale(want, rev, pc.casterBiasScaleV2);
     const epiccsm::CasterBias cb = epiccsm::CasterBiasFor(DXGI_FORMAT_D16_UNORM, scale);
@@ -1188,6 +1195,7 @@ void AppAccess::UpdateShadingRevision(Application& app)
 {
     AppAccess::FreezeTick(app);   // FU-E-24: freeze_time の約束へ毎フレーム合わせる（相乗り。Application.cpp は A の所有）
     AppAccess::UpdateEpicCsm(app);   // W1-C6: Epic の動的 CSM（D16 x3）の切り替え（既定 OFF のときは何もしない）
+    AppAccess::CsmStaticCacheTick(app);   // W2-C5: CSM の静的層の作成 / 破棄（staticCacheMode 0 かつ未作成のときは何もしない）
     if (!app.m_scene || !app.m_commandQueue || !app.m_graphicsDevice || !app.m_rootSignature) return;
     const u8 want = (app.m_scene->GetShadingSettings().shadingRevision == 2) ? 2 : 1;
     if (app.m_graphMaterials) app.m_graphMaterials->SetShadingRevision(want);
@@ -1219,6 +1227,22 @@ void AppAccess::UpdateShadingRevision(Application& app)
     Logger::Info("shadingRevision: {}（フォワード系 PSO を差し替えました。V2 PSO {} 本。水 {} / 植生 {} / VG {}）", static_cast<int>(want),
                  s_v2PsoCount[0] + s_v2PsoCount[1] + s_v2PsoCount[2], app.m_water ? app.m_water->V2PsoCount() : 0,
                  app.m_foliage ? app.m_foliage->V2PsoCount() : 0, app.m_vg ? app.m_vg->V2PsoCount() : 0);
+}
+
+int AppAccess::AppliedShadingRevision() { return s_shadingRevApplied; }
+
+bool AppAccess::LutV2Usable(const Application& app)
+{
+    if (!app.m_scene || !app.m_iblReady || !app.m_iblBaker) return false;
+    if (s_shadingRevApplied != 2) return false;
+    if (!shadingv2::UsesLutV2(app.m_scene->GetShadingSettings(), app.m_iblBaker->IsBrdfLutV2Ready())) return false;
+    // V2 を要求したのに V1 の PS へ縮退した PSO が 1 本でもあれば、全体を V1 の LUT に戻す（V2 の PS もフラグが落ちて V1 の読み方をする）
+    if (s_v2Degraded[0] || s_v2Degraded[1] || s_v2Degraded[2]) return false;
+    if (app.m_water && app.m_water->IsReady() && app.m_water->V2PsoCount() <= 0) return false;
+    if (app.m_foliage && app.m_foliage->ShadingV2Requested() && app.m_foliage->LayerCount() > 0 && app.m_foliage->V2PsoCount() <= 0) return false;
+    // グラフ材質: V2 の変種がコンパイル中 / 失敗のあいだは V1 の PSO が描き続ける
+    if (app.m_graphMaterials && !app.m_graphMaterials->ForwardActiveMatchesRevision()) return false;
+    return true;
 }
 
 void AppAccess::QueryShadingPsos(const Application& app, int& appliedRevision, int& v2Forward, int& v2Skinned, int& v2Terrain,
@@ -2042,6 +2066,13 @@ void VramBudgetFrameTick();   // graphics/VramBudget.cpp（C の所有ファイ�
 void AppAccess::BackendFrameTick(Application&)
 {
     VramBudgetFrameTick();
+}
+// CF4（RQ-C16）: Copy キューの転送を Direct キューが GPU 側で待つ（フレームの先頭。CPU は待たない）。
+//   同じ待ちは CommandQueue::ExecuteCommandList でも積まれる（フレーム中に読み込んだ分）。積み済みなら何もしない。
+void UploadRingWaitPendingOnDirect(CommandQueue& direct);   // graphics/UploadRing.cpp（C の所有ファイルへ include を足さないため宣言だけ）
+void AppAccess::WaitUploadPendingOnDirect(Application& app)
+{
+    if (app.m_commandQueue) UploadRingWaitPendingOnDirect(*app.m_commandQueue);
 }
 // ==== lane-C:cf end ====
 

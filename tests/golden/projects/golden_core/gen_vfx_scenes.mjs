@@ -89,3 +89,44 @@ const VFX_DIR = path.join(OUT, "..", "vfx");
 fs.mkdirSync(VFX_DIR, { recursive: true });
 fs.writeFileSync(path.join(VFX_DIR, "p_sparks_stairs.uvfx"), JSON.stringify(sparks, null, 2) + "\n");
 fs.writeFileSync(path.join(VFX_DIR, "p_dust_stairs.uvfx"), JSON.stringify(dust, null, 2) + "\n");
+
+// ---- vfx_smoke_sort（W2-D2）----
+//   2 本の煙の柱（赤と青。alpha の sprite）が、ほぼ同じ場所で体積が交差する（どの画素でも両方の粒子が深度の順に混ざる）。グローバルソートが効いていれば、柱の粒子が深度の順に混ざる。
+//   効いていない（インスタンスごとの描画）と、片方の柱の全粒子がもう片方の全粒子の上に乗る。
+//   vfx_smoke_sort      : 既定（sort 未指定 = auto = alpha は viewDepth）。ゴールデンの基準。
+//   vfx_smoke_sort_none : 同じ配置で sort:"none"（検査が効いていることの確認。ゴールデンには登録しない）。vfx_sort_check.mjs が FLIP で比べる。
+const smokeCol = (name, color, sort) => ({
+  uvfx: 1, name, duration: 4.0, loop: false,
+  emitters: [{
+    name: "col", maxParticles: 256,
+    spawn: { rate: 0, bursts: [{ t: 0.0, count: 220 }] },
+    init: [
+      { module: "shape", kind: "box", size: [0.7, 1.2, 0.7] },
+      { module: "velocity", mode: "direction", direction: [0, 1, 0], speed: [0.0, 0.0] },
+      { module: "lifetime", range: [4.0, 4.0] },
+      { module: "size", start: [0.5, 0.5], end: [0.5, 0.5] },
+      { module: "color", start: color, end: color },
+    ],
+    update: [],
+    render: { kind: "sprite", blend: "alpha", fade: "none", softDistance: 0.0, intensity: 1.0, ...(sort ? { sort } : {}) },
+  }],
+});
+const smokeScene = (suffix) => ({
+  skybox: { iblIntensity: 0.2, skyboxIntensity: 0.1, drawSkybox: true },
+  shadows: false,
+  ssao: { enabled: true },   // 深度プリパスを走らせる（読み取り専用の DSV と深度の SRV の経路を通す）
+  entities: [
+    { name: "Moon", directionalLight: { direction: [-0.3, -1.0, 0.4], color: [0.6, 0.68, 1.0], intensity: 0.5, ambient: 0.0 },
+      transform: tf([0, 12, 0], [60, -20, 0]) },
+    { name: "Ground", primitive: "plane", primitiveSize: 30, color: [0.18, 0.17, 0.16], material: { metallic: 0.0, roughness: 0.9 }, transform: tf([0, 0, 0]) },
+    { name: "SmokeA", transform: tf([0.12, 1.5, -0.12]), vfx: { asset: `vfx/p_smoke_col_a${suffix}.uvfx` } },
+    { name: "SmokeB", transform: tf([-0.12, 1.5, 0.12]), vfx: { asset: `vfx/p_smoke_col_b${suffix}.uvfx` } },
+  ],
+});
+const colA = [0.55, 0.14, 0.03, 0.22], colB = [0.03, 0.14, 0.55, 0.22];
+for (const [suffix, sort] of [["", undefined], ["_none", "none"]])
+{
+  fs.writeFileSync(path.join(VFX_DIR, `p_smoke_col_a${suffix}.uvfx`), JSON.stringify(smokeCol(`p_smoke_col_a${suffix}`, colA, sort), null, 2) + "\n");
+  fs.writeFileSync(path.join(VFX_DIR, `p_smoke_col_b${suffix}.uvfx`), JSON.stringify(smokeCol(`p_smoke_col_b${suffix}`, colB, sort), null, 2) + "\n");
+  write(`vfx_smoke_sort${suffix}`, smokeScene(suffix));
+}

@@ -12,6 +12,14 @@ import flipbook as fb
 import sprites
 
 ASSET_DIR = bake.DEFAULT_OUT
+W1_FILES = ("fire_flipbook.dds", "fire_mv.dds", "smoke_6way_rlu.dds", "smoke_6way_dbf.dds", "smoke_mv.dds", "sparks.dds", "embers.dds", "curl64.dds")
+W1_QUICK_FILES = tuple("curl32.dds" if f == "curl64.dds" else f for f in W1_FILES)
+W2_SPRITES = ("rain_streak.dds", "rain_splash.dds", "snowflake.dds", "weld_spark.dds", "glow_soft.dds")
+W2_FLUID_PREFIX = {"dust_puff": "dust_puff", "mist": "mist", "smoke_column": "smoke_column"}
+W2_FLUIDS = tuple(f"{p}_{s}" for p in ("dust_puff", "mist", "smoke_column") for s in ("6way_rlu.dds", "6way_dbf.dds")) + \
+    ("dust_puff_mv.dds", "mist_mv.dds", "smoke_column_mv.dds")
+W2_DISTORT = ("heat_haze_n.dds", "shockwave_n.dds")
+W2_FILES = W2_SPRITES + W2_FLUIDS + W2_DISTORT
 
 
 def sha(path):
@@ -61,7 +69,8 @@ def test_dds_roundtrip_2d_3d(tmp_path):
 
 # ---------------------------------------------------------------- 決定論(sha の安定)
 def _check_sha_stable(r):
-    assert r["s1"] == r["s2"] and len(r["s1"]) == 8
+    assert r["s1"] == r["s2"] and len(r["s1"]) == len(W1_QUICK_FILES) + len(W2_FILES)  # 固定シード: 2 回焼いて全ファイルの sha が一致
+    assert set(W2_FILES) <= set(r["s1"])
     assert r["manifest_same"]
     assert r["files_match"]  # manifest に書いた sha が実ファイルと一致
 
@@ -192,18 +201,29 @@ def test_committed_assets_match_manifest():
     m = _manifest()
     assert not m["quick"]
     names = set(m["files"])
-    assert {"fire_flipbook.dds", "fire_mv.dds", "smoke_6way_rlu.dds", "smoke_6way_dbf.dds", "smoke_mv.dds",
-            "sparks.dds", "embers.dds", "curl64.dds"} <= names
-    total = 0
+    assert set(W1_FILES) <= names and set(W2_FILES) <= names
+    total_w1 = total_w2 = 0
     for name, e in m["files"].items():
         p = os.path.join(ASSET_DIR, name)
         assert sha(p) == e["sha256"], name
         assert os.path.getsize(p) == e["bytes"]
         dxgi, arr = ddsio.read_dds(p)
         assert dxgi == e["dxgi"] and arr.shape[-2] == e["width"] and arr.shape[-3] == e["height"]
-        total += e["bytes"]
-    assert total < 16 * 1024 * 1024  # 資産のサイズの予算
+        if e.get("wave") == "W2":
+            total_w2 += e["bytes"]
+            assert e["bytes"] <= 4 * 1024 * 1024, f"{name}: 1 枚 4MB(1024² RGBA8)以下"
+        else:
+            total_w1 += e["bytes"]
+    assert total_w1 < 16 * 1024 * 1024  # W1 の資産のサイズの予算(従来どおり)
+    assert total_w2 <= 14 * 1024 * 1024, f"W2 で足した資産は合計 14MB 以下(今 {total_w2 / 2**20:.1f}MB)"
     assert os.path.exists(os.path.join(ASSET_DIR, "LICENSE.md"))
+    # 規約(conventions)は既存の項目を変えずに足している
+    conv = m["conventions"]
+    w1_keys = ("anchoring", "atlasLayout", "billboardAxes", "curl", "dataTextures", "fireFamilyChannels", "motionVectors", "smoke6way")
+    w1_text = json.dumps({k: conv[k] for k in w1_keys}, sort_keys=True, ensure_ascii=False).encode()
+    assert hashlib.sha256(w1_text).hexdigest() == "895b59bb3c6deb96852218c0aff8ba5095c9f4d9f28d65d8ae7d77038d381023"  # W1 の規約の文面は不変
+    assert {"atlasLayout", "dataTextures", "billboardAxes", "fireFamilyChannels", "smoke6way", "motionVectors", "anchoring", "curl",
+            "tallFrames", "spriteFamily", "W2Flipbooks", "distortNormals"} <= set(conv)
 
 
 def test_committed_flipbooks_are_sane():

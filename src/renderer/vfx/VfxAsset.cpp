@@ -406,6 +406,9 @@ bool ParseRender(const json& in, RenderDesc& r, std::string& err, std::vector<st
     if (!strEnum("fade", "inout|none|linear|quad", f)) return false;
     if (!strEnum("softMode", "linear|contrast|sphere", sm)) return false;
     r.softMode = static_cast<SoftMode>(sm);
+    int so = 0;
+    if (!strEnum("sort", "auto|viewDepth|viewDistance|oldestFirst|none", so)) return false;
+    r.sort = static_cast<SortMode>(so);
     if (!strEnum("kind", "sprite|flipbook", k)) return false;
     if (!strEnum("blend", "additive|alpha", b)) return false;
     r.kind  = static_cast<RenderKind>(k);
@@ -425,6 +428,14 @@ bool ParseRender(const json& in, RenderDesc& r, std::string& err, std::vector<st
     };
     if (!numKey("softDistance", r.softDistance, 0.0f, 1000.0f)) return false;
     if (!numKey("softContrast", r.softContrast, 0.1f, 16.0f)) return false;
+    if (in.contains("sortPriority"))
+    {
+        const json& sp = in["sortPriority"];
+        if (!sp.is_number_integer()) { err = "render.sortPriority: 整数（0..15）が要る"; return false; }
+        const long long v = sp.get<long long>();
+        if (v < 0 || v > 15) { err = "render.sortPriority: 範囲の外（0..15）"; return false; }
+        r.sortPriority = static_cast<u32>(v);
+    }
     if (in.contains("nearFade"))
     {
         const json& nf = in["nearFade"];
@@ -504,7 +515,7 @@ bool ParseRender(const json& in, RenderDesc& r, std::string& err, std::vector<st
     }
     for (auto it = in.begin(); it != in.end(); ++it)
     {
-        static const char* known[] = { "kind", "blend", "fade", "softDistance", "softMode", "softContrast", "nearFade", "intensity", "stretch", "texture", "flipbook" };
+        static const char* known[] = { "kind", "blend", "fade", "softDistance", "softMode", "softContrast", "nearFade", "sort", "sortPriority", "intensity", "stretch", "texture", "flipbook" };
         bool ok = false;
         for (const char* k2 : known) if (it.key() == k2) ok = true;
         if (!ok) warnings.push_back("render: 未知のキー '" + it.key() + "' は無視した");
@@ -690,6 +701,13 @@ std::string SerializeUvfx(const VfxAsset& a)
         // W2-D1: 既定のままなら書かない（既存のアセットの書き出しを変えない）
         if (e.render.softMode != SoftMode::Linear) r["softMode"] = e.render.softMode == SoftMode::Contrast ? "contrast" : "sphere";
         if (e.render.softContrast != 2.0f) r["softContrast"] = e.render.softContrast;
+        // W2-D2: 既定（auto / 8）のままなら書かない
+        if (e.render.sort != SortMode::Auto)
+        {
+            static const char* kSortNames[] = { "auto", "viewDepth", "viewDistance", "oldestFirst", "none" };
+            r["sort"] = kSortNames[static_cast<int>(e.render.sort)];
+        }
+        if (e.render.sortPriority != 8u) r["sortPriority"] = e.render.sortPriority;
         if (e.render.nearFadeStart != 0.1f || e.render.nearFadeLen != 0.3f) r["nearFade"] = json::array({ e.render.nearFadeStart, e.render.nearFadeLen });
         r["intensity"] = e.render.intensity;
         r["stretch"] = e.render.stretch;

@@ -53,9 +53,17 @@ public:
     bool  IsBrdfLutReady()     const { return m_lutBaked && m_blockStart != 0xFFFFFFFFu; }
     u32   GetBrdfLutSrv()      const { return m_blockStart + 2; }
 
-    // SRV ブロックの先頭/枚数（Application が Free する用）
+    // ---- W2-C9 / MH-2: BRDF LUT v2（64 x 66。shaders/ibl/IntegrateBRDFV2.hlsl）と V2 用の SRV ブロック ----
+    // V1 と同じ並び（irradiance / prefiltered / LUT）で、+2 の位置だけ LUT v2 にしたブロックが同じ連続領域の後半（+3..+5）にある。
+    // shadingRevision=2 かつ brdfV2 のビューだけがこちらを張る（RS の DWORD も t7 の宣言も変えない）。V1 のビュー・プレビュー・サムネイル・反射プローブは従来のブロックのまま。
+    // LUT v2 が焼けていない（.cso が無い等）ときは false。呼ぶ側は V1 のブロックへ縮退し、フラグも立てない。
+    bool  IsBrdfLutV2Ready()   const { return m_lutV2Baked && m_blockStart != 0xFFFFFFFFu; }
+    u32   GetIrradianceSrvV2() const { return m_blockStart + 3; }   // IBL テーブル（t5, t6, t7）の先頭（V2 の LUT 入り）
+    u32   GetBrdfLutSrvV2()    const { return m_blockStart + 5; }
+
+    // SRV ブロックの先頭/枚数（Application が Free する用。V1 の 3 枚 + V2 の 3 枚）
     u32   GetSrvBlockStart()   const { return m_blockStart; }
-    u32   GetSrvBlockCount()   const { return 3; }
+    u32   GetSrvBlockCount()   const { return 6; }
 
     void  Reset();   // Shutdown で device 解放前に呼ぶ
 
@@ -68,16 +76,19 @@ private:
     static constexpr DXGI_FORMAT kBrdfFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 
     void CreateDerivedResources(GraphicsDevice& device);
+    void BakeLutV2Once(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList, DescriptorHeap& srvHeap);   // Bake の末尾（環境の有無に依らず 1 回）
 
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_computeRS;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoIrradiance;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoIrradianceMip;   // 増分再ベイク用（mip 付きの大気環境キューブから軽く畳む。shaders/atmosphere/AtmosphereIrradiance.hlsl）
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoPrefilter;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoBrdf;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoBrdfV2;   // IntegrateBRDFV2_CS（無くても動く。V2 の LUT が無いだけ）
 
     Microsoft::WRL::ComPtr<ID3D12Resource> m_irradianceCube;
     Microsoft::WRL::ComPtr<ID3D12Resource> m_prefilteredCube;
     Microsoft::WRL::ComPtr<ID3D12Resource> m_brdfLut;
+    Microsoft::WRL::ComPtr<ID3D12Resource> m_brdfLutV2;   // 64 x 66 RGBA16F（本体 64 x 64 + 行 64 の平均 + 予約の行）
     // constants 用 upload バッファ（Dispatch ごとに別オフセット）
     Microsoft::WRL::ComPtr<ID3D12Resource> m_cbUpload;
 
@@ -94,6 +105,8 @@ private:
     u32  m_blockStart = 0xFFFFFFFFu;  // srvHeap 上の連続3枚先頭(=irradiance)
     bool m_valid  = false;
     bool m_hasEnv = false;
+    bool m_lutV2Baked = false;   // LUT v2 を焼いたか（環境に依らない。1 回だけ）
+    D3D12_RESOURCE_STATES m_lutV2State = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     bool m_lutBaked = false;   // BRDF LUT を一度でも焼いたか（環境に依らない。環境無しの Bake でも焼く）
     bool m_initialized = false;
 };

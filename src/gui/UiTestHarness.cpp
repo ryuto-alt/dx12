@@ -1496,12 +1496,12 @@ void T_SettingsWindowsPg(ImGuiTestContext* ctx)
         pp.exposureOn = true;
     }
     const float exposureDefault = PostProcessSettings{}.exposure;
-    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showPostProcess, "//Post Process"))
+    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showPostProcess, "//###Post Process"))
     {
         ctx->Yield(6);
         if (!ItemExistsIn(ctx, win, "##ppmaster/トーンマップ/##v"))
             IM_ERRORF("トーンマップの行が見つかりません（##ppmaster/トーンマップ/##v）");
-        const ImGuiID list = ChildWindowId(ctx, "//Post Process/##postlist");
+        const ImGuiID list = ChildWindowId(ctx, "//###Post Process/##postlist");
         if (list == 0) IM_ERRORF("エフェクト一覧の子窓が見つかりません");
         else if (input(list, "露出 Exposure/##fxparams/値/##v", 3.0f, "露出の値"))
         {
@@ -1527,7 +1527,7 @@ void T_SettingsWindowsPg(ImGuiTestContext* ctx)
     // ---- SSAO ----
     Step(ctx, "SSAO: 半径を入れる");
     scene->GetSSAOSettings().enabled = true;
-    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showSSAO, "//SSAO"))
+    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showSSAO, "//###SSAO"))
         if (input(win, "##ssao/半径 Radius/##v", 1.5f, "SSAO 半径"))
             expectNear(scene->GetSSAOSettings().radius, 1.5f, "SSAO 半径");
     CloseToolWindow(ctx, &EditorContext::showSSAO);
@@ -1536,7 +1536,7 @@ void T_SettingsWindowsPg(ImGuiTestContext* ctx)
     Step(ctx, "SSR / SSGI: 強度を入れる");
     scene->GetSsrSettings().enabled = true;
     scene->GetSsgiSettings().enabled = true;
-    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showScreenSpaceGi, "//SSR / SSGI"))
+    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showScreenSpaceGi, "//###SSR / SSGI"))
     {
         if (input(win, "##ssrssgi/強度/##v", 0.5f, "SSR 強度"))
             expectNear(scene->GetSsrSettings().intensity, 0.5f, "SSR 強度");
@@ -1548,14 +1548,14 @@ void T_SettingsWindowsPg(ImGuiTestContext* ctx)
     // ---- Volumetric Fog ----
     Step(ctx, "Volumetric Fog: 濃度を入れる");
     scene->GetVolumetricFogSettings().enabled = true;
-    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showVolumetricFog, "//Volumetric Fog"))
+    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showVolumetricFog, "//###Volumetric Fog"))
         if (input(win, "##fog/濃度/##v", 0.1f, "フォグ濃度"))
             expectNear(scene->GetVolumetricFogSettings().density, 0.1f, "フォグ濃度");
     CloseToolWindow(ctx, &EditorContext::showVolumetricFog);
 
     // ---- Skybox / IBL ----
     Step(ctx, "Skybox / IBL: IBL 強度を入れる");
-    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showSkybox, "//Skybox / IBL"))
+    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showSkybox, "//###Skybox / IBL"))
         if (input(win, "##skybox/IBL Intensity/##v", 2.0f, "IBL 強度"))
             expectNear(scene->GetSkyboxSettings().iblIntensity, 2.0f, "IBL 強度");
     CloseToolWindow(ctx, &EditorContext::showSkybox);
@@ -1569,7 +1569,7 @@ void T_SettingsWindowsPg(ImGuiTestContext* ctx)
     scene->GetVolumetricFogSettings() = fogBackup;
     scene->GetSkyboxSettings()        = skyBackup;
     // Skybox 窓が開いている間だけ「ランタイム値 ← 設定」を写すので、戻した値を反映させるため一瞬だけ開く。
-    if (OpenToolWindow(ctx, &EditorContext::showSkybox, "//Skybox / IBL"))
+    if (OpenToolWindow(ctx, &EditorContext::showSkybox, "//###Skybox / IBL"))
         ctx->Yield(4);
     CloseToolWindow(ctx, &EditorContext::showSkybox);
 }
@@ -1858,7 +1858,7 @@ void T_ToolDockSlots(ImGuiTestContext* ctx)
     EditorContext* ed = Ed();
     IM_CHECK(ed != nullptr);
     W_ResetLayout(ctx, ed);
-    const char* kSkybox = "Skybox / IBL";
+    const char* kSkybox = "Skybox / IBL###Skybox / IBL";
     const f32 vpW0 = ed->viewportW, vpH0 = ed->viewportH;
     ImGuiWindow* insp = ImGui::FindWindowByName("インスペクター");
     IM_CHECK(insp != nullptr && insp->DockNode != nullptr);
@@ -4972,6 +4972,7 @@ const DiagReg kTests[] = {
     { "panel", "play_own_camera_frustum_hidden", "パネル", "再生（一時停止）のシーンビュー: 描画に使っているカメラ自身のアイコンと視錐台の枠は描かない。編集中の選択カメラ・離れた視点からのアイコンと枠は従来どおり出る", uitest::T_PlayOwnCameraFrustumHidden },
     { "workspace", "material_editor_noclip", "ワークスペース", "マテリアルのワークスペース: 右の狭い列でプレビューが幅と高さに収まる正方形・上のボタン行が右端で切れない（DPI 1.0 / 1.5 / 2.0）", uitest::T_MaterialEditorNoClip },
     { "panel", "grid_overlay", "ビューポート", "床グリッド（後段）: エディタでは描く・設定 OFF / Play 中は描かない・旧の経路では後段が担当しない（画素の検査は tests/editor_grid/grid_overlay.mjs）", uitest::T_GridOverlay },
+    { "panel", "window_names_legacy_ids", "パネル", "窓名は「表示名###旧ID」: Post Process / Skybox / SSAO / SSR / Volumetric Fog / エンジン設定の 6 窓が旧 ID で引ける", uitest::T_WindowNamesLegacyIds },
     // ==== lane-A end ====
     // ==== lane-B begin ====
     { "panel", "save_as_overwrite_confirm", "パネル", "名前を付けて保存: 既存の名前で確認 → キャンセルでファイル不変 / 上書き", uitest::T_SaveAsOverwriteConfirm },
@@ -4980,6 +4981,8 @@ const DiagReg kTests[] = {
     { "panel", "play_stop_keeps_undo", "パネル", "Box を作り位置とマテリアルを編集 → Play → Stop → 選択と Undo 履歴が残り、Ctrl+Z を 1 回ずつで全部戻る", uitest::T_PlayStopKeepsUndo },
     { "panel", "asset_rename_keeps_ext", "パネル", "アセットブラウザ: F2 の名前変更で拡張子が残る（初期選択は拡張子の前まで / .glb は Model のまま / 拡張子を変えると確認）", uitest::T_AssetRenameKeepsExt },
     { "panel", "lua_prop_undo", "パネル", "Lua プロパティ: スライダー → Ctrl+Z で戻る / Ctrl+Y で進む / 既定値に戻す → Ctrl+Z 1 回で全部戻る", uitest::T_LuaPropUndo },
+    { "audio", "editor_sfx_background", "音", "UI 効果音（editor バス）: --background では判定の記録だけで Submit 0。play.start / play.stop / 確定のクリックがログに残る。ゲームの StopAllSFX / ResetMixForStop で editor バスは止まらず、Lua の createBus(\"editor\") は拒否される", uitest::T_EditorSfxBackground },
+    { "audio", "editor_sfx_wired", "音", "UI 効果音の結線: 実際の Play → Stop・ビルド成功（モック）で play.start / play.stop / build.ok が editor_sfx_log に記録され Submit は 0。「切」では 0 件", uitest::T_EditorSfxWired },
     // ==== lane-B end ====
     // ==== lane-C begin ====
     { "basic", "create_entity_selects", "基本操作", "新しく作ったエンティティが選択される（W05-21）", uitest::T_CreateEntitySelects },

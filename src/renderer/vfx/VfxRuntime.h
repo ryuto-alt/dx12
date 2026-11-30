@@ -76,6 +76,11 @@ struct Stats
     u32    poolCapacity = 0;
     u32    instances = 0;
     u64    vramBytes = 0;
+    // W2-D2（グローバルソート）。sorted = ソート済みの描画へ入れたインスタンスの数、sortOverflow = kSortMax を超えて従来の経路へ回したインスタンスの数、
+    // sortCapacity = 今のソートの件数（2 の冪。ソートしていなければ 0）。
+    u32    sorted = 0;
+    u32    sortOverflow = 0;
+    u32    sortCapacity = 0;
     std::vector<InstanceStat> list;
     std::string lastError;
 };

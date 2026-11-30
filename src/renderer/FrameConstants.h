@@ -100,7 +100,13 @@ enum class PfSlot : u32
     ShadingV2b   = 11,  // C（W2-C1。K11）: x=太陽の角半径 θs [rad] y=sin θs z=BRDF v2 のフラグ（asuint。bit0 height-correlated Smith / bit1 EON /
                         //   bit2 対称の albedo scaling / bit3 球光の representative point / bit4 太陽の円盤） w=予約。
                         //   [2].w は W1-C6 が受光側の係数（8 ビット x3）で使い切ったため別枠にした。0 埋め = 従来（V1）と同じ。
-    // 12..33 は W8 以降のために空けておく
+    // ---- W2-C6: High の静的 CSM 層を主の影として読む（staticCacheMode=2）。枠 12..23 は C の所有。
+    //      mask（Info.z）が 0 のフレームは何も読まない（0 埋め = 従来と同じ絵）。 ----
+    CsmStaticMat   = 12,   // 12..20: カスケード c の viewProj の列 x / y / z（各 float4。x_ndc = dot(float4(p,1), 列)）。c = 0..2 が 12+3c..14+3c
+    CsmStaticWrap0 = 21,   // xy = カスケード 0 の窓のラップ量、zw = カスケード 1
+    CsmStaticWrap1 = 22,   // xy = カスケード 2 のラップ量、z = asfloat(読んでよいカスケードのマスク bit0..2 | 受光面の勾配バイアス bit3)、w = 静的層の解像度
+    CsmStaticInfo  = 23,   // x = 静的 / 動的のテクセル比、y = 静的層の奥行きの長さ [m]、zw = 予約
+    // 24..33 は W8 以降のために空けておく
     ReflectionProbe = 34  // 既存（C++ 側だけ。HLSL では名前付きの欄）
 };
 

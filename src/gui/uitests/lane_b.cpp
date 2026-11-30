@@ -2,8 +2,12 @@
 // 登録は gui/UiTestHarness.cpp の kTests の lane-B ブロックに足す。
 #include "gui/UiTestHarnessShared.h"
 
+#include "audio/AudioSystem.h"
 #include "core/AppAccess.h"
 #include "core/Application.h"
+#include "core/Logger.h"
+#include "editor/EditorSfxControl.h"
+#include "scripting/ScriptEngine.h"
 #include "core/PathResolver.h"
 #include "core/SafeRemove.h"
 #include "editor/AssetBrowserLogic.h"
@@ -814,6 +818,181 @@ void T_LuaPropUndo(ImGuiTestContext* ctx)
 
 // ==== lane-B:bs begin ====
 // BS（W2 の副レーン）の UI テストの本体はここへ足す（入れ子にしない）。
+
+// W2-BD-B6: UI 効果音（editor バス）。--background では判定の記録だけ残り Submit は 0。Play の開始・停止・確定のクリックの
+// キューがログに残る。ゲームの StopAllSFX / ResetMixForStop では editor バスのボイスが止まらない。Lua の createBus("editor") は拒否される。
+// ★play.start / play.stop を実際の Play/Stop へ結ぶのは BD-B6b（editor_sfx_wired）。ここは呼び出し口（ui::sfx::Play）を直接叩く。
+void T_EditorSfxBackground(ImGuiTestContext* ctx)
+{
+    Application* app = App();
+    IM_CHECK(app != nullptr);
+    if (!app) return;
+    IM_CHECK(ui::sfx::Initialized());
+    IM_CHECK(ui::sfx::IsHeadless());   // --background / --headless: デバイスを開かない
+    AudioSystem* audio = AppAccess::BsAudio(*app);
+    IM_CHECK(audio != nullptr);
+    if (!audio) return;
+    const ui::sfx::Mode origMode = ui::sfx::GetMode();
+    const int origDelay = ui::sfx::GetAvSyncDelayMs();
+    IM_CHECK(ui::sfx::PcmLoadedCount() >= 27);
+
+    auto since = [](u64 seq) { std::vector<ui::sfx::logic::LogEntry> v; ui::sfx::LogSince(seq, v); return v; };
+    auto find = [](const std::vector<ui::sfx::logic::LogEntry>& v, ui::sfx::Cue c) -> const ui::sfx::logic::LogEntry* {
+        for (const auto& e : v) if (e.cue == c) return &e;
+        return nullptr;
+    };
+    const u64 seq0 = ui::sfx::GetStats().requested;
+    const u64 bus0 = audio->GetEditorBusInfo().submitted;
+
+    LogStep(ctx, "Play の開始: play.start（控えめでも A 群は鳴る判定）");
+    ui::sfx::SetMode(ui::sfx::Mode::Subtle);
+    app->RequestMode(Application::EngineMode::Playing);
+    for (int i = 0; i < 240 && app->GetEngineMode() != Application::EngineMode::Playing; ++i) ctx->Yield();
+    IM_CHECK(app->GetEngineMode() == Application::EngineMode::Playing);
+    ctx->Yield(4);
+    IM_CHECK(ui::sfx::GamePlaying());   // Application が毎フレーム通知する
+    ui::sfx::Play(ui::sfx::Cue::PlayStart);
+
+    LogStep(ctx, "Play 中: B 群（確定のクリック）は鳴らさない / Lua の createBus(\"editor\") は拒否");
+    ui::sfx::SetMode(ui::sfx::Mode::Standard);
+    ctx->Yield(2);
+    ui::sfx::Play(ui::sfx::Cue::ClickConfirm);
+    {
+        const auto es = since(seq0);
+        const auto* e = find(es, ui::sfx::Cue::ClickConfirm);
+        IM_CHECK(e != nullptr && !e->play && std::string(e->reason) == "playing");
+    }
+    if (ScriptEngine* se = AppAccess::BsScript(*app))
+    {
+        std::vector<LogEntry> all;
+        u64 base = Logger::ReadBuffered(0, all);
+        std::string luaOut, luaErr;
+        IM_CHECK(se->EvalLua("return tostring(audio:createBus('editor'))", luaOut, luaErr));
+        IM_CHECK(luaOut == "false");
+        std::vector<LogEntry> fresh;
+        Logger::ReadBuffered(base, fresh);
+        int warns = 0;
+        for (const auto& l : fresh)
+            if (l.level == 3 && l.text.find("editor") != std::string::npos && l.text.find("createBus") != std::string::npos) ++warns;
+        IM_CHECK(warns == 1);
+        // 他のバスは今までどおり作れる（予約は editor だけ）
+        IM_CHECK(se->EvalLua("return tostring(audio:createBus('sfx_extra'))", luaOut, luaErr));
+        IM_CHECK(luaOut == "true");
+    }
+    else
+        IM_ERRORF("ScriptEngine が無い（Play 中のはず）");
+
+    LogStep(ctx, "ゲームの StopAllSFX / ResetMixForStop では editor バスのボイスが止まらない");
+    {
+        audio->EnableEditorBus(8);
+        // 無音の PCM（ゲイン 0）。デバイスがあっても音は出ない。editor バスに論理 / 実ボイスを 1 本置く。
+        static const std::vector<i16> silent(48000, 0);   // 1 秒
+        IM_CHECK(audio->SubmitEditorSfx(3, silent.data(), static_cast<u32>(silent.size()), 0, 0.0f, 1.0f));
+        IM_CHECK(audio->GetEditorBusInfo().liveVoices == 1);
+        audio->StopAllSFX();
+        audio->ResetMixForStop();
+        audio->Tick(0.016f);
+        IM_CHECK(audio->GetEditorBusInfo().liveVoices == 1);
+        IM_CHECK(!audio->HasBus("editor"));   // バス一覧（Lua / ミキサー）には出ない
+        for (const auto& b : audio->GetBuses()) IM_CHECK(b.name != "editor");
+    }
+
+    LogStep(ctx, "Play の停止: play.stop");
+    app->RequestMode(Application::EngineMode::Editor);
+    for (int i = 0; i < 240 && app->GetEngineMode() != Application::EngineMode::Editor; ++i) ctx->Yield();
+    IM_CHECK(app->GetEngineMode() == Application::EngineMode::Editor);
+    ctx->Yield(4);
+    IM_CHECK(!ui::sfx::GamePlaying());
+    ui::sfx::Play(ui::sfx::Cue::PlayStop);
+    ctx->Yield(2);
+    ui::sfx::Play(ui::sfx::Cue::ClickConfirm);   // 確定のクリック（標準）
+
+    LogStep(ctx, "ログに play.start / play.stop / click.confirm が残り、Submit は 0");
+    const auto es = since(seq0);
+    // W2-BD-B6b: 実際の Play / Stop も同じキューを記録するようになった。ここで検査するのは直接叩いた側（最後の 1 件）。
+    auto findLast = [&es](ui::sfx::Cue c) -> const ui::sfx::logic::LogEntry* {
+        const ui::sfx::logic::LogEntry* r = nullptr;
+        for (const auto& e : es) if (e.cue == c) r = &e;
+        return r;
+    };
+    const auto* ps = findLast(ui::sfx::Cue::PlayStart);
+    const auto* pe = findLast(ui::sfx::Cue::PlayStop);
+    IM_CHECK(ps != nullptr && ps->play && ps->gamePlaying);
+    IM_CHECK(pe != nullptr && pe->play && !pe->gamePlaying);
+    int clicksPlayed = 0;
+    for (const auto& e : es) if (e.cue == ui::sfx::Cue::ClickConfirm && e.play) ++clicksPlayed;
+    IM_CHECK(clicksPlayed == 1);
+    for (const auto& e : es) IM_CHECK(!e.submitted);
+    IM_CHECK(ui::sfx::GetStats().submits == 0);
+    IM_CHECK(audio->GetEditorBusInfo().submitted == bus0 + 1);   // 上の直接の Submit 1 回だけ。判定の経路は 0
+
+    LogStep(ctx, "切: 0 件");
+    ui::sfx::SetMode(ui::sfx::Mode::Off);
+    const u64 played0 = ui::sfx::GetStats().played;
+    ctx->Yield(2);
+    ui::sfx::Play(ui::sfx::Cue::PlayStart);
+    ui::sfx::Play(ui::sfx::Cue::BuildOk);
+    IM_CHECK(ui::sfx::GetStats().played == played0);
+
+    ui::sfx::SetMode(origMode);
+    ui::sfx::SetAvSyncDelayMs(origDelay);
+}
+
+// W2-BD-B6b: play.start / play.stop / build.ok を「実際の操作」（Play → Stop、ビルド成功のモック）の結線で記録する。ui::sfx::Play は直接叩かない。
+// --background では判定の記録だけで Submit 0。「切」では 0 件。
+void T_EditorSfxWired(ImGuiTestContext* ctx)
+{
+    Application* app = App();
+    IM_CHECK(app != nullptr);
+    if (!app) return;
+    IM_CHECK(ui::sfx::Initialized());
+    IM_CHECK(ui::sfx::IsHeadless());
+    if (app->GetEngineMode() != Application::EngineMode::Editor) { app->RequestMode(Application::EngineMode::Editor); ctx->Yield(8); }
+    IM_CHECK(app->GetEngineMode() == Application::EngineMode::Editor);
+
+    const ui::sfx::Mode origMode = ui::sfx::GetMode();
+    auto since = [](u64 seq) { std::vector<ui::sfx::logic::LogEntry> v; ui::sfx::LogSince(seq, v); return v; };
+    auto count = [](const std::vector<ui::sfx::logic::LogEntry>& v, ui::sfx::Cue c) { int n = 0; for (const auto& e : v) if (e.cue == c && e.play) ++n; return n; };
+    // Play → Stop → ビルド成功のモックを実経路で 1 周する。
+    auto cycle = [&]() {
+        app->RequestMode(Application::EngineMode::Playing);
+        for (int i = 0; i < 240 && app->GetEngineMode() != Application::EngineMode::Playing; ++i) ctx->Yield();
+        ctx->Yield(4);
+        app->RequestMode(Application::EngineMode::Editor);
+        for (int i = 0; i < 240 && app->GetEngineMode() != Application::EngineMode::Editor; ++i) ctx->Yield();
+        ctx->Yield(4);
+        AppAccess::BsMockBuildSucceeded(*app);
+        ctx->Yield(4);
+    };
+
+    LogStep(ctx, "標準: Play → Stop → ビルド成功で play.start / play.stop / build.ok が 1 回ずつ記録され、Submit は 0");
+    ui::sfx::SetMode(ui::sfx::Mode::Standard);
+    ctx->Yield(2);
+    const u64 seq0 = ui::sfx::GetStats().requested;
+    const u64 submits0 = ui::sfx::GetStats().submits;
+    cycle();
+    {
+        const auto es = since(seq0);
+        IM_CHECK(app->GetEngineMode() == Application::EngineMode::Editor);
+        IM_CHECK(count(es, ui::sfx::Cue::PlayStart) == 1);
+        IM_CHECK(count(es, ui::sfx::Cue::PlayStop) == 1);
+        IM_CHECK(count(es, ui::sfx::Cue::BuildOk) == 1);
+        for (const auto& e : es) IM_CHECK(!e.submitted);
+    }
+    IM_CHECK(ui::sfx::GetStats().submits == submits0);
+
+    LogStep(ctx, "切: 同じ操作で 1 件も鳴らさない");
+    ui::sfx::SetMode(ui::sfx::Mode::Off);
+    ctx->Yield(2);
+    const u64 played0 = ui::sfx::GetStats().played;
+    const u64 seq1 = ui::sfx::GetStats().requested;
+    cycle();
+    IM_CHECK(ui::sfx::GetStats().played == played0);
+    IM_CHECK(count(since(seq1), ui::sfx::Cue::PlayStart) == 0);
+    IM_CHECK(ui::sfx::GetStats().submits == submits0);
+
+    ui::sfx::SetMode(origMode);
+}
 // ==== lane-B:bs end ====
 
 } // namespace uitest

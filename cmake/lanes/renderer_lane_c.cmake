@@ -2,6 +2,7 @@
 # 自分のレーンのファイルだけを編集する（他レーンのファイルは触らない）。
 target_sources(Renderer PRIVATE
     FeatureList.cpp   # W05-25: FeatureList.inc の登録と RegisterAllFeatures
+    CsmStaticCache.cpp   # W2-C5: CSM の静的層
 )
 # 試験用ビルド（既定 OFF）。ON のとき FeatureList.cpp だけが UNO_TESTING を定義し、
 # 環境変数 UNO_TEST_STAGE_RECT=1 で「AfterTranslucent に 4x4 の矩形を描く」試験用の機能を登録する。
@@ -12,4 +13,7 @@ endif()
 
 # ==== lane-C:cf begin ====
 # CF（W2 の副レーン）の追加ソースはここへ足す（入れ子にしない）。
+target_sources(Renderer PRIVATE
+    ScreenSpaceShadowPass.cpp   # W2-C4: LS-03 波面方式の画面空間影
+)
 # ==== lane-C:cf end ====

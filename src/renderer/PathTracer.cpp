@@ -87,7 +87,7 @@ void PathTracer::Shutdown()
     if (m_fenceEvent) { CloseHandle(static_cast<HANDLE>(m_fenceEvent)); m_fenceEvent = nullptr; }
     m_accum.Reset(); m_stats.Reset(); m_jobCb.Reset(); m_readback.Reset();
     m_queryHeap.Reset(); m_queryReadback.Reset();
-    m_pso.Reset(); m_psoAtmos.Reset(); m_rootSig.Reset(); m_fence.Reset();
+    m_pso.Reset(); m_psoAtmos.Reset(); m_psoV2.Reset(); m_psoAtmosV2.Reset(); m_rootSig.Reset(); m_fence.Reset();
     m_state = State::Idle;
     m_device = nullptr; m_queue = nullptr;
 }
@@ -150,6 +150,21 @@ bool PathTracer::CreateRootSignatureAndPso(const std::wstring& shaderDir, std::s
         pd.CS = {bcA.GetData(), bcA.GetSize()};
         if (FAILED(m_device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&m_psoAtmos)))) m_psoAtmos.Reset();
     }
+    // W2-C9: BRDF v2 の版（V2 のシーンの PT の参照）。無くても動く（V2 のシーンも従来の PT で撮る）。従来の .cso は DXIL が 1 ビットも変わらない。
+    {
+        const auto bcV = dx12e::ShaderCompiler::LoadFromFile(shaderDir + L"PathTraceV2_CS.cso");
+        if (bcV.GetSize() != 0)
+        {
+            pd.CS = {bcV.GetData(), bcV.GetSize()};
+            if (FAILED(m_device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&m_psoV2)))) m_psoV2.Reset();
+        }
+        const auto bcAV = dx12e::ShaderCompiler::LoadFromFile(shaderDir + L"PathTraceAtmosV2_CS.cso");
+        if (bcAV.GetSize() != 0)
+        {
+            pd.CS = {bcAV.GetData(), bcAV.GetSize()};
+            if (FAILED(m_device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&m_psoAtmosV2)))) m_psoAtmosV2.Reset();
+        }
+    }
     return true;
 }
 
@@ -161,6 +176,9 @@ bool PathTracer::BeginJob(const JobDesc& desc, const SceneGpu& scene, std::strin
     if (desc.width == 0 || desc.height == 0 || desc.width > 16384 || desc.height > 16384) return fail("解像度が範囲外(1..16384)");
     if (desc.spp == 0) return fail("spp は 1 以上");
     if (desc.env.atmosSrvBase != kNoIndex && !m_psoAtmos) return fail("PathTraceAtmos_CS.cso が読めない(物理大気の空に要る。Shaders をビルドしたか)");
+    // W2-C9: LUT v2 を渡された（brdfV2）のに V2 の .cso が無いと、従来の式が別の並びの LUT を読んで壊れた絵になる。黙って縮退せず失敗にする（呼ぶ側は V1 の LUT で撮り直せる）。
+    if (desc.env.brdfV2 && (desc.env.atmosSrvBase != kNoIndex ? !m_psoAtmosV2 : !m_psoV2))
+        return fail("PathTraceV2_CS.cso / PathTraceAtmosV2_CS.cso が読めない(BRDF v2 の PT に要る。Shaders をビルドしたか)");
     WaitForGpu();
 
     m_job = desc;
@@ -294,7 +312,17 @@ uint32_t PathTracer::Record(ID3D12GraphicsCommandList* cmd, ID3D12DescriptorHeap
     ID3D12DescriptorHeap* heaps[] = {srvHeap};
     if (srvHeap) cmd->SetDescriptorHeaps(1, heaps);
     cmd->SetComputeRootSignature(m_rootSig.Get());
-    cmd->SetPipelineState((m_job.env.atmosSrvBase != kNoIndex && m_psoAtmos) ? m_psoAtmos.Get() : m_pso.Get());
+    {
+        // W2-C9: BRDF v2 の PT（LUT v2 を brdfLutSrv に渡されているとき）。V2 の .cso が無ければ従来の PT へ縮退（LUT v2 を V1 の式が読まないよう BeginJob で brdfV2 を落とす）。
+        const bool atmos = (m_job.env.atmosSrvBase != kNoIndex);
+        ID3D12PipelineState* pso = (atmos && m_psoAtmos) ? m_psoAtmos.Get() : m_pso.Get();
+        if (m_job.env.brdfV2)
+        {
+            if (atmos && m_psoAtmosV2) pso = m_psoAtmosV2.Get();
+            else if (!atmos && m_psoV2) pso = m_psoV2.Get();
+        }
+        cmd->SetPipelineState(pso);
+    }
     cmd->SetComputeRootConstantBufferView(0, m_jobCb->GetGPUVirtualAddress());
     cmd->SetComputeRootShaderResourceView(2, m_scene.tlas);
     cmd->SetComputeRootShaderResourceView(3, m_scene.instances);
