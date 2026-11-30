@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Graphite Gauge のトークンから C++ ヘッダを生成する（W1-A2 / GG-1）。標準ライブラリだけ。
 
-  python -I tools/theme/gen_gg_tokens.py            生成（src/editor/ThemeGraphite.gen.h / UiMotionTokens.gen.h を書く）
+  python -I tools/theme/gen_gg_tokens.py            生成（src/editor/ThemeGraphite.gen.h / UiMotionTokens.gen.h / GgTabIds.gen.h を書く）
   python -I tools/theme/gen_gg_tokens.py --check    生成物が最新か・スナップショットの SHA256 が lock と一致するか・lock の
                                                     integrate_check が全緑かを検査する（ctest の GgTokensGenCheck が呼ぶ）
 
@@ -23,6 +23,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 GG_DIR = ROOT / "assets" / "editor" / "theme" / "gg"
 OUT_THEME = ROOT / "src" / "editor" / "ThemeGraphite.gen.h"
 OUT_MOTION = ROOT / "src" / "editor" / "UiMotionTokens.gen.h"
+OUT_TABS = ROOT / "src" / "editor" / "GgTabIds.gen.h"
 
 # 変数名（ThemeGraphite.gen.h の値）。フィールドへのポインタの表（kGgFieldMap / kGgContrast）が使う
 STRUCT_VAR = {"Palette": "kGraphitePalette", "GgStatus": "kStatus", "GgStatusCvd": "kStatusCvd", "GgAxis": "kAxis", "GgKind": "kKind",
@@ -570,6 +571,59 @@ def gen_theme(tok, lock_sha, contrast_text):
     return text
 
 
+# ---------------------------------------------------------------- GgTabIds.gen.h
+def gen_tabs(tok, lock_sha):
+    """tokens.tabIds（core 01〜12 と aux 13〜）の番号表。ドックのタブ番号（ToolWindows の Desc::tabNo）が id で引く（W2-A4 / K15）。"""
+    tb = tok["tabIds"]
+    rows = []
+    for grp in ("core", "aux"):
+        for r in tb[grp]:
+            n = int(r["no"])
+            if not (1 <= n <= 99):
+                raise SystemExit("tabIds の番号が 1〜99 でない: %r" % (r,))
+            rows.append((r["id"], n, r["title"]))
+    L = []
+    A = L.append
+    A("// ★自動生成: tools/theme/gen_gg_tokens.py（入力 assets/editor/theme/gg/tokens.json、SHA256 = %s）。手で直さない。" % lock_sha)
+    A("// Graphite Gauge のタブ番号（tokens.tabIds）。番号は『パネルの種類に固定の ID』で、閉じても再利用しない。")
+    A("// 同じ id が 2 行あるとき（material / lighting = コア番号と補助窓）は先に出た行が正。")
+    A("#pragma once")
+    A("")
+    A("#include <cstddef>")
+    A("")
+    A("namespace dx12e::theme::gg")
+    A("{")
+    A("")
+    A("struct GgTabId")
+    A("{")
+    A("    const char*   id;      // ToolWindows の Desc::id / tokens.tabIds の id")
+    A("    unsigned char no;      // 1〜99")
+    A("    const char*   title;   // 日本語の表題（UTF-8）")
+    A("};")
+    A("")
+    A("inline constexpr GgTabId kTabIds[] = {")
+    for i, n, t in rows:
+        A("    {%s, %d, %s}," % (cstr(i), n, cstr(t)))
+    A("};")
+    A("inline constexpr size_t kTabIdCount = sizeof(kTabIds) / sizeof(kTabIds[0]);")
+    A("")
+    A("// id の番号。無ければ 0。")
+    A("constexpr unsigned char TabNoOf(const char* id)")
+    A("{")
+    A("    for (const GgTabId& t : kTabIds)")
+    A("    {")
+    A("        const char* a = t.id; const char* b = id;")
+    A("        while (*a && *a == *b) { ++a; ++b; }")
+    A("        if (*a == *b) return t.no;")
+    A("    }")
+    A("    return 0;")
+    A("}")
+    A("")
+    A("} // namespace dx12e::theme::gg")
+    A("")
+    return "\n".join(L)
+
+
 # ---------------------------------------------------------------- UiMotionTokens.gen.h
 def parse_bezier(s):
     m = re.fullmatch(r"cubic-bezier\(\s*([\d.\-]+)\s*,\s*([\d.\-]+)\s*,\s*([\d.\-]+)\s*,\s*([\d.\-]+)\s*\)", s)
@@ -674,8 +728,9 @@ def main():
         errs.append("contrast.md の SHA256 が gg_spec.lock.json と一致しない（sync_gg_spec.py を再実行する）")
     theme = gen_theme(tok, sha, contrast_text)
     motion = gen_motion(tok, sha)
+    tabs = gen_tabs(tok, sha)
     if args.check:
-        for p, txt in [(OUT_THEME, theme), (OUT_MOTION, motion)]:
+        for p, txt in [(OUT_THEME, theme), (OUT_MOTION, motion), (OUT_TABS, tabs)]:
             cur = read_norm(p)
             if cur != txt:
                 errs.append("%s が最新でない（python -I tools/theme/gen_gg_tokens.py で再生成する）" % p.name)
@@ -689,7 +744,7 @@ def main():
         for e in errs:
             print("NG: " + e, file=sys.stderr)
         return 1
-    for p, txt in [(OUT_THEME, theme), (OUT_MOTION, motion)]:
+    for p, txt in [(OUT_THEME, theme), (OUT_MOTION, motion), (OUT_TABS, tabs)]:
         p.write_text(txt, encoding="utf-8", newline="\n")
         print("書き込み: %s" % p.relative_to(ROOT).as_posix())
     return 0

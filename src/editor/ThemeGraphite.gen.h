@@ -1,4 +1,4 @@
-// ★自動生成: tools/theme/gen_gg_tokens.py（入力 assets/editor/theme/gg/tokens.json、SHA256 = fa050cd1d8a7e6f9a6bf3848fa572463214995df7cca83fc7f87567ef024024d）。手で直さない。
+// ★自動生成: tools/theme/gen_gg_tokens.py（入力 assets/editor/theme/gg/tokens.json、SHA256 = 3bdcaaf961b1dc8427029adabb577cc83b5a908576e747f4464f6d69264c419e）。手で直さない。
 // Graphite Gauge v3.1.0 のトークン。これを include してよいのは ThemeGraphite.cpp と、値を直接読むテスト・描画の .cpp だけ
 // （EditorTheme.h / ThemeVariants.h などの重ヘッダから include しない。仕様の再生成で再コンパイルされる TU を最小に保つため）。
 #pragma once

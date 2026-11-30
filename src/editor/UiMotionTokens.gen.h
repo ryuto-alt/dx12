@@ -1,4 +1,4 @@
-// ★自動生成: tools/theme/gen_gg_tokens.py（入力 assets/editor/theme/gg/tokens.json、SHA256 = fa050cd1d8a7e6f9a6bf3848fa572463214995df7cca83fc7f87567ef024024d）。手で直さない。
+// ★自動生成: tools/theme/gen_gg_tokens.py（入力 assets/editor/theme/gg/tokens.json、SHA256 = 3bdcaaf961b1dc8427029adabb577cc83b5a908576e747f4464f6d69264c419e）。手で直さない。
 // Graphite Gauge のモーショントークン（tokens.motion）。曲線と時間の数値はここが正で、C++ に数値を書かない（ui::anim が読む）。
 #pragma once
 
