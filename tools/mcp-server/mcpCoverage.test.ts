@@ -96,6 +96,40 @@ for (const [q, want] of [["焚き火 エフェクト 置く", "vfx_place"], ["pl
 }
 check("dx12_vfx_apply(旧レシピ)から vfx_place へ誘導する(next)", (docOf("vfx_apply") ?? (catalog.docs as any[]).find((d) => d.id === "dx12_vfx_apply"))?.next?.some((x: any) => x.tool === "dx12_vfx_place"));
 
+console.log("[4c] W2-NB-B4: TAA v2 / TAAU / UI 効果音 / 起動音 / 起動画面の method に例・searchHints(日英)があり、例の引数がエンジンのソースの引数表に収まる");
+{
+  // マニフェストの作り直し(統合役)の前でも守れるよう、スナップショットではなく C++ の McpDefine の引数表を読む。
+  const { EXTRA_EXAMPLES } = await import("./catalog.ts");
+  const mcpDir = path.join(here, "..", "..", "src", "core", "mcp");
+  const src = fs.readdirSync(mcpDir).filter((f) => f.endsWith(".cpp")).map((f) => fs.readFileSync(path.join(mcpDir, f), "utf8")).join("\n");
+  const paramNames = (m: string): Set<string> | null => {
+    const re = new RegExp(`McpDefine\\(\\s*"${m}"\\s*,\\s*((?:"(?:[^"\\\\]|\\\\.)*"\\s*)+)`);
+    const hit = re.exec(src);
+    if (!hit) return null;
+    const spec = [...hit[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((x) => x[1]).join("");
+    return new Set(spec.split(",").map((s) => s.split(":")[0].trim()).filter(Boolean));
+  };
+  const NB_B4 = ["get_taa_v2", "set_taa_v2", "get_reactive_stats", "get_taau_stats", "set_upscaler", "get_upscaler",
+    "get_editor_sfx", "set_editor_sfx", "editor_sfx_play", "editor_sfx_log",
+    "get_startup_sound_mode", "set_startup_sound_mode", "get_splash_style", "set_splash_style", "vfx_place", "vfx_stats"];
+  for (const m of NB_B4) {
+    const ex = (EXTRA_EXAMPLES as any)["dx12_" + m] ?? docOf(m)?.examples ?? [];
+    const names = paramNames(m);
+    const bad = names ? ex.flatMap((e: any) => Object.keys(e.args ?? {}).filter((k) => !names.has(k))) : ["(エンジンのソースに McpDefine が無い)"];
+    check(`${m}: 例が 1 件以上・引数名がエンジンの引数表に実在・searchHints(日英)あり`,
+      ex.length >= 1 && bad.length === 0 && !!SEARCH_HINTS[m] && !!SEARCH_HINTS_EN[m], { m, bad, ex: ex.length });
+  }
+  const setTaa = (EXTRA_EXAMPLES as any)["dx12_set_taa_v2"] as { args: Record<string, unknown> }[];
+  check("set_taa_v2 の例が quality:1(v2 を有効にする入口)を示す", setTaa.some((e) => e.args.quality === 1));
+  check("set_upscaler の例が mode:taau を示す(エンジンの mode 一覧に taau がある)", (EXTRA_EXAMPLES as any)["dx12_set_upscaler"].some((e: any) => e.args.mode === "taau") && /m == "taau"/.test(src));
+  // 検索はマニフェストにある method だけ(taa_v2 / taau_stats などはスナップショットの作り直しの後に引ける)
+  for (const [q, want] of [["アップスケーラ 切り替え taau", "set_upscaler"], ["upscaler switch taau dlss", "set_upscaler"],
+    ["起動音を消す", "set_startup_sound_mode"], ["UI 効果音 判定 ログ", "editor_sfx_log"]] as const) {
+    const hits = idx.search(q, { limit: 8 }).hits.map((h: any) => h.name);
+    check(`tool_search「${q}」が ${want} を上位 8 件に出す`, hits.some((n: string) => n === want || n === "dx12_" + want), hits);
+  }
+}
+
 console.log("[5] E_OUT_OF_RANGE の details の形(エンジンの 3 つの出どころ)");
 check("範囲外(数値): {param,value,range:{min,max}}", outOfRangeDetailsKind({ param: "microShadowK", value: 5, range: { min: 0, max: 2 } }) === "range");
 check("範囲外(片側だけの range)も range", outOfRangeDetailsKind({ param: "x", value: -1, range: { min: 0 } }) === "range");

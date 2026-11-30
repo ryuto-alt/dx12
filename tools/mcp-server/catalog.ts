@@ -179,7 +179,7 @@ const EXTRA_NEXT: Record<string, { tool: string; when?: string }[]> = {
 };
 
 /** エンジンのマニフェストに examples が無いツールに、TS 側で足す例(MCP の完了の条件: 例 1 件以上)。キーは dx12_ 付きのツール名。 */
-const EXTRA_EXAMPLES: Record<string, { args: Record<string, unknown>; note?: string }[]> = {
+export const EXTRA_EXAMPLES: Record<string, { args: Record<string, unknown>; note?: string }[]> = {
   dx12_screenshot: [{ args: { waitIblRebake: true, path: "shots/after_sunset.png" }, note: "物理大気の ON/OFF・時刻を変えた直後に撮るとき。IBL の焼き直しが終わるまで待つ(未了のときだけ決定論経路になり、待ちフレームが settleFrames に足される。定常状態では何も足さない)" },
     { args: { source: "final", format: "jpeg", maxEdge: "std" }, note: "ポスト後の最終画を JPEG(長辺 1568px)で軽く返す。source:\"final\" は dx12_screenshot_final と同じ経路。既定の source:\"scene\" はポスト前。JPEG / maxEdge / crop は deterministic や waitIblRebake と同時には使えない(source:\"final\" にする)" }],
   dx12_screenshot_final: [{ args: { waitIblRebake: true, path: "shots/after_sunset_final.png" }, note: "大気/時刻を変えた直後の最終画。焼き直し前の暗い絵を避ける。deterministic を付けなくても未了のときだけ待つ" },
@@ -194,6 +194,7 @@ const EXTRA_EXAMPLES: Record<string, { args: Record<string, unknown>; note?: str
   dx12_vfx_place: [
     { args: { preset: "p_campfire", position: [0, 0, 0] }, note: "UnoFX(.uvfx)のプリセットを置く。Editor 専用・Undo 1 件。旧レシピ版は dx12_vfx_apply" },
     { args: { asset: "engine/vfx2/presets/p_campfire.uvfx", position: [2, 0, 1], name: "Campfire_A" }, note: "assets 相対の .uvfx を指定して名前を付ける。preset と asset は排他" },
+    { args: { preset: "p_sparks", position: [0, 0.5, 0], name: "Sparks_A" }, note: "プリセットは engine/vfx2/presets/ の名前(p_campfire / p_torch / p_embers_drift / p_sparks。DN5 で p_smoke_column / p_dust_motes / p_snow_blizzard / p_rain_heavy / p_fireflies / p_waterfall_mist / p_sparks_weld が加わる)。床に当たる・雨や雪を地面で止める粒は .uvfx の collision / plane / depthSurface(dx12_guide {topic:'vfx'})" },
   ],
   dx12_vfx_seek: [{ args: { t: 1.5 }, note: "全 VFX を t=1.5 秒へ決定論で移して止める(同じ t は同じ絵)。この後に deterministic の screenshot_final を撮る。resume:true で再生を続ける" }],
   dx12_freeze_time: [
@@ -201,7 +202,7 @@ const EXTRA_EXAMPLES: Record<string, { args: Record<string, unknown>; note?: str
     { args: { frozen: true, pinRender: true }, note: "Play 中のシミュと描画の時間依存(TAA ジッタ・大気・粒子の dt)を止める。解除は frozen:false。撮影の前に止めると連続した絵が揃う" },
   ],
   dx12_frame_step: [{ args: { frames: 8 }, note: "止めたまま固定 dt で 8 フレーム進め、また止めてから応答する(凍結していなければ自動で凍結)。最大 600。静止した連続フレームを撮る用" }],
-  dx12_vfx_stats: [{ args: {}, note: "プール使用量・放出数と生存数(数フレーム遅れ)・VRAM。gpuFailed:true なら lastError を読む。読み取り専用" }],
+  dx12_vfx_stats: [{ args: {}, note: "プール使用量・放出数と生存数(数フレーム遅れ)・VRAM。gpuFailed:true なら lastError を読む。sorted / sortCapacity / sortOverflow は半透明のソート(上限を超えた分は sortOverflow に数える)。読み取り専用" }],
   dx12_editor_state: [{ args: { scope: "mode" }, note: "結果の autosave.blockedByHumanEdits が true なら人の未保存の変更あり。人に保存を依頼する(dx12_guide {topic:'autosave'})" }],
   // W2 で足した method(統合で feature_coverage の欠けを埋めた)
   dx12_get_shadow_csm: [{ args: {}, note: "CSM の静的キャッシュの設定と統計を読む。読み取り専用" }],
@@ -216,6 +217,18 @@ const EXTRA_EXAMPLES: Record<string, { args: Record<string, unknown>; note?: str
   dx12_set_splash_style: [{ args: { style: "standard" }, note: "起動画面を従来の絵にする(次の起動から)。既定は rich" }],
   dx12_get_startup_sound_mode: [{ args: {}, note: "起動音のモード(full / always / off)を読む" }],
   dx12_set_startup_sound_mode: [{ args: { mode: "off" }, note: "起動音を鳴らさない(次の起動から。デバイスも開かない)" }],
+  // W2-NB-B4: TAA v2 / TAAU(BD-B2・BD-B7)。マニフェストの作り直し(統合役)の前でも、ここで例を持つ
+  dx12_get_taa_v2: [{ args: {}, note: "TAA v2 の設定(quality・reactive*・rcas*・taauScale ほか)を読む。quality:0 は従来の TAA のまま(1 命令も変えない)。読み取り専用" }],
+  dx12_set_taa_v2: [
+    { args: { quality: 1 }, note: "v2 を有効にする(履歴の中身が変わるので履歴を捨てる)。TAA が有効(dx12_set_taa enabled:true)で、速度プリパスが走るフレームから効く。反映は次のフレームから。Editor では Undo 1 件" },
+    { args: { reactiveScale: 1.0, reactiveMax: 0.9, rcasSharpness: 0.2 }, note: "リアクティブマスク(粒子・半透明の履歴を弱める)と RCAS の強さ。rcasSharpness は 0 が最も強い。未指定の欄は現状維持" },
+  ],
+  dx12_get_reactive_stats: [{ args: {}, note: "リアクティブマスクの記録(recordedFrames・coverageDrawn・VRAM)と、v2 の履歴が動いているか(v2HistoryActive)。粒子の尾が残るときは quality:1 と reactiveEnabled を確かめる" }],
+  dx12_get_taau_stats: [{ args: {}, note: "内蔵 TAAU の状態。requested(頼んだ)・active(計画が TAAU)・resolvedByTaau(直近が解けた)を見比べる。内部 / 表示解像度・mipBias・RCAS・GPU ms も出る" }],
+  dx12_set_upscaler: [
+    { args: { mode: "taau" }, note: "DLSS の無い PC 向けの内蔵 TAAU(内部解像度は dx12_set_taa_v2 の taauScale。反映は 1〜2 フレーム後に dx12_get_taau_stats と dx12_get_upscaler で確かめる)。mode は off | taa | dlss | taau" },
+    { args: { mode: "dlss", quality: "quality" }, note: "DLSS のとき quality は dlaa | quality | balanced | performance。DLSS が使えないときは get_upscaler の fallbackReason" },
+  ],
 };
 
 /** 統合ツールの代表の副作用(実際の呼び出しは、振り分け先の旧ツールの副作用で判定する)。 */
