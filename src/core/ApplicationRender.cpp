@@ -6,6 +6,7 @@
 #include "core/SplitScreen.h"
 #include "renderer/ShadingV2Math.h"
 #include "renderer/EpicCsm.h"
+#include "renderer/CsmStaticCache.h"   // W2-C5
 #include "graphics/RenderBackendExt.h"
 #include "core/AppAccess.h"
 #include "renderer/VelocityPolicy.h"
@@ -2123,7 +2124,19 @@ void Application::RenderDepthOnlyScene(DirectX::XMMATRIX viewProj, PipelineState
     // 「現状でもラスタライザにクリップされている範囲」だけ＝影の見た目は不変。
     // W1-C6 pancaking: Epic の動的 CSM（影 PSO が DepthClipEnable=FALSE）のカスケードでは、光に近い側の遮蔽物を near 面で落とさない。
     //   近いだけで箱の外の物も z=0 に潰れて影を落とす。それ以外（旧経路・スポット・ポイント・プリパス）は従来どおり 6 面で判定する。
-    Frustum frustum = Frustum::FromViewProj(viewProj);
+    // W2-C5: CSM の静的層。静的層の描き直し（StaticOnly。片の錐台で caster を絞る）と、動的 CSM から静的な物を外す（ExcludeStatic）。
+    //   キャッシュが無い / 指示が無い（既定）ときは何も変わらない。
+    const CsmStaticCache* const csmc = (shadowPass && m_backendExt && m_backendExt->csmCache) ? m_backendExt->csmCache.get() : nullptr;
+    using CsmFilter = CsmStaticCache::PassOverride::Filter;
+    const CsmFilter csmFilter = csmc ? csmc->Override().filter : CsmFilter::All;
+    const std::vector<u8>* const csmFlags = csmc ? &csmc->StaticFlags() : nullptr;
+    const auto csmSkip = [&](size_t idx) -> bool
+    {
+        if (csmFilter == CsmFilter::All) return false;
+        const bool st = csmFlags && idx < csmFlags->size() && (*csmFlags)[idx] != 0;
+        return csmFilter == CsmFilter::StaticOnly ? !st : st;
+    };
+    Frustum frustum = Frustum::FromViewProj((csmc && csmc->Override().hasCull) ? XMLoadFloat4x4(&csmc->Override().cullViewProj) : viewProj);
     if (shadowPass && cascadeTexelWorld > 0.0f && m_backendExt && m_backendExt->epicCsm.active && m_backendExt->epicCsm.psosValid && m_backendExt->epicCsm.pancake)
         epiccsm::DropNearPlane(frustum);
 
@@ -2238,6 +2251,7 @@ void Application::RenderDepthOnlyScene(DirectX::XMMATRIX viewProj, PipelineState
         // MeshRenderer::castShadows = false は影マップ（prepass == nullptr の呼び出し＝CSM / スポット / ポイント）に出さない。
         // カメラの深度プリパスには出す（本体は普通に描かれるので深度は要る）。
         if (shadowPass && item.renderer && !item.renderer->castShadows) continue;
+        if (csmSkip(i)) continue;   // W2-C5
 
         // ★RT サン影が有効なとき、CSM は「DXR の TLAS に入っていないもの」だけを描く。
         //   CSM と RT で担当を排他にしておかないと、フォワードの
@@ -2264,6 +2278,7 @@ void Application::RenderDepthOnlyScene(DirectX::XMMATRIX viewProj, PipelineState
             {
                 XMMATRIX w = XMLoadFloat4x4(&m_drawItems[j].world);
                 if (shadowPass && m_drawItems[j].renderer && !m_drawItems[j].renderer->castShadows) continue;   // 2 つの push_back より前（不変条件を崩さない）
+                if (csmSkip(j)) continue;   // W2-C5（同上。2 つの push_back より前）
                 if (!frustum.SphereVisible(XMLoadFloat3(&m_drawItems[j].center), m_drawItems[j].radius)) { ++m_statCulled; continue; }
                 XMMATRIX t = XMMatrixTranspose(w);
                 MeshInstanceData d;
@@ -2488,8 +2503,30 @@ void Application::RenderDepthOnlyScene(DirectX::XMMATRIX viewProj, PipelineState
 
     // GPU 駆動のインスタンス群（4-3）: DrawItem へ展開しなかった群をこのパスの視錐台で GPU カリング → ExecuteIndirect。
     // ★RT が担当するぶん（静的な不透明 = IsRaytracedItem）は CSM から外す規則を、群にも同じに適用する（skipRtCovered）。
+    // W2-C5: 動いている群（moved）は動的な物として扱う。静的層の描き直し（StaticOnly）では描かず、動的 CSM が ExcludeStatic のときも描く。
     if (!m_gpuInst.frame.empty() && instPsoForGpu && !skipRtCovered)
-        GpuInstDrawDepth(viewProj, instPsoForGpu, frameIndex, lodBias, cascadeTexelWorld, velocityMode, prevViewProj, jitterNdc);
+    {
+        if (csmFilter == CsmFilter::All)
+            GpuInstDrawDepth(viewProj, instPsoForGpu, frameIndex, lodBias, cascadeTexelWorld, velocityMode, prevViewProj, jitterNdc);
+        else
+        {
+            // 群が静的層にいるか = CsmStaticCache::UpdateGroups の 120 フレームのヒステリシスの結果（moved 単体では見ない）
+            const bool wantStaticGroups = (csmFilter == CsmFilter::StaticOnly);
+            const std::vector<u8>& gflags = csmc->StaticGroupFlags();
+            std::vector<GpuInstFrameGroup> picked;
+            for (size_t gi = 0; gi < m_gpuInst.frame.size(); ++gi)
+            {
+                const bool st = gi < gflags.size() && gflags[gi] != 0;
+                if (st == wantStaticGroups) picked.push_back(m_gpuInst.frame[gi]);
+            }
+            if (!picked.empty())
+            {
+                m_gpuInst.frame.swap(picked);
+                GpuInstDrawDepth(viewProj, instPsoForGpu, frameIndex, lodBias, cascadeTexelWorld, velocityMode, prevViewProj, jitterNdc);
+                m_gpuInst.frame.swap(picked);
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -5528,6 +5565,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         sc.outW       = m_postW; sc.outH = m_postH;
         sc.frameIndex = frameIndex;
         sc.primary    = primary;
+        if (primary && m_backendExt && m_backendExt->csmCache) sc.csmStatic = m_backendExt->csmCache->View();   // W2-C5（null = 静的層なし）
         // sceneColor は RENDER_TARGET に遷移してクリアした後（BeforeForwardOpaque 以降）だけ有効。それ以前は読み取り状態で未描画。
         if (wiring.sceneValid)
         {
@@ -5894,6 +5932,9 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         // forward の t4 バインドは有効（センチネルで読まれないので未クリアでも安全）。
         if (m_scene && m_scene->GetShadowsEnabled() && !viewOrtho)
         {
+            // W2-C5: 静的層（キャッシュ）の更新。mode 0（既定）は csmCache が null で何もしない。描くのは CsmStaticCache が決めた片だけ。
+            if (primary && m_backendExt && m_backendExt->csmCache)
+                AppAccess::CsmStaticCacheRecord(*this, nativeCmdList, frameIndex, lightDirF3, view.view, view.position, viewNear);
             // skinningBuffer はフレーム先頭で全 SkeletalAnimation を一括 Update 済み
             // （シャドウパスは影OFF/正射カメラでスキップされるため、ここでは更新しない）。
             // ★RT サン影が有効なフレームは、CSM は「RT が担当できないもの」だけを描く
@@ -5944,7 +5985,11 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
                 auto inner = csmIn.drawDepth;
                 csmIn.drawDepth = [this, inner, slice = 0u](const ShadowMapPass::Slice& sl) mutable { m_vgShadowSlice = slice++; inner(sl); };
             }
+            // W2-C5: 静的層が全カスケード有効なら、動的 CSM は静的な物を描かない（C6 が読む側を結んだときだけ true。C5 は常に false）
+            CsmStaticCache* const csmCacheW = (m_backendExt && m_backendExt->csmCache) ? m_backendExt->csmCache.get() : nullptr;
+            if (csmCacheW && csmCacheW->DynamicSkipsStatic()) csmCacheW->Override().filter = CsmStaticCache::PassOverride::Filter::ExcludeStatic;
             ShadowMapPass(std::move(csmIn)).Execute(passCtx);
+            if (csmCacheW) csmCacheW->Override() = CsmStaticCache::PassOverride{};
             m_vgShadowSkipProxies = false;
             m_vgShadowActiveThisFrame = false;
             if (vgShadow)

@@ -18,6 +18,7 @@ inline bool IsMcpReadOnlyMethod(const std::string& method)
         "get_normal_filter", "get_shading", "get_vram_budget", "get_frame_latency", "set_frame_latency", "get_rt_stats",
         "get_shadow_pcss", "get_volumetric_fog", "get_dxr", "get_device_caps", "get_physics_state",
         "audio_state",
+        "get_shadow_stats",   // W2-C5（C の 1 語。他レーンの行と混ざらないよう別の行にしてある）
         "brain_state",
         // ビルドは出力フォルダへ書くだけでシーンのデータは変えない（未保存扱いにしない）。
         "build_game", "get_build_status", "cancel_build",

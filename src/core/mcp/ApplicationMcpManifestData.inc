@@ -1840,12 +1840,17 @@ void FillGeneratedManifestRows(ManifestRows& o)
             P("dt", "number", false, nullptr, nullptr, nullptr, nullptr, "1 フレームあたりの秒（既定 1/60。0 より大きく 0.1 以下）。"),
             P("pinRender", "bool", false, nullptr, nullptr, nullptr, nullptr, "描画の時間依存も固定するか（既定: 凍結中なら今の設定、でなければ true）。"),
         })});
-    o.push_back({"get_shadow_csm", M("CSM の静的キャッシュの設定(staticCacheMode / staticCacheRes / receiverPlaneBias / staticCacheDebugFreeze)を返す。統計は C5 が足す。",
+    o.push_back({"get_shadow_csm", M("CSM の静的キャッシュの設定(staticCacheMode / staticCacheRes / receiverPlaneBias / staticCacheDebugFreeze)と統計(stats)を返す。",
         "get shadow csm CSM静的キャッシュ設定取得",
         "render", "render_setting", "shadow_csm", McpEffect::Read, "any", 8000, true, false,
         "none", "", {
         })});
-    o.push_back({"set_shadow_csm", M("CSM の静的キャッシュのフィールドを指定分だけ更新する(未指定は現状維持)。値の保存だけで、動作は C5 以降。",
+    o.push_back({"get_shadow_stats", M("CSM の静的層の統計を返す(モード・解像度・全面 / 帯 / 矩形の更新回数・描き直した画素数・無効化の理由・各カスケードの窓)。静的層が無いときは active=false。",
+        "get shadow stats CSM静的層統計",
+        "render", "render_setting", "shadow_csm", McpEffect::Read, "any", 8000, true, false,
+        "none", "", {
+        })});
+    o.push_back({"set_shadow_csm", M("CSM の静的キャッシュのフィールドを指定分だけ更新する(未指定は現状維持)。staticCacheMode は Epic の動的 CSM(epicDynamicCsm)が有効なときだけ静的層を作る。",
         "set shadow csm CSM静的キャッシュ設定変更",
         "render", "render_setting", "shadow_csm", McpEffect::WriteSetting, "any", 8000, true, false,
         "none", "", {
