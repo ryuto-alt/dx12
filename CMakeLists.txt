@@ -40,7 +40,15 @@ set(DX12_COMPILE_DEFS UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 # Release も /DEBUG + /OPT:REF,ICF で従来の /Zi 構成と同じ PDB が出る。
 if(MSVC)
     set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,Release>:Embedded>")
-    add_link_options("$<$<CONFIG:Release>:/DEBUG>" "$<$<CONFIG:Release>:/OPT:REF>" "$<$<CONFIG:Release>:/OPT:ICF>")
+    # UNO_DEV_LINK(レーンの worktree 用の開発リンク。既定 OFF。統合・ゲート・リリースは OFF のまま):
+    #   /OPT:NOICF /OPT:NOREF /INCREMENTAL。バイナリの配置は変わるが描画結果は変わらない。
+    #   (/INCREMENTAL は /OPT:REF と /OPT:ICF があると無視されるので 3 つ組。ICF だけ外す案はリンクの数秒短縮のみ)
+    option(UNO_DEV_LINK "開発用リンカ設定(/OPT:NOICF /OPT:NOREF /INCREMENTAL)。レーンの worktree だけ ON" OFF)
+    if(UNO_DEV_LINK)
+        add_link_options("$<$<CONFIG:Release>:/DEBUG>" "$<$<CONFIG:Release>:/OPT:NOREF>" "$<$<CONFIG:Release>:/OPT:NOICF>" "$<$<CONFIG:Release>:/INCREMENTAL>")
+    else()
+        add_link_options("$<$<CONFIG:Release>:/DEBUG>" "$<$<CONFIG:Release>:/OPT:REF>" "$<$<CONFIG:Release>:/OPT:ICF>")
+    endif()
 endif()
 
 # Dependencies
