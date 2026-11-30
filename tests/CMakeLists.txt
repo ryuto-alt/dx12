@@ -819,6 +819,17 @@ if(Python3_EXECUTABLE)
     add_test(NAME ViewportIconsGenCheck COMMAND ${Python3_EXECUTABLE} -I ${DX12_REPO_ROOT}/tools/theme/gen_viewport_icons.py --check)
     set_tests_properties(ViewportIconsGenCheck PROPERTIES TIMEOUT 60)
 endif()
+# ツール窓のタブ番号（W2-A4: GG の tabIds の 43 undoHistory と一致。A9b が全窓へ広げる）。窓も GPU も無し（Editor をリンクするだけ）。
+if(TARGET Editor)
+    add_executable(ToolWindowsTabNoTests tool_windows_tabno_test.cpp)
+    target_include_directories(ToolWindowsTabNoTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(ToolWindowsTabNoTests PRIVATE Editor ProjectLib)
+    if(MSVC)
+        target_compile_options(ToolWindowsTabNoTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(ToolWindowsTabNoTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME ToolWindowsTabNoTests COMMAND ToolWindowsTabNoTests)
+endif()
 # ==== lane-A:av end ====
 
 # シーンファイル形式 v2（既定値の省略・最短 float・整形・補完）の純関数テスト。GPU 不要。

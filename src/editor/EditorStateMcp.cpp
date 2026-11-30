@@ -353,6 +353,8 @@ json LayoutJson(const EditorContext& ctx, float dpiScale)
     return j;
 }
 
+json UndoEntriesJson(const EditorContext& ctx, size_t maxN);   // W2-A4（本体は末尾の lane-A:av ブロック）
+
 json UndoJson(const EditorContext& ctx)
 {
     const UndoSystem& u = ctx.undoSystem;
@@ -362,6 +364,7 @@ json UndoJson(const EditorContext& ctx)
               {"dirty", ctx.IsSceneDirty()}, {"editSeq", u.EditSeq()}, {"savedSeq", ctx.sceneSavedSeq}};
     if (const char* n = u.PeekUndoName()) { j["nextUndo"] = n; j["nextUndoIsAi"] = u.PeekUndoIsAi(); }
     if (const char* n = u.PeekRedoName()) j["nextRedo"] = n;
+    j["entries"] = UndoEntriesJson(ctx, 50);   // W2-A4: 履歴の窓と同じ UndoEntryInfo（最新 50 件）
     return j;
 }
 
@@ -378,6 +381,21 @@ json ToastsJson(size_t limit)
 
 // ==== lane-A:av begin ====
 // AV（W2 の副レーン）の定義はここへ足す（入れ子にしない）。
+
+// W2-A4: undo スコープの entries。窓が読むのと同じ UndoSystem::Entries（読むだけ）。index は通し番号（0..U-1 が undo 側、U.. が redo 側）。
+json UndoEntriesJson(const EditorContext& ctx, size_t maxN)
+{
+    std::vector<UndoEntryInfo> undo, redo;
+    ctx.undoSystem.Entries(undo, redo);
+    auto row = [](const UndoEntryInfo& e, size_t index) {
+        return json{{"index", index}, {"name", e.name}, {"ai", e.isAi}, {"tsMs", e.tsMs}, {"children", e.children}, {"seq", e.seq}};
+    };
+    json u = json::array(), r = json::array();
+    for (size_t i = undo.size(); i > 0 && u.size() < maxN; --i) u.push_back(row(undo[i - 1], i - 1));   // 新しい順（先頭 = 今）
+    for (size_t i = 0; i < redo.size() && r.size() < maxN; ++i) r.push_back(row(redo[i], undo.size() + i)); // 次に Redo されるものから
+    return {{"current", static_cast<long long>(undo.size()) - 1}, {"undo", std::move(u)}, {"redo", std::move(r)},
+            {"undoTruncated", undo.size() > maxN}, {"redoTruncated", redo.size() > maxN}};
+}
 
 // W2-A5: get / set_viewport_prefs の本体（EditorContext だけを読み書きする。legacy の A/B 切替は AppAccess 側）。
 json ViewportPrefsJson(const EditorContext& ctx)

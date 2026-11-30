@@ -18,6 +18,7 @@
 
 #include "editor/EditorContext.h"
 #include "editor/EditorIcons.h"
+#include "editor/GgTabIds.gen.h"   // theme::gg::TabNoOf（タブ番号は GG の tabIds から引く。W2-A4 / K15。依存の無い小さな生成ヘッダ）
 
 #include <cstddef>
 
@@ -59,6 +60,8 @@ inline constexpr Desc kAll[] = {
 
     // ==== lane-A:av begin ====
     // AV（W2 の副レーン）の窓の行はここへ足す（lane-A ブロックの外・兄弟。入れ子にしない）。
+    // W2-A4 Undo 履歴（右カラムのタブ）。番号は GG の tabIds の undoHistory（43）から引く（数値を直書きしない。K15）。
+    {"undoHistory",    "Undo 履歴",                "Undo 履歴###UndoHistory", ICON_HISTORY,   "制作ツール",   &EditorContext::showUndoHistory,       DockSlot::RightTab, MenuHome::Tools, "undo history redo 履歴 元に戻す やり直し ジャンプ", theme::gg::TabNoOf("undoHistory")},
     // ==== lane-A:av end ====
     {"skybox",         "Skybox / IBL",             "Skybox / IBL###Skybox / IBL", ICON_T_SUN,     "レンダリング", &EditorContext::showSkybox,            DockSlot::RightTab, MenuHome::View,  "空 環境光 sky ibl"},
     {"ssao",           "SSAO",                     "SSAO###SSAO",             ICON_T_GRID,    "レンダリング", &EditorContext::showSSAO,              DockSlot::RightTab, MenuHome::View,  "ambient occlusion"},

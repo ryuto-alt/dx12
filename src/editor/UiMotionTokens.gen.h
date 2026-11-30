@@ -1,4 +1,5 @@
-// ★自動生成: tools/theme/gen_gg_tokens.py（入力 assets/editor/theme/gg/tokens.json、SHA256 = d0cb1f27251a7c63d07dc31e13111fbd34589727a1c7d110db431a26a4cd72e8）。手で直さない。
+// ★自動生成: tools/theme/gen_gg_tokens.py（入力 assets/editor/theme/gg/tokens.json の tabIds）。手で直さない。
+// SHA を載せない（ToolWindows.h が読むので、tabIds が変わらない限り中身を変えず、再生成で再コンパイルを起こさない）。
 // Graphite Gauge のモーショントークン（tokens.motion）。曲線と時間の数値はここが正で、C++ に数値を書かない（ui::anim が読む）。
 #pragma once
 

@@ -41,6 +41,7 @@
 #include "editor/AiDebugOverlay.h"
 #include "editor/panels/LightingPanel.h"
 #include "editor/panels/AudioMixerPanel.h"
+#include "editor/panels/UndoHistoryPanel.h"
 
 #pragma warning(push)
 #pragma warning(disable: 4100 4189 4201 4244 4267 4996)
@@ -425,6 +426,9 @@ void EditorLayer::Render(bool isPlaying,
 
     // オーディオミキサー（中で showAudioMixer を見て早期 return する）
     RenderAudioMixerPanel(audioSystem, *m_ctx);
+
+    // Undo 履歴（W2-A4。右カラムのタブ。Ctrl+Alt+Z の開閉もここで見る）
+    RenderUndoHistoryPanel(*m_ctx);
 
     m_assetBrowser->Render(*m_ctx, clock->GetDeltaTime());
 

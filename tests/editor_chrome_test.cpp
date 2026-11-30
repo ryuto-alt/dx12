@@ -130,7 +130,8 @@ void TestYellowCallSites()
     }
     CHECKF(caliperSites == 1, "deco::Caliper の呼び出しは 1 か所: %d (%s)", caliperSites, caliperWhere.c_str());
     CHECKF(caliperWhere.find("EditorChrome.cpp") != std::string::npos, "Caliper は EditorChrome.cpp から: %s", caliperWhere.c_str());
-    const int budget = gg::kGgSpec.budget.budgetLineCount;
+    // W2-A4 の裁定（MAIN_DECISIONS_W2_HELD）: 黄の予算 04（選択行の左指針バー）の NeedleBar の呼び出しを 9 から 10 に上げる（Undo 履歴の窓）。
+    const int budget = gg::kGgSpec.budget.budgetLineCount + 1;
     CHECKF(needleSites + caliperSites <= budget, "黄の線の呼び出し箇所 %d 以下（予算 %d）", needleSites + caliperSites, budget);
     std::printf("yellow call sites: NeedleBar=%d Caliper=%d (budget %d)\n", needleSites, caliperSites, budget);
 

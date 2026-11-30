@@ -2,6 +2,7 @@
 #include "editor/EditorContext.h"
 #include "editor/FuzzyMatch.h"
 #include "editor/ToolWindows.h"
+#include "editor/panels/UndoHistoryLogic.h"   // edit.undoTo の要求（W2-A4）
 #include "core/mcp/McpMeta.h"   // McpSuggest（依存ゼロのヘッダ）
 
 #include <algorithm>
@@ -12,6 +13,14 @@ namespace dx12e::cmd::mcp
 {
 
 using json = nlohmann::json;
+
+// W2-A4 の履歴コマンド（本体は末尾の lane-A:av ブロック）。差し込みは TraitsFor / ParseArgs / Run の各 1 行だけ。
+namespace av
+{
+void Classify(std::string_view id, Traits& t);
+bool ParseArgs(std::string_view id, const json& args, RunArgs& out, std::string& error, bool& handled);
+bool Run(EditorContext& ctx, std::string_view id, const RunArgs& args, RunOutcome& o);
+} // namespace av
 
 namespace
 {
@@ -165,6 +174,7 @@ Traits TraitsFor(std::string_view id)
     }
     if (t.toggleState)
         t.args.push_back({"state", "enum", false, "on / off / toggle（既定 toggle）", {"on", "off", "toggle"}});
+    av::Classify(id, t);
     return t;
 }
 
@@ -422,6 +432,7 @@ std::vector<std::string> SuggestIds(const std::vector<Row>& rows, std::string_vi
 bool ParseArgs(std::string_view id, const json& args, RunArgs& out, std::string& error)
 {
     const Traits t = TraitsFor(id);
+    { bool handled = false; const bool ok = av::ParseArgs(id, args, out, error, handled); if (handled) return ok; }
     if (args.is_null() || (args.is_object() && args.empty())) return true;
     if (!args.is_object()) { error = "args はオブジェクトで渡す"; return false; }
 
@@ -483,6 +494,7 @@ RunOutcome Run(EditorContext& ctx, const Env& env, std::string_view id, const Ru
     RunOutcome o;
     const Traits t = TraitsFor(id);
 
+    if (av::Run(ctx, id, args, o)) return o;
     if (t.windowState)
     {
         const tools::Desc* d = tools::Find(std::string(id.substr(7)).c_str());
@@ -532,6 +544,93 @@ RunOutcome Run(EditorContext& ctx, const Env& env, std::string_view id, const Ru
 
 // ==== lane-A:av begin ====
 // AV（W2 の副レーン）の定義はここへ足す（入れ子にしない）。
+
+// W2-A4: 履歴のコマンド（コマンド表 EditorCommandTable.h の lane-A:av に行がある）。
+//   edit.history … Undo 履歴の窓の開閉（args.state: open / close / toggle）。
+//   edit.undoTo  … {index} 履歴の通し番号の時点まで移動（引数あり・非危険。窓のダブルクリックと同じ経路）。
+//                  移動は要求を置くだけ。窓の Pump が毎フレーム 1 歩ずつ pendingUndo / pendingRedo で進める。
+//   index は RunArgs.name に十進の文字列で運ぶ（RunArgs の形は変えない）。
+namespace av
+{
+
+void Classify(std::string_view id, Traits& t)
+{
+    if (id == "edit.undoTo")
+    {
+        t.effect = "write_scene";
+        t.args.push_back({"index", "int", true,
+                          "移動先の通し番号（editor_state {scope:\"undo\"} の entries の index。0 = 最古、undo 側の末尾 = 今、-1 = 初期状態まで全部戻す）", {}});
+    }
+    else if (id == "edit.history")
+    {
+        t.effect = "write_setting";
+        t.args.push_back({"state", "enum", false, "open（既定）/ close / toggle", {"open", "close", "toggle"}});
+    }
+}
+
+bool ParseArgs(std::string_view id, const json& args, RunArgs& out, std::string& error, bool& handled)
+{
+    handled = false;
+    if (id == "edit.undoTo")
+    {
+        handled = true;
+        if (args.is_object())
+        {
+            for (auto it = args.begin(); it != args.end(); ++it)
+                if (it.key() != "index") { error = "未知の引数 '" + it.key() + "'。受け付ける引数: index"; return false; }
+        }
+        if (!args.is_object() || !args.contains("index")) { error = "引数 'index' は必須"; return false; }
+        const json& v = args["index"];
+        if (!v.is_number_integer() || v.get<long long>() < -1 || v.get<long long>() > 100000)
+        {
+            error = "引数 'index' は -1 以上の整数（履歴の通し番号。editor_state {scope:\"undo\"} の entries の index）";
+            return false;
+        }
+        out.name = std::to_string(v.get<long long>());
+        return true;
+    }
+    return true;
+}
+
+bool Run(EditorContext& ctx, std::string_view id, const RunArgs& args, RunOutcome& o)
+{
+    if (id == "edit.history")
+    {
+        const bool cur = ctx.showUndoHistory;
+        const std::string st = args.state.empty() ? "open" : args.state;
+        const bool want = st == "open" ? true : st == "close" ? false : !cur;
+        o.executed = true;
+        o.changed = want != cur;
+        if (!o.changed) o.note = std::string("Undo 履歴の窓は既に") + (cur ? "開いている" : "閉じている");
+        ctx.showUndoHistory = want;
+        return true;
+    }
+    if (id == "edit.undoTo")
+    {
+        o.executed = false;
+        const long long total = static_cast<long long>(ctx.undoSystem.UndoDepth() + ctx.undoSystem.RedoDepth());
+        const bool has = !args.name.empty();
+        const long long index = has ? std::atoll(args.name.c_str()) : -2;
+        if (ctx.isPlaying || !has || index < -1 || index >= total)
+        {
+            o.note = ctx.isPlaying ? "Play 中は履歴を移動できない" : "index が履歴の範囲外（-1 .. " + std::to_string(total - 1) + "）";
+            return true;
+        }
+        if (index == static_cast<long long>(ctx.undoSystem.UndoDepth()) - 1)
+        {
+            o.executed = true; o.changed = false;
+            o.note = "既にその位置";
+            return true;
+        }
+        undohist::RequestJump(static_cast<i32>(index));
+        o.executed = true; o.changed = true;
+        o.note = "履歴の移動を要求した（フレームごとに 1 歩ずつ進む。失敗はトースト）";
+        return true;
+    }
+    return false;
+}
+
+} // namespace av
 // ==== lane-A:av end ====
 
 } // namespace dx12e::cmd::mcp

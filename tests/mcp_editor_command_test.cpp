@@ -17,6 +17,7 @@
 #include "editor/EditorStateMcp.h"
 #include "editor/Toast.h"
 #include "editor/ToolWindows.h"
+#include "editor/panels/UndoHistoryLogic.h"
 
 #pragma warning(push)
 #pragma warning(disable: 4100 4189 4201 4244 4267 4996)
@@ -164,6 +165,15 @@ void TestClassification()
     CHECK(mc::TraitsFor("create.terrain").args.empty(), "create.terrain（専用窓を開くだけ）は引数なし");
     CHECK(mc::TraitsFor("view.flyMode").toggleState, "view.flyMode はトグル");
     CHECK(mc::TraitsFor("edit.undo").args.empty(), "edit.undo は引数なし");
+
+    // W2-A4: edit.undoTo は「引数あり・非危険」（履歴の窓のダブルクリックと同じ。履歴に残り、人の Ctrl+Z で戻せる）
+    const mc::Traits ut = mc::TraitsFor("edit.undoTo");
+    CHECK(ut.args.size() == 1 && ut.args[0].name == "index" && ut.args[0].type == "int" && ut.args[0].required, "edit.undoTo の args = 必須の整数 index");
+    CHECK(!ut.guarded && !ut.osDialog && !ut.opensModal && !ut.needsSelection && !ut.toggleState && !ut.windowState, "edit.undoTo は非危険（確認も OS ダイアログも選択も要らない）");
+    CHECK(ut.kind == "command" && ut.effect == "write_scene", "edit.undoTo は表のコマンドでシーンを書き換える");
+    const mc::Traits ht = mc::TraitsFor("edit.history");
+    CHECK(!ht.guarded && ht.args.size() == 1 && ht.args[0].name == "state" && ht.args[0].enumValues.size() == 3, "edit.history の args = state（open / close / toggle）");
+    CHECK(mc::TraitsFor("edit.undoTo").kind == "command" && mc::TraitsFor("edit.history").kind == "command", "履歴の 2 コマンドは command");
 }
 
 // ---------------------------------------------------------------------------
@@ -245,6 +255,103 @@ void TestArgs()
     CHECK(!mc::ParseArgs("edit.undo", json{{"state", "on"}}, a, err) && err.find("引数を取らない") != std::string::npos, "引数なしのコマンドに args");
     CHECK(mc::ParseArgs("edit.undo", nullptr, a, err), "null の args は通る");
     CHECK(!mc::ParseArgs("edit.undo", json::array(), a, err), "配列の args は不可");
+
+    // W2-A4: edit.undoTo {index}
+    a = {}; err.clear();
+    CHECK(mc::ParseArgs("edit.undoTo", json{{"index", 3}}, a, err) && a.name == "3", "edit.undoTo {index:3}");
+    a = {};
+    CHECK(mc::ParseArgs("edit.undoTo", json{{"index", -1}}, a, err) && a.name == "-1", "-1 は初期状態まで");
+    a = {}; err.clear();
+    CHECK(!mc::ParseArgs("edit.undoTo", json::object(), a, err) && err.find("index") != std::string::npos, "index は必須（空の args）");
+    a = {}; err.clear();
+    CHECK(!mc::ParseArgs("edit.undoTo", nullptr, a, err) && err.find("index") != std::string::npos, "index は必須（args 無し）");
+    CHECK(!mc::ParseArgs("edit.undoTo", json{{"index", 1.5}}, a, err), "index は整数");
+    CHECK(!mc::ParseArgs("edit.undoTo", json{{"index", "2"}}, a, err), "index は文字列不可");
+    CHECK(!mc::ParseArgs("edit.undoTo", json{{"index", -2}}, a, err), "-2 は不可");
+    CHECK(!mc::ParseArgs("edit.undoTo", json{{"index", 1}, {"state", "on"}}, a, err), "未知の引数");
+    a = {}; err.clear();
+    CHECK(mc::ParseArgs("edit.history", json{{"state", "toggle"}}, a, err) && a.state == "toggle", "edit.history {state}");
+}
+
+// ---------------------------------------------------------------------------
+// W2-A4: edit.history / edit.undoTo の実行と、undo スコープの entries
+// ---------------------------------------------------------------------------
+void TestUndoHistoryCommands()
+{
+    const cmd::Env env{nullptr, ""};
+    // edit.undoTo はコマンド表の行（Editor 専用）。履歴が空でも行は有効で、Run が範囲外として断る
+    {
+        EditorContext ctx;
+        const std::vector<mc::Row> rows = mc::BuildRows(ctx, mc::RunEnv{});
+        const mc::Row* r = Find(rows, "edit.undoTo");
+        CHECK(r && r->kind == "command" && r->traits.args.size() == 1, "list の 1 行");
+        const json d = r ? mc::RowToJson(*r, true) : json::object();
+        CHECK(d.contains("args") && d["args"][0]["name"] == "index", "describe に args");
+    }
+    // 履歴がある ctx で: 有効 → Run は要求を置く（JumpTo はフレーム境界。ここでは動かさない）
+    {
+        EditorContext ctx;
+        for (int i = 0; i < 4; ++i) ctx.undoSystem.PushCommand(std::make_unique<AiUndoEntry>("AI: step" + std::to_string(i)));
+        const mc::Row* r0 = nullptr;
+        const std::vector<mc::Row> rows = mc::BuildRows(ctx, mc::RunEnv{});
+        r0 = Find(rows, "edit.undoTo");
+        CHECK(r0 && r0->enabled, "履歴があれば edit.undoTo は有効");
+
+        mc::RunArgs a;
+        a.name = "3";   // 今の位置
+        mc::RunOutcome o = mc::Run(ctx, env, "edit.undoTo", a);
+        int idx = 0;
+        CHECK(o.executed && !o.changed && !undohist::TakeJump(idx), "今の位置への移動は何もしない（要求を置かない）");
+        a.name = "1";
+        o = mc::Run(ctx, env, "edit.undoTo", a);
+        CHECK(o.executed && o.changed && undohist::TakeJump(idx) && idx == 1, "index 1 → 要求が置かれる");
+        CHECK(ctx.undoSystem.UndoDepth() == 4, "Run は履歴を直接動かさない（窓の Pump が 1 歩ずつ動かす）");
+        a.name = "4";
+        o = mc::Run(ctx, env, "edit.undoTo", a);
+        CHECK(!o.executed && !undohist::TakeJump(idx), "範囲外（4）は実行せず要求も置かない");
+        a.name = "-2";
+        o = mc::Run(ctx, env, "edit.undoTo", a);
+        CHECK(!o.executed, "範囲外（-2）");
+        ctx.isPlaying = true;
+        a.name = "0";
+        o = mc::Run(ctx, env, "edit.undoTo", a);
+        CHECK(!o.executed && !undohist::TakeJump(idx), "Play 中は断る");
+        const std::vector<mc::Row> rows2 = mc::BuildRows(ctx, mc::RunEnv{});
+        const mc::Row* rp = Find(rows2, "edit.undoTo");
+        CHECK(rp && !rp->enabled && rp->disabledReason.find("Play") != std::string::npos, "Play 中は無効（理由に Play）");
+        ctx.isPlaying = false;
+    }
+    // edit.history は窓の開閉
+    {
+        EditorContext ctx;
+        mc::RunArgs a;
+        mc::RunOutcome o = mc::Run(ctx, env, "edit.history", a);
+        CHECK(o.executed && o.changed && ctx.showUndoHistory, "既定は open");
+        o = mc::Run(ctx, env, "edit.history", a);
+        CHECK(o.executed && !o.changed && ctx.showUndoHistory, "もう一度 open は何もしない");
+        a.state = "toggle";
+        o = mc::Run(ctx, env, "edit.history", a);
+        CHECK(o.executed && o.changed && !ctx.showUndoHistory, "toggle で閉じる");
+        const mc::Row* r = nullptr;
+        const std::vector<mc::Row> rows = mc::BuildRows(ctx, mc::RunEnv{});
+        r = Find(rows, "edit.history");
+        CHECK(r && r->chord == "Ctrl+Alt+Z", "list にキー（Ctrl+Alt+Z）");
+    }
+    // undo スコープの entries（最新 50 件）
+    {
+        EditorContext ctx;
+        for (int i = 0; i < 60; ++i) ctx.undoSystem.PushCommand(std::make_unique<AiUndoEntry>("AI: n" + std::to_string(i)));
+        ctx.undoSystem.Undo(); ctx.undoSystem.Undo();   // redo に 2 件
+        const json u = edstate::UndoJson(ctx);
+        CHECK(u.contains("entries"), "undo に entries");
+        const json& e = u["entries"];
+        CHECK(e["current"] == 57 && e["undo"].size() == 50 && e["redo"].size() == 2, "undo は最新 50 件 / redo は 2 件");
+        CHECK(e["undoTruncated"].get<bool>() && !e["redoTruncated"].get<bool>(), "切り詰めの印");
+        CHECK(e["undo"][0]["index"] == 57 && e["undo"][0]["name"] == "AI: n57" && e["undo"][0]["ai"].get<bool>(), "undo の先頭 = 今（新しい順）");
+        CHECK(e["undo"][49]["index"] == 8, "50 件目の通し番号");
+        CHECK(e["redo"][0]["index"] == 58 && e["redo"][0]["name"] == "AI: n58" && e["redo"][1]["index"] == 59, "redo は次に Redo されるものから、通し番号は undo の続き");
+        CHECK(e["undo"][0].contains("tsMs") && e["undo"][0].contains("children") && e["undo"][0].contains("seq"), "UndoEntryInfo の欄");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -264,6 +371,7 @@ void TestRunAll()
             const mc::RunOutcome o = mc::Run(c2, env, r.id, mc::RunArgs{});
             // Scene（レジストリ）が要るコマンドは、Scene の無いモックでは false を返す（実機は cmd::Env に scene が入る）
             if (r.id == "edit.showAll" || r.id == "edit.newFolder") continue;
+            if (r.id == "edit.undoTo") continue;   // 必須の引数 index が要る（TestUndoHistoryCommands が引数つきで実行を確かめる）
             CHECK(o.executed, "%s: 有効なのに実行できなかった", r.id.c_str());
             ++ran;
         }
@@ -407,7 +515,7 @@ void TestFilter()
     const auto s = mc::SuggestIds(rows, "window.postprocess");
     CHECK(!s.empty() && s[0] == "window.postProcess", "大文字小文字違いの打ち間違いは先頭に出る");
     const auto s2 = mc::SuggestIds(rows, "edit.undoo");
-    CHECK(!s2.empty() && s2[0] == "edit.undo", "1 文字違い");
+    CHECK(!s2.empty() && std::find(s2.begin(), s2.end(), "edit.undo") != s2.end(), "1 文字違い（edit.undoTo も近い候補に入る）");
 }
 
 // ---------------------------------------------------------------------------
@@ -625,6 +733,7 @@ int main()
     TestRunSemantics();
     TestFilter();
     TestStateSections();
+    TestUndoHistoryCommands();
     TestModal();
     std::printf("checks=%d failures=%d\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

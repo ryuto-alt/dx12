@@ -11,6 +11,7 @@
 
 #include <cstdio>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -365,6 +366,124 @@ void TestRouterUndoRedoIsMcp()
     u.Undo();
     Check(u.LastHumanEditSeq() == u.EditSeq(), "（対照）UndoSystem::Undo 直呼びは Human");
 }
+
+// Undo の中で投げるコマンド（JumpTo の途中失敗の検査用）。
+struct Thrower : IUndoCommand
+{
+    void Undo() override { throw std::runtime_error("boom"); }
+    void Redo() override {}
+    const char* GetName() const override { return "thrower"; }
+};
+
+int g_postApply = 0;
+void CountPostApply(void*) { ++g_postApply; }
+
+void TestJumpTo()
+{
+    std::printf("[12] JumpTo（履歴の窓 / edit.undoTo。W2-A4）: 前後 5 段・上限の境界・途中 Clear・途中失敗・AI の内訳\n");
+    std::vector<std::string> log;
+    int v = 0;
+    g_postApply = 0;
+
+    {   // 前後に 5 段のジャンプ（通し番号: 0..U-1 が undo、U.. が redo）
+        UndoSystem u;
+        u.SetPostApplyHook(&CountPostApply, nullptr);
+        for (int i = 1; i <= 10; ++i) Edit(u, log, ("e" + std::to_string(i)).c_str(), v, i);
+        Check(v == 10 && u.UndoDepth() == 10, "10 回編集した");
+        std::string why;
+        Check(u.JumpTo(4, &why) && v == 5 && u.UndoDepth() == 5 && u.RedoDepth() == 5, "index 4 へ（5 段戻る）");
+        Check(g_postApply == 1, "結び直しのフックは何段動いても 1 回");
+        std::vector<UndoEntryInfo> un, re;
+        u.Entries(un, re);
+        Check(un.size() == 5 && re.size() == 5, "Entries: undo 5 / redo 5");
+        Check(un.back().name == "e5" && re.front().name == "e6" && re.back().name == "e10", "undo 側の末尾 = 今 / redo の先頭 = 次に Redo");
+        Check(u.JumpTo(9) && v == 10 && u.UndoDepth() == 10 && u.RedoDepth() == 0, "index 9 へ（5 段進む）");
+        Check(g_postApply == 2, "2 回目のフック");
+        Check(u.JumpTo(-1) && v == 0 && u.UndoDepth() == 0 && u.RedoDepth() == 10, "-1 は初期状態まで全部戻す");
+        const int before = g_postApply;
+        Check(u.JumpTo(-1) && g_postApply == before, "同じ位置（初期状態）への移動は成功で、フックも呼ばない");
+        Check(u.JumpTo(3) && v == 4 && g_postApply == before + 1, "初期状態から index 3 へ");
+        // 今の位置への移動は何も動かさない
+        const size_t logN = log.size();
+        Check(u.JumpTo(3) && log.size() == logN, "今の位置へは何も動かさない");
+        // 範囲外は何も変えずに失敗
+        Check(!u.JumpTo(10, &why) && why == "index_out_of_range" && u.UndoDepth() == 4, "範囲外（10）は失敗して何も動かさない");
+        Check(!u.JumpTo(-2, &why) && why == "index_out_of_range" && v == 4, "範囲外（-2）も同じ");
+    }
+    {   // kMaxHistory（100）の境界: 古い物は捨てられ、通し番号は残った物の先頭が 0
+        UndoSystem u;
+        for (int i = 0; i < 120; ++i) Edit(u, log, "x", v, i);
+        Check(u.UndoDepth() == 100, "上限 100");
+        Check(u.JumpTo(-1) && v == 19 && u.UndoDepth() == 0 && u.RedoDepth() == 100, "上限を超えた分は戻れない（捨てた最後の値 19 まで）");
+        Check(u.JumpTo(99) && v == 119, "index 99 = 最新");
+        Check(u.JumpTo(0) && v == 20 && u.UndoDepth() == 1, "index 0 = 残っている最古（値 20）");
+        std::string why;
+        Check(!u.JumpTo(100, &why) && why == "index_out_of_range", "index 100 は範囲外（0..99）");
+        Edit(u, log, "n", v, 500);
+        Check(u.UndoDepth() == 2 && u.RedoDepth() == 0, "途中へ戻って新しく編集したら redo は消える");
+        Check(!u.JumpTo(2, &why), "消えた redo の通し番号へは行けない");
+    }
+    {   // 途中で Clear
+        UndoSystem u;
+        for (int i = 1; i <= 5; ++i) Edit(u, log, "c", v, i);
+        Check(u.JumpTo(1) && u.RedoDepth() == 3, "途中まで戻す");
+        u.Clear();
+        std::vector<UndoEntryInfo> un, re;
+        u.Entries(un, re);
+        Check(un.empty() && re.empty(), "Clear で Entries が空");
+        std::string why;
+        Check(!u.JumpTo(0, &why) && why == "index_out_of_range", "Clear の後の JumpTo(0) は範囲外");
+        Check(u.JumpTo(-1), "空でも -1（初期状態）は成功（何もしない）");
+    }
+    {   // 途中で失敗（投げるコマンド）: そこで止め、それまでの分は適用済みのまま
+        UndoSystem u;
+        g_postApply = 0;
+        u.SetPostApplyHook(&CountPostApply, nullptr);
+        Edit(u, log, "a", v, 1);
+        u.PushCommand(std::make_unique<Thrower>());
+        Edit(u, log, "b", v, 2);
+        Edit(u, log, "c", v, 3);
+        std::string why;
+        Check(!u.JumpTo(-1, &why) && why.rfind("exception", 0) == 0, "途中で投げたら false と理由");
+        Check(g_postApply == 1, "適用した分があるのでフックは 1 回");
+        Check(v == 1, "投げる手前まで（c, b）は戻っている");
+    }
+    {   // トランザクション・横取りの最中は動かさない
+        UndoSystem u;
+        Edit(u, log, "a", v, 1);
+        Edit(u, log, "b", v, 2);
+        u.BeginTransaction("tx");
+        std::string why;
+        Check(!u.JumpTo(0, &why) && why == "transaction_open" && u.UndoDepth() == 2, "トランザクションの最中は断る");
+        u.EndTransaction();
+        std::vector<std::unique_ptr<IUndoCommand>> sink;
+        u.SetCaptureSink(&sink);
+        Check(!u.JumpTo(0, &why) && why == "capturing", "横取りの最中は断る");
+        u.SetCaptureSink(nullptr);
+    }
+    {   // AI の項目の内訳の数
+        UndoSystem u; McpUndoRouter r(u);
+        int a = 0, b = 0, c = 0;
+        Edit(u, log, "human", a, 1);
+        r.BeginCall("set_many");
+        Edit(u, log, "p", a, 2);
+        Edit(u, log, "q", b, 3);
+        Edit(u, log, "r", c, 4);
+        r.EndCall(0.0);
+        u.BeginTransaction("Group");
+        Edit(u, log, "g1", a, 5);
+        Edit(u, log, "g2", a, 6);
+        u.EndTransaction();
+        std::vector<UndoEntryInfo> un, re;
+        u.Entries(un, re);
+        Check(un.size() == 3, "人 1 + AI 1 + 束ね 1");
+        Check(!un[0].isAi && un[0].children == 0, "単独のコマンドは内訳 0");
+        Check(un[1].isAi && un[1].name == "AI: set_many" && un[1].children == 3, "AI の項目は内訳 3");
+        Check(!un[2].isAi && un[2].name == "Group" && un[2].children == 2, "人の束ねは内訳 2（AI ではない）");
+        Check(u.JumpTo(0) && a == 1 && b == 0 && c == 0, "AI の項目を挟んで戻る");
+        Check(u.JumpTo(2) && a == 6 && b == 3 && c == 4, "AI の項目を挟んで進む");
+    }
+}
 } // namespace
 
 int main()
@@ -381,6 +500,7 @@ int main()
     TestCaptureCounterPairing();
     TestTruncateTo();
     TestRouterUndoRedoIsMcp();
+    TestJumpTo();
     std::printf("%s: %d checks / %d failures\n", g_failures == 0 ? "OK" : "NG", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
