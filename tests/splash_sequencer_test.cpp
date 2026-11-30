@@ -631,14 +631,61 @@ void TestGate()
     sp::SoundGate g;
     CHECK(sp::OpenIfAllowed(g, open));
     CHECK(opens == 1);
-    sp::SoundGate cases[5];
-    cases[0].settingOn = false;
-    cases[1].argOn = false;
-    cases[2].envOff = true;
-    cases[3].headless = true;
-    cases[4].remoteSession = true;
-    for (const sp::SoundGate& c : cases) CHECK(!sp::OpenIfAllowed(c, open));
-    CHECK(opens == 1);                                              // 鳴らさない条件ではデバイスを開かない
+
+    // 3 モード × 鳴らさない条件（--no-splash-sound / UNO_NO_SPLASH_SOUND / ヘッドレス・--background・selftest / RDP）の表（W2-BD-B4）。
+    // 条件のどれかが立てばモードに関わらず開かない。モードは Off のときだけ単独で止める。Always でも条件は優先する。
+    const sp::StartupSoundMode modes[3] = { sp::StartupSoundMode::Full, sp::StartupSoundMode::Always, sp::StartupSoundMode::Off };
+    for (sp::StartupSoundMode m : modes)
+    {
+        sp::SoundGate c[6];
+        for (sp::SoundGate& x : c) x.mode = m;
+        c[0].argOn = false;
+        c[1].envOff = true;
+        c[2].headless = true;          // --headless / --background / --splash-selftest はどれも headless に畳まれる
+        c[3].remoteSession = true;
+        // c[4] = 条件なし、c[5] = 全部
+        c[5].argOn = false; c[5].envOff = true; c[5].headless = true; c[5].remoteSession = true;
+        for (int i = 0; i < 4; ++i) CHECK(!c[i].Allowed());
+        CHECK(c[4].Allowed() == (m != sp::StartupSoundMode::Off));
+        CHECK(!c[5].Allowed());
+        const int before = opens;
+        for (const sp::SoundGate& x : c) sp::OpenIfAllowed(x, open);
+        CHECK(opens - before == (m != sp::StartupSoundMode::Off ? 1 : 0));   // 開くのは「条件なし」の Full / Always だけ
+    }
+    CHECK(sp::SoundGate{}.MayCompressRepeat());
+    { sp::SoundGate a2; a2.mode = sp::StartupSoundMode::Always; CHECK(!a2.MayCompressRepeat() && a2.Allowed()); }
+    { sp::SoundGate o; o.mode = sp::StartupSoundMode::Off; CHECK(!o.Allowed()); }
+}
+
+void TestStartupSoundMode()
+{
+    using M = sp::StartupSoundMode;
+    // 名前の往復
+    for (M m : { M::Full, M::Always, M::Off })
+    {
+        M back = M::Full;
+        CHECK(sp::ParseStartupSoundMode(sp::StartupSoundModeName(m), back) && back == m);
+    }
+    M x = M::Always;
+    CHECK(!sp::ParseStartupSoundMode("FULL", x) && !sp::ParseStartupSoundMode("", x) && !sp::ParseStartupSoundMode(nullptr, x));
+    CHECK(x == M::Always);                                      // 失敗では触らない
+    // 古い設定ファイル: startupSound だけ
+    CHECK(sp::ResolveStartupSoundMode(nullptr, 0) == M::Off);   // startupSound=false だけ → off
+    CHECK(sp::ResolveStartupSoundMode(nullptr, 1) == M::Full);
+    CHECK(sp::ResolveStartupSoundMode(nullptr, -1) == M::Full); // どちらも無い
+    // 新しいキー
+    CHECK(sp::ResolveStartupSoundMode("always", -1) == M::Always);
+    CHECK(sp::ResolveStartupSoundMode("off", -1) == M::Off);
+    CHECK(sp::ResolveStartupSoundMode("bogus", -1) == M::Full); // 知らない名前は既定
+    CHECK(sp::ResolveStartupSoundMode("bogus", 0) == M::Off);   // 知らない名前でも古いキーは効く
+    // 両方（新しいビルドの書き出し）: 整合しているならモードのまま
+    CHECK(sp::ResolveStartupSoundMode("always", 1) == M::Always);
+    CHECK(sp::ResolveStartupSoundMode("full", 1) == M::Full);
+    CHECK(sp::ResolveStartupSoundMode("off", 0) == M::Off);
+    // 古いビルドが startupSound だけを切り替えた（食い違い）→ 古いキー側の意図
+    CHECK(sp::ResolveStartupSoundMode("always", 0) == M::Off);
+    CHECK(sp::ResolveStartupSoundMode("full", 0) == M::Off);
+    CHECK(sp::ResolveStartupSoundMode("off", 1) == M::Full);
 }
 
 void TestPanLaw()
@@ -680,6 +727,7 @@ int main(int argc, char** argv)
     TestTimelineClock();
     TestAudioDrives();
     TestGate();
+    TestStartupSoundMode();
     TestPanLaw();
     std::printf(g_fail ? "SplashSequencerTests: %d FAILED\n" : "SplashSequencerTests: ALL PASS\n", g_fail);
     return g_fail ? 1 : 0;

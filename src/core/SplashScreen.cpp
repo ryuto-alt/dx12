@@ -176,16 +176,48 @@ std::filesystem::path EditorStatePath()
     return std::filesystem::path(appData) / L"DX12Engine" / L"editor_state.json";
 }
 
-bool ReadStartupSoundSetting()
+// 保存された起動音のモード。startupSoundMode（"full"|"always"|"off"）と古いキー startupSound（bool）の両方を読んで決める
+// （規則は sp::ResolveStartupSoundMode。startupSound だけの古い設定ファイルは false → Off / true → Full）。
+sp::StartupSoundMode ReadStartupSoundMode()
 {
     const auto p = EditorStatePath();
-    if (p.empty()) return true;
+    if (p.empty()) return sp::StartupSoundMode::Full;
     std::ifstream f(p);
-    if (!f) return true;
+    if (!f) return sp::StartupSoundMode::Full;
     const nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
-    if (j.is_object() && j.contains("startupSound") && j["startupSound"].is_boolean())
-        return j["startupSound"].get<bool>();
-    return true;
+    if (!j.is_object()) return sp::StartupSoundMode::Full;
+    std::string name;
+    const char* namePtr = nullptr;
+    if (j.contains("startupSoundMode") && j["startupSoundMode"].is_string())
+    {
+        name = j["startupSoundMode"].get<std::string>();
+        namePtr = name.c_str();
+    }
+    const int legacy = (j.contains("startupSound") && j["startupSound"].is_boolean()) ? (j["startupSound"].get<bool>() ? 1 : 0) : -1;
+    return sp::ResolveStartupSoundMode(namePtr, legacy);
+}
+
+// 読んでマージして書く（lastOpenedScene など他のキーは消さない）。startupSoundMode と startupSound の両方を書く
+// （古いビルドで開いても startupSound で動く）。
+void WriteStartupSoundMode(sp::StartupSoundMode m)
+{
+    const auto p = EditorStatePath();
+    if (p.empty()) return;
+    std::error_code ec;
+    std::filesystem::create_directories(p.parent_path(), ec);
+    nlohmann::json j = nlohmann::json::object();
+    {
+        std::ifstream f(p);
+        if (f)
+        {
+            nlohmann::json cur = nlohmann::json::parse(f, nullptr, false);
+            if (cur.is_object()) j = std::move(cur);     // 既存のキー（lastOpenedScene 等）を保つ
+        }
+    }
+    j["startupSoundMode"] = sp::StartupSoundModeName(m);
+    j["startupSound"] = m != sp::StartupSoundMode::Off;
+    std::ofstream o(p, std::ios::trunc);
+    if (o) o << j.dump(2);
 }
 
 // ---------------------------------------------------------------- 縮退用の GDI+ 描画（D2D が使えないときだけ）
@@ -919,7 +951,7 @@ void ShowCommon(bool projectMode, const std::string& titleUtf8, const std::strin
             wchar_t env[8] = {};
             gate.envOff = GetEnvironmentVariableW(L"UNO_NO_SPLASH_SOUND", env, 8) > 0 && env[0] != L'0';
         }
-        gate.settingOn = ReadStartupSoundSetting();
+        gate.mode = ReadStartupSoundMode();
         g.soundGate = gate;
         g.playSound = !projectMode && gate.Allowed();
         g.soundStopped.store(false);
@@ -961,6 +993,9 @@ void SplashScreen::SetTestNoShow(bool on) { S().testNoShow.store(on); }
 namespace splash
 {
 void RequestSplashSkip() { S().skipReq.store(true); }
+// 起動音のモード（W2-BD-B4）。保存先は editor_state.json（他のキーは保つ）。起動画面は表示のたびに読む。
+StartupSoundMode GetStartupSoundMode() { return ReadStartupSoundMode(); }
+void SetStartupSoundMode(StartupSoundMode m) { WriteStartupSoundMode(m); }
 TitleBlockSnapshot GetTitleBlockSnapshotForTest()
 {
     std::lock_guard<std::mutex> lk(gTitleBlockMu);
@@ -983,26 +1018,13 @@ SplashScreen::TestStats SplashScreen::GetTestStats()
     return t;
 }
 
-bool SplashScreen::GetStartupSoundSetting() { return ReadStartupSoundSetting(); }
+bool SplashScreen::GetStartupSoundSetting() { return ReadStartupSoundMode() != sp::StartupSoundMode::Off; }
 
 void SplashScreen::SetStartupSoundSetting(bool on)
 {
-    const auto p = EditorStatePath();
-    if (p.empty()) return;
-    std::error_code ec;
-    std::filesystem::create_directories(p.parent_path(), ec);
-    nlohmann::json j = nlohmann::json::object();
-    {
-        std::ifstream f(p);
-        if (f)
-        {
-            nlohmann::json cur = nlohmann::json::parse(f, nullptr, false);
-            if (cur.is_object()) j = std::move(cur);     // 既存のキー（lastOpenedScene 等）を保つ
-        }
-    }
-    j["startupSound"] = on;
-    std::ofstream o(p, std::ios::trunc);
-    if (o) o << j.dump(2);
+    // チェックボックスは オン/オフ だけ。オンにするときは今のモード（Always など）を保つ
+    const sp::StartupSoundMode cur = ReadStartupSoundMode();
+    WriteStartupSoundMode(on ? (cur == sp::StartupSoundMode::Off ? sp::StartupSoundMode::Full : cur) : sp::StartupSoundMode::Off);
 }
 bool SplashScreen::IsShowing() { G& g = S(); return g.thread != nullptr && !g.done.load(); }
 

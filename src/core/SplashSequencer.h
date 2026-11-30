@@ -30,12 +30,14 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
 #include "core/SplashCalibrateEvents.h"
 #include "core/SplashGaugeMotion.h"
 #include "core/SplashMixer.h"
+#include "core/SplashControl.h"
 
 namespace dx12e::splash
 {
@@ -240,15 +242,57 @@ inline bool AudioDrivesPicture(bool audioExpected, bool audioStarted, const Time
     return audioExpected && audioStarted && clock.UsingAudio();
 }
 
-// 鳴らさない条件（GG の se_cue_sheet §5 から。EXEC §2.6）。どれか 1 つでも当てはまれば音声デバイスを開かない。
+// 起動音のモード（editor_state.json の startupSoundMode。W2-BD-B4）。値の文字列は "full" | "always" | "off"。
+//   Full   = 速い経路でも遅い経路でも全部鳴らす（既定）
+//   Always = 2 回目以降の起動でも同じ長さで鳴らす（sfx_spec §5.4 の「2 回目以降の圧縮」をしない）
+//   Off    = 鳴らさない。デバイスも開かない
+inline const char* StartupSoundModeName(StartupSoundMode m)
+{
+    switch (m)
+    {
+    case StartupSoundMode::Always: return "always";
+    case StartupSoundMode::Off:    return "off";
+    default:                       return "full";
+    }
+}
+// 名前 → モード。知らない名前は false（outMode は触らない）。
+inline bool ParseStartupSoundMode(const char* name, StartupSoundMode& outMode)
+{
+    if (!name) return false;
+    const std::string s(name);
+    if (s == "full")   { outMode = StartupSoundMode::Full;   return true; }
+    if (s == "always") { outMode = StartupSoundMode::Always; return true; }
+    if (s == "off")    { outMode = StartupSoundMode::Off;    return true; }
+    return false;
+}
+// 保存された 2 つのキーから実効のモードを決める。modeName = startupSoundMode（無い・文字列でないなら nullptr）、
+// legacy = 古いキー startupSound（bool。無い・bool でないなら -1、false=0、true=1）。
+//   ・どちらも無い → Full。 ・startupSound だけ（古い設定ファイル）→ false=Off / true=Full。
+//   ・startupSoundMode が正しい名前 → それ。ただし古いビルドが startupSound だけを書き換えた（両方のキーが食い違う）ときは新しい方の意図
+//     （古いキー）を採る: モードがオフ以外なのに startupSound=false → Off、モードがオフなのに startupSound=true → Full。
+inline StartupSoundMode ResolveStartupSoundMode(const char* modeName, int legacy)
+{
+    StartupSoundMode m = StartupSoundMode::Full;
+    const bool hasMode = ParseStartupSoundMode(modeName, m);
+    if (legacy < 0) return m;                                   // 古いキーが無い（モードが無ければ Full）
+    if (!hasMode) return legacy ? StartupSoundMode::Full : StartupSoundMode::Off;
+    const bool modeOn = m != StartupSoundMode::Off;
+    if (modeOn == (legacy != 0)) return m;                      // 整合している
+    return legacy ? StartupSoundMode::Full : StartupSoundMode::Off;
+}
+
+// 鳴らさない条件（GG の se_cue_sheet §5 から。EXEC §2.6 / W2-BD-B4）。どれか 1 つでも当てはまれば音声デバイスを開かない。
+// 引数・環境変数・ヘッドレス（--headless / --background / selftest）・リモートデスクトップは、モードに関わらず優先する（Always でも鳴らさない）。
 struct SoundGate
 {
-    bool settingOn = true;       // 設定 startupSound
+    StartupSoundMode mode = StartupSoundMode::Full;   // 設定 startupSoundMode（Off で無音）
     bool argOn = true;           // --no-splash-sound が無い
     bool envOff = false;         // UNO_NO_SPLASH_SOUND
     bool headless = false;       // --headless / --background / --splash-selftest / テストの窓なし
     bool remoteSession = false;  // リモートデスクトップ
-    bool Allowed() const { return settingOn && argOn && !envOff && !headless && !remoteSession; }
+    bool Allowed() const { return mode != StartupSoundMode::Off && argOn && !envOff && !headless && !remoteSession; }
+    // 2 回目以降の起動で音を圧縮してよいか（Always は圧縮しない）。圧縮そのものは未実装で、入れるときはこの値で分岐する。
+    bool MayCompressRepeat() const { return mode == StartupSoundMode::Full; }
 };
 
 // 条件を満たすときだけ openDevice を呼ぶ（呼ばなければ false）。実機の SplashAudio はこれを通してデバイスを開く。

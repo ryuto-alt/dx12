@@ -1796,6 +1796,17 @@ void FillGeneratedManifestRows(ManifestRows& o)
         "none", "", {
             P("preset", "enum", true, "low|medium|high|epic|cinematic", nullptr, nullptr, nullptr, "品質プリセット名。"),
         })});
+    o.push_back({"get_startup_sound_mode", M("起動音のモード(full / always / off)を返す。full = 速い経路でも遅い経路でも全部鳴らす(既定) / always = 2 回目以降の起動でも同じ長さで鳴らす / off = 鳴らさない(デバイスも開かない)。--no-splash-sound・UNO_NO_SPLASH_SOUND・ヘッドレス・--background・selftest・リモートデスクトップは、モードより優先して鳴らさない。読み取り専用。",
+        "get startup sound mode 起動音 モード full always off",
+        "editor", "", "", McpEffect::Read, "any", 8000, true, false,
+        "none", "", {
+        })});
+    o.push_back({"set_startup_sound_mode", M("起動音のモード(full / always / off)を保存する(エディタ状態ファイル %APPDATA%/DX12Engine/editor_state.json の startupSoundMode。古いビルド用の startupSound も一緒に書く。他のキーは保つ)。次の起動から効く。",
+        "set startup sound mode 起動音 モード full always off",
+        "editor", "", "", McpEffect::WriteSetting, "any", 8000, true, false,
+        "none", "", {
+            P("mode", "enum", true, "full|always|off", nullptr, nullptr, nullptr, "起動音のモード。"),
+        })});
     o.push_back({"freeze_time", M("時間を止める / 解除 / 状態を読む（引数なし）。Play 中のシミュと、描画の時間依存（決定論キャプチャと同じ固定）を止める。止めている間の撮影は常に決定論経路なので同じ状態ならビット一致。最後の freeze_time / frame_step から 60 秒（接続も無い場合）で自動解除。pinRender 中は VFX・大気の時間も進まない。Play/Stop・シーン切替では止め直す。",
         "freeze time 時間停止 凍結 フリーズ 静止 決定論",
         "play", "", "", McpEffect::Runtime, "any", 8000, false, false,
