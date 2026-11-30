@@ -1128,6 +1128,16 @@ if(DX12_PWSH_EXE)
     add_test(NAME GameBootSplash COMMAND ${DX12_PWSH_EXE} -NoProfile -File ${CMAKE_CURRENT_SOURCE_DIR}/game_boot_splash_test.ps1 -EngineExe $<TARGET_FILE:DX12Engine>)
     set_tests_properties(GameBootSplash PROPERTIES LABELS gpu TIMEOUT 300 SKIP_RETURN_CODE 77)
 endif()
+# UI 効果音の判定（W2 BD-B6）: モード x 群・重なり・回数の上限・まとめ・同時発音・再生中の減衰・揺らぎの決定論・CPU。ヘッダだけ（デバイス不要）。
+add_executable(EditorSfxLogicTests editor_sfx_logic_test.cpp)
+target_include_directories(EditorSfxLogicTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_definitions(EditorSfxLogicTests PRIVATE SFX_TEST_ASSETS="${DX12_REPO_ROOT}/assets/editor/sounds")
+if(MSVC)
+    target_compile_options(EditorSfxLogicTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(EditorSfxLogicTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME EditorSfxLogicTests COMMAND EditorSfxLogicTests)
 # ==== lane-B:bs end ====
 
 # .dxmat(マテリアルアセット)JSON往復テスト。Resource(GPU非依存の純ロジック部分のみ使用)をリンクするため、
