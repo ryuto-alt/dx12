@@ -31,6 +31,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "core/SplashDiag.h"
 #include "core/SplashDirector.h"
 #include "core/SplashGaugeRenderer.h"
+#include "core/SplashPresenter.h"
 #include "core/SplashProgress.h"
 #include "core/SplashRenderer.h"
 #include "core/SplashSequencer.h"
@@ -46,6 +47,19 @@ namespace
 namespace sp = splash;
 
 // --splash-selftest 用の表題欄の写し（SetTestNoShow(true) のときだけ置く）
+// 窓の作り直し（DComp → ULW の縮退）の間は WM_DESTROY で終了させない
+std::atomic<bool> gRecreatingWindow{false};
+
+bool EnvOn(const wchar_t* name)
+{
+    wchar_t v[8] = {};
+    const DWORD n = GetEnvironmentVariableW(name, v, 8);
+    return n > 0 && v[0] != L'0';
+}
+
+// 起動画面の絵の質。BD-B8 が SetSplashStyle / GetSplashStyle の本体を入れるまで、既定の Rich（オーナーの決定）。
+bool StyleIsRich() { return true; }
+
 std::mutex gTitleBlockMu;
 sp::TitleBlockSnapshot gTitleBlock;
 
@@ -68,7 +82,9 @@ struct G
 
     HANDLE thread = nullptr;
     HANDLE readyEv = nullptr;
+    HANDLE quitEv = nullptr;                  // 終了要求（Close）。合成クロックの待ちへ渡して、終了で 100ms 待たせない（W2 BD-B3）
     std::atomic<HWND> hwnd{nullptr};
+    std::atomic<double> lastSteadyMaxMs{0.0};  // 30 フレーム目以降の 1 フレーム（描画 + 表示）の最大
     std::atomic<bool> done{true};             // スレッドが終わった（or 未開始）
     std::atomic<bool> suppressed{false};
     std::atomic<bool> soundOn{true};
@@ -246,50 +262,19 @@ LRESULT CALLBACK SplashProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;       // クリックしても前面を奪わない
     case WM_LBUTTONDOWN: case WM_KEYDOWN: S().skipReq.store(true); return 0;   // スキップ（Graphite Gauge。ロック以降は窓が入力を通すので届かない）
     case WM_CLOSE: DestroyWindow(hwnd); return 0;
-    case WM_DESTROY: PostQuitMessage(0); return 0;
+    case WM_DESTROY: if (!gRecreatingWindow.load()) PostQuitMessage(0); return 0;
     case WM_ERASEBKGND: return 1;
     default: return DefWindowProcW(hwnd, msg, wp, lp);
     }
 }
-
-struct DibSurface
-{
-    HDC mem = nullptr;
-    HBITMAP bmp = nullptr;
-    HGDIOBJ old = nullptr;
-    void* bits = nullptr;
-    int w = 0, h = 0;
-    bool Create(int width, int height)
-    {
-        w = width; h = height;
-        BITMAPINFO bi{};
-        bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-        bi.bmiHeader.biWidth = width;
-        bi.bmiHeader.biHeight = -height;               // top-down
-        bi.bmiHeader.biPlanes = 1;
-        bi.bmiHeader.biBitCount = 32;
-        bi.bmiHeader.biCompression = BI_RGB;
-        HDC scr = GetDC(nullptr);
-        mem = CreateCompatibleDC(scr);
-        bmp = CreateDIBSection(scr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-        ReleaseDC(nullptr, scr);
-        if (!mem || !bmp || !bits) return false;
-        old = SelectObject(mem, bmp);
-        return true;
-    }
-    ~DibSurface()
-    {
-        if (mem && old) SelectObject(mem, old);
-        if (bmp) DeleteObject(bmp);
-        if (mem) DeleteDC(mem);
-    }
-};
 
 DWORD WINAPI SplashThread(LPVOID)
 {
     G& g = S();
     const bool projectMode = g.projectMode;
     float scale = sp::EffectiveDpiScale();   // Gauge は窓を出すモニターの倍率に差し替える
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);   // PSO のコンパイルが全コアを使うあいだも絵を止めない
+    sp::ResetPresenterStats();
 
     WNDCLASSEXW wc{};
     wc.cbSize        = sizeof(wc);
@@ -325,17 +310,24 @@ DWORD WINAPI SplashThread(LPVOID)
         posY = work.top + ((work.bottom - work.top) - winH) / 2;
     }
 
-    // WS_POPUP=枠なし / WS_EX_TOOLWINDOW=タスクバー非表示 / WS_EX_LAYERED=per-pixel alpha。
+    // WS_POPUP=枠なし / WS_EX_TOOLWINDOW=タスクバー非表示。
+    //   Graphite Gauge は WS_EX_NOREDIRECTIONBITMAP（DirectComposition。後から切り替えられないので作るときに決める）、
+    //   classic と GDI+ の縮退は WS_EX_LAYERED（per-pixel alpha の ULW）。
     // TOPMOST にはしない（アップデータの MessageBox 等を隠さないため。最前面へ上げるのはメイン窓を出す直前だけ）。
-    HWND hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, L"UnoSplashWnd", L"", WS_POPUP,
-                                posX, posY, winW, winH, nullptr, nullptr, wc.hInstance, nullptr);
+    sp::PresenterKind wantKind = sp::PickPresenter(gauge, EnvOn(L"UNO_SPLASH_NO_DCOMP"), GetEnvironmentVariableW(L"UNO_SPLASH_FORCE_GDI", nullptr, 0) > 0);
+    auto makeWindow = [&](bool noRedirect) -> HWND {
+        const DWORD ex = noRedirect ? (WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW) : (WS_EX_LAYERED | WS_EX_TOOLWINDOW);
+        HWND h = CreateWindowExW(ex, L"UnoSplashWnd", L"", WS_POPUP, posX, posY, winW, winH, nullptr, nullptr, wc.hInstance, nullptr);
+        if (h && gauge)
+        {
+            // 四角い窓（Win11 が角を丸めない）。地は不透明
+            const DWORD pref = 1;   // DWMWCP_DONOTROUND
+            DwmSetWindowAttribute(h, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &pref, sizeof(pref));
+        }
+        return h;
+    };
+    HWND hwnd = makeWindow(sp::WindowNeedsNoRedirectionBitmap(wantKind));
     g.hwnd.store(hwnd);
-    if (hwnd && gauge)
-    {
-        // 四角い窓（Win11 が角を丸めない）。地は不透明
-        const DWORD pref = 1;   // DWMWCP_DONOTROUND
-        DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &pref, sizeof(pref));
-    }
     if (g.readyEv) SetEvent(g.readyEv);                // ウィンドウ生成完了（メインスレッドを待たせない）
     if (!hwnd)
     {
@@ -355,6 +347,17 @@ DWORD WINAPI SplashThread(LPVOID)
             gsurf.reset();
             gauge = false;
             scale = sp::EffectiveDpiScale();   // 従来のカードはプライマリ中央・システム倍率
+            if (sp::WindowNeedsNoRedirectionBitmap(wantKind))
+            {
+                // DComp 用に作った窓は、ULW 用の窓へ作り直す（同じ窓で切り替えない）
+                gRecreatingWindow.store(true);
+                DestroyWindow(hwnd);
+                gRecreatingWindow.store(false);
+                hwnd = makeWindow(false);
+                g.hwnd.store(hwnd);
+                wantKind = sp::PresenterKind::Ulw;
+                if (!hwnd) { SplashDiag("スプラッシュ窓を作り直せませんでした"); g.done.store(true); return 0; }
+            }
             // 窓を従来のカードの大きさ・位置へ戻す
             winW = static_cast<int>(std::lround(sp::kWindowW * scale));
             winH = static_cast<int>(std::lround(sp::kWindowH * scale));
@@ -389,8 +392,70 @@ DWORD WINAPI SplashThread(LPVOID)
         }
     }
     if (gauge) { winW = gsurf->Width(); winH = gsurf->Height(); }
-    DibSurface dib;
-    if (!dib.Create(winW, winH))
+
+    // ---- 表示器。DComp（Graphite Gauge）→ ULW → GDI+。DComp の初期化に失敗したら、窓を WS_EX_LAYERED で作り直してから ULW へ
+    std::unique_ptr<sp::IPresenter> presenter;
+    sp::UlwPresenter* ulw = nullptr;
+    sp::CostCaps caps;
+    if (gauge)
+    {
+        caps = sp::CapsFor(gsurf->UsedWarp(), GetSystemMetrics(SM_REMOTESESSION) != 0);
+        gsurf->SetTrailLimit(caps.trailLines);
+        if (caps.maxHz > 0.0) SplashDiag("WARP / リモートセッション: 60Hz 上限・残像 3 本");
+    }
+    if (gauge && wantKind == sp::PresenterKind::DComp)
+    {
+        std::string why;
+        const sp::MonitorInfoEx mon = sp::QueryMonitorInfoEx(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY));
+        sp::PublishMonitor(mon.sdrWhiteNits);
+        // HDR は、窓のあるモニタが G2084 のときだけ（BA-13 のリッチのときだけ。標準は常に 8bit）。UNO_SPLASH_FORCE_HDR は検証用（SDR のモニタでも FP16 の経路を通す）
+        const bool hdr = EnvOn(L"UNO_SPLASH_FORCE_HDR") || sp::ShouldUseHdr(mon.colorSpace, StyleIsRich(), EnvOn(L"UNO_SPLASH_NO_HDR"));
+        const float white = sp::SdrWhiteScale(mon.sdrWhiteNits);
+        bool bound = gsurf->BindSwapChain(hdr, white);
+        if (!bound && hdr) bound = gsurf->BindSwapChain(false, 1.0f);
+        if (bound)
+        {
+            presenter = sp::CreateDCompPresenter(hwnd, *gsurf, sp::DCompOptions{}, why);
+            if (presenter && EnvOn(L"UNO_SPLASH_FAIL_DCOMP")) { presenter.reset(); why = "UNO_SPLASH_FAIL_DCOMP（検証用: 窓の作り直しと ULW への縮退を通す）"; }
+            if (!presenter)
+            {
+                // スワップチェーンのモードは戻せないので、描画面を作り直す
+                gsurf = std::make_unique<sp::GaugeSurface>();
+                if (!gsurf->Init(scale, gLayout))
+                {
+                    SplashDiag("描画面の再初期化に失敗: " + gsurf->LastError());
+                    gsurf.reset();
+                    DestroyWindow(hwnd);
+                    g.hwnd.store(nullptr);
+                    g.done.store(true);
+                    return 0;
+                }
+                gsurf->SetTrailLimit(caps.trailLines);
+            }
+        }
+        else why = gsurf->LastError();
+        if (!presenter)
+        {
+            SplashDiag("DirectComposition の初期化に失敗（窓を作り直して ULW へ縮退）: " + why);
+            gRecreatingWindow.store(true);
+            DestroyWindow(hwnd);
+            gRecreatingWindow.store(false);
+            hwnd = makeWindow(false);
+            g.hwnd.store(hwnd);
+            wantKind = sp::PresenterKind::Ulw;
+            if (!hwnd) { SplashDiag("スプラッシュ窓を作り直せませんでした"); gsurf.reset(); g.done.store(true); return 0; }
+        }
+    }
+    if (!presenter)
+    {
+        auto u = sp::UlwPresenter::Create(hwnd, winW, winH, gauge ? gsurf.get() : nullptr, d2d);
+        ulw = u.get();
+        presenter = std::move(u);
+    }
+    sp::PublishPresenterChoice(presenter && presenter->Kind() == sp::PresenterKind::DComp ? sp::PresenterKind::DComp
+                                                                                           : (d2d ? sp::PresenterKind::Ulw : sp::PresenterKind::Gdi),
+                               caps.maxHz, caps.trailLines);
+    if (!presenter)
     {
         SplashDiag("スプラッシュの描画面（DIB）を作れませんでした");
         DestroyWindow(hwnd);
@@ -438,24 +503,13 @@ DWORD WINAPI SplashThread(LPVOID)
     bool shown = false;
     int  failCount = 0;
 
-    auto present = [&](double alpha) {
-        BLENDFUNCTION bf{};
-        bf.BlendOp = AC_SRC_OVER;
-        bf.SourceConstantAlpha = static_cast<BYTE>(std::lround(std::min(1.0, std::max(0.0, alpha)) * 255.0));
-        bf.AlphaFormat = d2d ? AC_SRC_ALPHA : 0;
-        POINT src{ 0, 0 };
-        SIZE size{ winW, winH };
-        HDC scr = GetDC(nullptr);
-        UpdateLayeredWindow(hwnd, scr, nullptr, &size, dib.mem, &src, 0, &bf, ULW_ALPHA);
-        ReleaseDC(nullptr, scr);
-    };
-
     auto recordStats = [&](double r0) {
         const double ms = (Now() - r0) * 1000.0;
         if (g.frames.fetch_add(1) + 1 == 30) { g.cpuAt30 = ThreadCpuSec(); g.tAt30 = Now(); }   // 初期化（D3D/D2D の立ち上げ）を除いた定常の CPU を測るための基準
         double cur = g.renderMsSum.load();
         while (!g.renderMsSum.compare_exchange_weak(cur, cur + ms)) {}
         if (ms > g.renderMsMax.load()) g.renderMsMax.store(ms);
+        if (g.frames.load() > 30 && ms > g.lastSteadyMaxMs.load()) g.lastSteadyMaxMs.store(ms);
     };
 
     // ---- Graphite Gauge の 1 フレーム
@@ -514,7 +568,8 @@ DWORD WINAPI SplashThread(LPVOID)
 
     auto tickGauge = [&]() -> bool {
         const double wall = Now();
-        const double wallMs = CalibrateSound::QpcMs();
+        // 絵の時刻 = 次に表示される時刻（DComp の nextEstimatedFrameTime）。取れない表示器は「いま」（W2 BD-B3 / 5）
+        const double wallMs = presenter->DisplayTimeMs(CalibrateSound::QpcMs());
         if (gStart < 0.0)
         {
             gStart = wall;
@@ -642,15 +697,16 @@ DWORD WINAPI SplashThread(LPVOID)
         ginfo.progress = lockedForMain ? 1.0 : target;
 
         const double r0 = Now();
-        bool ok = gsurf->Draw(f, ginfo) && gsurf->CopyPixels(static_cast<uint8_t*>(dib.bits), winW * 4);
+        const bool ok = gsurf->Draw(f, ginfo) && presenter->Present(1.0 - static_cast<double>(f.fadeOutT));
         if (!ok) { if (++failCount >= 3) return false; }
         else failCount = 0;
-        present(1.0 - static_cast<double>(f.fadeOutT));
         recordStats(r0);
         if (!shown)
         {
             if (!g.testNoShow.load()) ShowWindow(hwnd, SW_SHOWNORMAL);
             shown = true;
+            sp::PublishFontLoadMs(gsurf->FontLoadMs());
+            sp::PublishFirstFrameMs(Now() * 1000.0);
             startGaugeSound();   // 1 枚目を載せてから鳴らす（音の時計が動き出すまで絵は t=0 で待つ）
         }
         // ロックの瞬間に本体を出す。以降、マウスとキーは本体へ届く（窓は入力を通し、前面は奪わない）
@@ -687,15 +743,15 @@ DWORD WINAPI SplashThread(LPVOID)
         bool ok = true;
         if (d2d)
         {
-            ok = renderer->Draw(f, director.content()) && renderer->CopyPixels(static_cast<uint8_t*>(dib.bits), winW * 4);
+            ok = renderer->Draw(f, director.content()) && renderer->CopyPixels(static_cast<uint8_t*>(ulw->Bits()), winW * 4);
         }
         else
         {
-            PaintLegacy(dib.mem, winW, winH, scale, f, director.content(), legacyLogo.get());
+            PaintLegacy(static_cast<HDC>(ulw->Dc()), winW, winH, scale, f, director.content(), legacyLogo.get());
         }
         if (!ok) { if (++failCount >= 3) return false; }
         else failCount = 0;
-        present(f.windowAlpha);
+        presenter->Present(f.windowAlpha);
         recordStats(r0);
         if (!shown)
         {
@@ -711,24 +767,52 @@ DWORD WINAPI SplashThread(LPVOID)
     };
 
     bool running = true;
+    bool wasSelfPaced = false;
+    double lastDrawT = -1.0;
     while (running)
     {
-        const double now = Now();
-        if (timer)
+        // 合成クロック（無ければ waitable swapchain）で拍を取る表示器は、それに任せる。無い・縮退したら今の 60Hz の高精度タイマ
+        const bool selfPaced = presenter->OwnsPacing();
+        if (selfPaced)
         {
-            double wait = nextDeadline - now;
-            if (wait < 0.0) { wait = 0.0; if (now - nextDeadline > 0.1) nextDeadline = now; }   // 大きく遅れたら追いつくのを諦めて再同期
-            LARGE_INTEGER due;
-            due.QuadPart = -static_cast<LONGLONG>(wait * 1e7);
-            SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
+            const sp::WaitResult wr = presenter->WaitNextFrame(g.quitEv);
+            if (wr == sp::WaitResult::Quit)
+            {
+                MsgWaitForMultipleObjects(0, nullptr, FALSE, 10, QS_ALLINPUT);   // 終了要求のあとの WM_CLOSE を待つ（空回りしない）
+            }
+            else
+            {
+                const double t = Now();
+                // WARP / RDP: 60Hz を上限にする（120Hz の拍なら 2 拍に 1 回）
+                const bool skip = caps.maxHz > 0.0 && lastDrawT >= 0.0 && (t - lastDrawT) < 0.85 / caps.maxHz;
+                if (!skip)
+                {
+                    lastDrawT = t;
+                    if (!tick()) { DestroyWindow(hwnd); }
+                }
+            }
         }
-        const DWORD w = timer ? MsgWaitForMultipleObjects(1, &timer, FALSE, INFINITE, QS_ALLINPUT) : WAIT_TIMEOUT;
-        if (!timer) Sleep(16);
-        if (w == WAIT_OBJECT_0 || !timer)
+        else
         {
-            nextDeadline += frameSec;
-            if (!tick()) { DestroyWindow(hwnd); }
+            const double now = Now();
+            if (wasSelfPaced) nextDeadline = now;
+            if (timer)
+            {
+                double wait = nextDeadline - now;
+                if (wait < 0.0) { wait = 0.0; if (now - nextDeadline > 0.1) nextDeadline = now; }   // 大きく遅れたら追いつくのを諦めて再同期
+                LARGE_INTEGER due;
+                due.QuadPart = -static_cast<LONGLONG>(wait * 1e7);
+                SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
+            }
+            const DWORD w = timer ? MsgWaitForMultipleObjects(1, &timer, FALSE, INFINITE, QS_ALLINPUT) : WAIT_TIMEOUT;
+            if (!timer) Sleep(16);
+            if (w == WAIT_OBJECT_0 || !timer)
+            {
+                nextDeadline += frameSec;
+                if (!tick()) { DestroyWindow(hwnd); }
+            }
         }
+        wasSelfPaced = selfPaced;
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
         {
@@ -742,6 +826,17 @@ DWORD WINAPI SplashThread(LPVOID)
     g.hwnd.store(nullptr);
     g.lifetimeSec = Now() - lifeT0;
     g.threadCpuSec = ThreadCpuSec();
+    {
+        // 定常（30 フレーム目以降）の CPU: 1 フレームあたりの CPU 時間と、1 コアに対する割合
+        const uint64_t fr = g.frames.load();
+        const double wallSteady = g.tAt30 > 0.0 ? Now() - g.tAt30 : 0.0;
+        const double cpuSteady = g.tAt30 > 0.0 ? g.threadCpuSec - g.cpuAt30 : 0.0;
+        sp::PublishCpuStats(fr > 30 ? cpuSteady * 1000.0 / static_cast<double>(fr - 30) : 0.0, g.lastSteadyMaxMs.load(),
+                            wallSteady > 0.0 ? 100.0 * cpuSteady / wallSteady : 0.0);
+    }
+    if (caps.maxHz > 0.0) presenter->SetStride(sp::FrameStride(presenter->RefreshHz(), caps.maxHz));
+    presenter->Finalize();
+    presenter.reset();          // DComp のデバイスとターゲットは描画面（スワップチェーン）より先に解放する
     renderer.reset();
     gsurf.reset();
     if (gdipToken) { legacyLogo.reset(); Gdiplus::GdiplusShutdown(gdipToken); }
@@ -758,6 +853,7 @@ void ReapThread(G& g)
         CloseHandle(g.thread);
         g.thread = nullptr;
         if (g.readyEv) { CloseHandle(g.readyEv); g.readyEv = nullptr; }
+        if (g.quitEv) { CloseHandle(g.quitEv); g.quitEv = nullptr; }
     }
 }
 
@@ -770,10 +866,13 @@ void StartThread(G& g)
     QueryPerformanceFrequency(&g.freq);
     QueryPerformanceCounter(&g.t0);
     g.readyEv = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g.quitEv = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g.lastSteadyMaxMs.store(0.0);
     g.thread = CreateThread(nullptr, 0, SplashThread, nullptr, 0, nullptr);
     if (!g.thread)
     {
         if (g.readyEv) { CloseHandle(g.readyEv); g.readyEv = nullptr; }
+        if (g.quitEv) { CloseHandle(g.quitEv); g.quitEv = nullptr; }
         g.done.store(true);
         return;
     }
@@ -1038,6 +1137,7 @@ void SplashScreen::Close()
         g.hasCb.store(false);
     }
     if (!g.thread) return;
+    if (g.quitEv) SetEvent(g.quitEv);   // 合成クロックの待ちを起こす（終了で 100ms 待たない）
     if (HWND hwnd = g.hwnd.load()) PostMessageW(hwnd, WM_CLOSE, 0, 0);
     WaitForSingleObject(g.thread, 3000);
     if (g.done.load()) ReapThread(g);

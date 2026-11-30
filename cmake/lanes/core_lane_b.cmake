@@ -7,4 +7,9 @@ target_sources(Core PRIVATE
 
 # ==== lane-B:bs begin ====
 # BS（W2 の副レーン）の追加ソースはここへ足す（入れ子にしない）。
+# 起動画面の表示器（W2 BD-B3）: DirectComposition / ULW / 窓なし。dcomp.dll は LoadLibrary で引く（GameRuntime の delay-load と、Win11 だけの
+# DCompositionWaitForCompositorClock の有無の判定のため。dcomp.lib にはリンクしない）。
+target_sources(Core PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/core/SplashPresenter.cpp
+)
 # ==== lane-B:bs end ====

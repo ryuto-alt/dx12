@@ -1024,6 +1024,18 @@ if(TARGET Gui)
     endif()
     add_test(NAME SplashGaugeTokensTests COMMAND SplashGaugeTokensTests)
 endif()
+# 起動画面の表示器（W2 BD-B3）: 間隔の統計・縮退の順・ペース・HDR の判定（純ロジック）+ 合成スワップチェーンのビット一致（WARP）+ DComp（窓は表示しない）。
+if(TARGET Core)
+    add_executable(SplashPresenterTests splash_presenter_test.cpp)
+    target_link_libraries(SplashPresenterTests PRIVATE Core)
+    target_include_directories(SplashPresenterTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(SplashPresenterTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(SplashPresenterTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME SplashPresenterTests COMMAND SplashPresenterTests)
+    set_tests_properties(SplashPresenterTests PROPERTIES TIMEOUT 120)
+endif()
 # ==== lane-B:bs end ====
 
 # .dxmat(マテリアルアセット)JSON往復テスト。Resource(GPU非依存の純ロジック部分のみ使用)をリンクするため、
