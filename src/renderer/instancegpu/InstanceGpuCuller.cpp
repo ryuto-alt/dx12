@@ -8,6 +8,7 @@
 #include <initializer_list>
 #include <iterator>
 
+#include "graphics/BarrierBatch.h"
 #include "graphics/DeferredRelease.h"
 
 using Microsoft::WRL::ComPtr;
@@ -57,28 +58,12 @@ ComPtr<ID3D12Resource> MakeBuffer(ID3D12Device* dev, u64 bytes, D3D12_HEAP_TYPE 
     return r;
 }
 
-void Barrier(ID3D12GraphicsCommandList* cmd, ID3D12Resource* r, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after)
-{
-    D3D12_RESOURCE_BARRIER b{};
-    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    b.Transition.pResource = r;
-    b.Transition.StateBefore = before;
-    b.Transition.StateAfter = after;
-    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-    cmd->ResourceBarrier(1, &b);
-}
-void Transition(ID3D12GraphicsCommandList* cmd, ID3D12Resource* r, D3D12_RESOURCE_STATES& cur, D3D12_RESOURCE_STATES next)
+// W2-CF2: この群のバッファのバリアは BarrierBatch（Enhanced Barriers / legacy を内部で選ぶ）だけで動かす。legacy の ResourceBarrier は直接使わない。
+void Transition(BarrierBatch& bb, ID3D12Resource* r, D3D12_RESOURCE_STATES& cur, D3D12_RESOURCE_STATES next)
 {
     if (!r || cur == next) return;
-    Barrier(cmd, r, cur, next);
+    bb.BufferState(r, cur, next);
     cur = next;
-}
-void UavBarrier(ID3D12GraphicsCommandList* cmd, ID3D12Resource* r)
-{
-    D3D12_RESOURCE_BARRIER b{};
-    b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-    b.UAV.pResource = r;
-    cmd->ResourceBarrier(1, &b);
 }
 
 u64 HashBytes(const void* p, size_t n, u64 h = 1469598103934665603ull)
@@ -268,7 +253,10 @@ bool InstanceGpuCuller::Upload(Group& g, ID3D12GraphicsCommandList* cmd, const I
         up->Unmap(0, nullptr);
         cmd->CopyBufferRegion(nd.Get(), 0, up.Get(), 0, bytes);
         // COMMON → COPY_DEST は暗黙の昇格。コピー後に読み取り状態へ。
-        Barrier(cmd, nd.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        {
+            BarrierBatch bb(cmd, BarrierBatch::Owner::InstanceGpu);
+            bb.BufferState(nd.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        }
         Retire(dst);
         dst = std::move(nd);
         if (keepAlive) keepAlive->push_back(std::move(up));
@@ -344,21 +332,23 @@ bool InstanceGpuCuller::Cull(ID3D12GraphicsCommandList* cmd, Group& g, const Cul
     }
     const bool writePrev = v.writePrev && g.m_outPrev;
 
-    // ---- 状態: 書く前に UAV へ ----
+    // ---- 状態: 書く前に UAV へ（まとめて 1 回）----
     // 作業バッファは COMMON で作られている。カウンタ / チャンク個数は以後ずっと UAV として扱う（読み戻しコピー時だけ一時的に別状態）。
+    BarrierBatch bb(cmd, BarrierBatch::Owner::InstanceGpu);
     if (!g.m_chunkCountsUav)
     {
-        Barrier(cmd, g.m_chunkCounts.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        bb.BufferState(g.m_chunkCounts.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         g.m_chunkCountsUav = true;
     }
     if (!g.m_countersUav)
     {
-        Barrier(cmd, g.m_counters.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        bb.BufferState(g.m_counters.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         g.m_countersUav = true;
     }
-    Transition(cmd, g.m_out.Get(), g.m_outState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    if (writePrev) Transition(cmd, g.m_outPrev.Get(), g.m_outPrevState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    Transition(cmd, g.m_args.Get(), g.m_argsState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    Transition(bb, g.m_out.Get(), g.m_outState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (writePrev) Transition(bb, g.m_outPrev.Get(), g.m_outPrevState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    Transition(bb, g.m_args.Get(), g.m_argsState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    bb.Flush();
 
     // ---- 定数 ----
     CullCbData c{};
@@ -392,35 +382,37 @@ bool InstanceGpuCuller::Cull(ID3D12GraphicsCommandList* cmd, Group& g, const Cul
 
     cmd->SetPipelineState(I.psoReset.Get());
     cmd->Dispatch(1, 1, 1);
-    UavBarrier(cmd, g.m_counters.Get());
+    bb.Uav(g.m_counters.Get());
+    bb.Flush();
     cmd->SetPipelineState(I.psoCount.Get());
     cmd->Dispatch(gx, gy, 1);
-    UavBarrier(cmd, g.m_chunkCounts.Get());
+    bb.Uav(g.m_chunkCounts.Get());
+    bb.Flush();
     cmd->SetPipelineState(I.psoScan.Get());
     cmd->Dispatch(kLists, 1, 1);
-    UavBarrier(cmd, g.m_chunkCounts.Get());
-    UavBarrier(cmd, g.m_counters.Get());
+    bb.Uav(g.m_chunkCounts.Get());
+    bb.Uav(g.m_counters.Get());
+    bb.Flush();
     cmd->SetPipelineState(I.psoFinalize.Get());
     cmd->Dispatch((g.m_submeshCount * kLists + 63) / 64, 1, 1);
     cmd->SetPipelineState(I.psoEmit.Get());
     cmd->Dispatch(gx, gy, 1);
-    UavBarrier(cmd, g.m_out.Get());
-    if (writePrev) UavBarrier(cmd, g.m_outPrev.Get());
-    UavBarrier(cmd, g.m_args.Get());
-
-    // ---- 統計の読み戻しコピー（カウンタ → readback[frameSlot]）----
-    if (countersReadback)
-    {
-        Barrier(cmd, g.m_counters.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
-        cmd->CopyBufferRegion(g.m_readback[frameSlot].Get(), 0, g.m_counters.Get(), 0, kLists * 4u);
-        Barrier(cmd, g.m_counters.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        g.m_readbackPending[frameSlot] = true;
-    }
 
     // ---- 描画用の状態へ ----
-    Transition(cmd, g.m_out.Get(), g.m_outState, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
-    if (writePrev) Transition(cmd, g.m_outPrev.Get(), g.m_outPrevState, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
-    Transition(cmd, g.m_args.Get(), g.m_argsState, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    // out / outPrev / args の遷移（UAV → VB / INDIRECT）が emit の書き込みの完了を兼ねる（以前の UAV バリア 3 回 + 遷移 3 回が 1 回になる）。
+    // カウンタの読み戻しコピー（カウンタ → readback[frameSlot]）の前の遷移も同じバッチに入れる。
+    Transition(bb, g.m_out.Get(), g.m_outState, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+    if (writePrev) Transition(bb, g.m_outPrev.Get(), g.m_outPrevState, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+    Transition(bb, g.m_args.Get(), g.m_argsState, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    if (countersReadback)
+    {
+        bb.BufferState(g.m_counters.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        bb.Flush();
+        cmd->CopyBufferRegion(g.m_readback[frameSlot].Get(), 0, g.m_counters.Get(), 0, kLists * 4u);
+        bb.BufferState(g.m_counters.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        g.m_readbackPending[frameSlot] = true;
+    }
+    bb.Flush();
     g.m_outPrevValid = writePrev;
     g.m_culledOnce = true;
     g.m_lastCullKey = KeyOf(v);

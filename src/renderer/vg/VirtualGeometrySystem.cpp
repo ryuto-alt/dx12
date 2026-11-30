@@ -3,6 +3,7 @@
 
 #include "core/Logger.h"
 #include "core/vfs/Vfs.h"
+#include "graphics/BarrierBatch.h"
 #include "graphics/MeshPipelineState.h"
 #include "renderer/ShadingRevisionPick.h"
 #include "renderer/vg/VgeoFormat.h"
@@ -55,25 +56,6 @@ HRESULT MakeBuffer(ID3D12Device* dev, uint64_t bytes, D3D12_HEAP_TYPE heapType, 
     const HRESULT hr = dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, state, nullptr, IID_PPV_ARGS(&out));
     if (SUCCEEDED(hr) && name) out->SetName(name);
     return hr;
-}
-
-D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* r, D3D12_RESOURCE_STATES a, D3D12_RESOURCE_STATES b)
-{
-    D3D12_RESOURCE_BARRIER x{};
-    x.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    x.Transition.pResource = r;
-    x.Transition.StateBefore = a;
-    x.Transition.StateAfter = b;
-    x.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-    return x;
-}
-
-D3D12_RESOURCE_BARRIER UavBarrier(ID3D12Resource* r)
-{
-    D3D12_RESOURCE_BARRIER x{};
-    x.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
-    x.UAV.pResource = r;
-    return x;
 }
 
 std::string HrStr(HRESULT hr)
@@ -1315,7 +1297,9 @@ bool VirtualGeometrySystem::Execute(const ExecuteDesc& d)
     stamp(0);
 
     BindCompute(cmd, cbAddr);
-    const D3D12_RESOURCE_BARRIER uavAll = UavBarrier(nullptr);
+    // W2-CF2: m_work / m_args（VG の内部だけが使うバッファ）のバリアは BarrierBatch（Enhanced / legacy）で動かす。
+    //   m_vis / 深度は他の経路と共有する legacy の追跡のテクスチャなので LegacyTransition（ResourceBarrier のまま）。
+    BarrierBatch bb(cmd, BarrierBatch::Owner::Vg);
     auto setPass = [&](uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t b0, uint32_t b1, uint32_t b2, uint32_t b3)
     {
         const uint32_t v[8] = {a0, a1, a2, a3, b0, b1, b2, b3};
@@ -1323,43 +1307,48 @@ bool VirtualGeometrySystem::Execute(const ExecuteDesc& d)
     };
     if (m_argsState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
     {
-        const auto b = Transition(m_args.Get(), m_argsState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        cmd->ResourceBarrier(1, &b);
+        bb.BufferState(m_args.Get(), m_argsState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);   // 次の Flush（リセットの直後）に同乗する
         m_argsState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     }
 
     // Args → ExecuteIndirect(Dispatch) → 後始末
+    auto beginIndirect = [&]()
+    {
+        bb.Uav(nullptr);
+        bb.BufferState(m_args.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+        bb.Flush();
+    };
     auto argsThenIndirect = [&](ID3D12PipelineState* pso, uint32_t mode, uint32_t readCnt, uint32_t clearCnt, uint32_t cap, uint32_t slot)
     {
         cmd->SetPipelineState(m_psoArgs.Get());
         setPass(mode, readCnt, clearCnt, cap, slot, 0, 0, 0);
         cmd->Dispatch(1, 1, 1);
-        const D3D12_RESOURCE_BARRIER b1[2] = {uavAll, Transition(m_args.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT)};
-        cmd->ResourceBarrier(2, b1);
+        beginIndirect();
         cmd->SetPipelineState(pso);
         return slot;
     };
     auto endIndirect = [&]()
     {
-        const D3D12_RESOURCE_BARRIER b2[2] = {Transition(m_args.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS), uavAll};
-        cmd->ResourceBarrier(2, b2);
+        bb.BufferState(m_args.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        bb.Uav(nullptr);
+        bb.Flush();
     };
 
     // 0. リセット
     cmd->SetPipelineState(m_psoReset.Get());
     setPass(0, 0, 0, 0, 0, 0, 0, 0);
     cmd->Dispatch((VG_CNT_COUNT + VG_STAT_COUNT + VG_THREADS - 1) / VG_THREADS, 1, 1);
-    cmd->ResourceBarrier(1, &uavAll);
+    bb.Uav(nullptr);
+    if (raster && m_visState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)   // 可視性バッファを UAV へ（リセットのバリアに同乗）
+    {
+        bb.LegacyTransition(m_vis.Get(), m_visState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        m_visState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    }
+    bb.Flush();
 
     // 0b. 可視性バッファを「空」で埋める（ClearUnorderedAccessViewUint。UINT 形式に ClearRenderTargetView は使えない）+ オーバードロー画像を 0 で埋める
     if (raster)
     {
-        if (m_visState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
-        {
-            const auto b = Transition(m_vis.Get(), m_visState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            cmd->ResourceBarrier(1, &b);
-            m_visState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        }
         const UINT32 empty[4] = {VG_VIS_EMPTY, VG_VIS_EMPTY, VG_VIS_EMPTY, VG_VIS_EMPTY};
         const UINT32 zero[4] = {0, 0, 0, 0};
         D3D12_CPU_DESCRIPTOR_HANDLE cpuVis = m_clearHeap->GetCPUDescriptorHandleForHeapStart();
@@ -1370,8 +1359,7 @@ bool VirtualGeometrySystem::Execute(const ExecuteDesc& d)
             cpuOd.ptr += m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             cmd->ClearUnorderedAccessViewUint(GpuHandle(fb + 6), cpuOd, m_overdraw.Get(), zero, 0, nullptr);
         }
-        const D3D12_RESOURCE_BARRIER b = Transition(m_vis.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        cmd->ResourceBarrier(1, &b);
+        bb.LegacyTransition(m_vis.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_RENDER_TARGET);   // K0 のバリアに同乗
         m_visState = D3D12_RESOURCE_STATE_RENDER_TARGET;
     }
 
@@ -1379,7 +1367,8 @@ bool VirtualGeometrySystem::Execute(const ExecuteDesc& d)
     cmd->SetPipelineState(m_psoInstance.Get());
     setPass(0, 0, 0, 0, 0, 0, 0, 0);
     cmd->Dispatch(std::max<uint32_t>((n + VG_THREADS - 1) / VG_THREADS, 1u), 1, 1);
-    cmd->ResourceBarrier(1, &uavAll);
+    bb.Uav(nullptr);
+    bb.Flush();
 
     struct Q { uint32_t off, cnt; };
     const Q nq[2] = {{m_layout.nodeQ0, VG_CNT_NODEQ0}, {m_layout.nodeQ1, VG_CNT_NODEQ1}};
@@ -1424,7 +1413,7 @@ bool VirtualGeometrySystem::Execute(const ExecuteDesc& d)
         //   長さは前回の統計の可視数から決める（2 倍の余裕。足りなければ GPU 側でそのフェーズだけ並べ替えを諦めて統計で知らせる）。
         if (stable)
         {
-            cmd->ResourceBarrier(1, &uavAll);
+            bb.Uav(nullptr); bb.Flush();
             uint32_t want = std::max<uint32_t>(m_prevVisible[phase] * 2u + 64u, 256u);
             uint32_t K = 8;
             while ((1u << K) < want && K < VG_SORT_MAX_LOG2) ++K;
@@ -1437,17 +1426,16 @@ bool VirtualGeometrySystem::Execute(const ExecuteDesc& d)
                 setPass(0, k, first ? 1u : 0u, 0, K, 0, 0, 0);          // 反転
                 first = false;
                 cmd->Dispatch(groups, 1, 1);
-                cmd->ResourceBarrier(1, &uavAll);
+                bb.Uav(nullptr); bb.Flush();
                 for (uint32_t j = k >> 2; j >= 1; j >>= 1)
                 {
                     setPass(1, j, 0, 0, K, 0, 0, 0);                    // 半クリーナー
                     cmd->Dispatch(groups, 1, 1);
-                    cmd->ResourceBarrier(1, &uavAll);
+                    bb.Uav(nullptr); bb.Flush();
                 }
             }
         }
-        const D3D12_RESOURCE_BARRIER b1[2] = {uavAll, Transition(m_args.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT)};
-        cmd->ResourceBarrier(2, b1);
+        beginIndirect();
 
         d.raster.depthToRaster(cmd);
         ID3D12DescriptorHeap* heaps[] = {m_heapRaw};
@@ -1464,8 +1452,7 @@ bool VirtualGeometrySystem::Execute(const ExecuteDesc& d)
         cmd->RSSetScissorRects(1, &sc);
         cmd->SetPipelineState(GetRasterPso(useAs, measure));
         cmd->ExecuteIndirect(m_cmdSigMesh.Get(), 1, m_args.Get(), VG_ARGS_RASTER * VG_ARGS_STRIDE, nullptr, 0);
-        const D3D12_RESOURCE_BARRIER b2[2] = {Transition(m_args.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS), uavAll};
-        cmd->ResourceBarrier(2, b2);
+        endIndirect();
         d.raster.depthToSample(cmd);
         stamp(2 + phase * 2);
     };
@@ -1496,29 +1483,29 @@ bool VirtualGeometrySystem::Execute(const ExecuteDesc& d)
         }
         // 可視性バッファを読み取り状態へ（デバッグ表示 / P4 の resolve / 読み戻しが読む）
         const D3D12_RESOURCE_STATES rd = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-        const D3D12_RESOURCE_BARRIER b = Transition(m_vis.Get(), m_visState, rd);
-        cmd->ResourceBarrier(1, &b);
+        bb.LegacyTransition(m_vis.Get(), m_visState, rd);   // 計測が無ければ、下の統計の読み戻しの遷移に同乗する
         m_visState = rd;
         // 被覆画素数（計測）
         if (measure)
         {
+            bb.Flush();   // 被覆の dispatch が vis を SRV として読むので、遷移を先に出す
             BindCompute(cmd, cbAddr);
             cmd->SetPipelineState(m_psoCoverage.Get());
             setPass(0, 0, 0, 0, 0, 0, 0, 0);
             cmd->Dispatch((m_visW + 7) / 8, (m_visH + 7) / 8, 1);
-            cmd->ResourceBarrier(1, &uavAll);
+            bb.Uav(nullptr);   // 次の読み戻しの遷移に同乗する
         }
     }
 
     // 6. 統計 / 可視クラスタ表の読み戻し
     {
-        const D3D12_RESOURCE_BARRIER b = Transition(m_work.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
-        cmd->ResourceBarrier(1, &b);
+        bb.BufferState(m_work.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        bb.Flush();
         cmd->CopyBufferRegion(m_statsReadback[f].Get(), 0, m_work.Get(), 0, kStatsReadbackBytes);
         if (d.dumpVisible)
             cmd->CopyBufferRegion(m_dumpReadback.Get(), 0, m_work.Get(), m_layout.visible, static_cast<uint64_t>(m_layout.visibleCap) * 8);
-        const D3D12_RESOURCE_BARRIER b2 = Transition(m_work.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        cmd->ResourceBarrier(1, &b2);
+        bb.BufferState(m_work.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        bb.Flush();
     }
     if (ts)
     {
@@ -1677,7 +1664,7 @@ bool VirtualGeometrySystem::ExecuteShadow(const ShadowDesc& d)
     const uint32_t q0 = f * kQueriesPerSlot;
     if (ts) cmd->EndQuery(m_queryHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, q0 + 10);
 
-    const D3D12_RESOURCE_BARRIER uavAll = UavBarrier(nullptr);
+    BarrierBatch bb(cmd, BarrierBatch::Owner::Vg);   // W2-CF2: m_work / m_args は BarrierBatch で動かす
     auto setPass = [&](uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t b0, uint32_t b1, uint32_t b2, uint32_t b3)
     {
         const uint32_t vv[8] = {a0, a1, a2, a3, b0, b1, b2, b3};
@@ -1685,22 +1672,27 @@ bool VirtualGeometrySystem::ExecuteShadow(const ShadowDesc& d)
     };
     if (m_argsState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
     {
-        const auto b = Transition(m_args.Get(), m_argsState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        cmd->ResourceBarrier(1, &b);
+        bb.BufferState(m_args.Get(), m_argsState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);   // 最初の Flush に同乗する
         m_argsState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     }
+    auto beginIndirect = [&]()
+    {
+        bb.Uav(nullptr);
+        bb.BufferState(m_args.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+        bb.Flush();
+    };
     auto argsThenIndirect = [&](uint32_t mode, uint32_t readCnt, uint32_t clearCnt, uint32_t cap, uint32_t slot)
     {
         cmd->SetPipelineState(m_psoArgs.Get());
         setPass(mode, readCnt, clearCnt, cap, slot, 0, 0, 0);
         cmd->Dispatch(1, 1, 1);
-        const D3D12_RESOURCE_BARRIER b1[2] = {uavAll, Transition(m_args.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT)};
-        cmd->ResourceBarrier(2, b1);
+        beginIndirect();
     };
     auto endIndirect = [&]()
     {
-        const D3D12_RESOURCE_BARRIER b2[2] = {Transition(m_args.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS), uavAll};
-        cmd->ResourceBarrier(2, b2);
+        bb.BufferState(m_args.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        bb.Uav(nullptr);
+        bb.Flush();
     };
     const uint32_t depthLevels = m_maxDepth + 1;
 
@@ -1713,11 +1705,11 @@ bool VirtualGeometrySystem::ExecuteShadow(const ShadowDesc& d)
         cmd->SetPipelineState(m_psoReset.Get());
         setPass(0, 0, 0, 0, 0, 0, 0, 0);
         cmd->Dispatch((VG_CNT_COUNT + VG_STAT_COUNT + VG_THREADS - 1) / VG_THREADS, 1, 1);
-        cmd->ResourceBarrier(1, &uavAll);
+        bb.Uav(nullptr); bb.Flush();
         cmd->SetPipelineState(m_psoInstance.Get());
         setPass(0, 0, 0, 0, 0, 0, 0, 0);
         cmd->Dispatch(std::max<uint32_t>((n + VG_THREADS - 1) / VG_THREADS, 1u), 1, 1);
-        cmd->ResourceBarrier(1, &uavAll);
+        bb.Uav(nullptr); bb.Flush();
         // 2. BVH 走査（一相目だけ。HZB が無いので二相目へ回るものは無い）
         const uint32_t nqOff[2] = {m_layout.nodeQ0, m_layout.nodeQ1};
         const uint32_t nqCnt[2] = {VG_CNT_NODEQ0, VG_CNT_NODEQ1};
@@ -1740,10 +1732,7 @@ bool VirtualGeometrySystem::ExecuteShadow(const ShadowDesc& d)
         cmd->SetPipelineState(m_psoRasterArgs.Get());
         setPass(0, VG_ARGS_RASTER, 0, 0, 0, 0, 0, 0);
         cmd->Dispatch(1, 1, 1);
-        {
-            const D3D12_RESOURCE_BARRIER b1[2] = {uavAll, Transition(m_args.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT)};
-            cmd->ResourceBarrier(2, b1);
-        }
+        beginIndirect();
         cmd->SetGraphicsRootSignature(m_rootSig.Get());
         cmd->SetGraphicsRootConstantBufferView(0, cbAddr);
         const uint32_t rv[8] = {0, 0, 0, 0, 0, 0, 0, 0};
@@ -1758,11 +1747,11 @@ bool VirtualGeometrySystem::ExecuteShadow(const ShadowDesc& d)
         endIndirect();
         // 5. このビューの統計を読み戻しへ
         {
-            const D3D12_RESOURCE_BARRIER b = Transition(m_work.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
-            cmd->ResourceBarrier(1, &b);
+            bb.BufferState(m_work.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            bb.Flush();
             cmd->CopyBufferRegion(m_shadowReadback[f].Get(), static_cast<uint64_t>(v) * kStatsReadbackBytes, m_work.Get(), 0, kStatsReadbackBytes);
-            const D3D12_RESOURCE_BARRIER b2 = Transition(m_work.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            cmd->ResourceBarrier(1, &b2);
+            bb.BufferState(m_work.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            bb.Flush();
         }
     }
     if (ts)

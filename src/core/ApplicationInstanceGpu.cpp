@@ -11,6 +11,8 @@
 #include "core/ApplicationInternal.h"
 #include "ecs/InstanceGroup.h"
 #include "renderer/ViewDesc.h"
+#include "renderer/EpicCsm.h"             // W2-CF2: DropNearPlane
+#include "graphics/RenderBackendExt.h"    // W2-CF2: epicCsm の状態
 #include "editor/ScenePick.h"   // SetPickExtraSource（GPU 経路の群のピッキング）
 #include "core/PathTracerHost.h"   // PtHost::Phase（スナップショット要求フレームは従来の展開にする）
 #include "core/mcp/McpPerceive.h"   // McpPerceiveJob::Phase（知覚の要求フレームも同じ）
@@ -305,6 +307,11 @@ bool Application::GpuInstCull(ID3D12GraphicsCommandList* cmd, GpuInstGroupRt& rt
     XMFLOAT4X4 vp;
     XMStoreFloat4x4(&vp, viewProj);
     instgpu::PlanesFromViewProj(vp, cv.view.planes);
+    // W2-CF2（W1-C6 の持ち越し）pancaking: Epic の動的 CSM（影 PSO が DepthClipEnable=FALSE）のカスケード（texelWorld > 0）では、
+    //   光に近い側の群を near 面で落とさない。CPU（RenderDepthOnlyScene）/ VG / 植生と同じ規則。それ以外のパス（スポット・ポイント・
+    //   プリパス・速度・主ビュー）は texelWorld == 0 なので従来どおり 6 面で判定する。
+    if (texelWorld > 0.0f && m_backendExt && m_backendExt->epicCsm.active && m_backendExt->epicCsm.psosValid && m_backendExt->epicCsm.pancake)
+        epiccsm::DropNearPlane(cv.view.planes);
     cv.view.camPos[0] = S.camPos.x; cv.view.camPos[1] = S.camPos.y; cv.view.camPos[2] = S.camPos.z;
     cv.view.lodBias = lodBias;
     cv.view.texelWorld = texelWorld;
