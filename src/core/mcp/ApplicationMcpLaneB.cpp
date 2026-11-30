@@ -368,6 +368,7 @@ void Application::RegisterMcpLaneBMethods()
               "reactiveEnabled:any,reactiveMax:any,reactiveScale:any,reactiveThreshold:any,stableFrames:any,stableGammaMin:any,"
               "taauScale:any,velFeedbackPx:any", DX12E_MCP_HANDLER
         {
+            McpUndo().TrackSceneValue(m_scene->GetTaaSettings());   // Undo 1 件（McpUndoTrack の汎用経路）
             TaaV2 v = m_scene->GetTaaSettings().v2;
             auto boolParam = [&](const char* k, bool& dst)
             {

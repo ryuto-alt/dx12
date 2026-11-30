@@ -67,6 +67,20 @@
 // ---- taa（BD。TAA v2 の各欄。"taa.upscalerV2" の文字列だけは表に載らないので SceneSettingsV2.cpp の lane-B ブロックへ）----
 // ==== lane-B:taaFields begin ====
 // BD が TaaV2 の各欄（"v2.quality" など）をここへ 1 行ずつ足す（既定と同じなら書かない）。C は触らない。
-#define UNO_SV2_TAA_LANE_B(B, F, I, V, S)
+#define UNO_SV2_TAA_LANE_B(B, F, I, V, S) \
+    B(v2.reactiveEnabled)                  \
+    B(v2.rcasEnabled)                      \
+    I(v2.quality)                          \
+    I(v2.disocclusionMode)                 \
+    F(v2.reactiveScale)                    \
+    F(v2.reactiveThreshold)                \
+    F(v2.reactiveMax)                      \
+    F(v2.disoccRelDepth)                   \
+    F(v2.velFeedbackPx)                    \
+    F(v2.stableGammaMin)                   \
+    F(v2.stableFrames)                     \
+    F(v2.mipBiasOffset)                    \
+    F(v2.taauScale)                        \
+    F(v2.rcasSharpness)
 // ==== lane-B:taaFields end ====
 #define UNO_SV2_TAA(B, F, I, V, S) UNO_SV2_TAA_LANE_B(B, F, I, V, S)

@@ -83,7 +83,7 @@ public:
         {
         case Stage::BeforeShadows:    return NativeV2(f);
         case Stage::BeforeTemporal:   return NativeV2(f);   // TaaPass へ深度とマスクの口を渡す（コマンドなし）
-        case Stage::BeforeParticles:  return Wanted(f);
+        case Stage::BeforeParticles:  return true;   // マスクの有効フラグをフレームごとに落とすため常に呼ぶ（記録は Wanted のときだけ）
         case Stage::AfterTranslucent: return Wanted(f) && m_copyDone;
         default:                      return false;
         }
@@ -104,6 +104,7 @@ public:
             m_maskReady = false;
             break;
         case Stage::BeforeParticles:
+            if (ctx.primary) m_maskReady = false;   // フレームごとに必ず落とす（DLSS/TAAU でも古いマスクを返さない）
             if (ctx.primary && Wanted(f)) RecordCopy(ctx);
             break;
         case Stage::AfterTranslucent:
