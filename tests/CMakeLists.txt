@@ -1048,6 +1048,14 @@ if(TARGET Core)
     add_test(NAME SplashPresenterTests COMMAND SplashPresenterTests)
     set_tests_properties(SplashPresenterTests PROPERTIES TIMEOUT 120)
 endif()
+# 配布ゲームの起動画面（W2-GR1）: アクセント色・splash.json・進捗の計画・文言（純ロジック。ヘッダオンリー）
+add_executable(SplashGameTests splash_game_test.cpp)
+target_include_directories(SplashGameTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(SplashGameTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(SplashGameTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME SplashGameTests COMMAND SplashGameTests)
 # ==== lane-B:bs end ====
 
 # .dxmat(マテリアルアセット)JSON往復テスト。Resource(GPU非依存の純ロジック部分のみ使用)をリンクするため、

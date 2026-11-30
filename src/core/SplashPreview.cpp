@@ -24,6 +24,7 @@
 #include "core/SplashInfoText.h"
 #include "core/SplashControl.h"
 #include "core/SplashDirector.h"
+#include "core/SplashGame.h"
 #include "core/SplashGaugeRenderer.h"
 #include "core/SplashPresenter.h"
 #include "core/SplashProgress.h"
@@ -47,6 +48,8 @@ struct Options
     std::filesystem::path dir;
     float dpi = 1.0f;
     bool projectMode = false;
+    bool gameMode = false;                   // --splash-mode game（配布ゲームの起動画面。--splash-project が題名、--splash-game-accent #RRGGBB）
+    std::string gameAccent;
     std::wstring projectName = L"Junction";
     std::string backdrop = "mid";
     double fps = 30.0;
@@ -122,7 +125,8 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o, bool& requested)
         else if (a == L"--splash-style") { if (next(v)) o.classic = (v == L"classic"); }
         else if (a == L"--dpi-scale") { if (next(v)) { float s = 1.0f; if (dpi::ParseScale(Narrow(v), s)) o.dpi = s; } }
         else if (a.rfind(L"--dpi-scale=", 0) == 0) { float s = 1.0f; if (dpi::ParseScale(Narrow(a.substr(12)), s)) o.dpi = s; }
-        else if (a == L"--splash-mode") { if (next(v)) o.projectMode = (v == L"project"); }
+        else if (a == L"--splash-mode") { if (next(v)) { o.projectMode = (v == L"project"); o.gameMode = (v == L"game"); } }
+        else if (a == L"--splash-game-accent") { if (next(v)) o.gameAccent = Narrow(v); }
         else if (a == L"--splash-project") { if (next(v)) o.projectName = v; }
         else if (a == L"--splash-backdrop") { if (next(v)) o.backdrop = Narrow(v); }
         else if (a == L"--splash-fps") { if (next(v)) o.fps = std::max(5.0, std::min(120.0, _wtof(v.c_str()))); }
@@ -203,6 +207,17 @@ sp::SplashInfo MakeDumpInfo(const Options& o)
     // 決定論の固定文（実機の GPU 名・ドライバは入れない。ゴールデンを安定させる）
     info.verLines = { L"2026-11-27 12:00 ビルド", L"Fixture GPU · 8 GB · Driver 581.42", L"前回 3.78 s" };
     info.fontFile = FindSplashFont();
+    if (o.gameMode)
+    {
+        // 配布ゲーム（W2-GR1）: 題名はゲームのもの、エディタの「前回」の行・シーン名は出さない
+        info.gameMode = true;
+        info.sceneName.clear();
+        info.verLines.pop_back();
+        sp::GameSplashConfig gc;
+        if (!o.gameAccent.empty()) sp::ApplyGameSplashJson("{\"accent\":\"" + o.gameAccent + "\"}", gc);
+        info.hasAccent = gc.hasAccent;
+        info.accentRgb = gc.accentRgb;
+    }
     const int n = sp::GaugeStepCount(o.projectMode, false);
     for (int i = 0; i < n; ++i)
     {
@@ -210,7 +225,7 @@ sp::SplashInfo MakeDumpInfo(const Options& o)
         wchar_t no[8];
         std::swprintf(no, 8, L"%02d", i + 1);
         c.no = no;
-        c.name = sp::GaugeStepName(o.projectMode, false, i);
+        c.name = o.gameMode ? sp::GameStepName(i) : sp::GaugeStepName(o.projectMode, false, i);
         info.steps.push_back(std::move(c));
     }
     return info;
@@ -647,8 +662,123 @@ bool RunSelfTest(int argc, wchar_t** argv, int& exitCode)
     return true;
 }
 
+// ---- 配布ゲームの起動画面の自己検査（W2-GR1）: --splash-game-selftest <dir> [--splash-game-max-ms N] [--splash-game-accent #RRGGBB]
+//   GameRuntime の起動と同じ順序を窓なしで再現する: ShowGameStartup → （重い初期化 = メインスレッドが固まる）→ Finish。
+//   「起動画面が重い初期化より前に出る」ことを、1 枚目を載せた時刻（プロセスの生成から）と、メインスレッドが固まっている間に描き続けたかで確かめる。
+//   窓は作るが表示しない（SetTestNoShow）。音は鳴らさない（設定ごと検査）。結果は <dir>\game_selftest.json / game_selftest.txt。
+bool RunGameSplashSelfTestIfRequested(int argc, wchar_t** argv, int& exitCode)
+{
+    std::filesystem::path dir;
+    bool requested = false;
+    double maxFirstMs = 500.0;                 // オーナーの要求: 起動から 0.5 秒未満
+    std::string accent;
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::wstring a = argv[i];
+        if (a == L"--splash-game-selftest" && i + 1 < argc) { dir = argv[++i]; requested = true; }
+        else if (a == L"--splash-game-max-ms" && i + 1 < argc) { maxFirstMs = std::wcstod(argv[++i], nullptr); }
+        else if (a == L"--splash-game-accent" && i + 1 < argc) { accent = Narrow(argv[++i]); }
+    }
+    if (!requested) return false;
+    exitCode = 1;
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    std::ofstream log(dir / "game_selftest.txt");
+    auto wallSec = [] { LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f); return static_cast<double>(c.QuadPart) / static_cast<double>(f.QuadPart); };
+
+    SplashScreen::SetTestNoShow(true);
+    sp::GameSplashConfig cfg;
+    cfg.title = "テスト用ゲーム";
+    cfg.version = "v1.2.3";
+    if (!accent.empty()) sp::ApplyGameSplashJson("{\"accent\":\"" + accent + "\"}", cfg);
+    const double w0 = wallSec();
+    sp::ShowGameStartup(cfg);
+    const double showReturnSec = wallSec() - w0;
+    log << "ShowGameStartup returned after " << showReturnSec * 1000.0 << " ms; IsShowing=" << (SplashScreen::IsShowing() ? "yes" : "no") << "\n";
+    if (!SplashScreen::IsShowing()) { log << "FAIL: スレッドが起動しない\n"; return true; }
+
+    // 重い初期化の模擬（メインスレッドが固まる）。段階は配布ゲームが通るものだけ。最初の重い処理の前に 1 枚目が出ていること。
+    const sp::Stage seq[] = { sp::Stage::Window, sp::Stage::Graphics, sp::Stage::Audio, sp::Stage::Physics, sp::Stage::Shaders, sp::Stage::Assets,
+                              sp::Stage::Scripts, sp::Stage::ShadowMap, sp::Stage::EditorUi, sp::Stage::Renderer, sp::Stage::EnvMap, sp::Stage::Finalize };
+    const double firstAtShowReturn = sp::GameSplashFirstFrameProcessMs();   // Show が戻った時点で出ているか（出ていなくてよい。参考）
+    const double heavyStartAge = sp::GameSplashShowCalledProcessMs() + showReturnSec * 1000.0;
+    const double h0 = wallSec();
+    for (sp::Stage st : seq)
+    {
+        SplashScreen::SetStage(st);
+        if (st == sp::Stage::Scripts || st == sp::Stage::Renderer) Sleep(500);   // 重い処理（PSO・RT の模擬）
+        else Sleep(60);
+    }
+    const double heavySec = wallSec() - h0;
+    const auto before = SplashScreen::GetTestStats();
+    const double firstFrame = sp::GameSplashFirstFrameProcessMs();
+    const bool firstDuringHeavy = firstFrame >= 0.0;   // 重い初期化の間（メインスレッドが固まっている間）に 1 枚目が載った
+
+    // 終了: Finish → ロック → コールバック → 退場
+    double cbAt = -1.0, doneAt = -1.0;
+    const double finishReq = wallSec();
+    SplashScreen::Finish([&] { cbAt = wallSec() - finishReq; });
+    while (wallSec() - finishReq < 6.0)
+    {
+        SplashScreen::PumpMainThread();
+        if (!SplashScreen::IsShowing()) { doneAt = wallSec() - finishReq; break; }
+        Sleep(8);
+    }
+    const auto st = SplashScreen::GetTestStats();
+    const sp::TitleBlockSnapshot tb = sp::GetTitleBlockSnapshotForTest();
+    const sp::PresenterStatsEx ps = sp::GetPresenterStatsEx();
+    const bool gaugeStyle = sp::UseGaugeStyle() && GetEnvironmentVariableW(L"UNO_SPLASH_FORCE_GDI", nullptr, 0) == 0;
+
+    const bool shownOk = firstFrame >= 0.0 && firstFrame <= maxFirstMs;
+    const bool beforeHeavyOk = firstDuringHeavy && firstFrame < heavyStartAge + heavySec * 1000.0;
+    const bool animOk = static_cast<double>(before.frames) > 60.0 * 0.5 * heavySec;           // 固まっている間も描いていた（半分以上のフレーム）
+    const bool soundOk = !sp::GameSplashSoundRequested();
+    const bool cbOk = cbAt >= 0.0 && cbAt < 3.0 && doneAt > cbAt;                              // Finish は最短で退場する（イントロを見せ切らない）
+    // 表題欄: 図番はエンジンの版、「前回」の行などエディタの記録を出さない、個人情報なし
+    bool titleOk = true;
+    if (gaugeStyle)
+    {
+        const std::wstring expectNo = sp::DrawingNumberFromVersion(sp::Utf8ToWide(kEngineVersion));
+        bool noPrev = true;
+        for (const auto& l : tb.verLines) if (l.find(L"前回") != std::wstring::npos) noPrev = false;
+        titleOk = tb.valid && tb.drawingNo == expectNo && noPrev && tb.sceneName.empty() && !ContainsPersonalInfo(tb.verLines);
+    }
+
+    nlohmann::json j = nlohmann::json::object();
+    j["firstFrameProcessMs"] = firstFrame;
+    j["showCalledProcessMs"] = sp::GameSplashShowCalledProcessMs();
+    j["showReturnMs"] = showReturnSec * 1000.0;
+    j["firstFrameAtShowReturnProcessMs"] = firstAtShowReturn;
+    j["maxFirstFrameMs"] = maxFirstMs;
+    j["framesDuringHeavy"] = before.frames;
+    j["heavySec"] = heavySec;
+    j["finishCallbackSec"] = cbAt;
+    j["goneSec"] = doneAt;
+    j["presenter"] = ps.base.presenter ? ps.base.presenter : "";
+    j["splashFirstFrameMs"] = ps.firstFrameMs;   // 起動画面のスレッドの開始から（窓 + D3D11/D2D + 書体 + 1 枚目の描画）
+    j["fontLoadMs"] = ps.fontLoadMs;
+    j["d2d"] = st.d2d;
+    j["warp"] = st.warp;
+    j["gauge"] = gaugeStyle;
+    j["accent"] = cfg.hasAccent ? nlohmann::json(cfg.accentRgb) : nlohmann::json(nullptr);
+    j["soundRequested"] = !soundOk;
+    j["drawingNo"] = WideToUtf8Local(tb.drawingNo);
+    j["checks"] = { {"firstFrameWithinMax", shownOk}, {"firstFrameBeforeHeavyEnd", beforeHeavyOk}, {"drawsWhileMainThreadBlocked", animOk},
+                    {"noSound", soundOk}, {"finishFast", cbOk}, {"titleBlock", titleOk} };
+    const bool ok = shownOk && beforeHeavyOk && animOk && soundOk && cbOk && titleOk;
+    j["ok"] = ok;
+    log << j.dump(2) << "\n" << (ok ? "RESULT: OK\n" : "RESULT: NG\n");
+    {
+        std::ofstream jf(dir / "game_selftest.json", std::ios::binary);
+        jf << j.dump(2) << "\n";
+    }
+    exitCode = ok ? 0 : 1;
+    return true;
+}
+
 bool RunSplashPreviewIfRequested(int argc, wchar_t** argv, int& exitCode)
 {
+    if (RunGameSplashSelfTestIfRequested(argc, argv, exitCode)) return true;
     if (RunSelfTest(argc, argv, exitCode)) return true;
     Options o;
     bool requested = false;

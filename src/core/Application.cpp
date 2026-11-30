@@ -216,7 +216,9 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
     // エディタ起動時はメインウィンドウの表示を初期化完了まで遅延する
     // （スプラッシュが進行状況を見せるので、白い未応答ウィンドウを出さない）。
     // ゲーム/ヘッドレスビルドはスプラッシュを出さないので従来どおり即表示。
-    const bool deferMainWindow = !gameMode && !buildMode;
+    // 配布ゲーム（W2-GR1）: main.cpp が起動画面を出している間（IsShowing）は、ゲームの窓も初期化完了まで隠しておく
+    //   （空の窓を見せない。最初のフレームを描いてから Finish → PumpMainThread が窓を出す）。--background / 抑止のときは従来どおり即表示。
+    const bool deferMainWindow = (!gameMode && !buildMode) || (gameMode && !buildMode && SplashScreen::IsShowing());
     SplashScreen::SetStage(splash::Stage::Window);
     // ゲーム(GameRuntime)は最大化せずビルド設定の解像度のまま表示する。最大化すると
     // クライアント領域が 16:9 より横長になり、UI の ScaleToFit が左右に余白を作るため。
@@ -1145,6 +1147,9 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
                                     m_window->GetWidth(), m_window->GetHeight(),
                                     PathResolver::ShaderDirW());
 
+        // 配布ゲームの起動画面: Renderer 段階の中の実測の進み（初回は PSO 群で 10 秒前後。止まって見せない。W2-GR1）
+        if (m_isGameMode) SplashScreen::SetStageProgress(0.15f);
+
         // DXR レイトレーシング（計画09 Step 1〜3）。6 段ゲートを全部通ったときだけ作る。
         //   Gate 1/2: Tier >= 1.1 かつ SM >= 6.5（GraphicsDevice::SupportsInlineRaytracing）
         //   Gate 3/6: Device5 と加速構造バッファの確保（RaytracingScene::Initialize）
@@ -1228,6 +1233,8 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
             }
         }
 
+        if (m_isGameMode) SplashScreen::SetStageProgress(0.55f);   // RT（RtScreen / 反射 / スキニング / DDGI）が済んだ
+
         // GI モード「新」が使えるか（S5）。新規シーンの既定は「新」だが、使えない環境では従来（legacy）で作る。
         // 判定はここで 1 回。新規シーン作成（ApplicationRender）も同じ条件で見る。
         if (!m_dxrEnabled)
@@ -1271,6 +1278,7 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
                                              m_ssBlackTex.get());
         }
         m_decalSrvDirty = true;
+        if (m_isGameMode) SplashScreen::SetStageProgress(0.8f);   // クラスタ・フォグ・デカールが済んだ
 
         // 反射プローブ（撮影用 RT / キューブ配列。テーブルの +12/+13 = t33/t34 をここで有効なディスクリプタで埋める）
         InitReflectionProbes();
