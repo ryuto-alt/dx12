@@ -219,8 +219,28 @@ def test_w2_top_lit_brighter_than_bottom_fresh_bake(held_seq):
     assert ratio >= 1.5, f"+Y / -Y = {ratio:.2f}"
 
 
+def test_w2_lit_axis_orientation_raw():
+    """体積自身の向きの検査(地面の遮蔽とは無関係): 中ほどに濃い層があるとき、上から照らす光は層の上面で明るく下面で暗い。
+    下から照らす光はその逆。軸の取り違えや自己遮蔽の欠落があると落ちる。"""
+    sig = np.zeros((4, 16, 4), np.float32)
+    sig[:, 6:10, :] = 1.0
+    kappa = 0.5
+    top, bot = fb._lit(sig, kappa, "top"), fb._lit(sig, kappa, "bottom")
+    assert top[0, 9, 0] > top[0, 6, 0] + 0.1 and bot[0, 6, 0] > bot[0, 9, 0] + 0.1
+    assert top[0, 12, 0] == pytest.approx(1.0) and bot[0, 3, 0] == pytest.approx(1.0)  # 層の外側は遮られない
+
+
+def test_w2_ground_occluder_is_height_dependent():
+    """地面の遮蔽は高さの関数: 地面すれすれで強く、高いところでは 1 に戻る(一律の倍率ではない)。"""
+    y = np.linspace(0.01, 0.99, 50, dtype=np.float32)
+    g = fb.ground_transmit(y, 0.1, 0.6)
+    assert np.all(np.diff(g) > 0) and g[0] < 0.2 and g[-1] > 0.8
+    for k in ("dust_puff", "mist", "smoke_column"):
+        assert 0.0 < fb.PRESETS[k]["ground"] < 0.5 and 0.3 <= fb.PRESETS[k]["ground_h"] <= 1.0
+
+
 def test_w2_presets_leave_fire_smoke_untouched():
     """W2 のプリセットを足しても fire / smoke の値は変わらない(既存資産の sha を保つため)。"""
-    for k in ("wind", "ground", "opacity", "mv_gain", "seed_off"):
+    for k in ("wind", "ground", "ground_h", "opacity", "mv_gain", "seed_off"):
         assert k not in fb.FIRE and k not in fb.SMOKE
     assert fb.PRESETS["fire"] is fb.FIRE and fb.PRESETS["smoke"] is fb.SMOKE and fb.MV_GAIN == 0.7

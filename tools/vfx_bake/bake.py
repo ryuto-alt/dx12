@@ -66,7 +66,8 @@ CONVENTIONS = {
                     "rain_splash は着弾直後から消える直前までの時間順、snowflake は 16 種(6 回対称)で、種は枠の番号で選ぶ(時間ではない)。",
     "W2Flipbooks": "dust_puff / mist_6way / smoke_column は smoke6way + motionVectors と同じ規約(RLU / DBF / MV)。いずれもループ(最後の枠は 0 番へ)。"
                    "smoke_column は縦 1:2 の枠(tallFrames)。mist_6way は大きく半解像度で使う霧用。"
-                   "地面に根元がある煙なので、下から来る光(DBF の R)は地面の遮蔽で entry の groundBounce 倍に落としてある(上から照らすと下から照らすより明るい)。",
+                   "地面に根元がある煙なので、下から来る光(DBF の R)は、体積の通り道の減衰に加えて地面の遮蔽を受ける。遮蔽はセルの高さの関数 "
+                   "1 - (1 - groundFloor) * exp(-y / groundHeight)(y は枠の下端 0 .. 上端 1)で、地面すれすれほど強く、高いところは遮られない(一律の倍率ではない)。",
     "distortNormals": "heat_haze_n / shockwave_n: R16G16B16A16_SNORM。xyz = 単位法線(snorm そのまま。x 右・y 上・z 手前。長さ 1 ± 1/255)、A = |xy| / 最大(0..1)。"
                       "歪ませる向きは xy。テクスチャの v は下向きなので v 方向のずれは -y。heat_haze_n は wrap でタイル可能(端は厳密に周期)。"
                       "shockwave_n は枠いっぱいの輪(最大傾きは entry の maxTilt)で、輪の外側は外向き。端は (0,0,1)。",
@@ -183,7 +184,7 @@ def _bake_w2_fluid(kind, prefix, quick, outdir, files):
     st = fb.W2_FLIPBOOKS[kind][1 if quick else 0]
     seq = fb.loop_blend(fb.bake_sequence(kind, st), st)
     common = dict(W2, cols=st.cols, rows=st.rows, frames=st.frames, fps=FPS, frameSize=st.res, frameHeight=st.res_h,
-                  groundBounce=fb.PRESETS[kind]["ground"])
+                  groundFloor=fb.PRESETS[kind]["ground"], groundHeight=fb.PRESETS[kind]["ground_h"])
     gain = fb.PRESETS[kind].get("mv_gain", fb.MV_GAIN)
     _save(outdir, f"{prefix}_6way_rlu.dds", ddsio.DXGI_R8G8B8A8_UNORM, ddsio.unorm8(fb.pack_atlas(seq["tex"], st.cols, st.rows)),
           dict(common, kind="sixWayRLU", pairsWith=f"{prefix}_6way_dbf.dds"), files)

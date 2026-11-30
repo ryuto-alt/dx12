@@ -55,11 +55,11 @@ SMOKE = dict(vfade=0.2, top0=0.62, fade_rate=0.45, side0=0.5, drag=0.035, vin=1.
 # 値は tools/vfx_bake/tests の PSNR(MV の補間がクロスフェードより +3dB 以上)を満たすように掃引して決めた。
 # ほこりは横風に流され(一定の風 = コヒーレントな動き)、霧は大きな塊がゆっくり立ち上がって崩れる。
 DUST_PUFF = dict(vfade=0.15, top0=0.458, fade_rate=0.704, side0=0.468, drag=0.05, vin=1.001, buoy_T=0.025, buoy_D=0.0, cool=0.03, d_decay=0.03, vort=0.783, src_r=0.17, jitter=1.463,
-                 src_T=0.8, src_D=1.0, seed_off=2000, mv_gain=0.487, opacity=7.234, ground=0.40, wind=(0.149, 0.014))
+                 src_T=0.8, src_D=1.0, seed_off=2000, mv_gain=0.487, opacity=7.234, ground=0.10, ground_h=0.6, wind=(0.149, 0.014))
 MIST = dict(vfade=0.10, top0=0.729, fade_rate=0.201, side0=0.88, drag=0.04, vin=1.501, buoy_T=0.067, buoy_D=0.0, cool=0.010, d_decay=0.022, vort=0.389, src_r=0.222, jitter=0.355,
-            src_T=0.5, src_D=0.66, seed_off=3000, mv_gain=0.64, opacity=3.345, ground=0.50)
+            src_T=0.5, src_D=0.66, seed_off=3000, mv_gain=0.64, opacity=3.345, ground=0.10, ground_h=0.7)
 SMOKE_COLUMN = dict(vfade=0.2, top0=0.57, fade_rate=0.55, side0=0.55, drag=0.03, vin=1.324, buoy_T=0.12, buoy_D=0.003, cool=0.010, d_decay=0.022, vort=0.734, src_r=0.082, jitter=0.209,
-                    src_T=1.0, src_D=1.0, seed_off=4000, mv_gain=0.612, opacity=7.84, ground=0.45)
+                    src_T=1.0, src_D=1.0, seed_off=4000, mv_gain=0.612, opacity=7.84, ground=0.10, ground_h=0.6)
 PRESETS = {"fire": FIRE, "smoke": SMOKE, "dust_puff": DUST_PUFF, "mist": MIST, "smoke_column": SMOKE_COLUMN}
 
 # 資産ごとの設定(フル / quick)。cols * rows = 枠数。quick は 60 秒以内に収めるための縮小版(格子・解像度・枠数を減らす)
@@ -243,14 +243,21 @@ def _lit(sig, kappa, side):
     return 0.04 + 0.96 * np.exp(-tau * kappa * 0.8)
 
 
-def render_smoke(sim, st, detail, opacity=9.0, ground=1.0):
+def ground_transmit(yfrac, ground, height):
+    """地面の遮蔽物(体積の下端に敷いた不透明な面)を通って下から届く光の割合。高さ(枠の下端 0 .. 上端 1)の関数で、
+    地面すれすれ(y=0)は ground まで落ち、離れるほど 1 に戻る(指数、尺度 height)。セルごとの値で、一律の倍率ではない。"""
+    return 1.0 - (1.0 - np.float32(ground)) * np.exp(-yfrac / np.float32(height))
+
+
+def render_smoke(sim, st, detail, opacity=9.0, ground=1.0, ground_h=0.6):
     sig, T, age, u, v, d = _volume(sim, st, detail, "smoke")
     kappa = opacity / st.grid
     w, _Tv, a = _composite(sig, kappa)
     yfrac = _yfrac(sig.shape)
-    lit = {s: _wavg(w, _lit(sig, kappa, s), a) for s in SIX}
-    if ground != 1.0:  # 地面に根元がある煙: 下から来る光は地面が遮り、照り返しの分だけ残る
-        lit["bottom"] = lit["bottom"] * np.float32(ground)
+    lits = {s: _lit(sig, kappa, s) for s in SIX}
+    if ground != 1.0:  # 地面に根元がある煙: 下から来る光は、体積の通り道の減衰に加えて地面の遮蔽を受ける(低いほど強い)
+        lits["bottom"] = lits["bottom"] * ground_transmit(yfrac, ground, ground_h)
+    lit = {s: _wavg(w, lits[s], a) for s in SIX}
     eros = _wavg(w, np.clip(0.3 * (1 - yfrac) + 0.7 * d, 0, 1), a)
     rlu = np.stack([lit["right"], lit["left"], lit["top"], np.clip(a, 0, 1)], axis=-1)
     dbf = np.stack([lit["bottom"], lit["back"], lit["front"], eros], axis=-1)
@@ -301,7 +308,7 @@ def bake_sequence(kind, st, frames=None):
             tex.append(rgba)
             alpha = rgba[..., 1]
         else:
-            rlu, dbf, vel = render_smoke(sim, st, detail, PRESETS[kind].get("opacity", 9.0), PRESETS[kind].get("ground", 1.0))
+            rlu, dbf, vel = render_smoke(sim, st, detail, PRESETS[kind].get("opacity", 9.0), PRESETS[kind].get("ground", 1.0), PRESETS[kind].get("ground_h", 0.6))
             tex.append(rlu)
             tex2.append(dbf)
             alpha = rlu[..., 3]
