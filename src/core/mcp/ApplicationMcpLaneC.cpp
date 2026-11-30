@@ -293,6 +293,30 @@ void AppAccess::AppendPerfStatsLaneC(Application&, nlohmann::json&) {}
 void AppAccess::ScreenSpaceShadowRun(Application&, ID3D12GraphicsCommandList*, u32) {}
 // W2-CF3: 本体は graphics/VramBudget.cpp（C の所有ファイルへ include を足さないため、ここは宣言だけ）。
 nlohmann::json VramBudgetReport();
+// W2-CF5: get/set_frame_latency の返り値（waitable swapchain の最大遅延 N と、待ち / Present の統計）。
+static nlohmann::json FrameLatencyJson(const SwapChain* sc)
+{
+    nlohmann::json j = nlohmann::json::object();
+    if (!sc) { j["available"] = false; return j; }
+    const FrameLatencyStats& st = sc->LatencyStats();
+    j["available"]     = true;
+    j["waitable"]      = sc->IsWaitable();
+    j["n"]             = sc->GetFrameLatency();
+    j["min"]           = kFrameLatencyMin;
+    j["max"]           = kFrameLatencyMax;
+    j["default"]       = kFrameLatencyDefault;
+    j["waitTimeoutMs"] = kFrameLatencyWaitTimeoutMs;
+    j["occluded"]      = sc->Occluded();
+    j["wait"] = { {"count", st.waits}, {"timeouts", st.timeouts}, {"polled", st.polled},
+                  {"skippedUnpaired", st.skippedUnpaired}, {"skippedLost", st.skippedLost},
+                  {"lastUs", st.lastWaitUs}, {"avgUs", st.AvgWaitUs()}, {"maxUs", st.maxWaitUs} };
+    j["present"] = { {"count", st.presents}, {"occluded", st.occludedPresents},
+                     {"lastUs", st.lastPresentUs}, {"avgUs", st.AvgPresentUs()},
+                     {"inputToPresentLastUs", st.lastInputToPresentUs}, {"inputToPresentAvgUs", st.AvgInputToPresentUs()},
+                     {"inputToPresentSamples", st.inputToPresentSamples} };
+    return j;
+}
+
 // W2-CF3: CF の MCP method の登録（RegisterMcpLaneCMethods の末尾から呼ぶ）。
 void AppAccess::RegisterCfMcp(Application& app)
 {
@@ -301,6 +325,27 @@ void AppAccess::RegisterCfMcp(Application& app)
         {
             resp["ok"]     = true;
             resp["result"] = VramBudgetReport();
+        });
+    // W2-CF5: waitable swapchain の最大フレーム遅延 N（1..3。既定 3）。reset:true で統計を 0 に戻す。
+    app.McpDefine("get_frame_latency", "", [&app](const nlohmann::json&, nlohmann::json& resp, const std::string&,
+                                                     McpDeferred&, bool&, bool) -> void
+        {
+            resp["ok"]     = true;
+            resp["result"] = FrameLatencyJson(app.m_swapChain.get());
+        });
+    app.McpDefine("set_frame_latency", "n:int,reset:bool", [&app](const nlohmann::json& params, nlohmann::json& resp, const std::string&,
+                                                                     McpDeferred&, bool&, bool) -> void
+        {
+            if (!app.m_swapChain)
+                throw appdetail::McpError(appdetail::McpErr::InvalidParam, "swapchain が無い", "ウィンドウ付きで起動してください");
+            if (!params.contains("n") && !params.value("reset", false))
+                throw appdetail::McpError(appdetail::McpErr::InvalidParam, "need n (1..3)", "例: n:2（入力から表示までの遅延が減る）/ n:3（既定）");
+            if (params.contains("n"))
+                app.m_swapChain->SetFrameLatency(static_cast<u32>(appdetail::McpFloatParam(params, "n", static_cast<f32>(kFrameLatencyDefault),
+                                                                                static_cast<f32>(kFrameLatencyMin), static_cast<f32>(kFrameLatencyMax))));
+            if (params.value("reset", false)) app.m_swapChain->ResetLatencyStats();
+            resp["ok"]     = true;
+            resp["result"] = FrameLatencyJson(app.m_swapChain.get());
         });
 }
 // ==== lane-C:cf end ====

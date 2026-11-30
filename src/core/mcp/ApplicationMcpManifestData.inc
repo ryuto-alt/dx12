@@ -1818,6 +1818,18 @@ void FillGeneratedManifestRows(ManifestRows& o)
         "render", "render_setting", "vram_budget", McpEffect::Read, "any", 8000, true, false,
         "none", "", {
         })});
+    o.push_back({"get_frame_latency", M("waitable swapchain のフレーム遅延の最大 N(1..3。既定 3=DXGI の既定と同じ)と、待ち(上限 100ms)/ Present の統計を返す(読み取り専用)。wait は待ちの回数・上限で戻った回数・平均 / 最大のマイクロ秒、present は Present の時間と「待ちが戻った(入力を読む)時点から Present が戻るまで」inputToPresent(N を下げると短くなる)。遮蔽中(DXGI_STATUS_OCCLUDED)は待たずに 0ms で確認するだけ。",
+        "get frame latency フレーム遅延 waitable swapchain Present 入力遅延 SetMaximumFrameLatency",
+        "render", "render_setting", "frame_latency", McpEffect::Read, "any", 8000, true, false,
+        "none", "", {
+        })});
+    o.push_back({"set_frame_latency", M("waitable swapchain の最大フレーム遅延 N を切り替える(SetMaximumFrameLatency)。N=2 は入力から表示までの遅延が減る(Epic と新規シーンの既定)、N=3 は今と同じ。保存はしない。reset:true で待ち / Present の統計を 0 に戻す(A/B の測り直し用)。",
+        "set frame latency フレーム遅延変更 N=2 N=3 統計リセット",
+        "render", "render_setting", "frame_latency", McpEffect::WriteSetting, "any", 8000, true, false,
+        "none", "", {
+            P("n", "int", false, nullptr, "1", "3", nullptr, "最大フレーム遅延(1..3)。省略すると変えない(reset だけ使うとき)"),
+            P("reset", "bool", false, nullptr, nullptr, nullptr, nullptr, "統計を 0 に戻す"),
+        })});
     // ==== lane-C:cf end ====
     // ==== lane-D begin ====
     // ==== lane-D end ====
