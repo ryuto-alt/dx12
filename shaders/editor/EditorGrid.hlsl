@@ -141,7 +141,9 @@ float4 PSMain(VSOut i) : SV_TARGET
             float gridZ  = dot(hv, camFwd.xyz);
             float scale  = max(1.0, vpRect.z / depthInfo.x);
             float soft   = max(fwidth(gridZ) * scale, 1e-6 * max(gridZ, 1.0));
-            vis = saturate(1.0 - (gridZ - (sceneZ * 1.002 + soft)) / soft);
+            // 深度は TAA のジッタ付き（最大 ±0.5 画素）、グリッドはジッタ無し。床の板と同一平面だと、斜めの視線では
+            // その差が soft と同じ大きさになり、遮蔽の判定がフレームごとに揺れる。ジッタ分（2 soft）だけ余裕を持たせてから縁を落とす。
+            vis = saturate(1.0 - (gridZ - (sceneZ * 1.002 + 2.0 * soft)) / soft);
         }
     }
 

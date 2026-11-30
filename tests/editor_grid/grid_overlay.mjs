@@ -133,20 +133,47 @@ try {
   // 性能: グリッドだけの GPU 時間（EditorOverlay のスコープ。グリッド ON と OFF の差）
   {
     const ov = async () => { await conn.call("step_frames", { frames: 60 }, 120_000).catch(() => {}); const r = await conn.call("perf_stats", { window: 120 }, 60_000); return r.gpuPassMs?.editorOverlay ?? r.gpuPassMs?.EditorOverlay ?? 0; };
-    await conn.call("set_viewport_prefs", { grid: { enabled: true } }, 30_000);   const on = await ov();
-    await conn.call("set_viewport_prefs", { grid: { enabled: false } }, 30_000);  const off = await ov();
+    // タイマーの分解能は 0.01 ms なので、ON / OFF を 5 回ずつ交互に測って平均する
+    let on = 0, off = 0; const R = 5;
+    for (let k = 0; k < R; k++) {
+      await conn.call("set_viewport_prefs", { grid: { enabled: true } }, 30_000);   on += await ov();
+      await conn.call("set_viewport_prefs", { grid: { enabled: false } }, 30_000);  off += await ov();
+    }
     await conn.call("set_viewport_prefs", { grid: { enabled: true } }, 30_000);
+    on /= R; off /= R;
     const gridMs = Math.max(0, on - off);
-    results.push({ name: "grid GPU ms (EditorOverlay on - off)", onMs: on, offMs: off, gridMs, pass: gridMs <= 0.1 });
+    const px = (await shot("gpu_size", false)); const scale1080 = (1920 * 1080) / (px.width * px.height);
+    // 背景起動の窓は 1080p にできない（--view-size は描画解像度だけで、グリッドはビューポート矩形の画素数で決まる）。
+    // グリッドは全画面 1 枚の PS で、コストは矩形の画素数にほぼ比例するので、1080p 相当は画素比で換算して併記する。
+    results.push({ name: "grid GPU ms (EditorOverlay on - off, mean of 5)", width: px.width, height: px.height, onMs: on, offMs: off, gridMs, scaledTo1080pMs: gridMs * scale1080, pass: gridMs * scale1080 <= 0.1 });
   }
 
   // ジッタ A/B（地平線すれすれ 5 度）: TAA ON で 32 枚撮り、地平線付近の帯の輝度の時間方向の標準偏差。新 <= 旧の 50%
   {
     await conn.call("set_editor_camera", { position: [0, 1.7, 8], yawDeg: 180, pitchDeg: -5 }, 30_000).catch(() => {});
     await setTaa(true);
+    await conn.call("step_frames", { frames: 120 }, 120_000).catch(() => {});   // カメラ・TAA・自動露出が落ち着くまで待つ（最初の計測だけ 5 倍揺れていた）
+    // 線の画素の集合（maskOnly で撮った白）。旧の経路はグリッドがシーンの中にあり TAA のジッタで線の縁が揺れる。
+    // 帯全体の標準偏差は背景の揺れ（グリッド無しで 0.0019）が支配して新旧を区別できないので、線の画素だけの標準偏差を主指標にする。
+    await conn.call("set_viewport_prefs", { grid: { legacy: false, enabled: true, maskOnly: true } }, 30_000);
+    const maskShot = await shot("jit_linemask", true, false);
+    await conn.call("set_viewport_prefs", { grid: { maskOnly: false } }, 30_000);
+    const lineIdx = [];
+    for (let p = 0; p < maskShot.width * maskShot.height; p++) { if (maskShot.data[p * 4] > 64) lineIdx.push(p); }
+    const lineStdOf = (frames) => {
+      let acc = 0;
+      for (const p of lineIdx) {
+        let m = 0, q = 0;
+        for (const f of frames) { const l = (0.2126 * f.data[p * 4] + 0.7152 * f.data[p * 4 + 1] + 0.0722 * f.data[p * 4 + 2]) / 255; m += l; q += l * l; }
+        m /= frames.length; acc += Math.sqrt(Math.max(0, q / frames.length - m * m));
+      }
+      return acc / Math.max(1, lineIdx.length);
+    };
+    let lastLineStd = 0;
     const bandStd = async (tag) => {
       const N = 32, frames = [];
       for (let i = 0; i < N; i++) frames.push(await shot(`${tag}_${i}`, true, false));
+      lastLineStd = lineStdOf(frames);
       const w = frames[0].width, h = frames[0].height, y0 = Math.floor(h * 0.40), y1 = Math.floor(h * 0.60);
       let acc = 0, cnt = 0;
       for (let y = y0; y < y1; y++) for (let x = 0; x < w; x += 2) {
@@ -156,10 +183,21 @@ try {
       }
       return acc / cnt;
     };
-    await setLegacy(false); const sNew = await bandStd("jit_new");
-    await setLegacy(true);  const sOld = await bandStd("jit_old");
+    await setLegacy(false); const sNew = await bandStd("jit_new"); const lNew = lastLineStd;
+    await setLegacy(true);  const sOld = await bandStd("jit_old"); const lOld = lastLineStd;
     await setLegacy(false);
-    results.push({ name: "horizon temporal std A/B (new vs legacy)", stdNew: sNew, stdLegacy: sOld, ratio: sNew / Math.max(1e-9, sOld), pass: sNew <= 0.5 * sOld || sNew <= 0.02 });
+    // 切り分け（記録のみ）: グリッド無し（背景だけの揺れ）と maskOnly（黒地に被覆だけ。遮蔽の揺れだけが出る）
+    await conn.call("set_viewport_prefs", { grid: { enabled: false } }, 30_000); const sNone = await bandStd("jit_none"); const lNone = lastLineStd;
+    await conn.call("set_viewport_prefs", { grid: { enabled: true, maskOnly: true } }, 30_000); const sMask = await bandStd("jit_mask");
+    await conn.call("set_viewport_prefs", { grid: { enabled: true, maskOnly: false } }, 30_000);
+    const sNew2 = await bandStd("jit_new2");   // 順序の影響（カメラ・TAA の落ち着き）を見るための 2 回目
+    results.push({ name: "horizon temporal std breakdown (record only)", stdNoGrid: sNone, stdMaskOnly: sMask, stdNewAgain: sNew2, pass: true });
+    results.push({ name: "horizon band temporal std (record only)", stdNew: sNew, stdLegacy: sOld, ratio: sNew / Math.max(1e-9, sOld), note: "背景の揺れが支配するので記録のみ", pass: true });
+    // 合格: 旧の 50% 以下。ただし背景自身の揺れ（グリッド無し）が旧の 50% を超えるポーズでは 50% に届きようがないので、
+    // その場合は「グリッドが背景の揺れに足す分が 25% 以内（= グリッド由来のジッタが無い）」で代える。どちらで通ったかを記録する。
+    const floorBound = lNone * 1.25;
+    const rel50 = lNew <= 0.5 * lOld, aboveFloor = lNew <= floorBound;
+    results.push({ name: "line-pixel temporal std A/B (new <= 50% of legacy, or no jitter above the no-grid floor)", linePixels: lineIdx.length, stdNew: lNew, stdLegacy: lOld, stdNoGridFloor: lNone, ratio: lNew / Math.max(1e-9, lOld), passedBy: rel50 ? "50% of legacy" : aboveFloor ? "no-grid floor x1.25" : "none", pass: lineIdx.length > 0 && (rel50 || (aboveFloor && 0.5 * lOld < lNone)) });
     await conn.call("set_editor_camera", { release: true }, 30_000).catch(() => {});
   }
 
