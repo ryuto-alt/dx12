@@ -1838,6 +1838,18 @@ if(TARGET Graphics)
     add_test(NAME VramBudgetTests COMMAND VramBudgetTests)
     set_tests_properties(VramBudgetTests PROPERTIES LABELS gpu TIMEOUT 120)
 endif()
+# W2-CF1: PsoCacheTests（gpu）。鍵（ポインタを含まない）/ ライブラリの往復 / 破損・UMD の版違いの作り直し / 事前生成。
+if(TARGET Graphics)
+    add_executable(PsoCacheTests pso_cache_test.cpp)
+    target_include_directories(PsoCacheTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(PsoCacheTests PRIVATE Graphics Input d3dcompiler)
+    if(MSVC)
+        target_compile_options(PsoCacheTests PRIVATE ${DX12_COMPILE_OPTIONS} /utf-8)
+        target_compile_definitions(PsoCacheTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME PsoCacheTests COMMAND PsoCacheTests)
+    set_tests_properties(PsoCacheTests PROPERTIES LABELS gpu TIMEOUT 120)
+endif()
 # W2-CF2: BarrierBatchTests（gpu）。legacy <-> Enhanced の写像、同じ呼び出し列を両経路で実行して結果一致、API 呼び出し数、
 #   UAV バリアの合流、DX12_D3D_DEBUG=1 でデバッグレイヤーのエラー 0 件。
 if(TARGET Graphics)

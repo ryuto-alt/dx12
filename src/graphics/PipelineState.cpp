@@ -1,5 +1,6 @@
 #include "graphics/PipelineState.h"
 #include "graphics/GraphicsDevice.h"
+#include "graphics/PsoCache.h"
 #include "core/Assert.h"
 #include "core/Logger.h"
 
@@ -185,7 +186,13 @@ Microsoft::WRL::ComPtr<ID3D12PipelineState> PipelineStateBuilder::Build(Graphics
     DX_ASSERT(m_desc.pRootSignature, "Root signature must be set before building PSO");
 
     Microsoft::WRL::ComPtr<ID3D12PipelineState> pso;
-    ThrowIfFailed(device.GetDevice()->CreateGraphicsPipelineState(&m_desc, IID_PPV_ARGS(&pso)));
+    // W2-CF1: dry run（事前生成のための desc の収集）では PSO を作らず記録だけする。
+    if (PsoCache::CaptureGraphics(m_desc, "PipelineStateBuilder")) return pso;
+    // W2-CF1: PsoCache があればディスクのライブラリ / 事前生成を通す（無ければ従来どおり直接作る）。
+    if (PsoCache* cache = PsoCache::Active())
+        pso = cache->CreateGraphics(m_desc, "PipelineStateBuilder");
+    if (!pso)
+        ThrowIfFailed(device.GetDevice()->CreateGraphicsPipelineState(&m_desc, IID_PPV_ARGS(&pso)));
 
     Logger::Info("PipelineState created");
     return pso;
@@ -196,7 +203,9 @@ Microsoft::WRL::ComPtr<ID3D12PipelineState> PipelineStateBuilder::Build(Graphics
 // ===========================================================================
 void PipelineState::Initialize(GraphicsDevice& device, PipelineStateBuilder& builder)
 {
-    m_pso = builder.Build(device);
+    auto built = builder.Build(device);
+    if (PsoCache::Capturing()) return;   // W2-CF1: dry run。今の PSO は触らない
+    m_pso = std::move(built);
 }
 
 } // namespace dx12e
