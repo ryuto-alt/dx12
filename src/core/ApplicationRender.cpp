@@ -6955,6 +6955,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
                 fv.ddgiViewBias   = fc.giParams.y;
                 fv.ddgiNormalBias = fc.giParams.z;
                 fv.ddgiUnitScale  = (fc.giParams2.w > 0.0f) ? fc.giParams2.w : 1.0f;
+                fv.skyIblIntensity = fc.iblIntensity;
                 fv.AddExtra(m_ddgi->IrradianceResource(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 fv.AddExtra(m_ddgi->DistanceResource(),   D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 fv.AddExtra(m_ddgi->ProbeDataResource(),  D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);

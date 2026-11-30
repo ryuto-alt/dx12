@@ -33,6 +33,25 @@ int main()
         CHECK(p.gHg > 0.0f && p.gHg < 1.0f && p.gD > -1.0f && p.gD < 1.0f, "d=%.1f g が範囲の外", d);
         CHECK(p.alpha > 0.0f, "d=%.1f alpha=%.3f", d, p.alpha);
     }
+    // ---- 4 係数が analytic.py（Jendersie & d'Eon の当てはめ）と一致 ----
+    {
+        struct Ref { float d, gHg, gD, alpha, w; };
+        static const Ref refs[] = {
+            { 5.0f,  0.9706779637913735f, 0.5083416163246844f, 17.06809849400308f, 0.44782948956417074f },
+            { 10.0f, 0.988176691700256f,  0.5556712547839497f, 21.995520856274638f, 0.4819554318404214f },
+            { 20.0f, 0.9946100488447231f, 0.5937905847209213f, 27.113693722212247f, 0.4981594843291369f },
+            { 40.0f, 0.9974189203448397f, 0.6192843233156717f, 31.27258993629309f, 0.5060553300922669f },
+            { 50.0f, 0.997952443482353f,  0.6250844703668166f, 32.315427791972155f, 0.5076183244841661f },
+        };
+        for (const Ref& r : refs)
+        {
+            const MiePhaseParams p = MiePhaseFromDiameter(r.d);
+            CHECK(std::fabs(p.gHg - r.gHg) < 1e-5, "d=%.0f gHg %.6f vs %.6f", r.d, p.gHg, r.gHg);
+            CHECK(std::fabs(p.gD - r.gD) < 1e-5, "d=%.0f gD %.6f vs %.6f", r.d, p.gD, r.gD);
+            CHECK(std::fabs(p.alpha - r.alpha) < 1e-3, "d=%.0f alpha %.5f vs %.5f", r.d, p.alpha, r.alpha);
+            CHECK(std::fabs(p.w - r.w) < 1e-5, "d=%.0f w %.6f vs %.6f", r.d, p.w, r.w);
+        }
+    }
     // 範囲の外の直径は端へクランプ（発散しない）
     {
         const MiePhaseParams a = MiePhaseFromDiameter(1.0f), b = MiePhaseFromDiameter(kDropletMinUm);

@@ -88,6 +88,7 @@ public:
         bool  ddgiActive = false;                // ambientMode=2 で DDGI を読める
         DirectX::XMFLOAT4 ddgi[10]{};            // FrameConstants の ddgiOrigin / Spacing / Counts / C1 / Scroll0 / Scroll1 / C2 / C3 / Scroll2 / Scroll3
         float ddgiViewBias = 0.0f, ddgiNormalBias = 0.0f, ddgiUnitScale = 1.0f;
+        float skyIblIntensity = 1.0f;   // 空の SH に掛ける iblIntensity（DDGI 側は skyScale で焼き込み済み）
         bool  staticCsmValid = false;            // 静的層（C5）のどれかのカスケードが有効
         DirectX::XMFLOAT4X4 staticViewProj[3]{}; // 非転置。パス内で転置する
         DirectX::XMFLOAT4   staticWrap[3]{};     // xy = 窓の UV のずれ / z = そのカスケードが有効(1/0)

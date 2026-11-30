@@ -59,7 +59,7 @@ inline MiePhaseParams MiePhaseFromDiameter(float dUm)
                                 static_cast<double>(kDropletMaxUm));
     MiePhaseParams p;
     p.gHg   = static_cast<float>(std::exp(-0.0990567 / (d - 1.67154)));
-    p.gD    = static_cast<float>(std::exp(-2.20679 / (d + 3.91029)) - 0.428934);
+    p.gD    = static_cast<float>(std::exp(-2.20679 / (d + 3.91029) - 0.428934));
     p.alpha = static_cast<float>(std::exp(3.62489 - 8.29288 / (d + 5.52825)));
     const double w = std::exp(-0.599085 / (d - 0.641583) - 0.665888);
     p.w     = static_cast<float>((std::min)((std::max)(w, 0.0), 1.0));

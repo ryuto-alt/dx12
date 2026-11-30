@@ -181,7 +181,7 @@ float3 FogV2SkyAmbient()
     if ((gV2Dims.z & FOGV2_FLAG_SKYSH) == 0u || gV2IdxB.z == FOG_V2_NONE) return gAmbient * FOG_ISOTROPIC_PHASE;
     ByteAddressBuffer sh = ResourceDescriptorHeap[gV2IdxB.z];
     float3 c00 = asfloat(sh.Load3(0));
-    return max(c00 * 0.28209479, 0.0);
+    return max(c00 * 0.28209479, 0.0) * gV2DdgiBias.z;   // DDGI 側は iblIntensity 焼き込み済みなので空の SH にも掛けて単位を揃える（ForwardShade と同じ）
 }
 
 float4 FogV2LoadProbeData(uint2 t)

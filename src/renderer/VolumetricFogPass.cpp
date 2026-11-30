@@ -1007,7 +1007,7 @@ void VolumetricFogPass::BuildVolumesV2(ID3D12GraphicsCommandList* cmd, GraphicsD
     c2.cloud = {v.cloudBaseKm, v.cloudThickKm, v.cloudShadowStrength, 0.0f};
     c2.temporal = {alpha, 1.25f, resetHist ? 1.0f : 0.0f, 0.0f};
     for (u32 i = 0; i < 10; ++i) c2.ddgi[i] = v.ddgi[i];
-    c2.ddgiBias = {v.ddgiViewBias, v.ddgiNormalBias, 0.0f, v.ddgiUnitScale};
+    c2.ddgiBias = {v.ddgiViewBias, v.ddgiNormalBias, v.skyIblIntensity, v.ddgiUnitScale};
     for (u32 i = 0; i < 3; ++i)
     {
         XMStoreFloat4x4(&c2.staticVP[i], XMMatrixTranspose(XMLoadFloat4x4(&v.staticViewProj[i])));
