@@ -419,7 +419,6 @@ const std::vector<ShaderSource>& BuildRegistry()
                 { L"RtShadow_PS.cso", L"PSMain",  L"ps_6_6" },
                 // 影デノイザ用の RG16F 出力版（x=可視率, y=遮蔽物までの距離）。
                 { L"RtShadowTrace_PS.cso", L"PSMain", L"ps_6_6", L"RT_SHADOW_RG=1" },
-                { L"RtShadowTraceV2_PS.cso", L"PSMain", L"ps_6_6", L"RT_SHADOW_RG=1", L"RT_SHADOW_V2=1" },   // W2-CF7（lane_c.cmake の lane-C:cf と同期）
             },
             { "raytracing/RtCommon.hlsli", "raytracing/RtBindless.hlsli", "post/FullscreenTri.hlsli" },
         },
@@ -432,8 +431,7 @@ const std::vector<ShaderSource>& BuildRegistry()
         {
             // RT 影の空間フィルタ（半影の幅に比例した半径の SVGF 風 bilateral）。
             "raytracing/RtShadowSpatial.hlsl",
-            { { L"RtShadowSpatial_PS.cso", L"PSMain", L"ps_6_6" },
-              { L"RtShadowSpatialV2_PS.cso", L"PSMain", L"ps_6_6", L"RT_SHADOW_V2=1" } },   // W2-CF7
+            { { L"RtShadowSpatial_PS.cso", L"PSMain", L"ps_6_6" } },
             { "raytracing/RtCommon.hlsli", "raytracing/RtBindless.hlsli", "post/FullscreenTri.hlsli" },
         },
         {

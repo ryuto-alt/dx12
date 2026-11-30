@@ -52,34 +52,6 @@ float PSMain(FSQuadVSOut i) : SV_TARGET
     if (n >= 8.0 && var < 2e-3) return saturate(mean);
     if (gGBufferValid < 0.5) return saturate(mean);
 
-#ifdef RT_SHADOW_V2
-    // ---- 8x8 タイルの早期終了（MOD-SH-07）----
-    // タイルを 2 画素おきの 16 点で見る（64 点を全部読むと、飛ばして得をする分より読み込みが重くなる）。
-    // 全点が「履歴 n >= 8・分散 < 閾値」で、かつ全点が完全な日向（>0.99）か、全点が完全な影（<0.01）なら
-    // この画素の平均をそのまま返す（フィルタの結果も同じ値になる）。
-    {
-        const int2 tileLo = (px / 8) * 8;
-        const int2 vLo = int2(gViewport.xy);
-        const int2 vHi = int2(gViewport.xy + gViewport.zw) - 1;
-        bool allLit = true, allShadow = true;
-        [unroll]
-        for (int ty = 0; ty < 4; ++ty)
-        {
-            [unroll]
-            for (int tx = 0; tx < 4; ++tx)
-            {
-                const int2   tp = clamp(tileLo + int2(tx, ty) * 2, vLo, vHi);
-                const float4 th = gShTemp.Load(int3(tp, 0));
-                const float  tv = max(th.y - th.x * th.x, 0.0);
-                const bool   ok = (th.z >= 8.0) && (tv < 2e-3);
-                allLit    = allLit    && ok && (th.x > 0.99);
-                allShadow = allShadow && ok && (th.x < 0.01);
-            }
-        }
-        if (allLit || allShadow) return saturate(mean);
-    }
-#endif
-
     const float3 Nc = RtOctDecode(gGBuffer.Load(int3(px, 0)).xy);
     const float3 Pc = RtWorldFromDepth(i.pos.xy, d);
     const float  zc = hc.w;

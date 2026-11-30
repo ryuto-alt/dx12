@@ -524,7 +524,7 @@ u32 RtScreenPass::GenerateShadow(ID3D12GraphicsCommandList* cmd, const GenerateD
     if (!canDenoise)
         return Run(cmd, d, s, PassShadow);   // 従来経路（R8 へ直接トレース。ビット一致）
 
-    // W2-CF7: V2（hitT を渡すトレース + STBN + タイルの早期終了）。.cso か STBN が無ければ V1 のまま。
+    // W2-CF7: V2（hitT を渡すトレース + STBN）。.cso か STBN が無ければ V1 のまま。
     const bool useV2 = s.shadowDenoiseV2 && m_psoShadowTraceV2 && m_psoShadowSpatialV2 && EnsureStbn(cmd);
     const D3D12_GPU_DESCRIPTOR_HANDLE stbnGpu = useV2 ? m_srvHeap->GetGpuHandle(m_stbnSrvIndex)
                                                       : D3D12_GPU_DESCRIPTOR_HANDLE{};
