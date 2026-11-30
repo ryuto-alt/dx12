@@ -1496,12 +1496,12 @@ void T_SettingsWindowsPg(ImGuiTestContext* ctx)
         pp.exposureOn = true;
     }
     const float exposureDefault = PostProcessSettings{}.exposure;
-    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showPostProcess, "//Post Process"))
+    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showPostProcess, "//###Post Process"))
     {
         ctx->Yield(6);
         if (!ItemExistsIn(ctx, win, "##ppmaster/トーンマップ/##v"))
             IM_ERRORF("トーンマップの行が見つかりません（##ppmaster/トーンマップ/##v）");
-        const ImGuiID list = ChildWindowId(ctx, "//Post Process/##postlist");
+        const ImGuiID list = ChildWindowId(ctx, "//###Post Process/##postlist");
         if (list == 0) IM_ERRORF("エフェクト一覧の子窓が見つかりません");
         else if (input(list, "露出 Exposure/##fxparams/値/##v", 3.0f, "露出の値"))
         {
@@ -1527,7 +1527,7 @@ void T_SettingsWindowsPg(ImGuiTestContext* ctx)
     // ---- SSAO ----
     Step(ctx, "SSAO: 半径を入れる");
     scene->GetSSAOSettings().enabled = true;
-    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showSSAO, "//SSAO"))
+    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showSSAO, "//###SSAO"))
         if (input(win, "##ssao/半径 Radius/##v", 1.5f, "SSAO 半径"))
             expectNear(scene->GetSSAOSettings().radius, 1.5f, "SSAO 半径");
     CloseToolWindow(ctx, &EditorContext::showSSAO);
@@ -1536,7 +1536,7 @@ void T_SettingsWindowsPg(ImGuiTestContext* ctx)
     Step(ctx, "SSR / SSGI: 強度を入れる");
     scene->GetSsrSettings().enabled = true;
     scene->GetSsgiSettings().enabled = true;
-    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showScreenSpaceGi, "//SSR / SSGI"))
+    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showScreenSpaceGi, "//###SSR / SSGI"))
     {
         if (input(win, "##ssrssgi/強度/##v", 0.5f, "SSR 強度"))
             expectNear(scene->GetSsrSettings().intensity, 0.5f, "SSR 強度");
@@ -1548,14 +1548,14 @@ void T_SettingsWindowsPg(ImGuiTestContext* ctx)
     // ---- Volumetric Fog ----
     Step(ctx, "Volumetric Fog: 濃度を入れる");
     scene->GetVolumetricFogSettings().enabled = true;
-    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showVolumetricFog, "//Volumetric Fog"))
+    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showVolumetricFog, "//###Volumetric Fog"))
         if (input(win, "##fog/濃度/##v", 0.1f, "フォグ濃度"))
             expectNear(scene->GetVolumetricFogSettings().density, 0.1f, "フォグ濃度");
     CloseToolWindow(ctx, &EditorContext::showVolumetricFog);
 
     // ---- Skybox / IBL ----
     Step(ctx, "Skybox / IBL: IBL 強度を入れる");
-    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showSkybox, "//Skybox / IBL"))
+    if (const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showSkybox, "//###Skybox / IBL"))
         if (input(win, "##skybox/IBL Intensity/##v", 2.0f, "IBL 強度"))
             expectNear(scene->GetSkyboxSettings().iblIntensity, 2.0f, "IBL 強度");
     CloseToolWindow(ctx, &EditorContext::showSkybox);
@@ -1569,7 +1569,7 @@ void T_SettingsWindowsPg(ImGuiTestContext* ctx)
     scene->GetVolumetricFogSettings() = fogBackup;
     scene->GetSkyboxSettings()        = skyBackup;
     // Skybox 窓が開いている間だけ「ランタイム値 ← 設定」を写すので、戻した値を反映させるため一瞬だけ開く。
-    if (OpenToolWindow(ctx, &EditorContext::showSkybox, "//Skybox / IBL"))
+    if (OpenToolWindow(ctx, &EditorContext::showSkybox, "//###Skybox / IBL"))
         ctx->Yield(4);
     CloseToolWindow(ctx, &EditorContext::showSkybox);
 }
