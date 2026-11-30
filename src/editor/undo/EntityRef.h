@@ -1,54 +1,50 @@
 #pragma once
 
-// Undo コマンドが持つエンティティの参照（W2-A1 の IF。K13）。
+// Undo コマンドが持つエンティティの参照（W2-A1 の IF → W2-A3 で guid 参照にした。K13）。
 //
 // ■ なぜ要るか
-//   今のコマンドは entt::entity（レジストリが割り振る番号）をそのまま持つ。シーンを読み直す・
-//   削除を Undo で復元するたびに番号が変わると、履歴の中の参照が別のエンティティを指す。
-//   A3 が guid（シーン内で変わらない ID）を振り、Resolve で毎回引き直す。
-// ■ この IF の時点
-//   guid は 0 のまま。guid == 0 なら Resolve は hint をそのまま返す（挙動は 1 つも変わらない）。
-//   変換演算子があるので、コマンド本体の reg.valid(m_entity) / reg.get<T>(m_entity) は書き換えずに済む。
-//   （互換用。A3 でコマンドが Resolve を呼ぶようになったら消す）
+//   コマンドが entt::entity（レジストリが割り振る番号）をそのまま持つと、シーンを読み直す・
+//   削除を Undo で復元するたびに番号が変わって、履歴の中の参照が別のエンティティを指す。
+//   EntityRef は guid（シーン内で変わらない ID）を正とし、番号は「最後に解決できた値」の手掛かり（hint）にすぎない。
+// ■ 使い方
+//   作る   … MakeRef(reg, e)。guid が無ければここで確定させる（Undo に積まれた時点で確定する）。
+//   引く   … ref.Resolve(reg)。hint が生きていて guid が一致すればそれ、違えば GuidIndex で引き直して hint を更新。
+//            見つからなければ entt::null。コマンドは null のとき何もしない（今の valid() ガードと同じ）。
+//   生の entt::entity への暗黙変換は無い（Resolve を通さない使い方はコンパイルで弾く）。
+// ■ guid == 0 の参照
+//   保存の対象でないエンティティ（NameTag と Transform の両方が無い）には guid を振らない。その参照は hint だけで引く
+//   （hint が生きていれば返す）。
 // ■ 重いヘッダを増やさない: <entt/entity/fwd.hpp> だけを include する（entt::registry は前方宣言のみ）。
-//   Resolve の本体は UndoSystem.cpp。
-
-#include <type_traits>
+//   Resolve / MakeRef の本体は undo/GuidIndex.cpp。
 
 #include <entt/entity/fwd.hpp>
 
 #include "core/Types.h"
-
-namespace entt { struct null_t; }   // entt/entity/entity.hpp（前方宣言だけ。比較の本体は UndoSystem.cpp）
 
 namespace dx12e
 {
 
 struct EntityRef
 {
-    u64 guid = 0;   // 0 = まだ振っていない（A3 で EntityGuid から引く）
+    u64 guid = 0;   // 0 = 振っていない（保存しない一時エンティティ。hint だけで引く）
     // 最後に解決できた entt の番号。entt::null と同じ値（entt::null は entity.hpp にあり、ここでは読まない。
-    // 同じ値であることは UndoSystem.cpp の static_assert が確かめる）。
+    // 同じ値であることは GuidIndex.cpp の static_assert が確かめる）。
     mutable entt::entity hint = static_cast<entt::entity>(0xFFFFFFFFu);
 
-    EntityRef() = default;
-    EntityRef(entt::entity e) : hint(e) {}   // 暗黙変換は意図的（既存のコマンドの呼び出しを書き換えない）
-
-    // guid == 0 なら hint をそのまま返す。guid があれば reg から引き直して hint を更新する（A3 が本体を入れる）。
+    // 生きている実体を返す。無ければ entt::null。hint は解決できた値で更新する。
     entt::entity Resolve(entt::registry& reg) const;
 
-    // m_group = entt::null; のような代入を既存のまま通す（entt::null_t は entity へ変換できる）
-    template<typename N, typename = std::enable_if_t<std::is_convertible_v<N, entt::entity> && !std::is_same_v<std::decay_t<N>, EntityRef>>>
-    EntityRef& operator=(const N& n) { hint = static_cast<entt::entity>(n); return *this; }
-    EntityRef(const EntityRef&) = default;
-    EntityRef& operator=(const EntityRef&) = default;
-
-    operator entt::entity() const { return hint; }   // 互換。A3 で消す
+    // guid も hint も持たない（解決しても必ず null）か。
+    bool IsNull() const { return guid == 0 && hint == static_cast<entt::entity>(0xFFFFFFFFu); }
 };
 
-// ref == entt::null / ref != entt::null（既存のコマンドの本体が書いている比較。entt 自前の比較は EntityRef を ID 型として
-// 扱おうとして通らないので、非テンプレートで受ける。本体は UndoSystem.cpp）。
-bool operator==(const EntityRef& a, const entt::null_t& n);
-bool operator!=(const EntityRef& a, const entt::null_t& n);
+// guid を確定させて参照を作る（e が null / 無効なら guid 0 の空の参照）。保存しないエンティティには guid を振らない。
+EntityRef MakeRef(entt::registry& reg, entt::entity e);
+// 作り直したエンティティ e を「同じエンティティ」にする。want（コマンドが持っていた guid）と違えば付け替える
+// （スナップショットが guid を持たなかった・Group / Folder の Redo のように新規生成で guid が無い、の両方を拾う）。
+// 返すのは e への新しい参照（e が無効なら空）。want が 0 なら MakeRef と同じ。
+EntityRef AdoptRef(entt::registry& reg, entt::entity e, u64 want);
+// reg が無い文脈（コマンドの reg が nullptr のとき）は hint だけの参照。
+EntityRef MakeRef(entt::registry* reg, entt::entity e);
 
 } // namespace dx12e

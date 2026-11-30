@@ -13,6 +13,9 @@
 #include "editor/EditorStateMcp.h"
 #include "editor/viewport/GridFrame.h"
 #include "editor/viewport/GridMath.h"
+#include "editor/undo/GuidIndex.h"   // OnSceneEntitiesRebuilt（W2-A3）
+#include "editor/EditorLayer.h"
+#include "editor/panels/HierarchyPanel.h"
 #include "graphics/DeviceCaps.h"
 #include "graphics/GraphicsDevice.h"
 #include "scene/SceneSettingsHash.h"
@@ -596,8 +599,39 @@ void AppAccess::NudgeViewCameraForTest(Application& app, float dx)
     app.m_camera->SetPosition(p);
 }
 
-// W2-A1: シーンのエンティティを作り直した後の通知（A3 が GuidIndex の作り直しを入れる）。この IF では何もしない。
-void AppAccess::OnSceneEntitiesRebuilt(Application&) {}
+// W2-A3: シーンのエンティティを作り直した後の通知。guid → entt の索引を作り直す（Undo の EntityRef::Resolve が使う）。
+// 呼ぶのは シーンの読み込みの完了 / Play の開始（BS が RQ-B4 で入れた 2 行）と Stop の復元（ApplicationScene.cpp の A の区画）。
+void AppAccess::OnSceneEntitiesRebuilt(Application& app)
+{
+    if (app.m_scene) GuidIndex::Rebuild(app.m_scene->GetRegistry());
+}
+
+void AppAccess::OnStopRestoreUndo(Application& app, bool idsPreserved)
+{
+    OnSceneEntitiesRebuilt(app);
+    if (!app.m_editorCtx) return;
+    app.m_editorCtx->undoSystem.TruncateTo(app.m_editorCtx->playUndoSeq, app.m_editorCtx->playHumanSeq);
+    if (idsPreserved) return;
+    // 生の entt id を持つコマンド（地形 / スカルプト / 植生 / ライティング）が残っていると、ずれた id で別の物を書く。
+    // 全部 guid で引くなら残し、1 つでもあれば従来どおり履歴を捨てる。
+    if (ClearUndoIfIdBound(app.m_editorCtx->undoSystem, {"ライティング・プリセット", "3点ライト"}))
+        Logger::Warn("Stop: エンティティ id を復元できず、id で持つコマンドが履歴にあったため Undo 履歴を破棄しました");
+    else
+        Logger::Info("Stop: エンティティ id は変わりましたが、Undo 履歴は guid で引き直すので残します");
+}
+
+void AppAccess::HierarchySetOpenForTest(Application& app, entt::entity e, bool open)
+{
+    if (app.m_editorLayer)
+        if (HierarchyPanel* h = app.m_editorLayer->HierarchyForTest()) h->SetOpenForTest(e, open);
+}
+
+int AppAccess::HierarchyIsOpenForTest(Application& app, uint64_t guid)
+{
+    if (!app.m_editorLayer || !app.m_scene) return -1;
+    HierarchyPanel* h = app.m_editorLayer->HierarchyForTest();
+    return h ? (h->IsOpenByGuid(app.m_scene->GetRegistry(), guid) ? 1 : 0) : -1;
+}
 
 // ==== lane-A:av begin ====
 // AV（W2 の副レーン）の MCP / AppAccess の定義はここへ足す（入れ子にしない）。
