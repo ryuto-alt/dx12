@@ -28,6 +28,11 @@ namespace dx12e::insp
 // 共通コンポーネントの表示・一括編集をしない（案内だけ出す）。
 inline constexpr size_t kMaxMultiEdit = 1000;
 
+// InspectorSectionDesc::defaultOrder の区分。
+//   ・kInspectorOrderableBelow 未満 = 見出しの右クリック「上へ / 下へ」で並べ替えられる節（prefs "insp.order"）。既存の 42 節（10 刻み）。
+//   ・kInspectorOrderableBelow 以上 = 並べ替えの対象外。並べ替えの節の後に defaultOrder の順で続けて描く。LuaScript = 900、各レーンの新しい節 = 1000 以降。
+inline constexpr int kInspectorOrderableBelow = 900;
+
 // ---------------------------------------------------------------------------
 // Add Component の目録
 // ---------------------------------------------------------------------------
@@ -165,6 +170,24 @@ inline std::vector<std::string> SplitList(std::string_view s, char sep = ',')
         pos = e + 1;
     }
     return out;
+}
+
+// 節の実効の表示順（W2-A8a。Inspector の「上へ / 下へ」と prefs "insp.order"）。n 個の節の並びの添字を返す。
+//   key(i) = i 番目の節の id（既定の並びの順）。user = 保存された順（SplitList の結果）。
+//   user に載っている節はその順、載っていない節は既定の並びのまま user の節の後ろへ（stable）。
+template<class KeyFn>
+inline std::vector<size_t> EffectiveOrder(size_t n, KeyFn&& key, const std::vector<std::string>& user)
+{
+    std::vector<size_t> ord(n);
+    for (size_t i = 0; i < n; ++i) ord[i] = i;
+    auto rank = [&](size_t i)
+    {
+        for (size_t r = 0; r < user.size(); ++r)
+            if (user[r] == key(i)) return r;
+        return user.size();
+    };
+    std::stable_sort(ord.begin(), ord.end(), [&](size_t a, size_t b) { return rank(a) < rank(b); });
+    return ord;
 }
 
 // 表示に出す並び。空クエリ: 最近使った（未所持のもの）→ カテゴリ順。クエリあり: スコア降順（同点は目録順）。
