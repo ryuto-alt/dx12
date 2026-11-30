@@ -172,6 +172,36 @@ void T_UndoHistoryJump(ImGuiTestContext* ctx)
     ed->undoSystem.Clear();
     ctx->Yield(2);
 
+    LogStep(ctx, "100 行の描画: 空の履歴との差が 0.05ms（cpuScopeMs.editorUi への上乗せ）以内");
+    {
+        auto minRenderUs = [&]() {
+            double best = 1e9;
+            for (int i = 0; i < 40; ++i)
+            {
+                ctx->Yield(1);
+                best = (std::min)(best, UndoHistoryPanelLastRenderUsForTest());
+            }
+            return best;
+        };
+        ed->undoSystem.Clear();
+        ctx->Yield(4);
+        const double emptyUs = minRenderUs();
+        for (int i = 0; i < 100; ++i)
+        {
+            auto ai = std::make_unique<AiUndoEntry>("AI: bulk_" + std::to_string(i));   // 名前を変えて 100 行にする（同名はまとめられる）
+            const Transform t = reg.get<Transform>(box);
+            ai->Add(std::make_unique<TransformCommand>(&reg, box, t, t));
+            ed->undoSystem.PushUncaptured(std::move(ai));
+        }
+        ctx->Yield(4);
+        IM_CHECK(UndoHistoryPanelRowCountForTest() == 101);   // 初期状態 + 100 行
+        const double fullUs = minRenderUs();
+        ctx->LogInfo("undo_history 100 行の描画: 空 %.1f us / 100 行 %.1f us / 差 %.1f us（上限 50 us）", emptyUs, fullUs, fullUs - emptyUs);
+        IM_CHECK(fullUs - emptyUs <= 50.0);
+        ed->undoSystem.Clear();
+        ctx->Yield(4);
+    }
+
     LogStep(ctx, "AI の項目: 内訳 3 件。開くと中身（Transform ×3）が出る。検索で絞る");
     {
         auto ai = std::make_unique<AiUndoEntry>("AI: set_many");

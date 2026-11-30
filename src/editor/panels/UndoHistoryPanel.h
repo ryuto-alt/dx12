@@ -23,4 +23,7 @@ void ResetUndoHistoryPanelForTest();
 // テスト用: 直近のフレームで窓が描いた行の数（検索・開閉で変わる。表の行 = まとめた行と開いた中身を含む）。0 = 窓が出ていない。
 int UndoHistoryPanelRowCountForTest();
 
+// テスト用: 直近のフレームで窓の描画にかかった時間（マイクロ秒）。
+double UndoHistoryPanelLastRenderUsForTest();
+
 } // namespace dx12e

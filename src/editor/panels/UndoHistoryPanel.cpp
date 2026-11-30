@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <chrono>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -64,6 +65,7 @@ struct State
     std::vector<UndoEntryInfo> undo, redo;
     std::vector<FlatRow> flat;
     int rowCount = 0;            // 直近のフレームの行数（テスト用）
+    double lastRenderUs = 0.0;   // 直近のフレームで窓の描画にかかった時間（マイクロ秒。テスト用の計測）
 };
 
 State& St() { static State s; return s; }
@@ -292,6 +294,7 @@ void ResetUndoHistoryPanelForTest()
 }
 
 int UndoHistoryPanelRowCountForTest() { return St().rowCount; }
+double UndoHistoryPanelLastRenderUsForTest() { return St().lastRenderUs; }
 
 // 置かれた移動の要求を 1 フレーム 1 歩ずつ進める（窓が閉じていても毎フレーム呼ばれる）。
 // 実行は Application のフレーム境界の pendingUndo / pendingRedo 経路（cmdList を結んで Undo / Redo する）。
@@ -347,6 +350,13 @@ void RenderUndoHistoryPanel(EditorContext& ctx)
     HandleShortcut(ctx);
     State& st = St();
     if (!ctx.showUndoHistory) { st.rowCount = 0; return; }
+
+    // 描画の所要時間（100 行でも cpuScopeMs.editorUi を 0.05ms 以上増やさないことを UI テストが確かめる）
+    struct RenderTimer
+    {
+        State& s; std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+        ~RenderTimer() { s.lastRenderUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count(); }
+    } renderTimer{st};
 
     // ### 付きの固定 ID（UI 自動テストと WorkspaceManager が窓を引く。表示名を変えても壊れない）
     if (!ImGui::Begin("Undo 履歴###UndoHistory", &ctx.showUndoHistory))
