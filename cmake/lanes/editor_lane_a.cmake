@@ -29,5 +29,9 @@ target_sources(Editor PRIVATE
 target_sources(Editor PRIVATE
     viewport/EditorGridDraw.cpp      # W2-A5 床グリッドの描画の本体（D3D12 だけに依存）
     viewport/EditorGridFeature.cpp   # W2-A5 IRenderFeature（EditorOverlay の帯 300）
+    viewport/EditorIconsDraw.cpp     # W2-A6 アイコン（SDF）と補助線の描画の本体（D3D12 だけに依存）
+    viewport/EditorIconsCollect.cpp  # W2-A6 レジストリと選択からアイコン / 線分を集める（GPU に依存しない）
+    viewport/EditorIconsFeature.cpp  # W2-A6 IRenderFeature（EditorOverlay の帯 310。Name = "EditorIcons"）
+    viewport/SelectionMarks.cpp      # W2-A7 選択マーク（トンボ・寸法線・札。ImGui の背景 DrawList）
 )
 # ==== lane-A:av end ====

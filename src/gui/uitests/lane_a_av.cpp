@@ -6,6 +6,16 @@
 #include "core/AppAccess.h"
 #include "editor/EditorContext.h"
 #include "editor/viewport/GridFrame.h"
+#include "editor/ScenePick.h"
+#include "editor/viewport/EditorIconsCollect.h"
+#include "editor/viewport/SelectionMarks.h"
+#include "ecs/Components.h"
+#include "renderer/Camera.h"
+#include "scene/Scene.h"
+
+#include <cmath>
+#include <functional>
+#include <vector>
 
 #pragma warning(push)
 #pragma warning(disable: 4100 4189 4201 4244 4267 4996)
@@ -69,6 +79,246 @@ void T_GridOverlay(ImGuiTestContext* ctx)
     AppAccess::EditorGridSetLegacy(origLegacy);
     ed->vpPrefs.grid.enabled = origEnabled;
     ctx->Yield(4);
+}
+
+// W2-A6: ビューポートのアイコンのピッキング。全種類 × DPI 1.0 / 1.5 / 2.0 で、光輪の縁の 1px 内側のクリックで選べ、3px 外側では選べない。
+// 見た目（光輪の半径 13 論理 px × DPI）とピッキング（+ 余裕 2px）は ScenePick.h の 1 組の定数から出る。ホバーの縁もこの半径で出ることも確かめる。
+void T_ViewportIconPick(ImGuiTestContext* ctx)
+{
+    using namespace DirectX;
+    EditorContext* ed = Editor();
+    IM_CHECK(ed != nullptr);
+    if (!ed) return;
+    static_assert(editoricons::kHaloRadiusLogical == kIconHaloRadiusLogical, "見た目とピッキングの光輪の半径は同じ定数");
+
+    entt::registry reg;
+    struct Kind { const char* name; std::function<void(entt::entity)> add; };
+    const std::vector<Kind> kinds = {
+        {"ポイントライト", [&](entt::entity e) { reg.emplace<PointLight>(e); }},
+        {"スポットライト", [&](entt::entity e) { reg.emplace<SpotLight>(e); }},
+        {"平行光源",       [&](entt::entity e) { reg.emplace<DirectionalLight>(e); }},
+        {"カメラ",         [&](entt::entity e) { reg.emplace<CameraComponent>(e); }},
+        {"音源",           [&](entt::entity e) { reg.emplace<AudioSource>(e); }},
+        {"パーティクル",   [&](entt::entity e) { reg.emplace<ParticleEmitter>(e); }},
+        {"トリガー",       [&](entt::entity e) { reg.emplace<Trigger>(e); }},
+        {"デカール",       [&](entt::entity e) { reg.emplace<DecalComponent>(e); }},
+        {"反射プローブ",   [&](entt::entity e) { reg.emplace<ReflectionProbe>(e); }},
+    };
+    std::vector<entt::entity> ents;
+    for (size_t i = 0; i < kinds.size(); ++i)
+    {
+        const entt::entity e = reg.create();
+        Transform tf;
+        tf.position = {(static_cast<float>(i) - 4.0f) * 1.4f, 0.0f, 0.0f};
+        reg.emplace<Transform>(e, tf);
+        kinds[i].add(e);
+        ents.push_back(e);
+    }
+    // 描いた位置と当たりの位置のずれやすい 2 種: オフセット付きのトリガー・デカール（箱の上面ではなく原点が当たり）
+    reg.get<Trigger>(ents[6]).offset = {0.0f, 2.0f, 0.5f};
+    reg.get<Transform>(ents[7]).scale = {2.0f, 3.0f, 2.0f};
+
+    Camera cam;
+    cam.SetPerspective(XMConvertToRadians(60.0f), 1280.0f / 720.0f, 0.1f, 100.0f);
+    cam.LookAt({0.0f, 0.0f, -8.0f}, {0.0f, 0.0f, 0.0f});
+    const float vpX = 0.0f, vpY = 0.0f, vpW = 1280.0f, vpH = 720.0f;
+    const XMMATRIX vp = cam.GetViewProjMatrix();
+
+    for (float dpi : {1.0f, 1.5f, 2.0f})
+    {
+        LogStep(ctx, "倍率 %.1f", dpi);
+        const float R = editoricons::kHaloRadiusLogical * dpi;       // 光輪の縁（物理 px）
+        ScenePickOptions opt;
+        opt.iconPixelRadius = IconPickRadiusPx(dpi);
+        // 位置 → 画面
+        std::vector<ImVec2> sp;
+        for (entt::entity e : ents)
+        {
+            const XMFLOAT3 p = reg.get<Transform>(e).position;
+            const XMVECTOR c = XMVector4Transform(XMVectorSet(p.x, p.y, p.z, 1.0f), vp);
+            const float w = XMVectorGetW(c);
+            sp.push_back(ImVec2(vpX + (XMVectorGetX(c) / w * 0.5f + 0.5f) * vpW, vpY + (0.5f - XMVectorGetY(c) / w * 0.5f) * vpH));
+        }
+        for (size_t i = 0; i < ents.size(); ++i)
+        {
+            const auto pick = [&](float dx) {
+                const auto hits = RaycastScene(reg, nullptr, cam, vpX, vpY, vpW, vpH, sp[i].x + dx, sp[i].y, opt);
+                return !hits.empty() && hits.front().entity == ents[i] && hits.front().isIcon;
+            };
+            if (!pick(R - 1.0f)) IM_ERRORF("%s DPI %.1f: 光輪の縁の 1px 内側で選べない", kinds[i].name, static_cast<double>(dpi));
+            if (!pick(0.0f)) IM_ERRORF("%s DPI %.1f: 中心で選べない", kinds[i].name, static_cast<double>(dpi));
+            if (pick(R + 3.0f)) IM_ERRORF("%s DPI %.1f: 光輪の縁の 3px 外側で選べてしまう", kinds[i].name, static_cast<double>(dpi));
+        }
+
+        // 見た目側: 集める処理が全種類ぶんのアイコンを出し、縁の 1px 内側でホバーが付き、3px 外側では付かない
+        editoricons::CollectView cv;
+        XMStoreFloat4x4(&cv.viewProj, vp);
+        cv.camPos = {0.0f, 0.0f, -8.0f};
+        cv.vpLeft = vpX; cv.vpTop = vpY; cv.vpW = vpW; cv.vpH = vpH; cv.dpi = dpi;
+        for (float dx : {R - 1.0f, R + 3.0f})
+        {
+            cv.hasMouse = true; cv.mouseX = sp[3].x + dx; cv.mouseY = sp[3].y;
+            std::vector<editoricons::IconInstance> icons; std::vector<editoricons::LineInstance> lines; editoricons::CollectStats st;
+            editoricons::CollectIconsAndLines(reg, *ed, entt::null, cv, icons, lines, st);
+            IM_CHECK_EQ(static_cast<int>(icons.size()), static_cast<int>(kinds.size()));
+            const bool hovered = st.hovered == ents[3];
+            if (dx < R) IM_CHECK(hovered); else IM_CHECK(!hovered);
+        }
+
+        // 描いたアイコンの中心 = ScenePick の当たりの位置（Transform 原点）。全エンティティで、集めたアイコンの中心が原点と一致する
+        {
+            cv.hasMouse = false;
+            std::vector<editoricons::IconInstance> icons; std::vector<editoricons::LineInstance> lines; editoricons::CollectStats st;
+            editoricons::CollectIconsAndLines(reg, *ed, entt::null, cv, icons, lines, st);
+            for (size_t i = 0; i < ents.size(); ++i)
+            {
+                const XMFLOAT3 p = reg.get<Transform>(ents[i]).position;
+                bool found = false;
+                for (const auto& ic : icons)
+                    if (std::fabs(ic.center[0] - p.x) < 1e-3f && std::fabs(ic.center[1] - p.y) < 1e-3f && std::fabs(ic.center[2] - p.z) < 1e-3f) { found = true; break; }
+                if (!found) IM_ERRORF("%s DPI %.1f: 描いたアイコンの中心が当たりの位置（Transform 原点）とずれている", kinds[i].name, static_cast<double>(dpi));
+            }
+        }
+    }
+}
+
+// W2-A7: 選択マーク（GG §5.4）の段。箱を選び、画面上の大きさを L / M / S / XS に合わせて、描くと決めた数を読む（selmarks::LastStats）。
+//   L: トンボ 4・寸法線 1・札 1 / M: トンボ 4・札 1 / S: トンボ 4 だけ / XS: 輪郭だけ。±8 のヒステリシス。
+//   5 個の複数選択: 「×5」の札 1 枚・寸法線なし。設定 OFF で 0。ゲームビュー（Play）で 0。
+// 画素（黄の線 9 本以下・画素比 1.5% 以下・黄の面 0）は編集中の画面の黄の検査（G7）が撮影で測る。
+void T_SelectionMarksTiers(ImGuiTestContext* ctx)
+{
+    using namespace DirectX;
+    EditorContext* ed  = Editor();
+    Application*   app = App();
+    IM_CHECK(ed != nullptr && app != nullptr && app->GetScene() != nullptr);
+    if (!ed || !app || !app->GetScene()) return;
+    auto& reg = app->GetScene()->GetRegistry();
+    const bool origMarks = ed->vpPrefs.selectionMarks;
+    const size_t namesBefore = reg.storage<NameTag>().size();
+    const size_t undoBefore = ed->undoSystem.UndoDepth();
+    ed->vpPrefs.selectionMarks = true;
+    ed->ClearSelection();
+    ctx->Yield(2);
+
+    auto spawn = [&]() -> entt::entity {
+        PendingSpawnRequest r;
+        r.modelPath = "__primitive_box__";
+        ed->pendingSpawns.push_back(r);
+        ctx->Yield(8);
+        return ed->selectedEntity;
+    };
+    const entt::entity e0 = spawn();
+    IM_CHECK(e0 != entt::null && reg.valid(e0) && reg.all_of<Transform>(e0));
+    if (e0 == entt::null || !reg.valid(e0)) { ed->vpPrefs.selectionMarks = origMarks; return; }
+
+    // 箱を視線の先に置き、外接矩形の短辺（論理 px）が target になるまで大きさを寄せる（透視なので 3 回ほど回す）。
+    float scale = 1.0f;
+    const auto place = [&](entt::entity e, float s, XMFLOAT3 off) {
+        Transform& t = reg.get<Transform>(e);
+        t.position = {ed->camPos.x + ed->camFwd.x * 12.0f + off.x, ed->camPos.y + ed->camFwd.y * 12.0f + off.y, ed->camPos.z + ed->camFwd.z * 12.0f + off.z};
+        t.scale = {s, s, s};
+    };
+    const auto sizeTo = [&](float target, const std::function<void(float)>& apply) -> bool {
+        for (int i = 0; i < 6; ++i)
+        {
+            apply(scale);
+            ctx->Yield(3);
+            const float cur = selmarks::LastStats().shortSideLogical;
+            if (cur <= 1.0f) { scale *= 0.5f; continue; }
+            if (std::fabs(cur - target) <= target * 0.02f) return true;
+            scale *= target / cur;
+        }
+        return false;
+    };
+    const auto one = [&](float s) { place(e0, s, {0, 0, 0}); };
+
+    struct Row { const char* name; float target; selmarks::Tier tier; int tombo, dim, label; };
+    // 順に L → L のまま（98 は ヒステリシスで保つ）→ M → M のまま（98 < 104）→ L（110）→ M → S → XS
+    const Row rows[] = {
+        {"L（160）",           160.0f, selmarks::Tier::L,  4, 1, 1},
+        {"L のまま（98 >= 88）", 98.0f,  selmarks::Tier::L,  4, 1, 1},
+        {"M（70）",            70.0f,  selmarks::Tier::M,  4, 0, 1},
+        {"M のまま（98 < 104）", 98.0f,  selmarks::Tier::M,  4, 0, 1},
+        {"L（110 >= 104）",    110.0f, selmarks::Tier::L,  4, 1, 1},
+        {"M（70）",            70.0f,  selmarks::Tier::M,  4, 0, 1},
+        {"S（32）",            32.0f,  selmarks::Tier::S,  4, 0, 0},
+        {"XS（8）",            8.0f,   selmarks::Tier::XS, 0, 0, 0},
+    };
+    for (const Row& r : rows)
+    {
+        LogStep(ctx, "段 %s", r.name);
+        if (!sizeTo(r.target, one)) IM_ERRORF("%s: 画面上の大きさを %.0f に合わせられない（現在 %.1f）", r.name, static_cast<double>(r.target), static_cast<double>(selmarks::LastStats().shortSideLogical));
+        const selmarks::Stats st = selmarks::LastStats();
+        if (st.tier != r.tier) IM_ERRORF("%s: 段 %d（期待 %d）短辺 %.1f", r.name, static_cast<int>(st.tier), static_cast<int>(r.tier), static_cast<double>(st.shortSideLogical));
+        if (st.tombo != r.tombo) IM_ERRORF("%s: トンボ %d 本（期待 %d）", r.name, st.tombo, r.tombo);
+        if (st.dimLines != r.dim) IM_ERRORF("%s: 寸法線 %d 本（期待 %d）", r.name, st.dimLines, r.dim);
+        if (st.dimLabels != r.label) IM_ERRORF("%s: 寸法の札 %d 枚（期待 %d）", r.name, st.dimLabels, r.label);
+        IM_CHECK_EQ(st.countLabels, 0);
+        IM_CHECK_EQ(st.nameLabels, 0);
+        if (r.dim == 1) IM_CHECK_GT(st.dimLengthMeters, 0.0f);
+    }
+
+    LogStep(ctx, "設定 OFF（set_viewport_prefs {selectionMarks:false} と同じ）: 全部 0");
+    scale = 1.0f;
+    IM_CHECK(sizeTo(160.0f, one));
+    IM_CHECK_EQ(selmarks::LastStats().tombo, 4);
+    ed->vpPrefs.selectionMarks = false;
+    ctx->Yield(3);
+    {
+        const selmarks::Stats st = selmarks::LastStats();
+        IM_CHECK_EQ(st.tombo, 0); IM_CHECK_EQ(st.dimLines, 0); IM_CHECK_EQ(st.dimLabels, 0); IM_CHECK_EQ(st.countLabels, 0);
+    }
+    ed->vpPrefs.selectionMarks = true;
+
+    LogStep(ctx, "複数選択（N = 5）: 「×5」の札が 1 枚・寸法線なし・トンボは 1 組");
+    entt::entity group[5] = {e0};
+    for (int i = 1; i < 5; ++i) group[i] = spawn();
+    const XMFLOAT3 offs[5] = {{0, 0, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}};   // 倍率 s のとき s 倍の間隔（箱の大きさに比例）
+    const auto groupApply = [&](float s) {
+        for (int i = 0; i < 5; ++i) place(group[i], s, {offs[i].x * s * 1.5f, 0.0f, offs[i].z * s * 1.5f});
+    };
+    ed->Select(group[0]);
+    for (int i = 1; i < 5; ++i) ed->AddToSelection(group[i]);
+    scale = 1.0f;
+    IM_CHECK(sizeTo(130.0f, groupApply));
+    {
+        const selmarks::Stats st = selmarks::LastStats();
+        IM_CHECK_EQ(st.selected, 5);
+        IM_CHECK_EQ(st.countLabels, 1);
+        IM_CHECK_EQ(st.nameLabels, 1);
+        IM_CHECK_EQ(st.dimLines, 0);
+        IM_CHECK_EQ(st.dimLabels, 0);
+        IM_CHECK_EQ(st.tombo, 4);
+    }
+    ed->vpPrefs.selectionMarks = true;
+
+    LogStep(ctx, "ゲームビュー（Play）: 0 本");
+    ed->Select(e0);
+    scale = 1.0f;
+    IM_CHECK(sizeTo(160.0f, one));
+    IM_CHECK_EQ(selmarks::LastStats().tombo, 4);
+    app->RequestMode(Application::EngineMode::Playing);
+    for (int i = 0; i < 300 && app->GetEngineMode() != Application::EngineMode::Playing; ++i) ctx->Yield();
+    ctx->Yield(8);
+    {
+        const selmarks::Stats st = selmarks::LastStats();
+        IM_CHECK_EQ(st.tombo, 0); IM_CHECK_EQ(st.dimLines, 0); IM_CHECK_EQ(st.dimLabels, 0); IM_CHECK_EQ(st.countLabels, 0); IM_CHECK_EQ(st.nameLabels, 0);
+    }
+    app->RequestMode(Application::EngineMode::Editor);
+    for (int i = 0; i < 300 && app->GetEngineMode() != Application::EngineMode::Editor; ++i) ctx->Yield();
+    ctx->Yield(6);
+
+    // 後始末: 作った箱を Undo で戻す（Play の前に積んだ分は Stop の復元の後も残る）
+    ed->vpPrefs.selectionMarks = origMarks;
+    auto& regNow = app->GetScene()->GetRegistry();   // Stop の復元でレジストリが作り直されていても引き直す
+    for (int i = 0; i < 12 && ed->undoSystem.UndoDepth() > undoBefore; ++i)   // このテストが積んだ分だけ戻す（他のテストの履歴は触らない）
+    {
+        ed->undoSystem.Undo();
+        ctx->Yield(4);
+    }
+    ctx->Yield(2);
+    IM_CHECK_EQ(static_cast<int>(regNow.storage<NameTag>().size()), static_cast<int>(namesBefore));
 }
 
 } // namespace uitest

@@ -22,6 +22,8 @@
 #include "renderer/QualityPreset.h"
 #include "renderer/ReactiveMaskFeature.h"
 #include "renderer/TaaPass.h"
+#include "renderer/TaauMath.h"
+#include "graphics/GpuTimer.h"
 #include "renderer/ParticleSystem.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/RenderTarget.h"
@@ -418,7 +420,59 @@ void Application::RegisterMcpLaneBMethods()
                                {"particleDrawCount", AppAccess::ParticleDrawCount(*this)} };
         });
 
+    // ---- W2-BD-B7: TAAU ----
+    McpDefine("get_taau_stats", "", DX12E_MCP_HANDLER
+        {
+            resp["ok"] = true;
+            resp["result"] = AppAccess::TaauStats(*this);
+        });
+
     AppAccess::BsRegisterMcp(*this);   // W2-BD-B4: get/set_startup_sound_mode（定義は lane-B:bs ブロック）
+}
+
+// ---- W2-BD-B7: TAAU の口（ApplicationRender.cpp / ApplicationPipeline.cpp / ApplicationMcpLaneC.cpp の TaauWanted が呼ぶ）----
+//   TaauResolveCapable は TaauWanted の中で毎フレーム（内部解像度の計画・ジッタ・Resolve の前）に呼ばれる。ここで TaaPass へ
+//   表示解像度（m_postW / m_postH。UpdateRenderResolution が確定済み）を渡す（Resize(w, h) は出力を触らないので、値が変わったときだけ履歴を作り直す）。
+bool AppAccess::TaauResolveCapable(const Application& app)
+{
+    TaaPass* t = app.m_taaPass.get();
+    if (!t || !t->TaauReady()) return false;
+    if (app.m_postW > 0 && app.m_postH > 0) t->SetTaauOutput(app.m_postW, app.m_postH);
+    return true;
+}
+
+// 直近の Resolve が TAAU で解いたときだけ表示解像度を返す（解けなかったフレームは pW / pH を触らせない = 内部解像度のまま後段へ）。
+bool AppAccess::TaauOutputSize(const Application& app, u32& w, u32& h)
+{
+    const TaaPass* t = app.m_taaPass.get();
+    if (!t || !t->LastResolveTaau()) return false;
+    w = t->OutW(); h = t->OutH();
+    return w > 0 && h > 0;
+}
+
+nlohmann::json AppAccess::TaauStats(const Application& app)
+{
+    const TaaSettings* ts = app.m_scene ? &app.m_scene->GetTaaSettings() : nullptr;
+    const TaaV2 v = ts ? ts->v2 : TaaV2{};
+    const bool asked = ts && ts->enabled && ts->upscaler == static_cast<int>(upscale::Kind::Taau);
+    const bool wanted = AppAccess::TaauWanted(app);
+    const u32 rW = app.m_renderW, rH = app.m_renderH, pW = app.m_postW > 0 ? app.m_postW : rW, pH = app.m_postH > 0 ? app.m_postH : rH;
+    const TaaPass* t = app.m_taaPass.get();
+    nlohmann::json j;
+    j["requested"] = asked;
+    j["active"] = wanted;                                   // TAAU で描くフレーム（内部解像度の計画が TAAU）
+    j["resolvedByTaau"] = t ? t->LastResolveTaau() : false; // 直近の Resolve が TAAU の CS で解けた
+    j["internal"] = { {"w", rW}, {"h", rH} };
+    j["display"] = { {"w", pW}, {"h", pH} };
+    j["taauScale"] = v.taauScale;
+    j["phaseCount"] = upscale::JitterPhaseCount(rW, pW);
+    j["mipBias"] = upscale::TaauMipBias(rW, pW, v.mipBiasOffset);
+    j["dlssMipBias"] = upscale::TextureMipBias(rW, pW);     // 比べる用（差は 0.5）
+    j["rcas"] = { {"enabled", v.rcasEnabled}, {"applied", t ? t->LastRcasApplied() : false}, {"sharpness", v.rcasSharpness},
+                  {"ms", app.m_gpuTimer ? app.m_gpuTimer->GetMs(GpuTimer::Upscale) : 0.0f} };
+    j["taaMs"] = app.m_gpuTimer ? app.m_gpuTimer->GetMs(GpuTimer::Taa) : 0.0f;
+    j["historyVramBytes"] = t ? t->V2VramBytes() : u64(0);
+    return j;
 }
 
 // ---- W2-BD-B2: リアクティブマスク / TAA v2 の口 ----

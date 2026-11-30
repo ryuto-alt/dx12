@@ -1838,6 +1838,11 @@ void FillGeneratedManifestRows(ManifestRows& o)
         "render", "render_setting", "taa", McpEffect::Read, "any", 10000, true, false,
         "none", "", {
         })});
+    o.push_back({"get_taau_stats", M("TAAU(エンジン内蔵の時間方向アップスケール)の状態(内部と表示の解像度・ジッタの位相数・ミップバイアス・RCAS の有無と GPU ms・履歴の VRAM・TAAU で解決したか)を返す。読み取り専用。set_upscaler {mode:\"taau\"} で選ぶ。",
+        "get taau stats TAAU アップスケール 内部解像度 表示解像度 位相 ミップバイアス RCAS",
+        "render", "render_setting", "taa", McpEffect::Read, "any", 10000, true, false,
+        "none", "", {
+        })});
     // ==== lane-B end ====
     // ==== lane-B:bs begin ====
     o.push_back({"get_startup_sound_mode", M("起動音のモード(full / always / off)を返す。full = 速い経路でも遅い経路でも全部鳴らす(既定) / always = 2 回目以降の起動でも同じ長さで鳴らす / off = 鳴らさない(デバイスも開かない)。--no-splash-sound・UNO_NO_SPLASH_SOUND・ヘッドレス・--background・selftest・リモートデスクトップは、モードより優先して鳴らさない。読み取り専用。",
