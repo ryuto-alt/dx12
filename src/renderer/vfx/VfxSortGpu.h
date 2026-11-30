@@ -4,7 +4,7 @@
 //   shaders/vfx/VfxSort.hlsl のルートシグネチャ・定数・構造体と一致させること。
 //   ルート: [0] b0 = SortCB（8 DWORD）, [1] t0 = SortInst の表（root SRV）, [2] t1 = プール（root SRV）,
 //           [3] u0 = キー（root UAV）, [4] u1 = メタ（root UAV。[0] 件数、[4..7] DRAW の引数）, [5] b1 = SimViewCB（root CBV）
-//   各パスの間は、キーのバッファへの UAV バリアだけ。
+//   各パスの間は、全 UAV（null リソース）バリア。meta の読み書きも順序付ける。
 // ===========================================================================
 #include <directx/d3d12.h>
 #include <wrl/client.h>
@@ -54,11 +54,11 @@ inline bool CreateSortRootSignature(ID3D12Device* dev, Microsoft::WRL::ComPtr<ID
 
 // 並べ替えの本体（Local -> Global / MergeLocal ...）を記録する。ルートシグネチャ・キー / メタの UAV は呼び出し側が先に束ねておくこと。
 // pso[] は kPsoLocal / kPsoGlobal / kPsoMergeLocal を使う。各パスの後に keys への UAV バリアを入れる。
-inline void RecordBitonicPasses(ID3D12GraphicsCommandList* cmd, ID3D12PipelineState* const* pso, ID3D12Resource* keys, u32 N)
+inline void RecordBitonicPasses(ID3D12GraphicsCommandList* cmd, ID3D12PipelineState* const* pso, ID3D12Resource* /*keys*/, u32 N)
 {
     const std::vector<SortPass> plan = PlanSortPasses(N);
     D3D12_RESOURCE_BARRIER uav{};
-    uav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV; uav.UAV.pResource = keys;
+    uav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV; uav.UAV.pResource = nullptr;  // keys と meta（Local が gMeta[0] を読み、Args が書く）の両方を順序付けるため全 UAV
     for (const SortPass& sp : plan)
     {
         SortCB cb{};
