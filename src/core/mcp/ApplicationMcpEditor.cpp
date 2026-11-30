@@ -11,9 +11,13 @@
 #include "core/mcp/McpPerfGpuStats.h"   // FU-E-22: gpuFrameMs の分位点
 #include "core/mcp/FleetGuard.h"   // vramBaselineMB（QueryVideoMemoryMB）
 #include "core/mcp/McpIblShot.h"   // W1-FU-E-30: IBL 待ちの応答欄
+#include "core/mcp/McpImageEncode.h"   // W2-A13: jpeg / maxEdge / crop
 
 namespace dx12e
 {
+// ApplicationMcp.cpp の撮影の出力先の解決（W2-A13: screenshot の縮小の経路が使う）。
+std::filesystem::path McpScreenshotPath(const std::string& rel, const char* defName);
+
 using namespace appdetail;
 
 
@@ -238,8 +242,79 @@ void Application::RegisterMcpEditorMethods()
             resp["result"] = arr;   // ファイル無しは空配列(grace)
         });
 
-    McpDefine("screenshot", "deterministic:bool,gizmos:bool,path:string,settleFrames:int,waitIblRebake:bool", DX12E_MCP_HANDLER
+    McpDefine("screenshot", "crop:object,deterministic:bool,format:string,formats:any,gizmos:bool,maxEdge:any,path:string,quality:int,settleFrames:int,source:string,waitIblRebake:bool", DX12E_MCP_HANDLER
         {
+            // W2-A13: 画像の返却の縮小。source:"final" は screenshot_final と同じ経路（ポスト後・遅延応答）。既定 "scene" は従来どおり。
+            //   format:"jpeg" / maxEdge / crop が無ければ以下の旧の経路を 1 行も変えずに通る（旧の呼び出しは原寸 PNG でバイト一致）。
+            mcpimg::FormatSel shotFmt;
+            mcpimg::EncodeParams shotEnc;
+            bool shotShaped = false;
+            {
+                const std::string source = params.value("source", std::string("scene"));
+                if (source != "scene" && source != "final")
+                    throw McpError(McpErr::InvalidParam, "source must be \"scene\" or \"final\"",
+                                   "scene = ポスト前のシーン RT（既定）/ final = ポスト後の最終画（screenshot_final と同じ）");
+                if (source == "final")
+                {
+                    const auto fin = m_mcpMethods.find("screenshot_final");
+                    if (fin == m_mcpMethods.end()) throw McpError(McpErr::Internal, "screenshot_final is not registered", "エンジンの MCP 表の初期化に失敗している。再起動する");
+                    fin->second.fn(params, resp, "screenshot_final", deferred, isDeferred, busyPlaying);
+                    return;
+                }
+                if (params.contains("format") || params.contains("formats") || params.contains("quality") ||
+                    params.contains("maxEdge") || params.contains("crop"))
+                {
+                    std::string perr;
+                    if (!mcpimg::ParseFormats(params, shotFmt, perr) || !mcpimg::ParseEncodeParams(params, shotFmt, shotEnc, perr))
+                        throw McpError(McpErr::InvalidParam, perr,
+                            "format は png|jpeg（pfm / exr は screenshot_final）/ quality 50..95 / maxEdge は 16..16384 か \"std\" \"hi\" / crop は {x,y,w,h}（0..1）");
+                    shotShaped = shotEnc.HasShaping();
+                }
+            }
+            if (shotFmt.jpeg || shotShaped)
+            {
+                // 縮小・JPEG つきのシーン RT の撮影。決定論の経路（Application.cpp の収束後の撮影）は応答を組み立てる側が
+                // この符号化を知らないので、ここでは受けない。
+                if (params.value("deterministic", false) || params.value("waitIblRebake", false) || AppAccess::FreezePinsRender(*this))
+                    throw McpError(McpErr::InvalidParam,
+                        "format:\"jpeg\" / maxEdge / crop are not supported on the deterministic scene capture",
+                        "決定論の撮影（deterministic / waitIblRebake / freeze_time 中）は source:\"final\"（screenshot_final と同じ）で縮小・JPEG を付ける");
+                std::string serr;
+                std::vector<u8> bgra;
+                u32 sw = 0, sh = 0;
+                if (!ReadbackSceneBgra(bgra, sw, sh, serr)) throw std::runtime_error(serr.empty() ? "screenshot failed" : serr);
+                std::string pathArg = mcpimg::StripImageExt(params.value("path", std::string()));
+                std::filesystem::path outPath = McpScreenshotPath(pathArg, "mcp_screenshot.png");
+                std::filesystem::path jpgPath = outPath;
+                jpgPath.replace_extension(".jpg");
+                nlohmann::json files = nlohmann::json::object();
+                if (shotFmt.png && !shotShaped)
+                {
+                    if (!WriteBgraPng(outPath.wstring(), bgra.data(), sw, sh, serr))
+                        throw std::runtime_error(serr.empty() ? "png write failed" : serr);
+                }
+                if (shotFmt.png) files["png"] = outPath.string();
+                nlohmann::json base{{"path", shotFmt.png ? outPath.string() : jpgPath.string()},
+                                    {"files", files},
+                                    {"width", sw}, {"height", sh},
+                                    {"source", "sceneRT(pre-post)"},
+                                    {"renderScale", m_renderScale},
+                                    {"note", "ポストプロセス前のシーン RT（レンダー解像度）を切り出し・縮小して返す。最終画は source:\"final\"（screenshot_final と同じ）"}};
+                mcpibl::Arm(params.value("waitIblRebake", false), 0);
+                mcpibl::Append(*this, base);
+                mcpimg::Job job;
+                job.reply     = deferred;
+                job.bgra      = std::move(bgra);
+                job.srcW      = sw;
+                job.srcH      = sh;
+                job.params    = shotEnc;
+                job.baseReply = std::move(base);
+                if (shotFmt.png)  job.outputs.push_back({outPath.string(), false});
+                if (shotFmt.jpeg) job.outputs.push_back({jpgPath.string(), true});
+                mcpimg::Submit(std::move(job));
+                isDeferred = true;
+                return;
+            }
             // 直近フレームのシーン描画を PNG にして絶対パスを返す。AI 側はそのパスを画像として読む。
             // ★これは【ポスト前】の m_sceneRT。グレーディング/ブルーム/ビネット/TAA は写らない（§6 B5）。
             //   見た目を判断したいときは dx12_screenshot_final を使うこと。
@@ -297,7 +372,7 @@ void Application::RegisterMcpEditorMethods()
     // ★§6 B5 の根治。バックバッファ（ポスト適用後の最終画）のビューポート矩形を撮る。
     //   ImGui を描く前にコピーするのでエディタのパネルは写らない＝ゲームと同じ絵になる。
     //   1 フレーム描いてから撮るので遅延応答。
-    McpDefine("screenshot_final", "deterministic:bool,format:string,formats:any,gizmos:bool,height:int,path:string,settleFrames:int,waitIblRebake:bool,width:int", DX12E_MCP_HANDLER
+    McpDefine("screenshot_final", "crop:object,deterministic:bool,format:string,formats:any,gizmos:bool,height:int,maxEdge:any,path:string,quality:int,settleFrames:int,waitIblRebake:bool,width:int", DX12E_MCP_HANDLER
         {
             if (m_mcpFinalShot.reply.client != 0 || m_mcpFinalShot.pending || ((m_deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || m_deterministicFramesLeft > 0))   // FU-E-24: freeze_time の固定は撮影中ではない
                 throw McpError(McpErr::ModeConflict,
@@ -326,7 +401,7 @@ void Application::RegisterMcpEditorMethods()
                 {
                     m_mcpFinalShot = {};
                     throw McpError(McpErr::InvalidParam, oerr,
-                        "format は png|pfm|exr（formats:[..] で複数）/ width と height は両方指定（1 辺 16〜8192・総画素 8192x4096 まで。"
+                        "format は png|jpeg|pfm|exr（formats:[..] で複数）/ jpeg: quality 50..95 / maxEdge（png・jpeg のみ）は 16..16384 か \"std\"(1568) \"hi\"(2576) / crop は {x,y,w,h}（0..1）/ width と height は両方指定（1 辺 16〜8192・総画素 8192x4096 まで。"
                         "pfm/exr は 4096x4096 まで）/ 起動引数 --size WxH が既定");
                 }
             }
@@ -909,6 +984,16 @@ void Application::RegisterMcpEditorMethods()
             }
             m_mcpStepFramesLeft = n;
             m_mcpStepFramesRequested = n;
+            // BUG-52 / A13: 決定論ステップで進める時間は固定 dt × フレーム数ちょうど（実時間に依らない）。
+            //   応答側（Application.cpp）は float の積 usedDt*n（1/60*60 が 1.0000001 になる）を載せるので、ここで 1e-6 秒に丸めた
+            //   倍精度の値を相乗り（m_mcpStepExtra は応答の後勝ちで混ざる）させて、60 フレームで 1.0 s ちょうどにする。
+            if (deterministic)
+            {
+                const double fixedDt = static_cast<double>(m_gameClock.FixedDelta());
+                m_mcpStepExtra = nlohmann::json::object();
+                m_mcpStepExtra["simulatedSec"] = std::round(fixedDt * static_cast<double>(n) * 1.0e6) / 1.0e6;
+                m_mcpStepExtra["dtSource"]     = "fixed";
+            }
             m_mcpStepReply = deferred;
             isDeferred = true;
         });

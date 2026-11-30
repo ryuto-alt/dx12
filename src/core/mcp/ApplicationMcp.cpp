@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpImageEncode.h"
 #include "core/AppAccess.h"
 #include "core/SceneBackup.h"        // W05-02: 人の未保存の変更の退避 / settings 指紋の追跡
 #include "core/mcp/FleetGuard.h"   // ping / manifest 以外の method を「活動」に数える（--idle-exit）
@@ -654,8 +655,8 @@ bool Application::ReadbackSceneBgra(std::vector<u8>& outBgra, u32& outW, u32& ou
         { err = "readback alloc failed"; return false; }
     }
 
-    // 前フレームの GPU 完了を待ってから sceneRT(単一リソース＝内容確定)をコピー
-    m_commandQueue->WaitIdle();
+    // A13（AUD-12）: ここで GPU 全体の待ち（旧 GPU-wait-all）はしない。同じ直接キューは投入順に実行されるので、このコピーは直前までの描画の後に走る。
+    //   コマンドリストの再利用に要る待ちは BeginFrame が自分のフレームのフェンスだけで行う。
     auto* cmd = m_frameResources->BeginFrame(*m_commandQueue);
 
     const D3D12_RESOURCE_STATES prev = m_sceneRT->GetState();
@@ -686,8 +687,10 @@ bool Application::ReadbackSceneBgra(std::vector<u8>& outBgra, u32& outW, u32& ou
 
     if (FAILED(cmd->Close())) { m_frameResources->EndFrame(*m_commandQueue); err = "cmd close failed"; return false; }
     m_commandQueue->ExecuteCommandList(cmd);
-    m_commandQueue->WaitIdle();
     m_frameResources->EndFrame(*m_commandQueue);
+    // この同期 API（戻り値で画素を返す）は、コピーのフェンスの値までだけ待ってから Map する（全体の待ちではない）。
+    // 待たずに返せる非同期の経路は screenshot_final（FinishFinalScreenshot のフェンス監視）。
+    m_commandQueue->WaitForValue(m_commandQueue->GetLastSignaledValue());
 
     // R16G16B16A16_FLOAT(リニアHDR) → 表示変換 → BGRA8。
     //
@@ -813,7 +816,7 @@ bool Application::ReadbackSceneBgra(std::vector<u8>& outBgra, u32& outW, u32& ou
 //   省略 → CWD の defName（＝従来の挙動。dx12_engine.log と同じ場所へ上書き）
 //   相対 → CWD 基準 / 絶対 → そのまま。拡張子が .png でなければ足す。
 // ".." は弾く（ブリッジは localhost 専用だが、AI が誤って上位ディレクトリへ書くのを防ぐ）。
-static std::filesystem::path McpScreenshotPath(const std::string& rel, const char* defName)
+std::filesystem::path McpScreenshotPath(const std::string& rel, const char* defName)
 {
     namespace fs = std::filesystem;
     if (rel.empty()) return fs::absolute(defName);
@@ -946,26 +949,62 @@ void Application::CaptureFinalBackBufferRegion(ID3D12GraphicsCommandList* cmd, I
     m_mcpFinalShot.captured = true;
 }
 
+namespace
+{
+// A13（AUD-12）: 読み戻しを「待たない」ための状態。コピーを積んだフレームのフェンスの値を覚え、
+// 毎フレーム FinishFinalScreenshot の冒頭で GetCompletedValue() と比べる。達するまで Map しない。
+// Application.h（凍結）に欄を足さないので、ここ（この TU の無名の静的）に持つ。
+struct FinalShotFence
+{
+    bool active = false;
+    u64  value  = 0;
+};
+FinalShotFence g_finalShotFence;
+} // namespace
+
 void Application::FinishFinalScreenshot()
 {
-    if (!m_mcpFinalShot.captured) return;
-    m_mcpFinalShot.captured = false;
-    // hideCursor はこの 1 枚だけに効かせる。撮影はもう終わっているので、以降のどの出口（読み戻し失敗・
-    // パス不正・PNG 書き出し失敗・応答の取り消し）でも居座らないよう、入口で戻しておく。
-    if (m_mcpFinalShot.withImGui) vinput_gui::SetCursorHidden(false);
+    // 符号化ワーカーの出来上がり（screenshot_final / image_encode の遅延応答）をメインスレッドで返す。
+    AppAccess::PumpImageEncode(*this);
+
+    if (m_mcpFinalShot.captured)
+    {
+        m_mcpFinalShot.captured = false;
+        // hideCursor はこの 1 枚だけに効かせる。撮影はもう終わっているので、以降のどの出口（読み戻し失敗・
+        // パス不正・PNG 書き出し失敗・応答の取り消し）でも居座らないよう、入口で戻しておく。
+        if (m_mcpFinalShot.withImGui) vinput_gui::SetCursorHidden(false);
+        // 撮り終わったら通常の時間へ戻す。ただし freeze_time で固定している最中なら固定へ戻す（FU-E-24）。
+        m_deterministicCapture = AppAccess::FreezePinsRender(*this);
+        if (!m_mcpFinalShot.readback || m_mcpFinalShot.reply.client == 0)
+        {
+            m_mcpFinalShot.reply = {};
+            m_mcpFinalShot.readback.Reset();
+            return;
+        }
+        // コピーは Present と同じコマンドリストに積んである。Render() の EndFrame が Signal 済みなので、
+        // いまの最後のフェンス値がこのコピーを含む。全体の待ちはせず、その値に達するまで次のフレーム以降で見る。
+        // （待つあいだ m_mcpFinalShot.reply が立ったままなので、重なった撮影は従来どおり ModeConflict）
+        g_finalShotFence.active = true;
+        g_finalShotFence.value  = m_commandQueue->GetLastSignaledValue();
+    }
+    if (!g_finalShotFence.active) return;
+    if (!m_mcpFinalShot.readback || m_mcpFinalShot.reply.client == 0)   // 待っている間に撮影が中止された
+    {
+        g_finalShotFence.active = false;
+        return;
+    }
+    if (m_commandQueue->GetCompletedValue() < g_finalShotFence.value) return;   // まだ GPU が終わっていない（待たない）
+    g_finalShotFence.active = false;
+
     const bool wasDeterministic = m_mcpFinalShot.deterministic;
     const bool hidGizmos        = m_mcpFinalShot.hideGizmos;
-    // 撮り終わったら通常の時間へ戻す。ただし freeze_time で固定している最中なら固定へ戻す（FU-E-24）。
-    m_deterministicCapture = AppAccess::FreezePinsRender(*this);
-
     McpDeferred reply = m_mcpFinalShot.reply;
     m_mcpFinalShot.reply = {};
     auto readback = m_mcpFinalShot.readback;
     m_mcpFinalShot.readback.Reset();
-    if (!readback || reply.client == 0) return;
-
-    // コピーは Present と同じコマンドリストに積んである。読む前に GPU の完了を待つ。
-    m_commandQueue->WaitIdle();
+    // W2-A13: jpeg / maxEdge / crop の要求（無ければ旧の呼び出し＝従来の PNG のみ）。取り残しを作らないよう必ずここで取る。
+    mcpimg::ShotRequest sreq;
+    const bool hasReq = !m_mcpFinalShot.withImGui && mcpimg::TakeShotRequest(reply.client, reply.requestId, sreq);
 
     const u32 w = m_mcpFinalShot.w, h = m_mcpFinalShot.h, pitch = m_mcpFinalShot.rowPitch;
     // バックバッファは既に表示色（トーンマップ + ガンマ済み）。並びだけ BGRA へ揃える。
@@ -1002,12 +1041,13 @@ void Application::FinishFinalScreenshot()
     std::string err;
     std::filesystem::path outPath;
     // ★Q2: path の拡張子は .png / .pfm / .exr のどれでも受け、形式ごとに同じ基準名で書く（例: a/b.png + pfm → a/b.pfm）。
+    //   A13: .jpg / .jpeg も同じ（jpeg は a/b.jpg）。
     std::string pathArg = m_mcpFinalShot.path;
     {
         const std::filesystem::path pp(pathArg);
         std::string ext = pp.extension().string();
         for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (ext == ".pfm" || ext == ".exr") pathArg = (pp.parent_path() / pp.stem()).string();
+        if (ext == ".pfm" || ext == ".exr" || ext == ".jpg" || ext == ".jpeg") pathArg = (pp.parent_path() / pp.stem()).string();
     }
     try { outPath = McpScreenshotPath(pathArg,
         m_mcpFinalShot.withImGui ? "mcp_imgui_screenshot.png" : "mcp_screenshot_final.png"); }
@@ -1016,12 +1056,17 @@ void Application::FinishFinalScreenshot()
         FailMcp(m_mcpBridge.get(), reply, McpErr::InvalidParam, e.what());
         return;
     }
-    const bool q2Png = m_mcpFinalShot.withImGui || m_mcpFinalShot.wantPng;
-    if (q2Png && !WriteBgraPng(outPath.wstring(), bgra.data(), w, h, err))
+    // PNG を出すか。jpeg だけの要求は wantPng = true で来るが、PNG ファイルは作らない（sreq.fmt.png で区別）。
+    const bool wantJpeg = hasReq && sreq.fmt.jpeg;
+    const bool q2Png    = m_mcpFinalShot.withImGui || (hasReq ? sreq.fmt.png : m_mcpFinalShot.wantPng);
+    const bool shaped   = hasReq && sreq.params.HasShaping();   // 切り出し・縮小つきの PNG は WIC で作る
+    if (q2Png && !shaped && !WriteBgraPng(outPath.wstring(), bgra.data(), w, h, err))
     {
         FailMcp(m_mcpBridge.get(), reply, McpErr::Internal, err.empty() ? "png write failed" : err);
         return;
     }
+    std::filesystem::path jpgPath = outPath;
+    jpgPath.replace_extension(".jpg");
     // ---- Q2: 線形 HDR（トーンマップ前・露出前の float）----
     nlohmann::json q2Files = nlohmann::json::object();
     nlohmann::json q2Linear = nullptr;
@@ -1060,6 +1105,7 @@ void Application::FinishFinalScreenshot()
                     {"rowOrder", "top-to-bottom in memory; PFM is written bottom-up as the format requires"},
                     {"sameAsPathTracer", "same PFM/EXR writer as render_reference"}};
     }
+    if (wantJpeg && !q2Png) primaryPath = jpgPath.string();   // jpeg が主な出力（png が無い）
     if (m_mcpFinalShot.withImGui)
     {
         // dx12_imgui_screenshot: ImGui（パネル / ギズモ / 仮想カーソル）込みの最終画。
@@ -1090,6 +1136,21 @@ void Application::FinishFinalScreenshot()
                                 "エディタのパネル/ギズモは写らない。dx12_screenshot（ポスト前の "
                                 "m_sceneRT）とは別物なので、見た目の判断はこちらを使う"}};
     mcpibl::Append(*this, finalReply);   // W1-FU-E-30: IBL 待ちの欄（状態は lane-C の McpIblShot.h）
+    if (wantJpeg || shaped)
+    {
+        // W2-A13: 切り出し・縮小・JPEG はワーカースレッド 1 本で符号化し、出来上がりを PumpImageEncode が返す。
+        mcpimg::Job job;
+        job.reply     = reply;
+        job.bgra      = std::move(bgra);
+        job.srcW      = w;
+        job.srcH      = h;
+        job.params    = sreq.params;
+        job.baseReply = std::move(finalReply);
+        if (q2Png && shaped) job.outputs.push_back({outPath.string(), false});
+        if (wantJpeg)        job.outputs.push_back({jpgPath.string(), true});
+        mcpimg::Submit(std::move(job));
+        return;
+    }
     CompleteMcp(m_mcpBridge.get(), reply, finalReply);
 }
 

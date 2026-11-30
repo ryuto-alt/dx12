@@ -69,6 +69,8 @@ struct AppAccess
     // AV（W2 の副レーン）の宣言はここへ足す（lane-A ブロックの外・兄弟。入れ子にしない）。
     //   QueueImageEncode … 画像の符号化（PNG / JPEG など）を保留キューへ積み、フレーム境界の外で書き出して McpDeferred へ返す（A13）。
     static void QueueImageEncode(Application&, const McpDeferred&, const ImageEncodeOpts&);
+    //   PumpImageEncode  … ワーカーの符号化が終わったものを McpBridge へ返す（メインスレッド。FinishFinalScreenshot が毎フレーム呼ぶ）。
+    static void PumpImageEncode(Application&);
     // ==== lane-A:av end ====
 
     // ==== lane-B begin ====
