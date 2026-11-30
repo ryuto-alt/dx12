@@ -38,7 +38,9 @@
 //       "vfx": {                             VFX の予算。VfxSim / VfxDraw の行が VFX の ms の唯一の表現
 //                                            （全アップスケーラ列の rows と totalMs に自動で加わる。rows に集約行 "Vfx" を置くと赤）
 //         "rows": [ { "id": "VfxSim", "ms": 0.4, "leaves": ["vfxSim"], "leavesPending": true }, { "id": "VfxDraw", "leaves": ["vfxDraw"], ... } ],
-//         "emissionMultiplier": 1.0, "maxParticles": 20000, "peakMs": 2.3
+//         "emissionMultiplier": 1.0, "maxParticles": 20000, "peakMs": 2.3,
+//         "halfRes": true, "sortMax": 65536, "collision": true   任意（W2 RQ-M7。書くなら 3 つ揃える）。JSON の vfx と .inc（UNO_QP_VFX_EXT）へ出す。
+//                                            GpuTimer の葉は増やさない（コストは VfxSim / VfxDraw の行の内数）
 //       },
 //       "vram": { "capGb": 6.0, "marginGb": 0.6, "precheckGb": 6.5, "totalGb": 4.8 },
 //                                            capGb: 固定の上限。null なら固定上限なし（Cinematic = 予算 - marginGb）。
@@ -70,6 +72,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GATES = ["gate", "gateAfterW2BD", "record"];
+const VFX_EXT_KEYS = ["halfRes", "sortMax", "collision"];   // W2 RQ-M7（任意。書くなら 3 つ揃える）
 const COLUMNS = ["dlss", "taau", "taaNative"];
 const REQUIRED_PRESETS = ["epic_1080p60", "high_1080p60", "cinematic_1080p30"];
 const PRESET_ID_RE = /^[a-z][a-z0-9_]*$/;
@@ -173,6 +176,11 @@ export function validate(input) {
       if (!isNum(p.vfx.peakMs)) e(`${w}.vfx: peakMs`);
       for (const need of ["VfxSim", "VfxDraw"])
         if (!(Array.isArray(p.vfx.rows) ? p.vfx.rows : []).some((r) => r?.id === need)) e(`${w}.vfx: ${need} の行が必要`);
+      const ext = VFX_EXT_KEYS.filter((k) => p.vfx[k] !== undefined);
+      if (ext.length && ext.length !== VFX_EXT_KEYS.length) e(`${w}.vfx: ${VFX_EXT_KEYS.join(" / ")} は 3 つ揃えて書く（足りない: ${VFX_EXT_KEYS.filter((k) => !ext.includes(k)).join(", ")}）`);
+      if (p.vfx.halfRes !== undefined && typeof p.vfx.halfRes !== "boolean") e(`${w}.vfx.halfRes は true / false`);
+      if (p.vfx.collision !== undefined && typeof p.vfx.collision !== "boolean") e(`${w}.vfx.collision は true / false`);
+      if (p.vfx.sortMax !== undefined && (!Number.isInteger(p.vfx.sortMax) || p.vfx.sortMax <= 0)) e(`${w}.vfx.sortMax は正の整数`);
     } else e(`${w}: vfx が無い（VFX の行とアップスケーラの列は両方出力する）`);
     if (!p.vram) e(`${w}.vram`);
     else {
@@ -243,6 +251,7 @@ export function buildBudgetJson(pid, p) {
       emissionMultiplier: p.vfx.emissionMultiplier,
       maxParticles: p.vfx.maxParticles,
       peakMs: p.vfx.peakMs,
+      ...(p.vfx.halfRes !== undefined ? { halfRes: p.vfx.halfRes, sortMax: p.vfx.sortMax, collision: p.vfx.collision } : {}),
       rows: p.vfx.rows.map((r) => ({ id: r.id, ms: round4(r.ms), leaves: rowLeaves(r), leavesPending: !!r.leavesPending })),
     },
     vram: { capGb: p.vram.capGb, marginGb: p.vram.marginGb, precheckGb: p.vram.precheckGb, ...(p.vram.totalGb !== undefined ? { totalGb: p.vram.totalGb } : {}) },
@@ -270,6 +279,7 @@ export function buildInc(input) {
   L.push("//   UNO_QP_VRAM(preset, hasCap, capGb, marginGb, precheckGb)   hasCap=0 のとき capGb は無視（固定上限なし）。実効上限 = min(capGb, 予算 - marginGb)");
   L.push("//   UNO_QP_DEGRADE(preset, row, text)          行が予算を超えたときの縮退（行ごとに 1 つ。列をまたいで共通）");
   L.push("//   UNO_QP_EDITOR(preset, overlayGpuMs, vramGb)   エディタだけの上限（列の合計には入らない。editor の無いプリセットは出ない）");
+  L.push("//   UNO_QP_VFX_EXT(preset, halfRes, sortMax, collision)   VFX の構成（halfRes / collision は 0 / 1。vfx に書いたプリセットだけ出る）");
   const ifdef = (name, body) => { L.push(`#ifdef ${name}`); body(); L.push("#endif"); };
   const gateId = { gate: "Gate", gateAfterW2BD: "GateAfterW2BD", record: "Record" };
   const entries = Object.entries(input.presets);
@@ -324,6 +334,13 @@ export function buildInc(input) {
     ifdef("UNO_QP_EDITOR", () => {
       for (const [pid, p] of entries)
         if (p.editor) L.push(`UNO_QP_EDITOR(${cident(pid)}, ${num(p.editor.overlayGpuMs)}, ${num(p.editor.vramGb)})`);
+    });
+  }
+  if (entries.some(([, p]) => p.vfx?.halfRes !== undefined)) {
+    ifdef("UNO_QP_VFX_EXT", () => {
+      for (const [pid, p] of entries)
+        if (p.vfx.halfRes !== undefined)
+          L.push(`UNO_QP_VFX_EXT(${cident(pid)}, ${p.vfx.halfRes ? 1 : 0}, ${p.vfx.sortMax}, ${p.vfx.collision ? 1 : 0})`);
     });
   }
   return L.join("\n") + "\n";
@@ -413,6 +430,7 @@ export function exampleInput() {
     vfx: {
       rows: [R("VfxSim", 0.5, { leaves: ["vfxSim"], leavesPending: true }), R("VfxDraw", 0.8, { leaves: ["vfxDraw"], leavesPending: true })],
       emissionMultiplier: 1.0, maxParticles: 20000, peakMs: 2.3,
+      halfRes: label !== "Cinematic", sortMax: 65536, collision: true,
     },
     vram,
     cpu: { gameThreadP95Ms: 6.0, renderRecordP95Ms: 4.0, editorUiP95Ms: 1.5 },
@@ -500,6 +518,11 @@ function selfTest() {
   t("editor は列の合計に入らない", Math.abs(b.columns.dlss.totalMs - 7.35) < 0.0011 && !b.columns.dlss.rows.some((r) => r.id === "EditorOverlay"));
   t("inc に UNO_QP_EDITOR", /UNO_QP_EDITOR\(epic_1080p60, 0\.3, 0\.1\)/.test(inc));
   t("editor の無いプリセットは UNO_QP_EDITOR を出さない", !/#ifdef UNO_QP_EDITOR/.test(generate((() => { const c = structuredClone(ex); for (const p of Object.values(c.presets)) delete p.editor; return c; })()).get("inc")));
+  t("JSON の vfx に halfRes / sortMax / collision", b.vfx.halfRes === true && b.vfx.sortMax === 65536 && b.vfx.collision === true && JSON.parse(files.get("json:cinematic_1080p30")).vfx.halfRes === false);
+  t("inc に UNO_QP_VFX_EXT", /UNO_QP_VFX_EXT\(epic_1080p60, 1, 65536, 1\)/.test(inc) && /UNO_QP_VFX_EXT\(cinematic_1080p30, 0, 65536, 1\)/.test(inc));
+  t("vfx の拡張の欠けを検出", has(mut((p) => { delete p.vfx.sortMax; }), "3 つ揃えて"));
+  t("vfx.halfRes の型違いを検出", has(mut((p) => { p.vfx.halfRes = 1; }), "vfx.halfRes"));
+  t("vfx.sortMax の型違いを検出", has(mut((p) => { p.vfx.sortMax = 0.5; }), "vfx.sortMax"));
   t("editor.overlayGpuMs 欠落を検出", has(mut((p) => { delete p.editor.overlayGpuMs; }), "editor.overlayGpuMs"));
   t("editor.overlayLeaves の型違いを検出", has(mut((p) => { p.editor.overlayLeaves = []; }), "editor.overlayLeaves"));
   const lv = new Set(["depthPrepass", "hiZ", "clusterCull", "vgCull", "raytracing", "mainScene", "ddgi", "upscale", "editorOverlay"]);

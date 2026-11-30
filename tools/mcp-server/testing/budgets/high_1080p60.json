@@ -941,6 +941,9 @@
     "emissionMultiplier": 1,
     "maxParticles": 131072,
     "peakMs": 2.3,
+    "halfRes": true,
+    "sortMax": 65536,
+    "collision": true,
     "rows": [
       {
         "id": "VfxSim",

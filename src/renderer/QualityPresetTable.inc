@@ -10,6 +10,7 @@
 //   UNO_QP_VRAM(preset, hasCap, capGb, marginGb, precheckGb)   hasCap=0 のとき capGb は無視（固定上限なし）。実効上限 = min(capGb, 予算 - marginGb)
 //   UNO_QP_DEGRADE(preset, row, text)          行が予算を超えたときの縮退（行ごとに 1 つ。列をまたいで共通）
 //   UNO_QP_EDITOR(preset, overlayGpuMs, vramGb)   エディタだけの上限（列の合計には入らない。editor の無いプリセットは出ない）
+//   UNO_QP_VFX_EXT(preset, halfRes, sortMax, collision)   VFX の構成（halfRes / collision は 0 / 1。vfx に書いたプリセットだけ出る）
 #ifdef UNO_QP_PRESET
 UNO_QP_PRESET(epic_1080p60, "Epic", 60.0, 1920, 1080, 15.5, 16.6)
 UNO_QP_PRESET(high_1080p60, "High", 60.0, 1920, 1080, 15.5, 16.6)
@@ -504,4 +505,9 @@ UNO_QP_DEGRADE(cinematic_1080p30, Upscale, "DLAA をやめて DLSS Quality に�
 UNO_QP_EDITOR(epic_1080p60, 0.3, 0.1)
 UNO_QP_EDITOR(high_1080p60, 0.3, 0.1)
 UNO_QP_EDITOR(cinematic_1080p30, 0.3, 0.1)
+#endif
+#ifdef UNO_QP_VFX_EXT
+UNO_QP_VFX_EXT(epic_1080p60, 1, 65536, 1)
+UNO_QP_VFX_EXT(high_1080p60, 1, 65536, 1)
+UNO_QP_VFX_EXT(cinematic_1080p30, 0, 65536, 1)
 #endif

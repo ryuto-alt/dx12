@@ -333,7 +333,10 @@
         ],
         "emissionMultiplier": 1,
         "maxParticles": 131072,
-        "peakMs": 2.3
+        "peakMs": 2.3,
+        "halfRes": true,
+        "sortMax": 65536,
+        "collision": true
       },
       "vram": {
         "capGb": 6,
@@ -707,7 +710,10 @@
         ],
         "emissionMultiplier": 1,
         "maxParticles": 131072,
-        "peakMs": 2.3
+        "peakMs": 2.3,
+        "halfRes": true,
+        "sortMax": 65536,
+        "collision": true
       },
       "vram": {
         "capGb": 6,
@@ -1104,7 +1110,10 @@
         ],
         "emissionMultiplier": 1,
         "maxParticles": 131072,
-        "peakMs": 3.6999999999999997
+        "peakMs": 3.6999999999999997,
+        "halfRes": false,
+        "sortMax": 65536,
+        "collision": true
       },
       "vram": {
         "capGb": null,
