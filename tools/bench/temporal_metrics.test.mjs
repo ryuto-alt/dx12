@@ -9,7 +9,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { REPO_ROOT } from "./lib/engine.mjs";
 import { loadGoldenEntries } from "./lib/goldenStore.mjs";
-import { parseArgs, findPython, driveState, phaseManifest, phaseKind, runTrail, Rig, trailPosition, resolveEntry, scenePositions, loadScenarios, analyzeManifest, compareResults, energyCheck } from "./temporal_metrics.mjs";
+import { parseArgs, findPython, driveState, phaseManifest, phaseKind, runTrail, runRegionStd, stdRatio, Rig, trailPosition, resolveEntry, scenePositions, loadScenarios, analyzeManifest, compareResults, energyCheck } from "./temporal_metrics.mjs";
 
 const python = findPython(null);
 const hasNumpy = (() => { try { return spawnSync(python, ["-I", "-c", "import numpy"], { encoding: "utf8" }).status === 0; } catch { return false; } })();
@@ -200,4 +200,60 @@ test("runTrail: UnoFX は vfx_seek で時刻を固定してから出し、消す
   assert.deepEqual(seeks, ["Campfire:2", "Campfire:0"]);
   const iSeek2 = calls.findIndex(([k, a]) => k === "vfx_seek" && a.t === 2), iPlace = calls.findIndex(([k, a]) => k === "set_transform" && a.position[1] === 0.05);
   assert.ok(iSeek2 >= 0 && iPlace > iSeek2, "時刻を固定してから置く（撮る前に両方済む）");
+});
+
+test("editor_grid_horizon: 手順は region_std（baseline と mask あり）で、入口は lookdev_grid を借りる", () => {
+  const sp = loadScenarios().scenes.editor_grid_horizon;
+  const g = sp.phases.grid_horizon;
+  assert.equal(phaseKind("grid_horizon", g), "region_std");
+  assert.equal(g.frames, 32);
+  assert.ok(g.mask?.calls?.length && g.baseline?.calls?.length && g.camera?.position && g.camera?.target);
+  assert.equal(g.maxRatio, undefined, "判定の数値は手順に置かない");
+  const m = phaseManifest("grid_horizon", g, ["a"], { maskFile: "m.pfm" });
+  assert.equal(m.kind, "region_std"); assert.equal(m.maskFile, "m.pfm");
+  assert.equal(parseArgs(["--scene", "editor_grid_horizon", "--max-ratio", "0.5"]).maxRatio, 0.5);
+  assert.throws(() => parseArgs(["--max-ratio", "0"]));
+});
+
+test("stdRatio: 新/旧の比と合否（旧が 0 のとき）", () => {
+  const r = stdRatio({ meanStd: 0.001, rmsStd: 0.002 }, { meanStd: 0.004, rmsStd: 0.004 }, 0.5);
+  assert.equal(r.meanStd, 0.25); assert.equal(r.rmsStd, 0.5); assert.equal(r.pass, true);
+  assert.equal(stdRatio({ meanStd: 1, rmsStd: 1 }, { meanStd: 0, rmsStd: 0 }, 0.5).pass, false);
+  assert.equal(stdRatio({ meanStd: 0, rmsStd: 0 }, { meanStd: 0, rmsStd: 0 }).pass, undefined);
+});
+
+test("runRegionStd: 偽のエンジンで マスク撮影 → 新 → 戻す → baseline → 戻す の順、マスクは両方の manifest に入る", async () => {
+  const calls = [];
+  const eng = { call: async (m, a) => { calls.push(m === "set_viewport_prefs" ? `P:${JSON.stringify(a.grid)}` : m === "set_taa" ? "taa" : m); return {}; } };
+  const rig = new Rig(eng, { position: [0, 1, 0], target: [0, 1, 1] }, { dt: 1 / 60 }, ".", {});
+  rig.capture = async (tag, o = {}) => { calls.push(`C:${tag}:${o.gizmos}`); return `${tag}.pfm`; };
+  const sp = loadScenarios().scenes.editor_grid_horizon.phases.grid_horizon;
+  const p = { ...sp, frames: 2 };
+  const out = await runRegionStd(rig, "grid_horizon", p, () => ({ position: [0, 0, 0], target: [0, 0, 1] }), { warmupFrames: 1, settleFrames: 1 });
+  const caps = calls.filter((c) => c.startsWith("C:"));
+  assert.deepEqual(caps, ["C:grid_horizon_mask:true", "C:grid_horizon:true", "C:grid_horizon:true", "C:grid_horizon_baseline:true", "C:grid_horizon_baseline:true"]);
+  assert.ok(calls.indexOf('P:{"legacy":true}') > calls.lastIndexOf("C:grid_horizon:true"), "baseline の設定は新の撮影の後");
+  assert.equal(calls.at(-1), 'P:{"legacy":false}', "最後に旧のグリッドを戻す");
+  assert.deepEqual(Object.keys(out), ["grid_horizon", "grid_horizon_baseline"]);
+  assert.equal(out.grid_horizon.maskFile, "grid_horizon_mask.pfm"); assert.equal(out.grid_horizon_baseline.maskFile, "grid_horizon_mask.pfm");
+  assert.equal(out.grid_horizon_baseline.kind, "region_std");
+});
+
+test("Python: region_std（マスク内の標準偏差）と --ratio の CLI、2 回の差は 0", { skip: !hasNumpy && "numpy が無い" }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tm-rs-"));
+  try {
+    const W = 64, H = 48;
+    const mask = writePfm(path.join(dir, "mask.pfm"), W, H, (x, y) => (y === 24 ? 5 : 0));
+    const mk = (tag, amp) => Array.from({ length: 10 }, (_, i) => writePfm(path.join(dir, `${tag}${i}.pfm`), W, H, (x, y) => (y === 24 ? 1 + amp * (((x * 7 + i * 13) % 5) - 2) / 2 : 0.2)));
+    const man = (files) => ({ exposure: 1, phases: { g: phaseManifest("g", { kind: "region_std", region: [0, 0, 1, 1] }, files, { maskFile: mask }) } });
+    const a = analyzeManifest(python, man(mk("n", 0.1)), dir);
+    const b = analyzeManifest(python, man(mk("o", 0.6)), dir);
+    assert.equal(a.g.pixels, W); assert.ok(a.g.meanStd > 0 && a.g.meanStd < b.g.meanStd);
+    assert.equal(compareResults(python, a, analyzeManifest(python, man(mk("n", 0.1)), dir), dir).maxRelDiff, 0);
+    fs.writeFileSync(path.join(dir, "a.json"), JSON.stringify(a)); fs.writeFileSync(path.join(dir, "b.json"), JSON.stringify(b));
+    const r = spawnSync(python, ["-I", path.join(REPO_ROOT, "tools", "bench", "temporal_metrics.py"), "--ratio", path.join(dir, "a.json"), path.join(dir, "b.json"), "--max-ratio", "0.5"], { encoding: "utf8", env: { ...process.env, PYTHONUTF8: "1" } });
+    assert.equal(r.status, 0, r.stderr);
+    const j = JSON.parse(r.stdout);
+    assert.ok(j.ratio.g.meanStd < 0.5 && j.ratio.g.pass === true);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
