@@ -40,14 +40,13 @@ const captureParams = () => ({
 //   これも都度作るファクトリ(zod インスタンスの共有で JSON Schema が $ref に畳まれるのを避ける)。
 const shrinkParams = () => ({
   quality: z.number().int().min(50).max(95).optional().describe(
-    "JPEG の品質(50..95、既定 85)。format:\"jpeg\" のときだけ効く。"),
+    "JPEG の品質 50..95(既定 85)。format:\"jpeg\" のときだけ効く。"),
   maxEdge: z.union([z.number().int().min(16).max(16384), z.enum(["std", "hi"])]).optional().describe(
-    "返す画像の長辺の上限 px(16..16384)か \"std\"(1568。AI が読むのに十分で軽い) / \"hi\"(2576)。切り出し(crop)の後に掛け、拡大はしない。"
-    + "png / jpeg のときだけ(pfm / exr に付けると E_INVALID_PARAM)。★画像をそのまま返すとトークンを食うので、見るだけなら format:\"jpeg\" + maxEdge:\"std\" が既定の選び方。"),
+    "長辺の上限 px(16..16384)か \"std\"(1568) / \"hi\"(2576)。拡大しない。★見るだけなら format:\"jpeg\" + maxEdge:\"std\"。"),
   crop: z.object({
     x: z.number().min(0).max(1), y: z.number().min(0).max(1), w: z.number().min(0).max(1), h: z.number().min(0).max(1),
   }).optional().describe(
-    "撮った画像の一部だけ返す {x,y,w,h}。元画像に対する 0〜1 の比(左上が原点)。細部の確認用。縮小(maxEdge)より先に掛かる。"),
+    "切り出し {x,y,w,h}(0..1 の比。左上原点)。maxEdge の前。"),
 });
 
 /** 撮影結果の画像ブロック + メタ。エンジンの mime(jpeg のとき image/jpeg)で mimeType を決め、縮小の結果(encodedW 等)を meta に載せる。 */
@@ -71,14 +70,14 @@ function shotImageResult(shot: any, meta: Record<string, unknown>): ToolResult |
 //   都度作る(captureParams と同じ理由: zod インスタンスの共有で JSON Schema が $ref に畳まれるのを避ける)。
 const finalOnlyParams = () => ({
   format: z.enum(["png", "jpeg", "pfm", "exr"]).optional().describe(
-    "出力形式。png(既定。表示色の 8bit。従来どおり画像で返る) / jpeg(軽い。quality / maxEdge / crop と組む。画像は image/jpeg で返り、結果に mime / encodedW / encodedH / bytes / scale が付く) / pfm / exr(★ポスト前の線形 float。トーンマップ前・露出前のシーン参照 Rec.709 RGB。"
+    "出力形式。png(既定。表示色の 8bit。従来どおり画像で返る) / jpeg(image/jpeg で返る) / pfm / exr(★ポスト前の線形 float。トーンマップ前・露出前のシーン参照 Rec.709 RGB。"
     + "パストレーサー dx12_render_reference の PFM/EXR と同じ規約で、tools/parity(FLIP-HDR)がそのまま読める。"
     + "物理ライティング単位(lightingUnits:1)ならシーン値は nit)。pfm/exr のときは画像ブロックではなく JSON(files に形式ごとのパス)で返る。"
     + "path の拡張子は無視され、形式ごとに同じ基準名で書く(a.png → a.pfm)。"),
   formats: z.array(z.enum(["png", "jpeg", "pfm", "exr"])).optional().describe(
     "複数形式を同じフレームで撮る(例 [\"png\",\"pfm\"])。png を含めれば画像ブロックも返る。format と併用可。"),
   width: z.number().int().optional().describe(
-    "任意解像度のオフスクリーン出力の幅(height と両方指定)。エディタ/ウィンドウ/16:9 レターボックスと無関係に、シーン系 RT をこのサイズで作って描き出す(撮影後に元へ戻る)。"
+    "任意解像度のオフスクリーン出力の幅(height と両方指定)。シーン系 RT をこのサイズで作って描き出す(撮影後に元へ戻る)。"
     + "1 辺 16〜8192・総画素 8192x4096 まで(pfm/exr は 4096x4096 まで)。GPU メモリ不足は撮影前にエラー。"
     + "エディタのアイコン・ゲーム内 UI 画像・画面全体のカスタムシェーダーは写らない。deterministic:true と併用でき、同じ設定なら同じ画素になる。起動引数 --size WxH が既定。"),
   height: z.number().int().optional().describe("任意解像度のオフスクリーン出力の高さ(width と両方指定)。"),
@@ -99,11 +98,11 @@ regRaw(
     inputSchema: {
       ...captureParams(),
       format: z.enum(["png", "jpeg"]).optional().describe(
-        "出力形式。png(既定。原寸) / jpeg(軽い。画像は image/jpeg で返る)。pfm / exr は dx12_screenshot_final。"),
+        "出力形式。png(既定) / jpeg(image/jpeg で返る)。pfm / exr は dx12_screenshot_final。"),
       formats: z.array(z.enum(["png", "jpeg"])).optional().describe(
-        "複数形式を同じ撮影で書く(例 [\"png\",\"jpeg\"])。format と併用可。返る画像は jpeg を含めば jpeg が主。"),
+        "複数形式を同じフレームで撮る。jpeg を含めば jpeg を返す。"),
       source: z.enum(["scene", "final"]).optional().describe(
-        "撮る元。scene(既定。ポスト前のシーン RT。従来どおり) / final(ポスト後の最終画 = dx12_screenshot_final と同じ経路)。"),
+        "scene(既定。ポスト前のシーン RT) / final(ポスト後。dx12_screenshot_final と同じ経路)。"),
       ...shrinkParams(),
     },
     annotations: { title: "スクリーンショット(ポスト前)", openWorldHint: false, readOnlyHint: true },

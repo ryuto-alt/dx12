@@ -1,7 +1,7 @@
 {
  "_doc": "旧 220 ツールの tools/list を固定したスナップショット(scripts/gen_legacy_snapshot.mjs で生成/--check で検査)。sha256 は M0 時点の tools/list の 1 ツール分の JSON.stringify(legacy モードと完全一致)。semSha256 は outputSchema と M3 が足した destructiveHint を外した『意味的な同一性』のハッシュ(full / core 面の旧ツールはこちらで比較)。outputSchemaBytes は M3 で削った outputSchema の JSON バイト数。",
  "count": 220,
- "totalBytes": 433289,
+ "totalBytes": 433730,
  "outputSchemaBytesTotal": 61509,
  "tools": [
   {
@@ -2560,8 +2560,8 @@
   },
   {
    "name": "dx12_screenshot",
-   "sha256": "0d0c1d69cd44a1e9cd009eff3cec075886e92d1f933dc79d27f5b05eaaed1309",
-   "semSha256": "0d0c1d69cd44a1e9cd009eff3cec075886e92d1f933dc79d27f5b05eaaed1309",
+   "sha256": "f65acb6d4d347a84212182c9a3b83b3d8fcfe26288c9f1b62f29c19d8f7a120b",
+   "semSha256": "f65acb6d4d347a84212182c9a3b83b3d8fcfe26288c9f1b62f29c19d8f7a120b",
    "outputSchemaBytes": 0,
    "argKeys": [
     "path",
@@ -2569,12 +2569,12 @@
     "settleFrames",
     "gizmos",
     "waitIblRebake",
-    "quality",
-    "maxEdge",
-    "crop",
     "format",
     "formats",
-    "source"
+    "source",
+    "quality",
+    "maxEdge",
+    "crop"
    ],
    "annotations": {
     "title": "スクリーンショット(ポスト前)",
@@ -2584,8 +2584,8 @@
   },
   {
    "name": "dx12_screenshot_final",
-   "sha256": "50ea813368a35519aafa1d69cd0b4b44364811664ecca6dbc4c6fad21792662b",
-   "semSha256": "50ea813368a35519aafa1d69cd0b4b44364811664ecca6dbc4c6fad21792662b",
+   "sha256": "01951c4cf66e3c102973b2e7394316c8009ab9196f72ddec6d479b094389acaa",
+   "semSha256": "01951c4cf66e3c102973b2e7394316c8009ab9196f72ddec6d479b094389acaa",
    "outputSchemaBytes": 0,
    "argKeys": [
     "path",
@@ -2593,13 +2593,13 @@
     "settleFrames",
     "gizmos",
     "waitIblRebake",
-    "quality",
-    "maxEdge",
-    "crop",
     "format",
     "formats",
     "width",
-    "height"
+    "height",
+    "quality",
+    "maxEdge",
+    "crop"
    ],
    "annotations": {
     "title": "最終画スクリーンショット(ポスト後)",
