@@ -265,3 +265,48 @@ def test_region_std_ratio_and_run_manifest(tmp_path):
     assert tm.compare(new, again)["maxRelDiff"] == 0.0
     with pytest.raises(ValueError):
         tm.ratio_metrics({"x": {"a": 1}}, {"y": {"a": 1}})
+
+
+def write_png(path, a8, filt=0):
+    """8bit RGB の PNG を書く（filt: 0=None 1=Sub 2=Up。デコーダのフィルタを通すため）。"""
+    import struct
+    import zlib
+    a8 = np.asarray(a8, dtype=np.uint8)
+    if a8.ndim == 2:
+        a8 = np.stack([a8] * 3, axis=-1)
+    h, w, _ = a8.shape
+    rows, prev = [], np.zeros(w * 3, np.int32)
+    for y in range(h):
+        cur = a8[y].reshape(-1).astype(np.int32)
+        if filt == 1:
+            f = cur.copy(); f[3:] = (cur[3:] - cur[:-3]) & 255
+        elif filt == 2:
+            f = (cur - prev) & 255
+        else:
+            f = cur
+        rows.append(bytes([filt]) + f.astype(np.uint8).tobytes())
+        prev = cur
+    def chunk(t, d):
+        c = struct.pack(">I", len(d)) + t + d
+        return c + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
+    Path(path).write_bytes(png)
+    return str(path)
+
+
+def test_region_std_png_measures_post_overlay_values(tmp_path):
+    # PNG = overlay 後の表示値。マスクは白（255）の線の行だけ。PFM と違い squash は掛けない
+    m = np.zeros((H, W), np.uint8); m[24, :] = 255
+    mask = write_png(tmp_path / "mask.png", m, filt=1)
+    def series(tag, amp, filt):
+        out = []
+        for i in range(8):
+            f = np.full((H, W), 40, np.uint8)
+            f[24, :] = 200 + (amp if i % 2 else -amp)
+            out.append(write_png(tmp_path / f"{tag}{i}.png", f, filt=filt))
+        return out
+    a = tm.region_std_metrics(series("a", 5, 2), None, 1.0, mask, 0.25)
+    b = tm.region_std_metrics(series("b", 40, 0), None, 1.0, mask, 0.25)
+    assert a["pixels"] == W and b["pixels"] == W
+    assert a["meanStd"] == pytest.approx(5 / 255, rel=1e-4) and b["meanStd"] == pytest.approx(40 / 255, rel=1e-4)
+    assert a["meanLevel"] == pytest.approx(200 / 255, rel=1e-4)

@@ -226,16 +226,16 @@ test("runRegionStd: 偽のエンジンで マスク撮影 → 新 → 戻す →
   const calls = [];
   const eng = { call: async (m, a) => { calls.push(m === "set_viewport_prefs" ? `P:${JSON.stringify(a.grid)}` : m === "set_taa" ? "taa" : m); return {}; } };
   const rig = new Rig(eng, { position: [0, 1, 0], target: [0, 1, 1] }, { dt: 1 / 60 }, ".", {});
-  rig.capture = async (tag, o = {}) => { calls.push(`C:${tag}:${o.gizmos}`); return `${tag}.pfm`; };
+  rig.capture = async (tag, o = {}) => { calls.push(`C:${tag}:${o.gizmos}:${o.format}`); return `${tag}.png`; };
   const sp = loadScenarios().scenes.editor_grid_horizon.phases.grid_horizon;
   const p = { ...sp, frames: 2 };
   const out = await runRegionStd(rig, "grid_horizon", p, () => ({ position: [0, 0, 0], target: [0, 0, 1] }), { warmupFrames: 1, settleFrames: 1 });
   const caps = calls.filter((c) => c.startsWith("C:"));
-  assert.deepEqual(caps, ["C:grid_horizon_mask:true", "C:grid_horizon:true", "C:grid_horizon:true", "C:grid_horizon_baseline:true", "C:grid_horizon_baseline:true"]);
-  assert.ok(calls.indexOf('P:{"legacy":true}') > calls.lastIndexOf("C:grid_horizon:true"), "baseline の設定は新の撮影の後");
+  assert.deepEqual(caps, ["C:grid_horizon_mask:true:png", "C:grid_horizon:true:png", "C:grid_horizon:true:png", "C:grid_horizon_baseline:true:png", "C:grid_horizon_baseline:true:png"]);
+  assert.ok(calls.indexOf('P:{"legacy":true}') > calls.lastIndexOf("C:grid_horizon:true:png"), "baseline の設定は新の撮影の後");
   assert.equal(calls.at(-1), 'P:{"legacy":false}', "最後に旧のグリッドを戻す");
   assert.deepEqual(Object.keys(out), ["grid_horizon", "grid_horizon_baseline"]);
-  assert.equal(out.grid_horizon.maskFile, "grid_horizon_mask.pfm"); assert.equal(out.grid_horizon_baseline.maskFile, "grid_horizon_mask.pfm");
+  assert.equal(out.grid_horizon.maskFile, "grid_horizon_mask.png"); assert.equal(out.grid_horizon_baseline.maskFile, "grid_horizon_mask.png");
   assert.equal(out.grid_horizon_baseline.kind, "region_std");
 });
 

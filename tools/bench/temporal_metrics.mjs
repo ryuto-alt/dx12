@@ -168,16 +168,18 @@ export class Rig {
     }
   }
   /** 1 フレーム進めたそのフレームを PFM で撮る（2 本を続けて送る）。 */
-  async capture(tag, { resetParticles = false, gizmos = false } = {}) {
+  async capture(tag, { resetParticles = false, gizmos = false, format = "pfm" } = {}) {
     const file = path.join(this.outDir, `${tag}_${String(this.n++).padStart(3, "0")}.png`);
     const sa = { frames: 1, deterministic: true, dt: this.dt, hold: true };
     if (resetParticles) sa.reset_particles = true;
     const p1 = this.eng.call("step_frames", sa, 300_000);
-    const p2 = this.eng.call("screenshot_final", { format: "pfm", gizmos, path: file }, 300_000);
+    // format "png" = post・エディタ overlay 後の表示値（新グリッドと maskOnly が入るのはここだけ。PFM はトーンマップ前で overlay が入らない）
+    const sa2 = format === "png" ? { gizmos, path: file } : { format: "pfm", gizmos, path: file };
+    const p2 = this.eng.call("screenshot_final", sa2, 300_000);
     const [, r] = await Promise.all([p1, p2]);
-    const pfm = r.files?.pfm ?? r.path;
-    if (!pfm || !fs.existsSync(pfm)) throw new Error(`PFM が書かれていない: ${JSON.stringify(r).slice(0, 200)}`);
-    return pfm;
+    const out = format === "png" ? (r.path ?? file) : (r.files?.pfm ?? r.path);
+    if (!out || !fs.existsSync(out)) throw new Error(`${format.toUpperCase()} が書かれていない: ${JSON.stringify(r).slice(0, 200)}`);
+    return out;
   }
 }
 
@@ -291,14 +293,14 @@ export async function runRegionStd(rig, name, p, camOf, common) {
   if (p.mask) {
     await applyCalls(rig, p.mask.calls);
     await settle();
-    maskFile = await rig.capture(`${name}_mask`, { gizmos });
+    maskFile = await rig.capture(`${name}_mask`, { gizmos, format: "png" });
     await applyCalls(rig, p.mask.restoreCalls);
   }
   const series = async (tag, calls) => {
     await applyCalls(rig, calls);
     await settle();
     const files = [];
-    for (let k = 0; k < p.frames; k++) files.push(await rig.capture(tag, { gizmos }));
+    for (let k = 0; k < p.frames; k++) files.push(await rig.capture(tag, { gizmos, format: "png" }));
     return files;
   };
   const extra = maskFile ? { maskFile, maskThreshold: p.maskThreshold ?? 0.25 } : {};

@@ -71,6 +71,65 @@ def read_pfm(path) -> np.ndarray:
     return np.nan_to_num(a, nan=0.0, posinf=65504.0, neginf=0.0)
 
 
+def read_png(path) -> np.ndarray:
+    """PNG（8bit・非インターレース・グレー / RGB / RGBA）→ float32 HxWx3（0..1、表示値のまま）。外部ライブラリ無し。"""
+    import struct
+    import zlib
+    raw = Path(path).read_bytes()
+    if raw[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError(f"PNG ではない: {path}")
+    pos, idat, w = 8, b"", 0
+    h = ct = bd = il = 0
+    while pos < len(raw):
+        n, typ = struct.unpack(">I4s", raw[pos:pos + 8])
+        body = raw[pos + 8:pos + 8 + n]
+        pos += 12 + n
+        if typ == b"IHDR":
+            w, h, bd, ct, _, _, il = struct.unpack(">IIBBBBB", body)
+        elif typ == b"IDAT":
+            idat += body
+    if bd != 8 or il != 0 or ct not in (0, 2, 6):
+        raise ValueError(f"未対応の PNG（8bit・非インターレースのグレー / RGB / RGBA のみ）: {path}")
+    ch = {0: 1, 2: 3, 6: 4}[ct]
+    stride = w * ch
+    data = zlib.decompress(idat)
+    img = np.zeros((h, stride), dtype=np.uint8)
+    prev = np.zeros(stride, dtype=np.int32)
+    p = 0
+    for y in range(h):
+        ft = data[p]
+        line = np.frombuffer(data, dtype=np.uint8, count=stride, offset=p + 1).astype(np.int32)
+        p += 1 + stride
+        if ft == 0:
+            cur = line
+        elif ft == 2:
+            cur = (line + prev) & 255
+        else:
+            cur = line.copy()
+            for i in range(stride):
+                a = cur[i - ch] if i >= ch else 0
+                b = prev[i]
+                c = prev[i - ch] if i >= ch else 0
+                if ft == 1:
+                    pr = a
+                elif ft == 3:
+                    pr = (a + b) >> 1
+                else:
+                    pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                    pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                cur[i] = (cur[i] + pr) & 255
+        img[y] = cur
+        prev = cur
+    a = img.reshape(h, w, ch).astype(np.float32) / 255.0
+    if ch == 1:
+        a = np.repeat(a, 3, axis=2)
+    return a[:, :, :3]
+
+
+def read_any(path) -> np.ndarray:
+    return read_png(path) if str(path).lower().endswith(".png") else read_pfm(path)
+
+
 def luma(rgb: np.ndarray) -> np.ndarray:
     return (0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]).astype(np.float64)
 
@@ -147,16 +206,22 @@ def region_std_metrics(files, region, exposure=1.0, mask_file=None, mask_thresho
     """領域（と、あれば線のマスク）の、畳んだ輝度の時間標準偏差。flicker と同じ量だが、マスクで対象の画素に絞れ、面全体の明滅（regionMeanStd）と RMS も出す。"""
     if len(files) < 3:
         raise ValueError("region_std は 3 枚以上要る")
-    lin = _load(files)
-    m = region_mask(lin.shape[1:], region)
+    ldr = str(files[0]).lower().endswith(".png")   # PNG = post・overlay 後の表示値（新グリッドはここで初めて入る）。PFM = トーンマップ前（squash で畳む）
+    frames = [luma(read_any(f)) for f in files]
+    shape = frames[0].shape
+    for f, fr in zip(files, frames):
+        if fr.shape != shape:
+            raise ValueError(f"フレームの大きさが揃っていない: {f}")
+    fold = (lambda v: v) if ldr else (lambda v: squash(v, exposure))
+    m = region_mask(shape, region)
     if mask_file:
-        mk = squash(luma(read_pfm(mask_file)), exposure)
-        if mk.shape != lin.shape[1:]:
+        mk = fold(luma(read_any(mask_file)))
+        if mk.shape != shape:
             raise ValueError(f"マスクの大きさがフレームと違う: {mask_file}")
         m = m & (mk > mask_threshold)
         if not m.any():
             raise ValueError("マスクが領域と重ならない（線の画素が 0。region かカメラを見直す）")
-    t = squash(lin, exposure)[:, m]
+    t = fold(np.stack(frames))[:, m]
     std = t.std(axis=0)
     out = {
         "frames": len(files), "pixels": int(m.sum()),
