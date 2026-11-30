@@ -5992,7 +5992,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             if (csmCacheW)
             {
                 const ShadowPcssSettings& pcsC6 = m_scene->GetShadowPcssSettings();
-                csmCacheW->SetDynamicSkipsStatic(epiccsm::StaticLayerReceives(epicSt != nullptr && pcsC6.epicDynamicCsm && epicSt->sceneV2, pcsC6.staticCacheMode, csmCacheW->Mode(), csmCacheW->Created())
+                csmCacheW->SetDynamicSkipsStatic(epiccsm::StaticLayerReceives(epicSt != nullptr && pcsC6.epicDynamicCsm && AppAccess::EpicCsmSceneV2(), pcsC6.staticCacheMode, csmCacheW->Mode(), csmCacheW->Created())
                                                  && !m_water && !m_scene->GetVolumetricFogSettings().enabled);
             }
             if (csmCacheW && csmCacheW->DynamicSkipsStatic()) csmCacheW->Override().filter = CsmStaticCache::PassOverride::Filter::ExcludeStatic;
@@ -8109,7 +8109,7 @@ void Application::FillSceneFrameConstants(FrameConstants& fc, const RenderFrameC
             w1 = {}; inf = {};
             const CsmStaticCache* const sc = (m_backendExt && m_backendExt->csmCache) ? m_backendExt->csmCache.get() : nullptr;
             const CsmStaticView* const sv = sc ? sc->View() : nullptr;
-            const bool sceneV2 = m_backendExt && m_backendExt->epicCsm.active && m_backendExt->epicCsm.sceneV2;
+            const bool sceneV2 = m_backendExt && m_backendExt->epicCsm.active && AppAccess::EpicCsmSceneV2();
             if (sv && sv->viewProj && sc->ZSpan() > 0.0f && m_scene && m_scene->GetShadowsEnabled() && !m_shadowMapDirty &&
                 epiccsm::StaticLayerReceives(epicRecv && sceneV2, pcs.staticCacheMode, sc->Mode(), sc->Created()))
             {

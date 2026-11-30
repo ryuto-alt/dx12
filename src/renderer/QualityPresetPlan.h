@@ -52,6 +52,7 @@ struct QualityPlan
 
     // ---- シェーディングと影 ----
     u8   shadingRevision = 1;             // 1 = V1（従来）/ 2 = UNO_SHADING_V2
+    bool keepShadingRevision = false;     // W2-C6: true = シーンの shadingRevision を書き換えない（High: V2 のシーンは V2 のまま静的層が効き、V1 のシーンは旧経路のまま）。shadingRevision は名目値
     bool pcss            = false;         // ShadowPcssSettings::enabled
     bool epicDynamicCsm  = false;         // Epic の動的 CSM（2048 D16 x3 + pancaking）
     bool contactShadow   = false;
@@ -144,6 +145,7 @@ inline QualityPlan BuildQualityPlan(QualityPresetId id, QualityCaps caps)
         p.upscaler = caps.dlss ? QualityUpscaler::Dlss : QualityUpscaler::Taa;
         p.pcss = true; p.contactShadow = true; p.ssao = true; p.ssr = true;
         p.epicDynamicCsm = true; p.staticCacheMode = 2;
+        p.keepShadingRevision = true;   // High を選んでも V2 のシーンを V1 へ戻さない（静的層の経路は V2 のシーンだけ）
         p.ddgi = caps.dxr;
         break;
     case QualityPresetId::Epic:

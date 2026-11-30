@@ -37,7 +37,6 @@ struct EpicCsmState
     bool  dirty = false;       // シェーダの再読込みなどで作り直しが要る
     bool  buildFailed = false; // PSO を作れなかった（dirty になるまで再試行しない）
     bool  pancake = true;      // PSO を作ったときの pancaking（DepthClip=FALSE と、カリングから near 面を外す）
-    bool  sceneV2 = false;     // W2-C6: 今フレーム、適用済みの状態が全面 V2（UpdateEpicCsm が毎フレーム書く。静的層を主の影として読んでよいか）
     std::unique_ptr<PipelineState> stat, inst, skin;            // 静的 / インスタンシング / スキンド
     std::unique_ptr<PipelineState> maskStat, maskInst, maskSkin; // MASK 版
 };

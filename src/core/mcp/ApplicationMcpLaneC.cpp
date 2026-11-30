@@ -62,6 +62,7 @@ nlohmann::json QualityPlanJson(const QualityPlan& p, bool matchesScene)
     j["upscaler"]    = UpscalerName(p.upscaler);
     if (p.upscaler == QualityUpscaler::Dlss) j["dlssQuality"] = upscale::QualityName(upscale::ClampQuality(p.dlssQuality));
     j["shadingRevision"] = p.shadingRevision;
+    if (p.keepShadingRevision) j["keepShadingRevision"] = true;   // W2-C6: High はシーンの値を保つ（他のプリセットは従来の返り値のまま）
     j["shadows"]     = { {"pcss", p.pcss}, {"dynamicCsm", p.epicDynamicCsm}, {"rtSun", p.rtShadow}, {"contact", p.contactShadow} };
     if (p.staticCacheMode != 0) j["shadows"]["staticCacheMode"] = p.staticCacheMode;   // W2-C6: 0 のプリセットは従来の返り値のまま
     j["gi"]          = { {"ddgi", p.ddgi}, {"ssgi", p.ssgi}, {"ssao", p.ssao} };
