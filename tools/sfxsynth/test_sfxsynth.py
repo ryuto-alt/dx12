@@ -84,7 +84,8 @@ def test_lufs_m_matches_table(doc):
     for cid, kind, path, gain, target in _all_assets(doc):
         _, _, _, x = _load(path)
         lm = S.momentary_max(x, S.SR) + gain
-        assert abs(lm - target) <= 0.5, f"{cid} {kind}: {lm:.2f} vs {target}"
+        if kind == "main":   # Reduce Motion 版は目標に合わせず、通常版と同じ再生音量（下のテスト）
+            assert abs(lm - target) <= 0.5, f"{cid} {kind}: {lm:.2f} vs {target}"
         assert gain < 0.0, f"{cid} {kind}: gain {gain} が頭打ち"
     # 表そのものが群の規則どおり（A -30 / B -34 / C -40、連打される音は下げる）
     for cid, c in doc["cues"].items():
@@ -162,6 +163,19 @@ def test_reduce_motion_variants_drop_sweep(doc):
         nos = S.normalize(C.render(cue, rm=True), -1.0)
         assert np.abs(np.round(nos * 32767) / 32768.0 - r).max() < 1e-4
         assert np.abs(full - nos).max() > 0.01
+
+
+def test_reduce_motion_keeps_playback_level(doc):
+    """スイープ層以外は、通常版と Reduce Motion 版で再生音量が同じ（±0.1 dB）。素材の正規化係数を gainDb で打ち消す。"""
+    for cid in ("palette.open", "play.start", "play.stop"):
+        c = doc["cues"][cid]
+        cue = C.BY_ID[cid]
+        raw_m = np.abs(C.render(cue)).max()
+        raw_r = np.abs(C.render(cue, rm=True)).max()
+        eff_main = c["gainDb"] - 20 * np.log10(raw_m)        # 生の合成波形に掛かる実効ゲイン（dB）
+        eff_rm = c["rm"]["gainDb"] - 20 * np.log10(raw_r)
+        assert abs(eff_main - eff_rm) <= 0.1, f"{cid}: {eff_main:.2f} vs {eff_rm:.2f}"
+        assert c["rm"]["gainDb"] <= c["gainDb"] + 0.1
 
 
 def test_total_size(doc):

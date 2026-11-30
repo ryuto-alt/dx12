@@ -214,8 +214,8 @@
    "sync": "暗幕とパレット本体のフェード開始（paletteIn と同じ長さのスイープ）",
    "rm": {
     "file": "ui/palette.open_rm.wav",
-    "gainDb": -2.7,
-    "lufsM": -34.0,
+    "gainDb": -18.1,
+    "lufsM": -49.4,
     "bodyMs": 4.0
    }
   },
@@ -327,8 +327,8 @@
    "sync": "再生ボタンが黄に変わるフレーム",
    "rm": {
     "file": "ui/play.start_rm.wav",
-    "gainDb": -15.8,
-    "lufsM": -30.0,
+    "gainDb": -15.9,
+    "lufsM": -30.1,
     "bodyMs": 202.0
    }
   },
@@ -402,8 +402,8 @@
    "sync": "枠がトンボへ縮み始めるフレーム",
    "rm": {
     "file": "ui/play.stop_rm.wav",
-    "gainDb": -14.4,
-    "lufsM": -30.0,
+    "gainDb": -14.5,
+    "lufsM": -30.1,
     "bodyMs": 172.0
    }
   },

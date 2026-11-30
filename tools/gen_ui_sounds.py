@@ -45,19 +45,30 @@ def _entry(cue: C.Cue, asset: np.ndarray, rel_file: str):
     return dict(file=rel_file, gainDb=gain, lufsM=round(lm + gain, 1), bodyMs=bms), lm
 
 
+def _entry_rm(main_gain: float, raw_main: np.ndarray, raw_rm: np.ndarray, asset_rm: np.ndarray, rel_file: str):
+    """Reduce Motion 版。スイープ層だけを外し、残る層は通常版と同じ再生音量にする（GG sfx_spec: 音は変えない）。
+    rmGainDb = gainDb + 20*log10(scale_main/scale_rm)。lufsM は目標に合わせ直さず、測った値を残す。"""
+    lm, bms = _measure(asset_rm)
+    # scale_* = ピーク正規化の係数。scale_main/scale_rm = rm の生ピーク / 通常版の生ピーク
+    gain = round(main_gain + 20 * np.log10(np.abs(raw_rm).max() / np.abs(raw_main).max()), 1)
+    return dict(file=rel_file, gainDb=gain, lufsM=round(lm + gain, 1), bodyMs=bms)
+
+
 def build_all():
     """全出力を {リポジトリからの相対パス: bytes} と cues.json の dict で返す。"""
     files = {}
     cues_doc = {}
     for cue in C.CUES:
-        a = S.normalize(C.render(cue), C.ASSET_PEAK_DBFS)
+        raw = C.render(cue)
+        a = S.normalize(raw, C.ASSET_PEAK_DBFS)
         files[f"{UI_REL}/{cue.id}.wav"] = S.wav_bytes(a)
         main, _ = _entry(cue, a, f"ui/{cue.id}.wav")
         rm = None
         if cue.has_rm:
-            ar = S.normalize(C.render(cue, rm=True), C.ASSET_PEAK_DBFS)
+            raw_rm = C.render(cue, rm=True)
+            ar = S.normalize(raw_rm, C.ASSET_PEAK_DBFS)
             files[f"{UI_REL}/{cue.id}_rm.wav"] = S.wav_bytes(ar)
-            rm, _ = _entry(cue, ar, f"ui/{cue.id}_rm.wav")
+            rm = _entry_rm(main["gainDb"], raw, raw_rm, ar, f"ui/{cue.id}_rm.wav")
         cues_doc[cue.id] = dict(
             enum=cue.enum, name=cue.name, file=main["file"], group=cue.group,
             gainDb=main["gainDb"], lufsM=main["lufsM"], targetLufsM=cue.target_lufs_m,

@@ -49,15 +49,15 @@
     X(DetentOn, "detent.on", 'B', -9.9f, -34.0f, 0, 0, 0, 0, 0, 0.0f, "ui/detent.on.wav", "") \
     X(DetentOff, "detent.off", 'B', -10.7f, -34.0f, 0, 0, 0, 0, 0, 0.0f, "ui/detent.off.wav", "") \
     X(Ratchet, "ratchet", 'B', -7.9f, -36.0f, 0, 30, 0, 1, 0, 0.0f, "ui/ratchet.wav", "") \
-    X(PaletteOpen, "palette.open", 'B', -18.1f, -34.0f, 0, 0, 0, 0, 1, -2.7f, "ui/palette.open.wav", "ui/palette.open_rm.wav") \
+    X(PaletteOpen, "palette.open", 'B', -18.1f, -34.0f, 0, 0, 0, 0, 1, -18.1f, "ui/palette.open.wav", "ui/palette.open_rm.wav") \
     X(DragLift, "drag.lift", 'B', -10.2f, -34.0f, 0, 0, 0, 0, 0, 0.0f, "ui/drag.lift.wav", "") \
     X(DropSettle, "drop.settle", 'B', -7.8f, -34.0f, 0, 0, 0, 0, 0, 0.0f, "ui/drop.settle.wav", "") \
     X(DropReject, "drop.reject", 'B', -14.8f, -34.0f, 0, 0, 0, 0, 0, 0.0f, "ui/drop.reject.wav", "") \
     X(SaveOk, "save.ok", 'B', -4.9f, -34.0f, 0, 0, 0, 0, 0, 0.0f, "ui/save.ok.wav", "") \
-    X(PlayStart, "play.start", 'A', -15.9f, -30.0f, 1, 0, 0, 0, 1, -15.8f, "ui/play.start.wav", "ui/play.start_rm.wav") \
+    X(PlayStart, "play.start", 'A', -15.9f, -30.0f, 1, 0, 0, 0, 1, -15.9f, "ui/play.start.wav", "ui/play.start_rm.wav") \
     X(PlayPause, "play.pause", 'A', -14.9f, -30.0f, 1, 0, 0, 0, 0, 0.0f, "ui/play.pause.wav", "") \
     X(PlayResume, "play.resume", 'A', -15.3f, -30.0f, 1, 0, 0, 0, 0, 0.0f, "ui/play.resume.wav", "") \
-    X(PlayStop, "play.stop", 'A', -14.5f, -30.0f, 1, 0, 0, 0, 1, -14.4f, "ui/play.stop.wav", "ui/play.stop_rm.wav") \
+    X(PlayStop, "play.stop", 'A', -14.5f, -30.0f, 1, 0, 0, 0, 1, -14.5f, "ui/play.stop.wav", "ui/play.stop_rm.wav") \
     X(FrameStep, "frame.step", 'A', -5.9f, -32.0f, 0, 0, 0, 0, 0, 0.0f, "ui/frame.step.wav", "") \
     X(BuildStart, "build.start", 'A', -6.2f, -30.0f, 0, 0, 0, 0, 0, 0.0f, "ui/build.start.wav", "") \
     X(BuildStep, "build.step", 'A', -8.1f, -36.0f, 0, 12, 0, 1, 0, 0.0f, "ui/build.step.wav", "") \
