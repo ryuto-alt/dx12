@@ -300,7 +300,8 @@ void PumpJump(EditorContext& ctx)
     if (!HasPendingJump()) return;
     static size_t lastU = static_cast<size_t>(-1);
     static int stall = 0;
-    auto finish = [&]() { i32 dummy; TakeJump(dummy); lastU = static_cast<size_t>(-1); stall = 0; };
+    static int lastDir = 0;
+    auto finish = [&]() { i32 dummy; TakeJump(dummy); lastU = static_cast<size_t>(-1); stall = 0; lastDir = 0; };
     if (ctx.isPlaying)
     {
         finish();
@@ -325,8 +326,18 @@ void PumpJump(EditorContext& ctx)
         ctx.Notify(ui::ToastKind::Warn, JumpFailMessage("移動が進まない"));
         return;
     }
+    // 前の 1 歩のあとに Undo の深さがちょうど 1 だけ動いていなければ、途中で人の編集や Ctrl+Z / Y が入った。
+    // 続けると行き先がずれるので止める。
+    if (lastU != static_cast<size_t>(-1) && u != lastU
+        && static_cast<i64>(u) != static_cast<i64>(lastU) + lastDir)
+    {
+        finish();
+        ctx.Notify(ui::ToastKind::Warn, JumpFailMessage("他の操作が入ったため"));
+        return;
+    }
     if (u != lastU) stall = 0;
     lastU = u;
+    lastDir = dir;
     if (dir < 0) ctx.pendingUndo = true; else ctx.pendingRedo = true;
 }
 
