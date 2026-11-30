@@ -43,7 +43,9 @@ execute_process(COMMAND "${_py}" -c "import numpy, scipy, PIL, skimage, flip_eva
 if(NOT _r EQUAL 0)
     _parity_skip("依存が足りない(pwsh tools/parity/setup.ps1 で入る): ${_py}")
 endif()
-execute_process(COMMAND "${_py}" -m pytest -q "${PARITY_DIR}/tests"
+# テストを複数プロセスへ振り分けて並列に走らせる(tools/pytest_parallel.py。標準ライブラリだけ。検査は同じ pytest。
+# 1 本で走らせたいときは環境変数 UNO_PYTEST_WORKERS=1)。
+execute_process(COMMAND "${_py}" "${PARITY_DIR}/../pytest_parallel.py" --weights "${PARITY_DIR}/tests/parallel_weights.json" -- "${PARITY_DIR}/tests"
                 WORKING_DIRECTORY "${PARITY_DIR}" RESULT_VARIABLE _r)
 if(NOT _r EQUAL 0)
     message(FATAL_ERROR "tools/parity の pytest が失敗(終了コード ${_r})")

@@ -90,7 +90,7 @@ def render_frame(theta, dx_px=0.0, extra_len=0.0, anim=0.0):
 
 
 def write_png(path, img):
-    Image.fromarray(np.clip(np.rint(img), 0, 255).astype(np.uint8), "RGB").save(path)
+    Image.fromarray(np.clip(np.rint(img), 0, 255).astype(np.uint8), "RGB").save(path, compress_level=1)   # 可逆。圧縮を弱めて速くする
 
 
 def make_dump(root: Path, fps=120, render_time_shift_ms=0.0, needle_dx_px=0.0, needle_extra_len=0.0,
@@ -355,7 +355,9 @@ class GoldenTests(unittest.TestCase):
         img[:] = BG.astype(np.uint8)
         rng = np.random.default_rng(1)
         vp = [300, 100, 800, 500]
-        img[100:500, 300:800] = rng.integers(0, 256, (400, 500, 3), dtype=np.uint8)   # トークン外の雑多な色
+        # トークン外の雑多な色。ビューポート全面ではなく 80x60 の塊だけ（色の種類が 20 万→4800 になり、検査の判定は同じで速い）
+        img[100:500, 300:800] = (60, 140, 90)                                          # 平らなトークン外の色
+        img[110:170, 310:390] = rng.integers(0, 256, (60, 80, 3), dtype=np.uint8)
         img[200:300, 400:500] = (230, 190, 40)                                         # 黄の面（焚き火）
         r = sg.check_yellow(img, "edit", self.pol)
         self.assertFalse(r.ok)
