@@ -44,8 +44,15 @@ execute_process(COMMAND "${_py}" -c "import numpy, PIL" RESULT_VARIABLE _r OUTPU
 if(NOT _r EQUAL 0)
     _splash_av_skip("numpy / Pillow が足りない: ${_py}")
 endif()
-execute_process(COMMAND "${_py}" "${SPLASH_AV_TOOLS}/test_splash_av.py"
-                WORKING_DIRECTORY "${SPLASH_AV_TOOLS}" RESULT_VARIABLE _r)
+# pytest が入っていれば、テストを複数プロセスへ振り分けて並列に走らせる(tools/pytest_parallel.py)。無ければ従来どおりスクリプトを直接実行(unittest)。
+execute_process(COMMAND "${_py}" -c "import pytest" RESULT_VARIABLE _rp OUTPUT_QUIET ERROR_QUIET)
+if(_rp EQUAL 0)
+    execute_process(COMMAND "${_py}" "${SPLASH_AV_TOOLS}/pytest_parallel.py" --weights "${SPLASH_AV_TOOLS}/splash_av_weights.json" -- test_splash_av.py
+                    WORKING_DIRECTORY "${SPLASH_AV_TOOLS}" RESULT_VARIABLE _r)
+else()
+    execute_process(COMMAND "${_py}" "${SPLASH_AV_TOOLS}/test_splash_av.py"
+                    WORKING_DIRECTORY "${SPLASH_AV_TOOLS}" RESULT_VARIABLE _r)
+endif()
 if(NOT _r EQUAL 0)
     message(FATAL_ERROR "tools/test_splash_av.py が失敗(終了コード ${_r})")
 endif()

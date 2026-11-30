@@ -133,8 +133,12 @@ pwsh tools/ctest.ps1 -Changed -Base master    # 基準を指定(既定: DX12_BAS
 
 - **迷ったら全件**です。選んだ理由は、先頭の 12 行を出します。
 - 合格した exe の署名(更新時刻とサイズ)は `<ビルドディレクトリ>\.ctest-pass-stamp.json` に記録します。
-- `-j6` になるのは、**テストの枠 2 以降(離席中に取れた分。Idle 優先度)**のときだけです。枠 1 は `-j3` のままです(枠 3 本 × `-j6` の過多と、
-  戻ってきた後も `-j6` のまま残るのを避ける)。`-Jobs` で上書きできます。
+- 並列数: CPU だけのテスト(`gpu` / `ui` ラベル無し)は `-j10`(`-Jobs` で上書き)。操作中(テストの枠 1)は **E コアだけに固定**して流し(i7-14700F。
+  `GetLogicalProcessorInformationEx` の EfficiencyClass が最小のコア。検出できなければ固定しない。`DX12_CTEST_NO_PIN=1` で固定しない)、優先度は BelowNormal(枠 2 以降は Idle)。
+  `-Gpu` / `-Ui` のときは、CPU グループの後に **gpu / ui ラベルのテストを `-j1`(1 本ずつ・固定なし)** で流す。ctest は 2 回に分かれるが、要約・known_red・終了コードは 1 回分。
+- 重い python テスト(`ParityHarnessPyTests` / `SplashAvPyTests` / `VfxBakePyTests`。`tools/ctest_changed_map.json` の `heavyScriptTests`)は、
+  「何か変更があれば常に流す」から外してあり、**入力のファイル(rules に書いた `tools/parity/` `tools/vfx_bake/` `tools/check_splash_av.py` など)を変えたとき**だけ流れます。
+  入力が増えたら同じ json の rules へ足します。統合・ゲート(全件)では常に流れます。
 - 統合とゲートでは `-Changed` を使いません。
 
 ### 3.2 run_ui_tests.ps1 -Auto
@@ -225,6 +229,15 @@ node tools/briefs/make_brief.mjs EXEC_W2.md A3 --max 6000 --lane A       # 上�
 
 項目は、`#`〜`######` の見出しで、先頭の語が ID と一致し、見出しに `（<レーン>、<S|M|L>=<点>、依存 …）` を持つものです。
 レーンは見出しから読みます。読めなければ `--lane` で渡します。
+
+## 5.5 Python テストの速さ(W2-SPEED)
+
+- **日常は縮小版、本番相当は slow**: VFX ベイクの pytest(`tools/vfx_bake/tests`)は、同じ条件のベイクを別プロセスで 1 回だけ焼いて使い回す
+  (`bakejobs.py`。ソースと numpy の版が同じなら一時フォルダのキャッシュも使う)。本番相当の検査は `@pytest.mark.slow` で、
+  **ゲート構成(`UNO_GATE` / `*_REQUIRED`。`tools/gate_configure.ps1`)か環境変数 `UNO_SLOW_TESTS=1`** のときだけ走る(slow の実行は常にキャッシュ無しで焼き直す)。
+- **並列**: パリティと起動画面 A/V の pytest は `tools/pytest_parallel.py`(標準ライブラリだけ。テスト単位で振り分け。重みは `tools/parity/tests/parallel_weights.json` /
+  `tools/splash_av_weights.json`。`UNO_PYTEST_WORKERS=1` で 1 本)。pytest が無い環境の起動画面 A/V は従来どおりスクリプトを直接実行。
+- ctest の項目名・件数は変えていない(`VfxBakePyTests` / `ParityHarnessPyTests` / `SplashAvPyTests`)。
 
 ## 6. テスト
 

@@ -232,7 +232,9 @@ function Get-DxCtestSelection {
         $reasons.Add("exe changed since last pass (relinked or new) -> $stale test(s); $($relinkFiles.Count) build input(s)")
     }
     if ($Changed.Count -gt 0 -and $scriptTests.Count -gt 0) {
-        $n = 0; foreach ($t in $scriptTests) { if ($sel.Add($t.name)) { $n++ } }
+        # 重いもの(Rules.heavyScriptTests に合う名前。pytest 系で 5〜20 秒かかる)は「常に」から外す。入力のファイルは rules(pattern -> tests)で結ぶ
+        $heavyRx = if ($Rules -and $Rules.heavyScriptTests) { [string]$Rules.heavyScriptTests } else { '' }
+        $n = 0; foreach ($t in $scriptTests) { if ($heavyRx -and $t.name -match $heavyRx) { continue }; if ($sel.Add($t.name)) { $n++ } }
         if ($n -gt 0) { $reasons.Add("script/python/node tests always run on any change -> $n test(s)") }
     }
     $names = @($allNames | Where-Object { $sel.Contains($_) })
