@@ -41,4 +41,7 @@ uno_shader(NAME FogSkyShV2_CS      FILE fog/FogSkySh.hlsl    ENTRY CSSkySh     P
 
 # ==== lane-C:cf begin ====
 # CF（W2 の副レーン）のシェーダ登録はここへ足す（lane-C:shaders の外・兄弟。入れ子にしない）。
+# W2-C4: LS-03 波面方式の画面空間影（掃引と詰め。専用 RS、SM 6.6）
+uno_shader(NAME ScreenSpaceShadowSweep_CS FILE shadow/ScreenSpaceShadow.hlsl ENTRY CSSweep PROFILE cs_6_6 NEW)
+uno_shader(NAME ScreenSpaceShadowPack_CS  FILE shadow/ScreenSpaceShadow.hlsl ENTRY CSPack  PROFILE cs_6_6 NEW)
 # ==== lane-C:cf end ====

@@ -1679,6 +1679,14 @@ if(TARGET Graphics)
     add_test(NAME SwapchainLatencyTests COMMAND SwapchainLatencyTests)
     set_tests_properties(SwapchainLatencyTests PROPERTIES LABELS gpu TIMEOUT 120)
 endif()
+# W2-C4: ScreenShadowMathTests。LS-03（波面方式の画面空間影）の区画分割が全画素をちょうど 1 回覆うこと（画面内・外・背後・無限遠）。GPU 不要。
+add_executable(ScreenShadowMathTests screen_shadow_math_test.cpp)
+target_include_directories(ScreenShadowMathTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(ScreenShadowMathTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(ScreenShadowMathTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME ScreenShadowMathTests COMMAND ScreenShadowMathTests)
 # ==== lane-C:cf end ====
 # ==== lane-D begin ====
 # ゲート(§2.10 / DG1 G11): cmake -DUNO_GATE=ON で、Python の依存が無くて「スキップ（= 走らなかったのに緑）」になる 3 本
