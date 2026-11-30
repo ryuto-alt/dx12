@@ -525,7 +525,11 @@ nlohmann::json AppAccess::CsmStaticCacheStats(const Application& app)
 }
 // perf_stats に C / CF の欄を足す口（ApplicationMcpEditor.cpp の perf_stats の本体の末尾から呼ぶ）。
 static void CfAppendPerfStats(nlohmann::json& out);   // 定義は lane-C:cf（W2-CF2）
-void AppAccess::AppendPerfStatsLaneC(Application&, nlohmann::json& out) { CfAppendPerfStats(out); }
+void AppAccess::AppendPerfStatsLaneC(Application& app, nlohmann::json& out)
+{
+    AppAccess::AppendPerfStatsCf(app, out);   // W2-CF1（CF の 1 行）: psoCache の欄（定義は ApplicationPipeline.cpp の lane-C:cf）
+    CfAppendPerfStats(out);
+}
 
 // W2-C1b: 今フレーム TAAU で描くか（Application::DlssWanted の TAAU 版）。TAAU を選んでいない既定では最初の比較で false を返す。
 //   TaaPass が TAAU の解決を持つまでは TaauResolveCapable が false なので、TAAU を選んでも従来の TAA のまま（内部解像度も変わらない）。
