@@ -1821,6 +1821,31 @@ void FillGeneratedManifestRows(ManifestRows& o)
         "none", "", {
             P("mode", "enum", true, "full|always|off", nullptr, nullptr, nullptr, "起動音のモード。"),
         })});
+    o.push_back({"editor_sfx_play", M("エディタの UI 効果音を 1 件要求し、判定（play / gainDb / delayMs / pitchCents / reason / slot）を返す。dryRun=true は状態を変えず「今なら」を返すだけ。--background / --headless ではデバイスを開かず Submit は 0 回（判定は editor_sfx_log に残る）。",
+        "editor sfx play ui sound cue 効果音 UI",
+        "editor", "", "", McpEffect::Runtime, "any", 8000, true, false,
+        "none", "", {
+            P("cue", "string", true, nullptr, nullptr, nullptr, nullptr, "キューの ID（play.start など 27 種）か列挙子名（PlayStart）。"),
+            P("dryRun", "bool", false, nullptr, nullptr, nullptr, "false", "true=判定だけ返して状態を変えない。"),
+        })});
+    o.push_back({"editor_sfx_log", M("UI 効果音の判定のログ（リング 512 件）。since より新しい seq の分を古い順に返す。各件は cue / mode / play / submitted / reason / gainDb など。読み取り専用。",
+        "editor sfx log ui sound 効果音 判定",
+        "editor", "", "", McpEffect::Read, "any", 8000, true, false,
+        "none", "", {
+            P("since", "number", false, nullptr, nullptr, nullptr, "0", "この seq より後だけ返す。"),
+        })});
+    o.push_back({"get_editor_sfx", M("UI 効果音のモード（off / subtle / standard / detailed）・音を遅らせる量 avSyncDelayMs・統計を返す。読み取り専用。",
+        "get editor sfx mode ui sound 効果音 モード",
+        "editor", "", "", McpEffect::Read, "any", 8000, true, false,
+        "none", "", {
+        })});
+    o.push_back({"set_editor_sfx", M("UI 効果音のモード（既定 subtle = 控えめ）と avSyncDelayMs（既定 25、0〜60）を保存して即反映する。",
+        "set editor sfx mode ui sound 効果音 モード",
+        "editor", "", "", McpEffect::WriteSetting, "any", 8000, true, false,
+        "none", "", {
+            P("mode", "enum", false, "off|subtle|standard|detailed", nullptr, nullptr, nullptr, "切 / 控えめ / 標準 / 詳細。"),
+            P("avSyncDelayMs", "number", false, nullptr, nullptr, nullptr, "25", "音を遅らせる量（ms）。0〜60。"),
+        })});
     // ==== lane-B:bs end ====
     // ==== lane-C begin ====
     o.push_back({"get_quality_preset", M("現在の品質プリセット(low/medium/high/epic/cinematic)と、その予算(目標 fps・出力解像度・p95/p99・VFX の放出倍率と最大粒子数)を返す。plan(今の DXR / DLSS で入る構成と縮退)と、シーンが選択中のプリセットと一致しているか(matchesScene)も返す。読み取り専用。",

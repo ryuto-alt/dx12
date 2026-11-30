@@ -6,6 +6,8 @@
 #include <xaudio2fx.h>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 
@@ -132,6 +134,8 @@ void AudioSystem::Initialize(const std::string& assetsDir)
 
         // バスのサブミックスボイスを親から順に作る（m_buses は親が必ず子より前）。
         for (auto& b : m_buses) CreateBusVoice(b);
+        // editor バス（有効化済みなら。デバイスの作り直し後もここで枠を作り直す。PCM は呼び出し側のまま）
+        CreateEditorVoices();
 
         DWORD channelMask = 0;
         m_masterVoice->GetChannelMask(&channelMask);
@@ -163,6 +167,9 @@ void AudioSystem::Shutdown()
     m_currentBGMPath.clear();
     // ★ボイスを壊してからワーカーを止める（止める前にストリームはボイスから外れている）
     m_streamWorker.Stop();
+
+    // editor バス（ソース → サブミックスの順。マスタリングボイスより先）
+    DestroyEditorVoices();
 
     // バス破棄。★子から先に壊す（送り先として使われているボイスは壊せない）。
     //   m_buses は親が子より前に並ぶので逆順に回せば子が先になる。
@@ -1548,6 +1555,12 @@ bool AudioSystem::CreateBus(const std::string& name, const std::string& parent)
         Logger::Warn("audio:createBus: バス名が空です");
         return false;
     }
+    if (IsReservedBusName(name))
+    {
+        // editor は UI 効果音の予約バス（ゲームの mixer の外）。Lua からは作れない・触れない。
+        Logger::Warn("audio:createBus('{}'): この名前はエディタの UI 効果音用に予約されています。別の名前を使ってください", name);
+        return false;
+    }
     if (FindBus(name) >= 0) return true;   // 既にある（Play のたびに OnStart で呼んでよい）
 
     const i32 p = FindBus(parent.empty() ? std::string("master") : parent);
@@ -1793,6 +1806,140 @@ AudioSystem::ReverbState AudioSystem::GetReverbState() const
     st.currentWet = m_reverbWetCur;
     st.current    = m_reverbCur;
     return st;
+}
+
+// ===== editor バス（UI 効果音。m_buses の外）=====
+
+namespace
+{
+f64 SteadyMs()
+{
+    using namespace std::chrono;
+    return duration<f64, std::milli>(steady_clock::now().time_since_epoch()).count();
+}
+// 遅延用の無音（サンプル単位）。静的に持つので Submit 後もずっと有効。
+const std::array<i16, AudioSystem::kEditorMaxDelayFrames> kEditorSilence{};
+} // namespace
+
+bool AudioSystem::EnableEditorBus(u32 slotCount)
+{
+    if (slotCount == 0) slotCount = 1;
+    if (m_editorEnabled && m_editorSlots.size() == slotCount) return true;
+    DestroyEditorVoices();
+    m_editorSlots.assign(slotCount, EditorSlot{});
+    m_editorEnabled = true;
+    CreateEditorVoices();
+    return true;
+}
+
+void AudioSystem::CreateEditorVoices()
+{
+    if (!m_editorEnabled || m_editorVoice || !m_xaudio2 || !m_masterVoice) return;
+    // 親はマスタリングボイス（pSendList = null）。master の外なので setMasterVolume(0) などには従わない。
+    HRESULT hr = m_xaudio2->CreateSubmixVoice(&m_editorVoice, m_outChannels, m_outSampleRate, 0, 1u << 18, nullptr, nullptr);
+    if (FAILED(hr))
+    {
+        Logger::Error("[sfx] editor バスのサブミックスボイス作成に失敗しました: 0x{:08X}", static_cast<u32>(hr));
+        m_editorVoice = nullptr;
+        return;
+    }
+    WAVEFORMATEX fmt{};
+    fmt.wFormatTag = WAVE_FORMAT_PCM;
+    fmt.nChannels = 1;
+    fmt.nSamplesPerSec = kEditorSampleRate;
+    fmt.wBitsPerSample = 16;
+    fmt.nBlockAlign = 2;
+    fmt.nAvgBytesPerSec = kEditorSampleRate * 2;
+    OneSend send(m_editorVoice);
+    for (auto& s : m_editorSlots)
+    {
+        if (s.src) continue;
+        hr = m_xaudio2->CreateSourceVoice(&s.src, &fmt, 0, XAUDIO2_DEFAULT_FREQ_RATIO, nullptr, send.Get());
+        if (FAILED(hr))
+        {
+            Logger::Error("[sfx] editor バスのソースボイス作成に失敗しました: 0x{:08X}", static_cast<u32>(hr));
+            s.src = nullptr;
+        }
+        else
+            s.src->Start();   // 空のキューで待たせておく（Submit で遅延なく鳴らせる）
+    }
+}
+
+void AudioSystem::DestroyEditorVoices()
+{
+    for (auto& s : m_editorSlots)
+        if (s.src) { s.src->DestroyVoice(); s.src = nullptr; }
+    if (m_editorVoice) { m_editorVoice->DestroyVoice(); m_editorVoice = nullptr; }
+}
+
+bool AudioSystem::SubmitEditorSfx(u32 slot, const i16* pcm, u32 frames, u32 delayFrames, f32 gain, f32 pitch)
+{
+    if (!m_editorEnabled || slot >= m_editorSlots.size() || !pcm || frames == 0) return false;
+    if (delayFrames > kEditorMaxDelayFrames) delayFrames = kEditorMaxDelayFrames;
+    if (!(pitch > 0.0f)) pitch = 1.0f;
+    EditorSlot& s = m_editorSlots[slot];
+    s.liveUntilMs = SteadyMs() + (static_cast<f64>(delayFrames) + frames) * 1000.0 / kEditorSampleRate / pitch + 2.0;
+    ++m_editorSubmitted;
+    if (!s.src) return true;   // デバイスが無い: 論理の枠だけ
+
+    XAUDIO2_VOICE_STATE st{};
+    s.src->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+    if (st.BuffersQueued > 0)
+    {
+        s.src->Stop();
+        s.src->FlushSourceBuffers();
+    }
+    s.src->SetVolume(gain);
+    s.src->SetFrequencyRatio(pitch);
+    HRESULT hr = S_OK;
+    if (delayFrames > 0)
+    {
+        XAUDIO2_BUFFER sil{};
+        sil.AudioBytes = delayFrames * 2;
+        sil.pAudioData = reinterpret_cast<const BYTE*>(kEditorSilence.data());
+        hr = s.src->SubmitSourceBuffer(&sil);
+    }
+    if (SUCCEEDED(hr))
+    {
+        XAUDIO2_BUFFER b{};
+        b.AudioBytes = frames * 2;
+        b.pAudioData = reinterpret_cast<const BYTE*>(pcm);
+        b.Flags = XAUDIO2_END_OF_STREAM;
+        hr = s.src->SubmitSourceBuffer(&b);
+    }
+    if (SUCCEEDED(hr)) hr = s.src->Start();
+    if (FAILED(hr))
+    {
+        if (!m_editorErrorLogged)
+        {
+            m_editorErrorLogged = true;
+            Logger::Warn("[sfx] editor バスへの Submit に失敗しました: 0x{:08X}（以降は黙ります）", static_cast<u32>(hr));
+        }
+        return false;
+    }
+    return true;
+}
+
+AudioSystem::EditorBusInfo AudioSystem::GetEditorBusInfo() const
+{
+    EditorBusInfo i;
+    i.enabled = m_editorEnabled;
+    i.slots = static_cast<u32>(m_editorSlots.size());
+    i.submitted = m_editorSubmitted;
+    i.deviceReady = m_editorVoice != nullptr;
+    const f64 now = SteadyMs();
+    for (const auto& s : m_editorSlots)
+    {
+        bool live = now < s.liveUntilMs;
+        if (s.src)
+        {
+            XAUDIO2_VOICE_STATE st{};
+            s.src->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+            live = st.BuffersQueued > 0;
+        }
+        if (live) ++i.liveVoices;
+    }
+    return i;
 }
 
 void AudioSystem::ResetMixForStop()
