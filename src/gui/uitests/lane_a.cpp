@@ -2498,5 +2498,99 @@ void T_InspectorRegistrySections(ImGuiTestContext* ctx)
     ed->selectedEntity = entt::null;
     ctx->Yield(6);
 }
+
+// W2-A9 / GG §5.3: モーダル（コマンドパレット）の暗幕は ui::BeginOverlayScrim が描き、scrimIn（120ms）で最大に、
+//   閉じて paletteOut（90ms）で 0 になる。旧テーマは ImGui 自身の暗幕のままで、この部品は何も描かない。
+//   時刻は ui::clock（--ui-deterministic ではフレーム番号 × 1/60 秒）。動きを使わないとき（決定論 / --background）は即時なので、
+//   「最大までのフレーム数」は上限（時間のトークン ÷ フレーム + 余裕）以内であることを確かめる。
+void T_ConfirmModalScrim(ImGuiTestContext* ctx)
+{
+    EditorContext* ed = Editor();
+    IM_CHECK(ed != nullptr);
+    if (!ed) return;
+    namespace th = dx12e::theme;
+    const th::Variant prev = th::CurrentVariant();
+
+    // 時間のトークン（C++ に数値を書かない）
+    const float scrimInMs = ui::anim::dur::kScrimIn.ms, outMs = ui::anim::dur::kPaletteOut.ms;
+    IM_CHECK(scrimInMs == 120.0f && outMs == 90.0f);
+    const int openLimit = static_cast<int>(std::ceil(scrimInMs / (1000.0f / 60.0f))) + 3;
+    const int closeLimit = static_cast<int>(std::ceil(outMs / (1000.0f / 60.0f))) + 3;
+
+    LogStep(ctx, "Graphite: Ctrl+K でパレットを開く → 暗幕が scrimIn 内で最大（1.0）になる");
+    th::SetVariant(th::Variant::Graphite);
+    ctx->Yield(8);
+    IM_CHECK(!ed->paletteOpen);
+    IM_CHECK(ui::ModalScrimFactor() == 0.0f);
+    ctx->KeyPress(ImGuiKey_K | ImGuiMod_Ctrl);
+    int frames = 0;
+    float last = -1.0f;
+    bool monotonic = true;
+    while (ui::ModalScrimFactor() < 1.0f && frames < 60)
+    {
+        ctx->Yield();
+        ++frames;
+        const float f = ui::ModalScrimFactor();
+        if (f < last - 1e-4f) monotonic = false;
+        last = f;
+    }
+    ctx->LogInfo("scrim reached max in %d frames (limit %d)", frames, openLimit);
+    IM_CHECK(ed->paletteOpen);
+    IM_CHECK(ui::ModalScrimFactor() == 1.0f);
+    IM_CHECK(monotonic);
+    IM_CHECK(frames <= openLimit);
+    // 暗幕の窓が出ていて、描画リストにトークンの濃さ（scrimPalette）の頂点がある
+    ctx->Yield(2);
+    ImGuiWindow* scrim = ImGui::FindWindowByName("##ScrimPlayFrame");
+    IM_CHECK(scrim != nullptr && scrim->Active);
+    if (scrim)
+    {
+        const th::gg::GgSpec& gg = th::gg::kGgSpec;
+        const ImU32 want = ImGui::ColorConvertFloat4ToU32(gg.chrome.scrimPalette);
+        int hits = 0;
+        for (int i = 0; i < scrim->DrawList->VtxBuffer.Size; ++i)
+            if (scrim->DrawList->VtxBuffer[i].col == want) ++hits;
+        ctx->LogInfo("scrim verts with scrimPalette colour: %d", hits);
+        IM_CHECK(hits >= 4);
+    }
+
+    LogStep(ctx, "Esc で閉じる → paletteOut 内で 0 になり、暗幕の窓も消える");
+    ctx->KeyPress(ImGuiKey_Escape);
+    frames = 0;
+    last = 2.0f;
+    monotonic = true;
+    while (ui::ModalScrimFactor() > 0.0f && frames < 60)
+    {
+        ctx->Yield();
+        ++frames;
+        const float f = ui::ModalScrimFactor();
+        if (f > last + 1e-4f) monotonic = false;
+        last = f;
+    }
+    ctx->LogInfo("scrim reached 0 in %d frames (limit %d)", frames, closeLimit);
+    IM_CHECK(!ed->paletteOpen);
+    IM_CHECK(ui::ModalScrimFactor() == 0.0f);
+    IM_CHECK(monotonic);
+    IM_CHECK(frames <= closeLimit);
+    ctx->Yield(4);
+    ImGuiWindow* scrim2 = ImGui::FindWindowByName("##ScrimPlayFrame");
+    IM_CHECK(scrim2 == nullptr || !scrim2->WasActive);
+
+    LogStep(ctx, "旧テーマ: 暗幕の部品は何も描かない（ImGui 自身の暗幕のまま）");
+    th::SetVariant(th::Variant::Default);
+    ctx->Yield(8);
+    ctx->KeyPress(ImGuiKey_K | ImGuiMod_Ctrl);
+    ctx->Yield(10);
+    IM_CHECK(ed->paletteOpen);
+    IM_CHECK(ui::ModalScrimFactor() == 0.0f);
+    ImGuiWindow* scrim3 = ImGui::FindWindowByName("##ScrimPlayFrame");
+    IM_CHECK(scrim3 == nullptr || !scrim3->WasActive);
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield(6);
+    IM_CHECK(!ed->paletteOpen);
+
+    th::SetVariant(prev);
+    ctx->Yield(6);
+}
 } // namespace uitest
 } // namespace dx12e

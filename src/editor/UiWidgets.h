@@ -25,6 +25,8 @@
 
 struct ImGuiWindow;   // imgui_internal.h（deco::TabNumber の宣言用。W2-A1）
 
+#include "editor/UiTokens.h"   // 直書き色の置き場（W2-A9）。パネルは ui::tok::K で色を引く
+
 namespace dx12e::ui
 {
 
@@ -236,6 +238,9 @@ enum class Status : uint8_t { Info, Good, Warn, Bad };
 // 欄全体がドラッグ域。左に軸札（deco::AxisTag）。v は 3 要素。unit は単位（"m" など。nullptr 可）。
 // mixedMask の bit0..2 が立った軸は「—」（複数選択で値が違う）。値が変わったら true。
 bool DragFloat3(const char* id, float v[3], float speed, const char* unit, uint8_t mixedMask = 0);
+// 範囲と書式つき（W2-A9 が足した。旧テーマは素の ImGui::DragFloat3(id, v, speed, mn, mx, fmt) と同じ）。mn == mx のとき範囲なし。
+bool DragFloat3(const char* id, float v[3], float speed, float mn, float mx, const char* fmt,
+                const char* unit = nullptr, uint8_t mixedMask = 0);
 
 // ---- §4.5 ドロップダウン（検索つき）----
 // n が threshold 以上のとき検索欄を先頭に出し、開いた瞬間にフォーカス。選ばれたら *idx を書いて true。
@@ -261,6 +266,22 @@ void RichTooltip(const TooltipDesc& d);
 enum class ConfirmResult : uint8_t { None, Cancel, Confirm };
 struct ConfirmDesc { const char* title; const char* body; const char* confirmLabel; const char* sideEffect; bool destructive; };
 ConfirmResult ConfirmModal(const char* id, const ConfirmDesc& d);
+
+// ---- §4.17 / §5.3 モーダル窓の共通の入口（W2-A9 が足した。A1 の宣言への追加）----
+// ImGui::BeginPopupModal の直接の呼び出しを src/editor・src/core の A の所有から無くすための唯一の入口（tests/inspector_raw_widgets_test が固定）。
+// ConfirmModal も中でこれを使う。形が違う窓（名前入力・一覧・エディタ）は本文を呼び出し側に残したままこれで開く。
+//   旧テーマ: 素の ImGui::BeginPopupModal と同じ（位置・幅・暗幕・フェードを足さない = 旧 UI のビット一致）。
+//   Graphite: 上から modalTop・幅 modalMinW..modalMaxW・角 5・borderStrong、paletteIn でフェードイン、
+//             暗幕は BeginOverlayScrim（scrimIn で最大・閉じて paletteOut で 0）。ImGui 自身の暗幕は透明。
+// kind = Palette は位置・幅・見た目を呼び出し側（コマンドパレット）に任せ、暗幕（scrimPalette）だけを足す。
+// 返り値が true のときだけ、本文のあとに EndModal() を呼ぶ（BeginPopupModal と同じ）。閉じた後のフェードは次フレーム以降も内部で描く。
+enum class ModalKind : uint8_t { Dialog, Palette };
+bool BeginModal(const char* id, ImGuiWindowFlags flags = 0, ModalKind kind = ModalKind::Dialog);
+inline void EndModal() { ImGui::EndPopup(); }
+// いま描いている暗幕の濃さの係数（0..1。1 = トークンの最大。UI テスト ui_confirm_modal_scrim が読む）。
+float ModalScrimFactor();
+// 毎フレーム 1 回（EditorLayer::Render が呼ぶ）。モーダルが閉じた後の暗幕を paletteOut で 0 まで落とす（閉じた窓は BeginModal が呼ばれないことがある）。
+void ModalScrimTick();
 
 // ---- §5.3 暗幕 ----
 // パレット / 確認モーダルを Begin した後（同じフレーム）で呼ぶ。scrimAlpha は 0..1。描画できたら true（そのときだけ End を呼ぶ）。

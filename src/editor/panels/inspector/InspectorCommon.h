@@ -6,6 +6,7 @@
 //   ・節の描画関数の宣言（INSPECTOR_LEGACY_DRAW）もここ。
 
 #include "editor/panels/InspectorPanel.h"
+#include "editor/UiTokens.h"   // 直書き色の置き場（W2-A9）
 #include "editor/InspectorSectionRegistry.h"   // 登録された節（W2-A1）
 #include "core/VirtualGuard.h"   // 仮想入力モード中は ShellExecute / ダイアログを実行しない
 #include "core/SplashScreen.h"   // 「起動音」設定（エンジン設定 > 設定）

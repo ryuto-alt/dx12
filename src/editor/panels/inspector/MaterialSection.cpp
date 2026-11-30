@@ -190,7 +190,7 @@ void InspectorPanel::SecMaterial(entt::registry& reg, EditorContext& ctx, Scene*
                         }
                     };
 
-                    if (ImGui::CollapsingHeader("クリアコート Clear Coat", (ov.clearCoat >= 0.0f || ov.clearCoatRoughness >= 0.0f || bs.HasClearCoat()) ? ImGuiTreeNodeFlags_DefaultOpen : 0)
+                    if (ui::CollapsingHeader("クリアコート Clear Coat", (ov.clearCoat >= 0.0f || ov.clearCoatRoughness >= 0.0f || bs.HasClearCoat()) ? ImGuiTreeNodeFlags_DefaultOpen : 0)
                         && pg::Begin("ShadingCoat"))
                     {
                         ovSlider("強さ Coat", ov.clearCoat, eff.clearCoat, 0.0f, 1.0f, "車のクリア塗装・ラッカーのような透明な上塗り。0 で無し");
@@ -199,7 +199,7 @@ void InspectorPanel::SecMaterial(entt::registry& reg, EditorContext& ctx, Scene*
                                  [&]() { ov.clearCoat = -1.0f; ov.clearCoatRoughness = -1.0f; });
                         pg::End();
                     }
-                    if (ImGui::CollapsingHeader("異方性 Anisotropy", (ov.anisotropySet || ov.anisotropyRotation >= 0.0f || bs.HasAnisotropy()) ? ImGuiTreeNodeFlags_DefaultOpen : 0)
+                    if (ui::CollapsingHeader("異方性 Anisotropy", (ov.anisotropySet || ov.anisotropyRotation >= 0.0f || bs.HasAnisotropy()) ? ImGuiTreeNodeFlags_DefaultOpen : 0)
                         && pg::Begin("ShadingAniso"))
                     {
                         f32 a = eff.anisotropy;
@@ -217,7 +217,7 @@ void InspectorPanel::SecMaterial(entt::registry& reg, EditorContext& ctx, Scene*
                                  [&]() { ov.anisotropySet = false; ov.anisotropy = 0.0f; ov.anisotropyRotation = -1.0f; });
                         pg::End();
                     }
-                    if (ImGui::CollapsingHeader("シーン（布の縁の光沢） Sheen", (ov.sheenColor[0] >= 0.0f || ov.sheenRoughness >= 0.0f || bs.HasSheen()) ? ImGuiTreeNodeFlags_DefaultOpen : 0)
+                    if (ui::CollapsingHeader("シーン（布の縁の光沢） Sheen", (ov.sheenColor[0] >= 0.0f || ov.sheenRoughness >= 0.0f || bs.HasSheen()) ? ImGuiTreeNodeFlags_DefaultOpen : 0)
                         && pg::Begin("ShadingSheen"))
                     {
                         ovColor("色 Sheen Color", ov.sheenColor, eff.sheenColor);
@@ -226,7 +226,7 @@ void InspectorPanel::SecMaterial(entt::registry& reg, EditorContext& ctx, Scene*
                                  [&]() { ov.sheenColor[0] = ov.sheenColor[1] = ov.sheenColor[2] = -1.0f; ov.sheenRoughness = -1.0f; });
                         pg::End();
                     }
-                    if (ImGui::CollapsingHeader("スペキュラ / IOR", (ov.specularFactor >= 0.0f || ov.specularColor[0] >= 0.0f || ov.ior >= 0.0f || bs.HasSpecular()) ? ImGuiTreeNodeFlags_DefaultOpen : 0)
+                    if (ui::CollapsingHeader("スペキュラ / IOR", (ov.specularFactor >= 0.0f || ov.specularColor[0] >= 0.0f || ov.ior >= 0.0f || bs.HasSpecular()) ? ImGuiTreeNodeFlags_DefaultOpen : 0)
                         && pg::Begin("ShadingSpec"))
                     {
                         ovSlider("強さ Specular", ov.specularFactor, eff.specularFactor, 0.0f, 1.0f, "誘電体の鏡面反射の強さ。0 で消える");

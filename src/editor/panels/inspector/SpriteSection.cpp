@@ -184,7 +184,7 @@ void InspectorPanel::SecSpriteAnimator(entt::registry& reg, EditorContext& ctx, 
                 pg::End();
             }
             if (!reg.any_of<Sprite2D, UIImage>(ctx.selectedEntity))
-                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.4f, 1.0f),
+                ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnA),
                                    "Sprite2D か UIImage が無いと何も表示されません");
             if (ImGui::Button("スプライトシートを開く"))
             {

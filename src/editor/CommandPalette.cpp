@@ -508,9 +508,9 @@ void CommandPalette::Render(EditorContext& ctx, const cmd::Env& env, entt::regis
     ImGui::PushStyleColor(ImGuiCol_Border, th::BorderStrong);
 
     bool closeRequested = false;
-    if (ImGui::BeginPopupModal("##CommandPalette", nullptr,
+    if (ui::BeginModal("##CommandPalette",
             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
-            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar))
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar, ui::ModalKind::Palette))
     {
         m_justOpened = false;
         ImGuiIO& io = ImGui::GetIO();
@@ -561,7 +561,7 @@ void CommandPalette::Render(EditorContext& ctx, const cmd::Env& env, entt::regis
 
         // ---- 結果リスト ----
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::tok::V(ui::tok::K::Clear));
         ImGui::BeginChild("##palList", ImVec2(0.0f, listH), false, ImGuiWindowFlags_NoNav);
         {
             ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -582,9 +582,9 @@ void CommandPalette::Render(EditorContext& ctx, const cmd::Env& env, entt::regis
                 ImGui::PushID(i);
                 const ImVec2 p0 = ImGui::GetCursorScreenPos();
                 const float w = ImGui::GetContentRegionAvail().x;
-                ImGui::PushStyleColor(ImGuiCol_Header,        ImVec4(0, 0, 0, 0));
-                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0, 0, 0, 0));
-                ImGui::PushStyleColor(ImGuiCol_HeaderActive,  ImVec4(0, 0, 0, 0));
+                ImGui::PushStyleColor(ImGuiCol_Header,        ui::tok::V(ui::tok::K::Clear));
+                ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ui::tok::V(ui::tok::K::Clear));
+                ImGui::PushStyleColor(ImGuiCol_HeaderActive,  ui::tok::V(ui::tok::K::Clear));
                 const bool clicked = ImGui::Selectable("##row", m_sel == i, 0, ImVec2(0.0f, rowH));
                 ImGui::PopStyleColor(3);
                 vinput_gui::AnchorLastItem("palette-item", it.label.c_str());

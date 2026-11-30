@@ -237,6 +237,12 @@ void InspectorPanel::RenderHeader(entt::registry& reg, EditorContext& ctx)
             ui::InputText("##EntName", m_nameBuf, sizeof(m_nameBuf), ImGuiInputTextFlags_AutoSelectAll);
             ui::PopBold();
             vinput_gui::AnchorLastItem("input", "インスペクタ:名前");
+            {
+                // 名前の欄は記入線（GG §4.2。編集中は黄 2px = 予算 05。旧テーマは何も描かない）
+                const ImVec2 nmin = ImGui::GetItemRectMin(), nmax = ImGui::GetItemRectMax();
+                const ui::State ns = ImGui::IsItemActive() ? ui::State::Focus : ImGui::IsItemHovered() ? ui::State::Hover : ui::State::Default;
+                ui::deco::InkLine(ImGui::GetWindowDrawList(), ImVec2(nmin.x, nmax.y), nmax.x - nmin.x, ns, false);
+            }
             if (ImGui::IsItemDeactivatedAfterEdit())
             {
                 if (m_nameBuf[0] != '\0' && tag->name != m_nameBuf)
@@ -678,17 +684,17 @@ void InspectorPanel::RenderPrefabHeader(entt::registry& reg, EditorContext& ctx,
         m_prefabDiffOk = SceneSerializer::ComputePrefabOverrides(scene, e, m_assetsDir, m_prefabDiff);
     }
 
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.16f, 0.20f, 0.26f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::tok::V(ui::tok::K::PrefabBannerBg));
     ImGui::BeginChild("##PrefabHeader", ImVec2(0.0f, 0.0f),
                       ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders);
 
-    ImGui::TextColored(ImVec4(0.55f, 0.85f, 0.95f, 1.0f), "プレハブ");
+    ImGui::TextColored(ui::tok::V(ui::tok::K::TextPrefab), "プレハブ");
     ImGui::SameLine();
     ImGui::TextWrapped("%s", link.sourcePath.c_str());
 
     if (!m_prefabDiffOk)
     {
-        ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.4f, 1.0f),
+        ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnG),
                            "元の .prefab が見つかりません（移動/削除された？）");
     }
 
@@ -698,7 +704,7 @@ void InspectorPanel::RenderPrefabHeader(entt::registry& reg, EditorContext& ctx,
     //   消化側（ApplicationRender）が Editor モードでしか回らない。押せてしまうと
     //   要求は誰にも読まれずログにもエラーにも出ないまま消える（MCP 側は ModeConflict）。
     if (ctx.isPlaying)
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.35f, 1.0f),
+        ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnF),
                            "Play 中はプレハブを編集できません（Stop してください）");
 
     if (!m_prefabDiffOk || ctx.isPlaying) ImGui::BeginDisabled();
@@ -1123,12 +1129,12 @@ void InspectorPanel::RenderEngineSettings(EditorContext& ctx,
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
                 ImGui::PopID();
             };
-            swatch(ImVec4(0.0f, 1.0f, 0.0f, 1.0f), "動く (Dynamic)", &flt.showDynamic, "物理で動くコライダー");
-            swatch(ImVec4(0.5f, 0.5f, 1.0f, 1.0f), "動かない (Static)", &flt.showStatic, "床や壁。★数が多くて線が埋まる原因はたいていこれ。まず切ってみるとよい");
-            swatch(ImVec4(1.0f, 1.0f, 0.0f, 1.0f), "Kinematic", &flt.showKinematic, "スクリプトが位置を決めるコライダー");
-            swatch(ImVec4(1.0f, 0.6f, 0.0f, 1.0f), "CharacterController", &flt.showCharacter, "接地中は緑、空中はオレンジ");
-            swatch(ImVec4(1.0f, 0.35f, 1.0f, 1.0f), "トリガー", &flt.showTriggers, "入っている間は白く光る");
-            swatch(ImVec4(1.0f, 0.25f, 0.25f, 1.0f), "★当たらない", &flt.showOrphans,
+            swatch(ui::tok::V(ui::tok::K::SwatchDynamic),"動く (Dynamic)", &flt.showDynamic, "物理で動くコライダー");
+            swatch(ui::tok::V(ui::tok::K::SwatchStatic),"動かない (Static)", &flt.showStatic, "床や壁。★数が多くて線が埋まる原因はたいていこれ。まず切ってみるとよい");
+            swatch(ui::tok::V(ui::tok::K::SwatchKinematic),"Kinematic", &flt.showKinematic, "スクリプトが位置を決めるコライダー");
+            swatch(ui::tok::V(ui::tok::K::SwatchCharacter),"CharacterController", &flt.showCharacter, "接地中は緑、空中はオレンジ");
+            swatch(ui::tok::V(ui::tok::K::SwatchTrigger),"トリガー", &flt.showTriggers, "入っている間は白く光る");
+            swatch(ui::tok::V(ui::tok::K::SwatchOrphan),"★当たらない", &flt.showOrphans,
                    "コライダーはあるが RigidBody が無い＝物理に登録されていない。\n"
                    "「コライダーを付けたのにすり抜ける」の一番多い原因");
             ImGui::Unindent();

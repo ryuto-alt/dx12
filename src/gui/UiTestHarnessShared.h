@@ -113,6 +113,7 @@ void T_UndoPlayStopFull(ImGuiTestContext* ctx);               // W2-A3 / BUG-05 
 void T_UndoDeleteRestoresSelection(ImGuiTestContext* ctx);    // W2-A3 / BUG-32(a)
 void T_InspectorRegistrySections(ImGuiTestContext* ctx);      // W2-A8b / G8 / RQ-C5
 void T_WindowNamesLegacyIds(ImGuiTestContext* ctx);           // W2-A10
+void T_ConfirmModalScrim(ImGuiTestContext* ctx);              // W2-A9 / GG §5.3
 // ==== lane-A:decl end ====
 // ==== lane-B:decl begin ====
 void T_SaveAsOverwriteConfirm(ImGuiTestContext* ctx);   // W05-12

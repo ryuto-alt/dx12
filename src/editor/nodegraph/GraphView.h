@@ -194,6 +194,11 @@ private:
     void DrawText(ImDrawList* dl, ImFont* font, float units, ImVec2 pos, ImU32 col, const char* text, const ImVec4* clip = nullptr) const;
     void DrawPinShape(ImDrawList* dl, ImVec2 c, float r, PinShape shape, bool filled, ImU32 col, ImU32 inner, float alpha) const;
     void DrawGlow(ImDrawList* dl, ImVec2 mn, ImVec2 mx, float rounding, ImU32 col, float strength, float radiusPx) const;
+    // 黄（accent）の光を引く入口。名前を Needle で始め、UiTokenLint が数える「黄の線」の入口を一本化する（本体は数えない）。
+    void NeedleGlow(ImDrawList* dl, ImVec2 mn, ImVec2 mx, float rounding, ImU32 col, float strength, float radiusPx) const
+    {
+        DrawGlow(dl, mn, mx, rounding, col, strength, radiusPx);
+    }
     void DrawSlot(ImDrawList* dl, const NodeData& n, int pinIndex, const Rect& slotG, float scale, float alpha, bool hoverSlot, int hoverComp);
     void DrawPreview(ImDrawList* dl, const NodeData& n, const Rect& rg, float scale, ImU32 base);
     float Now() const;

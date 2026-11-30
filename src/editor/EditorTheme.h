@@ -458,7 +458,8 @@ inline void ApplyStyle(ImGuiStyle& style)
     c[ImGuiCol_DragDropTarget]       = P.accent;
     c[ImGuiCol_NavWindowingHighlight] = Hex(0xFFFFFF, 0.70f);
     c[ImGuiCol_NavWindowingDimBg]    = Hex(0x000000, 0.45f);
-    c[ImGuiCol_ModalWindowDimBg]     = Hex(0x000000, 0.55f);
+    // Graphite は ImGui 自身の暗幕を使わない（ui::BeginOverlayScrim が scrimIn / paletteOut で描く。GG §5.3）。旧テーマは従来どおり。
+    c[ImGuiCol_ModalWindowDimBg]     = CurrentSpec().gg ? ImVec4() : Hex(0x000000, 0.55f);
     c[ImGuiCol_TreeLines]            = P.treeLines;
     c[ImGuiCol_PlotLines]            = P.textDim;
     c[ImGuiCol_PlotLinesHovered]     = P.accentHover;

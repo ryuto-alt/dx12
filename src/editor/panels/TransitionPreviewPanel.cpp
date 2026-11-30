@@ -48,7 +48,8 @@ void TransitionPreviewPanel::Initialize(GraphicsDevice& device, DescriptorHeap* 
 
     // RTV は 2 枚（大プレビュー + サムネイルアトラス）。SRV は共有ヒープから 1 個ずつ借りる。
     m_rtvHeap.Initialize(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 2, false);
-    constexpr float clearColor[4] = {0.02f, 0.02f, 0.03f, 1.0f};
+    float clearColor[4];
+    ui::tok::Fill4(ui::tok::K::PreviewClearTrans, clearColor);
     m_previewRT.Initialize(device, &m_rtvHeap, srvHeap, kPreviewW, kPreviewH,
                            DXGI_FORMAT_R8G8B8A8_UNORM, clearColor);
     m_atlasRT.Initialize(device, &m_rtvHeap, srvHeap, kAtlasCols * kTileW, m_atlasRows * kTileH,
@@ -179,7 +180,8 @@ void TransitionPreviewPanel::RenderOffscreen(CommandList& cmd, f32 dt)
         }
     }
 
-    constexpr float clearColor[4] = {0.02f, 0.02f, 0.03f, 1.0f};
+    float clearColor[4];
+    ui::tok::Fill4(ui::tok::K::PreviewClearTrans, clearColor);
 
     // ---- 大プレビュー ----
     m_previewRT.Transition(cmd, D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -219,7 +221,7 @@ void TransitionPreviewPanel::DrawPresetThumb(ImDrawList* dl, const ImVec2& a, co
     if (!m_atlasValid || !m_srvHeap || presetIndex < 0 || presetIndex >= kTransitionPresetCount)
     {
         // まだ焼けていない（窓を開いた最初の 1 フレーム）。枠だけ出しておく。
-        dl->AddRectFilled(a, b, IM_COL32(18, 19, 24, 255), ui::PxF(3.0f));
+        dl->AddRectFilled(a, b, ui::tok::U(ui::tok::K::PreviewWell), ui::PxF(3.0f));
         return;
     }
 
@@ -293,17 +295,17 @@ bool TransitionPreviewPanel::RenderWindow(EditorContext& ctx, int& defaultType, 
 
         const D3D12_GPU_DESCRIPTOR_HANDLE h = m_srvHeap->GetGpuHandle(m_previewRT.GetSrvIndex());
         dl->AddImage(static_cast<ImTextureID>(h.ptr), p0, p1);
-        dl->AddRect(p0, p1, IM_COL32(70, 72, 82, 255), ui::PxF(3.0f));
+        dl->AddRect(p0, p1, ui::tok::U(ui::tok::K::PreviewFrame), ui::PxF(3.0f));
 
         // どちらのシーンを見ているか（HLSL では文字を出せないのでここで重ねる）。
         // 架空 HUD（左上のゲージ / 右上のミニマップ / 下中央のホットバー）を隠さないよう左下へ置く。
         const bool  sceneB = (TotalNorm() >= 0.5f);
         const char* tag    = sceneB ? "シーンB（切り替え後）" : "シーンA（切り替え前）";
-        const ImU32 tagCol = sceneB ? IM_COL32(150, 120, 235, 255) : IM_COL32(90, 175, 235, 255);
+        const ImU32 tagCol = ui::tok::U(sceneB ? ui::tok::K::SceneTagB : ui::tok::K::SceneTagA);
         const ImVec2 ts = ImGui::CalcTextSize(tag);
         const ImVec2 tp(p0.x + ui::Px(8.0f), p1.y - ui::Px(10.0f) - ts.y);
         dl->AddRectFilled(tp, ImVec2(tp.x + ui::Px(12.0f) + ts.x, tp.y + ui::Px(6.0f) + ts.y),
-                          IM_COL32(8, 9, 14, 205), ui::PxF(3.0f));
+                          ui::tok::U(ui::tok::K::PreviewLabelBg2), ui::PxF(3.0f));
         dl->AddText(ImVec2(tp.x + ui::Px(6.0f), tp.y + ui::Px(3.0f)), tagCol, tag);
 
         ImGui::Dummy(ImVec2(imgW, imgH));
@@ -426,13 +428,13 @@ bool TransitionPreviewPanel::RenderWindow(EditorContext& ctx, int& defaultType, 
 
         const ImVec2 ls = ImGui::CalcTextSize(pr.label);
         dl->AddText(ImVec2(p0.x + (tileW - ls.x) * 0.5f, s1.y + ui::Px(6.0f)),
-                    sel ? IM_COL32(120, 190, 255, 255) : IM_COL32(205, 205, 212, 255),
+                    ui::tok::U(sel ? ui::tok::K::TileLabelSel : ui::tok::K::TileLabel),
                     pr.label);
 
         dl->AddRect(p0, ImVec2(p0.x + tileW, p0.y + tileH),
-                    sel       ? IM_COL32(60, 140, 245, 255)
-                    : hovered ? IM_COL32(150, 152, 162, 220)
-                              : IM_COL32(64, 65, 74, 180),
+                    ui::tok::U(sel       ? ui::tok::K::TileEdgeSel
+                               : hovered ? ui::tok::K::TileEdgeHover
+                                         : ui::tok::K::TileEdge),
                     ui::PxF(4.0f), 0, sel ? ui::PxF(2.5f) : ui::Px(1.0f));
 
         if (hovered)

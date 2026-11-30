@@ -102,7 +102,7 @@ void InspectorPanel::SecBrain(entt::registry& reg, EditorContext& ctx, Scene*)
                                  ce.missing ? " (黒板に無い)" : "");
                 }
                 if (!bst->lastError.empty())
-                    ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", bst->lastError.c_str());
+                    ImGui::TextColored(ui::tok::V(ui::tok::K::TextBadA), "%s", bst->lastError.c_str());
                 pg::End();
             }
             ImGui::TextDisabled("※ Play 中のみ動きます。行動は Lua の ai.brain(self):action(...) で定義");

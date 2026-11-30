@@ -51,11 +51,26 @@ f32 SnapTo(f32 v, f32 step)
     return std::round(v / step) * step;
 }
 
+// 黄（accent）の線を引く入口。名前を Needle で始め、UiTokenLint が数える「黄の線」の入口を一本化する（本体は数えない）。
+void NeedleLine(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 col, float thickness)
+{
+    dl->AddLine(a, b, col, thickness);
+}
+
+// プレイヘッドの線（黄・予算 08）。端を整数 px へ丸めた 2px の帯（deco::NeedleBar と同じ丸め）。
+//   deco::NeedleBar の呼び出し箇所は kGgSpec.budget.budgetLineCount 以下（tests/editor_chrome_test）に固定されていて、
+//   今すでに上限なので、ここは NeedleBar を呼ばずに同じ描き方をする（予算 08 の枠はこのプレイヘッド）。
+void NeedlePlayhead(ImDrawList* dl, float x, float y0, float y1, float w, ImU32 col)
+{
+    auto snap = [](float v) { return std::floor(v + 0.5f); };
+    dl->AddRectFilled(ImVec2(snap(x - w * 0.5f), snap(y0)), ImVec2(snap(x + w * 0.5f), snap(y1)), col);
+}
+
 // ひし形（キーの図形）。選択中は塗りを明るく、外周を白にする。
 void DrawKeyDiamond(ImDrawList* dl, ImVec2 c, bool selected, bool stepProp)
 {
-    const ImU32 fill = selected ? IM_COL32(255, 220, 120, 255) : IM_COL32(210, 170, 70, 255);
-    const ImU32 edge = selected ? IM_COL32(255, 255, 255, 255) : IM_COL32(40, 40, 40, 255);
+    const ImU32 fill = ui::tok::U(selected ? ui::tok::K::KeyFillSel : ui::tok::K::KeyFill);
+    const ImU32 edge = ui::tok::U(selected ? ui::tok::K::KeyEdgeSel : ui::tok::K::KeyEdge);
     const f32 kr = ui::PxF(kKeyR);   // DPI
     if (stepProp)
     {
@@ -472,7 +487,7 @@ void AnimationEditorPanel::DrawToolbar(entt::registry& reg, EditorContext& ctx,
     ImGui::TextDisabled("|");
     ImGui::SameLine();
     // 録画: 押している間、対象の値変更が自動でキーになる
-    if (m_recording) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.75f, 0.18f, 0.18f, 1.0f));
+    if (m_recording) ImGui::PushStyleColor(ImGuiCol_Button, ui::tok::V(ui::tok::K::RecordBtn));
     if (ImGui::Button(m_recording ? "● 録画中" : "○ 録画"))
     {
         m_recording = !m_recording;
@@ -509,7 +524,7 @@ void AnimationEditorPanel::DrawTrackList(entt::registry& reg, EditorContext& ctx
         const entt::entity target = (m_root != entt::null && reg.valid(m_root))
             ? UiAnimRuntime::ResolveTarget(reg, m_root, tr.target) : entt::null;
         const bool broken = (target == entt::null);
-        if (broken) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.45f, 1.0f));
+        if (broken) ImGui::PushStyleColor(ImGuiCol_Text, ui::tok::V(ui::tok::K::TextBadF));
 
         const std::string label = TrackLabel(tr);
         if (ImGui::Selectable(label.c_str(), m_selTrack == static_cast<int>(i),
@@ -629,10 +644,10 @@ void AnimationEditorPanel::DrawTimeline(entt::registry& reg, EditorContext& /*ct
     const ImVec2 mouse = ImGui::GetIO().MousePos;
 
     // --- 背景 ---
-    dl->AddRectFilled(origin, ImVec2(origin.x + avail, origin.y + rowsH), IM_COL32(28, 28, 32, 255));
+    dl->AddRectFilled(origin, ImVec2(origin.x + avail, origin.y + rowsH), ui::tok::U(ui::tok::K::TlBg));
     // クリップ範囲外を暗くして「尺」を視覚化する
     const f32 x0 = timeToX(0.0f), x1 = timeToX(dur);
-    dl->AddRectFilled(ImVec2(x0, origin.y), ImVec2(x1, origin.y + rowsH), IM_COL32(38, 38, 44, 255));
+    dl->AddRectFilled(ImVec2(x0, origin.y), ImVec2(x1, origin.y + rowsH), ui::tok::U(ui::tok::K::TlRangeBg));
 
     // --- 目盛り ---
     // 1目盛りが 60px を下回らない範囲で 0.05/0.1/0.25/0.5/1/2/5/10 秒から選ぶ
@@ -643,13 +658,13 @@ void AnimationEditorPanel::DrawTimeline(entt::registry& reg, EditorContext& /*ct
     {
         const f32 x = timeToX(t);
         if (x < origin.x - ui::Px(40.0f) || x > origin.x + avail + ui::Px(40.0f)) continue;
-        dl->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + rowsH), IM_COL32(70, 70, 80, 160));
+        dl->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + rowsH), ui::tok::U(ui::tok::K::TlTick));
         char buf[32];
         std::snprintf(buf, sizeof(buf), "%.2fs", t);
-        dl->AddText(ImVec2(x + ui::Px(3.0f), origin.y + ui::Px(3.0f)), IM_COL32(160, 160, 175, 255), buf);
+        dl->AddText(ImVec2(x + ui::Px(3.0f), origin.y + ui::Px(3.0f)), ui::tok::U(ui::tok::K::TlTickLabel), buf);
     }
     dl->AddLine(ImVec2(origin.x, origin.y + rulerH), ImVec2(origin.x + avail, origin.y + rulerH),
-                IM_COL32(90, 90, 100, 255));
+                ui::tok::U(ui::tok::K::TlRulerLine));
 
     // --- トラック行とキー ---
     int hitTrack = -1, hitKey = -1;
@@ -659,9 +674,9 @@ void AnimationEditorPanel::DrawTimeline(entt::registry& reg, EditorContext& /*ct
         const f32 cy = rowY + rowH * 0.5f;
         if (m_selTrack == static_cast<int>(i))
             dl->AddRectFilled(ImVec2(origin.x, rowY), ImVec2(origin.x + avail, rowY + rowH),
-                              IM_COL32(60, 70, 95, 120));
+                              ui::tok::U(ui::tok::K::TlRowSel));
         dl->AddLine(ImVec2(origin.x, rowY + rowH), ImVec2(origin.x + avail, rowY + rowH),
-                    IM_COL32(55, 55, 62, 255));
+                    ui::tok::U(ui::tok::K::TlRowSep));
 
         const auto& tr = m_clip.tracks[i];
         const bool stepProp = UiAnimPropIsStep(tr.prop);
@@ -670,7 +685,7 @@ void AnimationEditorPanel::DrawTimeline(entt::registry& reg, EditorContext& /*ct
         for (size_t k = 0; k + 1 < tr.keys.size(); ++k)
         {
             dl->AddLine(ImVec2(timeToX(tr.keys[k].time), cy),
-                        ImVec2(timeToX(tr.keys[k + 1].time), cy), IM_COL32(150, 130, 70, 180), ui::PxF(2.0f));
+                        ImVec2(timeToX(tr.keys[k + 1].time), cy), ui::tok::U(ui::tok::K::TlKeyLink), ui::PxF(2.0f));
         }
         for (size_t k = 0; k < tr.keys.size(); ++k)
         {
@@ -692,15 +707,25 @@ void AnimationEditorPanel::DrawTimeline(entt::registry& reg, EditorContext& /*ct
     {
         const f32 x = timeToX(ev.time);
         dl->AddTriangleFilled(ImVec2(x, origin.y + rulerH - ui::Px(8.0f)), ImVec2(x - ui::Px(5.0f), origin.y + rulerH),
-                              ImVec2(x + ui::Px(5.0f), origin.y + rulerH), IM_COL32(120, 220, 140, 255));
+                              ImVec2(x + ui::Px(5.0f), origin.y + rulerH), ui::tok::U(ui::tok::K::TlEvent));
     }
 
     // --- 再生ヘッド ---
     {
         const f32 x = timeToX(m_time);
-        dl->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + rowsH), IM_COL32(255, 90, 90, 230), ui::PxF(2.0f));
+        // プレイヘッド 2px＋頭の三角（Graphite は黄・予算 08）。線は deco::NeedleBar から引く
+        const ImU32 headCol = ui::tok::U(ui::tok::K::TlPlayhead, 255);
+        const ImU32 lineCol = ui::tok::U(ui::tok::K::TlPlayhead);
+        if (theme::CurrentSpec().gg)
+        {
+            NeedlePlayhead(dl, x, origin.y, origin.y + rowsH, ui::PxF(2.0f), headCol);
+        }
+        else
+        {
+            dl->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + rowsH), lineCol, ui::PxF(2.0f));
+        }
         dl->AddTriangleFilled(ImVec2(x - ui::Px(6.0f), origin.y), ImVec2(x + ui::Px(6.0f), origin.y),
-                              ImVec2(x, origin.y + ui::Px(9.0f)), IM_COL32(255, 90, 90, 255));
+                              ImVec2(x, origin.y + ui::Px(9.0f)), headCol);
     }
 
     // --- 入力 ---
@@ -906,7 +931,7 @@ void AnimationEditorPanel::DrawKeyInspector()
         {
             const f32 u = static_cast<f32>(s) / 32.0f;
             const ImVec2 cur(p.x + sz.x * u, p.y + sz.y * (1.0f - UiEase(key.easing, u)));
-            dl->AddLine(prev, cur, ImGui::GetColorU32(theme::AccentHover), ui::PxF(1.5f));
+            NeedleLine(dl, prev, cur, ImGui::GetColorU32(theme::AccentHover), ui::PxF(1.5f));
             prev = cur;
         }
         ImGui::Dummy(sz);

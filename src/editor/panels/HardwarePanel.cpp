@@ -29,9 +29,10 @@ constexpr Board kBoards[] = {
 };
 constexpr int kBoardCount = static_cast<int>(sizeof(kBoards) / sizeof(kBoards[0]));
 
-const ImVec4 kOk   (0.45f, 0.85f, 0.50f, 1.0f);
-const ImVec4 kWarn (1.00f, 0.80f, 0.35f, 1.0f);
-const ImVec4 kErr  (1.00f, 0.45f, 0.40f, 1.0f);
+// テーマが変わっても追従するよう、使う時点でトークンを引く（ImVec4 へ暗黙変換される）
+constexpr ui::tok::Lazy kOk  { ui::tok::K::HwOk };
+constexpr ui::tok::Lazy kWarn{ ui::tok::K::HwWarn };
+constexpr ui::tok::Lazy kErr { ui::tok::K::HwErr };
 
 bool Contains(const std::vector<std::string>& v, const std::string& s)
 {
@@ -75,7 +76,7 @@ ImVec4 StatusColor(const std::string& s)
     if (s == "ready") return kOk;
     if (s == "error") return kErr;
     if (s == "opening" || s == "waiting_hello") return kWarn;
-    return ImVec4(0.65f, 0.65f, 0.68f, 1.0f);
+    return ui::tok::V(ui::tok::K::HwIdle);
 }
 
 const char* FlashLabel(const std::string& s)

@@ -323,8 +323,8 @@ inline void SetInternalClipboardOnly(bool on) { detail::S().internalOnly = on; }
 inline bool Begin(const char* id)
 {
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, theme::Px(6.0f, 3.0f));
-    ImGui::PushStyleColor(ImGuiCol_TableRowBg,    theme::Hex(0xffffff, 0.02f));
-    ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt, theme::Hex(0xffffff, 0.00f));
+    ImGui::PushStyleColor(ImGuiCol_TableRowBg,    ui::tok::V(ui::tok::K::RowZebra));
+    ImGui::PushStyleColor(ImGuiCol_TableRowBgAlt, ui::tok::V(ui::tok::K::Clear));
     const ImGuiTableFlags flags = ImGuiTableFlags_Resizable
                                 | ImGuiTableFlags_RowBg
                                 | ImGuiTableFlags_BordersInnerV
@@ -335,8 +335,17 @@ inline bool Begin(const char* id)
         ImGui::PopStyleVar();
         return false;
     }
-    ImGui::TableSetupColumn("##label", ImGuiTableColumnFlags_WidthStretch, 0.42f);
-    ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 0.58f);
+    const float graphiteLabelW = ui::tok::InspectorLabelW();   // Graphite はラベル列を固定幅（inspectorLabelW = 86）。旧テーマは 0 で従来の比率
+    if (graphiteLabelW > 0.0f)
+    {
+        ImGui::TableSetupColumn("##label", ImGuiTableColumnFlags_WidthFixed, graphiteLabelW);
+        ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch);
+    }
+    else
+    {
+        ImGui::TableSetupColumn("##label", ImGuiTableColumnFlags_WidthStretch, 0.42f);
+        ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 0.58f);
+    }
     detail::S().hasPendingGroup = false;
     ++detail::S().tablesBegun;
     return true;
@@ -537,7 +546,7 @@ inline bool Combo(const char* label, int* idx, const char* const items[], int co
     }
     else
     {
-        ch = ui::Combo("##v", idx, items, count);
+        ch = ui::ComboSearch("##v", idx, items, count);   // 12 件以上は検索欄つき（Graphite。旧テーマは ui::Combo と同じ）
     }
     ch |= detail::RowFooter({detail::Kind::Int, idx, 1, 0.0f, 0.0f, nullptr}, pr);
     ImGui::PopID();
@@ -596,21 +605,8 @@ inline bool FloatN(const char* label, float* v, int n, float speed,
                    float mn, float mx, const char* fmt, bool* active,
                    const char* tip = nullptr)
 {
-    // XYZ の色帯。C（インク・アンド・シグナル）だけは彩度を落とす（色は状態のためにとっておく）。
-    static const ImU32 axisColDefault[4] = {
-        IM_COL32(226,  84,  84, 255),   // X
-        IM_COL32(126, 204,  88, 255),   // Y
-        IM_COL32( 84, 132, 240, 255),   // Z
-        IM_COL32(160, 162, 170, 255),   // W
-    };
-    static const ImU32 axisColMuted[4] = {
-        IM_COL32(184, 118, 114, 255),
-        IM_COL32(148, 176, 128, 255),
-        IM_COL32(124, 148, 194, 255),
-        IM_COL32(150, 150, 150, 255),
-    };
+    // XYZ の色帯。値は ui::tok::AxisU32（旧テーマは従来の値、C は彩度を落とした値、Graphite は axis.x/y/z）。
     static const char* const axisNames[4] = {"X", "Y", "Z", "W"};
-    const ImU32* axisCol = (theme::CurrentVariant() == theme::Variant::C) ? axisColMuted : axisColDefault;
     if (!detail::BeginRow(label, tip)) return false;
     ImGui::PushID(label);
     const detail::Probe whole = detail::ProbeRange(v, sizeof(float) * static_cast<size_t>((std::min)(n, 4)));
@@ -625,14 +621,25 @@ inline bool FloatN(const char* label, float* v, int n, float speed,
         ImGui::PushID(i);
         ImGui::SetNextItemWidth(std::max(w, theme::Px(32.0f)));
         const detail::Probe axis = detail::ProbeRange(v + i, sizeof(float));
+        // Graphite は左 15px に軸札（deco::AxisTag）を置くので、値の文字を札の右へ寄せる。旧テーマは 0
+        const float tagW = ui::tok::AxisTagW();
+        if (tagW > 0.0f) ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(st.FramePadding.x + tagW, st.FramePadding.y));
         ch |= ui::DragFloat("##v", v + i, speed, mn, mx, axis.mixed ? detail::kMixedText : fmt);
+        if (tagW > 0.0f) ImGui::PopStyleVar();
         detail::Track(active);
         const ImVec2 rmin = ImGui::GetItemRectMin();
         const ImVec2 rmax = ImGui::GetItemRectMax();
-        // 細い色帯（枠の内側 2px）。X/Y/Z の見分けだけを担い、入力欄の面を塗らない。
-        ImGui::GetWindowDrawList()->AddRectFilled(
-            ImVec2(rmin.x + theme::Px(1.0f), rmin.y + theme::Px(1.0f)), ImVec2(rmin.x + theme::Px(3.0f), rmax.y - theme::Px(1.0f)), axisCol[i],
-            st.FrameRounding, ImDrawFlags_RoundCornersLeft);
+        if (tagW > 0.0f)
+        {
+            ui::deco::AxisTag(ImGui::GetWindowDrawList(), rmin, rmax, i, ImGui::IsItemActive());
+        }
+        else
+        {
+            // 細い色帯（枠の内側 2px）。X/Y/Z の見分けだけを担い、入力欄の面を塗らない。
+            ImGui::GetWindowDrawList()->AddRectFilled(
+                ImVec2(rmin.x + theme::Px(1.0f), rmin.y + theme::Px(1.0f)), ImVec2(rmin.x + theme::Px(3.0f), rmax.y - theme::Px(1.0f)),
+                ui::tok::AxisU32(i), st.FrameRounding, ImDrawFlags_RoundCornersLeft);
+        }
         ImGui::PopID();
     }
     ch |= detail::RowFooter({detail::Kind::Float, v, (std::min)(n, 4), mn, mx, axisNames}, whole);

@@ -3,6 +3,7 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorCommands.h"   // cmd::IsBlockingModalOpen
 #include "editor/EditorTheme.h"
+#include "editor/ThemeGraphite.gen.h"   // GgDeco の寸法（badBarW / warnBarDash*）だけ読む
 #include "resource/ShaderDiagnostics.h"
 #include "scripting/ScriptEngine.h"
 
@@ -240,16 +241,31 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
                     if (sev == 2)
                     {
                         dl->AddRectFilled(rowMin, rowMax, ImGui::GetColorU32(theme::WithAlpha(theme::Bad, 0.10f)));
-                        dl->AddRectFilled(rowMin, ImVec2(rowMin.x + ui::Px(2.0f), rowMax.y), ImGui::GetColorU32(theme::Bad));
+                        // Graphite: エラーの行 = badBg＋左に bad の実線 3px（badBarW。形でも警告と区別する）。旧テーマは 2px
+                        const theme::gg::GgSpec* gg = theme::CurrentSpec().gg;
+                        const float barW = gg ? ui::Px(static_cast<float>(gg->deco.badBarW)) : ui::Px(2.0f);
+                        dl->AddRectFilled(rowMin, ImVec2(rowMin.x + barW, rowMax.y), ImGui::GetColorU32(theme::Bad));
                     }
                     else if (sev == 1)
                     {
                         dl->AddRectFilled(rowMin, rowMax, ImGui::GetColorU32(theme::WithAlpha(theme::Warn, 0.08f)));
-                        dl->AddRectFilled(rowMin, ImVec2(rowMin.x + ui::Px(2.0f), rowMax.y), ImGui::GetColorU32(theme::Warn));
+                        if (const theme::gg::GgSpec* gg = theme::CurrentSpec().gg)
+                        {
+                            // Graphite: 警告の行 = warnBg＋左に warn の破線 2px（warnBarDashLen / Gap）
+                            const float dash = ui::Px(static_cast<float>(gg->deco.warnBarDashLen));
+                            const float gap  = ui::Px(static_cast<float>(gg->deco.warnBarDashGap));
+                            for (float y = rowMin.y; y < rowMax.y; y += dash + gap)
+                                dl->AddRectFilled(ImVec2(rowMin.x, y), ImVec2(rowMin.x + ui::Px(2.0f), (std::min)(y + dash, rowMax.y)),
+                                                  ImGui::GetColorU32(theme::Warn));
+                        }
+                        else
+                        {
+                            dl->AddRectFilled(rowMin, ImVec2(rowMin.x + ui::Px(2.0f), rowMax.y), ImGui::GetColorU32(theme::Warn));
+                        }
                     }
                     else if ((row & 1) != 0)
                     {
-                        dl->AddRectFilled(rowMin, rowMax, ImGui::ColorConvertFloat4ToU32(theme::Hex(0xffffff, 0.02f)));
+                        dl->AddRectFilled(rowMin, rowMax, ui::tok::U(ui::tok::K::RowZebra));
                     }
                 }
 
@@ -300,7 +316,8 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
                 if (m_collapse && m_viewCount[row] > 1)
                 {
                     char cnt[16];
-                    std::snprintf(cnt, sizeof(cnt), "x%d", m_viewCount[row]);
+                    // Graphite は「×3」（字形で区別。旧テーマは従来の "x3"）
+                    std::snprintf(cnt, sizeof(cnt), theme::CurrentSpec().gg ? "\xc3\x97%d" : "x%d", m_viewCount[row]);
                     const float cw = ImGui::CalcTextSize(cnt).x;
                     const float rx = rowMin.x + ImGui::GetContentRegionAvail().x - cw - ui::Px(10.0f);
                     dl->AddText(ImVec2(rx, ty),
@@ -424,7 +441,14 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
             return 0;
         };
 
-        ImGui::TextColored(theme::TextDim, "%s", ICON_TERMINAL);
+        static bool s_luaInputActive = false;
+        if (theme::CurrentSpec().gg)
+        {
+            // Graphite: 入力行の先頭の ›（フォーカス時は黄・予算 07、外は t3）。色は前フレームの入力欄の状態から決める
+            ImGui::TextColored(s_luaInputActive ? theme::Accent : theme::TextDim, "\xe2\x80\xba");
+        }
+        else
+            ImGui::TextColored(theme::TextDim, "%s", ICON_TERMINAL);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-1.0f);
         static const std::string kHint = std::string("Lua を実行... (例: ") + kConsoleLuaExample + ")";
@@ -434,6 +458,7 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
             ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackCompletion |
             ImGuiInputTextFlags_CallbackHistory,
             complCb, this);
+        s_luaInputActive = ImGui::IsItemActive();
 
         // 候補ポップアップ(入力欄の上に重ねる)。Tab:確定 ↑↓:選択 クリック:挿入
         if (ImGui::IsItemActive() && !m_completions.empty() && m_luaInput[0] != '\0')

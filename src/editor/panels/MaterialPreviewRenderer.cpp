@@ -1,4 +1,5 @@
 #include "editor/panels/MaterialPreviewRenderer.h"
+#include "editor/UiTokens.h"
 
 #include "core/Logger.h"
 #include "core/PathResolver.h"
@@ -126,7 +127,8 @@ void MaterialPreviewRenderer::Initialize(GraphicsDevice& device, DescriptorHeap*
     m_resourceManager = resourceManager;
 
     m_previewRtvHeap.Initialize(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, false);
-    constexpr float clearColor[4] = {0.05f, 0.05f, 0.06f, 1.0f};
+    float clearColor[4];
+    dx12e::ui::tok::Fill4(dx12e::ui::tok::K::PreviewClearMat, clearColor);
     m_previewRT.Initialize(device, &m_previewRtvHeap, srvHeap, kPreviewSize, kPreviewSize,
                            DXGI_FORMAT_R8G8B8A8_UNORM, clearColor);
 
@@ -309,7 +311,8 @@ void MaterialPreviewRenderer::DrawSceneTo(CommandList& cmd, D3D12_CPU_DESCRIPTOR
     const XMMATRIX viewProj = view * proj;
     XMFLOAT3 camPos; XMStoreFloat3(&camPos, eye);
 
-    constexpr float clearColor[4] = {0.05f, 0.05f, 0.06f, 1.0f};
+    float clearColor[4];
+    dx12e::ui::tok::Fill4(dx12e::ui::tok::K::PreviewClearMat, clearColor);
     cmd.ClearRenderTarget(rtv, clearColor);
     cmd.ClearDepthStencil(dsv, 1.0f);
 

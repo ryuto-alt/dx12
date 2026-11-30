@@ -456,9 +456,9 @@ void ToolbarPanel::Render(bool isPlaying,
                 const bool hovered = ImGui::IsItemHovered();
                 const ImVec2 p1(p0.x + btnW, p0.y + barH);
                 if (hovered)
-                    dl->AddRectFilled(p0, p1, glyph == 2 ? IM_COL32(232, 17, 35, 255)
-                                                         : IM_COL32(255, 255, 255, 16));
-                const ImU32 fg = (glyph == 2 && hovered) ? IM_COL32(255, 255, 255, 255)
+                    dl->AddRectFilled(p0, p1, glyph == 2 ? ui::tok::U(ui::tok::K::CloseHoverBg)
+                                                         : ui::tok::U(ui::tok::K::HiWhite, 16));
+                const ImU32 fg = (glyph == 2 && hovered) ? ui::tok::U(ui::tok::K::CloseHoverFg)
                                                          : ImGui::GetColorU32(dx12e::theme::TextMid);
                 const ImVec2 c((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f);
                 const float r = ui::Px(5.0f);   // グリフ半径
@@ -781,8 +781,7 @@ void ToolbarPanel::Render(bool isPlaying,
         ImVec2 c = ImGui::GetMainViewport()->GetCenter();
         ImGui::SetNextWindowPos(c, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ui::Px(560.0f, 0.0f), ImGuiCond_Appearing);
-        if (ImGui::BeginPopupModal("ショートカット一覧##ShortcutsPopup", nullptr,
-                                   ImGuiWindowFlags_AlwaysAutoResize))
+        if (ui::BeginModal("ショートカット一覧##ShortcutsPopup", ImGuiWindowFlags_AlwaysAutoResize))
         {
             const float tableH = (std::min)(ImGui::GetMainViewport()->Size.y * 0.78f, ui::Px(800.0f));
             if (ImGui::BeginChild("##shortcutsScroll", ImVec2(0.0f, tableH), false))
@@ -843,8 +842,7 @@ void ToolbarPanel::Render(bool isPlaying,
     {
         ImVec2 c = ImGui::GetMainViewport()->GetCenter();
         ImGui::SetNextWindowPos(c, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        if (ImGui::BeginPopupModal("バージョン情報##AboutPopup", nullptr,
-                                   ImGuiWindowFlags_AlwaysAutoResize))
+        if (ui::BeginModal("バージョン情報##AboutPopup", ImGuiWindowFlags_AlwaysAutoResize))
         {
             ImGui::TextUnformatted(kEngineName);
             ImGui::TextDisabled("DirectX 12 ゲームエンジン + エディタ");
@@ -891,7 +889,7 @@ void ToolbarPanel::Render(bool isPlaying,
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ui::Px(350.0f, 0.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal(sceneDlgPopupId, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal(sceneDlgPopupId, ImGuiWindowFlags_AlwaysAutoResize))
     {
         ImGui::Text("\xe3\x82\xb7\xe3\x83\xbc\xe3\x83\xb3\xe5\x90\x8d\x3a");  // シーン名:
         ImGui::SetNextItemWidth(-1);
@@ -964,7 +962,7 @@ void ToolbarPanel::Render(bool isPlaying,
         ctx.saveAsOverwrite.open = false;
     }
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("名前を付けて保存###SaveAsOverwritePopup", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("名前を付けて保存###SaveAsOverwritePopup", ImGuiWindowFlags_AlwaysAutoResize))
     {
         const std::string name = std::filesystem::path(ctx.saveAsOverwrite.path).filename().string();
         ImGui::Text("%s は既にあります。上書きしますか？", name.c_str());
@@ -993,8 +991,8 @@ void ToolbarPanel::Render(bool isPlaying,
 
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ui::Px(350.0f, 0.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("\xe6\x96\xb0\xe8\xa6\x8f\xe3\x82\xb9\xe3\x82\xaf\xe3\x83\xaa\xe3\x83\x97\xe3\x83\x88##NewScriptPopup",
-                               nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("\xe6\x96\xb0\xe8\xa6\x8f\xe3\x82\xb9\xe3\x82\xaf\xe3\x83\xaa\xe3\x83\x97\xe3\x83\x88##NewScriptPopup",
+                       ImGuiWindowFlags_AlwaysAutoResize))
     {
         ImGui::Text("\xe3\x82\xb9\xe3\x82\xaf\xe3\x83\xaa\xe3\x83\x97\xe3\x83\x88\xe5\x90\x8d:");  // スクリプト名:
         ImGui::SetNextItemWidth(-1);
@@ -1068,8 +1066,8 @@ void ToolbarPanel::Render(bool isPlaying,
 
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ui::Px(350.0f, 0.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("\xe6\x96\xb0\xe8\xa6\x8f\xe3\x82\xb7\xe3\x82\xa7\xe3\x83\xbc\xe3\x83\x80\xe3\x83\xbc##NewShaderPopup",
-                               nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("\xe6\x96\xb0\xe8\xa6\x8f\xe3\x82\xb7\xe3\x82\xa7\xe3\x83\xbc\xe3\x83\x80\xe3\x83\xbc##NewShaderPopup",
+                       ImGuiWindowFlags_AlwaysAutoResize))
     {
         ImGui::Text("\xe3\x82\xb7\xe3\x82\xa7\xe3\x83\xbc\xe3\x83\x80\xe3\x83\xbc\xe5\x90\x8d:");  // シェーダー名:
         ImGui::SetNextItemWidth(-1);
@@ -1157,9 +1155,9 @@ void ToolbarPanel::Render(bool isPlaying,
 
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ui::Px(440.0f, 0.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("##UnsavedConfirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("##UnsavedConfirm", ImGuiWindowFlags_AlwaysAutoResize))
     {
-        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f),
+        ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnD),
             "\xe4\xbf\x9d\xe5\xad\x98\xe3\x81\x97\xe3\x81\xa6\xe3\x81\x84\xe3\x81\xaa\xe3\x81\x84\xe5\xa4\x89\xe6\x9b\xb4\xe3\x81\x8c\xe3\x81\x82\xe3\x82\x8a\xe3\x81\xbe\xe3\x81\x99");  // 保存していない変更があります
         ImGui::Spacing();
 
@@ -1191,8 +1189,8 @@ void ToolbarPanel::Render(bool isPlaying,
 
         ImGui::SameLine();
         // 破棄は誤爆すると作業が消えるので赤くしておく（既定フォーカスも持たせない）
-        ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(0.45f, 0.18f, 0.18f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.60f, 0.22f, 0.22f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button,        ui::tok::V(ui::tok::K::DiscardBtn));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::tok::V(ui::tok::K::DiscardBtnHover));
         if (ImGui::Button("\xe4\xbf\x9d\xe5\xad\x98\xe3\x81\x9b\xe3\x81\x9a\xe7\xb6\x9a\xe8\xa1\x8c", ui::Px(132.0f, 0.0f)))  // 保存せず続行
         {
             ctx.unsavedChoice = EditorContext::UnsavedChoice::Discard;
@@ -1217,16 +1215,16 @@ void ToolbarPanel::Render(bool isPlaying,
         ImGui::OpenPopup("##SceneBackups");
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ui::Px(640.0f, 0.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("##SceneBackups", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("##SceneBackups", ImGuiWindowFlags_AlwaysAutoResize))
     {
         const std::filesystem::path target(ctx.sceneBackupTarget);
-        ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "以前の版に戻す");
+        ImGui::TextColored(ui::tok::V(ui::tok::K::TextInfoB), "以前の版に戻す");
         ImGui::TextDisabled("%s", target.filename().string().c_str());
         if (!ctx.sceneBackupNotice.empty())
         {
             ImGui::Spacing();
             ImGui::PushTextWrapPos(ui::Px(620.0f));
-            ImGui::TextColored(ImVec4(1.0f, 0.62f, 0.45f, 1.0f), "%s", ctx.sceneBackupNotice.c_str());
+            ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnE), "%s", ctx.sceneBackupNotice.c_str());
             ImGui::PopTextWrapPos();
         }
         ImGui::Spacing();
@@ -1299,10 +1297,10 @@ void ToolbarPanel::Render(bool isPlaying,
 
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ui::Px(460.0f, 0.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("##AutosaveRecovery", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("##AutosaveRecovery", ImGuiWindowFlags_AlwaysAutoResize))
     {
         // 保存されていない自動保存が見つかりました
-        ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f),
+        ImGui::TextColored(ui::tok::V(ui::tok::K::TextInfoB),
             "\xe4\xbf\x9d\xe5\xad\x98\xe3\x81\x95\xe3\x82\x8c\xe3\x81\xa6\xe3\x81\x84\xe3\x81\xaa\xe3\x81\x84\xe8\x87\xaa\xe5\x8b\x95\xe4\xbf\x9d\xe5\xad\x98\xe3\x81\x8c\xe8\xa6\x8b\xe3\x81\xa4\xe3\x81\x8b\xe3\x82\x8a\xe3\x81\xbe\xe3\x81\x97\xe3\x81\x9f");
         ImGui::Spacing();
         ImGui::Text("%s", ctx.autosaveInfo.c_str());

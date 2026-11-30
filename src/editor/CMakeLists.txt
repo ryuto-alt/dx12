@@ -81,6 +81,7 @@ target_sources(Editor PRIVATE
 # 上と同じ理由で target_sources の末尾追記にしている。
 target_sources(Editor PRIVATE
     UiWidgets.cpp
+    UiWidgetsGg.cpp   # GG の新しい部品の本体（W2 A9: ConfirmModal / DragFloat3 / ComboSearch / ScrollMarks ほか）
 )
 
 # 第2波（操作性の基盤）: コマンド表 + ショートカット処理 / コマンドパレット / トースト通知。

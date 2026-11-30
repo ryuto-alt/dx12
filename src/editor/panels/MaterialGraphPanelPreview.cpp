@@ -533,7 +533,7 @@ float DrawPreviewPane(State& s, float pad)
             const float ph = ui::Px(20.0f), padX = ui::Px(9.0f), dr = ui::PxF(3.2f);
             const float w = padX + dr * 2.0f + ui::Px(6.0f) + ts.x + padX;
             const ImVec2 a(mn.x + ui::Px(8.0f), mx.y - ui::Px(8.0f) - ph), bb(a.x + std::min(w, side - ui::Px(16.0f)), a.y + ph);
-            dl->AddRectFilled(a, bb, IM_COL32(12, 14, 20, 200), ph * 0.5f);
+            dl->AddRectFilled(a, bb, ui::tok::U(ui::tok::K::PreviewLabelBg), ph * 0.5f);
             dl->AddCircleFilled(ImVec2(a.x + padX + dr, a.y + ph * 0.5f), dr, dot, 12);
             dl->PushClipRect(a, bb, true);
             dl->AddText(ImVec2(a.x + padX + dr * 2.0f + ui::Px(6.0f), a.y + (ph - ts.y) * 0.5f), Col(ok ? theme::Text : theme::Bad), text.c_str());

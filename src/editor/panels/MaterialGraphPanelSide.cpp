@@ -587,7 +587,7 @@ void DrawDetailsPane(State& s, EditorContext& ctx, ImVec2 size)
         const float cell = ui::Px(14.0f);
         for (float y = mn.y, iy = 0; y < mx.y; y += cell, iy += 1.0f)
             for (float x = mn.x, ix = 0; x < mx.x; x += cell, ix += 1.0f)
-                if ((static_cast<int>(ix) + static_cast<int>(iy)) % 2 == 0) dl->AddRectFilled(ImVec2(x, y), ImVec2(x + cell, y + cell), IM_COL32(255, 255, 255, 6));
+                if ((static_cast<int>(ix) + static_cast<int>(iy)) % 2 == 0) dl->AddRectFilled(ImVec2(x, y), ImVec2(x + cell, y + cell), ui::tok::U(ui::tok::K::HiWhite, 6));
         dl->PopClipRect();
         dl->AddRect(mn, mx, Col(theme::Border), ui::Px(6.0f), 0, std::max(1.0f, ui::PxF(1.0f)));
         bool drew = false;
@@ -863,7 +863,7 @@ void DrawEditorDialogs(State& s)
     if (s.customRequest) { ImGui::OpenPopup("HLSL 式の編集###mgCustom"); s.customRequest = false; }
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ui::Px(680.0f, 500.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("HLSL 式の編集###mgCustom", nullptr, ImGuiWindowFlags_NoSavedSettings))
+    if (ui::BeginModal("HLSL 式の編集###mgCustom",ImGuiWindowFlags_NoSavedSettings))
     {
         ImGui::PushStyleColor(ImGuiCol_Text, theme::TextDim);
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
@@ -907,7 +907,7 @@ void DrawEditorDialogs(State& s)
     if (s.texRequest) { ImGui::OpenPopup("テクスチャを選択###mgTex"); s.texRequest = false; }
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ui::Px(560.0f, 480.0f), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("テクスチャを選択###mgTex", nullptr, ImGuiWindowFlags_NoSavedSettings))
+    if (ui::BeginModal("テクスチャを選択###mgTex",ImGuiWindowFlags_NoSavedSettings))
     {
         if (!s.texScanned)
         {

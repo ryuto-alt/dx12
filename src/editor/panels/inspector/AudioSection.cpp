@@ -35,7 +35,7 @@ void InspectorPanel::SecAudioReverbZone(entt::registry& reg, EditorContext& ctx,
                 }
                 for (const auto& s : labelStore) labels.push_back(s.c_str());
                 if (cur < 0)
-                    ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.4f, 1.0f),
+                    ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnA),
                                        "未知のプリセット '%s'（汎用で鳴ります）", z.preset.c_str());
                 int sel = (cur < 0) ? 0 : cur;
                 if (pg::Combo("プリセット Preset", &sel, labels.data(), static_cast<int>(labels.size()),

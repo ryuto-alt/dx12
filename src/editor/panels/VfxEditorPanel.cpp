@@ -54,7 +54,8 @@ void VfxEditorPanel::Initialize(GraphicsDevice& device, DescriptorHeap* srvHeap,
     m_srvHeap = srvHeap;
 
     m_previewRtvHeap.Initialize(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, false);
-    constexpr float clearColor[4] = {0.03f, 0.03f, 0.045f, 1.0f};
+    float clearColor[4];
+    ui::tok::Fill4(ui::tok::K::PreviewClearVfx, clearColor);
     m_previewRT.Initialize(device, &m_previewRtvHeap, srvHeap, kPreviewSize, kPreviewSize,
                            DXGI_FORMAT_R8G8B8A8_UNORM, clearColor);
 
@@ -135,7 +136,8 @@ void VfxEditorPanel::RenderPreview3D(EditorContext& ctx, CommandList& cmd, f32 d
     XMStoreFloat3(&camPos,   invView.r[3]);
 
     m_previewRT.Transition(cmd, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    constexpr float clearColor[4] = {0.03f, 0.03f, 0.045f, 1.0f};
+    float clearColor[4];
+    ui::tok::Fill4(ui::tok::K::PreviewClearVfx, clearColor);
     cmd.ClearRenderTarget(m_previewRT.GetRtv(), clearColor);
 
     ID3D12GraphicsCommandList* native = cmd.GetNative();
@@ -761,8 +763,7 @@ void VfxEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const
         m_openReplaceConfirm = false;
     }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("レイヤー 0 を置き換えます###VfxReplaceLayer0Popup", nullptr,
-                               ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("レイヤー 0 を置き換えます###VfxReplaceLayer0Popup", ImGuiWindowFlags_AlwaysAutoResize))
     {
         ImGui::TextUnformatted("選択中の放出器のレイヤー 0 を、このアセットの内容で置き換えます。");
         ImGui::TextDisabled("Ctrl+Z で元に戻せます。残したいときは「レイヤーとして追加」を使ってください。");

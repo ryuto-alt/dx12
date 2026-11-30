@@ -68,13 +68,13 @@ void InspectorPanel::SecAnimatorController(entt::registry& reg, EditorContext& c
             }
 
             if (!reg.all_of<SkeletalAnimation>(ctx.selectedEntity))
-                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.4f, 1.0f),
+                ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnA),
                                    "SkeletalAnimation が無いと動きません");
 
             // --- 読み取り専用のライブ表示 ---
             if (ac._failed)
             {
-                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f),
+                ImGui::TextColored(ui::tok::V(ui::tok::K::TextBadA),
                                    ".animfsm の読み込みに失敗（ログを確認）");
             }
             else if (ac._state && ac._state->valid && reg.all_of<SkeletalAnimation>(ctx.selectedEntity))
@@ -160,10 +160,10 @@ void InspectorPanel::SecFootIK(entt::registry& reg, EditorContext& ctx, Scene*)
             }
 
             if (!reg.all_of<SkeletalAnimation>(ctx.selectedEntity))
-                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.4f, 1.0f),
+                ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnA),
                                    "SkeletalAnimation が無いと動きません");
             else if (ik._resolveFailed)
-                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f),
+                ImGui::TextColored(ui::tok::V(ui::tok::K::TextBadA),
                                    "足ボーンを特定できません。上のボーン名を明示指定してください"
                                    "（候補はログに出ています）");
 
