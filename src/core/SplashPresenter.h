@@ -287,6 +287,12 @@ public:
     virtual unsigned long long ReadbackBytes() const { return 0; }
     // 終わりに呼ぶ: 集めた間隔を統計へ流す
     virtual void Finalize() {}
+    // ---- 引き継ぎの飛行窓（W2 BD-B5。DComp だけ）: 2 枚目の窓 hwnd へ、2 本目のスワップチェーンを同じ IDCompositionDevice の 2 つ目のターゲットとして付ける。
+    virtual bool SupportsFlight() const { return false; }
+    virtual bool AttachFlight(void* hwnd, IUnknown* swapChain, std::string& err) { (void)hwnd; (void)swapChain; err = "unsupported"; return false; }
+    // 飛行窓の濃さ（フェードアウト）。Commit まで済ませる
+    virtual void SetFlightAlpha(double alpha) { (void)alpha; }
+    virtual void DetachFlight() {}
 };
 
 // ULW（読み戻し + UpdateLayeredWindow）。surface が null のとき、呼び側が Bits() へ描いてから Present する（classic / GDI+）。

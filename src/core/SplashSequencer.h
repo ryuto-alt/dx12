@@ -97,14 +97,19 @@ struct CalibrateBlobs
 {
     BlobView full, rm, bed, lockTail;
     BlobView click[calibrate::kClickCount];
+    BlobView noping, ping;   // 引き継ぎ用（W2 BD-B5。NB-B1 が足す graphite_1_noping.wav と stems/ping.wav）。両方そろったときだけ使う
 };
 
 struct CalibrateBank
 {
     std::vector<float> full, rm, bed, lockTail;                              // ステレオ interleaved
     std::array<std::vector<float>, calibrate::kClickCount> click;            // モノラル（パン前）
+    std::vector<float> noping;                                               // full と同じ合成でピンの層だけを外した master（ステレオ。full と同じ長さ）
+    std::vector<float> ping;                                                 // ピンの stem（ステレオ interleaved。モノラルの素材は L=R に開く）
 
     std::int64_t FullFrames() const { return static_cast<std::int64_t>(full.size() / 2); }
+    // 遅着の引き継ぎ（ピン無しの master への持ち替えと、ピンの stem の予約）に使える素材がそろっている
+    bool HasHandoffAudio() const { return !noping.empty() && noping.size() == full.size() && !ping.empty(); }
     bool Valid() const
     {
         if (full.empty() || rm.size() != full.size() || bed.empty() || lockTail.empty()) return false;
@@ -138,6 +143,26 @@ inline bool BuildCalibrateBank(const CalibrateBlobs& in, CalibrateBank& out)
         if (!seq_detail::Decode(in.click[i], 1, b.click[static_cast<std::size_t>(i)])) return false;
     if (b.full.size() != b.rm.size()) return false;
     if (b.FullFrames() != calibrate::kLengthSamples) return false;
+    // 引き継ぎ用の素材（任意）。片方だけ・長さ違い・形式違いは「無し」として扱う（遅着の持ち替えが働かないだけで、起動音そのものは鳴る）
+    if (in.noping.data && in.ping.data)
+    {
+        std::vector<float> np, pg;
+        if (seq_detail::Decode(in.noping, 2, np) && np.size() == b.full.size())
+        {
+            if (seq_detail::Decode(in.ping, 2, pg)) { b.noping = std::move(np); b.ping = std::move(pg); }
+            else
+            {
+                std::vector<float> mono;
+                if (seq_detail::Decode(in.ping, 1, mono))
+                {
+                    pg.resize(mono.size() * 2);
+                    for (std::size_t i = 0; i < mono.size(); ++i) { pg[i * 2] = mono[i]; pg[i * 2 + 1] = mono[i]; }
+                    b.noping = std::move(np);
+                    b.ping = std::move(pg);
+                }
+            }
+        }
+    }
     if (static_cast<std::int64_t>(b.lockTail.size() / 2) != b.FullFrames() - calibrate::kLockSample) return false;
     if (static_cast<std::int64_t>(b.bed.size() / 2) < seq::MsToFrame(calibrate::kBedLoopEndMs)) return false;
     out = std::move(b);
@@ -304,7 +329,7 @@ inline bool OpenIfAllowed(const SoundGate& gate, const std::function<bool()>& op
 
 // ---------------------------------------------------------------- シーケンサ（ボイスのミキサー）
 
-enum class VoiceKind : std::uint8_t { Master, Bed, Click, LockTail };
+enum class VoiceKind : std::uint8_t { Master, Bed, Click, LockTail, Ping };
 
 class CalibrateSequencer
 {
@@ -346,6 +371,63 @@ public:
         StartBed(s, len);
         return true;
     }
+
+    // ---- 引き継ぎ（W2 BD-B5）
+    // 遅着: 飛行の開始の判定の時刻 T_dec で、鳴っている「ピンを含む」ボイス（master、または lock_tail）を、同じ位置から
+    // 「ピンの層だけを外した」版（graphite_1_noping.wav。lock_tail 側はその T_lock 以降）へ 30ms で持ち替える。
+    // 2 つはピンの前まで同じ合成なので、等ゲインのクロスフェード（重みの和が 1）で、差の分しか動かない（クリックノイズが出ない）。
+    // 以降に始まるロック音（スキップ）も noping の版を使う。戻り値: 持ち替えた（素材が無い・Reduce Motion・持ち替えるボイスが無いときは false）。
+    bool SwapToNoPing(double nowMs)
+    {
+        if (!m_bank->HasHandoffAudio() || m_noPing || m_reduce) return false;
+        const std::int64_t s = std::max(m_outFrame, seq::MsToFrame(nowMs));
+        const std::int64_t len = seq::MsToFrame(seq::kHandoverFadeMs);
+        std::vector<Voice> twins;
+        for (Voice& v : m_voices)
+        {
+            if (v.kind != VoiceKind::Master && v.kind != VoiceKind::LockTail) continue;
+            if (v.fadeOutStart >= 0 && v.fadeOutStart <= s) continue;      // もう落ちている
+            if (VoiceEnd(v) <= s) continue;                                // 鳴り終わっている
+            Voice t = v;
+            if (v.kind == VoiceKind::Master)
+            {
+                t.src = m_bank->noping.data();
+                t.frames = m_bank->FullFrames();
+            }
+            else
+            {
+                t.src = m_bank->noping.data() + static_cast<std::size_t>(calibrate::kLockSample) * 2;
+                t.frames = m_bank->FullFrames() - calibrate::kLockSample;
+            }
+            t.fadeInAt = s;
+            t.fadeInLen = len;
+            t.fadeOutStart = -1;
+            t.fadeOutLen = 0;
+            twins.push_back(t);
+            FadeOut(v, s, len);
+        }
+        m_noPing = true;
+        for (const Voice& t : twins) AddVoice(t);
+        return !twins.empty();
+    }
+    // 着地の時刻（タイムライン ms）に、ピンの stem をサンプル単位で予約する。素材が無ければ false（何も鳴らさない）。
+    // 戻り値が true でも、予約の時刻が描き置き済み（過去）なら出力フレームへ丸める（LateCues に数える）。
+    bool SchedulePing(double atMs)
+    {
+        if (!m_bank->HasHandoffAudio() || m_skipped || m_aborted) return false;
+        const std::int64_t want = seq::MsToFrame(atMs);
+        const std::int64_t at = std::max(m_outFrame, want);
+        if (at > want) ++m_lateCues;
+        Voice v;
+        v.kind = VoiceKind::Ping;
+        v.src = m_bank->ping.data();
+        v.frames = static_cast<std::int64_t>(m_bank->ping.size() / 2);
+        v.start = at;
+        m_pingFrame = at;
+        return AddVoice(v);
+    }
+    bool NoPingSwapped() const { return m_noPing; }
+    std::int64_t PingFrame() const { return m_pingFrame; }   // 予約したピンの出力フレーム（無ければ -1）
 
     // 予約（GaugeCue）。Click は click_NN（パンつき）、LockTail は lock_tail を T_lock' にサンプル単位で合わせる。
     void AddCue(const GaugeCue& c)
@@ -471,6 +553,7 @@ private:
         bool loop = false;
         std::int64_t loopStart = 0, loopEnd = 0, loopX = 0;
         std::int64_t fadeInLen = 0;
+        std::int64_t fadeInAt = -1;          // フェードインの始まり（-1 = start）。持ち替えの相手は途中から入るので start とは別
         std::int64_t fadeOutStart = -1, fadeOutLen = 0;
         std::uint32_t cueId = 0;
         VoiceKind kind = VoiceKind::Click;
@@ -564,8 +647,17 @@ private:
         }
         Voice v;
         v.kind = VoiceKind::LockTail;
-        v.src = m_bank->lockTail.data();
-        v.frames = static_cast<std::int64_t>(m_bank->lockTail.size() / 2);
+        if (m_noPing)
+        {
+            // 遅着で持ち替え済み: ロック音もピン無しの版（noping の T_lock 以降。lock_tail が full の T_lock 以降であるのと同じ切り出し）
+            v.src = m_bank->noping.data() + static_cast<std::size_t>(calibrate::kLockSample) * 2;
+            v.frames = m_bank->FullFrames() - calibrate::kLockSample;
+        }
+        else
+        {
+            v.src = m_bank->lockTail.data();
+            v.frames = static_cast<std::int64_t>(m_bank->lockTail.size() / 2);
+        }
         v.start = at;
         AddVoice(v);
     }
@@ -591,7 +683,8 @@ private:
         float e = 1.0f;
         if (v.fadeInLen > 0)
         {
-            const std::int64_t d = f - v.start;
+            const std::int64_t d = f - (v.fadeInAt >= 0 ? v.fadeInAt : v.start);
+            if (d < 0) return 0.0f;
             if (d < v.fadeInLen) e *= static_cast<float>(0.5 * (1.0 - std::cos(kPi * static_cast<double>(d) / static_cast<double>(v.fadeInLen))));
         }
         if (v.fadeOutStart >= 0 && f >= v.fadeOutStart)
@@ -637,6 +730,8 @@ private:
     std::int64_t m_tailT = 0;
     int m_lateCues = 0, m_stolen = 0, m_dropped = 0, m_handRefused = 0;
     bool m_hasMaster = false;
+    bool m_noPing = false;                   // ピン無しの版へ持ち替え済み（BD-B5）
+    std::int64_t m_pingFrame = -1;
     std::int64_t m_handFrame = 0, m_handLen = 0;
 };
 

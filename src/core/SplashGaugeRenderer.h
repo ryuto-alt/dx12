@@ -134,6 +134,9 @@ public:
 
     double FontLoadMs() const;   // 書体をメモリから読むのに掛かった時間（W1-BD10 の計測。--splash-selftest が出す）
 
+    // 飛行窓の絵（W2 BD-B5）: 現在のターゲットへ、透明な地にロゴの U だけを描く。frame.logoRectPx（スプラッシュの窓の左上が原点）を (offX, offY) ずらす。
+    bool RenderFlight(const GaugeFrame& frame, float offX, float offY);
+
     // 指針の残像の本数の上限（既定 kTrailMaxLines = 12。WARP と RDP では 3。W2 BD-B3）
     void SetTrailLimit(int maxLines);
 
@@ -194,6 +197,19 @@ public:
     bool DebugReadBackbuffer(void* dst, int dstPitch);
     void* DxgiDevice() const;                   // IDXGIDevice*（DComp のデバイス作成用。参照は増やさない）
     void* Adapter() const;                      // IDXGIAdapter*（モニタの情報の問い合わせ用。参照は増やさない）
+
+    // ---- 飛行窓（W2 BD-B5）: 2 枚目の合成スワップチェーン（BGRA8・premultiplied・バッファ 2 枚。2560x1440 で約 30MB）。引き継ぎの間だけ持つ。
+    // 描くのは透明な地にロゴの U だけ。DComp の 2 つ目のターゲットへは IPresenter::AttachFlight で付ける。BindSwapChain の後に呼ぶ。
+    bool CreateFlight(int w, int h);
+    bool HasFlight() const;
+    IUnknown* FlightSwapChain() const;
+    // frame.logoRectPx はスプラッシュの窓の左上が原点。offX/offY = スプラッシュの窓の左上 - 飛行窓の左上（物理 px）
+    bool DrawFlight(const GaugeFrame& frame, float offX, float offY);
+    bool PresentFlight();                       // Present(0, 0)（垂直同期を待たない。主のスワップチェーンの Present の前に呼ぶ）
+    void ReleaseFlight();                       // D2D のターゲットを解放してから、スワップチェーンを解放する
+    // 窓なし（--splash-dump）: 飛行窓の絵を w x h の BGRA8（premultiplied）で読む。スワップチェーンは使わない。
+    bool DumpFlight(const GaugeFrame& frame, int w, int h, float offX, float offY, std::vector<std::uint8_t>& bgra);
+    double LocalVramMb() const;                 // このデバイスのアダプタのローカル VRAM のプロセス使用量（MB）。取れなければ負（引き継ぎの VRAM の検査）
 
 private:
     struct Impl;
