@@ -5,11 +5,17 @@
     pwsh tools/build.ps1                     # DX12Engine だけ Release 増分ビルド(テストは建てない)
     pwsh tools/build.ps1 -Target GameRuntime # ターゲット指定(複数可: -Target DX12Engine,GameRuntime)
     pwsh tools/build.ps1 -Tests              # 全ターゲット(テスト exe 含む)
+    pwsh tools/build.ps1 -Tests -NoGameRuntime # 反復用: 全ターゲットから GameRuntime だけを外す(UnoAllNoGameRuntime)
     pwsh tools/build.ps1 -Jobs 8             # 並列数を明示(既定 = 論理コア/2, 最大 12)
     pwsh tools/build.ps1 -Dir build\tracy    # 別ビルドディレクトリ
     pwsh tools/build.ps1 -Dlss require       # DLSS SDK が無ければ失敗(終了コード 3)。夜間ビルドと公式リリース用
     pwsh tools/build.ps1 -Dlss off           # DLSS を入れない(-DUNO_ENABLE_DLSS=OFF)
     pwsh tools/build.ps1 -SlotProbe 15       # テスト用: 本番と同じ手順でロックを取り、スロット番号を出して 15 秒待つだけ(cmake なし)
+
+  -NoGameRuntime(-Tests と併用。レーンの反復用):
+    GameRuntime(PCH 6 秒 + 最長のリンク 12〜25 秒、約 1GB)を建てない。既定は従来どおり含める
+    (統合・ゲート・build_game の UI テストは GameRuntime.exe を使うので、これを付けないこと。付けると古い GameRuntime のまま緑になり得る)。
+    -Tests なしで付けても何も変わらない(ターゲット指定が優先)。UnoAllNoGameRuntime が無い古い構成なら自動で全部を建てる。
 
   -Dlss auto|require|off (既定 auto):
     auto    … SDK(third_party/dlss。pwsh tools/fetch_dlss.ps1 で取得)があれば DLSS 付き。無ければビルドの最後に
@@ -25,6 +31,12 @@
          スロット 2 以降は「最後の入力から DX12_BUILD_IDLE_MIN 分(既定 10)以上」かつ
          「空き物理メモリが DX12_BUILD_MIN_FREE_GB(既定 8)以上」のときだけ取る。
          スロット 2 以降のビルドは Idle 優先度・-j 8(-Jobs で上書き可)。スロット 1 は BelowNormal・従来の -j。
+         ★E コア 2 本目: 操作中でも、空き物理メモリが DX12_BUILD_ECORE_MIN_FREE_GB(既定 10)以上なら 2 本目を取れる。
+           この 2 本目は E コア(GetLogicalProcessorInformationEx の EfficiencyClass が最小のコア)だけにアフィニティを固定し、
+           Idle 優先度・-j 10(-Jobs で上書き可)で走る。アフィニティは build.ps1 自身のプロセスに設定するので、
+           cmake / ninja / cl.exe / link.exe の子プロセスへ継承される。E コアが検出できない(全コア同じ)ときは使わない。
+           DX12_BUILD_ECORE_SLOT=0 で無効(従来どおり、操作中は 1 本)。
+         ミューテックスの名前とプロトコルは従来のまま(旧版 build.ps1 は操作中は 1 本と解釈して待つだけ)。
          (テスト用: DX12_BUILD_FAKE_IDLE_SEC で「最後の入力からの秒数」を差し替え)
        - 先にビルドディレクトリ単位の Mutex(Global\dx12-build-dir-<パスの SHA1 先頭16桁>)と
          <Dir>\.build-in-progress(PID。旧版は書かない)で、同じディレクトリを同時に建てないようにする。
@@ -46,6 +58,7 @@ param(
     [string]$Dir = 'build\release',
     [int]$Jobs = 0,
     [switch]$Tests,
+    [switch]$NoGameRuntime,
     [int]$WaitMinutes = 40,
     [int]$SlotProbe = 0,
     [ValidateSet('auto', 'require', 'off')][string]$Dlss = 'auto'
@@ -92,6 +105,11 @@ if ($env:DX12_BUILD_IDLE_MIN -match '^\d+(\.\d+)?$') { $idleMinMin = [double]$en
 $minFreeGb = 8.0
 if ($env:DX12_BUILD_MIN_FREE_GB -match '^\d+(\.\d+)?$') { $minFreeGb = [double]$env:DX12_BUILD_MIN_FREE_GB }
 
+$ecoreEnabled = $env:DX12_BUILD_ECORE_SLOT -ne '0'
+$ecoreMinFreeGb = 10.0
+if ($env:DX12_BUILD_ECORE_MIN_FREE_GB -match '^\d+(\.\d+)?$') { $ecoreMinFreeGb = [double]$env:DX12_BUILD_ECORE_MIN_FREE_GB }
+$slotMode = 'normal'   # normal / idle(離席中の 2 本目) / ecore(操作中の E コア 2 本目)
+
 $dirMutex = $null; $dirGot = $false
 $slotMutexes = @(); $slotGot = 0       # $slotGot = 取れたスロット番号(0 = 未取得)
 $markerPath = Join-Path $dirFull '.build-in-progress'; $markerWritten = $false
@@ -111,18 +129,57 @@ function Get-UserIdleSec {
     try {
         if (-not ('Dx12BuildIdle' -as [type])) {
             Add-Type -Name 'Dx12BuildIdle' -Namespace 'Dx12' -MemberDefinition @'
-[StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
-[DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO p);
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+[System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO p);
 public static double IdleSec() {
-    LASTINPUTINFO li = new LASTINPUTINFO(); li.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+    LASTINPUTINFO li = new LASTINPUTINFO(); li.cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(LASTINPUTINFO));
     if (!GetLastInputInfo(ref li)) return 0;
     uint now = unchecked((uint)Environment.TickCount64);
     return unchecked(now - li.dwTime) / 1000.0;
 }
-'@ -UsingNamespace 'System.Runtime.InteropServices'
+'@
         }
         return [Dx12.Dx12BuildIdle]::IdleSec()
     } catch { return 0 }
+}
+# E コアのアフィニティマスク(グループ 0)。取れない / 全コア同じ効率クラスなら 0
+function Get-EcoreMask {
+    try {
+        if (-not ('Dx12BuildCpu' -as [type])) {
+            Add-Type -Name 'Dx12BuildCpu' -Namespace 'Dx12' -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)] static extern bool GetLogicalProcessorInformationEx(int rel, IntPtr buf, ref int len);
+public static ulong EcoreMask() {
+    int len = 0; GetLogicalProcessorInformationEx(0, IntPtr.Zero, ref len);
+    if (len <= 0) return 0;
+    IntPtr buf = System.Runtime.InteropServices.Marshal.AllocHGlobal(len);
+    try {
+        if (!GetLogicalProcessorInformationEx(0, buf, ref len)) return 0;
+        int off = 0; int minCls = 255, maxCls = 0;
+        var items = new System.Collections.Generic.List<ulong[]>();
+        while (off < len) {
+            int rel = System.Runtime.InteropServices.Marshal.ReadInt32(buf, off); int size = System.Runtime.InteropServices.Marshal.ReadInt32(buf, off + 4);
+            if (rel == 0) {
+                // PROCESSOR_RELATIONSHIP: Flags(1) EfficiencyClass(1) Reserved(20) GroupCount(2) GroupMask[] { KAFFINITY Mask(8) WORD Group(2) pad(6) }
+                int cls = System.Runtime.InteropServices.Marshal.ReadByte(buf, off + 9);
+                int groups = System.Runtime.InteropServices.Marshal.ReadInt16(buf, off + 30);
+                if (groups >= 1) {
+                    ulong mask = unchecked((ulong)System.Runtime.InteropServices.Marshal.ReadInt64(buf, off + 32));
+                    int grp = System.Runtime.InteropServices.Marshal.ReadInt16(buf, off + 40);
+                    if (grp == 0) { items.Add(new ulong[] { (ulong)cls, mask }); if (cls < minCls) minCls = cls; if (cls > maxCls) maxCls = cls; }
+                }
+            }
+            if (size <= 0) break;
+            off += size;
+        }
+        if (maxCls == minCls) return 0;
+        ulong r = 0; foreach (var it in items) if ((int)it[0] == minCls) r |= it[1];
+        return r;
+    } finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(buf); }
+}
+'@
+        }
+        return [uint64][Dx12.Dx12BuildCpu]::EcoreMask()
+    } catch { return [uint64]0 }
 }
 function Get-FreePhysicalGb {
     try { return [double](Get-CimInstance Win32_OperatingSystem -Property FreePhysicalMemory).FreePhysicalMemory / 1MB } catch { return 1e9 }
@@ -204,16 +261,25 @@ try {
         $slotMutexes += , [System.Threading.Mutex]::new($false, $name)
     }
     $lastReport = [DateTime]::UtcNow
+    $ecoreMask = [uint64]0
+    if ($ecoreEnabled -and $slotCount -ge 2) { $ecoreMask = Get-EcoreMask }
     while ($slotGot -eq 0) {
         $state = @()
         for ($k = 1; $k -le $slotCount; $k++) {
+            $mode = 'normal'
             if ($k -ge 2) {
                 $idle = Get-UserIdleSec
-                if ($idle -lt $idleMinMin * 60) { $state += ("slot {0} not used: user active (idle {1:n0}s < {2:n0}s)" -f $k, $idle, ($idleMinMin * 60)); continue }
                 $free = Get-FreePhysicalGb
-                if ($free -lt $minFreeGb) { $state += ("slot {0} not used: low memory (free {1:n1} GB < {2:n1} GB)" -f $k, $free, $minFreeGb); continue }
+                if ($idle -ge $idleMinMin * 60 -and $free -ge $minFreeGb) { $mode = 'idle' }
+                elseif ($ecoreMask -ne 0 -and $free -ge $ecoreMinFreeGb) { $mode = 'ecore' }
+                else {
+                    if ($idle -lt $idleMinMin * 60) { $state += ("slot {0} not used: user active (idle {1:n0}s < {2:n0}s)" -f $k, $idle, ($idleMinMin * 60)) }
+                    else { $state += ("slot {0} not used: low memory (free {1:n1} GB < {2:n1} GB)" -f $k, $free, $minFreeGb) }
+                    if ($ecoreEnabled -and $ecoreMask -ne 0 -and $free -lt $ecoreMinFreeGb) { $state[-1] += (" / e-core slot: low memory (free {0:n1} GB < {1:n1} GB)" -f $free, $ecoreMinFreeGb) }
+                    continue
+                }
             }
-            if (Enter-BuildMutex $slotMutexes[$k - 1] 0 "slot $k") { $slotGot = $k; break }
+            if (Enter-BuildMutex $slotMutexes[$k - 1] 0 "slot $k") { $slotGot = $k; $slotMode = $mode; break }
             $state += "slot $k busy"
         }
         if ($slotGot -ne 0) { break }
@@ -226,9 +292,9 @@ try {
         Start-Sleep -Seconds 3
     }
     if ($announced) { Write-Host ("[build] lock acquired after {0:n0}s" -f $sw.Elapsed.TotalSeconds) }
-    Write-Host "[build] slot $slotGot/$slotCount"
-    # スロット 2 以降は -Jobs 未指定なら -j 8(利用者が戻ってきても影響を小さくする)
-    if (-not $jobsExplicit -and $slotGot -ge 2) { $Jobs = 8 }
+    Write-Host "[build] slot $slotGot/$slotCount (mode=$slotMode)"
+    # スロット 2 以降は -Jobs 未指定なら -j 8(E コアの 2 本目は -j 10。利用者が戻ってきても影響を小さくする)
+    if (-not $jobsExplicit -and $slotGot -ge 2) { $Jobs = if ($slotMode -eq 'ecore') { 10 } else { 8 } }
     $prio = if ($slotGot -ge 2) { 'Idle' } else { 'BelowNormal' }
 
     # マーカー(ディレクトリが既にある場合だけ。無ければ cmake が作るので省略)
@@ -237,7 +303,7 @@ try {
     # -SlotProbe: ロックの取り方を本番と同じにして、スロット番号を出して待つだけ(cmake は動かさない)
     if ($SlotProbe -gt 0) {
         $t0 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-        Write-Host "PROBE slot=$slotGot/$slotCount acquired=$t0 waited=$([int]$sw.Elapsed.TotalSeconds)"
+        Write-Host "PROBE mode=$slotMode ecoreMask=0x$($ecoreMask.ToString('x')) slot=$slotGot/$slotCount acquired=$t0 waited=$([int]$sw.Elapsed.TotalSeconds)"
         Start-Sleep -Seconds $SlotProbe
         Write-Host "PROBE released=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
         exit 0
@@ -245,6 +311,11 @@ try {
 
     # --- 2. 優先度を下げる（子プロセスに継承される。スロット 2 以降は Idle）
     try { (Get-Process -Id $PID).PriorityClass = $prio } catch {}
+    # E コアの 2 本目: 自プロセスのアフィニティを E コアだけにする(cmake / ninja / cl / link へ継承される)
+    if ($slotMode -eq 'ecore') {
+        try { (Get-Process -Id $PID).ProcessorAffinity = [IntPtr][int64]$ecoreMask; Write-Host ("[build] e-core slot: affinity 0x{0:x} (jobs={1})" -f $ecoreMask, $Jobs) }
+        catch { Write-Host "[build] e-core affinity FAILED: $($_.Exception.Message)" }
+    }
 
     # --- 4. vcvars64 を取り込む
     if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
@@ -307,8 +378,13 @@ try {
     # --- 3. ビルド
     $args2 = @('--build', $Dir, '-j', $Jobs)
     if (-not $Tests) { foreach ($t in $Target) { $args2 += @('--target', $t) } }
+    elseif ($NoGameRuntime) {
+        # UnoAllNoGameRuntime は cmake/UnoDevBuild.cmake(あれば使う。無い構成なら全部を建てる)
+        $hasIter = (Test-Path $dlssCache) -and (Select-String -Path (Join-Path $dirFull 'build.ninja') -Pattern '^build UnoAllNoGameRuntime:' -Quiet -ErrorAction SilentlyContinue)
+        if ($hasIter) { $args2 += @('--target', 'UnoAllNoGameRuntime') } else { Write-Host '[build] -NoGameRuntime: UnoAllNoGameRuntime target not configured yet; building everything' }
+    }
     $args2 += @('--', '-l', ([Environment]::ProcessorCount - 2))
-    Write-Host "[build] cmake $($args2 -join ' ')  (jobs=$Jobs, priority=$prio)"
+    Write-Host "[build] cmake $($args2 -join ' ')  (jobs=$Jobs, priority=$prio$(if ($slotMode -eq 'ecore') { ', e-core affinity' }))"
     $bsw = [Diagnostics.Stopwatch]::StartNew()
     $cmdArgs = ($args2 | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }) -join ' '
     $oldCp = $null

@@ -9,6 +9,7 @@ $tmpRoot = Join-Path ([IO.Path]::GetTempPath()) ("dx12-slots-test-" + [Guid]::Ne
 New-Item -ItemType Directory -Force -Path $tmpRoot | Out-Null
 $env:DX12_BUILD_SLOT_PREFIX = 'Global\dx12-build-test-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $env:DX12_BUILD_MIN_FREE_GB = '0'
+$env:DX12_BUILD_ECORE_SLOT = '0'          # E コア 2 本目は (e)(f) だけで試す
 $env:DX12_BUILD_FAKE_IDLE_SEC = '99999'   # 既定は「利用者は離席中」
 $fail = 0
 
@@ -78,6 +79,20 @@ try {
     Assert-That (Test-NoOverlap $d) 'user active: serialized (slot 1 only)'
     Assert-That (@($d | Where-Object { $_.Slot -ne 1 }).Count -eq 0) 'user active: only slot 1 used'
 
+    Write-Host '(e) 3 probes x 5s, different dirs, user ACTIVE, E-core slot ON (min free 0 GB)'
+    $env:DX12_BUILD_FAKE_IDLE_SEC = '5'
+    Remove-Item Env:\DX12_BUILD_ECORE_SLOT; $env:DX12_BUILD_ECORE_MIN_FREE_GB = '0'
+    $e = Invoke-Probes @(1..3 | ForEach-Object { @{ Dir = (Join-Path $tmpRoot "e$_"); Sec = 5 } }) 2 'e'
+    $eTxt = (1..3 | ForEach-Object { Get-Content (Join-Path $tmpRoot "e-$_.out") -Raw }) -join "`n"
+    Assert-That (@($e | Where-Object { $_.Exit -ne 0 }).Count -eq 0) 'all probes exit 0'
+    Assert-That ((Get-MaxConcurrency $e) -eq 2) "user active + e-core slot: max concurrency is 2 (got $(Get-MaxConcurrency $e))"
+    Assert-That ($eTxt -match 'mode=ecore ecoreMask=0x[1-9a-f]') 'the 2nd build ran in e-core mode with a non-zero mask'
+    Write-Host '(f) same, but the e-core slot needs more free memory than any PC has'
+    $env:DX12_BUILD_ECORE_MIN_FREE_GB = '99999'
+    $f = Invoke-Probes @(1..3 | ForEach-Object { @{ Dir = (Join-Path $tmpRoot "f$_"); Sec = 4 } }) 2 'f'
+    Assert-That (Test-NoOverlap $f) 'low memory: e-core slot not used, serialized'
+    $env:DX12_BUILD_FAKE_IDLE_SEC = '99999'; $env:DX12_BUILD_ECORE_SLOT = '0'; Remove-Item Env:\DX12_BUILD_ECORE_MIN_FREE_GB
+
     Write-Host '(c) 3 probes x 5s, different dirs, DX12_BUILD_SLOTS=1'
     $c = Invoke-Probes @(1..3 | ForEach-Object { @{ Dir = (Join-Path $tmpRoot "c$_"); Sec = 5 } }) 1 'c'
     Assert-That (@($c | Where-Object { $_.Exit -ne 0 }).Count -eq 0) 'all probes exit 0'
@@ -85,7 +100,7 @@ try {
     Assert-That ((Get-MaxConcurrency $c) -eq 1) 'max concurrency is 1'
 }
 finally {
-    Remove-Item Env:\DX12_BUILD_FAKE_IDLE_SEC, Env:\DX12_BUILD_SLOT_PREFIX, Env:\DX12_BUILD_SLOTS, Env:\DX12_BUILD_MIN_FREE_GB -ErrorAction SilentlyContinue
+    Remove-Item Env:\DX12_BUILD_FAKE_IDLE_SEC, Env:\DX12_BUILD_SLOT_PREFIX, Env:\DX12_BUILD_SLOTS, Env:\DX12_BUILD_MIN_FREE_GB, Env:\DX12_BUILD_ECORE_SLOT, Env:\DX12_BUILD_ECORE_MIN_FREE_GB -ErrorAction SilentlyContinue
     try { Remove-Item -Recurse -Force -LiteralPath $tmpRoot -ErrorAction SilentlyContinue } catch {}
 }
 if ($fail -eq 0) { Write-Host 'ALL PASS'; exit 0 } else { Write-Host "FAILED: $fail"; exit 1 }
