@@ -1,6 +1,6 @@
 {
  "_doc": "mcp_feature_coverage(DN2)の許可リスト(既存の欠け)。減らす方向にだけ動かす。新しい method / フィールドを足したら、ここへ足さず例・searchHints・説明を足す。項目数が baselineCount を超えると赤。scripts/feature_coverage.mjs を参照",
- "baselineCount": 428,
+ "baselineCount": 426,
  "allow": [
   {
    "name": "add_particle_layer",
@@ -1437,13 +1437,6 @@
    "name": "set_transform",
    "missing": [
     "example"
-   ]
-  },
-  {
-   "name": "set_upscaler",
-   "missing": [
-    "example",
-    "hints"
    ]
   },
   {
