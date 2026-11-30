@@ -13,6 +13,9 @@
 #include "renderer/ShadingV2Math.h"   // W2-C9: UsesLutV2
 #include "renderer/TaauMath.h"
 #include "graphics/RenderBackendExt.h"
+#include "graphics/PsoCache.h"   // W2-CF1
+#include <chrono>
+#include <filesystem>
 #include "renderer/foliage/FoliageSystem.h"
 
 #include <iterator>
@@ -138,6 +141,8 @@ static std::wstring FwdPsNameRev(bool physical, bool v2, const wchar_t* normal, 
 
 void Application::RecreateForwardPsos()
 {
+    // W2-CF1（CF の 1 行。本体は末尾の lane-C:cf）: PsoCache を最初の PSO より前に開く / 起動時の PSO を並列に先作りする（再入は即戻る）
+    AppAccess::PsoCachePreamble(*this);
     const bool physUnits = (m_lightingUnitsApplied == 1);
     const bool v2 = (s_shadingRevApplied == 2);
     bool v2Ps = false, v2PsMask = false;
@@ -1194,6 +1199,7 @@ void AppAccess::UpdateEpicCsm(Application& app)
 void AppAccess::UpdateShadingRevision(Application& app)
 {
     AppAccess::FreezeTick(app);   // FU-E-24: freeze_time の約束へ毎フレーム合わせる（相乗り。Application.cpp は A の所有）
+    AppAccess::PsoPrewarmTick(app);   // W2-CF1（CF の 1 行。本体は末尾の lane-C:cf）: シーンを開いたら、そのシーンの V2 / Epic CSM の PSO を並列に先に作る（以下の同期の生成より前）
     AppAccess::UpdateEpicCsm(app);   // W1-C6: Epic の動的 CSM（D16 x3）の切り替え（既定 OFF のときは何もしない）
     AppAccess::CsmStaticCacheTick(app);   // W2-C5: CSM の静的層の作成 / 破棄（staticCacheMode 0 かつ未作成のときは何もしない）
     if (!app.m_scene || !app.m_commandQueue || !app.m_graphicsDevice || !app.m_rootSignature) return;
@@ -2055,7 +2061,135 @@ u32 Application::EnsureTerrainSrv(entt::entity e, const Terrain& terrain,
 // ==== lane-C:cf begin ====
 // CF（W2 の副レーン）の Application 側の入口はここへ足す（lane-C の外・兄弟。入れ子にしない。K6）。
 // W2-C1: 空の定義（呼ぶのは BD-B0 の RQ-B1 が Run ループへ入れる 1 行ずつ）。空の間はコマンドも状態も増えない。
-void AppAccess::PsoPrewarmTick(Application&) {}      // CF1: PSO の事前生成の進行
+// CF1: シーンを開いたとき（m_sceneGeneration の変化）に、そのシーンが使う V2 のフォワード系 PSO を低優先度のワーカーで先に作る。
+//   完成前に要った PSO は PsoCache が横取りして同期で作る（今と同じ）。UpdateShadingRevision の先頭から呼ぶ。
+// CF1: UpdateEpicCsm（lane C）の sceneV2 と同じ式。その時点の s_shadingRevApplied / s_v2* で判定する（UpdateEpicCsm を変えないための複製。式を変えたら両方）。
+void AppAccess::PsoPrewarmTick(Application& app)
+{
+    // （private メンバーに触るので、AppAccess のメンバー内のラムダにする）
+    auto CfEpicCsmSceneIsV2 = [&app]() -> bool
+    {
+        return (app.m_scene->GetShadingSettings().shadingRevision == 2) && (s_shadingRevApplied == 2)
+            && s_v2PsoCount[0] > 0 && s_v2PsoCount[1] > 0 && !s_v2Degraded[0] && !s_v2Degraded[1] && !s_v2Degraded[2]
+            && (!app.m_water || !app.m_water->IsReady() || app.m_water->V2PsoCount() > 0)
+            && (!app.m_foliage || !app.m_foliage->ShadingV2Requested() || app.m_foliage->V2PsoCount() > 0 || app.m_foliage->LayerCount() == 0);
+    };
+    PsoCache* cache = PsoCache::Active();
+    static int s_lastGen = -1;
+    static int s_probeFrames = 0;   // シーンを開いたあと 4 フレーム、このティック（UpdateEpicCsm の直前）での hits/misses/作成時間を出す（Epic の PSO が先作りに当たっているか・ON/OFF の PSO 時間の比較。OFF でも作成時間は数える）
+    if (cache && app.m_scene && app.m_sceneGeneration != s_lastGen && !cache->PrewarmAllowed()) s_lastGen = app.m_sceneGeneration, s_probeFrames = 4;
+    if (cache && s_probeFrames > 0)
+    {
+        --s_probeFrames;
+        const PsoCacheStats ps = cache->Stats();
+        Logger::Info("PsoCache 計測: ティック hits={} misses={} createMs={:.0f} hitMs={:.0f}（Epic 動的 CSM 有効={}）", ps.hits, ps.misses, ps.createMsTotal, ps.hitMsTotal,
+                     (app.m_backendExt && app.m_backendExt->epicCsm.active) ? 1 : 0);
+    }
+    if (!cache || !cache->PrewarmAllowed() || !app.m_scene || !app.m_rootSignature || !app.m_graphicsDevice) return;
+    if (app.m_sceneGeneration == s_lastGen) return;
+    s_lastGen = app.m_sceneGeneration;
+    s_probeFrames = 4;
+    const u8 want = (app.m_scene->GetShadingSettings().shadingRevision == 2) ? 2 : 1;
+    const bool needFwd = (want != s_shadingRevApplied);   // 今の PSO のまま使うなら フォワード系の先作りは要らない
+    const bool needEpic = app.m_scene->GetShadowPcssSettings().epicDynamicCsm && !(app.m_backendExt && app.m_backendExt->epicCsm.psosValid);
+    if (!needFwd && !needEpic) return;
+    const u8 savedRev = s_shadingRevApplied;
+    const bool savedDeg[3] = { s_v2Degraded[0], s_v2Degraded[1], s_v2Degraded[2] };
+    const int savedCnt[3] = { s_v2PsoCount[0], s_v2PsoCount[1], s_v2PsoCount[2] };
+    // フレーム N の UpdateEpicCsm は同期の切り替えの前に走るので、今（上書きする前）の状態で caster bias の rev が決まる
+    const int epicRevNow = needEpic ? (CfEpicCsmSceneIsV2() ? 2 : 1) : 1;
+    if (needFwd) s_shadingRevApplied = want;
+    PsoCache::BeginCapture();
+    if (needFwd)
+    {
+        try { app.RecreateForwardPsos(); app.RecreateSkinnedPsos(); app.RecreateTerrainPsos(); }
+        catch (...) { Logger::Warn("PsoCache: 事前生成の収集に失敗（無視）"); }
+    }
+    // Epic の動的 CSM を使うシーンは、その影 PSO の束（D16・DepthClip の別バリアント）も集める（UpdateEpicCsm が同じ鍵で受け取る）
+    if (needEpic)
+    {
+        try
+        {
+            const ShadowPcssSettings& pc = app.m_scene->GetShadowPcssSettings();
+            // 同期の切り替えのあと（フレーム N+1）の rev。収集で s_* は want 側になっている。違えば psoStale で作り直されるので、その分も先に作る
+            const int epicRevPost = CfEpicCsmSceneIsV2() ? 2 : 1;
+            const epiccsm::CasterBias cb = epiccsm::CasterBiasFor(DXGI_FORMAT_D16_UNORM, epiccsm::CasterBiasScale(true, epicRevNow, pc.casterBiasScaleV2));
+            EpicCsmState tmp;
+            BuildEpicCsmPsos(app.m_rootSignature->Get(), *app.m_graphicsDevice, tmp, cb, pc.pancaking);
+            if (epicRevPost != epicRevNow)
+            {
+                const epiccsm::CasterBias cb2 = epiccsm::CasterBiasFor(DXGI_FORMAT_D16_UNORM, epiccsm::CasterBiasScale(true, epicRevPost, pc.casterBiasScaleV2));
+                EpicCsmState tmp2;
+                BuildEpicCsmPsos(app.m_rootSignature->Get(), *app.m_graphicsDevice, tmp2, cb2, pc.pancaking);
+            }
+        }
+        catch (...) { Logger::Warn("PsoCache: Epic CSM の収集に失敗（無視）"); }
+    }
+    std::vector<PrewarmJob> jobs = PsoCache::EndCapture();
+    s_shadingRevApplied = savedRev;
+    for (int i = 0; i < 3; ++i) { s_v2Degraded[i] = savedDeg[i]; s_v2PsoCount[i] = savedCnt[i]; }
+    Logger::Info("PsoCache: シーンの shadingRevision={} 用に {} 本を並列で先作り", static_cast<int>(want), jobs.size());
+    // 呼び出し元（UpdateShadingRevision）はこの直後に WaitIdle + 同期の Recreate*Psos を走らせるので、低優先度のワーカーへ回すと
+    // 優先度逆転になる。ここで並列に作り切ってから返す（同期の Recreate は m_ready から即受け取る）。
+    cache->PrewarmAndWait(std::move(jobs));
+}
+
+void AppAccess::AppendPerfStatsCf(Application&, nlohmann::json& out) { out["psoCache"] = PsoCacheReport(); }
+
+// CF1: PsoCache の Open（1 回）と、起動時の PSO の並列の先作り（1 回）。
+//   先作りは「dry run」: Recreate*Psos を PipelineStateBuilder::Build が desc だけ記録するモードで 1 度走らせ、集めた desc を
+//   ワーカー群で並列に作ってメモリとライブラリへ入れる。その後の本番の Recreate*Psos は全部ここで作った PSO を即座に受け取る。
+void AppAccess::PsoCachePreamble(Application& app)
+{
+    if (PsoCache::Capturing()) return;   // dry run 中の再入
+    if (!app.m_graphicsDevice || !app.m_rootSignature) return;
+    if (!app.m_backendExt) app.m_backendExt.reset(new RenderBackendExt());
+    RenderBackendExt& ext = *app.m_backendExt;
+    if (!ext.pso)
+    {
+        ext.pso.reset(new PsoCache());
+        ID3D12Device5* dev = app.m_graphicsDevice->GetDevice();
+        Microsoft::WRL::ComPtr<ID3D12Device1> d1;
+        dev->QueryInterface(IID_PPV_ARGS(&d1));
+        std::filesystem::path dir;
+        char* base = nullptr; size_t len = 0;
+        if (_dupenv_s(&base, &len, "LOCALAPPDATA") == 0 && base)
+        {
+            dir = std::filesystem::path(base) / "DX12Engine" / "psocache" / (app.m_isGameMode ? "game" : "editor");
+            free(base);
+        }
+        else dir = std::filesystem::temp_directory_path() / "DX12Engine_psocache";
+        ext.pso->Open(d1.Get(), dir, PsoCache::QueryAdapterKey(dev));
+        PsoCache::SetActive(ext.pso.get());
+    }
+    static const PsoCache* s_prewarmedFor = nullptr;
+    if (s_prewarmedFor == ext.pso.get() || !ext.pso->PrewarmAllowed()) return;
+    s_prewarmedFor = ext.pso.get();
+
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool savedDeg[3] = { s_v2Degraded[0], s_v2Degraded[1], s_v2Degraded[2] };
+    const int savedCnt[3] = { s_v2PsoCount[0], s_v2PsoCount[1], s_v2PsoCount[2] };
+    PsoCache::BeginCapture();
+    try
+    {
+        app.RecreateForwardPsos();   // 再入（Capturing なので Preamble は即戻る）
+        app.RecreateSkinnedPsos();
+        app.RecreateGridPso();
+        app.RecreateTerrainPsos();
+        app.RecreateEmissivePso();
+        app.RecreateShadowPsos();
+        app.RecreateDepthPrepassPsos();
+        app.RecreateVelocityPsos();
+    }
+    catch (...) { Logger::Warn("PsoCache: 起動時の事前生成の収集に失敗（同期の生成へ戻ります）"); }
+    std::vector<PrewarmJob> jobs = PsoCache::EndCapture();
+    for (int i = 0; i < 3; ++i) { s_v2Degraded[i] = savedDeg[i]; s_v2PsoCount[i] = savedCnt[i]; }
+    const size_t n = jobs.size();
+    ext.pso->PrewarmAndWait(std::move(jobs));
+    const PsoCacheStats st = ext.pso->Stats();
+    Logger::Info("PsoCache: 起動時の先作り {} 本 / {} スレッド / {:.0f} ms（収集込み {:.0f} ms）", n, st.prewarmThreads, st.prewarmWallMs,
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+}
 // CF5: 入力を読む前のフレーム遅延の待ち（waitable swapchain。上限 100ms で必ず戻る。スワップチェーンが無ければ素通し）。
 void AppAccess::WaitFrameLatency(Application& app)
 {
