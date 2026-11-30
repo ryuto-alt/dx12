@@ -239,10 +239,6 @@ void Application::RegisterMcpLaneCMethods()
             m_mcpStepReply = deferred;
             isDeferred     = true;
         });
-
-    // W2-CF3 / CF5 / CF6: CF の MCP method（get_vram_budget / get/set_frame_latency / get_rt_stats）の登録。
-    //   定義は下の lane-C:cf。以前はこの呼び出しが無く、CF の method は unknown method のままだった。
-    AppAccess::RegisterCfMcp(*this);
 }
 
 // ---------------------------------------------------------------------------
