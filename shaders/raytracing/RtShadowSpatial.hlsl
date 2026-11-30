@@ -16,6 +16,14 @@
 
 Texture2D<float2> gShTrace : register(t5);   // 今フレームのトレース
 Texture2D<float4> gShTemp  : register(t7);   // 時間蓄積の出力
+#ifdef RT_SHADOW_V2
+// W2-CF7（RtShadowSpatialV2_PS.cso）: V1 との違い
+//   ・t5.y は RtShadowTraceV2 が書く**本物の hitT**（遮蔽されたレイだけ > 0。遮蔽なし・空は番兵 0）。
+//     半影の見積もりは遮蔽されたサンプル（tt > 0）だけで、hitT の最小値と平均を半分ずつ混ぜる（PCSS と同じ。平均だけだと根元が太る）。
+//     遮蔽されたサンプルが 0 個なら半径は下限の 1px ちょうど（履歴の短さによる拡大も掛けない）。
+//   ・フィルタの回転は STBN（t8 = Texture2DArray<float2>。トレースのパスと同じ）。
+Texture2DArray<float2> gStbn : register(t8);
+#endif
 
 static const float2 kTap8[8] =
 {
@@ -49,9 +57,10 @@ float PSMain(FSQuadVSOut i) : SV_TARGET
 
     // ---- 半影の幅を見積もる（遮蔽されたレイの距離の平均）----
     float tSum = 0.0, tCnt = 0.0;
+    float tMin = 3.0e38;   // V2 だけが使う（遮蔽されたサンプルの hitT の最小値）
     {
         const float t0 = gShTrace.Load(int3(px, 0)).y;
-        if (t0 > 0.0) { tSum += t0; tCnt += 1.0; }
+        if (t0 > 0.0) { tSum += t0; tCnt += 1.0; tMin = min(tMin, t0); }
         [unroll]
         for (int k = 0; k < 8; ++k)
         {
@@ -62,19 +71,32 @@ float PSMain(FSQuadVSOut i) : SV_TARGET
                 const int2   tp = px + int2(round(o));
                 if (!RtInsideViewport(float2(tp) + 0.5)) continue;
                 const float tt = gShTrace.Load(int3(tp, 0)).y;
-                if (tt > 0.0) { tSum += tt; tCnt += 1.0; }
+                if (tt > 0.0) { tSum += tt; tCnt += 1.0; tMin = min(tMin, tt); }
             }
         }
     }
+#ifdef RT_SHADOW_V2
+    // 最小と平均を半分ずつ。遮蔽されたサンプルが 0 個なら 0（→ 半径は下限の 1px）。
+    const float tEst = (tCnt > 0.0) ? 0.5 * tMin + 0.5 * (tSum / tCnt) : 0.0;
+#else
     const float tEst = (tCnt > 0.0) ? tSum / tCnt : 0.0;
+#endif
 
     // 1 画素のワールド幅（その深度で）。透視は視角 × 距離、正射は定数。
     const float pxWorld   = (gShPixelAngle >= 0.0) ? gShPixelAngle * max(zc, 1e-3) : -gShPixelAngle;
     const float penumbraPx = 2.0 * tEst * gSunTan / max(pxWorld, 1e-6);
     float radiusPx = clamp(penumbraPx * 0.5, 1.0, 16.0);
+#ifdef RT_SHADOW_V2
+    // 番兵の扱い: ブロッカーが無いなら半径は下限の 1px のまま（履歴の短さでの拡大もしない）。
+    if (tCnt > 0.0)
+#endif
     radiusPx = min(radiusPx * (1.0 + 3.0 / (n + 1.0)), 24.0);
 
+#ifdef RT_SHADOW_V2
+    const float  ang = RT_2PI * gStbn.Load(int4(px.x & 63, px.y & 63, int(gFrameIndex) & 31, 0)).x;
+#else
     const float  ang = RT_2PI * frac(RtIgn(i.pos.xy) + gFrameIndex * 0.6180339887);
+#endif
     const float2 rot = float2(cos(ang), sin(ang));
 
     // 履歴が短い間は分散が信用できない（常に 0 に近い）ので輝度重みを弱める。

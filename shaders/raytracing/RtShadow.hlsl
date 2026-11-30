@@ -18,8 +18,20 @@
 //   R16G16_FLOAT: x = 可視率（R8 版と同じ値）、y = 遮蔽物までの距離 t（遮蔽なし・空は 0）。
 //   RT_SHADOW_RG を付けない版は従来のまま（R8。ビット一致）。
 //
+// ★RT_SHADOW_V2=1（RT_SHADOW_RG=1 と併用。RtShadowTraceV2_PS.cso。W2-CF7）:
+//   ・y に**実際の hitT**（遮蔽されたレイだけ > 0。遮蔽なしと空は番兵 0 のまま）を書く。
+//     V1 は最後の return がスカラーなので y にも可視率が入ってしまい（遮蔽なし = 1）、空間フィルタの
+//     「y > 0 = 遮蔽されたレイ」が日向の画素まで数えていた。V2 はこの取り違えを正す。
+//   ・乱数は IGN / sin のハッシュではなく STBN の vec2（t8 = Texture2DArray<float2> 64x64x32。
+//     assets/engine/noise/stbn_vec2_64x64x32.dds）。スライスはフレーム連番で回す。
+//   V1 の .cso（RT_SHADOW_V2 なし）は 1 文字も変わらない。
+//
 // VS は post/FullscreenTri.hlsli の FSTriVS（頂点バッファ不要のフルスクリーン三角形）。
 #include "RtCommon.hlsli"
+
+#if defined(RT_SHADOW_RG) && defined(RT_SHADOW_V2)
+Texture2DArray<float2> gStbn : register(t8);   // STBN vec2（R8G8_UNORM 64x64x32）。トレースのパスでは t8 に速度の代わりにこれを貼る
+#endif
 
 #ifdef RT_SHADOW_RG
 #define SHADOW_OUT_T   float2
@@ -59,7 +71,10 @@ SHADOW_OUT_T PSMain(FSQuadVSOut i) : SV_TARGET
     const float  offset = gNormalBias * (1.0 + 3.0 * (1.0 - NdotL));
     const float3 origin = P + N * offset;
 
-#ifdef RT_SHADOW_RG
+#if defined(RT_SHADOW_RG) && defined(RT_SHADOW_V2)
+    // STBN: 画素は 64 で巻き、スライス（時間）はフレーム連番で回す（TAA の有無に関係なく回る）。
+    const float2 xi = gStbn.Load(int4(int(px.x) & 63, int(px.y) & 63, int(gFrameIndex) & 31, 0));
+#elif defined(RT_SHADOW_RG)
     // ★デノイザは「ノイズが時間で変わる」ことが前提（変わらないと分散が 0 に見えて素通しされ、時間蓄積も効かない）。
     //   gFrameJitter は TAA 有効時しか回らないので、TAA が無いときは常に回る gFrameIndex から位相を作る。
     const float phase = (gFrameJitter != 0.0) ? gFrameJitter : frac(gFrameIndex * 0.6180339887);
@@ -72,7 +87,13 @@ SHADOW_OUT_T PSMain(FSQuadVSOut i) : SV_TARGET
     const float3 dir = RtJitterSunDir(L, xi, gSunTan);
 
     const float tMax = (gMaxDistance > 0.0) ? gMaxDistance : RT_TMAX;
+#if defined(RT_SHADOW_RG) && defined(RT_SHADOW_V2)
+    float hitT;
+    const float visT = RtTraceOcclusionT(origin, dir, 0.0, tMax, hitT);   // 遮蔽なしは hitT = 0（番兵）
+    return float2(saturate(1.0 - (1.0 - visT) * saturate(gIntensity)), hitT);
+#else
     const float vis  = RtTraceOcclusion(origin, dir, 0.0, tMax);
 
     return saturate(1.0 - (1.0 - vis) * saturate(gIntensity));
+#endif
 }
