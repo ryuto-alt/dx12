@@ -55,6 +55,7 @@ struct QualityPlan
     bool pcss            = false;         // ShadowPcssSettings::enabled
     bool epicDynamicCsm  = false;         // Epic の動的 CSM（2048 D16 x3 + pancaking）
     bool contactShadow   = false;
+    u8   staticCacheMode = 0;             // W2-C6: CSM の静的層（0 = 無し / 2 = High の 4096。shadingRevision=2 のシーンだけ効く: epiccsm::DynamicCsmWanted）
     // ---- スクリーン空間と GI ----
     bool ssao = false;                    // GTAO / SSAO
     bool ssr  = false;
@@ -138,9 +139,11 @@ inline QualityPlan BuildQualityPlan(QualityPresetId id, QualityCaps caps)
         p.pcss = true; p.contactShadow = true; p.ssao = true;
         break;
     case QualityPresetId::High:
-        // 従来のシェーディング（V1）のまま。RT は GI（DDGI）だけ。
+        // 従来のシェーディング（V1）のまま。RT は GI（DDGI）だけ（RT の太陽影・反射は使わない）。
+        // W2-C6: 太陽影は動的 CSM（2048 D16 x3）+ 静的層（4096 D16 x3）。V2 のシーンだけ効き、V1 のシーンは旧経路（D32 x4 の PCF）のまま。
         p.upscaler = caps.dlss ? QualityUpscaler::Dlss : QualityUpscaler::Taa;
         p.pcss = true; p.contactShadow = true; p.ssao = true; p.ssr = true;
+        p.epicDynamicCsm = true; p.staticCacheMode = 2;
         p.ddgi = caps.dxr;
         break;
     case QualityPresetId::Epic:

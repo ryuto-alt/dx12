@@ -92,24 +92,32 @@ float CalcShadow(float3 worldPos, float viewDepth, float2 svPos)
 //   受光側の法線オフセット: worldPos += Ng * texelWorld[c] * (base + slope * (1 - |N.L|))（CPU の写しは renderer/EpicCsm.h の ReceiverNormalOffset）。
 //   Ng は光の側へ向けた幾何法線。係数は PfSlot::ShadingV2.w（8 ビットずつ base / slope / タップ数）、テクセルの大きさは PfSlot::CsmTexel。
 //   Gather の PCSS は UNO_V2_FLAG_GATHER_PCSS のときだけ。フラグが無い V2 のシーン（epicDynamicCsm=false）は従来の CalcShadow を通る。
-float SampleCascadeV2(int cascade, float3 worldPos, float3 Ng, float NoLg, float2 svPos, bool gather)
+float SampleCascadeV2(int cascade, float3 worldPos, float3 Ng, float NoLg, float2 svPos, bool gather, float3 dpdx, float3 dpdy)
 {
     const uint rb = asuint(_clusterReserved[2].w);
     const float base  = (float)(rb & 255u) * (4.0 / 255.0);
     const float slope = (float)((rb >> 8) & 255u) * (4.0 / 255.0);
     const uint  taps  = (rb >> 16) & 255u;
     const float texelW = _clusterReserved[3][cascade];
-    const float3 p = worldPos + Ng * (texelW * (base + slope * (1.0 - NoLg)));
+    const float off = base + slope * (1.0 - NoLg);
+    const float3 p = worldPos + Ng * (texelW * off);
+    // W2-C6: High の静的層（C5 の mode 2）。有効マスクが 0 のフレーム / カスケードは従来どおり（静的層を 1 回も読まない）。
+    const uint sinfo = asuint(_clusterReserved[22].z);
+    [branch] if (((sinfo >> (uint)cascade) & 1u) != 0u)
+    {
+        const float3 pS = worldPos + Ng * (texelW * _clusterReserved[23].x * off);   // 静的層の 1 テクセルは動的より細かい
+        return SampleShadowCascadeDualV2(g_shadowMap, g_brdfSampler, cascade, p, pS, dpdx, dpdy, svPos, shadowParams.y, gather, taps, (sinfo & 8u) != 0u);
+    }
     return SampleShadowCascadeCommonV2(g_shadowMap, g_brdfSampler, cascade, p, svPos, shadowParams.y, gather, taps);
 }
 
-float CalcShadowV2(float3 worldPos, float3 Ng, float NoLg, float viewDepth, float2 svPos, bool gather, bool dither)
+float CalcShadowV2(float3 worldPos, float3 Ng, float NoLg, float viewDepth, float2 svPos, bool gather, bool dither, float3 dpdx, float3 dpdy)
 {
     if (cascadeSplitsView.x > 1.0e8) return 1.0f;
     int c = SelectCascade(viewDepth);
     [loop]
     while (c < NUM_CASCADES - 1 && !ShadowCascadeContains(c, worldPos)) ++c;
-    float shadow = SampleCascadeV2(c, worldPos, Ng, NoLg, svPos, gather);
+    float shadow = SampleCascadeV2(c, worldPos, Ng, NoLg, svPos, gather, dpdx, dpdy);
     float band = shadowParams.z;
     if (band > 0.0f && c < NUM_CASCADES - 1)
     {
@@ -119,9 +127,9 @@ float CalcShadowV2(float3 worldPos, float3 Ng, float NoLg, float viewDepth, floa
         {
             // dither: 2 回サンプルして混ぜる代わりに、IGN と時間位相（pcssParams.z。TAA 無効時は 0）で片方だけ選ぶ（TAA / DLSS が平均する）。
             if (dither)
-                shadow = (frac(PcssIgn(svPos) + pcssParams.z) < (1.0f - t)) ? SampleCascadeV2(c + 1, worldPos, Ng, NoLg, svPos, gather) : shadow;
+                shadow = (frac(PcssIgn(svPos) + pcssParams.z) < (1.0f - t)) ? SampleCascadeV2(c + 1, worldPos, Ng, NoLg, svPos, gather, dpdx, dpdy) : shadow;
             else
-                shadow = lerp(SampleCascadeV2(c + 1, worldPos, Ng, NoLg, svPos, gather), shadow, t);
+                shadow = lerp(SampleCascadeV2(c + 1, worldPos, Ng, NoLg, svPos, gather, dpdx, dpdy), shadow, t);
         }
     }
     return shadow;
@@ -282,7 +290,7 @@ float3 UnoShadeLighting(UnoSurface s, float3 normalWS, UnoShadeInput si)
         float3 Ngs = normalize(si.worldNormal);
         const float ngl = dot(Ngs, L);
         Ngs = (ngl < 0.0) ? -Ngs : Ngs;   // 光の側の法線（裏面でも光へ寄せる）
-        shadow = CalcShadowV2(si.worldPos, Ngs, abs(ngl), si.viewDepth, si.svPos, (UnoV2Flags() & UNO_V2_FLAG_GATHER_PCSS) != 0u, (UnoV2Flags() & UNO_V2_FLAG_CASCADE_DITHER) != 0u);
+        shadow = CalcShadowV2(si.worldPos, Ngs, abs(ngl), si.viewDepth, si.svPos, (UnoV2Flags() & UNO_V2_FLAG_GATHER_PCSS) != 0u, (UnoV2Flags() & UNO_V2_FLAG_CASCADE_DITHER) != 0u, ddx(si.worldPos), ddy(si.worldPos));
     }
     else
         shadow = CalcShadow(si.worldPos, si.viewDepth, si.svPos);

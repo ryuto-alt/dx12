@@ -64,6 +64,7 @@ inline void ApplyQualityPlanToScene(const QualityPlan& p, Scene& s)
     ShadowPcssSettings& pc = s.GetShadowPcssSettings();
     pc.enabled        = p.pcss;
     pc.epicDynamicCsm = p.epicDynamicCsm;
+    pc.staticCacheMode = p.staticCacheMode;   // W2-C6: High = 2（V2 のシーンだけ効く）。それ以外のプリセットは 0
     s.GetContactShadowSettings().enabled = p.contactShadow;
     s.GetSSAOSettings().enabled          = p.ssao;
     s.GetSsrSettings().enabled           = p.ssr;
@@ -86,7 +87,7 @@ inline bool QualityPlanMatchesScene(const QualityPlan& p, const Scene& s)
     const ShadowPcssSettings& pc = s.GetShadowPcssSettings();
     const RtSettings& r = s.GetRtSettings();
     return s.GetShadingSettings().shadingRevision == p.shadingRevision
-        && pc.enabled == p.pcss && pc.epicDynamicCsm == p.epicDynamicCsm
+        && pc.enabled == p.pcss && pc.epicDynamicCsm == p.epicDynamicCsm && pc.staticCacheMode == p.staticCacheMode
         && s.GetContactShadowSettings().enabled == p.contactShadow
         && s.GetSSAOSettings().enabled == p.ssao && s.GetSsrSettings().enabled == p.ssr
         && s.GetSsgiSettings().enabled == p.ssgi && s.GetDdgiSettings().enabled == p.ddgi

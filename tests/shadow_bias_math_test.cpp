@@ -144,6 +144,67 @@ void Test_Flags()
     CHECK_MSG(shadingv2::PackFlags(s, p) == 0u, "V1 のシーンは Epic の設定が立っていても x = 0（V1 と同じ絵）");
 }
 
+// W2-C6 LS-02b: High の太陽影（動的 CSM + 静的層）の純関数。
+void Test_HighStatic()
+{
+    // V2 のシーンだけ（V1 で High を選んでも旧経路）。Epic（mode != 2）は従来どおり V1 でも epicDynamicCsm が効く（W1-C6 を変えない）。
+    CHECK_MSG(ec::DynamicCsmWanted(true, 2, 2), "High + V2 は動的 CSM");
+    CHECK_MSG(!ec::DynamicCsmWanted(true, 2, 1), "High + V1 は旧経路");
+    CHECK_MSG(!ec::DynamicCsmWanted(false, 2, 2), "epicDynamicCsm が無ければ使わない");
+    CHECK_MSG(ec::DynamicCsmWanted(true, 0, 1) && ec::DynamicCsmWanted(true, 1, 1), "Epic（mode 0 / 1）は V1 のシーンでも従来どおり");
+    CHECK_MSG(!ec::DynamicCsmWanted(false, 0, 1), "既定は OFF（旧経路）");
+    CHECK_MSG(ec::StaticLayerReceives(true, 2, 2, true) && !ec::StaticLayerReceives(false, 2, 2, true) && !ec::StaticLayerReceives(true, 1, 1, true)
+              && !ec::StaticLayerReceives(true, 2, 1, true) && !ec::StaticLayerReceives(true, 2, 2, false), "静的層を主の影として読むのは High（mode 2）+ V2 の受光側 + 作成済みだけ");
+    // 静的層の 1 テクセル / 動的の 1 テクセル = (1 + 窓の余白) * 動的の解像度 / 静的の解像度（C5 の kWindowMargin = 1/16）
+    CHECK_MSG(std::fabs(ec::StaticTexelRatio(2048.0f, 4096.0f, 1.0f / 16.0f) - 0.53125f) < 1e-6f, "4096 / 2048 のテクセル比 = 0.53125");
+    // VRAM: High の影の合計 = 動的 2048 D16 x3（24MiB）+ 静的 4096 D16 x3（96MiB）= 120MiB（旧 64MiB に対して +56MiB。計画の上限 +64MiB 以下）
+    const u64 high = ec::MapBytes(true, 2048) + 3ull * 4096 * 4096 * 2;
+    CHECK_MSG(high == 120ull * 1024 * 1024, "High の影の合計は 120MiB: %llu", static_cast<unsigned long long>(high));
+    CHECK_MSG(high - ec::MapBytes(false, 2048) == 56ull * 1024 * 1024 && high - ec::MapBytes(false, 2048) <= 64ull * 1024 * 1024, "旧経路との差は +56MiB（上限 +64MiB 以下）");
+    // 静的層の読み取り情報
+    CHECK_MSG(ec::PackStaticInfo(7u, false) == 7u && ec::PackStaticInfo(0xFFu, true) == (7u | ec::kStaticInfoPlaneBias) && ec::PackStaticInfo(0u, false) == 0u, "マスクは bit0..2、勾配バイアスは bit3");
+
+    // 受光面の深度勾配: 深度が z = a*u + b*v の面なら、任意の画素微分から (a, b) が戻る。
+    const float a = 0.37f, b = -1.25f;
+    const float dudx = 0.002f, dvdx = 0.0005f, dudy = -0.0003f, dvdy = 0.0021f;   // 画面の 2 方向の UV の動き
+    const float dzdx = a * dudx + b * dvdx, dzdy = a * dudy + b * dvdy;
+    const ec::PlaneGradient g = ec::ReceiverPlaneGradient(dudx, dvdx, dzdx, dudy, dvdy, dzdy);
+    CHECK_MSG(std::fabs(g.dzdu - a) < 1e-4f && std::fabs(g.dzdv - b) < 1e-4f, "勾配が戻る: %.5f %.5f", g.dzdu, g.dzdv);
+    // 縮退（UV が画素で動かない / 平行）は 0
+    const ec::PlaneGradient z0 = ec::ReceiverPlaneGradient(0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f);
+    CHECK_MSG(z0.dzdu == 0.0f && z0.dzdv == 0.0f, "det = 0 は勾配 0");
+    const ec::PlaneGradient par = ec::ReceiverPlaneGradient(0.001f, 0.002f, 0.5f, 0.002f, 0.004f, 0.5f);
+    CHECK_MSG(par.dzdu == 0.0f || std::isfinite(par.dzdu), "平行でも NaN を出さない");
+    // 補正量: 勾配 · オフセット。±maxBias で頭打ち。平らな面（勾配 0）は補正 0 ＝ 従来のバイアスと同じ。
+    CHECK_MSG(std::fabs(ec::ReceiverPlaneBias(g, 0.01f, 0.02f, 1.0f) - (a * 0.01f + b * 0.02f)) < 1e-6f, "補正 = 勾配 · オフセット");
+    CHECK_MSG(ec::ReceiverPlaneBias(g, 10.0f, 0.0f, 0.05f) == 0.05f && ec::ReceiverPlaneBias(g, -10.0f, 0.0f, 0.05f) == -0.05f, "±maxBias で頭打ち（掠める角度の発散を防ぐ）");
+    CHECK_MSG(ec::ReceiverPlaneBias({}, 0.5f, 0.5f, 0.1f) == 0.0f, "平らな面は補正 0");
+    // 平面の受光面で、オフセットしたタップの深度が面の実際の深度と一致する（アクネが出ない根拠）
+    const float u0 = 0.3f, v0 = 0.4f, z0d = a * u0 + b * v0, ou = 0.004f, ov = -0.003f;
+    CHECK_MSG(std::fabs((z0d + ec::ReceiverPlaneBias(g, ou, ov, 1.0f)) - (a * (u0 + ou) + b * (v0 + ov))) < 1e-5f, "補正後のタップ深度は面上の深度");
+
+    // 配線: PfSlot の並び（HLSL の _clusterReserved[12..23] と同じ）と、静的層の t49
+    CHECK_MSG(static_cast<u32>(PfSlot::CsmStaticMat) == 12 && static_cast<u32>(PfSlot::CsmStaticWrap0) == 21 && static_cast<u32>(PfSlot::CsmStaticWrap1) == 22
+              && static_cast<u32>(PfSlot::CsmStaticInfo) == 23, "PfSlot の静的層の枠は 12 / 21 / 22 / 23");
+    const std::string pcss = ReadFile("shaders/forward/ShadowPcss.hlsli");
+    const std::string shade = ReadFile("shaders/forward/ForwardShade.hlsli");
+    const size_t tex = pcss.find("Texture2DArray<float> g_csmStatic : register(t49);");
+    const size_t v2close = pcss.find("#endif // UNO_SHADING_V2");
+    const size_t v2open = pcss.rfind("#ifdef UNO_SHADING_V2", tex);
+    CHECK_MSG(tex != std::string::npos && v2open != std::string::npos && v2open < tex && tex < v2close, "静的層の SRV と関数は UNO_SHADING_V2 の内側だけ（V1 の .cso に 1 命令も入らない）");
+    CHECK_MSG(pcss.find("_clusterReserved[12 + 3 * c]") != std::string::npos && pcss.find("_clusterReserved[22].w") != std::string::npos
+              && shade.find("asuint(_clusterReserved[22].z)") != std::string::npos && shade.find("(sinfo & 8u) != 0u") != std::string::npos,
+              "シェーダが読む枠の番号が PfSlot と同じ");
+    CHECK_MSG(shade.find("[branch] if (((sinfo >> (uint)cascade) & 1u) != 0u)") != std::string::npos, "マスク 0 のカスケードは静的層を読まない（従来の SampleShadowCascadeCommonV2 のまま）");
+    CHECK_MSG(shade.find("ddx(si.worldPos), ddy(si.worldPos)") != std::string::npos, "画素微分はカスケード選択の分岐の外（一様な分岐の中）で取る");
+    // 影を描く側のバイアスを下げるのは「シーン全体が V2」のときだけ（W1-C6 の規則が変わっていない）
+    const std::string pipe = ReadFile("src/core/ApplicationPipeline.cpp");
+    CHECK_MSG(pipe.find("epiccsm::CasterBiasScale(want, rev, pc.casterBiasScaleV2)") != std::string::npos
+              && pipe.find("epiccsm::DynamicCsmWanted(pc.epicDynamicCsm, pc.staticCacheMode") != std::string::npos, "バイアスの倍率は V2 のシーンだけ。High の V1 は旧経路");
+    CHECK_MSG(ReadFile("src/core/ApplicationRender.cpp").find("&& !m_water && !m_scene->GetVolumetricFogSettings().enabled") != std::string::npos,
+              "水とフォグ（動的 CSM しか読まない）があるフレームは動的 CSM から静的な物を外さない");
+}
+
 void Test_Wiring()
 {
     const std::string pcss = ReadFile("shaders/forward/ShadowPcss.hlsli");
@@ -186,6 +247,7 @@ int main()
     Test_ReceiverOffset();
     Test_Pack();
     Test_Flags();
+    Test_HighStatic();
     Test_Wiring();
     std::printf("shadow_bias_math_test: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail == 0 ? 0 : 1;
