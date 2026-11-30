@@ -10,6 +10,7 @@ X(EditorIconsFeature, "EditorIcons") // W2-A6: アイコン（SDF）と補助線
 // ==== lane-A:av end ====
 // ==== lane-B begin ====
 X(VfxFeature, "UnoFX")   // W1-BD4: AfterDepthPrepass で粒子を進め、AfterTranslucent で描く
+X(RcasFeature, "Rcas")   // W2-BD-B7: TAAU の後の RCAS（AfterUpscale の帯 200）。
 X(ReactiveMaskFeature, "ReactiveMask")   // W2-BD-B2: TAA v2 / TAAU / DLSS のリアクティブマスク（BeforeParticles / AfterTranslucent）
 // ==== lane-B end ====
 

@@ -1107,6 +1107,14 @@ if(MSVC)
     target_compile_definitions(TaaV2MathTests PRIVATE ${DX12_COMPILE_DEFS})
 endif()
 add_test(NAME TaaV2MathTests COMMAND TaaV2MathTests)
+# TAAU の純関数（W2-BD-B7。大きさの計画 / 位相数 / ミップバイアス / 再構成の重み / RCAS）。ヘッダオンリー・GPU 不要。
+add_executable(TaauMathTests taau_math_test.cpp)
+target_include_directories(TaauMathTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(TaauMathTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(TaauMathTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME TaauMathTests COMMAND TaauMathTests)
 # ReactiveMaskGpuTests（gpu）: 本番と同じ ReactiveCopy_CS / ReactiveMask_PS で、粒子 0 個 = 全面 0、加算の粒子 1 つの被覆が面積の ±20%、
 # 濃いフォグで粒子の無い領域が 0、歪みの画素が reactiveMax になることを確かめる。GPU が無ければ SKIP。
 if(TARGET Renderer)
