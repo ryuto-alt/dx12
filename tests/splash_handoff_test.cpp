@@ -84,6 +84,9 @@ void TestTargetCell()
         s.x = s.y = s.w = s.h = i;
         s.dpi = static_cast<float>(i % 7);
         cell.Store(s);
+        // 書き込みの合間（seq が偶数のとき）に時々譲る。ctest.ps1 が E コアへ固定して並列に回すと、ライターが書きかけ（奇数）のまま
+        // 切り替わり続けてリーダーが 1 度も読めないことがある（reads == 0 で赤）。食い違いの検出は他のコアの並走で引き続き効く。
+        if ((i & 1023) == 0) std::this_thread::yield();
     }
     stop = true;
     r1.join(); r2.join();

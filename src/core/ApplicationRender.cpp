@@ -6925,6 +6925,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             fv.clusterSrvIndex   = m_clusteredLighting->GetSrvTableIndex(frameIndex);
             fv.punctualSrvIndex  = m_spotShadowSrvIndex;
             fv.deterministic     = m_deterministicCapture;
+            fv.skyIblIntensity   = fc.iblIntensity;   // DDGI の有無に関わらず空の SH（ambientMode 1 / 2）へ掛ける
             // 静的 CSM 層（C5。Epic の RT ON では RT が担当する静的な影はここにしか無い = AUD-03）
             if (m_backendExt && m_backendExt->csmCache)
             {
@@ -6979,7 +6980,6 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
                 fv.ddgiViewBias   = fc.giParams.y;
                 fv.ddgiNormalBias = fc.giParams.z;
                 fv.ddgiUnitScale  = (fc.giParams2.w > 0.0f) ? fc.giParams2.w : 1.0f;
-                fv.skyIblIntensity = fc.iblIntensity;
                 fv.AddExtra(m_ddgi->IrradianceResource(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 fv.AddExtra(m_ddgi->DistanceResource(),   D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 fv.AddExtra(m_ddgi->ProbeDataResource(),  D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);

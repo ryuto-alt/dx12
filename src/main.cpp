@@ -5,6 +5,7 @@
 #include "core/UpdateWindow.h"   // --preview-update-ui（更新案内窓を窓なしで PNG に描く検証入口）
 #include "core/ReleaseNotes.h"   // --write-release-notes（GitHub リリース本文を書き出す）
 #include "core/SplashScreen.h"
+#include "core/SplashGame.h"     // 配布ゲームの起動画面（W2-GR1）
 #include "core/SplashPreview.h"
 #include "core/Version.h"
 #include "core/vfs/Vfs.h"
@@ -354,6 +355,20 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                   "cmake --build <builddir> -- -t deps で \"#deps 0\" の .obj を探してください。");
         }
 
+#ifdef DX12_GAME_RUNTIME
+        // 配布ゲームが受け付ける検証用の入口（W2-GR1）: --splash-game-selftest <dir>。ゲームの起動画面が「重い初期化の前に」出ることを
+        // 窓を出さずに確かめ、<dir>\game_selftest.json に書いて終了する（Application は作らない。音なし）。通常の起動では使われない。
+        {
+            int pargc = 0;
+            if (LPWSTR* pargv = CommandLineToArgvW(GetCommandLineW(), &pargc))
+            {
+                int selfExit = 0;
+                const bool handled = dx12e::RunGameSplashSelfTestIfRequested(pargc, pargv, selfExit);
+                LocalFree(pargv);
+                if (handled) return selfExit;
+            }
+        }
+#endif
 #ifndef DX12_GAME_RUNTIME
         // --splash-preview <dir> [--dpi-scale N] ...: 起動画面を窓なし・オフスクリーンで描いて PNG 連番を書き、即終了する
         // （検証用。エンジン本体は初期化しない = D3D12 デバイス不要。実窓を人の画面に出さずに見た目を確かめる入口）。
@@ -775,6 +790,44 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
             const std::u8string _pakU8 = (_exeDir / "game.pak").u8string();
             if (!dx12e::vfs::MountPak(std::string(_pakU8.begin(), _pakU8.end())))
                 throw std::runtime_error("game.pak not found or corrupt");
+        }
+
+        // W2-GR1: 起動画面。初回起動（ドライバのシェーダ変換が温まっていない）は 20 秒前後かかるので、重い初期化（Application）の
+        // 【前】に出す。pak をマウントした直後 = 題名・色を読める最も早い時点。窓の生成までで戻り、描画は専用スレッドが続ける。
+        //   ・--background（人の画面に窓を出さない検証用）と DX12E_NO_SPLASH=1 では出さない。
+        //   ・音は鳴らさない・エディタの設定やユーザーデータは読まない（ゲーム専用の経路。SplashScreen.cpp の ShowGameStartup）。
+        {
+            bool suppress = false;
+            wchar_t noSplashEnv[8] = {};
+            if (GetEnvironmentVariableW(L"DX12E_NO_SPLASH", noSplashEnv, 8) > 0 && noSplashEnv[0] != L'0') suppress = true;
+            int sargc = 0;
+            if (LPWSTR* sargv = CommandLineToArgvW(GetCommandLineW(), &sargc))
+            {
+                for (int i = 1; i < sargc; ++i)
+                    if (wcscmp(sargv[i], L"--background") == 0 || wcsncmp(sargv[i], L"--background=", 13) == 0) suppress = true;
+                LocalFree(sargv);
+            }
+            if (suppress)
+            {
+                dx12e::SplashScreen::SetSuppressed(true);
+            }
+            else
+            {
+                dx12e::splash::GameSplashConfig scfg;
+                dx12e::vfs::BootConfig boot;
+                if (dx12e::vfs::ReadBootConfig(boot)) scfg.title = boot.title;
+                // ゲームの設定（任意）: assets/splash.json の title / version / accent（"#RRGGBB"。読みにくい色は既定に戻す）
+                const std::vector<uint8_t> sj = dx12e::vfs::ReadAsset("splash.json");
+                if (!sj.empty())
+                    dx12e::splash::ApplyGameSplashJson(std::string_view(reinterpret_cast<const char*>(sj.data()), sj.size()), scfg);
+                // 実ブート経路の自動検査（窓を人の画面に出さない）: DX12E_SPLASH_NOSHOW=1 → 起動画面もゲームの窓も表示しない。
+                //   Application が GameBoot のログ（起動画面の 1 枚目 / Finish / 窓の表示要求 / 最初のゲームフレーム）を残す。
+                {
+                    wchar_t ns[8] = {};
+                    if (GetEnvironmentVariableW(L"DX12E_SPLASH_NOSHOW", ns, 8) > 0 && ns[0] != L'0') dx12e::SplashScreen::SetTestNoShow(true);
+                }
+                dx12e::splash::ShowGameStartup(scfg);
+            }
         }
 #endif
 

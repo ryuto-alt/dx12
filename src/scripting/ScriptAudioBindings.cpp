@@ -163,6 +163,12 @@ void RegisterAudioBindings(sol::state& lua)
         // 既定は master ← music / sfx / ambience / voice / ui。createBus で足せる。
         // setMasterVolume/setBGMVolume/setSFXVolume は master/music/sfx の別名。
         "createBus",        [](AudioSystem& a, const std::string& name, sol::optional<std::string> parent) {
+                                // "editor" はエディタの UI 効果音用の予約バス（ゲームの mixer の外）。Lua からは作れない（W2-BD-B6）。
+                                if (AudioSystem::IsReservedBusName(name))
+                                {
+                                    Logger::Warn("audio:createBus('{}'): この名前はエディタの UI 効果音用に予約されています。別の名前を使ってください", name);
+                                    return false;
+                                }
                                 return a.CreateBus(name, parent.value_or(std::string()));
                             },
         "setBusVolume",     &AudioSystem::SetBusVolume,

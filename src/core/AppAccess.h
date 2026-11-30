@@ -92,6 +92,11 @@ struct AppAccess
     // BS（W2 の副レーン。起動画面・UI 効果音）の宣言はここへ足す（lane-B ブロックの外・兄弟。入れ子にしない）。
     // W2-BD-B4: get/set_startup_sound_mode の登録（定義は mcp/ApplicationMcpLaneB.cpp の lane-B:bs。Application.h は凍結なのでここ経由）。
     static void BsRegisterMcp(Application&);
+    // W2-BD-B6: UI テスト用の窓口（定義は mcp/ApplicationMcpLaneB.cpp の lane-B:bs）。Application.h は凍結なのでここ経由。
+    static AudioSystem*  BsAudio(Application&);
+    static ScriptEngine* BsScript(Application&);
+    // W2-BD-B6b: UI テスト用。ビルドが成功で終わった状態の BuildJob を置く（実ビルドは走らせない）。通知は次の PollBuildGame が実経路どおり出す。
+    static void BsMockBuildSucceeded(Application&);
     // ==== lane-B:bs end ====
 
     // ==== lane-C begin ====
@@ -166,7 +171,7 @@ struct AppAccess
     //   WaitUploadPendingOnDirect … フレームの先頭（Direct キューへこのフレームのコマンドを積む前）に呼ぶ。CF4 の本体は
     //                               `if (auto* ur = UploadRing::Active()) ur->WaitPendingOnDirect(*m_commandQueue);`（GPU 側の待ち。CPU は待たない）
     static void SetResidencyHigh(Application&, ID3D12Resource*) {}
-    static void WaitUploadPendingOnDirect(Application&) {}
+    static void WaitUploadPendingOnDirect(Application&);   // W2-CF4: 本体は ApplicationPipeline.cpp の lane-C:cf（RQ-C16 の宣言ごとの差し替え）
     // ==== lane-C end ====
 
     // ==== lane-C:cf begin ====

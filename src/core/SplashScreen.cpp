@@ -30,13 +30,16 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "core/SplashControl.h"
 #include "core/SplashDiag.h"
 #include "core/SplashDirector.h"
+#include "core/SplashGame.h"
 #include "core/SplashGaugeRenderer.h"
 #include "core/SplashHandoff.h"
+#include "core/SplashMaterialLayer.h"
 #include "core/SplashPresenter.h"
 #include "core/SplashProgress.h"
 #include "core/SplashRenderer.h"
 #include "core/SplashSequencer.h"
 #include "core/SplashTitleBlock.h"
+#include "core/Version.h"
 
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "dwmapi.lib")
@@ -57,9 +60,6 @@ bool EnvOn(const wchar_t* name)
     const DWORD n = GetEnvironmentVariableW(name, v, 8);
     return n > 0 && v[0] != L'0';
 }
-
-// 起動画面の絵の質。BD-B8 が SetSplashStyle / GetSplashStyle の本体を入れるまで、既定の Rich（オーナーの決定）。
-bool StyleIsRich() { return true; }
 
 std::mutex gTitleBlockMu;
 sp::TitleBlockSnapshot gTitleBlock;
@@ -125,6 +125,13 @@ struct G
     std::atomic<bool> expectProject{false};
     std::atomic<bool> skipReq{false};         // スキップ要求（クリック / Skip()）。Graphite Gauge だけが見る
     std::atomic<int> curStage{-1};            // 直近に入った splash::Stage（Graphite Gauge の工程表示用）
+    // 配布ゲーム（W2-GR1。ShowGameStartup）。gameMode のとき: 音なし・エディタの履歴/前回の時間/設定ファイルを読み書きしない・題名はゲームのもの
+    std::atomic<bool> gameMode{false};
+    std::atomic<bool> tipShown{false};   // Director が Tips を出した（配布ゲームでは出てはならない。検査用）
+    bool gameHasAccent = false;
+    std::uint32_t gameAccentRgb = 0;
+    std::atomic<double> firstFrameProcessMs{-1.0};   // 1 枚目を載せた時刻（プロセスの生成から）
+    std::atomic<double> showCalledProcessMs{-1.0};
     std::atomic<bool> wantMain{false};
     std::atomic<double> finishAt{-1.0};
     std::atomic<double> mainShownAt{-1.0};
@@ -161,6 +168,18 @@ double Now()
     LARGE_INTEGER c;
     QueryPerformanceCounter(&c);
     return static_cast<double>(c.QuadPart - g.t0.QuadPart) / static_cast<double>(g.freq.QuadPart);
+}
+
+// プロセスの生成からの経過 ms（起動画面が「起動から何 ms で出たか」の計測用。W2-GR1）。取れなければ負。
+double ProcessAgeMs()
+{
+    FILETIME c, e, k, u;
+    if (!GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u)) return -1.0;
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    auto v = [](FILETIME f) { return static_cast<double>((static_cast<unsigned long long>(f.dwHighDateTime) << 32) | f.dwLowDateTime); };
+    const double d = (v(now) - v(c)) * 1e-4;   // 100ns → ms
+    return d < 0.0 ? 0.0 : d;
 }
 
 // ---------------------------------------------------------------- startup.json（前回までの起動所要時間の EMA）
@@ -252,6 +271,45 @@ void WriteStartupSoundMode(sp::StartupSoundMode m)
     std::ofstream o(p, std::ios::trunc);
     if (o) o << j.dump(2);
 }
+
+// 起動画面の絵の質（W2 BD-B8）。設定 splashStyle（"rich"|"standard"。無ければ Rich = オーナーの決定）を editor_state.json から読む。
+// 実効の値は --splash-style > 環境変数 UNO_SPLASH_STYLE > この設定 > Rich（sp::ResolveSplashStyle）。
+bool ReadSavedSplashStyle(sp::SplashStyle& out)
+{
+    const auto p = EditorStatePath();
+    if (p.empty()) return false;
+    std::ifstream f(p);
+    if (!f) return false;
+    const nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
+    if (!j.is_object() || !j.contains("splashStyle") || !j["splashStyle"].is_string()) return false;
+    return sp::material::ParseStyleName(j["splashStyle"].get<std::string>().c_str(), out);
+}
+void WriteSavedSplashStyle(sp::SplashStyle s)
+{
+    const auto p = EditorStatePath();
+    if (p.empty()) return;
+    std::error_code ec;
+    std::filesystem::create_directories(p.parent_path(), ec);
+    nlohmann::json j = nlohmann::json::object();
+    {
+        std::ifstream f(p);
+        if (f)
+        {
+            nlohmann::json cur = nlohmann::json::parse(f, nullptr, false);
+            if (cur.is_object()) j = std::move(cur);     // 他のキーを保つ
+        }
+    }
+    j["splashStyle"] = sp::material::StyleName(s);
+    std::ofstream o(p, std::ios::trunc);
+    if (o) o << j.dump(2);
+}
+sp::SplashStyle EffectiveSplashStyle()
+{
+    sp::SplashStyle saved = sp::SplashStyle::Rich;
+    const bool have = ReadSavedSplashStyle(saved);
+    return sp::ResolveSplashStyle(have, saved);
+}
+bool StyleIsRich() { return EffectiveSplashStyle() == sp::SplashStyle::Rich; }
 
 // ---------------------------------------------------------------- 縮退用の GDI+ 描画（D2D が使えないときだけ）
 
@@ -462,10 +520,13 @@ DWORD WINAPI SplashThread(LPVOID)
     std::unique_ptr<sp::IPresenter> presenter;
     sp::UlwPresenter* ulw = nullptr;
     sp::CostCaps caps;
+    const bool richStyle = StyleIsRich();   // --splash-style > UNO_SPLASH_STYLE > 設定 splashStyle > rich
     if (gauge)
     {
         caps = sp::CapsFor(gsurf->UsedWarp(), GetSystemMetrics(SM_REMOTESESSION) != 0);
         gsurf->SetTrailLimit(caps.trailLines);
+        gsurf->SetRich(richStyle);
+        sp::PublishStyle(richStyle ? "rich" : "standard");
         if (caps.maxHz > 0.0) SplashDiag("WARP / リモートセッション: 60Hz 上限・残像 3 本");
     }
     if (gauge && wantKind == sp::PresenterKind::DComp)
@@ -474,9 +535,9 @@ DWORD WINAPI SplashThread(LPVOID)
         const sp::MonitorInfoEx mon = sp::QueryMonitorInfoEx(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY));
         sp::PublishMonitor(mon.sdrWhiteNits);
         // HDR は、窓のあるモニタが G2084 のときだけ（BA-13 のリッチのときだけ。標準は常に 8bit）。UNO_SPLASH_FORCE_HDR は検証用（SDR のモニタでも FP16 の経路を通す）
-        const bool hdr = EnvOn(L"UNO_SPLASH_FORCE_HDR") || sp::ShouldUseHdr(mon.colorSpace, StyleIsRich(), EnvOn(L"UNO_SPLASH_NO_HDR"));
+        const bool hdr = EnvOn(L"UNO_SPLASH_FORCE_HDR") || sp::ShouldUseHdr(mon.colorSpace, richStyle, EnvOn(L"UNO_SPLASH_NO_HDR"));
         const float white = sp::SdrWhiteScale(mon.sdrWhiteNits);
-        bool bound = gsurf->BindSwapChain(hdr, white);
+        bool bound = gsurf->BindSwapChain(hdr, white, static_cast<float>(sp::material::HdrSpecularPeakScRgb(mon.maxLuminance, white)));
         if (!bound && hdr) bound = gsurf->BindSwapChain(false, 1.0f);
         if (bound)
         {
@@ -496,6 +557,7 @@ DWORD WINAPI SplashThread(LPVOID)
                     return 0;
                 }
                 gsurf->SetTrailLimit(caps.trailLines);
+                gsurf->SetRich(richStyle);
             }
         }
         else why = gsurf->LastError();
@@ -535,7 +597,8 @@ DWORD WINAPI SplashThread(LPVOID)
     sp::DirectorConfig cfg;
     cfg.projectMode = projectMode;
     cfg.tipSeed = static_cast<uint32_t>(GetTickCount64() ^ (GetCurrentProcessId() * 2654435761u));
-    cfg.tips = sp::TipsWide();
+    // 配布ゲームにはエディタの操作 Tips（Ctrl+K など）を出さない。縮退の classic カードでも Tips 欄は空のまま（W2-GR1）
+    if (!g.gameMode.load()) cfg.tips = sp::TipsWide();
     cfg.base.title = g.title;
     cfg.base.version = g.version;
     cfg.base.buildInfo = sp::BuildInfoText();
@@ -543,7 +606,8 @@ DWORD WINAPI SplashThread(LPVOID)
     cfg.base.projectName = g.projectName;
     cfg.base.sceneName = g.sceneName;
     cfg.readyLabel = L"プロジェクトを開きます";
-    if (!projectMode) cfg.readyLabels = sp::DefaultReadyLabels();
+    if (g.gameMode.load()) cfg.readyLabel = L"準備が整いました";   // ゲームは中立の 1 文だけ（エディタ向けの「今日もよい作品を…」を使わない）
+    else if (!projectMode) cfg.readyLabels = sp::DefaultReadyLabels();
     sp::Director director(cfg);
 
     // ---- 起動音（起動のみ。失敗は黙って続行）
@@ -567,6 +631,14 @@ DWORD WINAPI SplashThread(LPVOID)
     double nextDeadline = Now();
     bool shown = false;
     int  failCount = 0;
+    // 1 枚目を載せた時刻（プロセスの生成から）を残す。配布ゲームの「起動から 0.5 秒未満で出る」の計測と診断ログ（W2-GR1）
+    auto noteFirstFrame = [&]() {
+        const double age = ProcessAgeMs();
+        g.firstFrameProcessMs.store(age);
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "first frame @ %.0f ms（プロセス開始から）", age);
+        SplashDiag(buf);
+    };
 
     auto recordStats = [&](double r0) {
         const double ms = (Now() - r0) * 1000.0;
@@ -676,13 +748,17 @@ DWORD WINAPI SplashThread(LPVOID)
     if (gauge)
     {
         ginfo.projectMode = projectMode;
+        ginfo.gameMode = g.gameMode.load();
+        ginfo.hasAccent = g.gameHasAccent;
+        ginfo.accentRgb = g.gameAccentRgb;
         ginfo.isNew = g.isNew;
         ginfo.projectName = g.projectName;
         ginfo.version = g.version;
-        ginfo.drawingNo = sp::DrawingNumberFromVersion(g.version);   // UN-<major>.<minor>.<patch>
+        // UN-<major>.<minor>.<patch>。配布ゲームの図番は、ゲームの版ではなくエンジンの版（ランタイムの版）
+        ginfo.drawingNo = sp::DrawingNumberFromVersion(ginfo.gameMode ? sp::Utf8ToWide(kEngineVersion) : g.version);
         ginfo.verLines.push_back(sp::BuildInfoText());
         ginfo.verLines.push_back(gsurf->GpuInfoLine());
-        const double prevMs = ReadStartupMsRaw();
+        const double prevMs = ginfo.gameMode ? 0.0 : ReadStartupMsRaw();   // 配布ゲームはエディタの「前回の起動時間」を読まない
         if (prevMs > 0.0)
         {
             wchar_t b[40];
@@ -699,7 +775,7 @@ DWORD WINAPI SplashThread(LPVOID)
             wchar_t no[8];
             std::swprintf(no, 8, L"%02d", i + 1);
             c.no = no;
-            c.name = sp::GaugeStepName(projectMode, g.isNew, i);
+            c.name = ginfo.gameMode ? sp::GameStepName(i) : sp::GaugeStepName(projectMode, g.isNew, i);
             ginfo.steps.push_back(std::move(c));
         }
     }
@@ -982,6 +1058,7 @@ DWORD WINAPI SplashThread(LPVOID)
             shown = true;
             sp::PublishFontLoadMs(gsurf->FontLoadMs());
             sp::PublishFirstFrameMs(Now() * 1000.0);
+            noteFirstFrame();
             startGaugeSound();   // 1 枚目を載せてから鳴らす（音の時計が動き出すまで絵は t=0 で待つ）
         }
         // ロックの瞬間に本体を出す。以降、マウスとキーは本体へ届く（窓は入力を通し、前面は奪わない）
@@ -1012,6 +1089,7 @@ DWORD WINAPI SplashThread(LPVOID)
         }
         const sp::SplashFrame f = director.Step(t, target, status, idx, total, g.finishAt.load(), g.mainShownAt.load());
         if (f.wantMainShow) g.wantMain.store(true);
+        if (!director.content().tip.empty()) g.tipShown.store(true);
         if (soundStarted && !hitFired && f.sinceReady >= hitAt) { SplashSound::TriggerHit(); hitFired = true; }
 
         const double r0 = Now();
@@ -1032,6 +1110,7 @@ DWORD WINAPI SplashThread(LPVOID)
         {
             if (!g.testNoShow.load()) ShowWindow(hwnd, SW_SHOWNORMAL);   // 1 枚目を載せてから出す（空の窓が一瞬見えない）
             shown = true;
+            noteFirstFrame();
             startSound();
         }
         // メイン窓を出す直前に最前面（TOPMOST）へ上げる。メイン窓は Show() で前面に出るので、上げておかないと
@@ -1177,12 +1256,19 @@ void StartThread(G& g)
 }
 
 void ShowCommon(bool projectMode, const std::string& titleUtf8, const std::string& versionUtf8, const std::string& logoPathUtf8,
-                const std::string& projectNameUtf8, bool isNew)
+                const std::string& projectNameUtf8, bool isNew, const sp::GameSplashConfig* game = nullptr)
 {
     G& g = S();
     if (g.suppressed.load()) return;           // --background / --headless: スプラッシュ窓を出さない
     ReapThread(g);
     if (g.thread) return;                      // 表示中（起動の続きとして進む）
+    const bool isGame = game != nullptr;       // 配布ゲーム（W2-GR1）
+    g.gameMode.store(isGame);
+    g.gameHasAccent = isGame && game->hasAccent;
+    g.gameAccentRgb = isGame ? game->accentRgb : 0u;
+    g.firstFrameProcessMs.store(-1.0);
+    g.tipShown.store(false);
+    g.showCalledProcessMs.store(ProcessAgeMs());
 
     {
         std::lock_guard<std::mutex> lk(g.mu);
@@ -1196,8 +1282,10 @@ void ShowCommon(bool projectMode, const std::string& titleUtf8, const std::strin
         g.status = L"...";
         g.manualStep = false;
         g.finishCb = nullptr;
-        g.recents = projectMode ? std::vector<std::wstring>() : sp::RecentProjectNames(3);
-        g.tracker.Configure(projectMode ? sp::ProjectLoadPlan(isNew) : sp::StartupPlan(g.expectProject.load()));
+        // 配布ゲームはエディタの最近のプロジェクト（ユーザーデータ）を読まない
+        g.recents = (projectMode || isGame) ? std::vector<std::wstring>() : sp::RecentProjectNames(3);
+        g.tracker.Configure(isGame ? sp::GameStartupPlan()
+                                   : (projectMode ? sp::ProjectLoadPlan(isNew) : sp::StartupPlan(g.expectProject.load())));
         // <assets>/editor/icons/logo.png から <assets> を割り出す
         std::filesystem::path assets;
         if (!g.logoPath.empty())
@@ -1207,16 +1295,16 @@ void ShowCommon(bool projectMode, const std::string& titleUtf8, const std::strin
         // 鳴らさない条件（設定オフ / --no-splash-sound / UNO_NO_SPLASH_SOUND / ヘッドレス・selftest / リモートデスクトップ）は SoundGate が持ち、
         // どれか 1 つでも当てはまれば音声デバイスを開かない（W1-BD5）
         splash::SoundGate gate;
-        gate.argOn = g.soundOn.load();
+        gate.argOn = g.soundOn.load() && !isGame;   // 配布ゲームはエディタの起動音を鳴らさない（設定ファイルも読まない）
         gate.headless = g.testNoShow.load() || g.suppressed.load();
         gate.remoteSession = GetSystemMetrics(SM_REMOTESESSION) != 0;
         {
             wchar_t env[8] = {};
             gate.envOff = GetEnvironmentVariableW(L"UNO_NO_SPLASH_SOUND", env, 8) > 0 && env[0] != L'0';
         }
-        gate.mode = ReadStartupSoundMode();
+        if (!isGame) gate.mode = ReadStartupSoundMode();
         g.soundGate = gate;
-        g.playSound = !projectMode && gate.Allowed();
+        g.playSound = !projectMode && !isGame && gate.Allowed();
         g.soundStopped.store(false);
         g.skipReq.store(false);
         g.curStage.store(-1);
@@ -1257,6 +1345,18 @@ void SplashScreen::SetTestNoShow(bool on) { S().testNoShow.store(on); }
 
 namespace splash
 {
+void ShowGameStartup(const GameSplashConfig& cfg)
+{
+    const std::string title = NormalizeGameTitle(cfg.title);
+    // ロゴ（GDI+ の縮退経路だけが使う）は渡さない: 配布ゲームの pak にはエディタのロゴが無い。縮退時は題名の文字だけのカード
+    ShowCommon(false, title, cfg.version, std::string(), title, false, &cfg);
+}
+double GameSplashFirstFrameProcessMs() { return S().firstFrameProcessMs.load(); }
+bool GameSplashTestNoShow() { return S().testNoShow.load(); }
+double GameSplashProcessAgeMs() { return ProcessAgeMs(); }
+bool GameSplashTipShown() { return S().tipShown.load(); }
+double GameSplashShowCalledProcessMs() { return S().showCalledProcessMs.load(); }
+bool GameSplashSoundRequested() { G& g = S(); std::lock_guard<std::mutex> lk(g.mu); return g.playSound; }
 void RequestSplashSkip() { S().skipReq.store(true); }
 
 // ---- 窓をまたぐ引き継ぎ（W2 BD-B5）
@@ -1279,6 +1379,9 @@ HandoffStats GetHandoffStats()
 // 起動音のモード（W2-BD-B4）。保存先は editor_state.json（他のキーは保つ）。起動画面は表示のたびに読む。
 StartupSoundMode GetStartupSoundMode() { return ReadStartupSoundMode(); }
 void SetStartupSoundMode(StartupSoundMode m) { WriteStartupSoundMode(m); }
+// 絵の質（W2 BD-B8）。Get は実効の値（コマンドライン・環境変数の上書きを含む）。Set は設定ファイルへ保存（次の起動から効く）。
+SplashStyle GetSplashStyle() { return EffectiveSplashStyle(); }
+void SetSplashStyle(SplashStyle s) { WriteSavedSplashStyle(s); }
 TitleBlockSnapshot GetTitleBlockSnapshotForTest()
 {
     std::lock_guard<std::mutex> lk(gTitleBlockMu);
@@ -1343,7 +1446,9 @@ void SplashScreen::SetStage(sp::Stage stage, const std::string& labelUtf8)
     std::lock_guard<std::mutex> lk(g.mu);
     const int before = g.tracker.CurrentStageIndex();
     if (!g.tracker.Begin(stage, t)) return;   // 計画に無い段階/逆戻りは無視（文言も触らない）
-    g.status = sp::Utf8ToWide(labelUtf8.empty() ? std::string(sp::StageLabelUtf8(stage)) : labelUtf8);
+    std::string label = labelUtf8;
+    if (label.empty() && g.gameMode.load()) label = sp::GameStageLabelUtf8(stage);   // 配布ゲームは「エディタ」を出さない文言
+    g.status = sp::Utf8ToWide(label.empty() ? std::string(sp::StageLabelUtf8(stage)) : label);
     g.curStage.store(static_cast<int>(stage));
     g.manualStep = false;
     if (g.tracker.CurrentStageIndex() != before)
@@ -1406,7 +1511,9 @@ void SplashScreen::Finish(std::function<void()> showMainWindow)
         startup = !g.projectMode;
     }
     if (g.finishAt.load() < 0.0) g.finishAt.store(t);   // 二重呼び出しでは最初の時刻を保つ
-    if (startup) SaveStartupMs(t * 1000.0);             // 次回の起動音の同期に使う（EMA）
+    if (startup && !g.gameMode.load()) SaveStartupMs(t * 1000.0);   // 次回の起動音の同期に使う（EMA）。配布ゲームはエディタの記録を書かない
+    // 配布ゲーム: 起動の完了を待つ間に演出のイントロを見せ切る必要はない。ロックへ飛ばして最短で退場する（速い 2 回目以降の起動を待たせない）
+    if (g.gameMode.load()) g.skipReq.store(true);
     char buf[64];
     std::snprintf(buf, sizeof(buf), "finish @ %.0f ms", t * 1000.0);
     SplashDiag(buf);

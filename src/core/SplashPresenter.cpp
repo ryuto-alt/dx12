@@ -90,6 +90,11 @@ void PublishFontLoadMs(double ms)
     std::lock_guard<std::mutex> lk(gStatsMu);
     gStats.fontLoadMs = ms;
 }
+void PublishStyle(const char* styleName)
+{
+    std::lock_guard<std::mutex> lk(gStatsMu);
+    gStats.style = styleName ? styleName : "rich";
+}
 void ResetPresenterStats()
 {
     std::lock_guard<std::mutex> lk(gStatsMu);

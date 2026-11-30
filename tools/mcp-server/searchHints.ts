@@ -276,6 +276,19 @@ export const SEARCH_HINTS: Record<string, string> = {
   net_status: "マルチプレイ 状態 ネットワーク サーバ クライアント",
   net_setup: "マルチプレイ 設定 ホスト 接続",
   net_launch_test_client: "テストクライアント 起動 2窓 マルチプレイ確認",
+  // W2 で足した method(統合で feature_coverage の欠けを埋めた)
+  get_shadow_csm: "CSM 影 静的キャッシュ 静的層 設定 読む 受光面バイアス",
+  set_shadow_csm: "CSM 影 静的キャッシュ 静的層 High の影 4096 受光面バイアス 凍結 影の設定",
+  get_shadow_stats: "CSM 影 静的層 統計 更新回数 描き直し 無効化の理由 カスケード",
+  vfx_probe: "VFX 粒子 位置 速度 読み戻し 衝突 着地 静止 深度 検証",
+  get_editor_sfx: "UI 効果音 モード 読む 控えめ 標準 詳細 切",
+  set_editor_sfx: "UI 効果音 モード 切り替え オフ 控えめ 標準 詳細 音を遅らせる",
+  editor_sfx_play: "UI 効果音 鳴らす 判定 試す キュー 乾式",
+  editor_sfx_log: "UI 効果音 ログ 判定の履歴 鳴ったか",
+  get_splash_style: "起動画面 スプラッシュ 質感 リッチ 標準 読む",
+  set_splash_style: "起動画面 スプラッシュ 質感 リッチ 標準 切り替え",
+  get_startup_sound_mode: "起動音 モード 読む 鳴らす 鳴らさない",
+  set_startup_sound_mode: "起動音 モード 切り替え 毎回鳴らす 鳴らさない オフ",
 };
 
 // 英語の言い回し(同じ意味の日本語は上の表)。Claude は英語で検索することも多いので、主要なツールに足してある。
@@ -382,4 +395,16 @@ export const SEARCH_HINTS_EN: Record<string, string> = {
   hw_config_set: "ハードウェア arduino esp32 設定 hardware.json 書く 登録 デバイス config set register device actions pins",
   hw_flash: "ハードウェア arduino esp32 書き込み ファーム スケッチ アップロード コンパイル arduino-cli flash upload sketch firmware ino",
   hw_flash_status: "ハードウェア arduino esp32 書き込み 進捗 状態 ログ arduino-cli flash status progress",
+  get_shadow_csm: "csm shadow static cache layer settings read receiver plane bias",
+  set_shadow_csm: "csm shadow static cache layer high quality 4096 receiver plane bias freeze shadow settings",
+  get_shadow_stats: "csm shadow static layer stats updates redraw invalidation reason cascades",
+  vfx_probe: "vfx particle position velocity readback collision collided resting depth verify",
+  get_editor_sfx: "editor ui sound effects sfx mode read off subtle standard detailed",
+  set_editor_sfx: "editor ui sound effects sfx mode set off subtle standard detailed av sync delay",
+  editor_sfx_play: "editor ui sound effect sfx play cue decision dry run test",
+  editor_sfx_log: "editor ui sound effect sfx log decision history",
+  get_splash_style: "splash screen startup style rich standard read",
+  set_splash_style: "splash screen startup style rich standard set switch",
+  get_startup_sound_mode: "startup sound splash sound mode read full always off",
+  set_startup_sound_mode: "startup sound splash sound mode set full always off mute",
 };

@@ -114,6 +114,13 @@ public:
     void InvalidateShadowHistory() { m_shHistAny = false; }
     u32 GenerateShadow(ID3D12GraphicsCommandList* cmd, const GenerateDesc& d, const RtSettings& s,
                        GpuTimer* timer = nullptr);
+    // W2-C4: 直近の GenerateShadow の結果（最終出力 R8 の SRV）。frameSerial が一致したときだけ返す（無ければ kInvalidIndex）。
+    //   LS-03 が RT の太陽影との min を取るために読む。戻り時の状態は PIXEL_SHADER_RESOURCE。
+    u32 LastShadowSrv(u64 frameSerial) const
+    { return (m_lastShadowSrv != 0xFFFFFFFFu && m_lastShadowSerial == frameSerial) ? m_lastShadowSrv : 0xFFFFFFFFu; }
+    // W2-C4: LastShadowSrv を compute（CSPack の t4）が読めるよう PS|NON_PS へ遷移させる（フォワードの PS 読みもそのまま有効）。
+    void MakeShadowComputeReadable(ID3D12GraphicsCommandList* cmd)
+    { TransitionRt(cmd, PassShadow, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE); }
     u32 GenerateAo    (ID3D12GraphicsCommandList* cmd, const GenerateDesc& d, const RtSettings& s);
     u32 GenerateDebug (ID3D12GraphicsCommandList* cmd, const GenerateDesc& d);
     // バインドレス検証用: ヒット点のアルベドをそのまま出す（計画09 Step 5）。
@@ -171,7 +178,10 @@ private:
     // --- 影デノイザの履歴（ピンポン）---
     u32  m_shHistWrite = 0;               // 次に書く側（0 or 1）。読む側は 1 - m_shHistWrite
     bool m_shHistAny   = false;           // 履歴が有効な中身を持つか
-    u64  m_shLastSerial = 0;              // 最後に履歴を書いたフレームの通し番号
+    u32  m_lastShadowSrv = 0xFFFFFFFFu;   // W2-C4: LastShadowSrv 用
+    u64  m_lastShadowSerial = 0;
+    u32  GenerateShadowImpl(ID3D12GraphicsCommandList* cmd, const GenerateDesc& d, const RtSettings& s, GpuTimer* timer);
+    u64  m_shLastSerial = 0;            // 最後に履歴を書いたフレームの通し番号
     DirectX::XMFLOAT3 m_shLastLightDir{0, -1, 0};
     bool m_shTargetsFailed = false;
     GraphicsDevice* m_device = nullptr;
