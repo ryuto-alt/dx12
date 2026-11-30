@@ -110,6 +110,7 @@ private:
     entt::entity m_renamingEntity = entt::null;
     char m_renameBuf[128] = {};
     int  m_renameWarmup = 0;  // フォーカス安定まで数フレーム待つ
+    bool m_renameDrawn = false;   // このフレームで改名の入力欄を描いたか（描かれない改名の取り残し検出用）
 
     Scene*      m_scene = nullptr;
     std::string m_assetsDir;

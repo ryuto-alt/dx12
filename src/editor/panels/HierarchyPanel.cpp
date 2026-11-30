@@ -369,6 +369,7 @@ void HierarchyPanel::DrawEntityNode(entt::registry& reg, EditorContext& ctx, ent
     // リネーム中はインライン入力を表示
     if (m_renamingEntity == e)
     {
+        m_renameDrawn = true;
         // ウォームアップ中は SetKeyboardFocusHere を毎フレーム呼ぶ
         // (初回フレームでフォーカスが安定しない問題の回避)
         if (m_renameWarmup > 0)
@@ -1239,6 +1240,10 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
     // 実際の削除は pendingDeletions 経由でフレーム境界に行われ、Undo も積まれる。
     // ★フォーカスのあるパネルだけが反応する（ビューポート側の Del は focusedPanel==None のときだけ）。
     //   名前フィルタなどテキスト入力中は反応しない（"Del" で文字を消したいだけなのに削除される事故を防ぐ）。
+    // 改名の対象が消えた・畳まれて描かれない（Undo / Stop / 親の折りたたみ）まま取り残されると、Del / Ctrl+G が効かなくなる。
+    if (m_renamingEntity != entt::null && m_renameWarmup == 0 && !m_renameDrawn)
+        m_renamingEntity = entt::null;
+    m_renameDrawn = false;
     const bool keyOk = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
                     && m_renamingEntity == entt::null
                     && !ImGui::GetIO().WantTextInput;
