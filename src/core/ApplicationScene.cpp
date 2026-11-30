@@ -5,6 +5,7 @@
 // ===========================================================================
 #include "core/SplitScreen.h"
 #include "core/ApplicationInternal.h"
+#include "core/AppAccess.h"            // RQ-B4: OnSceneEntitiesRebuilt（GuidIndex の作り直しの通知）
 #include "core/AtomicFileJson.h"
 #include "resource/AssetPrewarmer.h"   // BeginAssetPrewarm（バックグラウンドの BC 圧縮先読み）
 #include "resource/EnvironmentConvert.h" // .hdr / .exr の判別（スカイボックス）
@@ -1291,6 +1292,7 @@ void Application::FinishSceneLoad(const std::string& fullPath, const std::string
         m_skyboxDirty = true;
         ++m_sceneGeneration;   // 古い entity id を無効化(MCP の STALE_SCENE 検出用)
         m_mcpIdempotency.clear();   // 別シーンの entity を idempotentReplay で誤返却しないようクリア
+        AppAccess::OnSceneEntitiesRebuilt(*this);   // RQ-B4: シーンの読み込みの完了（A3 の GuidIndex の作り直し）
         Logger::Info("Scene loaded: {}", fullPath);
 
         if (!m_autosaveRestoreTarget.empty())
@@ -1616,6 +1618,8 @@ void Application::EnterPlayMode()
         if (const auto* g = m_scene->GetRegistry().try_get<EntityGuid>(se); g && g->value != 0)
             m_editorCtx->playSelectionGuids.push_back(g->value);
     }
+    // RQ-B4: Play の開始。SaveToString が GUID を振り終えた後＝エンティティの集合が固まった所で通知する（A3 の GuidIndex の作り直し）。
+    AppAccess::OnSceneEntitiesRebuilt(*this);
 
     // ★「isActive なカメラが無ければ先頭を有効化」はこのスナップショットより**後**に置く。
     //   前に置くと自動有効化が JSON に焼き付き、全カメラを非アクティブにしてあるシーンで

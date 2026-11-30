@@ -1002,6 +1002,18 @@ set_tests_properties(SplashDumpSkipMatchesNatural PROPERTIES TIMEOUT 300)
 
 # ==== lane-B:bs begin ====
 # BS（W2 の副レーン）のテストはここへ足す（lane-B の外・兄弟。入れ子にしない）。
+# 起動画面の色表（SplashGaugeTokens.h）と GG の生成物（ThemeGraphite.gen.h）の一致（W2 BD-B1）。GPU 不要。ImGui を引くのはこのテストの TU だけ。
+if(TARGET Gui)
+    add_executable(SplashGaugeTokensTests splash_gauge_tokens_test.cpp)
+    target_link_libraries(SplashGaugeTokensTests PRIVATE Gui)
+    target_include_directories(SplashGaugeTokensTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_compile_definitions(SplashGaugeTokensTests PRIVATE GG_TEST_ROOT="${DX12_REPO_ROOT}")
+    if(MSVC)
+        target_compile_options(SplashGaugeTokensTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(SplashGaugeTokensTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME SplashGaugeTokensTests COMMAND SplashGaugeTokensTests)
+endif()
 # ==== lane-B:bs end ====
 
 # .dxmat(マテリアルアセット)JSON往復テスト。Resource(GPU非依存の純ロジック部分のみ使用)をリンクするため、
