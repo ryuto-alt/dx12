@@ -6,4 +6,7 @@ target_sources(Core PRIVATE
 
 # ==== lane-C:cf begin ====
 # CF（W2 の副レーン）の追加ソースはここへ足す（入れ子にしない）。
+target_sources(Core PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/core/ApplicationScreenShadow.cpp   # W2-C4: AppAccess::ScreenSpaceShadowRun の本体
+)
 # ==== lane-C:cf end ====

@@ -54,8 +54,11 @@ static_assert(sizeof(PackConsts) == 32, "layout mismatch with ScreenSpaceShadow.
 constexpr DXGI_FORMAT kMaskFormat   = DXGI_FORMAT_R8_UNORM;
 constexpr DXGI_FORMAT kPackedFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr u32 kWave = 64;   // HLSL の [numthreads(64,1,1)] と一致させること
-// 1 フレームのサンプル総数の予算（灯数 x 画素数 x ssSamples）。1280x720 の太陽 1 灯 60 サンプル（約 55M）が収まり、2 灯は収まらない。
-constexpr double kSampleBudget = 80.0e6;
+// 1 フレームのサンプル総数の予算（灯数 x 画素数 x 実サンプル数）。計測（RTX 5060）で約 110G サンプル/s なので、
+// 21M サンプル ≒ 0.19ms（PP §3 の ScreenShadow 葉 0.2ms）。超えるときは灯を減らし（最小 16 サンプルを保てる灯数まで。太陽が最優先）、
+// 残った灯のサンプル数を予算に収まる値まで落とす。1280x720 では「太陽だけ・約 22 サンプル」になる。
+constexpr double kSampleBudget = 21.0e6;
+constexpr int    kMinSamples   = 16;
 constexpr D3D12_RESOURCE_STATES kSrvState =
     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 
@@ -244,6 +247,15 @@ u32 ScreenSpaceShadowPass::Run(ID3D12GraphicsCommandList* cmd, ID3D12Resource* d
     const ssm::Rect rect{static_cast<int>(f.vpLeft), static_cast<int>(f.vpTop),
                          static_cast<int>(f.vpLeft + f.vpW), static_cast<int>(f.vpTop + f.vpH)};
 
+    // ---- 縮退（時間の計測ではなく 画素数 x サンプル数 で決める＝撮影の決定論を壊さない）----
+    //   灯の優先は 太陽 → ローカル 1 → 2 → 3。残す灯数は 予算 / (画素数 x 最小サンプル数)。実サンプル数は 予算 / (画素数 x 灯数)。
+    const int    reqSamples = std::clamp(f.settings.ssSamples, 8, 256);
+    const u32    requested  = (f.sunEnabled ? 1u : 0u) + std::min(f.localCount, 3u);
+    const double pixels     = std::max(static_cast<double>(f.vpW) * f.vpH, 1.0);
+    const u32    allowed    = static_cast<u32>(std::clamp(kSampleBudget / (pixels * kMinSamples), 1.0, 4.0));
+    const u32    usable     = std::min(requested, allowed);
+    const int    effSamples = std::clamp(static_cast<int>(kSampleBudget / (pixels * std::max(usable, 1u))), 8, reqSamples);
+    u32 built = 0;
     // 灯 0 = 太陽 / 1..3 = ローカル。灯ごとの CB を詰める。
     struct Light { bool active = false; ssm::LightScreen screen; };
     Light lights[kLights];
@@ -252,7 +264,7 @@ u32 ScreenSpaceShadowPass::Run(ID3D12GraphicsCommandList* cmd, ID3D12Resource* d
     {
         cb.vp[0] = rect.x0; cb.vp[1] = rect.y0; cb.vp[2] = rect.x1; cb.vp[3] = rect.y1;
         cb.proj[0] = pj._11; cb.proj[1] = pj._22; cb.proj[2] = pj._33; cb.proj[3] = 1.0f / pj._43;
-        cb.params[0] = static_cast<float>(std::clamp(f.settings.ssSamples, 8, 256));
+        cb.params[0] = static_cast<float>(effSamples);
         cb.params[1] = f.settings.surfaceThickness;
         cb.params[2] = f.settings.bilinearThreshold;
         cb.params[3] = std::max(f.settings.shadowContrast, 0.01f);
@@ -265,6 +277,7 @@ u32 ScreenSpaceShadowPass::Run(ID3D12GraphicsCommandList* cmd, ID3D12Resource* d
     {
         const XMVECTOR clip = XMVector4Transform(vsPos, proj);
         XMFLOAT4 c{}; XMStoreFloat4(&c, clip);
+        if (built >= usable) return;   // 予算外の灯は掃かない
         lights[i].screen = ssm::ProjectLight(c.x, c.y, c.w, rect);
         if (!lights[i].screen.valid) return;
         SweepLightCB cb{};
@@ -277,6 +290,7 @@ u32 ScreenSpaceShadowPass::Run(ID3D12GraphicsCommandList* cmd, ID3D12Resource* d
         cb.lightPx[3] = range;
         m_lightCB->Update(&cb, sizeof(cb), f.frameIndex * kLights + i);
         lights[i].active = true;
+        ++built;
     };
     if (f.sunEnabled)
     {
@@ -294,23 +308,8 @@ u32 ScreenSpaceShadowPass::Run(ID3D12GraphicsCommandList* cmd, ID3D12Resource* d
         setLight(1 + li, p, true, f.locals[li].range);
     }
 
-    // ---- 縮退: 1 フレームのサンプル総数（灯数 x 画素数 x ssSamples）が予算を超えるなら、太陽 → ローカル 1 → 2 → 3 の順に残す。
-    //   計測（RTX 5060）で 1 灯 60 サンプルが 0.64M 画素 0.34ms ＝ 約 110G サンプル/s。予算は 1280x720 の太陽 1 灯 Epic(60) が収まる値。
-    //   時間の計測ではなく画素数 x サンプル数で決めるので、撮影の決定論（静止フレームの一致）を壊さない。
-    {
-        const double perLight = static_cast<double>(f.vpW) * f.vpH * std::clamp(f.settings.ssSamples, 8, 256);
-        const u32 allowed = static_cast<u32>(std::clamp(kSampleBudget / std::max(perLight, 1.0), 1.0, 4.0));
-        u32 used = 0, requested = 0;
-        for (u32 i = 0; i < kLights; ++i)
-        {
-            if (!lights[i].active) continue;
-            ++requested;
-            if (used >= allowed) lights[i].active = false;
-            else ++used;
-        }
-        m_lastLights   = used;
-        m_lastDegraded = used < requested;
-    }
+    m_lastLights   = built;
+    m_lastDegraded = usable < requested || effSamples < reqSamples;
 
     // ---- 状態: 深度は PS のみ → PS|NON_PS（掃引が compute で読む）。マスク / 詰めは UAV へ ----
     D3D12_RESOURCE_STATES depthState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;

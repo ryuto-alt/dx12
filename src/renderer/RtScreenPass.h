@@ -118,6 +118,9 @@ public:
     //   LS-03 が RT の太陽影との min を取るために読む。戻り時の状態は PIXEL_SHADER_RESOURCE。
     u32 LastShadowSrv(u64 frameSerial) const
     { return (m_lastShadowSrv != 0xFFFFFFFFu && m_lastShadowSerial == frameSerial) ? m_lastShadowSrv : 0xFFFFFFFFu; }
+    // W2-C4: LastShadowSrv を compute（CSPack の t4）が読めるよう PS|NON_PS へ遷移させる（フォワードの PS 読みもそのまま有効）。
+    void MakeShadowComputeReadable(ID3D12GraphicsCommandList* cmd)
+    { TransitionRt(cmd, PassShadow, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE); }
     u32 GenerateAo    (ID3D12GraphicsCommandList* cmd, const GenerateDesc& d, const RtSettings& s);
     u32 GenerateDebug (ID3D12GraphicsCommandList* cmd, const GenerateDesc& d);
     // バインドレス検証用: ヒット点のアルベドをそのまま出す（計画09 Step 5）。
