@@ -70,7 +70,7 @@ int main()
     {
         const fs::path root = fs::path(UI_LINT_ROOT);
         const std::string app = Slurp(root / "src/core/Application.cpp");
-        const std::string ins = Slurp(root / "src/editor/panels/InspectorPanel.cpp");
+        const std::string ins = Slurp(root / "src/editor/panels/InspectorPanel.cpp") + Slurp(root / "src/editor/panels/inspector/ParticleSection.cpp");   // W2-A8a: 節の本体は inspector/ へ移した
         CHECK(app.find("dx12e::ParticleOneShot::Advance(pe, pedPlaying, dt)") != std::string::npos);
         CHECK(ins.find("ParticleOneShot::Retrigger(emitter)") != std::string::npos);
     }

@@ -167,6 +167,24 @@ inline std::vector<std::string> SplitList(std::string_view s, char sep = ',')
     return out;
 }
 
+// 節の実効の表示順（W2-A8a。Inspector の「上へ / 下へ」と prefs "insp.order"）。n 個の節の並びの添字を返す。
+//   key(i) = i 番目の節の id（既定の並びの順）。user = 保存された順（SplitList の結果）。
+//   user に載っている節はその順、載っていない節は既定の並びのまま user の節の後ろへ（stable）。
+template<class KeyFn>
+inline std::vector<size_t> EffectiveOrder(size_t n, KeyFn&& key, const std::vector<std::string>& user)
+{
+    std::vector<size_t> ord(n);
+    for (size_t i = 0; i < n; ++i) ord[i] = i;
+    auto rank = [&](size_t i)
+    {
+        for (size_t r = 0; r < user.size(); ++r)
+            if (user[r] == key(i)) return r;
+        return user.size();
+    };
+    std::stable_sort(ord.begin(), ord.end(), [&](size_t a, size_t b) { return rank(a) < rank(b); });
+    return ord;
+}
+
 // 表示に出す並び。空クエリ: 最近使った（未所持のもの）→ カテゴリ順。クエリあり: スコア降順（同点は目録順）。
 // owned(id) が true のものは出さない（既に付いている）。戻り値は kCatalog の添字。
 // outRecentCount: 先頭の何件が「最近使った」枠か（空クエリのときだけ > 0）。

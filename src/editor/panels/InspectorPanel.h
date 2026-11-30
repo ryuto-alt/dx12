@@ -64,6 +64,53 @@ public:
         std::vector<std::pair<entt::entity, T>> othersBefore;
     };
 
+    // ---- 節の本体（W2-A8a）----
+    // 以前は Render の中の [&]{…} だった節を、そのまま member に移したもの（m_*Edit などの状態に触るため member のまま）。
+    // 呼ぶのは InspectorSectionList.inc の draw（inspector/*Section.cpp の INSPECTOR_LEGACY_DRAW）だけ。
+    void SecTransform(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/TransformSection.cpp
+    void SecMeshRenderer(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/RenderSection.cpp
+    void SecVirtualGeometry(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/RenderSection.cpp
+    void SecDecalComponent(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/RenderSection.cpp
+    void SecReflectionProbe(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/RenderSection.cpp
+    void SecSprite2D(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/SpriteSection.cpp
+    void SecSpriteAnimator(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/SpriteSection.cpp
+    void SecUICanvas(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/UiSection.cpp
+    void SecUIRect(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/UiSection.cpp
+    void SecUIImage(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/UiSection.cpp
+    void SecUIText(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/UiSection.cpp
+    void SecUIButton(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/UiSection.cpp
+    void SecUISlider(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/UiSection.cpp
+    void SecUIScrollView(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/UiSection.cpp
+    void SecUILayout(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/UiSection.cpp
+    void SecUIToggle(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/UiSection.cpp
+    void SecUIAnimator(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/UiSection.cpp
+    void SecUIAnimPlayer(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/UiSection.cpp
+    void SecSkeletalAnimation(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/AnimationSection.cpp
+    void SecAnimatorController(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/AnimationSection.cpp
+    void SecFootIK(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/AnimationSection.cpp
+    void SecNodeAnimationComp(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/AnimationSection.cpp
+    void SecBrain(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/AiSection.cpp
+    void SecAudioReverbZone(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/AudioSection.cpp
+    void SecFoliageLayer(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/WorldSection.cpp
+    void SecInstanceGroup(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/WorldSection.cpp
+    void SecGridPlane(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/WorldSection.cpp
+    void SecGimmick(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/WorldSection.cpp
+    void SecTrigger(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/WorldSection.cpp
+    void SecParticleEmitter(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/ParticleSection.cpp
+    void SecTrailRenderer(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/ParticleSection.cpp
+    void SecNetworkIdentity(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/NetworkSection.cpp
+    void SecNetworkTransform(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/NetworkSection.cpp
+    void SecCameraComponent(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/CameraSection.cpp
+    void SecRigidBody(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/PhysicsSection.cpp
+    void SecCharacterController(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/PhysicsSection.cpp
+    void SecBoxCollider(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/ColliderSection.cpp
+    void SecSphereCollider(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/ColliderSection.cpp
+    void SecCapsuleCollider(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/ColliderSection.cpp
+    void SecMeshCollider(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/ColliderSection.cpp
+    void SecConvexHullCollider(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/ColliderSection.cpp
+    void SecMaterial(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/MaterialSection.cpp
+    void SecLuaScript(entt::registry& reg, EditorContext& ctx, Scene* scene);   // inspector/ScriptSection.cpp
+
 private:
     // Undo 用: ウィジェット操作開始時のスナップショット
     bool      m_transformEditing = false;

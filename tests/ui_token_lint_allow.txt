@@ -25,7 +25,7 @@ src/editor/panels/ConsolePanel.cpp 1
 src/editor/panels/FoliagePanel.cpp 2
 src/editor/panels/HardwarePanel.cpp 4
 src/editor/panels/HierarchyPanel.cpp 5
-src/editor/panels/InspectorPanel.cpp 23
+src/editor/panels/InspectorPanel.cpp 10
 src/editor/panels/LightingPanel.cpp 1
 src/editor/panels/MaterialEditorPanel.cpp 6
 src/editor/panels/MaterialGraphPanelPreview.cpp 1
@@ -40,6 +40,12 @@ src/editor/panels/TerrainPanel.cpp 4
 src/editor/panels/ToolbarPanel.cpp 9
 src/editor/panels/TransitionPreviewPanel.cpp 10
 src/editor/panels/UiEditorPanel.cpp 18
+src/editor/panels/inspector/AiSection.cpp 1
+src/editor/panels/inspector/AnimationSection.cpp 4
+src/editor/panels/inspector/AudioSection.cpp 1
+src/editor/panels/inspector/InspectorCommon.cpp 2
+src/editor/panels/inspector/ScriptSection.cpp 4
+src/editor/panels/inspector/SpriteSection.cpp 1
 src/gui/ImGuiManager.cpp 31
 src/gui/ImGuizmo.cpp 27
 src/gui/UiTestHarness.cpp 11

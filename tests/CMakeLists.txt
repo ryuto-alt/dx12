@@ -677,6 +677,18 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(GgIconsGenCheck PROPERTIES TIMEOUT 60)
 endif()
 
+# --- W2-A8a インスペクターの節の表（InspectorSectionRegistry）: id の一意 / 節の数 / defaultOrder の並び / insp.order の保存値の読み ---
+if(TARGET Editor)
+    add_executable(InspectorRegistryTests inspector_registry_test.cpp)
+    target_include_directories(InspectorRegistryTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(InspectorRegistryTests PRIVATE Core Graphics Renderer Resource Animation ECS Audio Input Hardware Terrain Nav AI Scene Scripting Physics Network Gui Ui Editor ProjectLib)   # McpUndoRegistryTests と同じリンク集合（節の本体が Scripting 等まで引く）
+    if(MSVC)
+        target_compile_options(InspectorRegistryTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(InspectorRegistryTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME InspectorRegistryTests COMMAND InspectorRegistryTests)
+endif()
+
 # ==== lane-A end ====
 
 # ==== lane-A:av begin ====
