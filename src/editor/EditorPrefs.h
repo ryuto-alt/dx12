@@ -30,6 +30,13 @@ void SetFloat(const char* key, float v);
 void SetString(const char* key, const std::string& v);
 void Erase(const char* key);
 
+// W2-BD-B6: UI 効果音（editor バス）。mode = 0 切 / 1 控えめ（既定）/ 2 標準 / 3 詳細（ui::sfx::Mode の値）。
+// avSyncDelayMs = 音を遅らせる量（既定 25、0〜60）。範囲外は丸める。
+int  GetSfxMode();
+void SetSfxMode(int mode);
+int  GetSfxAvSyncDelayMs();
+void SetSfxAvSyncDelayMs(int ms);
+
 void Tick();       // 毎フレーム 1 回。dirty でデバウンス時間が過ぎていれば書き込む
 void FlushNow();   // 即時に書き込む（終了時）
 

@@ -12,4 +12,9 @@ target_sources(Core PRIVATE
 target_sources(Core PRIVATE
     ${CMAKE_SOURCE_DIR}/src/core/SplashPresenter.cpp
 )
+# UI 効果音の本体（W2 BD-B6）。エディタ専用: コードは CoreApp 共有なので GameRuntime のバイナリにも入るが、Application が !gameMode のときだけ Init する
+# （editor バスのボイスも素材の読み込みも起きない）。素材（assets/editor/sounds/ui）は BuildGame の配布物に入らない（プロジェクトの assets だけを詰める）。
+target_sources(Core PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/editor/EditorSfx.cpp
+)
 # ==== lane-B:bs end ====

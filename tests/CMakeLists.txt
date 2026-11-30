@@ -1107,6 +1107,16 @@ set_tests_properties(SplashHandoffDump PROPERTIES TIMEOUT 600)
 # 引き継ぎの実窓のコード（--splash-selftest --handoff-rect。窓は表示しない）: phase の順序・重なりの誤差・飛行窓の VRAM・Reduce Motion。GPU を使う。
 add_test(NAME SplashHandoffSelftest COMMAND ${CMAKE_COMMAND} -DENGINE=$<TARGET_FILE:DX12Engine> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/splash_handoff_selftest -P ${CMAKE_CURRENT_SOURCE_DIR}/splash_handoff_selftest_check.cmake)
 set_tests_properties(SplashHandoffSelftest PROPERTIES LABELS gpu TIMEOUT 600)
+# UI 効果音の判定（W2 BD-B6）: モード x 群・重なり・回数の上限・まとめ・同時発音・再生中の減衰・揺らぎの決定論・CPU。ヘッダだけ（デバイス不要）。
+add_executable(EditorSfxLogicTests editor_sfx_logic_test.cpp)
+target_include_directories(EditorSfxLogicTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_definitions(EditorSfxLogicTests PRIVATE SFX_TEST_ASSETS="${DX12_REPO_ROOT}/assets/editor/sounds")
+if(MSVC)
+    target_compile_options(EditorSfxLogicTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(EditorSfxLogicTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME EditorSfxLogicTests COMMAND EditorSfxLogicTests)
 # ==== lane-B:bs end ====
 
 # .dxmat(マテリアルアセット)JSON往復テスト。Resource(GPU非依存の純ロジック部分のみ使用)をリンクするため、
