@@ -4972,6 +4972,8 @@ const DiagReg kTests[] = {
     { "panel", "play_own_camera_frustum_hidden", "パネル", "再生（一時停止）のシーンビュー: 描画に使っているカメラ自身のアイコンと視錐台の枠は描かない。編集中の選択カメラ・離れた視点からのアイコンと枠は従来どおり出る", uitest::T_PlayOwnCameraFrustumHidden },
     { "workspace", "material_editor_noclip", "ワークスペース", "マテリアルのワークスペース: 右の狭い列でプレビューが幅と高さに収まる正方形・上のボタン行が右端で切れない（DPI 1.0 / 1.5 / 2.0）", uitest::T_MaterialEditorNoClip },
     { "panel", "grid_overlay", "ビューポート", "床グリッド（後段）: エディタでは描く・設定 OFF / Play 中は描かない・旧の経路では後段が担当しない（画素の検査は tests/editor_grid/grid_overlay.mjs）", uitest::T_GridOverlay },
+    { "panel", "undo_play_stop_full", "パネル", "20 件の操作（作成・位置・色・親子付け・Group・Lua のプロパティ・削除）→ Play → Stop → Ctrl+Z を 20 回で全部戻る。選択とヒエラルキーの開閉は Stop の前と同じ", uitest::T_UndoPlayStopFull },
+    { "panel", "undo_delete_restores_selection", "パネル", "選択して削除（edit.delete が先に選択を外す経路）→ Ctrl+Z で選択（主選択と並び）が戻る（BUG-32）", uitest::T_UndoDeleteRestoresSelection },
     { "panel", "window_names_legacy_ids", "パネル", "窓名は「表示名###旧ID」: Post Process / Skybox / SSAO / SSR / Volumetric Fog / エンジン設定の 6 窓が旧 ID で引ける", uitest::T_WindowNamesLegacyIds },
     // ==== lane-A end ====
     // ==== lane-B begin ====

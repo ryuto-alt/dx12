@@ -703,6 +703,39 @@ if(TARGET Editor)
     add_test(NAME InspectorRegistryTests COMMAND InspectorRegistryTests)
 endif()
 
+# guid 参照の Undo（W2-A3）: 作る→動かす→消す→Undo、消した先を指すコマンド、Stop で id がずれても全部戻る、GuidIndex 1 万体、保存点、ランダム列。GPU 不要。
+if(TARGET Scene)
+    add_executable(UndoGuidTests undo_guid_test.cpp ../src/editor/UndoSystem.cpp ../src/editor/undo/GuidIndex.cpp ../src/editor/undo/ScriptPropertyUndo.cpp)
+    target_link_libraries(UndoGuidTests PRIVATE Scene)
+    target_include_directories(UndoGuidTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(UndoGuidTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(UndoGuidTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME UndoGuidTests COMMAND UndoGuidTests)
+    set_tests_properties(UndoGuidTests PROPERTIES TIMEOUT 120)
+    # 診断用: 同じテスト（1,000 回のランダム列を含む）を AddressSanitizer で回す。既定ビルドには入れない（EXCLUDE_FROM_ALL）。
+    #   pwsh tools/build.ps1 -Target UndoGuidTestsAsan → build/release/tests/UndoGuidTestsAsan.exe（実行は vcvars64 済みのシェルで）
+    if(MSVC)
+        add_executable(UndoGuidTestsAsan EXCLUDE_FROM_ALL undo_guid_test.cpp ../src/editor/UndoSystem.cpp ../src/editor/undo/GuidIndex.cpp ../src/editor/undo/ScriptPropertyUndo.cpp)
+        target_link_libraries(UndoGuidTestsAsan PRIVATE Scene)
+        target_include_directories(UndoGuidTestsAsan PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+        target_compile_options(UndoGuidTestsAsan PRIVATE ${DX12_COMPILE_OPTIONS} /fsanitize=address /Zi)
+        # ASan 無しのライブラリ（Scene / imgui など）とリンクするので、コンテナの注釈の不一致（LNK2038）を避ける
+        target_compile_definitions(UndoGuidTestsAsan PRIVATE ${DX12_COMPILE_DEFS}
+            _DISABLE_VECTOR_ANNOTATION _DISABLE_STRING_ANNOTATION _DISABLE_OPTIONAL_ANNOTATION)
+    endif()
+endif()
+# EntityRef.h（UndoSystem.h 経由）が GuidIndex を呼ぶので、UndoSystem.h / EntityRef.h を使う他レーンのブロックのテストにも
+# GuidIndex.cpp が要る。それらのブロックは編集せず、ディレクトリの処理の最後（全ターゲットが出そろった後）にここから足す（W2-A3）。
+function(_a3_add_guid_index)
+    foreach(_t IN ITEMS ParticleApplyUndoTests PlayStopUndoTests UndoHandleFreeTests ScriptPropertyUndoTests HierarchyLogicTests)
+        if(TARGET ${_t})
+            target_sources(${_t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src/editor/undo/GuidIndex.cpp)
+        endif()
+    endforeach()
+endfunction()
+cmake_language(DEFER CALL _a3_add_guid_index)
 # ==== lane-A end ====
 
 # ==== lane-A:av begin ====
