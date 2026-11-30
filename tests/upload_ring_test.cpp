@@ -237,11 +237,71 @@ struct RunResult
     std::vector<std::unique_ptr<Texture>> textures;
 };
 
-// 描画しながら 200 枚を読み込む: 1 フレーム = kPerFrame 枚 + Direct のコマンドリスト 1 本（遷移だけ）+ 前フレームの完了待ち
+void Transition(ID3D12GraphicsCommandList* l, ID3D12Resource* res, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to)
+{
+    D3D12_RESOURCE_BARRIER b{};
+    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    b.Transition.pResource = res;
+    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b.Transition.StateBefore = from;
+    b.Transition.StateAfter = to;
+    l->ResourceBarrier(1, &b);
+}
+
+// Direct キューの本物の GPU 負荷: 大きな RT（4096x4096）へ全面クリアを kClearsPerFrame 回 + 読み込んだテクスチャ
+// （このフレームのぶんと前フレームのぶん）をその RT へコピー（= そのフレームのリストで読む）。
+constexpr int kClearsPerFrame = 24;
+struct Workload
+{
+    ComPtr<ID3D12Resource> rt;
+    ComPtr<ID3D12DescriptorHeap> rtvHeap;
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
+    bool Init(ID3D12Device* d)
+    {
+        D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC rd = Tex2D(4096, 4096, 1);
+        rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        D3D12_CLEAR_VALUE cv{}; cv.Format = rd.Format;
+        if (FAILED(d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_RENDER_TARGET, &cv, IID_PPV_ARGS(&rt))))
+            return false;
+        D3D12_DESCRIPTOR_HEAP_DESC hd{}; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV; hd.NumDescriptors = 1;
+        if (FAILED(d->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&rtvHeap)))) return false;
+        rtv = rtvHeap->GetCPUDescriptorHandleForHeapStart();
+        d->CreateRenderTargetView(rt.Get(), nullptr, rtv);
+        return true;
+    }
+    void Record(ID3D12GraphicsCommandList* l, const std::vector<Texture*>& reads, int frame)
+    {
+        for (int i = 0; i < kClearsPerFrame; ++i)
+        {
+            // 最適化クリア値（RT 作成時の既定 = 0）と一致させる（不一致の警告を避ける）。frame / i は負荷の内容に影響しない
+            const float col[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            (void)frame; (void)i;
+            l->ClearRenderTargetView(rtv, col, 0, nullptr);
+        }
+        Transition(l, rt.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST);
+        u32 slot = 0;
+        for (Texture* t : reads)
+        {
+            Transition(l, t->GetResource(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+            dst.pResource = rt.Get(); dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; dst.SubresourceIndex = 0;
+            src.pResource = t->GetResource(); src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; src.SubresourceIndex = 0;
+            l->CopyTextureRegion(&dst, (slot % 8) * kTexSize, ((slot / 8) % 8) * kTexSize, 0, &src, nullptr);
+            Transition(l, t->GetResource(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            ++slot;
+        }
+        Transition(l, rt.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    }
+};
+
+// 描画しながら 200 枚を読み込む: 1 フレーム = kPerFrame 枚 + Direct の実負荷（全面クリア + 読み込み済みテクスチャの読み）+ 前フレームの完了待ち
 RunResult RunLoad(Ctx& c, bool async)
 {
     RunResult r;
     ID3D12Device* d = c.dev->GetDevice();
+    Workload work;
+    CHECK(work.Init(d), "Direct 負荷用 RT の作成");
     ComPtr<ID3D12CommandAllocator> alloc[2];
     ComPtr<ID3D12GraphicsCommandList> list[2];
     u64 fv[2] = {0, 0};
@@ -280,6 +340,14 @@ RunResult RunLoad(Ctx& c, bool async)
                 staged[fi].push_back(t.get());
             }
             r.textures.push_back(std::move(t));
+        }
+        {
+            // このフレームで読み込んだ分 + 前フレームの分（最大 2*kPerFrame 枚）を同じリストで読む
+            std::vector<Texture*> reads;
+            const size_t n = r.textures.size();
+            const size_t from = n > static_cast<size_t>(2 * kPerFrame) ? n - 2 * kPerFrame : 0;
+            for (size_t i = from; i < n; ++i) reads.push_back(r.textures[i].get());
+            work.Record(list[fi].Get(), reads, frame);
         }
         list[fi]->Close();
         c.q->ExecuteCommandList(list[fi].Get());
