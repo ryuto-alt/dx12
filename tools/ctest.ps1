@@ -237,7 +237,23 @@ try {
     $groups = @()   # @{ Name; Args; Jobs; Pin; Junit }
     $tmpBase = Join-Path ([IO.Path]::GetTempPath()) ("dx12-ctest-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
     if ($split) {
-        $groups += @{ Name = 'cpu'; Args = @('-LE', $serialLabel); Jobs = $Jobs; Pin = $true; Junit = "$tmpBase-cpu.xml" }
+        # 実測の時間(ms)で合否を決めるテスト(tools/ctest_serial_tests.json)は、並列・E コア固定の CPU グループから外し、その後に 1 本ずつ流す(負荷で偽の赤が出ないように)
+        $listed = @(); $sj = Read-DxJsonFile (Join-Path $PSScriptRoot 'ctest_serial_tests.json'); if ($sj -and $sj.tests) { $listed = @($sj.tests | ForEach-Object { [string]$_.name }) }
+        $timingNames = @($eligible | Where-Object { $listed -contains $_.name } |
+            Where-Object { -not ($_.labels | Where-Object { $_ -eq 'gpu' -or $_ -eq 'ui' }) } |
+            Where-Object { (-not $selectedNames) -or ($selectedNames -contains $_.name) } |
+            Where-Object { (-not $R) -or ($_.name -match $R) } | ForEach-Object name)
+        $cpuArgs = @('-LE', $serialLabel)
+        $timingRx = ''
+        if ($timingNames.Count -gt 0) {
+            $timingRx = '^(' + (($timingNames | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')$'
+            $cpuArgs += @('-E', $timingRx)
+        }
+        $groups += @{ Name = 'cpu'; Args = $cpuArgs; Jobs = $Jobs; Pin = $true; Junit = "$tmpBase-cpu.xml" }
+        if ($timingRx) {
+            # -R は 1 つしか持てないので、基本の引数の -R を「時間で決まるテストだけ」に差し替える
+            $groups += @{ Name = 'timing'; Args = @('-LE', $serialLabel); Jobs = 1; Pin = $false; Junit = "$tmpBase-timing.xml"; Rx = $timingRx }
+        }
         if ($serialNames.Count -gt 0) {
             $sa = @('-L', $serialLabel)
             if ($exclude.Count -gt 0) { $sa += @('-LE', ('^(' + ($exclude -join '|') + ')$')) }
@@ -256,7 +272,13 @@ try {
     $code = 0
     $junits = @()
     foreach ($g in $groups) {
-        $ga = @('-j', "$($g.Jobs)") + $args2 + $g.Args + @('--output-junit', $g.Junit)
+        $baseArgs = $args2
+        if ($g.Rx) {
+            $baseArgs = @(); $skipNext = $false
+            foreach ($x in $args2) { if ($skipNext) { $skipNext = $false; continue }; if ($x -eq '-R') { $skipNext = $true; continue }; $baseArgs += $x }
+            $baseArgs += @('-R', $g.Rx)
+        }
+        $ga = @('-j', "$($g.Jobs)") + $baseArgs + $g.Args + @('--output-junit', $g.Junit)
         $pinned = $false
         if ($g.Pin -and $pinMask) {
             try { (Get-Process -Id $PID).ProcessorAffinity = [IntPtr]$pinMask; $pinned = $true } catch {}

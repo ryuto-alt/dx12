@@ -230,6 +230,15 @@ node tools/briefs/make_brief.mjs EXEC_W2.md A3 --max 6000 --lane A       # 上�
 項目は、`#`〜`######` の見出しで、先頭の語が ID と一致し、見出しに `（<レーン>、<S|M|L>=<点>、依存 …）` を持つものです。
 レーンは見出しから読みます。読めなければ `--lane` で渡します。
 
+## 5.5 Python テストの速さ(W2-SPEED)
+
+- **日常は縮小版、本番相当は slow**: VFX ベイクの pytest(`tools/vfx_bake/tests`)は、同じ条件のベイクを別プロセスで 1 回だけ焼いて使い回す
+  (`bakejobs.py`。ソースと numpy の版が同じなら一時フォルダのキャッシュも使う)。本番相当の検査は `@pytest.mark.slow` で、
+  **ゲート構成(`UNO_GATE` / `*_REQUIRED`。`tools/gate_configure.ps1`)か環境変数 `UNO_SLOW_TESTS=1`** のときだけ走る(slow の実行は常にキャッシュ無しで焼き直す)。
+- **並列**: パリティと起動画面 A/V の pytest は `tools/pytest_parallel.py`(標準ライブラリだけ。テスト単位で振り分け。重みは `tools/parity/tests/parallel_weights.json` /
+  `tools/splash_av_weights.json`。`UNO_PYTEST_WORKERS=1` で 1 本)。pytest が無い環境の起動画面 A/V は従来どおりスクリプトを直接実行。
+- ctest の項目名・件数は変えていない(`VfxBakePyTests` / `ParityHarnessPyTests` / `SplashAvPyTests`)。
+
 ## 6. テスト
 
 **道具を変えたら、コミット前に `pwsh tools/tests/run_tool_tests.ps1` が ALL PASSED であること**(必須の確認。下の個別テストと Node のテストを全部まとめて流す。

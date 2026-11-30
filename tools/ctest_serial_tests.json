@@ -1,0 +1,13 @@
+{
+  "_comment": "ctest.ps1: 実測の時間(ms)で合否を決めるテスト。並列(-j10・E コア固定)の CPU グループから外し、その後に 1 本ずつ・固定なしで流す。負荷で偽の赤が出るものだけを足す(実測: -j10 で SplashGaugeRendererTests の WARP 描画が 12ms 上限を超えた)。",
+  "tests": [
+    { "name": "SplashGaugeRendererTests", "reason": "WARP の描画(中央値)が 12ms 以下" },
+    { "name": "SequencerCoreTests", "reason": "100x3x300 の評価が 0.3ms 以内(us300 <= 300)" },
+    { "name": "AssetBrowserLogicTests", "reason": "ファイル監視の再走査を sleep と待ち時間で確かめる(-j10 で 2 件が赤になった)" },
+    { "name": "HardwareSystemTests", "reason": "sleep と待ち時間に頼る" },
+    { "name": "ScriptUdpTests", "reason": "UDP の待ち時間に頼る" },
+    { "name": "EnetLoopbackTests", "reason": "ループバック通信の待ち時間に頼る" },
+    { "name": "NodeGraphTests", "reason": "索引の再構築が 5ms 未満" },
+    { "name": "MatGraphEditorImGuiTests", "reason": "見本の描画 CPU が 6ms 未満" }
+  ]
+}
