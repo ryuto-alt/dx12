@@ -2109,6 +2109,11 @@ void T_UndoPlayStopFull(ImGuiTestContext* ctx)
         return g ? g->value : 0;
     };
 
+    auto byGuid = [&](uint64_t g) {
+        for (auto e : reg.view<NameTag>()) if (guidOf(e) == g) return e;
+        return entt::entity{entt::null};
+    };
+
     LogStep(ctx, "Play に要るカメラを足す");
     {
         const entt::entity cam = reg.create();
@@ -2141,6 +2146,9 @@ void T_UndoPlayStopFull(ImGuiTestContext* ctx)
         ed->undoSystem.PushCommand(std::make_unique<PBRCommand>(&reg, e, b, a));
     };
     const float e1x0 = reg.get<Transform>(e1).position.x;
+    const float e2x0 = reg.get<Transform>(e2).position.x;
+    const float e1Metal0 = PbrOverrides::From(reg.get<MeshRenderer>(e1)).metallic;
+    const float e2Metal0 = PbrOverrides::From(reg.get<MeshRenderer>(e2)).metallic;
     move(e1, 2.0f); move(e2, 3.0f); move(e3, 4.0f);          // 4〜6: 位置
     recolor(e1, 0.5f); recolor(e2, 0.25f);                   // 7〜8: 色
     for (entt::entity c : {e2, e3})                          // 9〜10: 親子付け（e1 の子にする）
@@ -2160,6 +2168,7 @@ void T_UndoPlayStopFull(ImGuiTestContext* ctx)
     }
     {                                                        // 12: Lua のプロパティ
         LuaScript ls; ls.enabled = false;
+        ls.scriptPath = "scripts/__uitest_a3_full.lua";   // 空だと Stop の復元でコンポーネントごと消える（保存されない）。ファイルは無くてよい（無効）
         ScriptProp sp; sp.name = "speed"; sp.type = ScriptPropType::Float; sp.num = 1.0;
         ls.props = { sp };
         reg.emplace<LuaScript>(e1, std::move(ls));
@@ -2169,18 +2178,37 @@ void T_UndoPlayStopFull(ImGuiTestContext* ctx)
         reg.get<LuaScript>(e1).props[0] = after;
         ed->undoSystem.PushCommand(std::make_unique<ScriptPropertyUndo>(&reg, ch));
     }
-    {                                                        // 13: e3 を削除
-        const Transform t3 = reg.get<Transform>(e3);
-        (void)t3;
-        std::vector<DeletedEntityRecord> recs;
-        recs.push_back({ SceneSerializer::SerializeEntity(*scene, e3, PathResolver::AssetsDir()), -1 });
-        const entt::entity ext = reg.get<Transform>(e3).parent;
-        ed->undoSystem.PushCommand(std::make_unique<DeleteEntityCommand>(scene, PathResolver::AssetsDir(), std::move(recs),
-                                                                         std::vector<entt::entity>{ e3 }, ext));
-        scene->Remove(Entity(e3, &reg));
+    const uint64_t g1 = guidOf(e1), g2 = guidOf(e2);
+    IM_CHECK(g1 != 0 && g2 != 0);
+    {                                                        // 13: e3 を削除（人の操作と同じ経路: 選択 → 削除コマンド → 遅延削除）
+        ed->Select(e3);
+        const size_t before = ed->undoSystem.UndoDepth();
+        cmd::Env env; env.scene = scene; env.assetsDir = PathResolver::AssetsDir();
+        IM_CHECK(cmd::Execute(*ed, env, "edit.delete"));
+        for (int i = 0; i < 30 && ed->undoSystem.UndoDepth() == before; ++i) ctx->Yield();
+        IM_CHECK(ed->undoSystem.UndoDepth() == before + 1);
+        IM_CHECK(!reg.valid(e3));
     }
     IM_CHECK(e4 != entt::null);                              // 14: 4 つ目の Box（作成は最初にまとめた。作成の窓操作と他の操作の順を分ける）
-    for (int i = 0; i < 6; ++i) move(e1, 1.0f);              // 15〜20: 位置
+    const std::string prefabRel = "prefabs/__uitest_a3full.prefab";   // 15: プレハブの展開
+    {
+        const std::string assets = PathResolver::AssetsDir();
+        const entt::entity src = reg.create();
+        reg.emplace<NameTag>(src, NameTag{"UiTestA3PrefabSrc"});
+        reg.emplace<Transform>(src, Transform{});
+        std::error_code pec;
+        std::filesystem::create_directories(std::filesystem::path(assets + prefabRel).parent_path(), pec);
+        const bool saved = SceneSerializer::SavePrefab(*scene, src, assets + prefabRel, assets);
+        reg.destroy(src);
+        IM_CHECK(saved);
+        const size_t before = ed->undoSystem.UndoDepth();
+        PendingSpawnRequest pr; pr.modelPath = prefabRel;
+        ed->pendingSpawns.push_back(pr);
+        for (int i = 0; i < 30 && ed->undoSystem.UndoDepth() == before; ++i) ctx->Yield();
+        IM_CHECK(ed->undoSystem.UndoDepth() == before + 1);
+        std::filesystem::remove(assets + prefabRel, pec);
+    }
+    for (int i = 0; i < 5; ++i) move(e1, 1.0f);              // 16〜20: 位置
     const size_t depth = ed->undoSystem.UndoDepth();
     IM_CHECK(depth == depth0 + 20);
     const float e1xEnd = reg.get<Transform>(e1).position.x;
@@ -2214,16 +2242,35 @@ void T_UndoPlayStopFull(ImGuiTestContext* ctx)
     {
         ctx->KeyPress(ImGuiKey_Z | ImGuiMod_Ctrl);
         ctx->Yield(6);
-        if (i == 5)   // 位置の 6 件が戻った
+        if (i == 4)   // 位置の 5 件が戻った
         {
-            const entt::entity cur = [&] { for (auto e : reg.view<NameTag>()) if (guidOf(e) == openGuid) return e; return entt::entity{entt::null}; }();
+            const entt::entity cur = byGuid(openGuid);
             IM_CHECK(cur != entt::null);
-            if (cur != entt::null) IM_CHECK_LT(std::fabs(reg.get<Transform>(cur).position.x - (e1xEnd - 6.0f)), 1e-4f);
+            if (cur != entt::null) IM_CHECK_LT(std::fabs(reg.get<Transform>(cur).position.x - (e1xEnd - 5.0f)), 1e-4f);
+        }
+        if (i == 7)   // 位置 5・プレハブ・削除・Lua のプロパティの 8 件が戻った
+        {
+            const entt::entity c1 = byGuid(g1);
+            const auto* ls = c1 != entt::null ? reg.try_get<LuaScript>(c1) : nullptr;
+            IM_CHECK(ls != nullptr && !ls->props.empty());
+            if (ls && !ls->props.empty()) IM_CHECK_LT(std::fabs(ls->props[0].num - 1.0), 1e-9);
+        }
+        if (i == 15)   // 16 件が戻った（残りは作成の 4 件）: 位置・色・親子付け・Group が作った直後と同じ。Stop で id が変わっても guid で当たる
+        {
+            const entt::entity c1 = byGuid(g1), c2 = byGuid(g2);
+            IM_CHECK(c1 != entt::null && c2 != entt::null);
+            if (c1 != entt::null && c2 != entt::null)
+            {
+                IM_CHECK_LT(std::fabs(reg.get<Transform>(c1).position.x - e1x0), 1e-4f);
+                IM_CHECK_LT(std::fabs(reg.get<Transform>(c2).position.x - e2x0), 1e-4f);
+                IM_CHECK_LT(std::fabs(PbrOverrides::From(reg.get<MeshRenderer>(c1)).metallic - e1Metal0), 1e-4f);
+                IM_CHECK_LT(std::fabs(PbrOverrides::From(reg.get<MeshRenderer>(c2)).metallic - e2Metal0), 1e-4f);
+                IM_CHECK(reg.get<Transform>(c2).parent == entt::null);
+            }
         }
     }
     IM_CHECK(ed->undoSystem.UndoDepth() == depth0);
     IM_CHECK(countNames() == namesBefore);
-    (void)e1x0;
     } while (false);
 
     LogStep(ctx, "後始末（元のシーンへ戻す）");
@@ -2236,6 +2283,97 @@ void T_UndoPlayStopFull(ImGuiTestContext* ctx)
         std::filesystem::remove(snapshot, ec);
     }
     ed->currentScenePath = origPath;
+}
+
+// BUG-32(a): 選択 → 削除（Del / メニューと同じ edit.delete: 選択を外して遅延削除へ積む）→ Ctrl+Z で選択が戻る
+void T_UndoDeleteRestoresSelection(ImGuiTestContext* ctx)
+{
+    EditorContext* ed  = Editor();
+    Application*   app = App();
+    IM_CHECK(ed != nullptr && app != nullptr);
+    if (!ed || !app) return;
+    Scene* scene = app->GetScene();
+    IM_CHECK(scene != nullptr);
+    if (!scene) return;
+    auto& reg = scene->GetRegistry();
+
+    std::vector<entt::entity> known;
+    for (auto e : reg.view<NameTag>()) known.push_back(e);
+    auto newBox = [&]() -> entt::entity {
+        AddEntity(ctx, "Box");
+        entt::entity found = entt::null;
+        for (auto e : reg.view<NameTag>())
+            if (std::find(known.begin(), known.end(), e) == known.end()) found = e;
+        if (found != entt::null) known.push_back(found);
+        return found;
+    };
+    auto guidOf = [&](entt::entity e) -> uint64_t {
+        const auto* g = reg.try_get<EntityGuid>(e);
+        return g ? g->value : 0;
+    };
+
+    const entt::entity a = newBox(), b = newBox();
+    IM_CHECK(a != entt::null && b != entt::null);
+    if (a == entt::null || b == entt::null) return;
+    const entt::entity bystander = newBox();   // 選ばないもの（削除に巻き込まれない）
+    IM_CHECK(bystander != entt::null);
+
+    LogStep(ctx, "a, b を選んで Del");
+    // 前のテストの名前変更・入力欄が残っていると Del は文字入力として扱われる（keyOk が false）。先に取り除く。
+    {   // 前のテストが別のワークスペースのままだと、ヒエラルキーが描かれていない（Del が届かない）。最初のプリセットへ戻す
+        const cmd::Env wsEnv{scene, PathResolver::AssetsDir()};
+        const std::string home = ws::Presets()[0].id;
+        if (ed->currentWorkspace != home) { cmd::Execute(*ed, wsEnv, "workspace." + home); ctx->Yield(12); }
+        ImGuiWindow* hw = ImGui::FindWindowByName(kWinHierarchyName);
+        ctx->LogInfo("ワークスペース=%s ヒエラルキー: active=%d hidden=%d", ed->currentWorkspace.c_str(),
+                     hw && hw->WasActive ? 1 : 0, hw && hw->Hidden ? 1 : 0);
+    }
+    ctx->WindowFocus(kWinHierarchy);
+    ImGui::ClearActiveID();
+    ctx->KeyPress(ImGuiKey_Escape);
+    ctx->Yield(3);
+    ed->ClearSelection();
+    ed->Select(a);
+    ed->AddToSelection(b);   // 主選択は b
+    const uint64_t ga = guidOf(a), gb = guidOf(b);
+    ctx->Yield(2);
+    const size_t depth0 = ed->undoSystem.UndoDepth();
+    // 本物の経路: ヒエラルキーにフォーカスして Del キー（パネルが選択を外して pendingDeletions へ積む。これが BUG-32(a) の原因だった）
+    ctx->WindowFocus(kWinHierarchy);
+    ctx->Yield(2);
+    ctx->KeyPress(ImGuiKey_Delete);
+    for (int i = 0; i < 30 && ed->undoSystem.UndoDepth() == depth0; ++i) ctx->Yield();
+    {
+        ImGuiWindow* nav = ImGui::GetCurrentContext() ? ImGui::GetCurrentContext()->NavWindow : nullptr;
+        ImGuiContext* g = ImGui::GetCurrentContext();
+        ctx->LogInfo("Del の後: 深さ %d→%d 選択 %d 件 フォーカス窓=%s WantTextInput=%d ActiveId=%u ほかの窓の前面=%s Modal=%d",
+                     static_cast<int>(depth0), static_cast<int>(ed->undoSystem.UndoDepth()),
+                     static_cast<int>(ed->selectedEntities.size()), nav ? nav->Name : "(なし)",
+                     ImGui::GetIO().WantTextInput ? 1 : 0, g ? g->ActiveId : 0u,
+                     g && g->NavWindow && g->NavWindow->RootWindow ? g->NavWindow->RootWindow->Name : "(なし)",
+                     cmd::IsBlockingModalOpen(*ed) ? 1 : 0);
+    }
+    IM_CHECK(ed->selectedEntities.empty());   // 削除の経路は先に選択を外す
+    IM_CHECK(ed->undoSystem.UndoDepth() == depth0 + 1);
+    IM_CHECK(!reg.valid(a) && !reg.valid(b));
+    IM_CHECK(ed->selectedEntities.empty());
+
+    LogStep(ctx, "Ctrl+Z で選択が戻る");
+    ctx->SetRef("//$FOCUSED");
+    ctx->KeyPress(ImGuiKey_Z | ImGuiMod_Ctrl);
+    ctx->Yield(6);
+    IM_CHECK(ed->undoSystem.UndoDepth() == depth0);
+    IM_CHECK(ed->selectedEntities.size() == 2);
+    IM_CHECK(ed->selectedEntity != entt::null && reg.valid(ed->selectedEntity) && guidOf(ed->selectedEntity) == gb);
+    bool hasA = false;
+    for (auto e : ed->selectedEntities) if (reg.valid(e) && guidOf(e) == ga) hasA = true;
+    IM_CHECK(hasA);
+
+    LogStep(ctx, "後始末");
+    for (auto e : {bystander}) if (reg.valid(e)) ed->pendingDeletions.push_back(e);
+    for (auto e : ed->selectedEntities) if (reg.valid(e)) ed->pendingDeletions.push_back(e);
+    ed->ClearSelection();
+    ctx->Yield(8);
 }
 } // namespace uitest
 } // namespace dx12e

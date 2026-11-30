@@ -4972,6 +4972,7 @@ const DiagReg kTests[] = {
     { "panel", "play_own_camera_frustum_hidden", "パネル", "再生（一時停止）のシーンビュー: 描画に使っているカメラ自身のアイコンと視錐台の枠は描かない。編集中の選択カメラ・離れた視点からのアイコンと枠は従来どおり出る", uitest::T_PlayOwnCameraFrustumHidden },
     { "workspace", "material_editor_noclip", "ワークスペース", "マテリアルのワークスペース: 右の狭い列でプレビューが幅と高さに収まる正方形・上のボタン行が右端で切れない（DPI 1.0 / 1.5 / 2.0）", uitest::T_MaterialEditorNoClip },
     { "panel", "undo_play_stop_full", "パネル", "20 件の操作（作成・位置・色・親子付け・Group・Lua のプロパティ・削除）→ Play → Stop → Ctrl+Z を 20 回で全部戻る。選択とヒエラルキーの開閉は Stop の前と同じ", uitest::T_UndoPlayStopFull },
+    { "panel", "undo_delete_restores_selection", "パネル", "選択して削除（edit.delete が先に選択を外す経路）→ Ctrl+Z で選択（主選択と並び）が戻る（BUG-32）", uitest::T_UndoDeleteRestoresSelection },
     // ==== lane-A end ====
     // ==== lane-B begin ====
     { "panel", "save_as_overwrite_confirm", "パネル", "名前を付けて保存: 既存の名前で確認 → キャンセルでファイル不変 / 上書き", uitest::T_SaveAsOverwriteConfirm },

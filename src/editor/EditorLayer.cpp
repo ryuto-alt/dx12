@@ -105,6 +105,11 @@ static DirectX::XMFLOAT3 ScreenToWorldOnGroundPlane(
 // ── 削除の Undo が選択を戻す橋（W2-A3 / BUG-32）──
 namespace
 {
+// フレームの頭（パネルが走る前）の選択。エディタの削除経路（Del キー、メニュー、右クリック）は pendingDeletions へ積む前に
+// 選択を外すので、フレーム末尾の遅延削除で DeleteEntityCommand を作る時点では選択が空になっている。
+// 現在の選択が空のときだけ、この値を使う（BUG-32(a)）。
+std::vector<u64> g_frameStartSelection;
+
 // 今の選択を guid の配列にする（主選択が先頭。続きは選択リストの並びで主選択を除く）。guid が無ければ確定させる。
 void CaptureSelectionGuids(void* user, entt::registry& reg, std::vector<u64>& out)
 {
@@ -118,6 +123,12 @@ void CaptureSelectionGuids(void* user, entt::registry& reg, std::vector<u64>& ou
     push(ctx->selectedEntity);
     for (entt::entity e : ctx->selectedEntities)
         if (e != ctx->selectedEntity) push(e);
+    if (out.empty())
+    {
+        // 削除の経路が選択を外した後: フレームの頭の選択で、まだ存在するものを使う
+        for (u64 g : g_frameStartSelection)
+            if (GuidIndex::Find(reg, g) != entt::null) out.push_back(g);
+    }
 }
 // 解決できた選択を戻す。選択リストは「主選択が最後」の並び（AddToSelection と同じ）へ。
 void RestoreSelection(void* user, const std::vector<entt::entity>& primaryFirst)
@@ -225,6 +236,21 @@ void EditorLayer::Render(bool isPlaying,
                          DescriptorHeap* srvHeap,
                          ID3D12GraphicsCommandList* cmdList)
 {
+    // 削除の Undo が戻す選択の控え（パネルが選択を外す前に取る。CaptureSelectionGuids の説明を参照）
+    g_frameStartSelection.clear();
+    if (scene)
+    {
+        auto& selReg = scene->GetRegistry();
+        auto pushSel = [&](entt::entity e)
+        {
+            if (e == entt::null || !selReg.valid(e)) return;
+            const u64 g = GuidIndex::Ensure(selReg, e);
+            if (g != 0) g_frameStartSelection.push_back(g);
+        };
+        pushSel(m_ctx->selectedEntity);
+        for (entt::entity e : m_ctx->selectedEntities)
+            if (e != m_ctx->selectedEntity) pushSel(e);
+    }
     m_ctx->isPlaying = isPlaying;   // 各パネルが「Play 中は押せない」を判定するのに使う
 
     // ステータスバー（Graphite）の VRAM / GPU 名の問い合わせ先。デバイスは 1 度だけ cmdList から得る（所有しない）。

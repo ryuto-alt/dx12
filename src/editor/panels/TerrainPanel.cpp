@@ -62,6 +62,7 @@ public:
     void Undo() override { Apply(true); }
     void Redo() override { Apply(false); }
     const char* GetName() const override { return m_label; }
+    bool ResolvesByGuid() const override { return false; }   // 生の entt id（W2-A3）
 
 private:
     void Apply(bool useBefore)
@@ -114,6 +115,7 @@ public:
     void Undo() override { Apply(true); }
     void Redo() override { Apply(false); }
     const char* GetName() const override { return "Terrain Paint"; }
+    bool ResolvesByGuid() const override { return false; }   // 生の entt id（W2-A3）
 
 private:
     void Apply(bool useBefore)

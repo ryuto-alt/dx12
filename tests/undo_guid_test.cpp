@@ -278,6 +278,87 @@ int main()
         CHECK(reg.get<LuaScript>(s2).props[0].num == 1.0);
     }
 
+    std::puts("section 2b: Trigger target and prefab revert after the target was deleted");
+    {
+        Scene scene;
+        auto& reg = scene.GetRegistry();
+        UndoSystem undo;
+        // Trigger の target（targetGuid）が指すエンティティを消して Undo しても、同じ guid で当たる
+        const entt::entity T = AddPlain(scene, "Target");
+        const entt::entity X = AddPlain(scene, "Trigger");
+        const uint64_t tg = GuidIndex::Ensure(reg, T);
+        CHECK(tg != 0);
+        Trigger trig0;
+        Trigger trig1;
+        TriggerAction act; act.target = "Target"; act.targetGuid = tg;
+        trig1.actions.push_back(act);
+        reg.emplace<Trigger>(X, trig0);
+        reg.get<Trigger>(X) = trig1;
+        undo.PushCommand(std::make_unique<ComponentEditCommand<Trigger>>(&reg, X, trig0, trig1, "Trigger"));
+        DeleteSubtree(scene, undo, { T });
+        CHECK(GuidIndex::Find(reg, tg) == entt::null);
+        undo.Undo();   // 削除を戻す（新しい id）
+        const entt::entity T2 = GuidIndex::Find(reg, tg);
+        CHECK(T2 != entt::null && reg.get<NameTag>(T2).name == "Target");
+        CHECK(reg.get<Trigger>(X).actions.size() == 1 && reg.get<Trigger>(X).actions[0].targetGuid == GuidOf(reg, T2));
+        undo.Undo();   // Trigger の編集を戻す
+        CHECK(reg.get<Trigger>(X).actions.empty());
+
+        // プレハブの Revert（サブツリーの入れ替え）の後で、そのサブツリーを消して戻しても Undo が解決できる
+        Scene scene2;
+        auto& reg2 = scene2.GetRegistry();
+        UndoSystem undo2;
+        const entt::entity R = AddPlain(scene2, "PrefabRoot", 0.0f);
+        const entt::entity K = AddPlain(scene2, "PrefabKid", 1.0f);
+        reg2.get<Transform>(K).parent = R;
+        GuidIndex::Ensure(reg2, R); GuidIndex::Ensure(reg2, K);
+        const uint64_t rg = GuidOf(reg2, R), kg = GuidOf(reg2, K);
+        reg2.get<Transform>(K).position.x = 5.0f;   // 上書きされた値
+        const std::string overridden = SceneSerializer::SerializeSubtree(scene2, R, "");
+        reg2.get<Transform>(K).position.x = 1.0f;   // Revert 後の値
+        undo2.PushCommand(std::make_unique<PrefabRevertCommand>(&scene2, "", overridden, std::vector<entt::entity>{ R, K }, entt::null));
+        DeleteSubtree(scene2, undo2, { R });
+        CHECK(CountNames(reg2) == 0);
+        undo2.Undo();   // 消したサブツリーが戻る
+        CHECK(CountNames(reg2) == 2);
+        undo2.Undo();   // Revert を戻す: 新しい id でも guid で当たり、上書きされた値が戻る
+        const entt::entity K2 = GuidIndex::Find(reg2, kg);
+        CHECK(GuidIndex::Find(reg2, rg) != entt::null && K2 != entt::null);
+        CHECK(K2 != entt::null && reg2.get<Transform>(K2).position.x == 5.0f);
+        CHECK(K2 != entt::null && GuidIndex::Find(reg2, rg) == reg2.get<Transform>(K2).parent);
+        undo2.Redo();
+        CHECK(reg2.get<Transform>(GuidIndex::Find(reg2, kg)).position.x == 1.0f);
+    }
+
+    std::puts("section 2c: ClearIfIdBound (Stop without preserved ids)");
+    {
+        struct RawIdCmd : IUndoCommand
+        {
+            void Undo() override {}
+            void Redo() override {}
+            const char* GetName() const override { return "raw"; }
+            bool ResolvesByGuid() const override { return false; }
+        };
+        Scene scene;
+        UndoSystem undo;
+        const entt::entity a = AddPlain(scene, "A");
+        undo.PushCommand(std::make_unique<SpawnEntityCommand>(&scene, "", a));
+        CHECK(!undo.ClearIfIdBound() && undo.UndoDepth() == 1);   // guid で引くものだけなら残す
+        auto comp = std::make_unique<CompositeCommand>("c");
+        comp->Add(std::make_unique<RawIdCmd>());
+        undo.PushCommand(std::move(comp));                        // 束ねた中に生 id があっても見つける
+        CHECK(undo.ClearIfIdBound() && undo.UndoDepth() == 0);
+        struct NamedCmd : IUndoCommand
+        {
+            void Undo() override {}
+            void Redo() override {}
+            const char* GetName() const override { return "frozen-raw"; }
+        };
+        undo.PushCommand(std::make_unique<NamedCmd>());
+        CHECK(!undo.ClearIfIdBound({ "other" }) && undo.UndoDepth() == 1);
+        CHECK(undo.ClearIfIdBound({ "frozen-raw" }) && undo.UndoDepth() == 0);   // 名前で指す経路（凍結のファイルのコマンド用）
+    }
+
     std::puts("section 3: Play -> Stop with shifted ids, Ctrl+Z x N");
     {
         Scene scene;
@@ -373,7 +454,9 @@ int main()
             best = std::min(best, std::chrono::duration<double, std::milli>(t1 - t0).count());
         }
         std::printf("GuidIndex::Rebuild(10000) best = %.3f ms\n", best);
-#ifdef NDEBUG
+#if defined(__SANITIZE_ADDRESS__)
+        CHECK(best <= 100.0);   // ASan は数倍遅い。時間の受け入れは通常の Release で見る
+#elif defined(NDEBUG)
         CHECK(best <= 2.0);
 #else
         CHECK(best <= 20.0);   // Debug は最適化が無いので緩める（受け入れは Release）
@@ -499,6 +582,48 @@ int main()
         CHECK(danglingFree());
         while (undo.CanRedo()) undo.Redo();
         CHECK(danglingFree());
+    }
+
+    // 性能（PP §3.4）: Push（MakeRef が guid を確定する）/ Undo / Redo の 1 回の時間。MCP の書き込みは Push 1 回が増分なので、
+    // Push の p50 がそのまま「MCP の書き込みの p50 の増加」の上限になる（< 3ms）。値は標準出力へ出す（A/B の記録用）。
+    std::puts("section perf: push / undo / redo latency");
+    {
+        Scene scene;
+        auto& reg = scene.GetRegistry();
+        UndoSystem undo;
+        std::vector<entt::entity> es;
+        for (int i = 0; i < 2000; ++i) es.push_back(AddPlain(scene, "P", static_cast<float>(i)));
+        GuidIndex::Rebuild(reg);
+        using Clock = std::chrono::steady_clock;
+        auto us = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::micro>(b - a).count(); };
+        auto p50 = [](std::vector<double>& v) { std::sort(v.begin(), v.end()); return v[v.size() / 2]; };
+        std::vector<double> push, undoT, redoT;
+        for (int i = 0; i < 200; ++i)
+        {
+            const entt::entity e = es[static_cast<size_t>(i) * 7 % es.size()];
+            const Transform tb = reg.get<Transform>(e);
+            reg.get<Transform>(e).position.y += 1.0f;
+            // コマンドの作成（コンストラクタの MakeRef が guid を確定する。最初の 1 回は EntityGuid の emplace も含む）から積むまでを測る
+            const auto t0 = Clock::now();
+            undo.PushCommand(std::make_unique<TransformCommand>(&reg, e, tb, reg.get<Transform>(e)));
+            push.push_back(us(t0, Clock::now()));
+        }
+        for (int i = 0; i < 100; ++i)
+        {
+            const auto t0 = Clock::now();
+            undo.Undo();
+            undoT.push_back(us(t0, Clock::now()));
+        }
+        for (int i = 0; i < 100; ++i)
+        {
+            const auto t0 = Clock::now();
+            undo.Redo();
+            redoT.push_back(us(t0, Clock::now()));
+        }
+        const double pp = p50(push), pu = p50(undoT), pr = p50(redoT);
+        std::printf("  p50 push=%.1fus undo=%.1fus redo=%.1fus (2000 entities)\n", pp, pu, pr);
+        CHECK(pp < 3000.0);   // MCP 書き込みの増分 < 3ms
+        CHECK(pu < 3000.0 && pr < 3000.0);
     }
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

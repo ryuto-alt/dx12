@@ -63,6 +63,7 @@ public:
     void Undo() override { Apply(m_before); }
     void Redo() override { Apply(m_after); }
     const char* GetName() const override { return m_label; }
+    bool ResolvesByGuid() const override { return false; }   // 生の entt id（W2-A3）
 
 private:
     void Apply(const std::vector<XMFLOAT3>& src)

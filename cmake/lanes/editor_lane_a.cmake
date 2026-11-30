@@ -3,7 +3,8 @@
 target_sources(Editor PRIVATE
     EditorChrome.cpp       # W1-A7 計器のクロム（主尺・キャリパー・ロゴの矩形）
     IconTable.cpp          # W1-A6 アイコンの種別表（Graphite 専用の色の取得口。ThemeGraphite.gen.h をここだけが読む）
-    StatusBar.cpp          # W1-A7 ステータスバー（Graphite。黄の指針 ProgressRole::StatusJob の唯一の呼び出し元）
+    undo/GuidIndex.cpp     # W2-A3 guid → entt の索引 / EntityRef の解決
+    StatusBar.cpp         # W1-A7 ステータスバー（Graphite。黄の指針 ProgressRole::StatusJob の唯一の呼び出し元）
     panels/inspector/InspectorCommon.cpp       # W2-A8a インスペクターの節の共有部品
     panels/inspector/InspectorSectionTable.cpp # W2-A8a InspectorSections()（InspectorSectionList.inc の表）
     panels/inspector/TransformSection.cpp

@@ -9,6 +9,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <thread>
@@ -32,6 +33,9 @@ public:
     virtual bool IsAi() const { return false; }
     // 束ねている中身の数（履歴の窓が「×N」を出すため。単独のコマンドは 0。W2-A1）
     virtual u32 ChildCount() const { return 0; }
+    // エンティティを guid（EntityRef）で引くか。false は生の entt::entity を持つ（Stop で id がずれると別の物を指しうる）。
+    // Stop で id を保てなかったとき、false のものがあれば履歴を捨てる（W2-A3。UndoSystem::ClearIfIdBound）。
+    virtual bool ResolvesByGuid() const { return true; }
 };
 
 // ── 複合コマンド（複数コマンドを 1 回の Undo/Redo で実行） ──
@@ -58,6 +62,11 @@ public:
 
     const char* GetName() const override { return m_name; }
     u32 ChildCount() const override { return static_cast<u32>(m_commands.size()); }
+    bool ResolvesByGuid() const override
+    {
+        for (const auto& c : m_commands) if (!c->ResolvesByGuid()) return false;
+        return true;
+    }
 
 private:
     std::vector<std::unique_ptr<IUndoCommand>> m_commands;
@@ -92,6 +101,11 @@ public:
     bool IsAi() const override { return true; }
     u32 ChildCount() const override { return static_cast<u32>(m_commands.size()); }
     void SetLabel(std::string label) { m_label = std::move(label); }
+    bool ResolvesByGuid() const override
+    {
+        for (const auto& c : m_commands) if (!c->ResolvesByGuid()) return false;
+        return true;
+    }
 
 private:
     std::string m_label;
@@ -112,6 +126,11 @@ public:
     void Redo() override { for (auto& cmd : m_commands) cmd->Redo(); }
     const char* GetName() const override { return m_name.c_str(); }
     u32  ChildCount() const override { return static_cast<u32>(m_commands.size()); }
+    bool ResolvesByGuid() const override
+    {
+        for (const auto& c : m_commands) if (!c->ResolvesByGuid()) return false;
+        return true;
+    }
 private:
     std::string m_name;
     std::vector<std::unique_ptr<IUndoCommand>> m_commands;
@@ -318,6 +337,23 @@ public:
         if (m_redoStack.empty()) return;
         RedoOne();
         FirePostApply();
+    }
+
+    // Stop で entt の id を保てなかったとき（W2-A3）: 生の entt::entity を持つコマンドが履歴（Undo / Redo）にあれば履歴ごと捨てる。
+    // 全部 guid で引くなら残す。捨てたら true。
+    // extraNames: ResolvesByGuid を持てない（凍結のファイルにある）生 id のコマンドの GetName。
+    bool ClearIfIdBound(std::initializer_list<const char*> extraNames = {})
+    {
+        auto bound = [&](const std::unique_ptr<IUndoCommand>& c)
+        {
+            if (!c->ResolvesByGuid()) return true;
+            const char* n = c->GetName();
+            for (const char* x : extraNames) if (n && x && std::string(n) == x) return true;
+            return false;
+        };
+        for (const auto& c : m_undoStack) if (bound(c)) { Clear(); return true; }
+        for (const auto& c : m_redoStack) if (bound(c)) { Clear(); return true; }
+        return false;
     }
 
     bool CanUndo() const { return !m_undoStack.empty(); }

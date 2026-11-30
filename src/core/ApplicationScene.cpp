@@ -5,7 +5,6 @@
 // ===========================================================================
 #include "core/SplitScreen.h"
 #include "core/ApplicationInternal.h"
-#include "editor/undo/GuidIndex.h"      // Stop の復元の区画（W2-A3）
 #include "core/AppAccess.h"            // RQ-B4: OnSceneEntitiesRebuilt（GuidIndex の作り直しの通知）
 #include "core/AtomicFileJson.h"
 #include "resource/AssetPrewarmer.h"   // BeginAssetPrewarm（バックグラウンドの BC 圧縮先読み）
@@ -2053,9 +2052,16 @@ void Application::EnterEditorMode()
         //   復元で作り直したエンティティの索引（guid → entt）をここで作り直してから履歴を整理する。
         McpUndoAutoClose("play");
         AppAccess::OnSceneEntitiesRebuilt(*this);   // Stop の復元（A3 の区画）
-        if (!idsPreserved)
-            Logger::Info("Stop: エンティティ id は変わりましたが、Undo 履歴は guid で引き直すので残します");
         m_editorCtx->undoSystem.TruncateTo(m_editorCtx->playUndoSeq, m_editorCtx->playHumanSeq);
+        if (!idsPreserved)
+        {
+            // 生の entt id を持つコマンド（地形 / スカルプト / 植生 / ライティング）が残っていると、ずれた id で別の物を書く。
+            // 全部 guid で引くなら残し、1 つでもあれば従来どおり履歴を捨てる。
+            if (m_editorCtx->undoSystem.ClearIfIdBound({"ライティング・プリセット", "3点ライト"}))
+                Logger::Warn("Stop: エンティティ id を復元できず、id で持つコマンドが履歴にあったため Undo 履歴を破棄しました");
+            else
+                Logger::Info("Stop: エンティティ id は変わりましたが、Undo 履歴は guid で引き直すので残します");
+        }
 
         m_scriptEngine->Shutdown();
         m_scriptEngine->Initialize(m_scene.get(), m_inputSystem.get(),
@@ -2083,7 +2089,7 @@ void Application::EnterEditorMode()
     m_editorCtx->ClearSelection();
     for (uint64_t g : m_editorCtx->playSelectionGuids)
     {
-        const entt::entity ne = GuidIndex::Find(m_scene->GetRegistry(), g);   // 復元の直後に作り直した索引で引く（W2-A3）
+        const entt::entity ne = FindEntityByGuid(m_scene->GetRegistry(), g);
         if (ne != entt::null) m_editorCtx->AddToSelection(ne);
     }
     m_editorCtx->playSelectionGuids.clear();
