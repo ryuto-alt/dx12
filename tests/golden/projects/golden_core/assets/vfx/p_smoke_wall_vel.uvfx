@@ -84,7 +84,7 @@
         "resolution": "full",
         "velocity": {
           "write": true,
-          "alphaMin": 0.3
+          "alphaMin": 0.05
         }
       }
     }

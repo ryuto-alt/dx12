@@ -168,7 +168,7 @@ const lowresScene = (asset) => ({
 });
 fs.writeFileSync(path.join(VFX_DIR, "p_smoke_wall.uvfx"), JSON.stringify(wall("p_smoke_wall", { resolution: "half" }), null, 2) + "\n");
 fs.writeFileSync(path.join(VFX_DIR, "p_smoke_wall_full.uvfx"), JSON.stringify(wall("p_smoke_wall_full", { resolution: "full" }), null, 2) + "\n");
-fs.writeFileSync(path.join(VFX_DIR, "p_smoke_wall_vel.uvfx"), JSON.stringify(wall("p_smoke_wall_vel", { resolution: "full", velocity: { write: true, alphaMin: 0.3 } }, [0.8, 0.8]), null, 2) + "\n");
+fs.writeFileSync(path.join(VFX_DIR, "p_smoke_wall_vel.uvfx"), JSON.stringify(wall("p_smoke_wall_vel", { resolution: "full", velocity: { write: true, alphaMin: 0.05 } }, [0.8, 0.8]), null, 2) + "\n");
 write("vfx_lowres", lowresScene("vfx/p_smoke_wall.uvfx"));
 write("vfx_lowres_full", lowresScene("vfx/p_smoke_wall_full.uvfx"));
 write("vfx_lowres_vel", lowresScene("vfx/p_smoke_wall_vel.uvfx"));
