@@ -654,6 +654,8 @@ void PsoCache::PrewarmAndWait(std::vector<PrewarmJob> jobs, u32 threads)
     body();
     for (auto& t : pool) t.join();
     m_prewarmWallUs.fetch_add(UsSince(t0));
+    // 先作りで増えた PSO は、強制終了されても次の起動で当たるよう、ここで（低優先度のワーカーで）保存しておく
+    if (m_enabled && m_dirty.load() > 0) MaybeSerializeAsync();
 }
 
 // ---------------------------------------------------------------------------
