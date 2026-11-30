@@ -12,6 +12,7 @@
 #include "core/ApplicationInternal.h"
 #include "editor/PropertyGrid.h"     // pg:: 2 カラムのプロパティ行
 #include "editor/UiWidgets.h"
+#include "editor/WindowIdMigrate.h"
 #include "editor/EditorTheme.h"
 #include "editor/PostPresets.h"
 #include "editor/PostPresetSwatch.h"
@@ -347,7 +348,8 @@ void Application::RenderPostProcessWindows()
     // ===== ウィンドウ1: エフェクト一覧（チェック＋その場でパラメータ）=====
     if (m_editorCtx->showPostProcess)
     {
-    ImGui::Begin("Post Process");
+    ui::MigrateLegacyWindowSettings("Post Process", "Post Process###Post Process");
+    ImGui::Begin("Post Process###Post Process");
     // ★Play 中の変更は Stop で捨てられる（Stop は Play 開始時のシーン JSON から
     //   丸ごと復元する）。以前はこの窓も MCP のセッターも Play 中に素通しで、
     //   警告もタイトルの * も出ないまま、詰めた露出やブルームが黙って巻き戻っていた。
@@ -649,7 +651,8 @@ void Application::RenderSceneSettingsWindows()
     if (m_editorCtx->showSkybox)
     {
         auto& sk = m_scene->GetSkyboxSettings();
-        ImGui::Begin("Skybox / IBL");
+        ui::MigrateLegacyWindowSettings("Skybox / IBL", "Skybox / IBL###Skybox / IBL");
+        ImGui::Begin("Skybox / IBL###Skybox / IBL");
         ImGui::TextWrapped("環境キューブ(.dds, TEXTURECUBE) から irradiance / prefiltered / BRDF LUT を生成し、"
                            "ambient を IBL 化する。空欄なら従来 ambient。");
         ImGui::Separator();
@@ -682,7 +685,8 @@ void Application::RenderSceneSettingsWindows()
     if (m_editorCtx->showSSAO)
     {
         auto& ss = m_scene->GetSSAOSettings();
-        ImGui::Begin("SSAO");
+        ui::MigrateLegacyWindowSettings("SSAO", "SSAO###SSAO");
+        ImGui::Begin("SSAO###SSAO");
         ImGui::TextWrapped("深度プリパス + 深度から法線再構築の半球カーネル AO。"
                            "ambient/IBL へ ao を乗算する。透視ビューのみ（2D 正射では無効）。");
         ImGui::Separator();
@@ -712,7 +716,8 @@ void Application::RenderSceneSettingsWindows()
     {
         auto& sr = m_scene->GetSsrSettings();
         auto& sg = m_scene->GetSsgiSettings();
-        ImGui::Begin("SSR / SSGI");
+        ui::MigrateLegacyWindowSettings("SSR / SSGI", "SSR / SSGI###SSR / SSGI");
+        ImGui::Begin("SSR / SSGI###SSR / SSGI");
         ImGui::TextWrapped("深度プリパスの G-Buffer（法線/ラフネス/メタリック）と"
                            "前フレームのシーンカラーをレイマーチする。透視ビューのみ。"
                            "どちらか有効にすると深度+速度プリパスが常時走る。"
@@ -757,7 +762,8 @@ void Application::RenderSceneSettingsWindows()
     if (m_editorCtx->showVolumetricFog)
     {
         auto& f = m_scene->GetVolumetricFogSettings();
-        ImGui::Begin("Volumetric Fog");
+        ui::MigrateLegacyWindowSettings("Volumetric Fog", "Volumetric Fog###Volumetric Fog");
+        ImGui::Begin("Volumetric Fog###Volumetric Fog");
         ImGui::TextWrapped("視錐台に沿った 3D テクスチャ（160x90x64）へ散乱を焼いてから "
                            "画面へ合成する。空気そのものが光る＝光の筋（ゴッドレイ）が "
                            "立体的に見える。透視ビューのみ。有効にした時点で 28MB 確保する。");

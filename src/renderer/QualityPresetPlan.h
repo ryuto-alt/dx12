@@ -11,6 +11,7 @@
 // ===========================================================================
 #include "renderer/QualityPreset.h"
 #include "renderer/UpscalerMath.h"
+#include "renderer/VolumetricFogMath.h"   // W2-C7: スライス数の定数
 
 #include <algorithm>
 #include <array>
@@ -52,9 +53,12 @@ struct QualityPlan
 
     // ---- シェーディングと影 ----
     u8   shadingRevision = 1;             // 1 = V1（従来）/ 2 = UNO_SHADING_V2
+    bool keepShadingRevision = false;     // W2-C6: true = シーンの shadingRevision を書き換えない（High: V2 のシーンは V2 のまま静的層が効き、V1 のシーンは旧経路のまま）。shadingRevision は名目値
     bool pcss            = false;         // ShadowPcssSettings::enabled
     bool epicDynamicCsm  = false;         // Epic の動的 CSM（2048 D16 x3 + pancaking）
     bool contactShadow   = false;
+    u8   fogSlices       = 64;            // W2-C7: 体積光 v2 の froxel のスライス数（Epic / Cinematic 128、High 96、それ以下 64。version=1 は読まない）
+    u8   staticCacheMode = 0;             // W2-C6: CSM の静的層（0 = 無し / 2 = High の 4096。shadingRevision=2 のシーンだけ効く: epiccsm::DynamicCsmWanted）
     // ---- スクリーン空間と GI ----
     bool ssao = false;                    // GTAO / SSAO
     bool ssr  = false;
@@ -138,9 +142,12 @@ inline QualityPlan BuildQualityPlan(QualityPresetId id, QualityCaps caps)
         p.pcss = true; p.contactShadow = true; p.ssao = true;
         break;
     case QualityPresetId::High:
-        // 従来のシェーディング（V1）のまま。RT は GI（DDGI）だけ。
+        // 従来のシェーディング（V1）のまま。RT は GI（DDGI）だけ（RT の太陽影・反射は使わない）。
+        // W2-C6: 太陽影は動的 CSM（2048 D16 x3）+ 静的層（4096 D16 x3）。V2 のシーンだけ効き、V1 のシーンは旧経路（D32 x4 の PCF）のまま。
         p.upscaler = caps.dlss ? QualityUpscaler::Dlss : QualityUpscaler::Taa;
         p.pcss = true; p.contactShadow = true; p.ssao = true; p.ssr = true;
+        p.epicDynamicCsm = true; p.staticCacheMode = 2;
+        p.keepShadingRevision = true;   // High を選んでも V2 のシーンを V1 へ戻さない（静的層の経路は V2 のシーンだけ）
         p.ddgi = caps.dxr;
         break;
     case QualityPresetId::Epic:
@@ -159,6 +166,8 @@ inline QualityPlan BuildQualityPlan(QualityPresetId id, QualityCaps caps)
     case QualityPresetId::Count: break;
     }
     p.ssgi = (p.id != QualityPresetId::Low && p.id != QualityPresetId::Medium) && !p.ddgi;   // BUG-04: DDGI があれば SSGI は OFF
+    p.fogSlices = static_cast<u8>(p.id == QualityPresetId::Epic || p.id == QualityPresetId::Cinematic ? fogmath::kSlicesEpic
+                                : p.id == QualityPresetId::High ? fogmath::kSlicesHigh : fogmath::kSlicesLow);
 
     // ---- 予算の列とアップスケーラの値（表から引く）----
     if (pre.hasBudget)

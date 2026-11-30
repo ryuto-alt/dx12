@@ -72,6 +72,10 @@ public:
     static void CancelCues(const std::vector<std::uint32_t>& ids);
     // スキップ: 30ms で落として lock_tail を頭から。描き置き済みのぶんは書き換えられないので実際の時刻は max(tMs, 描き終えた時刻)（usedMs に返す。絵も同じ時刻で飛ばす）。効いたら true
     static bool Skip(double tMs, double* usedMs);
+    // 引き継ぎ（W2 BD-B5）。遅着の経路: T_dec で、ピンを含む master（または lock_tail）をピン無しの版へ 30ms で持ち替える。素材（graphite_1_noping.wav / stems/ping.wav）が無ければ何もしない（false）
+    static bool SwapToNoPing(double nowMs);
+    // ピンの stem を、着地のタイムライン時刻へサンプル単位で予約する（音の時計 = タイムラインなので、絵のピンと同じフレーム）。素材が無ければ false
+    static bool SchedulePing(double atMs);
     static void Abort();                          // 中止（短くフェードアウトして止める）
     static const char* BackendName();             // "wasapi" / "waveout" / "none"（診断用）
     // 検証用（--splash-dump のオフライン音声）: exe の RCDATA から素材を読む。デバイスは開かない。無ければ nullptr

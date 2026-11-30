@@ -1,3 +1,6 @@
-# 起動音 Calibrate の生成器（tools/gen_boot_sound_calibrate.py）の依存。版を固定する（合否は残差 -90 dBFS で判定するので、sha256 は参考値）。
+# 起動音 Calibrate の生成器（tools/gen_boot_sound_calibrate.py）と、UI 効果音の合成器（tools/gen_ui_sounds.py、tools/sfxsynth）の依存。
+# 版を固定する（合否は残差 -90 dBFS で判定するので、sha256 は参考値）。numpy の版は 2 つの生成器で共有する。
 # python -m venv したあと: pip install -r tools/requirements-audio.txt
+# tools/sfxsynth/test_sfxsynth.py は pytest で流す（python -X utf8 -I -m pytest tools/sfxsynth）。
 numpy==2.5.5
+pytest==9.2.0

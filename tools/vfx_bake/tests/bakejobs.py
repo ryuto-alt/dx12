@@ -28,6 +28,13 @@ SETTINGS = {
     "dense": (fb.Settings(grid=32, res=64, mv_res=32, cols=4, rows=3, spf=1, overlap=3, warmup=100), 33),
     "held32": (fb.Settings(grid=32, res=64, mv_res=32, cols=4, rows=3, spf=1, overlap=3, warmup=100, seed=23), 17),
     "held48": (fb.Settings(grid=48, res=64, mv_res=32, cols=4, rows=3, spf=1, overlap=3, warmup=100, seed=23), 17),
+    # W2(DN4)の煙の描画系。49 枠・1 ステップ刻み(STRIDE 4 の中間が正解)。素の seed = 本番の seed、'h' は調整に使っていない seed
+    "dust32": (fb.Settings(grid=32, res=64, mv_res=32, cols=4, rows=3, spf=1, overlap=3, warmup=60, seed=41), 49),
+    "dust32h": (fb.Settings(grid=32, res=64, mv_res=32, cols=4, rows=3, spf=1, overlap=3, warmup=60, seed=141), 49),
+    "mist32": (fb.Settings(grid=32, res=64, mv_res=32, cols=4, rows=3, spf=1, overlap=3, warmup=60, seed=43), 49),
+    "mist32h": (fb.Settings(grid=32, res=64, mv_res=32, cols=4, rows=3, spf=1, overlap=3, warmup=60, seed=143), 49),
+    "col32": (fb.Settings(grid=32, res=64, mv_res=32, cols=4, rows=3, spf=1, overlap=3, warmup=60, seed=47, aspect=2), 49),
+    "col32h": (fb.Settings(grid=32, res=64, mv_res=32, cols=4, rows=3, spf=1, overlap=3, warmup=60, seed=147, aspect=2), 49),
 }
 # 日常の sha 安定検査に使う縮小版(bake.run の fb.QUICK を差し替える)。決定論の検査なので解像度は小さくてよい
 TINY = fb.Settings(grid=16, res=32, mv_res=16, cols=2, rows=2, spf=2, overlap=1, warmup=8)

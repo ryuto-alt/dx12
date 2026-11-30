@@ -1,6 +1,7 @@
 #include "graphics/Buffer.h"
 #include "graphics/GraphicsDevice.h"
 #include "graphics/DeferredRelease.h"
+#include "graphics/UploadRing.h"
 #include "core/Assert.h"
 #include "core/Logger.h"
 #include "graphics/DredReport.h"
@@ -215,6 +216,9 @@ ConstantBuffer::~ConstantBuffer()
         m_resource->Unmap(0, nullptr);
         m_mappedData = nullptr;
     }
+    // W2-CF4: GPU Upload Heap の予約を返す（資源そのものは GpuResource が DeferredRelease で手放す）
+    if (m_gpuUploadReserved) UploadRing::ReleaseGpuUpload(m_gpuUploadReserved);
+    m_gpuUploadReserved = 0;
 }
 
 void ConstantBuffer::Initialize(GraphicsDevice& device, u32 elementSizeInBytes, u32 frameCount)
@@ -227,7 +231,27 @@ void ConstantBuffer::Initialize(GraphicsDevice& device, u32 elementSizeInBytes, 
 
     u32 totalSize = m_alignedSize * frameCount;
 
-    CreateBuffer(device.GetAllocator(), totalSize, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD);
+    // W2-CF4: CPU が毎フレーム書くだけの定数バッファは、GPU Upload Heap（ReBAR。VRAM。GPU の読みが速い）へ置く。
+    //   合計 32MB まで（UploadRing::ReserveGpuUpload）。GPU が使えない・上限超過・作成失敗は従来の UPLOAD ヒープ。
+    //   ★書き込み専用（Update は memcpy だけ。CPU は読み戻さない）。CPU が読むバッファ（統計・readback）は絶対にここへ置かない。
+    bool placed = false;
+    if (UploadRing::ReserveGpuUpload(totalSize))
+    {
+        try
+        {
+            // GPU Upload Heap の資源は COMMON で作る（バッファは使用時に暗黙に昇格し、Execute ごとに COMMON へ戻る）。
+            CreateBuffer(device.GetAllocator(), totalSize, D3D12_RESOURCE_STATE_COMMON,
+                         D3D12_HEAP_TYPE_GPU_UPLOAD);
+            m_gpuUploadReserved = totalSize;
+            placed = true;
+        }
+        catch (...)
+        {
+            UploadRing::ReleaseGpuUpload(totalSize);
+        }
+    }
+    if (!placed)
+        CreateBuffer(device.GetAllocator(), totalSize, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD);
 
     // 永続 Map
     D3D12_RANGE readRange{0, 0};

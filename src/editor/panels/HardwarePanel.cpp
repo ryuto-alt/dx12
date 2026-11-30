@@ -135,12 +135,14 @@ void Render(EditorContext& ctx)
         ImGui::TextUnformatted("arduino-cli をダウンロードしています");
         char ov[32];
         std::snprintf(ov, sizeof(ov), "%.0f%%", hu.tcProgress * 100.0f);
-        ImGui::ProgressBar(std::clamp(hu.tcProgress, 0.0f, 1.0f), ImVec2(-FLT_MIN, ui::Px(18)), ov);
+        ui::ProgressBar("##tcDownload", std::clamp(hu.tcProgress, 0.0f, 1.0f));
+        ImGui::TextDisabled("%s", ov);
     }
     else if (hu.tcState == "installing_cores")
     {
         ImGui::TextUnformatted("ボードのコアを入れています（初回だけ数分）");
-        ImGui::ProgressBar(-1.0f * static_cast<float>(ImGui::GetTime()), ImVec2(-FLT_MIN, ui::Px(18)));
+        // 件数の分からない作業。道具のログが 1 行増えるごとに 1 目盛り（時間では回さない）。
+        ui::GaugeTicker("##tcCoresTick", static_cast<uint32_t>(hu.tcLog.size()));
     }
     else if (hu.tcState == "failed")
     {
@@ -310,7 +312,21 @@ void Render(EditorContext& ctx)
         ImGui::PushStyleColor(ImGuiCol_Text, failed ? kErr : done ? kOk : kWarn);
         ImGui::Text("%s（%.0f 秒）", FlashLabel(hu.flashState), hu.flashElapsedSec);
         ImGui::PopStyleColor();
-        if (hu.flashRunning) ImGui::ProgressBar(-1.0f * static_cast<float>(ImGui::GetTime()), ImVec2(-FLT_MIN, ui::Px(14)));
+        if (hu.flashRunning)
+        {
+            // 書き込みログは末尾 60 行だけが渡るので、行数が頭打ちになっても末尾が変われば出来事として数える。
+            static size_t s_flashLines = 0;
+            static std::string s_flashTail;
+            static uint32_t s_flashEvents = 0;
+            const std::string tail = hu.flashLog.empty() ? std::string() : hu.flashLog.back();
+            if (hu.flashLog.size() != s_flashLines || tail != s_flashTail)
+            {
+                s_flashLines = hu.flashLog.size();
+                s_flashTail = tail;
+                ++s_flashEvents;
+            }
+            ui::GaugeTicker("##flashTick", s_flashEvents, 20.0f, static_cast<double>(hu.flashElapsedSec));
+        }
         if (!hu.flashPort.empty()) ImGui::TextDisabled("%s %s", hu.flashPort.c_str(), hu.flashDevice.c_str());
         if (failed && !hu.flashError.empty())
         {

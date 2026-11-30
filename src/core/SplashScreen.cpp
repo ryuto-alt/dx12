@@ -30,12 +30,16 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "core/SplashControl.h"
 #include "core/SplashDiag.h"
 #include "core/SplashDirector.h"
+#include "core/SplashGame.h"
 #include "core/SplashGaugeRenderer.h"
+#include "core/SplashHandoff.h"
+#include "core/SplashMaterialLayer.h"
 #include "core/SplashPresenter.h"
 #include "core/SplashProgress.h"
 #include "core/SplashRenderer.h"
 #include "core/SplashSequencer.h"
 #include "core/SplashTitleBlock.h"
+#include "core/Version.h"
 
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "dwmapi.lib")
@@ -57,11 +61,40 @@ bool EnvOn(const wchar_t* name)
     return n > 0 && v[0] != L'0';
 }
 
-// 起動画面の絵の質。BD-B8 が SetSplashStyle / GetSplashStyle の本体を入れるまで、既定の Rich（オーナーの決定）。
-bool StyleIsRich() { return true; }
-
 std::mutex gTitleBlockMu;
 sp::TitleBlockSnapshot gTitleBlock;
+
+// ---------------------------------------------------------------- 窓をまたぐ引き継ぎ（W2 BD-B5）
+// 目標: メインスレッドが SetHandoffTarget で書き、起動画面のスレッドが読む（seqlock。ロックなし）。
+sp::handoff::TargetCell& TargetCellRef()
+{
+    static sp::handoff::TargetCell cell;
+    return cell;
+}
+std::atomic<int> gHandoffPhase{0};            // PollHandoff().phase
+std::atomic<double> gHandoffOverlapQpcSec{0.0};
+std::mutex gHandoffStatsMu;
+sp::handoff::HandoffStats gHandoffStats;
+void ResetHandoffState()
+{
+    gHandoffPhase.store(0);
+    gHandoffOverlapQpcSec.store(0.0);
+    std::lock_guard<std::mutex> lk(gHandoffStatsMu);
+    gHandoffStats = sp::handoff::HandoffStats{};
+}
+
+// 飛行窓（UnoSplashFlight）。フォーカスもクリックも奪わない（WS_EX_TRANSPARENT | WS_EX_NOACTIVATE。ヒットテストも透過）。
+LRESULT CALLBACK FlightProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg)
+    {
+    case WM_NCHITTEST: return HTTRANSPARENT;
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_ERASEBKGND: return 1;
+    case WM_CLOSE: DestroyWindow(hwnd); return 0;
+    default: return DefWindowProcW(hwnd, msg, wp, lp);   // WM_DESTROY で PostQuitMessage しない（起動画面の窓のメッセージループを止めない）
+    }
+}
 
 // ---------------------------------------------------------------- スレッド間の共有状態
 
@@ -92,6 +125,13 @@ struct G
     std::atomic<bool> expectProject{false};
     std::atomic<bool> skipReq{false};         // スキップ要求（クリック / Skip()）。Graphite Gauge だけが見る
     std::atomic<int> curStage{-1};            // 直近に入った splash::Stage（Graphite Gauge の工程表示用）
+    // 配布ゲーム（W2-GR1。ShowGameStartup）。gameMode のとき: 音なし・エディタの履歴/前回の時間/設定ファイルを読み書きしない・題名はゲームのもの
+    std::atomic<bool> gameMode{false};
+    std::atomic<bool> tipShown{false};   // Director が Tips を出した（配布ゲームでは出てはならない。検査用）
+    bool gameHasAccent = false;
+    std::uint32_t gameAccentRgb = 0;
+    std::atomic<double> firstFrameProcessMs{-1.0};   // 1 枚目を載せた時刻（プロセスの生成から）
+    std::atomic<double> showCalledProcessMs{-1.0};
     std::atomic<bool> wantMain{false};
     std::atomic<double> finishAt{-1.0};
     std::atomic<double> mainShownAt{-1.0};
@@ -128,6 +168,18 @@ double Now()
     LARGE_INTEGER c;
     QueryPerformanceCounter(&c);
     return static_cast<double>(c.QuadPart - g.t0.QuadPart) / static_cast<double>(g.freq.QuadPart);
+}
+
+// プロセスの生成からの経過 ms（起動画面が「起動から何 ms で出たか」の計測用。W2-GR1）。取れなければ負。
+double ProcessAgeMs()
+{
+    FILETIME c, e, k, u;
+    if (!GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u)) return -1.0;
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    auto v = [](FILETIME f) { return static_cast<double>((static_cast<unsigned long long>(f.dwHighDateTime) << 32) | f.dwLowDateTime); };
+    const double d = (v(now) - v(c)) * 1e-4;   // 100ns → ms
+    return d < 0.0 ? 0.0 : d;
 }
 
 // ---------------------------------------------------------------- startup.json（前回までの起動所要時間の EMA）
@@ -219,6 +271,45 @@ void WriteStartupSoundMode(sp::StartupSoundMode m)
     std::ofstream o(p, std::ios::trunc);
     if (o) o << j.dump(2);
 }
+
+// 起動画面の絵の質（W2 BD-B8）。設定 splashStyle（"rich"|"standard"。無ければ Rich = オーナーの決定）を editor_state.json から読む。
+// 実効の値は --splash-style > 環境変数 UNO_SPLASH_STYLE > この設定 > Rich（sp::ResolveSplashStyle）。
+bool ReadSavedSplashStyle(sp::SplashStyle& out)
+{
+    const auto p = EditorStatePath();
+    if (p.empty()) return false;
+    std::ifstream f(p);
+    if (!f) return false;
+    const nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
+    if (!j.is_object() || !j.contains("splashStyle") || !j["splashStyle"].is_string()) return false;
+    return sp::material::ParseStyleName(j["splashStyle"].get<std::string>().c_str(), out);
+}
+void WriteSavedSplashStyle(sp::SplashStyle s)
+{
+    const auto p = EditorStatePath();
+    if (p.empty()) return;
+    std::error_code ec;
+    std::filesystem::create_directories(p.parent_path(), ec);
+    nlohmann::json j = nlohmann::json::object();
+    {
+        std::ifstream f(p);
+        if (f)
+        {
+            nlohmann::json cur = nlohmann::json::parse(f, nullptr, false);
+            if (cur.is_object()) j = std::move(cur);     // 他のキーを保つ
+        }
+    }
+    j["splashStyle"] = sp::material::StyleName(s);
+    std::ofstream o(p, std::ios::trunc);
+    if (o) o << j.dump(2);
+}
+sp::SplashStyle EffectiveSplashStyle()
+{
+    sp::SplashStyle saved = sp::SplashStyle::Rich;
+    const bool have = ReadSavedSplashStyle(saved);
+    return sp::ResolveSplashStyle(have, saved);
+}
+bool StyleIsRich() { return EffectiveSplashStyle() == sp::SplashStyle::Rich; }
 
 // ---------------------------------------------------------------- 縮退用の GDI+ 描画（D2D が使えないときだけ）
 
@@ -429,10 +520,13 @@ DWORD WINAPI SplashThread(LPVOID)
     std::unique_ptr<sp::IPresenter> presenter;
     sp::UlwPresenter* ulw = nullptr;
     sp::CostCaps caps;
+    const bool richStyle = StyleIsRich();   // --splash-style > UNO_SPLASH_STYLE > 設定 splashStyle > rich
     if (gauge)
     {
         caps = sp::CapsFor(gsurf->UsedWarp(), GetSystemMetrics(SM_REMOTESESSION) != 0);
         gsurf->SetTrailLimit(caps.trailLines);
+        gsurf->SetRich(richStyle);
+        sp::PublishStyle(richStyle ? "rich" : "standard");
         if (caps.maxHz > 0.0) SplashDiag("WARP / リモートセッション: 60Hz 上限・残像 3 本");
     }
     if (gauge && wantKind == sp::PresenterKind::DComp)
@@ -441,9 +535,9 @@ DWORD WINAPI SplashThread(LPVOID)
         const sp::MonitorInfoEx mon = sp::QueryMonitorInfoEx(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY));
         sp::PublishMonitor(mon.sdrWhiteNits);
         // HDR は、窓のあるモニタが G2084 のときだけ（BA-13 のリッチのときだけ。標準は常に 8bit）。UNO_SPLASH_FORCE_HDR は検証用（SDR のモニタでも FP16 の経路を通す）
-        const bool hdr = EnvOn(L"UNO_SPLASH_FORCE_HDR") || sp::ShouldUseHdr(mon.colorSpace, StyleIsRich(), EnvOn(L"UNO_SPLASH_NO_HDR"));
+        const bool hdr = EnvOn(L"UNO_SPLASH_FORCE_HDR") || sp::ShouldUseHdr(mon.colorSpace, richStyle, EnvOn(L"UNO_SPLASH_NO_HDR"));
         const float white = sp::SdrWhiteScale(mon.sdrWhiteNits);
-        bool bound = gsurf->BindSwapChain(hdr, white);
+        bool bound = gsurf->BindSwapChain(hdr, white, static_cast<float>(sp::material::HdrSpecularPeakScRgb(mon.maxLuminance, white)));
         if (!bound && hdr) bound = gsurf->BindSwapChain(false, 1.0f);
         if (bound)
         {
@@ -463,6 +557,7 @@ DWORD WINAPI SplashThread(LPVOID)
                     return 0;
                 }
                 gsurf->SetTrailLimit(caps.trailLines);
+                gsurf->SetRich(richStyle);
             }
         }
         else why = gsurf->LastError();
@@ -502,7 +597,8 @@ DWORD WINAPI SplashThread(LPVOID)
     sp::DirectorConfig cfg;
     cfg.projectMode = projectMode;
     cfg.tipSeed = static_cast<uint32_t>(GetTickCount64() ^ (GetCurrentProcessId() * 2654435761u));
-    cfg.tips = sp::TipsWide();
+    // 配布ゲームにはエディタの操作 Tips（Ctrl+K など）を出さない。縮退の classic カードでも Tips 欄は空のまま（W2-GR1）
+    if (!g.gameMode.load()) cfg.tips = sp::TipsWide();
     cfg.base.title = g.title;
     cfg.base.version = g.version;
     cfg.base.buildInfo = sp::BuildInfoText();
@@ -510,7 +606,8 @@ DWORD WINAPI SplashThread(LPVOID)
     cfg.base.projectName = g.projectName;
     cfg.base.sceneName = g.sceneName;
     cfg.readyLabel = L"プロジェクトを開きます";
-    if (!projectMode) cfg.readyLabels = sp::DefaultReadyLabels();
+    if (g.gameMode.load()) cfg.readyLabel = L"準備が整いました";   // ゲームは中立の 1 文だけ（エディタ向けの「今日もよい作品を…」を使わない）
+    else if (!projectMode) cfg.readyLabels = sp::DefaultReadyLabels();
     sp::Director director(cfg);
 
     // ---- 起動音（起動のみ。失敗は黙って続行）
@@ -534,6 +631,14 @@ DWORD WINAPI SplashThread(LPVOID)
     double nextDeadline = Now();
     bool shown = false;
     int  failCount = 0;
+    // 1 枚目を載せた時刻（プロセスの生成から）を残す。配布ゲームの「起動から 0.5 秒未満で出る」の計測と診断ログ（W2-GR1）
+    auto noteFirstFrame = [&]() {
+        const double age = ProcessAgeMs();
+        g.firstFrameProcessMs.store(age);
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "first frame @ %.0f ms（プロセス開始から）", age);
+        SplashDiag(buf);
+    };
 
     auto recordStats = [&](double r0) {
         const double ms = (Now() - r0) * 1000.0;
@@ -567,16 +672,93 @@ DWORD WINAPI SplashThread(LPVOID)
     bool gMainLocked = false;   // 完了要求を観測し、かつロックの絵に達した（本体を出す・窓を入力透過にする条件）
     int gLastStep = -1;
     double gStepEnter = 0.0;
+
+    // ---- 窓をまたぐ引き継ぎ（W2 BD-B5）。純ロジックは SplashHandoff.h の Driver。ここは窓・スワップチェーン・音・統計へつなぐだけ
+    sp::handoff::Driver hdrv(gReduce);
+    struct FlightWin
+    {
+        HWND hwnd = nullptr;
+        sp::handoff::IRect rect;
+        bool live = false, shown = false, failed = false;
+    } fl;
+    double hAnchorMs = -1.0, hFinishSeenMs = -1.0;     // 引き継ぎの時計の原点（ロックの絵の時刻。スキップ後の遅い完了要求はその時刻）
+    bool hStartValid = false;
+    sp::handoff::LogoBox hStart;                       // 起動画面の U の箱（画面座標）
+    int hOriginX = 0, hOriginY = 0;                    // 起動画面の窓の左上（画面座標）
+    bool hHaveTarget = false;
+    sp::HandoffTarget hTarget{};
+    std::uint32_t hGen = 0;
+    int hPhaseOrder = 0;
+    double hVramBefore = -1.0;
+    auto statsLock = [&]() { return std::unique_lock<std::mutex>(gHandoffStatsMu); };
+
+    auto closeFlight = [&]() {
+        if (!fl.live && !fl.hwnd) return;
+        presenter->DetachFlight();
+        if (fl.hwnd) { DestroyWindow(fl.hwnd); fl.hwnd = nullptr; }
+        if (gsurf) gsurf->ReleaseFlight();
+        fl.live = false;
+        const double after = gsurf ? gsurf->LocalVramMb() : -1.0;
+        auto lk = statsLock();
+        gHandoffStats.vramAfterMb = after;
+    };
+    // 飛行窓を作る: 窓（作ってから 1 枚目を描くまで表示しない）→ 2 本目のスワップチェーン → DComp の 2 つ目のターゲット。失敗したら何も残さず false
+    // 余白を 48px 足して、目標の小さな補正は窓の中に収める。収まらない補正は飛行中に窓を作り直す（grow = 古い窓との和）
+    auto createFlight = [&](const sp::handoff::LogoBox& target, const sp::handoff::IRect* grow = nullptr) -> bool {
+        fl.rect = sp::handoff::FlightWindowRect(hStart, target, sp::handoff::kFlightMarginPx + 48.0);
+        if (grow)
+        {
+            const int x0 = std::min(fl.rect.x, grow->x), y0 = std::min(fl.rect.y, grow->y);
+            const int x1 = std::max(fl.rect.x + fl.rect.w, grow->x + grow->w), y1 = std::max(fl.rect.y + fl.rect.h, grow->y + grow->h);
+            fl.rect.x = x0; fl.rect.y = y0; fl.rect.w = x1 - x0; fl.rect.h = y1 - y0;
+        }
+        if (!sp::handoff::FlightWindowFits(fl.rect)) return false;
+        static std::atomic<bool> classDone{false};
+        if (!classDone.exchange(true))
+        {
+            WNDCLASSEXW fc{};
+            fc.cbSize = sizeof(fc);
+            fc.lpfnWndProc = FlightProc;
+            fc.hInstance = GetModuleHandleW(nullptr);
+            fc.lpszClassName = L"UnoSplashFlight";
+            RegisterClassExW(&fc);
+        }
+        const DWORD ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
+        fl.hwnd = CreateWindowExW(ex, L"UnoSplashFlight", L"", WS_POPUP, fl.rect.x, fl.rect.y, fl.rect.w, fl.rect.h, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!fl.hwnd) return false;
+        hVramBefore = gsurf->LocalVramMb();
+        std::string why;
+        if (!gsurf->CreateFlight(fl.rect.w, fl.rect.h) || !presenter->AttachFlight(fl.hwnd, gsurf->FlightSwapChain(), why))
+        {
+            SplashDiag("handoff flight window failed (degrade): " + (why.empty() ? gsurf->LastError() : why));
+            presenter->DetachFlight();
+            gsurf->ReleaseFlight();
+            DestroyWindow(fl.hwnd);
+            fl.hwnd = nullptr;
+            return false;
+        }
+        fl.live = true;
+        auto lk = statsLock();
+        gHandoffStats.flightWindowCreated = true;
+        gHandoffStats.flightW = fl.rect.w;
+        gHandoffStats.flightH = fl.rect.h;
+        gHandoffStats.vramBeforeMb = hVramBefore;
+        return true;
+    };
     if (gauge)
     {
         ginfo.projectMode = projectMode;
+        ginfo.gameMode = g.gameMode.load();
+        ginfo.hasAccent = g.gameHasAccent;
+        ginfo.accentRgb = g.gameAccentRgb;
         ginfo.isNew = g.isNew;
         ginfo.projectName = g.projectName;
         ginfo.version = g.version;
-        ginfo.drawingNo = sp::DrawingNumberFromVersion(g.version);   // UN-<major>.<minor>.<patch>
+        // UN-<major>.<minor>.<patch>。配布ゲームの図番は、ゲームの版ではなくエンジンの版（ランタイムの版）
+        ginfo.drawingNo = sp::DrawingNumberFromVersion(ginfo.gameMode ? sp::Utf8ToWide(kEngineVersion) : g.version);
         ginfo.verLines.push_back(sp::BuildInfoText());
         ginfo.verLines.push_back(gsurf->GpuInfoLine());
-        const double prevMs = ReadStartupMsRaw();
+        const double prevMs = ginfo.gameMode ? 0.0 : ReadStartupMsRaw();   // 配布ゲームはエディタの「前回の起動時間」を読まない
         if (prevMs > 0.0)
         {
             wchar_t b[40];
@@ -593,7 +775,7 @@ DWORD WINAPI SplashThread(LPVOID)
             wchar_t no[8];
             std::swprintf(no, 8, L"%02d", i + 1);
             c.no = no;
-            c.name = sp::GaugeStepName(projectMode, g.isNew, i);
+            c.name = ginfo.gameMode ? sp::GameStepName(i) : sp::GaugeStepName(projectMode, g.isNew, i);
             ginfo.steps.push_back(std::move(c));
         }
     }
@@ -706,6 +888,119 @@ DWORD WINAPI SplashThread(LPVOID)
         gMainLocked = lockedForMain;
         if (lockedForMain && !g.wantMain.load()) g.wantMain.store(true);
 
+        // ---- 窓をまたぐ引き継ぎ（BD-B5）。ロックのあとだけ。目標が無い・遅い・縮退のときは従来の絵のまま（f を変えない）
+        if (finishReq && hFinishSeenMs < 0.0) hFinishSeenMs = tMs;
+        if (gReduce)
+        {
+            // Reduce Motion は飛ばない（W1 の 180ms を 160ms のクロスフェードにする。終わりの時刻は従来どおり max(ピン, 完了要求)）
+            f.fadeOutT = static_cast<float>(sp::Clamp01(static_cast<double>(f.fadeOutT) * (sp::gauge::kFadeOutMs / sp::handoff::kFadeMs)));
+        }
+        if (lockedForMain)
+        {
+            if (hAnchorMs < 0.0)
+            {
+                hAnchorMs = gReduce ? tMs : std::max(gdrv.LockWallMs(), hFinishSeenMs);
+                auto lk = statsLock();
+                gHandoffStats.reduceMotion = gReduce;
+                gHandoffStats.lockTimelineMs = hAnchorMs;
+            }
+            if (!hStartValid && !gReduce)
+            {
+                RECT wr{};
+                if (GetWindowRect(hwnd, &wr))
+                {
+                    const double sc = static_cast<double>(scale) * static_cast<double>(gLayout.fit);
+                    hOriginX = wr.left; hOriginY = wr.top;
+                    hStart = sp::handoff::StartBoxFromHub(wr.left + gLayout.geo.dcx * sc, wr.top + gLayout.geo.dcy * sc, gLayout.geo.K * sc);
+                    hStartValid = true;
+                }
+            }
+            sp::HandoffTarget tg;
+            std::uint32_t gen = 0;
+            if (TargetCellRef().Load(tg, gen)) { hHaveTarget = true; hTarget = tg; hGen = gen; }
+
+            sp::handoff::DriverInput in;
+            in.sinceLockMs = tMs - hAnchorMs;
+            in.hasTarget = hHaveTarget;
+            in.targetGen = hGen;
+            in.target = sp::handoff::BoxFromRect(hTarget.x, hTarget.y, hTarget.w, hTarget.h);
+            in.startValid = hStartValid;
+            in.start = hStart;
+            in.flightAvailable = presenter->SupportsFlight() && gsurf && gsurf->HasSwapChain() && !fl.failed;
+            sp::handoff::DriverOutput ho = hdrv.Update(in);
+            const bool swapNoPing = ho.swapToNoPing;
+            // 飛ぶと決めたら、窓とスワップチェーンを先に作る（作れなければ縮退。音の予約はその後）
+            if ((hdrv.GetPath() == sp::handoff::Path::Fast || hdrv.GetPath() == sp::handoff::Path::Late) && !fl.live && !fl.failed)
+            {
+                if (!createFlight(in.target))
+                {
+                    fl.failed = true;
+                    hdrv.ForceDegrade();
+                    ho = hdrv.Update(in);
+                    ho.swapToNoPing = swapNoPing;
+                }
+            }
+            // 飛行中に目標が補正され、目標の箱が窓からはみ出すなら、窓を広げて作り直す（U の切れ・消えを防ぐ）。広げられなければ縮退
+            if (fl.live && !fl.failed && ho.phase != -1 && hdrv.Traj().Retargets() > 0)
+            {
+                const sp::handoff::LogoBox& t = in.target;
+                const double m = sp::handoff::kFlightMarginPx;
+                if (t.x - m < fl.rect.x || t.y - m < fl.rect.y || t.x + t.sz + m > fl.rect.x + fl.rect.w || t.y + t.sz + m > fl.rect.y + fl.rect.h)
+                {
+                    const sp::handoff::IRect old = fl.rect;
+                    closeFlight();
+                    fl.shown = false;
+                    if (!createFlight(t, &old))
+                    {
+                        fl.failed = true;
+                        hdrv.ForceDegrade();
+                        ho = hdrv.Update(in);
+                    }
+                }
+            }
+            if (audioLive)
+            {
+                if (ho.swapToNoPing && CalibrateSound::SwapToNoPing(tMs)) { auto lk = statsLock(); gHandoffStats.noPingSwapped = true; }
+                if (ho.schedulePing && CalibrateSound::SchedulePing(hAnchorMs + ho.pingSinceLockMs)) { auto lk = statsLock(); gHandoffStats.pingScheduled = true; }
+            }
+            // フレームへ反映
+            sp::handoff::ApplyToFrame(ho, f, hOriginX, hOriginY);
+            // 公開する phase と統計
+            if (ho.enteredOverlap) gHandoffOverlapQpcSec.store(wallMs * 1e-3);   // phase を立てる前に時刻を置く（A が phase >= 2 を見たら時刻も有効）
+            if (ho.phase != gHandoffPhase.load())
+            {
+                gHandoffPhase.store(ho.phase);
+                auto lk = statsLock();
+                gHandoffStats.finalPhase = ho.phase;
+                gHandoffStats.path = static_cast<int>(hdrv.GetPath());
+                gHandoffStats.degradeReason = static_cast<int>(hdrv.Reason());
+                const int phIdx = ho.phase == 1 ? 0 : (ho.phase == 2 ? 1 : (ho.phase == 3 ? 2 : (ho.phase == -1 ? 3 : -1)));
+                if (phIdx >= 0 && gHandoffStats.phaseSequence[phIdx] == 0) gHandoffStats.phaseSequence[phIdx] = ++hPhaseOrder;
+                if (ho.phase == 1) gHandoffStats.flightStartTimelineMs = tMs;
+                if (ho.phase == 3) gHandoffStats.doneTimelineMs = tMs;
+                if (ho.phase == 2 && gHandoffStats.overlapTimelineMs < 0.0)
+                {
+                    gHandoffStats.overlapTimelineMs = tMs;
+                    if (ho.boxValid)
+                        gHandoffStats.overlapErrorPx = std::max({ std::fabs(ho.box.Cx() - in.target.Cx()), std::fabs(ho.box.Cy() - in.target.Cy()), std::fabs(ho.box.sz - in.target.sz) });
+                }
+            }
+            else if (ho.enteredOverlap && ho.phase == 2)
+            {
+                auto lk = statsLock();
+                gHandoffStats.overlapTimelineMs = tMs;
+            }
+            {
+                auto lk = statsLock();
+                gHandoffStats.path = static_cast<int>(hdrv.GetPath());
+                gHandoffStats.degradeReason = static_cast<int>(hdrv.Reason());
+                gHandoffStats.retargets = hdrv.Traj().Retargets();
+                gHandoffStats.decisionTimelineMs = hdrv.GetPath() == sp::handoff::Path::Undecided ? -1.0 : hAnchorMs + sp::handoff::kDecisionSinceLockMs;
+                gHandoffStats.targetSeen = hHaveTarget;
+            }
+            if (ho.phase == -1 && fl.live) closeFlight();   // 飛行の途中で縮退（補正が大きすぎる等）はしないが、念のため窓を残さない
+        }
+
         // 工程の表示（5 本。終わった工程の秒数は実測）
         {
             const int stage = g.curStage.load();
@@ -729,7 +1024,31 @@ DWORD WINAPI SplashThread(LPVOID)
         ginfo.progress = lockedForMain ? 1.0 : target;
 
         const double r0 = Now();
-        const bool ok = gsurf->Draw(f, ginfo) && presenter->Present(1.0 - static_cast<double>(f.fadeOutT));
+        bool ok = gsurf->Draw(f, ginfo);
+        if (ok && fl.live && f.handoffPhase >= 1)
+        {
+            // 飛行窓: 先に自分の Present（垂直同期を待たない）、そのあと主の窓。U は主の窓の絵から消えたのと同じフレームで飛行窓に現れる（ほぼ同じ合成の拍に載る）
+            if (gsurf->DrawFlight(f, static_cast<float>(hOriginX - fl.rect.x), static_cast<float>(hOriginY - fl.rect.y)) && gsurf->PresentFlight())
+            {
+                presenter->SetFlightAlpha(1.0 - static_cast<double>(f.fadeOutT));
+                if (!fl.shown)
+                {
+                    fl.shown = true;
+                    if (!g.testNoShow.load()) ShowWindow(fl.hwnd, SW_SHOWNA);   // 1 枚目を載せてから出す（フォーカスは奪わない）
+                    const double peak = gsurf->LocalVramMb();
+                    auto lk = statsLock();
+                    gHandoffStats.vramPeakMb = peak;
+                }
+            }
+            else
+            {
+                SplashDiag("handoff flight draw failed (flight window released): " + gsurf->LastError());
+                closeFlight();
+                fl.failed = true;
+            }
+        }
+        if (ok) ok = presenter->Present(1.0 - static_cast<double>(f.fadeOutT));
+        if (f.handoffPhase >= 3 && fl.live) closeFlight();   // 重なって、フェードも済んだ: 飛行窓とスワップチェーンを解放する（このあと主の窓も閉じる）
         if (!ok) { if (++failCount >= 3) return false; }
         else failCount = 0;
         recordStats(r0);
@@ -739,6 +1058,7 @@ DWORD WINAPI SplashThread(LPVOID)
             shown = true;
             sp::PublishFontLoadMs(gsurf->FontLoadMs());
             sp::PublishFirstFrameMs(Now() * 1000.0);
+            noteFirstFrame();
             startGaugeSound();   // 1 枚目を載せてから鳴らす（音の時計が動き出すまで絵は t=0 で待つ）
         }
         // ロックの瞬間に本体を出す。以降、マウスとキーは本体へ届く（窓は入力を通し、前面は奪わない）
@@ -769,6 +1089,7 @@ DWORD WINAPI SplashThread(LPVOID)
         }
         const sp::SplashFrame f = director.Step(t, target, status, idx, total, g.finishAt.load(), g.mainShownAt.load());
         if (f.wantMainShow) g.wantMain.store(true);
+        if (!director.content().tip.empty()) g.tipShown.store(true);
         if (soundStarted && !hitFired && f.sinceReady >= hitAt) { SplashSound::TriggerHit(); hitFired = true; }
 
         const double r0 = Now();
@@ -789,6 +1110,7 @@ DWORD WINAPI SplashThread(LPVOID)
         {
             if (!g.testNoShow.load()) ShowWindow(hwnd, SW_SHOWNORMAL);   // 1 枚目を載せてから出す（空の窓が一瞬見えない）
             shown = true;
+            noteFirstFrame();
             startSound();
         }
         // メイン窓を出す直前に最前面（TOPMOST）へ上げる。メイン窓は Show() で前面に出るので、上げておかないと
@@ -866,6 +1188,26 @@ DWORD WINAPI SplashThread(LPVOID)
         sp::PublishCpuStats(fr > 30 ? cpuSteady * 1000.0 / static_cast<double>(fr - 30) : 0.0, g.lastSteadyMaxMs.load(),
                             wallSteady > 0.0 ? 100.0 * cpuSteady / wallSteady : 0.0);
     }
+    closeFlight();   // 飛行窓が残っていれば閉じる（Close での終了など）
+    if (gHandoffPhase.load() == 2)
+    {
+        gHandoffPhase.store(3);   // 重なったあとスプラッシュが消えた = 完了
+        auto lk = statsLock();
+        gHandoffStats.finalPhase = 3;
+        if (gHandoffStats.phaseSequence[2] == 0) gHandoffStats.phaseSequence[2] = ++hPhaseOrder;
+    }
+    if (gsurf && gHandoffStats.flightWindowCreated)
+    {
+        double after = gsurf->LocalVramMb();
+        // DWM が飛行窓のスワップチェーンの参照を離すのは非同期。検査（selftest）のときだけ、戻るまで最大 1 秒待って測る（本番は待たない）
+        for (int i = 0; g.testNoShow.load() && hVramBefore >= 0.0 && after >= 0.0 && after - hVramBefore > 4.0 && i < 20; ++i)
+        {
+            Sleep(50);
+            after = gsurf->LocalVramMb();
+        }
+        auto lk = statsLock();
+        gHandoffStats.vramAfterMb = after;   // 解放のあとの値で上書き（closeFlight の直後は GPU がまだ返していないことがある）
+    }
     if (caps.maxHz > 0.0) presenter->SetStride(sp::FrameStride(presenter->RefreshHz(), caps.maxHz));
     presenter->Finalize();
     presenter.reset();          // DComp のデバイスとターゲットは描画面（スワップチェーン）より先に解放する
@@ -914,12 +1256,19 @@ void StartThread(G& g)
 }
 
 void ShowCommon(bool projectMode, const std::string& titleUtf8, const std::string& versionUtf8, const std::string& logoPathUtf8,
-                const std::string& projectNameUtf8, bool isNew)
+                const std::string& projectNameUtf8, bool isNew, const sp::GameSplashConfig* game = nullptr)
 {
     G& g = S();
     if (g.suppressed.load()) return;           // --background / --headless: スプラッシュ窓を出さない
     ReapThread(g);
     if (g.thread) return;                      // 表示中（起動の続きとして進む）
+    const bool isGame = game != nullptr;       // 配布ゲーム（W2-GR1）
+    g.gameMode.store(isGame);
+    g.gameHasAccent = isGame && game->hasAccent;
+    g.gameAccentRgb = isGame ? game->accentRgb : 0u;
+    g.firstFrameProcessMs.store(-1.0);
+    g.tipShown.store(false);
+    g.showCalledProcessMs.store(ProcessAgeMs());
 
     {
         std::lock_guard<std::mutex> lk(g.mu);
@@ -933,8 +1282,10 @@ void ShowCommon(bool projectMode, const std::string& titleUtf8, const std::strin
         g.status = L"...";
         g.manualStep = false;
         g.finishCb = nullptr;
-        g.recents = projectMode ? std::vector<std::wstring>() : sp::RecentProjectNames(3);
-        g.tracker.Configure(projectMode ? sp::ProjectLoadPlan(isNew) : sp::StartupPlan(g.expectProject.load()));
+        // 配布ゲームはエディタの最近のプロジェクト（ユーザーデータ）を読まない
+        g.recents = (projectMode || isGame) ? std::vector<std::wstring>() : sp::RecentProjectNames(3);
+        g.tracker.Configure(isGame ? sp::GameStartupPlan()
+                                   : (projectMode ? sp::ProjectLoadPlan(isNew) : sp::StartupPlan(g.expectProject.load())));
         // <assets>/editor/icons/logo.png から <assets> を割り出す
         std::filesystem::path assets;
         if (!g.logoPath.empty())
@@ -944,19 +1295,21 @@ void ShowCommon(bool projectMode, const std::string& titleUtf8, const std::strin
         // 鳴らさない条件（設定オフ / --no-splash-sound / UNO_NO_SPLASH_SOUND / ヘッドレス・selftest / リモートデスクトップ）は SoundGate が持ち、
         // どれか 1 つでも当てはまれば音声デバイスを開かない（W1-BD5）
         splash::SoundGate gate;
-        gate.argOn = g.soundOn.load();
+        gate.argOn = g.soundOn.load() && !isGame;   // 配布ゲームはエディタの起動音を鳴らさない（設定ファイルも読まない）
         gate.headless = g.testNoShow.load() || g.suppressed.load();
         gate.remoteSession = GetSystemMetrics(SM_REMOTESESSION) != 0;
         {
             wchar_t env[8] = {};
             gate.envOff = GetEnvironmentVariableW(L"UNO_NO_SPLASH_SOUND", env, 8) > 0 && env[0] != L'0';
         }
-        gate.mode = ReadStartupSoundMode();
+        if (!isGame) gate.mode = ReadStartupSoundMode();
         g.soundGate = gate;
-        g.playSound = !projectMode && gate.Allowed();
+        g.playSound = !projectMode && !isGame && gate.Allowed();
         g.soundStopped.store(false);
         g.skipReq.store(false);
         g.curStage.store(-1);
+        TargetCellRef().Reset();   // 前の表示の目標を持ち越さない（スレッドは居ない）
+        ResetHandoffState();
     }
     StartThread(g);
 }
@@ -992,10 +1345,43 @@ void SplashScreen::SetTestNoShow(bool on) { S().testNoShow.store(on); }
 
 namespace splash
 {
+void ShowGameStartup(const GameSplashConfig& cfg)
+{
+    const std::string title = NormalizeGameTitle(cfg.title);
+    // ロゴ（GDI+ の縮退経路だけが使う）は渡さない: 配布ゲームの pak にはエディタのロゴが無い。縮退時は題名の文字だけのカード
+    ShowCommon(false, title, cfg.version, std::string(), title, false, &cfg);
+}
+double GameSplashFirstFrameProcessMs() { return S().firstFrameProcessMs.load(); }
+bool GameSplashTestNoShow() { return S().testNoShow.load(); }
+double GameSplashProcessAgeMs() { return ProcessAgeMs(); }
+bool GameSplashTipShown() { return S().tipShown.load(); }
+double GameSplashShowCalledProcessMs() { return S().showCalledProcessMs.load(); }
+bool GameSplashSoundRequested() { G& g = S(); std::lock_guard<std::mutex> lk(g.mu); return g.playSound; }
 void RequestSplashSkip() { S().skipReq.store(true); }
+
+// ---- 窓をまたぐ引き継ぎ（W2 BD-B5）
+void SetHandoffTarget(const HandoffTarget& t) { TargetCellRef().Store(t); }   // ロックなしの 1 書き込み（seqlock）。メインスレッド専用（ライターは 1 つ）
+HandoffState PollHandoff()
+{
+    HandoffState s;
+    s.phase = gHandoffPhase.load(std::memory_order_acquire);
+    s.tOverlapQpcSec = gHandoffOverlapQpcSec.load(std::memory_order_acquire);
+    return s;
+}
+namespace handoff
+{
+HandoffStats GetHandoffStats()
+{
+    std::lock_guard<std::mutex> lk(gHandoffStatsMu);
+    return gHandoffStats;
+}
+}
 // 起動音のモード（W2-BD-B4）。保存先は editor_state.json（他のキーは保つ）。起動画面は表示のたびに読む。
 StartupSoundMode GetStartupSoundMode() { return ReadStartupSoundMode(); }
 void SetStartupSoundMode(StartupSoundMode m) { WriteStartupSoundMode(m); }
+// 絵の質（W2 BD-B8）。Get は実効の値（コマンドライン・環境変数の上書きを含む）。Set は設定ファイルへ保存（次の起動から効く）。
+SplashStyle GetSplashStyle() { return EffectiveSplashStyle(); }
+void SetSplashStyle(SplashStyle s) { WriteSavedSplashStyle(s); }
 TitleBlockSnapshot GetTitleBlockSnapshotForTest()
 {
     std::lock_guard<std::mutex> lk(gTitleBlockMu);
@@ -1060,7 +1446,9 @@ void SplashScreen::SetStage(sp::Stage stage, const std::string& labelUtf8)
     std::lock_guard<std::mutex> lk(g.mu);
     const int before = g.tracker.CurrentStageIndex();
     if (!g.tracker.Begin(stage, t)) return;   // 計画に無い段階/逆戻りは無視（文言も触らない）
-    g.status = sp::Utf8ToWide(labelUtf8.empty() ? std::string(sp::StageLabelUtf8(stage)) : labelUtf8);
+    std::string label = labelUtf8;
+    if (label.empty() && g.gameMode.load()) label = sp::GameStageLabelUtf8(stage);   // 配布ゲームは「エディタ」を出さない文言
+    g.status = sp::Utf8ToWide(label.empty() ? std::string(sp::StageLabelUtf8(stage)) : label);
     g.curStage.store(static_cast<int>(stage));
     g.manualStep = false;
     if (g.tracker.CurrentStageIndex() != before)
@@ -1123,7 +1511,9 @@ void SplashScreen::Finish(std::function<void()> showMainWindow)
         startup = !g.projectMode;
     }
     if (g.finishAt.load() < 0.0) g.finishAt.store(t);   // 二重呼び出しでは最初の時刻を保つ
-    if (startup) SaveStartupMs(t * 1000.0);             // 次回の起動音の同期に使う（EMA）
+    if (startup && !g.gameMode.load()) SaveStartupMs(t * 1000.0);   // 次回の起動音の同期に使う（EMA）。配布ゲームはエディタの記録を書かない
+    // 配布ゲーム: 起動の完了を待つ間に演出のイントロを見せ切る必要はない。ロックへ飛ばして最短で退場する（速い 2 回目以降の起動を待たせない）
+    if (g.gameMode.load()) g.skipReq.store(true);
     char buf[64];
     std::snprintf(buf, sizeof(buf), "finish @ %.0f ms", t * 1000.0);
     SplashDiag(buf);

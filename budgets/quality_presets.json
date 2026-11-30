@@ -374,6 +374,15 @@
         "volumetricFog.version": 2,
         "contactShadow.mode": 1
       },
+      "dlssUnavailableFallback": {
+        "_note": "W2 RQ-M4（EXEC_W2 §2.12 / §2.17、オーナー確認 O6）。Epic で DLSS が使えないときの縮退先の候補 = TAAU（内部解像度 0.67、RCAS あり、TAA v2 の quality=1）。決定 2（DLSS の無い PC の Epic）はゲートで FSR 3.1.6 との比較表（予算内かつ画質が同等以上なら TAAU）を見てメインが裁定するまでの記録で、既定にはまだしない。それまでの実装の縮退は QualityPresetPlan.h のまま（taaNative 列、無ければ taau 列）。予算は upscalerColumns.taau の列（expectedTotalMs.taau）。記録の正で、生成器はまだ出力しない",
+        "status": "candidate",
+        "decision": "W2 の決定 2（O6）。ゲートで裁定",
+        "column": "taau",
+        "renderScale": 0.67,
+        "sharpen": "rcas",
+        "taa.v2.quality": 1
+      },
       "expectedTotalMs": {
         "dlss": 15.4,
         "taau": 14.95

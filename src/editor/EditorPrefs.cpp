@@ -74,6 +74,20 @@ void Tick()                                                       { S().Tick(); 
 void FlushNow()                                                   { S().Flush(); }
 void SetWriteEnabled(bool on)                                     { S().SetWriteEnabled(on); }
 
+// W2-BD-B6: UI 効果音（キーは sfx.mode / sfx.avSyncDelayMs。範囲外・未知は既定へ丸める）
+int GetSfxMode()
+{
+    const int v = S().GetInt("sfx.mode", 1);
+    return (v < 0 || v > 3) ? 1 : v;
+}
+void SetSfxMode(int mode) { S().SetInt("sfx.mode", (mode < 0 || mode > 3) ? 1 : mode); }
+int GetSfxAvSyncDelayMs()
+{
+    const int v = S().GetInt("sfx.avSyncDelayMs", 25);
+    return v < 0 ? 0 : (v > 60 ? 60 : v);
+}
+void SetSfxAvSyncDelayMs(int ms) { S().SetInt("sfx.avSyncDelayMs", ms < 0 ? 0 : (ms > 60 ? 60 : ms)); }
+
 void SetPathForTests(const std::string& utf8Path)
 {
     g_testPath = utf8Path;

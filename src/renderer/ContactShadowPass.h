@@ -29,9 +29,14 @@ struct ContactLocalLight
 // 構造は SSAOPass と同じ（専用 RootSignature / PSO / RT / パラメータ CB を自己完結で保持）。
 // SSAO と違いブラーは掛けない（接地の細い影が潰れるため。ディザは PS 側の
 // interleaved gradient noise で散らしてある）。
+class ScreenSpaceShadowPass;
+
 class ContactShadowPass
 {
 public:
+    ContactShadowPass();
+    ~ContactShadowPass();
+
     void Initialize(GraphicsDevice& device, DescriptorHeap* rtvHeap, DescriptorHeap* srvHeap,
                     u32 width, u32 height, const std::wstring& shaderDir);
 
@@ -58,7 +63,12 @@ public:
 
     bool IsReady() const { return m_pso != nullptr; }
 
+    // W2-C4: mode == 1（LS-03 波面方式）の本体。Generate は mode 1 のとき入力を預けるだけで何も描かず
+    // kInvalidIndex を返す（呼び出し側は白ダミーへ縮退）。描くのは AppAccess::ScreenSpaceShadowRun。
+    ScreenSpaceShadowPass* Sss() const { return m_sss.get(); }
+
 private:
+    std::unique_ptr<ScreenSpaceShadowPass> m_sss;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rootSig;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_pso;
     std::unique_ptr<RenderTarget>   m_rt;       // RGBA8_UNORM（1=遮蔽なし。R=太陽 / GBA=ローカル光）

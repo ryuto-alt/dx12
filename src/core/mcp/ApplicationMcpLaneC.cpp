@@ -11,6 +11,13 @@
 #include "renderer/atmosphere/IblRebakePolicy.h"
 #include "renderer/QualityPreset.h"
 #include "renderer/QualityPresetPlan.h"
+#include "renderer/CsmStaticCache.h"        // W2-C5
+#include "renderer/EpicCsm.h"               // W2-C6
+#include "renderer/ClusterTableLayout.h"
+#include "renderer/ClusteredLightCulling.h"
+#include "graphics/RenderBackendExt.h"
+#include "graphics/GpuMarker.h"
+#include "graphics/GpuTimer.h"
 
 #include <chrono>
 
@@ -55,7 +62,9 @@ nlohmann::json QualityPlanJson(const QualityPlan& p, bool matchesScene)
     j["upscaler"]    = UpscalerName(p.upscaler);
     if (p.upscaler == QualityUpscaler::Dlss) j["dlssQuality"] = upscale::QualityName(upscale::ClampQuality(p.dlssQuality));
     j["shadingRevision"] = p.shadingRevision;
+    if (p.keepShadingRevision) j["keepShadingRevision"] = true;   // W2-C6: High はシーンの値を保つ（他のプリセットは従来の返り値のまま）
     j["shadows"]     = { {"pcss", p.pcss}, {"dynamicCsm", p.epicDynamicCsm}, {"rtSun", p.rtShadow}, {"contact", p.contactShadow} };
+    if (p.staticCacheMode != 0) j["shadows"]["staticCacheMode"] = p.staticCacheMode;   // W2-C6: 0 のプリセットは従来の返り値のまま
     j["gi"]          = { {"ddgi", p.ddgi}, {"ssgi", p.ssgi}, {"ssao", p.ssao} };
     j["reflections"] = { {"ssr", p.ssr}, {"rt", p.rtReflect}, {"rtHalfRes", p.rtReflectHalfRes} };
     if (p.setRenderScale) j["renderScale"] = p.renderScale;
@@ -281,8 +290,238 @@ void Append(Application& app, nlohmann::json& reply)
 } // namespace mcpibl
 
 // ---- W2-C1: W2 の口の空の定義（本体は後の項目が入れる。空の間は何も記録せず、perf_stats の返り値も 1 バイトも変わらない）----
-// C5: 静的 CSM 層の毎フレームの更新。
-void AppAccess::CsmStaticCacheTick(Application&) {}
+// C5: 静的 CSM 層。
+//   Tick（フレーム外）: staticCacheMode / 解像度に合わせて層を作る・捨てる。D16 の動的 CSM の PSO（W1-C6 の Epic 構成）が使える間だけ作る。
+//   Record（フレーム内）: 描き直す片を CsmStaticCache が決め、ここが RenderDepthOnlyScene で描く。静的層を書くのはこの 2 か所だけ。
+namespace
+{
+// slot11 の t49 を、全フレームのテーブルへ書く（res = null なら HLSL の宣言と同じ型のヌル SRV に戻す）。
+// 呼ぶ側は GPU が止まっている（WaitIdle の後）こと。作成時と解放時だけ。毎フレーム録画の途中では書かない（静的な記述子のテーブルの規則）。
+void WriteCsmStaticT49(ClusteredLightCulling* cl, DescriptorHeap* heap, ID3D12Device* dev, ID3D12Resource* res)
+{
+    if (!cl || !cl->IsReady() || !heap || !dev) return;
+    constexpr u32 off = ClusterTableOffsetOf(49);
+    for (u32 f = 0; f < ClusteredLightCulling::kFrameCount; ++f)
+    {
+        const u32 block = cl->GetSrvTableIndex(f);
+        if (block == DescriptorHeap::kInvalidIndex) continue;
+        const D3D12_CPU_DESCRIPTOR_HANDLE dst = heap->GetCpuHandle(block + off);
+        if (!res) { ClusteredLightCulling::WriteDummySrv(dev, ClusterDummyKindAt(off), dst); continue; }
+        D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+        sv.Format = DXGI_FORMAT_R16_UNORM;
+        sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+        sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        sv.Texture2DArray.MipLevels = 1;
+        sv.Texture2DArray.ArraySize = csmcache::kCascades;
+        dev->CreateShaderResourceView(res, &sv, dst);
+    }
+}
+bool g_csmT49Written = false;   // t49 が実体を指している間 true
+}
+
+void AppAccess::CsmStaticCacheTick(Application& app)
+{
+    if (!app.m_scene || !app.m_graphicsDevice || !app.m_srvHeap || !app.m_commandQueue) return;
+    CsmStaticCache* cache = (app.m_backendExt && app.m_backendExt->csmCache) ? app.m_backendExt->csmCache.get() : nullptr;
+    const auto writeT49 = [&app](ID3D12Resource* r)
+    {
+        WriteCsmStaticT49(app.m_clusteredLighting.get(), app.m_srvHeap.get(), app.m_graphicsDevice->GetDevice(), r);
+    };
+    const ShadowPcssSettings& pc = app.m_scene->GetShadowPcssSettings();
+    const bool epicOk = app.m_backendExt && app.m_backendExt->epicCsm.active && app.m_backendExt->epicCsm.psosValid;
+    const u32 wantMode = (pc.staticCacheMode != 0 && epicOk && app.m_scene->GetShadowsEnabled()) ? pc.staticCacheMode : 0u;
+    const u32 wantRes  = csmcache::EffectiveRes(wantMode, pc.staticCacheRes);
+    if (wantMode == 0)
+    {
+        if (cache && cache->Created())
+        {
+            app.m_commandQueue->WaitIdle();
+            writeT49(nullptr);   // 解放の前にヌルへ戻す（解放済みのリソースを指す記述子を残さない）
+            g_csmT49Written = false;
+            cache->Release(app.m_srvHeap.get());
+            Logger::Info("CSM 静的層: 解放");
+        }
+        return;   // 既定（mode 0 かつ未作成）はここで何もしない
+    }
+    if (cache && cache->Created() && cache->Mode() == wantMode && cache->Res() == wantRes)
+    {
+        // クラスタのテーブルが後から用意された場合の取りこぼし
+        if (!g_csmT49Written && app.m_clusteredLighting && app.m_clusteredLighting->IsReady())
+        {
+            app.m_commandQueue->WaitIdle();
+            writeT49(cache->Resource());
+            g_csmT49Written = true;
+        }
+        return;
+    }
+    app.m_commandQueue->WaitIdle();   // 差し替える前に、前のフレームが読み終わっていること
+    if (g_csmT49Written) { writeT49(nullptr); g_csmT49Written = false; }   // 作り直す前にヌルへ戻す
+    if (!app.m_backendExt->csmCache) app.m_backendExt->csmCache.reset(new CsmStaticCache());
+    if (app.m_backendExt->csmCache->Create(app.m_graphicsDevice->GetDevice(), app.m_srvHeap.get(), wantMode, wantRes) &&
+        app.m_clusteredLighting && app.m_clusteredLighting->IsReady())
+    {
+        writeT49(app.m_backendExt->csmCache->Resource());
+        g_csmT49Written = true;
+    }
+}
+
+namespace
+{
+u64 Fnv(u64 h, const void* p, size_t n)
+{
+    const auto* b = static_cast<const unsigned char*>(p);
+    for (size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ull; }
+    return h;
+}
+}
+
+void AppAccess::CsmStaticCacheRecord(Application& app, ID3D12GraphicsCommandList* cmd, u32 frameIndex, const DirectX::XMFLOAT3& lightDir,
+                                     const DirectX::XMFLOAT4X4& view, const DirectX::XMFLOAT3& camPos, f32 camNear)
+{
+    using namespace DirectX;
+    CsmStaticCache* cache = (app.m_backendExt && app.m_backendExt->csmCache) ? app.m_backendExt->csmCache.get() : nullptr;
+    if (!cache || !cache->Created() || !app.m_scene) return;
+    EpicCsmState& epic = app.m_backendExt->epicCsm;
+    if (!epic.active || !epic.psosValid || !epic.stat) return;
+
+    static u32 s_frame = 0;
+    const u32 frame = ++s_frame;
+    const ShadowPcssSettings& pc = app.m_scene->GetShadowPcssSettings();
+    const bool sunContinuous = app.m_scene->GetAtmosphereSettings().sunMode == 1;
+    cache->BeginFrame(frame, app.m_sceneGeneration, lightDir, sunContinuous, camPos, pc.staticCacheDebugFreeze);
+
+    // 各動的カスケードの球（中心 = カメラ軸上の区間の中央、半径 = ComputeCascades の値）
+    const XMFLOAT3 fwd{view._13, view._23, view._33};
+    f32 prevFar = camNear;
+    for (u32 c = 0; c < csmcache::kCascades; ++c)
+    {
+        const f32 farD = app.m_cascadeSplitsView[c];
+        if (app.m_cascadeRadius[c] > 0.0f && farD < 1e8f)
+        {
+            const f32 mid = 0.5f * (prevFar + farD);
+            cache->SetCascade(c, {camPos.x + fwd.x * mid, camPos.y + fwd.y * mid, camPos.z + fwd.z * mid}, app.m_cascadeRadius[c]);
+        }
+        prevFar = farD;
+    }
+
+    // 描画物 → 静的層の候補（静的な不透明・スキンドでない・動いていない）
+    static std::vector<CsmStaticCache::ItemIn> items;
+    static std::vector<u8> flags;
+    items.resize(app.m_drawItems.size());
+    for (size_t i = 0; i < app.m_drawItems.size(); ++i)
+    {
+        const DrawItem& d = app.m_drawItems[i];
+        CsmStaticCache::ItemIn& o = items[i];
+        o.eligible = d.renderer && d.renderer->castShadows && d.alphaClass != 2u && !d.vg && !d.hasNodeAnim && !d.rtDynamic
+                  && IsRaytracedItem(d, /*skinnedInTlas*/ false);
+        if (!o.eligible) { o.key = 0; continue; }
+        u64 k = Fnv(1469598103934665603ull, &d.e, sizeof(d.e));
+        k = Fnv(k, &d.guid, sizeof(d.guid));
+        k = Fnv(k, &d.instanceIndex, sizeof(d.instanceIndex));
+        o.key = k;
+        o.worldHash = Fnv(1469598103934665603ull, &d.world, sizeof(d.world));
+        o.center = d.center; o.radius = d.radius;
+    }
+    // GPU インスタンス群（境界が分からない）: 内容が変わったら静的層を作り直す
+    //   moved は「前フレームから」だけなので、更新が描画より遅い群で true / false が交互になる。個々の物と同じ 120 フレームの
+    //   ヒステリシス（CsmStaticCache::UpdateGroups）を通し、静的な群の集合が変わったときだけ全面を作り直す。
+    static std::vector<CsmStaticCache::GroupIn> groupsIn;
+    static std::vector<u8> groupFlags;
+    groupsIn.resize(app.m_gpuInst.frame.size());
+    for (size_t i = 0; i < app.m_gpuInst.frame.size(); ++i)
+    {
+        const GpuInstFrameGroup& g = app.m_gpuInst.frame[i];
+        CsmStaticCache::GroupIn& o = groupsIn[i];
+        o.key = Fnv(Fnv(1469598103934665603ull, &g.e, sizeof(g.e)), &g.guid, sizeof(g.guid));
+        u64 h = Fnv(1469598103934665603ull, &g.guid, sizeof(g.guid));
+        h = Fnv(h, &g.count, sizeof(g.count));
+        h = Fnv(h, &g.groupWorld, sizeof(g.groupWorld));
+        const void* sp = g.set.get();
+        o.contentHash = Fnv(h, &sp, sizeof(sp));
+        o.moved = g.moved;
+    }
+    const bool groupChanged = cache->UpdateGroups(frame, groupsIn, groupFlags);
+    cache->UpdateItems(frame, items, flags, groupChanged);
+
+    static std::vector<CsmStaticCache::Work> work;
+    cache->CollectWork(frame, work);
+    D3D12_GPU_DESCRIPTOR_HANDLE srvGpu{};
+    if (cache->SrvIndex() != 0xFFFFFFFFu) srvGpu = app.m_srvHeap->GetGpuHandle(cache->SrvIndex());
+
+    if (!work.empty())
+    {
+        GpuMarker::Begin(cmd, app.m_gpuTimer.get(), GpuTimer::ShadowCsm);   // 静的層の描き直しは ShadowCsm の葉に入れる（新しいスコープは作らない）
+        app.m_commandList->SetDescriptorHeap(app.m_srvHeap->GetHeap());
+        app.m_commandList->SetRootSignature(*app.m_rootSignature);
+        app.m_commandList->TransitionResource(cache->Resource(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        const Application::DepthMaskPsos maskPsos{epic.maskStat.get(), epic.maskInst.get(), epic.maskSkin.get()};
+        const u32 res = cache->Res();
+        const u32 drawsBefore = app.m_statDraws;
+        auto* savedBucket = app.m_passBucket;
+        app.m_passBucket = &app.m_passShadow;
+        for (const CsmStaticCache::Work& w : work)
+        {
+            D3D12_VIEWPORT vp{};
+            vp.Width = static_cast<f32>(res); vp.Height = static_cast<f32>(res); vp.MaxDepth = 1.0f;
+            const D3D12_RECT rc{static_cast<LONG>(w.piece.px.x0), static_cast<LONG>(w.piece.px.y0), static_cast<LONG>(w.piece.px.x1), static_cast<LONG>(w.piece.px.y1)};
+            cmd->RSSetViewports(1, &vp);
+            cmd->RSSetScissorRects(1, &rc);
+            const D3D12_CPU_DESCRIPTOR_HANDLE dsv = cache->Dsv(w.cascade);
+            cmd->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 1, &rc);   // 片の矩形だけ消す（帯の外の深度は壊さない）
+            cmd->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
+            auto& ov = cache->Override();
+            ov.filter = CsmStaticCache::PassOverride::Filter::StaticOnly;
+            ov.hasCull = true;
+            ov.cullViewProj = w.cullViewProj;
+            app.RenderDepthOnlyScene(XMLoadFloat4x4(&w.viewProj), *epic.stat, *epic.skin, /*updateSkinning*/ false, frameIndex, /*lodBias*/ 1,
+                                     epic.inst.get(), /*prepass*/ nullptr, /*skipRtCovered*/ false, w.texel, &maskPsos);
+            ov = CsmStaticCache::PassOverride{};
+        }
+        app.m_passBucket = savedBucket;
+        cache->MutableStats().lastFrameStaticDraws = app.m_statDraws - drawsBefore;
+        app.m_commandList->TransitionResource(cache->Resource(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        GpuMarker::End(cmd, app.m_gpuTimer.get(), GpuTimer::ShadowCsm);
+    }
+    cache->RefreshView(srvGpu);
+    // t49 は作成時 / 解放時に CsmStaticCacheTick が全フレームのテーブルへ書く（録画中のテーブルは書き換えない）
+}
+
+nlohmann::json AppAccess::CsmStaticCacheStats(const Application& app)
+{
+    nlohmann::json j = nlohmann::json::object();
+    const CsmStaticCache* c = (app.m_backendExt && app.m_backendExt->csmCache) ? app.m_backendExt->csmCache.get() : nullptr;
+    j["active"] = c && c->Created();
+    if (!c || !c->Created()) return j;
+    const auto& s = c->GetStats();
+    j["mode"] = c->Mode();
+    j["res"] = c->Res();
+    j["bytes"] = c->Bytes();
+    // W2-C6: 影の VRAM の合計（動的 CSM + 静的層）。High（2048 D16 x3 + 4096 D16 x3）= 120MiB が目標（旧経路 64MiB）。
+    const bool epicOn = app.m_backendExt && app.m_backendExt->epicCsm.active;
+    j["dynamicBytes"] = epiccsm::MapBytes(epicOn, app.m_shadowMapSize);
+    j["totalShadowBytes"] = epiccsm::MapBytes(epicOn, app.m_shadowMapSize) + c->Bytes();
+    j["validMask"] = c->ValidMask();
+    j["fullRedraws"] = s.fullRedraws;
+    j["stripUpdates"] = s.stripUpdates;
+    j["dirtyUpdates"] = s.dirtyUpdates;
+    j["bandTexels"] = s.bandTexels;       // 帯・矩形で描き直した画素の累計
+    j["staticItems"] = s.staticItems;
+    j["eligibleItems"] = s.eligibleItems;
+    j["lastFramePieces"] = s.lastFramePieces;
+    j["lastFrameTexels"] = s.lastFrameTexels;
+    j["lastFrameStaticDraws"] = s.lastFrameStaticDraws;
+    j["rollingRefreshes"] = s.rollingRefreshes;
+    j["lastInvalidate"] = csmcache::InvalidateName(s.lastInvalidate);
+    nlohmann::json inv = nlohmann::json::object();
+    for (size_t i = 1; i < static_cast<size_t>(csmcache::Invalidate::Count); ++i)
+        inv[csmcache::InvalidateName(static_cast<csmcache::Invalidate>(i))] = s.invalidations[i];
+    j["invalidations"] = inv;
+    nlohmann::json cas = nlohmann::json::array();
+    for (u32 k = 0; k < csmcache::kCascades; ++k)
+        cas.push_back({{"valid", c->CascadeValid(k)}, {"originX", c->Origin(k).x}, {"originY", c->Origin(k).y}, {"texelMeters", c->Texel(k)}});
+    j["cascades"] = cas;
+    return j;
+}
 // perf_stats に C / CF の欄を足す口（ApplicationMcpEditor.cpp の perf_stats の本体の末尾から呼ぶ）。
 void AppAccess::AppendPerfStatsLaneC(Application&, nlohmann::json&) {}
 
@@ -307,7 +546,7 @@ bool AppAccess::EditorGridOverlayActive(const Application&) { return false; }
 // CF（W2 の副レーン）の MCP / AppAccess の定義はここへ足す（lane-C の外・兄弟。入れ子にしない）。
 // C1 の空の定義（本体は CF の項目が入れる）。
 // C4: 波面方式の画面空間影（RT の画面パスの直後に C1b の RQ-C17 が呼ぶ）。
-void AppAccess::ScreenSpaceShadowRun(Application&, ID3D12GraphicsCommandList*, u32) {}
+// W2-C4: AppAccess::ScreenSpaceShadowRun の本体は core/ApplicationScreenShadow.cpp（C の所有ファイルへ include を足さないため、ここには置かない）。
 // W2-CF3: 本体は graphics/VramBudget.cpp（C の所有ファイルへ include を足さないため、ここは宣言だけ）。
 nlohmann::json VramBudgetReport();
 // W2-CF5: get/set_frame_latency の返り値（waitable swapchain の最大遅延 N と、待ち / Present の統計）。

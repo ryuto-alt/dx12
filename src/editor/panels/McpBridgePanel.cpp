@@ -108,7 +108,7 @@ void McpBridgePanel::Render(McpBridge& bridge, EditorContext& ctx)
         ImGui::EndDisabled();
         ImGui::TextUnformatted(mcpinst::McpInstaller::StepLabel(snap.step));
         if (snap.progress > 0.0f && snap.progress < 1.0f)
-            ImGui::ProgressBar(snap.progress, ImVec2(-FLT_MIN, 0));
+            ui::ProgressBar("##mcpInstall", snap.progress);
     }
     else
     {

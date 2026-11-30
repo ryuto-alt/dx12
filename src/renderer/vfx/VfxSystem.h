@@ -21,6 +21,8 @@
 #include "core/Types.h"
 #include "renderer/RenderStageHooks.h"
 #include "renderer/vfx/VfxAsset.h"
+#include "renderer/vfx/VfxSort.h"
+#include "renderer/vfx/VfxSortGpu.h"
 #include "renderer/vfx/VfxSpawnMath.h"
 
 namespace dx12e
@@ -113,7 +115,11 @@ private:
     struct Work { Instance* in = nullptr; bool clear = false; std::vector<PendingStep> steps; };
     void BeginCompute(StageCtx& ctx);
     // 主ビューの深度・行列をシミュレーションへ渡す（SimViewCB。b1）。work が空なら呼ばない。深度を読むなら RequireDepth で DEPTH_READ を含む状態にする
-    void UploadSimView(StageCtx& ctx);
+    void UploadSimView(StageCtx& ctx, bool withDepth = true);
+    // ---- グローバルソート（W2-D2）----
+    bool CreateSortResources(ID3D12Device* dev);
+    void RecordSort(StageCtx& ctx, bool simViewReady);          // Update（主ビュー）: キー列の作成と並べ替え。VfxSim のスコープの中
+    void DrawSorted(StageCtx& ctx, bool hasDepth, u32 depthIdx);   // Draw（主ビュー）: ソート済みの 1 回の描画
     // vfx_probe: 全インスタンスの範囲を読み戻しへ積む / 数フレーム後に取り出す
     void RecordProbeCopy(ID3D12GraphicsCommandList* cmd);
     void PollProbe();
@@ -156,6 +162,22 @@ private:
     D3D12_RESOURCE_STATES m_statsState = D3D12_RESOURCE_STATE_COMMON;
     u64   m_vram = 0;
     bool  m_computeBound = false;
+
+    // ---- ソート（W2-D2）----
+    bool m_sortAvail = false;                      // パイプライン / バッファが揃っている（無ければ従来の経路だけ）
+    Microsoft::WRL::ComPtr<ID3D12RootSignature> m_sortRS, m_sortedDrawRS;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoSort[kSortPsoCount], m_psoSorted, m_psoSortedDepth;
+    Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_drawSig;
+    Microsoft::WRL::ComPtr<ID3D12Resource> m_sortKeys, m_sortMeta, m_sortInstUpload, m_drawInstUpload;   // キー（64k x 8B）、件数と DRAW の引数、表（3 本のリング）
+    u8*   m_sortInstMapped = nullptr;
+    u8*   m_drawInstMapped = nullptr;
+    u32   m_sortRing = 0;
+    u32   m_sortSlot = 0;                          // 今フレームの Update が使ったリングの枠（Draw が同じ枠の表を作る）
+    D3D12_RESOURCE_STATES m_keysState = D3D12_RESOURCE_STATE_COMMON, m_metaState = D3D12_RESOURCE_STATE_COMMON;
+    bool  m_sortRecorded = false;                  // Update が今フレームのキー列を作った（Draw が主ビューで 1 回だけ消費する）
+    std::vector<u64> m_sortedKeys;                 // ソート済みのインスタンス（m_instances の鍵。instIdx の順）
+    u32   m_sortN = 0, m_sortOverflow = 0;         // 今の並べる件数、従来の経路へ回したインスタンスの数
+    bool  m_sortOverflowWarned = false;
 
     // ---- CPU ----
     std::map<std::string, AssetEntry> m_assets;

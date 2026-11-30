@@ -60,12 +60,25 @@ console.log("[3] 雛形が本当に赤にする(合成: 例も searchHints も�
 console.log("[4] W1 の method に例・searchHints があり、例の引数がマニフェストの引数名に収まる");
 const W1_METHODS = ["vfx_place", "vfx_seek", "vfx_stats", "freeze_time", "frame_step", "get_quality_preset", "set_quality_preset", "new_scene", "screenshot", "screenshot_final"];
 const docOf = (n: string) => (catalog.docs as any[]).find((d) => d.method === n);
+// W2-NB-A1: エンジン側(W2-A13)が足した画像の縮小の引数。manifest.snapshot.json の作り直しは 14 日目に統合役がまとめて行う
+// (メインの決定 7)ので、それまでは「スナップショットに無くても例に書いてよい」引数として許す。作り直したら下の表を空にする
+// (作り直し後も表に残っていて、実在する引数があれば下の [4b] が赤にする)。
+const SNAPSHOT_PENDING: Record<string, string[]> = {
+  // W2 の最終の統合でスナップショットを作り直したので空(screenshot / screenshot_final の引数はスナップショットに入った)
+};
 for (const n of W1_METHODS) {
   const d = docOf(n);
-  const names = new Set<string>((manifest.methods.get(n)?.params ?? []).map((p: any) => p.name));
+  const names = new Set<string>([...(manifest.methods.get(n)?.params ?? []).map((p: any) => p.name), ...(SNAPSHOT_PENDING[n] ?? [])]);
   const badKeys = (d?.examples ?? []).flatMap((e: any) => Object.keys(e.args ?? {}).filter((k) => !names.has(k)));
   check(`${n}: 例が 1 件以上・引数名がマニフェストに実在・searchHints(日英)あり`,
     (d?.examples?.length ?? 0) >= 1 && badKeys.length === 0 && !!SEARCH_HINTS[n] && !!SEARCH_HINTS_EN[n], { n, badKeys, ex: d?.examples?.length });
+}
+{
+  const stale = Object.entries(SNAPSHOT_PENDING).flatMap(([n, ks]) => ks.filter((k) => manifest.methods.get(n)?.params.some((p: any) => p.name === k)).map((k) => `${n}.${k}`));
+  check("[4b] SNAPSHOT_PENDING にスナップショットへ入った引数が残っていない(作り直したら表から消す)", stale.length === 0, stale);
+  const ie = docOf("image_encode");
+  check("image_encode(W2-A13)の例が 1 件以上・searchHints(日英)あり(スナップショットに入る前でも)",
+    (!ie || ie.examples.length >= 1) && !!SEARCH_HINTS.image_encode && !!SEARCH_HINTS_EN.image_encode);
 }
 check("new_scene の例が profile:classic を示す", docOf("new_scene")?.examples?.some((e: any) => e.args?.profile === "classic"));
 check("set_quality_preset の例の注記が『C1 時点』のまま古くなっていない", !JSON.stringify(docOf("set_quality_preset")?.examples).includes("C1 時点"));

@@ -18,6 +18,7 @@
 #include "renderer/VolumetricFogSettings.h"
 #include "renderer/atmosphere/AtmosphereSettings.h"
 #include "scene/Scene.h"
+#include "scene/SunDiskQuery.h"   // W2-C9: 新規シーンの太陽へ SunDisk を付ける
 
 namespace dx12e
 {
@@ -202,8 +203,13 @@ inline void ApplyEpicSceneLook(Scene& s, const QualityPlan& plan, bool giNewAppl
 
     // W2-C1b（RQ-C19。EXEC §2.17「見える変化の表」の新規シーンの列）: W2 の V2 機能の既定の切り替え。
     //   どれも新規シーン（このプロファイル）だけ。既存シーンへは当てない（O7）。V2 の読み手（C4 / C7 / C10 / CF7 / BD）が入るまでは欄が立つだけで絵は変わらない。
-    //   太陽の円盤（SunDisk）は shadingRevision=2（計画が立てる）と ShadingSettings::sunDisk の既定（true）で効く。ssgi.temporalFix は C12 が入ってから足す。
-    s.GetContactShadowSettings().mode = 1;                 // LS-03（波面方式の画面空間影）
+    //   太陽の円盤: shadingRevision=2（計画が立てる）と ShadingSettings::sunDisk の既定（true）に加え、太陽へ SunDisk を付ける（下）。ssgi.temporalFix は C12 が入ってから足す。
+    {   // W2-C9: 太陽（最初の有効な DirectionalLight）に SunDisk（角直径 0.5357 度・半影と連動）。付けた太陽だけ円盤の鏡面になる
+        entt::registry& reg = s.GetRegistry();
+        const entt::entity sun = FindSunEntity(reg);
+        if (sun != entt::null && !reg.all_of<SunDisk>(sun)) reg.emplace<SunDisk>(sun);
+    }
+    s.GetContactShadowSettings().mode = 1;                // LS-03（波面方式の画面空間影）
     VolumetricFogSettings& vf = s.GetVolumetricFogSettings();
     vf.version         = 2;                                // LS-05（体積光 v2）
     vf.ambientMode     = 2;                                // 空 + DDGI

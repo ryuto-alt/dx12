@@ -1482,6 +1482,15 @@ void FillManifestChunk12(ManifestRows& o)
             P("temporalBlend", "number", false, nullptr, nullptr, nullptr, nullptr, "現フレームの比率(0.01..1)。既定 0.08。小さいほど滑らかだがゴーストが増える。"),
             P("extendBeyondRange", "bool", false, nullptr, nullptr, nullptr, nullptr, "distance より遠方を解析的な指数フォグで延長する。既定 true。切ると遠景に『フォグが止まる帯』が出る。"),
             P("debugMode", "int", false, nullptr, nullptr, nullptr, nullptr, "0=オフ / 1=散乱だけ / 2=透過率だけ / 3=froxel スライスの縞。保存されない検証用。"),
+            P("version", "int", false, nullptr, nullptr, nullptr, nullptr, "W2-C7: 1=従来 / 2=体積光 v2（注入と散乱を 1 パス・HG+Draine の位相関数・時間フィルタ・環境散乱）。2 は新しい .cso で、1 の絵は 1 ビットも変わらない。"),
+            P("sliceCount", "int", false, nullptr, nullptr, nullptr, nullptr, "v2 の froxel の奥行きの分割数(8..128)。Epic 128 / High 96 / それ以下 64。"),
+            P("ambientMode", "int", false, nullptr, nullptr, nullptr, nullptr, "v2 の環境散乱。0=手動(ambient) / 1=空キューブの SH L1 の等方成分 / 2=DDGI の 6 方向の平均(縁で空と混ぜる)。"),
+            P("cloudShadow", "bool", false, nullptr, nullptr, nullptr, nullptr, "v2: 雲の影マップをフォグの太陽へ掛ける(大気 + 雲の影が ON のとき)。"),
+            P("varianceClip", "bool", false, nullptr, nullptr, nullptr, nullptr, "v2: 時間再投影の履歴を 3x3x3 近傍の μ±1.25σ へクリップする(残像を減らす)。"),
+            P("stbnJitter", "bool", false, nullptr, nullptr, nullptr, nullptr, "v2: froxel の z のジッタを STBN(時空間ブルーノイズ)で、xy を R2 列で回す。"),
+            P("godRaysAuto", "bool", false, nullptr, nullptr, nullptr, nullptr, "v2: フォグが動いたフレームは画面空間のゴッドレイを止める(二重の光芒を避ける)。ポストの設定自体は変えない。"),
+            P("composeOrderV2", "bool", false, nullptr, nullptr, nullptr, nullptr, "v2: 合成順を 雲→AP→froxel にする(手前のフォグが雲に掛かる)。"),
+            P("dropletDiameterUm", "number", false, nullptr, nullptr, nullptr, nullptr, "v2: 水滴の直径[µm](1..100。位相関数は 5..50 へクランプ)。既定 20。HG + Draine の混合の係数を決める。"),
         })});
     o.push_back({"snap_to_ground", M("エンティティを直下の床/他メッシュの天面に置く(Editor 中でも動く)。既定は三角形単位の精密レイキャストで真下の【実際の面】に乗せる(斜面・階段・地形の起伏に追従)。",
         "snap to ground 接地(下の面に置く)",
@@ -1812,6 +1821,42 @@ void FillGeneratedManifestRows(ManifestRows& o)
         "none", "", {
             P("mode", "enum", true, "full|always|off", nullptr, nullptr, nullptr, "起動音のモード。"),
         })});
+    o.push_back({"editor_sfx_play", M("エディタの UI 効果音を 1 件要求し、判定（play / gainDb / delayMs / pitchCents / reason / slot）を返す。dryRun=true は状態を変えず「今なら」を返すだけ。--background / --headless ではデバイスを開かず Submit は 0 回（判定は editor_sfx_log に残る）。",
+        "editor sfx play ui sound cue 効果音 UI",
+        "editor", "", "", McpEffect::Runtime, "any", 8000, true, false,
+        "none", "", {
+            P("cue", "string", true, nullptr, nullptr, nullptr, nullptr, "キューの ID（play.start など 27 種）か列挙子名（PlayStart）。"),
+            P("dryRun", "bool", false, nullptr, nullptr, nullptr, "false", "true=判定だけ返して状態を変えない。"),
+        })});
+    o.push_back({"editor_sfx_log", M("UI 効果音の判定のログ（リング 512 件）。since より新しい seq の分を古い順に返す。各件は cue / mode / play / submitted / reason / gainDb など。読み取り専用。",
+        "editor sfx log ui sound 効果音 判定",
+        "editor", "", "", McpEffect::Read, "any", 8000, true, false,
+        "none", "", {
+            P("since", "number", false, nullptr, nullptr, nullptr, "0", "この seq より後だけ返す。"),
+        })});
+    o.push_back({"get_editor_sfx", M("UI 効果音のモード（off / subtle / standard / detailed）・音を遅らせる量 avSyncDelayMs・統計を返す。読み取り専用。",
+        "get editor sfx mode ui sound 効果音 モード",
+        "editor", "", "", McpEffect::Read, "any", 8000, true, false,
+        "none", "", {
+        })});
+    o.push_back({"set_editor_sfx", M("UI 効果音のモード（既定 subtle = 控えめ）と avSyncDelayMs（既定 25、0〜60）を保存して即反映する。",
+        "set editor sfx mode ui sound 効果音 モード",
+        "editor", "", "", McpEffect::WriteSetting, "any", 8000, true, false,
+        "none", "", {
+            P("mode", "enum", false, "off|subtle|standard|detailed", nullptr, nullptr, nullptr, "切 / 控えめ / 標準 / 詳細。"),
+            P("avSyncDelayMs", "number", false, nullptr, nullptr, nullptr, "25", "音を遅らせる量（ms）。0〜60。"),
+        })});
+    o.push_back({"get_splash_style", M("起動画面の絵の質(rich / standard)を返す。rich = 質感の上乗せ層(ベゼルのヘアラインの鏡面・カバーガラス・指針の影・刻印・層ごとの視差。既定) / standard = 従来の絵(質感の層を通らない)。--splash-style・UNO_SPLASH_STYLE があればそれが優先した実効の値。読み取り専用。",
+        "get splash style 起動画面 質感 rich standard",
+        "editor", "", "", McpEffect::Read, "any", 8000, true, false,
+        "none", "", {
+        })});
+    o.push_back({"set_splash_style", M("起動画面の絵の質(rich / standard)を保存する(エディタ状態ファイル %APPDATA%/DX12Engine/editor_state.json の splashStyle。他のキーは保つ)。次の起動から効く。",
+        "set splash style 起動画面 質感 rich standard 切替",
+        "editor", "", "", McpEffect::WriteSetting, "any", 8000, true, false,
+        "none", "", {
+            P("style", "enum", true, "rich|standard", nullptr, nullptr, nullptr, "起動画面の絵の質。"),
+        })});
     // ==== lane-B:bs end ====
     // ==== lane-C begin ====
     o.push_back({"get_quality_preset", M("現在の品質プリセット(low/medium/high/epic/cinematic)と、その予算(目標 fps・出力解像度・p95/p99・VFX の放出倍率と最大粒子数)を返す。plan(今の DXR / DLSS で入る構成と縮退)と、シーンが選択中のプリセットと一致しているか(matchesScene)も返す。読み取り専用。",
@@ -1840,12 +1885,17 @@ void FillGeneratedManifestRows(ManifestRows& o)
             P("dt", "number", false, nullptr, nullptr, nullptr, nullptr, "1 フレームあたりの秒（既定 1/60。0 より大きく 0.1 以下）。"),
             P("pinRender", "bool", false, nullptr, nullptr, nullptr, nullptr, "描画の時間依存も固定するか（既定: 凍結中なら今の設定、でなければ true）。"),
         })});
-    o.push_back({"get_shadow_csm", M("CSM の静的キャッシュの設定(staticCacheMode / staticCacheRes / receiverPlaneBias / staticCacheDebugFreeze)を返す。統計は C5 が足す。",
+    o.push_back({"get_shadow_csm", M("CSM の静的キャッシュの設定(staticCacheMode / staticCacheRes / receiverPlaneBias / staticCacheDebugFreeze)と統計(stats)を返す。",
         "get shadow csm CSM静的キャッシュ設定取得",
         "render", "render_setting", "shadow_csm", McpEffect::Read, "any", 8000, true, false,
         "none", "", {
         })});
-    o.push_back({"set_shadow_csm", M("CSM の静的キャッシュのフィールドを指定分だけ更新する(未指定は現状維持)。値の保存だけで、動作は C5 以降。",
+    o.push_back({"get_shadow_stats", M("CSM の静的層の統計を返す(モード・解像度・全面 / 帯 / 矩形の更新回数・描き直した画素数・無効化の理由・各カスケードの窓)。静的層が無いときは active=false。",
+        "get shadow stats CSM静的層統計",
+        "render", "render_setting", "shadow_csm", McpEffect::Read, "any", 8000, true, false,
+        "none", "", {
+        })});
+    o.push_back({"set_shadow_csm", M("CSM の静的キャッシュのフィールドを指定分だけ更新する(未指定は現状維持)。staticCacheMode は Epic の動的 CSM(epicDynamicCsm)が有効なときだけ静的層を作る。",
         "set shadow csm CSM静的キャッシュ設定変更",
         "render", "render_setting", "shadow_csm", McpEffect::WriteSetting, "any", 8000, true, false,
         "none", "", {

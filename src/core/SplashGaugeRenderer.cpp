@@ -20,6 +20,10 @@
 #include "core/SplashDiag.h"
 #include "core/SplashInfoText.h"
 #include "core/SplashFonts.h"
+#include "core/SplashHandoff.h"
+#include "core/SplashMaterialLayer.h"
+
+#include <filesystem>
 
 #pragma comment(lib, "d2d1.lib")
 #pragma comment(lib, "d3d11.lib")
@@ -84,6 +88,7 @@ struct GaugeRenderer::Impl
     ComPtr<ID2D1Bitmap1> layerBg, layerGrid, layerDial, layerUi;
     bool layersDirty = true;
     std::uint64_t uiKey = 0;     // 静的な UI の層の作り直しの鍵
+    GaugeColors pal = kGaugeColors;   // 今の色。既定はトークンのまま。配布ゲーム（SplashInfo::hasAccent）だけが accent を差し替える（W2-GR1）
 
     // 書体
     SplashFontSet fonts;                       // メモリから読んだ Uno Splash Mono + システムのフォールバック（BD10）
@@ -145,7 +150,21 @@ struct GaugeRenderer::Impl
     void DrawUiDynamic(const GaugeFrame& f, const GaugeReveal& rv, const SplashInfo& info);
     void DrawLayer(ID2D1Bitmap1* bmp, double opacity);
     bool Render(const GaugeFrame& f, const SplashInfo& info);
+    bool RenderFlight(const GaugeFrame& f, float offX, float offY);
     int trailLimit = gauge::kTrailMaxLines;
+
+    // ---- 「リッチ」の質感の層（W2 BD-B8）。rich が false の間は、下のメンバに 1 度も触れない（「標準」はビット一致）。
+    bool rich = false;
+    bool hdrSpec = false;                  // FP16（BD-B3）: 鏡面は 8bit へ描かず、DrawHdrSpecular が scRGB へ足す
+    float hdrPeak = 1.0f;                  // 鏡面の上限（scRGB。min(MaxLuminance, 300nit) / 80）
+    material::MaterialLayer mat;
+    std::wstring materialDir;
+    D2D1_MATRIX_3X2_F dialXf = D2D1::Matrix3x2F::Identity();    // 文字盤（目盛り・数字・軌跡）の変換 = Scale(Sc) + 視差
+    D2D1_MATRIX_3X2_F handsXf = D2D1::Matrix3x2F::Identity();   // 指針・ハブ・残像の変換
+    float curAz = 0.f, curHeight = 1.f;
+    float handsOffX = 0.f, handsOffY = 0.f;                     // 物理 px
+    float lastAz = 0.f, lastBezelOp = 0.f, lastEngraveOp = 0.f, lastDialOffX = 0.f, lastDialOffY = 0.f;
+    void BuildMaterial();
 };
 
 static std::uint64_t HashStr(std::uint64_t h, const std::wstring& s)
@@ -342,7 +361,7 @@ bool GaugeRenderer::Impl::BakeLayer(ComPtr<ID2D1Bitmap1>& bmp, const std::functi
 void GaugeRenderer::Impl::DrawBg()
 {
     const GaugeGeo& g = G();
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     dc->Clear(Col(c.groove));
     auto radial = [&](D2D1_POINT_2F center, float rx, float ry, const D2D1_GRADIENT_STOP* st, UINT n, ComPtr<ID2D1RadialGradientBrush>& out) {
         ComPtr<ID2D1GradientStopCollection> gs;
@@ -362,7 +381,7 @@ void GaugeRenderer::Impl::DrawBg()
 void GaugeRenderer::Impl::DrawGrid()
 {
     const GaugeGeo& g = G();
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     const float in = L::kFrameInset;
     if (g.grid)
     {
@@ -377,7 +396,7 @@ void GaugeRenderer::Impl::DrawGrid()
 void GaugeRenderer::Impl::DrawDialStatic()
 {
     const GaugeGeo& g = G();
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     const D2D1_POINT_2F ctr = D2D1::Point2F(g.dcx, g.dcy);
     solid->SetColor(Col(c.borderStrong));
     dc->DrawEllipse(D2D1::Ellipse(ctr, g.rBezel, g.rBezel), solid.Get(), 2.f);
@@ -430,7 +449,7 @@ void GaugeRenderer::Impl::ComputeCells(const SplashInfo&)
 void GaugeRenderer::Impl::DrawUiStatic(const SplashInfo& info)
 {
     const GaugeGeo& g = G();
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     const float k = g.k;
     const float colX = L::kColX * k;
     const float colW = L::kColW * k;
@@ -440,9 +459,10 @@ void GaugeRenderer::Impl::DrawUiStatic(const SplashInfo& info)
         const float y = L::kEyebrowTop * k;
         Line(colX, y + 8.5f, colX + 28.f, y + 8.5f, c.t3, 1.0, 1.f);
         std::wstring eb = info.projectMode ? (info.isNew ? L"新規プロジェクト" : L"プロジェクト") : L"DX12 リアルタイムエンジン · エディタ";
+        if (info.gameMode) eb = L"起動中";   // 配布ゲーム: エンジン名・「エディタ」は出さない（W2-GR1）
         Text(eb, Ts(13.f, 0.12f, 12.f), colX + 42.f, y, c.t3, 1.0);
     }
-    if (!info.projectMode)
+    if (!info.projectMode && !info.gameMode)
     {
         // ワードマーク（キャップ 60。1 色 t1）
         const float cap = L::kWordmarkCap * k;
@@ -509,7 +529,7 @@ bool GaugeRenderer::Impl::NeedBake(const SplashInfo& info)
     for (const auto& s : info.verLines) h = HashStr(h, s);
     h = HashStr(h, info.projectName);
     h = HashStr(h, info.sceneName);
-    h = HashStr(h, std::wstring(1, info.projectMode ? L'P' : L'S'));
+    h = HashStr(h, std::wstring(1, info.projectMode ? L'P' : (info.gameMode ? L'G' : L'S')));
     h = HashStr(h, std::wstring(1, info.isNew ? L'N' : L'O'));
     h = HashStr(h, family);
     if (h != uiKey) { uiKey = h; return true; }
@@ -553,9 +573,29 @@ bool GaugeRenderer::Impl::BakeAll(const SplashInfo& info)
     if (!BakeLayer(layerGrid, [&] { DrawGrid(); })) return false;
     if (!BakeLayer(layerDial, [&] { DrawDialStatic(); })) return false;
     if (!BakeLayer(layerUi, [&] { DrawUiStatic(info); })) return false;
+    if (rich)
+    {
+        // エフェクトのグラフは Init と DPI・段階の変更のときだけ作る（geoChanged）。文言だけの焼き直しでは作り直さない
+        if (geoChanged || !mat.Ready()) BuildMaterial();
+        mat.SetDialLayer(layerDial.Get());
+    }
     layersDirty = false;
     ++bakes;
     return true;
+}
+
+void GaugeRenderer::Impl::BuildMaterial()
+{
+    const GaugeGeo& g = G();
+    material::MaterialParams mp;
+    mp.dcx = g.dcx; mp.dcy = g.dcy; mp.k = g.k; mp.rBezel = g.rBezel; mp.sc = Sc();
+    mp.engrave = g.labels;
+    mp.needleLen = g.rTickOut - 6.f;
+    mp.needleW0 = L::kNeedleW0 * g.K * L::kNeedleWScaleRoot;
+    mp.needleW1 = L::kNeedleW1 * g.K * L::kNeedleWScaleTip;
+    mp.needleRoot = brand::kPinR * g.K + 1.2f;
+    mp.hubR = brand::kHubR * g.K + 1.5f;
+    if (!mat.Init(dc, mp, materialDir)) SplashDiag("rich material layer init failed (continuing without it): " + mat.LastError());
 }
 
 // ---------------------------------------------------------------- 動く層
@@ -571,7 +611,7 @@ void GaugeRenderer::Impl::DrawLayer(ID2D1Bitmap1* bmp, double opacity)
 void GaugeRenderer::Impl::DrawTicks(std::uint32_t lit, double alpha, const GaugeFrame& f)
 {
     const GaugeGeo& g = G();
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     const float kk = std::max(g.k, 0.8f);
     for (std::uint32_t i = 0; i < 100 && i < lit; ++i)
     {
@@ -601,7 +641,7 @@ void GaugeRenderer::Impl::DrawBezelSweep(const GaugeFrame& f)
 {
     if (!(f.bellT > 0.f && f.bellT < 1.f)) return;
     const GaugeGeo& g = G();
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     ComPtr<ID2D1Factory> fac;
     dc->GetFactory(&fac);
     const double step = gauge::kSweepStepDeg;
@@ -654,7 +694,7 @@ void GaugeRenderer::Impl::DrawLabels(double alpha)
 {
     const GaugeGeo& g = G();
     if (!g.labels || alpha <= 0.0) return;
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     const TextSpec ts = Ts(11.f, 0.f, 11.f, 1.2f);
     for (int i = 0; i < 10; ++i)
     {
@@ -680,22 +720,25 @@ void GaugeRenderer::Impl::DrawLabels(double alpha)
 void GaugeRenderer::Impl::DrawDynamic(const GaugeFrame& f, const GaugeReveal& rv, const SplashInfo&)
 {
     const GaugeGeo& g = G();
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     const D2D1_POINT_2F ctr = D2D1::Point2F(g.dcx, g.dcy);
     ComPtr<ID2D1Factory> fac;
     dc->GetFactory(&fac);
-    const D2D1_MATRIX_3X2_F base = D2D1::Matrix3x2F::Scale(Sc(), Sc());
+    const D2D1_MATRIX_3X2_F base = dialXf;   // 標準 = Scale(Sc) そのもの。リッチは視差の平行移動つき
 
-    DrawTicks(rv.litTicks, rv.dial > 0.f ? 1.0 : 0.0, f);
-    DrawLabels(rv.labels);
+    // 引き継ぎ（BD-B5）: 飛行の間、目盛りを外周からリング単位で消す（0 = 目盛りと校正三角 / 1 = 数字 / 2 = 進捗の軌跡 / 3 = 指針）。f.handoffT = 0 なら 1.0（従来と同じ）
+    const double ra0 = handoff::RingAlpha(f.handoffT, 0), ra1 = handoff::RingAlpha(f.handoffT, 1);
+    const double ra2 = handoff::RingAlpha(f.handoffT, 2), ra3 = handoff::RingAlpha(f.handoffT, 3);
+    DrawTicks(rv.litTicks, (rv.dial > 0.f ? 1.0 : 0.0) * ra0, f);
+    DrawLabels(rv.labels * ra1);
 
     if (rv.ring)
     {
-        solid->SetColor(Col(c.border));
+        solid->SetColor(Col(c.border, ra2));
         dc->DrawEllipse(D2D1::Ellipse(ctr, g.rArc, g.rArc), solid.Get(), 1.f);
         // 進捗の軌跡（無彩色。進捗の主役は指針なので弧は黄にしない）
         const double deg = std::min(static_cast<double>(f.needleDeg), 359.99);
-        if (deg > 0.2)
+        if (deg > 0.2 && ra2 > 0.0)
         {
             ComPtr<ID2D1PathGeometry> pg;
             if (SUCCEEDED(fac->CreatePathGeometry(&pg)))
@@ -710,7 +753,7 @@ void GaugeRenderer::Impl::DrawDynamic(const GaugeFrame& f, const GaugeReveal& rv
                                                deg > 180.0 ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
                     s->EndFigure(D2D1_FIGURE_END_OPEN);
                     s->Close();
-                    solid->SetColor(Col(c.t3, 0.85));
+                    solid->SetColor(Col(c.t3, 0.85 * ra2));
                     dc->DrawGeometry(pg.Get(), solid.Get(), 1.5f);
                 }
             }
@@ -720,7 +763,7 @@ void GaugeRenderer::Impl::DrawDynamic(const GaugeFrame& f, const GaugeReveal& rv
     DrawBezelSweep(f);
 
     // 校正三角（ベゼルの真上）。ロックの前は輪郭だけ、ロックで面になる
-    if (rv.litTicks >= 100)
+    if (rv.litTicks >= 100 && ra0 > 0.0)
     {
         ComPtr<ID2D1PathGeometry> pg;
         if (SUCCEEDED(fac->CreatePathGeometry(&pg)))
@@ -734,13 +777,22 @@ void GaugeRenderer::Impl::DrawDynamic(const GaugeFrame& f, const GaugeReveal& rv
                 s->AddLine(D2D1::Point2F(g.dcx, g.dcy - R - 3.f));
                 s->EndFigure(D2D1_FIGURE_END_CLOSED);
                 s->Close();
-                solid->SetColor(Col(c.accent));
+                solid->SetColor(Col(c.accent, ra0));
                 if (f.locked) dc->FillGeometry(pg.Get(), solid.Get());
                 else dc->DrawGeometry(pg.Get(), solid.Get(), 1.5f, roundJoin.Get());
             }
         }
     }
 
+    // 指針の影（リッチ。BD-B8）: 文字盤の上、指針と残像の下。高さ h が高いほど半影が広い。物理 px の変換（Identity）で描く
+    if (rich && mat.Ready() && f.needleShown && ra3 > 0.0)
+    {
+        dc->SetTransform(D2D1::Matrix3x2F::Identity());
+        mat.DrawNeedleShadow(static_cast<float>(f.needleDeg + gauge::OvershootDegOf(f.overshootPx)), curHeight, curAz, static_cast<float>(ra3),
+                             g.dcx * Sc() + handsOffX, g.dcy * Sc() + handsOffY);
+        dc->SetTransform(base);
+    }
+    dc->SetTransform(handsXf);
     // 指針の残像（重ね描きのモーションブラー。面にしない。1px の線を blurDeg に応じて 1.2 度刻みで最大 12 本。BD6）
     if (f.needleShown && !f.locked)
     {
@@ -757,30 +809,31 @@ void GaugeRenderer::Impl::DrawDynamic(const GaugeFrame& f, const GaugeReveal& rv
     }
 
     // 指針（外周に bg0 の縁）
-    if (f.needleShown)
+    if (f.needleShown && ra3 > 0.0)
     {
         const double ang = f.needleDeg + gauge::OvershootDegOf(f.overshootPx);
-        dc->SetTransform(D2D1::Matrix3x2F::Rotation(F(ang), D2D1::Point2F(0, 0)) * D2D1::Matrix3x2F::Translation(g.dcx, g.dcy) * base);
-        solid->SetColor(Col(c.bg0));
+        dc->SetTransform(D2D1::Matrix3x2F::Rotation(F(ang), D2D1::Point2F(0, 0)) * D2D1::Matrix3x2F::Translation(g.dcx, g.dcy) * handsXf);
+        solid->SetColor(Col(c.bg0, ra3));
         dc->DrawGeometry(needle.Get(), solid.Get(), L::kNeedleHaloW, roundJoin.Get());
-        solid->SetColor(Col(c.accent));
+        solid->SetColor(Col(c.accent, ra3));
         dc->FillGeometry(needle.Get(), solid.Get());
-        dc->SetTransform(base);
+        dc->SetTransform(handsXf);
     }
     // ハブとピン穴
     if (rv.dial > 0.f)
     {
         solid->SetColor(Col(c.bg0, rv.dial));
         dc->FillEllipse(D2D1::Ellipse(ctr, brand::kHubR * g.K + 1.5f, brand::kHubR * g.K + 1.5f), solid.Get());
-        dc->SetTransform(D2D1::Matrix3x2F::Translation(g.dcx, g.dcy) * base);
+        dc->SetTransform(D2D1::Matrix3x2F::Translation(g.dcx, g.dcy) * handsXf);
         solid->SetColor(Col(c.accent, rv.dial));
         dc->FillGeometry(hubGroup.Get(), solid.Get());
-        dc->SetTransform(base);
     }
+    dc->SetTransform(base);
 
     // 四隅のトンボ（黄 2DIP）と、辺の中点の細い印
     if (f.tomboT > 0.f)
     {
+        dc->SetTransform(D2D1::Matrix3x2F::Scale(Sc(), Sc()));   // 窓の四隅は視差で動かさない（窓の枠。標準では base と同じ）
         const float kk = std::max(g.k, 0.8f);
         const float arm = L::kTomboArm * f.tomboT * kk;
         const float W = g.W, H = g.H, in = L::kTomboInset;
@@ -813,7 +866,7 @@ void GaugeRenderer::Impl::DrawDynamic(const GaugeFrame& f, const GaugeReveal& rv
 void GaugeRenderer::Impl::DrawUiDynamic(const GaugeFrame& f, const GaugeReveal& rv, const SplashInfo& info)
 {
     const GaugeGeo& g = G();
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     const double a = rv.ui;
     if (a <= 0.0) return;
     const float k = g.k;
@@ -910,18 +963,80 @@ bool GaugeRenderer::Impl::Render(const GaugeFrame& f, const SplashInfo& info)
 {
     if (!dc) { err = "not initialized"; return false; }
     LoadFont(info.fontFile);
+    pal = kGaugeColors;
+    if (info.hasAccent) pal.accent =GaugeHex(info.accentRgb);   // 配布ゲームのアクセント色（読みやすさは SplashGame.h が検査済み）
+    if (rich && materialDir.empty() && !info.fontFile.empty())   // <assets>/editor/splash/fonts/x.ttf の隣の material/
+        materialDir = (std::filesystem::path(info.fontFile).parent_path().parent_path() / L"material").wstring();
     if (NeedBake(info))
     {
         if (!BakeAll(info)) return false;
     }
     const GaugeReveal rv = EvaluateReveal(f);
+    const bool useMat = rich && mat.Ready();
+    const D2D1_MATRIX_3X2_F scaleXf = D2D1::Matrix3x2F::Scale(Sc(), Sc());
+    dialXf = scaleXf;
+    handsXf = scaleXf;
+    float offBg[2] = { 0.f, 0.f }, offDial[2] = { 0.f, 0.f }, offGlass[2] = { 0.f, 0.f };
+    handsOffX = handsOffY = 0.f;
+    if (useMat)
+    {
+        // 層ごとの視差（タイムラインに沿って 1.5px から 0。方向は固定。カーソルは読まない）と、光の方位角（うなりの包絡 → スイープ）
+        namespace mt = material;
+        const double tl = static_cast<double>(f.timelineMs);
+        const float dirX = 0.894427f, dirY = 0.447214f;
+        auto off = [&](mt::ParallaxLayer l, float* o) {
+            const float px = static_cast<float>(mt::ParallaxPx(tl, l)) * Sc();
+            o[0] = px * dirX; o[1] = px * dirY;
+        };
+        off(mt::ParallaxLayer::Background, offBg);
+        off(mt::ParallaxLayer::Dial, offDial);
+        off(mt::ParallaxLayer::Glass, offGlass);
+        float offHands[2];
+        off(mt::ParallaxLayer::Hands, offHands);
+        handsOffX = offHands[0]; handsOffY = offHands[1];
+        dialXf = scaleXf * D2D1::Matrix3x2F::Translation(offDial[0], offDial[1]);
+        handsXf = scaleXf * D2D1::Matrix3x2F::Translation(offHands[0], offHands[1]);
+        curAz = static_cast<float>(mt::LightAzimuthDeg(tl, f.bellT));
+        curHeight = static_cast<float>(mt::NeedleHeight(tl));
+        mat.PrepareLighting(curAz);   // 方位角が変わったときだけ照明を焼き直す（自分の BeginDraw の外で）
+    }
     dc->BeginDraw();
     dc->SetTransform(D2D1::Matrix3x2F::Identity());
     DrawLayer(layerBg.Get(), 1.0);
-    DrawLayer(layerGrid.Get(), rv.grid);
-    DrawLayer(layerDial.Get(), rv.dial);
-    dc->SetTransform(D2D1::Matrix3x2F::Scale(Sc(), Sc()));
+    dc->SetTransform(D2D1::Matrix3x2F::Identity());   // DrawLayer は終わりに Scale(Sc) へ戻す。質感の層は物理 px（Identity）で描く
+    if (useMat && rv.grid > 0.f && layerGrid)
+    {
+        // 背景（方眼）の視差。層は窓いっぱいで、下の bg の層（不透明）がずらした端を埋める
+        const D2D1_RECT_F dst = D2D1::RectF(offBg[0], offBg[1], offBg[0] + static_cast<float>(pxW), offBg[1] + static_cast<float>(pxH));
+        dc->DrawBitmap(layerGrid.Get(), &dst, rv.grid, D2D1_INTERPOLATION_MODE_LINEAR, nullptr);
+    }
+    else DrawLayer(layerGrid.Get(), rv.grid);
+    if (useMat)
+    {
+        dc->SetTransform(D2D1::Matrix3x2F::Identity());
+        const double ra1 = handoff::RingAlpha(f.handoffT, 1);
+        mat.DrawDial(rv.dial, offDial[0], offDial[1]);
+        mat.DrawBezel(rv.dial, offDial[0], offDial[1], hdrSpec);
+        mat.DrawEngrave(static_cast<float>(rv.labels * ra1), offDial[0], offDial[1], hdrSpec);
+        lastAz = curAz; lastBezelOp = rv.dial; lastEngraveOp = static_cast<float>(rv.labels * ra1);
+        lastDialOffX = offDial[0]; lastDialOffY = offDial[1];
+    }
+    else DrawLayer(layerDial.Get(), rv.dial);
+    dc->SetTransform(dialXf);
+    if (f.handoffPhase >= 1 && f.logoRectPx[2] > 0.f)   // 箱が無い（Reduce Motion は飛ばない）ときは U を残す
+    {
+        // 引き継ぎ（BD-B5）: 文字盤の U は飛行窓へ移った。静的な層に焼いた U は、円盤の地（bg0）で塗って消す（円盤の縁の 1 本線は残す。層を 2 枚焼かない）
+        const GaugeGeo& g = G();
+        solid->SetColor(Col(kGaugeColors.bg0));
+        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(g.dcx, g.dcy), g.rDisc - 1.0f, g.rDisc - 1.0f), solid.Get());
+    }
     DrawDynamic(f, rv, info);
+    if (useMat)
+    {
+        dc->SetTransform(D2D1::Matrix3x2F::Identity());
+        mat.DrawGlass(rv.dial, offGlass[0], offGlass[1]);
+    }
+    dc->SetTransform(scaleXf);
     DrawLayer(layerUi.Get(), rv.ui);
     DrawUiDynamic(f, rv, info);
     const HRESULT hr = dc->EndDraw();
@@ -929,7 +1044,30 @@ bool GaugeRenderer::Impl::Render(const GaugeFrame& f, const SplashInfo& info)
     return true;
 }
 
+// 飛行窓の絵（BD-B5）: 透明な地に、ロゴの U だけ。箱 f.logoRectPx（スプラッシュの窓の左上が原点）を (offX, offY) だけずらして、現在のターゲットへ描く。
+// マーク座標 (mx, my) → (x + sz/2 + (mx - 50) k, y + my k)、k = sz / 94（EditorChrome の DrawGgLogoMark と同じ規約）。dc の DPI は 96（座標は物理 px）。
+bool GaugeRenderer::Impl::RenderFlight(const GaugeFrame& f, float offX, float offY)
+{
+    if (!dc) { err = "not initialized"; return false; }
+    dc->BeginDraw();
+    dc->SetTransform(D2D1::Matrix3x2F::Identity());
+    dc->Clear(D2D1::ColorF(0, 0, 0, 0));
+    if (f.handoffPhase >= 1 && f.logoRectPx[2] > 0.f)
+    {
+        const float sz = f.logoRectPx[2];
+        const float k = sz / 94.0f;
+        solid->SetColor(Col(kGaugeColors.t1));
+        dc->SetTransform(D2D1::Matrix3x2F::Translation(-50.f, 0.f) * D2D1::Matrix3x2F::Scale(k, k) *
+                         D2D1::Matrix3x2F::Translation(f.logoRectPx[0] + sz * 0.5f + offX, f.logoRectPx[1] + offY));
+        dc->FillGeometry(markU.Get(), solid.Get());
+        dc->SetTransform(D2D1::Matrix3x2F::Identity());
+    }
+    if (FAILED(dc->EndDraw())) { err = "EndDraw(flight)"; return false; }
+    return true;
+}
+
 GaugeRenderer::GaugeRenderer() : p_(std::make_unique<Impl>()) {}
+bool GaugeRenderer::RenderFlight(const GaugeFrame& frame, float offX, float offY) { return p_->RenderFlight(frame, offX, offY); }
 GaugeRenderer::~GaugeRenderer() = default;
 void GaugeRenderer::SetLayout(const GaugeLayout& layout) { p_->layout = layout; p_->layersDirty = true; }
 bool GaugeRenderer::Init(ID2D1DeviceContext* dc, IDWriteFactory* dw, float dpi) { return p_->Init(dc, dw, dpi); }
@@ -939,6 +1077,24 @@ void GaugeRenderer::SetTrailLimit(int maxLines) { p_->trailLimit = std::max(0, s
 void GaugeRenderer::OnDpiChanged(float dpi) { p_->dpi = dpi < 0.5f ? 1.0f : (dpi > 4.0f ? 4.0f : dpi); p_->layersDirty = true; }
 const std::string& GaugeRenderer::LastError() const { return p_->err; }
 unsigned GaugeRenderer::StaticBakeCount() const { return p_->bakes; }
+void GaugeRenderer::SetRich(bool rich)
+{
+    if (p_->rich == rich) return;
+    p_->rich = rich;
+    if (!rich) p_->mat.Release();
+    p_->layersDirty = true;
+}
+bool GaugeRenderer::IsRich() const { return p_->rich; }
+unsigned GaugeRenderer::MaterialGraphBuilds() const { return p_->mat.GraphBuildCount(); }
+bool GaugeRenderer::MaterialReady() const { return p_->rich && p_->mat.Ready(); }
+void GaugeRenderer::SetHdrSpecular(bool on, float peakScRgb) { p_->hdrSpec = on; p_->hdrPeak = peakScRgb > 0.f ? peakScRgb : 1.0f; }
+void GaugeRenderer::DrawHdrSpecular()
+{
+    Impl& s = *p_;
+    if (!s.rich || !s.hdrSpec || !s.mat.Ready() || !s.dc) return;
+    s.dc->SetTransform(D2D1::Matrix3x2F::Identity());
+    s.mat.DrawSpecularHdr(s.lastBezelOp, s.lastEngraveOp, s.lastDialOffX, s.lastDialOffY, s.hdrPeak);
+}
 
 // ===========================================================================
 // GaugeSurface
@@ -969,6 +1125,10 @@ struct GaugeSurface::Impl
     ComPtr<ID2D1Bitmap1> scTarget;       // バックバッファ（GetBuffer(0)）から作ったビットマップ。ResizeBuffers の前に解放する
     ComPtr<ID2D1Effect> hdrCm, hdrFx;    // HDR: 8bit の絵（sRGB）を線形 scRGB へ換算（hdrCm）し、SDR の白レベルの倍率（hdrFx）を掛けて FP16 のバックバッファへ載せる
     ComPtr<ID2D1ColorContext> ctxSrgb, ctxScrgb;
+    // ---- 飛行窓（BD-B5）
+    ComPtr<IDXGISwapChain1> fswap;
+    ComPtr<ID2D1Bitmap1> ftarget;
+    int fw = 0, fh = 0;
     GaugeRenderer renderer;
     // GPU タイマ（検証用。EnableGpuTiming）
     ComPtr<ID3D11DeviceContext> ctx;
@@ -1017,7 +1177,7 @@ struct GaugeSurface::Impl
         return true;
     }
 
-    bool BindSwapChain(bool wantHdr, float white)
+    bool BindSwapChain(bool wantHdr, float white, float specPeak)
     {
         if (scMode) return true;
         if (!dxgiDev || !adapterObj) { err = "no IDXGIDevice"; return false; }
@@ -1059,6 +1219,7 @@ struct GaugeSurface::Impl
             err = keep;
             return false;
         }
+        renderer.SetHdrSpecular(hdr, specPeak > 0.f ? specPeak : static_cast<float>(material::HdrSpecularPeakScRgb(0.0, whiteScale)));
         return true;
     }
 
@@ -1163,6 +1324,7 @@ bool GaugeSurface::Draw(const GaugeFrame& frame, const SplashInfo& info)
         s.dc->Clear(D2D1::ColorF(0, 0, 0, 0));
         s.hdrCm->SetInput(0, s.target.Get());
         s.dc->DrawImage(s.hdrFx.Get());
+        s.renderer.DrawHdrSpecular();   // 「リッチ」の鏡面だけ SDR の白レベルを超えて足す（標準・SDR では何もしない）
         const HRESULT hr = s.dc->EndDraw();
         s.hdrCm->SetInput(0, nullptr);
         s.dc->SetTarget(s.target.Get());
@@ -1242,7 +1404,11 @@ double GaugeSurface::DriverQueryMs() const { return p_->driverQueryMs; }
 unsigned GaugeSurface::StaticBakeCount() const { return p_->renderer.StaticBakeCount(); }
 double GaugeSurface::FontLoadMs() const { return p_->renderer.FontLoadMs(); }
 void GaugeSurface::SetTrailLimit(int maxLines) { p_->renderer.SetTrailLimit(maxLines); }
-bool GaugeSurface::BindSwapChain(bool hdr, float sdrWhiteScale) { return p_->BindSwapChain(hdr, sdrWhiteScale); }
+bool GaugeSurface::BindSwapChain(bool hdr, float sdrWhiteScale, float specularPeakScRgb) { return p_->BindSwapChain(hdr, sdrWhiteScale, specularPeakScRgb); }
+void GaugeSurface::SetRich(bool rich) { p_->renderer.SetRich(rich); }
+bool GaugeSurface::IsRich() const { return p_->renderer.IsRich(); }
+bool GaugeSurface::MaterialReady() const { return p_->renderer.MaterialReady(); }
+unsigned GaugeSurface::MaterialGraphBuilds() const { return p_->renderer.MaterialGraphBuilds(); }
 bool GaugeSurface::HasSwapChain() const { return p_->scMode; }
 bool GaugeSurface::IsHdr() const { return p_->scMode && p_->hdr; }
 IUnknown* GaugeSurface::SwapChain() const { return p_->swap.Get(); }
@@ -1257,6 +1423,102 @@ bool GaugeSurface::PresentSwapChain()
     if (FAILED(hr)) { s.err = "Present"; return false; }
     return true;   // DXGI_STATUS_OCCLUDED などの成功コードは通す
 }
+// ---------------------------------------------------------------- 飛行窓（BD-B5）
+
+bool GaugeSurface::CreateFlight(int w, int h)
+{
+    Impl& s = *p_;
+    if (s.fswap) return true;
+    if (!s.scMode || !s.adapterObj || w <= 0 || h <= 0) { s.err = "CreateFlight: no swapchain mode"; return false; }
+    ComPtr<IDXGIFactory2> fac;
+    if (FAILED(s.adapterObj->GetParent(IID_PPV_ARGS(&fac)))) { s.err = "IDXGIFactory2(flight)"; return false; }
+    DXGI_SWAP_CHAIN_DESC1 d{};
+    d.Width = static_cast<UINT>(w);
+    d.Height = static_cast<UINT>(h);
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    d.BufferCount = 2;
+    d.Scaling = DXGI_SCALING_STRETCH;
+    d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    d.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+    if (FAILED(fac->CreateSwapChainForComposition(s.d3d.Get(), &d, nullptr, &s.fswap))) { s.err = "CreateSwapChainForComposition(flight)"; return false; }
+    ComPtr<IDXGISurface> surf;
+    float dx = 96.f, dy = 96.f;
+    s.dc->GetDpi(&dx, &dy);
+    const D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                                                                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), dx, dy);
+    if (FAILED(s.fswap->GetBuffer(0, IID_PPV_ARGS(&surf))) || FAILED(s.dc->CreateBitmapFromDxgiSurface(surf.Get(), &bp, &s.ftarget)))
+    {
+        s.err = "flight target";
+        s.fswap.Reset();
+        return false;
+    }
+    s.fw = w; s.fh = h;
+    return true;
+}
+bool GaugeSurface::HasFlight() const { return p_->fswap != nullptr; }
+IUnknown* GaugeSurface::FlightSwapChain() const { return p_->fswap.Get(); }
+bool GaugeSurface::DrawFlight(const GaugeFrame& frame, float offX, float offY)
+{
+    Impl& s = *p_;
+    if (!s.fswap || !s.ftarget) return false;
+    s.dc->SetTarget(s.ftarget.Get());
+    const bool ok = s.renderer.RenderFlight(frame, offX, offY);
+    s.dc->SetTarget(s.target.Get());
+    if (!ok) s.err = s.renderer.LastError();
+    return ok;
+}
+bool GaugeSurface::PresentFlight()
+{
+    Impl& s = *p_;
+    if (!s.fswap) return false;
+    const HRESULT hr = s.fswap->Present(0, 0);
+    if (FAILED(hr)) { s.err = "Present(flight)"; return false; }
+    return true;
+}
+void GaugeSurface::ReleaseFlight()
+{
+    Impl& s = *p_;
+    if (!s.fswap) return;
+    s.ftarget.Reset();
+    s.fswap.Reset();
+    s.fw = s.fh = 0;
+    if (!s.ctx) s.d3d->GetImmediateContext(&s.ctx);
+    if (s.ctx) { s.ctx->ClearState(); s.ctx->Flush(); }   // バッファの解放を GPU に促す（VRAM が引き継ぎのあとで 0 に戻る）
+}
+bool GaugeSurface::DumpFlight(const GaugeFrame& frame, int w, int h, float offX, float offY, std::vector<std::uint8_t>& bgra)
+{
+    Impl& s = *p_;
+    if (w <= 0 || h <= 0) return false;
+    const D2D1_SIZE_U sz = D2D1::SizeU(static_cast<UINT32>(w), static_cast<UINT32>(h));
+    const D2D1_PIXEL_FORMAT pf = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED);
+    ComPtr<ID2D1Bitmap1> tgt, rb;
+    if (FAILED(s.dc->CreateBitmap(sz, nullptr, 0, D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, pf), &tgt))) { s.err = "CreateBitmap(flight target)"; return false; }
+    if (FAILED(s.dc->CreateBitmap(sz, nullptr, 0, D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, pf), &rb))) { s.err = "CreateBitmap(flight readback)"; return false; }
+    s.dc->SetTarget(tgt.Get());
+    const bool ok = s.renderer.RenderFlight(frame, offX, offY);
+    s.dc->SetTarget(s.target.Get());
+    if (!ok) { s.err = s.renderer.LastError(); return false; }
+    if (FAILED(rb->CopyFromBitmap(nullptr, tgt.Get(), nullptr))) return false;
+    D2D1_MAPPED_RECT m{};
+    if (FAILED(rb->Map(D2D1_MAP_OPTIONS_READ, &m))) return false;
+    bgra.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+    for (int y = 0; y < h; ++y) std::memcpy(bgra.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4, m.bits + static_cast<size_t>(y) * m.pitch, static_cast<size_t>(w) * 4);
+    rb->Unmap();
+    return true;
+}
+double GaugeSurface::LocalVramMb() const
+{
+    const Impl& s = *p_;
+    if (!s.adapterObj) return -1.0;
+    ComPtr<IDXGIAdapter3> a3;
+    if (FAILED(s.adapterObj.As(&a3))) return -1.0;
+    DXGI_QUERY_VIDEO_MEMORY_INFO vi{};
+    if (FAILED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &vi))) return -1.0;
+    return static_cast<double>(vi.CurrentUsage) / (1024.0 * 1024.0);
+}
+
 bool GaugeSurface::DebugReadBackbuffer(void* dst, int dstPitch)
 {
     Impl& s = *p_;

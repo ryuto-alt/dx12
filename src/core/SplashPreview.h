@@ -23,4 +23,11 @@ namespace dx12e
 // 無ければ false（通常起動を続ける）。main の最初期（エンジン初期化より前）で呼ぶこと。
 bool RunSplashPreviewIfRequested(int argc, wchar_t** argv, int& exitCode);
 
+// 配布ゲーム（GameRuntime）の起動画面の自己検査（W2-GR1）: DX12Engine.exe / GameRuntime.exe --splash-game-selftest <dir>
+//   [--splash-game-max-ms N（既定 500）] [--splash-game-accent #RRGGBB]
+//   GameRuntime の起動と同じ順序（ShowGameStartup → 重い初期化 → Finish）を窓を表示せずに通し、1 枚目が起動から N ms 以内・
+//   重い初期化の終わりより前に載ること、メインスレッドが固まっている間も描き続けること、音を鳴らさないこと、Finish が最短で退場することを検査する。
+//   <dir>\game_selftest.json / game_selftest.txt を書き、検査が通れば終了コード 0。無ければ false。GameRuntime の main もこれだけは受け付ける。
+bool RunGameSplashSelfTestIfRequested(int argc, wchar_t** argv, int& exitCode);
+
 } // namespace dx12e

@@ -1,6 +1,7 @@
 #include "graphics/Texture.h"
 #include "graphics/DeferredRelease.h"
 #include "graphics/GraphicsDevice.h"
+#include "graphics/UploadRing.h"
 #include "core/Assert.h"
 #include "core/Logger.h"
 #include "graphics/DredReport.h"
@@ -33,12 +34,36 @@ void Texture::Initialize(
     D3D12MA::ALLOCATION_DESC allocDesc{};
     allocDesc.HeapType = D3D12_HEAP_TYPE_DEFAULT;
 
+    // W2-CF4: Copy キューに渡す資源は COMMON で作る（Copy キューは COPY_DEST へ暗黙に昇格して書く。COPY_DEST のままだと
+    //   デバッグレイヤーが「COMMON が要る」と報告する）。同期へ落ちたときは下で COMMON → COPY_DEST の遷移を積む。
+    UploadRing* ring = UploadContext::Ring();
     CreateResource(
         device.GetAllocator(),
         desc,
-        D3D12_RESOURCE_STATE_COPY_DEST,
+        ring ? D3D12_RESOURCE_STATE_COMMON : D3D12_RESOURCE_STATE_COPY_DEST,
         allocDesc);
     dred::NameTexture(m_resource.Get(), L"Texture", desc.Width, desc.Height, desc.MipLevels, desc.Format);   // W05-05: ページフォルトの割り当て名
+
+    // 1b. W2-CF4: UploadContext の範囲内なら Copy キュー（UploadRing）へ出す。cmdList も専用の staging も使わず WaitIdle もしない。
+    //     Direct キューが次の Execute の前に GPU 側で待ち、COMMON → PIXEL_SHADER_RESOURCE の遷移も Direct で積む。
+    //     積めなかった（リング無し・Copy リストが作れない等）ときは、下の従来の同期の経路へ落とす。
+    if (ring)
+    {
+        if (ring->UploadTexture(m_resource.Get(), desc, subresources, subresourceCount))
+        {
+            m_currentState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            Logger::Info("Texture created async ({}x{}, format={})", m_width, m_height, static_cast<u32>(m_format));
+            return;
+        }
+        // 同期へ落とす: COMMON → COPY_DEST（このあとの従来の経路が COPY_DEST から始まる）
+        D3D12_RESOURCE_BARRIER toCopy{};
+        toCopy.Type                   = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        toCopy.Transition.pResource   = m_resource.Get();
+        toCopy.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        toCopy.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
+        toCopy.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
+        cmdList->ResourceBarrier(1, &toCopy);
+    }
 
     // 2. 全 subresource のフットプリント取得でアップロードバッファサイズ計算
     //    （cube/mip 等の多 subresource に対応。2D 単枚は count=1 で従来同様）

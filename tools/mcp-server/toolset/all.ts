@@ -63,3 +63,5 @@ import "./editorTools.ts";
 import "./sceneSpec.ts";
 // 視覚回帰と性能ゲート(MCP-01): dx12_visual / dx12_perf_gate。legacy 面には出さない長尾ツール(tools/list には出さず dx12_call で使う)。
 import "./visual.ts";
+// 視覚レビュー(MCP-03b / DN1): dx12_shot_review。legacy 面には出さない長尾ツール(tools/list には出さず dx12_call で使う)。
+import "./review.ts";
