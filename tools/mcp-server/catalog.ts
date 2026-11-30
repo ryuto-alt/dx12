@@ -229,6 +229,7 @@ export const EXTRA_EXAMPLES: Record<string, { args: Record<string, unknown>; not
     { args: { mode: "taau" }, note: "DLSS の無い PC 向けの内蔵 TAAU(内部解像度は dx12_set_taa_v2 の taauScale。反映は 1〜2 フレーム後に dx12_get_taau_stats と dx12_get_upscaler で確かめる)。mode は off | taa | dlss | taau" },
     { args: { mode: "dlss", quality: "quality" }, note: "DLSS のとき quality は dlaa | quality | balanced | performance。DLSS が使えないときは get_upscaler の fallbackReason" },
   ],
+  dx12_get_viewport_prefs: [{ args: {}, note: "ビューポートの表示設定を読む。床グリッド {enabled, snapLinked, opacity} と selectionMarks(選択のトンボ)。変えるのは dx12_set_viewport_prefs(部分更新)。読み取り専用" }],
 };
 
 /** 統合ツールの代表の副作用(実際の呼び出しは、振り分け先の旧ツールの副作用で判定する)。 */
