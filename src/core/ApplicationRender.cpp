@@ -5992,6 +5992,14 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             }
             // W2-C5: 静的層が全カスケード有効なら、動的 CSM は静的な物を描かない（C6 が読む側を結んだときだけ true。C5 は常に false）
             CsmStaticCache* const csmCacheW = (m_backendExt && m_backendExt->csmCache) ? m_backendExt->csmCache.get() : nullptr;
+            // W2-C6: High（mode 2）は、静的層を読む側（V2 のフォワード系）が全部そろっているときだけ動的 CSM から静的な物を外す。
+            //   水とフォグ（froxel）は今は動的 CSM しか読まない（C7 が静的層を読むまで）ので、どちらかがあるフレームは外さない（影が消えない側へ倒す）。
+            if (csmCacheW)
+            {
+                const ShadowPcssSettings& pcsC6 = m_scene->GetShadowPcssSettings();
+                csmCacheW->SetDynamicSkipsStatic(epiccsm::StaticLayerReceives(epicSt != nullptr && pcsC6.epicDynamicCsm && AppAccess::EpicCsmSceneV2(), pcsC6.staticCacheMode, csmCacheW->Mode(), csmCacheW->Created())
+                                                 && !m_water && !m_scene->GetVolumetricFogSettings().enabled);
+            }
             if (csmCacheW && csmCacheW->DynamicSkipsStatic()) csmCacheW->Override().filter = CsmStaticCache::PassOverride::Filter::ExcludeStatic;
             ShadowMapPass(std::move(csmIn)).Execute(passCtx);
             if (csmCacheW) csmCacheW->Override() = CsmStaticCache::PassOverride{};
@@ -8237,6 +8245,31 @@ void Application::FillSceneFrameConstants(FrameConstants& fc, const RenderFrameC
                         b2.y = std::sin(th);
                     }
                 }
+            }
+        }
+        // W2-C6: High の静的層（staticCacheMode=2）を主の影として読む。枠は PfSlot::CsmStaticMat..CsmStaticInfo。無効なフレームは info 枠を 0 にする（シェーダは読まない）。
+        {
+            DirectX::XMFLOAT4& w1 = Pf(fc, PfSlot::CsmStaticWrap1);
+            DirectX::XMFLOAT4& inf = Pf(fc, PfSlot::CsmStaticInfo);
+            w1 = {}; inf = {};
+            const CsmStaticCache* const sc = (m_backendExt && m_backendExt->csmCache) ? m_backendExt->csmCache.get() : nullptr;
+            const CsmStaticView* const sv = sc ? sc->View() : nullptr;
+            const bool sceneV2 = m_backendExt && m_backendExt->epicCsm.active && AppAccess::EpicCsmSceneV2();
+            if (sv && sv->viewProj && sc->ZSpan() > 0.0f && m_scene && m_scene->GetShadowsEnabled() && !m_shadowMapDirty &&
+                epiccsm::StaticLayerReceives(epicRecv && sceneV2, pcs.staticCacheMode, sc->Mode(), sc->Created()))
+            {
+                const u32 mask = sc->ValidMask();
+                for (u32 c = 0; c < csmcache::kCascades; ++c)
+                {
+                    const DirectX::XMFLOAT4X4& m = sv->viewProj[c];
+                    Pf(fc, static_cast<PfSlot>(static_cast<u32>(PfSlot::CsmStaticMat) + 3 * c + 0)) = {m._11, m._21, m._31, m._41};
+                    Pf(fc, static_cast<PfSlot>(static_cast<u32>(PfSlot::CsmStaticMat) + 3 * c + 1)) = {m._12, m._22, m._32, m._42};
+                    Pf(fc, static_cast<PfSlot>(static_cast<u32>(PfSlot::CsmStaticMat) + 3 * c + 2)) = {m._13, m._23, m._33, m._43};
+                }
+                const DirectX::XMFLOAT4* wr = sc->WrapOffsets();
+                Pf(fc, PfSlot::CsmStaticWrap0) = {wr[0].x, wr[0].y, wr[1].x, wr[1].y};
+                w1 = {wr[2].x, wr[2].y, std::bit_cast<float>(epiccsm::PackStaticInfo(mask, pcs.receiverPlaneBias)), static_cast<f32>(sc->Res())};
+                inf = {epiccsm::StaticTexelRatio(static_cast<f32>(m_shadowMapSize), static_cast<f32>(sc->Res()), csmcache::kWindowMargin), sc->ZSpan(), 0.0f, 0.0f};
             }
         }
         // 各カスケードの 1 テクセルが何 m か（受光側の法線オフセット用。V1 は読まない）

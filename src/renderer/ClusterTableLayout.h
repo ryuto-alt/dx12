@@ -48,11 +48,12 @@ inline constexpr ClusterRange kClusterRanges[] = {
     {43, 1, DummyKind::Tex2D,        "MH-12 薄膜"},
     {40, 1, DummyKind::Tex2D,        "LS-01 GTSO LUT（予約）"},
     {28, 1, DummyKind::Tex2D,        "雲の影（予約）"},
-    {49, 2, DummyKind::Tex2D,        "予約"},
+    {49, 1, DummyKind::Tex2DArray,   "C5 / C6 CSM の静的層（R16_UNORM x 3 カスケード）"},
+    {50, 1, DummyKind::Tex2D,        "予約"},
 };
 inline constexpr u32 kClusterRangeCount = static_cast<u32>(sizeof(kClusterRanges) / sizeof(kClusterRanges[0]));
 // RootSignature.cpp は kClusterRangeCount 本のレンジを表から生成する（テーブルは 1 DWORD なのでルート定数は増えない）。
-static_assert(kClusterRangeCount == 21, "kClusterRanges のレンジ数が変わった。RootSignature の生成結果と DWORD 数（62/64）を確認すること");
+static_assert(kClusterRangeCount == 22, "kClusterRanges のレンジ数が変わった。RootSignature の生成結果と DWORD 数（62/64）を確認すること");
 
 namespace cluster_table_detail
 {

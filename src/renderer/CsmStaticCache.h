@@ -124,6 +124,9 @@ public:
     const Stats& GetStats() const { return m_stats; }
     bool Frozen() const { return m_frozen; }
 
+    // 静的層の奥行きの長さ [m]（固定した Z の範囲。W2-C6: 読む側が深度をメートルへ換算する）。未確定なら 0。
+    f32 ZSpan() const { return m_haveZ ? (m_z.zMax - m_z.zMin) : 0.0f; }
+
     // テスト / 診断用の読み出し
     csmcache::Int2 Origin(u32 c) const { return m_cas[c].origin; }
     f32 Texel(u32 c) const { return m_cas[c].texel; }
