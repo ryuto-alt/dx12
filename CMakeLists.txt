@@ -385,3 +385,6 @@ target_compile_definitions(Core PRIVATE
     ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets/"
     SCRIPTS_DIR="${CMAKE_SOURCE_DIR}/scripts/"
 )
+
+# ビルド / リンクの高速化設定(テスト exe のデバッグ情報、UnoAllNoGameRuntime)。他のターゲットを足す記述より後に置くこと。
+include(${CMAKE_SOURCE_DIR}/cmake/UnoDevBuild.cmake)

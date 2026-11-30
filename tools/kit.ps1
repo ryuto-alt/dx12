@@ -5,7 +5,7 @@
   詳細は docs/AGENT_KIT.md。
 
     pwsh tools/kit.ps1 status                          # ブランチ・変更数・離席か・枠の空き・エンジン・ビルドの古さ
-    pwsh tools/kit.ps1 build [-Tests] [-Target a,b] [-Dir build\release] [-Dlss off]   # tools/build.ps1(枠・BelowNormal)
+    pwsh tools/kit.ps1 build [-Tests [-NoGameRuntime]] [-Target a,b] [-Dir build\release] [-Dlss off]   # tools/build.ps1(枠・BelowNormal)
     pwsh tools/kit.ps1 test-changed [-Base ref] [-Gpu] [-Dir ...]   # 変更に関係する ctest だけ(ctest.ps1 -Changed)
     pwsh tools/kit.ps1 test [-R regex] [-Dir ...]      # CPU の ctest 全件
     pwsh tools/kit.ps1 ui-auto [-Base ref]             # 変更に関係する UI テストだけ(run_ui_tests.ps1 -Auto。GPU の枠)
@@ -156,6 +156,7 @@ switch ($Cmd.ToLowerInvariant()) {
     'build' {
         $a = @{}
         if (Opt 'tests') { $a.Tests = $true }
+        if (Opt 'nogameruntime') { $a.NoGameRuntime = $true }
         if (Opt 'target') { $a.Target = @(([string](Opt 'target')) -split ',') }
         if (Opt 'dir') { $a.Dir = [string](Opt 'dir') }
         if (Opt 'dlss') { $a.Dlss = [string](Opt 'dlss') }
