@@ -10,6 +10,7 @@
 #include "renderer/ShadingSettings.h"
 #include "renderer/GraphMaterialSystem.h"
 #include "renderer/EpicCsm.h"
+#include "renderer/TaauMath.h"
 #include "graphics/RenderBackendExt.h"
 #include "renderer/foliage/FoliageSystem.h"
 
@@ -796,6 +797,7 @@ void Application::ApplyRenderResolution(u32 w, u32 h, u32 pw, u32 ph)
             &heapProps, D3D12_HEAP_FLAG_NONE,
             &depthDesc, D3D12_RESOURCE_STATE_DEPTH_WRITE,
             &clearValue, IID_PPV_ARGS(&m_depthBuffer)));
+        AppAccess::SetResidencyHigh(*this, m_depthBuffer.Get());   // W2-RQ-C15（CF3）: 画面サイズの深度を VRAM 常駐の優先度 HIGH へ
 
         D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
         dsvDesc.Format        = DXGI_FORMAT_D32_FLOAT;
@@ -816,7 +818,7 @@ void Application::ApplyRenderResolution(u32 w, u32 h, u32 pw, u32 ph)
     }
 
     // シーン系 RT（★ここに載っていないものは表示解像度のまま = スワップチェインだけ）
-    if (m_sceneRT)          m_sceneRT->Resize(*m_graphicsDevice, w, h);
+    if (m_sceneRT)        { m_sceneRT->Resize(*m_graphicsDevice, w, h); AppAccess::SetResidencyHigh(*this, m_sceneRT->GetResource()); }   // W2-RQ-C15（CF3）
     if (m_ssaoPass)         m_ssaoPass->Resize(*m_graphicsDevice, w, h);
     // ★Hi-Z を作り直し忘れると、古い寸法のピラミッドを引いて画面全体が壊れる。
     if (m_hiZPass)          m_hiZPass->Resize(*m_graphicsDevice, w, h);
@@ -876,27 +878,29 @@ bool Application::DlssWanted(std::string* reason) const
     return true;
 }
 
-// 表示側 (dw,dh) → 内部解像度 (rw,rh) とポスト解像度 (pw,ph)。
+// 表示側 (dw,dh) → 内部解像度 (rw,rh) とポスト解像度 (pw,ph)。本体は upscale::PlanRenderSizes（renderer/TaauMath.h。tests/upscaler_math_test.cpp で固定）。
 //   DLSS: 出力 = 表示側、内部 = 品質モード（NGX の推奨値）。空間レンダースケールは使わない。
+//   TAAU（W2-RQ-C8）: ポスト = 表示、内部 = 表示 × taauScale。TAAU を選んでいなければ使われない。
 //   それ以外: 従来どおり 内部 = 表示 × render_scale、ポスト = 内部（uber パスが表示矩形へ拡大する）。
 void Application::ComputeRenderSizes(u32 dw, u32 dh, u32& rw, u32& rh, u32& pw, u32& ph)
 {
-    dw = (std::max)(dw, 1u);
-    dh = (std::max)(dh, 1u);
+    upscale::RenderPlanIn in;
+    in.dispW = dw;
+    in.dispH = dh;
+    in.renderScale = m_renderScale;
     if (DlssWanted())
     {
-        pw = (std::max)(16u, dw);
-        ph = (std::max)(16u, dh);
-        m_upscaler->DlssRenderSize(pw, ph, upscale::ClampQuality(m_scene->GetTaaSettings().dlssQuality), rw, rh);
-        rw = (std::max)(16u, rw);
-        rh = (std::max)(16u, rh);
-        return;
+        in.kind = upscale::Kind::Dlss;
+        m_upscaler->DlssRenderSize((std::max)(16u, (std::max)(dw, 1u)), (std::max)(16u, (std::max)(dh, 1u)),
+                                   upscale::ClampQuality(m_scene->GetTaaSettings().dlssQuality), in.dlssRenderW, in.dlssRenderH);
     }
-    const f32 s = std::clamp(m_renderScale, 0.25f, 1.0f);
-    rw = (std::max)(16u, static_cast<u32>(std::lround(static_cast<double>(dw) * s)));
-    rh = (std::max)(16u, static_cast<u32>(std::lround(static_cast<double>(dh) * s)));
-    pw = rw;
-    ph = rh;
+    else if (AppAccess::TaauWanted(*this))
+    {
+        in.kind = upscale::Kind::Taau;
+        in.taauScale = m_scene->GetTaaSettings().v2.taauScale;
+    }
+    const upscale::RenderPlanOut o = upscale::PlanRenderSizes(in);
+    rw = o.renderW; rh = o.renderH; pw = o.postW; ph = o.postH;
 }
 
 // 毎フレーム Run ループの先頭で呼ぶ。表示矩形 × renderScale（DLSS なら品質モード）へ追従する。
@@ -911,7 +915,7 @@ void Application::UpdateRenderResolution()
     // DLSS のときは「アップスケールの出力」をこの値に固定する（内部解像度は品質モードで決まる）。
     if (m_viewSizeW > 0 && m_viewSizeH > 0)
     {
-        if (DlssWanted()) ComputeRenderSizes(m_viewSizeW, m_viewSizeH, want, wantH, postW, postH);
+        if (DlssWanted() || AppAccess::TaauWanted(*this)) ComputeRenderSizes(m_viewSizeW, m_viewSizeH, want, wantH, postW, postH);
         else { want = m_viewSizeW; wantH = m_viewSizeH; postW = want; postH = wantH; }
     }
 
@@ -922,7 +926,7 @@ void Application::UpdateRenderResolution()
     {
         m_offscreenWasActive = true;
         u32 ow = m_mcpFinalShot.offW, oh = m_mcpFinalShot.offH, opw = ow, oph = oh;
-        if (DlssWanted()) ComputeRenderSizes(m_mcpFinalShot.offW, m_mcpFinalShot.offH, ow, oh, opw, oph);
+        if (DlssWanted() || AppAccess::TaauWanted(*this)) ComputeRenderSizes(m_mcpFinalShot.offW, m_mcpFinalShot.offH, ow, oh, opw, oph);
         if (m_renderW != ow || m_renderH != oh || m_postW != opw || m_postH != oph)
         {
             try { ApplyRenderResolution(ow, oh, opw, oph); }

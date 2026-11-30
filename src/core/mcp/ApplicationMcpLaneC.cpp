@@ -286,6 +286,23 @@ void AppAccess::CsmStaticCacheTick(Application&) {}
 // perf_stats に C / CF の欄を足す口（ApplicationMcpEditor.cpp の perf_stats の本体の末尾から呼ぶ）。
 void AppAccess::AppendPerfStatsLaneC(Application&, nlohmann::json&) {}
 
+// W2-C1b: 今フレーム TAAU で描くか（Application::DlssWanted の TAAU 版）。TAAU を選んでいない既定では最初の比較で false を返す。
+//   TaaPass が TAAU の解決を持つまでは TaauResolveCapable が false なので、TAAU を選んでも従来の TAA のまま（内部解像度も変わらない）。
+bool AppAccess::TaauWanted(const Application& app)
+{
+    if (!app.m_scene) return false;
+    const TaaSettings& t = app.m_scene->GetTaaSettings();
+    if (!t.enabled || t.upscaler != static_cast<int>(upscale::Kind::Taau)) return false;   // 頼まれていない
+    if (!TaauResolveCapable(app)) return false;
+    if (!app.m_taaPass || !app.m_taaPass->IsReady() || !app.m_velocityPSO || !app.m_velocityPSOSkinned) return false;
+    if ((app.m_editorCtx && app.m_editorCtx->view2D) || !app.m_camera || app.m_camera->IsOrthographic()) return false;
+    return true;
+}
+
+// W2-C1b（RQ-C2）: A5 が本体を入れるまでの仮の定義（旧グリッドを描き続ける＝従来どおり）。
+//   A5（AV）が lane-A の .cpp に本体を入れるときは、この定義を消すこと（二重定義になる）。
+bool AppAccess::EditorGridOverlayActive(const Application&) { return false; }
+
 // ==== lane-C:cf begin ====
 // CF（W2 の副レーン）の MCP / AppAccess の定義はここへ足す（lane-C の外・兄弟。入れ子にしない）。
 // C1 の空の定義（本体は CF の項目が入れる）。
