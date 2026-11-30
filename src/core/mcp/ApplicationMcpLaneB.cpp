@@ -282,6 +282,57 @@ void Application::RegisterMcpLaneBMethods()
                                {"note", "次のフレームで巻き戻して固定ステップ(1/60s)で t まで再シミュレーションし、resume:false なら止める。撮るのは 1 フレーム以上回した後"} };
         });
 
+    // W2-D1: 粒子の位置・速度・flags の読み戻し（読み取りだけ）。seek のたびに自動で記録され、数フレーム後に読める。
+    McpDefine("vfx_probe", "entity:any,name:string,emitter:int,maxCount:int", DX12E_MCP_HANDLER
+        {
+            vfx::Runtime& rt = vfx::Runtime::Get();
+            const int maxCount = params.value("maxCount", 4096);
+            if (maxCount < 1 || maxCount > static_cast<int>(vfx::kProbeMaxParticles))
+                throw McpError(McpErr::InvalidParam, "maxCount は 1〜" + std::to_string(vfx::kProbeMaxParticles), "既定は 4096");
+            entt::entity want = entt::null;
+            if (params.contains("entity") || params.contains("name")) want = ResolveMcpEntity(*m_scene, params);
+            const int wantEmitter = params.contains("emitter") ? params["emitter"].get<int>() : -1;
+            const vfx::ProbeSnapshot& snap = rt.GetProbe();
+            const vfx::Stats& st = rt.GetStats();
+            if (!snap.valid)
+            {
+                rt.RequestProbe();   // 要求だけ積む（次のフレームで読み戻しを積み、数フレーム後に読める）
+                resp["ok"] = true;
+                resp["result"] = { {"ready", false}, {"note", "まだ記録が無い。要求を積んだので、4 フレーム以上回してからもう一度呼ぶ（vfx_seek の直後は自動で記録される）"} };
+                return;
+            }
+            nlohmann::json out = nlohmann::json::array();
+            for (const vfx::ProbeInstance& pi : snap.list)
+            {
+                if (want != entt::null && pi.entity != static_cast<u32>(entt::to_integral(want))) continue;
+                if (wantEmitter >= 0 && pi.emitter != static_cast<u32>(wantEmitter)) continue;
+                u32 collided = 0, resting = 0;
+                for (const vfx::ProbeParticle& p : pi.alive)
+                {
+                    if (p.flags & vfx::kFlagCollided) ++collided;
+                    if (p.flags & vfx::kFlagResting) ++resting;
+                }
+                nlohmann::json j = { {"entity", pi.entity}, {"emitter", pi.emitter}, {"cap", pi.cap}, {"alive", pi.alive.size()},
+                                     {"collided", collided}, {"resting", resting}, {"truncatedRead", pi.truncated} };
+                // 列: [x, y, z, vx, vy, vz, age, life, flags, id]。slot の順（同じ入力なら同じバイト列）
+                nlohmann::json rows = nlohmann::json::array();
+                const size_t n = std::min<size_t>(pi.alive.size(), static_cast<size_t>(maxCount));
+                for (size_t i = 0; i < n; ++i)
+                {
+                    const vfx::ProbeParticle& p = pi.alive[i];
+                    rows.push_back({ p.pos[0], p.pos[1], p.pos[2], p.vel[0], p.vel[1], p.vel[2], p.age, p.life, p.flags, p.id });
+                }
+                j["returned"] = n;
+                j["particles"] = std::move(rows);
+                out.push_back(std::move(j));
+            }
+            if (out.empty()) throw McpError(McpErr::NotFound, "該当する VFX のインスタンスが記録に無い", "entity / name / emitter を確かめる。dx12_vfx_stats で一覧");
+            resp["ok"] = true;
+            resp["result"] = { {"ready", true}, {"settled", snap.computeSerial == st.computeSerial},
+                               {"columns", {"x","y","z","vx","vy","vz","age","life","flags","id"}},
+                               {"flagBits", {{"resting", 1}, {"collided", 2}}}, {"instances", out} };
+        });
+
     McpDefine("vfx_stats", "", DX12E_MCP_HANDLER
         {
             resp["ok"] = true;

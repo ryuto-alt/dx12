@@ -45,8 +45,31 @@ struct InstanceStat
     bool   finished = false;
 };
 
+// vfx_probe（W2-D1）: seek の直後などに、粒子の位置・速度・flags を GPU から読み戻した 1 枚の記録。
+struct ProbeParticle
+{
+    float pos[3] = {0, 0, 0};
+    float vel[3] = {0, 0, 0};
+    float age = 0.0f, life = 0.0f;
+    u32   id = 0, flags = 0;
+};
+struct ProbeInstance
+{
+    u32  entity = 0, emitter = 0, cap = 0;
+    bool truncated = false;           // cap が読み戻しの上限（kProbeMaxParticles）を超えていた
+    std::vector<ProbeParticle> alive;   // 生きている粒子（slot の順）
+};
+struct ProbeSnapshot
+{
+    bool valid = false;
+    u64  computeSerial = 0;           // この記録を取った時点のシミュレーションの回数（Stats::computeSerial と比べて、その後に進んだか分かる）
+    std::vector<ProbeInstance> list;
+};
+inline constexpr u32 kProbeMaxParticles = 16384;   // 1 インスタンスあたりの読み戻しの上限
+
 struct Stats
 {
+    u64    computeSerial = 0;   // シミュレーションを記録した回数（vfx_probe の鮮度の判定用）
     bool   gpuReady = false;
     bool   gpuFailed = false;   // GPU リソース / パイプラインを作れなかった（lastError に理由）
     u32    poolUsed = 0;
@@ -78,6 +101,12 @@ public:
     bool TickDriven() const { return m_tickDriven; }
     std::vector<SeekRequest> TakeSeeks() { std::vector<SeekRequest> v; v.swap(m_seeks); return v; }
 
+    // vfx_probe: 要求（次の Update が、その時点のプールを読み戻しへ積む。数フレーム後に PublishProbe）
+    void RequestProbe() { m_probeWanted = true; }
+    bool TakeProbeWanted() { const bool w = m_probeWanted; m_probeWanted = false; return w; }
+    void PublishProbe(ProbeSnapshot&& p) { m_probe = std::move(p); }
+    const ProbeSnapshot& GetProbe() const { return m_probe; }
+
     void PublishStats(Stats&& s) { m_stats = std::move(s); }
     const Stats& GetStats() const { return m_stats; }
     // GPU の初期化に失敗したことを統計へ即座に出す（VfxSystem が失敗した瞬間に 1 回呼ぶ。統計は初期値へ戻して gpuFailed / lastError だけ立てる。PublishStats は上書きなので、以後 gpuFailed を保つのは VfxSystem が作る Stats に m_gpuFailed / m_gpuError を写す側）。
@@ -93,6 +122,8 @@ private:
     u32  m_assetGen = 0;
     std::vector<SeekRequest> m_seeks;
     Stats m_stats;
+    bool m_probeWanted = false;
+    ProbeSnapshot m_probe;
 };
 
 } // namespace dx12e::vfx

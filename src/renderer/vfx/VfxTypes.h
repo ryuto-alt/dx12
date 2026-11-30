@@ -27,7 +27,7 @@ struct GPart
     u32   col1[2];                 // 52 終了色 half4
     u32   size;                    // 56 half2（開始サイズ, 終了サイズ）
     u32   rot;                     // 60 half2（角度 rad, 角速度 rad/s）
-    u32   flags;                   // 64 予約（フリップブックの開始フレーム等。BD7）
+    u32   flags;                   // 64 bit0..7 = 衝突（kFlagResting / kFlagCollided。W2-D1）、bit8..31 = 予約（フリップブックの開始フレーム等。BD7）
 };
 static_assert(sizeof(GPart) <= 64, "UnoFX: GPart は 64B 以下（MOD-VFX-04）");
 static_assert(sizeof(GPart) == 64, "UnoFX: GPart のレイアウトが HLSL と一致していること");
@@ -37,8 +37,9 @@ static_assert(offsetof(GPart, life) == 28 && offsetof(GPart, id) == 32 && offset
 enum OpCode : u32
 {
     // 放出の時に 1 回（init スタック）
-    kOpShape    = 1,   // a0 = 種類(0 point,1 sphere,2 box,3 cone,4 disc), a1 = 表面のみ(0/1), a2 = 円錐の半角(度)
+    kOpShape    = 1,   // a0 = 種類(0 point,1 sphere,2 box,3 cone,4 disc,5 depthSurface), a1 = 表面のみ(0/1), a2 = 円錐の半角(度)
                        // b = (半径 or 半寸法 x, y, z, 円錐の長さ), c.x = 内半径(disc / sphere の殻)
+                       // 5 depthSurface（W2-D1）: b.xyz = 放出体のローカルの箱の半寸法。画面へ投影した矩形の中の深度の面から出す
     kOpVelocity = 2,   // a0 = モード(0 direction,1 radial,2 shape), a1 = 広がり(度), a2 = 放出体の速度の継承率
                        // b.xyz = 方向(放出体のローカル), c.xy = 速さの範囲
     kOpLifetime = 3,   // c.xy = 寿命の範囲
@@ -52,6 +53,8 @@ enum OpCode : u32
     kOpVortex   = 19,  // a = 軸, b = (中心 xyz, 強さ), c.x = 半径
     kOpAttract  = 20,  // b = (位置 xyz, 強さ), c = (半径, 柔らかさ, 0, 0)
     kOpFloor    = 21,  // a0 = 高さ, a1 = 反発, a2 = 摩擦, b.x = 当たったら消す(0/1)
+    kOpCollide  = 22,  // W2-D1: a0 = 反発, a1 = 摩擦, a2 = 厚み(m), b = (半径の倍率, 応答 0 跳ねる/1 止まる/2 消す, 静止の速さ, 分割数 1..4)
+    kOpPlane    = 23,  // W2-D1: a = 法線(正規化済み), b.x = d（n・p + d = 0。n の側が自由）。collision と同じ係数を使う
 };
 
 struct GOp
@@ -76,10 +79,16 @@ inline constexpr u32   kMaxEmitPerStep    = 16384;          // 1 ステップの
 inline constexpr u32   kCurlRes           = 64;             // カール場（焼き込み）の一辺
 inline constexpr float kCurlWorldSize     = 8.0f;           // scale=1 のとき場が 1 周する長さ（m）
 inline constexpr u32   kSimThreads        = 64;
+inline constexpr u32   kMaxPlanesPerEmitter = 4;           // plane モジュールの上限（W2-D1）
+inline constexpr u32   kFlagResting       = 1u;            // 粒子の flags の bit0: 面の上で静止（VfxCollision.hlsli と一致）
+inline constexpr u32   kFlagCollided      = 2u;            // bit1: 一度でも当たった
+inline constexpr u32   kFlagCollisionMask = 0xFFu;         // bit0..7 が衝突の持ち分
 
 // 描画のブレンド（premultiplied: additive は alpha 0 で出す）
 enum class Blend : u8 { Additive, Alpha };
 enum class RenderKind : u8 { Sprite, Flipbook };
 enum class Fade : u8 { None, Linear, Quad, InOut };
+// ソフトパーティクルの式（W2-D1）。Linear は従来と同じ。Contrast = Lorach の contrast 関数、Sphere = 粒子を球とみなした見かけの厚み
+enum class SoftMode : u8 { Linear, Contrast, Sphere };
 
 } // namespace dx12e::vfx
