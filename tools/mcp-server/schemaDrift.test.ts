@@ -62,6 +62,8 @@ const SPREADS: Record<string, string[]> = {
   "...captureParams()": ["path", "deterministic", "settleFrames", "gizmos", "waitIblRebake"],
   // dx12_screenshot_final 専用(Q2 校正): 出力形式と任意解像度。
   "...finalOnlyParams()": ["format", "formats", "width", "height"],
+  // 画像の返却の縮小(W2-NB-A1): 両方のスクショが共有する。
+  "...shrinkParams()": ["quality", "maxEdge", "crop"],
   // ナビメッシュ: 生成パラメータ(build / settings が共有)と探索の許容ずれ(path / sample / raycast)。
   "...navConfigParams": [
     "cellSize", "cellHeight", "agentHeight", "agentRadius", "agentMaxClimb", "agentMaxSlope",
