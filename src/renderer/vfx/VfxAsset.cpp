@@ -38,7 +38,7 @@ const std::vector<ModuleSpec>& Specs()
     static const std::vector<ModuleSpec> s = {
         // ---- init ----
         { "shape", true, {
-            { "kind",        PK::Enum,  {0,0,0,0}, 0, 0, "point|sphere|box|cone|disc" },
+            { "kind",        PK::Enum,  {0,0,0,0}, 0, 0, "point|sphere|box|cone|disc|depthSurface" },
             { "radius",      PK::Float, {0.1f,0,0,0}, 0, 1000.0f, nullptr },
             { "innerRadius", PK::Float, {0,0,0,0}, 0, 1000.0f, nullptr },
             { "size",        PK::Vec3,  {0.1f,0.1f,0.1f,0}, 0, 1000.0f, nullptr },
@@ -98,6 +98,20 @@ const std::vector<ModuleSpec>& Specs()
             { "bounce",   PK::Float, {0.4f,0,0,0}, 0, 1.0f, nullptr },
             { "friction", PK::Float, {0.2f,0,0,0}, 0, 1.0f, nullptr },
             { "kill",     PK::Bool,  {0,0,0,0}, 0, 1, nullptr },
+        }},
+        // W2-D1: 深度による衝突（update スタックの最後に 1 個）と、画面の外でも効く平面（最大 4 枚。collision より前に置く）
+        { "collision", false, {
+            { "restitution", PK::Float, {0.35f,0,0,0}, 0, 1.0f, nullptr },
+            { "friction",    PK::Float, {0.2f,0,0,0}, 0, 1.0f, nullptr },
+            { "thickness",   PK::Float, {0.25f,0,0,0}, 0.001f, 100.0f, nullptr },
+            { "radiusScale", PK::Float, {1.0f,0,0,0}, 0, 16.0f, nullptr },
+            { "response",    PK::Enum,  {0,0,0,0}, 0, 0, "bounce|stop|kill" },
+            { "restSpeed",   PK::Float, {0.05f,0,0,0}, 0, 100.0f, nullptr },
+            { "maxSteps",    PK::Float, {1.0f,0,0,0}, 1.0f, 4.0f, nullptr },
+        }},
+        { "plane", false, {
+            { "normal", PK::Vec3,  {0,1,0,0}, -1000.0f, 1000.0f, nullptr },
+            { "d",      PK::Float, {0,0,0,0}, -kBig, kBig, nullptr },
         }},
     };
     return s;
@@ -272,7 +286,7 @@ bool CompileModule(const ModuleDesc& m, bool isInit, GOp& op, std::string& err)
         op.a[1] = p["surface"].get<bool>() ? 1.0f : 0.0f;
         op.a[2] = F(p, "angle");
         float size[3]; V3(p, "size", size);
-        if (kind == 1 || kind == 3 || kind == 4) { op.b[0] = F(p, "radius"); }
+        if (kind == 1 || kind == 3 || kind == 4) { op.b[0] = F(p, "radius"); }   // 2 box と 5 depthSurface は size（半寸法）
         else { op.b[0] = size[0]; op.b[1] = size[1]; op.b[2] = size[2]; }
         if (kind == 3) op.b[3] = F(p, "length");
         op.c[0] = F(p, "innerRadius");
@@ -343,6 +357,26 @@ bool CompileModule(const ModuleDesc& m, bool isInit, GOp& op, std::string& err)
         op.a[0] = F(p, "height"); op.a[1] = F(p, "bounce"); op.a[2] = F(p, "friction");
         op.b[0] = p["kill"].get<bool>() ? 1.0f : 0.0f;
     }
+    else if (n == "collision")
+    {
+        op.op = kOpCollide;
+        op.a[0] = F(p, "restitution"); op.a[1] = F(p, "friction"); op.a[2] = F(p, "thickness");
+        op.b[0] = F(p, "radiusScale");
+        op.b[1] = static_cast<float>(EnumIndex(*spec, "response", p["response"].get<std::string>()));
+        op.b[2] = F(p, "restSpeed");
+        const float steps = F(p, "maxSteps");
+        if (steps != std::floor(steps)) { err = "collision.maxSteps は 1..4 の整数"; return false; }
+        op.b[3] = steps;
+    }
+    else if (n == "plane")
+    {
+        op.op = kOpPlane;
+        float nv[3]; V3(p, "normal", nv);
+        const float len = std::sqrt(nv[0] * nv[0] + nv[1] * nv[1] + nv[2] * nv[2]);
+        if (len < 1e-6f) { err = "plane.normal が 0 ベクトル"; return false; }
+        for (int i = 0; i < 3; ++i) op.a[i] = nv[i] / len;
+        op.b[0] = F(p, "d") / len;   // 法線を正規化したぶん d も割る（面の位置は変わらない）
+    }
     else { err = "モジュール '" + n + "' のコンパイルが未実装"; return false; }
     return true;
 }
@@ -368,8 +402,10 @@ bool ParseRender(const json& in, RenderDesc& r, std::string& err, std::vector<st
         idx = static_cast<int>(it - list.begin());
         return true;
     };
-    int k = 0, b = 0, f = 0;
+    int k = 0, b = 0, f = 0, sm = 0;
     if (!strEnum("fade", "inout|none|linear|quad", f)) return false;
+    if (!strEnum("softMode", "linear|contrast|sphere", sm)) return false;
+    r.softMode = static_cast<SoftMode>(sm);
     if (!strEnum("kind", "sprite|flipbook", k)) return false;
     if (!strEnum("blend", "additive|alpha", b)) return false;
     r.kind  = static_cast<RenderKind>(k);
@@ -388,6 +424,15 @@ bool ParseRender(const json& in, RenderDesc& r, std::string& err, std::vector<st
         return true;
     };
     if (!numKey("softDistance", r.softDistance, 0.0f, 1000.0f)) return false;
+    if (!numKey("softContrast", r.softContrast, 0.1f, 16.0f)) return false;
+    if (in.contains("nearFade"))
+    {
+        const json& nf = in["nearFade"];
+        if (!nf.is_array() || nf.size() != 2 || !nf[0].is_number() || !nf[1].is_number()) { err = "render.nearFade: [開始 m, 長さ m] の 2 要素が要る"; return false; }
+        const float a = nf[0].get<float>(), l = nf[1].get<float>();
+        if (!FiniteIn(a, 0.0f, 1000.0f) || !FiniteIn(l, 0.0f, 1000.0f)) { err = "render.nearFade: 範囲の外（0..1000）"; return false; }
+        r.nearFadeStart = a; r.nearFadeLen = l;
+    }
     if (!numKey("intensity", r.intensity, 0.0f, 10000.0f)) return false;
     if (!numKey("stretch", r.stretch, 0.0f, 100.0f)) return false;
     if (in.contains("texture"))
@@ -459,7 +504,7 @@ bool ParseRender(const json& in, RenderDesc& r, std::string& err, std::vector<st
     }
     for (auto it = in.begin(); it != in.end(); ++it)
     {
-        static const char* known[] = { "kind", "blend", "fade", "softDistance", "intensity", "stretch", "texture", "flipbook" };
+        static const char* known[] = { "kind", "blend", "fade", "softDistance", "softMode", "softContrast", "nearFade", "intensity", "stretch", "texture", "flipbook" };
         bool ok = false;
         for (const char* k2 : known) if (it.key() == k2) ok = true;
         if (!ok) warnings.push_back("render: 未知のキー '" + it.key() + "' は無視した");
@@ -642,6 +687,10 @@ std::string SerializeUvfx(const VfxAsset& a)
         default:           r["fade"] = "inout"; break;
         }
         r["softDistance"] = e.render.softDistance;
+        // W2-D1: 既定のままなら書かない（既存のアセットの書き出しを変えない）
+        if (e.render.softMode != SoftMode::Linear) r["softMode"] = e.render.softMode == SoftMode::Contrast ? "contrast" : "sphere";
+        if (e.render.softContrast != 2.0f) r["softContrast"] = e.render.softContrast;
+        if (e.render.nearFadeStart != 0.1f || e.render.nearFadeLen != 0.3f) r["nearFade"] = json::array({ e.render.nearFadeStart, e.render.nearFadeLen });
         r["intensity"] = e.render.intensity;
         r["stretch"] = e.render.stretch;
         if (!e.render.texture.empty()) r["texture"] = e.render.texture;
@@ -689,6 +738,20 @@ bool CompileEmitter(const EmitterDesc& e, CompiledEmitter& out, std::string& err
             if (isInit && op.op == kOpLifetime) maxLife = op.c[1];
             dst.push_back(op);
         }
+    }
+    // W2-D1: collision は update の最後に 1 個。plane は collision の前に最大 4 枚で、collision が要る（係数を借りる）
+    {
+        int collIdx = -1, collCount = 0, planes = 0, lastPlane = -1;
+        for (size_t i = 0; i < out.update.size(); ++i)
+        {
+            if (out.update[i].op == kOpCollide) { collIdx = static_cast<int>(i); ++collCount; }
+            else if (out.update[i].op == kOpPlane) { ++planes; lastPlane = static_cast<int>(i); }
+        }
+        if (collCount > 1) { error = "update: collision は 1 個まで"; return false; }
+        if (planes > static_cast<int>(kMaxPlanesPerEmitter)) { error = "update: plane は " + std::to_string(kMaxPlanesPerEmitter) + " 枚まで"; return false; }
+        if (planes > 0 && collIdx < 0) { error = "update[" + std::to_string(lastPlane) + "]: plane は collision が要る（反発・摩擦などの係数を借りる）"; return false; }
+        if (collIdx >= 0 && collIdx != static_cast<int>(out.update.size()) - 1)
+        { error = "update[" + std::to_string(collIdx) + "]: collision は update の最後に置く"; return false; }
     }
     out.maxLife = maxLife;
     return true;

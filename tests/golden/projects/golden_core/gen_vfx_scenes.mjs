@@ -1,6 +1,9 @@
 // UnoFX（W1-BD7）のゴールデン用シーンを生成する。gen_scenes.mjs とは別（VFX の資産は engine/ 側にあり、プロジェクトの外を指す）。
 //   vfx_flipbook : 夜の地面に、フリップブックの焚き火（炎 + 6-way の煙）を 1 つ。時刻は vfx_seek で決める（素の warmup は実時間 dt で、読み込み直後にハッシュがずれうる。golden 登録は golden.mjs に seek 指定が入ってから）。
 //   vfx_sprite   : 同じ配置で旧系（スプライト）の p_core_fire。BD7 の A/B 比較（上半分の明るさ・ちらつき）用で、ゴールデンには登録しない。
+//   vfx_collision: W2-D1。階段（6 段。踏み面 0.6m・蹴上げ 0.18m・幅 4m）に、p_sparks_weld 相当の火花（collision + plane）と、
+//                  階段の表面から出る塵（shape depthSurface）を当てる。検証は vfx_collision_check.mjs（vfx_seek t=1.0 → vfx_probe）。
+//                  資産は golden_core の assets/vfx/p_sparks_stairs.uvfx（このファイルが書く）。
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,3 +24,68 @@ const scene = (asset) => ({
 const write = (name, s) => fs.writeFileSync(path.join(OUT, `${name}.json`), JSON.stringify(s, null, 2) + "\n");
 write("vfx_flipbook", scene("engine/vfx_core/p_core_flipbook_fire.uvfx"));
 write("vfx_sprite", scene("engine/vfx_core/p_core_fire.uvfx"));
+
+// ---- vfx_collision（W2-D1）----
+export const STAIRS = { steps: 6, run: 0.6, rise: 0.18, width: 4.0 };
+const stairs = [];
+for (let i = 0; i < STAIRS.steps; i++) {
+  const h = (i + 1) * STAIRS.rise;
+  stairs.push({ name: `Step${i}`, primitive: "box", color: [0.42, 0.40, 0.38], material: { metallic: 0.0, roughness: 0.85 },
+    transform: tf([0, h / 2, i * STAIRS.run + STAIRS.run / 2], [0, 0, 0], [STAIRS.width, h, STAIRS.run]) });
+}
+const collisionScene = {
+  skybox: { iblIntensity: 0.2, skyboxIntensity: 0.1, drawSkybox: true },
+  shadows: false,
+  ssao: { enabled: true },   // 深度プリパスを走らせる（衝突が深度を読む。プリパスが無いフレームは平面だけで判定する）
+  entities: [
+    { name: "Moon", directionalLight: { direction: [-0.3, -1.0, 0.4], color: [0.6, 0.68, 1.0], intensity: 0.5, ambient: 0.0 },
+      transform: tf([0, 12, 0], [60, -20, 0]) },
+    { name: "Ground", primitive: "plane", primitiveSize: 30, color: [0.18, 0.17, 0.16], material: { metallic: 0.0, roughness: 0.9 }, transform: tf([0, 0, 0]) },
+    ...stairs,
+    // 火花の発生源（階段の上 2.2m）と、階段の全体を覆う塵の箱（中心 y = 0.54, 半寸法 (2, 0.54, 1.8)）。位置が違うので別の資産・別のエンティティ。
+    { name: "Sparks", transform: tf([0, 2.2, 1.2]), vfx: { asset: "vfx/p_sparks_stairs.uvfx" } },
+    { name: "Dust", transform: tf([0, 0.54, 1.8]), vfx: { asset: "vfx/p_dust_stairs.uvfx" } },
+  ],
+};
+const sparks = {
+  uvfx: 1, name: "p_sparks_stairs", duration: 3.0, loop: false,
+  emitters: [{
+    name: "sparks", maxParticles: 1024,
+    spawn: { rate: 0, bursts: [{ t: 0.0, count: 600 }] },
+    init: [
+      { module: "shape", kind: "sphere", radius: 0.35 },
+      { module: "velocity", mode: "direction", direction: [0, -1, 0], speed: [1.0, 4.0], spread: 70 },
+      { module: "lifetime", range: [1.6, 2.4] },
+      { module: "size", start: [0.04, 0.07], end: [0.02, 0.03] },
+      { module: "color", start: [7.0, 3.0, 0.8, 1.0], end: [1.5, 0.2, 0.0, 0.0], variation: 0.1 },
+    ],
+    update: [
+      { module: "gravity", value: [0, -9.8, 0] },
+      { module: "drag", coefficient: 0.3 },
+      { module: "plane", normal: [0, 1, 0], d: 0 },
+      { module: "collision", restitution: 0.35, friction: 0.4, thickness: 0.25, response: "bounce", maxSteps: 4 },
+    ],
+    render: { kind: "sprite", blend: "additive", fade: "quad", softDistance: 0.1, intensity: 1.0, stretch: 1.0 },
+  }],
+};
+const dust = {
+  uvfx: 1, name: "p_dust_stairs", duration: 3.0, loop: false,
+  emitters: [{
+    name: "dust", maxParticles: 512,
+    spawn: { rate: 0, bursts: [{ t: 0.0, count: 300 }] },
+    init: [
+      { module: "shape", kind: "depthSurface", size: [2.0, 0.54, 1.8] },
+      { module: "velocity", mode: "direction", direction: [0, 1, 0], speed: [0.0, 0.0] },
+      { module: "lifetime", range: [2.5, 2.5] },
+      { module: "size", start: [0.03, 0.03], end: [0.03, 0.03] },
+      { module: "color", start: [0.9, 0.8, 0.6, 0.8], end: [0.9, 0.8, 0.6, 0.8] },
+    ],
+    update: [],
+    render: { kind: "sprite", blend: "alpha", fade: "none", softDistance: 0.0, softMode: "sphere", intensity: 1.0 },
+  }],
+};
+write("vfx_collision", collisionScene);
+const VFX_DIR = path.join(OUT, "..", "vfx");
+fs.mkdirSync(VFX_DIR, { recursive: true });
+fs.writeFileSync(path.join(VFX_DIR, "p_sparks_stairs.uvfx"), JSON.stringify(sparks, null, 2) + "\n");
+fs.writeFileSync(path.join(VFX_DIR, "p_dust_stairs.uvfx"), JSON.stringify(dust, null, 2) + "\n");

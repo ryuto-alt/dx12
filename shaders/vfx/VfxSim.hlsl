@@ -4,7 +4,7 @@
 //   CSClear : インスタンスの範囲を全部「死んでいる」にする（seek の巻き戻し・確保の直後）
 //   CSStatClear : 統計の 1 スロットを 0 にする
 // 生成にアトミックも dead リストも使わない（同じ入力なら同じバイト列になる）。
-// ルートシグネチャ: b0 = SimCB（36 DWORD）, t0 = gOps（root SRV）, u0 = gPool（root UAV）, u1 = gStats（root UAV）, s0 = 線形ラップ
+// ルートシグネチャ: b0 = SimCB（36 DWORD）, t0 = gOps（root SRV）, u0 = gPool（root UAV）, u1 = gStats（root UAV）, b1 = SimViewCB（root CBV。VfxCollision.hlsli）, s0 = 線形ラップ
 #include "VfxCommon.hlsli"
 
 cbuffer SimCB : register(b0)
@@ -72,6 +72,7 @@ void CSEmit(uint3 dtid : SV_DispatchThreadID)
         float2 size0 = float2(0.1, 0.1), size1 = float2(0.1, 0.1);
         float4 col0 = float4(1, 1, 1, 1), col1 = float4(1, 1, 1, 0);
         float  rot = 0.0, rotRate = 0.0;
+        bool   rejected = false;   // depthSurface で面が見つからない（この粒子は出さない）
 
         for (uint i = 0; i < uB.y; ++i)
         {
@@ -101,6 +102,13 @@ void CSEmit(uint3 dtid : SV_DispatchThreadID)
                     float ang = radians(o.a2) * rr;
                     sdir = normalize(float3(c.x * sin(ang), cos(ang), c.y * sin(ang)));
                     lpos = float3(c.x, 0, c.y) * (o.b.x * rr) + sdir * (o.b.w * Hash01(seed, id, s + 103));
+                }
+                else if (kind == 5)
+                {
+                    // depthSurface: 箱を画面へ投影した矩形の中の画素の面から出す。箱の外 / 空 / 深度なしは出さない
+                    float3 dl, nl;
+                    if (DepthSurfaceSample(seed, id, wRow0, wRow1, wRow2, o.b.xyz, dl, nl) != 0u) { lpos = dl; sdir = nl; }
+                    else rejected = true;
                 }
                 else
                 {
@@ -157,17 +165,18 @@ void CSEmit(uint3 dtid : SV_DispatchThreadID)
         float age = 0.0;
         const float dtp = h * (1.0 - u);
         const float simT = fA.x + u * h;
-        StepParticle(pos, vel, age, life, dtp, simT, uB.z, uB.w, uD.x);
+        uint flags = 0;
+        StepParticle(pos, vel, age, life, flags, PackHalf2(size0.x, size1.x), dtp, simT, uB.z, uB.w, uD.x);
 
         GPart p;
         p.pos = pos; p.age = age;
-        p.vel = vel; p.life = (age < life) ? life : 0.0;
+        p.vel = vel; p.life = (age < life && !rejected) ? life : 0.0;
         p.id = id;
         p.c0a = PackHalf2(col0.r, col0.g); p.c0b = PackHalf2(col0.b, col0.a);
         p.c1a = PackHalf2(col1.r, col1.g); p.c1b = PackHalf2(col1.b, col1.a);
         p.size = PackHalf2(size0.x, size1.x);
         p.rot = PackHalf2(rot + rotRate * dtp, rotRate);
-        p.flags = 0;
+        p.flags = flags;
         overwritten = gPool[slot].life > 0.0;   // 直前の CSSim が数えた生存。id が slot ごとに 1 つなので競合しない
         gPool[slot] = p;
         alive = p.life > 0.0;
@@ -194,7 +203,7 @@ void CSSim(uint3 dtid : SV_DispatchThreadID)
         {
             const float h = fA.y;
             float life = p.life;
-            StepParticle(p.pos, p.vel, p.age, life, h, fA.x, uB.z, uB.w, uD.x);
+            StepParticle(p.pos, p.vel, p.age, life, p.flags, p.size, h, fA.x, uB.z, uB.w, uD.x);
             float2 r = UnpackHalf2(p.rot);
             p.rot = PackHalf2(r.x + r.y * h, r.y);
             if (p.age >= life) life = 0.0;
