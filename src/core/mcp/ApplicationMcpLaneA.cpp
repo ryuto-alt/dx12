@@ -7,6 +7,8 @@
 #include "core/AppAccess.h"
 #include "core/AutosaveGuard.h"
 #include "core/SceneBackup.h"
+#include "core/mcp/McpImageEncode.h"
+#include "core/mcp/McpManifestBuild.h"
 #include "graphics/DeviceCaps.h"
 #include "graphics/GraphicsDevice.h"
 #include "scene/SceneSettingsHash.h"
@@ -43,6 +45,69 @@ void Application::RegisterMcpLaneAMethods()
             resp["summary"]    = DeviceCapsSummary(*caps);
             resp["caps"]       = std::move(c);
         });
+
+    // W2-A13（RQ-A3）: image_encode — ディスク上の PNG を WIC で切り出し・縮小・JPEG / PNG 化して書く。
+    //   DN1 の shot_review のコンタクトシート（TS で組んだ PNG）を JPEG にするのに使う。符号化はワーカースレッド 1 本。
+    //   out は <project>/.dx12 かシステムの一時フォルダの中だけ。in はそれらか、エンジンの CWD（スクショの既定の置き場）の中だけ。
+    {
+        using namespace mcpimg;
+        using mcpdata::P;
+        McpMeta m;
+        m.summary    = "ディスク上の PNG を切り出し・縮小して JPEG / PNG で書き出す（画像の返却を小さくする）。maxEdge の std=1568 / hi=2576 は長辺で、拡大はしない。";
+        m.keywords   = "image encode jpeg png resize crop maxEdge 縮小 切り出し 画像 圧縮 コンタクトシート shot_review";
+        m.category   = "capture";
+        m.target     = "image_encode";
+        m.effect     = McpEffect::WriteFile;
+        m.timeoutMs  = 30000;
+        m.idempotent = true;
+        m.deferred   = true;
+        m.params     = {P("in", "string", true, nullptr, nullptr, nullptr, nullptr, "入力の PNG（<project>/.dx12・一時フォルダ・エンジンの CWD の中）。"),
+                        P("out", "string", true, nullptr, nullptr, nullptr, nullptr, "出力先（<project>/.dx12 か一時フォルダの中だけ。'..' は拒否）。拡張子は format に合わせて付け直す。"),
+                        P("format", "enum", false, "jpeg|png", nullptr, nullptr, "\"jpeg\"", "出力形式。既定 jpeg。"),
+                        P("quality", "int", false, nullptr, "50", "95", "85", "JPEG の品質（jpeg のときだけ）。"),
+                        P("maxEdge", "any", false, nullptr, nullptr, nullptr, nullptr, "長辺の上限 px（16〜16384）か \"std\"(1568) / \"hi\"(2576)。切り出しの後に掛け、拡大はしない。"),
+                        P("crop", "object", false, nullptr, nullptr, nullptr, nullptr, "{x,y,w,h}。元画像に対する 0〜1 の比。")};
+        m.next       = {{"screenshot_final", "撮ってそのまま小さく返すなら format:\"jpeg\", maxEdge:\"std\" を直接付ける"}};
+        m.examples   = {{"{\"in\":\".dx12/shots/sheet.png\",\"out\":\".dx12/shots/sheet.jpg\",\"format\":\"jpeg\",\"maxEdge\":\"std\"}", "1568x868 のシートを JPEG にする"}};
+        McpDefine("image_encode", McpMeta(m), DX12E_MCP_HANDLER
+            {
+                namespace fs = std::filesystem;
+                const std::string in  = params.value("in", std::string());
+                const std::string out = params.value("out", std::string());
+                if (in.empty() || out.empty()) throw McpError(McpErr::InvalidParam, "in and out are required", "in / out は PNG のパス");
+                FormatSel fmt;
+                std::string err;
+                nlohmann::json fp = nlohmann::json::object();
+                fp["format"] = params.value("format", std::string("jpeg"));
+                if (!ParseFormats(fp, fmt, err) || (fmt.png == fmt.jpeg) || fmt.pfm || fmt.exr)
+                    throw McpError(McpErr::InvalidParam, err.empty() ? "format must be \"jpeg\" or \"png\"" : err, "format は jpeg か png");
+                ImageEncodeOpts opts;
+                opts.jpeg = fmt.jpeg;
+                if (!ParseEncodeParams(params, fmt, opts.params, err))
+                    throw McpError(McpErr::InvalidParam, err, "quality 50..95 / maxEdge 16..16384 か \"std\" \"hi\" / crop {x,y,w,h} は 0..1");
+                std::vector<fs::path> outRoots{fs::path(PathResolver::BaseDir()) / ".dx12"};
+                std::error_code tec;
+                const fs::path tmp = fs::temp_directory_path(tec);
+                if (!tec) outRoots.push_back(tmp);
+                std::vector<fs::path> inRoots = outRoots;
+                inRoots.push_back(fs::current_path());
+                const fs::path inP = fs::absolute(PathFromUtf8(in));
+                const fs::path outP = fs::absolute(PathFromUtf8(StripImageExt(out) + (fmt.jpeg ? ".jpg" : ".png")));
+                if (!IsInsideAnyRoot(outP, outRoots))
+                    throw McpError(McpErr::InvalidParam, "out must be inside <project>/.dx12 or the temp folder",
+                                   "書き込みはプロジェクトの .dx12 か一時フォルダの中だけ（'..' も不可）");
+                if (!IsInsideAnyRoot(inP, inRoots))
+                    throw McpError(McpErr::InvalidParam, "in must be inside <project>/.dx12, the temp folder or the engine working directory",
+                                   "読み込みは .dx12・一時フォルダ・エンジンの CWD の中だけ");
+                std::error_code fec;
+                if (!fs::is_regular_file(inP, fec))
+                    throw McpError(McpErr::InvalidParam, "in not found: " + in, "in は存在する PNG のパス");
+                opts.in  = PathToUtf8(inP);
+                opts.out = PathToUtf8(outP);
+                AppAccess::QueueImageEncode(*this, deferred, opts);
+                isDeferred = true;
+            });
+    }
 }
 
 const DeviceCaps* AppAccess::GetDeviceCaps(Application& app)
@@ -477,6 +542,39 @@ void AppAccess::OnSceneEntitiesRebuilt(Application&) {}
 
 // ==== lane-A:av begin ====
 // AV（W2 の副レーン）の MCP / AppAccess の定義はここへ足す（入れ子にしない）。
+
+// W2-A13: image_encode のジョブを符号化ワーカーへ積む。出来上がりは PumpImageEncode がメインスレッドで返す。
+void AppAccess::QueueImageEncode(Application&, const McpDeferred& reply, const ImageEncodeOpts& o)
+{
+    mcpimg::Job job;
+    job.reply  = reply;
+    job.inPath = o.in;
+    job.params = o.params;
+    job.outputs.push_back({o.out, o.jpeg});
+    job.baseReply = {{"in", o.in}, {"out", o.out}, {"path", o.out}};
+    mcpimg::Submit(std::move(job));
+}
+
+// 符号化が終わった分を McpBridge へ返す（メインスレッドだけ。ワーカーは McpBridge に触れない）。
+void AppAccess::PumpImageEncode(Application& app)
+{
+    using namespace appdetail;
+    mcpimg::Done d;
+    while (mcpimg::PopDone(d))
+    {
+        if (d.ok)
+        {
+            mcpimg::MergeInfo(d.baseReply, d.outputs);
+            if (d.baseReply.contains("out")) d.baseReply["path"] = d.baseReply["out"];
+            appdetail::CompleteMcp(app.m_mcpBridge.get(), d.reply, std::move(d.baseReply));
+        }
+        else
+        {
+            const int code = d.err.rfind("crop", 0) == 0 ? McpErr::InvalidParam : McpErr::Internal;
+            appdetail::FailMcp(app.m_mcpBridge.get(), d.reply, code, d.err.empty() ? "image encode failed" : d.err);
+        }
+    }
+}
 // ==== lane-A:av end ====
 
 } // namespace dx12e

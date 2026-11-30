@@ -26,7 +26,7 @@ inline bool IsMcpReadOnlyMethod(const std::string& method)
         "describe_lua_api", "describe_anim_graph", "describe_mcp_params", "describe_mcp_manifest",
         "asset_info", "perf_stats", "diagnose", "validate_scene", "raycast",
         "raycast_precise", "overlap_box", "overlap_sphere", "pick",
-        "project_world_to_screen", "screenshot", "screenshot_final",
+        "project_world_to_screen", "screenshot", "screenshot_final", "image_encode",
         "screenshot_game_view", "read_texture", "preview_model", "ui_tree", "perceive",
         "ui_screenshot", "terrain_sample", "terrain_splat_info", "net_status",
         // トランザクションの開閉と状態はシーンのデータを変えない（rollback と undo/redo は変える）。

@@ -2762,6 +2762,25 @@ endif()
 add_test(NAME OffscreenShotTests COMMAND OffscreenShotTests)
 
 # ============================================================================
+# W2-A13 MCP-03a: 画像の返却の縮小（format:"jpeg" / maxEdge / crop）と image_encode の部品（core/mcp/McpImageEncode.*）。
+#   引数の解析（format / formats の全組み合わせ）・縮小の計画（1920x1080 → std 1568x882）・パスの検査・WIC の符号化・ワーカーの join、
+#   固定 dt の GameClock（BUG-52: 60 フレームでちょうど 1.0 s）、撮影の経路に WaitIdle が無いこと（ソースの検査）。窓も GPU も無し。
+# ============================================================================
+find_package(nlohmann_json CONFIG REQUIRED)
+add_executable(McpImageEncodeTests mcp_image_encode_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/mcp/McpImageEncode.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/GameClock.cpp)
+target_include_directories(McpImageEncodeTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_definitions(McpImageEncodeTests PRIVATE
+    DX12E_MCP_CPP="${CMAKE_CURRENT_SOURCE_DIR}/../src/core/mcp/ApplicationMcp.cpp"
+    DX12E_MCP_ENCODE_CPP="${CMAKE_CURRENT_SOURCE_DIR}/../src/core/mcp/McpImageEncode.cpp")
+target_link_libraries(McpImageEncodeTests PRIVATE nlohmann_json::nlohmann_json windowscodecs ole32)
+if(MSVC)
+    target_compile_options(McpImageEncodeTests PRIVATE /W4 /WX /permissive- /utf-8)
+endif()
+add_test(NAME McpImageEncodeTests COMMAND McpImageEncodeTests)
+
+# ============================================================================
 # M7 エディタ操作の全面公開（dx12_editor_command / dx12_editor_state）の土台:
 #   editor/EditorCommandMcp（コマンド表 → 公開用の一覧・分類・可否・引数・実行）/ EditorStateMcp（選択・窓・レイアウト・モーダル・undo・トーストの JSON）。
 #   表の全 id（kCommands / window.* / create.*）が一覧に出て実行できる・guarded の分類が黙って外れない・無効には必ず理由が付く・
