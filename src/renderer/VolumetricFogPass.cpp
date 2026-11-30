@@ -6,6 +6,7 @@
 #include "graphics/FrameResources.h"
 #include "graphics/Texture.h"
 #include "graphics/DeferredRelease.h"
+#include "graphics/PsoCache.h"   // W2-RQ-C12
 #include "resource/ShaderCompiler.h"
 #include "renderer/VolumetricFogMath.h"
 #include "core/PathResolver.h"
@@ -160,6 +161,7 @@ void VolumetricFogPass::Initialize(GraphicsDevice& device, DescriptorHeap* srvHe
                                                   &serialized, &error));
         ThrowIfFailed(dev->CreateRootSignature(0, serialized->GetBufferPointer(),
             serialized->GetBufferSize(), IID_PPV_ARGS(&m_computeRS)));
+        PsoCacheTagRootSignature(m_computeRS.Get(), serialized->GetBufferPointer(), serialized->GetBufferSize());   // W2-RQ-C12
     }
 
     // --- 合成ルートシグネチャ（ContactShadowPass と同形）---
@@ -214,6 +216,7 @@ void VolumetricFogPass::Initialize(GraphicsDevice& device, DescriptorHeap* srvHe
                                                   &serialized, &error));
         ThrowIfFailed(dev->CreateRootSignature(0, serialized->GetBufferPointer(),
             serialized->GetBufferSize(), IID_PPV_ARGS(&m_compositeRS)));
+        PsoCacheTagRootSignature(m_compositeRS.Get(), serialized->GetBufferPointer(), serialized->GetBufferSize());   // W2-RQ-C12
     }
 
     RecreatePipelines(device);
@@ -275,7 +278,8 @@ void VolumetricFogPass::RecreatePipelines(GraphicsDevice& device)
         D3D12_COMPUTE_PIPELINE_STATE_DESC pso{};
         pso.pRootSignature = m_computeRS.Get();
         pso.CS = { bc.GetData(), bc.GetSize() };
-        ThrowIfFailed(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&out)));
+        if (PsoCache* pc = PsoCache::Active()) out = pc->CreateCompute(pso, "VolumetricFog");   // W2-RQ-C12
+        else ThrowIfFailed(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&out)));
     };
     makeCS(L"FogInject_CS.cso",    m_psoInject);
     makeCS(L"FogScatter_CS.cso",   m_psoScatter);
@@ -316,7 +320,8 @@ void VolumetricFogPass::RecreatePipelines(GraphicsDevice& device)
         pso.DSVFormat             = DXGI_FORMAT_UNKNOWN;
         pso.SampleDesc            = { 1, 0 };
 
-        ThrowIfFailed(dev->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_psoComposite)));
+        if (PsoCache* pc = PsoCache::Active()) m_psoComposite = pc->CreateGraphics(pso, "VolumetricFogComposite");   // W2-RQ-C12
+        else ThrowIfFailed(dev->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_psoComposite)));
     }
 }
 
@@ -711,6 +716,7 @@ bool VolumetricFogPass::CreateV2Pipelines(GraphicsDevice& device)
             ThrowIfFailed(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &error));
             ThrowIfFailed(dev->CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(),
                                                    IID_PPV_ARGS(&m_v2RS)));
+            PsoCacheTagRootSignature(m_v2RS.Get(), serialized->GetBufferPointer(), serialized->GetBufferSize());   // W2-RQ-C12
         }
         auto makeCS = [&](const wchar_t* cso, Microsoft::WRL::ComPtr<ID3D12PipelineState>& out)
         {
@@ -718,7 +724,8 @@ bool VolumetricFogPass::CreateV2Pipelines(GraphicsDevice& device)
             D3D12_COMPUTE_PIPELINE_STATE_DESC pso{};
             pso.pRootSignature = m_v2RS.Get();
             pso.CS = { bc.GetData(), bc.GetSize() };
-            ThrowIfFailed(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&out)));
+            if (PsoCache* pc = PsoCache::Active()) out = pc->CreateCompute(pso, "VolumetricFogV2");   // W2-RQ-C12
+            else ThrowIfFailed(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&out)));
         };
         makeCS(L"FogScatterV2_CS.cso",   m_v2PsoScatter);
         makeCS(L"FogTemporalV2_CS.cso",  m_v2PsoTemporal);

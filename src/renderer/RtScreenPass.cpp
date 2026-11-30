@@ -6,6 +6,7 @@
 #include "graphics/Buffer.h"
 #include "graphics/FrameResources.h"
 #include "graphics/GpuTimer.h"
+#include "graphics/PsoCache.h"   // W2-RQ-C12
 #include "resource/ShaderCompiler.h"
 #include "core/Assert.h"
 #include "core/Logger.h"
@@ -286,6 +287,7 @@ void RtScreenPass::CreateRootSignature(GraphicsDevice& device)
     ThrowIfFailed(hr);
     ThrowIfFailed(device.GetDevice()->CreateRootSignature(0, serialized->GetBufferPointer(),
         serialized->GetBufferSize(), IID_PPV_ARGS(&m_rootSig)));
+    PsoCacheTagRootSignature(m_rootSig.Get(), serialized->GetBufferPointer(), serialized->GetBufferSize());   // W2-RQ-C12
 }
 
 void RtScreenPass::RecreatePipelines(GraphicsDevice& device)
@@ -315,7 +317,8 @@ void RtScreenPass::RecreatePipelines(GraphicsDevice& device)
         pso.RTVFormats[0]         = rtFormat;
         pso.DSVFormat             = DXGI_FORMAT_UNKNOWN;
         pso.SampleDesc            = { 1, 0 };
-        ThrowIfFailed(dev->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&out)));
+        if (PsoCache* pc = PsoCache::Active()) out = pc->CreateGraphics(pso, "RtScreenPass");   // W2-RQ-C12
+        else ThrowIfFailed(dev->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&out)));
     };
 
     make(L"RtShadow_PS.cso",    kMaskFormat,  m_psoShadow);

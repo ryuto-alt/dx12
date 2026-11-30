@@ -1,6 +1,7 @@
 #include "renderer/PathTracer.h"
 
 #include "resource/ShaderCompiler.h"
+#include "graphics/PsoCache.h"   // W2-RQ-C12
 
 #include <Windows.h>
 
@@ -37,6 +38,17 @@ ComPtr<ID3D12Resource> MakeBuffer(ID3D12Device* dev, uint64_t bytes, D3D12_HEAP_
         return nullptr;
     if (name) r->SetName(name);
     return r;
+}
+
+// W2-RQ-C12: compute PSO を PsoCache 経由で作る（無ければ従来どおり直接）。失敗は false（呼び出し側が従来どおり縮退 / エラー文にする）。
+bool CreatePso(ID3D12Device* dev, const D3D12_COMPUTE_PIPELINE_STATE_DESC& pd, const char* name, ComPtr<ID3D12PipelineState>& out)
+{
+    try
+    {
+        if (PsoCache* pc = PsoCache::Active()) { out = pc->CreateCompute(pd, name); return out != nullptr; }
+    }
+    catch (...) { out.Reset(); return false; }
+    return SUCCEEDED(dev->CreateComputePipelineState(&pd, IID_PPV_ARGS(&out)));
 }
 
 void UavBarrier(ID3D12GraphicsCommandList* cmd, ID3D12Resource* res)
@@ -135,20 +147,21 @@ bool PathTracer::CreateRootSignatureAndPso(const std::wstring& shaderDir, std::s
     }
     if (FAILED(m_device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&m_rootSig))))
     { if (err) *err = "ルートシグネチャの作成に失敗"; return false; }
+    dx12e::PsoCacheTagRootSignature(m_rootSig.Get(), blob->GetBufferPointer(), blob->GetBufferSize());   // W2-RQ-C12
 
     const auto bc = dx12e::ShaderCompiler::LoadFromFile(shaderDir + L"PathTrace_CS.cso");
     if (bc.GetSize() == 0) { if (err) *err = "PathTrace_CS.cso が読めない(シェーダをビルドしたか / shaderDir が正しいか)"; return false; }
     D3D12_COMPUTE_PIPELINE_STATE_DESC pd{};
     pd.pRootSignature = m_rootSig.Get();
     pd.CS = {bc.GetData(), bc.GetSize()};
-    if (FAILED(m_device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&m_pso))))
+    if (!CreatePso(m_device, pd, "PathTrace", m_pso))
     { if (err) *err = "PathTrace の PSO を作れない"; return false; }
     // 物理大気(A1)版。従来の .cso は DXIL が 1 ビットも変わらないよう別ファイルにしてある。無ければ大気の空だけが使えない(従来の PT は動く)。
     const auto bcA = dx12e::ShaderCompiler::LoadFromFile(shaderDir + L"PathTraceAtmos_CS.cso");
     if (bcA.GetSize() != 0)
     {
         pd.CS = {bcA.GetData(), bcA.GetSize()};
-        if (FAILED(m_device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&m_psoAtmos)))) m_psoAtmos.Reset();
+        if (!CreatePso(m_device, pd, "PathTraceAtmos", m_psoAtmos)) m_psoAtmos.Reset();
     }
     // W2-C9: BRDF v2 の版（V2 のシーンの PT の参照）。無くても動く（V2 のシーンも従来の PT で撮る）。従来の .cso は DXIL が 1 ビットも変わらない。
     {
@@ -156,13 +169,13 @@ bool PathTracer::CreateRootSignatureAndPso(const std::wstring& shaderDir, std::s
         if (bcV.GetSize() != 0)
         {
             pd.CS = {bcV.GetData(), bcV.GetSize()};
-            if (FAILED(m_device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&m_psoV2)))) m_psoV2.Reset();
+            if (!CreatePso(m_device, pd, "PathTraceV2", m_psoV2)) m_psoV2.Reset();
         }
         const auto bcAV = dx12e::ShaderCompiler::LoadFromFile(shaderDir + L"PathTraceAtmosV2_CS.cso");
         if (bcAV.GetSize() != 0)
         {
             pd.CS = {bcAV.GetData(), bcAV.GetSize()};
-            if (FAILED(m_device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&m_psoAtmosV2)))) m_psoAtmosV2.Reset();
+            if (!CreatePso(m_device, pd, "PathTraceAtmosV2", m_psoAtmosV2)) m_psoAtmosV2.Reset();
         }
     }
     return true;

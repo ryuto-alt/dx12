@@ -2,6 +2,7 @@
 
 #include "graphics/GraphicsDevice.h"
 #include "graphics/DescriptorHeap.h"
+#include "graphics/PsoCache.h"   // W2-RQ-C12
 #include "resource/ShaderCompiler.h"
 #include "core/Assert.h"
 #include "core/Logger.h"
@@ -82,6 +83,7 @@ void ClusteredLightCulling::Initialize(GraphicsDevice& device, DescriptorHeap* s
                                                   &serialized, &error));
         ThrowIfFailed(dev->CreateRootSignature(0, serialized->GetBufferPointer(),
             serialized->GetBufferSize(), IID_PPV_ARGS(&m_rootSig)));
+        PsoCacheTagRootSignature(m_rootSig.Get(), serialized->GetBufferPointer(), serialized->GetBufferSize());   // W2-RQ-C12
     }
 
     RecreatePipelines(device);
@@ -269,7 +271,8 @@ void ClusteredLightCulling::RecreatePipelines(GraphicsDevice& device)
         D3D12_COMPUTE_PIPELINE_STATE_DESC pso{};
         pso.pRootSignature = m_rootSig.Get();
         pso.CS = { bc.GetData(), bc.GetSize() };
-        ThrowIfFailed(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&out)));
+        if (PsoCache* pc = PsoCache::Active()) out = pc->CreateCompute(pso, "ClusteredLightCulling");   // W2-RQ-C12
+        else ThrowIfFailed(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&out)));
     };
     makeCS(L"ClusterBuild_CS.cso", m_psoBuild);
     makeCS(L"ClusterCull_CS.cso",  m_psoCull);
