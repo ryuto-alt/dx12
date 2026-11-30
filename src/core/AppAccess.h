@@ -114,6 +114,13 @@ struct AppAccess
     //   FU-E-25: 水 / 植生 / 仮想ジオメトリの V2 PSO の本数も返す（実体が無い / V1 のときは 0）。
     static void QueryShadingPsos(const Application&, int& appliedRevision, int& v2Forward, int& v2Skinned, int& v2Terrain,
                                  int& v2Water, int& v2Foliage, int& v2Vg);
+    // W2-C9: 今 PSO に反映済みの shadingRevision（1 / 2）。IBL のテーブルに LUT v2 入りのブロックを張るのは、V2 の PSO が実際に載っているときだけ
+    //   （シーンを 2 へ切り替えた直後の 1 フレームは V1 の PSO のまま。そこへ LUT v2 を張ると V1 の式が別の並びの LUT を読んでしまう）。定義は ApplicationPipeline.cpp。
+    static int AppliedShadingRevision();
+    // W2-C9: LUT v2 入りの IBL ブロックを張ってよいか（フラグ ShadingV2b.z の bit0/bit2 を立てるかも同じ判定）。V1 の PSO が 1 本でも同じテーブルで描かれうるなら false
+    //   （V1 の式は LUT v2 を別の並び・別の UV で読むので壊れる）: V2 が適用済み + brdfV2 + LUT v2 が焼けている + 縮退した V2 PSO が無い（フォワード / スキンド / 地形）
+    //   + 水・植生が V2 PSO を持つ + 全グラフ材質（Forward）の描ける版が V2。VG は自分の resolve PSO が V2 のとき（V2PsoCount）だけ呼び側で足す。定義は ApplicationPipeline.cpp。
+    static bool LutV2Usable(const Application&);
     // W1-C9: 撮影が IBL の焼き直しを待つために足すフレーム数（0 = 待たない。定義は core/ApplicationAtmosphere.cpp）。
     static int IblRebakeWaitFrames(Application&);
     // FU-E-24: freeze_time で描画の時間依存を固定している最中か（screenshot_final が「決定論キャプチャ中」と取り違えないため。定義は mcp/ApplicationMcpLaneC.cpp）。

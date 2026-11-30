@@ -325,7 +325,13 @@ const std::vector<ShaderSource>& BuildRegistry()
         {
             "ibl/IntegrateBRDF.hlsl",
             { { L"IntegrateBRDF_CS.cso", L"CSMain", L"cs_6_0" } },
-            { "ibl/IBLCommon.hlsli", "forward/BrdfExt.hlsli" },
+            { "ibl/IBLCommon.hlsli", "forward/BrdfExt.hlsli", "ibl/IntegrateSheen.hlsli" },
+        },
+        {
+            // W2-C9: BRDF LUT v2（64 x 66）。BrdfV2.hlsli の純関数（解析近似の A / B。UNO_SHADING_V2 / UNO_BRDFV2_MATH_ONLY はファイル内で定義）を使う。
+            "ibl/IntegrateBRDFV2.hlsl",
+            { { L"IntegrateBRDFV2_CS.cso", L"CSMainV2", L"cs_6_0" } },
+            { "ibl/IBLCommon.hlsli", "forward/BrdfExt.hlsli", "ibl/IntegrateSheen.hlsli", "forward/BrdfV2.hlsli" },
         },
         {
             "ibl/ProbeCopyFace.hlsl",

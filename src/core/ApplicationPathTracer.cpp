@@ -12,6 +12,8 @@
 #include "core/AtomicFileJson.h"
 #include "core/AtmosphereHost.h"   // 物理大気(A1): m_atmo(SRV ブロック先頭を PT の環境へ渡す)
 #include "renderer/pt/PtImageIO.h"
+#include "renderer/ShadingV2Math.h"   // W2-C9: UsesLutV2
+#include "scene/SunDiskQuery.h"       // W2-C9: SunDisk
 
 #include <algorithm>
 #include <cstdio>
@@ -360,7 +362,15 @@ bool PtHost::Snapshot(Application& app, ID3D12GraphicsCommandList* cmd, std::str
     // マルチスキャッタ: フォワードと同じシーン設定。LUT は環境の有無に依らず IBLBaker が焼いている
     if (app.m_scene->GetShadingSettings().multiScatter) job.flags |= pt::kFlagMultiScatter;
     if (app.m_iblReady && app.m_iblBaker && app.m_iblBaker->IsBrdfLutReady())
+    {
         job.env.brdfLutSrv = app.m_iblBaker->GetBrdfLutSrv();
+        // W2-C9: V2 のシーン（shadingRevision=2 かつ brdfV2）の PT の参照は V2 の PT で撮る（ラスタとのパリティ）。LUT も v2。
+        if (shadingv2::UsesLutV2(app.m_scene->GetShadingSettings(), app.m_iblBaker->IsBrdfLutV2Ready()))
+        {
+            job.env.brdfLutSrv = app.m_iblBaker->GetBrdfLutSrvV2();
+            job.env.brdfV2 = true;
+        }
+    }
     job.tileSize = req.tileSize;
     job.samplesPerDispatch = req.samplesPerDispatch;
 
@@ -423,6 +433,10 @@ bool PtHost::Snapshot(Application& app, ID3D12GraphicsCommandList* cmd, std::str
         job.sun.tanRadius = (req.sunAngularRadiusDeg >= 0.0f)
             ? std::tan(XMConvertToRadians(std::min(req.sunAngularRadiusDeg, 45.0f)))
             : (pcss.enabled ? pcss.lightTanAngle : 0.0f);
+        // W2-C9: 太陽に SunDisk（linkPenumbra）が付いていれば、PT の太陽の大きさも同じ θs（ラスタの PCSS / 円盤の鏡面と揃える）
+        if (req.sunAngularRadiusDeg < 0.0f)
+            if (const SunDisk* sd = FindSunDisk(app.m_scene->GetRegistry()); sd && sd->linkPenumbra)
+                job.sun.tanRadius = std::tan(sd->HalfAngleRad());
     }
     const bool hasEnv = app.m_iblReady && app.m_iblBaker && app.m_iblBaker->HasEnvironment()
                      && app.m_envCubeSrvIndex != 0xFFFFFFFFu;

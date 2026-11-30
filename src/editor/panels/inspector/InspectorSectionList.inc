@@ -53,6 +53,7 @@ X("LuaScript", 900, InspLuaScriptApplies, DrawLuaScript)
 // ==== lane-B begin ====
 // ==== lane-B end ====
 // ==== lane-C begin ====
+X("SunDisk", 1100, InspSunDiskApplies, DrawSunDisk)   // W2-C9 / RQ-C5: 太陽の円盤
 // ==== lane-C end ====
 // ==== lane-D begin ====
 // ==== lane-D end ====
