@@ -5,6 +5,7 @@
 // ===========================================================================
 #include "core/ApplicationInternal.h"
 #include "renderer/FrameConstants.h"
+#include "core/SplashGame.h"     // 配布ゲームの起動画面の計測（W2-GR1）
 #include "core/SplashScreen.h"   // 直接 include（ApplicationInternal.h 経由に頼らない。W05-01）
 #include "core/Updater.h"        // FlushPendingLog（Logger 前の更新確認ログの書き出し）
 #include "ecs/ParticleOneShot.h"   // ワンショットの寿命・再生（W1-A12）
@@ -2095,7 +2096,23 @@ void Application::Run()
             m_deferredFirstShow = false;
             // ready の演出（リング完成 → ハイライト → ポン）のあと、演出が PumpMainThread 経由でこのラムダを呼び、
             // メイン窓を出して、その上でスプラッシュが拡大しながらフェードアウトする。スプラッシュが無ければ即出す。
-            SplashScreen::Finish([this] { if (m_window) m_window->Show(); });   // 最大化。直後の微小リサイズは描画継続中に処理される
+            if (m_isGameMode)
+                Logger::Info("GameBoot: Finish 呼び出し @ {:.0f} ms（起動画面の 1 枚目 {:.0f} ms）", splash::GameSplashProcessAgeMs(), splash::GameSplashFirstFrameProcessMs());
+            SplashScreen::Finish([this] {
+                if (m_isGameMode) Logger::Info("GameBoot: メイン窓の表示 @ {:.0f} ms{}", splash::GameSplashProcessAgeMs(), splash::GameSplashTestNoShow() ? "（検査: 表示しない）" : "");
+                if (m_isGameMode && splash::GameSplashTestNoShow()) return;   // 検査では窓を出さない
+                if (m_window) m_window->Show();   // 最大化。直後の微小リサイズは描画継続中に処理される
+            });
+        }
+        if (m_isGameMode)
+        {
+            // このループは Update + Render の後ろ（= 1 フレーム描き終えた後）。最初の 1 回だけ時刻を残す
+            static bool bootFrameLogged = false;
+            if (!bootFrameLogged)
+            {
+                bootFrameLogged = true;
+                Logger::Info("GameBoot: 最初のゲームフレーム @ {:.0f} ms", splash::GameSplashProcessAgeMs());
+            }
         }
         SplashScreen::PumpMainThread();
 

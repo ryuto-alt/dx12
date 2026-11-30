@@ -733,6 +733,7 @@ bool RunGameSplashSelfTestIfRequested(int argc, wchar_t** argv, int& exitCode)
     const bool beforeHeavyOk = firstDuringHeavy && firstFrame < heavyStartAge + heavySec * 1000.0;
     const bool animOk = static_cast<double>(before.frames) > 60.0 * 0.5 * heavySec;           // 固まっている間も描いていた（半分以上のフレーム）
     const bool soundOk = !sp::GameSplashSoundRequested();
+    const bool noTipsOk = !sp::GameSplashTipShown();                                           // エディタの操作 Tips（Ctrl+K など）を出さない（classic カードの縮退でも）
     const bool cbOk = cbAt >= 0.0 && cbAt < 3.0 && doneAt > cbAt;                              // Finish は最短で退場する（イントロを見せ切らない）
     // 表題欄: 図番はエンジンの版、「前回」の行などエディタの記録を出さない、個人情報なし
     bool titleOk = true;
@@ -764,8 +765,8 @@ bool RunGameSplashSelfTestIfRequested(int argc, wchar_t** argv, int& exitCode)
     j["soundRequested"] = !soundOk;
     j["drawingNo"] = WideToUtf8Local(tb.drawingNo);
     j["checks"] = { {"firstFrameWithinMax", shownOk}, {"firstFrameBeforeHeavyEnd", beforeHeavyOk}, {"drawsWhileMainThreadBlocked", animOk},
-                    {"noSound", soundOk}, {"finishFast", cbOk}, {"titleBlock", titleOk} };
-    const bool ok = shownOk && beforeHeavyOk && animOk && soundOk && cbOk && titleOk;
+                    {"noSound", soundOk}, {"finishFast", cbOk}, {"titleBlock", titleOk}, {"noEditorTips", noTipsOk} };
+    const bool ok = shownOk && beforeHeavyOk && animOk && soundOk && cbOk && titleOk && noTipsOk;
     j["ok"] = ok;
     log << j.dump(2) << "\n" << (ok ? "RESULT: OK\n" : "RESULT: NG\n");
     {

@@ -96,6 +96,7 @@ struct G
     std::atomic<int> curStage{-1};            // 直近に入った splash::Stage（Graphite Gauge の工程表示用）
     // 配布ゲーム（W2-GR1。ShowGameStartup）。gameMode のとき: 音なし・エディタの履歴/前回の時間/設定ファイルを読み書きしない・題名はゲームのもの
     std::atomic<bool> gameMode{false};
+    std::atomic<bool> tipShown{false};   // Director が Tips を出した（配布ゲームでは出てはならない。検査用）
     bool gameHasAccent = false;
     std::uint32_t gameAccentRgb = 0;
     std::atomic<double> firstFrameProcessMs{-1.0};   // 1 枚目を載せた時刻（プロセスの生成から）
@@ -522,7 +523,8 @@ DWORD WINAPI SplashThread(LPVOID)
     sp::DirectorConfig cfg;
     cfg.projectMode = projectMode;
     cfg.tipSeed = static_cast<uint32_t>(GetTickCount64() ^ (GetCurrentProcessId() * 2654435761u));
-    cfg.tips = sp::TipsWide();
+    // 配布ゲームにはエディタの操作 Tips（Ctrl+K など）を出さない。縮退の classic カードでも Tips 欄は空のまま（W2-GR1）
+    if (!g.gameMode.load()) cfg.tips = sp::TipsWide();
     cfg.base.title = g.title;
     cfg.base.version = g.version;
     cfg.base.buildInfo = sp::BuildInfoText();
@@ -530,7 +532,8 @@ DWORD WINAPI SplashThread(LPVOID)
     cfg.base.projectName = g.projectName;
     cfg.base.sceneName = g.sceneName;
     cfg.readyLabel = L"プロジェクトを開きます";
-    if (!projectMode) cfg.readyLabels = sp::DefaultReadyLabels();
+    if (g.gameMode.load()) cfg.readyLabel = L"準備が整いました";   // ゲームは中立の 1 文だけ（エディタ向けの「今日もよい作品を…」を使わない）
+    else if (!projectMode) cfg.readyLabels = sp::DefaultReadyLabels();
     sp::Director director(cfg);
 
     // ---- 起動音（起動のみ。失敗は黙って続行）
@@ -802,6 +805,7 @@ DWORD WINAPI SplashThread(LPVOID)
         }
         const sp::SplashFrame f = director.Step(t, target, status, idx, total, g.finishAt.load(), g.mainShownAt.load());
         if (f.wantMainShow) g.wantMain.store(true);
+        if (!director.content().tip.empty()) g.tipShown.store(true);
         if (soundStarted && !hitFired && f.sinceReady >= hitAt) { SplashSound::TriggerHit(); hitFired = true; }
 
         const double r0 = Now();
@@ -959,6 +963,7 @@ void ShowCommon(bool projectMode, const std::string& titleUtf8, const std::strin
     g.gameHasAccent = isGame && game->hasAccent;
     g.gameAccentRgb = isGame ? game->accentRgb : 0u;
     g.firstFrameProcessMs.store(-1.0);
+    g.tipShown.store(false);
     g.showCalledProcessMs.store(ProcessAgeMs());
 
     {
@@ -1041,6 +1046,9 @@ void ShowGameStartup(const GameSplashConfig& cfg)
     ShowCommon(false, title, cfg.version, std::string(), title, false, &cfg);
 }
 double GameSplashFirstFrameProcessMs() { return S().firstFrameProcessMs.load(); }
+bool GameSplashTestNoShow() { return S().testNoShow.load(); }
+double GameSplashProcessAgeMs() { return ProcessAgeMs(); }
+bool GameSplashTipShown() { return S().tipShown.load(); }
 double GameSplashShowCalledProcessMs() { return S().showCalledProcessMs.load(); }
 bool GameSplashSoundRequested() { G& g = S(); std::lock_guard<std::mutex> lk(g.mu); return g.playSound; }
 void RequestSplashSkip() { S().skipReq.store(true); }

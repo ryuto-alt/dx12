@@ -820,6 +820,12 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                 const std::vector<uint8_t> sj = dx12e::vfs::ReadAsset("splash.json");
                 if (!sj.empty())
                     dx12e::splash::ApplyGameSplashJson(std::string_view(reinterpret_cast<const char*>(sj.data()), sj.size()), scfg);
+                // 実ブート経路の自動検査（窓を人の画面に出さない）: DX12E_SPLASH_NOSHOW=1 → 起動画面もゲームの窓も表示しない。
+                //   Application が GameBoot のログ（起動画面の 1 枚目 / Finish / 窓の表示要求 / 最初のゲームフレーム）を残す。
+                {
+                    wchar_t ns[8] = {};
+                    if (GetEnvironmentVariableW(L"DX12E_SPLASH_NOSHOW", ns, 8) > 0 && ns[0] != L'0') dx12e::SplashScreen::SetTestNoShow(true);
+                }
                 dx12e::splash::ShowGameStartup(scfg);
             }
         }

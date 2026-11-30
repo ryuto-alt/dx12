@@ -194,6 +194,15 @@ void ShowGameStartup(const GameSplashConfig& cfg);
 // 起動画面の 1 枚目を載せた時刻（プロセスの生成からの ms）。まだなら負。「<0.5 秒で出る」の計測（--splash-game-selftest）に使う。
 double GameSplashFirstFrameProcessMs();
 
+// 起動画面が Tips（エディタの操作案内）を 1 度でも出したか。配布ゲームでは false でなければならない（縮退の classic カードも含む）。
+bool GameSplashTipShown();
+
+// 検証用: 窓を人の画面に出さないモード（SplashScreen::SetTestNoShow）か。メイン窓の表示もこのとき抑える（実ブート経路の自動検査用）。
+bool GameSplashTestNoShow();
+
+// プロセスの生成からの経過 ms（実ブートの「最初のゲームフレームまで」の計測用。取れなければ負）。
+double GameSplashProcessAgeMs();
+
 // ShowGameStartup が呼ばれた時刻（プロセスの生成からの ms）。呼ばれていなければ負。
 double GameSplashShowCalledProcessMs();
 

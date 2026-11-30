@@ -1056,6 +1056,19 @@ if(MSVC)
     target_compile_definitions(SplashGameTests PRIVATE ${DX12_COMPILE_DEFS})
 endif()
 add_test(NAME SplashGameTests COMMAND SplashGameTests)
+# 配布ゲームの起動画面の自己検査（窓なし）: 重い初期化の前に 1 枚目が出る・固まっている間も描く・音なし・Finish で最短退場・Tips を出さない。
+# 実体はエンジン共通の SplashPreview.cpp なので DX12Engine で走らせる（GameRuntime も同じ入口を持つ）。時間の閾値は負荷で揺れるので広くとる。
+# GDI は UNO_SPLASH_FORCE_GDI=1 の縮退経路（classic カード）でもエディタ向けの Tips / 文言が出ないことを見る。
+add_test(NAME SplashGameSelftest COMMAND DX12Engine --background --splash-game-selftest ${CMAKE_CURRENT_BINARY_DIR}/splash_game_selftest --splash-game-max-ms 3000)
+set_tests_properties(SplashGameSelftest PROPERTIES TIMEOUT 120)
+add_test(NAME SplashGameSelftestGdi COMMAND DX12Engine --background --splash-game-selftest ${CMAKE_CURRENT_BINARY_DIR}/splash_game_selftest_gdi --splash-game-max-ms 3000)
+set_tests_properties(SplashGameSelftestGdi PROPERTIES TIMEOUT 120 ENVIRONMENT "UNO_SPLASH_FORCE_GDI=1")
+# 実ブート経路（pak のマウント → 起動画面 → Application → Finish → 窓の表示要求 → 最初のゲームフレーム）。GameRuntime が無ければ 77 でスキップ。
+find_program(DX12_PWSH_EXE pwsh)
+if(DX12_PWSH_EXE)
+    add_test(NAME GameBootSplash COMMAND ${DX12_PWSH_EXE} -NoProfile -File ${CMAKE_CURRENT_SOURCE_DIR}/game_boot_splash_test.ps1 -EngineExe $<TARGET_FILE:DX12Engine>)
+    set_tests_properties(GameBootSplash PROPERTIES LABELS gpu TIMEOUT 300 SKIP_RETURN_CODE 77)
+endif()
 # ==== lane-B:bs end ====
 
 # .dxmat(マテリアルアセット)JSON往復テスト。Resource(GPU非依存の純ロジック部分のみ使用)をリンクするため、
