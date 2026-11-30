@@ -1,0 +1,124 @@
+{
+  "skybox": {
+    "iblIntensity": 0.2,
+    "skyboxIntensity": 0.1,
+    "drawSkybox": true
+  },
+  "shadows": false,
+  "ssao": {
+    "enabled": true
+  },
+  "entities": [
+    {
+      "name": "Moon",
+      "directionalLight": {
+        "direction": [
+          -0.3,
+          -1,
+          0.4
+        ],
+        "color": [
+          0.6,
+          0.68,
+          1
+        ],
+        "intensity": 0.5,
+        "ambient": 0
+      },
+      "transform": {
+        "position": [
+          0,
+          12,
+          0
+        ],
+        "rotation": [
+          60,
+          -20,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "Ground",
+      "primitive": "plane",
+      "primitiveSize": 30,
+      "color": [
+        0.18,
+        0.17,
+        0.16
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.9
+      },
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "SmokeA",
+      "transform": {
+        "position": [
+          0.12,
+          1.5,
+          -0.12
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "vfx": {
+        "asset": "vfx/p_smoke_col_a.uvfx"
+      }
+    },
+    {
+      "name": "SmokeB",
+      "transform": {
+        "position": [
+          -0.12,
+          1.5,
+          0.12
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "vfx": {
+        "asset": "vfx/p_smoke_col_b.uvfx"
+      }
+    }
+  ]
+}
