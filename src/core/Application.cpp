@@ -30,6 +30,7 @@
 #include "core/mcp/McpPendingReplies.h"   // FU-E-15: 未応答の遅延応答 / editor_command_run の待ち（間引きの busy 判定）
 #include "editor/FrameThrottle.h"   // W1-A11: 裏に回ったときのフレーム間引き（純ロジック）
 #include "editor/EditorPrefs.h"      // W1-A11: 「常にリアルタイム」の設定（perf.alwaysRealtime）
+#include "editor/EditorSfxControl.h"   // W2-BD-B6: UI 効果音（エディタ専用。ゲームモードでは Init しない＝editor バスも素材の読み込みも起きない）
 #include "core/mcp/McpIblShot.h"   // W1-FU-E-30: IBL 待ちの応答欄（呼び出し 1 か所のみ）
 #include "editor/panels/MaterialGraphPanel.h"   // マテリアルグラフ G2c: ライブプレビュー / サムネイルの GPU 側（InitializeGpu / ShutdownGpu）
 
@@ -328,6 +329,9 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
     SplashScreen::SetStage(splash::Stage::Audio);
     m_audioSystem = std::make_unique<AudioSystem>();
     m_audioSystem->Initialize(PathResolver::AssetsDir());
+    // W2-BD-B6: UI 効果音（editor バス）。ゲームモードでは作らない。--headless / --background はデバイスの枠を作らず判定の記録だけ。
+    if (!gameMode)
+        ui::sfx::Init(m_audioSystem.get(), m_headless || m_bgOptions.Active());
 
     // Physics System
     SplashScreen::SetStage(splash::Stage::Physics);
@@ -2556,6 +2560,7 @@ void Application::Shutdown()
         reg.remove<UITweenState>(twView.begin(), twView.end());
     }
     m_scriptEngine.reset();
+    ui::sfx::Shutdown();   // W2-BD-B6: AudioSystem より先（バックエンドが参照を持つ）
     m_audioSystem.reset();
     // 上の明示破棄から漏れていた GPU リソース保持者。~Application のメンバー破棄まで生き残ると、
     // DeferredRelease が無効な今は即時解放になり、下の m_graphicsDevice.reset() で消えた D3D12MA アロケータへ
@@ -3154,6 +3159,8 @@ void Application::Update()
     //   位置がずれる（音声デバイスが無いときの位置も実時間と合わなくなる）。
     if (m_audioSystem)
         { DX12_PROFILE_ZONE_N("Audio/Tick"); m_audioSystem->Tick(m_gameClock.GetRawDeltaTime()); }
+    // W2-BD-B6: エディタで Play 中は UI 効果音を減衰する（B / C は鳴らさない）。代入 1 回。
+    if (!m_isGameMode) ui::sfx::SetGamePlaying(m_engineMode == EngineMode::Playing);
 
     // Trigger の Post や接触 Post を同フレーム内で配信（Playing のみ）。
     if (simRunning)

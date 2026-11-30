@@ -92,6 +92,9 @@ struct AppAccess
     // BS（W2 の副レーン。起動画面・UI 効果音）の宣言はここへ足す（lane-B ブロックの外・兄弟。入れ子にしない）。
     // W2-BD-B4: get/set_startup_sound_mode の登録（定義は mcp/ApplicationMcpLaneB.cpp の lane-B:bs。Application.h は凍結なのでここ経由）。
     static void BsRegisterMcp(Application&);
+    // W2-BD-B6: UI テスト用の窓口（定義は mcp/ApplicationMcpLaneB.cpp の lane-B:bs）。Application.h は凍結なのでここ経由。
+    static AudioSystem*  BsAudio(Application&);
+    static ScriptEngine* BsScript(Application&);
     // ==== lane-B:bs end ====
 
     // ==== lane-C begin ====

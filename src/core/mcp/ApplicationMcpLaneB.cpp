@@ -12,6 +12,7 @@
 #include "core/AppAccess.h"
 #include "core/QualityPresetApply.h"
 #include "core/SplashControl.h"
+#include "editor/EditorSfxControl.h"   // W2-BD-B6
 #include "core/SplashSequencer.h"
 #include "core/vfs/Vfs.h"
 #include "ecs/components/VfxComponent.h"
@@ -379,6 +380,75 @@ void AppAccess::BsRegisterMcp(Application& app)
             resp["ok"] = true;
             resp["result"] = { {"mode", splash::StartupSoundModeName(m)}, {"appliesFrom", "next launch"} };
         });
+    // W2-BD-B6: UI 効果音（editor バス）。判定の記録は --background / --headless でも残る（Submit は 0）。
+    namespace sfx = ui::sfx;
+    auto decisionJson = [](const sfx::logic::Decision& d)
+    {
+        return nlohmann::json{ {"play", d.play}, {"reason", d.reason}, {"gainDb", d.gainDb}, {"delayMs", d.delayMs},
+                               {"pitchCents", d.pitchCents}, {"slot", d.slot}, {"stolenSlot", d.stolenSlot}, {"rm", d.rm} };
+    };
+    auto statsJson = []()
+    {
+        const sfx::logic::Stats s = sfx::GetStats();
+        return nlohmann::json{ {"requested", s.requested}, {"played", s.played}, {"dropped", s.dropped}, {"submits", s.submits} };
+    };
+    app.McpDefine("editor_sfx_play", "cue:string,dryRun:bool",
+        [decisionJson](const nlohmann::json& params, nlohmann::json& resp, const std::string&, McpDeferred&, bool&, bool)
+        {
+            const std::string name = params.contains("cue") && params["cue"].is_string() ? params["cue"].get<std::string>() : std::string();
+            sfx::Cue cue{};
+            if (!sfx::logic::ParseCue(name.c_str(), cue))
+                throw McpError(McpErr::InvalidParam, "cue が不明", "例: cue:\"play.start\"（27 種。ID か列挙子名）");
+            const bool dry = params.contains("dryRun") && params["dryRun"].is_boolean() && params["dryRun"].get<bool>();
+            const sfx::logic::Decision d = dry ? sfx::Preview(cue) : sfx::PlayDecided(cue);
+            resp["ok"] = true;
+            resp["result"] = { {"cue", sfx::logic::Info(cue).id}, {"dryRun", dry}, {"headless", sfx::IsHeadless()}, {"decision", decisionJson(d)} };
+        });
+    app.McpDefine("editor_sfx_log", "since:number",
+        [statsJson](const nlohmann::json& params, nlohmann::json& resp, const std::string&, McpDeferred&, bool&, bool)
+        {
+            const u64 since = params.contains("since") && params["since"].is_number() ? static_cast<u64>(params["since"].get<double>()) : 0u;
+            std::vector<sfx::logic::LogEntry> es;
+            sfx::LogSince(since, es);
+            nlohmann::json arr = nlohmann::json::array();
+            for (const auto& e : es)
+                arr.push_back({ {"seq", e.seq}, {"tMs", e.tMs}, {"cue", sfx::logic::Info(e.cue).id}, {"mode", sfx::logic::ModeName(e.mode)},
+                                {"play", e.play}, {"submitted", e.submitted}, {"reason", e.reason}, {"gainDb", e.gainDb},
+                                {"delayMs", e.delayMs}, {"pitchCents", e.pitchCents}, {"slot", e.slot}, {"rm", e.rm}, {"gamePlaying", e.gamePlaying} });
+            resp["ok"] = true;
+            resp["result"] = { {"entries", arr}, {"lastSeq", sfx::GetStats().requested}, {"stats", statsJson()} };
+        });
+    app.McpDefine("get_editor_sfx", "",
+        [statsJson](const nlohmann::json&, nlohmann::json& resp, const std::string&, McpDeferred&, bool&, bool)
+        {
+            resp["ok"] = true;
+            resp["result"] = { {"mode", sfx::logic::ModeName(sfx::GetMode())}, {"modes", {"off", "subtle", "standard", "detailed"}},
+                               {"avSyncDelayMs", sfx::GetAvSyncDelayMs()}, {"headless", sfx::IsHeadless()},
+                               {"gamePlaying", sfx::GamePlaying()}, {"pcmLoaded", sfx::PcmLoadedCount()}, {"stats", statsJson()} };
+        });
+    app.McpDefine("set_editor_sfx", "mode:string,avSyncDelayMs:number",
+        [](const nlohmann::json& params, nlohmann::json& resp, const std::string&, McpDeferred&, bool&, bool)
+        {
+            if (params.contains("mode"))
+            {
+                sfx::Mode m{};
+                const std::string name = params["mode"].is_string() ? params["mode"].get<std::string>() : std::string();
+                if (!sfx::logic::ParseMode(name.c_str(), m))
+                    throw McpError(McpErr::InvalidParam, "mode は off / subtle / standard / detailed のどれか", "例: mode:\"standard\"");
+                sfx::SetMode(m);
+            }
+            if (params.contains("avSyncDelayMs"))
+            {
+                if (!params["avSyncDelayMs"].is_number())
+                    throw McpError(McpErr::InvalidParam, "avSyncDelayMs は数値（0〜60）", "例: avSyncDelayMs:25");
+                sfx::SetAvSyncDelayMs(static_cast<int>(params["avSyncDelayMs"].get<double>()));
+            }
+            resp["ok"] = true;
+            resp["result"] = { {"mode", sfx::logic::ModeName(sfx::GetMode())}, {"avSyncDelayMs", sfx::GetAvSyncDelayMs()} };
+        });
 }
+
+AudioSystem* AppAccess::BsAudio(Application& app) { return app.m_audioSystem.get(); }
+ScriptEngine* AppAccess::BsScript(Application& app) { return app.m_scriptEngine.get(); }
 // ==== lane-B:bs end ====
 } // namespace dx12e
