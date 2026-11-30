@@ -99,6 +99,10 @@ struct SplashInfo
     int stepCur = 0;                              // 現在の工程の添字（steps 内）
     double progress = 0.0;                        // 実進捗 0..1
     std::wstring fontFile;                        // 起動画面用の書体（Uno Splash Mono）のパス。空 / 読めなければシステム書体
+    // 配布ゲーム（W2-GR1）。gameMode のとき、題名は projectName、ワードマーク・キャッチ・「エディタ」は出さない
+    bool gameMode = false;
+    bool hasAccent = false;                       // アクセント色（指針・トンボ・工程の上線）をゲームの指定に差し替える
+    std::uint32_t accentRgb = 0;                  // 0xRRGGBB
 };
 
 struct ISplashRenderer

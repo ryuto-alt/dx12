@@ -85,6 +85,7 @@ struct GaugeRenderer::Impl
     ComPtr<ID2D1Bitmap1> layerBg, layerGrid, layerDial, layerUi;
     bool layersDirty = true;
     std::uint64_t uiKey = 0;     // 静的な UI の層の作り直しの鍵
+    GaugeColors pal = kGaugeColors;   // 今の色。既定はトークンのまま。配布ゲーム（SplashInfo::hasAccent）だけが accent を差し替える（W2-GR1）
 
     // 書体
     SplashFontSet fonts;                       // メモリから読んだ Uno Splash Mono + システムのフォールバック（BD10）
@@ -344,7 +345,7 @@ bool GaugeRenderer::Impl::BakeLayer(ComPtr<ID2D1Bitmap1>& bmp, const std::functi
 void GaugeRenderer::Impl::DrawBg()
 {
     const GaugeGeo& g = G();
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     dc->Clear(Col(c.groove));
     auto radial = [&](D2D1_POINT_2F center, float rx, float ry, const D2D1_GRADIENT_STOP* st, UINT n, ComPtr<ID2D1RadialGradientBrush>& out) {
         ComPtr<ID2D1GradientStopCollection> gs;
@@ -364,7 +365,7 @@ void GaugeRenderer::Impl::DrawBg()
 void GaugeRenderer::Impl::DrawGrid()
 {
     const GaugeGeo& g = G();
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     const float in = L::kFrameInset;
     if (g.grid)
     {
@@ -379,7 +380,7 @@ void GaugeRenderer::Impl::DrawGrid()
 void GaugeRenderer::Impl::DrawDialStatic()
 {
     const GaugeGeo& g = G();
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     const D2D1_POINT_2F ctr = D2D1::Point2F(g.dcx, g.dcy);
     solid->SetColor(Col(c.borderStrong));
     dc->DrawEllipse(D2D1::Ellipse(ctr, g.rBezel, g.rBezel), solid.Get(), 2.f);
@@ -432,7 +433,7 @@ void GaugeRenderer::Impl::ComputeCells(const SplashInfo&)
 void GaugeRenderer::Impl::DrawUiStatic(const SplashInfo& info)
 {
     const GaugeGeo& g = G();
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     const float k = g.k;
     const float colX = L::kColX * k;
     const float colW = L::kColW * k;
@@ -442,9 +443,10 @@ void GaugeRenderer::Impl::DrawUiStatic(const SplashInfo& info)
         const float y = L::kEyebrowTop * k;
         Line(colX, y + 8.5f, colX + 28.f, y + 8.5f, c.t3, 1.0, 1.f);
         std::wstring eb = info.projectMode ? (info.isNew ? L"新規プロジェクト" : L"プロジェクト") : L"DX12 リアルタイムエンジン · エディタ";
+        if (info.gameMode) eb = L"起動中";   // 配布ゲーム: エンジン名・「エディタ」は出さない（W2-GR1）
         Text(eb, Ts(13.f, 0.12f, 12.f), colX + 42.f, y, c.t3, 1.0);
     }
-    if (!info.projectMode)
+    if (!info.projectMode && !info.gameMode)
     {
         // ワードマーク（キャップ 60。1 色 t1）
         const float cap = L::kWordmarkCap * k;
@@ -511,7 +513,7 @@ bool GaugeRenderer::Impl::NeedBake(const SplashInfo& info)
     for (const auto& s : info.verLines) h = HashStr(h, s);
     h = HashStr(h, info.projectName);
     h = HashStr(h, info.sceneName);
-    h = HashStr(h, std::wstring(1, info.projectMode ? L'P' : L'S'));
+    h = HashStr(h, std::wstring(1, info.projectMode ? L'P' : (info.gameMode ? L'G' : L'S')));
     h = HashStr(h, std::wstring(1, info.isNew ? L'N' : L'O'));
     h = HashStr(h, family);
     if (h != uiKey) { uiKey = h; return true; }
@@ -573,7 +575,7 @@ void GaugeRenderer::Impl::DrawLayer(ID2D1Bitmap1* bmp, double opacity)
 void GaugeRenderer::Impl::DrawTicks(std::uint32_t lit, double alpha, const GaugeFrame& f)
 {
     const GaugeGeo& g = G();
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     const float kk = std::max(g.k, 0.8f);
     for (std::uint32_t i = 0; i < 100 && i < lit; ++i)
     {
@@ -603,7 +605,7 @@ void GaugeRenderer::Impl::DrawBezelSweep(const GaugeFrame& f)
 {
     if (!(f.bellT > 0.f && f.bellT < 1.f)) return;
     const GaugeGeo& g = G();
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     ComPtr<ID2D1Factory> fac;
     dc->GetFactory(&fac);
     const double step = gauge::kSweepStepDeg;
@@ -656,7 +658,7 @@ void GaugeRenderer::Impl::DrawLabels(double alpha)
 {
     const GaugeGeo& g = G();
     if (!g.labels || alpha <= 0.0) return;
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     const TextSpec ts = Ts(11.f, 0.f, 11.f, 1.2f);
     for (int i = 0; i < 10; ++i)
     {
@@ -682,7 +684,7 @@ void GaugeRenderer::Impl::DrawLabels(double alpha)
 void GaugeRenderer::Impl::DrawDynamic(const GaugeFrame& f, const GaugeReveal& rv, const SplashInfo&)
 {
     const GaugeGeo& g = G();
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     const D2D1_POINT_2F ctr = D2D1::Point2F(g.dcx, g.dcy);
     ComPtr<ID2D1Factory> fac;
     dc->GetFactory(&fac);
@@ -818,7 +820,7 @@ void GaugeRenderer::Impl::DrawDynamic(const GaugeFrame& f, const GaugeReveal& rv
 void GaugeRenderer::Impl::DrawUiDynamic(const GaugeFrame& f, const GaugeReveal& rv, const SplashInfo& info)
 {
     const GaugeGeo& g = G();
-    const GaugeColors& c = kGaugeColors;
+    const GaugeColors& c = pal;
     const double a = rv.ui;
     if (a <= 0.0) return;
     const float k = g.k;
@@ -915,6 +917,8 @@ bool GaugeRenderer::Impl::Render(const GaugeFrame& f, const SplashInfo& info)
 {
     if (!dc) { err = "not initialized"; return false; }
     LoadFont(info.fontFile);
+    pal = kGaugeColors;
+    if (info.hasAccent) pal.accent =GaugeHex(info.accentRgb);   // 配布ゲームのアクセント色（読みやすさは SplashGame.h が検査済み）
     if (NeedBake(info))
     {
         if (!BakeAll(info)) return false;
