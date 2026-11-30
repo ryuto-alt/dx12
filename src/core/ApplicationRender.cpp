@@ -4350,6 +4350,8 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         m_editorCtx->pendingUndo = false;
         m_editorCtx->pendingRedo = false;
     }
+    // 履歴の窓（ダブルクリック）・edit.undoTo の JumpTo（W2-A4。cmdList を結んでから動かす。要求が無ければ何もしない）
+    AppAccess::PumpUndoJump(*this, nativeCmdList);
 
     // エンティティ複製（Ctrl+D / 右クリック複製。全コンポーネントのディープコピー）
     if (!m_editorCtx->pendingDuplications.empty() && m_engineMode == EngineMode::Editor)

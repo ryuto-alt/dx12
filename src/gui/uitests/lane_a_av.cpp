@@ -6,6 +6,14 @@
 #include "core/AppAccess.h"
 #include "editor/EditorContext.h"
 #include "editor/viewport/GridFrame.h"
+#include "editor/panels/UndoHistoryPanel.h"
+#include "ecs/Components.h"
+#include "scene/Scene.h"
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <vector>
 
 #pragma warning(push)
 #pragma warning(disable: 4100 4189 4201 4244 4267 4996)
@@ -69,6 +77,124 @@ void T_GridOverlay(ImGuiTestContext* ctx)
     AppAccess::EditorGridSetLegacy(origLegacy);
     ed->vpPrefs.grid.enabled = origEnabled;
     ctx->Yield(4);
+}
+
+// W2-A4 / EC-05: Undo 履歴の窓。物体を 6 回動かす → 窓で 2 番目をダブルクリック → Transform が 2 回目の値 →
+// 最新をダブルクリックで元（6 回目の値）へ戻る。AI の項目（内訳つき）と検索も見る。
+// JumpTo はフレーム境界で実行される（窓は要求を置くだけ）ので、結果は数フレーム待って読む。
+void T_UndoHistoryJump(ImGuiTestContext* ctx)
+{
+    EditorContext* ed  = Editor();
+    Application*   app = App();
+    IM_CHECK(ed != nullptr && app != nullptr);
+    if (!ed || !app) return;
+    Scene* scene = app->GetScene();
+    IM_CHECK(scene != nullptr);
+    if (!scene) return;
+    auto& reg = scene->GetRegistry();
+
+    LogStep(ctx, "物体を作って履歴を空にし、6 回動かす（x = 1..6）");
+    std::vector<entt::entity> known;
+    for (auto e : reg.view<NameTag>()) known.push_back(e);
+    AddEntity(ctx, "Box");
+    entt::entity box = entt::null;
+    for (auto e : reg.view<NameTag>())
+        if (std::find(known.begin(), known.end(), e) == known.end()) box = e;
+    IM_CHECK(box != entt::null && reg.all_of<Transform>(box));
+    if (box == entt::null || !reg.all_of<Transform>(box)) return;
+    ed->ClearSelection();
+    ed->undoSystem.Clear();
+    ResetUndoHistoryPanelForTest();
+    auto move = [&](float x) {
+        const Transform before = reg.get<Transform>(box);
+        Transform after = before;
+        after.position.x = x;
+        reg.get<Transform>(box) = after;
+        ed->undoSystem.PushCommand(std::make_unique<TransformCommand>(&reg, box, before, after));
+    };
+    for (int i = 1; i <= 6; ++i) move(static_cast<float>(i));
+    IM_CHECK(ed->undoSystem.UndoDepth() == 6);
+
+    const char* kWinRef = "//Undo 履歴###UndoHistory";
+    const ImGuiID win = OpenToolWindow(ctx, &EditorContext::showUndoHistory, kWinRef);
+    IM_CHECK(win != 0);
+    if (win == 0) return;
+    ctx->Yield(4);
+    const ImGuiID list = ChildWindowId(ctx, "//Undo 履歴###UndoHistory/##undoList");
+    IM_CHECK(list != 0);
+    if (list == 0) return;
+    ctx->SetRef(list);
+
+    LogStep(ctx, "同名 6 件は「Transform ×6」の 1 行（初期状態 + まとめた行 = 2 行）。開くと 1 件ずつ");
+    IM_CHECK(UndoHistoryPanelRowCountForTest() == 2);
+    IM_CHECK(ItemExistsIn(ctx, list, "g0/##r"));
+    ctx->ItemClick("g0/##c");
+    ctx->Yield(3);
+    IM_CHECK(UndoHistoryPanelRowCountForTest() == 8);   // 初期状態 + 開いた行 + 6 件
+
+    auto waitDepth = [&](size_t want) {
+        for (int i = 0; i < 90 && ed->undoSystem.UndoDepth() != want; ++i) ctx->Yield(1);
+        ctx->Yield(2);
+        return ed->undoSystem.UndoDepth() == want;
+    };
+
+    LogStep(ctx, "2 番目（通し番号 1）をダブルクリック → x = 2");
+    ctx->ItemDoubleClick("e1/##r");
+    IM_CHECK(waitDepth(2));
+    IM_CHECK(ed->undoSystem.RedoDepth() == 4);
+    IM_CHECK(std::fabs(reg.get<Transform>(box).position.x - 2.0f) < 1e-4f);
+
+    LogStep(ctx, "redo 側の最新（まとめた行 = 最後の 1 件）をダブルクリック → x = 6 に戻る");
+    ctx->SetRef(list);
+    ctx->ItemDoubleClick("g2/##r");
+    IM_CHECK(waitDepth(6));
+    IM_CHECK(ed->undoSystem.RedoDepth() == 0);
+    IM_CHECK(std::fabs(reg.get<Transform>(box).position.x - 6.0f) < 1e-4f);
+
+    LogStep(ctx, "「初期状態」のダブルクリックで全部戻る（x は動かす前の値）");
+    ctx->SetRef(list);
+    ctx->ItemDoubleClick("origin/##r");
+    IM_CHECK(waitDepth(0));
+    IM_CHECK(ed->undoSystem.RedoDepth() == 6);
+    IM_CHECK(std::fabs(reg.get<Transform>(box).position.x - 6.0f) > 0.5f);
+
+    LogStep(ctx, "履歴を空にしても窓は落ちない（Play の開始・停止で Clear される経路）。空の表示");
+    ed->undoSystem.Clear();
+    ctx->Yield(4);
+    IM_CHECK(UndoHistoryPanelRowCountForTest() == 1);   // 初期状態の行だけ
+    ed->undoSystem.Clear();
+    ctx->Yield(2);
+
+    LogStep(ctx, "AI の項目: 内訳 3 件。開くと中身（Transform ×3）が出る。検索で絞る");
+    {
+        auto ai = std::make_unique<AiUndoEntry>("AI: set_many");
+        for (int i = 0; i < 3; ++i)
+        {
+            const Transform t = reg.get<Transform>(box);
+            ai->Add(std::make_unique<TransformCommand>(&reg, box, t, t));
+        }
+        ed->undoSystem.PushUncaptured(std::move(ai));
+    }
+    ed->undoSystem.PushCommand(std::make_unique<TransformCommand>(&reg, box, reg.get<Transform>(box), reg.get<Transform>(box)));
+    ctx->Yield(4);
+    ctx->SetRef(list);
+    IM_CHECK(UndoHistoryPanelRowCountForTest() == 3);   // 初期状態 + AI + 人の Transform
+    IM_CHECK(ItemExistsIn(ctx, list, "e0/##c"));         // AI の項目は開ける
+    IM_CHECK(!ItemExistsIn(ctx, list, "e1/##c"));        // 単独のコマンドは開けない
+    ctx->ItemClick("e0/##c");
+    ctx->Yield(3);
+    IM_CHECK(UndoHistoryPanelRowCountForTest() == 4);   // + 中身の 1 行（Transform ×3）
+    ctx->SetRef(win);
+    ctx->ItemInputValue("**/##undoSearch", "AI");
+    ctx->Yield(3);
+    IM_CHECK(UndoHistoryPanelRowCountForTest() == 2);   // AI の項目 + その中身
+    ctx->ItemInputValue("**/##undoSearch", "");
+    ctx->Yield(3);
+
+    LogStep(ctx, "後片付け");
+    ed->undoSystem.Clear();
+    ResetUndoHistoryPanelForTest();
+    CloseToolWindow(ctx, &EditorContext::showUndoHistory);
 }
 
 } // namespace uitest

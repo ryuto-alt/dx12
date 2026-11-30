@@ -32,6 +32,8 @@ public:
     virtual bool IsAi() const { return false; }
     // 束ねている中身の数（履歴の窓が「×N」を出すため。単独のコマンドは 0。W2-A1）
     virtual u32 ChildCount() const { return 0; }
+    // 束ねている中身の i 番目（0 .. ChildCount()-1。履歴の窓の「内訳」用。W2-A4）。束ねないコマンドは nullptr。
+    virtual const IUndoCommand* ChildAt(u32 /*i*/) const { return nullptr; }
 };
 
 // ── 複合コマンド（複数コマンドを 1 回の Undo/Redo で実行） ──
@@ -58,6 +60,7 @@ public:
 
     const char* GetName() const override { return m_name; }
     u32 ChildCount() const override { return static_cast<u32>(m_commands.size()); }
+    const IUndoCommand* ChildAt(u32 i) const override { return i < m_commands.size() ? m_commands[i].get() : nullptr; }
 
 private:
     std::vector<std::unique_ptr<IUndoCommand>> m_commands;
@@ -91,6 +94,7 @@ public:
     const char* GetName() const override { return m_label.c_str(); }
     bool IsAi() const override { return true; }
     u32 ChildCount() const override { return static_cast<u32>(m_commands.size()); }
+    const IUndoCommand* ChildAt(u32 i) const override { return i < m_commands.size() ? m_commands[i].get() : nullptr; }
     void SetLabel(std::string label) { m_label = std::move(label); }
 
 private:
@@ -112,6 +116,7 @@ public:
     void Redo() override { for (auto& cmd : m_commands) cmd->Redo(); }
     const char* GetName() const override { return m_name.c_str(); }
     u32  ChildCount() const override { return static_cast<u32>(m_commands.size()); }
+    const IUndoCommand* ChildAt(u32 i) const override { return i < m_commands.size() ? m_commands[i].get() : nullptr; }
 private:
     std::string m_name;
     std::vector<std::unique_ptr<IUndoCommand>> m_commands;
@@ -337,6 +342,27 @@ public:
         undo.reserve(m_undoStack.size()); redo.reserve(m_redoStack.size());
         for (size_t i = 0; i < m_undoStack.size(); ++i) undo.push_back(InfoOf(*m_undoStack[i], m_undoTs[i], m_undoTags[i]));
         for (size_t i = m_redoStack.size(); i > 0; --i) redo.push_back(InfoOf(*m_redoStack[i - 1], m_redoTs[i - 1], m_redoTags[i - 1]));
+    }
+
+    // Entries と同じ通し番号（0..U-1 が undo 側、U.. が redo 側）の項目が束ねている中身の名前（最大 maxN 件）。
+    // 範囲外・束ねないコマンドは false。履歴の窓が開いた行だけ引く（毎フレーム全行ぶんは作らない）。
+    bool EntryChildNames(i32 index, std::vector<std::string>& out, size_t maxN = 64) const
+    {
+        out.clear();
+        const i64 u = static_cast<i64>(m_undoStack.size());
+        const i64 r = static_cast<i64>(m_redoStack.size());
+        const i64 i = index;
+        const IUndoCommand* c = nullptr;
+        if (i >= 0 && i < u)           c = m_undoStack[static_cast<size_t>(i)].get();
+        else if (i >= u && i < u + r)  c = m_redoStack[static_cast<size_t>(r - 1 - (i - u))].get();
+        if (!c || c->ChildCount() == 0) return false;
+        for (u32 k = 0; k < c->ChildCount() && out.size() < maxN; ++k)
+        {
+            const IUndoCommand* ch = c->ChildAt(k);
+            const char* n = ch ? ch->GetName() : nullptr;
+            out.emplace_back(n ? n : "");
+        }
+        return true;
     }
 
     // undo 側の index（0 = 最古）が「今」（undo 側の末尾）になるまでまとめて戻す / 進める。

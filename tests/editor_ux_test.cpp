@@ -13,6 +13,7 @@
 #include "editor/EditorCreateTable.h"
 #include "editor/FuzzyMatch.h"
 #include "editor/ToastQueue.h"
+#include "editor/panels/UndoHistoryLogic.h"   // W2-A4
 
 #include <algorithm>
 #include <cstdio>
@@ -300,6 +301,90 @@ void TestToastQueue()
         CHECK(a > 0.0f && a < 1.0f, "フェードアウト中 (%.2f)", a);
     }
 }
+
+// ---------------- Undo 履歴の窓の純ロジック（W2-A4 / EC-05）----------------
+UndoEntryInfo Info(const char* name, bool ai, u64 ts, u32 children = 0, u64 seq = 0)
+{
+    UndoEntryInfo e;
+    e.name = name; e.isAi = ai; e.tsMs = ts; e.children = children; e.seq = seq;
+    return e;
+}
+
+void TestUndoHistoryLogic()
+{
+    using namespace undohist;
+    // 同名の連続は 1 行にまとめる（「Transform ×12」）。undo 側と redo 側は別の行。AI かどうかが違えば別の行
+    {
+        std::vector<UndoEntryInfo> undo, redo;
+        for (u64 i = 0; i < 12; ++i) undo.push_back(Info("Transform", false, 100 + i, 0, 10 + i));
+        undo.push_back(Info("Delete", false, 200, 0, 30));
+        undo.push_back(Info("AI: set_transform", true, 210, 3, 31));
+        undo.push_back(Info("AI: set_transform", true, 220, 2, 32));
+        undo.push_back(Info("Transform", true, 230, 0, 33));   // 名前は Transform でも AI の印が違う
+        redo.push_back(Info("Transform", false, 240, 0, 34));
+        redo.push_back(Info("Transform", false, 250, 0, 35));
+        const std::vector<Group> g = BuildGroups(undo, redo);
+        CHECK(g.size() == 5, "まとめた行は 5（Transform×12 / Delete / AI×2 / AI の Transform / redo の Transform×2）: %zu", g.size());
+        if (g.size() == 5)
+        {
+            CHECK(g[0].first == 0 && g[0].last == 11 && g[0].Count() == 12 && GroupLabel(g[0]) == "Transform ×12", "Transform ×12");
+            CHECK(JumpTarget(g[0]) == 11 && g[0].seq == 10, "まとめた行の行き先は最後の 1 件 / 開閉の印は最初の seq");
+            CHECK(GroupLabel(g[1]) == "Delete" && g[1].Count() == 1, "単独の行に ×1 は付けない");
+            CHECK(g[2].isAi && g[2].Count() == 2 && g[2].children == 2 && g[2].tsMs == 220, "AI の連続: 最後の 1 件の内訳 / 時刻");
+            CHECK(g[3].isAi && g[3].name == "Transform" && g[3].Count() == 1, "AI の印が違えば別の行");
+            CHECK(g[4].side == Side::Redo && g[4].first == 16 && g[4].last == 17, "redo 側の通し番号は undo の続き（16, 17）");
+            CHECK(IsCurrent(g[3], undo.size()) && !IsCurrent(g[2], undo.size()) && !IsCurrent(g[4], undo.size()), "現在位置 = undo 側の末尾を含む行だけ");
+        }
+        CHECK(CurrentIndex(undo.size()) == 15 && CurrentIndex(0) == -1, "現在位置の通し番号（空は -1 = 初期状態）");
+        // 現在位置はまとめた行の途中にならない（redo との境目で必ず区切る）
+        std::vector<UndoEntryInfo> u2 = {Info("Transform", false, 1), Info("Transform", false, 2)};
+        std::vector<UndoEntryInfo> r2 = {Info("Transform", false, 3)};
+        const std::vector<Group> g2 = BuildGroups(u2, r2);
+        CHECK(g2.size() == 2 && g2[0].Count() == 2 && g2[1].Count() == 1 && IsCurrent(g2[0], u2.size()), "undo と redo の同名は別の行");
+        CHECK(BuildGroups({}, {}).empty(), "空");
+    }
+    // 検索
+    CHECK(MatchesQuery("Transform", "") && MatchesQuery("Transform", "trans") && MatchesQuery("AI: set_pbr", "SET"), "検索は大小を無視した部分一致");
+    CHECK(!MatchesQuery("Transform", "xform") && !MatchesQuery("a", "ab"), "一致しないものは false");
+    CHECK(MatchesQuery("位置を変更", "位置") && !MatchesQuery("位置を変更", "色"), "日本語の部分一致");
+    // 時刻: --ui-deterministic では実時間に依らない番号（同じ入力は何度でも同じ文字列）、通常は経過時間
+    CHECK(FormatTime(7, 1234.5, true) == "#7" && FormatTime(7, 9999.0, true) == "#7", "決定論モードは「#番号」で now に依らない");
+    CHECK(FormatTime(10000, 10.5, false) == "今", "1.5 秒未満は今");
+    CHECK(FormatTime(10000, 40.0, false) == "30 秒前", "秒");
+    CHECK(FormatTime(10000, 10.0 + 125.0, false) == "2 分前", "分");
+    CHECK(FormatTime(10000, 10.0 + 7300.0, false) == "2 時間前", "時間");
+    // 内訳
+    {
+        const std::vector<std::string> n = {"Transform", "Transform", "Transform", "Material", "Transform", ""};
+        const std::vector<std::string> runs = NameRuns(n);
+        CHECK(runs.size() == 4 && runs[0] == "Transform ×3" && runs[1] == "Material" && runs[2] == "Transform" && runs[3] == "?", "NameRuns");
+        CHECK(SummarizeNames(n) == "Transform ×3, Material, Transform, ?", "SummarizeNames");
+        CHECK(SummarizeNames({}).empty(), "空の内訳");
+    }
+    // ジャンプの要求: 最後のものが勝つ・取り出したら空
+    {
+        int idx = 0;
+        CHECK(!HasPendingJump() && !TakeJump(idx), "要求なし");
+        RequestJump(3); RequestJump(-1);
+        CHECK(HasPendingJump() && TakeJump(idx) && idx == -1 && !HasPendingJump() && !TakeJump(idx), "同じフレームの複数の要求は最後が勝つ");
+    }
+    CHECK(JumpFailMessage("transaction_open").find("トランザクション") != std::string::npos
+          && JumpFailMessage("index_out_of_range").find("履歴が変わった") != std::string::npos
+          && JumpFailMessage("exception: boom").find("boom") != std::string::npos, "失敗の文面");
+
+    // コマンド表: edit.history は Ctrl+Alt+Z（重複検査は TestCommandTable が全表で行う）
+    {
+        const cmd::Def* d = cmd::FindCommand("edit.history");
+        CHECK(d != nullptr, "edit.history が表に無い");
+        if (d)
+        {
+            const cmd::ChordSpec s = cmd::ParseChordSpec(d->chord);
+            CHECK(s.valid && s.Normalized() == cmd::ParseChordSpec("Ctrl+Alt+Z").Normalized() && d->scope == cmd::Scope::Always, "Ctrl+Alt+Z / Play 中も開ける");
+        }
+        const cmd::ChordSpec undo = cmd::ParseChordSpec("Ctrl+Z");
+        CHECK(undo.Normalized() != cmd::ParseChordSpec("Ctrl+Alt+Z").Normalized(), "Ctrl+Z とは別のキー");
+    }
+}
 } // namespace
 
 int main()
@@ -308,6 +393,7 @@ int main()
     TestCreateTable();
     TestFuzzy();
     TestToastQueue();
+    TestUndoHistoryLogic();
 
     if (g_failures != 0)
     {

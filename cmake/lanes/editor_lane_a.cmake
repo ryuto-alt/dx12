@@ -29,5 +29,6 @@ target_sources(Editor PRIVATE
 target_sources(Editor PRIVATE
     viewport/EditorGridDraw.cpp      # W2-A5 床グリッドの描画の本体（D3D12 だけに依存）
     viewport/EditorGridFeature.cpp   # W2-A5 IRenderFeature（EditorOverlay の帯 300）
+    panels/UndoHistoryPanel.cpp      # W2-A4 Undo 履歴の窓（EC-05）
 )
 # ==== lane-A:av end ====

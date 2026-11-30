@@ -13,6 +13,7 @@
 #include "editor/EditorStateMcp.h"
 #include "editor/viewport/GridFrame.h"
 #include "editor/viewport/GridMath.h"
+#include "editor/panels/UndoHistoryLogic.h"   // PumpUndoJump（W2-A4）
 #include "editor/undo/GuidIndex.h"   // OnSceneEntitiesRebuilt（W2-A3）
 #include "editor/EditorLayer.h"
 #include "editor/panels/HierarchyPanel.h"
@@ -729,6 +730,29 @@ bool AppAccess::EditorGridFrame(editorgrid::GridFrameInputs& f)
     }
     f.draw = true;
     return true;
+}
+
+// ---- W2-A4: 履歴の窓・edit.undoTo の JumpTo をフレーム境界で実行する ----
+void AppAccess::PumpUndoJump(Application& app, ID3D12GraphicsCommandList* cmdList)
+{
+    i32 index = -1;
+    if (!undohist::HasPendingJump() || !app.m_editorCtx || !app.m_scene) return;
+    if (app.m_engineMode != Application::EngineMode::Editor)
+    {
+        // Play 中は履歴が Stop で整理される（Play 前の分だけが残る）。ここで動かすと Stop の復元と食い違うので捨てる。
+        undohist::TakeJump(index);
+        app.m_editorCtx->Notify(ui::ToastKind::Warn, "Play 中は履歴を移動できません。停止してから操作してください");
+        return;
+    }
+    undohist::TakeJump(index);
+    EditorContext& ctx = *app.m_editorCtx;
+    // 削除の取り消しなどはモデルの再読み込みを伴うので、このフレームの cmdList を結んでから動かす（pendingUndo の処理と同じ手順）。
+    app.m_scene->Initialize(app.m_resourceManager.get(), app.m_graphicsDevice.get(), app.m_srvHeap.get(), cmdList);
+    // AI のトランザクションが開いていたら確定扱いで閉じてから戻す（人の Ctrl+Z と同じ。閉じないと見えている AI の変更を飛ばす）
+    app.McpUndoAutoClose("human_undo");
+    std::string why;
+    if (!ctx.undoSystem.JumpTo(index, &why))
+        ctx.Notify(ui::ToastKind::Warn, undohist::JumpFailMessage(why));
 }
 // ==== lane-A:av end ====
 
