@@ -5,7 +5,8 @@
 // ===========================================================================
 #include "core/SplitScreen.h"
 #include "core/ApplicationInternal.h"
-#include "core/AppAccess.h"            // RQ-B4: OnSceneEntitiesRebuilt（GuidIndex の作り直しの通知）
+#include "editor/undo/GuidIndex.h"      // Stop の履歴の整理（W2-A3）
+#include "core/AppAccess.h"           // RQ-B4: OnSceneEntitiesRebuilt（GuidIndex の作り直しの通知）
 #include "core/AtomicFileJson.h"
 #include "resource/AssetPrewarmer.h"   // BeginAssetPrewarm（バックグラウンドの BC 圧縮先読み）
 #include "resource/EnvironmentConvert.h" // .hdr / .exr の判別（スカイボックス）
@@ -2057,7 +2058,7 @@ void Application::EnterEditorMode()
         {
             // 生の entt id を持つコマンド（地形 / スカルプト / 植生 / ライティング）が残っていると、ずれた id で別の物を書く。
             // 全部 guid で引くなら残し、1 つでもあれば従来どおり履歴を捨てる。
-            if (m_editorCtx->undoSystem.ClearIfIdBound({"ライティング・プリセット", "3点ライト"}))
+            if (ClearUndoIfIdBound(m_editorCtx->undoSystem, {"ライティング・プリセット", "3点ライト"}))
                 Logger::Warn("Stop: エンティティ id を復元できず、id で持つコマンドが履歴にあったため Undo 履歴を破棄しました");
             else
                 Logger::Info("Stop: エンティティ id は変わりましたが、Undo 履歴は guid で引き直すので残します");

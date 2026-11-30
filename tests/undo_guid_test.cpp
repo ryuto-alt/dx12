@@ -337,17 +337,17 @@ int main()
             void Undo() override {}
             void Redo() override {}
             const char* GetName() const override { return "raw"; }
-            bool ResolvesByGuid() const override { return false; }
+            RawIdCommandTag tag;   // 生 id の印（UndoCore.h の形は変えない）
         };
         Scene scene;
         UndoSystem undo;
         const entt::entity a = AddPlain(scene, "A");
         undo.PushCommand(std::make_unique<SpawnEntityCommand>(&scene, "", a));
-        CHECK(!undo.ClearIfIdBound() && undo.UndoDepth() == 1);   // guid で引くものだけなら残す
+        CHECK(!ClearUndoIfIdBound(undo) && undo.UndoDepth() == 1);   // guid で引くものだけなら残す
         auto comp = std::make_unique<CompositeCommand>("c");
         comp->Add(std::make_unique<RawIdCmd>());
         undo.PushCommand(std::move(comp));                        // 束ねた中に生 id があっても見つける
-        CHECK(undo.ClearIfIdBound() && undo.UndoDepth() == 0);
+        CHECK(ClearUndoIfIdBound(undo) && undo.UndoDepth() == 0);
         struct NamedCmd : IUndoCommand
         {
             void Undo() override {}
@@ -355,8 +355,8 @@ int main()
             const char* GetName() const override { return "frozen-raw"; }
         };
         undo.PushCommand(std::make_unique<NamedCmd>());
-        CHECK(!undo.ClearIfIdBound({ "other" }) && undo.UndoDepth() == 1);
-        CHECK(undo.ClearIfIdBound({ "frozen-raw" }) && undo.UndoDepth() == 0);   // 名前で指す経路（凍結のファイルのコマンド用）
+        CHECK(!ClearUndoIfIdBound(undo, { "other" }) && undo.UndoDepth() == 1);
+        CHECK(ClearUndoIfIdBound(undo, { "frozen-raw" }) && undo.UndoDepth() == 0);   // 名前で指す経路（凍結のファイルのコマンド用）
     }
 
     std::puts("section 3: Play -> Stop with shifted ids, Ctrl+Z x N");
@@ -624,6 +624,64 @@ int main()
         std::printf("  p50 push=%.1fus undo=%.1fus redo=%.1fus (2000 entities)\n", pp, pu, pr);
         CHECK(pp < 3000.0);   // MCP 書き込みの増分 < 3ms
         CHECK(pu < 3000.0 && pr < 3000.0);
+    }
+
+    // A/B（W2-A3）: 基準 = 生の entt id で Transform を戻すコマンド（overhaul/wave0 の TransformCommand 相当）と、
+    // guid 参照の TransformCommand の Undo/Redo の p50 を同じ条件で比べる。加えて、消えたエンティティの参照
+    // （索引に無い guid = 線形走査に落ちる最悪の経路）の 1 回の時間を 1 万体で測る。
+    std::puts("section perf-ab: raw-id baseline vs guid, and miss path");
+    {
+        struct RawTransformCmd : IUndoCommand
+        {
+            entt::registry* r; entt::entity e; Transform before, after;
+            RawTransformCmd(entt::registry* reg, entt::entity ent, const Transform& b, const Transform& a)
+                : r(reg), e(ent), before(b), after(a) {}
+            void Undo() override { if (r->valid(e)) r->get<Transform>(e) = before; }
+            void Redo() override { if (r->valid(e)) r->get<Transform>(e) = after; }
+            const char* GetName() const override { return "raw-transform"; }
+        };
+        using Clock = std::chrono::steady_clock;
+        auto us = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::micro>(b - a).count(); };
+        auto p50 = [](std::vector<double>& v) { std::sort(v.begin(), v.end()); return v[v.size() / 2]; };
+        Scene scene;
+        auto& reg = scene.GetRegistry();
+        std::vector<entt::entity> es;
+        for (int i = 0; i < 10000; ++i) es.push_back(AddPlain(scene, "P", static_cast<float>(i)));
+        GuidIndex::Rebuild(reg);
+        auto run = [&](bool guid, std::vector<double>& undoT, std::vector<double>& redoT)
+        {
+            UndoSystem undo;
+            for (int i = 0; i < 50; ++i)
+            {
+                const entt::entity e = es[static_cast<size_t>(i) * 13 % es.size()];
+                const Transform tb = reg.get<Transform>(e);
+                reg.get<Transform>(e).position.y += 1.0f;
+                if (guid) undo.PushCommand(std::make_unique<TransformCommand>(&reg, e, tb, reg.get<Transform>(e)));
+                else      undo.PushCommand(std::make_unique<RawTransformCmd>(&reg, e, tb, reg.get<Transform>(e)));
+            }
+            for (int i = 0; i < 50; ++i) { const auto t0 = Clock::now(); undo.Undo(); undoT.push_back(us(t0, Clock::now())); }
+            for (int i = 0; i < 50; ++i) { const auto t0 = Clock::now(); undo.Redo(); redoT.push_back(us(t0, Clock::now())); }
+        };
+        std::vector<double> ru, rr, gu, gr;
+        run(false, ru, rr);
+        run(true, gu, gr);
+        std::printf("  raw  p50 undo=%.2fus redo=%.2fus\n  guid p50 undo=%.2fus redo=%.2fus (10000 entities)\n",
+                    p50(ru), p50(rr), p50(gu), p50(gr));
+        CHECK(p50(gu) < p50(ru) + 50.0 && p50(gr) < p50(rr) + 50.0);   // 退行なし: 差は 50us 未満
+
+        // 消えたエンティティの guid（索引に無い）を引く: 線形走査 1 回
+        for (entt::entity e : es) GuidIndex::Ensure(reg, e);   // 保存済みのシーンと同じく全員が guid を持つ（走査の対象を 1 万体にする）
+        std::vector<u64> gone;
+        for (int i = 0; i < 20; ++i)
+        {
+            const entt::entity e = es[static_cast<size_t>(i) * 31 % es.size()];
+            gone.push_back(GuidIndex::Ensure(reg, e));
+            reg.destroy(e);
+        }
+        std::vector<double> miss;
+        for (u64 g : gone) { const auto t0 = Clock::now(); (void)GuidIndex::Find(reg, g); miss.push_back(us(t0, Clock::now())); }
+        std::printf("  miss (deleted guid) p50=%.1fus (10000 entities)\n", p50(miss));
+        CHECK(p50(miss) < 3000.0);
     }
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

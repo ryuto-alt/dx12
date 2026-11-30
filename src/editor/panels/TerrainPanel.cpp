@@ -4,6 +4,7 @@
 #include "editor/EditorContext.h"
 #include "editor/PropertyGrid.h"
 #include "editor/UndoSystem.h"
+#include "editor/undo/GuidIndex.h"
 #include "core/Logger.h"
 #include "core/PathResolver.h"
 #include "ecs/Components.h"
@@ -62,7 +63,6 @@ public:
     void Undo() override { Apply(true); }
     void Redo() override { Apply(false); }
     const char* GetName() const override { return m_label; }
-    bool ResolvesByGuid() const override { return false; }   // 生の entt id（W2-A3）
 
 private:
     void Apply(bool useBefore)
@@ -95,6 +95,7 @@ private:
     entt::entity                 m_entity;
     std::vector<TerrainTileEdit> m_tiles;
     const char*                  m_label;
+    RawIdCommandTag              m_rawIdTag;   // 生の entt id（W2-A3）
 };
 
 // スプラット重み（RGBA8）のストローク単位 Undo。高さ版とまったく同じタイル方式。
@@ -115,7 +116,6 @@ public:
     void Undo() override { Apply(true); }
     void Redo() override { Apply(false); }
     const char* GetName() const override { return "Terrain Paint"; }
-    bool ResolvesByGuid() const override { return false; }   // 生の entt id（W2-A3）
 
 private:
     void Apply(bool useBefore)
@@ -146,6 +146,7 @@ private:
     entt::registry*            m_reg;
     entt::entity               m_entity;
     std::vector<SplatTileEdit> m_tiles;
+    RawIdCommandTag            m_rawIdTag;   // 生の entt id（W2-A3）
 };
 
 // ==========================================================================

@@ -9,6 +9,7 @@
 #include "editor/PropertyGrid.h"
 #include "editor/ScenePick.h"
 #include "editor/UndoSystem.h"
+#include "editor/undo/GuidIndex.h"
 #include "renderer/Camera.h"
 #include "renderer/foliage/FoliageLayerOps.h"
 #include "scene/Scene.h"
@@ -44,7 +45,6 @@ public:
     void Undo() override { Apply(m_before); }
     void Redo() override { Apply(m_after); }
     const char* GetName() const override { return m_label; }
-    bool ResolvesByGuid() const override { return false; }   // 生の entt id（Stop で id がずれたら履歴ごと捨てる。W2-A3）
 
 private:
     void Apply(const FoliageLayer& v)
@@ -59,6 +59,7 @@ private:
     entt::entity m_e;
     FoliageLayer m_before, m_after;
     const char* m_label;
+    RawIdCommandTag m_rawIdTag;   // 生の entt id（Stop で id がずれたら履歴ごと捨てる。W2-A3）
 };
 
 struct FoliageToolState

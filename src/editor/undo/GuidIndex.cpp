@@ -1,5 +1,6 @@
 #include "editor/undo/GuidIndex.h"
 #include "editor/undo/EntityRef.h"
+#include "editor/UndoCore.h"
 
 #include <random>
 #include <unordered_map>
@@ -149,6 +150,24 @@ EntityRef MakeRef(entt::registry* reg, entt::entity e)
     EntityRef r;
     r.hint = e;
     return r;
+}
+
+bool ClearUndoIfIdBound(UndoSystem& undo, std::initializer_list<const char*> extraNames)
+{
+    bool bound = RawIdCommandTag::Count().load() > 0;
+    if (!bound && extraNames.size() > 0)
+    {
+        auto hit = [&](const std::vector<std::string>& names)
+        {
+            for (const auto& n : names)
+                for (const char* x : extraNames)
+                    if (x && n == x) return true;
+            return false;
+        };
+        bound = hit(undo.RecentUndoNames(~size_t(0))) || hit(undo.RecentRedoNames(~size_t(0)));
+    }
+    if (bound) undo.Clear();
+    return bound;
 }
 
 } // namespace dx12e

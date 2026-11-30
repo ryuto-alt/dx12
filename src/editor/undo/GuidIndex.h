@@ -13,12 +13,34 @@
 //   最後に線形走査で確かめる（見つかれば索引へ入れる）。無い guid（消えたエンティティ）の問い合わせだけが O(N)。
 // ■ 重いヘッダを増やさない: entt の前方宣言だけ。
 
+#include <atomic>
+#include <initializer_list>
+
 #include <entt/entity/fwd.hpp>
 
 #include "core/Types.h"
 
 namespace dx12e
 {
+
+class UndoSystem;
+
+// 生の entt::entity を持つ Undo コマンド（地形 / スカルプト / 植生）が、メンバーに 1 つ持つ印。
+// 生きている間だけ数える。Stop で id を保てなかったとき、数が 0 でなければ履歴ごと捨てる（ClearUndoIfIdBound）。
+// UndoCore.h（約 115 TU が読む重いヘッダ）の形を変えないため、仮想関数ではなくこの印で持つ。
+class RawIdCommandTag
+{
+public:
+    RawIdCommandTag() { Count().fetch_add(1); }
+    RawIdCommandTag(const RawIdCommandTag&) { Count().fetch_add(1); }
+    RawIdCommandTag& operator=(const RawIdCommandTag&) = default;
+    ~RawIdCommandTag() { Count().fetch_sub(1); }
+    static std::atomic<int>& Count() { static std::atomic<int> n{0}; return n; }
+};
+
+// Stop で entt の id を保てなかったとき: 生 id の印を持つコマンドが生きていれば履歴ごと捨てる。捨てたら true。
+// extraNames: 印を持てない（凍結のファイルにある）生 id のコマンドの GetName（最上位の履歴だけを見る）。
+bool ClearUndoIfIdBound(UndoSystem& undo, std::initializer_list<const char*> extraNames = {});
 
 class GuidIndex
 {

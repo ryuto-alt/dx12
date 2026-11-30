@@ -706,7 +706,7 @@ if(TARGET Scene)
         add_executable(UndoGuidTestsAsan EXCLUDE_FROM_ALL undo_guid_test.cpp ../src/editor/UndoSystem.cpp ../src/editor/undo/GuidIndex.cpp ../src/editor/undo/ScriptPropertyUndo.cpp)
         target_link_libraries(UndoGuidTestsAsan PRIVATE Scene)
         target_include_directories(UndoGuidTestsAsan PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
-        target_compile_options(UndoGuidTestsAsan PRIVATE ${DX12_COMPILE_OPTIONS} /fsanitize=address)
+        target_compile_options(UndoGuidTestsAsan PRIVATE ${DX12_COMPILE_OPTIONS} /fsanitize=address /Zi)
         # ASan 無しのライブラリ（Scene / imgui など）とリンクするので、コンテナの注釈の不一致（LNK2038）を避ける
         target_compile_definitions(UndoGuidTestsAsan PRIVATE ${DX12_COMPILE_DEFS}
             _DISABLE_VECTOR_ANNOTATION _DISABLE_STRING_ANNOTATION _DISABLE_OPTIONAL_ANNOTATION)
