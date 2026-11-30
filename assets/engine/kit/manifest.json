@@ -1,0 +1,33 @@
+{
+  "schema": "uno/content_kit@1",
+  "assets": [
+    {
+      "id": "belfast_sunset_puresky",
+      "kind": "hdri",
+      "source": "polyhaven",
+      "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/belfast_sunset_puresky_2k.hdr",
+      "apiId": "belfast_sunset_puresky",
+      "license": "CC0-1.0",
+      "licenseEvidenceUrl": "https://polyhaven.com/license",
+      "author": "Greg Zaal, Dimitrios Savva, Jarod Guest",
+      "sha256Raw": "273003109ca1cfb798ce6b96e09ac8440f763d0ef0c376bbe77492613540b4a3",
+      "cooked": ["hdri/belfast_sunset_puresky/belfast_sunset_puresky_2k.hdr"],
+      "tags": ["sunset", "pure-sky", "low-contrast", "duskTemple"],
+      "resolution": "2k"
+    },
+    {
+      "id": "kloofendal_overcast_puresky",
+      "kind": "hdri",
+      "source": "polyhaven",
+      "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/kloofendal_overcast_puresky_2k.hdr",
+      "apiId": "kloofendal_overcast_puresky",
+      "license": "CC0-1.0",
+      "licenseEvidenceUrl": "https://polyhaven.com/license",
+      "author": "Greg Zaal",
+      "sha256Raw": "312b1b04b7f10057a4f1418abc59d1166c8933cc93fc72051502edaf8d6b2fcd",
+      "cooked": ["hdri/kloofendal_overcast_puresky/kloofendal_overcast_puresky_2k.hdr"],
+      "tags": ["overcast", "pure-sky", "low-contrast", "duskTemple"],
+      "resolution": "2k"
+    }
+  ]
+}

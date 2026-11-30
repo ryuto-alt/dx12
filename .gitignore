@@ -129,3 +129,6 @@ tests/golden/projects/**/assets/.thumbcache/
 # Python のバイトコード
 __pycache__/
 *.pyc
+
+# W2-DN3: コンテンツキットの cook 出力(manifest / README / CREDITS / thumbs だけ git に入れる)
+/assets/engine/kit/*/*/

@@ -7,6 +7,7 @@
 |---|---|---|---|---|
 | D3D12 Agility SDK のランタイム（`D3D12Core.dll` / `d3d12SDKLayers.dll`） | cmake の configure が自動（`cmake/UnoAgility.cmake`）。手動は `pwsh tools/fetch_agility.ps1` | `third_party/agility/<版>/`（gitignore） | インストーラの `{app}\licenses`、更新用 zip の `licenses\` | 2026-11-26 オーナー決定 1（Agility SDK を採用） |
 | NVIDIA DLSS SDK（NGX） | `pwsh tools/fetch_dlss.ps1` | `third_party/dlss/`（gitignore） | `third_party/dlss/LICENSE.txt` | 2026-11-26 オーナー決定 2（DLSS は任意の依存） |
+| コンテンツキット（CC0 の HDRI / PBR など。Poly Haven・ambientCG） | `python -I tools/content/fetch_kit.py`（sha256 は `assets/engine/kit/manifest.json` に固定） | 生データは `%LOCALAPPDATA%\UnoEngine\content\raw\`、仕上げは `assets/engine/kit/<kind>/<id>/`（gitignore） | `assets/engine/kit/CREDITS.md`（生成。義務ではないが出典を書く） | W2-DN3（AS-1）。CC0 以外は台帳に載せない。詳細は `docs/CONTENT_KIT.md` |
 
 ## D3D12 Agility SDK
 
