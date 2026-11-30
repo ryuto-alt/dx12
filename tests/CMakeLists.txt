@@ -1592,6 +1592,18 @@ if(TARGET Graphics)
     add_test(NAME VramBudgetTests COMMAND VramBudgetTests)
     set_tests_properties(VramBudgetTests PROPERTIES LABELS gpu TIMEOUT 120)
 endif()
+# W2-CF5: SwapchainLatencyTests（gpu）。待ちの上限（100ms）/ 遮蔽のモック / 出さない窓での ResizeBuffers 6 通り（0x0 を含む）/ N の切り替え。
+if(TARGET Graphics)
+    add_executable(SwapchainLatencyTests swapchain_latency_test.cpp)
+    target_include_directories(SwapchainLatencyTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(SwapchainLatencyTests PRIVATE Graphics Input)
+    if(MSVC)
+        target_compile_options(SwapchainLatencyTests PRIVATE ${DX12_COMPILE_OPTIONS} /utf-8)
+        target_compile_definitions(SwapchainLatencyTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME SwapchainLatencyTests COMMAND SwapchainLatencyTests)
+    set_tests_properties(SwapchainLatencyTests PROPERTIES LABELS gpu TIMEOUT 120)
+endif()
 # ==== lane-C:cf end ====
 # ==== lane-D begin ====
 # ゲート(§2.10 / DG1 G11): cmake -DUNO_GATE=ON で、Python の依存が無くて「スキップ（= 走らなかったのに緑）」になる 3 本
