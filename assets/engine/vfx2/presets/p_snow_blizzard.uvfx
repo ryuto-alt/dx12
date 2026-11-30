@@ -28,7 +28,7 @@
         "sort": "none", "intensity": 1.0,
         "texture": "engine/vfx/snowflake.dds",
         "flipbook": { "cols": 4, "rows": 4, "frames": 16, "fps": 0.01, "channels": "fire", "anchor": "center",
-                      "tempMin": 6500, "tempMax": 9000, "emission": 1.1, "erodeStart": 0.9, "erodeWidth": 0.1 }
+                      "tempMin": 6500, "tempMax": 9000, "emission": 0.2, "erodeStart": 0.9, "erodeWidth": 0.1 }
       }
     }
   ]

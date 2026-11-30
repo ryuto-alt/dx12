@@ -65,3 +65,37 @@ maxParticles）＋ソート用の鍵＋半解像度の RT（waterfall_mist の�
 | waterfall_mist, ground_mist | p_waterfall_mist |
 | electric_arc（火花の部分） | p_sparks_weld |
 | heat_haze, dust_puff, footstep_dust, magic_circle, portal_swirl, heal_aura, soul_wisp, explosion, muzzle_flash, blood_burst, shockwave_ring, falling_leaves, water_splash, bubbles, energy_orb, sword_trail, projectile_trail | 第 2 弾（VFX-06b2）以降。それまでは旧レシピを使う |
+
+## 設計表からの逸脱（lit）
+
+- **p_snow_blizzard は設計表の「lit」を満たさない（明示の逸脱）**。snowflake.dds は fire 族の並び（R 明るさ / G 不透明度 / A 発光の重み）で、
+  `channels:"fire"` の経路は黒体の色 × 発光量で描く自発光であり、太陽や環境光（TLV）を受けない。6-way（RLU + DBF）の雪片アトラスは未焼き。
+  夜や無光の場面で光り過ぎないよう、`emission` は 1.1 から **0.2** に下げた（薄い灰白の粒。0 にすると α 合成で黒い粒になるため 0 にはしない）。
+  TODO(W3): `snowflake_6way` を焼いて smoke6way に載せ、lit にする（C10 の `VfxLightingVolume` と同時）。
+- **p_dust_motes** も同じ理由で加算の自発光（光芒への反応は W3）。
+
+## RQ-T1: NB-T への下書き（toolset/vfx.ts・searchHints.ts・guides/vfx.md）
+
+NB-S から NB-T へ。NB-B4 と一緒に取り込む。内容は下の 3 点だけ。
+
+**1. 7 種のプリセット名と用途**（`dx12_vfx_place` の `preset` に渡す）
+
+| preset | 用途（検索語の例: 日 / 英） |
+|---|---|
+| p_smoke_column | 煙突・焼け跡の煙の柱 / chimney smoke, smoke column |
+| p_dust_motes | 光の中のほこり / dust motes, floating dust |
+| p_snow_blizzard | 吹雪・雪 / snow, blizzard |
+| p_rain_heavy | 豪雨 / heavy rain, downpour |
+| p_fireflies | 蛍 / fireflies |
+| p_waterfall_mist | 滝壺の霧 / waterfall mist, ground mist |
+| p_sparks_weld | 溶接・グラインダーの火花 / welding sparks, grinder |
+
+**2. 雨・雪の置き方**: 箱はエンティティの位置が中心で、世界には固定されない。カメラの子にするか毎フレームカメラの位置へ追従させ、
+高さは地面の 3-4 m 上（雨のしぶきは `depthSurface` から出るので、画面に映っている面にだけ出る）。
+
+**3. 例（guides/vfx.md 用）**
+```
+dx12_vfx_place { preset: "p_rain_heavy", position: [camX, groundY + 3.5, camZ] }   // 毎フレーム camX/camZ を更新
+dx12_vfx_place { preset: "p_smoke_column", position: [x, groundY, z] }              // 根元が地面
+dx12_vfx_place { preset: "p_sparks_weld", position: [x, 0.05, z] }                  // 地面は y=0 の平面。別の高さは plane.d を直す
+```
