@@ -193,8 +193,12 @@ slot11（クラスタのテーブル。PIXEL 専用。OFFSET_APPEND）。W0.5 �
 | 24 | t43 | 薄膜干渉の LUT | MH-12 | W7 |
 | 25 | t40 | GTSO の LUT（解析近似にした場合は予約のまま） | LS-01 | W1 |
 | 26 | t28 | 雲の影（予約） | LS-05 | W2 |
-| 27〜28 | t49 / t50 | 予約（LS-14 と LS-16 の候補） | — | W6 |
+| 27 | t49 | `CsmStatic`（CSM の静的キャッシュ。W2 の K11 で割り当て。W2-C1 の時点ではダミーの予約のまま） | C5 | W2 |
+| 28 | t50 | 予約（LS-14 と LS-16 の候補） | — | W6 |
 
+- **W2 の裁定 K11（EXEC_W2 §0.3。RQ-M6 でここに記録）**: PROGRAM_PLAN §1.4 が W8 用に空けていた PerFrame の [11] と slot11 の t49 を W2 で割り当てる。
+  `PfSlot::ShadingV2b = 11`（C9 の太陽の角半径と BRDF v2 のフラグ。下の表）、t49 = `CsmStatic`（C5）。
+  LS-14 / LS-16 の候補は t50 と、W6 の IF チャンクで決める番号へ移す。実装の正は `FrameConstants.h`（PfSlot）と `ClusterTableLayout.h`。
 - t47 / t48 は VSM（LS-13、W8）に予約する。テーブルが別になる可能性があるので、slot11 には入れない。
 
 slot2（材質のテーブル。材質ごと）:
@@ -220,7 +224,8 @@ PerFrame `_clusterReserved`（float4 の配列。HLSL は 34 個、C++ は 35 �
 | [8] | 既存 | contactLocalOn、texMipBias | — |
 | [9] | 既存 | マルチスキャッタ | — |
 | [10] VfxFrame | BD | VFX の共通値 | VFX-05、VFX-09 |
-| [11]〜[33] | — | W8 以降のために空けておく | — |
+| [11] ShadingV2b | C | x=太陽の角半径 θs [rad]、y=sin θs、z=BRDF v2 のフラグ（asuint。bit0 height-correlated Smith / bit1 EON / bit2 対称の albedo scaling / bit3 球光の representative point / bit4 太陽の円盤）、w=予約。0 埋め = V1 と同じ（K11。W2-C1 で宣言） | C9 |
+| [12]〜[33] | — | W8 以降のために空けておく | — |
 
 - 規則: 1 つの float4 は 1 つの所有者だけが書く。既存の [8] と [9] には詰めない。V2 の .hlsli だけで、`#define PF_SHADING_FLAGS asuint(_clusterReserved[2].x)` のように名前を付ける。配列の宣言は変えない。
 
