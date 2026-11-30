@@ -10,7 +10,7 @@ import { buildContactSheet, diffRatioPercent, resizeArea } from "./contactSheet.
 import { perceptionFacts } from "./perceive.ts";
 import { stillMetrics, targetMetrics, temporalMetrics, type Rgba } from "./shotMetrics.ts";
 import {
-  evaluateRules, isAutoFixable, loadReviewLimits, summarize,
+  evaluateRules, isAutoFixable, mergeAutoFixes, loadReviewLimits, summarize,
   type Issue, type ReviewLimits, type ReviewState,
 } from "./reviewRules.ts";
 
@@ -342,15 +342,15 @@ export async function runShotReview(eng: EngineLike, input: ReviewInput, deps: R
     }
     // 時間（応答を待たずに続けて送る。W1-NB4 の temporal_metrics.mjs と同じ撮り方）
     if (nTemporal >= cap.minTemporalFrames) {
-      const ps: Promise<any>[] = [];
+      // エンジンは step_frames / screenshot_final を 1 つずつしか受けない（ModeConflict）ので、1 組ずつ送って待つ。
+      const rs: any[] = [];
       for (let k = 0; k < nTemporal; k++) {
-        ps.push(eng.call("step_frames", { frames: 1, deterministic: true, hold: true }));
-        ps.push(eng.call("screenshot_final", { path: path.join(outRoot, `view_${idx + 1}_t${k}.png`), gizmos: false, format: "png", maxEdge: cap.temporalMaxEdge }));
+        await eng.call("step_frames", { frames: 1, deterministic: true, hold: true });
+        rs.push(await eng.call("screenshot_final", { path: path.join(outRoot, `view_${idx + 1}_t${k}.png`), gizmos: false, format: "png", maxEdge: cap.temporalMaxEdge }));
       }
-      const rs = await Promise.all(ps);
       const frames: Rgba[] = [];
       for (let k = 0; k < nTemporal; k++) {
-        const r = rs[k * 2 + 1];
+        const r = rs[k];
         const f = r?.files?.png ?? r?.path ?? path.join(outRoot, `view_${idx + 1}_t${k}.png`);
         frames.push(asRgba(readPng(f)));
         try { fs.rmSync(f, { force: true }); } catch { /* 無視 */ }
@@ -421,8 +421,7 @@ export async function runShotReview(eng: EngineLike, input: ReviewInput, deps: R
   // autoFix: blocking かつ表示の設定だけの fix を 1 トランザクションで当て、1 回だけ撮り直す。シーンのエンティティは変えない。
   if (input.autoFix) {
     const fixable = issues.filter((i) => isAutoFixable(i, lim));
-    const seen = new Set<string>();
-    const todo = fixable.map((i) => i.fix!).filter((f) => { const k = JSON.stringify(f); if (seen.has(k)) return false; seen.add(k); return true; });
+    const todo = mergeAutoFixes(fixable, state, lim);
     const ok = todo.filter((f) => {
       const keys = deps.paramKeys?.(f.tool);
       return !keys || Object.keys(f.args).every((k) => keys.includes(k));

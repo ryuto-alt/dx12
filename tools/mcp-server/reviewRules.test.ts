@@ -9,7 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import "./toolset/all.ts";
 import { TOOL_PARAM_KEYS } from "./toolset/core.ts";
-import { evaluateRules, exposureShiftArgs, isAutoFixable, loadReviewLimits, summarize, type ReviewState } from "./reviewRules.ts";
+import { evaluateRules, exposureShiftArgs, isAutoFixable, mergeAutoFixes, loadReviewLimits, summarize, type ReviewState } from "./reviewRules.ts";
 import { stillMetrics, temporalMetrics } from "./shotMetrics.ts";
 import { castImage, crushedImage, noisyFrames, normalImage, stableFrames } from "./reviewFixtures.ts";
 
@@ -122,6 +122,31 @@ console.log("[4] autoFix の対象は表示の設定だけ・blocking だけ");
   assert.equal(isAutoFixable(crush), false, "ライティングのプリセットは自動で当てない");
   assert.deepEqual(summarize([over, major, crush]), { blocking: 2, major: 1, minor: 0 });
   pass("blocking かつ post / taa の fix だけ（ライティングのプリセット・ssgi は人の判断）");
+}
+
+{
+  const lim = loadReviewLimits();
+  const both = { exposure: { deltaEv: 2, clipRate: 0.25 } };
+  for (const [st, key] of [[{ exposureMode: 0, exposure: 1 }, "exposure"], [{ exposureMode: 1, evComp: 0 }, "evComp"]] as [ReviewState, string][]) {
+    const is = evaluateRules(both, "v", st).filter((i) => isAutoFixable(i));
+    assert.ok(is.some((i) => i.code === "OVEREXPOSED") && is.some((i) => i.code === "CLIPPED_HIGHLIGHTS"), "両方 blocking");
+    const fx = mergeAutoFixes(is, st, lim);
+    assert.equal(fx.length, 1, `露出の fix は 1 つに畳む: ${JSON.stringify(fx)}`);
+    if (key === "exposure") assert.ok(Math.abs((fx[0].args.exposure as number) - 0.25) < 0.001);
+    else assert.ok(Math.abs((fx[0].args.evComp as number) + 2) < 0.001);
+  }
+  // 複数視点: ΔEV は平均 1 つ
+  const st: ReviewState = { exposureMode: 1, evComp: 0 };
+  const mv = [...evaluateRules({ exposure: { deltaEv: 2, clipRate: 0.25 } }, "a", st), ...evaluateRules({ exposure: { deltaEv: 3, clipRate: 0.25 } }, "b", st)].filter((i) => isAutoFixable(i));
+  const fx2 = mergeAutoFixes(mv, st, lim);
+  assert.equal(fx2.length, 1);
+  assert.ok(Math.abs((fx2[0].args.evComp as number) + 2.5) < 0.001, JSON.stringify(fx2));
+  // CLIPPED だけなら従来のステップ
+  const cl = evaluateRules({ exposure: { clipRate: 0.25 } }, "v", st).filter((i) => isAutoFixable(i));
+  const fx3 = mergeAutoFixes(cl, st, lim);
+  assert.equal(fx3.length, 1);
+  assert.ok(Math.abs((fx3[0].args.evComp as number) + lim.fixes.exposureStepEv) < 0.001);
+  pass("autoFix: 露出の fix は OVEREXPOSED + CLIPPED_HIGHLIGHTS・複数視点でも 1 つの ΔEV に畳む");
 }
 
 console.log(`\nOK: reviewRules ${passed} 項目すべて通過`);

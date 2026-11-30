@@ -165,3 +165,32 @@ export function summarize(issues: Issue[]): Record<Severity, number> {
 export function isAutoFixable(i: Issue, lim: ReviewLimits = loadReviewLimits()): boolean {
   return i.severity === "blocking" && !!i.fix && lim.autoFix.allowedTools.includes(i.fix.tool);
 }
+
+/**
+ * autoFix 用に fix を畳む。露出の fix（OVEREXPOSED / UNDEREXPOSED / CLIPPED_HIGHLIGHTS）は
+ * どれも同じ前状態からの絶対値なので、そのまま全部当てると最後の 1 つが勝つ。
+ * レビュー全体で 1 つの ΔEV にする: OVER/UNDER があればそれらの ΔEV の平均、無ければ CLIPPED の ΔEV
+ * （OVER/UNDER が有る間 CLIPPED は冗長として落とす）。他の fix は JSON が同じものだけ重複を除く。
+ */
+export function mergeAutoFixes(issues: Issue[], state: ReviewState, lim: ReviewLimits = loadReviewLimits()): Fix[] {
+  const isExp = (i: Issue) => i.fix?.tool === "dx12_set_post_process" && ("exposure" in i.fix.args || "evComp" in i.fix.args);
+  const deltaOf = (f: Fix): number => {
+    if ("evComp" in f.args) return Number(f.args.evComp) - (state.evComp ?? 0);
+    return Math.log2(Number(f.args.exposure) / (state.exposure ?? 1));
+  };
+  const out: Fix[] = [];
+  const seen = new Set<string>();
+  const push = (f: Fix) => { const k = JSON.stringify(f); if (!seen.has(k)) { seen.add(k); out.push(f); } };
+  const exp = issues.filter(isExp);
+  if (exp.length > 0) {
+    const primary = exp.filter((i) => i.code === "OVEREXPOSED" || i.code === "UNDEREXPOSED");
+    const src = primary.length > 0 ? primary : exp;
+    const ds = src.map((i) => deltaOf(i.fix!)).filter(Number.isFinite);
+    if (ds.length > 0) {
+      const d = clampEv(ds.reduce((a, b) => a + b, 0) / ds.length, lim);
+      push({ tool: "dx12_set_post_process", args: exposureShiftArgs(state, d) });
+    }
+  }
+  for (const i of issues) if (!isExp(i) && i.fix) push(i.fix);
+  return out;
+}

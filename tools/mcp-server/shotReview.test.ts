@@ -86,8 +86,16 @@ function handle(w: World, method: string, p: any): any {
     default: return undefined;
   }
 }
+// 実エンジン同様、step_frames / screenshot_final は 1 つずつしか受けない（ModeConflict）。
+const inflight = new Map<string, number>();
 const engineOf = (w: World): EngineLike => ({
   async call(method, params = {}) {
+    if (method === "step_frames" || method === "screenshot_final") {
+      if ((inflight.get(method) ?? 0) > 0) throw Object.assign(new Error(`E_MODE_CONFLICT: ${method} is already pending`), { code: 5 });
+      inflight.set(method, 1);
+      await new Promise((r) => setTimeout(r, 0));
+      inflight.set(method, 0);
+    }
     const r = handle(w, method, params);
     if (r === undefined) throw Object.assign(new Error(`unknown method: ${method}`), { code: 1 });
     return r;
