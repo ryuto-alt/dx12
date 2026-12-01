@@ -4,7 +4,15 @@
 
 #include "core/Application.h"
 #include "core/AppAccess.h"
+#include "core/PathResolver.h"
 #include "editor/EditorContext.h"
+#include "editor/EditorTheme.h"
+#include "editor/LauncherGg.h"
+#include "editor/LauncherScreen.h"
+#include "editor/LauncherScreenDebug.h"   // W2-A11: 検証用フック
+#include "editor/UiMotion.h"
+#include "editor/WhatsNewScreen.h"
+#include "project/ProjectManager.h"
 #include "editor/viewport/GridFrame.h"
 #include "editor/panels/UndoHistoryPanel.h"
 #include "ecs/Components.h"
@@ -483,6 +491,205 @@ void T_SelectionMarksTiers(ImGuiTestContext* ctx)
     }
     ctx->Yield(2);
     IM_CHECK_EQ(static_cast<int>(regNow.storage<NameTag>().size()), static_cast<int>(namesBefore));
+}
+
+// W2-A11 / GG §6.2: ランチャー（Graphite）の要素を 1 つずつ確かめる。
+//   カードの表題欄に版から作った UN-x.y.z / 主ボタン「開く  Enter」/ 未読「● 未読」が accent でない / ダウンロードは数値だけ（ProgressBar 0）/
+//   選択カードのトンボ 4 本（予算 06）/ 本体の見出しに番号が無い / LogoRectScreen() が DPI 1.0・1.5・2.0 で論理 16px × DPI。
+//   旧テーマでは記録を取らず、LogoRectScreen() は従来のロゴの矩形。
+void T_LauncherGraphite(ImGuiTestContext* ctx)
+{
+    using dx12e::LauncherScreen;
+    namespace th = dx12e::theme;
+    EditorContext* ed = Editor();
+    IM_CHECK(ed != nullptr);
+    if (!ed) return;
+    const std::string projRoot = PathResolver::BaseDir();
+    if (projRoot.empty()) { ctx->LogWarning("プロジェクトが開かれていないためランチャーの検査を飛ばします"); return; }
+
+    const th::Variant prevVariant = th::CurrentVariant();
+    const float prevScale = th::Scale();
+
+    LogStep(ctx, "LogoRectScreen(): Graphite は DPI 1.0 / 1.5 / 2.0 で論理 16px × DPI、旧テーマは従来の 42px のロゴ");
+    for (const float dpi : { 1.0f, 1.5f, 2.0f })
+    {
+        th::SetVariant(th::Variant::Graphite);
+        th::SetScale(dpi);
+        const ImRect g = LauncherScreen::LogoRectScreen();
+        IM_CHECK(std::fabs(g.GetWidth() - 16.0f * dpi) < 0.01f && std::fabs(g.GetHeight() - 16.0f * dpi) < 0.01f);
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        IM_CHECK(std::fabs(g.Min.x - (vp->Pos.x + 16.0f * dpi)) < 0.01f);
+        th::SetVariant(th::Variant::Default);
+        const ImRect d = LauncherScreen::LogoRectScreen();
+        IM_CHECK(std::fabs(d.GetWidth() - 42.0f * dpi) < 0.01f);
+    }
+    th::SetVariant(prevVariant);
+    th::SetScale(prevScale);
+
+    LogStep(ctx, "Graphite でランチャーへ戻る");
+    {
+        // 最近のプロジェクトに今のプロジェクトがあるようにする（カードの検査のため）
+        dx12e::ProjectInfo info;
+        std::string err;
+        if (dx12e::ProjectManager::ResolveProjectPath(projRoot, info, err)) dx12e::ProjectManager::AddToRecents(info);
+    }
+    th::SetVariant(th::Variant::Graphite);
+    ctx->Yield(6);
+    if (ed->IsSceneDirty()) ed->unsavedChoice = EditorContext::UnsavedChoice::Discard;   // 未保存の確認モーダルを出さない
+    ed->pendingCloseProject = true;
+    for (int i = 0; i < 90 && !LauncherScreen::Debug().visible; ++i) ctx->Yield(2);
+    IM_CHECK(LauncherScreen::Debug().visible);
+    const bool animOrig = LauncherScreen::Debug().animations;
+    LauncherScreen::DebugSetAnimations(false);   // 入場の動きで検査が揺れないように
+
+    LogStep(ctx, "最近のプロジェクト: 見出しに番号が無い / 表題欄に UN-x.y.z / 主ボタン「開く  Enter」/ 選択カードのトンボ 4 本");
+    LauncherScreen::DebugSetTab(0);
+    LauncherScreen::DebugReloadRecents();
+    ctx->Yield(6);
+    IM_CHECK(LauncherScreen::Debug().recentCount > 0);
+    dx12e::launcherdebug::SelectFirstRecent();
+    ctx->Yield(6);
+    {
+        const dx12e::LauncherGgAudit gg = dx12e::launcherdebug::Audit();
+        IM_CHECK(gg.graphite);
+        IM_CHECK(!gg.headings.empty());
+        for (const std::string& h : gg.headings)
+        {
+            // 番号なし（K26 / D17）: 先頭が数字・記号の番号（"01 " / "1." / "№"）でない
+            IM_CHECK(!h.empty() && !(h[0] >= '0' && h[0] <= '9'));
+        }
+        IM_CHECK(!gg.figNos.empty());
+        for (const std::string& f : gg.figNos)
+        {
+            int p[3];
+            IM_CHECK(f.rfind("UN-", 0) == 0 && dx12e::launchergg::ParseVersion3(f.substr(3), p));   // UN-x.y.z
+            IM_CHECK(f == dx12e::launchergg::FigNo(f.substr(3)));
+        }
+        for (const std::string& c : gg.createdTexts)
+            IM_CHECK(c.rfind("UN-", 0) == 0 && c.find("v0.1.0") == std::string::npos);   // BUG-34: 「v0.1.0 で作成」にならない
+        IM_CHECK(gg.primaryLabel == "開く  Enter");
+        IM_CHECK_EQ(gg.selectedCards, 1);
+        IM_CHECK_EQ(gg.selectedTrimMarks, 4);   // 予算 06: 1 組（4 隅）
+        IM_CHECK_EQ(gg.progressBars, 0);
+    }
+
+    LogStep(ctx, "ニュース: 未読は「● 未読」で accent にしない。見たあとは出ない");
+    dx12e::launcherdebug::SetNewsSeen("");
+    LauncherScreen::DebugSetTab(4);
+    ctx->Yield(6);
+    {
+        const dx12e::LauncherGgAudit gg = dx12e::launcherdebug::Audit();
+        IM_CHECK_EQ(gg.unreadMarks, 1);
+        IM_CHECK(gg.unreadText == "● 未読");
+        IM_CHECK(!gg.unreadIsAccent);
+        IM_CHECK(!gg.headings.empty());
+        IM_CHECK(gg.headings.front().find("ニュース") != std::string::npos);
+    }
+    LauncherScreen::DebugSetTab(0);   // ニュースを離れる = 既読
+    ctx->Yield(4);
+    LauncherScreen::DebugSetTab(4);
+    ctx->Yield(6);
+    IM_CHECK_EQ(dx12e::launcherdebug::Audit().unreadMarks, 0);
+
+    LogStep(ctx, "ダウンロード（クローンの行）: 数値だけ。ProgressBar は 0 本");
+    dx12e::launcherdebug::SimulateDownload(true, 1.31 * 1024 * 1024 * 1024, 2.10 * 1024 * 1024 * 1024, 100.0);
+    LauncherScreen::DebugSetTab(3);
+    ctx->Yield(6);
+    {
+        const dx12e::LauncherGgAudit gg = dx12e::launcherdebug::Audit();
+        IM_CHECK(gg.downloadText == "1.31 / 2.10 GB · 残り 約 2 分");
+        IM_CHECK_EQ(gg.progressBars, 0);
+    }
+    dx12e::launcherdebug::SimulateDownload(false, 0, 0, -1);
+
+    LogStep(ctx, "旧テーマでは記録を取らない（旧の描画のまま）");
+    th::SetVariant(th::Variant::Default);
+    LauncherScreen::DebugSetTab(0);
+    ctx->Yield(6);
+    IM_CHECK(!dx12e::launcherdebug::Audit().graphite);
+    IM_CHECK(dx12e::launcherdebug::Audit().figNos.empty());
+    IM_CHECK(dx12e::launcherdebug::Audit().primaryLabel.empty());
+
+    LogStep(ctx, "入場の時計はランチャーを表示してからの経過（負にならず、大きくずれない）");
+    IM_CHECK(dx12e::launcherdebug::EnterClock() >= 0.0 && dx12e::launcherdebug::EnterClock() < 120.0);
+
+    LogStep(ctx, "後始末: テーマとアニメを戻し、同じプロジェクトを開き直す");
+    th::SetVariant(prevVariant);
+    LauncherScreen::DebugSetAnimations(animOrig);
+    LauncherScreen::DebugRequestOpen(projRoot);
+    for (int i = 0; i < 120 && LauncherScreen::Debug().visible; ++i) ctx->Yield(2);
+    IM_CHECK(!LauncherScreen::Debug().visible);
+    ctx->Yield(30);
+    ctx->Yield(300);   // 段階ロード（テクスチャの先読み → シーン構築）が終わるまで
+    IM_CHECK(!Editor()->currentScenePath.empty());
+}
+
+// W2-A11: 更新内容の画面（Graphite）のカードは stagger の間隔で順に入り、Reduce Motion では即時。
+//   間隔と時間は motion トークン（popupIn）由来。GG final に stagger のトークンが入るまでの暫定の読み方は LauncherGg.h に書いてある。
+void T_WhatsNewGraphiteStagger(ImGuiTestContext* ctx)
+{
+    namespace th = dx12e::theme;
+    EditorContext* ed = Editor();
+    IM_CHECK(ed != nullptr);
+    if (!ed) return;
+    const th::Variant prevVariant = th::CurrentVariant();
+    th::SetVariant(th::Variant::Graphite);
+    ctx->Yield(6);
+
+    auto closeIt = [&]()
+    {
+        for (int i = 0; i < 4 && FocusWindow(ctx, "//更新内容###whatsnew") != 0; ++i)
+        {
+            ctx->KeyPress(ImGuiKey_Escape);
+            ctx->Yield(6);
+        }
+    };
+    closeIt();
+
+    LogStep(ctx, "動きあり: 開いてから毎フレーム、カード i の進みは i × 間隔だけ遅れて始まり、後ろのカードほど遅れている");
+    ui::anim::SetReduceMotionOverride(0);
+    ed->whatsNewRequest = true;
+    bool sawStagger = false;   // 先頭は出きっていて、2 枚目はまだ途中、の瞬間
+    float lastClock = -1.0f;
+    for (int f = 0; f < 90; ++f)
+    {
+        ctx->Yield(1);
+        const dx12e::whatsnew::EnterDebug e = dx12e::whatsnew::DebugEnter();
+        if (!e.graphite || e.cardT.size() < 2 || e.clockMs == lastClock) continue;
+        lastClock = e.clockMs;
+        IM_CHECK(!e.reduceMotion);
+        IM_CHECK(std::fabs(e.stepMs - dx12e::launchergg::StaggerStepMs()) < 1e-3f);
+        for (size_t i = 0; i < e.cardT.size(); ++i)
+        {
+            IM_CHECK(std::fabs(e.cardT[i] - dx12e::launchergg::CardEnterT(static_cast<int>(i), e.clockMs, false)) < 1e-3f);
+            if (i > 0) IM_CHECK(e.cardT[i - 1] >= e.cardT[i]);
+        }
+        if (e.cardT[0] >= 1.0f && e.cardT[1] > 0.0f && e.cardT[1] < 1.0f) sawStagger = true;
+        if (e.cardT.back() >= 1.0f) break;
+    }
+    ctx->LogInfo("stagger を観測: %d（時計 %.0f ms）", sawStagger ? 1 : 0, lastClock);
+    IM_CHECK(sawStagger);
+    {
+        const dx12e::whatsnew::EnterDebug e = dx12e::whatsnew::DebugEnter();
+        IM_CHECK(!e.cardT.empty() && e.cardT.back() >= 1.0f);   // 全部入った
+    }
+    closeIt();
+
+    LogStep(ctx, "Reduce Motion: 開いた最初のフレームから全カードが出きっている");
+    ui::anim::SetReduceMotionOverride(1);
+    ed->whatsNewRequest = true;
+    ctx->Yield(3);
+    {
+        const dx12e::whatsnew::EnterDebug e = dx12e::whatsnew::DebugEnter();
+        IM_CHECK(e.graphite && e.reduceMotion);
+        IM_CHECK(e.cardT.size() >= 2);
+        for (float t : e.cardT) IM_CHECK(t >= 1.0f);
+    }
+    closeIt();
+
+    ui::anim::SetReduceMotionOverride(-1);
+    th::SetVariant(prevVariant);
+    ctx->Yield(4);
 }
 
 } // namespace uitest

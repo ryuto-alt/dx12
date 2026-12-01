@@ -112,3 +112,16 @@ python tools/launcher_art/finalize.py --raw $env:TEMP\launcher_art_raw
 - `small` は Windows のマクロ。変数名に使えない。
 - ImDrawList の同心円の重ねでグローを作ると輪が見える。`GlowCircle` は頂点色の補間で描く。
 - 子ウィンドウ（スクロール領域）の中では `ImGui::GetWindowDrawList()` を取り直すこと。親の drawlist に描くと子の背後に隠れる。
+
+## Graphite Gauge（W2-A11 / GG §6.2）
+
+テーマが Graphite のときだけ描き方が変わる（旧テーマ = ネオンは従来のまま）。分岐は `LauncherScreen.cpp` の `GG()`。
+
+- 背景は平らな bg0（ヒーロー画像・光・粒・グローなし。`GlowRect` / `GlowCircle` は Graphite で何もしない）。
+- 左ナビは bg1 + 右の 1px の溝。選択 = sel の面 + 左 2px の黄の指針（予算 04）。見出しは番号なし。
+- プロジェクトのカード: サムネイル + 表題欄（名前・図番 `UN-x.y.z`・場所・「UN-x.y.z で作成」・最終オープン）。選択 = sel + 枠 + タイルのトンボ 9px（予算 06）。
+  図番は `.dx12proj` の `version`（作成時の版）から作る。読めない版は欄ごと出さない（BUG-34）。新規作成は `kEngineVersion` を記録する。
+- 詳細の主ボタンは「開く  Enter」。ダウンロード / クローンの待ちは数値だけ（バーを描かない）。ニュースの未読は「● 未読」（黄にしない。ニュースを離れたら既読）。
+- `LauncherScreen::LogoRectScreen()`: Graphite は画素版マーク 16px（論理 px × DPI。窓の左上から論理 16 / 12）。BD の引き継ぎ（BA-7）が読む唯一の口。
+  ランチャーを（再び）表示した時点で入場の時計（`tabT` と `enterSec`）を 0 に戻す。
+- 黄の帯（指針とトンボ）は `YellowBars` の 1 か所だけ。純ロジックは `LauncherGg.h`（`tests/launcher_graphite_test.cpp`）。UI テスト `launcher_graphite` / `whatsnew_graphite_stagger`。

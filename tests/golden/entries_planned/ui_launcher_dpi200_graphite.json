@@ -1,0 +1,13 @@
+{
+  "name": "ui_launcher_dpi200_graphite",
+  "kind": "ui",
+  "dpi": 2,
+  "theme": "graphite",
+  "layout": "launcher",
+  "launcherTab": "recent",
+  "masks": [
+    [0.76, 0.972, 1, 1]
+  ],
+  "maskNote": "右下の FPS 表示（ui_dpi*_graphite と同じ）。カードのサムネイルは撮影用のプロジェクトで固定する",
+  "note": "W2-A11 が登録（撮るのは A16）。ui_launcher_dpi100_graphite の DPI 2.0。ほかは同じ。golden.mjs が layout=launcher を解釈するまでは entries/ へ移さない。A16 が baseline と一緒に tests/golden/entries/ へ移す"
+}

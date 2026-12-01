@@ -118,6 +118,8 @@ void T_SelectionMarksTiers(ImGuiTestContext* ctx);            // W2-A7（uitests
 void T_WindowNamesLegacyIds(ImGuiTestContext* ctx);           // W2-A10
 void T_ConfirmModalScrim(ImGuiTestContext* ctx);              // W2-A9 / GG §5.3
 void T_ConfirmEscCloses(ImGuiTestContext* ctx);               // W2-A9 / Esc で確認ダイアログが閉じる
+void T_LauncherGraphite(ImGuiTestContext* ctx);               // W2-A11（uitests/lane_a_av.cpp）
+void T_WhatsNewGraphiteStagger(ImGuiTestContext* ctx);        // W2-A11（uitests/lane_a_av.cpp）
 // ==== lane-A:decl end ====
 // ==== lane-B:decl begin ====
 void T_SaveAsOverwriteConfirm(ImGuiTestContext* ctx);   // W05-12

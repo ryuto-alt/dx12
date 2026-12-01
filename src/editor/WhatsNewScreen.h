@@ -24,7 +24,20 @@ struct State
     bool manual = false;                           // true なら全履歴（手動表示）
     std::vector<const relnotes::Release*> releases;   // 新しい順
     std::vector<char> expanded;                    // 版ごとの開閉
+    double enterClockSec = -1.0;                   // 注目カードの入場の時計の起点（Setup で -1 に戻し、最初の Draw で今に置く。W2-A11）
 };
+
+// W2-A11: 注目カードの入場（Graphite のみ。popupIn = 器ごとのフェード + 2px、i 番目を stagger の間隔でずらす。Reduce Motion は即時）の記録。
+// UI テスト whatsnew_graphite_stagger が読む。旧テーマでは cards が空のまま。
+struct EnterDebug
+{
+    bool   graphite = false;
+    bool   reduceMotion = false;
+    float  clockMs = 0.0f;           // 入場の時計（最初の Draw からの ms）
+    float  stepMs = 0.0f;            // ずらしの間隔（トークン由来）
+    std::vector<float> cardT;        // 描いたカードごとの入場の進み 0..1（曲線をかける前）
+};
+EnterDebug DebugEnter();
 
 // 表示する版の並びを決める。manual=true は to 以下の全履歴（先頭だけ開く）、false は from→to の間（先頭だけ開く）。
 void Setup(State& s, const std::string& from, const std::string& to, bool manual);
