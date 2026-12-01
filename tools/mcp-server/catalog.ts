@@ -138,7 +138,7 @@ const WRITE_FILE_NAMES = new Set([
 ]);
 // M3 で見直し: screenshot_from / focus_and_screenshot / camera_path はエディタカメラを動かして撮る(シーンのデータは書かない)ので
 // write_scene(=Undo に積まれる)ではなく write_setting。
-const WRITE_SETTING_RE = /^dx12_(set_(post_process|ssao|ssr|ssgi|taa|dxr|volumetric_fog|shadow_pcss|contact_shadow|occlusion|depth_prepass|normal_filter|render_scale|quality_preset|scene_settings|sun|editor_camera)|apply_lighting_preset|look_apply|scene_env|screenshot_from|focus_and_screenshot|camera_path)$/;
+const WRITE_SETTING_RE = /^dx12_(set_(post_process|ssao|ssr|ssgi|taa|dxr|volumetric_fog|shadow_pcss|contact_shadow|occlusion|depth_prepass|normal_filter|render_scale|quality_preset|scene_settings|sun|editor_camera|shadow_csm|frame_latency)|apply_lighting_preset|look_apply|scene_env|screenshot_from|focus_and_screenshot|camera_path)$/;
 
 /**
  * 「普段は read だが、引数によっては書く」ツール。dryRun で実行してよいかを引数つきで判定する。
@@ -208,6 +208,31 @@ export const EXTRA_EXAMPLES: Record<string, { args: Record<string, unknown>; not
   dx12_get_shadow_csm: [{ args: {}, note: "CSM の静的キャッシュの設定と統計を読む。読み取り専用" }],
   dx12_set_shadow_csm: [{ args: { staticCacheMode: 1, staticCacheRes: 1024 }, note: "Epic の静的層を使う(epicDynamicCsm が有効なときだけ作られる)。2 は High の主の影。未指定のフィールドは現状維持" }],
   dx12_get_shadow_stats: [{ args: {}, note: "静的層の更新回数・描き直した画素数・無効化の理由を読む。静的層が無いときは active:false" }],
+  // W2-NB-C2: C / CF の method(マニフェストの作り直しの前でも、ここで例を持つ)
+  dx12_get_contact_shadow: [{ args: {}, note: "コンタクトシャドウの設定を読む。mode(0=従来のレイマーチ / 1=波面方式)と波面方式の欄も返る。読み取り専用" }],
+  dx12_set_contact_shadow: [
+    { args: { enabled: true, mode: 1, ssSamples: 60 }, note: "波面方式(LS-03)に切り替える。mode:0 が既定で絵は変わらない。RT 影(dx12_set_dxr shadowEnabled)と併用できる。未指定の欄は現状維持" },
+    { args: { mode: 1, surfaceThickness: 0.005, shadowContrast: 4, ignoreEdgePixels: true }, note: "波面方式の見た目の調整。影の締まりは shadowContrast、薄い物の抜けは surfaceThickness" },
+  ],
+  dx12_get_dxr: [{ args: {}, note: "RT の対応と状態を読む(shadowActive / tlasReady / shadowDenoiseV2 など)。非対応 GPU では supported:false。読み取り専用" }],
+  dx12_set_dxr: [
+    { args: { shadowEnabled: true, shadowDenoise: true, shadowDenoiseV2: true }, note: "RT サン影をデノイザ V2(hitT を渡す .cso)で使う。V2 は shadowDenoise:true のときだけ意味を持つ。既定は false(V1)で、新規シーン(Epic のプロファイル)だけ true。非対応 GPU では applied:false が返る(撃ち直さない)" },
+    { args: { shadowEnabled: true, shadowSunAngle: 0.53 }, note: "実際の太陽の大きさ(0.53 度)の半影で RT 影を出す。PCSS と併用するなら 0" },
+  ],
+  dx12_get_volumetric_fog: [{ args: {}, note: "ボリュメトリックフォグの設定を読む。v2(version:2)の欄(sliceCount・ambientMode・dropletDiameterUm など)も返る。読み取り専用" }],
+  dx12_set_volumetric_fog: [
+    { args: { enabled: true, version: 2, density: 0.02, dropletDiameterUm: 20 }, note: "体積光 v2 にして水滴の直径[µm]を決める(位相関数は 5..50 へクランプ。小さいほど後方散乱が弱く、大きいほど前方に強い)。version:1 が既定で絵は変わらない" },
+    { args: { version: 2, ambientMode: 1, cloudShadow: true, varianceClip: true, stbnJitter: true }, note: "v2 の環境散乱を空の SH に、雲の影・分散クリップ・STBN のジッタを使う。反映後は dx12_get_volumetric_fog で読み返す" },
+  ],
+  dx12_get_vram_budget: [{ args: {}, note: "VRAM の予算と使用量(local / nonLocal)、pressure(85% 超 high / 95% 超 critical)、gpuUploadHeapBytes を読む。重い・落ちる前の確認に。読み取り専用" }],
+  dx12_get_frame_latency: [{ args: {}, note: "waitable swapchain の最大フレーム遅延 N(1..3)と、待ち(wait)/ Present の統計(平均・最大のマイクロ秒)を読む。読み取り専用" }],
+  dx12_set_frame_latency: [
+    { args: { n: 2 }, note: "最大フレーム遅延を 2 にする(入力から表示までの遅延が減る。Epic と新規シーンの既定)。3 は DXGI の既定と同じ。保存はしない" },
+    { args: { reset: true }, note: "待ち / Present の統計を 0 に戻す(N を変えた A/B を測り直す前に)" },
+  ],
+  dx12_get_rt_stats: [{ args: {}, note: "レイトレの加速構造のメモリ(blasBytes / tlasBytes)と、静的 BLAS のコンパクションの減った割合(compaction.savedPercent)を読む。RT が無いときは available:false。読み取り専用" }],
+  dx12_perf_stats: [{ args: { window: 60 }, note: "直近 60 フレームの性能統計。W2 で barrierCalls / barriers(BarrierBatch の累計。2 点の差で 1 フレームあたり)と psoCache(hits / misses / hitRate / prewarm)が加わった" }],
+  dx12_set_component: [{ args: { name: "Sun", component: "sunDisk", data: { angularDiameterDeg: 0.5357, linkPenumbra: true } }, note: "太陽(DirectionalLight)に見かけの大きさ(角直径 0.01..20 度)を付ける。V2 のシェーディングの鏡面と PCSS の半影が同じ角度になる。付けない太陽は従来どおり" }],
   dx12_vfx_probe: [{ args: { name: "Campfire_A", maxCount: 256 }, note: "dx12_vfx_seek の後に粒子の位置・速度・flags を読み戻す。ready:false なら数フレーム後にもう一度呼ぶ" }],
   dx12_get_editor_sfx: [{ args: {}, note: "UI 効果音のモード(off / subtle / standard / detailed)と avSyncDelayMs を読む" }],
   dx12_set_editor_sfx: [{ args: { mode: "subtle" }, note: "既定の控えめに戻す。off で鳴らさない。即反映して保存する" }],
@@ -269,7 +294,7 @@ const CATEGORY_RULES: [RegExp, string][] = [
   [/^(diagnose|ping|get_mode|get_log|get_script_errors|describe_)/, "diag"],
   [/^(list_assets|asset_info|import_asset|move_asset|delete_asset|reload_assets|read_texture)/, "asset"],
   [/^(create_lua_component|attach_lua_component|read_lua_component|get_lua_component_state|set_lua_property|reload_scripts|eval_lua|create_shader|read_shader|list_shader_templates)/, "lua"],
-  [/^(get_|set_)(post_process|ssao|ssr|ssgi|taa|dxr|volumetric_fog|shadow_pcss|contact_shadow|occlusion|depth_prepass|normal_filter|render_scale|quality_preset)/, "render"],
+  [/^(get_|set_)(post_process|ssao|ssr|ssgi|taa|dxr|volumetric_fog|shadow_pcss|contact_shadow|occlusion|depth_prepass|normal_filter|render_scale|quality_preset|shadow_csm|shadow_stats|vram_budget|frame_latency|rt_stats)/, "render"],
   [/^(set_pbr|set_color|set_texture|material_apply|set_mesh_shader|set_sprite_shader)/, "material"],
   [/^(play_anim|get_anim_state|set_anim_param|audio_state)/, "anim"], [/^(get_physics_state|raycast|overlap_)/, "physics"],
   [/^(open_scene|new_scene|save_scene|list_scenes|scene_|organize_scene|get_scene_settings|set_scene_settings|open_project|build_game)/, "scene"],

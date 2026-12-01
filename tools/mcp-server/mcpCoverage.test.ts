@@ -130,6 +130,41 @@ console.log("[4c] W2-NB-B4: TAA v2 / TAAU / UI 効果音 / 起動音 / 起動画
   }
 }
 
+console.log("[4d] W2-NB-C2: C / CF の method に例・searchHints(日英)があり、例の引数がエンジンの引数表(ApplicationMcpManifestData.inc)に実在する");
+{
+  const { EXTRA_EXAMPLES } = await import("./catalog.ts");
+  const inc = fs.readFileSync(path.join(here, "..", "..", "src", "core", "mcp", "ApplicationMcpManifestData.inc"), "utf8");
+  // `o.push_back({"<method>", ...` から次の push_back までの P("名前", ...) を引数表として読む
+  const paramsOf = (m: string): Set<string> | null => {
+    const i = inc.indexOf(`o.push_back({"${m}",`);
+    if (i < 0) return null;
+    const j = inc.indexOf("o.push_back({\"", i + 10);
+    const body = inc.slice(i, j < 0 ? undefined : j);
+    return new Set([...body.matchAll(/\bP\("(\w+)"/g)].map((x) => x[1]));
+  };
+  const NB_C2 = ["get_contact_shadow", "set_contact_shadow", "get_dxr", "set_dxr", "get_volumetric_fog", "set_volumetric_fog",
+    "get_shadow_csm", "set_shadow_csm", "get_shadow_stats", "get_vram_budget", "get_frame_latency", "set_frame_latency", "get_rt_stats", "perf_stats"];
+  for (const m of NB_C2) {
+    const ex = (EXTRA_EXAMPLES as any)["dx12_" + m] ?? [];
+    const names = paramsOf(m);
+    const bad = names ? ex.flatMap((e: any) => Object.keys(e.args ?? {}).filter((k) => !names.has(k))) : ["(エンジンの引数表に method が無い)"];
+    check(`${m}: 例が 1 件以上・引数名がエンジンの引数表に実在・searchHints(日英)あり`,
+      ex.length >= 1 && bad.length === 0 && !!SEARCH_HINTS[m] && !!SEARCH_HINTS_EN[m], { m, bad, ex: ex.length });
+  }
+  const ex = (name: string) => ((EXTRA_EXAMPLES as any)["dx12_" + name] ?? []) as { args: Record<string, unknown> }[];
+  check("set_contact_shadow の例が mode:1(波面方式)を示す", ex("set_contact_shadow").some((e) => e.args.mode === 1));
+  check("set_volumetric_fog の例が version:2 と dropletDiameterUm を示す", ex("set_volumetric_fog").some((e) => e.args.version === 2 && e.args.dropletDiameterUm !== undefined));
+  check("set_dxr の例が shadowDenoiseV2 を示す", ex("set_dxr").some((e) => e.args.shadowDenoiseV2 === true));
+  check("set_frame_latency の例が n:2 と reset を示す", ex("set_frame_latency").some((e) => e.args.n === 2) && ex("set_frame_latency").some((e) => e.args.reset === true));
+  check("set_component の例が sunDisk を示す", ex("set_component").some((e) => e.args.component === "sunDisk"));
+  for (const [q, want] of [["VRAM 予算 圧力", "get_vram_budget"], ["vram budget pressure", "get_vram_budget"],
+    ["フレーム遅延 入力遅延", "set_frame_latency"], ["BLAS コンパクション", "get_rt_stats"]] as const) {
+    const hits = idx.search(q, { limit: 8 }).hits.map((h: any) => h.name);
+    // マニフェストのスナップショットの作り直しの前は引けないので、スナップショットにある method だけ検査する
+    check(`tool_search「${q}」(スナップショットに ${want} があれば上位 8 件に出る)`, !manifest.methods.has(want) || hits.some((n: string) => n === want || n === "dx12_" + want), hits);
+  }
+}
+
 console.log("[5] E_OUT_OF_RANGE の details の形(エンジンの 3 つの出どころ)");
 check("範囲外(数値): {param,value,range:{min,max}}", outOfRangeDetailsKind({ param: "microShadowK", value: 5, range: { min: 0, max: 2 } }) === "range");
 check("範囲外(片側だけの range)も range", outOfRangeDetailsKind({ param: "x", value: -1, range: { min: 0 } }) === "range");
