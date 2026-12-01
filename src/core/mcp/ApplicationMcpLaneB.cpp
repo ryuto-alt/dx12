@@ -73,6 +73,12 @@ nlohmann::json VfxStatsJson()
     j["vramBytes"] = st.vramBytes;
     j["sorted"] = st.sorted;
     j["sortOverflow"] = st.sortOverflow;
+    j["halfInstances"] = st.halfInstances;
+    j["lowResActive"] = st.lowResActive;
+    j["lowResEdgePct"] = st.lowResEdgePct;
+    j["lowResSize"] = { st.lowResWidth, st.lowResHeight };
+    j["lowResFallback"] = st.lowResFallback;
+    j["velocityInstances"] = st.velocityInstances;
     j["sortCapacity"] = st.sortCapacity;
     if (!st.lastError.empty()) j["lastError"] = st.lastError;
     j["list"] = nlohmann::json::array();
@@ -115,6 +121,17 @@ void AppAccess::VfxBindHost(Application& app)
         const QualityPreset& p = GetPreset(GetQualityPreset(*a));
         mul = p.emissionMultiplier;
         maxParticles = p.hasBudget ? p.maxParticles : 0;   // 0 = 上限なし
+    };
+    h.qualityEx = [](void* u, vfx::QualityEx& out)
+    {
+        Application* a = static_cast<Application*>(u);
+        const QualityPresetId id = GetQualityPreset(*a);
+        out.halfRes = false;
+        // QualityPresetTable.inc の UNO_QP_VFX_EXT（preset, halfRes, sortMax, collision）。vfx に書いたプリセットだけ true になりうる（Low / Medium は行が無い = false）
+#define UNO_QP_VFX_EXT(preset, halfRes_, sortMax_, collision_) \
+        if (id == qualitydetail::IdFromKey(#preset)) out.halfRes = (halfRes_) != 0;
+#include "renderer/QualityPresetTable.inc"
+#undef UNO_QP_VFX_EXT
     };
     h.readAsset = [](void*, const std::string& rel) { return ReadVfxAssetBytes(rel); };
     h.pollPending = [](void* u)
@@ -374,8 +391,13 @@ void Application::RegisterMcpLaneBMethods()
 
     McpDefine("set_taa_v2", "disoccRelDepth:any,disocclusionMode:any,mipBiasOffset:any,quality:any,rcasEnabled:any,rcasSharpness:any,"
               "reactiveEnabled:any,reactiveMax:any,reactiveScale:any,reactiveThreshold:any,stableFrames:any,stableGammaMin:any,"
-              "taauScale:any,velFeedbackPx:any", DX12E_MCP_HANDLER
+              "taauScale:any,velFeedbackPx:any,vfxCoverage:any", DX12E_MCP_HANDLER
         {
+            if (params.contains("vfxCoverage"))   // W2-D3: VFX の被覆の opt-in（セッション限り。Undo の対象外）
+            {
+                if (!params["vfxCoverage"].is_boolean()) throw McpError(McpErr::InvalidParam, "vfxCoverage must be a bool", "true か false を渡す");
+                vfx::Runtime::Get().SetReactiveCoverage(params["vfxCoverage"].get<bool>());
+            }
             McpUndo().TrackSceneValue(m_scene->GetTaaSettings());   // Undo 1 件（McpUndoTrack の汎用経路）
             TaaV2 v = m_scene->GetTaaSettings().v2;
             auto boolParam = [&](const char* k, bool& dst)

@@ -15,12 +15,20 @@
 namespace dx12e::vfx
 {
 
+// 品質プリセットの VFX の追加の構成（W2-D3）。Epic / High は halfRes = true、Cinematic は false（QualityPresetTable.inc の UNO_QP_VFX_EXT）
+struct QualityEx
+{
+    bool halfRes = false;
+};
+
 struct Host
 {
     void* user = nullptr;
     entt::registry* (*registry)(void* user) = nullptr;            // 今のシーンのレジストリ（無ければ nullptr）
     float           (*frameDt)(void* user) = nullptr;             // このフレームの実時間の dt（秒）。決定論キャプチャ中は 0
     void            (*quality)(void* user, float& emissionMul, u32& maxParticles) = nullptr;   // 品質プリセットの VFX の行（maxParticles 0 = 上限なし）
+    // W2-D3: 品質プリセットの VFX の構成（vfx.halfRes）。null のときは全部既定（halfRes = false = 半解像度にしない）。quality は従来どおり残す。
+    void            (*qualityEx)(void* user, QualityEx& out) = nullptr;
     void            (*pollPending)(void* user) = nullptr;         // 保留中の配置（pendingVfxPlace）を消化する
     // assets 相対パスのファイルを読む（プロジェクトに無ければエンジン同梱の assets から。空なら見つからない）。null なら vfs だけ。
     std::vector<u8> (*readAsset)(void* user, const std::string& rel) = nullptr;
@@ -80,6 +88,15 @@ struct Stats
     // sortCapacity = 今のソートの件数（2 の冪。ソートしていなければ 0）。
     u32    sorted = 0;
     u32    sortOverflow = 0;
+    // W2-D3（半解像度の合成）。halfInstances = 半解像度の組へ入れたインスタンスの数、lowResActive = 今フレーム半解像度の合成を記録した、
+    // lowResEdgePct = 合成で nearest-depth を選んだ（深度の段差の）画素の全解像度に対する割合（%。数フレーム遅れの読み戻し）、
+    // lowResWidth / lowResHeight = 半解像度の RT の大きさ、velocityInstances = 速度を書くインスタンスの数、lowResFallback = 半解像度を要求したが全解像度で描いた。
+    u32    halfInstances = 0;
+    bool   lowResActive = false;
+    float  lowResEdgePct = 0.0f;
+    u32    lowResWidth = 0, lowResHeight = 0;
+    u32    velocityInstances = 0;
+    bool   lowResFallback = false;
     u32    sortCapacity = 0;
     std::vector<InstanceStat> list;
     std::string lastError;
@@ -104,6 +121,10 @@ public:
     // true なら保留中の配置はアプリが毎フレームの更新（VfxTick）で消化する。false の間は VfxSystem が従来どおり描画中に消化する
     void SetTickDriven(bool v) { m_tickDriven = v; }
     bool TickDriven() const { return m_tickDriven; }
+    // W2-D3: VFX の反応マスクの被覆（K8）の opt-in。既定 false（TAA v2 quality=1 にしても被覆は描かず、加算 / sort:none も従来の経路のまま）。
+    //   set_taa_v2 vfxCoverage:true で ON。セッション限り（シーンへは保存しない）。残光 30% 削減が未達のため（MAIN 裁定）
+    void SetReactiveCoverage(bool v) { m_reactiveCoverage = v; }
+    bool ReactiveCoverage() const { return m_reactiveCoverage; }
     std::vector<SeekRequest> TakeSeeks() { std::vector<SeekRequest> v; v.swap(m_seeks); return v; }
 
     // vfx_probe: 要求（次の Update が、その時点のプールを読み戻しへ積む。数フレーム後に PublishProbe）
@@ -124,6 +145,7 @@ private:
     Host m_host;
     bool m_hasHost = false;
     bool m_tickDriven = false;
+    bool m_reactiveCoverage = false;
     u32  m_assetGen = 0;
     std::vector<SeekRequest> m_seeks;
     Stats m_stats;

@@ -115,9 +115,13 @@ void MatrixRows(const DirectX::XMMATRIX& m, float rows[12])
 }
 } // namespace
 
-VfxSystem::VfxSystem() = default;
+namespace { VfxSystem* g_activeSystem = nullptr; }
+VfxSystem* VfxSystem::Active() { return g_activeSystem; }
+
+VfxSystem::VfxSystem() { g_activeSystem = this; }
 VfxSystem::~VfxSystem()
 {
+    if (g_activeSystem == this) g_activeSystem = nullptr;
     if (m_opsMapped && m_opsUpload) m_opsUpload->Unmap(0, nullptr);
     if (m_simViewMapped && m_simViewUpload) m_simViewUpload->Unmap(0, nullptr);
     if (m_sortInstMapped && m_sortInstUpload) m_sortInstUpload->Unmap(0, nullptr);
@@ -554,6 +558,7 @@ VfxSystem::AssetEntry* VfxSystem::GetAsset(const std::string& path)
         std::memcpy(m_opsMapped + m_opsUsed, ce.update.data(), ce.update.size() * sizeof(GOp));
         m_opsUsed += em.updCount;
         em.maxLife = ce.maxLife;
+        em.endSize = EmitterEndSize(e.asset.emitters[e.em.size()]);
         e.em.push_back(em);
     }
     e.ok = true;
@@ -884,6 +889,13 @@ void VfxSystem::PublishStats(ID3D12GraphicsCommandList* cmd)
     st.sorted = static_cast<u32>(m_sortedKeys.size());
     st.sortOverflow = m_sortOverflow;
     st.sortCapacity = m_sortN;
+    st.halfInstances = m_statHalf;
+    st.velocityInstances = m_statVelocity;
+    st.lowResActive = m_statLowResActive;
+    st.lowResFallback = m_statLowResFallback;
+    st.lowResEdgePct = m_statEdgePct;
+    st.lowResWidth = m_lowRes.Ready() ? m_lowRes.Width() : 0;
+    st.lowResHeight = m_lowRes.Ready() ? m_lowRes.Height() : 0;
     for (const auto& kv : m_instances)
     {
         const Instance& in = kv.second;
@@ -916,6 +928,7 @@ bool VfxSystem::WantsDraw() const { return m_gpuReady && !m_instances.empty(); }
 void VfxSystem::Update(StageCtx& ctx)
 {
     Runtime& rt = Runtime::Get();
+    m_cov.valid = false;   // W2-D3: 被覆の記録は、同じフレームの Draw が作ったものだけ使う
     if (!rt.HasHost()) return;
     const Host& host = rt.GetHost();
     // 保留中の配置: アプリの毎フレームの更新（VfxTick）が消化する。結線されていない間だけ、ここで消化する（従来の道）
@@ -942,6 +955,12 @@ void VfxSystem::Update(StageCtx& ctx)
 
     float emissionMul = 1.0f; u32 qualityCap = 0;
     if (host.quality) host.quality(host.user, emissionMul, qualityCap);
+    {
+        QualityEx qx;   // W2-D3: vfx.halfRes（無ければ半解像度にしない）
+        if (host.qualityEx) host.qualityEx(host.user, qx);
+        m_halfRes = qx.halfRes;
+        m_lastDt = dtHost;
+    }
 
     m_computeBound = false;
     bool anySeek = false;
@@ -1053,13 +1072,15 @@ bool VfxSystem::CreateSortResources(ID3D12Device* dev)
     }
     {
         // 描画: t0 = プール、t1 = ソート済みのキー、t2 = インスタンスの表（root SRV）、b0 = 全件共通の ViewCB、b1 = 先頭の共通の欄（root CBV。VS だけ）。s0 = 線形クランプ
-        D3D12_ROOT_PARAMETER p[5]{};
+        D3D12_ROOT_PARAMETER p[6]{};
         for (u32 i = 0; i < 3; ++i) { p[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV; p[i].Descriptor.ShaderRegister = i; }
         for (u32 i = 3; i < 5; ++i)
         {
             p[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; p[i].Descriptor.ShaderRegister = i - 3;
             p[i].ShaderVisibility = i == 3 ? D3D12_SHADER_VISIBILITY_VERTEX : D3D12_SHADER_VISIBILITY_ALL;   // b0（ViewCB）は VS だけ。b1（HdrCB）は PS も読む
         }
+        // W2-D3: b2 = GroupCB（4 DWORD。x = 組、y = 半解像度の最小 / 最大の深度の SRV、z = 被覆の倍率）
+        p[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS; p[5].Constants.ShaderRegister = 2; p[5].Constants.Num32BitValues = 4;
         D3D12_STATIC_SAMPLER_DESC ss{};
         ss.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
         ss.AddressU = ss.AddressV = ss.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
@@ -1068,7 +1089,7 @@ bool VfxSystem::CreateSortResources(ID3D12Device* dev)
         ss.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
         ss.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         D3D12_ROOT_SIGNATURE_DESC d{};
-        d.NumParameters = 5; d.pParameters = p; d.NumStaticSamplers = 1; d.pStaticSamplers = &ss;
+        d.NumParameters = 6; d.pParameters = p; d.NumStaticSamplers = 1; d.pStaticSamplers = &ss;
         d.Flags = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED
                 | D3D12_ROOT_SIGNATURE_FLAG_DENY_HULL_SHADER_ROOT_ACCESS
                 | D3D12_ROOT_SIGNATURE_FLAG_DENY_DOMAIN_SHADER_ROOT_ACCESS
@@ -1106,6 +1127,43 @@ bool VfxSystem::CreateSortResources(ID3D12Device* dev)
     g.DSVFormat = DXGI_FORMAT_D32_FLOAT;
     if (FAILED(dev->CreateGraphicsPipelineState(&g, IID_PPV_ARGS(&m_psoSortedDepth)))) return false;
 
+    // ---- W2-D3: 半解像度の RT（RGBA16F）へ描く版。色は ONE / INV_SRC_ALPHA、α（透過率）は ZERO / INV_SRC_ALPHA。
+    //   (0,0,0,1) からのブレンドで、RGB = 前乗算の色、A = 透過率の積が残る。深度は半解像度の D32（最大の深度）を読み取り専用で LESS_EQUAL。
+    //   この 3 本が作れなくても UnoFX は動く（半解像度 / 速度 / 被覆を使わない）。
+    {
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC h = g;
+        h.RTVFormats[0] = LowRes::kColorFormat;
+        h.DSVFormat = LowRes::kDepthFormat;
+        h.BlendState.RenderTarget[0].SrcBlendAlpha = D3D12_BLEND_ZERO;
+        h.BlendState.RenderTarget[0].DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+        if (FAILED(dev->CreateGraphicsPipelineState(&h, IID_PPV_ARGS(&m_psoSortedHalf)))) { m_psoSortedHalf.Reset(); Logger::Warn("UnoFX: 半解像度の描画の PSO を作れない。全解像度で描く"); }
+        // 速度（R16G16_FLOAT。ブレンドなし。VfxVelocity_VS / PS。深度は読み取り専用の DSV）
+        auto vvs = ShaderCompiler::LoadFromFile(dir + L"VfxVelocity_VS.cso");
+        auto vps = ShaderCompiler::LoadFromFile(dir + L"VfxVelocity_PS.cso");
+        if (vvs.GetSize() > 0 && vps.GetSize() > 0)
+        {
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC v = g;
+            v.VS = { vvs.GetData(), vvs.GetSize() }; v.PS = { vps.GetData(), vps.GetSize() };
+            v.RTVFormats[0] = DXGI_FORMAT_R16G16_FLOAT;   // TaaPass::kVelocityFormat
+            v.BlendState.RenderTarget[0].BlendEnable = FALSE;
+            if (FAILED(dev->CreateGraphicsPipelineState(&v, IID_PPV_ARGS(&m_psoVelocity)))) m_psoVelocity.Reset();
+        }
+        // 反応マスクの被覆（R8_UNORM。MAX のブレンド。深度は PS が読んで手動で比べる = 読み取り専用 DSV の無い後段のステージから呼ぶため）
+        auto cps = ShaderCompiler::LoadFromFile(dir + L"VfxCoverage_PS.cso");
+        if (cps.GetSize() > 0)
+        {
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC c = g;
+            c.PS = { cps.GetData(), cps.GetSize() };
+            c.RTVFormats[0] = DXGI_FORMAT_R8_UNORM;
+            c.DSVFormat = DXGI_FORMAT_UNKNOWN;
+            c.DepthStencilState.DepthEnable = FALSE;
+            auto& rt2 = c.BlendState.RenderTarget[0];
+            rt2.SrcBlend = D3D12_BLEND_ONE; rt2.DestBlend = D3D12_BLEND_ONE; rt2.BlendOp = D3D12_BLEND_OP_MAX;
+            rt2.SrcBlendAlpha = D3D12_BLEND_ONE; rt2.DestBlendAlpha = D3D12_BLEND_ONE; rt2.BlendOpAlpha = D3D12_BLEND_OP_MAX;
+            if (FAILED(dev->CreateGraphicsPipelineState(&c, IID_PPV_ARGS(&m_psoCoverage)))) m_psoCoverage.Reset();
+        }
+    }
+
     D3D12_INDIRECT_ARGUMENT_DESC arg{};
     arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
     D3D12_COMMAND_SIGNATURE_DESC cs{};
@@ -1142,6 +1200,11 @@ void VfxSystem::RecordSort(StageCtx& ctx, bool simViewReady)
     std::vector<Item> items;
     std::vector<SortCandidate> cands;
     const ViewDesc& v = *ctx.view;
+    // W2-D3: 反応マスクの被覆（直近 3 フレームのうちに PI-03 が呼んだ）か velocity.write のあるエミッタは、ソートなし（加算・sort:none）でも
+    //   group の経路（ソート済みの 1 回の描画。キーは並べ替えない = 加算・none は優先度 0・深度 0 で先頭へ）に入れる。被覆・速度・合成後の描画がそこだけを対象にするため。
+    //   どちらも要らないフレームは従来の経路のまま（既定の絵はビット一致）。
+    const bool covWanted = m_covAge < 3u;
+    if (m_covAge < 1000u) ++m_covAge;
     for (const auto& kv : m_instances)
     {
         const Instance& in = kv.second;
@@ -1150,8 +1213,12 @@ void VfxSystem::RecordSort(StageCtx& ctx, bool simViewReady)
         if (ai == m_assets.end() || !ai->second.ok || in.emitter >= ai->second.asset.emitters.size()) continue;
         const RenderDesc& r = ai->second.asset.emitters[in.emitter].render;
         SortKeyMode mode;
-        if (!ResolveSortMode(r.blend, r.sort, mode)) continue;
-        Item it{ kv.first, in.base, std::min(in.clk.spawned, in.cap), r.sortPriority, static_cast<u32>(mode) };
+        u32 prio = r.sortPriority;
+        u32 modeU = 0;
+        if (ResolveSortMode(r.blend, r.sort, mode)) modeU = static_cast<u32>(mode);
+        else if (covWanted || r.velocityWrite) { modeU = 3u; prio = 0u; }   // ソートなしの group 経路
+        else continue;
+        Item it{ kv.first, in.base, std::min(in.clk.spawned, in.cap), prio, modeU };
         SortCandidate c;
         c.id = static_cast<u32>(items.size());
         c.cap = in.cap;
@@ -1255,6 +1322,14 @@ void VfxSystem::DrawSorted(StageCtx& ctx, bool hasDepth, u32 depthIdx)
     cbBase.params2[0] = v.proj._33; cbBase.params2[1] = v.proj._43;
     cbBase.uP[1] = depthIdx;
     std::memcpy(tbl + kInstHeaderBytes, &cbBase, sizeof(cbBase));   // 1 件目の欄は ViewCB（ルート CBV）が読む。1 件目の粒子が無くても共通の値が入るよう、先に書いておく
+
+    // W2-D3: 半解像度の組・速度の組の決定。半解像度の RT が作れない / 深度が無いビューは全解像度で描く（作れなかったときはログに 1 回）
+    m_lowRes.NewFrame();
+    m_cov = CoverageFrame{};
+    const bool lowOk = hasDepth && m_psoSortedHalf && EnsureLowRes(ctx);
+    const bool velOk = ctx.velocityRtv.ptr != 0 && ctx.TransitionVelocityFn && m_psoVelocity && ctx.depthDsvReadOnly.ptr != 0;
+    u32 nHalf = 0, nFull = 0, nVel = 0;
+    bool wantedHalfButNo = false;
     for (u32 idx = 0; idx < m_sortedKeys.size(); ++idx)
     {
         auto ii = m_instances.find(m_sortedKeys[idx]);
@@ -1276,6 +1351,17 @@ void VfxSystem::DrawSorted(StageCtx& ctx, bool hasDepth, u32 depthIdx)
             Logger::Warn("UnoFX: flipbook のテクスチャ / シェーダが無いので、スプライトで描く（{}）", in.assetPath);
         cb.uP[2] = (r.blend == Blend::Alpha ? 1u : 0u) | (v.orthographic ? 2u : 0u) | (static_cast<u32>(r.softMode) << 2) | (flipbook ? 16u : 0u);
         cb.uP[3] = (hasDepth ? 1u : 0u) | (static_cast<u32>(DirectX::PackedVector::XMConvertFloatToHalf(r.softContrast)) << 16);
+        {
+            // uP.z bit5 = 半解像度の組、bit6 = 速度を書く組（全解像度のものだけ）。camUp.w = velocity.alphaMin
+            lowres::HalfResInput hi;
+            hi.resolution = r.resolution; hi.alphaBlend = r.blend == Blend::Alpha; hi.endSize = ai->second.em[in.emitter].endSize;
+            hi.qualityHalfRes = m_halfRes; hi.haveDepth = hasDepth; hi.lowResAvailable = true;
+            const bool wantHalf = lowres::ResolveHalfRes(hi);
+            const bool half = wantHalf && lowOk;
+            if (wantHalf && !lowOk) wantedHalfButNo = true;
+            if (half) { cb.uP[2] |= 32u; ++nHalf; } else ++nFull;
+            if (!half && r.velocityWrite && velOk) { cb.uP[2] |= 64u; cb.camUp[3] = r.velocityAlphaMin; ++nVel; }
+        }
         u8* e = tbl + kInstHeaderBytes + u64(idx) * kInstStride;
         std::memcpy(e, &cb, sizeof(cb));
         if (flipbook) std::memcpy(e + sizeof(cb), flipCb, sizeof(flipCb));
@@ -1286,24 +1372,169 @@ void VfxSystem::DrawSorted(StageCtx& ctx, bool hasDepth, u32 depthIdx)
     Transition(cmd, m_sortMeta.Get(), m_metaState, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     m_metaState = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
 
+    // W2-D3: 速度の組のための、ジッタなしの viewProj と前フレームの viewProj（HdrCB の proj の後ろ。VfxSortedDraw.hlsl の cvp0..3 / pvp0..3 / velP）
+    {
+        using namespace DirectX;
+        float velHdr[36] = {};
+        XMFLOAT4X4 t;
+        XMStoreFloat4x4(&t, XMMatrixTranspose(XMLoadFloat4x4(&v.viewProj)));
+        std::memcpy(velHdr + 0, &t, sizeof(float) * 16);
+        XMStoreFloat4x4(&t, XMMatrixTranspose(XMLoadFloat4x4(m_havePrevViewProj ? &m_prevViewProj : &v.viewProj)));
+        std::memcpy(velHdr + 16, &t, sizeof(float) * 16);
+        velHdr[32] = m_lastDt;
+        std::memcpy(tbl + 64, velHdr, sizeof(velHdr));
+        m_prevViewProj = v.viewProj;
+        m_havePrevViewProj = true;
+    }
+    if (wantedHalfButNo && !m_lowResWarned)
+    {
+        m_lowResWarned = true;
+        Logger::Warn("UnoFX: 半解像度の RT / PSO を用意できない（または深度が無いビュー）ので、全解像度で描く");
+    }
+    m_statHalf = nHalf; m_statVelocity = nVel;
+    m_statLowResFallback = wantedHalfButNo;
+
     const bool dsv = ctx.depthDsvReadOnly.ptr != 0 && m_psoSortedDepth;
+    const D3D12_GPU_VIRTUAL_ADDRESS instVa = m_drawInstUpload->GetGPUVirtualAddress() + u64(m_sortSlot) * kDrawInstSlotAligned;
     ID3D12DescriptorHeap* heaps[] = { ctx.descriptors->GetHeap() };
     cmd->SetDescriptorHeaps(1, heaps);
-    cmd->SetGraphicsRootSignature(m_sortedDrawRS.Get());
-    cmd->SetPipelineState(dsv ? m_psoSortedDepth.Get() : m_psoSorted.Get());
-    cmd->SetGraphicsRootShaderResourceView(0, m_pool->GetGPUVirtualAddress());
-    cmd->SetGraphicsRootShaderResourceView(1, m_sortKeys->GetGPUVirtualAddress());
-    const D3D12_GPU_VIRTUAL_ADDRESS instVa = m_drawInstUpload->GetGPUVirtualAddress() + u64(m_sortSlot) * kDrawInstSlotAligned;
-    cmd->SetGraphicsRootShaderResourceView(2, instVa);
-    cmd->SetGraphicsRootConstantBufferView(3, instVa + kInstHeaderBytes);   // ViewCB: 1 件目の DrawCB の先頭（viewProj / camRight / camUp。どの件も同じ値）
-    cmd->SetGraphicsRootConstantBufferView(4, instVa);                      // HdrCB: 先頭の共通の欄（tlv）
-    cmd->OMSetRenderTargets(1, &ctx.sceneRtv, FALSE, dsv ? &ctx.depthDsvReadOnly : nullptr);
+    BindSortedCommon(ctx, instVa);
     const D3D12_VIEWPORT vp{0.0f, 0.0f, float(ctx.internalW), float(ctx.internalH), 0.0f, 1.0f};
     const D3D12_RECT sc{0, 0, LONG(ctx.internalW), LONG(ctx.internalH)};
+
+    LowRes::Params lp;
+    lp.projA = v.proj._33; lp.projB = v.proj._43; lp.ortho = v.orthographic;
+    lp.fullW = ctx.internalW; lp.fullH = ctx.internalH; lp.fullDepthSrv = depthIdx; lp.countEdges = true;
+    const bool useHalf = nHalf > 0;
+    m_statLowResActive = useHalf;
+    if (useHalf)
+    {
+        // 1) 半解像度の組（煙、ほこり、霧）: 深度の縮小 -> 半解像度の RT へ描く -> 全解像度のシーンへ合成。順序は VfxDraw の機能の中で閉じる
+        m_lowRes.ReduceDepth(cmd, ctx.descriptors, lp);
+        BindSortedCommon(ctx, instVa);   // ReduceDepth がルートシグネチャを替えたので束ね直す
+        m_lowRes.BeginHalf(cmd);
+        cmd->SetPipelineState(m_psoSortedHalf.Get());
+        ExecSortedGroup(cmd, 1, m_lowRes.MinMaxSrvIndex(), 0.0f);
+        m_lowRes.EndHalf(cmd);
+        m_lowRes.Composite(cmd, ctx.descriptors, ctx.sceneRtv, lp);
+        BindSortedCommon(ctx, instVa);
+    }
+    if (nFull > 0 || !useHalf)
+    {
+        // 2) 全解像度の組（火花、炎。半解像度の組が無いときは全部）
+        cmd->SetPipelineState(dsv ? m_psoSortedDepth.Get() : m_psoSorted.Get());
+        cmd->OMSetRenderTargets(1, &ctx.sceneRtv, FALSE, dsv ? &ctx.depthDsvReadOnly : nullptr);
+        cmd->RSSetViewports(1, &vp);
+        cmd->RSSetScissorRects(1, &sc);
+        ExecSortedGroup(cmd, useHalf ? 0u : 2u, m_lowRes.MinMaxSrvIndex(), 0.0f);
+    }
+    if (nVel > 0 && ctx.RequireVelocity(D3D12_RESOURCE_STATE_RENDER_TARGET))
+    {
+        // 3) 速度（velocity.write の全解像度の組）: 不透明度が alphaMin を超える画素だけ速度の RT を上書きする。出口の状態は呼び出し側が戻す
+        cmd->SetPipelineState(m_psoVelocity.Get());
+        cmd->OMSetRenderTargets(1, &ctx.velocityRtv, FALSE, &ctx.depthDsvReadOnly);
+        cmd->RSSetViewports(1, &vp);
+        cmd->RSSetScissorRects(1, &sc);
+        ExecSortedGroup(cmd, 3u, m_lowRes.MinMaxSrvIndex(), 0.0f);
+    }
+    if (useHalf) m_statEdgePct = m_lowRes.PollEdgePct();
+
+    // 被覆の口（PI-03）が、この表とソート済みのキーを使って、後段（BeforeTemporal）で描き直せるようにする
+    m_cov.valid = true;
+    m_cov.instVa = instVa;
+    m_cov.anyFull = nFull > 0; m_cov.anyHalf = useHalf;
+    m_cov.projA = lp.projA; m_cov.projB = lp.projB; m_cov.ortho = lp.ortho;
+    m_cov.fullW = ctx.internalW; m_cov.fullH = ctx.internalH;
+}
+
+void VfxSystem::BindSortedCommon(StageCtx& ctx, D3D12_GPU_VIRTUAL_ADDRESS instVa)
+{
+    ID3D12GraphicsCommandList* cmd = ctx.cmd;
+    cmd->SetGraphicsRootSignature(m_sortedDrawRS.Get());
+    cmd->SetGraphicsRootShaderResourceView(0, m_pool->GetGPUVirtualAddress());
+    cmd->SetGraphicsRootShaderResourceView(1, m_sortKeys->GetGPUVirtualAddress());
+    cmd->SetGraphicsRootShaderResourceView(2, instVa);
+    cmd->SetGraphicsRootConstantBufferView(3, instVa + kInstHeaderBytes);   // ViewCB: 1 件目の DrawCB の先頭（viewProj / camRight / camUp。どの件も同じ値）
+    cmd->SetGraphicsRootConstantBufferView(4, instVa);                      // HdrCB: 先頭の共通の欄（tlv ほか）
+    cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+}
+
+void VfxSystem::ExecSortedGroup(ID3D12GraphicsCommandList* cmd, u32 group, u32 minmaxSrv, float covScale)
+{
+    u32 c[4] = { group, minmaxSrv, 0, 0 };
+    std::memcpy(&c[2], &covScale, sizeof(float));
+    cmd->SetGraphicsRoot32BitConstants(5, 4, c, 0);
+    cmd->ExecuteIndirect(m_drawSig.Get(), 1, m_sortMeta.Get(), kSortMetaArgsOffset, nullptr, 0);
+}
+
+bool VfxSystem::EnsureLowRes(StageCtx& ctx)
+{
+    if (ctx.internalW == 0 || ctx.internalH == 0) return false;
+    ComPtr<ID3D12Device> dev;
+    if (FAILED(ctx.cmd->GetDevice(IID_PPV_ARGS(&dev)))) return false;
+    const u64 before = m_lowRes.VramBytes();
+    if (!m_lowRes.Resize(dev.Get(), ctx.descriptors, ctx.internalW, ctx.internalH)) return false;
+    m_vram += m_lowRes.VramBytes() - before;   // 作り直しのときは差分だけ
+    return true;
+}
+
+// ---- W2-D3: 速度プリパスの要求と、反応マスクの被覆 ----
+bool VfxSystem::WantsVelocity() const
+{
+    if (!m_gpuReady || !m_psoVelocity) return false;
+    for (const auto& kv : m_instances)
+    {
+        const Instance& in = kv.second;
+        if (in.finished || in.clk.spawned == 0) continue;
+        auto ai = m_assets.find(in.assetPath);
+        if (ai == m_assets.end() || !ai->second.ok || in.emitter >= ai->second.asset.emitters.size()) continue;
+        if (ai->second.asset.emitters[in.emitter].render.velocityWrite) return true;
+    }
+    return false;
+}
+
+void VfxSystem::RequestVelocity(StageCtx& ctx)
+{
+    if (ctx.primary && WantsVelocity()) ctx.RequestVelocityPrepass();   // BeforeShadows。書くエミッタが 1 つ以上あるときだけ
+}
+
+bool VfxSystem::DrawCoverage(StageCtx& ctx, D3D12_CPU_DESCRIPTOR_HANDLE r8Rtv, float reactiveScale)
+{
+    // opt-in（既定 OFF。set_taa_v2 vfxCoverage:true）。OFF のときは何も覚えず描かない = TAA v2 quality=1 でも従来の挙動
+    if (!Runtime::Get().ReactiveCoverage()) return false;
+    m_covAge = 0;   // 呼ばれたことを覚える（次の RecordSort が、加算 / sort:none も group の経路へ入れる）
+    if (!m_cov.valid || m_instances.empty() || !m_psoCoverage || !m_gpuReady || !ctx.cmd || !ctx.descriptors || r8Rtv.ptr == 0) return false;
+    if (!ctx.depth || ctx.depthSrv.ptr == 0) return false;
+    // 全解像度の組の深度テストは PS が深度の SRV を読んで手動で行う（この段階は読み取り専用の DSV を持たない）。状態を整えられなければ描かない
+    if (!ctx.RequireDepth(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)) return false;
+    ID3D12GraphicsCommandList* cmd = ctx.cmd;
+    const u32 w = m_cov.fullW, h = m_cov.fullH;
+    ID3D12DescriptorHeap* heaps[] = { ctx.descriptors->GetHeap() };
+    cmd->SetDescriptorHeaps(1, heaps);
+    cmd->OMSetRenderTargets(1, &r8Rtv, FALSE, nullptr);
+    const D3D12_VIEWPORT vp{0.0f, 0.0f, float(w), float(h), 0.0f, 1.0f};
+    const D3D12_RECT sc{0, 0, LONG(w), LONG(h)};
     cmd->RSSetViewports(1, &vp);
     cmd->RSSetScissorRects(1, &sc);
-    cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    cmd->ExecuteIndirect(m_drawSig.Get(), 1, m_sortMeta.Get(), kSortMetaArgsOffset, nullptr, 0);
+    bool drew = false;
+    if (m_cov.anyFull)
+    {
+        BindSortedCommon(ctx, m_cov.instVa);
+        cmd->SetPipelineState(m_psoCoverage.Get());
+        ExecSortedGroup(cmd, m_cov.anyHalf ? 0u : 2u, m_lowRes.MinMaxSrvIndex(), reactiveScale);
+        drew = true;
+    }
+    if (m_cov.anyHalf && m_lowRes.HasFrame())
+    {
+        const u64 start = ctx.descriptors->GetGpuHandle(0).ptr;
+        LowRes::Params lp;
+        lp.projA = m_cov.projA; lp.projB = m_cov.projB; lp.ortho = m_cov.ortho; lp.coverageScale = reactiveScale;
+        lp.fullW = w; lp.fullH = h;
+        lp.fullDepthSrv = static_cast<u32>((ctx.depthSrv.ptr - start) / ctx.descriptors->GetDescriptorSize());
+        m_lowRes.CoverageUpsample(cmd, ctx.descriptors, r8Rtv, lp);
+        drew = true;
+    }
+    return drew;
 }
 
 void VfxSystem::Draw(StageCtx& ctx)

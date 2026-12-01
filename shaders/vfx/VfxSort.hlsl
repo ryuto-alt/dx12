@@ -86,7 +86,8 @@ void CSSortKeys(uint3 dtid : SV_DispatchThreadID)
                 if (z > 0.0)   // カメラより前だけ
                 {
                     uint q = 0;
-                    if (si.mode == 2u)      q = (uint)floor((1.0 - saturate(p.age / p.life)) * kQ20Max + 0.5);   // 古いほど小さい（先に描く）
+                    if (si.mode == 3u)      q = 0;   // W2-D3: ソートなし（加算・sort:none を group の経路で描く。並べ替えず、プールの添字の順）
+                    else if (si.mode == 2u) q =(uint)floor((1.0 - saturate(p.age / p.life)) * kQ20Max + 0.5);   // 古いほど小さい（先に描く）
                     else if (si.mode == 1u) q = QuantDepth20(length(p.pos - svCam.xyz), svNF.x, svCam.w);
                     else                    q = QuantDepth20(z, svNF.x, svCam.w);
                     key.x = (si.priority << 28) | (q << 8);

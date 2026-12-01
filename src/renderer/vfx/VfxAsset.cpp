@@ -444,6 +444,28 @@ bool ParseRender(const json& in, RenderDesc& r, std::string& err, std::vector<st
         if (!FiniteIn(a, 0.0f, 1000.0f) || !FiniteIn(l, 0.0f, 1000.0f)) { err = "render.nearFade: 範囲の外（0..1000）"; return false; }
         r.nearFadeStart = a; r.nearFadeLen = l;
     }
+    {
+        int rs = static_cast<int>(Resolution::Full);   // 書かない = full（O7）
+        if (in.contains("resolution") && !strEnum("resolution", "auto|full|half", rs)) return false;
+        r.resolution = static_cast<Resolution>(rs);
+    }
+    if (in.contains("velocity"))
+    {
+        const json& vj = in["velocity"];
+        if (!vj.is_object()) { err = "render.velocity: オブジェクト（{ write, alphaMin }）が要る"; return false; }
+        if (vj.contains("write"))
+        {
+            if (!vj["write"].is_boolean()) { err = "render.velocity.write: 真偽値が要る"; return false; }
+            r.velocityWrite = vj["write"].get<bool>();
+        }
+        if (vj.contains("alphaMin"))
+        {
+            if (!vj["alphaMin"].is_number() || !FiniteIn(vj["alphaMin"].get<float>(), 0.0f, 1.0f)) { err = "render.velocity.alphaMin: 範囲の外（0..1）"; return false; }
+            r.velocityAlphaMin = vj["alphaMin"].get<float>();
+        }
+        for (auto it = vj.begin(); it != vj.end(); ++it)
+            if (it.key() != "write" && it.key() != "alphaMin") warnings.push_back("render.velocity: 未知のキー '" + it.key() + "' は無視した");
+    }
     if (!numKey("intensity", r.intensity, 0.0f, 10000.0f)) return false;
     if (!numKey("stretch", r.stretch, 0.0f, 100.0f)) return false;
     if (in.contains("texture"))
@@ -515,7 +537,7 @@ bool ParseRender(const json& in, RenderDesc& r, std::string& err, std::vector<st
     }
     for (auto it = in.begin(); it != in.end(); ++it)
     {
-        static const char* known[] = { "kind", "blend", "fade", "softDistance", "softMode", "softContrast", "nearFade", "sort", "sortPriority", "intensity", "stretch", "texture", "flipbook" };
+        static const char* known[] = { "kind", "blend", "fade", "softDistance", "softMode", "softContrast", "nearFade", "sort", "sortPriority", "resolution", "velocity", "intensity", "stretch", "texture", "flipbook" };
         bool ok = false;
         for (const char* k2 : known) if (it.key() == k2) ok = true;
         if (!ok) warnings.push_back("render: 未知のキー '" + it.key() + "' は無視した");
@@ -654,6 +676,18 @@ ParseResult ParseUvfx(const std::string& text)
     return res;
 }
 
+float EmitterEndSize(const EmitterDesc& e)
+{
+    float best = 0.0f;
+    for (const ModuleDesc& m : e.init)
+    {
+        if (m.module != "size" || !m.params.contains("end") || !m.params["end"].is_array()) continue;
+        for (const auto& v : m.params["end"])
+            if (v.is_number()) best = std::max(best, v.get<float>());
+    }
+    return best;
+}
+
 std::string SerializeUvfx(const VfxAsset& a)
 {
     json j = json::object();
@@ -708,6 +742,10 @@ std::string SerializeUvfx(const VfxAsset& a)
             r["sort"] = kSortNames[static_cast<int>(e.render.sort)];
         }
         if (e.render.sortPriority != 8u) r["sortPriority"] = e.render.sortPriority;
+        // W2-D3: 既定（full / velocity なし）のままなら書かない
+        if (e.render.resolution != Resolution::Full) r["resolution"] = e.render.resolution == Resolution::Half ? "half" : "auto";
+        if (e.render.velocityWrite || e.render.velocityAlphaMin != 0.5f)
+            r["velocity"] = json{ {"write", e.render.velocityWrite}, {"alphaMin", e.render.velocityAlphaMin} };
         if (e.render.nearFadeStart != 0.1f || e.render.nearFadeLen != 0.3f) r["nearFade"] = json::array({ e.render.nearFadeStart, e.render.nearFadeLen });
         r["intensity"] = e.render.intensity;
         r["stretch"] = e.render.stretch;

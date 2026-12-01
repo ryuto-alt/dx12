@@ -1,0 +1,92 @@
+{
+  "uvfx": 1,
+  "name": "p_smoke_wall_vel",
+  "duration": 8,
+  "loop": true,
+  "emitters": [
+    {
+      "name": "wall",
+      "maxParticles": 512,
+      "spawn": {
+        "rate": 0,
+        "bursts": [
+          {
+            "t": 0,
+            "count": 400
+          }
+        ]
+      },
+      "init": [
+        {
+          "module": "shape",
+          "kind": "box",
+          "size": [
+            4,
+            1.5,
+            0.6
+          ]
+        },
+        {
+          "module": "velocity",
+          "mode": "direction",
+          "direction": [
+            1,
+            0,
+            0
+          ],
+          "speed": [
+            0.8,
+            0.8
+          ]
+        },
+        {
+          "module": "lifetime",
+          "range": [
+            8,
+            8
+          ]
+        },
+        {
+          "module": "size",
+          "start": [
+            0.9,
+            1.3
+          ],
+          "end": [
+            0.9,
+            1.3
+          ]
+        },
+        {
+          "module": "color",
+          "start": [
+            0.45,
+            0.44,
+            0.43,
+            0.12
+          ],
+          "end": [
+            0.45,
+            0.44,
+            0.43,
+            0.12
+          ],
+          "variation": 0.1
+        }
+      ],
+      "update": [],
+      "render": {
+        "kind": "sprite",
+        "blend": "alpha",
+        "fade": "none",
+        "softDistance": 0.4,
+        "intensity": 1,
+        "resolution": "full",
+        "velocity": {
+          "write": true,
+          "alphaMin": 0.05
+        }
+      }
+    }
+  ]
+}

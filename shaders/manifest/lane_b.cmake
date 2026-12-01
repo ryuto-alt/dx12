@@ -28,6 +28,15 @@ uno_shader(NAME VfxSortMerge_CS  FILE vfx/VfxSort.hlsl ENTRY CSBitonicMergeLocal
 uno_shader(NAME VfxSortArgs_CS   FILE vfx/VfxSort.hlsl ENTRY CSSortArgs          PROFILE cs_6_6 NEW)
 uno_shader(NAME VfxSortedDraw_VS FILE vfx/VfxSortedDraw.hlsl ENTRY VSMain PROFILE vs_6_6 NEW)
 uno_shader(NAME VfxSortedDraw_PS FILE vfx/VfxSortedDraw.hlsl ENTRY PSMain PROFILE ps_6_6 NEW)
+# UnoFX 半解像度の合成・粒子の速度・反応マスクの被覆（W2-D3 / VFX-07）。VfxVelocity は VfxSortedDraw の VFX_VELOCITY 版（同じ VS / PS 本体）
+uno_shader(NAME VfxLowResDepth_CS      FILE vfx/VfxLowRes.hlsl ENTRY CSDepthMinMax PROFILE cs_6_6 NEW)
+uno_shader(NAME VfxLowResFs_VS         FILE vfx/VfxLowRes.hlsl ENTRY FSTriVS       PROFILE vs_6_6 NEW)
+uno_shader(NAME VfxLowResDepthWrite_PS FILE vfx/VfxLowRes.hlsl ENTRY PSDepthWrite  PROFILE ps_6_6 NEW)
+uno_shader(NAME VfxLowResComposite_PS  FILE vfx/VfxLowRes.hlsl ENTRY PSComposite   PROFILE ps_6_6 NEW)
+uno_shader(NAME VfxLowResCoverage_PS   FILE vfx/VfxLowRes.hlsl ENTRY PSCoverageUpsample PROFILE ps_6_6 NEW)
+uno_shader(NAME VfxVelocity_VS FILE vfx/VfxVelocity.hlsl ENTRY VSMain PROFILE vs_6_6 NEW)
+uno_shader(NAME VfxVelocity_PS FILE vfx/VfxVelocity.hlsl ENTRY PSMain PROFILE ps_6_6 NEW)
+uno_shader(NAME VfxCoverage_PS FILE vfx/VfxSortedDraw.hlsl ENTRY PSMain PROFILE ps_6_6 DEFINES VFX_COVERAGE=1 NEW)
 # ==== lane-B:shaders end ====
 
 # ==== lane-B:bs begin ====
