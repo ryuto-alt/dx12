@@ -9,6 +9,7 @@
 #include "editor/EditorTheme.h"
 #include "editor/LauncherGg.h"
 #include "editor/LauncherScreen.h"
+#include "editor/LauncherScreenDebug.h"   // W2-A11: 検証用フック
 #include "editor/UiMotion.h"
 #include "editor/WhatsNewScreen.h"
 #include "project/ProjectManager.h"
@@ -382,10 +383,10 @@ void T_LauncherGraphite(ImGuiTestContext* ctx)
     LauncherScreen::DebugReloadRecents();
     ctx->Yield(6);
     IM_CHECK(LauncherScreen::Debug().recentCount > 0);
-    LauncherScreen::DebugSelectFirstRecent();
+    dx12e::launcherdebug::SelectFirstRecent();
     ctx->Yield(6);
     {
-        const dx12e::LauncherGgAudit gg = LauncherScreen::Debug().gg;
+        const dx12e::LauncherGgAudit gg = dx12e::launcherdebug::Audit();
         IM_CHECK(gg.graphite);
         IM_CHECK(!gg.headings.empty());
         for (const std::string& h : gg.headings)
@@ -409,11 +410,11 @@ void T_LauncherGraphite(ImGuiTestContext* ctx)
     }
 
     LogStep(ctx, "ニュース: 未読は「● 未読」で accent にしない。見たあとは出ない");
-    LauncherScreen::DebugSetNewsSeen("");
+    dx12e::launcherdebug::SetNewsSeen("");
     LauncherScreen::DebugSetTab(4);
     ctx->Yield(6);
     {
-        const dx12e::LauncherGgAudit gg = LauncherScreen::Debug().gg;
+        const dx12e::LauncherGgAudit gg = dx12e::launcherdebug::Audit();
         IM_CHECK_EQ(gg.unreadMarks, 1);
         IM_CHECK(gg.unreadText == "● 未読");
         IM_CHECK(!gg.unreadIsAccent);
@@ -424,29 +425,29 @@ void T_LauncherGraphite(ImGuiTestContext* ctx)
     ctx->Yield(4);
     LauncherScreen::DebugSetTab(4);
     ctx->Yield(6);
-    IM_CHECK_EQ(LauncherScreen::Debug().gg.unreadMarks, 0);
+    IM_CHECK_EQ(dx12e::launcherdebug::Audit().unreadMarks, 0);
 
     LogStep(ctx, "ダウンロード（クローンの行）: 数値だけ。ProgressBar は 0 本");
-    LauncherScreen::DebugSimulateDownload(true, 1.31 * 1024 * 1024 * 1024, 2.10 * 1024 * 1024 * 1024, 100.0);
+    dx12e::launcherdebug::SimulateDownload(true, 1.31 * 1024 * 1024 * 1024, 2.10 * 1024 * 1024 * 1024, 100.0);
     LauncherScreen::DebugSetTab(3);
     ctx->Yield(6);
     {
-        const dx12e::LauncherGgAudit gg = LauncherScreen::Debug().gg;
+        const dx12e::LauncherGgAudit gg = dx12e::launcherdebug::Audit();
         IM_CHECK(gg.downloadText == "1.31 / 2.10 GB · 残り 約 2 分");
         IM_CHECK_EQ(gg.progressBars, 0);
     }
-    LauncherScreen::DebugSimulateDownload(false, 0, 0, -1);
+    dx12e::launcherdebug::SimulateDownload(false, 0, 0, -1);
 
     LogStep(ctx, "旧テーマでは記録を取らない（旧の描画のまま）");
     th::SetVariant(th::Variant::Default);
     LauncherScreen::DebugSetTab(0);
     ctx->Yield(6);
-    IM_CHECK(!LauncherScreen::Debug().gg.graphite);
-    IM_CHECK(LauncherScreen::Debug().gg.figNos.empty());
-    IM_CHECK(LauncherScreen::Debug().gg.primaryLabel.empty());
+    IM_CHECK(!dx12e::launcherdebug::Audit().graphite);
+    IM_CHECK(dx12e::launcherdebug::Audit().figNos.empty());
+    IM_CHECK(dx12e::launcherdebug::Audit().primaryLabel.empty());
 
     LogStep(ctx, "入場の時計はランチャーを表示してからの経過（負にならず、大きくずれない）");
-    IM_CHECK(LauncherScreen::DebugEnterClock() >= 0.0 && LauncherScreen::DebugEnterClock() < 120.0);
+    IM_CHECK(dx12e::launcherdebug::EnterClock() >= 0.0 && dx12e::launcherdebug::EnterClock() < 120.0);
 
     LogStep(ctx, "後始末: テーマとアニメを戻し、同じプロジェクトを開き直す");
     th::SetVariant(prevVariant);

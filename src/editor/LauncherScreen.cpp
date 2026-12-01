@@ -6,6 +6,7 @@
 //   ・動きは指数補間（launcher::SmoothTo）と臨界減衰スプリング。linear は使わない。設定でアニメを切ると即座に目標値へ。
 //   ・重い処理（git/gh の存在確認・GitHub ログイン確認・クローン）はワーカースレッド。画面は止めない。
 #include "editor/LauncherScreen.h"
+#include "editor/LauncherScreenDebug.h"   // W2-A11: 検証用フック
 #include "gui/UiVersionText.h"
 #include "editor/UiWidgets.h"
 #include "gui/UiClock.h"
@@ -2884,7 +2885,6 @@ LauncherDebugState LauncherScreen::Debug()
     { const auto sorted = s.val.Sorted(); if (!sorted.empty()) d.formFirstIssueCode = sorted.front().code; }
     d.searchText = GetBuf(s.search);
     d.renderedFrames = s.renderedFrames;
-    d.gg = s.auditLast;
     d.visible = ImGui::GetCurrentContext() && (ImGui::GetFrameCount() - s.lastRenderImGuiFrame) <= 2;
     return d;
 }
@@ -2914,13 +2914,14 @@ void LauncherScreen::DebugSetSearch(const std::string& text) { SetBuf(St().searc
 void LauncherScreen::DebugSetAnimations(bool on) { St().anim = on; }
 void LauncherScreen::DebugReloadRecents() { St().recentsDirty = true; }
 void LauncherScreen::DebugRequestOpen(const std::string& p) { St().debugOpenPath = p; }
-void LauncherScreen::DebugSelectFirstRecent()
+LauncherGgAudit launcherdebug::Audit() { return St().auditLast; }
+void launcherdebug::SelectFirstRecent()
 {
     State& s = St();
     if (!s.recents.empty()) s.selKey = s.recents.front().key;
 }
-void LauncherScreen::DebugSetNewsSeen(const std::string& version) { St().newsSeenVersion = version; }   // 保存はしない
-void LauncherScreen::DebugSimulateDownload(bool on, double doneBytes, double totalBytes, double etaSec)
+void launcherdebug::SetNewsSeen(const std::string& version) { St().newsSeenVersion = version; }   // 保存はしない
+void launcherdebug::SimulateDownload(bool on, double doneBytes, double totalBytes, double etaSec)
 {
     State& s = St();
     s.simDownload = on;
@@ -2928,6 +2929,6 @@ void LauncherScreen::DebugSimulateDownload(bool on, double doneBytes, double tot
     s.simDlTotal = totalBytes;
     s.simDlEta = etaSec;
 }
-double LauncherScreen::DebugEnterClock() { return St().enterSec; }
+double launcherdebug::EnterClock() { return St().enterSec; }
 
 }  // namespace dx12e
