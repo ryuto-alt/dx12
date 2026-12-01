@@ -78,6 +78,7 @@ struct State
 
     // 直近のラベル位置（変更あり印・右クリック範囲に使う）
     ImVec2 labelMin{0, 0}, labelMax{0, 0};
+    bool fixedLabelCol = false;    // Graphite のラベル列固定幅（inspectorLabelW）を使うか。インスペクターだけ true（他のパネルは従来の 0.42 比率）
     std::string lastLabel;         // 直近に描いたラベル文字（Graphite の「変更済み = 500 t1」の重ね描きに使う）
     // プレハブのインスタンス（ルート）の上書き一覧。(コンポーネント JSON キー, フィールド名) を ASCII 小文字英数字へ正規化したもの。
     bool prefabActive = false;                                          // 選択がプレハブのインスタンス（差分を計算できた）
@@ -395,6 +396,8 @@ inline void SetPrefabComponent(const char* name)
     for (const auto& o : s.prefabOvr)
         if (o.first == key && !o.second.empty()) s.prefabCompFields.push_back(o.second);
 }
+// Graphite のラベル列固定幅を使うか（InspectorPanel が描く間だけ true。ライティング等の長い日英ラベルは比率のまま）
+inline void SetFixedLabelColumn(bool on) { detail::S().fixedLabelCol = on; }
 // 内部クリップボード（UI 自動テストが値のコピー / 貼り付けを確かめる）
 inline const std::string& InternalClipboard() { return detail::S().clip; }
 inline void SetInternalClipboard(const std::string& t) { detail::S().clip = t; }
@@ -417,7 +420,7 @@ inline bool Begin(const char* id)
         ImGui::PopStyleVar();
         return false;
     }
-    const float graphiteLabelW = ui::tok::InspectorLabelW();   // Graphite はラベル列を固定幅（inspectorLabelW = 86）。旧テーマは 0 で従来の比率
+    const float graphiteLabelW = detail::S().fixedLabelCol ? ui::tok::InspectorLabelW() : 0.0f;   // Graphite はラベル列を固定幅（inspectorLabelW = 86）。旧テーマは 0 で従来の比率
     if (graphiteLabelW > 0.0f)
     {
         ImGui::TableSetupColumn("##label", ImGuiTableColumnFlags_WidthFixed, graphiteLabelW);

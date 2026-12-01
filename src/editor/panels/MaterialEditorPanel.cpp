@@ -179,7 +179,7 @@ void MaterialEditorPanel::DrawTextureSlot(const std::string& assetsDir, const ch
 
     if (ImGui::BeginPopup("MatEditTexPicker"))
     {
-        ImGui::TextDisabled("テクスチャを選択 Select Texture");
+        ImGui::TextDisabled(theme::CurrentSpec().gg ? "テクスチャを選択 Select Texture" : "Select Texture");
         ImGui::Separator();
         if (ImGui::Selectable("(None)", !hasTex)) { texRelPath.clear(); changed = true; ImGui::CloseCurrentPopup(); }
 
@@ -499,11 +499,13 @@ void MaterialEditorPanel::RenderWindow(EditorContext& ctx, const std::string& as
     }
 
     ImGui::Spacing();
-    ImGui::TextDisabled("テクスチャ Textures");
-    DrawTextureSlot(assetsDir, "アルベド Albedo", m_current.albedoPath);
-    DrawTextureSlot(assetsDir, "法線 Normal", m_current.normalPath);
-    DrawTextureSlot(assetsDir, "金属・粗さ MetalRoughness（ARM: G = 粗さ / B = 金属）", m_current.metalRoughnessPath);
-    DrawTextureSlot(assetsDir, "高さ Height（POM の変位。白 = 高い）", m_current.heightPath);
+    // 日英併記は Graphite だけ（旧テーマは従来の英語のまま = UI ゴールデンのビット一致を守る）
+    const bool ggText = theme::CurrentSpec().gg;
+    ImGui::TextDisabled(ggText ? "テクスチャ Textures" : "Textures");
+    DrawTextureSlot(assetsDir, ggText ? "アルベド Albedo" : "Albedo", m_current.albedoPath);
+    DrawTextureSlot(assetsDir, ggText ? "法線 Normal" : "Normal", m_current.normalPath);
+    DrawTextureSlot(assetsDir, ggText ? "金属・粗さ MetalRoughness（ARM: G = 粗さ / B = 金属）" : "MetalRoughness (ARM: G=Rough/B=Metal)", m_current.metalRoughnessPath);
+    DrawTextureSlot(assetsDir, ggText ? "高さ Height（POM の変位。白 = 高い）" : "Height (POM displacement, white=high)", m_current.heightPath);
 
     ImGui::Spacing();
     ImGui::TextDisabled("Scalars");

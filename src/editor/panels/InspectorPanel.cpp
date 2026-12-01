@@ -551,6 +551,7 @@ void InspectorPanel::Render(entt::registry& reg,
     g_ui.hiddenNow = false;
     g_ui.curHeader.clear();
     pg::SetFilter(m_filterBuf);
+    pg::SetFixedLabelColumn(true);
     pg::ResetRowStats();
     pg::ClearComponent();
     pg::SetInternalClipboardOnly(guard::TestRunActive().load() || vinput::Enabled());   // テスト / 仮想入力中は OS のクリップボードを触らない
@@ -679,6 +680,7 @@ void InspectorPanel::Render(entt::registry& reg,
     g_ui.active = false;
     g_ui.hiddenNow = false;
     pg::SetFilter("");
+    pg::SetFixedLabelColumn(false);
     pg::ClearComponent();
     if (g_ui.foldDirty)
     {
