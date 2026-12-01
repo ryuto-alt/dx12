@@ -2,6 +2,7 @@
 
 #include "graphics/GraphicsDevice.h"
 #include "graphics/DescriptorHeap.h"
+#include "graphics/PsoCache.h"   // W2-RQ-C12
 #include "resource/ShaderCompiler.h"
 #include "core/Assert.h"
 #include "core/Logger.h"
@@ -81,6 +82,7 @@ void IBLBaker::Initialize(GraphicsDevice& device, const std::wstring& shaderDirW
         }
         ThrowIfFailed(dev->CreateRootSignature(0, serialized->GetBufferPointer(),
             serialized->GetBufferSize(), IID_PPV_ARGS(&m_computeRS)));
+        PsoCacheTagRootSignature(m_computeRS.Get(), serialized->GetBufferPointer(), serialized->GetBufferSize());   // W2-RQ-C12
     }
 
     // --- Compute PSOs ---
@@ -102,7 +104,8 @@ void IBLBaker::RecreatePipelines(GraphicsDevice& device)
         D3D12_COMPUTE_PIPELINE_STATE_DESC pso{};
         pso.pRootSignature = m_computeRS.Get();
         pso.CS = { bc.GetData(), bc.GetSize() };
-        ThrowIfFailed(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&out)));
+        if (PsoCache* pc = PsoCache::Active()) out = pc->CreateCompute(pso, "IBLBaker");   // W2-RQ-C12
+        else ThrowIfFailed(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&out)));
     };
     makeCS(L"IrradianceConvolution_CS.cso", m_psoIrradiance);
     makeCS(L"AtmosphereIrradiance_CS.cso",  m_psoIrradianceMip);
@@ -117,8 +120,13 @@ void IBLBaker::RecreatePipelines(GraphicsDevice& device)
             D3D12_COMPUTE_PIPELINE_STATE_DESC pso{};
             pso.pRootSignature = m_computeRS.Get();
             pso.CS = { bc.GetData(), bc.GetSize() };
-            if (FAILED(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&m_psoBrdfV2))))
-                m_psoBrdfV2.Reset();
+            // W2-RQ-C12: PsoCache は失敗で投げる。従来どおり「作れなければ V1 の LUT へ縮退」に揃える
+            try
+            {
+                if (PsoCache* pc = PsoCache::Active()) m_psoBrdfV2 = pc->CreateCompute(pso, "IBLBakerBrdfV2");
+                else ThrowIfFailed(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&m_psoBrdfV2)));
+            }
+            catch (...) { m_psoBrdfV2.Reset(); }
         }
         else
             Logger::Warn("IBL: IntegrateBRDFV2_CS.cso が読めません（BRDF v2 の LUT が作れないので V2 は従来の LUT で描きます）");
