@@ -11,6 +11,7 @@ target_sources(Core PRIVATE
 # DCompositionWaitForCompositorClock の有無の判定のため。dcomp.lib にはリンクしない）。
 target_sources(Core PRIVATE
     ${CMAKE_SOURCE_DIR}/src/core/SplashPresenter.cpp
+    ${CMAKE_SOURCE_DIR}/src/core/ApplicationLazyFeatures.cpp   # 使わない描画機能の遅延初期化（W2-GR2。AppAccess::LazyFeatureAtInit / LazyFeaturesTick の本体）
     ${CMAKE_SOURCE_DIR}/src/core/SplashMaterialLayer.cpp   # 起動画面の質感の上乗せ層「リッチ」（W2 BD-B8。D2D の組み込みエフェクトだけ）
 )
 # UI 効果音の本体（W2 BD-B6）。エディタ専用: コードは CoreApp 共有なので GameRuntime のバイナリにも入るが、Application が !gameMode のときだけ Init する

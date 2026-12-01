@@ -130,6 +130,14 @@ struct AppAccess
     static ScriptEngine* BsScript(Application&);
     // W2-BD-B6b: UI テスト用。ビルドが成功で終わった状態の BuildJob を置く（実ビルドは走らせない）。通知は次の PollBuildGame が実経路どおり出す。
     static void BsMockBuildSucceeded(Application&);
+    // W2-GR2（GR-3）: 使わない描画機能の遅延初期化（定義は core/ApplicationLazyFeatures.cpp）。Application.h は凍結なのでここ経由。
+    //   LazyFeatureAtInit  … Initialize の元の位置から呼ぶ。即時に作る（エディタ・設定「常に」・シーンが要るとき）/ 作らずに始める（配布ゲームの既定）/ 作らない（設定「使わない」）を決める。
+    //   LazyFeaturesTick   … 毎フレーム（Update の頭）。シーン / 設定 / MCP が要求した機能を、初めて要るときに作る（作るときだけ GPU 待ちが入る）。
+    //   設定（settings.json。PersistGet）: feature_raytracing / feature_dlss / feature_ssgi = 0 使わない / 1 自動（既定）/ 2 常に起動時に作る。環境変数 DX12E_LAZY_INIT=0|1 で遅延を強制オフ / オン（検証用）。
+    enum class LazyFeature : u8 { Upscaler, ScreenSpaceGi, Raytracing };
+    struct LazyImpl;   // 本体の入れ子クラス（定義は ApplicationLazyFeatures.cpp。friend の入れ子なので Application の private に触れる）
+    static void LazyFeatureAtInit(Application&, LazyFeature);
+    static void LazyFeaturesTick(Application&);
     // ==== lane-B:bs end ====
 
     // ==== lane-C begin ====

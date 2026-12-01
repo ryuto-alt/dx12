@@ -1310,6 +1310,9 @@ find_program(DX12_PWSH_EXE pwsh)
 if(DX12_PWSH_EXE)
     add_test(NAME GameBootSplash COMMAND ${DX12_PWSH_EXE} -NoProfile -File ${CMAKE_CURRENT_SOURCE_DIR}/game_boot_splash_test.ps1 -EngineExe $<TARGET_FILE:DX12Engine>)
     set_tests_properties(GameBootSplash PROPERTIES LABELS gpu TIMEOUT 300 SKIP_RETURN_CODE 77)
+    # 使わない描画機能の遅延初期化（W2-GR2 / GR-3）: 使わないシーンは RT / DLSS / SSR・SSGI を作らず、使うシーンは従来どおり作る。設定 feature_* = 0 と DX12E_LAZY_INIT=0 も。
+    add_test(NAME LazyFeatures COMMAND ${DX12_PWSH_EXE} -NoProfile -File ${CMAKE_CURRENT_SOURCE_DIR}/lazy_features_test.ps1 -EngineExe $<TARGET_FILE:DX12Engine>)
+    set_tests_properties(LazyFeatures PROPERTIES LABELS gpu TIMEOUT 600 SKIP_RETURN_CODE 77)
 endif()
 # UI 効果音の判定（W2 BD-B6）: モード x 群・重なり・回数の上限・まとめ・同時発音・再生中の減衰・揺らぎの決定論・CPU。ヘッダだけ（デバイス不要）。
 add_executable(EditorSfxLogicTests editor_sfx_logic_test.cpp)

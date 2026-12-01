@@ -226,8 +226,14 @@ inline double RefreshHzFromRational(unsigned num, unsigned den)
     return (hz >= 20.0 && hz <= 1000.0) ? hz : 0.0;
 }
 
-// CPU の合否（PP §3.4）: 1 フレームの CPU 2.0ms 以下、1 コアの 15% 以下
-inline bool CpuWithinBudget(double cpuAvgMs, double cpuCorePct) { return cpuAvgMs <= 2.0 && cpuCorePct <= 15.0; }
+// CPU の合否（PP §3.4）: 1 フレームの CPU 2.0ms 以下、1 コアの 15% 以下（60Hz 基準）。
+//   1 コアの割合は「1 フレームの CPU 時間 × 表示レート」なので、高リフレッシュのモニタ（144 / 165Hz）では同じ 1 フレームの重さでも
+//   割合が上がる。割合の上限は表示レートに比例させる（60Hz 以下は 15% のまま）。1 フレームの 2.0ms は表示レートに依らない。
+inline double CpuCoreBudgetPct(double refreshHz) { return 15.0 * std::max(1.0, refreshHz > 0.0 ? refreshHz / 60.0 : 1.0); }
+inline bool CpuWithinBudget(double cpuAvgMs, double cpuCorePct, double refreshHz = 60.0)
+{
+    return cpuAvgMs <= 2.0 && cpuCorePct <= CpuCoreBudgetPct(refreshHz);
+}
 
 // ---------------------------------------------------------------- 統計（--splash-selftest が読む）
 
