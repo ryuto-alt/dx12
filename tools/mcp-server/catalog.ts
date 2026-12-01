@@ -222,6 +222,7 @@ export const EXTRA_EXAMPLES: Record<string, { args: Record<string, unknown>; not
   dx12_set_taa_v2: [
     { args: { quality: 1 }, note: "v2 を有効にする(履歴の中身が変わるので履歴を捨てる)。TAA が有効(dx12_set_taa enabled:true)で、速度プリパスが走るフレームから効く。反映は次のフレームから。Editor では Undo 1 件" },
     { args: { reactiveScale: 1.0, reactiveMax: 0.9, rcasSharpness: 0.2 }, note: "リアクティブマスク(粒子・半透明の履歴を弱める)と RCAS の強さ。rcasSharpness は 0 が最も強い。未指定の欄は現状維持" },
+    { args: { vfxCoverage: true }, note: "UnoFX の粒子をリアクティブマスクへ重ねる(opt-in。既定 false = 従来の挙動)。セッション限りで保存せず、Undo の対象外" },
   ],
   dx12_get_reactive_stats: [{ args: {}, note: "リアクティブマスクの記録(recordedFrames・coverageDrawn・VRAM)と、v2 の履歴が動いているか(v2HistoryActive)。粒子の尾が残るときは quality:1 と reactiveEnabled を確かめる" }],
   dx12_get_taau_stats: [{ args: {}, note: "内蔵 TAAU の状態。requested(頼んだ)・active(計画が TAAU)・resolvedByTaau(直近が解けた)を見比べる。内部 / 表示解像度・mipBias・RCAS・GPU ms も出る" }],
