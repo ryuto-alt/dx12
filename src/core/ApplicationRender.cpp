@@ -2876,6 +2876,7 @@ void Application::Render()
     PrepareFrame(frame);
     RenderView(MakeMainViewDesc(frame), frame);
     RenderSplitViews(frame);   // 画面分割: 区画 2..N（無効なら何もしない）
+    RenderCameraRenderTargets(frame);   // カメラのレンダーターゲット rt:<name>（無ければ何もしない）。主ビューは前フレームまでの絵を読む
     RenderReflectionProbeCaptures(frame);   // 反射プローブ: 焼き待ちを撮る（無ければ何もしない）
     RenderViewportOverlays(frame);
     RenderImGuiFrame(frame);
@@ -9480,6 +9481,96 @@ void Application::CaptureReflectionProbe(RenderFrameContext& frame, u32 slot)
     sl.capturedPos = sl.pos;
     sl.capturedAtSec = ReflectionProbeSystem::NowSec();
     ++sl.captureCount;
+}
+
+// ---------------------------------------------------------------------------
+// カメラのレンダーターゲット（CameraRenderTarget。材質のテクスチャ "rt:<name>" で貼る）。
+// 主ビュー / 画面分割の後に、有効なカメラの視点を ViewDesc に詰めて RenderView で描く（資源は SyncCameraRenderTargets が用意）。
+// 主ビューが読むのは前フレームまでの絵（1 フレーム遅れ）。LDR 出力は常に PIXEL_SHADER_RESOURCE で置かれ、描くときだけ RENDER_TARGET。
+// ---------------------------------------------------------------------------
+void Application::RenderCameraRenderTargets(RenderFrameContext& frame)
+{
+    using namespace DirectX;
+    if (!m_camRt || m_camRt->UsedCount() == 0 || !m_scene || frame.rtv.ptr == 0) return;
+    if (!(m_isGameMode || m_engineMode == EngineMode::Playing)) return;
+    if (!m_postProcess || !m_postProcess->IsReady()) return;
+
+    auto& reg = m_scene->GetRegistry();
+    ++m_camRtFrameNo;
+    bool drew = false;
+
+    for (u32 i = 0; i < camrt::kMaxTargets; ++i)
+    {
+        CameraRenderTargetPool::Slot* s = m_camRt->At(i);
+        if (!s || !s->Ready()) continue;
+        if (!camrt::ShouldRender(s->enabled, s->every, s->counter)) continue;
+
+        const entt::entity e = static_cast<entt::entity>(s->owner);
+        if (!reg.valid(e)) continue;
+        const auto* cam = reg.try_get<CameraComponent>(e);
+        const auto* tf  = reg.try_get<Transform>(e);
+        if (!cam || !tf) continue;
+
+        // 位置・向きは親階層込みのワールド行列から取る（親にアタッチしたカメラ・動くカメラに追従）。
+        const XMMATRIX world = (tf->parent != entt::null) ? ComputeWorldMatrix(reg, e) : tf->GetWorldMatrix();
+        const XMVECTOR eye = world.r[3];
+        const XMVECTOR fwd = XMVector3Normalize(world.r[2]);
+        const XMVECTOR up  = XMVector3Normalize(world.r[1]);
+        if (!(XMVectorGetX(XMVector3LengthSq(fwd)) > 0.5f) || !(XMVectorGetX(XMVector3LengthSq(up)) > 0.5f)) continue;   // 縮退（スケール 0 / NaN）
+        const XMMATRIX view = XMMatrixLookToLH(eye, fwd, up);
+
+        const u32 w = s->width, h = s->height;
+        const f32 aspect = static_cast<f32>(w) / static_cast<f32>(h);
+        const f32 nearZ = (std::max)(cam->nearClip, 0.001f);
+        const f32 farZ  = (std::max)(cam->farClip, nearZ + 0.01f);
+        const bool ortho = (cam->projection == CameraProjection::Orthographic);
+        const XMMATRIX proj = ortho
+            ? XMMatrixOrthographicLH(2.0f * cam->orthoSize * aspect, 2.0f * cam->orthoSize, nearZ, farZ)
+            : XMMatrixPerspectiveFovLH(XMConvertToRadians(std::clamp(cam->fovDegrees, 5.0f, 150.0f)), aspect, nearZ, farZ);
+
+        ViewDesc v{};
+        v.name = "cameraRenderTarget";
+        XMStoreFloat4x4(&v.view, view);
+        XMStoreFloat4x4(&v.proj, proj);
+        XMStoreFloat4x4(&v.viewProj, view * proj);
+        v.viewProjJittered = v.viewProj;   // ジッタなし（TAA は主ビューだけ）
+        XMStoreFloat3(&v.position, eye);
+        v.nearZ = nearZ;
+        v.farZ  = farZ;
+        v.orthographic = ortho;
+        v.width  = w;
+        v.height = h;
+        v.sceneColor    = s->hdr.get();
+        v.depth         = s->depth.Get();
+        v.depthDsv      = s->dsv;
+        v.depthSrvIndex = DescriptorHeap::kInvalidIndex;   // 深度を読む機能は無い
+        v.perFrameCB    = s->frameCB.get();                // ビューごとに専用（共有すると先に記録したビューまで巻き込む）
+        v.outputToBackBuffer = false;
+        v.output = s->ldr.get();                           // トーンマップ + ガンマ済みの LDR。出口で PIXEL_SHADER_RESOURCE
+        v.outX = 0;  v.outY = 0;  v.outW = w;  v.outH = h;
+        // 空 + 不透明 + ワールドスプライト + 影マップ（主ビューが作った物を読む）。
+        // TAA / SSAO / SSR / DXR / ブルーム / フォグ / パーティクルは掛けない。
+        v.features   = kViewSkybox | kViewWorldSprites;
+        v.primary    = false;
+        v.isGameView = true;
+
+        // この RT を描いている間、この RT を参照する材質は黒へ差し替える（読みながら書く事故を避ける）。
+        m_camRtWriting = s->name;
+        RenderView(v, frame);
+        m_camRtWriting.clear();
+
+        ++s->renderedCount;
+        s->lastRenderedFrame = m_camRtFrameNo;
+        if (auto* crt = reg.try_get<CameraRenderTarget>(e)) ++crt->_renderedCount;
+        drew = true;
+    }
+
+    if (drew)
+    {
+        // 描画で切り替えた RT / ビューポートを、バックバッファ全体へ戻す（オーバーレイ / ImGui のため）。
+        m_commandList->SetRenderTarget(frame.rtv);
+        m_commandList->SetViewportAndScissor(m_window->GetWidth(), m_window->GetHeight());
+    }
 }
 
 } // namespace dx12e

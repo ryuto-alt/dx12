@@ -72,6 +72,7 @@ namespace dx12e
     namespace vg { class VirtualGeometrySystem; }   // renderer/vg/VirtualGeometrySystem.h（仮想ジオメトリ P2）
     namespace foliage { class FoliageSystem; }      // renderer/foliage/FoliageSystem.h（植生 F1）
     class ReflectionProbeSystem;   // renderer/ReflectionProbeSystem.h（反射プローブ）
+    class CameraRenderTargetPool;  // renderer/CameraRenderTargets.h（カメラのレンダーターゲット rt:<name>）
     namespace water { class WaterRenderer; struct WaterStats; }   // renderer/water/WaterRenderer.h（水面 W1）
     class TaaPass;
     class UpscalerPass;
@@ -413,6 +414,15 @@ private:
     void GetMainViewRect(u32& x, u32& y, u32& w, u32& h) const;   // メインカメラの出力矩形（分割中は区画 1。それ以外は GetDisplayViewport）
     void EnsureSplitResources();                          // 区画 2..N の RT/深度を表示矩形に合わせる（★Run ループのフレーム外・WaitIdle 込み）
     void RenderSplitViews(RenderFrameContext& frame);     // 主ビューの後・オーバーレイの前に区画 2..N を描く
+    // ---- カメラのレンダーターゲット（CameraRenderTarget。材質のテクスチャ "rt:<name>" で貼る）。実装は ApplicationCameraRt.cpp ----
+    // 資源の作成 / 作り直し / 解放は SyncCameraRenderTargets だけ（★Run ループのフレーム外。必要なときだけ WaitIdle）。
+    // 描くのは主ビュー / 画面分割の後（RenderCameraRenderTargets）。主ビューが読むのは前フレームまでの絵（1 フレーム遅れ）。
+    void SyncCameraRenderTargets();
+    void RenderCameraRenderTargets(RenderFrameContext& frame);
+    std::unique_ptr<CameraRenderTargetPool> m_camRt;
+    std::string m_camRtWriting;     // いま描いている RT の名前（その RT を参照する材質は黒に差し替える＝自己参照で落ちない）
+    u64  m_camRtFrameNo = 0;        // 描画フレームの通し番号（RT の lastRenderedFrame 用）
+    int  m_camRtSceneGen = -1;      // 直近の Sync で見たシーン世代（変わったら RT を全部解放する）
     // RenderView の下請け（主ビューだけが呼ぶ「フレームで 1 回」の仕事）
     void FillSceneFrameConstants(FrameConstants& fc, const RenderFrameContext& frame);
     void CollectLightsAndDecals(FrameConstants& fc);
@@ -1060,8 +1070,11 @@ private:
         u32 blockStart = 0xFFFFFFFF;   // srvHeap 上の4連続ブロックの先頭(未確保なら0xFFFFFFFF)
         // 直近ビルド時の上書きパス(変化検知用)
         std::string albedoPath, normalPath, mrPath, emissivePath;
+        // "rt:<name>"（カメラのレンダーターゲット）を 1 つでも参照しているときの、CameraRenderTargetPool::Version()。
+        // 参照していなければ 0。RT が作られた / 作り直された / 消えたらここが食い違い、SRV を張り直す。
+        u32 rtVersion = 0;
     };
-    // key = (entityID << 16) | submeshIndex。エンティティ削除時の明示破棄は行わない
+    // key = (entityID << 16) | submeshIndex。bit 62 = 「描いている最中の RT を黒に差し替えた版」（rt: の自己参照用）。エンティティ削除時の明示破棄は行わない
     // (無効エンティティは次回描画されない=実害なし)。
     // ★ただしシーンが作り直されると話が別。entt::entity は index + version で、
     //   registry.clear() が version を進めるため**同じオブジェクトでもキーが変わり、

@@ -11,6 +11,7 @@
 #include "ecs/Components.h"
 #include "graphics/DeferredRelease.h"
 #include "graphics/DeviceCaps.h"
+#include "renderer/CameraRenderTargetLogic.h"   // camrt::ParseRef（rt:<name> はファイルではない）
 #include "renderer/DrawItem.h"
 #include "renderer/Mesh.h"
 #include "renderer/PhotometricMath.h"   // ToneMapper（kTmCount）
@@ -913,6 +914,7 @@ DeepDiagReport DeepDiag::SceneAssets(Application& app)
     // 同じパスを何万体が共有していても存在確認（ファイルシステムへの問い合わせ）は 1 回だけ（10 万体で 2 秒かかっていた）
     std::unordered_map<std::string, bool> existsCache;
     auto checkFile = [&r, &existsCache](const std::string& rel, const std::string& who, const char* kind) {
+        if (camrt::ParseRef(rel)) return;   // "rt:<name>"（カメラのレンダーターゲット）はファイルではない
         auto it = existsCache.find(rel);
         if (it == existsCache.end())
         {

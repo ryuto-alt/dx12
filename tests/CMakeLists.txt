@@ -1229,6 +1229,16 @@ endif()
     endif()
     add_test(NAME FrustumTests COMMAND FrustumTests)
 
+    # カメラのレンダーターゲット（rt:<name>）の純ロジック（renderer/CameraRenderTargetLogic.h）と配線の回帰。GPU 不要。
+    add_executable(CameraRenderTargetTests camera_render_target_test.cpp)
+    target_include_directories(CameraRenderTargetTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_compile_definitions(CameraRenderTargetTests PRIVATE UI_LINT_ROOT="${DX12_REPO_ROOT}")
+    if(MSVC)
+        target_compile_options(CameraRenderTargetTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(CameraRenderTargetTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME CameraRenderTargetTests COMMAND CameraRenderTargetTests)
+
     # Hi-Z オクルージョンカリングの数学（renderer/HiZMath.h: AABB→スクリーン矩形投影 /
     # ミップ選択 / 遮蔽判定）テスト。ヘッダオンリー・純 DirectXMath。
     # 深度規約（標準 Z）と「選んだミップで矩形が 2x2 に収まる」不変条件を固定する。
@@ -1508,6 +1518,18 @@ if(DX12_NODE_EXE_C)
              ${DX12_REPO_ROOT}/tests/golden/projects/golden_core/gen_scenes.mjs --check
              WORKING_DIRECTORY ${DX12_REPO_ROOT})
     set_tests_properties(GoldenScenesCheck PROPERTIES TIMEOUT 120)
+    # カメラのレンダーターゲット（rt:<name>）の実機チェック。エンジンを --background で起動する（GPU・音は mute-process で消す）。
+    #   RenderTargetE2e  = 描かれる / 黒一色でない / 止めると止まる / 本数 4 / デバッグレイヤー 0 件（Play）
+    #   RenderTargetGame = 配布ビルド（Game.exe）でも描かれる
+    # 既定の ctest（tools/ctest.ps1）は gpu ラベルを除外する。回すときは tools/ctest.ps1 -Gpu -R RenderTarget。
+    add_test(NAME RenderTargetE2e COMMAND ${DX12_NODE_EXE_C}
+             ${DX12_REPO_ROOT}/tools/bench/render_target_e2e.mjs --debug-layer
+             WORKING_DIRECTORY ${DX12_REPO_ROOT})
+    set_tests_properties(RenderTargetE2e PROPERTIES TIMEOUT 400 LABELS gpu)
+    add_test(NAME RenderTargetGame COMMAND ${DX12_NODE_EXE_C}
+             ${DX12_REPO_ROOT}/tools/bench/render_target_game.mjs
+             WORKING_DIRECTORY ${DX12_REPO_ROOT})
+    set_tests_properties(RenderTargetGame PROPERTIES TIMEOUT 500 LABELS gpu)
 else()
     add_test(NAME LookdevCheckUnit COMMAND ${CMAKE_COMMAND} -E false)
     add_test(NAME GoldenScenesCheck COMMAND ${CMAKE_COMMAND} -E false)

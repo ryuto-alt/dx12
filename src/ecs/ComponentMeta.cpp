@@ -80,6 +80,14 @@ void RegisterCoreComponentMeta()
         .data<&CameraComponent::screenShaderEnabled>("screenShaderEnabled")
         .data<&CameraComponent::screenShaderParams>("screenShaderParams");
 
+    entt::meta_factory<CameraRenderTarget>{}
+        .type("CameraRenderTarget")
+        .data<&CameraRenderTarget::name>("name")
+        .data<&CameraRenderTarget::width>("width")
+        .data<&CameraRenderTarget::height>("height")
+        .data<&CameraRenderTarget::enabled>("enabled")
+        .data<&CameraRenderTarget::everyNFrames>("everyNFrames");
+
     entt::meta_factory<RigidBody>{}
         .type("RigidBody")
         .data<&RigidBody::motionType>("motionType")

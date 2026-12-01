@@ -145,7 +145,7 @@ inline constexpr NameRow kComponentNames[] = {
     // ライト・カメラ
     { "DirectionalLight", Id::Sun }, { "PointLight", Id::Light }, { "SpotLight", Id::Light },
     { "ReflectionProbe", Id::Light },
-    { "CameraComponent", Id::Camera }, { "Camera", Id::Camera },
+    { "CameraComponent", Id::Camera }, { "Camera", Id::Camera }, { "CameraRenderTarget", Id::Camera },
     // 音
     { "AudioSource", Id::Audio }, { "AudioReverbZone", Id::Audio },
     // 物理

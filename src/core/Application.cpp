@@ -1851,6 +1851,7 @@ void Application::Run()
         // ★必ず Render() より前・フレーム外で呼ぶこと（内部で WaitIdle する）。
         UpdateRenderResolution();
         EnsureSplitResources();   // 画面分割の区画 2..N（フレーム外・WaitIdle 込み）
+        SyncCameraRenderTargets();   // カメラのレンダーターゲット rt:<name>（フレーム外。必要なときだけ WaitIdle）
         // Q2（校正）: ライティング単位の PSO 差し替え / オフスクリーン撮影の進行。どちらも既定では何もしない。
         UpdateLightingUnits();
         AppAccess::UpdateShadingRevision(*this);   // W1-C3 / FU-E-2: shadingRevision に合わせてフォワード系 PSO を差し替える（フレーム外・分割画面でなくても呼ぶ）
@@ -2581,6 +2582,7 @@ void Application::Shutdown()
     m_perFrameCB.reset();
     m_previewFrameCB.reset();
     m_split.reset();   // m_scriptEngine（req を借りている）より後・m_srvHeap/デバイスより前
+    m_camRt.reset();   // カメラのレンダーターゲット（m_srvHeap より前。GPU はこの時点で止まっている）
     m_resourceManager.reset();
     ShaderManager::SetInstance(nullptr);
     m_shaderManager.reset();

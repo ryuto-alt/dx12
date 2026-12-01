@@ -541,6 +541,58 @@ float4 PSMain(PSIn p) : SV_TARGET { /* gTex.Sample(gSamp, p.uv) を p.effect/gTi
               "screenShaderEnabled": true, "screenShaderParams": [0.5, 0, 0, 0] }
   ```
 
+### 6.3 カメラのレンダーターゲット（別のカメラの絵を材質に貼る: テレビ / モニター / 監視カメラ）
+
+カメラの映像を**毎フレーム画像に描き**、メッシュの材質のテクスチャとして貼る。
+「家の中のブラウン管テレビに、別の場所のセットを生中継で映す」ための機能。
+
+| 何を | どこへ | 書き方 |
+|---|---|---|
+| カメラの出力先 | カメラのエンティティ（`camera` と同じエンティティに `cameraRenderTarget`） | 下記 JSON / Lua `e:setRenderTarget("tv", 512, 384)` |
+| 材質に貼る | `MeshRenderer` のテクスチャ上書き（albedo / emissive / normal / metalRoughness） | `"rt:<名前>"` を**パスの代わりに**書く |
+
+```json
+{ "name": "TVCam",
+  "transform": { "position": [100, 1.6, -2], "rotation": [0, 0, 0] },
+  "camera": { "fovDegrees": 55, "isActive": false },
+  "cameraRenderTarget": { "name": "tv", "width": 512, "height": 384, "enabled": true, "everyNFrames": 1 } }
+
+{ "name": "TV", "primitive": "box",
+  "material": { "emissiveColor": [1, 1, 1], "emissiveIntensity": 1 },
+  "materialTextureOverrides": [ { "albedo": "rt:tv", "emissive": "rt:tv" } ],
+  "transform": { "position": [0, 1.6, 0], "scale": [3.2, 2.4, 0.15] } }
+```
+
+- **`cameraRenderTarget`**: `name`（空なら無効・大文字小文字を区別）/ `width` / `height`（8〜2048 に丸める）/
+  `enabled`（false で描画を止める。**最後の絵は貼られ続ける**）/ `everyNFrames`（1 = 毎フレーム、N = N フレームに 1 回）。
+  `camera` の `isActive` は **false のまま**でよい（`isActive` は本画面のカメラを決めるだけ）。
+- **描くのは Play と配布ビルドだけ**。エディタの編集中は資源も確保せず、`rt:` を貼った材質は黒になる。
+- **同時に 8 本まで**（超えた分は警告ログ「同時に使えるのは 8 本まで」。止めているカメラより動いているカメラが先に枠を取る）。
+  同じ `name` のカメラが 2 台あれば先に見つかった 1 台だけが描く。
+- **絵作り**: ライト・スカイ・ワールドスプライト・トーンマップ（+ガンマ）は本画面と同じ。**TAA / SSAO / SSR / DXR / ブルーム /
+  フォグ / パーティクルは掛からない**（コストと安全のため）。**影は本画面（メインカメラ）が作った影マップを読む**ので、
+  メインカメラから遠い場所を映すと、平行光（CSM）の影はそこには出ない（ポイント / スポットの影はメインカメラに近い順に付く）。
+  別の場所のセットは影なしの明るさで作るか、ライトを多めに置く。
+- **1 フレーム遅れ**: 本画面は「前のフレームまでに描かれた RT」を読む（RT は本画面の後に描く）。
+  **自分自身を映すカメラ**（テレビの映像の中にそのテレビがある入れ子）も落ちない: その RT を描いている間だけ、その RT を
+  参照する材質は黒になる（他のテレビは 1 フレーム前の絵が映る）。鏡の中の鏡のような無限の入れ子は作らない。
+- **貼られる絵**は LDR（トーンマップ + ガンマ済み）。albedo / emissive は通常のテクスチャと同じく sRGB として読まれるので、
+  シェーダーの中では線形の色になる。**emissive は貼っただけでは光らない**（`emissiveIntensity` を上げる。上の例）。
+  貼る面の UV はモデルの UV どおり（`box` プリミティブは面によって左右が反転する。テレビ用のモデルは貼りたい面に 0..1 の UV を持たせる）。
+- **カスタムシェーダー**（`assets/shaders/*.hlsl`、6 章）の材質にもそのまま使える: シェーダーの `t0`（albedo）/ `t24`（emissive）が
+  RT になる。走査線・歪み・ノイズ・電源オン / オフは、シェーダーの `t0` を `Sample` して好きに加工する（`MeshRenderer` の
+  `shaderParams` と Lua の `scene:setMeshEffect` で動かす）。
+- **Lua**（`docs/SCRIPTING.md`）: `e:setRenderTarget(name, w?, h?, every?)` / `e:setRenderTargetEnabled(bool)` /
+  `e:setRenderTargetEvery(n)` / `e:clearRenderTarget()` / `e:getRenderTarget()`、`scene:setMaterialTexture(e, "emissive", "rt:tv")`。
+- **確認**: `dx12_engine.log` に `CameraRenderTarget: 'tv' を作成 512x384` / `を解放` が出る。Lua の `e:getRenderTarget()` の
+  `ready`（RT が確保できている）と `rendered`（描いた回数）で、描かれているか・止まっているかが分かる。
+  `DX12Engine.exe --validate` / 超詳細診断（`scene_assets`）は `rt:<名前>` をファイルとして探さない。
+- **重さ**: RT 1 本 = 「そのシーンをもう一度、小さい面積で描く」＝描画コール数に比例する。本数・大きさ・`everyNFrames` で調整する
+  （計測は `tools/bench/render_target_perf.mjs`）。目安（1920x1080 本画面 + 512x384 の RT、箱 0 個の軽いシーン、GPU 時間の中央値）:
+  RT 0/1/2/4 本で 0.33 / 0.40 / 0.46 / 0.59 ms（1 本あたり約 +0.07ms）。箱 3000 個の重いシーンでは 2.6 / 2.9 / 4.6 / 4.4 ms
+  （GPU 競合で揺れが大きい。1 本あたり +0.4〜0.7ms 程度）。
+- 実機チェック: `node tools/bench/render_target_e2e.mjs --debug-layer`（`tests/golden/projects/rt_tv`）。
+
 ## 7. マテリアルのテクスチャ割当（アセットブラウザから D&D）
 
 Unity/Unreal 風に、アセットブラウザのテクスチャをドラッグ&ドロップでメッシュのマテリアルへ割り当てられる。

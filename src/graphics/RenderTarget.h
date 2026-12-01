@@ -24,8 +24,17 @@ public:
                     DXGI_FORMAT format,
                     const float clearColor[4]);
 
+    // Initialize / Resize の前に呼ぶと、作るリソースの初期状態を変えられる（既定 RENDER_TARGET）。
+    // 「前フレームの結果を読むだけで最初は描かない」RT（カメラのレンダーターゲット）を
+    // PIXEL_SHADER_RESOURCE で作り、初回の読み取りで状態違反を出さないために使う。
+    void SetInitialState(D3D12_RESOURCE_STATES s) { m_initialState = s; }
+
     // ウィンドウリサイズ時にリソースを作り直す（RTV ハンドル / SRV インデックスは再利用）。
     void Resize(GraphicsDevice& device, u32 width, u32 height);
+
+    // リソースだけ解放する（RTV / SRV のスロットは残す。再利用は Resize）。呼ぶ側は GPU が使い終えていること。
+    void ReleaseResource() { m_resource.Reset(); }
+    bool HasResource() const { return m_resource != nullptr; }
 
     // 現在の状態から newState へ遷移（同一状態ならスキップ）。
     void Transition(CommandList& cmd, D3D12_RESOURCE_STATES newState);
@@ -51,6 +60,7 @@ private:
     DXGI_FORMAT                 m_format   = DXGI_FORMAT_R8G8B8A8_UNORM;
     float                       m_clear[4] = {0, 0, 0, 1};
     D3D12_RESOURCE_STATES       m_state    = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    D3D12_RESOURCE_STATES       m_initialState = D3D12_RESOURCE_STATE_RENDER_TARGET;
 };
 
 } // namespace dx12e

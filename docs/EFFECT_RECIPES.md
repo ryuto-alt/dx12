@@ -477,6 +477,169 @@ float4 PSMain(VSOut i) : SV_TARGET
 
 ---
 
+## 7. モニター・テレビに別カメラを映す（生中継・監視カメラ）
+
+別の場所に置いたカメラの映像を、家の中のテレビ・モニターのメッシュに**毎フレーム**貼る。
+これまでの 1〜5 章（シェーダー × Trigger）とは別系統で、**カメラの出力先（レンダーターゲット）** と
+**材質のテクスチャ `rt:<名前>`** の 2 つだけを使う。仕様の全体は [`AUTHORING.md` §6.3](AUTHORING.md)、Lua は
+[`SCRIPTING.md`](SCRIPTING.md)。
+
+### 7.1 最短（シーン JSON だけ・Lua なし）
+
+1. 映したい場所に **カメラを 1 台置く**（`isActive` は false のまま）。そのカメラに `cameraRenderTarget` を付ける:
+   ```json
+   { "name": "StudioCam",
+     "transform": { "position": [100, 1.6, -2], "rotation": [0, 0, 0] },
+     "camera": { "fovDegrees": 55, "isActive": false },
+     "cameraRenderTarget": { "name": "tv_kitchen", "width": 512, "height": 384 } }
+   ```
+2. テレビのメッシュの **emissive（と albedo）に `rt:tv_kitchen`** を貼り、光らせる:
+   ```json
+   { "name": "KitchenTV", "meshRenderer": { "modelPath": "models/props/crt_tv.glb" },
+     "material": { "emissiveColor": [1, 1, 1], "emissiveIntensity": 1.0 },
+     "materialTextureOverrides": [ { "albedo": "rt:tv_kitchen", "emissive": "rt:tv_kitchen" } ] }
+   ```
+   `materialTextureOverrides` は**サブメッシュ番号順の配列**。画面のサブメッシュが 2 番目なら先頭に `{}` を 1 つ置く
+   （`[ {}, { "emissive": "rt:tv_kitchen" } ]`）。Inspector の「Material」欄はファイルのドロップ専用なので、`rt:` はシーン JSON か Lua（`scene:setMaterialTexture`）で指定する。
+3. Play で映る。`dx12_engine.log` に `CameraRenderTarget: 'tv_kitchen' を作成 512x384` が出る。
+
+> **光らない / 真っ黒のとき**: ① emissive は `emissiveIntensity` を上げないと光らない。② その名前のカメラが `cameraRenderTarget.enabled=true`
+> か、Lua の `cam:getRenderTarget()` の `ready` が true か。③ エディタの編集中は描かれない（Play で見る）。
+
+### 7.2 Lua で切り替える（電源・チャンネル・間引き）
+
+```lua
+local cam = scene:findEntity("StudioCam")
+local tv  = scene:findEntity("KitchenTV")
+
+function OnStart(self)
+  cam:setRenderTarget("tv_kitchen", 512, 384)              -- コードから付けてもよい（シーン JSON と同じもの）
+  scene:setMaterialTexture(tv, "emissive", "rt:tv_kitchen")
+end
+
+function tvOff()   cam:setRenderTargetEnabled(false) end   -- 描画を止める。最後の絵が残るので、消灯は材質側（下の 7.3 の _Power）で行う
+function tvOn()    cam:setRenderTargetEnabled(true)  end
+function channel2()                                         -- チャンネルを変える = 別のカメラの RT を貼る
+  scene:setMaterialTexture(tv, "emissive", "rt:tv_garden")
+end
+function lowFps()  cam:setRenderTargetEvery(3) end          -- 3 フレームに 1 回だけ描く（古いテレビのコマ落ち・負荷の節約）
+```
+
+- 同時に描けるのは **8 本**。使っていない間は `setRenderTargetEnabled(false)` か `clearRenderTarget()`（RT を解放）で止める。
+- 大きさは小さいほど軽い（テレビ 1 台なら 256x192〜512x384 で十分。`width`/`height` は 8〜2048）。大きさを変えると RT を作り直す（一瞬止まる）ので、毎フレーム変えない。
+- 本画面が読むのは**前フレームまでの絵**（1 フレーム遅れ）。**テレビがテレビを映しても落ちない**（その RT を描いている間だけ、その RT を貼った面は黒になる）。
+
+### 7.3 ブラウン管の見た目（走査線・樽型歪み・電源）— カスタムシェーダー
+
+テレビの `MeshRenderer` に下の `assets/shaders/Crt.hlsl` を割り当てる（Inspector の Shader 欄、またはシーン JSON の `"shader": "Crt.hlsl"`）。
+**albedo に `rt:tv_kitchen` を貼る**と、シェーダーの `t0` がその絵になる（emissive は `t24`）。
+Inspector にスライダー `_Power`（電源）/ `_Scan`（走査線）/ `_Curve`（丸み）/ `_Bright`（明るさ）が出る。
+`_Power` は Lua の `scene:setMeshEffect(tv, 0..1)`（effectValue のスロット）で動かす: 0 = 消灯、1 = 点灯。0 → 1 で
+画面が横線から縦に広がり（電源オン）、1 → 0 で 1 本の線になって消える（電源オフ）。`_Scan` `_Curve` `_Bright` は
+シーン JSON の `"shaderParamsB": [0.5, 0.12, 1.0]` が初期値（自由枠は `effectValue` → `shaderParamsB.xyz` → `shaderParams.xyzw` の順）。
+
+```hlsl
+// ブラウン管テレビ: albedo に貼った "rt:<name>"（別カメラの絵）へ、樽型歪み・走査線・周辺減光・電源の入り切りを掛ける。
+Texture2D    g_albedo  : register(t0);   // ← rt:<name>（線形の色。ガンマ済みの絵を sRGB として読むので、ここで線形になっている）
+SamplerState g_sampler : register(s0);
+
+cbuffer PerObjectConstants : register(b0)
+{
+    float4x4 mvp;
+    float4x4 model;
+    float  _Power;      // @range(0,1)    電源。0 = 消灯（黒） / 1 = 点灯（= effectValue のスロット。Lua: scene:setMeshEffect(e, v)）
+    float  _Scan;       // @range(0,1)    走査線の濃さ（= shaderParamsB.x）
+    float  _Curve;      // @range(0,0.3)  画面の丸み（樽型歪み）
+    float  _Bright;     // @range(0,4)    明るさ（HDR。ブルームを使うなら 1 超え）
+    float4 _reserved;   // 未使用（Inspector に出ない）
+};
+
+cbuffer PerFrameConstants : register(b1)
+{
+    float4x4 view;
+    float4x4 proj;
+    float3   lightDir;   float time;
+    float3   lightColor; float ambientStrength;
+};
+
+struct VSInput
+{
+    float3 position    : POSITION;
+    float3 normal      : NORMAL;
+    float4 color       : COLOR;
+    float2 texCoord    : TEXCOORD0;
+    float4 tangent     : TANGENT;
+    uint4  boneIndices : BLENDINDICES;
+    float4 boneWeights : BLENDWEIGHT;
+};
+
+struct PSInput
+{
+    float4 positionSV : SV_POSITION;
+    float3 worldNormal : NORMAL;
+    float4 color       : COLOR;
+    float2 texCoord    : TEXCOORD0;
+};
+
+PSInput VSMain(VSInput input)
+{
+    PSInput o;
+    o.positionSV  = mul(float4(input.position, 1.0f), mvp);
+    o.worldNormal = normalize(mul(input.normal, (float3x3)model));
+    o.color       = input.color;
+    o.texCoord    = input.texCoord;
+    return o;
+}
+
+float4 PSMain(PSInput input) : SV_TARGET
+{
+    // 樽型歪み: 中心から離れるほど外側を読む
+    float2 p = input.texCoord * 2.0 - 1.0;
+    p *= 1.0 + _Curve * dot(p, p);
+    float2 uv = p * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)
+        return float4(0, 0, 0, 1);                       // 画面の外は黒い縁
+
+    // 色ずれ（R と B を少しだけ横へずらす）
+    float3 c;
+    c.r = g_albedo.Sample(g_sampler, uv + float2( 0.0015, 0)).r;
+    c.g = g_albedo.Sample(g_sampler, uv).g;
+    c.b = g_albedo.Sample(g_sampler, uv - float2( 0.0015, 0)).b;
+
+    // 走査線（縦 240 本）とゆっくり流れる明暗の帯
+    float scan = 0.5 + 0.5 * sin(uv.y * 240.0 * 6.2831853);
+    c *= 1.0 - _Scan * 0.55 * scan;
+    c *= 1.0 + 0.04 * sin(uv.y * 6.0 - time * 2.0);
+
+    // 周辺減光
+    c *= saturate(1.2 - dot(p, p) * 0.45);
+
+    // 電源: 縦に潰れて 1 本の線になって消える（ブラウン管の消え方）
+    float h = lerp(0.004, 1.0, smoothstep(0.0, 0.6, _Power));
+    float onScreen = step(abs(p.y), h);
+    c *= onScreen * smoothstep(0.0, 0.15, _Power) * _Bright;
+
+    return float4(c, 1.0);
+}
+```
+
+> このシェーダーは DXC（`vs_6_0` / `ps_6_0`）でコンパイル確認済みで、`tests/golden/projects/rt_tv`（`Mon4`）で実際に映る。
+> ライティングは掛けない（画面は自分で光る）。ライトを受ける筐体は別のサブメッシュ・別の材質にする。
+> テレビ用のモデルは、画面の面に 0..1 の UV を持たせる（`box` プリミティブは面によって左右が反転する）。
+
+### 7.4 ハマりどころ
+
+| 症状 | 原因と対処 |
+|---|---|
+| 映像が**暗い / 明るすぎる** | 絵は LDR（トーンマップ済み）で貼られ、本画面でもう一度トーンマップされる。emissive の `emissiveIntensity` か、カスタムシェーダーの `_Bright` で合わせる |
+| 別の場所のセットに**影が出ない** | RT の影は本画面（メインカメラ）が作った影マップを読む。メインカメラから遠い場所の平行光の影は出ない。セットは影なしで明るさを作る（ポイント / スポットライトを足す） |
+| パーティクル・フォグ・ブルーム・SSR が**映らない** | RT には掛からない（コストと安全のため）。ブルーム相当はテレビ側のシェーダーで足す |
+| カメラを動かしたのに**1 フレーム遅れる** | 本画面は前フレームの RT を読む仕様。生中継として問題になる遅れではない |
+| 重い | RT 1 本 = シーンをもう一度描く。`width`/`height` を下げる・`everyNFrames` を 2〜3 にする・使わない間は `setRenderTargetEnabled(false)` |
+| ログに「同時に使えるのは 8 本まで」 | 9 台目以降のカメラは描かれない。止めているカメラより動いているカメラが先に枠を取る |
+
+---
+
 ## 関連
 
 - [`AUTHORING.md`](AUTHORING.md) — Trigger + Action の全アクション一覧、カスタムシェーダーの契約

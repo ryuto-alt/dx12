@@ -1,0 +1,8 @@
+{
+  "assetsDir": "assets",
+  "defaultScene": "scenes/rt_tv.json",
+  "lastOpenedScene": "",
+  "name": "rt_tv",
+  "scriptsDir": "scripts",
+  "version": "0.1.0"
+}

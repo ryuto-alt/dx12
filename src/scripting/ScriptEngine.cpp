@@ -821,6 +821,60 @@ void ScriptEngine::RegisterBindings()
             if (!e.IsValid() || !e.HasComponent<CameraComponent>()) return;
             if (!std::isfinite(deg)) return;
             e.GetComponent<CameraComponent>().fovDegrees = (std::min)(150.0f, (std::max)(5.0f, deg));
+        },
+
+        // --- カメラの出力先（レンダーターゲット。材質のテクスチャ "rt:<name>" で貼る）---
+        // 描画は主ビューの後に毎フレーム（everyNFrames ごと）。シーン JSON の "cameraRenderTarget" と同じもの。
+        // setRenderTarget(name [, width=512 [, height=384 [, everyNFrames=1]]])  Camera が無ければ警告して何もしない。
+        // 同じ name を別のカメラに付けると先に見つかった 1 台だけが描く。大きさは 8..2048 に丸める。
+        "setRenderTarget", [](Entity& e, const std::string& name, sol::optional<double> w,
+                              sol::optional<double> h, sol::optional<double> every) {
+            if (!e.IsValid()) return;
+            if (!e.HasComponent<CameraComponent>())
+            {
+                Logger::Warn("setRenderTarget: Camera コンポーネントが無いエンティティです（rt:{}）", name);
+                return;
+            }
+            auto& rt = e.GetOrAddComponent<CameraRenderTarget>();
+            rt.name = name;
+            auto toU32 = [](double v, u32 lo, u32 hi) -> u32 {
+                if (!std::isfinite(v)) return lo;
+                return static_cast<u32>((std::min)(static_cast<double>(hi), (std::max)(static_cast<double>(lo), v)));
+            };
+            if (w)     rt.width        = toU32(*w, 8, 2048);
+            if (h)     rt.height       = toU32(*h, 8, 2048);
+            if (every) rt.everyNFrames = toU32(*every, 1, 3600);
+        },
+        // 描画の停止 / 再開（止めても RT は残り、最後の絵がそのまま貼られ続ける）。
+        "setRenderTargetEnabled", [](Entity& e, bool enabled) {
+            if (!e.IsValid() || !e.HasComponent<CameraRenderTarget>()) return;
+            e.GetComponent<CameraRenderTarget>().enabled = enabled;
+        },
+        // N フレームに 1 回だけ描く（1 = 毎フレーム）。重いシーンの間引き用。
+        "setRenderTargetEvery", [](Entity& e, double n) {
+            if (!e.IsValid() || !e.HasComponent<CameraRenderTarget>() || !std::isfinite(n)) return;
+            e.GetComponent<CameraRenderTarget>().everyNFrames =
+                static_cast<u32>((std::min)(3600.0, (std::max)(1.0, n)));
+        },
+        // 出力先を外す（RT を解放する。材質の rt:<name> は黒になる）。
+        "clearRenderTarget", [](Entity& e) {
+            if (e.IsValid()) e.RemoveComponent<CameraRenderTarget>();
+        },
+        // 設定と実行状態を表で返す。無ければ nil。
+        // { name=, width=, height=, enabled=, every=, rendered=（これまでに描いた回数）, ready=（RT が確保できている）}
+        "getRenderTarget", [](Entity& e, sol::this_state ts) -> sol::object {
+            sol::state_view lv(ts);
+            if (!e.IsValid() || !e.HasComponent<CameraRenderTarget>()) return sol::make_object(lv, sol::lua_nil);
+            const auto& rt = e.GetComponent<CameraRenderTarget>();
+            sol::table t = lv.create_table();
+            t["name"] = rt.name;
+            t["width"] = rt.width;
+            t["height"] = rt.height;
+            t["enabled"] = rt.enabled;
+            t["every"] = rt.everyNFrames;
+            t["rendered"] = static_cast<double>(rt._renderedCount);
+            t["ready"] = rt._ready;
+            return sol::make_object(lv, t);
         }
     );
 
@@ -880,6 +934,50 @@ void ScriptEngine::RegisterBindings()
             //   非インスタンス描画は b2 の packedTint、インスタンス描画は per-instance の
             //   inst.color として掛かる（どちらも colorTint / instanceColor から作る）。
             mr.instanceColor = {r, g, b, 1.0f};
+        },
+        // メッシュの材質のテクスチャをインスタンス単位で差し替える（Inspector の D&D 割当 / MCP の set_texture と同じ上書き）。
+        //   slot = "albedo" | "normal" | "metalRoughness" | "emissive"
+        //   path = assets 相対 / "rt:<name>"（カメラのレンダーターゲット。CameraRenderTarget を持つカメラの絵が貼られる）/ ""（上書きを外す）
+        //   submesh 省略 = 全サブメッシュ。GPU 同期なし（ディスクリプタを張り替えるだけ）なので、貼り替えは毎フレーム呼んでもよいが
+        //   同じ値なら何もしない。★emissive は貼っただけでは光らない（emissiveIntensity も要る）。
+        // 戻り値: 反映できたか（MeshRenderer が無い / slot が不正なら false）。
+        "setMaterialTexture", [](Scene& s, Entity& e, const std::string& slot, const std::string& path,
+                                 sol::optional<double> submesh) -> bool {
+            auto& reg = s.GetRegistry();
+            if (!e.IsValid() || !reg.all_of<MeshRenderer>(e.GetHandle())) return false;
+            auto& mr = reg.get<MeshRenderer>(e.GetHandle());
+            std::vector<std::string>* dst = nullptr;
+            if      (slot == "albedo")         dst = &mr.overrideAlbedoTexture;
+            else if (slot == "normal")         dst = &mr.overrideNormalTexture;
+            else if (slot == "metalRoughness") dst = &mr.overrideMetalRoughnessTexture;
+            else if (slot == "emissive")       dst = &mr.overrideEmissiveTexture;
+            else
+            {
+                Logger::Warn("setMaterialTexture: slot は albedo / normal / metalRoughness / emissive のどれか（'{}' は不正）", slot);
+                return false;
+            }
+            if (submesh && std::isfinite(*submesh) && *submesh >= 0.0)
+            {
+                MeshRenderer::SetOverride(*dst, static_cast<u32>((std::min)(*submesh, 255.0)), path);
+                return true;
+            }
+            const size_t n = (std::max<size_t>)(1, mr.meshes.size());
+            for (size_t i = 0; i < n; ++i)
+                if (MeshRenderer::SafeGetOverride(*dst, static_cast<u32>(i)) != path)
+                    MeshRenderer::SetOverride(*dst, static_cast<u32>(i), path);
+            return true;
+        },
+        // 上書きしているテクスチャのパス（無ければ ""）。submesh 省略 = 0。
+        "getMaterialTexture", [](Scene& s, Entity& e, const std::string& slot, sol::optional<double> submesh) -> std::string {
+            auto& reg = s.GetRegistry();
+            if (!e.IsValid() || !reg.all_of<MeshRenderer>(e.GetHandle())) return {};
+            const auto& mr = reg.get<MeshRenderer>(e.GetHandle());
+            const u32 si = (submesh && std::isfinite(*submesh) && *submesh >= 0.0) ? static_cast<u32>((std::min)(*submesh, 255.0)) : 0u;
+            if (slot == "albedo")         return MeshRenderer::SafeGetOverride(mr.overrideAlbedoTexture, si);
+            if (slot == "normal")         return MeshRenderer::SafeGetOverride(mr.overrideNormalTexture, si);
+            if (slot == "metalRoughness") return MeshRenderer::SafeGetOverride(mr.overrideMetalRoughnessTexture, si);
+            if (slot == "emissive")       return MeshRenderer::SafeGetOverride(mr.overrideEmissiveTexture, si);
+            return {};
         },
         // Sprite2D::effectValue を書き換える(カスタムシェーダーへ渡す汎用の進捗/強度値)。
         // 頂点属性として補間されるだけなので毎フレーム呼んでも安価(GPU同期・VB再生成なし)。

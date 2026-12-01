@@ -1,0 +1,599 @@
+{
+  "skybox": {
+    "iblIntensity": 1,
+    "skyboxIntensity": 1,
+    "drawSkybox": true
+  },
+  "entities": [
+    {
+      "name": "Sun",
+      "directionalLight": {
+        "direction": [
+          -0.4,
+          -0.8,
+          -0.3
+        ],
+        "color": [
+          1,
+          0.97,
+          0.9
+        ],
+        "intensity": 2,
+        "ambient": 0.1
+      },
+      "transform": {
+        "position": [
+          0,
+          12,
+          0
+        ],
+        "rotation": [
+          55,
+          -30,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "MainCamera",
+      "transform": {
+        "position": [
+          0,
+          1.6,
+          -4.2
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "camera": {
+        "fovDegrees": 55,
+        "nearClip": 0.1,
+        "farClip": 200,
+        "isActive": true
+      }
+    },
+    {
+      "name": "Floor",
+      "primitive": "plane",
+      "primitiveSize": 20,
+      "color": [
+        0.4,
+        0.4,
+        0.42
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.9
+      },
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "TV",
+      "primitive": "box",
+      "color": [
+        0.06,
+        0.06,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5,
+        "emissiveColor": [
+          1,
+          1,
+          1
+        ],
+        "emissiveIntensity": 1
+      },
+      "transform": {
+        "position": [
+          0,
+          1.6,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          3.2,
+          2.4,
+          0.15
+        ]
+      },
+      "materialTextureOverrides": [
+        {
+          "albedo": "rt:tv",
+          "emissive": "rt:tv"
+        }
+      ]
+    },
+    {
+      "name": "Mon2",
+      "primitive": "box",
+      "color": [
+        0.06,
+        0.06,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5,
+        "emissiveColor": [
+          1,
+          1,
+          1
+        ],
+        "emissiveIntensity": 1
+      },
+      "transform": {
+        "position": [
+          -3.6,
+          0.6,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          0.75,
+          0.1
+        ]
+      },
+      "materialTextureOverrides": [
+        {
+          "albedo": "rt:tv2",
+          "emissive": "rt:tv2"
+        }
+      ]
+    },
+    {
+      "name": "Mon3",
+      "primitive": "box",
+      "color": [
+        0.06,
+        0.06,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5,
+        "emissiveColor": [
+          1,
+          1,
+          1
+        ],
+        "emissiveIntensity": 1
+      },
+      "transform": {
+        "position": [
+          -3.6,
+          1.6,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          0.75,
+          0.1
+        ]
+      },
+      "materialTextureOverrides": [
+        {
+          "albedo": "rt:tv3",
+          "emissive": "rt:tv3"
+        }
+      ]
+    },
+    {
+      "name": "Mon4",
+      "primitive": "box",
+      "color": [
+        0.06,
+        0.06,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5,
+        "emissiveColor": [
+          1,
+          1,
+          1
+        ],
+        "emissiveIntensity": 1
+      },
+      "transform": {
+        "position": [
+          2.7,
+          0.6,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          0.75,
+          0.1
+        ]
+      },
+      "materialTextureOverrides": [
+        {
+          "albedo": "rt:tv4"
+        }
+      ],
+      "shader": "Crt.hlsl",
+      "shaderEffectValue": 1,
+      "shaderParamsB": [
+        0.5,
+        0.12,
+        1
+      ]
+    },
+    {
+      "name": "SetFloor",
+      "primitive": "plane",
+      "primitiveSize": 30,
+      "color": [
+        0.75,
+        0.7,
+        0.6
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.8
+      },
+      "transform": {
+        "position": [
+          100,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "Spinner",
+      "primitive": "box",
+      "color": [
+        0.9,
+        0.15,
+        0.1
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.6
+      },
+      "transform": {
+        "position": [
+          100,
+          1,
+          6
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1.4,
+          1.4,
+          1.4
+        ]
+      }
+    },
+    {
+      "name": "Backdrop",
+      "primitive": "box",
+      "color": [
+        0.1,
+        0.25,
+        0.9
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.6
+      },
+      "transform": {
+        "position": [
+          100,
+          2,
+          12
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          9,
+          4,
+          0.3
+        ]
+      }
+    },
+    {
+      "name": "Pillar",
+      "primitive": "box",
+      "color": [
+        0.1,
+        0.8,
+        0.2
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.6
+      },
+      "transform": {
+        "position": [
+          103,
+          1.5,
+          7
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          0.6,
+          3,
+          0.6
+        ]
+      }
+    },
+    {
+      "name": "SetLight",
+      "pointLight": {
+        "color": [
+          1,
+          0.95,
+          0.85
+        ],
+        "intensity": 12,
+        "range": 30,
+        "castShadows": false
+      },
+      "transform": {
+        "position": [
+          100,
+          5,
+          2
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "Mirror",
+      "primitive": "box",
+      "color": [
+        0.06,
+        0.06,
+        0.06
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.5,
+        "emissiveColor": [
+          1,
+          1,
+          1
+        ],
+        "emissiveIntensity": 1
+      },
+      "transform": {
+        "position": [
+          97,
+          1.2,
+          8
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1.6,
+          1.2,
+          0.1
+        ]
+      },
+      "materialTextureOverrides": [
+        {
+          "albedo": "rt:tv",
+          "emissive": "rt:tv"
+        }
+      ]
+    },
+    {
+      "name": "TVCam",
+      "transform": {
+        "position": [
+          100,
+          1.6,
+          -2
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "camera": {
+        "fovDegrees": 55,
+        "nearClip": 0.1,
+        "farClip": 200,
+        "isActive": false
+      },
+      "cameraRenderTarget": {
+        "name": "tv",
+        "width": 512,
+        "height": 384,
+        "enabled": true,
+        "everyNFrames": 1
+      }
+    },
+    {
+      "name": "TVCam2",
+      "transform": {
+        "position": [
+          106,
+          2,
+          6
+        ],
+        "rotation": [
+          0,
+          -90,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "camera": {
+        "fovDegrees": 55,
+        "nearClip": 0.1,
+        "farClip": 200,
+        "isActive": false
+      },
+      "cameraRenderTarget": {
+        "name": "tv2",
+        "width": 512,
+        "height": 384,
+        "enabled": true,
+        "everyNFrames": 1
+      }
+    },
+    {
+      "name": "TVCam3",
+      "transform": {
+        "position": [
+          94,
+          2,
+          6
+        ],
+        "rotation": [
+          0,
+          90,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "camera": {
+        "fovDegrees": 55,
+        "nearClip": 0.1,
+        "farClip": 200,
+        "isActive": false
+      },
+      "cameraRenderTarget": {
+        "name": "tv3",
+        "width": 512,
+        "height": 384,
+        "enabled": true,
+        "everyNFrames": 1
+      }
+    },
+    {
+      "name": "TVCam4",
+      "transform": {
+        "position": [
+          100,
+          9,
+          6
+        ],
+        "rotation": [
+          70,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "camera": {
+        "fovDegrees": 55,
+        "nearClip": 0.1,
+        "farClip": 200,
+        "isActive": false
+      },
+      "cameraRenderTarget": {
+        "name": "tv4",
+        "width": 512,
+        "height": 384,
+        "enabled": true,
+        "everyNFrames": 1
+      }
+    }
+  ]
+}

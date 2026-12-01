@@ -149,6 +149,19 @@ t.scale      -- Vec3
 | `:getFov()` | number | `Camera` コンポーネントの垂直 FOV（度）。持っていなければ 0 |
 | `:setFov(deg)` | — | 垂直 FOV を設定（5〜150 度にクランプ）。**★ズーム（構え / スコープ）は毎フレーム絶対値で書くこと**。描画は毎フレーム `CameraComponent.fovDegrees` から射影行列を作り直すので、`camera`（レンダラ側）へ書いても次のフレームで黙って戻る |
 
+#### カメラの出力先（レンダーターゲット）— `Camera` を持つエンティティ
+別のカメラの絵を毎フレームオフスクリーンに描き、メッシュの材質に貼る（テレビ / モニター / 監視カメラ）。
+材質側は `scene:setMaterialTexture(e, slot, "rt:<name>")`（下の Scene の表）かシーン JSON の `materialTextureOverrides`。
+JSON は `"cameraRenderTarget": {"name","width","height","enabled","everyNFrames"}`。詳細は [`AUTHORING.md` §6.3](AUTHORING.md)。
+
+| API | 戻り値 | 説明 |
+|---|---|---|
+| `:setRenderTarget(name, width?, height?, everyNFrames?)` | — | 出力先を名前付き RT にする（既定 512x384・毎フレーム。幅・高さは 8〜2048 に丸める）。`Camera` が無ければ警告して何もしない。同じ値なら何も作り直さない。同じ `name` のカメラが複数あれば先の 1 台だけが描く。**Play と配布ビルドだけ描く・同時に 8 本まで** |
+| `:setRenderTargetEnabled(enabled)` | — | 描画の停止 / 再開。止めても RT は残り、最後の絵が貼られ続ける |
+| `:setRenderTargetEvery(n)` | — | n フレームに 1 回だけ描く（1 = 毎フレーム。最大 3600） |
+| `:clearRenderTarget()` | — | 出力先を外して RT を解放（`rt:<name>` を貼った材質は黒になる） |
+| `:getRenderTarget()` | table \| nil | `{name, width, height, enabled, every, rendered, ready}`。`rendered` = これまでに描いた回数、`ready` = RT が確保できて材質から読める。出力先が無ければ nil |
+
 ### Light（`entity:light()` / `entity:addLight(kind)` / `scene:sun()`）
 `PointLight` / `DirectionalLight` / `SpotLight` を **1 個の型**にまとめたプロキシ。
 持っていない型のプロパティは「読むと既定値・書くと無視」なので、演出側で型分岐を書かなくていい。
@@ -213,6 +226,8 @@ lamp.range = 12
 | `:stopUiTweens(e)` | — | 進行中の tween を全打ち切り+視覚値リセット（DOTween の Kill 相当。連打対策） |
 | `:showUi(e)` | — | 表示して `UIAnimator` の出現アニメを最初から再生（無ければ visible=true のみ） |
 | `:hideUi(e)` | — | 出現アニメの逆再生で消す（子孫ごと。消えた後はクリック不可）。無アニメなら即非表示。戻すのは `showUi` |
+| `:setMaterialTexture(e, slot, path, submesh?)` | bool | メッシュの材質のテクスチャをインスタンス単位で差し替える（Inspector の D&D / MCP `set_texture` と同じ上書き）。`slot` = `"albedo"` / `"normal"` / `"metalRoughness"` / `"emissive"`。`path` = assets 相対 / **`"rt:<name>"`（カメラのレンダーターゲット。上の「カメラの出力先」）** / `""`（上書きを外す）。`submesh` 省略 = 全サブメッシュ。GPU 同期なし。MeshRenderer が無い・slot が不正なら false。**emissive は貼っただけでは光らない**（`emissiveIntensity` も上げる）。カスタムシェーダーの材質では `t0`=albedo / `t24`=emissive として読める |
+| `:getMaterialTexture(e, slot, submesh?)` | string | 上書き中のテクスチャパス（無ければ `""`。`submesh` 省略 = 0） |
 | `:setSpriteEffect(e, value)` | — | Sprite2D の effectValue（カスタムシェーダーへの汎用値）を変更。毎フレーム可 |
 | `:setSpriteAlpha(e, alpha)` | — | Sprite2D の不透明度(0..1)を変更。半透明演出用。毎フレーム可 |
 | `:setSpriteParams(e, x, y, z, w)` | — | Sprite2D の shaderParams（カスタムシェーダーへの汎用 float4、TEXCOORD2）を変更。毎フレーム可 |

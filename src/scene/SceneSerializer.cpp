@@ -473,6 +473,8 @@ static void RegisterCoreComponentSerializers()
         };
         R.Register(std::move(info));
     }
+    // カメラの出力先（レンダーターゲット）。CameraComponent とは別キーなので、使わないカメラの JSON は 1 バイトも変わらない。
+    R.Register(MakeReflectedInfo<CameraRenderTarget>("CameraRenderTarget", "cameraRenderTarget", true));
 
     // ---- 独自フォーマット型（配列直値/型付きマップ）は手書きを維持 ----
 

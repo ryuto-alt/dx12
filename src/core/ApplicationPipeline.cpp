@@ -1883,14 +1883,45 @@ u32 Application::EnsureMaterialOverrideSrv(entt::entity e, u32 submeshIndex, con
     const std::string& mrPath     = MeshRenderer::SafeGetOverride(renderer.overrideMetalRoughnessTexture, submeshIndex);
     const std::string& emisPath   = MeshRenderer::SafeGetOverride(renderer.overrideEmissiveTexture, submeshIndex);
 
-    const u64 key = (static_cast<u64>(e) << 16) | submeshIndex;
+    // "rt:<name>"（カメラのレンダーターゲット）を 1 つでも参照しているか。参照していれば
+    // CameraRenderTargetPool の構成（作成 / 大きさ変更 / 解放）が変わったときに SRV を張り直す。
+    const bool anyRt = camrt::ParseRef(albedoPath) || camrt::ParseRef(normalPath)
+                    || camrt::ParseRef(mrPath)     || camrt::ParseRef(emisPath);
+    const u32 rtVersion = (anyRt && m_camRt) ? m_camRt->Version() : 0u;
+    // いま描いている最中の RT を参照する材質（自分自身を映すカメラ）は別キー（bit 62）の「黒に差し替えた版」を使う。
+    bool selfRef = false;
+    if (anyRt && !m_camRtWriting.empty())
+    {
+        std::string n;
+        for (const std::string* p : {&albedoPath, &normalPath, &mrPath, &emisPath})
+            if (camrt::ParseRef(*p, &n) && n == m_camRtWriting) { selfRef = true; break; }
+    }
+
+    u64 key = (static_cast<u64>(e) << 16) | submeshIndex;
+    if (selfRef) key |= (1ull << 62);
     auto it = m_materialOverrideSrvCache.find(key);
     if (it != m_materialOverrideSrvCache.end() && it->second.blockStart != 0xFFFFFFFF
         && it->second.albedoPath == albedoPath && it->second.normalPath == normalPath
-        && it->second.mrPath == mrPath && it->second.emissivePath == emisPath)
+        && it->second.mrPath == mrPath && it->second.emissivePath == emisPath
+        && it->second.rtVersion == rtVersion)
     {
         return it->second.blockStart;
     }
+
+    // "rt:<name>" のスロットに入るレンダーターゲット（LDR 出力）。解決できなければ黒（電源が入っていないテレビ）。
+    struct RtBinding { ID3D12Resource* res = nullptr; };
+    auto resolveRt = [&](const std::string& p, RtBinding& out) -> bool {
+        std::string n;
+        if (!camrt::ParseRef(p, &n)) return false;
+        out.res = nullptr;
+        if (selfRef && n == m_camRtWriting) return true;   // 自己参照: 黒
+        if (m_camRt)
+            if (auto* s = m_camRt->Find(n); s && s->Ready()) out.res = s->ldr->GetResource();
+        return true;
+    };
+    RtBinding rtB[4];
+    const bool isRt[4] = { resolveRt(albedoPath, rtB[0]), resolveRt(normalPath, rtB[1]),
+                           resolveRt(mrPath, rtB[2]),     resolveRt(emisPath, rtB[3]) };
 
     // 上書き指定があればロードして使い、無ければ Material 既定→ResourceManager デフォルトの順に
     // フォールバック（ModelLoader が SRV ブロックを組む時と同じ解決順）。
@@ -1898,6 +1929,8 @@ u32 Application::EnsureMaterialOverrideSrv(entt::entity e, u32 submeshIndex, con
                        TextureUsage usage) -> Texture* {
         if (overridePath.empty())
             return fallback;
+        if (camrt::ParseRef(overridePath))   // rt:<name> は下で SRV を直接張る。ここでは黒の座席だけ置く
+            return m_resourceManager->GetDefaultBlackTexture();
         if (!dx12e::vfs::Exists(overridePath))  // pak/ディスク両対応(std::filesystem::exists は pak モードで常に false)
         {
             Logger::Warn("マテリアル上書きテクスチャが見つかりません: {}", overridePath);
@@ -1924,10 +1957,25 @@ u32 Application::EnsureMaterialOverrideSrv(entt::entity e, u32 submeshIndex, con
     if (entry.blockStart == 0xFFFFFFFF)
         entry.blockStart = m_srvHeap->AllocateBlock(kMaterialSrvBlockSize);
 
-    albedo->CreateSRV(*m_graphicsDevice, m_srvHeap->GetCpuHandle(entry.blockStart));
-    normal->CreateSRV(*m_graphicsDevice, m_srvHeap->GetCpuHandle(entry.blockStart + 1));
-    mr->CreateSRV(*m_graphicsDevice, m_srvHeap->GetCpuHandle(entry.blockStart + 2));
-    emis->CreateSRV(*m_graphicsDevice, m_srvHeap->GetCpuHandle(entry.blockStart + 3));
+    Texture* const texs[4] = { albedo, normal, mr, emis };
+    // albedo / emissive は sRGB として読む（LDR 出力はガンマ済み。通常のテクスチャと同じくシェーダーで線形になる）。法線 / MR は UNORM。
+    const DXGI_FORMAT rtSrvFmt[4] = { DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_UNORM,
+                                      DXGI_FORMAT_R8G8B8A8_UNORM,      DXGI_FORMAT_R8G8B8A8_UNORM_SRGB };
+    for (u32 si = 0; si < 4; ++si)
+    {
+        const D3D12_CPU_DESCRIPTOR_HANDLE dst = m_srvHeap->GetCpuHandle(entry.blockStart + si);
+        if (isRt[si] && rtB[si].res)
+        {
+            D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+            sd.Format                  = rtSrvFmt[si];
+            sd.ViewDimension           = D3D12_SRV_DIMENSION_TEXTURE2D;
+            sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            sd.Texture2D.MipLevels     = 1;
+            m_graphicsDevice->GetDevice()->CreateShaderResourceView(rtB[si].res, &sd, dst);
+        }
+        else
+            texs[si]->CreateSRV(*m_graphicsDevice, dst);   // rt: で RT が無い / 自己参照のときは黒テクスチャ
+    }
     m_resourceManager->GetDefaultBlackTexture()->CreateSRV(*m_graphicsDevice,
         m_srvHeap->GetCpuHandle(entry.blockStart + kMaterialHeightSrvOffset));   // 5 枚目(height)は黒で蓋
 
@@ -1935,6 +1983,7 @@ u32 Application::EnsureMaterialOverrideSrv(entt::entity e, u32 submeshIndex, con
     entry.normalPath = normalPath;
     entry.mrPath = mrPath;
     entry.emissivePath = emisPath;
+    entry.rtVersion = rtVersion;
     return entry.blockStart;
 }
 
