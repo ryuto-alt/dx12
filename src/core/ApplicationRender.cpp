@@ -6,6 +6,7 @@
 #include "core/SplitScreen.h"
 #include "renderer/ShadingV2Math.h"
 #include "renderer/EpicCsm.h"
+#include "renderer/EditorFillPost.h"
 #include "graphics/RenderBackendExt.h"
 #include "renderer/VelocityPolicy.h"
 #include "core/GameUiFont.h"
@@ -7386,6 +7387,11 @@ void Application::RenderPostChain(const PostChainInputs& in, ID3D12Resource*& ou
         PostProcessSettings ppApplied = m_scene->GetPostSettings();
         const bool isGameView = in.isGameView;
 
+        // 編集用の照らし込み（viewportFill）が ON のとき、エディタのシーンビューの描画用コピーだけ
+        // 周辺減光/グレイン等を外して露出を上げる。シーンの設定は書き換えない。Play 中・ゲームビュー・配布ランタイムは対象外。
+        if (m_engineMode == EngineMode::Editor && m_editorCtx && m_editorCtx->viewportFill > 0.0f && !isGameView)
+            ApplyEditorFillToPost(ppApplied, m_editorCtx->viewportFill);
+
         // ヒット時の画面インパクト（fx:pulse）: クロマ + 放射ブラーを瞬間的に上乗せ
         if (isGameView && m_particleSystem)
         {
@@ -7852,9 +7858,10 @@ void Application::FillSceneFrameConstants(FrameConstants& fc, const RenderFrameC
     fc.time = frame.totalTime;
     fc.lightColor = frame.lightColorF3;
     fc.ambientStrength = frame.lightAmbient;
-    // 編集用の照らし込み（F2 / 表示メニュー）。シーンの環境光へ「下限」として被せるだけなので、
-    // 元から明るいシーンでは何も起きない。★Editor モード限定＝ゲームの絵は絶対に変わらないし、
-    // DirectionalLight.ambient 自体は触っていないのでシーンにも保存されない。
+    // 編集用の照らし込み（Shift+F2 / 表示メニュー）。シーンの環境光へ「下限」として被せるだけなので、
+    // 元から明るいシーンでは何も起きない。加えて、エディタのシーンビューの描画だけ周辺減光/グレイン等を外して
+    // 露出を上げる（ポスト側。ApplyEditorFillToPost）。★Editor モード限定＝ゲームの絵は絶対に変わらないし、
+    // DirectionalLight.ambient もポスト設定自体も触っていないのでシーンにも保存されない。
     if (m_engineMode == EngineMode::Editor && m_editorCtx && m_editorCtx->viewportFill > 0.0f)
         fc.ambientStrength = (std::max)(fc.ambientStrength, m_editorCtx->viewportFill);
     // CSM: カスケード行列（HLSL は列優先 mul(row,mat) なので転置して格納）

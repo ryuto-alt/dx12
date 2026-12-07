@@ -1691,6 +1691,19 @@ if(TARGET Renderer)
     add_test(NAME LightMathTests COMMAND LightMathTests)
 endif()
 
+# renderer/EditorFillPost.h（編集用の照らし込み時の、エディタ表示だけのポスト補正）のテスト。ヘッダオンリー。
+if(TARGET Renderer)
+    find_package(directxmath CONFIG REQUIRED)
+    add_executable(EditorFillPostTests editor_fill_post_test.cpp)
+    target_include_directories(EditorFillPostTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(EditorFillPostTests PRIVATE Microsoft::DirectXMath)
+    if(MSVC)
+        target_compile_options(EditorFillPostTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(EditorFillPostTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME EditorFillPostTests COMMAND EditorFillPostTests)
+endif()
+
 # renderer/SplitScreenLayout.h（画面分割の矩形計算）のテスト。ヘッダオンリー。
 if(TARGET Renderer)
     add_executable(SplitScreenLayoutTests split_screen_layout_test.cpp)

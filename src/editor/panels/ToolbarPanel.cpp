@@ -342,7 +342,7 @@ void ToolbarPanel::Render(bool isPlaying,
                     ui::SliderFloat("##viewportFill", &ctx.viewportFill, 0.02f, 1.0f, "%.2f");
                 }
                 if (ImGui::IsItemHovered() || ImGui::IsItemActive())
-                    ImGui::SetTooltip("暗いシーンを編集するための光。シーンには保存されず、Play 中は効かない。");
+                    ImGui::SetTooltip("環境光の下限を上げ、エディタ表示だけ周辺減光やグレイン等を外して露出を上げる。シーンには保存されず、Play 中は効かない。");
             }
             ImGui::Separator();
             DrawToolWindowItems(ctx, tools::MenuHome::View, /*allHomes=*/false);

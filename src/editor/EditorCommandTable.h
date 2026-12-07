@@ -90,7 +90,7 @@ inline constexpr Def kCommands[] = {
     {"view.gizmoRotate", "回転ギズモ",                       "Rotate Gizmo",      "表示",     "E",            "", "ギズモ: 回転",                         Scope::Editor, KeyMode::Typing},
     {"view.gizmoScale",  "拡大縮小ギズモ",                   "Scale Gizmo",       "表示",     "R",            "", "ギズモ: 拡大縮小",                     Scope::Editor, KeyMode::Typing},
     {"view.gizmoSpace",  "ローカル / ワールド空間を切り替え", "Local World Space", "表示",     "T",            "", "ギズモの空間を切り替え",               Scope::Editor, KeyMode::Typing},
-    {"view.fill",        "編集用の照らし込み",               "Viewport Fill Light", "表示",   "Shift+F2",     "", "暗いシーンを見るための光（ゲームには影響なし）", Scope::Editor, KeyMode::Typing},
+    {"view.fill",        "編集用の照らし込み",               "Viewport Fill Light", "表示",   "Shift+F2",     "", "環境光の下限＋エディタ表示だけ減光/グレイン等を外し露出を上げる（保存されず Play 中は無効）", Scope::Editor, KeyMode::Typing},
     {"view.flyMode",     "キーボードフライの切り替え",       "Keyboard Fly",      "表示",     "Grave",        "", "` キーでキーボードフライ（WASD / Q E / 矢印）", Scope::Editor, KeyMode::Typing},
     // ==== lane-C begin ====
     // ==== lane-C end ====
