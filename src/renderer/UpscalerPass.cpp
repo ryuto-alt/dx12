@@ -42,8 +42,17 @@ void UpscalerPass::Initialize(GraphicsDevice& device, DescriptorHeap* srvHeap, c
     m_shaderDir = shaderDir;
     CreateRootSignature(device);
     RecreatePipelines(device);
-    if (!m_dlss.Initialize(device.GetDevice(), ngxDataDir))
-        Logger::Info("DLSS: 使えない（{}）。アップスケーラに dlss を選んでも TAA で描く", m_dlss.Reason());
+    m_ngxDataDir   = ngxDataDir;
+    m_dlssInitDone = false;   // NGX は最初に DlssAvailable() などで尋ねられたときに初期化する（EnsureDlssInit）
+}
+
+void UpscalerPass::EnsureDlssInit() const
+{
+    if (m_dlssInitDone || !m_device) return;
+    auto* self = const_cast<UpscalerPass*>(this);
+    self->m_dlssInitDone = true;
+    if (!self->m_dlss.Initialize(m_device->GetDevice(), m_ngxDataDir))
+        Logger::Info("DLSS: 使えない（{}）。アップスケーラに dlss を選んでも TAA で描く", self->m_dlss.Reason());
 }
 
 void UpscalerPass::Shutdown()

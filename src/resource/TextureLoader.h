@@ -75,6 +75,11 @@ public:
     // metalRoughness テクスチャの代表値（G=roughness / B=metallic）。求められなければ false。GPU 不要の純関数。
     static bool AverageGB(const DirectX::ScratchImage& image, float& outG, float& outB);
 
+    // 起動時の先読み用（裏のスレッドから呼んでよい。GPU 不要）: BC 圧縮済みの DDS の解析（透明の有無・G/B 平均）を先に済ませて
+    // メモリへ置く。LoadFromMemory が同じ中身を読んだとき、同じ値をそのまま使う（結果は本体が求めるものと同一）。形が合わなければ何もしない。
+    static void PrefetchAnalysis(const uint8_t* data, size_t size);
+    static void ClearPrefetchedAnalysis();   // 先読みの解析を捨てる（読み込みが終わったあと）
+
     static bool IsCompressibleSize(size_t width, size_t height, size_t arraySize, size_t depth);
 
     // 長辺を maxDim に収めるサイズを縦横比を保って求める純関数。

@@ -42,10 +42,12 @@ public:
     // ApplyRenderResolution から（WaitIdle 済み）。DLSS の機能・履歴も捨てる。
     void Resize(u32 renderW, u32 renderH, u32 outW, u32 outH);
 
-    bool DlssAvailable() const { return m_dlss.Available(); }
-    const std::string& DlssReason() const { return m_dlss.Reason(); }
-    DlssBackend& Dlss() { return m_dlss; }
-    const DlssBackend& Dlss() const { return m_dlss; }
+    // NGX の初期化は重い（実測 1.5〜1.7 秒）ので、起動時には行わず、最初に DLSS の可否を尋ねられたときに行う。
+    // DLSS を選んでいないシーン（DlssWanted が先に false を返す）は、NGX を一度も初期化しない。
+    bool DlssAvailable() const { EnsureDlssInit(); return m_dlss.Available(); }
+    const std::string& DlssReason() const { EnsureDlssInit(); return m_dlss.Reason(); }
+    DlssBackend& Dlss() { EnsureDlssInit(); return m_dlss; }
+    const DlssBackend& Dlss() const { EnsureDlssInit(); return m_dlss; }
 
     // 品質モードから内部解像度（NGX の推奨値。取れなければ公称倍率）。
     void DlssRenderSize(u32 outW, u32 outH, upscale::DlssQuality q, u32& rw, u32& rh) { m_dlss.RenderSize(outW, outH, q, rw, rh); }
@@ -98,6 +100,9 @@ public:
 private:
     void CreateRootSignature(GraphicsDevice& device);
     bool EnsureResources();
+    void EnsureDlssInit() const;   // 初回だけ NGX を初期化する（const の問い合わせ口から呼ぶので内部で const_cast）
+    bool            m_dlssInitDone = false;
+    std::wstring    m_ngxDataDir;
 
     GraphicsDevice* m_device  = nullptr;
     DescriptorHeap* m_srvHeap = nullptr;

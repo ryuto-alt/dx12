@@ -156,13 +156,15 @@ void Application::RecreateForwardPsos()
            .SetCullMode(D3D12_CULL_MODE_NONE);  // 両面描画（片面メッシュ対応）
 
     if (!m_pipelineState) m_pipelineState = std::make_unique<PipelineState>();
-    m_pipelineState->Initialize(*m_graphicsDevice, builder);
+    // 起動時間: 独立した PSO は PipelineStateBatch でまとめて並列に作る（キャッシュが無い初回は 1 本 0.8 秒前後かかるため）。
+    PipelineStateBatch psoBatch;
+    psoBatch.Add(*m_pipelineState, builder);
 
     // 深度プリパス併用(SSAO)時専用の LESS_EQUAL バリアント。プリパスが書いた深度を
     // forward で再利用するため、同一深度を通す必要がある（通常経路の z-fight 解決は変えない）。
     builder.SetDepthFunc(D3D12_COMPARISON_FUNC_LESS_EQUAL);
     if (!m_pipelineStateLEqual) m_pipelineStateLEqual = std::make_unique<PipelineState>();
-    m_pipelineStateLEqual->Initialize(*m_graphicsDevice, builder);
+    psoBatch.Add(*m_pipelineStateLEqual, builder);
 
     // 自動インスタンシング版（VS だけ差し替え、slot1 に per-instance world を足す）。
     // LESS / LESS_EQUAL の 2 種を通常版と対にして作る。
@@ -180,11 +182,11 @@ void Application::RecreateForwardPsos()
               .SetDepthEnabled(true)
               .SetCullMode(D3D12_CULL_MODE_NONE);
             if (!m_pipelineStateInst) m_pipelineStateInst = std::make_unique<PipelineState>();
-            m_pipelineStateInst->Initialize(*m_graphicsDevice, ib);
+            psoBatch.Add(*m_pipelineStateInst, ib);
 
             ib.SetDepthFunc(D3D12_COMPARISON_FUNC_LESS_EQUAL);
             if (!m_pipelineStateInstLEqual) m_pipelineStateInstLEqual = std::make_unique<PipelineState>();
-            m_pipelineStateInstLEqual->Initialize(*m_graphicsDevice, ib);
+            psoBatch.Add(*m_pipelineStateInstLEqual, ib);
         }
     }
 
@@ -205,11 +207,11 @@ void Application::RecreateForwardPsos()
               .SetDepthEnabled(true)
               .SetCullMode(D3D12_CULL_MODE_NONE);
             if (!m_pipelineStateMask) m_pipelineStateMask = std::make_unique<PipelineState>();
-            m_pipelineStateMask->Initialize(*m_graphicsDevice, mb);
+            psoBatch.Add(*m_pipelineStateMask, mb);
 
             mb.SetDepthFunc(D3D12_COMPARISON_FUNC_LESS_EQUAL);
             if (!m_pipelineStateMaskLEqual) m_pipelineStateMaskLEqual = std::make_unique<PipelineState>();
-            m_pipelineStateMaskLEqual->Initialize(*m_graphicsDevice, mb);
+            psoBatch.Add(*m_pipelineStateMaskLEqual, mb);
 
             auto vsInstM = ShaderCompiler::LoadFromFile(PathResolver::ShaderDirW() + L"ForwardInstanced_VS.cso");
             if (vsInstM.GetSize() > 0)
@@ -224,11 +226,11 @@ void Application::RecreateForwardPsos()
                   .SetDepthEnabled(true)
                   .SetCullMode(D3D12_CULL_MODE_NONE);
                 if (!m_pipelineStateInstMask) m_pipelineStateInstMask = std::make_unique<PipelineState>();
-                m_pipelineStateInstMask->Initialize(*m_graphicsDevice, ib);
+                psoBatch.Add(*m_pipelineStateInstMask, ib);
 
                 ib.SetDepthFunc(D3D12_COMPARISON_FUNC_LESS_EQUAL);
                 if (!m_pipelineStateInstMaskLEqual) m_pipelineStateInstMaskLEqual = std::make_unique<PipelineState>();
-                m_pipelineStateInstMaskLEqual->Initialize(*m_graphicsDevice, ib);
+                psoBatch.Add(*m_pipelineStateInstMaskLEqual, ib);
             }
         }
         else
@@ -252,7 +254,7 @@ void Application::RecreateForwardPsos()
           .SetAlphaBlendEnabled(true)
           .SetCullMode(D3D12_CULL_MODE_NONE);
         if (!m_pipelineStateBlend) m_pipelineStateBlend = std::make_unique<PipelineState>();
-        m_pipelineStateBlend->Initialize(*m_graphicsDevice, bb);
+        psoBatch.Add(*m_pipelineStateBlend, bb);
     }
 
     // サムネイル描画用バリアント。ModelThumbnailRenderer の RT は R8G8B8A8 で
@@ -263,7 +265,8 @@ void Application::RecreateForwardPsos()
     builder.SetRenderTargetFormat(DXGI_FORMAT_R8G8B8A8_UNORM);
     builder.SetPixelShader(psLdr.GetData(), psLdr.GetSize());
     if (!m_pipelineStateThumb) m_pipelineStateThumb = std::make_unique<PipelineState>();
-    m_pipelineStateThumb->Initialize(*m_graphicsDevice, builder);
+    psoBatch.Add(*m_pipelineStateThumb, builder);
+    psoBatch.Run(*m_graphicsDevice);
 
     // V2 の .cso から作れた PSO の数（通常 5 本 = 通常 / LEqual / インスタンス 2 / BLEND、MASK 4 本）。MCP の get_shading が読む。
     auto cnt = [](const std::unique_ptr<PipelineState>& p) { return (p && p->Get()) ? 1 : 0; };
@@ -294,12 +297,13 @@ void Application::RecreateSkinnedPsos()
            .SetCullMode(D3D12_CULL_MODE_NONE);
 
     if (!m_skinnedPipelineState) m_skinnedPipelineState = std::make_unique<PipelineState>();
-    m_skinnedPipelineState->Initialize(*m_graphicsDevice, builder);
+    PipelineStateBatch psoBatch;   // 独立した PSO は並列に作る（起動時間。RecreateForwardPsos と同じ）
+    psoBatch.Add(*m_skinnedPipelineState, builder);
 
     // 深度プリパス併用(SSAO)時専用の LESS_EQUAL バリアント。
     builder.SetDepthFunc(D3D12_COMPARISON_FUNC_LESS_EQUAL);
     if (!m_skinnedPipelineStateLEqual) m_skinnedPipelineStateLEqual = std::make_unique<PipelineState>();
-    m_skinnedPipelineStateLEqual->Initialize(*m_graphicsDevice, builder);
+    psoBatch.Add(*m_skinnedPipelineStateLEqual, builder);
 
     // MASK（髪・まつ毛・葉を持つキャラ）。PS だけ差し替える。
     {
@@ -316,10 +320,10 @@ void Application::RecreateSkinnedPsos()
               .SetDepthEnabled(true)
               .SetCullMode(D3D12_CULL_MODE_NONE);
             if (!m_skinnedPipelineStateMask) m_skinnedPipelineStateMask = std::make_unique<PipelineState>();
-            m_skinnedPipelineStateMask->Initialize(*m_graphicsDevice, mb);
+            psoBatch.Add(*m_skinnedPipelineStateMask, mb);
             mb.SetDepthFunc(D3D12_COMPARISON_FUNC_LESS_EQUAL);
             if (!m_skinnedPipelineStateMaskLEqual) m_skinnedPipelineStateMaskLEqual = std::make_unique<PipelineState>();
-            m_skinnedPipelineStateMaskLEqual->Initialize(*m_graphicsDevice, mb);
+            psoBatch.Add(*m_skinnedPipelineStateMaskLEqual, mb);
         }
     }
     // BLEND
@@ -336,8 +340,9 @@ void Application::RecreateSkinnedPsos()
           .SetAlphaBlendEnabled(true)
           .SetCullMode(D3D12_CULL_MODE_NONE);
         if (!m_skinnedPipelineStateBlend) m_skinnedPipelineStateBlend = std::make_unique<PipelineState>();
-        m_skinnedPipelineStateBlend->Initialize(*m_graphicsDevice, bb);
+        psoBatch.Add(*m_skinnedPipelineStateBlend, bb);
     }
+    psoBatch.Run(*m_graphicsDevice);
 
     auto cnt = [](const std::unique_ptr<PipelineState>& p) { return (p && p->Get()) ? 1 : 0; };
     s_v2PsoCount[1] = (v2Ps ? cnt(m_skinnedPipelineState) + cnt(m_skinnedPipelineStateLEqual) + cnt(m_skinnedPipelineStateBlend) : 0)
@@ -399,12 +404,14 @@ void Application::RecreateTerrainPsos()
            .SetCullMode(D3D12_CULL_MODE_NONE);
 
     if (!m_terrainPipelineState) m_terrainPipelineState = std::make_unique<PipelineState>();
-    m_terrainPipelineState->Initialize(*m_graphicsDevice, builder);
+    PipelineStateBatch psoBatch;
+    psoBatch.Add(*m_terrainPipelineState, builder);
 
     // 深度プリパス併用時の LESS_EQUAL バリアント（地形は不透明なのでプリパスに乗る）。
     builder.SetDepthFunc(D3D12_COMPARISON_FUNC_LESS_EQUAL);
     if (!m_terrainPipelineStateLEqual) m_terrainPipelineStateLEqual = std::make_unique<PipelineState>();
-    m_terrainPipelineStateLEqual->Initialize(*m_graphicsDevice, builder);
+    psoBatch.Add(*m_terrainPipelineStateLEqual, builder);
+    psoBatch.Run(*m_graphicsDevice);
 
     s_v2PsoCount[2] = v2Ps ? ((m_terrainPipelineState->Get() ? 1 : 0) + (m_terrainPipelineStateLEqual->Get() ? 1 : 0)) : 0;
     s_v2Degraded[2] = v2 && !v2Ps;

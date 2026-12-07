@@ -11,6 +11,9 @@
 #include <optional>
 #include <fstream>
 #include <cctype>
+#include <atomic>
+#include <mutex>
+#include <unordered_map>
 
 namespace dx12e::vfs
 {
@@ -182,10 +185,79 @@ bool InGameMode()
     return g_pak.has_value();
 }
 
+namespace
+{
+// 起動時の先読みキャッシュ（ゲームモードだけ。resource/AssetPrefetch が裏のスレッドで pak を読んで入れ、
+// ReadAsset が 1 度だけ引き取る。引き取られなかった分は PrefetchClear で捨てる）。
+std::mutex                                        g_prefMutex;
+struct PrefEntry { std::vector<uint8_t> bytes; int uses = 1; };
+std::unordered_map<std::string, PrefEntry>        g_prefMap;
+std::atomic<size_t>                               g_prefCount{0};   // ミスのときに mutex を取らないための目安
+std::atomic<size_t>                               g_prefBytes{0};
+std::string PrefetchKey(const std::string& rel) { return CollapseDots(ToLowerSlash(rel)); }
+}
+
+void PrefetchPut(const std::string& relPath, std::vector<uint8_t>&& bytes, int uses)
+{
+    if (bytes.empty()) return;
+    const size_t n = bytes.size();
+    std::lock_guard<std::mutex> lk(g_prefMutex);
+    auto [it, inserted] = g_prefMap.emplace(PrefetchKey(relPath), PrefEntry{});
+    if (inserted)
+    {
+        it->second.bytes = std::move(bytes);
+        it->second.uses  = uses < 1 ? 1 : uses;
+        g_prefCount.fetch_add(1);
+        g_prefBytes.fetch_add(n);
+    }
+}
+
+bool PrefetchContains(const std::string& relPath)
+{
+    if (g_prefCount.load() == 0) return false;
+    std::lock_guard<std::mutex> lk(g_prefMutex);
+    return g_prefMap.find(PrefetchKey(relPath)) != g_prefMap.end();
+}
+
+size_t PrefetchBytes() { return g_prefBytes.load(); }
+
+void PrefetchClear()
+{
+    std::lock_guard<std::mutex> lk(g_prefMutex);
+    g_prefMap.clear();
+    g_prefCount.store(0);
+    g_prefBytes.store(0);
+}
+
+std::vector<uint8_t> ReadAssetNoPrefetch(const std::string& relPath)
+{
+    std::vector<uint8_t> out;
+    if (g_pak && g_pak->Read(relPath, out)) return out;
+    return {};
+}
+
 std::vector<uint8_t> ReadAsset(const std::string& relPath)
 {
     if (g_pak)
     {
+        if (g_prefCount.load() != 0)
+        {
+            std::lock_guard<std::mutex> lk(g_prefMutex);
+            auto it = g_prefMap.find(PrefetchKey(relPath));
+            if (it != g_prefMap.end())
+            {
+                if (it->second.uses > 1)
+                {
+                    --it->second.uses;
+                    return it->second.bytes;   // まだ読まれる予定がある: 写しを返す
+                }
+                std::vector<uint8_t> out = std::move(it->second.bytes);
+                g_prefBytes.fetch_sub(out.size());
+                g_prefMap.erase(it);
+                g_prefCount.fetch_sub(1);
+                return out;
+            }
+        }
         std::vector<uint8_t> out;
         if (g_pak->Read(relPath, out))
             return out;

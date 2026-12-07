@@ -3,6 +3,12 @@
 #include "core/Assert.h"
 #include "core/Logger.h"
 
+#include <algorithm>
+#include <atomic>
+#include <exception>
+#include <mutex>
+#include <thread>
+
 namespace dx12e
 {
 
@@ -197,6 +203,49 @@ Microsoft::WRL::ComPtr<ID3D12PipelineState> PipelineStateBuilder::Build(Graphics
 void PipelineState::Initialize(GraphicsDevice& device, PipelineStateBuilder& builder)
 {
     m_pso = builder.Build(device);
+}
+
+// ===========================================================================
+// PipelineStateBatch
+// ===========================================================================
+void PipelineStateBatch::Add(PipelineState& dst, const PipelineStateBuilder& builder)
+{
+    m_jobs.push_back(Job{ &dst, builder, {}, {} });
+    Job& j = m_jobs.back();
+    auto own = [](D3D12_SHADER_BYTECODE& bc, std::vector<uint8_t>& store) {
+        if (!bc.pShaderBytecode || bc.BytecodeLength == 0) return;
+        const auto* p = static_cast<const uint8_t*>(bc.pShaderBytecode);
+        store.assign(p, p + bc.BytecodeLength);
+        bc.pShaderBytecode = store.data();
+    };
+    own(j.builder.m_desc.VS, j.vs);
+    own(j.builder.m_desc.PS, j.ps);
+    // 他のステージ（GS / DS / HS）はこのエンジンの PSO には使っていない。使うなら呼び出し側が生かしておくこと。
+}
+
+void PipelineStateBatch::Run(GraphicsDevice& device)
+{
+    if (m_jobs.empty()) return;
+    std::atomic<size_t> next{0};
+    std::mutex errMutex;
+    std::exception_ptr firstError;
+    auto work = [&] {
+        for (;;)
+        {
+            const size_t i = next.fetch_add(1);
+            if (i >= m_jobs.size()) return;
+            try { m_jobs[i].dst->Set(m_jobs[i].builder.Build(device)); }
+            catch (...) { std::lock_guard<std::mutex> lk(errMutex); if (!firstError) firstError = std::current_exception(); }
+        }
+    };
+    const size_t hc = std::max<size_t>(2, std::thread::hardware_concurrency());
+    const size_t n  = std::min<size_t>({ m_jobs.size(), hc > 2 ? hc - 2 : size_t{2}, size_t{8} });
+    std::vector<std::thread> ths;
+    for (size_t t = 1; t < n; ++t) ths.emplace_back(work);
+    work();   // 呼んだスレッドも 1 本として働く
+    for (auto& t : ths) t.join();
+    m_jobs.clear();
+    if (firstError) std::rethrow_exception(firstError);
 }
 
 } // namespace dx12e

@@ -18,6 +18,7 @@ namespace dx12e
 
 class GraphicsDevice;
 class ResourceManager;
+namespace prefetch { struct ImportedScene; }
 
 struct ModelData
 {
@@ -143,6 +144,10 @@ public:
                                    bool countOnly = false);
     // LoadFromFile が Assimp に渡す後処理フラグ（import 設定込み）。解析キャッシュの鍵にもなる。
     static unsigned int LoadFlags(const ModelImportOptions& opts);
+
+    // 起動の先読み（resource/AssetPrefetch）用: LoadFromFile の先頭と同じ手順（import.json → 後処理フラグ → 解析キャッシュ or ReadFile）で
+    // Assimp の解析だけを済ませて out に渡す（GPU には触らない。裏のスレッドから呼んでよい）。LoadFromFile が同じフラグで引き継ぐ。
+    static bool PrefetchImport(const std::filesystem::path& filePath, prefetch::ImportedScene& out);
 
     // glTF の occlusionTexture をマテリアルごとに調べる（LoadFromFile と同じ判定）。読めなければ空。
     static std::vector<OcclusionProbe> ProbeOcclusion(const std::filesystem::path& filePath);

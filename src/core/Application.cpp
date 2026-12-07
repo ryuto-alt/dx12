@@ -6,6 +6,8 @@
 #include "core/ApplicationInternal.h"
 #include "renderer/FrameConstants.h"
 #include "core/SplashScreen.h"   // 直接 include（ApplicationInternal.h 経由に頼らない。W05-01）
+#include "core/LoadProfile.h"    // 開始シーンの読み込み内訳
+#include "core/LoadMark.h"       // 起動中の読み込み表示（GDI の小さな点）
 #include "core/Updater.h"        // FlushPendingLog（Logger 前の更新確認ログの書き出し）
 #include "ecs/ParticleOneShot.h"   // ワンショットの寿命・再生（W1-A12）
 #include "core/AtomicFileJson.h"
@@ -285,6 +287,12 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
         else if (w > 0 && h > 0)
             m_window->SetClientSize(w, h);
     }
+
+    // 配布ゲーム: 初期化の数秒のあいだ窓が空のままにならないよう、黒地に小さな点の読み込み表示を出す（core/LoadMark.h）。
+    // 最初のフレームを Present した直後（Run のループ）に消す。ビルド（--build）・エディタ・排他フルスクリーンでは出さない。
+    if (gameMode && !buildMode && m_window->GetHwnd()
+        && static_cast<int>(PersistGet("video_mode", 0)) != static_cast<int>(WindowMode::Fullscreen))
+        loadmark::Start(m_window->GetHwnd());
 
     // グラフィックスデバイス初期化
     SplashScreen::SetStage(splash::Stage::Graphics);
@@ -596,6 +604,8 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
                             m_editorCtx->currentScenePath = startScene;
                             m_currentSceneRel = bc.startScene;
                             Logger::Info("Loaded start scene from manifest: {}", bc.startScene);
+                            if (const std::string prof = loadprof::TakeSummary(); !prof.empty())
+                                Logger::Info("Start scene load breakdown (summed over threads): {}", prof);
                         }
                     }
                 }
@@ -1969,6 +1979,7 @@ void Application::Run()
             if (gvOverride) SyncActiveCameraToGlobal();   // Update の後に上書き(編集カメラ操作に勝つ)
             ApplyPerceptionCamera();                      // dx12_perceive の視点（要求中だけ。同じ理由で Update の後）
             Render();
+            loadmark::Stop();                             // 起動中の読み込み表示は最初のフレームを Present した直後に消す（止まっていれば何もしない）
             // 検証用フック: 環境変数 DX12E_GAME_SHOT=<png> を付けて起動した配布ゲームが、
             //   DX12E_GAME_SHOT_SEC（既定 20）秒後に最初のシーン画像を書いて終了する。
             //   MCP を持たない配布ゲームを「前面に出さず・OS の入力に触れず」にエディタと見比べるための入口
