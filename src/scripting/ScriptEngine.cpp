@@ -1870,6 +1870,13 @@ void ScriptEngine::RegisterBindings()
             if (m_displayCb.getResolution) m_displayCb.getResolution(w, h);
             return { w, h };
         });
+        // 描画の内部解像度（表示の何倍か。0.25〜1.0。保存しない）。次フレームの先頭で RT を作り直す（時間履歴は捨てる）ので、頻繁には変えないこと。
+        display.set_function("setRenderScale", [this](sol::object, float s) {
+            if (m_displayCb.setRenderScale) m_displayCb.setRenderScale(s);
+        });
+        display.set_function("getRenderScale", [this](sol::object) -> float {
+            return m_displayCb.getRenderScale ? m_displayCb.getRenderScale() : 1.0f;
+        });
         display.set_function("getResolutions", [this](sol::object, sol::this_state ts) -> sol::table {
             sol::state_view sv(ts);
             sol::table list = sv.create_table();

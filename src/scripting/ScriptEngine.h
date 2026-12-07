@@ -240,6 +240,8 @@ public:
         std::function<void(int, int)>                    setResolution;
         std::function<void(int&, int&)>                  getResolution;
         std::function<std::vector<std::pair<int, int>>()> getResolutions;
+        std::function<void(float)>                       setRenderScale;   // 0.25..1.0。settings.json へは保存しない（ゲーム側が画面ごとに切り替える用）
+        std::function<float()>                           getRenderScale;
     };
     void SetDisplayCallbacks(DisplayCallbacks cb) { m_displayCb = std::move(cb); }
 

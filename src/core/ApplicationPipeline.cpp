@@ -919,7 +919,15 @@ void Application::UpdateRenderResolution()
     if (m_viewSizeW > 0 && m_viewSizeH > 0)
     {
         if (DlssWanted()) ComputeRenderSizes(m_viewSizeW, m_viewSizeH, want, wantH, postW, postH);
-        else { want = m_viewSizeW; wantH = m_viewSizeH; postW = want; postH = wantH; }
+        else
+        {
+            // 固定の描画解像度にも render_scale を掛ける（既定 1.0 では従来どおり）。表示は uber パスが矩形へ拡大する。
+            const f32 s = std::clamp(m_renderScale, 0.25f, 1.0f);
+            want  = (std::max)(16u, static_cast<u32>(std::lround(static_cast<double>(m_viewSizeW) * s)));
+            wantH = (std::max)(16u, static_cast<u32>(std::lround(static_cast<double>(m_viewSizeH) * s)));
+            if (s >= 1.0f) { want = m_viewSizeW; wantH = m_viewSizeH; }
+            postW = want; postH = wantH;
+        }
     }
 
     // ★Q2: screenshot_final {width,height} / --size のオフスクリーン撮影中は、表示矩形と無関係にその解像度へ即時に切り替える。
@@ -930,6 +938,11 @@ void Application::UpdateRenderResolution()
         m_offscreenWasActive = true;
         u32 ow = m_mcpFinalShot.offW, oh = m_mcpFinalShot.offH, opw = ow, oph = oh;
         if (DlssWanted()) ComputeRenderSizes(m_mcpFinalShot.offW, m_mcpFinalShot.offH, ow, oh, opw, oph);
+        else if (m_renderScale < 1.0f)
+        {
+            // 撮影も実プレイと同じ内部解像度（撮影解像度 × render_scale）で描く。uber パスが撮影解像度の出力へ拡大する。
+            ComputeRenderSizes(m_mcpFinalShot.offW, m_mcpFinalShot.offH, ow, oh, opw, oph);
+        }
         if (m_renderW != ow || m_renderH != oh || m_postW != opw || m_postH != oph)
         {
             try { ApplyRenderResolution(ow, oh, opw, oph); }

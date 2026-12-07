@@ -138,7 +138,12 @@ void Application::ServiceOffscreenShot()
     if (!fs.offApplied)
     {
         // ★比べるのはポスト解像度（= 出力）。DLSS の間は内部解像度が品質モードで小さくなる。
-        if (m_postW != fs.offW || m_postH != fs.offH) return;   // まだ切り替わっていない
+        //   render_scale < 1（DLSS でない）のときは UpdateRenderResolution が 撮影解像度 × render_scale へ切り替えるので、期待値も同じ式で出す。
+        {
+            u32 ow = fs.offW, oh = fs.offH, opw = fs.offW, oph = fs.offH;
+            if (DlssWanted() || m_renderScale < 1.0f) ComputeRenderSizes(fs.offW, fs.offH, ow, oh, opw, oph);
+            if (m_postW != opw || m_postH != oph) return;   // まだ切り替わっていない
+        }
 
         // 出力先（LDR。バックバッファと同じ形式）を用意する
         try

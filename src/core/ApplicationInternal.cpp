@@ -821,6 +821,7 @@ nlohmann::json McpLuaApi()
         "setVSync(b) / getVSync() -> bool",
         "setFpsLimit(n) / getFpsLimit() -> int  (0=無制限)",
         "setWindowMode(\"windowed\"|\"borderless\"|\"fullscreen\") / getWindowMode() -> string",
+        "setRenderScale(s) / getRenderScale() -> float  (内部の描画解像度の倍率 0.25..1.0。保存しない。変えると RT を作り直す＝頻繁に変えない。view-size・撮影の解像度にも掛かる)",
         "setResolution(w,h) / getResolution() -> w,h  (2値を返す)",
         "getResolutions() -> { {w=,h=}, ... }  (選べる解像度の一覧。設定画面のドロップダウン用)",
         "★set 系は即適用＋ settings.json へ保存され、ゲーム起動時に自動で復元される",
