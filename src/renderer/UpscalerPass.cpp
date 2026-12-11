@@ -43,7 +43,10 @@ void UpscalerPass::Initialize(GraphicsDevice& device, DescriptorHeap* srvHeap, c
     CreateRootSignature(device);
     RecreatePipelines(device);
     m_ngxDataDir   = ngxDataDir;
-    m_dlssInitDone = false;   // NGX は最初に DlssAvailable() などで尋ねられたときに初期化する（EnsureDlssInit）
+    m_dlssInitDone = false;
+    // NGX は描画の前（ここ）で初期化する。遅延させて描画の途中（品質プリセットの DlssAvailable() 問い合わせ）で
+    // 初期化すると、GPU が TDR ハング（0x887A0006）する環境があった（MidnightLive の起動で再現）。
+    EnsureDlssInit();
 }
 
 void UpscalerPass::EnsureDlssInit() const
