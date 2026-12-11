@@ -11,6 +11,7 @@
 //   順番 … 「カメラからライトの球の表面までの距離」（球の内側なら 0）の昇順。同じなら明るさの降順。
 //          それでも同じなら添字の昇順（決定的）。
 //   超過 … 先頭 maxOut 灯だけ残す。
+//   （選ばれなかった灯数は呼び出し側が outCandidates - 戻り値 で得て、警告に使う）
 //   出力 … 選ばれた添字を【添字の昇順】で返す（灯数が少ないときは元の配列順 = 従来の総当たりと同じ加算順）。
 
 #include "core/Types.h"
@@ -72,8 +73,9 @@ inline bool SphereIntersectsFrustum(const Frustum& f, float x, float y, float z,
 
 // 選んだ灯数を返す。out には添字（昇順）を maxOut 個まで書く。
 inline u32 SelectFallbackLights(const LightSphere* lights, u32 count, const Frustum& frustum,
-                                const float camPos[3], u32 maxOut, u32* out)
+                                const float camPos[3], u32 maxOut, u32* out, u32* outCandidates = nullptr)
 {
+    // outCandidates: 視錐台と交わった灯数（maxOut で切る前）。「何灯中何灯を捨てたか」の警告に使う。
     struct Cand { float dist; float bright; u32 index; };
     std::vector<Cand> cands;
     cands.reserve(count);
@@ -86,6 +88,7 @@ inline u32 SelectFallbackLights(const LightSphere* lights, u32 count, const Frus
         const float d  = std::sqrt(dx * dx + dy * dy + dz * dz) - l.range;
         cands.push_back({(std::max)(d, 0.0f), l.brightness, i});
     }
+    if (outCandidates) *outCandidates = static_cast<u32>(cands.size());
     if (cands.size() > maxOut)
     {
         std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b)

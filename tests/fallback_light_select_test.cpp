@@ -122,6 +122,16 @@ int main()
         const u32 n = SelectFallbackLights(L.data(), 2, fr, cam, 64, out);
         CHECK(n == 1 && out[0] == 1);
     }
+    // 8) 視錐台と交わった灯数（切る前）を返す。外れたものと range 0 は数えない。
+    {
+        std::vector<LightSphere> L;
+        for (int i = 0; i < 70; ++i) L.push_back({0, 0, 5.0f + static_cast<float>(i) * 0.5f, 0.5f, 1.0f});
+        L.push_back({500.0f, 0, 5, 1.0f, 1.0f});   // 外れる
+        L.push_back({0, 0, 5, 0.0f, 1.0f});        // range 0
+        u32 cand = 0;
+        const u32 n = SelectFallbackLights(L.data(), static_cast<u32>(L.size()), fr, cam, 64, out, &cand);
+        CHECK(n == 64 && cand == 70);
+    }
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

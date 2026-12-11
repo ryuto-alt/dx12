@@ -6470,7 +6470,8 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     {
         for (const ClusterLight& l : wiring.lights)
         {
-            if (m_clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) break;
+            if (!lightbudget::IsLightEffective(l.color.x, l.color.y, l.color.z, l.intensity, l.range)) continue;
+            if (m_clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) { ++m_lightsDroppedPoint; continue; }
             ClusteredLightCulling::LightGPU g{};
             g.position = l.position;
             g.range    = l.range;
@@ -6484,6 +6485,17 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             m_clusterLights.push_back(g);
             fc.numPointLights++;
         }
+    }
+
+    // 上限（合計 kMaxSceneLights）を超えて捨てたライトの警告（超過が出たとき 1 回だけ。毎フレームは出さない）。
+    if (primary)
+    {
+        const u32 dropped = m_lightsDroppedPoint + m_lightsDroppedSpot;
+        if (m_warnSceneLights.Update(dropped))
+            Logger::Warn("ライトが上限を超えた: 効くライト {} 灯のうち {} 灯を捨てた（上限は点光源とスポットの合計 {} 灯。"
+                         "捨てたのは点光源 {} 灯 / スポット {} 灯。配列の後ろから落ちるので、灯を減らすか range を広げてまとめること）",
+                         static_cast<u32>(m_clusterLights.size()) + dropped, dropped, ClusteredLightCulling::kMaxSceneLights,
+                         m_lightsDroppedPoint, m_lightsDroppedSpot);
     }
 
     // ===== クラスタードライティングのパラメータ =====
@@ -6515,8 +6527,14 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             const fallbacklight::Frustum fr = fallbacklight::ExtractFrustum(&view.viewProj._11);
             const float camPos[3] = {viewPos.x, viewPos.y, viewPos.z};
             u32 picked[cluster::kFallbackMaxLights];
+            u32 candidates = 0;
             const u32 pn = fallbacklight::SelectFallbackLights(spheres.data(), numClusterLights, fr, camPos,
-                                                               cluster::kFallbackMaxLights, picked);
+                                                               cluster::kFallbackMaxLights, picked, &candidates);
+            // このビューに効く灯が 64 を超えて、選ばれなかった灯がある（ビュー名ごとに 1 回だけ警告）。
+            if (candidates > pn && m_warnedFallbackViews.insert(view.name ? view.name : "view").second)
+                Logger::Warn("ビュー「{}」（クラスタード無効）: 視錐台に入るライト {} 灯のうち {} 灯を評価できない（"
+                             "カメラに近い順で最大 {} 灯まで）", view.name ? view.name : "view", candidates, candidates - pn,
+                             cluster::kFallbackMaxLights);
             const u32 base = m_clusteredLighting->AllocFallbackIndices(frameIndex, m_perfTotalFrames, picked, pn);
             if (base != 0xFFFFFFFFu)
                 fb = {static_cast<f32>(base), static_cast<f32>(pn), 1.0f, 0.0f};
@@ -8062,6 +8080,8 @@ void Application::CollectLightsAndDecals(FrameConstants& fc)
     m_clusterLights.reserve(64);
     fc.numPointLights = 0;
     fc.numSpotLights  = 0;
+    m_lightsDroppedPoint = 0;
+    m_lightsDroppedSpot  = 0;
 
     // PointLight を ECS から収集
     {
@@ -8069,8 +8089,10 @@ void Application::CollectLightsAndDecals(FrameConstants& fc)
         auto plView = reg.view<const dx12e::PointLight, const Transform>();
         for (auto [e, pl, tf] : plView.each())
         {
-            if (m_clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) break;
             if (eflags::IsDisabled(reg, e)) continue;   // [I] 無効（インスペクタの「有効」OFF）のライトは寄与しない
+            // 効かないライト（明るさ 0 / range 0 以下）は配列にも上限の数にも入れない（renderer/LightBudget.h）。
+            if (!lightbudget::IsLightEffective(pl.color.x, pl.color.y, pl.color.z, pl.intensity, pl.range)) continue;
+            if (m_clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) { ++m_lightsDroppedPoint; continue; }   // 上限超過: 数だけ数えて警告へ
             ClusterLightGPU pld{};
             XMMATRIX world = (tf.parent != entt::null)
                 ? ComputeWorldMatrix(reg, e) : tf.GetWorldMatrix();
@@ -8109,8 +8131,9 @@ void Application::CollectLightsAndDecals(FrameConstants& fc)
         auto slView = reg.view<const dx12e::SpotLight, const Transform>();
         for (auto [e, sl, tf] : slView.each())
         {
-            if (m_clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) break;
             if (eflags::IsDisabled(reg, e)) continue;   // [I] 無効（インスペクタの「有効」OFF）のライトは寄与しない
+            if (!lightbudget::IsLightEffective(sl.color.x, sl.color.y, sl.color.z, sl.intensity, sl.range)) continue;
+            if (m_clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) { ++m_lightsDroppedSpot; continue; }
             ClusterLightGPU sld{};
             XMMATRIX world = (tf.parent != entt::null)
                 ? ComputeWorldMatrix(reg, e) : tf.GetWorldMatrix();

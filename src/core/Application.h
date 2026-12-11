@@ -35,6 +35,7 @@
 #include "engine/input/ActionMap.h"  // キーリバインド（値メンバで持つので完全型が要る）
 #include "hardware/HwConfig.h"       // ReinitHardware の引数（nlohmann を出さない軽いヘッダ）
 #include "renderer/DrawItem.h"      // 描画リストの要素（エディタのピッキングも読むので独立ヘッダ）
+#include "renderer/LightBudget.h"             // 効かないライトの判定 / 上限超過警告の 1 回だけ制御
 #include "renderer/ClusteredLightCulling.h"  // LightGPU を値で持つので完全型が要る（軽量ヘッダ）
 #include "renderer/DecalSystem.h"            // DecalGPU を値で持つので同上
 #include "renderer/LightCookieSystem.h"     // スポットのクッキー / IES（unique_ptr のデストラクタに完全型が要る）
@@ -2076,6 +2077,11 @@ private:
     u32  m_clusterDebugMode  = 0;      // 0=off / 1=ライト複雑度ヒートマップ / 2=クラスタ境界
     // 毎フレームのライト収集バッファ（再確保を避けるためメンバで使い回す）
     std::vector<ClusteredLightCulling::LightGPU> m_clusterLights;
+    // 上限（kMaxSceneLights）を超えて捨てた灯の数（CollectLightsAndDecals が書き、主ビューが警告に使う）と、
+    // 警告を 1 回だけにする状態。副ビュー側（先頭 64 灯に入れなかった灯）はビュー名ごとに 1 回だけ。
+    u32 m_lightsDroppedPoint = 0, m_lightsDroppedSpot = 0;
+    lightbudget::OnceWarn m_warnSceneLights;
+    std::unordered_set<std::string> m_warnedFallbackViews;
 
     // ---- ボリュメトリックフォグ（froxel。計画06）----
     // シャドウ + クラスタカリングの直後に compute 3 パスで 160x90x64 の 3D テクスチャを作り、

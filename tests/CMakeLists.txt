@@ -103,6 +103,16 @@ else()
 endif()
 add_test(NAME FallbackLightSelectTests COMMAND FallbackLightSelectTests)
 
+# 効かないライト（明るさ 0 / range 0 以下）を収集しない判定と、上限超過警告の 1 回だけ制御（renderer/LightBudget.h。ヘッダオンリー）。
+add_executable(LightBudgetTests light_budget_test.cpp)
+target_include_directories(LightBudgetTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(LightBudgetTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(LightBudgetTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME LightBudgetTests COMMAND LightBudgetTests)
+
 # IES (LM-63) の解析と縦角プロファイルへの焼き込み（renderer/IesProfile.h。ヘッダオンリー・GPU 不要）。
 # 同梱の assets/engine/light/*.ies も読めることを確かめる（tools/gen_light_assets.py の出力）。
 add_executable(IesProfileTests ies_profile_test.cpp)
