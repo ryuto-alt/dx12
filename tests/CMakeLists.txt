@@ -93,6 +93,16 @@ else()
 endif()
 add_test(NAME ClusterMathTests COMMAND ClusterMathTests)
 
+# クラスタードを使わないビュー（副ビュー / 正射 / render_clustered=0）のライト選択（renderer/FallbackLightSelect.h。ヘッダオンリー）。
+add_executable(FallbackLightSelectTests fallback_light_select_test.cpp)
+target_include_directories(FallbackLightSelectTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(FallbackLightSelectTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(FallbackLightSelectTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME FallbackLightSelectTests COMMAND FallbackLightSelectTests)
+
 # IES (LM-63) の解析と縦角プロファイルへの焼き込み（renderer/IesProfile.h。ヘッダオンリー・GPU 不要）。
 # 同梱の assets/engine/light/*.ies も読めることを確かめる（tools/gen_light_assets.py の出力）。
 add_executable(IesProfileTests ies_profile_test.cpp)

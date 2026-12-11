@@ -87,6 +87,15 @@ public:
     // CPU が集めたライト列を UPLOAD リングへ書く。戻り値は実際に書けた灯数（kMaxSceneLights で頭打ち）。
     u32 UploadLights(const LightGPU* lights, u32 count, u32 frameIndex);
 
+    // ===== クラスタードを使わないビュー（副ビュー / 正射 / render_clustered=0）のライト添字リング =====
+    // CPU が選んだ「そのビューに効く最大 kFallbackMaxLights 灯」の添字を、フレームごとの UPLOAD バッファ
+    // （StructuredBuffer<uint>、t50 = kSlotClusterSRV のテーブルの 28 本目）へ書く。ビューごとに 64 個ずつのスロット。
+    // frameStamp はフレームごとに変わる値（変わったらそのフレームのスロットを先頭から取り直す）。
+    // 戻り値は base（シェーダが g_fallbackLightIndex[base + k] を引く）。スロットが無い / 未初期化なら 0xFFFFFFFF
+    // （呼び出し側は従来の先頭 64 灯へ戻す。警告は 1 度だけ出す）。
+    static constexpr u32 kFallbackRingSrvOffset = 27;
+    u32 AllocFallbackIndices(u32 frameIndex, u64 frameStamp, const u32* indices, u32 count);
+
     // AABB 構築 + カリングを 1 回で。呼び出し後、index/count は PIXEL_SHADER_RESOURCE 状態。
     // view はジッタなしのビュー行列（非転置）。proj11/proj22 は投影行列の _11/_22。
     void Dispatch(ID3D12GraphicsCommandList* cmd, DirectX::FXMMATRIX view,
@@ -123,6 +132,11 @@ private:
     Microsoft::WRL::ComPtr<ID3D12Resource> m_countBuf;   // DEFAULT / UAV + SRV
     Microsoft::WRL::ComPtr<ID3D12Resource> m_lightBuf[kFrameCount];   // UPLOAD リング
     u8*  m_lightMapped[kFrameCount] = {};
+    Microsoft::WRL::ComPtr<ID3D12Resource> m_fbBuf[kFrameCount];       // フォールバックの添字リング（UPLOAD）
+    u32* m_fbMapped[kFrameCount] = {};
+    u64  m_fbStamp[kFrameCount]  = {~0ull, ~0ull, ~0ull};
+    u32  m_fbUsed[kFrameCount]   = {};                                  // 今フレームに配ったスロット数
+    bool m_fbWarned = false;
 
     DescriptorHeap* m_srvHeap = nullptr;
     u32  m_srvBlock[kFrameCount] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};

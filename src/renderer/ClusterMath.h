@@ -41,6 +41,10 @@ inline constexpr u32 kMaxSceneLights = 1024;
 // クラスタード無効時（正射カメラ / カメラプレビュー / render_clustered=0）の総当たり上限。
 // 旧 8 灯経路より緩いのでフォールバックしても機能後退にならない。
 inline constexpr u32 kFallbackMaxLights = 64;
+// ★フォールバックは「先頭 64 灯」ではなく、CPU がビューごとに選んだ最大 64 灯の添字（renderer/FallbackLightSelect.h）を
+//   フレームごとのリング（StructuredBuffer<uint>、t50）へ書いて渡す。1 フレームに載せられるビュー数の上限。
+//   超えたビューは従来の先頭 64 灯へ戻る。
+inline constexpr u32 kFallbackRingViews = 16;
 
 // クラスタ分割に使う far のクランプ。カメラ far は既定 1000 だが、そこまで対数分割すると
 // 近距離のスライスが無駄に細かくなる（CSM が camFar を 200 に切っているのと同じ発想）。

@@ -19,7 +19,7 @@ int main()
     for (const auto& r : kClusterRanges) sum += r.count;
     CHECK(sum == kClusterTableCount);
     CHECK(kClusterTableCount == 28);
-    CHECK(kClusterRangeCount == 21);   // RootSignature が生成するレンジ数（slot11 は 1 パラメータのまま）
+    CHECK(kClusterRangeCount == 22);  // RootSignature が生成するレンジ数（slot11 は 1 パラメータのまま）
     CHECK(kClusterTableExisting == 14);
 
     // レジスタの重複が無い。
@@ -49,6 +49,7 @@ int main()
     CHECK(ClusterTableOffsetOf(35) == 14);
     CHECK(ClusterTableOffsetOf(46) == 15);
     CHECK(ClusterTableOffsetOf(49) == 26);
+    CHECK(ClusterTableOffsetOf(50) == 27);   // 副ビューのライト添字（g_fallbackLightIndex）
     CHECK(ClusterTableOffsetOf(99) == 0xFFFFFFFFu);
 
     // 先頭の既存分がちょうど kClusterTableExisting 本で終わる（行の途中で切れない）。

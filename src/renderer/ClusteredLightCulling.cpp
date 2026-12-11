@@ -133,6 +133,15 @@ void ClusteredLightCulling::Initialize(GraphicsDevice& device, DescriptorHeap* s
         m_lightMapped[f] = static_cast<u8*>(mapped);
         // 未初期化のライトを読まないようゼロ埋め（type=0/range=0 なので減衰も 0）。
         std::memset(m_lightMapped[f], 0, static_cast<size_t>(kLightBytes));
+
+        // フォールバックの添字リング（ビュー kFallbackRingViews 本 × kFallbackMaxLights 個の u32）。
+        desc.Width = static_cast<UINT64>(cluster::kFallbackRingViews) * cluster::kFallbackMaxLights * sizeof(u32);
+        ThrowIfFailed(dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+            D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&m_fbBuf[f])));
+        void* fbMapped = nullptr;
+        ThrowIfFailed(m_fbBuf[f]->Map(0, &readRange, &fbMapped));
+        m_fbMapped[f] = static_cast<u32*>(fbMapped);
+        std::memset(m_fbMapped[f], 0, static_cast<size_t>(desc.Width));
     }
 
     // --- SRV ディスクリプタ（7 本連続 × 3 フレーム）---
@@ -187,6 +196,11 @@ void ClusteredLightCulling::Initialize(GraphicsDevice& device, DescriptorHeap* s
         // [14..] 将来分（LS-06 / MH-5 など。ClusterTableLayout.h で宣言済み）: 型つきのヌル SRV で埋める。
         for (u32 i = kClusterTableExisting; i < kSrvTableSize; ++i)
             WriteDummySrv(dev, ClusterDummyKindAt(i), m_srvHeap->GetCpuHandle(base + i));
+        // t50: フォールバックの添字リング（ダミーを上書き）。
+        static_assert(kFallbackRingSrvOffset == ClusterTableOffsetOf(50));
+        srv.Buffer.NumElements         = cluster::kFallbackRingViews * cluster::kFallbackMaxLights;
+        srv.Buffer.StructureByteStride = sizeof(u32);
+        dev->CreateShaderResourceView(m_fbBuf[f].Get(), &srv, m_srvHeap->GetCpuHandle(base + kFallbackRingSrvOffset));
     }
 
     Logger::Info("ClusteredLightCulling initialized ({}x{}x{}={} clusters, {} lights/cluster, {} scene lights, {:.1f} MB)",
@@ -250,6 +264,8 @@ void ClusteredLightCulling::Shutdown()
             m_srvBlock[f] = 0xFFFFFFFFu;
         }
         m_lightBuf[f].Reset();
+        if (m_fbBuf[f] && m_fbMapped[f]) { m_fbBuf[f]->Unmap(0, nullptr); m_fbMapped[f] = nullptr; }
+        m_fbBuf[f].Reset();
     }
     m_aabbBuf.Reset();
     m_indexBuf.Reset();
@@ -282,6 +298,31 @@ u32 ClusteredLightCulling::UploadLights(const LightGPU* lights, u32 count, u32 f
     if (n > 0 && lights)
         std::memcpy(m_lightMapped[frameIndex], lights, static_cast<size_t>(n) * sizeof(LightGPU));
     return n;
+}
+
+u32 ClusteredLightCulling::AllocFallbackIndices(u32 frameIndex, u64 frameStamp, const u32* indices, u32 count)
+{
+    if (frameIndex >= kFrameCount || !m_fbMapped[frameIndex] || count > cluster::kFallbackMaxLights)
+        return 0xFFFFFFFFu;
+    if (m_fbStamp[frameIndex] != frameStamp)
+    {
+        m_fbStamp[frameIndex] = frameStamp;
+        m_fbUsed[frameIndex]  = 0;
+    }
+    if (m_fbUsed[frameIndex] >= cluster::kFallbackRingViews)
+    {
+        if (!m_fbWarned)
+        {
+            m_fbWarned = true;
+            Logger::Warn("ClusteredLightCulling: 1 フレームのクラスタード無効ビューが {} を超えた。超えた分は先頭 {} 灯の総当たりに戻す",
+                         cluster::kFallbackRingViews, cluster::kFallbackMaxLights);
+        }
+        return 0xFFFFFFFFu;
+    }
+    const u32 base = m_fbUsed[frameIndex]++ * cluster::kFallbackMaxLights;
+    if (count > 0 && indices)
+        std::memcpy(m_fbMapped[frameIndex] + base, indices, static_cast<size_t>(count) * sizeof(u32));
+    return base;
 }
 
 void ClusteredLightCulling::EnsureUavState(ID3D12GraphicsCommandList* cmd)

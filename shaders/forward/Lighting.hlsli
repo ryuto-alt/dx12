@@ -35,6 +35,10 @@ TextureCubeArray       g_pointShadowMap      : register(t10);  // NumCubes=MAX_S
 StructuredBuffer<ClusterLight> g_clusterLights     : register(t13);
 StructuredBuffer<uint>         g_clusterLightIndex : register(t14);  // 固定ストライド 128/クラスタ
 StructuredBuffer<uint>         g_clusterLightCount : register(t15);
+// クラスタードを使わないビュー（副ビュー / 正射 / render_clustered=0）の「効くライトの添字」リング（t50。同じテーブルの 28 本目）。
+// CPU がビューごとに視錐台と交わる最大 64 灯を選んで書く（renderer/FallbackLightSelect.h）。base / 灯数は PfSlot::FallbackLight
+// （_clusterReserved[11]: x=base y=灯数 z=有効）。z が 0 のとき（サムネイル / プレビューなど）は従来どおり先頭 64 灯。
+StructuredBuffer<uint>         g_fallbackLightIndex : register(t50);
 
 // DDGI の irradiance アトラス（同じ slot11 テーブルの 8 本目 = デカール予約枠の次）。
 // ★無効時は 1x1 黒ダミーが貼られる（ディスクリプタが未初期化だとデバッグレイヤが落とす）。
@@ -600,6 +604,10 @@ float3 AccumulatePunctualLightsCtx(float3 N, float3 V, float3 worldPos, UnoBrdfC
         first = 0xFFFFFFFFu;
         count = min((uint)clusterExtra.x, 64u);
     }
+    // フォールバックの選択済みリスト（CPU がビューごとに選んだ最大 64 灯。無効なら従来の先頭 64 灯）。
+    const bool fbList = (clusterGrid.w <= 0.5) && (_clusterReserved[11].z > 0.5);
+    const uint fbBase = fbList ? (uint)_clusterReserved[11].x : 0u;
+    if (fbList) count = min((uint)_clusterReserved[11].y, 64u);
 
     [loop]
     for (uint k = 0; k < count; ++k)
@@ -608,7 +616,10 @@ float3 AccumulatePunctualLightsCtx(float3 N, float3 V, float3 worldPos, UnoBrdfC
         //   g_clusterLightIndex[0xFFFFFFFF + k] を踏まないよう添字の方を先に丸める。
         //   構造化バッファは範囲外読みが 0 を返すだけだが、GPU ベース検証が騒ぐので避ける。
         uint listIdx = (first == 0xFFFFFFFFu) ? 0u : (first + k);
-        uint li      = (first == 0xFFFFFFFFu) ? k  : g_clusterLightIndex[listIdx];
+        uint li;
+        if (fbList)                    li = g_fallbackLightIndex[fbBase + k];
+        else if (first == 0xFFFFFFFFu) li = k;
+        else                           li = g_clusterLightIndex[listIdx];
         ClusterLight L = g_clusterLights[li];
 
         float3 d    = L.position - worldPos;

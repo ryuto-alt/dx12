@@ -97,7 +97,8 @@ enum class PfSlot : u32
     ReservedC7   = 7,   // C: LS-14 / LS-16 用
     ContactMip   = 8, MultiScatter = 9,   // 既存
     VfxFrame     = 10,  // BD: VFX の共通値
-    // 11..33 は W8 以降のために空けておく
+    FallbackLight = 11, // クラスタード無効ビューのライト選択: x=base（リング内） y=灯数 z=有効(1/0)。0 埋めなら従来の先頭 64 灯
+    // 12..33 は W8 以降のために空けておく
     ReflectionProbe = 34  // 既存（C++ 側だけ。HLSL では名前付きの欄）
 };
 

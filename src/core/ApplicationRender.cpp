@@ -26,6 +26,7 @@
 #include "core/mcp/McpDlssWarn.h"
 #include "core/FrameStepLogic.h"   // AutoExposureDt（FU-L-2）
 #include "renderer/FrameConstants.h"
+#include "renderer/FallbackLightSelect.h"
 #include "editor/panels/HardwarePanel.h"
 #include "core/VirtualGuard.h"   // 仮想入力モード中は ShellExecute / ダイアログを実行しない
 #include "core/AtmosphereHost.h"   // 大気の空キューブ（DDGI のミスが引く放射輝度）
@@ -6494,6 +6495,33 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     const bool clusterOn = primary && view.Has(kViewClustered)
                         && m_clusteredEnabled && m_clusteredLighting
                         && m_clusteredLighting->IsReady() && !viewOrtho;
+    // ★クラスタードを使わないビューは、ライト配列の先頭 64 灯ではなく「このビューに効く最大 64 灯」をここで選ぶ
+    //   （視錐台と交わるライトを、カメラからの球の表面までの距離の昇順 → 明るさの降順で。renderer/FallbackLightSelect.h）。
+    //   添字は ClusteredLightCulling のフレームごとのリング（t50）へ書き、シェーダは g_fallbackLightIndex[base + k] を引く。
+    //   base / count は PfSlot::FallbackLight（x=base y=count z=有効 1/0）。リングが足りないときは z=0 ＝従来の先頭 64 灯。
+    {
+        XMFLOAT4& fb = Pf(fc, PfSlot::FallbackLight);
+        fb = {0.0f, 0.0f, 0.0f, 0.0f};
+        if (!clusterOn && numClusterLights > 0 && m_clusteredLighting && m_clusteredLighting->IsReady())
+        {
+            static thread_local std::vector<fallbacklight::LightSphere> spheres;
+            spheres.resize(numClusterLights);
+            for (u32 i = 0; i < numClusterLights; ++i)
+            {
+                const auto& l = m_clusterLights[i];
+                spheres[i] = {l.position.x, l.position.y, l.position.z, l.range,
+                              (std::max)({l.color.x, l.color.y, l.color.z})};
+            }
+            const fallbacklight::Frustum fr = fallbacklight::ExtractFrustum(&view.viewProj._11);
+            const float camPos[3] = {viewPos.x, viewPos.y, viewPos.z};
+            u32 picked[cluster::kFallbackMaxLights];
+            const u32 pn = fallbacklight::SelectFallbackLights(spheres.data(), numClusterLights, fr, camPos,
+                                                               cluster::kFallbackMaxLights, picked);
+            const u32 base = m_clusteredLighting->AllocFallbackIndices(frameIndex, m_perfTotalFrames, picked, pn);
+            if (base != 0xFFFFFFFFu)
+                fb = {static_cast<f32>(base), static_cast<f32>(pn), 1.0f, 0.0f};
+        }
+    }
     {
         const float zN    = (std::max)(viewNear, 0.001f);
         const float zFcam = (std::max)(viewFar, zN + 1.0f);
