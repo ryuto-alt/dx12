@@ -92,6 +92,13 @@ void Project::CreateDefaultStructure(const ProjectInfo& info)
     for (const auto& f : files)
     {
         fs::path outPath = root / f.relPath;
+        // 二重の防御: 既にあるファイルは上書きしない（既存のシーン・スクリプトを失わないため）。
+        if (fs::exists(outPath, ec))
+        {
+            Logger::Warn("既にあるファイルは上書きしません: {}", launcher::PathToUtf8(outPath));
+            if (std::string_view(f.relPath) == "assets/scenes/main.json") mainSceneContent = f.content;
+            continue;
+        }
         fs::create_directories(outPath.parent_path(), ec);
         std::string body;
         if (std::string_view(f.relPath) == "scripts/game.lua")
@@ -112,9 +119,12 @@ void Project::CreateDefaultStructure(const ProjectInfo& info)
     if (mainSceneContent && !info.defaultScene.empty() && info.defaultScene != "scenes/main.json")
     {
         fs::path scenePath = assets / PathFromUtf8(info.defaultScene);
-        fs::create_directories(scenePath.parent_path(), ec);
-        const auto wr = atomicfile::WriteFile(scenePath, mainSceneContent);
-        if (!wr) Logger::Warn("開始シーンの書き出しに失敗しました: {}", wr.error);
+        if (!fs::exists(scenePath, ec))
+        {
+            fs::create_directories(scenePath.parent_path(), ec);
+            const auto wr = atomicfile::WriteFile(scenePath, mainSceneContent);
+            if (!wr) Logger::Warn("開始シーンの書き出しに失敗しました: {}", wr.error);
+        }
     }
 
     // 新規作成フォームで選んだ描画設定。エンジンが読む settings.json（プロジェクトルート直下。数値だけの JSON）へ書く。
@@ -123,7 +133,8 @@ void Project::CreateDefaultStructure(const ProjectInfo& info)
         nlohmann::json st = nlohmann::json::object();
         if (info.newShadowQuality >= 0) st["shadow_quality"] = std::clamp(info.newShadowQuality, 0, 3);
         if (info.newVsync >= 0)         st["video_vsync"]    = info.newVsync != 0 ? 1 : 0;
-        if (!st.empty())
+        std::error_code stEc;
+        if (!st.empty() && !fs::exists(root / "settings.json", stEc))
         {
             const auto wr = atomicfile::WriteFile(root / "settings.json", st.dump(2), atomicfile::JsonVerifier());
             if (!wr) Logger::Warn("settings.json の書き出しに失敗しました: {}", wr.error);

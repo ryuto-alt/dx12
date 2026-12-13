@@ -4336,6 +4336,23 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         }
     }
 
+    // Project 窓から選んだ別プロジェクトへの切り替え。未保存のシーンは捨てる前に必ず確認する
+    // （BeginProjectLoad は今のシーンを破棄して読み込み画面へ移る）。モーダル表示中は次フレームへ持ち越す。
+    if (m_pendingProjectSwitch.active)
+    {
+        bool cancelled = false;
+        if (ConfirmDiscardScene(cancelled))
+        {
+            const PendingProjectSwitch sw = std::move(m_pendingProjectSwitch);
+            m_pendingProjectSwitch = {};
+            BeginProjectLoad(sw.info, sw.isNew);
+        }
+        else if (cancelled)
+        {
+            m_pendingProjectSwitch = {};
+        }
+    }
+
     // Undo/Redo（エンティティ復元がモデル再ロードを伴うため cmdList 有効時に実行）
     if ((m_editorCtx->pendingUndo || m_editorCtx->pendingRedo)
         && m_engineMode == EngineMode::Editor)

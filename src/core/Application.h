@@ -1561,6 +1561,16 @@ private:
     std::string        m_loadStatus;
     ProjectInfo        m_loadInfo;
 
+    // Project 窓の「新規プロジェクト...」「プロジェクトを開く...」で選んだ切り替え先。
+    // 未保存のシーンがあれば ConfirmDiscardScene を通してから BeginProjectLoad する（フレーム境界で消化）。
+    struct PendingProjectSwitch
+    {
+        bool        active = false;
+        bool        isNew  = false;
+        ProjectInfo info;
+    };
+    PendingProjectSwitch m_pendingProjectSwitch;
+
     // ---- 段階的シーンロード ----
     struct SceneLoadJob
     {

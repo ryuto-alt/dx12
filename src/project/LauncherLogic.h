@@ -475,6 +475,26 @@ inline Validation ValidateLocation(const std::string& rawParent, const std::stri
     return v;
 }
 
+// Project 窓の「新規プロジェクト...」でフォルダ選択ダイアログから返ったフォルダ（= プロジェクトのルートそのもの）を検証する。
+// ランチャーの作成フォームと同じ ValidateLocation を、親フォルダ + フォルダ名に分けて掛ける
+// （空でないフォルダは target.exists_nonempty、既存のプロジェクトは target.already_project で拒否）。
+// ドライブ直下のようにフォルダ名が取れない場合は folder.no_name。
+inline Validation ValidatePickedNewProjectFolder(const std::string& pickedFolder, const FsProbe& fs)
+{
+    std::string p = Trim(pickedFolder);
+    while (p.size() > 3 && (p.back() == '\\' || p.back() == '/')) p.pop_back();
+    const size_t k = p.find_last_of("/\\");
+    if (p.empty() || k == std::string::npos || k + 1 >= p.size() || (k == 2 && p.size() == 3))
+    {
+        Validation v;
+        v.Add(Severity::Error, "folder.no_name", "プロジェクトのフォルダを選んでください（ドライブ直下は使えません）");
+        return v;
+    }
+    std::string parent = p.substr(0, k);
+    if (parent.size() == 2 && parent[1] == ':') parent += "\\";   // "C:" → "C:\"
+    return ValidateLocation(parent, p.substr(k + 1), fs, /*forClone=*/false);
+}
+
 // 最近のプロジェクトとの重複（同名で別の場所）。
 struct RecentRecord
 {

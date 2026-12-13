@@ -606,8 +606,31 @@ void TestNews()
 
 }  // namespace
 
+// Project 窓の「新規プロジェクト...」: 選んだフォルダをランチャーと同じ検証にかける（上書き事故の防止）。
+void TestPickedNewProjectFolder()
+{
+    FakeFs f = BaseFs();
+    f.Add("C:\\Users\\me\\Documents\\Games\\Empty", "emptydir");
+    f.Add("C:\\Users\\me\\Documents\\Games\\Full", "dir");           // 中身がある（emptydir 以外の dir）
+    f.Add("C:\\Users\\me\\Documents\\Games\\Existing", "proj");      // .dx12proj がある
+    f.Add("C:\\Users\\me\\Documents\\Games\\AFile", "file");
+    const auto fs = f.Probe();
+    const std::string g = "C:\\Users\\me\\Documents\\Games\\";
+
+    CHECK(!L::ValidatePickedNewProjectFolder(g + "Brand", fs).HasError());                       // まだ無い名前
+    CHECK(!L::ValidatePickedNewProjectFolder(g + "Empty", fs).HasError());                       // 空のフォルダは可
+    CHECK(L::ValidatePickedNewProjectFolder(g + "Full", fs).HasCode("target.exists_nonempty"));  // 空でないフォルダは拒否
+    CHECK(L::ValidatePickedNewProjectFolder(g + "Existing", fs).HasCode("target.already_project"));  // 既存のプロジェクトは拒否
+    CHECK(L::ValidatePickedNewProjectFolder(g + "AFile", fs).HasError());
+    CHECK(L::ValidatePickedNewProjectFolder(g + "Existing\\", fs).HasCode("target.already_project"));  // 末尾の区切りは無視
+    CHECK(L::ValidatePickedNewProjectFolder("C:\\", fs).HasCode("folder.no_name"));              // ドライブ直下は名前が取れない
+    CHECK(L::ValidatePickedNewProjectFolder("", fs).HasError());
+    CHECK(L::ValidatePickedNewProjectFolder("Relative\\Dir", fs).HasError());                    // フルパスでない
+}
+
 int main()
 {
+    TestPickedNewProjectFolder();
     TestStrings();
     TestTime();
     TestName();
