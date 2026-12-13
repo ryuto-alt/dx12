@@ -54,6 +54,8 @@ Source: "{#SrcDir}\GameRuntime.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; gh.exe(GitHub CLI、同梱): エディタの GitHub 連携(リポジトリ作成/push/ログイン)に必要。
 ; CMake configure 時に third_party/gh-cli/ へ自動取得され、ビルド後に exe の隣へコピーされる。
 Source: "{#SrcDir}\gh.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+; VC++ ランタイム（msvcp140*.dll / vcruntime140*.dll / concrt140.dll）もこのワイルドカードで入る（アプリローカル配置。
+; cmake/UnoVcRedist.cmake が VC\Redist\MSVC\<版>\x64\Microsoft.VC14x.CRT から exe の隣へ置く。VC++ 再頒布パッケージの無い PC でも起動できる）。
 ; nvngx_dlss.dll もこのワイルドカードで入る（DLSS 有効ビルドのとき）。-Dlss off のときだけ DllExcludes で外す。
 #ifdef DllExcludes
 Source: "{#SrcDir}\*.dll"; DestDir: "{app}"; Excludes: "{#DllExcludes}"; Flags: ignoreversion

@@ -414,6 +414,11 @@ target_compile_definitions(CoreApp PRIVATE ${_core_defs})
 target_link_libraries(DX12Engine PRIVATE CoreApp)
 target_link_libraries(GameRuntime PRIVATE CoreApp)
 
+# VC++ ランタイム（CRT）を exe の隣へアプリローカル配置する（VC++ 再頒布パッケージの無い PC でも起動できるように）。
+# BuildGame（ApplicationBuild.cpp）は exe 隣の *.dll を全部ゲームへ写し、installer（.iss の *.dll / build.ps1 の zip）も拾うので、ここで置けば全部へ入る。
+include(${CMAKE_SOURCE_DIR}/cmake/UnoVcRedist.cmake)
+uno_bundle_vc_crt(DX12Engine GameRuntime)
+
 # ビルド / リンクの高速化設定(テスト exe のデバッグ情報、UnoAllNoGameRuntime)。他のターゲットを足す記述より後に置くこと。
 include(${CMAKE_SOURCE_DIR}/cmake/UnoDevBuild.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/UnoCoreSplit.cmake)
