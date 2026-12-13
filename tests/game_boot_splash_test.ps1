@@ -16,7 +16,7 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ("gr1boot_" + [Guid]::NewGuid().ToS
 $proj = Join-Path $work 'BootSample'
 
 # 1 回ぶん: splash.json を書いてビルドし、検査モードで起動して、ログを返す
-function Invoke-Variant([string]$name, [string]$splashJson, [bool]$withImage) {
+function Invoke-Variant([string]$name, [string]$splashJson, [bool]$withImage, [bool]$warmup = $false) {
     $assets = Join-Path $proj 'assets'
     New-Item -ItemType Directory -Force $assets | Out-Null
     Set-Content -Path (Join-Path $assets 'splash.json') -Value $splashJson -Encoding UTF8
@@ -39,6 +39,10 @@ function Invoke-Variant([string]$name, [string]$splashJson, [bool]$withImage) {
     # 配布ゲームのログは既定で %LOCALAPPDATA%\<ゲーム名>\logs へ出る。この検査はゲームのフォルダで読むので、DX12E_LOG_DIR で戻す。
     $env:DX12E_LOG_DIR = Split-Path -Parent $game
     $logFile = Join-Path (Split-Path -Parent $game) 'dx12_engine.log'
+    if ($warmup) {
+        # 初回起動はドライバのシェーダ変換が温まっていない（20 秒前後かかることがある）。1 回捨てて、温まった状態の時間を測る
+        Start-Process -FilePath $game -WorkingDirectory (Split-Path -Parent $game) -Wait -WindowStyle Hidden | Out-Null
+    }
     Remove-Item $logFile -ErrorAction SilentlyContinue
     $gp = Start-Process -FilePath $game -WorkingDirectory (Split-Path -Parent $game) -PassThru -Wait -WindowStyle Hidden
     if ($gp.ExitCode -ne 0) { Write-Host "FAIL: ゲームの終了コード $($gp.ExitCode) ($name)"; exit 1 }
@@ -59,7 +63,7 @@ try {
     $summary = @()
 
     # ---- A: 必ず出す（題名 + メーター）
-    $log = Invoke-Variant 'A' '{"showAfterMs":0,"minShowMs":0}' $false
+    $log = Invoke-Variant 'A' '{"showAfterMs":0,"minShowMs":0}' $false $true
     $first = Get-Ms $log 'スプラッシュ: first frame @ (\d+) ms'
     $fin = Get-Ms $log 'GameBoot: Finish 呼び出し @ (\d+) ms'
     $show = Get-Ms $log 'GameBoot: メイン窓の表示 @ (\d+) ms'
@@ -93,7 +97,7 @@ try {
         if ($log -notmatch 'GameSplash: 題名 \+ メーターを出す') { $fail += "B: 遅い起動（Finish $fin ms）なのに起動画面を出していない" }
         $summary += "B(slow: splash shown) Finish=$fin show=$show frame=$frame"
     }
-    else { $summary += "B(boundary) Finish=$fin: 判定しない" }
+    else { $summary += "B(boundary) Finish=${fin} ms: 判定しない" }
 
     # ---- C: キーアート（画像）。検査モードなので窓は作らない
     $log = Invoke-Variant 'C' '{"image":"splash/splash.png","showAfterMs":0,"minShowMs":0,"progressBar":true}' $true
