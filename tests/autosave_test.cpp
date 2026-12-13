@@ -194,6 +194,55 @@ int main()
         CHECK(autosave::ArchiveName("20261213-000000", "C:/x/a*b.json") == "20261213-000000_a_b", "シーン名の禁止文字を置き換える");
     }
 
+    // ---- 出どころが空どうしは同じものとして上書きする ----
+    {
+        fs::remove_all(dir, ec);
+        MakeSlot(dir, "");
+        CHECK(!autosave::NeedsRotate(dir, ""), "出どころが空の退避は、書く側の出どころも空なら上書きしてよい");
+        CHECK(autosave::NeedsRotate(dir, sceneA), "出どころが空の退避は、書く側に出どころがあれば上書きしない");
+        CHECK(!autosave::SamePath("", ""), "空と空は SamePath としては同じにしない（消す側の安全）");
+    }
+
+    // ---- 世代フォルダの退避を復旧候補として見つける・捨てる ----
+    {
+        fs::remove_all(dir, ec);
+        MakeSlot(dir, sceneB, "{\"entities\":[\"B-top\"]}");   // スロット本体は B の退避
+        MakeSlot(dir + "20261213-100000_levelA/", sceneA, "{\"entities\":[\"A-old\"]}");
+        MakeSlot(dir + "20261213-110000_levelA/", sceneA, "{\"entities\":[\"A-new\"]}");
+        MakeSlot(dir + "20261213-120000_levelB/", sceneB, "{\"entities\":[\"B-arch\"]}");
+
+        const std::string found = autosave::FindArchiveFor(dir, sceneA);
+        CHECK(found.find("20261213-110000_levelA") != std::string::npos, "A の世代のうち、いちばん新しいものを返す");
+        CHECK(!found.empty() && found.back() == '/', "返すパスは末尾 '/' 付き（ScenePath にそのまま渡せる）");
+        CHECK(autosave::FindArchiveFor(dir, root + "none.json").empty(), "退避が無いシーンは空");
+        CHECK(autosave::FindArchiveFor(dir, "").empty(), "空のパスは空");
+
+        // 別シーンの世代と本体は触らない
+        CHECK(autosave::DiscardArchivesFor(dir, sceneA) == 2, "A の世代は 2 個とも消える");
+        CHECK(!fs::exists(dir + "20261213-110000_levelA", ec) && !fs::exists(dir + "20261213-100000_levelA", ec), "A の世代フォルダは無くなる");
+        CHECK(fs::exists(dir + "20261213-120000_levelB/scene.json", ec), "B の世代は残る");
+        CHECK(SlotExists(dir), "スロット本体は残る");
+
+        // 世代フォルダを 1 つだけ捨てる（フォルダごと。外は触らない）
+        autosave::DiscardSlotDir(dir + "20261213-120000_levelB/", dir);
+        CHECK(!fs::exists(dir + "20261213-120000_levelB", ec), "世代フォルダはフォルダごと消える");
+        CHECK(SlotExists(dir), "本体は残る");
+
+        // 本体を指定したときは、本体のファイルだけ消える（dir 自身は消さない）
+        autosave::DiscardSlotDir(dir, dir);
+        CHECK(!SlotExists(dir) && fs::exists(dir, ec), "本体は中身だけ消えて、フォルダは残る");
+    }
+
+    // ---- 世代の整理が消したものを返す（ログに出すため）----
+    {
+        fs::remove_all(dir, ec);
+        for (int i = 0; i < 4; ++i)
+            WriteFile(dir + "2026010" + std::to_string(i) + "-000000_x/scene.json", "{}");
+        const std::vector<std::string> gone = autosave::PruneArchives(dir, 2);
+        CHECK(gone.size() == 2, "消した世代のパスを返す");
+        CHECK(!gone.empty() && gone[0].find("20260100-000000_x") != std::string::npos, "古いものから消す");
+    }
+
     fs::remove_all(root, ec);
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);

@@ -3174,7 +3174,10 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         m_editorCtx->autosaveChoice       = EditorContext::AutosaveChoice::None;
         m_editorCtx->showAutosaveRecovery = false;
 
-        const std::string dir = AutosaveDir();
+        // 復旧を聞いた退避（本体か世代フォルダ）。聞いた場所が分からなければ本体。
+        const std::string topDir = AutosaveDir();
+        const std::string dir    = m_autosaveRecoverDir.empty() ? topDir : m_autosaveRecoverDir;
+        m_autosaveRecoverDir.clear();
         if (choice == EditorContext::AutosaveChoice::Restore)
         {
             // 本体ではなくオートセーブを読み込む。読み終わったら FinishSceneLoad が
@@ -3186,12 +3189,8 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         else
         {
             // 破棄。消しておかないと次回起動でも同じことを聞き続ける。
-            std::error_code ec;
-            std::filesystem::remove(autosave::ScenePath(dir), ec);
-            std::filesystem::remove(autosave::MetaPath(dir),  ec);
-            std::filesystem::remove(autosave::NavPath(dir),   ec);
-            saferm::RemoveAll(autosave::PartsPath(dir), ec);
-            Logger::Info("自動保存を破棄しました");
+            autosave::DiscardSlotDir(dir, topDir);   // 世代フォルダならフォルダごと（topDir の外は触らない）
+            Logger::Info("自動保存を破棄しました: {}", dir);
         }
     }
 

@@ -3376,7 +3376,9 @@ bool Application::WriteAutosave()
             return false;
         }
         Logger::Warn("別のシーンの未復旧のオートセーブを退避しました: {}", kept);
-        autosave::PruneArchives(dir, 10);
+        // 古い世代は 10 個まで。消すときは何を消したかをログに残す（復旧候補が黙って消えないように）。
+        for (const std::string& gone : autosave::PruneArchives(dir, 10))
+            Logger::Warn("古い退避の世代を削除しました（上限 10 個）: {}", gone);
         m_editorCtx->Notify(ui::ToastKind::Warn, "別のシーンの自動保存を退避しました（assets/scenes/.autosave/ の日時のフォルダ）", 8.0f);
     }
 
@@ -3384,6 +3386,20 @@ bool Application::WriteAutosave()
     // どの時点で止まっても、meta だけの状態は復旧の対象外（scene.json が無い）で、scene がある状態には必ず meta がある。
     // ★通常の保存とは別物なので MarkSceneClean は呼ばない。
     //   ここで未保存フラグを落とすと「保存した」と誤認させ、確認ダイアログが出なくなる。
+    // Play 中は、書く内容（Play 開始時のスナップショット）を先に一時ファイルへ書いて成功を確かめる。
+    // 前の退避のナビメッシュ・分割セルを消すのも、scene.json を置き換えるのも、その後。
+    // 書けなかったときに、前の退避が nav / parts だけ消えた壊れた状態にならないようにする。
+    const std::string sceneNewPath = autosave::ScenePath(dir) + ".new";
+    if (playing)
+    {
+        if (!atomicfile::WriteFile(atomicfile::PathFromUtf8(sceneNewPath), m_playSceneJson).ok)
+        {
+            Logger::Warn("オートセーブ（Play 開始時の状態）を一時ファイルへ書けませんでした: {}", sceneNewPath);
+            fs::remove(atomicfile::PathFromUtf8(sceneNewPath), ec);
+            return false;
+        }
+    }
+
     nlohmann::json meta{
         {"originPath", originPath},
         {"engineVersion", std::string(kEngineVersion)},
@@ -3397,16 +3413,19 @@ bool Application::WriteAutosave()
     if (!atomicfile::WriteJson(atomicfile::PathFromUtf8(autosave::MetaPath(dir)), meta, 2).ok)
     {
         Logger::Warn("オートセーブの記録（meta.json）を書けませんでした: {}", autosave::MetaPath(dir));
+        if (playing) fs::remove(atomicfile::PathFromUtf8(sceneNewPath), ec);
         return false;   // meta の無い scene.json を残さない
     }
 
     bool sceneOk = false;
     if (playing)
     {
-        // Play 開始時のスナップショットをそのまま書く。前の退避のナビメッシュ・分割セルは別の状態なので消す。
+        // 一時ファイルへ書けたので、ここから置き換える。前の退避のナビメッシュ・分割セルは別の状態なので消す。
         fs::remove(autosave::NavPath(dir), ec);
         saferm::RemoveAll(autosave::PartsPath(dir), ec, fs::path(dir));
-        sceneOk = atomicfile::WriteFile(atomicfile::PathFromUtf8(autosave::ScenePath(dir)), m_playSceneJson).ok;
+        fs::rename(atomicfile::PathFromUtf8(sceneNewPath), atomicfile::PathFromUtf8(autosave::ScenePath(dir)), ec);
+        sceneOk = !ec;
+        if (!sceneOk) fs::remove(atomicfile::PathFromUtf8(sceneNewPath), ec);
     }
     else
     {
@@ -3615,17 +3634,31 @@ void Application::CheckAutosaveRecovery(const std::string& sceneFullPath)
     namespace fs = std::filesystem;
     std::error_code ec;
 
-    const std::string dir   = AutosaveDir();
-    const std::string auto_ = autosave::ScenePath(dir);
-    const std::string metaP = autosave::MetaPath(dir);
-    if (!fs::exists(auto_, ec) || !fs::exists(metaP, ec)) return;
-
+    // 復旧の候補は、スロット本体（.autosave/）か、世代へ退けた退避（.autosave/<日時>_<シーン名>/）のどちらか。
+    // 本体が別シーンの退避になっていても、このシーンの退避が世代に残っていれば見つけて提案する。
+    const std::string topDir = AutosaveDir();
+    std::string dir = topDir;
     nlohmann::json meta;
-    try { std::ifstream mf(metaP, std::ios::binary); if (!mf) return; mf >> meta; }
-    catch (...) { return; }   // 壊れた meta は黙って無視（復旧を促せないだけ）
-
-    // 別のシーンの退避なら関係ない
-    if (!autosave::SamePath(meta.value("originPath", std::string()), sceneFullPath)) return;
+    auto loadSlot = [&](const std::string& d) -> bool
+    {
+        if (!fs::exists(autosave::ScenePath(d), ec) || !fs::exists(autosave::MetaPath(d), ec)) return false;
+        try
+        {
+            std::ifstream mf(autosave::MetaPath(d), std::ios::binary);
+            if (!mf) return false;
+            meta = nlohmann::json();
+            mf >> meta;
+        }
+        catch (...) { return false; }   // 壊れた meta は黙って無視（復旧を促せないだけ）
+        return autosave::SamePath(meta.value("originPath", std::string()), sceneFullPath);   // 別のシーンの退避なら関係ない
+    };
+    if (!loadSlot(dir))
+    {
+        const std::string arch = autosave::FindArchiveFor(topDir, sceneFullPath);
+        if (arch.empty() || !loadSlot(arch)) return;
+        dir = arch;
+    }
+    const std::string auto_ = autosave::ScenePath(dir);
 
     // ★AI セッション中に書かれた退避、または今まさに MCP が繋がっている状態では聞かない。
     //   「保存されていない自動保存が見つかりました」も AI には押せないモーダルで、
@@ -3669,7 +3702,9 @@ void Application::CheckAutosaveRecovery(const std::string& sceneFullPath)
     m_editorCtx->autosaveInfo         = when;
     m_editorCtx->autosaveChoice       = EditorContext::AutosaveChoice::None;
     m_editorCtx->showAutosaveRecovery = true;
-    Logger::Warn("保存されていない自動保存が見つかりました（{}）。復旧するか確認します", when);
+    m_autosaveRecoverDir              = dir;   // 復旧・破棄の対象（本体か世代フォルダ）
+    Logger::Warn("保存されていない自動保存が見つかりました（{}）。復旧するか確認します{}", when,
+                 dir == topDir ? "" : "（世代フォルダの退避: " + dir + "）");
 }
 
 namespace
@@ -3910,8 +3945,11 @@ void Application::FocusEditorCameraOnSelection()
 // （そこにしか無い未保存作業を消してしまうため）。判定と削除は autosave::DiscardIfFor。
 void Application::DiscardAutosaveFor(const std::string& scenePath)
 {
-    if (autosave::DiscardIfFor(AutosaveDir(), scenePath))
-        m_autosaveTimer = 0.0f;   // 直後にもう一度書かれないよう間隔を測り直す
+    const std::string dir = AutosaveDir();
+    bool dropped = autosave::DiscardIfFor(dir, scenePath);
+    // 世代へ退けた同じシーンの退避も、保存した / 破棄した時点で復旧候補ではなくなる（別シーンの世代は触らない）。
+    if (autosave::DiscardArchivesFor(dir, scenePath) > 0) dropped = true;
+    if (dropped) m_autosaveTimer = 0.0f;   // 直後にもう一度書かれないよう間隔を測り直す
 }
 
 void Application::RestoreRenderDebugSettings()

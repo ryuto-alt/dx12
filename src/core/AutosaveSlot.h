@@ -49,12 +49,17 @@ inline std::string OriginPath(const std::string& dir)
 }
 
 // 2 つのパスが同じファイルを指すか（区切り文字・大文字小文字・相対の揺れを吸収）。
+// どちらかが空、または正規化に失敗したら false（「同じとは言い切れない」側に倒す。
+// 失敗どうしが空のパスで一致して「同じ」と誤判定し、別シーンの退避を消すのを防ぐ）。
 inline bool SamePath(const std::string& a, const std::string& b)
 {
     if (a.empty() || b.empty()) return false;
     namespace fs = std::filesystem;
-    std::error_code ec;
-    return fs::weakly_canonical(fs::path(a), ec) == fs::weakly_canonical(fs::path(b), ec);
+    std::error_code ea, eb;
+    const fs::path ca = fs::weakly_canonical(fs::path(a), ea);
+    const fs::path cb = fs::weakly_canonical(fs::path(b), eb);
+    if (ea || eb) return false;
+    return ca == cb;
 }
 
 // 退避が scenePath のものなら消して true。別シーンの退避／退避なしなら false（触らない）。
@@ -88,7 +93,9 @@ inline bool NeedsRotate(const std::string& dir, const std::string& currentScene)
 {
     if (!HasSlot(dir)) return false;
     const std::string origin = OriginPath(dir);
-    if (origin.empty()) return true;               // 出どころ不明の退避も上書きしない
+    // 出どころ不明（originPath が空）の退避は、書く側の出どころも空なら同じものとして上書きする
+    // （保存先の無いシーンを退避し続けるたびに世代が増えるのを防ぐ）。書く側に出どころがあるなら上書きしない。
+    if (origin.empty()) return !currentScene.empty();
     return !SamePath(origin, currentScene);
 }
 
@@ -139,8 +146,8 @@ inline std::string RotateSlot(const std::string& dir, const std::string& stamp)
     return dst.string();
 }
 
-// 世代フォルダ（dir 直下のサブフォルダで scene.json を持つもの）を古い順に消して keep 個まで減らす。
-inline void PruneArchives(const std::string& dir, size_t keep)
+// 世代フォルダ（dir 直下のサブフォルダで scene.json を持つもの）を、名前が古い順（日時が先頭なので辞書順）に返す。
+inline std::vector<std::filesystem::path> ListArchives(const std::string& dir)
 {
     namespace fs = std::filesystem;
     std::error_code ec;
@@ -151,10 +158,72 @@ inline void PruneArchives(const std::string& dir, size_t keep)
         if (it->path().filename() == "scene.parts") continue;   // 分割保存のセルファイルは世代ではない
         if (fs::exists(it->path() / "scene.json", ec)) arch.push_back(it->path());
     }
-    if (arch.size() <= keep) return;
-    std::sort(arch.begin(), arch.end());   // 名前が日時で始まるので、辞書順 = 古い順
+    std::sort(arch.begin(), arch.end());
+    return arch;
+}
+
+// 世代フォルダを古い順に消して keep 個まで減らす。消したフォルダのパスを返す（呼び出し側がログに出す）。
+inline std::vector<std::string> PruneArchives(const std::string& dir, size_t keep)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    std::vector<std::string> removed;
+    const std::vector<fs::path> arch = ListArchives(dir);
+    if (arch.size() <= keep) return removed;
     for (size_t i = 0; i + keep < arch.size(); ++i)
+    {
         saferm::RemoveAll(arch[i], ec, fs::path(dir));
+        removed.push_back(arch[i].string());
+    }
+    return removed;
+}
+
+// scenePath のシーンの退避が入っている世代フォルダのうち、いちばん新しいもの（末尾に '/' 付き）。無ければ空。
+// 復旧の候補探しに使う: スロット本体が別シーンの退避になっていても、世代へ退けた退避を見つけられる。
+inline std::string FindArchiveFor(const std::string& dir, const std::string& scenePath)
+{
+    if (scenePath.empty()) return {};
+    const std::vector<std::filesystem::path> arch = ListArchives(dir);
+    for (auto it = arch.rbegin(); it != arch.rend(); ++it)
+    {
+        const std::string d = it->generic_string() + "/";
+        if (SamePath(OriginPath(d), scenePath)) return d;
+    }
+    return {};
+}
+
+// 1 つの退避（スロット本体または世代フォルダ）の中身を消す。世代フォルダ（slotDir != topDir）はフォルダごと消す。
+// ★消すのは slotDir の中だけ。topDir の外は触らない。
+inline void DiscardSlotDir(const std::string& slotDir, const std::string& topDir)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::remove(ScenePath(slotDir), ec);
+    fs::remove(MetaPath(slotDir),  ec);
+    fs::remove(NavPath(slotDir),   ec);
+    saferm::RemoveAll(PartsPath(slotDir), ec, fs::path(slotDir));
+    if (fs::path(slotDir).lexically_normal() != fs::path(topDir).lexically_normal())
+    {
+        fs::path p = fs::path(slotDir);
+        if (p.has_filename() == false) p = p.parent_path();   // 末尾 '/' を外す
+        saferm::RemoveAll(p, ec, fs::path(topDir));
+    }
+}
+
+// scenePath のシーンの世代フォルダの退避を全部捨てる（保存した / 破棄を選んだ＝もう復旧候補ではない）。
+// 別シーンの世代には触れない。消した件数を返す。
+inline int DiscardArchivesFor(const std::string& dir, const std::string& scenePath)
+{
+    if (scenePath.empty()) return 0;
+    int n = 0;
+    for (const auto& p : ListArchives(dir))
+    {
+        const std::string d = p.generic_string() + "/";
+        if (!SamePath(OriginPath(d), scenePath)) continue;
+        DiscardSlotDir(d, dir);
+        ++n;
+    }
+    return n;
 }
 
 // 2 つのファイルの中身が完全に同じか。サイズ違いは読まずに false。

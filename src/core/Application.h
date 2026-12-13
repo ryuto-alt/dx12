@@ -2342,6 +2342,8 @@ private:
     // 復旧を選んだとき、ロード後に currentScenePath をこの本来のパスへ戻す
     // （戻さないと次の Ctrl+S がオートセーブファイルを上書きしてしまう）。
     std::string m_autosaveRestoreTarget;
+    // 復旧を聞いている退避の場所（末尾 '/' 付き。AutosaveDir() 本体か、その下の世代フォルダ）。空 = 本体。
+    std::string m_autosaveRecoverDir;
 
     // フレームレートリミッター（VSync OFF 時のみ有効。0=無制限。オプション画面から変更可能）
     // 自動インスタンシングの ON/OFF。settings.json の "render_instancing"(0/1) で切替。
