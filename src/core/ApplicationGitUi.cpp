@@ -430,6 +430,7 @@ void Application::UpdateGitUi()
                 job->prefix = lay.prefix;
                 if (job->ensure)
                 {
+                    gitops::EnsureDx12Excluded(job->root);   // エンジンの作業用フォルダ（.dx12）を変更一覧に出さない（info/exclude・追跡されない）
                     const GitResult r = gitops::EnsureSceneMerge(job->root, job->exe, false);
                     // サブフォルダのプロジェクトは、確認が要るので自動では登録しない（エラーではない）
                     if (!r.ok() && r.exitCode != gitops::kGitExitNeedsConfirm) job->ensureError = r.output;
