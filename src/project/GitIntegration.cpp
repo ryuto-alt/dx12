@@ -932,25 +932,43 @@ GitResult GitIntegration::LoginAndWait(const std::atomic<bool>& abortFlag)
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
+    // 中止で確実に止められるよう、一時停止で起動して Job Object に入れてから再開する
     BOOL ok = dx12e::guard::Blocked("gh auth login（別コンソール）") ? FALSE
             : CreateProcessW(wGh.c_str(), buf.data(), nullptr, nullptr, FALSE,
-                             CREATE_NEW_CONSOLE, nullptr, nullptr, &si, &pi);
+                             CREATE_NEW_CONSOLE | CREATE_SUSPENDED, nullptr, nullptr, &si, &pi);
     if (!ok)
     {
         result.exitCode = -1;
         result.output   = "ログイン画面の起動に失敗しました";
         return result;
     }
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (job) AssignProcessToJobObject(job, pi.hProcess);   // 失敗しても（ネストの制約など）プロセス単体で止める
+    ResumeThread(pi.hThread);
 
     DWORD code = 1;
+    bool cancelled = false;
     for (;;)
     {
         DWORD wr = WaitForSingleObject(pi.hProcess, 500);
         if (wr == WAIT_OBJECT_0) { GetExitCodeProcess(pi.hProcess, &code); break; }
-        if (abortFlag.load()) break;   // シャットダウン中: 子は残しても無害（ユーザーは認証継続可）
+        if (abortFlag.load())   // 中止: gh とその子を止める
+        {
+            if (job) TerminateJobObject(job, 1); else TerminateProcess(pi.hProcess, 1);
+            WaitForSingleObject(pi.hProcess, 3000);
+            cancelled = true;
+            break;
+        }
     }
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
+    if (job) CloseHandle(job);
+    if (cancelled)
+    {
+        result.exitCode = kGitExitCancelled;
+        result.output   = "中止しました";
+        return result;
+    }
 
     if (code == 0)
     {
@@ -961,7 +979,9 @@ GitResult GitIntegration::LoginAndWait(const std::atomic<bool>& abortFlag)
     }
     else
     {
-        result.exitCode = 1;
+        result.exitCode = code != 0 ? static_cast<int>(code) : 1;
+        result.err      = "gh auth login が終了コード " + std::to_string(result.exitCode) + " で終わりました";
+        result.output   = result.err;
     }
     return result;
 }

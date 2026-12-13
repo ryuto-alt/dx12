@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace dx12e::ghparse
@@ -151,7 +152,8 @@ void ParsePrCommon(const json& p, GhPr& pr)
     pr.mergeable      = Upper(Str(p, "mergeable"));
     pr.mergeStateStatus = Upper(Str(p, "mergeStateStatus"));
     pr.isDraft        = Bool(p, "isDraft");
-    pr.additions      = Int(p, "additions");
+    pr.isCrossRepository = Bool(p, "isCrossRepository");
+    pr.additions     = Int(p, "additions");
     pr.deletions      = Int(p, "deletions");
     ParseChecks(p, pr.checks);
     pr.ci = SummarizeChecks(pr.checks);
@@ -375,6 +377,22 @@ bool ParseReleaseList(std::string_view text, std::vector<GhRelease>& out, std::s
     return true;
 }
 
+bool ParseReleaseView(std::string_view text, GhRelease& out, std::string* err)
+{
+    out = GhRelease{};
+    json p;
+    if (!ParseObject(text, p, err)) return false;
+    out.tagName      = Str(p, "tagName");
+    if (out.tagName.empty()) { if (err) *err = "tagName がありません"; return false; }
+    out.name         = Str(p, "name");
+    out.publishedAt  = Str(p, "publishedAt");
+    out.createdAt    = Str(p, "createdAt");
+    out.url          = Str(p, "url");
+    out.isDraft      = Bool(p, "isDraft");
+    out.isPrerelease = Bool(p, "isPrerelease");
+    return true;
+}
+
 // ---------------------------------------------------------------- アカウント
 bool ParseAuthStatus(std::string_view text, std::vector<GhAccount>& out, std::string* err)
 {
@@ -431,6 +449,11 @@ GhErrorKind ClassifyGhError(int exitCode, std::string_view text)
     if (exitCode == 0) return GhErrorKind::None;
     if (exitCode == -1 && (ContainsI(text, "見つかりません") || ContainsI(text, "not found") || text.empty()))
         return GhErrorKind::NotInstalled;
+    if (ContainsI(text, "unknown flag") || ContainsI(text, "unknown json field") || ContainsI(text, "unknown field")
+        || ContainsI(text, "unknown shorthand flag"))
+        return GhErrorKind::OldGh;
+    if (ContainsI(text, "no default remote repository") || ContainsI(text, "gh repo set-default"))
+        return GhErrorKind::NoDefaultRepo;
     if (ContainsI(text, "gh auth login") || ContainsI(text, "not logged in") || ContainsI(text, "authentication required")
         || ContainsI(text, "bad credentials") || ContainsI(text, "http 401") || ContainsI(text, "GH_TOKEN"))
         return GhErrorKind::NotLoggedIn;
@@ -456,7 +479,9 @@ const char* GhErrorHint(GhErrorKind kind)
     case GhErrorKind::NotGitHubRepo: return "このプロジェクトのリモートは GitHub ではありません";
     case GhErrorKind::Network:       return "GitHub に接続できません";
     case GhErrorKind::NotFound:      return "対象が見つかりません";
-    case GhErrorKind::Other:         return "GitHub の操作に失敗しました";
+    case GhErrorKind::OldGh:         return "GitHub CLI が古い可能性があります（同梱版を使うか、更新してください）";
+    case GhErrorKind::NoDefaultRepo: return "gh repo set-default で対象のリポジトリを選んでください";
+    case GhErrorKind::Other:        return "GitHub の操作に失敗しました";
     case GhErrorKind::None:          break;
     }
     return "";
@@ -520,6 +545,95 @@ const char* ReviewDecisionLabel(std::string_view d)
     if (d == "CHANGES_REQUESTED") return "変更を依頼";
     if (d == "REVIEW_REQUIRED") return "レビュー待ち";
     return "";
+}
+
+const char* ReviewStateLabel(std::string_view s)
+{
+    const std::string u = Upper(s);
+    if (u == "APPROVED") return "承認";
+    if (u == "CHANGES_REQUESTED") return "変更を依頼";
+    if (u == "COMMENTED") return "コメント";
+    if (u == "DISMISSED") return "取り下げ済み";
+    if (u == "PENDING") return "未送信";
+    return "";
+}
+
+std::vector<std::string> WithRepoArg(std::vector<std::string> args, std::string_view repo)
+{
+    if (!repo.empty()) { args.push_back("-R"); args.push_back(std::string(repo)); }
+    return args;
+}
+
+std::vector<GitRemote> ParseRemoteV(std::string_view text)
+{
+    std::vector<GitRemote> out;
+    size_t pos = 0;
+    while (pos <= text.size())
+    {
+        size_t e = text.find('\n', pos);
+        if (e == std::string::npos) e = text.size();
+        std::string line(text.substr(pos, e - pos));
+        pos = e + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.empty()) continue;
+        const size_t tab = line.find_first_of("\t ");
+        if (tab == std::string::npos) continue;
+        GitRemote r;
+        r.name = line.substr(0, tab);
+        std::string rest = line.substr(tab + 1);
+        while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) rest.erase(rest.begin());
+        bool isPush = false;
+        const size_t sp = rest.rfind(' ');
+        if (sp != std::string::npos && rest[sp + 1] == '(')
+        {
+            isPush = rest.compare(sp, std::string::npos, " (push)") == 0;
+            rest.resize(sp);
+        }
+        r.url = rest;
+        auto it = std::find_if(out.begin(), out.end(), [&](const GitRemote& x) { return x.name == r.name; });
+        if (it == out.end()) out.push_back(std::move(r));
+        else if (isPush) it->url = r.url;
+    }
+    return out;
+}
+
+std::string RepoFromRemoteUrl(std::string_view url)
+{
+    const std::string web = gitparse::ToWebUrl(std::string(url));
+    static const char kPrefix[] = "https://github.com/";
+    if (web.compare(0, sizeof(kPrefix) - 1, kPrefix) != 0) return {};
+    std::string r = web.substr(sizeof(kPrefix) - 1);
+    while (!r.empty() && r.back() == '/') r.pop_back();
+    if (r.find('/') == std::string::npos || r.find('/') == 0) return {};
+    return r;
+}
+
+static bool EqualsI(std::string_view a, std::string_view b) { return Lower(a) == Lower(b); }
+
+std::string FindRemoteForRepo(const std::vector<GitRemote>& remotes, std::string_view nameWithOwner)
+{
+    std::string found;
+    for (const GitRemote& r : remotes)
+    {
+        if (!EqualsI(RepoFromRemoteUrl(r.url), nameWithOwner)) continue;
+        if (r.name == "origin") return r.name;
+        if (found.empty()) found = r.name;
+    }
+    return found;
+}
+
+std::string BuildHeadArg(std::string_view baseRepo, std::string_view headRepo, std::string_view branch)
+{
+    if (headRepo.empty() || EqualsI(baseRepo, headRepo)) return std::string(branch);
+    const size_t slash = headRepo.find('/');
+    const std::string owner(headRepo.substr(0, slash));
+    return owner + ":" + std::string(branch);
+}
+
+bool IsCommitOnRemote(std::string_view out)
+{
+    for (char c : out) if (!std::isspace(static_cast<unsigned char>(c))) return true;
+    return false;
 }
 
 const char* PrStateLabel(const GhPr& pr)
@@ -649,7 +763,128 @@ namespace
 const char* const kExt[]   = { ".pdb", ".ilk", ".exp", ".obj", ".log", ".tmp", ".bak", ".zip", ".lastbuildstate", ".idb" };
 const char* const kNames[] = { "thumbs.db", "desktop.ini", ".ds_store", ".gitignore", ".gitattributes" };
 const char* const kDirs[]  = { ".git", ".dx12", ".vs", "cmakefiles", "__macosx" };
+// 秘密情報らしい名前（* だけを使うグロブ・小文字）。フォルダ名を含むどの要素でも判定する
+const char* const kSecret[] = { ".env*", "*.pem", "*.key", "*.pfx", "*.p12", "id_rsa*", "id_ed25519*",
+                                "*token*", "*secret*", "*credential*", ".npmrc", ".netrc" };
+
+bool GlobMatchLower(const char* pat, const char* s)
+{
+    const char* star = nullptr; const char* ss = s;
+    while (*s)
+    {
+        if (*pat == '*') { star = pat++; ss = s; }
+        else if (*pat == *s) { ++pat; ++s; }
+        else if (star) { pat = star + 1; s = ++ss; }
+        else return false;
+    }
+    while (*pat == '*') ++pat;
+    return *pat == 0;
+}
+
+std::vector<std::string> SplitPath(std::string_view path)
+{
+    std::vector<std::string> parts;
+    std::string cur;
+    for (char c : path)
+    {
+        if (c == '/' || c == '\\') { if (!cur.empty()) parts.push_back(cur); cur.clear(); }
+        else cur.push_back(c);
+    }
+    if (!cur.empty()) parts.push_back(cur);
+    return parts;
+}
 } // namespace
+
+std::string SecretReason(std::string_view relPath)
+{
+    for (const std::string& part : SplitPath(relPath))
+    {
+        const std::string low = Lower(part);
+        for (const char* pat : kSecret)
+            if (GlobMatchLower(pat, low.c_str())) return std::string("秘密情報らしい（") + pat + "）";
+    }
+    return {};
+}
+
+bool IsRootOrAncestor(std::string_view folder, std::string_view projectRoot)
+{
+    auto norm = [](std::string_view s) {
+        std::string r = Lower(s);
+        for (char& c : r) if (c == '\\') c = '/';
+        while (!r.empty() && r.back() == '/') r.pop_back();
+        return r;
+    };
+    const std::string f = norm(folder), r = norm(projectRoot);
+    if (f.empty() || r.empty()) return false;
+    return r == f || (r.size() > f.size() && r.compare(0, f.size(), f) == 0 && r[f.size()] == '/');
+}
+
+std::vector<TarEntry> ParseTarVerbose(std::string_view text)
+{
+    std::vector<TarEntry> out;
+    size_t pos = 0;
+    while (pos <= text.size())
+    {
+        size_t e = text.find('\n', pos);
+        if (e == std::string::npos) e = text.size();
+        std::string line(text.substr(pos, e - pos));
+        pos = e + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.size() < 10 || (line[0] != '-' && line[0] != 'd' && line[0] != 'l')) continue;
+        // perms links uid gid size month day time/year name...
+        size_t i = 0;
+        std::string tok[8];
+        bool ok = true;
+        for (int t = 0; t < 8; ++t)
+        {
+            while (i < line.size() && line[i] == ' ') ++i;
+            const size_t b = i;
+            while (i < line.size() && line[i] != ' ') ++i;
+            if (i == b) { ok = false; break; }
+            tok[t] = line.substr(b, i - b);
+        }
+        if (!ok) continue;
+        while (i < line.size() && line[i] == ' ') ++i;
+        TarEntry en;
+        en.name = line.substr(i);
+        if (en.name.empty()) continue;
+        en.isDir = line[0] == 'd' || en.name.back() == '/';
+        en.size = std::strtoull(tok[4].c_str(), nullptr, 10);
+        out.push_back(std::move(en));
+    }
+    return out;
+}
+
+std::string CompareZipWithPlan(const std::vector<TarEntry>& entries, const ReleasePlan& plan)
+{
+    auto normName = [](std::string n) {
+        for (char& c : n) if (c == '\\') c = '/';
+        while (n.compare(0, 2, "./") == 0) n.erase(0, 2);
+        return Lower(n);
+    };
+    std::vector<std::string> expected;
+    for (const std::string& p : plan.included) expected.push_back(normName(p));
+    std::sort(expected.begin(), expected.end());
+    size_t count = 0;
+    std::uint64_t total = 0;
+    for (const TarEntry& en : entries)
+    {
+        if (en.isDir) continue;
+        ++count;
+        total += en.size;
+        const std::string reason = SecretReason(en.name);
+        if (!reason.empty()) return "zip に秘密情報らしいファイルが入っています: " + en.name;
+        bool ascii = true;
+        for (unsigned char c : en.name) if (c >= 0x80) { ascii = false; break; }
+        if (ascii && !std::binary_search(expected.begin(), expected.end(), normName(en.name)))
+            return "zip に予定外のファイルが入っています: " + en.name;
+    }
+    if (count != plan.included.size())
+        return "zip のファイル数（" + std::to_string(count) + "）が予定（" + std::to_string(plan.included.size()) + "）と違います";
+    if (total != plan.totalBytes)
+        return "zip の合計サイズが予定と違います";
+    return {};
+}
 
 // bsdtar の --exclude は大文字小文字を区別するので、英字を [xX] の組にして区別しないパターンにする（実機で確認済み）
 static std::string CaseInsensitiveGlob(const std::string& s)
@@ -674,6 +909,7 @@ std::vector<std::string> ReleaseExcludePatterns(const std::vector<std::string>& 
     for (const std::string& e : extraExcludeExt) r.push_back("*" + CaseInsensitiveGlob(Lower(e)));
     for (const char* n : kNames) r.push_back(CaseInsensitiveGlob(n));
     for (const char* d : kDirs) r.push_back(CaseInsensitiveGlob(d));
+    for (const char* s : kSecret) r.push_back(CaseInsensitiveGlob(s));
     return r;
 }
 
@@ -707,9 +943,24 @@ ReleasePlan SelectReleaseFiles(const std::vector<ReleaseFileEntry>& files, const
             for (const char* e : kExt) if (ext == e) skip = true;
             for (const std::string& e : extraExcludeExt) if (ext == e) skip = true;
         }
-        if (skip) { plan.excluded.push_back(f.relPath); continue; }
+        std::string reason;
+        bool secret = false;
+        if (f.symlink) { skip = true; reason = "リンク（シンボリックリンク / ジャンクション）のため入れない"; }
+        else
+        {
+            const std::string sr = SecretReason(f.relPath);
+            if (!sr.empty()) { skip = true; secret = true; reason = sr; }
+        }
+        if (skip)
+        {
+            if (reason.empty()) reason = "ビルドの中間ファイルなど不要なもの";
+            plan.excluded.push_back(f.relPath);
+            plan.excludedDetail.push_back({ f.relPath, reason, secret });
+            continue;
+        }
         if (f.size >= kGhAssetLimitBytes) plan.tooLarge.push_back(f.relPath);
         plan.included.push_back(f.relPath);
+        plan.includedSizes.push_back(f.size);
         plan.totalBytes += f.size;
     }
     return plan;

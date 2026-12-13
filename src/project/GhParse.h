@@ -57,6 +57,7 @@ struct GhPr
     std::string title, body, author, headRef, baseRef, state, reviewDecision, updatedAt, url;
     std::string mergeable, mergeStateStatus;     // 詳細のみ
     bool        isDraft = false;
+    bool        isCrossRepository = false;       // head が fork のブランチ
     int         additions = 0, deletions = 0;    // 詳細のみ
     std::vector<GhCheck>   checks;
     GhChecksSummary        ci;
@@ -109,6 +110,8 @@ struct GhRelease
     bool isDraft = false, isPrerelease = false, isLatest = false;
 };
 bool ParseReleaseList(std::string_view json, std::vector<GhRelease>& out, std::string* err = nullptr);
+// gh release view <tag> --json tagName,name,isDraft,isPrerelease,url（1 件）
+bool ParseReleaseView(std::string_view json, GhRelease& out, std::string* err = nullptr);
 
 // ---- アカウントとリポジトリ ----
 struct GhAccount
@@ -135,6 +138,8 @@ enum class GhErrorKind
     NotGitHubRepo,     // リモートが GitHub ではない / リモートが無い
     Network,           // 通信できない
     NotFound,          // 対象（PR・Issue・リリースなど）が無い
+    OldGh,             // gh が古い（unknown flag / unknown field）
+    NoDefaultRepo,     // gh の既定のリポジトリが決まっていない（gh repo set-default）
     Other,
 };
 // exitCode は GitResult と同じ（-1 = 起動失敗）。text は stderr（無ければ出力全体）。
@@ -151,6 +156,19 @@ std::string FormatAgo(std::int64_t nowSec, std::int64_t thenSec);
 // 実行の所要時間（started → updated）。未完了なら now まで。
 std::int64_t RunDurationSec(const GhRun& r, std::int64_t nowSec);
 const char* ReviewDecisionLabel(std::string_view decision);   // APPROVED → "承認済み" など。空は ""
+const char* ReviewStateLabel(std::string_view state);         // レビュー 1 件の状態（APPROVED / CHANGES_REQUESTED / COMMENTED / DISMISSED / PENDING）
+// 書き込み・読み取りの gh に付ける -R <owner/repo>。repo が空なら args のまま。
+std::vector<std::string> WithRepoArg(std::vector<std::string> args, std::string_view repo);
+// ---- リポジトリと remote ----
+struct GitRemote { std::string name, url; };
+std::vector<GitRemote> ParseRemoteV(std::string_view gitRemoteV);          // git remote -v の出力（push 側の URL を優先）
+std::string RepoFromRemoteUrl(std::string_view url);                       // "owner/repo"（GitHub 以外は空）
+// nameWithOwner（大文字小文字は区別しない）に対応する remote 名。無ければ空。
+std::string FindRemoteForRepo(const std::vector<GitRemote>& remotes, std::string_view nameWithOwner);
+// gh pr create --head に渡す値。head が base と同じリポジトリならブランチ名、fork なら "owner:branch"。
+std::string BuildHeadArg(std::string_view baseRepo, std::string_view headRepo, std::string_view branch);
+// 現在のコミットがリモート追跡ブランチに含まれるか（git branch -r --contains の出力が空でないか）
+bool IsCommitOnRemote(std::string_view branchContainsOutput);
 const char* PrStateLabel(const GhPr& pr);                    // 下書き / オープン / マージ済み / クローズ
 // ログの末尾 maxLines 行だけを返す（UTF-8 の途中で切らない）。ANSI のエスケープは取り除く。
 std::string TailLog(std::string_view log, int maxLines);
@@ -179,14 +197,35 @@ struct ReleaseFileEntry
 {
     std::string   relPath;     // 出力フォルダ相対（区切りは / か \）
     std::uint64_t size = 0;
+    bool          symlink = false;   // シンボリックリンク / ジャンクション（zip には入れない）
+};
+struct ReleaseExcluded
+{
+    std::string relPath;
+    std::string reason;        // 画面に出す理由（秘密情報らしいものは「秘密情報らしい（パターン）」）
+    bool        secret = false;
 };
 struct ReleasePlan
 {
-    std::vector<std::string> included;     // zip に入れるもの（relPath）
-    std::vector<std::string> excluded;     // 除外したもの
-    std::vector<std::string> tooLarge;     // 1 ファイルが GitHub の上限（2GB 未満）を超えるもの
-    std::uint64_t            totalBytes = 0;   // included の合計（圧縮前）
+    std::vector<std::string>   included;      // zip に入れるもの（relPath）
+    std::vector<std::uint64_t> includedSizes; // included と同じ順のサイズ
+    std::vector<std::string>   excluded;      // 除外したもの
+    std::vector<ReleaseExcluded> excludedDetail;   // excluded と同じ順で理由つき
+    std::vector<std::string>   tooLarge;      // 1 ファイルが GitHub の上限（2GB 未満）を超えるもの
+    std::uint64_t              totalBytes = 0;   // included の合計（圧縮前）
 };
+// 秘密情報らしいパスか（フォルダ名も含め、どれかの要素が .env* / *.pem / *.key / *.pfx / *.p12 / id_rsa* / id_ed25519* /
+// *token* / *secret* / *credential* / .npmrc / .netrc に合えば該当。大文字小文字は区別しない）。該当しなければ空、
+// 該当すれば理由（「秘密情報らしい（<パターン>）」）。tar の除外（ReleaseExcludePatterns）と同じ表。
+std::string SecretReason(std::string_view relPath);
+// 出力フォルダがプロジェクトのルートそのもの、またはその親（祖先）か（ソースや .git を含み得るので警告する）
+bool IsRootOrAncestor(std::string_view folder, std::string_view projectRoot);
+// tar -tvf の出力 1 件
+struct TarEntry { std::string name; std::uint64_t size = 0; bool isDir = false; };
+std::vector<TarEntry> ParseTarVerbose(std::string_view text);
+// zip の中身（tar -tvf）が plan と一致するか。一致なら空、違えば理由。名前は ASCII のものだけ個別に突き合わせ
+// （tar の出力は日本語名がコードページ依存）、全体はファイル数と合計サイズで比べる。秘密情報らしい名前が入っていても不一致。
+std::string CompareZipWithPlan(const std::vector<TarEntry>& entries, const ReleasePlan& plan);
 // zip に入れるファイルを選ぶ。デバッグ情報（.pdb/.ilk/.exp/.obj/.lib の中間物）・ログ・.git・OS の雑ファイルを除く。
 // extraExcludeExt: 追加で除く拡張子（".pdb" の形。小文字）。
 ReleasePlan SelectReleaseFiles(const std::vector<ReleaseFileEntry>& files, const std::vector<std::string>& extraExcludeExt = {});

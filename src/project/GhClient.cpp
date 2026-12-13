@@ -57,10 +57,14 @@ template <class T>
 Result<T> Fail(const GitResult& r)
 {
     Result<T> res;
-    res.ok    = false;
-    res.error = Summarize(r);
-    res.kind  = ClassifyGhError(r.exitCode, !r.err.empty() ? r.err : r.output);
+    res.ok       = false;
+    res.detail   = Summarize(r);
+    res.exitCode = r.exitCode;
+    res.kind     = ClassifyGhError(r.exitCode, !r.err.empty() ? r.err : r.output);
     if (res.kind == GhErrorKind::None) res.kind = GhErrorKind::Other;
+    if (r.exitCode == kGitExitTimeout || r.exitCode == kGitExitCancelled) { res.error = res.detail; res.kind = GhErrorKind::Other; }
+    else if (res.kind == GhErrorKind::Other) res.error = "GitHub CLI のエラー: " + res.detail;
+    else res.error = GhErrorHint(res.kind);
     return res;
 }
 template <class T>
@@ -105,8 +109,8 @@ std::string LastUrl(const std::string& out)
     return last;
 }
 
-const char* kPrFields   = "number,title,author,headRefName,baseRefName,isDraft,reviewDecision,statusCheckRollup,updatedAt,url,state";
-const char* kPrViewFields = "number,title,body,author,headRefName,baseRefName,isDraft,reviewDecision,statusCheckRollup,updatedAt,url,state,"
+const char* kPrFields   = "number,title,author,headRefName,baseRefName,isDraft,reviewDecision,statusCheckRollup,updatedAt,url,state,isCrossRepository";
+const char* kPrViewFields = "number,title,body,author,headRefName,baseRefName,isDraft,isCrossRepository,reviewDecision,statusCheckRollup,updatedAt,url,state,"
                             "reviews,comments,files,additions,deletions,mergeable,mergeStateStatus,reviewRequests";
 const char* kIssueFields = "number,title,author,labels,assignees,state,updatedAt,url,comments";
 const char* kIssueViewFields = "number,title,body,author,labels,assignees,state,updatedAt,url,comments";
@@ -115,9 +119,9 @@ const char* kRelFields  = "tagName,name,isDraft,isPrerelease,isLatest,publishedA
 
 // 読み取りの共通形: gh <args> を実行し、parse で解析する
 template <class T, class Parse>
-Result<T> ReadJson(const std::string& workDir, const std::vector<std::string>& args, const CallOptions& o, Parse parse)
+Result<T> ReadJson(const std::string& workDir, const std::vector<std::string>& args, const CallOptions& o, Parse parse, bool useRepo = true)
 {
-    const GitResult r = GitIntegration::RunGhArgs(workDir, args, ReadOpt(o));
+    const GitResult r = GitIntegration::RunGhArgs(workDir, useRepo ? WithRepoArg(args, o.repo) : args, ReadOpt(o));
     if (!r.ok()) return Fail<T>(r);
     Result<T> res;
     std::string perr;
@@ -130,7 +134,7 @@ Result<T> ReadJson(const std::string& workDir, const std::vector<std::string>& a
 Result<std::string> WriteUrl(const std::string& workDir, const std::vector<std::string>& args, const CallOptions& o,
                              const std::string& stdinData = {})
 {
-    const GitResult r = GitIntegration::RunGhArgs(workDir, args, WriteOpt(o, stdinData));
+    const GitResult r = GitIntegration::RunGhArgs(workDir, WithRepoArg(args, o.repo), WriteOpt(o, stdinData));
     if (!r.ok()) return Fail<std::string>(r);
     Result<std::string> res;
     res.ok = true;
@@ -138,6 +142,18 @@ Result<std::string> WriteUrl(const std::string& workDir, const std::vector<std::
     if (res.value.empty()) res.value = LastUrl(r.err);
     if (res.value.empty()) res.value = Trim(r.out);
     return res;
+}
+
+// シンボリックリンク / ジャンクション（std::filesystem が junction を directory と報告する場合があるので、リパースタグを直接見る）。
+// OneDrive のオンデマンドなど、リンクではないリパースポイントは対象外。
+bool IsLinkReparsePoint(const fs::path& p)
+{
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW(p.c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    FindClose(h);
+    if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+    return fd.dwReserved0 == IO_REPARSE_TAG_SYMLINK || fd.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT;
 }
 
 } // namespace
@@ -157,16 +173,34 @@ Result<std::vector<GhAccount>> AuthStatus(const std::string& workDir)
         if (res.value.empty()) { res.kind = GhErrorKind::NotLoggedIn; res.error = GhErrorHint(res.kind); }
         return res;
     }
-    // --json を知らない古い gh、または未ログインで非 0 のとき
+    // --json を知らない古い gh: gh api user でログイン名だけ取る
+    if (ClassifyGhError(r.exitCode, !r.err.empty() ? r.err : r.output) == GhErrorKind::OldGh)
+    {
+        const GitResult u = GitIntegration::RunGhArgs(workDir, { "api", "user", "--jq", ".login" }, ReadOpt(o, 20000));
+        const std::string login = Trim(u.out);
+        if (u.ok() && !login.empty())
+        {
+            GhAccount a;
+            a.host = "github.com"; a.login = login; a.state = "success"; a.active = true;
+            res.value.push_back(std::move(a));
+            res.ok = true;
+            return res;
+        }
+        if (!u.ok()) return Fail<std::vector<GhAccount>>(u);
+    }
+    // 未ログインで非 0 のとき
     Result<std::vector<GhAccount>> f = Fail<std::vector<GhAccount>>(r);
-    if (f.kind == GhErrorKind::Other && r.exitCode > 0) { f.kind = GhErrorKind::NotLoggedIn; }
+    if (f.kind == GhErrorKind::Other && r.exitCode > 0) { f.kind = GhErrorKind::NotLoggedIn; f.error = GhErrorHint(f.kind); }
     return f;
 }
 
 Result<GhRepo> RepoView(const std::string& workDir, const CallOptions& o)
 {
-    return ReadJson<GhRepo>(workDir, { "repo", "view", "--json", "nameWithOwner,description,visibility,isPrivate,defaultBranchRef,url,homepageUrl" }, o,
-        [](std::string_view s, GhRepo& v, std::string* e) { return ParseRepoView(s, v, e); });
+    std::vector<std::string> args = { "repo", "view" };
+    if (!o.repo.empty()) args.push_back(o.repo);   // repo view は -R ではなく位置引数で対象を取る
+    args.push_back("--json"); args.push_back("nameWithOwner,description,visibility,isPrivate,defaultBranchRef,url,homepageUrl");
+    return ReadJson<GhRepo>(workDir, args, o,
+        [](std::string_view s, GhRepo& v, std::string* e) { return ParseRepoView(s, v, e); }, false);
 }
 
 Result<std::string> AuthSwitch(const std::string& workDir, const std::string& user, const std::string& host)
@@ -186,6 +220,13 @@ GitResult LoginInConsole(const std::atomic<bool>& abortFlag)
     GitResult r = GitIntegration::LoginAndWait(abortFlag);
     GitIntegration::InvalidateGitHubUserCache();
     return r;
+}
+
+std::string AuthTokenEnvName()
+{
+    for (const wchar_t* n : { L"GH_TOKEN", L"GITHUB_TOKEN" })
+        if (GetEnvironmentVariableW(n, nullptr, 0) > 0) return ToUtf8(n);
+    return {};
 }
 
 // ---------------------------------------------------------------- プルリクエスト
@@ -244,50 +285,116 @@ Result<PrDraft> PrDraftForCurrentBranch(const std::string& workDir, const std::s
     return res;
 }
 
-Result<std::string> PrCreate(const std::string& workDir, const PrCreateArgs& a, const CallOptions& o)
+// git config の値（無ければ空）
+static std::string GitConfig(const std::string& workDir, const std::string& key)
 {
-    if (a.title.empty()) return FailMsg<std::string>("題を入力してください");
-    const std::string branch = GitIntegration::CurrentBranch(workDir);
-    if (branch.empty()) return FailMsg<std::string>("detached HEAD のためプルリクエストを作れません");
-    std::string base = a.base;
-    if (base.empty())
-    {
-        Result<GhRepo> repo = RepoView(workDir, o);
-        if (!repo.ok) return FailMsg<std::string>(repo.error, repo.kind);
-        base = repo.value.defaultBranch;
-    }
-    if (branch == base) return FailMsg<std::string>("今のブランチが取り込み先と同じです");
-    if (!gitparse::IsSafeGitArgument(base)) return FailMsg<std::string>("ブランチ名が正しくありません");
+    const GitResult r = GitIntegration::RunGitArgs(workDir, { "config", "--get", key }, ReadOpt(CallOptions{}, 10000));
+    return r.ok() ? Trim(r.out) : std::string();
+}
+
+Result<PrTarget> PrResolveTarget(const std::string& workDir, const std::string& baseIn, const CallOptions& o)
+{
+    PrTarget t;
+    t.branch = GitIntegration::CurrentBranch(workDir);
+    if (t.branch.empty()) return FailMsg<PrTarget>("detached HEAD のためプルリクエストを作れません");
+    Result<GhRepo> repo = RepoView(workDir, o);
+    if (!repo.ok) return FailMsg<PrTarget>(repo.error, repo.kind);
+    t.repo = repo.value.nameWithOwner;
+    t.base = baseIn.empty() ? repo.value.defaultBranch : baseIn;
+    if (!gitparse::IsSafeGitArgument(t.base) || !gitparse::IsSafeGitArgument(t.branch))
+        return FailMsg<PrTarget>("ブランチ名が正しくありません");
+
+    const GitResult rv = GitIntegration::RunGitArgs(workDir, { "remote", "-v" }, ReadOpt(o, 10000));
+    if (!rv.ok()) return Fail<PrTarget>(rv);
+    const std::vector<GitRemote> remotes = ParseRemoteV(rv.out);
+
+    // push 先: ブランチ個別 > remote.pushDefault > ブランチの追跡元 > 取り込み先のリポジトリに対応する remote
+    auto known = [&](const std::string& n) { return !n.empty() && n != "." && std::any_of(remotes.begin(), remotes.end(), [&](const GitRemote& r) { return r.name == n; }); };
+    std::string remote = GitConfig(workDir, "branch." + t.branch + ".pushRemote");
+    if (!known(remote)) remote = GitConfig(workDir, "remote.pushDefault");
+    if (!known(remote)) remote = GitConfig(workDir, "branch." + t.branch + ".remote");
+    if (!known(remote)) remote = FindRemoteForRepo(remotes, t.repo);
+    if (!known(remote))
+        return FailMsg<PrTarget>("宛先のリポジトリ（" + t.repo + "）に対応する remote が見つかりません");
+    t.remote = remote;
+    for (const GitRemote& r : remotes) if (r.name == remote) t.headRepo = RepoFromRemoteUrl(r.url);
+    if (t.headRepo.empty()) return FailMsg<PrTarget>("push 先の remote（" + remote + "）が GitHub ではありません");
+    t.head = BuildHeadArg(t.repo, t.headRepo, t.branch);
+    if (!t.fork() && t.branch == t.base) return FailMsg<PrTarget>("今のブランチが取り込み先と同じです");
+    return Result<PrTarget>{ true, GhErrorKind::None, {}, {}, 0, t };
+}
+
+Result<PrCreated> PrCreate(const std::string& workDir, const PrCreateArgs& a, const CallOptions& o)
+{
+    if (a.title.empty()) return FailMsg<PrCreated>("タイトルを入力してください");
+    Result<PrTarget> tr = PrResolveTarget(workDir, a.base, o);   // 実行の直前にブランチ・宛先を取り直す
+    if (!tr.ok) return FailMsg<PrCreated>(tr.error, tr.kind);
+    const PrTarget& t = tr.value;
+    if (!a.expectBranch.empty() && a.expectBranch != t.branch)
+        return FailMsg<PrCreated>("ブランチが「" + a.expectBranch + "」から「" + t.branch + "」に変わっています。もう一度開いてください");
 
     // 未プッシュなら先にプッシュする（既にあれば "Everything up-to-date" で何も起きない）
     GitRunOptions net = GitIntegration::NetworkOptions(o.cancel, o.onOutput);
-    const GitResult push = GitIntegration::RunGitArgs(workDir, { "push", "-u", "origin", "HEAD" }, net);
+    const GitResult push = GitIntegration::RunGitArgs(workDir, { "push", "-u", t.remote, "HEAD" }, net);
     if (!push.ok())
     {
-        Result<std::string> f = Fail<std::string>(push);
-        f.error = "プッシュに失敗しました: " + f.error;
+        Result<PrCreated> f = FailMsg<PrCreated>("プッシュに失敗しました: " + Fail<std::string>(push).error);
+        f.exitCode = push.exitCode;
         return f;
     }
 
-    std::vector<std::string> args = { "pr", "create", "--title", a.title, "--body-file", "-", "--base", base, "--head", branch };
+    CallOptions o2 = o;
+    o2.repo = t.repo;
+    std::vector<std::string> args = { "pr", "create", "--title", a.title, "--body-file", "-", "--base", t.base, "--head", t.head };
     if (a.draft) args.push_back("--draft");
     if (!a.reviewers.empty()) { args.push_back("--reviewer"); args.push_back(a.reviewers); }
-    return WriteUrl(workDir, args, o, a.body);
+    Result<std::string> w = WriteUrl(workDir, args, o2, a.body);
+    if (!w.ok)
+    {
+        Result<PrCreated> f = FailMsg<PrCreated>(w.error, w.kind);
+        f.detail = w.detail; f.exitCode = w.exitCode;
+        return f;
+    }
+    Result<PrCreated> res;
+    res.ok = true;
+    res.value.url = w.value;
+    res.value.target = t;
+    return res;
 }
 
-GitResult PrCheckout(const std::string& workDir, int number, const GitRunOptions& opt)
+GitResult PrCheckout(const std::string& workDir, int number, const std::string& repo, const GitRunOptions& opt)
 {
-    return GitIntegration::RunGhArgs(workDir, { "pr", "checkout", std::to_string(number) }, opt);
+    return GitIntegration::RunGhArgs(workDir, WithRepoArg({ "pr", "checkout", std::to_string(number) }, repo), opt);
 }
 
-Result<std::string> PrMerge(const std::string& workDir, int number, MergeMethod method, bool deleteBranch, const CallOptions& o)
+Result<std::string> PrMerge(const std::string& workDir, int number, MergeMethod method, const CallOptions& o)
 {
     std::vector<std::string> args = { "pr", "merge", std::to_string(number),
         method == MergeMethod::Squash ? "--squash" : method == MergeMethod::Rebase ? "--rebase" : "--merge" };
-    if (deleteBranch) args.push_back("--delete-branch");
-    const GitResult r = GitIntegration::RunGhArgs(workDir, args, WriteOpt(o));
+    const GitResult r = GitIntegration::RunGhArgs(workDir, WithRepoArg(args, o.repo), WriteOpt(o));
     if (!r.ok()) return Fail<std::string>(r);
     Result<std::string> res; res.ok = true; res.value = Trim(r.out + r.err);
+    return res;
+}
+
+Result<std::string> DeleteRemoteBranch(const std::string& workDir, const std::string& repo, const std::string& branch, const CallOptions& o)
+{
+    if (branch.empty() || !gitparse::IsSafeGitArgument(branch)) return FailMsg<std::string>("ブランチ名が正しくありません");
+    const GitResult rv = GitIntegration::RunGitArgs(workDir, { "remote", "-v" }, ReadOpt(o, 10000));
+    if (!rv.ok()) return Fail<std::string>(rv);
+    const std::string remote = FindRemoteForRepo(ParseRemoteV(rv.out), repo);
+    if (remote.empty()) return FailMsg<std::string>("リポジトリ（" + repo + "）に対応する remote が見つかりません");
+    const GitResult r = GitIntegration::RunGitArgs(workDir, { "push", remote, "--delete", branch }, GitIntegration::NetworkOptions(o.cancel, o.onOutput));
+    if (!r.ok()) return Fail<std::string>(r);
+    Result<std::string> res; res.ok = true; res.value = remote + "/" + branch;
+    return res;
+}
+
+Result<bool> HasUncommittedChanges(const std::string& workDir, const CallOptions& o)
+{
+    const GitResult r = GitIntegration::RunGitArgs(workDir, { "status", "--porcelain", "--untracked-files=no" }, ReadOpt(o, 20000));
+    if (!r.ok()) return Fail<bool>(r);
+    Result<bool> res; res.ok = true; res.value = !Trim(r.out).empty();
     return res;
 }
 
@@ -317,7 +424,7 @@ Result<GhIssue> IssueView(const std::string& workDir, int number, const CallOpti
 Result<std::string> IssueCreate(const std::string& workDir, const std::string& title, const std::string& body,
                                 const std::string& labels, const CallOptions& o)
 {
-    if (Trim(title).empty()) return FailMsg<std::string>("題を入力してください");
+    if (Trim(title).empty()) return FailMsg<std::string>("タイトルを入力してください");
     std::vector<std::string> args = { "issue", "create", "--title", title, "--body-file", "-" };
     if (!labels.empty()) { args.push_back("--label"); args.push_back(labels); }
     return WriteUrl(workDir, args, o, body);
@@ -333,7 +440,7 @@ Result<std::string> IssueClose(const std::string& workDir, int number, const std
 {
     std::vector<std::string> args = { "issue", "close", std::to_string(number) };
     if (!Trim(comment).empty()) { args.push_back("--comment"); args.push_back(comment); }
-    const GitResult r = GitIntegration::RunGhArgs(workDir, args, WriteOpt(o));
+    const GitResult r = GitIntegration::RunGhArgs(workDir, WithRepoArg(args, o.repo), WriteOpt(o));
     if (!r.ok()) return Fail<std::string>(r);
     Result<std::string> res; res.ok = true; res.value = Trim(r.out + r.err);
     return res;
@@ -356,7 +463,7 @@ Result<std::vector<GhJob>> RunJobs(const std::string& workDir, std::int64_t runI
 
 Result<std::string> RunFailedLogTail(const std::string& workDir, std::int64_t runId, int maxLines, const CallOptions& o)
 {
-    const GitResult r = GitIntegration::RunGhArgs(workDir, { "run", "view", std::to_string(runId), "--log-failed" }, ReadOpt(o, 120000));
+    const GitResult r = GitIntegration::RunGhArgs(workDir, WithRepoArg({ "run", "view", std::to_string(runId), "--log-failed" }, o.repo), ReadOpt(o, 120000));
     if (!r.ok()) return Fail<std::string>(r);
     Result<std::string> res; res.ok = true; res.value = TailLog(r.out, maxLines);
     return res;
@@ -366,7 +473,7 @@ Result<std::string> RunRerun(const std::string& workDir, std::int64_t runId, boo
 {
     std::vector<std::string> args = { "run", "rerun", std::to_string(runId) };
     if (failedOnly) args.push_back("--failed");
-    const GitResult r = GitIntegration::RunGhArgs(workDir, args, WriteOpt(o));
+    const GitResult r = GitIntegration::RunGhArgs(workDir, WithRepoArg(args, o.repo), WriteOpt(o));
     if (!r.ok()) return Fail<std::string>(r);
     Result<std::string> res; res.ok = true; res.value = Trim(r.out + r.err);
     return res;
@@ -385,14 +492,21 @@ Result<std::string> ReleaseTagConflict(const std::string& workDir, const std::st
     Result<std::string> res;
     res.ok = true;
 
-    const GitResult rel = GitIntegration::RunGhArgs(workDir, { "release", "view", tag, "--json", "tagName" }, ReadOpt(o));
+    const GitResult rel = GitIntegration::RunGhArgs(workDir, WithRepoArg({ "release", "view", tag, "--json", "tagName" }, o.repo), ReadOpt(o));
     if (rel.ok()) { res.value = "同じタグのリリースが既にあります"; return res; }
     const GhErrorKind k = ClassifyGhError(rel.exitCode, !rel.err.empty() ? rel.err : rel.output);
     if (k != GhErrorKind::NotFound) return Fail<std::string>(rel);   // 「無い」以外の失敗は確認できなかったので止める
 
     const GitResult loc = GitIntegration::RunGitArgs(workDir, { "tag", "-l", tag }, ReadOpt(o, 15000));
     if (loc.ok() && !Trim(loc.out).empty()) { res.value = "同じタグがこのプロジェクトに既にあります"; return res; }
-    const GitResult rem = GitIntegration::RunGitArgs(workDir, { "ls-remote", "--tags", "origin", "refs/tags/" + tag }, ReadOpt(o));
+    std::string remoteName = "origin";
+    if (!o.repo.empty())
+    {
+        const GitResult rv = GitIntegration::RunGitArgs(workDir, { "remote", "-v" }, ReadOpt(o, 10000));
+        const std::string f = rv.ok() ? FindRemoteForRepo(ParseRemoteV(rv.out), o.repo) : std::string();
+        if (!f.empty()) remoteName = f;
+    }
+    const GitResult rem = GitIntegration::RunGitArgs(workDir, { "ls-remote", "--tags", remoteName, "refs/tags/" + tag }, ReadOpt(o));
     if (rem.ok() && !Trim(rem.out).empty()) { res.value = "同じタグがリモートに既にあります"; return res; }
     return res;
 }
@@ -407,7 +521,19 @@ std::vector<ReleaseFileEntry> ListFolderFiles(const std::string& dir, const std:
     {
         if (cancel && cancel->load()) break;
         std::error_code e2;
-        if (it->is_symlink(e2) || !it->is_regular_file(e2)) continue;
+        const fs::file_type ft = it->symlink_status(e2).type();
+        if (ft == fs::file_type::symlink || ft == fs::file_type::junction || IsLinkReparsePoint(it->path()))
+        {
+            // 辿らない。zip にも入れない（プレビューと tar の結果を一致させるため、項目として残して除外理由を出す）
+            ReleaseFileEntry f;
+            // relative() はリンクを解決して別の場所を指してしまうので、文字列の上だけで相対にする
+            f.relPath = ToUtf8(it->path().lexically_relative(root).generic_wstring());
+            f.symlink = true;
+            out.push_back(std::move(f));
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (!it->is_regular_file(e2)) continue;
         ReleaseFileEntry f;
         f.relPath = ToUtf8(fs::relative(it->path(), root, e2).generic_wstring());
         f.size    = static_cast<std::uint64_t>(it->file_size(e2));
@@ -416,7 +542,78 @@ std::vector<ReleaseFileEntry> ListFolderFiles(const std::string& dir, const std:
     return out;
 }
 
-Result<std::uint64_t> BuildReleaseZip(const std::string& dir, const std::string& zipPath, const CallOptions& o)
+// tar.exe（bsdtar。Windows 標準）。システムフォルダのものをフルパスで使う（PATH 上の別の tar を避ける）。
+static std::string TarExe()
+{
+    std::string tar = "tar";
+    wchar_t sysDir[MAX_PATH] = {};
+    if (GetSystemDirectoryW(sysDir, MAX_PATH) > 0)
+    {
+        std::error_code ec;
+        const fs::path p = fs::path(sysDir) / L"tar.exe";
+        if (fs::exists(p, ec)) tar = ToUtf8(p.wstring());
+    }
+    return tar;
+}
+
+// グロブの特殊文字を [ ] で包んでそのままの文字列として扱う
+static std::string GlobEscape(const std::string& s)
+{
+    std::string r;
+    for (char c : s)
+    {
+        if (c == '*' || c == '?' || c == '[' || c == ']' || c == '\\') { r.push_back('['); r.push_back(c); r.push_back(']'); }
+        else r.push_back(c);
+    }
+    return r;
+}
+
+Result<ReleaseTarget> ResolveReleaseTarget(const std::string& workDir, const CallOptions& o)
+{
+    ReleaseTarget t;
+    const GitResult sha = GitIntegration::RunGitArgs(workDir, { "rev-parse", "HEAD" }, ReadOpt(o, 15000));
+    if (!sha.ok()) return Fail<ReleaseTarget>(sha);
+    t.sha = Trim(sha.out);
+    if (t.sha.empty() || !gitparse::IsSafeGitArgument(t.sha)) return FailMsg<ReleaseTarget>("今のコミットを取得できませんでした");
+    const GitResult lg = GitIntegration::RunGitArgs(workDir, { "log", "-1", "--format=%h%x09%s" }, ReadOpt(o, 15000));
+    if (lg.ok())
+    {
+        const std::string line = Trim(lg.out);
+        const size_t tab = line.find('\t');
+        t.shortSha = tab == std::string::npos ? line : line.substr(0, tab);
+        t.subject  = tab == std::string::npos ? std::string() : line.substr(tab + 1);
+    }
+    if (t.shortSha.empty()) t.shortSha = t.sha.substr(0, 7);
+    const GitResult rc = GitIntegration::RunGitArgs(workDir, { "branch", "-r", "--contains", t.sha }, ReadOpt(o, 20000));
+    t.onRemote = rc.ok() && IsCommitOnRemote(rc.out);
+    const Result<bool> d = HasUncommittedChanges(workDir, o);
+    t.dirty = d.ok && d.value;
+    Result<ReleaseTarget> res; res.ok = true; res.value = std::move(t);
+    return res;
+}
+
+Result<GhRelease> ReleaseView(const std::string& workDir, const std::string& tag, const CallOptions& o)
+{
+    if (ValidateTag(tag) != TagCheck::Ok) return FailMsg<GhRelease>("タグの形式が正しくありません");
+    return ReadJson<GhRelease>(workDir, { "release", "view", tag, "--json", "tagName,name,isDraft,isPrerelease,url,publishedAt,createdAt" }, o,
+        [](std::string_view s, GhRelease& v, std::string* e) { return ParseReleaseView(s, v, e); });
+}
+
+Result<std::uint64_t> VerifyZip(const std::string& zipPath, const ReleasePlan& plan, const CallOptions& o)
+{
+    GitRunOptions g;
+    g.timeoutMs = 120000;
+    g.cancel    = o.cancel;
+    const GitResult r = GitIntegration::RunArgs(TarExe(), { "-tvf", zipPath }, std::string(), g);
+    if (!r.ok()) return Fail<std::uint64_t>(r);
+    const std::string diff = CompareZipWithPlan(ParseTarVerbose(r.out), plan);
+    if (!diff.empty()) return FailMsg<std::uint64_t>("zip の中身がプレビューと違うため公開を止めました（" + diff + "）");
+    Result<std::uint64_t> res; res.ok = true; res.value = plan.totalBytes;
+    return res;
+}
+
+Result<std::uint64_t> BuildReleaseZip(const std::string& dir, const std::string& zipPath, const CallOptions& o,
+                                      const std::vector<std::string>& literalExcludes)
 {
     std::error_code ec;
     const fs::path root = fs::path(ToWide(dir));
@@ -425,17 +622,11 @@ Result<std::uint64_t> BuildReleaseZip(const std::string& dir, const std::string&
     if (zip.has_parent_path()) fs::create_directories(zip.parent_path(), ec);
     fs::remove(zip, ec);
 
-    // tar.exe（bsdtar。Windows 標準）。システムフォルダのものをフルパスで使う（PATH 上の別の tar を避ける）。
-    std::string tar = "tar";
-    wchar_t sysDir[MAX_PATH] = {};
-    if (GetSystemDirectoryW(sysDir, MAX_PATH) > 0)
-    {
-        const fs::path p = fs::path(sysDir) / L"tar.exe";
-        if (fs::exists(p, ec)) tar = ToUtf8(p.wstring());
-    }
+    const std::string tar = TarExe();
 
     std::vector<std::string> args = { "-a", "-c", "-f", zipPath };
     for (const std::string& pat : ReleaseExcludePatterns()) args.push_back("--exclude=" + pat);
+    for (const std::string& lit : literalExcludes) args.push_back("--exclude=" + GlobEscape(lit));
     args.push_back("-C"); args.push_back(dir);
     // 直下の項目を 1 つずつ渡す（"." だと zip の中が "./" 始まりになる。日本語名は CreateProcessW の UTF-16 で正しく渡る）
     size_t n = 0;
@@ -484,11 +675,17 @@ Result<std::string> ReleaseCreate(const std::string& workDir, const ReleaseCreat
     else { args.push_back("--notes-file"); args.push_back("-"); }
     if (a.draft)      args.push_back("--draft");
     if (a.prerelease) args.push_back("--prerelease");
-    if (!a.target.empty())
+    // 対象は既定で今のコミットの SHA（ブランチ名だと公開時点の先頭が使われ、見せたものとずれる）。リモートに無ければ作れない。
+    std::string target = a.target;
+    if (target.empty())
     {
-        if (!gitparse::IsSafeGitArgument(a.target)) return FailMsg<std::string>("対象ブランチの名前が正しくありません");
-        args.push_back("--target"); args.push_back(a.target);
+        Result<ReleaseTarget> t = ResolveReleaseTarget(workDir, o);
+        if (!t.ok) return FailMsg<std::string>(t.error, t.kind);
+        if (!t.value.onRemote) return FailMsg<std::string>("今のコミットがリモートにありません。先に push してください");
+        target = t.value.sha;
     }
+    if (!gitparse::IsSafeGitArgument(target)) return FailMsg<std::string>("対象のコミットの名前が正しくありません");
+    args.push_back("--target"); args.push_back(target);
     return WriteUrl(workDir, args, o, a.notes);
 }
 

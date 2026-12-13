@@ -59,10 +59,24 @@ int main()
     Touch(src / L"logs" / L"run.LOG", "log");
     Touch(src / L"Thumbs.db", "db");
     Touch(src / L"-dash.txt", "d");
+    Touch(src / L".env", "KEY=1");
+    Touch(src / L"keys" / L"Server.PEM", "pem");
+    Touch(src / L"api_Token.txt", "tok");
+    // ジャンクション（権限が要らないリンク）。外のフォルダを指す。作れない環境ではこの検査を飛ばす
+    Touch(root / L"outside" / L"outside.txt", "out");
+    const bool junction = GitIntegration::RunArgs("cmd.exe", { "/c", "mklink", "/J", U8(src / L"linkdir"), U8(root / L"outside") }, U8(root), {}).ok();
 
     // フォルダの一覧
     const std::vector<ghclient::ReleaseFileEntry> files = ghclient::ListFolderFiles(U8(src));
-    CHECK(files.size() == 9);
+    CHECK(files.size() == size_t(12 + (junction ? 1 : 0)));
+    if (junction)
+    {
+        CHECK(std::any_of(files.begin(), files.end(), [](const auto& f) { return f.relPath == "linkdir" && f.symlink; }));
+        CHECK(!std::any_of(files.begin(), files.end(), [](const auto& f) { return f.relPath.find("outside.txt") != std::string::npos; }));
+    }
+    const ghclient::ReleasePlan plan = ghclient::SelectReleaseFiles(files);
+    std::vector<std::string> links;
+    for (const auto& f : files) if (f.symlink) links.push_back(f.relPath);
     auto hasRel = [&](const std::string& rel) { return std::any_of(files.begin(), files.end(), [&](const auto& f) { return f.relPath == rel; }); };
     CHECK(hasRel("assets/sub/b.wav"));
     CHECK(hasRel(U8(fs::path(L"データ") / L"日本語のファイル.dat")) || hasRel(U8(fs::path(L"データ")) + "/" + U8(fs::path(L"日本語のファイル.dat"))));
@@ -70,7 +84,7 @@ int main()
 
     // zip
     const fs::path zip = root / L"out" / L"game.zip";
-    const auto r = ghclient::BuildReleaseZip(U8(src), U8(zip), {});
+    const auto r = ghclient::BuildReleaseZip(U8(src), U8(zip), {}, links);
     CHECK(r.ok);
     if (!r.ok) std::printf("  error: %s\n", r.error.c_str());
     CHECK(r.value > 0);
@@ -96,6 +110,22 @@ int main()
     CHECK(!in(".git/config"));
     CHECK(!in("run.LOG"));
     CHECK(!in("Thumbs.db"));
+    // 秘密情報らしいファイルと、リンクの先は入らない
+    CHECK(!in(".env"));
+    CHECK(!in("Server.PEM"));
+    CHECK(!in("api_Token"));
+    CHECK(!in("outside.txt"));
+    CHECK(!fs::exists(ex / L"linkdir", ec));
+    CHECK(!fs::exists(ex / L"keys" / L"Server.PEM", ec));
+    // 実際の中身が予定と一致する（公開直前の照合）
+    const auto vz = ghclient::VerifyZip(U8(zip), plan);
+    CHECK(vz.ok);
+    if (!vz.ok) std::printf("  verify: %s\n", vz.error.c_str());
+    // 予定と違う zip（秘密のファイルが予定に無いのに入っている想定）は止める
+    ghclient::ReleasePlan wrong = plan;
+    wrong.included.pop_back();
+    wrong.includedSizes.pop_back();
+    CHECK(!ghclient::VerifyZip(U8(zip), wrong).ok);
 
     // 空のフォルダ・存在しないフォルダは失敗
     fs::create_directories(root / L"empty", ec);

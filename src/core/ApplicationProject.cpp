@@ -407,6 +407,12 @@ bool Application::SaveSceneForGit()
 void Application::RunGitAsync(const std::string& label, std::function<GitResult()> task, bool isLogin, bool treeChange)
 {
     if (m_gitOpRunning) return;                         // 同時実行は1本だけ（ボタンも無効化済み）
+    // GitHub 窓の書き込み（PR・リリースなど）が走っている間は、ブランチ切り替え・push・pull・コミットなどを走らせない
+    if (GitHubPanel::WriteBusy())
+    {
+        if (m_editorCtx) m_editorCtx->Notify(ui::ToastKind::Warn, "GitHub への書き込みが実行中のため、「" + label + "」は今は実行できません。終わってからやり直してください");
+        return;
+    }
 
     // 1-E: 作業ツリーを書き換える操作の前に、未保存のシーンをディスクへ出す。
     //   こうしておけば「自分の編集」と「取り込んだ変更」がぶつからず、取り込んだ後は黙って読み直せる。
@@ -891,7 +897,7 @@ void Application::UpdateGitOp()
                 m_gitIndexLock = GitIntegration::IndexLockPath(m_projectInfo.rootDir);
             else if (m_gitPendingOk)
                 m_gitIndexLock.clear();
-            if (m_gitOpTreeChangeRunning) m_sceneCheckPending = true;   // 取り込んだ変更でシーンが変わったかを確かめる
+            if (m_gitOpTreeChangeRunning) { m_sceneCheckPending = true; ++m_ghTreeGen; }   // 取り込んだ変更でシーンが変わったかを確かめる／GitHub 窓へ「作業ツリーが変わった」を知らせる
             m_gitOpTreeChangeRunning = false;
             if (m_gitInstallPending) { m_gitInstallPending = false; m_gitSvc.InvalidateEnv(); }
             m_gitSvc.RequestRefresh(true);                       // ブランチ/リモート/ahead-behind/LFS を取り直す
@@ -1321,6 +1327,7 @@ void Application::RenderGitHubWindow()
     host.engineVersion = kEngineVersion;
     host.projectName   = m_projectInfo.name;
     host.gitBusy       = m_gitOpRunning;
+    host.treeGeneration = m_ghTreeGen;
     {
         const std::string& sp = m_editorCtx->currentScenePath;
         const size_t cut = sp.find_last_of("/\\");

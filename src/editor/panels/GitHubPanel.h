@@ -28,7 +28,8 @@ struct GitHubHost
     std::string projectName;
     std::string projectVersion;     // リリースのタグの提案に使う
     std::string buildOutputDir;     // 直近のビルドの出力フォルダ（リリースの初期値。空なら未入力）
-    bool        gitBusy = false;    // Git 操作が走っている（作業ツリーを変える操作は出せない）
+    bool        gitBusy = false;    // Git 操作が走っている（GitHub への書き込みは出せない）
+    std::uint64_t treeGeneration = 0;   // 作業ツリーを変える操作（チェックアウトなど）が終わるたびに増える。変わったら窓が環境・一覧を取り直す
     // 作業ツリーを変える gh/git 操作を RunGitAsync(treeChange=true) で実行する。task へはネットワーク用の設定が渡る。
     std::function<void(const std::string& label, std::function<GitResult(const GitRunOptions&)> task)> runTreeChange;
     // エディタのシーン画面を撮ってクリップボードへ入れる（次のフレーム境界で実行。完了はトースト）。
@@ -37,8 +38,13 @@ struct GitHubHost
 
 namespace GitHubPanel
 {
-// 中で showGitHub を見て、閉じていれば何もしない。
+// 窓の開閉に関係なく毎フレーム呼ぶ。閉じていても、書き込みの結果の通知・プロジェクトの切り替えの後始末は行う。
+// 描画するのは showGitHub が true のときだけ。
 void Render(EditorContext& ctx, const GitHubHost& host);
+
+// GitHub への書き込み（PR・Issue・リリースなど）が実行中か。Application が Git 窓の
+// ブランチ切り替え・push・pull・コミットを止める判断に使う（同時に走らせない）。メインスレッドから呼ぶ。
+bool WriteBusy();
 
 // BGRA8（行は上から）をクリップボードへ画像として入れる。成功したら true。メインスレッドから呼ぶ。
 bool CopyBgraToClipboard(const unsigned char* bgra, unsigned width, unsigned height);

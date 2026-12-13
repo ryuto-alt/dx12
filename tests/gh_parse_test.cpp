@@ -393,8 +393,115 @@ static void TestRelease()
     CHECK_EQ(ReleaseZipName(S(u8"ゲーム"), "v1"), S(u8"ゲーム-v1-win64.zip"));
 }
 
+// ------------------------------------------------------------------ レビュー指摘の純ロジック
+static void TestReviewFixes()
+{
+    // 秘密情報らしいファイル
+    for (const char* p : { ".env", ".env.local", "config/.ENV.production", "keys/server.pem", "a/b/Cert.PFX", "x.p12", "id_rsa", "id_rsa.pub",
+                           "id_ed25519", "id_ed25519.pub", "api_token.txt", "MySecret.json", "credentials.json", ".npmrc", ".netrc",
+                           "secrets/readme.txt", "private.key" })
+        CHECK(!SecretReason(p).empty());
+    for (const char* p : { "Game.exe", "assets/a.png", "environment.dll", "monkey.txt", "keyboard.png", "readme.md", "a/b.json" })
+        CHECK(SecretReason(p).empty());
+    CHECK(SecretReason(".env").find(".env*") != std::string::npos);   // 理由にパターンが入る
+
+    // 選別: 秘密情報は理由つきで除外、リンクも除外。プレビューと tar のパターンが同じ表
+    std::vector<ReleaseFileEntry> files = { { "Game.exe", 10 }, { ".env", 5 }, { "cfg/server.PEM", 6 }, { "link", 0, true }, { "Game.pdb", 7 }, { "ok.txt", 3 } };
+    const ReleasePlan p = SelectReleaseFiles(files);
+    CHECK_EQ(p.included.size(), size_t(2));
+    CHECK_EQ(p.includedSizes.size(), size_t(2));
+    CHECK_EQ(p.totalBytes, std::uint64_t(13));
+    CHECK_EQ(p.excluded.size(), size_t(4));
+    CHECK_EQ(p.excludedDetail.size(), size_t(4));
+    int secretN = 0;
+    for (const ReleaseExcluded& e : p.excludedDetail) { if (e.secret) ++secretN; CHECK(!e.reason.empty()); }
+    CHECK_EQ(secretN, 2);
+    const std::vector<std::string> pats = ReleaseExcludePatterns();
+    auto has = [](const std::vector<std::string>& v, const std::string& s) { for (const auto& x : v) if (x == s) return true; return false; };
+    CHECK(has(pats, ".[eE][nN][vV]*"));
+    CHECK(has(pats, "*.[pP][eE][mM]"));
+    CHECK(has(pats, "*[tT][oO][kK][eE][nN]*"));
+    CHECK(has(pats, "[iI][dD]_[rR][sS][aA]*"));
+
+    // 出力フォルダがプロジェクトのルート / 親か
+    CHECK(IsRootOrAncestor("C:/proj", "c:\\Proj\\"));
+    CHECK(IsRootOrAncestor("C:\\", "C:/proj"));
+    CHECK(IsRootOrAncestor("C:/Users", "C:/Users/me/proj"));
+    CHECK(!IsRootOrAncestor("C:/proj/build", "C:/proj"));
+    CHECK(!IsRootOrAncestor("C:/proj2", "C:/proj"));
+    CHECK(!IsRootOrAncestor("", "C:/proj"));
+
+    // zip の一覧との突き合わせ
+    const std::string tv =
+        "-rw-rw-rw-  0 0      0          10 Dec 13 12:00 Game.exe\r\n"
+        "drwxrwxrwx  0 0      0           0 Dec 13 12:00 assets/\r\n"
+        "-rw-rw-rw-  0 0      0           3 Dec 13 12:00 ok.txt\r\n";
+    const std::vector<TarEntry> te = ParseTarVerbose(tv);
+    CHECK_EQ(te.size(), size_t(3));
+    CHECK(te[1].isDir);
+    CHECK_EQ(te[0].size, std::uint64_t(10));
+    CHECK_EQ(te[2].name, std::string("ok.txt"));
+    CHECK(CompareZipWithPlan(te, p).empty());
+    std::vector<TarEntry> bad = te;
+    bad.push_back({ ".env", 5, false });
+    CHECK(!CompareZipWithPlan(bad, p).empty());
+    std::vector<TarEntry> bad2 = te;
+    bad2.push_back({ "extra.bin", 1, false });
+    CHECK(!CompareZipWithPlan(bad2, p).empty());
+    std::vector<TarEntry> fewer = { te[0] };
+    CHECK(!CompareZipWithPlan(fewer, p).empty());
+    CHECK(ParseTarVerbose("").empty());
+    CHECK(ParseTarVerbose("garbage\n").empty());
+
+    // エラーの分類
+    CHECK(ClassifyGhError(1, "unknown flag: --json") == GhErrorKind::OldGh);
+    CHECK(ClassifyGhError(1, "Unknown JSON field: \"isCrossRepository\"") == GhErrorKind::OldGh);
+    CHECK(ClassifyGhError(1, "X No default remote repository has been set for this directory.") == GhErrorKind::NoDefaultRepo);
+    CHECK(ClassifyGhError(1, "please run: gh repo set-default") == GhErrorKind::NoDefaultRepo);
+    CHECK(std::string(GhErrorHint(GhErrorKind::NoDefaultRepo)).find("gh repo set-default") != std::string::npos);
+    CHECK(!std::string(GhErrorHint(GhErrorKind::OldGh)).empty());
+
+    // -R の組み立て
+    const std::vector<std::string> base = { "pr", "merge", "5", "--squash" };
+    const std::vector<std::string> withR = WithRepoArg(base, "owner/repo");
+    CHECK_EQ(withR.size(), size_t(6));
+    CHECK_EQ(withR[4], std::string("-R"));
+    CHECK_EQ(withR[5], std::string("owner/repo"));
+    CHECK(WithRepoArg(base, "") == base);
+
+    // remote と head の書式
+    const std::vector<GitRemote> rs = ParseRemoteV(
+        "origin\thttps://github.com/me/game.git (fetch)\r\norigin\thttps://github.com/me/game.git (push)\r\n"
+        "upstream\tgit@github.com:Org/Game.git (fetch)\r\nupstream\tgit@github.com:Org/Game.git (push)\r\nlab\thttps://gitlab.com/x/y.git (push)\r\n");
+    CHECK_EQ(rs.size(), size_t(3));
+    CHECK_EQ(RepoFromRemoteUrl(rs[0].url), std::string("me/game"));
+    CHECK_EQ(RepoFromRemoteUrl(rs[1].url), std::string("Org/Game"));
+    CHECK_EQ(RepoFromRemoteUrl(rs[2].url), std::string());
+    CHECK_EQ(FindRemoteForRepo(rs, "org/game"), std::string("upstream"));
+    CHECK_EQ(FindRemoteForRepo(rs, "me/game"), std::string("origin"));
+    CHECK_EQ(FindRemoteForRepo(rs, "no/where"), std::string());
+    CHECK_EQ(BuildHeadArg("me/game", "me/game", "feature/x"), std::string("feature/x"));
+    CHECK_EQ(BuildHeadArg("Org/Game", "me/game", "feature/x"), std::string("me:feature/x"));
+    CHECK_EQ(BuildHeadArg("org/game", "ORG/GAME", "b"), std::string("b"));
+    CHECK_EQ(BuildHeadArg("org/game", "", "b"), std::string("b"));
+    CHECK(IsCommitOnRemote("  origin/main\n"));
+    CHECK(!IsCommitOnRemote("\n  \n"));
+
+    // レビュー状態の日本語
+    CHECK_EQ(std::string(ReviewStateLabel("DISMISSED")), S(u8"取り下げ済み"));
+    CHECK_EQ(std::string(ReviewStateLabel("PENDING")), S(u8"未送信"));
+    CHECK_EQ(std::string(ReviewStateLabel("approved")), S(u8"承認"));
+    CHECK_EQ(std::string(ReviewStateLabel("???")), std::string());
+
+    GhRelease rel;
+    CHECK(ParseReleaseView("{\"tagName\":\"v1\",\"isDraft\":true,\"url\":\"https://x\"}", rel));
+    CHECK(rel.isDraft);
+    CHECK(!ParseReleaseView("{}", rel));
+}
+
 int main()
 {
+    TestReviewFixes();
     TestPrList();
     TestPrView();
     TestBroken();
