@@ -1,5 +1,6 @@
 #include "project/Project.h"
 #include "project/ProjectTemplates.h"
+#include "project/LuaRecipes.h"   // レシピ集（E-16）
 #include "project/LauncherLogic.h"   // PathFromUtf8（日本語パスを ANSI 解釈させない）
 #include "project/GitIntegration.h"
 #include "core/Logger.h"
@@ -113,6 +114,17 @@ void Project::CreateDefaultStructure(const ProjectInfo& info)
         }
         if (std::string_view(f.relPath) == "assets/scenes/main.json")
             mainSceneContent = f.content;
+    }
+
+    // Lua のレシピ（回転・追従・体力・ドア・範囲トリガー。assets/components/ + tests/。docs/LUA_COOKBOOK.md）。どのテンプレートにも入れる。
+    // 既にあるファイルは上書きしない（テンプレート自身の部品や、利用者が書いたものを守る）。
+    for (const auto& f : templates::GetLuaRecipeFiles())
+    {
+        const fs::path outPath = root / f.relPath;
+        if (fs::exists(outPath, ec)) continue;
+        fs::create_directories(outPath.parent_path(), ec);
+        const auto wr = atomicfile::WriteFile(outPath, f.content);
+        if (!wr) Logger::Warn("レシピの書き出しに失敗しました: {} ({})", launcher::PathToUtf8(outPath), wr.error);
     }
 
     // .dx12proj の defaultScene が scenes/main.json 以外を指す場合も開始シーンが

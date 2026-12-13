@@ -1120,6 +1120,19 @@ if(TARGET Scripting)
     add_test(NAME LuaTestRunnerTests COMMAND LuaTestRunnerTests)
     set_tests_properties(LuaTestRunnerTests PROPERTIES TIMEOUT 180)
 
+    # レシピ集（E-16）: src/project/LuaRecipes.cpp を直接コンパイルして、--lua-test の実行器で全部通ること・docs/LUA_COOKBOOK.md に同じコードが載っていることを確かめる。
+    add_executable(LuaRecipesTests lua_recipes_test.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/project/LuaRecipes.cpp)
+    target_link_libraries(LuaRecipesTests PRIVATE Scripting)
+    target_include_directories(LuaRecipesTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
+    target_compile_definitions(LuaRecipesTests PRIVATE LUA_COOKBOOK_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../docs/LUA_COOKBOOK.md")
+    if(MSVC)
+        target_compile_options(LuaRecipesTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(LuaRecipesTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME LuaRecipesTests COMMAND LuaRecipesTests)
+    set_tests_properties(LuaRecipesTests PROPERTIES TIMEOUT 180)
+
     # エラー文から file / line / stack を取り出す純関数（E-10）。
     add_executable(ScriptErrorInfoTests script_error_info_test.cpp
                    ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptErrorInfo.cpp)
