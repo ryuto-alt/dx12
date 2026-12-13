@@ -15,6 +15,10 @@
 #include "core/SceneBackup.h"   // 世代つきバックアップ（.dx12/backups/）
 #include "core/AppAccess.h"     // W05-02: 人の未保存の変更を退避する入口（lane-A のブロック）
 #include "graphics/DredReport.h"   // W05-05: デバイス消失のレポート
+#include "graphics/GpuRequirements.h"   // GPU の最低条件（足りなければ必要な条件と今の値を示して終了）
+#include "core/vfs/Vfs.h"
+#include "core/LogLocation.h"
+#include "core/PathResolver.h"
 #include "core/SafeRemove.h"   // 再帰削除の最後の砦（断った理由をログへ出す）
 #include "core/ReleaseNotes.h"   // 「更新内容」の前回→今の版の範囲（--show-whats-new の既定の前回版）
 #include "resource/AssetPrewarmer.h"   // unique_ptr のデストラクタに完全型が要る
@@ -300,7 +304,29 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
         // W05-05: DRED の既定は gameMode で決める（出荷したゲームは exe 名が変わるので exe 名には頼らない）。--dred / --no-dred は尊重。
         GraphicsDeviceOptions gdOpt;
         gdOpt.dred = dred::ResolveForMode(gameMode);
-        m_graphicsDevice->Initialize(*m_window, gdOpt);
+        gdOpt.enforceGpuRequirements = true;   // 最低条件（SM 6.6 以上など）を満たさない GPU は、PSO の作成で HRESULT だけの致命的エラーになる前にここで止める
+        try
+        {
+            m_graphicsDevice->Initialize(*m_window, gdOpt);
+        }
+        catch (const gpureq::UnsupportedGpuError& e)
+        {
+            // 必要な条件と今の値を示して正常に終了する。窓を出さない実行（--headless / --background / テスト）ではログと終了コードだけ。
+            std::string product = kEngineName;
+            if (gameMode)
+            {
+                vfs::BootConfig boot;
+                product = (vfs::ReadBootConfig(boot) && !boot.title.empty()) ? boot.title : std::string("このゲーム");
+            }
+            const std::string msg = gpureq::FormatMessage(e.result, e.gpuName, e.driver, product);
+            Logger::Error("{}", msg);
+            const bool quiet = m_headless || m_bgOptions.Active() || m_virtualInputRequested || m_uiTestsRequested;
+            SplashScreen::Close();
+            Logger::Shutdown();
+            if (!quiet)
+                ::MessageBoxW(nullptr, PathResolver::Utf8ToWide(msg).c_str(), L"起動できません", MB_OK | MB_ICONERROR | MB_TOPMOST);
+            ::ExitProcess(gpureq::kExitUnsupportedGpu);
+        }
     }
 
     // コマンドキュー作成
@@ -1187,9 +1213,6 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
         // テーブル（7 本）の +3..+6 を借りるので、自前のディスクリプタは 1 本も取らない。
         // スポットのクッキー / IES（t31 / t32）。GPU テクスチャは最初のフレームで SyncLightCookies が作る。
         m_lightCookies = std::make_unique<LightCookieSystem>();
-#ifdef ASSETS_DIR
-        m_lightCookies->SetEngineAssetsDir(ASSETS_DIR);   // 開発時: プロジェクトに無い engine/light/* はエンジン同梱から読む
-#endif
         m_decalSystem = std::make_unique<DecalSystem>();
         m_decalSystem->Initialize(*m_graphicsDevice, m_srvHeap.get(), PathResolver::ShaderDirW());
         // ★ここで即座に t18..t21 を「正しい型の」ディスクリプタで埋める。
@@ -2589,6 +2612,15 @@ void Application::Update()
 
     m_framesSinceStart++;
 
+    // 自動更新の知らせ（前回の更新を元の版へ戻したとき / 確認が遅れて新しい版が見つかったとき）。配布ゲームでは出ない（Updater は動かさない）。
+    if (!m_isGameMode && m_editorCtx)
+    {
+        std::string updaterMsg;
+        bool updaterWarn = false;
+        while (Updater::TakeNotice(updaterMsg, updaterWarn))
+            m_editorCtx->Notify(updaterWarn ? ui::ToastKind::Warn : ui::ToastKind::Info, updaterMsg, updaterWarn ? 12.0f : 10.0f);
+    }
+
     // W2-GR2（GR-3）: 遅延していた描画機能（RT / DLSS / SSR・SSGI）を、シーン / 設定 / MCP が初めて要求したフレームで作る。
     // 何も遅延していなければ数個の bool を見るだけ。コマンドリストを記録する前（Update の頭）に置く。
     AppAccess::LazyFeaturesTick(*this);
@@ -3290,6 +3322,7 @@ bool Application::ReportFrameError(const std::string& what)
                   m_consecFrameErrors, what);
     if (m_editorCtx && m_scene && m_editorCtx->IsSceneDirty() && WriteAutosave())
         Logger::Error("未保存の変更を退避しました。次回起動時に復旧するか聞きます");
+    NotifyGameFatalOnce("ゲームの処理が繰り返し失敗したため終了します。");
     return true;
 }
 
@@ -3335,7 +3368,23 @@ bool Application::HandleDeviceLoss()
     }
 
     m_deviceLost = true;
+    NotifyGameFatalOnce("GPU が応答しなくなったため終了します。");
     return true;
+}
+
+// 配布ゲームだけ: 終了の理由を 1 度だけ利用者に見せる（以前は黙って閉じていた）。ログの場所を添える。
+// 窓を出さない実行（--headless / --background / テスト）ではログのみ。
+void Application::NotifyGameFatalOnce(const char* headline)
+{
+    if (!m_isGameMode || m_gameFatalShown) return;
+    m_gameFatalShown = true;
+    const std::filesystem::path dir = loglocation::CurrentDir().empty() ? std::filesystem::current_path() : loglocation::CurrentDir();
+    const std::string where = PathResolver::WideToUtf8(dir.wstring());
+    const std::string msg = std::string(headline) + "\n\n詳しい記録は次の場所にあります。\n" + where
+                          + "\n（dx12_engine.log / dx12_crash.log）";
+    Logger::Error("{}", msg);
+    if (m_headless || m_bgOptions.Active() || m_virtualInputRequested || m_uiTestsRequested) return;
+    ::MessageBoxW(nullptr, PathResolver::Utf8ToWide(msg).c_str(), L"ゲームを終了します", MB_OK | MB_ICONERROR | MB_TOPMOST);
 }
 
 // オートセーブの「実際に書く」部分。UpdateAutosave の間隔判定・未保存判定を通さずに

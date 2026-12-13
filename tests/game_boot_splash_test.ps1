@@ -25,6 +25,8 @@ try {
     $env:DX12E_GAME_SHOT_SEC = '2'
     # 標準出力は CP932 として読まれて化けるので、UTF-8 のログファイルを読む
     # WIN32 アプリなので Start-Process -Wait で待つ。ログ（dx12_engine.log）は作業フォルダに書かれる
+    # 配布ゲームのログは既定で %LOCALAPPDATA%\<ゲーム名>\logs へ出る。この検査はゲームのフォルダで読むので、DX12E_LOG_DIR で戻す。
+    $env:DX12E_LOG_DIR = Split-Path -Parent $game
     $gp = Start-Process -FilePath $game -WorkingDirectory (Split-Path -Parent $game) -PassThru -Wait -WindowStyle Hidden
     if ($gp.ExitCode -ne 0) { Write-Host "FAIL: ゲームの終了コード $($gp.ExitCode)"; exit 1 }
     $logFile = Join-Path (Split-Path -Parent $game) 'dx12_engine.log'
@@ -48,6 +50,6 @@ try {
     exit 0
 }
 finally {
-    Remove-Item Env:DX12E_SPLASH_NOSHOW, Env:DX12E_GAME_SHOT, Env:DX12E_GAME_SHOT_SEC -ErrorAction SilentlyContinue
+    Remove-Item Env:DX12E_SPLASH_NOSHOW, Env:DX12E_GAME_SHOT, Env:DX12E_GAME_SHOT_SEC, Env:DX12E_LOG_DIR -ErrorAction SilentlyContinue
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }

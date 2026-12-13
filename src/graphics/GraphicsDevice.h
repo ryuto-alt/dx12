@@ -8,6 +8,7 @@
 #include <D3D12MemAlloc.h>
 
 #include <memory>
+#include <string>
 
 #include "core/Types.h"
 
@@ -21,6 +22,9 @@ struct DeviceCaps;   // W05-04（DeviceCaps.h）。120 TU に include を広げ�
 struct GraphicsDeviceOptions
 {
     bool dred = true;   // DRED（自動ブレッドクラム + ページフォールト情報）。--no-dred で false
+    // true なら、初期化の直後に GPU の最低条件（graphics/GpuRequirements.h）を確かめ、足りなければ gpureq::UnsupportedGpuError を投げる。
+    // Application（エディタ・配布ゲーム）だけが true にする。単体テストは false のまま（足りなくてもログだけ）。
+    bool enforceGpuRequirements = false;
 };
 
 class GraphicsDevice
@@ -89,6 +93,7 @@ public:
 
 private:
     void QueryCapabilities();
+    void CheckGpuRequirements();   // QueryCapabilities の後。DX12_SKIP_GPU_REQUIREMENTS=1 で省ける（開発・検証用）
 
     Microsoft::WRL::ComPtr<ID3D12Device5>  m_device;
     Microsoft::WRL::ComPtr<ID3D12Device10> m_device10;
@@ -97,6 +102,8 @@ private:
     Microsoft::WRL::ComPtr<IDXGIFactory6>  m_factory;
     Microsoft::WRL::ComPtr<IDXGIAdapter1>  m_adapter;
     D3D12MA::Allocator*                    m_allocator = nullptr;
+    std::string                            m_gpuName;     // UTF-8（起動条件のメッセージ用）
+    std::string                            m_gpuDriver;   // 表示用ドライバ版
     D3D_FEATURE_LEVEL                      m_featureLevel = D3D_FEATURE_LEVEL_11_0;
     bool                                   m_dxrSupported = false;
     D3D12_RAYTRACING_TIER                  m_raytracingTier = D3D12_RAYTRACING_TIER_NOT_SUPPORTED;

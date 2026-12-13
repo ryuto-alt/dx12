@@ -924,6 +924,8 @@ private:
     static constexpr int kMcpBackupKeep = 20;
     // GPU デバイスが失われていたら退避して true（＝ループを畳む合図）。詳細は .cpp。
     bool HandleDeviceLoss();
+    void NotifyGameFatalOnce(const char* headline);   // 配布ゲームの終了理由を 1 度だけ見せる（ログの場所つき）
+    bool m_gameFatalShown = false;
     bool m_deviceLost = false;   // 一度立ったら描画へ戻らない
 
     // フレーム例外を記録し、復帰不能と判断したら true（＝ループを畳む合図）。詳細は .cpp。

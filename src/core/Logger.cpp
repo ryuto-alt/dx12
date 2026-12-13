@@ -1,6 +1,7 @@
 #include "Logger.h"
 #include "core/CrashReport.h"
 #include "core/ErrorLog.h"
+#include "core/LogLocation.h"
 
 #include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/sinks/base_sink.h>
@@ -62,7 +63,8 @@ void Logger::Init()
     // ★前回クラッシュしていたら、dx12_engine.log を truncate する前に報告として保管する（M9）。
     //   （クラッシュ経路には手を入れず、次回起動時に拾う方式。crash_report / doctor が読む）
     std::string crashId;
-    try { CrashReport::CaptureIfPresent(std::filesystem::current_path(), CrashReport::DefaultRoot(), &crashId); }
+    const std::filesystem::path& logDir = loglocation::CurrentDir();   // 空 = CWD（エディタ）。配布ゲームは %LOCALAPPDATA%\<ゲーム名>\logs
+    try { CrashReport::CaptureIfPresent(logDir.empty() ? std::filesystem::current_path() : logDir, CrashReport::DefaultRoot(), &crashId); }
     catch (...) {}
 
     std::vector<spdlog::sink_ptr> sinks;
@@ -70,7 +72,7 @@ void Logger::Init()
     // GUI アプリはコンソールが無いので、ログをファイルにも残す（CWD 直下に上書き作成）。
     // 例: build/release から起動すると build/release/dx12_engine.log に出る。
     try {
-        sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>("dx12_engine.log", true));
+        sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(loglocation::Resolve("dx12_engine.log").string(), true));   // spdlog は narrow(ACP)。ACP で表せない題名のときは開けず、コンソールのみで続行（下の catch）
     } catch (...) { /* ファイルを開けなくてもコンソールのみで続行 */ }
 
     // エディタのコンソールパネル / log_read 用（インメモリ・直近 kBufCap 件）

@@ -7,6 +7,8 @@
 #include "core/PathResolver.h"
 #include "core/Window.h"
 #include "graphics/AgilityRuntime.h"
+#include "core/SplashInfoText.h"   // splash::FormatDriverVersion（ドライバ版の表示。ヘッダオンリー）
+#include "graphics/GpuRequirements.h"
 #include "graphics/DredReport.h"
 #include "graphics/UploadRing.h"
 #include "graphics/VramBudget.h"
@@ -134,6 +136,16 @@ void GraphicsDevice::Initialize(Window& /*window*/, const GraphicsDeviceOptions&
         WideCharToMultiByte(CP_UTF8, 0, adapterDesc.Description, -1, adapterName.data(), nameSize, nullptr, nullptr);
         adapterName.pop_back();
         Logger::Info("GPU selected: {}", adapterName);
+        m_gpuName = adapterName;
+        // 表示用のドライバ版（起動条件を満たさないときのメッセージに添える）。取れなければ空。
+        LARGE_INTEGER umd{};
+        if (SUCCEEDED(m_adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd)))
+        {
+            const std::wstring drv = splash::FormatDriverVersion(adapterDesc.VendorId,
+                static_cast<unsigned>(HIWORD(umd.HighPart)), static_cast<unsigned>(LOWORD(umd.HighPart)),
+                static_cast<unsigned>(HIWORD(umd.LowPart)),  static_cast<unsigned>(LOWORD(umd.LowPart)));
+            m_gpuDriver = PathResolver::WideToUtf8(drv);
+        }
     }
 
     // --- Agility のランタイムの有無（デバイスを作る前に確かめる）---
@@ -272,6 +284,48 @@ void GraphicsDevice::Initialize(Window& /*window*/, const GraphicsDeviceOptions&
     }
 
     QueryCapabilities();
+    CheckGpuRequirements();
+}
+
+// 起動時の GPU の最低条件（graphics/GpuRequirements.h。根拠はそちら）。足りなければ、利用者への案内は Application が行う
+// （MessageBox か、自動化ではログと終了コード）。ここでは判定してログへ出し、enforceGpuRequirements なら例外で知らせる。
+void GraphicsDevice::CheckGpuRequirements()
+{
+    const DeviceCaps& caps = *m_caps;
+    gpureq::Facts facts;
+    facts.shaderModel         = caps.highestShaderModel;
+    facts.resourceBindingTier = caps.resourceBindingTier;
+    facts.meshShaderTier      = caps.meshShaderTier;
+    facts.raytracingTier      = caps.raytracingTier;
+    {
+        // 検証用: 条件を満たさない GPU を装う（終了コード・文言・窓なしの経路を、実機で確かめるため）。DX12_SKIP_GPU_REQUIREMENTS が優先。
+        size_t flen = 0; char fbuf[8]{};
+        if (::getenv_s(&flen, fbuf, sizeof(fbuf), "DX12E_TEST_FAKE_OLD_GPU") == 0 && flen > 0 && fbuf[0] == '1')
+        {
+            facts.shaderModel = 0x64;
+            facts.resourceBindingTier = 1;
+        }
+    }
+    const gpureq::Result r = gpureq::Evaluate(facts);
+
+    Logger::Info("GPU requirements: SM {} (必要 {} 以上) / Resource Binding Tier {} (必要 {} 以上) → {}",
+                 gpureq::FormatShaderModel(facts.shaderModel), gpureq::FormatShaderModel(gpureq::kMinShaderModel),
+                 facts.resourceBindingTier, gpureq::kMinResourceBindingTier, r.ok ? "OK" : "NG");
+    for (const std::string& d : r.degraded) Logger::Warn("GPU: {}", d);
+    if (r.ok) return;
+
+    for (const gpureq::Unmet& u : r.unmet)
+        Logger::Error("GPU が最低条件を満たしていません: 必要 {} {} / この PC {}（GPU: {} / ドライバ: {}）",
+                      u.name, u.required, u.actual, m_gpuName, m_gpuDriver);
+
+    size_t len = 0; char buf[8]{};
+    if (::getenv_s(&len, buf, sizeof(buf), "DX12_SKIP_GPU_REQUIREMENTS") == 0 && len > 0 && buf[0] == '1')
+    {
+        Logger::Warn("DX12_SKIP_GPU_REQUIREMENTS=1 のため、GPU の最低条件を満たさなくても続行します（検証用。PSO の作成で失敗する可能性があります）");
+        return;
+    }
+    if (m_options.enforceGpuRequirements)
+        throw gpureq::UnsupportedGpuError(r, m_gpuName, m_gpuDriver);
 }
 
 // DXR ケーパビリティの一括問い合わせ（計画09 Step 0）。
