@@ -166,6 +166,15 @@ void EnetTransport::Disconnect()
     s.Reset();
 }
 
+void EnetTransport::DisconnectPeer(PeerHandle peer)
+{
+    auto& s = *m_impl;
+    if (!s.host) return;
+    auto it = s.peersById.find(peer);
+    if (it == s.peersById.end()) return;
+    enet_peer_disconnect(it->second, 0);
+}
+
 void EnetTransport::Shutdown()
 {
     m_impl->Reset();

@@ -1102,6 +1102,14 @@ nlohmann::json McpLuaApi()
         "save.info(slot) -> info|nil  /  save.exists(slot) -> bool  /  save.delete(slot) -> bool",
         "save.playTime() -> 秒  /  save.resetPlayTime(sec?)  (ニューゲーム時に 0 へ)  /  save.dir() -> 置き場の絶対パス",
     })));
+    objects.push_back(O("fs", "global ('.' で呼ぶ)。ファイルの読み書き（プロジェクトの中だけ）。Lua の io / os / dofile / loadfile / "
+                              "package / require / debug / string.dump は使えない（load はテキストのチャンクだけ）", json::array({
+        "fs.read(rel) -> string | nil, err  (rel は assets 相対 \"kart/track.txt\"。配布ゲームでは game.pak の中を読む。"
+        "\"saves/xxx\" はセーブ置き場の中を読む)",
+        "fs.write(rel, text) -> true | false, err  (書けるのは \"saves/xxx\"（セーブ置き場）の中だけ。assets へは書けない。16MB まで)",
+        "fs.exists(rel) -> bool  /  fs.list(rel) -> { 名前, ... }  (フォルダは末尾 '/'。assets の一覧は開発中のみ。配布ゲームでは空)",
+        "絶対パス・'..'・ドライブ指定・'\\\\'・制御文字・シンボリックリンクで外へ出る指定は拒否（nil / false とエラー文を返す）",
+    })));
     objects.push_back(O("globals", "", json::array({
         "log(...) / logWarn(...) / logError(...) / print(...)  (可変長。tostring でタブ区切り連結。"
         "print は素の Lua print を差し替えたもの＝どれもエディタのコンソールに出る)",
@@ -1125,7 +1133,7 @@ nlohmann::json McpLuaApi()
         "melt/shatter/glitch/hex/checker/ripple/flood/burn/rush/seek。"
         "番号は renderer/SceneTransition.h の enum と同じ 0..27。既定秒は 1.0)",
         "setUiFocus(entityOrId)  (フォーカスナビの初期フォーカス。メニュー表示時に既定ボタンへ)",
-        "ASSETS, SCREEN_W, SCREEN_H, KEY_*(VK codes), MOTION_STATIC/KINEMATIC/DYNAMIC",
+        "SCREEN_W, SCREEN_H, KEY_*(VK codes), MOTION_STATIC/KINEMATIC/DYNAMIC",
     })));
     objects.push_back(O("prelude", "global (高レベルヘルパ)", json::array({
         "keyDown(name) -> bool / keyPressed(name) -> bool  (name: \"W\",\"SPACE\",\"ESC\" 等)",

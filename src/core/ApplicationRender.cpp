@@ -3,6 +3,7 @@
 // ---------------------------------------------------------------------------
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
+#include "core/AssetRelPath.h"
 #include "core/SplitScreen.h"
 #include "renderer/ShadingV2Math.h"
 #include "renderer/EpicCsm.h"
@@ -3301,6 +3302,16 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
             auto& netReg = m_scene->GetRegistry();
             for (auto& sp : netSpawns)
             {
+                // 二重の防御: ネットワークから来たパス（Lua の net:spawn 経由も含む）を assets 相対に検査してから使う
+                std::string prefabRel;
+                const AssetRelPathError pe = ValidateAssetRelPath(sp.prefabPath, &prefabRel, /*strict*/ false);
+                if (pe != AssetRelPathError::None)
+                {
+                    Logger::Warn("ネットワークスポーンのプレハブパスが不正なので無視しました: {}（{}）",
+                                 sp.prefabPath, AssetRelPathErrorText(pe));
+                    continue;
+                }
+                sp.prefabPath = prefabRel;
                 entt::entity root = SceneSerializer::InstantiatePrefab(
                     *m_scene, PathResolver::AssetsDir() + sp.prefabPath, PathResolver::AssetsDir());
                 if (root == entt::null)

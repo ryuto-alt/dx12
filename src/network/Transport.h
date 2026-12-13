@@ -40,6 +40,10 @@ public:
     virtual void Disconnect() = 0;
     virtual void Shutdown() = 0;
 
+    // 1 ピアだけ切る（壊れた / 悪意のあるパケットを送ってきた相手用）。相手の Disconnected は
+    // 後の Poll() で届く。既定は何もしない（テスト用の偽トランスポートが実装しなくてよいように）。
+    virtual void DisconnectPeer(PeerHandle /*peer*/) {}
+
     virtual void Send(PeerHandle peer, NetChannel channel, bool reliable, const void* data, size_t size) = 0;
     virtual void Broadcast(NetChannel channel, bool reliable, const void* data, size_t size,
                             PeerHandle exclude = kInvalidPeer) = 0;

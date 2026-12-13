@@ -25,6 +25,7 @@
 #include "PathResolver.h"
 #include "Version.h"
 #include "core/AtomicFile.h"   // 原子的な保存（shown_version.txt ほか）
+#include "core/AssetRelPath.h"   // assets 相対パスの検査（MCP / ネットワーク / Lua fs 共通）
 
 // Graphics module headers
 #include "graphics/GraphicsDevice.h"
@@ -702,10 +703,10 @@ inline McpError McpNotFoundAsset(const std::string& msg, const std::string& hint
 // を拒否して assets ルート外へのアクセス(traversal)を防ぐ。通れば rel をそのまま返す。
 inline std::string ValidateMcpAssetRelPath(const std::string& rel, const char* paramName = "path")
 {
+    // 検査本体はネットワーク / Lua の fs と共通（core/AssetRelPath.h）
     if (rel.empty())
         throw McpError(McpErr::InvalidParam, std::string("missing '") + paramName + "'");
-    if (rel.front() == '/' || rel.find('\\') != std::string::npos ||
-        rel.find(':') != std::string::npos || rel.find("..") != std::string::npos)
+    if (ValidateAssetRelPath(rel, nullptr, /*strict*/ true) != AssetRelPathError::None)
         throw McpError(McpErr::InvalidParam, std::string("invalid ") + paramName + " (assets 相対のみ)");
     return rel;
 }

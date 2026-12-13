@@ -10,6 +10,7 @@
 //   ドキュメント（':' で呼ぶ）の通りに書くと動かなかった（MikuChase.lua の冒頭の注意書き）。
 // ============================================================================
 #include "scripting/ScriptEngine.h"
+#include "scripting/ScriptBudget.h"
 
 #include "core/Logger.h"
 
@@ -832,6 +833,8 @@ int ScriptEngine::InvokeAiAction(entt::entity e, int idx, int phase, float dt)
     const sol::protected_function& fn = (phase == 0) ? act.enter : (phase == 1) ? act.update : act.exit;
     if (!fn.valid()) return 0;
     LuaBrain h{ id };
+    const std::string budgetLabel = "Brain 行動 (entity " + std::to_string(id) + ")";
+    scriptbudget::Guard budget(m_lua->lua_state(), &budgetLabel);   // 戻らない行動でエディタが固まらない
     sol::protected_function_result r = (phase == 1) ? fn(h, dt) : fn(h);
     if (!r.valid())
     {

@@ -66,6 +66,16 @@ else()
 endif()
 add_test(NAME NetBufferTests COMMAND NetBufferTests)
 
+# assets 相対パスの検査（core/AssetRelPath.h。MCP / ネットワーク / Lua fs 共通）
+add_executable(AssetRelPathTests asset_rel_path_test.cpp)
+target_include_directories(AssetRelPathTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(AssetRelPathTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(AssetRelPathTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME AssetRelPathTests COMMAND AssetRelPathTests)
+
 # 知覚層（dx12_perceive）の集計ロジック（renderer/PerceptionStats.{h,cpp}）。
 # ID 画素と表示色の配列 → エンティティごとの占有率・周囲との輝度比・遮蔽・灯りの向き。
 # GPU も DirectXMath も使わない純関数なので、依存ゼロのスタンドアロン構成でも回る。
@@ -2699,6 +2709,20 @@ if(TARGET Scripting)
         target_compile_definitions(LuaJsonTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME LuaJsonTests COMMAND LuaJsonTests)
+
+    # Lua のサンドボックス（io / os / dofile / load(バイトコード) などを使えなくする・fs.* が外へ出ない）と
+    # 実行時間の上限（while true do end が止まる）。Lua / sol2 だけに依存するので直接ビルドする。
+    add_executable(LuaSandboxTests lua_sandbox_test.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptSandbox.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptBudget.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/AtomicFile.cpp)   # fs.write は原子的書き込みを使う
+    target_include_directories(LuaSandboxTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
+    target_link_libraries(LuaSandboxTests PRIVATE ${LUA_LIBRARIES} sol2::sol2)
+    if(MSVC)
+        target_compile_options(LuaSandboxTests PRIVATE ${DX12_COMPILE_OPTIONS} /bigobj)
+        target_compile_definitions(LuaSandboxTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME LuaSandboxTests COMMAND LuaSandboxTests)
 endif()
 
 # ============================================================================

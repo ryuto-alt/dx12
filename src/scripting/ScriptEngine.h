@@ -18,6 +18,7 @@ namespace sol { class state; }
 
 namespace dx12e
 {
+namespace luasandbox { struct MemoryLimit; }
 
 class ScriptUdpSocket;   // scripting/ScriptUdp.h（net.udpOpen）
 
@@ -177,6 +178,10 @@ public:
 
     void Shutdown();
 
+    // Lua のメモリの上限（MB。既定 512）。次の Initialize（Play 開始・シーン切替で作り直される）から効く。
+    // 環境変数 DX12_LUA_MEMORY_MB（16〜65536）があればそちらが優先。
+    void SetLuaMemoryLimitMB(std::size_t mb) { if (mb >= 16) m_luaMemoryLimitMB = mb; }
+
     const std::string& GetLastError() const { return m_lastError; }
     void ClearError() { m_lastError.clear(); }
 
@@ -258,6 +263,9 @@ public:
 
 private:
     void RegisterBindings();
+    // fs.* の読み取り用: assets 相対の rel が、シンボリックリンク等で assets の外へ出ないか
+    //（配布ゲームは pak の中なので常に true）。
+    bool AssetPathStaysInside(const std::string& rel) const;
     void RegisterHardwareBindings();   // hw グローバル（hw.device / hw.list）
     // actions の述語: 実キーは InputSystem、擬似キー（kHwKeyBase 以上）はハードウェアへ回す
     bool ActionKeyDown(int key) const;
@@ -281,6 +289,10 @@ private:
     // .lua の properties テーブルを解析して out へ詰める（失敗時は out 空のまま）。
     void ParsePropertySchema(const std::string& scriptPath, std::vector<ScriptPropDef>& out);
 
+    // ★m_lua より前に宣言する（lua_State の破棄は、解放を数えるアロケーターより先に済ませる）
+    std::unique_ptr<luasandbox::MemoryLimit> m_luaMem;
+    std::size_t m_luaMemoryLimitMB = 512;
+    bool m_budgetOn = false;   // scriptbudget::Install 済み（Uninstall と対）
     std::unique_ptr<sol::state> m_lua;
     void CloseAllUdpSockets();   // net.udpOpen で開いた全ソケットを閉じる（Play 停止 / Shutdown）
     std::vector<std::weak_ptr<ScriptUdpSocket>> m_udpSockets;   // net.udpOpen で開いたもの。Shutdown で全部閉じる
@@ -310,6 +322,7 @@ private:
     ShaderParamTweens m_shaderTweens;
     std::string  m_assetsDir;
     std::string  m_lastError;
+    std::string  m_globalScriptPath;   // LoadScript で読んだ game.lua のパス（実行時間の上限で止めたときの表示用）
 
     // time API の状態（Lua グローバル time.*）。Play 開始でリセット。
     // m_timeScale はスクリプトに渡る dt 自体を倍率する(0=ポーズ、0.5=スローモ)。

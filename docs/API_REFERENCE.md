@@ -89,7 +89,7 @@ end
 | `nav` | table | ナビメッシュ経路探索（`findPath` / `sample` / `raycast` / `moveAlong` / `ready`、polyRef・4 状態のレイ・通路 `corridor`・群衆 `agent*`）|
 | `ai` | table | ゲーム AI（`ai.brain(self)` で Brain のハンドル、`ai.emitSound` / `ai.soundOnEvent` / `ai.brains` / `ai.curve`）|
 | `hw` | table | 物理ハードウェア（Arduino / ESP32）。`hw.device(name)` でハンドル（`connected` / `get` / `raw` / `down` / `pressed` / `released` / `set`）、`hw.list()` で一覧。`actions` へのチャンネル割当は hardware.json |
-| `ASSETS` | string | assets ディレクトリの絶対パス |
+| ~~`ASSETS`~~ | - | 廃止（絶対パスを Lua へ見せないため）。ファイルは `fs.read("assets 相対パス")` で読む |
 | `SCREEN_W` / `SCREEN_H` | int | 画面解像度（`SetScreenSize` で更新） |
 
 ---

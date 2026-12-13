@@ -3,7 +3,8 @@
 --   青・緑・黄 = スマホの人（最大 3 人）か CPU。スマホは phone\スマホでつなぐ.bat の中継で参加する
 --     中継とは PC の中だけの UDP（127.0.0.1）でやり取りする: スマホの入力を :47811 で受け、レースの状況を :47812 へ送る。
 --     （以前はファイルを 1 秒に 30 回書き換えていて、OneDrive の同期と Defender の検査で PC が重くなっていた）
---     net.udpOpen が無い古いエンジンでは assets/kart/phones.txt / state.txt でやり取りする
+--     net.udpOpen が無い古いエンジンでは assets/kart/phones.txt を読む（state.txt の書き出しは、Lua から assets へ
+--     書けなくなったので廃止。UDP だけで渡す）
 --   サーボ = 赤のスピードメーター、LED = 信号・アイテム・ダッシュ、スピーカー = エンジン音と効果音
 --   3 周。アイテムボックスでキノコ（ダッシュ）。R で GroveLab に戻る。J でつまみの人が走る / 走らない
 --   実機が無ければ ← → がハンドル、Space がアイテム
@@ -54,9 +55,7 @@ function OnStart(self)
   self.dev = hw.device("grove")
   self.keys = { R = keyDown("R"), SPACE = keyDown("SPACE"), J = keyDown("J"), C = keyDown("C") }  -- 開いたときの押しっぱなしは無視
   self.t = 0
-  local base = ASSETS or ""
-  if base ~= "" and base:sub(-1) ~= "/" and base:sub(-1) ~= "\\" then base = base .. "/" end
-  self.base = base
+  self.base = ""   -- assets 相対（fs.read 用）
   readTrack(self)
   self.ents = {}
   for i, n in ipairs(KARTS) do self.ents[i] = scene:findEntity(n) end
@@ -104,11 +103,9 @@ end
 function readTrack(self)
   self.pts = {}
   self.width = 12
-  local base = ASSETS or ""
-  if base ~= "" and base:sub(-1) ~= "/" and base:sub(-1) ~= "\\" then base = base .. "/" end
-  local f = io.open(base .. "kart/track.txt", "r")
-  if f then
-    for line in f:lines() do
+  local trackText = fs.read("kart/track.txt")   -- assets 相対（io は使えない）
+  if trackText then
+    for line in trackText:gmatch("[^\r\n]+") do
       local w = line:match("^width%s+([%d%.]+)")
       if w then self.width = tonumber(w)
       else
@@ -116,7 +113,6 @@ function readTrack(self)
         if x then self.pts[#self.pts + 1] = { x = tonumber(x), z = tonumber(z) } end
       end
     end
-    f:close()
   end
   local n = #self.pts
   self.L = 0
@@ -229,8 +225,7 @@ function readPhones(self, dt)
   if self.udp then
     text = self.udp:recvLatest()   -- 中継が 127.0.0.1 へ送ってくる最新のまとめ（来ていないフレームは nil）
   else
-    local f = io.open(self.base .. "kart/phones.txt", "r")
-    if f then text = f:read("a"); f:close() end
+    text = fs.read(self.base .. "kart/phones.txt")   -- 無ければ nil
   end
   local seq = text and tonumber(text:match("^#seq (%d+)") or "") or nil
   if seq and seq ~= self.seq then self.seq = seq; self.seqT = 0 else self.seqT = self.seqT + dt end
@@ -279,9 +274,8 @@ end
 
 -- 参加用の部屋番号・URL・QR（中継が書く）
 function readRoom(self)
-  local f = io.open(self.base .. "kart/room.txt", "r")
-  if not f then self.room = nil; return end
-  local text = f:read("a"); f:close()
+  local text = fs.read(self.base .. "kart/room.txt")
+  if not text then self.room = nil; return end
   local lines = {}
   for line in text:gmatch("[^\r\n]+") do lines[#lines + 1] = line end
   if #lines < 2 then return end
@@ -307,9 +301,8 @@ function writeState(self)
   for i = 1, 4 do ks[i] = string.format("[%.1f,%.1f,%d]", self.k[i].x, self.k[i].z, i) end
   local s = string.format('{"t":"state","run":"%s","st":%d,"laps":%d,"p":[%s],"k":[%s],"trk":%s}\n',
     self.runId or "", self.state, self.laps, table.concat(ps, ","), table.concat(ks, ","), self.trkJson)
-  if self.udp then self.udp:send(UDP_RELAY, s); return end
-  local f = io.open(self.base .. "kart/state.txt", "w")
-  if f then f:write(s); f:close() end
+  -- UDP だけで渡す（古いエンジン向けの state.txt 書き出しは、Lua から assets へ書けなくなったので廃止）
+  if self.udp then self.udp:send(UDP_RELAY, s) end
 end
 
 -- 人が運転するカートを 1 フレーム進める（main = 赤。音は赤のぶんだけ鳴らす）

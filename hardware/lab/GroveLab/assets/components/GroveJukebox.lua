@@ -24,12 +24,9 @@ properties = {
 ---------------------------------------------------------------------------
 -- MIDI（Standard MIDI File, format 0 / 1）を読む
 ---------------------------------------------------------------------------
+-- assets 相対のパスで読む（エンジンの fs.read。io は使えない）。無ければ nil
 local function readAll(path)
-  local f = io.open(path, "rb")
-  if not f then return nil end
-  local s = f:read("a")
-  f:close()
-  return s
+  return (fs.read(path))
 end
 
 local function u16(s, i) local a, b = s:byte(i, i + 1); return a * 256 + b end
@@ -456,9 +453,7 @@ function drawList(self, song)
 end
 
 function OnStart(self)
-  local base = ASSETS or ""
-  if base ~= "" and base:sub(-1) ~= "/" and base:sub(-1) ~= "\\" then base = base .. "/" end
-  self.base = base .. "bgm/"
+  self.base = "bgm/"   -- assets 相対（fs.read 用）
   self.config = readConfig(self.base .. "bgm.txt")
   self.songs = {}       -- [番号] = 読んだ曲 / false（読めなかった）
   self.errors = {}
