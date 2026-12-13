@@ -390,8 +390,27 @@ CreateResult Create(const std::string& workDir, const std::string& reason, const
     if (add.exitCode != 0)
     {
         // --ignore-errors でも、読めないファイルなどがあれば非 0 で終わる。保存点は作るが、何が入らなかったかを知らせる
-        res.warnings = Trim(add.err.empty() ? add.output : add.err);
-        if (res.warnings.empty()) res.warnings = "add が終了コード " + std::to_string(add.exitCode) + " で終わりました";
+        // 除外した .dx12 が .gitignore にも載っていると、git add は「無視されているパスです」と非 0 で終わる（入らなくて正しい）。
+        // これと CRLF 変換の通知・ヒントは「入らなかったファイル」ではないので、警告にしない（警告があると復元が中止される）。
+        const std::string raw = Trim(add.err.empty() ? add.output : add.err);
+        std::string kept;
+        bool hadIgnoredNotice = false;
+        size_t lp = 0;
+        while (lp <= raw.size())
+        {
+            size_t le = raw.find('\n', lp);
+            if (le == std::string::npos) le = raw.size();
+            const std::string line = Trim(raw.substr(lp, le - lp));
+            lp = le + 1;
+            if (line.empty()) continue;
+            if (line.rfind("The following paths are ignored", 0) == 0) { hadIgnoredNotice = true; continue; }
+            if (line.rfind("hint:", 0) == 0 || line.rfind("warning: in the working copy", 0) == 0) continue;
+            if (hadIgnoredNotice && (line == ".dx12" || line == ".dx12/")) continue;
+            kept += (kept.empty() ? "" : "\n") + line;
+        }
+        res.warnings = kept;
+        if (res.warnings.empty() && !hadIgnoredNotice && raw.empty())
+            res.warnings = "add が終了コード " + std::to_string(add.exitCode) + " で終わりました";
     }
 
     GitResult wt = run({ "write-tree" }, BaseOptions(opt.cancel, indexEnv));

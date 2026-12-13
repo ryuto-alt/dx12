@@ -236,6 +236,8 @@ static void TestChecksAndErrors()
     CHECK(ClassifyGhError(4, "To get started with GitHub CLI, please run:  gh auth login") == GhErrorKind::NotLoggedIn);
     CHECK(ClassifyGhError(1, "HTTP 401: Bad credentials (https://api.github.com/graphql)") == GhErrorKind::NotLoggedIn);
     CHECK(ClassifyGhError(1, "none of the git remotes configured for this repository point to a known GitHub host.") == GhErrorKind::NotGitHubRepo);
+    // 実機: remote が GitHub でないとき gh は「… To tell gh about a new GitHub host, please use `gh auth login`」まで続けて出す（ログインの問題ではない）
+    CHECK(ClassifyGhError(1, "none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`") == GhErrorKind::NotGitHubRepo);
     CHECK(ClassifyGhError(1, "error connecting to api.github.com") == GhErrorKind::Network);
     CHECK(ClassifyGhError(1, "release not found") == GhErrorKind::NotFound);
     CHECK(ClassifyGhError(1, "HTTP 404: Not Found") == GhErrorKind::NotFound);

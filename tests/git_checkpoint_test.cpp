@@ -478,6 +478,34 @@ static void Test_Integration(const fs::path& root)
     CHECK_EQ(Trim(Out(repo, { "symbolic-ref", "--short", "HEAD" })), "main");
 }
 
+// エンジンが作る .gitignore は ".dx12/" を載せる。除外指定した .dx12 が ignore にも載っていると git add は
+// 「無視されているパスです」と非 0 で終わるが、これは「入らなかったファイル」ではない（警告にすると復元が中止される）。
+static void Test_IgnoredDx12(const fs::path& root)
+{
+    const fs::path repo = root / "repo_dx12ignore";
+    const std::string R = U(repo);
+    fs::create_directories(repo);
+    G(repo, { "init", "-q", "-b", "main" });
+    G(repo, { "config", "user.name", "t" });
+    G(repo, { "config", "user.email", "t@example.com" });
+    G(repo, { "config", "commit.gpgsign", "false" });
+    WriteText(repo / ".gitignore", ".dx12/\n");
+    WriteText(repo / "a.txt", "a1\n");
+    G(repo, { "add", "-A" });
+    G(repo, { "commit", "-q", "-m", "base" });
+    WriteText(repo / "a.txt", "a2\n");
+    WriteText(repo / ".dx12" / "state.bin", "dx12");
+    CreateResult c = Create(R, "dx12 を ignore");
+    CHECK(c.ok && c.created);
+    CHECK(c.warnings.empty());
+    CHECK(!Has(TreeFiles(repo, c.commit), ".dx12/state.bin"));
+    // 復元（「復元の前」の保存点を作って中止しない）
+    WriteText(repo / "a.txt", "a3\n");
+    const GitResult r = Restore(R, c.commit, {});
+    CHECK(r.ok());
+    CHECK_EQ(Trim(ReadText(repo / "a.txt")), "a2");
+}
+
 int main()
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -496,6 +524,7 @@ int main()
         saferm::RemoveAll(root, ec, tempBase);
         fs::create_directories(root, ec);
         Test_Integration(root);
+        Test_IgnoredDx12(root);
         saferm::RemoveAll(root, ec, tempBase);
     }
     std::printf("GitCheckpointTests: %d checks, %d failures\n", g_checks, g_failures);

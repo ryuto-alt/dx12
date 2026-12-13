@@ -454,6 +454,10 @@ GhErrorKind ClassifyGhError(int exitCode, std::string_view text)
         return GhErrorKind::OldGh;
     if (ContainsI(text, "no default remote repository") || ContainsI(text, "gh repo set-default"))
         return GhErrorKind::NoDefaultRepo;
+    // 「…known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`」はログインの問題ではない（remote が GitHub でない）。
+    // 下の NotLoggedIn（"gh auth login" を含む文言）より先に見る
+    if (ContainsI(text, "none of the git remotes") || ContainsI(text, "known github host"))
+        return GhErrorKind::NotGitHubRepo;
     if (ContainsI(text, "gh auth login") || ContainsI(text, "not logged in") || ContainsI(text, "authentication required")
         || ContainsI(text, "bad credentials") || ContainsI(text, "http 401") || ContainsI(text, "GH_TOKEN"))
         return GhErrorKind::NotLoggedIn;
