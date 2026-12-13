@@ -317,7 +317,7 @@ int main(int argc, char** argv)
     saferm::RemoveAll(g_repo, tmpBase);
     fs::create_directories(g_repo);
 
-    Run(argv[1]);
+    Run(fs::absolute(argv[1]).string());   // 作業ツリーの中から呼ばれるので絶対パスにする
 
     saferm::RemoveAll(g_repo, tmpBase);
     std::printf("GitMergeDriver: %d checks, %d failures\n", g_checks, g_failures);
