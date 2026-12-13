@@ -1960,7 +1960,7 @@ void Application::RenderVersionControlWindow()
     if (!m_gitLargeBlocked.empty())
     {
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.35f, 0.25f, 0.08f, 0.35f));
-        ImGui::BeginChild("##largefiles", ImVec2(0, 0), true, ImGuiWindowFlags_AlwaysAutoResize);
+        ImGui::BeginChild("##largefiles", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
         ImGui::TextColored(th::Warn, "⚠ 100MB 以上のファイルがあるため、コミットを中止しました");
         ImGui::TextDisabled("GitHub は 100MB を超えるファイルを受け付けません。Git LFS で管理するか、Git の対象から外してください。");
         for (const auto& f : m_gitLargeBlocked)
