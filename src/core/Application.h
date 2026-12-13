@@ -889,7 +889,22 @@ private:
     //   true  … 進んでよい（未保存でない、またはユーザーが「保存」「破棄」を選んだ）
     //   false … まだ進めない。モーダル表示中なので pending フラグを保持したまま次フレームへ。
     //           ただし outCancelled=true のときはユーザーが取り消したので pending を消すこと。
-    bool ConfirmDiscardScene(bool& outCancelled);
+    //   includeTools=true … ツール窓（VFX / UI アニメ / スプライトシート）の未保存の編集も確認に含める
+    //                       （終了・プロジェクトを閉じる・プロジェクトの切り替えのとき。シーンを開く / 新規では不要）。
+    //                       AI（MCP）セッション中は、実入力の人が閉じる / 切り替えるときだけ含める（AI はモーダルを押せない）。
+    bool ConfirmDiscardScene(bool& outCancelled, bool includeTools = false);
+
+    // ── ツール窓の未保存の編集（終了・プロジェクトの切り替えで失わないための入口）──
+    // 未保存のツール窓の「窓名（ファイル名）」の一覧。無ければ空。窓が閉じていても、一度でも開いて触ったものは対象。
+    std::vector<std::string> CollectUnsavedToolDocs() const;
+    // 未保存のツール窓を、開いているファイルへ上書き保存する。名前を付けて保存が要るもの・書けないものがあれば false（理由を why へ）。
+    bool SaveUnsavedToolDocs(std::string* why);
+    // プロジェクトが切り替わる / 閉じるときに、各ツール窓を初期状態（前のプロジェクトのパスを持たない状態）へ戻す。
+    // discardContent=false は未保存の編集を残す（人が答えていない切り替え = MCP の open_project 用）。
+    void ResetToolDocsForProjectChange(bool discardContent);
+    // 人の確認（未保存モーダル・復旧モーダル・Project 窓からの切り替え・プロジェクトを閉じる）の最中か。
+    // MCP の open_project はこの間は割り込まない。
+    bool HumanDiscardRequestPending() const;
 
     // ── オートセーブ ──
     // 定期的に assets/scenes/.autosave/ へ現在シーンを書く。通常の保存とは別物なので

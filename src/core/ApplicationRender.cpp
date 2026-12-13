@@ -52,6 +52,7 @@
 #include "graphics/GpuTimer.h"
 #include "graphics/GpuMarker.h"
 #include "renderer/StageReadOnlyDsv.h"
+#include "project/LauncherLogic.h"   // launcher::SwitchAbortReason（Project 窓の切り替えを実行の直前に見直す）
 
 
 namespace
@@ -4323,9 +4324,11 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         // ランチャーへ戻ると EditorLayer も TerrainPanel も呼ばれなくなる＝確認モーダルを
         // 出す場所が無くなる。だから m_showLauncher を立てる「前」に必ず聞く。
         bool cancelled = false;
-        if (ConfirmDiscardScene(cancelled))
+        // ツール窓の未保存の編集も確認に含める（ランチャーへ戻ると窓は開き直せない / 次のプロジェクトでパスが食い違う）。
+        if (ConfirmDiscardScene(cancelled, /*includeTools=*/true))
         {
             m_editorCtx->pendingCloseProject = false;
+            ResetToolDocsForProjectChange(/*discardContent=*/true);   // 答えが出た（保存 / 破棄 / 未保存なし）。前のプロジェクトのパスを残さない
             RequestProjectThumbnail(/*force*/ true);   // 閉じる直前の絵をカードに残す（撮るのは次の Update）
             m_showLauncher = true;
         }
@@ -4339,16 +4342,45 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
     // （BeginProjectLoad は今のシーンを破棄して読み込み画面へ移る）。モーダル表示中は次フレームへ持ち越す。
     if (m_pendingProjectSwitch.active)
     {
-        bool cancelled = false;
-        if (ConfirmDiscardScene(cancelled))
+        // 確認を待つ間に状況が変わることがある（MCP が読み込みを始めた・Play が始まった・ビルドが始まった）。
+        // BeginProjectLoad は今のシーンを破棄して読み込み画面へ移るので、確認に答えさせる前にも、実行の直前にも
+        // 見直す。満たさなければ、保存も破棄もさせずに切り替えごと取りやめる（二重の読み込みで読み込みが取りこぼされない）。
+        launcher::SwitchState swState;
+        swState.editorMode      = m_engineMode == EngineMode::Editor;
+        swState.loading         = m_loading;
+        swState.sceneLoadJob    = static_cast<bool>(m_sceneLoadJob);
+        swState.mcpLoadReply    = m_mcpLoadReply.client != 0;
+        swState.pendingLoadPath = !m_editorCtx->pendingLoadPath.empty();
+        swState.buildRunning    = IsBuildRunning();
+        const char* abortWhy = launcher::SwitchAbortReason(swState);
+        if (abortWhy)
         {
-            const PendingProjectSwitch sw = std::move(m_pendingProjectSwitch);
             m_pendingProjectSwitch = {};
-            BeginProjectLoad(sw.info, sw.isNew);
+            // この切り替えのために開いていた確認モーダルがあれば閉じる（ほかの要求が使っているときは触らない）。
+            if (m_editorCtx->showUnsavedConfirm && !m_editorCtx->pendingCloseProject && m_editorCtx->pendingLoadPath.empty())
+            {
+                m_editorCtx->showUnsavedConfirm = false;
+                m_editorCtx->unsavedChoice      = EditorContext::UnsavedChoice::None;
+                m_editorCtx->pendingDiscard     = {};
+            }
+            Logger::Warn("プロジェクトの切り替えを取りやめました（{}）", abortWhy);
+            m_editorCtx->Notify(ui::ToastKind::Warn, std::string("プロジェクトの切り替えを取りやめました（") + abortWhy + "）", 8.0f);
         }
-        else if (cancelled)
+        else
         {
-            m_pendingProjectSwitch = {};
+            bool cancelled = false;
+            // ツール窓の未保存の編集も確認に含める。
+            if (ConfirmDiscardScene(cancelled, /*includeTools=*/true))
+            {
+                const PendingProjectSwitch sw = std::move(m_pendingProjectSwitch);
+                m_pendingProjectSwitch = {};
+                ResetToolDocsForProjectChange(/*discardContent=*/true);   // 答えが出た。前のプロジェクトのパスを残さない
+                BeginProjectLoad(sw.info, sw.isNew);
+            }
+            else if (cancelled)
+            {
+                m_pendingProjectSwitch = {};
+            }
         }
     }
 

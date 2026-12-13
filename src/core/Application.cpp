@@ -3732,11 +3732,54 @@ void OpenSaveAsDialog(EditorContext& ctx)
 }
 } // namespace
 
-bool Application::ConfirmDiscardScene(bool& outCancelled)
+std::vector<std::string> Application::CollectUnsavedToolDocs() const
+{
+    std::vector<std::string> out;
+    auto add = [&out](std::string s) { if (!s.empty()) out.push_back(std::move(s)); };
+    if (m_vfxEditorPanel)         add(m_vfxEditorPanel->UnsavedLabel());
+    if (m_animEditorPanel)        add(m_animEditorPanel->UnsavedLabel());
+    if (m_spriteSheetEditorPanel) add(m_spriteSheetEditorPanel->UnsavedLabel());
+    return out;
+}
+
+bool Application::SaveUnsavedToolDocs(std::string* why)
+{
+    std::string err;
+    // 1 つでも保存できなければ false。保存できたものはそのまま（残りが失敗しても戻さない）。
+    auto one = [&](const std::string& label, auto& panel) -> bool
+    {
+        if (!panel || label.empty()) return true;   // 未保存でなければ何もしない
+        std::string w;
+        if (panel->SaveForClose(&w)) return true;
+        if (err.empty()) err = w;
+        return false;
+    };
+    const bool a = one(m_vfxEditorPanel ? m_vfxEditorPanel->UnsavedLabel() : std::string(), m_vfxEditorPanel);
+    const bool b = one(m_animEditorPanel ? m_animEditorPanel->UnsavedLabel() : std::string(), m_animEditorPanel);
+    const bool c = one(m_spriteSheetEditorPanel ? m_spriteSheetEditorPanel->UnsavedLabel() : std::string(), m_spriteSheetEditorPanel);
+    if (why) *why = err;
+    return a && b && c;
+}
+
+void Application::ResetToolDocsForProjectChange(bool discardContent)
+{
+    if (m_vfxEditorPanel)         m_vfxEditorPanel->OnProjectChanged(discardContent);
+    if (m_animEditorPanel)        m_animEditorPanel->OnProjectChanged(discardContent);
+    if (m_spriteSheetEditorPanel) m_spriteSheetEditorPanel->OnProjectChanged(discardContent);
+}
+
+bool Application::HumanDiscardRequestPending() const
+{
+    if (m_pendingProjectSwitch.active) return true;
+    if (!m_editorCtx) return false;
+    return m_editorCtx->pendingCloseProject || m_editorCtx->showUnsavedConfirm || m_editorCtx->showAutosaveRecovery;
+}
+
+bool Application::ConfirmDiscardScene(bool& outCancelled, bool includeTools)
 {
     outCancelled = false;
     if (!m_editorCtx) return true;
-    if (!m_editorCtx->IsSceneDirty()) { m_editorCtx->pendingDiscard = {}; return true; }   // 汚れていないなら黙って進む
+    const bool sceneDirty = m_editorCtx->IsSceneDirty();
 
     // ★AI（MCP）が絡んだセッションでは未保存モーダルを絶対に出さない。
     //   AI はボタンを押せないので、出た瞬間にツール呼び出しがタイムアウトし、
@@ -3752,7 +3795,16 @@ bool Application::ConfirmDiscardScene(bool& outCancelled)
     const bool uiDrivesModal = pd.reason == EditorContext::DiscardReason::NewScene;
     const bool realHuman  = pd.reason != EditorContext::DiscardReason::None && pd.origin == EditOrigin::Human
                          && !pd.virtualInput && (uiDrivesModal || !vinput::Enabled());
-    if (m_editorCtx->aiSessionEver && !(humanDirty && realHuman))
+
+    // ツール窓の未保存の編集（終了・プロジェクトを閉じる / 切り替えのときだけ）。
+    // AI セッション中は、モーダルを押せる実入力の人が閉じる / 切り替えるときだけ確認に含める（それ以外は従来どおり黙って進む）。
+    std::vector<std::string> toolLabels;
+    if (includeTools && (!m_editorCtx->aiSessionEver || realHuman)) toolLabels = CollectUnsavedToolDocs();
+    const bool toolsDirty = !toolLabels.empty();
+    m_editorCtx->unsavedToolLabels = toolLabels;   // モーダルが見る
+    if (!sceneDirty && !toolsDirty) { m_editorCtx->pendingDiscard = {}; return true; }   // 汚れていないなら黙って進む
+
+    if (m_editorCtx->aiSessionEver && !((humanDirty || toolsDirty) && realHuman))
     {
         m_editorCtx->pendingDiscard = {};   // この要求の起点は使い終わった（古い Human の要求を次の確認へ持ち越さない）
         // ヘッドレスの読み取り専用モードでは何も書かずに進む（CI は捨てるだけ）
@@ -3787,34 +3839,53 @@ bool Application::ConfirmDiscardScene(bool& outCancelled)
         m_editorCtx->unsavedChoice      = Choice::None;
         m_editorCtx->showUnsavedConfirm = false;
         m_editorCtx->pendingDiscard     = {};   // 答えが出た（次の要求で立て直す）
+        m_editorCtx->unsavedToolLabels.clear();
     }
 
     switch (choice)
     {
     case Choice::Save:
-        if (IsUntitledScenePath(m_editorCtx->currentScenePath))
+        if (sceneDirty)
         {
-            // 保存先が無い / MCP の仮の保存先（.dx12/untitled/）。そこへ黙って書いて先へ進まず、操作を取り消して
-            // 名前を聞く（Ctrl+S と同じ。W1-A16 / R2-03）。
-            OpenSaveAsDialog(*m_editorCtx);
-            outCancelled = true;
-            return false;
-        }
-        if (m_scene && !m_editorCtx->currentScenePath.empty() &&
-            SceneSerializer::Save(*m_scene, m_editorCtx->currentScenePath, PathResolver::AssetsDir()))
-        {
+            if (IsUntitledScenePath(m_editorCtx->currentScenePath))
+            {
+                // 保存先が無い / MCP の仮の保存先（.dx12/untitled/）。そこへ黙って書いて先へ進まず、操作を取り消して
+                // 名前を聞く（Ctrl+S と同じ。W1-A16 / R2-03）。
+                // 取り消した操作（プロジェクトの切り替えなど）は自動では続かない。黙って消えたように見えないよう、案内する。
+                OpenSaveAsDialog(*m_editorCtx);
+                m_editorCtx->Notify(ui::ToastKind::Info, "先に名前を付けて保存してください。保存できたら、もう一度操作を選び直してください", 8.0f);
+                outCancelled = true;
+                return false;
+            }
+            if (!(m_scene && !m_editorCtx->currentScenePath.empty() &&
+                  SceneSerializer::Save(*m_scene, m_editorCtx->currentScenePath, PathResolver::AssetsDir())))
+            {
+                // 保存できなかった（保存先が未設定 / 書き込み失敗）。ここで進むと変更が消えるので、
+                // 進まずに操作ごと取り消す。黙って捨てるくらいなら操作を無かったことにする方がまし。
+                Logger::Warn("未保存の変更を保存できませんでした（保存先が未設定か書き込みに失敗）。操作を取り消します");
+                outCancelled = true;
+                return false;
+            }
             MarkSceneClean();
-            return true;
         }
-        // 保存できなかった（保存先が未設定 / 書き込み失敗）。ここで進むと変更が消えるので、
-        // 進まずに操作ごと取り消す。黙って捨てるくらいなら操作を無かったことにする方がまし。
-        Logger::Warn("未保存の変更を保存できませんでした（保存先が未設定か書き込みに失敗）。操作を取り消します");
-        outCancelled = true;
-        return false;
+        if (toolsDirty)
+        {
+            // ツール窓は、開いているファイルへ上書き保存する。名前を付けて保存が要るもの・書けないものがあれば進まない。
+            std::string why;
+            if (!SaveUnsavedToolDocs(&why))
+            {
+                Logger::Warn("ツール窓の未保存の編集を保存できませんでした: {}", why);
+                m_editorCtx->Notify(ui::ToastKind::Warn, why.empty() ? std::string("ツール窓の編集を保存できませんでした") : why, 8.0f);
+                outCancelled = true;
+                return false;
+            }
+        }
+        return true;
 
     case Choice::Discard:
         // 破棄＝この変更は無かったことにする。以後もう聞かない。
-        MarkSceneClean();
+        // （ツール窓の編集は、呼び出し側がプロジェクトを替える / 閉じるときに ResetToolDocsForProjectChange で捨てる）
+        if (sceneDirty) MarkSceneClean();
         return true;
 
     case Choice::Cancel:

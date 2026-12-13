@@ -904,4 +904,24 @@ inline const TemplateDef* FindTemplate(const std::string& id)
     return nullptr;
 }
 
+// ---- Project 窓からの切り替えを、実行の直前に取りやめるか ----
+// 確認（未保存のモーダル）を待つ間に状況が変わることがある。BeginProjectLoad は今のシーンを破棄して読み込み画面へ移るので、
+// 次のどれかに当てはまるなら保存も破棄もさせずに切り替えごと取りやめる。戻り値は標準語の理由（進んでよければ nullptr）。
+struct SwitchState
+{
+    bool editorMode      = true;    // Play / Pause ではなく Editor
+    bool loading         = false;   // プロジェクトを読み込み中
+    bool sceneLoadJob    = false;   // シーンの段階ロード中
+    bool mcpLoadReply    = false;   // MCP の読み込みの応答待ち
+    bool pendingLoadPath = false;   // シーンを開く要求が積まれている
+    bool buildRunning    = false;   // ゲームのビルド中
+};
+inline const char* SwitchAbortReason(const SwitchState& s)
+{
+    if (!s.editorMode)                                           return "Play 中になったため";
+    if (s.loading || s.sceneLoadJob || s.mcpLoadReply || s.pendingLoadPath) return "別の読み込みが始まったため";
+    if (s.buildRunning)                                          return "ゲームのビルド中のため";
+    return nullptr;
+}
+
 }  // namespace dx12e::launcher

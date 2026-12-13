@@ -628,8 +628,35 @@ void TestPickedNewProjectFolder()
     CHECK(L::ValidatePickedNewProjectFolder("Relative\\Dir", fs).HasError());                    // フルパスでない
 }
 
+// Project 窓の切り替えを、確認を待つ間に状況が変わったとき実行の直前に取りやめる判定。
+void TestSwitchAbortReason()
+{
+    L::SwitchState s;                                    // 既定 = Editor で何も走っていない
+    CHECK(L::SwitchAbortReason(s) == nullptr);           // 進んでよい
+
+    L::SwitchState play = s; play.editorMode = false;
+    CHECK(L::SwitchAbortReason(play) != nullptr);        // Play 中は保存の前に止める
+
+    L::SwitchState a = s; a.loading = true;
+    L::SwitchState b = s; b.sceneLoadJob = true;
+    L::SwitchState c = s; c.mcpLoadReply = true;          // MCP の読み込みの応答待ち（二重の読み込みで取りこぼさない）
+    L::SwitchState d = s; d.pendingLoadPath = true;
+    CHECK(L::SwitchAbortReason(a) != nullptr);
+    CHECK(L::SwitchAbortReason(b) != nullptr);
+    CHECK(L::SwitchAbortReason(c) != nullptr);
+    CHECK(L::SwitchAbortReason(d) != nullptr);
+
+    L::SwitchState e = s; e.buildRunning = true;
+    CHECK(L::SwitchAbortReason(e) != nullptr);           // ビルド中は BeginProjectLoad が断る。確認で保存・破棄させる前に取りやめる
+
+    // 理由は標準語の文で、Play と読み込みで違う
+    CHECK(std::string(L::SwitchAbortReason(play)) != std::string(L::SwitchAbortReason(a)));
+    CHECK(std::string(L::SwitchAbortReason(play)).find("Play") != std::string::npos);
+}
+
 int main()
 {
+    TestSwitchAbortReason();
     TestPickedNewProjectFolder();
     TestStrings();
     TestTime();

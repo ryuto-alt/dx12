@@ -98,6 +98,12 @@ void Application::BeginProjectLoad(const ProjectInfo& info, bool isNew)
     // 走らせたままだと存在しないパスを掴んだまま無駄に回り続ける。
     if (m_assetPrewarmer) m_assetPrewarmer->Stop();
 
+    // ツール窓（VFX / UI アニメ / スプライトシート）は前のプロジェクトのファイルのパスを持っている。
+    // 持ったまま保存すると前のプロジェクトのフォルダへ書いてしまうので、初期状態へ戻す。
+    // 未保存の編集は、人が確認で答えた経路（Project 窓の切り替え）は呼び出し側が先に捨てている。
+    // ここへ来るその他（MCP の open_project・ランチャー）では編集を消さず、パスだけ外す。
+    ResetToolDocsForProjectChange(/*discardContent=*/false);
+
     m_loadInfo            = info;
     m_loadIsNew           = isNew;
     m_loading             = true;
@@ -1352,11 +1358,28 @@ void Application::RenderProjectWindow()
         ImGui::EndDisabled();
     }
 
+    // 切り替えを始めてよいか。Play 中はシーンが実行の状態なので、保存・破棄の前に Play を止めてもらう（拒否する）。
+    // ほかの確認（未保存のモーダルなど）に答えている最中も始めない（確認モーダルは 1 つしか出せない）。
+    auto canStartSwitch = [this]() -> bool
+    {
+        if (m_engineMode != EngineMode::Editor)
+        {
+            m_editorCtx->Notify(ui::ToastKind::Warn, "Play を止めてから切り替えてください");
+            return false;
+        }
+        if (HumanDiscardRequestPending())
+        {
+            m_editorCtx->Notify(ui::ToastKind::Info, "ほかの確認に答えてから選んでください");
+            return false;
+        }
+        return true;
+    };
+
     icon(ICON_FILE_PLUS, 22);
     if (ImGui::Button("新規プロジェクト...", ImVec2(-1, 0)))
     {
         ProjectInfo created;
-        if (!m_pendingProjectSwitch.active && ProjectManager::NewProjectDialog(created, m_window->GetHwnd()))
+        if (canStartSwitch() && ProjectManager::NewProjectDialog(created, m_window->GetHwnd()))
         {
             // ランチャーの作成フォームと同じ検証（空でないフォルダ・既存のプロジェクトは断る）。
             // 通すと CreateDefaultStructure が main.json / game.lua などを上書きしてしまう。
@@ -1383,7 +1406,7 @@ void Application::RenderProjectWindow()
     if (ImGui::Button("プロジェクトを開く...", ImVec2(-1, 0)))
     {
         ProjectInfo opened;
-        if (!m_pendingProjectSwitch.active && ProjectManager::OpenProjectDialog(opened, m_window->GetHwnd()))
+        if (canStartSwitch() && ProjectManager::OpenProjectDialog(opened, m_window->GetHwnd()))
         {
             // 未保存のシーンがあれば、切り替える前に確認する（フレーム境界で ConfirmDiscardScene を通す）。
             m_pendingProjectSwitch = {true, false, opened};

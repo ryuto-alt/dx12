@@ -784,6 +784,11 @@ void Application::RegisterMcpEntityMethods()
             if (m_mcpLoadReply.client != 0 || !m_editorCtx->pendingLoadPath.empty() || m_sceneLoadJob)
                 throw McpError(McpErr::ModeConflict, "a scene load is already in progress; retry after it completes",
                     "読み込み中のシーンが終わるまで待つ。dx12_ping の currentScene が変わったら呼び直す");
+            // 人が Project 窓などから切り替え・閉じる操作の確認を待っている間は、割り込んで別のプロジェクトを開かない
+            // （確認の答えで、開いた後のプロジェクトのシーンを保存・破棄してしまう / 人の確認が宙に浮くのを防ぐ）。
+            if (HumanDiscardRequestPending())
+                throw McpError(McpErr::ModeConflict, "a human is answering an unsaved-changes / project-switch prompt; retry after it is closed",
+                    "人が未保存の確認（または別のプロジェクトへの切り替え）に答えている最中。閉じたら呼び直す（dx12_ping の sceneDirty を見る）");
             const std::string root = params.value("path", std::string());
             if (root.empty()) throw McpError(McpErr::InvalidParam, "missing 'path' (project root absolute path)",
                 "path にプロジェクトのルートフォルダの絶対パス（.dx12proj がある所。例: C:/Users/me/Documents/dev/game/Nocturne）");
