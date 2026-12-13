@@ -24,14 +24,15 @@ const std::string* g_label     = nullptr;
 
 void Hook(lua_State* L, lua_Debug* ar)
 {
-    if (g_depth == 0) return;   // Guard の外（監視対象外）
-
-    if (Clock::now() < g_deadline)
+    // 中断で count=1 へ絞られたスレッド（止まったコルーチンなど。メインスレッドだけでなく、
+    // 実際に止まったスレッドも）は、次に動いた最初の命令で通常の間隔へ戻す。
+    // Guard の外（g_depth == 0）で動いたときも戻す。これが無いと、pcall で中断を握りつぶして
+    // yield したコルーチンが、以後ずっと全命令でフックを呼ぶ遅いまま残る。
+    if (g_depth == 0 || Clock::now() < g_deadline)
     {
-        // 中断後に count=1 へ絞ったスレッドが、次の呼び出しで期限が新しくなったら通常へ戻す
         if (lua_gethookcount(L) != kCheckEvery)
             lua_sethook(L, Hook, LUA_MASKCOUNT, kCheckEvery);
-        return;
+        return;   // Guard の外は監視対象外 / 期限内
     }
 
     g_tripped = true;
