@@ -1,6 +1,6 @@
 {
  "_doc": "mcp_feature_coverage(DN2)の許可リスト(既存の欠け)。減らす方向にだけ動かす。新しい method / フィールドを足したら、ここへ足さず例・searchHints・説明を足す。項目数が baselineCount を超えると赤。scripts/feature_coverage.mjs を参照",
- "baselineCount": 413,
+ "baselineCount": 407,
  "allow": [
   {
    "name": "add_particle_layer",
@@ -91,21 +91,6 @@
   },
   {
    "name": "create_shader",
-   "missing": [
-    "example",
-    "hints"
-   ]
-  },
-  {
-   "name": "debug_human_edit",
-   "missing": [
-    "example",
-    "hints",
-    "desc"
-   ]
-  },
-  {
-   "name": "debug_human_undo",
    "missing": [
     "example",
     "hints"
@@ -465,8 +450,7 @@
   {
    "name": "git_fetch",
    "missing": [
-    "example",
-    "hints"
+    "example"
    ]
   },
   {
