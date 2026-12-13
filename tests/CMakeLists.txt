@@ -2569,6 +2569,18 @@ if(MSVC)
 endif()
 add_test(NAME LuaApiDocTests COMMAND LuaApiDocTests)
 
+# 束縛（src/scripting）⇔ 型定義（tools/lua-defs/dx12e*.lua）の双方向のずれ検出。
+# 例外は tools/lua-defs/drift_allowlist.txt（理由つき）。docs/LUA_POWERUP_PLAN.md L1-D / E-09。
+add_executable(LuaDefsDriftTests lua_defs_drift_test.cpp)
+target_compile_definitions(LuaDefsDriftTests PRIVATE
+    DX12E_SCRIPT_ENGINE_CPP="${DX12E_SCRIPTING_SOURCES}"
+    DX12E_LUA_DEFS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../tools/lua-defs")
+if(MSVC)
+    target_compile_options(LuaDefsDriftTests PRIVATE ${DX12_COMPILE_OPTIONS} /utf-8)
+    target_compile_definitions(LuaDefsDriftTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME LuaDefsDriftTests COMMAND LuaDefsDriftTests)
+
 # シェーダーホットリロードの手書き依存表 ⇔ 実際の #include のドリフト検出。
 # 表から漏れると「保存しても再コンパイルされないのに、別ファイルの成功ログだけ出る」。
 add_executable(ShaderIncludeDepsTests shader_include_deps_test.cpp)
