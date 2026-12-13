@@ -106,7 +106,8 @@ enum class PfSlot : u32
     CsmStaticWrap0 = 21,   // xy = カスケード 0 の窓のラップ量、zw = カスケード 1
     CsmStaticWrap1 = 22,   // xy = カスケード 2 のラップ量、z = asfloat(読んでよいカスケードのマスク bit0..2 | 受光面の勾配バイアス bit3)、w = 静的層の解像度
     CsmStaticInfo  = 23,   // x = 静的 / 動的のテクセル比、y = 静的層の奥行きの長さ [m]、zw = 予約
-    // 24..33 は W8 以降のために空けておく
+    FallbackLight  = 24,   // クラスタード無効ビューのライト選択: x=base（リング内） y=灯数 z=有効(1/0)。0 埋めなら従来の先頭 64 灯（lane-ml 統合。11 は ShadingV2b が使うので 24 へ）
+    // 25..33 は W8 以降のために空けておく
     ReflectionProbe = 34  // 既存（C++ 側だけ。HLSL では名前付きの欄）
 };
 

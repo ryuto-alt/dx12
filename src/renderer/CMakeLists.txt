@@ -39,6 +39,7 @@ add_library(Renderer STATIC
     ParticleSystem.cpp
     GpuParticleSystem.cpp
     IBLBaker.cpp
+    CameraRenderTargets.cpp        # カメラのレンダーターゲット（rt:<name> の置き場。論理は CameraRenderTargetLogic.h）
     ReflectionProbeSystem.cpp      # 反射プローブ（撮影キューブ → GGX 畳み込み → 配列。台帳）
     SkyboxRenderer.cpp
     ViewPasses.cpp          # RenderView の段を IRenderPass（RenderPass.h の状態の契約）として切り出したもの

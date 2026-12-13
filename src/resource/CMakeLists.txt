@@ -28,6 +28,7 @@ add_library(Resource STATIC
     AssetPrewarmer.cpp
     ShaderTemplates.cpp
     ModelLoader.cpp
+    AssetPrefetch.cpp       # 起動の先読み（ゲームの開始シーンの pak 読み出し・Assimp 解析・テクスチャ解析を裏のスレッドで先回り）
     ModelSceneCache.cpp     # 解析済み aiScene（assbin）と LOD のディスクキャッシュ（assets/.modelcache/）
     VgeoProxyLoader.cpp     # .vgeo（仮想ジオメトリ）のプロキシ読込（ModelLoader::LoadFromFile から分岐）
     VgAutoCook.cpp          # 仮想ジオメトリの自動 cook（ハイポリの glb / fbx / obj を読み込み時に裏で .vgeo へ。assets/.modelcache/vg/）

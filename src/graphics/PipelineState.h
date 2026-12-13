@@ -3,6 +3,9 @@
 #include <directx/d3d12.h>
 #include <wrl/client.h>
 
+#include <utility>
+#include <vector>
+
 #include "core/Types.h"
 
 namespace dx12e
@@ -41,6 +44,7 @@ public:
     Microsoft::WRL::ComPtr<ID3D12PipelineState> Build(GraphicsDevice& device);
 
 private:
+    friend class PipelineStateBatch;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC m_desc{};
 };
 
@@ -53,9 +57,35 @@ public:
     void Initialize(GraphicsDevice& device, PipelineStateBuilder& builder);
 
     ID3D12PipelineState* Get() const { return m_pso.Get(); }
+    void Set(Microsoft::WRL::ComPtr<ID3D12PipelineState> pso) { m_pso = std::move(pso); }
 
 private:
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_pso;
+};
+
+// ---------------------------------------------------------------------------
+// PipelineStateBatch: 互いに独立した PSO をまとめて複数スレッドで作る（起動時間の短縮）。
+//   CreateGraphicsPipelineState はデバイスに対してスレッドセーフで、ドライバのコンパイルは並列に走る。
+//   キャッシュの無い初回起動では PSO 1 本が約 0.8 秒かかり、直列だと数秒になる。
+//   Add した時点の builder の中身（シェーダのバイトコードは写して持つ。入力レイアウト・ルートシグネチャは Run が終わるまで
+//   生きていること）を持つので、呼び出し側は builder もシェーダの変数も続けて書き換えて / 捨ててよい。
+//   Run は全部作り終えてから戻る（失敗は最初の例外を再送出）。
+// ---------------------------------------------------------------------------
+class PipelineStateBatch
+{
+public:
+    void Add(PipelineState& dst, const PipelineStateBuilder& builder);
+    void Run(GraphicsDevice& device);
+    size_t Size() const { return m_jobs.size(); }
+
+private:
+    struct Job
+    {
+        PipelineState*       dst;
+        PipelineStateBuilder builder;
+        std::vector<uint8_t> vs, ps;   // シェーダのバイトコードの写し（builder の desc がここを指す）
+    };
+    std::vector<Job> m_jobs;
 };
 
 } // namespace dx12e

@@ -29,6 +29,7 @@ add_library(Core STATIC
     ApplicationVg.cpp               # 仮想ジオメトリ P2: インスタンス収集 + GPU カリング呼び出し + 統計（既定 OFF）
     ApplicationClouds.cpp           # ボリュメトリッククラウドの Application 側の糊（enabled=false なら何もしない）
     ApplicationAtmosphere.cpp       # 物理ベース大気 A1: 時刻系 / AtmosphereRenderer の遅延確保 / IBL 増分再ベイク / 空・AP の呼び出し（enabled=false なら何もしない）
+    ApplicationCameraRt.cpp         # カメラのレンダーターゲット（rt:<name>）: スロットの同期 / 主ビューの後の描画
     ApplicationReflectionProbe.cpp  # 反射プローブ: 台帳の同期 / 6 面の撮影 / b1 への受け渡し（ReflectionProbe が無ければ何もしない）
     ApplicationWater.cpp            # 水面 W1: WaterRenderer の遅延確保 / フレーム開始 / 統計（WaterBody が無ければ何もしない）
     ApplicationFoliage.cpp          # 植生 F1: FoliageSystem の遅延確保 / GPU カリング呼び出し / 描画呼び出し / 統計（FoliageLayer が無ければ何もしない）
@@ -74,6 +75,7 @@ add_library(Core STATIC
     mcp/ApplicationMcpHardware.cpp   # 物理ハードウェア連携（hw_list_ports / hw_status / hw_connect / hw_read / hw_write / hw_simulate / hw_calibrate / hw_flash ほか。docs/HARDWARE.md）
     mcp/ApplicationMcpManifest.cpp   # マニフェスト（method ごとのメタ情報）と引数の中央検査（データ表は ApplicationMcpManifestData.inc）
     Window.cpp
+    LoadMark.cpp                    # 配布ゲームの起動中の読み込み表示（黒地に小さな点。GDI のスレッド）
     SplashScreen.cpp                # 起動画面の窓 + スレッド + API（D2D 描画 / GDI+ 縮退）
     SplashRenderer.cpp              # Direct2D + DirectWrite の描画器（実窓とプレビューが共有）
     SplashAudio.cpp                 # 起動音（winmm waveOut の薄いラッパー。ミキサーは SplashMixer.h）

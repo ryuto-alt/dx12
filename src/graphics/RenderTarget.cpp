@@ -59,7 +59,7 @@ void RenderTarget::CreateResourceAndViews(GraphicsDevice& device, bool allocateV
     D3D12_HEAP_PROPERTIES heapProps{};
     heapProps.Type = D3D12_HEAP_TYPE_DEFAULT;
 
-    m_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    m_state = m_initialState;
     ThrowIfFailed(dev->CreateCommittedResource(
         &heapProps, D3D12_HEAP_FLAG_NONE,
         &desc, m_state, &clear, IID_PPV_ARGS(&m_resource)));

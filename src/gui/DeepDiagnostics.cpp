@@ -11,7 +11,9 @@
 #include "ecs/Components.h"
 #include "graphics/DeferredRelease.h"
 #include "graphics/DeviceCaps.h"
+#include "renderer/CameraRenderTargetLogic.h"   // camrt::ParseRef（rt:<name> はファイルではない）
 #include "renderer/DrawItem.h"
+#include "renderer/LightBudget.h"
 #include "renderer/Mesh.h"
 #include "renderer/PhotometricMath.h"   // ToneMapper（kTmCount）
 #include "resource/ModelLoader.h"
@@ -62,7 +64,11 @@ constexpr uint32_t kMaxBonesRef = 256;
 // 1 フレームに GPU へ送れるライトの数。超えたぶんは *無言で* 描画されない。
 // クラスタードライティング（Forward+）化で「点 8 / スポット 8」の個別上限は撤廃され、
 // 今は point + spot の合計 1024 灯。ただし 1 クラスタ（画面を 16x9x24 に割った 1 マス）で
-// 評価できるのは 128 灯までで、そこを超えた分も無言で消える（CPU からは検出できない）。
+// 評価できるのは 128 灯までで、そこを超えた分は消える（CPU からは検出できない: 切り捨ては GPU の ClusterCull.hlsl が
+// n を 128 で頭打ちにして書くので、読み戻しても溢れたかは分からない）。
+// 数えるのは「効くライト」だけ（明るさ 0 / range 0 以下 / 無効は収集されない）。合計 1024 の超過は実行中に
+// ログへ警告（「ライトが上限を超えた」）が 1 回出る。クラスタードを使わないビュー（副ビュー / 正射）は
+// 視錐台に入る灯をカメラに近い順で最大 64 灯まで評価し、溢れたらビューごとに警告が 1 回出る。
 // 出所は src/renderer/ClusterMath.h の kMaxSceneLights / kMaxLightsPerCluster
 // （= src/editor/LightingPresets.h の kLightBudgetTotal / kLightBudgetPerCluster）。写している。
 constexpr int kMaxTotalLightsRef  = 1024;
@@ -913,6 +919,7 @@ DeepDiagReport DeepDiag::SceneAssets(Application& app)
     // 同じパスを何万体が共有していても存在確認（ファイルシステムへの問い合わせ）は 1 回だけ（10 万体で 2 秒かかっていた）
     std::unordered_map<std::string, bool> existsCache;
     auto checkFile = [&r, &existsCache](const std::string& rel, const std::string& who, const char* kind) {
+        if (camrt::ParseRef(rel)) return;   // "rt:<name>"（カメラのレンダーターゲット）はファイルではない
         auto it = existsCache.find(rel);
         if (it == existsCache.end())
         {
@@ -1181,7 +1188,8 @@ DeepDiagReport DeepDiag::Lighting(Application& app)
             r.Add(2, who + " のポイントライトに Transform が無い。位置が決まらず GPU へ送られない（完全に無視される）");
             continue;
         }
-        ++pointCount;
+        // 明るさ 0 / range 0 以下のライトは収集されず上限の数に入らない（renderer/LightBudget.h）ので数えない。
+        if (lightbudget::IsLightEffective(pl.color.x, pl.color.y, pl.color.z, pl.intensity, pl.range)) ++pointCount;
         if (pl.castShadows) ++pointShadow;
 
         if (!FiniteF3(pl.color) || !Finite1(pl.intensity) || !Finite1(pl.range))
@@ -1212,7 +1220,7 @@ DeepDiagReport DeepDiag::Lighting(Application& app)
             r.Add(2, who + " のスポットライトに Transform が無い。位置が決まらず GPU へ送られない（完全に無視される）");
             continue;
         }
-        ++spotCount;
+        if (lightbudget::IsLightEffective(sl.color.x, sl.color.y, sl.color.z, sl.intensity, sl.range)) ++spotCount;
         if (sl.castShadows) ++spotShadow;
 
         if (!FiniteF3(sl.color) || !FiniteF3(sl.direction)
@@ -1261,13 +1269,14 @@ DeepDiagReport DeepDiag::Lighting(Application& app)
         r.Add(2, "ライト（点+スポット）が " + std::to_string(punctualCount) + " 灯ある。GPU へ送れるのは先頭 "
                  + std::to_string(kMaxTotalLightsRef) + " 灯だけで、残り "
                  + std::to_string(punctualCount - kMaxTotalLightsRef)
-                 + " 灯は無言で描画されない（灯を減らすか range を広げてまとめること）");
+                 + " 灯は描画されない（実行中はログに警告が 1 回出る。灯を減らすか range を広げてまとめること）。"
+                   "明るさ 0 や range 0 のライトはこの数に入らない");
     else if (punctualCount > kMaxPerClusterRef)
         // 1 クラスタ 128 灯の切り捨ては GPU 側でしか分からないので、注意止まりで誘導する。
         r.Add(1, "ライト（点+スポット）が " + std::to_string(punctualCount) + " 灯ある。合計の上限 "
                  + std::to_string(kMaxTotalLightsRef) + " 灯には収まっているが、画面を割った"
                    "クラスタ 1 マスで評価できるのは " + std::to_string(kMaxPerClusterRef)
-                 + " 灯まで。密集した所は無言で切り捨てられるので、"
+                 + " 灯まで。密集した所は切り捨てられ（GPU 側の処理なのでログには出ない）、"
                    "「ツール > ライティング > クラスタデバッグ表示 > ライト複雑度」で"
                    "白く飽和している場所が無いか確認すること");
 

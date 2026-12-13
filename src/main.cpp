@@ -1121,6 +1121,7 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
             return uiTestExit;
 #else
         app.Shutdown();
+        dx12e::splash::GameGateShutdown();   // キーアートの窓が残っていれば閉じる
 #endif
     }
     catch (const std::exception& e)

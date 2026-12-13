@@ -548,6 +548,14 @@ void Application::WireScriptCallbacks()
                 out.emplace_back(static_cast<int>(w), static_cast<int>(h));
             return out;
         };
+        // 内部解像度の倍率。PersistSet しない（SetRenderScale と違い、ゲームが画面ごとに一時的に切り替える。保存済みの render_scale を上書きしない）。
+        dc.setRenderScale = [this](float s) {
+            const f32 v = std::clamp(s, 0.25f, 1.0f);
+            if (v == m_renderScale) return;
+            m_renderScale    = v;
+            m_renderResFlush = true;
+        };
+        dc.getRenderScale = [this] { return static_cast<float>(m_renderScale); };
         m_scriptEngine->SetDisplayCallbacks(std::move(dc));
 
         m_scriptEngine->SetPersistCallbacks(

@@ -9,6 +9,7 @@
 #include "resource/TextureLoader.h"
 #include "resource/GltfShadingExt.h"   // glTF 拡張シェーディング（clearcoat / sheen / specular / ior / anisotropy）
 #include "resource/VfsIOSystem.h"
+#include "resource/AssetPrefetch.h"   // 起動の先読み（解析済みの Importer を引き継ぐ）
 #include "resource/VgeoProxyLoader.h"
 #include "core/vfs/Vfs.h"
 
@@ -686,6 +687,30 @@ unsigned int ModelLoader::LoadFlags(const ModelImportOptions& opts)
     return flags;
 }
 
+bool ModelLoader::PrefetchImport(const std::filesystem::path& filePath, prefetch::ImportedScene& out)
+{
+    if (IsVgeoPath(filePath)) return false;
+    // ★LoadFromFile の先頭と同じ式（import.json の leftHanded を含めたフラグ → 解析キャッシュ → ReadFile）。
+    unsigned int flags =
+        aiProcess_Triangulate | aiProcess_SortByPType | aiProcess_GenNormals | aiProcess_CalcTangentSpace |
+        aiProcess_JoinIdenticalVertices | aiProcess_LimitBoneWeights | aiProcess_PopulateArmatureData |
+        aiProcess_FlipUVs | kUnitScaleFlag;
+    const ModelImportOptions importOpts = ModelImportOptions::LoadFor(filePath);
+    if (importOpts.leftHanded) flags |= aiProcess_MakeLeftHanded | aiProcess_FlipWindingOrder;
+
+    auto imp = std::make_unique<Assimp::Importer>();
+    imp->SetIOHandler(new VfsIOSystem());
+    const aiScene* scene = modelcache::TryLoadScene(*imp, filePath, flags);
+    const bool fromCache = (scene != nullptr);
+    if (!scene) scene = imp->ReadFile(filePath.string(), flags);
+    if (!scene || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE) || !scene->mRootNode) return false;
+    out.importer  = std::move(imp);
+    out.scene     = scene;
+    out.fromCache = fromCache;
+    out.flags     = flags;
+    return true;
+}
+
 ModelImportOptions ModelImportOptions::LoadFor(const std::filesystem::path& modelPath)
 {
     std::filesystem::path p = modelPath;
@@ -819,8 +844,6 @@ ModelData ModelLoader::LoadFromFile(
         return LoadVgeoProxy(device, cmdList, filePath, resourceManager);
     }
 
-    Assimp::Importer importer;
-    importer.SetIOHandler(new VfsIOSystem()); // importer が所有権を持ち dtor で delete する
     // スキンメッシュ用の「単位正規化なし再読み」(下記)。Assimp::Importer は
     // 生成だけで全インポータを登録する重いオブジェクトなので、必要になってから作る。
     std::unique_ptr<Assimp::Importer> rawImporter;
@@ -850,12 +873,27 @@ ModelData ModelLoader::LoadFromFile(
     //   （Bistro の FBX 120MB で 3.1 秒）。無ければ普通に読み、関数を抜けるときに裏で書き出す（下の sceneSaver）。
     const aiScene* scene = nullptr;
     bool sceneFromCache = false;
+    // 起動の先読みが同じ後処理フラグで解析済みなら、その Importer（と scene）を引き継ぐ。無ければ自分で作って読む。
+    prefetch::ImportedScene pre;
+    std::unique_ptr<Assimp::Importer> importerOwner;
     {
         loadprof::ScopedLoadTimer lt(loadprof::Slot::AssimpRead);
-        scene = modelcache::TryLoadScene(importer, filePath, flags);
-        sceneFromCache = (scene != nullptr);
-        if (!scene) scene = importer.ReadFile(filePath.string(), flags);
+        if (prefetch::TakeImported(filePath.string(), flags, pre))
+        {
+            importerOwner  = std::move(pre.importer);
+            scene          = pre.scene;
+            sceneFromCache = pre.fromCache;
+        }
+        else
+        {
+            importerOwner = std::make_unique<Assimp::Importer>();
+            importerOwner->SetIOHandler(new VfsIOSystem()); // importer が所有権を持ち dtor で delete する
+            scene = modelcache::TryLoadScene(*importerOwner, filePath, flags);
+            sceneFromCache = (scene != nullptr);
+            if (!scene) scene = importerOwner->ReadFile(filePath.string(), flags);
+        }
     }
+    Assimp::Importer& importer = *importerOwner;
 
     if (!scene || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE) || !scene->mRootNode)
     {

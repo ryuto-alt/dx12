@@ -170,6 +170,34 @@ function Entity:getAnimCount() end
 function Entity:getAnimName(index) end
 
 --=============================================================================
+-- カメラの出力先（レンダーターゲット）。Camera を持つエンティティで使う。
+-- 材質のテクスチャに "rt:<name>" を指定する（scene:setMaterialTexture / シーン JSON）と、その絵が貼られる。
+--=============================================================================
+
+---カメラの出力先を名前付きオフスクリーン RT にする（既定 512x384・毎フレーム。大きさは 8..2048）。
+---Play と配布ビルドだけ描く。同時に使えるのは 8 本まで。同じ名前のカメラが複数あれば先の 1 台だけが描く。
+---@param name string
+---@param width? integer
+---@param height? integer
+---@param everyNFrames? integer N フレームに 1 回だけ描く（既定 1）
+function Entity:setRenderTarget(name, width, height, everyNFrames) end
+
+---RT への描画を止める / 再開する（止めても最後の絵は貼られ続ける）。
+---@param enabled boolean
+function Entity:setRenderTargetEnabled(enabled) end
+
+---N フレームに 1 回だけ描く（1 = 毎フレーム）。
+---@param n integer
+function Entity:setRenderTargetEvery(n) end
+
+---出力先を外して RT を解放する（rt:<name> を貼った材質は黒になる）。
+function Entity:clearRenderTarget() end
+
+---設定と実行状態。無ければ nil。rendered = これまでに描いた回数、ready = RT が確保できている。
+---@return {name:string, width:integer, height:integer, enabled:boolean, every:integer, rendered:number, ready:boolean}|nil
+function Entity:getRenderTarget() end
+
+--=============================================================================
 -- アニメーションステートマシン（.animfsm / AnimatorController）
 -- グラフの構造はアセット側。Lua が触るのはパラメータだけ。
 -- AnimatorController が無いときは黙って no-op / 既定値を返す。
@@ -509,6 +537,23 @@ function Scene:isSpriteAnimDone(e) end
 ---@param z number
 ---@param w number
 function Scene:setMeshParams(e, x, y, z, w) end
+
+---メッシュの材質のテクスチャをインスタンス単位で差し替える。path に "rt:<name>" を渡すと、
+---同じ名前の CameraRenderTarget を持つカメラの絵（テレビ・モニター・監視カメラ）が貼られる。
+---emissive は貼っただけでは光らない（emissiveIntensity も要る）。submesh 省略 = 全サブメッシュ。
+---@param e Entity
+---@param slot string "albedo" | "normal" | "metalRoughness" | "emissive"
+---@param path string assets 相対パス / "rt:<name>" / ""（上書きを外す）
+---@param submesh? integer
+---@return boolean
+function Scene:setMaterialTexture(e, slot, path, submesh) end
+
+---上書き中のテクスチャパス（無ければ ""）。
+---@param e Entity
+---@param slot string
+---@param submesh? integer
+---@return string
+function Scene:getMaterialTexture(e, slot, submesh) end
 
 ---MeshRenderer の UVスクロール速度（uv/秒）を設定する（滝・溶岩・コンベア・流れる雲）。
 ---頂点は触らずルート定数へ積むだけなので毎フレーム呼んでも安価（VB再生成なし）。
@@ -1388,6 +1433,15 @@ function DisplayApi:getResolution() end
 ---プライマリモニタが対応する解像度一覧（昇順）
 ---@return {w:integer, h:integer}[]
 function DisplayApi:getResolutions() end
+
+---描画の内部解像度の倍率（0.25..1.0。保存しない）。変えると次フレームの先頭で RT を作り直す（時間履歴は捨てる）ので、頻繁には変えない。
+---view-size・撮影の解像度にも掛かる。
+---@param s number
+function DisplayApi:setRenderScale(s) end
+
+---現在の描画の内部解像度の倍率
+---@return number
+function DisplayApi:getRenderScale() end
 
 ---@type DisplayApi
 display = nil

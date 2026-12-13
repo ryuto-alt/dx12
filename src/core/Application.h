@@ -36,6 +36,7 @@
 #include "engine/input/ActionMap.h"  // キーリバインド（値メンバで持つので完全型が要る）
 #include "hardware/HwConfig.h"       // ReinitHardware の引数（nlohmann を出さない軽いヘッダ）
 #include "renderer/DrawItem.h"      // 描画リストの要素（エディタのピッキングも読むので独立ヘッダ）
+#include "renderer/LightBudget.h"             // 効かないライトの判定 / 上限超過警告の 1 回だけ制御
 #include "renderer/ClusteredLightCulling.h"  // LightGPU を値で持つので完全型が要る（軽量ヘッダ）
 #include "renderer/DecalSystem.h"            // DecalGPU を値で持つので同上
 #include "renderer/LightCookieSystem.h"     // スポットのクッキー / IES（unique_ptr のデストラクタに完全型が要る）
@@ -73,6 +74,7 @@ namespace dx12e
     namespace vg { class VirtualGeometrySystem; }   // renderer/vg/VirtualGeometrySystem.h（仮想ジオメトリ P2）
     namespace foliage { class FoliageSystem; }      // renderer/foliage/FoliageSystem.h（植生 F1）
     class ReflectionProbeSystem;   // renderer/ReflectionProbeSystem.h（反射プローブ）
+    class CameraRenderTargetPool;  // renderer/CameraRenderTargets.h（カメラのレンダーターゲット rt:<name>）
     namespace water { class WaterRenderer; struct WaterStats; }   // renderer/water/WaterRenderer.h（水面 W1）
     class TaaPass;
     class UpscalerPass;
@@ -414,6 +416,15 @@ private:
     void GetMainViewRect(u32& x, u32& y, u32& w, u32& h) const;   // メインカメラの出力矩形（分割中は区画 1。それ以外は GetDisplayViewport）
     void EnsureSplitResources();                          // 区画 2..N の RT/深度を表示矩形に合わせる（★Run ループのフレーム外・WaitIdle 込み）
     void RenderSplitViews(RenderFrameContext& frame);     // 主ビューの後・オーバーレイの前に区画 2..N を描く
+    // ---- カメラのレンダーターゲット（CameraRenderTarget。材質のテクスチャ "rt:<name>" で貼る）。実装は ApplicationCameraRt.cpp ----
+    // 資源の作成 / 作り直し / 解放は SyncCameraRenderTargets だけ（★Run ループのフレーム外。必要なときだけ WaitIdle）。
+    // 描くのは主ビュー / 画面分割の後（RenderCameraRenderTargets）。主ビューが読むのは前フレームまでの絵（1 フレーム遅れ）。
+    void SyncCameraRenderTargets();
+    void RenderCameraRenderTargets(RenderFrameContext& frame);
+    std::unique_ptr<CameraRenderTargetPool> m_camRt;
+    std::string m_camRtWriting;     // いま描いている RT の名前（その RT を参照する材質は黒に差し替える＝自己参照で落ちない）
+    u64  m_camRtFrameNo = 0;        // 描画フレームの通し番号（RT の lastRenderedFrame 用）
+    int  m_camRtSceneGen = -1;      // 直近の Sync で見たシーン世代（変わったら RT を全部解放する）
     // RenderView の下請け（主ビューだけが呼ぶ「フレームで 1 回」の仕事）
     void FillSceneFrameConstants(FrameConstants& fc, const RenderFrameContext& frame);
     void CollectLightsAndDecals(FrameConstants& fc);
@@ -1078,8 +1089,11 @@ private:
         u32 blockStart = 0xFFFFFFFF;   // srvHeap 上の4連続ブロックの先頭(未確保なら0xFFFFFFFF)
         // 直近ビルド時の上書きパス(変化検知用)
         std::string albedoPath, normalPath, mrPath, emissivePath;
+        // "rt:<name>"（カメラのレンダーターゲット）を 1 つでも参照しているときの、CameraRenderTargetPool::Version()。
+        // 参照していなければ 0。RT が作られた / 作り直された / 消えたらここが食い違い、SRV を張り直す。
+        u32 rtVersion = 0;
     };
-    // key = (entityID << 16) | submeshIndex。エンティティ削除時の明示破棄は行わない
+    // key = (entityID << 16) | submeshIndex。bit 62 = 「描いている最中の RT を黒に差し替えた版」（rt: の自己参照用）。エンティティ削除時の明示破棄は行わない
     // (無効エンティティは次回描画されない=実害なし)。
     // ★ただしシーンが作り直されると話が別。entt::entity は index + version で、
     //   registry.clear() が version を進めるため**同じオブジェクトでもキーが変わり、
@@ -2222,6 +2236,11 @@ private:
     u32  m_clusterDebugMode  = 0;      // 0=off / 1=ライト複雑度ヒートマップ / 2=クラスタ境界
     // 毎フレームのライト収集バッファ（再確保を避けるためメンバで使い回す）
     std::vector<ClusteredLightCulling::LightGPU> m_clusterLights;
+    // 上限（kMaxSceneLights）を超えて捨てた灯の数（CollectLightsAndDecals が書き、主ビューが警告に使う）と、
+    // 警告を 1 回だけにする状態。副ビュー側（先頭 64 灯に入れなかった灯）はビュー名ごとに 1 回だけ。
+    u32 m_lightsDroppedPoint = 0, m_lightsDroppedSpot = 0;
+    lightbudget::OnceWarn m_warnSceneLights;
+    std::unordered_set<std::string> m_warnedFallbackViews;
 
     // ---- ボリュメトリックフォグ（froxel。計画06）----
     // シャドウ + クラスタカリングの直後に compute 3 パスで 160x90x64 の 3D テクスチャを作り、

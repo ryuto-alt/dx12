@@ -399,6 +399,30 @@ end
 
 各値の意味はシェーダー自身のヘッダコメントにある。
 
+### カメラの映像をテレビ・モニターに映す（レンダーターゲット）
+
+別のカメラの絵を**毎フレーム画像に描き**、メッシュの材質に貼る。カメラのエンティティで出力先を決め、材質のテクスチャに
+`"rt:<名前>"` を書く（レシピは [`EFFECT_RECIPES.md` §7](EFFECT_RECIPES.md)、仕様は [`AUTHORING.md` §6.3](AUTHORING.md)）。
+
+```lua
+local cam = scene:findEntity("StudioCam")          -- Camera コンポーネントを持つエンティティ（isActive は false のままでよい）
+cam:setRenderTarget("tv_kitchen", 512, 384)        -- 名前, 幅, 高さ（既定 512x384。8〜2048 に丸める）。4 つ目に everyNFrames
+cam:setRenderTargetEnabled(false)                  -- 描画を止める（最後の絵は貼られ続ける）。true で再開
+cam:setRenderTargetEvery(2)                        -- 2 フレームに 1 回だけ描く（重いシーンの間引き。1 = 毎フレーム）
+local info = cam:getRenderTarget()                 -- {name, width, height, enabled, every, rendered, ready} / 無ければ nil
+cam:clearRenderTarget()                            -- 出力先を外す（RT を解放。貼った材質は黒に戻る）
+
+local tv = scene:findEntity("KitchenTV")
+scene:setMaterialTexture(tv, "emissive", "rt:tv_kitchen")   -- slot: albedo | normal | metalRoughness | emissive
+scene:setMaterialTexture(tv, "albedo",   "rt:tv_kitchen")   -- submesh を省略すると全サブメッシュ
+scene:setMaterialTexture(tv, "emissive", "")                -- 上書きを外す（元の材質に戻る）
+```
+
+- Play と配布ビルドだけ描く。同時に使えるのは **8 本**。TAA / SSAO / SSR / ブルーム / フォグ / パーティクルは RT には掛からない。
+- 本画面が読むのは**前フレームまでの絵**（1 フレーム遅れ）。テレビがテレビを映しても落ちない。
+- `emissive` は貼っただけでは光らない: `emissiveIntensity`（シーン JSON の `material` / Inspector）も上げる。
+- `setRenderTarget` は同じ値で毎フレーム呼んでも資源を作り直さない（大きさを変えたときだけ作り直す。作り直しは一瞬止まる）。
+
 ### その他
 ```lua
 log("hp:", hp)                       -- ログ出力（任意個・任意型を tostring 連結、[Lua] 接頭辞）

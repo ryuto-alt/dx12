@@ -103,6 +103,26 @@ else()
 endif()
 add_test(NAME ClusterMathTests COMMAND ClusterMathTests)
 
+# クラスタードを使わないビュー（副ビュー / 正射 / render_clustered=0）のライト選択（renderer/FallbackLightSelect.h。ヘッダオンリー）。
+add_executable(FallbackLightSelectTests fallback_light_select_test.cpp)
+target_include_directories(FallbackLightSelectTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(FallbackLightSelectTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(FallbackLightSelectTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME FallbackLightSelectTests COMMAND FallbackLightSelectTests)
+
+# 効かないライト（明るさ 0 / range 0 以下）を収集しない判定と、上限超過警告の 1 回だけ制御（renderer/LightBudget.h。ヘッダオンリー）。
+add_executable(LightBudgetTests light_budget_test.cpp)
+target_include_directories(LightBudgetTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(LightBudgetTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(LightBudgetTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME LightBudgetTests COMMAND LightBudgetTests)
+
 # IES (LM-63) の解析と縦角プロファイルへの焼き込み（renderer/IesProfile.h。ヘッダオンリー・GPU 不要）。
 # 同梱の assets/engine/light/*.ies も読めることを確かめる（tools/gen_light_assets.py の出力）。
 add_executable(IesProfileTests ies_profile_test.cpp)
@@ -1171,6 +1191,26 @@ if(MSVC)
     target_compile_definitions(SplashCalibrateEventsTests PRIVATE ${DX12_COMPILE_DEFS})
 endif()
 add_test(NAME SplashCalibrateEventsTests COMMAND SplashCalibrateEventsTests)
+# 配布ゲームのキーアート起動スプラッシュ: 「遅いときだけ出す」の状態遷移・画像ヘッダ・窓の大きさ・splash.json の新しいキー・ビルド設定窓の読み書き（窓なし）
+find_package(nlohmann_json CONFIG REQUIRED)
+add_executable(KeyArtSplashTests key_art_splash_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/AtomicFile.cpp)
+target_include_directories(KeyArtSplashTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_link_libraries(KeyArtSplashTests PRIVATE nlohmann_json::nlohmann_json)
+if(MSVC)
+    target_compile_options(KeyArtSplashTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(KeyArtSplashTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME KeyArtSplashTests COMMAND KeyArtSplashTests)
+# キーアートのモジュール（Win32 + WIC だけ）の実スレッド検査。窓は作らない。速い起動で一度も出ない / 遅い起動で出る / minShowMs / callback は 1 回だけ・メインスレッドで / 読めない画像
+add_executable(GameKeyArtSplashSelfTest game_key_art_splash_selftest.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/GameKeyArtSplash.cpp)
+target_include_directories(GameKeyArtSplashSelfTest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_link_libraries(GameKeyArtSplashSelfTest PRIVATE ole32 windowscodecs user32)
+if(MSVC)
+    target_compile_options(GameKeyArtSplashSelfTest PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(GameKeyArtSplashSelfTest PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME GameKeyArtSplashSelfTest COMMAND GameKeyArtSplashSelfTest ${CMAKE_CURRENT_BINARY_DIR}/key_art_selftest)
+set_tests_properties(GameKeyArtSplashSelfTest PROPERTIES TIMEOUT 120)
 # 起動画面 Graphite Gauge の動きの純ロジック（W1-BD2。core/SplashGaugeMotion.h）。ヘッダオンリー・GPU 不要。
 add_executable(SplashGaugeMotionTests splash_gauge_motion_test.cpp)
 target_include_directories(SplashGaugeMotionTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
@@ -1462,26 +1502,6 @@ add_test(NAME SplashGameSelftest COMMAND DX12Engine --background --splash-game-s
 set_tests_properties(SplashGameSelftest PROPERTIES TIMEOUT 120)
 add_test(NAME SplashGameSelftestGdi COMMAND DX12Engine --background --splash-game-selftest ${CMAKE_CURRENT_BINARY_DIR}/splash_game_selftest_gdi --splash-game-max-ms 3000)
 set_tests_properties(SplashGameSelftestGdi PROPERTIES TIMEOUT 120 ENVIRONMENT "UNO_SPLASH_FORCE_GDI=1")
-# 配布ゲームのキーアート起動スプラッシュ: 「遅いときだけ出す」の状態遷移・画像ヘッダ・窓の大きさ・splash.json の新しいキー・ビルド設定窓の読み書き（窓なし）
-find_package(nlohmann_json CONFIG REQUIRED)
-add_executable(KeyArtSplashTests key_art_splash_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/AtomicFile.cpp)
-target_include_directories(KeyArtSplashTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
-target_link_libraries(KeyArtSplashTests PRIVATE nlohmann_json::nlohmann_json)
-if(MSVC)
-    target_compile_options(KeyArtSplashTests PRIVATE ${DX12_COMPILE_OPTIONS})
-    target_compile_definitions(KeyArtSplashTests PRIVATE ${DX12_COMPILE_DEFS})
-endif()
-add_test(NAME KeyArtSplashTests COMMAND KeyArtSplashTests)
-# キーアートのモジュール（Win32 + WIC だけ）の実スレッド検査。窓は作らない。速い起動で一度も出ない / 遅い起動で出る / minShowMs / callback は 1 回だけ・メインスレッドで / 読めない画像
-add_executable(GameKeyArtSplashSelfTest game_key_art_splash_selftest.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/GameKeyArtSplash.cpp)
-target_include_directories(GameKeyArtSplashSelfTest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
-target_link_libraries(GameKeyArtSplashSelfTest PRIVATE ole32 windowscodecs user32)
-if(MSVC)
-    target_compile_options(GameKeyArtSplashSelfTest PRIVATE ${DX12_COMPILE_OPTIONS})
-    target_compile_definitions(GameKeyArtSplashSelfTest PRIVATE ${DX12_COMPILE_DEFS})
-endif()
-add_test(NAME GameKeyArtSplashSelfTest COMMAND GameKeyArtSplashSelfTest ${CMAKE_CURRENT_BINARY_DIR}/key_art_selftest)
-set_tests_properties(GameKeyArtSplashSelfTest PROPERTIES TIMEOUT 120)
 # 実ブート経路（pak のマウント → 起動画面 → Application → Finish → 窓の表示要求 → 最初のゲームフレーム）。GameRuntime が無ければ 77 でスキップ。
 find_program(DX12_PWSH_EXE pwsh)
 if(DX12_PWSH_EXE)
@@ -1738,6 +1758,16 @@ endif()
         target_compile_definitions(FrustumTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME FrustumTests COMMAND FrustumTests)
+
+    # カメラのレンダーターゲット（rt:<name>）の純ロジック（renderer/CameraRenderTargetLogic.h）と配線の回帰。GPU 不要。
+    add_executable(CameraRenderTargetTests camera_render_target_test.cpp)
+    target_include_directories(CameraRenderTargetTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_compile_definitions(CameraRenderTargetTests PRIVATE UI_LINT_ROOT="${DX12_REPO_ROOT}")
+    if(MSVC)
+        target_compile_options(CameraRenderTargetTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(CameraRenderTargetTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME CameraRenderTargetTests COMMAND CameraRenderTargetTests)
 
     # Hi-Z オクルージョンカリングの数学（renderer/HiZMath.h: AABB→スクリーン矩形投影 /
     # ミップ選択 / 遮蔽判定）テスト。ヘッダオンリー・純 DirectXMath。
@@ -2043,6 +2073,18 @@ if(DX12_NODE_EXE_C)
              ${DX12_REPO_ROOT}/tests/golden/projects/golden_core/gen_scenes.mjs --check
              WORKING_DIRECTORY ${DX12_REPO_ROOT})
     set_tests_properties(GoldenScenesCheck PROPERTIES TIMEOUT 120)
+    # カメラのレンダーターゲット（rt:<name>）の実機チェック。エンジンを --background で起動する（GPU・音は mute-process で消す）。
+    #   RenderTargetE2e  = 描かれる / 黒一色でない / 止めると止まる / 本数 4 / デバッグレイヤー 0 件（Play）
+    #   RenderTargetGame = 配布ビルド（Game.exe）でも描かれる
+    # 既定の ctest（tools/ctest.ps1）は gpu ラベルを除外する。回すときは tools/ctest.ps1 -Gpu -R RenderTarget。
+    add_test(NAME RenderTargetE2e COMMAND ${DX12_NODE_EXE_C}
+             ${DX12_REPO_ROOT}/tools/bench/render_target_e2e.mjs --debug-layer
+             WORKING_DIRECTORY ${DX12_REPO_ROOT})
+    set_tests_properties(RenderTargetE2e PROPERTIES TIMEOUT 400 LABELS gpu)
+    add_test(NAME RenderTargetGame COMMAND ${DX12_NODE_EXE_C}
+             ${DX12_REPO_ROOT}/tools/bench/render_target_game.mjs
+             WORKING_DIRECTORY ${DX12_REPO_ROOT})
+    set_tests_properties(RenderTargetGame PROPERTIES TIMEOUT 500 LABELS gpu)
 else()
     add_test(NAME LookdevCheckUnit COMMAND ${CMAKE_COMMAND} -E false)
     add_test(NAME GoldenScenesCheck COMMAND ${CMAKE_COMMAND} -E false)
@@ -2359,6 +2401,19 @@ if(TARGET Renderer)
         target_compile_definitions(LightMathTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME LightMathTests COMMAND LightMathTests)
+endif()
+
+# renderer/EditorFillPost.h（編集用の照らし込み時の、エディタ表示だけのポスト補正）のテスト。ヘッダオンリー。
+if(TARGET Renderer)
+    find_package(directxmath CONFIG REQUIRED)
+    add_executable(EditorFillPostTests editor_fill_post_test.cpp)
+    target_include_directories(EditorFillPostTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(EditorFillPostTests PRIVATE Microsoft::DirectXMath)
+    if(MSVC)
+        target_compile_options(EditorFillPostTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(EditorFillPostTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME EditorFillPostTests COMMAND EditorFillPostTests)
 endif()
 
 # renderer/SplitScreenLayout.h（画面分割の矩形計算）のテスト。ヘッダオンリー。

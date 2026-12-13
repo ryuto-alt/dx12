@@ -731,12 +731,75 @@ bool EnsureAnalysisLoadedLocked()
     return true;
 }
 
+// 起動時の先読み（resource/AssetPrefetch）が裏のスレッドで済ませた解析。ディスクの解析索引（PlainCache 専用）とは別に、
+// 配布ゲームでも使うためメモリだけに持つ。キー = 中身のハッシュ + 最終形の寸法・ミップ数・形式（sRGB は外した形に揃える）。
+// 値は「用途ごとに ApplyAnalysis が求めるはずの値」をそのまま：アルファ有無は形式に依らず同じ、G/B 平均は
+// 形式が sRGB のままの画像 / sRGB を外した画像のそれぞれ（Decompress の結果が形式で変わるため両方を持つ）。
+struct PrefetchedAnalysis
+{
+    bool  hasAlpha = false;
+    bool  gbOkSrgb = false, gbOkLin = false;
+    float gSrgb = 1.0f, bSrgb = 1.0f, gLin = 1.0f, bLin = 1.0f;
+};
+std::mutex                                       g_prefAnMutex;
+std::unordered_map<std::string, PrefetchedAnalysis> g_prefAnalysis;
+
+std::string PrefetchAnalysisKey(uint64_t contentHash, const DirectX::TexMetadata& m)
+{
+    char buf[128];
+    snprintf(buf, sizeof(buf), "%016llx/%zu/%zu/%zu/%zu/%d", static_cast<unsigned long long>(contentHash),
+             m.width, m.height, m.mipLevels, m.arraySize, static_cast<int>(DirectX::MakeLinear(m.format)));
+    return buf;
+}
+
 // 最終形の画像を解析して tex に控える（キャッシュがあれば引くだけ）。contentHash が 0 ならキャッシュしない。
 void ApplyAnalysis(Texture& tex, const DirectX::ScratchImage& img, TextureUsage usage, bool srgb,
                    uint64_t contentHash)
 {
     if (usage != TextureUsage::BaseColor && usage != TextureUsage::NonColor) return;
     loadprof::ScopedLoadTimer lt(loadprof::Slot::TexAnalyze);
+
+    if (contentHash != 0 && img.GetImageCount() != 0)
+    {
+        PrefetchedAnalysis pa;
+        bool have = false;
+        {
+            std::lock_guard lock(g_prefAnMutex);
+            if (!g_prefAnalysis.empty())
+            {
+                const auto it = g_prefAnalysis.find(PrefetchAnalysisKey(contentHash, img.GetMetadata()));
+                if (it != g_prefAnalysis.end()) { pa = it->second; have = true; }
+            }
+        }
+        if (have)
+        {
+            // 検証用（環境変数 DX12E_VERIFY_PREFETCH=1）: 先読みの値を、本体の求め方（下）の結果と突き合わせて、食い違いを警告する。
+            static const bool verify = [] { char b[8] = {}; return GetEnvironmentVariableA("DX12E_VERIFY_PREFETCH", b, sizeof(b)) > 0 && b[0] == '1'; }();
+            if (verify)
+            {
+                static std::atomic<int> checked{0}, bad{0};
+                bool same = true;
+                if (usage == TextureUsage::BaseColor) same = (TextureLoader::HasTransparentAlpha(img) == pa.hasAlpha);
+                else
+                {
+                    float g = 0, b = 0;
+                    const bool ok = TextureLoader::AverageGB(img, g, b);
+                    const bool s = DirectX::IsSRGB(img.GetMetadata().format);
+                    same = (ok == (s ? pa.gbOkSrgb : pa.gbOkLin)) && (!ok || (g == (s ? pa.gSrgb : pa.gLin) && b == (s ? pa.bSrgb : pa.bLin)));
+                }
+                ++checked;
+                if (!same) { ++bad; Logger::Warn("先読みの解析が本体の結果と食い違います（usage={}）", static_cast<int>(usage)); }
+                if (checked % 100 == 0) Logger::Info("先読みの解析の検証: {} 件中 食い違い {} 件", checked.load(), bad.load());
+            }
+            if (usage == TextureUsage::BaseColor) tex.SetHasTransparentAlpha(pa.hasAlpha);
+            else
+            {
+                const bool s = DirectX::IsSRGB(img.GetMetadata().format);
+                if (s ? pa.gbOkSrgb : pa.gbOkLin) tex.SetChannelAverages(s ? pa.gSrgb : pa.gLin, s ? pa.bSrgb : pa.bLin);
+            }
+            return;
+        }
+    }
 
     const uint64_t key = contentHash ? AnalysisKey(contentHash, usage, srgb, img.GetMetadata()) : 0;
     TexAnalysis a;
@@ -781,6 +844,51 @@ void ApplyAnalysis(Texture& tex, const DirectX::ScratchImage& img, TextureUsage 
 std::string TextureLoader::NormalizeCacheKeyPath(const std::string& key)
 {
     return NormalizeCacheKey(key);
+}
+
+void TextureLoader::PrefetchAnalysis(const uint8_t* data, size_t size)
+{
+    using namespace DirectX;
+    // BC 圧縮済みで、ミップ付きの DDS だけ（LoadFromMemory がそのまま使う形。読み込み後に形が変わるものは先読みしない）。
+    if (!data || size < 4 || data[0] != 'D' || data[1] != 'D' || data[2] != 'S' || data[3] != ' ') return;
+    ScratchImage img;
+    if (FAILED(LoadFromDDSMemory(data, size, DDS_FLAGS_NONE, nullptr, img)) || img.GetImageCount() == 0) return;
+    const TexMetadata meta = img.GetMetadata();
+    if (!IsCompressed(meta.format) || meta.mipLevels <= 1 || meta.arraySize != 1 || meta.depth != 1) return;
+
+    const uint64_t h = HashBytes(data, size);
+    const std::string key = PrefetchAnalysisKey(h, meta);
+    {
+        std::lock_guard lock(g_prefAnMutex);
+        if (g_prefAnalysis.count(key)) return;
+    }
+    PrefetchedAnalysis pa;
+    pa.hasAlpha = TextureLoader::HasTransparentAlpha(img);
+    pa.gbOkSrgb = TextureLoader::AverageGB(img, pa.gSrgb, pa.bSrgb);
+    if (IsSRGB(meta.format))
+    {
+        ScratchImage lin;
+        if (SUCCEEDED(lin.Initialize(meta)) && lin.GetPixelsSize() == img.GetPixelsSize())
+        {
+            std::memcpy(lin.GetPixels(), img.GetPixels(), img.GetPixelsSize());
+            lin.OverrideFormat(MakeLinear(meta.format));
+            pa.gbOkLin = TextureLoader::AverageGB(lin, pa.gLin, pa.bLin);
+        }
+        else
+            return;   // 作れなければ先読みしない（本体が自分で解析する）
+    }
+    else
+    {
+        pa.gbOkLin = pa.gbOkSrgb; pa.gLin = pa.gSrgb; pa.bLin = pa.bSrgb;
+    }
+    std::lock_guard lock(g_prefAnMutex);
+    g_prefAnalysis.emplace(key, pa);
+}
+
+void TextureLoader::ClearPrefetchedAnalysis()
+{
+    std::lock_guard lock(g_prefAnMutex);
+    g_prefAnalysis.clear();
 }
 
 bool TextureLoader::WriteBakeList(const std::string& listPath)

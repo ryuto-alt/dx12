@@ -8,6 +8,7 @@
 #include "renderer/ShadingV2Math.h"
 #include "renderer/EpicCsm.h"
 #include "renderer/CsmStaticCache.h"   // W2-C5
+#include "renderer/EditorFillPost.h"
 #include "graphics/RenderBackendExt.h"
 #include "core/AppAccess.h"
 #include "renderer/VelocityPolicy.h"
@@ -28,6 +29,7 @@
 #include "core/mcp/McpDlssWarn.h"
 #include "core/FrameStepLogic.h"   // AutoExposureDt（FU-L-2）
 #include "renderer/FrameConstants.h"
+#include "renderer/FallbackLightSelect.h"
 #include "editor/panels/HardwarePanel.h"
 #include "core/VirtualGuard.h"   // 仮想入力モード中は ShellExecute / ダイアログを実行しない
 #include "core/AtmosphereHost.h"   // 大気の空キューブ（DDGI のミスが引く放射輝度）
@@ -2934,6 +2936,7 @@ void Application::Render()
     PrepareFrame(frame);
     RenderView(MakeMainViewDesc(frame), frame);
     RenderSplitViews(frame);   // 画面分割: 区画 2..N（無効なら何もしない）
+    RenderCameraRenderTargets(frame);   // カメラのレンダーターゲット rt:<name>（無ければ何もしない）。主ビューは前フレームまでの絵を読む
     RenderReflectionProbeCaptures(frame);   // 反射プローブ: 焼き待ちを撮る（無ければ何もしない）
     RenderViewportOverlays(frame);
     RenderImGuiFrame(frame);
@@ -6643,7 +6646,8 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     {
         for (const ClusterLight& l : wiring.lights)
         {
-            if (m_clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) break;
+            if (!lightbudget::IsLightEffective(l.color.x, l.color.y, l.color.z, l.intensity, l.range)) continue;
+            if (m_clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) { ++m_lightsDroppedPoint; continue; }
             ClusteredLightCulling::LightGPU g{};
             g.position = l.position;
             g.range    = l.range;
@@ -6659,6 +6663,17 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         }
     }
 
+    // 上限（合計 kMaxSceneLights）を超えて捨てたライトの警告（超過が出たとき 1 回だけ。毎フレームは出さない）。
+    if (primary)
+    {
+        const u32 dropped = m_lightsDroppedPoint + m_lightsDroppedSpot;
+        if (m_warnSceneLights.Update(dropped))
+            Logger::Warn("ライトが上限を超えた: 効くライト {} 灯のうち {} 灯を捨てた（上限は点光源とスポットの合計 {} 灯。"
+                         "捨てたのは点光源 {} 灯 / スポット {} 灯。配列の後ろから落ちるので、灯を減らすか range を広げてまとめること）",
+                         static_cast<u32>(m_clusterLights.size()) + dropped, dropped, ClusteredLightCulling::kMaxSceneLights,
+                         m_lightsDroppedPoint, m_lightsDroppedSpot);
+    }
+
     // ===== クラスタードライティングのパラメータ =====
     // クラスタ AABB の構築が透視前提なので、正射カメラ（俯瞰ゲーム / 2D ビュー）と
     // 設定 OFF のときは「先頭 64 灯の総当たり」フォールバックへ倒す（旧 8 灯より緩い）。
@@ -6668,6 +6683,39 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     const bool clusterOn = primary && view.Has(kViewClustered)
                         && m_clusteredEnabled && m_clusteredLighting
                         && m_clusteredLighting->IsReady() && !viewOrtho;
+    // ★クラスタードを使わないビューは、ライト配列の先頭 64 灯ではなく「このビューに効く最大 64 灯」をここで選ぶ
+    //   （視錐台と交わるライトを、カメラからの球の表面までの距離の昇順 → 明るさの降順で。renderer/FallbackLightSelect.h）。
+    //   添字は ClusteredLightCulling のフレームごとのリング（t50）へ書き、シェーダは g_fallbackLightIndex[base + k] を引く。
+    //   base / count は PfSlot::FallbackLight（x=base y=count z=有効 1/0）。リングが足りないときは z=0 ＝従来の先頭 64 灯。
+    {
+        XMFLOAT4& fb = Pf(fc, PfSlot::FallbackLight);
+        fb = {0.0f, 0.0f, 0.0f, 0.0f};
+        if (!clusterOn && numClusterLights > 0 && m_clusteredLighting && m_clusteredLighting->IsReady())
+        {
+            static thread_local std::vector<fallbacklight::LightSphere> spheres;
+            spheres.resize(numClusterLights);
+            for (u32 i = 0; i < numClusterLights; ++i)
+            {
+                const auto& l = m_clusterLights[i];
+                spheres[i] = {l.position.x, l.position.y, l.position.z, l.range,
+                              (std::max)({l.color.x, l.color.y, l.color.z})};
+            }
+            const fallbacklight::Frustum fr = fallbacklight::ExtractFrustum(&view.viewProj._11);
+            const float camPos[3] = {viewPos.x, viewPos.y, viewPos.z};
+            u32 picked[cluster::kFallbackMaxLights];
+            u32 candidates = 0;
+            const u32 pn = fallbacklight::SelectFallbackLights(spheres.data(), numClusterLights, fr, camPos,
+                                                               cluster::kFallbackMaxLights, picked, &candidates);
+            // このビューに効く灯が 64 を超えて、選ばれなかった灯がある（ビュー名ごとに 1 回だけ警告）。
+            if (candidates > pn && m_warnedFallbackViews.insert(view.name ? view.name : "view").second)
+                Logger::Warn("ビュー「{}」（クラスタード無効）: 視錐台に入るライト {} 灯のうち {} 灯を評価できない（"
+                             "カメラに近い順で最大 {} 灯まで）", view.name ? view.name : "view", candidates, candidates - pn,
+                             cluster::kFallbackMaxLights);
+            const u32 base = m_clusteredLighting->AllocFallbackIndices(frameIndex, m_perfTotalFrames, picked, pn);
+            if (base != 0xFFFFFFFFu)
+                fb = {static_cast<f32>(base), static_cast<f32>(pn), 1.0f, 0.0f};
+        }
+    }
     {
         const float zN    = (std::max)(viewNear, 0.001f);
         const float zFcam = (std::max)(viewFar, zN + 1.0f);
@@ -7669,6 +7717,11 @@ void Application::RenderPostChain(const PostChainInputs& in, ID3D12Resource*& ou
         PostProcessSettings ppApplied = m_scene->GetPostSettings();
         const bool isGameView = in.isGameView;
 
+        // 編集用の照らし込み（viewportFill）が ON のとき、エディタのシーンビューの描画用コピーだけ
+        // 周辺減光/グレイン等を外して露出を上げる。シーンの設定は書き換えない。Play 中・ゲームビュー・配布ランタイムは対象外。
+        if (m_engineMode == EngineMode::Editor && m_editorCtx && m_editorCtx->viewportFill > 0.0f && !isGameView)
+            ApplyEditorFillToPost(ppApplied, m_editorCtx->viewportFill);
+
         // ヒット時の画面インパクト（fx:pulse）: クロマ + 放射ブラーを瞬間的に上乗せ
         if (isGameView && m_particleSystem)
         {
@@ -8143,9 +8196,10 @@ void Application::FillSceneFrameConstants(FrameConstants& fc, const RenderFrameC
     fc.time = frame.totalTime;
     fc.lightColor = frame.lightColorF3;
     fc.ambientStrength = frame.lightAmbient;
-    // 編集用の照らし込み（F2 / 表示メニュー）。シーンの環境光へ「下限」として被せるだけなので、
-    // 元から明るいシーンでは何も起きない。★Editor モード限定＝ゲームの絵は絶対に変わらないし、
-    // DirectionalLight.ambient 自体は触っていないのでシーンにも保存されない。
+    // 編集用の照らし込み（Shift+F2 / 表示メニュー）。シーンの環境光へ「下限」として被せるだけなので、
+    // 元から明るいシーンでは何も起きない。加えて、エディタのシーンビューの描画だけ周辺減光/グレイン等を外して
+    // 露出を上げる（ポスト側。ApplyEditorFillToPost）。★Editor モード限定＝ゲームの絵は絶対に変わらないし、
+    // DirectionalLight.ambient もポスト設定自体も触っていないのでシーンにも保存されない。
     if (m_engineMode == EngineMode::Editor && m_editorCtx && m_editorCtx->viewportFill > 0.0f)
         fc.ambientStrength = (std::max)(fc.ambientStrength, m_editorCtx->viewportFill);
     // CSM: カスケード行列（HLSL は列優先 mul(row,mat) なので転置して格納）
@@ -8364,6 +8418,8 @@ void Application::CollectLightsAndDecals(FrameConstants& fc)
     m_clusterLights.reserve(64);
     fc.numPointLights = 0;
     fc.numSpotLights  = 0;
+    m_lightsDroppedPoint = 0;
+    m_lightsDroppedSpot  = 0;
 
     // PointLight を ECS から収集
     {
@@ -8371,8 +8427,10 @@ void Application::CollectLightsAndDecals(FrameConstants& fc)
         auto plView = reg.view<const dx12e::PointLight, const Transform>();
         for (auto [e, pl, tf] : plView.each())
         {
-            if (m_clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) break;
             if (eflags::IsDisabled(reg, e)) continue;   // [I] 無効（インスペクタの「有効」OFF）のライトは寄与しない
+            // 効かないライト（明るさ 0 / range 0 以下）は配列にも上限の数にも入れない（renderer/LightBudget.h）。
+            if (!lightbudget::IsLightEffective(pl.color.x, pl.color.y, pl.color.z, pl.intensity, pl.range)) continue;
+            if (m_clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) { ++m_lightsDroppedPoint; continue; }   // 上限超過: 数だけ数えて警告へ
             ClusterLightGPU pld{};
             XMMATRIX world = (tf.parent != entt::null)
                 ? ComputeWorldMatrix(reg, e) : tf.GetWorldMatrix();
@@ -8411,8 +8469,9 @@ void Application::CollectLightsAndDecals(FrameConstants& fc)
         auto slView = reg.view<const dx12e::SpotLight, const Transform>();
         for (auto [e, sl, tf] : slView.each())
         {
-            if (m_clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) break;
             if (eflags::IsDisabled(reg, e)) continue;   // [I] 無効（インスペクタの「有効」OFF）のライトは寄与しない
+            if (!lightbudget::IsLightEffective(sl.color.x, sl.color.y, sl.color.z, sl.intensity, sl.range)) continue;
+            if (m_clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) { ++m_lightsDroppedSpot; continue; }
             ClusterLightGPU sld{};
             XMMATRIX world = (tf.parent != entt::null)
                 ? ComputeWorldMatrix(reg, e) : tf.GetWorldMatrix();
@@ -9845,6 +9904,96 @@ void Application::CaptureReflectionProbe(RenderFrameContext& frame, u32 slot)
     sl.capturedPos = sl.pos;
     sl.capturedAtSec = ReflectionProbeSystem::NowSec();
     ++sl.captureCount;
+}
+
+// ---------------------------------------------------------------------------
+// カメラのレンダーターゲット（CameraRenderTarget。材質のテクスチャ "rt:<name>" で貼る）。
+// 主ビュー / 画面分割の後に、有効なカメラの視点を ViewDesc に詰めて RenderView で描く（資源は SyncCameraRenderTargets が用意）。
+// 主ビューが読むのは前フレームまでの絵（1 フレーム遅れ）。LDR 出力は常に PIXEL_SHADER_RESOURCE で置かれ、描くときだけ RENDER_TARGET。
+// ---------------------------------------------------------------------------
+void Application::RenderCameraRenderTargets(RenderFrameContext& frame)
+{
+    using namespace DirectX;
+    if (!m_camRt || m_camRt->UsedCount() == 0 || !m_scene || frame.rtv.ptr == 0) return;
+    if (!(m_isGameMode || m_engineMode == EngineMode::Playing)) return;
+    if (!m_postProcess || !m_postProcess->IsReady()) return;
+
+    auto& reg = m_scene->GetRegistry();
+    ++m_camRtFrameNo;
+    bool drew = false;
+
+    for (u32 i = 0; i < camrt::kMaxTargets; ++i)
+    {
+        CameraRenderTargetPool::Slot* s = m_camRt->At(i);
+        if (!s || !s->Ready()) continue;
+        if (!camrt::ShouldRender(s->enabled, s->every, s->counter)) continue;
+
+        const entt::entity e = static_cast<entt::entity>(s->owner);
+        if (!reg.valid(e)) continue;
+        const auto* cam = reg.try_get<CameraComponent>(e);
+        const auto* tf  = reg.try_get<Transform>(e);
+        if (!cam || !tf) continue;
+
+        // 位置・向きは親階層込みのワールド行列から取る（親にアタッチしたカメラ・動くカメラに追従）。
+        const XMMATRIX world = (tf->parent != entt::null) ? ComputeWorldMatrix(reg, e) : tf->GetWorldMatrix();
+        const XMVECTOR eye = world.r[3];
+        const XMVECTOR fwd = XMVector3Normalize(world.r[2]);
+        const XMVECTOR up  = XMVector3Normalize(world.r[1]);
+        if (!(XMVectorGetX(XMVector3LengthSq(fwd)) > 0.5f) || !(XMVectorGetX(XMVector3LengthSq(up)) > 0.5f)) continue;   // 縮退（スケール 0 / NaN）
+        const XMMATRIX view = XMMatrixLookToLH(eye, fwd, up);
+
+        const u32 w = s->width, h = s->height;
+        const f32 aspect = static_cast<f32>(w) / static_cast<f32>(h);
+        const f32 nearZ = (std::max)(cam->nearClip, 0.001f);
+        const f32 farZ  = (std::max)(cam->farClip, nearZ + 0.01f);
+        const bool ortho = (cam->projection == CameraProjection::Orthographic);
+        const XMMATRIX proj = ortho
+            ? XMMatrixOrthographicLH(2.0f * cam->orthoSize * aspect, 2.0f * cam->orthoSize, nearZ, farZ)
+            : XMMatrixPerspectiveFovLH(XMConvertToRadians(std::clamp(cam->fovDegrees, 5.0f, 150.0f)), aspect, nearZ, farZ);
+
+        ViewDesc v{};
+        v.name = "cameraRenderTarget";
+        XMStoreFloat4x4(&v.view, view);
+        XMStoreFloat4x4(&v.proj, proj);
+        XMStoreFloat4x4(&v.viewProj, view * proj);
+        v.viewProjJittered = v.viewProj;   // ジッタなし（TAA は主ビューだけ）
+        XMStoreFloat3(&v.position, eye);
+        v.nearZ = nearZ;
+        v.farZ  = farZ;
+        v.orthographic = ortho;
+        v.width  = w;
+        v.height = h;
+        v.sceneColor    = s->hdr.get();
+        v.depth         = s->depth.Get();
+        v.depthDsv      = s->dsv;
+        v.depthSrvIndex = DescriptorHeap::kInvalidIndex;   // 深度を読む機能は無い
+        v.perFrameCB    = s->frameCB.get();                // ビューごとに専用（共有すると先に記録したビューまで巻き込む）
+        v.outputToBackBuffer = false;
+        v.output = s->ldr.get();                           // トーンマップ + ガンマ済みの LDR。出口で PIXEL_SHADER_RESOURCE
+        v.outX = 0;  v.outY = 0;  v.outW = w;  v.outH = h;
+        // 空 + 不透明 + ワールドスプライト + 影マップ（主ビューが作った物を読む）。
+        // TAA / SSAO / SSR / DXR / ブルーム / フォグ / パーティクルは掛けない。
+        v.features   = kViewSkybox | kViewWorldSprites;
+        v.primary    = false;
+        v.isGameView = true;
+
+        // この RT を描いている間、この RT を参照する材質は黒へ差し替える（読みながら書く事故を避ける）。
+        m_camRtWriting = s->name;
+        RenderView(v, frame);
+        m_camRtWriting.clear();
+
+        ++s->renderedCount;
+        s->lastRenderedFrame = m_camRtFrameNo;
+        if (auto* crt = reg.try_get<CameraRenderTarget>(e)) ++crt->_renderedCount;
+        drew = true;
+    }
+
+    if (drew)
+    {
+        // 描画で切り替えた RT / ビューポートを、バックバッファ全体へ戻す（オーバーレイ / ImGui のため）。
+        m_commandList->SetRenderTarget(frame.rtv);
+        m_commandList->SetViewportAndScissor(m_window->GetWidth(), m_window->GetHeight());
+    }
 }
 
 } // namespace dx12e

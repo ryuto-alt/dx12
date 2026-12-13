@@ -163,13 +163,15 @@ void Application::RecreateForwardPsos()
            .SetCullMode(D3D12_CULL_MODE_NONE);  // 両面描画（片面メッシュ対応）
 
     if (!m_pipelineState) m_pipelineState = std::make_unique<PipelineState>();
-    m_pipelineState->Initialize(*m_graphicsDevice, builder);
+    // 起動時間: 独立した PSO は PipelineStateBatch でまとめて並列に作る（キャッシュが無い初回は 1 本 0.8 秒前後かかるため）。
+    PipelineStateBatch psoBatch;
+    psoBatch.Add(*m_pipelineState, builder);
 
     // 深度プリパス併用(SSAO)時専用の LESS_EQUAL バリアント。プリパスが書いた深度を
     // forward で再利用するため、同一深度を通す必要がある（通常経路の z-fight 解決は変えない）。
     builder.SetDepthFunc(D3D12_COMPARISON_FUNC_LESS_EQUAL);
     if (!m_pipelineStateLEqual) m_pipelineStateLEqual = std::make_unique<PipelineState>();
-    m_pipelineStateLEqual->Initialize(*m_graphicsDevice, builder);
+    psoBatch.Add(*m_pipelineStateLEqual, builder);
 
     // 自動インスタンシング版（VS だけ差し替え、slot1 に per-instance world を足す）。
     // LESS / LESS_EQUAL の 2 種を通常版と対にして作る。
@@ -187,11 +189,11 @@ void Application::RecreateForwardPsos()
               .SetDepthEnabled(true)
               .SetCullMode(D3D12_CULL_MODE_NONE);
             if (!m_pipelineStateInst) m_pipelineStateInst = std::make_unique<PipelineState>();
-            m_pipelineStateInst->Initialize(*m_graphicsDevice, ib);
+            psoBatch.Add(*m_pipelineStateInst, ib);
 
             ib.SetDepthFunc(D3D12_COMPARISON_FUNC_LESS_EQUAL);
             if (!m_pipelineStateInstLEqual) m_pipelineStateInstLEqual = std::make_unique<PipelineState>();
-            m_pipelineStateInstLEqual->Initialize(*m_graphicsDevice, ib);
+            psoBatch.Add(*m_pipelineStateInstLEqual, ib);
         }
     }
 
@@ -212,11 +214,11 @@ void Application::RecreateForwardPsos()
               .SetDepthEnabled(true)
               .SetCullMode(D3D12_CULL_MODE_NONE);
             if (!m_pipelineStateMask) m_pipelineStateMask = std::make_unique<PipelineState>();
-            m_pipelineStateMask->Initialize(*m_graphicsDevice, mb);
+            psoBatch.Add(*m_pipelineStateMask, mb);
 
             mb.SetDepthFunc(D3D12_COMPARISON_FUNC_LESS_EQUAL);
             if (!m_pipelineStateMaskLEqual) m_pipelineStateMaskLEqual = std::make_unique<PipelineState>();
-            m_pipelineStateMaskLEqual->Initialize(*m_graphicsDevice, mb);
+            psoBatch.Add(*m_pipelineStateMaskLEqual, mb);
 
             auto vsInstM = ShaderCompiler::LoadFromFile(PathResolver::ShaderDirW() + L"ForwardInstanced_VS.cso");
             if (vsInstM.GetSize() > 0)
@@ -231,11 +233,11 @@ void Application::RecreateForwardPsos()
                   .SetDepthEnabled(true)
                   .SetCullMode(D3D12_CULL_MODE_NONE);
                 if (!m_pipelineStateInstMask) m_pipelineStateInstMask = std::make_unique<PipelineState>();
-                m_pipelineStateInstMask->Initialize(*m_graphicsDevice, ib);
+                psoBatch.Add(*m_pipelineStateInstMask, ib);
 
                 ib.SetDepthFunc(D3D12_COMPARISON_FUNC_LESS_EQUAL);
                 if (!m_pipelineStateInstMaskLEqual) m_pipelineStateInstMaskLEqual = std::make_unique<PipelineState>();
-                m_pipelineStateInstMaskLEqual->Initialize(*m_graphicsDevice, ib);
+                psoBatch.Add(*m_pipelineStateInstMaskLEqual, ib);
             }
         }
         else
@@ -259,7 +261,7 @@ void Application::RecreateForwardPsos()
           .SetAlphaBlendEnabled(true)
           .SetCullMode(D3D12_CULL_MODE_NONE);
         if (!m_pipelineStateBlend) m_pipelineStateBlend = std::make_unique<PipelineState>();
-        m_pipelineStateBlend->Initialize(*m_graphicsDevice, bb);
+        psoBatch.Add(*m_pipelineStateBlend, bb);
     }
 
     // サムネイル描画用バリアント。ModelThumbnailRenderer の RT は R8G8B8A8 で
@@ -270,7 +272,8 @@ void Application::RecreateForwardPsos()
     builder.SetRenderTargetFormat(DXGI_FORMAT_R8G8B8A8_UNORM);
     builder.SetPixelShader(psLdr.GetData(), psLdr.GetSize());
     if (!m_pipelineStateThumb) m_pipelineStateThumb = std::make_unique<PipelineState>();
-    m_pipelineStateThumb->Initialize(*m_graphicsDevice, builder);
+    psoBatch.Add(*m_pipelineStateThumb, builder);
+    psoBatch.Run(*m_graphicsDevice);
 
     // V2 の .cso から作れた PSO の数（通常 5 本 = 通常 / LEqual / インスタンス 2 / BLEND、MASK 4 本）。MCP の get_shading が読む。
     auto cnt = [](const std::unique_ptr<PipelineState>& p) { return (p && p->Get()) ? 1 : 0; };
@@ -301,12 +304,13 @@ void Application::RecreateSkinnedPsos()
            .SetCullMode(D3D12_CULL_MODE_NONE);
 
     if (!m_skinnedPipelineState) m_skinnedPipelineState = std::make_unique<PipelineState>();
-    m_skinnedPipelineState->Initialize(*m_graphicsDevice, builder);
+    PipelineStateBatch psoBatch;   // 独立した PSO は並列に作る（起動時間。RecreateForwardPsos と同じ）
+    psoBatch.Add(*m_skinnedPipelineState, builder);
 
     // 深度プリパス併用(SSAO)時専用の LESS_EQUAL バリアント。
     builder.SetDepthFunc(D3D12_COMPARISON_FUNC_LESS_EQUAL);
     if (!m_skinnedPipelineStateLEqual) m_skinnedPipelineStateLEqual = std::make_unique<PipelineState>();
-    m_skinnedPipelineStateLEqual->Initialize(*m_graphicsDevice, builder);
+    psoBatch.Add(*m_skinnedPipelineStateLEqual, builder);
 
     // MASK（髪・まつ毛・葉を持つキャラ）。PS だけ差し替える。
     {
@@ -323,10 +327,10 @@ void Application::RecreateSkinnedPsos()
               .SetDepthEnabled(true)
               .SetCullMode(D3D12_CULL_MODE_NONE);
             if (!m_skinnedPipelineStateMask) m_skinnedPipelineStateMask = std::make_unique<PipelineState>();
-            m_skinnedPipelineStateMask->Initialize(*m_graphicsDevice, mb);
+            psoBatch.Add(*m_skinnedPipelineStateMask, mb);
             mb.SetDepthFunc(D3D12_COMPARISON_FUNC_LESS_EQUAL);
             if (!m_skinnedPipelineStateMaskLEqual) m_skinnedPipelineStateMaskLEqual = std::make_unique<PipelineState>();
-            m_skinnedPipelineStateMaskLEqual->Initialize(*m_graphicsDevice, mb);
+            psoBatch.Add(*m_skinnedPipelineStateMaskLEqual, mb);
         }
     }
     // BLEND
@@ -343,8 +347,9 @@ void Application::RecreateSkinnedPsos()
           .SetAlphaBlendEnabled(true)
           .SetCullMode(D3D12_CULL_MODE_NONE);
         if (!m_skinnedPipelineStateBlend) m_skinnedPipelineStateBlend = std::make_unique<PipelineState>();
-        m_skinnedPipelineStateBlend->Initialize(*m_graphicsDevice, bb);
+        psoBatch.Add(*m_skinnedPipelineStateBlend, bb);
     }
+    psoBatch.Run(*m_graphicsDevice);
 
     auto cnt = [](const std::unique_ptr<PipelineState>& p) { return (p && p->Get()) ? 1 : 0; };
     s_v2PsoCount[1] = (v2Ps ? cnt(m_skinnedPipelineState) + cnt(m_skinnedPipelineStateLEqual) + cnt(m_skinnedPipelineStateBlend) : 0)
@@ -406,12 +411,14 @@ void Application::RecreateTerrainPsos()
            .SetCullMode(D3D12_CULL_MODE_NONE);
 
     if (!m_terrainPipelineState) m_terrainPipelineState = std::make_unique<PipelineState>();
-    m_terrainPipelineState->Initialize(*m_graphicsDevice, builder);
+    PipelineStateBatch psoBatch;
+    psoBatch.Add(*m_terrainPipelineState, builder);
 
     // 深度プリパス併用時の LESS_EQUAL バリアント（地形は不透明なのでプリパスに乗る）。
     builder.SetDepthFunc(D3D12_COMPARISON_FUNC_LESS_EQUAL);
     if (!m_terrainPipelineStateLEqual) m_terrainPipelineStateLEqual = std::make_unique<PipelineState>();
-    m_terrainPipelineStateLEqual->Initialize(*m_graphicsDevice, builder);
+    psoBatch.Add(*m_terrainPipelineStateLEqual, builder);
+    psoBatch.Run(*m_graphicsDevice);
 
     s_v2PsoCount[2] = v2Ps ? ((m_terrainPipelineState->Get() ? 1 : 0) + (m_terrainPipelineStateLEqual->Get() ? 1 : 0)) : 0;
     s_v2Degraded[2] = v2 && !v2Ps;
@@ -922,7 +929,15 @@ void Application::UpdateRenderResolution()
     if (m_viewSizeW > 0 && m_viewSizeH > 0)
     {
         if (DlssWanted() || AppAccess::TaauWanted(*this)) ComputeRenderSizes(m_viewSizeW, m_viewSizeH, want, wantH, postW, postH);
-        else { want = m_viewSizeW; wantH = m_viewSizeH; postW = want; postH = wantH; }
+        else
+        {
+            // 固定の描画解像度にも render_scale を掛ける（既定 1.0 では従来どおり）。表示は uber パスが矩形へ拡大する。
+            const f32 s = std::clamp(m_renderScale, 0.25f, 1.0f);
+            want  = (std::max)(16u, static_cast<u32>(std::lround(static_cast<double>(m_viewSizeW) * s)));
+            wantH = (std::max)(16u, static_cast<u32>(std::lround(static_cast<double>(m_viewSizeH) * s)));
+            if (s >= 1.0f) { want = m_viewSizeW; wantH = m_viewSizeH; }
+            postW = want; postH = wantH;
+        }
     }
 
     // ★Q2: screenshot_final {width,height} / --size のオフスクリーン撮影中は、表示矩形と無関係にその解像度へ即時に切り替える。
@@ -933,6 +948,11 @@ void Application::UpdateRenderResolution()
         m_offscreenWasActive = true;
         u32 ow = m_mcpFinalShot.offW, oh = m_mcpFinalShot.offH, opw = ow, oph = oh;
         if (DlssWanted() || AppAccess::TaauWanted(*this)) ComputeRenderSizes(m_mcpFinalShot.offW, m_mcpFinalShot.offH, ow, oh, opw, oph);
+        else if (m_renderScale < 1.0f)
+        {
+            // 撮影も実プレイと同じ内部解像度（撮影解像度 × render_scale）で描く。uber パスが撮影解像度の出力へ拡大する。
+            ComputeRenderSizes(m_mcpFinalShot.offW, m_mcpFinalShot.offH, ow, oh, opw, oph);
+        }
         if (m_renderW != ow || m_renderH != oh || m_postW != opw || m_postH != oph)
         {
             try { ApplyRenderResolution(ow, oh, opw, oph); }
@@ -1920,14 +1940,45 @@ u32 Application::EnsureMaterialOverrideSrv(entt::entity e, u32 submeshIndex, con
     const std::string& mrPath     = MeshRenderer::SafeGetOverride(renderer.overrideMetalRoughnessTexture, submeshIndex);
     const std::string& emisPath   = MeshRenderer::SafeGetOverride(renderer.overrideEmissiveTexture, submeshIndex);
 
-    const u64 key = (static_cast<u64>(e) << 16) | submeshIndex;
+    // "rt:<name>"（カメラのレンダーターゲット）を 1 つでも参照しているか。参照していれば
+    // CameraRenderTargetPool の構成（作成 / 大きさ変更 / 解放）が変わったときに SRV を張り直す。
+    const bool anyRt = camrt::ParseRef(albedoPath) || camrt::ParseRef(normalPath)
+                    || camrt::ParseRef(mrPath)     || camrt::ParseRef(emisPath);
+    const u32 rtVersion = (anyRt && m_camRt) ? m_camRt->Version() : 0u;
+    // いま描いている最中の RT を参照する材質（自分自身を映すカメラ）は別キー（bit 62）の「黒に差し替えた版」を使う。
+    bool selfRef = false;
+    if (anyRt && !m_camRtWriting.empty())
+    {
+        std::string n;
+        for (const std::string* p : {&albedoPath, &normalPath, &mrPath, &emisPath})
+            if (camrt::ParseRef(*p, &n) && n == m_camRtWriting) { selfRef = true; break; }
+    }
+
+    u64 key = (static_cast<u64>(e) << 16) | submeshIndex;
+    if (selfRef) key |= (1ull << 62);
     auto it = m_materialOverrideSrvCache.find(key);
     if (it != m_materialOverrideSrvCache.end() && it->second.blockStart != 0xFFFFFFFF
         && it->second.albedoPath == albedoPath && it->second.normalPath == normalPath
-        && it->second.mrPath == mrPath && it->second.emissivePath == emisPath)
+        && it->second.mrPath == mrPath && it->second.emissivePath == emisPath
+        && it->second.rtVersion == rtVersion)
     {
         return it->second.blockStart;
     }
+
+    // "rt:<name>" のスロットに入るレンダーターゲット（LDR 出力）。解決できなければ黒（電源が入っていないテレビ）。
+    struct RtBinding { ID3D12Resource* res = nullptr; };
+    auto resolveRt = [&](const std::string& p, RtBinding& out) -> bool {
+        std::string n;
+        if (!camrt::ParseRef(p, &n)) return false;
+        out.res = nullptr;
+        if (selfRef && n == m_camRtWriting) return true;   // 自己参照: 黒
+        if (m_camRt)
+            if (auto* s = m_camRt->Find(n); s && s->Ready()) out.res = s->ldr->GetResource();
+        return true;
+    };
+    RtBinding rtB[4];
+    const bool isRt[4] = { resolveRt(albedoPath, rtB[0]), resolveRt(normalPath, rtB[1]),
+                           resolveRt(mrPath, rtB[2]),     resolveRt(emisPath, rtB[3]) };
 
     // 上書き指定があればロードして使い、無ければ Material 既定→ResourceManager デフォルトの順に
     // フォールバック（ModelLoader が SRV ブロックを組む時と同じ解決順）。
@@ -1935,6 +1986,8 @@ u32 Application::EnsureMaterialOverrideSrv(entt::entity e, u32 submeshIndex, con
                        TextureUsage usage) -> Texture* {
         if (overridePath.empty())
             return fallback;
+        if (camrt::ParseRef(overridePath))   // rt:<name> は下で SRV を直接張る。ここでは黒の座席だけ置く
+            return m_resourceManager->GetDefaultBlackTexture();
         if (!dx12e::vfs::Exists(overridePath))  // pak/ディスク両対応(std::filesystem::exists は pak モードで常に false)
         {
             Logger::Warn("マテリアル上書きテクスチャが見つかりません: {}", overridePath);
@@ -1961,10 +2014,25 @@ u32 Application::EnsureMaterialOverrideSrv(entt::entity e, u32 submeshIndex, con
     if (entry.blockStart == 0xFFFFFFFF)
         entry.blockStart = m_srvHeap->AllocateBlock(kMaterialSrvBlockSize);
 
-    albedo->CreateSRV(*m_graphicsDevice, m_srvHeap->GetCpuHandle(entry.blockStart));
-    normal->CreateSRV(*m_graphicsDevice, m_srvHeap->GetCpuHandle(entry.blockStart + 1));
-    mr->CreateSRV(*m_graphicsDevice, m_srvHeap->GetCpuHandle(entry.blockStart + 2));
-    emis->CreateSRV(*m_graphicsDevice, m_srvHeap->GetCpuHandle(entry.blockStart + 3));
+    Texture* const texs[4] = { albedo, normal, mr, emis };
+    // albedo / emissive は sRGB として読む（LDR 出力はガンマ済み。通常のテクスチャと同じくシェーダーで線形になる）。法線 / MR は UNORM。
+    const DXGI_FORMAT rtSrvFmt[4] = { DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_R8G8B8A8_UNORM,
+                                      DXGI_FORMAT_R8G8B8A8_UNORM,      DXGI_FORMAT_R8G8B8A8_UNORM_SRGB };
+    for (u32 si = 0; si < 4; ++si)
+    {
+        const D3D12_CPU_DESCRIPTOR_HANDLE dst = m_srvHeap->GetCpuHandle(entry.blockStart + si);
+        if (isRt[si] && rtB[si].res)
+        {
+            D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+            sd.Format                  = rtSrvFmt[si];
+            sd.ViewDimension           = D3D12_SRV_DIMENSION_TEXTURE2D;
+            sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            sd.Texture2D.MipLevels     = 1;
+            m_graphicsDevice->GetDevice()->CreateShaderResourceView(rtB[si].res, &sd, dst);
+        }
+        else
+            texs[si]->CreateSRV(*m_graphicsDevice, dst);   // rt: で RT が無い / 自己参照のときは黒テクスチャ
+    }
     m_resourceManager->GetDefaultBlackTexture()->CreateSRV(*m_graphicsDevice,
         m_srvHeap->GetCpuHandle(entry.blockStart + kMaterialHeightSrvOffset));   // 5 枚目(height)は黒で蓋
 
@@ -1972,6 +2040,7 @@ u32 Application::EnsureMaterialOverrideSrv(entt::entity e, u32 submeshIndex, con
     entry.normalPath = normalPath;
     entry.mrPath = mrPath;
     entry.emissivePath = emisPath;
+    entry.rtVersion = rtVersion;
     return entry.blockStart;
 }
 

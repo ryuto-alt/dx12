@@ -36,6 +36,17 @@ std::vector<uint8_t> ReadEngineAsset(const std::string& relPath);
 std::vector<uint8_t> ReadAssetAbs(const std::string& absPath);
 std::vector<uint8_t> ReadAssetAbs(const std::wstring& absPath);
 
+// ---- 起動時の先読み（ゲームモードだけ。resource/AssetPrefetch が使う）----
+// 裏のスレッドが pak から読んだ中身を PrefetchPut で預けると、ReadAsset が同じ相対パスの要求で 1 度だけ返す
+// （返した分は消える）。キーは大文字小文字・区切り・"x/../" を無視して比べる。スレッドセーフ。
+//   uses = 何回まで返すか（モデルの glb のように何度か読まれるものは 2 以上。最後の 1 回は移動で返す）。
+void   PrefetchPut(const std::string& relPath, std::vector<uint8_t>&& bytes, int uses = 1);
+bool   PrefetchContains(const std::string& relPath);
+size_t PrefetchBytes();                // 預かっている合計バイト数
+void   PrefetchClear();                // 引き取られなかった分を全部捨てる
+// 先読みを通さず pak から直接読む（先読みスレッドが自分で読むとき用。ディスクモードは空）。
+std::vector<uint8_t> ReadAssetNoPrefetch(const std::string& relPath);
+
 bool Exists(const std::string& relPath);
 
 // 絶対パス版 Exists。ReadAssetAbs と同じプレフィックス剥がしで相対キーへ正規化してから

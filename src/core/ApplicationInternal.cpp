@@ -719,6 +719,12 @@ nlohmann::json McpLuaApi()
         "addLight(kind:string?) -> Light  (kind: \"point\"(既定)/\"directional\"(\"dir\"/\"sun\")/\"spot\"。既にあればそれを返す)",
         "removeLight()  (付いているライト成分を全部外す。消灯ではなく削除=CB枠が空く)",
         "getFov() / setFov(deg)  (Camera コンポーネントの垂直FOV・度。ズームは毎フレーム絶対値で書く。renderer 側へ書いても翌フレームに戻る)",
+        "setRenderTarget(name, width?, height?, everyNFrames?)  (Camera の出力先を名前付きオフスクリーン RT にする。既定 512x384・毎フレーム。"
+        "材質のテクスチャへ \"rt:<name>\" を指定すると貼られる＝テレビ/モニター/監視カメラ。Play と配布ビルドだけ描く。同時に 8 本まで。シーン JSON は cameraRenderTarget)",
+        "setRenderTargetEnabled(enabled)  (描画の停止/再開。止めても最後の絵が貼られ続ける)",
+        "setRenderTargetEvery(n)  (n フレームに 1 回だけ描く。1=毎フレーム)",
+        "clearRenderTarget()  (出力先を外して RT を解放。rt:<name> を貼った材質は黒になる)",
+        "getRenderTarget() -> table|nil  ({name,width,height,enabled,every,rendered=これまでに描いた回数,ready=RT が確保済み})",
     })));
     objects.push_back(O("Light", "entity:light() / entity:addLight(kind) / scene:sun()", json::array({
         "type  (string, read-only: \"point\"/\"directional\"/\"spot\")",
@@ -767,6 +773,9 @@ nlohmann::json McpLuaApi()
         "isSpriteAnimDone(entity) -> bool  (単発の再生完了。爆発スプライトを消すタイミング)",
         "setMeshEffect(entity,value)  (MeshRenderer.effectValue、カスタムシェーダー用)",
         "setMeshParams(entity,x,y,z,w)  (MeshRenderer.shaderParams、カスタムシェーダー汎用float4)",
+        "setMaterialTexture(entity,slot,path,submesh?) -> bool  (slot=albedo|normal|metalRoughness|emissive。path=assets 相対 / \"rt:<name>\"(カメラのレンダーターゲット) / \"\"で外す。"
+        "submesh 省略=全サブメッシュ。emissive は貼っただけでは光らない)",
+        "getMaterialTexture(entity,slot,submesh?) -> string  (上書き中のテクスチャパス。無ければ \"\")",
         "setMeshUvScroll(entity,su,sv)  (MeshRenderer の UV スクロール速度・単位/秒。滝/溶岩/コンベア)",
         "setMeshAnim(entity,frames,fps,cols,row) / setMeshAnimMode(entity,mode) / isMeshAnimDone(entity) -> bool"
         "  (3Dメッシュのフリップブック。Sprite2D 版と同じ流儀)",
@@ -831,6 +840,7 @@ nlohmann::json McpLuaApi()
         "setVSync(b) / getVSync() -> bool",
         "setFpsLimit(n) / getFpsLimit() -> int  (0=無制限)",
         "setWindowMode(\"windowed\"|\"borderless\"|\"fullscreen\") / getWindowMode() -> string",
+        "setRenderScale(s) / getRenderScale() -> float  (内部の描画解像度の倍率 0.25..1.0。保存しない。変えると RT を作り直す＝頻繁に変えない。view-size・撮影の解像度にも掛かる)",
         "setResolution(w,h) / getResolution() -> w,h  (2値を返す)",
         "getResolutions() -> { {w=,h=}, ... }  (選べる解像度の一覧。設定画面のドロップダウン用)",
         "★set 系は即適用＋ settings.json へ保存され、ゲーム起動時に自動で復元される",

@@ -125,7 +125,7 @@ WaterRenderer::~WaterRenderer() { Shutdown(); }
 // ---------------------------------------------------------------------------
 bool WaterRenderer::Impl::CreateRootSignature()
 {
-    D3D12_DESCRIPTOR_RANGE water{}, csm{}, punct{}, ibl{}, cl[3]{};
+    D3D12_DESCRIPTOR_RANGE water{}, csm{}, punct{}, ibl{}, cl[4]{};
     water.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; water.NumDescriptors = 4; water.BaseShaderRegister = 0;
     water.OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
     csm.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; csm.NumDescriptors = 1; csm.BaseShaderRegister = 4;
@@ -143,6 +143,9 @@ bool WaterRenderer::Impl::CreateRootSignature()
     //   水のシェーダは Lighting.hlsli を include するので宣言だけは見える（使わなければ DXC が落とす）。
     cl[2].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; cl[2].NumDescriptors = 1; cl[2].BaseShaderRegister = 30;
     cl[2].OffsetInDescriptorsFromTableStart = 9;
+    // t50 = クラスタード無効ビューのライト添字（メイン RS の 28 本目 = 先頭から 27 個目。ClusterTableLayout.h）。
+    cl[3].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV; cl[3].NumDescriptors = 1; cl[3].BaseShaderRegister = 50;
+    cl[3].OffsetInDescriptorsFromTableStart = 27;
 
     D3D12_ROOT_PARAMETER p[7]{};
     p[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
@@ -162,7 +165,7 @@ bool WaterRenderer::Impl::CreateRootSignature()
     table(3, &csm, 1, D3D12_SHADER_VISIBILITY_PIXEL);
     table(4, &punct, 1, D3D12_SHADER_VISIBILITY_PIXEL);
     table(5, &ibl, 1, D3D12_SHADER_VISIBILITY_PIXEL);
-    table(6, cl, 3, D3D12_SHADER_VISIBILITY_PIXEL);
+    table(6, cl, 4, D3D12_SHADER_VISIBILITY_PIXEL);
 
     // 静的サンプラ（メイン RS の s0..s3 / s5 と同じ意味）
     D3D12_STATIC_SAMPLER_DESC s[5]{};

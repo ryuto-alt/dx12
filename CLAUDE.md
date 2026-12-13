@@ -56,6 +56,9 @@ Claude Code はテキストで作れる。新機能の作法はここを参照:
   地形(`.hf`)・スカルプト(`.smsh`)の作り方と当たり判定
 - **[`docs/EFFECT_RECIPES.md`](docs/EFFECT_RECIPES.md)** … 演出を作るときはここ。まぶしい/暗転/被弾・発光・
   ディゾルブ・危険地帯の**貼れば動く**レシピ（Trigger の `AnimShaderParam` × 名前付きシェーダーパラメーター）
+- **カメラのレンダーターゲット**（別カメラの絵をテレビ・モニターの材質へ毎フレーム貼る。`cameraRenderTarget` + テクスチャ `rt:<名前>`）:
+  [`docs/AUTHORING.md` §6.3](docs/AUTHORING.md) / レシピは [`docs/EFFECT_RECIPES.md` §7](docs/EFFECT_RECIPES.md)。
+  実装は `src/renderer/CameraRenderTargets.{h,cpp}` + `src/core/ApplicationCameraRt.cpp`、実機チェックは `node tools/bench/render_target_e2e.mjs --debug-layer`
 - [`docs/SCRIPT_COMPONENTS.md`](docs/SCRIPT_COMPONENTS.md) … プロパティ付き Lua コンポーネント / プレハブ
 - **[`docs/UI_STYLE_GUIDE.md`](docs/UI_STYLE_GUIDE.md)** … ゲームUIを作るとき必読。ジャンル別デザイン語彙(形/色/字/動き)→
   エンジン機能の対応表・モーション相場・アンチパターン(実在ゲームのリサーチベース)
@@ -70,7 +73,7 @@ Claude Code はテキストで作れる。新機能の作法はここを参照:
   | `models` | メッシュ0・頂点0・AABB が NaN・ボーン 256 超（SkinningBuffer が無言で切り捨てる） |
   | `gamma` | バックバッファが `_SRGB` ＝ガンマ二重適用（全体が白っぽい） |
   | `scene_assets` | パスは合っているのに `meshes` が空＝画面に出ない / **アセット参照切れ**（モデル・テクスチャ・マテリアル・シェーダに加えて、音声・UI画像・フォント・ボタン効果音・パーティクル画像・.uianim・.spranim・.animfsm・.prefab・環境マップ・LUT・デカールアトラス） |
-  | `lighting` | 灯数の上限超過（**合計 1024 灯**／クラスタ 1 マス **128 灯**。超過分は**無言で**描画されない）・DirectionalLight が 0/2 個以上・影スロット超過（spot 4 / point 2 は据え置き）・強度0/range0 の効かないライト・コーン角の内外逆転・IBL 無しの金属 |
+  | `lighting` | 灯数の上限超過（**合計 1024 灯**／クラスタ 1 マス **128 灯**。超過分は描画されない。合計の超過は実行中ログに警告が 1 回、クラスタ 1 マスは GPU 側で検出不能。明るさ 0 / range 0 以下 / 無効のライトは収集されず数に入らない）・DirectionalLight が 0/2 個以上・影スロット超過（spot 4 / point 2 は据え置き）・強度0/range0 の効かないライト・コーン角の内外逆転・IBL 無しの金属 |
   | `terrain` | `.hf` の存在/ヘッダ整合/サイズ、コンポーネントとの解像度食い違い、4 の倍数（Jolt の要求）、コライダー用 RigidBody の有無、**複数の地形が同じ `.hf` / `.splat` を共有していないか**、レイヤーセット(`.terrainlayers`)の参照切れ |
   | `picking` | CPU 頂点キャッシュ無し（AABB 判定に落ちる）・スケール0/NaN の Transform（レイが素通り）・原点から極端にズレたジオメトリ |
   | `instancing` | `render_instancing` 設定・適格ドローの割合・**不適格の支配的な理由ランキング** |

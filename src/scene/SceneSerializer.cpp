@@ -26,7 +26,8 @@
 #include "renderer/foliage/SceneWind.h"
 #include "ecs/InstanceGroup.h"
 #include "scene/InstanceGroupIO.h"   // インスタンス群のサイドカー
-#include "scene/MissingModel.h"      // モデルが読めなかったエンティティの描画データを保持して書き戻す
+#include "resource/AssetPrefetch.h"  // 配布ゲームの開始シーン: モデルの先読み
+#include "scene/MissingModel.h"      //モデルが読めなかったエンティティの描画データを保持して書き戻す
 
 #pragma warning(push)
 #pragma warning(disable: 4189 4456 4458 4267 4996)
@@ -474,6 +475,8 @@ static void RegisterCoreComponentSerializers()
         };
         R.Register(std::move(info));
     }
+    // カメラの出力先（レンダーターゲット）。CameraComponent とは別キーなので、使わないカメラの JSON は 1 バイトも変わらない。
+    R.Register(MakeReflectedInfo<CameraRenderTarget>("CameraRenderTarget", "cameraRenderTarget", true));
 
     // ---- 独自フォーマット型（配列直値/型付きマップ）は手書きを維持 ----
 
@@ -3188,6 +3191,26 @@ static bool LoadSceneText(Scene& scene, const std::string& text, const std::stri
         }
         if (!ms.seqUsed && ms.files > 0)
             Logger::Warn("シーンの分割ファイルに並び順（seq）が無いか壊れています。foo.json → セルの順につなぎました: {}", *scenePath);
+    }
+
+    // 配布ゲーム（pak）だけ: モデルの pak 読み出し・Assimp 解析・テクスチャの解析を、使われる順に裏のスレッドで先回りする
+    // （resource/AssetPrefetch。GPU に触る部分はこのスレッドが従来どおり行う）。読み込みが終わったら（例外でも）必ず止める。
+    struct PrefetchGuard { bool on = false; ~PrefetchGuard() { if (on) prefetch::EndScene(); } } prefetchGuard;
+    if (fromFile && vfs::InGameMode() && root.is_object() && root.contains("entities") && root["entities"].is_array())
+    {
+        std::vector<std::string> modelPaths;
+        for (const auto& ej : root["entities"])
+        {
+            if (!ej.is_object()) continue;
+            const auto mr = ej.find("meshRenderer");
+            if (mr == ej.end() || !mr->is_object()) continue;
+            const auto mp = mr->find("modelPath");
+            if (mp == mr->end() || !mp->is_string()) continue;
+            const std::string rel = mp->get<std::string>();
+            if (!rel.empty() && rel.rfind("__primitive_", 0) != 0) modelPaths.push_back(assetsDir + rel);
+        }
+        prefetch::BeginScene(modelPaths);
+        prefetchGuard.on = true;
     }
 
     bool ok = false;
