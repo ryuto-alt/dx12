@@ -484,6 +484,8 @@ MCP `dx12_set_occlusion`。実装は `src/renderer/HiZPass.{h,cpp}`（深度ピ�
   `Close()`（即時。更新適用・例外時）。**段階の重み**は `SplashProgress.h` の `StartupPlan`（実測: Application が `スプラッシュ: stage X @ N ms` を Info ログへ出す）。
 - **★検証は必ず窓を出さない入口で**: `DX12Engine.exe --splash-preview <dir> [--dpi-scale N]`（PNG 連番）/ `--splash-selftest <dir>`（実窓コードを非表示で通す・CPU 計測）。
   **実窓（前面に出る layered 窓）を人の画面へ出す確認は人が行う**（AI が実窓を出さない）。音も AI は実デバイスで鳴らさない（ミキサーの計算結果を WAV に書く: `SplashSyncDump` + `tools/check_splash_sync.py`）。
+- **配布ゲームの起動スプラッシュ（キーアート / 遅いときだけ出す）**: [`docs/GAME_SPLASH.md`](docs/GAME_SPLASH.md)。`assets/splash.json` の `image` / `showAfterMs` / `minShowMs` / `progressBar`。
+  実体は `GameKeyArtSplash.{h,cpp}`（自己完結）/ `KeyArtSplashLogic.h`（純ロジック）/ `GameSplashGate.{h,cpp}`（入口）。見た目の検証は `--splash-preview <dir> --splash-keyart <画像>`（窓なし）。
 - **起動音 splash_d は【コミット・配布しない】**（出どころ/ライセンス未確認・リポジトリは PUBLIC）。`assets/editor/sounds/splash_d.*` は `.gitignore` 済みで、
   `installer/build.ps1` も配布物から落とす。変換は `tools/prep_splash_sound.py`（ffmpeg）。WAV が無ければ埋め込みの案 A（`SplashSoundData.h`）へ自動で縮退する。
 - **ユーザー向け文言は標準語**（Tips は `SplashTips.h`）。名前は `kEngineName`（Version.cpp = "Uno Engine"）を使い、直書きしない。

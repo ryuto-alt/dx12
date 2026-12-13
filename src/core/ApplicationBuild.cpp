@@ -14,6 +14,8 @@
 #include "core/BundledFont.h"        // プロジェクトにフォントが無いとき同梱する日本語フォント
 #include "core/VirtualGuard.h"       // 仮想入力モード中は ShellExecute を実行しない
 #include "core/vfs/PakWriter.h"
+#include "core/KeyArtSplashLogic.h"   // 起動スプラッシュの画像の検査（サイズ上限）
+#include "core/SplashGame.h"          // assets/splash.json の解析
 #include "resource/AssetPrewarmer.h"
 
 #include <chrono>
@@ -571,6 +573,46 @@ void Pipeline::BakeTextures()
                  totalBytes / (1024.0 * 1024.0), sec);
 }
 
+// 起動スプラッシュ（assets/splash.json の image）の検査。問題があっても警告だけ（ビルドは止めない。起動時は題名 + メーターの画面になる）。
+void CheckStartupSplash(const fs::path& assetsDir)
+{
+    std::error_code ec;
+    const fs::path jsonPath = assetsDir / "splash.json";
+    if (!fs::is_regular_file(jsonPath, ec)) return;
+    std::ifstream f(jsonPath, std::ios::binary);
+    const std::string json((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::string rawImage;
+    if (!splash::ExtractFlatJsonString(json, "image", rawImage) || rawImage.empty()) return;   // 画像の指定なし
+    splash::GameSplashConfig cfg;
+    splash::ApplyGameSplashJson(json, cfg);
+    if (cfg.image.empty())
+    {
+        Logger::Warn("起動スプラッシュ: splash.json の image が使えません（assets からの相対パスの .png / .jpg / .jpeg を指定してください）: {}", rawImage);
+        return;
+    }
+    const fs::path imgPath = assetsDir / fs::path(PathResolver::Utf8ToWide(cfg.image));
+    std::error_code sec;
+    if (!fs::is_regular_file(imgPath, sec))
+    {
+        Logger::Warn("起動スプラッシュ: splash.json の image のファイルが見つかりません: assets/{}（起動時は題名とメーターの画面になります）", cfg.image);
+        return;
+    }
+    std::ifstream img(imgPath, std::ios::binary);
+    const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(img)), std::istreambuf_iterator<char>());
+    int w = 0, h = 0;
+    const char* why = "";
+    if (keyart::ImageWithinLimits(bytes.data(), bytes.size(), w, h, &why))
+    {
+        Logger::Info("起動スプラッシュ: assets/{}（{} x {} px、{} KB）", cfg.image, w, h, bytes.size() / 1024);
+        return;
+    }
+    const std::string reason = std::string(why) == "too-large-bytes"  ? "ファイルが 8MB を超えています"
+                             : std::string(why) == "too-large-pixels" ? "4096px を超えています（" + std::to_string(w) + " x " + std::to_string(h) + "）"
+                             : std::string(why) == "empty"            ? "空のファイルです"
+                                                                      : "PNG / JPEG として読めません";
+    Logger::Warn("起動スプラッシュ: assets/{} は使えません: {}。起動時は題名とメーターの画面になります（推奨 1280x720 の PNG）", cfg.image, reason);
+}
+
 bool Pipeline::Run()
 {
     // 出力フォルダの準備。クリーンアップ（安全策: 既存が「前回ビルド or 空」でなければ消さずに中止＝ユーザーデータ保護）。
@@ -602,6 +644,7 @@ bool Pipeline::Run()
     }
     if (Cancelled()) return false;
 
+    CheckStartupSplash(in.assetsDir);
     if (!CopyRuntime()) return false;
     if (!PackAssets()) return false;
     if (Cancelled()) return false;

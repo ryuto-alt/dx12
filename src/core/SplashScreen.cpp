@@ -29,6 +29,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "core/SplashInfoText.h"
 #include "core/SplashControl.h"
 #include "core/SplashDiag.h"
+#include "core/GameSplashGate.h"
 #include "core/SplashDirector.h"
 #include "core/SplashGame.h"
 #include "core/SplashGaugeRenderer.h"
@@ -1351,7 +1352,11 @@ void ShowGameStartup(const GameSplashConfig& cfg)
     // ロゴ（GDI+ の縮退経路だけが使う）は渡さない: 配布ゲームの pak にはエディタのロゴが無い。縮退時は題名の文字だけのカード
     ShowCommon(false, title, cfg.version, std::string(), title, false, &cfg);
 }
-double GameSplashFirstFrameProcessMs() { return S().firstFrameProcessMs.load(); }
+double GameSplashFirstFrameProcessMs()
+{
+    const double keyArt = GameGateKeyArtShownMs();   // キーアートの窓を出した時刻（出していなければ負）
+    return keyArt >= 0.0 ? keyArt : S().firstFrameProcessMs.load();
+}
 bool GameSplashTestNoShow() { return S().testNoShow.load(); }
 double GameSplashProcessAgeMs() { return ProcessAgeMs(); }
 bool GameSplashTipShown() { return S().tipShown.load(); }
@@ -1424,6 +1429,7 @@ void SplashScreen::SetStatus(const std::string& statusUtf8)
 
 void SplashScreen::SetStage(sp::Stage stage, const std::string& labelUtf8)
 {
+    if (sp::GameGateSetStage(stage)) return;   // 配布ゲームの起動スプラッシュ（キーアート / まだ出していない題名 + メーター）
     G& g = S();
     if (g.done.load())
     {
@@ -1462,6 +1468,7 @@ void SplashScreen::SetStage(sp::Stage stage, const std::string& labelUtf8)
 
 void SplashScreen::SetStageProgress(float fraction)
 {
+    if (sp::GameGateSetStageProgress(fraction)) return;
     G& g = S();
     if (g.done.load()) return;
     std::lock_guard<std::mutex> lk(g.mu);
@@ -1470,6 +1477,7 @@ void SplashScreen::SetStageProgress(float fraction)
 
 void SplashScreen::SetProgress(float fraction)
 {
+    if (sp::GameGateSetProgress(fraction)) return;
     G& g = S();
     if (g.done.load()) return;
     std::lock_guard<std::mutex> lk(g.mu);
@@ -1496,6 +1504,7 @@ void SplashScreen::SetProjectInfo(const std::string& projectNameUtf8, const std:
 
 void SplashScreen::Finish(std::function<void()> showMainWindow)
 {
+    if (sp::GameGateFinish(showMainWindow)) return;   // 配布ゲーム: 「遅いときだけ出す」の判定へ
     G& g = S();
     if (!IsShowing())
     {
@@ -1522,8 +1531,9 @@ void SplashScreen::Finish(std::function<void()> showMainWindow)
 void SplashScreen::PumpMainThread()
 {
     G& g = S();
+    sp::GameGatePump();
     if (SplashDiagPending()) FlushDiagnostics();
-    if (!g.hasCb.load()) return;                 // 保留なし（ゲームや、スプラッシュ抑止時）: ロックも取らない
+    if (!g.hasCb.load()) return;                // 保留なし（ゲームや、スプラッシュ抑止時）: ロックも取らない
     std::function<void()> cb;
     {
         std::lock_guard<std::mutex> lk(g.mu);
@@ -1540,6 +1550,7 @@ void SplashScreen::PumpMainThread()
 
 void SplashScreen::Close()
 {
+    sp::GameGateShutdown();
     G& g = S();
     SplashSound::Abort();
     CalibrateSound::Abort();

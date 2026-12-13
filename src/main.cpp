@@ -6,6 +6,7 @@
 #include "core/ReleaseNotes.h"   // --write-release-notes（GitHub リリース本文を書き出す）
 #include "core/SplashScreen.h"
 #include "core/SplashGame.h"     // 配布ゲームの起動画面（W2-GR1）
+#include "core/GameSplashGate.h" // 配布ゲームの起動スプラッシュ（遅いときだけ出す）
 #include "core/SplashPreview.h"
 #include "core/Version.h"
 #include "core/vfs/Vfs.h"
@@ -965,7 +966,11 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                     wchar_t ns[8] = {};
                     if (GetEnvironmentVariableW(L"DX12E_SPLASH_NOSHOW", ns, 8) > 0 && ns[0] != L'0') dx12e::SplashScreen::SetTestNoShow(true);
                 }
-                dx12e::splash::ShowGameStartup(scfg);
+                // キーアート（任意）: splash.json の image が読めれば画像の窓、読めなければ題名 + メーター。
+                // どちらも showAfterMs / minShowMs の規則（遅いときだけ出す）。GameSplashGate.h
+                std::vector<uint8_t> keyArt;
+                if (!scfg.image.empty()) keyArt = dx12e::vfs::ReadAsset(scfg.image);
+                dx12e::splash::StartGameSplash(scfg, std::move(keyArt));
             }
         }
 #endif

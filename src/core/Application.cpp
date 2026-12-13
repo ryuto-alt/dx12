@@ -6,6 +6,7 @@
 #include "core/ApplicationInternal.h"
 #include "renderer/FrameConstants.h"
 #include "core/SplashGame.h"     // 配布ゲームの起動画面の計測（W2-GR1）
+#include "core/GameSplashGate.h" // 配布ゲームの起動スプラッシュ（遅いときだけ出す）
 #include "core/SplashScreen.h"   // 直接 include（ApplicationInternal.h 経由に頼らない。W05-01）
 #include "core/SplashHandoffTarget.h"   // 起動画面 → エディタの引き継ぎの目標（W2 BD-B5）
 #include "core/Updater.h"        // FlushPendingLog（Logger 前の更新確認ログの書き出し）
@@ -227,7 +228,8 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
     // ゲーム/ヘッドレスビルドはスプラッシュを出さないので従来どおり即表示。
     // 配布ゲーム（W2-GR1）: main.cpp が起動画面を出している間（IsShowing）は、ゲームの窓も初期化完了まで隠しておく
     //   （空の窓を見せない。最初のフレームを描いてから Finish → PumpMainThread が窓を出す）。--background / 抑止のときは従来どおり即表示。
-    const bool deferMainWindow = (!gameMode && !buildMode) || (gameMode && !buildMode && SplashScreen::IsShowing());
+    //   「遅いときだけ出す」では、起動画面をまだ出していない間（showAfterMs の前）も隠しておく（GameGateActive）。速ければ一度も出さずにそのまま窓を出す。
+    const bool deferMainWindow = (!gameMode && !buildMode) || (gameMode && !buildMode && (SplashScreen::IsShowing() || splash::GameGateActive()));
     SplashScreen::SetStage(splash::Stage::Window);
     // ゲーム(GameRuntime)は最大化せずビルド設定の解像度のまま表示する。最大化すると
     // クライアント領域が 16:9 より横長になり、UI の ScaleToFit が左右に余白を作るため。

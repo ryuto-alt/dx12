@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,7 +34,14 @@ struct GameSplashConfig
     std::string version;           // 版（UTF-8。空なら表示しない）。エンジンの版ではなくゲームの版
     bool hasAccent = false;        // アクセント色を指定した（読みやすさの検査を通ったときだけ true）
     std::uint32_t accentRgb = 0;   // 0xRRGGBB
+    // キーアート起動スプラッシュ（assets/splash.json の image / showAfterMs / minShowMs / progressBar）
+    std::string image;             // assets からの相対パス（"splash/splash.png"）。空 = 画像なし（題名 + メーターの画面）
+    int showAfterMs = 500;         // プロセス開始からこの時間までにゲームの準備ができたら、一度も出さない（0..5000）
+    int minShowMs = 1000;          // 一度出したら最低この時間は見せる（0..5000）
+    bool progressBar = true;       // 画像の下端に進み具合のバー
 };
+
+inline constexpr int kSplashTimingMaxMs = 5000;
 
 inline constexpr const char* kDefaultGameTitle = "Game";
 
@@ -116,9 +124,96 @@ inline bool ExtractFlatJsonString(std::string_view json, std::string_view key, s
     return true;
 }
 
+// フラットな JSON の数値（"key": 123 / 12.5 / -3）。数値でなければ（文字列・真偽値など）false。
+inline bool ExtractFlatJsonNumber(std::string_view json, std::string_view key, double& out)
+{
+    const std::string needle = "\"" + std::string(key) + "\"";
+    size_t p = json.find(needle);
+    if (p == std::string_view::npos) return false;
+    p += needle.size();
+    auto ws = [&] { while (p < json.size() && (json[p] == ' ' || json[p] == '\t' || json[p] == '\r' || json[p] == '\n')) ++p; };
+    ws();
+    if (p >= json.size() || json[p] != ':') return false;
+    ++p;
+    ws();
+    const size_t b = p;
+    if (p < json.size() && (json[p] == '-' || json[p] == '+')) ++p;
+    const size_t digitsStart = p;
+    while (p < json.size() && ((json[p] >= '0' && json[p] <= '9') || json[p] == '.' || json[p] == 'e' || json[p] == 'E' || json[p] == '-' || json[p] == '+')) ++p;
+    if (p == digitsStart) return false;
+    const size_t numEnd = p;
+    ws();
+    if (p < json.size() && json[p] != ',' && json[p] != '}') return false;   // 数値の直後は区切りだけ
+    const std::string tok(json.substr(b, numEnd - b));
+    char* end = nullptr;
+    const double v = std::strtod(tok.c_str(), &end);
+    if (end == tok.c_str() || *end != '\0' || !std::isfinite(v)) return false;
+    out = v;
+    return true;
+}
+
+// フラットな JSON の真偽値（true / false）。それ以外は false。
+inline bool ExtractFlatJsonBool(std::string_view json, std::string_view key, bool& out)
+{
+    const std::string needle = "\"" + std::string(key) + "\"";
+    size_t p = json.find(needle);
+    if (p == std::string_view::npos) return false;
+    p += needle.size();
+    while (p < json.size() && (json[p] == ' ' || json[p] == '\t' || json[p] == '\r' || json[p] == '\n')) ++p;
+    if (p >= json.size() || json[p] != ':') return false;
+    ++p;
+    while (p < json.size() && (json[p] == ' ' || json[p] == '\t' || json[p] == '\r' || json[p] == '\n')) ++p;
+    auto word = [&](std::string_view w) {
+        if (json.substr(p, w.size()) != w) return false;
+        size_t q = p + w.size();
+        while (q < json.size() && (json[q] == ' ' || json[q] == '\t' || json[q] == '\r' || json[q] == '\n')) ++q;
+        return q >= json.size() || json[q] == ',' || json[q] == '}';
+    };
+    if (word("true")) { out = true; return true; }
+    if (word("false")) { out = false; return true; }
+    return false;
+}
+
+// 時間（ms）の丸め: 0..5000。範囲外は端へ。
+inline int ClampSplashTimingMs(double v)
+{
+    if (v < 0.0) return 0;
+    if (v > kSplashTimingMaxMs) return kSplashTimingMaxMs;
+    return static_cast<int>(std::lround(v));
+}
+
+// image のパスとして受け付けるか（assets からの相対。絶対パス・".."・バックスラッシュ・空は不可）
+inline bool IsSafeSplashImagePath(std::string_view p)
+{
+    if (p.empty() || p.size() > 260) return false;
+    if (p.front() == '/' || p.find('\\') != std::string_view::npos || p.find(':') != std::string_view::npos) return false;
+    size_t start = 0;
+    while (start <= p.size())
+    {
+        size_t e = p.find('/', start);
+        if (e == std::string_view::npos) e = p.size();
+        const std::string_view seg = p.substr(start, e - start);
+        if (seg.empty() || seg == "..") return false;
+        start = e + 1;
+    }
+    // 拡張子は png / jpg / jpeg だけ
+    auto lower = [](char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); };
+    const size_t dot = p.rfind('.');
+    if (dot == std::string_view::npos) return false;
+    std::string ext;
+    for (size_t i = dot + 1; i < p.size(); ++i) ext += lower(p[i]);
+    return ext == "png" || ext == "jpg" || ext == "jpeg";
+}
+
 inline void ApplyGameSplashJson(std::string_view json, GameSplashConfig& cfg)
 {
     std::string v;
+    if (ExtractFlatJsonString(json, "image", v) && IsSafeSplashImagePath(v)) cfg.image = v;
+    double num = 0.0;
+    if (ExtractFlatJsonNumber(json, "showAfterMs", num)) cfg.showAfterMs = ClampSplashTimingMs(num);
+    if (ExtractFlatJsonNumber(json, "minShowMs", num)) cfg.minShowMs = ClampSplashTimingMs(num);
+    bool flag = true;
+    if (ExtractFlatJsonBool(json, "progressBar", flag)) cfg.progressBar = flag;
     if (ExtractFlatJsonString(json, "title", v) && !v.empty()) cfg.title = v;
     if (ExtractFlatJsonString(json, "version", v) && !v.empty()) cfg.version = v;
     std::uint32_t rgb = 0;
