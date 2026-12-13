@@ -429,7 +429,7 @@ void ProcessShortcuts(EditorContext& ctx, const Env& env)
         // ノードグラフ窓がキーボードを使っている間は、シーン向けの Typing 系（Ctrl+Z / W E R T / F / Esc …）を止める（窓が同じ表のキーを自前で処理する）
         if (ctx.nodeGraphKeyFocus && d.mode == KeyMode::Typing) continue;
         // UI アニメ窓などが自前の Undo/Redo でキーを使っている間は、シーンの Undo/Redo を一緒に動かさない
-        if (SuppressedByToolUndoFocus(d.id, ctx.toolUndoKeyFocus)) continue;
+        if (SuppressedByToolUndoFocus(d.id, ctx.toolUndoKeyFocusFrame, ImGui::GetFrameCount())) continue;
         if (d.scope == Scope::Editor && ctx.isPlaying) continue;
         // ★Typing のコマンドは「文字を打っている最中」と「マウスを掴んでいる最中」だけ止める。
         //   io.WantCaptureKeyboard で止めてはいけない: NavEnableKeyboard が有効な ImGui では、どこかの窓に

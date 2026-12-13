@@ -288,8 +288,6 @@ void AnimationEditorPanel::RestoreTargets(entt::registry& reg)
 void AnimationEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx,
                                         const std::string& assetsDir, UiAnimRuntime* runtime)
 {
-    // この窓のキー占有は毎フレーム立て直す（閉じている間・フォーカスが外れた間は false）。
-    ctx.toolUndoKeyFocus = false;
     if (!m_doc.Initialized()) m_doc.Reset(std::string(), Snapshot());   // 初期状態を「未保存でない」基準にする
 
     // AssetBrowser から .uianim をダブルクリックされたら開く（窓が閉じていても開き直す）。
@@ -367,7 +365,8 @@ void AnimationEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx,
     {
         const ImGuiIO& io = ImGui::GetIO();
         // 窓の Undo/Redo を使う間は、シーンの Undo/Redo（Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z）を止める。
-        ctx.toolUndoKeyFocus = true;
+        // （フレーム番号で書く。窓が描かれない / フォーカスが外れたフレームでは更新されず、自動で外れる）
+        ctx.toolUndoKeyFocusFrame = ImGui::GetFrameCount();
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false)) io.KeyShift ? Redo() : Undo();
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false)) Redo();
         if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) { m_playing = !m_playing; m_recording = false; }

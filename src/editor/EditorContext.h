@@ -450,10 +450,12 @@ public:
     bool showNodeGraphSandbox = false;
     // サンドボックス窓がキーボードを使っている間 true（EditorCommands の Typing 系ショートカットを止める。窓が毎フレーム書く）。
     bool nodeGraphKeyFocus = false;
-    // 独自の Undo/Redo を持つツール窓（UI アニメ）がフォーカスされていて Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z を使っている間 true（窓が毎フレーム書く）。
-    // true の間はグローバルの「元に戻す / やり直す」（シーンの Undo）を止める（窓の Undo と同時にシーン側も戻るのを防ぐ）。
+    // 独自の Undo/Redo を持つツール窓（UI アニメ）がフォーカスされていて Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z を使っているとき、
+    // 窓が「そのフレームの番号（ImGui::GetFrameCount()）」を書く。いまのフレームか直前のフレームの番号なら有効
+    // （cmd::ToolUndoFocusActive）＝窓が描かれないフレームでは立て直されず、自動で外れる（bool の立てっぱなしを避ける）。
+    // 有効な間はグローバルの「元に戻す / やり直す」（シーンの Undo）を止める（窓の Undo と同時にシーン側も戻るのを防ぐ）。
     // nodeGraphKeyFocus と違い W/E/R など他の Typing 系キーは止めない。
-    bool toolUndoKeyFocus = false;
+    int toolUndoKeyFocusFrame = -1000;
     // マテリアルグラフ窓（G3。G1 のグラフを G0 のノードエディタで編集する）。ノードグラフ サンドボックスとは別の窓。
     bool showMaterialGraph = false;
     // マテリアルグラフ窓がフォーカスされている間 true（窓が毎フレーム書く）。Ctrl+S / Ctrl+O / Ctrl+N / Ctrl+Shift+S をグラフの保存 / 開く / 新規 /

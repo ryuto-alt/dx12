@@ -51,11 +51,20 @@ struct Def
     KeyMode     mode;
 };
 
-// 独自の Undo/Redo を持つツール窓がキーを使っている間（EditorContext::toolUndoKeyFocus）、このコマンドのキーを止めるか。
-// 止めるのはグローバルの元に戻す / やり直す（Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z）だけ。ほかのキーは通す。
-inline bool SuppressedByToolUndoFocus(const char* id, bool toolUndoKeyFocus)
+// ツール窓が「キーを使っている」と立てたフレーム（EditorContext::toolUndoKeyFocusFrame）が、今も有効か。
+// 有効なのは「いまのフレーム」か「直前のフレーム」に立てられたものだけ。窓が閉じた・描かれなかった・
+// フォーカスが外れたフレームでは立て直されないので、古い値は自動で無効になる（閉じた窓がキーを奪い続けない）。
+// ショートカット処理と窓の描画のどちらが先でも同じ結果になるよう、直前のフレームまで許す。
+inline bool ToolUndoFocusActive(int focusFrame, int currentFrame)
 {
-    if (!toolUndoKeyFocus || id == nullptr) return false;
+    return focusFrame == currentFrame || focusFrame == currentFrame - 1;
+}
+
+// 独自の Undo/Redo を持つツール窓がキーを使っている間（EditorContext::toolUndoKeyFocusFrame）、このコマンドのキーを止めるか。
+// 止めるのはグローバルの元に戻す / やり直す（Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z）だけ。ほかのキーは通す。
+inline bool SuppressedByToolUndoFocus(const char* id, int focusFrame, int currentFrame)
+{
+    if (id == nullptr || !ToolUndoFocusActive(focusFrame, currentFrame)) return false;
     const std::string_view v(id);
     return v == "edit.undo" || v == "edit.redo";
 }

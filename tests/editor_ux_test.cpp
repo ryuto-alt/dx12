@@ -389,18 +389,22 @@ void TestUndoHistoryLogic()
 // ツール窓（UI アニメなど）が自前の Undo を持ってキーを使っている間は、グローバルの Undo/Redo だけを止める。
 void TestToolUndoFocus()
 {
-    CHECK(cmd::SuppressedByToolUndoFocus("edit.undo", true), "ツール窓がキーを使っている間は Ctrl+Z（シーン）を止める");
-    CHECK(cmd::SuppressedByToolUndoFocus("edit.redo", true), "Ctrl+Y / Ctrl+Shift+Z（シーン）も止める");
-    CHECK(!cmd::SuppressedByToolUndoFocus("edit.undo", false), "ツール窓がキーを使っていなければ止めない");
-    CHECK(!cmd::SuppressedByToolUndoFocus("edit.redo", false), "同上（Redo）");
-    CHECK(!cmd::SuppressedByToolUndoFocus("file.save", true), "保存など Undo 以外は止めない");
-    CHECK(!cmd::SuppressedByToolUndoFocus("edit.delete", true), "Undo 以外の編集コマンドは止めない");
-    CHECK(!cmd::SuppressedByToolUndoFocus(nullptr, true), "id が無くても落ちない");
+    const int now = 500;   // 現在のフレーム番号
+    CHECK(cmd::SuppressedByToolUndoFocus("edit.undo", now, now), "ツール窓がこのフレームでキーを使っている間は Ctrl+Z（シーン）を止める");
+    CHECK(cmd::SuppressedByToolUndoFocus("edit.redo", now, now), "Ctrl+Y / Ctrl+Shift+Z（シーン）も止める");
+    CHECK(cmd::SuppressedByToolUndoFocus("edit.undo", now - 1, now), "直前のフレームで立てた値も有効（窓の描画がショートカット処理より後でも同じ結果）");
+    CHECK(!cmd::SuppressedByToolUndoFocus("edit.undo", now - 2, now), "2 フレーム以上前の値は無効＝窓が描かれなかったフレームで自動で外れる");
+    CHECK(!cmd::SuppressedByToolUndoFocus("edit.redo", now - 1000, now), "ずっと前に立てた値が残っていても止めない（古い値で Undo が死なない）");
+    CHECK(!cmd::SuppressedByToolUndoFocus("edit.undo", -1000, now), "一度も立てていなければ止めない（初期値）");
+    CHECK(!cmd::SuppressedByToolUndoFocus("edit.undo", now + 1, now), "未来のフレーム番号は無効（フレーム番号の巻き戻り・取り違え）");
+    CHECK(!cmd::SuppressedByToolUndoFocus("file.save", now, now), "保存など Undo 以外は止めない");
+    CHECK(!cmd::SuppressedByToolUndoFocus("edit.delete", now, now), "Undo 以外の編集コマンドは止めない");
+    CHECK(!cmd::SuppressedByToolUndoFocus(nullptr, now, now), "id が無くても落ちない");
 
     // 表のうち止められるのは edit.undo / edit.redo の 2 つだけで、どちらも実在する（id の取り違えで黙って効かなくならない）
     int suppressed = 0;
     for (const auto& d : cmd::kCommands)
-        if (cmd::SuppressedByToolUndoFocus(d.id, true)) ++suppressed;
+        if (cmd::SuppressedByToolUndoFocus(d.id, now, now)) ++suppressed;
     CHECK(suppressed == 2, "止まるコマンドは元に戻す / やり直すの 2 つ（実際: %d）", suppressed);
 }
 } // namespace
