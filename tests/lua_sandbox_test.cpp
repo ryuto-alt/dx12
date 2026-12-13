@@ -10,6 +10,7 @@
 //      （pcall で握りつぶしても・コルーチンの中でも止まる）
 
 #include "scripting/ScriptBudget.h"
+#include "scripting/ScriptRequire.h"
 #include "scripting/ScriptSandbox.h"
 
 #pragma warning(push)
@@ -22,6 +23,7 @@
 
 #include "core/SafeRemove.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -455,6 +457,111 @@ int main()
     }
     scriptbudget::Uninstall();   // lua の Install と対
     scriptbudget::Uninstall();   // b の Install と対
+
+    // ---- require（E-06）: 探索・外へ出られない・循環・キャッシュ・チャンク名 ----
+    {
+        std::map<std::string, std::string> files{
+            { "modules/util.lua",       "local M = {} function M.twice(x) return x * 2 end COUNT = (COUNT or 0) + 1 return M" },
+            { "lib/helper.lua",         "return { name = 'helper' }" },
+            { "modules/math/vec.lua",   "return { kind = 'vec' }" },
+            { "modules/pkg/init.lua",   "return { kind = 'pkg-init' }" },
+            { "modules/noret.lua",      "NORET = 1" },
+            { "modules/a.lua",          "local b = require('b') return { b = b }" },
+            { "modules/b.lua",          "local a = require('a') return { a = a }" },
+            { "modules/broken.lua",     "local x = = 1" },
+            { "modules/boom.lua",       "error('boom')" },
+            { "modules/both.lua",       "return 'modules'" },
+            { "lib/both.lua",           "return 'lib'" },
+            { "extra/mine.lua",         "return 'extra'" },
+        };
+        std::vector<std::pair<std::string, std::string>> seen;   // onRequire の記録（moduleRel, requirer）
+        std::vector<std::string> extraRoots;
+
+        sol::state rl;
+        rl.open_libraries(sol::lib::base, sol::lib::math, sol::lib::string, sol::lib::table);
+        luasandbox::ApplySandbox(rl);
+        CHECK(Eval(rl, "return type(require)") == "nil", "サンドボックス直後は require が無い（RequireHost が生やす）");
+
+        luasandbox::RequireConfig rc;
+        rc.searchRoots = [&]() {
+            std::vector<std::string> r{ "modules/", "lib/" };
+            r.insert(r.end(), extraRoots.begin(), extraRoots.end());
+            return r;
+        };
+        rc.existsModule = [&](const std::string& rel) { return files.count(rel) != 0; };
+        rc.readModule = [&](const std::string& rel, std::string& out) {
+            auto it = files.find(rel);
+            if (it == files.end()) return false;
+            out = it->second;
+            return true;
+        };
+        rc.onRequire = [&](const std::string& m, const std::string& r) { seen.emplace_back(m, r); };
+        luasandbox::RequireHost host(rl, rc);
+
+        CHECK(Eval(rl, "return require('util').twice(21)") == "42", "require: modules/ から読める");
+        CHECK(Eval(rl, "return require('util') == require('util')") == "true", "require: 同じテーブルを返す（キャッシュ）");
+        CHECK(Eval(rl, "return COUNT") == "1", "require: 2 回呼んでも 1 回しか実行しない");
+        CHECK(Eval(rl, "return require('helper').name") == "helper", "require: lib/ も探す");
+        CHECK(Eval(rl, "return require('math.vec').kind") == "vec", "require: '.' 区切り");
+        CHECK(Eval(rl, "return require('math/vec').kind") == "vec", "require: '/' 区切り");
+        CHECK(Eval(rl, "return require('pkg').kind") == "pkg-init", "require: フォルダ/init.lua");
+        CHECK(Eval(rl, "return tostring(require('noret')) .. tostring(NORET)") == "true1", "require: return 無しは true・globals を共有");
+        CHECK(Eval(rl, "return require('both')") == "modules", "require: modules/ が lib/ より先");
+        CHECK(Has(Eval(rl, "return require('extra_missing')"), "ERROR"), "require: 無いモジュールはエラー");
+        CHECK(Has(Eval(rl, "return require('mine')"), "ERROR"), "require: 追加の探索先を足す前は見つからない");
+        extraRoots.push_back("extra/");
+        CHECK(Eval(rl, "return require('mine')") == "extra", "require: 追加の探索先（modulePaths 相当）");
+
+        // プロジェクトの外へ出る名前は全部拒否
+        for (const char* bad : { "..", "../x", "a/../b", "/etc/passwd", "C:/x", "C:x", "a\\\\b", "", "x/", "/x", "a//b", ".hidden", "a..b" })
+        {
+            const std::string r = Eval(rl, std::string("return require('") + bad + "')");
+            CHECK(Has(r, "ERROR"), (std::string("require: 拒否される名前 ") + bad).c_str());
+        }
+        CHECK(Has(Eval(rl, "return require(42)"), "ERROR"), "require: 文字列以外は拒否");
+
+        const std::string cyc = Eval(rl, "return require('a')");
+        CHECK(Has(cyc, "ERROR") && Has(cyc, "循環") && Has(cyc, "modules/a.lua -> modules/b.lua -> modules/a.lua"),
+              "require: 循環はエラー（a -> b -> a を表示）");
+        CHECK(Eval(rl, "return type(require('util'))") == "table", "require: 循環エラーのあとも使える（スタックが戻る）");
+
+        const std::string syn = Eval(rl, "return require('broken')");
+        CHECK(Has(syn, "ERROR") && Has(syn, "modules/broken.lua"), "require: 構文エラーはチャンク名 modules/broken.lua つき");
+        const std::string boom = Eval(rl, "return require('boom')");
+        CHECK(Has(boom, "ERROR") && Has(boom, "modules/boom.lua") && Has(boom, "boom"), "require: 実行時エラーもチャンク名つき");
+        CHECK(Has(Eval(rl, "return require('boom')"), "boom"), "require: 失敗はキャッシュしない（もう 1 度実行される）");
+
+        // 無効化 → 読み直し
+        files["modules/util.lua"] = "COUNT = (COUNT or 0) + 1 return { v = 2 }";
+        CHECK(Eval(rl, "return require('util').twice ~= nil") == "true", "前提: 無効化前は古い版");
+        host.Invalidate("modules/util.lua");
+        CHECK(Eval(rl, "return require('util').v") == "2", "Invalidate: 次の require で読み直す");
+        const std::vector<std::string> lm = host.LoadedModules();
+        CHECK(std::find(lm.begin(), lm.end(), "modules/util.lua") != lm.end(), "LoadedModules に載る");
+        host.InvalidateAll();
+        CHECK(host.LoadedModules().empty(), "InvalidateAll で空");
+
+        // onRequire: モジュールの中からの require は requirer つき、キャッシュに当たっても呼ばれる
+        seen.clear();
+        files["modules/user.lua"] = "local u = require('util') return u";
+        Eval(rl, "return require('user')");
+        Eval(rl, "return require('user')");
+        bool nested = false; int userCalls = 0;
+        for (auto& s : seen)
+        {
+            if (s.first == "modules/util.lua" && s.second == "modules/user.lua") nested = true;
+            if (s.first == "modules/user.lua" && s.second.empty()) ++userCalls;
+        }
+        CHECK(nested, "onRequire: モジュールの中の require は requirer つき");
+        CHECK(userCalls == 2, "onRequire: キャッシュに当たった require でも呼ばれる");
+        CHECK(Eval(rl, "return type(package)") == "nil", "package は出さない");
+
+        // ResolveModuleName 単体
+        std::string rel, why;
+        CHECK(luasandbox::ResolveModuleName("util", { "modules/" }, [&](const std::string& p) { return files.count(p) != 0; }, rel, why) && rel == "modules/util.lua",
+              "ResolveModuleName: 解決できる");
+        CHECK(!luasandbox::ResolveModuleName("../x", { "modules/" }, nullptr, rel, why), "ResolveModuleName: '..' は拒否");
+    }
 
     saferm::RemoveAll(base, fs::temp_directory_path());
 
