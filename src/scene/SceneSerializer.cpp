@@ -2685,16 +2685,21 @@ static bool ApplySceneJson(Scene& scene, json& root, const std::string& assetsDi
         size_t gi = 0;
         for (const auto& ej : root["entities"])
         {
-            const entt::entity e = created[gi++];
+            const size_t curIdx = gi++;
+            const entt::entity e = created[curIdx];
             if (e == entt::null || !ej.is_object()) continue;
             const uint64_t g = GuidFromJson(ej, "guid");
             if (g == 0) continue;
-            // 同じ guid が 2 つある = 壊れたマージか、複製時の振り直し漏れ。
-            // 先勝ちにして警告する（黙って片方の参照を奪わせない）。
+            // 同じ guid が 2 つある = 分割保存のセルをまたいだマージの重複か、複製時の振り直し漏れ。
+            // 先勝ちにして、後から来た方は捨てる（警告ログ）。黙って片方の参照を奪わせない。
             auto [it, inserted] = byGuid.emplace(g, e);
             if (!inserted)
             {
-                Logger::Warn("エンティティ [{}] の guid が重複しています（先に読んだ方を使います）", gi - 1);
+                const std::string nm = ej.contains("name") && ej["name"].is_string()
+                    ? ej["name"].get<std::string>() : "?";
+                Logger::Warn("エンティティ [{}] \"{}\" の guid が重複しているため捨てました（先に読んだ方を使います）", curIdx, nm);
+                reg.destroy(e);
+                created[curIdx] = entt::null;
                 continue;
             }
             reg.emplace_or_replace<EntityGuid>(e, EntityGuid{ g });
