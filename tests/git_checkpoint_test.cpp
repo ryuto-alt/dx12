@@ -89,8 +89,8 @@ static void Test_Names()
     // ref 名: 13 桁ゼロ埋めの epoch_ms + "-" + 乱数。名前順 = 時刻順
     const std::string a = MakeRefName(RefPrefix("w", "main"), 1'700'000'000'123, "abc12");
     CHECK_EQ(a, "refs/uno/checkpoints/w/main/1700000000123-abc12");
-    const std::string small = MakeRefName(RefPrefix("w", "main"), 99'999'999'999, "x");   // 桁が少なくてもゼロ埋め
-    CHECK(small < a);
+    const std::string fewDigits = MakeRefName(RefPrefix("w", "main"), 99'999'999'999, "x");   // 桁が少なくてもゼロ埋め
+    CHECK(fewDigits < a);
     std::string wt, br; std::int64_t ms = 0;
     CHECK(ParseRefName(a, wt, br, ms) && wt == "w" && br == "main" && ms == 1'700'000'000'123);
     CHECK(ParseRefName(MakeRefName(RefPrefix("w", "feature/a"), 5, "r"), wt, br, ms) && br == "feature/a" && ms == 5);
