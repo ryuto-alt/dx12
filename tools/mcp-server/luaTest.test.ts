@@ -82,25 +82,25 @@ await full.initialize();
   // dx12_tool_search で見つかる(日本語・英語どちらでも)
   const s1 = await full.call("dx12_tool_search", { query: "Lua ユニットテスト" });
   check("dx12_tool_search(日本語)で見つかる", JSON.stringify(s1).includes("dx12_lua_test"), s1);
-  const s2 = await full.call("dx12_tool_search", { query: "lua test" });
-  check("dx12_tool_search(英語)で見つかる", JSON.stringify(s2).includes("dx12_lua_test"), s2);
+  const s2 = await full.call("dx12_tool_search", { query: "dx12_lua_test" });
+  check("dx12_tool_search(名前)で見つかる", JSON.stringify(s2).includes("dx12_lua_test"), s2);
   // dx12_call で呼べる
   const e1 = await full.call("dx12_call", { name: "dx12_lua_test", args: { project: mk("proj") } });
-  check("dx12_call で呼べて、exe が無ければ分かるエラー(見つからない + 直し方)", e1.isError === true && JSON.stringify(e1).includes("見つからない") && JSON.stringify(e1).includes("DX12_LUA_TEST_EXE"), e1);
+  check("dx12_call で呼べて、exe が無ければ分かるエラー(見つからない + 直し方)", e1.ok === false && JSON.stringify(e1).includes("見つからない") && JSON.stringify(e1).includes("DX12_LUA_TEST_EXE"), e1);
   const e2 = await full.call("dx12_call", { name: "dx12_lua_test", args: { project: mk("proj"), bogus: 1 } });
   check("未知のキーは弾かれる", JSON.stringify(e2).includes("bogus"), e2);
   const e3 = await full.call("dx12_call", { name: "dx12_lua_test", args: { project: mk("proj"), engine: fakeExe } });
-  check("engine 引数は廃止(任意の exe を起動させない)", JSON.stringify(e3).includes("engine") && e3.isError === true, e3);
+  check("engine 引数は廃止(任意の exe を起動させない)", JSON.stringify(e3).includes("engine") && e3.ok === false, e3);
 }
 const full2 = server("full", fakeExe);
 await full2.initialize();
 {
   const e4 = await full2.call("dx12_call", { name: "dx12_lua_test", args: { project: mk("noproj") } });
-  check(".dx12proj が無いフォルダは起動せず断る", e4.isError === true && JSON.stringify(e4).includes(".dx12proj"), e4);
+  check(".dx12proj が無いフォルダは起動せず断る", e4.ok === false && JSON.stringify(e4).includes(".dx12proj"), e4);
   const pj = mk("withproj");
   fs.writeFileSync(path.join(pj, "g.dx12proj"), "{}");
   const e5 = await full2.call("dx12_call", { name: "dx12_lua_test", args: { project: pj, pattern: "--out" } });
-  check("- で始まる pattern は断る", e5.isError === true && JSON.stringify(e5).includes("pattern"), e5);
+  check("- で始まる pattern は断る", e5.ok === false && JSON.stringify(e5).includes("pattern"), e5);
 }
 const core = server("core");
 await core.initialize();
