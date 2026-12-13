@@ -2090,6 +2090,25 @@ if(TARGET ProjectLib)
         target_compile_definitions(GitIntegrationTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME GitIntegrationTests COMMAND GitIntegrationTests)
+
+    # git の出力・コマンドラインの純関数（GitParse）の単体テスト。プロセスは起動しない。
+    add_executable(GitParseTests git_parse_test.cpp)
+    target_link_libraries(GitParseTests PRIVATE ProjectLib)
+    if(MSVC)
+        target_compile_options(GitParseTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(GitParseTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME GitParseTests COMMAND GitParseTests)
+
+    # 本物の git で一時リポジトリを作る結合テスト（git が無ければスキップして成功）。
+    add_executable(GitServiceTests git_service_test.cpp)
+    target_link_libraries(GitServiceTests PRIVATE ProjectLib)
+    target_include_directories(GitServiceTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(GitServiceTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(GitServiceTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME GitServiceTests COMMAND GitServiceTests)
 endif()
 
 # ENet ループバック疎通テスト（同一プロセス内でサーバー/クライアントを立てて往復確認）。

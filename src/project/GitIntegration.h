@@ -1,21 +1,56 @@
 #pragma once
 
+#include "project/GitParse.h"
+
 #include <atomic>
+#include <cstdint>
+#include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace dx12e
 {
 
 // プロジェクトフォルダに対する Git / GitHub(gh) 操作のラッパー。
-// すべて外部 CLI（git / gh）を CreateProcess で実行し、stdout+stderr をまとめて取得する。
-// 認証はユーザーの既存の git/gh 資格情報（Credential Manager 等）に委ねる。
+// すべて外部 CLI（git / gh）を CreateProcessW で実行する。認証はユーザーの既存の git/gh 資格情報
+// （Credential Manager 等）に委ねる。
+//
+// ★ここの関数はどれもプロセスを起動して待つ。エディタのメインスレッドから呼ばないこと
+//   （ワーカー、または GitStatusService を使う）。ランチャーの Clone だけは既存のワーカーから呼ぶ。
+
+// 子プロセスの実行オプション（GitIntegration::RunArgs へ渡す）。
+struct GitRunOptions
+{
+    int                         timeoutMs = 60000;    // 0 = 無制限（ネットワーク系はキャンセル可能な形で使う）
+    const std::atomic<bool>*    cancel    = nullptr;  // true になったらプロセスツリーごと止める
+    std::function<void(std::string_view)> onOutput;   // 逐次の出力（進捗表示用）。ワーカースレッドから呼ばれる（呼び出しは直列化される）
+    std::string                 stdinData;            // 標準入力へ渡す内容（例: commit -F - のメッセージ）
+    bool                        optionalLocks = true; // false で GIT_OPTIONAL_LOCKS=0（監視用の status が index を書き換えない）
+};
+
+// 100MB 以上 / 50MB 以上のファイル（CommitAll の検査結果）
+struct GitLargeFile
+{
+    std::string   path;    // リポジトリ相対
+    std::uint64_t size = 0;
+};
+
 struct GitResult
 {
-    int         exitCode = -1;
-    std::string output;          // stdout + stderr
+    int         exitCode = -1;   // -1 = 起動失敗, -2 = 時間切れ, -3 = キャンセル, -4 = 大きいファイルで中断（CommitAll）
+    std::string output;          // stdout + stderr（到着順。UI の出力ログ用）
+    std::string out;             // stdout だけ（porcelain の解析用）
+    std::string err;             // stderr だけ
+    std::vector<GitLargeFile> largeBlocked;   // CommitAll: LFS 対象外で 100MB 以上（あればコミットしない）
+    std::vector<GitLargeFile> largeWarned;    // CommitAll: LFS 対象外で 50MB 以上 100MB 未満（警告だけ）
     bool        ok() const { return exitCode == 0; }
 };
+
+constexpr int kGitExitLaunchFailed = -1;
+constexpr int kGitExitTimeout      = -2;
+constexpr int kGitExitCancelled    = -3;
+constexpr int kGitExitLargeFile    = -4;
 
 // 変更ファイル1件（git status の1行）。VS の「変更」リスト表示用。
 struct GitFileChange
@@ -25,121 +60,145 @@ struct GitFileChange
     bool        staged;   // index に乗っているか（今は表示用。コミットは add -A 一括）
 };
 
+// マージ・リベースなどの途中か（git ディレクトリの中の印で判定する。worktree でも効く）
+enum class GitRepoState { None, Merging, Rebasing, CherryPicking, Reverting };
+
+// Git LFS の状況
+struct LfsInfo
+{
+    bool                     installed      = false;   // git lfs が使える
+    bool                     repoUsesLfs    = false;   // .gitattributes に filter=lfs の行がある
+    bool                     hooksInstalled = false;   // git lfs install（filter 設定）が済んでいる
+    std::vector<std::string> trackedPatterns;          // LFS で管理しているパターン
+};
+
+struct GitStatusResult
+{
+    bool                          ok = false;
+    gitparse::GitStatusSnapshot   snap;
+    std::string                   error;   // 失敗時の出力
+};
+
 class GitIntegration
 {
 public:
-    // git / gh が PATH に存在するか
+    // ---- 環境 ----
     static bool IsGitAvailable();
     static bool IsGhAvailable();
 
-    // git が未インストールの環境向け: winget があれば `winget install Git.Git` を別コンソールで実行し
-    // 終了を待つ（gh ログインと同じ待ち方）。winget が無ければ公式ダウンロードページをブラウザで開く。
-    // abortFlag はシャットダウン時の待機切り上げ用（LoginAndWait と同様、子プロセス自体は残る）。
+    // git / git-lfs が未インストールの環境向け: winget があれば別コンソールで入れて終了を待つ。
+    // winget が無ければ公式ダウンロードページをブラウザで開く。abortFlag はシャットダウン時の待機切り上げ用。
     static GitResult InstallGit(const std::atomic<bool>& abortFlag);
+    static GitResult InstallGitLfs(const std::atomic<bool>& abortFlag);
 
-    // workDir が git リポジトリ（.git を持つ作業ツリー）か
+    // workDir が git リポジトリ（作業ツリー）か
     static bool IsRepo(const std::string& workDir);
 
-    // 任意の git サブコマンドを workDir で実行
-    static GitResult RunGit(const std::string& workDir, const std::string& args);
-    // 任意の gh サブコマンドを workDir で実行
-    static GitResult RunGh(const std::string& workDir, const std::string& args);
+    // ---- プロセス層 ----
+    // exe を引数の配列で workDir 実行する（コンソールウィンドウを出さない）。引数は QuoteWindowsArg で 1 本にする。
+    static GitResult RunArgs(const std::string& exe, const std::vector<std::string>& args,
+                             const std::string& workDir, const GitRunOptions& opt = {});
+    static GitResult RunGitArgs(const std::string& workDir, const std::vector<std::string>& args,
+                                const GitRunOptions& opt = {})
+    { return RunArgs("git", args, workDir, opt); }
+    static GitResult RunGhArgs(const std::string& workDir, const std::vector<std::string>& args,
+                               const GitRunOptions& opt = {})
+    { return RunArgs("gh", args, workDir, opt); }
 
-    // よく使う操作
-    static GitResult Init(const std::string& workDir);                       // git init + 既定ブランチ main
-    static GitResult AddRemote(const std::string& workDir, const std::string& url);  // origin 設定/更新
-    static GitResult CommitAll(const std::string& workDir, const std::string& message); // add -A && commit
-    static GitResult Push(const std::string& workDir, bool setUpstream);     // git push (-u origin <branch>)
-    static GitResult Pull(const std::string& workDir);                       // git pull
-    static GitResult Fetch(const std::string& workDir);                      // git fetch --all --prune
+    // ネットワークに出る操作の既定（時間制限なし。cancel で止める）
+    static GitRunOptions NetworkOptions(const std::atomic<bool>* cancel = nullptr,
+                                        std::function<void(std::string_view)> onOutput = {});
+
+    // ---- よく使う操作 ----
+    static GitResult Init(const std::string& workDir, bool useLfs = false);   // git init + 既定ブランチ main
+    static GitResult AddRemote(const std::string& workDir, const std::string& url);
+    // add -A && commit -F -。LFS 対象外で 100MB 以上のファイルがあれば何も追加せず kGitExitLargeFile で返す。
+    // skipLargeCheck=true は検査を省く（呼び出し側が対処済みのとき）。
+    static GitResult CommitAll(const std::string& workDir, const std::string& message,
+                               bool skipLargeCheck = false);
+    // ステージされた変更が無い（commit しても「変更なし」になる）か
+    static bool NothingStaged(const std::string& workDir);
+    static GitResult Push(const std::string& workDir, bool setUpstream,
+                          const GitRunOptions& opt = NetworkOptions());
+    static GitResult Pull(const std::string& workDir, const GitRunOptions& opt = NetworkOptions());
+    static GitResult Fetch(const std::string& workDir, const GitRunOptions& opt = NetworkOptions());
     static GitResult Status(const std::string& workDir);                     // git status --short --branch
-    static std::vector<GitFileChange> ChangedFiles(const std::string& workDir); // 変更ファイル一覧（porcelain 解析）
-    static std::string CurrentBranch(const std::string& workDir);
-    static std::string RemoteUrl(const std::string& workDir);               // origin の URL（無ければ空）
 
-    // ---- マージコンフリクト ----
-    // pull/merge の途中か（.git/MERGE_HEAD の有無）。解消後 commit するまで true のまま。
+    // git status --porcelain=v2 --branch -z --untracked-files=all を 1 回だけ起動して解析する
+    static GitStatusResult QueryStatus(const std::string& workDir, bool optionalLocks = true,
+                                       const std::atomic<bool>* cancel = nullptr);
+    static std::vector<GitFileChange> ChangedFiles(const std::string& workDir);
+    static std::string CurrentBranch(const std::string& workDir);            // detached / 未コミットは空
+    static std::string RemoteUrl(const std::string& workDir);                // origin の URL（無ければ空）
+
+    // ---- リポジトリの状態・マージコンフリクト ----
+    // 実際の git ディレクトリ（worktree なら <本体>/.git/worktrees/<名前>）。取れなければ空。作業ツリーごとにキャッシュする。
+    static std::string GitDir(const std::string& workDir);
+    static GitRepoState GetRepoState(const std::string& workDir);
+    // マージ中か（GetRepoState() == Merging）。解消後 commit するまで true のまま。
     static bool IsMergeInProgress(const std::string& workDir);
-    // 未解消（'U'）のファイルのリポジトリ相対パス一覧
     static std::vector<std::string> ConflictedFiles(const std::string& workDir);
-    // 指定ファイルを自分側(HEAD)の内容で解消して add する
     static GitResult ResolveOurs(const std::string& workDir, const std::string& path);
-    // 指定ファイルを相手側(取り込んだブランチ)の内容で解消して add する
     static GitResult ResolveTheirs(const std::string& workDir, const std::string& path);
     // コンフリクト中のファイルを外部アプリで開く（VSCode があればそれ、無ければ既定アプリ）
     static void OpenConflictFile(const std::string& workDir, const std::string& relPath);
 
     // gh でリポジトリ作成してプッシュ（gh が必要）。private=true で非公開。
-    static GitResult CreateGitHubRepo(const std::string& workDir,
-                                      const std::string& repoName,
-                                      bool isPrivate);
+    static GitResult CreateGitHubRepo(const std::string& workDir, const std::string& repoName, bool isPrivate,
+                                      const GitRunOptions& opt = NetworkOptions());
 
     // ---- GitHub ログイン（gh CLI） ----
-    // gh の認証ユーザー名（未ログイン/未インストールなら空）。ログイン判定にも使う。
+    // gh の認証ユーザー名（未ログイン/未インストールなら空）。毎回 gh を起動する。
     static std::string GitHubUser();
-    // 別コンソールウィンドウで `gh auth login --web` を起動し、子プロセスの終了をそのまま待つ
-    // （ポーリングではなくイベント待ちなので、ブラウザ承認した瞬間に検知できる）。
-    // abortFlag が立ったら待機だけ切り上げる（子プロセス自体は残る＝ユーザーは認証継続可）。
-    // 成功したら output にログインユーザー名を入れて返す（git の資格情報ヘルパも gh に設定済み）。
+    // 10 分（maxAgeSec）キャッシュした GitHubUser。MCP の git_status など、頻繁に呼ぶ所はこちら。
+    static std::string GitHubUserCached(int maxAgeSec = 600);
+    static void InvalidateGitHubUserCache();
+    // 別コンソールで `gh auth login --web` を起動し、子プロセスの終了を待つ。
+    // abortFlag が立ったら待機だけ切り上げる。成功したら output にログインユーザー名を入れて返す。
     static GitResult LoginAndWait(const std::atomic<bool>& abortFlag);
 
     // ---- クローン ----
-    // url を destDir（クローン先の親フォルダ直下に repo 名で展開される）へ clone する。
-    // outRepoDir に実際の作業ツリー（destDir/<repo名>）を返す。
+    // url を destParentDir の直下に repo 名で clone する。outRepoDir に作業ツリーを返す。
     static GitResult Clone(const std::string& url, const std::string& destParentDir,
-                           std::string& outRepoDir);
-    // git URL から末尾のリポジトリ名（.git を除く）を取り出す
-    static std::string RepoNameFromUrl(const std::string& url);
-    // remote の URL（https/ssh どちらの形式でも）を https://github.com/owner/repo 形式に変換。
-    // github.com 以外やパース不能なら空文字を返す（ブラウザで開くリンク表示用）。
-    static std::string ToWebUrl(const std::string& remoteUrl);
+                           std::string& outRepoDir, const GitRunOptions& opt = NetworkOptions());
+    static std::string RepoNameFromUrl(const std::string& url) { return gitparse::RepoNameFromUrl(url); }
+    static std::string ToWebUrl(const std::string& remoteUrl)  { return gitparse::ToWebUrl(remoteUrl); }
 
     // ---- ブランチ ----
-    static std::vector<std::string> ListBranches(const std::string& workDir); // ローカルブランチ名
-    static GitResult CheckoutBranch(const std::string& workDir, const std::string& name); // 既存へ切替
-    static GitResult CreateBranch(const std::string& workDir, const std::string& name);   // 新規作成して切替
-    // ブランチ名の変更（git branch -m）。oldName が今いるブランチでも動く。
-    static GitResult RenameBranch(const std::string& workDir,
-                                  const std::string& oldName, const std::string& newName);
-    // ブランチの削除。force=false は -d（未マージなら git が拒否する＝安全側）、true は -D（強制）。
-    // 今いるブランチは削除できない（git がエラーにする）ので、呼ぶ側で先に切り替えること。
+    static std::vector<std::string> ListBranches(const std::string& workDir);
+    static GitResult CheckoutBranch(const std::string& workDir, const std::string& name);
+    static GitResult CreateBranch(const std::string& workDir, const std::string& name);
+    static GitResult RenameBranch(const std::string& workDir, const std::string& oldName, const std::string& newName);
+    // force=false は -d（未マージなら git が拒否する＝安全側）、true は -D（強制）。
     static GitResult DeleteBranch(const std::string& workDir, const std::string& name, bool force);
 
     // ---- マージ ----
-    // name を「今いるブランチ」へ取り込む（git merge）。
-    // noFastForward=true なら --no-ff ＝ 早送りできる場合でもマージコミットを必ず作る
-    // （どのブランチから来たかが履歴に残る。機能ブランチの取り込みではこちらが好まれる）。
-    // ★コンフリクトで止まった場合も ok()==false で返る。IsMergeInProgress が true の間は
-    //   ConflictedFiles / ResolveOurs / ResolveTheirs で解消し、コミットして完了させる。
+    // name を「今いるブランチ」へ取り込む。コンフリクトで止まった場合も ok()==false で返る。
     static GitResult Merge(const std::string& workDir, const std::string& name, bool noFastForward);
-
-    // 進行中のマージを取り消して元の状態へ戻す（git merge --abort）。
-    // コンフリクトを解消しきれないときの逃げ道。マージ前の作業ツリーへ戻る。
     static GitResult AbortMerge(const std::string& workDir);
-
-    // target を今いるブランチへ取り込むと何コミット入るか（git rev-list --count HEAD..target）。
-    // 取得できなければ -1、0 なら「取り込むものが無い＝既に最新」。
-    // ★押す前に「何も起きない」と分かるようにするためのもの。git を 1 回起動するので
-    //   毎フレームではなく、マージのダイアログを開く瞬間だけ呼ぶこと。
+    // target を今いるブランチへ取り込むと何コミット入るか。取得できなければ -1。
     static int CommitsToMerge(const std::string& workDir, const std::string& target);
 
-    // ブランチ名として git が受け付ける形か（空 / 空白 / 制御文字 / ~^:?*[ / .. / 先頭末尾の記号）。
-    // git に投げる前に弾くのは、エラー出力より「なぜダメか」を UI で言える方が親切なため。
-    static bool IsValidBranchName(const std::string& name);
+    static bool IsValidBranchName(const std::string& name) { return gitparse::IsValidBranchName(name); }
 
-    // 標準的な .gitignore を workDir に書き出す（既存なら何もしない）
+    // ---- .gitignore / Git LFS ----
+    // 標準的な .gitignore を書き出す（既存なら足りない行だけ追記）
     static void WriteGitignore(const std::string& workDir);
+    // .gitignore に行を足す（既に同じ行があれば何もしない）。成功したら true。
+    static bool AppendGitignoreLines(const std::string& workDir, const std::vector<std::string>& lines);
+    // git lfs が使えるか（1 回起動する）
+    static bool IsLfsAvailable();
+    static LfsInfo GetLfsInfo(const std::string& workDir);
+    // `git lfs install --local` + .gitattributes へ patterns を追記。renormalize=true なら作業ツリーを
+    // `add --renormalize .` で LFS に載せ直す（履歴は書き換えない）。patterns が空なら既定の対象。
+    static GitResult EnableLfs(const std::string& workDir, const std::vector<std::string>& patterns,
+                               bool renormalize);
+    // 追加・変更されるファイルのうち LFS 対象外で warnBytes 以上のものを返す（block / warn に分けて）
+    static void FindLargeFiles(const std::string& workDir, const gitparse::GitStatusSnapshot& snap,
+                               std::vector<GitLargeFile>& blocked, std::vector<GitLargeFile>& warned);
 
-    // コミット用の author 情報（user.name / user.email）が解決できなければ、
-    // このリポジトリ(ローカル設定)に既定値を書き込む。新規マシンでは global 未設定が普通で、
-    // その場合 git commit が "Author identity unknown" で失敗する＝コミットできない原因になる。
-    // 値は gh のログインユーザーから推定（無ければ汎用の noreply）。global は触らない。
+    // コミット用の author 情報（user.name / user.email）が解決できなければ、このリポジトリのローカル設定に既定値を書く。
     static void EnsureIdentity(const std::string& workDir);
-
-private:
-    // exe を引数付きで workDir 実行（コンソールウィンドウを出さない）。-1=起動失敗
-    static GitResult Run(const std::string& exe, const std::string& args,
-                         const std::string& workDir);
 };
 
 } // namespace dx12e

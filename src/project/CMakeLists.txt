@@ -3,6 +3,8 @@ add_library(ProjectLib STATIC
     ProjectTemplates.cpp
     ProjectManager.cpp
     GitIntegration.cpp
+    GitParse.cpp
+    GitStatusService.cpp
 )
 
 target_include_directories(ProjectLib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
