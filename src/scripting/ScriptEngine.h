@@ -18,6 +18,7 @@ namespace sol { class state; }
 
 namespace dx12e
 {
+namespace luasandbox { struct MemoryLimit; }
 
 class ScriptUdpSocket;   // scripting/ScriptUdp.h（net.udpOpen）
 
@@ -177,6 +178,10 @@ public:
 
     void Shutdown();
 
+    // Lua のメモリの上限（MB。既定 512）。次の Initialize（Play 開始・シーン切替で作り直される）から効く。
+    // 環境変数 DX12_LUA_MEMORY_MB（16〜65536）があればそちらが優先。
+    void SetLuaMemoryLimitMB(std::size_t mb) { if (mb >= 16) m_luaMemoryLimitMB = mb; }
+
     const std::string& GetLastError() const { return m_lastError; }
     void ClearError() { m_lastError.clear(); }
 
@@ -284,6 +289,9 @@ private:
     // .lua の properties テーブルを解析して out へ詰める（失敗時は out 空のまま）。
     void ParsePropertySchema(const std::string& scriptPath, std::vector<ScriptPropDef>& out);
 
+    // ★m_lua より前に宣言する（lua_State の破棄は、解放を数えるアロケーターより先に済ませる）
+    std::unique_ptr<luasandbox::MemoryLimit> m_luaMem;
+    std::size_t m_luaMemoryLimitMB = 512;
     std::unique_ptr<sol::state> m_lua;
     void CloseAllUdpSockets();   // net.udpOpen で開いた全ソケットを閉じる（Play 停止 / Shutdown）
     std::vector<std::weak_ptr<ScriptUdpSocket>> m_udpSockets;   // net.udpOpen で開いたもの。Shutdown で全部閉じる

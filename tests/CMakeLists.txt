@@ -2714,7 +2714,8 @@ if(TARGET Scripting)
     # 実行時間の上限（while true do end が止まる）。Lua / sol2 だけに依存するので直接ビルドする。
     add_executable(LuaSandboxTests lua_sandbox_test.cpp
                    ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptSandbox.cpp
-                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptBudget.cpp)
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptBudget.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/AtomicFile.cpp)   # fs.write は原子的書き込みを使う
     target_include_directories(LuaSandboxTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
     target_link_libraries(LuaSandboxTests PRIVATE ${LUA_LIBRARIES} sol2::sol2)
     if(MSVC)

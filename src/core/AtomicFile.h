@@ -44,6 +44,11 @@ using Verifier = std::function<bool(std::string_view bytes, std::string& err)>;
 // 1 本を原子的に書く。verify が空ならサイズと内容の一致だけを確認する。
 Result WriteFile(const std::filesystem::path& dst, std::string_view bytes, const Verifier& verify = {});
 
+// 信用できない書き込み先（Lua の fs.write）向け。root の中の dst へ原子的に書く。
+// 一時ファイルはリンクを辿らず新規作成し、置き換える直前に「一時ファイルの実体と親フォルダの実体が root の中か」
+// （GetFinalPathNameByHandle）と dst がリンクでないことを確かめる。外なら何もせず失敗（一時ファイルは消す）。
+Result WriteFileConfined(const std::filesystem::path& root, const std::filesystem::path& dst, std::string_view bytes);
+
 // 変更を 1 回のコミットにまとめる。Add は一時ファイルへ書くだけ（既存ファイルには触らない）。
 class Batch
 {

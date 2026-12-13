@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace sol { class state; }
@@ -41,7 +42,39 @@ struct FsConfig
     // 1 回で読める / 書けるバイト数の上限
     std::size_t maxReadBytes  = 64u * 1024u * 1024u;
     std::size_t maxWriteBytes = 16u * 1024u * 1024u;
+    // saves/ 全体の上限（容量とファイル数）。ゲームの暴走でディスクを埋めない
+    std::uint64_t maxTotalBytes = 256ull * 1024u * 1024u;
+    std::size_t   maxFiles      = 1000;
+    // 原子的な書き込み（一時ファイル → 検証 → 置き換え）。root の外へ出ないことも確かめる。
+    // 空なら core/AtomicFile の WriteFileConfined を使う。失敗は false と why。
+    std::function<bool(const std::filesystem::path& root, const std::filesystem::path& dst,
+                       std::string_view bytes, std::string& why)> writeFile;
 };
+
+// ---- Lua のメモリの上限 ----
+// lua_newstate に渡すアロケーター。使用量が limit を超える確保は失敗させる（Lua は「not enough memory」
+// のエラーにする。解放・縮小は常に通る）。sol::state lua(sol::default_at_panic, LimitedAlloc, &mem) で使う。
+struct MemoryLimit
+{
+    std::size_t limit = 512u * 1024u * 1024u;   // 既定 512MB
+    std::size_t used  = 0;
+    std::size_t peak  = 0;
+    std::size_t failures = 0;   // 上限で断った確保の回数
+    // 使用量が上限の 80% を下回るまでは 1 回しか呼ばない（エディタへの通知用。確保の失敗の最中に呼ばれる）
+    std::function<void(const MemoryLimit&)> onExceeded;
+    bool reported = false;
+};
+void* LimitedAlloc(void* ud, void* ptr, std::size_t osize, std::size_t nsize);
+
+// Lua のエラー文を、利用者向けの説明へ（"not enough memory" → スクリプトのメモリが上限を超えました）
+std::string DescribeError(const std::string& luaError);
+
+// string.rep の結果の上限 / パターン系（find・match・gmatch・gsub）の対象文字列とパターンの長さの上限。
+// ★C の関数の中は命令数フックが効かない。壊滅的なバックトラックは完全には防げないので、入力の長さで抑える。
+//   正規表現でない（記号を含まない）パターンは線形なので、対象文字列の上限は掛けない。
+constexpr std::size_t kMaxRepBytes     = 64u * 1024u * 1024u;
+constexpr std::size_t kMaxPatternSubject = 4u * 1024u * 1024u;
+constexpr std::size_t kMaxPatternLength  = 256;
 
 void ApplySandbox(sol::state& lua);
 void RegisterFs(sol::state& lua, FsConfig cfg);

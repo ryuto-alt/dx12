@@ -95,7 +95,11 @@ int main()
     // assets の代わり（vfs 相当）
     std::map<std::string, std::string> assets{ { "kart/track.txt", "width 12\n" }, { "bgm/a.mid", "MThd" } };
 
-    sol::state lua;
+    luasandbox::MemoryLimit mem;
+    mem.limit = 256u * 1024u * 1024u;
+    int memReports = 0;
+    mem.onExceeded = [&](const luasandbox::MemoryLimit&) { ++memReports; };
+    sol::state lua(sol::default_at_panic, &luasandbox::LimitedAlloc, &mem);
     lua.open_libraries(sol::lib::base, sol::lib::math, sol::lib::string, sol::lib::table, sol::lib::coroutine);
     // 比較用: サンドボックスの前は string.dump がある
     CHECK(Eval(lua, "return type(string.dump)") == "function", "前提: サンドボックス前は string.dump がある");
@@ -289,6 +293,139 @@ int main()
             CHECK(!r.valid(), "入れ子の内側でも止まる");
         }
         CHECK(outer.Tripped(), "入れ子の外側から中断が見える");
+    }
+
+    // ---- 止まったコルーチンのフックが元へ戻る ----
+    {
+        scriptbudget::SetLimitMs(200);
+        lua_State* L = lua.lua_state();
+        // pcall で中断を握りつぶして yield するコルーチン（フックが count=1 に絞られたまま残る形）
+        lua.safe_script("poisoned = coroutine.create(function() pcall(function() while true do end end) coroutine.yield('y') "
+                        "local n = 0 for i = 1, 100 do n = n + i end return n end)");
+        {
+            scriptbudget::Guard g(L);
+            sol::protected_function_result r = lua.safe_script("return coroutine.resume(poisoned)", sol::script_pass_on_error);
+            CHECK(g.Tripped(), "コルーチンの中の無限ループを止めた");
+            (void)r;
+        }
+        sol::thread th = lua["poisoned"];
+        CHECK(lua_gethookcount(L) == scriptbudget::kCheckEvery, "メインスレッドのフックは通常の間隔へ戻っている");
+        (void)th;
+        // 中断で count=1 に絞られたまま生き残ったコルーチンを作る（実際の中断では絞り込みはそのスレッドの
+        // 命令ごとの中断になるので、同じ状態を直接作る）。Guard の外（g_depth == 0）で再開しても、
+        // 最初の命令で通常の間隔へ戻ること。
+        lua.safe_script("stuck = coroutine.create(function() coroutine.yield(1) local n = 0 for i = 1, 100 do n = n + i end return n end)");
+        lua.safe_script("coroutine.resume(stuck)");
+        sol::thread sth = lua["stuck"];
+        lua_sethook(sth.thread_state(), lua_gethook(L), LUA_MASKCOUNT, 1);
+        CHECK(lua_gethookcount(sth.thread_state()) == 1, "（前提）コルーチンのフックを count=1 に絞った");
+        lua.safe_script("return coroutine.resume(stuck)", sol::script_pass_on_error);
+        CHECK(lua_gethookcount(sth.thread_state()) == scriptbudget::kCheckEvery,
+              "絞られたコルーチンのフックも通常の間隔へ戻る（Guard の外で再開しても）");
+        // 止めたあとに作った新しいコルーチンは通常の速さ
+        lua.safe_script("fresh = coroutine.create(function() local n = 0 for i = 1, 100000 do n = n + i end return n end)");
+        sol::thread th2 = lua["fresh"];
+        CHECK(lua_gethookcount(th2.thread_state()) == scriptbudget::kCheckEvery, "新しいコルーチンの hookcount は通常");
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            scriptbudget::Guard g(L);
+            auto r = lua.safe_script("return coroutine.resume(fresh)", sol::script_pass_on_error);
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+            CHECK(r.valid() && !g.Tripped() && ms < 150, "新しいコルーチンは中断されず正常な速さで動く");
+        }
+    }
+
+    // ---- C の関数の暴走（命令数フックが効かない所）: string.rep / パターン照合 ----
+    {
+        CHECK(Has(Eval(lua, "return string.rep('x', 1 << 30)"), "string.rep"), "string.rep(1GB) は上限で失敗する");
+        CHECK(Has(Eval(lua, "return ('x'):rep(1 << 40)"), "ERROR"), "('x'):rep(2^40) も失敗する");
+        CHECK(Has(Eval(lua, "return string.rep('abc', 1 << 28, ',')"), "string.rep"), "区切り付きの rep も合計で見る");
+        CHECK(Eval(lua, "return #string.rep('x', 1000)") == "1000", "普通の rep は動く");
+        CHECK(Eval(lua, "return string.rep('ab', 3, ',')") == "ab,ab,ab", "区切り付きの rep は動く");
+        CHECK(Eval(lua, "return #string.rep('x', 32 * 1024 * 1024)") == "33554432", "32MB の rep は通る");
+
+        lua.safe_script("big = string.rep('a', 10 * 1024 * 1024)");   // 10MB（4MB の上限より大きい）
+        CHECK(Has(Eval(lua, "return big:find('.-b')"), "対象の文字列が長すぎます"), "巨大な文字列への find（パターン）が拒否される");
+        CHECK(Has(Eval(lua, "return big:match('(.-)b')"), "対象の文字列が長すぎます"), "match も拒否される");
+        CHECK(Has(Eval(lua, "return big:gsub('a*a*a*b', '')"), "対象の文字列が長すぎます"), "gsub も拒否される");
+        CHECK(Has(Eval(lua, "for _ in big:gmatch('%w+') do end"), "対象の文字列が長すぎます"), "gmatch も拒否される");
+        CHECK(Eval(lua, "return tostring(big:find('b', 1, true))") == "nil", "plain の find は巨大な文字列でも通る");
+        CHECK(Eval(lua, "return tostring(big:find('zzz'))") == "nil", "記号を含まないパターンは巨大な文字列でも通る（線形）");
+        CHECK(Eval(lua, "return ('hello world'):find('o w')") == "5", "普通の find は動く");
+        CHECK(Eval(lua, "return ('key=value'):match('(%w+)=(%w+)')") == "key", "普通の match は動く");
+        CHECK(Eval(lua, "return (('a,b,c'):gsub(',', ';'))") == "a;b;c", "普通の gsub は動く");
+        CHECK(Eval(lua, "local n = 0 for _ in ('a b c'):gmatch('%a') do n = n + 1 end return n") == "3", "普通の gmatch は動く");
+        CHECK(Has(Eval(lua, "return ('x'):find(string.rep('a', 300) .. '*')"), "パターンが長すぎます"), "長すぎるパターンは拒否される");
+        lua["big"] = sol::lua_nil;
+    }
+
+    // ---- メモリの上限 ----
+    {
+        const std::size_t failsBefore = mem.failures;
+        const std::string e = Eval(lua, "local t = {} for i = 1, 1e9 do t[i] = i end return #t");
+        CHECK(Has(e, "not enough memory"), "巨大なテーブルはメモリの上限で失敗する");
+        CHECK(mem.failures > failsBefore && memReports >= 1, "上限で確保を断り、通知が 1 回以上呼ばれた");
+        CHECK(Has(luasandbox::DescribeError(e), "スクリプトのメモリが上限を超えました"), "エラー文を日本語の説明にできる");
+        CHECK(mem.used <= mem.limit, "使用量は上限を超えない");
+        lua.safe_script("collectgarbage() collectgarbage()");
+        CHECK(Eval(lua, "return 'recovered'") == "recovered", "メモリ不足のあとも Lua は使える");
+        CHECK(mem.used < mem.limit / 2, "GC で使用量が戻る");
+        // 文字列でも
+        const std::string e2 = Eval(lua, "local s = 'x' for i = 1, 40 do s = s .. s end return #s");
+        CHECK(Has(e2, "ERROR"), "倍々に増やす文字列も止まる");
+        lua.safe_script("collectgarbage()");
+    }
+
+    // ---- fs.write: 容量・ファイル数の上限と、原子的な書き込み ----
+    {
+        const fs::path quotaRoot = base / "quota";
+        sol::state lua2;
+        lua2.open_libraries(sol::lib::base, sol::lib::math, sol::lib::string, sol::lib::table, sol::lib::coroutine);
+        luasandbox::ApplySandbox(lua2);
+        luasandbox::FsConfig cfg;
+        cfg.savesRoot = [&]() { return quotaRoot; };
+        cfg.maxWriteBytes = 1024;
+        cfg.maxTotalBytes = 2500;
+        cfg.maxFiles = 3;
+        luasandbox::RegisterFs(lua2, std::move(cfg));
+        auto W = [&](const char* name, int bytes) {
+            return Eval(lua2, std::string("return tostring(select(1, fs.write('saves/") + name + "', string.rep('x', " + std::to_string(bytes) + "))))");
+        };
+        CHECK(W("a.txt", 1000) == "true", "quota: 1 つ目");
+        CHECK(W("b.txt", 1000) == "true", "quota: 2 つ目");
+        CHECK(W("c.txt", 1000) == "false", "quota: 容量の上限（3000 > 2500）");
+        CHECK(Has(Eval(lua2, "return select(2, fs.write('saves/c.txt', string.rep('x', 1000)))"), "容量"), "quota: 容量のエラー文");
+        CHECK(!fs::exists(quotaRoot / "c.txt"), "quota: 断ったファイルはできない");
+        CHECK(W("a.txt", 1000) == "true", "quota: 上書きは置き換える分を差し引く");
+        CHECK(W("c.txt", 400) == "true", "quota: 3 つ目（合計 2400）");
+        CHECK(W("d.txt", 10) == "false", "quota: ファイル数の上限（3）");
+        CHECK(Has(Eval(lua2, "return select(2, fs.write('saves/d.txt', 'x'))"), "ファイル数"), "quota: ファイル数のエラー文");
+        CHECK(W("c.txt", 500) == "true", "quota: 既存ファイルの上書きはファイル数に数えない");
+        // 一時ファイルが残らない・中身が完全
+        int tmpLeft = 0;
+        for (auto& ent : fs::directory_iterator(quotaRoot)) if (ent.path().extension() == ".dx12tmp") ++tmpLeft;
+        CHECK(tmpLeft == 0, "原子的な書き込み: 一時ファイル（.dx12tmp）が残らない");
+        CHECK(fs::file_size(quotaRoot / "a.txt") == 1000, "原子的な書き込み: 中身が完全");
+    }
+
+    // ---- 簡単な計測: フックあり / なしの重いスクリプト（結果は表示するだけ。合否には使わない）----
+    {
+        sol::state b;
+        b.open_libraries(sol::lib::base, sol::lib::math, sol::lib::string, sol::lib::table);
+        const char* heavy = "local s = 0 for i = 1, 30000000 do s = s + (i % 7) * 2 end "
+                            "local t = {} for i = 1, 300000 do t[#t + 1] = tostring(i) end return s + #t";
+        auto run = [&]() {
+            const auto t0 = std::chrono::steady_clock::now();
+            b.safe_script(heavy);
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        };
+        scriptbudget::SetLimitMs(600000);   // 計測の途中で止めない
+        run();   // ウォームアップ
+        const double off = (std::min)(run(), run());
+        scriptbudget::Install(b.lua_state());
+        scriptbudget::Guard g(b.lua_state());
+        const double on = (std::min)(run(), run());
+        std::printf("  計測: フックなし %.1f ms / あり %.1f ms（%+.1f%%）\n", off, on, (on - off) / off * 100.0);
     }
 
     saferm::RemoveAll(base, fs::temp_directory_path());

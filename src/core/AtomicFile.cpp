@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <cwctype>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -77,11 +78,15 @@ fs::path MakeTmpPath(const fs::path& dst)
 }
 
 // 一時ファイルへ書く → flush → 読み戻して比較 → 検証関数。失敗したら一時ファイルを消す。
-Result Stage(const fs::path& tmp, std::string_view bytes, const Verifier& verify)
+// confined: 信用できない書き込み先（Lua の fs.write）用。一時ファイルを CREATE_NEW（既にある名前に張られた
+// シンボリックリンクへ書かない）かつ FILE_FLAG_OPEN_REPARSE_POINT（リンクを辿らない）で開く。
+Result Stage(const fs::path& tmp, std::string_view bytes, const Verifier& verify, bool confined = false)
 {
     Result r;
-    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                           confined ? CREATE_NEW : CREATE_ALWAYS,
+                           confined ? (FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT) : FILE_ATTRIBUTE_NORMAL,
+                           nullptr);
     if (h == INVALID_HANDLE_VALUE)
     {
         r.error = "一時ファイルを作れません: " + Utf8FromPath(tmp) + " " + Win32Msg(GetLastError());
@@ -286,6 +291,84 @@ Result WriteFile(const fs::path& dst, std::string_view bytes, const Verifier& ve
     const fs::path tmp = MakeTmpPath(dst);
     r = Stage(tmp, bytes, verify);
     if (!r.ok) return r;
+    const bool exists = fs::exists(dst, ec);
+    r = ReplaceOne(dst, tmp, {}, exists, 0);
+    if (!r.ok) { fs::remove(tmp, ec); return r; }
+    return r;
+}
+
+namespace
+{
+// path の実体（リンクを解決した絶対パス）を小文字・"\\?\" 抜きで返す。follow=false なら path 自身がリンクでも辿らない。
+bool RealPathOf(const fs::path& p, bool follow, std::wstring& out)
+{
+    const DWORD flags = FILE_FLAG_BACKUP_SEMANTICS | (follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT);
+    HANDLE h = CreateFileW(p.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, flags, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    std::wstring buf(1024, L'\0');
+    DWORD n = GetFinalPathNameByHandleW(h, buf.data(), static_cast<DWORD>(buf.size()), VOLUME_NAME_DOS);
+    if (n >= buf.size())
+    {
+        buf.assign(n + 1, L'\0');
+        n = GetFinalPathNameByHandleW(h, buf.data(), static_cast<DWORD>(buf.size()), VOLUME_NAME_DOS);
+    }
+    CloseHandle(h);
+    if (n == 0 || n >= buf.size()) return false;
+    buf.resize(n);
+    if (buf.rfind(L"\\\\?\\UNC\\", 0) == 0) buf = L"\\\\" + buf.substr(8);
+    else if (buf.rfind(L"\\\\?\\", 0) == 0) buf = buf.substr(4);
+    while (buf.size() > 3 && buf.back() == L'\\') buf.pop_back();
+    for (wchar_t& ch : buf) ch = static_cast<wchar_t>(std::towlower(ch));   // NTFS は大文字小文字を区別しない
+    out = std::move(buf);
+    return true;
+}
+
+bool IsInsideReal(const std::wstring& root, const std::wstring& p)
+{
+    if (p == root) return true;
+    std::wstring prefix = root;
+    if (prefix.empty() || prefix.back() != L'\\') prefix += L'\\';
+    return p.size() > prefix.size() && p.compare(0, prefix.size(), prefix) == 0;
+}
+
+bool IsReparse(const fs::path& p)
+{
+    const DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+}
+} // namespace
+
+Result WriteFileConfined(const fs::path& root, const fs::path& dst, std::string_view bytes)
+{
+    Result r;
+    std::error_code ec;
+    if (!dst.parent_path().empty()) fs::create_directories(dst.parent_path(), ec);
+
+    std::wstring realRoot, realParent;
+    if (!RealPathOf(root, true, realRoot)) { r.error = "保存先のルートを解決できません: " + Utf8FromPath(root); return r; }
+    // 親フォルダの実体（ジャンクション / シンボリックリンクを解決したもの）が root の中であること
+    auto parentInside = [&]() {
+        return RealPathOf(dst.parent_path(), true, realParent) && IsInsideReal(realRoot, realParent);
+    };
+    if (!parentInside()) { r.error = "保存先がルートの外を指しています: " + Utf8FromPath(dst); return r; }
+    if (IsReparse(dst)) { r.error = "保存先がリンクです: " + Utf8FromPath(dst); return r; }
+
+    const fs::path tmp = MakeTmpPath(dst);
+    r = Stage(tmp, bytes, {}, /*confined*/ true);
+    if (!r.ok) return r;
+
+    // 置き換える直前に、一時ファイルの実体と保存先をもう一度確かめる（検査と使用の間にすり替えられても外へは書かない）
+    std::wstring realTmp;
+    const bool tmpOk = !IsReparse(tmp) && RealPathOf(tmp, false, realTmp) && IsInsideReal(realRoot, realTmp)
+                    && parentInside() && !IsReparse(dst);
+    if (!tmpOk)
+    {
+        fs::remove(tmp, ec);
+        r.ok = false;
+        r.error = "保存先の検証に失敗しました（リンクの差し替えの疑い）: " + Utf8FromPath(dst);
+        return r;
+    }
     const bool exists = fs::exists(dst, ec);
     r = ReplaceOne(dst, tmp, {}, exists, 0);
     if (!r.ok) { fs::remove(tmp, ec); return r; }

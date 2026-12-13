@@ -293,7 +293,7 @@ bool InitializeLuaScriptInstance(sol::state& lua,
     if (!result.valid())
     {
         sol::error err = result;
-        lastError = err.what();
+        lastError = luasandbox::DescribeError(err.what());
         Logger::Error("Luaエラー（スクリプト読み込み, entity={} path={}）: {}",
                       static_cast<u32>(e), ls.scriptPath, lastError);
         ls.loadError = true; ls.errorMessage = lastError;
@@ -330,7 +330,7 @@ bool InitializeLuaScriptInstance(sol::state& lua,
         if (!r.valid())
         {
             sol::error err = r;
-            lastError = err.what();
+            lastError = luasandbox::DescribeError(err.what());
             Logger::Error("Luaエラー（OnStart, entity={}）: {}",
                           static_cast<u32>(e), lastError);
             ls.loadError = true; ls.errorMessage = lastError;
@@ -370,7 +370,27 @@ void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
     m_physics   = physics;
     m_assetsDir = assetsDir;
 
-    m_lua = std::make_unique<sol::state>();
+    // Lua のメモリの上限（既定 512MB。環境変数 DX12_LUA_MEMORY_MB か SetLuaMemoryLimitMB で変えられる）。
+    // 上限を超える確保は失敗し、Lua の「not enough memory」エラーになる（エディタは落ちない）。
+    m_lua.reset();   // 古い state を先に捨てる（アロケーターの計数が古い state の解放で狂わないように）
+    m_luaMem = std::make_unique<luasandbox::MemoryLimit>();
+    {
+        std::size_t mb = m_luaMemoryLimitMB;
+        char* env = nullptr;
+        std::size_t envLen = 0;
+        if (_dupenv_s(&env, &envLen, "DX12_LUA_MEMORY_MB") == 0 && env)
+        {
+            const long v = std::strtol(env, nullptr, 10);
+            if (v >= 16 && v <= 65536) mb = static_cast<std::size_t>(v);
+            std::free(env);
+        }
+        m_luaMem->limit = mb * 1024u * 1024u;
+        m_luaMem->onExceeded = [mb](const luasandbox::MemoryLimit&) {
+            Logger::Error("スクリプトのメモリが上限を超えました（上限 {} MB）。確保を断ったので、スクリプトは「not enough memory」で止まります。"
+                          "巨大なテーブルや文字列を作り続けていないか確認してください（上限は環境変数 DX12_LUA_MEMORY_MB で変えられます）", mb);
+        };
+    }
+    m_lua = std::make_unique<sol::state>(sol::default_at_panic, &luasandbox::LimitedAlloc, m_luaMem.get());
     // coroutine: Lua 5.4 では独立ライブラリなので明示的に開かないと
     // coroutine.create / yield が一切使えない。これが無いと「n 秒待ってから次」を
     // 素直に書けず、time.after のネスト地獄になる（カットシーン・敵の行動シーケンス）。
@@ -4108,7 +4128,7 @@ void ScriptEngine::LoadScript(const std::string& filePath)
     if (!result.valid())
     {
         sol::error err = result;
-        m_lastError = err.what();
+        m_lastError = luasandbox::DescribeError(err.what());
         Logger::Error("Luaエラー（スクリプト読み込み）: {}", m_lastError);
     }
     else
@@ -4125,7 +4145,7 @@ void ScriptEngine::LoadScriptFromString(const std::string& code, const std::stri
     if (!result.valid())
     {
         sol::error err = result;
-        m_lastError = err.what();
+        m_lastError = luasandbox::DescribeError(err.what());
         Logger::Error("Luaエラー（文字列スクリプト読み込み）: {}", m_lastError);
     }
     else
@@ -4144,7 +4164,7 @@ void ScriptEngine::CallOnStart()
         if (!result.valid())
         {
             sol::error err = result;
-            m_lastError = err.what();
+            m_lastError = luasandbox::DescribeError(err.what());
             Logger::Error("Luaエラー（OnStart）: {}", m_lastError);
         }
         else
@@ -4240,7 +4260,7 @@ void ScriptEngine::CallOnUpdate(f32 dt)
         if (!result.valid())
         {
             sol::error err = result;
-            m_lastError = err.what();
+            m_lastError = luasandbox::DescribeError(err.what());
             Logger::Error("Luaエラー（OnUpdate）: {}", m_lastError);
             if (budget.Tripped())
             {
@@ -4569,7 +4589,7 @@ bool ScriptEngine::CheckLuaSyntax(const std::string& code, std::string& err)
     sol::load_result lr = m_lua->load(code);
     if (lr.valid()) return true;
     sol::error e = lr;
-    err = e.what();
+    err = luasandbox::DescribeError(e.what());
     return false;
 }
 
@@ -4593,7 +4613,7 @@ bool ScriptEngine::EvalLua(const std::string& code, std::string& resultStr, std:
     if (!result.valid())
     {
         sol::error e = result;
-        err = e.what();
+        err = luasandbox::DescribeError(e.what());
         return false;
     }
     sol::optional<std::string> s = result;
@@ -4842,7 +4862,7 @@ void ScriptEngine::UpdateAttachedScripts(f32 dt)
         if (!result.valid())
         {
             sol::error err = result;
-            m_lastError = err.what();
+            m_lastError = luasandbox::DescribeError(err.what());
             Logger::Error("Luaエラー（OnUpdate, entity={}）: {}",
                           static_cast<u32>(e), m_lastError);
             ls.loadError = true; ls.errorMessage = m_lastError;

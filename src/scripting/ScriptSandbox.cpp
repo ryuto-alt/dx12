@@ -1,6 +1,7 @@
 #include "scripting/ScriptSandbox.h"
 
 #include "core/AssetRelPath.h"
+#include "core/AtomicFile.h"
 
 #pragma warning(push)
 #pragma warning(disable: 4100 4189 4244 4267 4996)
@@ -11,6 +12,7 @@
 #pragma warning(pop)
 
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <string>
 #include <system_error>
@@ -59,6 +61,83 @@ void ApplySandbox(sol::state& lua)
         "    return rawload(chunk, chunkname, \"t\", ...)\n"
         "  end\n"
         "end\n");
+
+    // C の関数の中は命令数フック（実行時間の上限）が効かない。巨大な string.rep と、
+    // 長い入力へのパターン照合（壊滅的なバックトラック）は入口の長さで断る。
+    const std::string guards =
+        "do\n"
+        "  local rep, find, match, gmatch, gsub = string.rep, string.find, string.match, string.gmatch, string.gsub\n"
+        "  local type, error, tostring = type, error, tostring\n"
+        "  local MAXREP, MAXS, MAXP = " + std::to_string(kMaxRepBytes) + ", "
+                                        + std::to_string(kMaxPatternSubject) + ", "
+                                        + std::to_string(kMaxPatternLength) + "\n"
+        "  local function chk(fname, s, p)\n"
+        "    if type(p) ~= 'string' then return end\n"
+        "    if #p > MAXP then error(fname .. ': パターンが長すぎます（' .. #p .. ' バイト。上限 ' .. MAXP .. '）', 3) end\n"
+        "    if type(s) == 'string' and #s > MAXS and find(p, '[%^%$%*%+%?%.%(%)%[%]%%%-]') then\n"
+        "      error(fname .. ': 対象の文字列が長すぎます（' .. #s .. ' バイト。上限 ' .. MAXS .. '）。'\n"
+        "            .. '記号を含むパターンは短い文字列に分けて照合するか、find(s, 文字列, 1, true) を使ってください', 3)\n"
+        "    end\n"
+        "  end\n"
+        "  string.rep = function(s, n, sep)\n"
+        "    if type(n) == 'number' and n > 1 then\n"
+        "      local total = #tostring(s) * n + (sep ~= nil and #tostring(sep) * (n - 1) or 0)\n"
+        "      if total > MAXREP then error('string.rep: 結果が大きすぎます（上限 ' .. MAXREP .. ' バイト）', 2) end\n"
+        "    end\n"
+        "    return rep(s, n, sep)\n"
+        "  end\n"
+        "  string.find = function(s, p, init, plain)\n"
+        "    if not plain then chk('string.find', s, p) end\n"
+        "    return find(s, p, init, plain)\n"
+        "  end\n"
+        "  string.match = function(s, p, init) chk('string.match', s, p) return match(s, p, init) end\n"
+        "  string.gmatch = function(s, p, init) chk('string.gmatch', s, p) return gmatch(s, p, init) end\n"
+        "  string.gsub = function(s, p, r, n) chk('string.gsub', s, p) return gsub(s, p, r, n) end\n"
+        "end\n";
+    lua.safe_script(guards);
+}
+
+// ---------------------------------------------------------------------------
+// メモリの上限
+// ---------------------------------------------------------------------------
+void* LimitedAlloc(void* ud, void* ptr, std::size_t osize, std::size_t nsize)
+{
+    auto* m = static_cast<MemoryLimit*>(ud);
+    // ptr が NULL のとき osize は「確保するものの種類」で、サイズではない
+    const std::size_t old = ptr ? osize : 0;
+    if (nsize == 0)
+    {
+        if (ptr) { std::free(ptr); m->used -= old; }
+        if (m->reported && m->used < m->limit / 5 * 4) m->reported = false;
+        return nullptr;
+    }
+    if (nsize > old && m->used - old + nsize > m->limit)
+    {
+        ++m->failures;
+        if (!m->reported)
+        {
+            m->reported = true;
+            if (m->onExceeded) m->onExceeded(*m);
+        }
+        return nullptr;   // Lua が「not enough memory」のエラーにする（GC は動き続けるので回復できる）
+    }
+    void* p = std::realloc(ptr, nsize);
+    if (!p)
+    {
+        // 縮小は失敗させない（Lua の約束）。元のブロックをそのまま使い続ける
+        return (ptr && nsize <= old) ? ptr : nullptr;
+    }
+    m->used = m->used - old + nsize;
+    if (m->used > m->peak) m->peak = m->used;
+    if (m->reported && m->used < m->limit / 5 * 4) m->reported = false;
+    return p;
+}
+
+std::string DescribeError(const std::string& luaError)
+{
+    if (luaError.find("not enough memory") != std::string::npos)
+        return "スクリプトのメモリが上限を超えました（" + luaError + "）";
+    return luaError;
 }
 
 // ---------------------------------------------------------------------------
@@ -242,12 +321,46 @@ void RegisterFs(sol::state& lua, FsConfig cfg)
         std::error_code ec;
         fs::create_directories(p.parent_path(), ec);
         // 作った後にもう一度、リンク経由で外へ出ていないか確かめる
-        if (!ResolveInsideRoot(c->savesRoot(), rest, p, why)) return fail(why);
-        std::ofstream f(p, std::ios::binary | std::ios::trunc);
-        if (!f) return fail("開けない");
-        f.write(text.data(), static_cast<std::streamsize>(text.size()));
-        f.flush();
-        if (!f) return fail("書けない");
+        const fs::path root = c->savesRoot();
+        if (!ResolveInsideRoot(root, rest, p, why)) return fail(why);
+
+        // saves/ 全体の上限（容量とファイル数）。上書きは、置き換わる分を差し引く
+        std::uint64_t usedBytes = 0;
+        std::size_t usedFiles = 0;
+        for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
+             !ec && it != end; it.increment(ec))
+        {
+            const fs::file_status st = it->symlink_status(ec);
+            if (ec) { ec.clear(); continue; }
+            if (IsLinkLike(st)) { it.disable_recursion_pending(); continue; }
+            if (fs::is_regular_file(st))
+            {
+                ++usedFiles;
+                usedBytes += static_cast<std::uint64_t>(it->file_size(ec));
+                ec.clear();
+            }
+        }
+        ec.clear();
+        std::uint64_t oldSize = 0;
+        const bool existed = fs::is_regular_file(p, ec);
+        if (existed) oldSize = static_cast<std::uint64_t>(fs::file_size(p, ec));
+        ec.clear();
+        if (!existed && usedFiles >= c->maxFiles)
+            return fail("saves のファイル数が上限（" + std::to_string(c->maxFiles) + "）に達している");
+        if (usedBytes - (std::min)(usedBytes, oldSize) + text.size() > c->maxTotalBytes)
+            return fail("saves の容量が上限（" + std::to_string(c->maxTotalBytes / (1024 * 1024)) + "MB）を超える");
+
+        // 一時ファイルへ書いて検証してから置き換える（途中で死んでも元のファイルは無傷）。
+        // 既定の実装は、リンクを辿らず、一時ファイルの実体が root の中かも確かめる（TOCTOU 対策）。
+        std::string werr;
+        const bool ok = c->writeFile
+            ? c->writeFile(root, p, text, werr)
+            : [&] {
+                  const atomicfile::Result wr = atomicfile::WriteFileConfined(root, p, text);
+                  werr = wr.error;
+                  return wr.ok;
+              }();
+        if (!ok) return fail(werr.empty() ? "書けない" : werr);
         r.push_back(sol::make_object(lv, true));
         return r;
     });
