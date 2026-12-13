@@ -1003,6 +1003,8 @@ if(TARGET ProjectLib)
     add_executable(SceneSavePathsTests scene_save_paths_test.cpp)
     target_include_directories(SceneSavePathsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
     target_link_libraries(SceneSavePathsTests PRIVATE ProjectLib)
+    target_compile_definitions(SceneSavePathsTests PRIVATE
+        DX12E_LUA_DEFS_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../tools/lua-defs")
     if(MSVC)
         target_compile_options(SceneSavePathsTests PRIVATE ${DX12_COMPILE_OPTIONS})
         target_compile_definitions(SceneSavePathsTests PRIVATE ${DX12_COMPILE_DEFS})
@@ -2581,6 +2583,30 @@ if(MSVC)
     target_compile_definitions(LuaApiDocTests PRIVATE ${DX12_COMPILE_DEFS})
 endif()
 add_test(NAME LuaApiDocTests COMMAND LuaApiDocTests)
+
+# 束縛（src/scripting）⇔ 型定義（tools/lua-defs/dx12e*.lua）の双方向のずれ検出。
+# 例外は tools/lua-defs/drift_allowlist.txt（理由つき）。docs/LUA_POWERUP_PLAN.md L1-D / E-09。
+add_executable(LuaDefsDriftTests lua_defs_drift_test.cpp)
+target_compile_definitions(LuaDefsDriftTests PRIVATE
+    DX12E_SCRIPT_ENGINE_CPP="${DX12E_SCRIPTING_SOURCES}"
+    DX12E_LUA_DEFS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../tools/lua-defs")
+if(MSVC)
+    target_compile_options(LuaDefsDriftTests PRIVATE ${DX12_COMPILE_OPTIONS} /utf-8)
+    target_compile_definitions(LuaDefsDriftTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME LuaDefsDriftTests COMMAND LuaDefsDriftTests)
+
+# 型定義の配置（core/LuaDefsInstaller.cpp）: .dx12/lua-defs / .luarc.json / extensions.json。既存の設定は上書きしない。
+add_executable(LuaDefsInstallTests lua_defs_install_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/LuaDefsInstaller.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/AtomicFile.cpp)
+target_include_directories(LuaDefsInstallTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(LuaDefsInstallTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(LuaDefsInstallTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME LuaDefsInstallTests COMMAND LuaDefsInstallTests)
 
 # シェーダーホットリロードの手書き依存表 ⇔ 実際の #include のドリフト検出。
 # 表から漏れると「保存しても再コンパイルされないのに、別ファイルの成功ログだけ出る」。

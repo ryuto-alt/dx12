@@ -10,6 +10,16 @@
 
 ## ゲームプロジェクトへの導入
 
+**自動**: 新規プロジェクトを作ると、エンジンが次を置く（`src/core/LuaDefsInstaller.cpp`）。
+既存のプロジェクトはメニュー「ツール > Lua の型定義を配置」で置ける（エンジンを更新したあとの再配置も同じ）。
+
+- `.dx12/lua-defs/dx12e.lua`, `dx12e-prelude.lua` … エンジンの版へ**上書き**する（手で編集しない）
+- `.luarc.json`, `.vscode/extensions.json` … 無いときだけ作る（既にあれば触らない）
+
+置き元は、配布版なら exe 隣の `tools/lua-defs/`（インストーラ・zip・ビルド出力に入る）、開発ならソースツリーの `tools/lua-defs/`。
+
+**手動**でやるなら:
+
 1. このフォルダの `.lua` 2 ファイルをプロジェクトの `.dx12/lua-defs/` へコピー
 2. プロジェクトルートに `.luarc.json` を作成:
 
@@ -53,3 +63,18 @@ end
 - あわせて `docs/SCRIPTING.md` / `docs/API_REFERENCE.md` / 使い方サイト `docs/index.html`（master）も更新
 
 スタブがコードとズレると「存在する API に波線が出る」「無い API が補完される」で逆に害になる。
+
+### ずれるとテストが落ちる（`LuaDefsDriftTests`）
+
+`tests/lua_defs_drift_test.cpp` が `src/scripting/` の束縛（usertype のキー / `set_function("名")` / `lua["名"] =` /
+`create_named_table("名")` / prelude の `function` と代入）と、このフォルダの 2 ファイルを**双方向**に突き合わせる。
+
+- 実装にあるのに型定義に無い → 名前（`scene.setSkybox` のような「修飾子.名前」）を挙げて落ちる
+- 型定義にあるのに実装に無い → 同様に落ちる（無い API を補完に出さない）
+- 意図的な差は `drift_allowlist.txt` に `名前  # 理由` で書く（理由は必須。末尾 `*` は前方一致）。
+  どの差にも当たらない行は「古い例外」として落ちる＝型定義を書き足したら該当行を消す
+- 実行: `ctest -R LuaDefsDrift`
+- 照合は名前の有無だけ。引数・戻り値の型の食い違いは見ない
+- `drift_allowlist.txt` には恒久の例外（■ A）だけが残っている。「未整備の TODO」は無いので、API を足したら型定義も書き、例外へ逃がさない
+
+API を足したら、このファイル（`dx12e.lua`、prelude 側は `dx12e-prelude.lua`）に書き足すこと。

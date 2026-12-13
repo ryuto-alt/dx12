@@ -203,6 +203,17 @@ if(DX12_UI_FONT_FILES)
         COMMENT "Bundling UI fonts (IBM Plex subset) next to DX12Engine.exe")
 endif()
 
+# --- Lua の型定義（LuaLS 用）---
+# 新規プロジェクト作成 / 「ツール > Lua の型定義を配置」が .dx12/lua-defs へコピーする元（core/LuaDefsInstaller）。
+# インストーラ / 配布 zip も同じ <exe>/tools/lua-defs に置く（installer/dx12engine.iss・installer/build.ps1）。
+file(GLOB DX12_LUA_DEFS_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tools/lua-defs/*.lua")
+if(DX12_LUA_DEFS_FILES)
+    add_custom_command(TARGET DX12Engine POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:DX12Engine>/tools/lua-defs"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DX12_LUA_DEFS_FILES} "$<TARGET_FILE_DIR:DX12Engine>/tools/lua-defs"
+        COMMENT "Bundling Lua type definitions (tools/lua-defs) next to DX12Engine.exe")
+endif()
+
 # --- アイコンフォント Lucide ---
 # 上のコピーで exe 隣に assets/ ができると、PathResolver はそこを「配布レイアウト」とみなして BaseDir/AssetsDir を exe 隣へ向ける。
 # すると ImGuiManager が探す <BaseDir>/assets/editor/fonts/lucide.ttf が開発ビルドでは見つからず、

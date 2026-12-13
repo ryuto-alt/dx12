@@ -4,6 +4,7 @@
 #include "project/GitIntegration.h"
 #include "core/Logger.h"
 #include "core/AtomicFileJson.h"
+#include "core/LuaDefsInstaller.h"
 
 #include <fstream>
 #include <filesystem>
@@ -139,6 +140,14 @@ void Project::CreateDefaultStructure(const ProjectInfo& info)
             const auto wr = atomicfile::WriteFile(root / "settings.json", st.dump(2), atomicfile::JsonVerifier());
             if (!wr) Logger::Warn("settings.json の書き出しに失敗しました: {}", wr.error);
         }
+    }
+
+    // Lua の型定義（LuaLS 用）。.dx12/lua-defs/ + .luarc.json + .vscode/extensions.json（既存の設定は上書きしない）。
+    // 失敗しても作成自体は成功扱い（開発支援のみ）。
+    {
+        const auto lr = luadefs::InstallLuaDefs(root, luadefs::FindEngineLuaDefsDir());
+        if (!lr.ok || !lr.error.empty())
+            Logger::Warn("Lua の型定義を配置できませんでした（ツール > Lua の型定義を配置 で後から置けます）: {}", lr.error);
     }
 
     // Git リポジトリの初期化（任意）。git が無い / 失敗しても作成自体は成功扱い。

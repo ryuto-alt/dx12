@@ -1,0 +1,18 @@
+# LuaDefsDriftTests の例外一覧（tests/lua_defs_drift_test.cpp）。
+# 書式: 「修飾子.名前  # 理由」。理由は必須。末尾 * は前方一致。グローバルの修飾子は _G。
+# どの差にも当たらない行はテストが落とす（古い例外を残さない）。
+#
+# ■ A. 意図的な例外（恒久）
+_G.KEY_*  # 実装は snprintf のループで KEY_A..Z / KEY_0..9 を生成するためテキスト走査で拾えない（型定義にはある）
+_G.Vec3  # 型定義側は Vec3 をクラス名として宣言。実装は usertype 名そのものがグローバル（走査対象外）
+Vec3.new  # 実装は sol::constructors で束縛されキー文字列が無い（Vec3.new(x,y,z) は実在）
+_G.properties  # スクリプトが宣言する規約の変数（エンジンの束縛ではない）
+Actor.half  # actor() が返すインスタンスのフィールド。実装は prelude 内の代入でテキスト走査できない
+Actor.name  # 同上
+Actor.solids  # 同上
+Actor.speed  # 同上
+Actor.x  # 同上
+Actor.y  # 同上
+Actor.z  # 同上
+charge.*  # インスタンスメソッド。型定義は `class Charge`（グローバル charge と別名）側に書いてある
+_G.Flick  # 内部用: Flicker の実行状態（Flick._list）を持つだけのテーブル。ユーザーが触る API ではないので型定義に書かない
