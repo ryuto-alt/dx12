@@ -521,6 +521,16 @@ lua_State（sol::state が 1 つだけ）
 | 7 | E-16 テンプレート・スニペット・cookbook | 新規プロジェクトの雛形に `properties` つき部品が揃う。cookbook の全レシピが緑 |
 | 8 | E-17 API 穴埋め（親子・instantiate・destroy・findAll） | 各 API にヘッドレステスト + 型定義 + 辞書 + docs（E-09 が落とす）|
 
+#### 4.2.1 L2a（実行時）の実装記録（E-04 / E-06 / E-12 / E-17 と呼び方の統一）
+
+- **設定の置き場所（D-4 / D-5）**: `.dx12proj` は `Project::Save` が既知のフィールドだけを書き直すので、別ファイル **`assets/scripting.json`**（`{"hotReload":"preserve"|"restart","modulePaths":[...]}`）にした。assets の中なので配布（game.pak）でも vfs で読める。**無い = restart（既存プロジェクトは挙動不変）**。新規プロジェクトは `Project::CreateDefaultStructure` が `{"hotReload":"preserve"}` を書く。読み込みは `ScriptConfig.{h,cpp}`（純関数）。
+- **E-04 の購読・タイマー・タスク（L1-C の所有物）の扱い — 決定**: preserve では旧版の関数を握ったクロージャが残る（古いコードのまま動く = 「直したのに効かない」）。選択肢は ①常に全解除して自動で `OnStart` 相当を再実行 / ②常に残す / ③`OnReload` の有無で分ける。**③を採用**: 新しい版に `OnReload(self)` が**ある**ときは所有物を**全解除**してから `OnReload` を呼ぶ（張り直しは利用者が書く。`OnStart` と同じ内容を関数にまとめれば済む）。**無い**ときは残す（旧版のコードで動き続ける。`OnUpdate` など毎回 env から引く関数だけ新しくなる）。理由: 「何が起きるか」が `OnReload` の有無という 1 点で説明でき、①のように `OnStart` を暗黙に再実行すると状態を保つ意味（二重初期化）が壊れる。トップレベルで張られた購読は、`OnReload` が無い版では取り消す（旧版の分と二重になるため）。構文・実行時エラーは旧版を動かし続け、トップレベルが途中まで張った購読も取り消す。`OnStart` 前・`loadError`・パス無しは preserve できないので従来の作り直しへ落とす。Inspector の Reload ボタンと `ReloadAllScripts` は常に作り直し。実装は `ScriptEngineModules.cpp`（`ReloadScriptPreserving`）。
+- **E-06 `require`**: `ScriptRequire.{h,cpp}`（エンジン非依存。`LuaSandboxTests` が直接ビルドして検証）。探索先は `modules/` → `lib/` → `modulePaths`。名前は `.` と `/` が区切りで、空の要素（`..`・絶対・前後の区切り）・`\`・`:`・制御文字を拒否し、`ValidateAssetRelPath` を通す。読み込みは vfs（pak 可）+ `AssetPathStaysInside`（シンボリックリンク拒否）。キャッシュは Lua レジストリ（assets 相対パスがキー）。モジュール → 使うコンポーネント / 別モジュールの逆引きをエンジンが持ち、`ReloadChangedScripts` で mtime を見て、更新されたモジュールとそれに依存するモジュールのキャッシュを捨て、使うコンポーネントを preserve / restart の設定に従ってリロードする。
+- **E-12**: `events:emit` は Entity・Vec3・浅いテーブルを受け、テーブルは `ScriptPayload` でコピーして受け手ごとに作り直す（整数は整数のまま）。`source` / `other` に Entity を入れる・C++ が `source` / `other` を付けると `sourceEntity` / `otherEntity` が付く（数値 id は従来どおり）。`scene:entityById`（世代つき）、`entity:getScript(name?)`、`entity:send` + `OnMessage`（キューに積み、`UpdateAttachedScripts` と `OnPlayStart` の最後に配信）。
+- **E-17**: 既存と同等のものは作らず名前だけ揃えた（`destroy` は `scene:remove` と同じ後始末、`findAll` は `queryByTag` の Entity 版）。`setParent/getParent/children` は `xform::Reparent`（エディタと同じ式）。`scene:instantiate` はプレハブ生成に cmdList が要るのでキューに積み、`Application` がフレーム境界（`net:spawn` の隣）で `ProcessPendingInstantiates()`。
+- **呼び方の統一**: `bind/CallStyle.cpp` の `ApplyDualCallStyle`（prelude の後に 1 回）。ドット流儀のモジュール（`hw` `actions` `time` `Sequence` `shader` `nav` `ai` `fs` `save` `post` `ssao` `taa`〔`taa.v2` 含む〕`task` `Lighting` `FX` `vfx` `uifx` `Anim` `Flick`）は先頭が自分自身なら捨て、コロン流儀（`display` `ui` `fx` `events` `net`）は先頭が自分でなければ足す。関数を包むだけで C++ 側は変えない。**新しいモジュールを足したらこの表にも足す**。`LuaRuntimeTests` の `ModulesAcceptBothCallStyles` が両方の呼び方を見張る。`scene` `input` `camera` `physics` `audio` はユーザー型のメソッドなので従来どおりコロンのみ。
+- **L1 の食い違いの解消**: `save.read` の戻り値（成功 `data, info` / 失敗 `nil, err, info`）を docs と型定義に明記。`audio:playSpatial` が ID を返す（`playSpatialId` と同じ。互換）。`taa.v2` を `LuaDefsDriftTests` の型検査の対象にした（`create_named` の入れ子テーブルと `TaaV2Api` の対応）。
+
 ### 4.3 L3 の見取り図
 
 | 順 | 内容 | 受け入れの目安 |

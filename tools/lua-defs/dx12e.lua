@@ -96,6 +96,45 @@ local Entity = {}
 ---@return boolean
 function Entity:isValid() end
 
+---このエンティティの Lua コンポーネントの `self`（状態テーブル）を返す。別のコンポーネントの hp などを読む用。
+---name は `"Health"`・`"Health.lua"`・`"components/Health.lua"` のどれでもよい（省略で付いている Lua コンポーネント）。
+---無い・まだ OnStart 前・エラーで止まっているときは nil。
+---```lua
+---local h = enemy:getScript("Health")
+---if h then h.hp = h.hp - 10 end
+---```
+---@param name? string
+---@return table|nil self
+function Entity:getScript(name) end
+
+---相手の `OnMessage(self, name, ...)` を呼ぶ（その場ではなく、同じフレームの更新の最後にまとめて配信）。
+---引数は number / string / boolean / Entity / Vec3 / 浅いテーブル（コピー）。相手に Lua コンポーネントが無ければ false。
+---相手が OnMessage を持たないときは警告ログを 1 度だけ出して捨てる。
+---@param name string メッセージ名
+---@param ... any
+---@return boolean sent
+function Entity:send(name, ...) end
+
+---親を付け替える。parent に nil で親なし。keepWorld（既定 true）= ワールドの位置・向き・大きさを保つ。
+---自分や子孫を親にする（循環）・Transform が無いときは何もせず false。
+---@param parent Entity|nil
+---@param keepWorld? boolean
+---@return boolean ok
+function Entity:setParent(parent, keepWorld) end
+
+---親（無ければ nil）
+---@return Entity|nil
+function Entity:getParent() end
+
+---直接の子（Entity の配列。ヒエラルキーの並び順）
+---@return Entity[]
+function Entity:children() end
+
+---破棄する（`scene:remove(e)` と同じ後始末: OnDestroy → 購読・タイマーの解除 → 削除）。
+---delay（秒）を渡すとその秒数後（Play 停止で取り消し）。
+---@param delay? number
+function Entity:destroy(delay) end
+
 ---コンポーネントを持っているか。未知の型名は警告ログが出る
 ---@param type ComponentName
 ---@return boolean
@@ -339,6 +378,30 @@ function Scene:spawnSphere(name, pos, radius) end
 ---エンティティを削除
 ---@param entity Entity
 function Scene:remove(entity) end
+
+---数値 id（`entity.id` / events の `source` / `other`）から Entity を得る。
+---世代つき: 削除されて id が使い回された別物は nil になる。
+---@param id integer
+---@return Entity|nil
+function Scene:entityById(id) end
+
+---名前が一致する、またはタグを持つエンティティを全部返す（Entity の配列。無ければ空）
+---@param nameOrTag string
+---@return Entity[]
+function Scene:findAll(nameOrTag) end
+
+---プレハブ（.prefab）を生成する。生成はフレーム境界で行われるので、その場では Entity が返らない。
+---代わりに要求番号を返し、生成後にコールバック `cb(entity)` が呼ばれる（失敗は `cb(nil, 理由)`）。
+---pos / rot は Vec3 かテーブル。パスは assets 相対（`..`・絶対パスは拒否）。
+---```lua
+---scene:instantiate("prefabs/enemy.prefab", Vec3(0, 1, 5), nil, function(e) e.transform.position.x = 3 end)
+---```
+---@param path string
+---@param pos? Vec3
+---@param rot? Vec3 オイラー角（度）
+---@param cb? fun(entity: Entity|nil, err?: string)
+---@return integer requestId
+function Scene:instantiate(path, pos, rot, cb) end
 
 ---エンティティ総数
 ---@return integer
@@ -1245,6 +1308,7 @@ function AudioSystem:getReverbPresets() end
 ---@param maxD number 聞こえなくなる距離
 ---@param vol? number 音量（既定 1.0）
 ---@param loop? boolean ループ（既定 false）
+---@return integer id 再生 ID（`playSpatialId` と同じ値。受け取らなくてもよい）
 function AudioSystem:playSpatial(path, x, y, z, minD, maxD, vol, loop) end
 
 ---全 SE 停止
@@ -1494,7 +1558,7 @@ local EventBus = {}
 ---コンポーネントの中で呼ぶとそのコンポーネントの購読になり、エンティティの削除・リロード・Play 停止で自動解除される。
 ---`opts.global = true` で所有者なし（Play 停止まで残る）。game.lua から呼んだものも所有者なし。
 ---@param name string イベント名
----@param fn fun(data: table) ハンドラ（data はテーブル。source/other キーあり得る）
+---@param fn fun(data: table) ハンドラ（data はテーブル。source/other（数値 id）と sourceEntity/otherEntity（Entity）があり得る）
 ---@param opts? { global?: boolean } `{ global = true }` で所有者なし
 ---@return integer id `events:off(id)` に渡す購読ID（失敗時 0）
 function EventBus:on(name, fn, opts) end
@@ -1503,7 +1567,11 @@ function EventBus:on(name, fn, opts) end
 ---@param id integer
 function EventBus:off(id) end
 
----イベントを発火。data は `{ key = val, ... }`（number/string/boolean のみ）
+---イベントを発火（同期。ハンドラが全部返ってから戻る）。data は `{ key = val, ... }`。
+---値は number / string / boolean に加えて **Entity・Vec3・浅いテーブル**（1 段のテーブルはコピーして渡す。
+---受け手が書き換えても送り手や他の受け手に見えない。関数・userdata・入れ子のテーブルは警告して落とす）。
+---`data.source` / `data.other` に Entity を入れると、受け手には `source` / `other`（数値 id）に加えて
+---`sourceEntity` / `otherEntity`（Entity。`:isValid()` で生死を確認）が届く。
 ---@param name string
 ---@param data? table
 function EventBus:emit(name, data) end
@@ -1864,6 +1932,15 @@ fx = nil
 ---@param ... any
 function log(...) end
 
+---プロジェクトの中のモジュールを読み込む。探す場所は `assets/modules/` → `assets/lib/` →
+---`assets/scripting.json` の `modulePaths`。`.` も `/` も区切り（`require("math.vec")` = `modules/math/vec.lua`、
+---無ければ `modules/math/vec/init.lua`）。1 度だけ実行して戻り値を覚える（return が無ければ true）。
+---グローバルは全コンポーネントと共有。循環 require・`..`・絶対パス・`\`・ドライブ指定はエラー。
+---モジュールを書き換えて保存すると、それを require しているコンポーネントがホットリロードされる。
+---@param name string
+---@return any module
+function require(name) end
+
 ---警告ログ（コンソールで黄色）
 ---@param ... any
 function logWarn(...) end
@@ -2105,6 +2182,15 @@ properties = nil
 ---self は旧インスタンス。UDP を閉じる・外部へ登録したものを外す用途。`events:on` / `time.after` / `time.every` /
 ---`task.spawn` の解除は自動なので書かなくてよい。**アプリ（ゲーム）の終了では呼ばれない**。game.lua には無い。
 ---@alias OnDestroyCallback fun(self: ScriptSelf)
+
+---コンポーネントの任意コールバック `function OnReload(self) ... end`。**状態を保つホットリロード**
+---（`assets/scripting.json` の `"hotReload": "preserve"`。新規プロジェクトの既定）で、保存した新しい版の .lua に定義があれば
+---1 回呼ばれる（OnStart は呼ばれない）。self は引き継がれた同じテーブル。
+---OnReload がある版へ差し替わるときは、`events:on` / `time.every` / `task.spawn` を**すべて解除**してから呼ぶ。
+---OnStart で張っていたものは OnReload で張り直す（古い版の関数を握ったまま残らない）。
+---OnReload が無い版のときは、既存の購読・タイマーはそのまま残る（古い版のコードで動き続ける。OnUpdate など毎回引く関数だけ新しくなる）。
+---構文エラー・実行時エラーのときは古い版が動き続け、エラーだけ記録される。
+---@alias OnReloadCallback fun(self: ScriptSelf)
 
 -- ============================================================
 -- fs: プロジェクトの中だけのファイル API（io / os / dofile / loadfile / require は使えない）

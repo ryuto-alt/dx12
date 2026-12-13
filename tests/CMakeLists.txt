@@ -1096,6 +1096,17 @@ if(TARGET Scripting)
     endif()
     add_test(NAME LuaGameTests COMMAND LuaGameTests)
     set_tests_properties(LuaGameTests PROPERTIES TIMEOUT 120)
+
+    # L2a（実行時）: 状態を保つホットリロード / require / entity・event の型 / 親子・instantiate / mod.f と mod:f の両対応。
+    add_executable(LuaRuntimeTests lua_runtime_test.cpp)
+    target_link_libraries(LuaRuntimeTests PRIVATE Scripting)
+    target_include_directories(LuaRuntimeTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
+    if(MSVC)
+        target_compile_options(LuaRuntimeTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(LuaRuntimeTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME LuaRuntimeTests COMMAND LuaRuntimeTests)
+    set_tests_properties(LuaRuntimeTests PROPERTIES TIMEOUT 120)
 endif()
 # 起動音 Calibrate（W1-BD1）: イベント表（生成されたヘッダ）の形の検査。GPU 不要。
 add_executable(SplashCalibrateEventsTests splash_calibrate_events_test.cpp)
@@ -2816,6 +2827,7 @@ if(TARGET Scripting)
     add_executable(LuaSandboxTests lua_sandbox_test.cpp
                    ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptSandbox.cpp
                    ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptBudget.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptRequire.cpp   # require（探索・循環・キャッシュ）
                    ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/AtomicFile.cpp)   # fs.write は原子的書き込みを使う
     target_include_directories(LuaSandboxTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
     target_link_libraries(LuaSandboxTests PRIVATE ${LUA_LIBRARIES} sol2::sol2)

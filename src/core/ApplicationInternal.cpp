@@ -656,9 +656,22 @@ nlohmann::json McpLuaApi()
         "OnStart(self)       — Play開始/アタッチ時に1回。第1引数は self(table)",
         "OnUpdate(self, dt)  — 毎フレーム。第1引数 self、第2引数 dt(秒)。コンポーネントは self が必須",
         "注: グローバル(シーン)スクリプトは OnUpdate(dt)(self 無し)。コンポーネントは OnUpdate(self, dt)",
+        "OnReload(self)      — 任意。状態を保つホットリロード(assets/scripting.json の \"hotReload\":\"preserve\"。新規プロジェクトの既定)で、"
+        "保存した新しい版にあれば 1 回呼ばれる(OnStart は呼ばれない・self は引き継ぎ)。ある版へ差し替わるとき events:on/time.every/task は全解除されるので OnReload で張り直す。"
+        "無い版は既存の購読・タイマーが古い版のまま残る。エラー時は古い版が動き続ける。設定が無い既存プロジェクトは従来どおり作り直し(restart)",
+        "OnMessage(self, name, ...) — 任意。entity:send(name, ...) で届く(同じフレームの更新の最後にまとめて配信)",
+    })));
+    objects.push_back(O("require", "global function", json::array({
+        "require(name) -> module  assets/modules/ → assets/lib/ → scripting.json の modulePaths の順に探す。'.' も '/' も区切り(\"math.vec\" = modules/math/vec.lua、無ければ .../vec/init.lua)",
+        "1 度だけ実行して戻り値を覚える(return 無しは true)。グローバルは全コンポーネントと共有。循環・'..'・絶対パス・'\\'・ドライブ指定はエラー。配布ゲームは game.pak から読む",
+        "書き換えて保存すると、それを require しているコンポーネントがホットリロードされる。チャンク名は modules/x.lua",
     })));
     objects.push_back(O("entity", "scene:findEntity(name) / scene:spawn* / physics:overlap*", json::array({
         "isValid() -> bool",
+        "getScript(name?) -> self|nil  (そのエンティティの Lua コンポーネントの self。\"Health\" / \"Health.lua\" / パス。OnStart 前・無し・エラー中は nil)",
+        "send(name, ...) -> bool  (相手の OnMessage(self, name, ...) を同フレームの更新の最後に配信。引数は number/string/bool/Entity/Vec3/浅いテーブル)",
+        "setParent(parent|nil, keepWorld=true) -> bool / getParent() -> entity|nil / children() -> entity[]",
+        "destroy(delay?)  (scene:remove と同じ後始末。delay 秒後も可)",
         "name  (string, read-only property)",
         "id  (int, read-only property。数値 id。events の data.source / data.other と同じ値で、誰の出来事かを比べられる)",
         "transform  (Transform getter。フィールドは書込可: entity.transform.position = Vec3.new(x,y,z)。ただし entity.transform 自体の再代入は read-only) — 唯一直接読めるコンポーネントデータ",
@@ -732,6 +745,9 @@ nlohmann::json McpLuaApi()
         "spawn(name,modelPath,pos,rot,scale) -> entity  (modelPath は assets 相対でよい。絶対パスもそのまま通る)", "spawnBox(name,pos,rot,scale) -> entity",
         "spawnSphere(name,pos,radius) -> entity", "spawnPlane(name,pos,size,grid) -> entity",
         "remove(entity)", "getEntityCount() -> int",
+        "entityById(id) -> entity|nil  (数値 id から。世代つきで、削除されて id が再利用された別物は nil)",
+        "findAll(nameOrTag) -> entity[]  (名前一致またはタグ持ちを全部)",
+        "instantiate(prefabPath, pos?, rot?, cb?) -> requestId  (フレーム境界で生成。cb(entity) で受ける。失敗は cb(nil, err))",
         // ★見つからなくても nil ではなく「無効な Entity」が返る。`if e then` は常に真になる。
         //   transform を触れば例外で気づけるが、hasComponent は false を返すだけなので黙って外れる。
         "findEntity(name) -> entity  ★見つからなくても nil ではない。必ず e:isValid() で確かめる"
@@ -940,7 +956,7 @@ nlohmann::json McpLuaApi()
         "playStream(path, opts?) -> id  (長い環境音を OGG のままストリーミング。既定 bus='ambience', loop=true。"
         "opts: volume, pitch, reverb, fadeIn, loopStart, loopEnd)",
         "fadeVoice(id, target, sec)  (その 1 本を sec 秒で音量 target 0..1 へ。止めない＝ダッキング/フェードイン)", "seekBGM(sec)  (再生位置を秒指定でジャンプ。ループ維持、イントロスキップ等)", "setBGMRate(ratio)  (再生速度倍率・ピッチ連動0.05〜2.0。1=通常。playBGMで1.0に戻る)", "setListener(x,y,z)  (空間SFXのリスナー位置上書き。プレイヤー中心の定位に。毎フレーム呼ぶ想定)", "playSFX(path)",
-        "playSpatial(path,x,y,z,minD,maxD,vol?,loop?)", "stopAllSFX()",
+        "playSpatial(path,x,y,z,minD,maxD,vol?,loop?) -> id  (playSpatialId と同じ ID。受け取らなくてもよい)", "stopAllSFX()",
         "playSFXId(path,loop?,vol?) -> id / playSpatialId(path,x,y,z,minD,maxD,vol?,loop?) -> id  (★ID を返す版。ループ音はこちらで鳴らす)",
         "stopVoice(id) / setVoiceVolume(id,v) / setVoicePitch(id,ratio) / moveVoice(id,x,y,z) / isVoicePlaying(id) -> bool  (鳴っている 1 本だけを止める/絞る/回転を落とす/追従させる。stopAllSFX の巻き添えを避ける)",
         "setMasterVolume/setBGMVolume/setSFXVolume(v)",
@@ -1088,6 +1104,7 @@ nlohmann::json McpLuaApi()
     })));
     objects.push_back(O("events", "global (Play 中のみ)", json::array({
         "events:on(name,fn) -> id", "events:off(id)", "events:emit(name,data?)", "events:clear()",
+        "emit の data 値: number/string/bool に加え Entity・Vec3・浅いテーブル(コピー)。data.source / data.other に Entity を入れると受け手に source/other(数値 id)と sourceEntity/otherEntity(Entity)が届く。C++ 側の発火(engine.contact.* など)にも sourceEntity/otherEntity が付く",
     })));
     objects.push_back(O("save", "global ('.' で呼ぶ)。セーブスロット。置き場は配布=%LOCALAPPDATA%/<ゲーム名>/saves、"
                                 "エディタ=<プロジェクト>/.dx12/saves（本番のセーブを汚さない）", json::array({

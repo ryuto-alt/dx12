@@ -114,7 +114,13 @@ t.scale      -- Vec3
 | メソッド/プロパティ | 戻り値 | 説明 |
 |---|---|---|
 | `:isValid()` | bool | 有効なエンティティか |
+| `:getScript(name?)` | table \| nil | そのエンティティの Lua コンポーネントの `self`。`name` は `"Health"` / `"Health.lua"` / `"components/Health.lua"`（省略で付いているもの）。`OnStart` 前・無し・エラー中は nil |
+| `:send(name, ...)` | bool | 相手の `OnMessage(self, name, ...)` を、同じフレームの更新の最後に呼ぶ（キュー）。引数は number / string / bool / Entity / Vec3 / 浅いテーブル（コピー）。相手に Lua コンポーネントが無ければ false |
+| `:setParent(parent\|nil, keepWorld?)` | bool | 親を付け替える（`keepWorld` 既定 true = ワールドの位置・向き・大きさを保つ）。循環・Transform 無しは false |
+| `:getParent()` / `:children()` | Entity \| nil / Entity[] | 親 / 直接の子（ヒエラルキー順） |
+| `:destroy(delay?)` | — | `scene:remove(e)` と同じ後始末で破棄。`delay` 秒後も可（Play 停止で取り消し） |
 | `.name` | string | 名前（読み取り専用プロパティ） |
+| `.id` | int | 数値 ID（`events` の `source` / `other` と同じ値。`scene:entityById(id)` で Entity に戻せる） |
 | `.transform` | Transform | Transform 参照（読み書き） |
 | `:hasComponent(type)` | bool | コンポーネント有無。type: `"Transform"`,`"MeshRenderer"`,`"SkeletalAnimation"`,`"AnimatorController"`,`"FootIK"`,`"NodeAnimation"`,`"GridPlane"`,`"PointLight"`,`"DirectionalLight"`,`"SpotLight"`,`"Camera"`,`"AudioSource"`,`"Gimmick"`,`"ParticleEmitter"`,`"Trigger"`,`"CharacterController"`,`"UICanvas"`,`"UIRect"`,`"UIImage"`,`"UIText"`,`"UIButton"`,`"UISlider"`,`"UIToggle"`,`"UIScrollView"`,`"UILayout"`,`"UIAnimator"` |
 | `:playAnim(clipIndex, blendDuration)` | — | スケルタルアニメをクリップ番号で再生（クロスフェード） |
@@ -230,6 +236,9 @@ lamp.range = 12
 | `:isMeshAnimDone(e)` | bool | 単発（mode=1）の再生が終わったか |
 | `:gimmicks()` | table | Gimmick 付き全エンティティを配列で返す（要素: `{e,name,kind,period,phase,amplitude,threshold,solid,deadly}`） |
 | `:queryByTag(tag)` | table | タグ一致エンティティの**名前配列** |
+| `:findAll(nameOrTag)` | Entity[] | 名前が一致、またはタグを持つエンティティを**全部**（Entity の配列。無ければ空） |
+| `:entityById(id)` | Entity \| nil | 数値 id（`entity.id` / events の `source`）から Entity。世代つき: 削除されて id が再利用された別物は nil |
+| `:instantiate(prefabPath, pos?, rot?, cb?)` | int | プレハブ（`.prefab`、assets 相対）を生成。生成はフレーム境界なので要求番号を返し、生成後に `cb(entity)` が呼ばれる（失敗は `cb(nil, 理由)`）。`pos` / `rot` は Vec3 かテーブル |
 | `:queryInBox(minX, minZ, maxX, maxZ, tag?)` | table | XZ 矩形内のエンティティ名配列（RTS の矩形選択向け） |
 | `:sun()` | Light \| nil | 最初の `DirectionalLight`（＝太陽）。時間帯演出はこれを駆動する |
 | `:lightCount()` | table | `{point=, spot=, directional=, total=, maxTotal=1024, maxPerCluster=128}`。**上限に引っかかってないかの確認用**。クラスタードライティング(Forward+)なので点/スポットの個別上限は無く合計 1024 灯まで。ただし画面を割ったクラスタ 1 マスで評価できるのは 128 灯までで、密集して超えた所は黙って消える。**影が落ちるのは spot 4 / point 2 のまま** |
@@ -293,7 +302,7 @@ lamp.range = 12
 | `:setBGMRate(ratio)` | BGM 再生速度倍率（ピッチ連動、0.05〜2.0）。1=通常、0.5=半速+1oct下。スローモ演出用。playBGM で 1.0 に戻る |
 | `:setListener(x, y, z)` | 空間SFXのリスナー位置を上書き（プレイヤー中心の定位に）。毎フレーム呼ぶ想定。一度呼ぶとカメラ位置より優先 |
 | `:playSFX(path)` | 2D 効果音 |
-| `:playSpatial(path, x, y, z, minD, maxD, vol?, loop?)` | 3D 空間効果音 |
+| `:playSpatial(path, x, y, z, minD, maxD, vol?, loop?)` | 3D 空間効果音。**ID を返す**（`playSpatialId` と同じ値。受け取らない書き方は従来どおり） |
 | `:stopAllSFX()` | 全 SE 停止 |
 | `:playSFXId(path, loop?, vol?)` | **ID を返す** 2D 効果音。ループ音（環境音・機械の唸り）はこちらで鳴らす |
 | `:playSpatialId(path, x, y, z, minD, maxD, vol?, loop?)` | **ID を返す** 3D 空間効果音 |
@@ -377,10 +386,21 @@ hit.entity    -- 当たった相手の Entity（剛体・インスタンス群�
 |---|---|---|
 | `:on(name, fn)` | id(uint) | 購読。`fn(data)` の data はテーブル。**Play 中のみ有効。`OnStart()` 内で登録すること** |
 | `:off(id)` | — | 個別解除（`on` が返した id） |
-| `:emit(name, data?)` | — | 発火。data は `{key=val,...}`（num/str/bool） |
+| `:emit(name, data?)` | — | 発火（同期）。data は `{key=val,...}`。値は num / str / bool に加えて **Entity・Vec3・浅いテーブル**（1 段。コピーして渡すので受け手が書き換えても他に見えない）。`data.source` / `data.other` に Entity を入れると、受け手に `source` / `other`（数値 id）と `sourceEntity` / `otherEntity`（Entity。`:isValid()` で生死確認）が届く |
 | `:clear()` | — | 全購読解除（Play 開始時に自動 clear） |
 
-> Trigger の `EmitEvent` アクション（§8）も C++ からこの `emit` を呼ぶ。物理接触は `engine.contact.enter` / `engine.contact.exit` を Post する。
+> Trigger の `EmitEvent` アクション（§8）も C++ からこの `emit` を呼ぶ。物理接触は `engine.contact.enter` / `engine.contact.exit` を Post する（`source` / `other` と `sourceEntity` / `otherEntity` つき）。
+
+> **呼び方の統一**: `display` / `ui` / `fx` / `events` / `net` を含め、`nav` / `ai` / `save` / `hw` / `shader` / `post` / `ssao` / `taa` / `Sequence` / `time` / `task` / `Lighting` / `FX` / `vfx` / `uifx` / `Anim` / `Flick` などの**モジュールの関数は `mod.f(...)` でも `mod:f(...)` でも同じ結果**で呼べる（先頭が自分自身かどうかで判定）。`scene` / `input` / `camera` / `physics` / `audio` は従来どおりコロン（`:`）。
+
+### require / OnReload / OnMessage（モジュールとホットリロード）
+| 名前 | 説明 |
+|---|---|
+| `require(name)` | `assets/modules/` → `assets/lib/` → `assets/scripting.json` の `modulePaths` の順に探す。`.` も `/` も区切り（`"math.vec"` = `modules/math/vec.lua`、無ければ `.../vec/init.lua`）。1 度だけ実行して戻り値を覚える（`return` 無しは `true`）。グローバルは共有。循環・`..`・絶対パス・`\`・ドライブ指定はエラー。配布ゲームは `game.pak` から読む |
+| `function OnReload(self)` | 任意。状態を保つホットリロード（`"hotReload": "preserve"`）で、新しい版に定義があれば 1 回呼ばれる（`OnStart` は呼ばれない） |
+| `function OnMessage(self, name, ...)` | 任意。`entity:send(name, ...)` で届く |
+
+詳細（購読・タイマーの扱いなど）は [`SCRIPTING.md`](SCRIPTING.md) の「ホットリロード」「モジュール（require）」。
 
 ### nav（`nav`）— ナビメッシュ経路探索（v1.9.0+）
 シーンのメッシュをボクセル化して焼いた歩行面の上で、A* + ファネルの経路を引く。

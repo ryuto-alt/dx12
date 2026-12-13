@@ -10,6 +10,7 @@
 | 開始 | `function OnStart()`（引数なし） | `function OnStart(self)` |
 | 毎フレーム | `function OnUpdate(dt)`（`self` なし） | `function OnUpdate(self, dt)` |
 | 終了 | なし | `function OnDestroy(self)`（任意） |
+| 差し替え後 / メッセージ | なし | `function OnReload(self)` / `function OnMessage(self, name, ...)`（任意。下の「ホットリロード」「コンポーネントどうしのやり取り」） |
 | 購読・タイマー・タスクの所有者 | なし（Play 停止まで残る） | そのコンポーネント（削除・リロード・Play 停止で解除） |
 
 `game.lua` に `OnUpdate(self, dt)` と書くと `self` に dt が入り `dt` は nil になるので注意。
@@ -29,7 +30,8 @@
 | 経路 | `OnDestroy` | 購読・タイマー・タスクの解除 |
 |---|---|---|
 | `scene:remove(e)`、エディタ / MCP の削除（Undo / Redo を含む） | 呼ばれる（消す直前） | される |
-| コンポーネントのリロード・`.lua` の差し替え（ホットリロード含む） | 呼ばれる（旧 self） | される |
+| コンポーネントのリロード・`.lua` の差し替え（ホットリロード含む。`"hotReload": "restart"` と Inspector の Reload） | 呼ばれる（旧 self） | される |
+| 状態を保つホットリロード（`"hotReload": "preserve"`） | **呼ばれない**（`self` を引き継ぐので終わらない。代わりに `OnReload(self)`） | `OnReload` がある版は全解除 → `OnReload` で張り直す / 無い版は残る |
 | Play 停止 | 呼ばれる（全コンポーネントを 1 つの時間予算で） | される |
 | ランタイムのシーン切替（`goToScene`、Play 中の MCP `open_scene`） | 呼ばれる（旧シーンを消す前に全コンポーネント） | される |
 | registry の直接 destroy、Play 中の `LuaScript` の差し替え（Undo など） | **呼ばれない** | される |
@@ -402,7 +404,8 @@ ui:text(x, y, "HUD text", size, r, g, b, a)   -- 画面に文字（再生中の�
 |---|---|
 | `io.*`（`io.open` / `io.popen` / `io.lines` …） | `fs.read` / `fs.write` / `fs.exists` / `fs.list` |
 | `os.*`（`os.execute` / `os.getenv` / `os.remove` …） | なし（時間は `time.*`、乱数は `math.random`） |
-| `dofile` / `loadfile` / `require` / `package` | なし（共通処理はプレリュードか、コンポーネントに分ける） |
+| `dofile` / `loadfile` / `package` | なし（共通処理は `require` のモジュールか、コンポーネントに分ける） |
+| `require` | **プロジェクトの中だけ**の `require`（下の「モジュール（`require`）」）。標準の `require` ではない |
 | `debug.*` / `string.dump` | なし |
 | `load(chunk)` でバイトコードを読む | `load` は**テキストのチャンクだけ**（mode は `"t"` 固定。`"b"` を指定しても読めない） |
 
@@ -421,6 +424,102 @@ local memo = fs.read("saves/notes/memo.txt")                    -- "saves/" 始�
 - 書き込みは `saves/` の中だけ。assets へは書けない（配布ゲームの assets は game.pak の中で読み取り専用）。1 回 16MB まで。
 - ゲームの進行データは、まず `save.write` / `save.read`（セーブスロット）を使う。`fs` は「テキストを置く・読む」だけの薄い API。
 - MCP の `eval_lua` もコンソールの Lua 入力欄も、同じサンドボックスで動く。
+
+### セーブ（`save`）の戻り値
+
+`save.*` は `.` でも `:` でも呼べる。**`save.read` だけ戻り値が成功と失敗で違う**ので注意:
+
+```lua
+local data, info = save.read(1)          -- 成功: data = 保存した値、info = { slot=, savedAt=, meta=, ... }
+if not data then
+  -- 失敗: nil, err(文字列), info。info.status が "missing"（スロットが無い）/ "bad_json"（壊れている）
+  local _, err, failInfo = save.read(1)
+  log("読めない:", err, failInfo and failInfo.status)
+end
+```
+`save.write(slot, data, opts?)` は `true` か `false, err`。`save.list()` は全スロットの要約の配列。
+
+### モジュール（`require`）
+
+共通の処理は `assets/modules/` か `assets/lib/` に `.lua` として置き、`require` で読む。
+
+```lua
+-- assets/modules/util.lua
+local M = {}
+function M.clamp(x, lo, hi) return math.max(lo, math.min(hi, x)) end
+return M
+
+-- components/Player.lua
+local util = require("util")            -- modules/util.lua（無ければ lib/util.lua）
+local v    = require("math.vec")        -- '.' も '/' も区切り: modules/math/vec.lua（無ければ modules/math/vec/init.lua）
+```
+- **探す順**: `assets/modules/` → `assets/lib/` → `assets/scripting.json` の `"modulePaths"`（例 `["shared/"]`）に書いた追加フォルダ。
+- **プロジェクトの外へは出られない**: `..`・絶対パス・`\`・ドライブ指定（`C:`）・空の要素・シンボリックリンクはエラー。配布ゲームは `game.pak` の中から読む。
+- **1 回だけ実行**して戻り値を覚える（`return` が無ければ `true`）。同じ名前は何度 `require` しても同じ値。失敗（構文・実行時エラー）は覚えないので、直して保存すれば次の `require` で読み直される。
+- **グローバルは全コンポーネントと共有**（モジュールごとの隔離はしない）。状態を持たせたいときは、モジュールのテーブルに入れるか `self` に置く。
+- **循環** `require` はエラー（`modules/a.lua -> modules/b.lua -> modules/a.lua` と経路が出る）。
+- エラーの位置は `modules/util.lua:7:`（チャンク名 = assets からのパス）。
+- **モジュールを書き換えて保存**すると、それを `require` しているコンポーネント（別のモジュール経由も含む）が自動でリロードされる（下のホットリロードの設定に従う）。`game.lua` が読んだものはキャッシュだけ捨てられ、`game.lua` は再実行されない。
+
+### ホットリロード（Play 中に `.lua` を直す）
+
+`assets/scripting.json` で、保存したときの挙動を選ぶ。
+
+```json
+{ "hotReload": "preserve", "modulePaths": ["shared/"] }
+```
+| 設定 | 挙動 |
+|---|---|
+| `"restart"`（**既存プロジェクトの既定**。ファイルが無い・書いていない） | 従来どおり。`OnDestroy` → `self` を捨てて作り直し → `OnStart` からやり直す |
+| `"preserve"`（**新規プロジェクトの既定**。新規作成時にこのファイルが作られる） | **`self` を残したまま、関数だけ差し替える**。`OnStart` は呼ばない。新しい版に `OnReload(self)` があれば 1 回呼ぶ |
+
+`preserve` のとき:
+- 実行時に変わった `self.hp` などの値はそのまま残る。宣言した `properties` は差分だけ反映（追加は既定値・消したものは除去・型が変わったものは既定値）。
+- **構文エラー・実行時エラー**のときは**古い版がそのまま動き続け**、エラーだけ記録される（Inspector・ログ。ファイル名つき）。直して保存すれば適用される。
+- ファイルの一番上の `local x = 0` のような**ローカル変数の値は引き継がれない**。残したい状態は `self` に書く。
+- **購読・タイマー・タスク（`events:on` / `time.every` / `time.after` / `task.spawn`）の扱い**:
+  `OnStart` で張ったものは**古い版の関数を握ったまま**なので、そのままだと「保存したのに効かない」ことになる。そこで:
+
+  | 新しい版 | 購読・タイマー・タスク |
+  |---|---|
+  | `OnReload(self)` が**ある** | **全部解除**してから `OnReload` を呼ぶ。張り直しは `OnReload` に書く（`OnStart` と同じ内容でよい） |
+  | `OnReload` が**無い** | そのまま残る（古い版のコードで動き続ける）。`OnUpdate` など毎回引き直す関数だけ新しくなる |
+
+  ```lua
+  function OnStart(self)
+    self.hp = 100
+    self:bind()                      -- 張る処理は 1 つの関数にまとめる
+  end
+  function OnReload(self) self:bind() end   -- 保存のたびに張り直し（古い購読は自動で外れている）
+  ```
+  ファイルの一番上（関数の外）で `events:on` などを呼ぶのは避ける（保存のたびに実行される。`preserve` では二重にならないよう取り消されるが、そのコンポーネントの購読にはならない）。
+- `game.lua` の保存は今までどおり Play のやり直しが要る。「`OnDestroy` を呼んで全部作り直す」Inspector の Reload ボタンは、どちらの設定でも従来どおり（`self` ごと作り直す）。
+- `OnStart` が終わっていない・エラーで止まっているコンポーネントは、引き継ぐ状態が無いので設定に関わらず作り直す。
+
+### コンポーネントどうしのやり取り（`getScript` / `send` / events の型）
+
+```lua
+-- 別のコンポーネントの状態を読む（self テーブルがそのまま返る）
+local h = scene:findEntity("Enemy"):getScript("Health")    -- "Health" / "Health.lua" / "components/Health.lua"
+if h then h.hp = h.hp - 10 end
+
+-- メッセージを送る: 相手の OnMessage が、同じフレームの更新の最後に呼ばれる
+scene:findEntity("Enemy"):send("damage", 25, { source = self.name })
+-- 受け側（Health.lua）
+function OnMessage(self, name, amount, info)
+  if name == "damage" then self.hp = self.hp - amount end
+end
+
+-- events: Entity と浅いテーブルを渡せる（数値 id の比較が要らない）
+events:emit("hit", { source = self_entity, damage = 5, pos = Vec3.new(1, 2, 3), tags = { "fire", "crit" } })
+events:on("hit", function(d)
+  if d.sourceEntity:isValid() then log(d.sourceEntity.name, d.damage) end   -- source（数値 id）も従来どおり届く
+end)
+local e = scene:entityById(some_id)   -- 数値 id から Entity。削除済みは nil
+```
+- `send` の引数と `emit` の `data` の値は number / string / bool / Entity / Vec3 / 浅いテーブル（1 段）。テーブルは**コピー**して渡す（受け手が書き換えても他に見えない）。入れ子のテーブル・関数・userdata は警告して落とす。
+- 物理接触など C++ が出すイベント（`engine.contact.*`）にも `sourceEntity` / `otherEntity` が付く。
+- 親子・破棄・検索・プレハブ: `e:setParent(p)` / `e:getParent()` / `e:children()` / `e:destroy(delay?)` / `scene:findAll(名前またはタグ)` / `scene:instantiate("prefabs/enemy.prefab", pos, rot, function(e) ... end)`（生成はフレーム境界。コールバックで受ける）。
 
 ### 実行時間の上限（無限ループで固まらない）
 

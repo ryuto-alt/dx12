@@ -182,6 +182,20 @@ std::set<std::string> ScanImpl(const std::vector<std::string>& files, std::set<s
                 std::smatch v;
                 if (std::regex_search(cpp, v, reVar)) varToTable[v[1].str()] = t;
             }
+            // `sol::table v2 = taa.create_named("v2");` … 入れ子のテーブル（taa.v2）。親が分かっていれば "taa.v2" として数える
+            {
+                static const std::regex reSub(R"re((\w+)\s*=\s*(\w+)\.create_named\(\s*"(\w+)"\s*\))re");
+                std::smatch s;
+                if (std::regex_search(cpp, s, reSub))
+                {
+                    const auto parent = varToTable.find(s[2].str());
+                    if (parent != varToTable.end())
+                    {
+                        AddEntry(out, parent->second, s[3].str());
+                        varToTable[s[1].str()] = parent->second + "." + s[3].str();
+                    }
+                }
+            }
             for (auto it = std::sregex_iterator(cpp.begin(), cpp.end(), reSetFn);
                  it != std::sregex_iterator(); ++it)
             {
@@ -264,6 +278,10 @@ std::set<std::string> ScanDefs(const std::vector<std::string>& files)
             pendingType.clear();
         }
     }
+
+    // ローカルの型（`local TaaV2Api = {}`）が実体では入れ子のテーブルになっているもの。型名 → 実体の経路。
+    // ★taa.v2 を型検査の対象にするための表（L1 では走査から漏れていた）。
+    classGlobal["TaaV2Api"] = "taa.v2";
 
     std::set<std::string> out;
     for (const auto& r : raws)

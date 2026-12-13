@@ -128,6 +128,17 @@ void Project::CreateDefaultStructure(const ProjectInfo& info)
         }
     }
 
+    // Lua の設定（assets/scripting.json）。新規プロジェクトはホットリロードで状態を保つ（preserve）。
+    // ★ファイルが無い既存プロジェクトは従来どおり作り直す（restart）。既にあれば上書きしない。
+    {
+        const fs::path sj = assets / "scripting.json";
+        if (!fs::exists(sj, ec))
+        {
+            const auto wr = atomicfile::WriteFile(sj, "{\n  \"hotReload\": \"preserve\"\n}\n");
+            if (!wr) Logger::Warn("scripting.json の書き出しに失敗しました: {}", wr.error);
+        }
+    }
+
     // 新規作成フォームで選んだ描画設定。エンジンが読む settings.json（プロジェクトルート直下。数値だけの JSON）へ書く。
     // 選ばなかった項目は書かない＝エンジンの既定のまま。
     {
