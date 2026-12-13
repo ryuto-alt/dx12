@@ -28,7 +28,10 @@ export type ErrorCodeName =
   | "E_JOB_NOT_FOUND" | "E_JOB_NOT_FINISHED" | "E_JOB_NOT_OWNER" | "E_JOB_TOOL_MISSING" | "E_JOB_DISABLED" | "E_JOB_FAILED" | "E_JOB_TIMEOUT" | "E_JOB_INTERRUPTED" | "E_JOB_RUNNER_LOST"
   | "E_IDEMPOTENCY_CONFLICT" | "E_IDEMPOTENCY_IN_FLIGHT"
   // 旧数値コード 1 / 2 を細分化できなかったときの受け皿(エンジンが具体名を付けなかった古い経路)。
-  | "E_NOT_FOUND" | "E_INVALID_PARAM";
+  | "E_NOT_FOUND" | "E_INVALID_PARAM"
+  // Git / GitHub(M-2。fix が「そのまま撃ち直せる次の一手」。人に頼む必要があるものは fix が dx12_editor_notify)
+  | "E_DIRTY_TREE" | "E_NON_FAST_FORWARD" | "E_LARGE_FILE" | "E_AUTH" | "E_SCENE_CONFLICT" | "E_NO_REMOTE" | "E_NOT_REPO"
+  | "E_GIT_TIMEOUT" | "E_GIT_BUSY" | "E_LOCKED" | "E_GH_NOT_LOGGED_IN" | "E_GH_OLD" | "E_GIT_FAILED";
 
 export type Fix = {
   /** dx12_call の name にそのまま渡せる名前(旧ツール名 or エンジン method 名)。 */
@@ -140,6 +143,19 @@ export const ERROR_CODES: Record<ErrorCodeName, { legacy: number | null; retryab
   E_IDEMPOTENCY_IN_FLIGHT: { legacy: 9, retryable: true, meaning: "同じ冪等キーの処理がまだ進行中(少し待って再送する。完了していれば前回の結果が返る)" },
   E_NOT_FOUND: { legacy: 1, retryable: false, meaning: "対象が無い(種類を特定できなかった旧経路)" },
   E_INVALID_PARAM: { legacy: 2, retryable: false, meaning: "引数不正(種類を特定できなかった旧経路)" },
+  E_DIRTY_TREE: { legacy: 3, retryable: false, meaning: "未コミットの変更が、この Git 操作で上書きされる(先に dx12_git_stash_push か dx12_git_commit)" },
+  E_NON_FAST_FORWARD: { legacy: 3, retryable: false, meaning: "リモートが先に進んでいて push できない(先に dx12_git_pull。force push はしない)" },
+  E_LARGE_FILE: { legacy: 3, retryable: false, meaning: "LFS の対象外で 100MB 以上のファイルがある(GitHub が受け付けない。dx12_git_lfs_track か .gitignore。details.files に一覧)" },
+  E_AUTH: { legacy: 3, retryable: false, meaning: "リモートの認証に失敗(未ログイン・権限なし)。ログインは人が Git 窓で行う(fix は dx12_editor_notify)" },
+  E_SCENE_CONFLICT: { legacy: 3, retryable: false, meaning: "シーンの競合が残っている、またはエディタにシーン変更の確認が出ている(dx12_git_scene_conflicts / 人の選択待ち)" },
+  E_NO_REMOTE: { legacy: 1, retryable: false, meaning: "origin が無い・追跡先が無い・GitHub のリモートが無い(設定は人が Git 窓で行う)" },
+  E_NOT_REPO: { legacy: 1, retryable: false, meaning: "プロジェクトのフォルダが git リポジトリでない(初期化は人が Git 窓で行う)" },
+  E_GIT_TIMEOUT: { legacy: 3, retryable: true, meaning: "git が時間内に終わらず止めた(dx12_git_status で状態を確かめてから撃ち直す)" },
+  E_GIT_BUSY: { legacy: 3, retryable: true, meaning: "別の Git 操作（Git 窓 / 別の MCP 操作）が実行中、または index.lock がある(dx12_git_op_status で待つ)" },
+  E_LOCKED: { legacy: 3, retryable: false, meaning: "LFS のファイルロックを他の人が持っている(奪わない。dx12_git_lfs_locks で持ち主を確かめ、人に頼む)" },
+  E_GH_NOT_LOGGED_IN: { legacy: 3, retryable: false, meaning: "GitHub CLI(gh)が未ログイン(ログインは人が Git 窓で行う。トークンは AI が扱わない)" },
+  E_GH_OLD: { legacy: 10, retryable: false, meaning: "GitHub CLI(gh)が無い、または古い(人がインストール・更新する)" },
+  E_GIT_FAILED: { legacy: 7, retryable: false, meaning: "git が失敗した(原因を分類できなかった。message の git の出力を読む)" },
 };
 
 /** 数値の旧コード → 文字列コードの既定(メッセージで細分化できないとき)。 */

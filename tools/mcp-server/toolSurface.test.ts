@@ -210,7 +210,7 @@ console.log("[6] effect の分類(M3 で見直した点)");
   check("look_at = write_scene(rotation を書く。同梱マニフェスト = エンジンの表を修正済み)", eff("dx12_look_at") === "write_scene", eff("dx12_look_at"));
   check("screenshot_from / focus_and_screenshot / camera_path = write_setting(エディタカメラを動かして撮るだけ)", ["dx12_screenshot_from", "dx12_focus_and_screenshot", "dx12_camera_path"].every((n) => eff(n) === "write_setting"), ["dx12_screenshot_from", "dx12_focus_and_screenshot", "dx12_camera_path"].map(eff));
   check("vfx_preview / sequence_preview = runtime", eff("dx12_vfx_preview") === "runtime" && eff("dx12_sequence_preview") === "runtime");
-  check("guarded は 11 本(git 書き込み系 7 + eval_lua + delete_asset + build_game + net_launch_test_client)", shell.catalog.docs.filter((d) => d.tier === "legacy" && d.effectClass === "guarded").length === 11, shell.catalog.docs.filter((d) => d.effectClass === "guarded").map((d) => d.id));
+  check("guarded(旧ツール)は 10 本(git 書き込み系 6 + eval_lua + delete_asset + build_game + net_launch_test_client)", shell.catalog.docs.filter((d) => d.tier === "legacy" && d.effectClass === "guarded").length === 10, shell.catalog.docs.filter((d) => d.effectClass === "guarded").map((d) => d.id));
   check("git_status / git_branches は read", eff("dx12_git_status") === "read" && eff("dx12_git_branches") === "read");
   const { CONDITIONAL_WRITE } = await import("./catalog.ts");
   check("validate_layout は fix:'safe' / 'all' のときだけ書く(dryRun で実行しない条件)", CONDITIONAL_WRITE.dx12_validate_layout({ fix: "safe" }) && CONDITIONAL_WRITE.dx12_validate_layout({ fix: "all" }) && !CONDITIONAL_WRITE.dx12_validate_layout({}) && !CONDITIONAL_WRITE.dx12_validate_layout({ fix: "none" }));

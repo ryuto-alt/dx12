@@ -109,8 +109,13 @@ export type ToolEntry = {
 // ── 副作用の分類(TS 側の補助。エンジンのマニフェストに同名 method があればそちらが優先) ───────────
 export const GUARDED_NAMES = new Set([
   "dx12_eval_lua", "dx12_delete_asset", "dx12_build_game", "dx12_net_launch_test_client",
+  // Git / GitHub（M-1）: git_fetch は取得するだけで作業ツリーを変えない＝write_file（guarded から外した）
   "dx12_git_checkout", "dx12_git_merge", "dx12_git_merge_abort", "dx12_git_commit",
-  "dx12_git_push", "dx12_git_pull", "dx12_git_fetch",
+  "dx12_git_push", "dx12_git_pull",
+  "dx12_git_discard", "dx12_git_restore_file", "dx12_git_revert", "dx12_git_stash_apply", "dx12_git_stash_drop",
+  "dx12_git_checkpoint_restore", "dx12_git_scene_resolve", "dx12_git_branch_delete", "dx12_git_lfs_unlock",
+  "dx12_gh_pr_create", "dx12_gh_pr_checkout", "dx12_gh_pr_merge", "dx12_gh_pr_comment",
+  "dx12_gh_issue_create", "dx12_gh_issue_comment", "dx12_gh_issue_close", "dx12_gh_run_rerun", "dx12_gh_release_create",
 ]);
 /**
  * エンジンの method ではないが、任意の Lua を走らせるので guarded と同じ扱いにする合成ツール(toolset/luaStep.ts)。
@@ -129,12 +134,17 @@ const RUNTIME_NAMES = new Set([
   "dx12_engine_launch", "dx12_engine_stop", "dx12_engine_attach", "dx12_engine_refresh", "dx12_engine_use",
   // ジョブ: プロセス・エンジンを動かす / 止める(status・list・result・logs は readOnlyHint で read)。
   "dx12_job_start", "dx12_job_cancel",
+  // 実行中の Git 操作を止める（ファイルは書かない）
+  "dx12_git_op_cancel",
 ]);
 const WRITE_FILE_NAMES = new Set([
   "dx12_create_lua_component", "dx12_create_shader", "dx12_import_asset", "dx12_move_asset",
   "dx12_save_scene", "dx12_scene_write", "dx12_blender_ensure", "dx12_blender_export",
   "dx12_blender_material", "dx12_blender_polish", "dx12_install_font", "dx12_decal_apply",
   "dx12_sequence_author", "dx12_record_playtest", "dx12_reload_assets", "dx12_brief", "dx12_jev_ask",
+  // Git（M-1）: 履歴・ステージ・保存点・LFS など、プロジェクトのファイルや .git を書くだけで、シーンのデータも作業ツリーのファイルも変えない軽い書き込み
+  "dx12_git_fetch", "dx12_git_stage", "dx12_git_unstage", "dx12_git_stash_push", "dx12_git_checkpoint_create",
+  "dx12_git_lfs_track", "dx12_git_lfs_lock", "dx12_git_branch_create",
 ]);
 // M3 で見直し: screenshot_from / focus_and_screenshot / camera_path はエディタカメラを動かして撮る(シーンのデータは書かない)ので
 // write_scene(=Undo に積まれる)ではなく write_setting。
@@ -283,7 +293,7 @@ export function inferEffect(name: string, annotations: Record<string, unknown> |
 
 // ── カテゴリ(マニフェストに category が無い/オフライン時の代役。規則 + 例外) ─────────────────────
 const CATEGORY_RULES: [RegExp, string][] = [
-  [/^(engine_)/, "fleet"], [/^(git_)/, "git"], [/^(net_)/, "net"], [/^(imgui_)/, "editor_ui"],
+  [/^(engine_)/, "fleet"], [/^(git_|gh_)/, "git"], [/^(net_)/, "net"], [/^(imgui_)/, "editor_ui"],
   [/^(terrain_|sculpt_)/, "terrain"], [/^(navmesh_|check_reachable|brain_state)/, "navmesh"],
   [/^(vfx_|.*particle_layer)/, "vfx"], [/^(look_|apply_lighting_preset|list_lights|set_sun)/, "lighting"],
   [/^(decal_)/, "decal"], [/^(sequence(_|$))/, "sequence"], [/^(blender_|model_brief|asset_gap)/, "blender"],

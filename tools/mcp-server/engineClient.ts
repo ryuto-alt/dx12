@@ -52,8 +52,7 @@ for (const m of [
   "list_lights", "set_sun", "apply_lighting_preset",
   // Git / GitHub(同期)。status / branches は数百 ms 以内に返る。
   // ★commit / checkout / merge / push / pull / fetch は重くなりうるので、下で個別に長いタイムアウトを張り直す（後の代入が勝つ）。
-  "git_status", "git_branches", "git_checkout", "git_merge", "git_merge_abort",
-  "git_commit", "git_fetch",
+  "git_status", "git_branches",
 ]) TIMEOUT_BY_METHOD[m] = 8000;
 // 地形の一発生成 / 浸食は解像度 512 だと数十万セルを何周もするので長め。
 TIMEOUT_BY_METHOD["terrain_generate"] = 30000;
@@ -64,14 +63,24 @@ TIMEOUT_BY_METHOD["terrain_autopaint"] = 30000;
 TIMEOUT_BY_METHOD["terrain_set_layers"] = 30000;
 // render_debug は最大 120 フレーム描いてからスクショを撮る遅延応答(重い可視化だと 1 フレームが伸びる)。
 TIMEOUT_BY_METHOD["render_debug"] = 60000;
-// push / pull / fetch はネットワーク越し。エンジン側は 180 秒（180000ms）で git を打ち切って結果を返すので、
-// それより先に切らないよう少し余裕（+20 秒）を持たせる。
-TIMEOUT_BY_METHOD["git_push"]  = 200000;
-TIMEOUT_BY_METHOD["git_pull"]  = 200000;
-TIMEOUT_BY_METHOD["git_fetch"] = 200000;
-// commit / checkout / merge / merge_abort は作業ツリーを書き換える。エンジン側は最大 10 分（600000ms）まで待つので、
-// それに +20 秒の余裕。
-for (const m of ["git_commit", "git_checkout", "git_merge", "git_merge_abort"]) TIMEOUT_BY_METHOD[m] = 620000;
+// Git / GitHub（M-4）: エンジンは長い操作を Git ワーカーで走らせ、終わったときに遅延応答を返す（メインスレッドは止まらない）。
+// ネットワーク操作（push / pull / fetch / checkout / merge / commit / PR 作成 / リリース作成 / PR チェックアウト）は
+// 時間制限なしで走り、止めるのは git_op_cancel。TS 側だけ先に切らないよう 11 分 40 秒（700 秒）を張る。
+// 切れても処理はエンジンで続くので、結果は git_op_status で読む。background:true は即時に返る。
+for (const m of [
+  "git_push", "git_pull", "git_fetch", "git_commit", "git_checkout", "git_merge", "git_merge_abort",
+  "gh_pr_create", "gh_pr_checkout", "gh_release_create", "git_checkpoint_restore", "git_revert", "git_discard", "git_stash_apply", "git_stash_push",
+]) TIMEOUT_BY_METHOD[m] = 700000;
+// ローカルの読み取り・軽い書き込み（ワーカー経由でも数秒）
+for (const m of [
+  "git_log", "git_stash_list", "git_checkpoint_list", "git_lfs_status", "git_op_status", "git_op_cancel", "git_stage", "git_unstage",
+  "git_stash_drop", "git_restore_file", "git_branch_create", "git_branch_delete", "git_scene_resolve", "git_checkpoint_create",
+]) TIMEOUT_BY_METHOD[m] = 60000;
+// 差分・提案・予報・競合の読み取り・LFS は数十秒かかりうる（大きいシーンの意味差分・merge-tree）
+for (const m of ["git_diff", "git_commit_suggest", "git_conflict_forecast", "git_scene_conflicts", "git_lfs_track", "git_lfs_locks", "git_lfs_lock", "git_lfs_unlock"]) TIMEOUT_BY_METHOD[m] = 180000;
+// gh は通信する。読み取りは 1 分、書き込みは 2 分
+for (const m of ["gh_account", "gh_pr_list", "gh_pr_view", "gh_issue_list", "gh_run_list", "gh_run_log", "gh_release_list"]) TIMEOUT_BY_METHOD[m] = 120000;
+for (const m of ["gh_pr_merge", "gh_pr_comment", "gh_issue_create", "gh_issue_comment", "gh_issue_close", "gh_run_rerun"]) TIMEOUT_BY_METHOD[m] = 180000;
 // ★screenshot / screenshot_final は【遅延同期】。
 //   - screenshot_final は素で 1 フレーム待つ(ImGui を描く前にバックバッファをコピーする)。
 //   - deterministic:true だと履歴を捨ててから settleFrames(最大 240)ぶん回してから撮る。
