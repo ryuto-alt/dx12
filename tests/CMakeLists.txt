@@ -2109,6 +2109,22 @@ if(TARGET ProjectLib)
         target_compile_definitions(GitServiceTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME GitServiceTests COMMAND GitServiceTests)
+
+    # Git 段階 2（画面側）: 純関数（退避の識別・.gitattributes・merge.driver・破棄の退避先・印）と、本物の git での操作の結合テスト。
+    add_executable(GitOpsLogicTests git_ops_logic_test.cpp)
+    target_link_libraries(GitOpsLogicTests PRIVATE ProjectLib)
+    add_executable(GitOpsTests git_ops_test.cpp)
+    target_link_libraries(GitOpsTests PRIVATE ProjectLib)
+    target_include_directories(GitOpsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        foreach(_t GitOpsLogicTests GitOpsTests)
+            target_compile_options(${_t} PRIVATE ${DX12_COMPILE_OPTIONS})
+            target_compile_definitions(${_t} PRIVATE ${DX12_COMPILE_DEFS})
+        endforeach()
+    endif()
+    add_test(NAME GitOpsLogicTests COMMAND GitOpsLogicTests)
+    add_test(NAME GitOpsTests COMMAND GitOpsTests)
+    set_tests_properties(GitOpsTests PROPERTIES TIMEOUT 300)
 endif()
 
 # ENet ループバック疎通テスト（同一プロセス内でサーバー/クライアントを立てて往復確認）。
