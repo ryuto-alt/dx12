@@ -2709,6 +2709,19 @@ if(TARGET Scripting)
         target_compile_definitions(LuaJsonTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME LuaJsonTests COMMAND LuaJsonTests)
+
+    # Lua のサンドボックス（io / os / dofile / load(バイトコード) などを使えなくする・fs.* が外へ出ない）と
+    # 実行時間の上限（while true do end が止まる）。Lua / sol2 だけに依存するので直接ビルドする。
+    add_executable(LuaSandboxTests lua_sandbox_test.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptSandbox.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptBudget.cpp)
+    target_include_directories(LuaSandboxTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
+    target_link_libraries(LuaSandboxTests PRIVATE ${LUA_LIBRARIES} sol2::sol2)
+    if(MSVC)
+        target_compile_options(LuaSandboxTests PRIVATE ${DX12_COMPILE_OPTIONS} /bigobj)
+        target_compile_definitions(LuaSandboxTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME LuaSandboxTests COMMAND LuaSandboxTests)
 endif()
 
 # ============================================================================

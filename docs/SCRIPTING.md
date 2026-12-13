@@ -352,6 +352,45 @@ ui:text(x, y, "HUD text", size, r, g, b, a)   -- 画面に文字（再生中の�
 下部の入力欄からは Lua を1行その場で実行できる（`scene`/`fx`/`camera` などそのまま使える簡易コンソール）。
 入力中は**予測変換**が出る: `time.` や `scene:fi` まで打つと候補がポップアップし、Tab で確定・↑↓ で選択・クリックで挿入できる（候補は実際の Lua 環境から動的に列挙されるので自作のグローバルも出る）。
 
+### 使えない Lua 関数と、代わりの `fs`（ファイル）
+
+スクリプトから OS のコマンドを動かされたり、プロジェクトの外のファイルを読み書きされたりしないよう、
+次のものは**使えない**（呼ぶと「nil を呼んだ」エラー）。
+
+| 使えない | 代わり |
+|---|---|
+| `io.*`（`io.open` / `io.popen` / `io.lines` …） | `fs.read` / `fs.write` / `fs.exists` / `fs.list` |
+| `os.*`（`os.execute` / `os.getenv` / `os.remove` …） | なし（時間は `time.*`、乱数は `math.random`） |
+| `dofile` / `loadfile` / `require` / `package` | なし（共通処理はプレリュードか、コンポーネントに分ける） |
+| `debug.*` / `string.dump` | なし |
+| `load(chunk)` でバイトコードを読む | `load` は**テキストのチャンクだけ**（mode は `"t"` 固定。`"b"` を指定しても読めない） |
+
+```lua
+-- 読む: assets 相対のパス（配布ゲームでは game.pak の中を読む）
+local text = fs.read("kart/track.txt")          -- 文字列。無ければ nil, エラー文
+if fs.exists("bgm/1.mid") then ... end
+for _, name in ipairs(fs.list("bgm")) do ... end   -- フォルダは末尾が "/"。assets の一覧は開発中のみ（配布ゲームでは空）
+
+-- 書く: "saves/" の中だけ（セーブ置き場。配布 = %LOCALAPPDATA%/<ゲーム名>/saves、エディタ = <プロジェクト>/.dx12/saves）
+local ok, err = fs.write("saves/notes/memo.txt", "こんにちは")   -- true / false, エラー文
+local memo = fs.read("saves/notes/memo.txt")                    -- "saves/" 始まりはセーブ置き場から読む
+```
+- パスは `/` 区切りの相対パス。**絶対パス・`..`・ドライブ指定（`C:`）・`\`・制御文字・予約名（`con` など）は拒否**し、
+  シンボリックリンク / ジャンクションでプロジェクトの外へ出る指定も拒否する（`nil, エラー文` / `false, エラー文` が返る。例外にはならない）。
+- 書き込みは `saves/` の中だけ。assets へは書けない（配布ゲームの assets は game.pak の中で読み取り専用）。1 回 16MB まで。
+- ゲームの進行データは、まず `save.write` / `save.read`（セーブスロット）を使う。`fs` は「テキストを置く・読む」だけの薄い API。
+- MCP の `eval_lua` もコンソールの Lua 入力欄も、同じサンドボックスで動く。
+
+### 実行時間の上限（無限ループで固まらない）
+
+`OnStart` / `OnUpdate` / イベント・RPC のハンドラ / コルーチン（`task.spawn`・`time.after`）/ `eval_lua` は、
+**1 回の呼び出しが約 3 秒を超えると中断**される（`while true do end` など）。
+
+- コンソールに「スクリプトが長時間戻らないため止めました: ファイル名」が出る。
+- コンポーネントの `OnUpdate` / `OnStart` が超えたら、そのスクリプトだけがエラー状態になり止まる（Inspector の再読込で復帰）。
+  `game.lua` の `OnUpdate` が超えたら、その `OnUpdate` を止める。`task` / `time.after` が超えたら、実行中のタスクとタイマーを全部止める。
+- 待ちたいときは `wait(sec)` / `waitFrames(n)`（コルーチン）を使う。重い処理は数フレームに分ける。
+
 ### 物理ハードウェア（hw）— Arduino / ESP32 を入力・出力に
 USB でつないだボードのボタン・ダイヤル・センサーを読み、LED・振動を動かす。設定は `assets/hardware.json`（`docs/HARDWARE.md`）。配布ゲームでも動く。
 ```lua

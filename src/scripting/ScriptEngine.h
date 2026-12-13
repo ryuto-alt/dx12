@@ -258,6 +258,9 @@ public:
 
 private:
     void RegisterBindings();
+    // fs.* の読み取り用: assets 相対の rel が、シンボリックリンク等で assets の外へ出ないか
+    //（配布ゲームは pak の中なので常に true）。
+    bool AssetPathStaysInside(const std::string& rel) const;
     void RegisterHardwareBindings();   // hw グローバル（hw.device / hw.list）
     // actions の述語: 実キーは InputSystem、擬似キー（kHwKeyBase 以上）はハードウェアへ回す
     bool ActionKeyDown(int key) const;
@@ -310,6 +313,7 @@ private:
     ShaderParamTweens m_shaderTweens;
     std::string  m_assetsDir;
     std::string  m_lastError;
+    std::string  m_globalScriptPath;   // LoadScript で読んだ game.lua のパス（実行時間の上限で止めたときの表示用）
 
     // time API の状態（Lua グローバル time.*）。Play 開始でリセット。
     // m_timeScale はスクリプトに渡る dt 自体を倍率する(0=ポーズ、0.5=スローモ)。

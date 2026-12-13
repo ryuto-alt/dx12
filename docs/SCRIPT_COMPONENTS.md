@@ -53,7 +53,13 @@ end
 | `self.enabled`   | この LuaScript が有効か |
 | `self.<prop>`    | 宣言した各プロパティの値 |
 
-グローバル API（`scene` / `input` / `camera` / `audio` / `physics` / `fx` / `vfx` / `ui` / `KEY_*` …）は従来どおり全スクリプトから使える。
+グローバル API（`scene` / `input` / `camera` / `audio` / `physics` / `fx` / `vfx` / `ui` / `fs` / `KEY_*` …）は従来どおり全スクリプトから使える。
+
+**使えない関数**: `io.*` / `os.*` / `dofile` / `loadfile` / `require` / `package` / `debug.*` / `string.dump`、
+バイトコードの `load`（テキストのチャンクだけ読める）。ファイルの読み書きは代わりに **`fs.read(rel)` / `fs.write("saves/…", text)` /
+`fs.exists(rel)` / `fs.list(rel)`**（読み取りは assets 相対、書き込みは `saves/` の中だけ。詳細は
+[`SCRIPTING.md`](SCRIPTING.md) の「使えない Lua 関数と、代わりの fs」）。
+また、1 回の `OnStart` / `OnUpdate` が約 3 秒を超えると「スクリプトが長時間戻らないため止めました」で中断し、そのコンポーネントはエラー状態になって止まる。
 
 ### 貼り方
 - **人間**: AssetBrowser から `.lua` を Hierarchy の行か Inspector パネルへドロップ → Inspector の「Lua Script > プロパティ」で調整。

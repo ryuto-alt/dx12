@@ -1684,3 +1684,34 @@ properties = nil
 ---@field transform Transform 自分の Transform
 ---@field enabled boolean この LuaScript が有効か
 ---@field [string] any properties で宣言した値・自分で持たせた状態
+
+-- ============================================================
+-- fs: プロジェクトの中だけのファイル API（io / os / dofile / loadfile / require は使えない）
+-- ============================================================
+
+---プロジェクトの中だけのファイル読み書き。rel は '/' 区切りの相対パス
+---（絶対パス・'..'・ドライブ指定・'\'・制御文字は拒否）。書き込みは "saves/" の中だけ。
+---@class FsApi
+fs = {}
+
+---assets 相対（配布ゲームでは game.pak の中）または "saves/..."（セーブ置き場）から読む。
+---@param rel string
+---@return string|nil text 読めなければ nil
+---@return string|nil err
+function fs.read(rel) end
+
+---"saves/..." の中にだけ書ける（assets へは書けない。1 回 16MB まで）。
+---@param rel string
+---@param text string
+---@return boolean ok
+---@return string|nil err
+function fs.write(rel, text) end
+
+---@param rel string
+---@return boolean
+function fs.exists(rel) end
+
+---名前の一覧（フォルダは末尾 '/'）。assets の一覧は開発中のみ（配布ゲームでは空）。
+---@param rel string|nil
+---@return string[]
+function fs.list(rel) end

@@ -32,6 +32,8 @@ static_assert(SOL_IS_ON(SOL_SAFE_FUNCTION_CALLS), "sol2 の安全チェックが
 #include "audio/AudioSystem.h"
 #include "scripting/ScriptAudioBindings.h"
 #include "scripting/ScriptSaveBindings.h"
+#include "scripting/ScriptBudget.h"    // Lua の実行時間の上限
+#include "scripting/ScriptSandbox.h"   // io 等を使えなくする + 代わりの fs.*
 #include "core/SequenceLuaApi.h"   // Lua の Sequence.*（シーケンサー S1b）
 #include "core/save/SaveService.h"
 #include "physics/PhysicsSystem.h"
@@ -264,6 +266,9 @@ bool InitializeLuaScriptInstance(sol::state& lua,
 
     auto env = std::make_shared<sol::environment>(lua, sol::create, lua.globals());
 
+    // スクリプトの読み込み（トップレベル）と OnStart の実行時間の上限。超えたら loadError で止める
+    scriptbudget::Guard budget(lua.lua_state(), &ls.scriptPath);
+
     // self テーブルを作る
     auto self = std::make_shared<sol::table>(lua.create_table());
     (*self)["entity"]  = static_cast<u32>(e);
@@ -346,6 +351,14 @@ ScriptEngine::~ScriptEngine()
     if (m_aiSystem) m_aiSystem->SetActionInvoker(nullptr);
 }
 
+bool ScriptEngine::AssetPathStaysInside(const std::string& rel) const
+{
+    if (vfs::InGameMode()) return true;
+    std::filesystem::path p;
+    std::string why;
+    return luasandbox::ResolveInsideRoot(luasandbox::PathFromUtf8(m_assetsDir), rel, p, why);
+}
+
 void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
                                AudioSystem* audio, PhysicsSystem* physics,
                                const std::string& assetsDir)
@@ -362,8 +375,49 @@ void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
     // coroutine.create / yield が一切使えない。これが無いと「n 秒待ってから次」を
     // 素直に書けず、time.after のネスト地獄になる（カットシーン・敵の行動シーケンス）。
     // prelude の task.spawn / wait() がこの上に乗っている。
+    // ★io / os / package / debug は開かない（Lua から OS のコマンドを実行できてしまうため）。
+    //   ファイルの読み書きは代わりの fs.*（プロジェクト内だけ。ScriptSandbox.h）を使う。
     m_lua->open_libraries(sol::lib::base, sol::lib::math, sol::lib::string,
-                          sol::lib::table, sol::lib::io, sol::lib::coroutine);
+                          sol::lib::table, sol::lib::coroutine);
+    luasandbox::ApplySandbox(*m_lua);   // dofile / loadfile / string.dump を消し、load をテキストだけに
+    {
+        luasandbox::FsConfig cfg;
+        cfg.readAsset = [this](const std::string& rel, std::vector<std::uint8_t>& out) {
+            if (!AssetPathStaysInside(rel)) return false;
+            if (!vfs::Exists(rel)) return false;
+            out = vfs::ReadAsset(rel);
+            return true;
+        };
+        cfg.existsAsset = [this](const std::string& rel) {
+            if (!AssetPathStaysInside(rel)) return false;
+            if (vfs::Exists(rel)) return true;
+            std::error_code ec;
+            return !vfs::InGameMode() && std::filesystem::is_directory(luasandbox::PathFromUtf8(m_assetsDir) / luasandbox::PathFromUtf8(rel), ec);
+        };
+        cfg.listAsset = [this](const std::string& relDir) {
+            std::vector<std::string> names;
+            if (vfs::InGameMode()) return names;   // pak には一覧が無い（配布ゲームでは assets の列挙はできない）
+            if (!relDir.empty() && !AssetPathStaysInside(relDir)) return names;
+            std::error_code ec;
+            const auto dir = luasandbox::PathFromUtf8(m_assetsDir) / luasandbox::PathFromUtf8(relDir);
+            for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+            {
+                const auto st = it->symlink_status(ec);
+                if (ec || st.type() == std::filesystem::file_type::symlink) { ec.clear(); continue; }
+                const std::u8string u = it->path().filename().u8string();
+                std::string n(u.size(), '\0');
+                for (std::size_t i = 0; i < u.size(); ++i) n[i] = static_cast<char>(u[i]);
+                if (std::filesystem::is_directory(st)) n.push_back('/');
+                names.push_back(std::move(n));
+            }
+            return names;
+        };
+        cfg.savesRoot = []() { return save::SaveService::Get().Dir(); };
+        luasandbox::RegisterFs(*m_lua, std::move(cfg));
+    }
+    // 実行時間の上限（無限ループでエディタが固まらないように）。prelude より前に張る
+    // （prelude が作るコルーチンへフックが引き継がれる）
+    scriptbudget::Install(m_lua->lua_state());
 
     RegisterBindings();
     LoadPrelude();
@@ -1305,6 +1359,8 @@ void ScriptEngine::RegisterBindings()
                 sol::function fn = v.as<sol::function>();
                 t.onComplete = [fn]() {
                     sol::protected_function pf = fn;
+                    const std::string budgetLabel = "tweenUi onComplete";
+                    scriptbudget::Guard budget(fn.lua_state(), &budgetLabel);
                     auto r = pf();
                     if (!r.valid())
                     {
@@ -2653,6 +2709,8 @@ void ScriptEngine::RegisterEventsBinding()
         return m_eventBus->On(name, [this, mfn, evToTable](const EngineEvent& e) mutable {
             sol::protected_function pf = mfn;
             if (!pf.valid()) return;
+            const std::string budgetLabel = "events:" + e.name;
+            scriptbudget::Guard budget(m_lua->lua_state(), &budgetLabel);
             auto r = pf(evToTable(sol::state_view(*m_lua), e));
             if (!r.valid())
             {
@@ -2894,6 +2952,8 @@ void ScriptEngine::RegisterNetworkBindings()
             std::vector<sol::object> luaArgs;
             luaArgs.push_back(sol::make_object(*m_lua, static_cast<int>(sender)));
             for (auto& a : fromRpcArgs(*m_lua, args)) luaArgs.push_back(a);
+            const std::string budgetLabel = "RPC: " + name;   // 相手が送ってくる RPC のハンドラが戻らなくても固まらない
+            scriptbudget::Guard budget(m_lua->lua_state(), &budgetLabel);
             auto r = pf(sol::as_args(luaArgs));
             if (!r.valid())
             {
@@ -4039,6 +4099,8 @@ void ScriptEngine::LoadScript(const std::string& filePath)
 {
     // VFS 経由で読む（ゲームモード: pak 復号。エディタ/disk: ルーズファイル）。
     auto b = vfs::ReadAssetAbs(filePath);
+    m_globalScriptPath = filePath;   // 実行時間の上限で止めたときにファイル名を出すため
+    scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath);
     auto result = b.empty()
         ? m_lua->safe_script_file(filePath, sol::script_pass_on_error)
         : m_lua->safe_script(std::string(b.begin(), b.end()), sol::script_pass_on_error);
@@ -4057,6 +4119,7 @@ void ScriptEngine::LoadScript(const std::string& filePath)
 
 void ScriptEngine::LoadScriptFromString(const std::string& code, const std::string& /*chunkName*/)
 {
+    scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath);
     auto result = m_lua->safe_script(code, sol::script_pass_on_error);
     if (!result.valid())
     {
@@ -4075,6 +4138,7 @@ void ScriptEngine::CallOnStart()
     sol::protected_function fn = (*m_lua)["OnStart"];
     if (fn.valid())
     {
+        scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath);
         auto result = fn();
         if (!result.valid())
         {
@@ -4119,6 +4183,8 @@ bool ScriptEngine::CallGlobalFunction(const std::string& fn, const std::vector<E
         else if (const bool* b = std::get_if<bool>(&v)) luaArgs.push_back(sol::make_object(lua, *b));
         else if (const std::string* s = std::get_if<std::string>(&v)) luaArgs.push_back(sol::make_object(lua, *s));
     }
+    const std::string budgetLabel = "Sequence: " + fn;
+    scriptbudget::Guard budget(lua.lua_state(), &budgetLabel);
     sol::protected_function_result r = f(sol::as_args(luaArgs));
     if (!r.valid())
     {
@@ -4143,11 +4209,24 @@ void ScriptEngine::CallOnUpdate(f32 dt)
         sol::protected_function tick = (*m_lua)["__time_tick"];
         if (tick.valid())
         {
-            auto r = tick(m_timeDt);
-            if (!r.valid())
+            bool tripped = false;
             {
-                sol::error err = r;
-                Logger::Error("Luaエラー（time timer）: {}", err.what());
+                const std::string tickLabel = "time / task（wait・time.after）";
+                scriptbudget::Guard budget(m_lua->lua_state(), &tickLabel);
+                auto r = tick(m_timeDt);
+                if (!r.valid())
+                {
+                    sol::error err = r;
+                    Logger::Error("Luaエラー（time timer）: {}", err.what());
+                }
+                tripped = budget.Tripped();
+            }
+            if (tripped)
+            {
+                // 戻らないタスク / タイマーが毎フレーム期限まで居座らないよう、全部捨てる
+                m_lastError = "スクリプトが長時間戻らないため止めました: time / task（実行中のタスクとタイマーを全て止めました）";
+                Logger::Error("{}", m_lastError);
+                m_lua->safe_script("task._list = {}; time._timers = {}", sol::script_pass_on_error);
             }
         }
     }
@@ -4155,12 +4234,18 @@ void ScriptEngine::CallOnUpdate(f32 dt)
     sol::protected_function fn = (*m_lua)["OnUpdate"];
     if (fn.valid())
     {
+        scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath);
         auto result = fn(m_timeDt);
         if (!result.valid())
         {
             sol::error err = result;
             m_lastError = err.what();
             Logger::Error("Luaエラー（OnUpdate）: {}", m_lastError);
+            if (budget.Tripped())
+            {
+                // 毎フレーム期限いっぱいまで固まらないよう、この OnUpdate を止める（再読込で復帰）
+                (*m_lua)["OnUpdate"] = sol::lua_nil;
+            }
         }
         else
         {
@@ -4286,6 +4371,7 @@ void ScriptEngine::ParsePropertySchema(const std::string& scriptPath,
             Logger::Info("[lua properties] {}", line);
         };
     }
+    scriptbudget::Guard budget(m_lua->lua_state(), &scriptPath);   // トップレベルが戻らなくてもエディタが固まらない
     auto r = m_lua->safe_script(code, env, sol::script_pass_on_error);
     if (!r.valid())
     {
@@ -4499,6 +4585,9 @@ bool ScriptEngine::EvalLua(const std::string& code, std::string& resultStr, std:
         "local __r = { __eval_fn() }\n"
         "if #__r > 0 then return tostring(__r[1]) end\n"
         "return nil\n";
+    // 無限ループで固まらないよう実行時間に上限を付ける（超えたらエラーで止める）
+    const std::string budgetLabel = "eval_lua";
+    scriptbudget::Guard budget(m_lua->lua_state(), &budgetLabel);
     sol::protected_function_result result = m_lua->safe_script(wrapped, sol::script_pass_on_error);
     if (!result.valid())
     {
@@ -4745,6 +4834,9 @@ void ScriptEngine::UpdateAttachedScripts(f32 dt)
         sol::object fnObj = env->raw_get<sol::object>("OnUpdate");
         if (fnObj.get_type() != sol::type::function) continue;
         sol::protected_function fn = fnObj;
+        // 1 回の OnUpdate の実行時間の上限（無限ループでエディタごと固まらないように）。
+        // 超えたら下の !valid() の経路で loadError になり、このスクリプトは止まる
+        scriptbudget::Guard budget(m_lua->lua_state(), &ls.scriptPath);
         auto result = fn(*self, dt * m_timeScale);   // time.setScale がコンポーネントにも効く
         if (!result.valid())
         {
