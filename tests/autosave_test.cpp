@@ -191,7 +191,7 @@ int main()
         CHECK(!kept3.empty() && kept3.find("unknown") != std::string::npos, "出どころ不明の世代名は unknown");
 
         // ファイル名に使えない文字は '_' に
-        CHECK(autosave::ArchiveName("20261213-000000", "C:/x/a:b.json") == "20261213-000000_a_b", "シーン名の禁止文字を置き換える");
+        CHECK(autosave::ArchiveName("20261213-000000", "C:/x/a*b.json") == "20261213-000000_a_b", "シーン名の禁止文字を置き換える");
     }
 
     fs::remove_all(root, ec);
