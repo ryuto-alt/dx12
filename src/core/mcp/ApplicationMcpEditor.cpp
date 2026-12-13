@@ -594,12 +594,15 @@ void Application::RegisterMcpEditorMethods()
             }
             // game.lua のエラー（OnUpdate は 1 回目で止める。保存すると再開）
             json globalErr = nullptr;
-            if (!m_scriptEngine->GetLastError().empty())
+            // OnUpdate を止めたときはその理由（GetLastError は別のコンポーネントのエラーで上書きされる）。止めていなければ最後のエラー（読み込み時など）
+            const std::string& globalMsg = m_scriptEngine->IsGlobalUpdateStopped() && !m_scriptEngine->GlobalUpdateError().empty()
+                ? m_scriptEngine->GlobalUpdateError() : m_scriptEngine->GetLastError();
+            if (!globalMsg.empty())
             {
-                const scripterr::Info info = scripterr::Parse(m_scriptEngine->GetLastError());
+                const scripterr::Info info = scripterr::Parse(globalMsg);
                 json stack = json::array();
                 for (const auto& fr : info.stack) stack.push_back(fr.text);
-                globalErr = {{"message", m_scriptEngine->GetLastError()}, {"file", info.file}, {"line", info.line},
+                globalErr = {{"message", globalMsg}, {"file", info.file}, {"line", info.line},
                              {"stack", std::move(stack)}, {"updateStopped", m_scriptEngine->IsGlobalUpdateStopped()}};
             }
             resp["ok"] = true;

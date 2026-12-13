@@ -185,6 +185,8 @@ public:
     // game.lua の OnUpdate がエラーで止められているか（毎フレーム同じエラーを吐かないため 1 回目で止める。
     // game.lua を保存し直すと Shutdown→Initialize→再読込で復帰する）。止めた理由は GetLastError()。
     bool IsGlobalUpdateStopped() const { return m_globalUpdateStopped; }
+    // 止めた理由（止めていなければ空）。GetLastError() は他のエラーで上書きされるので、game.lua の分はこちらを使う。
+    const std::string& GlobalUpdateError() const { return m_globalError; }
 
     // エラーを抱えたコンポーネント Lua が 1 つでもあるか。
     // CollectScriptErrors と違い確保をしないので、毎フレーム描くツールバーから呼んでよい。
@@ -388,6 +390,7 @@ private:
     ShaderParamTweens m_shaderTweens;
     std::string  m_assetsDir;
     std::string  m_lastError;
+    std::string  m_globalError;           // m_globalUpdateStopped になった理由
     bool         m_globalUpdateStopped = false;   // game.lua の OnUpdate をエラーで止めている（E-10）。Shutdown / BeginPlay で戻す
     std::vector<AsyncError> m_asyncErrors;
     // task / time / events のコールバックで起きたエラーを、所有者のスクリプト名つきでログし m_asyncErrors に残す（E-10）。

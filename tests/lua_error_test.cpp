@@ -136,6 +136,7 @@ void GlobalOnUpdateStopsAfterFirstError()
     CHECK(h.Eval("return calls") == "1", "OnUpdate は 1 回エラーを出したら止まる（30 フレーム回しても 1 回）");
     CHECK(h.Engine().IsGlobalUpdateStopped(), "止めた状態が見える");
     CHECK(Has(h.Engine().GetLastError(), "scripts/game.lua:4:"), "エラーは scripts/game.lua:4: で残る");
+    CHECK(Has(h.Engine().GlobalUpdateError(), "scripts/game.lua:4:"), "止めた理由は GlobalUpdateError に別に残る");
 
     // game.lua を保存し直した（= Play し直す。実機では Shutdown→Initialize→再読込）と再開する
     h.LoadGameLua(

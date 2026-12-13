@@ -4457,6 +4457,7 @@ void ScriptEngine::CallOnUpdate(f32 dt)
             // 予算超過（Tripped）のときも同じ（毎フレーム期限いっぱいまで固まらない）。
             (*m_lua)["OnUpdate"] = sol::lua_nil;
             m_globalUpdateStopped = true;
+            m_globalError = m_lastError;   // 止めた理由（m_lastError は別のコンポーネントのエラーで上書きされるので別に持つ）
             Logger::Warn("game.lua の OnUpdate をエラーのため止めました（game.lua を保存すると再開します）");
         }
         else
@@ -5093,6 +5094,7 @@ void ScriptEngine::BeginPlay()
     scriptprofile::Reset();   // Play ごとに処理時間の集計を取り直す
     m_asyncErrors.clear();    // タスク / タイマー / イベントのエラー履歴も Play ごとに取り直す
     m_globalUpdateStopped = false;
+    m_globalError.clear();
 
     // time API リセット（経過時間/フレーム/スケール/Lua タイマー）
     m_timeElapsed = 0.0; m_timeUnscaled = 0.0;
@@ -5523,6 +5525,7 @@ void ScriptEngine::Shutdown()
     m_currentOwner = entt::null;
     m_destroyStack.clear();
     m_globalUpdateStopped = false;   // 作り直した state で game.lua を読み直すので OnUpdate は再開する
+    m_globalError.clear();
 
     // Lua state リセット前に EventBus を Clear して、Lua ラムダ（sol::function を
     // キャプチャした購読ハンドラ）の dangling 参照を防ぐ。

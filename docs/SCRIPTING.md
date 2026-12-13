@@ -505,6 +505,10 @@ end)
 - テストで使う名前（`test` `describe` `expect` `step` `seconds` `spawn` `emit` `entity` `destroy` `fail`）は `game.lua` のグローバルと被らないようにする。
 - 見本: `tests/golden/lua_test_project/`（`DX12Engine.exe --lua-test tests/golden/lua_test_project` が全部通る）。
 - レシピ集（そのまま貼れる回転・追従・体力・ドア・トリガー。どれも `--lua-test` で検証済み）は [`LUA_COOKBOOK.md`](LUA_COOKBOOK.md)。
+  新規プロジェクトを作ると、レシピの部品が `assets/components/`、そのテストが `tests/` に入る（既にあるファイルは上書きしない）。
+- **VS Code のスニペット**: 型定義（`.dx12/lua-defs/`）と同じ場所（プロジェクト作成時と、メニュー「ツール > Lua の型定義を配置」）に `.vscode/dx12-lua.code-snippets` が出る（既にあれば触らない）。
+  `.lua` で `dx12-` と打つと候補が出る: `dx12-component`（雛形）/ `dx12-prop-float` `int` `bool` `string` `vec3` `color` `entity`（properties の 1 行）/
+  `dx12-onstart` `dx12-onupdate` `dx12-ondestroy` / `dx12-events-on` `dx12-events-emit` / `dx12-time-after` `dx12-time-every` / `dx12-task` / `dx12-test`（テストの雛形）`dx12-test-case` `dx12-expect`。
 
 ### 物理ハードウェア（hw）— Arduino / ESP32 を入力・出力に
 USB でつないだボードのボタン・ダイヤル・センサーを読み、LED・振動を動かす。設定は `assets/hardware.json`（`docs/HARDWARE.md`）。配布ゲームでも動く。
