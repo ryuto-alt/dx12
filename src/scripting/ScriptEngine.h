@@ -125,6 +125,10 @@ public:
     const std::vector<ScriptPropDef>& GetPropertySchema(const std::string& scriptPath);
     // ファイルを編集した後などにスキーマ再解析を促す（次回 GetPropertySchema で解析しなおす）。
     void InvalidatePropertySchema(const std::string& scriptPath);
+    // Play 開始の順序: Initialize → WireScriptCallbacks → BeginPlay → LoadGameScript(OnStart) → OnPlayStart。
+    // BeginPlay は前の Play の持ち越し（time / task / Tween / EventBus / AI / timeScale）を消す。
+    // game.lua の OnStart で張ったものを OnPlayStart が消さないよう、OnStart より前に呼ぶ。
+    void BeginPlay();
     void OnPlayStart();                   // 全 LuaScript 初期化 + OnStart
     // saveNum/loadNum のストア。シーンをまたぐ受け渡しが目的なので Shutdown では消さず、
     // 「Play を押し直したら初期状態」にするために Play 開始時だけ Application が消す。

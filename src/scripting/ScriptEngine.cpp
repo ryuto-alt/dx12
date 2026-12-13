@@ -4717,10 +4717,12 @@ void ScriptEngine::ClearBlackboard()
     save::SaveService::Get().ResetSession();
 }
 
-void ScriptEngine::OnPlayStart()
+// Play 開始時の「前の Play の持ち越しを消す」部分（E-02）。
+// ★順序: Initialize → WireScriptCallbacks → BeginPlay → LoadGameScript(game.lua の OnStart) → OnPlayStart。
+//   以前はこの掃除が OnPlayStart の冒頭にあり、game.lua の OnStart で張った events:on / time.every /
+//   task.spawn / ai.brain / time.setScale が直後に全部消えていた。game.lua の OnStart より**前**に済ませる。
+void ScriptEngine::BeginPlay()
 {
-    auto& reg = m_scene->GetRegistry();
-
     // time API リセット（経過時間/フレーム/スケール/Lua タイマー）
     m_timeElapsed = 0.0; m_timeUnscaled = 0.0;
     m_timeScale = 1.0f; m_timeDt = 0.0f; m_timeUnscaledDt = 0.0f; m_timeFrame = 0;
@@ -4730,13 +4732,19 @@ void ScriptEngine::OnPlayStart()
         if (reset.valid()) reset();
     }
 
-    // イベントバスの購読をクリア（前回 Play のリスナーが残らないように）。
-    // 通常は Application が OnPlayStart 直前に m_eventBus.Clear() を呼ぶが、念のため。
+    // イベントバスの購読をクリア（前回 Play のリスナーが残らないように）
     if (m_eventBus) m_eventBus->Clear();
 
     // ゲーム AI の中身（群衆のエージェント / Brain の状態）を捨てる。
     // ★この後の OnStart で brain:action(...) や nav.agentAdd が呼ばれるので、必ずその前に空にする。
     if (m_aiSystem) m_aiSystem->Clear();
+}
+
+void ScriptEngine::OnPlayStart()
+{
+    auto& reg = m_scene->GetRegistry();
+
+    // （time / EventBus / AI のリセットは BeginPlay へ移した。game.lua の OnStart の後に消さないため）
 
     // パーティクル放出器のランタイム状態を初期化（playOnStart で放出 ON/OFF を決める）
     {

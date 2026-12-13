@@ -669,6 +669,9 @@ void Application::DoRuntimeSceneLoad(const std::string& rel, ID3D12GraphicsComma
     m_scriptEngine->Initialize(m_scene.get(), m_inputSystem.get(), m_camera.get(),
                                m_audioSystem.get(), m_physicsSystem.get(), PathResolver::AssetsDir());
     WireScriptCallbacks();
+    // 順序: Initialize → WireScriptCallbacks → BeginPlay → LoadGameScript(OnStart) → OnPlayStart。
+    // BeginPlay が前シーンの購読（m_eventBus）・タイマー・AI を消す（game.lua の OnStart の後に消さない）。
+    m_scriptEngine->BeginPlay();
     LoadGameScript(/*callOnStart=*/true);   // ランタイムのシーン切替もゲームプレイの一部
 
     // アクティブカメラがなければ最初のものを有効化
@@ -681,7 +684,7 @@ void Application::DoRuntimeSceneLoad(const std::string& rel, ID3D12GraphicsComma
             reg.get<CameraComponent>(*camView.begin()).isActive = true;
     }
 
-    m_eventBus.Clear();   // 前シーンの購読を消去（ランタイムシーン切替）
+    // （前シーンの購読の消去は BeginPlay が担当。ここで Clear すると game.lua の OnStart の購読が消える）
     // 前シーンのボタンに対する保留クリックも破棄（新シーンのハンドラへ誤配信しない）
     if (m_uiSystem)
         m_uiSystem->ResetRuntimeState(m_scene->GetRegistry());
@@ -1717,8 +1720,11 @@ void Application::EnterPlayMode()
                                m_physicsSystem.get(), PathResolver::AssetsDir());
     WireScriptCallbacks();
 
+    // 順序: Initialize → WireScriptCallbacks → BeginPlay → LoadGameScript(OnStart) → OnPlayStart。
+    // BeginPlay が前 Play の購読（m_eventBus）・タイマー・AI を完全消去する。以前はここで LoadGameScript の
+    // **後**に Clear していたので、game.lua の OnStart で張った購読が消えていた（P-01）。
+    m_scriptEngine->BeginPlay();
     LoadGameScript(/*callOnStart=*/true);
-    m_eventBus.Clear();   // Play 開始時に前 Play の購読を完全消去
     // playOnStart のクリップ/シートを頭出し。events:on の登録より前だと発火を取りこぼすので、
     // Lua の OnPlayStart より**後**に置く（最初の実評価は次フレームの Update）。
     m_scriptEngine->OnPlayStart();

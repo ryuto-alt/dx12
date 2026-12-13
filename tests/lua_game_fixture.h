@@ -118,6 +118,8 @@ public:
         LG_TRACE("Play: Initialize");
         m_engine->Initialize(m_scene.get(), nullptr, nullptr, nullptr, nullptr, PathResolver::AssetsDir());
         m_engine->SetEventBus(&m_bus);        // WireScriptCallbacks の代わり
+        LG_TRACE("Play: BeginPlay");
+        m_engine->BeginPlay();   // time / task / EventBus / AI のリセット。game.lua の OnStart より前
         LG_TRACE("Play: LoadGameScript");
         const std::string game = PathResolver::GameLuaPath();
         if (vfs::ExistsAbs(game))
@@ -125,7 +127,6 @@ public:
             m_engine->LoadScript(game);
             m_engine->CallOnStart();
         }
-        m_bus.Clear();   // 現行の Application は LoadGameScript の後にここで Clear している
         LG_TRACE("Play: OnPlayStart");
         m_engine->OnPlayStart();
         LG_TRACE("Play: done");
