@@ -23,7 +23,8 @@ enum class AssetRelPathError
     DriveOrStream,  // ':'（ドライブ指定・代替データストリーム）
     ParentDir,      // ".."
     Backslash,      // '\'（strict のとき）
-    ReservedName,   // CON / NUL / COM1 などのデバイス名
+    ReservedName,   // CON / NUL / COM1 / CONIN$ / CONOUT$ などのデバイス名
+    TrailingDotOrSpace,   // 要素の末尾が '.' か空白
 };
 
 inline const char* AssetRelPathErrorText(AssetRelPathError e)
@@ -39,6 +40,7 @@ inline const char* AssetRelPathErrorText(AssetRelPathError e)
     case AssetRelPathError::ParentDir:     return "'..' を含む";
     case AssetRelPathError::Backslash:     return "'\\' を含む";
     case AssetRelPathError::ReservedName:  return "予約されたデバイス名";
+    case AssetRelPathError::TrailingDotOrSpace: return "要素の末尾が '.' か空白";
     }
     return "不正なパス";
 }
@@ -52,7 +54,8 @@ inline bool IsReservedDeviceName(std::string_view seg)
     std::string stem(seg.substr(0, dot));
     while (!stem.empty() && stem.back() == ' ') stem.pop_back();
     for (char& c : stem) if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
-    if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL") return true;
+    if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL"
+        || stem == "CONIN$" || stem == "CONOUT$") return true;
     if (stem.size() == 4 && (stem.compare(0, 3, "COM") == 0 || stem.compare(0, 3, "LPT") == 0)
         && stem[3] >= '1' && stem[3] <= '9')
         return true;
@@ -92,6 +95,8 @@ inline AssetRelPathError ValidateAssetRelPath(std::string_view in, std::string* 
         const std::string_view seg(s.data() + i, (last ? s.size() : j) - i);
         if (!seg.empty() && seg != ".")
         {
+            // Windows は要素の末尾の '.' と空白を黙って削る（"saves./x" が "saves/x" と同じになり、検査をすり抜ける）
+            if (seg.back() == '.' || seg.back() == ' ') return AssetRelPathError::TrailingDotOrSpace;
             if (assetrel_detail::IsReservedDeviceName(seg)) return AssetRelPathError::ReservedName;
             if (!norm.empty()) norm.push_back('/');
             norm.append(seg);
@@ -101,7 +106,7 @@ inline AssetRelPathError ValidateAssetRelPath(std::string_view in, std::string* 
     }
     if (norm.empty()) return AssetRelPathError::Empty;
     if (in.back() == '/' || in.back() == '\\') norm.push_back('/');
-    if (out) *out = strict ? std::string(in) : norm;
+    if (out) *out = norm;   // strict でも正規化後のパスを返す（"./saves/x" や "saves//x" を呼び出し側が正しく分類できる）
     return AssetRelPathError::None;
 }
 

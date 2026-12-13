@@ -69,6 +69,29 @@ int main()
         CHECK(out == "scenes/x.json");
     }
 
+    // 末尾の '.' / 空白（Windows が黙って削る）・コンソールのデバイス名
+    for (bool strict : { true, false })
+    {
+        CHECK(!Ok("saves./x.txt", strict));
+        CHECK(!Ok("saves /x.txt", strict));
+        CHECK(!Ok("a/b.", strict));
+        CHECK(!Ok("a/b ", strict));
+        CHECK(!Ok("CONIN$", strict));
+        CHECK(!Ok("dir/conout$.txt", strict));
+        CHECK(Ok(".hidden/x", strict));
+        CHECK(Ok("a/b.c", strict));
+    }
+
+    // strict でも正規化後のパスを返す
+    {
+        std::string out;
+        CHECK(Ok("./saves/x.txt", true, &out));
+        CHECK(out == "saves/x.txt");
+        CHECK(Ok("saves//a///b.txt", true, &out));
+        CHECK(out == "saves/a/b.txt");
+    }
+    CHECK(ValidateAssetRelPath("a.", nullptr) == AssetRelPathError::TrailingDotOrSpace);
+
     // エラー理由
     CHECK(ValidateAssetRelPath("", nullptr) == AssetRelPathError::Empty);
     CHECK(ValidateAssetRelPath("/a", nullptr) == AssetRelPathError::Absolute);
