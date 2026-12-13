@@ -39,7 +39,7 @@ static int g_checks = 0;
 #define CHECK(cond, msg)                                                       \
     do {                                                                       \
         ++g_checks;                                                            \
-        if (!(cond)) {                                                         \
+        if (!(cond)) {                                                       \
             std::printf("FAIL: %s (%s:%d)\n", (msg), __FILE__, __LINE__);      \
             ++g_failed;                                                        \
         }                                                                      \
@@ -299,7 +299,9 @@ int main()
     {
         scriptbudget::SetLimitMs(200);
         lua_State* L = lua.lua_state();
-        // pcall で中断を握りつぶして yield するコルーチン（フックが count=1 に絞られたまま残る形）
+        CHECK(lua_gethook(L) == nullptr, "（前提）普段はメインスレッドにフックが無い（負荷ゼロ）");
+
+        // pcall で中断を握りつぶして yield しようとするコルーチン（中断中は命令ごとに止まるので生き残れない）
         lua.safe_script("poisoned = coroutine.create(function() pcall(function() while true do end end) coroutine.yield('y') "
                         "local n = 0 for i = 1, 100 do n = n + i end return n end)");
         {
@@ -308,24 +310,47 @@ int main()
             CHECK(g.Tripped(), "コルーチンの中の無限ループを止めた");
             (void)r;
         }
-        sol::thread th = lua["poisoned"];
-        CHECK(lua_gethookcount(L) == scriptbudget::kCheckEvery, "メインスレッドのフックは通常の間隔へ戻っている");
-        (void)th;
-        // 中断で count=1 に絞られたまま生き残ったコルーチンを作る（実際の中断では絞り込みはそのスレッドの
-        // 命令ごとの中断になるので、同じ状態を直接作る）。Guard の外（g_depth == 0）で再開しても、
-        // 最初の命令で通常の間隔へ戻ること。
-        lua.safe_script("stuck = coroutine.create(function() coroutine.yield(1) local n = 0 for i = 1, 100 do n = n + i end return n end)");
-        lua.safe_script("coroutine.resume(stuck)");
-        sol::thread sth = lua["stuck"];
-        lua_sethook(sth.thread_state(), lua_gethook(L), LUA_MASKCOUNT, 1);
-        CHECK(lua_gethookcount(sth.thread_state()) == 1, "（前提）コルーチンのフックを count=1 に絞った");
-        lua.safe_script("return coroutine.resume(stuck)", sol::script_pass_on_error);
-        CHECK(lua_gethookcount(sth.thread_state()) == scriptbudget::kCheckEvery,
-              "絞られたコルーチンのフックも通常の間隔へ戻る（Guard の外で再開しても）");
+        CHECK(lua_gethook(L) == nullptr, "中断のあと、メインスレッドのフックは外れている");
+
+        // コルーチンの入れ子: A が B を回し続ける。B が止まっても A（外側のコルーチン）も止まる
+        {
+            scriptbudget::Guard g(L);
+            auto r = lua.safe_script(
+                "local B = function() while true do end end "
+                "local A = coroutine.wrap(function() while true do local co = coroutine.create(B) coroutine.resume(co) end end) "
+                "A()", sol::script_pass_on_error);
+            CHECK(!r.valid() && g.Tripped(), "コルーチンの入れ子（A が B を resume し続ける）も止まる");
+        }
+        CHECK(lua_gethook(L) == nullptr, "入れ子の中断のあとも、メインスレッドのフックは外れている");
+        CHECK(Eval(lua, "return 'ok'") == "ok", "中断のあと、正常なスクリプトは巻き添えにならない");
+
+        // 古いフックが残っても次の正常な呼び出しを止めない:
+        // 入れ子の内側の Guard の state（生きているコルーチン S）にフックが残る形を作る
+        lua.safe_script("S = coroutine.create(function() coroutine.yield(1) local n = 0 for i = 1, 100 do n = n + i end return n end)");
+        lua.safe_script("coroutine.resume(S)");
+        sol::thread sth = lua["S"];
+        {
+            scriptbudget::Guard outer(L);
+            scriptbudget::Guard inner(sth.thread_state());
+            auto r = lua.safe_script("while true do end", sol::script_pass_on_error);
+            CHECK(!r.valid() && outer.Tripped(), "（前提）内側の Guard の state にもフックを張って止めた");
+        }
+        CHECK(lua_gethook(L) == nullptr, "外側の Guard の state のフックは外れた");
+        CHECK(lua_gethook(sth.thread_state()) != nullptr, "（前提）内側の state には古いフックが残っている");
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            scriptbudget::Guard g(L);
+            auto r = lua.safe_script("return coroutine.resume(S)", sol::script_pass_on_error);
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+            CHECK(r.valid() && !g.Tripped() && ms < 150, "古いフックの残ったコルーチンも、次の呼び出しでは止められない");
+            CHECK(Eval(lua, "return coroutine.status(S)") == "dead", "そのコルーチンは最後まで走りきった");
+        }
+        CHECK(lua_gethook(sth.thread_state()) == nullptr, "古いフックは動いたときに自分で外れる");
+
         // 止めたあとに作った新しいコルーチンは通常の速さ
         lua.safe_script("fresh = coroutine.create(function() local n = 0 for i = 1, 100000 do n = n + i end return n end)");
         sol::thread th2 = lua["fresh"];
-        CHECK(lua_gethookcount(th2.thread_state()) == scriptbudget::kCheckEvery, "新しいコルーチンの hookcount は通常");
+        CHECK(lua_gethook(th2.thread_state()) == nullptr, "新しいコルーチンにはフックが無い");
         {
             const auto t0 = std::chrono::steady_clock::now();
             scriptbudget::Guard g(L);
@@ -411,7 +436,7 @@ int main()
     // ---- 簡単な計測: フックあり / なしの重いスクリプト（結果は表示するだけ。合否には使わない）----
     {
         sol::state b;
-        b.open_libraries(sol::lib::base, sol::lib::math, sol::lib::string, sol::lib::table);
+        b.open_libraries(sol::lib::base, sol::lib::math, sol::lib::string, sol::lib::table, sol::lib::coroutine);
         const char* heavy = "local s = 0 for i = 1, 30000000 do s = s + (i % 7) * 2 end "
                             "local t = {} for i = 1, 300000 do t[#t + 1] = tostring(i) end return s + #t";
         auto run = [&]() {
@@ -425,8 +450,11 @@ int main()
         scriptbudget::Install(b.lua_state());
         scriptbudget::Guard g(b.lua_state());
         const double on = (std::min)(run(), run());
-        std::printf("  計測: フックなし %.1f ms / あり %.1f ms（%+.1f%%）\n", off, on, (on - off) / off * 100.0);
+        std::printf("  計測: Guard なし %.1f ms / あり %.1f ms（%+.1f%%）\n", off, on, (on - off) / off * 100.0);
+        CHECK(on < off * 1.15, "Guard の中でも速度がほぼ変わらない（監視スレッド方式。目標 +5% 以内、判定は余裕を見て +15%）");
     }
+    scriptbudget::Uninstall();   // lua の Install と対
+    scriptbudget::Uninstall();   // b の Install と対
 
     saferm::RemoveAll(base, fs::temp_directory_path());
 

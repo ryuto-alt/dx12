@@ -1,11 +1,18 @@
 #include "scripting/ScriptBudget.h"
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
 
 extern "C"
 {
 #include <lua.h>
+#include <lauxlib.h>
 }
 
 namespace dx12e::scriptbudget
@@ -15,29 +22,35 @@ namespace
 {
 using Clock = std::chrono::steady_clock;
 
-// Lua はシングルスレッド（メインスレッドだけが呼ぶ）前提。
-int                g_limitMs   = kDefaultLimitMs;
-int                g_depth     = 0;
-bool               g_tripped   = false;   // 現在のいちばん外側の Guard の間に中断したか
-Clock::time_point  g_deadline{};
-const std::string* g_label     = nullptr;
+// Guard の出入りと監視スレッドの設定は g_mu で整合させる（世代の取り違えを防ぐ）。
+std::mutex              g_mu;
+std::condition_variable g_cv;
+int                     g_limitMs = kDefaultLimitMs;
+int                     g_depth   = 0;
+bool                    g_active  = false;            // いちばん外側の Guard が開いている
+Clock::time_point       g_deadline{};
+std::vector<lua_State*> g_guardLs;                    // Guard を開いた state（外側から順）
 
+std::vector<lua_State*> g_resumeStack;                // resume で入れ子になっている実行中の state（外側から順）
+std::atomic<bool>       g_fired{ false };             // 現在の Guard の期限が切れて、中断中
+std::atomic<bool>       g_tripped{ false };           // 現在のいちばん外側の Guard の間に中断したか
+const std::string*      g_label = nullptr;            // Lua を動かすスレッド（メイン）だけが触る
+
+// 監視スレッド
+std::thread             g_thread;
+int                     g_refs = 0;
+bool                    g_stop = false;
+
+constexpr int kHookMask = LUA_MASKCALL | LUA_MASKRET | LUA_MASKLINE | LUA_MASKCOUNT;
+
+// 中断中なら Lua エラーで止める。中断中でなければ（古い期限の残り）何もせず自分を外す。
 void Hook(lua_State* L, lua_Debug* ar)
 {
-    // 中断で count=1 へ絞られたスレッド（止まったコルーチンなど。メインスレッドだけでなく、
-    // 実際に止まったスレッドも）は、次に動いた最初の命令で通常の間隔へ戻す。
-    // Guard の外（g_depth == 0）で動いたときも戻す。これが無いと、pcall で中断を握りつぶして
-    // yield したコルーチンが、以後ずっと全命令でフックを呼ぶ遅いまま残る。
-    if (g_depth == 0 || Clock::now() < g_deadline)
+    if (!g_fired.load())
     {
-        if (lua_gethookcount(L) != kCheckEvery)
-            lua_sethook(L, Hook, LUA_MASKCOUNT, kCheckEvery);
-        return;   // Guard の外は監視対象外 / 期限内
+        lua_sethook(L, nullptr, 0, 0);   // 古いフック（止まったコルーチンに残った分）。次の正常な呼び出しを止めない
+        return;
     }
-
-    g_tripped = true;
-    // pcall で握りつぶして続行されないよう、以後は命令ごとに中断する
-    lua_sethook(L, Hook, LUA_MASKCOUNT, 1);
 
     std::string where;
     if (g_label && !g_label->empty())
@@ -59,36 +72,222 @@ void Hook(lua_State* L, lua_Debug* ar)
     where.shrink_to_fit();
     lua_error(L);
 }
+
+void WatchLoop()
+{
+    std::unique_lock<std::mutex> lk(g_mu);
+    while (!g_stop)
+    {
+        g_cv.wait_for(lk, std::chrono::milliseconds(kWatchIntervalMs));
+        if (g_stop) break;
+        if (!g_active) continue;
+        if (!g_fired.load())
+        {
+            if (Clock::now() < g_deadline) continue;
+            g_fired.store(true);
+            g_tripped.store(true);
+        }
+
+        // 期限切れ（中断中）。Guard を開いた state と、いま実行中の state へフックを設定する。
+        // 中断中は毎回やり直す: 外側のコルーチン A が、止まった内側の B から戻って走り続けても、
+        // 次の巡回で A（そのとき実行中の state）にもフックが付く。
+        // （lua_sethook だけを呼ぶ。state の中身には触らない。mutex を持っている間は Guard は出入りできない）
+        // resume で入れ子になっている実行中の state は、いちばん内側だけでなく全部へ張る
+        // （内側の B が止まって外側の A へ戻り、A がまた新しい B を回し続ける形でも A に届く）。
+        for (lua_State* L : g_guardLs) lua_sethook(L, Hook, kHookMask, 1);
+        for (lua_State* L : g_resumeStack) lua_sethook(L, Hook, kHookMask, 1);
+    }
+}
+
+// ---- coroutine.resume / wrap（lcorolib.c の auxresume / auxwrap と同じ。resume の前後で、実行中の
+//      state の積み重ね g_resumeStack を出し入れする）----
+// 出し入れを C の関数の中で済ませるので、間にフックのエラーが割り込んで積み残すことはない。
+// mutex は longjmp をまたがない範囲だけで持つ。
+void PushResume(lua_State* co)
+{
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_resumeStack.push_back(co);
+}
+
+void PopResume()
+{
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (!g_resumeStack.empty()) g_resumeStack.pop_back();
+}
+
+// 戻り値: 結果の数。失敗は -1（エラーオブジェクトを L の天辺に積む）
+int AuxResume(lua_State* L, lua_State* co, int narg)
+{
+    if (!lua_checkstack(co, narg))
+    {
+        lua_pushliteral(L, "too many arguments to resume");
+        return -1;
+    }
+    lua_xmove(L, co, narg);
+    int nres = 0;
+    PushResume(co);
+    const int status = lua_resume(co, L, narg, &nres);
+    PopResume();
+    if (status == LUA_OK || status == LUA_YIELD)
+    {
+        if (!lua_checkstack(L, nres + 1))
+        {
+            lua_pop(co, nres);
+            lua_pushliteral(L, "too many results to resume");
+            return -1;
+        }
+        lua_xmove(co, L, nres);
+        return nres;
+    }
+    lua_xmove(co, L, 1);   // エラーオブジェクト
+    return -1;
+}
+
+int L_Resume(lua_State* L)
+{
+    lua_State* co = lua_tothread(L, 1);
+    luaL_argexpected(L, co, 1, "coroutine");
+    const int r = AuxResume(L, co, lua_gettop(L) - 1);
+    if (r < 0)
+    {
+        lua_pushboolean(L, 0);
+        lua_insert(L, -2);
+        return 2;   // false, エラーオブジェクト
+    }
+    lua_pushboolean(L, 1);
+    lua_insert(L, -(r + 1));
+    return r + 1;   // true, 結果...
+}
+
+int L_AuxWrap(lua_State* L)
+{
+    lua_State* co = lua_tothread(L, lua_upvalueindex(1));
+    const int r = AuxResume(L, co, lua_gettop(L));
+    if (r < 0)
+    {
+        int stat = lua_status(co);
+        if (stat != LUA_OK && stat != LUA_YIELD)
+        {
+#if LUA_VERSION_RELEASE_NUM >= 504006
+            stat = lua_closethread(co, L);
+#else
+            stat = lua_resetthread(co);
+#endif
+            lua_xmove(co, L, 1);
+        }
+        if (stat != LUA_ERRMEM && lua_type(L, -1) == LUA_TSTRING)
+        {
+            luaL_where(L, 1);   // エラー位置を前に付ける（標準の wrap と同じ）
+            lua_insert(L, -2);
+            lua_concat(L, 2);
+        }
+        return lua_error(L);
+    }
+    return r;
+}
+
+int L_Wrap(lua_State* L)
+{
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    lua_State* co = lua_newthread(L);
+    lua_pushvalue(L, 1);
+    lua_xmove(L, co, 1);
+    lua_pushcclosure(L, L_AuxWrap, 1);
+    return 1;
+}
 } // namespace
 
 void Install(lua_State* L)
 {
-    lua_sethook(L, Hook, LUA_MASKCOUNT, kCheckEvery);
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_refs++ == 0)
+        {
+            g_stop = false;
+            g_thread = std::thread(WatchLoop);
+        }
+    }
+
+    // coroutine の resume / wrap を包む（coroutine ライブラリが開いている state だけ）
+    lua_getglobal(L, "coroutine");
+    const bool hasCo = lua_istable(L, -1);
+    lua_pop(L, 1);
+    if (hasCo)
+    {
+        lua_getglobal(L, "coroutine");
+        lua_pushcfunction(L, L_Resume);
+        lua_setfield(L, -2, "resume");
+        lua_pushcfunction(L, L_Wrap);
+        lua_setfield(L, -2, "wrap");
+        lua_pop(L, 1);
+    }
 }
 
-void SetLimitMs(int ms) { g_limitMs = ms < 1 ? 1 : ms; }
-int  LimitMs() { return g_limitMs; }
+void Uninstall()
+{
+    std::thread t;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_refs <= 0) return;
+        if (--g_refs > 0) return;
+        g_stop = true;
+        t = std::move(g_thread);
+    }
+    g_cv.notify_all();
+    if (t.joinable()) t.join();
+}
+
+void SetLimitMs(int ms)
+{
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_limitMs = ms < 1 ? 1 : ms;
+}
+
+int LimitMs()
+{
+    std::lock_guard<std::mutex> lk(g_mu);
+    return g_limitMs;
+}
 
 Guard::Guard(lua_State* L, const std::string* label)
-    : m_L(L), m_outermost(g_depth == 0), m_prevLabel(g_label)
+    : m_L(L), m_outermost(false), m_prevLabel(g_label)
 {
-    if (m_outermost)
     {
-        g_deadline = Clock::now() + std::chrono::milliseconds(g_limitMs);
-        g_tripped  = false;
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_depth == 0)
+        {
+            m_outermost = true;
+            g_deadline = Clock::now() + std::chrono::milliseconds(g_limitMs);
+            g_tripped.store(false);
+            g_fired.store(false);
+            g_active = true;
+            g_guardLs.clear();
+            g_resumeStack.clear();
+        }
+        g_guardLs.push_back(L);
+        ++g_depth;
     }
     if (label) g_label = label;
-    ++g_depth;
 }
 
 Guard::~Guard()
 {
-    --g_depth;
     g_label = m_prevLabel;
-    if (m_outermost && g_tripped && m_L)
-        lua_sethook(m_L, Hook, LUA_MASKCOUNT, kCheckEvery);   // 通常の間隔へ戻す
+    std::lock_guard<std::mutex> lk(g_mu);
+    --g_depth;
+    auto it = std::find(g_guardLs.rbegin(), g_guardLs.rend(), m_L);
+    if (it != g_guardLs.rend()) g_guardLs.erase(std::next(it).base());
+    if (m_outermost)
+    {
+        g_active = false;
+        g_guardLs.clear();
+        g_resumeStack.clear();
+        // 中断していたら、Guard の state のフックを外して中断の状態を解除する（mutex の中なので、
+        // 監視スレッドの設定とは重ならない）。ほかのスレッドに残った分は次に動いたとき自分で外れる。
+        if (g_fired.exchange(false)) lua_sethook(m_L, nullptr, 0, 0);
+    }
 }
 
-bool Guard::Tripped() const { return g_tripped; }
+bool Guard::Tripped() const { return g_tripped.load(); }
 
 } // namespace dx12e::scriptbudget

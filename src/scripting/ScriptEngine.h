@@ -292,6 +292,7 @@ private:
     // ★m_lua より前に宣言する（lua_State の破棄は、解放を数えるアロケーターより先に済ませる）
     std::unique_ptr<luasandbox::MemoryLimit> m_luaMem;
     std::size_t m_luaMemoryLimitMB = 512;
+    bool m_budgetOn = false;   // scriptbudget::Install 済み（Uninstall と対）
     std::unique_ptr<sol::state> m_lua;
     void CloseAllUdpSockets();   // net.udpOpen で開いた全ソケットを閉じる（Play 停止 / Shutdown）
     std::vector<std::weak_ptr<ScriptUdpSocket>> m_udpSockets;   // net.udpOpen で開いたもの。Shutdown で全部閉じる

@@ -386,6 +386,8 @@ local memo = fs.read("saves/notes/memo.txt")                    -- "saves/" 始�
 `OnStart` / `OnUpdate` / イベント・RPC のハンドラ / コルーチン（`task.spawn`・`time.after`）/ `eval_lua` は、
 **1 回の呼び出しが約 3 秒を超えると中断**される（`while true do end` など）。
 
+- 監視スレッド方式なので、普段の実行速度には影響しない（フックを張るのは期限を過ぎたときだけ。判定は 50ms 間隔）。
+  C の関数の中（巨大な文字列処理など）は止められないため、`string.rep` / パターン関数は入力の大きさに上限がある。
 - コンソールに「スクリプトが長時間戻らないため止めました: ファイル名」が出る。
 - コンポーネントの `OnUpdate` / `OnStart` が超えたら、そのスクリプトだけがエラー状態になり止まる（Inspector の再読込で復帰）。
   `game.lua` の `OnUpdate` が超えたら、その `OnUpdate` を止める。`task` / `time.after` が超えたら、実行中のタスクとタイマーを全部止める。

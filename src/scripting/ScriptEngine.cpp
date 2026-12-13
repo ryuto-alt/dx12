@@ -373,6 +373,7 @@ void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
     // Lua のメモリの上限（既定 512MB。環境変数 DX12_LUA_MEMORY_MB か SetLuaMemoryLimitMB で変えられる）。
     // 上限を超える確保は失敗し、Lua の「not enough memory」エラーになる（エディタは落ちない）。
     m_lua.reset();   // 古い state を先に捨てる（アロケーターの計数が古い state の解放で狂わないように）
+    if (m_budgetOn) { scriptbudget::Uninstall(); m_budgetOn = false; }
     m_luaMem = std::make_unique<luasandbox::MemoryLimit>();
     {
         std::size_t mb = m_luaMemoryLimitMB;
@@ -435,9 +436,10 @@ void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
         cfg.savesRoot = []() { return save::SaveService::Get().Dir(); };
         luasandbox::RegisterFs(*m_lua, std::move(cfg));
     }
-    // 実行時間の上限（無限ループでエディタが固まらないように）。prelude より前に張る
-    // （prelude が作るコルーチンへフックが引き継がれる）
-    scriptbudget::Install(m_lua->lua_state());
+    // 実行時間の上限（無限ループでエディタが固まらないように）。監視スレッド方式で、普段はフックを張らない。
+    // coroutine.resume / wrap を包むので、prelude（task / time / Sequence）より前に呼ぶ
+    scriptbudget::Install(m_lua->lua_state());   // 監視スレッド（普段は負荷ゼロ）を起動。Shutdown / 再 Initialize で Uninstall
+    m_budgetOn = true;
 
     RegisterBindings();
     LoadPrelude();
@@ -5128,6 +5130,7 @@ void ScriptEngine::Shutdown()
     if (m_lua)
     {
         m_lua.reset();
+        if (m_budgetOn) { scriptbudget::Uninstall(); m_budgetOn = false; }
         Logger::Info("ScriptEngine shutdown");
     }
 }

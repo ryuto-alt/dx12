@@ -1,20 +1,36 @@
 #pragma once
 // Lua の実行時間の上限（無限ループでエディタ / ゲームが固まるのを止める）。
 //
-// 仕組み: lua_sethook の命令数カウント（kCheckEvery 命令ごと）で時計を見て、
-// いちばん外側の呼び出し（Guard）が始まってから上限を超えていたら Lua エラーで中断する。
-// 命令数カウントなので普段の負荷は「1 万命令ごとに時計を 1 回読む」だけ。
+// 仕組み（監視スレッド方式。普段の負荷はゼロ）:
+//   - 普段は Lua にフックを張らない。Guard に入るとき、期限（開始 + 上限）と「いま実行中の lua_State」を
+//     記録するだけ（小さな mutex と atomic。Lua の実行速度には一切影響しない）。
+//   - 監視スレッド（Install で起動・Uninstall で停止。ScriptEngine と同じ寿命）が 50ms ごとに起き、
+//     期限を過ぎた Guard があれば、Guard を開いた state と「いま実行中の state」へ
+//     lua_sethook(count=1, 全マスク) を設定する。lua.c の laction と同じく、別スレッドから呼べる唯一の API。
+//     監視スレッドは lua_sethook 以外の Lua API には触らない。
+//   - フックは Lua のスレッドで呼ばれたときに Lua エラーで中断する。中断が続く間は命令ごとに
+//     エラーにする（pcall で握りつぶして続行されないため）。
+//   - Guard を抜けるとき、中断していたら Guard の state のフックを外し、「中断の状態」を解除する。
+//     コルーチンなど別のスレッドに残ったフックは、次に動いたときに自分で外れる（中断の状態でなければ即解除）。
+//     古いフックが次の正常な呼び出しを止めることはない。
+//
+// 「いま実行中の state」の追跡:
+//   フックはスレッドごと。コルーチンの中のループを止めるには、そのスレッドへフックを張る必要がある。
+//   Install が coroutine.resume / coroutine.wrap を包み、resume の前後で現在の state を差し替える
+//   （エンジンの task / time / Sequence の prelude も Lua の coroutine.resume を使うので同じ経路）。
+//
+// C の関数の中（巨大な文字列処理など）は止められない。入力の長さの上限（ScriptSandbox）で抑えている。
 //
 // 使い方:
-//   scriptbudget::Install(L);                       // Lua state を作った直後（prelude より前）
+//   scriptbudget::Install(L);                       // Lua state を作った直後（サンドボックス適用のあと、prelude より前）
 //   { scriptbudget::Guard g(L, &scriptPath);        // Lua を呼ぶ入口で 1 つ置く
 //     auto r = fn(...);
 //     if (g.Tripped()) { /* 止めた。スクリプトを止める等の後始末 */ } }
+//   scriptbudget::Uninstall();                      // state を捨てるとき（Install と対）
 // Guard の入れ子は外側の期限を共有する（内側で期限を延ばせない）。
 // Guard が 1 つも無い所から呼ばれた Lua は監視しない（呼び出し口の側に Guard を置くこと）。
 //
 // 中断時のメッセージ: 「スクリプトが長時間戻らないため止めました: <ファイル名>」
-// 中断後は期限切れが続く間、命令ごとにエラーにする（pcall で握りつぶして続行されないため）。
 
 #include <string>
 
@@ -23,10 +39,12 @@ struct lua_State;
 namespace dx12e::scriptbudget
 {
 
-constexpr int kCheckEvery    = 10000;   // 何命令ごとに時計を見るか
-constexpr int kDefaultLimitMs = 3000;   // 1 回の呼び出しの上限（ミリ秒）
+constexpr int kWatchIntervalMs = 50;     // 監視スレッドが期限を見る間隔
+constexpr int kDefaultLimitMs  = 3000;   // 1 回の呼び出しの上限（ミリ秒）
 
+// L に coroutine の追跡を仕込み、監視スレッドを（まだなら）起動する。Uninstall と対で呼ぶ（参照カウント）。
 void Install(lua_State* L);
+void Uninstall();
 void SetLimitMs(int ms);   // 既定 kDefaultLimitMs。テスト用に短くできる
 int  LimitMs();
 
