@@ -19,6 +19,8 @@ static_assert(SOL_IS_ON(SOL_SAFE_FUNCTION_CALLS), "sol2 の安全チェックが
 #include "scene/Scene.h"
 #include "scene/Entity.h"
 #include "ecs/Components.h"
+#include "scripting/ScriptPayload.h"     // events:emit の Entity / 浅いテーブル（E-12）。sol の後
+#include "scripting/ScriptEntityApi.h"   // entityById / getScript / send / 親子 / instantiate（sol の後）
 #include "ecs/EditorFlags.h"   // EntityDisabled（無効なエンティティは OnUpdate を回さない）
 #include "ui/UiRichText.h"   // isUiTypewriterDone: rich=true のタグ除去後文字数
 #include "renderer/Mesh.h"
@@ -35,6 +37,8 @@ static_assert(SOL_IS_ON(SOL_SAFE_FUNCTION_CALLS), "sol2 の安全チェックが
 #include "scripting/ScriptSaveBindings.h"
 #include "scripting/ScriptBudget.h"    // Lua の実行時間の上限
 #include "scripting/ScriptSandbox.h"   // io 等を使えなくする + 代わりの fs.*
+#include "scripting/ScriptRequire.h"   // require（E-06）。RequireHost の完全型が unique_ptr の破棄に要る
+#include "scripting/ScriptCallStyle.h" // mod.f / mod:f の両対応（bind/CallStyle.cpp）
 #include "core/SequenceLuaApi.h"   // Lua の Sequence.*（シーケンサー S1b）
 #include "core/save/SaveService.h"
 #include "physics/PhysicsSystem.h"
@@ -417,6 +421,11 @@ void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
 
     // Lua のメモリの上限（既定 512MB。環境変数 DX12_LUA_MEMORY_MB か SetLuaMemoryLimitMB で変えられる）。
     // 上限を超える確保は失敗し、Lua の「not enough memory」エラーになる（エディタは落ちない）。
+    m_require.reset();   // require のキャッシュは古い state の中（先に捨てる）
+    m_msgQueue.reset();  m_instQueue.reset();
+    m_moduleUsers.clear(); m_moduleDeps.clear(); m_moduleMtimes.clear();
+    m_reloadErrors.clear();
+    ReloadScriptingConfig();   // assets/scripting.json（hotReload / modulePaths）
     m_lua.reset();   // 古い state を先に捨てる（アロケーターの計数が古い state の解放で狂わないように）
     if (m_budgetOn) { scriptbudget::Uninstall(); m_budgetOn = false; }
     m_luaMem = std::make_unique<luasandbox::MemoryLimit>();
@@ -481,6 +490,7 @@ void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
         cfg.savesRoot = []() { return save::SaveService::Get().Dir(); };
         luasandbox::RegisterFs(*m_lua, std::move(cfg));
     }
+    RegisterRequireBinding();   // require（assets/modules/・assets/lib/・scripting.json の modulePaths。プロジェクトの中だけ）
     // 実行時間の上限（無限ループでエディタが固まらないように）。監視スレッド方式で、普段はフックを張らない。
     // coroutine.resume / wrap を包むので、prelude（task / time / Sequence）より前に呼ぶ
     scriptbudget::Install(m_lua->lua_state());   // 監視スレッド（普段は負荷ゼロ）を起動。Shutdown / 再 Initialize で Uninstall
@@ -488,6 +498,7 @@ void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
 
     RegisterBindings();
     LoadPrelude();
+    ApplyDualCallStyle(*m_lua);   // mod.f(...) と mod:f(...) のどちらでも呼べるようにする（prelude の後）
 
     // 新しい lua_State なので所有物の記録も空から（古い id は古い state のものだった）
     m_ownedSubs.clear();
@@ -643,6 +654,26 @@ void ScriptEngine::RegisterBindings()
     // --- Entity ---
     lua.new_usertype<Entity>("Entity",
         "isValid", &Entity::IsValid,
+
+        // ── コンポーネント間メッセージ・親子・破棄（E-12 / E-17。実装は ScriptEngineEntityApi.cpp）──
+        "getScript", [this](Entity& e, sol::this_state ts, sol::optional<std::string> name) -> sol::object {
+            return ScriptEntityApi::GetScript(*this, ts, e, name);
+        },
+        "send", [this](Entity& e, const std::string& name, sol::variadic_args va) -> bool {
+            return ScriptEntityApi::Send(*this, e, name, va);
+        },
+        "setParent", [this](Entity& e, sol::object parent, sol::optional<bool> keepWorld) -> bool {
+            return ScriptEntityApi::SetParent(*this, e, parent, keepWorld);
+        },
+        "getParent", [this](Entity& e, sol::this_state ts) -> sol::object {
+            return ScriptEntityApi::GetParent(*this, ts, e);
+        },
+        "children", [this](Entity& e, sol::this_state ts) -> sol::table {
+            return ScriptEntityApi::Children(*this, ts, e);
+        },
+        "destroy", [this](Entity& e, sol::optional<float> delay) {
+            ScriptEntityApi::Destroy(*this, e, delay);
+        },
 
         // 数値 id（events の data.source / data.other と同じ値。比べて「誰の出来事か」を判定する）
         "id", sol::property(
@@ -978,6 +1009,16 @@ void ScriptEngine::RegisterBindings()
         "remove", [](Scene& s, Entity entity) { s.Remove(entity); },
         "getEntityCount", &Scene::GetEntityCount,
         "findEntity", &Scene::FindEntity,
+        // ── 数値 id から Entity・名前/タグの全件・プレハブ生成（E-12 / E-17。実装は ScriptEngineEntityApi.cpp）──
+        "entityById", [this](Scene&, sol::this_state ts, std::uint32_t id) -> sol::object {
+            return ScriptEntityApi::EntityById(*this, ts, id);
+        },
+        "findAll", [this](Scene&, sol::this_state ts, const std::string& key) -> sol::table {
+            return ScriptEntityApi::FindAll(*this, ts, key);
+        },
+        "instantiate", [this](Scene&, sol::this_state ts, const std::string& path, sol::variadic_args va) -> std::uint32_t {
+            return ScriptEntityApi::Instantiate(*this, ts, path, va);
+        },
         "setUVScale", [](Scene& s, Entity& e, float u, float v) {
             auto& reg = s.GetRegistry();
             if (!reg.all_of<MeshRenderer>(e.GetHandle())) return;
@@ -2749,15 +2790,47 @@ void ScriptEngine::RegisterEventsBinding()
 
     sol::table ev = lua.create_named_table("events");
 
+    // emit の Entity / 浅いテーブル（E-12）の運び屋。emit は同期なので、ハンドラが走る間だけここに積む。
+    // EngineEvent の data には積んだ位置だけを "__extra" として持たせる（EngineEvent は C++ の他の用途でも使うので触らない）。
+    auto extras = std::make_shared<std::vector<payload::Value>>();
+    static constexpr const char* kExtraKey = "__extra";
+
     // EngineEvent → Lua table 変換（source/other と data の各キー値を詰める）。
-    auto evToTable = [](sol::state_view L, const EngineEvent& e) -> sol::table {
+    // source / other は従来の数値 id に加えて、Entity の sourceEntity / otherEntity も入れる。
+    auto evToTable = [this, extras](sol::state_view L, const EngineEvent& e) -> sol::table {
         sol::table t = L.create_table();
+        entt::registry* reg = m_scene ? &m_scene->GetRegistry() : nullptr;
+        const payload::Value* ex = nullptr;
         for (const auto& kv : e.data)
+        {
+            if (kv.key == kExtraKey)
+            {
+                if (const double* d = std::get_if<double>(&kv.val))
+                {
+                    const std::size_t i = static_cast<std::size_t>(*d);
+                    if (i < extras->size()) ex = &(*extras)[i];
+                }
+                continue;
+            }
             std::visit([&](const auto& val) { t.set(kv.key, val); }, kv.val);
+        }
+        // Entity と（コピーした）浅いテーブル。受け取るたびに新しく作る（受け手どうしで書き換えが見えない）
+        if (ex)
+            for (const payload::Entry& en : ex->table)
+            {
+                sol::object v = payload::Push(L, en.val, reg);
+                if (en.isInt) t[en.n] = v; else t[en.s] = v;
+            }
         if (e.source != entt::null)
+        {
             t["source"] = static_cast<std::uint32_t>(entt::to_integral(e.source));
+            if (reg) t["sourceEntity"] = Entity(e.source, reg);
+        }
         if (e.other != entt::null)
+        {
             t["other"] = static_cast<std::uint32_t>(entt::to_integral(e.other));
+            if (reg) t["otherEntity"] = Entity(e.other, reg);
+        }
         return t;
     };
 
@@ -2848,11 +2921,15 @@ void ScriptEngine::RegisterEventsBinding()
         }
     });
 
-    ev.set_function("emit", [this](sol::object /*self*/, const std::string& name,
-                                   sol::optional<sol::table> data) {
+    // emit(name, data?) … data の値は数値 / 真偽 / 文字列に加えて Entity・Vec3・浅いテーブル（コピーして渡す）。
+    //   data.source / data.other に Entity を入れると、C++ 側の発火と同じく source / other（数値 id）+ sourceEntity / otherEntity になる。
+    ev.set_function("emit", [this, extras](sol::object /*self*/, const std::string& name,
+                                           sol::optional<sol::table> data) {
         if (!m_eventBus) return;
         EngineEvent e;
         e.name = name;
+        payload::Value ex;
+        ex.kind = payload::Value::Kind::Table;
         if (data.has_value())
         {
             for (const auto& kv : *data)
@@ -2863,9 +2940,31 @@ void ScriptEngine::RegisterEventsBinding()
                 if      (v.is<bool>())        e.set(key, v.as<bool>());
                 else if (v.is<double>())      e.set(key, v.as<double>());
                 else if (v.is<std::string>()) e.set(key, v.as<std::string>());
+                else if (v.is<Entity>() && (key == "source" || key == "other"))
+                {
+                    (key == "source" ? e.source : e.other) = v.as<Entity>().GetHandle();
+                }
+                else
+                {
+                    payload::Entry en;
+                    en.s = key;
+                    std::string why;
+                    if (payload::Capture(v, en.val, why))
+                        ex.table.push_back(std::move(en));
+                    static std::set<std::string> warned;   // 毎フレーム撃つ emit でログを埋めない
+                    if (!why.empty() && warned.insert(name + "." + key).second)
+                        Logger::Warn("events:emit(\"{}\") の data.{}: {}", name, key, why);
+                }
             }
         }
+        const bool hasExtra = !ex.table.empty();
+        if (hasExtra)
+        {
+            extras->push_back(std::move(ex));
+            e.set(kExtraKey, static_cast<double>(extras->size() - 1));
+        }
         m_eventBus->Emit(e);
+        if (hasExtra) extras->pop_back();
     });
 
     ev.set_function("clear", [this](sol::object /*self*/) {
@@ -4675,6 +4774,8 @@ int ScriptEngine::ReloadChangedScripts()
         it->second = stamp;
         changed.emplace(ls.scriptPath, diff);
     }
+    // 1.5) require したモジュールが書き換わっていたら、キャッシュを捨て、それを使うコンポーネントも書き換わった扱いにする（E-06）
+    CollectChangedModules(changed);
 
     // 2) 書き換わった .lua を使うエンティティを作り直す。
     //    ReloadScript が loadError を落とすので、エラーで死んでいたスクリプトも保存だけで復活する。
@@ -4695,11 +4796,14 @@ int ScriptEngine::ReloadChangedScripts()
         for (auto e : targets)
         {
             if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) continue;
+            // hotReload = "preserve": self を残して関数だけ差し替える（できない状態なら従来どおり作り直す）
+            if (GetHotReloadMode() == HotReloadMode::Preserve && ReloadScriptPreserving(e)) { ++n; continue; }
             ReloadScript(e);   // 実際の再構築は次の UpdateAttachedScripts
             ++n;
         }
     }
-    if (n > 0) Logger::Info("Lua ホットリロード: {} 個のコンポーネントを作り直します", n);
+    if (n > 0) Logger::Info("Lua ホットリロード: {} 個のコンポーネントを{}", n,
+                            GetHotReloadMode() == HotReloadMode::Preserve ? "差し替えます（状態を保つ）" : "作り直します");
     return n;
 }
 
@@ -4713,6 +4817,12 @@ int ScriptEngine::ReloadAllScripts(const std::string& onlyPath)
     //   1 回目の変更を取りこぼす。
     if (onlyPath.empty()) m_scriptMtimes.clear();
     else                  m_scriptMtimes.erase(onlyPath);
+    // 全部やり直すときは require のキャッシュも捨てる（モジュールも読み直す。依存の記録は次の require で作り直す）
+    if (onlyPath.empty() && m_require)
+    {
+        m_require->InvalidateAll();
+        m_moduleMtimes.clear();
+    }
 
     // ★view を回しながら ReloadScript を呼ばない（OnDestroy が scene:remove / spawn すると反復が壊れる）。先に写す。
     std::vector<entt::entity> targets;
@@ -5024,6 +5134,8 @@ void ScriptEngine::ReleaseOwned(entt::entity e)
 
 void ScriptEngine::BeginPlay()
 {
+    m_msgQueue.reset();    // 前の Play の entity:send / scene:instantiate の持ち越しを捨てる
+    m_instQueue.reset();
     m_ownedSubs.clear();
     m_currentOwner = entt::null;
     m_ownerUsed    = false;
@@ -5104,6 +5216,7 @@ void ScriptEngine::OnPlayStart()
         InitializeLuaScriptInstance(*m_lua, reg, e, ls, m_assetsDir, m_lastError, &schema);
         StampOwnerEnv(e);   // 初期化中に張った分へ env を控える（LuaScript の差し替えの検出用）
     }
+    FlushMessages();   // OnStart の中で entity:send されたメッセージ
     Logger::Info("ScriptEngine: OnPlayStart done");
 }
 
@@ -5150,6 +5263,8 @@ void ScriptEngine::OnPlayStop()
     m_shaderTweens.Clear();
     (void)reg;
     DestroyAllScripts();   // 全コンポーネントの OnDestroy → 所有物の解除 → env / self を捨てる
+    m_msgQueue.reset();    // 配信待ちのメッセージ / 生成待ちのプレハブは Play と一緒に捨てる（シーンは作り直される）
+    m_instQueue.reset();
     // Play 中に登録された Lua ハンドラ（sol::function を保持）を EventBus から除去する。
     // Lua state がここで無効化されるため、残留ハンドラが後続 Flush/Emit で呼ばれると UAF になる。
     // Application::EnterEditorMode でも Clear を呼ぶが、OnPlayStop 経路を一本化して確実に除去する。
@@ -5235,6 +5350,7 @@ void ScriptEngine::UpdateAttachedScripts(f32 dt)
             }
         }
     }
+    FlushMessages();   // entity:send で積まれたメッセージを、同じフレームの中で配信する
 }
 
 // SetShaderParam / AnimShaderParam の名前が引けなかったときの説明。
@@ -5499,6 +5615,11 @@ void ScriptEngine::Shutdown()
     if (m_aiSystem) m_aiSystem->Clear();
     ClearAiLua();
     CloseAllUdpSockets();   // Lua の GC を待たず閉じる
+    m_require.reset();      // require のキャッシュは lua_State の中。state より先に壊す
+    m_msgQueue.reset();
+    m_instQueue.reset();
+    m_moduleUsers.clear(); m_moduleDeps.clear(); m_moduleMtimes.clear();
+    m_reloadErrors.clear();
     if (m_lua)
     {
         m_lua.reset();

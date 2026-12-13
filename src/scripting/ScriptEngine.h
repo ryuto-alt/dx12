@@ -5,8 +5,10 @@
 #include <memory>
 #include <functional>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "core/Types.h"
+#include "scripting/ScriptConfig.h"   // scripting.json（hotReload / modulePaths）
 #include "ecs/Components.h"   // ScriptProp / ScriptPropType
 #include "scene/ShaderParamTween.h"   // Trigger の SetShaderParam / AnimShaderParam
 #include <entt/entt.hpp>
@@ -18,7 +20,8 @@ namespace sol { class state; }
 
 namespace dx12e
 {
-namespace luasandbox { struct MemoryLimit; }
+namespace luasandbox { struct MemoryLimit; class RequireHost; }
+struct ScriptEntityApi;   // scripting/ScriptEntityApi.h（entityById / getScript / send / 親子 / instantiate の Lua 向け実装）
 
 class ScriptUdpSocket;   // scripting/ScriptUdp.h（net.udpOpen）
 
@@ -68,6 +71,7 @@ public:
     {
         m_assetsDir = assetsDir;
         m_propSchemaCache.clear();
+        ReloadScriptingConfig();   // プロジェクトが変わったので assets/scripting.json も読み直す
     }
 
     // パーティクルシステムを Lua fx API へ公開（Application が一度だけ注入）。
@@ -143,6 +147,36 @@ public:
     void UpdateTriggers(f32 dt);          // 毎フレーム Trigger（イベント）評価（Play 中）
     // Inspector Reload ボタン用。旧 self の所有物（購読・タイマー・タスク）を解除し、OnDestroy(self) があれば先に呼ぶ。
     void ReloadScript(entt::entity e);
+
+    // ── 状態を保つホットリロード（E-04）と require（E-06）──────────────────────────
+    // assets/scripting.json の hotReload。"preserve" のとき ReloadChangedScripts は ReloadScriptPreserving を使う。
+    // 設定が無い（既存プロジェクト）= Restart（従来どおり self ごと捨てて OnStart からやり直す）。
+    enum class HotReloadMode { Restart, Preserve };
+    HotReloadMode GetHotReloadMode() const { return m_scriptCfg.hotReloadPreserve ? HotReloadMode::Preserve : HotReloadMode::Restart; }
+    // テスト・MCP 用の上書き（次の ReloadScriptingConfig / Initialize までの間だけ有効）
+    void SetHotReloadMode(HotReloadMode m) { m_scriptCfg.hotReloadPreserve = (m == HotReloadMode::Preserve); }
+    // assets/scripting.json を読み直す（Initialize と SetAssetsDir が呼ぶ）。無ければ既定（Restart・追加の探索先なし）。
+    void ReloadScriptingConfig();
+    const ScriptingConfig& GetScriptingConfig() const { return m_scriptCfg; }
+    // e の LuaScript を「self を残したまま」新しいファイルの内容へ差し替える。
+    //   - 新しい環境で .lua を再実行 → 構文 / 実行時エラーなら何も変えず（旧版が動き続ける）エラーを記録して true
+    //   - 成功: self をそのまま新しい環境へ付け替え、宣言プロパティを差分注入（追加は既定値・削除は除去・型が変われば既定値）、
+    //     OnStart は呼ばず、あれば OnReload(self) を呼ぶ。購読・タイマー・タスクの扱いは docs/SCRIPTING.md「ホットリロード」。
+    // 戻り値: false = preserve できない状態（まだ初期化前・loadError・無効など）。呼び出し側は ReloadScript（作り直し）へ落とす。
+    bool ReloadScriptPreserving(entt::entity e);
+    // 直近の preserve リロードの失敗（構文 / 実行時エラー）。成功するまで残る。無ければ空。
+    const std::string& GetReloadError(const std::string& scriptPath) const;
+    // require で読み込み済みのモジュール（assets 相対）。テスト・診断用。
+    std::vector<std::string> LoadedModules() const;
+
+    // ── Lua の scene:instantiate（E-17）──
+    // プレハブの生成はモデルの読み込みに現在フレームの cmdList が要るので、Lua からはキューに積むだけ。
+    // Application がフレーム境界（m_scene->Initialize で cmdList を渡した後）で呼び、積まれた分を実体化してコールバックを呼ぶ。
+    // ヘッドレステストでは Step の後に直接呼ぶ。戻り値: 実体化した数。
+    int ProcessPendingInstantiates();
+    bool HasPendingInstantiates() const;
+    // entity:send のメッセージ配信（UpdateAttachedScripts の最後と OnPlayStart の最後に自動で呼ぶ。テスト用に公開）
+    void FlushMessages();
 
     // 監視中の .lua が書き換わっていたら、それを使う全エンティティを作り直す。
     // Application が 0.5 秒ごとに呼ぶ。Play を止めずにスクリプトを差し替えるための入口。
@@ -335,11 +369,29 @@ private:
     // 初期化が済んだ e の所有物へ env を記録する（OnStart 中に張った分は env 未確定で積まれるため）
     void StampOwnerEnv(entt::entity e);
 
+    friend struct ScriptEntityApi;
+
+    // ── スクリプト設定・require・メッセージ（ScriptEngineModules.cpp / ScriptEngineEntityApi.cpp）──
+    ScriptingConfig m_scriptCfg;   // assets/scripting.json（ReloadScriptingConfig）
+    std::unordered_map<std::string, std::string> m_reloadErrors;   // scriptPath → 直近の preserve リロードの失敗
+    // require のモジュール → それを（直接）require したコンポーネントの scriptPath / 別のモジュール。モジュール更新で依存を作り直す
+    std::unordered_map<std::string, std::unordered_set<std::string>> m_moduleUsers;
+    std::unordered_map<std::string, std::unordered_set<std::string>> m_moduleDeps;   // key を require しているモジュール
+    std::unordered_map<std::string, int64_t> m_moduleMtimes;   // モジュール → 最後に見た mtime（ReloadChangedScripts の差分検出）
+    void RegisterRequireBinding();   // require の登録（Initialize から）
+    void OnModuleRequired(const std::string& moduleRel, const std::string& requirerModule);
+    // 更新されたモジュールのキャッシュを捨て、それを使うコンポーネントの scriptPath を changed へ true で足す。
+    void CollectChangedModules(std::unordered_map<std::string, bool>& changed);
+    std::shared_ptr<void> m_msgQueue;    // entity:send の配信待ち（実体は ScriptEngineEntityApi.cpp）
+    std::shared_ptr<void> m_instQueue;   // scene:instantiate の待ち（同上）
+
     // ★m_lua より前に宣言する（lua_State の破棄は、解放を数えるアロケーターより先に済ませる）
     std::unique_ptr<luasandbox::MemoryLimit> m_luaMem;
     std::size_t m_luaMemoryLimitMB = 512;
     bool m_budgetOn = false;   // scriptbudget::Install 済み（Uninstall と対）
     std::unique_ptr<sol::state> m_lua;
+    // ★m_lua より後に宣言する（lua_State より先に壊す。キャッシュの値は lua_State の中にある）
+    std::unique_ptr<luasandbox::RequireHost> m_require;
     void CloseAllUdpSockets();   // net.udpOpen で開いた全ソケットを閉じる（Play 停止 / Shutdown）
     std::vector<std::weak_ptr<ScriptUdpSocket>> m_udpSockets;   // net.udpOpen で開いたもの。Shutdown で全部閉じる
     Scene*         m_scene   = nullptr;

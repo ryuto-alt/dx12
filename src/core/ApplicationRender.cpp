@@ -3326,6 +3326,14 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         }
     }
 
+    // Lua の scene:instantiate(prefab, ...): net:spawn と同じ理由（モデルロードに cmdList が要る）で、
+    // Lua からはキューに積むだけにしてフレーム境界で実体化する。生成後にコールバック cb(entity) を呼ぶ。
+    if (m_scriptEngine && m_scene && m_engineMode == EngineMode::Playing && m_scriptEngine->HasPendingInstantiates())
+    {
+        m_scene->Initialize(m_resourceManager.get(), m_graphicsDevice.get(), m_srvHeap.get(), nativeCmdList);
+        m_scriptEngine->ProcessPendingInstantiates();
+    }
+
     // W1-C13: 読み込み / 複製 / Undo された球の分割数を反映（描画リストを作る前＝フレームの頭）
     if (m_scene) m_scene->ApplyPendingSphereSubdiv();
 

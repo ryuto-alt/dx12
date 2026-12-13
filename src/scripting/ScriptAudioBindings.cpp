@@ -75,8 +75,9 @@ void RegisterAudioBindings(sol::state& lua)
                            },
         "playSpatial",     [](AudioSystem& a, const std::string& path, float x, float y, float z,
                               float minD, float maxD, sol::optional<float> vol, sol::optional<bool> loop) {
-                               a.PlaySFXSpatial(path, x, y, z, minD, maxD,
-                                                vol.value_or(1.0f), loop.value_or(false));
+                               // ★ID を返す（playSpatialId と同じ値。以前は捨てていた。受け取らない書き方は今までどおり動く）
+                               return a.PlaySFXSpatial(path, x, y, z, minD, maxD,
+                                                       vol.value_or(1.0f), loop.value_or(false));
                            },
         "stopAllSFX",      &AudioSystem::StopAllSFX,
         // ---- 鳴っている 1 本を掴んで操作する（環境音・機械の唸り・スピンダウン用）----
