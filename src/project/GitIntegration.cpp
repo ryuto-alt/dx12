@@ -647,14 +647,18 @@ GitResult GitIntegration::Push(const std::string& workDir, bool setUpstream, con
 {
     std::string branch = CurrentBranch(workDir);
     if (branch.empty()) branch = "main";
-    // 送るものは必ず明示する（origin と今のブランチ名だけ）。remote.*.push や mirror の設定に任せると、
-    // refs/*（保存点 refs/uno/* など）まで送られうる。明示した refspec は設定より優先される。
+    // setUpstream=true（エディタの push はすべてこれ）は、origin と今のブランチ名を明示して送る。remote.*.push や mirror の設定に任せると
+    // refs/*（保存点 refs/uno/* など）まで送られうるが、明示した refspec は設定より優先される。
+    // false は upstream の設定に従う素の `git push`（upstream が無ければ失敗する。テスト用で、エディタからは使わない）。
     std::vector<std::string> args = { "push" };
     if (opt.onOutput) args.push_back("--progress");
-    if (setUpstream) args.push_back("-u");
-    args.push_back("--");
-    args.push_back("origin");
-    args.push_back(branch);
+    if (setUpstream)
+    {
+        args.push_back("-u");
+        args.push_back("--");
+        args.push_back("origin");
+        args.push_back(branch);
+    }
     return RunGitArgs(workDir, args, opt);
 }
 
