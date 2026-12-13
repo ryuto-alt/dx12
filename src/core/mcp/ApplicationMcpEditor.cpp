@@ -179,6 +179,10 @@ void Application::RegisterMcpEditorMethods()
                 if (m_mcpModeReply.client != 0)
                     throw McpError(McpErr::ModeConflict, "a mode change is already pending; retry shortly",
                         "直前の play / stop の応答を待ってから呼ぶ。今の状態は dx12_get_mode で分かる");
+                // 作業ツリーを書き換える Git の操作（エディタの Git 窓）の最中は、シーンの読み直し・保存と競合するので始めない
+                if (GitTreeOpBusy())
+                    throw McpError(McpErr::ModeConflict, "a git operation is running in the editor (Git window)",
+                        "Git の操作が終わってから撃ち直す（dx12_git_status で状態を確認できる）");
                 // ★配置検査は「Editor の今」でやること。Play に入ってから測ると物理が
                 //   落とした後・押し出した後の位置を見ることになり、埋まりも浮きも嘘になる。
                 //   結果は遅延応答へ持ち越す（m_mcpPlayLayout）。

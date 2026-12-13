@@ -693,6 +693,13 @@ void Application::RegisterMcpEntityMethods()
             std::string full;
             if (rel.empty())
             {
+                std::string why, errName;
+                if (McpSceneSaveBlocked(why, errName))
+                {
+                    McpError e(McpErr::ModeConflict, why, "人が確認を選ぶか Git の操作が終わってから撃ち直す。外で変わったシーンは open_scene で読み直す");
+                    e.name = errName;
+                    throw e;
+                }
                 if (m_editorCtx->currentScenePath.empty())
                     throw std::runtime_error("no current scene; specify 'path'");
                 full = m_editorCtx->currentScenePath;          // 既存は絶対パス

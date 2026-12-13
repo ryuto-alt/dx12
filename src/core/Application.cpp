@@ -1673,7 +1673,15 @@ void Application::Run()
             try
             {
                 if (m_pendingMode == EngineMode::Playing)
-                    EnterPlayMode();
+                {
+                    // 作業ツリーを書き換える Git の操作の最中は Play を始めない（シーンの読み直し・保存と競合する）
+                    if (GitTreeOpBusy())
+                    {
+                        if (m_editorCtx) m_editorCtx->Notify(ui::ToastKind::Warn, "Git の操作が終わるまでお待ちください");
+                    }
+                    else
+                        EnterPlayMode();
+                }
                 else if (m_engineMode == EngineMode::Playing || !m_playSceneJson.empty())
                     EnterEditorMode();
                 // else: 既に Editor（プロジェクト切替前の停止で消化済み）。何もしない。
@@ -3235,6 +3243,7 @@ void Application::UpdateAutosave(f32 dt)
     if (m_engineMode != EngineMode::Editor) return;
     if (m_editorCtx->currentScenePath.empty()) return;   // 保存先未定のシーンは対象外
     if (m_editorCtx->showAutosaveRecovery) return;       // 復旧を聞いている最中に上書きしない
+    if (GitTreeOpBusy()) return;                         // Git がツリーを書き換えている間は書かない
 
     m_autosaveTimer += dt;
     if (m_autosaveTimer < kAutosaveInterval) return;
@@ -3471,6 +3480,15 @@ bool Application::SaveSceneForMcp()
     if (!m_editorCtx || !m_scene) return false;
     // 開けなかったシーンの後ろの「空のシーン」を自動で保存しない（本体や仮の名前のファイルを作らない）
     if (!m_editorCtx->sceneLoadFailedPath.empty()) return false;
+    // Git の操作中・シーン変更の確認中・ディスク上のシーンが外部で変わっているときは、上書きしないよう保存しない（基準との比較）
+    {
+        std::string why, name;
+        if (McpSceneSaveBlocked(why, name))
+        {
+            Logger::Warn("MCP の保存を見送りました（{}）: {}", name, why);
+            return false;
+        }
+    }
 
     if (m_editorCtx->currentScenePath.empty())
     {
@@ -3765,6 +3783,13 @@ void Application::EditorSaveScene()
         OpenSaveAsDialog(*m_editorCtx);
         return;
     }
+    if (GitTreeOpBusy())
+    {
+        m_editorCtx->Notify(ui::ToastKind::Warn, "Git の操作が終わるまでお待ちください");
+        return;
+    }
+    // 保存の直前に、ディスク上のシーンが外で変わっていないか確かめる（変わっていれば確認を出して保存しない）
+    if (ConfirmSceneNotChangedOnDisk()) return;
 
     const std::string name = std::filesystem::path(m_editorCtx->currentScenePath).filename().string();
     // ★成否を見てから通知する（以前は Save の戻り値を見ずに緑の「✓ Saved」を出していた＝

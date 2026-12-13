@@ -50,8 +50,8 @@ for (const m of [
   "get_dxr", "set_dxr",
   // ライティング(同期)
   "list_lights", "set_sun", "apply_lighting_preset",
-  // Git / GitHub(同期)。git のプロセス起動 1〜2 回ぶんで、どれも数百 ms 以内に返る。
-  // ★push / pull はネットワークに出るので下で個別に長めのタイムアウトを張る。
+  // Git / GitHub(同期)。status / branches は数百 ms 以内に返る。
+  // ★commit / checkout / merge / push / pull / fetch は重くなりうるので、下で個別に長いタイムアウトを張り直す（後の代入が勝つ）。
   "git_status", "git_branches", "git_checkout", "git_merge", "git_merge_abort",
   "git_commit", "git_fetch",
 ]) TIMEOUT_BY_METHOD[m] = 8000;
@@ -64,10 +64,14 @@ TIMEOUT_BY_METHOD["terrain_autopaint"] = 30000;
 TIMEOUT_BY_METHOD["terrain_set_layers"] = 30000;
 // render_debug は最大 120 フレーム描いてからスクショを撮る遅延応答(重い可視化だと 1 フレームが伸びる)。
 TIMEOUT_BY_METHOD["render_debug"] = 60000;
-// push / pull / fetch はネットワーク越し。認証待ちや大きめの転送で数十秒かかることがある。
-TIMEOUT_BY_METHOD["git_push"]  = 120000;
-TIMEOUT_BY_METHOD["git_pull"]  = 120000;
-TIMEOUT_BY_METHOD["git_fetch"] = 120000;
+// push / pull / fetch はネットワーク越し。エンジン側は 180 秒（180000ms）で git を打ち切って結果を返すので、
+// それより先に切らないよう少し余裕（+20 秒）を持たせる。
+TIMEOUT_BY_METHOD["git_push"]  = 200000;
+TIMEOUT_BY_METHOD["git_pull"]  = 200000;
+TIMEOUT_BY_METHOD["git_fetch"] = 200000;
+// commit / checkout / merge / merge_abort は作業ツリーを書き換える。エンジン側は最大 10 分（600000ms）まで待つので、
+// それに +20 秒の余裕。
+for (const m of ["git_commit", "git_checkout", "git_merge", "git_merge_abort"]) TIMEOUT_BY_METHOD[m] = 620000;
 // ★screenshot / screenshot_final は【遅延同期】。
 //   - screenshot_final は素で 1 フレーム待つ(ImGui を描く前にバックバッファをコピーする)。
 //   - deterministic:true だと履歴を捨ててから settleFrames(最大 240)ぶん回してから撮る。

@@ -1176,12 +1176,28 @@ private:
     GitRunOptions GitNetOptions();                 // 進捗行とキャンセルを繋いだネットワーク操作の設定
     // ---- シーンのディスク上の変化の検知（1-E）----
     struct SceneDiskFile { std::string path; std::uint64_t size = 0; std::int64_t mtime = 0; std::uint64_t hash = 0; bool exists = false; };
-    std::vector<SceneDiskFile> SnapshotSceneDisk(const std::string& scenePath, const std::vector<SceneDiskFile>* reuse) const;
+    // computeHash=false は stat（サイズ・更新時刻）だけ。毎秒の軽い確認用（ファイルを読まない）。
+    std::vector<SceneDiskFile> SnapshotSceneDisk(const std::string& scenePath, const std::vector<SceneDiskFile>* reuse,
+                                                 bool computeHash = true) const;
     void RecordSceneDiskBaseline();   // 今ディスクにある内容を「自分が知っている版」として覚える（保存・読み込みの直後）
+    // 今のシーンのファイル（本体 + .parts）が、覚えている版からディスク上で変わっているか。
+    // サイズと更新時刻を見て、違うときだけ中身のハッシュで確かめる（内容が同じなら基準の更新時刻だけ直して false）。
+    // 開いているシーンが無い・基準が無いときは false。
+    // outNow があれば、そのとき調べた今のディスクの版を返す（変わっていたときだけ有効）。
+    bool SceneChangedOnDisk(std::vector<SceneDiskFile>* outNow = nullptr);
     void UpdateGitSceneSync(f32 dt);  // 毎フレーム: 操作完了・外部変更を見て、読み直す / 確認を出す
+    // 作業ツリーを書き換える Git の操作（チェックアウト・マージ・プル・コミット等）の実行中か。
+    // 実行中はシーンの保存（Ctrl+S・自動保存・MCP の保存）と Play 開始を止める。
+    bool GitTreeOpBusy() const { return m_gitOpRunning && m_gitOpTreeChangeRunning; }
+    // 人の保存の直前の確認: ディスク上のシーンが外部で変わっていれば「シーンがディスク上で変わりました」を出して true（保存しない）。
+    bool ConfirmSceneNotChangedOnDisk();
+    // MCP からの保存・Git 操作を今は受けられないか。受けられないとき true を返し、理由と error_name を埋める。
+    //   Git 窓がツリーを書き換える操作を実行中 / シーン変更の確認モーダルが出ている / ディスク上のシーンが外部で変わっている。
+    bool McpSceneSaveBlocked(std::string& message, std::string& errorName);
     // Git の操作の前に、開いているシーンだけを保存する（SaveCurrentProject は使わない＝起動シーンを書き換えない）。
     // Play 中は何も保存せず false を返して案内を出す。保存に失敗しても false。
     bool SaveSceneForGit();
+    void McpGitRefuseWhileGuiBusy();   // Git 窓が git の操作を実行中なら E_GIT_BUSY（ModeConflict）を投げる
     void McpGitBeforeTreeChange();   // MCP の git 操作（checkout / merge / pull など）の前に、未保存シーンを保存する（Play 中は拒否）
     void RenderSceneDiskChangeModal();
     void ReloadSceneFromDisk(bool backupOwn);
@@ -1420,7 +1436,8 @@ private:
     std::array<char, 100> m_gitNewRepoNameBuf{};
 
     // ブランチ操作
-    std::vector<std::string> m_gitBranches;     // ローカルブランチ一覧
+    std::vector<std::string> m_gitBranches;     // ローカル + リモート（origin）のブランチ名
+    std::vector<gitparse::GitBranchRef> m_gitBranchRefs;   // 同じ一覧。ローカルにあるか・リモートにしか無いかの区別つき
     std::array<char, 128>    m_gitNewBranchBuf{}; // 新規ブランチ名入力
     // ブランチの名前変更 / 削除（コンボの各行を右クリックすると出るメニューの受け皿）。
     // ポップアップはコンボを閉じてから開く必要があるので、対象と要求を 1 フレーム持ち越す。
@@ -1440,7 +1457,10 @@ private:
     // 今は専用ワーカー GitStatusService が担当する（ReadDirectoryChangesW + 300ms まとめ待ち、窓が見えている間だけ動く）。
     // メインスレッドは出来上がったスナップショットを m_git* へ写すだけで、git のプロセスは起動しない。
     GitStatusService         m_gitSvc;
-    std::future<int>         m_gitMergeCountFut;         // マージで取り込まれるコミット数の数え直し（git を起動するので別スレッド）
+    // マージで取り込まれるコミット数の数え直し（git を起動するので別スレッド）。
+    // std::future（std::async）は再代入で前の完了を待ってしまうので、結果の置き場を共有して待たずに差し替える。
+    // 値は kMergeCountPending（計算中）/ -1（取得できなかった）/ 0 以上（件数）。数え直した後に届く古い結果は、別の置き場に書かれるので混ざらない。
+    std::shared_ptr<std::atomic<int>> m_gitMergeCountSlot;
     std::string              m_gitSvcRoot;              // m_gitSvc に渡したルート（プロジェクトが変わったら状態を捨てる）
     bool                     m_gitHasSnap     = false;   // スナップショットを 1 回でも受け取ったか
     bool                     m_gitWinSeen     = false;   // 今フレーム、Git 窓が見えていたか（UpdateGitOp が次フレームで SetActive に渡す）
@@ -1472,9 +1492,13 @@ private:
     std::vector<SceneDiskFile> m_sceneDisk;          // 自分が知っているディスク上のシーンの版
     bool                     m_sceneDiskValid = false;
     std::string              m_sceneDiskPath;
-    std::uint64_t            m_sceneFsSeen   = 0;
-    float                    m_sceneFsWait   = 0.0f;
+    float                    m_sceneStatTimer    = 0.0f;   // 外部変更の確認（stat のみ）を回す間隔のタイマ
+    float                    m_sceneGoneRecheck  = -1.0f;  // ファイルが見えなくなったときの再確認までの残り秒（負 = 待っていない）
+    bool                     m_sceneGonePending  = false;  // 「ファイルが無い」を 1 回見た（再確認で確定する）
     bool                     m_sceneCheckPending = false;
+    // index.lock の案内（時間切れ・キャンセルの後に .git/index.lock が残っているとき）
+    std::string              m_gitIndexLock;               // 残っている index.lock のパス（空 = 無い）
+    bool                     m_gitIndexLockAsk   = false;  // 削除の確認ダイアログを開く要求
     bool                     m_sceneChangeModal = false;   // 確認待ち（この間は MCP 自動保存を止める）
 
     // upstream に対する未送信/未取得コミット数（VS の ↑/↓ 表示用。-1=upstream無し/未取得）
