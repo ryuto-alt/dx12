@@ -382,9 +382,10 @@ int main()
         Check(McpNameIn(McpPreviewMethods(), "delete_asset") && McpNameIn(McpJournalMethods(), "delete_asset"), "M5: delete_asset は preview + journal");
         std::set<std::string> guarded;
         for (const ManifestRow& r : rows) if (r.meta.effect == McpEffect::Guarded) guarded.insert(r.name);
-        const std::set<std::string> expectGuarded = {"build_game", "delete_asset", "eval_lua", "git_checkout", "git_commit", "git_fetch",
+        // git_fetch は取得するだけで作業ツリーを変えない＝write_file（M-1 で guarded から外した）。追加の git_* / gh_* の guarded は meta 直接定義（ApplicationMcpGitOps.cpp）でこの表には無い。
+        const std::set<std::string> expectGuarded = {"build_game", "delete_asset", "eval_lua", "git_checkout", "git_commit",
                                                      "git_merge", "git_merge_abort", "git_pull", "git_push", "net_launch_test_client"};
-        Check(guarded == expectGuarded, "M5: guarded の method 一覧が想定の 11 件（エンジン側ゲートの対象）");
+        Check(guarded == expectGuarded, "M5: guarded の method 一覧が想定の 10 件（エンジン側ゲートの対象）");
         std::printf("  --  M5: preview %zu / journal %zu / guarded %zu\n", McpPreviewMethods().size(), McpJournalMethods().size(), guarded.size());
     }
     // 規則の下限（判定の規則が壊れていないことの粗い確認）

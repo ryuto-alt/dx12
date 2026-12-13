@@ -1175,8 +1175,51 @@ private:
     // isLogin=true のときは完了時に GitHub ユーザー名を取り込む（ログインポーリング用）。
     // treeChange=true: 作業ツリーのファイル（シーンを含む）が書き換わりうる操作（プル・ブランチ切替・マージ・競合解消）。
     //   開始前に未保存のシーンを保存し、完了後にシーンがディスク上で変わっていれば読み直す（1-E）。
-    void RunGitAsync(const std::string& label, std::function<GitResult()> task, bool isLogin = false, bool treeChange = false);
+    // 戻り値: ワーカーを起動できたか（実行中・GitHub 窓の書き込み中・保存に失敗したときは false）。
+    bool RunGitAsync(const std::string& label, std::function<GitResult()> task, bool isLogin = false, bool treeChange = false);
     void UpdateGitOp();   // 毎フレーム: ワーカー完了を回収して結果を反映
+    // ---- MCP の Git ジョブ（M-4。mcp/ApplicationMcpGit.cpp）----
+    // 長い操作（push / pull / fetch / checkout / merge / commit / gh_*）を Git ワーカー（RunGitAsync）で走らせ、メインスレッドで git / gh を
+    // 同期実行しない。method は遅延応答（完了時に ServiceMcpGitJob が送る）。background:true なら即座に {started, opId} を返し、
+    // git_op_status で進捗と結果を読む。GUI の Git 操作・GitHub 書き込みとはワーカーを共有する＝同時には走らない（E_GIT_BUSY）。
+    using McpGitTask = std::function<GitResult(nlohmann::json& data, const GitRunOptions& opt)>;
+    using McpGitFinish = std::function<void(nlohmann::json& result, const GitResult& r)>;
+    struct McpGitJobSpec
+    {
+        std::string  method;            // MCP method 名（応答・状態に載せる）
+        std::string  label;             // バナー表示名（日本語）
+        bool         treeChange = false;   // 作業ツリーを書き換える（保存点・シーン読み直し・changedFiles を付ける）
+        bool         network    = false;   // ネットワークに出る（時間制限なし・キャンセル可）。false は 10 分の上限
+        McpGitTask   task;              // ワーカー上で実行。data へ操作固有の結果を書く
+        McpGitFinish finish;            // メインスレッドで result を整える（任意。McpError を投げると失敗応答になる）
+    };
+    struct McpGitJob
+    {
+        bool         active = false;
+        bool         background = false;
+        McpDeferred  reply;             // client==0: 遅延応答なし（background）
+        std::string  opId, method, label;
+        bool         treeChange = false;
+        bool         network = false;
+        std::chrono::steady_clock::time_point startedAt;
+        std::int64_t startedUnix = 0;
+        std::shared_ptr<nlohmann::json> data;   // ワーカーが書く（完了後にメインが読む）
+        McpGitFinish finish;
+        // 完了後、シーンの読み直しを待っている間
+        bool         waitingReload = false;
+        int          genBefore = 0;
+        int          waitFrames = 0;
+        nlohmann::json pending;         // 待っている間の結果
+        GitResult    gitResult;
+    };
+    McpGitJob      m_mcpGitJob;
+    nlohmann::json m_mcpGitLast;        // 直近に終わったジョブ {opId, method, ok, finishedAt, result|error}
+    std::uint64_t  m_mcpGitSeq = 0;
+    // ジョブを始める。method の遅延応答にする（background なら即応答）。排他・Play 中の拒否・保存はここで済ませる。
+    void McpGitStart(const McpGitJobSpec& spec, const nlohmann::json& params, nlohmann::json& resp,
+                     McpDeferred& deferred, bool& isDeferred);
+    void ServiceMcpGitJob();            // 毎フレーム（UpdateGitOp の直後）: 完了したジョブの応答を送る
+    void RegisterMcpGitOpsMethods();    // 追加の git_* / gh_*（mcp/ApplicationMcpGitOps.cpp）
     void AdoptGitSnapshot(const GitSnapshot& s);   // ワーカーが作ったスナップショットを UI 用メンバへ写す
     GitRunOptions GitNetOptions();                 // 進捗行とキャンセルを繋いだネットワーク操作の設定
     // ---- Git 段階 2 の画面側（ApplicationGitUi.cpp）----

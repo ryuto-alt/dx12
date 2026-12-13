@@ -62,7 +62,18 @@ inline bool IsMcpReadOnlyMethod(const std::string& method)
         // 新しい get_* / *_stats / *_status / list_* / describe_* を足したらここへも足す（tests/mcp_read_only_test.cpp が漏れを検出する）。
         "vfx_stats", "get_taa_v2", "get_reactive_stats", "get_taau_stats", "vg_stats", "foliage_stats", "reflection_probe_stats", "navmesh_info",
         "get_quality_preset", "get_startup_sound_mode", "get_editor_sfx", "editor_sfx_log", "get_splash_style", "get_gi_mode", "get_render_scale", "get_depth_prepass", "get_occlusion", "get_wind",
-        "git_status", "hw_status", "hw_flash_status", "material_graph_status", "render_reference_status",
+        // Git / GitHub（M-1）: シーンのメモリは変えない。作業ツリーが変わる操作は完了後に Git ワーカーがディスクとの差を見て読み直す
+        // （ここで「未保存」にすると、自動保存が取り込んだシーンをメモリの古い版で上書きしてしまう）。
+        "git_status", "git_branches", "git_checkout", "git_merge", "git_merge_abort", "git_commit", "git_push", "git_pull", "git_fetch",
+        "git_log", "git_diff", "git_commit_suggest", "git_conflict_forecast", "git_stage", "git_unstage", "git_discard",
+        "git_stash_list", "git_stash_push", "git_stash_apply", "git_stash_drop", "git_revert", "git_restore_file",
+        "git_branch_create", "git_branch_delete", "git_scene_conflicts", "git_scene_resolve",
+        "git_checkpoint_list", "git_checkpoint_create", "git_checkpoint_restore",
+        "git_lfs_status", "git_lfs_track", "git_lfs_locks", "git_lfs_lock", "git_lfs_unlock", "git_op_status", "git_op_cancel",
+        "gh_account", "gh_pr_list", "gh_pr_view", "gh_pr_create", "gh_pr_checkout", "gh_pr_merge", "gh_pr_comment",
+        "gh_issue_list", "gh_issue_create", "gh_issue_comment", "gh_issue_close", "gh_run_list", "gh_run_log", "gh_run_rerun",
+        "gh_release_list", "gh_release_create",
+        "hw_status", "hw_flash_status", "material_graph_status", "render_reference_status",
         "list_shader_templates", "describe_shader_contract", "list_particle_layers",
     };
     return kReadOnly.find(method) != kReadOnly.end();

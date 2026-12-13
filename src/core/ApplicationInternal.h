@@ -497,6 +497,35 @@ struct McpError : std::runtime_error
         : std::runtime_error(m), code(c), hint(std::move(h)), validValues(std::move(v)) {}
 };
 
+// McpError の構造化フィールドを応答へ載せる（付いているものだけ。旧来のエラー形は変えない）。
+// 同期応答（HandleMcpCommand）と、遅延応答の失敗（Git ジョブなど）の両方で使う。
+inline void FillMcpErrorFields(nlohmann::json& resp, const McpError& e)
+{
+    using json = nlohmann::json;
+    resp["ok"] = false;
+    resp["error"] = e.what();
+    resp["error_code"] = e.code;
+    // 「次の一手」と有効値。付いているときだけ載せる(旧来のエラー形は変えない)。
+    if (!e.hint.empty())        resp["error_hint"]   = e.hint;
+    if (!e.validValues.empty()) resp["error_values"] = e.validValues;
+    // ---- 加算フィールド（旧クライアントは無視する）----
+    if (!e.name.empty())        resp["error_name"]   = e.name;
+    if (!e.cause.empty())       resp["error_cause"]  = e.cause;
+    if (!e.fix.empty())
+    {
+        json arr = json::array();
+        for (const McpFix& f : e.fix)
+        {
+            json args = json::parse(f.argsJson, nullptr, /*allow_exceptions=*/false);
+            if (args.is_discarded()) args = json::object();
+            arr.push_back({{"tool", f.tool}, {"args", std::move(args)}, {"why", f.why}});
+        }
+        resp["error_fix"] = std::move(arr);
+    }
+    if (!e.didYouMean.empty())  resp["error_did_you_mean"] = e.didYouMean;
+    if (!e.details.is_null())   resp["error_details"]      = e.details;
+}
+
 // meta を持つ method の引数を検査する（required / type / enum / range）。違反は McpError を投げる。
 // enforce=true の引数だけが対象＝データ表由来の既存 method は素通し（既存クライアントを壊さない）。
 // 実装は mcp/ApplicationMcpManifest.cpp。

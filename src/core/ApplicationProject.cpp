@@ -407,19 +407,19 @@ bool Application::SaveSceneForGit()
     return true;
 }
 
-void Application::RunGitAsync(const std::string& label, std::function<GitResult()> task, bool isLogin, bool treeChange)
+bool Application::RunGitAsync(const std::string& label, std::function<GitResult()> task, bool isLogin, bool treeChange)
 {
-    if (m_gitOpRunning) return;                         // 同時実行は1本だけ（ボタンも無効化済み）
+    if (m_gitOpRunning) return false;                   // 同時実行は1本だけ（ボタンも無効化済み）
     // GitHub 窓の書き込み（PR・リリースなど）が走っている間は、ブランチ切り替え・push・pull・コミットなどを走らせない
     if (GitHubPanel::WriteBusy())
     {
         if (m_editorCtx) m_editorCtx->Notify(ui::ToastKind::Warn, "GitHub への書き込みが実行中のため、「" + label + "」は今は実行できません。終わってからやり直してください");
-        return;
+        return false;
     }
 
     // 1-E: 作業ツリーを書き換える操作の前に、未保存のシーンをディスクへ出す。
     //   こうしておけば「自分の編集」と「取り込んだ変更」がぶつからず、取り込んだ後は黙って読み直せる。
-    if (treeChange && !SaveSceneForGit()) return;
+    if (treeChange && !SaveSceneForGit()) return false;
 
     if (m_gitThread.joinable()) m_gitThread.join();     // 前回スレッドを回収してから再利用
 
@@ -458,6 +458,7 @@ void Application::RunGitAsync(const std::string& label, std::function<GitResult(
         m_gitPendingWarned = std::move(r.largeWarned);
         m_gitOpDone.store(true);                         // RELEASE: 結果を最後に公開
     });
+    return true;
 }
 
 // ネットワーク操作（プッシュ・プル・フェッチ・クローン）の設定。時間制限なし・キャンセル可・進捗行をバナーへ流す。

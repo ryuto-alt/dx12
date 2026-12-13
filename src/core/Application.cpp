@@ -2650,6 +2650,7 @@ void Application::Update()
     UpdateProjectThumbnail(dt);
     // 非同期 git 操作の完了回収
     UpdateGitOp();
+    ServiceMcpGitJob();   // MCP の Git ジョブ（M-4）: 終わった操作の遅延応答を送る
 
     // UnoFX（BD4）: 毎フレーム 1 回、コマンド記録の外で VFX の結線と保留中の配置の消化を回す。
     // MCP を使わない起動・GameRuntime・.uvfx のダブルクリック（pendingVfxPlace）でも VFX が出る。

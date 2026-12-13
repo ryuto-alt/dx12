@@ -48,6 +48,7 @@ add_library(Core STATIC
     mcp/ApplicationMcpLighting.cpp
     mcp/ApplicationMcpNav.cpp
     mcp/ApplicationMcpGit.cpp
+    mcp/ApplicationMcpGitOps.cpp
     mcp/ApplicationMcpValidate.cpp   # 配置検査（埋まり / ちらつき / 二重 / 当たり無し）
     mcp/ApplicationMcpPerceive.cpp   # 知覚層（dx12_perceive: プレイヤーの目から見た事実を数値で）
     mcp/ApplicationMcpUndo.cpp       # Undo / Redo / トランザクション（MCP の編集を Undo に積む）

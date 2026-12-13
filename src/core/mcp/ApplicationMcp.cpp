@@ -97,6 +97,7 @@ void Application::EnsureMcpMethodTable()
     RegisterMcpLightingMethods();
     RegisterMcpNavMethods();
     RegisterMcpGitMethods();
+    RegisterMcpGitOpsMethods();     // Git / GitHub の追加（M-1: ステージ・履歴・差分・退避・保存点・LFS・gh_*）
     RegisterMcpValidateMethods();
     RegisterMcpPerceiveMethods();
     RegisterMcpUndoMethods();
@@ -138,36 +139,7 @@ void Application::EnsureMcpMethodTable()
     };
 }
 
-namespace
-{
-// McpError の構造化フィールドを応答へ載せる（付いているものだけ。旧来のエラー形は変えない）。
-void FillMcpErrorFields(nlohmann::json& resp, const McpError& e)
-{
-    using json = nlohmann::json;
-    resp["ok"] = false;
-    resp["error"] = e.what();
-    resp["error_code"] = e.code;
-    // 「次の一手」と有効値。付いているときだけ載せる(旧来のエラー形は変えない)。
-    if (!e.hint.empty())        resp["error_hint"]   = e.hint;
-    if (!e.validValues.empty()) resp["error_values"] = e.validValues;
-    // ---- 加算フィールド（旧クライアントは無視する）----
-    if (!e.name.empty())        resp["error_name"]   = e.name;
-    if (!e.cause.empty())       resp["error_cause"]  = e.cause;
-    if (!e.fix.empty())
-    {
-        json arr = json::array();
-        for (const McpFix& f : e.fix)
-        {
-            json args = json::parse(f.argsJson, nullptr, /*allow_exceptions=*/false);
-            if (args.is_discarded()) args = json::object();
-            arr.push_back({{"tool", f.tool}, {"args", std::move(args)}, {"why", f.why}});
-        }
-        resp["error_fix"] = std::move(arr);
-    }
-    if (!e.didYouMean.empty())  resp["error_did_you_mean"] = e.didYouMean;
-    if (!e.details.is_null())   resp["error_details"]      = e.details;
-}
-} // namespace
+// （FillMcpErrorFields は ApplicationInternal.h へ移した。遅延応答の失敗でも使うため）
 
 
 std::string Application::HandleMcpCommand(uint64_t client, const std::string& line)
@@ -310,18 +282,23 @@ std::string Application::HandleMcpCommand(uint64_t client, const std::string& li
             const McpMeta& mmeta = it->second.meta;
             const bool isReadMethod = mmeta.effect == McpEffect::Read;
             // ハンドラへ渡す params: 共通キー（confirm_token / dryRun / idempotencyKey）を除く。無ければ元をそのまま。
+            //   ★meta.dryRun=="native" の method（git_* など）は dryRun をハンドラ自身が処理する（実行せず影響を返す）。
+            //     そのため dryRun を params に残し、dryRun:true のときは guarded の確認・冪等キーも要らない（何も変えないので）。
+            const bool nativeDryMethod = mmeta.dryRun == "native";
             const nlohmann::json* hp = &params;
             json stripped;
             if (params.contains("confirm_token") || params.contains("dryRun") || params.contains("idempotencyKey"))
             {
                 stripped = params;
-                stripped.erase("confirm_token"); stripped.erase("dryRun"); stripped.erase("idempotencyKey");
+                stripped.erase("confirm_token"); stripped.erase("idempotencyKey");
+                if (!nativeDryMethod) stripped.erase("dryRun");
                 hp = &stripped;
             }
             const auto dryIt = params.find("dryRun");
             const bool wantDryRun = dryIt != params.end() && dryIt->is_boolean() && dryIt->get<bool>();
+            const bool nativeDry  = wantDryRun && nativeDryMethod;
             bool skipRun = false;
-            if (wantDryRun && !isReadMethod)
+            if (wantDryRun && !isReadMethod && !nativeDry)
             {
                 const auto& tbl = mcpsafety::PreviewTable();
                 const auto pit = tbl.find(method);
@@ -348,7 +325,7 @@ std::string Application::HandleMcpCommand(uint64_t client, const std::string& li
             }
             std::string idemNewKey;
             uint64_t    idemNewHash = 0;
-            if (!skipRun && !isReadMethod && !deferred.idempotencyKey.empty()
+            if (!skipRun && !nativeDry && !isReadMethod && !deferred.idempotencyKey.empty()
                 && method != "create_entity" && method != "spawn_model" && method != "spawn_prefab"   // 既存の m_mcpIdempotency 実装を維持
                 && method != "guard_token" && method != "cancel")
             {
@@ -402,7 +379,7 @@ std::string Application::HandleMcpCommand(uint64_t client, const std::string& li
                     idemNewHash = hash;
                 }
             }
-            if (!skipRun && mmeta.effect == McpEffect::Guarded)
+            if (!skipRun && !nativeDry && mmeta.effect == McpEffect::Guarded)
             {
                 using R = mcpsafety::GuardTokens::Result;
                 const auto tk = params.find("confirm_token");

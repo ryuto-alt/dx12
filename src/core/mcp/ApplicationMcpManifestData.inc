@@ -377,43 +377,54 @@ void FillManifestChunk4(ManifestRows& o)
         })});
     o.push_back({"git_checkout", M("ブランチを切り替える。create:true なら新規作成して切り替える。",
         "git checkout ブランチ切替/作成",
-        "git", "", "", McpEffect::Guarded, "any", 8000, false, false,
-        "none", "dx12_git_checkout", {
+        "git", "", "", McpEffect::Guarded, "any", 700000, false, true,
+        "native", "dx12_git_checkout", {
             P("name", "string", true, nullptr, nullptr, nullptr, nullptr, "ブランチ名。既存へ切り替えるなら dx12_git_branches の名前をそのまま渡す。"),
             P("create", "bool", false, nullptr, nullptr, nullptr, nullptr, "true なら新規作成して切り替える（git checkout -b）。既定 false。"),
+            P("dryRun", "bool", false, nullptr, nullptr, nullptr, nullptr, "true: 実行せず、変わるファイル（wouldChange / sceneWouldReload）だけ返す。"),
+            P("background", "bool", false, nullptr, nullptr, nullptr, nullptr, "true: 待たずに {started, opId} を返す。結果は git_op_status。"),
         })});
     o.push_back({"git_commit", M("変更を全部ステージしてコミットする（git add -A && git commit）。マージのコンフリクトを解消した後の『マージを終わらせるコミット』もこれ。",
         "git commit コミット",
-        "git", "", "", McpEffect::Guarded, "any", 8000, false, false,
-        "none", "dx12_git_commit", {
-            P("message", "string", true, nullptr, nullptr, nullptr, nullptr, "コミットメッセージ。何を変えたかが分かる 1 行以上。"),
+        "git", "", "", McpEffect::Guarded, "any", 700000, false, true,
+        "native", "dx12_git_commit", {
+            P("message", "string", false, nullptr, nullptr, nullptr, nullptr, "コミットメッセージ。何を変えたかが分かる 1 行以上（dryRun 以外は必須）。git_commit_suggest で案を作れる。"),
+            P("stagedOnly", "bool", false, nullptr, nullptr, nullptr, nullptr, "true: ステージ済みのものだけコミットする（既定は全部ステージしてコミット）。"),
+            P("dryRun", "bool", false, nullptr, nullptr, nullptr, nullptr, "true: 実行せず、コミットされるファイルと 100MB 超の有無だけ返す。"),
+            P("background", "bool", false, nullptr, nullptr, nullptr, nullptr, "true: 待たずに {started, opId} を返す。結果は git_op_status。"),
         })});
     o.push_back({"git_fetch", M("リモートの最新を取ってくるだけ（git fetch --all --prune）。作業ツリーは一切変えないので安全。取り込むかどうかは別途 dx12_git_pull / dx12_git_merge で判断する。",
         "git fetch フェッチ",
-        "git", "", "", McpEffect::Guarded, "any", 120000, false, false,
+        "git", "", "", McpEffect::WriteFile, "any", 700000, false, true,
         "none", "dx12_git_fetch", {
+            P("background", "bool", false, nullptr, nullptr, nullptr, nullptr, "true: 待たずに {started, opId} を返す。結果は git_op_status。"),
         })});
     o.push_back({"git_merge", M("name のブランチを『今いるブランチ』へ取り込む（エディタの Git 窓のマージと同じ）。既定は --no-ff＝どこから取り込んだかが履歴に残る。",
         "git merge ブランチをマージ",
-        "git", "", "", McpEffect::Guarded, "any", 8000, false, false,
-        "none", "dx12_git_merge", {
+        "git", "", "", McpEffect::Guarded, "any", 700000, false, true,
+        "native", "dx12_git_merge", {
             P("name", "string", true, nullptr, nullptr, nullptr, nullptr, "取り込み元のブランチ名（dx12_git_branches から取る）。今いるブランチは指定できない。"),
             P("noFastForward", "bool", false, nullptr, nullptr, nullptr, nullptr, "true(既定): --no-ff でマージコミットを必ず作る。false: 早送りできるときは履歴を一直線にする。"),
+            P("dryRun", "bool", false, nullptr, nullptr, nullptr, nullptr, "true: 実行せず、取り込まれるファイルと件数だけ返す。"),
+            P("background", "bool", false, nullptr, nullptr, nullptr, nullptr, "true: 待たずに {started, opId} を返す。結果は git_op_status。"),
         })});
     o.push_back({"git_merge_abort", M("進行中のマージを取り消して、始める前の作業ツリーへ戻す（git merge --abort）。コンフリクトを解消しきれないときの逃げ道。",
         "git merge abort マージを中止",
-        "git", "", "", McpEffect::Guarded, "any", 8000, false, false,
+        "git", "", "", McpEffect::Guarded, "any", 700000, false, true,
         "none", "dx12_git_merge_abort", {
         })});
     o.push_back({"git_pull", M("リモートの変更を取り込む（git pull）。コンフリクトすると dx12_git_merge と同じ形（conflicts[] と mergeInProgress:true）で返る。",
         "git pull プル",
-        "git", "", "", McpEffect::Guarded, "any", 120000, false, false,
-        "none", "dx12_git_pull", {
+        "git", "", "", McpEffect::Guarded, "any", 700000, false, true,
+        "native", "dx12_git_pull", {
+            P("dryRun", "bool", false, nullptr, nullptr, nullptr, nullptr, "true: 実行せず、最後の git_fetch までの状態との差（取り込まれるファイル）だけ返す。"),
+            P("background", "bool", false, nullptr, nullptr, nullptr, nullptr, "true: 待たずに {started, opId} を返す。結果は git_op_status。"),
         })});
     o.push_back({"git_push", M("今のブランチをリモートへ送る（upstream が無ければ -u で設定して送る）。★【外向きの操作】＝押した内容は他人から見える場所へ出る。",
         "git push プッシュ",
-        "git", "", "", McpEffect::Guarded, "any", 120000, false, false,
+        "git", "", "", McpEffect::Guarded, "any", 700000, false, true,
         "none", "dx12_git_push", {
+            P("background", "bool", false, nullptr, nullptr, nullptr, nullptr, "true: 待たずに {started, opId} を返す。結果は git_op_status、止めるのは git_op_cancel。"),
         })});
     o.push_back({"git_status", M("プロジェクトの git 状態を 1 回で返す: {branch, remoteUrl, changedFiles[{path,status,staged}], mergeInProgress, conflicts[], githubUser}。",
         "git status Git 状態",
