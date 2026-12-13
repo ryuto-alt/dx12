@@ -64,8 +64,8 @@ check("旧 220 本の inputSchema と description は完全一致", inputDiff.le
 check("full 面に outputSchema は 1 つも出ない(情報の無い共通 {result:any} を削除)", full.tools.every((t: any) => !t.outputSchema));
 {
   const annDiff = rest.filter((t: any, i: number) => !eq(t.annotations, legacy.tools[i].annotations)).map((t: any) => t.name);
-  check("annotations が変わったのは guarded な 8 本(destructiveHint:true を足しただけ)に限る", eq([...annDiff].sort(), [...M3_DESTRUCTIVE_HINT_ADDED].sort()), annDiff);
-  check("その 8 本の destructiveHint は true、readOnlyHint は付いていない", M3_DESTRUCTIVE_HINT_ADDED.every((n) => { const a = rest.find((t: any) => t.name === n)?.annotations; return a?.destructiveHint === true && a?.readOnlyHint !== true; }));
+  check("annotations が変わったのは guarded な 3 本(destructiveHint:true を足しただけ)に限る", eq([...annDiff].sort(), [...M3_DESTRUCTIVE_HINT_ADDED].sort()), annDiff);
+  check("その 3 本の destructiveHint は true、readOnlyHint は付いていない", M3_DESTRUCTIVE_HINT_ADDED.every((n) => { const a = rest.find((t: any) => t.name === n)?.annotations; return a?.destructiveHint === true && a?.readOnlyHint !== true; }));
 }
 check(`full の tools/list(${full.bytes} B)が M0 基準(${M0_BYTES} B)以下`, full.bytes <= M0_BYTES, `${full.bytes} > ${M0_BYTES}`);
 const shellBytes = full.tools.slice(0, 5).reduce((a: number, t: any) => a + Buffer.byteLength(JSON.stringify(t)), 0);
