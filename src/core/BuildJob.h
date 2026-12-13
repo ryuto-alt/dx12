@@ -41,6 +41,7 @@ struct BuildInput
     // 取り込むもの（プロジェクトを開き直しても変わらないよう、開始時の絶対パスを固定する）
     std::filesystem::path exeDir;               // GameRuntime.exe と DLL のある場所
     std::filesystem::path assetsDir, scriptsDir, shadersDir;
+    std::filesystem::path engineAssetsDir;      // エンジン同梱の assets（engine/noise・engine/light を、プロジェクトに無ければ pak へ足す）。空なら足さない
     std::filesystem::path bindingsSrc, persistSrc;
     std::string           bundledFont, bundledFontLicense;   // エンジン同梱の日本語フォントとそのライセンス文（絶対パス。無ければ空）
 

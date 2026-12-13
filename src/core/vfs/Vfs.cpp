@@ -195,6 +195,15 @@ std::vector<uint8_t> ReadAsset(const std::string& relPath)
     return ReadFileBytes(PathResolver::AssetsDir() + relPath);
 }
 
+std::vector<uint8_t> ReadEngineAsset(const std::string& relPath)
+{
+    std::vector<uint8_t> bytes = ReadAsset(relPath);
+    if (!bytes.empty() || g_pak) return bytes;   // ゲームでは pak だけ（ディスクの assets は無い）
+    const std::string& engineDir = PathResolver::EngineAssetsDir();
+    if (engineDir.empty() || engineDir == PathResolver::AssetsDir()) return bytes;
+    return ReadFileBytes(engineDir + relPath);
+}
+
 std::vector<uint8_t> ReadAssetAbs(const std::string& absPath)
 {
     const std::string a    = CollapseDots(ToLowerSlash(absPath));

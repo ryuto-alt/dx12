@@ -98,12 +98,9 @@ int LightCookieSystem::IesSlot(const std::string& path) const
 
 std::vector<u8> LightCookieSystem::LoadBytes(const std::string& relPath) const
 {
-    std::vector<u8> bytes = vfs::ReadAsset(relPath);
-    if (!bytes.empty() || m_engineAssetsDir.empty()) return bytes;
-    // プロジェクトに無ければエンジン同梱（開発時のみ）。
-    std::ifstream f(m_engineAssetsDir + relPath, std::ios::binary);
-    if (!f) return bytes;
-    return std::vector<u8>(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    // プロジェクトの assets → 無ければエンジン同梱の assets（PathResolver::EngineAssetsDir）。配布ゲームでは pak から
+    // （PackAssets が engine/light/* をプロジェクトに無ければ pak へ足す）。開発機の絶対パス（ASSETS_DIR）には頼らない。
+    return vfs::ReadEngineAsset(relPath);
 }
 
 bool LightCookieSystem::LoadCookiePixels(const std::string& path, u8* dst)

@@ -40,6 +40,8 @@ inline Pick PickPs(bool v2, bool physical, const wchar_t* v1, const wchar_t* v1P
 // 実ファイルの存在（サイズ 0 は無いものとして扱う。例外を投げない）。
 inline bool CsoFileExists(const std::wstring& path)
 {
+    // ★ディスクだけを見る（単体テストが vfs に依存しないように）。配布ゲームでは .cso は pak の中なので、
+    //   実コードの呼び出し側は vfs::ExistsAbs(path) || CsoFileExists(path) で見ること。
     std::error_code ec;
     const auto sz = std::filesystem::file_size(std::filesystem::path(path), ec);
     return !ec && sz > 0;

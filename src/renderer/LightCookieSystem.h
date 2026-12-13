@@ -35,8 +35,7 @@ public:
     LightCookieSystem();
     ~LightCookieSystem();
 
-    // 開発時の「エンジン同梱アセット」置き場（dx12/assets/）。プロジェクトに無いパスのフォールバック。空なら使わない。
-    void SetEngineAssetsDir(const std::string& dir) { m_engineAssetsDir = dir; }
+    // ※エンジン同梱の engine/light/* は vfs::ReadEngineAsset が読む（開発機の絶対パスの設定は不要になった）。
 
     // フレームの要求集計を始める / 1 灯ぶんの要求を足す。空文字は無視。
     void BeginRequests();
@@ -65,8 +64,7 @@ private:
     bool LoadCookiePixels(const std::string& path, u8* dst);
     bool LoadIesRow(const std::string& path, u16* dst);
 
-    std::string m_engineAssetsDir;
-    std::vector<CookieEntry> m_cookies;     // 添字 = スライス
+    std::vector<CookieEntry> m_cookies;    // 添字 = スライス
     std::vector<IesEntry>    m_ies;         // 添字 = 行
     std::vector<u8>  m_cookiePixels;        // kMaxCookies * size * size * 4（未使用スライスは白）
     std::vector<u16> m_iesHalf;             // kMaxIes * kIesSamples（未使用行は 1.0）

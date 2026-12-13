@@ -6,6 +6,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include "core/vfs/Vfs.h"
 #include <set>
 
 #include <nlohmann/json.hpp>
@@ -160,7 +161,7 @@ FoliageSystem::~FoliageSystem() { Shutdown(); }
 bool FoliageSystem::Impl::BuildForwardPsos()
 {
     // FU-E-25: shadingRevision=2 のときは *V2_PS.cso を選ぶ。無ければ警告して V1 へ縮退（FwdPsNameRev と同じ流儀）。
-    const auto exists = [this](const std::wstring& n) { return shadingpick::CsoFileExists(d.shaderDir + n); };
+    const auto exists = [this](const std::wstring& n) { return vfs::ExistsAbs(d.shaderDir + n) || shadingpick::CsoFileExists(d.shaderDir + n); };   // 配布ゲームでは .cso は pak の中
     const auto pk = std::array<shadingpick::Pick, 2>{
         shadingpick::PickPs(v2, physApplied, L"ForwardFoliage_PS.cso", L"ForwardFoliagePhys_PS.cso", L"ForwardFoliageV2_PS.cso", L"ForwardFoliagePhysV2_PS.cso", exists),
         shadingpick::PickPs(v2, physApplied, L"ForwardFoliageMask_PS.cso", L"ForwardFoliageMaskPhys_PS.cso", L"ForwardFoliageMaskV2_PS.cso", L"ForwardFoliageMaskPhysV2_PS.cso", exists)};

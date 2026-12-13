@@ -10,6 +10,7 @@
 #include "resource/ShaderCompiler.h"
 #include "renderer/VolumetricFogMath.h"
 #include "core/PathResolver.h"
+#include "core/vfs/Vfs.h"
 #include "core/Assert.h"
 #include "core/Logger.h"
 
@@ -654,10 +655,9 @@ constexpr u32 kNone = VolumetricFogPass::ViewParams::kNoIndex;
 // STBN（tools/gen/blue_noise.py の出力。DX10 ヘッダ付き DDS の R8_UNORM Texture2DArray 64x64x32）を読む。失敗なら空。
 std::vector<u8> LoadStbnDds()
 {
-    const std::string path = PathResolver::AssetsDir() + "engine/noise/stbn_scalar_64x64x32.dds";
-    std::ifstream f(path, std::ios::binary);
-    if (!f) return {};
-    std::vector<u8> all((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    // ★vfs 経由（配布ゲームでは assets が game.pak の中。ifstream で直に開くと必ず失敗して、フォグがジッタに落ちていた）
+    std::vector<u8> all = vfs::ReadEngineAsset("engine/noise/stbn_scalar_64x64x32.dds");
+    if (all.empty()) return {};
     constexpr size_t kHeader = 4 + 124 + 20, kBytes = 64u * 64u * 32u;
     if (all.size() < kHeader + kBytes) return {};
     auto rd = [&](size_t off) { u32 v; std::memcpy(&v, all.data() + off, 4); return v; };

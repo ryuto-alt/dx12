@@ -25,6 +25,11 @@ public:
     static void SetProjectRoot(const std::string& rootDir);
 
     static const std::string&  AssetsDir();   // 末尾 "/" 付き
+
+    // エンジンが同梱する assets（assets/engine/noise など。プロジェクトの assets には入っていない）の場所。末尾 "/" 付き。
+    // 配布エディタ=exe 隣の assets/、開発=ソースツリーの assets/（ASSETS_DIR）。SetProjectRoot では変わらない。
+    // 配布ゲーム（pak）では使わない（vfs::ReadEngineAsset がゲームでは pak から読む）。
+    static const std::string&  EngineAssetsDir();
     static const std::wstring& ShaderDirW();  // 末尾 L"/" 付き（.cso の置き場）
     static const std::string&  ScriptsDir();  // 末尾 "/" 付き
     static const std::string&  BaseDir();     // 末尾 "/" 付き（配布=exeフォルダ / 開発=プロジェクトルート）
@@ -55,6 +60,7 @@ public:
 private:
     static bool         s_initialized;
     static std::string  s_assets;
+    static std::string  s_engineAssets;
     static std::wstring s_shaderW;
     static std::wstring s_shaderSrcW;
     static std::string  s_scripts;

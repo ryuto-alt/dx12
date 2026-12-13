@@ -24,6 +24,13 @@ bool InGameMode();
 // ミス / 失敗時は空ベクタ。
 std::vector<uint8_t> ReadAsset(const std::string& relPath);
 
+// エンジン同梱のアセット（"engine/noise/stbn_scalar_64x64x32.dds" や "engine/light/*"）を読む。
+// ゲームモード: pak から（PackAssets が assets/engine/noise・engine/light をプロジェクトに無ければ pak へ足す）。
+// ディスクモード: まずプロジェクトの assets（ReadAsset と同じ）→ 無ければエンジン同梱の assets（PathResolver::EngineAssetsDir()）。
+// ★エンジンが固定名で読む assets は std::ifstream(PathResolver::AssetsDir() + ...) ではなく、必ずこれか ReadAsset で読むこと
+//   （配布ゲームでは assets がディスクに無い。tests/vfs_direct_read_lint が src/renderer などの直読みを禁じる）。
+std::vector<uint8_t> ReadEngineAsset(const std::string& relPath);
+
 // 絶対パス（ローダが AssetsDir()+rel で組むもの）を受け、AssetsDir プレフィックスを剥がして
 // 相対キーを復元してから ReadAsset する。テクスチャ系の wstring オーバーロードも提供。
 std::vector<uint8_t> ReadAssetAbs(const std::string& absPath);

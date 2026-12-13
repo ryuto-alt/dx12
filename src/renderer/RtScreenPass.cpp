@@ -12,6 +12,7 @@
 #include "core/Logger.h"
 
 #include "core/PathResolver.h"
+#include "core/vfs/Vfs.h"
 
 #include <algorithm>
 #include <cstring>
@@ -28,10 +29,9 @@ namespace
 // STBN vec2（tools/gen/blue_noise.py の出力。DX10 ヘッダ付き DDS の R8G8_UNORM Texture2DArray 64x64x32）。失敗なら空。
 std::vector<u8> LoadStbnVec2Dds()
 {
-    const std::string path = PathResolver::AssetsDir() + "engine/noise/stbn_vec2_64x64x32.dds";
-    std::ifstream f(path, std::ios::binary);
-    if (!f) return {};
-    std::vector<u8> all((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    // ★vfs 経由（配布ゲームでは assets が game.pak の中。ifstream で直に開くと必ず失敗して、RT 影のデノイザが V1 に落ちていた）
+    std::vector<u8> all = vfs::ReadEngineAsset("engine/noise/stbn_vec2_64x64x32.dds");
+    if (all.empty()) return {};
     constexpr size_t kHeader = 4 + 124 + 20, kBytes = 64u * 64u * 32u * 2u;
     if (all.size() < kHeader + kBytes) return {};
     auto rd = [&](size_t off) { u32 v; std::memcpy(&v, all.data() + off, 4); return v; };
