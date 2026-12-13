@@ -639,7 +639,15 @@ GitResult CreateBranchAt(const std::string& root, const std::string& name, const
 
 GitResult RestoreFileAt(const std::string& root, const std::string& sha, const std::string& path, const GitRunOptions& opt)
 {
-    if (!gitparse::IsSafeGitArgument(sha) || !IsSafeRelPath(path)) return Fail("指定が正しくありません");
+    // ファイル 1 つだけ。"." やフォルダ・ワイルドカードは、作業ツリー全体を巻き戻してしまうので断る
+    if (!gitparse::IsSafeGitArgument(sha) || !IsSafeFilePath(path)) return Fail("指定が正しくありません（戻せるのは 1 つのファイルだけです）");
+    {
+        // その版のツリーに、ファイル（blob）として存在することを確かめる
+        const GitResult t = Run(root, { "cat-file", "-t", sha + ":" + path }, opt);
+        std::string kind = t.out;
+        while (!kind.empty() && (kind.back() == '\n' || kind.back() == '\r' || kind.back() == ' ')) kind.pop_back();
+        if (!t.ok() || kind != "blob") return Fail("その版にこのファイルはありません");
+    }
     // 戻す前の今の中身を退避しておく
     std::string stamp = NowStamp();
     const fs::path src = P(root) / P(path);
@@ -653,7 +661,7 @@ GitResult RestoreFileAt(const std::string& root, const std::string& sha, const s
         if (ec) return Fail("退避できなかったため、戻す操作を中止しました");
         PruneDiscarded(P(root) / L".dx12" / L"discarded");
     }
-    return Run(root, { "restore", "--source=" + sha, "--staged", "--worktree", "--", path }, opt);
+    return Run(root, { "restore", "--source=" + sha, "--staged", "--worktree", "--", ":(literal)" + path }, opt);
 }
 
 // ---------------------------------------------------------------- マージドライバ

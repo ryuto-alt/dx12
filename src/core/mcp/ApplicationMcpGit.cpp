@@ -34,6 +34,9 @@ using namespace appdetail;
 namespace
 {
 
+// ジョブ 1 本のエンジン側の上限（TS 側は 700 秒 = これ + 余裕 100 秒）
+constexpr int kMcpGitJobTimeoutMs = 600000;
+
 std::int64_t NowUnix()
 {
     return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -149,8 +152,13 @@ void Application::McpGitStart(const McpGitJobSpec& spec, const nlohmann::json& p
     else      McpGitRefuseWhileGuiBusy();
 
     const std::string root = m_projectInfo.rootDir;
-    GitRunOptions opt = spec.network ? GitNetOptions() : GitIntegration::TreeChangeOptions(&m_gitCancel);
-    if (spec.network) opt.timeoutMs = 0;   // 時間制限なし。止めるのは git_op_cancel / Git 窓のキャンセル
+    // MCP のジョブは専用の取り消しフラグ（m_mcpGitCancel）を見る。GUI の操作（m_gitCancel）とは分ける
+    // （git_op_cancel が Git 窓の操作まで止めないため）。Git 窓の「キャンセル」はジョブ中なら両方を立てる。
+    m_mcpGitCancel.store(false);
+    GitRunOptions opt = spec.network ? GitNetOptions() : GitIntegration::TreeChangeOptions(&m_mcpGitCancel);
+    opt.cancel = &m_mcpGitCancel;
+    // エンジン側の上限（TS 側のタイムアウト 700 秒より短い 600 秒）。止めるのは git_op_cancel / Git 窓のキャンセル
+    opt.timeoutMs = kMcpGitJobTimeoutMs;
 
     auto data = std::make_shared<json>(json::object());
     const std::int64_t startUnix = NowUnix();
@@ -162,6 +170,13 @@ void Application::McpGitStart(const McpGitJobSpec& spec, const nlohmann::json& p
         if (tree) { before = TakeTreeSnap(root); branchBefore = GitIntegration::CurrentBranch(root); }
         GitResult r;
         try { r = task(*data, opt); }
+        catch (const McpError& me)
+        {
+            // ワーカー内で構造化エラーが投げられた（gh の対象リポジトリが決められない等）→ メインで同じエラーとして返す
+            r.exitCode = 1;
+            r.output = me.what();
+            SetTaskError(*data, me.name.empty() ? "E_GIT_FAILED" : me.name.c_str(), me.code, me.what(), me.hint, me.cause, me.fix, me.details);
+        }
         catch (const std::exception& ex) { r.exitCode = 1; r.output = std::string("internal error: ") + ex.what(); }
         if (tree)
         {
@@ -700,7 +715,7 @@ void Application::RegisterMcpGitMethods()
     // ---- 進み具合・キャンセル（読み取り / ランタイム）----
     {
         McpMeta m = GitM("git_op_status", "Git / GitHub 操作の進み具合と結果を読む（background:true で始めた操作の結果もここ）。実行中の操作名・経過秒・進捗の行・キャンセルできるか・直近に終わった操作の結果。",
-                         "git op status 進捗 progress 実行中 background バックグラウンド 結果", McpEffect::Read, 8000, false, false,
+                         "git op status 進捗 progress 実行中 background バックグラウンド 結果", McpEffect::Read, 60000, false, false,
                          {P("opId", "string", false, nullptr, nullptr, nullptr, nullptr, "知りたい操作の id（background の応答の opId）。省略は実行中 / 直近の操作")});
         m.next = {{"git_op_cancel", "実行中の操作を止める"}};
         McpDefine("git_op_status", McpMeta(m), DX12E_MCP_HANDLER
@@ -734,7 +749,7 @@ void Application::RegisterMcpGitMethods()
             });
 
         McpMeta c = GitM("git_op_cancel", "実行中の MCP の Git / GitHub 操作を止める（push / pull / fetch などネットワーク操作。止めた操作は E_CANCELLED で終わる）。止めた後は git_status で状態を確かめる。",
-                         "git cancel キャンセル 中止 止める abort", McpEffect::Runtime, 8000, false, false,
+                         "git cancel キャンセル 中止 止める abort", McpEffect::Runtime, 60000, false, false,
                          {P("opId", "string", false, nullptr, nullptr, nullptr, nullptr, "止める操作の id。省略は実行中の操作")});
         McpDefine("git_op_cancel", McpMeta(c), DX12E_MCP_HANDLER
             {
@@ -745,7 +760,15 @@ void Application::RegisterMcpGitMethods()
                     e.name = "E_NOT_FOUND";
                     throw e;
                 }
-                m_gitCancel.store(true);
+                // 作業スレッドが動いている間だけ取り消しを立てる。完了済みでシーンの読み直し待ちなら「すでに終了」
+                if (m_mcpGitJob.waitingReload || !m_gitOpRunning)
+                {
+                    resp["ok"] = true;
+                    resp["result"] = {{"cancelRequested", false}, {"alreadyFinished", true}, {"opId", m_mcpGitJob.opId}, {"method", m_mcpGitJob.method},
+                                      {"note", "操作はすでに終わっている（結果は git_op_status か元の呼び出しの応答）"}};
+                    return;
+                }
+                m_mcpGitCancel.store(true);
                 resp["ok"] = true;
                 resp["result"] = {{"cancelRequested", true}, {"opId", m_mcpGitJob.opId}, {"method", m_mcpGitJob.method},
                                   {"note", "止まるまで少しかかる。結果は git_op_status か元の呼び出しの応答（E_CANCELLED）で分かる"}};

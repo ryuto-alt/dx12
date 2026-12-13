@@ -90,7 +90,7 @@ tool("git_restore_file", "ファイルを過去の版へ",
   DESTRUCTIVE);
 
 tool("git_revert", "コミットを打ち消す",
-  "コミットを打ち消す新しいコミットを作る(git revert。履歴は書き換えない)。sha は dx12_git_log の hash。競合すると途中(repoState:reverting)で止まる。dryRun:true で変わるファイルを確かめられる。承認が要る。",
+  "コミットを打ち消す新しいコミットを作る(git revert。履歴は書き換えない)。sha は dx12_git_log の hash。競合したら中止して元の状態へ戻す(途中の状態は残さない)。dryRun:true で変わるファイルを確かめられる。承認が要る。",
   { sha: z.string().describe("打ち消すコミットの id"), dryRun, background },
   DESTRUCTIVE);
 
@@ -148,7 +148,7 @@ tool("git_checkpoint_restore", "保存点へ戻す",
   DESTRUCTIVE);
 
 tool("git_lfs_status", "LFS の状態", "Git LFS の状態: {installed, repoUsesLfs, hooksInstalled, trackedPatterns[]}。E_LARGE_FILE の対処の前に読む。", {}, READ);
-tool("git_lfs_track", "LFS で管理する", "Git LFS を有効にして、パターンを LFS 管理にする(.gitattributes へ追記。履歴は書き換えない)。patterns 省略で既定の対象(画像・モデル・音声など)。renormalize:true で今あるファイルも LFS へ載せ替える。E_LARGE_FILE の fix。",
+tool("git_lfs_track", "LFS で管理する", "Git LFS を有効にして、パターンを LFS 管理にする(.gitattributes へ追記。履歴は書き換えない)。patterns 省略で既定の対象(画像・モデル・音声など)。renormalize:true で今あるファイルも LFS へ載せ替える(作業ツリーを変えるので、保存点を作り、changedFiles などを返す)。patterns は "*.png" のような 1 語(改行・空白・制御文字は断る)。E_LARGE_FILE の fix。",
   { patterns: z.union([z.string(), z.array(z.string())]).optional().describe("パターン(\"*.png\" など)。省略で既定"), renormalize: z.boolean().optional().describe("true: 既にあるファイルも LFS へ載せ替える") }, WRITE);
 tool("git_lfs_locks", "LFS ロックの一覧", "LFS のファイルロックの一覧: {available, reason, locks[{path,owner,lockedAt,mine}]}。ロックを使っていないリポジトリは available:false。", { background }, READ);
 tool("git_lfs_lock", "ファイルをロック", "ファイルを LFS ロックする(他の人が同時に編集しないための予約)。他の人が持っているロックは取れない(E_LOCKED)。", { path: z.string().describe("ロックするファイル(プロジェクトからの相対)") }, WRITE);
@@ -192,6 +192,6 @@ tool("gh_run_rerun", "Actions をやり直す", "Actions の実行をやり直�
 tool("gh_release_list", "リリースの一覧", "リリースの一覧: {releases[{tag,name,isDraft,isPrerelease,isLatest,publishedAt,url}]}。",
   { limit: z.number().int().min(1).max(100).optional().describe("最大件数(既定 20)") }, READ);
 tool("gh_release_create", "リリースを作る",
-  "リリースを作る(公開される・取り消せない。承認が要る)。draft:true なら下書き。同名のタグがあれば作らない。対象のコミットがリモートに無いと E_NON_FAST_FORWARD(先に dx12_git_push)。assetDir を渡すとそのフォルダを zip にして添付する。",
-  { tag: z.string().describe("タグ名(例 v1.2.0)"), title: z.string().optional().describe("リリースの題(省略でタグ名)"), notes: z.string().optional().describe("リリースノート(省略で自動生成)"), target: z.string().optional().describe("対象のコミット(省略で今の HEAD)"), draft: z.boolean().optional().describe("true: 下書き"), prerelease: z.boolean().optional().describe("true: プレリリース"), assetDir: z.string().optional().describe("zip にして添付するフォルダの絶対パス"), background },
+  "リリースを作る(公開される・取り消せない。承認が要る)。draft:true なら下書き。同名のタグがあれば作らない。対象のコミットがリモートに無いと E_NON_FAST_FORWARD(先に dx12_git_push)。assetDir を渡すとそのフォルダを zip にして添付する(プロジェクトの中か、ビルドの出力先の中のフォルダだけ。それ以外は断る)。結果と dryRun の assets に添付する対象のパス・ファイル数・合計サイズが載るので、承認の前に dryRun:true で確かめる。",
+  { tag: z.string().describe("タグ名(例 v1.2.0)"), title: z.string().optional().describe("リリースの題(省略でタグ名)"), notes: z.string().optional().describe("リリースノート(省略で自動生成)"), target: z.string().optional().describe("対象のコミット(省略で今の HEAD)"), draft: z.boolean().optional().describe("true: 下書き"), prerelease: z.boolean().optional().describe("true: プレリリース"), assetDir: z.string().optional().describe("zip にして添付するフォルダの絶対パス(プロジェクトの中か、ビルドの出力先の中だけ)"), dryRun, background },
   DESTRUCTIVE);

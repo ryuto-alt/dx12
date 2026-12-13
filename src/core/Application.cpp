@@ -2362,6 +2362,7 @@ void Application::Shutdown()
     // ログイン待ちポーリングは abort で即抜けさせ、git/gh の子プロセスは終わるまで待つ。
     m_gitAbort.store(true);
     m_gitCancel.store(true);   // 実行中のネットワーク操作（プッシュ・プル等）も止める
+    m_mcpGitCancel.store(true);
     if (m_gitThread.joinable())
         m_gitThread.join();
     m_gitSvc.Stop();   // 変更一覧の自動追従ワーカー

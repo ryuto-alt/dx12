@@ -566,6 +566,18 @@ void Test_MergeGitattributes_Lfs()
 {
     const std::string line = LfsAttributeLine("*.png");
     CHECK_EQ(line, "*.png filter=lfs diff=lfs merge=lfs -text");
+    // 1 行・1 パターンだけ。改行・制御文字を含むパターンは行にしない（別の属性を紛れ込ませられない）
+    CHECK_EQ(LfsAttributeLine("*.png\n* -filter"), "");
+    CHECK_EQ(LfsAttributeLine(std::string("*.png\r")), "");
+    CHECK_EQ(LfsAttributeLine(std::string("a\0b", 3)), "");
+    CHECK(IsSafeLfsPattern("*.png"));
+    CHECK(IsSafeLfsPattern("assets/big/*.bin"));
+    CHECK(!IsSafeLfsPattern(""));
+    CHECK(!IsSafeLfsPattern("*.png\n* -text"));
+    CHECK(!IsSafeLfsPattern("*.png filter=x"));
+    CHECK(!IsSafeLfsPattern("#comment"));
+    CHECK(!IsSafeLfsPattern("a\tb"));
+    CHECK(!IsSafeLfsPattern("\"quoted\""));
     std::vector<std::string> wanted;
     for (const auto& p : DefaultLfsPatterns()) wanted.push_back(LfsAttributeLine(p));
     const std::string once = MergeGitattributes("* text=auto\n", wanted);

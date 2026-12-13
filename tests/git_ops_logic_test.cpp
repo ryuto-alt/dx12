@@ -51,6 +51,22 @@ void Test_DiscardNames()
     CHECK_EQ(DiscardBackupRel("", "a"), "");
     CHECK(IsSafeRelPath("assets/日本語/ファイル.json"));
     CHECK(!IsSafeRelPath(""));
+    // 1 ファイルを指す安全なパス（ファイル単位の復元用。"." やフォルダ・ワイルドカードは拒む）
+    CHECK(IsSafeFilePath("assets/scenes/main.json"));
+    CHECK(IsSafeFilePath("assets/日本語/ファイル.json"));
+    CHECK(!IsSafeFilePath(""));
+    CHECK(!IsSafeFilePath("."));
+    CHECK(!IsSafeFilePath("./"));
+    CHECK(!IsSafeFilePath("./a.txt"));
+    CHECK(!IsSafeFilePath("assets/"));
+    CHECK(!IsSafeFilePath("assets\\"));
+    CHECK(!IsSafeFilePath("assets/*.json"));
+    CHECK(!IsSafeFilePath("a?.txt"));
+    CHECK(!IsSafeFilePath("a[1].txt"));
+    CHECK(!IsSafeFilePath("../a.txt"));
+    CHECK(!IsSafeFilePath("/abs/a.txt"));
+    CHECK(!IsSafeFilePath("a//b.txt"));
+    CHECK(!IsSafeFilePath(std::string("a\nb.txt")));
 
     CHECK(IsDiscardStampName("20261203_040506"));
     CHECK(IsDiscardStampName("20261203_040506_2"));

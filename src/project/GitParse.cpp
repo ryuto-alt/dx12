@@ -319,8 +319,18 @@ const std::vector<std::string>& DefaultLfsPatterns()
     return kPatterns;
 }
 
+bool IsSafeLfsPattern(std::string_view p)
+{
+    if (p.empty() || p.size() > 260 || p.front() == '#' || p.front() == '!') return false;
+    for (const char c : p)
+        if (static_cast<unsigned char>(c) <= 0x20 || c == 0x7f || c == '"') return false;
+    return true;
+}
+
 std::string LfsAttributeLine(std::string_view pattern)
 {
+    for (const char c : pattern)
+        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) return std::string();   // 1 行に収まらない物は書かない
     return std::string(pattern) + " filter=lfs diff=lfs merge=lfs -text";
 }
 

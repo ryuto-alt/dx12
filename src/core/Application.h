@@ -1537,6 +1537,7 @@ private:
     std::string              m_gitStatusError;
     // 進捗とキャンセル（ネットワーク操作）
     std::atomic<bool>        m_gitCancel{false};
+    std::atomic<bool>        m_mcpGitCancel{false};      // MCP の Git ジョブ専用の取り消し（git_op_cancel。GUI の m_gitCancel とは分ける）
     std::atomic<bool>        m_gitCkptTimedOut{false};   // 操作の直前の保存点が時間切れ（ワーカーが立て、完了時にトーストを出す）
     std::mutex               m_gitProgMutex;
     std::string              m_gitProgress;              // 直近の進捗行（ワーカーが書く）

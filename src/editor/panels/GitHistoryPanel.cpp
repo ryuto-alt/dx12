@@ -181,7 +181,7 @@ ImU32 LaneColor(int idx)
 {
     // 枝の色はテーマのトークンから取る（毎回引くのでテーマ切り替えに追従する）
     const ImVec4* pal[] = { &th::TypeCamera, &th::TypeScene, &th::TypePhysics, &th::TypeUi,
-                            &th::TypeLight,  &th::TypeAudio, &th::Bad,         &th::TypeScript };
+                            &th::TypeLight,  &th::TypeAudio, &th::TypePrefab,  &th::TypeScript };   // 赤（Bad）は「エラー」の意味が強いので枝の識別には使わない
     const int n = static_cast<int>(sizeof(pal) / sizeof(pal[0]));
     return ImGui::GetColorU32(*pal[((idx % n) + n) % n]);
 }

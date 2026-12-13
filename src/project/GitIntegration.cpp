@@ -63,7 +63,9 @@ std::vector<wchar_t> BuildChildEnvironment(bool optionalLocks,
                                            const std::vector<std::pair<std::string, std::string>>& extra = {})
 {
     std::vector<std::wstring> names = {
-        L"GIT_TERMINAL_PROMPT", L"GCM_INTERACTIVE", L"LC_ALL", L"GIT_OPTIONAL_LOCKS"
+        L"GIT_TERMINAL_PROMPT", L"GCM_INTERACTIVE", L"LC_ALL", L"GIT_OPTIONAL_LOCKS",
+        // gh の対象リポジトリ・ホストを環境変数で差し替えさせない（-R で固定した対象とずれる。GUI も MCP も同じ）
+        L"GH_REPO", L"GH_HOST"
     };
     std::vector<std::wstring> extraEntries;
     for (const auto& kv : extra)
@@ -1244,10 +1246,12 @@ bool GitIntegration::LfsFilterConfigured(const std::string& workDir)
 }
 
 GitResult GitIntegration::EnableLfs(const std::string& workDir, const std::vector<std::string>& patterns,
-                                    bool renormalize)
+                                    bool renormalize, const GitRunOptions& opt)
 {
     GitResult result;
-    auto inst = RunGitArgs(workDir, { "lfs", "install", "--local" });
+    GitRunOptions short1 = opt;
+    if (short1.timeoutMs == 0 || short1.timeoutMs > 120000) short1.timeoutMs = 120000;   // install は短い
+    auto inst = RunGitArgs(workDir, { "lfs", "install", "--local" }, short1);
     result.output = inst.output;
     if (!inst.ok())
     {
@@ -1283,7 +1287,8 @@ GitResult GitIntegration::EnableLfs(const std::string& workDir, const std::vecto
 
     if (renormalize)
     {
-        GitRunOptions o; o.timeoutMs = 600000;
+        GitRunOptions o = opt;
+        if (o.timeoutMs == 0) o.timeoutMs = 600000;
         auto n = RunGitArgs(workDir, { "add", "--renormalize", "." }, o);
         result.output += n.output;
         if (!n.ok())

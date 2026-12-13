@@ -78,7 +78,7 @@ Result<T> FailMsg(const std::string& msg, GhErrorKind kind = GhErrorKind::Other)
 GitRunOptions ReadOpt(const CallOptions& o, int timeoutMs = 45000)
 {
     GitRunOptions g;
-    g.timeoutMs = timeoutMs;
+    g.timeoutMs = (o.readTimeoutMs > 0 && o.readTimeoutMs < timeoutMs) ? o.readTimeoutMs : timeoutMs;
     g.cancel    = o.cancel;
     g.onOutput  = o.onOutput;
     return g;
@@ -86,7 +86,7 @@ GitRunOptions ReadOpt(const CallOptions& o, int timeoutMs = 45000)
 GitRunOptions WriteOpt(const CallOptions& o, const std::string& stdinData = {})
 {
     GitRunOptions g;
-    g.timeoutMs = 0;      // 書き込み系は時間制限なし（キャンセルで止める）
+    g.timeoutMs = o.writeTimeoutMs > 0 ? o.writeTimeoutMs : 0;   // 書き込み系は既定で時間制限なし（キャンセルで止める）。MCP は上限を渡す
     g.cancel    = o.cancel;
     g.onOutput  = o.onOutput;
     g.stdinData = stdinData;

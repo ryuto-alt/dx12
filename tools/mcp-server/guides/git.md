@@ -13,7 +13,7 @@
 作業ツリーを変える操作(commit / checkout / merge / pull / revert / discard / restore / stash / PR checkout / 保存点の復元)の返り値は共通:
 `{succeeded, output, changedFiles[{path,status}], checkpoint{ref,reason}|null, sceneReloaded, sceneGeneration}`。
 開いているシーンのファイルが変わったときはエディタが自動で読み直し(`sceneReloaded:true`)、未保存の編集は操作の前に保存される。
-`dryRun:true` を受けるもの: `git_commit` `git_pull` `git_merge` `git_checkout` `git_discard` `git_stash_apply` `git_revert` `git_restore_file` `git_checkpoint_restore` `gh_pr_checkout` `gh_pr_create`。
+`dryRun:true` を受けるもの: `git_commit` `git_pull` `git_merge` `git_checkout` `git_discard` `git_stash_apply` `git_revert` `git_restore_file` `git_checkpoint_restore` `gh_pr_checkout` `gh_pr_create` `gh_release_create`。
 
 ## 長い操作(push / pull / fetch / checkout / merge / PR 作成 / リリース作成)
 エンジンの Git ワーカーで走る。メインスレッド(エディタの描画)は止まらず、完了したときに結果が返る。

@@ -221,8 +221,9 @@ public:
     static LfsInfo GetLfsInfo(const std::string& workDir);
     // `git lfs install --local` + .gitattributes へ patterns を追記。renormalize=true なら作業ツリーを
     // `add --renormalize .` で LFS に載せ直す（履歴は書き換えない）。patterns が空なら既定の対象。
+    // opt: 取り消し・時間制限・進捗（既定は従来どおり。renormalize の add は時間制限 10 分）
     static GitResult EnableLfs(const std::string& workDir, const std::vector<std::string>& patterns,
-                               bool renormalize);
+                               bool renormalize, const GitRunOptions& opt = GitRunOptions{});
     // 追加・変更されるファイルのうち LFS 対象外で warnBytes 以上のものを返す（block / warn に分けて）
     // filter=lfs が付いていても、git の LFS フィルタが設定されていない（git lfs install 前）ときは
     // LFS で管理されているとは見なさない（ポインタにならず、実体がそのままコミットされるため）。

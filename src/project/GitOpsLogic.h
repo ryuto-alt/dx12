@@ -54,6 +54,9 @@ std::string RepoRelToProjectRel(const std::string& prefix, const std::string& re
 std::string ProjectRelToRepoRel(const std::string& prefix, const std::string& projectRel);
 // 作業ツリーの外へ出ない・絶対パスでない・".." を含まない・空でない相対パスか
 bool IsSafeRelPath(std::string_view relPath);
+// 「1 つのファイル」を指す安全な相対パスか。IsSafeRelPath に加えて、"." / "./" / 末尾が '/' のもの（フォルダ）、
+// ワイルドカード（* ? [）、制御文字を拒む。ファイル単位の復元など、広い範囲へ及ぶと困る操作用。
+bool IsSafeFilePath(std::string_view relPath);
 
 // ---- 一時退避（スタッシュ）----
 

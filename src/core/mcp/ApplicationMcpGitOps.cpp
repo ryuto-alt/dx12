@@ -23,7 +23,10 @@
 #include "scene/SceneFormatV2.h"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
+#include <map>
+#include <mutex>
 
 namespace dx12e
 {
@@ -72,6 +75,39 @@ bool SafeRel(const std::string& p)
         pos = e + 1;
     }
     return true;
+}
+
+// リリースに添付するフォルダ（assetDir）の検査。許可するのは「プロジェクトの中のフォルダ（プロジェクト自体は不可）」か
+// 「ビルド設定の出力先の中」だけ。それ以外（任意の場所・ドライブ直下・ホームなど）は断る。正規化したパスを返す。
+std::string RequireReleaseAssetDir(const std::string& assetDir, const std::string& projectRoot, const std::string& buildOutDir)
+{
+    auto fail = [&](const std::string& why) {
+        McpError e(McpErr::InvalidParam, "assetDir is not allowed: " + assetDir + " (" + why + ")",
+                   "assetDir はプロジェクトの中のフォルダか、ビルドの出力先の中のフォルダだけ。ビルドしてから、その出力フォルダを渡す");
+        e.name = "E_INVALID_PARAM";
+        throw e;
+    };
+    std::error_code ec;
+    const fs::path p = fs::weakly_canonical(fs::path(PathResolver::Utf8ToWide(assetDir)), ec);
+    if (ec || p.empty() || !p.is_absolute()) fail("絶対パスで渡す");
+    if (!fs::is_directory(p, ec)) fail("フォルダが見つからない");
+    auto lowerGeneric = [](const fs::path& x) {
+        std::wstring s = x.generic_wstring();
+        for (wchar_t& c : s) c = static_cast<wchar_t>(std::towlower(c));
+        while (s.size() > 1 && s.back() == L'/') s.pop_back();
+        return s;
+    };
+    const std::wstring target = lowerGeneric(p);
+    auto strictlyInside = [&](const std::string& baseUtf8) {
+        if (baseUtf8.empty()) return false;
+        std::error_code e2;
+        const fs::path b = fs::weakly_canonical(fs::path(PathResolver::Utf8ToWide(baseUtf8)), e2);
+        if (e2 || b.empty()) return false;
+        const std::wstring base = lowerGeneric(b);
+        return target.size() > base.size() + 1 && target.compare(0, base.size(), base) == 0 && target[base.size()] == L'/';
+    };
+    if (!strictlyInside(projectRoot) && !strictlyInside(buildOutDir)) fail("プロジェクトの外、またはビルドの出力先の外");
+    return PathResolver::WideToUtf8(p.wstring());
 }
 
 std::string NormRel(std::string p)
@@ -162,11 +198,53 @@ int RequireNumber(const json& params, const char* key)
     return n;
 }
 
-ghclient::CallOptions Co(const GitRunOptions& opt)
+// gh の呼び出しの上限（エンジン側。TS 側のタイムアウト 120 秒 / 180 秒より短くする）
+constexpr int kGhReadTimeoutMs  = 100000;
+constexpr int kGhWriteTimeoutMs = 160000;
+
+// 対象リポジトリを決めない形（gh_account が自分で RepoView を呼ぶ用）
+ghclient::CallOptions CoBase(const GitRunOptions& opt)
 {
     ghclient::CallOptions co;
-    co.cancel   = opt.cancel;
-    co.onOutput = opt.onOutput;
+    co.cancel         = opt.cancel;
+    co.onOutput       = opt.onOutput;
+    co.readTimeoutMs  = kGhReadTimeoutMs;
+    co.writeTimeoutMs = kGhWriteTimeoutMs;
+    return co;
+}
+
+// プロジェクトの remote から対象 "owner/repo" を決める（GUI の GitHubPanel と同じ gh repo view）。
+// 決められなければ構造化エラー（E_NO_REMOTE。未ログイン・gh 不在はそれぞれのコード）を投げる。ワーカーから呼ぶ。
+std::string ResolveGhRepo(const std::string& root, const ghclient::CallOptions& base)
+{
+    static std::mutex mu;
+    static std::map<std::string, std::pair<std::string, std::chrono::steady_clock::time_point>> cache;
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        const auto it = cache.find(root);
+        if (it != cache.end() && now - it->second.second < std::chrono::seconds(60)) return it->second.first;
+    }
+    const auto rv = ghclient::RepoView(root, base);
+    if (rv.ok && !rv.value.nameWithOwner.empty())
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        cache[root] = {rv.value.nameWithOwner, now};
+        return rv.value.nameWithOwner;
+    }
+    McpError e(McpErr::NotFound, "gh");
+    using K = ghparse::GhErrorKind;
+    const bool passThrough = rv.kind == K::NotLoggedIn || rv.kind == K::NotInstalled || rv.kind == K::OldGh || rv.kind == K::Network;
+    if (!(passThrough && ClassifyGhFailure(static_cast<int>(rv.kind), rv.error, "gh", e)))
+        ClassifyGhFailure(static_cast<int>(K::NotGitHubRepo), rv.error, "gh", e);   // 決められない = E_NO_REMOTE
+    throw e;
+}
+
+// 対象リポジトリを remote から解決して -R に固定した呼び出し設定。以後のすべての gh_* はこれを使う。
+ghclient::CallOptions Co(const std::string& root, const GitRunOptions& opt)
+{
+    ghclient::CallOptions co = CoBase(opt);
+    co.repo = ResolveGhRepo(root, co);
     return co;
 }
 
@@ -312,7 +390,7 @@ void Application::RegisterMcpGitOpsMethods()
     // ===================================================================
     {
         McpMeta m = GitM("git_log", "コミット履歴を新しい順に返す: {commits[{hash,shortHash,subject,author,time,parents,refs}], hasMore}。path を渡すとそのファイルの履歴。",
-                         "git log history 履歴 コミット一覧 ログ", McpEffect::Read, 15000, false, false,
+                         "git log history 履歴 コミット一覧 ログ", McpEffect::Read, 60000, false, false,
                          {PI("limit", "返す件数（既定 30）", "1", "200", "30"), PI("skip", "先頭から読み飛ばす件数（続きを読むとき）", "0", "100000", "0"),
                           PS("path", "このファイルの履歴だけ（プロジェクトからの相対パス）")});
         m.next = {{"git_diff", "コミットの中身を見る（rev に hash）"}, {"git_revert", "コミットを打ち消す"}};
@@ -342,7 +420,7 @@ void Application::RegisterMcpGitOpsMethods()
     {
         McpMeta m = GitM("git_diff", "変更の中身を返す。path なし: 変更ファイル一覧 {files[{path,status}]}。path あり: シーンは意味差分（追加・削除・変更したエンティティと項目 = scene）、テキストは unified diff（text）、画像・その他はサイズだけ。"
                                      "既定は作業ツリーと HEAD の差。staged:true でステージ済みの差、rev でそのコミットが入れた差。",
-                         "git diff 差分 変更 比較 シーン差分 scene diff", McpEffect::Read, 60000, true, false,
+                         "git diff 差分 変更 比較 シーン差分 scene diff", McpEffect::Read, 700000, true, false,
                          {PS("path", "このファイルの差分（プロジェクトからの相対パス）。省略で一覧"), PS("rev", "コミット id。そのコミットが入れた差（親との差）"),
                           PB("staged", "true: ステージ済みの差（git diff --cached）"), PI("maxLines", "テキスト差分の最大行数（既定 200）", "10", "2000", "200")});
         m.next = {{"git_commit_suggest", "差分からコミットメッセージの案を作る"}};
@@ -432,7 +510,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("git_commit_suggest", "今の変更（シーンは中身まで読む）から、コミットメッセージの案を作る: {message}。そのまま git_commit に渡すか、直して使う。",
-                         "git commit message suggest コミットメッセージ 提案 案 要約", McpEffect::Read, 60000, true, false, {});
+                         "git commit message suggest コミットメッセージ 提案 案 要約", McpEffect::Read, 700000, true, false, {});
         m.next = {{"git_commit", "案を message に渡す（先に dryRun:true で確かめられる）"}};
         McpDefine("git_commit_suggest", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -450,7 +528,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("git_conflict_forecast", "リモートの変更と自分の変更が重なっていて競合しそうなファイルを、取り込む前に予報する: {available, remoteRef, files[{path,level,detail}], summary}。通信はしない（最後の git_fetch までの状態で見る）。",
-                         "git conflict forecast 競合 予報 予測 衝突", McpEffect::Read, 120000, true, false, {});
+                         "git conflict forecast 競合 予報 予測 衝突", McpEffect::Read, 700000, true, false, {});
         m.next = {{"git_fetch", "最新を取ってから見直す"}, {"git_pull", "取り込む（先に dryRun:true）"}};
         McpDefine("git_conflict_forecast", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -483,7 +561,7 @@ void Application::RegisterMcpGitOpsMethods()
     // ===================================================================
     {
         McpMeta m = GitM("git_stage", "変更をステージする（git add）。paths 省略で全部。コミットの前に一部だけ選ぶときに使う（git_commit stagedOnly:true と組にする）。",
-                         "git stage add ステージ 追加 index", McpEffect::WriteFile, 60000, true, false,
+                         "git stage add ステージ 追加 index", McpEffect::WriteFile, 700000, true, false,
                          {PA("paths", "ステージするパス（プロジェクトからの相対。文字列か配列）。省略で全部")});
         m.next = {{"git_commit", "stagedOnly:true でステージ済みだけコミット"}};
         McpDefine("git_stage", McpMeta(m), DX12E_MCP_HANDLER
@@ -510,7 +588,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("git_unstage", "ステージを外す（git restore --staged。作業ツリーの中身は変えない）。paths 省略で全部。",
-                         "git unstage reset ステージ解除 外す", McpEffect::WriteFile, 60000, true, false,
+                         "git unstage reset ステージ解除 外す", McpEffect::WriteFile, 700000, true, false,
                          {PA("paths", "外すパス（プロジェクトからの相対。文字列か配列）。省略で全部")});
         McpDefine("git_unstage", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -536,7 +614,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("git_discard", "作業ツリーの変更を破棄する（元に戻す）。破棄する前の中身は <project>/.dx12/discarded/<日時>/ へ退避される（backupDir）。paths 省略は追跡中のファイルの変更すべて。未追跡ファイルの削除は includeUntracked:true のときだけ。",
-                         "git discard 破棄 元に戻す revert checkout 変更を捨てる", McpEffect::Guarded, 120000, true, true,
+                         "git discard 破棄 元に戻す revert checkout 変更を捨てる", McpEffect::Guarded, 700000, true, true,
                          {PA("paths", "破棄するパス（プロジェクトからの相対。文字列か配列）。省略で全部"), PB("includeUntracked", "true: 未追跡（新規）ファイルも消す"),
                           PB("allowLarge", "true: 退避が 1GB を超えても続ける"), kDry(), kBg()});
         m.next = {{"git_checkpoint_list", "破棄前に保存点から戻すこともできる"}};
@@ -594,7 +672,7 @@ void Application::RegisterMcpGitOpsMethods()
     // ===================================================================
     {
         McpMeta m = GitM("git_stash_list", "一時退避（stash）の一覧を返す: {stashes[{sha,ref,message,time,createdByEngine}]}。sha で git_stash_apply / git_stash_drop に渡す。",
-                         "git stash list 退避 一覧 スタッシュ", McpEffect::Read, 15000, false, false, {});
+                         "git stash list 退避 一覧 スタッシュ", McpEffect::Read, 60000, false, false, {});
         McpDefine("git_stash_list", McpMeta(m), DX12E_MCP_HANDLER
             {
                 const std::string root = RequireRepoRoot(m_projectInfo.rootDir);
@@ -606,7 +684,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("git_stash_push", "変更（未追跡を含む）を一時退避して作業ツリーをきれいにする。戻すのは git_stash_apply。ブランチ切り替えや pull の前の逃げ道。",
-                         "git stash push 退避 一時保存 スタッシュ 保存", McpEffect::WriteFile, 120000, true, false,
+                         "git stash push 退避 一時保存 スタッシュ 保存", McpEffect::WriteFile, 700000, true, false,
                          {kBg()});
         m.next = {{"git_stash_apply", "退避した変更を戻す（sha は git_stash_list）"}};
         McpDefine("git_stash_push", McpMeta(m), DX12E_MCP_HANDLER
@@ -629,7 +707,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("git_stash_apply", "退避した変更を作業ツリーへ戻す。成功したらその退避を消す（dropAfter:false で残せる）。競合すると退避は残る。",
-                         "git stash apply pop 退避を戻す スタッシュ 復元", McpEffect::Guarded, 120000, true, true,
+                         "git stash apply pop 退避を戻す スタッシュ 復元", McpEffect::Guarded, 700000, true, true,
                          {PS("sha", "退避の sha（git_stash_list）", true), PB("dropAfter", "成功したら退避を消す（既定 true）"), kDry(), kBg()});
         McpDefine("git_stash_apply", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -658,7 +736,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("git_stash_drop", "退避を 1 件消す（戻せなくなる）。sha は git_stash_list。",
-                         "git stash drop 退避を消す スタッシュ 削除", McpEffect::Guarded, 60000, true, false,
+                         "git stash drop 退避を消す スタッシュ 削除", McpEffect::Guarded, 700000, true, false,
                          {PS("sha", "消す退避の sha", true)});
         McpDefine("git_stash_drop", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -681,8 +759,8 @@ void Application::RegisterMcpGitOpsMethods()
     // コミットへの操作・ブランチ
     // ===================================================================
     {
-        McpMeta m = GitM("git_revert", "コミットを打ち消す新しいコミットを作る（git revert。履歴は書き換えない）。sha は git_log の hash。競合すると途中で止まる。",
-                         "git revert 打ち消す 取り消し コミットを戻す", McpEffect::Guarded, 120000, true, true,
+        McpMeta m = GitM("git_revert", "コミットを打ち消す新しいコミットを作る（git revert。履歴は書き換えない）。sha は git_log の hash。競合したら途中で止めず、取り消しを中止して元の状態へ戻す。",
+                         "git revert 打ち消す 取り消し コミットを戻す", McpEffect::Guarded, 700000, true, true,
                          {PS("sha", "打ち消すコミットの id", true), kDry(), kBg()});
         McpDefine("git_revert", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -718,7 +796,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("git_restore_file", "ファイルを指定コミットの中身へ戻す（作業ツリーとステージだけ変える。コミットはしない）。戻す前の中身は退避される。",
-                         "git restore file ファイルを戻す 過去の版 チェックアウト 古い版", McpEffect::Guarded, 60000, true, true,
+                         "git restore file ファイルを戻す 過去の版 チェックアウト 古い版", McpEffect::Guarded, 700000, true, true,
                          {PS("sha", "戻したい版のコミット id（git_log）", true), PS("path", "戻すファイル（プロジェクトからの相対）", true), kDry()});
         McpDefine("git_restore_file", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -726,8 +804,9 @@ void Application::RegisterMcpGitOpsMethods()
                 const std::string sha = RequireStr(params, "sha");
                 const std::string path = NormRel(RequireStr(params, "path"));
                 RequireSha(sha);
-                if (!SafeRel(path))
-                    throw McpError(McpErr::InvalidParam, "not a project-relative path: " + path, "プロジェクトからの相対パスで渡す");
+                if (!SafeRel(path) || !gitops::IsSafeFilePath(path))
+                    throw McpError(McpErr::InvalidParam, "not a single project-relative file path: " + path,
+                                   "戻せるのは 1 つのファイルだけ。空・\".\"・末尾が \"/\" のフォルダ・* ? [ を含む指定は断る（フォルダごと戻したいときは 1 ファイルずつ）");
                 const bool dry = params.value("dryRun", false);
                 const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), m_projectInfo.rootDir);
                 McpGitJobSpec s;
@@ -738,9 +817,14 @@ void Application::RegisterMcpGitOpsMethods()
                 {
                     if (dry)
                     {
-                        const GitResult e = GitIntegration::RunGitArgs(root, {"cat-file", "-e", sha + ":" + path}, opt);
-                        if (!e.ok()) return Done(false, "fatal: path '" + path + "' does not exist in '" + sha + "'");
-                        FillDry(d, json::array({{{"path", path}, {"status", "M"}}}), sceneRel);
+                        // その版のツリーにファイル（blob）としてあること
+                        const GitResult e = GitIntegration::RunGitArgs(root, {"cat-file", "-t", sha + ":" + path}, opt);
+                        std::string kind = e.out;
+                        while (!kind.empty() && (kind.back() == '\n' || kind.back() == '\r' || kind.back() == ' ')) kind.pop_back();
+                        if (!e.ok() || kind != "blob") return Done(false, "fatal: path '" + path + "' is not a file in '" + sha + "'");
+                        // 実際に変わるファイル（その版と今の作業ツリーの差。差が無ければ空）
+                        FillDry(d, DiffNames(root, {"diff", "--name-status", "-z", sha, "--", ":(literal)" + path}, opt), sceneRel,
+                                "実行すると、戻す前の中身を .dx12/discarded/ へ退避してから、このファイルだけを戻す（wouldChange が空なら今と同じ中身）");
                         return Done();
                     }
                     d["path"] = path;
@@ -752,7 +836,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("git_branch_create", "ブランチを作る（切り替えはしない。切り替えは git_checkout）。from 省略で今の HEAD から。",
-                         "git branch create ブランチ作成 新しいブランチ", McpEffect::WriteFile, 30000, true, false,
+                         "git branch create ブランチ作成 新しいブランチ", McpEffect::WriteFile, 700000, true, false,
                          {PS("name", "新しいブランチ名", true), PS("from", "作成元（コミット id かブランチ名）。省略で HEAD")});
         m.next = {{"git_checkout", "作ったブランチへ切り替える"}};
         McpDefine("git_branch_create", McpMeta(m), DX12E_MCP_HANDLER
@@ -778,7 +862,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("git_branch_delete", "ブランチを消す。今いるブランチは消せない。マージされていないブランチは force:true が要る（コミットが孤立する）。",
-                         "git branch delete ブランチ削除 消す", McpEffect::Guarded, 30000, true, false,
+                         "git branch delete ブランチ削除 消す", McpEffect::Guarded, 700000, true, false,
                          {PS("name", "消すブランチ名", true), PB("force", "true: マージされていなくても消す（git branch -D）")});
         McpDefine("git_branch_delete", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -811,7 +895,7 @@ void Application::RegisterMcpGitOpsMethods()
     // ===================================================================
     {
         McpMeta m = GitM("git_scene_conflicts", "マージ・pull で競合したシーンを、項目ごとに読む: {scenes[{scene, conflicts[{index,type,entity,component,field,base,ours,theirs}]}]}。解決は git_scene_resolve。",
-                         "git scene conflicts シーン競合 マージ競合 コンフリクト", McpEffect::Read, 60000, true, false, {});
+                         "git scene conflicts シーン競合 マージ競合 コンフリクト", McpEffect::Read, 700000, true, false, {});
         m.next = {{"git_scene_resolve", "項目ごとに ours / theirs を選んで解決する"}};
         McpDefine("git_scene_conflicts", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -845,7 +929,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("git_scene_resolve", "競合したシーンを解決する（書き込んで git add まで行う）。all:\"ours\"|\"theirs\" で全項目、または choices（git_scene_conflicts の conflicts と同じ並びの \"ours\"/\"theirs\" の配列）で項目ごと。解決後は git_commit でマージを完了する。",
-                         "git scene resolve シーン競合 解決 ours theirs 自分の版 相手の版", McpEffect::Guarded, 60000, true, false,
+                         "git scene resolve シーン競合 解決 ours theirs 自分の版 相手の版", McpEffect::Guarded, 700000, true, false,
                          {PS("scene", "競合しているシーン（git_scene_conflicts の scene）", true), PE("all", "ours|theirs", nullptr, "全項目をこちらの版に"),
                           PA("choices", "項目ごとの選択（\"ours\"/\"theirs\" の配列）")});
         m.next = {{"git_commit", "全部解決したらマージを完了する"}};
@@ -898,7 +982,7 @@ void Application::RegisterMcpGitOpsMethods()
     // ===================================================================
     {
         McpMeta m = GitM("git_checkpoint_list", "保存点（checkpoint）の一覧: {checkpoints[{ref,commit,reason,time}]}。操作の前に自動で作られる。ref を渡すと、今の作業ツリーとの差（diff）も返す。",
-                         "git checkpoint list 保存点 一覧 セーブポイント バックアップ", McpEffect::Read, 15000, false, false,
+                         "git checkpoint list 保存点 一覧 セーブポイント バックアップ", McpEffect::Read, 60000, false, false,
                          {PI("limit", "返す件数（既定 20）", "1", "200", "20"), PS("branch", "このブランチの保存点（既定は今のブランチ）"), PS("ref", "この保存点と今の作業ツリーの差も返す")});
         m.next = {{"git_checkpoint_restore", "保存点へ戻す（先に dryRun:true）"}};
         McpDefine("git_checkpoint_list", McpMeta(m), DX12E_MCP_HANDLER
@@ -930,7 +1014,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("git_checkpoint_create", "今の作業ツリーを保存点にする（ユーザーのブランチ・ステージ・作業ツリーには触れない）。破壊的な操作の前の保険。変更が無ければ作らない（unchanged:true）。",
-                         "git checkpoint create 保存点 作成 セーブ 保険", McpEffect::WriteFile, 60000, true, false,
+                         "git checkpoint create 保存点 作成 セーブ 保険", McpEffect::WriteFile, 700000, true, false,
                          {PS("reason", "保存の理由（履歴に残る。既定 \"MCP: 手動の保存点\"）")});
         m.next = {{"git_checkpoint_restore", "後で戻す"}};
         McpDefine("git_checkpoint_create", McpMeta(m), DX12E_MCP_HANDLER
@@ -961,7 +1045,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("git_checkpoint_restore", "保存点の内容へ作業ツリーを戻す（paths で一部のファイルだけも可）。戻す直前の状態も保存点として残る＝戻した操作を取り消せる。",
-                         "git checkpoint restore 保存点 復元 戻す ロールバック", McpEffect::Guarded, 120000, true, true,
+                         "git checkpoint restore 保存点 復元 戻す ロールバック", McpEffect::Guarded, 700000, true, true,
                          {PS("ref", "保存点の ref か commit（git_checkpoint_list）", true), PA("paths", "一部だけ戻すパス（プロジェクトからの相対。文字列か配列）"), kDry(), kBg()});
         McpDefine("git_checkpoint_restore", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -1016,7 +1100,7 @@ void Application::RegisterMcpGitOpsMethods()
     // ===================================================================
     {
         McpMeta m = GitM("git_lfs_status", "Git LFS の状態: {installed, repoUsesLfs, hooksInstalled, trackedPatterns[]}。大きいファイル（E_LARGE_FILE）の対処の前に読む。",
-                         "git lfs status large file 大きいファイル", McpEffect::Read, 15000, false, false, {});
+                         "git lfs status large file 大きいファイル", McpEffect::Read, 60000, false, false, {});
         m.next = {{"git_lfs_track", "LFS で管理するパターンを足す"}};
         McpDefine("git_lfs_status", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -1028,22 +1112,28 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("git_lfs_track", "Git LFS を有効にして、パターンを LFS 管理にする（.gitattributes へ追記。履歴は書き換えない）。patterns 省略で既定の対象（画像・モデル・音声など）。renormalize:true で今あるファイルも LFS へ載せ替える。",
-                         "git lfs track 大きいファイル LFS 管理 gitattributes E_LARGE_FILE", McpEffect::WriteFile, 300000, true, false,
+                         "git lfs track 大きいファイル LFS 管理 gitattributes E_LARGE_FILE", McpEffect::WriteFile, 700000, true, false,
                          {PA("patterns", "パターン（\"*.png\" など。文字列か配列）。省略で既定"), PB("renormalize", "true: 既にあるファイルも LFS へ載せ替える")});
         McpDefine("git_lfs_track", McpMeta(m), DX12E_MCP_HANDLER
             {
                 const std::string root = RequireRepoRoot(m_projectInfo.rootDir);
                 std::vector<std::string> patterns = StrList(params, "patterns");
                 const bool renorm = params.value("renormalize", false);
+                // .gitattributes は 1 行 1 パターン。改行・制御文字・空白・引用符を含むパターンは、別の属性を紛れ込ませられるので断る
+                for (const std::string& pat : patterns)
+                    if (!gitparse::IsSafeLfsPattern(pat))
+                        throw McpError(McpErr::InvalidParam, "unsafe LFS pattern: " + pat,
+                                       "パターンは \"*.png\" のような 1 語。改行・制御文字・空白・\" や # で始まるものは使えない");
                 McpGitJobSpec s;
                 s.method = method;
                 s.label  = "MCP: LFS の設定";
-                s.task = [root, patterns, renorm](json& d, const GitRunOptions&) -> GitResult
+                s.treeChange = renorm;   // renormalize は作業ツリーの中身（ステージ）を書き換える → 保存点・changedFiles・シーン再読込
+                s.task = [root, patterns, renorm](json& d, const GitRunOptions& opt) -> GitResult
                 {
                     std::vector<std::string> p = patterns;
                     if (p.empty()) p = gitparse::DefaultLfsPatterns();
                     d["patterns"] = p;
-                    const GitResult r = GitIntegration::EnableLfs(root, p, renorm);
+                    const GitResult r = GitIntegration::EnableLfs(root, p, renorm, opt);   // 取り消しと上限（600 秒）が効く
                     GitIntegration::InvalidateLfsCache();
                     return r;
                 };
@@ -1052,7 +1142,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("git_lfs_locks", "LFS のファイルロックの一覧: {available, reason, locks[{path,owner,lockedAt,mine}]}。ロックを使っていないリポジトリは available:false。",
-                         "git lfs locks ロック 排他 ファイルロック 誰が編集", McpEffect::Read, 60000, true, false, {});
+                         "git lfs locks ロック 排他 ファイルロック 誰が編集", McpEffect::Read, 700000, true, false, {});
         m.next = {{"git_lfs_lock", "自分でロックする"}};
         McpDefine("git_lfs_locks", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -1077,7 +1167,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("git_lfs_lock", "ファイルを LFS ロックする（他の人が同時に編集しないための予約）。他の人が持っているロックは取れない（E_LOCKED）。",
-                         "git lfs lock ロックする 予約 排他", McpEffect::WriteFile, 60000, true, false,
+                         "git lfs lock ロックする 予約 排他", McpEffect::WriteFile, 700000, true, false,
                          {PS("path", "ロックするファイル（プロジェクトからの相対）", true)});
         McpDefine("git_lfs_lock", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -1094,7 +1184,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("git_lfs_unlock", "LFS ロックを解除する。自分のロックだけ。他の人のロックを外す force:true は、持ち主に断ってから（人に確認する）。",
-                         "git lfs unlock ロック解除 解放", McpEffect::Guarded, 60000, true, false,
+                         "git lfs unlock ロック解除 解放", McpEffect::Guarded, 700000, true, false,
                          {PS("path", "解除するファイル（プロジェクトからの相対）", true), PB("force", "true: 他の人のロックも外す（持ち主の作業を壊しうる）")});
         McpDefine("git_lfs_unlock", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -1116,7 +1206,7 @@ void Application::RegisterMcpGitOpsMethods()
     // ===================================================================
     {
         McpMeta m = GitM("gh_account", "GitHub CLI のログイン状態とこのリポジトリの情報: {loggedIn, accounts[{host,login,active}], repo{nameWithOwner,defaultBranch,visibility,url}}。未ログインは loggedIn:false（ログインは人が Git 窓で行う）。",
-                         "gh account github ログイン 状態 リポジトリ情報 auth", McpEffect::Read, 60000, true, false, {});
+                         "gh account github ログイン 状態 リポジトリ情報 auth", McpEffect::Read, 120000, true, false, {});
         McpDefine("gh_account", McpMeta(m), DX12E_MCP_HANDLER
             {
                 const std::string root = RequireRepoRoot(m_projectInfo.rootDir);
@@ -1136,7 +1226,7 @@ void Application::RegisterMcpGitOpsMethods()
                     if (!a.ok && a.kind != ghparse::GhErrorKind::NotLoggedIn) return FromGh(a, d);
                     if (d["loggedIn"].get<bool>())
                     {
-                        const auto rv = ghclient::RepoView(root, Co(opt));
+                        const auto rv = ghclient::RepoView(root, CoBase(opt));
                         if (rv.ok)
                             d["repo"] = {{"nameWithOwner", rv.value.nameWithOwner}, {"defaultBranch", rv.value.defaultBranch}, {"visibility", rv.value.visibility},
                                          {"isPrivate", rv.value.isPrivate}, {"url", rv.value.url}, {"description", Clip(rv.value.description, 300)}};
@@ -1151,7 +1241,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("gh_pr_list", "プルリクエストの一覧: {prs[{number,title,author,state,isDraft,head,base,reviewDecision,ci,url}]}。",
-                         "gh pr list プルリクエスト 一覧 PR pull request", McpEffect::Read, 60000, true, false,
+                         "gh pr list プルリクエスト 一覧 PR pull request", McpEffect::Read, 120000, true, false,
                          {PE("filter", "mine|review|all", "\"all\"", "mine: 自分が作った / review: レビュー依頼されている / all: すべて"),
                           PE("state", "open|closed|merged|all", "\"open\"", "状態"), PI("limit", "最大件数", "1", "100", "30")});
         m.next = {{"gh_pr_view", "1 件の詳細（変更ファイル・CI・レビュー）"}};
@@ -1168,7 +1258,7 @@ void Application::RegisterMcpGitOpsMethods()
                 s.task = [root, f, st, limit](json& d, const GitRunOptions& opt) -> GitResult
                 {
                     const ghclient::PrFilter pf = f == "mine" ? ghclient::PrFilter::Mine : f == "review" ? ghclient::PrFilter::ReviewRequested : ghclient::PrFilter::All;
-                    const auto r = ghclient::PrList(root, pf, st, limit, Co(opt));
+                    const auto r = ghclient::PrList(root, pf, st, limit, Co(root, opt));
                     if (!r.ok) return FromGh(r, d);
                     json arr = json::array();
                     for (const auto& p : r.value) arr.push_back(PrJson(p, false));
@@ -1180,7 +1270,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("gh_pr_view", "プルリクエスト 1 件の詳細: 本文・変更ファイル・CI のチェック・レビュー・コメント。",
-                         "gh pr view プルリクエスト 詳細 レビュー CI チェック", McpEffect::Read, 60000, true, false,
+                         "gh pr view プルリクエスト 詳細 レビュー CI チェック", McpEffect::Read, 120000, true, false,
                          {PI("number", "PR 番号（gh_pr_list）", "1", "999999", nullptr, true)});
         m.next = {{"gh_pr_checkout", "手元へ持ってくる"}, {"gh_pr_merge", "マージする（承認が要る）"}};
         McpDefine("gh_pr_view", McpMeta(m), DX12E_MCP_HANDLER
@@ -1193,7 +1283,7 @@ void Application::RegisterMcpGitOpsMethods()
                 s.network = true;
                 s.task = [root, number](json& d, const GitRunOptions& opt) -> GitResult
                 {
-                    const auto r = ghclient::PrView(root, number, Co(opt));
+                    const auto r = ghclient::PrView(root, number, Co(root, opt));
                     if (!r.ok) return FromGh(r, d);
                     d["pr"] = PrJson(r.value, true);
                     return Done();
@@ -1203,7 +1293,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("gh_pr_create", "今のブランチを push してプルリクエストを作る（外向き・公開される）。title / body 省略は、今のブランチのコミットから作った案を使う。dryRun:true で宛先（repo・base ← head）と案だけ確かめられる。",
-                         "gh pr create プルリクエスト 作成 PR 出す", McpEffect::Guarded, 700000, true, true,
+                         "gh pr create プルリクエスト 作成 PR 出す", McpEffect::Guarded, 180000, true, true,
                          {PS("title", "PR の題（省略で案）"), PS("body", "本文（省略で案）"), PS("base", "取り込み先ブランチ（省略で既定ブランチ）"), PB("draft", "true: ドラフトで作る"),
                           PA("reviewers", "レビュワーの GitHub ユーザー名（文字列かカンマ区切り / 配列）"), kDry(), kBg()});
         m.next = {{"gh_pr_view", "作った PR を確かめる"}};
@@ -1227,12 +1317,12 @@ void Application::RegisterMcpGitOpsMethods()
                 {
                     a.expectBranch = GitIntegration::CurrentBranch(root);
                     if (a.expectBranch.empty()) return Done(false, "fatal: HEAD is detached; there is no branch for a pull request");
-                    const auto t = ghclient::PrResolveTarget(root, a.base, Co(opt));
+                    const auto t = ghclient::PrResolveTarget(root, a.base, Co(root, opt));
                     if (!t.ok) return FromGh(t, d);
                     d["target"] = {{"repo", t.value.repo}, {"base", t.value.base}, {"head", t.value.head}, {"headRepo", t.value.headRepo}, {"fromFork", t.value.fork()}};
                     if (dry)
                     {
-                        const auto dr = ghclient::PrDraftForCurrentBranch(root, a.base, Co(opt));
+                        const auto dr = ghclient::PrDraftForCurrentBranch(root, a.base, Co(root, opt));
                         d["dryRun"] = true;
                         d["executed"] = false;
                         d["draft"] = dr.ok ? json{{"title", dr.value.title}, {"body", Clip(dr.value.body, 2000)}} : json(nullptr);
@@ -1241,11 +1331,11 @@ void Application::RegisterMcpGitOpsMethods()
                     }
                     if (a.title.empty() || a.body.empty())
                     {
-                        const auto dr = ghclient::PrDraftForCurrentBranch(root, a.base, Co(opt));
+                        const auto dr = ghclient::PrDraftForCurrentBranch(root, a.base, Co(root, opt));
                         if (dr.ok) { if (a.title.empty()) a.title = dr.value.title; if (a.body.empty()) a.body = dr.value.body; }
                     }
                     if (a.title.empty()) return Done(false, "title is empty and no draft could be built");
-                    const auto r = ghclient::PrCreate(root, a, Co(opt));
+                    const auto r = ghclient::PrCreate(root, a, Co(root, opt));
                     if (!r.ok) return FromGh(r, d);
                     d["url"] = r.value.url;
                     d["title"] = a.title;
@@ -1256,7 +1346,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("gh_pr_checkout", "プルリクエストのブランチを手元へ持ってきて切り替える（gh pr checkout。作業ツリーが変わる）。dryRun:true で変わるファイルを確かめられる。",
-                         "gh pr checkout プルリクエスト チェックアウト 手元 試す", McpEffect::Guarded, 700000, true, true,
+                         "gh pr checkout プルリクエスト チェックアウト 手元 試す", McpEffect::Guarded, 180000, true, true,
                          {PI("number", "PR 番号", "1", "999999", nullptr, true), kDry(), kBg()});
         McpDefine("gh_pr_checkout", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -1273,7 +1363,7 @@ void Application::RegisterMcpGitOpsMethods()
                 {
                     if (dry)
                     {
-                        const auto r = ghclient::PrView(root, number, Co(opt));
+                        const auto r = ghclient::PrView(root, number, Co(root, opt));
                         if (!r.ok) return FromGh(r, d);
                         json would = json::array();
                         for (const auto& f : r.value.files) would.push_back({{"path", f.path}, {"status", "M"}});
@@ -1304,7 +1394,7 @@ void Application::RegisterMcpGitOpsMethods()
                 s.network = true;
                 s.task = [root, number, mm](json& d, const GitRunOptions& opt) -> GitResult
                 {
-                    const auto r = ghclient::PrMerge(root, number, mm == "squash" ? ghclient::MergeMethod::Squash : mm == "rebase" ? ghclient::MergeMethod::Rebase : ghclient::MergeMethod::Merge, Co(opt));
+                    const auto r = ghclient::PrMerge(root, number, mm == "squash" ? ghclient::MergeMethod::Squash : mm == "rebase" ? ghclient::MergeMethod::Rebase : ghclient::MergeMethod::Merge, Co(root, opt));
                     if (!r.ok) return FromGh(r, d);
                     d["number"] = number;
                     d["merged"] = true;
@@ -1316,7 +1406,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("gh_pr_comment", "プルリクエストへコメントを書く（公開される）。",
-                         "gh pr comment コメント プルリクエスト 返信", McpEffect::Guarded, 120000, true, false,
+                         "gh pr comment コメント プルリクエスト 返信", McpEffect::Guarded, 180000, true, false,
                          {PI("number", "PR 番号", "1", "999999", nullptr, true), PS("body", "コメント本文", true)});
         McpDefine("gh_pr_comment", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -1329,7 +1419,7 @@ void Application::RegisterMcpGitOpsMethods()
                 s.network = true;
                 s.task = [root, number, body](json& d, const GitRunOptions& opt) -> GitResult
                 {
-                    const auto r = ghclient::PrComment(root, number, body, Co(opt));
+                    const auto r = ghclient::PrComment(root, number, body, Co(root, opt));
                     if (!r.ok) return FromGh(r, d);
                     d["url"] = r.value;
                     return Done();
@@ -1339,7 +1429,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("gh_issue_list", "Issue の一覧: {issues[{number,title,author,state,labels,assignees,commentCount,url}]}。",
-                         "gh issue list イシュー 課題 一覧 バグ報告", McpEffect::Read, 60000, true, false,
+                         "gh issue list イシュー 課題 一覧 バグ報告", McpEffect::Read, 120000, true, false,
                          {PE("filter", "open|mine|closed|all", "\"open\"", "open: 開いている / mine: 自分に割り当て / closed / all"), PS("label", "このラベルだけ"), PI("limit", "最大件数", "1", "100", "30")});
         McpDefine("gh_issue_list", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -1354,7 +1444,7 @@ void Application::RegisterMcpGitOpsMethods()
                 s.task = [root, f, label, limit](json& d, const GitRunOptions& opt) -> GitResult
                 {
                     const ghclient::IssueFilter fl = f == "mine" ? ghclient::IssueFilter::Mine : f == "closed" ? ghclient::IssueFilter::Closed : f == "all" ? ghclient::IssueFilter::All : ghclient::IssueFilter::Open;
-                    const auto r = ghclient::IssueList(root, fl, label, limit, Co(opt));
+                    const auto r = ghclient::IssueList(root, fl, label, limit, Co(root, opt));
                     if (!r.ok) return FromGh(r, d);
                     json arr = json::array();
                     for (const auto& i : r.value) arr.push_back(IssueJson(i));
@@ -1366,7 +1456,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("gh_issue_create", "GitHub の Issue を作る（公開される。外向きの操作で取り消せない）。",
-                         "gh issue create イシュー 作成 課題 バグ報告 起票", McpEffect::Guarded, 120000, true, false,
+                         "gh issue create イシュー 作成 課題 バグ報告 起票", McpEffect::Guarded, 180000, true, false,
                          {PS("title", "題", true), PS("body", "本文"), PA("labels", "ラベル（文字列かカンマ区切り / 配列）")});
         McpDefine("gh_issue_create", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -1381,7 +1471,7 @@ void Application::RegisterMcpGitOpsMethods()
                 s.network = true;
                 s.task = [root, title, body, labels](json& d, const GitRunOptions& opt) -> GitResult
                 {
-                    const auto r = ghclient::IssueCreate(root, title, body, labels, Co(opt));
+                    const auto r = ghclient::IssueCreate(root, title, body, labels, Co(root, opt));
                     if (!r.ok) return FromGh(r, d);
                     d["url"] = r.value;
                     return Done();
@@ -1391,7 +1481,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("gh_issue_comment", "Issue へコメントを書く（公開される）。",
-                         "gh issue comment イシュー コメント 返信", McpEffect::Guarded, 120000, true, false,
+                         "gh issue comment イシュー コメント 返信", McpEffect::Guarded, 180000, true, false,
                          {PI("number", "Issue 番号", "1", "999999", nullptr, true), PS("body", "コメント本文", true)});
         McpDefine("gh_issue_comment", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -1404,7 +1494,7 @@ void Application::RegisterMcpGitOpsMethods()
                 s.network = true;
                 s.task = [root, number, body](json& d, const GitRunOptions& opt) -> GitResult
                 {
-                    const auto r = ghclient::IssueComment(root, number, body, Co(opt));
+                    const auto r = ghclient::IssueComment(root, number, body, Co(root, opt));
                     if (!r.ok) return FromGh(r, d);
                     d["url"] = r.value;
                     return Done();
@@ -1414,7 +1504,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("gh_issue_close", "Issue を閉じる（comment を付けられる）。",
-                         "gh issue close イシュー 閉じる クローズ 完了", McpEffect::Guarded, 120000, true, false,
+                         "gh issue close イシュー 閉じる クローズ 完了", McpEffect::Guarded, 180000, true, false,
                          {PI("number", "Issue 番号", "1", "999999", nullptr, true), PS("comment", "閉じるときのコメント")});
         McpDefine("gh_issue_close", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -1427,7 +1517,7 @@ void Application::RegisterMcpGitOpsMethods()
                 s.network = true;
                 s.task = [root, number, comment](json& d, const GitRunOptions& opt) -> GitResult
                 {
-                    const auto r = ghclient::IssueClose(root, number, comment, Co(opt));
+                    const auto r = ghclient::IssueClose(root, number, comment, Co(root, opt));
                     if (!r.ok) return FromGh(r, d);
                     d["number"] = number;
                     d["closed"] = true;
@@ -1438,7 +1528,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("gh_run_list", "GitHub Actions の実行の一覧: {runs[{runId,workflow,status,conclusion,state,branch,sha,url}]}。失敗の原因は gh_run_log。",
-                         "gh run list actions CI ワークフロー 実行 ビルド結果", McpEffect::Read, 60000, true, false,
+                         "gh run list actions CI ワークフロー 実行 ビルド結果", McpEffect::Read, 120000, true, false,
                          {PS("branch", "このブランチだけ"), PI("limit", "最大件数", "1", "100", "20")});
         m.next = {{"gh_run_log", "失敗したジョブのログの末尾"}};
         McpDefine("gh_run_list", McpMeta(m), DX12E_MCP_HANDLER
@@ -1452,7 +1542,7 @@ void Application::RegisterMcpGitOpsMethods()
                 s.network = true;
                 s.task = [root, branch, limit](json& d, const GitRunOptions& opt) -> GitResult
                 {
-                    const auto r = ghclient::RunList(root, branch, limit, Co(opt));
+                    const auto r = ghclient::RunList(root, branch, limit, Co(root, opt));
                     if (!r.ok) return FromGh(r, d);
                     json arr = json::array();
                     for (const auto& x : r.value) arr.push_back(RunJson(x));
@@ -1478,12 +1568,12 @@ void Application::RegisterMcpGitOpsMethods()
                 s.network = true;
                 s.task = [root, runId, lines](json& d, const GitRunOptions& opt) -> GitResult
                 {
-                    const auto jobs = ghclient::RunJobs(root, runId, Co(opt));
+                    const auto jobs = ghclient::RunJobs(root, runId, Co(root, opt));
                     if (!jobs.ok) return FromGh(jobs, d);
                     json arr = json::array();
                     for (const auto& j : jobs.value) arr.push_back({{"jobId", j.databaseId}, {"name", j.name}, {"status", j.status}, {"conclusion", j.conclusion}, {"state", CheckName(j.state)}});
                     d["jobs"] = arr;
-                    const auto log = ghclient::RunFailedLogTail(root, runId, lines, Co(opt));
+                    const auto log = ghclient::RunFailedLogTail(root, runId, lines, Co(root, opt));
                     if (log.ok) d["logTail"] = log.value;
                     else d["logNote"] = log.error;
                     return Done();
@@ -1493,7 +1583,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("gh_run_rerun", "Actions の実行をやり直す（failedOnly:true で失敗したジョブだけ）。GitHub 側で新しい実行が始まる。",
-                         "gh run rerun actions やり直し 再実行 CI", McpEffect::Guarded, 120000, true, false,
+                         "gh run rerun actions やり直し 再実行 CI", McpEffect::Guarded, 180000, true, false,
                          {PI("runId", "run id", "1", "9223372036854775807", nullptr, true), PB("failedOnly", "true: 失敗したジョブだけ")});
         McpDefine("gh_run_rerun", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -1507,7 +1597,7 @@ void Application::RegisterMcpGitOpsMethods()
                 s.network = true;
                 s.task = [root, runId, failedOnly](json& d, const GitRunOptions& opt) -> GitResult
                 {
-                    const auto r = ghclient::RunRerun(root, runId, failedOnly, Co(opt));
+                    const auto r = ghclient::RunRerun(root, runId, failedOnly, Co(root, opt));
                     if (!r.ok) return FromGh(r, d);
                     d["runId"] = runId;
                     d["rerun"] = true;
@@ -1518,7 +1608,7 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("gh_release_list", "リリースの一覧: {releases[{tag,name,isDraft,isPrerelease,isLatest,publishedAt,url}]}。",
-                         "gh release list リリース 一覧 バージョン 配布", McpEffect::Read, 60000, true, false,
+                         "gh release list リリース 一覧 バージョン 配布", McpEffect::Read, 120000, true, false,
                          {PI("limit", "最大件数", "1", "100", "20")});
         McpDefine("gh_release_list", McpMeta(m), DX12E_MCP_HANDLER
             {
@@ -1530,7 +1620,7 @@ void Application::RegisterMcpGitOpsMethods()
                 s.network = true;
                 s.task = [root, limit](json& d, const GitRunOptions& opt) -> GitResult
                 {
-                    const auto r = ghclient::ReleaseList(root, limit, Co(opt));
+                    const auto r = ghclient::ReleaseList(root, limit, Co(root, opt));
                     if (!r.ok) return FromGh(r, d);
                     json arr = json::array();
                     for (const auto& x : r.value) arr.push_back(ReleaseJson(x));
@@ -1542,10 +1632,10 @@ void Application::RegisterMcpGitOpsMethods()
     }
     {
         McpMeta m = GitM("gh_release_create", "リリースを作る（公開される。取り消せない）。draft:true なら下書き。タグは同名があれば作らない。対象のコミットはリモートに push 済みであること。assetDir を渡すとそのフォルダを zip にして添付する。",
-                         "gh release create リリース 公開 タグ 配布 発行", McpEffect::Guarded, 700000, true, false,
+                         "gh release create リリース 公開 タグ 配布 発行", McpEffect::Guarded, 180000, true, true,
                          {PS("tag", "タグ名（例 v1.2.0）", true), PS("title", "リリースの題（省略でタグ名）"), PS("notes", "リリースノート（省略で GitHub の自動生成）"),
                           PS("target", "対象のコミット（省略で今の HEAD）"), PB("draft", "true: 下書き（公開しない）"), PB("prerelease", "true: プレリリース"),
-                          PS("assetDir", "zip にして添付するフォルダの絶対パス"), kBg()});
+                          PS("assetDir", "zip にして添付するフォルダの絶対パス（プロジェクトの中か、ビルドの出力先の中だけ）。結果の assets に対象・ファイル数・合計サイズが載る"), kDry(), kBg()});
         McpDefine("gh_release_create", McpMeta(m), DX12E_MCP_HANDLER
             {
                 const std::string root = RequireRepoRoot(m_projectInfo.rootDir);
@@ -1556,14 +1646,44 @@ void Application::RegisterMcpGitOpsMethods()
                 a.target     = params.value("target", std::string());
                 a.draft      = params.value("draft", false);
                 a.prerelease = params.value("prerelease", false);
-                const std::string assetDir = params.value("assetDir", std::string());
+                std::string assetDir = params.value("assetDir", std::string());
+                // 添付できるのはプロジェクトの中か、ビルドの出力先の中だけ（任意の場所は断る）
+                if (!assetDir.empty())
+                    assetDir = RequireReleaseAssetDir(assetDir, m_projectInfo.rootDir, m_editorCtx ? m_editorCtx->buildConfig.outputDir : std::string());
+                const bool dry = params.value("dryRun", false);
                 McpGitJobSpec s;
                 s.method  = method;
                 s.label   = "MCP: リリースを作る";
                 s.network = true;
-                s.task = [root, a, assetDir](json& d, const GitRunOptions& opt) mutable -> GitResult
+                s.task = [root, a, assetDir, dry](json& d, const GitRunOptions& opt) mutable -> GitResult
                 {
-                    const auto conflict = ghclient::ReleaseTagConflict(root, a.tag, Co(opt));
+                    // 添付するフォルダの対象・ファイル数・合計サイズ（承認の判断材料。実行結果にも載せる）
+                    json assets = nullptr;
+                    if (!assetDir.empty())
+                    {
+                        std::uint64_t bytes = 0; int files = 0;
+                        std::error_code ec;
+                        for (fs::recursive_directory_iterator it(fs::path(PathResolver::Utf8ToWide(assetDir)), fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
+                        {
+                            std::error_code e2;
+                            if (!it->is_regular_file(e2)) continue;
+                            ++files;
+                            bytes += static_cast<std::uint64_t>(it->file_size(e2));
+                        }
+                        assets = {{"path", assetDir}, {"fileCount", files}, {"totalBytes", bytes}};
+                        d["assets"] = assets;
+                    }
+                    if (dry)
+                    {
+                        d["dryRun"] = true;
+                        d["executed"] = false;
+                        d["tag"] = a.tag;
+                        d["draft"] = a.draft;
+                        d["note"] = "実行すると、タグ " + a.tag + " のリリースを作る（公開される・取り消せない）" +
+                                    (assets.is_null() ? std::string() : "。assets のフォルダを zip にして添付する");
+                        return Done();
+                    }
+                    const auto conflict = ghclient::ReleaseTagConflict(root, a.tag, Co(root, opt));
                     if (!conflict.ok) return FromGh(conflict, d);
                     if (!conflict.value.empty())
                     {
@@ -1573,7 +1693,7 @@ void Application::RegisterMcpGitOpsMethods()
                     }
                     if (a.target.empty())
                     {
-                        const auto t = ghclient::ResolveReleaseTarget(root, Co(opt));
+                        const auto t = ghclient::ResolveReleaseTarget(root, Co(root, opt));
                         if (t.ok && !t.value.onRemote)
                         {
                             SetTaskError(d, "E_NON_FAST_FORWARD", McpErr::ModeConflict, "the release target commit is not on the remote yet",
@@ -1590,12 +1710,12 @@ void Application::RegisterMcpGitOpsMethods()
                         for (char& c : safe) if (!std::isalnum(static_cast<unsigned char>(c)) && c != '.' && c != '-' && c != '_') c = '_';
                         std::error_code ec;
                         zip = fs::temp_directory_path(ec) / ("uno_release_" + safe + ".zip");
-                        const auto z = ghclient::BuildReleaseZip(assetDir, zip.string(), Co(opt));
+                        const auto z = ghclient::BuildReleaseZip(assetDir, zip.string(), Co(root, opt));
                         if (!z.ok) return FromGh(z, d);
                         a.assetPath = zip.string();
                         d["assetBytes"] = z.value;
                     }
-                    const auto r = ghclient::ReleaseCreate(root, a, Co(opt));
+                    const auto r = ghclient::ReleaseCreate(root, a, Co(root, opt));
                     if (!zip.empty()) { std::error_code ec; fs::remove(zip, ec); }   // 自分が作った一時の zip 1 個だけ消す
                     if (!r.ok) return FromGh(r, d);
                     d["tag"] = a.tag;

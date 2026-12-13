@@ -90,8 +90,11 @@ std::string MergeGitattributes(std::string_view existing, const std::vector<std:
 // LFS の既定の対象（拡張子ごとの "*.png" 形式）
 const std::vector<std::string>& DefaultLfsPatterns();
 
-// "*.png" から ".gitattributes" の 1 行（"*.png filter=lfs diff=lfs merge=lfs -text"）を作る
+// "*.png" から ".gitattributes" の 1 行（"*.png filter=lfs diff=lfs merge=lfs -text"）を作る。
+// 必ず 1 行・1 パターン。改行や制御文字（\0 など）を含むパターンは空文字を返す（MergeGitattributes は空行を足さない）。
 std::string LfsAttributeLine(std::string_view pattern);
+// 外から（MCP など）渡された LFS のパターンとして安全か: 空でない・260 文字以下・制御文字と空白と " を含まない・# で始まらない
+bool IsSafeLfsPattern(std::string_view pattern);
 
 // .gitattributes の本文から、filter=lfs が付いているパターンを取り出す
 std::vector<std::string> ParseLfsPatterns(std::string_view gitattributes);

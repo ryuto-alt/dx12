@@ -144,6 +144,24 @@ bool IsSafeRelPath(std::string_view p)
     return true;
 }
 
+bool IsSafeFilePath(std::string_view p)
+{
+    if (!IsSafeRelPath(p)) return false;
+    if (p.back() == '/' || p.back() == '\\') return false;
+    for (const char c : p)
+        if (c == '*' || c == '?' || c == '[' || static_cast<unsigned char>(c) < 0x20 || c == 0x7f) return false;
+    size_t i = 0;
+    while (i <= p.size())
+    {
+        size_t j = p.find_first_of("/\\", i);
+        if (j == std::string_view::npos) j = p.size();
+        const std::string_view seg = p.substr(i, j - i);
+        if (seg == "." || seg.empty()) return false;   // "." / "./" / "a//b"
+        i = j + 1;
+    }
+    return true;
+}
+
 std::string DiscardBackupRel(const std::string& stamp, const std::string& relPath)
 {
     if (stamp.empty() || !IsSafeRelPath(relPath)) return {};

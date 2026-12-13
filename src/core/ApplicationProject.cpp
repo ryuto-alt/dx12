@@ -1505,7 +1505,11 @@ void Application::RenderVersionControlWindow()
             if (!prog.empty()) ImGui::TextDisabled("%s", prog.c_str());
             if (m_gitOpCancellable)
             {
-                if (ImGui::SmallButton("キャンセル")) m_gitCancel.store(true);
+                if (ImGui::SmallButton("キャンセル"))
+                {
+                    m_gitCancel.store(true);
+                    if (m_mcpGitJob.active && !m_mcpGitJob.waitingReload) m_mcpGitCancel.store(true);   // MCP のジョブが走っているなら、それも止める
+                }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("実行中の操作を中止します（途中までの転送は破棄されます）");
             }
         }

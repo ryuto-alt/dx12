@@ -37,6 +37,8 @@ struct CallOptions
     const std::atomic<bool>*              cancel   = nullptr;
     std::function<void(std::string_view)> onOutput;     // 進捗（ワーカースレッドから呼ばれる）
     std::string                           repo;         // 対象 "owner/repo"。空でなければ gh に -R で必ず渡す
+    int                                   readTimeoutMs  = 0;   // >0: 読み取りの上限をこの値以下に絞る（MCP 用。0 は従来どおり）
+    int                                   writeTimeoutMs = 0;   // >0: 書き込みの上限（0 は時間制限なし = GUI の従来動作）
 };
 
 // ---- 環境・アカウント（3-E）----
