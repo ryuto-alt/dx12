@@ -30,6 +30,28 @@ std::string DiscardBackupRel(const std::string& stamp, const std::string& relPat
 bool IsDiscardStampName(std::string_view name);
 // 既存の退避フォルダ名の一覧から、keep 個を超えて古いものを返す（古い順）。<日時> の形でない名前は無視する。
 std::vector<std::string> DiscardSetsToPrune(std::vector<std::string> names, size_t keep = kDiscardKeepSets);
+
+// 容量の上限: 1 回の破棄が 1GB を超えるなら確認 / 退避の合計が 5GB を超えたら古い回から消す / コピー後も空きを 512MB 残す
+constexpr std::uint64_t kDiscardConfirmBytes = 1ull << 30;
+constexpr std::uint64_t kDiscardTotalCapBytes = 5ull << 30;
+constexpr std::uint64_t kDiscardFreeMarginBytes = 512ull << 20;
+enum class DiscardSizeVerdict { Ok, NeedConfirm };
+DiscardSizeVerdict JudgeDiscardSize(std::uint64_t bytes);
+// コピーに needBytes が要るとき、空き freeBytes で足りるか（余白 kDiscardFreeMarginBytes を残せること）
+bool HasFreeSpaceFor(std::uint64_t needBytes, std::uint64_t freeBytes);
+struct DiscardSetSize
+{
+    std::string   name;    // <日時> の名前
+    std::uint64_t bytes = 0;
+};
+// 合計が capBytes を超えるぶんを、古い回から消す対象として返す。いちばん新しい回は消さない。<日時> の形でない名前は無視する。
+std::vector<std::string> DiscardSetsToPruneBySize(std::vector<DiscardSetSize> sets, std::uint64_t capBytes = kDiscardTotalCapBytes);
+
+// ---- リポジトリのルートとプロジェクトのフォルダが違うとき ----
+// prefix は `git rev-parse --show-prefix`（プロジェクトのフォルダのリポジトリ内の位置。ルートと同じなら空。末尾は '/'）。
+// git が返す（porcelain などの）パスはリポジトリのルートからの相対。プロジェクトからの相対へ直す。外にあれば空。
+std::string RepoRelToProjectRel(const std::string& prefix, const std::string& repoRel);
+std::string ProjectRelToRepoRel(const std::string& prefix, const std::string& projectRel);
 // 作業ツリーの外へ出ない・絶対パスでない・".." を含まない・空でない相対パスか
 bool IsSafeRelPath(std::string_view relPath);
 
@@ -46,7 +68,11 @@ struct StashEntry
 };
 
 // "uno: <ブランチ> <日付> <時刻>"。ブランチが空（detached）のときは "(detached)"。
-std::string StashMessage(const std::string& branch, const std::string& stamp);
+// worktree が空でなければ末尾に " [wt:<名前>]" を付ける（別のワークツリーの退避だと分かるように）。
+std::string StashMessage(const std::string& branch, const std::string& stamp, const std::string& worktree = {});
+// userMessage（"uno: <ブランチ> <日時> [wt:x]"）から作ったブランチ名。uno の退避でなければ・detached なら空。
+std::string StashBranchOf(std::string_view userMessage);
+std::string StashWorktreeOf(std::string_view userMessage);
 // stash の %gs（"On main: foo" / "WIP on main: abc1234 subject"）から利用者のメッセージ部分を取り出す。
 std::string StashUserMessage(std::string_view gs);
 // `git stash list -z --format=%H%x00%gd%x00%gs%x00%ct` の出力を解析する（4 トークンで 1 件）。端数は捨てる。
@@ -65,14 +91,20 @@ constexpr const char* kSceneMergeDriverName = "unoscene";
 std::string BuildMergeDriverCommand(const std::string& exePath);
 // config の現在値が目的の値と違うか（前後の空白は無視）
 bool MergeDriverNeedsUpdate(std::string_view current, std::string_view wanted);
-// .gitattributes に置く行（設計書 2-E の対象）
-const std::vector<std::string>& SceneMergeAttributeLines();
-// existing に足りない行を足し、同じパターンで merge= が違う行は merge=unoscene に直す。既存のほかの行は一字も変えない。
-std::string ApplySceneMergeAttributes(std::string_view existing);
+// 現在値（"<exe>" --git-merge-scene ...）から exe のパスを取り出す。形が違えば空。
+std::string MergeDriverExePath(std::string_view command);
+// 属性ファイルに置く行。prefix は rev-parse --show-prefix（プロジェクトがリポジトリのサブフォルダのとき、パターンの前に付ける）。
+std::vector<std::string> SceneMergeAttributeLines(const std::string& prefix = {});
+// existing に足りない行を足す。同じパターンの行に merge= が無ければ merge=unoscene を足す。
+// すでに別の merge=（merge=lfs など）がある行は変えない（foreign に "<パターン> <属性>" を入れる）。
+// 改行は行ごとに元のまま保ち、足す行は最後の改行に合わせる。同じパターンが複数あるときは最後の行（git で勝つ行）を見る。
+// skipMask の n ビット目が立っていると、SceneMergeAttributeLines の n 番目の行は扱わない（別の設定が効いているパターンを避ける）。
+std::string ApplySceneMergeAttributes(std::string_view existing, const std::string& prefix = {}, std::vector<std::string>* foreign = nullptr,
+                                      unsigned skipMask = 0);
 // merge=unoscene の行を取り除く（無効化の用）。ほかの属性も持つ行は merge=unoscene の部分だけ外す。
 std::string RemoveSceneMergeAttributes(std::string_view existing);
-// 目的の行がすべてそろっているか
-bool HasSceneMergeAttributes(std::string_view existing);
+// 目的の行がすべてそろっているか（同じパターンは最後の行が勝つ。実際の判定は git check-attr を使うこと。これはテキストだけの近似）
+bool HasSceneMergeAttributes(std::string_view existing, const std::string& prefix = {});
 
 // ---- git の差分一覧 ----
 

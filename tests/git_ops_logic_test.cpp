@@ -172,11 +172,48 @@ void Test_GitattributesAdd()
 
 void Test_GitattributesUpdate()
 {
-    // 同じパターンで別のドライバ・merge 属性なし → 直す。ほかの属性・行は変えない
+    // 同じパターンで別のドライバ（merge=other / merge=lfs）は書き換えない。merge 属性なしの行には足す。ほかの行は変えない
     const std::string in = "# comment\n*.prefab merge=other -diff\nassets/scenes/**/*.json text\n*.png binary\n";
-    const std::string out = ApplySceneMergeAttributes(in);
-    CHECK_EQ(out, "# comment\n*.prefab merge=unoscene -diff\nassets/scenes/**/*.json text merge=unoscene\n*.png binary\n");
-    CHECK(HasSceneMergeAttributes(out));
+    std::vector<std::string> foreign;
+    const std::string out = ApplySceneMergeAttributes(in, {}, &foreign);
+    CHECK_EQ(out, "# comment\n*.prefab merge=other -diff\nassets/scenes/**/*.json text merge=unoscene\n*.png binary\n");
+    CHECK(!HasSceneMergeAttributes(out));
+    CHECK_EQ(std::to_string(foreign.size()), "1");
+    CHECK_EQ(foreign[0], "*.prefab merge=other");
+
+    // merge=lfs の行は残す。同じパターンが別にあるなら、そちらは足さない（foreign に報告）
+    const std::string lfs = "*.prefab filter=lfs merge=lfs -text\n";
+    std::vector<std::string> f2;
+    const std::string lo = ApplySceneMergeAttributes(lfs, {}, &f2);
+    CHECK(lo.rfind(lfs, 0) == 0);
+    CHECK(lo.find("assets/scenes/**/*.json merge=unoscene") != std::string::npos);
+    CHECK(lo.find("*.prefab merge=unoscene") == std::string::npos);
+    CHECK_EQ(f2[0], "*.prefab merge=lfs");
+
+    // 後の行が前の行を上書きする: 最後の *.prefab が別のドライバなら「そろっている」と言わない
+    CHECK(!HasSceneMergeAttributes("assets/scenes/**/*.json merge=unoscene\n*.prefab merge=unoscene\n*.prefab merge=lfs\n"));
+    CHECK(HasSceneMergeAttributes("*.prefab merge=lfs\nassets/scenes/**/*.json merge=unoscene\n*.prefab merge=unoscene\n"));
+
+    // 改行は行ごとに保つ（LF と CRLF が混ざっていても、足していない行は一字も変えない）
+    const std::string mixed = "a text\r\nb text\n*.prefab -diff\r\nc text\r\n";
+    const std::string mo = ApplySceneMergeAttributes(mixed);
+    CHECK_EQ(mo, "a text\r\nb text\n*.prefab -diff merge=unoscene\r\nc text\r\nassets/scenes/**/*.json merge=unoscene\r\n");
+    // 最終行に改行が無いときは、足す行の改行に合わせて補う
+    CHECK_EQ(ApplySceneMergeAttributes("x text\r\ny text"), "x text\r\ny text\r\nassets/scenes/**/*.json merge=unoscene\r\n*.prefab merge=unoscene\r\n");
+    CHECK_EQ(RemoveSceneMergeAttributes("a\r\nb merge=unoscene -diff\nc\r\n"), "a\r\nb -diff\nc\r\n");
+
+    // skipMask: 0 番目の行（シーン JSON）だけ扱わない
+    CHECK_EQ(ApplySceneMergeAttributes("", {}, nullptr, 1u), "*.prefab merge=unoscene\n");
+
+    // サブフォルダのプロジェクト（prefix 付き）
+    const std::string sub = ApplySceneMergeAttributes("", "game/");
+    CHECK_EQ(sub, "game/assets/scenes/**/*.json merge=unoscene\ngame/**/*.prefab merge=unoscene\n");
+    CHECK(HasSceneMergeAttributes(sub, "game/"));
+    CHECK(!HasSceneMergeAttributes(sub));
+
+    // 現在の登録から exe のパスを取り出す
+    CHECK_EQ(MergeDriverExePath("\"C:/Program Files/Uno/DX12Engine.exe\" --git-merge-scene %O %A %B %P\n"), "C:/Program Files/Uno/DX12Engine.exe");
+    CHECK_EQ(MergeDriverExePath("uno-merge %O"), "");
 
     // コメント行のパターンは対象にしない
     const std::string c = ApplySceneMergeAttributes("#*.prefab merge=other\n");
@@ -294,8 +331,56 @@ void Test_Badge()
 
 } // namespace
 
+void Test_PorcelainPaths()
+{
+    CHECK_EQ(RepoRelToProjectRel("", "a/b.txt"), "a/b.txt");
+    CHECK_EQ(RepoRelToProjectRel("game/", "game/assets/a.png"), "assets/a.png");
+    CHECK_EQ(RepoRelToProjectRel("game/", "other/a.png"), "");    // プロジェクトの外
+    CHECK_EQ(RepoRelToProjectRel("game/", "game/"), "");
+    CHECK_EQ(RepoRelToProjectRel("game/", "gamex/a.png"), "");    // 名前が前方一致しているだけ
+    CHECK_EQ(ProjectRelToRepoRel("game/", "assets/a.png"), "game/assets/a.png");
+    CHECK_EQ(ProjectRelToRepoRel("", "a.png"), "a.png");
+}
+
+void Test_DiscardCapacity()
+{
+    CHECK(JudgeDiscardSize(0) == DiscardSizeVerdict::Ok);
+    CHECK(JudgeDiscardSize(kDiscardConfirmBytes) == DiscardSizeVerdict::Ok);
+    CHECK(JudgeDiscardSize(kDiscardConfirmBytes + 1) == DiscardSizeVerdict::NeedConfirm);
+    CHECK(HasFreeSpaceFor(100, kDiscardFreeMarginBytes + 100));
+    CHECK(!HasFreeSpaceFor(100, kDiscardFreeMarginBytes + 99));
+    CHECK(!HasFreeSpaceFor(200, 100));
+
+    const std::uint64_t G = 1ull << 30;
+    // 合計 7GB（2 + 3 + 2）> 5GB: いちばん古い回を消せば 5GB になる
+    std::vector<DiscardSetSize> s = { { "20261213_000003", 2 * G }, { "20261213_000001", 2 * G }, { "20261213_000002", 3 * G } };
+    const std::vector<std::string> p = DiscardSetsToPruneBySize(s);
+    CHECK_EQ(std::to_string(p.size()), "1");
+    CHECK_EQ(p[0], "20261213_000001");
+    // 1 回だけで上限を超えていても、新しい回は消さない
+    CHECK(DiscardSetsToPruneBySize({ { "20261213_000001", 9 * G } }).empty());
+    // 形の違う名前は無視
+    CHECK(DiscardSetsToPruneBySize({ { "junk", 9 * G }, { "20261213_000001", G } }).empty());
+    // 上限以内なら何も消さない
+    CHECK(DiscardSetsToPruneBySize({ { "20261213_000001", 2 * G }, { "20261213_000002", 3 * G } }).empty());
+}
+
+void Test_StashMessageParts()
+{
+    CHECK_EQ(StashMessage("main", "2026-12-13 15:30:45", "wt1"), "uno: main 2026-12-13 15:30:45 [wt:wt1]");
+    CHECK_EQ(StashBranchOf("uno: main 2026-12-13 15:30:45 [wt:wt1]"), "main");
+    CHECK_EQ(StashBranchOf("uno: feature/a 2026-12-13 15:30:45"), "feature/a");
+    CHECK_EQ(StashBranchOf("uno: (detached) 2026-12-13 15:30:45"), "");
+    CHECK_EQ(StashBranchOf("custom message"), "");
+    CHECK_EQ(StashWorktreeOf("uno: main 2026-12-13 15:30:45 [wt:wt1]"), "wt1");
+    CHECK_EQ(StashWorktreeOf("uno: main 2026-12-13 15:30:45"), "");
+}
+
 int main()
 {
+    Test_PorcelainPaths();
+    Test_DiscardCapacity();
+    Test_StashMessageParts();
     Test_DiscardNames();
     Test_DiscardPrune();
     Test_StashMessage();

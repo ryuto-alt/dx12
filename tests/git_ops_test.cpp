@@ -183,6 +183,23 @@ void Test_Discard(const std::string& repo)
     DiscardItem bad; bad.path = "../x";
     CHECK(!Discard(repo, { bad }).ok());
 
+    // .dx12/ はリポジトリの対象外（info/exclude）になっている
+    CHECK(G(repo, { "check-ignore", "-q", "--", ".dx12/discarded/x" }).ok());
+
+    // ステージ済みの版と作業ツリーの版が違う（MM）: 両方を退避する
+    WriteText(P(repo) / "a.txt", "staged version\n");
+    CHECK(G(repo, { "add", "a.txt" }).ok());
+    WriteText(P(repo) / "a.txt", "worktree version\n");
+    items.clear();
+    for (const auto& e : Status(repo).entries) items.push_back(DiscardItemFromEntry(e));
+    CHECK(items.size() == 1 && items[0].stagedToo);
+    std::string backup2;
+    CHECK(Discard(repo, items, &backup2).ok());
+    CHECK_EQ(ReadText(P(repo) / "a.txt"), "a\n");
+    CHECK_EQ(ReadText(P(backup2) / "a.txt"), "worktree version\n");
+    CHECK_EQ(ReadText(P(backup2) / "_staged" / "a.txt"), "staged version\n");
+    CHECK(Status(repo).entries.empty());
+
     // 退避は 20 回で整理される
     const fs::path droot = P(repo) / ".dx12" / "discarded";
     for (int i = 1; i <= 25; ++i)
@@ -331,37 +348,70 @@ void Test_Log(const std::string& repo)
 
 void Test_MergeDriver(const std::string& repo)
 {
-    const std::string exe1 = "C:\\Program Files\\Uno\\DX12Engine.exe";
-    const std::string exe2 = "D:\\other\\DX12Engine.exe";
+    // 登録は「存在する exe」を指しているときだけ有効とみなすので、本物のファイルを置く
+    const fs::path exeDir = P(repo).parent_path() / L"uno exes";
+    const std::string exe1 = U(exeDir / L"one" / L"DX12Engine.exe");
+    const std::string exe2 = U(exeDir / L"two" / L"DX12Engine.exe");
+    WriteText(P(exe1), "x");
+    WriteText(P(exe2), "x");
+    const std::string attrPath = Trim(G(repo, { "rev-parse", "--path-format=absolute", "--git-path", "info/attributes" }).out);
+    CHECK(!attrPath.empty());
     CHECK(!QuerySceneMerge(repo, exe1).enabled());
 
     CHECK(EnsureSceneMerge(repo, exe1).ok());
     SceneMergeState st = QuerySceneMerge(repo, exe1);
     CHECK(st.driverOk && st.attributesOk && st.enabled());
-    CHECK_EQ(Trim(G(repo, { "config", "--local", "--get", "merge.unoscene.driver" }).out),
-             "\"C:/Program Files/Uno/DX12Engine.exe\" --git-merge-scene %O %A %B %P");
+    CHECK(!st.sharedOk && !st.subfolder);
+    CHECK(Trim(G(repo, { "config", "--local", "--get", "merge.unoscene.driver" }).out).find("one/DX12Engine.exe") != std::string::npos);
     CHECK(!Trim(G(repo, { "config", "--local", "--get", "merge.unoscene.name" }).out).empty());
-    const std::string attrs = ReadText(P(repo) / ".gitattributes");
+    // 属性は追跡されない info/attributes へ。.gitattributes は作らない
+    CHECK(!fs::exists(P(repo) / ".gitattributes"));
+    const std::string attrs = ReadText(P(attrPath));
     CHECK(attrs.find("assets/scenes/**/*.json merge=unoscene") != std::string::npos);
+    CHECK_EQ(Trim(G(repo, { "check-attr", "merge", "--", "assets/scenes/a.json" }).out), "assets/scenes/a.json: merge: unoscene");
 
-    // 冪等（.gitattributes が変わらない）
+    // 冪等
     CHECK(EnsureSceneMerge(repo, exe1).ok());
-    CHECK_EQ(ReadText(P(repo) / ".gitattributes"), attrs);
+    CHECK_EQ(ReadText(P(attrPath)), attrs);
 
-    // exe の場所が変わったら書き直す
+    // 登録済みの exe が存在する間は、今の exe が違っても書き直さない
+    CHECK(QuerySceneMerge(repo, exe2).driverOk);
+    CHECK(EnsureSceneMerge(repo, exe2).ok());
+    CHECK(Trim(G(repo, { "config", "--local", "--get", "merge.unoscene.driver" }).out).find("one/DX12Engine.exe") != std::string::npos);
+    // exe が無くなったら今の exe で書き直す
+    std::error_code rmEc;
+    fs::remove(P(exe1), rmEc);
     CHECK(!QuerySceneMerge(repo, exe2).driverOk);
     CHECK(EnsureSceneMerge(repo, exe2).ok());
     CHECK(QuerySceneMerge(repo, exe2).enabled());
     CHECK_EQ(Trim(G(repo, { "config", "--local", "--get", "merge.unoscene.driver" }).out),
-             "\"D:/other/DX12Engine.exe\" --git-merge-scene %O %A %B %P");
+             "\"" + [&] { std::string s = exe2; for (char& c : s) if (c == '\\') c = '/'; return s; }() + "\" --git-merge-scene %O %A %B %P");
 
-    // 既存の .gitattributes の行を壊さない
-    WriteText(P(repo) / ".gitattributes", "*.png filter=lfs diff=lfs merge=lfs -text\n*.prefab merge=old\n");
-    CHECK(EnsureSceneMerge(repo, exe2).ok());
+    // .gitattributes に別の merge=（lfs）があるパターンは変えない。info/attributes にも足さない
+    fs::remove(P(attrPath), rmEc);
+    const std::string lfsAttrs = "*.png filter=lfs diff=lfs merge=lfs -text\r\n*.prefab filter=lfs merge=lfs -text\n";
+    WriteText(P(repo) / ".gitattributes", lfsAttrs);
+    st = QuerySceneMerge(repo, exe2);
+    CHECK(!st.attributesOk && st.foreign == "lfs");
+    const GitResult withForeign = EnsureSceneMerge(repo, exe2);
+    CHECK(withForeign.ok());
+    CHECK(withForeign.output.find("別の設定があるため自動では変えません") != std::string::npos);
+    CHECK_EQ(ReadText(P(repo) / ".gitattributes"), lfsAttrs);
+    CHECK(ReadText(P(attrPath)).find("*.prefab") == std::string::npos);
+    CHECK_EQ(Trim(G(repo, { "check-attr", "merge", "--", "x.prefab" }).out), "x.prefab: merge: lfs");
+
+    // チームで共有する（ボタン）: .gitattributes へ。既存の行・改行は変えない
+    const GitResult shared = ShareSceneMergeAttributes(repo);
+    CHECK(shared.ok());
     const std::string a2 = ReadText(P(repo) / ".gitattributes");
-    CHECK(a2.find("*.png filter=lfs diff=lfs merge=lfs -text\n") == 0);
-    CHECK(a2.find("*.prefab merge=unoscene\n") != std::string::npos);
-    CHECK(a2.find("merge=old") == std::string::npos);
+    CHECK(a2.rfind(lfsAttrs, 0) == 0);
+    CHECK(a2.find("assets/scenes/**/*.json merge=unoscene") != std::string::npos);
+    CHECK(a2.find("*.prefab merge=unoscene") == std::string::npos);
+    CHECK(ShareSceneMergeAttributes(repo).output.find("すでに") != std::string::npos);   // 2 回目は何も書かない
+    CHECK_EQ(ReadText(P(repo) / ".gitattributes"), a2);
+    fs::remove(P(repo) / ".gitattributes", rmEc);
+    fs::remove(P(attrPath), rmEc);
+    CHECK(EnsureSceneMerge(repo, exe2).ok());
 
     // 無効化 → 自動の再登録はしない → 明示で有効に戻せる
     CHECK(DisableSceneMerge(repo).ok());
@@ -371,6 +421,78 @@ void Test_MergeDriver(const std::string& repo)
     CHECK(!QuerySceneMerge(repo, exe2).driverOk);
     CHECK(EnsureSceneMerge(repo, exe2, /*force=*/true).ok());
     CHECK(QuerySceneMerge(repo, exe2).enabled());
+}
+
+// 競合中の状態を作る（stage 1/2/3 を index に直接書く。作業ツリーのファイルはそのまま）
+void MakeUnmerged(const std::string& repo, const std::string& rel)
+{
+    std::string line;
+    for (int stage = 1; stage <= 3; ++stage)
+    {
+        const std::string tmp = "tmp_unmerged_" + std::to_string(stage) + ".txt";
+        WriteText(P(repo) / P(tmp), "stage" + std::to_string(stage) + "\n");
+        const std::string sha = Trim(G(repo, { "hash-object", "-w", tmp }).out);
+        fs::remove(P(repo) / P(tmp));
+        line += "100644 " + sha + " " + std::to_string(stage) + "\t" + rel + "\n";
+    }
+    GitRunOptions o;
+    o.stdinData = line;
+    CHECK(GitIntegration::RunGitArgs(repo, { "update-index", "--index-info" }, o).ok());
+}
+
+void Test_RepoState(const std::string& repo)
+{
+    // 途中の操作（マージ中）は、危ない操作を断る
+    const std::string head = Trim(G(repo, { "rev-parse", "HEAD" }).out);
+    const std::string gitDir = Trim(G(repo, { "rev-parse", "--path-format=absolute", "--git-dir" }).out);
+    WriteText(P(gitDir) / "MERGE_HEAD", head + "\n");
+    WriteText(P(repo) / "a.txt", "dirty\n");
+    DiscardItem it; it.path = "a.txt";
+    const GitResult d = Discard(repo, { it });
+    CHECK(!d.ok() && d.output.find("マージ中") != std::string::npos);
+    CHECK_EQ(ReadText(P(repo) / "a.txt"), "dirty\n");
+    CHECK(!StashPush(repo, "main").ok());
+    CHECK(!CreateBranchAt(repo, "from-merge", head).ok());
+    CHECK(!RevertCommit(repo, head, false).ok());
+    std::error_code ec;
+    fs::remove(P(gitDir) / "MERGE_HEAD", ec);
+    CHECK(G(repo, { "checkout", "--", "a.txt" }).ok());
+    CHECK(RepoStateRefusal(repo, "x").empty());
+}
+
+void Test_Subfolder(const std::string& repo)
+{
+    // プロジェクトがリポジトリのサブフォルダのとき: パスはルートからの相対で返る → 変換して使う
+    const std::string sub = U(P(repo) / L"sub proj");
+    CommitFile(repo, "sub proj/f.txt", "f1\n", "sub");
+    const RepoLayout lay = QueryRepoLayout(sub);
+    CHECK(lay.ok && lay.subfolder());
+    CHECK_EQ(lay.prefix, "sub proj/");
+    CHECK(QueryRepoLayout(repo).ok && !QueryRepoLayout(repo).subfolder());
+
+    WriteText(P(sub) / "f.txt", "f2\n");
+    WriteText(P(sub) / "g.txt", "g\n");
+    WriteText(P(repo) / "outside.txt", "o\n");
+    const gitparse::GitStatusSnapshot snap = Status(sub);
+    bool sawF = false;
+    for (const auto& e : snap.entries)
+        if (RepoRelToProjectRel(lay.prefix, e.path) == "f.txt") sawF = true;
+    CHECK(sawF);
+    CHECK(QuerySceneMerge(sub, "x").subfolder);
+    CHECK(!EnsureSceneMerge(sub, U(P(repo).parent_path() / L"uno exes" / L"two" / L"DX12Engine.exe")).ok());   // 確認が要る
+
+    // 旧版はプロジェクトのフォルダからの相対で引ける
+    CHECK_EQ(ReadBlobAt(sub, "HEAD", "f.txt", 1024).data, "f1\n");
+    CHECK_EQ(ReadBlobAt(sub, "", "f.txt", 1024).data, "f2\n");
+    // 破棄もプロジェクトからの相対で効く
+    DiscardItem it; it.path = "f.txt";
+    CHECK(Discard(sub, { it }).ok());
+    CHECK_EQ(ReadText(P(sub) / "f.txt"), "f1\n");
+    // 一覧の差分はプロジェクトからの相対で出る
+    const auto ns = DiffNameStatus(sub, "HEAD~1", "HEAD");
+    CHECK(!ns.empty() && ns[0].path == "f.txt");
+    fs::remove(P(sub) / "g.txt");
+    fs::remove(P(repo) / "outside.txt");
 }
 
 void Test_SceneConflict(const std::string& repo)
@@ -402,9 +524,16 @@ void Test_SceneConflict(const std::string& repo)
     const fs::path listPath = P(repo) / ".dx12" / "merge-conflicts" / "assets%2Fscenes%2Fdoor.json.json";
     WriteText(listPath, list.dump(2));
 
+    // 競合中でないシーンの一覧は、前の操作の残り: 無視して消す
+    CHECK(ListSceneConflictFiles(repo).empty());
+    CHECK(!fs::exists(listPath));
+    WriteText(listPath, list.dump(2));
+    MakeUnmerged(repo, rel);
+
     const auto files = ListSceneConflictFiles(repo);
     CHECK(files.size() == 1);
     CHECK(files[0].scene == rel && files[0].conflicts.size() == 1);
+    CHECK(files[0].legacy);   // version 1 のシーン = 旧形式（解決すると全体を書き直す）
 
     // 相手の値を選ぶ
     const GitResult r = ResolveSceneConflicts(repo, files[0], { true });
@@ -416,6 +545,11 @@ void Test_SceneConflict(const std::string& repo)
     CHECK(ListSceneConflictFiles(repo).empty());
     const auto* e = FindEntry(Status(repo), rel);
     CHECK(e && e->staged);   // git add 済み
+
+    // 解決したあとに同じ一覧で呼んでも、もう競合していないので断って一覧を片づける
+    WriteText(listPath, list.dump(2));
+    CHECK(!ResolveSceneConflicts(repo, files[0], { true }).ok());
+    CHECK(!fs::exists(listPath));
 
     // 選択の数が合わない・安全でないパス
     SceneConflictFile bad = files[0];
@@ -458,6 +592,8 @@ int main()
     std::printf("log\n");      Test_Log(repo);
     std::printf("driver\n");   Test_MergeDriver(repo);
     std::printf("conflict\n"); Test_SceneConflict(repo);
+    std::printf("state\n");    Test_RepoState(repo);
+    std::printf("subfolder\n"); Test_Subfolder(repo);
 
     {
         std::error_code rmEc;

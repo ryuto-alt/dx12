@@ -20,6 +20,27 @@
 namespace dx12e::gitops
 {
 
+// 確認が要るため中止した（GitResult::exitCode）。allowLarge=true で呼び直す。
+constexpr int kGitExitNeedsConfirm = -7;
+
+// ---- リポジトリの配置 ----
+struct RepoLayout
+{
+    bool        ok = false;
+    std::string toplevel;          // リポジトリのルート（絶対・'/'）
+    std::string prefix;            // プロジェクトのフォルダのリポジトリ内の位置（ルートと同じなら空。末尾 '/'）
+    std::string infoAttributes;    // $GIT_COMMON_DIR/info/attributes（絶対）。ワークツリーでも共通側
+    std::string infoExclude;       // $GIT_COMMON_DIR/info/exclude（絶対）
+    bool        linkedWorktree = false;
+    std::string worktreeName;      // linkedWorktree のときのフォルダ名
+    bool        subfolder() const { return !prefix.empty(); }
+};
+RepoLayout QueryRepoLayout(const std::string& root);
+// マージ中・リベース中・チェリーピック中・revert 中なら、その旨の断り文（空でなければ操作を断る）。
+std::string RepoStateRefusal(const std::string& root, const char* what);
+// .dx12/ をリポジトリの info/exclude（追跡されない）へ足す。退避・スタッシュの前に呼ぶ。足せなかったら false。
+bool EnsureDx12Excluded(const std::string& root);
+
 // ---- ステージ ----
 GitResult Stage(const std::string& root, const std::vector<std::string>& paths, const GitRunOptions& opt = GitIntegration::TreeChangeOptions());
 GitResult Unstage(const std::string& root, const std::vector<std::string>& paths, const GitRunOptions& opt = GitIntegration::TreeChangeOptions());
@@ -33,12 +54,17 @@ struct DiscardItem
     std::string path;       // リポジトリ相対
     std::string origPath;   // リネーム元（あれば）
     DiscardKind kind = DiscardKind::Tracked;
+    bool stagedToo = false; // ステージ済みの版と作業ツリーの版が違う（MM など）。ステージ済みの版も退避する
 };
+// e.path はプロジェクトからの相対にしてから渡す（プロジェクトがリポジトリのサブフォルダのとき porcelain のパスはルートからの相対）。
 DiscardItem DiscardItemFromEntry(const gitparse::GitStatusEntry& e);
-// 破棄する前に、現在の中身を <root>/.dx12/discarded/<日時>/<相対パス> へ退避してから破棄する。直近 20 回分を残す。
+// 作業ツリーのファイルの大きさの合計（確認の要否の目安。ステージ済みの版は含まない）。
+std::uint64_t EstimateDiscardBytes(const std::string& root, const std::vector<DiscardItem>& items);
+// 破棄する前に、現在の中身を <root>/.dx12/discarded/<日時>/<相対パス> へ退避してから破棄する（ステージ済みの版は _staged/ の下）。
+// 直近 20 回分・合計 5GB まで残す。1 回の退避が 1GB を超えるときは allowLarge=true でない限り断る。空きが足りないときも断る。
 // backupDir（任意）に退避先のフォルダ（絶対パス）を返す。退避に失敗したら何も破棄しない。
 GitResult Discard(const std::string& root, const std::vector<DiscardItem>& items, std::string* backupDir = nullptr,
-                  const GitRunOptions& opt = GitIntegration::TreeChangeOptions());
+                  const GitRunOptions& opt = GitIntegration::TreeChangeOptions(), bool allowLarge = false);
 
 // ---- 一時退避（スタッシュ）----
 GitResult StashPush(const std::string& root, const std::string& branch, std::string* outSha = nullptr, std::string* outMessage = nullptr,
@@ -89,14 +115,22 @@ GitResult RestoreFileAt(const std::string& root, const std::string& sha, const s
 // ---- シーンのマージドライバ（2-E）----
 struct SceneMergeState
 {
-    bool driverOk = false;       // merge.unoscene.driver が今の exe を指している
-    bool attributesOk = false;   // .gitattributes に目的の行がそろっている
+    bool driverOk = false;       // merge.unoscene.driver が、存在する exe を指している（今の exe でなくてもよい）
+    bool attributesOk = false;   // 代表のパス（assets/scenes/x.json と x.prefab）の merge 属性が git check-attr で unoscene
+    bool sharedOk = false;       // .gitattributes（チームで共有するファイル）にも目的の行がある
     bool userDisabled = false;   // ユーザーが無効にした（uno.scenemerge = off）
+    bool subfolder = false;      // プロジェクトがリポジトリのサブフォルダ（自動登録しない。確認が要る）
+    std::string foreign;         // 代表のパスに別の merge 属性が効いている（空でなければ値。例 "lfs"）。自動では変えない
     bool enabled() const { return driverOk && attributesOk && !userDisabled; }
 };
 SceneMergeState QuerySceneMerge(const std::string& root, const std::string& exePath);
-// 登録する（driver の設定 + .gitattributes）。exe の場所が変わっていたら書き直す。ユーザーが無効にしていたら force=true でない限り何もしない。
+// 登録する。driver は git config --local（追跡されない）。登録済みの exe が存在するなら書き直さない。
+// 属性は $GIT_DIR/info/attributes（追跡されない・共通側）へ書き、.gitattributes には書かない。
+// force=true はユーザーが無効にしていた場合と、サブフォルダのプロジェクトの確認が済んだ場合に使う。
+// 別の merge= が付いた行は変えず、結果の output にその旨を入れる。
 GitResult EnsureSceneMerge(const std::string& root, const std::string& exePath, bool force = false);
+// チームで共有する: プロジェクトの .gitattributes に属性の行を書く（新規プロジェクトの作成時と、ボタンを押したときだけ）。
+GitResult ShareSceneMergeAttributes(const std::string& root);
 // 無効にする（ローカルの driver 設定を外し、自動登録をやめる印を付ける。.gitattributes は共有のファイルなので触らない）
 GitResult DisableSceneMerge(const std::string& root);
 
@@ -106,9 +140,11 @@ struct SceneConflictFile
     std::string scene;        // プロジェクトからの相対パス
     std::string listPath;     // 一覧ファイルの絶対パス
     std::vector<scenemerge::SceneConflict> conflicts;
+    bool legacy = false;      // 旧形式のシーン（解決すると全体を書き直す）
 };
+// 競合の一覧。対象のシーンが今も競合中（git ls-files -u に出る）でない一覧ファイルは、無視して削除する（前の操作の残り）。
 std::vector<SceneConflictFile> ListSceneConflictFiles(const std::string& root);
-// takeTheirs[i] が true の項目は相手の値にする。書き込み → 一覧ファイルの削除 → git add。
+// takeTheirs[i] が true の項目は相手の値にする。競合中であることを確かめ → 書き込み → git add → 成功したら一覧ファイルを削除。
 GitResult ResolveSceneConflicts(const std::string& root, const SceneConflictFile& file, const std::vector<bool>& takeTheirs,
                                 const GitRunOptions& opt = GitIntegration::TreeChangeOptions());
 

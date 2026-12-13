@@ -40,30 +40,41 @@ std::string Ext(std::string_view path)
 struct Lines
 {
     std::vector<std::string> v;
-    std::string eol = "\n";
-    bool finalNewline = false;
+    std::vector<std::string> eols;   // 行ごとの改行（"\n" / "\r\n" / 最終行に改行が無ければ ""）。混在していても行ごとに保つ
+    std::string eol = "\n";          // 行を足すときに使う改行（最後に改行のある行のもの。無ければ最初に見つけたもの）
+
+    void Add(const std::string& line)
+    {
+        if (!v.empty() && eols.back().empty()) eols.back() = eol;   // 最終行に改行を補ってから足す
+        v.push_back(line);
+        eols.push_back(eol);
+    }
 };
 
 Lines SplitKeepEol(std::string_view text)
 {
     Lines r;
-    if (text.find("\r\n") != std::string_view::npos) r.eol = "\r\n";
     size_t pos = 0;
+    bool eolSet = false;
     while (pos < text.size())
     {
-        size_t nl = text.find('\n', pos);
+        const size_t nl = text.find('\n', pos);
         if (nl == std::string_view::npos)
         {
             r.v.emplace_back(text.substr(pos));
-            r.finalNewline = false;
-            return r;
+            r.eols.emplace_back();
+            break;
         }
         std::string_view line = text.substr(pos, nl - pos);
-        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        std::string eol = "\n";
+        if (!line.empty() && line.back() == '\r') { line.remove_suffix(1); eol = "\r\n"; }
         r.v.emplace_back(line);
+        r.eols.push_back(eol);
+        r.eol = eol;   // 最後に改行のあった行の改行を踏襲する
+        eolSet = true;
         pos = nl + 1;
-        r.finalNewline = true;
     }
+    (void)eolSet;
     return r;
 }
 
@@ -73,7 +84,7 @@ std::string Join(const Lines& l)
     for (size_t i = 0; i < l.v.size(); ++i)
     {
         out += l.v[i];
-        if (i + 1 < l.v.size() || l.finalNewline) out += l.eol;
+        out += l.eols[i];
     }
     return out;
 }
@@ -167,9 +178,11 @@ std::vector<std::string> DiscardSetsToPrune(std::vector<std::string> names, size
 
 // ---------------------------------------------------------------- スタッシュ
 
-std::string StashMessage(const std::string& branch, const std::string& stamp)
+std::string StashMessage(const std::string& branch, const std::string& stamp, const std::string& worktree)
 {
-    return "uno: " + (branch.empty() ? std::string("(detached)") : branch) + " " + stamp;
+    std::string m = "uno: " + (branch.empty() ? std::string("(detached)") : branch) + " " + stamp;
+    if (!worktree.empty()) m += " [wt:" + worktree + "]";
+    return m;
 }
 
 std::string StashUserMessage(std::string_view gs)
@@ -245,59 +258,62 @@ bool MergeDriverNeedsUpdate(std::string_view current, std::string_view wanted)
     return Trim(current) != Trim(wanted);
 }
 
-const std::vector<std::string>& SceneMergeAttributeLines()
+std::vector<std::string> SceneMergeAttributeLines(const std::string& prefix)
 {
-    static const std::vector<std::string> kLines = {
-        "assets/scenes/**/*.json " + kWantedMerge,
-        "*.prefab " + kWantedMerge,
-    };
-    return kLines;
+    if (prefix.empty())
+        return { "assets/scenes/**/*.json " + kWantedMerge, "*.prefab " + kWantedMerge };
+    return { prefix + "assets/scenes/**/*.json " + kWantedMerge, prefix + "**/*.prefab " + kWantedMerge };
 }
 
-std::string ApplySceneMergeAttributes(std::string_view existing)
+std::string ApplySceneMergeAttributes(std::string_view existing, const std::string& prefix, std::vector<std::string>* foreign, unsigned skipMask)
 {
     Lines l = SplitKeepEol(existing);
-    for (const std::string& want : SceneMergeAttributeLines())
+    unsigned lineNo = 0;
+    for (const std::string& want : SceneMergeAttributeLines(prefix))
     {
+        if (skipMask & (1u << lineNo++)) continue;
         const std::vector<std::string> wt = Tokens(want);
         bool found = false;
-        for (std::string& line : l.v)
+        // 同じパターンの行が複数あるときは最後の行が効く（git は後の行が勝つ）ので、最後の行を見る
+        for (size_t k = l.v.size(); k-- > 0;)
         {
-            std::vector<std::string> t = Tokens(line);
+            std::vector<std::string> t = Tokens(l.v[k]);
             if (t.empty() || t[0][0] == '#' || t[0] != wt[0]) continue;
             found = true;
             bool hasMerge = false;
-            bool changed = false;
+            bool alien = false;
             for (size_t i = 1; i < t.size(); ++i)
             {
+                if (t[i] == kWantedMerge) { hasMerge = true; continue; }
                 if (StartsWith(t[i], "merge=") || t[i] == "merge" || t[i] == "-merge" || t[i] == "!merge")
                 {
                     hasMerge = true;
-                    if (t[i] != kWantedMerge) { t[i] = kWantedMerge; changed = true; }
+                    alien = true;
+                    if (foreign) foreign->push_back(wt[0] + " " + t[i]);
                 }
             }
-            if (!hasMerge) { t.push_back(kWantedMerge); changed = true; }
-            if (changed) line = JoinTokens(t);
+            if (!hasMerge)
+            {
+                t.push_back(kWantedMerge);
+                l.v[k] = JoinTokens(t);   // 行の改行（eols[k]）はそのまま
+            }
+            (void)alien;   // 別の設定が付いている行は触らない（merge=lfs など）
             break;
         }
-        if (!found)
-        {
-            if (!l.v.empty() && !l.finalNewline) l.finalNewline = true;   // 最終行に改行を補ってから足す
-            l.v.push_back(want);
-            l.finalNewline = true;
-        }
+        if (!found) l.Add(want);
     }
     return Join(l);
 }
 
 std::string RemoveSceneMergeAttributes(std::string_view existing)
 {
-    Lines l = SplitKeepEol(existing);
-    std::vector<std::string> out;
-    for (const std::string& line : l.v)
+    const Lines l = SplitKeepEol(existing);
+    Lines out;
+    out.eol = l.eol;
+    for (size_t k = 0; k < l.v.size(); ++k)
     {
-        std::vector<std::string> t = Tokens(line);
-        if (t.empty() || t[0][0] == '#') { out.push_back(line); continue; }
+        std::vector<std::string> t = Tokens(l.v[k]);
+        if (t.empty() || t[0][0] == '#') { out.v.push_back(l.v[k]); out.eols.push_back(l.eols[k]); continue; }
         bool had = false;
         std::vector<std::string> keep;
         keep.push_back(t[0]);
@@ -306,29 +322,90 @@ std::string RemoveSceneMergeAttributes(std::string_view existing)
             if (t[i] == kWantedMerge) { had = true; continue; }
             keep.push_back(t[i]);
         }
-        if (!had) { out.push_back(line); continue; }
-        if (keep.size() > 1) out.push_back(JoinTokens(keep));   // ほかの属性が残るなら行は残す
+        if (!had) { out.v.push_back(l.v[k]); out.eols.push_back(l.eols[k]); continue; }
+        if (keep.size() > 1) { out.v.push_back(JoinTokens(keep)); out.eols.push_back(l.eols[k]); }   // ほかの属性が残るなら行は残す
     }
-    l.v = std::move(out);
-    return Join(l);
+    return Join(out);
 }
 
-bool HasSceneMergeAttributes(std::string_view existing)
+bool HasSceneMergeAttributes(std::string_view existing, const std::string& prefix)
 {
     const Lines l = SplitKeepEol(existing);
-    for (const std::string& want : SceneMergeAttributeLines())
+    for (const std::string& want : SceneMergeAttributeLines(prefix))
     {
         const std::vector<std::string> wt = Tokens(want);
         bool ok = false;
-        for (const std::string& line : l.v)
+        // 後の行が前の行を上書きするので、同じパターンの最後の行だけを見る
+        for (size_t k = l.v.size(); k-- > 0;)
         {
-            const std::vector<std::string> t = Tokens(line);
+            const std::vector<std::string> t = Tokens(l.v[k]);
             if (t.empty() || t[0] != wt[0]) continue;
             for (size_t i = 1; i < t.size(); ++i) if (t[i] == kWantedMerge) ok = true;
+            break;
         }
         if (!ok) return false;
     }
     return true;
+}
+
+std::string MergeDriverExePath(std::string_view command)
+{
+    std::string_view s = Trim(command);
+    if (s.empty() || s.front() != '"') return {};
+    const size_t e = s.find('"', 1);
+    if (e == std::string_view::npos) return {};
+    return std::string(s.substr(1, e - 1));
+}
+
+std::string RepoRelToProjectRel(const std::string& prefix, const std::string& repoRel)
+{
+    if (prefix.empty()) return repoRel;
+    if (repoRel.size() > prefix.size() && repoRel.compare(0, prefix.size(), prefix) == 0) return repoRel.substr(prefix.size());
+    return {};
+}
+
+std::string ProjectRelToRepoRel(const std::string& prefix, const std::string& projectRel) { return prefix + projectRel; }
+
+DiscardSizeVerdict JudgeDiscardSize(std::uint64_t bytes)
+{
+    return bytes > kDiscardConfirmBytes ? DiscardSizeVerdict::NeedConfirm : DiscardSizeVerdict::Ok;
+}
+
+bool HasFreeSpaceFor(std::uint64_t needBytes, std::uint64_t freeBytes)
+{
+    return freeBytes >= needBytes && freeBytes - needBytes >= kDiscardFreeMarginBytes;
+}
+
+std::vector<std::string> DiscardSetsToPruneBySize(std::vector<DiscardSetSize> sets, std::uint64_t capBytes)
+{
+    sets.erase(std::remove_if(sets.begin(), sets.end(), [](const DiscardSetSize& s) { return !IsDiscardStampName(s.name); }), sets.end());
+    std::sort(sets.begin(), sets.end(), [](const DiscardSetSize& a, const DiscardSetSize& b) { return a.name < b.name; });
+    std::uint64_t total = 0;
+    for (const auto& s : sets) total += s.bytes;
+    std::vector<std::string> out;
+    // 古い順に消す。いちばん新しい回（今作った退避）は消さない
+    for (size_t i = 0; i + 1 < sets.size() && total > capBytes; ++i)
+    {
+        out.push_back(sets[i].name);
+        total -= sets[i].bytes;
+    }
+    return out;
+}
+
+std::string StashBranchOf(std::string_view userMessage)
+{
+    if (!StartsWith(userMessage, "uno: ")) return {};
+    std::string_view rest = userMessage.substr(5);
+    const size_t sp = rest.find(' ');
+    const std::string b(sp == std::string_view::npos ? rest : rest.substr(0, sp));
+    return b == "(detached)" ? std::string() : b;
+}
+
+std::string StashWorktreeOf(std::string_view userMessage)
+{
+    const size_t p = userMessage.rfind(" [wt:");
+    if (p == std::string_view::npos || userMessage.empty() || userMessage.back() != ']') return {};
+    return std::string(userMessage.substr(p + 5, userMessage.size() - p - 6));
 }
 
 // ---------------------------------------------------------------- name-status
