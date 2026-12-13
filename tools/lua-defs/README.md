@@ -75,6 +75,6 @@ end
   どの差にも当たらない行は「古い例外」として落ちる＝型定義を書き足したら該当行を消す
 - 実行: `ctest -R LuaDefsDrift`
 - 照合は名前の有無だけ。引数・戻り値の型の食い違いは見ない
-- `drift_allowlist.txt` の「■ B. 型定義が未整備」の行は未記載モジュール（audio の一部 / nav / ai / save / post / Lighting など）の TODO 一覧
+- `drift_allowlist.txt` には恒久の例外（■ A）だけが残っている。「未整備の TODO」は無いので、API を足したら型定義も書き、例外へ逃がさない
 
 API を足したら、このファイル（`dx12e.lua`、prelude 側は `dx12e-prelude.lua`）に書き足すこと。

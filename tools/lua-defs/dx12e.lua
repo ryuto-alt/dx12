@@ -1000,9 +1000,29 @@ camera = nil
 ---@class AudioSystem
 local AudioSystem = {}
 
----BGM を再生（ループ）
----@param path string assets/ からの相対パス（例: "audio/bgm.wav"）
-function AudioSystem:playBGM(path) end
+---BGM を再生。同じパスでも頭出しする（流し続けたいときは getCurrentBGM で判定して呼ばない）
+---@param path string assets/ からの相対パス（例: "audio/bgm.wav"。.ogg は自動でストリーミング）
+---@param loop? boolean ループ（既定 true）
+---@param fade? number 今の曲からクロスフェードする秒（省略 = 即切り替え）
+function AudioSystem:playBGM(path, loop, fade) end
+
+---playBGM(path, loop, sec) と同じ（クロスフェード）
+---@param path string
+---@param sec? number 既定 2
+---@param loop? boolean 既定 true
+function AudioSystem:crossfadeBGM(path, sec, loop) end
+
+---BGM のループ範囲（イントロ付きの曲に）
+---@param startSec number
+---@param endSec? number 省略 / 0 = 曲の終わりまで
+function AudioSystem:setBGMLoopPoints(startSec, endSec) end
+
+---いま流している BGM のパス
+---@return string
+function AudioSystem:getCurrentBGM() end
+
+---@return boolean
+function AudioSystem:isBGMPlaying() end
 
 function AudioSystem:stopBGM() end
 function AudioSystem:pauseBGM() end
@@ -1022,9 +1042,199 @@ function AudioSystem:setBGMRate(ratio) end
 ---@param z number
 function AudioSystem:setListener(x, y, z) end
 
----2D 効果音を再生
+---2D 効果音を再生（撃ちっぱなし。ループ音を後で止めたいときは playSFXId）
 ---@param path string assets/ からの相対パス
-function AudioSystem:playSFX(path) end
+---@param loop? boolean 既定 false
+---@param vol? number 音量（既定 1.0）
+function AudioSystem:playSFX(path, loop, vol) end
+
+---ID を返す 2D 効果音（ループ音を stopVoice で止められる）
+---@param path string
+---@param loop? boolean 既定 false
+---@param vol? number 既定 1.0
+---@return integer id 世代つき（鳴り終わった後の古い ID は無視される）。失敗は -1
+function AudioSystem:playSFXId(path, loop, vol) end
+
+---ID を返す 3D 空間効果音
+---@param path string
+---@param x number
+---@param y number
+---@param z number
+---@param minD number
+---@param maxD number
+---@param vol? number
+---@param loop? boolean
+---@return integer id
+function AudioSystem:playSpatialId(path, x, y, z, minD, maxD, vol, loop) end
+
+---汎用の再生口（バス指定つき）。pos を渡すと 3D 空間音、渡さなければ 2D
+---```lua
+---audio:play("audio/se/door.wav", { bus="sfx", volume=0.8, pos=Vec3.new(x,y,z), maxDistance=30 })
+---```
+---@param path string
+---@param opts? AudioPlayOptions
+---@return integer id 失敗は -1（上限に達して全部こちらより大事なときも -1）
+function AudioSystem:play(path, opts) end
+
+---長い環境音を OGG のままストリーミングで鳴らす（play{stream=true} と同じ。既定は ambience バス・ループ）
+---@param path string
+---@param opts? AudioPlayOptions 使われるのは bus / volume / pitch / loop / reverb / fadeIn / loopStart / loopEnd
+---@return integer id
+function AudioSystem:playStream(path, opts) end
+
+---audio:play / playStream のオプション（全部省略可）
+---@class AudioPlayOptions
+---@field bus? string 既定は master 直下（playStream は "ambience"）。"sfx" "music" "ambience" "voice" "ui" か createBus したバス
+---@field volume? number 既定 1
+---@field pitch? number 既定 1
+---@field loop? boolean 既定 false（playStream は true）
+---@field priority? integer 0..255（大きいほど大事。既定 128）
+---@field pos? Vec3Like 渡すと 3D 空間音
+---@field minDistance? number 既定 1
+---@field maxDistance? number 既定 30
+---@field reverb? number リバーブ送りの倍率（既定 1）
+---@field stream? boolean .ogg の 2D をストリーミング（既定 false）
+---@field fadeIn? number
+---@field loopStart? number 秒
+---@field loopEnd? number 秒
+
+---その 1 本を sec 秒かけて音量 target へ。止めない（ダッキング / 後からフェードイン）
+---@param id integer
+---@param target number 0..1
+---@param sec number
+function AudioSystem:fadeVoice(id, target, sec) end
+
+---空間音源の位置を更新（動く物に音を追従させる）
+---@param id integer
+---@param x number
+---@param y number
+---@param z number
+function AudioSystem:moveVoice(id, x, y, z) end
+
+---その 1 本だけ止める（stopAllSFX の巻き添えを避ける）
+---@param id integer
+---@param fade? number 秒。音量を 0 まで下げてから止める（省略 / 0 = 即停止）
+function AudioSystem:stopVoice(id, fade) end
+
+---@param id integer
+---@param priority integer 0..255
+function AudioSystem:setVoicePriority(id, priority) end
+
+---@param id integer
+---@param volume number 0..1
+function AudioSystem:setVoiceVolume(id, volume) end
+
+---@param id integer
+---@param ratio number 再生速度＝ピッチ 0.1..2.0
+function AudioSystem:setVoicePitch(id, ratio) end
+
+---まだ鳴っているか（仮想ボイス中も true）
+---@param id integer
+---@return boolean
+function AudioSystem:isVoicePlaying(id) end
+
+---ユーザー定義バス（サブミックス）を作る。既にあれば何もしない。入れ子 8 段まで。
+---"editor" はエディタの UI 効果音用の予約名で作れない（警告ログ + false）
+---@param name string
+---@param parent? string 既定 "master"
+---@return boolean
+function AudioSystem:createBus(name, parent) end
+
+---バス音量（master / music / sfx は setMasterVolume 等の別名）
+---@param name string
+---@param volume number 0..4（1 超は増幅）
+function AudioSystem:setBusVolume(name, volume) end
+
+---@param name string
+---@return number volume 無いバスは 0
+function AudioSystem:getBusVolume(name) end
+
+---@param name string
+---@param muted boolean
+function AudioSystem:setBusMute(name, muted) end
+
+---@param name string
+---@return boolean
+function AudioSystem:isBusMuted(name) end
+
+---@param name string
+---@param hz number 0 = 無し（上限は出力サンプルレート/6 ≒ 8kHz）
+function AudioSystem:setBusLowpass(name, hz) end
+
+---@param name string
+---@return number hz
+function AudioSystem:getBusLowpass(name) end
+
+---バスのリバーブ送り量
+---@param name string
+---@param send number 0..1
+function AudioSystem:setBusReverbSend(name, send) end
+
+---@param name string
+---@return number
+function AudioSystem:getBusReverbSend(name) end
+
+---バスごとの実ボイス上限（子孫のバスも数える）
+---@param name string
+---@param n integer 0 = 上限なし
+function AudioSystem:setBusVoiceLimit(name, n) end
+
+---@param name string
+---@return integer
+function AudioSystem:getBusVoiceLimit(name) end
+
+---実ボイス（本当に XAudio2 で鳴らす本数）の全体上限。超えた分は優先度の低い順に仮想ボイスへ落ちる
+---@param n integer 既定 32
+function AudioSystem:setMaxVoices(n) end
+
+---@return integer
+function AudioSystem:getMaxVoices() end
+
+---実ボイス / 仮想ボイス（音は出さず位置だけ進めている）の本数
+---@return integer real
+---@return integer virtual
+function AudioSystem:getVoiceCount() end
+
+---バスのメーター（フェーダー後の dBFS。-120 = 無音）
+---@param name string
+---@return number peakDb
+---@return number rmsDb
+function AudioSystem:getBusLevel(name) end
+
+---バス名の一覧（親 → 子の順。master が先頭）
+---@return string[]
+function AudioSystem:getBuses() end
+
+---スナップショット（バス設定の組）を定義する。値はバスのユーザー音量に掛ける補正
+---```lua
+---audio:defineSnapshot("chase", { music = {volume=1.0}, ambience = {volume=0.3}, sfx = {lowpass=1200} })
+---```
+---@param name string
+---@param buses table<string, {volume?: number, db?: number, lowpass?: number}> バス名 → 補正（volume は線形 0..4、db でも書ける、lowpass は Hz・0 = 無し）
+---@return boolean
+function AudioSystem:defineSnapshot(name, buses) end
+
+---スナップショットへ遷移する（"default" = 補正なし）。音量は線形、ローパスは対数で補間
+---@param name string
+---@param sec? number 既定 0.5
+---@return boolean
+function AudioSystem:setSnapshot(name, sec) end
+
+---いまのスナップショット名
+---@return string
+function AudioSystem:getSnapshot() end
+
+---@return string[]
+function AudioSystem:getSnapshots() end
+
+---AudioReverbZone の外で使う既定の響き（Play を止めると none に戻る）
+---@param preset string getReverbPresets の名前。未知なら false
+---@param wet? number 0..1（既定 0.35）
+---@return boolean
+function AudioSystem:setReverb(preset, wet) end
+
+---@return string[]
+function AudioSystem:getReverbPresets() end
 
 ---3D 空間効果音を再生（距離減衰）
 ---@param path string assets/ からの相対パス（モノラル前提）
@@ -1417,6 +1627,35 @@ function Net:rpcClient(clientId, name, ...) end
 ---@param fn fun(sender: integer, ...)
 function Net:onRpc(name, fn) end
 
+---127.0.0.1:port だけに bind する非ブロッキング UDP ソケットを開く（`0.0.0.0` や外部 IP には触れない）。
+---ファイル経由の IPC（Defender / OneDrive が毎回走査する）の代わり。
+---Play 停止・スクリプト再読込・GC で自動的に閉じる。`net.udpOpen(p)` でも `net:udpOpen(p)` でも呼べる。
+---@param port integer 1024..65535
+---@return UdpSocket|nil sock 使用中などで失敗すると nil
+---@return string|nil err 失敗の理由
+function Net:udpOpen(port) end
+
+---`net.udpOpen` が返すループバック専用の UDP ソケット
+---@class UdpSocket
+local UdpSocket = {}
+
+---次の 1 通。無ければ nil（ブロックしない）。1 通の上限は 64 KiB
+---@return string|nil
+function UdpSocket:recv() end
+
+---溜まっている分をすべて読み捨て、最後の 1 通だけ返す（毎フレーム最新の入力だけ欲しいとき）。無ければ nil
+---@return string|nil
+function UdpSocket:recvLatest() end
+
+---127.0.0.1:port へ送る。1 通 60 KiB まで（超える・閉じている・port が範囲外なら false）
+---@param port integer 1..65535
+---@param text string
+---@return boolean
+function UdpSocket:send(port, text) end
+
+---閉じる（何度呼んでもよい）
+function UdpSocket:close() end
+
 ---マルチプレイ（ENet, リッスンサーバー方式）
 ---@type Net
 net = nil
@@ -1582,6 +1821,29 @@ function Fx:clear() end
 ---```
 ---@param params FxBeamParams
 function Fx:beam(params) end
+
+---シーンに【置いてある】ParticleEmitter を鳴らす（Inspector で組んだ多層エフェクトを好きな瞬間に出す）。
+---Trigger の PlayEffect と同じ操作。見つからない / ParticleEmitter が無い / レイヤー名が違う場合は
+---false を返して警告ログを出す
+---```lua
+---fx:play("Explosion")          -- 全レイヤー
+---fx:play(enemy, "Sparks")      -- レイヤー名を指定
+---```
+---@param target string|Entity エンティティ名か Entity
+---@param layerName? string 省略 = 全レイヤー
+---@return boolean
+function Fx:play(target, layerName) end
+
+---置いてある ParticleEmitter の放出を止める（出ている粒は寿命で消える）
+---@param target string|Entity
+---@param layerName? string 省略 = 全レイヤー
+---@return boolean
+function Fx:stop(target, layerName) end
+
+---ParticleEmitter のレイヤー名の一覧（名前が空なら "Layer 1" 等）。見つからなければ空
+---@param target string|Entity
+---@return string[]
+function Fx:layers(target) end
 
 ---即時パーティクル放出（低レベル。プリセットは FX.* / vfx.play）
 ---@type Fx
@@ -1865,3 +2127,908 @@ function fs.exists(rel) end
 ---@param rel string|nil
 ---@return string[]
 function fs.list(rel) end
+
+-- ============================================================
+-- 共通の別名（nav / ai / Sequence などの引数で使う）
+-- ============================================================
+
+---Vec3 として読める値。Vec3 / `{x=,y=,z=}` / `{1,2,3}` のどれでも受ける（nav / ai の位置引数）
+---@alias Vec3Like Vec3|{x:number,y:number,z:number}|number[]
+
+---エンティティの指定。Entity / 数値 id / 名前 / self（self.entity）のどれでも受ける（nav.agent* / ai.brain）
+---@alias EntityRef Entity|integer|string|ScriptSelf
+
+-- ============================================================
+-- nav: ナビメッシュ経路探索 / 群衆（正: src/scripting/ScriptEngineAi.cpp）
+--   `nav.f(...)` でも `nav:f(...)` でも呼べる（先頭が nav テーブル自身なら読み飛ばす）。
+--   ここでは docs の流儀に合わせて ':' で宣言している。焼く前（nav:ready() が false）は全 API が空 / false を返す。
+--   ★毎フレーム findPath を全員ぶん呼ばないこと。追いかけるなら通路（nav:corridor）か群衆（nav:agent*）を使う。
+-- ============================================================
+
+---nav:raycastEx の戻り値
+---@class NavRaycastResult
+---@field status "clear"|"hit"|"startOffMesh"|"truncated" 判定不能（startOffMesh / truncated）を区別する
+---@field hit boolean status == "hit"（壁に当たった）
+---@field t number 当たった位置の線分上の割合（0..1）
+---@field point Vec3 当たった位置（当たらなければ終点側）
+---@field normal Vec3 当たった壁の法線
+---@field ref integer 最後に通ったポリゴンの polyRef（焼き直すと無効）
+
+---nav:findPathEx の戻り値
+---@class NavPathResult
+---@field status "complete"|"partial"|"failed" 経路の種類（partial は目標に一番近い所まで）
+---@field points Vec3[] 折れ線（failed なら空）
+---@field length number 水平方向の長さ（m）
+---@field reached boolean status == "complete"
+
+---nav:agentAdd / nav:agentSet に渡す群衆エージェントの設定（書いたキーだけ上書き）
+---@class NavAgentParams
+---@field radius? number 半径
+---@field height? number 高さ
+---@field maxSpeed? number 最高速度（m/s）
+---@field maxAccel? number 最大加速度
+---@field separation? number|boolean 数値なら分離の重み、boolean なら分離の ON/OFF
+---@field queryRange? number 衝突を調べる範囲
+---@field optimizeRange? number 経路の近道（見通し最適化）の範囲
+---@field wallMargin? number 壁から離す距離
+---@field slowDownRadius? number 目標の手前で減速を始める半径
+---@field avoidance? boolean|integer 障害物回避。false で OFF、数値（0..3）で品質（数値を書くと ON）
+---@field anticipateTurns? boolean 曲がり角を先読みして滑らかに曲がる
+---@field optimize? boolean 見通し最適化の ON/OFF
+---@field faceMovement? boolean 進行方向へ向きを合わせる
+---@field turnRate? number 向きを変える速さ
+---@field yOffset? number 足元から Transform へ足す高さ
+
+---nav:agentState の戻り値
+---@class NavAgentState
+---@field pos Vec3 現在位置
+---@field vel Vec3 速度
+---@field desiredVel Vec3 望んでいる速度
+---@field speed number 実際に進んだ水平の速さ（アニメの足に使う）
+---@field state "none"|"pending"|"valid"|"failed"|"velocity" 移動の状態
+---@field partial boolean 目標に届かない（一番近い所まで）経路か
+---@field distance number 目標までの距離
+---@field arrived boolean 到着したか
+---@field target Vec3 目標位置
+---@field neighbors integer 近くのエージェント数
+---@field corners Vec3[] 通路の角（現在地から先）
+
+---通路（パス・コリドー）。`nav:corridor(pos)` で作り、`setTarget` で A* を 1 回引いたあとは
+---`corners` / `advance` / `move` を毎フレーム呼ぶ（A* をやり直さない）。
+---@class NavCorridor
+local NavCorridor = {}
+
+---目標までの通路を A* で張る
+---@param target Vec3Like
+---@param radius? number 目標を探す水平半径
+---@return "complete"|"partial"|"failed" status partial は一番近い所まで
+function NavCorridor:setTarget(target, radius) end
+
+---目標を少しだけ動かす（A* をやり直さず通路の末尾を伸ばす）。壁で止まったら false
+---@param target Vec3Like
+---@return boolean
+function NavCorridor:moveTarget(target) end
+
+---現在地を pos へ滑らせて動かす（通路の中で。壁は抜けない）
+---@param pos Vec3Like
+---@return Vec3 pos 実際の位置
+function NavCorridor:move(pos) end
+
+---通路に沿って dist メートル進める（角を順にたどる）
+---@param dist number
+---@param margin? number 壁の角から離す距離（既定 0）
+---@return Vec3 pos 新しい位置
+function NavCorridor:advance(dist, margin) end
+
+---現在地から先の角（最後は目標）
+---@param n? integer 最大個数（既定 4）
+---@param margin? number 壁の角から離す距離（既定 0）
+---@return Vec3[]
+function NavCorridor:corners(n, margin) end
+
+---見通せる所まで通路を近道する（障害物の多い広場で遠回りを直す）
+---@param range? number 既定 8
+function NavCorridor:optimize(range) end
+
+---現在地をそのポリゴンへ置き直す（通路は空になる）
+---@param pos Vec3Like
+---@return boolean ok ナビ上に落とせたか
+function NavCorridor:reset(pos) end
+
+---@return Vec3
+function NavCorridor:position() end
+
+---@return Vec3
+function NavCorridor:target() end
+
+---現在地のポリゴンの polyRef
+---@return integer
+function NavCorridor:ref() end
+
+---@return "none"|"complete"|"partial"|"failed" status none は目標未設定
+function NavCorridor:status() end
+
+---ナビメッシュを焼き直した後などで通路が無効になっていないか
+---@return boolean
+function NavCorridor:isValid() end
+
+---通路の残りの長さ（m）
+---@return number
+function NavCorridor:length() end
+
+---通路が通るポリゴン数
+---@return integer
+function NavCorridor:polyCount() end
+
+---@class Nav
+local Nav = {}
+
+---ナビメッシュが焼けているか
+---@return boolean
+function Nav:ready() end
+
+---位置を一番近い歩行面へ落とす
+---@param pos Vec3Like
+---@param radius? number 探す水平半径（既定は焼いた設定から自動）
+---@return Vec3|nil pos 歩行面が無ければ nil
+function Nav:sample(pos, radius) end
+
+---A* + ファネルの折れ線。空テーブルなら経路なし。最後の点が to から離れていれば「そこまでしか行けない」
+---@param from Vec3Like
+---@param to Vec3Like
+---@param radius? number
+---@return Vec3[]
+function Nav:findPath(from, to, radius) end
+
+---壁に当たるまで直進（旧 API。false は「通れた」とは限らない＝始点が外でも false。新規は raycastEx）
+---@param from Vec3Like
+---@param to Vec3Like
+---@return boolean blocked 壁に当たったか
+---@return Vec3|nil point
+function Nav:raycast(from, to) end
+
+---壁で滑らせた移動先（壁の辺から少し内側に着地）。ナビが無ければ from のまま
+---@param from Vec3Like
+---@param to Vec3Like
+---@return Vec3
+function Nav:moveAlong(from, to) end
+
+---点を含むポリゴンの参照（polyRef）。焼き直すと古い ref は無効
+---@param pos Vec3Like
+---@param radius? number
+---@return integer|nil ref
+---@return Vec3|nil pos
+function Nav:locate(pos, radius) end
+
+---@param ref integer
+---@return boolean
+function Nav:isValidRef(ref) end
+
+---4 状態のレイ
+---@param from Vec3Like
+---@param to Vec3Like
+---@param ref? integer 始点のポリゴン（渡すと位置を探し直さない）
+---@return NavRaycastResult
+function Nav:raycastEx(from, to, ref) end
+
+---ref を持ち回る滑り移動
+---@param from Vec3Like
+---@param to Vec3Like
+---@param ref? integer
+---@return Vec3 pos
+---@return integer ref
+function Nav:moveAlongEx(from, to, ref) end
+
+---経路の種類つき A*
+---@param from Vec3Like
+---@param to Vec3Like
+---@param radius? number
+---@return NavPathResult
+function Nav:findPathEx(from, to, radius) end
+
+---通路を作る（現在地は pos の下のポリゴン）。歩行面が無ければ nil
+---@param pos Vec3Like
+---@param radius? number
+---@return NavCorridor|nil
+function Nav:corridor(pos, radius) end
+
+---エンティティを群衆に入れる。エンジンが 1/60 秒の固定ステップで動かし Transform へ書く。
+---群衆のエンティティは親を持たないこと・CharacterController / 動的 RigidBody と併用しないこと。
+---@param entity EntityRef
+---@param params? NavAgentParams
+---@return boolean ok ナビ未焼成・AI 無効なら false
+function Nav:agentAdd(entity, params) end
+
+---群衆から外す
+---@param entity EntityRef
+function Nav:agentRemove(entity) end
+
+---目標へ動かす
+---@param entity EntityRef
+---@param pos Vec3Like
+---@param speed? number 最高速度を上書き
+---@return boolean
+function Nav:agentMoveTo(entity, pos, speed) end
+
+---速度で動かす（通路を使わない。プレイヤー操作の NPC 等）。y は無視される
+---@param entity EntityRef
+---@param vel Vec3Like
+---@return boolean
+function Nav:agentVelocity(entity, vel) end
+
+---@param entity EntityRef
+---@return boolean
+function Nav:agentStop(entity) end
+
+---設定を変える（書いたキーだけ）
+---@param entity EntityRef
+---@param params NavAgentParams
+---@return boolean
+function Nav:agentSet(entity, params) end
+
+---@param entity EntityRef
+---@return NavAgentState|nil state 群衆に入っていなければ nil
+function Nav:agentState(entity) end
+
+---ナビメッシュ（焼いた歩行面の上の経路探索 / 通路 / 群衆）
+---@type Nav
+nav = nil
+
+-- ============================================================
+-- ai: ゲーム AI（Brain）（正: src/scripting/ScriptEngineAi.cpp。docs/API_REFERENCE.md「ai」）
+--   Brain コンポーネントは Play 中だけ動く。1/60 秒の固定ステップ・シード付き乱数で決定論
+--   （math.random は Play ごとに種が変わるので使わない。b:random* を使う）。
+-- ============================================================
+
+---ai.brain の config / b:config{} のキー（書いたキーだけ上書き。未知のキーは警告ログ）
+---@class AiBrainConfig
+---@field enabled? boolean
+---@field targets? string 狙う相手の指定（エンティティ名 / タグ）
+---@field seed? integer 乱数のシード
+---@field thinkInterval? number 行動を選び直す間隔（秒）
+---@field hysteresis? number 今の行動を続けやすくする上乗せ
+---@field minCommitTime? number 行動を変えずに続ける最低時間（秒）
+---@field sightRange? number 視界の距離
+---@field sightFov? number 視野角
+---@field nearSense? number 視界外でも気づく近距離
+---@field eyeHeight? number 目の高さ
+---@field targetHeight? number 狙う相手の見る高さ
+---@field confirmTime? number 見続けて「確認」になるまでの秒
+---@field sightInterval? number 視覚判定の間隔（秒）
+---@field hearingScale? number 聴覚の距離倍率
+---@field occlusion? number 壁越しの音の減衰
+---@field memoryTime? number 見失ったあと覚えている秒
+---@field useCrowd? boolean 群衆で移動する
+---@field agentRadius? number
+---@field maxSpeed? number
+---@field maxAccel? number
+---@field separation? number
+---@field wallMargin? number
+---@field turnRate? number
+---@field debugDraw? boolean シーンビューへ視界などを描く
+
+---考慮事項（行動の点数の 1 項目）
+---@class AiConsideration
+---@field input string 黒板のキー（必須。例 "target.distance"）
+---@field name? string 表示名
+---@field min? number 入力の下限（既定 0）
+---@field max? number 入力の上限（既定 1）
+---@field default? number 黒板に無いときの値（既定 0）
+---@field curve? "linear"|"quadratic"|"logistic"|"step"|"inverse"|"smooth" 既定 "linear"
+---@field m? number カーブの係数
+---@field k? number カーブの係数
+---@field b? number カーブの係数
+---@field c? number カーブの係数
+---@field invert? boolean 点数を反転
+
+---b:action の定義
+---@class AiActionDef
+---@field weight? number 重み（既定 1）
+---@field cooldown? number 完了後に選ばない秒（update が "done" か true を返したとき）
+---@field minDuration? number 最低継続秒
+---@field considerations? AiConsideration[]
+---@field enter? fun(b: AiBrain) 開始時
+---@field update? fun(b: AiBrain, dt: number): (boolean|"done"|nil) 毎ステップ。"done" か true で行動の完了
+---@field exit? fun(b: AiBrain) 終了時
+
+---b:scores() の戻り値（最後の評価の内訳）
+---@class AiScores
+---@field chosen? string 選ばれた行動
+---@field reason "none"|"best"|"hysteresis"|"commit"|"forced"|"noActions" なぜその行動か
+---@field time number
+---@field actions {name:string, score:number, final:number, bonus:number, weight:number, cooldown:number, considerations:{name:string, input:string, value:number, x:number, score:number, missing:boolean}[]}[]
+
+---b:heard() の戻り値
+---@class AiHeard
+---@field pos Vec3
+---@field loudness number
+---@field age number 聞いてからの秒
+---@field tag string
+---@field occluded boolean
+
+---Brain のハンドル（ai.brain で取る。状態は AiSystem が持つ）
+---@class AiBrain
+local AiBrain = {}
+
+---行動を定義する（同じ名前なら置き換え）
+---@param name string
+---@param def AiActionDef
+---@return integer index 行動の番号（1 始まり）
+function AiBrain:action(name, def) end
+
+---定義した行動をすべて消す
+function AiBrain:clearActions() end
+
+---黒板に書く
+---@param key string
+---@param value number|boolean|string|Vec3Like|Entity
+function AiBrain:set(key, value) end
+
+---黒板から読む
+---@param key string
+---@param def? any 無いときの値
+---@return any
+function AiBrain:get(key, def) end
+
+---@param key string
+---@return boolean
+function AiBrain:has(key) end
+
+---@param key string
+function AiBrain:unset(key) end
+
+---今の行動名
+---@return string|nil
+function AiBrain:current() end
+
+---今の行動に入ってからの秒
+---@return number
+function AiBrain:timeInAction() end
+
+---行動を強制する
+---@param name string
+---@return boolean
+function AiBrain:force(name) end
+
+---次のステップで行動を選び直す
+function AiBrain:think() end
+
+---なぜその行動か（reason と行動ごと・考慮事項ごとの内訳）
+---@return AiScores
+function AiBrain:scores() end
+
+---群衆で目標へ動く
+---@param pos Vec3Like
+---@param speed? number 正なら最高速度も変える
+---@return boolean
+function AiBrain:moveTo(pos, speed) end
+
+---@return boolean
+function AiBrain:stop() end
+
+---最高速度を変える
+---@param speed number
+function AiBrain:setSpeed(speed) end
+
+---@param tol? number 許容距離（既定 0.5）
+---@return boolean
+function AiBrain:arrived(tol) end
+
+---@return "none"|"pending"|"valid"|"failed"|"velocity"|"partial" state
+function AiBrain:moveState() end
+
+---@return number
+function AiBrain:distanceToGoal() end
+
+---実際に進んでいる水平の速さ
+---@return number
+function AiBrain:speed() end
+
+---@return Vec3
+function AiBrain:position() end
+
+---シード付き乱数 0..1（Brain ごと・決定論）
+---@return number
+function AiBrain:random() end
+
+---@param lo number
+---@param hi number
+---@return number
+function AiBrain:randomRange(lo, hi) end
+
+---@param lo integer
+---@param hi integer
+---@return integer
+function AiBrain:randomInt(lo, hi) end
+
+---center のまわり radius 以内のナビ上の点
+---@param center Vec3Like
+---@param radius number
+---@return Vec3|nil pos 見つからなければ nil
+function AiBrain:randomPoint(center, radius) end
+
+---狙う相手を確認しているか（target.seen）
+---@return boolean
+function AiBrain:canSee() end
+
+---@return Entity|nil
+function AiBrain:target() end
+
+---気づき度 0..1（1 で確認）
+---@return number
+function AiBrain:awareness() end
+
+---最後に知っている相手の位置
+---@return Vec3|nil
+function AiBrain:lastKnown() end
+
+---最後に見てからの秒（見ていなければ非常に大きい値）
+---@return number
+function AiBrain:lastSeenAge() end
+
+---直近に聞いた音
+---@return AiHeard|nil
+function AiBrain:heard() end
+
+---位置を「最後に知っている場所」として覚える
+---@param pos Vec3Like
+---@return boolean
+function AiBrain:remember(pos) end
+
+---記憶を消す
+function AiBrain:forget() end
+
+---自分の位置で音を出す（自分には聞こえない）
+---@param radius number
+---@param tag? string
+function AiBrain:sound(radius, tag) end
+
+---Brain コンポーネントの設定を書く
+---@param t AiBrainConfig
+function AiBrain:config(t) end
+
+---@param key string AiBrainConfig のキー
+---@return any
+function AiBrain:getConfig(key) end
+
+---@return Entity
+function AiBrain:entity() end
+
+---@return integer
+function AiBrain:id() end
+
+---@class AiApi
+local AiApi = {}
+
+---Brain のハンドルを取る（Brain が無ければ付ける）。Play 中だけ。
+---@param target EntityRef
+---@param config? AiBrainConfig
+---@return AiBrain|nil
+function AiApi.brain(target, config) end
+
+---Brain を持つエンティティ（id 昇順）
+---@return Entity[]
+function AiApi.brains() end
+
+---音を出す（EventBus の "ai.sound" を発火）
+---@param pos Vec3Like
+---@param radius number
+---@param opts? {tag?: string, loudness?: number, source?: EntityRef}
+function AiApi.emitSound(pos, radius, opts) end
+
+---イベントを音に変える（.animfsm の clipEvents の足音など）
+---@param eventName string
+---@param radius number
+---@param opts? {tag?: string, loudness?: number}
+---@return boolean
+function AiApi.soundOnEvent(eventName, radius, opts) end
+
+---カーブの形を試す
+---@param type "linear"|"quadratic"|"logistic"|"step"|"inverse"|"smooth"
+---@param x number
+---@param params? {m?: number, k?: number, b?: number, c?: number, invert?: boolean}
+---@return number
+function AiApi.curve(type, x, params) end
+
+---ゲーム AI（Brain）
+---@type AiApi
+ai = nil
+
+-- ============================================================
+-- hw: 物理ハードウェア（Arduino / ESP32。正: ScriptEngine.cpp RegisterHardwareBindings / docs/HARDWARE.md）
+--   設定は assets/hardware.json（無くても動く）。★`.` で呼ぶのは hw.device / hw.list の 2 つだけ。
+-- ============================================================
+
+---hw.device(name) が返すハンドル。名前だけ持ち、値は呼ぶたびに聞く。
+---★connected / name は**プロパティ**なので `h.connected`（`h:connected()` ではない）
+---@class HwDevice
+---@field name string デバイス名
+---@field connected boolean Ready（`@ready` を受けて使える）のとき true
+local HwDevice = {}
+
+---正規化値 0..1（校正・平滑済み）。宣言に min/max が無ければ生値。無い / 未接続なら 0
+---@param ch string チャンネル名
+---@return number
+function HwDevice:get(ch) end
+
+---生値（ダイヤルなら 0..4095 など）
+---@param ch string
+---@return number
+function HwDevice:raw(ch) end
+
+---押されているか（bool チャンネルは raw≠0（invert で反転）、数値は value≥0.5）
+---@param ch string
+---@return boolean
+function HwDevice:down(ch) end
+
+---このフレームで 0→1 になったか
+---@param ch string
+---@return boolean
+function HwDevice:pressed(ch) end
+
+---このフレームで 1→0 になったか
+---@param ch string
+---@return boolean
+function HwDevice:released(ch) end
+
+---出力チャンネルへ 0..1 の正規化値を書く。dangerous は maxValue で切られる。
+---未接続・未宣言の ch は false。Play を止めると安全値へ戻る
+---@param ch string
+---@param v number
+---@return boolean
+function HwDevice:set(ch, v) end
+
+---@class HwApi
+local HwApi = {}
+
+---デバイスのハンドル。hardware.json の name（または MCP hw_simulate で作った仮想デバイス）。
+---無い名前でも返る（connected が false・値は 0）
+---@param name string
+---@return HwDevice
+function HwApi.device(name) end
+
+---全デバイス
+---@return {name: string, connected: boolean, port: string}[]
+function HwApi.list() end
+
+---物理ハードウェア（Arduino / ESP32）
+---@type HwApi
+hw = nil
+
+-- ============================================================
+-- actions: キー割り当て（リマップ可能な入力。`.` で呼ぶ）
+--   bind に渡せるのは KEY_* だけ（PAD_* は読み込み時に捨てられる）。
+--   同じ (name, key) を何度 bind しても積み増さない（寄与は上書き）。
+--   hardware.json の "actions" で割り当てた物理チャンネルも同じ名前で効く。
+-- ============================================================
+
+---@class ActionsApi
+local ActionsApi = {}
+
+---name に key を割り当てる
+---@param name string アクション名
+---@param key integer KEY_*
+---@param x? number 寄与ベクトル（移動なら方向。省略時 (1,0,0)＝ボタン用）
+---@param y? number 省略時 0
+---@param z? number 省略時 0
+function ActionsApi.bind(name, key, x, y, z) end
+
+---押されているキーの寄与を合算して返す（移動ベクトル）
+---@param name string
+---@return number x
+---@return number y
+---@return number z
+function ActionsApi.get(name) end
+
+---いずれかのキーが押されているか
+---@param name string
+---@return boolean
+function ActionsApi.down(name) end
+
+---このフレームで押されたか
+---@param name string
+---@return boolean
+function ActionsApi.pressed(name) end
+
+---その名前の割り当てを消す
+---@param name string
+function ActionsApi.clear(name) end
+
+---割り当てを全部消す
+function ActionsApi.clearAll() end
+
+---その名前に割り当たっているキー数
+---@param name string
+---@return integer
+function ActionsApi.count(name) end
+
+---現在の割り当てを input_bindings.json へ保存する（プレイヤーのリマップ結果を残す。ゲームのビルドにも同梱される）
+function ActionsApi.save() end
+
+---@type ActionsApi
+actions = nil
+
+-- ============================================================
+-- save: セーブスロット（正: src/scripting/ScriptSaveBindings.cpp。`.` で呼ぶ）
+--   保存先は配布 = %LOCALAPPDATA%/<ゲーム名>/saves、エディタ = <プロジェクト>/.dx12/saves。
+--   スロットは 0 以上の整数か英数字と _ - だけの文字列（64 文字まで）。
+-- ============================================================
+
+---save.list / info / read が返すスロットの要約
+---@class SaveInfo
+---@field slot string
+---@field ok boolean status == "ok"
+---@field status "ok"|"missing"|"bad_json"
+---@field savedAt? string UTC の ISO 8601
+---@field savedAtLocal? string ローカル時刻（"YYYY-MM-DD HH:MM"）
+---@field savedAtUnix? integer
+---@field playTime? number 保存時のプレイ秒
+---@field scene? string 保存時のシーン
+---@field entities? integer 一緒に保存したエンティティ数
+---@field meta? any write の opts.meta（一覧に出す章・場所・レベルなど）
+---@field entitiesApplied? integer （read の戻りだけ）今のシーンへ戻したエンティティ数
+---@field entitiesMissing? string[] （read の戻りだけ）見つからず戻せなかったエンティティ（guid か名前）
+
+---save.write のオプション
+---@class SaveWriteOptions
+---@field entities? (Entity|string|integer)[] 状態を一緒に保存するエンティティ（Entity / 名前 / 数値 id）
+---@field meta? table 一覧に出す任意の情報
+
+---save.read のオプション
+---@class SaveReadOptions
+---@field applyEntities? boolean false でエンティティの状態を今のシーンへ戻さない（既定 true）
+---@field adoptPlayTime? boolean false でプレイ時間をセーブの値へ合わせない（既定 true）
+
+---@class SaveApi
+local SaveApi = {}
+
+---スロットへ保存する。data は Lua の値（テーブル可。関数などは飛ばされて警告ログ）
+---```lua
+---local ok, err = save.write(1, { hp = hp, pos = {x, y, z} }, { entities = { player }, meta = { chapter = 2 } })
+---```
+---@param slot integer|string
+---@param data any
+---@param opts? SaveWriteOptions
+---@return boolean ok
+---@return string|nil err 失敗の理由
+function SaveApi.write(slot, data, opts) end
+
+---スロットを読む。成功は `data, info`、失敗は `nil, err, info`（info.status で missing / bad_json を区別）
+---```lua
+---local data, info = save.read(1)
+---if not data then log("読めない:", info) end   -- 失敗時は 2 番目が err 文字列
+---```
+---@param slot integer|string
+---@param opts? SaveReadOptions
+---@return any data 失敗は nil
+---@return SaveInfo|string infoOrErr 成功は info、失敗は err 文字列
+---@return SaveInfo|nil failInfo 失敗のときだけ
+function SaveApi.read(slot, opts) end
+
+---全スロットの要約
+---@return SaveInfo[]
+function SaveApi.list() end
+
+---1 スロットの要約。無ければ nil
+---@param slot integer|string
+---@return SaveInfo|nil
+function SaveApi.info(slot) end
+
+---@param slot integer|string
+---@return boolean
+function SaveApi.exists(slot) end
+
+---スロットを消す
+---@param slot integer|string
+---@return boolean
+function SaveApi.delete(slot) end
+
+---プレイ時間（秒）
+---@return number
+function SaveApi.playTime() end
+
+---プレイ時間を base 秒から数え直す
+---@param base? number 既定 0
+function SaveApi.resetPlayTime(base) end
+
+---セーブ置き場のフォルダ（UTF-8）
+---@return string
+function SaveApi.dir() end
+
+---@type SaveApi
+save = nil
+
+-- ============================================================
+-- Sequence: シーケンサー（.dxseq）の再生（Play 中のゲームから。`.` で呼ぶ）
+--   assets/sequences/<name>.dxseq。既定の時計は実時間（time.setScale の影響を受けない）。
+--   終わると events に "<name>:done" が飛ぶ。
+-- ============================================================
+
+---Sequence.play のオプション
+---@class SequencePlayOptions
+---@field rate? number 速度（負 = 逆再生。既定 1）
+---@field loop? boolean|"loop"|"pingpong" 省略 = シーケンスの meta.loop（無ければ 1 回）
+---@field from? number 開始位置（秒）
+---@field clock? "real"|"game" 既定 "real"
+---@field restoreOnEnd? boolean 終了時にタイムスケールとカットの選択を戻す（既定 true）
+---@field delay? number 開始までの待ち（秒）
+
+---@class SequenceApi
+local SequenceApi = {}
+
+---再生開始。同じシーケンスが再生中なら頭から入れ替える
+---@param name string
+---@param opts? SequencePlayOptions
+---@return integer|nil id 失敗は nil
+---@return string|nil err
+function SequenceApi.play(name, opts) end
+
+---止める。書いた timeScale は元へ戻すが、エンティティの値は戻さない
+---@param name? string 省略か "*" で全部
+---@return boolean
+function SequenceApi.stop(name) end
+
+---@param name string
+---@return boolean
+function SequenceApi.pause(name) end
+
+---@param name string
+---@return boolean
+function SequenceApi.resume(name) end
+
+---再生位置を秒で移す（イベントは発火しない）
+---@param name string
+---@param sec number
+---@return boolean
+function SequenceApi.seek(name, sec) end
+
+---@param name string
+---@return boolean
+function SequenceApi.isPlaying(name) end
+
+---長さ（秒）
+---@param name string
+---@return number|nil duration 無ければ nil
+function SequenceApi.duration(name) end
+
+---再生位置（秒）
+---@param name string
+---@return number|nil time 再生中でなければ nil
+function SequenceApi.time(name) end
+
+---@type SequenceApi
+Sequence = nil
+
+-- ============================================================
+-- shader: カスタムシェーダーの自由枠を読み書きする（`.` で呼ぶ。ルート定数なので毎フレーム呼んでも安い）
+--   割り当てただけでは effect も p1..p4 も全部 0。各値の意味はシェーダー自身のヘッダコメントにある。
+-- ============================================================
+
+---shader.get の戻り値
+---@class ShaderParams
+---@field path string 割り当て済みの .hlsl（無ければ ""）
+---@field effect number
+---@field p1 number shaderParams.x
+---@field p2 number
+---@field p3 number
+---@field p4 number
+---@field b1 number shaderParamsB.x
+---@field b2 number
+---@field b3 number
+
+---shader.set に渡す項目（渡したものだけ書く）
+---@class ShaderParamsPatch
+---@field effect? number
+---@field p1? number
+---@field p2? number
+---@field p3? number
+---@field p4? number
+---@field b1? number
+---@field b2? number
+---@field b3? number
+---@field params? number[] {p1,p2,p3,p4} をまとめて
+---@field paramsB? number[] {b1,b2,b3} をまとめて
+
+---@class ShaderApi
+local ShaderApi = {}
+
+---@param target string|Entity エンティティ名か Entity（MeshRenderer を持つもの）
+---@return ShaderParams|nil params 対象に MeshRenderer が無ければ nil
+function ShaderApi.get(target) end
+
+---渡した項目だけ書く。カスタムシェーダー未割り当てだと値は保存されるが誰も読まない（1 度だけ警告）
+---```lua
+---shader.set("Sea", { effect = 0.4 })
+---```
+---@param target string|Entity
+---@param t ShaderParamsPatch
+---@return boolean ok 対象に MeshRenderer が無ければ false
+function ShaderApi.set(target, t) end
+
+---@type ShaderApi
+shader = nil
+
+-- ============================================================
+-- post / ssao / taa.v2: 設定を文字列キーで読み書きする（`.` で呼ぶ）
+--   項目名は MCP の get_post_process / set_post_process 等と同一。名前の一覧は names() が返す。
+--   Play 中に変えた値は Stop でシーンごと巻き戻る。Post.bloom = 0.8 のような糖衣は dx12e-prelude.lua 側。
+-- ============================================================
+
+---@class PostApi
+local PostApi = {}
+
+---1 項目を読む
+---@param name string
+---@return any value 不明名は nil
+function PostApi.get(name) end
+
+---1 項目を書く
+---@param name string
+---@param value any
+---@return boolean ok 不明名・型違いは false（警告ログ）
+function PostApi.set(name, value) end
+
+---まとめて設定する
+---```lua
+---post.setMany{ bloomOn = true, bloom = 0.8, vignetteOn = true }
+---```
+---@param t table<string, any>
+---@return integer applied 適用できた個数
+function PostApi.setMany(t) end
+
+---使える項目名の一覧（分からなくなったらこれを見る）
+---@return string[]
+function PostApi.names() end
+
+---ポストプロセス
+---@type PostApi
+post = nil
+
+---@class SsaoApi
+local SsaoApi = {}
+
+---@param name string enabled / radius / bias / intensity / power / sampleCount / blur など
+---@return any value 不明名は nil
+function SsaoApi.get(name) end
+
+---@param name string
+---@param value any
+---@return boolean ok
+function SsaoApi.set(name, value) end
+
+---@param t table<string, any>
+---@return integer applied
+function SsaoApi.setMany(t) end
+
+---@return string[]
+function SsaoApi.names() end
+
+---SSAO
+---@type SsaoApi
+ssao = nil
+
+---TAA v2（quality = 1 で compute の TAA v2 になる。値は範囲に丸められる）
+---@class TaaV2Api
+local TaaV2Api = {}
+
+---@param name string quality / disocclusionMode / reactiveEnabled / reactiveScale / reactiveThreshold / reactiveMax / disoccRelDepth / velFeedbackPx / stableGammaMin / stableFrames / mipBiasOffset / taauScale / rcasEnabled / rcasSharpness
+---@return any value 不明名は nil
+function TaaV2Api.get(name) end
+
+---@param name string
+---@param value number|boolean
+---@return boolean ok
+function TaaV2Api.set(name, value) end
+
+---@param t table<string, number|boolean>
+---@return integer applied
+function TaaV2Api.setMany(t) end
+
+---@return string[]
+function TaaV2Api.names() end
+
+---taa.v2 だけを持つ（TAA 本体の設定は MCP の get_taa / set_taa とエディタ）
+---@class TaaApi
+---@field v2 TaaV2Api
+---@type TaaApi
+taa = nil

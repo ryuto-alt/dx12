@@ -626,3 +626,257 @@ function Charge:ratio() end
 ---離した瞬間だけチャージ量(秒)を返す。それ以外は nil。
 ---@return number|nil
 function Charge:released() end
+
+-- ============================================================
+-- task / wait: コルーチンで「待てる」処理を書く（time.after のネスト地獄の代わり）
+-- ★wait / waitFrames / waitUntil は task.spawn の中（＝コルーチン内）からだけ呼べる。
+--   Play 開始でリセットされる。
+-- ============================================================
+
+---@class TaskApi
+task = {}
+
+---fn をコルーチンとして開始する。★最初の wait までは「その場で」走る（Unity の StartCoroutine と同じ）
+---```lua
+---task.spawn(function()
+---  door:open(); wait(1.5)
+---  waitUntil(function() return player.inRoom end)
+---end)
+---```
+---@param fn fun(...)
+---@param ... any fn へ渡す引数
+---@return integer id cancel 用
+function task.spawn(fn, ...) end
+
+---@param id integer
+function task.cancel(id) end
+
+---@param id integer
+---@return boolean
+function task.alive(id) end
+
+---動いているタスクの数
+---@return integer
+function task.count() end
+
+---全タスクを止める
+function task.cancelAll() end
+
+---sec 秒待つ（スケール済み dt。time.setScale(0) で止まる）。task.spawn の中でだけ
+---@param sec? number 省略 = 0（次の更新まで）
+function wait(sec) end
+
+---n フレーム待つ。task.spawn の中でだけ
+---@param n? integer 既定 1
+function waitFrames(n) end
+
+---pred() が真を返すまで毎フレーム待つ。task.spawn の中でだけ（pred のエラーは「まだ」扱い）
+---@param pred fun(): any
+function waitUntil(pred) end
+
+-- ============================================================
+-- Tween / Ease / Anim: 汎用プロパティ補間（Godot の tween_property 相当）
+-- 時間はスケール済み dt で進む（time.setScale(0) で止まる）。Play 開始で全部クリア。
+-- ============================================================
+
+---Tween の ease 名。未知の名前は警告ログのうえ outQuad になる
+---（scene:tweenUi の easing とは別の語彙。共通なのは "linear" だけ）
+---@alias EaseName
+---| "linear"
+---| "inQuad"
+---| "outQuad"
+---| "inOutQuad"
+---| "inCubic"
+---| "outCubic"
+---| "inOutSine"
+---| "outBack"
+---| "outBounce"
+
+---Tween のオプション
+---@class TweenOpts
+---@field ease? EaseName 既定 "outQuad"
+---@field delay? number 開始を遅らせる秒
+---@field loop? boolean|integer true = 無限、数値 = 総再生回数
+---@field pingpong? boolean 終点まで行ったら逆再生で戻る（loop と併用で往復し続ける）
+---@field onComplete? fun() 完了時に 1 回
+
+---イージング関数の表（t: 0..1 → 0..1）。`Ease.outQuad(0.5)` のように直接呼んでもよい
+---@class EaseTable
+---@field linear fun(t: number): number
+---@field inQuad fun(t: number): number
+---@field outQuad fun(t: number): number
+---@field inOutQuad fun(t: number): number
+---@field inCubic fun(t: number): number
+---@field outCubic fun(t: number): number
+---@field inOutSine fun(t: number): number
+---@field outBack fun(t: number): number
+---@field outBounce fun(t: number): number
+Ease = {}
+
+---Tween の管理表（走っている補間の一覧は内部用）
+---@class AnimApi
+Anim = {}
+
+---走っている Tween を全部止める
+function Anim.clear() end
+
+---target[prop] を to まで duration 秒かけて動かす。数値と 3 要素（色 / ベクトル）の両方を補間する。
+---target は Lua テーブルでも usertype（Light / Transform / Post）でも可。
+---★self.transform を直接 tween するときは、対象エンティティが補間中に消えないこと（生ポインタを掴むため）
+---```lua
+---Tween(light, "intensity", 0, 1.5, { ease = "inOutSine" })
+---Tween(light, "color", { 1, 0.2, 0.2 }, 0.5)
+---```
+---@param target table|userdata
+---@param prop string
+---@param to number|Vec3|number[]|{x:number,y:number,z:number} 3 要素は Vec3 / {r,g,b} / {x=,y=,z=}。現在値が数値なら数値
+---@param duration? number 秒（既定 0.3）
+---@param opts? TweenOpts
+---@return integer|nil id target か prop が nil なら nil
+function Tween(target, prop, to, duration, opts) end
+
+---個別に止める
+---@param id integer|nil
+function stopTween(id) end
+
+-- ============================================================
+-- Flicker: Quake 由来の lightstyle 文字列で明滅させる
+-- 1 文字 = 1/10 秒（hz で変更可）。'a'=消灯 / 'm'=等倍 / 'z'≒2.08 倍。
+-- ============================================================
+
+---Flicker の style に名前で渡せるプリセット（値が lightstyle 文字列）
+---@class LightStyles
+---@field normal string
+---@field candle string
+---@field fluorescent string
+---@field broken string
+---@field pulse string
+---@field storm string
+---@field strobe string
+---@field slowStrobe string
+---@field gentle string
+LIGHT_STYLES = {}
+
+---ライトを明滅させる。1 ライトにつき 1 つ（掛け直しは上書き、基準の明るさは保持）
+---```lua
+---Flicker(findLight("Candle"), "candle")
+---```
+---@param light Light
+---@param style? string LIGHT_STYLES のプリセット名か生の lightstyle 文字列（既定 "candle"）
+---@param hz? number 1 秒あたりの文字数（既定 10）
+---@return Light|nil light 無効なライトなら nil
+function Flicker(light, style, hz) end
+
+---明滅を止めて元の明るさへ戻す
+---@param light Light|nil
+function stopFlicker(light) end
+
+-- ============================================================
+-- Lighting: 時間帯と定番のライティング演出
+-- 太陽（最初の DirectionalLight）と post を叩くだけ。作風はノブ（テーブルの値）を書き換えて変える。
+-- ============================================================
+
+---@class LightingApi
+---@field dayColor number[] {r,g,b}（昼の太陽色）
+---@field duskColor number[] {r,g,b}（日の出・日の入りの色）
+---@field nightColor number[] {r,g,b}（夜の月明かり色）
+---@field dayIntensity number 昼の太陽の強さ（既定 3.0）
+---@field nightIntensity number 夜の強さ（既定 0.35）
+---@field dayAmbient number 昼の環境光（既定 0.30）
+---@field nightAmbient number 夜の環境光（既定 0.05）
+---@field duskAmbient number 地平線での環境光（既定 0.12。昼夜の切替で絵が飛ばないよう揃えてある）
+Lighting = {}
+
+---時刻から太陽の状態を計算するだけ（反映はしない。カーブを自前で使いたいとき）
+---@param hour? number 0..24（既定 12）
+---@return number dx 向き
+---@return number dy
+---@return number dz
+---@return number r 色
+---@return number g
+---@return number b
+---@return number intensity
+---@return number ambient
+function Lighting.sample(hour) end
+
+---scene:sun() の別名
+---@return Light|nil
+function Lighting.sun() end
+
+---現在の時刻（setTimeOfDay を呼ぶまでは 12）
+---@return number
+function Lighting.timeOfDay() end
+
+---時刻（0..24）を即反映する（太陽の向き / 色 / 強度 / 環境光）。太陽が無いシーンでは時刻だけ覚える
+---@param hour? number
+---@return Light|nil sun
+function Lighting.setTimeOfDay(hour) end
+
+---時刻を補間する（中身は Tween）
+---@param hour number
+---@param duration? number 秒（既定 3.0）
+---@param opts? {ease?: EaseName, delay?: number, onComplete?: fun(), forward?: boolean} forward=true で必ず前進（既定は最短方向）
+---@return integer|nil id
+function Lighting.tweenTimeOfDay(hour, duration, opts) end
+
+---雷の閃光（太陽を一瞬だけ白く強くして戻す。既定は 2 連フラッシュ）
+---@param opts? {power?: number, color?: number[], times?: integer, gap?: number, dur?: number} power 既定 6 / color 既定 {0.85,0.9,1} / times 既定 2 / gap 既定 0.09 / dur 既定 0.06
+function Lighting.lightningFlash(opts) end
+
+---露出を落として暗転する（全ライトを触らないので確実で安い）
+---@param sec? number 既定 1.0
+---@param onDone? fun()
+---@return integer|nil id
+function Lighting.fadeToBlack(sec, onDone) end
+
+---暗転から復帰する（露出 0 → 1）
+---@param sec? number 既定 1.0
+---@param onDone? fun()
+---@return integer|nil id
+function Lighting.fadeFromBlack(sec, onDone) end
+
+---ライトを min..max で往復させる（呼吸 / 鼓動 / 魔法陣）
+---@param light Light
+---@param hz? number 往復の回数/秒（既定 1）
+---@param min? number 既定 0.4
+---@param max? number 既定 現在の強さ（0 以下なら 2.0）
+---@return integer|nil id
+function Lighting.pulse(light, hz, min, max) end
+
+---色をなめらかに変える
+---@param light Light
+---@param r number
+---@param g number
+---@param b number
+---@param dur? number 既定 0.5
+---@param opts? {ease?: EaseName, onComplete?: fun()}
+---@return integer|nil id
+function Lighting.tweenColor(light, r, g, b, dur, opts) end
+
+---明るさをなめらかに変える
+---@param light Light
+---@param v number
+---@param dur? number 既定 0.5
+---@param opts? {ease?: EaseName, onComplete?: fun()}
+---@return integer|nil id
+function Lighting.tweenIntensity(light, v, dur, opts) end
+
+---名前 / Entity / self からライトを引く近道
+---@param x string|Entity|ScriptSelf
+---@return Light|nil light 無ければ nil
+function findLight(x) end
+
+-- ============================================================
+-- Post / Ssao: post / ssao の糖衣（`Post.bloom = 0.8` のように書ける。Tween の対象にもできる）
+-- 項目名は post.names() / ssao.names() で一覧できる
+-- ============================================================
+
+---読むと post.get(k)、書くと post.set(k, v)
+---@class PostProxy
+---@field [string] any
+Post = {}
+
+---読むと ssao.get(k)、書くと ssao.set(k, v)
+---@class SsaoProxy
+---@field [string] any
+Ssao = {}
