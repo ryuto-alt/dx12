@@ -597,7 +597,7 @@ void Test_ReviewFixes(const std::string& dir, const std::string& base)
 
     // --- 日本語のパスを \343\203... にしない（core.quotepath=false）---
     {
-        WriteText(P(dir) / "日本語ファイル.txt", "j\n");
+        WriteText(P(dir) / P("日本語ファイル.txt"), "j\n");   // narrow リテラルを fs::path に渡すと ACP 解釈になるので UTF-8 から変換する
         const GitResult ls = G(dir, { "ls-files", "--others", "--exclude-standard" });
         CHECK(ls.out.find("日本語ファイル.txt") != std::string::npos);
         CHECK(GitIntegration::CommitAll(dir, "日本語のパス").ok());

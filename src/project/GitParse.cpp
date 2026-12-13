@@ -451,7 +451,10 @@ std::string LfsPatternForFile(std::string_view relPath)
         for (char& c : p) if (c == '\\') c = '/';
         return EscapeGitattributesPattern("/" + p);
     }
-    return EscapeGitattributesPattern("*" + std::string(file.substr(dot)));
+    // 先頭の * はワイルドカードとして残し、拡張子の部分だけエスケープする（空白を含むときは全体を引用符で囲む）
+    const std::string ext = EscapeGitattributesPattern(std::string(file.substr(dot)));
+    if (!ext.empty() && ext.front() == '"') return "\"*" + ext.substr(1);
+    return "*" + ext;
 }
 
 std::vector<GitBranchRef> ParseBranchRefs(std::string_view out)
