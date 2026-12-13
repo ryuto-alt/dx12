@@ -4,6 +4,7 @@
 #include "network/EnetTransport.h"
 #include "network/Interest.h"
 #include "network/NetBuffer.h"
+#include "core/AssetRelPath.h"
 #include "core/Logger.h"
 #include "ecs/Components.h"
 #include "physics/PhysicsSystem.h"   // 予測リコンシリエーションのリプレイ専用(フェーズ⑦b)
@@ -333,6 +334,19 @@ void NetworkSystem::HandleWelcome(const std::vector<u8>& body)
         NetReader r(body);
         m_localClientId = r.ReadU16();
         std::string scenePath = r.ReadString();
+        // ★ホストが送るパスは信用しない（".." や絶対パスで assets の外のファイルを読ませられる）。
+        //   空は「ロード不要」の意味なので通す。拒否したらこのメッセージは無視する。
+        if (!scenePath.empty())
+        {
+            std::string norm;
+            const AssetRelPathError pe = ValidateAssetRelPath(scenePath, &norm, /*strict*/ false);
+            if (pe != AssetRelPathError::None)
+            {
+                Logger::Warn("NetworkSystem: Welcome のシーンパスが不正なので無視しました（{}）", AssetRelPathErrorText(pe));
+                return;
+            }
+            scenePath = std::move(norm);
+        }
         Logger::Info("NetworkSystem: received Welcome (clientId={}, scene={})", m_localClientId, scenePath);
 
         // ★シーンのロードが要るなら、**ロード完了まで SceneReady を送らない**。
@@ -423,6 +437,14 @@ void NetworkSystem::HandleSpawn(const std::vector<u8>& body)
         sp.owner      = r.ReadU16();
         sp.prefabPath = r.ReadString();
         sp.x = r.ReadF32(); sp.y = r.ReadF32(); sp.z = r.ReadF32();
+        std::string norm;
+        const AssetRelPathError pe = ValidateAssetRelPath(sp.prefabPath, &norm, /*strict*/ false);
+        if (pe != AssetRelPathError::None)
+        {
+            Logger::Warn("NetworkSystem: Spawn のプレハブパスが不正なので無視しました（{}）", AssetRelPathErrorText(pe));
+            return;
+        }
+        sp.prefabPath = std::move(norm);
         m_pendingSpawns.push_back(std::move(sp));
     }
     catch (const NetReadError&)

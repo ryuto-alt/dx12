@@ -66,6 +66,16 @@ else()
 endif()
 add_test(NAME NetBufferTests COMMAND NetBufferTests)
 
+# assets 相対パスの検査（core/AssetRelPath.h。MCP / ネットワーク / Lua fs 共通）
+add_executable(AssetRelPathTests asset_rel_path_test.cpp)
+target_include_directories(AssetRelPathTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(AssetRelPathTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(AssetRelPathTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME AssetRelPathTests COMMAND AssetRelPathTests)
+
 # 知覚層（dx12_perceive）の集計ロジック（renderer/PerceptionStats.{h,cpp}）。
 # ID 画素と表示色の配列 → エンティティごとの占有率・周囲との輝度比・遮蔽・灯りの向き。
 # GPU も DirectXMath も使わない純関数なので、依存ゼロのスタンドアロン構成でも回る。
