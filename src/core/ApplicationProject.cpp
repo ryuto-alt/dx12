@@ -98,6 +98,12 @@ void Application::BeginProjectLoad(const ProjectInfo& info, bool isNew)
     // 走らせたままだと存在しないパスを掴んだまま無駄に回り続ける。
     if (m_assetPrewarmer) m_assetPrewarmer->Stop();
 
+    // ツール窓（VFX / UI アニメ / スプライトシート）は前のプロジェクトのファイルのパスを持っている。
+    // 持ったまま保存すると前のプロジェクトのフォルダへ書いてしまうので、初期状態へ戻す。
+    // 未保存の編集は、人が確認で答えた経路（Project 窓の切り替え）は呼び出し側が先に捨てている。
+    // ここへ来るその他（MCP の open_project・ランチャー）では編集を消さず、パスだけ外す。
+    ResetToolDocsForProjectChange(/*discardContent=*/false);
+
     m_loadInfo            = info;
     m_loadIsNew           = isNew;
     m_loading             = true;
@@ -142,7 +148,9 @@ void Application::BeginProjectLoad(const ProjectInfo& info, bool isNew)
             Project::CreateDefaultStructure(copy);
             std::string projPath =
                 (std::filesystem::path(copy.rootDir) / (copy.name + ".dx12proj")).string();
-            Project::Save(copy, projPath);
+            std::error_code projEc;
+            if (!std::filesystem::exists(projPath, projEc))   // 既存の .dx12proj は上書きしない
+                Project::Save(copy, projPath);
             ProjectManager::AddToRecents(copy);
             m_loadThreadDone = true;
         });
@@ -1272,6 +1280,13 @@ void Application::SaveCurrentProject()
 {
     namespace fs = std::filesystem;
 
+    // Play 中のシーンは実行の状態（Stop で巻き戻る）。そのまま書くと Play で変わった状態がシーンに残る。
+    if (m_engineMode != EngineMode::Editor)
+    {
+        m_editorCtx->Notify(ui::ToastKind::Warn, "Play を止めてから保存してください");
+        return;
+    }
+
     // 現在シーンを保存
     if (!m_editorCtx->currentScenePath.empty())
     {
@@ -1291,7 +1306,7 @@ void Application::SaveCurrentProject()
     // .dx12proj を保存（プロジェクトを開いている場合のみ）
     if (!m_projectInfo.rootDir.empty())
     {
-        m_projectInfo.defaultScene    = m_currentSceneRel.empty() ? m_projectInfo.defaultScene : m_currentSceneRel;
+        // 起動シーン（defaultScene）は書き換えない。変えるのは Project 窓の「このシーンを起動シーンにする」だけ。
         m_projectInfo.lastOpenedScene = m_currentSceneRel;
         std::string projPath = (fs::path(m_projectInfo.rootDir) / (m_projectInfo.name + ".dx12proj")).string();
         Project::Save(m_projectInfo, projPath);
@@ -1324,19 +1339,80 @@ void Application::RenderProjectWindow()
     if (ImGui::Button("プロジェクトを保存", ImVec2(-1, ui::Px(30.0f))))
         SaveCurrentProject();
 
+    if (!m_projectInfo.rootDir.empty())
+    {
+        const bool isStart = !m_currentSceneRel.empty() && m_currentSceneRel == m_projectInfo.defaultScene;
+        const bool canSet  = m_engineMode == EngineMode::Editor && !m_currentSceneRel.empty() && !isStart
+                          && !m_editorCtx->currentScenePath.empty();
+        ImGui::TextDisabled("起動シーン: %s", m_projectInfo.defaultScene.c_str());
+        ImGui::BeginDisabled(!canSet);
+        if (ImGui::Button("このシーンを起動シーンにする", ImVec2(-1, 0)))
+        {
+            m_projectInfo.defaultScene = m_currentSceneRel;
+            const std::string projPath =
+                (std::filesystem::path(m_projectInfo.rootDir) / (m_projectInfo.name + ".dx12proj")).string();
+            if (Project::Save(m_projectInfo, projPath))
+                m_editorCtx->Notify(ui::ToastKind::Success, "起動シーンを変更しました");
+            else
+                m_editorCtx->Notify(ui::ToastKind::Error, "起動シーンを保存できませんでした");
+        }
+        ImGui::EndDisabled();
+    }
+
+    // 切り替えを始めてよいか。Play 中はシーンが実行の状態なので、保存・破棄の前に Play を止めてもらう（拒否する）。
+    // ほかの確認（未保存のモーダルなど）に答えている最中も始めない（確認モーダルは 1 つしか出せない）。
+    auto canStartSwitch = [this]() -> bool
+    {
+        if (m_engineMode != EngineMode::Editor)
+        {
+            m_editorCtx->Notify(ui::ToastKind::Warn, "Play を止めてから切り替えてください");
+            return false;
+        }
+        if (HumanDiscardRequestPending())
+        {
+            m_editorCtx->Notify(ui::ToastKind::Info, "ほかの確認に答えてから選んでください");
+            return false;
+        }
+        return true;
+    };
+
     icon(ICON_FILE_PLUS, 22);
     if (ImGui::Button("新規プロジェクト...", ImVec2(-1, 0)))
     {
         ProjectInfo created;
-        if (ProjectManager::NewProjectDialog(created, m_window->GetHwnd()))
-            BeginProjectLoad(created, /*isNew=*/true);
+        if (canStartSwitch() && ProjectManager::NewProjectDialog(created, m_window->GetHwnd()))
+        {
+            // ランチャーの作成フォームと同じ検証（空でないフォルダ・既存のプロジェクトは断る）。
+            // 通すと CreateDefaultStructure が main.json / game.lua などを上書きしてしまう。
+            const auto v = launcher::ValidatePickedNewProjectFolder(created.rootDir, launcher::RealFs());
+            if (v.HasError())
+            {
+                for (const auto& is : v.Sorted())
+                    if (is.sev == launcher::Severity::Error)
+                    {
+                        m_editorCtx->Notify(ui::ToastKind::Error, is.message, 8.0f);
+                        break;
+                    }
+            }
+            else
+            {
+                created.templateId    = "empty";
+                created.engineVersion = kEngineVersion;
+                m_pendingProjectSwitch = {true, true, created};
+                m_editorCtx->pendingDiscard = {EditorContext::DiscardReason::Launcher, EditOrigin::Human, vinput::Enabled()};
+            }
+        }
     }
     icon(ICON_FOLDER_OPEN, 22);
     if (ImGui::Button("プロジェクトを開く...", ImVec2(-1, 0)))
     {
         ProjectInfo opened;
-        if (ProjectManager::OpenProjectDialog(opened, m_window->GetHwnd()))
-            BeginProjectLoad(opened, /*isNew=*/false);
+        if (canStartSwitch() && ProjectManager::OpenProjectDialog(opened, m_window->GetHwnd()))
+        {
+            // 未保存のシーンがあれば、切り替える前に確認する（フレーム境界で ConfirmDiscardScene を通す）。
+            m_pendingProjectSwitch = {true, false, opened};
+            m_editorCtx->pendingDiscard = {EditorContext::DiscardReason::Launcher, EditOrigin::Human, vinput::Enabled()};
+        }
     }
     icon(ICON_CHEVRON_LEFT, 22);
     if (ImGui::Button("ランチャーに戻る", ImVec2(-1, 0)))

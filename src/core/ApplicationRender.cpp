@@ -53,6 +53,7 @@
 #include "graphics/GpuTimer.h"
 #include "graphics/GpuMarker.h"
 #include "renderer/StageReadOnlyDsv.h"
+#include "project/LauncherLogic.h"   // launcher::SwitchAbortReason（Project 窓の切り替えを実行の直前に見直す）
 
 
 namespace
@@ -3175,7 +3176,10 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         m_editorCtx->autosaveChoice       = EditorContext::AutosaveChoice::None;
         m_editorCtx->showAutosaveRecovery = false;
 
-        const std::string dir = AutosaveDir();
+        // 復旧を聞いた退避（本体か世代フォルダ）。聞いた場所が分からなければ本体。
+        const std::string topDir = AutosaveDir();
+        const std::string dir    = m_autosaveRecoverDir.empty() ? topDir : m_autosaveRecoverDir;
+        m_autosaveRecoverDir.clear();
         if (choice == EditorContext::AutosaveChoice::Restore)
         {
             // 本体ではなくオートセーブを読み込む。読み終わったら FinishSceneLoad が
@@ -3187,12 +3191,8 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         else
         {
             // 破棄。消しておかないと次回起動でも同じことを聞き続ける。
-            std::error_code ec;
-            std::filesystem::remove(autosave::ScenePath(dir), ec);
-            std::filesystem::remove(autosave::MetaPath(dir),  ec);
-            std::filesystem::remove(autosave::NavPath(dir),   ec);
-            saferm::RemoveAll(autosave::PartsPath(dir), ec);
-            Logger::Info("自動保存を破棄しました");
+            autosave::DiscardSlotDir(dir, topDir);   // 世代フォルダならフォルダごと（topDir の外は触らない）
+            Logger::Info("自動保存を破棄しました: {}", dir);
         }
     }
 
@@ -4335,15 +4335,63 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         // ランチャーへ戻ると EditorLayer も TerrainPanel も呼ばれなくなる＝確認モーダルを
         // 出す場所が無くなる。だから m_showLauncher を立てる「前」に必ず聞く。
         bool cancelled = false;
-        if (ConfirmDiscardScene(cancelled))
+        // ツール窓の未保存の編集も確認に含める（ランチャーへ戻ると窓は開き直せない / 次のプロジェクトでパスが食い違う）。
+        if (ConfirmDiscardScene(cancelled, /*includeTools=*/true))
         {
             m_editorCtx->pendingCloseProject = false;
+            ResetToolDocsForProjectChange(/*discardContent=*/true);   // 答えが出た（保存 / 破棄 / 未保存なし）。前のプロジェクトのパスを残さない
             RequestProjectThumbnail(/*force*/ true);   // 閉じる直前の絵をカードに残す（撮るのは次の Update）
             m_showLauncher = true;
         }
         else if (cancelled)
         {
             m_editorCtx->pendingCloseProject = false;
+        }
+    }
+
+    // Project 窓から選んだ別プロジェクトへの切り替え。未保存のシーンは捨てる前に必ず確認する
+    // （BeginProjectLoad は今のシーンを破棄して読み込み画面へ移る）。モーダル表示中は次フレームへ持ち越す。
+    if (m_pendingProjectSwitch.active)
+    {
+        // 確認を待つ間に状況が変わることがある（MCP が読み込みを始めた・Play が始まった・ビルドが始まった）。
+        // BeginProjectLoad は今のシーンを破棄して読み込み画面へ移るので、確認に答えさせる前にも、実行の直前にも
+        // 見直す。満たさなければ、保存も破棄もさせずに切り替えごと取りやめる（二重の読み込みで読み込みが取りこぼされない）。
+        launcher::SwitchState swState;
+        swState.editorMode      = m_engineMode == EngineMode::Editor;
+        swState.loading         = m_loading;
+        swState.sceneLoadJob    = static_cast<bool>(m_sceneLoadJob);
+        swState.mcpLoadReply    = m_mcpLoadReply.client != 0;
+        swState.pendingLoadPath = !m_editorCtx->pendingLoadPath.empty();
+        swState.buildRunning    = IsBuildRunning();
+        const char* abortWhy = launcher::SwitchAbortReason(swState);
+        if (abortWhy)
+        {
+            m_pendingProjectSwitch = {};
+            // この切り替えのために開いていた確認モーダルがあれば閉じる（ほかの要求が使っているときは触らない）。
+            if (m_editorCtx->showUnsavedConfirm && !m_editorCtx->pendingCloseProject && m_editorCtx->pendingLoadPath.empty())
+            {
+                m_editorCtx->showUnsavedConfirm = false;
+                m_editorCtx->unsavedChoice      = EditorContext::UnsavedChoice::None;
+                m_editorCtx->pendingDiscard     = {};
+            }
+            Logger::Warn("プロジェクトの切り替えを取りやめました（{}）", abortWhy);
+            m_editorCtx->Notify(ui::ToastKind::Warn, std::string("プロジェクトの切り替えを取りやめました（") + abortWhy + "）", 8.0f);
+        }
+        else
+        {
+            bool cancelled = false;
+            // ツール窓の未保存の編集も確認に含める。
+            if (ConfirmDiscardScene(cancelled, /*includeTools=*/true))
+            {
+                const PendingProjectSwitch sw = std::move(m_pendingProjectSwitch);
+                m_pendingProjectSwitch = {};
+                ResetToolDocsForProjectChange(/*discardContent=*/true);   // 答えが出た。前のプロジェクトのパスを残さない
+                BeginProjectLoad(sw.info, sw.isNew);
+            }
+            else if (cancelled)
+            {
+                m_pendingProjectSwitch = {};
+            }
         }
     }
 

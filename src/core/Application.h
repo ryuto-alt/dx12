@@ -889,7 +889,22 @@ private:
     //   true  … 進んでよい（未保存でない、またはユーザーが「保存」「破棄」を選んだ）
     //   false … まだ進めない。モーダル表示中なので pending フラグを保持したまま次フレームへ。
     //           ただし outCancelled=true のときはユーザーが取り消したので pending を消すこと。
-    bool ConfirmDiscardScene(bool& outCancelled);
+    //   includeTools=true … ツール窓（VFX / UI アニメ / スプライトシート）の未保存の編集も確認に含める
+    //                       （終了・プロジェクトを閉じる・プロジェクトの切り替えのとき。シーンを開く / 新規では不要）。
+    //                       AI（MCP）セッション中は、実入力の人が閉じる / 切り替えるときだけ含める（AI はモーダルを押せない）。
+    bool ConfirmDiscardScene(bool& outCancelled, bool includeTools = false);
+
+    // ── ツール窓の未保存の編集（終了・プロジェクトの切り替えで失わないための入口）──
+    // 未保存のツール窓の「窓名（ファイル名）」の一覧。無ければ空。窓が閉じていても、一度でも開いて触ったものは対象。
+    std::vector<std::string> CollectUnsavedToolDocs() const;
+    // 未保存のツール窓を、開いているファイルへ上書き保存する。名前を付けて保存が要るもの・書けないものがあれば false（理由を why へ）。
+    bool SaveUnsavedToolDocs(std::string* why);
+    // プロジェクトが切り替わる / 閉じるときに、各ツール窓を初期状態（前のプロジェクトのパスを持たない状態）へ戻す。
+    // discardContent=false は未保存の編集を残す（人が答えていない切り替え = MCP の open_project 用）。
+    void ResetToolDocsForProjectChange(bool discardContent);
+    // 人の確認（未保存モーダル・復旧モーダル・Project 窓からの切り替え・プロジェクトを閉じる）の最中か。
+    // MCP の open_project はこの間は割り込まない。
+    bool HumanDiscardRequestPending() const;
 
     // ── オートセーブ ──
     // 定期的に assets/scenes/.autosave/ へ現在シーンを書く。通常の保存とは別物なので
@@ -1604,6 +1619,16 @@ private:
     f32                m_loadSpinTime      = 0.0f;
     std::string        m_loadStatus;
     ProjectInfo        m_loadInfo;
+
+    // Project 窓の「新規プロジェクト...」「プロジェクトを開く...」で選んだ切り替え先。
+    // 未保存のシーンがあれば ConfirmDiscardScene を通してから BeginProjectLoad する（フレーム境界で消化）。
+    struct PendingProjectSwitch
+    {
+        bool        active = false;
+        bool        isNew  = false;
+        ProjectInfo info;
+    };
+    PendingProjectSwitch m_pendingProjectSwitch;
 
     // ---- 段階的シーンロード ----
     struct SceneLoadJob
@@ -2376,6 +2401,8 @@ private:
     // 復旧を選んだとき、ロード後に currentScenePath をこの本来のパスへ戻す
     // （戻さないと次の Ctrl+S がオートセーブファイルを上書きしてしまう）。
     std::string m_autosaveRestoreTarget;
+    // 復旧を聞いている退避の場所（末尾 '/' 付き。AutosaveDir() 本体か、その下の世代フォルダ）。空 = 本体。
+    std::string m_autosaveRecoverDir;
 
     // フレームレートリミッター（VSync OFF 時のみ有効。0=無制限。オプション画面から変更可能）
     // 自動インスタンシングの ON/OFF。settings.json の "render_instancing"(0/1) で切替。

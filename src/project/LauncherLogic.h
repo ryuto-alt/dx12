@@ -475,6 +475,26 @@ inline Validation ValidateLocation(const std::string& rawParent, const std::stri
     return v;
 }
 
+// Project 窓の「新規プロジェクト...」でフォルダ選択ダイアログから返ったフォルダ（= プロジェクトのルートそのもの）を検証する。
+// ランチャーの作成フォームと同じ ValidateLocation を、親フォルダ + フォルダ名に分けて掛ける
+// （空でないフォルダは target.exists_nonempty、既存のプロジェクトは target.already_project で拒否）。
+// ドライブ直下のようにフォルダ名が取れない場合は folder.no_name。
+inline Validation ValidatePickedNewProjectFolder(const std::string& pickedFolder, const FsProbe& fs)
+{
+    std::string p = Trim(pickedFolder);
+    while (p.size() > 3 && (p.back() == '\\' || p.back() == '/')) p.pop_back();
+    const size_t k = p.find_last_of("/\\");
+    if (p.empty() || k == std::string::npos || k + 1 >= p.size() || (k == 2 && p.size() == 3))
+    {
+        Validation v;
+        v.Add(Severity::Error, "folder.no_name", "プロジェクトのフォルダを選んでください（ドライブ直下は使えません）");
+        return v;
+    }
+    std::string parent = p.substr(0, k);
+    if (parent.size() == 2 && parent[1] == ':') parent += "\\";   // "C:" → "C:\"
+    return ValidateLocation(parent, p.substr(k + 1), fs, /*forClone=*/false);
+}
+
 // 最近のプロジェクトとの重複（同名で別の場所）。
 struct RecentRecord
 {
@@ -881,6 +901,26 @@ inline const std::vector<TemplateDef>& Templates()
 inline const TemplateDef* FindTemplate(const std::string& id)
 {
     for (const auto& t : Templates()) if (id == t.id) return &t;
+    return nullptr;
+}
+
+// ---- Project 窓からの切り替えを、実行の直前に取りやめるか ----
+// 確認（未保存のモーダル）を待つ間に状況が変わることがある。BeginProjectLoad は今のシーンを破棄して読み込み画面へ移るので、
+// 次のどれかに当てはまるなら保存も破棄もさせずに切り替えごと取りやめる。戻り値は標準語の理由（進んでよければ nullptr）。
+struct SwitchState
+{
+    bool editorMode      = true;    // Play / Pause ではなく Editor
+    bool loading         = false;   // プロジェクトを読み込み中
+    bool sceneLoadJob    = false;   // シーンの段階ロード中
+    bool mcpLoadReply    = false;   // MCP の読み込みの応答待ち
+    bool pendingLoadPath = false;   // シーンを開く要求が積まれている
+    bool buildRunning    = false;   // ゲームのビルド中
+};
+inline const char* SwitchAbortReason(const SwitchState& s)
+{
+    if (!s.editorMode)                                           return "Play 中になったため";
+    if (s.loading || s.sceneLoadJob || s.mcpLoadReply || s.pendingLoadPath) return "別の読み込みが始まったため";
+    if (s.buildRunning)                                          return "ゲームのビルド中のため";
     return nullptr;
 }
 

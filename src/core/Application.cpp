@@ -3353,17 +3353,57 @@ bool Application::WriteAutosave()
     const std::string dir = AutosaveDir();
     fs::create_directories(dir, ec);
 
-    // ★通常の保存とは別物なので MarkSceneClean は呼ばない。
-    //   ここで未保存フラグを落とすと「保存した」と誤認させ、確認ダイアログが出なくなる。
-    if (!SceneSerializer::Save(*m_scene, autosave::ScenePath(dir), PathResolver::AssetsDir()))
+    // Play 中のシーンは実行の状態（Stop で消える変更を含む）。書くのは Play 開始時のスナップショット。
+    // スナップショットが無ければ書かない（ProtectHumanEdits の playing 分岐と同じ方針）。
+    const bool playing = m_engineMode != EngineMode::Editor;
+    if (playing && m_playSceneJson.empty()) return false;
+    const std::string originPath = (playing && !m_playScenePathSnapshot.empty()) ? m_playScenePathSnapshot
+                                                                                  : m_editorCtx->currentScenePath;
+
+    // 別のシーンの未復旧の退避が残っていたら、上書きせず世代へ退避してから書く（スロットは 1 つしか無いため）。
+    if (autosave::NeedsRotate(dir, originPath))
     {
-        Logger::Warn("オートセーブに失敗しました: {}", autosave::ScenePath(dir));
-        return false;
+        std::string stamp = "00000000-000000";
+        {
+            const std::time_t t = std::time(nullptr);
+            std::tm tmv{};
+            char buf[32];
+            if (localtime_s(&tmv, &t) == 0 && std::strftime(buf, sizeof(buf), "%Y%m%d-%H%M%S", &tmv) > 0) stamp = buf;
+        }
+        const std::string kept = autosave::RotateSlot(dir, stamp);
+        if (kept.empty())
+        {
+            // 退避できないのに上書きすると、別のシーンの未保存作業が消える。書かない。
+            Logger::Error("別のシーンのオートセーブを退避できなかったので、今回は書きません: {}", dir);
+            return false;
+        }
+        Logger::Warn("別のシーンの未復旧のオートセーブを退避しました: {}", kept);
+        // 古い世代は 10 個まで。消すときは何を消したかをログに残す（復旧候補が黙って消えないように）。
+        for (const std::string& gone : autosave::PruneArchives(dir, 10))
+            Logger::Warn("古い退避の世代を削除しました（上限 10 個）: {}", gone);
+        m_editorCtx->Notify(ui::ToastKind::Warn, "別のシーンの自動保存を退避しました（assets/scenes/.autosave/ の日時のフォルダ）", 8.0f);
     }
 
-    // どのシーンの退避かを残す。復旧側はこれを見て本体のパスへ書き戻す。
+    // meta と scene の片方だけが残らないよう、meta（原子的に書く）→ scene の順に書く。
+    // どの時点で止まっても、meta だけの状態は復旧の対象外（scene.json が無い）で、scene がある状態には必ず meta がある。
+    // ★通常の保存とは別物なので MarkSceneClean は呼ばない。
+    //   ここで未保存フラグを落とすと「保存した」と誤認させ、確認ダイアログが出なくなる。
+    // Play 中は、書く内容（Play 開始時のスナップショット）を先に一時ファイルへ書いて成功を確かめる。
+    // 前の退避のナビメッシュ・分割セルを消すのも、scene.json を置き換えるのも、その後。
+    // 書けなかったときに、前の退避が nav / parts だけ消えた壊れた状態にならないようにする。
+    const std::string sceneNewPath = autosave::ScenePath(dir) + ".new";
+    if (playing)
+    {
+        if (!atomicfile::WriteFile(atomicfile::PathFromUtf8(sceneNewPath), m_playSceneJson).ok)
+        {
+            Logger::Warn("オートセーブ（Play 開始時の状態）を一時ファイルへ書けませんでした: {}", sceneNewPath);
+            fs::remove(atomicfile::PathFromUtf8(sceneNewPath), ec);
+            return false;
+        }
+    }
+
     nlohmann::json meta{
-        {"originPath", m_editorCtx->currentScenePath},
+        {"originPath", originPath},
         {"engineVersion", std::string(kEngineVersion)},
         // AI セッション中の退避には印を付ける。復旧の確認モーダルも AI は押せないので、
         // 次回起動時はこれを見て黙って捨てる（CheckAutosaveRecovery）。
@@ -3373,8 +3413,33 @@ bool Application::WriteAutosave()
                 std::chrono::system_clock::now().time_since_epoch()).count())},
     };
     if (!atomicfile::WriteJson(atomicfile::PathFromUtf8(autosave::MetaPath(dir)), meta, 2).ok)
+    {
         Logger::Warn("オートセーブの記録（meta.json）を書けませんでした: {}", autosave::MetaPath(dir));
-    Logger::Info("オートセーブしました: {}", autosave::ScenePath(dir));
+        if (playing) fs::remove(atomicfile::PathFromUtf8(sceneNewPath), ec);
+        return false;   // meta の無い scene.json を残さない
+    }
+
+    bool sceneOk = false;
+    if (playing)
+    {
+        // 一時ファイルへ書けたので、ここから置き換える。前の退避のナビメッシュ・分割セルは別の状態なので消す。
+        fs::remove(autosave::NavPath(dir), ec);
+        saferm::RemoveAll(autosave::PartsPath(dir), ec, fs::path(dir));
+        fs::rename(atomicfile::PathFromUtf8(sceneNewPath), atomicfile::PathFromUtf8(autosave::ScenePath(dir)), ec);
+        sceneOk = !ec;
+        if (!sceneOk) fs::remove(atomicfile::PathFromUtf8(sceneNewPath), ec);
+    }
+    else
+    {
+        sceneOk = SceneSerializer::Save(*m_scene, autosave::ScenePath(dir), PathResolver::AssetsDir());
+    }
+    if (!sceneOk)
+    {
+        Logger::Warn("オートセーブに失敗しました: {}", autosave::ScenePath(dir));
+        if (!autosave::HasSlot(dir)) fs::remove(autosave::MetaPath(dir), ec);   // scene の無い meta を残さない
+        return false;
+    }
+    Logger::Info("オートセーブしました: {}{}", autosave::ScenePath(dir), playing ? "（Play 開始時の状態）" : "");
     return true;
 }
 
@@ -3571,17 +3636,31 @@ void Application::CheckAutosaveRecovery(const std::string& sceneFullPath)
     namespace fs = std::filesystem;
     std::error_code ec;
 
-    const std::string dir   = AutosaveDir();
-    const std::string auto_ = autosave::ScenePath(dir);
-    const std::string metaP = autosave::MetaPath(dir);
-    if (!fs::exists(auto_, ec) || !fs::exists(metaP, ec)) return;
-
+    // 復旧の候補は、スロット本体（.autosave/）か、世代へ退けた退避（.autosave/<日時>_<シーン名>/）のどちらか。
+    // 本体が別シーンの退避になっていても、このシーンの退避が世代に残っていれば見つけて提案する。
+    const std::string topDir = AutosaveDir();
+    std::string dir = topDir;
     nlohmann::json meta;
-    try { std::ifstream mf(metaP, std::ios::binary); if (!mf) return; mf >> meta; }
-    catch (...) { return; }   // 壊れた meta は黙って無視（復旧を促せないだけ）
-
-    // 別のシーンの退避なら関係ない
-    if (!autosave::SamePath(meta.value("originPath", std::string()), sceneFullPath)) return;
+    auto loadSlot = [&](const std::string& d) -> bool
+    {
+        if (!fs::exists(autosave::ScenePath(d), ec) || !fs::exists(autosave::MetaPath(d), ec)) return false;
+        try
+        {
+            std::ifstream mf(autosave::MetaPath(d), std::ios::binary);
+            if (!mf) return false;
+            meta = nlohmann::json();
+            mf >> meta;
+        }
+        catch (...) { return false; }   // 壊れた meta は黙って無視（復旧を促せないだけ）
+        return autosave::SamePath(meta.value("originPath", std::string()), sceneFullPath);   // 別のシーンの退避なら関係ない
+    };
+    if (!loadSlot(dir))
+    {
+        const std::string arch = autosave::FindArchiveFor(topDir, sceneFullPath);
+        if (arch.empty() || !loadSlot(arch)) return;
+        dir = arch;
+    }
+    const std::string auto_ = autosave::ScenePath(dir);
 
     // ★AI セッション中に書かれた退避、または今まさに MCP が繋がっている状態では聞かない。
     //   「保存されていない自動保存が見つかりました」も AI には押せないモーダルで、
@@ -3625,7 +3704,9 @@ void Application::CheckAutosaveRecovery(const std::string& sceneFullPath)
     m_editorCtx->autosaveInfo         = when;
     m_editorCtx->autosaveChoice       = EditorContext::AutosaveChoice::None;
     m_editorCtx->showAutosaveRecovery = true;
-    Logger::Warn("保存されていない自動保存が見つかりました（{}）。復旧するか確認します", when);
+    m_autosaveRecoverDir              = dir;   // 復旧・破棄の対象（本体か世代フォルダ）
+    Logger::Warn("保存されていない自動保存が見つかりました（{}）。復旧するか確認します{}", when,
+                 dir == topDir ? "" : "（世代フォルダの退避: " + dir + "）");
 }
 
 namespace
@@ -3653,11 +3734,54 @@ void OpenSaveAsDialog(EditorContext& ctx)
 }
 } // namespace
 
-bool Application::ConfirmDiscardScene(bool& outCancelled)
+std::vector<std::string> Application::CollectUnsavedToolDocs() const
+{
+    std::vector<std::string> out;
+    auto add = [&out](std::string s) { if (!s.empty()) out.push_back(std::move(s)); };
+    if (m_vfxEditorPanel)         add(m_vfxEditorPanel->UnsavedLabel());
+    if (m_animEditorPanel)        add(m_animEditorPanel->UnsavedLabel());
+    if (m_spriteSheetEditorPanel) add(m_spriteSheetEditorPanel->UnsavedLabel());
+    return out;
+}
+
+bool Application::SaveUnsavedToolDocs(std::string* why)
+{
+    std::string err;
+    // 1 つでも保存できなければ false。保存できたものはそのまま（残りが失敗しても戻さない）。
+    auto one = [&](const std::string& label, auto& panel) -> bool
+    {
+        if (!panel || label.empty()) return true;   // 未保存でなければ何もしない
+        std::string w;
+        if (panel->SaveForClose(&w)) return true;
+        if (err.empty()) err = w;
+        return false;
+    };
+    const bool a = one(m_vfxEditorPanel ? m_vfxEditorPanel->UnsavedLabel() : std::string(), m_vfxEditorPanel);
+    const bool b = one(m_animEditorPanel ? m_animEditorPanel->UnsavedLabel() : std::string(), m_animEditorPanel);
+    const bool c = one(m_spriteSheetEditorPanel ? m_spriteSheetEditorPanel->UnsavedLabel() : std::string(), m_spriteSheetEditorPanel);
+    if (why) *why = err;
+    return a && b && c;
+}
+
+void Application::ResetToolDocsForProjectChange(bool discardContent)
+{
+    if (m_vfxEditorPanel)         m_vfxEditorPanel->OnProjectChanged(discardContent);
+    if (m_animEditorPanel)        m_animEditorPanel->OnProjectChanged(discardContent);
+    if (m_spriteSheetEditorPanel) m_spriteSheetEditorPanel->OnProjectChanged(discardContent);
+}
+
+bool Application::HumanDiscardRequestPending() const
+{
+    if (m_pendingProjectSwitch.active) return true;
+    if (!m_editorCtx) return false;
+    return m_editorCtx->pendingCloseProject || m_editorCtx->showUnsavedConfirm || m_editorCtx->showAutosaveRecovery;
+}
+
+bool Application::ConfirmDiscardScene(bool& outCancelled, bool includeTools)
 {
     outCancelled = false;
     if (!m_editorCtx) return true;
-    if (!m_editorCtx->IsSceneDirty()) { m_editorCtx->pendingDiscard = {}; return true; }   // 汚れていないなら黙って進む
+    const bool sceneDirty = m_editorCtx->IsSceneDirty();
 
     // ★AI（MCP）が絡んだセッションでは未保存モーダルを絶対に出さない。
     //   AI はボタンを押せないので、出た瞬間にツール呼び出しがタイムアウトし、
@@ -3673,7 +3797,16 @@ bool Application::ConfirmDiscardScene(bool& outCancelled)
     const bool uiDrivesModal = pd.reason == EditorContext::DiscardReason::NewScene;
     const bool realHuman  = pd.reason != EditorContext::DiscardReason::None && pd.origin == EditOrigin::Human
                          && !pd.virtualInput && (uiDrivesModal || !vinput::Enabled());
-    if (m_editorCtx->aiSessionEver && !(humanDirty && realHuman))
+
+    // ツール窓の未保存の編集（終了・プロジェクトを閉じる / 切り替えのときだけ）。
+    // AI セッション中は、モーダルを押せる実入力の人が閉じる / 切り替えるときだけ確認に含める（それ以外は従来どおり黙って進む）。
+    std::vector<std::string> toolLabels;
+    if (includeTools && (!m_editorCtx->aiSessionEver || realHuman)) toolLabels = CollectUnsavedToolDocs();
+    const bool toolsDirty = !toolLabels.empty();
+    m_editorCtx->unsavedToolLabels = toolLabels;   // モーダルが見る
+    if (!sceneDirty && !toolsDirty) { m_editorCtx->pendingDiscard = {}; return true; }   // 汚れていないなら黙って進む
+
+    if (m_editorCtx->aiSessionEver && !((humanDirty || toolsDirty) && realHuman))
     {
         m_editorCtx->pendingDiscard = {};   // この要求の起点は使い終わった（古い Human の要求を次の確認へ持ち越さない）
         // ヘッドレスの読み取り専用モードでは何も書かずに進む（CI は捨てるだけ）
@@ -3708,34 +3841,53 @@ bool Application::ConfirmDiscardScene(bool& outCancelled)
         m_editorCtx->unsavedChoice      = Choice::None;
         m_editorCtx->showUnsavedConfirm = false;
         m_editorCtx->pendingDiscard     = {};   // 答えが出た（次の要求で立て直す）
+        m_editorCtx->unsavedToolLabels.clear();
     }
 
     switch (choice)
     {
     case Choice::Save:
-        if (IsUntitledScenePath(m_editorCtx->currentScenePath))
+        if (sceneDirty)
         {
-            // 保存先が無い / MCP の仮の保存先（.dx12/untitled/）。そこへ黙って書いて先へ進まず、操作を取り消して
-            // 名前を聞く（Ctrl+S と同じ。W1-A16 / R2-03）。
-            OpenSaveAsDialog(*m_editorCtx);
-            outCancelled = true;
-            return false;
-        }
-        if (m_scene && !m_editorCtx->currentScenePath.empty() &&
-            SceneSerializer::Save(*m_scene, m_editorCtx->currentScenePath, PathResolver::AssetsDir()))
-        {
+            if (IsUntitledScenePath(m_editorCtx->currentScenePath))
+            {
+                // 保存先が無い / MCP の仮の保存先（.dx12/untitled/）。そこへ黙って書いて先へ進まず、操作を取り消して
+                // 名前を聞く（Ctrl+S と同じ。W1-A16 / R2-03）。
+                // 取り消した操作（プロジェクトの切り替えなど）は自動では続かない。黙って消えたように見えないよう、案内する。
+                OpenSaveAsDialog(*m_editorCtx);
+                m_editorCtx->Notify(ui::ToastKind::Info, "先に名前を付けて保存してください。保存できたら、もう一度操作を選び直してください", 8.0f);
+                outCancelled = true;
+                return false;
+            }
+            if (!(m_scene && !m_editorCtx->currentScenePath.empty() &&
+                  SceneSerializer::Save(*m_scene, m_editorCtx->currentScenePath, PathResolver::AssetsDir())))
+            {
+                // 保存できなかった（保存先が未設定 / 書き込み失敗）。ここで進むと変更が消えるので、
+                // 進まずに操作ごと取り消す。黙って捨てるくらいなら操作を無かったことにする方がまし。
+                Logger::Warn("未保存の変更を保存できませんでした（保存先が未設定か書き込みに失敗）。操作を取り消します");
+                outCancelled = true;
+                return false;
+            }
             MarkSceneClean();
-            return true;
         }
-        // 保存できなかった（保存先が未設定 / 書き込み失敗）。ここで進むと変更が消えるので、
-        // 進まずに操作ごと取り消す。黙って捨てるくらいなら操作を無かったことにする方がまし。
-        Logger::Warn("未保存の変更を保存できませんでした（保存先が未設定か書き込みに失敗）。操作を取り消します");
-        outCancelled = true;
-        return false;
+        if (toolsDirty)
+        {
+            // ツール窓は、開いているファイルへ上書き保存する。名前を付けて保存が要るもの・書けないものがあれば進まない。
+            std::string why;
+            if (!SaveUnsavedToolDocs(&why))
+            {
+                Logger::Warn("ツール窓の未保存の編集を保存できませんでした: {}", why);
+                m_editorCtx->Notify(ui::ToastKind::Warn, why.empty() ? std::string("ツール窓の編集を保存できませんでした") : why, 8.0f);
+                outCancelled = true;
+                return false;
+            }
+        }
+        return true;
 
     case Choice::Discard:
         // 破棄＝この変更は無かったことにする。以後もう聞かない。
-        MarkSceneClean();
+        // （ツール窓の編集は、呼び出し側がプロジェクトを替える / 閉じるときに ResetToolDocsForProjectChange で捨てる）
+        if (sceneDirty) MarkSceneClean();
         return true;
 
     case Choice::Cancel:
@@ -3866,8 +4018,11 @@ void Application::FocusEditorCameraOnSelection()
 // （そこにしか無い未保存作業を消してしまうため）。判定と削除は autosave::DiscardIfFor。
 void Application::DiscardAutosaveFor(const std::string& scenePath)
 {
-    if (autosave::DiscardIfFor(AutosaveDir(), scenePath))
-        m_autosaveTimer = 0.0f;   // 直後にもう一度書かれないよう間隔を測り直す
+    const std::string dir = AutosaveDir();
+    bool dropped = autosave::DiscardIfFor(dir, scenePath);
+    // 世代へ退けた同じシーンの退避も、保存した / 破棄した時点で復旧候補ではなくなる（別シーンの世代は触らない）。
+    if (autosave::DiscardArchivesFor(dir, scenePath) > 0) dropped = true;
+    if (dropped) m_autosaveTimer = 0.0f;   // 直後にもう一度書かれないよう間隔を測り直す
 }
 
 void Application::RestoreRenderDebugSettings()

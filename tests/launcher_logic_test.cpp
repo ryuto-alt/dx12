@@ -606,8 +606,58 @@ void TestNews()
 
 }  // namespace
 
+// Project 窓の「新規プロジェクト...」: 選んだフォルダをランチャーと同じ検証にかける（上書き事故の防止）。
+void TestPickedNewProjectFolder()
+{
+    FakeFs f = BaseFs();
+    f.Add("C:\\Users\\me\\Documents\\Games\\Empty", "emptydir");
+    f.Add("C:\\Users\\me\\Documents\\Games\\Full", "dir");           // 中身がある（emptydir 以外の dir）
+    f.Add("C:\\Users\\me\\Documents\\Games\\Existing", "proj");      // .dx12proj がある
+    f.Add("C:\\Users\\me\\Documents\\Games\\AFile", "file");
+    const auto fs = f.Probe();
+    const std::string g = "C:\\Users\\me\\Documents\\Games\\";
+
+    CHECK(!L::ValidatePickedNewProjectFolder(g + "Brand", fs).HasError());                       // まだ無い名前
+    CHECK(!L::ValidatePickedNewProjectFolder(g + "Empty", fs).HasError());                       // 空のフォルダは可
+    CHECK(L::ValidatePickedNewProjectFolder(g + "Full", fs).HasCode("target.exists_nonempty"));  // 空でないフォルダは拒否
+    CHECK(L::ValidatePickedNewProjectFolder(g + "Existing", fs).HasCode("target.already_project"));  // 既存のプロジェクトは拒否
+    CHECK(L::ValidatePickedNewProjectFolder(g + "AFile", fs).HasError());
+    CHECK(L::ValidatePickedNewProjectFolder(g + "Existing\\", fs).HasCode("target.already_project"));  // 末尾の区切りは無視
+    CHECK(L::ValidatePickedNewProjectFolder("C:\\", fs).HasCode("folder.no_name"));              // ドライブ直下は名前が取れない
+    CHECK(L::ValidatePickedNewProjectFolder("", fs).HasError());
+    CHECK(L::ValidatePickedNewProjectFolder("Relative\\Dir", fs).HasError());                    // フルパスでない
+}
+
+// Project 窓の切り替えを、確認を待つ間に状況が変わったとき実行の直前に取りやめる判定。
+void TestSwitchAbortReason()
+{
+    L::SwitchState s;                                    // 既定 = Editor で何も走っていない
+    CHECK(L::SwitchAbortReason(s) == nullptr);           // 進んでよい
+
+    L::SwitchState play = s; play.editorMode = false;
+    CHECK(L::SwitchAbortReason(play) != nullptr);        // Play 中は保存の前に止める
+
+    L::SwitchState a = s; a.loading = true;
+    L::SwitchState b = s; b.sceneLoadJob = true;
+    L::SwitchState c = s; c.mcpLoadReply = true;          // MCP の読み込みの応答待ち（二重の読み込みで取りこぼさない）
+    L::SwitchState d = s; d.pendingLoadPath = true;
+    CHECK(L::SwitchAbortReason(a) != nullptr);
+    CHECK(L::SwitchAbortReason(b) != nullptr);
+    CHECK(L::SwitchAbortReason(c) != nullptr);
+    CHECK(L::SwitchAbortReason(d) != nullptr);
+
+    L::SwitchState e = s; e.buildRunning = true;
+    CHECK(L::SwitchAbortReason(e) != nullptr);           // ビルド中は BeginProjectLoad が断る。確認で保存・破棄させる前に取りやめる
+
+    // 理由は標準語の文で、Play と読み込みで違う
+    CHECK(std::string(L::SwitchAbortReason(play)) != std::string(L::SwitchAbortReason(a)));
+    CHECK(std::string(L::SwitchAbortReason(play)).find("Play") != std::string::npos);
+}
+
 int main()
 {
+    TestSwitchAbortReason();
+    TestPickedNewProjectFolder();
     TestStrings();
     TestTime();
     TestName();

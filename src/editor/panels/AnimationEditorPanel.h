@@ -6,6 +6,7 @@
 #include <entt/entt.hpp>
 
 #include "animation/UiAnimAsset.h"
+#include "editor/ToolDocUi.h"   // 保存・未保存・削除の共通部品
 #include "core/Types.h"
 
 namespace dx12e
@@ -33,6 +34,11 @@ public:
     // runtime はクリップのキャッシュ無効化（保存後のホットリロード）に使う。null 可。
     void RenderWindow(entt::registry& reg, EditorContext& ctx, const std::string& assetsDir,
                       UiAnimRuntime* runtime);
+
+    // ---- 終了・プロジェクトを閉じる / 切り替えるときの確認用（窓が閉じていても呼べる）----
+    std::string UnsavedLabel() const;               // 未保存なら「UI アニメ（ファイル名）」、無ければ空
+    bool SaveForClose(std::string* why);            // 開いているファイルへ上書き保存。ファイルが無い / 失敗なら false
+    void OnProjectChanged(bool discardContent);     // プロジェクト切り替え後。意味は VfxEditorPanel と同じ
 
 private:
     // --- アセット IO（VfxEditorPanel と同じ New/Load/Save の3点セット）---
@@ -66,7 +72,10 @@ private:
 
     // --- 状態 ---
     UiAnimClip  m_clip;
-    std::string m_currentPath;        // 空 = 未保存の新規クリップ
+    // 開いているファイル（Path() が空 = 未保存の新規クリップ）・未保存の判定・保存/削除の確認は共通部品が持つ。
+    ToolDocSession m_doc{"Anim", "UI アニメ", ".uianim"};
+    std::string Snapshot() const;     // 未保存の判定用（クリップの中身 + 名前欄）
+    // 窓のキー（Ctrl+Z 等）を使っている間はグローバルの Undo/Redo を止める（EditorContext::toolWindowKeyFocus）。
     std::vector<std::string> m_assetNames;
     bool m_assetListLoaded = false;
     char m_nameBuf[128] = "NewUiAnim";

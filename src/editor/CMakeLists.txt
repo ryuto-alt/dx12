@@ -13,6 +13,8 @@ add_library(Editor STATIC
     panels/ConsolePanel.cpp
     panels/McpBridgePanel.cpp
     McpInstaller.cpp             # MCP のワンクリック導入（Node + サーバ + AI ツールへの登録）
+    RecycleBin.cpp               # ごみ箱へ送る共通部品（アセットブラウザ・ツール窓）
+    ToolDocUi.cpp                # ツール窓（VFX / UI アニメ / スプライトシート）の保存・未保存・削除の共通部品
     panels/VfxEditorPanel.cpp
     panels/UiEditorPanel.cpp
     panels/AnimationEditorPanel.cpp
