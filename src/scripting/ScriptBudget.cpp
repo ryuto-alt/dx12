@@ -250,10 +250,16 @@ int LimitMs()
     return g_limitMs;
 }
 
+// ★label / profileScript は呼び出し側の所有物（LuaScript::scriptPath など）を指すことが多い。Guard の途中で所有者が消える
+//   （OnUpdate の中で自分を破棄する）と、デストラクタや中断メッセージが解放済みの領域を読む。
+//   そこでコンストラクタの時点で名前を「安定した文字列」へ確定させ（scriptprofile::Intern）、以後はそのポインタだけを持つ。
 Guard::Guard(lua_State* L, const std::string* label, const char* callback, const std::string* profileScript)
     : m_L(L), m_outermost(false), m_prevLabel(g_label),
-      m_profileScript(profileScript ? profileScript : label), m_callback(callback), m_startNs(0)
+      m_profileScript(nullptr), m_callback(callback), m_startNs(0)
 {
+    label = label ? scriptprofile::Intern(*label) : nullptr;
+    m_profileScript = profileScript ? scriptprofile::Intern(*profileScript) : label;
+
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_depth == 0)

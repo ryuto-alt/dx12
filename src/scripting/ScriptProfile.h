@@ -15,7 +15,8 @@
 //   frameMs … 1 フレームあたりの合計（EMA）。並べ替えの基準
 //
 // スクリプト名はコンポーネントの scriptPath（"components/Door.lua"）、game.lua は "scripts/game.lua" 等。
-// コールバック名は "OnUpdate" / "OnStart" / "event" / "timer" / "OnDestroy" / "eval" など。
+// コールバック名は "OnUpdate" / "OnStart" / "event" / "timer" / "OnDestroy" / "eval" / "OnMessage"（entity:send の受け手）/
+// "OnReload"（preserve リロード）/ "instantiate"（scene:instantiate のコールバック）/ "load"（トップレベル。require したモジュールの分も含む）など。
 // timer は time.after / every / task のコルーチンを回す tick 1 本ぶん（タスクとタイマーは同じ tick の中で回るため分けない）。
 
 #include <cstdint>
@@ -39,11 +40,25 @@ struct Entry
     std::uint64_t calls = 0;
 };
 
+// 名前を「安定した文字列」にして返す（同じ中身なら同じポインタ。プログラムの終わりまで解放されない）。
+// Guard はコンストラクタの時点でスクリプト名 / ラベルをここで確定させ、以後は返ったポインタだけを持つ。
+//   → OnUpdate の中で自分を消す（LuaScript ごと scriptPath が解放される）ような使い方でも、デストラクタが解放済みの領域を読まない。
+// 既に登録済みの名前の引き当てはコピーをしない（毎フレーム呼んでよい）。種類が kMaxInterned を超えたら "(多すぎる)" を返す。
+// スレッドセーフ（短いロック）。
+constexpr int kMaxInterned = 8192;
+const std::string* Intern(const std::string& s);
+
 // 既定は ON。OFF にすると Record / NextFrame は何もしない（ベンチの比較用）。
 void SetEnabled(bool on);
 bool Enabled();
 
+// Record / NextFrame / Reset / Top / TotalFrameMs は Lua を動かすスレッド（メイン）だけが呼ぶ。
+// デバッグビルドでは、最初に呼んだスレッド（Reset で解除）以外から呼ぶと assert で落ちる。
+//
+// 項目が kMaxEntries で満杯のときは、frameMs が最小の項目を追い出して新しい項目を入れる（新規を捨てない）。
+//
 // Guard のデストラクタが呼ぶ。script は空でもよい（"(不明)" として数える）。callback は静的な文字列リテラル。
+// script は Intern の戻り値（Guard が渡す）か、呼び出しの間だけ生きていればよい（中身はコピーして持つ）。
 void Record(const std::string* script, const char* callback, double ms);
 
 // 1 フレームに 1 回（ScriptEngine::CallOnUpdate の頭）。

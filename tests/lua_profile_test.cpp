@@ -123,6 +123,22 @@ int main()
         CHECK(Find(scriptprofile::Top(10), "(unknown)", "other") != nullptr, "label も callback も無いときは (unknown) / other");
     }
 
+    // ---- Guard は名前を持ち主にしない（呼び出し中に元の std::string が壊れても読まない）----
+    {
+        scriptprofile::Reset();
+        scriptprofile::SetEnabled(true);
+        auto* dying = new std::string("components/Gone.lua");
+        {
+            scriptbudget::Guard g(lua.lua_state(), dying, "OnUpdate");
+            delete dying;   // Door のように、呼び出しの途中でコンポーネントが消えて名前の元が解放される
+            dying = nullptr;
+        }
+        CHECK(Find(scriptprofile::Top(10), "components/Gone.lua", "OnUpdate") != nullptr, "名前は構築時に確保したものを使う（解放後でも記録される）");
+        const std::string* p1 = scriptprofile::Intern("components/Same.lua");
+        const std::string* p2 = scriptprofile::Intern(std::string("components/Same.lua"));
+        CHECK(p1 == p2 && *p1 == "components/Same.lua", "Intern は同じ文字列に同じポインタを返す");
+    }
+
     // ---- 無効化 ----
     {
         scriptprofile::Reset();
@@ -145,6 +161,11 @@ int main()
             scriptprofile::Record(&n, "OnUpdate", 0.1);
         }
         CHECK(static_cast<int>(scriptprofile::Top(100000).size()) == scriptprofile::kMaxEntries, "項目数は上限で止まる");
+        // 満杯でも、重い項目は入る（frameMs が最小のものを追い出す）。新しい重いスクリプトが計測から消えない
+        const std::string heavy = "components/Heavy.lua";
+        scriptprofile::Record(&heavy, "OnUpdate", 50.0);
+        CHECK(static_cast<int>(scriptprofile::Top(100000).size()) == scriptprofile::kMaxEntries, "追い出しても項目数は上限のまま");
+        CHECK(Find(scriptprofile::Top(100000), "components/Heavy.lua", "OnUpdate") != nullptr, "満杯でも重い項目は追い出しで入る");
         for (int f = 0; f < scriptprofile::kStaleFrames + 400; ++f) scriptprofile::NextFrame();
         CHECK(scriptprofile::Top(100000).empty(), "長く呼ばれない項目は掃除される");
     }

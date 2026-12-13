@@ -54,6 +54,7 @@ int main()
         fs::create_directories(p.parent_path());
         std::ofstream(p, std::ios::binary | std::ios::trunc) << f.content;
     }
+    std::ofstream(root / "recipes.dx12proj", std::ios::binary | std::ios::trunc) << "{}\n";   // RunProject は .dx12proj があるフォルダだけ走らせる
     const auto rep = luatest::RunProject(root.generic_string(), "");
     for (const auto& c : rep.cases) if (!c.passed) std::printf("  NG: %s :: %s -> %s\n", c.file.c_str(), c.name.c_str(), c.message.c_str());
     for (const auto& e : rep.errors) std::printf("  error: %s\n", e.c_str());

@@ -587,6 +587,7 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
             if (args.find("--lua-test") != std::string::npos)
             {
                 std::string project, pattern, outFile;
+                dx12e::luatest::Options ltOpts;   // --test-timeout / --total-timeout（秒）
                 int argc = 0;
                 if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc))
                 {
@@ -609,13 +610,25 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                         }
                         else if (wcscmp(argv[i], L"--out") == 0 && i + 1 < argc)
                             outFile = toUtf8(argv[++i]);
+                        else if (wcscmp(argv[i], L"--pattern") == 0 && i + 1 < argc)
+                            pattern = toUtf8(argv[++i]);   // "-" で始まる pattern はこの形で渡す
+                        else if (wcscmp(argv[i], L"--test-timeout") == 0 && i + 1 < argc)
+                        {
+                            const double v = _wtof(argv[++i]);
+                            if (v > 0) ltOpts.perTestSec = v;
+                        }
+                        else if (wcscmp(argv[i], L"--total-timeout") == 0 && i + 1 < argc)
+                        {
+                            const double v = _wtof(argv[++i]);
+                            if (v > 0) ltOpts.totalSec = v;
+                        }
                         else if (wcscmp(argv[i], L"--project") == 0 && i + 1 < argc && project.empty())
                             project = toUtf8(argv[++i]);
                     }
                     LocalFree(argv);
                 }
                 if (project.empty()) return 2;
-                return dx12e::luatest::RunCli(project, pattern, outFile);
+                return dx12e::luatest::RunCli(project, pattern, outFile, ltOpts);
             }
 
             // --new-project <dir> [--template empty|fps|tps|2d]:

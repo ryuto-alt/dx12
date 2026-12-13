@@ -1,6 +1,7 @@
 #pragma once
 
 #include "renderer/SplitScreenLayout.h"   // 画面分割の要求（軽量ヘッダ）
+#include <chrono>
 #include <string>
 #include <memory>
 #include <functional>
@@ -51,6 +52,17 @@ struct ScriptPropDef
     float          maxVal   = 0.0f;
     std::string    label;               // 表示名（省略時は name）
 };
+
+// 同じエラーのログの間引き（同じ文言は sec 秒に 1 回まで）。ShouldLog が true のときだけ出す。
+struct LogThrottle
+{
+    std::string key;
+    std::chrono::steady_clock::time_point at{};
+    int suppressed = 0;          // 前回出してから省いた回数
+    int pendingSuppressed = 0;   // 直前に出したログへ添える「N 回省略」（ThrottleSuffix が取り出す）
+};
+bool ShouldLog(LogThrottle& t, const std::string& key, double sec);
+std::string ThrottleSuffix(LogThrottle& t);   // 直前の ShouldLog(true) が省いた回数（0 なら空）
 
 class ScriptEngine
 {
@@ -201,6 +213,8 @@ public:
         std::string file;         // "components/Door.lua"（assets 相対 / game.lua はプロジェクト相対）
         int         line = 0;
         std::vector<std::string> stack;   // traceback の各行
+        // true = 状態を保つホットリロードの失敗（旧版が動き続けている。loadError ではない）
+        bool reloadFailed = false;
     };
     std::vector<ScriptError> CollectScriptErrors();
 
@@ -221,6 +235,8 @@ public:
     bool IsGlobalUpdateStopped() const { return m_globalUpdateStopped; }
     // 止めた理由（止めていなければ空）。GetLastError() は他のエラーで上書きされるので、game.lua の分はこちらを使う。
     const std::string& GlobalUpdateError() const { return m_globalError; }
+    // game.lua から来たエラー（読み込み / OnStart / OnUpdate）。無ければ空。コンポーネントのエラーでは上書きされない（MCP の globalError 用）。
+    const std::string& GlobalError() const { return m_globalError; }
 
     // エラーを抱えたコンポーネント Lua が 1 つでもあるか。
     // CollectScriptErrors と違い確保をしないので、毎フレーム描くツールバーから呼んでよい。
@@ -332,6 +348,14 @@ private:
     // fs.* の読み取り用: assets 相対の rel が、シンボリックリンク等で assets の外へ出ないか
     //（配布ゲームは pak の中なので常に true）。
     bool AssetPathStaysInside(const std::string& rel) const;
+    // assets のルート（末尾 '/' つきとは限らない）。vfs（PathResolver::AssetsDir）と同じ場所を指す。未設定なら m_assetsDir。
+    // ReadAsset / Exists / AssetPathStaysInside / 更新検知の stat を全部これに揃える（別の場所を見て食い違わない）
+    std::string AssetsRoot() const;
+    // 更新検知（デバウンスつき）。baseline と比べて mtime が違うものが、続けて 2 回のポーリングで mtime・サイズとも同じなら true。
+    // 0 バイト / stat できないものは「読めない」として false（旧版のまま）。初見は基準を作るだけ。
+    struct FileStamp { int64_t mtime = 0; int64_t size = 0; bool operator==(const FileStamp& o) const { return mtime == o.mtime && size == o.size; } };
+    bool PollFileChange(std::unordered_map<std::string, int64_t>& baseline, std::unordered_map<std::string, FileStamp>& pending,
+                        const std::string& key, const std::string& rel);
     void RegisterHardwareBindings();   // hw グローバル（hw.device / hw.list）
     // actions の述語: 実キーは InputSystem、擬似キー（kHwKeyBase 以上）はハードウェアへ回す
     bool ActionKeyDown(int key) const;
@@ -442,8 +466,10 @@ private:
     ShaderParamTweens m_shaderTweens;
     std::string  m_assetsDir;
     std::string  m_lastError;
-    std::string  m_globalError;           // m_globalUpdateStopped になった理由
-    bool         m_globalUpdateStopped = false;   // game.lua の OnUpdate をエラーで止めている（E-10）。Shutdown / BeginPlay で戻す
+    std::string  m_globalError;           // game.lua から来た最後のエラー（読み込み / OnStart / OnUpdate。コンポーネントのエラーでは上書きしない）
+    bool         m_globalUpdateStopped = false;   // game.lua の OnUpdate をエラーで止めている（E-10。エディタ / Play 中のみ。配布ゲームでは止めない）。Shutdown / BeginPlay で戻す
+    LogThrottle m_globalUpdateLog;   // 配布ゲームの OnUpdate エラー用
+    LogThrottle m_asyncLog;          // task / timer / event のエラー用
     std::vector<AsyncError> m_asyncErrors;
     // task / time / events のコールバックで起きたエラーを、所有者のスクリプト名つきでログし m_asyncErrors に残す（E-10）。
     // owner = 所有者のエンティティ（entt::null なら所有者なし）。
@@ -471,6 +497,8 @@ private:
     // scriptPath → 最後に見た mtime（file_time_type の生カウント）。ホットリロードの差分検出用。
     // ヘッダに <filesystem> を持ち込まないため int64_t で持つ。
     std::unordered_map<std::string, int64_t> m_scriptMtimes;
+    std::unordered_map<std::string, FileStamp> m_scriptPending;   // 変わったのを 1 回見たもの（次も同じなら適用）
+    std::unordered_map<std::string, FileStamp> m_modulePending;
 
     LoadSceneCb  m_loadSceneCb;
     LoadSceneCb  m_preloadSceneCb;

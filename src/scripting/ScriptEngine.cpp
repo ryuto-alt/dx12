@@ -41,6 +41,7 @@ static_assert(SOL_IS_ON(SOL_SAFE_FUNCTION_CALLS), "sol2 の安全チェックが
 #include "scripting/ScriptSandbox.h"   // io 等を使えなくする + 代わりの fs.*
 #include "scripting/ScriptRequire.h"   // require（E-06）。RequireHost の完全型が unique_ptr の破棄に要る
 #include "scripting/ScriptCallStyle.h" // mod.f / mod:f の両対応（bind/CallStyle.cpp）
+#include "core/AssetRelPath.h"     // AttachScriptToEntity のパス検査
 #include "core/SequenceLuaApi.h"   // Lua の Sequence.*（シーケンサー S1b）
 #include "core/save/SaveService.h"
 #include "physics/PhysicsSystem.h"
@@ -404,7 +405,13 @@ bool ScriptEngine::AssetPathStaysInside(const std::string& rel) const
     if (vfs::InGameMode()) return true;
     std::filesystem::path p;
     std::string why;
-    return luasandbox::ResolveInsideRoot(luasandbox::PathFromUtf8(m_assetsDir), rel, p, why);
+    return luasandbox::ResolveInsideRoot(luasandbox::PathFromUtf8(AssetsRoot()), rel, p, why);
+}
+
+std::string ScriptEngine::AssetsRoot() const
+{
+    const std::string& r = PathResolver::AssetsDir();
+    return r.empty() ? m_assetsDir : r;
 }
 
 void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
@@ -425,7 +432,7 @@ void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
     // 上限を超える確保は失敗し、Lua の「not enough memory」エラーになる（エディタは落ちない）。
     m_require.reset();   // require のキャッシュは古い state の中（先に捨てる）
     m_msgQueue.reset();  m_instQueue.reset();
-    m_moduleUsers.clear(); m_moduleDeps.clear(); m_moduleMtimes.clear();
+    m_moduleUsers.clear(); m_moduleDeps.clear(); m_moduleMtimes.clear(); m_modulePending.clear(); m_scriptPending.clear();
     m_reloadErrors.clear();
     ReloadScriptingConfig();   // assets/scripting.json（hotReload / modulePaths）
     m_lua.reset();   // 古い state を先に捨てる（アロケーターの計数が古い state の解放で狂わないように）
@@ -469,14 +476,14 @@ void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
             if (!AssetPathStaysInside(rel)) return false;
             if (vfs::Exists(rel)) return true;
             std::error_code ec;
-            return !vfs::InGameMode() && std::filesystem::is_directory(luasandbox::PathFromUtf8(m_assetsDir) / luasandbox::PathFromUtf8(rel), ec);
+            return !vfs::InGameMode() && std::filesystem::is_directory(luasandbox::PathFromUtf8(AssetsRoot()) / luasandbox::PathFromUtf8(rel), ec);
         };
         cfg.listAsset = [this](const std::string& relDir) {
             std::vector<std::string> names;
             if (vfs::InGameMode()) return names;   // pak には一覧が無い（配布ゲームでは assets の列挙はできない）
             if (!relDir.empty() && !AssetPathStaysInside(relDir)) return names;
             std::error_code ec;
-            const auto dir = luasandbox::PathFromUtf8(m_assetsDir) / luasandbox::PathFromUtf8(relDir);
+            const auto dir = luasandbox::PathFromUtf8(AssetsRoot()) / luasandbox::PathFromUtf8(relDir);
             for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
             {
                 const auto st = it->symlink_status(ec);
@@ -673,7 +680,7 @@ void ScriptEngine::RegisterBindings()
         "children", [this](Entity& e, sol::this_state ts) -> sol::table {
             return ScriptEntityApi::Children(*this, ts, e);
         },
-        "destroy", [this](Entity& e, sol::optional<float> delay) {
+        "destroy", [this](Entity& e, const sol::object& delay) {
             ScriptEntityApi::Destroy(*this, e, delay);
         },
 
@@ -1008,7 +1015,7 @@ void ScriptEngine::RegisterBindings()
                           float radius) -> Entity {
             return s.SpawnSphere(name, pos, radius);
         },
-        "remove", [](Scene& s, Entity entity) { s.Remove(entity); },
+        "remove", [](Scene& s, Entity entity) { ScriptEntityApi::RemoveWithDescendants(s, entity); },   // 子孫も一緒に（宙ぶらりんの親参照を作らない）
         "getEntityCount", &Scene::GetEntityCount,
         "findEntity", &Scene::FindEntity,
         // ── 数値 id から Entity・名前/タグの全件・プレハブ生成（E-12 / E-17。実装は ScriptEngineEntityApi.cpp）──
@@ -2928,7 +2935,8 @@ void ScriptEngine::RegisterEventsBinding()
                 if (reg.valid(owner))
                     if (const auto* ols = reg.try_get<LuaScript>(owner)) profName = ols->scriptPath;
             }
-            if (profName.empty()) profName = budgetLabel;
+            // 所有者のない（game.lua / global の）ハンドラは、動的なイベント名ごとに項目を増やさず "events:*" にまとめる
+            if (profName.empty()) profName = "events:*";
             scriptbudget::Guard budget(m_lua->lua_state(), &budgetLabel, "event", &profName);
             // ハンドラの中で張った購読・タイマーは、このハンドラの所有者のもの（emit した側のものにしない）
             OwnerScope scope(m_currentOwner, owner);
@@ -2972,6 +2980,7 @@ void ScriptEngine::RegisterEventsBinding()
             {
                 if (!kv.first.is<std::string>()) continue;
                 std::string key = kv.first.as<std::string>();
+                if (key == kExtraKey) continue;   // 予約キー（運び屋の番号）。利用者のデータに現れても無視する
                 const sol::object& v = kv.second;
                 if      (v.is<bool>())        e.set(key, v.as<bool>());
                 else if (v.is<double>())      e.set(key, v.as<double>());
@@ -3234,6 +3243,9 @@ void ScriptEngine::LoadPrelude()
 --  低レベルAPI(scene/input/transform...)を包んだ簡単API。
 -- ============================================================
 
+-- エンジン内部の関数は prelude の中の local に取り込み、グローバルからは消す（スクリプトから偽のエラーを積ませない）
+local __script_error, __co_traceback = __script_error, __co_traceback
+
 -- キー名 -> エンジンのキー定数
 local KEYS = setmetatable({
   UP=KEY_UP, DOWN=KEY_DOWN, LEFT=KEY_LEFT, RIGHT=KEY_RIGHT,
@@ -3434,8 +3446,10 @@ function task._step(id, t)
   end
   __owner_swap(prevOwner)
   if not ok then
-    -- エラーの位置が分かるよう traceback をつけ、所有者のスクリプト名つきでログに出す（E-10）
-    __script_error("task", __co_traceback(t.co, tostring(res)), t.owner)
+    -- エラーの位置が分かるよう traceback をつけ、所有者のスクリプト名つきでログに出す（E-10）。
+    -- ★traceback の作成やログが失敗しても（pcall で包む）、タスクの片づけは必ず行う。
+    local okTb, tb = pcall(__co_traceback, t.co, tostring(res))
+    pcall(__script_error, "task", okTb and tb or tostring(res), t.owner)
     task._list[id] = nil
     return false
   end
@@ -3517,6 +3531,17 @@ function __owner_cancel(owner)
   end
 end
 
+-- ホットリロード（preserve）用: このリロードで新しく作られたタイマー / タスクだけを取り消す（id は単調増加）
+function __owner_mark() return { t = time._nextId, k = task._nextId } end
+function __owner_cancel_since(owner, mark)
+  for id, t in pairs(time._timers) do
+    if id >= mark.t and t.owner == owner then time._timers[id] = nil end
+  end
+  for id, t in pairs(task._list) do
+    if id >= mark.k and t.owner == owner then task._list[id] = nil end
+  end
+end
+
 function __time_reset()
   task._list, task._nextId = {}, 1
   time._timers, time._nextId = {}, 1
@@ -3552,7 +3577,7 @@ function __time_tick(dt)
           local prevOwner = __owner_swap(t.owner)
           local ok, err = xpcall(t.fn, function(m) return __traceback(m) end)   -- __traceback は C++ の関数オブジェクト（userdata）なので Lua 関数で包む
           __owner_swap(prevOwner)
-          if not ok then __script_error("timer", tostring(err), t.owner) end
+          if not ok then pcall(__script_error, "timer", tostring(err), t.owner) end
           if t.interval and t.interval > 0 then t.left = t.left + t.interval
           else time._timers[id] = nil; t = nil end
         end
@@ -4372,6 +4397,9 @@ end
         sol::error err = r;
         Logger::Error("ScriptEngine の初期化スクリプト（prelude）でエラー: {}", err.what());
     }
+    // prelude が local に取り込んだので、グローバルからは消す（スクリプトから ReportAsyncError を叩かせない）
+    (*m_lua)["__script_error"]  = sol::lua_nil;
+    (*m_lua)["__co_traceback"]  = sol::lua_nil;
 }
 
 void ScriptEngine::SetScreenSize(int w, int h)
@@ -4393,6 +4421,29 @@ std::string ScriptEngine::ResolveAssetPath(const std::string& path) const
     return base + path;
 }
 
+bool ShouldLog(LogThrottle& t, const std::string& key, double sec)
+{
+    const auto now = std::chrono::steady_clock::now();
+    if (key == t.key && std::chrono::duration<double>(now - t.at).count() < sec)
+    {
+        ++t.suppressed;
+        return false;
+    }
+    t.pendingSuppressed = t.suppressed;
+    t.suppressed = 0;
+    t.key = key;
+    t.at  = now;
+    return true;
+}
+
+std::string ThrottleSuffix(LogThrottle& t)
+{
+    if (t.pendingSuppressed <= 0) return {};
+    const std::string s = "（同じエラーを " + std::to_string(t.pendingSuppressed) + " 回省略）";
+    t.pendingSuppressed = 0;
+    return s;
+}
+
 void ScriptEngine::LoadScript(const std::string& filePath)
 {
     // VFS 経由で読む（ゲームモード: pak 復号。エディタ/disk: ルーズファイル）。
@@ -4401,19 +4452,28 @@ void ScriptEngine::LoadScript(const std::string& filePath)
     scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath, "load");
     std::string diskText;
     const bool  fromDisk = b.empty() && ReadWholeFile(filePath, diskText);
-    auto result = (b.empty() && !fromDisk)
-        ? m_lua->safe_script_file(filePath, sol::script_pass_on_error)   // 読めない: 標準のエラー文にする
-        : m_lua->safe_script(fromDisk ? diskText : std::string(b.begin(), b.end()), sol::script_pass_on_error,
-                             GameScriptChunkName(filePath));
+    if (b.empty() && !fromDisk)
+    {
+        // 読めない。★safe_script_file に任せると絶対パス（= ユーザー名）がエラー文に出るので、相対のチャンク名で自前の文にする
+        const std::string chunk = GameScriptChunkName(filePath);   // "@scripts/game.lua"
+        m_lastError = "ファイルを読めない: " + (chunk.empty() ? chunk : chunk.substr(1));
+        m_globalError = m_lastError;
+        Logger::Error("Luaエラー（スクリプト読み込み）: {}", m_lastError);
+        return;
+    }
+    auto result = m_lua->safe_script(fromDisk ? diskText : std::string(b.begin(), b.end()), sol::script_pass_on_error,
+                                     GameScriptChunkName(filePath));
     if (!result.valid())
     {
         sol::error err = result;
         m_lastError = luasandbox::DescribeError(err.what());
+        m_globalError = m_lastError;
         Logger::Error("Luaエラー（スクリプト読み込み）: {}", m_lastError);
     }
     else
     {
         m_lastError.clear();
+        m_globalError.clear();
         Logger::Info("Lua script loaded: {}", filePath);
     }
 }
@@ -4447,6 +4507,7 @@ void ScriptEngine::CallOnStart()
         {
             sol::error err = result;
             m_lastError = luasandbox::DescribeError(err.what());
+            m_globalError = m_lastError;
             Logger::Error("Luaエラー（OnStart）: {}", m_lastError);
         }
         else
@@ -4550,14 +4611,24 @@ void ScriptEngine::CallOnUpdate(f32 dt)
         {
             sol::error err = result;
             m_lastError = luasandbox::DescribeError(err.what());
-            Logger::Error("Luaエラー（OnUpdate）: {}", m_lastError);
-            // 毎フレーム同じエラーを吐き続けない（60 回/秒でログが埋まる）。1 回出したらこの OnUpdate だけ止める。
-            // game.lua を保存し直す（Shutdown→Initialize→再読込）と OnUpdate が定義し直されて再開する（E-10）。
-            // 予算超過（Tripped）のときも同じ（毎フレーム期限いっぱいまで固まらない）。
-            (*m_lua)["OnUpdate"] = sol::lua_nil;
-            m_globalUpdateStopped = true;
-            m_globalError = m_lastError;   // 止めた理由（m_lastError は別のコンポーネントのエラーで上書きされるので別に持つ）
-            Logger::Warn("game.lua の OnUpdate をエラーのため止めました（game.lua を保存すると再開します）");
+            m_globalError = m_lastError;   // game.lua 由来のエラー（m_lastError は別のコンポーネントのエラーで上書きされるので別に持つ）
+            if (vfs::InGameMode())
+            {
+                // 配布ゲームでは止めない（一時的なエラーで画面が固まるより、動き続けるほうがよい）。
+                // 代わりに同じ文言のログは 1 秒に 1 回まで。
+                if (ShouldLog(m_globalUpdateLog, m_lastError, 1.0))
+                    Logger::Error("Luaエラー（OnUpdate）: {}{}", m_lastError, ThrottleSuffix(m_globalUpdateLog));
+            }
+            else
+            {
+                Logger::Error("Luaエラー（OnUpdate）: {}", m_lastError);
+                // 毎フレーム同じエラーを吐き続けない（60 回/秒でログが埋まる）。1 回出したらこの OnUpdate だけ止める。
+                // エディタ / Play 中のみ。game.lua を保存し直す（Shutdown→Initialize→再読込）と OnUpdate が定義し直されて再開する（E-10）。
+                // 予算超過（Tripped）のときも同じ（毎フレーム期限いっぱいまで固まらない）。
+                (*m_lua)["OnUpdate"] = sol::lua_nil;
+                m_globalUpdateStopped = true;
+                Logger::Warn("game.lua の OnUpdate をエラーのため止めました（game.lua を保存すると再開します）");
+            }
         }
         else
         {
@@ -4566,6 +4637,7 @@ void ScriptEngine::CallOnUpdate(f32 dt)
             //   点きっぱなしになり、**本当に壊れているのか分からなくなる**
             //   （＝以後この警告を誰も信用しなくなる）。
             m_lastError.clear();
+            m_globalError.clear();   // 配布ゲームで止めずに続けたあと、直って（または一時的だったので）成功したら消す
         }
     }
 }
@@ -4574,6 +4646,16 @@ void ScriptEngine::AttachScriptToEntity(entt::entity e, const std::string& scrip
 {
     auto& reg = m_scene->GetRegistry();
     if (!reg.valid(e)) return;
+    // 低10: スクリプトのパスは assets の中の相対パスだけ（絶対パス・.. ・ドライブ指定は断る）
+    std::string normScriptPath;
+    if (const auto pe = scriptPath.empty() ? AssetRelPathError::None : ValidateAssetRelPath(scriptPath, &normScriptPath, false);
+        pe != AssetRelPathError::None)
+    {
+        const std::string msg = "スクリプトのパスは assets の中の相対パスで指定する（" + std::string(AssetRelPathErrorText(pe)) + "）: " + scriptPath;
+        m_lastError = msg;
+        Logger::Error("Luaエラー（AttachScriptToEntity）: {}", msg);
+        return;
+    }
 
     LuaScript* existing = reg.try_get<LuaScript>(e);
     if (existing)
@@ -4782,6 +4864,7 @@ void ScriptEngine::ReloadScript(entt::entity e)
     ls.started   = false;
     ls.loadError = false;
     ls.errorMessage.clear();
+    m_reloadErrors.erase(ls.scriptPath);       // 作り直しなら旧版も捨てるので preserve の失敗は解消
     InvalidatePropertySchema(ls.scriptPath);   // ファイルが書き換わった可能性 → 再解析
     // 旧 self が握っていた UDP ソケットを今すぐ手放させる（作り直しの OnStart で同じ port を bind し直せるように）
     if (m_lua) m_lua->collect_garbage();
@@ -4803,16 +4886,9 @@ int ScriptEngine::ReloadChangedScripts()
         const auto& ls = view.get<LuaScript>(e);
         if (ls.scriptPath.empty() || changed.count(ls.scriptPath)) continue;
 
-        std::error_code ec;
-        const auto t = fs::last_write_time(fs::path(m_assetsDir) / ls.scriptPath, ec);
-        // pak 運用（封印ランタイム）や編集中の一時的な消失では stat が失敗する。黙って見送る。
-        if (ec) { changed.emplace(ls.scriptPath, false); continue; }
-
-        const int64_t stamp = t.time_since_epoch().count();
-        auto [it, inserted] = m_scriptMtimes.try_emplace(ls.scriptPath, stamp);
-        const bool diff = !inserted && it->second != stamp;   // 初見は基準を作るだけでリロードしない
-        it->second = stamp;
-        changed.emplace(ls.scriptPath, diff);
+        // pak 運用（封印ランタイム）・編集中の一時的な消失・0 バイト（保存の途中）は「読めない」= 旧版のまま見送る。
+        // 変わったのを見たら、次のポーリングでも mtime とサイズが同じ（書き終わった）ときだけ適用する。
+        changed.emplace(ls.scriptPath, PollFileChange(m_scriptMtimes, m_scriptPending, ls.scriptPath, ls.scriptPath));
     }
     // 1.5) require したモジュールが書き換わっていたら、キャッシュを捨て、それを使うコンポーネントも書き換わった扱いにする（E-06）
     CollectChangedModules(changed);
@@ -4830,14 +4906,26 @@ int ScriptEngine::ReloadChangedScripts()
         targets.push_back(e);
     }
     int n = 0;
+    // hotReload = "preserve": self を残して関数だけ差し替える。できない状態のものは従来どおり作り直しへ回す。
+    // ★ReloadScriptPreserving は自前の Guard（トップレベル "load" / "OnReload"）で処理時間を数えるので、
+    //   外側の OnDestroy の Guard の中では呼ばない（入れ子だと全部 OnDestroy に計上されてしまう）。
+    if (GetHotReloadMode() == HotReloadMode::Preserve)
+    {
+        std::vector<entt::entity> rest;
+        for (auto e : targets)
+        {
+            if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) continue;
+            if (ReloadScriptPreserving(e)) ++n;
+            else rest.push_back(e);
+        }
+        targets.swap(rest);
+    }
     {
         const std::string label = "OnDestroy（ホットリロード）";
         scriptbudget::Guard budget(m_lua->lua_state(), &label, "OnDestroy");
         for (auto e : targets)
         {
             if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) continue;
-            // hotReload = "preserve": self を残して関数だけ差し替える（できない状態なら従来どおり作り直す）
-            if (GetHotReloadMode() == HotReloadMode::Preserve && ReloadScriptPreserving(e)) { ++n; continue; }
             ReloadScript(e);   // 実際の再構築は次の UpdateAttachedScripts
             ++n;
         }
@@ -4855,13 +4943,14 @@ int ScriptEngine::ReloadAllScripts(const std::string& onlyPath)
     // ★mtime の基準も捨てる。ReloadChangedScripts は「初見は基準を作るだけ」なので、
     //   ここで消しておかないと、リロード後に同じファイルをもう一度編集したときの
     //   1 回目の変更を取りこぼす。
-    if (onlyPath.empty()) m_scriptMtimes.clear();
-    else                  m_scriptMtimes.erase(onlyPath);
+    if (onlyPath.empty()) { m_scriptMtimes.clear(); m_scriptPending.clear(); }
+    else                  { m_scriptMtimes.erase(onlyPath); m_scriptPending.erase(onlyPath); }
     // 全部やり直すときは require のキャッシュも捨てる（モジュールも読み直す。依存の記録は次の require で作り直す）
     if (onlyPath.empty() && m_require)
     {
         m_require->InvalidateAll();
         m_moduleMtimes.clear();
+        m_modulePending.clear();
     }
 
     // ★view を回しながら ReloadScript を呼ばない（OnDestroy が scene:remove / spawn すると反復が壊れる）。先に写す。
@@ -4906,6 +4995,25 @@ std::vector<ScriptEngine::ScriptError> ScriptEngine::CollectScriptErrors()
         for (const auto& fr : info.stack) se.stack.push_back(fr.text);
         out.push_back(std::move(se));
     }
+    // L2 統合: 状態を保つホットリロード（preserve）の失敗。旧版が動き続けるので loadError は立たないが、
+    // 「保存したのに反映されていない」ことを get_script_errors / Inspector / ツールバーへ出す。
+    // 同じ .lua を使うエンティティのうち最初の 1 つに代表させる（file / line はエラー文から）。
+    for (const auto& [path, msg] : m_reloadErrors)
+    {
+        for (auto e : view)
+        {
+            if (view.get<LuaScript>(e).scriptPath != path) continue;
+            const auto* tag = reg.try_get<NameTag>(e);
+            ScriptError se{ static_cast<u32>(e), tag ? tag->name : std::string{}, path, msg };
+            const scripterr::Info info = scripterr::Parse(msg);
+            se.file = info.file.empty() ? path : info.file;
+            se.line = info.line;
+            for (const auto& fr : info.stack) se.stack.push_back(fr.text);
+            se.reloadFailed = true;
+            out.push_back(std::move(se));
+            break;
+        }
+    }
     return out;
 }
 
@@ -4923,7 +5031,15 @@ void ScriptEngine::ReportAsyncError(const char* kind, entt::entity owner, const 
             if (const auto* ls = reg.try_get<LuaScript>(owner)) ae.script = ls->scriptPath;
         }
     }
-    Logger::Error("Luaエラー（{}{}{}）: {}", ae.kind, ae.script.empty() ? "" : ", ", ae.script, ae.message);
+    // 同じエラー（毎フレーム出るタイマーなど）は、ログは 1 秒に 1 回まで・一覧にも重ねて積まない（traceback で埋めない）
+    const std::string key = ae.kind + "\x1f" + ae.script + "\x1f" + ae.message;
+    if (ShouldLog(m_asyncLog, key, 1.0))
+        Logger::Error("Luaエラー（{}{}{}）: {}{}", ae.kind, ae.script.empty() ? "" : ", ", ae.script, ae.message, ThrottleSuffix(m_asyncLog));
+    if (!m_asyncErrors.empty())
+    {
+        const AsyncError& last = m_asyncErrors.back();
+        if (last.kind == ae.kind && last.script == ae.script && last.entity == ae.entity && last.message == ae.message) return;
+    }
     if (m_asyncErrors.size() >= kMaxAsyncErrors) m_asyncErrors.erase(m_asyncErrors.begin());
     m_asyncErrors.push_back(std::move(ae));
 }
@@ -4935,7 +5051,9 @@ bool ScriptEngine::HasScriptErrors() const
     auto  view = reg.view<LuaScript>();
     for (auto e : view)
     {
-        if (view.get<LuaScript>(e).loadError) return true;
+        const auto& ls = view.get<LuaScript>(e);
+        if (ls.loadError) return true;
+        if (!m_reloadErrors.empty() && m_reloadErrors.count(ls.scriptPath)) return true;   // preserve リロードの失敗
     }
     return false;
 }
@@ -5680,6 +5798,7 @@ void ScriptEngine::Shutdown()
 
     m_propSchemaCache.clear();
     m_scriptMtimes.clear();   // 次の Play で mtime の基準を取り直す
+    m_scriptPending.clear(); m_modulePending.clear();
     // Brain の行動（sol::protected_function）も lua_State より先に捨てる。AiSystem の状態も
     // ここで空にする（行動の番号が、もう無い Lua 関数を指さないように）。
     if (m_aiSystem) m_aiSystem->Clear();

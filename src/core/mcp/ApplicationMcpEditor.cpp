@@ -579,7 +579,9 @@ void Application::RegisterMcpEditorMethods()
                 for (const auto& s : se.stack) stack.push_back(s);
                 arr.push_back({{"entityId", se.entity}, {"name", se.name},
                                {"scriptPath", se.scriptPath}, {"message", se.message},
-                               {"file", se.file}, {"line", se.line}, {"stack", std::move(stack)}});
+                               {"file", se.file}, {"line", se.line}, {"stack", std::move(stack)},
+                               // true = 保存したのに構文/実行時エラーで反映されず、旧版が動き続けている（preserve リロードの失敗）
+                               {"reloadFailed", se.reloadFailed}});
             }
             // タスク / タイマー / イベントハンドラのエラー（コンポーネントは止まらないので errors には出ない）
             json async = json::array();
@@ -594,9 +596,8 @@ void Application::RegisterMcpEditorMethods()
             }
             // game.lua のエラー（OnUpdate は 1 回目で止める。保存すると再開）
             json globalErr = nullptr;
-            // OnUpdate を止めたときはその理由（GetLastError は別のコンポーネントのエラーで上書きされる）。止めていなければ最後のエラー（読み込み時など）
-            const std::string& globalMsg = m_scriptEngine->IsGlobalUpdateStopped() && !m_scriptEngine->GlobalUpdateError().empty()
-                ? m_scriptEngine->GlobalUpdateError() : m_scriptEngine->GetLastError();
+            // game.lua から来たエラーだけ（読み込み / OnStart / OnUpdate）。GetLastError はコンポーネントのエラーで上書きされるので使わない
+            const std::string& globalMsg = m_scriptEngine->GlobalError();
             if (!globalMsg.empty())
             {
                 const scripterr::Info info = scripterr::Parse(globalMsg);

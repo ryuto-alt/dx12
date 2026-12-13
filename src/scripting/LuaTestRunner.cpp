@@ -7,6 +7,8 @@
 #include "ecs/Components.h"
 #include "engine/core/EventBus.h"
 #include "core/PathResolver.h"
+#include "core/SafeRemove.h"
+#include "core/save/SaveService.h"
 #include "core/vfs/Vfs.h"
 
 #include <Windows.h>
@@ -410,7 +412,8 @@ std::string ApplyProps(Session& s, const std::string& entityName, const std::str
 
 constexpr int kMaxFramesPerTest = 60 * 600;   // 1 件で進められる上限（10 分ぶん）。無限に step し続けるのを止める
 
-CaseResult RunCase(const std::string& relFile, const std::string& src, int caseIndex, const std::string& caseName)
+CaseResult RunCase(const std::string& relFile, const std::string& src, int caseIndex, const std::string& caseName,
+                   std::chrono::steady_clock::time_point deadline, double perTestSec)
 {
     CaseResult cr;
     cr.file = relFile;
@@ -426,8 +429,8 @@ CaseResult RunCase(const std::string& relFile, const std::string& src, int caseI
     {
         Session s;
         s.Play();
-        if (!s.Engine().GetLastError().empty())
-            return finish(false, "game.lua のエラー: " + s.Engine().GetLastError());
+        if (!s.Engine().GlobalError().empty())
+            return finish(false, "game.lua のエラー: " + s.Engine().GlobalError());
 
         std::string err;
         if (!LoadDslAndFile(s, relFile, src, 1, caseIndex, err)) return finish(false, err);
@@ -440,6 +443,10 @@ CaseResult RunCase(const std::string& relFile, const std::string& src, int caseI
         int frames = 0;
         for (;;)
         {
+            // 実時間の締め切り（Lua 1 回の呼び出しの無限ループは ScriptBudget が止める。ここは step の積み重ねで遅いテストを止める）
+            if (std::chrono::steady_clock::now() >= deadline)
+                return finish(false, "時間切れ（1 件 " + std::to_string(static_cast<int>(perTestSec)) +
+                                     " 秒の締め切りか、全体の締め切りを超えた）。step が重すぎないか確認する");
             if (!s.Eval("return __t_resume()", res, err)) return finish(false, err);
             if (res == "done") break;
             if (res.rfind("fail\t", 0) == 0) return finish(false, res.substr(5));
@@ -471,7 +478,7 @@ CaseResult RunCase(const std::string& relFile, const std::string& src, int caseI
         for (const auto& e : s.Engine().AsyncErrors())
             msg += "スクリプトエラー（" + e.kind + " " + e.script + "）: " + e.message + "\n";
         if (s.Engine().IsGlobalUpdateStopped())
-            msg += "game.lua の OnUpdate がエラーで止まった: " + s.Engine().GetLastError() + "\n";
+            msg += "game.lua の OnUpdate がエラーで止まった: " + s.Engine().GlobalError() + "\n";
         if (!msg.empty()) { while (!msg.empty() && msg.back() == '\n') msg.pop_back(); return finish(false, msg); }
         return finish(true, {});
     }
@@ -512,11 +519,47 @@ bool MatchPattern(const std::string& pattern, const std::string& text)
     return true;
 }
 
-Report RunProject(const std::string& projectArg, const std::string& pattern)
+namespace
+{
+// --lua-test の間、fs.write の行き先（saves/）を一時フォルダへ向け、終わったら消す（実プロジェクトの .dx12/saves を変えない）。
+struct SavesRedirect
+{
+    fs::path dir, base;
+    SavesRedirect()
+    {
+        std::error_code ec;
+        base = fs::temp_directory_path(ec);
+        dir  = base / ("luatest_saves_" + std::to_string(GetCurrentProcessId()) + "_" +
+                       std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        fs::create_directories(dir, ec);
+        save::SaveService::Get().SetDirOverride(dir);
+    }
+    ~SavesRedirect()
+    {
+        save::SaveService::Get().SetDirOverride({});
+        std::error_code ec;
+        saferm::RemoveAll(dir, ec, base);
+    }
+    SavesRedirect(const SavesRedirect&) = delete;
+    SavesRedirect& operator=(const SavesRedirect&) = delete;
+};
+
+bool HasProjectFile(const fs::path& root)
+{
+    std::error_code ec;
+    for (const auto& de : fs::directory_iterator(root, ec))
+        if (de.is_regular_file(ec) && de.path().extension() == ".dx12proj") return true;
+    return false;
+}
+} // namespace
+
+Report RunProject(const std::string& projectArg, const std::string& pattern, const Options& opts)
 {
     Report rep;
     rep.pattern = pattern;
     const auto t0 = std::chrono::steady_clock::now();
+    const auto totalDeadline = t0 + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(opts.totalSec));
+    const auto perTest = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(opts.perTestSec));
 
     fs::path root(projectArg);
     std::error_code ec;
@@ -528,64 +571,94 @@ Report RunProject(const std::string& projectArg, const std::string& pattern)
         rep.errors.push_back("プロジェクトのフォルダが無い: " + rep.project);
         return rep;
     }
-
-    PathResolver::Initialize(false);
-    PathResolver::SetProjectRoot(root.generic_string());
-
-    std::vector<std::string> files;
-    const fs::path testsDir = root / "tests";
-    if (fs::is_directory(testsDir, ec))
+    // 任意のフォルダのスクリプトを走らせない: .dx12proj があるフォルダに限る
+    if (!HasProjectFile(root))
     {
-        for (const auto& it : fs::recursive_directory_iterator(testsDir, ec))
-        {
-            if (!it.is_regular_file()) continue;
-            const std::string name = it.path().filename().string();
-            if (name.size() > 9 && name.compare(name.size() - 9, 9, ".test.lua") == 0)
-                files.push_back(fs::relative(it.path(), testsDir).generic_string());
-        }
-    }
-    std::sort(files.begin(), files.end());
-    rep.files = files;
-    if (files.empty())
-    {
-        rep.errors.push_back("テストファイルが無い: " + (testsDir / "*.test.lua").generic_string());
+        rep.errors.push_back("プロジェクトのフォルダではない（.dx12proj が無い）: " + rep.project);
         return rep;
     }
 
-    for (const std::string& rel : files)
+    SavesRedirect savesRedirect;   // この関数の間だけ saves/ を一時フォルダへ
+    try
     {
-        const std::string src = ReadFileUtf8(testsDir / rel);
-        // 1. 発見: テストの名前だけ集める（本体は走らせない）
-        std::vector<std::string> names;
+        PathResolver::Initialize(false);
+        PathResolver::SetProjectRoot(root.generic_string());
+
+        std::vector<std::string> files;
+        const fs::path testsDir = root / "tests";
+        if (fs::is_directory(testsDir, ec))
         {
-            Session s;
-            s.Play();
-            std::string err;
-            if (!s.Engine().GetLastError().empty())
+            for (const auto& it : fs::recursive_directory_iterator(testsDir, ec))
             {
-                rep.errors.push_back(rel + ": game.lua のエラー: " + s.Engine().GetLastError());
-                continue;
+                if (!it.is_regular_file()) continue;
+                const std::string name = it.path().filename().string();
+                if (name.size() > 9 && name.compare(name.size() - 9, 9, ".test.lua") == 0)
+                    files.push_back(fs::relative(it.path(), testsDir).generic_string());
             }
-            if (!LoadDslAndFile(s, rel, src, 0, 0, err))
-            {
-                rep.errors.push_back(rel + ": " + err);
-                continue;
-            }
-            std::string joined;
-            if (s.Eval("return table.concat(__T.cases, '\\n')", joined, err) && !joined.empty())
-                names = Split(joined, '\n');
         }
-        // 2. 実行: 1 件ごとに作り直す
-        for (size_t i = 0; i < names.size(); ++i)
+        std::sort(files.begin(), files.end());
+        rep.files = files;
+        if (files.empty())
         {
-            if (!MatchPattern(pattern, rel + " :: " + names[i])) continue;
-            CaseResult cr = RunCase(rel, src, static_cast<int>(i) + 1, names[i]);
-            (cr.passed ? rep.passed : rep.failed) += 1;
-            rep.cases.push_back(std::move(cr));
+            rep.errors.push_back("テストファイルが無い: " + (testsDir / "*.test.lua").generic_string());
+            return rep;
         }
+
+        bool totalExceeded = false;
+        for (const std::string& rel : files)
+        {
+            if (totalExceeded) break;
+            const std::string src = ReadFileUtf8(testsDir / rel);
+            // 1. 発見: テストの名前だけ集める（本体は走らせない）
+            std::vector<std::string> names;
+            {
+                Session s;
+                s.Play();
+                std::string err;
+                if (!s.Engine().GlobalError().empty())
+                {
+                    rep.errors.push_back(rel + ": game.lua のエラー: " + s.Engine().GlobalError());
+                    continue;
+                }
+                if (!LoadDslAndFile(s, rel, src, 0, 0, err))
+                {
+                    rep.errors.push_back(rel + ": " + err);
+                    continue;
+                }
+                std::string joined;
+                if (s.Eval("return table.concat(__T.cases, '\\n')", joined, err) && !joined.empty())
+                    names = Split(joined, '\n');
+            }
+            // 2. 実行: 1 件ごとに作り直す
+            for (size_t i = 0; i < names.size(); ++i)
+            {
+                if (!MatchPattern(pattern, rel + " :: " + names[i])) continue;
+                const auto now = std::chrono::steady_clock::now();
+                if (now >= totalDeadline)
+                {
+                    totalExceeded = true;
+                    rep.errors.push_back("全体の締め切り（" + std::to_string(static_cast<int>(opts.totalSec)) +
+                                         " 秒）を超えたので、残りのテストは走らせていない（" + rel + " :: " + names[i] + " から）");
+                    break;
+                }
+                // 1 件の締め切り = min(1 件の上限, 全体の残り)
+                const auto deadline = std::min(now + perTest, totalDeadline);
+                CaseResult cr = RunCase(rel, src, static_cast<int>(i) + 1, names[i], deadline, opts.perTestSec);
+                (cr.passed ? rep.passed : rep.failed) += 1;
+                rep.cases.push_back(std::move(cr));
+            }
+        }
+        if (rep.cases.empty() && rep.errors.empty())
+            rep.errors.push_back(pattern.empty() ? "テストが 1 件も無い" : "パターン「" + pattern + "」に合うテストが無い");
     }
-    if (rep.cases.empty() && rep.errors.empty())
-        rep.errors.push_back(pattern.empty() ? "テストが 1 件も無い" : "パターン「" + pattern + "」に合うテストが無い");
+    catch (const std::exception& e)
+    {
+        rep.errors.push_back(std::string("実行中に例外: ") + e.what());   // そこまでの結果は残して返す
+    }
+    catch (...)
+    {
+        rep.errors.push_back("実行中に不明な例外");
+    }
     rep.totalMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return rep;
 }
@@ -609,9 +682,9 @@ std::string ToJson(const Report& r)
     return j.dump(2, ' ', false, json::error_handler_t::replace) + "\n";
 }
 
-int RunCli(const std::string& project, const std::string& pattern, const std::string& outFile)
+int RunCli(const std::string& project, const std::string& pattern, const std::string& outFile, const Options& opts)
 {
-    Report rep = RunProject(project, pattern);
+    Report rep = RunProject(project, pattern, opts);
     const std::string text = ToJson(rep);
     if (!outFile.empty())
     {

@@ -658,20 +658,23 @@ nlohmann::json McpLuaApi()
         "注: グローバル(シーン)スクリプトは OnUpdate(dt)(self 無し)。コンポーネントは OnUpdate(self, dt)",
         "OnReload(self)      — 任意。状態を保つホットリロード(assets/scripting.json の \"hotReload\":\"preserve\"。新規プロジェクトの既定)で、"
         "保存した新しい版にあれば 1 回呼ばれる(OnStart は呼ばれない・self は引き継ぎ)。ある版へ差し替わるとき events:on/time.every/task は全解除されるので OnReload で張り直す。"
-        "無い版は既存の購読・タイマーが古い版のまま残る。エラー時は古い版が動き続ける。設定が無い既存プロジェクトは従来どおり作り直し(restart)",
+        "無い版は既存の購読・タイマーが古い版のまま残る(トップレベルが新しく作った分は取り消す)。"
+        "新しい版の構文・実行時エラーは古い版が動き続ける。OnReload の中のエラーは新しい版の OnUpdate などは動き続け(loadError は立たない・次の保存もまた preserve)、"
+        "get_script_errors の reloadFailed と Inspector に出る。OnStart で self.util = require(..) した値は preserve では旧モジュールのまま(OnReload で取り直す)。"
+        "設定が無い既存プロジェクトは従来どおり作り直し(restart)",
         "OnMessage(self, name, ...) — 任意。entity:send(name, ...) で届く(同じフレームの更新の最後にまとめて配信)",
     })));
     objects.push_back(O("require", "global function", json::array({
         "require(name) -> module  assets/modules/ → assets/lib/ → scripting.json の modulePaths の順に探す。'.' も '/' も区切り(\"math.vec\" = modules/math/vec.lua、無ければ .../vec/init.lua)",
         "1 度だけ実行して戻り値を覚える(return 無しは true)。グローバルは全コンポーネントと共有。循環・'..'・絶対パス・'\\'・ドライブ指定はエラー。配布ゲームは game.pak から読む",
-        "書き換えて保存すると、それを require しているコンポーネントがホットリロードされる。チャンク名は modules/x.lua",
+        "書き換えて保存すると、それを require しているコンポーネントがホットリロードされる(読み直しに失敗したら旧モジュールのまま・空ファイルはエラーでキャッシュしない)。名前の大文字小文字は同じモジュール。チャンク名は modules/x.lua",
     })));
     objects.push_back(O("entity", "scene:findEntity(name) / scene:spawn* / physics:overlap*", json::array({
         "isValid() -> bool",
         "getScript(name?) -> self|nil  (そのエンティティの Lua コンポーネントの self。\"Health\" / \"Health.lua\" / パス。OnStart 前・無し・エラー中は nil)",
         "send(name, ...) -> bool  (相手の OnMessage(self, name, ...) を同フレームの更新の最後に配信。引数は number/string/bool/Entity/Vec3/浅いテーブル)",
         "setParent(parent|nil, keepWorld=true) -> bool / getParent() -> entity|nil / children() -> entity[]",
-        "destroy(delay?)  (scene:remove と同じ後始末。delay 秒後も可)",
+        "destroy(delay?)  (scene:remove と同じ後始末。delay 秒後も可・数値以外はエラー。子孫も一緒に消す: 子 → 親の順で、子にも OnDestroy が呼ばれる)",
         "name  (string, read-only property)",
         "id  (int, read-only property。数値 id。events の data.source / data.other と同じ値で、誰の出来事かを比べられる)",
         "transform  (Transform getter。フィールドは書込可: entity.transform.position = Vec3.new(x,y,z)。ただし entity.transform 自体の再代入は read-only) — 唯一直接読めるコンポーネントデータ",

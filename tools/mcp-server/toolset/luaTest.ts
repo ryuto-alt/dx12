@@ -6,7 +6,7 @@
 //
 // 登録の作法は luaStep.ts と同じ:
 //   ・legacy 面(旧 220 本のスナップショット)には出さない
-//   ・full 面: tools/list の末尾 / core・shell 面: tools/list には出さず dx12_call で使う
+//   ・どの面でも tools/list には出さない長尾(M0 の総バイト数の上限のため)。dx12_tool_search で探して dx12_call で使う
 // 承認: プロジェクトの Lua はエンジンのサンドボックス(io / os 無し)の中で走り、プロジェクトは書き換えない(読むだけ)ので guarded にはしない。
 // 長い実行: timeoutSec(既定 120・最大 600)で打ち切る。それ以上かかるなら pattern で分けるか、dx12_job_start の external でこのコマンドを走らせる。
 import fs from "node:fs";
@@ -24,27 +24,62 @@ export const LUA_TEST_TOOLS = ["dx12_lua_test"];
 
 const DEFAULT_TIMEOUT_SEC = 120;
 const MAX_TIMEOUT_SEC = 600;
+const DEFAULT_TEST_TIMEOUT_SEC = 60;
 
 const SHAPE: Record<string, z.ZodTypeAny> = {
   project: z.string().min(1).describe("プロジェクトのフォルダ(<project>/tests/**/*.test.lua を実行)。"),
   pattern: z.string().optional().describe("テスト名の絞り込み(部分一致・* 可・大文字小文字無視)。省略 = 全部。"),
   timeoutSec: z.number().int().min(1).max(MAX_TIMEOUT_SEC).optional().describe(`打ち切り秒(既定 ${DEFAULT_TIMEOUT_SEC}、最大 ${MAX_TIMEOUT_SEC})。`),
   verbose: z.boolean().optional().describe("true で通ったテストも cases に入れる。"),
-  engine: z.string().optional().describe("DX12Engine.exe のパス(省略時は自動)。"),
+  testTimeoutSec: z.number().int().min(1).max(MAX_TIMEOUT_SEC).optional().describe(`テスト 1 件の締め切り秒(既定 ${DEFAULT_TEST_TIMEOUT_SEC})。超えたテストは失敗にして次へ進む。`),
 };
 
 const DESCRIPTION =
   "Lua のユニットテスト(tests/*.test.lua)をヘッドレスで実行(別プロセス。エディタには触らない)。書き方は docs/SCRIPTING.md「Lua のテスト」。"
   + "返り値 {ok, exitCode, total, passed, failed, cases(失敗のみ), passedNames, errors}。";
 
-export function resolveEngineExe(explicit?: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  const cands: string[] = [];
-  if (explicit) cands.push(explicit);
-  if (env.DX12_LUA_TEST_EXE) cands.push(env.DX12_LUA_TEST_EXE);
-  for (const c of cands) if (fs.existsSync(c)) return path.resolve(c);
-  if (explicit) return null;   // 明示されたのに無い = 黙って別の exe にしない
+const ENGINE_EXE_NAME = "DX12Engine.exe";
+
+/** 実行する exe を決める。環境変数 DX12_LUA_TEST_EXE か locateBuild だけ(引数では指定させない)。ファイル名が DX12Engine.exe でなければ使わない。 */
+export function resolveEngineExe(env: NodeJS.ProcessEnv = process.env): string | null {
+  const okName = (p: string) => path.basename(p).toLowerCase() === ENGINE_EXE_NAME.toLowerCase();
+  if (env.DX12_LUA_TEST_EXE) {
+    const c = env.DX12_LUA_TEST_EXE;
+    // 環境変数で明示されたのに使えない = 黙って別の exe にしない
+    return okName(c) && fs.existsSync(c) ? path.resolve(c) : null;
+  }
   const { build } = locateBuild({ buildDir: env.DX12_FLEET_BUILD_DIR }, env);
-  return build?.exe ?? null;
+  return build?.exe && okName(build.exe) ? build.exe : null;
+}
+
+/** project は .dx12proj があるフォルダ(またはその .dx12proj)に限る。違えば理由を返す。 */
+export function projectProblem(project: string): string | null {
+  let dir = path.resolve(project);
+  try {
+    const st = fs.statSync(dir);
+    if (st.isFile()) {
+      if (path.extname(dir).toLowerCase() !== ".dx12proj") return `プロジェクトのフォルダではない(.dx12proj が無い): ${dir}`;
+      dir = path.dirname(dir);
+    } else if (!st.isDirectory()) return `プロジェクトのフォルダが無い: ${dir}`;
+  } catch { return `プロジェクトのフォルダが無い: ${dir}`; }
+  const has = fs.readdirSync(dir).some((n) => n.toLowerCase().endsWith(".dx12proj"));
+  return has ? null : `プロジェクトのフォルダではない(.dx12proj が無い): ${dir}`;
+}
+
+/** エンジンが異常終了(クラッシュ)した終了コードか。0/1/2 は --lua-test が返す正常な値。 */
+export function isCrashExit(code: number | null): boolean {
+  return code === null || (code !== 0 && code !== 1 && code !== 2);
+}
+
+/** taskkill を PID 指定で実行して終わるのを待つ(名前指定はしない)。 */
+function killTree(pid: number | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    if (pid == null) return resolve();
+    if (process.platform !== "win32") { try { process.kill(pid, "SIGKILL"); } catch { /* 既に死んでいる */ } return resolve(); }
+    const k = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    k.once("error", () => resolve());
+    k.once("exit", () => resolve());
+  });
 }
 
 /** エンジンの --lua-test の JSON を、AI が読みやすい形に整える(失敗だけ全文・通ったものは名前だけ)。純関数。 */
@@ -70,39 +105,48 @@ export function shapeLuaTestResult(raw: any, exitCode: number | null, verbose: b
 }
 
 async function runLuaTest(a: any): Promise<Record<string, unknown>> {
-  const exe = resolveEngineExe(a.engine);
+  const exe = resolveEngineExe();
   if (!exe) {
     throw Object.assign(new Error("DX12Engine.exe が見つからない"), {
       errName: "E_FLEET_EXE_MISSING",
-      hint: "engine にパスを渡すか、環境変数 DX12_LUA_TEST_EXE / DX12_FLEET_BUILD_DIR を設定する(リポジトリの build\\release に置いてもよい)",
+      hint: "環境変数 DX12_LUA_TEST_EXE(ファイル名は DX12Engine.exe) / DX12_FLEET_BUILD_DIR を設定する(リポジトリの build\\release に置いてもよい)",
     });
   }
-  const project = path.resolve(a.project);
-  if (!fs.existsSync(project)) {
-    throw Object.assign(new Error(`プロジェクトのフォルダが無い: ${project}`), { errName: "E_INVALID_PARAM", hint: "project に .dx12proj のあるフォルダを渡す" });
+  const problem = projectProblem(a.project);
+  if (problem) {
+    throw Object.assign(new Error(problem), { errName: "E_INVALID_PARAM", hint: "project に .dx12proj のあるフォルダを渡す" });
   }
-  const timeoutMs = (a.timeoutSec ?? DEFAULT_TIMEOUT_SEC) * 1000;
+  if (typeof a.pattern === "string" && a.pattern.startsWith("-")) {
+    throw Object.assign(new Error(`pattern が - で始まっている: ${a.pattern}`), { errName: "E_INVALID_PARAM", hint: "オプションと取り違えるので、- で始まらない部分一致(例 \"*door\")にする" });
+  }
+  const project = path.resolve(a.project);
+  const timeoutSec = a.timeoutSec ?? DEFAULT_TIMEOUT_SEC;
+  const timeoutMs = timeoutSec * 1000;
   const outFile = path.join(os.tmpdir(), `dx12_lua_test_${process.pid}_${Date.now()}.json`);
+  // エンジン側にも実時間の締め切りを渡す(全体は打ち切りより少し手前 = JSON をそこまでの結果で出させる)
   const args = ["--lua-test", project];
-  if (a.pattern) args.push(a.pattern);
+  if (a.pattern) args.push("--pattern", a.pattern);
+  args.push("--test-timeout", String(a.testTimeoutSec ?? DEFAULT_TEST_TIMEOUT_SEC), "--total-timeout", String(Math.max(1, timeoutSec - 5)));
   args.push("--out", outFile);
   try {
     const exitCode = await new Promise<number | null>((resolve, reject) => {
       const child = spawn(exe, args, { cwd: path.dirname(exe), stdio: "ignore", windowsHide: true, env: { ...process.env, DX12E_NO_SPLASH: "1" } });
       const timer = setTimeout(() => {
-        try {
-          if (process.platform === "win32" && child.pid != null) spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-          else child.kill("SIGKILL");
-        } catch { /* もう死んでいる */ }
-        reject(Object.assign(new Error(`Lua テストが ${a.timeoutSec ?? DEFAULT_TIMEOUT_SEC} 秒で終わらなかったので止めた`), {
+        // taskkill の完了を待ってから失敗を返す(終わる前に返すと、残った子が後で一時ファイルを書く)
+        void killTree(child.pid).then(() => reject(Object.assign(new Error(`Lua テストが ${timeoutSec} 秒で終わらなかったので止めた`), {
           errName: "E_ENGINE_TIMEOUT", hint: "pattern で絞るか、timeoutSec を伸ばす(最大 600)。無限ループのテストが無いかも確認する",
-        }));
+        })));
       }, timeoutMs);
       child.once("error", (e) => { clearTimeout(timer); reject(e); });
       child.once("exit", (code) => { clearTimeout(timer); resolve(code); });
     });
     let raw: any = null;
     try { raw = JSON.parse(fs.readFileSync(outFile, "utf8")); } catch { /* 下で扱う */ }
+    if (isCrashExit(exitCode)) {
+      throw Object.assign(new Error(`エンジンが異常終了した(exitCode=${exitCode === null ? "なし" : "0x" + (exitCode >>> 0).toString(16).toUpperCase()})`), {
+        errName: "E_INTERNAL", hint: "テストかエンジンのクラッシュ。pattern で絞って原因のテストを探す。dx12_get_log / クラッシュレポートも見る",
+      });
+    }
     if (!raw) {
       throw Object.assign(new Error(`--lua-test が結果を書かずに終わった(exit ${exitCode})`), {
         errName: "E_INTERNAL", hint: "DX12Engine.exe が --lua-test に対応した版か確認する(古いビルドは知らない引数なので普通に起動してしまう)",
@@ -134,7 +178,9 @@ if (ENHANCED && SURFACE !== "legacy") {
       return errResult(e);
     }
   };
-  const hidden = SURFACE === "shell" || SURFACE === "core";
+  // 長尾: どの面でも tools/list には出さない(full 面の総バイト数は M0 基準以下という toolSurface.test の約束を守る。基準は緩めない)。
+  // dx12_tool_search で見つけ、dx12_call で呼ぶ(Git 系 43 本・dx12_visual と同じ扱い)。
+  const hidden = true;
   const registered = server.registerTool(
     name,
     { title, description: DESCRIPTION, inputSchema: z.object(SHAPE).passthrough() as any, annotations: { title, ...annotations } },

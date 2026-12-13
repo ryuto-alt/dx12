@@ -82,6 +82,17 @@ InstQueue& GetInst(std::shared_ptr<void>& slot)
 }
 
 constexpr const char* kInstCbKey = "dx12e.inst.cbs";
+constexpr std::size_t kMaxQueuedPerFrame = 4096;   // send / instantiate の待ち行列の上限（無限に積んでメモリを使い切らない）
+
+// 配信中フラグの RAII（例外・早期 return でも必ず戻す）
+struct FlushScope
+{
+    bool& flag;
+    explicit FlushScope(bool& f) : flag(f) { flag = true; }
+    ~FlushScope() { flag = false; }
+    FlushScope(const FlushScope&) = delete;
+    FlushScope& operator=(const FlushScope&) = delete;
+};
 
 bool ReadVec(const sol::object& v, DirectX::XMFLOAT3& dst)
 {
@@ -168,6 +179,8 @@ std::uint32_t ScriptEntityApi::Instantiate(ScriptEngine& se, sol::this_state ts,
         else if (i == 1) { req.rot = v; req.hasRot = true; }
     }
     InstQueue& q = GetInst(se.m_instQueue);
+    if (q.q.size() >= kMaxQueuedPerFrame)
+        throw sol::error("scene:instantiate: 1 フレームに頼めるのは " + std::to_string(kMaxQueuedPerFrame) + " 件まで: " + path);
     req.id = q.next++;
     if (cb.valid())
     {
@@ -223,7 +236,11 @@ int ScriptEngine::ProcessPendingInstantiates()
         const bool ownerAlive = r.owner != entt::null && reg.valid(r.owner) && reg.all_of<LuaScript>(r.owner);
         OwnerScope scope(m_currentOwner, ownerAlive ? r.owner : entt::null);
         const std::string label = "scene:instantiate のコールバック";
-        scriptbudget::Guard budget(lua.lua_state(), &label);
+        // 処理時間は所有者のスクリプト（無ければ label）の "instantiate" に計上する
+        const std::string* profScript = &label;
+        std::string ownerScript;
+        if (ownerAlive) { ownerScript = reg.get<LuaScript>(r.owner).scriptPath; if (!ownerScript.empty()) profScript = &ownerScript; }
+        scriptbudget::Guard budget(lua.lua_state(), &label, "instantiate", profScript);
         sol::protected_function_result res = (root != entt::null && reg.valid(root))
             ? fn(Entity(root, &reg))
             : fn(sol::lua_nil, std::string("プレハブを読めない: ") + r.path);
@@ -244,7 +261,7 @@ sol::object ScriptEntityApi::GetScript(ScriptEngine& se, sol::this_state ts, Ent
     sol::state_view L(ts);
     if (!se.m_scene || !e.IsValid()) return sol::make_object(L, sol::lua_nil);
     LuaScript* ls = se.m_scene->GetRegistry().try_get<LuaScript>(e.GetHandle());
-    if (!ls || !ls->self || !ls->env) return sol::make_object(L, sol::lua_nil);   // まだ OnStart 前 / 付いていない
+    if (!ls || !ls->self || !ls->env || ls->loadError) return sol::make_object(L, sol::lua_nil);   // まだ OnStart 前 / 付いていない / 読み込み失敗
     if (name && !ScriptNameMatches(ls->scriptPath, *name)) return sol::make_object(L, sol::lua_nil);
     return sol::make_object(L, *static_cast<sol::table*>(ls->self.get()));
 }
@@ -265,7 +282,10 @@ bool ScriptEntityApi::Send(ScriptEngine& se, Entity& e, const std::string& name,
             throw sol::error("entity:send(\"" + name + "\"): 引数が送れない: " + why);
         m.args.push_back(std::move(v));
     }
-    GetMsg(se.m_msgQueue).q.push_back(std::move(m));
+    MsgQueue& mq = GetMsg(se.m_msgQueue);
+    if (mq.q.size() >= kMaxQueuedPerFrame)
+        throw sol::error("entity:send(\"" + name + "\"): 1 フレームに送れるメッセージは " + std::to_string(kMaxQueuedPerFrame) + " 件まで（送り合いが止まっていない可能性）");
+    mq.q.push_back(std::move(m));
     return true;
 }
 
@@ -274,7 +294,7 @@ void ScriptEngine::FlushMessages()
     if (!m_msgQueue || !m_lua || !m_scene) return;
     MsgQueue& q = GetMsg(m_msgQueue);
     if (q.flushing) return;   // 配信中の send は外側のループが続けて配信する（再入しない）
-    q.flushing = true;
+    FlushScope flushScope(q.flushing);
     entt::registry& reg = m_scene->GetRegistry();
     sol::state& lua = *m_lua;
     int delivered = 0;
@@ -310,7 +330,7 @@ void ScriptEngine::FlushMessages()
 
         OwnerScope scope(m_currentOwner, m.target);   // OnMessage の中で張った購読・タイマーはこのコンポーネントのもの
         const std::string label = path + " OnMessage";
-        scriptbudget::Guard budget(lua.lua_state(), &label);
+        scriptbudget::Guard budget(lua.lua_state(), &label, "OnMessage", &path);   // 処理時間は受け手のスクリプトの "OnMessage"
         sol::protected_function_result r = fn(selfCopy, m.name, sol::as_args(args));
         if (!r.valid())
         {
@@ -320,7 +340,6 @@ void ScriptEngine::FlushMessages()
                           static_cast<std::uint32_t>(entt::to_integral(m.target)), m_lastError);
         }
     }
-    q.flushing = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -371,17 +390,38 @@ sol::table ScriptEntityApi::Children(ScriptEngine& se, sol::this_state ts, Entit
     return out;
 }
 
-void ScriptEntityApi::Destroy(ScriptEngine& se, Entity& e, sol::optional<float> delay)
+void ScriptEntityApi::RemoveWithDescendants(Scene& scene, Entity e)
 {
-    if (!se.m_scene || !e.IsValid()) return;
-    if (!delay || *delay <= 0.0f)
+    if (!e.IsValid()) return;
+    entt::registry& reg = scene.GetRegistry();
+    // 子孫を集める（幅優先。循環があっても seen で止める）。消すのは後ろから＝子 → 親の順
+    std::vector<entt::entity> order{ e.GetHandle() };
+    std::unordered_set<entt::entity> seen{ e.GetHandle() };
+    for (std::size_t i = 0; i < order.size(); ++i)
+        for (auto [c, tf] : reg.view<Transform>().each())
+            if (tf.parent == order[i] && seen.insert(c).second) order.push_back(c);
+    for (auto it = order.rbegin(); it != order.rend(); ++it)
+        if (reg.valid(*it)) scene.Remove(Entity(*it, &reg));   // OnDestroy の中で先に消されたものは飛ばす
+}
+
+void ScriptEntityApi::Destroy(ScriptEngine& se, Entity& e, const sol::object& delayObj)
+{
+    float delay = 0.0f;
+    if (delayObj.valid() && delayObj.get_type() != sol::type::lua_nil && delayObj.get_type() != sol::type::none)
     {
-        se.m_scene->Remove(e);   // scene:remove(e) と同じ（OnDestroy → 所有物の解除 → 破棄）
+        if (delayObj.get_type() != sol::type::number)
+            throw sol::error("entity:destroy(delay): delay は秒数（数値）を渡す");
+        delay = delayObj.as<float>();
+    }
+    if (!se.m_scene || !e.IsValid()) return;
+    if (delay <= 0.0f)
+    {
+        RemoveWithDescendants(*se.m_scene, e);   // scene:remove(e) と同じ（子孫も。OnDestroy → 所有物の解除 → 破棄）
         return;
     }
     if (!se.m_lua) return;
     sol::protected_function later = (*se.m_lua)["__destroy_later"];   // ScriptCallStyle の隣（bind/CallStyle.cpp）で定義
-    if (later.valid()) later(e, *delay);
+    if (later.valid()) later(e, delay);
 }
 
 } // namespace dx12e

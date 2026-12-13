@@ -51,6 +51,12 @@ bool ParseScriptingConfig(const std::string& jsonText, ScriptingConfig& out, std
                     continue;
                 }
                 if (norm.empty()) continue;
+                if (out.modulePaths.size() >= kMaxModulePaths)
+                {
+                    err += "modulePaths は最大 " + std::to_string(kMaxModulePaths) + " 件（残りを飛ばした）。";
+                    ok = false;
+                    break;
+                }
                 if (norm.back() != '/') norm.push_back('/');
                 out.modulePaths.push_back(std::move(norm));
             }

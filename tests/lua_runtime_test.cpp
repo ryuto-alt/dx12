@@ -64,6 +64,13 @@ void Rewrite(LuaGameHost& h, const std::string& rel, const std::string& src)
     s_bump += 10;
 }
 
+// 書き換えを適用する。デバウンス（変わったのを 1 回見て、次のポーリングでも同じなら適用）のため 2 回ポーリングし、適用数を合計する。
+int Poll(LuaGameHost& h)
+{
+    const int first = h.Engine().ReloadChangedScripts();
+    return first + h.Engine().ReloadChangedScripts();
+}
+
 std::string SelfField(LuaGameHost& h, const char* entity, const char* script, const char* field)
 {
     return h.Eval(std::string("local s = scene:findEntity('") + entity + "'):getScript('" + script +
@@ -139,7 +146,8 @@ void PreserveKeepsStateAndSkipsOnStart()
         "function OnStart(self) self.hp = 999; hits.starts = hits.starts + 1 end\n"
         "function OnUpdate(self, dt) self.ticks = self.ticks + 10 end\n"
         "function OnReload(self) hits.reloaded = hits.reloaded + 1; hits.reloadHp = self.hp end\n");
-    CHECK(h.Engine().ReloadChangedScripts() == 1, "書き換えで 1 個がリロード対象");
+    CHECK(h.Engine().ReloadChangedScripts() == 0, "デバウンス: 変わったのを 1 回見ただけでは適用しない（書き込み中かもしれない）");
+    CHECK(h.Engine().ReloadChangedScripts() == 1, "書き換えで 1 個がリロード対象（2 回続けて同じなら適用）");
     CHECK_EQ_STR(H(h, "reloaded"), "1", "OnReload が 1 回呼ばれる");
     CHECK_EQ_STR(H(h, "reloadHp"), "37", "OnReload の self は引き継がれている（hp = 37）");
     CHECK_EQ_STR(H(h, "starts"), "1", "OnStart は呼ばれない");
@@ -163,7 +171,7 @@ void PreserveSyntaxErrorKeepsOldVersion()
     h.Engine().ReloadChangedScripts();   // 基準
 
     Rewrite(h, "components/Foo.lua", "function OnUpdate(self, dt) self.ticks = = 5 end\n");
-    h.Engine().ReloadChangedScripts();
+    Poll(h);
     const std::string err = h.Engine().GetReloadError("components/Foo.lua");
     CHECK(!err.empty() && Has(err, "components/Foo.lua"), "構文エラーはファイル名つきで記録される");
     CHECK(!h.Engine().GetLastError().empty(), "GetLastError にも出る");
@@ -175,14 +183,14 @@ void PreserveSyntaxErrorKeepsOldVersion()
 
     // 実行時エラー（トップレベル）も同じ
     Rewrite(h, "components/Foo.lua", "error('boom at top')\n");
-    h.Engine().ReloadChangedScripts();
+    Poll(h);
     CHECK(Has(h.Engine().GetReloadError("components/Foo.lua"), "boom at top"), "トップレベルの実行時エラーも記録される");
     h.Step(1);
     CHECK_EQ_STR(SelfField(h, "Foo", "Foo", "ticks"), std::to_string(before + 4), "実行時エラーでも旧版が動き続ける");
 
     // 直して保存すれば適用される・エラーは消える
     Rewrite(h, "components/Foo.lua", "function OnUpdate(self, dt) self.ticks = self.ticks + 100 end\n");
-    h.Engine().ReloadChangedScripts();
+    Poll(h);
     CHECK(h.Engine().GetReloadError("components/Foo.lua").empty(), "直すとエラーが消える");
     h.Step(1);
     CHECK_EQ_STR(SelfField(h, "Foo", "Foo", "ticks"), std::to_string(before + 104), "直した版が動く");
@@ -200,7 +208,7 @@ void RestartModeStillRestarts()
     h.Eval("scene:findEntity('Foo'):getScript('Foo').hp = 1");
     h.Engine().ReloadChangedScripts();   // 基準
     Rewrite(h, "components/Foo.lua", kHooksV1);
-    CHECK(h.Engine().ReloadChangedScripts() == 1, "restart: 書き換えで 1 個");
+    CHECK(Poll(h) == 1, "restart: 書き換えで 1 個");
     h.Step(1);
     CHECK_EQ_STR(H(h, "starts"), "2", "restart: OnStart がもう 1 回呼ばれる（従来どおり）");
     CHECK_EQ_STR(SelfField(h, "Foo", "Foo", "hp"), "100", "restart: self は作り直し");
@@ -227,7 +235,7 @@ void PreserveOwnedResources()
     Rewrite(h, "components/Foo.lua",
         "events:on('x', function() hits.top = hits.top + 1 end)   -- トップレベル: 取り消される\n"
         "function OnStart(self) events:on('x', function() hits.v2 = hits.v2 + 1 end) end\n");
-    CHECK(h.Engine().ReloadChangedScripts() == 1, "OnReload 無しの版へ差し替え");
+    CHECK(Poll(h) == 1, "OnReload 無しの版へ差し替え");
     h.Eval("events:emit('x')");
     CHECK_EQ_STR(H(h, "v1"), "2", "OnReload 無し: 旧版の購読は残る（旧版のコードで動く）");
     CHECK_EQ_STR(H(h, "v2"), "0", "OnStart は呼ばれないので新版の購読は増えない");
@@ -242,7 +250,7 @@ void PreserveOwnedResources()
         "  hits.reloaded = hits.reloaded + 1\n"
         "  events:on('x', function() hits.v3 = hits.v3 + 1 end)\n"
         "end\n");
-    CHECK(h.Engine().ReloadChangedScripts() == 1, "OnReload ありの版へ差し替え");
+    CHECK(Poll(h) == 1, "OnReload ありの版へ差し替え");
     CHECK_EQ_STR(H(h, "reloaded"), "1", "OnReload が 1 回");
     h.Eval("events:emit('x')");
     CHECK_EQ_STR(H(h, "v1"), "2", "OnReload あり: 旧版の購読は解除されている");
@@ -279,7 +287,7 @@ void PreservePropertiesDiff()
         "  { name = 'added', type = 'float', default = 7 },\n"
         "}\n"
         "function OnStart(self) end\n");
-    h.Engine().ReloadChangedScripts();
+    Poll(h);
     CHECK_EQ_STR(SelfField(h, "Foo", "Foo", "speed"), "42", "宣言プロパティ: 実行時に変えた値は残る");
     CHECK_EQ_STR(SelfField(h, "Foo", "Foo", "added"), "7.0", "宣言プロパティ: 追加は既定値で入る");
     CHECK_EQ_STR(SelfField(h, "Foo", "Foo", "old"), "nil", "宣言プロパティ: 削除したものは除かれる");
@@ -339,7 +347,7 @@ void ModuleChangeReloadsUsers(bool preserve)
     h.Engine().ReloadChangedScripts();   // 基準
 
     Rewrite(h, "modules/calc.lua", "return { k = function() return 2 end }\n");
-    CHECK(h.Engine().ReloadChangedScripts() == 1, "モジュールの更新で、それを require しているコンポーネントがリロードされる");
+    CHECK(Poll(h) == 1, "モジュールの更新で、それを require しているコンポーネントがリロードされる");
     h.Step(2);
     CHECK_EQ_STR(SelfField(h, "Foo", "Foo", "last"), "2", "新しいモジュールの値が反映される");
     CHECK_EQ_STR(h.Eval("return require('wrapper').v()"), "20", "モジュールを使う別モジュールも読み直される");
@@ -358,7 +366,7 @@ void ModuleChangeReloadsUsers(bool preserve)
     h.Eval("require('other')");
     h.Engine().ReloadChangedScripts();
     Rewrite(h, "modules/other.lua", "return 2\n");
-    CHECK(h.Engine().ReloadChangedScripts() == 0, "誰も使っていないモジュールの更新ではリロードしない");
+    CHECK(Poll(h) == 0, "誰も使っていないモジュールの更新ではリロードしない");
     CHECK_EQ_STR(h.Eval("return require('other')"), "2", "…が、次の require では読み直される");
 }
 
@@ -615,6 +623,206 @@ void ModulesAcceptBothCallStyles()
     CHECK_EQ_STR(h.Eval("return tostring(post.names ~= nil and post.get ~= nil)"), "true", "関数は包まれても存在する");
     CHECK_EQ_STR(h.Eval("return tostring(net.udpOpen ~= nil)"), "true", "net.udpOpen は従来どおり");
 }
+
+// ---------------------------------------------------------------------------
+// L2-a レビュー修正
+// ---------------------------------------------------------------------------
+void EmptyFileKeepsOldVersion()
+{
+    LuaGameHost h;
+    h.LoadGameLua("hits = { starts = 0 }\n");
+    h.WriteAsset("scripting.json", "{\"hotReload\":\"preserve\"}");
+    Entity e = h.AddEntity("Foo");
+    h.Attach(e, "components/Foo.lua", kHooksV1);
+    h.Play();
+    h.Step(2);
+    h.Engine().ReloadChangedScripts();   // 基準
+    const int before = std::atoi(SelfField(h, "Foo", "Foo", "ticks").c_str());
+
+    Rewrite(h, "components/Foo.lua", "");   // 0 バイト = 保存の途中
+    CHECK(Poll(h) == 0, "0 バイトのファイルは「読めない」として適用しない");
+    h.Step(2);
+    CHECK_EQ_STR(SelfField(h, "Foo", "Foo", "ticks"), std::to_string(before + 2), "0 バイトでも旧版が動き続ける");
+    CHECK(h.Engine().GetReloadError("components/Foo.lua").empty(), "0 バイトは見送るだけでエラーにしない（書き終わるのを待つ）");
+
+    Rewrite(h, "components/Foo.lua", "function OnUpdate(self, dt) self.ticks = self.ticks + 100 end\n");
+    CHECK(Poll(h) == 1, "書き終わったら適用される");
+    h.Step(1);
+    CHECK_EQ_STR(SelfField(h, "Foo", "Foo", "ticks"), std::to_string(before + 2 + 100), "適用後は新しい版");
+    CHECK_EQ_STR(H(h, "starts"), "1", "OnStart は 1 回きり");
+}
+
+void ModuleFailureKeepsOldAndFixedModuleRevives()
+{
+    {
+        LuaGameHost h;
+        h.LoadGameLua("hits = {}\n");
+        h.WriteAsset("scripting.json", "{\"hotReload\":\"preserve\"}");
+        h.WriteAsset("modules/calc.lua", "return { k = function() return 1 end }\n");
+        Entity e = h.AddEntity("Foo");
+        h.Attach(e, "components/Foo.lua",
+            "local calc = require('calc')\n"
+            "function OnStart(self) self.hp = 100 end\n"
+            "function OnUpdate(self, dt) self.last = require('calc').k() end\n");
+        h.Play();
+        h.Step(2);
+        h.Engine().ReloadChangedScripts();   // 基準
+
+        Rewrite(h, "modules/calc.lua", "return { k = = }\n");   // 構文エラー
+        Poll(h);
+        h.Step(1);
+        CHECK_EQ_STR(SelfField(h, "Foo", "Foo", "last"), "1", "モジュールの読み直しに失敗しても旧モジュールを使い続ける");
+        CHECK_EQ_STR(h.Eval("return require('calc').k()"), "1", "キャッシュは旧モジュールのまま（読み直す前に捨てない）");
+        const std::string err = h.Engine().GetReloadError("components/Foo.lua");
+        CHECK(!err.empty() && Has(err, "calc"), "失敗は、そのモジュールを使うコンポーネントのエラーとして見える");
+
+        Rewrite(h, "modules/calc.lua", "return { k = function() return 3 end }\n");
+        CHECK(Poll(h) == 1, "直して保存するとコンポーネントがリロードされる");
+        h.Step(2);
+        CHECK_EQ_STR(SelfField(h, "Foo", "Foo", "last"), "3", "直したモジュールの値が反映される");
+        CHECK(h.Engine().GetReloadError("components/Foo.lua").empty(), "エラーは消える");
+    }
+    {
+        // 初回から壊れているモジュール（読み込み済みにならない）を直して保存 → それを使うコンポーネントが復活する
+        LuaGameHost h;
+        h.LoadGameLua("hits = {}\n");
+        h.WriteAsset("modules/bad.lua", "return { = }\n");
+        Entity e = h.AddEntity("Foo");
+        h.Attach(e, "components/Foo.lua",
+            "local b = require('bad')\n"
+            "function OnStart(self) self.ok = 'yes' end\n");
+        h.Play();
+        h.Step(2);
+        CHECK(h.GetScene().GetRegistry().get<LuaScript>(e.GetHandle()).loadError, "前提: 壊れたモジュールを require して loadError");
+        h.Engine().ReloadChangedScripts();   // 基準
+        Rewrite(h, "modules/bad.lua", "return { v = 1 }\n");
+        CHECK(Poll(h) == 1, "直したモジュールを使うコンポーネントが対象になる（読み込み済みでなくても検知）");
+        h.Step(2);
+        CHECK(!h.GetScene().GetRegistry().get<LuaScript>(e.GetHandle()).loadError, "loadError が解ける");
+        CHECK_EQ_STR(SelfField(h, "Foo", "Foo", "ok"), "yes", "OnStart が走って復活");
+    }
+}
+
+void OnReloadErrorKeepsPreserve()
+{
+    LuaGameHost h;
+    h.LoadGameLua("hits = { starts = 0 }\n");
+    h.WriteAsset("scripting.json", "{\"hotReload\":\"preserve\"}");
+    Entity e = h.AddEntity("Foo");
+    h.Attach(e, "components/Foo.lua", kHooksV1);
+    h.Play();
+    h.Step(2);
+    h.Engine().ReloadChangedScripts();   // 基準
+    const int before = std::atoi(SelfField(h, "Foo", "Foo", "ticks").c_str());
+
+    Rewrite(h, "components/Foo.lua",
+        "function OnUpdate(self, dt) self.ticks = self.ticks + 10 end\n"
+        "function OnReload(self) error('reload boom') end\n");
+    Poll(h);
+    CHECK(!h.GetScene().GetRegistry().get<LuaScript>(e.GetHandle()).loadError, "OnReload のエラーでは loadError を立てない（方針 A）");
+    CHECK(Has(h.Engine().GetReloadError("components/Foo.lua"), "reload boom"), "OnReload のエラーは記録される");
+    bool shown = false;
+    for (const auto& se : h.Engine().CollectScriptErrors())
+        if (se.reloadFailed && Has(se.message, "reload boom")) shown = true;
+    CHECK(shown, "get_script_errors（reloadFailed）に出る");
+    h.Step(1);
+    CHECK_EQ_STR(SelfField(h, "Foo", "Foo", "ticks"), std::to_string(before + 10), "新しい版の OnUpdate は動き続ける");
+    CHECK_EQ_STR(h.Eval("return tostring(scene:findEntity('Foo'):getScript('Foo') ~= nil)"), "true", "getScript は self を返す");
+
+    // 次の保存もまた preserve（restart に落ちて self を失わない）
+    h.Eval("scene:findEntity('Foo'):getScript('Foo').hp = 55");
+    Rewrite(h, "components/Foo.lua", "function OnUpdate(self, dt) self.ticks = self.ticks + 1 end\n");
+    CHECK(Poll(h) == 1, "次の保存が適用される");
+    CHECK_EQ_STR(SelfField(h, "Foo", "Foo", "hp"), "55", "self が残っている（preserve のまま）");
+    CHECK_EQ_STR(H(h, "starts"), "1", "OnStart は呼ばれていない");
+    CHECK(h.Engine().GetReloadError("components/Foo.lua").empty(), "成功するとエラーは消える");
+}
+
+void ReloadCancelsOnlyNewTimers()
+{
+    LuaGameHost h;
+    h.LoadGameLua("hits = { old = 0, top = 0, fail = 0 }\n");
+    h.WriteAsset("scripting.json", "{\"hotReload\":\"preserve\"}");
+    Entity e = h.AddEntity("Foo");
+    h.Attach(e, "components/Foo.lua", "function OnStart(self) time.every(0.1, function() hits.old = hits.old + 1 end) end\n");
+    h.Play();
+    h.Step(1);
+    h.Engine().ReloadChangedScripts();   // 基準
+
+    // OnReload 無しの版: トップレベルが作ったタイマーだけ取り消す。旧版のタイマーは残る
+    Rewrite(h, "components/Foo.lua", "time.every(0.1, function() hits.top = hits.top + 1 end)\nfunction OnStart(self) end\n");
+    CHECK(Poll(h) == 1, "OnReload 無しの版へ差し替え");
+    h.Eval("hits.old = 0");
+    h.Step(30);
+    CHECK(std::atoi(H(h, "old").c_str()) >= 4, "旧版のタイマーは残る");
+    CHECK_EQ_STR(H(h, "top"), "0", "トップレベルが新しく作ったタイマーは取り消される");
+
+    // 失敗した版: 途中まで作ったタイマーも取り消す
+    Rewrite(h, "components/Foo.lua", "time.every(0.1, function() hits.fail = hits.fail + 1 end)\nerror('x')\n");
+    Poll(h);
+    h.Eval("hits.old = 0");
+    h.Step(30);
+    CHECK_EQ_STR(H(h, "fail"), "0", "失敗した版が途中まで作ったタイマーは取り消される");
+    CHECK(std::atoi(H(h, "old").c_str()) >= 4, "失敗しても旧版のタイマーは動き続ける");
+}
+
+void RequireCaseInsensitiveAndEmptyModule()
+{
+    LuaGameHost h;
+    h.LoadGameLua("hits = {}\n");
+    h.WriteAsset("modules/util.lua", "UTILCOUNT = (UTILCOUNT or 0) + 1\nreturn {}\n");
+    h.Play();
+    CHECK_EQ_STR(h.Eval("require('Util'); require('util'); return UTILCOUNT"), "1", "require: 大文字小文字の違いで 2 回実行しない");
+
+    h.WriteAsset("modules/blank.lua", "");
+    CHECK(Has(h.Eval("return require('blank')"), "ERROR"), "require: 空のモジュールはエラー");
+    h.WriteAsset("modules/blank.lua", "return 7\n");
+    CHECK_EQ_STR(h.Eval("return require('blank')"), "7", "require: 空のときはキャッシュされない（直せば読める）");
+}
+
+void DestroyRemovesDescendantsAndQueueCap()
+{
+    LuaGameHost h;
+    h.LoadGameLua("hits = { d = 0 }\n");
+    Entity a = h.AddEntity("A");
+    Entity b = h.AddEntity("B");
+    Entity c = h.AddEntity("C");
+    h.Attach(a, "components/D.lua", "function OnDestroy(self) hits.d = hits.d + 1 end\n");
+    h.Attach(b, "components/D.lua", "function OnDestroy(self) hits.d = hits.d + 1 end\n");
+    h.Attach(c, "components/Sink.lua", "function OnMessage(self, name) end\n");
+    h.Play();
+    h.Step(1);
+    h.Eval("scene:findEntity('B'):setParent(scene:findEntity('A'))");
+    h.Eval("local a = scene:findEntity('A'); local b = scene:findEntity('B'); a:destroy(); hits.v = tostring(a:isValid()) .. tostring(b:isValid())");
+    CHECK_EQ_STR(H(h, "v"), "falsefalse", "destroy は子孫も消す");
+    CHECK_EQ_STR(H(h, "d"), "2", "子にも OnDestroy が呼ばれる");
+    for (auto [en, tf] : h.GetScene().GetRegistry().view<Transform>().each())
+        CHECK(tf.parent == entt::null || h.GetScene().GetRegistry().valid(tf.parent), "消えた親を指す Transform.parent は残らない");
+
+    CHECK(Has(h.Eval("return scene:findEntity('C'):destroy('x')"), "ERROR"), "destroy(delay) に数値以外を渡すとエラー");
+    CHECK(Has(h.Eval("local e = scene:findEntity('C'); for i = 1, 5000 do e:send('x') end"), "ERROR"), "send は 1 フレーム 4096 件まで（超えると Lua エラー）");
+}
+
+void EmitReservedExtraKey()
+{
+    LuaGameHost h;
+    h.LoadGameLua("hits = {}\n");
+    h.Play();
+    h.Eval("events:on('e', function(d) hits.a = d.a; hits.x = tostring(d.__extra) end, { global = true }); "
+           "events:emit('e', { a = 1, __extra = 5, list = { 1, 2 } })");
+    CHECK_EQ_STR(H(h, "a"), "1.0", "emit: 通常のキーは届く");
+    CHECK_EQ_STR(H(h, "x"), "nil", "emit: 予約キー __extra は利用者のデータでも無視する");
+}
+
+void ModulePathsLimit()
+{
+    std::string json = "{\"modulePaths\":[";
+    for (int i = 0; i < 17; ++i) { if (i) json += ","; json += "\"p" + std::to_string(i) + "/\""; }
+    json += "]}";
+    ScriptingConfig c; std::string err;
+    CHECK(!ParseScriptingConfig(json, c, err), "modulePaths は 17 件目でエラー");
+    CHECK(c.modulePaths.size() == kMaxModulePaths && kMaxModulePaths == 16, "modulePaths は最大 16 件");
+}
 } // namespace
 
 int main()
@@ -636,6 +844,14 @@ int main()
     ParentChildrenFindAllDestroy();
     InstantiateQueuesAndRuns();
     ModulesAcceptBothCallStyles();
+    EmptyFileKeepsOldVersion();
+    ModuleFailureKeepsOldAndFixedModuleRevives();
+    OnReloadErrorKeepsPreserve();
+    ReloadCancelsOnlyNewTimers();
+    RequireCaseInsensitiveAndEmptyModule();
+    DestroyRemovesDescendantsAndQueueCap();
+    EmitReservedExtraKey();
+    ModulePathsLimit();
 
     if (g_failed == 0) std::printf("LuaRuntimeTests: %d checks passed\n", g_checks);
     else               std::printf("LuaRuntimeTests: %d / %d FAILED\n", g_failed, g_checks);

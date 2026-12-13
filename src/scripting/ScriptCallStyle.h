@@ -7,7 +7,9 @@
 // 束縛の登録が終わったあと（prelude の読み込み後）に 1 度だけ呼ぶと、対象のテーブルの全関数を薄い包みに替える:
 //   '.' が本来の流儀のテーブル : 先頭引数がそのテーブル自身なら読み飛ばす
 //   ':' が本来の流儀のテーブル : 先頭引数がそのテーブル自身でなければ、テーブルを先頭に足す
-// どちらの呼び方でも同じ結果になり、既存の書き方は変わらない。サブテーブル（time.video / taa.v2）は再帰的に包む。
+// どちらの呼び方でも同じ結果になり、既存の書き方は変わらない。サブテーブル（time.video / taa.v2）は '.' 本来のモジュールだけ再帰的に包む
+// （':' 本来の display / ui / fx / events / net のサブテーブルは、'.' で呼ぶものが混ざりうるので包まない）。
+// 包みのチャンク名は "=callstyle"。失敗は Logger::Error に出す。
 //
 // ★対象はテーブル（nav / ai / save / hw / shader / post / ssao / taa / Sequence / fx / net / display / ui / events / time / fs /
 //   actions / task / Lighting / FX / vfx / uifx / Anim / Flick / Tween）。scene / input / camera / physics / audio は

@@ -131,7 +131,8 @@ function Entity:getParent() end
 function Entity:children() end
 
 ---破棄する（`scene:remove(e)` と同じ後始末: OnDestroy → 購読・タイマーの解除 → 削除）。
----delay（秒）を渡すとその秒数後（Play 停止で取り消し）。
+---delay（秒）を渡すとその秒数後（Play 停止で取り消し）。数値以外を渡すとエラー。
+---**子孫も一緒に消す**（子 → 親の順。子にも OnDestroy が呼ばれ、消えた親を指す子は残らない）。`scene:remove(e)` も同じ。
 ---@param delay? number
 function Entity:destroy(delay) end
 
@@ -1936,7 +1937,8 @@ function log(...) end
 ---`assets/scripting.json` の `modulePaths`。`.` も `/` も区切り（`require("math.vec")` = `modules/math/vec.lua`、
 ---無ければ `modules/math/vec/init.lua`）。1 度だけ実行して戻り値を覚える（return が無ければ true）。
 ---グローバルは全コンポーネントと共有。循環 require・`..`・絶対パス・`\`・ドライブ指定はエラー。
----モジュールを書き換えて保存すると、それを require しているコンポーネントがホットリロードされる。
+---モジュールを書き換えて保存すると、それを require しているコンポーネントがホットリロードされる（読み直しに失敗したら旧モジュールのまま）。
+---空のファイルはエラー（キャッシュしない）。`Util` と `util` のように大文字小文字だけ違う名前は同じモジュール。
 ---@param name string
 ---@return any module
 function require(name) end
@@ -2189,7 +2191,9 @@ properties = nil
 ---OnReload がある版へ差し替わるときは、`events:on` / `time.every` / `task.spawn` を**すべて解除**してから呼ぶ。
 ---OnStart で張っていたものは OnReload で張り直す（古い版の関数を握ったまま残らない）。
 ---OnReload が無い版のときは、既存の購読・タイマーはそのまま残る（古い版のコードで動き続ける。OnUpdate など毎回引く関数だけ新しくなる）。
----構文エラー・実行時エラーのときは古い版が動き続け、エラーだけ記録される。
+---新しい版の構文エラー・実行時エラーのときは古い版が動き続け、エラーだけ記録される（そのリロードで新しく張ったタイマー・タスク・購読は取り消す）。
+---OnReload の中のエラーでは新しい版の OnUpdate などが動き続け（エラー状態にはならず、次の保存も preserve）、エラーは get_script_errors の reloadFailed と Inspector に出る。
+---OnStart で `self.util = require("util")` のように self に入れたモジュールは preserve では旧モジュールのまま。OnReload で取り直す。
 ---@alias OnReloadCallback fun(self: ScriptSelf)
 
 -- ============================================================

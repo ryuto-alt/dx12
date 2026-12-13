@@ -37,7 +37,9 @@ struct ScriptEntityApi
     static bool          SetParent(ScriptEngine& se, Entity& e, const sol::object& parent, sol::optional<bool> keepWorld);
     static sol::object   GetParent(ScriptEngine& se, sol::this_state ts, Entity& e);
     static sol::table    Children(ScriptEngine& se, sol::this_state ts, Entity& e);
-    static void          Destroy(ScriptEngine& se, Entity& e, sol::optional<float> delay);
+    static void          Destroy(ScriptEngine& se, Entity& e, const sol::object& delay);
+    // e と全子孫を、子 → 親の順に Scene::Remove する（各エンティティの OnDestroy が呼ばれる）。Scene::Remove 自体は変えない。
+    static void          RemoveWithDescendants(Scene& scene, Entity e);
 };
 
 } // namespace dx12e

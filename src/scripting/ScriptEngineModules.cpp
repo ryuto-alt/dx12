@@ -112,6 +112,37 @@ void ScriptEngine::ReloadScriptingConfig()
     std::string err;
     if (!ParseScriptingConfig(std::string(bytes.begin(), bytes.end()), m_scriptCfg, err))
         Logger::Warn("assets/scripting.json: {}", err);
+    if (m_require) m_require->ResetNameCache();   // 探索先が変わったかもしれない（名前 → ファイルの記憶を捨てる）
+}
+
+bool ScriptEngine::PollFileChange(std::unordered_map<std::string, int64_t>& baseline,
+                                  std::unordered_map<std::string, FileStamp>& pending,
+                                  const std::string& key, const std::string& rel)
+{
+    namespace fs = std::filesystem;
+    const fs::path p = luasandbox::PathFromUtf8(AssetsRoot()) / luasandbox::PathFromUtf8(rel);
+    std::error_code ec;
+    const auto t = fs::last_write_time(p, ec);
+    if (ec) return false;   // pak 運用 / 編集中の一時的な消失は黙って見送る
+    const std::uintmax_t sz = fs::file_size(p, ec);
+    if (ec || sz == 0) return false;   // 0 バイトは「読めない」（保存の途中）。旧版のまま、pending も進めない
+
+    FileStamp cur;
+    cur.mtime = static_cast<int64_t>(t.time_since_epoch().count());
+    cur.size  = static_cast<int64_t>(sz);
+    const auto [it, inserted] = baseline.try_emplace(key, cur.mtime);
+    if (inserted) return false;   // 初見は基準を作るだけ
+    if (it->second == cur.mtime) { pending.erase(key); return false; }
+
+    const auto pe = pending.find(key);
+    if (pe != pending.end() && pe->second == cur)
+    {
+        it->second = cur.mtime;   // 2 回続けて同じ = 書き終わった
+        pending.erase(pe);
+        return true;
+    }
+    pending[key] = cur;   // 変わったのを 1 回見た。次のポーリングでも同じなら適用
+    return false;
 }
 
 const std::string& ScriptEngine::GetReloadError(const std::string& scriptPath) const
@@ -172,7 +203,7 @@ void ScriptEngine::OnModuleRequired(const std::string& moduleRel, const std::str
     {
         std::error_code ec;
         const auto t = std::filesystem::last_write_time(
-            luasandbox::PathFromUtf8(m_assetsDir) / luasandbox::PathFromUtf8(moduleRel), ec);
+            luasandbox::PathFromUtf8(AssetsRoot()) / luasandbox::PathFromUtf8(moduleRel), ec);
         if (!ec) m_moduleMtimes[moduleRel] = static_cast<int64_t>(t.time_since_epoch().count());
     }
 }
@@ -180,39 +211,50 @@ void ScriptEngine::OnModuleRequired(const std::string& moduleRel, const std::str
 void ScriptEngine::CollectChangedModules(std::unordered_map<std::string, bool>& changed)
 {
     if (!m_require || vfs::InGameMode()) return;
-    namespace fs = std::filesystem;
+    // 見る対象は「これまでに require されたことのある全モジュール」（m_moduleMtimes のキー）。
+    // 読み込み済み（LoadedModules）だけだと、初回に構文エラーで読み込めなかったモジュールを直して保存しても検知できない。
+    std::vector<std::string> seen;
+    seen.reserve(m_moduleMtimes.size());
+    for (const auto& kv : m_moduleMtimes) seen.push_back(kv.first);
 
-    std::unordered_set<std::string> changedMods;
-    for (const std::string& m : m_require->LoadedModules())
-    {
-        std::error_code ec;
-        const auto t = fs::last_write_time(
-            luasandbox::PathFromUtf8(m_assetsDir) / luasandbox::PathFromUtf8(m), ec);
-        if (ec) continue;   // 編集中の一時的な消失は黙って見送る
-        const int64_t stamp = static_cast<int64_t>(t.time_since_epoch().count());
-        auto [it, inserted] = m_moduleMtimes.try_emplace(m, stamp);
-        if (!inserted && it->second != stamp) { it->second = stamp; changedMods.insert(m); }
-    }
-    if (changedMods.empty()) return;
+    std::vector<std::string> order;            // 変わったモジュール（依存される側が先）
+    std::unordered_set<std::string> inOrder;
+    for (const std::string& m : seen)
+        if (PollFileChange(m_moduleMtimes, m_modulePending, m, m) && inOrder.insert(m).second) order.push_back(m);
+    if (order.empty()) return;
 
-    // それを require している別のモジュールも読み直す（推移的に）
-    std::vector<std::string> work(changedMods.begin(), changedMods.end());
-    while (!work.empty())
+    // それを require している別のモジュールも読み直す（推移的に。幅優先なので依存される側が先）
+    for (std::size_t i = 0; i < order.size(); ++i)
     {
-        const std::string m = work.back();
-        work.pop_back();
-        const auto it = m_moduleDeps.find(m);
+        const auto it = m_moduleDeps.find(order[i]);
         if (it == m_moduleDeps.end()) continue;
         for (const std::string& d : it->second)
-            if (changedMods.insert(d).second) work.push_back(d);
+            if (inOrder.insert(d).second) order.push_back(d);
     }
 
     std::unordered_set<std::string> reloadPaths;
-    for (const std::string& m : changedMods)
+    for (const std::string& m : order)
     {
-        m_require->Invalidate(m);   // 次の require で読み直す
-        const auto it = m_moduleUsers.find(m);
-        if (it != m_moduleUsers.end()) reloadPaths.insert(it->second.begin(), it->second.end());
+        // 旧い値を残したまま読み直す。成功したときだけキャッシュを差し替え、失敗したら旧版を使い続ける
+        std::string err;
+        luasandbox::RequireHost::ReloadResult rr;
+        {
+            const std::string label = m;
+            scriptbudget::Guard budget(m_lua->lua_state(), &label, "load", &label);
+            rr = m_require->Reload(m, err);
+        }
+        const auto users = m_moduleUsers.find(m);
+        if (rr == luasandbox::RequireHost::ReloadResult::Failed)
+        {
+            const std::string msg = luasandbox::DescribeError(err);
+            Logger::Error("Lua モジュールの読み直しに失敗しました（旧版のまま動かし続けます）: {}: {}", m, msg);
+            m_lastError = msg;
+            if (users != m_moduleUsers.end())
+                for (const std::string& p : users->second)
+                    m_reloadErrors[p] = "モジュール " + m + " の読み直しに失敗（旧版で動作中）: " + msg;
+            continue;   // 使っているコンポーネントは作り直さない（作り直すと新しい版を要求して落ちる）
+        }
+        if (users != m_moduleUsers.end()) reloadPaths.insert(users->second.begin(), users->second.end());
         Logger::Info("Lua モジュールが書き換わりました: {}", m);
     }
     for (const std::string& p : reloadPaths) changed[p] = true;
@@ -240,9 +282,11 @@ bool ScriptEngine::ReloadScriptPreserving(entt::entity e)
     {
         const std::vector<std::uint8_t> bytes = vfs::ReadAsset(path);
         if (!bytes.empty()) text.assign(bytes.begin(), bytes.end());
-        else if (!ReadDiskFile(luasandbox::PathFromUtf8(m_assetsDir) / luasandbox::PathFromUtf8(path), text))
+        else ReadDiskFile(luasandbox::PathFromUtf8(AssetsRoot()) / luasandbox::PathFromUtf8(path), text);
+        // 読めない / 0 バイト（保存の途中）は「読めない」と同じ扱い。旧版のまま動かし続ける
+        if (text.empty())
         {
-            const std::string msg = "ファイルを読めない: " + path;
+            const std::string msg = "ファイルを読めない（空 / 保存の途中の可能性）: " + path;
             m_reloadErrors[path] = msg;
             m_lastError = msg;
             Logger::Error("Luaエラー（ホットリロード, entity={}）: {}", ownerId, msg);
@@ -260,10 +304,26 @@ bool ScriptEngine::ReloadScriptPreserving(entt::entity e)
     std::size_t subsBefore = 0;
     if (const auto it = m_ownedSubs.find(ownerId); it != m_ownedSubs.end()) subsBefore = it->second.ids.size();
 
+    // このリロードで新しく作られたタイマー / タスクだけを後で取り消せるように、現在の id を控える（購読の subsBefore と同じ考え方）
+    sol::optional<sol::table> ownMark;
+    {
+        sol::protected_function mk = lua["__owner_mark"];
+        if (mk.valid())
+        {
+            sol::protected_function_result mr = mk();
+            if (mr.valid() && mr.get_type() == sol::type::table) ownMark = mr.get<sol::table>();
+        }
+    }
+    auto cancelNewTimersAndTasks = [&]() {
+        if (!ownMark) return;
+        sol::protected_function c = lua["__owner_cancel_since"];
+        if (c.valid()) c(ownerId, *ownMark);
+    };
+
     std::string failure;
     {
         OwnerScope scope(m_currentOwner, e);   // トップレベルで張られたものもこのコンポーネントのもの
-        scriptbudget::Guard budget(lua.lua_state(), &path);
+        scriptbudget::Guard budget(lua.lua_state(), &path, "load");   // 処理時間は "load"（トップレベル。require したモジュールの分も含む）
         auto result = lua.safe_script(text, *newEnv, sol::script_pass_on_error, "@" + path);
         if (!result.valid())
         {
@@ -281,6 +341,7 @@ bool ScriptEngine::ReloadScriptPreserving(entt::entity e)
                 if (m_eventBus) m_eventBus->Off(it->second.ids.back());
                 it->second.ids.pop_back();
             }
+        cancelNewTimersAndTasks();   // 途中まで作ったタイマー / タスクも取り消す（旧版の分は残る）
         m_propSchemaCache[path] = oldSchema;   // 壊れたファイルを再解析した結果（空）で Inspector を空にしない
         m_reloadErrors[path] = failure;
         m_lastError = failure;
@@ -323,11 +384,23 @@ bool ScriptEngine::ReloadScriptPreserving(entt::entity e)
             if (m_eventBus) m_eventBus->Off(it->second.ids.back());
             it->second.ids.pop_back();
         }
+        cancelNewTimersAndTasks();   // タイマー / タスクも同じ（旧版の分は残し、トップレベルが新しく作った分だけ取り消す）
     }
 
     // 4) 環境の付け替え（OnStart は呼ばない。次の UpdateAttachedScripts から新しい OnUpdate が呼ばれる）
     LuaScript* cur = reg.valid(e) ? reg.try_get<LuaScript>(e) : nullptr;
     if (!cur) return true;
+    {
+        // 新しい版に、旧版にあった OnUpdate / OnStart が無いと、黙って動かなくなる。気づけるよう警告する
+        auto* oldEnv = cur->env ? static_cast<sol::environment*>(cur->env.get()) : nullptr;
+        for (const char* fnName : { "OnUpdate", "OnStart" })
+        {
+            const bool had = oldEnv && oldEnv->raw_get<sol::object>(fnName).get_type() == sol::type::function;
+            const bool has = newEnv->raw_get<sol::object>(fnName).get_type() == sol::type::function;
+            if (had && !has)
+                Logger::Warn("ホットリロード: {} の新しい版に {} がありません（旧版にはありました。消し忘れでなければ追加してください）", path, fnName);
+        }
+    }
     cur->env       = newEnv;
     cur->loadError = false;
     cur->errorMessage.clear();
@@ -340,7 +413,7 @@ bool ScriptEngine::ReloadScriptPreserving(entt::entity e)
     {
         sol::protected_function fn = onReloadObj;
         OwnerScope scope(m_currentOwner, e);
-        scriptbudget::Guard budget(lua.lua_state(), &path);
+        scriptbudget::Guard budget(lua.lua_state(), &path, "OnReload");
         auto r = fn(*selfPtr);
         if (!r.valid())
         {
@@ -348,11 +421,10 @@ bool ScriptEngine::ReloadScriptPreserving(entt::entity e)
             const std::string msg = luasandbox::DescribeError(err.what());
             m_lastError = msg;
             Logger::Error("Luaエラー（OnReload, entity={}）: {}", ownerId, msg);
-            if (auto* now = reg.valid(e) ? reg.try_get<LuaScript>(e) : nullptr)
-            {
-                now->loadError = true;
-                now->errorMessage = msg;
-            }
+            // 方針 A: OnReload のエラーでは loadError を立てない。新しい版の OnUpdate などは動き続け、
+            // 次の保存も（restart に落ちて self を失わず）引き続き preserve で適用できる。
+            // エラーは MCP の get_script_errors（reloadFailed）と Inspector に出す。
+            m_reloadErrors[path] = "OnReload でエラー（新しい版は動作中・張り直しが済んでいない可能性）: " + msg;
         }
         if (const auto it = m_ownedSubs.find(ownerId); it != m_ownedSubs.end())
             if (const auto* now = reg.valid(e) ? reg.try_get<LuaScript>(e) : nullptr)

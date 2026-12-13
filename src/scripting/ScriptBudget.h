@@ -53,7 +53,8 @@ class Guard
 {
 public:
     // label は中断メッセージに出す名前（スクリプトのパスなど）。nullptr なら Lua のチャンク名。
-    // label が指す文字列は Guard の寿命の間、生きていること。
+    // label / profileScript は Guard を作る時点で中身を確定させる（scriptprofile::Intern）ので、その後に呼び出し側の文字列が
+    // 解放されても（OnUpdate の中で自分を消すなど）Guard は読まない。呼び出し側は Guard のコンストラクタの間だけ生きていればよい。
     // callback = 処理時間の集計（ScriptProfile）に出すコールバック名（"OnUpdate" 等。静的な文字列リテラル）。
     // profileScript = 集計に出すスクリプト名。nullptr なら label を使う（イベントのように label がスクリプト名でないとき用）。
     // いちばん外側の Guard だけが、開始から終了までの時間を ScriptProfile へ足す（入れ子は外側に含まれる）。

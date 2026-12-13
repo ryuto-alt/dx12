@@ -50,6 +50,7 @@ struct TempProject
         fs::create_directories(root / "tests");
         fs::create_directories(root / "assets" / "components");
         fs::create_directories(root / "scripts");
+        std::ofstream(root / "t.dx12proj", std::ios::binary | std::ios::trunc) << "{}\n";   // RunProject は .dx12proj があるフォルダだけ走らせる
     }
     ~TempProject() { std::error_code ec; saferm::RemoveAll(root, ec, base); }
     void Write(const std::string& rel, const std::string& text)
@@ -201,10 +202,63 @@ void JsonAndExitCodes()
     CHECK(luatest::RunCli(p.Path(), "nomatch", out) == 2, "テストが 0 件なら 2");
     CHECK(luatest::RunCli((p.root / "missing").generic_string(), "", out) == 2, "プロジェクトが無ければ 2");
 }
+// 高1: .dx12proj が無いフォルダは走らせない
+void RejectsFolderWithoutProjectFile()
+{
+    TempProject p;
+    std::error_code ec;
+    fs::remove(p.root / "t.dx12proj", ec);
+    p.Write("tests/a.test.lua", "test('x', function() end)\n");
+    const auto r = luatest::RunProject(p.Path(), "");
+    CHECK(r.cases.empty() && !r.errors.empty() && Has(r.errors[0], ".dx12proj"), ".dx12proj が無いフォルダは実行しない");
+    CHECK(luatest::RunCli(p.Path(), "", (p.root / "o.json").generic_string()) == 2, "終了コード 2");
+}
+
+// 高1: テストが saves/ に書いても実プロジェクトの saves は変わらない
+void SavesAreRedirected()
+{
+    TempProject p;
+    p.Write("tests/s.test.lua",
+        "test('writes saves', function()\n"
+        "  local ok = fs.write('saves/leak_check.txt', 'x')\n"
+        "  expect(ok):toBeTruthy()\n"
+        "end)\n");
+    const auto r = luatest::RunProject(p.Path(), "");
+    CHECK(r.passed == 1 && r.failed == 0, "saves への書き込み自体は通る（一時フォルダへ向く）");
+    CHECK(!fs::exists(p.root / ".dx12" / "saves" / "leak_check.txt"), "実プロジェクトの saves に書かれていない");
+}
+
+// 中7: 1 件の締め切り・全体の締め切り
+void Deadlines()
+{
+    TempProject p;
+    p.Write("tests/t.test.lua",
+        "test('a slow', function() while true do step(1) end end)\n"
+        "test('b fast', function() expect(1):toBe(1) end)\n");
+    luatest::Options o;
+    o.perTestSec = 0.3;
+    const auto r = luatest::RunProject(p.Path(), "", o);
+    const auto* slow = Find(r, "a slow");
+    CHECK(slow && !slow->passed && Has(slow->message, "時間切れ"), "締め切りを超えたテストは失敗として記録される");
+    CHECK(Find(r, "b fast") && Find(r, "b fast")->passed, "次のテストへ進む");
+
+    luatest::Options o2;
+    o2.totalSec = 0.001;
+    const auto r2 = luatest::RunProject(p.Path(), "", o2);
+    bool sawTotal = false;
+    for (const auto& e : r2.errors) if (Has(e, "全体の締め切り")) sawTotal = true;
+    CHECK(sawTotal, "全体の締め切りを超えたらそこまでの結果で止まりエラーに出る");
+    const std::string out = (p.root / "o2.json").generic_string();
+    CHECK(luatest::RunCli(p.Path(), "", out, o2) == 2, "全体の締め切りでも JSON を出して 2");
+    CHECK(fs::exists(out), "JSON が書かれている");
+}
 } // namespace
 
 int main()
 {
+    RejectsFolderWithoutProjectFile();
+    SavesAreRedirected();
+    Deadlines();
     MatchPatternBasics();
     GoldenProjectPasses();
     FailureHasLocation();

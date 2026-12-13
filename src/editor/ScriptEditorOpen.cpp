@@ -188,9 +188,30 @@ OpenResult OpenAt(const std::string& file, int line, const std::string& assetsDi
         r.reason = "仮想入力モード中（またはテスト中）のため起動しませんでした";
         return r;
     }
+    // .cmd / .bat は cmd.exe が引数の % を展開する。パスに % があれば起動せず理由を返す
+    if (UnsafeForCmdShell(l))
+    {
+        r.reason = "パスに % が含まれ、エディタの起動が .cmd / .bat 経由のため安全に開けません（フォルダ名の % を避けるか、エンジン設定でエディタを変えてください）";
+        return r;
+    }
     const std::wstring exe  = Widen(l.exe);
     const std::wstring args = Widen(l.args);
     const std::wstring dir  = Widen(fs::path(r.path).parent_path().string());
+    if (l.viaShell)
+    {
+        // 既定のアプリ: ファイルに対して "open" は使わない（.lua に関連づいた実行ファイルが直接動いてしまう）。
+        // 編集用の動詞 "edit" を先に試し、だめなら notepad.exe で開く。
+        HINSTANCE h = ShellExecuteW(nullptr, L"edit", exe.c_str(), nullptr, dir.c_str(), SW_SHOWNORMAL);
+        r.launched = reinterpret_cast<INT_PTR>(h) > 32;
+        if (!r.launched)
+        {
+            const std::wstring quoted = L"\"" + exe + L"\"";
+            h = ShellExecuteW(nullptr, L"open", L"notepad.exe", quoted.c_str(), dir.c_str(), SW_SHOWNORMAL);
+            r.launched = reinterpret_cast<INT_PTR>(h) > 32;
+        }
+        if (!r.launched) r.reason = "エディタを起動できませんでした（既定のアプリも notepad も開けませんでした）";
+        return r;
+    }
     const HINSTANCE h = ShellExecuteW(nullptr, L"open", exe.c_str(), args.empty() ? nullptr : args.c_str(),
                                       dir.c_str(), SW_SHOWNORMAL);
     r.launched = reinterpret_cast<INT_PTR>(h) > 32;

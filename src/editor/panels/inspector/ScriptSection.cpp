@@ -262,6 +262,31 @@ void DrawLuaScriptSection(entt::registry& reg,
         ImGui::TextDisabled(".lua を保存し直すと自動で読み直します");
     }
 
+    else if (scriptEngine && !scriptEngine->GetReloadError(ls.scriptPath).empty())
+    {
+        // 状態を保つホットリロードの失敗: 旧版が動き続けている。直して保存し直すと反映される。
+        const std::string& rmsg = scriptEngine->GetReloadError(ls.scriptPath);
+        ImGui::TextColored(dx12e::ui::tok::V(dx12e::ui::tok::K::TextBadD), "リロードでエラー（下の文を確認）");
+        const dx12e::scripterr::Info errInfo = dx12e::scripterr::Parse(rmsg);
+        if (!errInfo.file.empty())
+        {
+            const std::string loc = dx12e::scripterr::Location(errInfo);
+            if (ImGui::SmallButton((loc + "##LuaReloadErrLoc").c_str()))
+            {
+                const auto res = dx12e::scripteditor::OpenAt(errInfo.file, errInfo.line, assetsDir, dx12e::PathResolver::BaseDir());
+                if (!res.launched && !res.reason.empty())
+                    ctx.Notify(dx12e::ui::ToastKind::Warn, res.reason, 4.0f);
+            }
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, dx12e::ui::tok::V(dx12e::ui::tok::K::TextBadE));
+        ImGui::TextWrapped("%s", rmsg.c_str());
+        ImGui::PopStyleColor();
+        if (ImGui::SmallButton("エラーをコピー##LuaReload"))
+            ImGui::SetClipboardText(rmsg.c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("直して保存し直すと反映されます");
+    }
+
     // --- 公開プロパティ（.lua の properties 宣言からスキーマ駆動で自動生成）---
     // ここを編集すると各エンティティ個別の値としてシーンに保存され、Play 時に
     // self.<name> としてスクリプトへ注入される（巨大コントローラ不要の部品化）。

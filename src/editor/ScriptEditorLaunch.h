@@ -149,6 +149,23 @@ inline Launch Build(Kind kind, const std::string& customCmd, const std::string& 
     return r;
 }
 
+// 実行ファイルが .cmd / .bat か（cmd.exe 経由で起動される）。
+inline bool IsBatchFile(const std::string& exe)
+{
+    if (exe.size() < 4) return false;
+    std::string ext = exe.substr(exe.size() - 4);
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ext == ".cmd" || ext == ".bat";
+}
+
+// .cmd / .bat は cmd.exe が引数を解釈する。'%' はそこで環境変数として展開されてしまう（引用符の中でも）ので、
+// パス（引数）に '%' が入るときは起動しない。戻り値 true = 起動してはいけない。
+inline bool UnsafeForCmdShell(const Launch& l)
+{
+    if (!l.ok || l.viaShell || !IsBatchFile(l.exe)) return false;
+    return l.exe.find('%') != std::string::npos || l.args.find('%') != std::string::npos;
+}
+
 // エラー文の位置（"components/Door.lua" 等）を、プロジェクト内の絶対パスへ。
 // candidates は探す順（assets のフォルダ → プロジェクトのルート）。'..' や絶対パスで外へ出る指定は拒否する（呼び出し側が
 // 実在確認と正規化済みの親を渡す前提で、ここは文字列の検査だけ）。

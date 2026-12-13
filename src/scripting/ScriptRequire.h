@@ -54,9 +54,17 @@ public:
     RequireHost(const RequireHost&) = delete;
     RequireHost& operator=(const RequireHost&) = delete;
 
-    // キャッシュを捨てる（次の require で読み直す）。読み込み済みでなければ何もしない。
+    // キャッシュを捨てる（次の require で読み直す）。読み込み済みでなければ何もしない。大文字小文字は区別しない。
     void Invalidate(const std::string& moduleRel);
     void InvalidateAll();
+    // 名前 → ファイルの対応の記憶を捨てる（探索先の設定が変わったとき）。キャッシュの値は残す
+    void ResetNameCache();
+
+    // 読み込み済みのモジュールを、旧い値を残したまま読み直す。成功したときだけキャッシュを新しい値に差し替える。
+    // 失敗（構文 / 実行時エラー / 空 / 読めない）なら旧い値をそのまま使い続け、err に理由。
+    // まだ読み込み済みでない（初回で失敗していた等）なら何もせず NotLoaded（呼び出し側がそれを使うコンポーネントを作り直す）。
+    enum class ReloadResult { NotLoaded, Ok, Failed };
+    ReloadResult Reload(const std::string& moduleRel, std::string& err);
     // 読み込み済み（キャッシュにある）モジュールの assets 相対パス
     std::vector<std::string> LoadedModules() const;
 

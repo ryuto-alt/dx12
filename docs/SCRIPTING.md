@@ -492,7 +492,13 @@ local v    = require("math.vec")        -- '.' も '/' も区切り: modules/mat
 
 `preserve` のとき:
 - 実行時に変わった `self.hp` などの値はそのまま残る。宣言した `properties` は差分だけ反映（追加は既定値・消したものは除去・型が変わったものは既定値）。
-- **構文エラー・実行時エラー**のときは**古い版がそのまま動き続け**、エラーだけ記録される（Inspector・ログ。ファイル名つき）。直して保存すれば適用される。
+- **構文エラー・実行時エラー**のときは**古い版がそのまま動き続け**、エラーだけ記録される（Inspector・ログ・`get_script_errors` の `reloadFailed`。ファイル名つき）。直して保存すれば適用される。
+  そのリロードで新しく張られたタイマー・タスク・購読は取り消される（旧版の分は残る）。
+- **`OnReload` の中のエラー**は、新しい版の `OnUpdate` などは動き続ける（エラー状態にはならない）。エラーは `reloadFailed` として Inspector と `get_script_errors` に出る。次に保存したときも引き続き `preserve` で適用される（`self` は失われない）。
+- 保存の途中（**0 バイト**・書き込み中）のファイルは「読めない」として旧版のまま。変更は、続けて 2 回のポーリングで更新時刻とサイズが同じになってから適用する。
+- 新しい版に、旧版にあった `OnUpdate` / `OnStart` が**無い**ときは警告をログに出す。
+- `OnStart` で `self.util = require("util")` のように **`self` に入れたモジュールは、`preserve` では旧モジュールのまま**（`self` を引き継ぐため）。モジュールの書き換えを反映したいときは `OnReload(self)` で取り直す（`self.util = require("util")`）。
+- モジュール（`require` したファイル）を書き換えたとき、読み直しに失敗したら**旧モジュールを使い続ける**。成功したときだけ差し替える。空のモジュールはエラー（キャッシュしない）。大文字小文字の違う名前（`Util` と `util`）は同じモジュール。`scripting.json` の `modulePaths` は最大 16 件。
 - ファイルの一番上の `local x = 0` のような**ローカル変数の値は引き継がれない**。残したい状態は `self` に書く。
 - **購読・タイマー・タスク（`events:on` / `time.every` / `time.after` / `task.spawn`）の扱い**:
   `OnStart` で張ったものは**古い版の関数を握ったまま**なので、そのままだと「保存したのに効かない」ことになる。そこで:
@@ -536,6 +542,7 @@ local e = scene:entityById(some_id)   -- 数値 id から Entity。削除済み�
 ```
 - `send` の引数と `emit` の `data` の値は number / string / bool / Entity / Vec3 / 浅いテーブル（1 段）。テーブルは**コピー**して渡す（受け手が書き換えても他に見えない）。入れ子のテーブル・関数・userdata は警告して落とす。
 - 物理接触など C++ が出すイベント（`engine.contact.*`）にも `sourceEntity` / `otherEntity` が付く。
+- `e:destroy(delay?)` と `scene:remove(e)` は**子孫も一緒に消す**（子 → 親の順。子にも `OnDestroy` が呼ばれ、消えた親を指す子は残らない）。`delay` に数値以外を渡すとエラー。`send` / `scene:instantiate` は 1 フレームに 4096 件まで（超えると Lua エラー）。`getScript` は読み込みエラー中のコンポーネントには nil を返す。
 - 親子・破棄・検索・プレハブ: `e:setParent(p)` / `e:getParent()` / `e:children()` / `e:destroy(delay?)` / `scene:findAll(名前またはタグ)` / `scene:instantiate("prefabs/enemy.prefab", pos, rot, function(e) ... end)`（生成はフレーム境界。コールバックで受ける）。
 
 ### 実行時間の上限（無限ループで固まらない）

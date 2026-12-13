@@ -70,6 +70,19 @@ int main()
             CHECK(KindFromId(KindId(k)) == k, "id の往復");
         CHECK(KindFromId("unknown") == Kind::Auto, "未知の id は auto");
     }
+    // .cmd / .bat は cmd.exe が '%' を展開する → パスに '%' があれば起動しない
+    {
+        Found cmdFound = all;
+        cmdFound.vscode = "C:\\Code\\bin\\code.cmd";
+        const Launch ok = Build(Kind::VSCode, "", file, 3, cmdFound);
+        CHECK(IsBatchFile(ok.exe) && !UnsafeForCmdShell(ok), ".cmd でもパスに % が無ければ起動してよい");
+        const Launch bad = Build(Kind::VSCode, "", "C:\\proj\\100%\\Door.lua", 3, cmdFound);
+        CHECK(UnsafeForCmdShell(bad), ".cmd でパスに % があれば起動しない");
+        const Launch exeOk = Build(Kind::VSCode, "", "C:\\proj\\100%\\Door.lua", 3, all);
+        CHECK(!UnsafeForCmdShell(exeOk), ".exe は cmd.exe を通らないので % があっても構わない");
+        const Launch cust = Build(Kind::Custom, "\"C:\\t\\ed.BAT\" {file}", "C:\\p\\%PATH%\\a.lua", 1, all);
+        CHECK(UnsafeForCmdShell(cust), "custom の .BAT も同じ（大文字小文字を問わない）");
+    }
     // 相対パスの安全検査
     {
         CHECK(IsSafeRelativePath("components/Door.lua"), "通常の相対パス");

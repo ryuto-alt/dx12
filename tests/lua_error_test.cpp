@@ -159,10 +159,69 @@ void GlobalOnUpdateNormalKeepsRunning()
     CHECK(h.Eval("return calls") == "12", "エラーが無ければ毎フレーム動く");
     CHECK(!h.Engine().IsGlobalUpdateStopped(), "止まっていない");
 }
+
+// 高2: Door のように OnUpdate の中で自分を消すコンポーネント。Guard が名前を持ったまま破棄後に読まない（use-after-free しない）
+void ComponentThatDestroysItselfInOnUpdate()
+{
+    LuaGameHost h;
+    h.LoadGameLua("x = 1\n");
+    Entity e = h.AddEntity("Door");
+    h.Attach(e, "components/Door.lua",
+        "function OnUpdate(self, dt)\n"
+        "  scene:remove(scene:findEntity('Door'))\n"
+        "end\n");
+    h.Play();
+    h.Step(3);
+    CHECK(h.Eval("return tostring(scene:findEntity('Door'):isValid())") == "false", "OnUpdate の中で自分を消せる");
+    CHECK(h.Eval("return 1") == "1", "消したあとも落ちない");
+}
+
+// 低14: GlobalError は game.lua だけ（コンポーネントのエラーで上書きされない）
+void GlobalErrorIsOnlyFromGameLua()
+{
+    LuaGameHost h;
+    h.LoadGameLua("function OnUpdate(dt) end\n");
+    Entity e = h.AddEntity("Foo");
+    h.Attach(e, "components/Foo.lua", "function OnUpdate(self, dt) error('comp boom') end\n");
+    h.Play();
+    h.Step(2);
+    CHECK(h.Engine().GlobalError().empty(), "コンポーネントのエラーは globalError に混ざらない");
+    CHECK(Has(h.Engine().GetLastError(), "comp boom"), "コンポーネントのエラーは GetLastError に出る");
+}
+
+// 低10: スクリプトのパスは assets 相対だけ
+void AttachRejectsAbsoluteScriptPath()
+{
+    LuaGameHost h;
+    h.LoadGameLua("x = 1\n");
+    Entity e = h.AddEntity("Foo");
+    h.Engine().AttachScriptToEntity(e.GetHandle(), "C:/Windows/evil.lua");
+    CHECK(!h.GetScene().GetRegistry().all_of<LuaScript>(e.GetHandle()), "絶対パスは付けない");
+    CHECK(!h.Engine().GetLastError().empty(), "理由が GetLastError に出る");
+    h.Engine().AttachScriptToEntity(e.GetHandle(), "../escape.lua");
+    CHECK(!h.GetScene().GetRegistry().all_of<LuaScript>(e.GetHandle()), ".. を含むパスは付けない");
+}
+
+// 低16: __script_error / __co_traceback を Lua のグローバルとして見せない
+void InternalHelpersAreNotGlobals()
+{
+    LuaGameHost h;
+    h.LoadGameLua("x = 1\n");
+    h.Play();
+    CHECK(h.Eval("return tostring(__script_error) .. tostring(__co_traceback)") == "nilnil", "__script_error / __co_traceback は公開しない");
+    // タスクのエラーはヘルパが隠れていても記録される
+    h.Eval("task.spawn(function() error('task boom') end)");
+    h.Step(2);
+    CHECK(h.Engine().AsyncErrors().size() == 1, "task のエラーは記録される");
+}
 } // namespace
 
 int main()
 {
+    ComponentThatDestroysItselfInOnUpdate();
+    GlobalErrorIsOnlyFromGameLua();
+    AttachRejectsAbsoluteScriptPath();
+    InternalHelpersAreNotGlobals();
     ComponentErrorHasFileLineStack();
     TaskErrorHasTraceback();
     TimerErrorHasTraceback();
