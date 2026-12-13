@@ -45,7 +45,8 @@ struct GitSnapshot
 
     // 全部取り直しのときだけ更新される項目（軽い更新では前回の値を持ち越す）
     std::string                 remoteUrl;
-    std::vector<std::string>    branches;
+    std::vector<std::string>    branches;      // ローカル + リモート（重複なし）の名前
+    std::vector<gitparse::GitBranchRef> branchRefs;   // 同じ一覧。ローカルにあるか・リモートにしか無いかの区別つき
     LfsInfo                     lfs;
 
     std::uint64_t               revision = 0;  // 取得のたびに増える

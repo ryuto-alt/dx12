@@ -568,6 +568,163 @@ void Test_Remote(const std::string& dir, const std::string& base)
 }
 
 // ---------------------------------------------------------------------------
+// 段階 1 のレビュー指摘（H2 / H3 / M7 / M9 / M10 と、低優先の小さな修正）
+// ---------------------------------------------------------------------------
+void Test_ReviewFixes(const std::string& dir, const std::string& base)
+{
+    std::error_code ec;
+
+    // --- 実行ファイルの解決: 絶対パス・カレントフォルダの exe は実行しない ---
+    {
+        const std::string git = GitIntegration::ResolveExecutable("git");
+        CHECK(!git.empty());
+        CHECK(git.size() > 3 && git[1] == ':');
+        CHECK(fs::exists(P(git), ec));
+        CHECK(GitIntegration::ResolveExecutable("zz_no_such_tool_xyz").empty());
+
+        const fs::path cwdDir = P(base) / "cwdtest";
+        fs::create_directories(cwdDir, ec);
+        WriteText(cwdDir / "zz_fake_tool.exe", "not an exe");
+        wchar_t oldCwd[MAX_PATH] = {};
+        GetCurrentDirectoryW(MAX_PATH, oldCwd);
+        SetCurrentDirectoryW(cwdDir.c_str());
+        CHECK(GitIntegration::ResolveExecutable("zz_fake_tool").empty());       // カレントフォルダは探さない
+        const GitResult nf = GitIntegration::RunArgs("zz_fake_tool", {}, "");
+        CHECK_INT(nf.exitCode, kGitExitLaunchFailed);
+        CHECK(nf.output.find("見つかりません") != std::string::npos);
+        SetCurrentDirectoryW(oldCwd);
+    }
+
+    // --- 日本語のパスを \343\203... にしない（core.quotepath=false）---
+    {
+        WriteText(P(dir) / "日本語ファイル.txt", "j\n");
+        const GitResult ls = G(dir, { "ls-files", "--others", "--exclude-standard" });
+        CHECK(ls.out.find("日本語ファイル.txt") != std::string::npos);
+        CHECK(GitIntegration::CommitAll(dir, "日本語のパス").ok());
+    }
+
+    // --- 既定のタイムアウト ---
+    CHECK_INT(GitIntegration::TreeChangeOptions().timeoutMs, 600000);
+    CHECK_INT(GitIntegration::NetworkOptions().timeoutMs, 0);
+    std::atomic<bool> cancelFlag{false};
+    CHECK(GitIntegration::TreeChangeOptions(&cancelFlag).cancel == &cancelFlag);
+
+    // --- index.lock: 検出と削除（1 ファイルだけ）---
+    {
+        CHECK(GitIntegration::IndexLockPath(dir).empty());
+        const std::string gd = GitIntegration::GitDir(dir);
+        CHECK(!gd.empty());
+        WriteText(P(gd) / "index.lock", "");
+        CHECK(!GitIntegration::IndexLockPath(dir).empty());
+        WriteText(P(dir) / "locked.txt", "l\n");
+        const GitResult blocked = GitIntegration::CommitAll(dir, "ロック中のコミット");
+        CHECK(!blocked.ok());
+        CHECK(blocked.output.find("index.lock") != std::string::npos);
+        CHECK(GitIntegration::RemoveIndexLock(dir));
+        CHECK(GitIntegration::IndexLockPath(dir).empty());
+        CHECK(!GitIntegration::RemoveIndexLock(dir));      // 無いときは false
+        CHECK(GitIntegration::CommitAll(dir, "ロック解除後のコミット").ok());
+    }
+
+    // --- 状態を取得できないとき、コミットは中止される（100MB の検査を素通りさせない）---
+    {
+        const fs::path notRepo = P(base) / "not a repo";
+        fs::create_directories(notRepo, ec);
+        WriteText(notRepo / "a.txt", "a\n");
+        const GitResult r = GitIntegration::CommitAll(U(notRepo), "リポジトリではない");
+        CHECK(!r.ok());
+        CHECK(r.exitCode != kGitExitLargeFile);
+        CHECK(r.output.find("中止") != std::string::npos);
+    }
+
+    // --- pull は pull.rebase 設定に左右されず、マージで取り込む（M7）。リモートにしか無いブランチの区別と取り込み（M9）---
+    {
+        const std::string bare = base + "\\remote.git";
+        const std::string parent2 = base + "\\clone2";
+        fs::create_directories(P(parent2), ec);
+        GitRunOptions net = GitIntegration::NetworkOptions(nullptr, [](std::string_view) {});
+        std::string clone2;
+        CHECK(GitIntegration::Clone(bare, parent2, clone2, net).ok());
+        CHECK(G(clone2, { "config", "user.name", "T2" }).ok());
+        CHECK(G(clone2, { "config", "user.email", "t2@example.com" }).ok());
+
+        // clone2 から main と、リモートにしか無いブランチを送る
+        WriteText(P(clone2) / "c2.txt", "c2\n");
+        CHECK(GitIntegration::CommitAll(clone2, "from clone2").ok());
+        CHECK(GitIntegration::Push(clone2, false, net).ok());
+        CHECK(GitIntegration::CreateBranch(clone2, "only-remote").ok());
+        WriteText(P(clone2) / "ro.txt", "ro\n");
+        CHECK(GitIntegration::CommitAll(clone2, "only on remote").ok());
+        CHECK(GitIntegration::Push(clone2, true, net).ok());
+
+        // dir 側にも別のコミットを作って分岐させ、pull.rebase=true の設定下で pull する
+        WriteText(P(dir) / "d1.txt", "d1\n");
+        CHECK(GitIntegration::CommitAll(dir, "d1").ok());
+        CHECK(G(dir, { "config", "pull.rebase", "true" }).ok());
+        const GitResult pl = GitIntegration::Pull(dir, net);
+        CHECK(pl.ok());
+        if (!pl.ok()) std::printf("  pull output: %s\n", pl.output.c_str());
+        CHECK(fs::exists(P(dir) / "c2.txt"));
+        CHECK(fs::exists(P(dir) / "d1.txt"));
+        const GitResult parents = G(dir, { "rev-list", "--parents", "-n", "1", "HEAD" });
+        size_t tokens = 0;
+        for (size_t i = 0, n = parents.out.size(); i < n; ++i)
+            if (parents.out[i] != ' ' && parents.out[i] != '\n' && (i == 0 || parents.out[i - 1] == ' ' || parents.out[i - 1] == '\n')) ++tokens;
+        CHECK_INT(tokens, 3);          // コミット + 親 2 つ = マージコミット（リベースなら親は 1 つ）
+        CHECK(G(dir, { "config", "--unset", "pull.rebase" }).ok());
+
+        // ブランチ一覧: only-remote はリモートにしか無い
+        const auto refs = GitIntegration::ListBranchRefs(dir);
+        const gitparse::GitBranchRef* ro = nullptr;
+        const gitparse::GitBranchRef* mn = nullptr;
+        for (const auto& r : refs) { if (r.name == "only-remote") ro = &r; if (r.name == "main") mn = &r; }
+        CHECK(ro && !ro->local && ro->remote);
+        CHECK(mn && mn->local && mn->remote);
+        CHECK_EQ(GitIntegration::ResolveMergeRef(dir, "only-remote"), "origin/only-remote");
+        CHECK_EQ(GitIntegration::ResolveMergeRef(dir, "main"), "main");
+        CHECK_INT(GitIntegration::CommitsToMerge(dir, "only-remote"), 1);    // "from clone2" は pull で取り込み済み。残りは "only on remote" の 1 件
+        const GitResult mg = GitIntegration::Merge(dir, "only-remote", true);
+        CHECK(mg.ok());
+        if (!mg.ok()) std::printf("  merge output: %s\n", mg.output.c_str());
+        CHECK(fs::exists(P(dir) / "ro.txt"));
+        CHECK(GitIntegration::Push(dir, false, net).ok());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// LFS の属性があっても git 側のフィルタが無い（git lfs install 前）なら、止める側に倒す（H2）
+void Test_LfsFilterMissing(const std::string& base)
+{
+    const std::string repo = base + "\\lfs missing repo";
+    std::error_code ec;
+    fs::create_directories(P(repo), ec);
+    CHECK(GitIntegration::Init(repo, false).ok());
+    CHECK(G(repo, { "config", "user.name", "Test User" }).ok());
+    CHECK(G(repo, { "config", "user.email", "test@example.com" }).ok());
+    // ユーザー全体の設定で LFS が入っている環境では、フィルタが「無い」状態を作れないので省略する
+    if (GitIntegration::LfsFilterConfigured(repo))
+    {
+        std::printf("  (LFS のフィルタが全体設定に入っているため、未導入の確認は省略)\n");
+        return;
+    }
+    WriteText(P(repo) / ".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n");
+    const fs::path big = P(repo) / "big.bin";
+    { std::ofstream(big, std::ios::binary); fs::resize_file(big, 101ull * 1024 * 1024, ec); }
+    CHECK(!ec);
+    const GitResult r = GitIntegration::CommitAll(repo, "LFS 未導入");
+    CHECK_INT(r.exitCode, kGitExitLargeFile);     // 属性は filter=lfs だが、フィルタが無いので止める
+    CHECK(r.output.find("git lfs install") != std::string::npos);
+    CHECK_INT(r.largeBlocked.size(), 1);
+    bool missing = false;
+    std::vector<GitLargeFile> b, w;
+    const GitStatusResult st = GitIntegration::QueryStatus(repo);
+    GitIntegration::FindLargeFiles(repo, st.snap, b, w, &missing);
+    CHECK(missing);
+    CHECK_INT(b.size(), 1);
+    fs::remove(big, ec);
+}
+
+// ---------------------------------------------------------------------------
 bool WaitSnapshot(GitStatusService& svc, GitSnapshot& out, int timeoutMs, const std::function<bool(const GitSnapshot&)>& pred)
 {
     const auto t0 = Clock::now();
@@ -643,6 +800,42 @@ void Test_StatusService(const std::string& dir)
     });
     CHECK(caught);
 
+    // 変化が続いていても、最初の変化から 2 秒（+ 取得時間）で反映される（まとめ待ちを永久に延ばさない）
+    {
+        while (svc.TakeSnapshot(s)) {}
+        std::atomic<bool> stopWriter{false};
+        std::thread writer([&] {
+            for (int i = 0; i < 80 && !stopWriter.load(); ++i)   // 100ms ごとに 8 秒間書き続ける
+            {
+                WriteText(P(dir) / ("burst_" + std::to_string(i) + ".txt"), "b\n");
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        });
+        const auto tb = Clock::now();
+        const bool burstSeen = WaitSnapshot(svc, s, 6000, [](const GitSnapshot& x) {
+            for (const auto& c : x.changes) if (c.path == "burst_0.txt") return true;
+            return false;
+        });
+        const auto burstMs = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - tb).count();
+        stopWriter.store(true);
+        writer.join();
+        CHECK(burstSeen);
+        std::printf("  GitStatusService: 書き込みが続く中で反映まで %lld ms\n", static_cast<long long>(burstMs));
+        CHECK(burstMs < 4500);
+    }
+
+    // ルートを切り替えたら、前のプロジェクトの状態は捨てる
+    {
+        const std::string other = dir + "-other";
+        std::error_code ec2;
+        fs::create_directories(P(other), ec2);
+        svc.SetRoot(other);
+        GitSnapshot peek;
+        CHECK(!svc.PeekSnapshot(peek));
+        CHECK(!svc.TakeSnapshot(peek));
+        fs::remove(P(other), ec2);
+    }
+
     svc.Stop();
 }
 
@@ -690,6 +883,8 @@ int main()
     Test_GitattributesFileMerge(repo);
     Test_Worktree(repo, base);
     Test_Remote(repo, base);
+    Test_ReviewFixes(repo, base);
+    Test_LfsFilterMissing(base);
     Test_StatusService(repo);
 
     // 後始末: 一時フォルダの中だけを消す（base に %TEMP% を渡す）

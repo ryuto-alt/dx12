@@ -206,6 +206,11 @@ void GitStatusService::SetRoot(const std::string& dir)
         std::lock_guard<std::mutex> lk(m_mutex);
         if (m_root == dir) return;
         m_root = dir;
+        // 前のプロジェクトの状態は捨てる（次のスナップショットが届くまで、古い結果を別のプロジェクトに見せない）
+        m_latest      = GitSnapshot{};
+        m_hasLatest   = false;
+        m_fresh       = false;
+        m_fetchNotice = 0;
     }
     m_wantFull.store(true);
     SetEvent(static_cast<HANDLE>(m_wake));
@@ -272,6 +277,7 @@ void GitStatusService::Refresh(bool full, const std::string& root)
     // ---- 環境（最初の 1 回だけ）----
     if (!m_envChecked || m_envRecheck.exchange(false))
     {
+        GitIntegration::InvalidateLfsCache();   // インストール直後の取り直し。ここで 1 回だけ git lfs version を起動する
         m_env = GitSnapshot{};
         m_env.gitAvailable = GitIntegration::IsGitAvailable();
         if (m_env.gitAvailable)
@@ -327,8 +333,10 @@ void GitStatusService::Refresh(bool full, const std::string& root)
             s.repoState = GitIntegration::GetRepoState(root);
             if (full)
             {
-                s.remoteUrl = GitIntegration::RemoteUrl(root);
-                s.branches  = GitIntegration::ListBranches(root);
+                s.remoteUrl  = GitIntegration::RemoteUrl(root);
+                s.branchRefs = GitIntegration::ListBranchRefs(root);
+                s.branches.clear();
+                for (const auto& b : s.branchRefs) s.branches.push_back(b.name);
                 s.lfs       = GitIntegration::GetLfsInfo(root);
             }
         }
@@ -370,31 +378,36 @@ void GitStatusService::DoAutoFetch(const std::string& root)
 
 void GitStatusService::WorkerMain()
 {
-    Watcher rootW, gitW;
+    constexpr long long kDebounceMs = 300;    // 最後の変化からこれだけ静かになったら取り直す
+    constexpr long long kMaxWaitMs  = 2000;   // 変化が続いていても、最初の変化からこれだけ待ったら取り直す（ビルド中などで永久に延ばさない）
+    Watcher rootW, gitW, commonW;
     std::string watchedRoot;
     bool watching = false;       // 監視を張った状態か
     bool watchOk  = false;       // 監視が動いているか（false なら定期確認に戻る）
-    std::string gitWatchRoot;    // gitW を張った時のルート
+    std::string gitWatchRoot;    // gitW / commonW を張った時のルート
     bool pendingEvent = false, pendingFull = false;
-    Clock::time_point lastEvent{}, lastRunEnd = Clock::now(), lastFetch = Clock::now(), lastPoll = Clock::now();
+    Clock::time_point lastEvent{}, firstEvent{}, lastRunEnd = Clock::now(), lastFetch = Clock::now(), lastPoll = Clock::now();
     std::chrono::milliseconds lastRunDur{0};
 
     while (!m_stop.load())
     {
         // ---- 待つ ----
-        HANDLE hs[3];
+        HANDLE hs[4];
         DWORD n = 0;
         hs[n++] = static_cast<HANDLE>(m_wake);
-        if (watching && rootW.ev) hs[n++] = rootW.ev;
-        if (watching && gitW.ev)  hs[n++] = gitW.ev;
+        if (watching && rootW.ev)   hs[n++] = rootW.ev;
+        if (watching && gitW.ev)    hs[n++] = gitW.ev;
+        if (watching && commonW.ev) hs[n++] = commonW.ev;
         DWORD timeout = INFINITE;
         if (m_active.load())
         {
             timeout = 1000;
             if (pendingEvent)
             {
-                const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - lastEvent).count();
-                timeout = static_cast<DWORD>((std::max<long long>)(10, 300 - since));
+                const auto now = Clock::now();
+                const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastEvent).count();
+                const auto total = std::chrono::duration_cast<std::chrono::milliseconds>(now - firstEvent).count();
+                timeout = static_cast<DWORD>((std::max<long long>)(10, (std::min)(kDebounceMs - since, kMaxWaitMs - total)));
             }
         }
         WaitForMultipleObjects(n, hs, FALSE, timeout);
@@ -403,7 +416,7 @@ void GitStatusService::WorkerMain()
         // ---- 窓が見えていない間は何もしない（監視も止める）----
         if (!m_active.load())
         {
-            if (watching) { rootW.Stop(); gitW.Stop(); watching = false; watchedRoot.clear(); gitWatchRoot.clear(); }
+            if (watching) { rootW.Stop(); gitW.Stop(); commonW.Stop(); watching = false; watchedRoot.clear(); gitWatchRoot.clear(); }
             pendingEvent = pendingFull = false;
             continue;
         }
@@ -418,7 +431,7 @@ void GitStatusService::WorkerMain()
         // ---- 監視の開始 ----
         if (!watching || watchedRoot != root)
         {
-            rootW.Stop(); gitW.Stop(); gitWatchRoot.clear();
+            rootW.Stop(); gitW.Stop(); commonW.Stop(); gitWatchRoot.clear();
             watchOk = rootW.Start(Utf8ToWide(root), /*isGitDir=*/false);
             watching = true;
             watchedRoot = root;
@@ -436,9 +449,16 @@ void GitStatusService::WorkerMain()
             flags |= gitW.Poll(gok);
             if (!gok) gitW.Stop();
         }
+        if (commonW.ev)
+        {
+            bool cok = true;
+            flags |= commonW.Poll(cok);
+            if (!cok) commonW.Stop();
+        }
         if (flags & kEvWorkTree) m_fsEvents.fetch_add(1);
         if (flags != kEvNone)
         {
+            if (!pendingEvent) firstEvent = Clock::now();
             pendingEvent = true;
             lastEvent = Clock::now();
             if (flags & (kEvRefs | kEvConfig)) pendingFull = true;
@@ -452,8 +472,10 @@ void GitStatusService::WorkerMain()
             const auto now = Clock::now();
             const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastEvent);
             const auto gap   = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastRunEnd);
-            // 300ms のまとめ待ち。直前の取得が重かった（巨大なツリー）ときは、その分だけ間を空けて負荷を抑える。
-            if (since.count() >= 300 && gap >= lastRunDur)
+            // 300ms のまとめ待ち（変化が続いていても最初の変化から 2 秒で打ち切る）。
+            // 直前の取得が重かった（巨大なツリー）ときは、その分だけ間を空けて負荷を抑える。
+            const auto total = std::chrono::duration_cast<std::chrono::milliseconds>(now - firstEvent);
+            if ((since.count() >= kDebounceMs || total.count() >= kMaxWaitMs) && gap >= lastRunDur)
             {
                 doLight = true;
                 if (pendingFull) doFull = true;
@@ -486,9 +508,21 @@ void GitStatusService::WorkerMain()
                     const fs::path rootP = fs::weakly_canonical(fs::path(Utf8ToWide(root)), ec);
                     const fs::path gitP  = fs::path(Utf8ToWide(gd));
                     const std::wstring a = Lower(rootP.wstring()), b = Lower(gitP.wstring());
-                    const bool inside = b.size() > a.size() && b.compare(0, a.size(), a) == 0
-                                      && (b[a.size()] == L'\\' || b[a.size()] == L'/');
-                    if (!inside) gitW.Start(gitP.wstring(), /*isGitDir=*/true);
+                    const auto isInside = [&](const std::wstring& x) {
+                        return x.size() > a.size() && x.compare(0, a.size(), a) == 0
+                            && (x[a.size()] == L'\\' || x[a.size()] == L'/');
+                    };
+                    if (!isInside(b)) gitW.Start(gitP.wstring(), /*isGitDir=*/true);
+
+                    // worktree は refs / packed-refs / config が本体の .git（共通ディレクトリ）にある。
+                    // 別の窓やコマンドラインでのブランチ操作・フェッチを拾うため、そちらも監視する。
+                    const std::string cd = GitIntegration::GitCommonDir(root);
+                    if (!cd.empty())
+                    {
+                        const fs::path commonP = fs::path(Utf8ToWide(cd));
+                        const std::wstring c = Lower(commonP.wstring());
+                        if (c != b && !isInside(c)) commonW.Start(commonP.wstring(), /*isGitDir=*/true);
+                    }
                 }
             }
         }
@@ -516,6 +550,7 @@ void GitStatusService::WorkerMain()
 
     rootW.Stop();
     gitW.Stop();
+    commonW.Stop();
 }
 
 } // namespace dx12e

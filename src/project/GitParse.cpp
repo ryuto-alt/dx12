@@ -336,14 +336,28 @@ std::vector<std::string> ParseLfsPatterns(std::string_view gitattributes)
         if (!line.empty() && line[0] != '#')
         {
             // 空白（またはタブ）で区切る。最初がパターン、残りが属性。
-            std::vector<std::string_view> tok;
+            std::vector<std::string> tok;
             size_t p = 0;
+            if (line[0] == '"')
+            {
+                // 空白を含むパターンは C 形式の "..." で書かれる。閉じる " までを 1 つ目として読む（\\ と \" を戻す）
+                std::string pat;
+                size_t q = 1;
+                bool closed = false;
+                for (; q < line.size(); ++q)
+                {
+                    if (line[q] == '\\' && q + 1 < line.size()) { pat += line[++q]; continue; }
+                    if (line[q] == '"') { closed = true; ++q; break; }
+                    pat += line[q];
+                }
+                if (closed) { tok.push_back(std::move(pat)); p = q; }
+            }
             while (p < line.size())
             {
                 while (p < line.size() && (line[p] == ' ' || line[p] == '\t')) ++p;
                 size_t q = p;
                 while (q < line.size() && line[q] != ' ' && line[q] != '\t') ++q;
-                if (q > p) tok.push_back(line.substr(p, q - p));
+                if (q > p) tok.emplace_back(line.substr(p, q - p));
                 p = q;
             }
             if (tok.size() >= 2)
@@ -381,6 +395,121 @@ std::vector<std::string> ParseCheckAttrLfsPaths(std::string_view z)
         if (tok[i + 1] == "filter" && tok[i + 2] == "lfs") out.emplace_back(tok[i]);
     }
     return out;
+}
+
+std::string EscapeGitattributesPattern(std::string_view literalPath)
+{
+    std::string out;
+    out.reserve(literalPath.size() + 4);
+    for (size_t i = 0; i < literalPath.size(); ++i)
+    {
+        const char c = literalPath[i];
+        // 先頭の # は注釈、! は否定になるので打ち消す
+        if (i == 0 && (c == '#' || c == '!')) out += '\\';
+        if (c == '*' || c == '?' || c == '[' || c == '\\') out += '\\';
+        out += c;
+    }
+    bool quote = false;
+    for (char c : out) if (c == ' ' || c == '\t' || c == '"') { quote = true; break; }
+    if (!quote) return out;
+    std::string q = "\"";
+    for (char c : out)
+    {
+        if (c == '\\' || c == '"') q += '\\';
+        q += c;
+    }
+    q += '"';
+    return q;
+}
+
+bool IsTextLikePath(std::string_view path)
+{
+    const size_t slash = path.find_last_of("/\\");
+    const std::string_view file = slash == std::string_view::npos ? path : path.substr(slash + 1);
+    const size_t dot = file.find_last_of('.');
+    if (dot == std::string_view::npos || dot + 1 >= file.size()) return false;
+    const std::string ext = ToLower(file.substr(dot + 1));
+    static const char* kText[] = {
+        "json", "prefab", "lua", "dxmat", "dxseq", "md", "txt", "xml", "yaml", "yml", "toml", "ini", "cfg",
+        "hlsl", "hlsli", "glsl", "h", "hpp", "c", "cpp", "cs", "py", "js", "ts", "csv", "tsv", "obj", "gltf",
+        "mtl", "uianim", "spranim", "animfsm", "terrainlayers", "html", "css",
+    };
+    for (const char* e : kText)
+        if (ext == e) return true;
+    return false;
+}
+
+std::string LfsPatternForFile(std::string_view relPath)
+{
+    const size_t slash = relPath.find_last_of("/\\");
+    const std::string_view file = slash == std::string_view::npos ? relPath : relPath.substr(slash + 1);
+    const size_t dot = file.find_last_of('.');
+    const bool noExt = dot == std::string_view::npos || dot + 1 >= file.size();
+    if (noExt || IsTextLikePath(relPath))
+    {
+        std::string p(relPath);
+        for (char& c : p) if (c == '\\') c = '/';
+        return EscapeGitattributesPattern("/" + p);
+    }
+    return EscapeGitattributesPattern("*" + std::string(file.substr(dot)));
+}
+
+std::vector<GitBranchRef> ParseBranchRefs(std::string_view out)
+{
+    static const std::string_view kHeads = "refs/heads/";
+    static const std::string_view kOrigin = "refs/remotes/origin/";
+    std::vector<GitBranchRef> refs;
+    size_t pos = 0;
+    while (pos <= out.size())
+    {
+        const size_t nl = out.find('\n', pos);
+        std::string_view line = TrimBoth(out.substr(pos, nl == std::string_view::npos ? std::string_view::npos : nl - pos));
+        pos = nl == std::string_view::npos ? out.size() + 1 : nl + 1;
+        if (line.empty()) continue;
+        bool local = false;
+        std::string_view name;
+        if (line.substr(0, kHeads.size()) == kHeads) { local = true; name = line.substr(kHeads.size()); }
+        else if (line.substr(0, kOrigin.size()) == kOrigin) name = line.substr(kOrigin.size());
+        else continue;
+        if (name.empty() || (!local && name == "HEAD")) continue;
+        auto it = std::find_if(refs.begin(), refs.end(), [&](const GitBranchRef& r) { return r.name == name; });
+        if (it == refs.end()) { refs.push_back({ std::string(name), false, false }); it = refs.end() - 1; }
+        (local ? it->local : it->remote) = true;
+    }
+    return refs;
+}
+
+std::string MergeRefFor(const std::vector<GitBranchRef>& refs, std::string_view name)
+{
+    for (const GitBranchRef& r : refs)
+        if (r.name == name)
+            return (!r.local && r.remote) ? "origin/" + r.name : r.name;
+    return std::string(name);
+}
+
+std::vector<std::string> SplitSearchPath(std::string_view list)
+{
+    std::vector<std::string> out;
+    size_t pos = 0;
+    while (pos <= list.size())
+    {
+        const size_t semi = list.find(';', pos);
+        std::string_view e = TrimBoth(list.substr(pos, semi == std::string_view::npos ? std::string_view::npos : semi - pos));
+        pos = semi == std::string_view::npos ? list.size() + 1 : semi + 1;
+        if (e.size() >= 2 && e.front() == '"' && e.back() == '"') e = e.substr(1, e.size() - 2);
+        if (e.empty() || e == "." || e == ".\\" || e == "./") continue;
+        // 絶対パスだけ（"C:\..." または "\\server\..."）。ドライブ無しの相対・"\foo"（現在のドライブ）は捨てる
+        const bool drive = e.size() >= 3 && std::isalpha(static_cast<unsigned char>(e[0])) && e[1] == ':' && (e[2] == '\\' || e[2] == '/');
+        const bool unc   = e.size() >= 3 && e[0] == '\\' && e[1] == '\\';
+        if (!drive && !unc) continue;
+        out.emplace_back(e);
+    }
+    return out;
+}
+
+bool ConfigValueIsSet(std::string_view output)
+{
+    return output.find_first_not_of(" \t\r\n") != std::string_view::npos;
 }
 
 std::string RepoNameFromUrl(const std::string& url)

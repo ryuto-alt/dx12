@@ -99,6 +99,44 @@ std::vector<std::string> ParseLfsPatterns(std::string_view gitattributes);
 // git check-attr -z --stdin filter の出力（path NUL attr NUL value NUL ...）から、filter=lfs のパスを集める
 std::vector<std::string> ParseCheckAttrLfsPaths(std::string_view z);
 
+// .gitattributes のパターン 1 個を書ける形にする。* ? [ \ は \ で打ち消し、空白・タブ・" を含むときは
+// 全体を C 形式の "..." で囲む（先頭の # と ! も打ち消す）。パスそのものを LFS に載せるときに使う。
+std::string EscapeGitattributesPattern(std::string_view literalPath);
+
+// 文字として読めるファイル（.json / .prefab / .lua / .dxmat / .md など）の拡張子か。
+// 大きいテキストを拡張子ごと LFS に載せると、同じ拡張子の小さい設定ファイルまで巻き込まれる。
+bool IsTextLikePath(std::string_view path);
+
+// 「LFS で管理」で .gitattributes に書くパターン。文字のファイル・拡張子の無いファイルはそのパスだけ（"/path"）、
+// それ以外（.png / .fbx など）は拡張子ごと（"*.ext"）。
+std::string LfsPatternForFile(std::string_view relPath);
+
+// ---- ブランチの一覧（git for-each-ref --format=%(refname) refs/heads refs/remotes/origin）----
+
+struct GitBranchRef
+{
+    std::string name;            // "feature/a"（origin/ は付けない）
+    bool        local  = false;  // refs/heads にある
+    bool        remote = false;  // refs/remotes/origin にある
+};
+
+// 1 行 1 ref（完全名）。origin/HEAD は捨て、同じ名前はローカルとリモートを 1 件にまとめる。出現順を保つ。
+std::vector<GitBranchRef> ParseBranchRefs(std::string_view forEachRefOutput);
+
+// マージ・件数の計算に渡す名前。ローカルがあれば name、リモートにしか無ければ "origin/name"。どちらも無ければ name のまま。
+std::string MergeRefFor(const std::vector<GitBranchRef>& refs, std::string_view name);
+
+// ---- 実行ファイルの探索 ----
+
+// PATH のような ';' 区切りの一覧から、使ってよいフォルダだけを取り出す。
+// 空・"."・相対パスのエントリは捨てる（カレントフォルダの git.exe を実行しないため）。
+std::vector<std::string> SplitSearchPath(std::string_view pathList);
+
+// ---- git の出力の判定 ----
+
+// git config --get の出力（1 行）が「設定されている」か。空白だけなら false。
+bool ConfigValueIsSet(std::string_view output);
+
 // ---- URL・ブランチ名 ----
 
 std::string RepoNameFromUrl(const std::string& url);

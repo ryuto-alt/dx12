@@ -108,14 +108,23 @@ public:
     // ネットワークに出る操作の既定（時間制限なし。cancel で止める）
     static GitRunOptions NetworkOptions(const std::atomic<bool>* cancel = nullptr,
                                         std::function<void(std::string_view)> onOutput = {});
+    // 作業ツリーを書き換える操作（checkout / merge / add -A / commit / stash など）の既定。
+    // 大きいツリーでも途中で切れないよう 10 分まで待つ。エディタの窓からは cancel を渡して、時間制限なしで止められるようにする。
+    static GitRunOptions TreeChangeOptions(const std::atomic<bool>* cancel = nullptr);
+
+    // 実行ファイルの絶対パス（exe 隣 → PATH の順。カレントフォルダは探さない）。無ければ空。
+    // name は "git" / "gh" / "winget" など（拡張子なし）。見つかった結果はキャッシュする。
+    static std::string ResolveExecutable(const std::string& name);
 
     // ---- よく使う操作 ----
     static GitResult Init(const std::string& workDir, bool useLfs = false);   // git init + 既定ブランチ main
     static GitResult AddRemote(const std::string& workDir, const std::string& url);
     // add -A && commit -F -。LFS 対象外で 100MB 以上のファイルがあれば何も追加せず kGitExitLargeFile で返す。
     // skipLargeCheck=true は検査を省く（呼び出し側が対処済みのとき）。
+    // 状態を取得できなかったとき（100MB の検査ができないとき）は、コミットを中止して理由を返す。
     static GitResult CommitAll(const std::string& workDir, const std::string& message,
-                               bool skipLargeCheck = false);
+                               bool skipLargeCheck = false,
+                               const GitRunOptions& opt = TreeChangeOptions());
     // ステージされた変更が無い（commit しても「変更なし」になる）か
     static bool NothingStaged(const std::string& workDir);
     static GitResult Push(const std::string& workDir, bool setUpstream,
@@ -138,8 +147,18 @@ public:
     // マージ中か（GetRepoState() == Merging）。解消後 commit するまで true のまま。
     static bool IsMergeInProgress(const std::string& workDir);
     static std::vector<std::string> ConflictedFiles(const std::string& workDir);
-    static GitResult ResolveOurs(const std::string& workDir, const std::string& path);
-    static GitResult ResolveTheirs(const std::string& workDir, const std::string& path);
+    static GitResult ResolveOurs(const std::string& workDir, const std::string& path,
+                                 const GitRunOptions& opt = TreeChangeOptions());
+    static GitResult ResolveTheirs(const std::string& workDir, const std::string& path,
+                                   const GitRunOptions& opt = TreeChangeOptions());
+
+    // ---- .git/index.lock ----
+    // 時間切れ・キャンセルで git を止めた後に残ることがある。あればそのパス、無ければ空。
+    static std::string IndexLockPath(const std::string& workDir);
+    // index.lock を 1 ファイルだけ削除する（他の git が動いていないときだけ呼ぶこと）。成功したら true。
+    static bool RemoveIndexLock(const std::string& workDir);
+    // 共通の git ディレクトリ（worktree でも本体の .git）。GitDir と同じなら同じ値。取れなければ空。
+    static std::string GitCommonDir(const std::string& workDir);
     // コンフリクト中のファイルを外部アプリで開く（VSCode があればそれ、無ければ既定アプリ）
     static void OpenConflictFile(const std::string& workDir, const std::string& relPath);
 
@@ -152,6 +171,8 @@ public:
     static std::string GitHubUser();
     // 10 分（maxAgeSec）キャッシュした GitHubUser。MCP の git_status など、頻繁に呼ぶ所はこちら。
     static std::string GitHubUserCached(int maxAgeSec = 600);
+    // 待たない版（メインスレッド用）。キャッシュがあれば（古くても）それを返し、無い・古いときは別スレッドで取り直す。未取得なら空。
+    static std::string GitHubUserPeek(int maxAgeSec = 600);
     static void InvalidateGitHubUserCache();
     // 別コンソールで `gh auth login --web` を起動し、子プロセスの終了を待つ。
     // abortFlag が立ったら待機だけ切り上げる。成功したら output にログインユーザー名を入れて返す。
@@ -165,17 +186,25 @@ public:
     static std::string ToWebUrl(const std::string& remoteUrl)  { return gitparse::ToWebUrl(remoteUrl); }
 
     // ---- ブランチ ----
+    // ローカルとリモート（origin）のブランチ名（重複なし）。どちらにあるかは ListBranchRefs で分かる。
     static std::vector<std::string> ListBranches(const std::string& workDir);
-    static GitResult CheckoutBranch(const std::string& workDir, const std::string& name);
-    static GitResult CreateBranch(const std::string& workDir, const std::string& name);
+    static std::vector<gitparse::GitBranchRef> ListBranchRefs(const std::string& workDir);
+    // マージ・件数の計算に渡す名前（リモートにしか無いブランチは "origin/名前"）。
+    static std::string ResolveMergeRef(const std::string& workDir, const std::string& name);
+    static GitResult CheckoutBranch(const std::string& workDir, const std::string& name,
+                                    const GitRunOptions& opt = TreeChangeOptions());
+    static GitResult CreateBranch(const std::string& workDir, const std::string& name,
+                                  const GitRunOptions& opt = TreeChangeOptions());
     static GitResult RenameBranch(const std::string& workDir, const std::string& oldName, const std::string& newName);
     // force=false は -d（未マージなら git が拒否する＝安全側）、true は -D（強制）。
     static GitResult DeleteBranch(const std::string& workDir, const std::string& name, bool force);
 
     // ---- マージ ----
     // name を「今いるブランチ」へ取り込む。コンフリクトで止まった場合も ok()==false で返る。
-    static GitResult Merge(const std::string& workDir, const std::string& name, bool noFastForward);
-    static GitResult AbortMerge(const std::string& workDir);
+    // name がリモートにしか無いブランチなら origin/name を取り込む。
+    static GitResult Merge(const std::string& workDir, const std::string& name, bool noFastForward,
+                           const GitRunOptions& opt = TreeChangeOptions());
+    static GitResult AbortMerge(const std::string& workDir, const GitRunOptions& opt = TreeChangeOptions());
     // target を今いるブランチへ取り込むと何コミット入るか。取得できなければ -1。
     static int CommitsToMerge(const std::string& workDir, const std::string& target);
 
@@ -194,8 +223,16 @@ public:
     static GitResult EnableLfs(const std::string& workDir, const std::vector<std::string>& patterns,
                                bool renormalize);
     // 追加・変更されるファイルのうち LFS 対象外で warnBytes 以上のものを返す（block / warn に分けて）
+    // filter=lfs が付いていても、git の LFS フィルタが設定されていない（git lfs install 前）ときは
+    // LFS で管理されているとは見なさない（ポインタにならず、実体がそのままコミットされるため）。
+    // そのとき lfsFilterMissing が true になる。
     static void FindLargeFiles(const std::string& workDir, const gitparse::GitStatusSnapshot& snap,
-                               std::vector<GitLargeFile>& blocked, std::vector<GitLargeFile>& warned);
+                               std::vector<GitLargeFile>& blocked, std::vector<GitLargeFile>& warned,
+                               bool* lfsFilterMissing = nullptr);
+    // git の LFS フィルタ（filter.lfs.clean / process）が設定されているか
+    static bool LfsFilterConfigured(const std::string& workDir);
+    // git lfs が使えるかの結果を捨てる（インストール直後に呼ぶ。IsLfsAvailable は 1 回だけ実行して覚える）
+    static void InvalidateLfsCache();
 
     // コミット用の author 情報（user.name / user.email）が解決できなければ、このリポジトリのローカル設定に既定値を書く。
     static void EnsureIdentity(const std::string& workDir);

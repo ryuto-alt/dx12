@@ -627,6 +627,107 @@ void Test_ParseCheckAttr()
 }
 
 // ---------------------------------------------------------------------------
+// LFS で管理するパターン（パスだけ / 拡張子ごと・エスケープ）
+// ---------------------------------------------------------------------------
+void Test_EscapeGitattributesPattern()
+{
+    CHECK_EQ(EscapeGitattributesPattern("/assets/a.json"), "/assets/a.json");
+    CHECK_EQ(EscapeGitattributesPattern("/assets/a b.json"), "\"/assets/a b.json\"");           // 空白 → C 形式の引用
+    CHECK_EQ(EscapeGitattributesPattern("/a/x*y[1].bin"), "/a/x\\*y\\[1].bin");               // glob の特殊文字は \ で打ち消す
+    CHECK_EQ(EscapeGitattributesPattern("/a/q\"x y"), "\"/a/q\\\"x y\"");                      // 引用の中の " は \"
+    CHECK_EQ(EscapeGitattributesPattern("#note.txt"), "\\#note.txt");
+    CHECK_EQ(EscapeGitattributesPattern("!x"), "\\!x");
+    CHECK_EQ(EscapeGitattributesPattern("/a/日本語 ファイル.json"), "\"/a/日本語 ファイル.json\"");
+}
+
+void Test_LfsPatternForFile()
+{
+    CHECK_EQ(LfsPatternForFile("assets/tex/big.png"), "*.png");                 // 画像などは拡張子ごと
+    CHECK_EQ(LfsPatternForFile("assets/models/a b.FBX"), "*.FBX");
+    CHECK_EQ(LfsPatternForFile("assets/scenes/huge.json"), "/assets/scenes/huge.json");     // 文字のファイルはパスだけ
+    CHECK_EQ(LfsPatternForFile("assets\\scripts\\x.lua"), "/assets/scripts/x.lua");         // '\' は '/' に
+    CHECK_EQ(LfsPatternForFile("assets/mat/a b.dxmat"), "\"/assets/mat/a b.dxmat\"");       // 空白はエスケープ
+    CHECK_EQ(LfsPatternForFile("data/LICENSEBIG"), "/data/LICENSEBIG");                     // 拡張子なし
+    CHECK_EQ(LfsPatternForFile("data/trail."), "/data/trail.");
+    CHECK(IsTextLikePath("a/b.prefab"));
+    CHECK(IsTextLikePath("a/b.JSON"));
+    CHECK(!IsTextLikePath("a/b.png"));
+    CHECK(!IsTextLikePath("a/json"));       // 拡張子ではなくファイル名
+    // 書いたパターンを読み戻せる（空白入りも）
+    const std::string attrs = LfsAttributeLine(LfsPatternForFile("assets/mat/a b.dxmat")) + "\n"
+                            + LfsAttributeLine(LfsPatternForFile("assets/scenes/huge.json")) + "\n";
+    const auto pats = ParseLfsPatterns(attrs);
+    CHECK_INT(pats.size(), 2);
+    if (pats.size() == 2) { CHECK_EQ(pats[0], "/assets/mat/a b.dxmat"); CHECK_EQ(pats[1], "/assets/scenes/huge.json"); }
+}
+
+// ---------------------------------------------------------------------------
+// ブランチ一覧（ローカル / リモートの区別）
+// ---------------------------------------------------------------------------
+void Test_ParseBranchRefs()
+{
+    const std::string out =
+        "refs/heads/main\n"
+        "refs/heads/feature/a\n"
+        "refs/remotes/origin/HEAD\n"
+        "refs/remotes/origin/main\n"
+        "refs/remotes/origin/feature/a\n"
+        "refs/remotes/origin/remote-only\n"
+        "refs/remotes/origin/x/y\r\n"
+        "refs/remotes/upstream/z\n"      // origin 以外は対象外
+        "refs/tags/v1\n"
+        "\n";
+    const auto refs = ParseBranchRefs(out);
+    CHECK_INT(refs.size(), 4);   // main, feature/a, remote-only, x/y
+    auto find = [&](const char* n) -> const GitBranchRef* {
+        for (const auto& r : refs) if (r.name == n) return &r;
+        return nullptr;
+    };
+    const GitBranchRef* m = find("main");
+    CHECK(m && m->local && m->remote);
+    const GitBranchRef* ro = find("remote-only");
+    CHECK(ro && !ro->local && ro->remote);
+    const GitBranchRef* xy = find("x/y");
+    CHECK(xy && !xy->local && xy->remote);
+    CHECK(find("HEAD") == nullptr);
+    CHECK(find("z") == nullptr);
+    CHECK_EQ(refs.empty() ? "" : refs[0].name, "main");          // 出現順を保つ
+    CHECK(ParseBranchRefs("").empty());
+
+    // マージに渡す名前: ローカルがあればそのまま、リモートにしか無ければ origin/ を付ける
+    CHECK_EQ(MergeRefFor(refs, "main"), "main");
+    CHECK_EQ(MergeRefFor(refs, "feature/a"), "feature/a");
+    CHECK_EQ(MergeRefFor(refs, "remote-only"), "origin/remote-only");
+    CHECK_EQ(MergeRefFor(refs, "x/y"), "origin/x/y");
+    CHECK_EQ(MergeRefFor(refs, "origin/other"), "origin/other");   // 一覧に無い名前はそのまま
+}
+
+// ---------------------------------------------------------------------------
+// PATH の分解（カレントフォルダ・相対パスを実行ファイルの探索に使わない）
+// ---------------------------------------------------------------------------
+void Test_SplitSearchPath()
+{
+    const auto p = SplitSearchPath("C:\\Windows\\System32;;.;relative\\bin; D:\\Tools ;\"C:\\Program Files\\Git\\cmd\";\\\\server\\share;\\onlyroot;bin;.\\x;./y;C:;C:foo");
+    CHECK_INT(p.size(), 4);
+    if (p.size() == 4)
+    {
+        CHECK_EQ(p[0], "C:\\Windows\\System32");
+        CHECK_EQ(p[1], "D:\\Tools");
+        CHECK_EQ(p[2], "C:\\Program Files\\Git\\cmd");
+        CHECK_EQ(p[3], "\\\\server\\share");
+    }
+    CHECK(SplitSearchPath("").empty());
+    CHECK(SplitSearchPath(";;").empty());
+}
+
+void Test_ConfigValueIsSet()
+{
+    CHECK(ConfigValueIsSet("git-lfs smudge -- %f\n"));
+    CHECK(!ConfigValueIsSet(""));
+    CHECK(!ConfigValueIsSet(" \r\n\t"));
+}
+
+// ---------------------------------------------------------------------------
 // URL / ブランチ名
 // ---------------------------------------------------------------------------
 void Test_ToWebUrl()
@@ -759,6 +860,11 @@ int main()
     Test_DefaultLfsPatterns();
     Test_ParseLfsPatterns();
     Test_ParseCheckAttr();
+    Test_EscapeGitattributesPattern();
+    Test_LfsPatternForFile();
+    Test_ParseBranchRefs();
+    Test_SplitSearchPath();
+    Test_ConfigValueIsSet();
 
     Test_ToWebUrl();
     Test_RepoNameFromUrl();

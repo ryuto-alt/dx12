@@ -103,6 +103,22 @@ std::vector<wchar_t> BuildChildEnvironment(bool optionalLocks)
 std::mutex                          g_gitDirMutex;
 std::map<std::string, std::string>  g_gitDirCache;
 
+// 共通の git ディレクトリ（worktree でも本体の .git）のキャッシュ
+std::map<std::string, std::string>  g_gitCommonDirCache;
+
+// 解決済みの実行ファイル（名前 → 絶対パス）
+std::mutex                          g_exeMutex;
+std::map<std::string, std::string>  g_exeCache;
+
+// git lfs が使えるか（-1 = 未確認）。メインスレッドとワーカーの両方から呼ばれる
+std::atomic<int>                    g_lfsAvailable{-1};
+
+bool IsExistingFile(const std::string& utf8Path)
+{
+    const DWORD a = GetFileAttributesW(Utf8ToWide(utf8Path).c_str());
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
 // gh のユーザー名キャッシュ
 std::mutex                              g_ghUserMutex;
 std::string                             g_ghUserCache;
@@ -124,10 +140,74 @@ GitRunOptions GitIntegration::NetworkOptions(const std::atomic<bool>* cancel,
     return o;
 }
 
+GitRunOptions GitIntegration::TreeChangeOptions(const std::atomic<bool>* cancel)
+{
+    GitRunOptions o;
+    o.timeoutMs = 10 * 60 * 1000;
+    o.cancel    = cancel;
+    return o;
+}
+
+std::string GitIntegration::ResolveExecutable(const std::string& name)
+{
+    if (name.empty()) return std::string();
+    {
+        std::lock_guard<std::mutex> lk(g_exeMutex);
+        auto it = g_exeCache.find(name);
+        if (it != g_exeCache.end() && IsExistingFile(it->second)) return it->second;
+    }
+
+    // カレントフォルダは探さない（プロジェクトの中に置かれた git.exe を実行しないため）。
+    // 探す順: exe 隣（同梱の gh.exe など）→ PATH。
+    std::vector<std::string> dirs;
+    wchar_t exeBuf[MAX_PATH] = {};
+    if (GetModuleFileNameW(nullptr, exeBuf, MAX_PATH))
+        dirs.push_back(WideToUtf8(fs::path(exeBuf).parent_path().wstring()));
+    const DWORD n = GetEnvironmentVariableW(L"PATH", nullptr, 0);
+    if (n > 0)
+    {
+        std::wstring pathW(n, L'\0');
+        const DWORD got = GetEnvironmentVariableW(L"PATH", pathW.data(), n);
+        pathW.resize(got);
+        for (std::string& d : gitparse::SplitSearchPath(WideToUtf8(pathW))) dirs.push_back(std::move(d));
+    }
+
+    const bool hasExt = name.size() > 4 && _stricmp(name.c_str() + name.size() - 4, ".exe") == 0;
+    const std::string file = hasExt ? name : name + ".exe";
+    for (const std::string& d : dirs)
+    {
+        std::string full = d;
+        if (full.back() != '\\' && full.back() != '/') full += '\\';
+        full += file;
+        if (!IsExistingFile(full)) continue;
+        std::lock_guard<std::mutex> lk(g_exeMutex);
+        g_exeCache[name] = full;
+        return full;
+    }
+    return std::string();
+}
+
 GitResult GitIntegration::RunArgs(const std::string& exe, const std::vector<std::string>& args,
                                   const std::string& workDir, const GitRunOptions& opt)
 {
     GitResult result;
+
+    // 実行ファイルは絶対パスに解決してから起動する（CreateProcess にパス検索を任せると、カレントフォルダの exe を拾う）
+    std::string exePath = exe;
+    if (exe.find_first_of("/\\") == std::string::npos)
+    {
+        exePath = ResolveExecutable(exe);
+        if (exePath.empty())
+        {
+            result.exitCode = kGitExitLaunchFailed;
+            result.output   = exe + " が見つかりません（PATH を確認してください）";
+            result.err      = result.output;
+            return result;
+        }
+    }
+    std::vector<std::string> fullArgs;
+    if (exe == "git") { fullArgs.push_back("-c"); fullArgs.push_back("core.quotepath=false"); }   // 日本語のパスを \343\203... にしない
+    fullArgs.insert(fullArgs.end(), args.begin(), args.end());
 
     SECURITY_ATTRIBUTES sa{};
     sa.nLength        = sizeof(sa);
@@ -141,7 +221,7 @@ GitResult GitIntegration::RunArgs(const std::string& exe, const std::vector<std:
     if (!CreatePipe(&outR, &outW, &sa, 0) || !CreatePipe(&errR, &errW, &sa, 0) || !CreatePipe(&inR, &inW, &sa, 0))
     {
         closeAll();
-        result.output = "CreatePipe failed";
+        result.output = "パイプを作成できませんでした";
         result.err    = result.output;
         return result;
     }
@@ -150,7 +230,8 @@ GitResult GitIntegration::RunArgs(const std::string& exe, const std::vector<std:
     SetHandleInformation(errR, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(inW,  HANDLE_FLAG_INHERIT, 0);
 
-    std::wstring wCmd = Utf8ToWide(gitparse::BuildCommandLine(exe, args));
+    const std::wstring wExePath = Utf8ToWide(exePath);
+    std::wstring wCmd = Utf8ToWide(gitparse::BuildCommandLine(exePath, fullArgs));
     std::vector<wchar_t> cmdBuf(wCmd.begin(), wCmd.end());
     cmdBuf.push_back(L'\0');
     std::wstring wWorkDir = Utf8ToWide(workDir);
@@ -179,7 +260,7 @@ GitResult GitIntegration::RunArgs(const std::string& exe, const std::vector<std:
     const DWORD flags = CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT
                       | (attrOk ? EXTENDED_STARTUPINFO_PRESENT : 0);
     const BOOL created = CreateProcessW(
-        nullptr, cmdBuf.data(), nullptr, nullptr, TRUE, flags, env.data(),
+        wExePath.c_str(), cmdBuf.data(), nullptr, nullptr, TRUE, flags, env.data(),
         wWorkDir.empty() ? nullptr : wWorkDir.c_str(),
         &si.StartupInfo, &pi);
     if (attrOk) DeleteProcThreadAttributeList(attrList);
@@ -193,17 +274,31 @@ GitResult GitIntegration::RunArgs(const std::string& exe, const std::vector<std:
     {
         closeAll();
         result.exitCode = kGitExitLaunchFailed;
-        result.output   = "Failed to launch: " + exe;
+        result.output   = "起動できませんでした: " + exe;
         result.err      = result.output;
         return result;
     }
 
     // Job Object に入れてから再開する。時間切れ・キャンセルのとき孫プロセス（git-remote-https 等）ごと終了できる。
+    // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: エディタが落ちても、子孫が残り続けないようにする。
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
-    if (job && !AssignProcessToJobObject(job, pi.hProcess))
+    if (job)
     {
-        CloseHandle(job);
-        job = nullptr;
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim{};
+        lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof(lim)))
+            Logger::Warn("Git: ジョブの設定に失敗しました（子プロセスを道連れに終了できない場合があります）: エラー {}", GetLastError());
+        if (!AssignProcessToJobObject(job, pi.hProcess))
+        {
+            Logger::Warn("Git: 子プロセスをジョブへ割り当てられませんでした（時間切れのとき孫プロセスが残る場合があります）: エラー {}",
+                         GetLastError());
+            CloseHandle(job);
+            job = nullptr;
+        }
+    }
+    else
+    {
+        Logger::Warn("Git: ジョブを作成できませんでした: エラー {}", GetLastError());
     }
     ResumeThread(pi.hThread);
 
@@ -225,8 +320,10 @@ GitResult GitIntegration::RunArgs(const std::string& exe, const std::vector<std:
     std::thread tOut(readLoop, outR, std::ref(result.out), std::ref(outDone));
     std::thread tErr(readLoop, errR, std::ref(result.err), std::ref(errDone));
     std::thread tIn;
+    std::atomic<bool> inDone{true};
     if (!opt.stdinData.empty())
     {
+        inDone.store(false);
         tIn = std::thread([&] {
             const char* p = opt.stdinData.data();
             size_t left = opt.stdinData.size();
@@ -239,6 +336,7 @@ GitResult GitIntegration::RunArgs(const std::string& exe, const std::vector<std:
             }
             CloseHandle(inW);
             inW = nullptr;
+            inDone.store(true);
         });
     }
     else
@@ -270,22 +368,31 @@ GitResult GitIntegration::RunArgs(const std::string& exe, const std::vector<std:
 
     // 読み側が EOF になるのを待つ。子孫がパイプを握ったまま生きていても、一定時間で切り上げる。
     const auto drainStart = std::chrono::steady_clock::now();
+    bool drainTimedOut = false;
     while (!(outDone.load() && errDone.load()))
     {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - drainStart).count();
-        if (ms >= 3000) break;
+        if (ms >= 3000) { drainTimedOut = true; break; }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    if (!outDone.load()) CancelSynchronousIo(tOut.native_handle());
-    if (!errDone.load()) CancelSynchronousIo(tErr.native_handle());
+    if (drainTimedOut)
+    {
+        // 本体が終わっても孫がパイプを握っている。先にプロセスツリーごと止めて（握り手を消して）から読み取りを中断する。
+        if (job) TerminateJobObject(job, 1);
+        else     TerminateProcess(pi.hProcess, 1);
+    }
+    // 読み取りスレッドが終わるまで、完了していなければ中断を繰り返す（中断が ReadFile の外に当たった取りこぼしを拾う）
+    while (!(outDone.load() && errDone.load() && inDone.load()))
+    {
+        if (!outDone.load()) CancelSynchronousIo(tOut.native_handle());
+        if (!errDone.load()) CancelSynchronousIo(tErr.native_handle());
+        if (!inDone.load() && tIn.joinable()) CancelSynchronousIo(tIn.native_handle());
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
     tOut.join();
     tErr.join();
-    if (tIn.joinable())
-    {
-        if (inW) CancelSynchronousIo(tIn.native_handle());
-        tIn.join();
-    }
+    if (tIn.joinable()) tIn.join();
 
     if (status == 0)
     {
@@ -327,8 +434,18 @@ bool GitIntegration::IsGhAvailable()
 
 bool GitIntegration::IsLfsAvailable()
 {
+    // 全部取り直しのたびに git lfs version を起動しない。結果は覚えておき、インストール直後だけ InvalidateLfsCache で捨てる。
+    const int known = g_lfsAvailable.load();
+    if (known >= 0) return known == 1;
     GitRunOptions o; o.timeoutMs = 10000;
-    return RunArgs("git", { "lfs", "version" }, "", o).ok();
+    const bool ok = RunArgs("git", { "lfs", "version" }, "", o).ok();
+    g_lfsAvailable.store(ok ? 1 : 0);
+    return ok;
+}
+
+void GitIntegration::InvalidateLfsCache()
+{
+    g_lfsAvailable.store(-1);
 }
 
 namespace
@@ -342,16 +459,20 @@ GitResult InstallWithWinget(const char* packageId, const char* displayName, cons
     GitRunOptions o; o.timeoutMs = 10000;
     if (GitIntegration::RunArgs("winget", { "--version" }, "", o).ok())
     {
-        std::string cmd = std::string("winget install --id ") + packageId +
-                          " -e --source winget --accept-package-agreements --accept-source-agreements";
-        std::vector<char> buf(cmd.begin(), cmd.end());
-        buf.push_back('\0');
+        // winget は絶対パスで起動する（カレントフォルダの winget.exe を実行しない）
+        const std::string wingetPath = GitIntegration::ResolveExecutable("winget");
+        const std::wstring wExe = Utf8ToWide(wingetPath);
+        std::wstring wCmd = Utf8ToWide(gitparse::BuildCommandLine(wingetPath, {
+            "install", "--id", packageId, "-e", "--source", "winget",
+            "--accept-package-agreements", "--accept-source-agreements" }));
+        std::vector<wchar_t> buf(wCmd.begin(), wCmd.end());
+        buf.push_back(L'\0');
 
-        STARTUPINFOA si{};
+        STARTUPINFOW si{};
         si.cb = sizeof(si);
         PROCESS_INFORMATION pi{};
-        BOOL ok = dx12e::guard::Blocked("winget install（別コンソール）") ? FALSE
-                : CreateProcessA(nullptr, buf.data(), nullptr, nullptr, FALSE,
+        BOOL ok = (wingetPath.empty() || dx12e::guard::Blocked("winget install（別コンソール）")) ? FALSE
+                : CreateProcessW(wExe.c_str(), buf.data(), nullptr, nullptr, FALSE,
                                  CREATE_NEW_CONSOLE, nullptr, nullptr, &si, &pi);
         if (!ok)
         {
@@ -458,7 +579,8 @@ bool GitIntegration::NothingStaged(const std::string& workDir)
     return RunGitArgs(workDir, { "diff", "--cached", "--quiet" }).ok();
 }
 
-GitResult GitIntegration::CommitAll(const std::string& workDir, const std::string& message, bool skipLargeCheck)
+GitResult GitIntegration::CommitAll(const std::string& workDir, const std::string& message, bool skipLargeCheck,
+                                    const GitRunOptions& baseOpt)
 {
     // commit が "Author identity unknown" で落ちないよう、未設定なら identity を補う。
     EnsureIdentity(workDir);
@@ -470,32 +592,42 @@ GitResult GitIntegration::CommitAll(const std::string& workDir, const std::strin
     {
         // 追加・変更されるファイルを調べ、LFS 対象外の 100MB 以上があれば何も追加せずに止める。
         // （GitHub は 100MB 超のコミットを push で拒否する。コミットしてしまうと履歴から外すのが大変）
-        const GitStatusResult st = QueryStatus(workDir);
-        if (st.ok)
+        const GitStatusResult st = QueryStatus(workDir, /*optionalLocks=*/true, baseOpt.cancel);
+        if (!st.ok)
         {
-            std::vector<GitLargeFile> blocked;
-            FindLargeFiles(workDir, st.snap, blocked, warned);
-            if (!blocked.empty())
-            {
-                GitResult r;
-                r.exitCode     = kGitExitLargeFile;
-                r.largeBlocked = std::move(blocked);
-                r.largeWarned  = std::move(warned);
-                r.output = "100MB 以上のファイルがあるため、コミットを中止しました（GitHub は 100MB を超えるファイルを受け付けません）:\n";
-                for (const auto& f : r.largeBlocked)
-                    r.output += "  " + f.path + "（" + std::to_string(f.size / (1024 * 1024)) + " MB）\n";
-                r.output += "Git LFS で管理するか、.gitignore に追加してください。\n";
-                r.err = r.output;
-                return r;
-            }
+            // 検査できないまま進めると、100MB 超のファイルを素通りさせる。止める側に倒す。
+            GitResult r;
+            r.exitCode = 1;
+            r.output = "状態を取得できなかったため、大きいファイルの検査ができません。コミットを中止しました。\n" + st.error;
+            if (!r.output.empty() && r.output.back() != '\n') r.output += '\n';
+            r.err = r.output;
+            return r;
+        }
+        std::vector<GitLargeFile> blocked;
+        bool lfsMissing = false;
+        FindLargeFiles(workDir, st.snap, blocked, warned, &lfsMissing);
+        if (!blocked.empty())
+        {
+            GitResult r;
+            r.exitCode     = kGitExitLargeFile;
+            r.largeBlocked = std::move(blocked);
+            r.largeWarned  = std::move(warned);
+            r.output = "100MB 以上のファイルがあるため、コミットを中止しました（GitHub は 100MB を超えるファイルを受け付けません）:\n";
+            for (const auto& f : r.largeBlocked)
+                r.output += "  " + f.path + "（" + std::to_string(f.size / (1024 * 1024)) + " MB）\n";
+            if (lfsMissing)
+                r.output += "このリポジトリは LFS で管理する設定ですが、git の LFS が有効になっていません（git lfs install が必要です）。\n";
+            r.output += "Git LFS で管理するか、.gitignore に追加してください。\n";
+            r.err = r.output;
+            return r;
         }
     }
 
-    auto add = RunGitArgs(workDir, { "add", "-A" });
+    auto add = RunGitArgs(workDir, { "add", "-A" }, baseOpt);
     if (!add.ok()) return add;
 
     // メッセージは標準入力で渡す（複数行・" ・\ がそのまま通る）
-    GitRunOptions opt;
+    GitRunOptions opt = baseOpt;
     opt.stdinData = message;
     auto commit = RunGitArgs(workDir, { "commit", "-F", "-" }, opt);
     commit.output       = add.output + commit.output;
@@ -521,7 +653,8 @@ GitResult GitIntegration::Push(const std::string& workDir, bool setUpstream, con
 
 GitResult GitIntegration::Pull(const std::string& workDir, const GitRunOptions& opt)
 {
-    std::vector<std::string> args = { "pull", "--prune" };
+    // --no-rebase --no-edit: ユーザーの pull.rebase 設定で挙動が変わらないように、またエディタを開かせないように明示する
+    std::vector<std::string> args = { "pull", "--no-rebase", "--no-edit", "--prune" };
     if (opt.onOutput) args.push_back("--progress");
     return RunGitArgs(workDir, args, opt);
 }
@@ -635,23 +768,62 @@ std::vector<std::string> GitIntegration::ConflictedFiles(const std::string& work
     return st.ok ? st.snap.conflicts : std::vector<std::string>();
 }
 
-GitResult GitIntegration::ResolveOurs(const std::string& workDir, const std::string& path)
+GitResult GitIntegration::ResolveOurs(const std::string& workDir, const std::string& path, const GitRunOptions& opt)
 {
     // checkout --ours は削除系コンフリクト(DU/UD/DD)では対象が片側に無く失敗しうる。
-    auto r = RunGitArgs(workDir, { "checkout", "--ours", "--", path });
+    auto r = RunGitArgs(workDir, { "checkout", "--ours", "--", path }, opt);
     if (!r.ok()) return r;
-    auto add = RunGitArgs(workDir, { "add", "--", path });
+    auto add = RunGitArgs(workDir, { "add", "--", path }, opt);
     add.output = r.output + add.output;
     return add;
 }
 
-GitResult GitIntegration::ResolveTheirs(const std::string& workDir, const std::string& path)
+GitResult GitIntegration::ResolveTheirs(const std::string& workDir, const std::string& path, const GitRunOptions& opt)
 {
-    auto r = RunGitArgs(workDir, { "checkout", "--theirs", "--", path });
+    auto r = RunGitArgs(workDir, { "checkout", "--theirs", "--", path }, opt);
     if (!r.ok()) return r;
-    auto add = RunGitArgs(workDir, { "add", "--", path });
+    auto add = RunGitArgs(workDir, { "add", "--", path }, opt);
     add.output = r.output + add.output;
     return add;
+}
+
+std::string GitIntegration::IndexLockPath(const std::string& workDir)
+{
+    const std::string gd = GitDir(workDir);
+    if (gd.empty()) return std::string();
+    const fs::path p = PathUtf8(gd) / L"index.lock";
+    std::error_code ec;
+    return fs::exists(p, ec) ? WideToUtf8(p.wstring()) : std::string();
+}
+
+bool GitIntegration::RemoveIndexLock(const std::string& workDir)
+{
+    const std::string lock = IndexLockPath(workDir);
+    if (lock.empty()) return false;
+    std::error_code ec;
+    const bool removed = fs::remove(PathUtf8(lock), ec);   // 1 ファイルだけ（再帰削除ではない）
+    return removed && !ec;
+}
+
+std::string GitIntegration::GitCommonDir(const std::string& workDir)
+{
+    if (workDir.empty()) return std::string();
+    {
+        std::lock_guard<std::mutex> lk(g_gitDirMutex);
+        auto it = g_gitCommonDirCache.find(workDir);
+        if (it != g_gitCommonDirCache.end()) return it->second;
+    }
+    const auto r = RunGitArgs(workDir, { "rev-parse", "--git-common-dir" });
+    if (!r.ok()) return std::string();
+    fs::path p = PathUtf8(Trim(r.out));
+    if (p.is_relative()) p = PathUtf8(workDir) / p;
+    std::error_code ec;
+    p = fs::weakly_canonical(p, ec);
+    const std::string dir = WideToUtf8(p.wstring());
+    if (dir.empty()) return std::string();
+    std::lock_guard<std::mutex> lk(g_gitDirMutex);
+    g_gitCommonDirCache[workDir] = dir;
+    return dir;
 }
 
 void GitIntegration::OpenConflictFile(const std::string& workDir, const std::string& relPath)
@@ -708,6 +880,31 @@ std::string GitIntegration::GitHubUserCached(int maxAgeSec)
     return GitHubUser();
 }
 
+std::string GitIntegration::GitHubUserPeek(int maxAgeSec)
+{
+    bool needFetch = true;
+    std::string value;
+    {
+        std::lock_guard<std::mutex> lk(g_ghUserMutex);
+        if (g_ghUserValid)
+        {
+            value = g_ghUserCache;
+            const auto age = std::chrono::duration_cast<std::chrono::seconds>(
+                                 std::chrono::steady_clock::now() - g_ghUserTime).count();
+            needFetch = age >= maxAgeSec;
+        }
+    }
+    if (needFetch)
+    {
+        // gh を起動する（ネットワーク込みで数秒かかりうる）ので、呼び出し元（メインスレッド）は待たず別スレッドで取る。
+        static std::atomic<bool> s_fetching{false};
+        bool expected = false;
+        if (s_fetching.compare_exchange_strong(expected, true))
+            std::thread([] { GitHubUser(); s_fetching.store(false); }).detach();
+    }
+    return value;
+}
+
 void GitIntegration::InvalidateGitHubUserCache()
 {
     std::lock_guard<std::mutex> lk(g_ghUserMutex);
@@ -718,16 +915,25 @@ GitResult GitIntegration::LoginAndWait(const std::atomic<bool>& abortFlag)
 {
     // gh auth login --web は gh 自身がブラウザ承認をポーリングして待ち、終わったらプロセスが終了する。
     // なので「子プロセスの終了をそのまま待つ」だけでイベント駆動の完了検知になる。
-    std::string cmd = "gh auth login --hostname github.com --git-protocol https --web";
-    std::vector<char> buf(cmd.begin(), cmd.end());
-    buf.push_back('\0');
+    // gh は絶対パスに解決して起動する（カレントフォルダの gh.exe を実行しない）
+    GitResult result;
+    const std::string ghPath = ResolveExecutable("gh");
+    if (ghPath.empty())
+    {
+        result.exitCode = -1;
+        result.output   = "gh が見つかりません（GitHub CLI をインストールしてください）";
+        return result;
+    }
+    const std::wstring wGh = Utf8ToWide(ghPath);
+    std::wstring wCmd = Utf8ToWide(gitparse::BuildCommandLine(ghPath, { "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web" }));
+    std::vector<wchar_t> buf(wCmd.begin(), wCmd.end());
+    buf.push_back(L'\0');
 
-    STARTUPINFOA si{};
+    STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
-    GitResult result;
     BOOL ok = dx12e::guard::Blocked("gh auth login（別コンソール）") ? FALSE
-            : CreateProcessA(nullptr, buf.data(), nullptr, nullptr, FALSE,
+            : CreateProcessW(wGh.c_str(), buf.data(), nullptr, nullptr, FALSE,
                              CREATE_NEW_CONSOLE, nullptr, nullptr, &si, &pi);
     if (!ok)
     {
@@ -785,34 +991,26 @@ GitResult GitIntegration::Clone(const std::string& url, const std::string& destP
 // ===========================================================================
 // ブランチ・マージ
 // ===========================================================================
+std::vector<gitparse::GitBranchRef> GitIntegration::ListBranchRefs(const std::string& workDir)
+{
+    // ローカルブランチだけでなく origin のリモート追跡ブランチも見る（pull しても新しいブランチが
+    // ローカルには作られないため、ローカルだけ見ていると一生選択肢に出てこない）。
+    // 完全名（refs/heads/... / refs/remotes/origin/...）で受けると、"feature/x" と "origin/x" の取り違えが起きない。
+    const auto r = RunGitArgs(workDir, { "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin" });
+    if (!r.ok()) return {};
+    return gitparse::ParseBranchRefs(r.out);
+}
+
 std::vector<std::string> GitIntegration::ListBranches(const std::string& workDir)
 {
     std::vector<std::string> branches;
-    // ローカルブランチだけでなく origin のリモート追跡ブランチも見る（pull しても新しいブランチが
-    // ローカルには作られないため、ローカルだけ見ていると一生選択肢に出てこない）。
-    auto r = RunGitArgs(workDir, { "for-each-ref", "--format=%(refname:short)", "refs/heads", "refs/remotes/origin" });
-    if (!r.ok()) return branches;
-
-    std::istringstream iss(r.out);
-    std::string line;
-    while (std::getline(iss, line))
-    {
-        std::string name = Trim(line);
-        if (name.empty()) continue;
-
-        static const std::string kOriginPrefix = "origin/";
-        if (name.compare(0, kOriginPrefix.size(), kOriginPrefix) == 0)
-        {
-            name = name.substr(kOriginPrefix.size());
-            if (name == "HEAD") continue;   // origin/HEAD はリモートの既定ブランチへのシンボリック参照
-        }
-        // "origin" だけの行（refs/remotes/origin/HEAD の short 表記）も捨てる
-        if (name == "origin") continue;
-
-        if (std::find(branches.begin(), branches.end(), name) == branches.end())
-            branches.push_back(name);
-    }
+    for (const auto& b : ListBranchRefs(workDir)) branches.push_back(b.name);
     return branches;
+}
+
+std::string GitIntegration::ResolveMergeRef(const std::string& workDir, const std::string& name)
+{
+    return gitparse::MergeRefFor(ListBranchRefs(workDir), name);
 }
 
 namespace
@@ -826,17 +1024,18 @@ GitResult BadArgument(const std::string& what, const std::string& value)
 }
 } // namespace
 
-GitResult GitIntegration::CheckoutBranch(const std::string& workDir, const std::string& name)
+GitResult GitIntegration::CheckoutBranch(const std::string& workDir, const std::string& name, const GitRunOptions& opt)
 {
     if (!gitparse::IsSafeGitArgument(name)) return BadArgument("ブランチ名", name);
-    // 末尾の -- で「パスではなくブランチ」と明示する（同名のファイルがあっても取り違えない）
-    return RunGitArgs(workDir, { "checkout", name, "--" });
+    // 末尾の -- で「パスではなくブランチ」と明示する（同名のファイルがあっても取り違えない）。
+    // ローカルに無くリモートにだけあるブランチは、git が追跡ブランチを作って切り替える。
+    return RunGitArgs(workDir, { "checkout", name, "--" }, opt);
 }
 
-GitResult GitIntegration::CreateBranch(const std::string& workDir, const std::string& name)
+GitResult GitIntegration::CreateBranch(const std::string& workDir, const std::string& name, const GitRunOptions& opt)
 {
     if (!gitparse::IsValidBranchName(name)) return BadArgument("ブランチ名", name);
-    return RunGitArgs(workDir, { "checkout", "-b", name });
+    return RunGitArgs(workDir, { "checkout", "-b", name }, opt);
 }
 
 GitResult GitIntegration::RenameBranch(const std::string& workDir,
@@ -855,25 +1054,28 @@ GitResult GitIntegration::RenameBranch(const std::string& workDir,
     return RunGitArgs(workDir, { "branch", "-m", oldName, newName });
 }
 
-GitResult GitIntegration::Merge(const std::string& workDir, const std::string& name, bool noFastForward)
+GitResult GitIntegration::Merge(const std::string& workDir, const std::string& name, bool noFastForward,
+                                const GitRunOptions& opt)
 {
     if (!gitparse::IsSafeGitArgument(name)) return BadArgument("ブランチ名", name);
     std::vector<std::string> args = { "merge" };
     if (noFastForward) args.push_back("--no-ff");
     // --no-edit: エディタを開かせない（コンソールを持たない子プロセスなので、要求されると固まる）
     args.push_back("--no-edit");
-    args.push_back(name);
-    return RunGitArgs(workDir, args);
+    // リモートにしか無いブランチはローカル名では解決できない（または別の物を指す）ので origin/名前で渡す
+    args.push_back(ResolveMergeRef(workDir, name));
+    return RunGitArgs(workDir, args, opt);
 }
 
-GitResult GitIntegration::AbortMerge(const std::string& workDir)
+GitResult GitIntegration::AbortMerge(const std::string& workDir, const GitRunOptions& opt)
 {
-    return RunGitArgs(workDir, { "merge", "--abort" });
+    return RunGitArgs(workDir, { "merge", "--abort" }, opt);
 }
 
-int GitIntegration::CommitsToMerge(const std::string& workDir, const std::string& target)
+int GitIntegration::CommitsToMerge(const std::string& workDir, const std::string& targetName)
 {
-    if (!gitparse::IsSafeGitArgument(target)) return -1;
+    if (!gitparse::IsSafeGitArgument(targetName)) return -1;
+    const std::string target = ResolveMergeRef(workDir, targetName);
     const GitResult r = RunGitArgs(workDir, { "rev-list", "--count", "HEAD.." + target });
     if (!r.ok()) return -1;
     size_t b = r.out.find_first_of("0123456789");
@@ -904,7 +1106,7 @@ void GitIntegration::EnsureIdentity(const std::string& workDir)
     if (haveName && haveEmail) return;   // 既に設定済み（global 等）→ 触らない
 
     // gh のログインユーザーから推定。取れなければ汎用の noreply に倒す。
-    std::string login = GitHubUserCached();   // 例: "ryuto-alt"（未ログインなら空）
+    std::string login = GitHubUserPeek();   // 例: "ryuto-alt"（未ログイン・未取得なら空。gh は待たない）
     std::string name  = login.empty() ? std::string("Uno Engine User") : login;
     std::string email = login.empty()
         ? std::string("dx12-engine@users.noreply.github.com")
@@ -995,11 +1197,19 @@ LfsInfo GitIntegration::GetLfsInfo(const std::string& workDir)
     info.repoUsesLfs     = !info.trackedPatterns.empty();
 
     if (info.installed)
-    {
-        const auto r = RunGitArgs(workDir, { "config", "--get", "filter.lfs.process" });
-        info.hooksInstalled = r.ok() && !Trim(r.out).empty();
-    }
+        info.hooksInstalled = LfsFilterConfigured(workDir);
     return info;
+}
+
+bool GitIntegration::LfsFilterConfigured(const std::string& workDir)
+{
+    // clean（作業ツリー → ポインタ）か process（長時間動くフィルタ）のどちらかがあれば、コミット時にポインタになる
+    for (const char* key : { "filter.lfs.clean", "filter.lfs.process" })
+    {
+        const auto r = RunGitArgs(workDir, { "config", "--get", key });
+        if (r.ok() && gitparse::ConfigValueIsSet(r.out)) return true;
+    }
+    return false;
 }
 
 GitResult GitIntegration::EnableLfs(const std::string& workDir, const std::vector<std::string>& patterns,
@@ -1057,10 +1267,12 @@ GitResult GitIntegration::EnableLfs(const std::string& workDir, const std::vecto
 }
 
 void GitIntegration::FindLargeFiles(const std::string& workDir, const gitparse::GitStatusSnapshot& snap,
-                                    std::vector<GitLargeFile>& blocked, std::vector<GitLargeFile>& warned)
+                                    std::vector<GitLargeFile>& blocked, std::vector<GitLargeFile>& warned,
+                               bool* lfsFilterMissing)
 {
     blocked.clear();
     warned.clear();
+    if (lfsFilterMissing) *lfsFilterMissing = false;
 
     std::vector<GitLargeFile> candidates;
     for (const auto& e : snap.entries)
@@ -1082,6 +1294,13 @@ void GitIntegration::FindLargeFiles(const std::string& workDir, const gitparse::
     const GitResult attr = RunGitArgs(workDir, { "check-attr", "-z", "--stdin", "filter" }, o);
     std::vector<std::string> lfsPaths;
     if (attr.ok()) lfsPaths = gitparse::ParseCheckAttrLfsPaths(attr.out);
+    // 属性が filter=lfs でも、git 側のフィルタが無い（git lfs install 前）と実体がそのままコミットされる。
+    // その場合は LFS で管理されているとは見なさず、止める側に倒す。
+    if (!lfsPaths.empty() && !LfsFilterConfigured(workDir))
+    {
+        lfsPaths.clear();
+        if (lfsFilterMissing) *lfsFilterMissing = true;
+    }
 
     for (const auto& c : candidates)
     {
