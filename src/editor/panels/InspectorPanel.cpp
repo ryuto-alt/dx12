@@ -1020,6 +1020,36 @@ void InspectorPanel::RenderEngineSettings(EditorContext& ctx,
         }
     }
 
+    // --- スクリプトエディタ（E-10 / D-9）---
+    // コンソール・Inspector のエラーの file:line をクリックしたときに開く外部エディタ。
+    // 既定は「自動」（VS Code があれば code -g、無ければ既定のアプリ）。設定は prefs の script.editor / script.editorCmd。
+    if (IconHeader(nullptr, 0, "スクリプトエディタ"))
+    {
+        if (pg::Begin("EngineScriptEditor"))
+        {
+            static const char* const kEditorLabels[] = {
+                "自動（VS Code があれば優先）", "VS Code", "Rider", "Notepad++", "既定のアプリ", "カスタムコマンド" };
+            int editorIdx = static_cast<int>(scripteditor::GetKind());
+            if (pg::Combo("エディタ", &editorIdx, kEditorLabels, 6,
+                          "エラーの file:line をクリックしたとき、その行を開くエディタ（VS Code は code -g、Rider は --line、Notepad++ は -n）。"
+                          "既定のアプリは行を指定できない"))
+                scripteditor::SetKind(static_cast<scripteditor::Kind>(editorIdx));
+            if (static_cast<scripteditor::Kind>(editorIdx) == scripteditor::Kind::Custom)
+            {
+                std::string cmd = scripteditor::GetCustomCommand();
+                if (pg::InputTextStr("コマンド", cmd, nullptr,
+                                     "実行ファイルと引数。{file} がファイルの絶対パス、{line} が行番号に置き換わる。"
+                                     "例: \"C:\\Tools\\ed.exe\" --goto \"{file}:{line}\""))
+                    scripteditor::SetCustomCommand(cmd);
+            }
+            const scripteditor::Found& fd = scripteditor::DetectEditors();
+            pg::Text("見つかったもの", "VS Code: %s / Rider: %s / Notepad++: %s",
+                     fd.vscode.empty() ? "なし" : "あり", fd.rider.empty() ? "なし" : "あり",
+                     fd.notepadpp.empty() ? "なし" : "あり");
+            pg::End();
+        }
+    }
+
     // --- Performance ---
     // 「常にリアルタイム」（prefs perf.alwaysRealtime）。ON で裏に回ったとき・無操作時の間引き（editor/FrameThrottle.h）を止める。
     // Application のメインループが毎フレーム prefs から読むので、切り替えは即時に効く。

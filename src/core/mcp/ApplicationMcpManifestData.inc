@@ -326,7 +326,7 @@ void FillManifestChunk3(ManifestRows& o)
         "scene", "", "", McpEffect::Read, "any", 8000, true, false,
         "none", "dx12_get_scene_settings", {
         })});
-    o.push_back({"get_script_errors", M("いま loadError が立っている LuaScript を全部返す: {count, mode, errors:[{entityId,name,scriptPath,message}]}。",
+    o.push_back({"get_script_errors", M("いま loadError が立っている LuaScript を全部返す: {count, mode, errors:[{entityId,name,scriptPath,message,file,line,stack[]}], asyncErrors:[task/timer/event のエラー], globalError:game.lua のエラー}。",
         "get script errors 壊れているLuaを全部出す",
         "lua", "", "", McpEffect::Read, "any", 10000, true, false,
         "none", "dx12_get_script_errors", {
@@ -745,7 +745,7 @@ void FillManifestChunk7(ManifestRows& o)
 
 void FillManifestChunk8(ManifestRows& o)
 {
-    o.push_back({"perf_stats", M("直近 window フレーム(既定60)の性能統計を即時取得。",
+    o.push_back({"perf_stats", M("直近 window フレーム(既定60)の性能統計を即時取得。luaTop[] = Lua のスクリプト別・コールバック別の処理時間の上位(script/callback/avgMs/maxMs/calls/frameMs)。",
         "perf stats パフォーマンス統計",
         "perf", "", "", McpEffect::Read, "any", 8000, true, false,
         "none", "dx12_perf_stats", {

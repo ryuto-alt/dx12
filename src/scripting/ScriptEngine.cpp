@@ -35,6 +35,7 @@ static_assert(SOL_IS_ON(SOL_SAFE_FUNCTION_CALLS), "sol2 の安全チェックが
 #include "scripting/ScriptSaveBindings.h"
 #include "scripting/ScriptBudget.h"    // Lua の実行時間の上限
 #include "scripting/ScriptProfile.h"   // スクリプト別の処理時間（E-08）
+#include "scripting/ScriptErrorInfo.h" // エラー文から file / line / stack（E-10）
 #include "scripting/ScriptSandbox.h"   // io 等を使えなくする + 代わりの fs.*
 #include "core/SequenceLuaApi.h"   // Lua の Sequence.*（シーケンサー S1b）
 #include "core/save/SaveService.h"
@@ -2789,6 +2790,31 @@ void ScriptEngine::RegisterEventsBinding()
         return 0;
     });
 
+    // ── エラーの出どころ（E-10）: prelude の task / time が使う内部関数 ──
+    //    __traceback(msg) … xpcall のメッセージハンドラ。エラーの起きた場所で traceback をつける（debug ライブラリは廃止済みなので C API で作る）
+    //    __co_traceback(co, msg) … エラーで死んだコルーチンの traceback（coroutine.resume は traceback を返さない）
+    //    __script_error(kind, msg, owner) … 所有者のスクリプト名つきでログし、MCP の get_script_errors に残す
+    lua.set("__traceback", [](sol::this_state ts, sol::object msg) -> std::string {
+        lua_State* L = ts;
+        std::string m;
+        if (msg.is<std::string>()) m = msg.as<std::string>();
+        else { sol::function tostr = sol::state_view(L)["tostring"]; m = tostr(msg); }
+        luaL_traceback(L, L, m.c_str(), 1);
+        std::string r = lua_tostring(L, -1) ? lua_tostring(L, -1) : "";
+        lua_pop(L, 1);
+        return r;
+    });
+    lua.set("__co_traceback", [](sol::this_state ts, sol::thread co, const std::string& msg) -> std::string {
+        lua_State* L = ts;
+        luaL_traceback(L, co.thread_state(), msg.c_str(), 0);
+        std::string r = lua_tostring(L, -1) ? lua_tostring(L, -1) : "";
+        lua_pop(L, 1);
+        return r;
+    });
+    lua.set("__script_error", [this](const std::string& kind, const std::string& msg, sol::optional<std::uint32_t> owner) {
+        ReportAsyncError(kind.c_str(), owner ? static_cast<entt::entity>(*owner) : entt::null, msg);
+    });
+
     // on(name, fn [, {global=true}]) → 購読IDを返す。events:off(id) で個別解除できる（0 は無効ID）。
     // コンポーネントの中で呼ぶと、そのコンポーネントの購読になる（削除・リロード・Play 停止で自動解除）。
     // game.lua から呼ぶか opts.global=true なら所有者なし（従来どおり Play 停止まで残る）。
@@ -2837,7 +2863,7 @@ void ScriptEngine::RegisterEventsBinding()
             if (!r.valid())
             {
                 sol::error err = r;
-                Logger::Warn("イベントハンドラでエラー（{}）: {}", e.name, err.what());
+                ReportAsyncError("event", owner, std::string("イベント「") + e.name + "」のハンドラ: " + err.what());
             }
         });
         if (owner != entt::null && subId != 0)
@@ -3309,7 +3335,8 @@ function task._step(id, t)
   end
   __owner_swap(prevOwner)
   if not ok then
-    print("task error: " .. tostring(res))
+    -- エラーの位置が分かるよう traceback をつけ、所有者のスクリプト名つきでログに出す（E-10）
+    __script_error("task", __co_traceback(t.co, tostring(res)), t.owner)
     task._list[id] = nil
     return false
   end
@@ -3424,9 +3451,9 @@ function __time_tick(dt)
         t.left = t.left - dt
         while time._timers[id] == t and t.left <= 0 do   -- fn の中で所有者が消えて（取り除かれて）も回り続けない
           local prevOwner = __owner_swap(t.owner)
-          local ok, err = pcall(t.fn)
+          local ok, err = xpcall(t.fn, __traceback)
           __owner_swap(prevOwner)
-          if not ok then print("time timer error: " .. tostring(err)) end
+          if not ok then __script_error("timer", tostring(err), t.owner) end
           if t.interval and t.interval > 0 then t.left = t.left + t.interval
           else time._timers[id] = nil; t = nil end
         end
@@ -4425,11 +4452,12 @@ void ScriptEngine::CallOnUpdate(f32 dt)
             sol::error err = result;
             m_lastError = luasandbox::DescribeError(err.what());
             Logger::Error("Luaエラー（OnUpdate）: {}", m_lastError);
-            if (budget.Tripped())
-            {
-                // 毎フレーム期限いっぱいまで固まらないよう、この OnUpdate を止める（再読込で復帰）
-                (*m_lua)["OnUpdate"] = sol::lua_nil;
-            }
+            // 毎フレーム同じエラーを吐き続けない（60 回/秒でログが埋まる）。1 回出したらこの OnUpdate だけ止める。
+            // game.lua を保存し直す（Shutdown→Initialize→再読込）と OnUpdate が定義し直されて再開する（E-10）。
+            // 予算超過（Tripped）のときも同じ（毎フレーム期限いっぱいまで固まらない）。
+            (*m_lua)["OnUpdate"] = sol::lua_nil;
+            m_globalUpdateStopped = true;
+            Logger::Warn("game.lua の OnUpdate をエラーのため止めました（game.lua を保存すると再開します）");
         }
         else
         {
@@ -4759,10 +4787,34 @@ std::vector<ScriptEngine::ScriptError> ScriptEngine::CollectScriptErrors()
         const auto& ls = view.get<LuaScript>(e);
         if (!ls.loadError) continue;
         const auto* tag = reg.try_get<NameTag>(e);
-        out.push_back({ static_cast<u32>(e), tag ? tag->name : std::string{},
-                        ls.scriptPath, ls.errorMessage });
+        ScriptError se{ static_cast<u32>(e), tag ? tag->name : std::string{}, ls.scriptPath, ls.errorMessage };
+        // E-10: エラー文から位置と traceback を取り出す（チャンク名が @<相対パス> なので file はそのままファイル名）
+        const scripterr::Info info = scripterr::Parse(ls.errorMessage);
+        se.file = info.file;
+        se.line = info.line;
+        for (const auto& fr : info.stack) se.stack.push_back(fr.text);
+        out.push_back(std::move(se));
     }
     return out;
+}
+
+void ScriptEngine::ReportAsyncError(const char* kind, entt::entity owner, const std::string& message)
+{
+    AsyncError ae;
+    ae.kind    = kind ? kind : "";
+    ae.message = message;
+    if (owner != entt::null && m_scene)
+    {
+        auto& reg = m_scene->GetRegistry();
+        if (reg.valid(owner))
+        {
+            ae.entity = static_cast<std::uint32_t>(entt::to_integral(owner));
+            if (const auto* ls = reg.try_get<LuaScript>(owner)) ae.script = ls->scriptPath;
+        }
+    }
+    Logger::Error("Luaエラー（{}{}{}）: {}", ae.kind, ae.script.empty() ? "" : ", ", ae.script, ae.message);
+    if (m_asyncErrors.size() >= kMaxAsyncErrors) m_asyncErrors.erase(m_asyncErrors.begin());
+    m_asyncErrors.push_back(std::move(ae));
 }
 
 bool ScriptEngine::HasScriptErrors() const
@@ -5039,6 +5091,8 @@ void ScriptEngine::BeginPlay()
     m_currentOwner = entt::null;
     m_ownerUsed    = false;
     scriptprofile::Reset();   // Play ごとに処理時間の集計を取り直す
+    m_asyncErrors.clear();    // タスク / タイマー / イベントのエラー履歴も Play ごとに取り直す
+    m_globalUpdateStopped = false;
 
     // time API リセット（経過時間/フレーム/スケール/Lua タイマー）
     m_timeElapsed = 0.0; m_timeUnscaled = 0.0;
@@ -5468,6 +5522,7 @@ void ScriptEngine::Shutdown()
     m_ownedSubs.clear();
     m_currentOwner = entt::null;
     m_destroyStack.clear();
+    m_globalUpdateStopped = false;   // 作り直した state で game.lua を読み直すので OnUpdate は再開する
 
     // Lua state リセット前に EventBus を Clear して、Lua ラムダ（sol::function を
     // キャプチャした購読ハンドラ）の dangling 参照を防ぐ。

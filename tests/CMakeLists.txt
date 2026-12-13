@@ -1096,6 +1096,36 @@ if(TARGET Scripting)
     endif()
     add_test(NAME LuaGameTests COMMAND LuaGameTests)
     set_tests_properties(LuaGameTests PROPERTIES TIMEOUT 120)
+
+    # エラー体験（E-10）: file / line / stack・task / timer / イベントの traceback・game.lua の OnUpdate を 1 回で止める。
+    add_executable(LuaErrorTests lua_error_test.cpp)
+    target_link_libraries(LuaErrorTests PRIVATE Scripting)
+    target_include_directories(LuaErrorTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
+    if(MSVC)
+        target_compile_options(LuaErrorTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(LuaErrorTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME LuaErrorTests COMMAND LuaErrorTests)
+    set_tests_properties(LuaErrorTests PROPERTIES TIMEOUT 120)
+
+    # エラー文から file / line / stack を取り出す純関数（E-10）。
+    add_executable(ScriptErrorInfoTests script_error_info_test.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptErrorInfo.cpp)
+    target_include_directories(ScriptErrorInfoTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(ScriptErrorInfoTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(ScriptErrorInfoTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME ScriptErrorInfoTests COMMAND ScriptErrorInfoTests)
+
+    # 外部エディタを開くコマンドの組み立て（E-10 / D-9。ヘッダオンリー・実際には起動しない）。
+    add_executable(ScriptEditorLaunchTests script_editor_launch_test.cpp)
+    target_include_directories(ScriptEditorLaunchTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(ScriptEditorLaunchTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(ScriptEditorLaunchTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME ScriptEditorLaunchTests COMMAND ScriptEditorLaunchTests)
 endif()
 # 起動音 Calibrate（W1-BD1）: イベント表（生成されたヘッダ）の形の検査。GPU 不要。
 add_executable(SplashCalibrateEventsTests splash_calibrate_events_test.cpp)

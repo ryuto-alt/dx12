@@ -163,8 +163,28 @@ public:
         std::string name;         // NameTag（無ければ空）
         std::string scriptPath;
         std::string message;      // errorMessage（sol2 の traceback 込み）
+        // E-10: message から取り出した位置と traceback（scripterr::Parse）。位置が取れなければ file は空・line は 0
+        std::string file;         // "components/Door.lua"（assets 相対 / game.lua はプロジェクト相対）
+        int         line = 0;
+        std::vector<std::string> stack;   // traceback の各行
     };
     std::vector<ScriptError> CollectScriptErrors();
+
+    // タスク・タイマー・イベントハンドラの中で起きたエラー（コンポーネント自体は止まらないので loadError にならない）。
+    // 直近 kMaxAsyncErrors 件を持つ。Play 開始（BeginPlay）で空にする。MCP の get_script_errors が asyncErrors として返す。
+    struct AsyncError
+    {
+        std::string   kind;        // "task" / "timer" / "event"
+        std::string   script;      // 所有者のスクリプト（所有者なし = game.lua 由来は空）
+        std::uint32_t entity = 0;  // 所有者のエンティティ（無ければ 0）
+        std::string   message;     // traceback 込み
+    };
+    static constexpr std::size_t kMaxAsyncErrors = 20;
+    const std::vector<AsyncError>& AsyncErrors() const { return m_asyncErrors; }
+
+    // game.lua の OnUpdate がエラーで止められているか（毎フレーム同じエラーを吐かないため 1 回目で止める。
+    // game.lua を保存し直すと Shutdown→Initialize→再読込で復帰する）。止めた理由は GetLastError()。
+    bool IsGlobalUpdateStopped() const { return m_globalUpdateStopped; }
 
     // エラーを抱えたコンポーネント Lua が 1 つでもあるか。
     // CollectScriptErrors と違い確保をしないので、毎フレーム描くツールバーから呼んでよい。
@@ -368,6 +388,11 @@ private:
     ShaderParamTweens m_shaderTweens;
     std::string  m_assetsDir;
     std::string  m_lastError;
+    bool         m_globalUpdateStopped = false;   // game.lua の OnUpdate をエラーで止めている（E-10）。Shutdown / BeginPlay で戻す
+    std::vector<AsyncError> m_asyncErrors;
+    // task / time / events のコールバックで起きたエラーを、所有者のスクリプト名つきでログし m_asyncErrors に残す（E-10）。
+    // owner = 所有者のエンティティ（entt::null なら所有者なし）。
+    void ReportAsyncError(const char* kind, entt::entity owner, const std::string& message);
     std::string  m_globalScriptPath;   // LoadScript で読んだ game.lua のパス（実行時間の上限で止めたときの表示用）
 
     // time API の状態（Lua グローバル time.*）。Play 開始でリセット。

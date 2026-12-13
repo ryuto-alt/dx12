@@ -13,6 +13,7 @@
 #include "core/mcp/McpIblShot.h"   // W1-FU-E-30: IBL 待ちの応答欄
 #include "core/mcp/McpImageEncode.h"   // W2-A13: jpeg / maxEdge / crop
 #include "scripting/ScriptProfile.h"   // E-08: perf_stats の luaTop
+#include "scripting/ScriptErrorInfo.h"   // E-10: get_script_errors の file / line / stack
 
 namespace dx12e
 {
@@ -571,10 +572,39 @@ void Application::RegisterMcpEditorMethods()
             // 状態では使えない(その用途がこれ)。
             json arr = json::array();
             for (const auto& se : m_scriptEngine->CollectScriptErrors())
+            {
+                // E-10: file / line / stack を足した（既存キーはそのまま）。file はエラー文のチャンク名
+                //（コンポーネント = assets 相対 "components/Door.lua"、game.lua = プロジェクト相対）。位置が取れなければ "" / 0。
+                json stack = json::array();
+                for (const auto& s : se.stack) stack.push_back(s);
                 arr.push_back({{"entityId", se.entity}, {"name", se.name},
-                               {"scriptPath", se.scriptPath}, {"message", se.message}});
+                               {"scriptPath", se.scriptPath}, {"message", se.message},
+                               {"file", se.file}, {"line", se.line}, {"stack", std::move(stack)}});
+            }
+            // タスク / タイマー / イベントハンドラのエラー（コンポーネントは止まらないので errors には出ない）
+            json async = json::array();
+            for (const auto& ae : m_scriptEngine->AsyncErrors())
+            {
+                const scripterr::Info info = scripterr::Parse(ae.message);
+                json stack = json::array();
+                for (const auto& fr : info.stack) stack.push_back(fr.text);
+                async.push_back({{"kind", ae.kind}, {"scriptPath", ae.script}, {"entityId", ae.entity},
+                                 {"message", ae.message}, {"file", info.file}, {"line", info.line},
+                                 {"stack", std::move(stack)}});
+            }
+            // game.lua のエラー（OnUpdate は 1 回目で止める。保存すると再開）
+            json globalErr = nullptr;
+            if (!m_scriptEngine->GetLastError().empty())
+            {
+                const scripterr::Info info = scripterr::Parse(m_scriptEngine->GetLastError());
+                json stack = json::array();
+                for (const auto& fr : info.stack) stack.push_back(fr.text);
+                globalErr = {{"message", m_scriptEngine->GetLastError()}, {"file", info.file}, {"line", info.line},
+                             {"stack", std::move(stack)}, {"updateStopped", m_scriptEngine->IsGlobalUpdateStopped()}};
+            }
             resp["ok"] = true;
             resp["result"] = {{"count", arr.size()}, {"errors", std::move(arr)},
+                              {"asyncErrors", std::move(async)}, {"globalError", std::move(globalErr)},
                               {"mode", m_engineMode == EngineMode::Playing ? "Playing" : "Editor"}};
         });
 

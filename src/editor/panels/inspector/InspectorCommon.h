@@ -14,6 +14,7 @@
 #include "editor/PropertyGrid.h"
 #include "editor/InspectorLogic.h"   // Add Component の目録 / 検索 / 最近使った / タグ / Mixed（フェーズ 1b）
 #include "editor/EditorPrefs.h"      // 折りたたみ・最近使ったの永続化
+#include "editor/ScriptEditorOpen.h" // スクリプトエディタの設定（エンジン設定窓）とエラー位置からの起動（E-10）
 #include "ecs/EditorFlags.h"         // EntityDisabled
 #include "editor/UiWidgets.h"
 #include "editor/EntityGlyph.h"

@@ -1397,7 +1397,7 @@ Trigger の `PlayEffect` / `StopEffect` で発火・停止できる。
 |---|---|
 | `dx12_read_lua_component` | 既存 `.lua` のソースをそのまま読む |
 | `dx12_get_lua_component_state` | LuaScript の現在のプロパティ値（未上書きの既定値込み）と `loadError` / traceback |
-| `dx12_get_script_errors` | **壊れている LuaScript を全部**（`dx12_play` が `scriptErrors>0` を返したら次はこれ）|
+| `dx12_get_script_errors` | **壊れている LuaScript を全部**（`dx12_play` が `scriptErrors>0` を返したら次はこれ）。各エラーに `file` / `line` / `stack[]`、task / timer / イベントのエラーは `asyncErrors[]`、game.lua のエラーは `globalError` |
 | `dx12_set_lua_property` | プロパティを 1 つ書き換える（Playing 中は即再注入）|
 | `dx12_reload_scripts` | 実行時エラーで死んだスクリプトを **Play を止めずに**復帰させる |
 | `dx12_reload_assets` | **書き換えたテクスチャ/モデルをエディタ再起動なしで読み直す**（DCC ツールと行き来するとき用。シーンは開き直さず、いま置かれている `MeshRenderer` の参照だけ張り替える）|

@@ -2,6 +2,9 @@
 #include "editor/UiTokens.h"
 #include "editor/panels/ConsolePanel.h"
 #include "editor/panels/LuaProfileView.h"
+#include "editor/ScriptEditorOpen.h"    // file:line クリックで外部エディタの該当行を開く（E-10）
+#include "scripting/ScriptErrorInfo.h"
+#include "core/PathResolver.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorCommands.h"   // cmd::IsBlockingModalOpen
 #include "editor/EditorTheme.h"
@@ -400,6 +403,21 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
             ImGui::SameLine();
             if (ImGui::SmallButton("閉じる"))
                 m_selectedId = 0;
+            // E-10: メッセージの中の Lua の位置（components/Door.lua:12）をクリックで外部エディタの該当行を開く
+            {
+                std::string locFile; int locLine = 0;
+                if (scripterr::FindLocation(sel->text, locFile, locLine))
+                {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton((locFile + ":" + std::to_string(locLine) + "##consoleLoc").c_str()))
+                    {
+                        const auto res = scripteditor::OpenAt(locFile, locLine, PathResolver::AssetsDir(), PathResolver::BaseDir());
+                        if (!res.launched && !res.reason.empty() && ctx)
+                            ctx->Notify(ui::ToastKind::Warn, res.reason, 4.0f);
+                    }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("クリックで外部エディタのこの行を開く");
+                }
+            }
 
             // 全文（読み取り専用の複数行テキスト = 部分選択コピーもできる）
             ImGui::InputTextMultiline("##detailtext",
