@@ -51,10 +51,17 @@ int main()
     {
         gr::Facts f;
         const gr::Result r = gr::Evaluate(f);
-        CHECK(!r.ok && r.unmet.size() == 2);
+        CHECK(!r.ok && r.unmet.size() == 1 && r.unmet[0].name == "シェーダーモデル");   // SM が取れない = 古いランタイム。Tier の 0 は「不明」で、止めない
         const std::string m = gr::FormatMessage(r, "", "", "Uno Engine");
         CHECK(Has(m, "この PC: 不明"));
         CHECK(Has(m, "GPU: 不明 / ドライバ: 不明"));
+    }
+    // Resource Binding Tier の取得に失敗（0 = 不明）: 止めずに警告だけ
+    {
+        gr::Facts f; f.shaderModel = 0x66; f.resourceBindingTier = 0; f.meshShaderTier = 10; f.raytracingTier = 12;
+        const gr::Result r = gr::Evaluate(f);
+        CHECK(r.ok && r.unmet.empty());
+        CHECK(r.degraded.size() == 1 && Has(r.degraded[0], "取得できませんでした"));
     }
     // Tier だけ足りない
     {

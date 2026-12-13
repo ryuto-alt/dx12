@@ -68,14 +68,17 @@ inline Result Evaluate(const Facts& f)
     Result r;
     if (f.shaderModel < kMinShaderModel)
         r.unmet.push_back({ "シェーダーモデル", FormatShaderModel(kMinShaderModel) + " 以上", FormatShaderModel(f.shaderModel) });
-    if (f.resourceBindingTier < kMinResourceBindingTier)
-        r.unmet.push_back({ "Resource Binding Tier", std::to_string(kMinResourceBindingTier) + " 以上",
-                            f.resourceBindingTier == 0 ? std::string("不明") : std::to_string(f.resourceBindingTier) });
+    // Tier が 0 = 取得に失敗した（D3D12_OPTIONS が読めなかった）。足りないと分かったわけではないので、止めずに警告だけにする。
+    // SM 6.6 以上が確認できていれば、実際の GPU はほぼ Tier 2 以上（SM 6.6 の要件）。
+    if (f.resourceBindingTier != 0 && f.resourceBindingTier < kMinResourceBindingTier)
+        r.unmet.push_back({ "Resource Binding Tier", std::to_string(kMinResourceBindingTier) + " 以上", std::to_string(f.resourceBindingTier) });
     r.ok = r.unmet.empty();
 
     if (r.ok)
     {
-        if (f.resourceBindingTier < 3)
+        if (f.resourceBindingTier == 0)
+            r.degraded.push_back("Resource Binding Tier を取得できませんでした（不明として扱い、起動は続けます）。バインドレスは使わない側へ倒します");
+        else if (f.resourceBindingTier < 3)
             r.degraded.push_back("Resource Binding Tier 3 が無いため、バインドレス（マテリアルグラフの一部・VFX・フォグ V2 など）は使えません");
         if (f.meshShaderTier == 0)
             r.degraded.push_back("メッシュシェーダーが無いため、仮想ジオメトリはプロキシ描画になります");

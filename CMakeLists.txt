@@ -9,6 +9,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 option(DX12_BUILD_TESTS "Build unit tests" ON)
+# 実機検証用のフック（GPU の最低条件を満たさない GPU を装う、など）。既定 OFF ＝ 配布ビルドには 1 バイトも入らない。
+option(DX12E_TEST_HOOKS "検証用フックを有効化（テスト用ビルド専用）" OFF)
 # Tracy Profiler。既定 OFF ＝ 配布ビルドには 1 バイトも入らない。
 # 計測したいときだけ  cmake --preset windows-tracy  で別ディレクトリへ建てる。
 option(DX12_ENABLE_TRACY "Tracy Profiler を有効化（開発計測用。既定 OFF）" OFF)

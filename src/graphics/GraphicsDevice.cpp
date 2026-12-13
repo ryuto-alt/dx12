@@ -297,14 +297,25 @@ void GraphicsDevice::CheckGpuRequirements()
     facts.resourceBindingTier = caps.resourceBindingTier;
     facts.meshShaderTier      = caps.meshShaderTier;
     facts.raytracingTier      = caps.raytracingTier;
+#ifdef DX12E_TEST_HOOKS
     {
-        // 検証用: 条件を満たさない GPU を装う（終了コード・文言・窓なしの経路を、実機で確かめるため）。DX12_SKIP_GPU_REQUIREMENTS が優先。
+        // 検証用（CMake の -DDX12E_TEST_HOOKS=ON で作ったテスト用ビルドだけ。配布物には入らない）:
+        // 条件を満たさない GPU を装い、終了コード・文言・窓なしの経路を実機で確かめる。
         size_t flen = 0; char fbuf[8]{};
         if (::getenv_s(&flen, fbuf, sizeof(fbuf), "DX12E_TEST_FAKE_OLD_GPU") == 0 && flen > 0 && fbuf[0] == '1')
         {
+            Logger::Warn("DX12E_TEST_FAKE_OLD_GPU=1: 古い GPU を装います（テスト用ビルド）");
             facts.shaderModel = 0x64;
             facts.resourceBindingTier = 1;
         }
+    }
+#endif
+    // 開発・検証用の逃げ道。使っていることは、条件を満たすかどうかにかかわらず必ずログに残す。
+    bool skip = false;
+    {
+        size_t slen = 0; char sbuf[8]{};
+        skip = ::getenv_s(&slen, sbuf, sizeof(sbuf), "DX12_SKIP_GPU_REQUIREMENTS") == 0 && slen > 0 && sbuf[0] == '1';
+        if (skip) Logger::Warn("DX12_SKIP_GPU_REQUIREMENTS=1: GPU の最低条件で起動を止めません（検証用。足りない GPU では PSO の作成で失敗する可能性があります）");
     }
     const gpureq::Result r = gpureq::Evaluate(facts);
 
@@ -318,12 +329,7 @@ void GraphicsDevice::CheckGpuRequirements()
         Logger::Error("GPU が最低条件を満たしていません: 必要 {} {} / この PC {}（GPU: {} / ドライバ: {}）",
                       u.name, u.required, u.actual, m_gpuName, m_gpuDriver);
 
-    size_t len = 0; char buf[8]{};
-    if (::getenv_s(&len, buf, sizeof(buf), "DX12_SKIP_GPU_REQUIREMENTS") == 0 && len > 0 && buf[0] == '1')
-    {
-        Logger::Warn("DX12_SKIP_GPU_REQUIREMENTS=1 のため、GPU の最低条件を満たさなくても続行します（検証用。PSO の作成で失敗する可能性があります）");
-        return;
-    }
+    if (skip) return;
     if (m_options.enforceGpuRequirements)
         throw gpureq::UnsupportedGpuError(r, m_gpuName, m_gpuDriver);
 }
