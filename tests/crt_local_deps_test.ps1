@@ -7,9 +7,11 @@
 # 使い方: pwsh -File crt_local_deps_test.ps1 -BinDir <GameRuntime.exe のあるフォルダ>
 param(
   [Parameter(Mandatory = $true)][string]$BinDir,
-  [string[]]$Roots = @("GameRuntime.exe", "DX12Engine.exe")
+  [string[]]$Roots = @("GameRuntime.exe", "DX12Engine.exe"),
+  [string]$Config = ""   # ビルド構成（$<CONFIG>）。Debug は CRT を同梱しない（開発機専用）ので SKIP する
 )
 $ErrorActionPreference = "Stop"
+if ($Config -eq "Debug") { Write-Host "SKIP: Debug 構成は VC++ ランタイムを同梱しない"; exit 77 }
 
 function Find-Dumpbin {
   $cmd = Get-Command dumpbin.exe -ErrorAction SilentlyContinue

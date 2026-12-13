@@ -486,9 +486,11 @@ if(COMMAND uno_agility_test_exe)
     #   VC++ ランタイム（msvcp140 / vcruntime140 など）は System32 に頼らず必ず exe の隣にある＝再頒布パッケージの無い PC でも起動できる。
     #   dumpbin が無ければ SKIP（77）。
     find_program(DX12_PWSH_EXE pwsh)
-    if(DX12_PWSH_EXE AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+    if(DX12_PWSH_EXE)
+        # Debug 構成では CRT を同梱しない（UnoCopyVcRuntime.cmake）ので、スクリプト側が $<CONFIG> を見て SKIP（77）する
+        # （複数構成のジェネレータでも正しい）。
         add_test(NAME VcCrtLocalDeps
-            COMMAND ${DX12_PWSH_EXE} -NoProfile -File ${CMAKE_CURRENT_SOURCE_DIR}/crt_local_deps_test.ps1 -BinDir $<TARGET_FILE_DIR:GameRuntime>)
+            COMMAND ${DX12_PWSH_EXE} -NoProfile -File ${CMAKE_CURRENT_SOURCE_DIR}/crt_local_deps_test.ps1 -BinDir $<TARGET_FILE_DIR:GameRuntime> -Config $<CONFIG>)
         set_tests_properties(VcCrtLocalDeps PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
     endif()
 

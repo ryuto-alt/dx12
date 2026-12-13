@@ -52,8 +52,8 @@ function(uno_find_vc_crt_dir out_var)
 endfunction()
 
 function(uno_bundle_vc_crt)
-    if(NOT MSVC OR CMAKE_BUILD_TYPE STREQUAL "Debug")
-        return()   # Debug は開発機専用（デバッグ CRT は再頒布不可）。MSVC 以外には関係しない
+    if(NOT MSVC)
+        return()   # MSVC 以外には関係しない。Debug 構成かどうかは、コピーの実行時に $<CONFIG> で判定する（UnoCopyVcRuntime.cmake）
     endif()
     uno_find_vc_crt_dir(_crt_dir)
     if(NOT _crt_dir)
@@ -82,11 +82,12 @@ function(uno_bundle_vc_crt)
     endif()
 
     list(GET ARGN 0 _first)
-    set(_cmds COMMAND ${CMAKE_COMMAND} -DSRC=${_crt_dir} -DDST=$<TARGET_FILE_DIR:${_first}>
-              -P ${CMAKE_SOURCE_DIR}/tools/copy_runtime_dlls.cmake)
+    # ★Debug 構成の判定は $<CONFIG>（CFG）で行う。CMAKE_BUILD_TYPE は Visual Studio など複数構成のジェネレータでは空。
+    set(_cmds COMMAND ${CMAKE_COMMAND} -DSRC=${_crt_dir} -DDST=$<TARGET_FILE_DIR:${_first}> -DCFG=$<CONFIG>
+              -P ${CMAKE_SOURCE_DIR}/cmake/UnoCopyVcRuntime.cmake)
     if(_omp_dir)
-        list(APPEND _cmds COMMAND ${CMAKE_COMMAND} -DSRC=${_omp_dir} -DDST=$<TARGET_FILE_DIR:${_first}>
-                          -P ${CMAKE_SOURCE_DIR}/tools/copy_runtime_dlls.cmake)
+        list(APPEND _cmds COMMAND ${CMAKE_COMMAND} -DSRC=${_omp_dir} -DDST=$<TARGET_FILE_DIR:${_first}> -DCFG=$<CONFIG>
+                          -P ${CMAKE_SOURCE_DIR}/cmake/UnoCopyVcRuntime.cmake)
     endif()
     add_custom_target(UnoVcCrt ALL ${_cmds}
         COMMENT "Bundling VC++ CRT (app-local) next to ${_first}.exe")
