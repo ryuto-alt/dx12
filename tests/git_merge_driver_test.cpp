@@ -23,6 +23,7 @@
 
 #ifdef _WIN32
 #include <process.h>
+#include <windows.h>
 #else
 #include <unistd.h>
 #endif
@@ -117,6 +118,139 @@ static bool Commit(const std::string& msg)
     return Git("add -A") == 0 && Git("commit -q -m \"" + msg + "\"") == 0;
 }
 
+// ドライバを直接（git を通さずに）呼んで終了コードを得る。cwd は作業ツリー。
+static int RunDriverDirect(const std::string& exePath, const fs::path& base, const fs::path& ours, const fs::path& theirs,
+                           const std::string& scenePath)
+{
+#ifdef _WIN32
+    std::wstring cmd = L"\"" + fs::path(exePath).wstring() + L"\" --git-merge-scene \"" + base.wstring() + L"\" \"" +
+                       ours.wstring() + L"\" \"" + theirs.wstring() + L"\" \"" + fs::path(scenePath).wstring() + L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, g_repo.wstring().c_str(), &si, &pi))
+        return -1;
+    WaitForSingleObject(pi.hProcess, 60000);
+    DWORD code = 99;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return static_cast<int>(code);
+#else
+    (void)exePath; (void)base; (void)ours; (void)theirs; (void)scenePath;
+    return -1;
+#endif
+}
+
+static std::string SceneText(const json& scene)
+{
+    json j = scene;
+    dx12e::scenefmt::ConvertToV2(j);
+    return dx12e::scenefmt::DumpSceneV2(j);
+}
+
+// 失敗時に %A（ours のファイル）を変えない・BOM・空の base・競合の一覧を書けないとき
+static void RunDirectCases(const std::string& exePath)
+{
+    const fs::path d = g_repo / "drv";
+    fs::create_directories(d);
+    json b = json::object();
+    b["version"] = 2;
+    b["entities"] = json::array({Ent("00000000000000a1", "A", 0, 0, 0)});
+    json o = b, t = b;
+    (*FindEnt(o, "00000000000000a1"))["transform"]["position"] = json::array({1, 0, 0});
+    (*FindEnt(t, "00000000000000a1"))["name"] = "A2";
+    const std::string baseText = SceneText(b), oursText = SceneText(o), theirsText = SceneText(t);
+    const std::string scene = "drv/scene.json";
+
+    auto run = [&](const std::string& baseBody, const std::string& oursBody, const std::string& theirsBody, std::string* oursAfter) {
+        WriteText(d / "base.json", baseBody);
+        WriteText(d / "ours.json", oursBody);
+        WriteText(d / "theirs.json", theirsBody);
+        const int rc = RunDriverDirect(exePath, d / "base.json", d / "ours.json", d / "theirs.json", scene);
+        *oursAfter = ReadFile(d / "ours.json");
+        return rc;
+    };
+    std::string after;
+
+    // 正常（別フィールド）→ 0。まず基準
+    CHECK(run(baseText, oursText, theirsText, &after) == 0);
+    CHECK(after.find("\"name\":\"A2\"") != std::string::npos && after.find("[1,0,0]") != std::string::npos);
+
+    // 壊れた JSON / 空 / 途中で切れた → 2、ours は 1 バイトも変わらない
+    const std::string broken = "{ \"version\": 2, \"entities\": [ {not json";
+    CHECK(run(baseText, broken, theirsText, &after) == 2 && after == broken);
+    CHECK(run(baseText, oursText, broken, &after) == 2 && after == oursText);
+    CHECK(run(broken, oursText, theirsText, &after) == 2 && after == oursText);
+    CHECK(run(baseText, "", theirsText, &after) == 2 && after.empty());
+    CHECK(run(baseText, oursText, "", &after) == 2 && after == oursText);
+    const std::string truncated = oursText.substr(0, oursText.size() / 2);
+    CHECK(run(baseText, truncated, theirsText, &after) == 2 && after == truncated);
+
+    // UTF-16 の BOM（JSON として読めない）→ 2、ours は変わらない
+    const std::string utf16("\xFF\xFE{\0\"\0a\0\"\0:\0" "1\0}\0", 16);
+    CHECK(run(baseText, utf16, theirsText, &after) == 2 && after == utf16);
+
+    // UTF-8 の BOM は読み飛ばして普通にマージする（結果に BOM は残さない）
+    CHECK(run(baseText, "\xEF\xBB\xBF" + oursText, theirsText, &after) == 0);
+    CHECK(!after.empty() && after[0] == '{');
+
+    // 分割保存のルート: parts[].count を作業ツリーのセルから数え直す。読めないセルの count は消す。seq は捨てる
+    {
+        json pr = json::object();
+        pr["version"] = 2;
+        pr["entities"] = json::array();
+        pr["parts"] = json::array({json{{"file", "cell_0_0.json"}, {"count", 99}}, json{{"file", "cell_9_9.json"}, {"count", 5}}});
+        json po = pr, pt = pr;
+        po["gravity"] = -1.0;
+        pt["extra"] = 1;
+        WriteText(d / "pscene.parts" / "cell_0_0.json",
+                  "{\"version\":2,\"seq\":\"0-1\",\"entities\":[{\"guid\":\"1\",\"name\":\"a\"},{\"guid\":\"2\",\"name\":\"b\"}]}\n");
+        WriteText(d / "pbase.json", SceneText(pr));
+        WriteText(d / "pours.json", SceneText(po));
+        WriteText(d / "ptheirs.json", SceneText(pt));
+        CHECK(RunDriverDirect(exePath, d / "pbase.json", d / "pours.json", d / "ptheirs.json", "drv/pscene.json") == 0);
+        const json merged = json::parse(ReadFile(d / "pours.json"), nullptr, false);
+        CHECK(merged.is_object() && merged["parts"].size() == 2);
+        if (merged.is_object() && merged["parts"].size() == 2)
+        {
+            CHECK(merged["parts"][0]["count"] == 2);
+            CHECK(!merged["parts"][1].contains("count"));
+        }
+        CHECK(merged.is_object() && merged["gravity"] == -1.0 && merged["extra"] == 1);
+    }
+
+    // 祖先が空（両側が追加）→ 0。entities の無い JSON に entities / version を足さない
+    CHECK(run("", oursText, oursText, &after) == 0 && after == oursText);
+    const std::string noEnts = "{\n  \"a\": 1\n}\n";
+    CHECK(run("", noEnts, noEnts, &after) == 0);
+    CHECK(after.find("entities") == std::string::npos && after.find("version") == std::string::npos);
+
+    // 競合の一覧を書けない（.dx12 が通常のファイルで、フォルダを作れない）→ 2、ours は変わらない
+    {
+        const fs::path proj = g_repo / "proj2";
+        fs::create_directories(proj);
+        WriteText(proj / "p.dx12proj", "{}\n");
+        WriteText(proj / ".dx12", "not a directory\n");
+        json c1 = b, c2 = b;
+        (*FindEnt(c1, "00000000000000a1"))["transform"]["position"] = json::array({1, 1, 1});
+        (*FindEnt(c2, "00000000000000a1"))["transform"]["position"] = json::array({2, 2, 2});
+        const std::string c1Text = SceneText(c1), c2Text = SceneText(c2);
+        WriteText(proj / "base.json", baseText);
+        WriteText(proj / "ours.json", c1Text);
+        WriteText(proj / "theirs.json", c2Text);
+        const int rc = RunDriverDirect(exePath, proj / "base.json", proj / "ours.json", proj / "theirs.json", "proj2/scene.json");
+        CHECK(rc == 2);
+        CHECK(ReadFile(proj / "ours.json") == c1Text);
+        CHECK(!fs::is_directory(proj / ".dx12"));
+        // 同じ状況でも .dx12 を取り除けば、競合として 1 を返し、一覧が書かれる
+        fs::remove(proj / ".dx12");
+        const int rc2 = RunDriverDirect(exePath, proj / "base.json", proj / "ours.json", proj / "theirs.json", "proj2/scene.json");
+        CHECK(rc2 == 1);
+        CHECK(fs::exists(proj / ".dx12" / "merge-conflicts" / "scene.json.json"));
+    }
+}
+
 static void Run(const std::string& exePath)
 {
     // ---- リポジトリを作る ----
@@ -148,7 +282,7 @@ static void Run(const std::string& exePath)
     WriteScene(base);
     CHECK(Commit("base"));
 
-    const fs::path conflictList = g_repo / ".dx12" / "merge-conflicts" / "assets_scenes_main.json.json";
+    const fs::path conflictList = g_repo / ".dx12" / "merge-conflicts" / "assets%2Fscenes%2Fmain.json.json";
 
     // ---- (1) 別のエンティティを変えた ----
     CHECK(Git("checkout -q -b theirs1") == 0);
@@ -293,14 +427,17 @@ static void Run(const std::string& exePath)
         CHECK(s.is_object() && FindEnt(s, "00000000000000d4") != nullptr);   // ours のまま残る
     }
     Git("merge --abort");
+
+    RunDirectCases(exePath);
 }
 
 int main(int argc, char** argv)
 {
+    // このプロジェクトのビルド環境には必ず git がある。無いのは環境の不備なのでスキップせず失敗にする。
     if (Sh("git --version > nul 2>&1") != 0)
     {
-        std::printf("git が見つからないのでスキップします\n");
-        return 0;
+        std::printf("FAIL: git が見つかりません\n");
+        return 1;
     }
     if (argc < 2 || !fs::exists(argv[1]))
     {

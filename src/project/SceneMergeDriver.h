@@ -7,13 +7,20 @@
 //   base / ours / theirs は git が作った一時ファイル。path はリポジトリ内の相対パス（作業ディレクトリ = 作業ツリーの最上位）。
 //   分割保存のセルファイル（<名前>.parts/cell_<x>_<z>.json）や .prefab も 1 ファイルとして同じ手順で扱う。
 //   base が空・読めないとき（両側が同じファイルを追加した場合）は、空のシーンを base とする。
+//   UTF-8 の BOM は読み飛ばす。UTF-16 など JSON として読めないものは失敗（終了コード 2）。
 //
 // 結果:
 //   ・競合なし : マージ結果を ours のファイルへ書く。終了コード 0。以前の競合の一覧があれば消す。
 //   ・競合あり : 競合したところは ours の値で書く。競合の一覧を
-//                <project>/.dx12/merge-conflicts/<シーンの相対パスを _ でつないだ名前>.json へ書き、終了コード 1。
+//                <project>/.dx12/merge-conflicts/<ConflictFileName(シーンの相対パス)> へ書き、終了コード 1。
 //                （git はこれをコンフリクトとして扱い、ファイルは ours の値のままマージ中の状態で止まる）
-//   ・失敗     : ours には触らず、終了コード 2（JSON として読めない等）。メッセージは標準エラーへ。
+//   ・失敗     : ours には触らず、終了コード 2（JSON として読めない・競合の一覧を書けない・例外など）。
+//                メッセージは標準エラーへ。例外は外へ出さない。
+//   書く順序: 競合の一覧を先に書き、ours は同じフォルダの一時ファイル経由（core/AtomicFile）で置き換える。
+//             一覧を書けなければ ours には触らない。
+//   分割保存のセルファイル: マージ後に "seq" は捨てる（次の保存でエンジンが作り直す。それまでの並びは「つなぎ順」）。
+//             ルート（foo.json）の parts[].count は、作業ツリーのセルファイルから数え直す（読めなければ count を消す）。
+//   競合が増える場合（SceneMerge.h）: マージ後に親が消えた子・親子の循環・旧形式の同名エンティティの増減。
 //
 // project = path を含むプロジェクトのルート。path から上へたどって `*.dx12proj` のあるフォルダを探す。
 // 見つからないときは作業ディレクトリ（作業ツリーの最上位）を project とみなす。
@@ -42,6 +49,13 @@
 // type の意味: field = 同じフィールドを両側で別の値にした / component = コンポーネントを片側が削除・片側が変更 /
 //   entity = エンティティを片側が削除・片側が変更（base / ours / theirs はエンティティ丸ごと）/ setting = ルート設定。
 // 値の無い側（ours が削除など）は該当のキーが無い。解決は SceneMerge.h の ApplyConflictChoice を使う。
+// 追加の注意（SceneMerge.h の規則 4〜6）:
+//   ・親が消えた子: 親のエンティティを結果へ残し（子のローカル座標が飛ばない）、type = "entity"・key = 親の識別子で報告する。
+//     ApplyConflictChoice で ours を選ぶと ours の状態（ours が削除していれば削除）へそろえる。
+//   ・親子の循環: ours と違う親を持つ側を ours の親へ戻し、type = "field"・field = "parentGuid"（旧形式は "parentKey"）で報告する。
+//   ・旧形式（guid なし）の同名エンティティが片側で増減: key = "~名前"（"#" なし）の type = "entity"。
+//     base / ours / theirs は同名エンティティの配列。結果は ours の群のまま。
+//   ・旧形式の親は "parentKey"（親の識別子の文字列。"~名前#出現順"）で出す。内部名は出さない。
 
 #include <string>
 
@@ -55,7 +69,8 @@ int RunMergeDriver(const std::string& basePath, const std::string& oursPath, con
 // path（作業ディレクトリからの相対 or 絶対）を含むプロジェクトのルート（*.dx12proj のあるフォルダ）。無ければ空。
 std::string FindProjectRoot(const std::string& anyPathInProject);
 
-// 競合の一覧ファイル名: プロジェクトからの相対パス "assets/scenes/a.json" → "assets_scenes_a.json.json"
+// 競合の一覧ファイル名: プロジェクトからの相対パス "assets/scenes/a.json" → "assets%2Fscenes%2Fa.json.json"
+// （"/" と "\" は "%2F"、"%" は "%25"。別のパスが同じ名前にならない）
 std::string ConflictFileName(const std::string& relPathFromProject);
 
 // <project>/.dx12/merge-conflicts/<ConflictFileName>

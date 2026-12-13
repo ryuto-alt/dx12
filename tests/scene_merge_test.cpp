@@ -385,8 +385,205 @@ static void Test_ConflictJson()
     CHECK(!ConflictsFromJson(json::object(), back));
 }
 
+static const SceneConflict* FindConflict(const MergeResult& r, const std::string& type, const std::string& key)
+{
+    for (const auto& c : r.conflicts) if (c.type == type && c.key == key) return &c;
+    return nullptr;
+}
+
+// 親を削除した側 × 子を追加した側: 親を結果へ戻し（子のローカル座標が飛ばない）、競合にする
+static void Test_OrphanedChild()
+{
+    const json base = Scene(json::array({Ent("p", "P"), Ent("x", "X")}));
+    // ours が P を削除、theirs が P の子 C を追加
+    {
+        const json ours = Scene(json::array({Ent("x", "X")}));
+        const json theirs = Scene(json::array({Ent("p", "P"), Ent("c", "C", json{{"parentGuid", "p"}}), Ent("x", "X")}));
+        const MergeResult r = Merge(base, ours, theirs);
+        const SceneConflict* c = FindConflict(r, "entity", "p");
+        CHECK(c != nullptr && !c->hasOurs && c->hasTheirs && c->hasBase);
+        CHECK(Get(r, "p") != nullptr && Get(r, "c") != nullptr);
+        CHECK(Get(r, "c") && (*Get(r, "c"))["parentGuid"] == "p");
+        CHECK(Order(r) == "p c x" || Order(r) == "c p x" || Order(r) == "x p c" || Order(r) == "p x c");
+        // ours を選ぶと ours の状態（P は無い）へそろう
+        if (c)
+        {
+            MergeResult o = r;
+            CHECK(ApplyConflictChoice(o.merged, *c, false));
+            CHECK(Get(o, "p") == nullptr && Get(o, "c") != nullptr);
+            MergeResult t = r;
+            CHECK(ApplyConflictChoice(t.merged, *c, true));
+            CHECK(Get(t, "p") != nullptr);
+        }
+    }
+    // theirs が P を削除、ours が P の子 C を追加
+    {
+        const json ours = Scene(json::array({Ent("p", "P"), Ent("c", "C", json{{"parentGuid", "p"}}), Ent("x", "X")}));
+        const json theirs = Scene(json::array({Ent("x", "X")}));
+        const MergeResult r = Merge(base, ours, theirs);
+        const SceneConflict* c = FindConflict(r, "entity", "p");
+        CHECK(c != nullptr && c->hasOurs && !c->hasTheirs);
+        CHECK(Get(r, "p") != nullptr && Get(r, "c") != nullptr);
+        CHECK(Order(r) == "p c x");
+    }
+    // 親ごと消えて子も消えるなら競合なし
+    {
+        const json ours = Scene(json::array({Ent("x", "X")}));
+        const MergeResult r = Merge(base, ours, ours);
+        CHECK(r.Clean());
+    }
+}
+
+// A を B の子にした側 × B を A の子にした側: 循環を作らない
+static void Test_ParentCycle()
+{
+    const json base = Scene(json::array({Ent("a", "A"), Ent("b", "B")}));
+    const json ours = Scene(json::array({Ent("a", "A", json{{"parentGuid", "b"}}), Ent("b", "B")}));
+    const json theirs = Scene(json::array({Ent("a", "A"), Ent("b", "B", json{{"parentGuid", "a"}})}));
+    const MergeResult r = Merge(base, ours, theirs);
+    CHECK(r.conflicts.size() == 1);
+    const SceneConflict* c = FindConflict(r, "field", "b");
+    CHECK(c != nullptr && c->field == "parentGuid" && c->component.empty());
+    if (c)
+    {
+        CHECK(!c->hasOurs && c->hasTheirs && c->theirs == "a");
+    }
+    // 結果は ours の親子関係（A は B の子・B は親なし）。循環していない
+    CHECK(Get(r, "a") && (*Get(r, "a"))["parentGuid"] == "b");
+    CHECK(Get(r, "b") && !(*Get(r, "b")).contains("parentGuid"));
+    // 3 者の循環（A→B→C→A）
+    const json base3 = Scene(json::array({Ent("a", "A"), Ent("b", "B"), Ent("c", "C")}));
+    const json o3 = Scene(json::array({Ent("a", "A", json{{"parentGuid", "b"}}), Ent("b", "B"), Ent("c", "C")}));
+    const json t3 = Scene(json::array({Ent("a", "A"), Ent("b", "B", json{{"parentGuid", "c"}}), Ent("c", "C", json{{"parentGuid", "a"}})}));
+    const MergeResult r3 = Merge(base3, o3, t3);
+    CHECK(!r3.Clean());
+    // どのエンティティからも親をたどって自分に戻らない
+    for (const auto& e : r3.merged["entities"])
+    {
+        std::string cur = e["guid"];
+        int hops = 0;
+        while (hops++ < 10)
+        {
+            const json* ent = Get(r3, cur);
+            if (!ent || !ent->contains("parentGuid")) break;
+            cur = (*ent)["parentGuid"].get<std::string>();
+        }
+        CHECK(hops < 10);
+    }
+    // 親を ours のまま（themselves の変更だけで循環しない）なら競合なし
+    const MergeResult ok = Merge(base, ours, base);
+    CHECK(ok.Clean());
+}
+
+// 旧形式（v1）: 内部名を漏らさない・同名の増減は自動マージしない・親の競合
+static void Test_LegacySafety()
+{
+    // 同名の Wall が片側で増えた → 自動マージせず、群ごと競合（ours のまま）
+    {
+        const json base = Scene(json::array({json{{"name", "Wall"}}, json{{"name", "Wall"}}}), 1);
+        const json ours = Scene(json::array({json{{"name", "Wall"}}, json{{"name", "Wall"}}, json{{"name", "Wall"}}}), 1);
+        const json theirs = Scene(json::array({json{{"name", "Wall"}, {"transform", {{"position", {1, 0, 0}}}}}, json{{"name", "Wall"}}}), 1);
+        const MergeResult r = Merge(base, ours, theirs);
+        const SceneConflict* c = FindConflict(r, "entity", "~Wall");
+        CHECK(c != nullptr && c->hasBase && c->hasOurs && c->hasTheirs);
+        CHECK(r.merged["entities"].size() == 3);   // ours のまま
+        CHECK(c && c->ours.size() == 3 && c->theirs.size() == 2);
+        if (c)
+        {
+            MergeResult t = r;
+            CHECK(ApplyConflictChoice(t.merged, *c, true));   // 群ごと theirs へ
+            CHECK(t.merged["entities"].size() == 2);
+            CHECK(t.merged["entities"][0].contains("transform"));
+        }
+    }
+    // 名前が一意で増減だけなら、これまでどおり自動マージ
+    {
+        const json base = Scene(json::array({json{{"name", "A"}}}), 1);
+        const json ours = Scene(json::array({json{{"name", "A"}}, json{{"name", "B"}}}), 1);
+        const json theirs = Scene(json::array({json{{"name", "A"}}, json{{"name", "C"}}}), 1);
+        const MergeResult r = Merge(base, ours, theirs);
+        CHECK(r.Clean() && r.merged["entities"].size() == 3);
+    }
+    // 親の競合: 内部名 __parentKey は出ない
+    {
+        const json base = Scene(json::array({json{{"name", "P"}}, json{{"name", "Q"}}, json{{"name", "C"}, {"parent", 0}}}), 1);
+        const json ours = Scene(json::array({json{{"name", "P"}}, json{{"name", "Q"}}, json{{"name", "C"}, {"parent", 1}}}), 1);
+        const json theirs = Scene(json::array({json{{"name", "P"}}, json{{"name", "Q"}}, json{{"name", "C"}}}), 1);
+        const MergeResult r = Merge(base, ours, theirs);
+        CHECK(r.conflicts.size() == 1 && r.conflicts[0].type == "field" && r.conflicts[0].field == "parentKey");
+        CHECK(r.conflicts[0].base == "~P#0" && r.conflicts[0].ours == "~Q#0" && !r.conflicts[0].hasTheirs);
+        CHECK(r.merged.dump().find("__parentKey") == std::string::npos);
+        CHECK(ConflictsToJson(r.conflicts).dump().find("__parentKey") == std::string::npos);
+        MergeResult t = r;
+        CHECK(ApplyConflictChoice(t.merged, r.conflicts[0], true));
+        CHECK(!t.merged["entities"][2].contains("parent"));
+    }
+    // 削除と変更の競合に出る旧形式エンティティにも内部名は出ない。theirs を選ぶと親の番号が付く
+    {
+        const json base = Scene(json::array({json{{"name", "P"}}, json{{"name", "C"}, {"parent", 0}}}), 1);
+        const json ours = Scene(json::array({json{{"name", "P"}}}), 1);
+        const json theirs = Scene(json::array({json{{"name", "P"}}, json{{"name", "C"}, {"parent", 0}, {"transform", {{"position", {1, 0, 0}}}}}}), 1);
+        const MergeResult r = Merge(base, ours, theirs);
+        CHECK(r.conflicts.size() == 1 && r.conflicts[0].type == "entity");
+        CHECK(ConflictsToJson(r.conflicts).dump().find("__parentKey") == std::string::npos);
+        MergeResult t = r;
+        CHECK(ApplyConflictChoice(t.merged, r.conflicts[0], true));
+        CHECK(t.merged["entities"].size() == 2 && t.merged["entities"][1]["parent"] == 0);
+        CHECK(t.merged.dump().find("parentKey") == std::string::npos);
+    }
+}
+
+// 分割保存のセル: seq は捨てる。entities の無い JSON に entities / version を足さない
+static void Test_CellAndNoEntities()
+{
+    json base = Scene(json::array({Ent("a", "A", Pos(0, 0, 0))}));
+    base["seq"] = "0";
+    json ours = base, theirs = base;
+    ours["entities"][0]["transform"]["position"] = json::array({1, 0, 0});
+    ours["entities"].push_back(Ent("n", "N"));
+    ours["seq"] = "0-1";
+    theirs["entities"][0]["name"] = "A2";
+    const MergeResult r = Merge(base, ours, theirs);
+    CHECK(r.Clean());
+    CHECK(!r.merged.contains("seq"));
+    CHECK(r.merged["entities"].size() == 2);
+
+    // entities の無い JSON
+    const MergeResult n = Merge(json::object(), json{{"a", 1}}, json{{"b", 2}});
+    CHECK(n.Clean());
+    CHECK(!n.merged.contains("entities") && !n.merged.contains("version"));
+    CHECK(n.merged["a"] == 1 && n.merged["b"] == 2);
+    const std::string text = SerializeMerged(n.merged, true);
+    CHECK(text.find("entities") == std::string::npos && text.find("version") == std::string::npos);
+}
+
+// 大量の追加でも挿入が O(N)（find + insert の二乗にならない）。結果の並びも正しい
+static void Test_ManyAddsOrder()
+{
+    json baseEnts = json::array();
+    for (int i = 0; i < 4000; ++i) baseEnts.push_back(Ent("b" + std::to_string(i), "B"));
+    const json base = Scene(baseEnts);
+    json theirsEnts = json::array();
+    for (int i = 0; i < 4000; ++i)
+    {
+        theirsEnts.push_back(baseEnts[static_cast<size_t>(i)]);
+        theirsEnts.push_back(Ent("t" + std::to_string(i), "T"));   // 全員の直後に追加
+    }
+    const MergeResult r = Merge(base, base, Scene(theirsEnts));
+    CHECK(r.Clean() && r.merged["entities"].size() == 8000);
+    bool ok = true;
+    for (size_t i = 0; i < 4000 && ok; ++i)
+        ok = r.merged["entities"][2 * i]["guid"] == "b" + std::to_string(i) && r.merged["entities"][2 * i + 1]["guid"] == "t" + std::to_string(i);
+    CHECK(ok);
+}
+
 int main()
 {
+    Test_OrphanedChild();
+    Test_ParentCycle();
+    Test_LegacySafety();
+    Test_CellAndNoEntities();
+    Test_ManyAddsOrder();
     Test_OneSideOnly();
     Test_DifferentFieldsSameEntity();
     Test_SameFieldConflict();

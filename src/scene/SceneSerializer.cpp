@@ -2691,15 +2691,17 @@ static bool ApplySceneJson(Scene& scene, json& root, const std::string& assetsDi
             const uint64_t g = GuidFromJson(ej, "guid");
             if (g == 0) continue;
             // 同じ guid が 2 つある = 分割保存のセルをまたいだマージの重複か、複製時の振り直し漏れ。
-            // 先勝ちにして、後から来た方は捨てる（警告ログ）。黙って片方の参照を奪わせない。
+            // 親子の解決（parentGuid）は先勝ち。後から来た方は捨てずに新しい guid を振って残す（警告ログ）。
+            // 黙って片方の参照を奪わせない。
             auto [it, inserted] = byGuid.emplace(g, e);
             if (!inserted)
             {
                 const std::string nm = ej.contains("name") && ej["name"].is_string()
                     ? ej["name"].get<std::string>() : "?";
-                Logger::Warn("エンティティ [{}] \"{}\" の guid が重複しているため捨てました（先に読んだ方を使います）", curIdx, nm);
-                reg.destroy(e);
-                created[curIdx] = entt::null;
+                uint64_t ng = NewEntityGuid();
+                while (ng == 0 || byGuid.count(ng)) ng = NewEntityGuid();
+                Logger::Warn("エンティティ [{}] \"{}\" の guid が重複していたため、後から来た方に新しい guid を振りました（親子の解決は先に読んだ方）", curIdx, nm);
+                reg.emplace_or_replace<EntityGuid>(e, EntityGuid{ ng });
                 continue;
             }
             reg.emplace_or_replace<EntityGuid>(e, EntityGuid{ g });

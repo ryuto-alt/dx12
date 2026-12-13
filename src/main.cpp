@@ -26,6 +26,7 @@
 
 #include <Windows.h>
 #include <shellapi.h>   // CommandLineToArgvW（--net-client / --project の解析用）
+#include <cstring>
 #include <string>
 #include <stdexcept>   // ビルド健全性チェックの std::runtime_error
 #include <fstream>
@@ -508,8 +509,11 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
 
             // --git-merge-scene <base> <ours> <theirs> <path>: git のマージドライバ（GUI・GPU・窓を作らない）。
             // 競合なし=0 / 競合あり=1（競合の一覧を <project>/.dx12/merge-conflicts/ へ書く）/ 失敗=2。仕様は project/SceneMergeDriver.h。
+            // ★どんな例外もここで受け、外側の catch（MessageBox・dx12_crash.log）へは届かせない（マージ中に窓を出さない）。
             if (args.find("--git-merge-scene") != std::string::npos)
             {
+              try
+              {
                 std::vector<std::string> a;
                 int argc = 0;
                 if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc))
@@ -546,6 +550,18 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                     }
                 }
                 return rc;
+              }
+              catch (...)
+              {
+                const char* line = "git-merge-scene: 予期しない例外\n";
+                HANDLE hErr = GetStdHandle(STD_ERROR_HANDLE);
+                if (hErr != nullptr && hErr != INVALID_HANDLE_VALUE)
+                {
+                    DWORD written = 0;
+                    WriteFile(hErr, line, static_cast<DWORD>(std::strlen(line)), &written, nullptr);
+                }
+                return 2;
+              }
             }
 
             // --validate <scene.json>: ヘッドレスでシーンの参照グラフを検証して終了（GUI 起動しない）。

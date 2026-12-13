@@ -23,7 +23,16 @@
 //   ・ルート設定    : entities 以外のキー。キー単位で同じ規則（両側がオブジェクトなら 1 段だけ子のキー単位）。
 //                     競合は type = "setting"（component = キー、field = 子のキーまたは空）。
 //                     "version" は ours（無ければ theirs / base）。"parts"（分割保存の目次）は file 名で和集合
-//                     （ours の並び + theirs で増えた分 − theirs で消えた分）。"seq" は ours。この 2 つは競合にしない。
+//                     （ours の並び + theirs で増えた分 − theirs で消えた分。count は呼び出し側が数え直す）。
+//                     "seq"（セルファイルの並び位置）は結果から捨てる（増減と合わなくなるため）。競合にはしない。
+//                     入力のどれにも entities 配列が無い JSON には、entities も version も書き足さない。
+//   ・整合性        : マージ後に (a) 親が消えた子 → 親のエンティティを結果へ戻し（子のローカル座標が飛ばない）、
+//                     type = "entity"・key = 親の識別子で競合にする。(b) 親子の循環 → 循環の中で ours と違う親を持つ
+//                     エンティティを ours の親へ戻し、type = "field"（field = "parentGuid"。旧形式は "parentKey"）で競合にする。
+//   ・旧形式の安全側: guid の無いエンティティで、同名のものが片側で増減している（名前ごとの個数が 3 つで食い違い、
+//                     どれかが 2 以上）ときは自動マージしない。その名前は ours のまま、key = "~名前"（"#" なし）の
+//                     type = "entity" の競合にする（base / ours / theirs は同名エンティティの配列）。
+//   ・旧形式の親    : 競合の値に出るエンティティの親は "parentKey"（親の識別子の文字列）。内部名は出さない。
 //
 // ■ 結果
 //   merged は「補完済みの完全形」（v1 の保存と同じ形）。ファイルへ書くときは、v2 なら
@@ -70,9 +79,11 @@ struct MergeResult
 // 3-way マージ。入力は書き換えない。
 MergeResult Merge(const json& base, const json& ours, const json& theirs);
 
-// 競合の 1 件を、merged（補完済みの完全形）へ「相手の値」で書き換える。takeTheirs = false は ours のままなので何もしない。
-// 戻り値 false = 対象のエンティティが見つからない。エンティティの競合で theirs が削除側ならそのエンティティを消し、
-// ours が削除側で theirs が変更側なら theirs のエンティティを末尾へ戻す。
+// 競合の 1 件を、merged（補完済みの完全形）へ選んだ側の値で書き換える。
+// field / component / setting: takeTheirs = false は ours のままなので何もしない。
+// entity: 選んだ側の状態へそろえる（その側にあれば入れ替え・無ければ消す。無い側を選ぶとエンティティが消える）。
+//   旧形式の同名群（key = "~名前"）は群ごと入れ替える。旧形式の親の番号は入れ替え後に振り直す。
+// 戻り値 false = 対象のエンティティが見つからない。
 bool ApplyConflictChoice(json& merged, const SceneConflict& c, bool takeTheirs);
 
 // merged を保存する形の文字列にする。asV2 = true は ConvertToV2 + DumpSceneV2、false は dump(2) + 改行（v1・.prefab）。
