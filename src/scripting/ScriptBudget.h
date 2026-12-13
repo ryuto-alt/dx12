@@ -32,6 +32,7 @@
 //
 // 中断時のメッセージ: 「スクリプトが長時間戻らないため止めました: <ファイル名>」
 
+#include <cstdint>
 #include <string>
 
 struct lua_State;
@@ -53,7 +54,11 @@ class Guard
 public:
     // label は中断メッセージに出す名前（スクリプトのパスなど）。nullptr なら Lua のチャンク名。
     // label が指す文字列は Guard の寿命の間、生きていること。
-    explicit Guard(lua_State* L, const std::string* label = nullptr);
+    // callback = 処理時間の集計（ScriptProfile）に出すコールバック名（"OnUpdate" 等。静的な文字列リテラル）。
+    // profileScript = 集計に出すスクリプト名。nullptr なら label を使う（イベントのように label がスクリプト名でないとき用）。
+    // いちばん外側の Guard だけが、開始から終了までの時間を ScriptProfile へ足す（入れ子は外側に含まれる）。
+    explicit Guard(lua_State* L, const std::string* label = nullptr, const char* callback = nullptr,
+                   const std::string* profileScript = nullptr);
     ~Guard();
     Guard(const Guard&) = delete;
     Guard& operator=(const Guard&) = delete;
@@ -65,6 +70,9 @@ private:
     lua_State*         m_L;
     bool               m_outermost;
     const std::string* m_prevLabel;
+    const std::string* m_profileScript;   // 集計に出すスクリプト名（label か profileScript）
+    const char*        m_callback;
+    std::int64_t       m_startNs;         // steady_clock の開始時刻（ns。いちばん外側のときだけ意味がある）
 };
 
 } // namespace dx12e::scriptbudget

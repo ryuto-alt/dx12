@@ -434,6 +434,20 @@ local memo = fs.read("saves/notes/memo.txt")                    -- "saves/" 始�
   `game.lua` の `OnUpdate` が超えたら、その `OnUpdate` を止める。`task` / `time.after` が超えたら、実行中のタスクとタイマーを全部止める。
 - 待ちたいときは `wait(sec)` / `waitFrames(n)`（コルーチン）を使う。重い処理は数フレームに分ける。
 
+### どのスクリプトが重いか（処理時間の計測）
+
+上の実行時間の上限と同じ入口（`OnStart` / `OnUpdate` / イベント・RPC のハンドラ / `time`・`task` の tick / `OnDestroy` / `eval_lua`）で、
+呼び出しの開始と終了の時刻の差を **スクリプトごと・コールバックごと**に集計している（常時 ON。Play を始めるたびに取り直す）。
+Lua のフックは増やさず、時計を 1 回余計に読んで集計表へ足すだけなので、普段の実行速度はほぼ変わらない
+（計測は `tests/lua_profile_test.cpp`: Guard 1 回あたりの追加は 1 マイクロ秒未満）。入れ子（`OnUpdate` の中で呼ばれたイベントハンドラなど）は外側の時間に含まれ、別には数えない。
+
+- エディタ: コンソールの **「Lua 時間」** をオンにすると、ログの代わりに表が出る（スクリプト / コールバック / 平均 ms / 最大 ms / 回数 / フレーム ms。フレームあたりが大きい順）。
+- MCP: `dx12_perf_stats` の `luaTop[]`（上位 10 件）と `luaTotalMs`。
+  `{script, callback, avgMs, maxMs, calls, frameMs}` — `avgMs` = 1 回の平均、`maxMs` = 直近約 240 フレームの 1 回の最大、`calls` = Play 開始からの回数、
+  `frameMs` = 1 フレームあたりの合計（並び順の基準）。
+- `callback` は `OnUpdate` / `OnStart` / `event`（`events:on` のハンドラ。購読したスクリプトの名前で出る）/ `timer`（`time.after`・`every`・`task` を回す tick 1 本ぶん。タスクとタイマーは同じ tick の中で回るので分けない）/
+  `OnDestroy` / `load`（.lua の読み込み）/ `eval` / `rpc` / `sequence` / `ai` / `tween`。
+
 ### 物理ハードウェア（hw）— Arduino / ESP32 を入力・出力に
 USB でつないだボードのボタン・ダイヤル・センサーを読み、LED・振動を動かす。設定は `assets/hardware.json`（`docs/HARDWARE.md`）。配布ゲームでも動く。
 ```lua

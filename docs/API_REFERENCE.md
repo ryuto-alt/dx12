@@ -1453,7 +1453,7 @@ Trigger の `PlayEffect` / `StopEffect` で発火・停止できる。
 | `dx12_key_down` / `dx12_key_up` / `dx12_key_press` | 合成キー入力（Lua の `isKeyDown` / `isKeyPressed` に効く）|
 | `dx12_step_frames` | **N フレーム進んでから応答する同期バリア**。入力を効かせてから観測するために挟む |
 | `dx12_get_play_session` | 直近の Play 1 回ぶんの記録（操作イベント / fps サンプル / エラー）。**人間に遊ばせて読む**用 |
-| `dx12_perf_stats` | fps / frameMs / CPU / パス別 GPU 時間 / ドローコール / カリング +「GPU 律速か CPU 律速か」の判定 |
+| `dx12_perf_stats` | fps / frameMs / CPU / パス別 GPU 時間 / ドローコール / カリング +「GPU 律速か CPU 律速か」の判定 + `luaTop[]`（Lua のスクリプト別・コールバック別の処理時間の上位。`script` / `callback` / `avgMs` / `maxMs` / `calls` / `frameMs`）|
 | `dx12_benchmark` | 規模の梯子を測るベンチハーネス |
 | `dx12_diagnose` | エンジン診断を機械可読 JSON で（`summary.errors > 0` だけが失敗）|
 

@@ -2816,6 +2816,7 @@ if(TARGET Scripting)
     add_executable(LuaSandboxTests lua_sandbox_test.cpp
                    ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptSandbox.cpp
                    ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptBudget.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptProfile.cpp   # Guard が処理時間を集計する
                    ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/AtomicFile.cpp)   # fs.write は原子的書き込みを使う
     target_include_directories(LuaSandboxTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
     target_link_libraries(LuaSandboxTests PRIVATE ${LUA_LIBRARIES} sol2::sol2)
@@ -2824,6 +2825,19 @@ if(TARGET Scripting)
         target_compile_definitions(LuaSandboxTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME LuaSandboxTests COMMAND LuaSandboxTests)
+
+    # スクリプト別・コールバック別の処理時間の集計（E-08 A）と、常時 ON の追加コストのベンチ。
+    add_executable(LuaProfileTests lua_profile_test.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptBudget.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptProfile.cpp)
+    target_include_directories(LuaProfileTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
+    target_link_libraries(LuaProfileTests PRIVATE ${LUA_LIBRARIES} sol2::sol2)
+    if(MSVC)
+        target_compile_options(LuaProfileTests PRIVATE ${DX12_COMPILE_OPTIONS} /bigobj)
+        target_compile_definitions(LuaProfileTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME LuaProfileTests COMMAND LuaProfileTests)
+    set_tests_properties(LuaProfileTests PROPERTIES TIMEOUT 120)
 endif()
 
 # ============================================================================

@@ -1,6 +1,7 @@
 #include "editor/UiWidgets.h"
 #include "editor/UiTokens.h"
 #include "editor/panels/ConsolePanel.h"
+#include "editor/panels/LuaProfileView.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorCommands.h"   // cmd::IsBlockingModalOpen
 #include "editor/EditorTheme.h"
@@ -173,6 +174,8 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
     ui::Checkbox("自動スクロール", &m_autoScroll);
     ImGui::SameLine();
     ui::Checkbox("エラーで前面", &m_focusOnError);
+    ImGui::SameLine();
+    ui::Checkbox("Lua 時間", &m_showLuaProfile);
 
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ui::Px(200.0f));
@@ -214,7 +217,15 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
     const float detailH = hasSel ? ui::Px(110.0f) : 0.0f;
     const float listH   = ImGui::GetContentRegionAvail().y - detailH - inputH - ui::Px(4.0f);
 
-    // ============ メッセージリスト ============
+    // ============ メッセージリスト（「Lua 時間」トグル ON の間は処理時間の表に差し替える。E-08）============
+    if (m_showLuaProfile)
+    {
+        ImGui::BeginChild("##consoleluaprof", ImVec2(0, listH), ImGuiChildFlags_None);
+        RenderLuaProfileTable(listH);
+        ImGui::EndChild();
+    }
+    else
+    {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::AppBg);
     ImGui::BeginChild("##consolelist", ImVec2(0, listH), ImGuiChildFlags_None);
     ui::PushMono();
@@ -365,6 +376,7 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
     ui::PopMono();
     ImGui::EndChild();
     ImGui::PopStyleColor();
+    }   // m_showLuaProfile
 
     // ============ 詳細ペイン（選択時のみ） ============
     if (hasSel)

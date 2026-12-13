@@ -34,6 +34,7 @@ static_assert(SOL_IS_ON(SOL_SAFE_FUNCTION_CALLS), "sol2 の安全チェックが
 #include "scripting/ScriptAudioBindings.h"
 #include "scripting/ScriptSaveBindings.h"
 #include "scripting/ScriptBudget.h"    // Lua の実行時間の上限
+#include "scripting/ScriptProfile.h"   // スクリプト別の処理時間（E-08）
 #include "scripting/ScriptSandbox.h"   // io 等を使えなくする + 代わりの fs.*
 #include "core/SequenceLuaApi.h"   // Lua の Sequence.*（シーケンサー S1b）
 #include "core/save/SaveService.h"
@@ -306,7 +307,7 @@ bool InitializeLuaScriptInstance(sol::state& lua,
     auto env = std::make_shared<sol::environment>(lua, sol::create, lua.globals());
 
     // スクリプトの読み込み（トップレベル）と OnStart の実行時間の上限。超えたら loadError で止める
-    scriptbudget::Guard budget(lua.lua_state(), &ls.scriptPath);
+    scriptbudget::Guard budget(lua.lua_state(), &ls.scriptPath, "OnStart");
 
     // self テーブルを作る
     auto self = std::make_shared<sol::table>(lua.create_table());
@@ -1433,7 +1434,7 @@ void ScriptEngine::RegisterBindings()
                 t.onComplete = [fn]() {
                     sol::protected_function pf = fn;
                     const std::string budgetLabel = "tweenUi onComplete";
-                    scriptbudget::Guard budget(fn.lua_state(), &budgetLabel);
+                    scriptbudget::Guard budget(fn.lua_state(), &budgetLabel, "tween");
                     auto r = pf();
                     if (!r.valid())
                     {
@@ -2820,7 +2821,16 @@ void ScriptEngine::RegisterEventsBinding()
             sol::protected_function pf = mfn;
             if (!pf.valid()) return;
             const std::string budgetLabel = "events:" + e.name;
-            scriptbudget::Guard budget(m_lua->lua_state(), &budgetLabel);
+            // 処理時間の集計は購読したスクリプトの名前で出す（所有者なし = game.lua は "events:名前"）
+            std::string profName;
+            if (owner != entt::null && m_scene)
+            {
+                auto& reg = m_scene->GetRegistry();
+                if (reg.valid(owner))
+                    if (const auto* ols = reg.try_get<LuaScript>(owner)) profName = ols->scriptPath;
+            }
+            if (profName.empty()) profName = budgetLabel;
+            scriptbudget::Guard budget(m_lua->lua_state(), &budgetLabel, "event", &profName);
             // ハンドラの中で張った購読・タイマーは、このハンドラの所有者のもの（emit した側のものにしない）
             OwnerScope scope(m_currentOwner, owner);
             auto r = pf(evToTable(sol::state_view(*m_lua), e));
@@ -3076,7 +3086,7 @@ void ScriptEngine::RegisterNetworkBindings()
             luaArgs.push_back(sol::make_object(*m_lua, static_cast<int>(sender)));
             for (auto& a : fromRpcArgs(*m_lua, args)) luaArgs.push_back(a);
             const std::string budgetLabel = "RPC: " + name;   // 相手が送ってくる RPC のハンドラが戻らなくても固まらない
-            scriptbudget::Guard budget(m_lua->lua_state(), &budgetLabel);
+            scriptbudget::Guard budget(m_lua->lua_state(), &budgetLabel, "rpc");
             auto r = pf(sol::as_args(luaArgs));
             if (!r.valid())
             {
@@ -4262,7 +4272,7 @@ void ScriptEngine::LoadScript(const std::string& filePath)
     // VFS 経由で読む（ゲームモード: pak 復号。エディタ/disk: ルーズファイル）。
     auto b = vfs::ReadAssetAbs(filePath);
     m_globalScriptPath = filePath;   // 実行時間の上限で止めたときにファイル名を出すため
-    scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath);
+    scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath, "load");
     std::string diskText;
     const bool  fromDisk = b.empty() && ReadWholeFile(filePath, diskText);
     auto result = (b.empty() && !fromDisk)
@@ -4284,7 +4294,7 @@ void ScriptEngine::LoadScript(const std::string& filePath)
 
 void ScriptEngine::LoadScriptFromString(const std::string& code, const std::string& chunkName)
 {
-    scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath);
+    scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath, "load");
     // chunkName は Lua の規約どおり（"@file" = ファイル名 / "=name" = そのまま）。空なら "=string"。
     auto result = m_lua->safe_script(code, sol::script_pass_on_error, chunkName.empty() ? std::string("=string") : chunkName);
     if (!result.valid())
@@ -4305,7 +4315,7 @@ void ScriptEngine::CallOnStart()
     if (fn.valid())
     {
         OwnerScope noOwner(m_currentOwner, entt::null);   // game.lua は所有者なし（購読・タイマー・タスクは Play 停止まで残る）
-        scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath);
+        scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath, "OnStart");
         auto result = fn();
         if (!result.valid())
         {
@@ -4352,7 +4362,7 @@ bool ScriptEngine::CallGlobalFunction(const std::string& fn, const std::vector<E
     }
     const std::string budgetLabel = "Sequence: " + fn;
     OwnerScope noOwner(m_currentOwner, entt::null);   // グローバル関数は所有者なし
-    scriptbudget::Guard budget(lua.lua_state(), &budgetLabel);
+    scriptbudget::Guard budget(lua.lua_state(), &budgetLabel, "sequence");
     sol::protected_function_result r = f(sol::as_args(luaArgs));
     if (!r.valid())
     {
@@ -4368,6 +4378,7 @@ void ScriptEngine::CallOnUpdate(f32 dt)
 {
     // time API を進める(Play ループで毎フレーム1回、UpdateAttachedScripts より先に呼ばれる)。
     // 以降スクリプトへ渡る dt は全てスケール済み(m_timeDt)になる。
+    scriptprofile::NextFrame();   // スクリプト別の処理時間（E-08）。1 フレームの合計を平均へ畳む
     m_timeUnscaledDt = dt;
     m_timeDt         = dt * m_timeScale;
     m_timeUnscaled  += dt;
@@ -4383,7 +4394,7 @@ void ScriptEngine::CallOnUpdate(f32 dt)
                 // 予算超過のフックエラーはコルーチンの途中で抜けるので、Lua 側の復元が走らず所有者が漏れる。
                 OwnerScope noOwner(m_currentOwner, entt::null);
                 const std::string tickLabel = "time / task（wait・time.after）";
-                scriptbudget::Guard budget(m_lua->lua_state(), &tickLabel);
+                scriptbudget::Guard budget(m_lua->lua_state(), &tickLabel, "timer");
                 auto r = tick(m_timeDt);
                 if (!r.valid())
                 {
@@ -4407,7 +4418,7 @@ void ScriptEngine::CallOnUpdate(f32 dt)
     if (fn.valid())
     {
         OwnerScope noOwner(m_currentOwner, entt::null);   // game.lua は所有者なし
-        scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath);
+        scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath, "OnUpdate");
         auto result = fn(m_timeDt);
         if (!result.valid())
         {
@@ -4549,7 +4560,7 @@ void ScriptEngine::ParsePropertySchema(const std::string& scriptPath,
             Logger::Info("[lua properties] {}", line);
         };
     }
-    scriptbudget::Guard budget(m_lua->lua_state(), &scriptPath);   // トップレベルが戻らなくてもエディタが固まらない
+    scriptbudget::Guard budget(m_lua->lua_state(), &scriptPath, "load");   // トップレベルが戻らなくてもエディタが固まらない
     auto r = m_lua->safe_script(code, env, sol::script_pass_on_error, "@" + scriptPath);
     if (!r.valid())
     {
@@ -4691,7 +4702,7 @@ int ScriptEngine::ReloadChangedScripts()
     int n = 0;
     {
         const std::string label = "OnDestroy（ホットリロード）";
-        scriptbudget::Guard budget(m_lua->lua_state(), &label);
+        scriptbudget::Guard budget(m_lua->lua_state(), &label, "OnDestroy");
         for (auto e : targets)
         {
             if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) continue;
@@ -4725,7 +4736,7 @@ int ScriptEngine::ReloadAllScripts(const std::string& onlyPath)
     int n = 0;
     {
         const std::string label = "OnDestroy（強制リロード）";
-        scriptbudget::Guard budget(m_lua->lua_state(), &label);
+        scriptbudget::Guard budget(m_lua->lua_state(), &label, "OnDestroy");
         for (auto e : targets)
         {
             if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) continue;
@@ -4793,7 +4804,7 @@ bool ScriptEngine::EvalLua(const std::string& code, std::string& resultStr, std:
     // 無限ループで固まらないよう実行時間に上限を付ける（超えたらエラーで止める）
     const std::string budgetLabel = "eval_lua";
     OwnerScope noOwner(m_currentOwner, entt::null);   // 評価で張った購読・タイマーは所有者なし。中断されても所有者を残さない
-    scriptbudget::Guard budget(m_lua->lua_state(), &budgetLabel);
+    scriptbudget::Guard budget(m_lua->lua_state(), &budgetLabel, "eval");
     sol::protected_function_result result = m_lua->safe_script(wrapped, sol::script_pass_on_error, "=eval_lua");
     if (!result.valid())
     {
@@ -4980,7 +4991,7 @@ void ScriptEngine::CallOnDestroy(entt::entity e)
     m_destroyStack.push_back(e);
     {
         OwnerScope scope(m_currentOwner, entt::null);   // OnDestroy で張ったものは所有しない（消えるので）
-        scriptbudget::Guard budget(m_lua->lua_state(), &label);
+        scriptbudget::Guard budget(m_lua->lua_state(), &label, "OnDestroy");
         auto r = fn(selfCopy);
         if (!r.valid())
         {
@@ -5027,6 +5038,7 @@ void ScriptEngine::BeginPlay()
     m_ownedSubs.clear();
     m_currentOwner = entt::null;
     m_ownerUsed    = false;
+    scriptprofile::Reset();   // Play ごとに処理時間の集計を取り直す
 
     // time API リセット（経過時間/フレーム/スケール/Lua タイマー）
     m_timeElapsed = 0.0; m_timeUnscaled = 0.0;
@@ -5126,7 +5138,7 @@ void ScriptEngine::DestroyAllScripts()
     {
         // 全体で 1 つの時間予算（3 秒 × 本数にならない。入れ子の Guard は外側の期限を共有する）
         const std::string label = "OnDestroy（一括）";
-        scriptbudget::Guard budget(m_lua->lua_state(), &label);
+        scriptbudget::Guard budget(m_lua->lua_state(), &label, "OnDestroy");
         for (auto e : es) CallOnDestroy(e);
     }
     for (auto e : es)
@@ -5220,7 +5232,7 @@ void ScriptEngine::UpdateAttachedScripts(f32 dt)
         sol::protected_function fn = fnObj;
         // 1 回の OnUpdate の実行時間の上限（無限ループでエディタごと固まらないように）。
         // 超えたら下の !valid() の経路で loadError になり、このスクリプトは止まる
-        scriptbudget::Guard budget(m_lua->lua_state(), &ls.scriptPath);
+        scriptbudget::Guard budget(m_lua->lua_state(), &ls.scriptPath, "OnUpdate");
         auto result = fn(*self, dt * m_timeScale);   // time.setScale がコンポーネントにも効く
         if (!result.valid())
         {
