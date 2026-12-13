@@ -386,11 +386,11 @@ std::vector<std::string> ParseCheckAttrLfsPaths(std::string_view z)
 std::string RepoNameFromUrl(const std::string& url)
 {
     std::string u = url;
-    while (!u.empty() && (u.back() == '\n' || u.back() == '\r' || u.back() == ' ' || u.back() == '/'))
+    while (!u.empty() && (u.back() == '\n' || u.back() == '\r' || u.back() == ' ' || u.back() == '/' || u.back() == '\\'))
         u.pop_back();
     if (u.size() > 4 && u.compare(u.size() - 4, 4, ".git") == 0)
         u.erase(u.size() - 4);
-    size_t slash = u.find_last_of("/:");
+    size_t slash = u.find_last_of("/\\:");   // '\' はローカルパス（C:\repos\proj.git）のため
     return (slash == std::string::npos) ? u : u.substr(slash + 1);
 }
 
@@ -416,6 +416,8 @@ std::string ToWebUrl(const std::string& remoteUrl)
     }
     if (path.empty()) return "";
 
+    while (!path.empty() && path.back() == '/')
+        path.pop_back();
     if (path.size() > 4 && path.compare(path.size() - 4, 4, ".git") == 0)
         path.erase(path.size() - 4);
     while (!path.empty() && path.back() == '/')

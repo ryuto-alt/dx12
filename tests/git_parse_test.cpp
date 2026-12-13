@@ -657,7 +657,8 @@ void Test_RepoNameFromUrl()
     CHECK_EQ(RepoNameFromUrl("repo"), "repo");
     CHECK_EQ(RepoNameFromUrl("https://github.com/owner/日本語.git"), "日本語");
     CHECK_EQ(RepoNameFromUrl(""), "");
-    CHECK_EQ(RepoNameFromUrl("C:\\local\\repos\\proj.git"), "C:\\local\\repos\\proj");   // '\' 区切りは扱わない（URL 前提）
+    CHECK_EQ(RepoNameFromUrl("C:\\local\\repos\\proj.git"), "proj");     // ローカルパス（Windows）
+    CHECK_EQ(RepoNameFromUrl("C:\\local\\repos\\proj.git\\"), "proj");
 }
 
 void Test_IsValidBranchName()
