@@ -409,8 +409,10 @@ GitResult StashPush(const std::string& root, const std::string& branch, std::str
     if (outSha) outSha->clear();
     GitIntegration::EnsureIdentity(root);
     const std::vector<StashEntry> before = StashList(root, opt.cancel);
-    // .dx12（破棄の退避・競合の一覧など、エンジンの作業用フォルダ）は退避に巻き込まない
-    GitResult r = Run(root, { "stash", "push", "-u", "-m", msg, "--", ".", ":(exclude).dx12" }, opt);
+    // .dx12（破棄の退避・競合の一覧など、エンジンの作業用フォルダ）は EnsureDx12Excluded で無視の対象にしてあるので、-u でも巻き込まれない。
+    // （無視されているフォルダを ':(exclude).dx12' で指すと git stash が途中で失敗して、変更がステージされたまま残ることを確認したので、
+    //  除外の pathspec は付けない）
+    GitResult r = Run(root, { "stash", "push", "-u", "-m", msg }, opt);
     if (!r.ok()) return r;
     // 変更が無いと git は何も作らず成功で終わる（メッセージは言語で変わるので、一覧に「前に無かった自分の退避」が増えたかで判断する。
     // 同じ秒に 2 回押されてメッセージが同じでも、sha が違うので取り違えない）
