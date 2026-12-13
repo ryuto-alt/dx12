@@ -3451,7 +3451,7 @@ function __time_tick(dt)
         t.left = t.left - dt
         while time._timers[id] == t and t.left <= 0 do   -- fn の中で所有者が消えて（取り除かれて）も回り続けない
           local prevOwner = __owner_swap(t.owner)
-          local ok, err = xpcall(t.fn, __traceback)
+          local ok, err = xpcall(t.fn, function(m) return __traceback(m) end)   -- __traceback は C++ の関数オブジェクト（userdata）なので Lua 関数で包む
           __owner_swap(prevOwner)
           if not ok then __script_error("timer", tostring(err), t.owner) end
           if t.interval and t.interval > 0 then t.left = t.left + t.interval
