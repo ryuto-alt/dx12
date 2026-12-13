@@ -7,7 +7,10 @@
 
 #include "lua_game_fixture.h"
 
+#include "scripting/ScriptBudget.h"
+
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 using namespace dx12e;
@@ -260,6 +263,183 @@ void OnDestroyIsNotReentrant()
     h.Eval("scene:remove(scene:findEntity('Foo'))");
     CHECK_EQ_STR(N(h, "destroyed"), "1", "OnDestroy は 1 回だけ（再入しない）");
 }
+
+// 4 つの LuaScript 持ちを置き、OnDestroy の中で「自分を消す」「別の LuaScript 持ちを消す」「別のエンティティへ
+// コンポーネントを足す」を試す。クラッシュせず、全員の購読・タイマーが解除される。
+const char* kFourScript =
+    "function OnStart(self)\n"
+    "  events:on('x', function() hits.ev = hits.ev + 1 end)\n"
+    "  time.every(0.1, function() hits.t = hits.t + 1 end)\n"
+    "end\n"
+    "function OnDestroy(self)\n"
+    "  hits.d = hits.d + 1\n"
+    "  if self.name == 'E1' then scene:remove(scene:findEntity('E2')) end\n"      // 別の LuaScript 持ちを消す
+    "  if self.name == 'E3' then\n"
+    "    scene:remove(scene:findEntity('E3'))\n"                                  // 自分を消す
+    "    scene:findEntity('E4'):addLight('point')\n"                              // 別のエンティティへコンポーネントを足す
+    "  end\n"
+    "end\n";
+
+void FillFour(LuaGameHost& h)
+{
+    h.LoadGameLua("hits = { ev = 0, t = 0, d = 0 }\n");
+    for (const char* n : { "E1", "E2", "E3", "E4" })
+    {
+        Entity e = h.AddEntity(n);
+        h.Attach(e, "components/Four.lua", kFourScript);
+    }
+}
+
+// E-03 / レビュー 1・2: scene:remove 経由の OnDestroy は「破棄の前」に走る。再入しても壊れない
+void OnDestroyReentrancyIsSafe()
+{
+    LuaGameHost h;
+    FillFour(h);
+    h.Play();
+    h.Step(1);
+    h.Eval("events:emit('x')");
+    h.Step(1);
+    CHECK_EQ_STR(N(h, "ev"), "4", "削除前: 4 人とも購読している");
+
+    h.Eval("scene:remove(scene:findEntity('E1'))");   // OnDestroy(E1) の中で E2 が消える
+    h.Eval("scene:remove(scene:findEntity('E3'))");   // OnDestroy(E3) の中で自分を消し、E4 へ Light を足す
+    h.Eval("scene:remove(scene:findEntity('E4'))");
+    CHECK_EQ_STR(N(h, "d"), "4", "OnDestroy は各 1 回、計 4 回（E2 は E1 の OnDestroy の中で消えた）");
+    CHECK(h.GetScene().GetRegistry().view<LuaScript>().size() == 0, "LuaScript 持ちは全員消えた");
+
+    const std::string t0 = N(h, "t");
+    h.Step(30);
+    h.Eval("events:emit('x')");
+    h.Step(1);
+    CHECK_EQ_STR(N(h, "t"), t0, "全員のタイマーが解除されている");
+    CHECK_EQ_STR(N(h, "ev"), "4", "全員の購読が解除されている");
+}
+
+// Play 停止でも同じ状況（OnDestroy の中で他人 / 自分を消す）で壊れず、全員解除される。
+// ★ここで OnDestroy が 4 回数えられること = 一括呼び出しの途中で消された E2 は呼ばれない・E3 の二重呼びが無い
+void OnPlayStopWithReentrantOnDestroy()
+{
+    LuaGameHost h;
+    FillFour(h);
+    h.Play();
+    h.Step(1);
+    h.Engine().OnPlayStop();
+    CHECK_EQ_STR(N(h, "d"), "4", "Play 停止: OnDestroy が各 1 回（順序によらず、途中で消された E2 も二重に呼ばれない）");
+    h.Eval("events:emit('x')");
+    CHECK_EQ_STR(N(h, "ev"), "0", "Play 停止: 購読が全て外れる");
+    CHECK_EQ_STR(h.Eval("local n = 0; for _ in pairs(time._timers) do n = n + 1 end; return n"), "0",
+                 "Play 停止: タイマーが残らない");
+}
+
+// registry を直接 destroy した場合は OnDestroy は呼ばれないが、所有物は解除される（on_destroy の中でユーザーの Lua を走らせない）
+void DirectDestroyReleasesWithoutOnDestroy()
+{
+    LuaGameHost h;
+    h.LoadGameLua("hits = { ev = 0, t = 0, d = 0 }\n");
+    Entity e = h.AddEntity("E1");
+    h.Attach(e, "components/Four.lua", kFourScript);
+    h.Play();
+    h.Step(1);
+    h.GetScene().GetRegistry().destroy(e.GetHandle());
+    CHECK_EQ_STR(N(h, "d"), "0", "registry の直接 destroy では OnDestroy は呼ばれない");
+    h.Eval("events:emit('x')");
+    h.Step(30);
+    CHECK_EQ_STR(N(h, "ev"), "0", "直接 destroy でも購読は外れる");
+    CHECK_EQ_STR(N(h, "t"), "0", "直接 destroy でもタイマーは止まる");
+}
+
+// レビュー 3: ReloadAllScripts の最中に OnDestroy が別の LuaScript 持ちを消しても壊れない
+void ReloadAllWithRemovingOnDestroy()
+{
+    LuaGameHost h;
+    FillFour(h);
+    h.Play();
+    h.Step(1);
+    const int n = h.Engine().ReloadAllScripts();
+    CHECK(n >= 3 && n <= 4, "リロード対象は生きているものだけ（E1 が E2 を消した分は数えない）");
+    h.Step(1);
+    h.Eval("events:emit('x')");
+    h.Step(1);
+    CHECK(std::atoi(N(h, "ev").c_str()) <= 3, "E2/E3 が消えた後に動いているのは多くて 2 人");
+}
+
+// レビュー 4: 予算超過で中断されたタイマー / タスクの後に、所有者が残らない
+void OwnerDoesNotLeakAfterBudgetTrip()
+{
+    scriptbudget::SetLimitMs(300);
+    {
+        LuaGameHost h;
+        h.LoadGameLua("hits = { n = 0 }\n");
+        Entity e = h.AddEntity("Foo");
+        h.Attach(e, "components/Foo.lua",
+            "function OnStart(self)\n"
+            "  time.after(0.01, function() while true do end end)\n"
+            "end\n");
+        h.Play();
+        h.Step(1);
+        h.Step(2);   // タイマーが走って無限ループ → 予算超過で中断
+        CHECK(h.Engine().DebugCurrentOwner() == entt::null, "タイマーの中断後に所有者が残らない");
+        CHECK_EQ_STR(h.Eval("return 1 + 1"), "2", "中断後も Lua が使える");
+    }
+    {
+        LuaGameHost h;
+        h.LoadGameLua("hits = { n = 0 }\n");
+        Entity e = h.AddEntity("Foo");
+        h.Attach(e, "components/Foo.lua",
+            "function OnStart(self)\n"
+            "  task.spawn(function() wait(0.01); while true do end end)\n"
+            "end\n");
+        h.Play();
+        h.Step(1);
+        h.Step(2);
+        CHECK(h.Engine().DebugCurrentOwner() == entt::null, "タスクの中断後に所有者が残らない");
+    }
+    scriptbudget::SetLimitMs(scriptbudget::kDefaultLimitMs);
+}
+
+// レビュー 5: LuaScript が丸ごと差し替わった（Play 中の Undo = emplace_or_replace）とき、旧 env の購読が残らない。
+// patch（値の編集）では解除しない。
+void ReplacedLuaScriptReleasesOldEnv()
+{
+    LuaGameHost h;
+    h.LoadGameLua("hits = { ev = 0, t = 0, d = 0 }\n");
+    Entity e = h.AddEntity("E1");
+    h.Attach(e, "components/Four.lua", kFourScript);
+    h.Play();
+    h.Step(1);
+    auto& reg = h.GetScene().GetRegistry();
+
+    reg.patch<LuaScript>(e.GetHandle(), [](LuaScript& ls) { ls.enabled = true; });
+    h.Eval("events:emit('x')");
+    h.Step(1);
+    CHECK_EQ_STR(N(h, "ev"), "1", "patch では購読を解除しない");
+
+    LuaScript fresh;
+    fresh.scriptPath = reg.get<LuaScript>(e.GetHandle()).scriptPath;
+    reg.emplace_or_replace<LuaScript>(e.GetHandle(), std::move(fresh));
+    h.Eval("events:emit('x')");
+    CHECK_EQ_STR(N(h, "ev"), "1", "差し替え直後: 旧 env の購読は解除済み");
+    h.Step(1);   // 新 env が OnStart から作り直される
+    h.Eval("events:emit('x')");
+    CHECK_EQ_STR(N(h, "ev"), "2", "差し替え後: 新しい env の購読だけが 1 つ動く（旧が残れば 3）");
+    CHECK_EQ_STR(N(h, "d"), "0", "差し替えでは OnDestroy を呼ばない");
+}
+
+// レビュー 6: タイマーの fn の中で所有者が消えたら、同じフレームで回り続けない
+void TimerLoopStopsWhenOwnerRemovedInsideFn()
+{
+    LuaGameHost h;
+    h.LoadGameLua("hits = { n = 0 }\n");
+    Entity e = h.AddEntity("Foo");
+    h.Attach(e, "components/Foo.lua",
+        "function OnStart(self)\n"
+        "  time.every(0.05, function() hits.n = hits.n + 1; scene:remove(scene:findEntity('Foo')) end)\n"
+        "end\n");
+    h.Play();
+    h.Step(1);                       // OnStart
+    h.Step(1, /*dt=*/1.0f);          // 1 秒 = 間隔の 20 倍。所有者が消えたのに while が回れば n が増える
+    CHECK_EQ_STR(N(h, "n"), "1", "fn の中で所有者が消えたらそのフレームのループも止まる");
+}
 } // namespace
 
 int main()
@@ -273,6 +453,13 @@ int main()
     GlobalTimersAreNotOwned();
     ReloadReleasesTimersAndCallsOnDestroy();
     OnDestroyIsNotReentrant();
+    OnDestroyReentrancyIsSafe();
+    OnPlayStopWithReentrantOnDestroy();
+    DirectDestroyReleasesWithoutOnDestroy();
+    ReloadAllWithRemovingOnDestroy();
+    OwnerDoesNotLeakAfterBudgetTrip();
+    ReplacedLuaScriptReleasesOldEnv();
+    TimerLoopStopsWhenOwnerRemovedInsideFn();
 
     if (g_failed == 0) std::printf("LuaGameTests: %d checks passed\n", g_checks);
     else               std::printf("LuaGameTests: %d / %d FAILED\n", g_failed, g_checks);

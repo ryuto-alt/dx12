@@ -77,6 +77,18 @@ struct OwnerScope
     OwnerScope& operator=(const OwnerScope&) = delete;
 };
 
+// ディスクのファイルを丸ごと読む（safe_script_file はチャンク名が絶対パスになるので、中身を読んで名前を付けて渡す）。
+// 開けなければ false（呼び出し側は safe_script_file へ落として、標準のエラー文を出す）。
+bool ReadWholeFile(const std::string& path, std::string& out)
+{
+    std::ifstream f(std::filesystem::path(path), std::ios::binary);
+    if (!f) return false;
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    out = ss.str();
+    return true;
+}
+
 // game.lua のチャンク名（"@scripts/game.lua" / "@game.lua" 等）。絶対パスの先頭がプロジェクトのルート
 // （PathResolver::BaseDir）なら外し、外せなければファイル名だけにする。PC のユーザー名などをエラー文へ出さない。
 std::string GameScriptChunkName(const std::string& filePath)
@@ -314,9 +326,11 @@ bool InitializeLuaScriptInstance(sol::state& lua,
     // 空のときはディスクの safe_script_file にフォールバック。
     // ★チャンク名は "@<scriptPath>"（エラー位置が components/Door.lua:12: になる。E-01）。
     auto vfsBytes = vfs::ReadAsset(ls.scriptPath);
-    auto result = vfsBytes.empty()
-        ? lua.safe_script_file(abs.string(), *env, sol::script_pass_on_error)
-        : lua.safe_script(std::string(vfsBytes.begin(), vfsBytes.end()),
+    std::string diskText;
+    const bool  fromDisk = vfsBytes.empty() && ReadWholeFile(abs.string(), diskText);
+    auto result = (vfsBytes.empty() && !fromDisk)
+        ? lua.safe_script_file(abs.string(), *env, sol::script_pass_on_error)   // 読めない: 標準のエラー文にする
+        : lua.safe_script(fromDisk ? diskText : std::string(vfsBytes.begin(), vfsBytes.end()),
                           *env, sol::script_pass_on_error, "@" + ls.scriptPath);
     if (!result.valid())
     {
@@ -392,7 +406,7 @@ void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
                                const std::string& assetsDir)
 {
     // 別の Scene へ向け直すときは、古い registry はもう無いかもしれないので触らず接続だけ忘れる
-    if (m_scene != scene) m_connectedReg = nullptr;
+    if (m_scene != scene) { m_connectedReg = nullptr; m_connectedScene = nullptr; }
     else                  DisconnectRegistrySignals();
     m_scene     = scene;
     m_input     = input;
@@ -2754,6 +2768,7 @@ void ScriptEngine::RegisterEventsBinding()
     lua.set("__owner", [this]() -> sol::optional<std::uint32_t> {
         if (m_currentOwner == entt::null) return sol::nullopt;
         m_ownerUsed = true;
+        OwnedFor(m_currentOwner);   // 購読が 0 件でも記録を作り、env を控える（LuaScript の差し替えで旧 env のタイマー・タスクも解除するため）
         return static_cast<std::uint32_t>(entt::to_integral(m_currentOwner));
     });
     // コルーチン / タイマーのコールバックを走らせる間だけ所有者を差し替える（戻り値は直前の所有者。nil = なし）
@@ -2816,7 +2831,9 @@ void ScriptEngine::RegisterEventsBinding()
             }
         });
         if (owner != entt::null && subId != 0)
-            m_ownedSubs[static_cast<std::uint32_t>(entt::to_integral(owner))].push_back(subId);
+        {
+            OwnedFor(owner).ids.push_back(subId);
+        }
         return subId;
     });
 
@@ -2827,7 +2844,7 @@ void ScriptEngine::RegisterEventsBinding()
         {
             auto it = m_ownedSubs.find(static_cast<std::uint32_t>(entt::to_integral(m_currentOwner)));
             if (it != m_ownedSubs.end())
-                it->second.erase(std::remove(it->second.begin(), it->second.end(), id), it->second.end());
+                it->second.ids.erase(std::remove(it->second.ids.begin(), it->second.ids.end(), id), it->second.ids.end());
         }
     });
 
@@ -3395,7 +3412,7 @@ function __time_tick(dt)
       if st == 2 then time._timers[id] = nil          -- 所有者が消えた
       elseif st == 0 then                              -- 1 = 所有コンポーネントが無効: 進めない
         t.left = t.left - dt
-        while t and t.left <= 0 do
+        while time._timers[id] == t and t.left <= 0 do   -- fn の中で所有者が消えて（取り除かれて）も回り続けない
           local prevOwner = __owner_swap(t.owner)
           local ok, err = pcall(t.fn)
           __owner_swap(prevOwner)
@@ -4246,9 +4263,11 @@ void ScriptEngine::LoadScript(const std::string& filePath)
     auto b = vfs::ReadAssetAbs(filePath);
     m_globalScriptPath = filePath;   // 実行時間の上限で止めたときにファイル名を出すため
     scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath);
-    auto result = b.empty()
-        ? m_lua->safe_script_file(filePath, sol::script_pass_on_error)
-        : m_lua->safe_script(std::string(b.begin(), b.end()), sol::script_pass_on_error,
+    std::string diskText;
+    const bool  fromDisk = b.empty() && ReadWholeFile(filePath, diskText);
+    auto result = (b.empty() && !fromDisk)
+        ? m_lua->safe_script_file(filePath, sol::script_pass_on_error)   // 読めない: 標準のエラー文にする
+        : m_lua->safe_script(fromDisk ? diskText : std::string(b.begin(), b.end()), sol::script_pass_on_error,
                              GameScriptChunkName(filePath));
     if (!result.valid())
     {
@@ -4360,6 +4379,9 @@ void ScriptEngine::CallOnUpdate(f32 dt)
         {
             bool tripped = false;
             {
+                // 所有者の復元は prelude の __owner_swap（Lua 側）だけに頼らない。
+                // 予算超過のフックエラーはコルーチンの途中で抜けるので、Lua 側の復元が走らず所有者が漏れる。
+                OwnerScope noOwner(m_currentOwner, entt::null);
                 const std::string tickLabel = "time / task（wait・time.after）";
                 scriptbudget::Guard budget(m_lua->lua_state(), &tickLabel);
                 auto r = tick(m_timeDt);
@@ -4372,6 +4394,7 @@ void ScriptEngine::CallOnUpdate(f32 dt)
             }
             if (tripped)
             {
+                m_currentOwner = entt::null;   // 中断された Lua が所有者を差し替えたまま抜けた分を確実に戻す
                 // 戻らないタスク / タイマーが毎フレーム期限まで居座らないよう、全部捨てる
                 m_lastError = "スクリプトが長時間戻らないため止めました: time / task（実行中のタスクとタイマーを全て止めました）";
                 Logger::Error("{}", m_lastError);
@@ -4416,8 +4439,10 @@ void ScriptEngine::AttachScriptToEntity(entt::entity e, const std::string& scrip
     LuaScript* existing = reg.try_get<LuaScript>(e);
     if (existing)
     {
-        ReleaseOwned(e, /*callOnDestroy=*/true);   // 差し替え前のスクリプトの購読・タイマー・タスクを解除
-        existing = reg.try_get<LuaScript>(e);      // OnDestroy の中でエンティティが消されていたら
+        CallOnDestroy(e);                          // 差し替え前のスクリプトの OnDestroy(self)
+        if (!reg.valid(e)) return;                 // OnDestroy の中でエンティティが消されていたら
+        ReleaseOwned(e);                           // 差し替え前のスクリプトの購読・タイマー・タスクを解除
+        existing = reg.try_get<LuaScript>(e);
         if (!existing) return;
         existing->scriptPath = scriptPath;
         existing->enabled    = true;
@@ -4609,8 +4634,9 @@ void ScriptEngine::ReloadScript(entt::entity e)
     auto& reg = m_scene->GetRegistry();
     if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) return;
     // 旧 self の OnDestroy を呼び、旧 env が張った購読・タイマー・タスクを解除する（二重にならないように）
-    ReleaseOwned(e, /*callOnDestroy=*/true);
+    CallOnDestroy(e);
     if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) return;   // OnDestroy の中で消された
+    ReleaseOwned(e);
     auto& ls = reg.get<LuaScript>(e);
     ls.env.reset();
     ls.self.reset();
@@ -4626,7 +4652,7 @@ void ScriptEngine::ReloadScript(entt::entity e)
 
 int ScriptEngine::ReloadChangedScripts()
 {
-    if (!m_scene) return 0;
+    if (!m_scene || !m_lua) return 0;
     namespace fs = std::filesystem;
     auto& reg  = m_scene->GetRegistry();
     auto  view = reg.view<LuaScript>();
@@ -4652,14 +4678,26 @@ int ScriptEngine::ReloadChangedScripts()
 
     // 2) 書き換わった .lua を使うエンティティを作り直す。
     //    ReloadScript が loadError を落とすので、エラーで死んでいたスクリプトも保存だけで復活する。
-    int n = 0;
+    //    ★view を回しながら ReloadScript を呼ばない（OnDestroy が scene:remove / spawn すると反復が壊れる）。
+    //    対象を先に写し、回すたびに生きているか引き直す。OnDestroy を 1 つの時間予算にまとめる。
+    std::vector<entt::entity> targets;
     for (auto e : view)
     {
         const auto& ls = view.get<LuaScript>(e);
         auto it = changed.find(ls.scriptPath);
         if (it == changed.end() || !it->second) continue;
-        ReloadScript(e);   // 実際の再構築は次の UpdateAttachedScripts
-        ++n;
+        targets.push_back(e);
+    }
+    int n = 0;
+    {
+        const std::string label = "OnDestroy（ホットリロード）";
+        scriptbudget::Guard budget(m_lua->lua_state(), &label);
+        for (auto e : targets)
+        {
+            if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) continue;
+            ReloadScript(e);   // 実際の再構築は次の UpdateAttachedScripts
+            ++n;
+        }
     }
     if (n > 0) Logger::Info("Lua ホットリロード: {} 個のコンポーネントを作り直します", n);
     return n;
@@ -4667,7 +4705,7 @@ int ScriptEngine::ReloadChangedScripts()
 
 int ScriptEngine::ReloadAllScripts(const std::string& onlyPath)
 {
-    if (!m_scene) return 0;
+    if (!m_scene || !m_lua) return 0;
     auto& reg = m_scene->GetRegistry();
 
     // ★mtime の基準も捨てる。ReloadChangedScripts は「初見は基準を作るだけ」なので、
@@ -4676,13 +4714,24 @@ int ScriptEngine::ReloadAllScripts(const std::string& onlyPath)
     if (onlyPath.empty()) m_scriptMtimes.clear();
     else                  m_scriptMtimes.erase(onlyPath);
 
-    int n = 0;
+    // ★view を回しながら ReloadScript を呼ばない（OnDestroy が scene:remove / spawn すると反復が壊れる）。先に写す。
+    std::vector<entt::entity> targets;
     for (auto [e, ls] : reg.view<LuaScript>().each())
     {
         if (ls.scriptPath.empty()) continue;
         if (!onlyPath.empty() && ls.scriptPath != onlyPath) continue;
-        ReloadScript(e);   // 実際の再構築は次の UpdateAttachedScripts
-        ++n;
+        targets.push_back(e);
+    }
+    int n = 0;
+    {
+        const std::string label = "OnDestroy（強制リロード）";
+        scriptbudget::Guard budget(m_lua->lua_state(), &label);
+        for (auto e : targets)
+        {
+            if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) continue;
+            ReloadScript(e);   // 実際の再構築は次の UpdateAttachedScripts
+            ++n;
+        }
     }
     if (n > 0) Logger::Info("Lua 強制リロード: {} 個のコンポーネントを作り直します", n);
     return n;
@@ -4743,6 +4792,7 @@ bool ScriptEngine::EvalLua(const std::string& code, std::string& resultStr, std:
         "return nil\n";
     // 無限ループで固まらないよう実行時間に上限を付ける（超えたらエラーで止める）
     const std::string budgetLabel = "eval_lua";
+    OwnerScope noOwner(m_currentOwner, entt::null);   // 評価で張った購読・タイマーは所有者なし。中断されても所有者を残さない
     scriptbudget::Guard budget(m_lua->lua_state(), &budgetLabel);
     sol::protected_function_result result = m_lua->safe_script(wrapped, sol::script_pass_on_error, "=eval_lua");
     if (!result.valid())
@@ -4841,72 +4891,130 @@ void ScriptEngine::ConnectRegistrySignals()
     if (!m_scene) return;
     entt::registry& reg = m_scene->GetRegistry();
     reg.on_destroy<LuaScript>().connect<&ScriptEngine::OnLuaScriptDestroyed>(this);
+    reg.on_update<LuaScript>().connect<&ScriptEngine::OnLuaScriptReplaced>(this);
     m_connectedReg = &reg;
+    // ユーザーの OnDestroy は on_destroy の中では走らせない。Scene::Remove の destroy 直前（まだ何も消えていない）で呼ぶ。
+    Scene* sc = m_scene;
+    sc->SetOnBeforeRemove([this, sc](entt::entity e) { if (m_scene == sc && m_connectedScene == sc) OnBeforeRemove(e); });
+    m_connectedScene = sc;
 }
 
 void ScriptEngine::DisconnectRegistrySignals()
 {
+    if (m_connectedScene) m_connectedScene->SetOnBeforeRemove(nullptr);
+    m_connectedScene = nullptr;
     if (!m_connectedReg) return;
     m_connectedReg->on_destroy<LuaScript>().disconnect<&ScriptEngine::OnLuaScriptDestroyed>(this);
+    m_connectedReg->on_update<LuaScript>().disconnect<&ScriptEngine::OnLuaScriptReplaced>(this);
     m_connectedReg = nullptr;
 }
 
-// LuaScript が消える（エンティティの削除 / DetachScriptFromEntity）直前に呼ばれる。
-// 削除の途中でも e の LuaScript はまだ読める。
+// LuaScript が消える（エンティティの削除 / DetachScriptFromEntity / registry の直接 destroy / Clear）直前に呼ばれる。
+// ★所有物の解除だけ。ユーザーの Lua（OnDestroy）はここで走らせない:
+//   破棄の途中（storage が動いている最中）に OnDestroy が scene:remove / spawn を呼ぶと再入して壊れるため。
+//   OnDestroy は OnBeforeRemove / ReloadScript / DestroyAllScripts など「何も消していない」入口で呼ぶ。
 void ScriptEngine::OnLuaScriptDestroyed(entt::registry& /*reg*/, entt::entity e)
 {
-    ReleaseOwned(e, /*callOnDestroy=*/true);
+    ReleaseOwned(e);
 }
 
-void ScriptEngine::ReleaseOwned(entt::entity e, bool callOnDestroy)
+// Play 中の Undo などで LuaScript が丸ごと差し替わった（emplace_or_replace）とき、旧 env の所有物が残らないようにする。
+// patch（Inspector の値編集など）では env が変わらないので何もしない。OnDestroy は呼ばない（旧インスタンスは既に無い）。
+void ScriptEngine::OnLuaScriptReplaced(entt::registry& reg, entt::entity e)
+{
+    auto it = m_ownedSubs.find(static_cast<std::uint32_t>(entt::to_integral(e)));
+    if (it == m_ownedSubs.end() || !it->second.env) return;
+    const auto* ls = reg.try_get<LuaScript>(e);
+    const void* cur = ls ? ls->env.get() : nullptr;
+    if (it->second.env != cur) ReleaseOwned(e);
+}
+
+void ScriptEngine::StampOwnerEnv(entt::entity e)
+{
+    if (!m_scene) return;
+    auto& reg = m_scene->GetRegistry();
+    if (!reg.valid(e)) return;
+    auto it = m_ownedSubs.find(static_cast<std::uint32_t>(entt::to_integral(e)));
+    if (it == m_ownedSubs.end() || it->second.env) return;
+    if (const auto* ls = reg.try_get<LuaScript>(e)) it->second.env = ls->env.get();
+}
+
+ScriptEngine::OwnedSubs& ScriptEngine::OwnedFor(entt::entity owner)
+{
+    auto& os = m_ownedSubs[static_cast<std::uint32_t>(entt::to_integral(owner))];
+    if (!os.env && m_scene)
+    {
+        auto& reg = m_scene->GetRegistry();
+        if (reg.valid(owner))
+            if (const auto* ls = reg.try_get<LuaScript>(owner)) os.env = ls->env.get();   // 初期化の途中は null（StampOwnerEnv が埋める）
+    }
+    return os;
+}
+
+void ScriptEngine::OnBeforeRemove(entt::entity e)
+{
+    CallOnDestroy(e);
+}
+
+void ScriptEngine::CallOnDestroy(entt::entity e)
 {
     if (!m_lua || !m_scene) return;   // Shutdown 済み（lua_State が無い）
+    auto& reg = m_scene->GetRegistry();
+    if (!reg.valid(e)) return;
     if (std::find(m_destroyStack.begin(), m_destroyStack.end(), e) != m_destroyStack.end()) return;   // OnDestroy の再入
 
-    auto& reg = m_scene->GetRegistry();
+    // env / self を持っているスクリプトだけ（OnStart まで行った・行きかけたもの）
+    auto* ls = reg.try_get<LuaScript>(e);
+    if (!ls) return;
+    auto* env  = static_cast<sol::environment*>(ls->env.get());
+    auto* self = static_cast<sol::table*>(ls->self.get());
+    if (!env || !self) return;
+    sol::object fnObj = env->raw_get<sol::object>("OnDestroy");   // raw_get: game.lua のグローバルを拾わない
+    if (fnObj.get_type() != sol::type::function) return;
 
-    // 1) OnDestroy(self)。env / self を持っているスクリプトだけ（OnStart まで行った・行きかけたもの）
-    if (callOnDestroy && reg.valid(e))
+    // OnDestroy の中で scene:remove(自分) されると LuaScript ごと消えるので、ls / env には触らず値で持つ
+    sol::protected_function fn = fnObj;
+    sol::table selfCopy = *self;
+    const std::string label = ls->scriptPath;
+
+    m_destroyStack.push_back(e);
     {
-        if (auto* ls = reg.try_get<LuaScript>(e))
+        OwnerScope scope(m_currentOwner, entt::null);   // OnDestroy で張ったものは所有しない（消えるので）
+        scriptbudget::Guard budget(m_lua->lua_state(), &label);
+        auto r = fn(selfCopy);
+        if (!r.valid())
         {
-            auto* env  = static_cast<sol::environment*>(ls->env.get());
-            auto* self = static_cast<sol::table*>(ls->self.get());
-            if (env && self)
-            {
-                sol::object fnObj = env->raw_get<sol::object>("OnDestroy");   // raw_get: game.lua のグローバルを拾わない
-                if (fnObj.get_type() == sol::type::function)
-                {
-                    sol::protected_function fn = fnObj;
-                    m_destroyStack.push_back(e);
-                    {
-                        OwnerScope scope(m_currentOwner, entt::null);   // OnDestroy で張ったものは所有しない（消えるので）
-                        scriptbudget::Guard budget(m_lua->lua_state(), &ls->scriptPath);
-                        auto r = fn(*self);
-                        if (!r.valid())
-                        {
-                            sol::error err = r;
-                            Logger::Error("Luaエラー（OnDestroy, entity={}）: {}",
-                                          static_cast<u32>(e), luasandbox::DescribeError(err.what()));
-                        }
-                    }
-                    m_destroyStack.pop_back();
-                }
-            }
+            sol::error err = r;
+            Logger::Error("Luaエラー（OnDestroy, entity={}）: {}",
+                          static_cast<u32>(e), luasandbox::DescribeError(err.what()));
         }
     }
+    auto pos = std::find(m_destroyStack.rbegin(), m_destroyStack.rend(), e);
+    if (pos != m_destroyStack.rend()) m_destroyStack.erase(std::next(pos).base());
 
-    // 2) 購読
+    // 同じインスタンスに 2 回目を呼ばない（一括呼び出しの途中で、先に呼んだ別コンポーネントの OnDestroy が
+    // このエンティティを scene:remove すると、Remove のフックから再び来る）。env はこの後すぐ捨てられるので、関数だけ外す。
+    if (reg.valid(e))
+        if (auto* ls2 = reg.try_get<LuaScript>(e))
+            if (auto* env2 = static_cast<sol::environment*>(ls2->env.get()))
+                env2->raw_set("OnDestroy", sol::lua_nil);
+}
+
+void ScriptEngine::ReleaseOwned(entt::entity e)
+{
+    if (!m_lua || !m_scene) return;   // Shutdown 済み（lua_State が無い）
+
+    // 1) 購読
     const std::uint32_t ownerId = static_cast<std::uint32_t>(entt::to_integral(e));
     auto it = m_ownedSubs.find(ownerId);
     if (it != m_ownedSubs.end())
     {
         if (m_eventBus)
-            for (std::uint32_t id : it->second) m_eventBus->Off(id);
+            for (std::uint32_t id : it->second.ids) m_eventBus->Off(id);
         m_ownedSubs.erase(it);
     }
 
-    // 3) タイマー・タスク（Lua 側）
+    // 2) タイマー・タスク（Lua 側。内部関数だけでユーザーのコードは走らない）
     if (m_ownerUsed)
     {
         sol::protected_function cancel = (*m_lua)["__owner_cancel"];
@@ -4994,6 +5102,7 @@ void ScriptEngine::OnPlayStart()
         const auto& schema = GetPropertySchema(ls.scriptPath);
         OwnerScope scope(m_currentOwner, e);   // OnStart で張る購読・タイマー・タスクはこのコンポーネントのもの
         InitializeLuaScriptInstance(*m_lua, reg, e, ls, m_assetsDir, m_lastError, &schema);
+        StampOwnerEnv(e);   // 初期化中に張った分へ env を控える（LuaScript の差し替えの検出用）
     }
     Logger::Info("ScriptEngine: OnPlayStart done");
 }
@@ -5005,20 +5114,24 @@ void ScriptEngine::CloseAllUdpSockets()
     m_udpSockets.clear();
 }
 
-void ScriptEngine::OnPlayStop()
+void ScriptEngine::DestroyAllScripts()
 {
-    auto& reg = m_scene->GetRegistry();
-    // 進行中の AnimShaderParam を捨てる。残したまま Play を止めると、シーンを作り直した
-    // 直後に途中の値が書かれて「止めた瞬間の絵が焼き付く」。
-    m_shaderTweens.Clear();
-    auto view = reg.view<LuaScript>();
+    if (!m_scene) return;
+    auto& reg  = m_scene->GetRegistry();
+    auto  view = reg.view<LuaScript>();
     // OnDestroy(self) を呼び、購読・タイマー・タスクを解除してから env / self を捨てる。
-    // （OnDestroy の中でエンティティが消えて反復が崩れないよう、先に写す）
+    // OnDestroy の中で scene:remove / spawn されても反復が崩れないよう、先に写して、回すたびに引き直す。
+    std::vector<entt::entity> es(view.begin(), view.end());
+    if (m_lua)
     {
-        std::vector<entt::entity> es(view.begin(), view.end());
-        for (auto e : es) ReleaseOwned(e, /*callOnDestroy=*/true);
+        // 全体で 1 つの時間予算（3 秒 × 本数にならない。入れ子の Guard は外側の期限を共有する）
+        const std::string label = "OnDestroy（一括）";
+        scriptbudget::Guard budget(m_lua->lua_state(), &label);
+        for (auto e : es) CallOnDestroy(e);
     }
-    for (auto e : view)
+    for (auto e : es)
+        if (reg.valid(e) && reg.all_of<LuaScript>(e)) ReleaseOwned(e);
+    for (auto e : view)   // OnDestroy の中で増えたコンポーネントも含めて env を捨てる
     {
         auto& ls = view.get<LuaScript>(e);
         ls.env.reset();
@@ -5027,6 +5140,16 @@ void ScriptEngine::OnPlayStop()
         // loadError は残して Inspector に見せる
     }
     m_ownedSubs.clear();
+}
+
+void ScriptEngine::OnPlayStop()
+{
+    auto& reg = m_scene->GetRegistry();
+    // 進行中の AnimShaderParam を捨てる。残したまま Play を止めると、シーンを作り直した
+    // 直後に途中の値が書かれて「止めた瞬間の絵が焼き付く」。
+    m_shaderTweens.Clear();
+    (void)reg;
+    DestroyAllScripts();   // 全コンポーネントの OnDestroy → 所有物の解除 → env / self を捨てる
     // Play 中に登録された Lua ハンドラ（sol::function を保持）を EventBus から除去する。
     // Lua state がここで無効化されるため、残留ハンドラが後続 Flush/Emit で呼ばれると UAF になる。
     // Application::EnterEditorMode でも Clear を呼ぶが、OnPlayStop 経路を一本化して確実に除去する。
@@ -5075,8 +5198,11 @@ void ScriptEngine::UpdateAttachedScripts(f32 dt)
         if (!ls.env || !ls.started)
         {
             const auto& schema = GetPropertySchema(ls.scriptPath);
-            if (!InitializeLuaScriptInstance(*m_lua, reg, e, ls, m_assetsDir, m_lastError, &schema))
-                continue;
+            const bool initOk = InitializeLuaScriptInstance(*m_lua, reg, e, ls, m_assetsDir, m_lastError, &schema);
+            // OnStart の中で scene:remove(self) されると ls は無効（reg 側で引き直す）
+            if (reg.valid(e) && reg.all_of<LuaScript>(e)) StampOwnerEnv(e);
+            if (!initOk) continue;
+            if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) continue;
         }
 
         auto* env  = static_cast<sol::environment*>(ls.env.get());

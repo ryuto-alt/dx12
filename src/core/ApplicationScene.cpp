@@ -642,6 +642,11 @@ void Application::DoRuntimeSceneLoad(const std::string& rel, ID3D12GraphicsComma
         return;
     }
 
+    // ★シーンを Clear する前に、全コンポーネントの OnDestroy(self) と所有物の解除を済ませる（OnPlayStop 相当）。
+    //   Clear（registry.clear）の最中にユーザーの Lua を走らせない（破棄の途中で scene:remove / spawn が再入するため）。
+    //   物理・シーンがまだ生きているこの時点なら、OnDestroy の中で普通の API が使える。
+    if (m_scriptEngine) m_scriptEngine->DestroyAllScripts();
+
     // 物理リセット
     m_physicsSystem->UnregisterAllBodies(m_scene->GetRegistry());
     m_physicsSystem->UnregisterAllCharacters(m_scene->GetRegistry());

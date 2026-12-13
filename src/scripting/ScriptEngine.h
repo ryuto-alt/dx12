@@ -134,6 +134,11 @@ public:
     // 「Play を押し直したら初期状態」にするために Play 開始時だけ Application が消す。
     void ClearBlackboard();
     void OnPlayStop();                    // 全 env 破棄、started リセット
+    // 全コンポーネントの OnDestroy(self)（1 つの時間予算の中で）→ 所有物の解除 → env / self の破棄。
+    // OnPlayStop と、ランタイムのシーン切替（シーンを Clear する前。Clear の最中に Lua を走らせない）が使う。
+    void DestroyAllScripts();
+    // 「いま走っている Lua の所有者」（テスト用の覗き窓。Lua を呼んでいない間は常に entt::null のはず）
+    entt::entity DebugCurrentOwner() const { return m_currentOwner; }
     void UpdateAttachedScripts(f32 dt);   // 毎フレーム OnUpdate
     void UpdateTriggers(f32 dt);          // 毎フレーム Trigger（イベント）評価（Play 中）
     // Inspector Reload ボタン用。旧 self の所有物（購読・タイマー・タスク）を解除し、OnDestroy(self) があれば先に呼ぶ。
@@ -302,14 +307,33 @@ private:
     // 購読 id は ECS（LuaScript）ではなくここで持つ（シーン保存・lua_State の破棄順に触れないため）。
     entt::entity m_currentOwner = entt::null;
     bool         m_ownerUsed    = false;   // 所有者つきの何かを作った（Lua 側の解除を呼ぶ必要がある）。BeginPlay で戻す
-    std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> m_ownedSubs;   // 所有者(entt の整数) → EventBus の購読 id
+    // 所有者(entt の整数) → EventBus の購読 id。env は購読を張ったときの LuaScript::env（Play 中の Undo 等で
+    // LuaScript が丸ごと差し替わったとき、旧 env の購読を見分けて解除するため。null = まだ env が確定していない）。
+    struct OwnedSubs
+    {
+        const void*                env = nullptr;
+        std::vector<std::uint32_t> ids;
+    };
+    std::unordered_map<std::uint32_t, OwnedSubs> m_ownedSubs;
     std::vector<entt::entity> m_destroyStack;   // OnDestroy の再入防止（OnDestroy の中で自分を scene:remove しても 1 回だけ）
-    entt::registry* m_connectedReg = nullptr;   // on_destroy<LuaScript> を接続した registry
+    entt::registry* m_connectedReg   = nullptr;   // on_destroy / on_update<LuaScript> を接続した registry
+    Scene*          m_connectedScene = nullptr;   // OnBeforeRemove フックを張った Scene
     void ConnectRegistrySignals();
     void DisconnectRegistrySignals();
-    void OnLuaScriptDestroyed(entt::registry& reg, entt::entity e);   // on_destroy<LuaScript> のハンドラ
-    // e の所有物（購読・タイマー・タスク）を解除する。callOnDestroy なら、先に OnDestroy(self) を呼ぶ。
-    void ReleaseOwned(entt::entity e, bool callOnDestroy);
+    // on_destroy<LuaScript>: 所有物の解除だけ。★ユーザーの Lua（OnDestroy）はここでは走らせない（破棄の途中で再入するため）
+    void OnLuaScriptDestroyed(entt::registry& reg, entt::entity e);
+    // on_update<LuaScript>: LuaScript が丸ごと差し替わって env が変わっていたら、旧 env の所有物を解除する（OnDestroy は呼ばない）
+    void OnLuaScriptReplaced(entt::registry& reg, entt::entity e);
+    // Scene::Remove の destroy 直前。ここで OnDestroy(self) を呼ぶ。
+    void OnBeforeRemove(entt::entity e);
+    // e の OnDestroy(self) を呼ぶ（env / self を持つスクリプトだけ。再入は 1 回に抑える。エラーはログのみ）
+    void CallOnDestroy(entt::entity e);
+    // e の所有物（購読・タイマー・タスク）を解除する。ユーザーの Lua は走らない。
+    void ReleaseOwned(entt::entity e);
+    // 所有者 owner の記録（無ければ作る。env を控える）
+    OwnedSubs& OwnedFor(entt::entity owner);
+    // 初期化が済んだ e の所有物へ env を記録する（OnStart 中に張った分は env 未確定で積まれるため）
+    void StampOwnerEnv(entt::entity e);
 
     // ★m_lua より前に宣言する（lua_State の破棄は、解放を数えるアロケーターより先に済ませる）
     std::unique_ptr<luasandbox::MemoryLimit> m_luaMem;

@@ -445,7 +445,14 @@ void Scene::Remove(Entity entity)
         {
             Logger::Info("Removed entity '{}'", entity.GetComponent<NameTag>().name);
         }
-        m_registry.destroy(entity.GetHandle());
+        const entt::entity h = entity.GetHandle();
+        if (m_onBeforeRemove)
+        {
+            m_onBeforeRemove(h);
+            // フック（OnDestroy）の中で自分が scene:remove されていたら、もう無い
+            if (!m_registry.valid(h)) return;
+        }
+        m_registry.destroy(h);
     }
 }
 

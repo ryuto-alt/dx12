@@ -6,6 +6,7 @@
     { "name": "AssetBrowserLogicTests", "reason": "ファイル監視の再走査を sleep と待ち時間で確かめる(-j10 で 2 件が赤になった)" },
     { "name": "HardwareSystemTests", "reason": "sleep と待ち時間に頼る" },
     { "name": "ScriptUdpTests", "reason": "UDP の待ち時間に頼る" },
+    { "name": "LuaSandboxTests", "reason": "実時間で判定する: 実行時間の上限（ウォッチドッグの監視間隔 50ms・中断までの時間）と、新しいコルーチンが ms < 150 で終わること、Guard ありなしの速度比 +15%。並列の負荷でスケジューラが止まると偽の赤になる（ScriptEngine は含まないので実装の不具合ではない）。判定は緩めず直列で流す" },
     { "name": "EnetLoopbackTests", "reason": "ループバック通信の待ち時間に頼る" },
     { "name": "NodeGraphTests", "reason": "索引の再構築が 5ms 未満" },
     { "name": "MatGraphEditorImGuiTests", "reason": "見本の描画 CPU が 6ms 未満" },

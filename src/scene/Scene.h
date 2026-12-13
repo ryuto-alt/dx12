@@ -160,6 +160,12 @@ public:
     void RebuildSculptMesh(entt::entity e, ID3D12GraphicsCommandList* cmd = nullptr);
 
     void Remove(Entity entity);
+    // Remove が destroy する「直前」に呼ばれるフック（ScriptEngine が OnDestroy(self) を呼ぶ安全な入口）。
+    // registry の on_destroy シグナルの中でユーザーの Lua を走らせると、破棄の途中で scene:remove / spawn が
+    // 再入して storage が壊れるので、ユーザーのコードはここ（まだ何も消していない時点）で走らせる。
+    // フックの中でエンティティが消えた（自分を scene:remove した等）場合、Remove は二重に destroy しない。
+    // registry を直接 destroy する経路・Clear はこのフックを通らない。
+    void SetOnBeforeRemove(std::function<void(entt::entity)> fn) { m_onBeforeRemove = std::move(fn); }
     void Clear();
     void Update(f32 dt);
 
@@ -330,6 +336,7 @@ private:
 
     entt::registry m_registry;
     std::vector<std::unique_ptr<Mesh>> m_ownedMeshes;
+    std::function<void(entt::entity)> m_onBeforeRemove;   // Remove の destroy 直前（SetOnBeforeRemove）
     std::unordered_map<uint64_t, Mesh*> m_glowMeshCache;
     PostProcessSettings m_postSettings;
     SkyboxSettings      m_skybox;
