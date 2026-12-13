@@ -16,9 +16,20 @@
 namespace dx12e
 {
 
-bool ToolDocSession::Dirty(const std::string& snapshot) const
+bool ToolDocSession::DirtyThisFrame(const std::function<std::string()>& snapshot)
 {
-    return tooldoc::IsDirty(m_baseline, snapshot);
+    return m_dirtyCache.Get(ImGui::GetFrameCount(), [&] { return tooldoc::IsDirty(m_baseline, snapshot()); });
+}
+
+bool ToolDocSession::DirtyNow(const std::function<std::string()>& snapshot) const
+{
+    if (!m_init) return false;
+    return tooldoc::IsDirty(m_baseline, snapshot());
+}
+
+std::string ToolDocSession::FileLabel() const
+{
+    return m_path.empty() ? std::string("未保存の新規") : std::filesystem::path(m_path).filename().string();
 }
 
 void ToolDocSession::SaveNow(EditorContext& ctx, const std::string& fullPath)

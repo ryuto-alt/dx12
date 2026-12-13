@@ -10,6 +10,8 @@
 //   ・削除の確認 → ごみ箱 → 結果を見てから通知
 //
 // 使い方: 窓の ImGui::Begin ... End の間で RenderModals() を毎フレーム呼ぶ（モーダルを描く）。
+#include "editor/ToolDocLogic.h"
+
 #include <functional>
 #include <string>
 
@@ -30,10 +32,19 @@ public:
     const std::string& Path() const { return m_path; }
     bool HasPath() const { return !m_path.empty(); }
     // 新規作成・読み込み・保存の直後に呼ぶ。snapshot はその時点の中身を直列化した文字列。
-    void Reset(const std::string& path, const std::string& snapshot) { m_path = path; m_baseline = snapshot; m_init = true; }
+    void Reset(const std::string& path, const std::string& snapshot)
+    {
+        m_path = path; m_baseline = snapshot; m_init = true; m_dirtyCache.Invalidate();
+    }
     // Reset をまだ一度も呼んでいないか。窓を初めて描く前に、初期状態を基準にするために使う。
     bool Initialized() const { return m_init; }
-    bool Dirty(const std::string& snapshot) const;
+    // 未保存か。窓の描画中に何度呼んでもよい（1 フレームに 1 回しか直列化しない）。snapshot は今の中身を直列化する関数。
+    bool DirtyThisFrame(const std::function<std::string()>& snapshot);
+    // 未保存か（キャッシュしない）。終了・プロジェクトの切り替えの確認など、窓が描かれていないときに 1 回だけ呼ぶ用。
+    // まだ一度も基準を決めていない（窓を一度も描いていない）なら、触られていないので false。
+    bool DirtyNow(const std::function<std::string()>& snapshot) const;
+    // 確認モーダルに出す「どのファイルか」。開いているファイル名、無ければ「未保存の新規」。
+    std::string FileLabel() const;
     // 開いているファイルを外す（削除した後など）。中身はそのまま。
     void ClearPath() { m_path.clear(); }
 
@@ -66,6 +77,7 @@ private:
     std::string m_path;
     std::string m_baseline;
     bool        m_init = false;
+    tooldoc::DirtyCache m_dirtyCache;
 
     Kind       m_kind = Kind::None;
     bool        m_openRequested = false;

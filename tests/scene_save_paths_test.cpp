@@ -160,6 +160,26 @@ void TestToolDoc(const fs::path& root)
 
     CHECK(!tooldoc::IsDirty("x", "x"));
     CHECK(tooldoc::IsDirty("x", "y"));
+
+    // 未保存かの判定は、同じフレームの間は 1 回しか計算しない（毎フレーム何度も直列化しない）
+    {
+        tooldoc::DirtyCache cache;
+        int calls = 0;
+        auto compute = [&] { ++calls; return true; };
+        CHECK(cache.Get(10, compute));
+        CHECK(cache.Get(10, compute));
+        CHECK(cache.Get(10, compute));
+        CHECK(calls == 1);                       // 同じフレームでは 1 回だけ
+        auto computeFalse = [&] { ++calls; return false; };
+        CHECK(cache.Get(10, computeFalse));      // 同じフレームでは前の結果を返す
+        CHECK(calls == 1);
+        CHECK(!cache.Get(11, computeFalse));     // フレームが進めば計算し直す
+        CHECK(calls == 2);
+        cache.Invalidate();                      // 保存・読み込みで基準が変わったら捨てる
+        CHECK(cache.Get(11, compute));
+        CHECK(calls == 3);
+        CHECK(cache.computeCount == 3);
+    }
 }
 
 // 既存のファイルがあるフォルダへ CreateDefaultStructure を呼んでも、シーン・スクリプトを上書きしない（Project 窓の新規作成の二重防御）。

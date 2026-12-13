@@ -117,6 +117,35 @@ bool SpriteSheetEditorPanel::SaveAsset(const std::string& path, UiAnimRuntime* r
     return true;
 }
 
+std::string SpriteSheetEditorPanel::UnsavedLabel() const
+{
+    if (!m_doc.DirtyNow([this] { return Snapshot(); })) return {};
+    return "スプライトシート（" + m_doc.FileLabel() + "）";
+}
+
+bool SpriteSheetEditorPanel::SaveForClose(std::string* why)
+{
+    if (!m_doc.HasPath())
+    {
+        if (why) *why = "スプライトシートは、先に名前を付けて保存してください";
+        return false;
+    }
+    if (!SaveAsset(m_doc.Path(), nullptr))
+    {
+        if (why) *why = "スプライトシートを保存できませんでした: " + m_doc.FileLabel();
+        return false;
+    }
+    return true;
+}
+
+void SpriteSheetEditorPanel::OnProjectChanged(bool discardContent)
+{
+    m_assetNames.clear();
+    m_assetListLoaded = false;   // 次に描くとき、新しいプロジェクトの一覧を読み直す
+    if (discardContent || !m_doc.DirtyNow([this] { return Snapshot(); })) NewAsset();
+    else m_doc.ClearPath();      // 未保存の編集は残す。前のプロジェクトのファイルへ書かないよう、パスだけ外す
+}
+
 // ---------------------------------------------------------------------------
 // ウィンドウ本体
 // ---------------------------------------------------------------------------
@@ -132,7 +161,7 @@ void SpriteSheetEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ct
         ctx.pendingOpenSpriteSheetPath.clear();
         ctx.showSpriteSheetEditor = true;
         // 未保存の変更があれば、読み込む前に確認する（窓が開いたあとの RenderModals が出す）
-        m_doc.RequestDiscardThen(m_doc.Dirty(Snapshot()), [this, path, &ctx] {
+        m_doc.RequestDiscardThen(m_doc.DirtyThisFrame([this] { return Snapshot(); }), [this, path, &ctx] {
             if (!LoadAsset(path)) ctx.Notify(ui::ToastKind::Error, "読み込めませんでした: " + path);
         });
     }
@@ -140,7 +169,7 @@ void SpriteSheetEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ct
     if (!m_assetListLoaded) RefreshAssetList(assetsDir);
 
     ImGui::SetNextWindowSize(ui::Px(1080.0f, 640.0f), ImGuiCond_FirstUseEver);
-    const bool dirty = m_doc.Dirty(Snapshot());
+    const bool dirty = m_doc.DirtyThisFrame([this] { return Snapshot(); });
     const std::string winTitle = std::string(dirty ? "スプライトシート *" : "スプライトシート") + "###SpriteSheetEditorPanelFloating";
     if (!ImGui::Begin(winTitle.c_str(), &ctx.showSpriteSheetEditor, ImGuiWindowFlags_NoDocking))
     {
@@ -179,7 +208,7 @@ void SpriteSheetEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ct
 void SpriteSheetEditorPanel::DrawToolbar(EditorContext& ctx, const std::string& assetsDir,
                                          UiAnimRuntime* runtime)
 {
-    const bool dirty = m_doc.Dirty(Snapshot());
+    const bool dirty = m_doc.DirtyThisFrame([this] { return Snapshot(); });
     // 「新規」「開く」は、未保存の変更があれば確認してから（共通部品 ToolDocSession）。
     if (ImGui::Button("＋ 新規"))
         m_doc.RequestDiscardThen(dirty, [this] { NewAsset(); });

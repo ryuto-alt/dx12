@@ -268,6 +268,35 @@ bool VfxEditorPanel::SaveAsset(const std::string& path)
     return ok;
 }
 
+std::string VfxEditorPanel::UnsavedLabel() const
+{
+    if (!m_doc.DirtyNow([this] { return Snapshot(); })) return {};
+    return "パーティクルエディタ（" + m_doc.FileLabel() + "）";
+}
+
+bool VfxEditorPanel::SaveForClose(std::string* why)
+{
+    if (!m_doc.HasPath())
+    {
+        if (why) *why = "パーティクルエディタは、先に名前を付けて保存してください";
+        return false;
+    }
+    if (!SaveAsset(m_doc.Path()))
+    {
+        if (why) *why = "パーティクルを保存できませんでした: " + m_doc.FileLabel();
+        return false;
+    }
+    return true;
+}
+
+void VfxEditorPanel::OnProjectChanged(bool discardContent)
+{
+    m_assetNames.clear();
+    m_assetListLoaded = false;   // 次に描くとき、新しいプロジェクトの一覧を読み直す
+    if (discardContent || !m_doc.DirtyNow([this] { return Snapshot(); })) NewAsset();
+    else m_doc.ClearPath();      // 未保存の編集は残す。前のプロジェクトのファイルへ書かないよう、パスだけ外す
+}
+
 void VfxEditorPanel::RequestApply(entt::registry& reg, EditorContext& ctx, bool asNewLayer)
 {
     const entt::entity e = ctx.selectedEntity;
@@ -508,7 +537,7 @@ void VfxEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const
     if (!ctx.showVfxEditor) return;
     if (!m_doc.Initialized()) m_doc.Reset(m_doc.Path(), Snapshot());   // 初期状態を「未保存でない」基準にする
     if (!m_assetListLoaded) RefreshAssetList(assetsDir);
-    const bool dirty = m_doc.Dirty(Snapshot());
+    const bool dirty = m_doc.DirtyThisFrame([this] { return Snapshot(); });
 
     // ID を専用にして過去バージョン(旧: 右下タブに強制ドックしていた時代)の imgui.ini 保存状態
     // （小さくドックされた Pos/Size/DockId）を引き継がないようにする。タイトル表示は "###" の前だけ。

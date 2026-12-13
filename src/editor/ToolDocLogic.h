@@ -134,4 +134,27 @@ inline bool NeedsOverwriteConfirm(bool targetExists, const std::string& target, 
 // 未保存の変更があるか。baseline は最後に保存 / 読み込みしたときの中身、now は今の中身（どちらも直列化した文字列）。
 inline bool IsDirty(const std::string& baseline, const std::string& now) { return baseline != now; }
 
+// 「未保存か」の判定結果を、同じフレームの間は使い回す入れ物。
+// 判定は中身の直列化（JSON 組み立て + 文字列比較）で重いので、窓が毎フレーム何度も呼んでも 1 フレームに 1 回だけ計算する。
+// frame は呼び出し側が持つ単調なフレーム番号（ImGui::GetFrameCount()）。保存・読み込みで基準が変わったら Invalidate する。
+struct DirtyCache
+{
+    int  frame = -1000000;
+    bool value = false;
+    int  computeCount = 0;   // 計算した回数（テスト用）
+
+    template <class Compute>
+    bool Get(int currentFrame, Compute&& compute)
+    {
+        if (frame != currentFrame)
+        {
+            value = compute();
+            frame = currentFrame;
+            ++computeCount;
+        }
+        return value;
+    }
+    void Invalidate() { frame = -1000000; }
+};
+
 } // namespace dx12e::tooldoc

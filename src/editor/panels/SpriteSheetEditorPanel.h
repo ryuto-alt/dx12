@@ -36,6 +36,11 @@ public:
                       ResourceManager* resources, DescriptorHeap* srvHeap,
                       ID3D12GraphicsCommandList* cmdList, UiAnimRuntime* runtime);
 
+    // ---- 終了・プロジェクトを閉じる / 切り替えるときの確認用（窓が閉じていても呼べる）----
+    std::string UnsavedLabel() const;               // 未保存なら「スプライトシート（ファイル名）」、無ければ空
+    bool SaveForClose(std::string* why);            // 開いているファイルへ上書き保存。ファイルが無い / 失敗なら false
+    void OnProjectChanged(bool discardContent);     // プロジェクト切り替え後。意味は VfxEditorPanel と同じ
+
 private:
     void RefreshAssetList(const std::string& assetsDir);
     void NewAsset();

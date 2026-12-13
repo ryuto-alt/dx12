@@ -49,6 +49,15 @@ public:
     void RenderWindow(entt::registry& reg, EditorContext& ctx, const std::string& assetsDir,
                       Scene* scene);
 
+    // ---- 終了・プロジェクトを閉じる / 切り替えるときの確認用（窓が閉じていても呼べる）----
+    // 未保存の編集があれば「パーティクルエディタ（ファイル名）」、無ければ空。
+    std::string UnsavedLabel() const;
+    // 開いているファイルへ上書き保存する。ファイルが無い（未保存の新規）か、書けなければ false（理由を why へ）。
+    bool SaveForClose(std::string* why);
+    // プロジェクトが切り替わった後に呼ぶ。discardContent=true は中身も捨てて初期状態へ（前のプロジェクトのパスを持たない）。
+    // false は未保存の編集を残し、前のプロジェクトを指すパスだけ外す（MCP の open_project など、人が選んでいない切り替え）。
+    void OnProjectChanged(bool discardContent);
+
 private:
     void RefreshAssetList(const std::string& assetsDir);
     void NewAsset();

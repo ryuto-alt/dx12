@@ -165,6 +165,40 @@ bool AnimationEditorPanel::SaveAsset(const std::string& path, UiAnimRuntime* run
     return true;
 }
 
+std::string AnimationEditorPanel::UnsavedLabel() const
+{
+    if (!m_doc.DirtyNow([this] { return Snapshot(); })) return {};
+    return "UI アニメ（" + m_doc.FileLabel() + "）";
+}
+
+bool AnimationEditorPanel::SaveForClose(std::string* why)
+{
+    if (!m_doc.HasPath())
+    {
+        if (why) *why = "UI アニメは、先に名前を付けて保存してください";
+        return false;
+    }
+    m_clip.name = m_nameBuf;
+    if (!SaveAsset(m_doc.Path(), nullptr))
+    {
+        if (why) *why = "UI アニメを保存できませんでした: " + m_doc.FileLabel();
+        return false;
+    }
+    return true;
+}
+
+void AnimationEditorPanel::OnProjectChanged(bool discardContent)
+{
+    // スクラブで壊した値の退避は、前のシーンのエンティティを指している。シーンごと替わるので戻さずに捨てる。
+    m_snapshot.clear();
+    m_snapshotValid = false;
+    m_root = entt::null;
+    m_assetNames.clear();
+    m_assetListLoaded = false;   // 次に描くとき、新しいプロジェクトの一覧を読み直す
+    if (discardContent || !m_doc.DirtyNow([this] { return Snapshot(); })) NewAsset();
+    else m_doc.ClearPath();      // 未保存の編集は残す。前のプロジェクトのファイルへ書かないよう、パスだけ外す
+}
+
 // ---------------------------------------------------------------------------
 // Undo / Redo（クリップ丸ごとのスナップショット）
 // ---------------------------------------------------------------------------
@@ -297,7 +331,7 @@ void AnimationEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx,
         const std::string path = ctx.pendingOpenUiAnimPath;
         ctx.pendingOpenUiAnimPath.clear();
         ctx.showAnimEditor = true;
-        m_doc.RequestDiscardThen(m_doc.Dirty(Snapshot()), [this, path, &ctx] {
+        m_doc.RequestDiscardThen(m_doc.DirtyThisFrame([this] { return Snapshot(); }), [this, path, &ctx] {
             if (!LoadAsset(path)) ctx.Notify(ui::ToastKind::Error, "読み込めませんでした: " + path);
         });
     }
@@ -311,7 +345,7 @@ void AnimationEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx,
     if (m_clip.tracks.empty() && m_clip.name.empty()) NewAsset();
 
     ImGui::SetNextWindowSize(ui::Px(1100.0f, 560.0f), ImGuiCond_FirstUseEver);
-    const bool dirty = m_doc.Dirty(Snapshot());
+    const bool dirty = m_doc.DirtyThisFrame([this] { return Snapshot(); });
     const std::string winTitle = std::string(dirty ? "UIアニメーション *" : "UIアニメーション") + "###AnimationEditorPanelFloating";
     if (!ImGui::Begin(winTitle.c_str(), &ctx.showAnimEditor, ImGuiWindowFlags_NoDocking))
     {
@@ -388,7 +422,7 @@ void AnimationEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx,
 void AnimationEditorPanel::DrawToolbar(entt::registry& reg, EditorContext& ctx,
                                        const std::string& assetsDir, UiAnimRuntime* runtime)
 {
-    const bool dirty = m_doc.Dirty(Snapshot());
+    const bool dirty = m_doc.DirtyThisFrame([this] { return Snapshot(); });
     // 「新規」「開く」は、未保存の変更があれば確認してから（共通部品 ToolDocSession）。
     if (ImGui::Button("＋ 新規"))
         m_doc.RequestDiscardThen(dirty, [this, &reg] {
