@@ -840,11 +840,14 @@ void Application::UpdateGitOp()
         m_gitOutput.clear();
         m_gitOpStatus = m_gitOpRunning ? m_gitOpStatus : GitOpStatus::None;
     }
-    m_gitSvc.SetActive(m_gitWinSeen && !m_projectInfo.rootDir.empty());
+    // 段階 2: ステータスバーとアセットの印が常に最新であるよう、プロジェクトを開いている間は常に動かす
+    //（ReadDirectoryChangesW + 300ms まとめ待ち。窓が閉じていても git を毎フレーム起動はしない）
+    m_gitSvc.SetActive(!m_projectInfo.rootDir.empty());
     m_gitWinSeen = false;
 
     GitSnapshot snap;
-    if (m_gitSvc.TakeSnapshot(snap)) AdoptGitSnapshot(snap);
+    if (m_gitSvc.TakeSnapshot(snap)) { AdoptGitSnapshot(snap); GitUiAdopt(snap); }
+    UpdateGitUi();
 
     int fetched = 0;
     if (m_gitSvc.TakeFetchNotice(fetched) && m_editorCtx)
@@ -2118,6 +2121,12 @@ void Application::RenderVersionControlWindow()
     {
         if (ImGui::Selectable("コミット"))                 doCommit(false);
         if (!remote.empty() && ImGui::Selectable("コミット & プッシュ")) doCommit(true);
+        {
+            const std::string lbl = "選んだ変更だけをコミット（" + std::to_string(GitStagedCount()) + " 件）";
+            ImGui::BeginDisabled(GitStagedCount() == 0);
+            if (ImGui::Selectable(lbl.c_str())) CommitStagedOnly(root);
+            ImGui::EndDisabled();
+        }
         ImGui::EndPopup();
     }
 
@@ -2190,51 +2199,11 @@ void Application::RenderVersionControlWindow()
         if (m_gitChanges.empty())
             ImGui::TextDisabled("変更なし（クリーン）");
         else
-        {
-            // パスを '/' で分割して階層ツリーを構築
-            struct TNode { std::map<std::string, TNode> dirs; std::vector<std::pair<std::string, char>> files; };
-            TNode rootNode;
-            for (const auto& ch : m_gitChanges)
-            {
-                TNode* cur = &rootNode;
-                size_t start = 0;
-                for (;;)
-                {
-                    size_t slash = ch.path.find('/', start);
-                    if (slash == std::string::npos)
-                    { cur->files.emplace_back(ch.path.substr(start), ch.status); break; }
-                    cur = &cur->dirs[ch.path.substr(start, slash - start)];
-                    start = slash + 1;
-                }
-            }
-            auto stColor = [&](char st) -> ImVec4 {
-                switch (st) {
-                    case 'A': return th::Good;
-                    case 'M': return th::Warn;
-                    case 'R': return th::Accent;
-                    case 'D': case 'U': return th::Bad;
-                    default:  return th::TextDim;
-                }
-            };
-            std::function<void(const TNode&)> draw = [&](const TNode& n)
-            {
-                for (const auto& kv : n.dirs)
-                    if (ImGui::TreeNodeEx(kv.first.c_str(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth))
-                    { draw(kv.second); ImGui::TreePop(); }
-                for (const auto& f : n.files)
-                {
-                    ImGui::TreeNodeEx(f.first.c_str(), ImGuiTreeNodeFlags_Leaf
-                        | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth);
-                    char s[2] = { f.second, 0 };
-                    ImGui::SameLine(ImGui::GetContentRegionMax().x - ImGui::CalcTextSize(s).x - ui::Px(2.0f));
-                    ImGui::TextColored(stColor(f.second), "%s", s);
-                }
-            };
-            ImGui::BeginChild("##changes", ImVec2(0, ui::Px(220.0f)), true);
-            draw(rootNode);
-            ImGui::EndChild();
-        }
+            RenderGitChangeTree(root, busy);   // 段階 2: ステージ・破棄・差分つきのツリー（ApplicationGitUi.cpp）
     }
+
+    RenderGitStashSection(root, busy);
+    RenderGitSceneMergeSection(root, busy);
 
     // ---- リモート未設定: URL 手動設定 + GitHub 新規作成 ----
     if (remote.empty())

@@ -94,6 +94,7 @@ struct Seg
     int         level = 0;        // 0 通常 / 1 警告 / 2 危険
     int         priority = 0;     // 小さいほど先に落とす
     bool        button = false;   // カメラ速度のボタン
+    bool        git = false;      // Git の状態（押すと Git 窓を開く）
     float       w = 0.0f;
 };
 
@@ -284,6 +285,13 @@ void RenderGraphite(const Input& in)
         segs.push_back(s);
     }
     { Seg s; s.label = ""; s.priority = 7; s.value = chrome::DrawingNumber(ui::DisplayDrawingVersion()); segs.push_back(s); }
+    if (!ctx.gitBar.text.empty())
+    {
+        // 段階 2 / 2-F: ブランチ・未コミット数・先行/遅れ。スナップショット由来の文字列だけで、描画のたびに git は起動しない
+        Seg s; s.label = ""; s.priority = 10; s.git = true; s.value = ctx.gitBar.text;
+        s.level = ctx.gitBar.level == 2 ? 2 : 0;
+        segs.insert(segs.begin(), s);
+    }
 
     const float cellW = ui::Px(5.0f), cellH = ui::Px(6.0f);
     const float gapIn = ui::Px(6.0f), gapSeg = ui::Px(20.0f);
@@ -351,6 +359,13 @@ void RenderGraphite(const Input& in)
             const ImVec4& vc = s.level == 2 ? th::BadText : (s.level == 1 ? th::WarnText : th::Text);
             dl->AddText(ImVec2(cx, textY), s.level ? ImGui::GetColorU32(vc) : cDim, s.value.c_str());
             cx += ImGui::CalcTextSize(s.value.c_str()).x;
+            if (s.git)
+            {
+                ImGui::SetCursorScreenPos(ImVec2(rx, wp.y));
+                ImGui::InvisibleButton("##gitBadge", ImVec2((std::max)(1.0f, cx - rx), H));
+                if (ImGui::IsItemClicked()) ctx.showVersionControl = true;
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", ctx.gitBar.tip.c_str());
+            }
             if (s.cells >= 0)
             {
                 cx += gapIn;

@@ -2363,6 +2363,7 @@ void Application::Shutdown()
     if (m_gitThread.joinable())
         m_gitThread.join();
     m_gitSvc.Stop();   // 変更一覧の自動追従ワーカー
+    ShutdownGitUi();   // 差分・履歴・競合の窓と補助ワーカー
 
     // GPU の処理完了を待機
     if (m_commandQueue)

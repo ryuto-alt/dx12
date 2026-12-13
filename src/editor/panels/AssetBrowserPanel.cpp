@@ -20,6 +20,7 @@
 #include <cctype>
 #include <cmath>
 #include <fstream>
+#include "editor/panels/GitPanels.h"   // Git の印の色（MarkColor）
 #include <Windows.h>
 #include <ShlObj.h>
 #include <shellapi.h>
@@ -1043,6 +1044,19 @@ void AssetBrowserPanel::DrawGrid(EditorContext& ctx)
     ImGui::PopStyleVar();
 }
 
+// Git の変更の印（M / A / ? / D / R / U）。右上に小さな丸 + 1 文字。スナップショット由来の値だけを読む。
+static void DrawGitMark(ImDrawList* dl, char mark, const ImVec2& center)
+{
+    if (mark == 0) return;
+    const float r = ui::PxF(7.0f);
+    dl->AddCircleFilled(center, r, ImGui::GetColorU32(th::WithAlpha(th::Bg1, 0.92f)));
+    const ImVec4 col = dx12e::gitui::MarkColor(mark);
+    dl->AddCircle(center, r, ImGui::GetColorU32(col), 0, ui::PxF(1.2f));
+    const char s[2] = {mark, 0};
+    const ImVec2 ts = ImGui::CalcTextSize(s);
+    dl->AddText(ImVec2(center.x - ts.x * 0.5f, center.y - ts.y * 0.5f), ImGui::GetColorU32(col), s);
+}
+
 void AssetBrowserPanel::DrawGridCell(EditorContext& ctx, int viewIdx, float x, float y, float ts, float cw, float ch)
 {
     const Entry& e = EntryAt(viewIdx);
@@ -1074,6 +1088,7 @@ void AssetBrowserPanel::DrawGridCell(EditorContext& ctx, int viewIdx, float x, f
 
     const float thumbX = x + (cw - ts) * 0.5f;
     DrawThumbOrGlyph(dl, e, thumbX, y + ui::Px(4.0f), ts, hovered);
+    if (!isUp) DrawGitMark(dl, ctx.GitMarkOf(e.path.string(), e.isDir), ImVec2(thumbX + ts - ui::Px(6.0f), y + ui::Px(10.0f)));
 
     // ファイル名（必ず 1 行。全文はツールチップ）
     const float nameY = y + ui::Px(4.0f) + ts + ui::Px(4.0f);
@@ -1219,6 +1234,7 @@ void AssetBrowserPanel::DrawListRows(EditorContext& ctx)
             else
                 ui::DrawIconCentered(dl, isUp ? ICON_ARROW_UP : KindGlyph(e.kind), ImVec2(p.x + ui::Px(6.0f) + ic * 0.5f, p.y + rowH * 0.5f),
                                      ImGui::GetColorU32(KindColor(e.kind)), ui::Px(16.0f));
+            if (!isUp) DrawGitMark(dl, ctx.GitMarkOf(e.path.string(), e.isDir), ImVec2(p.x + ui::Px(6.0f) + ic - ui::Px(2.0f), p.y + ui::Px(8.0f)));
 
             const float textY = p.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f;
             const float xName = p.x + ui::Px(30.0f) + ui::Px(4.0f);

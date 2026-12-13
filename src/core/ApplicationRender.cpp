@@ -4675,6 +4675,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
 
     // サムネイルテクスチャのロード（描画コマンドの前に実行）
     m_editorLayer->LoadPendingThumbnails(nativeCmdList);
+    PumpGitUiImages(nativeCmdList);   // Git 差分窓の画像
     if (m_materialLibraryPanel)
         m_materialLibraryPanel->LoadPendingThumbnails(nativeCmdList);
 
@@ -9390,6 +9391,7 @@ void Application::RenderImGuiFrame(RenderFrameContext& frame)
         // ---- プロジェクト / バージョン管理(Git) ウィンドウ（トグル表示）----
         if (m_editorCtx->showProject)        RenderProjectWindow();
         if (m_editorCtx->showVersionControl) RenderVersionControlWindow();
+        RenderGitUiWindows();   // Git 差分 / 履歴 / シーンの競合（各窓は自分のフラグで描くか決める）
         RenderSceneDiskChangeModal();   // 1-E: Git の操作や外部ツールでシーンが書き換わったときの確認（窓が閉じていても出す）
         if (m_editorCtx->showMcpBridge && m_mcpBridge)
             McpBridgePanel::Render(*m_mcpBridge, *m_editorCtx);

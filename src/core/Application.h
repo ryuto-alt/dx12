@@ -1174,6 +1174,19 @@ private:
     void UpdateGitOp();   // 毎フレーム: ワーカー完了を回収して結果を反映
     void AdoptGitSnapshot(const GitSnapshot& s);   // ワーカーが作ったスナップショットを UI 用メンバへ写す
     GitRunOptions GitNetOptions();                 // 進捗行とキャンセルを繋いだネットワーク操作の設定
+    // ---- Git 段階 2 の画面側（ApplicationGitUi.cpp）----
+    struct GitUiState;
+    std::shared_ptr<GitUiState> m_gitUi;
+    void GitUiAdopt(const GitSnapshot& s);         // スナップショットから変更一覧・ステータスバー・アセットの印を作る
+    void UpdateGitUi();                            // 毎フレーム: 補助ワーカー（退避の一覧・シーンのマージ設定）
+    void ShutdownGitUi();
+    void RenderGitChangeTree(const std::string& root, bool busy);
+    void RenderGitStashSection(const std::string& root, bool busy);
+    void RenderGitSceneMergeSection(const std::string& root, bool busy);
+    void RenderGitUiWindows();                     // 差分・履歴・シーンの競合の窓
+    void PumpGitUiImages(void* cmdList);           // 差分窓の画像を GPU へ上げる（フレーム先頭）
+    int  GitStagedCount() const;
+    void CommitStagedOnly(const std::string& root);
     // ---- シーンのディスク上の変化の検知（1-E）----
     struct SceneDiskFile { std::string path; std::uint64_t size = 0; std::int64_t mtime = 0; std::uint64_t hash = 0; bool exists = false; };
     // computeHash=false は stat（サイズ・更新時刻）だけ。毎秒の軽い確認用（ファイルを読まない）。
