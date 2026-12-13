@@ -2100,6 +2100,47 @@ if(TARGET ProjectLib)
     endif()
     add_test(NAME GitParseTests COMMAND GitParseTests)
 
+    # gh（GitHub CLI）の --json の解析と、リリースの zip 対象・タグなど画面の外の純ロジック（GhParse）。gh は起動しない（ネットワーク無し）。
+    add_executable(GhParseTests gh_parse_test.cpp)
+    target_link_libraries(GhParseTests PRIVATE ProjectLib)
+    if(MSVC)
+        target_compile_options(GhParseTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(GhParseTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME GhParseTests COMMAND GhParseTests)
+
+    # gh のうちネットワークを使わない部分（リリースの zip 作成・フォルダの一覧）の結合テスト。gh は起動しない。
+    add_executable(GhClientTests gh_client_test.cpp)
+    target_link_libraries(GhClientTests PRIVATE ProjectLib)
+    target_include_directories(GhClientTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(GhClientTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(GhClientTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME GhClientTests COMMAND GhClientTests)
+
+    # Git 強化 段階 4（チーム開発と AI）: LFS ロックの解析 / 保存点 / コミットメッセージの提案 / 競合の予報。
+    # 保存点と予報は本物の git で一時リポジトリを作る結合テストを含む（git が無ければその部分はスキップ）。
+    foreach(_g4 IN ITEMS git_lfs_locks git_checkpoint commit_suggest conflict_forecast)
+        string(REPLACE "_" ";" _g4_words ${_g4})
+        set(_g4_target "")
+        foreach(_w IN LISTS _g4_words)
+            string(SUBSTRING ${_w} 0 1 _first)
+            string(TOUPPER ${_first} _first)
+            string(SUBSTRING ${_w} 1 -1 _rest)
+            string(APPEND _g4_target "${_first}${_rest}")
+        endforeach()
+        add_executable(${_g4_target}Tests ${_g4}_test.cpp)
+        target_link_libraries(${_g4_target}Tests PRIVATE ProjectLib)
+        target_include_directories(${_g4_target}Tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+        if(MSVC)
+            target_compile_options(${_g4_target}Tests PRIVATE ${DX12_COMPILE_OPTIONS})
+            target_compile_definitions(${_g4_target}Tests PRIVATE ${DX12_COMPILE_DEFS})
+        endif()
+        add_test(NAME ${_g4_target}Tests COMMAND ${_g4_target}Tests)
+        set_tests_properties(${_g4_target}Tests PROPERTIES TIMEOUT 300)
+    endforeach()
+
     # 本物の git で一時リポジトリを作る結合テスト（git が無ければスキップして成功）。
     add_executable(GitServiceTests git_service_test.cpp)
     target_link_libraries(GitServiceTests PRIVATE ProjectLib)

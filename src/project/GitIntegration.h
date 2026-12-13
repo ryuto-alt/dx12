@@ -27,7 +27,7 @@ struct GitRunOptions
     std::function<void(std::string_view)> onOutput;   // 逐次の出力（進捗表示用）。ワーカースレッドから呼ばれる（呼び出しは直列化される）
     std::string                 stdinData;            // 標準入力へ渡す内容（例: commit -F - のメッセージ）
     bool                        optionalLocks = true; // false で GIT_OPTIONAL_LOCKS=0（監視用の status が index を書き換えない）
-    std::vector<std::string>    extraEnv;             // 子プロセスにだけ足す環境変数（UTF-8 の "名前=値"）。同じ名前の既存の値は置き換える
+    std::vector<std::pair<std::string, std::string>> extraEnv;   // 子プロセスにだけ足す環境変数（名前, 値 の UTF-8）。同名の既存値は置き換える（例: GIT_INDEX_FILE / GIT_SSH_COMMAND）
 };
 
 // 100MB 以上 / 50MB 以上のファイル（CommitAll の検査結果）

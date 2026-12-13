@@ -27,6 +27,8 @@
 #include "core/SequencerHost.h"       // シーケンサー S1b（unique_ptr<SequencerHost> のデストラクタ / Update / カメラ選択）
 #include "core/PathTracerHost.h"   // PtHost::Busy（基準レンダ中は間引かない）
 #include "editor/UiMotion.h"
+#include "editor/panels/GitHubPanel.h"   // Shutdown（gh の裏スレッドの回収）
+#include "editor/panels/GitTeamPanel.h"  // Shutdown（ロック・保存点・予報の裏スレッドの回収）/ 保存時のロック警告
 #include "editor/QualityPresetUi.h"   // W1-A8: ビューポート帯の品質プリセット
 #include "core/QualityPresetApply.h"
 #include "core/mcp/McpPendingReplies.h"   // FU-E-15: 未応答の遅延応答 / editor_command_run の待ち（間引きの busy 判定）
@@ -2363,6 +2365,8 @@ void Application::Shutdown()
     if (m_gitThread.joinable())
         m_gitThread.join();
     m_gitSvc.Stop();   // 変更一覧の自動追従ワーカー
+    GitHubPanel::Shutdown();   // GitHub 窓の裏スレッド（gh）を止めて回収する
+    GitTeamPanel::Shutdown();  // Git チーム窓の裏スレッド（ロック・保存点・予報）を止めて回収する
 
     // GPU の処理完了を待機
     if (m_commandQueue)
@@ -3792,6 +3796,8 @@ void Application::EditorSaveScene()
     }
     // 保存の直前に、ディスク上のシーンが外で変わっていないか確かめる（変わっていれば確認を出して保存しない）
     if (ConfirmSceneNotChangedOnDisk()) return;
+    // 4-A: 他の人が LFS のロックを持っているシーンを保存するときは知らせる（保存は止めない）
+    GitTeamPanel::WarnIfLockedByOther(*m_editorCtx, m_editorCtx->currentScenePath, "保存");
 
     const std::string name = std::filesystem::path(m_editorCtx->currentScenePath).filename().string();
     // ★成否を見てから通知する（以前は Save の戻り値を見ずに緑の「✓ Saved」を出していた＝

@@ -1161,6 +1161,11 @@ private:
     // エディタの「Project」「Version Control」ウィンドウ描画（ランチャー閉後）
     void RenderProjectWindow();
     void RenderVersionControlWindow();
+    void RenderGitTeamWindow();                // Git チーム窓（editor/panels/GitTeamPanel）への橋渡し
+    void RenderGitHubWindow();               // GitHub 窓（editor/panels/GitHubPanel）への橋渡し
+    void ServiceGhScreenshot();                // 「不具合を報告」: シーン画面をクリップボードへ（フレーム境界で実行）
+    bool m_ghShotRequested = false;
+    std::uint64_t m_ghTreeGen = 0;             // 作業ツリーを変える Git 操作が終わった回数（GitHub 窓が環境・一覧を取り直す合図）
     // タイトルバーの X（WM_CLOSE）横取りハンドラ。true=そのまま終了、false=横取りして呑み込んだ
     // （ランチャーに戻した/Playを止めた等）。Window::SetCloseHandler に渡す。
     bool HandleWindowCloseRequest();

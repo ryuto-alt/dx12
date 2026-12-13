@@ -392,8 +392,8 @@ void GitStatusService::DoAutoFetch(const std::string& root)
         }
         if (ssh.empty()) ssh = "ssh";
         if (ssh.find("BatchMode") == std::string::npos) ssh += " -o BatchMode=yes";
-        opt.extraEnv.push_back("GIT_SSH_COMMAND=" + ssh);
-        opt.extraEnv.push_back("SSH_ASKPASS_REQUIRE=never");
+        opt.extraEnv.emplace_back("GIT_SSH_COMMAND", ssh);
+        opt.extraEnv.emplace_back("SSH_ASKPASS_REQUIRE", "never");
     }
     const GitResult r = GitIntegration::Fetch(root, opt);
     if (m_stop.load()) return;

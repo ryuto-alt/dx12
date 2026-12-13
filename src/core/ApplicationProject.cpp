@@ -14,6 +14,10 @@
 #include "core/LoadProfile.h"          // 読み込みの内訳
 #include "core/CrashHandler.h"
 #include "core/BuildJob.h"   // ビルド設定窓の進捗表示（BuildProgress）
+#include "editor/panels/GitHubPanel.h"   // GitHub 窓（段階 3）
+#include "editor/panels/GitTeamPanel.h"  // Git チーム窓（段階 4: ロック・保存点・競合の予報）
+#include "project/GitCheckpoint.h"       // 危険な操作の直前の保存点
+#include "core/Version.h"   // kEngineVersion
 #include "core/vfs/PakWriter.h"   // BakeTexturesIntoPak: 既存 pak への追記
 #include "core/AtomicFileJson.h"   // 原子的な保存
 #include <fstream>
@@ -313,6 +317,7 @@ void Application::RequestProjectThumbnail(bool force)
 
 void Application::UpdateProjectThumbnail(f32 dt)
 {
+    ServiceGhScreenshot();   // GitHub 窓の「不具合を報告」（フレーム境界で撮る）
     if (m_isGameMode || m_loading || !m_sceneRT) { m_thumbRequested = false; return; }
     const std::string root = m_projectInfo.rootDir;
     if (root.empty()) { m_thumbRequested = false; return; }
@@ -405,6 +410,12 @@ bool Application::SaveSceneForGit()
 void Application::RunGitAsync(const std::string& label, std::function<GitResult()> task, bool isLogin, bool treeChange)
 {
     if (m_gitOpRunning) return;                         // 同時実行は1本だけ（ボタンも無効化済み）
+    // GitHub 窓の書き込み（PR・リリースなど）が走っている間は、ブランチ切り替え・push・pull・コミットなどを走らせない
+    if (GitHubPanel::WriteBusy())
+    {
+        if (m_editorCtx) m_editorCtx->Notify(ui::ToastKind::Warn, "GitHub への書き込みが実行中のため、「" + label + "」は今は実行できません。終わってからやり直してください");
+        return;
+    }
 
     // 1-E: 作業ツリーを書き換える操作の前に、未保存のシーンをディスクへ出す。
     //   こうしておけば「自分の編集」と「取り込んだ変更」がぶつからず、取り込んだ後は黙って読み直せる。
@@ -428,8 +439,12 @@ void Application::RunGitAsync(const std::string& label, std::function<GitResult(
 
     // task はワーカー上で git/gh の子プロセスのみ叩く（ImGui/シーン/GPU には触れない）。
     // 結果を m_gitPending* に書いてから done を立てる＝メインは done 観測後にだけ読む。
-    m_gitThread = std::thread([this, task = std::move(task)]() {
+    // 段階 4-B: 作業ツリーを書き換える操作（プル・チェックアウト・マージ・破棄・リセット・stash・PR のチェックアウトなど）の
+    // 直前に、今の状態を保存点にする（ユーザーのブランチ・インデックス・作業ツリーには触れない。変更が無ければ何もしない）。
+    const std::string ckptRoot = treeChange ? m_projectInfo.rootDir : std::string();
+    m_gitThread = std::thread([this, task = std::move(task), ckptRoot, label]() {
         CrashHandler::PrepareThread();
+        if (!ckptRoot.empty()) gitcheckpoint::CreateBeforeOperation(ckptRoot, label);
         GitResult r = task();
         m_gitPendingOutput = std::move(r.output);
         m_gitPendingOk     = r.ok();
@@ -903,7 +918,7 @@ void Application::UpdateGitOp()
                 m_gitIndexLock = GitIntegration::IndexLockPath(m_projectInfo.rootDir);
             else if (m_gitPendingOk)
                 m_gitIndexLock.clear();
-            if (m_gitOpTreeChangeRunning) m_sceneCheckPending = true;   // 取り込んだ変更でシーンが変わったかを確かめる
+            if (m_gitOpTreeChangeRunning) { m_sceneCheckPending = true; ++m_ghTreeGen; }   // 取り込んだ変更でシーンが変わったかを確かめる／GitHub 窓へ「作業ツリーが変わった」を知らせる
             m_gitOpTreeChangeRunning = false;
             if (m_gitInstallPending) { m_gitInstallPending = false; m_gitSvc.InvalidateEnv(); }
             m_gitSvc.RequestRefresh(true);                       // ブランチ/リモート/ahead-behind/LFS を取り直す
@@ -1322,6 +1337,108 @@ bool Application::HandleWindowCloseRequest()
     return false;
 }
 
+// ===== GitHub 窓（段階 3）との橋渡し =====
+// 窓は Application を知らない。必要な値だけ GitHubHost に詰めて渡し、作業ツリーを変える操作（PR のチェックアウト）は
+// RunGitAsync(treeChange=true)＝Git 窓と同じ Play ガード・シーン保存・読み直しの経路に乗せる。
+void Application::RenderGitHubWindow()
+{
+    if (!m_editorCtx) return;
+    GitHubHost host;
+    host.root          = m_projectInfo.rootDir;
+    host.engineVersion = kEngineVersion;
+    host.projectName   = m_projectInfo.name;
+    host.gitBusy       = m_gitOpRunning;
+    host.treeGeneration = m_ghTreeGen;
+    {
+        const std::string& sp = m_editorCtx->currentScenePath;
+        const size_t cut = sp.find_last_of("/\\");
+        host.sceneName = cut == std::string::npos ? sp : sp.substr(cut + 1);
+    }
+    // GPU 名は 1 回だけ DXGI から引く（窓が開いた最初のフレーム）
+    static std::string s_gpuName;
+    static bool        s_gpuTried = false;
+    if (!s_gpuTried && m_graphicsDevice && m_graphicsDevice->GetDevice())
+    {
+        s_gpuTried = true;
+        Microsoft::WRL::ComPtr<IDXGIFactory4> f;
+        Microsoft::WRL::ComPtr<IDXGIAdapter1> a;
+        if (SUCCEEDED(::CreateDXGIFactory1(IID_PPV_ARGS(&f))) &&
+            SUCCEEDED(f->EnumAdapterByLuid(m_graphicsDevice->GetDevice()->GetAdapterLuid(), IID_PPV_ARGS(&a))))
+        {
+            DXGI_ADAPTER_DESC1 d{};
+            if (SUCCEEDED(a->GetDesc1(&d)))
+            {
+                const int n = WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, nullptr, 0, nullptr, nullptr);
+                if (n > 1) { s_gpuName.assign(static_cast<size_t>(n - 1), '\0'); WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, s_gpuName.data(), n, nullptr, nullptr); }
+            }
+        }
+    }
+    host.gpuName = s_gpuName;
+    // 直近のビルドの出力フォルダ（BuildGame と同じ規則: <出力先>/<製品名>_build）
+    if (!m_editorCtx->buildConfig.outputDir.empty())
+    {
+        std::string product;
+        for (char c : std::string(m_editorCtx->buildConfig.title))
+            if (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == ' ') product += c;
+        while (!product.empty() && product.back() == ' ') product.pop_back();
+        while (!product.empty() && product.front() == ' ') product.erase(product.begin());
+        if (product.empty()) product = "Game";
+        host.buildOutputDir = m_editorCtx->buildConfig.outputDir + "/" + product + "_build";
+    }
+    host.runTreeChange = [this](const std::string& label, std::function<GitResult(const GitRunOptions&)> task)
+    {
+        const GitRunOptions opt = GitNetOptions();   // 時間制限なし・キャンセル可
+        RunGitAsync(label, [task = std::move(task), opt]{ return task(opt); }, false, /*treeChange=*/true);
+    };
+    host.captureScreenshotToClipboard = [this]{ m_ghShotRequested = true; };
+    if (m_editorCtx->showGitHub) GitTeamPanel::NoteVisible();   // GitHub 窓が見えている間はロック一覧も取る
+    GitHubPanel::Render(*m_editorCtx, host);
+}
+
+// ===== Git チーム窓（段階 4: ロック・保存点・競合の予報）との橋渡し =====
+void Application::RenderGitTeamWindow()
+{
+    if (!m_editorCtx) return;
+    GitTeamHost host;
+    host.root             = m_showLauncher ? std::string() : m_projectInfo.rootDir;
+    host.currentScenePath = m_editorCtx->currentScenePath;
+    host.gitBusy          = m_gitOpRunning;
+    host.canAutoCheckpoint = !m_showLauncher && !m_loading && m_engineMode == EngineMode::Editor && !m_gitOpRunning;
+    host.treeGeneration   = m_ghTreeGen;
+    host.autoEnabled      = PersistGet("git_checkpoint_auto", 1.0) != 0.0;
+    host.autoMinutes      = static_cast<int>(PersistGet("git_checkpoint_minutes", 10.0));
+    host.setAuto = [this](bool enabled, int minutes)
+    {
+        PersistSet("git_checkpoint_auto", enabled ? 1.0 : 0.0);
+        PersistSet("git_checkpoint_minutes", static_cast<double>(minutes));
+    };
+    host.runTreeChange = [this](const std::string& label, std::function<GitResult(const GitRunOptions&)> task)
+    {
+        const GitRunOptions opt = GitNetOptions();   // 時間制限なし・キャンセル可
+        RunGitAsync(label, [task = std::move(task), opt]{ return task(opt); }, false, /*treeChange=*/true);
+    };
+    GitTeamPanel::Render(*m_editorCtx, host);
+}
+
+void Application::ServiceGhScreenshot()
+{
+    if (!m_ghShotRequested) return;
+    m_ghShotRequested = false;
+    if (!m_editorCtx || !m_sceneRT) return;
+    std::vector<u8> bgra;
+    u32 w = 0, h = 0;
+    std::string err;
+    if (!ReadbackSceneBgra(bgra, w, h, err))
+    {
+        m_editorCtx->Notify(ui::ToastKind::Warn, "画面を撮れませんでした");
+        return;
+    }
+    if (GitHubPanel::CopyBgraToClipboard(bgra.data(), w, h))
+        m_editorCtx->Notify(ui::ToastKind::Success, "スクリーンショットをクリップボードへコピーしました");
+    else
+        m_editorCtx->Notify(ui::ToastKind::Warn, "クリップボードへコピーできませんでした");
+}
+
 void Application::RenderVersionControlWindow()
 {
     // 非表示タブ/折りたたみ時は中身を一切実行しない。
@@ -1334,6 +1451,7 @@ void Application::RenderVersionControlWindow()
         return;
     }
     m_gitWinSeen = true;
+    GitTeamPanel::NoteVisible();   // ロック一覧・競合の予報を裏で取る合図（見えている間だけ）
 
     namespace th = dx12e::theme;
 
@@ -2018,6 +2136,7 @@ void Application::RenderVersionControlWindow()
 
     ImGui::Spacing();
     statusBanner();
+    GitTeamPanel::DrawGitWindowSummary(*m_editorCtx);   // 競合の予報・ロック数（あるときだけ）
     ImGui::Separator();
 
     // ---- コンフリクト一覧（pull/merge が競合で止まっている間だけ表示）----
@@ -2090,6 +2209,8 @@ void Application::RenderVersionControlWindow()
         ImGui::GetWindowDrawList()->AddText(
             ImVec2(msgPos.x + ui::Px(6.0f), msgPos.y + ImGui::GetStyle().FramePadding.y),
             ImGui::GetColorU32(ImGuiCol_TextDisabled), "メッセージを入力してください <必須>");
+    GitTeamPanel::DrawSuggestButton(*m_editorCtx, m_projectInfo.rootDir, m_gitCommitMsgBuf.data(), m_gitCommitMsgBuf.size(),
+                                    !m_gitOpRunning && !m_gitChanges.empty());   // 4-C: 変更から規則でメッセージの案を作る（空のときだけ）
 
     // ---- コミット スプリットボタン（既定=コミット、▼=コミット&プッシュ）----
     auto doCommit = [&](bool alsoPush)

@@ -11,6 +11,7 @@
 #include "editor/EditorPrefs.h"
 #include "editor/ModelThumbnailRenderer.h"
 #include "editor/panels/MaterialPreviewRenderer.h"
+#include "editor/panels/GitTeamPanel.h"   // LFS ロックの印とメニュー（段階 4-A）
 #include "resource/ResourceManager.h"
 #include "resource/MaterialAssetIO.h"
 #include "core/Logger.h"
@@ -1088,7 +1089,9 @@ void AssetBrowserPanel::DrawGridCell(EditorContext& ctx, int viewIdx, float x, f
 
     const float thumbX = x + (cw - ts) * 0.5f;
     DrawThumbOrGlyph(dl, e, thumbX, y + ui::Px(4.0f), ts, hovered);
-    if (!isUp) DrawGitMark(dl, ctx.GitMarkOf(e.path.string(), e.isDir), ImVec2(thumbX + ts - ui::Px(6.0f), y + ui::Px(10.0f)));
+    if (!isUp) DrawGitMark(dl, ctx.GitMarkOf(e.path.string(), e.isDir), ImVec2(thumbX + ts - ui::Px(6.0f), y + ui::Px(10.0f)));   // 右上: Git の印（M/A/? など）
+    // 左上: ロックの印（自分 = 緑 / 他人 = 赤）。右上の Git の印と重ならないよう反対側に置く（4-A）
+    if (!isUp && !e.isDir) GitTeamPanel::DrawLockBadge(e.path.string(), thumbX + ui::Px(2.0f), y + ui::Px(6.0f));
 
     // ファイル名（必ず 1 行。全文はツールチップ）
     const float nameY = y + ui::Px(4.0f) + ts + ui::Px(4.0f);
@@ -1565,6 +1568,7 @@ void AssetBrowserPanel::DrawItemMenu(EditorContext& ctx, const Entry& e)
     }
     if (ui::MenuItem(ICON_EXTERNAL, "エクスプローラーで表示", nullptr, false, !multi))
         RevealInExplorer(e.path);
+    if (!multi && !e.isDir) GitTeamPanel::DrawAssetLockMenu(ctx, e.path.string());   // 4-A: ロックして編集 / ロックを解除（LFS が使えるときだけ）
     ImGui::Separator();
     char delLabel[64];
     if (multi) std::snprintf(delLabel, sizeof(delLabel), "削除（%zu 個）", sel.size()); else std::snprintf(delLabel, sizeof(delLabel), "削除");

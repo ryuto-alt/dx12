@@ -8,6 +8,7 @@
 #include "editor/EditorSfxControl.h"   // W2-BD-B6b: play.start / play.stop（エディタの Play / Stop だけ）
 #include "core/AppAccess.h"           // RQ-B4: OnSceneEntitiesRebuilt（GuidIndex の作り直しの通知）
 #include "core/AtomicFileJson.h"
+#include "editor/panels/GitTeamPanel.h"  // 開くときの LFS ロック警告（段階 4-A）
 #include "resource/AssetPrewarmer.h"   // BeginAssetPrewarm（バックグラウンドの BC 圧縮先読み）
 #include "resource/EnvironmentConvert.h" // .hdr / .exr の判別（スカイボックス）
 #include "core/save/SaveService.h"      // save.write の scene（WireScriptCallbacks）
@@ -1283,6 +1284,7 @@ void Application::FinishSceneLoad(const std::string& fullPath, const std::string
         RecordSceneDiskBaseline();   // パスが決まってから、今ディスクにある版を覚える（上の MarkSceneClean は旧パスで覚えてしまう）
         ProjectManager::SaveLastOpenedScene(fullPath);
         m_editorCtx->Notify(ui::ToastKind::Info, "シーンを開きました: " + std::filesystem::path(fullPath).filename().string());
+        GitTeamPanel::WarnIfLockedByOther(*m_editorCtx, fullPath, "編集");   // 4-A: 他の人が LFS のロックを持っているシーン（開くのは止めない）
         m_editorLayer->RefreshAssetBrowser();
         // 開いたシーン(既存ゲーム / プロジェクト / Grid 無しテンプレ)に Grid が無ければ補う。
         // Scene::Initialize 済み(有効 cmdList)なのでここでメッシュ生成して安全。

@@ -9392,6 +9392,8 @@ void Application::RenderImGuiFrame(RenderFrameContext& frame)
         if (m_editorCtx->showProject)        RenderProjectWindow();
         if (m_editorCtx->showVersionControl) RenderVersionControlWindow();
         RenderGitUiWindows();   // Git 差分 / 履歴 / シーンの競合（各窓は自分のフラグで描くか決める）
+        RenderGitTeamWindow();  // 窓が閉じていても呼ぶ（自動の保存点・結果の通知のため。描画は開いているときだけ）
+        RenderGitHubWindow();   // 窓が閉じていても呼ぶ（書き込みの結果の通知・プロジェクト切り替えの後始末のため。描画は開いているときだけ）
         RenderSceneDiskChangeModal();   // 1-E: Git の操作や外部ツールでシーンが書き換わったときの確認（窓が閉じていても出す）
         if (m_editorCtx->showMcpBridge && m_mcpBridge)
             McpBridgePanel::Render(*m_mcpBridge, *m_editorCtx);
