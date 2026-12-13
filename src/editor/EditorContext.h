@@ -747,6 +747,9 @@ public:
     std::string sceneLoadFailedPath;
     bool          showUnsavedConfirm = false;
     UnsavedChoice unsavedChoice      = UnsavedChoice::None;
+    // 未保存の確認モーダルに添える、未保存のツール窓（「パーティクルエディタ（xxx.json）」など）。
+    // ConfirmDiscardScene(includeTools) が毎回書く。空ならシーンだけの確認。
+    std::vector<std::string> unsavedToolLabels;
 
     // 保存に成功したときに呼ぶ。freshSettingsHash は「いま保存した内容」の指紋。
     // ★ポーリングで拾った古い値ではなく、保存の直前に取り直した値を渡すこと。

@@ -1194,8 +1194,10 @@ void ToolbarPanel::Render(bool isPlaying,
             "\xe4\xbf\x9d\xe5\xad\x98\xe3\x81\x97\xe3\x81\xa6\xe3\x81\x84\xe3\x81\xaa\xe3\x81\x84\xe5\xa4\x89\xe6\x9b\xb4\xe3\x81\x8c\xe3\x81\x82\xe3\x82\x8a\xe3\x81\xbe\xe3\x81\x99");  // 保存していない変更があります
         ImGui::Spacing();
 
-        const bool canSave = !ctx.currentScenePath.empty();
-        if (canSave)
+        // シーンが汚れていなければ（ツール窓の未保存だけを確認するとき）、シーンの保存先は要らない。
+        const bool sceneDirty = ctx.IsSceneDirty();
+        const bool canSave = !sceneDirty || !ctx.currentScenePath.empty();
+        if (sceneDirty && canSave)
         {
             std::string name = ctx.currentScenePath;
             if (size_t sp = name.find_last_of("/\\"); sp != std::string::npos) name = name.substr(sp + 1);
@@ -1203,10 +1205,19 @@ void ToolbarPanel::Render(bool isPlaying,
             // 続けると、保存していない変更は元に戻せません。
             ImGui::TextDisabled("\xe7\xb6\x9a\xe3\x81\x91\xe3\x82\x8b\xe3\x81\xa8\xe3\x80\x81\xe4\xbf\x9d\xe5\xad\x98\xe3\x81\x97\xe3\x81\xa6\xe3\x81\x84\xe3\x81\xaa\xe3\x81\x84\xe5\xa4\x89\xe6\x9b\xb4\xe3\x81\xaf\xe5\x85\x83\xe3\x81\xab\xe6\x88\xbb\xe3\x81\x9b\xe3\x81\xbe\xe3\x81\x9b\xe3\x82\x93\xe3\x80\x82");
         }
-        else
+        else if (sceneDirty)
         {
             // このシーンはまだ保存先が決まっていません（先に「名前を付けて保存」が要ります）。
             ImGui::TextWrapped("\xe3\x81\x93\xe3\x81\xae\xe3\x82\xb7\xe3\x83\xbc\xe3\x83\xb3\xe3\x81\xaf\xe3\x81\xbe\xe3\x81\xa0\xe4\xbf\x9d\xe5\xad\x98\xe5\x85\x88\xe3\x81\x8c\xe6\xb1\xba\xe3\x81\xbe\xe3\x81\xa3\xe3\x81\xa6\xe3\x81\x84\xe3\x81\xbe\xe3\x81\x9b\xe3\x82\x93\xe3\x80\x82");
+        }
+        // ツール窓（パーティクル / UI アニメ / スプライトシート）の未保存の編集。「保存して続行」で開いているファイルへ上書き保存する。
+        if (!ctx.unsavedToolLabels.empty())
+        {
+            if (sceneDirty) ImGui::Spacing();
+            ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnD), "保存していないツールの編集があります");
+            for (const std::string& label : ctx.unsavedToolLabels)
+                ImGui::BulletText("%s", label.c_str());
+            ImGui::TextDisabled("保存先のない新規のものは、先に各ツール窓で名前を付けて保存してください。");
         }
         ImGui::Spacing();
         ImGui::Separator();
