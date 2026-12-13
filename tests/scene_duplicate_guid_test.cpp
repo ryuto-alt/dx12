@@ -2,6 +2,7 @@
 // 2 体とも残り、後から来た方に新しい guid が振られる。親子の解決（parentGuid）は先に読んだ方。
 
 #include "ecs/Components.h"
+#include "renderer/Mesh.h"
 #include "scene/Scene.h"
 #include "scene/SceneSerializer.h"
 
