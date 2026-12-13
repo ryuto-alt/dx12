@@ -148,7 +148,7 @@ tool("git_checkpoint_restore", "保存点へ戻す",
   DESTRUCTIVE);
 
 tool("git_lfs_status", "LFS の状態", "Git LFS の状態: {installed, repoUsesLfs, hooksInstalled, trackedPatterns[]}。E_LARGE_FILE の対処の前に読む。", {}, READ);
-tool("git_lfs_track", "LFS で管理する", "Git LFS を有効にして、パターンを LFS 管理にする(.gitattributes へ追記。履歴は書き換えない)。patterns 省略で既定の対象(画像・モデル・音声など)。renormalize:true で今あるファイルも LFS へ載せ替える(作業ツリーを変えるので、保存点を作り、changedFiles などを返す)。patterns は "*.png" のような 1 語(改行・空白・制御文字は断る)。E_LARGE_FILE の fix。",
+tool("git_lfs_track", "LFS で管理する", "Git LFS を有効にして、パターンを LFS 管理にする(.gitattributes へ追記。履歴は書き換えない)。patterns 省略で既定の対象(画像・モデル・音声など)。renormalize:true で今あるファイルも LFS へ載せ替える(作業ツリーを変えるので、保存点を作り、changedFiles などを返す)。patterns は *.png のような 1 語(改行・空白・制御文字は断る)。E_LARGE_FILE の fix。",
   { patterns: z.union([z.string(), z.array(z.string())]).optional().describe("パターン(\"*.png\" など)。省略で既定"), renormalize: z.boolean().optional().describe("true: 既にあるファイルも LFS へ載せ替える") }, WRITE);
 tool("git_lfs_locks", "LFS ロックの一覧", "LFS のファイルロックの一覧: {available, reason, locks[{path,owner,lockedAt,mine}]}。ロックを使っていないリポジトリは available:false。", { background }, READ);
 tool("git_lfs_lock", "ファイルをロック", "ファイルを LFS ロックする(他の人が同時に編集しないための予約)。他の人が持っているロックは取れない(E_LOCKED)。", { path: z.string().describe("ロックするファイル(プロジェクトからの相対)") }, WRITE);
