@@ -280,13 +280,14 @@ ImVec4 StateColor(CheckState s)
 {
     switch (s)
     {
-    case CheckState::Success: return ImVec4(0.36f, 0.80f, 0.48f, 1.0f);
-    case CheckState::Failure: return ImVec4(0.93f, 0.40f, 0.40f, 1.0f);
-    case CheckState::Pending: return ImVec4(0.95f, 0.78f, 0.30f, 1.0f);
-    case CheckState::Neutral: return ImVec4(0.62f, 0.64f, 0.68f, 1.0f);
+    // 色はテーマのトークンから取る（テーマ切り替えに追従する）
+    case CheckState::Success: return theme::Good;
+    case CheckState::Failure: return theme::BadText;
+    case CheckState::Pending: return theme::WarnText;
+    case CheckState::Neutral: return theme::TextDim;
     case CheckState::None:    break;
     }
-    return ImVec4(0.50f, 0.52f, 0.56f, 1.0f);
+    return theme::TextFaint;
 }
 const char* StateWord(CheckState s)
 {
@@ -300,9 +301,10 @@ const char* StateWord(CheckState s)
     }
     return "-";
 }
-const ImVec4 kDim(0.62f, 0.64f, 0.68f, 1.0f);
-const ImVec4 kWarnCol(0.95f, 0.78f, 0.30f, 1.0f);
-const ImVec4 kErrCol(0.93f, 0.40f, 0.40f, 1.0f);
+// テーマのトークンへの参照（テーマ切り替えで値が変わっても追従する）
+const ImVec4& kDim     = theme::TextDim;
+const ImVec4& kWarnCol = theme::WarnText;
+const ImVec4& kErrCol  = theme::BadText;
 
 std::int64_t NowSec() { return static_cast<std::int64_t>(std::time(nullptr)); }
 
@@ -709,7 +711,7 @@ void DrawPrTab(EditorContext& ctx, const GitHubHost& host)
                 ImGui::TableNextColumn(); ImGui::TextDisabled("%s", p.headRef.c_str());
                 ImGui::TableNextColumn();
                 const bool open = p.state == "OPEN";
-                ImGui::TextColored(p.state == "MERGED" ? ImVec4(0.65f, 0.55f, 0.95f, 1) : p.state == "CLOSED" ? kErrCol : p.isDraft ? kDim : StateColor(CheckState::Success),
+                ImGui::TextColored(p.state == "MERGED" ? theme::TypeScript : p.state == "CLOSED" ? kErrCol : p.isDraft ? kDim : StateColor(CheckState::Success),
                                    "%s", PrStateLabel(p));
                 ImGui::TableNextColumn();
                 if (open && p.ci.overall != CheckState::None) ImGui::TextColored(StateColor(p.ci.overall), "%s", StateWord(p.ci.overall));
@@ -1360,7 +1362,7 @@ void DrawModals(EditorContext& ctx, const GitHubHost& host)
     const std::string repo = env.repo.nameWithOwner;
 
     if (s.openMerge) { ImGui::OpenPopup("マージの確認###ghmerge"); s.openMerge = false; }
-    if (ImGui::BeginPopupModal("マージの確認###ghmerge", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("マージの確認###ghmerge",ImGuiWindowFlags_AlwaysAutoResize))
     {
         const GhPr& p = s.mergePr;
         ImGui::Text("宛先: %s", repo.c_str());
@@ -1408,7 +1410,7 @@ void DrawModals(EditorContext& ctx, const GitHubHost& host)
     }
 
     if (s.openConfirm) { ImGui::OpenPopup("確認###ghconfirm"); s.openConfirm = false; }
-    if (ImGui::BeginPopupModal("確認###ghconfirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("確認###ghconfirm",ImGuiWindowFlags_AlwaysAutoResize))
     {
         ImGui::PushTextWrapPos(ui::Px(460));
         ImGui::TextUnformatted(s.confirmText.c_str());
@@ -1445,7 +1447,7 @@ void DrawModals(EditorContext& ctx, const GitHubHost& host)
     }
 
     if (s.openPublish) { ImGui::OpenPopup("リリースの公開###ghpublish"); s.openPublish = false; }
-    if (ImGui::BeginPopupModal("リリースの公開###ghpublish", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("リリースの公開###ghpublish",ImGuiWindowFlags_AlwaysAutoResize))
     {
         const CheckResult& ck = s.relChecked;
         ImGui::Text("%s に公開します", repo.c_str());

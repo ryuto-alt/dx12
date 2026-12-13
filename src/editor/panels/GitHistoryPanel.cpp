@@ -178,12 +178,11 @@ void Poll(State& s)
 
 ImU32 LaneColor(int idx)
 {
-    static const ImU32 kPal[] = {
-        IM_COL32(100, 170, 255, 255), IM_COL32(255, 170, 70, 255), IM_COL32(110, 210, 130, 255), IM_COL32(220, 120, 220, 255),
-        IM_COL32(240, 220, 90, 255),  IM_COL32(90, 210, 210, 255), IM_COL32(240, 110, 110, 255), IM_COL32(170, 150, 255, 255),
-    };
-    const int n = static_cast<int>(sizeof(kPal) / sizeof(kPal[0]));
-    return kPal[((idx % n) + n) % n];
+    // 枝の色はテーマのトークンから取る（毎回引くのでテーマ切り替えに追従する）
+    const ImVec4* pal[] = { &th::TypeCamera, &th::TypeScene, &th::TypePhysics, &th::TypeUi,
+                            &th::TypeLight,  &th::TypeAudio, &th::Bad,         &th::TypeScript };
+    const int n = static_cast<int>(sizeof(pal) / sizeof(pal[0]));
+    return ImGui::GetColorU32(*pal[((idx % n) + n) % n]);
 }
 
 std::string DateText(long long t)
@@ -381,7 +380,7 @@ void DrawDialogs(EditorContext& ctx, State& s, const Host& host)
 
     if (s.askBranch) { ImGui::OpenPopup("ブランチを作る###gitHistBranch"); s.askBranch = false; }
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("ブランチを作る###gitHistBranch", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("ブランチを作る###gitHistBranch",ImGuiWindowFlags_AlwaysAutoResize))
     {
         const GitCommit* c = commitAt();
         if (!c) ImGui::CloseCurrentPopup();
@@ -409,7 +408,7 @@ void DrawDialogs(EditorContext& ctx, State& s, const Host& host)
 
     if (s.askRevert) { ImGui::OpenPopup("コミットを取り消しますか###gitHistRevert"); s.askRevert = false; }
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("コミットを取り消しますか###gitHistRevert", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("コミットを取り消しますか###gitHistRevert",ImGuiWindowFlags_AlwaysAutoResize))
     {
         const GitCommit* c = commitAt();
         if (!c) ImGui::CloseCurrentPopup();
@@ -436,7 +435,7 @@ void DrawDialogs(EditorContext& ctx, State& s, const Host& host)
 
     if (s.askRestore) { ImGui::OpenPopup("ファイルをこの版に戻しますか###gitHistRestore"); s.askRestore = false; }
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("ファイルをこの版に戻しますか###gitHistRestore", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("ファイルをこの版に戻しますか###gitHistRestore",ImGuiWindowFlags_AlwaysAutoResize))
     {
         const GitCommit* c = commitAt();
         if (!c) ImGui::CloseCurrentPopup();

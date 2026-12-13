@@ -581,9 +581,7 @@ void DrawModals(EditorContext& ctx, const GitTeamHost& host)
 {
     State& s = S();
     if (s.confirmOpen) { ImGui::OpenPopup("確認###GitTeamConfirm"); s.confirmOpen = false; }
-    bool open = true;
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal("確認###GitTeamConfirm", &open, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    if (!ui::BeginModal("確認###GitTeamConfirm", ImGuiWindowFlags_AlwaysAutoResize)) return;
     if (s.confirm == Confirm::ForceUnlock)
     {
         ImGui::PushTextWrapPos(ui::Px(420));
@@ -751,7 +749,7 @@ void DrawLockBadge(const std::string& absPath, float x, float y)
     const float r = ui::PxF(5.0f);
     const ImVec4 col = st == gitlocks::LockState::Mine ? th::Good : st == gitlocks::LockState::Locked ? th::TextMid : th::Bad;
     dl->AddCircleFilled(ImVec2(x + r, y + r), r, ImGui::GetColorU32(col));
-    dl->AddCircle(ImVec2(x + r, y + r), r, IM_COL32(0, 0, 0, 160));
+    dl->AddCircle(ImVec2(x + r, y + r), r, ImGui::GetColorU32(th::WithAlpha(th::Bg0, 0.63f)));
 }
 
 void WarnIfLockedByOther(EditorContext& ctx, const std::string& absPath, const char* verb)

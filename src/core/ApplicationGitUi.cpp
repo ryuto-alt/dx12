@@ -191,7 +191,8 @@ bool StageCheck(const char* id, int state, bool disabled)
     const ImVec4 acc = hov && !disabled ? th::AccentHover : th::Accent;
     // ✓ の色: アクセントの明るさに合わせて、必ず読める色にする
     const float luma = 0.299f * acc.x + 0.587f * acc.y + 0.114f * acc.z;
-    const ImVec4 ink = luma > 0.55f ? ImVec4(0.06f, 0.06f, 0.07f, 1.0f) : ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
+    // 色はテーマのトークン（暗い塗りには明るい字 Text、明るい塗りには暗い面 Bg0）
+    const ImVec4 ink = luma > 0.55f ? th::Bg0 : th::Text;
     if (state == 1)
     {
         dl->AddRectFilled(b0, b1, col(acc), r);
@@ -684,7 +685,7 @@ void Application::RenderGitChangeTree(const std::string& root, bool busy)
     // ---- 破棄の確認（判断が要るのでモーダル）----
     if (u.askDiscard) { ImGui::OpenPopup("変更を破棄しますか###gitDiscard"); u.askDiscard = false; }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("変更を破棄しますか###gitDiscard", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("変更を破棄しますか###gitDiscard",ImGuiWindowFlags_AlwaysAutoResize))
     {
         const bool large = gitops::JudgeDiscardSize(u.discardBytes) == gitops::DiscardSizeVerdict::NeedConfirm;
         ImGui::PushTextWrapPos(ui::Px(480.0f));
@@ -783,7 +784,7 @@ void Application::RenderGitStashSection(const std::string& root, bool busy)
 
     if (u.askDrop) { ImGui::OpenPopup("退避を削除しますか###gitDropStash"); u.askDrop = false; }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("退避を削除しますか###gitDropStash", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("退避を削除しますか###gitDropStash",ImGuiWindowFlags_AlwaysAutoResize))
     {
         ImGui::Text("「%s」を削除します。元に戻せません。", u.dropLabel.c_str());
         ImGui::BeginDisabled(busy);
@@ -801,7 +802,7 @@ void Application::RenderGitStashSection(const std::string& root, bool busy)
 
     if (u.askApply) { ImGui::OpenPopup("別のブランチの退避を戻しますか###gitApplyStash"); u.askApply = false; }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("別のブランチの退避を戻しますか###gitApplyStash", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("別のブランチの退避を戻しますか###gitApplyStash",ImGuiWindowFlags_AlwaysAutoResize))
     {
         ImGui::PushTextWrapPos(ui::Px(460.0f));
         ImGui::Text("この退避は、ブランチ「%s」で作りました。今のブランチは「%s」です。", u.applyBranch.c_str(), m_gitBranchCache.c_str());
@@ -888,7 +889,7 @@ void Application::RenderGitSceneMergeSection(const std::string& root, bool busy)
 
     if (u.askMergeSub) { ImGui::OpenPopup("シーンのマージを有効にしますか###gitMergeSub"); u.askMergeSub = false; }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal("シーンのマージを有効にしますか###gitMergeSub", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    if (ui::BeginModal("シーンのマージを有効にしますか###gitMergeSub",ImGuiWindowFlags_AlwaysAutoResize))
     {
         ImGui::PushTextWrapPos(ui::Px(480.0f));
         ImGui::Text("このプロジェクトは、リポジトリのサブフォルダ（%s）にあります。", u.prefix.c_str());
