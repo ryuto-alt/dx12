@@ -565,15 +565,25 @@ MCP クライアントが繋がっている間、エンジンは**最後の書�
   ブランチ・ステージ・作業ツリーには触れず、通常の push では送られない(**`git push --mirror` や `refs/*` を含む refspec、
   `remote.*.mirror=true` だと送られる**。AI は push にそれらを使わない。エディタはその設定を見つけると自動の保存点を止める)。
   100MB を超えるファイルとエディタ内の未保存のシーンは入らない。**大きな作業(一括生成・大量の配置・シーンの作り直し)の前は、
-  人に「Git チーム窓の『今すぐ保存点を作る』を押してください」と頼むか、`git_commit` で区切りを作ってから始める**
-  (保存点を作る・戻す MCP ツールは今は無い。MCP のツールは別途追加予定)。戻すのは人が Git チーム窓の「保存点」タブで行う。
+  `dx12_git_checkpoint_create {reason}` で自分で保存点を作ってから始める**(commit で区切りを作ってもよい)。
+  戻すのは `dx12_git_checkpoint_list {ref}` で今との差を読み → `dx12_git_checkpoint_restore {ref, dryRun:true}` → 承認 → 実行
+  (戻す直前の状態も保存点に残る)。破壊的な操作(checkout / merge / pull / revert / discard / restore / stash の戻しなど)の返り値の
+  `checkpoint` に、その直前に自動で作られた保存点が入る。
+- **Git / GitHub の MCP ツール(`dx12_git_*` / `dx12_gh_*`。手順は `dx12_guide {topic:"git"}`)**: 状態は `git_status`・履歴は `git_log`・差分は
+  `git_diff`(シーンは意味差分)・メッセージの案は `git_commit_suggest`。作業ツリーを変える操作は `dryRun:true` で `wouldChange` /
+  `sceneWouldReload` を先に確かめる。返り値は `changedFiles` / `checkpoint` / `sceneReloaded` / `sceneGeneration`。
+  長い操作(push / pull / fetch / checkout / merge / PR 作成 / リリース作成)はエンジンの Git ワーカーで走り、`background:true` で
+  `opId` を受け取って `git_op_status` で読む。止めるのは `git_op_cancel`。エラーの `fix` はそのまま撃ち直せる
+  (`E_DIRTY_TREE` → `git_stash_push`、`E_NON_FAST_FORWARD` → `git_pull`、`E_LARGE_FILE` → `git_lfs_track`、`E_MODE_CONFLICT` → `dx12_stop`)。
+  人にしか直せないもの(`E_AUTH` / `E_GH_NOT_LOGGED_IN` / `E_NO_REMOTE` / `E_NOT_REPO`)の `fix` は `dx12_editor_notify`。
 - **LFS のファイルロック**: `.blend` `.psd` `.hf` `.smsh` `.splat` などマージできないファイルは、チームではロックして編集する。
-  他の人がロックしているファイルを AI が上書きしない(シーンの保存でトーストの警告が出る)。ロックの取得・解除は人が行う。
-  サーバーがロックに対応していないときは、ロックの機能自体が隠れる。
-- **競合の予報**: Git 窓の上部と Git チーム窓に、fetch 済みの `origin/<既定ブランチ>` と手元の変更が同じファイルを触っているかが出る。
-  `git_fetch` の後に `git_status` を読んでから、`git_merge` / `git_pull` を撃つ前に人へ伝えるとよい。
-- **コミットメッセージ**: 「Git 変更」窓の「提案」ボタンは、変更から規則でメッセージの案を作る。AI が `git_commit` するときも
-  同じ形(`シーン main: Player を追加、Light の強さを変更`)に合わせると履歴が読みやすい。
+  他の人がロックしているファイルを AI が上書きしない(シーンの保存でトーストの警告が出る)。`git_lfs_locks` で状況を読み、
+  `git_lfs_lock` で自分が取る。他の人のロックを外す `git_lfs_unlock {force:true}` は持ち主の作業を壊しうるので人に確認する。
+  サーバーがロックに対応していないときは `available:false` で返る。
+- **競合の予報**: `git_fetch` の後に `git_conflict_forecast` を読み、`git_merge` / `git_pull` を撃つ前に人へ伝える。
+  競合したシーンは `git_scene_conflicts` で項目ごとに読み、`git_scene_resolve` で選ぶ。
+- **コミットメッセージ**: `git_commit_suggest` が、変更から規則でメッセージの案を作る(Git 窓の「提案」ボタンと同じ)。
+  形は `シーン main: Player を追加、Light の強さを変更`。
 
 やってはいけないこと:
 

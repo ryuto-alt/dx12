@@ -88,6 +88,9 @@ Core にも載せたい method だけ `McpMeta.expose = "core"` を付けると�
 | `E_JOB_NOT_FOUND` `E_JOB_NOT_FINISHED` `E_JOB_NOT_OWNER` | — | ジョブ id が無い(または GC 済み)/ まだ終わっていない / 他のセッションの生きたジョブ | `dx12_job_list` / `dx12_job_status {id, waitSec:30}` / `force:true`(承認を得て) |
 | `E_JOB_TOOL_MISSING` `E_JOB_FAILED` `E_JOB_TIMEOUT` `E_JOB_INTERRUPTED` `E_JOB_RUNNER_LOST` `E_JOB_DISABLED` | — | build.ps1・vgeo_cook・ctest・exe が無い / 処理の失敗(`summary` に errors・failedTests)/ `timeoutSec` 超過 / 起動したサーバの終了で中断 / runner が結果を残さず消えた / ジョブ API 無効 | `fix`・`dx12_job_logs`・`timeoutSec` を延ばす・同じ引数で再起動 |
 | `E_IDEMPOTENCY_CONFLICT` `E_IDEMPOTENCY_IN_FLIGHT` | 2 / 9 | 同じ冪等キーで別の要求 / 前回の要求がまだ処理中 | 別のキーにする / 少し待って同じ要求を再送(`dx12_call` は自動で再送する) |
+| `E_DIRTY_TREE` `E_NON_FAST_FORWARD` `E_LARGE_FILE` `E_SCENE_CONFLICT` | 3 | Git(§14): 未コミットの変更が上書きされる / リモートが先行している / LFS 対象外の 100MB 超 / シーンの競合が残っている | `fix`: `dx12_git_stash_push`・`dx12_git_commit` / `dx12_git_pull` / `dx12_git_lfs_track` / `dx12_git_scene_conflicts` |
+| `E_AUTH` `E_GH_NOT_LOGGED_IN` `E_GH_OLD` `E_NO_REMOTE` `E_NOT_REPO` | 3 / 3 / 10 / 1 / 1 | Git(§14): 認証できない / gh が未ログイン / gh が無い・古い / origin が無い / リポジトリでない | 人にしか直せない。`fix` は `dx12_editor_notify`（エディタに依頼を出す） |
+| `E_GIT_TIMEOUT` `E_GIT_BUSY` `E_LOCKED` `E_GIT_FAILED` | 3 / 3 / 3 / 7 | Git(§14): git が時間切れ / 別の Git 操作が実行中・index.lock / LFS ロックを他の人が持つ / 分類できない失敗 | `dx12_git_status`・`dx12_git_op_status`・`dx12_git_lfs_locks` |
 
 エンジン側の加算フィールド(`error_name` など)は §12-3。`docs` の語調は標準語・簡潔に統一(方言・命令口調は `errors.test.ts` の lint が見張る)。
 
@@ -96,7 +99,7 @@ Core にも載せたい method だけ `McpMeta.expose = "core"` を付けると�
 - `dryRun:true`: 読み取り系はそのまま実行(`dryRun:"ignored(read-only)"`)。`look_apply` / `vfx_apply` / `decal_apply` / `sequence_author` / `organize_scene` は各ツールの native dryRun(計算結果を返す)。
   **エンジンが対応する method(マニフェストの `dryRun:"preview"`。18 件。§13-4)は、エンジンが「実際に何が起こるか」(対象と件数・破壊性・書くファイルと上書きか・`willFail`)を返す**(`dryRunMode:"engine"`。副作用ゼロ)。
   それ以外の書き込み系は**実行せず**、対象の存在(`get_entity` で確認)・破壊性・Undo 可否・ファイルを書くか、を `preview` に返す(非対応の範囲は `supported` に明示)。`dx12_batch` の dryRun は op ごとにエンジンのプレビューを引く(`dryRunMode:"engine-per-op"`)。
-- **guarded**(`git_*` の書き込み系 7 種 / `eval_lua` / `delete_asset` / `build_game` / `net_launch_test_client`。`git_status` / `git_branches` は read): `full` / `shell` 面では `confirm:true` が無いと `E_GUARDED`。
+- **guarded**(`git_commit` / `git_push` / `git_pull` / `git_checkout` / `git_merge` / `git_merge_abort` と、破壊的な `git_*` ・書き込みの `gh_*`(§14-1)/ `eval_lua` / `delete_asset` / `build_game` / `net_launch_test_client`。`git_status` / `git_branches` は read。`git_fetch` は取得するだけなので write_file): `full` / `shell` 面では `confirm:true` が無いと `E_GUARDED`。
   **`core` 面では `dx12_call` に `confirm:true` を付けても通らず**、`dx12_call_guarded`(`_meta["anthropic/requiresUserInteraction"]:true` = 毎回ユーザーが承認)から実行する。
   `dx12_batch` の op に guarded な method が混じっていたら、**全ての面で**(M5 で full / legacy にも拡張)1 つも実行せず `E_GUARDED`(batch はエンジン method 直叩きでゲートを素通りできるため)。
   **エンジン側にも最終関門がある(M5。§13-2)**: guarded な method は有効な `confirm_token`(`guard_token` で得る 1 回限りのトークン)が無いと**エンジンが拒否する**(生 TCP・`dx12_batch` の素通りも塞がる)。TS 側の `E_GUARDED` はその前段。旧ツールを直接呼ぶ場合はクライアントの権限設定(名前ベース)が効く。
@@ -779,7 +782,9 @@ dx12_stop
 | `dx12_git_commit` | `{message:string}` | `{succeeded, ..., branch}` |
 | `dx12_git_push` | `{}` | `{succeeded, ..., branch}` |
 | `dx12_git_pull` | `{}` | `{succeeded, ..., mergeInProgress, conflicts[]}` |
-| `dx12_git_fetch` | `{}` | `{succeeded, exitCode, output}` |
+| `dx12_git_fetch` | `{background?}` | `{succeeded, exitCode, output, ahead, behind}` ※write_file（guarded ではない） |
+
+★上の 9 本のうち commit / checkout / merge / pull / push / fetch は Git ワーカーで走る長い操作で、`background?:bool` を受ける。commit / checkout / merge / pull は `dryRun?:bool`、commit は `stagedOnly?:bool` も受ける。返り値には `changedFiles` / `checkpoint` / `sceneReloaded` / `sceneGeneration` が付く（§14-2）。履歴・差分・ステージ・退避・保存点・LFS・競合・PR・Issue・Actions・リリースの 43 本は §14。
 
 **約束事**:
 
@@ -1546,7 +1551,7 @@ TS サーバはこれを引いて、エンジンを再ビルドしても**再起
 | `idempotency_key` | string | 冪等キー(§13-3)。別名 `idempotencyKey` も同義(両方あれば `idempotency_key` が優先) |
 
 ### 13-2. guarded ゲート(エンジン側の最終関門)
-- 対象 = `meta.effect == guarded` の 11 件: `git_checkout` `git_commit` `git_fetch` `git_merge` `git_merge_abort` `git_pull` `git_push` `eval_lua` `delete_asset` `build_game` `net_launch_test_client`(`git_status` / `git_branches` は read)。
+- 対象 = `meta.effect == guarded` の 28 件: `git_checkout` `git_commit` `git_merge` `git_merge_abort` `git_pull` `git_push` `eval_lua` `delete_asset` `build_game` `net_launch_test_client` と、Git / GitHub の追加分 18 件(§14-1。`git_fetch` は M-1 で write_file へ変更)。`git_status` / `git_branches` は read。
 - **`guard_token {method}`**(effect=runtime)→ `{token, method, ttlSec}`。トークンは **1 回限り・method 束縛・TTL 60 秒(環境変数 `DX12_MCP_GUARD_TTL_SEC` で縮められる。テスト用)・保持は最大 32 個**(古い順に捨てる)。128bit の乱数(hex 32 文字)。guarded でない method を渡すと `E_INVALID_PARAM`(2)+`error_values`(guarded の一覧)+`error_did_you_mean`。
 - トークン無し / 未知 / 使用済み / 期限切れ / 別 method 用 → `error_code:11`・`error_name:"E_GUARDED"`・`error_cause`(理由)・`error_fix:[{tool:"guard_token"}]`・`error_details:{method, gate:"engine"}`。ハンドラは呼ばれない。検査に通った(または見つかった)トークンはその場で消費される。
 - **dryRun:true はゲートより先**に処理する(トークン不要・実行しない)。guarded でプレビューを持つのは `delete_asset` だけ。他の guarded は `E_UNSUPPORTED`。
@@ -1622,6 +1627,48 @@ TS サーバはこれを引いて、エンジンを再ビルドしても**再起
 | `E_IDEMPOTENCY_CONFLICT` | 2 | 同じ冪等キーが別の method / 別の引数で使われた |
 | `E_IDEMPOTENCY_IN_FLIGHT` | 9 | 同じ冪等キーの前回の要求がまだ完了していない(少し待って再送) |
 | `E_UNSUPPORTED` | 10 | dryRun のプレビューを持たない method |
+
+---
+
+## 14. Git / GitHub の MCP 強化(M-1〜M-5)
+
+エディタの Git 窓・GitHub 窓・Git チーム窓と**同じ関数**を AI から撃てる。実装は `src/core/mcp/ApplicationMcpGit.cpp`(状態・ブランチ・commit/push/pull ほかと Git ジョブ基盤)/ `ApplicationMcpGitOps.cpp`(追加の 43 本)/ `McpGitCommon.h`(失敗の分類・差分の前後比較)。
+手順書は `dx12_guide {topic:"git"}`(`tools/mcp-server/guides/git.md`)。TS 側は `toolset/git.ts`(旧 9 本)/ `toolset/gitOps.ts`(追加の 43 本。長尾 = `tools/list` には出さず `dx12_tool_search` → `dx12_call`)。
+
+### 14-1. ツールと effect
+
+| effect | method |
+|---|---|
+| read | `git_status` `git_branches` `git_log` `git_diff`(テキスト差分 / シーンは意味差分)`git_commit_suggest` `git_conflict_forecast` `git_stash_list` `git_scene_conflicts` `git_checkpoint_list` `git_lfs_status` `git_lfs_locks` `git_op_status` `gh_account` `gh_pr_list` `gh_pr_view` `gh_issue_list` `gh_run_list` `gh_run_log` `gh_release_list` |
+| write_file | `git_fetch` `git_stage` `git_unstage` `git_stash_push` `git_branch_create`(切り替えない)`git_checkpoint_create` `git_lfs_track` `git_lfs_lock` |
+| runtime | `git_op_cancel` |
+| guarded | `git_commit` `git_push` `git_pull` `git_checkout` `git_merge` `git_merge_abort` `git_discard` `git_restore_file` `git_revert` `git_stash_apply` `git_stash_drop` `git_checkpoint_restore` `git_scene_resolve` `git_branch_delete` `git_lfs_unlock` `gh_pr_create` `gh_pr_checkout` `gh_pr_merge` `gh_pr_comment` `gh_issue_create` `gh_issue_comment` `gh_issue_close` `gh_run_rerun` `gh_release_create` |
+
+TS の annotations は effect と一致させてある(read = `readOnlyHint`、guarded = `destructiveHint`、write_file = どちらも付けない)。古いエンジン(上記の method を持たない)に対しては、TS が `E_ENGINE_TOO_OLD`(「エンジンが古いため使えません」+ `fix`)で返す。
+
+### 14-2. 作業ツリーを変える操作の返り値(M-3)
+commit / checkout / merge / pull / revert / discard / restore / stash / PR checkout / 保存点の復元は共通で `{succeeded, exitCode, output, changedFiles[{path,status}], checkpoint:{ref,commit,reason,time}|null, sceneReloaded, sceneGeneration}` を返す。
+操作の直前にエンジンが保存点を作り、`checkpoint` に入れる。開いているシーンのファイルが変わると、エディタが自動で読み直し(`sceneReloaded:true`・`sceneGeneration` が進む。`entityId` は取り直す)。
+`dryRun:true`(`dryRun:"native"`)は実行せず `{dryRun:true, executed:false, wouldChange[{path,status}], sceneWouldReload, ...}` を返す。ゲート(`confirm_token`)も冪等キーも要らない。
+
+### 14-3. 長い操作(M-4)
+push / pull / fetch / checkout / merge / commit / PR 作成 / リリース作成は**エンジンの Git ワーカー**で走る(GUI の `RunGitAsync` と同じ経路。メインスレッドは止まらない。GUI の操作とは排他で、実行中は `E_GIT_BUSY`)。
+既定は完了まで応答を保留する(遅延応答。TS のタイムアウトは 700 秒)。`background:true` で `{started, opId}` を即返し、`git_op_status {opId?}` で進み具合(`progress`)と結果(`last`)を読む。止めるのは `git_op_cancel`(`E_CANCELLED`)。`dx12_job_start` は使わない(エンジン内の操作で、外部プロセスではないため)。
+`git_push` は `origin <ブランチ>` を明示して送る(`remote.*.push` の設定に任せない。保存点 `refs/uno/*` は送らない。force push は無い)。
+
+### 14-4. エラー(M-2)
+失敗は `error_code` に加えて、そのまま撃ち直せる `fix`(`tool` + `args`)を返す。人にしか直せないもの(`E_AUTH` / `E_GH_NOT_LOGGED_IN` / `E_GH_OLD` / `E_NO_REMOTE` / `E_NOT_REPO`)の `fix` は `editor_notify`(エディタにトーストを出して頼む)。
+
+| error_name | 意味 | fix の例 |
+|---|---|---|
+| `E_DIRTY_TREE` | 未コミットの変更が上書きされる | `git_stash_push` / `git_commit` |
+| `E_NON_FAST_FORWARD` | リモートが先行している | `git_pull` |
+| `E_LARGE_FILE` | LFS 対象外の 100MB 超(`details.files`) | `git_lfs_track` |
+| `E_SCENE_CONFLICT` | シーンの競合が残っている / エディタにシーン変更の確認が出ている | `git_scene_conflicts` |
+| `E_MODE_CONFLICT` | Play 中は作業ツリーを変えられない | `stop` |
+| `E_LOCKED` | 他の人が LFS ロック中 | `git_lfs_locks` |
+| `E_GIT_TIMEOUT` `E_GIT_BUSY` | 時間切れ / 別の Git 操作が実行中・index.lock | `git_status` / `git_op_status` |
+| `E_GIT_FAILED` | 上のどれでもない git の失敗(`details.output` に git のメッセージ) | `git_status` |
 
 ---
 
