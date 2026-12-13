@@ -1365,7 +1365,7 @@ void Application::RegisterMcpGitOpsMethods()
             });
     }
     {
-        McpMeta m = GitM("gh_issue_create", "Issue を作る（公開される）。",
+        McpMeta m = GitM("gh_issue_create", "GitHub の Issue を作る（公開される。外向きの操作で取り消せない）。",
                          "gh issue create イシュー 作成 課題 バグ報告 起票", McpEffect::Guarded, 120000, true, false,
                          {PS("title", "題", true), PS("body", "本文"), PA("labels", "ラベル（文字列かカンマ区切り / 配列）")});
         McpDefine("gh_issue_create", McpMeta(m), DX12E_MCP_HANDLER
