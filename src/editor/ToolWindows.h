@@ -80,6 +80,9 @@ inline constexpr Desc kAll[] = {
     {"sceneFlow",      "Scene Flow",               "Scene Flow",              ICON_T_SPLINE,  "プロジェクト", &EditorContext::showSceneFlow,         DockSlot::RightTab, MenuHome::View,  "シーン遷移"},
     {"project",        "Project",                  "Project",                 ICON_FOLDER,    "プロジェクト", &EditorContext::showProject,           DockSlot::RightTab, MenuHome::View,  "プロジェクト"},
     {"git",            "Git 変更",                 "Git 変更###Version Control (Git)", ICON_GIT_BRANCH, "プロジェクト", &EditorContext::showVersionControl, DockSlot::RightTab, MenuHome::View, "git version control コミット"},
+    {"gitDiff",        "Git 差分",                 "Git 差分###GitDiff",      ICON_GIT_COMMIT, "プロジェクト", &EditorContext::showGitDiff,         DockSlot::Floating, MenuHome::View,  "git diff 差分 変更 比較"},
+    {"gitHistory",     "Git 履歴",                 "Git 履歴###GitHistory",   ICON_HISTORY,    "プロジェクト", &EditorContext::showGitHistory,      DockSlot::Floating, MenuHome::View,  "git history log 履歴 コミット ブランチ グラフ"},
+    {"gitConflicts",   "シーンの競合",             "シーンの競合###GitSceneConflicts", ICON_GIT_MERGE, "プロジェクト", &EditorContext::showGitConflicts, DockSlot::Floating, MenuHome::View, "git merge conflict scene 競合 マージ 解決"},
     // ---- 制作ツール ----
     {"terrain",        "地形ツール",               "",                        ICON_T_TERRAIN, "制作ツール",   &EditorContext::showTerrainEditor,     DockSlot::Floating, MenuHome::Tools, "terrain heightfield 山 地面"},
     {"foliage",        "植生ツール",               "",                        ICON_T_TERRAIN, "制作ツール",   &EditorContext::showFoliageTool,       DockSlot::Floating, MenuHome::Tools, "foliage vegetation grass tree 植生 草 木 散布 ブラシ 風"},

@@ -4,6 +4,7 @@
 #include <vector>
 #include <algorithm>
 #include <memory>
+#include <unordered_map>
 #include <functional>
 #include <entt/entt.hpp>
 #include <DirectXMath.h>
@@ -215,6 +216,32 @@ public:
 
     bool HasSelection() const { return !selectedEntities.empty(); }
 
+    // ---- Git の状態表示（Git 段階 2 / 2-F。Application が GitStatusService のスナップショットから書く。毎フレーム git は起動しない）----
+    // ステータスバーの「ブランチ ●変更数 ↑ ↓」とアセットブラウザの印が読む。gitMarkRoot が空ならリポジトリではない。
+    struct GitBar
+    {
+        std::string text;            // "main  ●3  ↑1 ↓2"
+        std::string tip;             // ホバーの説明
+        int         level = 0;       // 0 通常 / 1 変更あり / 2 競合
+    };
+    GitBar      gitBar;
+    std::string gitMarkRoot;         // リポジトリのルート（'/' 区切り・末尾の '/' なし）
+    std::shared_ptr<const std::unordered_map<std::string, char>> gitFileMarks;   // リポジトリ相対パス → M / A / ? / D / R / U
+    std::shared_ptr<const std::unordered_map<std::string, char>> gitDirMarks;    // フォルダ → 子の最大の印
+    // 絶対パス（'\' でも '/' でもよい）の印。無ければ 0。
+    char GitMarkOf(const std::string& absPath, bool isDir) const
+    {
+        if (gitMarkRoot.empty() || !gitFileMarks) return 0;
+        std::string p = absPath;
+        for (char& c : p) if (c == '\\') c = '/';
+        if (p.size() <= gitMarkRoot.size() + 1 || p.compare(0, gitMarkRoot.size(), gitMarkRoot) != 0 || p[gitMarkRoot.size()] != '/') return 0;
+        const std::string rel = p.substr(gitMarkRoot.size() + 1);
+        const auto& m = isDir ? gitDirMarks : gitFileMarks;
+        if (!m) return 0;
+        const auto it = m->find(rel);
+        return it == m->end() ? char(0) : it->second;
+    }
+
     // ---- コンソール → Inspector のジャンプ（カスタムシェーダーのエラー用）----
     // コンソールでシェーダーのエラー行をクリックすると、そのシェーダーの正規化キーがここへ入る。
     // 次のフレームで InspectorPanel が拾い、使っているエンティティを選び直して
@@ -397,6 +424,9 @@ public:
     bool showNetworkStatus  = false;   // マルチプレイ状態モニタ窓（接続一覧/tick/帯域、フェーズ⑧）
     bool showNetworkSettings = false;  // マルチプレイ設定窓（snapshotRate/port等、assets/network.json、フェーズ⑨）
     bool showUndoHistory     = false;  // W2-A1: 履歴の窓（A4。ToolWindows の flag が指す。窓の中の状態＝検索・展開はパネルのクラスが持つ）
+    bool showGitDiff         = false;  // Git 段階 2: 差分窓（panels/GitDiffPanel）
+    bool showGitHistory      = false;  // Git 段階 2: 履歴窓（panels/GitHistoryPanel）
+    bool showGitConflicts    = false;  // Git 段階 2: シーンの競合を解決する窓（panels/GitSceneConflictPanel）
 
     // ---- マルチプレイのローカルテストループ（ツールバーPlayドロップダウン、フェーズ⑨）----
     NetTestRole netTestRole = NetTestRole::Offline;   // 次にPlayした時に自動でHost/Joinするか
