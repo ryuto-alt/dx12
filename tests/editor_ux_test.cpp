@@ -385,10 +385,29 @@ void TestUndoHistoryLogic()
         CHECK(undo.Normalized() != cmd::ParseChordSpec("Ctrl+Alt+Z").Normalized(), "Ctrl+Z とは別のキー");
     }
 }
+
+// ツール窓（UI アニメなど）が自前の Undo を持ってキーを使っている間は、グローバルの Undo/Redo だけを止める。
+void TestToolUndoFocus()
+{
+    CHECK(cmd::SuppressedByToolUndoFocus("edit.undo", true), "ツール窓がキーを使っている間は Ctrl+Z（シーン）を止める");
+    CHECK(cmd::SuppressedByToolUndoFocus("edit.redo", true), "Ctrl+Y / Ctrl+Shift+Z（シーン）も止める");
+    CHECK(!cmd::SuppressedByToolUndoFocus("edit.undo", false), "ツール窓がキーを使っていなければ止めない");
+    CHECK(!cmd::SuppressedByToolUndoFocus("edit.redo", false), "同上（Redo）");
+    CHECK(!cmd::SuppressedByToolUndoFocus("file.save", true), "保存など Undo 以外は止めない");
+    CHECK(!cmd::SuppressedByToolUndoFocus("edit.delete", true), "Undo 以外の編集コマンドは止めない");
+    CHECK(!cmd::SuppressedByToolUndoFocus(nullptr, true), "id が無くても落ちない");
+
+    // 表のうち止められるのは edit.undo / edit.redo の 2 つだけで、どちらも実在する（id の取り違えで黙って効かなくならない）
+    int suppressed = 0;
+    for (const auto& d : cmd::kCommands)
+        if (cmd::SuppressedByToolUndoFocus(d.id, true)) ++suppressed;
+    CHECK(suppressed == 2, "止まるコマンドは元に戻す / やり直すの 2 つ（実際: %d）", suppressed);
+}
 } // namespace
 
 int main()
 {
+    TestToolUndoFocus();
     TestCommandTable();
     TestCreateTable();
     TestFuzzy();

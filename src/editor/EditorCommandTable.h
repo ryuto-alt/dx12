@@ -51,6 +51,15 @@ struct Def
     KeyMode     mode;
 };
 
+// 独自の Undo/Redo を持つツール窓がキーを使っている間（EditorContext::toolUndoKeyFocus）、このコマンドのキーを止めるか。
+// 止めるのはグローバルの元に戻す / やり直す（Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z）だけ。ほかのキーは通す。
+inline bool SuppressedByToolUndoFocus(const char* id, bool toolUndoKeyFocus)
+{
+    if (!toolUndoKeyFocus || id == nullptr) return false;
+    const std::string_view v(id);
+    return v == "edit.undo" || v == "edit.redo";
+}
+
 // アイコンはこの表に持たない（ヘッダを ImGui 非依存に保つため）。EditorCommands.cpp の IconFor(id) が引く。
 
 inline constexpr Def kCommands[] = {
