@@ -81,8 +81,9 @@ inline constexpr Desc kAll[] = {
     {"project",        "Project",                  "Project",                 ICON_FOLDER,    "プロジェクト", &EditorContext::showProject,           DockSlot::RightTab, MenuHome::View,  "プロジェクト"},
     {"git",            "Git 変更",                 "Git 変更###Version Control (Git)", ICON_GIT_BRANCH, "プロジェクト", &EditorContext::showVersionControl, DockSlot::RightTab, MenuHome::View, "git version control コミット"},
     {"github",         "GitHub",                   "GitHub###GitHub",         ICON_GITHUB,    "プロジェクト", &EditorContext::showGitHub,            DockSlot::Floating, MenuHome::Tools, "github pull request pr issue actions ci release プルリク リリース"},
+    {"gitTeam",        "Git チーム",               "Git チーム###GitTeam",    ICON_LOCK,      "プロジェクト", &EditorContext::showGitTeam,           DockSlot::Floating, MenuHome::Tools, "git team lock lfs checkpoint conflict ロック 保存点 競合 予報 スナップショット 復元"},
     // ---- 制作ツール ----
-    {"terrain",       "地形ツール",               "",                        ICON_T_TERRAIN, "制作ツール",   &EditorContext::showTerrainEditor,     DockSlot::Floating, MenuHome::Tools, "terrain heightfield 山 地面"},
+    {"terrain",      "地形ツール",               "",                        ICON_T_TERRAIN, "制作ツール",   &EditorContext::showTerrainEditor,     DockSlot::Floating, MenuHome::Tools, "terrain heightfield 山 地面"},
     {"foliage",        "植生ツール",               "",                        ICON_T_TERRAIN, "制作ツール",   &EditorContext::showFoliageTool,       DockSlot::Floating, MenuHome::Tools, "foliage vegetation grass tree 植生 草 木 散布 ブラシ 風"},
     {"sculpt",         "スカルプト",               "",                        ICON_T_MESH,    "制作ツール",   &EditorContext::showSculptEditor,      DockSlot::Floating, MenuHome::Tools, "sculpt 彫刻 異形"},
     {"navmesh",        "ナビメッシュ",             "",                        ICON_T_NAV,     "制作ツール",   &EditorContext::showNavMesh,           DockSlot::Floating, MenuHome::Tools, "navmesh ai 経路"},

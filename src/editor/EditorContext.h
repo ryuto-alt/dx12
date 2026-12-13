@@ -393,6 +393,7 @@ public:
     bool showProject        = false;
     bool showVersionControl = false;
     bool showGitHub         = false;   // GitHub 窓（プルリクエスト / Issue / Actions / リリース / アカウント）
+    bool showGitTeam        = false;   // Git チーム窓（LFS ロック / 保存点 / 競合の予報）
     bool showMcpBridge      = false;   // MCP / AI Bridge モニタ窓
     bool showBuildSettings  = false;   // ビルド設定（Unity の Build Settings 相当）
     bool showNetworkStatus  = false;   // マルチプレイ状態モニタ窓（接続一覧/tick/帯域、フェーズ⑧）

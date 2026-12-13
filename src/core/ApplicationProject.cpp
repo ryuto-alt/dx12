@@ -15,6 +15,8 @@
 #include "core/CrashHandler.h"
 #include "core/BuildJob.h"   // ビルド設定窓の進捗表示（BuildProgress）
 #include "editor/panels/GitHubPanel.h"   // GitHub 窓（段階 3）
+#include "editor/panels/GitTeamPanel.h"  // Git チーム窓（段階 4: ロック・保存点・競合の予報）
+#include "project/GitCheckpoint.h"       // 危険な操作の直前の保存点
 #include "core/Version.h"   // kEngineVersion
 #include "core/vfs/PakWriter.h"   // BakeTexturesIntoPak: 既存 pak への追記
 #include "core/AtomicFileJson.h"   // 原子的な保存
@@ -436,8 +438,12 @@ void Application::RunGitAsync(const std::string& label, std::function<GitResult(
 
     // task はワーカー上で git/gh の子プロセスのみ叩く（ImGui/シーン/GPU には触れない）。
     // 結果を m_gitPending* に書いてから done を立てる＝メインは done 観測後にだけ読む。
-    m_gitThread = std::thread([this, task = std::move(task)]() {
+    // 段階 4-B: 作業ツリーを書き換える操作（プル・チェックアウト・マージ・破棄・リセット・stash・PR のチェックアウトなど）の
+    // 直前に、今の状態を保存点にする（ユーザーのブランチ・インデックス・作業ツリーには触れない。変更が無ければ何もしない）。
+    const std::string ckptRoot = treeChange ? m_projectInfo.rootDir : std::string();
+    m_gitThread = std::thread([this, task = std::move(task), ckptRoot, label]() {
         CrashHandler::PrepareThread();
+        if (!ckptRoot.empty()) gitcheckpoint::CreateBeforeOperation(ckptRoot, label);
         GitResult r = task();
         m_gitPendingOutput = std::move(r.output);
         m_gitPendingOk     = r.ok();
@@ -1370,7 +1376,33 @@ void Application::RenderGitHubWindow()
         RunGitAsync(label, [task = std::move(task), opt]{ return task(opt); }, false, /*treeChange=*/true);
     };
     host.captureScreenshotToClipboard = [this]{ m_ghShotRequested = true; };
+    if (m_editorCtx->showGitHub) GitTeamPanel::NoteVisible();   // GitHub 窓が見えている間はロック一覧も取る
     GitHubPanel::Render(*m_editorCtx, host);
+}
+
+// ===== Git チーム窓（段階 4: ロック・保存点・競合の予報）との橋渡し =====
+void Application::RenderGitTeamWindow()
+{
+    if (!m_editorCtx) return;
+    GitTeamHost host;
+    host.root             = m_showLauncher ? std::string() : m_projectInfo.rootDir;
+    host.currentScenePath = m_editorCtx->currentScenePath;
+    host.gitBusy          = m_gitOpRunning;
+    host.canAutoCheckpoint = !m_showLauncher && !m_loading && m_engineMode == EngineMode::Editor && !m_gitOpRunning;
+    host.treeGeneration   = m_ghTreeGen;
+    host.autoEnabled      = PersistGet("git_checkpoint_auto", 1.0) != 0.0;
+    host.autoMinutes      = static_cast<int>(PersistGet("git_checkpoint_minutes", 10.0));
+    host.setAuto = [this](bool enabled, int minutes)
+    {
+        PersistSet("git_checkpoint_auto", enabled ? 1.0 : 0.0);
+        PersistSet("git_checkpoint_minutes", static_cast<double>(minutes));
+    };
+    host.runTreeChange = [this](const std::string& label, std::function<GitResult(const GitRunOptions&)> task)
+    {
+        const GitRunOptions opt = GitNetOptions();   // 時間制限なし・キャンセル可
+        RunGitAsync(label, [task = std::move(task), opt]{ return task(opt); }, false, /*treeChange=*/true);
+    };
+    GitTeamPanel::Render(*m_editorCtx, host);
 }
 
 void Application::ServiceGhScreenshot()
@@ -1404,6 +1436,7 @@ void Application::RenderVersionControlWindow()
         return;
     }
     m_gitWinSeen = true;
+    GitTeamPanel::NoteVisible();   // ロック一覧・競合の予報を裏で取る合図（見えている間だけ）
 
     namespace th = dx12e::theme;
 
@@ -2088,6 +2121,7 @@ void Application::RenderVersionControlWindow()
 
     ImGui::Spacing();
     statusBanner();
+    GitTeamPanel::DrawGitWindowSummary(*m_editorCtx);   // 競合の予報・ロック数（あるときだけ）
     ImGui::Separator();
 
     // ---- コンフリクト一覧（pull/merge が競合で止まっている間だけ表示）----
@@ -2160,6 +2194,8 @@ void Application::RenderVersionControlWindow()
         ImGui::GetWindowDrawList()->AddText(
             ImVec2(msgPos.x + ui::Px(6.0f), msgPos.y + ImGui::GetStyle().FramePadding.y),
             ImGui::GetColorU32(ImGuiCol_TextDisabled), "メッセージを入力してください <必須>");
+    GitTeamPanel::DrawSuggestButton(*m_editorCtx, m_projectInfo.rootDir, m_gitCommitMsgBuf.data(), m_gitCommitMsgBuf.size(),
+                                    !m_gitOpRunning && !m_gitChanges.empty());   // 4-C: 変更から規則でメッセージの案を作る（空のときだけ）
 
     // ---- コミット スプリットボタン（既定=コミット、▼=コミット&プッシュ）----
     auto doCommit = [&](bool alsoPush)

@@ -3,6 +3,7 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
+#include "editor/panels/GitTeamPanel.h"   // シーンのファイルの LFS ロック（段階 4-A）
 #include "editor/UiMotion.h"      // 選択行の左指針のスライド（kSelectionSlide）
 #include "editor/EntityGlyph.h"
 #include "editor/UndoSystem.h"
@@ -800,6 +801,7 @@ void HierarchyPanel::DrawEntityContextMenu(entt::registry& reg, EditorContext& c
             ++m_localVersion;
         }
     }
+    GitTeamPanel::DrawSceneLockMenu(ctx);   // 4-A: このシーンのファイルを LFS でロックして編集（LFS が使えるときだけ）
     ImGui::Separator();
 
     // ---- 階層 ----
