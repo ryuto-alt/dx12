@@ -78,6 +78,8 @@ add_library(Core STATIC
     SplashAudio.cpp                 # 起動音（winmm waveOut の薄いラッパー。ミキサーは SplashMixer.h）
     SplashCommon.cpp                # 起動画面の共有部品（Tips / 最近のプロジェクト / ビルド日時 / DPI）
     SplashPreview.cpp               # --splash-preview（窓なしで PNG 連番を書く検証用の軽量経路）
+    GameKeyArtSplash.cpp            # 配布ゲームのキーアート起動スプラッシュ（自己完結。WIC + Win32。純ロジックは KeyArtSplashLogic.h）
+    GameSplashGate.cpp              # 配布ゲームの起動スプラッシュの入口（遅いときだけ出す。SplashScreen の API を転送で受ける）
     Logger.cpp
     LogRing.cpp
     ErrorLog.cpp

@@ -5,6 +5,7 @@
 // ===========================================================================
 #include "core/ApplicationInternal.h"
 #include "renderer/FrameConstants.h"
+#include "core/GameSplashGate.h" // 配布ゲームのキーアート起動スプラッシュ（遅いときだけ出す）
 #include "core/SplashScreen.h"   // 直接 include（ApplicationInternal.h 経由に頼らない。W05-01）
 #include "core/LoadProfile.h"    // 開始シーンの読み込み内訳
 #include "core/LoadMark.h"       // 起動中の読み込み表示（GDI の小さな点）
@@ -218,7 +219,9 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
     // エディタ起動時はメインウィンドウの表示を初期化完了まで遅延する
     // （スプラッシュが進行状況を見せるので、白い未応答ウィンドウを出さない）。
     // ゲーム/ヘッドレスビルドはスプラッシュを出さないので従来どおり即表示。
-    const bool deferMainWindow = !gameMode && !buildMode;
+    // 配布ゲームのキーアート起動スプラッシュを出している（出す予定の）間は、ゲームの窓も初期化完了まで隠しておく
+    //   （GameGateActive。速ければ一度も出さずにそのまま窓を出す）。出さないゲームは従来どおり窓を最初に出す。
+    const bool deferMainWindow = (!gameMode && !buildMode) || (gameMode && !buildMode && splash::GameGateActive());
     SplashScreen::SetStage(splash::Stage::Window);
     // ゲーム(GameRuntime)は最大化せずビルド設定の解像度のまま表示する。最大化すると
     // クライアント領域が 16:9 より横長になり、UI の ScaleToFit が左右に余白を作るため。
@@ -290,7 +293,8 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
 
     // 配布ゲーム: 初期化の数秒のあいだ窓が空のままにならないよう、黒地に小さな点の読み込み表示を出す（core/LoadMark.h）。
     // 最初のフレームを Present した直後（Run のループ）に消す。ビルド（--build）・エディタ・排他フルスクリーンでは出さない。
-    if (gameMode && !buildMode && m_window->GetHwnd()
+    // キーアート起動スプラッシュがあるときは、ゲームの窓を最初のフレームまで隠すので出さない（二重にしない）。
+    if (gameMode && !buildMode && m_window->GetHwnd() && !splash::GameGateActive()
         && static_cast<int>(PersistGet("video_mode", 0)) != static_cast<int>(WindowMode::Fullscreen))
         loadmark::Start(m_window->GetHwnd());
 
@@ -2095,7 +2099,24 @@ void Application::Run()
             m_deferredFirstShow = false;
             // ready の演出（リング完成 → ハイライト → ポン）のあと、演出が PumpMainThread 経由でこのラムダを呼び、
             // メイン窓を出して、その上でスプラッシュが拡大しながらフェードアウトする。スプラッシュが無ければ即出す。
-            SplashScreen::Finish([this] { if (m_window) m_window->Show(); });   // 最大化。直後の微小リサイズは描画継続中に処理される
+            if (m_isGameMode)
+                Logger::Info("GameBoot: Finish 呼び出し @ {:.0f} ms（キーアートの 1 枚目 {:.0f} ms）", splash::GameSplashProcessAgeMs(), splash::GameSplashFirstFrameProcessMs());
+            SplashScreen::Finish([this]
+            {
+                if (m_isGameMode) Logger::Info("GameBoot: メイン窓の表示 @ {:.0f} ms{}", splash::GameSplashProcessAgeMs(), splash::GameSplashTestNoShow() ? "（検査: 表示しない）" : "");
+                if (m_isGameMode && splash::GameSplashTestNoShow()) return;   // 検査では窓を出さない
+                if (m_window) m_window->Show();   // 最大化。直後の微小リサイズは描画継続中に処理される
+            });
+        }
+        if (m_isGameMode)
+        {
+            // このループは Update + Render の後ろ（= 1 フレーム描き終えた後）。最初の 1 回だけ時刻を残す
+            static bool bootFrameLogged = false;
+            if (!bootFrameLogged)
+            {
+                bootFrameLogged = true;
+                Logger::Info("GameBoot: 最初のゲームフレーム @ {:.0f} ms", splash::GameSplashProcessAgeMs());
+            }
         }
         SplashScreen::PumpMainThread();
 

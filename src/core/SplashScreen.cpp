@@ -29,6 +29,7 @@ namespace Gdiplus { using std::min; using std::max; }
 #include "core/SplashInfoText.h"
 #include "core/SplashControl.h"
 #include "core/SplashDiag.h"
+#include "core/GameSplashGate.h"
 #include "core/SplashDirector.h"
 #include "core/SplashGaugeRenderer.h"
 #include "core/SplashProgress.h"
@@ -890,6 +891,7 @@ void SplashScreen::SetStatus(const std::string& statusUtf8)
 
 void SplashScreen::SetStage(sp::Stage stage, const std::string& labelUtf8)
 {
+    if (sp::GameGateSetStage(stage)) return;   // 配布ゲームのキーアート起動スプラッシュ
     G& g = S();
     if (g.done.load())
     {
@@ -926,6 +928,7 @@ void SplashScreen::SetStage(sp::Stage stage, const std::string& labelUtf8)
 
 void SplashScreen::SetStageProgress(float fraction)
 {
+    if (sp::GameGateSetStageProgress(fraction)) return;
     G& g = S();
     if (g.done.load()) return;
     std::lock_guard<std::mutex> lk(g.mu);
@@ -934,6 +937,7 @@ void SplashScreen::SetStageProgress(float fraction)
 
 void SplashScreen::SetProgress(float fraction)
 {
+    if (sp::GameGateSetProgress(fraction)) return;
     G& g = S();
     if (g.done.load()) return;
     std::lock_guard<std::mutex> lk(g.mu);
@@ -960,6 +964,7 @@ void SplashScreen::SetProjectInfo(const std::string& projectNameUtf8, const std:
 
 void SplashScreen::Finish(std::function<void()> showMainWindow)
 {
+    if (sp::GameGateFinish(showMainWindow)) return;   // 配布ゲーム: 「遅いときだけ出す」の判定へ
     G& g = S();
     if (!IsShowing())
     {
@@ -984,6 +989,7 @@ void SplashScreen::Finish(std::function<void()> showMainWindow)
 void SplashScreen::PumpMainThread()
 {
     G& g = S();
+    sp::GameGatePump();
     if (SplashDiagPending()) FlushDiagnostics();
     if (!g.hasCb.load()) return;                 // 保留なし（ゲームや、スプラッシュ抑止時）: ロックも取らない
     std::function<void()> cb;
@@ -1002,6 +1008,7 @@ void SplashScreen::PumpMainThread()
 
 void SplashScreen::Close()
 {
+    sp::GameGateShutdown();
     G& g = S();
     SplashSound::Abort();
     CalibrateSound::Abort();

@@ -287,7 +287,8 @@ void Window::Initialize(HINSTANCE hInstance, int /*nCmdShow*/,
         // スワップチェイン/RT は最初からこのサイズになる。
         // ★--background は論理解像度(1920x1080)のまま。作業領域へは広げない。
         RECT wa{};
-        if (!bg && SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0))
+        // ★最大化で出す窓（エディタ）だけ。最大化しない配布ゲームは、ビルド設定の解像度のまま隠しておく（表示時に大きさが変わらない）。
+        if (!bg && startMaximized && SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0))
             SetWindowPos(m_hwnd, nullptr, wa.left, wa.top,
                          wa.right - wa.left, wa.bottom - wa.top,
                          SWP_NOZORDER | SWP_NOACTIVATE);

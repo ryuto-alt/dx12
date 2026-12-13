@@ -5,6 +5,7 @@
 #include "core/UpdateWindow.h"   // --preview-update-ui（更新案内窓を窓なしで PNG に描く検証入口）
 #include "core/ReleaseNotes.h"   // --write-release-notes（GitHub リリース本文を書き出す）
 #include "core/SplashScreen.h"
+#include "core/GameSplashGate.h"   // 配布ゲームのキーアート起動スプラッシュ
 #include "core/SplashPreview.h"
 #include "core/Version.h"
 #include "core/vfs/Vfs.h"
@@ -776,6 +777,44 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
             if (!dx12e::vfs::MountPak(std::string(_pakU8.begin(), _pakU8.end())))
                 throw std::runtime_error("game.pak not found or corrupt");
         }
+
+        // キーアート起動スプラッシュ（任意）。重い初期化（Application）の【前】= pak をマウントした直後 = 設定と画像を読める最も早い時点。
+        //   assets/splash.json の image が読めれば、起動が showAfterMs（既定 500ms）より遅いときだけ枠なしの窓でゲームの絵を出す
+        //   （最低 minShowMs は見せ、下端に進み具合のバー）。image が無い・読めないゲームは何もしない（従来どおり窓を最初に出して読み込み表示）。
+        //   ・--background（人の画面に窓を出さない検証用）と DX12E_NO_SPLASH=1 では出さない。
+        //   ・DX12E_SPLASH_NOSHOW=1: 検査モード（キーアートもゲームの窓も人の画面に出さない。状態遷移とログだけ。GameBoot / GameSplash 行）。
+        //   仕様: docs/GAME_SPLASH.md / core/GameSplashGate.h
+        {
+            bool suppress = false;
+            wchar_t noSplashEnv[8] = {};
+            if (GetEnvironmentVariableW(L"DX12E_NO_SPLASH", noSplashEnv, 8) > 0 && noSplashEnv[0] != L'0') suppress = true;
+            int sargc = 0;
+            if (LPWSTR* sargv = CommandLineToArgvW(GetCommandLineW(), &sargc))
+            {
+                for (int i = 1; i < sargc; ++i)
+                    if (wcscmp(sargv[i], L"--background") == 0 || wcsncmp(sargv[i], L"--background=", 13) == 0) suppress = true;
+                LocalFree(sargv);
+            }
+            if (suppress)
+            {
+                dx12e::SplashScreen::SetSuppressed(true);
+            }
+            else
+            {
+                dx12e::splash::GameSplashConfig scfg;
+                dx12e::vfs::BootConfig boot;
+                if (dx12e::vfs::ReadBootConfig(boot)) scfg.title = boot.title;
+                // ゲームの設定（任意）: assets/splash.json の title / version / accent / image / showAfterMs / minShowMs / progressBar
+                const std::vector<uint8_t> sj = dx12e::vfs::ReadAsset("splash.json");
+                if (!sj.empty())
+                    dx12e::splash::ApplyGameSplashJson(std::string_view(reinterpret_cast<const char*>(sj.data()), sj.size()), scfg);
+                if (!scfg.image.empty())
+                {
+                    std::vector<uint8_t> keyArt = dx12e::vfs::ReadAsset(scfg.image);
+                    dx12e::splash::StartGameSplash(scfg, std::move(keyArt));
+                }
+            }
+        }
 #endif
 
         // 配布版（エディタ）のみ: 起動時に GitHub の最新リリースを確認し、新しければ DL→更新して再起動する。
@@ -912,6 +951,7 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
             return uiTestExit;
 #else
         app.Shutdown();
+        dx12e::splash::GameGateShutdown();   // キーアートの窓が残っていれば閉じる
 #endif
     }
     catch (const std::exception& e)

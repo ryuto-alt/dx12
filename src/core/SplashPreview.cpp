@@ -16,12 +16,15 @@
 #include <vector>
 
 #include "core/DpiScale.h"
+#include "core/GameKeyArtSplash.h"
+#include "core/KeyArtSplashLogic.h"
 #include "core/SplashAudio.h"
 #include "core/SplashBrandGeometry.h"
 #include "core/SplashCommon.h"
 #include "core/SplashInfoText.h"
 #include "core/SplashControl.h"
 #include "core/SplashDirector.h"
+#include "core/SplashGame.h"
 #include "core/SplashGaugeRenderer.h"
 #include "core/SplashProgress.h"
 #include "core/SplashRenderer.h"
@@ -538,8 +541,64 @@ bool RunSelfTest(int argc, wchar_t** argv, int& exitCode)
     return true;
 }
 
+// ---- キーアート起動スプラッシュのプレビュー（窓なし）: --splash-preview <dir> --splash-keyart <PNG|JPG> [--dpi-scale N]
+//      [--splash-game-accent #RRGGBB] [--splash-no-progress-bar] [--splash-work WxH]
+//   実窓と同じ描画関数（keyart::RenderToPng）で、進み具合 0% / 50% / 100% の 3 枚を <dir>\keyart_0.png / keyart_50.png / keyart_100.png に書く。
+//   窓の大きさは「原寸 × DPI の倍率を、作業領域（既定 1920x1040）の 70% に収める」。
+bool RunKeyArtPreviewIfRequested(int argc, wchar_t** argv, int& exitCode)
+{
+    std::filesystem::path dir, image;
+    float dpiScale = 1.0f;
+    std::string accent;
+    bool bar = true;
+    int workW = 1920, workH = 1040;
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::wstring a = argv[i];
+        if (a == L"--splash-preview" && i + 1 < argc) dir = argv[++i];
+        else if (a == L"--splash-keyart" && i + 1 < argc) image = argv[++i];
+        else if (a == L"--dpi-scale" && i + 1 < argc) { float s = 1.0f; if (dpi::ParseScale(Narrow(argv[++i]), s)) dpiScale = s; }
+        else if (a == L"--splash-game-accent" && i + 1 < argc) accent = Narrow(argv[++i]);
+        else if (a == L"--splash-no-progress-bar") bar = false;
+        else if (a == L"--splash-work" && i + 1 < argc) { const auto v = ParseNumList(argv[++i]); if (v.size() >= 2) { workW = static_cast<int>(v[0]); workH = static_cast<int>(v[1]); } }
+    }
+    if (dir.empty() || image.empty()) return false;
+    exitCode = 1;
+    std::ifstream f(image, std::ios::binary);
+    const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (bytes.empty()) { std::fprintf(stderr, "splash-preview: 画像を読めません: %ls\n", image.c_str()); return true; }
+    int iw = 0, ih = 0;
+    const char* why = "";
+    if (!keyart::ImageWithinLimits(bytes.data(), bytes.size(), iw, ih, &why))
+        std::printf("splash-preview: note: this image is not used at startup (%s, %d x %d px, %zu bytes). Rendering the preview anyway\n", why, iw, ih, bytes.size());
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    keyart::KeyArtConfig cfg;
+    cfg.progressBar = bar;
+    sp::GameSplashConfig gc;
+    if (!accent.empty()) sp::ApplyGameSplashJson("{\"accent\":\"" + accent + "\"}", gc);
+    cfg.hasAccent = gc.hasAccent;
+    cfg.accentRgb = gc.accentRgb;
+    bool ok = true;
+    for (const int pct : { 0, 50, 100 })
+    {
+        std::string err;
+        const std::wstring out = (dir / (L"keyart_" + std::to_wstring(pct) + L".png")).wstring();
+        if (!keyart::RenderToPng(cfg, bytes, static_cast<float>(pct) / 100.0f, static_cast<double>(dpiScale), workW, workH, out, &err))
+        {
+            std::fprintf(stderr, "splash-preview: 描画に失敗: %s\n", err.c_str());
+            ok = false;
+            break;
+        }
+        std::printf("splash-preview: keyart %d%% -> %ls\n", pct, out.c_str());
+    }
+    exitCode = ok ? 0 : 1;
+    return true;
+}
+
 bool RunSplashPreviewIfRequested(int argc, wchar_t** argv, int& exitCode)
 {
+    if (RunKeyArtPreviewIfRequested(argc, argv, exitCode)) return true;
     if (RunSelfTest(argc, argv, exitCode)) return true;
     Options o;
     bool requested = false;
