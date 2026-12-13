@@ -17,6 +17,7 @@
 #include "editor/EditorIcons.h"
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
+#include "editor/panels/GitHubPanel.h"   // WriteBusy（GitHub への書き込み中は Git の操作を断る）
 #include "editor/panels/GitPanels.h"
 #include "project/GitOps.h"
 #include "project/GitOpsLogic.h"
@@ -472,7 +473,7 @@ void Application::RenderGitUiWindows()
     // 閉じている窓も呼ぶ（差分窓は閉じたときに計算結果と画像を手放す）
     gitui::Host host;
     host.root = m_projectInfo.rootDir;
-    host.busy = m_gitOpRunning;
+    host.busy = m_gitOpRunning || GitHubPanel::WriteBusy();   // GitHub への書き込み中も、破棄・退避・取り消しなどのボタンを塞ぐ（RunGitAsync も断る）
     host.currentBranch = m_gitBranchCache;
     host.webUrl = gitparse::ToWebUrl(m_gitRemoteCache);
     host.revision = m_gitUi ? m_gitUi->revision : 0;

@@ -580,6 +580,17 @@ void DrawModals(EditorContext& ctx, const GitTeamHost& host)
 } // namespace
 
 // ---------------------------------------------------------------- 公開
+bool ForecastForBar(std::string& text, int& level)
+{
+    const State& s = S();
+    if (!s.forecastValid || !s.forecast.available) return false;
+    const int c = s.forecast.ConflictCount();
+    const int same = s.forecast.SameFileCount();
+    if (c > 0)    { text = "競合しそう " + std::to_string(c); level = 2; return true; }
+    if (same > 0) { text = "同じファイルを相手も変更 " + std::to_string(same); level = 1; return true; }
+    return false;
+}
+
 void NoteVisible()
 {
     State& s = S();

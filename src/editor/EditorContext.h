@@ -223,6 +223,8 @@ public:
         std::string text;            // "main  ●3  ↑1 ↓2"
         std::string tip;             // ホバーの説明
         int         level = 0;       // 0 通常 / 1 変更あり / 2 競合
+        std::string extra;           // 段階 3 / 4 の追加表示（"CI 失敗" "競合しそう 2" など）。空なら無し
+        int         extraLevel = 0;  // 0 通常 / 1 注意 / 2 悪い（extra の色）
     };
     GitBar      gitBar;
     std::string gitMarkRoot;         // リポジトリのルート（'/' 区切り・末尾の '/' なし）

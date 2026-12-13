@@ -859,9 +859,12 @@ void Application::UpdateGitOp()
     // 段階 2: ステータスバーとアセットの印が常に最新であるよう、プロジェクトを開いている間は常に動かす
     //（ReadDirectoryChangesW + 300ms まとめ待ち。窓が閉じていても git を毎フレーム起動はしない）
     m_gitSvc.SetActive(!m_projectInfo.rootDir.empty());
-    // 自動フェッチ（ネットワークに出る）は、Git 窓が見えている間だけ。バッテリー駆動・最小化・Play 中は止める
+    // 自動フェッチ（ネットワークに出る）は、Git 変更 / GitHub / Git チームのどれかの窓が見えている間だけ。
+    // バッテリー駆動・最小化・Play 中は止める。LFS ロックの取得（GitTeamPanel::NoteVisible）も同じ 3 窓で動かす。
     {
-        bool allowed = m_gitWinSeen && m_engineMode == EngineMode::Editor;
+        const bool anyGitWin = m_gitWinSeen
+            || (m_editorCtx && (m_editorCtx->showGitHub || m_editorCtx->showGitTeam));
+        bool allowed = anyGitWin && m_engineMode == EngineMode::Editor;
         if (allowed && m_window && IsIconic(m_window->GetHwnd())) allowed = false;
         if (allowed)
         {
@@ -875,6 +878,28 @@ void Application::UpdateGitOp()
     GitSnapshot snap;
     if (m_gitSvc.TakeSnapshot(snap)) { AdoptGitSnapshot(snap); GitUiAdopt(snap); }
     UpdateGitUi();
+
+    // ステータスバーの追加表示: 今のブランチの PR の CI（段階 3）と競合の予報（段階 4）。窓が調べ済みの分だけ（ここで git / gh は起動しない）
+    if (m_editorCtx)
+    {
+        auto& bar = m_editorCtx->gitBar;
+        bar.extra.clear();
+        bar.extraLevel = 0;
+        if (!bar.text.empty())
+        {
+            std::string t; int lv = 0;
+            if (GitHubPanel::CiForBranch(m_gitBranchCache, t, lv))
+            {
+                bar.extra = t; bar.extraLevel = lv;
+            }
+            if (GitTeamPanel::ForecastForBar(t, lv))
+            {
+                if (!bar.extra.empty()) bar.extra += "  ";
+                bar.extra += t;
+                if (lv > bar.extraLevel) bar.extraLevel = lv;
+            }
+        }
+    }
 
     int fetched = 0;
     if (m_gitSvc.TakeFetchNotice(fetched) && m_editorCtx)

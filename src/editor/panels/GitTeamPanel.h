@@ -44,6 +44,9 @@ void Render(EditorContext& ctx, const GitTeamHost& host);
 // Git 窓・GitHub 窓が見えているフレームに呼ぶ（ロック一覧・予報を裏で取る合図）。軽い。
 void NoteVisible();
 
+// ステータスバー用: 競合の予報（調べ済みで、競合しそう / 同じファイルを相手も変更 があるときだけ true）。level: 1 注意 / 2 競合。
+bool ForecastForBar(std::string& text, int& level);
+
 // ---- ロック（アセットブラウザ・ヒエラルキー・保存/開く時の警告から）----
 // 絶対パスのロック状態。ロックが使えない・キャッシュが無いときは None。
 gitlocks::LockState LockStateOf(const std::string& absPath);

@@ -289,7 +289,8 @@ void RenderGraphite(const Input& in)
     {
         // 段階 2 / 2-F: ブランチ・未コミット数・先行/遅れ。スナップショット由来の文字列だけで、描画のたびに git は起動しない
         Seg s; s.label = ""; s.priority = 10; s.git = true; s.value = ctx.gitBar.text;
-        s.level = ctx.gitBar.level == 2 ? 2 : 0;
+        if (!ctx.gitBar.extra.empty()) s.value += "  " + ctx.gitBar.extra;   // CI の状態・競合の予報（GitHub / Git チーム窓が調べた分）
+        s.level = (ctx.gitBar.level == 2 || ctx.gitBar.extraLevel == 2) ? 2 : 0;
         segs.insert(segs.begin(), s);
     }
 

@@ -46,6 +46,10 @@ void Render(EditorContext& ctx, const GitHubHost& host);
 // ブランチ切り替え・push・pull・コミットを止める判断に使う（同時に走らせない）。メインスレッドから呼ぶ。
 bool WriteBusy();
 
+// 今のブランチの（開いている）PR の CI の状態。ステータスバー用。PR 一覧を取得済みで、該当の PR があり CI の結果があるときだけ true。
+// level: 0 成功 / 1 実行中 / 2 失敗。メインスレッドから呼ぶ。
+bool CiForBranch(const std::string& branch, std::string& text, int& level);
+
 // BGRA8（行は上から）をクリップボードへ画像として入れる。成功したら true。メインスレッドから呼ぶ。
 bool CopyBgraToClipboard(const unsigned char* bgra, unsigned width, unsigned height);
 

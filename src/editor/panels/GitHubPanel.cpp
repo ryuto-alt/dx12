@@ -1538,6 +1538,23 @@ void DrawModals(EditorContext& ctx, const GitHubHost& host)
 } // namespace
 
 // ---------------------------------------------------------------- 入口
+bool CiForBranch(const std::string& branch, std::string& text, int& level)
+{
+    if (!g || branch.empty() || !g->prList.loaded || !g->prList.res.ok) return false;
+    for (const GhPr& p : g->prList.res.value)
+    {
+        if (p.state != "OPEN" || p.headRef != branch) continue;
+        switch (p.ci.overall)
+        {
+        case CheckState::Failure: text = "CI 失敗"; level = 2; return true;
+        case CheckState::Pending: text = "CI 実行中"; level = 1; return true;
+        case CheckState::Success: text = "CI 成功"; level = 0; return true;
+        default: return false;
+        }
+    }
+    return false;
+}
+
 bool WriteBusy()
 {
     if (g && g->op.Busy() && g->opWrite) return true;

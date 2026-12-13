@@ -17,6 +17,7 @@
 // ===========================================================================
 #include "core/ApplicationInternal.h"
 #include "core/AppAccess.h"   // ProtectHumanEditsOrSave（人の未保存の編集を上書きせず退避する）
+#include "editor/panels/GitHubPanel.h"   // WriteBusy
 
 #include "project/GitIntegration.h"
 
@@ -99,7 +100,7 @@ void Application::McpGitBeforeTreeChange()
 // エディタの Git 窓が git の操作を実行している間は、MCP からは触らない（同じ作業ツリーを二重に書き換えない）。
 void Application::McpGitRefuseWhileGuiBusy()
 {
-    if (!m_gitOpRunning) return;
+    if (!m_gitOpRunning && !GitHubPanel::WriteBusy()) return;   // GitHub 窓の書き込み中も同じ排他
     McpError e(McpErr::ModeConflict, "a git operation is running in the editor (Git window)",
                "Git 窓の操作が終わってから撃ち直すこと（Git 窓の「キャンセル」で止めることもできる）");
     e.name = "E_GIT_BUSY";
