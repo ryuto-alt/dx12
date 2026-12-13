@@ -2363,13 +2363,14 @@ void Application::Shutdown()
     if (m_gitThread.joinable())
         m_gitThread.join();
     m_gitSvc.Stop();   // 変更一覧の自動追従ワーカー
-    ShutdownGitUi();   // 差分・履歴・競合の窓と補助ワーカー
 
     // GPU の処理完了を待機
     if (m_commandQueue)
     {
         m_commandQueue->WaitIdle();
     }
+    // 差分・履歴・競合の窓と補助ワーカー（差分の画像のテクスチャは GPU が使い終わってから解放する）
+    ShutdownGitUi();
 
     // 遅延解放を止めて溜まっている分を全解放（GPU完全停止済みなので安全）。
     // 以後の reset() 群は即時解放に戻る（デバイス解放前に確実に消えるように）

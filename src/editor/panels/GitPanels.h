@@ -33,6 +33,7 @@ struct Host
     bool        busy = false;      // 別の Git 操作が実行中（作業ツリーを書き換えるボタンを無効にする）
     std::string webUrl;    // リモートの Web URL（無ければ空）。「GitHub で開く」に使う
     std::string currentBranch;
+    std::uint64_t revision = 0;   // 変更一覧の版（ステージ・破棄・編集で変わる）。差分窓が作業ツリーの差分を取り直すのに使う
     // RunGitAsync への入口。label は Git 窓のバナーに出る名前。treeChange=true は保存・Play ガード・シーン読み直しを通す。
     std::function<void(const std::string& label, std::function<GitResult()> task, bool treeChange)> run;
     // ヒエラルキーでエンティティを選ぶ（guid は 16 進文字列）。開いているシーンに無ければ false。

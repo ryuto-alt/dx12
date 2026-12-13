@@ -1179,6 +1179,7 @@ private:
     std::shared_ptr<GitUiState> m_gitUi;
     void GitUiAdopt(const GitSnapshot& s);         // スナップショットから変更一覧・ステータスバー・アセットの印を作る
     void UpdateGitUi();                            // 毎フレーム: 補助ワーカー（退避の一覧・シーンのマージ設定）
+    void RebuildGitUiEntries();                    // 変更一覧をプロジェクトからの相対へ直し、印・変更ツリーを作り直す
     void ShutdownGitUi();
     void RenderGitChangeTree(const std::string& root, bool busy);
     void RenderGitStashSection(const std::string& root, bool busy);

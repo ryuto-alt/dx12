@@ -24,6 +24,7 @@
 #include <thread>
 #include "scene/ScenePartition.h"   // PartsDirFor（分割シーンのセルファイルの場所）
 #include "project/LauncherLogic.h"
+#include "project/GitOps.h"   // 新しいリポジトリの作成（InitRepositoryWithSceneMerge）
 #include "editor/WhatsNewScreen.h"   // 更新内容モーダルの描画
 
 namespace dx12e
@@ -843,6 +844,17 @@ void Application::UpdateGitOp()
     // 段階 2: ステータスバーとアセットの印が常に最新であるよう、プロジェクトを開いている間は常に動かす
     //（ReadDirectoryChangesW + 300ms まとめ待ち。窓が閉じていても git を毎フレーム起動はしない）
     m_gitSvc.SetActive(!m_projectInfo.rootDir.empty());
+    // 自動フェッチ（ネットワークに出る）は、Git 窓が見えている間だけ。バッテリー駆動・最小化・Play 中は止める
+    {
+        bool allowed = m_gitWinSeen && m_engineMode == EngineMode::Editor;
+        if (allowed && m_window && IsIconic(m_window->GetHwnd())) allowed = false;
+        if (allowed)
+        {
+            SYSTEM_POWER_STATUS sps{};
+            if (GetSystemPowerStatus(&sps) && sps.ACLineStatus == 0) allowed = false;
+        }
+        m_gitSvc.SetFetchAllowed(allowed);
+    }
     m_gitWinSeen = false;
 
     GitSnapshot snap;
@@ -1558,7 +1570,7 @@ void Application::RenderVersionControlWindow()
             [root, n, m, isPrivate, needInit, useLfs, net]{
                 if (needInit)
                 {
-                    auto i = GitIntegration::Init(root, useLfs);
+                    auto i = gitops::InitRepositoryWithSceneMerge(root, useLfs);
                     if (!i.ok()) return i;
                 }
                 auto c = GitIntegration::CommitAll(root, m);
@@ -1630,7 +1642,7 @@ void Application::RenderVersionControlWindow()
             if (ImGui::SmallButton("ローカルだけで管理する（GitHub には後で公開）"))
             {
                 const bool useLfs = m_gitUseLfsNew && m_gitLfsInstalled;
-                RunGitAsync("初期化", [root, useLfs]{ return GitIntegration::Init(root, useLfs); });
+                RunGitAsync("初期化", [root, useLfs]{ return gitops::InitRepositoryWithSceneMerge(root, useLfs); });
             }
             ImGui::EndDisabled();
         }
@@ -1642,7 +1654,7 @@ void Application::RenderVersionControlWindow()
             if (ImGui::Button("Git リポジトリを初期化", ImVec2(-1, ui::Px(32.0f))))
             {
                 const bool useLfs = m_gitUseLfsNew && m_gitLfsInstalled;
-                RunGitAsync("初期化", [root, useLfs]{ return GitIntegration::Init(root, useLfs); });
+                RunGitAsync("初期化", [root, useLfs]{ return gitops::InitRepositoryWithSceneMerge(root, useLfs); });
             }
             ImGui::EndDisabled();
         }

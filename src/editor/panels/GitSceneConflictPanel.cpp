@@ -128,6 +128,13 @@ void RenderGitSceneConflictPanel(EditorContext& ctx, const Host& host)
             }
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("選んだ内容でシーンを書き出し、解決済みにします。コミットは別に行います。");
+            if (fs.file.legacy)
+            {
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextColored(th::Warn, "旧形式のため全体を書き直します。");
+                ImGui::TextDisabled("解決すると、このシーンのファイルは現在の形式で書き直され、行の差分が大きくなります。");
+                ImGui::PopTextWrapPos();
+            }
 
             for (size_t i = 0; i < fs.file.conflicts.size(); ++i)
             {

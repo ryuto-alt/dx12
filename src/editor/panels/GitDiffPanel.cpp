@@ -85,10 +85,13 @@ struct DiffData
 
 struct Job
 {
+    std::uint64_t     id = 0;   // 世代番号（古い結果を見分ける。ポインタは解放後に再利用されうるので使わない）
     std::atomic<bool> done{false};
     std::atomic<bool> cancel{false};
     DiffData          d;
 };
+
+std::atomic<int> g_workers{0};   // 動いているワーカーの数（終了時に待つ。ワーカーは待たずに切り離す）
 
 struct Tex
 {
@@ -104,7 +107,8 @@ struct Grave
 struct State
 {
     std::shared_ptr<Job> job;
-    std::thread          worker;
+    std::uint64_t        nextId = 0;
+    std::uint64_t        loadedRevision = ~0ull;   // 作業ツリー・ステージ済みの差分を取ったときの状態の版（変わったら取り直す）
 
     bool  focusNext = false;
 
@@ -115,7 +119,7 @@ struct State
     float slider = 0.5f;
 
     // 組み立て済みの表示行
-    const Job*          builtFor = nullptr;
+    std::uint64_t       builtForId = 0;
     bool                builtSbs = true, builtCtx = true;
     std::vector<Entry>  entries;
     std::vector<size_t> changeAt;   // 変更のかたまりの先頭の entries の添字
@@ -125,7 +129,7 @@ struct State
     float               gutterW = 0.0f;
 
     // 画像のテクスチャ
-    const Job*   texFor = nullptr;
+    std::uint64_t texForId = 0;
     Tex          tex[3];
     std::deque<Grave> grave;
     std::deque<std::pair<std::uint64_t, Microsoft::WRL::ComPtr<ID3D12Resource>>> uploadKeep;
@@ -156,7 +160,7 @@ std::string ExpandTabs(const std::string& in, std::vector<std::pair<size_t, size
 
 // ---------------------------------------------------------------- 画像のデコード（ワーカー）
 
-bool DecodeImage(const std::string& bytes, const std::string& path, Img& out)
+bool DecodeImage(const std::string& bytes, const std::string& path, Img& out, const std::atomic<bool>& cancel)
 {
     using namespace DirectX;
     std::string ext;
@@ -171,7 +175,7 @@ bool DecodeImage(const std::string& bytes, const std::string& path, Img& out)
     else                   hr = LoadFromWICMemory(src, bytes.size(), WIC_FLAGS_NONE, nullptr, loaded);
     if (FAILED(hr)) return false;
     const Image* img = loaded.GetImage(0, 0, 0);
-    if (!img) return false;
+    if (!img || cancel.load()) return false;
 
     ScratchImage decompressed;
     if (IsCompressed(img->format))
@@ -180,6 +184,7 @@ bool DecodeImage(const std::string& bytes, const std::string& path, Img& out)
         img = decompressed.GetImage(0, 0, 0);
         if (!img) return false;
     }
+    if (cancel.load()) return false;
     ScratchImage converted;
     if (img->format != DXGI_FORMAT_R8G8B8A8_UNORM)
     {
@@ -187,6 +192,7 @@ bool DecodeImage(const std::string& bytes, const std::string& path, Img& out)
         img = converted.GetImage(0, 0, 0);
         if (!img) return false;
     }
+    if (cancel.load()) return false;
     out.origW = static_cast<u32>(img->width);
     out.origH = static_cast<u32>(img->height);
     ScratchImage resized;
@@ -209,12 +215,13 @@ bool DecodeImage(const std::string& bytes, const std::string& path, Img& out)
     return true;
 }
 
-void MakeImageDiff(const Img& a, const Img& b, Img& d)
+void MakeImageDiff(const Img& a, const Img& b, Img& d, const std::atomic<bool>& cancel)
 {
     d.w = a.w; d.h = a.h; d.origW = a.origW; d.origH = a.origH;
     d.rgba.resize(a.rgba.size());
     for (size_t i = 0; i + 3 < a.rgba.size(); i += 4)
     {
+        if ((i & 0xFFFFF) == 0 && cancel.load()) return;
         int m = 0;
         for (size_t c = 0; c < 4; ++c) m = (std::max)(m, std::abs(static_cast<int>(a.rgba[i + c]) - static_cast<int>(b.rgba[i + c])));
         if (m == 0)
@@ -246,6 +253,13 @@ gitops::BlobResult ReadSide(const std::string& root, const std::string& rev, con
         return b;
     }
     return gitops::ReadBlobAt(root, rev, path, maxBytes, cancel);
+}
+
+// 比べ終わった元のバイト列を手放す（大きいファイルを、窓を閉じるまで 2 つ持ち続けない）。サイズ・欠落などの情報は残す。
+void FreeBlobs(DiffData& d)
+{
+    std::string().swap(d.left.data);
+    std::string().swap(d.right.data);
 }
 
 void Compute(Job& job)
@@ -281,21 +295,28 @@ void Compute(Job& job)
             scenefmt::NormalizeFloats(out);
             return true;
         };
+        if (job.cancel.load()) return;
         nlohmann::json a, b;
-        if (parse(d.left, a) && parse(d.right, b))
+        const bool pa = parse(d.left, a);
+        if (job.cancel.load()) return;
+        if (pa && parse(d.right, b))
         {
+            if (job.cancel.load()) return;
             d.scene = scenediff::Diff(a, b);
             d.sceneValid = true;
+            FreeBlobs(d);   // 元の文字列は持ち続けない
             return;
         }
         d.kind = DiffKind::Text;   // JSON として読めない → 文字の差分に落とす
     }
 
+    if (job.cancel.load()) return;
     if (d.kind == DiffKind::Text)
     {
         const std::string empty;
         textdiff::DiffOptions opt;
         d.text = textdiff::Diff(d.left.ok ? d.left.data : empty, d.right.ok ? d.right.data : empty, opt);
+        if (job.cancel.load()) return;
         d.textValid = true;
         d.lines.resize(d.text.rows.size());
         for (size_t i = 0; i < d.text.rows.size(); ++i)
@@ -303,31 +324,68 @@ void Compute(Job& job)
             d.lines[i].spans = d.text.rows[i].spans;
             d.lines[i].text = ExpandTabs(d.text.rows[i].text, d.lines[i].spans);
         }
+        FreeBlobs(d);   // 行は d.text / d.lines にあるので、元の文字列は持ち続けない
         return;
     }
 
     if (d.kind == DiffKind::Image)
     {
         HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        if (d.left.ok) DecodeImage(d.left.data, oldPath, d.imgL);
-        if (d.right.ok) DecodeImage(d.right.data, d.req.path, d.imgR);
+        if (d.left.ok) DecodeImage(d.left.data, oldPath, d.imgL, job.cancel);
+        if (!job.cancel.load() && d.right.ok) DecodeImage(d.right.data, d.req.path, d.imgR, job.cancel);
         if (SUCCEEDED(co)) CoUninitialize();
+        FreeBlobs(d);    // 元のバイト列は持ち続けない
+        if (job.cancel.load()) return;
         d.imgFailed = (d.left.ok && !d.imgL.ok) || (d.right.ok && !d.imgR.ok);
-        d.left.data.clear();    // 元のバイト列は持ち続けない
-        d.right.data.clear();
         if (d.imgL.ok && d.imgR.ok && d.imgL.w == d.imgR.w && d.imgL.h == d.imgR.h)
         {
             d.diffComparable = true;
-            MakeImageDiff(d.imgL, d.imgR, d.imgD);
+            MakeImageDiff(d.imgL, d.imgR, d.imgD, job.cancel);
+            if (job.cancel.load()) d.diffComparable = false;
         }
     }
 }
 
+// 今のジョブを取り消す。ワーカーは待たない（git の読み出しが長引いても UI を止めない）。
+// 取り消されたジョブは s.job から外れるので、結果が出ても世代番号が合わず捨てられる。
 void StopWorker()
 {
     State& s = St();
     if (s.job) s.job->cancel.store(true);
-    if (s.worker.joinable()) s.worker.join();
+}
+
+void StartJob(State& s, const std::string& root, const DiffRequest& req)
+{
+    StopWorker();
+    auto job = std::make_shared<Job>();
+    job->id = ++s.nextId;
+    job->d.req = req;
+    job->d.root = root;
+    s.job = job;
+    s.loadedRevision = ~0ull;
+    g_workers.fetch_add(1);
+    std::thread([job]()
+    {
+        try { Compute(*job); }
+        catch (const std::exception& ex) { job->d.ok = false; job->d.error = ex.what(); }
+        catch (...) { job->d.ok = false; job->d.error = "不明なエラー"; }
+        job->done.store(true);
+        g_workers.fetch_sub(1);
+    }).detach();
+}
+
+// ジョブと画像を手放す（窓を閉じたとき・別のプロジェクトへ移ったとき）。画像のテクスチャは GPU が使い終わるまで墓場で待たせる。
+void DropJob(State& s)
+{
+    StopWorker();
+    s.job.reset();
+    s.builtForId = 0;
+    s.texForId = 0;
+    s.entries.clear();
+    s.entries.shrink_to_fit();
+    s.changeAt.clear();
+    for (Tex& t : s.tex)
+        if (t.Valid()) { s.grave.push_back({std::move(t.g), s.frame}); t.g = ThumbGpu{}; }
 }
 
 // ---------------------------------------------------------------- 表示行の組み立て（メインスレッド）
@@ -465,8 +523,8 @@ void DrawTextDiff(State& s, const DiffData& d)
     ImGui::SameLine();
     ImGui::TextColored(th::Bad, "-%zu", r.removed);
 
-    if (s.builtFor != s.job.get() || s.builtSbs != s.sbs || s.builtCtx != s.contextOnly) BuildEntries(s, d);
-    s.builtFor = s.job.get();
+    if (s.builtForId != s.job->id || s.builtSbs != s.sbs || s.builtCtx != s.contextOnly) BuildEntries(s, d);
+    s.builtForId = s.job->id;
 
     ImGui::SameLine(0, ui::Px(16.0f));
     const bool hasChanges = !s.changeAt.empty();
@@ -514,7 +572,7 @@ void DrawTextDiff(State& s, const DiffData& d)
                 dl->AddRectFilled(p, ImVec2(p.x + W, p.y + s.lineH), bgSkip);
                 char t[64];
                 std::snprintf(t, sizeof(t), "… %d 行を省略", e.skipped);
-                dl->AddText(ImVec2(p.x + s.gutterW, p.y + 1.0f), cDim, t);
+                dl->AddText(ImVec2(p.x + s.gutterW, p.y + ui::Px(1.0f)), cDim, t);
                 continue;
             }
             auto side = [&](int ri, float x0, float w, bool leftSide)
@@ -527,10 +585,10 @@ void DrawTextDiff(State& s, const DiffData& d)
                 char num[16];
                 const int ln = (leftSide && row.op != textdiff::RowOp::Insert) ? row.oldLine : row.newLine;
                 if (ln > 0) std::snprintf(num, sizeof(num), "%5d", ln); else num[0] = '\0';
-                dl->AddText(ImVec2(x0 + ui::Px(2.0f), p.y + 1.0f), cDim, num);
+                dl->AddText(ImVec2(x0 + ui::Px(2.0f), p.y + ui::Px(1.0f)), cDim, num);
                 const char* mark = del ? "-" : (ins ? "+" : " ");
                 (void)mark;
-                DrawLineText(dl, ImVec2(x0 + s.gutterW, p.y + 1.0f), w - s.gutterW, d.lines[static_cast<size_t>(ri)], cText, del ? spDel : spIns);
+                DrawLineText(dl, ImVec2(x0 + s.gutterW, p.y + ui::Px(1.0f)), w - s.gutterW, d.lines[static_cast<size_t>(ri)], cText, del ? spDel : spIns);
             };
             if (s.sbs)
             {
@@ -548,9 +606,9 @@ void DrawTextDiff(State& s, const DiffData& d)
                 std::snprintf(num, sizeof(num), "%5d %5d", row.oldLine, row.newLine);
                 if (row.oldLine == 0) std::snprintf(num, sizeof(num), "      %5d", row.newLine);
                 if (row.newLine == 0) std::snprintf(num, sizeof(num), "%5d      ", row.oldLine);
-                dl->AddText(ImVec2(p.x + ui::Px(2.0f), p.y + 1.0f), cDim, num);
+                dl->AddText(ImVec2(p.x + ui::Px(2.0f), p.y + ui::Px(1.0f)), cDim, num);
                 const float gw = ImGui::CalcTextSize("00000 00000").x + ui::Px(14.0f);
-                DrawLineText(dl, ImVec2(p.x + gw, p.y + 1.0f), W - gw, d.lines[static_cast<size_t>(e.l)], cText, del ? spDel : spIns);
+                DrawLineText(dl, ImVec2(p.x + gw, p.y + ui::Px(1.0f)), W - gw, d.lines[static_cast<size_t>(e.l)], cText, del ? spDel : spIns);
             }
         }
     }
@@ -693,8 +751,8 @@ void DrawImage(State& s, const DiffData& d)
             dl->AddImage(texH(0), p, ImVec2(x, p.y + sz.y), ImVec2(0, 0), ImVec2(s.slider, 1));
             dl->AddImage(texH(1), ImVec2(x, p.y), ImVec2(p.x + sz.x, p.y + sz.y), ImVec2(s.slider, 0), ImVec2(1, 1));
             dl->AddLine(ImVec2(x, p.y), ImVec2(x, p.y + sz.y), ImGui::GetColorU32(th::Accent), ui::PxF(2.0f));
-            dl->AddText(ImVec2(p.x + 4.0f, p.y + 2.0f), IM_COL32(255, 255, 255, 220), "旧");
-            dl->AddText(ImVec2(p.x + sz.x - ImGui::CalcTextSize("新").x - 4.0f, p.y + 2.0f), IM_COL32(255, 255, 255, 220), "新");
+            dl->AddText(ImVec2(p.x + ui::Px(4.0f), p.y + ui::Px(2.0f)), IM_COL32(255, 255, 255, 220), "旧");
+            dl->AddText(ImVec2(p.x + sz.x - ImGui::CalcTextSize("新").x - ui::Px(4.0f), p.y + ui::Px(2.0f)), IM_COL32(255, 255, 255, 220), "新");
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("ドラッグで境目を動かします");
     }
@@ -729,23 +787,13 @@ void DrawOther(const DiffData& d)
 void OpenDiff(EditorContext& ctx, const std::string& root, const DiffRequest& req)
 {
     State& s = St();
-    StopWorker();
-    auto job = std::make_shared<Job>();
-    job->d.req = req;
-    job->d.root = root;
-    s.job = job;
-    s.builtFor = nullptr;
-    s.texFor = nullptr;
+    StartJob(s, root, req);
+    s.builtForId = 0;
+    s.texForId = 0;
     s.curChange = -1;
     s.pendingScroll = 0.0f;
     ctx.showGitDiff = true;
     s.focusNext = true;   // ほかの窓（履歴など）の背面に隠れないよう、次のフレームで手前へ出す
-    s.worker = std::thread([job]()
-    {
-        try { Compute(*job); }
-        catch (const std::exception& ex) { job->d.ok = false; job->d.error = ex.what(); }
-        job->done.store(true);
-    });
 }
 
 void PumpGitDiffImages(GraphicsDevice* device, DescriptorHeap* heap, ID3D12GraphicsCommandList* cmdList)
@@ -761,13 +809,13 @@ void PumpGitDiffImages(GraphicsDevice* device, DescriptorHeap* heap, ID3D12Graph
     }
     while (!s.uploadKeep.empty() && s.frame - s.uploadKeep.front().first >= kGraveFrames) s.uploadKeep.pop_front();
 
-    if (!device || !heap || !cmdList || !s.job || !s.job->done.load() || s.texFor == s.job.get()) return;
-    const DiffData& d = s.job->d;
-    s.texFor = s.job.get();
+    if (!device || !heap || !cmdList || !s.job || !s.job->done.load() || s.texForId == s.job->id) return;
+    DiffData& d = s.job->d;
+    s.texForId = s.job->id;
     for (Tex& t : s.tex)
         if (t.Valid()) { s.grave.push_back({std::move(t.g), s.frame}); t.g = ThumbGpu{}; }
     if (!d.ok || d.kind != DiffKind::Image) return;
-    const Img* imgs[3] = {&d.imgL, &d.imgR, &d.imgD};
+    Img* imgs[3] = {&d.imgL, &d.imgR, &d.imgD};
     for (int i = 0; i < 3; ++i)
     {
         if (!imgs[i]->ok) continue;
@@ -776,13 +824,36 @@ void PumpGitDiffImages(GraphicsDevice* device, DescriptorHeap* heap, ID3D12Graph
         s.uploadKeep.emplace_back(s.frame, g.upload);
         g.upload.Reset();
         s.tex[i].g = std::move(g);
+        std::vector<uint8_t>().swap(imgs[i]->rgba);   // GPU へ渡したので、CPU 側の画素は持ち続けない
     }
 }
 
 void RenderGitDiffPanel(EditorContext& ctx, const Host& host)
 {
-    if (!ctx.showGitDiff) return;
     State& s = St();
+    if (!ctx.showGitDiff)
+    {
+        if (s.job) DropJob(s);   // 閉じたら、計算結果と画像を持ち続けない
+        return;
+    }
+    // 別のプロジェクトで取った結果は見せない
+    if (s.job && s.job->d.root != host.root) DropJob(s);
+    // 作業ツリー・ステージ済みの差分は、ステージ・破棄・編集で状態が変わったら取り直す
+    if (s.job && s.job->done.load())
+    {
+        const std::string& rr = s.job->d.req.rightRev;
+        if (rr.empty() || rr == ":")
+        {
+            if (s.loadedRevision == ~0ull) s.loadedRevision = host.revision;
+            else if (s.loadedRevision != host.revision && !host.busy)
+            {
+                const DiffRequest req = s.job->d.req;
+                const std::string root = s.job->d.root;
+                StartJob(s, root, req);
+                s.loadedRevision = host.revision;
+            }
+        }
+    }
     ImGui::SetNextWindowSize(ui::Px(920.0f, 620.0f), ImGuiCond_FirstUseEver);
     if (s.focusNext) { ImGui::SetNextWindowFocus(); s.focusNext = false; }
     if (!ImGui::Begin("Git 差分###GitDiff", &ctx.showGitDiff)) { ImGui::End(); return; }
@@ -821,8 +892,10 @@ void ShutdownGitDiff()
     State& s = St();
     StopWorker();
     s.job.reset();
-    s.builtFor = nullptr;
-    s.texFor = nullptr;
+    s.builtForId = 0;
+    s.texForId = 0;
+    // 切り離したワーカーが git の読み出しを終えるのを待つ（最長 10 秒。取り消し済みなので多くは直ちに終わる）
+    for (int i = 0; i < 1000 && g_workers.load() > 0; ++i) Sleep(10);
     if (s.heap) { for (Tex& t : s.tex) if (t.Valid() && t.g.srv != 0xFFFFFFFFu) s.heap->Free(t.g.srv); for (auto& g : s.grave) if (g.g.srv != 0xFFFFFFFFu) s.heap->Free(g.g.srv); }
     for (Tex& t : s.tex) t.g = ThumbGpu{};
     s.grave.clear();

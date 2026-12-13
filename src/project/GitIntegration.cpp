@@ -59,11 +59,21 @@ bool EqualsNoCase(const std::wstring& a, const wchar_t* b)
 }
 
 // 子プロセス用の環境ブロック。親の環境に、子にだけ効かせる値を上書きして足す。
-std::vector<wchar_t> BuildChildEnvironment(bool optionalLocks)
+std::vector<wchar_t> BuildChildEnvironment(bool optionalLocks, const std::vector<std::string>& extraEnv)
 {
     static const wchar_t* kNames[] = {
         L"GIT_TERMINAL_PROMPT", L"GCM_INTERACTIVE", L"LC_ALL", L"GIT_OPTIONAL_LOCKS"
     };
+    std::vector<std::wstring> extraW;
+    std::vector<std::wstring> extraNames;
+    for (const std::string& kv : extraEnv)
+    {
+        std::wstring w = Utf8ToWide(kv);
+        const size_t eq = w.find(L'=', 1);
+        if (eq == std::wstring::npos) continue;
+        extraNames.push_back(w.substr(0, eq));
+        extraW.push_back(std::move(w));
+    }
     std::vector<wchar_t> block;
     LPWCH env = GetEnvironmentStringsW();
     if (env)
@@ -80,6 +90,8 @@ std::vector<wchar_t> BuildChildEnvironment(bool optionalLocks)
                 const std::wstring name = entry.substr(0, eq);
                 for (const wchar_t* k : kNames)
                     if (EqualsNoCase(name, k)) { drop = true; break; }
+                for (const std::wstring& k : extraNames)
+                    if (EqualsNoCase(name, k.c_str())) { drop = true; break; }
             }
             if (!drop) { block.insert(block.end(), entry.begin(), entry.end()); block.push_back(L'\0'); }
             p += len + 1;
@@ -95,6 +107,7 @@ std::vector<wchar_t> BuildChildEnvironment(bool optionalLocks)
     add(L"GCM_INTERACTIVE=Never");   // Git Credential Manager の GUI 抑止
     add(L"LC_ALL=C");                // メッセージを英語に固定（ClassifyPushError などの判定のため）
     if (!optionalLocks) add(L"GIT_OPTIONAL_LOCKS=0");
+    for (const std::wstring& w : extraW) add(w.c_str());
     block.push_back(L'\0');
     return block;
 }
@@ -235,7 +248,7 @@ GitResult GitIntegration::RunArgs(const std::string& exe, const std::vector<std:
     std::vector<wchar_t> cmdBuf(wCmd.begin(), wCmd.end());
     cmdBuf.push_back(L'\0');
     std::wstring wWorkDir = Utf8ToWide(workDir);
-    std::vector<wchar_t> env = BuildChildEnvironment(opt.optionalLocks);
+    std::vector<wchar_t> env = BuildChildEnvironment(opt.optionalLocks, opt.extraEnv);
 
     // 継承させるハンドルを 3 本だけに絞る。別スレッドで同時に作ったパイプが子に漏れると、
     // 子が生きている間そのパイプの EOF が来ず、別の呼び出しが固まる。

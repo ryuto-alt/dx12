@@ -131,6 +131,8 @@ SceneMergeState QuerySceneMerge(const std::string& root, const std::string& exeP
 GitResult EnsureSceneMerge(const std::string& root, const std::string& exePath, bool force = false);
 // チームで共有する: プロジェクトの .gitattributes に属性の行を書く（新規プロジェクトの作成時と、ボタンを押したときだけ）。
 GitResult ShareSceneMergeAttributes(const std::string& root);
+// 新しいリポジトリを作る（GitIntegration::Init）。作れたら .gitattributes へ属性を書く＝最初のコミットに入り、チーム全員に効く。
+GitResult InitRepositoryWithSceneMerge(const std::string& root, bool useLfs);
 // 無効にする（ローカルの driver 設定を外し、自動登録をやめる印を付ける。.gitattributes は共有のファイルなので触らない）
 GitResult DisableSceneMerge(const std::string& root);
 

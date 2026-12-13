@@ -74,7 +74,9 @@ struct State
 
     // ダイアログ
     bool        askBranch = false, askRevert = false, askRestore = false;
-    int         dlgCommit = -1;
+    // ダイアログを開いた時点のコミットの写し（一覧が読み直されても、別のコミットを指さない。添字は持たない）
+    GitCommit   dlgCommit;
+    bool        dlgHas = false;
     std::string dlgFile;
     std::array<char, 128> branchBuf{};
 };
@@ -309,11 +311,11 @@ void DrawList(EditorContext& ctx, State& s, const Host& host)
                 }
                 if (ui::MenuItem(ICON_GIT_BRANCH, "ここからブランチを作る...", nullptr, false, !host.busy))
                 {
-                    s.dlgCommit = i; s.askBranch = true; s.branchBuf.fill('\0');
+                    s.dlgCommit = c; s.dlgHas = true; s.askBranch = true; s.branchBuf.fill('\0');
                 }
                 if (ui::MenuItem(ICON_HISTORY, "このコミットを取り消す（revert）...", nullptr, false, !host.busy))
                 {
-                    s.dlgCommit = i; s.askRevert = true;
+                    s.dlgCommit = c; s.dlgHas = true; s.askRevert = true;
                 }
                 if (!host.webUrl.empty() && ui::MenuItem(ICON_EXTERNAL, "GitHub で開く"))
                     dx12e::guard::ShellExecuteGuarded(nullptr, "open", (host.webUrl + "/commit/" + c.hash).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -363,7 +365,7 @@ void DrawDetail(EditorContext& ctx, State& s, const Host& host)
             if (ui::MenuItem(ICON_HISTORY, "このファイルの履歴")) OpenHistory(ctx, s.root, f.path);
             if (ui::MenuItem(ICON_UNDO, "このファイルをこの版に戻す...", nullptr, false, !host.busy && f.status != 'D'))
             {
-                s.dlgCommit = s.selected; s.dlgFile = f.path; s.askRestore = true;
+                s.dlgCommit = c; s.dlgHas = true; s.dlgFile = f.path; s.askRestore = true;
             }
             ImGui::EndPopup();
         }
@@ -375,7 +377,7 @@ void DrawDetail(EditorContext& ctx, State& s, const Host& host)
 void DrawDialogs(EditorContext& ctx, State& s, const Host& host)
 {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    auto commitAt = [&]() -> const GitCommit* { return (s.dlgCommit >= 0 && s.dlgCommit < static_cast<int>(s.commits.size())) ? &s.commits[static_cast<size_t>(s.dlgCommit)] : nullptr; };
+    auto commitAt = [&]() -> const GitCommit* { return s.dlgHas ? &s.dlgCommit : nullptr; };
 
     if (s.askBranch) { ImGui::OpenPopup("ブランチを作る###gitHistBranch"); s.askBranch = false; }
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));

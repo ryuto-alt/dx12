@@ -784,6 +784,15 @@ GitResult ShareSceneMergeAttributes(const std::string& root)
     return r;
 }
 
+GitResult InitRepositoryWithSceneMerge(const std::string& root, bool useLfs)
+{
+    GitResult r = GitIntegration::Init(root, useLfs);
+    if (!r.ok()) return r;
+    const GitResult s = ShareSceneMergeAttributes(root);   // 書けなくても作成自体は成功（あとで窓のボタンから書ける）
+    if (s.ok()) r.output += "\n" + s.output;
+    return r;
+}
+
 GitResult DisableSceneMerge(const std::string& root)
 {
     const std::string key = std::string("merge.") + kSceneMergeDriverName;

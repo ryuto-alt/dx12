@@ -73,6 +73,9 @@ public:
     void SetBusy(bool busy);
     // 自動フェッチの設定（intervalSec 秒ごと）。
     void SetAutoFetch(bool enabled, int intervalSec = 300);
+    // 自動フェッチをしてよい状況か（Git 窓が見えている・AC 電源・最小化でない・Play 中でない）。false の間はネットワークに出ない。
+    // 状態表示（git status）は SetActive の間ずっと続く。毎フレーム呼んでよい（変化したときだけ動く）。
+    void SetFetchAllowed(bool allowed);
 
     // 新しいスナップショットがあれば out にコピーして true。
     bool TakeSnapshot(GitSnapshot& out);
@@ -104,6 +107,7 @@ private:
     std::atomic<bool>    m_wantLight{false};
     std::atomic<bool>    m_envRecheck{false};
     std::atomic<bool>    m_autoFetch{true};
+    std::atomic<bool>    m_fetchAllowed{false};
     std::atomic<int>     m_fetchIntervalSec{300};
     std::atomic<std::uint64_t> m_fsEvents{0};
 

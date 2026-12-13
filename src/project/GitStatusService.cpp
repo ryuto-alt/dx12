@@ -76,6 +76,7 @@ bool IsNoisyWorkTreePath(const std::wstring& rel)
     static const wchar_t* kPrefixes[] = {
         L".dx12\\", L".vs\\", L"assets\\.texcache\\", L"assets\\.thumbcache\\",
         L"assets\\.modelcache\\", L"assets\\scenes\\.autosave\\",
+        L"build\\", L"out\\",   // ビルド出力（書き込みが続いて取り直しの嵐になる）
     };
     for (const wchar_t* p : kPrefixes)
         if (StartsWith(rel, p)) return true;
@@ -229,12 +230,21 @@ void GitStatusService::RequestRefresh(bool full)
     SetEvent(static_cast<HANDLE>(m_wake));
 }
 
-void GitStatusService::SetBusy(bool busy) { m_busy.store(busy); }
+void GitStatusService::SetBusy(bool busy)
+{
+    if (m_busy.exchange(busy) != busy && m_wake) SetEvent(static_cast<HANDLE>(m_wake));   // 待ちの時刻を計算し直させる
+}
 
 void GitStatusService::SetAutoFetch(bool enabled, int intervalSec)
 {
     m_autoFetch.store(enabled);
     m_fetchIntervalSec.store((std::max)(30, intervalSec));
+    if (m_wake) SetEvent(static_cast<HANDLE>(m_wake));
+}
+
+void GitStatusService::SetFetchAllowed(bool allowed)
+{
+    if (m_fetchAllowed.exchange(allowed) != allowed && m_wake) SetEvent(static_cast<HANDLE>(m_wake));
 }
 
 bool GitStatusService::TakeSnapshot(GitSnapshot& out)
@@ -367,6 +377,24 @@ void GitStatusService::DoAutoFetch(const std::string& root)
     }
     GitRunOptions opt = GitIntegration::NetworkOptions(&m_stop);
     opt.timeoutMs = 120000;
+    // 背景のフェッチは、パスフレーズ・ホスト鍵の確認などの入力待ちで固まらせない（失敗にする）。
+    // 利用者が決めた ssh のコマンド（環境変数 GIT_SSH_COMMAND → core.sshCommand）があればそれを使い、BatchMode だけ足す。
+    {
+        std::string ssh;
+        char buf[2048] = {};
+        const DWORD n = GetEnvironmentVariableA("GIT_SSH_COMMAND", buf, static_cast<DWORD>(sizeof(buf)));
+        if (n > 0 && n < sizeof(buf)) ssh.assign(buf, n);
+        if (ssh.empty())
+        {
+            const GitResult c = GitIntegration::RunGitArgs(root, { "config", "--get", "core.sshCommand" });
+            if (c.ok()) ssh = c.out;
+            while (!ssh.empty() && (ssh.back() == '\n' || ssh.back() == '\r' || ssh.back() == ' ')) ssh.pop_back();
+        }
+        if (ssh.empty()) ssh = "ssh";
+        if (ssh.find("BatchMode") == std::string::npos) ssh += " -o BatchMode=yes";
+        opt.extraEnv.push_back("GIT_SSH_COMMAND=" + ssh);
+        opt.extraEnv.push_back("SSH_ASKPASS_REQUIRE=never");
+    }
     const GitResult r = GitIntegration::Fetch(root, opt);
     if (m_stop.load()) return;
     Refresh(/*full=*/true, root);
@@ -398,16 +426,35 @@ void GitStatusService::WorkerMain()
         if (watching && rootW.ev)   hs[n++] = rootW.ev;
         if (watching && gitW.ev)    hs[n++] = gitW.ev;
         if (watching && commonW.ev) hs[n++] = commonW.ev;
+        // 「次に何かする時刻」まで待つ（1 秒ごとに起きない）。監視のイベントと m_wake が起こしてくれるので、
+        // 予定が無ければ無期限に待つ。
         DWORD timeout = INFINITE;
         if (m_active.load())
         {
-            timeout = 1000;
-            if (pendingEvent)
+            const auto now = Clock::now();
+            auto lowerTo = [&](long long ms) {
+                const DWORD d = static_cast<DWORD>((std::max<long long>)(10, (std::min<long long>)(ms, 3600000)));
+                if (timeout == INFINITE || d < timeout) timeout = d;
+            };
+            std::string curRoot;
             {
-                const auto now = Clock::now();
-                const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastEvent).count();
-                const auto total = std::chrono::duration_cast<std::chrono::milliseconds>(now - firstEvent).count();
-                timeout = static_cast<DWORD>((std::max<long long>)(10, (std::min)(kDebounceMs - since, kMaxWaitMs - total)));
+                std::lock_guard<std::mutex> lk(m_mutex);
+                curRoot = m_root;
+            }
+            if (!curRoot.empty())
+            {
+                if (!watching || watchedRoot != curRoot) timeout = 0;   // 監視を張る
+                if (pendingEvent)
+                {
+                    const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastEvent).count();
+                    const auto total = std::chrono::duration_cast<std::chrono::milliseconds>(now - firstEvent).count();
+                    lowerTo((std::min)(kDebounceMs - since, kMaxWaitMs - total));
+                }
+                if (watching && !watchOk)   // 監視が使えないときだけ 5 秒ごとの確認
+                    lowerTo(5000 - std::chrono::duration_cast<std::chrono::milliseconds>(now - lastPoll).count());
+                if (m_autoFetch.load() && m_fetchAllowed.load() && !m_busy.load())
+                    lowerTo(static_cast<long long>(m_fetchIntervalSec.load()) * 1000
+                            - std::chrono::duration_cast<std::chrono::milliseconds>(now - lastFetch).count());
             }
         }
         WaitForMultipleObjects(n, hs, FALSE, timeout);
@@ -528,7 +575,7 @@ void GitStatusService::WorkerMain()
         }
 
         // ---- 自動フェッチ ----
-        if (m_autoFetch.load() && !m_busy.load() && !doFull && !doLight)
+        if (m_autoFetch.load() && m_fetchAllowed.load() && !m_busy.load() && !doFull && !doLight)
         {
             const auto now = Clock::now();
             if (std::chrono::duration_cast<std::chrono::seconds>(now - lastFetch).count() >= m_fetchIntervalSec.load())
