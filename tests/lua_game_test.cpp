@@ -101,6 +101,26 @@ void ErrorMessageContainsScriptPath()
         CHECK(m.find("[string") == std::string::npos, "[string \"...\"] 形式が残っていない");
     }
 }
+
+// P-02: game.lua のエラーも scripts/game.lua:N: で出る（ロード時エラーと OnStart のエラー）
+void GameLuaErrorContainsScriptPath()
+{
+    {
+        LuaGameHost h;
+        h.LoadGameLua("x = 1\nerror('load boom')\n");
+        h.Play();
+        const std::string m = h.Engine().GetLastError();
+        CHECK(m.find("scripts/game.lua:2:") != std::string::npos, "game.lua のロード時エラーが scripts/game.lua:2: で出る");
+        CHECK(m.find("[string") == std::string::npos, "game.lua: [string \"...\"] 形式が残っていない");
+    }
+    {
+        LuaGameHost h;
+        h.LoadGameLua("function OnStart()\n  error('start boom')\nend\n");
+        h.Play();
+        const std::string m = h.Engine().GetLastError();
+        CHECK(m.find("scripts/game.lua:2:") != std::string::npos, "game.lua の OnStart エラーが scripts/game.lua:2: で出る");
+    }
+}
 } // namespace
 
 int main()
@@ -108,6 +128,7 @@ int main()
     GameLuaOnStartSubscriptionsSurvive();
     ComponentReloadDoesNotDuplicateSubscriptions();
     ErrorMessageContainsScriptPath();
+    GameLuaErrorContainsScriptPath();
 
     if (g_failed == 0) std::printf("LuaGameTests: %d checks passed\n", g_checks);
     else               std::printf("LuaGameTests: %d / %d FAILED\n", g_failed, g_checks);

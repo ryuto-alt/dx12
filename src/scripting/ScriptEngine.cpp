@@ -5,6 +5,7 @@
 #include "ui/UISystem.h"   // input:isUiCapturing* が WantsMouse/WantsNav を読む
 #include "core/Logger.h"
 #include "core/vfs/Vfs.h"
+#include "core/PathResolver.h"   // game.lua のチャンク名（プロジェクトルートからの相対パス）
 
 #include <set>
 
@@ -64,6 +65,21 @@ namespace dx12e
 {
 
 namespace {
+
+// game.lua のチャンク名（"@scripts/game.lua" / "@game.lua" 等）。絶対パスの先頭がプロジェクトのルート
+// （PathResolver::BaseDir）なら外し、外せなければファイル名だけにする。PC のユーザー名などをエラー文へ出さない。
+std::string GameScriptChunkName(const std::string& filePath)
+{
+    std::string p = filePath;
+    for (char& c : p) if (c == '\\') c = '/';
+    std::string base = PathResolver::BaseDir();
+    for (char& c : base) if (c == '\\') c = '/';
+    auto lower = [](std::string s) { for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return s; };
+    if (!base.empty() && p.size() > base.size() && lower(p.substr(0, base.size())) == lower(base))
+        return "@" + p.substr(base.size());
+    const std::size_t slash = p.find_last_of('/');
+    return "@" + (slash == std::string::npos ? p : p.substr(slash + 1));
+}
 
 // AnimatorController の実行状態を取り出す（未ロード / 無効なら nullptr）。
 // アニメ FSM の Lua API は全部これを通す。無ければ黙って no-op / 既定値を返すのが
@@ -285,11 +301,12 @@ bool InitializeLuaScriptInstance(sol::state& lua,
 
     // VFS 経由で読む（ゲームモード: pak から復号。エディタ: ディスクから読む）。
     // 空のときはディスクの safe_script_file にフォールバック。
+    // ★チャンク名は "@<scriptPath>"（エラー位置が components/Door.lua:12: になる。E-01）。
     auto vfsBytes = vfs::ReadAsset(ls.scriptPath);
     auto result = vfsBytes.empty()
         ? lua.safe_script_file(abs.string(), *env, sol::script_pass_on_error)
         : lua.safe_script(std::string(vfsBytes.begin(), vfsBytes.end()),
-                          *env, sol::script_pass_on_error);
+                          *env, sol::script_pass_on_error, "@" + ls.scriptPath);
     if (!result.valid())
     {
         sol::error err = result;
@@ -4091,7 +4108,7 @@ function findLight(x)
 end
 )LUA";
 
-    auto r = m_lua->safe_script(kPrelude, sol::script_pass_on_error);
+    auto r = m_lua->safe_script(kPrelude, sol::script_pass_on_error, "=prelude");
     if (!r.valid())
     {
         sol::error err = r;
@@ -4126,7 +4143,8 @@ void ScriptEngine::LoadScript(const std::string& filePath)
     scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath);
     auto result = b.empty()
         ? m_lua->safe_script_file(filePath, sol::script_pass_on_error)
-        : m_lua->safe_script(std::string(b.begin(), b.end()), sol::script_pass_on_error);
+        : m_lua->safe_script(std::string(b.begin(), b.end()), sol::script_pass_on_error,
+                             GameScriptChunkName(filePath));
     if (!result.valid())
     {
         sol::error err = result;
@@ -4140,10 +4158,11 @@ void ScriptEngine::LoadScript(const std::string& filePath)
     }
 }
 
-void ScriptEngine::LoadScriptFromString(const std::string& code, const std::string& /*chunkName*/)
+void ScriptEngine::LoadScriptFromString(const std::string& code, const std::string& chunkName)
 {
     scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath);
-    auto result = m_lua->safe_script(code, sol::script_pass_on_error);
+    // chunkName は Lua の規約どおり（"@file" = ファイル名 / "=name" = そのまま）。空なら "=string"。
+    auto result = m_lua->safe_script(code, sol::script_pass_on_error, chunkName.empty() ? std::string("=string") : chunkName);
     if (!result.valid())
     {
         sol::error err = result;
@@ -4395,7 +4414,7 @@ void ScriptEngine::ParsePropertySchema(const std::string& scriptPath,
         };
     }
     scriptbudget::Guard budget(m_lua->lua_state(), &scriptPath);   // トップレベルが戻らなくてもエディタが固まらない
-    auto r = m_lua->safe_script(code, env, sol::script_pass_on_error);
+    auto r = m_lua->safe_script(code, env, sol::script_pass_on_error, "@" + scriptPath);
     if (!r.valid())
     {
         sol::error err = r;
@@ -4588,7 +4607,7 @@ bool ScriptEngine::CheckLuaSyntax(const std::string& code, std::string& err)
 {
     if (!m_lua) { err = "lua state not initialized"; return false; }
     // load はコンパイルするだけで実行しない(副作用なし)。構文エラーだけ拾える。
-    sol::load_result lr = m_lua->load(code);
+    sol::load_result lr = m_lua->load(code, "=syntax-check");
     if (lr.valid()) return true;
     sol::error e = lr;
     err = luasandbox::DescribeError(e.what());
@@ -4611,7 +4630,7 @@ bool ScriptEngine::EvalLua(const std::string& code, std::string& resultStr, std:
     // 無限ループで固まらないよう実行時間に上限を付ける（超えたらエラーで止める）
     const std::string budgetLabel = "eval_lua";
     scriptbudget::Guard budget(m_lua->lua_state(), &budgetLabel);
-    sol::protected_function_result result = m_lua->safe_script(wrapped, sol::script_pass_on_error);
+    sol::protected_function_result result = m_lua->safe_script(wrapped, sol::script_pass_on_error, "=eval_lua");
     if (!result.valid())
     {
         sol::error e = result;
