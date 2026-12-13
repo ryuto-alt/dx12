@@ -1133,7 +1133,7 @@ nlohmann::json McpLuaApi()
         "melt/shatter/glitch/hex/checker/ripple/flood/burn/rush/seek。"
         "番号は renderer/SceneTransition.h の enum と同じ 0..27。既定秒は 1.0)",
         "setUiFocus(entityOrId)  (フォーカスナビの初期フォーカス。メニュー表示時に既定ボタンへ)",
-        "ASSETS, SCREEN_W, SCREEN_H, KEY_*(VK codes), MOTION_STATIC/KINEMATIC/DYNAMIC",
+        "SCREEN_W, SCREEN_H, KEY_*(VK codes), MOTION_STATIC/KINEMATIC/DYNAMIC",
     })));
     objects.push_back(O("prelude", "global (高レベルヘルパ)", json::array({
         "keyDown(name) -> bool / keyPressed(name) -> bool  (name: \"W\",\"SPACE\",\"ESC\" 等)",

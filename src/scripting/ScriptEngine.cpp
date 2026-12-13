@@ -1702,7 +1702,8 @@ void ScriptEngine::RegisterBindings()
     lua["input"]  = m_input;
     lua["camera"] = m_camera;
     lua["audio"]  = m_audio;
-    lua["ASSETS"] = m_assetsDir;
+    // ★ASSETS（assets の絶対パス）は Lua へ見せない。PC のユーザー名などが漏れる上、io が無いので使い道も無い。
+    //   ファイルは fs.read("assets 相対パス") で読む。
 
     // --- キーコード定数 ---
     lua["KEY_W"]     = static_cast<int>('W');

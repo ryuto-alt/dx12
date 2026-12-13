@@ -1573,9 +1573,7 @@ function transitionToScene(rel, type, dur) end
 -- グローバル定数
 -- ============================================================
 
----assets ディレクトリの絶対パス
----@type string
-ASSETS = nil
+-- （ASSETS は廃止: 絶対パスを Lua へ見せない。ファイルは fs.read("assets 相対パス")）
 
 ---画面幅（ピクセル。リサイズで更新される）
 ---@type integer
