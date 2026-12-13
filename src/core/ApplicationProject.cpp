@@ -378,30 +378,34 @@ void Application::UpdateProjectThumbnail(f32 dt)
     if (!ec) { m_thumbLastTick = now; Logger::Info("サムネイルを更新しました: {}", thumbPath); }
 }
 
+bool Application::SaveSceneForGit()
+{
+    if (!m_editorCtx || !m_scene) return true;
+    if (m_engineMode != EngineMode::Editor)
+    {
+        // Play 中のシーンは物理や Lua で変化している。それをファイルへ保存してコミットしないよう、操作ごと止める。
+        m_editorCtx->Notify(ui::ToastKind::Warn, "Play を止めてから実行してください");
+        return false;
+    }
+    if (m_editorCtx->IsSceneDirty() && !m_editorCtx->currentScenePath.empty())
+    {
+        if (!SceneSerializer::Save(*m_scene, m_editorCtx->currentScenePath, PathResolver::AssetsDir()))
+        {
+            m_editorCtx->Notify(ui::ToastKind::Error, "シーンを保存できなかったため、操作を中止しました");
+            return false;
+        }
+        MarkSceneClean();
+    }
+    return true;
+}
+
 void Application::RunGitAsync(const std::string& label, std::function<GitResult()> task, bool isLogin, bool treeChange)
 {
     if (m_gitOpRunning) return;                         // 同時実行は1本だけ（ボタンも無効化済み）
 
     // 1-E: 作業ツリーを書き換える操作の前に、未保存のシーンをディスクへ出す。
     //   こうしておけば「自分の編集」と「取り込んだ変更」がぶつからず、取り込んだ後は黙って読み直せる。
-    if (treeChange && m_editorCtx && m_scene)
-    {
-        if (m_engineMode != EngineMode::Editor)
-        {
-            m_editorCtx->Notify(ui::ToastKind::Warn, "Play 中はこの操作を実行できません。停止してから実行してください");
-            return;
-        }
-        if (m_editorCtx->IsSceneDirty() && !m_editorCtx->currentScenePath.empty())
-        {
-            if (SceneSerializer::Save(*m_scene, m_editorCtx->currentScenePath, PathResolver::AssetsDir()))
-                MarkSceneClean();
-            else
-            {
-                m_editorCtx->Notify(ui::ToastKind::Error, "シーンを保存できなかったため、操作を中止しました");
-                return;
-            }
-        }
-    }
+    if (treeChange && !SaveSceneForGit()) return;
 
     if (m_gitThread.joinable()) m_gitThread.join();     // 前回スレッドを回収してから再利用
 
@@ -1400,7 +1404,7 @@ void Application::RenderVersionControlWindow()
     auto createGitHubRepo = [&](bool isPrivate, bool needInit, const std::string& commitMsg,
                                  const std::string& repoName)
     {
-        SaveCurrentProject();
+        if (!SaveSceneForGit()) return;   // Play 中は止める。シーンだけ保存し、起動シーンの設定は書き換えない
         std::string n = repoName.empty() ? m_projectInfo.name : repoName, m = commitMsg;
         const bool useLfs = m_gitUseLfsNew && m_gitLfsInstalled;
         const GitRunOptions net = GitNetOptions();
@@ -1905,7 +1909,7 @@ void Application::RenderVersionControlWindow()
     // ---- コミット スプリットボタン（既定=コミット、▼=コミット&プッシュ）----
     auto doCommit = [&](bool alsoPush)
     {
-        SaveCurrentProject();                            // シーン保存はメインスレッドで
+        if (!SaveSceneForGit()) return;                  // シーン保存はメインスレッドで（Play 中は止める。起動シーンは書き換えない）
         std::string msg = m_gitCommitMsgBuf.data();
         if (alsoPush)
         {

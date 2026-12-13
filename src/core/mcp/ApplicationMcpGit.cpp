@@ -240,6 +240,7 @@ void Application::RegisterMcpGitMethods()
                                "unresolved conflicts remain (" + std::to_string(unresolved.size()) + " files)",
                                "dx12_git_status の conflicts を読んで、各ファイルを直してから再実行すること");
 
+            McpGitBeforeTreeChange();               // Play 中は拒否（Play で変化した状態を保存・コミットさせない）。未保存のシーンは先に保存
             GitIntegration::EnsureIdentity(root);   // user.name/email 未設定の新規マシン救済
             const GitResult cr = GitIntegration::CommitAll(root, msg);
             if (cr.exitCode == kGitExitLargeFile)

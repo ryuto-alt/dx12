@@ -1179,7 +1179,10 @@ private:
     std::vector<SceneDiskFile> SnapshotSceneDisk(const std::string& scenePath, const std::vector<SceneDiskFile>* reuse) const;
     void RecordSceneDiskBaseline();   // 今ディスクにある内容を「自分が知っている版」として覚える（保存・読み込みの直後）
     void UpdateGitSceneSync(f32 dt);  // 毎フレーム: 操作完了・外部変更を見て、読み直す / 確認を出す
-    void McpGitBeforeTreeChange();    // MCP の git 操作（checkout / merge / pull など）の前に、未保存シーンを保存する（Play 中は拒否）
+    // Git の操作の前に、開いているシーンだけを保存する（SaveCurrentProject は使わない＝起動シーンを書き換えない）。
+    // Play 中は何も保存せず false を返して案内を出す。保存に失敗しても false。
+    bool SaveSceneForGit();
+    void McpGitBeforeTreeChange();   // MCP の git 操作（checkout / merge / pull など）の前に、未保存シーンを保存する（Play 中は拒否）
     void RenderSceneDiskChangeModal();
     void ReloadSceneFromDisk(bool backupOwn);
     // 現在のプロジェクトを保存（.dx12proj + 現在シーン）

@@ -304,7 +304,7 @@ void Test_LargeFiles(const std::string& dir)
     constexpr std::uintmax_t MB = 1024ull * 1024;
     const fs::path big = P(dir) / "huge.bin";
     const fs::path mid = P(dir) / "medium.dat";
-    const fs::path small = P(dir) / "small.txt";
+    const fs::path tiny = P(dir) / "small.txt";
     std::error_code ec;
 
     // 疎なまま 101MB / 60MB のファイルを作る（中身は書かない。テスト後に必ず消す）
@@ -312,7 +312,7 @@ void Test_LargeFiles(const std::string& dir)
     CHECK(!ec);
     { std::ofstream(mid, std::ios::binary); fs::resize_file(mid, 60 * MB, ec); }
     CHECK(!ec);
-    WriteText(small, "tiny\n");
+    WriteText(tiny, "tiny\n");
 
     const std::string headBefore = HeadOid(dir);
     const GitStatusResult st = GitIntegration::QueryStatus(dir);
