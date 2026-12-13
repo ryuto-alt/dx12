@@ -10,6 +10,8 @@
 #include "graphics/RenderTarget.h"
 #include "renderer/ParticleSystem.h"
 #include "editor/VfxApplyLogic.h"   // VfxAsset と「適用」の純ロジック（W1-A15）
+#include "editor/ToolDocUi.h"       // 保存・未保存・削除の共通部品
+#include <nlohmann/json.hpp>
 
 struct ID3D12GraphicsCommandList;
 
@@ -87,7 +89,10 @@ private:
     f32 m_previewTime = 0.0f;
 
     VfxAsset    m_current;
-    std::string m_currentPath;   // 空 = 未保存の新規アセット
+    // 開いているファイル（Path() が空 = 未保存の新規アセット）・未保存の判定・保存/削除の確認は共通部品が持つ。
+    ToolDocSession m_doc{"Vfx", "パーティクル", ".json"};
+    nlohmann::json BuildJson() const;                 // 保存する中身（未保存の判定にも使う）
+    std::string    Snapshot() const { return BuildJson().dump(); }
 
     std::vector<std::string> m_assetNames;   // 拡張子抜きファイル名一覧（assets/vfx/ 直下）
     bool m_assetListLoaded = false;

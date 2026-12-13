@@ -174,8 +174,8 @@ void VfxEditorPanel::RefreshAssetList(const std::string& assetsDir)
 void VfxEditorPanel::NewAsset()
 {
     m_current = VfxAsset{};
-    m_currentPath.clear();
     std::snprintf(m_nameBuf, sizeof(m_nameBuf), "%s", m_current.name.c_str());
+    m_doc.Reset(std::string(), Snapshot());
     if (m_gfxInitialized) m_previewParticles.Clear();
 }
 
@@ -224,13 +224,13 @@ bool VfxEditorPanel::LoadAsset(const std::string& path)
     a.texturePath = j.value("texturePath", std::string());
 
     m_current = a;
-    m_currentPath = path;
     std::snprintf(m_nameBuf, sizeof(m_nameBuf), "%s", a.name.c_str());
+    m_doc.Reset(path, Snapshot());
     if (m_gfxInitialized) m_previewParticles.Clear();
     return true;
 }
 
-bool VfxEditorPanel::SaveAsset(const std::string& path)
+nlohmann::json VfxEditorPanel::BuildJson() const
 {
     nlohmann::json j;
     j["name"] = m_current.name;
@@ -254,11 +254,18 @@ bool VfxEditorPanel::SaveAsset(const std::string& path)
     j["flicker"] = m_current.flicker; j["flickerFreq"] = m_current.flickerFreq;
     j["distort"] = m_current.distort; j["light"] = m_current.light; j["lightRange"] = m_current.lightRange;
     j["texturePath"] = m_current.texturePath;
+    return j;
+}
 
+bool VfxEditorPanel::SaveAsset(const std::string& path)
+{
+    const nlohmann::json j = BuildJson();
     std::error_code ec;
     fs::create_directories(fs::path(path).parent_path(), ec);
     // 一時ファイル→flush→検証→置き換え（途中で落ちても元の VFX アセットは無傷）
-    return static_cast<bool>(dx12e::atomicfile::WriteJson(fs::path(path), j, 2));
+    const bool ok = static_cast<bool>(dx12e::atomicfile::WriteJson(fs::path(path), j, 2));
+    if (ok) m_doc.Reset(path, j.dump());   // 保存した状態が「未保存でない」基準（名前を付けて保存でパスも切り替わる）
+    return ok;
 }
 
 void VfxEditorPanel::RequestApply(entt::registry& reg, EditorContext& ctx, bool asNewLayer)
@@ -288,7 +295,7 @@ void VfxEditorPanel::ApplyToEntity(entt::registry& reg, EditorContext& ctx, entt
 {
     if (e == entt::null || !reg.valid(e) || !reg.all_of<ParticleEmitter>(e)) return;
 
-    vfxapply::ApplyWithUndo(reg, e, ctx.undoSystem, m_current, m_currentPath, asNewLayer);
+    vfxapply::ApplyWithUndo(reg, e, ctx.undoSystem, m_current, m_doc.Path(), asNewLayer);
     m_statusMsg = "選択エンティティへ適用しました";
     m_statusFlash = 2.0f;
 }
@@ -301,7 +308,7 @@ void VfxEditorPanel::SpawnEntity(entt::registry& reg, EditorContext& ctx,
     emitter.layers.emplace_back();
     ParticleLayer& pe = emitter.layers[0];
     pe.name    = m_current.name;
-    pe.vfxPath = m_currentPath;
+    pe.vfxPath = m_doc.Path();
     pe.kind = m_current.kind;   pe.blend = m_current.blend;
     pe.orient = m_current.orient;
     pe.rate = m_current.rate;   pe.playOnStart = m_current.playOnStart;
@@ -499,18 +506,21 @@ void VfxEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const
                                   Scene* scene)
 {
     if (!ctx.showVfxEditor) return;
+    if (!m_doc.Initialized()) m_doc.Reset(m_doc.Path(), Snapshot());   // 初期状態を「未保存でない」基準にする
     if (!m_assetListLoaded) RefreshAssetList(assetsDir);
+    const bool dirty = m_doc.Dirty(Snapshot());
 
     // ID を専用にして過去バージョン(旧: 右下タブに強制ドックしていた時代)の imgui.ini 保存状態
     // （小さくドックされた Pos/Size/DockId）を引き継がないようにする。タイトル表示は "###" の前だけ。
     ImGui::SetNextWindowSize(ui::Px(900.0f, 720.0f), ImGuiCond_FirstUseEver);
     // NoDocking: 右下タブ領域(狭い)へ誤ってドッキングされて再び手狭になるのを防ぐ。常にフローティング。
-    if (!ImGui::Begin("パーティクルエディタ###VfxEditorPanelFloating", &ctx.showVfxEditor,
-                      ImGuiWindowFlags_NoDocking))
+    const std::string winTitle = std::string(dirty ? "パーティクルエディタ *" : "パーティクルエディタ") + "###VfxEditorPanelFloating";
+    if (!ImGui::Begin(winTitle.c_str(), &ctx.showVfxEditor, ImGuiWindowFlags_NoDocking))
     {
         ImGui::End();
         return;
     }
+    m_doc.RenderModals(ctx);
     // 3Dビューポートの上に重なって浮かぶことがあるので、ホバー中はシーンカメラのドラッグ/ホイール
     // 操作が同時に反応しないよう EditorContext 経由で伝える(プレビューのオービット操作漏れ対策)。
     // ThisFrame に書き、読む側は前フレームの確定値を見る。
@@ -523,15 +533,19 @@ void VfxEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const
     ImGui::BeginChild("##VfxAssetList", ImVec2(ui::Px(170.0f), 0.0f), true);
     ImGui::TextDisabled("VFX アセット");
     ImGui::Separator();
-    if (ImGui::Button("＋ 新規 New", ImVec2(-1.0f, 0.0f))) NewAsset();
+    if (ImGui::Button("＋ 新規 New", ImVec2(-1.0f, 0.0f)))
+        m_doc.RequestDiscardThen(dirty, [this] { NewAsset(); });   // 未保存の変更があれば確認してから
     if (ImGui::Button("更新 Refresh", ImVec2(-1.0f, 0.0f))) RefreshAssetList(assetsDir);
     ImGui::Separator();
     for (auto& nm : m_assetNames)
     {
         const std::string path = assetsDir + "vfx/" + nm + ".json";
-        const bool selected = (m_currentPath == path);
-        if (ImGui::Selectable(nm.c_str(), selected))
-            LoadAsset(path);
+        const bool selected = (m_doc.Path() == path);
+        if (ImGui::Selectable(nm.c_str(), selected) && !selected)
+            m_doc.RequestDiscardThen(dirty, [this, path, &ctx] {
+                if (!LoadAsset(path))
+                    ctx.Notify(ui::ToastKind::Error, "読み込めませんでした: " + path);
+            });
     }
     ImGui::EndChild();
     ImGui::SameLine();
@@ -544,49 +558,37 @@ void VfxEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const
         m_current.name = m_nameBuf;
 
     ImGui::SameLine();
-    const bool canSave = m_current.name[0] != '\0' && !m_current.name.empty();
-    if (!canSave) ImGui::BeginDisabled();
+    // 保存: 開いているファイルがあればそこへ（名前欄は表示名）、無ければ名前欄から作る。
+    // 名前を付けて保存: 名前欄の名前で保存（既にあれば上書きを確認。開いているファイル自身は確認なし）。
+    // ファイル名の検証・上書き確認・失敗のトーストは共通部品（ToolDocSession）が行う。
+    auto onSaved = [this, assetsDir](const std::string&) { RefreshAssetList(assetsDir); };
+    auto doSave  = [this](const std::string& path) { return SaveAsset(path); };
     if (ImGui::Button("保存 Save"))
-    {
-        const std::string path = m_currentPath.empty()
-            ? (assetsDir + "vfx/" + m_current.name + ".json") : m_currentPath;
-        if (SaveAsset(path))
-        {
-            m_currentPath = path;
-            RefreshAssetList(assetsDir);
-            m_statusMsg = "保存しました: " + m_current.name;
-            m_statusFlash = 2.0f;
-        }
-    }
-    if (!canSave) ImGui::EndDisabled();
+        m_doc.RequestSave(ctx, assetsDir + "vfx/", m_current.name, /*saveAs=*/false, doSave, onSaved);
 
     ImGui::SameLine();
-    if (!canSave) ImGui::BeginDisabled();
     if (ImGui::Button("名前を付けて保存 Save As"))
-    {
-        const std::string path = assetsDir + "vfx/" + m_current.name + ".json";
-        if (SaveAsset(path))
-        {
-            m_currentPath = path;
-            RefreshAssetList(assetsDir);
-            m_statusMsg = "保存しました: " + m_current.name;
-            m_statusFlash = 2.0f;
-        }
-    }
-    if (!canSave) ImGui::EndDisabled();
+        m_doc.RequestSave(ctx, assetsDir + "vfx/", m_current.name, /*saveAs=*/true, doSave, onSaved);
 
-    if (!m_currentPath.empty())
+    if (m_doc.HasPath())
     {
         ImGui::SameLine();
         if (ImGui::Button("削除 Delete"))
         {
-            std::error_code ec;
-            fs::remove(m_currentPath, ec);
-            RefreshAssetList(assetsDir);
-            NewAsset();
-            m_statusMsg = "削除しました";
-            m_statusFlash = 2.0f;
+            // 確認 → ごみ箱 → 結果を見てから通知。成功したら新規の状態へ戻す。
+            m_doc.RequestDelete(m_doc.Path(), [this, assetsDir] { RefreshAssetList(assetsDir); NewAsset(); });
         }
+    }
+    // 名前欄（表示名）と開いているファイル名がずれているときは、どのファイルへ保存されるかを見せる
+    if (m_doc.HasPath())
+    {
+        const std::string fileStem = fs::path(m_doc.Path()).stem().string();
+        ImGui::TextDisabled("ファイル: %s.json%s", fileStem.c_str(),
+                            fileStem != m_current.name ? "（名前を付けて保存で名前と揃えられます）" : "");
+    }
+    else
+    {
+        ImGui::TextDisabled("未保存の新規（保存すると vfx/%s.json）", m_current.name.c_str());
     }
 
     ImGui::Spacing();

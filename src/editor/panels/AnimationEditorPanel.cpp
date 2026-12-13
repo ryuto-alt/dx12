@@ -114,13 +114,18 @@ void AnimationEditorPanel::NewAsset()
     m_clip = UiAnimClip{};
     m_clip.name = "NewUiAnim";
     m_clip.duration = 1.0f;
-    m_currentPath.clear();
     std::snprintf(m_nameBuf, sizeof(m_nameBuf), "%s", m_clip.name.c_str());
     m_time = 0.0f;
     m_playing = m_recording = false;
     m_selTrack = m_selKey = -1;
     m_undoStack.clear();
     m_redoStack.clear();
+    m_doc.Reset(std::string(), Snapshot());
+}
+
+std::string AnimationEditorPanel::Snapshot() const
+{
+    return SerializeUiAnimClip(m_clip) + "\n" + m_nameBuf;
 }
 
 bool AnimationEditorPanel::LoadAsset(const std::string& path)
@@ -134,13 +139,13 @@ bool AnimationEditorPanel::LoadAsset(const std::string& path)
 
     if (clip.name.empty()) clip.name = fs::path(path).stem().string();
     m_clip = std::move(clip);
-    m_currentPath = path;
     std::snprintf(m_nameBuf, sizeof(m_nameBuf), "%s", m_clip.name.c_str());
     m_time = 0.0f;
     m_playing = m_recording = false;
     m_selTrack = m_selKey = -1;
     m_undoStack.clear();
     m_redoStack.clear();
+    m_doc.Reset(path, Snapshot());
     return true;
 }
 
@@ -156,6 +161,7 @@ bool AnimationEditorPanel::SaveAsset(const std::string& path, UiAnimRuntime* run
     // 保存したクリップを再生中のエンティティへ即反映（ホットリロード）。
     // ランタイムのキャッシュキーは assets 相対なので、絶対パスから "uianim/名前.uianim" を作る。
     if (runtime) runtime->Invalidate("uianim/" + fs::path(path).filename().string());
+    m_doc.Reset(path, Snapshot());   // 保存した状態が「未保存でない」基準
     return true;
 }
 
@@ -282,13 +288,20 @@ void AnimationEditorPanel::RestoreTargets(entt::registry& reg)
 void AnimationEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx,
                                         const std::string& assetsDir, UiAnimRuntime* runtime)
 {
-    // AssetBrowser から .uianim をダブルクリックされたら開く（窓が閉じていても開き直す）
+    // この窓のキー占有は毎フレーム立て直す（閉じている間・フォーカスが外れた間は false）。
+    ctx.toolUndoKeyFocus = false;
+    if (!m_doc.Initialized()) m_doc.Reset(std::string(), Snapshot());   // 初期状態を「未保存でない」基準にする
+
+    // AssetBrowser から .uianim をダブルクリックされたら開く（窓が閉じていても開き直す）。
+    // 未保存の変更があれば、読み込む前に確認する（窓が開いたあとの RenderModals が出す）。
     if (!ctx.pendingOpenUiAnimPath.empty())
     {
         const std::string path = ctx.pendingOpenUiAnimPath;
         ctx.pendingOpenUiAnimPath.clear();
         ctx.showAnimEditor = true;
-        LoadAsset(path);
+        m_doc.RequestDiscardThen(m_doc.Dirty(Snapshot()), [this, path, &ctx] {
+            if (!LoadAsset(path)) ctx.Notify(ui::ToastKind::Error, "読み込めませんでした: " + path);
+        });
     }
     if (!ctx.showAnimEditor)
     {
@@ -300,12 +313,14 @@ void AnimationEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx,
     if (m_clip.tracks.empty() && m_clip.name.empty()) NewAsset();
 
     ImGui::SetNextWindowSize(ui::Px(1100.0f, 560.0f), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("UIアニメーション###AnimationEditorPanelFloating", &ctx.showAnimEditor,
-                      ImGuiWindowFlags_NoDocking))
+    const bool dirty = m_doc.Dirty(Snapshot());
+    const std::string winTitle = std::string(dirty ? "UIアニメーション *" : "UIアニメーション") + "###AnimationEditorPanelFloating";
+    if (!ImGui::Begin(winTitle.c_str(), &ctx.showAnimEditor, ImGuiWindowFlags_NoDocking))
     {
         ImGui::End();
         return;
     }
+    m_doc.RenderModals(ctx);
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows
                                | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem
                                | ImGuiHoveredFlags_AllowWhenBlockedByPopup))
@@ -351,6 +366,8 @@ void AnimationEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx,
     if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
     {
         const ImGuiIO& io = ImGui::GetIO();
+        // 窓の Undo/Redo を使う間は、シーンの Undo/Redo（Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z）を止める。
+        ctx.toolUndoKeyFocus = true;
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false)) io.KeyShift ? Redo() : Undo();
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false)) Redo();
         if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) { m_playing = !m_playing; m_recording = false; }
@@ -372,7 +389,13 @@ void AnimationEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx,
 void AnimationEditorPanel::DrawToolbar(entt::registry& reg, EditorContext& ctx,
                                        const std::string& assetsDir, UiAnimRuntime* runtime)
 {
-    if (ImGui::Button("＋ 新規")) NewAsset();
+    const bool dirty = m_doc.Dirty(Snapshot());
+    // 「新規」「開く」は、未保存の変更があれば確認してから（共通部品 ToolDocSession）。
+    if (ImGui::Button("＋ 新規"))
+        m_doc.RequestDiscardThen(dirty, [this, &reg] {
+            if (m_snapshotValid) RestoreTargets(reg);
+            NewAsset();
+        });
     ImGui::SameLine();
 
     if (ImGui::Button("開く ▾")) ImGui::OpenPopup("##AnimOpenPopup");
@@ -385,49 +408,26 @@ void AnimationEditorPanel::DrawToolbar(entt::registry& reg, EditorContext& ctx,
         {
             if (ImGui::MenuItem(nm.c_str()))
             {
-                if (m_snapshotValid) RestoreTargets(reg);
-                LoadAsset(assetsDir + "uianim/" + nm + ".uianim");
-                SnapshotTargets(reg);
+                const std::string path = assetsDir + "uianim/" + nm + ".uianim";
+                m_doc.RequestDiscardThen(dirty, [this, &reg, &ctx, path] {
+                    if (m_snapshotValid) RestoreTargets(reg);
+                    if (!LoadAsset(path)) ctx.Notify(ui::ToastKind::Error, "読み込めませんでした: " + path);
+                    SnapshotTargets(reg);
+                });
             }
         }
         ImGui::EndPopup();
     }
 
+    // 保存 / 名前を付けて保存: ファイル名の検証・上書きの確認・失敗のトーストは共通部品が行う。
     ImGui::SameLine();
-    const bool canSave = m_nameBuf[0] != '\0';
-    if (!canSave) ImGui::BeginDisabled();
+    auto doSave  = [this, runtime](const std::string& path) { m_clip.name = m_nameBuf; return SaveAsset(path, runtime); };
+    auto onSaved = [this, assetsDir](const std::string&) { RefreshAssetList(assetsDir); };
     if (ImGui::Button("保存"))
-    {
-        m_clip.name = m_nameBuf;
-        const std::string path = m_currentPath.empty()
-            ? (assetsDir + "uianim/" + m_clip.name + ".uianim") : m_currentPath;
-        if (SaveAsset(path, runtime))
-        {
-            m_currentPath = path;
-            RefreshAssetList(assetsDir);
-            m_statusMsg = "保存しました: " + m_clip.name;
-            m_statusFlash = 2.0f;
-        }
-        else
-        {
-            m_statusMsg = "保存に失敗: " + path;
-            m_statusFlash = 3.0f;
-        }
-    }
+        m_doc.RequestSave(ctx, assetsDir + "uianim/", m_nameBuf, /*saveAs=*/false, doSave, onSaved);
     ImGui::SameLine();
     if (ImGui::Button("名前を付けて保存"))
-    {
-        m_clip.name = m_nameBuf;
-        const std::string path = assetsDir + "uianim/" + m_clip.name + ".uianim";
-        if (SaveAsset(path, runtime))
-        {
-            m_currentPath = path;
-            RefreshAssetList(assetsDir);
-            m_statusMsg = "保存しました: " + m_clip.name;
-            m_statusFlash = 2.0f;
-        }
-    }
-    if (!canSave) ImGui::EndDisabled();
+        m_doc.RequestSave(ctx, assetsDir + "uianim/", m_nameBuf, /*saveAs=*/true, doSave, onSaved);
 
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ui::Px(150.0f));

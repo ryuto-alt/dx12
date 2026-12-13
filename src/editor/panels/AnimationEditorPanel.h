@@ -6,6 +6,7 @@
 #include <entt/entt.hpp>
 
 #include "animation/UiAnimAsset.h"
+#include "editor/ToolDocUi.h"   // 保存・未保存・削除の共通部品
 #include "core/Types.h"
 
 namespace dx12e
@@ -66,7 +67,10 @@ private:
 
     // --- 状態 ---
     UiAnimClip  m_clip;
-    std::string m_currentPath;        // 空 = 未保存の新規クリップ
+    // 開いているファイル（Path() が空 = 未保存の新規クリップ）・未保存の判定・保存/削除の確認は共通部品が持つ。
+    ToolDocSession m_doc{"Anim", "UI アニメ", ".uianim"};
+    std::string Snapshot() const;     // 未保存の判定用（クリップの中身 + 名前欄）
+    // 窓のキー（Ctrl+Z 等）を使っている間はグローバルの Undo/Redo を止める（EditorContext::toolWindowKeyFocus）。
     std::vector<std::string> m_assetNames;
     bool m_assetListLoaded = false;
     char m_nameBuf[128] = "NewUiAnim";

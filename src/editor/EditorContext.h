@@ -450,6 +450,10 @@ public:
     bool showNodeGraphSandbox = false;
     // サンドボックス窓がキーボードを使っている間 true（EditorCommands の Typing 系ショートカットを止める。窓が毎フレーム書く）。
     bool nodeGraphKeyFocus = false;
+    // 独自の Undo/Redo を持つツール窓（UI アニメ）がフォーカスされていて Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z を使っている間 true（窓が毎フレーム書く）。
+    // true の間はグローバルの「元に戻す / やり直す」（シーンの Undo）を止める（窓の Undo と同時にシーン側も戻るのを防ぐ）。
+    // nodeGraphKeyFocus と違い W/E/R など他の Typing 系キーは止めない。
+    bool toolUndoKeyFocus = false;
     // マテリアルグラフ窓（G3。G1 のグラフを G0 のノードエディタで編集する）。ノードグラフ サンドボックスとは別の窓。
     bool showMaterialGraph = false;
     // マテリアルグラフ窓がフォーカスされている間 true（窓が毎フレーム書く）。Ctrl+S / Ctrl+O / Ctrl+N / Ctrl+Shift+S をグラフの保存 / 開く / 新規 /
@@ -683,7 +687,8 @@ public:
     std::vector<uint64_t> playSelectionGuids;   // Play 開始時の選択（EntityGuid::value）
 
     // ── 名前を付けて保存の上書き確認（W05-12）。Ctrl+N の名前は既存の pendingNewScenePath を使う ──
-    struct SaveAsOverwriteModal { bool open = false; std::string path; } saveAsOverwrite;
+    // forNewScene: 新規シーン（Ctrl+N）の作成先が既にあるときの確認。「上書き」で作成へ進む（保存ではなく空のシーンへ置き換える）。
+    struct SaveAsOverwriteModal { bool open = false; std::string path; bool forNewScene = false; } saveAsOverwrite;
 
     // ── 新しいエンティティまでヒエラルキーを展開（W05-21）──
     bool revealInHierarchy = false;

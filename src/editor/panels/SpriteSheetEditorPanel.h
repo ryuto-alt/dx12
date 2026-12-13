@@ -6,6 +6,7 @@
 #include <entt/entt.hpp>
 
 #include "animation/SpriteAnimAsset.h"
+#include "editor/ToolDocUi.h"   // 保存・未保存・削除の共通部品
 #include "core/Types.h"
 
 struct ID3D12GraphicsCommandList;
@@ -50,7 +51,9 @@ private:
                        ID3D12GraphicsCommandList* cmdList);
 
     SpriteAnimSheet m_sheet;
-    std::string m_currentPath;      // 空 = 未保存
+    // 開いているファイル（Path() が空 = 未保存）・未保存の判定・保存/削除の確認は共通部品が持つ。
+    ToolDocSession m_doc{"Spr", "スプライトシート", ".spranim"};
+    std::string Snapshot() const;   // 未保存の判定用（シートの中身 + 名前欄）
     std::vector<std::string> m_assetNames;
     bool m_assetListLoaded = false;
     char m_nameBuf[128] = "NewSheet";

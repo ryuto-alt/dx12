@@ -76,10 +76,15 @@ void SpriteSheetEditorPanel::RefreshAssetList(const std::string& assetsDir)
 void SpriteSheetEditorPanel::NewAsset()
 {
     m_sheet = SpriteAnimSheet{};
-    m_currentPath.clear();
     std::snprintf(m_nameBuf, sizeof(m_nameBuf), "NewSheet");
     m_selSeq = -1;
     m_previewTime = 0.0f;
+    m_doc.Reset(std::string(), Snapshot());
+}
+
+std::string SpriteSheetEditorPanel::Snapshot() const
+{
+    return SerializeSpriteAnimSheet(m_sheet) + "\n" + m_nameBuf;
 }
 
 bool SpriteSheetEditorPanel::LoadAsset(const std::string& path)
@@ -92,10 +97,10 @@ bool SpriteSheetEditorPanel::LoadAsset(const std::string& path)
     if (!ParseSpriteAnimSheet(bytes, sheet)) return false;
 
     m_sheet = std::move(sheet);
-    m_currentPath = path;
     std::snprintf(m_nameBuf, sizeof(m_nameBuf), "%s", fs::path(path).stem().string().c_str());
     m_selSeq = m_sheet.seqs.empty() ? -1 : 0;
     m_previewTime = 0.0f;
+    m_doc.Reset(path, Snapshot());
     return true;
 }
 
@@ -108,6 +113,7 @@ bool SpriteSheetEditorPanel::SaveAsset(const std::string& path, UiAnimRuntime* r
         return false;
 
     if (runtime) runtime->Invalidate("spriteanim/" + fs::path(path).filename().string());
+    m_doc.Reset(path, Snapshot());   // 保存した状態が「未保存でない」基準
     return true;
 }
 
@@ -119,24 +125,29 @@ void SpriteSheetEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ct
                                           DescriptorHeap* srvHeap,
                                           ID3D12GraphicsCommandList* cmdList, UiAnimRuntime* runtime)
 {
+    if (!m_doc.Initialized()) m_doc.Reset(std::string(), Snapshot());   // 初期状態を「未保存でない」基準にする
     if (!ctx.pendingOpenSpriteSheetPath.empty())
     {
         const std::string path = ctx.pendingOpenSpriteSheetPath;
         ctx.pendingOpenSpriteSheetPath.clear();
         ctx.showSpriteSheetEditor = true;
-        if (!LoadAsset(path))
-        { m_statusMsg = "読み込みに失敗しました: " + path; m_statusFlash = 4.0f; }
+        // 未保存の変更があれば、読み込む前に確認する（窓が開いたあとの RenderModals が出す）
+        m_doc.RequestDiscardThen(m_doc.Dirty(Snapshot()), [this, path, &ctx] {
+            if (!LoadAsset(path)) ctx.Notify(ui::ToastKind::Error, "読み込めませんでした: " + path);
+        });
     }
     if (!ctx.showSpriteSheetEditor) return;
     if (!m_assetListLoaded) RefreshAssetList(assetsDir);
 
     ImGui::SetNextWindowSize(ui::Px(1080.0f, 640.0f), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("スプライトシート###SpriteSheetEditorPanelFloating",
-                      &ctx.showSpriteSheetEditor, ImGuiWindowFlags_NoDocking))
+    const bool dirty = m_doc.Dirty(Snapshot());
+    const std::string winTitle = std::string(dirty ? "スプライトシート *" : "スプライトシート") + "###SpriteSheetEditorPanelFloating";
+    if (!ImGui::Begin(winTitle.c_str(), &ctx.showSpriteSheetEditor, ImGuiWindowFlags_NoDocking))
     {
         ImGui::End();
         return;
     }
+    m_doc.RenderModals(ctx);
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows
                                | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem
                                | ImGuiHoveredFlags_AllowWhenBlockedByPopup))
@@ -165,10 +176,13 @@ void SpriteSheetEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ct
     ImGui::End();
 }
 
-void SpriteSheetEditorPanel::DrawToolbar(EditorContext& /*ctx*/, const std::string& assetsDir,
+void SpriteSheetEditorPanel::DrawToolbar(EditorContext& ctx, const std::string& assetsDir,
                                          UiAnimRuntime* runtime)
 {
-    if (ImGui::Button("＋ 新規")) NewAsset();
+    const bool dirty = m_doc.Dirty(Snapshot());
+    // 「新規」「開く」は、未保存の変更があれば確認してから（共通部品 ToolDocSession）。
+    if (ImGui::Button("＋ 新規"))
+        m_doc.RequestDiscardThen(dirty, [this] { NewAsset(); });
     ImGui::SameLine();
     if (ImGui::Button("開く ▾")) ImGui::OpenPopup("##SprOpen");
     if (ImGui::BeginPopup("##SprOpen"))
@@ -179,44 +193,23 @@ void SpriteSheetEditorPanel::DrawToolbar(EditorContext& /*ctx*/, const std::stri
         for (const auto& nm : m_assetNames)
             if (ImGui::MenuItem(nm.c_str()))
             {
-                if (!LoadAsset(assetsDir + "spriteanim/" + nm + ".spranim"))
-                { m_statusMsg = "読み込みに失敗しました: " + nm; m_statusFlash = 4.0f; }
+                const std::string path = assetsDir + "spriteanim/" + nm + ".spranim";
+                m_doc.RequestDiscardThen(dirty, [this, path, &ctx] {
+                    if (!LoadAsset(path)) ctx.Notify(ui::ToastKind::Error, "読み込めませんでした: " + path);
+                });
             }
         ImGui::EndPopup();
     }
 
+    // 保存 / 名前を付けて保存: ファイル名の検証・上書きの確認・失敗のトーストは共通部品が行う。
     ImGui::SameLine();
-    const bool canSave = m_nameBuf[0] != '\0';
-    if (!canSave) ImGui::BeginDisabled();
+    auto doSave  = [this, runtime](const std::string& path) { return SaveAsset(path, runtime); };
+    auto onSaved = [this, assetsDir](const std::string&) { RefreshAssetList(assetsDir); };
     if (ImGui::Button("保存"))
-    {
-        const std::string path = m_currentPath.empty()
-            ? (assetsDir + "spriteanim/" + m_nameBuf + ".spranim") : m_currentPath;
-        if (SaveAsset(path, runtime))
-        {
-            m_currentPath = path;
-            RefreshAssetList(assetsDir);
-            m_statusMsg = std::string("保存しました: ") + m_nameBuf;
-            m_statusFlash = 2.0f;
-        }
-        // ★失敗時に else が無く、緑のフラッシュが出ないことだけが手掛かりだった
-        //   （書き込み権限・パス不正・ディスク満杯を無言で捨てていた）
-        else { m_statusMsg = "保存に失敗しました: " + path; m_statusFlash = 4.0f; }
-    }
+        m_doc.RequestSave(ctx, assetsDir + "spriteanim/", m_nameBuf, /*saveAs=*/false, doSave, onSaved);
     ImGui::SameLine();
     if (ImGui::Button("名前を付けて保存"))
-    {
-        const std::string path = assetsDir + "spriteanim/" + m_nameBuf + ".spranim";
-        if (SaveAsset(path, runtime))
-        {
-            m_currentPath = path;
-            RefreshAssetList(assetsDir);
-            m_statusMsg = std::string("保存しました: ") + m_nameBuf;
-            m_statusFlash = 2.0f;
-        }
-        else { m_statusMsg = "保存に失敗しました: " + path; m_statusFlash = 4.0f; }
-    }
-    if (!canSave) ImGui::EndDisabled();
+        m_doc.RequestSave(ctx, assetsDir + "spriteanim/", m_nameBuf, /*saveAs=*/true, doSave, onSaved);
 
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ui::Px(140.0f));
@@ -541,19 +534,19 @@ void SpriteSheetEditorPanel::DrawSeqEditor(entt::registry& reg, EditorContext& c
     // ---- 選択エンティティへ適用 ----
     ImGui::Separator();
     const bool hasSel = ctx.selectedEntity != entt::null && reg.valid(ctx.selectedEntity);
-    if (!hasSel || m_currentPath.empty()) ImGui::BeginDisabled();
+    if (!hasSel || !m_doc.HasPath()) ImGui::BeginDisabled();
     if (ImGui::Button("選択中のエンティティに割り当て", ImVec2(-1.0f, 0.0f)))
     {
         auto& sa = reg.get_or_emplace<SpriteAnimator>(ctx.selectedEntity);
-        sa.sheetPath  = "spriteanim/" + fs::path(m_currentPath).filename().string();
+        sa.sheetPath  = "spriteanim/" + fs::path(m_doc.Path()).filename().string();
         sa.currentSeq = seq.name;
         sa._time = 0.0f;
         sa._finished = false;
         m_statusMsg = "割り当てた: " + sa.currentSeq;
         m_statusFlash = 2.0f;
     }
-    if (!hasSel || m_currentPath.empty()) ImGui::EndDisabled();
-    if (m_currentPath.empty())
+    if (!hasSel || !m_doc.HasPath()) ImGui::EndDisabled();
+    if (!m_doc.HasPath())
         ImGui::TextDisabled("※ 先に保存してからでないと割り当てられません");
 }
 

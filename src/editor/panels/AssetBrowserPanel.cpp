@@ -1,5 +1,6 @@
 #include "editor/panels/AssetBrowserPanel.h"
 #include "editor/UiTokens.h"
+#include "editor/RecycleBin.h"
 #include "editor/UiWidgets.h"
 #include "editor/UiWidgetsGg.h"
 #include "editor/TextFit.h"
@@ -32,25 +33,7 @@ namespace
 // アセットをごみ箱へ送る（完全削除しない）。
 // アセットの参照元を調べる仕組みが弱い以上、「消す前に確認」だけでは足りず「消した後に戻せる」が要る。
 // 失敗時は false を返し、呼び出し側がログに出す。
-bool MoveToRecycleBin(const std::filesystem::path& path)
-{
-    // フォルダごと送るときも、ルート・ホームなど消してはいけない場所は断る（ごみ箱に入らない場合は完全削除になるため）
-    if (std::error_code dec; std::filesystem::is_directory(path, dec) && !saferm::WhyUnsafe(path).empty()) return false;
-    // pFrom は二重 NUL 終端が要る（複数パスを NUL 区切りで並べる仕様のため）。
-    std::wstring from = path.wstring();
-    from.push_back(L'\0');
-    from.push_back(L'\0');
-
-    SHFILEOPSTRUCTW op{};
-    op.wFunc  = FO_DELETE;
-    op.pFrom  = from.c_str();
-    // ALLOWUNDO = ごみ箱行き。NOCONFIRMATION/NOERRORUI/SILENT はエディタ側で既に
-    // 確認ダイアログを出しているので、OS の UI を二重に出さないため。
-    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
-
-    const int rc = ::SHFileOperationW(&op);
-    return rc == 0 && !op.fAnyOperationsAborted;
-}
+// ごみ箱へ送る処理は editor/RecycleBin.cpp（ツール窓と共通。ごみ箱に入らないときは OS が完全削除の警告を出す）。
 
 void OpenInVSCode(const std::string& filePath)
 {

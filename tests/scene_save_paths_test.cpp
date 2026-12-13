@@ -4,6 +4,8 @@
 //   ・ProjectManager::SaveLastOpenedScene が実在しないパスを記録しない
 // GPU / ImGui は不要。editor_state.json は DX12E_DATA_DIR で temp 配下へ向ける。
 #include "editor/SceneFileName.h"
+#include "editor/ToolDocLogic.h"
+#include "project/Project.h"
 #include "project/ProjectManager.h"
 
 #include <Windows.h>
@@ -104,6 +106,94 @@ void TestLastOpened(const fs::path& root)
 }
 }  // namespace
 
+// ---- ツール窓（VFX / UI アニメ / スプライトシート）の共通ロジック（editor/ToolDocLogic.h）----
+std::string StemOf(const char* in, const char* ext = ".json")
+{
+    const auto r = tooldoc::StemFromInput(in, ext);
+    return r.Ok() ? r.stem : std::string("<") + std::to_string(static_cast<int>(r.error)) + ">";
+}
+
+void TestToolDoc(const fs::path& root)
+{
+    using tooldoc::NameError;
+    CHECK(StemOf("Fire") == "Fire");
+    CHECK(StemOf("Fire.json") == "Fire");
+    CHECK(StemOf("Fire.JSON.json") == "Fire");
+    CHECK(StemOf("  Fire.  ") == "Fire");
+    CHECK(StemOf("森の炎") == "森の炎");
+    CHECK(StemOf("clip", ".uianim") == "clip");
+    CHECK(StemOf("clip.uianim", ".uianim") == "clip");
+    CHECK(StemOf("a.b") == "a.b");
+
+    CHECK(tooldoc::StemFromInput("", ".json").error == NameError::Empty);
+    CHECK(tooldoc::StemFromInput(" ... ", ".json").error == NameError::Empty);
+    CHECK(tooldoc::StemFromInput(".json", ".json").error == NameError::Empty);
+    CHECK(tooldoc::StemFromInput("a/b", ".json").error == NameError::Separator);
+    CHECK(tooldoc::StemFromInput("../x", ".json").error == NameError::Separator);
+    CHECK(tooldoc::StemFromInput("a\\b", ".json").error == NameError::Separator);
+    CHECK(tooldoc::StemFromInput("a..b", ".json").error == NameError::DotDot);
+    CHECK(tooldoc::StemFromInput("C:x", ".json").error == NameError::DriveSpec);
+    CHECK(tooldoc::StemFromInput("c:", ".json").error == NameError::DriveSpec);
+    CHECK(tooldoc::StemFromInput("ab:c", ".json").error == NameError::IllegalChar);   // ドライブ指定ではない位置の ':'
+    CHECK(tooldoc::StemFromInput("a*b", ".json").error == NameError::IllegalChar);
+    CHECK(tooldoc::StemFromInput("a?b", ".json").error == NameError::IllegalChar);
+    CHECK(tooldoc::StemFromInput("a|b", ".json").error == NameError::IllegalChar);
+    CHECK(tooldoc::StemFromInput("a\"b", ".json").error == NameError::IllegalChar);
+    CHECK(tooldoc::StemFromInput("a<b>", ".json").error == NameError::IllegalChar);
+    CHECK(tooldoc::StemFromInput(std::string_view("a\x01" "b"), ".json").error == NameError::IllegalChar);
+    CHECK(tooldoc::StemFromInput("CON", ".json").error == NameError::Reserved);
+    CHECK(tooldoc::StemFromInput("lpt1.txt", ".json").error == NameError::Reserved);
+    CHECK(tooldoc::StemFromInput(std::string(200, 'a'), ".json").error == NameError::TooLong);
+    CHECK(std::string(tooldoc::NameErrorMessage(NameError::DotDot)).size() > 0);
+    CHECK(std::string(tooldoc::NameErrorMessage(NameError::None)).empty());
+
+    // 上書き確認: 既存で、開いているファイル自身でなければ必要
+    const fs::path a = root / "fx_a.json", b = root / "fx_b.json";
+    { std::ofstream(a) << "{}"; std::ofstream(b) << "{}"; }
+    CHECK(!tooldoc::NeedsOverwriteConfirm(false, (root / "nope.json").string(), ""));
+    CHECK(tooldoc::NeedsOverwriteConfirm(true, a.string(), ""));                       // 新規 → 既存の名前
+    CHECK(tooldoc::NeedsOverwriteConfirm(true, a.string(), b.string()));               // 別のファイルを開いていて、既存の名前へ
+    CHECK(!tooldoc::NeedsOverwriteConfirm(true, a.string(), a.string()));              // 開いているファイル自身
+    std::string upper = a.string();
+    for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    CHECK(!tooldoc::NeedsOverwriteConfirm(true, upper, a.string()));                   // 大文字小文字違いでも同じファイル（Windows）
+
+    CHECK(!tooldoc::IsDirty("x", "x"));
+    CHECK(tooldoc::IsDirty("x", "y"));
+}
+
+// 既存のファイルがあるフォルダへ CreateDefaultStructure を呼んでも、シーン・スクリプトを上書きしない（Project 窓の新規作成の二重防御）。
+void TestCreateDefaultStructureKeepsExisting(const fs::path& root)
+{
+    const fs::path proj = root / "proj_existing";
+    fs::create_directories(proj / "assets" / "scenes");
+    fs::create_directories(proj / "scripts");
+    const fs::path mainScene = proj / "assets" / "scenes" / "main.json";
+    const fs::path gameLua   = proj / "scripts" / "game.lua";
+    { std::ofstream(mainScene) << "MY_SCENE"; std::ofstream(gameLua) << "-- my script"; }
+
+    ProjectInfo info;
+    info.name = "proj_existing";
+    info.rootDir = proj.string();
+    info.assetsDir = (proj / "assets").string() + "/";
+    info.scriptsDir = (proj / "scripts").string() + "/";
+    info.defaultScene = "scenes/main.json";
+    info.templateId = "empty";
+    Project::CreateDefaultStructure(info);
+
+    auto slurp = [](const fs::path& p) { std::ifstream f(p, std::ios::binary); return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()); };
+    CHECK(slurp(mainScene) == "MY_SCENE");
+    CHECK(slurp(gameLua) == "-- my script");
+
+    // 空のフォルダなら今までどおり作る
+    const fs::path fresh = root / "proj_fresh";
+    info.rootDir = fresh.string();
+    info.assetsDir = (fresh / "assets").string() + "/";
+    info.scriptsDir = (fresh / "scripts").string() + "/";
+    Project::CreateDefaultStructure(info);
+    CHECK(fs::exists(fresh / "assets" / "scenes" / "main.json"));
+}
+
 int main()
 {
     const fs::path root = fs::temp_directory_path() / ("scene_save_paths_test_" + std::to_string(GetCurrentProcessId()));
@@ -114,6 +204,8 @@ int main()
     TestNames();
     TestExistence(root);
     TestLastOpened(root);
+    TestToolDoc(root);
+    TestCreateDefaultStructureKeepsExisting(root);
 
     std::error_code ec;
     fs::remove_all(root, ec);

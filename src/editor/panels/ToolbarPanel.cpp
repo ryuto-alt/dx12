@@ -920,6 +920,16 @@ void ToolbarPanel::Render(bool isPlaying,
             const std::string fullPath = scenesDir + *fileName;
             if (ctx.newSceneDialogIsCreate)
             {
+                std::error_code newEc;
+                if (std::filesystem::exists(std::filesystem::path(fullPath), newEc))
+                {
+                    // 同名のシーンが既にある。あとで保存すると中身が置き換わるので、名前を付けて保存と同じ上書き確認を挟む。
+                    ctx.saveAsOverwrite.open = true;
+                    ctx.saveAsOverwrite.path = fullPath;
+                    ctx.saveAsOverwrite.forNewScene = true;
+                }
+                else
+                {
                 // currentScenePath と「前回のシーン」には触れない。確認で「保存」を選ぶと旧シーンが旧パスに
                 // 保存され、その後 ProcessFrameBoundaryCommands が starterPath を新しいパスとして使う。
                 ctx.pendingNewScenePath = fullPath;
@@ -927,6 +937,7 @@ void ToolbarPanel::Render(bool isPlaying,
                 // この要求は人の UI 操作（名前入力のモーダルで「作成」）。未保存の変更があれば確認を出す。仮想入力でも
                 // モーダルは押せる（MCP の new_scene は pendingNewSceneSkipConfirm で別経路）ので virtualInput は偽（W1-A16 / R1-11）。
                 ctx.pendingDiscard = {EditorContext::DiscardReason::NewScene, EditOrigin::Human, /*virtualInput=*/false};
+                }
             }
             else
             {
@@ -940,6 +951,7 @@ void ToolbarPanel::Render(bool isPlaying,
                 {
                     ctx.saveAsOverwrite.open = true;   // 上書きの確認へ（下のモーダル）
                     ctx.saveAsOverwrite.path = fullPath;
+                    ctx.saveAsOverwrite.forNewScene = false;
                 }
                 else
                 {
@@ -969,11 +981,24 @@ void ToolbarPanel::Render(bool isPlaying,
         ui::ConfirmHeader("上書きの確認", true);
         const std::string name = std::filesystem::path(ctx.saveAsOverwrite.path).filename().string();
         ImGui::Text("%s は既にあります。上書きしますか？", name.c_str());
+        if (ctx.saveAsOverwrite.forNewScene)
+            ImGui::TextDisabled("新しいシーンを作り、保存すると既存の内容が置き換わります。");
         ImGui::Separator();
         ui::ConfirmFooterHint();
         if (ImGui::Button("上書き", ui::Px(120.0f, 0.0f)))
         {
-            saveSceneAs(ctx.saveAsOverwrite.path);
+            if (ctx.saveAsOverwrite.forNewScene)
+            {
+                // 新規シーンの作成へ進む（未保存の確認はこの先の ConfirmDiscardScene が出す）
+                ctx.pendingNewScenePath = ctx.saveAsOverwrite.path;
+                ctx.pendingNewScene = true;
+                ctx.pendingDiscard = {EditorContext::DiscardReason::NewScene, EditOrigin::Human, /*virtualInput=*/false};
+                ctx.saveAsOverwrite.forNewScene = false;
+            }
+            else
+            {
+                saveSceneAs(ctx.saveAsOverwrite.path);
+            }
             ctx.saveAsOverwrite.path.clear();
             ImGui::CloseCurrentPopup();
         }
@@ -983,6 +1008,7 @@ void ToolbarPanel::Render(bool isPlaying,
         if (overwriteCancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false))   // Esc で閉じる（フッターの案内どおり）
         {
             ctx.saveAsOverwrite.path.clear();   // ファイルには触れない
+            ctx.saveAsOverwrite.forNewScene = false;
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
