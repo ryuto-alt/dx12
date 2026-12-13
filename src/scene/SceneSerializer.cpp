@@ -2685,16 +2685,23 @@ static bool ApplySceneJson(Scene& scene, json& root, const std::string& assetsDi
         size_t gi = 0;
         for (const auto& ej : root["entities"])
         {
-            const entt::entity e = created[gi++];
+            const size_t curIdx = gi++;
+            const entt::entity e = created[curIdx];
             if (e == entt::null || !ej.is_object()) continue;
             const uint64_t g = GuidFromJson(ej, "guid");
             if (g == 0) continue;
-            // 同じ guid が 2 つある = 壊れたマージか、複製時の振り直し漏れ。
-            // 先勝ちにして警告する（黙って片方の参照を奪わせない）。
+            // 同じ guid が 2 つある = 分割保存のセルをまたいだマージの重複か、複製時の振り直し漏れ。
+            // 親子の解決（parentGuid）は先勝ち。後から来た方は捨てずに新しい guid を振って残す（警告ログ）。
+            // 黙って片方の参照を奪わせない。
             auto [it, inserted] = byGuid.emplace(g, e);
             if (!inserted)
             {
-                Logger::Warn("エンティティ [{}] の guid が重複しています（先に読んだ方を使います）", gi - 1);
+                const std::string nm = ej.contains("name") && ej["name"].is_string()
+                    ? ej["name"].get<std::string>() : "?";
+                uint64_t ng = NewEntityGuid();
+                while (ng == 0 || byGuid.count(ng)) ng = NewEntityGuid();
+                Logger::Warn("エンティティ [{}] \"{}\" の guid が重複していたため、後から来た方に新しい guid を振りました（親子の解決は先に読んだ方）", curIdx, nm);
+                reg.emplace_or_replace<EntityGuid>(e, EntityGuid{ ng });
                 continue;
             }
             reg.emplace_or_replace<EntityGuid>(e, EntityGuid{ g });

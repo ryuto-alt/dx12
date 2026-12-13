@@ -20,11 +20,13 @@
 #include "core/OffscreenShot.h"     // --size WxH（screenshot_final の既定の撮影解像度。純ロジック）
 #include "editor/McpInstaller.h"   // --install-mcp（MCP サーバのヘッドレス導入）
 #include "project/Project.h"
+#include "project/SceneMergeDriver.h"   // --git-merge-scene（git のシーンマージドライバ）
 #include "scene/ScenePartition.h"   // --validate: 分割保存のセルもつなげて検証する
 #include "scene/SceneFormatV2.h"   // --validate: version 2 のシーンは既定値の省略を補ってから検証する
 
 #include <Windows.h>
 #include <shellapi.h>   // CommandLineToArgvW（--net-client / --project の解析用）
+#include <cstring>
 #include <string>
 #include <stdexcept>   // ビルド健全性チェックの std::runtime_error
 #include <fstream>
@@ -503,6 +505,63 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                 f.write(md.data(), static_cast<std::streamsize>(md.size()));
                 f.flush();
                 return f ? 0 : 1;
+            }
+
+            // --git-merge-scene <base> <ours> <theirs> <path>: git のマージドライバ（GUI・GPU・窓を作らない）。
+            // 競合なし=0 / 競合あり=1（競合の一覧を <project>/.dx12/merge-conflicts/ へ書く）/ 失敗=2。仕様は project/SceneMergeDriver.h。
+            // ★どんな例外もここで受け、外側の catch（MessageBox・dx12_crash.log）へは届かせない（マージ中に窓を出さない）。
+            if (args.find("--git-merge-scene") != std::string::npos)
+            {
+              try
+              {
+                std::vector<std::string> a;
+                int argc = 0;
+                if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc))
+                {
+                    auto toUtf8 = [](const wchar_t* w) {
+                        int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+                        std::string s(n > 0 ? static_cast<size_t>(n) : 0, '\0');
+                        if (n > 0)
+                        {
+                            WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
+                            s.pop_back();
+                        }
+                        return s;
+                    };
+                    for (int i = 1; i < argc; ++i)
+                        if (wcscmp(argv[i], L"--git-merge-scene") == 0)
+                        {
+                            for (int k = 1; k <= 4 && i + k < argc; ++k) a.push_back(toUtf8(argv[i + k]));
+                            break;
+                        }
+                    LocalFree(argv);
+                }
+                if (a.size() != 4) return 2;
+                std::string msg;
+                const int rc = dx12e::scenemerge::RunMergeDriver(a[0], a[1], a[2], a[3], &msg);
+                if (rc == 2 && !msg.empty())
+                {
+                    HANDLE hErr = GetStdHandle(STD_ERROR_HANDLE);
+                    if (hErr != nullptr && hErr != INVALID_HANDLE_VALUE)
+                    {
+                        const std::string line = "git-merge-scene: " + msg + "\n";
+                        DWORD written = 0;
+                        WriteFile(hErr, line.c_str(), static_cast<DWORD>(line.size()), &written, nullptr);
+                    }
+                }
+                return rc;
+              }
+              catch (...)
+              {
+                const char* line = "git-merge-scene: 予期しない例外\n";
+                HANDLE hErr = GetStdHandle(STD_ERROR_HANDLE);
+                if (hErr != nullptr && hErr != INVALID_HANDLE_VALUE)
+                {
+                    DWORD written = 0;
+                    WriteFile(hErr, line, static_cast<DWORD>(std::strlen(line)), &written, nullptr);
+                }
+                return 2;
+              }
             }
 
             // --validate <scene.json>: ヘッドレスでシーンの参照グラフを検証して終了（GUI 起動しない）。
