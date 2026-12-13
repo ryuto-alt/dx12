@@ -49,7 +49,8 @@ inline void WriteRpcArgs(NetWriter& w, const RpcArgs& args)
 inline RpcArgs ReadRpcArgs(NetReader& r)
 {
     RpcArgs args;
-    const u32 count = r.ReadU32();
+    // 引数 1 個は最低 1 バイト（型タグ）。それを超える件数は壊れたパケット
+    const u32 count = r.ReadCount(1);
     args.reserve(count);
     for (u32 i = 0; i < count; ++i)
     {
@@ -64,6 +65,8 @@ inline RpcArgs ReadRpcArgs(NetReader& r)
         case RpcValue::Type::Vec3:
             v.vec.x = r.ReadF32(); v.vec.y = r.ReadF32(); v.vec.z = r.ReadF32();
             break;
+        default:
+            throw NetReadError();   // 知らない型タグ（以降の長さが分からないので続けられない）
         }
         args.push_back(std::move(v));
     }

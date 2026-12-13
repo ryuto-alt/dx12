@@ -19,6 +19,7 @@ public:
     bool ConnectToServer(const std::string& ip, u16 port, u32 timeoutMs, std::string& outError) override;
     void Disconnect() override;
     void Shutdown() override;
+    void DisconnectPeer(PeerHandle peer) override;
 
     void Send(PeerHandle peer, NetChannel channel, bool reliable, const void* data, size_t size) override;
     void Broadcast(NetChannel channel, bool reliable, const void* data, size_t size,

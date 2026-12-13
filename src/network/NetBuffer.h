@@ -82,6 +82,18 @@ public:
         m_pos += size;
     }
 
+    // 「件数 + 要素の並び」の件数を読む。パケットに書かれた件数をそのまま信じて
+    // reserve / resize すると、4 バイトの偽の件数だけで数十 GB を確保させられて落ちる。
+    // 要素 1 件が最低 minElemSize バイトなので、件数が「残りバイト数 ÷ minElemSize」を
+    // 超えるパケットは壊れている（または悪意がある）として NetReadError にする。
+    u32 ReadCount(size_t minElemSize)
+    {
+        const u32 count = ReadU32();
+        if (minElemSize == 0) minElemSize = 1;
+        if (static_cast<size_t>(count) > Remaining() / minElemSize) throw NetReadError();
+        return count;
+    }
+
     size_t Remaining() const { return m_size - m_pos; }
     size_t Position() const { return m_pos; }
 

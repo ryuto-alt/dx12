@@ -141,7 +141,39 @@ void NetworkSystem::PreSimUpdate(f32 /*dt*/, entt::registry& reg)
     // (エディタ/ゲームが実行中にコンポーネントを足すケースも取りこぼさない)。
     if (IsServer()) AssignNetIds(reg);
 
-    for (auto& ev : m_transport->Poll(0)) HandleTransportEvent(ev, reg);
+    // ★受信処理は外から来たバイト列を扱うので、何が起きてもプロセスを落とさない。
+    //   例外（確保失敗・想定外の値・ハンドラの例外など）はそのピアを切断してログに残す。
+    std::vector<TransportEvent> events;
+    try
+    {
+        events = m_transport->Poll(0);
+    }
+    catch (const std::exception& e)
+    {
+        Logger::Error("NetworkSystem: 受信キューの取得で例外: {}", e.what());
+    }
+    catch (...)
+    {
+        Logger::Error("NetworkSystem: 受信キューの取得で不明な例外");
+    }
+    for (auto& ev : events)
+    {
+        if (!m_transport) break;   // ハンドラが切断した
+        try
+        {
+            HandleTransportEvent(ev, reg);
+        }
+        catch (const std::exception& e)
+        {
+            Logger::Error("NetworkSystem: peer {} のパケット処理で例外を捕まえたので切断します: {}", ev.peer, e.what());
+            if (m_transport) m_transport->DisconnectPeer(ev.peer);
+        }
+        catch (...)
+        {
+            Logger::Error("NetworkSystem: peer {} のパケット処理で不明な例外を捕まえたので切断します", ev.peer);
+            if (m_transport) m_transport->DisconnectPeer(ev.peer);
+        }
+    }
 
     // ★Welcome で要求されたシーンのロードが終わったら SceneReady を送る。
     //   これを受けてサーバーが Baseline を送る＝**正しいシーンへ適用される**。
@@ -340,7 +372,7 @@ void NetworkSystem::HandleBaseline(const std::vector<u8>& body, entt::registry& 
     try
     {
         NetReader r(body);
-        const u32 count = r.ReadU32();
+        const u32 count = r.ReadCount(12);   // 1 件 = guid(8) + netId(4)
         pairs.reserve(count);
         for (u32 i = 0; i < count; ++i)
         {
@@ -595,7 +627,7 @@ void NetworkSystem::HandleSnapshot(const std::vector<u8>& body, entt::registry& 
         NetReader r(body);
         const NetTick tick = r.ReadU32();
         (void)tick;   // 現状未使用(将来のデバッグ表示等向けに保持)。
-        const u32 count = r.ReadU32();
+        const u32 count = r.ReadCount(9);   // 1 件 = netId(4) + flags(1) + lastProcessedInputTick(4) 以上
         for (u32 i = 0; i < count; ++i)
         {
             const NetId netId = r.ReadU32();
