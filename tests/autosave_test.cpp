@@ -138,6 +138,62 @@ int main()
         CHECK(autosave::SameBytes(p1, p1), "同一ファイル同士は true");
     }
 
+    // ---- ★別シーンの未復旧の退避は、上書きせず世代へ退避してから書く（スロットが 1 つしか無いため）----
+    {
+        fs::remove_all(dir, ec);
+        CHECK(!autosave::NeedsRotate(dir, sceneA), "退避が無ければ退避の必要は無い");
+
+        MakeSlot(dir, sceneA, "{\"entities\":[\"A\"]}");
+        CHECK(!autosave::NeedsRotate(dir, sceneA), "同じシーンの退避は上書きしてよい（最新の状態に更新するだけ）");
+        std::string mixed = sceneA;
+        for (auto& c : mixed) if (c == '/') c = '\\';
+        CHECK(!autosave::NeedsRotate(dir, mixed), "区切り文字が違っても同じシーン");
+        CHECK(autosave::NeedsRotate(dir, sceneB), "別シーンの未復旧の退避がある → 退避が必要");
+
+        const std::string kept = autosave::RotateSlot(dir, "20261213-101530");
+        CHECK(!kept.empty(), "世代へ退避できる");
+        CHECK(kept.find("20261213-101530_levelA") != std::string::npos, "世代フォルダ名は <日時>_<シーン名>");
+        CHECK(!SlotExists(dir), "退避後、スロットは空く（scene.json / meta.json が移動）");
+        CHECK(fs::exists(fs::path(kept) / "scene.json", ec) && fs::exists(fs::path(kept) / "meta.json", ec),
+              "世代フォルダに scene.json と meta.json が両方ある");
+        CHECK(fs::exists(fs::path(kept) / "scene.nav", ec), "ナビのサイドカーも一緒に移る");
+        {
+            std::ifstream f(fs::path(kept) / "scene.json", std::ios::binary);
+            std::string body((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            CHECK(body.find("\"A\"") != std::string::npos, "退避した中身は元のまま（A の未保存作業が残る）");
+        }
+        CHECK(autosave::OriginPath(dir).empty(), "スロットの originPath は空（次は B が書ける）");
+        CHECK(!autosave::NeedsRotate(dir, sceneB), "退避後は B を書いてよい");
+
+        // 同じ日時（同じ秒）にもう一度退避しても、世代を上書きしない
+        MakeSlot(dir, sceneA, "{\"entities\":[\"A2\"]}");
+        const std::string kept2 = autosave::RotateSlot(dir, "20261213-101530");
+        CHECK(!kept2.empty() && kept2 != kept, "同名の世代があれば別名にする");
+        CHECK(fs::exists(fs::path(kept) / "scene.json", ec), "最初の世代は無傷");
+
+        // 世代の整理: 古い順に消して keep 個にする。スロット本体は残る
+        MakeSlot(dir, sceneB);
+        for (int i = 0; i < 5; ++i)
+        {
+            const std::string d = dir + "2026010" + std::to_string(i) + "-000000_old/";
+            WriteFile(d + "scene.json", "{}");
+        }
+        autosave::PruneArchives(dir, 3);
+        int left = 0;
+        for (auto& e : fs::directory_iterator(dir, ec)) if (e.is_directory() && fs::exists(e.path() / "scene.json", ec)) ++left;
+        CHECK(left == 3, "世代は keep 個まで減る");
+        CHECK(SlotExists(dir), "整理してもスロット本体は消えない");
+
+        // 出どころ不明（meta が壊れている）の scene.json は上書きしない
+        WriteFile(autosave::MetaPath(dir), "{ broken");
+        CHECK(autosave::NeedsRotate(dir, sceneA), "meta が壊れた退避は出どころ不明＝上書きせず退避する");
+        const std::string kept3 = autosave::RotateSlot(dir, "20261213-111111");
+        CHECK(!kept3.empty() && kept3.find("unknown") != std::string::npos, "出どころ不明の世代名は unknown");
+
+        // ファイル名に使えない文字は '_' に
+        CHECK(autosave::ArchiveName("20261213-000000", "C:/x/a:b.json") == "20261213-000000_a_b", "シーン名の禁止文字を置き換える");
+    }
+
     fs::remove_all(root, ec);
 
     std::printf("%d checks, %d failed\n", g_checks, g_failed);

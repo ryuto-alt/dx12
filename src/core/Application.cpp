@@ -3351,17 +3351,41 @@ bool Application::WriteAutosave()
     const std::string dir = AutosaveDir();
     fs::create_directories(dir, ec);
 
-    // ★通常の保存とは別物なので MarkSceneClean は呼ばない。
-    //   ここで未保存フラグを落とすと「保存した」と誤認させ、確認ダイアログが出なくなる。
-    if (!SceneSerializer::Save(*m_scene, autosave::ScenePath(dir), PathResolver::AssetsDir()))
+    // Play 中のシーンは実行の状態（Stop で消える変更を含む）。書くのは Play 開始時のスナップショット。
+    // スナップショットが無ければ書かない（ProtectHumanEdits の playing 分岐と同じ方針）。
+    const bool playing = m_engineMode != EngineMode::Editor;
+    if (playing && m_playSceneJson.empty()) return false;
+    const std::string originPath = (playing && !m_playScenePathSnapshot.empty()) ? m_playScenePathSnapshot
+                                                                                  : m_editorCtx->currentScenePath;
+
+    // 別のシーンの未復旧の退避が残っていたら、上書きせず世代へ退避してから書く（スロットは 1 つしか無いため）。
+    if (autosave::NeedsRotate(dir, originPath))
     {
-        Logger::Warn("オートセーブに失敗しました: {}", autosave::ScenePath(dir));
-        return false;
+        std::string stamp = "00000000-000000";
+        {
+            const std::time_t t = std::time(nullptr);
+            std::tm tmv{};
+            char buf[32];
+            if (localtime_s(&tmv, &t) == 0 && std::strftime(buf, sizeof(buf), "%Y%m%d-%H%M%S", &tmv) > 0) stamp = buf;
+        }
+        const std::string kept = autosave::RotateSlot(dir, stamp);
+        if (kept.empty())
+        {
+            // 退避できないのに上書きすると、別のシーンの未保存作業が消える。書かない。
+            Logger::Error("別のシーンのオートセーブを退避できなかったので、今回は書きません: {}", dir);
+            return false;
+        }
+        Logger::Warn("別のシーンの未復旧のオートセーブを退避しました: {}", kept);
+        autosave::PruneArchives(dir, 10);
+        m_editorCtx->Notify(ui::ToastKind::Warn, "別のシーンの自動保存を退避しました（assets/scenes/.autosave/ の日時のフォルダ）", 8.0f);
     }
 
-    // どのシーンの退避かを残す。復旧側はこれを見て本体のパスへ書き戻す。
+    // meta と scene の片方だけが残らないよう、meta（原子的に書く）→ scene の順に書く。
+    // どの時点で止まっても、meta だけの状態は復旧の対象外（scene.json が無い）で、scene がある状態には必ず meta がある。
+    // ★通常の保存とは別物なので MarkSceneClean は呼ばない。
+    //   ここで未保存フラグを落とすと「保存した」と誤認させ、確認ダイアログが出なくなる。
     nlohmann::json meta{
-        {"originPath", m_editorCtx->currentScenePath},
+        {"originPath", originPath},
         {"engineVersion", std::string(kEngineVersion)},
         // AI セッション中の退避には印を付ける。復旧の確認モーダルも AI は押せないので、
         // 次回起動時はこれを見て黙って捨てる（CheckAutosaveRecovery）。
@@ -3371,8 +3395,30 @@ bool Application::WriteAutosave()
                 std::chrono::system_clock::now().time_since_epoch()).count())},
     };
     if (!atomicfile::WriteJson(atomicfile::PathFromUtf8(autosave::MetaPath(dir)), meta, 2).ok)
+    {
         Logger::Warn("オートセーブの記録（meta.json）を書けませんでした: {}", autosave::MetaPath(dir));
-    Logger::Info("オートセーブしました: {}", autosave::ScenePath(dir));
+        return false;   // meta の無い scene.json を残さない
+    }
+
+    bool sceneOk = false;
+    if (playing)
+    {
+        // Play 開始時のスナップショットをそのまま書く。前の退避のナビメッシュ・分割セルは別の状態なので消す。
+        fs::remove(autosave::NavPath(dir), ec);
+        saferm::RemoveAll(autosave::PartsPath(dir), ec, fs::path(dir));
+        sceneOk = atomicfile::WriteFile(atomicfile::PathFromUtf8(autosave::ScenePath(dir)), m_playSceneJson).ok;
+    }
+    else
+    {
+        sceneOk = SceneSerializer::Save(*m_scene, autosave::ScenePath(dir), PathResolver::AssetsDir());
+    }
+    if (!sceneOk)
+    {
+        Logger::Warn("オートセーブに失敗しました: {}", autosave::ScenePath(dir));
+        if (!autosave::HasSlot(dir)) fs::remove(autosave::MetaPath(dir), ec);   // scene の無い meta を残さない
+        return false;
+    }
+    Logger::Info("オートセーブしました: {}{}", autosave::ScenePath(dir), playing ? "（Play 開始時の状態）" : "");
     return true;
 }
 
