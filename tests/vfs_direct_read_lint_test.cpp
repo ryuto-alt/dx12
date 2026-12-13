@@ -11,6 +11,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <regex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -24,6 +26,9 @@ struct Allow { const char* file; const char* reason; };
 static const Allow kStatementAllow[] = {
     { "core/vfs/Vfs.cpp", "vfs 自身の実装（ディスクモードの読み込み）" },
     { "core/mcp/ApplicationMcpLaneB.cpp", "MCP の VFX 参照。ゲームモードでは pak を先に読み、ディスクはエディタ（MCP はゲームでは起動しない）の補助" },
+    { "core/ApplicationScene.cpp", "環境マップはまず vfs::ReadAsset。ifstream は vfs が空のとき（ディスクモード）だけの後方互換フォールバック" },
+    { "core/mcp/ApplicationMcpEditor.cpp", "MCP（エディタ専用。ゲームでは起動しない）の read_lua_component。ゲームの読み込み経路ではない" },
+    { "gui/DeepDiagnostics.cpp", "プロジェクトの settings.json（アセットではない）を読む診断。エディタ専用" },
 };
 
 // 規則 2 の許可（src/renderer 配下の直読み）
@@ -109,8 +114,90 @@ static bool HasStatementViolation(const std::string& code, std::string* snippet)
     return false;
 }
 
+static bool IsIdentChar(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
+
+// 文の中に識別子 name が 1 語として現れるか
+static bool HasWord(const std::string& st, const std::string& name)
+{
+    for (size_t p = st.find(name); p != std::string::npos; p = st.find(name, p + 1))
+    {
+        const bool leftOk = p == 0 || !IsIdentChar(st[p - 1]);
+        const size_t e = p + name.size();
+        const bool rightOk = e >= st.size() || !IsIdentChar(st[e]);
+        if (leftOk && rightOk) return true;
+    }
+    return false;
+}
+
+// 変数を 1 度かませた形も見つける:
+//   const std::string p = PathResolver::AssetsDir() + rel;  ...  std::ifstream f(p, ...);
+//   std::string q = p + ".bak";   → q も AssetsDir 由来として追う（2 段まで）
+// ファイル単位の近似（関数をまたいだ同名変数は区別しない）。誤検出が出たら、そのファイルを許可表へ理由つきで載せる。
+static bool HasVariableViolation(const std::string& code, std::string* snippet)
+{
+    std::vector<std::string> stmts;
+    for (size_t start = 0; start < code.size();)
+    {
+        size_t end = code.find(';', start);
+        if (end == std::string::npos) end = code.size();
+        stmts.push_back(code.substr(start, end - start));
+        start = end + 1;
+    }
+    // 変数の宣言だけを対象にする（型 + 名前 + (= か ( か {)。文の末尾側＝ ';' 直前の宣言を採る。
+    static const std::regex kDecl(R"((?:^|[\s{}])(?:const\s+)?(?:auto|std::string|std::wstring|string|fs::path|std::filesystem::path|path)\s*&?\s+([A-Za-z_]\w*)\s*(?:=|\(|\{)\s*[^;]*$)");
+    auto declared = [&](const std::string& st) -> std::string {
+        std::smatch m;
+        if (std::regex_search(st, m, kDecl)) return m[1];
+        return {};
+    };
+    // 同名の変数が別の関数にもあるので、宣言の「近く」（kWindow 文以内）だけを追う（ファイル全体で名前を追うと誤検出する）。
+    constexpr size_t kWindow = 8;
+    std::vector<std::pair<std::string, size_t>> decls;   // (変数名, 宣言した文の番号)
+    auto liveTainted = [&](const std::string& st, size_t idx, const std::string& skip) -> std::string {
+        for (const auto& d : decls)
+            if (d.first != skip && d.second <= idx && idx - d.second <= kWindow && HasWord(st, d.first)) return d.first;
+        return {};
+    };
+    for (int pass = 0; pass < 3; ++pass)
+    {
+        for (size_t i = 0; i < stmts.size(); ++i)
+        {
+            const std::string& st = stmts[i];
+            if (UsesDirectRead(st)) continue;
+            const std::string n = declared(st);
+            if (n.empty()) continue;
+            bool known = false;
+            for (const auto& d : decls) if (d.first == n && d.second == i) known = true;
+            if (known) continue;
+            if (Contains(st, "AssetsDir(") || Contains(st, "ASSETS_DIR") || !liveTainted(st, i, n).empty())
+                decls.push_back({ n, i });
+        }
+    }
+    for (size_t i = 0; i < stmts.size(); ++i)
+    {
+        if (!UsesDirectRead(stmts[i])) continue;
+        const std::string t = liveTainted(stmts[i], i, std::string());
+        if (!t.empty())
+        {
+            if (snippet) { *snippet = "(" + t + ") " + stmts[i].substr(0, 140); std::replace(snippet->begin(), snippet->end(), '\n', ' '); }
+            return true;
+        }
+    }
+    return false;
+}
+
 static void SelfTest()
 {
+    {
+        std::string sn;
+        auto bad = [&](const char* s) { return HasVariableViolation(StripComments(s), &sn); };
+        if (!bad("const std::string p = PathResolver::AssetsDir() + rel;\nstd::ifstream f(p, std::ios::binary);")) { std::printf("FAIL: 変数経由を検出できない\n"); ++g_failures; }
+        if (!bad("std::string p(PathResolver::AssetsDir() + rel);\nFILE* f = fopen(p.c_str(), \"rb\");")) { std::printf("FAIL: 括弧初期化の変数経由を検出できない\n"); ++g_failures; }
+        if (!bad("auto base = std::string(ASSETS_DIR);\nauto q = base + \"x\";\nstd::ifstream in(q);")) { std::printf("FAIL: 2 段の変数経由を検出できない\n"); ++g_failures; }
+        if (bad("const std::string p = PathResolver::AssetsDir() + rel;\nauto v = vfs::ReadAsset(p);")) { std::printf("FAIL: vfs 経由の変数を誤検出\n"); ++g_failures; }
+        if (bad("auto a = PathResolver::AssetsDir();\nstd::ifstream f(other);")) { std::printf("FAIL: 無関係な変数を誤検出\n"); ++g_failures; }
+        if (bad("auto pp = PathResolver::AssetsDir();\nstd::ifstream f(p2);")) { std::printf("FAIL: 前方一致を誤検出\n"); ++g_failures; }
+    }
     std::string sn;
     auto bad = [&](const char* s) { return HasStatementViolation(StripComments(s), &sn); };
     if (!bad("std::ifstream f(PathResolver::AssetsDir() + rel, std::ios::binary);")) { std::printf("FAIL: 直読みを検出できない\n"); ++g_failures; }
@@ -138,11 +225,20 @@ int main()
         ++scanned;
 
         std::string snippet;
-        if (HasStatementViolation(code, &snippet) && !Allowed(kStatementAllow, sizeof(kStatementAllow) / sizeof(kStatementAllow[0]), rel))
+        if (!Allowed(kStatementAllow, sizeof(kStatementAllow) / sizeof(kStatementAllow[0]), rel))
         {
-            std::printf("FAIL: %s: AssetsDir を生の直読み（ifstream/fopen）で読んでいます。vfs::ReadAsset / ReadEngineAsset を使ってください\n    %s\n",
-                        rel.c_str(), snippet.c_str());
-            ++g_failures;
+            if (HasStatementViolation(code, &snippet))
+            {
+                std::printf("FAIL: %s: AssetsDir を生の直読み（ifstream/fopen）で読んでいます。vfs::ReadAsset / ReadEngineAsset を使ってください\n    %s\n",
+                            rel.c_str(), snippet.c_str());
+                ++g_failures;
+            }
+            else if (HasVariableViolation(code, &snippet))
+            {
+                std::printf("FAIL: %s: AssetsDir を変数に入れてから生の直読み（ifstream/fopen）で読んでいます。vfs::ReadAsset / ReadEngineAsset を使ってください\n    %s\n",
+                            rel.c_str(), snippet.c_str());
+                ++g_failures;
+            }
         }
 
         if (rel.rfind("renderer/", 0) == 0 && UsesDirectRead(code))
