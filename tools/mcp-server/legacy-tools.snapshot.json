@@ -1,7 +1,7 @@
 {
  "_doc": "旧 220 ツールの tools/list を固定したスナップショット(scripts/gen_legacy_snapshot.mjs で生成/--check で検査)。sha256 は M0 時点の tools/list の 1 ツール分の JSON.stringify(legacy モードと完全一致)。semSha256 は outputSchema と M3 が足した destructiveHint を外した『意味的な同一性』のハッシュ(full / core 面の旧ツールはこちらで比較)。outputSchemaBytes は M3 で削った outputSchema の JSON バイト数。",
  "count": 220,
- "totalBytes": 435945,
+ "totalBytes": 436214,
  "outputSchemaBytesTotal": 61509,
  "tools": [
   {
@@ -3616,8 +3616,8 @@
   },
   {
    "name": "dx12_git_checkout",
-   "sha256": "93b9081588fc698436c3efc45dafcc9ff3d50ddd31da371450c1692ddc6fb4a6",
-   "semSha256": "e620a2a68470885e118701bd6a812124273a3502e14259a0bee9648efa7ed6b3",
+   "sha256": "145ae40e13ca413e3a824e98a21973d735cd6f787cef8d321be06cebc3c3c932",
+   "semSha256": "7035d37566eeac7c62d01cc2d7e887c54739b201b4175c084d28c4c3d86acd8d",
    "outputSchemaBytes": 303,
    "argKeys": [
     "name",
@@ -3631,8 +3631,8 @@
   },
   {
    "name": "dx12_git_merge",
-   "sha256": "04b09d822a465662e1d68ae87fde5531d7745737e29b179f3671d23eb5a86ceb",
-   "semSha256": "5bc50637f5a6f9f13e98ec3d0402f59e1967fc6db77e3743829872bc5b2f5e62",
+   "sha256": "5d56627904af37e6b8aa6c68d09e76f66b4dd85567af1608ca5fc5faf492b1b6",
+   "semSha256": "2460da4d23f480342771ee3b58c00a31d1f589869c7105f7522993a65b50f4bb",
    "outputSchemaBytes": 303,
    "argKeys": [
     "name",
@@ -3658,8 +3658,8 @@
   },
   {
    "name": "dx12_git_commit",
-   "sha256": "39e1fff41551652f0ec7c1399290545e649ac8364f4d8d40634a5a4508313df8",
-   "semSha256": "0b616973dd034897afb4f39424c9e9a51044bcc9b0e8d3be5e7e688e0ffa1380",
+   "sha256": "a2117624605e68f7df766c0b07747de130f02a48326eb2925bc0459f27283e0b",
+   "semSha256": "253a49f6f527eacae3281c6dbd82c541318762fd438d293104d7f2641196e4fb",
    "outputSchemaBytes": 303,
    "argKeys": [
     "message"
@@ -3671,8 +3671,8 @@
   },
   {
    "name": "dx12_git_push",
-   "sha256": "5c7158f1ecd556ab6374236db35b37a83b136c23b6fa510207eca1214f995869",
-   "semSha256": "6fca9f402020e5d497c568f3e69dd19287f4c1136e60ca5fd56c25f1444f264b",
+   "sha256": "ff383354f9474323b119065671c836a78e333f29a6360d0d8c4cd6375098785b",
+   "semSha256": "d8c75dab1651ae4da738409daeb06167a34bb631ef6a7bea76c56f9610cef0a5",
    "outputSchemaBytes": 303,
    "argKeys": [],
    "annotations": {
@@ -3683,8 +3683,8 @@
   },
   {
    "name": "dx12_git_pull",
-   "sha256": "9f26068f15fb67523fe1222e9476f94e70238f2b52e7d78118b2ef05d780533a",
-   "semSha256": "79880c5f4b3401bb6567cd745c53400da5026fec120078050373d220742b51fc",
+   "sha256": "e36b3af24c6180b9a82244fb11fcbd5e4fc174966801094e87dc06ac38f73e25",
+   "semSha256": "d8a6b1db4463766233f27e0c577f5d057001a7c833fa02a765870bfd795e879d",
    "outputSchemaBytes": 303,
    "argKeys": [],
    "annotations": {
@@ -3695,8 +3695,8 @@
   },
   {
    "name": "dx12_git_fetch",
-   "sha256": "42fadc3c9295e057d45b12e640381f44c3c4406074facb4988e6e47780997654",
-   "semSha256": "13cf2e767e54522099e0f6d3488b85d54e738855554a740ce08b7cdaad34cd6e",
+   "sha256": "89e18b137936f5b2114479898d9ead7ed07541f6bb9644ca90427c1750f8214e",
+   "semSha256": "0148d285a94da745699dcf453d89ab8e42769d364d3c4a1a1afc683db3abdf1f",
    "outputSchemaBytes": 303,
    "argKeys": [],
    "annotations": {
