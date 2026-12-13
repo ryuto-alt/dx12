@@ -26,18 +26,16 @@ const DEFAULT_TIMEOUT_SEC = 120;
 const MAX_TIMEOUT_SEC = 600;
 
 const SHAPE: Record<string, z.ZodTypeAny> = {
-  project: z.string().min(1).describe("プロジェクトのフォルダ(.dx12proj の置き場。<project>/tests/**/*.test.lua を走らせる。assets / scripts はそのフォルダの下)。"),
-  pattern: z.string().optional().describe("「<ファイル> :: <テスト名>」への部分一致で絞る(大文字小文字を無視。* は任意の並び)。例: \"door\" / \"Door*opens\"。省略 = 全部。"),
-  timeoutSec: z.number().int().min(1).max(MAX_TIMEOUT_SEC).optional().describe(`打ち切る秒数(既定 ${DEFAULT_TIMEOUT_SEC}、最大 ${MAX_TIMEOUT_SEC})。`),
-  verbose: z.boolean().optional().describe("true なら通ったテストも cases に全部入れる(既定は失敗したものだけ。通ったものは passedNames に名前だけ)。"),
-  engine: z.string().optional().describe("DX12Engine.exe のパス(省略時は DX12_LUA_TEST_EXE → DX12_FLEET_BUILD_DIR → リポジトリの build\\release → インストール済み)。"),
+  project: z.string().min(1).describe("プロジェクトのフォルダ(<project>/tests/**/*.test.lua を実行)。"),
+  pattern: z.string().optional().describe("テスト名の絞り込み(部分一致・* 可・大文字小文字無視)。省略 = 全部。"),
+  timeoutSec: z.number().int().min(1).max(MAX_TIMEOUT_SEC).optional().describe(`打ち切り秒(既定 ${DEFAULT_TIMEOUT_SEC}、最大 ${MAX_TIMEOUT_SEC})。`),
+  verbose: z.boolean().optional().describe("true で通ったテストも cases に入れる。"),
+  engine: z.string().optional().describe("DX12Engine.exe のパス(省略時は自動)。"),
 };
 
 const DESCRIPTION =
-  "Lua ユニットテスト(<project>/tests/**/*.test.lua)をヘッドレスで実行する(窓も GPU も使わない別プロセス。起動中のエディタには触らない)。"
-  + "テストは test(\"名前\", function() ... end) と expect(x):toBe(y)、step(frames) / seconds(sec) / spawn(name, script, props) / emit(event) で書く(docs/SCRIPTING.md「Lua のテスト」)。"
-  + "返り値: {ok, exitCode, total, passed, failed, durationMs, cases:[{file,name,passed,message,ms}](失敗のみ。verbose:true で全部), passedNames, errors, files}。"
-  + "失敗の message は tests/x.test.lua:行: 形式で位置つき。終了コード 2(テスト 0 件・ファイルの読み込み失敗)は ok:false で errors に理由が入る。";
+  "Lua のユニットテスト(tests/*.test.lua)をヘッドレスで実行(別プロセス。エディタには触らない)。書き方は docs/SCRIPTING.md「Lua のテスト」。"
+  + "返り値 {ok, exitCode, total, passed, failed, cases(失敗のみ), passedNames, errors}。";
 
 export function resolveEngineExe(explicit?: string, env: NodeJS.ProcessEnv = process.env): string | null {
   const cands: string[] = [];
