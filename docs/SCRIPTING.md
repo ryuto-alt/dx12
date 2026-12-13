@@ -495,7 +495,7 @@ end)
 | `test(名前, fn)` / `it` / `describe(名前, fn)` | テストの登録。`describe` は入れ子にでき、名前は `A > B > テスト名` になる |
 | `step(n)` / `seconds(sec)` | 時間を進める。1 フレーム = 1/60 秒で `OnUpdate` → コンポーネントの `OnUpdate` → Trigger → イベントの配送の順に回す。1 件で進められるのは合計 36000 フレームまで |
 | `spawn(名前, スクリプト?, props?)` | Transform だけのエンティティを作り、`assets` 相対のスクリプトを付けて返す。`props` は `{ 名前 = 値 }`（数値・真偽・文字列・`{x,y,z}`/`Vec3`。スクリプトの `properties` に宣言した名前だけ）。次の `step` で `OnStart` が走る |
-| `emit(名前, ...)` | `events:emit`。購読者には次の `step` で届く |
+| `emit(名前, ...)` | `events:emit`。購読者への配送はフレームの区切り（`step` の中）で行われるので、`emit` したあとは `step` / `seconds` で進めてから確かめる |
 | `entity(名前)` / `destroy(e)` | `scene:findEntity` / `scene:remove` |
 | `expect(値):toBe(x)` | `==`。ほかに `toEqual`（深い比較・`Vec3` 対応）/ `toBeNear(x, 許容=1e-4)`（数値・`Vec3`）/ `toBeTruthy` / `toBeFalsy` / `toBeNil` / `toBeGreaterThan` / `toBeLessThan` / `toContain`（文字列・テーブル）/ `toThrow(部分文字列?)`。`expect(値).never:toBe(x)` で否定 |
 | `fail(メッセージ)` | その場で失敗にする |

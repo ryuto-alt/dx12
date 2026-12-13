@@ -55,9 +55,8 @@ describe("Rotator", function()
     seconds(1)
     expect(e.transform.rotation.y):toBeNear(0)
     emit("go")
-    step(1)            -- イベントが届く
-    seconds(1)
-    expect(e.transform.rotation.y):toBeNear(90, 1.5)
+    seconds(1)         -- 届いた次のフレームから回る（1 フレームぶんの誤差を許す）
+    expect(e.transform.rotation.y):toBeNear(90, 2)
   end)
 end)
 ```
