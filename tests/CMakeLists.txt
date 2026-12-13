@@ -2100,6 +2100,25 @@ if(TARGET ProjectLib)
     endif()
     add_test(NAME GitParseTests COMMAND GitParseTests)
 
+    # gh（GitHub CLI）の --json の解析と、リリースの zip 対象・タグなど画面の外の純ロジック（GhParse）。gh は起動しない（ネットワーク無し）。
+    add_executable(GhParseTests gh_parse_test.cpp)
+    target_link_libraries(GhParseTests PRIVATE ProjectLib)
+    if(MSVC)
+        target_compile_options(GhParseTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(GhParseTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME GhParseTests COMMAND GhParseTests)
+
+    # gh のうちネットワークを使わない部分（リリースの zip 作成・フォルダの一覧）の結合テスト。gh は起動しない。
+    add_executable(GhClientTests gh_client_test.cpp)
+    target_link_libraries(GhClientTests PRIVATE ProjectLib)
+    target_include_directories(GhClientTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(GhClientTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(GhClientTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME GhClientTests COMMAND GhClientTests)
+
     # 本物の git で一時リポジトリを作る結合テスト（git が無ければスキップして成功）。
     add_executable(GitServiceTests git_service_test.cpp)
     target_link_libraries(GitServiceTests PRIVATE ProjectLib)
