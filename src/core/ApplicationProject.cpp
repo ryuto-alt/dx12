@@ -20,6 +20,8 @@
 #include "core/Version.h"   // kEngineVersion
 #include "core/vfs/PakWriter.h"   // BakeTexturesIntoPak: 既存 pak への追記
 #include "core/AtomicFileJson.h"   // 原子的な保存
+#include "core/KeyArtSplashLogic.h"        // 起動スプラッシュの画像の検査
+#include "editor/StartupSplashSettings.h"  // ビルド設定窓の「起動スプラッシュ」欄（assets/splash.json）
 #include <fstream>
 #include <chrono>
 #include <ctime>
@@ -2671,6 +2673,127 @@ void Application::RenderBuildSettingsWindow()
         }
         cfg.width  = std::clamp(cfg.width,  320, 7680);
         cfg.height = std::clamp(cfg.height, 240, 4320);
+    }
+
+    // ===== 起動スプラッシュ =====
+    // ゲームの起動が重いときだけ、ゲームの絵（PNG / JPG）を出す。保存先は assets/splash.json（title / version / accent など既存のキーは保つ）。
+    if (ui::CollapsingHeader("起動スプラッシュ", 0))
+    {
+        struct SplashUi
+        {
+            std::string dir;                              // 読み込んだ assets
+            splash::StartupSplashSettings s;
+            std::vector<std::string> images;              // 選択肢（コンボを開いたときに数え直す）
+            bool listed = false;
+            std::string infoImage;                        // info を作った画像
+            std::string info;
+            bool infoBad = false;
+        };
+        static SplashUi su;
+        const std::string assetsDirUtf8 = PathResolver::AssetsDir();
+        const fs::path assetsDir = fs::path(PathResolver::Utf8ToWide(assetsDirUtf8));
+        if (su.dir != assetsDirUtf8)
+        {
+            su = SplashUi();
+            su.dir = assetsDirUtf8;
+            su.s = splash::LoadStartupSplashSettings(assetsDir);
+        }
+        const splash::StartupSplashSettings splashBefore = su.s;
+        if (su.infoImage != su.s.image || (su.info.empty() && !su.s.image.empty()))
+        {
+            su.infoImage = su.s.image;
+            su.info.clear();
+            su.infoBad = false;
+            if (!su.s.image.empty())
+            {
+                std::error_code iec;
+                const fs::path ip = assetsDir / fs::path(PathResolver::Utf8ToWide(su.s.image));
+                if (!fs::is_regular_file(ip, iec))
+                {
+                    su.info = "ファイルが見つかりません。起動画面は題名とメーターになります";
+                    su.infoBad = true;
+                }
+                else
+                {
+                    std::ifstream imf(ip, std::ios::binary);
+                    const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(imf)), std::istreambuf_iterator<char>());
+                    int iw = 0, ih = 0;
+                    const char* why = "";
+                    if (keyart::ImageWithinLimits(bytes.data(), bytes.size(), iw, ih, &why))
+                        su.info = std::to_string(iw) + " x " + std::to_string(ih) + " px  /  " + std::to_string(bytes.size() / 1024) + " KB";
+                    else
+                    {
+                        su.info = std::string(why) == "too-large-bytes"  ? "8MB を超えています。題名とメーターになります"
+                                : std::string(why) == "too-large-pixels" ? "4096px を超えています（" + std::to_string(iw) + " x " + std::to_string(ih) + "）。題名とメーターになります"
+                                                                         : "PNG / JPG として読めません。題名とメーターになります";
+                        su.infoBad = true;
+                    }
+                }
+            }
+        }
+
+        ImGui::TextDisabled("起動が重いときだけ、ゲームの窓より先に出します。");
+        if (su.s.readOnly)
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, theme::Bad);
+            ImGui::TextUnformatted("assets/splash.json を読めないため、ここからは変更できません");
+            ImGui::PopStyleColor();
+        }
+        else if (pg::Begin("##bsSplash"))
+        {
+            pg::Label("画像", "assets 内の PNG（透過可）か JPG。推奨 1280x720。空なら題名とメーターの画面になります。");
+            const char* imgLabel = su.s.image.empty() ? "(なし)" : su.s.image.c_str();
+            if (ui::BeginCombo("##splashImage", imgLabel))
+            {
+                if (!su.listed)
+                {
+                    su.listed = true;
+                    su.images.clear();
+                    std::error_code lec;
+                    for (fs::recursive_directory_iterator it(assetsDir, fs::directory_options::skip_permission_denied, lec), end; !lec && it != end && su.images.size() < 400; it.increment(lec))
+                    {
+                        if (!it->is_regular_file(lec)) continue;
+                        std::string ext = it->path().extension().string();
+                        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        if (ext != ".png" && ext != ".jpg" && ext != ".jpeg") continue;
+                        su.images.push_back(PathResolver::WideToUtf8(fs::relative(it->path(), assetsDir, lec).generic_wstring()));
+                    }
+                    std::sort(su.images.begin(), su.images.end());
+                }
+                if (ImGui::Selectable("(なし)", su.s.image.empty())) su.s.image.clear();
+                for (const std::string& im : su.images)
+                    if (ImGui::Selectable(im.c_str(), im == su.s.image)) su.s.image = im;
+                ImGui::EndCombo();
+            }
+            else
+            {
+                su.listed = false;
+            }
+            pg::Int("遅いときだけ出す (ms)", &su.s.showAfterMs, 10.0f, 0, splash::kSplashTimingMaxMs, nullptr,
+                    "起動からこの時間までにゲームの準備ができれば、スプラッシュを一度も出さずにゲームの窓を出します。0 で必ず出します。");
+            pg::Int("最低表示 (ms)", &su.s.minShowMs, 10.0f, 0, splash::kSplashTimingMaxMs, nullptr,
+                    "一度出したら、最低この時間は見せてから消します（チラつき防止）。");
+            pg::Checkbox("進み具合のバー", &su.s.progressBar, "画像の下端に、起動の進み具合を細いバーで出します。");
+            pg::End();
+        }
+        if (!su.info.empty())
+        {
+            if (su.infoBad) ImGui::PushStyleColor(ImGuiCol_Text, theme::Bad);
+            else ImGui::PushStyleColor(ImGuiCol_Text, theme::TextMid);
+            ImGui::TextWrapped("%s", su.info.c_str());
+            ImGui::PopStyleColor();
+        }
+        if (!su.s.readOnly && su.s != splashBefore)
+        {
+            su.s.showAfterMs = splash::ClampSplashTimingMs(su.s.showAfterMs);
+            su.s.minShowMs = splash::ClampSplashTimingMs(su.s.minShowMs);
+            const auto wr = splash::SaveStartupSplashSettings(assetsDir, su.s);
+            if (!wr)
+            {
+                Logger::Warn("起動スプラッシュの設定を保存できません: {}", wr.error);
+                m_editorCtx->Notify(ui::ToastKind::Warn, "起動スプラッシュの設定を保存できません: " + wr.error);
+            }
+        }
     }
 
     // ===== 出力先 =====
