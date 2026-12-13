@@ -201,6 +201,20 @@ if(DX12_UI_FONT_FILES)
         COMMENT "Bundling UI fonts (IBM Plex subset) next to DX12Engine.exe")
 endif()
 
+# --- アイコンフォント Lucide ---
+# 上のコピーで exe 隣に assets/ ができると、PathResolver はそこを「配布レイアウト」とみなして BaseDir/AssetsDir を exe 隣へ向ける。
+# すると ImGuiManager が探す <BaseDir>/assets/editor/fonts/lucide.ttf が開発ビルドでは見つからず、
+# ツールバー・ヒエラルキーのアイコンが私用領域の別のグリフ / '?' になる。インストーラと同じ配置（assets/editor/fonts/）へ置く。
+if(EXISTS "${CMAKE_SOURCE_DIR}/assets/editor/fonts/lucide.ttf")
+    add_custom_command(TARGET DX12Engine POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:DX12Engine>/assets/editor/fonts"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_SOURCE_DIR}/assets/editor/fonts/lucide.ttf"
+                "${CMAKE_SOURCE_DIR}/assets/editor/fonts/LICENSE-lucide.txt"
+                "$<TARGET_FILE_DIR:DX12Engine>/assets/editor/fonts"
+        COMMENT "Bundling Lucide icon font next to DX12Engine.exe")
+endif()
+
 # --- GameRuntime: ゲーム専用実行ファイル（DX12_GAME_RUNTIME で常にゲームモード固定）---
 add_executable(GameRuntime WIN32 src/main.cpp ${DX12_APP_ICON_RC} ${DX12_APP_MANIFEST})
 uno_agility_exe(GameRuntime)
