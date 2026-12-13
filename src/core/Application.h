@@ -1161,6 +1161,9 @@ private:
     // エディタの「Project」「Version Control」ウィンドウ描画（ランチャー閉後）
     void RenderProjectWindow();
     void RenderVersionControlWindow();
+    void RenderGitHubWindow();                 // GitHub 窓（editor/panels/GitHubPanel）への橋渡し
+    void ServiceGhScreenshot();                // 「不具合を報告」: シーン画面をクリップボードへ（フレーム境界で実行）
+    bool m_ghShotRequested = false;
     // タイトルバーの X（WM_CLOSE）横取りハンドラ。true=そのまま終了、false=横取りして呑み込んだ
     // （ランチャーに戻した/Playを止めた等）。Window::SetCloseHandler に渡す。
     bool HandleWindowCloseRequest();

@@ -30,6 +30,7 @@ target_sources(Editor PRIVATE
     viewport/EditorGridDraw.cpp      # W2-A5 床グリッドの描画の本体（D3D12 だけに依存）
     viewport/EditorGridFeature.cpp   # W2-A5 IRenderFeature（EditorOverlay の帯 300）
     panels/UndoHistoryPanel.cpp      # W2-A4 Undo 履歴の窓（EC-05）
+    panels/GitHubPanel.cpp           # Git 強化 段階 3: GitHub 窓（PR / Issue / Actions / リリース / アカウント）
     viewport/EditorIconsDraw.cpp     # W2-A6 アイコン（SDF）と補助線の描画の本体（D3D12 だけに依存）
     viewport/EditorIconsCollect.cpp  # W2-A6 レジストリと選択からアイコン / 線分を集める（GPU に依存しない）
     viewport/EditorIconsFeature.cpp  # W2-A6 IRenderFeature（EditorOverlay の帯 310。Name = "EditorIcons"）

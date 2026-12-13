@@ -14,6 +14,8 @@
 #include "core/LoadProfile.h"          // 読み込みの内訳
 #include "core/CrashHandler.h"
 #include "core/BuildJob.h"   // ビルド設定窓の進捗表示（BuildProgress）
+#include "editor/panels/GitHubPanel.h"   // GitHub 窓（段階 3）
+#include "core/Version.h"   // kEngineVersion
 #include "core/vfs/PakWriter.h"   // BakeTexturesIntoPak: 既存 pak への追記
 #include "core/AtomicFileJson.h"   // 原子的な保存
 #include <fstream>
@@ -312,6 +314,7 @@ void Application::RequestProjectThumbnail(bool force)
 
 void Application::UpdateProjectThumbnail(f32 dt)
 {
+    ServiceGhScreenshot();   // GitHub 窓の「不具合を報告」（フレーム境界で撮る）
     if (m_isGameMode || m_loading || !m_sceneRT) { m_thumbRequested = false; return; }
     const std::string root = m_projectInfo.rootDir;
     if (root.empty()) { m_thumbRequested = false; return; }
@@ -1305,6 +1308,81 @@ bool Application::HandleWindowCloseRequest()
     m_editorCtx->pendingDiscard = {EditorContext::DiscardReason::Quit, EditOrigin::Human, vinput::Enabled()};
     m_editorCtx->pendingCloseProject = true;
     return false;
+}
+
+// ===== GitHub 窓（段階 3）との橋渡し =====
+// 窓は Application を知らない。必要な値だけ GitHubHost に詰めて渡し、作業ツリーを変える操作（PR のチェックアウト）は
+// RunGitAsync(treeChange=true)＝Git 窓と同じ Play ガード・シーン保存・読み直しの経路に乗せる。
+void Application::RenderGitHubWindow()
+{
+    if (!m_editorCtx) return;
+    GitHubHost host;
+    host.root          = m_projectInfo.rootDir;
+    host.engineVersion = kEngineVersion;
+    host.projectName   = m_projectInfo.name;
+    host.gitBusy       = m_gitOpRunning;
+    {
+        const std::string& sp = m_editorCtx->currentScenePath;
+        const size_t cut = sp.find_last_of("/\\");
+        host.sceneName = cut == std::string::npos ? sp : sp.substr(cut + 1);
+    }
+    // GPU 名は 1 回だけ DXGI から引く（窓が開いた最初のフレーム）
+    static std::string s_gpuName;
+    static bool        s_gpuTried = false;
+    if (!s_gpuTried && m_graphicsDevice && m_graphicsDevice->GetDevice())
+    {
+        s_gpuTried = true;
+        Microsoft::WRL::ComPtr<IDXGIFactory4> f;
+        Microsoft::WRL::ComPtr<IDXGIAdapter1> a;
+        if (SUCCEEDED(::CreateDXGIFactory1(IID_PPV_ARGS(&f))) &&
+            SUCCEEDED(f->EnumAdapterByLuid(m_graphicsDevice->GetDevice()->GetAdapterLuid(), IID_PPV_ARGS(&a))))
+        {
+            DXGI_ADAPTER_DESC1 d{};
+            if (SUCCEEDED(a->GetDesc1(&d)))
+            {
+                const int n = WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, nullptr, 0, nullptr, nullptr);
+                if (n > 1) { s_gpuName.assign(static_cast<size_t>(n - 1), '\0'); WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, s_gpuName.data(), n, nullptr, nullptr); }
+            }
+        }
+    }
+    host.gpuName = s_gpuName;
+    // 直近のビルドの出力フォルダ（BuildGame と同じ規則: <出力先>/<製品名>_build）
+    if (!m_editorCtx->buildConfig.outputDir.empty())
+    {
+        std::string product;
+        for (char c : std::string(m_editorCtx->buildConfig.title))
+            if (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == ' ') product += c;
+        while (!product.empty() && product.back() == ' ') product.pop_back();
+        while (!product.empty() && product.front() == ' ') product.erase(product.begin());
+        if (product.empty()) product = "Game";
+        host.buildOutputDir = m_editorCtx->buildConfig.outputDir + "/" + product + "_build";
+    }
+    host.runTreeChange = [this](const std::string& label, std::function<GitResult(const GitRunOptions&)> task)
+    {
+        const GitRunOptions opt = GitNetOptions();   // 時間制限なし・キャンセル可
+        RunGitAsync(label, [task = std::move(task), opt]{ return task(opt); }, false, /*treeChange=*/true);
+    };
+    host.captureScreenshotToClipboard = [this]{ m_ghShotRequested = true; };
+    GitHubPanel::Render(*m_editorCtx, host);
+}
+
+void Application::ServiceGhScreenshot()
+{
+    if (!m_ghShotRequested) return;
+    m_ghShotRequested = false;
+    if (!m_editorCtx || !m_sceneRT) return;
+    std::vector<u8> bgra;
+    u32 w = 0, h = 0;
+    std::string err;
+    if (!ReadbackSceneBgra(bgra, w, h, err))
+    {
+        m_editorCtx->Notify(ui::ToastKind::Warn, "画面を撮れませんでした");
+        return;
+    }
+    if (GitHubPanel::CopyBgraToClipboard(bgra.data(), w, h))
+        m_editorCtx->Notify(ui::ToastKind::Success, "スクリーンショットをクリップボードへコピーしました");
+    else
+        m_editorCtx->Notify(ui::ToastKind::Warn, "クリップボードへコピーできませんでした");
 }
 
 void Application::RenderVersionControlWindow()
