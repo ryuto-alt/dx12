@@ -186,7 +186,8 @@ void GlobalErrorIsOnlyFromGameLua()
     h.Play();
     h.Step(2);
     CHECK(h.Engine().GlobalError().empty(), "コンポーネントのエラーは globalError に混ざらない");
-    CHECK(Has(h.Engine().GetLastError(), "comp boom"), "コンポーネントのエラーは GetLastError に出る");
+    const auto errs = h.Engine().CollectScriptErrors();
+    CHECK(errs.size() == 1 && Has(errs[0].message, "comp boom"), "コンポーネントのエラーはコンポーネント側のエラーとして出る");
 }
 
 // 低10: スクリプトのパスは assets 相対だけ

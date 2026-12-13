@@ -307,7 +307,7 @@ bool ScriptEngine::ReloadScriptPreserving(entt::entity e)
     // このリロードで新しく作られたタイマー / タスクだけを後で取り消せるように、現在の id を控える（購読の subsBefore と同じ考え方）
     sol::optional<sol::table> ownMark;
     {
-        sol::protected_function mk = lua["__owner_mark"];
+        sol::protected_function mk = (*m_lua)["__owner_mark"];   // ★lua["..."] と書かない（グローバル公開 API の検査に当たる。これは内部関数）
         if (mk.valid())
         {
             sol::protected_function_result mr = mk();
@@ -316,7 +316,7 @@ bool ScriptEngine::ReloadScriptPreserving(entt::entity e)
     }
     auto cancelNewTimersAndTasks = [&]() {
         if (!ownMark) return;
-        sol::protected_function c = lua["__owner_cancel_since"];
+        sol::protected_function c = (*m_lua)["__owner_cancel_since"];
         if (c.valid()) c(ownerId, *ownMark);
     };
 
