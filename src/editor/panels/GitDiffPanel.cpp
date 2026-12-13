@@ -750,7 +750,7 @@ void DrawImage(State& s, const DiffData& d)
             const float x = p.x + sz.x * s.slider;
             dl->AddImage(texH(0), p, ImVec2(x, p.y + sz.y), ImVec2(0, 0), ImVec2(s.slider, 1));
             dl->AddImage(texH(1), ImVec2(x, p.y), ImVec2(p.x + sz.x, p.y + sz.y), ImVec2(s.slider, 0), ImVec2(1, 1));
-            ui::NeedleBar(dl, ImVec2(x - ui::PxF(1.0f), p.y), ImVec2(x + ui::PxF(1.0f), p.y + sz.y), ImGui::GetColorU32(th::Accent));
+            ui::deco::NeedleBar(dl, ImVec2(x - ui::PxF(1.0f), p.y), ImVec2(x + ui::PxF(1.0f), p.y + sz.y), ImGui::GetColorU32(th::Accent));
             const ImU32 labelCol = ImGui::GetColorU32(th::WithAlpha(th::Text, 0.86f));
             dl->AddText(ImVec2(p.x + ui::Px(4.0f), p.y + ui::Px(2.0f)), labelCol, "旧");
             dl->AddText(ImVec2(p.x + sz.x - ImGui::CalcTextSize("新").x - ui::Px(4.0f), p.y + ui::Px(2.0f)), labelCol, "新");
