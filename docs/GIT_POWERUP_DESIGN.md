@@ -255,6 +255,44 @@ static GitResult RunArgs(const std::string& exe, const std::vector<std::string>&
 - 自分の未コミット・未プッシュの変更と同じファイルを、リモートの他のブランチ（`origin/*`）が分岐点から変えていたら、
   変更ツリーのそのファイルに「origin/xxx でも変更中」の印を出す（自動フェッチの後に裏で計算）。サーバは不要。
 
-### 4-E. MCP と AI 向けの手引き
+### 4-E. MCP と AI 向けの手引き（詳細は下の「MCP の強化」）
 - `git_checkpoint`（op: create|list|diff|restore。restore は guarded）。
 - `tools/mcp-server/AGENTS.md` に「大きな作業の前に保存点」「push / PR / リリースは人の承認」を書く。
+
+---
+
+## MCP の強化（エンジン側の Git 強化に合わせる）
+
+エンジンの method（`src/core/mcp/ApplicationMcpGit.cpp`）・メタ表（`ApplicationMcpManifestData.inc` の git 行）・MCP サーバ（`tools/mcp-server/toolset/git.ts`・
+`search.ts` の語彙・`catalog.ts`）を常にそろえる。足したら `npm test`（schemaDrift / discovery / manifest のテスト）を通し、最後に `publish.ps1` で dx12-mcp へ同期する
+（2026-12-13 ユーザー許可済み）。
+
+### M-1. 効果の分類（McpEffect）を実態に合わせる
+| 分類 | method |
+|---|---|
+| Read | git_status / git_branches / git_log / git_diff / git_lfs_status / git_scene_conflicts（読み取り）/ git_checkpoint list・diff / gh_pr_list / gh_pr_view / gh_issue_list / gh_checks |
+| WriteFile（承認なしで撃てる・作業ツリーの中身は失われない） | git_fetch（ref を更新するだけ）/ git_stage / git_unstage / git_stash push / git_checkpoint create / git_lfs_track |
+| Guarded（人の承認） | git_commit / git_checkout / git_merge / git_merge_abort / git_pull / git_push / git_discard / git_restore_file / git_revert / git_stash apply・drop / git_checkpoint restore / git_scene_conflicts resolve / gh_pr_create / gh_pr_merge / gh_issue_create / gh_release_create |
+
+TS 側の annotations も同じ（Read は readOnlyHint、Guarded は destructiveHint + openWorldHint）。
+
+### M-2. 失敗を「次の一手」付きで返す
+git の失敗を分類して、`error_code` と `fix`（そのまま撃てる tool + args）を返す:
+`E_DIRTY_TREE`（→ git_stash push / git_commit）・`E_NON_FAST_FORWARD`（→ git_pull）・`E_LARGE_FILE`（→ git_lfs_track）・`E_AUTH`（→ 人に GitHub ログインを頼む文言）・
+`E_SCENE_CONFLICT`（→ git_scene_conflicts）・`E_NO_REMOTE`・`E_NOT_REPO`（→ 人に初期化を頼む）・`E_GIT_TIMEOUT`（→ git_status で状態を確かめてから）。
+`docs/MCP.md` §0-2 のコード表と `errors.ts` に足す。
+
+### M-3. 作業ツリーを変える操作の返り値
+checkout / merge / pull / stash apply / discard / restore / revert / checkpoint restore は、返り値に
+`sceneReloaded`（開いているシーンを読み直したか）・`sceneGeneration`（変わっていれば entityId は無効）・`changedFiles`（変わったファイル）を必ず入れる。
+`dryRun:true` で、実行せずに「どのファイルが変わるか・シーンが読み直されるか」を返す（Guarded の操作はすべて対応）。
+
+### M-4. 長い操作はジョブで
+push / pull / fetch / clone / gh_release_create は数分かかり得るので、`dx12_job_start {kind:"git", args:{op, ...}}` でも走らせられるようにし、
+進捗（`--progress` の最後の行）を `dx12_job_status` で読めるようにする。method を直接撃った場合はエンジン側の時間制限（M-2 の `E_GIT_TIMEOUT`）で返る。
+
+### M-5. 手引き
+- `tools/mcp-server/guides/git.md`（`dx12_guide {topic:"git"}`）: 典型の流れ（status → 保存点 → ブランチ → 編集 → コミット →〔人の承認〕push / PR）、
+  シーンの競合の解き方、LFS、やってはいけないこと（force push・履歴の書き換え・人の未コミットの変更の破棄）。
+- `AGENTS.md` と `instructions.ts` に 1 段落。`search.ts` の語彙に「差分・履歴・退避・スタッシュ・保存点・プルリク・PR・Issue・リリース・LFS・ロック」を足す。
+- 評価セット（`tools/mcp-server/eval/*_tasks.json`）に git の依頼文を足す（「さっきの変更を見せて」→ git_diff、「この変更を PR にして」→ gh_pr_create など）。
