@@ -33,7 +33,7 @@ namespace
 // アセットをごみ箱へ送る（完全削除しない）。
 // アセットの参照元を調べる仕組みが弱い以上、「消す前に確認」だけでは足りず「消した後に戻せる」が要る。
 // 失敗時は false を返し、呼び出し側がログに出す。
-// ごみ箱へ送る処理は editor/RecycleBin.cpp（ツール窓と共通。ごみ箱に入らないときは OS が完全削除の警告を出す）。
+// ごみ箱へ送る処理は editor/RecycleBin.cpp（ツール窓と共通。ごみ箱に入らないときは完全削除せず失敗を返す）。
 
 void OpenInVSCode(const std::string& filePath)
 {
