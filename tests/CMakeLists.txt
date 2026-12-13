@@ -2590,6 +2590,13 @@ add_executable(LuaDefsDriftTests lua_defs_drift_test.cpp)
 target_compile_definitions(LuaDefsDriftTests PRIVATE
     DX12E_SCRIPT_ENGINE_CPP="${DX12E_SCRIPTING_SOURCES}"
     DX12E_LUA_DEFS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../tools/lua-defs")
+# 型定義の構文チェック（luaL_loadfile）には Lua が要る。見つからなければその検査だけ省く。
+find_package(Lua)
+if(LUA_FOUND)
+    target_compile_definitions(LuaDefsDriftTests PRIVATE DX12E_HAVE_LUA=1)
+    target_include_directories(LuaDefsDriftTests PRIVATE ${LUA_INCLUDE_DIR})
+    target_link_libraries(LuaDefsDriftTests PRIVATE ${LUA_LIBRARIES})
+endif()
 if(MSVC)
     target_compile_options(LuaDefsDriftTests PRIVATE ${DX12_COMPILE_OPTIONS} /utf-8)
     target_compile_definitions(LuaDefsDriftTests PRIVATE ${DX12_COMPILE_DEFS})

@@ -1491,10 +1491,13 @@ local EventBus = {}
 ---`engine.contact.enter` / `engine.contact.exit`（data.source / data.other にエンティティID）。
 ---UIButton は `onClickEvent` に設定した名前で release-inside 確定時に emit される
 ---（data.source にボタンのエンティティID。data は他キー無し）。
+---コンポーネントの中で呼ぶとそのコンポーネントの購読になり、エンティティの削除・リロード・Play 停止で自動解除される。
+---`opts.global = true` で所有者なし（Play 停止まで残る）。game.lua から呼んだものも所有者なし。
 ---@param name string イベント名
 ---@param fn fun(data: table) ハンドラ（data はテーブル。source/other キーあり得る）
+---@param opts? { global?: boolean } `{ global = true }` で所有者なし
 ---@return integer id `events:off(id)` に渡す購読ID（失敗時 0）
-function EventBus:on(name, fn) end
+function EventBus:on(name, fn, opts) end
 
 ---購読を個別解除（`on` が返した id）
 ---@param id integer
@@ -2096,6 +2099,12 @@ properties = nil
 ---@field transform Transform 自分の Transform
 ---@field enabled boolean この LuaScript が有効か
 ---@field [string] any properties で宣言した値・自分で持たせた状態
+
+---コンポーネントの任意コールバック `function OnDestroy(self) ... end`（定義すれば呼ばれる。グローバル関数の宣言ではない）。
+---コンポーネントが外れる直前に 1 回: エンティティの削除・リロード・.lua の差し替え・Play 停止。
+---self は旧インスタンス。UDP を閉じる・外部へ登録したものを外す用途。`events:on` / `time.after` / `time.every` /
+---`task.spawn` の解除は自動なので書かなくてよい。**アプリ（ゲーム）の終了では呼ばれない**。game.lua には無い。
+---@alias OnDestroyCallback fun(self: ScriptSelf)
 
 -- ============================================================
 -- fs: プロジェクトの中だけのファイル API（io / os / dofile / loadfile / require は使えない）

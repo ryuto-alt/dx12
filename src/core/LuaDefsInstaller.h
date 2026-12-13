@@ -42,6 +42,13 @@ std::string VsCodeExtensionsText();
 InstallResult InstallLuaDefs(const std::filesystem::path& projectRoot,
                              const std::filesystem::path& engineDefsDir);
 
+// 既存プロジェクトの型定義の自動更新（プロジェクトを開いたときに呼ぶ）。
+// <projectRoot>/.dx12/lua-defs/ が**既に在るときだけ**、engineDefsDir の型定義で更新する（中身が同じなら書かない）。
+// 無ければ何もしない（利用者が置いていないプロジェクトへ勝手に作らない）。.luarc.json / .vscode は作らない・触らない。
+// 戻り値: ok=true は「更新済み / 変更なし / 対象外（.dx12/lua-defs が無い）」。失敗時は error に理由。
+InstallResult RefreshLuaDefsIfPresent(const std::filesystem::path& projectRoot,
+                                      const std::filesystem::path& engineDefsDir);
+
 // エンジン側の tools/lua-defs の場所。見つからなければ空。
 // 順: エンジン同梱 assets の親/tools/lua-defs（配布=exe 隣、開発=ソースツリー）→ exe 隣/tools/lua-defs。
 std::filesystem::path FindEngineLuaDefsDir();

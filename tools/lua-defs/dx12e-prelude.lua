@@ -516,17 +516,24 @@ function uifx.heartbeat(e, s, dur) end
 -- (time.now/dt/setScale 等の C++ コアは dx12e.lua 側)
 -- ============================================================
 
----sec 秒後に fn を1回呼ぶ。スケール済み時間で進む(setScale(0) 中は止まる)。Play 開始でクリア。
----@param sec number
----@param fn fun()
----@return integer id time.cancel 用
-function time.after(sec, fn) end
+---@class TimerOpts
+---@field global? boolean true で所有者なしにする（コンポーネントが消えても Play 停止まで動き続ける）。既定 false
 
----sec 秒ごとに fn を繰り返し呼ぶ。
+---sec 秒後に fn を1回呼ぶ。スケール済み時間で進む(setScale(0) 中は止まる)。Play 開始でクリア。
+---コンポーネントの中で呼ぶとそのコンポーネントのものになり、エンティティの削除・リロード・Play 停止で解除される
+---（無効にしている間は進まない）。game.lua から呼んだものは所有者なし。
 ---@param sec number
 ---@param fn fun()
+---@param opts? TimerOpts `{ global = true }` で所有者なし
 ---@return integer id time.cancel 用
-function time.every(sec, fn) end
+function time.after(sec, fn, opts) end
+
+---sec 秒ごとに fn を繰り返し呼ぶ。所有者の扱いは time.after と同じ。
+---@param sec number
+---@param fn fun()
+---@param opts? TimerOpts `{ global = true }` で所有者なし
+---@return integer id time.cancel 用
+function time.every(sec, fn, opts) end
 
 ---after/every のタイマーを解除する。
 ---@param id integer
@@ -647,6 +654,14 @@ task = {}
 ---@param ... any fn へ渡す引数
 ---@return integer id cancel 用
 function task.spawn(fn, ...) end
+
+---task.spawn と同じだが所有者なし。コンポーネントが消えても Play 停止まで走り続ける
+---（コンポーネント内の task.spawn は、そのコンポーネントの削除・リロード・Play 停止で止まり、無効の間は進まない。
+---game.lua から spawn したものも所有者なし）。
+---@param fn fun(...)
+---@param ... any fn へ渡す引数
+---@return integer id cancel 用
+function task.spawnGlobal(fn, ...) end
 
 ---@param id integer
 function task.cancel(id) end

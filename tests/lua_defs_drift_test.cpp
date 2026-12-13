@@ -30,6 +30,14 @@
 
 #include "lua_binding_scan.h"
 
+#ifdef DX12E_HAVE_LUA
+extern "C"
+{
+#include <lua.h>
+#include <lauxlib.h>
+}
+#endif
+
 namespace
 {
 int g_failures = 0;
@@ -386,6 +394,26 @@ int main()
         std::printf("  NG  drift_allowlist.txt の `%s%s` はどの差にも当たらない（消す）\n",
                     a.pattern.c_str(), a.prefix ? "*" : "");
     }
+
+#ifdef DX12E_HAVE_LUA
+    // [4] 型定義ファイルが Lua として構文エラー無しで読めること（読み込むだけ。実行はしない）。
+    //     LuaLS は構文エラーのあるファイルを黙って部分的にしか解釈しないので、補完が欠けても気付きにくい。
+    std::printf("[4] 型定義の構文チェック\n");
+    for (const char* name : { "dx12e.lua", "dx12e-prelude.lua" })
+    {
+        ++g_checks;
+        lua_State* L = luaL_newstate();
+        const std::string path = defsDir + "/" + name;
+        if (luaL_loadfile(L, path.c_str()) != 0)
+        {
+            ++g_failures;
+            std::printf("  NG  %s は Lua として読めない: %s\n", name, lua_tostring(L, -1));
+        }
+        lua_close(L);
+    }
+#else
+    std::printf("[4] 型定義の構文チェックは Lua が無いビルドのため省略\n");
+#endif
 
     if (!unknownVars.empty())
     {

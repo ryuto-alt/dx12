@@ -28,6 +28,7 @@
 #include <thread>
 #include "scene/ScenePartition.h"   // PartsDirFor（分割シーンのセルファイルの場所）
 #include "project/LauncherLogic.h"
+#include "core/LuaDefsInstaller.h"   // RefreshLuaDefsIfPresent / FindEngineLuaDefsDir
 #include "project/GitOps.h"   // 新しいリポジトリの作成（InitRepositoryWithSceneMerge）
 #include "editor/WhatsNewScreen.h"   // 更新内容モーダルの描画
 
@@ -1105,6 +1106,14 @@ void Application::LoadProject(const ProjectInfo& info)
 
     // 1) パスをプロジェクト配下へ再ポイント（shaders はエンジン側を維持）
     PathResolver::SetProjectRoot(info.rootDir);
+
+    // Lua の型定義の自動更新: <project>/.dx12/lua-defs/ が既にあるときだけ、エンジン側の版へ揃える
+    // （無ければ作らない・.luarc.json / .vscode は触らない）。ランチャー経由 / 起動引数 / 切替のどれもここを通る。
+    // 失敗してもプロジェクトを開くのは止めない（ログ 1 行のみ）。
+    {
+        const auto lr = luadefs::RefreshLuaDefsIfPresent(launcher::PathFromUtf8(info.rootDir), luadefs::FindEngineLuaDefsDir());
+        if (!lr.ok) Logger::Warn("Lua の型定義を更新できませんでした: {}", lr.error);
+    }
 
     // プロジェクトの settings.json で描画オプションを上書き（A/B 計測用。既定 ON）。
     // ※ SetProjectRoot の後でないと PersistPath がエンジン側を指してしまう。

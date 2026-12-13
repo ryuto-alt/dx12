@@ -587,6 +587,12 @@ local id = time.every(1.0, spawnEnemy)      -- 毎秒スポーン
 time.cancel(id)
 ```
 
+> **所有者**: コンポーネントの中で呼んだ `time.after` / `time.every` / `task.spawn` / `events:on` は、そのコンポーネントのものになり、
+> エンティティの削除・リロード・`.lua` の差し替え・Play 停止で自動解除される（無効の間はタイマーとタスクが進まない）。
+> 消えても動かし続けたいときは `time.after(2, fn, { global = true })` / `events:on("x", fn, { global = true })` / `task.spawnGlobal(fn)`。
+> `game.lua` から呼んだものは所有者なし（Play 停止まで残る）。コンポーネントの任意コールバック `OnDestroy(self)` は外れる直前に 1 回呼ばれる（アプリ終了では呼ばれない）。
+> スクリプトのエラー位置は `components/Door.lua:12:` / `scripts/game.lua:7:` の形（旧 `[string "..."]` ではない）。
+
 #### time.video — 共有ビデオ時計（決定論タイムライン）
 ステージ全体に1本流れる"動画時間"。ギミックは `t = time.video.localTime(self)` を使って
 **動きを t の純関数**で書く（サイン往復・パス移動など）。対象ごとのオフセットを ± するだけで

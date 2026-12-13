@@ -61,6 +61,45 @@ bool WriteIfAbsent(const fs::path& p, const std::string& text, std::string& err)
 }
 } // namespace
 
+namespace
+{
+// 型定義 2 ファイルだけを dstDir へ揃える（.luarc.json 等は扱わない）。
+void CopyDefs(const fs::path& engineDefsDir, const fs::path& dstDir, InstallResult& r)
+{
+    for (const char* name : kDefsFiles)
+    {
+        std::string body;
+        if (!ReadAll(engineDefsDir / name, body))
+        {
+            r.error += std::string(name) + " を読めませんでした（エンジン側: " + engineDefsDir.string() + "）\n";
+            continue;
+        }
+        // 型定義はエンジンの更新に追従させたいので毎回上書きする（中身が同じなら書かない）。
+        std::string cur;
+        if (ReadAll(dstDir / name, cur) && cur == body) { ++r.defsCopied; continue; }
+        const auto wr = atomicfile::WriteFile(dstDir / name, body);
+        if (!wr) { r.error += std::string(name) + " を書けませんでした: " + wr.error + "\n"; continue; }
+        ++r.defsCopied;
+    }
+    r.ok = (r.defsCopied == static_cast<int>(sizeof(kDefsFiles) / sizeof(kDefsFiles[0])));
+}
+} // namespace
+
+InstallResult RefreshLuaDefsIfPresent(const fs::path& projectRoot, const fs::path& engineDefsDir)
+{
+    InstallResult r;
+    std::error_code ec;
+    const fs::path dstDir = projectRoot / ".dx12" / "lua-defs";
+    if (!fs::is_directory(dstDir, ec)) { r.ok = true; return r; }   // 置いていないプロジェクトは対象外
+    if (engineDefsDir.empty())
+    {
+        r.error = "エンジン側の Lua 型定義（tools/lua-defs）が見つかりません。";
+        return r;
+    }
+    CopyDefs(engineDefsDir, dstDir, r);
+    return r;
+}
+
 InstallResult InstallLuaDefs(const fs::path& projectRoot, const fs::path& engineDefsDir)
 {
     InstallResult r;

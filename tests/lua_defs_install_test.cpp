@@ -79,6 +79,33 @@ int main()
         CHECK(Slurp(proj / ".vscode" / "extensions.json") == "{ \"recommendations\": [\"x.y\"] }");
     }
 
+    // 自動更新: .dx12/lua-defs が在るときだけ更新。無ければ何も作らない。.luarc.json / .vscode は作らない
+    {
+        const fs::path withDefs = root / "refresh_with";
+        Put(withDefs / ".dx12" / "lua-defs" / "dx12e.lua", "-- old\n");
+        const auto r = luadefs::RefreshLuaDefsIfPresent(withDefs, eng);
+        CHECK(r.ok && r.error.empty());
+        CHECK(Slurp(withDefs / ".dx12" / "lua-defs" / "dx12e.lua") == "-- defs v2\n");
+        CHECK(Slurp(withDefs / ".dx12" / "lua-defs" / "dx12e-prelude.lua") == "-- prelude v2\n");
+        CHECK(!fs::exists(withDefs / ".luarc.json"));
+        CHECK(!fs::exists(withDefs / ".vscode"));
+        // 中身が同じなら書かない（更新時刻が変わらない）
+        const auto t0 = fs::last_write_time(withDefs / ".dx12" / "lua-defs" / "dx12e.lua");
+        const auto r2 = luadefs::RefreshLuaDefsIfPresent(withDefs, eng);
+        CHECK(r2.ok && fs::last_write_time(withDefs / ".dx12" / "lua-defs" / "dx12e.lua") == t0);
+
+        const fs::path without = root / "refresh_without";
+        fs::create_directories(without);
+        const auto r3 = luadefs::RefreshLuaDefsIfPresent(without, eng);
+        CHECK(r3.ok);
+        CHECK(!fs::exists(without / ".dx12"));
+        CHECK(!fs::exists(without / ".luarc.json"));
+
+        // 在るのにエンジン側が無い: 失敗として返す（呼び出し側はログ 1 行で続行）
+        const auto r4 = luadefs::RefreshLuaDefsIfPresent(withDefs, fs::path{});
+        CHECK(!r4.ok && !r4.error.empty());
+    }
+
     // エンジン側が見つからない / 欠けている: 失敗として返し、.luarc.json は作らない
     {
         const fs::path proj = root / "nodefs";
