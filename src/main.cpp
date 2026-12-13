@@ -9,6 +9,7 @@
 #include "core/SplashPreview.h"
 #include "core/Version.h"
 #include "core/vfs/Vfs.h"
+#include "core/LogLocation.h"
 #include "core/DpiScale.h"
 #include "gui/UiTestHarness.h"   // --ui-tests-skip（UI テストの除外指定）
 #include "gui/UiClock.h"         // --ui-deterministic（UI の時計を「フレーム番号 × 1/60」に固定）
@@ -851,6 +852,34 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                 throw std::runtime_error("game.pak not found or corrupt");
         }
 
+        // ログと crash の出力先を、書き込める固定の場所（%LOCALAPPDATA%\<ゲーム名>\logs）へ。CWD は起動の仕方で決まり
+        // （Program Files・読み取り専用など）書けないことがある。DX12E_LOG_DIR があればそれを優先（検証用）。
+        // Logger::Init（Application::Initialize の先頭）より前に決める。エディタは従来どおり CWD。
+        {
+            std::filesystem::path logDir;
+            wchar_t envDir[MAX_PATH * 2] = {};
+            const DWORD envN = GetEnvironmentVariableW(L"DX12E_LOG_DIR", envDir, static_cast<DWORD>(sizeof(envDir) / sizeof(envDir[0])));
+            if (envN > 0 && envN < sizeof(envDir) / sizeof(envDir[0]))
+                logDir = std::filesystem::path(std::wstring(envDir, envN));
+            else
+            {
+                dx12e::vfs::BootConfig bootForLog;
+                const std::string title = dx12e::vfs::ReadBootConfig(bootForLog) ? bootForLog.title : std::string();
+                const std::filesystem::path la = dx12e::loglocation::LocalAppData();
+                if (!la.empty()) logDir = dx12e::loglocation::GameLogDir(la, title);
+            }
+            if (!logDir.empty())
+            {
+                std::error_code logEc;
+                std::filesystem::create_directories(logDir, logEc);
+                if (!logEc || std::filesystem::is_directory(logDir, logEc))
+                {
+                    dx12e::loglocation::CurrentDirRef() = logDir;
+                    dx12e::CrashHandler::SetOutputDirectory(logDir.c_str());
+                }
+            }
+        }
+
         // W2-GR1: 起動画面。初回起動（ドライバのシェーダ変換が温まっていない）は 20 秒前後かかるので、重い初期化（Application）の
         // 【前】に出す。pak をマウントした直後 = 題名・色を読める最も早い時点。窓の生成までで戻り、描画は専用スレッドが続ける。
         //   ・--background（人の画面に窓を出さない検証用）と DX12E_NO_SPLASH=1 では出さない。
@@ -927,6 +956,7 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
         // 要求のため、更新直後の再起動を含め全ての起動で必ずチェックする（スプラッシュ画面が
         // チェック中もアニメし続けるので、数秒の同期待ちでも固まって見えない）。
         // ★--background / --virtual-input では自動更新を確認しない（更新ダイアログや MessageBox が前面に出るため）。
+        bool updaterStarted = false;
         if (demoUpdate && !buildMode && !bgOpt.Active() && !headless)
         {
             if (dx12e::Updater::RunDemo(demoUpdateFail) && !whatsNewForce)
@@ -937,10 +967,11 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                 whatsNewFrom  = rels.size() >= 2 ? rels[1].version : std::string();
             }
         }
-        else if (!buildMode && !bgOpt.Active() && !virtualInput && !headless && dx12e::Updater::RunStartupCheck())
+        else if (!buildMode && !bgOpt.Active() && !virtualInput && !headless)
         {
-            dx12e::SplashScreen::Close();   // 更新適用へ（更新バッチが上書き→再起動する）
-            return EXIT_SUCCESS;
+            // 更新確認は別スレッドで始める（遅い回線でエディタの初期化を止めない）。結果は Application::Initialize の後に案内する。
+            dx12e::Updater::StartBackgroundCheck();
+            updaterStarted = true;
         }
 #endif
 
@@ -1004,6 +1035,16 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
 #endif
         app.Initialize(hInstance, nCmdShow, gameMode, nullptr, buildMode);
 
+#ifndef DX12_GAME_RUNTIME
+        // 更新確認（別スレッド）が初期化の間に終わっていれば、ここで案内する。終わっていなければ、あとでトーストで知らせる
+        // （Application が Updater::TakeNotice を毎フレーム見る）。更新を始めたら本体は即終了（バッチが上書き→再起動する）。
+        if (updaterStarted && dx12e::Updater::PresentOfferIfReady())
+        {
+            app.Shutdown();
+            return EXIT_SUCCESS;
+        }
+#endif
+
         if (buildMode)
         {
             // ヘッドレスでゲームをビルドして終了
@@ -1031,7 +1072,7 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
         dx12e::SplashScreen::Close();   // 初期化中の例外でスプラッシュが残らないように
         // GUI アプリはコンソールが無いので、致命的エラーをファイルにも残す
         {
-            std::ofstream f("dx12_crash.log", std::ios::trunc);
+            std::ofstream f(dx12e::loglocation::Resolve("dx12_crash.log"), std::ios::trunc);
             if (f) f << "Fatal Error: " << e.what() << "\n";
         }
         // エラーメッセージは UTF-8（日本語含む）なので W 版で出す（A 版だと文字化けする）

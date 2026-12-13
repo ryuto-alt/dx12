@@ -15,6 +15,11 @@ public:
     // WinMain の先頭で1回呼ぶ(Logger より前でよい。ハンドラはログシステムに依存しない)。
     static void Install();
 
+    // dx12_crash.log / dx12_crash.dmp の出力先フォルダを固定する（既定は CWD）。配布ゲームは書き込める
+    // %LOCALAPPDATA%\<ゲーム名>\logs へ出す（core/LogLocation.h）。dir は作成済みであること（クラッシュ中はヒープも
+    // フォルダ作成も使えないので、ここで先に作っておく）。空 / nullptr で CWD に戻す。Install の前でも後でもよい。
+    static void SetOutputDirectory(const wchar_t* dir);
+
     // ★ワーカースレッドの先頭で呼ぶ。
     //   SetUnhandledExceptionFilter はプロセス全体に効くが、
     //   **SetThreadStackGuarantee はスレッドごと**。Install() はメインスレッドでしか

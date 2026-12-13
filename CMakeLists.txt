@@ -9,6 +9,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 option(DX12_BUILD_TESTS "Build unit tests" ON)
+# 実機検証用のフック（GPU の最低条件を満たさない GPU を装う、など）。既定 OFF ＝ 配布ビルドには 1 バイトも入らない。
+option(DX12E_TEST_HOOKS "検証用フックを有効化（テスト用ビルド専用）" OFF)
 # Tracy Profiler。既定 OFF ＝ 配布ビルドには 1 バイトも入らない。
 # 計測したいときだけ  cmake --preset windows-tracy  で別ディレクトリへ建てる。
 option(DX12_ENABLE_TRACY "Tracy Profiler を有効化（開発計測用。既定 OFF）" OFF)
@@ -413,6 +415,11 @@ target_compile_definitions(CoreApp PRIVATE ${_core_defs})
 # 本体の 2 つの exe は Application を持つ(テストは Core だけで足りる。足りないテストは Application を呼ぶライブラリ経由で CoreApp を引く)
 target_link_libraries(DX12Engine PRIVATE CoreApp)
 target_link_libraries(GameRuntime PRIVATE CoreApp)
+
+# VC++ ランタイム（CRT）を exe の隣へアプリローカル配置する（VC++ 再頒布パッケージの無い PC でも起動できるように）。
+# BuildGame（ApplicationBuild.cpp）は exe 隣の *.dll を全部ゲームへ写し、installer（.iss の *.dll / build.ps1 の zip）も拾うので、ここで置けば全部へ入る。
+include(${CMAKE_SOURCE_DIR}/cmake/UnoVcRedist.cmake)
+uno_bundle_vc_crt(DX12Engine GameRuntime)
 
 # ビルド / リンクの高速化設定(テスト exe のデバッグ情報、UnoAllNoGameRuntime)。他のターゲットを足す記述より後に置くこと。
 include(${CMAKE_SOURCE_DIR}/cmake/UnoDevBuild.cmake)

@@ -2326,8 +2326,12 @@ void T_BuildGame(ImGuiTestContext* ctx)
             si.dwFlags     = STARTF_USESHOWWINDOW;
             si.wShowWindow = SW_SHOWMINNOACTIVE;
             PROCESS_INFORMATION pi{};
-            if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
-                                0, nullptr, cwd.c_str(), &si, &pi))
+            // 配布ゲームのログ・crash は既定で %LOCALAPPDATA%\<ゲーム名>\logs へ出る。ここでは buildDir へ出させて、下で crash の有無を見る。
+            SetEnvironmentVariableW(L"DX12E_LOG_DIR", cwd.c_str());
+            const BOOL created = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
+                                                0, nullptr, cwd.c_str(), &si, &pi);
+            SetEnvironmentVariableW(L"DX12E_LOG_DIR", nullptr);
+            if (!created)
             {
                 IM_ERRORF("ビルドしたゲームを起動できません（CreateProcess 失敗 %lu）", GetLastError());
             }

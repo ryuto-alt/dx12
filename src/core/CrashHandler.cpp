@@ -7,6 +7,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <exception>
 
 #pragma comment(lib, "dbghelp.lib")
@@ -27,6 +28,13 @@ constexpr int  kCrumbLen   = 192;
 char           g_crumbs[kCrumbCount][kCrumbLen] = {};
 volatile LONG  g_crumbSeq = 0;            // 累計書き込み数(次に書くスロット = seq % kCrumbCount)
 ULONGLONG      g_startTick = GetTickCount64();
+
+// 出力先（SetOutputDirectory が事前に組む。クラッシュ中は組み立てない）。空なら従来どおり CWD 相対。
+constexpr size_t kPathCap = 1024;
+wchar_t        g_logPathW[kPathCap] = {};   // <dir>\dx12_crash.log
+wchar_t        g_dmpPathW[kPathCap] = {};   // <dir>\dx12_crash.dmp
+char           g_dmpNameForLog[kPathCap] = "dx12_crash.dmp";   // レポートに書く名前（UTF-8）
+char           g_engineLogNameForLog[kPathCap] = "dx12_engine.log";
 
 const char* ExceptionName(DWORD code)
 {
@@ -142,7 +150,7 @@ void WriteBreadcrumbs(FILE* out)
 
 void WriteMiniDump(EXCEPTION_POINTERS* ep)
 {
-    HANDLE file = CreateFileA("dx12_crash.dmp", GENERIC_WRITE, 0, nullptr,
+    HANDLE file = CreateFileW(g_dmpPathW[0] ? g_dmpPathW : L"dx12_crash.dmp", GENERIC_WRITE, 0, nullptr,
                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE)
         return;
@@ -169,7 +177,7 @@ LONG WINAPI OnUnhandledException(EXCEPTION_POINTERS* ep)
     WriteMiniDump(ep);
 
     FILE* out = nullptr;
-    if (fopen_s(&out, "dx12_crash.log", "w") == 0 && out)
+    if (_wfopen_s(&out, g_logPathW[0] ? g_logPathW : L"dx12_crash.log", L"w") == 0 && out)
     {
         SYSTEMTIME st;
         GetLocalTime(&st);
@@ -204,8 +212,8 @@ LONG WINAPI OnUnhandledException(EXCEPTION_POINTERS* ep)
         if (ep && ep->ContextRecord)
             WriteStackTrace(out, ep->ContextRecord);
 
-        std::fprintf(out, "\nミニダンプ: dx12_crash.dmp (Visual Studio で開くと該当行へ飛べる)\n");
-        std::fprintf(out, "直前の実行ログ: dx12_engine.log\n");
+        std::fprintf(out, "\nミニダンプ: %s (Visual Studio で開くと該当行へ飛べる)\n", g_dmpNameForLog);
+        std::fprintf(out, "直前の実行ログ: %s\n", g_engineLogNameForLog);
         std::fclose(out);
     }
 
@@ -227,6 +235,34 @@ void ReportHereAndDie()
 }
 
 } // namespace
+
+void CrashHandler::SetOutputDirectory(const wchar_t* dir)
+{
+    g_logPathW[0] = L'\0';
+    g_dmpPathW[0] = L'\0';
+    std::snprintf(g_dmpNameForLog, kPathCap, "dx12_crash.dmp");
+    std::snprintf(g_engineLogNameForLog, kPathCap, "dx12_engine.log");
+    if (dir == nullptr || dir[0] == L'\0')
+        return;
+
+    wchar_t base[kPathCap] = {};
+    size_t n = std::wcslen(dir);
+    if (n + 32 >= kPathCap)
+        return;   // 長すぎる（来ない想定）。CWD のまま
+    std::wmemcpy(base, dir, n);
+    while (n > 0 && (base[n - 1] == L'\\' || base[n - 1] == L'/')) base[--n] = L'\0';
+
+    std::swprintf(g_logPathW, kPathCap, L"%ls\\dx12_crash.log", base);
+    std::swprintf(g_dmpPathW, kPathCap, L"%ls\\dx12_crash.dmp", base);
+
+    // レポート内の案内（UTF-8）
+    char u8[kPathCap] = {};
+    if (WideCharToMultiByte(CP_UTF8, 0, base, -1, u8, static_cast<int>(sizeof(u8)) - 32, nullptr, nullptr) > 0)
+    {
+        std::snprintf(g_dmpNameForLog, kPathCap, "%s\\dx12_crash.dmp", u8);
+        std::snprintf(g_engineLogNameForLog, kPathCap, "%s\\dx12_engine.log", u8);
+    }
+}
 
 void CrashHandler::Breadcrumb(const char* text)
 {

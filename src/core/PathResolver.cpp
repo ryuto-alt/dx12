@@ -23,6 +23,7 @@ std::string Utf8Generic(const fs::path& p)
 
 bool         PathResolver::s_initialized = false;
 std::string  PathResolver::s_assets;
+std::string  PathResolver::s_engineAssets;
 std::wstring PathResolver::s_shaderW;
 std::wstring PathResolver::s_shaderSrcW;
 std::string  PathResolver::s_scripts;
@@ -57,6 +58,15 @@ void PathResolver::Initialize(bool gameMode)
         s_base    = Utf8Generic(fs::path(ASSETS_DIR).parent_path().parent_path()) + "/";
     }
 
+    s_engineAssets = s_assets;   // プロジェクトを開く前の assets = エンジン同梱の assets（SetProjectRoot は s_assets だけを動かす）
+    // 開発ツリーでは exe 隣の assets/ が editor/ だけ（engine/ が無い）ことがある。そのときはソースの assets（ASSETS_DIR）を使う。
+    // 配布（インストール先）は assets/ 全体を同梱するので exe 隣に engine/ があり、ここには入らない。
+    if (!gameMode)
+    {
+        std::error_code ecEng;
+        if (!fs::exists(fs::path(s_assets) / "engine", ecEng) && fs::exists(fs::path(ASSETS_DIR) / "engine", ecEng))
+            s_engineAssets = ASSETS_DIR;
+    }
     s_initialized = true;
 }
 
@@ -101,6 +111,7 @@ void PathResolver::SetProjectRoot(const std::string& rootDir)
 }
 
 const std::string&  PathResolver::AssetsDir()        { return s_assets;     }
+const std::string&  PathResolver::EngineAssetsDir()  { return s_engineAssets; }
 const std::wstring& PathResolver::ShaderDirW()       { return s_shaderW;    }
 const std::string&  PathResolver::ScriptsDir()       { return s_scripts;    }
 const std::string&  PathResolver::BaseDir()          { return s_base;       }

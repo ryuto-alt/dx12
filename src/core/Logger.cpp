@@ -1,6 +1,7 @@
 #include "Logger.h"
 #include "core/CrashReport.h"
 #include "core/ErrorLog.h"
+#include "core/LogLocation.h"
 
 #include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/sinks/base_sink.h>
@@ -9,6 +10,7 @@
 #include <ctime>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <vector>
 
@@ -53,6 +55,26 @@ protected:
     }
     void flush_() override {}
 };
+
+// ログファイルを fs::path（wide）で開く sink。spdlog の basic_file_sink は narrow(ANSI) のファイル名しか取れず、
+// ANSI コードページで表せない文字（韓国語の題名など）を含むフォルダだと開けない。ここは wide で開く。
+// 既存の basic_file_sink と同じく、開くときに内容を捨てる（上書き）。
+class WidePathFileSink : public spdlog::sinks::base_sink<std::mutex>
+{
+public:
+    explicit WidePathFileSink(const std::filesystem::path& path) : m_out(path, std::ios::binary | std::ios::trunc) {}
+    bool IsOpen() const { return m_out.is_open(); }
+protected:
+    void sink_it_(const spdlog::details::log_msg& msg) override
+    {
+        spdlog::memory_buf_t formatted;
+        formatter_->format(msg, formatted);
+        m_out.write(formatted.data(), static_cast<std::streamsize>(formatted.size()));
+    }
+    void flush_() override { m_out.flush(); }
+private:
+    std::ofstream m_out;
+};
 } // namespace
 
 std::shared_ptr<spdlog::logger> Logger::s_logger = nullptr;
@@ -62,7 +84,8 @@ void Logger::Init()
     // ★前回クラッシュしていたら、dx12_engine.log を truncate する前に報告として保管する（M9）。
     //   （クラッシュ経路には手を入れず、次回起動時に拾う方式。crash_report / doctor が読む）
     std::string crashId;
-    try { CrashReport::CaptureIfPresent(std::filesystem::current_path(), CrashReport::DefaultRoot(), &crashId); }
+    const std::filesystem::path& logDir = loglocation::CurrentDir();   // 空 = CWD（エディタ）。配布ゲームは %LOCALAPPDATA%\<ゲーム名>\logs
+    try { CrashReport::CaptureIfPresent(logDir.empty() ? std::filesystem::current_path() : logDir, CrashReport::DefaultRoot(), &crashId); }
     catch (...) {}
 
     std::vector<spdlog::sink_ptr> sinks;
@@ -70,7 +93,8 @@ void Logger::Init()
     // GUI アプリはコンソールが無いので、ログをファイルにも残す（CWD 直下に上書き作成）。
     // 例: build/release から起動すると build/release/dx12_engine.log に出る。
     try {
-        sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>("dx12_engine.log", true));
+        auto fileSink = std::make_shared<WidePathFileSink>(loglocation::Resolve("dx12_engine.log"));
+        if (fileSink->IsOpen()) sinks.push_back(fileSink);   // 開けなければコンソールのみで続行
     } catch (...) { /* ファイルを開けなくてもコンソールのみで続行 */ }
 
     // エディタのコンソールパネル / log_read 用（インメモリ・直近 kBufCap 件）

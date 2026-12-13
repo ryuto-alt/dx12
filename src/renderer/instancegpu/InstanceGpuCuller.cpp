@@ -8,6 +8,7 @@
 #include <initializer_list>
 #include <iterator>
 
+#include "core/vfs/Vfs.h"
 #include "graphics/BarrierBatch.h"
 #include "graphics/DeferredRelease.h"
 
@@ -33,6 +34,11 @@ constexpr u32 kCbRing  = 8192u * kCbBlock;    // フレームあたり 8192 ビ�
 
 std::vector<u8> ReadFileBytes(const std::wstring& path)
 {
+    // 配布ゲームでは .cso は pak の中。vfs を先に試す（ディスクモードでも同じパスで読める）。
+    {
+        std::vector<u8> v = vfs::ReadAssetAbs(path);
+        if (!v.empty()) return v;
+    }
     std::ifstream f(path, std::ios::binary);
     if (!f) return {};
     return std::vector<u8>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());

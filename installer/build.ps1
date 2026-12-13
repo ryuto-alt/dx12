@@ -60,6 +60,16 @@ if (-not (Test-Path (Join-Path $srcDir "DX12Engine.exe"))) {
   Write-Error "build\release\DX12Engine.exe が無い。先に build_release.bat を実行してください。"
 }
 
+# --- VC++ ランタイム（アプリローカル配置）の確認 ---
+# exe と DLL は MSVCP140 / VCRUNTIME140 に動的リンクする。VC++ 再頒布パッケージの無い PC でも起動できるよう、
+# cmake/UnoVcRedist.cmake が VC\Redist\MSVC\<版>\x64\Microsoft.VC14x.CRT の DLL を exe の隣へ置く。
+# zip（exe + dll）も .iss（*.dll）もそれを拾うので、ここでは「置かれているか」だけを確かめる（無ければ起動できない配布物になるので止める）。
+foreach ($crt in "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll") {
+  if (-not (Test-Path (Join-Path $srcDir $crt))) {
+    Write-Error "$crt が $srcDir に無い。VC++ ランタイムが同梱されていない配布物になります。vcvars64.bat を通した環境で cmake を configure し直してください（cmake/UnoVcRedist.cmake）。"
+  }
+}
+
 # --- 再コンパイル漏れ(stale obj)検査 ---
 # v1.4.2 と v1.4.4 の 2 度、「ヘッダー変更後に一部 .obj だけ ninja が再コンパイルを
 # 取りこぼした混成 exe」を配布する事故が起きた(構造体レイアウト不一致で即クラッシュ)。
@@ -255,10 +265,31 @@ if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -CompressionLevel Optimal
 Remove-Item -Recurse -Force $stage
 
+# --- SHA-256（リリースに添付する。自動更新が展開の前に照合する）---
+# 形式は sha256sum と同じ「<小文字 16 進 64 桁>  <ファイル名>」。<配布物名>.sha256 と、まとめた SHA256SUMS を作る。
+# 自動更新（Updater.cpp）は <zip名>.sha256 → SHA256SUMS の順に探す。無いリリースは警告して続けるが、将来は必須にできる。
+$sha256Files = @()
+$sha256Targets = @($zip)
+$setupExe = Join-Path $outDir "DX12Engine-Setup-v$version.exe"
+if (Test-Path $setupExe) { $sha256Targets += $setupExe }
+$sumLines = @()
+foreach ($t in $sha256Targets) {
+  $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $t).Hash.ToLowerInvariant()
+  $line = "$hash  $(Split-Path -Leaf $t)"
+  [IO.File]::WriteAllText("$t.sha256", "$line`n", (New-Object System.Text.UTF8Encoding $false))
+  $sha256Files += "$t.sha256"
+  $sumLines += $line
+}
+$sumsFile = Join-Path $outDir "SHA256SUMS"
+[IO.File]::WriteAllText($sumsFile, (($sumLines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
+$sha256Files += $sumsFile
+
 Write-Host ""
 Write-Host "=== 完了 ===" -ForegroundColor Green
 Write-Host "  zip: $zip"
-Write-Host "  リリース公開: gh release create v$version -R ryuto-alt/dx12 --target <branch> `"$zip`""
+foreach ($s in $sha256Files) { Write-Host "  sha256: $s" }
+Write-Host "  リリース公開: gh release create v$version -R ryuto-alt/dx12 --target <branch> `"$zip`" `"$zip.sha256`" `"$sumsFile`""
+Write-Host "  ※ <zip名>.sha256 も必ず添付すること（自動更新が展開の前に照合する。無いと警告つきで続行になる）。"
 Write-Host "  ※ MCP サーバは同梱しない。エディタのボタン(または --install-mcp)が dx12-mcp から取得して登録する。"
 Write-Host "  ※ zip はこのファイル名のままアップロードすること（#別名 で rename しない）。"
 Write-Host "     Updater.cpp が api.github.com 不要の直リンク "

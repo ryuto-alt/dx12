@@ -6,6 +6,7 @@
 
 #include "core/Assert.h"
 #include "core/Logger.h"
+#include "core/vfs/Vfs.h"
 #include "graphics/CommandList.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/GraphicsDevice.h"
@@ -201,7 +202,7 @@ bool WaterRenderer::Impl::BuildPsos()
 {
     auto vs = ShaderCompiler::LoadFromFile(d.shaderDir + L"WaterSurface_VS.cso");
     // FU-E-25: shadingRevision=2 のときは *V2_PS.cso を選ぶ。無ければ警告して V1 へ縮退（ApplicationPipeline.cpp の FwdPsNameRev と同じ流儀）。
-    const auto exists = [this](const std::wstring& n) { return shadingpick::CsoFileExists(d.shaderDir + n); };
+    const auto exists = [this](const std::wstring& n) { return vfs::ExistsAbs(d.shaderDir + n) || shadingpick::CsoFileExists(d.shaderDir + n); };   // 配布ゲームでは .cso は pak の中
     const auto pickSurf = shadingpick::PickPs(v2, physical, L"WaterSurface_PS.cso", L"WaterSurfacePhys_PS.cso", L"WaterSurfaceV2_PS.cso", L"WaterSurfacePhysV2_PS.cso", exists);
     const auto pickUnder = shadingpick::PickPs(v2, physical, L"WaterUnder_PS.cso", L"WaterUnderPhys_PS.cso", L"WaterUnderV2_PS.cso", L"WaterUnderPhysV2_PS.cso", exists);
     if (pickSurf.fellBack || pickUnder.fellBack)

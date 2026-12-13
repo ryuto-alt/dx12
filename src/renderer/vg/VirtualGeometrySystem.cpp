@@ -339,7 +339,7 @@ bool VirtualGeometrySystem::CreatePipelines(std::string* err)
 // resolve の PS を読む（m_shadingV2Requested に従う。V2 が無ければ V1 へ縮退）。失敗 = V1 も読めない。
 bool VirtualGeometrySystem::LoadResolvePs()
 {
-    const auto exists = [this](const std::wstring& n) { return shadingpick::CsoFileExists(m_desc.shaderDir + n); };
+    const auto exists = [this](const std::wstring& n) { return vfs::ExistsAbs(m_desc.shaderDir + n) || shadingpick::CsoFileExists(m_desc.shaderDir + n); };   // 配布ゲームでは .cso は pak の中
     const auto pk = shadingpick::PickPs(m_shadingV2Requested, false, L"VgResolve_PS.cso", L"VgResolve_PS.cso", L"VgResolveV2_PS.cso", L"VgResolveV2_PS.cso", exists);
     if (pk.fellBack)
         Logger::Warn("VG: VgResolveV2_PS.cso が無い: shadingRevision=2 を使えないので V1 のシェーダで描画します（ビルドし直してください）");

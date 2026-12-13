@@ -7,10 +7,17 @@
 #include "core/ReleaseNotes.h"
 #include "core/PathResolver.h"
 #include "core/SplashScreen.h"
+#include "core/UpdateApply.h"
+#include "core/UpdateIntegrity.h"
 
 #include <windows.h>
 #include <winhttp.h>
+#include <bcrypt.h>
 
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <deque>
 #include <string>
 #include <vector>
 #include <fstream>
@@ -26,8 +33,10 @@
 
 // MSVC のみ運用（VS2022）。WinHTTP を自動リンク（CMake 変更不要）。進捗の窓は core/UpdateWindow（Direct2D）。
 #pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "bcrypt.lib")
 
 namespace fs = std::filesystem;
+namespace uig = dx12e::updateintegrity;   // 純ロジック（robocopy 終了コード・sha256・Content-Length など）
 
 namespace dx12e
 {
@@ -37,19 +46,27 @@ namespace
 // RunStartupCheck は Logger::Init（Application::Initialize）より前に走るため、その間の Logger 呼び出しは捨てられていた。
 // ここへ溜めておき、Logger 起動後に Updater::FlushPendingLog() で書き出す（以後は直接書く）。
 // ★トークン・個人情報は書かない（版・タグ・HTTP の状態コード / WinHTTP エラー番号のみ）。
+// ★更新確認は別スレッドでも動く（Updater::StartBackgroundCheck）。ログの保留はミューテックスで守る。
+//   状態は終了時に破棄されない（new して放置）。バックグラウンドが終了処理と競合しないように。
 struct PendingLog { int level; std::string msg; };
-std::vector<PendingLog>& PendingLogs() { static std::vector<PendingLog> v; return v; }
-bool g_loggerReady = false;
-std::string g_netDiag;   // 直近のネットワーク失敗の要約（"fetch: http_status=403" 等）
+std::vector<PendingLog>& PendingLogs() { static auto* v = new std::vector<PendingLog>(); return *v; }
+std::mutex& LogMutex() { static auto* m = new std::mutex(); return *m; }
+std::atomic<bool> g_loggerReady{ false };
+std::atomic<bool> g_stopping{ false };   // Updater::Shutdown が立てる。以後はログを出さず、通信も途中で止める
+thread_local std::string g_netDiag;   // 直近のネットワーク失敗の要約（"fetch: http_status=403" 等）。スレッドごと
 
 void ULogImpl(int level, const std::string& msg)
 {
-    if (g_loggerReady)
+    if (g_stopping.load()) return;   // 終了処理中は Logger が閉じられているかもしれない
     {
-        if (level >= 3) Logger::Warn("{}", msg); else Logger::Info("{}", msg);
-        return;
+        std::lock_guard<std::mutex> lk(LogMutex());
+        if (!g_loggerReady.load())
+        {
+            PendingLogs().push_back({ level, msg });
+            return;
+        }
     }
-    PendingLogs().push_back({ level, msg });
+    if (level >= 3) Logger::Warn("{}", msg); else Logger::Info("{}", msg);
 }
 template<typename... Args>
 void ULogInfo(spdlog::format_string_t<Args...> fmt, Args&&... args)
@@ -229,9 +246,17 @@ bool UrlExists(const std::wstring& url)
 
 // HTTPS GET（リダイレクト追従）。outFile 指定時はファイルへ、未指定時は outBytes へ。status 200 のみ成功。
 // progress 指定時は受信バイト数/総バイト数を逐次コールバック（ダウンロードメーター用）。
+// outReceived / outContentLength: 受信した総バイト数 / サーバーが案内した Content-Length（無ければ 0）。整合性の照合に使う。
 bool HttpsFetch(const std::wstring& url, std::vector<char>* outBytes, const std::wstring* outFile,
-                const std::function<void(uint64_t, uint64_t)>* progress = nullptr)
+                const std::function<void(uint64_t, uint64_t)>* progress = nullptr,
+                uint64_t* outReceived = nullptr, uint64_t* outContentLength = nullptr,
+                int* outStatus = nullptr, uint64_t maxBytes = 0)
 {
+    // outStatus: HTTP の状態コード（応答が来なかったときは 0、maxBytes を超えて中止したときは -1）。404 と通信失敗を区別するために使う。
+    // maxBytes: 0 以外なら、これを超える応答は中止する（sha256 の本文など小さいもの用）。
+    if (outReceived) *outReceived = 0;
+    if (outContentLength) *outContentLength = 0;
+    if (outStatus) *outStatus = 0;
     URL_COMPONENTS uc{};
     uc.dwStructSize = sizeof(uc);
     wchar_t host[256] = {};
@@ -273,6 +298,7 @@ bool HttpsFetch(const std::wstring& url, std::vector<char>* outBytes, const std:
                 WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                     WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX);
                 if (status != 200) g_netDiag = "fetch: http_status=" + std::to_string(status);
+                if (outStatus) *outStatus = static_cast<int>(status);
             }
 
             if (ok && status == 200)
@@ -287,15 +313,17 @@ bool HttpsFetch(const std::wstring& url, std::vector<char>* outBytes, const std:
                 if (fileOk)
                 {
                     // 総バイト数（Content-Length）。チャンク転送等で不明なら 0。
+                    // ★64 ビットで受ける（NUMBER フラグは DWORD = 4GB で切れる）。文字列で取って自分で読む。
                     uint64_t total = 0;
                     {
-                        DWORD cl = 0, clSz = sizeof(cl);
-                        if (WinHttpQueryHeaders(hReq,
-                                WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
-                                WINHTTP_HEADER_NAME_BY_INDEX, &cl, &clSz, WINHTTP_NO_HEADER_INDEX))
-                            total = cl;
+                        wchar_t clBuf[32] = {};
+                        DWORD clSz = sizeof(clBuf);
+                        if (WinHttpQueryHeaders(hReq, WINHTTP_QUERY_CONTENT_LENGTH,
+                                WINHTTP_HEADER_NAME_BY_INDEX, clBuf, &clSz, WINHTTP_NO_HEADER_INDEX))
+                            total = _wcstoui64(clBuf, nullptr, 10);
                     }
                     uint64_t done = 0;
+                    if (outContentLength) *outContentLength = total;
                     if (progress && *progress) (*progress)(0, total);
 
                     good = true;
@@ -308,11 +336,15 @@ bool HttpsFetch(const std::wstring& url, std::vector<char>* outBytes, const std:
                         DWORD read = 0;
                         if (!WinHttpReadData(hReq, buf.data(), avail, &read)) { good = false; break; }
                         if (read == 0) break;
+                        if (g_stopping.load()) { good = false; break; }   // 終了中: 速やかに止める
+                        if (maxBytes != 0 && done + read > maxBytes) { good = false; if (outStatus) *outStatus = -1; break; }
                         if (outFile) fout.write(buf.data(), (std::streamsize)read);
                         else         outBytes->insert(outBytes->end(), buf.data(), buf.data() + read);
                         done += read;
+                        if (outReceived) *outReceived = done;
                         if (progress && *progress) (*progress)(done, total);
                     }
+                    if (outFile) fout.close();   // ここで確定させる（直後の SHA-256 計算・展開が読めるように）
                 }
             }
             WinHttpCloseHandle(hReq);
@@ -472,52 +504,130 @@ void WriteLastUpdateTag(const std::string& tag)
     if (f) f << tag;
 }
 
-// 本体終了を待って新ファイルを上書きし再起動する更新バッチを生成・起動する。
-bool LaunchUpdaterBatch(const fs::path& srcDir, const fs::path& installDir, const fs::path& tmpRoot)
+// 更新の結果ファイル（バッチが書き、次回起動時に読む）。last_update.txt と同じフォルダ。
+fs::path UpdateResultPath()
 {
-    wchar_t tmpW[MAX_PATH] = {};
-    GetTempPathW(MAX_PATH, tmpW);
-    fs::path bat = fs::path(tmpW) / "dx12_apply_update.bat";
+    fs::path p = UpdateStatePath();
+    return p.empty() ? fs::path() : p.parent_path() / "update_result.txt";
+}
 
+// SHA-256（小文字 16 進 64 桁）。失敗したら空。
+std::string Sha256OfFile(const fs::path& path)
+{
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return {};
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    BCRYPT_HASH_HANDLE h = nullptr;
+    std::string out;
+    if (BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0)) &&
+        BCRYPT_SUCCESS(BCryptCreateHash(alg, &h, nullptr, 0, nullptr, 0, 0)))
+    {
+        std::vector<char> buf(1 << 20);
+        bool ok = true;
+        while (f)
+        {
+            f.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+            const std::streamsize n = f.gcount();
+            if (n <= 0) break;
+            if (!BCRYPT_SUCCESS(BCryptHashData(h, reinterpret_cast<PUCHAR>(buf.data()), static_cast<ULONG>(n), 0))) { ok = false; break; }
+        }
+        UCHAR digest[32] = {};
+        if (ok && BCRYPT_SUCCESS(BCryptFinishHash(h, digest, sizeof(digest), 0)))
+        {
+            static const char* hex = "0123456789abcdef";
+            for (UCHAR b : digest) { out += hex[b >> 4]; out += hex[b & 15]; }
+        }
+    }
+    if (h) BCryptDestroyHash(h);
+    if (alg) BCryptCloseAlgorithmProvider(alg, 0);
+    return out;
+}
+
+// リリースに添付された <zip名>.sha256 または SHA256SUMS から、zip の期待値を取る。無ければ空（古いリリースには無い）。
+// ★「無い」と「取れなかった」を区別する: 404 だけが「添付されていない」（NotProvided）。通信の失敗・404 以外のエラー・
+//   大きすぎる応答は、検証情報が本当に無いのか分からないので、呼び出し側が更新を中止する（照合の素通りを許さない）。
+// ★この照合は破損の検知であって、真正性の保証ではない（UpdateIntegrity.h / docs/UPDATE_INTEGRITY.md）。
+uig::ShaLookup FetchExpectedSha256(const std::string& zipUrl)
+{
+    const size_t slash = zipUrl.find_last_of('/');
+    if (slash == std::string::npos) return {};
+    const std::string dir = zipUrl.substr(0, slash + 1);
+    const std::string name = zipUrl.substr(slash + 1);
+    std::vector<uig::ShaAttempt> attempts;
+    for (const std::string& candidate : { zipUrl + ".sha256", dir + "SHA256SUMS" })
+    {
+        std::vector<char> body;
+        int status = 0;
+        const bool ok = HttpsFetch(Widen(candidate), &body, nullptr, nullptr, nullptr, nullptr, &status, 65536);
+        uig::ShaAttempt a;
+        if (ok && status == 200) { a.outcome = uig::FetchOutcome::Ok; a.body.assign(body.begin(), body.end()); }
+        else if (status == 404) a.outcome = uig::FetchOutcome::NotFound;
+        else if (status == -1)  a.outcome = uig::FetchOutcome::TooLarge;
+        else                    a.outcome = uig::FetchOutcome::Failed;
+        ULogInfo("Updater: sha256 candidate {} → status={} outcome={}", candidate, status, static_cast<int>(a.outcome));
+        attempts.push_back(std::move(a));
+        if (attempts.back().outcome != uig::FetchOutcome::NotFound && attempts.back().outcome != uig::FetchOutcome::Ok) break;
+        if (attempts.back().outcome == uig::FetchOutcome::Ok && !uig::ParseSha256Text(attempts.back().body, name).empty()) break;
+    }
+    return uig::ResolveSha256(attempts, name);
+}
+
+bool RequireSha256()
+{
+    // 将来は true にして sha256 を必須にできる（既存のリリース v3.0.1 などには sha256 が無いので、今は警告して続ける）。
+    constexpr bool kRequireSha256 = false;
+    wchar_t buf[8] = {};
+    if (GetEnvironmentVariableW(L"DX12E_UPDATE_REQUIRE_SHA256", buf, 8) > 0 && buf[0] == L'1') return true;
+    return kRequireSha256;
+}
+
+// 本体終了を待って新ファイルを上書きし再起動する更新バッチを生成・起動する。
+//   上書きの前に、置き換わる旧ファイルを <install>\.update_backup\<旧版>\ へ退避してある（失敗したらここで中止）。
+//   robocopy が 8 以上で終われば、バッチが退避から戻して update_result.txt に rolled_back を書く。
+bool LaunchUpdaterBatch(const fs::path& srcDir, const fs::path& installDir, const fs::path& tmpRoot,
+                        const std::string& tag, std::string& err)
+{
     const DWORD pid = GetCurrentProcessId();
 
-    const std::string exePath = (installDir / "DX12Engine.exe").string();
+    updateapply::Plan plan = updateapply::MakePlan(srcDir, installDir);
+    ULogInfo("Updater: plan: new={} replaced={} added={} obsolete={} (old manifest: {})",
+             plan.newFiles.size(), plan.replaced.size(), plan.added.size(), plan.obsolete.size(),
+             plan.hadOldManifest ? "yes" : "no — 新版で消えたファイルの削除は今回は行いません");
 
-    std::ofstream b(bat, std::ios::trunc);
-    if (!b.is_open()) return false;
-    b << "@echo off\r\n";
-    b << "setlocal enabledelayedexpansion\r\n";
-    // 本体プロセスの終了を待つ。万一 PID が消えなくても無限待ちにならないよう上限を設ける
-    // （上限到達でも robocopy /R で上書きを試みる）。"すぐ再起動" のため待ちは短い間隔でポーリング。
-    b << "set tries=0\r\n";
-    b << ":wait\r\n";
-    b << "tasklist /FI \"PID eq " << pid << "\" 2>nul | findstr /I /C:\"" << pid << "\" >nul || goto apply\r\n";
-    b << "set /a tries+=1\r\n";
-    b << "if !tries! geq 50 goto apply\r\n";
-    b << "ping -n 2 127.0.0.1 >nul\r\n";
-    b << "goto wait\r\n";
-    b << ":apply\r\n";
-    b << "set copytries=0\r\n";
-    b << ":copy\r\n";
-    // /E=サブフォルダ込み /IS,/IT=既存/変更も上書き（ミラーはしない＝余分なファイルは消さない）
-    // /R:20 /W:1=直後はまだ旧 exe がファイルロック解放中のことがあるため粘り強く再試行する。
-    b << "robocopy \"" << srcDir.string() << "\" \"" << installDir.string()
-      << "\" /E /IS /IT /R:20 /W:1 /NFL /NDL /NJH /NJS /NP >nul\r\n";
-    // robocopy の終了コードは 0-7 が成功系、8 以上はコピー失敗を含む（MSDNの仕様）。
-    b << "if !errorlevel! LSS 8 goto copydone\r\n";
-    b << "set /a copytries+=1\r\n";
-    b << "if !copytries! geq 2 goto copydone\r\n";
-    b << "ping -n 3 127.0.0.1 >nul\r\n";
-    b << "goto copy\r\n";
-    b << ":copydone\r\n";
-    // 起動時の更新チェックは常に毎回走る（コピーの成否に関わらずフラグ無しで起動）ので、
-    // ここでコピーが失敗していても次回起動時に必ず再度プロンプトが出て再試行できる。
-    b << "start \"\" \"" << exePath << "\"\r\n";
-    b << "rmdir /S /Q \"" << tmpRoot.string() << "\" >nul 2>&1\r\n";
-    b << "del \"%~f0\" >nul 2>&1\r\n";
-    b.close();
+    // 退避と上書きに要る空き容量（退避する旧ファイル + 増える分 + 余裕）。足りなければ何も始めない。
+    if (!updateapply::CheckDiskSpace(plan, installDir, err)) return false;
 
-    std::wstring cmd = L"cmd.exe /c \"" + bat.wstring() + L"\"";
+    const fs::path backupDir = installDir / updateapply::kBackupDirName / kEngineVersion;
+    if (!updateapply::CreateBackup(plan, installDir, backupDir, err))
+    {
+        err = "更新前のファイルを退避できませんでした（" + err + "）。インストール先に書き込めるか確認してください。";
+        return false;
+    }
+
+    const fs::path manifestNew = tmpRoot / "manifest.new";
+    if (!updateapply::WriteTextFile(manifestNew, updateapply::BuildManifestText(plan), err)) return false;
+
+    updateapply::BatchParams bp;
+    bp.pid = pid;
+    bp.srcDir = srcDir;
+    bp.installDir = installDir;
+    bp.backupDir = backupDir;
+    bp.tmpRoot = tmpRoot;
+    bp.resultFile = UpdateResultPath();
+    bp.newManifestFile = manifestNew;
+    bp.tag = tag;
+    bp.fromVersion = kEngineVersion;
+    bp.restartExe = installDir / "DX12Engine.exe";
+    bp.plan = &plan;
+    if (bp.resultFile.empty()) { err = "更新の結果ファイルの場所を決められません。"; return false; }
+
+    wchar_t tmpW[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, tmpW);
+    const fs::path bat = fs::path(tmpW) / (L"dx12_apply_update_" + std::to_wstring(pid) + L".cmd");
+    if (!updateapply::WriteTextFile(bat, updateapply::BuildBatch(bp), err)) return false;
+
+    // cmd /c は外側の引用符を 1 組はがす。パスに & ( ) % などがあっても 1 つの名前として扱われるよう二重に囲む。
+    std::wstring cmd = L"cmd.exe /c \"\"" + bat.wstring() + L"\"\"";
     std::vector<wchar_t> buf(cmd.begin(), cmd.end());
     buf.push_back(L'\0');
 
@@ -527,25 +637,41 @@ bool LaunchUpdaterBatch(const fs::path& srcDir, const fs::path& installDir, cons
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE,
         CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+    {
+        err = "更新を適用するプログラムを起動できませんでした。";
         return false;
+    }
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
     return true;
 }
-} // namespace
 
-void Updater::FlushPendingLog()
+// ---- 更新確認（ネットワーク）の結果。別スレッドが書き、メインスレッドが読む ----
+struct Offer
 {
-    g_loggerReady = true;
-    auto& v = PendingLogs();
-    for (const auto& e : v)
-    {
-        if (e.level >= 3) Logger::Warn("{}", e.msg); else Logger::Info("{}", e.msg);
-    }
-    v.clear();
-}
+    std::string tag;
+    std::string assetUrl;
+    std::string bodyMd;
+    bool        retryingStuck = false;
+    fs::path    installDir;
+};
 
-bool Updater::RunStartupCheck()
+enum BgState : int { kIdle = 0, kRunning = 1, kNoUpdate = 2, kOfferReady = 3 };
+
+struct BgData
+{
+    std::atomic<int>  state{ kIdle };
+    std::mutex        mutex;
+    Offer             offer;                                    // kOfferReady のとき有効
+    std::deque<std::pair<bool, std::string>> notices;           // (isWarn, 文言) トーストで出す物
+    bool              offerNoticeQueued = false;
+};
+BgData& Bg() { static auto* d = new BgData(); return *d; }
+std::thread* g_worker = nullptr;            // 更新確認スレッド（Updater::Shutdown が join / detach する）
+std::atomic<bool> g_workerDone{ false };
+
+// 更新確認（ネットワークだけ。窓は出さない）。新しい版があって案内するなら true。
+bool CheckForOffer(Offer& offer)
 {
     std::error_code ec;
 
@@ -653,6 +779,25 @@ bool Updater::RunStartupCheck()
             bodyMd = BodyFromReleaseJson(std::string(body.begin(), body.end()));
     }
 
+    offer.tag = tag;
+    offer.assetUrl = assetUrl;
+    offer.bodyMd = bodyMd;
+    offer.retryingStuck = retryingStuckUpdate;
+    offer.installDir = installDir;
+    return true;
+}
+
+// 案内の窓 → ダウンロード → 照合 → 展開 → 退避 → 適用バッチの起動。メインスレッドで呼ぶ。
+// true なら本体は即終了すること（バッチが上書き→再起動する）。
+bool PresentOffer(const Offer& offer)
+{
+    std::error_code ec;
+    const std::string& tag = offer.tag;
+    const std::string& assetUrl = offer.assetUrl;
+    const std::string& bodyMd = offer.bodyMd;
+    const bool retryingStuckUpdate = offer.retryingStuck;
+    const fs::path& installDir = offer.installDir;
+
     // 3) 案内（起動画面と同じ Direct2D の窓。作れなければ旧来の MessageBox に縮退）
     //    更新の案内・ダウンロード中は起動音を鳴らさない（起動音は起動の演出。待ちの間ループし続けていた）
     SplashScreen::StopSound();
@@ -691,7 +836,8 @@ bool Updater::RunStartupCheck()
     // 4) ダウンロード → 展開 → 適用。失敗は窓の中で理由を出し、「もう一度」「このまま起動」を選ばせる。
     wchar_t tmpW[MAX_PATH] = {};
     GetTempPathW(MAX_PATH, tmpW);
-    const fs::path tmpRoot = fs::path(tmpW) / "dx12_update";
+    // PID 付き（同時に 2 つ起動していても、互いの一時フォルダ・バッチを消さない）
+    const fs::path tmpRoot = fs::path(tmpW) / (L"dx12_update_" + std::to_wstring(GetCurrentProcessId()));
 
     // 失敗の通知。戻り値 true = もう一度やる。
     auto askRetry = [&](const char* detail) -> bool
@@ -726,12 +872,35 @@ bool Updater::RunStartupCheck()
                 if (haveUi) win.SetDownloading(done, total, rate.BytesPerSec(), rate.EtaSeconds(done, total));
             };
         if (haveUi) win.SetDownloading(0, 0, 0.0, -1.0);
-        if (!HttpsFetch(Widen(assetUrl), nullptr, &zipW, &onProgress) || !fs::exists(zip, ec))
+        uint64_t received = 0, contentLength = 0;
+        if (!HttpsFetch(Widen(assetUrl), nullptr, &zipW, &onProgress, &received, &contentLength) || !fs::exists(zip, ec))
         {
             if (askRetry("ダウンロードに失敗しました。ネットワークの接続を確認して、もう一度お試しください。"
                          "プロキシやセキュリティソフトが GitHub への接続を止めている場合もあります。")) continue;
             win.Destroy();
             return false;
+        }
+
+        // 整合性: 受信バイト数と Content-Length、リリースに <zip>.sha256 / SHA256SUMS があれば SHA-256 も照合する（展開の前）。
+        {
+            const uig::LengthCheck lenCheck = uig::CheckContentLength(received, contentLength);
+            const uig::ShaLookup lookup = FetchExpectedSha256(assetUrl);
+            const std::string actual = lookup.status == uig::ShaFetch::Found ? Sha256OfFile(zip) : std::string();
+            const uig::DigestCheck digCheck = lookup.status == uig::ShaFetch::Found ? uig::CompareDigest(lookup.hex, actual)
+                                                                                    : uig::DigestCheck::NotProvided;
+            uig::IntegrityPolicy pol;
+            pol.requireSha256 = RequireSha256();
+            const uig::IntegrityVerdict verdict = uig::DecideIntegrityFull(lenCheck, lookup.status, digCheck, pol);
+            ULogInfo("Updater: integrity: received={} content_length={} sha256={}", received, contentLength,
+                     lookup.status == uig::ShaFetch::Found ? (digCheck == uig::DigestCheck::Match ? "match" : "MISMATCH")
+                     : lookup.status == uig::ShaFetch::NotProvided ? "(none published)" : "(could not fetch)");
+            if (!verdict.proceed)
+            {
+                if (askRetry(verdict.reason.c_str())) continue;
+                win.Destroy();
+                return false;
+            }
+            if (verdict.warn) ULogWarn("Updater: {}", verdict.reason);
         }
 
         // 展開（時間が読めないので回る弧）
@@ -750,6 +919,20 @@ bool Updater::RunStartupCheck()
             return false;
         }
 
+        // 更新が自分で管理する場所（.update_backup / .update_manifest.txt）を新版の zip が持っていたら拒否する
+        // （上書きして退避や manifest を汚す・消すことを防ぐ）。
+        {
+            const std::vector<std::string> forbidden = updateapply::FindForbiddenPaths(srcDir);
+            if (!forbidden.empty())
+            {
+                ULogWarn("Updater: update contains reserved path '{}' (+{} more). refusing.", forbidden.front(), forbidden.size() - 1);
+                if (askRetry("ダウンロードした更新に、更新が管理する場所（.update_backup / .update_manifest.txt）を指すファイルが含まれていたため中止しました。"
+                             "公式のリリースではない可能性があります。")) continue;
+                win.Destroy();
+                return false;
+            }
+        }
+
         // 適用: 更新バッチを起動して本体を終了（バッチが上書き→再起動する）。
         // 適用を試みる前にタグを記録 → もし更新後も版が上がらなければ、次回起動時に
         // 上の ReadLastUpdateTag ガードが働き、案内に「前回反映されなかった」旨が付く。
@@ -761,9 +944,12 @@ bool Updater::RunStartupCheck()
             const ULONGLONG until = GetTickCount64() + 500;
             while (GetTickCount64() < until) { win.Pump(); Sleep(16); }
         }
-        if (!LaunchUpdaterBatch(srcDir, installDir, tmpRoot))
+        std::string applyErr;
+        if (!LaunchUpdaterBatch(srcDir, installDir, tmpRoot, tag, applyErr))
         {
-            if (askRetry("更新を適用するプログラムを起動できませんでした。もう一度お試しください。")) continue;
+            const std::string msg = (applyErr.empty() ? std::string("更新を適用するプログラムを起動できませんでした。") : applyErr) +
+                                    "もう一度お試しください。";
+            if (askRetry(msg.c_str())) continue;
             win.Destroy();
             return false;
         }
@@ -773,6 +959,138 @@ bool Updater::RunStartupCheck()
     win.Destroy();
     ULogInfo("Updater: applying update to {}. exiting for restart.", tag);
     return true;  // 呼び出し側（main）は即終了する
+}
+} // namespace
+
+void Updater::FlushPendingLog()
+{
+    std::vector<PendingLog> pending;
+    {
+        std::lock_guard<std::mutex> lk(LogMutex());
+        pending.swap(PendingLogs());
+        g_loggerReady = true;
+    }
+    for (const auto& e : pending)
+    {
+        if (e.level >= 3) Logger::Warn("{}", e.msg); else Logger::Info("{}", e.msg);
+    }
+}
+
+void Updater::StartBackgroundCheck()
+{
+    BgData& bg = Bg();
+    int expected = kIdle;
+    if (!bg.state.compare_exchange_strong(expected, kRunning)) return;   // 二重起動しない
+
+    // 前回の更新の結果（失敗して戻したなら、次回起動時に知らせる）。
+    {
+        const fs::path rp = UpdateResultPath();
+        std::error_code ec;
+        if (!rp.empty() && fs::is_regular_file(rp, ec))
+        {
+            std::ifstream f(rp, std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            f.close();
+            const uig::UpdateResult r = uig::ParseUpdateResult(text);
+            const std::string msg = uig::UpdateResultMessage(r);
+            ULogInfo("Updater: previous update result: status={} tag={} from={} copy_exit={}", static_cast<int>(r.status), r.tag, r.fromVersion, r.copyExit);
+            // 前回が rollback_failed（戻す途中でも失敗）で、まだ同じ版なら、新しい更新を始めない（壊れた上へ重ねない）。
+            // 結果ファイルは残す（版が変わるまで、起動のたびに知らせる）。
+            const bool block = uig::ShouldBlockUpdate(r, kEngineVersion);
+            if (!msg.empty())
+            {
+                const std::string shown = block ? msg + "（このため、自動更新は行いません）" : msg;
+                ULogWarn("Updater: {}", shown);
+                std::lock_guard<std::mutex> lk(bg.mutex);
+                bg.notices.emplace_back(true, shown);
+            }
+            if (block)
+            {
+                bg.state.store(kNoUpdate);
+                return;   // 更新確認も始めない
+            }
+            fs::remove(rp, ec);   // 知らせたら消す（毎回出さない）
+        }
+    }
+
+    // ★ネットワークは別スレッドで行う（遅い回線でエディタの起動を止めない）。状態は new して放置＝終了処理と競合しない。
+    try
+    {
+        // join できるように保持する（Updater::Shutdown が 2 秒だけ待つ）。状態は new して放置＝終了処理と競合しない。
+        g_worker = new std::thread([]
+        {
+            BgData& d = Bg();
+            Offer offer;
+            bool found = false;
+            try { found = CheckForOffer(offer); }
+            catch (const std::exception& e) { ULogWarn("Updater: check failed: {}", e.what()); }
+            catch (...) { ULogWarn("Updater: check failed (unknown exception)"); }
+            if (found && !g_stopping.load())
+            {
+                std::lock_guard<std::mutex> lk(d.mutex);
+                d.offer = std::move(offer);
+                d.state.store(kOfferReady);
+            }
+            else
+            {
+                d.state.store(kNoUpdate);
+            }
+            g_workerDone.store(true);
+        });
+    }
+    catch (...)
+    {
+        ULogWarn("Updater: could not start the background check thread.");
+        bg.state.store(kNoUpdate);
+    }
+}
+
+bool Updater::PresentOfferIfReady()
+{
+    BgData& bg = Bg();
+    if (bg.state.load() != kOfferReady) return false;
+    Offer offer;
+    {
+        std::lock_guard<std::mutex> lk(bg.mutex);
+        offer = bg.offer;
+        bg.offerNoticeQueued = true;   // もうダイアログで案内するので、あとからトーストは出さない
+    }
+    bg.state.store(kNoUpdate);
+    return PresentOffer(offer);
+}
+
+bool Updater::OfferPending()
+{
+    return Bg().state.load() == kOfferReady;
+}
+
+void Updater::Shutdown()
+{
+    g_stopping.store(true);
+    std::thread* t = g_worker;
+    if (!t) return;
+    g_worker = nullptr;
+    const ULONGLONG until = GetTickCount64() + 2000;
+    while (!g_workerDone.load() && GetTickCount64() < until) Sleep(10);
+    if (g_workerDone.load()) t->join();
+    else t->detach();   // 通信が長引いている。プロセスの終了は止めない
+    // t は解放しない（detach したスレッドが後から触る可能性があるため。終了直前なので漏れは問題にならない）
+}
+
+bool Updater::TakeNotice(std::string& message, bool& isWarning)
+{
+    BgData& bg = Bg();
+    std::lock_guard<std::mutex> lk(bg.mutex);
+    if (bg.notices.empty() && !bg.offerNoticeQueued && bg.state.load() == kOfferReady)
+    {
+        bg.offerNoticeQueued = true;
+        bg.notices.emplace_back(false, "新しい版 " + bg.offer.tag + " が公開されています。保存して作業が一段落すると、更新の案内を出します。");
+    }
+    if (bg.notices.empty()) return false;
+    isWarning = bg.notices.front().first;
+    message = std::move(bg.notices.front().second);
+    bg.notices.pop_front();
+    return true;
 }
 
 // ---------------------------------------------------------------------------

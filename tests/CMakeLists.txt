@@ -197,6 +197,49 @@ else()
 endif()
 add_test(NAME UpdateUxTests COMMAND UpdateUxTests)
 
+# 自動更新の安全性の純ロジック（core/UpdateIntegrity.h。標準ライブラリだけ）: robocopy 終了コード / manifest の差分（新版で消えたファイル）/
+#   sha256 ファイルの解析 / Content-Length の照合 / 続行の判定 / 前回の更新結果。
+add_executable(UpdateIntegrityTests update_integrity_test.cpp)
+target_include_directories(UpdateIntegrityTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(UpdateIntegrityTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(UpdateIntegrityTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME UpdateIntegrityTests COMMAND UpdateIntegrityTests)
+
+# 更新の適用の実機テスト（core/UpdateApply）。一時フォルダに偽のインストール先と新版を作り、本物の更新バッチを走らせる:
+#   成功 / コピー失敗（ファイルをロック）→ 退避から戻す / 日本語・韓国語・% & を含むパス / 本体終了待ち。本物のインストール先には触れない。
+add_executable(UpdateApplyTests update_apply_test.cpp
+               ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/UpdateApply.cpp)
+target_include_directories(UpdateApplyTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(UpdateApplyTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(UpdateApplyTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME UpdateApplyTests COMMAND UpdateApplyTests)
+set_tests_properties(UpdateApplyTests PROPERTIES TIMEOUT 240)
+
+# GPU の最低条件の判定（graphics/GpuRequirements.h。純関数）: SM 6.6 / Resource Binding Tier 2 の判定・縮退メモ・利用者向けの文言。
+add_executable(GpuRequirementsTests gpu_requirements_test.cpp)
+target_include_directories(GpuRequirementsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+# 配布ゲームのログ・crash の出力先（core/LogLocation.h）: フォルダ名の無害化・既定は CWD。
+add_executable(LogLocationTests log_location_test.cpp)
+target_include_directories(LogLocationTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+# 配布ゲームで壊れる「アセットの生の直読み」を src/ の走査で禁じる（SafeRemoveTests と同じ方式）。
+add_executable(VfsDirectReadLintTests vfs_direct_read_lint_test.cpp)
+target_include_directories(VfsDirectReadLintTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_definitions(VfsDirectReadLintTests PRIVATE DX12E_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../src")
+foreach(_t GpuRequirementsTests LogLocationTests VfsDirectReadLintTests)
+    if(MSVC)
+        target_compile_options(${_t} PRIVATE /W4 /WX /permissive- /utf-8)
+    else()
+        target_compile_options(${_t} PRIVATE -Wall -Wextra -Werror)
+    endif()
+    add_test(NAME ${_t} COMMAND ${_t})
+endforeach()
+
 # UIText リッチテキスト(インラインタグ)パーサのテスト(ヘッダオンリー・依存ゼロなのでスタンドアロンでも動く)。
 add_executable(UiRichTextTests ui_rich_text_test.cpp)
 target_include_directories(UiRichTextTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
@@ -447,6 +490,18 @@ if(COMMAND uno_agility_test_exe)
         add_test(NAME UiFontsCopy
             COMMAND ${DX12_PWSH_EXE} -NoProfile -File ${CMAKE_CURRENT_SOURCE_DIR}/ui_fonts_copy_test.ps1 -RepoRoot ${CMAKE_SOURCE_DIR})
         set_tests_properties(UiFontsCopy PROPERTIES TIMEOUT 60)
+    endif()
+
+    # VcCrtLocalDeps（GPU 不要）: 配布フォルダ（exe の隣）の exe/dll の依存が、同じフォルダか OS 標準（System32）で満たされる。
+    #   VC++ ランタイム（msvcp140 / vcruntime140 など）は System32 に頼らず必ず exe の隣にある＝再頒布パッケージの無い PC でも起動できる。
+    #   dumpbin が無ければ SKIP（77）。
+    find_program(DX12_PWSH_EXE pwsh)
+    if(DX12_PWSH_EXE)
+        # Debug 構成では CRT を同梱しない（UnoCopyVcRuntime.cmake）ので、スクリプト側が $<CONFIG> を見て SKIP（77）する
+        # （複数構成のジェネレータでも正しい）。
+        add_test(NAME VcCrtLocalDeps
+            COMMAND ${DX12_PWSH_EXE} -NoProfile -File ${CMAKE_CURRENT_SOURCE_DIR}/crt_local_deps_test.ps1 -BinDir $<TARGET_FILE_DIR:GameRuntime> -Config $<CONFIG>)
+        set_tests_properties(VcCrtLocalDeps PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
     endif()
 
     # AgilityGuardNegative（gpu）: AgilityTestGuard が実際に落とす（D3D12\ 無しで 98、継承した UNO_DEBUG_LAYER_FAILED は無視）。

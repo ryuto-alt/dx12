@@ -8,6 +8,7 @@
 #include <iterator>
 
 #include "core/Logger.h"
+#include "core/vfs/Vfs.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -38,6 +39,11 @@ constexpr u32 kCbRing  = 64u * kCbBlock;      // フレームあたり 64 ディ
 
 std::vector<u8> ReadFileBytes(const std::wstring& path)
 {
+    // 配布ゲームでは .cso は pak の中。vfs を先に試す（ディスクモードでも同じパスで読める）。
+    {
+        std::vector<u8> v = vfs::ReadAssetAbs(path);
+        if (!v.empty()) return v;
+    }
     std::ifstream f(path, std::ios::binary);
     if (!f) return {};
     return std::vector<u8>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());

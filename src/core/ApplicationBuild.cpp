@@ -19,6 +19,7 @@
 #include <chrono>
 #include <fstream>
 #include <iterator>
+#include <unordered_set>
 
 namespace dx12e
 {
@@ -228,6 +229,29 @@ bool Pipeline::PackAssets()
             }
             if (!it->is_regular_file(ec)) continue;
             items.push_back({it->path().string(), it->path().lexically_relative(in.assetsDir).generic_string()});
+        }
+        // エンジンが固定名で読む同梱アセット（engine/noise の STBN・engine/light のクッキー / IES）。
+        // これらはプロジェクトの assets には入っていない（エンジン側の assets にある）ので、そのままだと pak に入らず、
+        // 配布ゲームでフォグがジッタに落ち・RT 影のデノイザが V1 に落ち・ライトのクッキーが無くなる。
+        // プロジェクトが同じ相対パスを持っていればそちらを優先する（上書き）。
+        if (!in.engineAssetsDir.empty() && !fs::equivalent(in.engineAssetsDir, in.assetsDir, ec))
+        {
+            std::unordered_set<std::string> have;
+            for (const Item& it : items) have.insert(it.rel);
+            for (const char* sub : { "engine/noise", "engine/light", "engine/vfx2", "engine/vfx_core" })
+            {
+                const fs::path dir = in.engineAssetsDir / sub;
+                size_t added = 0;
+                ec.clear();   // 直前の equivalent / 前のフォルダの失敗を引きずると、下の走査が 1 件も回らない
+                if (fs::is_directory(dir, ec))
+                    for (fs::recursive_directory_iterator eit(dir, ec), eend; !ec && eit != eend; eit.increment(ec))
+                    {
+                        if (!eit->is_regular_file(ec)) continue;
+                        const std::string rel = eit->path().lexically_relative(in.engineAssetsDir).generic_string();
+                        if (have.insert(rel).second) { items.push_back({eit->path().string(), rel}); ++added; }
+                    }
+                Logger::Info("BuildGame: エンジン同梱アセット {} を pak へ追加: {} ファイル（{}）", sub, added, dir.string());
+            }
         }
         // scripts/ 配下（"scripts/" プレフィックスを付けて格納）
         if (fs::exists(in.scriptsDir, ec))
@@ -716,8 +740,9 @@ bool Application::PrepareBuildInput(BuildInput& in, std::string& err)
     in.assetsDir  = fs::path(PathResolver::Utf8ToWide(PathResolver::AssetsDir()));
     in.scriptsDir = fs::path(PathResolver::Utf8ToWide(PathResolver::ScriptsDir()));
     in.shadersDir = fs::path(PathResolver::ShaderDirW());
+    in.engineAssetsDir = fs::path(PathResolver::Utf8ToWide(PathResolver::EngineAssetsDir()));
     // 末尾の '/' 付きのパスは filename() が空になる。lexically_relative / directory_iterator のために正規化する。
-    for (fs::path* p : {&in.assetsDir, &in.scriptsDir, &in.shadersDir})
+    for (fs::path* p : {&in.assetsDir, &in.scriptsDir, &in.shadersDir, &in.engineAssetsDir})
         if (!p->empty() && !p->has_filename()) *p = p->parent_path();
     in.bindingsSrc = fs::path(ActionBindingsPath());
     in.persistSrc  = fs::path(PersistPath());
