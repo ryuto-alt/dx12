@@ -12,6 +12,7 @@
 #include "project/SceneMerge.h"
 
 #include <atomic>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,7 @@ struct Forecast
     std::string remoteRef;       // 例 "origin/main"
     std::string baseCommit;      // 分岐点
     bool        usedMergeTree = false;
+    std::int64_t fetchedAt = 0;        // 最後にフェッチした時刻（UNIX 秒。FETCH_HEAD の更新時刻。分からなければ 0）
     std::vector<FileForecast> files;   // 重なったファイルだけ
 
     int ConflictCount() const;
@@ -63,6 +65,13 @@ std::vector<std::string> ParseMergeTreeConflicts(const std::string& output);
 
 // 画面・MCP 用の 1 行の要約。例: 「競合しそうなファイルが 2 件あります」「同じファイルを相手も変更中（自動で合わせられそう）: 1 件」
 std::string SummaryText(const Forecast& f);
+
+// 作業ツリーのファイルを「git が保存する形」（.gitattributes の改行変換・LFS の clean フィルタを通した後）の内容にして out へ返す。
+// ファイルが無い・読めない・git が失敗したら false。blob をオブジェクトデータベースへ 1 つ書く（hash-object -w）。
+bool NormalizedWorkTreeText(const std::string& workDir, const std::string& path, std::string& out, const std::atomic<bool>* cancel = nullptr);
+
+// 最後にフェッチした時刻（UNIX 秒）。FETCH_HEAD の更新時刻、無ければ追跡ブランチの ref の更新時刻。分からなければ 0。
+std::int64_t FetchedAt(const std::string& workDir, const std::string& remoteRef);
 
 // 予報を作る。
 Forecast Run(const std::string& workDir, const std::atomic<bool>* cancel = nullptr);

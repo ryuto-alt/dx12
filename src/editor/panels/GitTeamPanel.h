@@ -27,6 +27,7 @@ struct GitTeamHost
     std::string root;               // プロジェクトのフォルダ（空ならプロジェクト未選択）
     std::string currentScenePath;   // 開いているシーンの絶対パス（空なら無し）
     bool        gitBusy = false;    // Git 操作が走っている
+    bool        playing = false;    // Play 中（保存点の復元は止める）
     bool        canAutoCheckpoint = false;   // 自動の保存点を取ってよい（エディタ編集中で、Git 操作が走っていない）
     std::uint64_t treeGeneration = 0;        // 作業ツリーを変える操作が終わるたびに増える。変わったら窓が取り直す
     bool        autoEnabled = true;          // 一定間隔の自動保存

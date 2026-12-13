@@ -444,7 +444,12 @@ void Application::RunGitAsync(const std::string& label, std::function<GitResult(
     const std::string ckptRoot = treeChange ? m_projectInfo.rootDir : std::string();
     m_gitThread = std::thread([this, task = std::move(task), ckptRoot, label]() {
         CrashHandler::PrepareThread();
-        if (!ckptRoot.empty()) gitcheckpoint::CreateBeforeOperation(ckptRoot, label);
+        if (!ckptRoot.empty())
+        {
+            // 時間の上限は 20 秒。キャンセルも効く。作れなかったら保存点なしで操作を続け、終わったときにトーストで知らせる。
+            const auto r = gitcheckpoint::CreateBeforeOperation(ckptRoot, label, &m_gitCancel, 20000);
+            if (r == gitcheckpoint::BeforeOpResult::TimedOut) m_gitCkptTimedOut.store(true);
+        }
         GitResult r = task();
         m_gitPendingOutput = std::move(r.output);
         m_gitPendingOk     = r.ok();
@@ -938,6 +943,8 @@ void Application::UpdateGitOp()
             m_gitPendingLarge.clear();
             m_gitPendingWarned.clear();
 
+            if (m_gitCkptTimedOut.exchange(false) && m_editorCtx)
+                m_editorCtx->Notify(ui::ToastKind::Warn, "保存点を作れませんでした（時間切れ）。保存点なしで「" + m_gitOpLabel + "」を続けました");
             // 時間切れ・キャンセル・失敗の後に index.lock が残っていれば案内を出す（成功したら消す）
             if (!m_gitPendingOk && m_gitOpTreeChangeRunning)
                 m_gitIndexLock = GitIntegration::IndexLockPath(m_projectInfo.rootDir);
@@ -1428,6 +1435,7 @@ void Application::RenderGitTeamWindow()
     host.root             = m_showLauncher ? std::string() : m_projectInfo.rootDir;
     host.currentScenePath = m_editorCtx->currentScenePath;
     host.gitBusy          = m_gitOpRunning;
+    host.playing          = m_engineMode != EngineMode::Editor;
     host.canAutoCheckpoint = !m_showLauncher && !m_loading && m_engineMode == EngineMode::Editor && !m_gitOpRunning;
     host.treeGeneration   = m_ghTreeGen;
     host.autoEnabled      = PersistGet("git_checkpoint_auto", 1.0) != 0.0;

@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -39,9 +41,12 @@ std::string Trim(const std::string& s)
 }
 fs::path PathOf(const std::string& utf8) { return fs::path(std::u8string(utf8.begin(), utf8.end())); }
 
+constexpr std::uint64_t kLimitBytes = 32ull * 1024 * 1024;
+
 struct Side
 {
     bool        present = false;
+    bool        tooLarge = false;   // 大きすぎて読んでいない（text は空）
     std::string text;
 };
 
@@ -71,8 +76,13 @@ std::vector<std::string> SplitNul(const std::string& z)
 Side ShowSide(const std::string& root, const std::string& rev, const std::string& path, const std::atomic<bool>* cancel)
 {
     Side s;
+    // 先に大きさだけ見る（巨大なファイルを読み込まずに判断する）
+    GitResult sz = GitIntegration::RunGitArgs(root, { "cat-file", "-s", rev + ":" + path }, Opts(cancel));
+    if (!sz.ok()) return s;   // 無い
+    s.present = true;
+    if (std::strtoull(Trim(sz.out).c_str(), nullptr, 10) > kLimitBytes) { s.tooLarge = true; return s; }
     GitResult r = GitIntegration::RunGitArgs(root, { "show", rev + ":" + path }, Opts(cancel));
-    if (r.ok()) { s.present = true; s.text = std::move(r.out); }
+    if (r.ok()) s.text = std::move(r.out); else s.present = false;
     return s;
 }
 
@@ -82,12 +92,19 @@ Side DiskSide(const std::string& root, const std::string& path)
     std::error_code ec;
     const fs::path p = PathOf(root) / PathOf(path);
     if (!fs::is_regular_file(p, ec)) return s;
-    std::ifstream f(p, std::ios::binary);
-    if (!f) return s;
-    std::ostringstream ss;
-    ss << f.rdbuf();
     s.present = true;
-    s.text = ss.str();
+    const std::uint64_t size = fs::file_size(p, ec);
+    if (!ec && size > kLimitBytes) { s.tooLarge = true; return s; }
+    // 手元の版は、作業ツリーの生のバイトではなく「git が保存する形」（改行の変換・LFS のポインタ化を通した後）で比べる。
+    // 生のバイトだと、CRLF のチェックアウトや LFS のファイルが相手の版と必ず違って見えて、偽の競合になる。
+    if (!NormalizedWorkTreeText(root, path, s.text, nullptr))
+    {
+        std::ifstream f(p, std::ios::binary);
+        if (!f) { s.present = false; return s; }
+        std::ostringstream ss;
+        ss << f.rdbuf();
+        s.text = ss.str();
+    }
     return s;
 }
 
@@ -110,18 +127,16 @@ FileForecast JudgeFile(const std::string& root, const std::string& path, const S
     if (!ours.present || !theirs.present)
     {
         const Side& other = ours.present ? ours : theirs;
-        if (!base.present || other.text != base.text)
+        if (!base.present || other.tooLarge || base.tooLarge || other.text != base.text)
         {
             f.level = Level::Conflict;
             f.detail = "片方で削除、もう片方で変更";
         }
         return f;
     }
-    if (ours.text == theirs.text) { f.detail = "同じ内容"; return f; }
-
-    constexpr size_t kLimit = 32u * 1024 * 1024;
-    if (ours.text.size() > kLimit || theirs.text.size() > kLimit || base.text.size() > kLimit)
+    if (ours.tooLarge || theirs.tooLarge || base.tooLarge)
     { f.detail = "大きいファイルのため中身は見ていません"; return f; }
+    if (ours.text == theirs.text) { f.detail = "同じ内容"; return f; }
 
     if (IsJsonPath(path))
     {
@@ -254,6 +269,46 @@ std::vector<std::string> ParseMergeTreeConflicts(const std::string& output)
     return out;
 }
 
+bool NormalizedWorkTreeText(const std::string& workDir, const std::string& path, std::string& out, const std::atomic<bool>* cancel)
+{
+    std::error_code ec;
+    const fs::path p = PathOf(workDir) / PathOf(path);
+    if (!fs::is_regular_file(p, ec)) return false;
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return false;
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    // `hash-object -w --path=<p> --stdin`: .gitattributes の改行変換・clean フィルタ（LFS）を通した結果を blob にして、その中身を読む
+    GitRunOptions o = Opts(cancel);
+    o.stdinData = ss.str();
+    if (o.stdinData.empty()) { out.clear(); return true; }
+    GitResult h = GitIntegration::RunGitArgs(workDir, { "hash-object", "-w", "--path=" + path, "--stdin" }, o);
+    if (!h.ok()) return false;
+    const std::string oid = Trim(h.out);
+    if (oid.empty()) return false;
+    GitResult b = GitIntegration::RunGitArgs(workDir, { "cat-file", "blob", oid }, Opts(cancel));
+    if (!b.ok()) return false;
+    out = std::move(b.out);
+    return true;
+}
+
+std::int64_t FetchedAt(const std::string& workDir, const std::string& remoteRef)
+{
+    auto toSec = [](const fs::path& p) -> std::int64_t
+    {
+        std::error_code ec;
+        const auto t = fs::last_write_time(p, ec);
+        if (ec) return 0;
+        return std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::clock_cast<std::chrono::system_clock>(t).time_since_epoch()).count();
+    };
+    const std::string common = GitIntegration::GitCommonDir(workDir);
+    if (common.empty()) return 0;
+    std::int64_t t = toSec(PathOf(common) / "FETCH_HEAD");
+    if (t == 0 && !remoteRef.empty()) t = toSec(PathOf(common) / "refs" / "remotes" / PathOf(remoteRef));
+    return t;
+}
+
 std::string SummaryText(const Forecast& f)
 {
     if (!f.available) return f.reason.empty() ? std::string("競合の予報を出せません") : f.reason;
@@ -279,6 +334,7 @@ Forecast Run(const std::string& workDir, const std::atomic<bool>* cancel)
     GitResult mb = GitIntegration::RunGitArgs(workDir, { "merge-base", "HEAD", f.remoteRef }, Opts(cancel));
     if (!mb.ok() || Trim(mb.out).empty()) { f.reason = "共通の祖先が見つかりません（まだコミットが無い、または履歴が別です）"; return f; }
     f.baseCommit = Trim(mb.out);
+    f.fetchedAt = FetchedAt(workDir, f.remoteRef);
 
     GitStatusResult st = GitIntegration::QueryStatus(workDir, false, cancel);
     if (!st.ok) { f.reason = "状態を取得できませんでした"; return f; }

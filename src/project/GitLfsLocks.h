@@ -54,8 +54,19 @@ struct LocksResult
     Availability          avail = Availability::Unknown;
     std::string           reason;     // 使えないときの理由（標準語の短い文）
     std::vector<LfsLock>  locks;
-    bool                  verified = false;   // mine が信頼できる（--verify で取れた）
+    bool                  verified = false;   // --verify で取れた（mine がサーバーの判定）
+    // 自分のロックかどうかを判定できているか。verified か、--verify が使えない古い git-lfs で
+    // 自分の名前（lfs.username・リモートの URL のユーザー名・gh のログイン名）と owner を比べて判定できたとき true。
+    // false のときは mine を信じない（自分か他人か分からない＝警告も強制解除も出さない中立の表示にする）。
+    bool                  ownerKnown = false;
 };
+
+// 自分の名前の候補（比較用）。リモート URL の "https://user@host/..." の user（"git" は除く）・設定の名前・gh のログイン名。重複・空は除く。
+std::vector<std::string> SelfNameCandidates(const std::string& remoteUrl, const std::vector<std::string>& configNames,
+                                            const std::string& ghUser);
+// owner が selfNames のどれかと（大文字小文字を無視して）一致するロックに mine=true を付ける。
+// selfNames が空なら何もせず false（判定できない）を返す。
+bool MarkMine(std::vector<LfsLock>& locks, const std::vector<std::string>& selfNames);
 
 // 画面に出す理由の文（Available 以外）
 std::string AvailabilityText(Availability a);
@@ -73,7 +84,8 @@ std::string ToRepoRelative(const std::string& root, const std::string& path);
 // 一覧から path のロックを探す（大文字小文字は区別しない＝Windows）。無ければ nullptr。
 const LfsLock* FindLock(const std::vector<LfsLock>& locks, const std::string& relPath);
 
-enum class LockState { None, Mine, Other };
+// Locked: ロックされているが、自分か他人か分からない（古い git-lfs・サーバーで判定できないとき。中立の表示）
+enum class LockState { None, Mine, Other, Locked };
 
 // 裏でロック一覧を取ってキャッシュする。
 class LockService
@@ -102,6 +114,13 @@ public:
     std::string OtherOwnerOf(const std::string& relPath) const;
 
     void Shutdown();
+
+    // テスト用: 裏スレッドを使わずにキャッシュを差し込む
+    void SetCacheForTest(const LocksResult& r)
+    {
+        std::lock_guard<std::mutex> lk(m_mu);
+        m_cache = r;
+    }
 
 private:
     void EnsureThread();

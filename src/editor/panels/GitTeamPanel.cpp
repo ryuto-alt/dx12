@@ -134,6 +134,7 @@ struct State
 
     // 保存点
     std::vector<gitcheckpoint::Info> ckpts;
+    std::string  leakWarn;          // push に保存点が混ざる設定があるときの説明（空なら無し）
     bool         ckptLoaded = false;
     bool         ckptDirty = true;
     bool         ckptLoading = false;
@@ -254,10 +255,12 @@ void StartLoadCheckpoints()
     const std::string root = s.root;
     s.scan.Submit([root](const std::atomic<bool>&) -> Runner::Done {
         auto list = gitcheckpoint::List(root, {}, 100);
-        return [root, list = std::move(list)](EditorContext&) mutable {
+        std::string leak = gitcheckpoint::PushLeakRisk(root);
+        return [root, list = std::move(list), leak = std::move(leak)](EditorContext&) mutable {
             State& st = S();
             st.ckptLoading = false;
             if (st.root != root) return;
+            st.leakWarn = std::move(leak);
             st.ckpts = std::move(list);
             st.ckptLoaded = true;
             st.ckptAt = Clock::now();
@@ -358,7 +361,7 @@ void DrawLocksTab(EditorContext& ctx, const GitTeamHost& host)
     ImGui::Spacing();
 
     if (res.locks.empty()) { ImGui::TextDisabled("ロックされているファイルはありません"); return; }
-    if (!res.verified) ImGui::TextDisabled("このサーバーでは自分のロックと他の人のロックを見分けられません");
+    if (!res.ownerKnown) ImGui::TextDisabled("このサーバーでは自分のロックと他の人のロックを見分けられません（警告と強制解除は出しません）");
 
     if (ImGui::BeginTable("##locks", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY))
     {
@@ -373,15 +376,21 @@ void DrawLocksTab(EditorContext& ctx, const GitTeamHost& host)
             ImGui::PushID(int(i));
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::TextColored(l.mine ? th::Good : th::Warn, "%s", l.mine ? "●" : "●");
+            ImGui::TextColored(!res.ownerKnown ? th::TextMid : l.mine ? th::Good : th::Warn, "%s", "●");
             ImGui::SameLine();
             ImGui::TextUnformatted(l.path.c_str());
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(l.mine ? "自分" : (l.owner.empty() ? "他の人" : l.owner.c_str()));
+            ImGui::TextUnformatted(!res.ownerKnown ? (l.owner.empty() ? "不明" : l.owner.c_str())
+                                                   : l.mine ? "自分" : (l.owner.empty() ? "他の人" : l.owner.c_str()));
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(l.lockedAt.size() >= 16 ? (l.lockedAt.substr(5, 5) + " " + l.lockedAt.substr(11, 5)).c_str() : l.lockedAt.c_str());
             ImGui::TableNextColumn();
-            if (l.mine)
+            if (!res.ownerKnown)
+            {
+                // 自分のロックか分からないときは、通常の解除（サーバーが持ち主を確かめる）だけにする。強制解除は出さない
+                if (ImGui::SmallButton("解除")) StartUnlock(ctx, l.path, false);
+            }
+            else if (l.mine)
             {
                 if (ImGui::SmallButton("解除")) StartUnlock(ctx, l.path, false);
             }
@@ -411,6 +420,12 @@ void DrawCheckpointsTab(const GitTeamHost& host)
                 if (!r.ok) c.Notify(ui::ToastKind::Error, "保存点を作れませんでした: " + FirstLineOf(r.error));
                 else if (r.unchanged) c.Notify(ui::ToastKind::Info, "前の保存点から変更がないため、作りませんでした");
                 else c.Notify(ui::ToastKind::Success, "保存点を作りました");
+                if (r.ok && r.skippedLarge > 0)
+                    c.Notify(ui::ToastKind::Warn, "100MB を超える大きいファイル " + std::to_string(r.skippedLarge) + " 件は保存点に入れていません");
+                if (r.ok && !r.warnings.empty())
+                    c.Notify(ui::ToastKind::Warn, "保存点に入らなかったファイルがあります: " + FirstLineOf(r.warnings));
+                if (r.ok && !r.pushLeakWarning.empty())
+                    c.Notify(ui::ToastKind::Warn, "注意: " + FirstLineOf(r.pushLeakWarning));
                 S().ckptDirty = true;
             };
         });
@@ -424,7 +439,13 @@ void DrawCheckpointsTab(const GitTeamHost& host)
     ImGui::SetNextItemWidth(ui::Px(70));
     if (ImGui::InputInt("分ごと", &minutes, 0, 0)) { minutes = std::clamp(minutes, 1, 240); changed = true; }
     if (changed && host.setAuto) host.setAuto(autoOn, std::clamp(minutes, 1, 240));
-    ImGui::TextDisabled("プル・ブランチ切り替え・マージなどの前にも自動で作ります。変更があるときだけ。保存点は push されません。");
+    ImGui::TextDisabled("プル・ブランチ切り替え・マージなどの前にも自動で作ります。変更があるときだけ。保存点は通常の push では送られません。");
+    if (!s.leakWarn.empty())
+    {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(th::Bad, "%s。自動の保存点は止めています（手動では作れます）。", s.leakWarn.c_str());
+        ImGui::PopTextWrapPos();
+    }
     ImGui::Spacing();
 
     if (s.ckptDirty || (!s.ckptLoaded && !s.ckptLoading)) StartLoadCheckpoints();
@@ -438,7 +459,8 @@ void DrawCheckpointsTab(const GitTeamHost& host)
         {
             const gitcheckpoint::Info& c = s.ckpts[i];
             char label[256];
-            std::snprintf(label, sizeof(label), "%s   %s###ck%zu", FormatTime(c.time).c_str(), c.reason.c_str(), i);
+            std::snprintf(label, sizeof(label), "%s   %s%s###ck%zu", FormatTime(c.time).c_str(), c.reason.c_str(),
+                          c.skippedCount > 0 ? "   （大きいファイルの一部は入っていません）" : "", i);
             if (ImGui::Selectable(label, s.ckptSel == int(i)))
             {
                 s.ckptSel = int(i);
@@ -451,6 +473,16 @@ void DrawCheckpointsTab(const GitTeamHost& host)
     if (s.ckptSel < 0 || s.ckptSel >= int(s.ckpts.size())) { ImGui::TextDisabled("保存点を選ぶと、今との違いが出ます"); return; }
     const gitcheckpoint::Info& sel = s.ckpts[size_t(s.ckptSel)];
     ImGui::Text("%s の保存点（%s）", FormatTime(sel.time).c_str(), sel.reason.c_str());
+    if (sel.skippedCount > 0)
+    {
+        ImGui::TextColored(th::Warn, "100MB を超える大きいファイル %d 件は、この保存点に入っていません（戻せません）", sel.skippedCount);
+        if (ImGui::IsItemHovered() && !sel.skipped.empty())
+        {
+            std::string tip;
+            for (const std::string& p : sel.skipped) tip += p + "\n";
+            ImGui::SetTooltip("%s", tip.c_str());
+        }
+    }
     if (s.diffLoading) { ImGui::TextDisabled("今との違いを調べています..."); return; }
     if (s.diffFiles.empty()) { ImGui::TextDisabled("今の状態との違いはありません（追跡中のファイル）"); return; }
 
@@ -473,7 +505,7 @@ void DrawCheckpointsTab(const GitTeamHost& host)
 
     size_t checked = 0;
     for (char c : s.diffChecked) checked += c ? 1 : 0;
-    ImGui::BeginDisabled(host.gitBusy || checked == 0);
+    ImGui::BeginDisabled(host.gitBusy || host.playing || checked == 0);
     char btn[96];
     std::snprintf(btn, sizeof(btn), "選んだ %zu 件を戻す", checked);
     if (ImGui::Button(btn))
@@ -484,8 +516,13 @@ void DrawCheckpointsTab(const GitTeamHost& host)
         for (size_t i = 0; i < s.diffFiles.size(); ++i) if (s.diffChecked[i]) s.restorePaths.push_back(s.diffFiles[i].path);
         s.restoreLabel = std::to_string(s.restorePaths.size()) + " 件のファイル";
     }
+    if (host.playing && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Play 中は戻せません。停止してから戻してください");
     ImGui::SameLine();
-    if (ImGui::Button("保存点の時点のファイルをすべて戻す"))
+    ImGui::BeginDisabled(host.gitBusy || host.playing);
+    const bool restoreAll = ImGui::Button("保存点の時点のファイルをすべて戻す");
+    ImGui::EndDisabled();
+    if (host.playing && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Play 中は戻せません。停止してから戻してください");
+    if (restoreAll)
     {
         s.confirm = Confirm::Restore; s.confirmOpen = true;
         s.restoreCommit = sel.commit;
@@ -513,7 +550,12 @@ void DrawForecastTab(const GitTeamHost& host)
     const int conflicts = f.ConflictCount();
     const ImVec4 col = !f.available ? th::TextMid : conflicts > 0 ? th::Bad : f.SameFileCount() > 0 ? th::Warn : th::Good;
     ImGui::TextColored(col, "%s", conflictforecast::SummaryText(f).c_str());
-    if (f.available) ImGui::TextDisabled("%s", f.usedMergeTree ? "判定: git merge-tree" : "判定: 変更ファイルの重なり + 中身の 3-way");
+    if (f.available)
+    {
+        ImGui::TextDisabled("%s", f.usedMergeTree ? "判定: git merge-tree" : "判定: 変更ファイルの重なり + 中身の 3-way");
+        ImGui::TextDisabled("%s", f.fetchedAt > 0 ? ("最後にフェッチした時刻: " + FormatTime(f.fetchedAt) + "（それ以降の相手の変更は含みません）").c_str()
+                                                  : "最後にフェッチした時刻は分かりません");
+    }
     if (!f.available || f.files.empty()) return;
     ImGui::Spacing();
     if (ImGui::BeginTable("##forecast", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY))
@@ -673,6 +715,11 @@ void DrawLockMenuFor(EditorContext& ctx, const std::string& absPath, const char*
     case gitlocks::LockState::Mine:
         if (ImGui::MenuItem("ロックを解除")) StartUnlock(ctx, rel, false);
         break;
+    case gitlocks::LockState::Locked:
+        ImGui::BeginDisabled();
+        ImGui::MenuItem("ロック中（持ち主は不明）");
+        ImGui::EndDisabled();
+        break;
     case gitlocks::LockState::Other:
     {
         const std::string owner = s.locks.OtherOwnerOf(rel);
@@ -702,7 +749,7 @@ void DrawLockBadge(const std::string& absPath, float x, float y)
     if (st == gitlocks::LockState::None) return;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float r = ui::PxF(5.0f);
-    const ImVec4 col = st == gitlocks::LockState::Mine ? th::Good : th::Bad;
+    const ImVec4 col = st == gitlocks::LockState::Mine ? th::Good : st == gitlocks::LockState::Locked ? th::TextMid : th::Bad;
     dl->AddCircleFilled(ImVec2(x + r, y + r), r, ImGui::GetColorU32(col));
     dl->AddCircle(ImVec2(x + r, y + r), r, IM_COL32(0, 0, 0, 160));
 }

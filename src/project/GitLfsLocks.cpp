@@ -97,8 +97,13 @@ Availability ClassifyLocksFailure(const std::string& errText, std::string* reaso
     if (has("is not a git command") || has("git-lfs: command not found") || has("'lfs' is not"))
     { a = Availability::NoLfs; r = "Git LFS が入っていません"; }
     else if (has("not supported") || has("does not support") || has("locking is disabled") || has("lock api")
-             || has("lfs locking") || has("unsupported") || has("not implemented") || has("404") || has("not found"))
+             || has("lfs locking") || has("unsupported") || has("not implemented"))
     { a = Availability::Unsupported; r = "このサーバーはファイルロックに対応していません"; }
+    else if (has("404") || has("not found"))
+    {
+        // 404 は「権限がない」（GitHub は権限のないリポジトリを 404 で返す）と「ロックの API が無い」の区別がつかない
+        a = Availability::Unsupported; r = "ロックを使えません（権限がないか、サーバーが非対応）";
+    }
     else if (has("does not appear to be a git repository") || has("no such remote") || has("no remote")
              || has("no configured push destination"))
     { a = Availability::NoRemote; r = "リモートが設定されていません"; }
@@ -123,10 +128,56 @@ std::string AvailabilityText(Availability a)
     case Availability::NoLfs:       return "Git LFS が入っていません";
     case Availability::NotLfsRepo:  return "このリポジトリは LFS を使っていません";
     case Availability::NoRemote:    return "リモートが設定されていません";
-    case Availability::Unsupported: return "このサーバーはファイルロックに対応していません";
+    case Availability::Unsupported: return "ロックを使えません（権限がないか、サーバーが非対応）";
     case Availability::Error:       return "ロックの一覧を取得できませんでした";
     }
     return {};
+}
+
+std::vector<std::string> SelfNameCandidates(const std::string& remoteUrl, const std::vector<std::string>& configNames,
+                                            const std::string& ghUser)
+{
+    std::vector<std::string> out;
+    auto add = [&](std::string n)
+    {
+        const size_t b = n.find_first_not_of(" \t\r\n");
+        if (b == std::string::npos) return;
+        n = n.substr(b, n.find_last_not_of(" \t\r\n") - b + 1);
+        if (n.empty()) return;
+        for (const std::string& e : out) if (Lower(e) == Lower(n)) return;
+        out.push_back(std::move(n));
+    };
+    // https://user@host/... （パスワード付きなら user:pass@ の user だけ）。ssh の "git@host" は共通の名前なので使わない。
+    const size_t scheme = remoteUrl.find("://");
+    if (scheme != std::string::npos)
+    {
+        const size_t hostStart = scheme + 3;
+        const size_t slash = remoteUrl.find('/', hostStart);
+        const std::string auth = remoteUrl.substr(hostStart, slash == std::string::npos ? std::string::npos : slash - hostStart);
+        const size_t at = auth.rfind('@');
+        if (at != std::string::npos)
+        {
+            std::string user = auth.substr(0, at);
+            const size_t colon = user.find(':');
+            if (colon != std::string::npos) user.resize(colon);
+            if (Lower(user) != "git") add(user);
+        }
+    }
+    for (const std::string& n : configNames) add(n);
+    add(ghUser);
+    return out;
+}
+
+bool MarkMine(std::vector<LfsLock>& locks, const std::vector<std::string>& selfNames)
+{
+    if (selfNames.empty()) return false;
+    for (LfsLock& l : locks)
+    {
+        l.mine = false;
+        for (const std::string& n : selfNames)
+            if (!l.owner.empty() && Lower(l.owner) == Lower(n)) { l.mine = true; break; }
+    }
+    return true;
 }
 
 LocksResult QueryLocks(const std::string& workDir, const std::atomic<bool>* cancel)
@@ -166,6 +217,21 @@ LocksResult QueryLocks(const std::string& workDir, const std::atomic<bool>* canc
     }
     res.avail = Availability::Available;
     res.verified = verified;
+    if (verified) res.ownerKnown = true;
+    else
+    {
+        // --verify が使えない古い git-lfs: 自分の名前と owner を比べて自分のロックを判定する。判定できなければ中立の表示にする
+        GitRunOptions co = GitIntegration::NetworkOptions(cancel);
+        co.timeoutMs = 15000;
+        co.optionalLocks = false;
+        std::vector<std::string> cfg;
+        for (const char* key : { "lfs.username", "credential.username" })
+        {
+            GitResult c = GitIntegration::RunGitArgs(workDir, { "config", "--get", key }, co);
+            if (c.ok()) cfg.push_back(c.out);
+        }
+        res.ownerKnown = MarkMine(res.locks, SelfNameCandidates(GitIntegration::RemoteUrl(workDir), cfg, GitIntegration::GitHubUserPeek()));
+    }
     return res;
 }
 
@@ -284,13 +350,14 @@ LockState LockService::StateFor(const std::string& relPath) const
     if (m_cache.avail != Availability::Available) return LockState::None;
     const LfsLock* l = FindLock(m_cache.locks, relPath);
     if (!l) return LockState::None;
+    if (!m_cache.ownerKnown) return LockState::Locked;   // 自分か他人か分からない
     return l->mine ? LockState::Mine : LockState::Other;
 }
 
 std::string LockService::OtherOwnerOf(const std::string& relPath) const
 {
     std::lock_guard<std::mutex> lk(m_mu);
-    if (m_cache.avail != Availability::Available) return {};
+    if (m_cache.avail != Availability::Available || !m_cache.ownerKnown) return {};
     const LfsLock* l = FindLock(m_cache.locks, relPath);
     if (!l || l->mine) return {};
     return l->owner.empty() ? std::string("他の人") : l->owner;

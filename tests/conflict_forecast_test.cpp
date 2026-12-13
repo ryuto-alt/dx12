@@ -177,6 +177,8 @@ static void Test_Integration(const fs::path& root)
     CHECK(f0.available);
     CHECK(f0.remoteRef == "origin/main");
     CHECK(f0.files.empty());
+    CHECK(f0.fetchedAt > 1'600'000'000);   // 最後のフェッチの時刻が出る
+    CHECK(FetchedAt(U(a), "origin/main") > 0);
 
     // a（手元）: 未コミットで変更する。
     //   シーン: Player の light を変更（別フィールド → 自動で合わせられる）
@@ -230,6 +232,22 @@ static void Test_Integration(const fs::path& root)
     CommitAll(a, "ours scene fix");
     Forecast f4 = Run(U(a));
     CHECK(find(f4, "assets/scenes/main.json") && find(f4, "assets/scenes/main.json")->level == Level::SameFile);
+
+    // 手元の版は「git が保存する形」で比べる: 改行を LF に正規化する設定なら、CRLF の作業ツリーでも LF の内容になる
+    WriteText(a / ".gitattributes", "*.txt text eol=lf\n");
+    WriteText(a / "crlf.txt", "x\r\ny\r\n");
+    std::string norm;
+    CHECK(NormalizedWorkTreeText(U(a), "crlf.txt", norm));
+    CHECK(norm == "x\ny\n");
+    // 設定が無い拡張子は生のまま
+    WriteText(a / "raw.dat", "x\r\ny\r\n");
+    CHECK(NormalizedWorkTreeText(U(a), "raw.dat", norm) && norm == "x\r\ny\r\n");
+    CHECK(!NormalizedWorkTreeText(U(a), "no_such_file.txt", norm));
+
+    // 偽の競合が出ない: 相手の readme（LF）と、手元が CRLF に見えるだけの同じ内容は「同じ内容」になる
+    WriteText(a / "readme.txt", "THEIRS\r\nline2\r\nline3\r\nline4\r\nline5\r\n");
+    Forecast f5 = Run(U(a));
+    CHECK(find(f5, "readme.txt") && find(f5, "readme.txt")->level == Level::SameFile);
 }
 
 int main()
