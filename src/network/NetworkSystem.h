@@ -140,6 +140,12 @@ private:
     void SendBaselineTo(PeerHandle peer, entt::registry& reg);
     void HandleSceneReady(PeerHandle peer, entt::registry& reg);
 
+    // ---- 違反（壊れたパケット・不正なパス）。1 回で切断する ----
+    void ReportViolation(const std::string& why);
+    bool                          m_violation = false;
+    std::string                   m_violationWhy;
+    std::unordered_set<PeerHandle> m_badPeers;   // 違反で切断中のピア（同じバッチの残りを捨てる）
+
     // ---- クライアント専用 ----
     void HandleWelcome(const std::vector<u8>& body);
     void HandleBaseline(const std::vector<u8>& body, entt::registry& reg);

@@ -134,6 +134,12 @@ void DestroyEntitySubtree(entt::registry& reg, entt::entity root)
 }
 } // namespace
 
+void NetworkSystem::ReportViolation(const std::string& why)
+{
+    m_violation = true;
+    if (m_violationWhy.empty()) m_violationWhy = why;   // 最初の理由だけ残す
+}
+
 void NetworkSystem::PreSimUpdate(f32 /*dt*/, entt::registry& reg)
 {
     if (!m_transport) return;
@@ -160,18 +166,34 @@ void NetworkSystem::PreSimUpdate(f32 /*dt*/, entt::registry& reg)
     for (auto& ev : events)
     {
         if (!m_transport) break;   // ハンドラが切断した
+        // 違反で切断したピアの、同じバッチの残りは捨てる（切断の通知だけは通す）
+        if (ev.type != TransportEventType::Disconnected && m_badPeers.count(ev.peer)) continue;
+        if (ev.type == TransportEventType::Disconnected) m_badPeers.erase(ev.peer);
+        m_violation = false;
+        m_violationWhy.clear();
         try
         {
             HandleTransportEvent(ev, reg);
+            if (m_violation && m_transport && ev.type != TransportEventType::Disconnected)
+            {
+                // 壊れたパケット・不正なパスは 1 回で切断する（ログは 1 回だけ）。
+                // クライアント側ではホストが悪者。切断が確定すると Disconnected で net.disconnected が飛び、
+                // 既存の経路（Lua / メニューへ戻る）に乗る。
+                Logger::Warn("NetworkSystem: peer {} の違反（{}）。切断します", ev.peer, m_violationWhy);
+                m_badPeers.insert(ev.peer);
+                m_transport->DisconnectPeer(ev.peer);
+            }
         }
         catch (const std::exception& e)
         {
             Logger::Error("NetworkSystem: peer {} のパケット処理で例外を捕まえたので切断します: {}", ev.peer, e.what());
+            m_badPeers.insert(ev.peer);
             if (m_transport) m_transport->DisconnectPeer(ev.peer);
         }
         catch (...)
         {
             Logger::Error("NetworkSystem: peer {} のパケット処理で不明な例外を捕まえたので切断します", ev.peer);
+            m_badPeers.insert(ev.peer);
             if (m_transport) m_transport->DisconnectPeer(ev.peer);
         }
     }
@@ -342,7 +364,7 @@ void NetworkSystem::HandleWelcome(const std::vector<u8>& body)
             const AssetRelPathError pe = ValidateAssetRelPath(scenePath, &norm, /*strict*/ false);
             if (pe != AssetRelPathError::None)
             {
-                Logger::Warn("NetworkSystem: Welcome のシーンパスが不正なので無視しました（{}）", AssetRelPathErrorText(pe));
+                ReportViolation(std::string("Welcome のシーンパスが不正です（") + AssetRelPathErrorText(pe) + "）");
                 return;
             }
             scenePath = std::move(norm);
@@ -376,7 +398,7 @@ void NetworkSystem::HandleWelcome(const std::vector<u8>& body)
     }
     catch (const NetReadError&)
     {
-        Logger::Warn("NetworkSystem: Welcome パケットの解析に失敗しました");
+        ReportViolation("Welcome パケットの解析に失敗しました");
     }
 }
 
@@ -396,7 +418,7 @@ void NetworkSystem::HandleBaseline(const std::vector<u8>& body, entt::registry& 
     }
     catch (const NetReadError&)
     {
-        Logger::Warn("NetworkSystem: Baseline パケットの解析に失敗しました");
+        ReportViolation("Baseline パケットの解析に失敗しました");
         return;
     }
 
@@ -441,7 +463,7 @@ void NetworkSystem::HandleSpawn(const std::vector<u8>& body)
         const AssetRelPathError pe = ValidateAssetRelPath(sp.prefabPath, &norm, /*strict*/ false);
         if (pe != AssetRelPathError::None)
         {
-            Logger::Warn("NetworkSystem: Spawn のプレハブパスが不正なので無視しました（{}）", AssetRelPathErrorText(pe));
+            ReportViolation(std::string("Spawn のプレハブパスが不正です（") + AssetRelPathErrorText(pe) + "）");
             return;
         }
         sp.prefabPath = std::move(norm);
@@ -449,7 +471,7 @@ void NetworkSystem::HandleSpawn(const std::vector<u8>& body)
     }
     catch (const NetReadError&)
     {
-        Logger::Warn("NetworkSystem: Spawn パケットの解析に失敗しました");
+        ReportViolation("Spawn パケットの解析に失敗しました");
     }
 }
 
@@ -474,7 +496,7 @@ void NetworkSystem::HandleDespawn(const std::vector<u8>& body, entt::registry& r
     }
     catch (const NetReadError&)
     {
-        Logger::Warn("NetworkSystem: Despawn パケットの解析に失敗しました");
+        ReportViolation("Despawn パケットの解析に失敗しました");
     }
 }
 
@@ -679,12 +701,21 @@ void NetworkSystem::HandleSnapshot(const std::vector<u8>& body, entt::registry& 
                     }
                 }
             }
-            if (!reconciled) m_interpBuffers[netId].Push(s);
+            if (!reconciled)
+            {
+                // ★未知の netId で補間バッファを作らない（敵対的なホストが無数の netId を送ってメモリを食わせる）。
+                //   既存のエンティティの分だけ。バッファ数にも上限（エンティティ数 + 余裕）を置く。
+                auto bit = m_interpBuffers.find(netId);
+                if (bit != m_interpBuffers.end())
+                    bit->second.Push(s);
+                else if (FindEntityByNetId(netId) != entt::null && m_interpBuffers.size() < m_netToEntity.size() + 64)
+                    m_interpBuffers[netId].Push(s);
+            }
         }
     }
     catch (const NetReadError&)
     {
-        Logger::Warn("NetworkSystem: Snapshot パケットの解析に失敗しました");
+        ReportViolation("Snapshot パケットの解析に失敗しました");
     }
 }
 
@@ -842,7 +873,7 @@ void NetworkSystem::HandleRpc(PeerHandle fromPeer, const std::vector<u8>& body)
     }
     catch (const NetReadError&)
     {
-        Logger::Warn("NetworkSystem: RpcMessage パケットの解析に失敗しました");
+        ReportViolation("RpcMessage パケットの解析に失敗しました");
     }
 }
 
@@ -917,7 +948,7 @@ void NetworkSystem::HandleInput(PeerHandle fromPeer, const std::vector<u8>& body
     }
     catch (const NetReadError&)
     {
-        Logger::Warn("NetworkSystem: Input パケットの解析に失敗しました");
+        ReportViolation("Input パケットの解析に失敗しました");
     }
 }
 
