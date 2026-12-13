@@ -4,6 +4,7 @@
 #include "editor/EditorIcons.h"
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
+#include "editor/UiWidgetsGg.h"
 #include "project/GitHistoryGraph.h"
 
 #include "project/GitParse.h"

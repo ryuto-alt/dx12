@@ -4,6 +4,7 @@
 #include "editor/EditorTheme.h"
 #include "editor/Toast.h"
 #include "editor/UiWidgets.h"
+#include "editor/UiWidgetsGg.h"
 
 #include "core/CrashHandler.h"
 #include "project/GhClient.h"

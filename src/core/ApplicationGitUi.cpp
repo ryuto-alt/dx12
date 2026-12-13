@@ -17,6 +17,7 @@
 #include "editor/EditorIcons.h"
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
+#include "editor/UiWidgetsGg.h"
 #include "editor/panels/GitHubPanel.h"   // WriteBusy（GitHub への書き込み中は Git の操作を断る）
 #include "editor/panels/GitPanels.h"
 #include "project/GitOps.h"
