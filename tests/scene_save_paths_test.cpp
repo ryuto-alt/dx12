@@ -212,6 +212,17 @@ void TestCreateDefaultStructureKeepsExisting(const fs::path& root)
     info.scriptsDir = (fresh / "scripts").string() + "/";
     Project::CreateDefaultStructure(info);
     CHECK(fs::exists(fresh / "assets" / "scenes" / "main.json"));
+
+    // 新規プロジェクトには Lua の型定義（LuaLS 用）が配置される（L1-D / E-09）。
+    CHECK(fs::exists(fresh / ".dx12" / "lua-defs" / "dx12e.lua"));
+    CHECK(fs::exists(fresh / ".dx12" / "lua-defs" / "dx12e-prelude.lua"));
+    CHECK(fs::exists(fresh / ".luarc.json"));
+    CHECK(fs::exists(fresh / ".vscode" / "extensions.json"));
+    {
+        std::ifstream f(fresh / ".luarc.json", std::ios::binary);
+        const std::string luarc((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        CHECK(luarc.find(".dx12/lua-defs") != std::string::npos);
+    }
 }
 
 int main()
@@ -220,6 +231,7 @@ int main()
     fs::remove_all(root);
     fs::create_directories(root / "data");
     SetEnvironmentVariableA("DX12E_DATA_DIR", (root / "data").string().c_str());
+    SetEnvironmentVariableA("DX12E_LUA_DEFS_DIR", DX12E_LUA_DEFS_SRC_DIR);   // 型定義の配置元（ソースツリーの tools/lua-defs）
 
     TestNames();
     TestExistence(root);

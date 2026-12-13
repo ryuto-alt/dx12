@@ -10,6 +10,8 @@
 #include "scene/Scene.h"
 #include "scene/SceneSerializer.h"
 #include "editor/HierarchyActions.h"   // 非表示 / ロック / フォルダ（ヒエラルキー。Undo つき）
+#include "core/LuaDefsInstaller.h"     // ツール > Lua の型定義を配置
+#include "core/PathResolver.h"
 
 #pragma warning(push)
 #pragma warning(disable: 4100 4189 4201 4244 4267 4996)
@@ -139,7 +141,7 @@ const char* IconFor(std::string_view id)
         {"view.fullscreen", ICON_T_MONITOR}, {"view.viewportBar", ICON_AXIS3D}, {"view.outline", ICON_SCAN_EYE},
         {"view.theme.graphite", ICON_T_SUN}, {"view.theme.default", ICON_T_SUN}, {"view.theme.b", ICON_T_SUN}, {"view.theme.c", ICON_T_SUN},
         {"play.toggle", ICON_PLAY}, {"play.stop", ICON_STOP}, {"play.pause", ICON_PAUSE},
-        {"palette.commands", ICON_SEARCH}, {"palette.quickOpen", ICON_SEARCH}, {"help.whatsNew", ICON_MEGAPHONE},
+        {"palette.commands", ICON_SEARCH}, {"palette.quickOpen", ICON_SEARCH}, {"help.whatsNew", ICON_MEGAPHONE}, {"tools.installLuaDefs", ICON_FILE_CODE},
         {"matgraph.new", ICON_FILE_PLUS}, {"matgraph.newPbr", ICON_FILE_PLUS}, {"matgraph.open", ICON_FOLDER_OPEN}, {"matgraph.save", ICON_SAVE},
         {"matgraph.saveAs", ICON_SAVE}, {"matgraph.recompile", ICON_REFRESH}, {"matgraph.nextDiag", ICON_ERROR}, {"matgraph.copyHlsl", ICON_COPY},
         {"matgraph.promote", ICON_T_MATERIAL}, {"matgraph.sample", ICON_T_SPLINE},
@@ -400,8 +402,24 @@ bool Execute(EditorContext& ctx, const Env& env, std::string_view id)
     if (id == "palette.commands")  { ctx.paletteRequest = 1; return true; }
     if (id == "palette.quickOpen") { ctx.paletteRequest = 2; return true; }
 
+    // ---- ツール ----
+    // 開いているプロジェクト（PathResolver::BaseDir）へ Lua の型定義を置く。既存の .luarc.json は触らない。
+    if (id == "tools.installLuaDefs")
+    {
+        const std::filesystem::path root(PathResolver::Utf8ToWide(PathResolver::BaseDir()));
+        const auto r = luadefs::InstallLuaDefs(root, luadefs::FindEngineLuaDefsDir());
+        if (!r.ok)
+            ctx.Notify(ui::ToastKind::Error, "Lua の型定義を置けませんでした: " + r.error);
+        else if (!r.error.empty())
+            ctx.Notify(ui::ToastKind::Warn, "Lua の型定義を置きました（一部失敗）: " + r.error);
+        else
+            ctx.Notify(ui::ToastKind::Success, r.wroteLuarc ? "Lua の型定義と .luarc.json を置きました"
+                                                            : "Lua の型定義を更新しました（既存の .luarc.json はそのまま）");
+        return true;
+    }
+
     // ---- ヘルプ ----
-    if (id == "help.whatsNew")     { ctx.whatsNewRequest = true; return true; }   // 実処理は Application::RenderWhatsNewPopup が消化する
+    if (id == "help.whatsNew")    { ctx.whatsNewRequest = true; return true; }   // 実処理は Application::RenderWhatsNewPopup が消化する
 
     return false;
 }

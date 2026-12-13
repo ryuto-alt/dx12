@@ -394,6 +394,8 @@ void ToolbarPanel::Render(bool isPlaying,
                 ctx.showBuildSettings = true;
             ImGui::Separator();
             DrawToolWindowItems(ctx, tools::MenuHome::Tools, /*allHomes=*/false);
+            ImGui::Separator();
+            cmd::MenuItem(ctx, cmdEnv, "tools.installLuaDefs");   // Lua の型定義（LuaLS 用）を開いているプロジェクトへ置く
             ImGui::EndMenu();
         }
         ui::PopMenuStyle();

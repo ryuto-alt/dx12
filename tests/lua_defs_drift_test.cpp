@@ -103,6 +103,8 @@ std::set<std::string> ScanImpl(const std::vector<std::string>& files, std::set<s
     std::set<std::string> out;
     static const std::regex reSetFn(R"re((\w+)\.set_function\(\s*"(\w+)")re");
     static const std::regex reIndex(R"re((\w+)\["(\w+)"\]\s*=[^=])re");
+    // (*m_lua)["SCREEN_W"] = w;  のような state 参照経由のグローバル代入
+    static const std::regex reGlobalDeref(R"re(\(\*m_lua\)\["(\w+)"\]\s*=[^=])re");
     static const std::regex reTable(R"re(create_named_table\(\s*"(\w+)"\))re");
     static const std::regex reVar(R"((\w+)\s*=[^=])");
     static const std::regex reLuaFn(R"(^function\s+([\w.]+)(?:[.:](\w+))?\s*\()");
@@ -181,6 +183,11 @@ std::set<std::string> ScanImpl(const std::vector<std::string>& files, std::set<s
                 if (t != varToTable.end()) AddEntry(out, t->second, name);
                 else unknownVars.insert(var + "." + name);
             }
+            // `= sol::lua_nil` は「消す」操作なので束縛とは数えない
+            if (cpp.find("= sol::lua_nil") == std::string::npos)
+                for (auto it = std::sregex_iterator(cpp.begin(), cpp.end(), reGlobalDeref);
+                     it != std::sregex_iterator(); ++it)
+                    AddEntry(out, kGlobal, (*it)[1].str());
             for (auto it = std::sregex_iterator(cpp.begin(), cpp.end(), reIndex);
                  it != std::sregex_iterator(); ++it)
             {

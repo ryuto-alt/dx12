@@ -88,6 +88,7 @@ function Vec3.new(x, y, z) end
 ---シーン内のエンティティ
 ---@class Entity
 ---@field name string エンティティ名（読み取り専用）
+---@field id integer 数値 ID（events の data.source / data.other と同じ値。比べて「誰の出来事か」を判定する。読み取り専用）
 ---@field transform Transform Transform（読み書き可）
 local Entity = {}
 
@@ -227,6 +228,57 @@ function Entity:stopSprite() end
 ---スプライトシートを差し替える（再生位置は 0 に戻る）
 ---@param sheetPath string assets 相対（例 "spriteanim/player.spranim"）
 function Entity:setSpriteSheet(sheetPath) end
+
+---ライト（PointLight / DirectionalLight / SpotLight）の統一プロキシ
+---@class Light
+---@field type "point"|"directional"|"spot" 種類（読み取り専用）
+---@field id integer エンティティ ID（読み取り専用。Flicker のキーに使われる）
+---@field intensity number 強さ
+---@field color Vec3 色（読みは値コピー。補間中に from を掴んでも動かない）
+---@field direction Vec3 向き（directional / spot のみ。書き込み時に正規化される）
+---@field range number 距離（point / spot のみ。directional は 0）
+---@field ambient number 環境光（directional のみ＝シーン全体）
+---@field innerAngle number 内コーン角・度（spot のみ）
+---@field outerAngle number 外コーン角・度（spot のみ）
+---@field castShadows boolean 影を落とすか（point / spot のみ）
+---注: 持っていない型のプロパティは「読むと既定値・書くと無視」。型分岐を書かなくてよい
+local Light = {}
+
+---@return boolean
+function Light:isValid() end
+
+---色を 3 数値で書く近道（Vec3 を作らずに済む）
+---@param r number
+---@param g number
+---@param b number
+function Light:setColor(r, g, b) end
+
+---向きを 3 数値で書く近道（正規化される）
+---@param x number
+---@param y number
+---@param z number
+function Light:setDirection(x, y, z) end
+
+---このエンティティのライト成分を返す。無ければ nil
+---@return Light|nil
+function Entity:light() end
+
+---ライトを後付けする。既にあればそれを返す
+---@param kind? "point"|"directional"|"dir"|"sun"|"spot" 既定 "point"
+---@return Light
+function Entity:addLight(kind) end
+
+---付いているライト成分を全部外す（消灯ではなく削除＝CB 枠が空く）
+function Entity:removeLight() end
+
+---Camera コンポーネントの垂直 FOV（度）
+---@return number
+function Entity:getFov() end
+
+---Camera コンポーネントの垂直 FOV を設定する（度）。
+---ズームは毎フレーム絶対値で書く（renderer 側へ書いても翌フレームに戻る）。
+---@param deg number
+function Entity:setFov(deg) end
 
 -- ============================================================
 -- scene: エンティティの取得・生成・検索
@@ -673,6 +725,75 @@ function Scene:queryByTag(tag) end
 ---@return string[]
 function Scene:queryInBox(minX, minZ, maxX, maxZ, tag) end
 
+---太陽（最初の DirectionalLight）を Light で返す。無ければ nil
+---@return Light|nil
+function Scene:sun() end
+
+---ライト本数と上限（point + spot の合計 1024 灯、1 クラスタ 128 灯。超えた分は無言で描画されない）
+---@return { point: integer, spot: integer, directional: integer, total: integer, maxTotal: integer, maxPerCluster: integer, maxPoint: integer, maxSpot: integer }
+function Scene:lightCount() end
+
+---環境光（影の明るさ）。実体は DirectionalLight.ambient で、読みは最初の太陽から
+---@return number
+function Scene:getAmbient() end
+
+---環境光を設定する（全 DirectionalLight へ書く）
+---@param v number
+function Scene:setAmbient(v) end
+
+---リアルタイム影（CSM）が ON か
+---@return boolean
+function Scene:getShadowsEnabled() end
+
+---リアルタイム影の ON/OFF。false で影パスごとスキップ
+---@param b boolean
+function Scene:setShadowsEnabled(b) end
+
+---スカイボックス / IBL の設定
+---@return { envMapPath: string, iblIntensity: number, skyboxIntensity: number, drawSkybox: boolean }
+function Scene:getSkybox() end
+
+---スカイボックス / IBL を設定する（渡したキーだけ上書き。envMapPath の実行時差し替えは非対応）
+---@param t { iblIntensity?: number, skyboxIntensity?: number, drawSkybox?: boolean }
+function Scene:setSkybox(t) end
+
+---画面分割。0/1=解除、2..4=分割（クランプ）。区画 1=メインカメラ（フルポスト）、2..4=setSplitView のカメラ。
+---n=2 は既定で左右、layout="rows" なら上下（layout は n=2 のみ有効）。3/4 は 2x2。区画の間は 2px。
+---ゲームの絵のときだけ有効、Play 停止 / シーン切替で解除。
+---@param n integer
+---@param layout? "cols"|"rows"
+function Scene:setSplitScreen(n, layout) end
+
+---分割数（分割していなければ 0）
+---@return integer
+function Scene:getSplitScreen() end
+
+---区画 i（2..4）のカメラ。位置→注視点、上は +Y。毎フレーム呼ぶ。
+---区画 2..4 はトーンマップのみ（ブルーム / TAA / パーティクル無し）、影は区画 1 のものを読む。
+---@param i integer 2..4
+---@param px number
+---@param py number
+---@param pz number
+---@param tx number
+---@param ty number
+---@param tz number
+---@param fovDeg? number 縦 FOV（度）。既定 60
+function Scene:setSplitView(i, px, py, pz, tx, ty, tz, fovDeg) end
+
+---ゲーム矩形全体の物理 px（ui:text / ui:rect の座標系の大きさ）
+---@return number w
+---@return number h
+function Scene:getViewSize() end
+
+---区画 i（1..4）の矩形。ゲーム矩形の原点から見た ui 座標そのまま（2px の隙間込み）。
+---分割なし / i が n 超過は全体 0,0,w,h
+---@param i integer
+---@return number x
+---@return number y
+---@return number w
+---@return number h
+function Scene:getSplitRect(i) end
+
 ---シーン（エンティティの生成・検索・クエリ）
 ---@type Scene
 scene = nil
@@ -788,6 +909,15 @@ function Input:setPadVibration(pad, leftMotor, rightMotor) end
 ---@param rightMotor number
 ---@param seconds number
 function Input:setPadVibrationTimed(pad, leftMotor, rightMotor, seconds) end
+
+---カーソルの下に UI がある（暗幕やボタンがクリックを吸う）
+---@return boolean
+function Input:isUiCapturingMouse() end
+
+---方向 / 決定入力を UI が使っている（フォーカスが UI に乗っている）。
+---ゲーム側で `if input:isUiCapturingNav() then return end` のように自分で止めること
+---@return boolean
+function Input:isUiCapturingNav() end
 
 ---キーボード / マウス / ゲームパッド入力
 ---@type Input
@@ -1119,6 +1249,14 @@ function PhysicsSystem:jump(e, amount) end
 ---@param e Entity
 ---@return boolean
 function PhysicsSystem:isGrounded(e) end
+
+---任意座標へ即テレポートする（復帰処理にはこれ）。
+---CharacterController > RigidBody > Transform の優先で処理先を切り替え、CC は縦速度もリセットする。
+---@param e Entity
+---@param x number
+---@param y number
+---@param z number
+function PhysicsSystem:warp(e, x, y, z) end
 
 ---物理（Jolt）: 当たり判定・剛体・キャラ操作
 ---@type PhysicsSystem
@@ -1468,6 +1606,20 @@ function logWarn(...) end
 ---エラーログ（コンソールで赤・コンソールタブが自動で前面に出る）
 ---@param ... any
 function logError(...) end
+
+---log と同じ（引数を連結してエンジンのログへ出す）
+---@param ... any
+function print(...) end
+
+---プロジェクトの既定トランジション（エディタのトランジション窓で選んだもの）でシーンを切り替える
+---@param rel string assets/ からの相対パス
+---@param dur? number 秒（省略で既定）
+function sceneTransition(rel, dur) end
+
+---フォーカスナビ（矢印 / D-pad + Enter/Space/A）へ初期フォーカスを与える。
+---メニュー表示時に既定ボタンへ当てて、パッドですぐ操作できるようにする用。
+---@param target Entity|integer エンティティまたは数値 id
+function setUiFocus(target) end
 
 -- ※ print(...) も log と同じ経路（コンソールパネル）に出るよう差し替え済み
 

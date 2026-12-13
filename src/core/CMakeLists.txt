@@ -12,6 +12,8 @@ add_library(Core STATIC
     Version.cpp
     SceneBackup.cpp                  # シーンの世代つきバックアップ（.dx12/backups/）。tests/scene_backup_test.cpp
     AtomicFile.cpp                   # 原子的な書き込み（一時ファイル→flush→検証→置き換え）。ユーザーデータを書く全経路が使う。tests/atomic_file_test.cpp
+    LuaDefsInstaller.cpp             # Lua の型定義（tools/lua-defs）を .dx12/lua-defs と .luarc.json へ配置。tests/lua_defs_install_test.cpp
+    LuaDefsLocate.cpp                # エンジン側の tools/lua-defs の場所を探す（PathResolver 依存。テストには入れない）
     # Application の実装は 1 ファイル 18k 行のゴッドファイルだったので、クラス定義
     # (Application.h) を一切変えずにテーマ別 TU へ分割してある。担当を分けて同時に
     # 触れるようにするのが目的なので、新しい実装は該当テーマのファイルへ足すこと。
