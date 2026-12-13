@@ -1,7 +1,7 @@
 {
  "_doc": "旧 220 ツールの tools/list を固定したスナップショット(scripts/gen_legacy_snapshot.mjs で生成/--check で検査)。sha256 は M0 時点の tools/list の 1 ツール分の JSON.stringify(legacy モードと完全一致)。semSha256 は outputSchema と M3 が足した destructiveHint を外した『意味的な同一性』のハッシュ(full / core 面の旧ツールはこちらで比較)。outputSchemaBytes は M3 で削った outputSchema の JSON バイト数。",
  "count": 220,
- "totalBytes": 434536,
+ "totalBytes": 435946,
  "outputSchemaBytesTotal": 61509,
  "tools": [
   {
@@ -3592,8 +3592,8 @@
   },
   {
    "name": "dx12_git_status",
-   "sha256": "c82b22a4e5640b851fc9cb562f50d0ef3b7b066f055b0d9c50dc525fed585ca9",
-   "semSha256": "8be47b64f51b170053309e80e76c07cf347808c0eb401cac2e9a67d876158067",
+   "sha256": "e2ab3ead4497e114e1676ed473a03901ae88873a10db080866197c390f4b9439",
+   "semSha256": "774ca3cca9542765a3049c5875c01426e4d9d9f166a7ac46f9d1e74e5344e8d3",
    "outputSchemaBytes": 303,
    "argKeys": [],
    "annotations": {
@@ -3616,7 +3616,7 @@
   },
   {
    "name": "dx12_git_checkout",
-   "sha256": "38e034e43c128db4e77164d5174b91f71d50d210e520e46e83b0ed882f541a1a",
+   "sha256": "93b9081588fc698436c3efc45dafcc9ff3d50ddd31da371450c1692ddc6fb4a6",
    "semSha256": "808a07fd54de1760192fd02db25adbb83125e1ff7b8bf159a87df10b1beca759",
    "outputSchemaBytes": 303,
    "argKeys": [
@@ -3625,12 +3625,13 @@
    ],
    "annotations": {
     "title": "ブランチ切替/作成",
-    "openWorldHint": false
+    "openWorldHint": false,
+    "destructiveHint": true
    }
   },
   {
    "name": "dx12_git_merge",
-   "sha256": "85678cc71fdbf53f5459b4f170d6fb2fc77bba5a4da252dbeb63a47f76d1e642",
+   "sha256": "04b09d822a465662e1d68ae87fde5531d7745737e29b179f3671d23eb5a86ceb",
    "semSha256": "7115a76b5ad11b3b29cced890e0987ede527499025870728fa61562d705e7d09",
    "outputSchemaBytes": 303,
    "argKeys": [
@@ -3639,24 +3640,26 @@
    ],
    "annotations": {
     "title": "ブランチをマージ",
-    "openWorldHint": false
+    "openWorldHint": false,
+    "destructiveHint": true
    }
   },
   {
    "name": "dx12_git_merge_abort",
-   "sha256": "9916532db818ac1d74ed8836ec748b2e364802972e5ac31d5149fcd9e440d71d",
-   "semSha256": "d3eca818c9c14b6f7313e1b12ab27de78f2e18ebccde1c06a6e5756fd58fb72f",
+   "sha256": "c70fa49a742ff1864fd15f01ccf5dc5fc0b66ccc5979c78eb55cf8ffd1ec2aec",
+   "semSha256": "47a6dc1d72584835361a87ca0ffb44317b45a7477795a85a67fdedee2fc328cd",
    "outputSchemaBytes": 303,
    "argKeys": [],
    "annotations": {
     "title": "マージを中止",
-    "openWorldHint": false
+    "openWorldHint": false,
+    "destructiveHint": true
    }
   },
   {
    "name": "dx12_git_commit",
-   "sha256": "32244767a2f6508d41632a918634c4e96e05eaf8a37fbd0578a06af36693daa1",
-   "semSha256": "4538072b963214fffad4838305e5c77c6c533b453b1482fd91b84e95b7332cba",
+   "sha256": "e43f7d4d16a9a17b9679f909ae62b2bf8d95300bab66c2dc150feeee7617ab87",
+   "semSha256": "60d54933a68531e25717d6a5f1b3d63efa1e5b0f2217ac5439fd385ad71cf3cc",
    "outputSchemaBytes": 303,
    "argKeys": [
     "message"
@@ -3668,24 +3671,26 @@
   },
   {
    "name": "dx12_git_push",
-   "sha256": "422b13d8beb78c588c6419196c86c4ca2a83c8a39e02af9756a7b6e71b19aa32",
-   "semSha256": "516c9807977b8f721aa827c67b3889b2e7f1bdfdc6fabbd34a48b124cf0a349b",
+   "sha256": "5c7158f1ecd556ab6374236db35b37a83b136c23b6fa510207eca1214f995869",
+   "semSha256": "2a1cf8bfb227d83db75c2d4ca73cf51cfd7412f99fa82d51633b9dc3039bdbc5",
    "outputSchemaBytes": 303,
    "argKeys": [],
    "annotations": {
     "title": "プッシュ",
-    "openWorldHint": false
+    "openWorldHint": false,
+    "destructiveHint": true
    }
   },
   {
    "name": "dx12_git_pull",
-   "sha256": "313aa72795b32d85d8db458fb66601391bc0e95ca99e83bbe2cbb2943871c3b4",
-   "semSha256": "14bf9a99dd8db45c26433287f8afb08970f624e610f790730c9c6a0e175b0588",
+   "sha256": "9f26068f15fb67523fe1222e9476f94e70238f2b52e7d78118b2ef05d780533a",
+   "semSha256": "0d33b839a30c648705b70cc92780d33062a28b0c593fa8b3e585639c58bae626",
    "outputSchemaBytes": 303,
    "argKeys": [],
    "annotations": {
     "title": "プル",
-    "openWorldHint": false
+    "openWorldHint": false,
+    "destructiveHint": true
    }
   },
   {
