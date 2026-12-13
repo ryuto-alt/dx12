@@ -1459,8 +1459,6 @@ private:
     std::string              m_gitProgress;              // 直近の進捗行（ワーカーが書く）
     // プッシュ失敗の分類（バナーの案内ボタンに使う）
     gitparse::PushErrorKind  m_gitLastPushError = gitparse::PushErrorKind::None;
-    bool                     m_gitOpWasPush = false;
-    bool                     m_gitPendingPushWasPush = false;
     // 100MB 以上のファイルでコミットが止まったときの一覧
     std::vector<GitLargeFile> m_gitLargeBlocked;
     std::vector<GitLargeFile> m_gitLargeWarned;
@@ -1478,8 +1476,6 @@ private:
     float                    m_sceneFsWait   = 0.0f;
     bool                     m_sceneCheckPending = false;
     bool                     m_sceneChangeModal = false;   // 確認待ち（この間は MCP 自動保存を止める）
-    bool                     m_sceneChangeGone  = false;
-    float                    m_gitFetchNoticeCooldown = 0.0f;
 
     // upstream に対する未送信/未取得コミット数（VS の ↑/↓ 表示用。-1=upstream無し/未取得）
     int         m_gitAhead  = -1;

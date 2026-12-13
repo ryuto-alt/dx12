@@ -1,7 +1,7 @@
 {
  "_doc": "旧 220 ツールの tools/list を固定したスナップショット(scripts/gen_legacy_snapshot.mjs で生成/--check で検査)。sha256 は M0 時点の tools/list の 1 ツール分の JSON.stringify(legacy モードと完全一致)。semSha256 は outputSchema と M3 が足した destructiveHint を外した『意味的な同一性』のハッシュ(full / core 面の旧ツールはこちらで比較)。outputSchemaBytes は M3 で削った outputSchema の JSON バイト数。",
  "count": 220,
- "totalBytes": 435946,
+ "totalBytes": 435945,
  "outputSchemaBytesTotal": 61509,
  "tools": [
   {
@@ -3658,8 +3658,8 @@
   },
   {
    "name": "dx12_git_commit",
-   "sha256": "e43f7d4d16a9a17b9679f909ae62b2bf8d95300bab66c2dc150feeee7617ab87",
-   "semSha256": "60d54933a68531e25717d6a5f1b3d63efa1e5b0f2217ac5439fd385ad71cf3cc",
+   "sha256": "39e1fff41551652f0ec7c1399290545e649ac8364f4d8d40634a5a4508313df8",
+   "semSha256": "0b616973dd034897afb4f39424c9e9a51044bcc9b0e8d3be5e7e688e0ffa1380",
    "outputSchemaBytes": 303,
    "argKeys": [
     "message"

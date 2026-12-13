@@ -1252,6 +1252,8 @@ void Application::RenderVersionControlWindow()
                 ImGui::TextColored(th::Warn, "⚠ %s でコンフリクトが発生しました。下の一覧から解消してください", m_gitOpLabel.c_str());
             else if (m_gitCancel.load() && m_gitOutput.find("キャンセル") != std::string::npos)
                 ImGui::TextColored(th::Warn, "● %s をキャンセルしました", m_gitOpLabel.c_str());
+            else if (!m_gitLargeBlocked.empty())
+                ImGui::TextColored(th::Warn, "● %s を中止しました（大きいファイル）。下の案内から対処してください", m_gitOpLabel.c_str());
             else
             {
                 ImGui::TextColored(th::Bad, "✗ %s 失敗 (下の出力ログを確認してください)", m_gitOpLabel.c_str());
