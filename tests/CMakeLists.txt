@@ -1108,6 +1108,18 @@ if(TARGET Scripting)
     add_test(NAME LuaErrorTests COMMAND LuaErrorTests)
     set_tests_properties(LuaErrorTests PROPERTIES TIMEOUT 120)
 
+    # --lua-test の実行器（E-15 層 2/3）。見本プロジェクト tests/golden/lua_test_project を実際に走らせる。
+    add_executable(LuaTestRunnerTests lua_test_runner_test.cpp)
+    target_link_libraries(LuaTestRunnerTests PRIVATE Scripting)
+    target_include_directories(LuaTestRunnerTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
+    target_compile_definitions(LuaTestRunnerTests PRIVATE LUA_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden/lua_test_project")
+    if(MSVC)
+        target_compile_options(LuaTestRunnerTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(LuaTestRunnerTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME LuaTestRunnerTests COMMAND LuaTestRunnerTests)
+    set_tests_properties(LuaTestRunnerTests PROPERTIES TIMEOUT 180)
+
     # エラー文から file / line / stack を取り出す純関数（E-10）。
     add_executable(ScriptErrorInfoTests script_error_info_test.cpp
                    ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptErrorInfo.cpp)

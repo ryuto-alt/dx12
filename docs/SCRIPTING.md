@@ -465,6 +465,47 @@ Lua のフックは増やさず、時計を 1 回余計に読んで集計表へ�
 - `callback` は `OnUpdate` / `OnStart` / `event`（`events:on` のハンドラ。購読したスクリプトの名前で出る）/ `timer`（`time.after`・`every`・`task` を回す tick 1 本ぶん。タスクとタイマーは同じ tick の中で回るので分けない）/
   `OnDestroy` / `load`（.lua の読み込み）/ `eval` / `rpc` / `sequence` / `ai` / `tween`。
 
+### Lua のテスト（`--lua-test` / `dx12_lua_test`）
+
+コンポーネントやゲームのルールを、窓も GPU も無しで自動テストできる。プロジェクトの **`tests/**/*.test.lua`** に書く。
+
+```
+DX12Engine.exe --lua-test <プロジェクトのフォルダ> [パターン] [--out result.json]
+```
+- 結果は **JSON**（標準出力。`--out` でファイルにも）。終了コード **0 = 全部通った / 1 = 失敗あり / 2 = 実行できなかった**（テストが 0 件・読み込み失敗を含む）。
+- パターンは `<ファイル> :: <テスト名>` への部分一致（大文字小文字を無視。`*` は任意の並び）。例: `door` / `Door*openHeight`。
+- MCP: **`dx12_lua_test {project, pattern?, timeoutSec?, verbose?, engine?}`**（起動中のエディタには触らない別プロセス。失敗は `message` に `tests/x.test.lua:行:` 付きで返る）。
+- テスト 1 件ごとに **Play 開始と同じ順序で Lua を作り直す**（`game.lua` の `OnStart` まで走る）ので、グローバルや購読が件どうしで漏れない。
+
+```lua
+-- tests/door.test.lua
+describe("Door", function()
+  test("イベントで開いて、openHeight で止まる", function()
+    local door = spawn("Door1", "components/Door.lua", { openHeight = 2, speed = 4 })
+    step(1)                                  -- OnStart を走らせる
+    emit("door_open")                        -- events:emit
+    seconds(2)                               -- 2 秒ぶん進める（= step(120)）
+    expect(door.transform.position.y):toBeNear(2, 0.001)
+  end)
+end)
+```
+
+| 関数 | 内容 |
+|---|---|
+| `test(名前, fn)` / `it` / `describe(名前, fn)` | テストの登録。`describe` は入れ子にでき、名前は `A > B > テスト名` になる |
+| `step(n)` / `seconds(sec)` | 時間を進める。1 フレーム = 1/60 秒で `OnUpdate` → コンポーネントの `OnUpdate` → Trigger → イベントの配送の順に回す。1 件で進められるのは合計 36000 フレームまで |
+| `spawn(名前, スクリプト?, props?)` | Transform だけのエンティティを作り、`assets` 相対のスクリプトを付けて返す。`props` は `{ 名前 = 値 }`（数値・真偽・文字列・`{x,y,z}`/`Vec3`。スクリプトの `properties` に宣言した名前だけ）。次の `step` で `OnStart` が走る |
+| `emit(名前, ...)` | `events:emit`。購読者には次の `step` で届く |
+| `entity(名前)` / `destroy(e)` | `scene:findEntity` / `scene:remove` |
+| `expect(値):toBe(x)` | `==`。ほかに `toEqual`（深い比較・`Vec3` 対応）/ `toBeNear(x, 許容=1e-4)`（数値・`Vec3`）/ `toBeTruthy` / `toBeFalsy` / `toBeNil` / `toBeGreaterThan` / `toBeLessThan` / `toContain`（文字列・テーブル）/ `toThrow(部分文字列?)`。`expect(値).never:toBe(x)` で否定 |
+| `fail(メッセージ)` | その場で失敗にする |
+
+- **期待が全部通っても、Lua のエラーが出ていたら失敗にする**（コンポーネントの `OnUpdate` のエラー・`task` / `time` / イベントのエラー・`game.lua` の `OnUpdate` の停止）。メッセージは Inspector と同じ `file:line` つき。
+- `spawn` は GPU が無いので描画（メッシュ）を持たない。見た目ではなく**振る舞い**（位置・状態・イベント）をテストする。物理・カメラ・音はテストでは null（呼ぶとエラーになる）。
+- テストで使う名前（`test` `describe` `expect` `step` `seconds` `spawn` `emit` `entity` `destroy` `fail`）は `game.lua` のグローバルと被らないようにする。
+- 見本: `tests/golden/lua_test_project/`（`DX12Engine.exe --lua-test tests/golden/lua_test_project` が全部通る）。
+- レシピ集（そのまま貼れる回転・追従・体力・ドア・トリガー。どれも `--lua-test` で検証済み）は [`LUA_COOKBOOK.md`](LUA_COOKBOOK.md)。
+
 ### 物理ハードウェア（hw）— Arduino / ESP32 を入力・出力に
 USB でつないだボードのボタン・ダイヤル・センサーを読み、LED・振動を動かす。設定は `assets/hardware.json`（`docs/HARDWARE.md`）。配布ゲームでも動く。
 ```lua

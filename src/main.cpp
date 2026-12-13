@@ -22,6 +22,7 @@
 #include "editor/McpInstaller.h"   // --install-mcp（MCP サーバのヘッドレス導入）
 #include "project/Project.h"
 #include "project/SceneMergeDriver.h"   // --git-merge-scene（git のシーンマージドライバ）
+#include "scripting/LuaTestRunner.h"    // --lua-test（Lua のユニットテストをヘッドレスで実行）
 #include "scene/ScenePartition.h"   // --validate: 分割保存のセルもつなげて検証する
 #include "scene/SceneFormatV2.h"   // --validate: version 2 のシーンは既定値の省略を補ってから検証する
 
@@ -578,6 +579,43 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                     path = rest.substr(b, e - b + 1);
                 }
                 return RunValidate(path);
+            }
+
+            // --lua-test <project> [pattern] [--out <file.json>]:
+            // 窓も GPU も作らず <project>/tests/**/*.test.lua を走らせ、結果を JSON で標準出力へ。
+            // 終了コード 0 = 全部通った / 1 = 失敗あり / 2 = 実行できなかった（テスト 0 件を含む）。
+            if (args.find("--lua-test") != std::string::npos)
+            {
+                std::string project, pattern, outFile;
+                int argc = 0;
+                if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc))
+                {
+                    auto toUtf8 = [](const wchar_t* w) {
+                        int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+                        std::string s(n > 0 ? static_cast<size_t>(n) : 0, '\0');
+                        if (n > 0)
+                        {
+                            WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
+                            s.pop_back();
+                        }
+                        return s;
+                    };
+                    for (int i = 1; i < argc; ++i)
+                    {
+                        if (wcscmp(argv[i], L"--lua-test") == 0)
+                        {
+                            if (i + 1 < argc && argv[i + 1][0] != L'-') project = toUtf8(argv[++i]);
+                            if (i + 1 < argc && argv[i + 1][0] != L'-') pattern = toUtf8(argv[++i]);
+                        }
+                        else if (wcscmp(argv[i], L"--out") == 0 && i + 1 < argc)
+                            outFile = toUtf8(argv[++i]);
+                        else if (wcscmp(argv[i], L"--project") == 0 && i + 1 < argc && project.empty())
+                            project = toUtf8(argv[++i]);
+                    }
+                    LocalFree(argv);
+                }
+                if (project.empty()) return 2;
+                return dx12e::luatest::RunCli(project, pattern, outFile);
             }
 
             // --new-project <dir> [--template empty|fps|tps|2d]:
