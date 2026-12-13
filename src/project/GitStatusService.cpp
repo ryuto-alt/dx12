@@ -270,8 +270,9 @@ void GitStatusService::Refresh(bool full, const std::string& root)
     }
 
     // ---- 環境（最初の 1 回だけ）----
-    if (!m_envChecked)
+    if (!m_envChecked || m_envRecheck.exchange(false))
     {
+        m_env = GitSnapshot{};
         m_env.gitAvailable = GitIntegration::IsGitAvailable();
         if (m_env.gitAvailable)
         {

@@ -66,6 +66,8 @@ public:
     void SetActive(bool visible);
     // 取り直しを要求する（full=true で remote・ブランチ一覧・LFS も）。
     void RequestRefresh(bool full = true);
+    // git / gh / git-lfs の有無を調べ直す（インストール直後に呼ぶ。次の全部取り直しで反映される）。
+    void InvalidateEnv() { m_envRecheck.store(true); RequestRefresh(true); }
     // アプリの git 操作（コミット・プッシュなど）が走っている間 true。自動フェッチを止めるのに使う。
     void SetBusy(bool busy);
     // 自動フェッチの設定（intervalSec 秒ごと）。
@@ -99,6 +101,7 @@ private:
     std::atomic<bool>    m_busy{false};
     std::atomic<bool>    m_wantFull{false};
     std::atomic<bool>    m_wantLight{false};
+    std::atomic<bool>    m_envRecheck{false};
     std::atomic<bool>    m_autoFetch{true};
     std::atomic<int>     m_fetchIntervalSec{300};
     std::atomic<std::uint64_t> m_fsEvents{0};

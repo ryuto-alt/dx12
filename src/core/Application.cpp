@@ -2351,9 +2351,10 @@ void Application::Shutdown()
     // 非同期 git スレッドの回収（join 前に破棄すると std::terminate）。
     // ログイン待ちポーリングは abort で即抜けさせ、git/gh の子プロセスは終わるまで待つ。
     m_gitAbort.store(true);
+    m_gitCancel.store(true);   // 実行中のネットワーク操作（プッシュ・プル等）も止める
     if (m_gitThread.joinable())
         m_gitThread.join();
-    StopGitWatcher();   // 変更一覧の自動追従スレッド（起動していなければ何もしない）
+    m_gitSvc.Stop();   // 変更一覧の自動追従ワーカー
 
     // GPU の処理完了を待機
     if (m_commandQueue)
@@ -3509,6 +3510,8 @@ void Application::UpdateMcpAutoSave(f32 dt)
     //   （navmesh_build のような検証手順自体が編集扱いになるので、ここで止めないと必ず書かれる）
     if (m_headless && !m_headlessAllowSave) return;
     if (m_isGameMode || m_showLauncher || m_loading || m_sceneLoadJob) return;
+    // 1-E: シーンがディスク上で変わった確認の返事を待っている間は、本保存で上書きしない（本人が選ぶまで止める）
+    if (m_sceneChangeModal) return;
     // Playing 中は書かない。Stop でスナップショットへ巻き戻る＝Play 中の状態は
     // 「保存されるべき編集」ではない（オートセーブ側と同じ判断）。
     if (m_engineMode != EngineMode::Editor) return;
@@ -3740,6 +3743,9 @@ void Application::MarkSceneClean(bool dropAutosave)
     //   特に「破棄」は 「以後もう聞かない」 つもりの操作なのに、ディスク側は何も変わって
     //   いなかったので必ず再発した。
     if (dropAutosave) DiscardAutosaveFor(m_editorCtx->currentScenePath);
+
+    // 1-E: 「いまディスクにある版」を自分が知っている版として覚える（外部の変更との突き合わせの基準）
+    RecordSceneDiskBaseline();
 }
 
 void Application::EditorSaveScene()

@@ -60,6 +60,22 @@ void PutGitResult(nlohmann::json& resp, const GitResult& r, nlohmann::json extra
 
 } // namespace
 
+// 作業ツリーを書き換える操作の前処理（1-E）。未保存のシーンをディスクへ出してから git に渡す。
+// 操作の後は m_sceneCheckPending を立て、次のフレームで「シーンがディスク上で変わったか」を確かめて読み直す。
+void Application::McpGitBeforeTreeChange()
+{
+    if (m_engineMode != EngineMode::Editor)
+        throw McpError(McpErr::ModeConflict, "cannot change the working tree while playing",
+                       "Play を止めてから実行すること");
+    if (m_editorCtx && m_scene && m_editorCtx->IsSceneDirty() && !m_editorCtx->currentScenePath.empty())
+    {
+        if (!SceneSerializer::Save(*m_scene, m_editorCtx->currentScenePath, PathResolver::AssetsDir()))
+            throw McpError(McpErr::FileIo, "could not save the open scene before the git operation",
+                           "シーンの保存先に書き込めるか確認すること（dx12_save_scene で保存を試せる）");
+        MarkSceneClean();
+    }
+}
+
 // ---- Git / GitHub ----
 void Application::RegisterMcpGitMethods()
 {
@@ -72,24 +88,50 @@ void Application::RegisterMcpGitMethods()
             //   のような失敗する操作を事前に避けられる。
             const std::string root = RequireRepoRoot(m_projectInfo.rootDir);
 
+            // status は 1 回の起動で、ブランチ・upstream・ahead/behind・変更・競合をまとめて取る。
+            const GitStatusResult st = GitIntegration::QueryStatus(root);
+            if (!st.ok)
+                throw McpError(McpErr::Internal, "git status failed: " + st.error,
+                               "リポジトリが壊れているか、別の git が index をロックしている可能性がある。少し待ってから再実行すること");
+
             json files = json::array();
-            for (const GitFileChange& c : GitIntegration::ChangedFiles(root))
-                files.push_back({{"path", c.path},
-                                 {"status", std::string(1, c.status)},
-                                 {"staged", c.staged}});
+            for (const auto& e : st.snap.entries)
+                files.push_back({{"path", e.path},
+                                 {"status", std::string(1, e.uiStatus)},
+                                 {"staged", e.staged}});
+
+            const GitRepoState rs = GitIntegration::GetRepoState(root);
+            const char* repoState = rs == GitRepoState::Merging ? "merging"
+                                  : rs == GitRepoState::Rebasing ? "rebasing"
+                                  : rs == GitRepoState::CherryPicking ? "cherry-picking"
+                                  : rs == GitRepoState::Reverting ? "reverting" : "none";
+            const LfsInfo lfs = GitIntegration::GetLfsInfo(root);
 
             json conflicts = json::array();
-            for (const std::string& p : GitIntegration::ConflictedFiles(root))
-                conflicts.push_back(p);
+            for (const std::string& p : st.snap.conflicts) conflicts.push_back(p);
+            json lfsPatterns = json::array();
+            for (const std::string& p : lfs.trackedPatterns) lfsPatterns.push_back(p);
 
+            // ahead/behind は upstream があって数えられたときだけ数値、無ければ null
+            const auto& br = st.snap.branch;
             resp["ok"] = true;
             resp["result"] = {
-                {"branch",          GitIntegration::CurrentBranch(root)},
+                {"branch",          br.head},
+                {"detached",        br.detached},
+                {"upstream",        br.hasUpstream ? json(br.upstream) : json(nullptr)},
+                {"ahead",           br.hasAheadBehind ? json(br.ahead) : json(nullptr)},
+                {"behind",          br.hasAheadBehind ? json(br.behind) : json(nullptr)},
                 {"remoteUrl",       GitIntegration::RemoteUrl(root)},
                 {"changedFiles",    files},
-                {"mergeInProgress", GitIntegration::IsMergeInProgress(root)},
+                {"mergeInProgress", rs == GitRepoState::Merging},
+                {"repoState",       repoState},
                 {"conflicts",       conflicts},
-                {"githubUser",      GitIntegration::GitHubUser()},
+                // gh の問い合わせは遅いので 10 分キャッシュ（ログイン直後などは Git 窓の操作で更新される）
+                {"githubUser",      GitIntegration::GitHubUserCached()},
+                {"lfs",             {{"installed", lfs.installed},
+                                     {"repoUsesLfs", lfs.repoUsesLfs},
+                                     {"hooksInstalled", lfs.hooksInstalled},
+                                     {"trackedPatterns", lfsPatterns}}},
             };
         });
 
@@ -119,8 +161,10 @@ void Application::RegisterMcpGitMethods()
                                "空白や ~ ^ : ? * [ \\ .. は git が受け付けない");
 
             const bool create = params.value("create", false);
+            if (!create) McpGitBeforeTreeChange();
             const GitResult r = create ? GitIntegration::CreateBranch(root, name)
                                        : GitIntegration::CheckoutBranch(root, name);
+            if (!create) m_sceneCheckPending = true;   // 切り替えでシーンが変わったら、次のフレームで読み直す
             PutGitResult(resp, r, {{"branch", GitIntegration::CurrentBranch(root)},
                                    {"created", create}});
         });
@@ -143,13 +187,17 @@ void Application::RegisterMcpGitMethods()
 
             // 未コミットの変更があると git が merge を拒否することがある。
             // 「撃ってから失敗を読む」より、先に理由を返す方が回復が速い。
-            if (!GitIntegration::ChangedFiles(root).empty()
-                && !GitIntegration::IsMergeInProgress(root))
+            // （開いているシーンの未保存の編集は、下の McpGitBeforeTreeChange が保存するのでここでは数えない）
+            McpGitBeforeTreeChange();
+            const GitStatusResult before = GitIntegration::QueryStatus(root);
+            if (before.ok && !before.snap.entries.empty()
+                && GitIntegration::GetRepoState(root) != GitRepoState::Merging)
                 throw McpError(McpErr::ModeConflict, "working tree has uncommitted changes",
                                "先に dx12_git_commit でコミットするか、変更を戻してから merge すること");
 
             const bool noff = params.value("noFastForward", true);
             const GitResult r = GitIntegration::Merge(root, name, noff);
+            m_sceneCheckPending = true;
 
             json conflicts = json::array();
             for (const std::string& p : GitIntegration::ConflictedFiles(root))
@@ -168,7 +216,10 @@ void Application::RegisterMcpGitMethods()
             if (!GitIntegration::IsMergeInProgress(root))
                 throw McpError(McpErr::ModeConflict, "no merge in progress",
                                "dx12_git_status の mergeInProgress を先に確認すること");
-            PutGitResult(resp, GitIntegration::AbortMerge(root));
+            McpGitBeforeTreeChange();
+            const GitResult r = GitIntegration::AbortMerge(root);
+            m_sceneCheckPending = true;
+            PutGitResult(resp, r);
         });
 
     McpDefine("git_commit", "message:string", DX12E_MCP_HANDLER
@@ -190,8 +241,22 @@ void Application::RegisterMcpGitMethods()
                                "dx12_git_status の conflicts を読んで、各ファイルを直してから再実行すること");
 
             GitIntegration::EnsureIdentity(root);   // user.name/email 未設定の新規マシン救済
-            PutGitResult(resp, GitIntegration::CommitAll(root, msg),
-                         {{"branch", GitIntegration::CurrentBranch(root)}});
+            const GitResult cr = GitIntegration::CommitAll(root, msg);
+            if (cr.exitCode == kGitExitLargeFile)
+            {
+                // 100MB 以上のファイルが LFS の対象外のまま残っている。GitHub が受け付けないのでコミットしない。
+                json files = json::array();
+                for (const GitLargeFile& f : cr.largeBlocked) files.push_back({{"path", f.path}, {"size", f.size}});
+                McpError err(McpErr::ModeConflict, "files of 100 MB or more are not managed by Git LFS",
+                             "エディタの Git 窓の「LFS で管理」または「.gitignore に追加」で対処してから、もう一度コミットすること");
+                err.name  = "E_LARGE_FILE";
+                err.cause = "GitHub は 100MB を超えるファイルを直接は受け付けない。LFS 対象外のまま commit すると push できなくなる";
+                err.fix.push_back(MakeMcpFix("git_status", json::object(),
+                    "details.files の大きいファイルを確認し、Git 窓で LFS に載せるか .gitignore へ追加してから git_commit を撃ち直す"));
+                err.details = {{"files", files}};
+                throw err;
+            }
+            PutGitResult(resp, cr, {{"branch", GitIntegration::CurrentBranch(root)}});
         });
 
     McpDefine("git_push", "", DX12E_MCP_HANDLER
@@ -202,15 +267,32 @@ void Application::RegisterMcpGitMethods()
             if (GitIntegration::RemoteUrl(root).empty())
                 throw McpError(McpErr::NotFound, "no remote (origin) is configured",
                                "エディタの Git 窓で GitHub リポジトリを作成するか、リモート URL を設定すること");
-            PutGitResult(resp, GitIntegration::Push(root, /*setUpstream=*/true),
-                         {{"branch", GitIntegration::CurrentBranch(root)}});
+            // MCP は同期応答なので、止まらないよう時間制限をつける（認証の入力待ちは環境変数で無効化済み）
+            GitRunOptions net = GitIntegration::NetworkOptions();
+            net.timeoutMs = 180000;
+            const GitResult pr = GitIntegration::Push(root, /*setUpstream=*/true, net);
+            // 失敗の原因を分類して返す（AI が次の手を選べる）。成功時は "none"。
+            using gitparse::PushErrorKind;
+            const PushErrorKind kind = pr.ok() ? PushErrorKind::None : gitparse::ClassifyPushError(pr.output);
+            const char* kindName = kind == PushErrorKind::NonFastForward ? "non-fast-forward"
+                                 : kind == PushErrorKind::LargeFile      ? "large-file"
+                                 : kind == PushErrorKind::Auth           ? "auth"
+                                 : kind == PushErrorKind::NoUpstream     ? "no-upstream"
+                                 : kind == PushErrorKind::Network        ? "network"
+                                 : kind == PushErrorKind::Other          ? "other" : "none";
+            PutGitResult(resp, pr, {{"branch", GitIntegration::CurrentBranch(root)},
+                                    {"errorKind", kindName}});
         });
 
     McpDefine("git_pull", "", DX12E_MCP_HANDLER
         {
             // リモートの変更を取り込む。コンフリクトしたら merge と同じ形で返る。
             const std::string root = RequireRepoRoot(m_projectInfo.rootDir);
-            const GitResult r = GitIntegration::Pull(root);
+            McpGitBeforeTreeChange();
+            GitRunOptions net = GitIntegration::NetworkOptions();
+            net.timeoutMs = 180000;
+            const GitResult r = GitIntegration::Pull(root, net);
+            m_sceneCheckPending = true;
 
             json conflicts = json::array();
             for (const std::string& p : GitIntegration::ConflictedFiles(root))
@@ -224,7 +306,9 @@ void Application::RegisterMcpGitMethods()
         {
             // リモートの最新を取ってくるだけ（作業ツリーは変えない）。
             const std::string root = RequireRepoRoot(m_projectInfo.rootDir);
-            PutGitResult(resp, GitIntegration::Fetch(root));
+            GitRunOptions net = GitIntegration::NetworkOptions();
+            net.timeoutMs = 180000;
+            PutGitResult(resp, GitIntegration::Fetch(root, net));
         });
 }
 

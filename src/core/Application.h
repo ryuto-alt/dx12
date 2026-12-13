@@ -19,12 +19,13 @@
 #include <entt/entt.hpp>
 #include <array>
 #include <thread>
+#include <future>
 #include <atomic>
 #include <mutex>
 #include <functional>
 #include "ecs/Components.h"
 #include "project/Project.h"
-#include "project/GitIntegration.h"   // GitResult（非同期 git タスクの戻り値）
+#include "project/GitStatusService.h"   // GitResult / GitSnapshot（git の状態取得は専用ワーカー）
 #include "editor/EditorIcons.h"
 #include "engine/core/EventBus.h"   // ヘッダオンリー、GPU 非依存。entt の後に置く
 #include "core/mcp/McpDeferred.h"   // MCP 遅延応答の相関情報（値メンバで持つので完全型が要る）
@@ -1167,8 +1168,20 @@ private:
     // git/gh 操作をワーカースレッドで実行（メインスレッドを固めない）。
     // task はワーカー上で走り GitResult を返す。label はバナー表示名。
     // isLogin=true のときは完了時に GitHub ユーザー名を取り込む（ログインポーリング用）。
-    void RunGitAsync(const std::string& label, std::function<GitResult()> task, bool isLogin = false);
+    // treeChange=true: 作業ツリーのファイル（シーンを含む）が書き換わりうる操作（プル・ブランチ切替・マージ・競合解消）。
+    //   開始前に未保存のシーンを保存し、完了後にシーンがディスク上で変わっていれば読み直す（1-E）。
+    void RunGitAsync(const std::string& label, std::function<GitResult()> task, bool isLogin = false, bool treeChange = false);
     void UpdateGitOp();   // 毎フレーム: ワーカー完了を回収して結果を反映
+    void AdoptGitSnapshot(const GitSnapshot& s);   // ワーカーが作ったスナップショットを UI 用メンバへ写す
+    GitRunOptions GitNetOptions();                 // 進捗行とキャンセルを繋いだネットワーク操作の設定
+    // ---- シーンのディスク上の変化の検知（1-E）----
+    struct SceneDiskFile { std::string path; std::uint64_t size = 0; std::int64_t mtime = 0; std::uint64_t hash = 0; bool exists = false; };
+    std::vector<SceneDiskFile> SnapshotSceneDisk(const std::string& scenePath, const std::vector<SceneDiskFile>* reuse) const;
+    void RecordSceneDiskBaseline();   // 今ディスクにある内容を「自分が知っている版」として覚える（保存・読み込みの直後）
+    void UpdateGitSceneSync(f32 dt);  // 毎フレーム: 操作完了・外部変更を見て、読み直す / 確認を出す
+    void McpGitBeforeTreeChange();    // MCP の git 操作（checkout / merge / pull など）の前に、未保存シーンを保存する（Play 中は拒否）
+    void RenderSceneDiskChangeModal();
+    void ReloadSceneFromDisk(bool backupOwn);
     // 現在のプロジェクトを保存（.dx12proj + 現在シーン）
     void SaveCurrentProject();
     void EnterPlayMode();
@@ -1421,18 +1434,49 @@ private:
     //   エディタの外でファイルを消しても一覧が古いままだった。
     //   git status はプロセス起動なのでメインスレッドで毎フレーム回すとヒッチする。
     //   専用のワーカーで一定間隔だけ回し、結果はフラグ越しにメインが取り込む。
-    std::thread              m_gitWatchThread;
-    std::atomic<bool>        m_gitWatchStop{false};      // シャットダウン要求
-    std::atomic<bool>        m_gitWatchReady{false};     // ワーカー→メイン: 新しい結果がある
-    std::atomic<bool>        m_gitWatchWanted{false};    // メイン→ワーカー: パネルが表示中
-    std::mutex               m_gitWatchMutex;            // 下の 3 つを守る
-    std::string              m_gitWatchDir;              // 監視対象（プロジェクトルート）
-    std::vector<GitFileChange> m_gitWatchChanges;        // ワーカーが書く変更一覧
-    std::string              m_gitWatchBranch;           // ワーカーが書く現在ブランチ
-    bool                     m_gitWatchMerge = false;    // ワーカーが書くマージ進行中フラグ
-    std::vector<std::string> m_gitWatchConflicts;        // ワーカーが書く未解消ファイル
-    void StartGitWatcher();
-    void StopGitWatcher();
+    // 今は専用ワーカー GitStatusService が担当する（ReadDirectoryChangesW + 300ms まとめ待ち、窓が見えている間だけ動く）。
+    // メインスレッドは出来上がったスナップショットを m_git* へ写すだけで、git のプロセスは起動しない。
+    GitStatusService         m_gitSvc;
+    std::future<int>         m_gitMergeCountFut;         // マージで取り込まれるコミット数の数え直し（git を起動するので別スレッド）
+    std::string              m_gitSvcRoot;              // m_gitSvc に渡したルート（プロジェクトが変わったら状態を捨てる）
+    bool                     m_gitHasSnap     = false;   // スナップショットを 1 回でも受け取ったか
+    bool                     m_gitWinSeen     = false;   // 今フレーム、Git 窓が見えていたか（UpdateGitOp が次フレームで SetActive に渡す）
+    bool                     m_gitDetached    = false;
+    std::string              m_gitUpstream;
+    GitRepoState             m_gitRepoState   = GitRepoState::None;
+    bool                     m_gitLfsInstalled = false;  // git-lfs の有無
+    LfsInfo                  m_gitLfs;
+    bool                     m_gitAutoFetch   = true;    // 5 分ごとの自動フェッチ（設定 git_auto_fetch）
+    bool                     m_gitAutoFetchLoaded = false;
+    bool                     m_gitUseLfsNew   = true;    // 新規リポジトリで LFS を使う（git-lfs があるとき既定 ON）
+    std::string              m_gitStatusError;
+    // 進捗とキャンセル（ネットワーク操作）
+    std::atomic<bool>        m_gitCancel{false};
+    std::mutex               m_gitProgMutex;
+    std::string              m_gitProgress;              // 直近の進捗行（ワーカーが書く）
+    // プッシュ失敗の分類（バナーの案内ボタンに使う）
+    gitparse::PushErrorKind  m_gitLastPushError = gitparse::PushErrorKind::None;
+    bool                     m_gitOpWasPush = false;
+    bool                     m_gitPendingPushWasPush = false;
+    // 100MB 以上のファイルでコミットが止まったときの一覧
+    std::vector<GitLargeFile> m_gitLargeBlocked;
+    std::vector<GitLargeFile> m_gitLargeWarned;
+    bool                     m_gitLfsRenormalize = false;
+    // 1-E: ツリーを書き換える操作とシーンの同期
+    bool                     m_gitOpTreeChange = false;
+    bool                     m_gitOpTreeChangeRunning = false;
+    std::vector<GitLargeFile> m_gitPendingLarge;     // ワーカーが書く（done 後にメインが読む）
+    std::vector<GitLargeFile> m_gitPendingWarned;
+    int                      m_gitPendingExit = 0;
+    std::vector<SceneDiskFile> m_sceneDisk;          // 自分が知っているディスク上のシーンの版
+    bool                     m_sceneDiskValid = false;
+    std::string              m_sceneDiskPath;
+    std::uint64_t            m_sceneFsSeen   = 0;
+    float                    m_sceneFsWait   = 0.0f;
+    bool                     m_sceneCheckPending = false;
+    bool                     m_sceneChangeModal = false;   // 確認待ち（この間は MCP 自動保存を止める）
+    bool                     m_sceneChangeGone  = false;
+    float                    m_gitFetchNoticeCooldown = 0.0f;
 
     // upstream に対する未送信/未取得コミット数（VS の ↑/↓ 表示用。-1=upstream無し/未取得）
     int         m_gitAhead  = -1;
@@ -1452,6 +1496,7 @@ private:
     bool               m_gitOpRunning = false;   // メインスレッドのみが触る UI ゲート
     bool               m_gitPendingOk = false;   // ワーカーが書く: 成否
     bool               m_gitOpIsLogin = false;   // ログインポーリング中か（完了で m_ghUser 更新）
+    bool               m_gitOpCancellable = false; // 実行中の操作が［キャンセル］できるネットワーク操作か
     std::string        m_gitPendingOutput;       // ワーカーが書く: 出力（done 後にメインが読む）
     GitOpStatus        m_gitOpStatus = GitOpStatus::None; // 直近操作の状態（バナー）
     std::string        m_gitOpLabel;             // 直近操作名（"プッシュ" 等）

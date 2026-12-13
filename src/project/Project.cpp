@@ -133,7 +133,8 @@ void Project::CreateDefaultStructure(const ProjectInfo& info)
     // Git リポジトリの初期化（任意）。git が無い / 失敗しても作成自体は成功扱い。
     if (info.newGitInit && GitIntegration::IsGitAvailable())
     {
-        const auto r = GitIntegration::Init(info.rootDir);
+        // git-lfs が入っていれば、大きい素材（画像・音声・モデルなど）を最初から LFS の対象にする
+        const auto r = GitIntegration::Init(info.rootDir, GitIntegration::IsLfsAvailable());
         if (!r.ok()) Logger::Warn("git init に失敗しました（プロジェクトの作成は続けます）: {}", r.output);
     }
 

@@ -9390,6 +9390,7 @@ void Application::RenderImGuiFrame(RenderFrameContext& frame)
         // ---- プロジェクト / バージョン管理(Git) ウィンドウ（トグル表示）----
         if (m_editorCtx->showProject)        RenderProjectWindow();
         if (m_editorCtx->showVersionControl) RenderVersionControlWindow();
+        RenderSceneDiskChangeModal();   // 1-E: Git の操作や外部ツールでシーンが書き換わったときの確認（窓が閉じていても出す）
         if (m_editorCtx->showMcpBridge && m_mcpBridge)
             McpBridgePanel::Render(*m_mcpBridge, *m_editorCtx);
         if (m_networkPanel && m_networkSystem)

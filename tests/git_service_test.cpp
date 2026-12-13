@@ -290,7 +290,7 @@ void Test_CommitMessages(const std::string& dir)
     CheckCommitMessage(dir, next(), "日本語のコミットメッセージ：シーンを保存");
     CheckCommitMessage(dir, next(), "1 行目の要約\n\n2 行目の本文\n  インデントした行\n最後の行");
     CheckCommitMessage(dir, next(), "He said \"hello\" and \"goodbye\"");
-    CheckCommitMessage(dir, next(), "パスを修正 C:\\Users\\name\\project\\");            // 末尾が \
+    CheckCommitMessage(dir, next(), "パスを修正 C:\\Users\\name\\project\\");            // 末尾がバックスラッシュ
     CheckCommitMessage(dir, next(), "二重の \\\\ と引用符 \\\" と末尾 \\\\");              // \ の連続と "
     CheckCommitMessage(dir, next(), "quote at end \"");
     CheckCommitMessage(dir, next(), "a\\\"b\\\\\"c\\");

@@ -1280,6 +1280,7 @@ void Application::FinishSceneLoad(const std::string& fullPath, const std::string
         MarkSceneClean(/*dropAutosave=*/false);
         m_editorCtx->currentScenePath = fullPath;
         m_currentSceneRel = rel;
+        RecordSceneDiskBaseline();   // パスが決まってから、今ディスクにある版を覚える（上の MarkSceneClean は旧パスで覚えてしまう）
         ProjectManager::SaveLastOpenedScene(fullPath);
         m_editorCtx->Notify(ui::ToastKind::Info, "シーンを開きました: " + std::filesystem::path(fullPath).filename().string());
         m_editorLayer->RefreshAssetBrowser();
