@@ -987,7 +987,7 @@ bool RunKeyArtPreviewIfRequested(int argc, wchar_t** argv, int& exitCode)
     int iw = 0, ih = 0;
     const char* why = "";
     if (!keyart::ImageWithinLimits(bytes.data(), bytes.size(), iw, ih, &why))
-        std::printf("splash-preview: 警告: この画像は起動時には使われません（%s。%d x %d px, %zu bytes）。見た目の確認だけ続けます\n", why, iw, ih, bytes.size());
+        std::printf("splash-preview: note: this image is not used at startup (%s, %d x %d px, %zu bytes). Rendering the preview anyway\n", why, iw, ih, bytes.size());
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     keyart::KeyArtConfig cfg;
