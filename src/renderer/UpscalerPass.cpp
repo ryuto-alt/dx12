@@ -42,20 +42,8 @@ void UpscalerPass::Initialize(GraphicsDevice& device, DescriptorHeap* srvHeap, c
     m_shaderDir = shaderDir;
     CreateRootSignature(device);
     RecreatePipelines(device);
-    m_ngxDataDir   = ngxDataDir;
-    m_dlssInitDone = false;
-    // NGX は描画の前（ここ）で初期化する。遅延させて描画の途中（品質プリセットの DlssAvailable() 問い合わせ）で
-    // 初期化すると、GPU が TDR ハング（0x887A0006）する環境があった（MidnightLive の起動で再現）。
-    EnsureDlssInit();
-}
-
-void UpscalerPass::EnsureDlssInit() const
-{
-    if (m_dlssInitDone || !m_device) return;
-    auto* self = const_cast<UpscalerPass*>(this);
-    self->m_dlssInitDone = true;
-    if (!self->m_dlss.Initialize(m_device->GetDevice(), m_ngxDataDir))
-        Logger::Info("DLSS: 使えない（{}）。アップスケーラに dlss を選んでも TAA で描く", self->m_dlss.Reason());
+    if (!m_dlss.Initialize(device.GetDevice(), ngxDataDir))
+        Logger::Info("DLSS: 使えない（{}）。アップスケーラに dlss を選んでも TAA で描く", m_dlss.Reason());
 }
 
 void UpscalerPass::Shutdown()

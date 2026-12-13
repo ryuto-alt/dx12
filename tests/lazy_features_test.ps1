@@ -40,11 +40,13 @@ function Invoke-Game([string]$game, [string]$settingsJson, [string]$lazyEnv) {
     $env:DX12E_SPLASH_NOSHOW = '1'
     $env:DX12E_GAME_SHOT = Join-Path $work 'shot.png'
     $env:DX12E_GAME_SHOT_SEC = '2'
+    # 配布ゲームのログは既定で %LOCALAPPDATA%\<ゲーム名>\logs へ出る。この検査はゲームのフォルダで読むので、DX12E_LOG_DIR で戻す。
+    $env:DX12E_LOG_DIR = $dir
     if ($lazyEnv) { $env:DX12E_LAZY_INIT = $lazyEnv } else { Remove-Item Env:DX12E_LAZY_INIT -ErrorAction SilentlyContinue }
     try {
         $gp = Start-Process -FilePath $game -WorkingDirectory $dir -PassThru -Wait -WindowStyle Hidden
     } finally {
-        Remove-Item Env:DX12E_SPLASH_NOSHOW, Env:DX12E_GAME_SHOT, Env:DX12E_GAME_SHOT_SEC, Env:DX12E_LAZY_INIT -ErrorAction SilentlyContinue
+        Remove-Item Env:DX12E_SPLASH_NOSHOW, Env:DX12E_GAME_SHOT, Env:DX12E_GAME_SHOT_SEC, Env:DX12E_LAZY_INIT, Env:DX12E_LOG_DIR -ErrorAction SilentlyContinue
     }
     $logFile = Join-Path $dir 'dx12_engine.log'
     $log = if (Test-Path $logFile) { Get-Content $logFile -Raw -Encoding UTF8 } else { '' }

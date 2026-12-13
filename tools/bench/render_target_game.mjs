@@ -25,7 +25,8 @@ try {
   const b = spawnSync(path.join(buildDir, "DX12Engine.exe"), ["--build", project], { cwd: buildDir, timeout: 300_000, encoding: "utf8" });
   const gameDir = path.join(project, "build", "game");
   check(b.status === 0 && fs.existsSync(path.join(gameDir, "Game.exe")), `ゲームを書き出せた（exit ${b.status}）`);
-  const g = spawnSync(path.join(gameDir, "Game.exe"), ["--background"], { cwd: gameDir, timeout: 90_000, encoding: "utf8" });
+  // 配布ゲームのログは既定で %LOCALAPPDATA%\<ゲーム名>\logs へ出る。この検査はゲームのフォルダで読むので DX12E_LOG_DIR で戻す。
+  const g = spawnSync(path.join(gameDir, "Game.exe"), ["--background"], { cwd: gameDir, timeout: 90_000, encoding: "utf8", env: { ...process.env, DX12E_LOG_DIR: gameDir } });
   check(g.status === 0, `Game.exe が quit() で正常終了した（exit ${g.status}）`);
   const log = fs.existsSync(path.join(gameDir, "dx12_engine.log")) ? fs.readFileSync(path.join(gameDir, "dx12_engine.log"), "utf8") : "";
   const line = log.split(/\r?\n/).find((l) => l.includes("RTSELFTEST")) ?? "";
