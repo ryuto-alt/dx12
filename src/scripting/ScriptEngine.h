@@ -136,7 +136,8 @@ public:
     void OnPlayStop();                    // 全 env 破棄、started リセット
     void UpdateAttachedScripts(f32 dt);   // 毎フレーム OnUpdate
     void UpdateTriggers(f32 dt);          // 毎フレーム Trigger（イベント）評価（Play 中）
-    void ReloadScript(entt::entity e);    // Inspector Reload ボタン用
+    // Inspector Reload ボタン用。旧 self の所有物（購読・タイマー・タスク）を解除し、OnDestroy(self) があれば先に呼ぶ。
+    void ReloadScript(entt::entity e);
 
     // 監視中の .lua が書き換わっていたら、それを使う全エンティティを作り直す。
     // Application が 0.5 秒ごとに呼ぶ。Play を止めずにスクリプトを差し替えるための入口。
@@ -292,6 +293,23 @@ private:
     void ClearAiLua();
     // .lua の properties テーブルを解析して out へ詰める（失敗時は out 空のまま）。
     void ParsePropertySchema(const std::string& scriptPath, std::vector<ScriptPropDef>& out);
+
+    // ── 所有者つき購読・タイマー・タスク（E-03）──
+    // コンポーネントの Lua（OnStart / OnUpdate / その中で張った events:on・time.after・task.spawn の
+    // コールバック）が走っている間、m_currentOwner がそのエンティティを指す。events:on / time.after /
+    // time.every / task.spawn はこれを「所有者」として記録し、LuaScript の削除・リロード・Play 停止で自動解除する。
+    // game.lua（所有者なし）と opts.global=true は従来どおり解除されない。
+    // 購読 id は ECS（LuaScript）ではなくここで持つ（シーン保存・lua_State の破棄順に触れないため）。
+    entt::entity m_currentOwner = entt::null;
+    bool         m_ownerUsed    = false;   // 所有者つきの何かを作った（Lua 側の解除を呼ぶ必要がある）。BeginPlay で戻す
+    std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> m_ownedSubs;   // 所有者(entt の整数) → EventBus の購読 id
+    std::vector<entt::entity> m_destroyStack;   // OnDestroy の再入防止（OnDestroy の中で自分を scene:remove しても 1 回だけ）
+    entt::registry* m_connectedReg = nullptr;   // on_destroy<LuaScript> を接続した registry
+    void ConnectRegistrySignals();
+    void DisconnectRegistrySignals();
+    void OnLuaScriptDestroyed(entt::registry& reg, entt::entity e);   // on_destroy<LuaScript> のハンドラ
+    // e の所有物（購読・タイマー・タスク）を解除する。callOnDestroy なら、先に OnDestroy(self) を呼ぶ。
+    void ReleaseOwned(entt::entity e, bool callOnDestroy);
 
     // ★m_lua より前に宣言する（lua_State の破棄は、解放を数えるアロケーターより先に済ませる）
     std::unique_ptr<luasandbox::MemoryLimit> m_luaMem;

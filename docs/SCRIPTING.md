@@ -3,6 +3,28 @@
 このエンジンのゲームロジックは Lua で書く。エンティティに `.lua` をアタッチすると、
 `OnStart(self)` が1回、`OnUpdate(self, dt)` が毎フレーム呼ばれる。
 
+### ライフサイクルとシグネチャ（game.lua とコンポーネントは別物）
+
+| | `game.lua`（プロジェクトに 1 つ。グローバル） | コンポーネント（エンティティにアタッチ） |
+|---|---|---|
+| 開始 | `function OnStart()`（引数なし） | `function OnStart(self)` |
+| 毎フレーム | `function OnUpdate(dt)`（`self` なし） | `function OnUpdate(self, dt)` |
+| 終了 | なし | `function OnDestroy(self)`（任意） |
+| 購読・タイマー・タスクの所有者 | なし（Play 停止まで残る） | そのコンポーネント（削除・リロード・Play 停止で解除） |
+
+`game.lua` に `OnUpdate(self, dt)` と書くと `self` に dt が入り `dt` は nil になるので注意。
+
+**Play 開始の順序**: シーンを読み込み → Lua を作り直す → 前回の持ち越し（`time.after` / `task` / `Tween` / `events` の購読 /
+`ai` / `time.setScale`）を消す → **`game.lua` の `OnStart()`** → 各コンポーネントの `OnStart(self)`。
+`game.lua` の `OnStart` で張った `events:on` / `time.every` / `task.spawn` / `ai.brain` / `time.setScale` は、そのまま生き残る。
+
+**`OnDestroy(self)`**（任意）: コンポーネントが外れる直前に 1 回呼ばれる（エンティティの削除・コンポーネントのリロード・
+`.lua` の差し替え・Play 停止）。`self` は旧インスタンス。ここで UDP を閉じる・外部に登録したものを外す。
+`events:on` / `time.after` / `task.spawn` の解除は自動なので、ここで書かなくてよい。
+アプリ（ゲーム）の終了では呼ばれない。
+
+エラーの位置は `components/Door.lua:12:`（コンポーネント）/ `scripts/game.lua:7:`（game.lua）の形で出る。
+
 このドキュメントは **人間（プランナー）の入門書** であり、同時に
 **Claude Code がスクリプトを生成するときの参照**でもある。まずは「高レベルAPI」だけ
 覚えれば、たいていのゲームは書ける。低レベルAPIは細かい制御が要るときだけ使う。
@@ -100,6 +122,12 @@ time.after(2.0, function() ... end)  -- 2秒後に1回実行
 local id = time.every(1.0, spawn)    -- 1秒ごとに繰り返し
 time.cancel(id)                      -- 解除
 ```
+**所有者**: コンポーネントの中で呼んだ `time.after` / `time.every` / `task.spawn` / `events:on` は、そのコンポーネントのものになる。
+エンティティを消す・コンポーネントをリロードする・Play を止めると自動で解除され、コンポーネントを無効にしている間は
+タイマーとタスクが進まない（有効に戻すと続きから）。コンポーネントが消えても動かし続けたいときは
+`time.after(2, fn, { global = true })` / `events:on("x", fn, { global = true })` / `task.spawnGlobal(fn)` と書く。
+`game.lua` から呼んだものは所有者なし（Play を止めるまで残る）。
+
 `setScale` は `OnUpdate` の dt に掛かるので、既存の移動コードはそのままスローモ/ポーズに追従する。
 ポーズ中も動かしたい処理（メニュー等）は `time.realDt()` / `time.realtime()` を使う。
 

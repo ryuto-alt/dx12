@@ -66,6 +66,17 @@ namespace dx12e
 
 namespace {
 
+// 「いま走っている Lua の所有者」（ScriptEngine::m_currentOwner）を、スコープの間だけ差し替える（E-03）。
+struct OwnerScope
+{
+    entt::entity& ref;
+    entt::entity  prev;
+    OwnerScope(entt::entity& r, entt::entity next) : ref(r), prev(r) { ref = next; }
+    ~OwnerScope() { ref = prev; }
+    OwnerScope(const OwnerScope&) = delete;
+    OwnerScope& operator=(const OwnerScope&) = delete;
+};
+
 // game.lua のチャンク名（"@scripts/game.lua" / "@game.lua" 等）。絶対パスの先頭がプロジェクトのルート
 // （PathResolver::BaseDir）なら外し、外せなければファイル名だけにする。PC のユーザー名などをエラー文へ出さない。
 std::string GameScriptChunkName(const std::string& filePath)
@@ -380,6 +391,9 @@ void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
                                AudioSystem* audio, PhysicsSystem* physics,
                                const std::string& assetsDir)
 {
+    // 別の Scene へ向け直すときは、古い registry はもう無いかもしれないので触らず接続だけ忘れる
+    if (m_scene != scene) m_connectedReg = nullptr;
+    else                  DisconnectRegistrySignals();
     m_scene     = scene;
     m_input     = input;
     m_camera    = camera;
@@ -460,6 +474,12 @@ void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
 
     RegisterBindings();
     LoadPrelude();
+
+    // 新しい lua_State なので所有物の記録も空から（古い id は古い state のものだった）
+    m_ownedSubs.clear();
+    m_currentOwner = entt::null;
+    m_ownerUsed    = false;
+    ConnectRegistrySignals();   // LuaScript の削除で OnDestroy + 所有物の解除（Shutdown で必ず外す）
 
     Logger::Info("ScriptEngine initialized");
 }
@@ -2727,10 +2747,39 @@ void ScriptEngine::RegisterEventsBinding()
         return t;
     };
 
-    // on(name, fn) → 購読IDを返す。events:off(id) で個別解除できる（0 は無効ID）。
+    // ── 所有者（E-03）: コンポーネントの Lua が走っている間 m_currentOwner がそのエンティティ。
+    //    prelude の time.after / every / task.spawn が __owner() で所有者を記録し、tick で __owner_state() を見る。
+    // ★内部関数（prelude だけが使う）なので set_function ではなく set で登録する。
+    //   set_function("名") は公開 API として describe_lua_api / 型定義の検査対象になる。
+    lua.set("__owner", [this]() -> sol::optional<std::uint32_t> {
+        if (m_currentOwner == entt::null) return sol::nullopt;
+        m_ownerUsed = true;
+        return static_cast<std::uint32_t>(entt::to_integral(m_currentOwner));
+    });
+    // コルーチン / タイマーのコールバックを走らせる間だけ所有者を差し替える（戻り値は直前の所有者。nil = なし）
+    lua.set("__owner_swap", [this](sol::optional<std::uint32_t> next) -> sol::optional<std::uint32_t> {
+        const entt::entity prev = m_currentOwner;
+        m_currentOwner = next ? static_cast<entt::entity>(*next) : entt::null;
+        if (prev == entt::null) return sol::nullopt;
+        return static_cast<std::uint32_t>(entt::to_integral(prev));
+    });
+    // 0=動いてよい / 1=止める（コンポーネントが無効）/ 2=所有者が消えた（所有物を捨てる）
+    lua.set("__owner_state", [this](std::uint32_t id) -> int {
+        if (!m_scene) return 0;
+        auto& reg = m_scene->GetRegistry();
+        const entt::entity e = static_cast<entt::entity>(id);
+        if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) return 2;
+        if (!reg.get<LuaScript>(e).enabled || eflags::IsDisabled(reg, e)) return 1;
+        return 0;
+    });
+
+    // on(name, fn [, {global=true}]) → 購読IDを返す。events:off(id) で個別解除できる（0 は無効ID）。
+    // コンポーネントの中で呼ぶと、そのコンポーネントの購読になる（削除・リロード・Play 停止で自動解除）。
+    // game.lua から呼ぶか opts.global=true なら所有者なし（従来どおり Play 停止まで残る）。
     ev.set_function("on", [this, evToTable](sol::object /*self*/,
                                             const std::string& name,
-                                            sol::function fn) -> std::uint32_t {
+                                            sol::function fn,
+                                            sol::optional<sol::table> opts) -> std::uint32_t {
         if (!m_eventBus)
         {
             // EventBus は Play 中のみ有効（WireScriptCallbacks 後に注入される）。
@@ -2746,11 +2795,19 @@ void ScriptEngine::RegisterEventsBinding()
             return 0;
         }
         sol::main_function mfn = fn;   // GC 寿命を確実に保持
-        return m_eventBus->On(name, [this, mfn, evToTable](const EngineEvent& e) mutable {
+        entt::entity owner = m_currentOwner;
+        if (opts)
+        {
+            sol::object g = (*opts)["global"];
+            if (g.is<bool>() && g.as<bool>()) owner = entt::null;
+        }
+        const std::uint32_t subId = m_eventBus->On(name, [this, mfn, evToTable, owner](const EngineEvent& e) mutable {
             sol::protected_function pf = mfn;
             if (!pf.valid()) return;
             const std::string budgetLabel = "events:" + e.name;
             scriptbudget::Guard budget(m_lua->lua_state(), &budgetLabel);
+            // ハンドラの中で張った購読・タイマーは、このハンドラの所有者のもの（emit した側のものにしない）
+            OwnerScope scope(m_currentOwner, owner);
             auto r = pf(evToTable(sol::state_view(*m_lua), e));
             if (!r.valid())
             {
@@ -2758,11 +2815,20 @@ void ScriptEngine::RegisterEventsBinding()
                 Logger::Warn("イベントハンドラでエラー（{}）: {}", e.name, err.what());
             }
         });
+        if (owner != entt::null && subId != 0)
+            m_ownedSubs[static_cast<std::uint32_t>(entt::to_integral(owner))].push_back(subId);
+        return subId;
     });
 
     // off(id) → on が返した購読IDを個別解除（clear と違い全消去しない）。
     ev.set_function("off", [this](sol::object /*self*/, std::uint32_t id) {
         if (m_eventBus) m_eventBus->Off(id);
+        if (m_currentOwner != entt::null)
+        {
+            auto it = m_ownedSubs.find(static_cast<std::uint32_t>(entt::to_integral(m_currentOwner)));
+            if (it != m_ownedSubs.end())
+                it->second.erase(std::remove(it->second.begin(), it->second.end(), id), it->second.end());
+        }
     });
 
     ev.set_function("emit", [this](sol::object /*self*/, const std::string& name,
@@ -3081,15 +3147,21 @@ end
 -- time.every(sec, fn) -> id   sec 秒ごとに fn を繰り返し呼ぶ
 -- time.cancel(id)             どちらも解除
 -- タイマーはスケール済み時間で進む(setScale(0) 中は止まる)。Play 開始でクリア。
+-- ★所有者: コンポーネントの中で呼んだ time.after / every は、そのコンポーネントのものになる。
+--   エンティティの削除・コンポーネントのリロード・Play 停止で自動的に止まり、
+--   コンポーネントを無効にしている間は進まない（有効に戻すと続きから）。
+--   opts.global = true を渡すと所有者なし（従来どおり Play 停止まで走り続ける）。game.lua から呼んだものも所有者なし。
 time._timers, time._nextId = {}, 1
-function time.after(sec, fn)
+function time.after(sec, fn, opts)
   local id = time._nextId; time._nextId = id + 1
-  time._timers[id] = { left = sec, fn = fn }
+  local owner; if not (opts and opts.global) then owner = __owner() end
+  time._timers[id] = { left = sec, fn = fn, owner = owner }
   return id
 end
-function time.every(sec, fn)
+function time.every(sec, fn, opts)
   local id = time._nextId; time._nextId = id + 1
-  time._timers[id] = { left = sec, interval = sec, fn = fn }
+  local owner; if not (opts and opts.global) then owner = __owner() end
+  time._timers[id] = { left = sec, interval = sec, fn = fn, owner = owner }
   return id
 end
 function time.cancel(id) time._timers[id] = nil end
@@ -3201,12 +3273,14 @@ task._list, task._nextId = {}, 1
 -- 1 タスクを 1 回だけ進める。戻り値: まだ生きていれば true。
 function task._step(id, t)
   local ok, res
+  local prevOwner = __owner_swap(t.owner)   -- タスクの中で張った購読・タイマーはこのタスクの所有者のもの
   if not t.started then
     t.started = true
     ok, res = coroutine.resume(t.co, table.unpack(t.args, 1, t.args.n))
   else
     ok, res = coroutine.resume(t.co)
   end
+  __owner_swap(prevOwner)
   if not ok then
     print("task error: " .. tostring(res))
     task._list[id] = nil
@@ -3226,14 +3300,20 @@ end
 -- ★最初の wait までは「その場で」走る（Unity の StartCoroutine と同じ）。
 --   次フレームまで待たせると task.spawn(function() door:open() ... end) が
 --   1 フレーム遅れて開く、という直感に反する挙動になるため。
-function task.spawn(fn, ...)
+--
+-- ★所有者: コンポーネントの中で spawn したタスクは、そのコンポーネントのものになる
+--   （エンティティの削除・リロード・Play 停止で止まり、無効にしている間は進まない）。
+--   task.spawnGlobal は所有者なし（game.lua から spawn したものも所有者なし）。
+local function _spawnTask(owner, fn, ...)
   local id = task._nextId
   task._nextId = id + 1
-  local t = { co = coroutine.create(fn), args = table.pack(...), started = false }
+  local t = { co = coroutine.create(fn), args = table.pack(...), started = false, owner = owner }
   task._list[id] = t
   task._step(id, t)
   return id
 end
+function task.spawn(fn, ...) return _spawnTask(__owner(), fn, ...) end
+function task.spawnGlobal(fn, ...) return _spawnTask(nil, fn, ...) end
 function task.cancel(id) task._list[id] = nil end
 function task.alive(id) return task._list[id] ~= nil end
 function task.count() local n = 0; for _ in pairs(task._list) do n = n + 1 end; return n end
@@ -3251,17 +3331,36 @@ function task._tick(dt)
   for _, id in ipairs(ids) do
     local t = task._list[id]
     if t then
-      local ready
-      if t.wt then t.wt = t.wt - dt; ready = (t.wt <= 0)
-      elseif t.wf then t.wf = t.wf - 1; ready = (t.wf <= 0)
-      elseif t.wp then local ok, v = pcall(t.wp); ready = (ok and v) and true or false
-      else ready = true end
+      -- 所有者が消えた → 捨てる / コンポーネントが無効 → 止める（待ち時間も進めない）
+      local st = t.owner and __owner_state(t.owner) or 0
+      if st == 2 then task._list[id] = nil
+      elseif st == 0 then
+        local ready
+        if t.wt then t.wt = t.wt - dt; ready = (t.wt <= 0)
+        elseif t.wf then t.wf = t.wf - 1; ready = (t.wf <= 0)
+        elseif t.wp then
+          local prevOwner = __owner_swap(t.owner)
+          local ok, v = pcall(t.wp)
+          __owner_swap(prevOwner)
+          ready = (ok and v) and true or false
+        else ready = true end
 
-      if ready then
-        t.wt, t.wf, t.wp = nil, nil, nil
-        task._step(id, t)
+        if ready then
+          t.wt, t.wf, t.wp = nil, nil, nil
+          task._step(id, t)
+        end
       end
     end
+  end
+end
+
+-- 所有者（エンティティの整数 id）の time.after / every / task を全部捨てる（C++ の ReleaseOwned が呼ぶ）
+function __owner_cancel(owner)
+  for id, t in pairs(time._timers) do
+    if t.owner == owner then time._timers[id] = nil end
+  end
+  for id, t in pairs(task._list) do
+    if t.owner == owner then task._list[id] = nil end
   end
 end
 
@@ -3292,12 +3391,18 @@ function __time_tick(dt)
   for _, id in ipairs(ids) do
     local t = time._timers[id]
     if t then
-      t.left = t.left - dt
-      while t and t.left <= 0 do
-        local ok, err = pcall(t.fn)
-        if not ok then print("time timer error: " .. tostring(err)) end
-        if t.interval and t.interval > 0 then t.left = t.left + t.interval
-        else time._timers[id] = nil; t = nil end
+      local st = t.owner and __owner_state(t.owner) or 0
+      if st == 2 then time._timers[id] = nil          -- 所有者が消えた
+      elseif st == 0 then                              -- 1 = 所有コンポーネントが無効: 進めない
+        t.left = t.left - dt
+        while t and t.left <= 0 do
+          local prevOwner = __owner_swap(t.owner)
+          local ok, err = pcall(t.fn)
+          __owner_swap(prevOwner)
+          if not ok then print("time timer error: " .. tostring(err)) end
+          if t.interval and t.interval > 0 then t.left = t.left + t.interval
+          else time._timers[id] = nil; t = nil end
+        end
       end
     end
   end
@@ -4180,6 +4285,7 @@ void ScriptEngine::CallOnStart()
     sol::protected_function fn = (*m_lua)["OnStart"];
     if (fn.valid())
     {
+        OwnerScope noOwner(m_currentOwner, entt::null);   // game.lua は所有者なし（購読・タイマー・タスクは Play 停止まで残る）
         scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath);
         auto result = fn();
         if (!result.valid())
@@ -4226,6 +4332,7 @@ bool ScriptEngine::CallGlobalFunction(const std::string& fn, const std::vector<E
         else if (const std::string* s = std::get_if<std::string>(&v)) luaArgs.push_back(sol::make_object(lua, *s));
     }
     const std::string budgetLabel = "Sequence: " + fn;
+    OwnerScope noOwner(m_currentOwner, entt::null);   // グローバル関数は所有者なし
     scriptbudget::Guard budget(lua.lua_state(), &budgetLabel);
     sol::protected_function_result r = f(sol::as_args(luaArgs));
     if (!r.valid())
@@ -4276,6 +4383,7 @@ void ScriptEngine::CallOnUpdate(f32 dt)
     sol::protected_function fn = (*m_lua)["OnUpdate"];
     if (fn.valid())
     {
+        OwnerScope noOwner(m_currentOwner, entt::null);   // game.lua は所有者なし
         scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath);
         auto result = fn(m_timeDt);
         if (!result.valid())
@@ -4308,6 +4416,9 @@ void ScriptEngine::AttachScriptToEntity(entt::entity e, const std::string& scrip
     LuaScript* existing = reg.try_get<LuaScript>(e);
     if (existing)
     {
+        ReleaseOwned(e, /*callOnDestroy=*/true);   // 差し替え前のスクリプトの購読・タイマー・タスクを解除
+        existing = reg.try_get<LuaScript>(e);      // OnDestroy の中でエンティティが消されていたら
+        if (!existing) return;
         existing->scriptPath = scriptPath;
         existing->enabled    = true;
         existing->env.reset();
@@ -4497,6 +4608,9 @@ void ScriptEngine::ReloadScript(entt::entity e)
 {
     auto& reg = m_scene->GetRegistry();
     if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) return;
+    // 旧 self の OnDestroy を呼び、旧 env が張った購読・タイマー・タスクを解除する（二重にならないように）
+    ReleaseOwned(e, /*callOnDestroy=*/true);
+    if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) return;   // OnDestroy の中で消された
     auto& ls = reg.get<LuaScript>(e);
     ls.env.reset();
     ls.self.reset();
@@ -4721,8 +4835,91 @@ void ScriptEngine::ClearBlackboard()
 // ★順序: Initialize → WireScriptCallbacks → BeginPlay → LoadGameScript(game.lua の OnStart) → OnPlayStart。
 //   以前はこの掃除が OnPlayStart の冒頭にあり、game.lua の OnStart で張った events:on / time.every /
 //   task.spawn / ai.brain / time.setScale が直後に全部消えていた。game.lua の OnStart より**前**に済ませる。
+void ScriptEngine::ConnectRegistrySignals()
+{
+    DisconnectRegistrySignals();
+    if (!m_scene) return;
+    entt::registry& reg = m_scene->GetRegistry();
+    reg.on_destroy<LuaScript>().connect<&ScriptEngine::OnLuaScriptDestroyed>(this);
+    m_connectedReg = &reg;
+}
+
+void ScriptEngine::DisconnectRegistrySignals()
+{
+    if (!m_connectedReg) return;
+    m_connectedReg->on_destroy<LuaScript>().disconnect<&ScriptEngine::OnLuaScriptDestroyed>(this);
+    m_connectedReg = nullptr;
+}
+
+// LuaScript が消える（エンティティの削除 / DetachScriptFromEntity）直前に呼ばれる。
+// 削除の途中でも e の LuaScript はまだ読める。
+void ScriptEngine::OnLuaScriptDestroyed(entt::registry& /*reg*/, entt::entity e)
+{
+    ReleaseOwned(e, /*callOnDestroy=*/true);
+}
+
+void ScriptEngine::ReleaseOwned(entt::entity e, bool callOnDestroy)
+{
+    if (!m_lua || !m_scene) return;   // Shutdown 済み（lua_State が無い）
+    if (std::find(m_destroyStack.begin(), m_destroyStack.end(), e) != m_destroyStack.end()) return;   // OnDestroy の再入
+
+    auto& reg = m_scene->GetRegistry();
+
+    // 1) OnDestroy(self)。env / self を持っているスクリプトだけ（OnStart まで行った・行きかけたもの）
+    if (callOnDestroy && reg.valid(e))
+    {
+        if (auto* ls = reg.try_get<LuaScript>(e))
+        {
+            auto* env  = static_cast<sol::environment*>(ls->env.get());
+            auto* self = static_cast<sol::table*>(ls->self.get());
+            if (env && self)
+            {
+                sol::object fnObj = env->raw_get<sol::object>("OnDestroy");   // raw_get: game.lua のグローバルを拾わない
+                if (fnObj.get_type() == sol::type::function)
+                {
+                    sol::protected_function fn = fnObj;
+                    m_destroyStack.push_back(e);
+                    {
+                        OwnerScope scope(m_currentOwner, entt::null);   // OnDestroy で張ったものは所有しない（消えるので）
+                        scriptbudget::Guard budget(m_lua->lua_state(), &ls->scriptPath);
+                        auto r = fn(*self);
+                        if (!r.valid())
+                        {
+                            sol::error err = r;
+                            Logger::Error("Luaエラー（OnDestroy, entity={}）: {}",
+                                          static_cast<u32>(e), luasandbox::DescribeError(err.what()));
+                        }
+                    }
+                    m_destroyStack.pop_back();
+                }
+            }
+        }
+    }
+
+    // 2) 購読
+    const std::uint32_t ownerId = static_cast<std::uint32_t>(entt::to_integral(e));
+    auto it = m_ownedSubs.find(ownerId);
+    if (it != m_ownedSubs.end())
+    {
+        if (m_eventBus)
+            for (std::uint32_t id : it->second) m_eventBus->Off(id);
+        m_ownedSubs.erase(it);
+    }
+
+    // 3) タイマー・タスク（Lua 側）
+    if (m_ownerUsed)
+    {
+        sol::protected_function cancel = (*m_lua)["__owner_cancel"];
+        if (cancel.valid()) cancel(ownerId);
+    }
+}
+
 void ScriptEngine::BeginPlay()
 {
+    m_ownedSubs.clear();
+    m_currentOwner = entt::null;
+    m_ownerUsed    = false;
+
     // time API リセット（経過時間/フレーム/スケール/Lua タイマー）
     m_timeElapsed = 0.0; m_timeUnscaled = 0.0;
     m_timeScale = 1.0f; m_timeDt = 0.0f; m_timeUnscaledDt = 0.0f; m_timeFrame = 0;
@@ -4795,6 +4992,7 @@ void ScriptEngine::OnPlayStart()
         ls.errorMessage.clear();
         if (ls.scriptPath.empty()) continue;
         const auto& schema = GetPropertySchema(ls.scriptPath);
+        OwnerScope scope(m_currentOwner, e);   // OnStart で張る購読・タイマー・タスクはこのコンポーネントのもの
         InitializeLuaScriptInstance(*m_lua, reg, e, ls, m_assetsDir, m_lastError, &schema);
     }
     Logger::Info("ScriptEngine: OnPlayStart done");
@@ -4814,6 +5012,12 @@ void ScriptEngine::OnPlayStop()
     // 直後に途中の値が書かれて「止めた瞬間の絵が焼き付く」。
     m_shaderTweens.Clear();
     auto view = reg.view<LuaScript>();
+    // OnDestroy(self) を呼び、購読・タイマー・タスクを解除してから env / self を捨てる。
+    // （OnDestroy の中でエンティティが消えて反復が崩れないよう、先に写す）
+    {
+        std::vector<entt::entity> es(view.begin(), view.end());
+        for (auto e : es) ReleaseOwned(e, /*callOnDestroy=*/true);
+    }
     for (auto e : view)
     {
         auto& ls = view.get<LuaScript>(e);
@@ -4822,6 +5026,7 @@ void ScriptEngine::OnPlayStop()
         ls.started   = false;
         // loadError は残して Inspector に見せる
     }
+    m_ownedSubs.clear();
     // Play 中に登録された Lua ハンドラ（sol::function を保持）を EventBus から除去する。
     // Lua state がここで無効化されるため、残留ハンドラが後続 Flush/Emit で呼ばれると UAF になる。
     // Application::EnterEditorMode でも Clear を呼ぶが、OnPlayStop 経路を一本化して確実に除去する。
@@ -4863,6 +5068,9 @@ void ScriptEngine::UpdateAttachedScripts(f32 dt)
         if (ls.scriptPath.empty()) continue;
         if (eflags::IsDisabled(reg, e)) continue;   // 無効（インスペクタの「有効」OFF）: OnUpdate を回さない
 
+        // この間に走る Lua（OnStart / OnUpdate と、その中で張るもの）の所有者はこのコンポーネント
+        OwnerScope ownerScope(m_currentOwner, e);
+
         // env 未構築（Play 中に Attach された or Reload された） → 初期化
         if (!ls.env || !ls.started)
         {
@@ -4894,7 +5102,11 @@ void ScriptEngine::UpdateAttachedScripts(f32 dt)
             m_lastError = luasandbox::DescribeError(err.what());
             Logger::Error("Luaエラー（OnUpdate, entity={}）: {}",
                           static_cast<u32>(e), m_lastError);
-            ls.loadError = true; ls.errorMessage = m_lastError;
+            // OnUpdate の中で自分を scene:remove したときは LuaScript がもう無い（ls は無効）
+            if (auto* now = reg.valid(e) ? reg.try_get<LuaScript>(e) : nullptr)
+            {
+                now->loadError = true; now->errorMessage = m_lastError;
+            }
         }
     }
 }
@@ -5112,6 +5324,13 @@ void ScriptEngine::UpdateTriggers(f32 dt)
 
 void ScriptEngine::Shutdown()
 {
+    // registry へ繋いだ on_destroy を外す。lua_State を壊したあとに LuaScript が消えても、ここへは来ない
+    //（OnDestroy は呼ばない: 終了処理では Lua を走らせない）。購読 id は EventBus::Clear で消える。
+    DisconnectRegistrySignals();
+    m_ownedSubs.clear();
+    m_currentOwner = entt::null;
+    m_destroyStack.clear();
+
     // Lua state リセット前に EventBus を Clear して、Lua ラムダ（sol::function を
     // キャプチャした購読ハンドラ）の dangling 参照を防ぐ。
     if (m_eventBus) m_eventBus->Clear();

@@ -454,6 +454,14 @@ lua_State（sol::state が 1 つだけ）
   2. `ComponentReloadDoesNotDuplicateSubscriptions`: コンポーネントの `OnStart` で `events:on("x", …)` → `ReloadAllScripts()` → `Step(1)` → `emit("x")` で呼ばれる回数が **1 回**（P-03。現状は 2 回で赤）。
   3. `ErrorMessageContainsScriptPath`: 実行時エラーの `errorMessage` が `components/Foo.lua:N:` で始まる（P-02。現状は `[string "…"]` で赤）。
 - 手間: **中**（スパイク込み。0.5〜1 日で可否判断、通れば +1〜2 日）。
+- **スパイク結果（2026-12-13）: できた。フォールバック不要。**
+  - ①`ScriptEngine::Initialize(&scene, nullptr, nullptr, nullptr, nullptr, assetsDir)` は input / camera / audio / physics の null で通る（束縛は null ポインタを nil として登録するだけ）。②`WireScriptCallbacks` は不要。`SetEventBus(&bus)` だけで `events:*`・`__time_tick`・`task` が動く（`Logger::Init` も不要＝ログは無音）。
+  - ③`Scene` は `std::make_unique<Scene>()` だけで registry とエンティティ作成（`reg.create()` + `NameTag` + `Transform`）が使える（cmdList / device 不要）。`scene:remove(e)` も registry の destroy だけで動く。コンパイルには `renderer/Mesh.h` の先読みが要る（Scene のメンバ `unique_ptr<Mesh>` の破棄）。
+  - ④一時ディレクトリ（`%TEMP%/luagame_*/assets,scripts`）に `.lua` を書き、`PathResolver::Initialize(false)` + `SetProjectRoot(dir)` で vfs（ディスクモード）がそこから読む。`PathResolver::GameLuaPath()` も効く。
+  - `ScriptEngine::AttachScriptToEntity` は `m_scene` を使うので、Play 前にも 1 度 `Initialize` が要る（エディタ起動時と同じ）。
+  - 実装: `tests/lua_game_fixture.h`（`LuaGameHost`）+ `tests/lua_game_test.cpp`（`LuaGameTests`。CMake は `LuaBindingRegistryTests` と同じ `if(TARGET Scripting)` の作法で `Scripting` をリンク）。
+  - `Play()` の順序は **Application の写し**（`ApplicationScene.cpp` の Play 開始と同じ `Initialize → SetEventBus → BeginPlay → LoadScript+CallOnStart → OnPlayStart`）。`WireScriptCallbacks` / `LoadGameScript` が `Application` のメンバなので `ScriptEngine::BeginGame` のような共通入口にはできなかった（順序を変えるときは両方を直す。フィクスチャ冒頭のコメントにも明記）。
+  - 赤の確認: 最初の 3 本（`GameLuaOnStartSubscriptionsSurvive` / `ComponentReloadDoesNotDuplicateSubscriptions` / `ErrorMessageContainsScriptPath`）は修正前のコードでそれぞれ失敗した（P-01: 全部 0、P-03: 購読 2 回、P-02: `[string "…"]`）。
 
 #### L1-A チャンク名の付与（E-01）
 

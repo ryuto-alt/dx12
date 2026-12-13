@@ -55,6 +55,14 @@ end
 
 グローバル API（`scene` / `input` / `camera` / `audio` / `physics` / `fx` / `vfx` / `ui` / `fs` / `KEY_*` …）は従来どおり全スクリプトから使える。
 
+### 後片付け（OnDestroy と所有者）
+コンポーネントの中で張った `events:on` / `time.after` / `time.every` / `task.spawn` は、**そのコンポーネントのもの**として記録され、
+エンティティの削除・Reload（`.lua` の保存を含む）・Play 停止で自動的に外れる。リロードしても購読やタイマーが二重にならない。
+コンポーネントを無効（`enabled` OFF / エンティティ無効）にしている間は、所有タイマーとタスクは進まない（有効に戻すと続きから）。
+外したくないものは `time.after(sec, fn, { global = true })` / `events:on(name, fn, { global = true })` / `task.spawnGlobal(fn)`。
+任意で `function OnDestroy(self) ... end` を書くと、外れる直前に 1 回呼ばれる（`self` は旧インスタンス。ソケットを閉じる等）。
+エラーの位置は `components/Door.lua:12:` の形で出る。
+
 **使えない関数**: `io.*` / `os.*` / `dofile` / `loadfile` / `require` / `package` / `debug.*` / `string.dump`、
 バイトコードの `load`（テキストのチャンクだけ読める）。ファイルの読み書きは代わりに **`fs.read(rel)` / `fs.write("saves/…", text)` /
 `fs.exists(rel)` / `fs.list(rel)`**（読み取りは assets 相対、書き込みは `saves/` の中だけ。詳細は
