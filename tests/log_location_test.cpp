@@ -1,8 +1,11 @@
 // 配布ゲームのログ・crash の出力先（core/LogLocation.h）の純ロジックのテスト。
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 #include "core/LogLocation.h"
+#include "core/SafeRemove.h"
 
 namespace ll = dx12e::loglocation;
 
@@ -34,6 +37,32 @@ int main()
 
     const std::filesystem::path d = ll::GameLogDir(std::filesystem::path(L"C:\\Users\\x\\AppData\\Local"), "My:Game");
     CHECK(d == std::filesystem::path(L"C:\\Users\\x\\AppData\\Local\\My_Game\\logs"));
+
+    // ANSI コードページ（日本語環境は cp932）で表せない名前（韓国語の一部の字・絵文字）でも、wide のパスなら作れて書ける・読める。
+    // Logger はこの形（fs::path で ofstream を開く）でログを書く。
+    {
+        wchar_t tmp[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, tmp);
+        const std::string title = "\xEC\x9B\x8C\xEB\x8B\x88 \xED\x95\xA0! \xF0\x9F\x8E\xAE \xE2\x82\xAC";   // 워니 할! 🎮 €
+        const std::filesystem::path base = std::filesystem::path(tmp) / (L"dx12_logloc_test_" + std::to_wstring(GetCurrentProcessId()));
+        const std::filesystem::path dir = ll::GameLogDir(base, title);
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        CHECK(!ec && std::filesystem::is_directory(dir));
+        ll::CurrentDirRef() = dir;
+        const std::filesystem::path logFile = ll::Resolve("dx12_engine.log");
+        {
+            std::ofstream out(logFile, std::ios::binary | std::ios::trunc);
+            CHECK(out.is_open());
+            out << "hello\n";
+        }
+        std::ifstream in(logFile, std::ios::binary);
+        std::string line;
+        std::getline(in, line);
+        CHECK(line == "hello");
+        ll::CurrentDirRef().clear();
+        saferm::RemoveAll(base, ec, base.parent_path());   // このテストが作った一時フォルダだけ（PID 付きの名前）
+    }
 
     // 既定は CWD（エディタ）: Resolve は相対名のまま
     CHECK(ll::CurrentDir().empty());

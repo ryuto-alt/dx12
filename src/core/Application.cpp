@@ -322,6 +322,7 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
             Logger::Error("{}", msg);
             const bool quiet = m_headless || m_bgOptions.Active() || m_virtualInputRequested || m_uiTestsRequested;
             SplashScreen::Close();
+            Updater::Shutdown();
             Logger::Shutdown();
             if (!quiet)
                 ::MessageBoxW(nullptr, PathResolver::Utf8ToWide(msg).c_str(), L"起動できません", MB_OK | MB_ICONERROR | MB_TOPMOST);
@@ -2602,6 +2603,7 @@ void Application::Shutdown()
     m_isRunning = false;
 
     Logger::Info("Application shut down complete");
+    Updater::Shutdown();   // 更新確認スレッドを止めてから（最大 2 秒待つ）Logger を閉じる
     Logger::Shutdown();
 }
 
@@ -2619,6 +2621,19 @@ void Application::Update()
         bool updaterWarn = false;
         while (Updater::TakeNotice(updaterMsg, updaterWarn))
             m_editorCtx->Notify(updaterWarn ? ui::ToastKind::Warn : ui::ToastKind::Info, updaterMsg, updaterWarn ? 12.0f : 10.0f);
+
+        // 更新の確認が初期化より後に終わったときの、案内の出し直し。作業の邪魔にならないときだけ（0.5 秒おきに見る）:
+        //   Play 中でない / 未保存の変更が無い / 開いているモーダル・ポップアップが無い / 自動操作（--background・仮想入力）でない。
+        //   更新を始めたら本体を閉じる（バッチが上書き→再起動する）。「後で」を選べば以後は出さない。
+        if ((m_framesSinceStart % 30) == 0 && m_framesSinceStart > 120 && Updater::OfferPending()
+            && !m_bgOptions.Active() && !m_headless && !m_virtualInputRequested
+            && !m_editorCtx->isPlaying && !m_editorCtx->IsSceneDirty()
+            && ImGui::GetCurrentContext() != nullptr
+            && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+        {
+            if (Updater::PresentOfferIfReady())
+                m_window->RequestClose();
+        }
     }
 
     // W2-GR2（GR-3）: 遅延していた描画機能（RT / DLSS / SSR・SSGI）を、シーン / 設定 / MCP が初めて要求したフレームで作る。
@@ -3378,10 +3393,14 @@ void Application::NotifyGameFatalOnce(const char* headline)
 {
     if (!m_isGameMode || m_gameFatalShown) return;
     m_gameFatalShown = true;
-    const std::filesystem::path dir = loglocation::CurrentDir().empty() ? std::filesystem::current_path() : loglocation::CurrentDir();
-    const std::string where = PathResolver::WideToUtf8(dir.wstring());
-    const std::string msg = std::string(headline) + "\n\n詳しい記録は次の場所にあります。\n" + where
-                          + "\n（dx12_engine.log / dx12_crash.log）";
+    // 実在する場所だけを案内する: 出力先（%LOCALAPPDATA%\<ゲーム名>\logs か、未設定ならカレント）に dx12_engine.log / dx12_crash.log が
+    // 実際にあればそこを、無ければ「記録を書けませんでした」と正直に伝える。
+    std::error_code ecLog;
+    const std::filesystem::path dir = loglocation::CurrentDir().empty() ? std::filesystem::current_path(ecLog) : loglocation::CurrentDir();
+    const bool hasLog = std::filesystem::exists(dir / "dx12_engine.log", ecLog) || std::filesystem::exists(dir / "dx12_crash.log", ecLog);
+    const std::string msg = hasLog
+        ? std::string(headline) + "\n\n詳しい記録は次の場所にあります。\n" + PathResolver::WideToUtf8(dir.wstring()) + "\n（dx12_engine.log / dx12_crash.log）"
+        : std::string(headline) + "\n\n詳しい記録を書き込めませんでした（" + PathResolver::WideToUtf8(dir.wstring()) + "）。";
     Logger::Error("{}", msg);
     if (m_headless || m_bgOptions.Active() || m_virtualInputRequested || m_uiTestsRequested) return;
     ::MessageBoxW(nullptr, PathResolver::Utf8ToWide(msg).c_str(), L"ゲームを終了します", MB_OK | MB_ICONERROR | MB_TOPMOST);
