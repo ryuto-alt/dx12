@@ -51,6 +51,7 @@ private:
     bool m_stickToEnd   = true;   // 一覧の末尾に居る（人が上へスクロールするまで true。自動スクロールの追従対象）
     bool m_clearOnPlay  = true;
     bool m_focusOnError = true;
+    bool m_showLuaProfile = false;   // ログの代わりに Lua の処理時間の表を出す（E-08）
     char m_filter[128]  = "";
     char m_luaInput[512] = "";
 

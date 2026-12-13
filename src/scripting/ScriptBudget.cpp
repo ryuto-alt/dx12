@@ -1,4 +1,5 @@
 #include "scripting/ScriptBudget.h"
+#include "scripting/ScriptProfile.h"
 
 #include <algorithm>
 #include <atomic>
@@ -249,15 +250,18 @@ int LimitMs()
     return g_limitMs;
 }
 
-Guard::Guard(lua_State* L, const std::string* label)
-    : m_L(L), m_outermost(false), m_prevLabel(g_label)
+Guard::Guard(lua_State* L, const std::string* label, const char* callback, const std::string* profileScript)
+    : m_L(L), m_outermost(false), m_prevLabel(g_label),
+      m_profileScript(profileScript ? profileScript : label), m_callback(callback), m_startNs(0)
 {
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_depth == 0)
         {
             m_outermost = true;
-            g_deadline = Clock::now() + std::chrono::milliseconds(g_limitMs);
+            const Clock::time_point now = Clock::now();
+            m_startNs = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
+            g_deadline = now + std::chrono::milliseconds(g_limitMs);
             g_tripped.store(false);
             g_fired.store(false);
             g_active = true;
@@ -273,6 +277,13 @@ Guard::Guard(lua_State* L, const std::string* label)
 Guard::~Guard()
 {
     g_label = m_prevLabel;
+    // 処理時間の集計。いちばん外側だけ（入れ子の時間は外側に含まれる）。開始時刻は ctor が取った 1 回の差分。
+    if (m_outermost && scriptprofile::Enabled())
+    {
+        const std::int64_t endNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            Clock::now().time_since_epoch()).count();
+        scriptprofile::Record(m_profileScript, m_callback, static_cast<double>(endNs - m_startNs) * 1.0e-6);
+    }
     std::lock_guard<std::mutex> lk(g_mu);
     --g_depth;
     auto it = std::find(g_guardLs.rbegin(), g_guardLs.rend(), m_L);

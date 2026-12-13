@@ -1,6 +1,10 @@
 #include "editor/UiWidgets.h"
 #include "editor/UiTokens.h"
 #include "editor/panels/ConsolePanel.h"
+#include "editor/panels/LuaProfileView.h"
+#include "editor/ScriptEditorOpen.h"    // file:line クリックで外部エディタの該当行を開く（E-10）
+#include "scripting/ScriptErrorInfo.h"
+#include "core/PathResolver.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorCommands.h"   // cmd::IsBlockingModalOpen
 #include "editor/EditorTheme.h"
@@ -173,6 +177,8 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
     ui::Checkbox("自動スクロール", &m_autoScroll);
     ImGui::SameLine();
     ui::Checkbox("エラーで前面", &m_focusOnError);
+    ImGui::SameLine();
+    ui::Checkbox("Lua 時間", &m_showLuaProfile);
 
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ui::Px(200.0f));
@@ -214,7 +220,15 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
     const float detailH = hasSel ? ui::Px(110.0f) : 0.0f;
     const float listH   = ImGui::GetContentRegionAvail().y - detailH - inputH - ui::Px(4.0f);
 
-    // ============ メッセージリスト ============
+    // ============ メッセージリスト（「Lua 時間」トグル ON の間は処理時間の表に差し替える。E-08）============
+    if (m_showLuaProfile)
+    {
+        ImGui::BeginChild("##consoleluaprof", ImVec2(0, listH), ImGuiChildFlags_None);
+        RenderLuaProfileTable(listH);
+        ImGui::EndChild();
+    }
+    else
+    {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, theme::AppBg);
     ImGui::BeginChild("##consolelist", ImVec2(0, listH), ImGuiChildFlags_None);
     ui::PushMono();
@@ -365,6 +379,7 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
     ui::PopMono();
     ImGui::EndChild();
     ImGui::PopStyleColor();
+    }   // m_showLuaProfile
 
     // ============ 詳細ペイン（選択時のみ） ============
     if (hasSel)
@@ -388,6 +403,21 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
             ImGui::SameLine();
             if (ImGui::SmallButton("閉じる"))
                 m_selectedId = 0;
+            // E-10: メッセージの中の Lua の位置（components/Door.lua:12）をクリックで外部エディタの該当行を開く
+            {
+                std::string locFile; int locLine = 0;
+                if (scripterr::FindLocation(sel->text, locFile, locLine))
+                {
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton((locFile + ":" + std::to_string(locLine) + "##consoleLoc").c_str()))
+                    {
+                        const auto res = scripteditor::OpenAt(locFile, locLine, PathResolver::AssetsDir(), PathResolver::BaseDir());
+                        if (!res.launched && !res.reason.empty() && ctx)
+                            ctx->Notify(ui::ToastKind::Warn, res.reason, 4.0f);
+                    }
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("クリックで外部エディタのこの行を開く");
+                }
+            }
 
             // 全文（読み取り専用の複数行テキスト = 部分選択コピーもできる）
             ImGui::InputTextMultiline("##detailtext",

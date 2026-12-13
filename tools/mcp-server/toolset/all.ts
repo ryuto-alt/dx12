@@ -48,6 +48,8 @@ import "./qualityPreset.ts";
 import "./gitOps.ts";
 // Lua で仕掛けて N フレーム進めて読む合成ツール(dx12_lua_step)。eval_lua と同じく guarded。legacy 面には出さない。full 面では仮想ジオメトリの次。
 import "./luaStep.ts";
+// Lua のユニットテスト(dx12_lua_test。--lua-test の別プロセスを走らせて結果を整える)。legacy 面には出さない。full 面では lua_step の次。
+import "./luaTest.ts";
 // 書き換えられない正解(dx12_oracle。Q2): 金画像・性能予算・封印台帳。seal だけ guarded。legacy 面には出さない。full 面では lua_step の次。
 import "./oracles.ts";
 // Blender の配置をそのまま置く(dx12_blender_place)。legacy 面には出さない。full 面では oracle の次。

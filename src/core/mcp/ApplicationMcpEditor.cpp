@@ -12,6 +12,8 @@
 #include "core/mcp/FleetGuard.h"   // vramBaselineMB（QueryVideoMemoryMB）
 #include "core/mcp/McpIblShot.h"   // W1-FU-E-30: IBL 待ちの応答欄
 #include "core/mcp/McpImageEncode.h"   // W2-A13: jpeg / maxEdge / crop
+#include "scripting/ScriptProfile.h"   // E-08: perf_stats の luaTop
+#include "scripting/ScriptErrorInfo.h"   // E-10: get_script_errors の file / line / stack
 
 namespace dx12e
 {
@@ -570,10 +572,42 @@ void Application::RegisterMcpEditorMethods()
             // 状態では使えない(その用途がこれ)。
             json arr = json::array();
             for (const auto& se : m_scriptEngine->CollectScriptErrors())
+            {
+                // E-10: file / line / stack を足した（既存キーはそのまま）。file はエラー文のチャンク名
+                //（コンポーネント = assets 相対 "components/Door.lua"、game.lua = プロジェクト相対）。位置が取れなければ "" / 0。
+                json stack = json::array();
+                for (const auto& s : se.stack) stack.push_back(s);
                 arr.push_back({{"entityId", se.entity}, {"name", se.name},
-                               {"scriptPath", se.scriptPath}, {"message", se.message}});
+                               {"scriptPath", se.scriptPath}, {"message", se.message},
+                               {"file", se.file}, {"line", se.line}, {"stack", std::move(stack)}});
+            }
+            // タスク / タイマー / イベントハンドラのエラー（コンポーネントは止まらないので errors には出ない）
+            json async = json::array();
+            for (const auto& ae : m_scriptEngine->AsyncErrors())
+            {
+                const scripterr::Info info = scripterr::Parse(ae.message);
+                json stack = json::array();
+                for (const auto& fr : info.stack) stack.push_back(fr.text);
+                async.push_back({{"kind", ae.kind}, {"scriptPath", ae.script}, {"entityId", ae.entity},
+                                 {"message", ae.message}, {"file", info.file}, {"line", info.line},
+                                 {"stack", std::move(stack)}});
+            }
+            // game.lua のエラー（OnUpdate は 1 回目で止める。保存すると再開）
+            json globalErr = nullptr;
+            // OnUpdate を止めたときはその理由（GetLastError は別のコンポーネントのエラーで上書きされる）。止めていなければ最後のエラー（読み込み時など）
+            const std::string& globalMsg = m_scriptEngine->IsGlobalUpdateStopped() && !m_scriptEngine->GlobalUpdateError().empty()
+                ? m_scriptEngine->GlobalUpdateError() : m_scriptEngine->GetLastError();
+            if (!globalMsg.empty())
+            {
+                const scripterr::Info info = scripterr::Parse(globalMsg);
+                json stack = json::array();
+                for (const auto& fr : info.stack) stack.push_back(fr.text);
+                globalErr = {{"message", globalMsg}, {"file", info.file}, {"line", info.line},
+                             {"stack", std::move(stack)}, {"updateStopped", m_scriptEngine->IsGlobalUpdateStopped()}};
+            }
             resp["ok"] = true;
             resp["result"] = {{"count", arr.size()}, {"errors", std::move(arr)},
+                              {"asyncErrors", std::move(async)}, {"globalError", std::move(globalErr)},
                               {"mode", m_engineMode == EngineMode::Playing ? "Playing" : "Editor"}};
         });
 
@@ -1057,6 +1091,17 @@ void Application::RegisterMcpEditorMethods()
             // クラスタードライティング（Forward+）。settings.json "render_clustered" で A/B 可。
             // OFF / 正射カメラのときは「先頭 64 灯を総当たり」フォールバックで走る。
             rep["clustered"]  = m_clusteredEnabled;
+            // E-08 A: Lua のスクリプト別・コールバック別の処理時間（上位 10 件。常時集計。キーの追加のみ）。
+            //   avgMs = 1 回の平均 / maxMs = 直近の最大 / calls = Play 開始からの回数 / frameMs = 1 フレームの合計（並べ替えの基準）
+            {
+                auto r3 = [](double v) { return std::round(v * 1000.0) / 1000.0; };
+                nlohmann::json top = nlohmann::json::array();
+                for (const scriptprofile::Entry& le : scriptprofile::Top(10))
+                    top.push_back({{"script", le.script}, {"callback", le.callback}, {"avgMs", r3(le.avgMs)},
+                                   {"maxMs", r3(le.maxMs)}, {"calls", le.calls}, {"frameMs", r3(le.frameMs)}});
+                rep["luaTop"]     = std::move(top);
+                rep["luaTotalMs"] = r3(scriptprofile::TotalFrameMs());
+            }
             // W05-26 T-00: 葉だけの GPU 時間 / 親子関係 / VRAM。gpuPassMs（旧名を含む全スコープ）の形は変えない。
             {
                 auto r2 = [](double v) { return std::round(v * 100.0) / 100.0; };

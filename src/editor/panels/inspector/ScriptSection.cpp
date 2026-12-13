@@ -2,6 +2,9 @@
 // 本体は移す前のまま。ScriptPropertyUndo.* の呼び出しもここ。
 #include "editor/panels/inspector/InspectorCommon.h"
 #include "editor/UiTokens.h"
+#include "editor/ScriptEditorOpen.h"   // エラーの file:line から外部エディタを開く（E-10）
+#include "scripting/ScriptErrorInfo.h"
+#include "core/PathResolver.h"
 
 namespace
 {
@@ -235,6 +238,20 @@ void DrawLuaScriptSection(entt::registry& reg,
         ImGui::TextColored(dx12e::ui::tok::V(dx12e::ui::tok::K::TextBadD), "Lua エラー");
         if (!ls.errorMessage.empty())
         {
+            // E-10: エラーの位置（file:line）をボタンにして、押すと外部エディタでその行を開く
+            //（VS Code があれば code -g、無ければ既定のアプリ。エンジン設定 > スクリプトエディタで変更）
+            const dx12e::scripterr::Info errInfo = dx12e::scripterr::Parse(ls.errorMessage);
+            if (!errInfo.file.empty())
+            {
+                const std::string loc = dx12e::scripterr::Location(errInfo);
+                if (ImGui::SmallButton((loc + "##LuaErrLoc").c_str()))
+                {
+                    const auto res = dx12e::scripteditor::OpenAt(errInfo.file, errInfo.line, assetsDir, dx12e::PathResolver::BaseDir());
+                    if (!res.launched && !res.reason.empty())
+                        ctx.Notify(dx12e::ui::ToastKind::Warn, res.reason, 4.0f);
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("クリックで外部エディタのこの行を開く");
+            }
             ImGui::PushStyleColor(ImGuiCol_Text, dx12e::ui::tok::V(dx12e::ui::tok::K::TextBadE));
             ImGui::TextWrapped("%s", ls.errorMessage.c_str());
             ImGui::PopStyleColor();

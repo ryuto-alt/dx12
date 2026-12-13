@@ -1417,7 +1417,8 @@ Trigger の `PlayEffect` / `StopEffect` で発火・停止できる。
 |---|---|
 | `dx12_read_lua_component` | 既存 `.lua` のソースをそのまま読む |
 | `dx12_get_lua_component_state` | LuaScript の現在のプロパティ値（未上書きの既定値込み）と `loadError` / traceback |
-| `dx12_get_script_errors` | **壊れている LuaScript を全部**（`dx12_play` が `scriptErrors>0` を返したら次はこれ）|
+| `dx12_lua_test` | `<project>/tests/**/*.test.lua` を `DX12Engine.exe --lua-test` の別プロセスで走らせる（窓なし・GPU なし）。`{project, pattern?, timeoutSec?, verbose?, engine?}` → `{ok, exitCode, total, passed, failed, cases[]（失敗のみ）, passedNames, errors}`。書き方は SCRIPTING.md「Lua のテスト」 |
+| `dx12_get_script_errors` | **壊れている LuaScript を全部**（`dx12_play` が `scriptErrors>0` を返したら次はこれ）。各エラーに `file` / `line` / `stack[]`、task / timer / イベントのエラーは `asyncErrors[]`、game.lua のエラーは `globalError` |
 | `dx12_set_lua_property` | プロパティを 1 つ書き換える（Playing 中は即再注入）|
 | `dx12_reload_scripts` | 実行時エラーで死んだスクリプトを **Play を止めずに**復帰させる |
 | `dx12_reload_assets` | **書き換えたテクスチャ/モデルをエディタ再起動なしで読み直す**（DCC ツールと行き来するとき用。シーンは開き直さず、いま置かれている `MeshRenderer` の参照だけ張り替える）|
@@ -1473,7 +1474,7 @@ Trigger の `PlayEffect` / `StopEffect` で発火・停止できる。
 | `dx12_key_down` / `dx12_key_up` / `dx12_key_press` | 合成キー入力（Lua の `isKeyDown` / `isKeyPressed` に効く）|
 | `dx12_step_frames` | **N フレーム進んでから応答する同期バリア**。入力を効かせてから観測するために挟む |
 | `dx12_get_play_session` | 直近の Play 1 回ぶんの記録（操作イベント / fps サンプル / エラー）。**人間に遊ばせて読む**用 |
-| `dx12_perf_stats` | fps / frameMs / CPU / パス別 GPU 時間 / ドローコール / カリング +「GPU 律速か CPU 律速か」の判定 |
+| `dx12_perf_stats` | fps / frameMs / CPU / パス別 GPU 時間 / ドローコール / カリング +「GPU 律速か CPU 律速か」の判定 + `luaTop[]`（Lua のスクリプト別・コールバック別の処理時間の上位。`script` / `callback` / `avgMs` / `maxMs` / `calls` / `frameMs`）|
 | `dx12_benchmark` | 規模の梯子を測るベンチハーネス |
 | `dx12_diagnose` | エンジン診断を機械可読 JSON で（`summary.errors > 0` だけが失敗）|
 

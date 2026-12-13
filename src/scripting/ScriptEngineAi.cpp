@@ -834,7 +834,7 @@ int ScriptEngine::InvokeAiAction(entt::entity e, int idx, int phase, float dt)
     if (!fn.valid()) return 0;
     LuaBrain h{ id };
     const std::string budgetLabel = "Brain 行動 (entity " + std::to_string(id) + ")";
-    scriptbudget::Guard budget(m_lua->lua_state(), &budgetLabel);   // 戻らない行動でエディタが固まらない
+    scriptbudget::Guard budget(m_lua->lua_state(), &budgetLabel, "ai");   // 戻らない行動でエディタが固まらない
     sol::protected_function_result r = (phase == 1) ? fn(h, dt) : fn(h);
     if (!r.valid())
     {

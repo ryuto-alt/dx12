@@ -1107,6 +1107,61 @@ if(TARGET Scripting)
     endif()
     add_test(NAME LuaRuntimeTests COMMAND LuaRuntimeTests)
     set_tests_properties(LuaRuntimeTests PROPERTIES TIMEOUT 120)
+
+    # エラー体験（E-10）: file / line / stack・task / timer / イベントの traceback・game.lua の OnUpdate を 1 回で止める。
+    add_executable(LuaErrorTests lua_error_test.cpp)
+    target_link_libraries(LuaErrorTests PRIVATE Scripting)
+    target_include_directories(LuaErrorTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
+    if(MSVC)
+        target_compile_options(LuaErrorTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(LuaErrorTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME LuaErrorTests COMMAND LuaErrorTests)
+    set_tests_properties(LuaErrorTests PROPERTIES TIMEOUT 120)
+
+    # --lua-test の実行器（E-15 層 2/3）。見本プロジェクト tests/golden/lua_test_project を実際に走らせる。
+    add_executable(LuaTestRunnerTests lua_test_runner_test.cpp)
+    target_link_libraries(LuaTestRunnerTests PRIVATE Scripting)
+    target_include_directories(LuaTestRunnerTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
+    target_compile_definitions(LuaTestRunnerTests PRIVATE LUA_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden/lua_test_project")
+    if(MSVC)
+        target_compile_options(LuaTestRunnerTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(LuaTestRunnerTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME LuaTestRunnerTests COMMAND LuaTestRunnerTests)
+    set_tests_properties(LuaTestRunnerTests PROPERTIES TIMEOUT 180)
+
+    # レシピ集（E-16）: src/project/LuaRecipes.cpp を直接コンパイルして、--lua-test の実行器で全部通ること・docs/LUA_COOKBOOK.md に同じコードが載っていることを確かめる。
+    add_executable(LuaRecipesTests lua_recipes_test.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/project/LuaRecipes.cpp)
+    target_link_libraries(LuaRecipesTests PRIVATE Scripting)
+    target_include_directories(LuaRecipesTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
+    target_compile_definitions(LuaRecipesTests PRIVATE LUA_COOKBOOK_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../docs/LUA_COOKBOOK.md")
+    if(MSVC)
+        target_compile_options(LuaRecipesTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(LuaRecipesTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME LuaRecipesTests COMMAND LuaRecipesTests)
+    set_tests_properties(LuaRecipesTests PROPERTIES TIMEOUT 180)
+
+    # エラー文から file / line / stack を取り出す純関数（E-10）。
+    add_executable(ScriptErrorInfoTests script_error_info_test.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptErrorInfo.cpp)
+    target_include_directories(ScriptErrorInfoTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(ScriptErrorInfoTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(ScriptErrorInfoTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME ScriptErrorInfoTests COMMAND ScriptErrorInfoTests)
+
+    # 外部エディタを開くコマンドの組み立て（E-10 / D-9。ヘッダオンリー・実際には起動しない）。
+    add_executable(ScriptEditorLaunchTests script_editor_launch_test.cpp)
+    target_include_directories(ScriptEditorLaunchTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(ScriptEditorLaunchTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(ScriptEditorLaunchTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME ScriptEditorLaunchTests COMMAND ScriptEditorLaunchTests)
 endif()
 # 起動音 Calibrate（W1-BD1）: イベント表（生成されたヘッダ）の形の検査。GPU 不要。
 add_executable(SplashCalibrateEventsTests splash_calibrate_events_test.cpp)
@@ -2828,6 +2883,7 @@ if(TARGET Scripting)
                    ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptSandbox.cpp
                    ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptBudget.cpp
                    ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptRequire.cpp   # require（探索・循環・キャッシュ）
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptProfile.cpp   # Guard が処理時間を集計する
                    ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/AtomicFile.cpp)   # fs.write は原子的書き込みを使う
     target_include_directories(LuaSandboxTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
     target_link_libraries(LuaSandboxTests PRIVATE ${LUA_LIBRARIES} sol2::sol2)
@@ -2836,6 +2892,19 @@ if(TARGET Scripting)
         target_compile_definitions(LuaSandboxTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME LuaSandboxTests COMMAND LuaSandboxTests)
+
+    # スクリプト別・コールバック別の処理時間の集計（E-08 A）と、常時 ON の追加コストのベンチ。
+    add_executable(LuaProfileTests lua_profile_test.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptBudget.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptProfile.cpp)
+    target_include_directories(LuaProfileTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
+    target_link_libraries(LuaProfileTests PRIVATE ${LUA_LIBRARIES} sol2::sol2)
+    if(MSVC)
+        target_compile_options(LuaProfileTests PRIVATE ${DX12_COMPILE_OPTIONS} /bigobj)
+        target_compile_definitions(LuaProfileTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME LuaProfileTests COMMAND LuaProfileTests)
+    set_tests_properties(LuaProfileTests PROPERTIES TIMEOUT 120)
 endif()
 
 # ============================================================================

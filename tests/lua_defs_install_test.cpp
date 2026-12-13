@@ -63,6 +63,13 @@ int main()
         CHECK(luarc.find("\"runtime.version\": \"Lua 5.4\"") != std::string::npos);
         CHECK(luarc.find("diagnostics.globals") != std::string::npos);
         CHECK(Slurp(proj / ".vscode" / "extensions.json").find("sumneko.lua") != std::string::npos);
+        // E-16: VS Code のスニペットも出る（同じ場所。中身は dx12-component などを含む JSON）
+        CHECK(r.wroteSnippets);
+        const std::string snip = Slurp(proj / ".vscode" / "dx12-lua.code-snippets");
+        CHECK(snip == luadefs::VsCodeSnippetsText());
+        CHECK(snip.find("\"prefix\": \"dx12-component\"") != std::string::npos);
+        CHECK(snip.find("\"prefix\": \"dx12-test\"") != std::string::npos);
+        CHECK(snip.find("\"prefix\": \"dx12-events-on\"") != std::string::npos);
     }
 
     // 既存: 古い型定義は新しい版へ上書き、.luarc.json / extensions.json は触らない
@@ -75,8 +82,14 @@ int main()
         CHECK(r.ok);
         CHECK(!r.wroteLuarc && !r.wroteVsExt);
         CHECK(Slurp(proj / ".dx12" / "lua-defs" / "dx12e.lua") == "-- defs v2\n");
+        CHECK(r.wroteSnippets);   // extensions.json があってもスニペットは別ファイルなので新規に書く
         CHECK(Slurp(proj / ".luarc.json") == "{ \"mine\": true }");
         CHECK(Slurp(proj / ".vscode" / "extensions.json") == "{ \"recommendations\": [\"x.y\"] }");
+        // 利用者がスニペットを編集していたら、再配置しても上書きしない
+        Put(proj / ".vscode" / "dx12-lua.code-snippets", "{ \"mine\": {} }");
+        const auto r2 = luadefs::InstallLuaDefs(proj, eng);
+        CHECK(r2.ok && !r2.wroteSnippets);
+        CHECK(Slurp(proj / ".vscode" / "dx12-lua.code-snippets") == "{ \"mine\": {} }");
     }
 
     // 自動更新: .dx12/lua-defs が在るときだけ更新。無ければ何も作らない。.luarc.json / .vscode は作らない

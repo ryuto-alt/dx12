@@ -7,6 +7,7 @@
 //                                                 エンジンを更新したら新しい版へ**上書き**する（手で編集する場所ではない）。
 //   .luarc.json                                   LuaLS の設定。**既にあれば触らない**（利用者の設定を壊さない）。
 //   .vscode/extensions.json                       sumneko.lua を推奨。**既にあれば触らない**。
+//   .vscode/dx12-lua.code-snippets                VS Code のスニペット（dx12-component など）。**既にあれば触らない**（E-16）。
 //
 // 呼ぶ場所: 新規プロジェクト作成（project/Project.cpp の CreateDefaultStructure）と、
 //           メニュー「ツール > Lua の型定義を配置」（既存プロジェクト向け。editor/EditorCommands.cpp）。
@@ -27,6 +28,7 @@ struct InstallResult
     int         defsCopied    = 0;       // 配置した .lua の数
     bool        wroteLuarc    = false;   // .luarc.json を新規に書いた
     bool        wroteVsExt    = false;   // .vscode/extensions.json を新規に書いた
+    bool        wroteSnippets = false;   // .vscode/dx12-lua.code-snippets を新規に書いた（E-16）
     std::string error;                   // 標準語の説明（空なら問題なし）
 };
 
@@ -37,6 +39,8 @@ inline constexpr const char* kDefsFiles[] = { "dx12e.lua", "dx12e-prelude.lua" }
 std::string LuarcJsonText();
 // .vscode/extensions.json の中身。
 std::string VsCodeExtensionsText();
+// .vscode/dx12-lua.code-snippets の中身（VS Code のスニペット。dx12-component / dx12-prop-* / dx12-events-on / dx12-test など）。
+std::string VsCodeSnippetsText();
 
 // engineDefsDir（tools/lua-defs）の型定義を projectRoot へ配置する。
 InstallResult InstallLuaDefs(const std::filesystem::path& projectRoot,

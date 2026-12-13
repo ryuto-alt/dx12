@@ -1,0 +1,20 @@
+-- game.lua のテスト（見本）。テスト 1 件ごとに Lua を作り直すので、score は毎回 0 から始まる。
+test("coin イベントで score が増える", function()
+  expect(score):toBe(0)
+  emit("coin")
+  emit("coin")
+  step(1)
+  expect(score):toBe(2)
+end)
+
+test("件どうしで状態が漏れない", function()
+  expect(score):toBe(0)
+end)
+
+test("expect の見本", function()
+  expect(1 + 1):toBe(2)
+  expect({ 1, 2, { a = 3 } }):toEqual({ 1, 2, { a = 3 } })
+  expect("hello world"):toContain("world")
+  expect(nil):toBeNil()
+  expect(2).never:toBe(3)
+end)
