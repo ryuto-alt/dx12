@@ -34,7 +34,7 @@ const SHAPE: Record<string, z.ZodTypeAny> = {
 };
 
 const DESCRIPTION =
-  "プロジェクトの Lua ユニットテスト(<project>/tests/**/*.test.lua)をヘッドレスで走らせて結果を返す(窓も GPU も使わない別プロセス。起動中のエディタには触らない)。"
+  "Lua ユニットテスト(<project>/tests/**/*.test.lua)をヘッドレスで実行する(窓も GPU も使わない別プロセス。起動中のエディタには触らない)。"
   + "テストは test(\"名前\", function() ... end) と expect(x):toBe(y)、step(frames) / seconds(sec) / spawn(name, script, props) / emit(event) で書く(docs/SCRIPTING.md「Lua のテスト」)。"
   + "返り値: {ok, exitCode, total, passed, failed, durationMs, cases:[{file,name,passed,message,ms}](失敗のみ。verbose:true で全部), passedNames, errors, files}。"
   + "失敗の message は tests/x.test.lua:行: 形式で位置つき。終了コード 2(テスト 0 件・ファイルの読み込み失敗)は ok:false で errors に理由が入る。";
@@ -118,7 +118,7 @@ async function runLuaTest(a: any): Promise<Record<string, unknown>> {
 
 if (ENHANCED && SURFACE !== "legacy") {
   const name = "dx12_lua_test";
-  const title = "Lua のテストを走らせる";
+  const title = "Lua ユニットテスト";
   const declared = Object.keys(SHAPE);
   const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
   const invoke = async (args: any): Promise<ToolResult> => {
@@ -145,6 +145,6 @@ if (ENHANCED && SURFACE !== "legacy") {
   if (hidden) registered.disable();
   TOOL_REGISTRY.set(name, {
     name, title, description: DESCRIPTION, shape: SHAPE, annotations, tier: "core", core: false, coreDescription: DESCRIPTION,
-    extraKeywords: "lua test unit テスト ユニットテスト expect 検証 回帰 ヘッドレス 実行 tests", invoke: (args: any) => invoke(args), listed: !hidden, registered,
+    extraKeywords: "lua unit ユニットテスト expect lua-test test.lua", invoke: (args: any) => invoke(args), listed: !hidden, registered,
   });
 }

@@ -65,7 +65,7 @@ await full.initialize();
   const names = (await full.rpc("tools/list")).result.tools.map((t: any) => t.name);
   check("full 面の tools/list に出る", names.includes("dx12_lua_test"), names.length);
   const e1 = await full.call("dx12_lua_test", { project: mk("proj"), engine: path.join(mk("noexe"), "missing.exe") });
-  check("exe が無ければ分かるエラー(E_FLEET_EXE_MISSING)", JSON.stringify(e1).includes("E_FLEET_EXE_MISSING"), e1);
+  check("exe が無ければ分かるエラー(見つからない + 直し方)", e1.isError === true && JSON.stringify(e1).includes("見つからない") && JSON.stringify(e1).includes("DX12_LUA_TEST_EXE"), e1);
   const e2 = await full.call("dx12_lua_test", { project: mk("proj"), bogus: 1 });
   check("未知のキーは弾かれる", JSON.stringify(e2).includes("bogus"), e2);
 }
