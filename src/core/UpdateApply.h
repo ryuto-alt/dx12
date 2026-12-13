@@ -19,8 +19,11 @@ namespace dx12e::updateapply
 struct Plan
 {
     std::vector<std::string> newFiles;    // 新版の全ファイル（インストール先からの相対パス・'/' 区切り）
-    std::vector<std::string> replaced;    // インストール先にもあり、内容が違うもの（退避の対象）
+    std::vector<std::string> replaced;    // インストール先にもあるもの（すべて退避する。大きさ・更新日時が同じでも省かない）
     std::vector<std::string> added;       // 新版にだけあるもの（失敗したら消す）
+    std::vector<std::string> addedDirs;   // 新版で新しく作られるフォルダ（失敗したら深い順に、空のものだけ消す）
+    uint64_t                 backupBytes = 0;   // 退避するファイルの合計
+    uint64_t                 growBytes   = 0;   // 上書き・追加で増える分（新版の合計 - 置き換わる旧版の合計。負にはしない）
     std::vector<std::string> obsolete;    // 旧 manifest にあって新版に無いもの（成功したら消す）
     bool                     hadOldManifest = false;   // 旧 manifest が無いときは obsolete を作らない（ユーザーのファイルを消さないため）
 };
@@ -32,7 +35,15 @@ inline constexpr const char* kBackupDirName = ".update_backup";
 
 Plan MakePlan(const std::filesystem::path& srcDir, const std::filesystem::path& installDir);
 
-// 古い退避を全部消してから、置き換わるファイルの旧版を backupDir へコピーする（成功後には 1 世代だけが残る）。
+// 展開した新版の中に、更新が自分で管理する場所（.update_backup/ と .update_manifest.txt）を指すファイルがあれば、その相対パス。
+// 空でなければ更新を拒否する（zip でこれらを上書き・汚染されないように）。
+std::vector<std::string> FindForbiddenPaths(const std::filesystem::path& srcDir);
+
+// 退避と上書きに要る空き容量がインストール先にあるか。足りなければ false と理由（必要量・空き）。
+bool CheckDiskSpace(const Plan& plan, const std::filesystem::path& installDir, std::string& err);
+
+// 置き換わるファイルの旧版を backupDir へコピーする。いったん backupDir + ".tmp" へ作り、すべて成功してから
+// 古い退避（ほかの版のフォルダ）を消して名前を付け替える＝途中で失敗しても前回の退避は残る。成功後には 1 世代だけが残る。
 // 1 つでも退避できなければ false（上書きを始めない）。err に理由。
 bool CreateBackup(const Plan& plan, const std::filesystem::path& installDir,
                   const std::filesystem::path& backupDir, std::string& err);
@@ -47,6 +58,7 @@ struct BatchParams
     std::filesystem::path resultFile;           // status=... を書く（次回起動時に読む）
     std::filesystem::path newManifestFile;      // 成功したら <install>\.update_manifest.txt へ置く
     std::string           tag;                  // vX.Y.Z（結果ファイルに書く）
+    std::string           fromVersion;          // 更新前の版（結果ファイルの from_version）。rollback_failed のあと同じ版なら更新を始めないために使う
     std::filesystem::path restartExe;           // 空なら再起動しない（テスト用）
     const Plan*           plan = nullptr;
     int                   copyRetries = 20;     // robocopy /R:

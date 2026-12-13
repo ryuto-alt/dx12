@@ -87,6 +87,11 @@ struct Fixture
         Put(src / L"locked.dll", "new-locked-longer");
         Put(src / L"added.txt", "new-added");
         Put(src / L"assets" / L"newdir" / L"n.png", "new-n");
+        Put(src / L"assets" / L"newdir" / L"deep" / L"n2.png", "new-n2");   // 2 段深い新規フォルダ（失敗したら深い順に消える）
+        Put(src / L"bang!.txt", "new-bang");                                // ! を含むファイル名（遅延展開 OFF で守る）
+        // 更新が管理する場所を新版が持っていても、上書きしない（robocopy /XD /XF。展開の時点でも拒否される）
+        Put(src / L".update_backup" / L"evil.txt", "evil");
+        Put(src / L".update_manifest.txt", "EVIL-MANIFEST\n");
     }
 };
 
@@ -101,6 +106,7 @@ static ua::BatchParams MakeParams(const Fixture& fx, const ua::Plan& plan, unsig
     bp.resultFile = fx.result;
     bp.newManifestFile = fx.root / L"manifest.new";
     bp.tag = "v3.0.2";
+    bp.fromVersion = "3.0.1";
     bp.plan = &plan;
     bp.copyRetries = 1;      // 失敗の再現を速くする（本番は 20 回 × 1 秒）
     bp.copyWaitSec = 1;
@@ -121,11 +127,44 @@ static void TestPlan(const fs::path& base)
     Fixture fx(base, L"plan");
     const ua::Plan plan = ua::MakePlan(fx.src, fx.install);
     CHECK(plan.hadOldManifest);
-    CHECK(plan.newFiles.size() == 5);
-    CHECK(plan.replaced.size() == 3);   // exe / a.txt / locked.dll（内容の大きさが違う）
-    CHECK(plan.added.size() == 2);      // added.txt / assets/newdir/n.png
+    CHECK(plan.newFiles.size() == 7);   // 管理用の .update_backup/ と .update_manifest.txt は数えない
+    CHECK(plan.replaced.size() == 3);   // exe / a.txt / locked.dll（あるものはすべて退避する）
+    CHECK(plan.added.size() == 4);      // added.txt / bang!.txt / assets/newdir/n.png / assets/newdir/deep/n2.png
+    CHECK(plan.addedDirs.size() == 2);  // assets/newdir/deep と assets/newdir（assets は元からある）
+    CHECK(!plan.addedDirs.empty() && plan.addedDirs[0] == "assets/newdir/deep");   // 深い順
+    CHECK(plan.backupBytes == std::string("old-exe").size() + std::string("old-a").size() + std::string("old-locked").size());
+    CHECK(plan.growBytes > 0);
     CHECK(plan.obsolete.size() == 2);   // assets/gone.png / assets/sub/gone2.png（user_file.txt は含まれない）
     for (const auto& o : plan.obsolete) CHECK(o != "user_file.txt");
+    // 管理場所を指すファイルは拒否の対象として見つかる
+    {
+        const auto forbidden = ua::FindForbiddenPaths(fx.src);
+        CHECK(forbidden.size() >= 2);
+        bool hasBackup = false, hasManifest = false;
+        for (const auto& f : forbidden) { if (f == ".update_backup/evil.txt") hasBackup = true; if (f == ".update_manifest.txt") hasManifest = true; }
+        CHECK(hasBackup && hasManifest);
+    }
+    // 大きさ・更新日時が同じでも退避の対象（省かない）
+    {
+        const fs::path same = fx.install / L"a.txt";
+        Put(fx.src / L"a.txt", "old-a");
+        fs::last_write_time(fx.src / L"a.txt", fs::last_write_time(same));
+        const ua::Plan p3 = ua::MakePlan(fx.src, fx.install);
+        bool hasA = false;
+        for (const auto& r : p3.replaced) if (r == "a.txt") hasA = true;
+        CHECK(hasA);
+        Put(fx.src / L"a.txt", "new-a-longer");
+    }
+    // 空き容量: 現実的でない量は断り、小さければ通る
+    {
+        ua::Plan huge = plan;
+        huge.growBytes = 1ull << 62;
+        std::string e;
+        CHECK(!ua::CheckDiskSpace(huge, fx.install, e));
+        CHECK(e.find("空き容量") != std::string::npos);
+        std::string e2;
+        CHECK(ua::CheckDiskSpace(plan, fx.install, e2));
+    }
     // manifest が無ければ obsolete は作らない（ユーザーのファイルを消さない）
     fs::remove(fx.install / ua::kManifestName);
     const ua::Plan plan2 = ua::MakePlan(fx.src, fx.install);
@@ -154,15 +193,19 @@ static void TestSuccess(const fs::path& base, const std::wstring& dirName, bool 
     CHECK(Get(fx.install / L"locked.dll") == "new-locked-longer");
     CHECK(Get(fx.install / L"added.txt") == "new-added");
     CHECK(Get(fx.install / L"assets" / L"newdir" / L"n.png") == "new-n");
+    CHECK(Get(fx.install / L"assets" / L"newdir" / L"deep" / L"n2.png") == "new-n2");
+    CHECK(Get(fx.install / L"bang!.txt") == "new-bang");             // ! を含む名前でもそのままコピーされる
+    CHECK(!Exists(fx.install / L".update_backup" / L"evil.txt"));    // 管理場所は新版からは上書き・追加されない（/XD）
+    CHECK(Get(fx.install / ua::kManifestName).find("EVIL") == std::string::npos);   // manifest も新版のものでは置き換わらない（/XF）
     CHECK(!Exists(fx.install / L"assets" / L"gone.png"));            // 新版で消えたファイルは消える
     CHECK(!Exists(fx.install / L"assets" / L"sub" / L"gone2.png"));
     CHECK(!Exists(fx.install / L"assets" / L"sub"));                 // 空になったフォルダも消える
     CHECK(Get(fx.install / L"user_file.txt") == "user");             // ユーザーのファイルは残る
     CHECK(Get(fx.install / L"a.txt") != "<missing>");
     const auto m = ui::ParseManifest(Get(fx.install / ua::kManifestName));
-    CHECK(m.size() == 5);                                            // manifest が新版のものに更新された
+    CHECK(m.size() == 7);                                            // manifest が新版のものに更新された
     const auto res = ui::ParseUpdateResult(Get(fx.result));
-    CHECK(res.status == ui::UpdateResult::Status::Ok && res.tag == "v3.0.2");
+    CHECK(res.status == ui::UpdateResult::Status::Ok && res.tag == "v3.0.2" && res.fromVersion == "3.0.1");
     CHECK(Get(fx.backup / L"a.txt") == "old-a");                     // 退避は 1 世代残る
     CHECK(!Exists(bat));                                             // バッチは自分を消す
     Cleanup(fx.root, base);
@@ -194,11 +237,45 @@ static void TestRollback(const fs::path& base)
     CHECK(Get(fx.install / L"locked.dll") == "old-locked");
     CHECK(!Exists(fx.install / L"added.txt"));                       // 追加されたファイルは消える
     CHECK(!Exists(fx.install / L"assets" / L"newdir" / L"n.png"));
+    CHECK(!Exists(fx.install / L"assets" / L"newdir" / L"deep" / L"n2.png"));
+    CHECK(!Exists(fx.install / L"assets" / L"newdir" / L"deep"));    // 追加されたフォルダも（深い順に）消える
+    CHECK(!Exists(fx.install / L"assets" / L"newdir"));
+    CHECK(Exists(fx.install / L"assets"));                           // 元からあるフォルダは残る
+    CHECK(!Exists(fx.install / L"bang!.txt"));
+    CHECK(res.fromVersion == "3.0.1");
     CHECK(Get(fx.install / L"assets" / L"gone.png") == "old-gone");  // 新版で消えるファイルも、失敗したときは消さない
     CHECK(Get(fx.install / L"user_file.txt") == "user");
     CHECK(ui::ParseManifest(Get(fx.install / ua::kManifestName)).size() == 5);
     CHECK(Get(fx.install / ua::kManifestName).find("gone.png") != std::string::npos);   // manifest は旧版のまま
     CHECK(!ui::UpdateResultMessage(res).empty());
+    Cleanup(fx.root, base);
+}
+
+// 前回の退避は、今回の退避が全部できてから消える（途中で失敗したら前回の退避が残る）
+static void TestBackupKeepsPrevious(const fs::path& base)
+{
+    Fixture fx(base, L"backupkeep");
+    const ua::Plan plan = ua::MakePlan(fx.src, fx.install);
+    const fs::path oldBackup = fx.install / ua::kBackupDirName / L"3.0.0" / L"old.txt";
+    Put(oldBackup, "prev-generation");
+
+    // a.txt を共有無しで開いて、退避のコピーを失敗させる
+    HANDLE lock = CreateFileW((fx.install / L"a.txt").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(lock != INVALID_HANDLE_VALUE);
+    std::string err;
+    CHECK(!ua::CreateBackup(plan, fx.install, fx.backup, err));      // 退避に失敗 → 上書きを始めない
+    CHECK(!err.empty());
+    if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+    CHECK(Get(oldBackup) == "prev-generation");                      // 前回の退避は残る
+    CHECK(!Exists(fx.backup));
+    fs::path staging = fx.backup; staging += L".tmp";
+    CHECK(!Exists(staging));                                         // 作りかけは片づく
+
+    // 成功すると、前回の世代が消えて今回の 1 世代だけが残る
+    CHECK(ua::CreateBackup(plan, fx.install, fx.backup, err));
+    CHECK(!Exists(oldBackup) && !Exists(oldBackup.parent_path()));
+    CHECK(Get(fx.backup / L"a.txt") == "old-a" && Get(fx.backup / L"DX12Engine.exe") == "old-exe");
+    CHECK(!Exists(staging));
     Cleanup(fx.root, base);
 }
 
@@ -241,8 +318,9 @@ int main()
 
     TestPlan(base);
     TestSuccess(base, L"success", false);
-    TestSuccess(base, L"日本語 한국어 (%x) &co", true);   // 日本語・韓国語・空白・% ・& を含むパス
+    TestSuccess(base, L"日本語 한국어 (%x) &co!", true);   // 日本語・韓国語・空白・% ・& ・! を含むパス
     TestRollback(base);
+    TestBackupKeepsPrevious(base);
     TestWaitForPid(base);
 
     if (GetEnvironmentVariableW(L"DX12E_TEST_KEEP", nullptr, 0) == 0)

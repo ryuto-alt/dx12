@@ -101,5 +101,10 @@ Source: "README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
+[UninstallDelete]
+; 自動更新が作る物（インストーラーの管理外）。アンインストールで残さない。ユーザーのファイルは消さない。
+Type: filesandordirs; Name: "{app}\.update_backup"
+Type: files; Name: "{app}\.update_manifest.txt"
+
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent

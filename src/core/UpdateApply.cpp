@@ -32,13 +32,6 @@ fs::path FromUtf8(const std::string& s)
     return fs::path(std::u8string(s.begin(), s.end()));
 }
 
-int64_t Mtime(const fs::path& p)
-{
-    std::error_code ec;
-    const auto t = fs::last_write_time(p, ec);
-    return ec ? 0 : static_cast<int64_t>(t.time_since_epoch().count());
-}
-
 uint64_t Size(const fs::path& p)
 {
     std::error_code ec;
@@ -78,7 +71,8 @@ Plan MakePlan(const fs::path& srcDir, const fs::path& installDir)
 {
     Plan plan;
     std::error_code ec;
-    std::set<std::string> seen;
+    std::set<std::string> seen, seenDirs;
+    uint64_t newTotal = 0, oldTotal = 0;
     for (fs::recursive_directory_iterator it(srcDir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
     {
         if (!it->is_regular_file(ec)) continue;
@@ -86,18 +80,35 @@ Plan MakePlan(const fs::path& srcDir, const fs::path& installDir)
         if (!ui::IsSafeRelPath(rel) || ui::IsUpdaterPrivatePath(rel)) continue;
         if (!seen.insert(ui::LowerAscii(rel)).second) continue;
         plan.newFiles.push_back(rel);
+        newTotal += Size(it->path());
         const fs::path dst = installDir / FromUtf8(rel);
         if (fs::is_regular_file(dst, ec))
         {
-            if (ui::FileNeedsBackup(Size(it->path()), Mtime(it->path()), Size(dst), Mtime(dst)))
-                plan.replaced.push_back(rel);
+            // 大きさ・更新日時が同じでも省かない（戻すときに「旧版がある」ことを前提にできるように）
+            plan.replaced.push_back(rel);
+            const uint64_t os = Size(dst);
+            plan.backupBytes += os;
+            oldTotal += os;
         }
         else
         {
             plan.added.push_back(rel);
+            // 新しく作られるフォルダ（失敗したら消す）
+            for (std::string d = rel; d.find_last_of('/') != std::string::npos;)
+            {
+                d.erase(d.find_last_of('/'));
+                if (fs::exists(installDir / FromUtf8(d), ec)) break;   // ここから上は元からある
+                seenDirs.insert(d);
+            }
         }
     }
     std::sort(plan.newFiles.begin(), plan.newFiles.end());
+    plan.addedDirs.assign(seenDirs.begin(), seenDirs.end());
+    std::sort(plan.addedDirs.begin(), plan.addedDirs.end(), [](const std::string& a, const std::string& b) {
+        const auto da = std::count(a.begin(), a.end(), '/'), db = std::count(b.begin(), b.end(), '/');
+        return da != db ? da > db : a > b;   // 深い順
+    });
+    plan.growBytes = newTotal > oldTotal ? newTotal - oldTotal : 0;
 
     const fs::path oldManifest = installDir / kManifestName;
     if (fs::is_regular_file(oldManifest, ec))
@@ -108,28 +119,73 @@ Plan MakePlan(const fs::path& srcDir, const fs::path& installDir)
     return plan;
 }
 
+std::vector<std::string> FindForbiddenPaths(const fs::path& srcDir)
+{
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(srcDir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
+    {
+        const std::string rel = RelUtf8(fs::relative(it->path(), srcDir, ec));
+        if (ui::IsUpdaterPrivatePath(rel)) out.push_back(rel);
+    }
+    return out;
+}
+
+bool CheckDiskSpace(const Plan& plan, const fs::path& installDir, std::string& err)
+{
+    std::error_code ec;
+    const fs::space_info si = fs::space(installDir, ec);
+    if (ec) return true;   // 調べられないときは止めない（コピー失敗は後段が扱う）
+    const uint64_t need = ui::RequiredFreeBytes(plan.backupBytes, plan.growBytes);
+    if (static_cast<uint64_t>(si.available) >= need) return true;
+    err = "インストール先の空き容量が足りません（必要 約 " + std::to_string(need / (1024 * 1024)) + " MB / 空き " +
+          std::to_string(static_cast<uint64_t>(si.available) / (1024 * 1024)) + " MB）。空きを作ってからもう一度お試しください。";
+    return false;
+}
+
 bool CreateBackup(const Plan& plan, const fs::path& installDir, const fs::path& backupDir, std::string& err)
 {
     std::error_code ec;
-    // 古い退避は消す（成功後には今回の 1 世代だけが残る）
     const fs::path backupRoot = installDir / kBackupDirName;
-    if (fs::exists(backupRoot, ec))
-    {
-        saferm::RemoveAll(backupRoot, ec, installDir);
-        ec.clear();
-    }
-    fs::create_directories(backupDir, ec);
+    fs::path staging = backupDir;
+    staging += L".tmp";
+
+    // 前回の途中の残りだけ消す。★前回の退避（ほかの版のフォルダ）は、今回の退避が全部できてから消す。
+    if (fs::exists(staging, ec)) { saferm::RemoveAll(staging, ec, installDir); ec.clear(); }
+    fs::create_directories(staging, ec);
     if (ec) { err = "退避先を作れません: " + ec.message(); return false; }
 
+    auto fail = [&](const std::string& msg) {
+        std::error_code e2;
+        saferm::RemoveAll(staging, e2, installDir);   // 今回の作りかけだけ消す（前回の退避は残す）
+        err = msg;
+        return false;
+    };
     for (const std::string& rel : plan.replaced)
     {
         const fs::path from = installDir / FromUtf8(rel);
-        const fs::path to = backupDir / FromUtf8(rel);
+        const fs::path to = staging / FromUtf8(rel);
         fs::create_directories(to.parent_path(), ec);
-        if (ec) { err = "退避先を作れません: " + rel + ": " + ec.message(); return false; }
+        if (ec) return fail("退避先を作れません: " + rel + ": " + ec.message());
         fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
-        if (ec) { err = "旧版を退避できません: " + rel + ": " + ec.message(); return false; }
+        if (ec) return fail("旧版を退避できません: " + rel + ": " + ec.message());
     }
+
+    // 今回の退避がそろった。古い退避（今回の作業フォルダ以外）を消し、名前を付け替える。
+    if (fs::exists(backupRoot, ec))
+    {
+        std::vector<fs::path> olds;
+        for (fs::directory_iterator it(backupRoot, ec), end; !ec && it != end; it.increment(ec))
+            if (it->path() != staging) olds.push_back(it->path());
+        ec.clear();
+        for (const fs::path& o : olds)
+        {
+            std::error_code e3;
+            saferm::RemoveAll(o, e3, installDir);
+        }
+    }
+    fs::rename(staging, backupDir, ec);
+    if (ec) return fail("退避の名前を付けられません: " + ec.message());
     return true;
 }
 
@@ -158,7 +214,7 @@ std::string BuildBatch(const BatchParams& p)
 
     line("@echo off");
     line("chcp 65001 >nul");   // 以降の行（日本語・韓国語のパス）を UTF-8 として読む
-    line("setlocal");
+    line("setlocal DisableDelayedExpansion");   // ! を含むパス（"Game!"）が展開されないように（既定でも OFF だが、レジストリ設定で ON にされていても守る）
     line("set \"RESULT=" + res + "\"");
     line("set tries=0");
     line(":wait");
@@ -173,7 +229,9 @@ std::string BuildBatch(const BatchParams& p)
     line("set attempt=0");
     line(":copy");
     // /E=サブフォルダ込み /IS,/IT=同じ・変更済みも上書き（ミラーはしない＝ユーザーのファイルは消さない）
-    line("robocopy \"" + Win(p.srcDir) + "\" \"" + dst + "\" /E /IS /IT /R:" + std::to_string(p.copyRetries) +
+    // /XD /XF: 更新が自分で管理する場所（退避と manifest）は、新版の側に同名があっても上書きしない（展開の時点でも拒否している）
+    line("robocopy \"" + Win(p.srcDir) + "\" \"" + dst + "\" /E /IS /IT /XD " + kBackupDirName + " /XF " + kManifestName +
+         " /R:" + std::to_string(p.copyRetries) +
          " /W:" + std::to_string(p.copyWaitSec) + " /NFL /NDL /NJH /NJS /NP >nul");
     line("set CE=%errorlevel%");
     // robocopy の終了コードは 8 以上が失敗（updateintegrity::InterpretRobocopyExit と同じ）
@@ -213,18 +271,25 @@ std::string BuildBatch(const BatchParams& p)
     line(">\"%RESULT%\" echo status=ok");
     line(">>\"%RESULT%\" echo tag=" + Cmd(p.tag));
     line(">>\"%RESULT%\" echo copy_exit=%CE%");
+    line(">>\"%RESULT%\" echo from_version=" + Cmd(p.fromVersion));
     line("goto restart");
 
     // ---- 失敗: 退避から戻し、追加されたファイルを消す ----
     line(":rollback");
     // 戻すときは /IS /IT を付けない: 上書きされずロックされたままのファイルを、同じ内容で上書きし直そうとして失敗しないように
     // （大きさか更新日時が変わったファイルだけが、退避の旧版で戻る。退避は更新日時を保ったコピー）。
+    // 退避は置き換わるファイルのすべて（大きさ・日時が同じものも含む）なので、上書きされたものは必ず旧版がある。
     line("robocopy \"" + Win(p.backupDir) + "\" \"" + dst + "\" /E /R:" + std::to_string(p.copyRetries) +
          " /W:" + std::to_string(p.copyWaitSec) + " /NFL /NDL /NJH /NJS /NP >nul");
     line("set RB=%errorlevel%");
     if (p.plan)
+    {
         for (const std::string& rel : p.plan->added)
             line("del /f /q \"" + WinRel(p.installDir, rel) + "\" >nul 2>&1");
+        // 新しく作られたフォルダを深い順に消す（rd は空のときだけ消す。ユーザーのファイルが入っていれば残る）
+        for (const std::string& d : p.plan->addedDirs)
+            line("rd \"" + WinRel(p.installDir, d) + "\" >nul 2>&1");
+    }
     line("if %RB% geq 8 goto rollbackfail");
     line(">\"%RESULT%\" echo status=rolled_back");
     line("goto rollbackdone");
@@ -233,6 +298,7 @@ std::string BuildBatch(const BatchParams& p)
     line(":rollbackdone");
     line(">>\"%RESULT%\" echo tag=" + Cmd(p.tag));
     line(">>\"%RESULT%\" echo copy_exit=%CE%");
+    line(">>\"%RESULT%\" echo from_version=" + Cmd(p.fromVersion));
 
     line(":restart");
     if (!p.restartExe.empty())

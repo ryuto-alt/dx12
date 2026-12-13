@@ -126,9 +126,88 @@ static void TestChecks()
     v = ui::DecideIntegrity(L::Mismatch, D::NotProvided, lax);
     CHECK(!v.proceed);
 
-    CHECK(ui::FileNeedsBackup(10, 5, 11, 5));
-    CHECK(ui::FileNeedsBackup(10, 5, 10, 6));
-    CHECK(!ui::FileNeedsBackup(10, 5, 10, 5));
+    // 4GB を超える大きさ（64 ビット）でも照合できる
+    CHECK(ui::CheckContentLength(5ull * 1024 * 1024 * 1024, 5ull * 1024 * 1024 * 1024) == ui::LengthCheck::Match);
+    CHECK(ui::CheckContentLength(1ull, 5ull * 1024 * 1024 * 1024 + 1) == ui::LengthCheck::Mismatch);
+    CHECK(ui::CheckContentLength(1ull << 32, (1ull << 32) + 0) == ui::LengthCheck::Match);   // 32 ビットに切ると 0 になる値
+
+    // 取得結果つきの判定: 404（提供なし）以外で期待値を取れなかったら、sha256 が必須でなくても中止する
+    using F = ui::ShaFetch;
+    auto f = ui::DecideIntegrityFull(L::Match, F::NotProvided, D::NotProvided, lax);
+    CHECK(f.proceed && f.warn);                                    // 404 のときだけ警告で続ける
+    f = ui::DecideIntegrityFull(L::Match, F::NotProvided, D::NotProvided, strict);
+    CHECK(!f.proceed);
+    for (F bad : { F::NetworkError, F::TooLarge, F::BadFormat })
+    {
+        f = ui::DecideIntegrityFull(L::Match, bad, D::NotProvided, lax);
+        CHECK(!f.proceed);
+        CHECK(f.reason.find("検証情報を取得できませんでした") != std::string::npos);
+        CHECK(f.reason.find("後でもう一度お試しください") != std::string::npos);
+    }
+    f = ui::DecideIntegrityFull(L::Match, F::Found, D::Match, lax);
+    CHECK(f.proceed && !f.warn);
+    f = ui::DecideIntegrityFull(L::Match, F::Found, D::Mismatch, lax);
+    CHECK(!f.proceed);
+    f = ui::DecideIntegrityFull(L::Mismatch, F::Found, D::Match, lax);
+    CHECK(!f.proceed);
+
+    CHECK(ui::RequiredFreeBytes(100, 50, 10) == 160);
+    CHECK(ui::RequiredFreeBytes(0, 0) == 64ull * 1024 * 1024);
+}
+
+static void TestShaLookup()
+{
+    using O = ui::FetchOutcome; using F = ui::ShaFetch;
+    const std::string hex(64, 'a');
+    auto ok = [&](const std::string& body) { ui::ShaAttempt a; a.outcome = O::Ok; a.body = body; return a; };
+    auto oc = [&](O o) { ui::ShaAttempt a; a.outcome = o; return a; };
+
+    CHECK(ui::ResolveSha256({ ok(hex + "  app.zip\n") }, "app.zip").status == F::Found);
+    CHECK(ui::ResolveSha256({ ok(hex + "  app.zip\n") }, "app.zip").hex == hex);
+    CHECK(ui::ResolveSha256({ oc(O::NotFound), ok(hex + "  app.zip\n") }, "app.zip").status == F::Found);   // .sha256 が無く SHA256SUMS にある
+    CHECK(ui::ResolveSha256({ oc(O::NotFound), oc(O::NotFound) }, "app.zip").status == F::NotProvided);      // すべて 404 だけが「提供なし」
+    CHECK(ui::ResolveSha256({}, "app.zip").status == F::NotProvided);
+    CHECK(ui::ResolveSha256({ oc(O::Failed) }, "app.zip").status == F::NetworkError);
+    CHECK(ui::ResolveSha256({ oc(O::NotFound), oc(O::Failed) }, "app.zip").status == F::NetworkError);      // 1 つ目 404・2 つ目が通信失敗
+    CHECK(ui::ResolveSha256({ oc(O::Failed), ok(hex + "  app.zip\n") }, "app.zip").status == F::NetworkError);   // 失敗したら次で見つかっても進まない
+    CHECK(ui::ResolveSha256({ oc(O::TooLarge) }, "app.zip").status == F::TooLarge);
+    CHECK(ui::ResolveSha256({ ok("not a hash\n") }, "app.zip").status == F::BadFormat);
+    CHECK(ui::ResolveSha256({ ok(hex + "  other.zip\n") }, "app.zip").status == F::BadFormat);                    // 別のファイルの行だけ
+    CHECK(ui::ResolveSha256({ ok("garbage"), ok(hex + "  app.zip\n") }, "app.zip").status == F::Found);          // 1 つ目が読めなくても 2 つ目で見つかれば採る
+    CHECK(ui::ResolveSha256({ ok("garbage"), oc(O::NotFound) }, "app.zip").status == F::BadFormat);
+}
+
+static void TestBlock()
+{
+    ui::UpdateResult r = ui::ParseUpdateResult("status=rollback_failed\ntag=v3.1.0\ncopy_exit=16\nfrom_version=3.0.2\n");
+    CHECK(r.fromVersion == "3.0.2");
+    CHECK(ui::ShouldBlockUpdate(r, "3.0.2"));       // まだ同じ版 → 更新を始めない
+    CHECK(!ui::ShouldBlockUpdate(r, "3.1.0"));      // 入れ直されて版が変わった → 解除
+    r = ui::ParseUpdateResult("status=rollback_failed\ntag=v3.1.0\n");
+    CHECK(ui::ShouldBlockUpdate(r, "3.0.2"));       // from_version が無い古い結果は、安全側（止める）
+    r = ui::ParseUpdateResult("status=rolled_back\ntag=v3.1.0\nfrom_version=3.0.2\n");
+    CHECK(!ui::ShouldBlockUpdate(r, "3.0.2"));      // 戻せていれば次の更新を試してよい
+    r = ui::ParseUpdateResult("status=ok\n");
+    CHECK(!ui::ShouldBlockUpdate(r, "3.0.2"));
+}
+
+static void TestPrivatePaths()
+{
+    CHECK(ui::IsUpdaterPrivatePath(".update_manifest.txt"));
+    CHECK(ui::IsUpdaterPrivatePath(".UPDATE_BACKUP/3.0.1/a.txt"));
+    CHECK(ui::IsUpdaterPrivatePath(".update_backup"));
+    CHECK(ui::IsUpdaterPrivatePath(".update_backup./x"));        // Windows は末尾の '.' を無視する
+    CHECK(ui::IsUpdaterPrivatePath(".update_backup /x"));
+    CHECK(ui::IsUpdaterPrivatePath(".update_manifest.txt."));
+    CHECK(!ui::IsUpdaterPrivatePath("assets/.update_backup/x"));  // 入れ子は別物（直下だけが管理場所）
+    CHECK(!ui::IsUpdaterPrivatePath("update_backup/x"));
+    CHECK(!ui::IsUpdaterPrivatePath("a.txt"));
+
+    // バッチ・robocopy へ渡せない文字
+    for (const char* bad : { "a*b.txt", "a?b.txt", "a<b.txt", "a>b.txt", "a|b.txt", "a\"b.txt", "d/a*.txt" })
+        CHECK(!ui::IsSafeRelPath(bad));
+    CHECK(ui::IsSafeRelPath("a/b!c.txt"));      // ! は拒否しない（遅延展開は OFF で守る）
+    CHECK(ui::IsSafeRelPath("a (1)/b&c %x.txt"));
 }
 
 static void TestResult()
@@ -155,6 +234,9 @@ int main()
     TestManifest();
     TestSha256Parse();
     TestChecks();
+    TestShaLookup();
+    TestBlock();
+    TestPrivatePaths();
     TestResult();
     std::printf("UpdateIntegrityTests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

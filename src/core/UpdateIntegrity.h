@@ -63,6 +63,9 @@ inline bool IsSafeRelPath(const std::string& normalized)
     if (normalized.empty()) return false;
     if (normalized[0] == '/') return false;
     if (normalized.find(':') != std::string::npos) return false;
+    // Windows のファイル名に使えない文字（* ? < > | "）と制御文字。バッチ・robocopy へ渡すパスを安全にする。
+    for (unsigned char c : normalized)
+        if (c < 0x20 || c == '*' || c == '?' || c == '<' || c == '>' || c == '|' || c == '"') return false;
     size_t pos = 0;
     while (pos <= normalized.size())
     {
@@ -82,10 +85,15 @@ inline std::string LowerAscii(std::string s)
 }
 
 // 更新が触れない場所（バックアップ置き場・更新の管理ファイル）。manifest にも差分にも入れない。
+// Windows は名前の末尾の '.' と空白を無視する（".update_backup." も同じ場所を指す）ので、各部分を同じ形にして比べる。
 inline bool IsUpdaterPrivatePath(const std::string& normalized)
 {
-    const std::string l = LowerAscii(normalized);
-    return l == ".update_manifest.txt" || l.compare(0, 15, ".update_backup/") == 0;
+    std::string l = LowerAscii(normalized);
+    const size_t slash = l.find('/');
+    std::string first = slash == std::string::npos ? l : l.substr(0, slash);
+    while (!first.empty() && (first.back() == '.' || first.back() == ' ')) first.pop_back();
+    if (slash == std::string::npos) return first == ".update_manifest.txt" || first == ".update_backup";
+    return first == ".update_backup";
 }
 
 // manifest（1 行 1 相対パス。# 始まりと空行は無視）を読む。不正なパスは捨てる。
@@ -216,6 +224,63 @@ inline DigestCheck CompareDigest(const std::string& expectedHex, const std::stri
     return LowerAscii(expectedHex) == LowerAscii(actualHex) ? DigestCheck::Match : DigestCheck::Mismatch;
 }
 
+// ---------------------------------------------------------------------------
+// 期待する SHA-256 の取得結果（<zip>.sha256 → SHA256SUMS の順に取りに行った結果をまとめる）
+//
+// ★この照合は「ダウンロードの破損・途中切断」を見つけるためのもの。真正性（作者が出した物か）の保証ではない:
+//   sha256 は zip と同じリリース（同じ GitHub 上）に置くので、リリースを書き換えられる相手は zip と sha256 の両方を差し替えられる。
+//   真正性には署名（minisign など）が要る。未実装（docs/UPDATE_INTEGRITY.md の「積み残し」）。
+// ---------------------------------------------------------------------------
+enum class FetchOutcome { Ok, NotFound, Failed, TooLarge };   // 1 回の取得: 200 / 404 / 通信・その他の HTTP エラー / 大きすぎる
+
+struct ShaAttempt
+{
+    FetchOutcome outcome = FetchOutcome::Failed;
+    std::string  body;      // outcome == Ok のときの本文
+};
+
+enum class ShaFetch
+{
+    Found,          // 期待値を取れた
+    NotProvided,    // すべて 404（このリリースには sha256 が添付されていない）= 警告で続けてよい唯一の場合
+    NetworkError,   // 通信の失敗・404 以外の HTTP エラー（検証情報が本当に無いのか分からない）= 中止
+    TooLarge,       // 大きすぎる応答 = 中止
+    BadFormat,      // 取れたが 64 桁の 16 進として読めない / 対象のファイルの行が無い = 中止
+};
+
+struct ShaLookup
+{
+    ShaFetch    status = ShaFetch::NotProvided;
+    std::string hex;
+};
+
+// attempts は取りに行った順（<zip>.sha256, SHA256SUMS）。前の候補が 404 のときだけ次へ進む。
+//   200 で期待値が読めた → Found / 通信失敗・サイズ超過 → 即その結果（中止側）/ 200 だが読めない → 次を試し、最後まで読めなければ BadFormat /
+//   全部 404 → NotProvided。
+inline ShaLookup ResolveSha256(const std::vector<ShaAttempt>& attempts, const std::string& fileName)
+{
+    ShaLookup r;
+    bool sawBad = false;
+    for (const ShaAttempt& a : attempts)
+    {
+        switch (a.outcome)
+        {
+        case FetchOutcome::NotFound: continue;
+        case FetchOutcome::Failed:   r.status = ShaFetch::NetworkError; return r;
+        case FetchOutcome::TooLarge: r.status = ShaFetch::TooLarge; return r;
+        case FetchOutcome::Ok:
+        {
+            const std::string hex = ParseSha256Text(a.body, fileName);
+            if (!hex.empty()) { r.status = ShaFetch::Found; r.hex = hex; return r; }
+            sawBad = true;
+            break;
+        }
+        }
+    }
+    r.status = sawBad ? ShaFetch::BadFormat : ShaFetch::NotProvided;
+    return r;
+}
+
 struct IntegrityPolicy
 {
     bool requireSha256 = false;   // true にすると sha256 が無いリリースは中止（既存リリースには sha256 が無いので既定は false）
@@ -263,9 +328,23 @@ inline IntegrityVerdict DecideIntegrity(LengthCheck len, DigestCheck dig, const 
     return v;
 }
 
+// 取得結果も含めた判定。NotProvided（404）以外で期待値を取れなかったときは、sha256 が必須でなくても中止する
+// （通信エラーを「添付されていない」と取り違えて、照合を素通りさせない）。
+inline IntegrityVerdict DecideIntegrityFull(LengthCheck len, ShaFetch fetch, DigestCheck dig, const IntegrityPolicy& policy)
+{
+    if (fetch == ShaFetch::NetworkError || fetch == ShaFetch::TooLarge || fetch == ShaFetch::BadFormat)
+    {
+        IntegrityVerdict v;
+        v.proceed = false;
+        v.reason = "更新ファイルの検証情報を取得できませんでした。後でもう一度お試しください。";
+        return v;
+    }
+    return DecideIntegrity(len, fetch == ShaFetch::Found ? dig : DigestCheck::NotProvided, policy);
+}
+
 // ---------------------------------------------------------------------------
 // 前回の更新の結果（更新バッチが書き、次回起動時に読む）
-//   status=ok | rolled_back | rollback_failed / tag=vX.Y.Z / copy_exit=N
+//   status=ok | rolled_back | rollback_failed / tag=vX.Y.Z / copy_exit=N / from_version=更新前の版
 // ---------------------------------------------------------------------------
 struct UpdateResult
 {
@@ -273,7 +352,21 @@ struct UpdateResult
     Status      status = Status::None;
     std::string tag;
     int         copyExit = 0;
+    std::string fromVersion;   // 更新を始めたときの版（kEngineVersion）
 };
+
+// 前回が rollback_failed（戻す途中でも失敗＝インストール先が壊れているかもしれない）で、まだ同じ版のままなら、
+// 新しい更新を始めない（上から重ねて壊れ方を増やさない）。別の版に入れ直されていれば解除。
+inline bool ShouldBlockUpdate(const UpdateResult& last, const std::string& currentVersion)
+{
+    return last.status == UpdateResult::Status::RollbackFailed && (last.fromVersion.empty() || last.fromVersion == currentVersion);
+}
+
+// 退避・上書きに要る空き容量（バイト）。退避 + 純増分 + 余裕（既定 64MB）。
+inline uint64_t RequiredFreeBytes(uint64_t backupBytes, uint64_t growBytes, uint64_t margin = 64ull * 1024 * 1024)
+{
+    return backupBytes + growBytes + margin;
+}
 
 inline UpdateResult ParseUpdateResult(const std::string& text)
 {
@@ -297,6 +390,7 @@ inline UpdateResult ParseUpdateResult(const std::string& text)
             else if (v == "rollback_failed") r.status = UpdateResult::Status::RollbackFailed;
         }
         else if (k == "tag") r.tag = v;
+        else if (k == "from_version") r.fromVersion = v;
         else if (k == "copy_exit")
         {
             bool neg = false; size_t i = 0;
@@ -323,12 +417,6 @@ inline std::string UpdateResultMessage(const UpdateResult& r)
     default:
         return {};
     }
-}
-
-// バックアップが要るか。大きさか更新日時が違うときだけ旧ファイルを退避する（同じものは戻す必要が無い）。
-inline bool FileNeedsBackup(uint64_t srcSize, int64_t srcMtime, uint64_t dstSize, int64_t dstMtime)
-{
-    return srcSize != dstSize || srcMtime != dstMtime;
 }
 
 } // namespace dx12e::updateintegrity
