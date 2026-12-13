@@ -243,9 +243,10 @@ static GitResult RunArgs(const std::string& exe, const std::vector<std::string>&
 
 ### 4-B. 保存点（自動のスナップショット）
 - ブランチの履歴を汚さずに、作業ツリーの丸ごと（未追跡を含む）を記録する: 一時インデックス（`GIT_INDEX_FILE`）で `add -A` → `write-tree` →
-  `commit-tree -p HEAD` → `update-ref refs/uno/checkpoints/<日時>`。プッシュはされない。
+  `commit-tree`（親なし）→ `update-ref refs/uno/checkpoints/<worktree>/<ブランチ>/<epoch_ms>-<乱数> <commit> <全ゼロ>`（1 保存点 = 1 本の ref）。
+  通常の push では送られない（`--mirror`・`refs/*` の refspec・`remote.*.mirror` があると送られるので、検出して自動の保存点を止める）。
 - 作るとき: AI（MCP）の書き込みが始まる直前（しばらく止まっていた後の最初の書き込み）／プル・マージ・切替・破棄・取り消しの直前／手動。
-- 一覧（日時・理由）・今との差分（2-B）・丸ごと戻す／ファイルだけ戻す（戻す前に今の状態も保存点にする）。50 個・7 日を超えたら古いものから消す。
+- 一覧（日時・理由）・今との差分（2-B）・丸ごと戻す／ファイルだけ戻す（戻す前に今の状態も保存点にする。保存点に入らない 100MB 超のファイルは戻さない）。200 個・14 日を超えたら古いものから消す（自動保存のときだけ）。
 
 ### 4-C. コミットメッセージの提案（有料 API は使わない）
 - 変更一覧と 2-B の意味の差分から規則で作る（例: 「main シーン: Enemy_01 ほか 3 体を追加、Player の位置を変更／player.lua を変更」）。
