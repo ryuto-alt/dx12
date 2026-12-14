@@ -32,4 +32,5 @@ vfxPreviewSolo.test.ts
 # ==== lane-D:p end ====
 # NB-S(lane-g)が足すテスト
 # ==== lane-D:s begin ====
+buildPackTools.test.ts
 # ==== lane-D:s end ====

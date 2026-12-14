@@ -1,5 +1,6 @@
 #include "core/save/SaveFile.h"
 #include "core/AtomicFile.h"
+#include "core/save/SaveCodec.h"
 
 #include <windows.h>
 
@@ -64,6 +65,11 @@ public:
         return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
     }
 
+    bool Rename(const std::filesystem::path& from, const std::filesystem::path& to) override
+    {
+        return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    }
+
     bool CreateDirs(const std::filesystem::path& dir) override
     {
         std::error_code ec;
@@ -121,18 +127,32 @@ const char* DecodeStatusName(DecodeStatus s)
     case DecodeStatus::Ok:      return "ok";
     case DecodeStatus::Missing: return "missing";
     case DecodeStatus::BadJson: return "bad_json";
+    case DecodeStatus::BadFormat: return "bad_format";
+    case DecodeStatus::Tampered:  return "tampered";
     }
     return "unknown";
 }
 
 std::string EncodeSaveFile(const nlohmann::json& body)
 {
-    return body.dump(1, '\t');
+    return EncodeSaveBinary(body);   // UNSV + 型付きバイナリ + HMAC（save/SaveCodec.h）
 }
 
 DecodeResult DecodeSaveFile(std::string_view bytes)
 {
     DecodeResult r;
+    if (LooksLikeBinarySave(bytes))
+    {
+        switch (DecodeSaveBinary(bytes, r.body, r.detail))
+        {
+        case BinStatus::Ok:        r.status = DecodeStatus::Ok; break;
+        case BinStatus::Tampered:  r.status = DecodeStatus::Tampered; r.body = nlohmann::json(); break;
+        default:                   r.status = DecodeStatus::BadFormat; r.body = nlohmann::json(); break;
+        }
+        return r;
+    }
+    // 旧形式（JSON）。読めるが、ReadSlot が新形式へ書き直して元を *.migrated にする。
+    r.legacyJson = true;
     try
     {
         r.body = nlohmann::json::parse(bytes.begin(), bytes.end());
@@ -180,6 +200,22 @@ ReadResult ReadSlot(IFileOps& ops, const std::filesystem::path& dir, const std::
         return r;
     }
     r.decoded = DecodeSaveFile(bytes);
+    if (r.decoded.ok() && r.decoded.legacyJson)
+    {
+        // 旧 JSON セーブ → 新形式（バイナリ + HMAC）。元は <slot>.sav.migrated へ退避してから、新形式を同じ名前で原子的に書く。
+        // 途中で失敗しても元の内容は読めたまま（移行は次回読み込み時にやり直す）。
+        const std::filesystem::path p = SlotPath(dir, slot);
+        const std::filesystem::path bak = p.wstring() + L".migrated";
+        if (ops.Rename(p, bak))
+        {
+            if (!ops.WriteAll(p, EncodeSaveFile(r.decoded.body)))
+            {
+                ops.Rename(bak, p);   // 書けなければ元へ戻す
+                r.decoded.detail = "旧形式のまま（新形式への移行書き込みに失敗）";
+            }
+            else r.decoded.detail = "旧 JSON 形式から移行した";
+        }
+    }
     return r;
 }
 

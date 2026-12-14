@@ -10,7 +10,7 @@
 //                 新規プロジェクトは "preserve" を書いて作る（project/Project.cpp）。
 //   modulePaths : require の追加の探索先（assets 相対のフォルダ）。既定の assets/modules/ と assets/lib/ の後ろに足す。最大 16 件。
 //
-// ★assets の中に置くのは、require の探索先を配布ゲーム（game.pak）でも vfs 経由で読むため。
+// ★assets の中に置くのは、require の探索先を配布ゲーム（game.unopak）でも vfs 経由で読むため。
 // 純関数（エンジンに依存しない）。tests/lua_game_test.cpp が検証する。
 
 #include <cstddef>

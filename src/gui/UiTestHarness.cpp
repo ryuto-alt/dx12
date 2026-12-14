@@ -6,6 +6,7 @@
 #include "core/Logger.h"
 #include "core/PathResolver.h"
 #include "core/Version.h"
+#include "core/vfs/PakFormat.h"   // vfs::kPakFileName
 #include <chrono>
 #include <unordered_set>
 #include "core/VirtualGuard.h"   // テスト中は ShellExecute / ダイアログを止める（guard::TestRunActive）
@@ -2307,7 +2308,11 @@ void T_BuildGame(ImGuiTestContext* ctx)
         if (exeStem.empty()) exeStem = "Game";
         const fs::path exePath = fs::path(buildDir) / (exeStem + ".exe");
         IM_CHECK_NO_RET(fs::exists(exePath));
-        IM_CHECK_NO_RET(fs::exists(fs::path(buildDir) / "game.pak"));
+        IM_CHECK_NO_RET(fs::exists(fs::path(buildDir) / dx12e::vfs::kPakFileName));
+        // 出力フォルダの最小化（SCENE_LOAD_UNOPAK_DESIGN §8.4）: .bat・開発機の settings.json・旧 game.pak は出ない
+        IM_CHECK_NO_RET(!fs::exists(fs::path(buildDir) / (exeStem + ".bat")));
+        IM_CHECK_NO_RET(!fs::exists(fs::path(buildDir) / "settings.json"));
+        IM_CHECK_NO_RET(!fs::exists(fs::path(buildDir) / dx12e::vfs::kLegacyPakFileName));
 
         // ★成果物が「在る」ことしか見ていなかったので、**起動直後に必ずクラッシュする
         //   ゲームを 3 日間出荷できていた**（Application::Run の if に波括弧が無く、

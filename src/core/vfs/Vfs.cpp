@@ -1,6 +1,7 @@
 #include "core/vfs/Vfs.h"
 #include "core/vfs/PakArchive.h"
 #include "core/vfs/PakFormat.h"
+#include "core/vfs/ShippedSettings.h"
 #include "core/PathResolver.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -8,6 +9,12 @@
 #endif
 #include <windows.h>
 
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <future>
+#include <memory>
+#include <thread>
 #include <optional>
 #include <fstream>
 #include <cctype>
@@ -164,16 +171,27 @@ bool ExtractJsonInt(const std::string& json, const std::string& key, int& out)
 }
 } // namespace
 
+namespace { std::string g_mountError; }
+
 bool MountPak(const std::string& pakPath)
 {
+    return MountPak(pakPath, EmbeddedGameSecret());
+}
+
+bool MountPak(const std::string& pakPath, const GameSecret& secret)
+{
     g_pak.emplace();
-    if (!g_pak->Mount(pakPath))
+    g_mountError.clear();
+    if (!g_pak->Mount(pakPath, secret))
     {
+        g_mountError = g_pak->Error();
         g_pak.reset();
         return false;
     }
     return true;
 }
+
+const std::string& LastMountError() { return g_mountError; }
 
 void Unmount()
 {
@@ -312,6 +330,90 @@ bool Exists(const std::string& relPath)
         return g_pak->Has(relPath);
     std::ifstream in(PathResolver::AssetsDir() + relPath, std::ios::binary);
     return in.is_open();
+}
+
+bool Size(const std::string& relPath, uint64_t& outSize)
+{
+    if (g_pak)
+        return g_pak->Size(relPath, outSize);
+    std::error_code ec;
+    const auto sz = std::filesystem::file_size(std::filesystem::path(PathResolver::AssetsDir() + relPath), ec);
+    if (ec) return false;
+    outSize = static_cast<uint64_t>(sz);
+    return true;
+}
+
+bool List(const std::string& folder, std::vector<std::string>& out)
+{
+    out.clear();
+    if (g_pak)
+        return g_pak->List(folder, out);
+    namespace fs = std::filesystem;
+    std::string f = Normalize(folder);
+    while (!f.empty() && f.back() == '/') f.pop_back();
+    const std::string root = PathResolver::AssetsDir();
+    std::error_code ec;
+    const fs::path dir = fs::path(root) / f;
+    if (!fs::is_directory(dir, ec)) return false;
+    for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+    {
+        if (!it->is_regular_file(ec)) continue;
+        out.push_back(Normalize(it->path().lexically_relative(root).generic_string()));
+    }
+    std::sort(out.begin(), out.end());
+    return true;
+}
+
+bool ReadHandle::IsDone() const
+{
+    if (!m_job.Valid()) return true;
+    return m_job.IsDone();
+}
+
+const std::vector<uint8_t>& ReadHandle::Get() const
+{
+    static const std::vector<uint8_t> kEmpty;
+    if (!m_job.Valid()) return kEmpty;
+    m_job.Wait();
+    if (!m_job.Succeeded()) return kEmpty;   // 失敗・取り消し（JobSystem 停止後）は空
+    return m_job.Get();
+}
+
+std::vector<uint8_t> ReadHandle::Take()
+{
+    if (!m_job.Valid()) return {};
+    m_job.Wait();
+    std::vector<uint8_t> v;
+    if (m_job.Succeeded()) v = m_job.Take();
+    m_job = {};
+    return v;
+}
+
+ReadHandle ReadAsync(const std::string& relPath)
+{
+    // ワーカーで読む。ハンドルの破棄は待たない（JobHandle は共有状態を持つだけ）。
+    ReadHandle h;
+    h.m_job = jobs::JobSystem::Global().Submit([relPath]() -> std::vector<uint8_t> {
+        try { return ReadAsset(relPath); }
+        catch (...) { return {}; }
+    });
+    return h;
+}
+
+bool ReadShippedSettings(std::map<std::string, double>& out)
+{
+    if (!g_pak) return false;
+    std::vector<uint8_t> bytes;
+    if (!g_pak->Read(kShippedSettingsEntry, bytes) || bytes.empty()) return false;
+    return UnpackShippedSettings(bytes, out);
+}
+
+std::vector<uint8_t> ReadShippedInputBindings()
+{
+    if (!g_pak) return {};
+    std::vector<uint8_t> bytes;
+    if (!g_pak->Read(kShippedInputEntry, bytes)) return {};
+    return bytes;
 }
 
 bool ExistsAbs(const std::string& absPath)

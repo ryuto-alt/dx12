@@ -595,7 +595,7 @@ void Test_DefaultLfsPatterns()
     auto has = [&](const char* s) { for (const auto& x : p) if (x == s) return true; return false; };
     for (const char* want : { "*.png", "*.jpg", "*.jpeg", "*.tga", "*.dds", "*.ktx2", "*.hdr", "*.exr", "*.psd",
                               "*.wav", "*.ogg", "*.mp3", "*.flac", "*.glb", "*.fbx", "*.blend", "*.bin",
-                              "*.hf", "*.smsh", "*.splat", "*.pak", "*.mp4", "*.ttf", "*.otf" })
+                              "*.hf", "*.smsh", "*.splat", "*.unopak", "*.pak", "*.mp4", "*.ttf", "*.otf" })
         CHECK(has(want));
     CHECK(!has("*.gltf"));
     CHECK(!has("*.obj"));

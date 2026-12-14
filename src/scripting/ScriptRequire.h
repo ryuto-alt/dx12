@@ -8,7 +8,7 @@
 //   - 探索先は assets/modules/ → assets/lib/ → scripting.json の modulePaths の順。名前は探索先からの相対。
 //   - 名前に '..'・絶対パス・'\'・':'（ドライブ指定）・制御文字・空の要素があれば拒否（AssetRelPath.h の検証）。
 //     実体の読み込みは呼び出し側（RequireConfig::readModule）が vfs 経由で行い、シンボリックリンクなどで
-//     プロジェクトの外へ出るものを断る（配布ゲームは game.pak の中なので常に中）。
+//     プロジェクトの外へ出るものを断る（配布ゲームは game.unopak の中なので常に中）。
 //   - モジュールは共有 globals の下で 1 回だけ実行し、戻り値を保持する（return 無し = true）。同じファイルは何度 require しても同じ値。
 //   - 循環 require はエラー（a -> b -> a を表示）。
 //   - チャンク名は "@modules/util.lua"（エラー位置がそのままファイル名:行になる）。

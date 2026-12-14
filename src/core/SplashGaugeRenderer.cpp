@@ -424,6 +424,8 @@ void GaugeRenderer::Impl::DrawDialStatic()
     }
 }
 
+namespace { const std::wstring kStatusWorking = L"校正中", kStatusDone = L"校正済"; }
+
 // 表題欄の列幅（静的な層と動く値で同じ幅を使う）
 void GaugeRenderer::Impl::ComputeCells(const SplashInfo&)
 {
@@ -460,6 +462,7 @@ void GaugeRenderer::Impl::DrawUiStatic(const SplashInfo& info)
         Line(colX, y + 8.5f, colX + 28.f, y + 8.5f, c.t3, 1.0, 1.f);
         std::wstring eb = info.projectMode ? (info.isNew ? L"新規プロジェクト" : L"プロジェクト") : L"DX12 リアルタイムエンジン · エディタ";
         if (info.gameMode) eb = L"起動中";   // 配布ゲーム: エンジン名・「エディタ」は出さない（W2-GR1）
+        if (!info.eyebrowText.empty()) eb = info.eyebrowText;   // 差し替え（ロード画面）
         Text(eb, Ts(13.f, 0.12f, 12.f), colX + 42.f, y, c.t3, 1.0);
     }
     if (!info.projectMode && !info.gameMode)
@@ -529,6 +532,7 @@ bool GaugeRenderer::Impl::NeedBake(const SplashInfo& info)
     for (const auto& s : info.verLines) h = HashStr(h, s);
     h = HashStr(h, info.projectName);
     h = HashStr(h, info.sceneName);
+    h = HashStr(h, info.eyebrowText);
     h = HashStr(h, std::wstring(1, info.projectMode ? L'P' : (info.gameMode ? L'G' : L'S')));
     h = HashStr(h, std::wstring(1, info.isNew ? L'N' : L'O'));
     h = HashStr(h, family);
@@ -877,7 +881,8 @@ void GaugeRenderer::Impl::DrawUiDynamic(const GaugeFrame& f, const GaugeReveal& 
     // 上端: 工程の位置だけ（製品名はワードマークが担う）
     {
         const TextSpec lab = Ts(12.f, 0.04f, 12.f, 1.34f), mono = Ts(12.f, 0.08f, 11.f, 1.34f);
-        const std::wstring head = info.projectMode ? (info.isNew ? L"新しいプロジェクトを作成" : L"プロジェクトを開く") : L"起動シーケンス";
+        std::wstring head = info.projectMode ? (info.isNew ? L"新しいプロジェクトを作成" : L"プロジェクトを開く") : L"起動シーケンス";
+        if (!info.headText.empty()) head = info.headText;
         Text(head, lab, 52.f, 46.f, c.t3, a);
         wchar_t seq[24];
         swprintf(seq, 24, L"%02d / %02d", cur + 1, std::max(n, 1));
@@ -953,7 +958,12 @@ void GaugeRenderer::Impl::DrawUiDynamic(const GaugeFrame& f, const GaugeReveal& 
                 swprintf(t, 24, L"%02d / %02d", cur + 1, std::max(n, 1));
                 Text(t, vt, x + 13.f, vy, c.t1, a);
             }
-            if (i == 4) Text(f.seated ? L"校正済" : L"校正中", vt, x + 13.f, vy, f.seated ? c.t1 : c.t2, a);
+            if (i == 4)
+            {
+                const std::wstring& done = info.statusDone.empty() ? kStatusDone : info.statusDone;
+                const std::wstring& work = info.statusWorking.empty() ? kStatusWorking : info.statusWorking;
+                Text(f.seated ? done : work, vt, x + 13.f, vy, f.seated ? c.t1 : c.t2, a);
+            }
             x += cellW[i];
         }
     }

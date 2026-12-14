@@ -561,7 +561,7 @@ ImU32 ToImCol(const DirectX::XMFLOAT4& c)
 // ImFont* は ImGui アトラス（グローバル）が所有する。動的フォントアトラス
 // （RendererHasTextures = TexUpdates 対応。NewFrame 中も Locked にならない）前提なので
 // 描画中の遅延ロードで良く、グリフレンジ指定も不要（AddText 時に任意サイズで焼かれる）。
-// ファイルは vfs::ReadAsset で読む = 出荷ゲームの暗号化 pak（game.pak）でも動く。
+// ファイルは vfs::ReadAsset で読む = 出荷ゲームの暗号化 pak（game.unopak）でも動く。
 // キーは AssetsDir + 相対パス（プロジェクト切替で同名パスが別ファイルを指しても混ざらない）。
 // 失敗はキャッシュして 1 回だけ警告 → 既定フォントへフォールバック。
 ImFont* GetOrLoadUiFont(const std::string& relPath)

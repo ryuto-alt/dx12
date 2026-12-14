@@ -79,6 +79,11 @@ target_sources(Editor PRIVATE
     panels/TransitionPreviewPanel.cpp
 )
 
+# プロジェクト設定の「ロード画面」欄（assets/loading.json の編集。呼び出しは 1 行。docs/LOADING_OVERLAY.md）。
+target_sources(Editor PRIVATE
+    panels/LoadingSettingsPanel.cpp
+)
+
 # エディタ共通の見た目部品（ui:: 名前空間。PropertyGrid.h の pg:: が内部で呼ぶ）。
 # 上と同じ理由で target_sources の末尾追記にしている。
 target_sources(Editor PRIVATE

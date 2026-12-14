@@ -2,7 +2,7 @@
 
 // ===== エンジンが同梱する日本語フォント(Noto Sans JP のサブセット・SIL OFL 1.1) =====
 // 置き場: assets/editor/fonts/NotoSansJP-Regular.ttf（ライセンス文 LICENSE-NotoSansJP-OFL.txt が隣にある）。
-// 用途: プロジェクトの assets/fonts/ が空のとき、BuildGame が game.pak へ同梱してゲームの UI フォントにする
+// 用途: プロジェクトの assets/fonts/ が空のとき、BuildGame が game.unopak へ同梱してゲームの UI フォントにする
 //       （OS の Yu Gothic / Meiryo は再配布できないうえ、無い環境では日本語が全部消える）。
 //       エディタのゲーム UI プレビューも同じフォントで描く（出荷版と文字の幅・行高を揃える）。
 

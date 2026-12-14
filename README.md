@@ -28,7 +28,7 @@ cmake --build "build\release"
 ```bat
 DX12Engine.exe --build "<projectDir>"
 ```
-`<projectDir>/build/game/` に `Game.exe` + DLL + 暗号化 `game.pak` が出る（平文アセットは出さない）。
+`<projectDir>/build/game/` に `Game.exe` + DLL + 暗号化 `game.unopak` が出る（.bat や settings.json は出さない）（平文アセットは出さない）。
 
 ---
 

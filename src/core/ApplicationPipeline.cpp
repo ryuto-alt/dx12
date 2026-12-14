@@ -1597,7 +1597,7 @@ static std::string NormalizeCustomShaderKey(const std::string& shaderRel)
 }
 
 // バイトコードの取得元: エディタは ShaderManager(実行時コンパイル済みのメモリ内キャッシュ)。
-// ゲームモード(ShaderManager 非生成)は BuildGame が game.pak に焼いた
+// ゲームモード(ShaderManager 非生成)は BuildGame が game.unopak に焼いた
 // "shaders/custom/<relPath>_VS.cso" 等を ShaderCompiler::LoadFromFile 経由(VFS)で読む
 // (キー生成規約は Application::BuildGame と一致させること)。
 // 戻り値: 取得できたら true(vsBytesOut/psBytesOutが有効)。vsStorage/psStorageはゲームモード時の実体保持用。

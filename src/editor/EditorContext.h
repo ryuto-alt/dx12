@@ -619,7 +619,7 @@ public:
     // ビルド設定ウィンドウ（showBuildSettings）で編集し、BuildGame() が参照する。
     struct BuildConfig
     {
-        char title[128] = "Game";           // 製品名（game.pak マニフェストの title・ゲーム窓のタイトル）
+        char title[128] = "Game";           // 製品名（game.unopak マニフェストの title・ゲーム窓のタイトル）
         int  width  = 1280;                 // ゲームウィンドウ幅
         int  height = 720;                  // ゲームウィンドウ高
         std::string startScene;             // 開始シーン（assets 相対。空=現在開いているシーン）

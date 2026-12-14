@@ -17,6 +17,8 @@
 #include "editor/panels/GitTeamPanel.h"  // 開くときの LFS ロック警告（段階 4-A）
 #include "resource/AssetPrewarmer.h"   // BeginAssetPrewarm（バックグラウンドの BC 圧縮先読み）
 #include "resource/EnvironmentConvert.h" // .hdr / .exr の判別（スカイボックス）
+#include "core/save/PlayerFiles.h"      // settings.bin / 旧 settings.json の移行
+#include "core/save/UserData.h"
 #include "core/save/SaveService.h"      // save.write の scene（WireScriptCallbacks）
 #include "core/SequencerHost.h"       // シーケンサー S1b（Play 直前の復元 / カメラのシェイク）
 #include "core/loading/ScenePrepare.h"   // シーンの準備（旧シーンを壊す前の検証）
@@ -548,6 +550,34 @@ void Application::LoadPersistStore()
     if (m_persistLoaded) return;
     m_persistLoaded = true;
     m_persistStore.clear();
+    m_persistDefaults.clear();
+    // 配布ゲーム（SCENE_LOAD_UNOPAK_DESIGN §7）: プレイヤーの設定は %LOCALAPPDATA%/<ゲーム名>/settings.bin（exe の隣へは書かない）。
+    // 出荷時の既定値（pak の許可リスト）は「別の層」として持ち、プレイヤーのファイルへ焼き込まない。
+    // 初回起動で、旧版が exe の隣へ置いた settings.json があれば新形式へ移行して *.migrated へ改名する。
+    if (m_isGameMode)
+    {
+        std::map<std::string, double> shipped;
+        if (vfs::ReadShippedSettings(shipped))
+            for (const auto& [k, v] : shipped) m_persistDefaults[k] = v;
+        std::map<std::string, double> mine;
+        const auto bin = save::SettingsBinPath();
+        std::error_code bec;
+        if (std::filesystem::exists(bin, bec))
+        {
+            if (!save::ReadSettingsFile(bin, mine))
+                Logger::Warn("settings.bin が壊れています。既定の設定で起動します: {}", save::PathToUtf8(bin));
+        }
+        else
+        {
+            const auto r = save::MigrateLegacySettings(PersistPath(), bin, mine);
+            if (r == save::MigrateResult::Migrated)
+                Logger::Info("旧形式の settings.json を settings.bin へ移行しました（元は .migrated）: {}", save::PathToUtf8(bin));
+            else if (r == save::MigrateResult::Failed)
+                Logger::Warn("旧形式の settings.json の移行に失敗しました（読めた分だけ使います）");
+        }
+        for (const auto& [k, v] : mine) m_persistStore[k] = v;
+        return;
+    }
     std::ifstream f(PersistPath());
     if (!f) return;
     try
@@ -564,6 +594,16 @@ void Application::LoadPersistStore()
 
 void Application::SavePersistStore()
 {
+    if (m_isGameMode)
+    {
+        // プレイヤーが変えた値だけを書く（出荷時の既定値の層は書かない）。原子的な書き込み。
+        std::map<std::string, double> mine(m_persistStore.begin(), m_persistStore.end());
+        const auto bin = save::SettingsBinPath();
+        std::string err;
+        if (!save::WriteSettingsFile(bin, mine, &err))
+            Logger::Warn("設定の保存に失敗しました: {} ({})", save::PathToUtf8(bin), err);
+        return;
+    }
     nlohmann::json j = nlohmann::json::object();
     for (auto& [k, v] : m_persistStore) j[k] = v;
     const auto path = PersistPath();
@@ -583,14 +623,14 @@ void Application::SavePersistStore()
 double Application::PersistGet(const std::string& key, double def)
 {
     LoadPersistStore();
-    auto it = m_persistStore.find(key);
-    return it == m_persistStore.end() ? def : it->second;
+    return save::LayeredGet(m_persistStore, m_persistDefaults, key, def);   // プレイヤーの値 → 出荷時の既定値 → def
 }
 
 void Application::PersistSet(const std::string& key, double v)
 {
     LoadPersistStore();
-    m_persistStore[key] = v;
+    // 既定値と同じ値は、プレイヤーのファイルへ保存しない（既定が将来変わったときに追従できるように）。
+    save::LayeredSet(m_persistStore, m_persistDefaults, key, v);
     SavePersistStore();
 }
 

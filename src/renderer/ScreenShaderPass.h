@@ -30,7 +30,7 @@ class GraphicsDevice;
 //
 // エントリポイントはメッシュ用カスタムシェーダーと同じ VSMain / PSMain（vs_6_0 / ps_6_0）。
 // バイトコードの取得は Application::FetchCustomShaderBytecode に任せる（＝エディタでは
-// 実行時コンパイル + ホットリロード、配布ゲームでは game.pak の .cso を復号）。
+// 実行時コンパイル + ホットリロード、配布ゲームでは game.unopak の .cso を復号）。
 class ScreenShaderPass
 {
 public:

@@ -2284,6 +2284,39 @@ if(TARGET Core)
         target_compile_definitions(VfsTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME VfsTests COMMAND VfsTests)
+
+    # .unopak v2: HKDF のテストベクタ・形式・重複除去・改ざん検知（A8）・原子的な書き込み・ゲームごとの秘密
+    add_executable(UnopakTests unopak_test.cpp)
+    target_link_libraries(UnopakTests PRIVATE Core)
+    target_include_directories(UnopakTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(UnopakTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(UnopakTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME UnopakTests COMMAND UnopakTests)
+
+    # ロード画面（設計書 §5）: 純ロジック（イージング・設定の検証・150ms スキップ・キーフレーム・統計）+ 窓なしの描画（WARP）
+    add_executable(LoadingOverlayTests loading_overlay_test.cpp)
+    target_link_libraries(LoadingOverlayTests PRIVATE Core)
+    target_include_directories(LoadingOverlayTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(LoadingOverlayTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(LoadingOverlayTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME LoadingOverlayTests COMMAND LoadingOverlayTests)
+    set_tests_properties(LoadingOverlayTests PROPERTIES TIMEOUT 300)
+    set_tests_properties(UnopakTests PROPERTIES TIMEOUT 120)
+
+    # .unopak の検査 / ビルド出力の検査（MCP unopak_inspect / build_verify_output の純ロジック）
+    add_executable(PakInspectTests pak_inspect_test.cpp)
+    target_link_libraries(PakInspectTests PRIVATE Core)
+    target_include_directories(PakInspectTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(PakInspectTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(PakInspectTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME PakInspectTests COMMAND PakInspectTests)
+    set_tests_properties(PakInspectTests PROPERTIES TIMEOUT 120)
 endif()
 
 # CrashHandler 統合テスト（子プロセスをわざとアクセス違反で落とし、
@@ -2962,6 +2995,19 @@ if(TARGET Scripting)
         target_compile_definitions(LuaJsonTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME LuaJsonTests COMMAND LuaJsonTests)
+
+    # プレイヤーのファイル（A9）: セーブの型付きバイナリ + HMAC（Lua の全部の値の往復・改ざん拒否）・旧 JSON からの移行・
+    # 原子的な書き込み・既定値の層。LuaJson.cpp を直接ビルドして Core（save/*）とリンクする。
+    add_executable(PlayerFilesTests player_files_test.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/LuaJson.cpp)
+    target_include_directories(PlayerFilesTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
+    target_link_libraries(PlayerFilesTests PRIVATE Core ${LUA_LIBRARIES} sol2::sol2 Microsoft::DirectXMath
+                                                   nlohmann_json::nlohmann_json)
+    if(MSVC)
+        target_compile_options(PlayerFilesTests PRIVATE ${DX12_COMPILE_OPTIONS} /bigobj)
+        target_compile_definitions(PlayerFilesTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME PlayerFilesTests COMMAND PlayerFilesTests)
 
     # Lua のサンドボックス（io / os / dofile / load(バイトコード) などを使えなくする・fs.* が外へ出ない）と
     # 実行時間の上限（while true do end が止まる）。Lua / sol2 だけに依存するので直接ビルドする。

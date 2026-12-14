@@ -524,16 +524,16 @@ int main()
             fs::remove(assets / "scenes" / "v2.json", rmEc);
         }
 
-        const fs::path pakPath = proj / "game.pak";
+        const fs::path pakPath = proj / vfs::kPakFileName;
         {
             vfs::PakWriter w;
-            CHECK(w.Open(pakPath.generic_string()));
+            CHECK(w.Open(pakPath.generic_string(), vfs::EmbeddedGameSecret()));   // MountPak は実行中の exe の秘密で開く
             for (const char* rel : {"materials/g1.dxmg", "materials/m1.dxmat", "textures/a.bmp", "textures/b.bmp"})
                 CHECK(w.AddFile((assets / rel).generic_string(), rel));
             for (const auto& b : blobs) CHECK(w.AddBlob(b.relPath, b.bytes.data(), b.bytes.size()));
             const std::string manifest = "{}";
             CHECK(w.AddBlob("__manifest__", reinterpret_cast<const uint8_t*>(manifest.data()), manifest.size()));
-            CHECK(w.Finish(false));
+            CHECK(w.Finish());
         }
         CHECK(vfs::MountPak(pakPath.generic_string()));
         CHECK(vfs::InGameMode());

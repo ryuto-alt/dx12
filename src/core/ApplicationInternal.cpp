@@ -666,7 +666,7 @@ nlohmann::json McpLuaApi()
     })));
     objects.push_back(O("require", "global function", json::array({
         "require(name) -> module  assets/modules/ → assets/lib/ → scripting.json の modulePaths の順に探す。'.' も '/' も区切り(\"math.vec\" = modules/math/vec.lua、無ければ .../vec/init.lua)",
-        "1 度だけ実行して戻り値を覚える(return 無しは true)。グローバルは全コンポーネントと共有。循環・'..'・絶対パス・'\\'・ドライブ指定はエラー。配布ゲームは game.pak から読む",
+        "1 度だけ実行して戻り値を覚える(return 無しは true)。グローバルは全コンポーネントと共有。循環・'..'・絶対パス・'\\'・ドライブ指定はエラー。配布ゲームは game.unopak から読む",
         "書き換えて保存すると、それを require しているコンポーネントがホットリロードされる(読み直しに失敗したら旧モジュールのまま・空ファイルはエラーでキャッシュしない)。名前の大文字小文字は同じモジュール。チャンク名は modules/x.lua",
     })));
     objects.push_back(O("entity", "scene:findEntity(name) / scene:spawn* / physics:overlap*", json::array({
@@ -1134,7 +1134,7 @@ nlohmann::json McpLuaApi()
     })));
     objects.push_back(O("fs", "global ('.' で呼ぶ)。ファイルの読み書き（プロジェクトの中だけ）。Lua の io / os / dofile / loadfile / "
                               "package / require / debug / string.dump は使えない（load はテキストのチャンクだけ）", json::array({
-        "fs.read(rel) -> string | nil, err  (rel は assets 相対 \"kart/track.txt\"。配布ゲームでは game.pak の中を読む。"
+        "fs.read(rel) -> string | nil, err  (rel は assets 相対 \"kart/track.txt\"。配布ゲームでは game.unopak の中を読む。"
         "\"saves/xxx\" はセーブ置き場の中を読む)",
         "fs.write(rel, text) -> true | false, err  (書けるのは \"saves/xxx\"（セーブ置き場）の中だけ。assets へは書けない。16MB まで)",
         "fs.exists(rel) -> bool  /  fs.list(rel) -> { 名前, ... }  (フォルダは末尾 '/'。assets の一覧は開発中のみ。配布ゲームでは空)",

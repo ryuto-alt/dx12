@@ -99,15 +99,21 @@ add_library(Core STATIC
     ReleaseNotes.cpp                # 更新内容の唯一の正（データは ReleaseNotesData.inc。画面・ランチャー・GitHub 本文）
     Http.cpp
     vfs/Crypto.cpp
+    vfs/GameSecret.cpp               # ゲームごとの秘密（PE セクション .unopak 用。.unogs）。tests/vfs_test.cpp
     vfs/Compression.cpp
     vfs/PakWriter.cpp
     vfs/PakArchive.cpp
+    vfs/PakInspect.cpp
     vfs/Vfs.cpp
     mcp/McpBridge.cpp
     mcp/McpJournal.cpp               # MCP ファイル書き込みジャーナル（M5。標準ライブラリだけ。tests/mcp_safety_test.cpp が単体検査）
     save/UserData.cpp                # ユーザー領域（%LOCALAPPDATA%/<ゲーム名> / <プロジェクト>/.dx12）
-    save/SaveFile.cpp                # セーブファイル 1 本の読み書き（純粋な部分。tests/save_file_test.cpp）
+    save/SaveCodec.cpp               # セーブの型付きバイナリ + HMAC（tests/player_files_test.cpp）
+    save/PlayerFiles.cpp             # settings.bin / input.bin と旧 JSON からの移行（tests/player_files_test.cpp）
+    save/SaveFile.cpp               # セーブファイル 1 本の読み書き（純粋な部分。tests/save_file_test.cpp）
     save/SaveService.cpp             # Lua の save.* の窓口（置き場・プレイ時間）
+    loading/LoadingConfig.cpp        # ロード画面の設定（assets/loading.json）の解析・検証・上書き（tests/loading_overlay_test.cpp）
+    loading/LoadingOverlay.cpp       # メインが止まっても止まらないロード演出（専用スレッド + DComp + D2D。設計書 §5）
 )
 
 target_include_directories(Core

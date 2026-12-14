@@ -411,7 +411,7 @@ hit.entity    -- 当たった相手の Entity（剛体・インスタンス群�
 ### require / OnReload / OnMessage（モジュールとホットリロード）
 | 名前 | 説明 |
 |---|---|
-| `require(name)` | `assets/modules/` → `assets/lib/` → `assets/scripting.json` の `modulePaths` の順に探す。`.` も `/` も区切り（`"math.vec"` = `modules/math/vec.lua`、無ければ `.../vec/init.lua`）。1 度だけ実行して戻り値を覚える（`return` 無しは `true`）。グローバルは共有。循環・`..`・絶対パス・`\`・ドライブ指定はエラー。配布ゲームは `game.pak` から読む |
+| `require(name)` | `assets/modules/` → `assets/lib/` → `assets/scripting.json` の `modulePaths` の順に探す。`.` も `/` も区切り（`"math.vec"` = `modules/math/vec.lua`、無ければ `.../vec/init.lua`）。1 度だけ実行して戻り値を覚える（`return` 無しは `true`）。グローバルは共有。循環・`..`・絶対パス・`\`・ドライブ指定はエラー。配布ゲームは `game.unopak` から読む |
 | `function OnReload(self)` | 任意。状態を保つホットリロード（`"hotReload": "preserve"`）で、新しい版に定義があれば 1 回呼ばれる（`OnStart` は呼ばれない） |
 | `function OnMessage(self, name, ...)` | 任意。`entity:send(name, ...)` で届く |
 

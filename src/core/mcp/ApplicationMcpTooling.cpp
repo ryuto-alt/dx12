@@ -6,6 +6,11 @@
 // ===========================================================================
 #include "core/ApplicationInternal.h"
 #include "core/SafeRemove.h"   // 再帰削除の最後の砦（ルート・ホームなどは消さない）
+#include "core/AtomicFile.h"
+#include "core/loading/LoadingConfig.h"
+#include "core/loading/LoadingOverlay.h"
+#include "core/vfs/PakInspect.h"
+#include "core/vfs/Vfs.h"
 
 namespace dx12e
 {
@@ -103,6 +108,159 @@ void Application::RegisterMcpToolingMethods()
             }
             resp["ok"] = true;
             resp["result"] = std::move(result);
+        });
+
+    // ---- unopak_inspect / build_verify_output（読み取りだけ。純ロジックは vfs/PakInspect.*）-------------
+    McpDefine("unopak_inspect", "path:string,sniff:bool,verify:bool,exe:string", DX12E_MCP_HANDLER
+        {
+            const std::string path = params.value("path", std::string());
+            if (path.empty())
+                throw McpError(McpErr::InvalidParam, "missing 'path'", "game.unopak のパス、またはビルド出力フォルダを渡す");
+            std::error_code ec;
+            fs::path p = fs::path(path);
+            if (fs::is_directory(p, ec)) p /= vfs::kPakFileName;
+            vfs::InspectOptions opt;
+            opt.sniff  = params.value("sniff", true);
+            opt.verify = params.value("verify", true);
+            resp["ok"] = true;
+            resp["result"] = vfs::ToJson(vfs::InspectPak(p.string(), params.value("exe", std::string()), opt));
+        });
+
+    McpDefine("build_verify_output", "dir:string,verifyBlobs:bool", DX12E_MCP_HANDLER
+        {
+            const std::string dir = params.value("dir", std::string());
+            if (dir.empty())
+                throw McpError(McpErr::InvalidParam, "missing 'dir'", "ビルド出力フォルダを渡す（build_game の outputDir）");
+            resp["ok"] = true;
+            resp["result"] = vfs::ToJson(vfs::VerifyOutputDir(dir, params.value("verifyBlobs", true)));
+        });
+
+    // ---- loading_screen_get / set / preview（assets/loading.json。検証は loading/LoadingConfig.*）---------
+    McpDefine("loading_screen_get", "", DX12E_MCP_HANDLER
+        {
+            const fs::path p = fs::path(PathResolver::AssetsDir()) / "loading.json";
+            std::error_code ec;
+            json r;
+            r["path"] = p.string();
+            r["exists"] = fs::exists(p, ec);
+            std::string text;
+            if (r["exists"].get<bool>())
+            {
+                std::ifstream f(p, std::ios::binary);
+                text.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            }
+            loading::ParseResult pr = loading::ParseLoadingJson(text);
+            r["valid"] = pr.Ok();
+            r["errors"] = pr.errors;
+            r["warnings"] = pr.warnings;
+            if (pr.Ok())
+            {
+                r["style"] = loading::StyleName(pr.config.style);
+                r["config"] = json::parse(loading::SerializeLoadingJson(pr.config), nullptr, false);
+            }
+            resp["ok"] = true;
+            resp["result"] = std::move(r);
+        });
+
+    McpDefine("loading_screen_set", "config:object,validateOnly:bool", DX12E_MCP_HANDLER
+        {
+            if (!params.contains("config") || !params["config"].is_object())
+                throw McpError(McpErr::InvalidParam, "missing 'config'（loading.json の中身のオブジェクト）",
+                               "loading_screen_get で現在の config を読み、直したものを渡す");
+            loading::ParseResult pr = loading::ParseLoadingJson(params["config"].dump());
+            json r;
+            r["errors"] = pr.errors;
+            r["warnings"] = pr.warnings;
+            r["saved"] = false;
+            if (!pr.Ok())
+            {
+                resp["ok"] = true;
+                resp["result"] = std::move(r);
+                return;
+            }
+            std::vector<std::string> w, e;
+            loading::ClampAndValidate(pr.config, w, e);
+            for (auto& s : w) r["warnings"].push_back(s);
+            if (!e.empty())
+            {
+                r["errors"] = e;
+                resp["ok"] = true;
+                resp["result"] = std::move(r);
+                return;
+            }
+            const std::string text = loading::SerializeLoadingJson(pr.config);
+            r["config"] = json::parse(text, nullptr, false);
+            if (!params.value("validateOnly", false))
+            {
+                const fs::path p = fs::path(PathResolver::AssetsDir()) / "loading.json";
+                const auto wr = atomicfile::WriteFile(p, text);
+                if (!wr) throw McpError(McpErr::Internal, "loading.json を保存できません: " + wr.error, "");
+                r["saved"] = true;
+                r["path"] = p.string();
+            }
+            resp["ok"] = true;
+            resp["result"] = std::move(r);
+        });
+
+    McpDefine("loading_screen_preview", "style:string,durationMs:int,intervalMs:int,width:int,height:int,config:object",
+        DX12E_MCP_HANDLER
+        {
+            loading::LoadingConfig cfg;
+            if (params.contains("config") && params["config"].is_object())
+            {
+                loading::ParseResult pr = loading::ParseLoadingJson(params["config"].dump());
+                if (!pr.Ok()) throw McpError(McpErr::InvalidParam, "config が不正: " + pr.errors.front(), "");
+                cfg = pr.config;
+            }
+            else
+            {
+                std::string err;
+                if (!loading::ReadLoadingConfig(cfg, err)) throw McpError(McpErr::InvalidParam, "loading.json が不正: " + err, "loading_screen_get で確認");
+            }
+            const std::string style = params.value("style", std::string());
+            if (!style.empty())
+            {
+                const auto st = loading::StyleFromName(style);
+                if (!st) throw McpError(McpErr::InvalidParam, "style は gauge / keyart / minimal / custom", "");
+                cfg.style = *st;
+                if (*st == loading::LoadingStyle::KeyArt) loading::FillDefaultKeyArtImage(cfg);
+            }
+            loading::PreviewOptions po;
+            po.durationMs = std::clamp(params.value("durationMs", 3000), 200, 20000);
+            po.intervalMs = std::clamp(params.value("intervalMs", 16), 0, 200);
+            po.width  = std::clamp(params.value("width", 1280), 320, 3840);
+            po.height = std::clamp(params.value("height", 720), 180, 2160);
+            po.keepEvery = std::max(1, (po.durationMs / std::max(1, po.intervalMs ? po.intervalMs : 16)) / 5);
+            po.maxImages = 6;
+            const loading::PreviewResult pv = loading::RenderPreviewFrames(cfg, po,
+                [](const std::string& rel) { return vfs::ReadAsset(rel); });
+            json r;
+            r["ok"] = pv.ok;
+            r["style"] = loading::StyleName(cfg.style);
+            r["adapter"] = pv.adapter;
+            if (!pv.ok) r["error"] = pv.error;
+            r["renderIntervals"] = {{"count", pv.renderIntervals.count}, {"meanMs", pv.renderIntervals.meanMs},
+                                    {"p50Ms", pv.renderIntervals.p50Ms}, {"p99Ms", pv.renderIntervals.p99Ms},
+                                    {"maxMs", pv.renderIntervals.maxMs}, {"passesA1", pv.renderIntervals.PassesA1()}};
+            json imgs = json::array();
+            if (!pv.images.empty())
+            {
+                std::error_code ec;
+                const fs::path dir = fs::temp_directory_path(ec) / ("uno-loading-preview-" + std::to_string(GetTickCount64()));
+                fs::create_directories(dir, ec);
+                int n = 0;
+                for (const auto& im : pv.images)
+                {
+                    const fs::path f = dir / ("frame_" + std::to_string(n++) + ".png");
+                    if (loading::WritePng(f.wstring(), im))
+                        imgs.push_back({{"path", f.string()}, {"tMs", im.tMs}, {"progress", im.progress}});
+                }
+                r["dir"] = dir.string();
+                r["note"] = "画像は読み終わったらフォルダごと消してよい";
+            }
+            r["images"] = std::move(imgs);
+            resp["ok"] = true;
+            resp["result"] = std::move(r);
         });
 
     // ---- get_build_status / cancel_build -------------------------------------

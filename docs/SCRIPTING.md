@@ -451,7 +451,7 @@ ui:text(x, y, "HUD text", size, r, g, b, a)   -- 画面に文字（再生中の�
 | `load(chunk)` でバイトコードを読む | `load` は**テキストのチャンクだけ**（mode は `"t"` 固定。`"b"` を指定しても読めない） |
 
 ```lua
--- 読む: assets 相対のパス（配布ゲームでは game.pak の中を読む）
+-- 読む: assets 相対のパス（配布ゲームでは game.unopak の中を読む）
 local text = fs.read("kart/track.txt")          -- 文字列。無ければ nil, エラー文
 if fs.exists("bgm/1.mid") then ... end
 for _, name in ipairs(fs.list("bgm")) do ... end   -- フォルダは末尾が "/"。assets の一覧は開発中のみ（配布ゲームでは空）
@@ -462,7 +462,7 @@ local memo = fs.read("saves/notes/memo.txt")                    -- "saves/" 始�
 ```
 - パスは `/` 区切りの相対パス。**絶対パス・`..`・ドライブ指定（`C:`）・`\`・制御文字・予約名（`con` など）は拒否**し、
   シンボリックリンク / ジャンクションでプロジェクトの外へ出る指定も拒否する（`nil, エラー文` / `false, エラー文` が返る。例外にはならない）。
-- 書き込みは `saves/` の中だけ。assets へは書けない（配布ゲームの assets は game.pak の中で読み取り専用）。1 回 16MB まで。
+- 書き込みは `saves/` の中だけ。assets へは書けない（配布ゲームの assets は game.unopak の中で読み取り専用）。1 回 16MB まで。
 - ゲームの進行データは、まず `save.write` / `save.read`（セーブスロット）を使う。`fs` は「テキストを置く・読む」だけの薄い API。
 - MCP の `eval_lua` もコンソールの Lua 入力欄も、同じサンドボックスで動く。
 
@@ -495,7 +495,7 @@ local util = require("util")            -- modules/util.lua（無ければ lib/u
 local v    = require("math.vec")        -- '.' も '/' も区切り: modules/math/vec.lua（無ければ modules/math/vec/init.lua）
 ```
 - **探す順**: `assets/modules/` → `assets/lib/` → `assets/scripting.json` の `"modulePaths"`（例 `["shared/"]`）に書いた追加フォルダ。
-- **プロジェクトの外へは出られない**: `..`・絶対パス・`\`・ドライブ指定（`C:`）・空の要素・シンボリックリンクはエラー。配布ゲームは `game.pak` の中から読む。
+- **プロジェクトの外へは出られない**: `..`・絶対パス・`\`・ドライブ指定（`C:`）・空の要素・シンボリックリンクはエラー。配布ゲームは `game.unopak` の中から読む。
 - **1 回だけ実行**して戻り値を覚える（`return` が無ければ `true`）。同じ名前は何度 `require` しても同じ値。失敗（構文・実行時エラー）は覚えないので、直して保存すれば次の `require` で読み直される。
 - **グローバルは全コンポーネントと共有**（モジュールごとの隔離はしない）。状態を持たせたいときは、モジュールのテーブルに入れるか `self` に置く。
 - **循環** `require` はエラー（`modules/a.lua -> modules/b.lua -> modules/a.lua` と経路が出る）。

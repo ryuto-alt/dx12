@@ -115,7 +115,7 @@ std::filesystem::path ResolveTexturePath(
     std::wstring wide = ToWideString(rawPath);
     std::filesystem::path p(wide);
 
-    // ディスクだけでなく VFS(game.pak) も見る。ゲームモードではルーズファイルが
+    // ディスクだけでなく VFS(game.unopak) も見る。ゲームモードではルーズファイルが
     // 存在しないため、fs::exists だけだと .mtl の map_Kd 等が全て解決失敗して白くなる。
     auto found = [](const std::filesystem::path& candidate) {
         if (vfs::ExistsAbs(candidate.wstring()))
@@ -134,7 +134,7 @@ std::filesystem::path ResolveTexturePath(
     //     - 同一画像の BC7 圧縮が置き場所の数だけ繰り返される（1 枚数秒）
     //     - 同一画像の GPU テクスチャが重複して VRAM に載る
     //   実際 Junction では PNG 42 枚に対して .texcache が 52 個できていた。
-    //   lexically_normal() は純粋に文字列上の処理なので VFS(game.pak) 経路でも安全。
+    //   lexically_normal() は純粋に文字列上の処理なので VFS(game.unopak) 経路でも安全。
     //   区切りは generic("/") に寄せる。エンジン内の他のパスも "/" 表記で統一されている。
     auto normalize = [](const std::filesystem::path& in) {
         return std::filesystem::path(in.lexically_normal().generic_wstring());
@@ -617,7 +617,7 @@ OcclusionInfo ReadOcclusionInfo(const aiMaterial* aiMat, const std::filesystem::
 
 // glTF / GLB の拡張シェーディング（KHR_materials_clearcoat 等）を JSON から読む。ParseGltfShading 参照
 //   （Assimp は anisotropy を読まず、specularFactor=0 のような値も落とすため JSON を正とする）。
-//   glb は大きいので先頭の JSON チャンクだけ読む。ディスクに無ければ vfs（game.pak）から全部読む。材質の添字は aiMaterial 番号と同じ。
+//   glb は大きいので先頭の JSON チャンクだけ読む。ディスクに無ければ vfs（game.unopak）から全部読む。材質の添字は aiMaterial 番号と同じ。
 std::vector<GltfShadingEntry> LoadGltfShadingEntries(const std::filesystem::path& filePath)
 {
     std::string ext = filePath.extension().string();
