@@ -11,9 +11,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeSig, normalizeMessage, sigInput } from "./playlog/sig.ts";
 import {
-  deleteSessionDir, isInside, isSafeSessionId, listSessions, playlogsDir, readLedger, readNdjson, sessionDir, updateLedger, writeJsonAtomic,
+  deleteSessionDir, isInside, isSafeSessionId, listSessions, playlogsDir, readLedger, readNdjson, sessionDir, updateLedger, withLedgerLock, writeJsonAtomic,
 } from "./playlog/store.ts";
-import { buildDigest, estimateTokens, groupErrors, loadSession, pickShot, windowOf } from "./playlog/digest.ts";
+import { buildDigest, estimateTokens, groupErrors, loadSession, normalizeSample, pickShot, windowOf } from "./playlog/digest.ts";
 import { discardSession, resolveSigs, sceneGuess, sessionToRaw } from "./playlog/ops.ts";
 import { ledgerEntry, makeFixtureProject, SIG_DOOR, SIG_ENEMY, SIG_SLOW, sessionMeta, writeLedger, writeSession } from "./playlog/fixtures.ts";
 import { sessionToPlaytest } from "./playtestStore.ts";
@@ -66,6 +66,37 @@ console.log("[2] store");
   check("台帳は読み直して更新(tmp が残らない)", readLedger(root).entries.length === 2 && fs.readdirSync(root).every((n) => !n.includes(".tmp-")));
   fs.writeFileSync(path.join(root, "ledger.json"), "{broken");
   check("壊れた台帳は空として扱う", readLedger(root).entries.length === 0);
+
+  // ledger.lock(エンジンの LedgerLock と同じ手順: wx 作成 → 25ms 再試行・最大 2 秒 → 10 秒より古いロックは消す)
+  const lockFile = path.join(root, "ledger.lock");
+  let during = false;
+  withLedgerLock(root, () => { during = fs.existsSync(lockFile); });
+  check("ロックは処理の間だけ存在し、終わると消える", during && !fs.existsSync(lockFile));
+  const boom = await throws(() => withLedgerLock(root, () => { throw new Error("x"); }));
+  check("fn が例外でもロックは消える", boom !== null && !fs.existsSync(lockFile));
+  fs.writeFileSync(lockFile, "999");
+  const t0 = Date.now();
+  const busy = await throws(() => withLedgerLock(root, () => 1, { waitMs: 150 }));
+  check("新しいロックが残っていると待って E_BUSY(台帳は更新しない)", busy !== null && (busy as any).code === "E_BUSY" && Date.now() - t0 >= 140 && fs.existsSync(lockFile), busy?.message);
+  fs.rmSync(lockFile, { force: true });
+  fs.writeFileSync(lockFile, "999");
+  const old = new Date(Date.now() - 11_000);
+  fs.utimesSync(lockFile, old, old);
+  let got = false;
+  withLedgerLock(root, () => { got = true; });
+  check("10 秒より古いロックは放棄されたものとして消して取る", got && !fs.existsSync(lockFile));
+  writeJsonAtomic(path.join(root, "ledger.json"), { version: 1, entries: [{ sig: "a" }] });
+  updateLedger(root, (l) => { l.entries.push({ sig: "b" }); });
+  updateLedger(root, (l) => { l.entries.push({ sig: "c" }); });
+  check("updateLedger を重ねても取りこぼさず、ロックも残らない", readLedger(root).entries.map((e) => e.sig).join() === "a,b,c" && !fs.existsSync(lockFile));
+
+  // D1 の samples の形(cam / yaw / pitch / player)と、旧形式(camPos / camYaw)
+  const s1 = normalizeSample({ t: 1, f: 6, fps: 59.9, mouse: 0.5, cam: [1, 2, 3], yaw: 10, pitch: -5, player: [4, 5, 6] });
+  check("D1 の sample: cam / yaw / pitch / player", s1?.pos?.join() === "1,2,3" && s1?.yaw === 10 && s1?.pitch === -5 && s1?.player?.join() === "4,5,6" && s1?.fps === 59.9, s1);
+  const s2 = normalizeSample({ t: 1, f: 6, fps: 60 });
+  check("カメラもプレイヤーも無い sample は位置なし", s2 !== null && s2.pos === undefined && s2.player === undefined && s2.yaw === undefined);
+  check("旧形式(camPos / camYaw)も読める", normalizeSample({ t: 2, camPos: [1, 1, 1], camYaw: 3 })?.yaw === 3);
+  check("t が無い行は捨てる", normalizeSample({ fps: 1 }) === null);
 }
 
 console.log("[3] digest");

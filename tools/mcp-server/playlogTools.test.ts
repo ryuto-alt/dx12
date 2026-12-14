@@ -10,7 +10,7 @@ import "./testEnv.ts";
 import { startMcp, type McpClient } from "./stdioClient.ts";
 import { startMockEngine } from "./mockEngine.ts";
 import { tmpDir, rmTree } from "./fleetTestKit.ts";
-import { ledgerEntry, makeFixtureProject, SIG_DOOR, SIG_ENEMY, writeLedger } from "./playlog/fixtures.ts";
+import { ledgerEntry, makeFixtureProject, sessionMeta, SIG_DOOR, SIG_ENEMY, writeLedger, writeSession } from "./playlog/fixtures.ts";
 import { readLedger } from "./playlog/store.ts";
 
 let failed = 0, total = 0;
@@ -31,9 +31,15 @@ writeLedger(root, [
   ledgerEntry(SIG_ENEMY, { count: 2, sessions: [fx.ids.a, fx.ids.c] }),
 ]);
 
+const engineBase = { dir: root };   // エンジンが報告する playlogs(既定は同じ場所)
 const M = (name: string, effect: string) => ({ name, category: "test", summary: name, effect, mode: "any", timeoutMs: 8000, params: [], source: "meta" }) as any;
 const mock = await startMockEngine({
-  methods: [{ ...M("playlog_bookmark", "write_setting"), handler: (p: any) => ({ id: "b9", note: p.note, by: p.by }) }],
+  methods: [
+    { ...M("playlog_bookmark", "write_setting"), handler: (p: any) => ({ id: "b9", note: p.note, by: p.by }) },
+    // エンジン(D1)の playlog_list / playlog_set_status の代役。set_status resolved はフォルダを消す(台帳は D1 側で更新される)
+    { ...M("playlog_list", "read"), handler: () => ({ baseDir: engineBase.dir, sessions: [] }) },
+    { ...M("playlog_set_status", "write_file"), handler: (p: any) => { fs.rmSync(path.join(root, p.sessionId), { recursive: true, force: true }); return { sessionId: p.sessionId, status: p.status, deleted: true }; } },
+  ],
   pingExtra: () => ({ baseDir: project }),
 });
 const clients: McpClient[] = [];
@@ -132,6 +138,34 @@ console.log("[5] bookmark / to_playtest");
   check("to_playtest dryRun: キー列と警告(エンジンは使わない)", tr.dryRun === true && tr.steps === 2 && tr.scene === "scenes/main.json", t);
   const t2 = await callTool("dx12_playlog_to_playtest", { sessionId: fx.ids.c, name: "x", dryRun: true });
   check("入力が無いセッションは変換を拒否", /キー入力/.test(JSON.stringify(t2)), t2);
+}
+
+console.log("[6] エンジンが動いているとき: 削除は playlog_set_status に任せる");
+{
+  const id1 = "20261219-100000-eng", id2 = "20261219-110000-eng";
+  const evs = [{ t: 1, f: 60, k: "lua_error", sev: "error", sig: SIG_DOOR, msg: "m", d: { script: "assets/scripts/door.lua", line: 42 } }];
+  writeSession(root, id1, sessionMeta(id1), evs, []);
+  writeSession(root, id2, sessionMeta(id2), evs, []);
+  writeLedger(root, [ledgerEntry(SIG_DOOR, { sessions: [id1, id2, fx.ids.a], status: "open" })]);
+  mock.received.length = 0;
+  const r = await callTool("dx12_playlog_resolve", { sigs: [SIG_DOOR], note: "e" }, true);
+  const res = r.result ?? r;
+  const calls = mock.received.filter((x) => x.method === "playlog_set_status").map((x) => x.params);
+  check("エンジンの playlog_set_status {status:resolved} が各セッションに撃たれる(ID が一致)", calls.length === 2 && calls.every((c: any) => c.status === "resolved") && calls.map((c: any) => c.sessionId).sort().join() === [id1, id2].join(), { calls, res });
+  check("結果に deletedVia:engine・フォルダは消えている", res.deletedVia?.startsWith("engine") && !fs.existsSync(path.join(root, id1)) && !fs.existsSync(path.join(root, id2)), res);
+  check("しおり付きの a は消えない(理由つき)", fs.existsSync(path.join(root, fx.ids.a)) && res.kept.some((k: any) => k.id === fx.ids.a));
+  check("台帳は MCP 側でも resolved になる(エンジンが書かなくても整合)", readLedger(root).entries.find((e) => e.sig === SIG_DOOR)!.status === "resolved");
+
+  // エンジンが別の playlogs を見ているときは使わない(ローカルで消す)
+  const id3 = "20261219-120000-eng";
+  writeSession(root, id3, sessionMeta(id3), evs, []);
+  writeLedger(root, [ledgerEntry(SIG_DOOR, { sessions: [id3], status: "open" })]);
+  engineBase.dir = path.join(project, "other", "playlogs");
+  mock.received.length = 0;
+  const r2 = await callTool("dx12_playlog_resolve", { sigs: [SIG_DOOR] }, true);
+  const res2 = r2.result ?? r2;
+  check("別の baseDir を見ているエンジンには任せない(local で消す)", res2.deletedVia === "local" && !mock.received.some((x) => x.method === "playlog_set_status") && !fs.existsSync(path.join(root, id3)), res2);
+  engineBase.dir = root;
 }
 
 for (const c of clients) { try { c.proc.stdin!.end(); } catch { /* 無視 */ } }

@@ -1,6 +1,8 @@
 // 台帳の解決(resolve)・破棄(discard)・.playtest への変換。ファイルを書く操作はここに集める(toolset/playlog.ts は薄い口)。
 //   ・台帳は 読み直し → 変更 → tmp → rename(store.updateLedger)
 //   ・削除は playlogs の中だけ(store.deleteSessionDir)、pinned・記録中・しおり付きは消さない(しおりは discardBookmarked:true のときだけ)
+import fs from "node:fs";
+import path from "node:path";
 import { errorSigsOf, loadSession, type EvRow, type SampleRow } from "./digest.ts";
 import {
   PlaylogError, deleteSessionDir, dirSize, isActiveSession, isSafeSessionId, listSessions, readLedger, sessionDir, updateLedger,
@@ -57,7 +59,10 @@ export async function planResolve(root: string, sigs: string[], opts: { discard:
   return { ledger, wouldDiscard, kept };
 }
 
-export type ResolveArgs = { sigs: string[]; status: "resolved" | "ignored"; note?: string; commit?: string; discard: boolean; discardBookmarked?: boolean; dryRun?: boolean; nowIso?: string };
+export type ResolveArgs = { sigs: string[]; status: "resolved" | "ignored"; note?: string; commit?: string; discard: boolean; discardBookmarked?: boolean; dryRun?: boolean; nowIso?: string;
+  /** セッションを消す手段(エンジンが動いていれば playlog_set_status)。省略 = この場で deleteSessionDir。失敗(deleted:false)は kept に理由つきで入る。 */
+  deleter?: (id: string) => Promise<{ deleted: boolean; reason?: string }>;
+};
 
 export async function resolveSigs(root: string, a: ResolveArgs) {
   const plan = await planResolve(root, a.sigs, { discard: a.discard, discardBookmarked: a.discardBookmarked });
@@ -76,7 +81,10 @@ export async function resolveSigs(root: string, a: ResolveArgs) {
   const discarded: { id: string; bytes: number }[] = [];
   const failed: KeptItem[] = [];
   for (const d of plan.wouldDiscard) {
-    const r = deleteSessionDir(root, d.id);
+    let r: { deleted: boolean; reason?: string };
+    try { r = a.deleter ? await a.deleter(d.id) : deleteSessionDir(root, d.id); } catch (e: any) { r = { deleted: false, reason: String(e?.message ?? e) }; }
+    // エンジン経由でも、結果はフォルダの有無で確かめる(消えていなければ消えたことにしない)
+    if (r.deleted && fs.existsSync(path.join(root, d.id))) r = { deleted: false, reason: "削除を依頼したがフォルダが残っている" };
     if (r.deleted) discarded.push({ id: d.id, bytes: d.bytes }); else failed.push({ id: d.id, reason: r.reason ?? "消せなかった" });
   }
   return { dryRun: false, resolved: entries, discarded, kept: [...plan.kept, ...failed], freedBytes: discarded.reduce((s, x) => s + x.bytes, 0) };

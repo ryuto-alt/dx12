@@ -2,14 +2,15 @@
 //
 // ★D1 との統合点(1 か所): 行の正規化は normalizeEvent / normalizeSample だけ。D1 の実際の形が違えばここだけ直す。
 //   events.ndjson: {"t","f","k","sev","sig"?,"msg","d"?}(設計書 §2.2)
-//   samples.ndjson: {"t","fps","camPos":[x,y,z],"camYaw","camPitch"}(PlaySession の samples と同じ形を仮定。camPos が無ければ pos)
+//   samples.ndjson: {"t","f","fps","mouse","cam":[x,y,z],"yaw","pitch","player":[x,y,z]}(D1 の実装 5efaac84 以降。間引いた件数は events の d.repeat)
 import fs from "node:fs";
 import path from "node:path";
 import { makeSig } from "./sig.ts";
 import { isInside, readJson, readNdjson, type Ledger, type LedgerEntry, type SessionInfo, type SessionMeta } from "./store.ts";
 
 export type EvRow = { t: number; f: number; k: string; sev: string; sig?: string; msg: string; d: Record<string, any> };
-export type SampleRow = { t: number; fps?: number; frameMs?: number; pos?: [number, number, number]; yaw?: number; pitch?: number };
+/** pos = カメラの位置(D1 の cam)、player = プレイヤーの位置。 */
+export type SampleRow = { t: number; fps?: number; frameMs?: number; pos?: [number, number, number]; player?: [number, number, number]; yaw?: number; pitch?: number };
 
 export function normalizeEvent(r: any): EvRow | null {
   if (!r || typeof r !== "object" || typeof r.k !== "string") return null;
@@ -26,13 +27,18 @@ export function normalizeSample(r: any): SampleRow | null {
   if (!r || typeof r !== "object") return null;
   const t = Number(r.t);
   if (!Number.isFinite(t)) return null;
-  const p = Array.isArray(r.camPos) ? r.camPos : Array.isArray(r.pos) ? r.pos : null;
+  // D1 の形: {t,f,fps,mouse,cam:[x,y,z],yaw,pitch,player:[x,y,z]}(cam/yaw/pitch はカメラがあるときだけ、player はプレイヤーがいるときだけ)。
+  // 旧 PlaySession の camPos / camYaw / camPitch も受ける。
+  const vec = (v: any): [number, number, number] | undefined =>
+    Array.isArray(v) && v.length >= 3 && v.every((x: any) => x !== null && Number.isFinite(Number(x))) ? [Number(v[0]), Number(v[1]), Number(v[2])] : undefined;
+  const num = (v: any): number | undefined => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Number(v) : undefined);
   const out: SampleRow = { t };
-  if (Number.isFinite(Number(r.fps)) && r.fps !== null) out.fps = Number(r.fps);
-  if (Number.isFinite(Number(r.frameMs)) && r.frameMs !== null) out.frameMs = Number(r.frameMs);
-  if (p && p.length >= 3 && p.every((x: any) => Number.isFinite(Number(x)))) out.pos = [Number(p[0]), Number(p[1]), Number(p[2])];
-  const yaw = r.camYaw ?? r.yaw; if (Number.isFinite(Number(yaw)) && yaw !== null && yaw !== undefined) out.yaw = Number(yaw);
-  const pitch = r.camPitch ?? r.pitch; if (Number.isFinite(Number(pitch)) && pitch !== null && pitch !== undefined) out.pitch = Number(pitch);
+  const fps = num(r.fps); if (fps !== undefined) out.fps = fps;
+  const frameMs = num(r.frameMs); if (frameMs !== undefined) out.frameMs = frameMs;
+  const cam = vec(r.cam ?? r.camPos ?? r.pos); if (cam) out.pos = cam;
+  const player = vec(r.player); if (player) out.player = player;
+  const yaw = num(r.yaw ?? r.camYaw); if (yaw !== undefined) out.yaw = yaw;
+  const pitch = num(r.pitch ?? r.camPitch); if (pitch !== undefined) out.pitch = pitch;
   return out;
 }
 
@@ -81,7 +87,7 @@ export function groupErrors(events: EvRow[], ledger: Ledger | null, sessionId: s
   for (const e of events) {
     if (!isErrorEvent(e)) continue;
     const sig = sigOf(e);
-    const extra = Number(e.d.suppressed) > 0 ? Number(e.d.suppressed) : 0;   // 間引いた同署名の件数(あれば)
+    const extra = Number(e.d.repeat) > 0 ? Number(e.d.repeat) : 0;   // 間引いた同署名の件数(D1 は d.repeat。あれば)
     let g = groups.get(sig);
     if (!g) {
       const le = byEntry.get(sig);

@@ -40,7 +40,7 @@ export function writeSession(root: string, id: string, meta: Record<string, unkn
 /** 10Hz の歩くサンプル(+z 方向へ)。 */
 export function walkSamples(sec: number, fpsAt?: (t: number) => number) {
   const out = [];
-  for (let i = 0; i <= sec * 10; i++) { const t = i / 10; out.push({ t, fps: fpsAt ? fpsAt(t) : 60, camPos: [0, 1.6, t * 2], camYaw: 0, camPitch: 0 }); }
+  for (let i = 0; i <= sec * 10; i++) { const t = i / 10; out.push({ t, f: i * 6, fps: fpsAt ? fpsAt(t) : 60, mouse: 0, cam: [0, 1.6, t * 2], yaw: 0, pitch: 0, player: [0, 0, t * 2] }); }
   return out;
 }
 
@@ -53,7 +53,7 @@ export function makeFixtureProject(projectDir: string, opts: FixtureOpts = {}) {
     { t: 0.5, f: 30, k: "input", sev: "info", d: { key: "W", down: true } },
     { t: 3, f: 180, k: "scene_load", sev: "info", msg: "シーン読み込み", d: { scene: "main", ms: 480, stages: { S0: 20, S1: 300, S2: 160 } } },
     luaErr(5.2, SIG_DOOR, "assets/scripts/door.lua", 42, "attempt to index a nil value (field 'target')"),
-    luaErr(6.3, SIG_DOOR, "assets/scripts/door.lua", 42, "attempt to index a nil value (field 'target')", "Door", { suppressed: 4 }),
+    luaErr(6.3, SIG_DOOR, "assets/scripts/door.lua", 42, "attempt to index a nil value (field 'target')", "Door", { repeat: 4 }),
     luaErr(9.1, SIG_DOOR, "assets/scripts/door.lua", 42, "attempt to index a nil value (field 'target')"),
     luaErr(12, SIG_ENEMY, "assets/scripts/enemy.lua", 7, "bad argument #1 to 'setPosition' (number expected, got nil)", "Goblin"),
     { t: 20, f: 1200, k: "hitch", sev: "warn", msg: "ヒッチ 88ms", d: { frameMs: 88.4, medianMs: 16.6, cpuScopeMs: { lua: 60.2, physics: 8, anim: 2 }, gpuPassMs: { shadow: 4, main: 3 } } },

@@ -134,12 +134,53 @@ export function readLedger(root: string): Ledger {
   return { version: l.version ?? 1, entries: l.entries.filter((e) => e && typeof e.sig === "string") };
 }
 
-/** 読み直して fn で変え、原子的に書く。fn が false を返したら書かない。 */
+export function ledgerLockPath(root: string): string { return path.join(root, "ledger.lock"); }
+
+const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+export const LOCK_RETRY_MS = 25;
+export const LOCK_WAIT_MS = 2000;
+export const LOCK_STALE_MS = 10_000;
+
+/**
+ * 台帳のロック(エンジンの PlayRecorder.cpp LedgerLock と同じ手順)。
+ *   <playlogs>/ledger.lock を排他作成(wx)→ 25ms ごとに最大 2 秒再試行 → 更新時刻が 10 秒より古いロックは放棄されたものとして消す。
+ *   取れたら fn(読み直し → 合流 → tmp → rename)を実行し、最後にロックを削除する。2 秒で取れなければ E_BUSY(台帳の更新を諦める)。
+ */
+export function withLedgerLock<T>(root: string, fn: () => T, opts: { waitMs?: number; staleMs?: number } = {}): T {
+  const lock = ledgerLockPath(root);
+  fs.mkdirSync(root, { recursive: true });
+  const wait = opts.waitMs ?? LOCK_WAIT_MS, stale = opts.staleMs ?? LOCK_STALE_MS;
+  const t0 = Date.now();
+  let fd = -1;
+  for (;;) {
+    try { fd = fs.openSync(lock, "wx"); break; } catch (e: any) {
+      if (e?.code !== "EEXIST" && e?.code !== "EPERM" && e?.code !== "EACCES") throw e;
+    }
+    try {
+      if (Date.now() - fs.statSync(lock).mtimeMs > stale) { fs.rmSync(lock, { force: true }); continue; }   // 放棄されたロック
+    } catch { continue; /* 消えた(解放された) */ }
+    if (Date.now() - t0 > wait) throw new PlaylogError("ledger.lock を取れなかった(別の処理が台帳を更新中)", "E_BUSY", "少し待ってもう一度");
+    sleepSync(LOCK_RETRY_MS);
+  }
+  try {
+    try { fs.writeSync(fd, String(process.pid)); } catch { /* pid は目印だけ */ }
+    fs.closeSync(fd); fd = -1;
+    return fn();
+  } finally {
+    if (fd >= 0) { try { fs.closeSync(fd); } catch { /* 無視 */ } }
+    try { fs.rmSync(lock, { force: true }); } catch { /* 無視 */ }
+  }
+}
+
+/** ロックを取り、読み直して fn で変え、原子的に書く。fn が false を返したら書かない。 */
 export function updateLedger(root: string, fn: (l: Ledger) => boolean | void): Ledger {
-  const l = readLedger(root);
-  if (fn(l) === false) return l;
-  writeJsonAtomic(ledgerPath(root), l);
-  return l;
+  return withLedgerLock(root, () => {
+    const l = readLedger(root);
+    if (fn(l) === false) return l;
+    writeJsonAtomic(ledgerPath(root), l);
+    return l;
+  });
 }
 
 // ── 破棄(playlogs の中だけ) ─────────────────────────────────────────────

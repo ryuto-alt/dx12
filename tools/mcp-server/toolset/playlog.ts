@@ -47,6 +47,23 @@ function pickSession(root: string, sessionId?: string): SessionInfo {
   return s;
 }
 
+/**
+ * エンジンが動いていて【同じ playlogs】を見ていれば、セッションの削除はエンジンの playlog_set_status {status:"resolved"} に任せる
+ * (記録中のセッションの保護・台帳のロックをエンジンと揃える。エンジンは台帳でそのセッションの署名を resolved にしてからフォルダを消す。ignored は変えない)。
+ * 繋がらない / 別のフォルダ / 古いエンジンなら undefined(= この場で消す)。
+ */
+async function engineDeleter(root: string): Promise<((id: string) => Promise<{ deleted: boolean; reason?: string }>) | undefined> {
+  try {
+    const l: any = await engine.call("playlog_list", { limit: 1 }, { timeout: 3000 });
+    const eb = typeof l?.baseDir === "string" ? path.resolve(l.baseDir).toLowerCase() : "";
+    if (!eb || eb !== path.resolve(root).toLowerCase()) return undefined;
+  } catch { return undefined; }
+  return async (id: string) => {
+    const r: any = await engine.call("playlog_set_status", { sessionId: id, status: "resolved" });
+    return { deleted: r?.deleted === true, reason: r?.deleted === true ? undefined : "エンジンが削除しなかった" };
+  };
+}
+
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const sid = () => z.string().optional().describe("セッション ID(dx12_playlog_list の sessionId)。省略 = いちばん新しいセッション。");
 
@@ -208,10 +225,14 @@ const RESOLVE: Def = {
   keywords: "playlog resolve 解決 破棄 直した 台帳 ledger 消す 再発 regressed ignore",
   run: async (a) => {
     const { root } = await baseAndRoot();
-    return resolveSigs(root, {
+    const discard = a.discard !== false;
+    const deleter = discard && a.dryRun !== true ? await engineDeleter(root) : undefined;
+    const out: any = await resolveSigs(root, {
       sigs: [...new Set<string>(a.sigs)], status: a.status ?? "resolved", note: a.note, commit: a.commit,
-      discard: a.discard !== false, discardBookmarked: a.discardBookmarked === true, dryRun: a.dryRun === true,
+      discard, discardBookmarked: a.discardBookmarked === true, dryRun: a.dryRun === true, deleter,
     });
+    if (!out.dryRun && discard) out.deletedVia = deleter ? "engine(playlog_set_status)" : "local";
+    return out;
   },
 };
 
