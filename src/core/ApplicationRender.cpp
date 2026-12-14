@@ -4,6 +4,7 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/AssetRelPath.h"
+#include "core/SceneSwitchProfile.h"   // 段 0: シーン切替の計測（Present の間隔 / IBL）
 #include "core/SplitScreen.h"
 #include "renderer/ShadingV2Math.h"
 #include "renderer/EpicCsm.h"
@@ -2975,6 +2976,8 @@ void Application::BeginRenderFrame(RenderFrameContext& frame)
     if (m_skyboxDirty && m_iblBaker)
     {
         m_skyboxDirty = false;
+        loadprof::ScopedTrackedTimer iblTimer(loadprof::Slot::IblBake);   // 段 0 の計測（このブロックの終わりまで）
+        sceneswitch::NoteIblBake();
         m_commandQueue->WaitIdle();   // 前フレームの GPU 完了を待ってから SRV を入れ替える
         auto* bakeCmd = m_frameResources->BeginFrame(*m_commandQueue);
         LoadSkyboxIfNeeded(bakeCmd);
@@ -9751,6 +9754,7 @@ void Application::SubmitFrame(RenderFrameContext& frame)
     // メインリストのExecute後に呼ぶことで、メインリスト内で遷移したテクスチャの状態が正しく見える。
     m_imguiManager->RenderPlatformWindows();
     const auto perfPresentT0 = std::chrono::high_resolution_clock::now();
+    sceneswitch::OnPresent();   // 段 0 の計測: Present の間隔と、窓を閉じる判定（計測していなければ atomic の読み取りだけ）
     { DX12_PROFILE_ZONE_N("Present");
       m_swapChain->Present(m_useVsync && !m_bgOptions.Active()); }
     m_frameResources->EndFrame(*m_commandQueue);

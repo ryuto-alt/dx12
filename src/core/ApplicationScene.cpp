@@ -7,6 +7,7 @@
 #include "core/ApplicationInternal.h"
 #include "editor/EditorSfxControl.h"   // W2-BD-B6b: play.start / play.stop（エディタの Play / Stop だけ）
 #include "core/AppAccess.h"           // RQ-B4: OnSceneEntitiesRebuilt（GuidIndex の作り直しの通知）
+#include "core/SceneSwitchProfile.h"  // 段 0: シーン切替の計測
 #include "core/AtomicFileJson.h"
 #include "editor/panels/GitTeamPanel.h"  // 開くときの LFS ロック警告（段階 4-A）
 #include "resource/AssetPrewarmer.h"   // BeginAssetPrewarm（バックグラウンドの BC 圧縮先読み）
@@ -642,6 +643,7 @@ void Application::SyncActiveCameraToGlobal()
 
 void Application::DoRuntimeSceneLoad(const std::string& rel, ID3D12GraphicsCommandList* cmdList)
 {
+    sceneswitch::ScopedBuild swBuild;   // 計測: 構築区間（入れ子は外側だけ数える）
     std::string full = PathResolver::AssetsDir() + rel;
     // ゲームモードはシーンが pak 内＝ディスクに無いので vfs::Exists で確認（エディタはディスク）。
     if (!dx12e::vfs::Exists(rel))
@@ -653,13 +655,19 @@ void Application::DoRuntimeSceneLoad(const std::string& rel, ID3D12GraphicsComma
     // ★シーンを Clear する前に、全コンポーネントの OnDestroy(self) と所有物の解除を済ませる（OnPlayStop 相当）。
     //   Clear（registry.clear）の最中にユーザーの Lua を走らせない（破棄の途中で scene:remove / spawn が再入するため）。
     //   物理・シーンがまだ生きているこの時点なら、OnDestroy の中で普通の API が使える。
-    if (m_scriptEngine) m_scriptEngine->DestroyAllScripts();
+    {
+        loadprof::ScopedTrackedTimer t(loadprof::Slot::LuaDestroy);
+        if (m_scriptEngine) m_scriptEngine->DestroyAllScripts();
+    }
 
     // 物理リセット
-    m_physicsSystem->UnregisterAllBodies(m_scene->GetRegistry());
-    m_physicsSystem->UnregisterAllCharacters(m_scene->GetRegistry());
-    m_physicsSystem->Shutdown();
-    m_physicsSystem->Initialize();
+    {
+        loadprof::ScopedTrackedTimer t(loadprof::Slot::PhysicsRebuild);
+        m_physicsSystem->UnregisterAllBodies(m_scene->GetRegistry());
+        m_physicsSystem->UnregisterAllCharacters(m_scene->GetRegistry());
+        m_physicsSystem->Shutdown();
+        m_physicsSystem->Initialize();
+    }
 
     // シーン再構築
     m_scene->Initialize(m_resourceManager.get(), m_graphicsDevice.get(), m_srvHeap.get(), cmdList);
@@ -678,14 +686,23 @@ void Application::DoRuntimeSceneLoad(const std::string& rel, ID3D12GraphicsComma
     if (m_networkSystem) m_networkSystem->ClearRpcHandlers();
 
     // ScriptEngine 作り直し（コールバック再注入）
-    m_scriptEngine->Shutdown();
-    m_scriptEngine->Initialize(m_scene.get(), m_inputSystem.get(), m_camera.get(),
-                               m_audioSystem.get(), m_physicsSystem.get(), PathResolver::AssetsDir());
-    WireScriptCallbacks();
+    {
+        loadprof::ScopedTrackedTimer t(loadprof::Slot::LuaRebuild);
+        m_scriptEngine->Shutdown();
+        m_scriptEngine->Initialize(m_scene.get(), m_inputSystem.get(), m_camera.get(),
+                                   m_audioSystem.get(), m_physicsSystem.get(), PathResolver::AssetsDir());
+        WireScriptCallbacks();
+    }
     // 順序: Initialize → WireScriptCallbacks → BeginPlay → LoadGameScript(OnStart) → OnPlayStart。
     // BeginPlay が前シーンの購読（m_eventBus）・タイマー・AI を消す（game.lua の OnStart の後に消さない）。
-    m_scriptEngine->BeginPlay();
-    LoadGameScript(/*callOnStart=*/true);   // ランタイムのシーン切替もゲームプレイの一部
+    {
+        loadprof::ScopedTrackedTimer t(loadprof::Slot::LuaBeginPlay);
+        m_scriptEngine->BeginPlay();
+    }
+    {
+        loadprof::ScopedTrackedTimer t(loadprof::Slot::LuaOnStart);
+        LoadGameScript(/*callOnStart=*/true);   // ランタイムのシーン切替もゲームプレイの一部
+    }
 
     // アクティブカメラがなければ最初のものを有効化
     {
@@ -701,7 +718,10 @@ void Application::DoRuntimeSceneLoad(const std::string& rel, ID3D12GraphicsComma
     // 前シーンのボタンに対する保留クリックも破棄（新シーンのハンドラへ誤配信しない）
     if (m_uiSystem)
         m_uiSystem->ResetRuntimeState(m_scene->GetRegistry());
-    m_scriptEngine->OnPlayStart();
+    {
+        loadprof::ScopedTrackedTimer t(loadprof::Slot::LuaOnPlayStart);
+        m_scriptEngine->OnPlayStart();
+    }
     // ランタイムのシーン切替でも新シーンのクリップを頭出しする（Play 開始と同じ規律）
     if (m_uiAnimRuntime) m_uiAnimRuntime->OnPlayStart(m_scene->GetRegistry());
     if (m_particleSystem) { m_particleSystem->Clear(); m_detStepPrimed = false; }  // シーン切替時に前シーンの粒子を消す
@@ -724,6 +744,7 @@ void Application::DoRuntimeSceneLoad(const std::string& rel, ID3D12GraphicsComma
     SyncActiveCameraToGlobal();
 
     // 新シーンの RigidBody を物理登録
+    auto physRegTimer = std::make_unique<loadprof::ScopedTrackedTimer>(loadprof::Slot::PhysicsRegister);   // 次の CharacterController 登録まで含む
     {
         auto& reg = m_scene->GetRegistry();
         for (auto [e, rb] : reg.view<RigidBody>().each())
@@ -743,6 +764,7 @@ void Application::DoRuntimeSceneLoad(const std::string& rel, ID3D12GraphicsComma
         }
     }
     m_physicsSystem->ResetAccumulator();
+    physRegTimer.reset();   // 登録区間はここまで
 
     // ランタイムでシーンが切り替わったので、新シーンの SkyboxSettings で IBL/skybox を
     // 次フレーム冒頭に再ベイク。m_loadedSkyboxPath はクリアして旧パス一致のスキップを防ぐ。
@@ -1167,6 +1189,7 @@ void Application::BeginAssetPrewarm()
 void Application::BeginSceneLoadJob(const std::string& fullPath, const std::string& rel, bool runtime)
 {
     if (m_sceneLoadJob) return;   // 同時に1本だけ
+    sceneswitch::MarkCover();     // 計測: 要求→覆い切って読み込み開始
 
     // シーン切替が始まった＝非同期先読みは用済み（ここから先は切替側が同じ物を読む）。
     // ★軽いシーンで BeginSceneLoadJob が何も作らずに戻る経路でも通るよう、先頭で捨てる。
@@ -1234,6 +1257,7 @@ void Application::UpdateSceneLoadJob(ID3D12GraphicsCommandList* cmdList)
     // 時間予算ぶんだけ進める。1件も進まないと永久に終わらないので必ず1件は処理してから測る。
     const auto t0 = std::chrono::steady_clock::now();
     if (!job.warmStarted) { job.warmStarted = true; job.warmStart = t0; }
+    auto stagedTimer = std::make_unique<loadprof::ScopedTrackedTimer>(loadprof::Slot::StagedPrewarm);   // 計測: このフレームぶんの先読み
     while (job.next < job.assets.size())
     {
         // 先に current を更新してから読む。1 件に数秒かかる（初回の BC 圧縮など）
@@ -1244,6 +1268,7 @@ void Application::UpdateSceneLoadJob(ID3D12GraphicsCommandList* cmdList)
                            std::chrono::steady_clock::now() - t0).count();
         if (ms >= kSceneLoadBudgetMs) break;
     }
+    stagedTimer.reset();
     if (job.next >= job.assets.size())
         job.current.clear();
 
@@ -1268,6 +1293,7 @@ void Application::UpdateSceneLoadJob(ID3D12GraphicsCommandList* cmdList)
 void Application::FinishSceneLoad(const std::string& fullPath, const std::string& rel, bool runtime,
                                   ID3D12GraphicsCommandList* cmdList)
 {
+    sceneswitch::ScopedBuild swBuild;   // 計測: 構築区間
     // TAA: 別のシーンの絵を履歴として持ち越さない（持ち越すと切替直後に前のシーンが半透明で残る）。
     InvalidateTemporalHistory();
     if (m_reflProbes) m_reflProbes->ResetAll();   // 反射プローブ: 台帳を捨てる（新しいシーンの ReflectionProbe は同期で拾って焼く）

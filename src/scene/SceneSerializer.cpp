@@ -17,6 +17,8 @@
 #include "resource/ShadingExtJson.h"   // 拡張シェーディングの上書き（"material" の clearCoat 等）
 #include "core/Logger.h"
 #include "core/PathResolver.h"
+#include "core/LoadProfile.h"
+#include "core/SceneSwitchProfile.h"
 #include "core/vfs/Vfs.h"
 #include "engine/ecs/ComponentRegistry.h"  // Phase 1: コア部品の直列化をレジストリ走査へ
 #include "terrain/TerrainIO.h"             // 複製時に .hf のパスを振り直す
@@ -3239,6 +3241,7 @@ bool SceneSerializer::Load(Scene& scene, const std::string& filePath,
 {
     LoadTimings tm;
     const auto tTotal = LoadClock::now();
+    loadprof::ScopedTrackedTimer sceneLoadTimer(loadprof::Slot::SceneLoad);   // シーン切替の計測中だけ数える
     g_lastLoadError.clear();
     // 前回の保存が置き換えの途中で止まっていたら、読む前に最後まで置き換える（新旧が食い違った状態で開かない）
     if (atomicfile::RecoverPending(std::filesystem::path(filePath).concat(".dx12txn")))
@@ -3341,6 +3344,15 @@ bool SceneSerializer::Load(Scene& scene, const std::string& filePath,
                 if (gg._set) instances += gg._set->items.size();
             }
             if (groups > 0) Logger::Info("Instance groups loaded: {} groups, {} instances ({})", groups, instances, filePath);
+        }
+        if (sceneswitch::Recording())   // シーン切替の計測（SceneSwitchProfile.h）へ内訳を渡す
+        {
+            sceneswitch::SceneLoadBreakdown b;
+            b.readMs = tm.readMs; b.parseMs = tm.parseMs; b.inflateMs = tm.inflateMs;
+            b.entitiesMs = tm.entitiesMs; b.modelMs = tm.modelMs; b.parentMs = tm.parentMs;
+            b.version = tm.version; b.entities = entityCount;
+            b.partFiles = tm.partFiles; b.partReadMs = tm.partReadMs; b.partParseMs = tm.partParseMs; b.partMergeMs = tm.partMergeMs;
+            sceneswitch::NoteSceneLoad(b);
         }
         Logger::Info("Scene loaded ({} entities, format v{}): {} | read {:.0f} ms, parse {:.0f}, inflate {:.0f}, entities {:.0f} (models {:.0f}), parents {:.0f}, total {:.0f} ms",
                      entityCount, tm.version, filePath, tm.readMs, tm.parseMs, tm.inflateMs,

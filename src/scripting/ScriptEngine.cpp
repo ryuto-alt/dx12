@@ -6,6 +6,7 @@
 #include "core/Logger.h"
 #include "core/vfs/Vfs.h"
 #include "core/PathResolver.h"   // game.lua のチャンク名（プロジェクトルートからの相対パス）
+#include "core/LoadProfile.h"    // シーン切替の計測: Lua の compile / スクリプト読み込み時間
 
 #include <set>
 
@@ -296,6 +297,16 @@ void InjectScriptProps(sol::table& self,
     }
 }
 
+// シーン切替の計測（loadprof::Tracking 中だけ）: compile だけの時間を測る。luaL_loadbufferx を 1 回余分に走らせて捨てる
+// （safe_script は compile と実行が一体で分けられないため）。計測していないときは何もしない＝挙動は変わらない。
+static void MeasureLuaCompile(lua_State* L, const char* data, size_t size, const std::string& chunk)
+{
+    if (!loadprof::Tracking().load(std::memory_order_relaxed)) return;
+    loadprof::ScopedTrackedTimer t(loadprof::Slot::LuaCompile);
+    if (luaL_loadbufferx(L, data, size, chunk.c_str(), "t") == 0) lua_pop(L, 1);
+    else lua_pop(L, 1);
+}
+
 // LuaScript コンポーネントに env / self を構築し、OnStart を呼ぶ。
 // 失敗時は loadError を true に、Logger::Error を出す。
 // 戻り値: 成功 true
@@ -335,10 +346,15 @@ bool InitializeLuaScriptInstance(sol::state& lua,
     auto vfsBytes = vfs::ReadAsset(ls.scriptPath);
     std::string diskText;
     const bool  fromDisk = vfsBytes.empty() && ReadWholeFile(abs.string(), diskText);
+    if (!(vfsBytes.empty() && !fromDisk))
+        MeasureLuaCompile(lua.lua_state(), fromDisk ? diskText.data() : reinterpret_cast<const char*>(vfsBytes.data()),
+                          fromDisk ? diskText.size() : vfsBytes.size(), "@" + ls.scriptPath);
+    auto scriptLoadTimer = std::make_unique<loadprof::ScopedTrackedTimer>(loadprof::Slot::LuaScriptLoad);
     auto result = (vfsBytes.empty() && !fromDisk)
         ? lua.safe_script_file(abs.string(), *env, sol::script_pass_on_error)   // 読めない: 標準のエラー文にする
         : lua.safe_script(fromDisk ? diskText : std::string(vfsBytes.begin(), vfsBytes.end()),
                           *env, sol::script_pass_on_error, "@" + ls.scriptPath);
+    scriptLoadTimer.reset();
     if (!result.valid())
     {
         sol::error err = result;
@@ -4566,8 +4582,12 @@ void ScriptEngine::LoadScript(const std::string& filePath)
         Logger::Error("Luaエラー（スクリプト読み込み）: {}", m_lastError);
         return;
     }
+    MeasureLuaCompile(m_lua->lua_state(), fromDisk ? diskText.data() : reinterpret_cast<const char*>(b.data()),
+                      fromDisk ? diskText.size() : b.size(), GameScriptChunkName(filePath));
+    auto scriptLoadTimer = std::make_unique<loadprof::ScopedTrackedTimer>(loadprof::Slot::LuaScriptLoad);
     auto result = m_lua->safe_script(fromDisk ? diskText : std::string(b.begin(), b.end()), sol::script_pass_on_error,
                                      GameScriptChunkName(filePath));
+    scriptLoadTimer.reset();
     if (!result.valid())
     {
         sol::error err = result;

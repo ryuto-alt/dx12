@@ -3,6 +3,7 @@
 #include "core/Assert.h"
 #include "core/Logger.h"
 #include "core/LoadProfile.h"
+#include "core/SceneSwitchProfile.h"   // シーン切替の計測（キャッシュの当たり外れと、重いアセットの記録）
 #include "core/PathResolver.h"
 #include "core/vfs/Vfs.h"
 #include "graphics/Texture.h"
@@ -224,8 +225,12 @@ Texture* ResourceManager::GetOrLoadTexture(
     auto it = m_textureCache.find(cacheKey);
     if (it != m_textureCache.end())
     {
+        sceneswitch::NoteCache(false, true);
         return it->second.texture.get();
     }
+    sceneswitch::NoteCache(false, false);
+    const bool swRec = sceneswitch::Recording();
+    const auto swT0 = swRec ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 
     // VFS 経由で読み込みを試みる（ゲームモード: pak から復号+展開、ディスクモード: ルーズファイル）。
     // 経路は再読込と共通（LoadTextureFromDisk のコメント参照）。
@@ -236,6 +241,9 @@ Texture* ResourceManager::GetOrLoadTexture(
         UploadContext uploadCtx;
         texture = LoadTextureFromDisk(*m_device, cmdList, filePath, srgb, usage, maxDimension);
     }
+    if (swRec)
+        sceneswitch::NoteAsset("texture", PathResolver::WideToUtf8(filePath),
+                               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - swT0).count());
 
     if (!texture)
     {
@@ -350,8 +358,10 @@ const CachedModel* ResourceManager::GetOrLoadModel(
             std::lock_guard<std::mutex> lk(m_normKeyMutex);
             m_normKeyCache.emplace(filePath, key);   // 読み込み済み＝ファイルは実在するので結果は安定
         }
+        sceneswitch::NoteCache(true, true);
         return it->second.model.get();
     }
+    sceneswitch::NoteCache(true, false);
 
     // ---- 仮想ジオメトリの自動 cook（resource/VgAutoCook）----
     //   ハイポリの静的モデルは通常メッシュ（96 B 頂点の CPU 複製 + 4 段 LOD）を作らず、cook 済みの .vgeo のプロキシを読む。
@@ -406,8 +416,13 @@ const CachedModel* ResourceManager::GetOrLoadModel(
         // Ineligible（小さい / 静的でない / アルファ材質 …）は通常の読み込みへ。理由は vg_stats.autoCook.skipped に出る
     }
 
+    const bool swRecM = sceneswitch::Recording();
+    const auto swT0M = swRecM ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     auto modelData = ModelLoader::LoadFromFile(*m_device, cmdList,
                                                std::filesystem::path(filePath), *this);
+    if (swRecM)
+        sceneswitch::NoteAsset("model", filePath,
+                               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - swT0M).count());
 
     if (modelData.meshes.empty())
     {

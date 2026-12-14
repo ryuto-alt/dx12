@@ -5,6 +5,7 @@
 // ===========================================================================
 #include "core/ApplicationInternal.h"
 #include "resource/ShaderDiagnostics.h"
+#include "core/LoadProfile.h"   // 段 0: シーン切替の計測（PSO の事前生成 / 作り直し）
 #include "core/SplitScreen.h"
 #include "core/AppAccess.h"
 #include "renderer/ShadingSettings.h"
@@ -1219,8 +1220,14 @@ void AppAccess::UpdateEpicCsm(Application& app)
 void AppAccess::UpdateShadingRevision(Application& app)
 {
     AppAccess::FreezeTick(app);   // FU-E-24: freeze_time の約束へ毎フレーム合わせる（相乗り。Application.cpp は A の所有）
-    AppAccess::PsoPrewarmTick(app);   // W2-CF1（CF の 1 行。本体は末尾の lane-C:cf）: シーンを開いたら、そのシーンの V2 / Epic CSM の PSO を並列に先に作る（以下の同期の生成より前）
-    AppAccess::UpdateEpicCsm(app);   // W1-C6: Epic の動的 CSM（D16 x3）の切り替え（既定 OFF のときは何もしない）
+    {
+        loadprof::ScopedTrackedTimer t(loadprof::Slot::PsoPrewarm);
+        AppAccess::PsoPrewarmTick(app);   // W2-CF1（CF の 1 行。本体は末尾の lane-C:cf）: シーンを開いたら、そのシーンの V2 / Epic CSM の PSO を並列に先に作る（以下の同期の生成より前）
+    }
+    {
+        loadprof::ScopedTrackedTimer t(loadprof::Slot::EpicCsm);
+        AppAccess::UpdateEpicCsm(app);   // W1-C6: Epic の動的 CSM（D16 x3）の切り替え（既定 OFF のときは何もしない）
+    }
     AppAccess::CsmStaticCacheTick(app);   // W2-C5: CSM の静的層の作成 / 破棄（staticCacheMode 0 かつ未作成のときは何もしない）
     if (!app.m_scene || !app.m_commandQueue || !app.m_graphicsDevice || !app.m_rootSignature) return;
     const u8 want = (app.m_scene->GetShadingSettings().shadingRevision == 2) ? 2 : 1;
@@ -1233,6 +1240,7 @@ void AppAccess::UpdateShadingRevision(Application& app)
     const bool vgOff = app.m_vg && app.m_vg->ShadingV2Requested() != v2;
     const bool fwdOff = (want != s_shadingRevApplied);
     if (!fwdOff && !waterOff && !foliageOff && !vgOff) return;
+    loadprof::ScopedTrackedTimer psoRebuildTimer(loadprof::Slot::PsoRebuild);   // 段 0 の計測: shadingRevision の追従（WaitIdle + PSO 作り直し）
     app.m_commandQueue->WaitIdle();
     // 戻り値が偽 = シェーダを読めず前の PSO / PS のまま（要求は更新済みなので毎フレームは再試行しない。警告は各システムが出す）
     if (waterOff && !app.m_water->SetShadingV2(v2)) Logger::Warn("水: shadingRevision={} への切替に失敗（前の PSO のまま）", v2 ? 2 : 1);

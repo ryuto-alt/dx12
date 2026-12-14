@@ -229,5 +229,13 @@ struct AppAccess
 
     // ==== lane-D begin ====
     // ==== lane-D end ====
+
+    // ==== scene-switch profile (段 0) begin ====
+    // シーン切替の計測（定義は ApplicationSceneSwitchProfile.cpp。設計は docs/SCENE_LOAD_UNOPAK_DESIGN.md §11 / §12 段 0）。
+    //   SceneSwitchFrameBegin … Run ループの先頭。要求の検出・フレーム間隔・MCP scene_switch_profile の自動切替の進行。
+    //   SceneSwitchMcp        … MCP scene_switch_profile のハンドラ本体（登録は RegisterMcpLaneDMethods から）。
+    static void SceneSwitchFrameBegin(Application&);
+    static nlohmann::json SceneSwitchMcp(Application&, const nlohmann::json& params);
+    // ==== scene-switch profile end ====
 };
 } // namespace dx12e

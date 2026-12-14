@@ -1545,6 +1545,7 @@ void Application::Run()
     while (!m_window->ShouldClose())
     {
         m_frameStart = std::chrono::high_resolution_clock::now();
+        AppAccess::SceneSwitchFrameBegin(*this);   // 段 0: シーン切替の計測（要求の検出 / フレーム間隔 / MCP の自動切替の進行）。Arm していなければ何もしない
 
         AppAccess::BackendFrameTick(*this);   // W2-CF3（RQ-B1）: 毎フレームの VRAM 予算の問い合わせ（フレームの先頭。既定では何もしない）
 

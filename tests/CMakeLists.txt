@@ -715,6 +715,17 @@ if(TARGET Editor)
     set_tests_properties(GaugeTickerTests PROPERTIES TIMEOUT 60)
 endif()
 
+# --- シーン切替の計測（段 0）: 統計・窓の状態機械・loadprof の差分。純ロジック。GPU 不要 ---
+add_executable(SceneSwitchProfileTests scene_switch_profile_test.cpp)
+target_link_libraries(SceneSwitchProfileTests PRIVATE Core)
+target_include_directories(SceneSwitchProfileTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(SceneSwitchProfileTests PRIVATE ${DX12_COMPILE_OPTIONS})
+    target_compile_definitions(SceneSwitchProfileTests PRIVATE ${DX12_COMPILE_DEFS})
+endif()
+add_test(NAME SceneSwitchProfileTests COMMAND SceneSwitchProfileTests)
+set_tests_properties(SceneSwitchProfileTests PROPERTIES TIMEOUT 60)
+
 # --- 裏に回ったときのフレーム間引きの状態遷移（W1-A11 / MOD-ED-11）。純ロジック。GPU 不要 ---
 add_executable(FrameThrottleTests frame_throttle_test.cpp)
 target_include_directories(FrameThrottleTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)

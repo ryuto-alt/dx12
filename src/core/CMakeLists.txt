@@ -24,6 +24,7 @@ add_library(Core STATIC
     ApplicationRender.cpp           # Render() と描画の下請け
     ApplicationPostWindows.cpp      # ポストプロセス / Skybox / SSAO / SSR / Fog の設定窓（pg:: 2 カラム。フェーズ 1b）
     ApplicationScene.cpp            # シーンロード / Play⇔Editor 遷移 / 永続化
+    ApplicationSceneSwitchProfile.cpp   # 段 0: シーン切替の計測（要求の検出・自動切替・MCP scene_switch_profile・JSON 化）
     ApplicationProject.cpp          # プロジェクト / バージョン管理 / ゲームビルド
     ApplicationBuild.cpp            # ゲームビルド本体と裏ジョブ（進捗・キャンセル。ワーカーは BuildInput だけ読む）
     ApplicationVg.cpp               # 仮想ジオメトリ P2: インスタンス収集 + GPU カリング呼び出し + 統計（既定 OFF）
