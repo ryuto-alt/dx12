@@ -2,6 +2,7 @@
 // 本体は移す前のまま。ScriptPropertyUndo.* の呼び出しもここ。
 #include "editor/panels/inspector/InspectorCommon.h"
 #include "editor/UiTokens.h"
+#include "editor/panels/WatchPanel.h"   // D5-3: ウォッチに追加
 #include "editor/ScriptEditorOpen.h"   // エラーの file:line から外部エディタを開く（E-10）
 #include "scripting/ScriptErrorInfo.h"
 #include "core/PathResolver.h"
@@ -313,6 +314,10 @@ void DrawLuaScriptSection(entt::registry& reg,
                     bool act = false;                  // このウィジェットを掴んでいる間 true（pg の active 出力）
                     const char* lbl = d.label.empty() ? d.name.c_str() : d.label.c_str();
                     ImGui::PushID(static_cast<int>(i));
+                    // D5-3: 数値 / bool の行は右クリックで「ウォッチに追加」（Play 中の self.<name> を追う）
+                    dx12e::WatchInstallInspectorHook(reg, ctx);
+                    if (d.type == dx12e::ScriptPropType::Float || d.type == dx12e::ScriptPropType::Int || d.type == dx12e::ScriptPropType::Bool)
+                        dx12e::pg::Watch().path = "self." + d.name;
                     switch (d.type)
                     {
                     case dx12e::ScriptPropType::Float:
@@ -382,6 +387,7 @@ void DrawLuaScriptSection(entt::registry& reg,
                         break;
                     }
                     }
+                    dx12e::pg::Watch().path.clear();   // D5-3
                     // ── Undo（W05-14）──
                     // ドラッグは「アクティブになった時点の値」→「離した時点の値」で 1 件。毎フレームは積まない。
                     // Entity のコンボはウィジェットが 1 つではないので、選んだ瞬間に 1 件積む。

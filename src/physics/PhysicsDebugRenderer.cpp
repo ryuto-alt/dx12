@@ -5,6 +5,7 @@
 #include "physics/ColliderShape.h"   // 当たり判定の実効サイズの唯一の規約
 #include "core/Logger.h"
 #include "core/Assert.h"
+#include "core/DebugDrawQueue.h"   // D5: Lua debug.* の線
 
 #include <entt/entt.hpp>
 
@@ -136,6 +137,12 @@ void PhysicsDebugRenderer::RecreatePipelines(GraphicsDevice& device)
     psoDesc.SampleDesc = { 1, 0 };
 
     ThrowIfFailed(dev->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_pso)));
+
+    // D5: Lua debug.* の「深度テストあり」用（物理・ナビの線は従来どおり常に見える PSO）。書き込みはしない。
+    psoDesc.DepthStencilState.DepthEnable    = TRUE;
+    psoDesc.DepthStencilState.DepthFunc      = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+    psoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+    ThrowIfFailed(dev->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&m_psoDepth)));
 }
 
 // ========== Frame management ==========
@@ -143,6 +150,23 @@ void PhysicsDebugRenderer::RecreatePipelines(GraphicsDevice& device)
 void PhysicsDebugRenderer::BeginFrame()
 {
     m_vertices.clear();
+    m_depthVertices.clear();
+}
+
+// D5: Lua debug.* の線を取り込む（深度なし → m_vertices / 深度あり → m_depthVertices）。
+void PhysicsDebugRenderer::AppendQueue(const DebugDrawQueue& q)
+{
+    auto emit = [this](std::vector<DebugLineVertex>& dst)
+    {
+        return [this, &dst](const XMFLOAT3& a, const XMFLOAT3& b, const XMFLOAT3& c)
+        {
+            if (m_vertices.size() + m_depthVertices.size() + 2 > kMaxVertices) return;
+            dst.push_back({ a, c });
+            dst.push_back({ b, c });
+        };
+    };
+    q.Flatten(false, emit(m_vertices));
+    q.Flatten(true,  emit(m_depthVertices));
 }
 
 // ========== Primitive builders ==========
@@ -491,11 +515,13 @@ void PhysicsDebugRenderer::CollectFromRegistry(entt::registry& registry,
 void PhysicsDebugRenderer::Render(ID3D12GraphicsCommandList* cmdList,
                                   const XMFLOAT4X4& viewProj)
 {
-    if (!m_initialized || m_vertices.empty()) return;
+    if (!m_initialized || (m_vertices.empty() && m_depthVertices.empty())) return;
 
-    u32 vertexCount = static_cast<u32>(m_vertices.size());
-    if (vertexCount > kMaxVertices)
-        vertexCount = kMaxVertices;
+    u32 plainCount = static_cast<u32>(m_vertices.size());
+    if (plainCount > kMaxVertices) plainCount = kMaxVertices;
+    u32 depthCount = static_cast<u32>(m_depthVertices.size());
+    if (plainCount + depthCount > kMaxVertices) depthCount = kMaxVertices - plainCount;
+    const u32 vertexCount = plainCount + depthCount;
 
     // Upload vertices（フレーム多重化: 区画リングへ書き込み）
     m_frameIdx = (m_frameIdx + 1) % kFrames;
@@ -505,15 +531,17 @@ void PhysicsDebugRenderer::Render(ID3D12GraphicsCommandList* cmdList,
     void* mapped = nullptr;
     D3D12_RANGE readRange = { 0, 0 };
     ThrowIfFailed(m_vertexBuffer->Map(0, &readRange, &mapped));
-    memcpy(static_cast<u8*>(mapped) + regionOffset, m_vertices.data(),
-           vertexCount * sizeof(DebugLineVertex));
+    if (plainCount > 0)
+        memcpy(static_cast<u8*>(mapped) + regionOffset, m_vertices.data(), plainCount * sizeof(DebugLineVertex));
+    if (depthCount > 0)
+        memcpy(static_cast<u8*>(mapped) + regionOffset + plainCount * sizeof(DebugLineVertex), m_depthVertices.data(),
+               depthCount * sizeof(DebugLineVertex));
     m_vertexBuffer->Unmap(0, nullptr);
 
     m_vbView.BufferLocation = m_vertexBuffer->GetGPUVirtualAddress() + regionOffset;
     m_vbView.SizeInBytes    = regionBytes;
 
     // Set pipeline
-    cmdList->SetPipelineState(m_pso.Get());
     cmdList->SetGraphicsRootSignature(m_rootSignature.Get());
 
     // Set ViewProj as root constants (16 floats)
@@ -521,7 +549,16 @@ void PhysicsDebugRenderer::Render(ID3D12GraphicsCommandList* cmdList,
 
     cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_LINELIST);
     cmdList->IASetVertexBuffers(0, 1, &m_vbView);
-    cmdList->DrawInstanced(vertexCount, 1, 0, 0);
+    if (plainCount > 0)
+    {
+        cmdList->SetPipelineState(m_pso.Get());
+        cmdList->DrawInstanced(plainCount, 1, 0, 0);
+    }
+    if (depthCount > 0)
+    {
+        cmdList->SetPipelineState(m_psoDepth.Get());
+        cmdList->DrawInstanced(depthCount, 1, plainCount, 0);
+    }
 }
 
 } // namespace dx12e

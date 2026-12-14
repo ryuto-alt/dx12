@@ -2792,9 +2792,13 @@ void Application::Update()
     if (m_engineMode == EngineMode::Playing && (!pausedRaw || stepNow))   // 一時停止中のエディタカメラ操作は実 dt のまま
         dt = timectl::SimDt(dt, m_gameClock.TimeScale(), m_gameClock.HasFixedDelta(), stepNow);
     if (m_scriptEngine) m_scriptEngine->SetClockTimeScale(m_gameClock.TimeScale());
+    // D5: Lua debug.* は エディタの Play 中かつ表示 ON のときだけ受け付ける（配布ゲーム・Editor・OFF では何も溜めない）。
+    m_debugDraw.SetEnabled(!m_isGameMode && m_engineMode == EngineMode::Playing && m_editorCtx && m_editorCtx->showDebugDraw);
+    if (m_editorCtx) m_editorCtx->debugDraw = &m_debugDraw;
     // ★シーン読み込み中（S1〜S5）は旧シーンが壊れて新シーンがまだ無い。Lua / 物理 / アニメ / AI / ネット / シーケンサーの更新を止める（§4.7）。
     const bool sceneBuilding = SceneBuilding();
     const bool simRunning = (m_engineMode == EngineMode::Playing) && !paused && !sceneBuilding;
+    if (simRunning && m_editorCtx) { m_editorCtx->playSimFrames++; m_editorCtx->playSimSec += dt; }   // D5-3: ウォッチの採取の合図と時間軸
     // MCP 決定論ステップの hold は Editor では EditorContext::paused だけが立つ（paused は Playing 専用）。
     // エディタの粒子はこの間も実 dt で進んでしまうので、hold 中は放出も前進も止める（分割ステップの連続性）。
     const bool edStepHeld = (!m_isGameMode && m_engineMode == EngineMode::Editor && m_editorCtx && m_editorCtx->paused);
@@ -2987,6 +2991,7 @@ void Application::Update()
         if (m_uiSystem)
             m_uiSystem->DispatchPendingClicks(m_scene->GetRegistry(), m_eventBus);
 
+        m_debugDraw.Tick(dt);   // D5: debug.* の寿命（シミュレーション時間で減る。一時停止中は呼ばれない＝消えない）
         { DX12_PROFILE_ZONE_N("Lua/OnUpdate");   m_scriptEngine->CallOnUpdate(dt); }
         { DX12_PROFILE_ZONE_N("Lua/Components"); m_scriptEngine->UpdateAttachedScripts(dt); }
         { DX12_PROFILE_ZONE_N("Lua/Triggers");   m_scriptEngine->UpdateTriggers(dt); }   // Trigger（イベント）評価

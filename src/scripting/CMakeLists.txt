@@ -5,6 +5,7 @@ add_library(Scripting STATIC
     ScriptEngineBindScene.cpp
     ScriptEngineBindGame.cpp
     ScriptEngineBindFx.cpp
+    ScriptEngineBindDebugDraw.cpp   # D5: Lua の debug.line / sphere / box / arrow / text / text2d（tests/debug_draw_test.cpp）
     ScriptEngineBindPhysics.cpp
     ScriptEngineBindEventsNet.cpp
     ScriptEngineAi.cpp     # nav / 群衆 / Brain の Lua API

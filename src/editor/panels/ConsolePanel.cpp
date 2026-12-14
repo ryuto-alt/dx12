@@ -448,6 +448,22 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
         auto complCb = [](ImGuiInputTextCallbackData* data) -> int {
             auto* self = static_cast<ConsolePanel*>(data->UserData);
             const int n = static_cast<int>(self->m_completions.size());
+            // D5-4: 履歴（↑↓）。候補が出ていないとき、または Ctrl+↑↓ のとき。差し替えた行では候補を出し直さない
+            //   （出すと次の ↑ が候補選択に取られて、履歴をたどれなくなる）。
+            if (data->EventFlag == ImGuiInputTextFlags_CallbackHistory && (n == 0 || ImGui::GetIO().KeyCtrl))
+            {
+                const std::string* line = (data->EventKey == ImGuiKey_UpArrow)
+                    ? self->m_replHistory.Prev(std::string(data->Buf, static_cast<size_t>(data->BufTextLen)))
+                    : self->m_replHistory.Next();
+                if (line)
+                {
+                    data->DeleteChars(0, data->BufTextLen);
+                    data->InsertChars(0, line->c_str());
+                    self->m_completions.clear();
+                    self->m_lastQuery = *line;
+                }
+                return 0;
+            }
             if (n == 0) return 0;
             if (data->EventFlag == ImGuiInputTextFlags_CallbackHistory)
             {
@@ -482,7 +498,10 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
             ImGui::TextColored(theme::TextDim, "%s", ICON_TERMINAL);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-1.0f);
-        static const std::string kHint = std::string("Lua を実行... (例: ") + kConsoleLuaExample + ")";
+        // D5-4: 何に対して実行されるか。Play 中はゲームの状態、停止中は編集中のシーン（Play していないのでゲームの変数は無い）
+        static const std::string kHintPlay = std::string("Lua を実行（ゲーム実行中の状態）... 例: ") + kConsoleLuaExample + "   ↑↓ 履歴";
+        static const std::string kHintEdit = std::string("Lua を実行（停止中: 編集中のシーン）... 例: ") + kConsoleLuaExample + "   ↑↓ 履歴";
+        const std::string& kHint = isPlaying ? kHintPlay : kHintEdit;
         const bool entered = ImGui::InputTextWithHint("##luainput",
             kHint.c_str(),
             m_luaInput, sizeof(m_luaInput),
@@ -530,6 +549,7 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
         if (entered && m_luaInput[0] != '\0')
         {
             const std::string code = m_luaInput;
+            m_replHistory.Push(code);
             Logger::Info("> {}", code);
             if (scriptEngine)
             {

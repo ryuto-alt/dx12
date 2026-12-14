@@ -2116,6 +2116,67 @@ function time.getScale() end
 ---@param s number 0 以上
 function time.setScale(s) end
 
+---エディタの「時間倍率」（ツールバーの 0.1〜4x。読み取り専用・1 フレームに 1 回更新）。
+---Lua の dt・物理・アニメ・パーティクルにはエンジン側で掛け済み。time.setScale とは別で、最終的な dt は両方の積になる。
+---配布ゲームでは常に 1。
+---@type number
+time.scale = 1
+
+---デバッグ描画（Play 中のエディタだけ。配布ゲーム・ツールバーの「デバッグ描画」OFF・Editor では何もしないので、呼んだままで安全）。
+---Lua 標準の debug ライブラリではない（getinfo などは無い）。
+---色は {r,g,b}（0..1）。sec は表示秒（省略・0 = 1 フレーム。ゲーム時間で数える＝一時停止中は消えない）。depth=true で壁の裏に隠れる。
+---本数の上限は線 20000 本・文字 256 個（超えた分は捨てる）。
+---@class DebugDrawApi
+debug = {}
+
+---線分
+---@param a Vec3|table
+---@param b Vec3|table
+---@param color? table {r,g,b}
+---@param sec? number
+---@param depth? boolean
+function debug.line(a, b, color, sec, depth) end
+
+---球（3 つの大円）
+---@param center Vec3|table
+---@param radius number
+---@param color? table
+---@param sec? number
+---@param depth? boolean
+function debug.sphere(center, radius, color, sec, depth) end
+
+---箱（辺）。rot はオイラー角（度。Transform と同じ）、half は各軸の半分の大きさ。
+---@param center Vec3|table
+---@param half Vec3|table
+---@param rot? Vec3|table
+---@param color? table
+---@param sec? number
+---@param depth? boolean
+function debug.box(center, half, rot, color, sec, depth) end
+
+---矢印（from から to へ。鏃つき）
+---@param from Vec3|table
+---@param to Vec3|table
+---@param color? table
+---@param sec? number
+---@param depth? boolean
+function debug.arrow(from, to, color, sec, depth) end
+
+---ワールド位置に文字（カメラの後ろでは出ない）
+---@param pos Vec3|table
+---@param msg string|number
+---@param color? table
+---@param sec? number
+function debug.text(pos, msg, color, sec) end
+
+---画面上に文字（ゲーム画面の左上からの px）
+---@param x number
+---@param y number
+---@param msg string|number
+---@param color? table
+---@param sec? number
+function debug.text2d(x, y, msg, color, sec) end
+
 ---フェード付きシーン切替
 ---@param rel string assets/ からの相対パス
 ---@param dur? number フェード秒（既定 0.6）

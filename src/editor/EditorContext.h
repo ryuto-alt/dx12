@@ -412,6 +412,12 @@ public:
     //   Application::Update が毎フレーム GameClock へ写す。Play の開始・終了で 1 / false へ戻す。
     float playTimeScale   = 1.0f;
     bool  playStepRequest = false;   // 一時停止中に 1 フレーム進める（F6 / ツールバー「▶|」）。Application が消費して false へ戻す
+    // D5: Lua debug.line / text … の表示（OFF なら何も溜めず何も描かない＝ゴールデン不変）。debugDraw は Application が毎フレーム張る（文字の描画用）。
+    bool  showWatch       = false;   // D5-3: ウォッチ窓（ToolWindows の flag）
+    u64    playSimFrames  = 0;       // D5-3: Play 中にシミュレーションが進んだフレーム数（Application が加算。ウォッチの採取の合図）
+    double playSimSec     = 0.0;     // 同・進んだ秒（時間倍率・コマ送り込みのシミュレーション時間。グラフの時間軸）
+    bool  showDebugDraw   = true;
+    class DebugDrawQueue* debugDraw = nullptr;
 
     // ---- ツール窓の表示トグル（既定OFF=スッキリ中核4窓。ツールバー「窓」/メニュー「ウィンドウ」から開閉）----
     // ON の窓だけ Inspector の下（右カラム下部）にタブで現れる。全OFFなら Inspector が右カラム全高。

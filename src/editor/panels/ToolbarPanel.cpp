@@ -701,6 +701,13 @@ void ToolbarPanel::Render(bool isPlaying,
                 ctx.playTimeScale = timectl::kScales[scaleIdx];
             dx12e::vinput_gui::AnchorLastItem("combo", "時間倍率");
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("時間倍率\nPlay 中の Lua・物理・アニメ・パーティクルの進む速さ。");
+
+            // Lua の debug.line / text … を描くか（OFF なら何も溜めず何も描かない）
+            if (iconBtn("dbgdraw", ICON_BUG,
+                        ctx.showDebugDraw ? "デバッグ描画 ON（Lua の debug.line / sphere / box / arrow / text）\nクリックで OFF"
+                                          : "デバッグ描画 OFF\nクリックで ON",
+                        ctx.showDebugDraw, "デバッグ描画"))
+                ctx.showDebugDraw = !ctx.showDebugDraw;
         }
     }
 

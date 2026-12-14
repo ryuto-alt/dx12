@@ -384,6 +384,7 @@ void ScriptEngine::RegisterBindings()
     RegisterBindingsScene();
     RegisterBindingsGame();
     RegisterBindingsFx();
+    RegisterBindingsDebugDraw();    // D5: ScriptEngineBindDebugDraw.cpp
 
     RegisterPhysicsBindings();      // ScriptEngineBindPhysics.cpp
     RegisterEventsBinding();        // ScriptEngineBindEventsNet.cpp

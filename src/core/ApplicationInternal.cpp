@@ -1032,12 +1032,21 @@ nlohmann::json McpLuaApi()
         "★値はフレームの頭（BeginFrame）で確定するので、同じフレーム内では変わらない。切断・再接続はエンジンが自動で行う（hw_status / hw_connect は MCP）",
         "★hardware.json の actions（チャンネル → アクション名）を書くと、そのチャンネルが actions.get/down/pressed に効く（キーボードと同じアクションで遊べる＝実機なしでも開発でき、展示中の故障時の代替にもなる）。actions.save() は擬似キーを input_bindings.json へ書かない",
     })));
+    // D5: デバッグ描画（Play 中のエディタだけ。配布・表示 OFF・Editor では何もしない）。Lua 標準の debug ライブラリとは別物。
+    objects.push_back(O("debug", "global ('.' で呼ぶ。描画専用。Lua 標準の debug ではない)", json::array({
+        "debug.line(a, b, color?, sec?, depth?)  — 線分。color={r,g,b}(0..1。既定 黄)、sec=表示秒(省略/0=1フレーム。ゲーム時間で数える＝一時停止中は消えない)、depth=true で壁の裏に隠れる",
+        "debug.sphere(center, radius, color?, sec?, depth?) / debug.arrow(from, to, color?, sec?, depth?)",
+        "debug.box(center, half, rot?, color?, sec?, depth?)  — 箱の辺。half は各軸の半分の大きさ、rot はオイラー角(度)",
+        "debug.text(pos, msg, color?, sec?)  — ワールド位置に文字 / debug.text2d(x, y, msg, color?, sec?)  — ゲーム画面の左上からの px に文字",
+        "★配布ゲーム・ツールバーの「デバッグ描画」OFF・Editor では何もしない(呼んだままで安全)。上限は線 20000 本・文字 256 個"
+    })));
     objects.push_back(O("time", "global ('.' で呼ぶ)", json::array({
         "time.now() -> float  — Play開始からの経過秒(タイムスケール適用済み)",
         "time.realtime() -> float  — 実時間の経過秒(スケール非適用)",
         "time.dt() -> float / time.realDt() -> float  — 今フレームの dt(スケール済み/実時間)",
         "time.frame() -> int  — フレームカウンタ",
         "time.getScale()/time.setScale(s)  — タイムスケール。0=ポーズ, 0.5=スローモ, 2=早送り。OnUpdate の dt 自体に掛かるので既存スクリプトは無改修で追従(物理/パーティクルは対象外)",
+        "time.scale  — (読み取り)エディタの時間倍率(ツールバーの 0.1〜4x)。dt・物理・アニメ・パーティクルへはエンジン側で掛け済み。setScale とは別で最終 dt は両方の積。配布では 1",
         "time.after(sec, fn) -> id  — sec秒後に fn を1回実行(スケール済み時間で進む)",
         "time.every(sec, fn) -> id  — sec秒ごとに fn を繰り返し実行",
         "time.cancel(id)  — after/every の解除。タイマーは Play 開始でクリア",

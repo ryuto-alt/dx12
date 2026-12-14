@@ -13,6 +13,7 @@ namespace dx12e
 
 class GraphicsDevice;
 class PhysicsSystem;
+class DebugDrawQueue;
 
 struct DebugLineVertex
 {
@@ -82,6 +83,9 @@ public:
                              entt::entity selected,
                              const DirectX::XMFLOAT3& cameraPos);
 
+    // D5: Lua debug.* の線（DebugDrawQueue）を取り込む。BeginFrame の後・Render の前に呼ぶ。
+    void AppendQueue(const DebugDrawQueue& q);
+
     void Render(ID3D12GraphicsCommandList* cmdList,
                 const DirectX::XMFLOAT4X4& viewProj);
 
@@ -98,12 +102,14 @@ private:
     static constexpr u32 kFrames      = 3;
 
     std::vector<DebugLineVertex> m_vertices;
+    std::vector<DebugLineVertex> m_depthVertices;   // D5: 深度テストありの線（Lua debug.*）
 
     // GPU resources
     Microsoft::WRL::ComPtr<ID3D12Resource>       m_vertexBuffer;
     D3D12_VERTEX_BUFFER_VIEW                     m_vbView{};
     Microsoft::WRL::ComPtr<ID3D12RootSignature>  m_rootSignature;
     Microsoft::WRL::ComPtr<ID3D12PipelineState>  m_pso;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState>  m_psoDepth;   // D5: 深度テストあり
 
     u32  m_frameIdx    = 0;   // 動的VBの書き込み区画（Render毎に巡回）
     bool m_enabled     = false;
