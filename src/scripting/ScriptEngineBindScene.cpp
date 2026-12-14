@@ -1,5 +1,21 @@
 // ScriptEngine::RegisterBindingsScene — ScriptEngine.cpp から移した Lua バインドの一部(中身は元のまま)。共有物は ScriptEngineBindCommon.h。
 #include "scripting/ScriptEngineBindCommon.h"
+#include "ecs/components/CameraRenderTarget.h"
+#include "ecs/components/Gimmick.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Sprite2D.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/UIAnimator.h"
+#include "ecs/components/UICanvas.h"
+#include "ecs/components/UIImage.h"
+#include "ecs/components/UIRect.h"
+#include "ecs/components/UIScrollView.h"
+#include "ecs/components/UISlider.h"
+#include "ecs/components/UIText.h"
+#include "ecs/components/UIToggle.h"
+#include "ecs/components/UiTween.h"
 
 namespace dx12e
 {

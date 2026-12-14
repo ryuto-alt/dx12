@@ -1,6 +1,17 @@
 // インスペクターの節: UICanvas, UIRect, UIImage, UIText, UIButton, UISlider, UIScrollView, UILayout, UIToggle, UIAnimator, UIAnimPlayer（W2-A8a。InspectorPanel.cpp のラムダだった節の本体を、そのまま member 関数へ移したもの）。
 // 登録は InspectorSectionList.inc。状態（m_*Edit など）が InspectorPanel の member なので、節は InspectorPanel::Sec<名前> として定義する。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "ecs/components/UIAnimPlayer.h"
+#include "ecs/components/UIAnimator.h"
+#include "ecs/components/UIButton.h"
+#include "ecs/components/UICanvas.h"
+#include "ecs/components/UIImage.h"
+#include "ecs/components/UILayout.h"
+#include "ecs/components/UIRect.h"
+#include "ecs/components/UIScrollView.h"
+#include "ecs/components/UISlider.h"
+#include "ecs/components/UIText.h"
+#include "ecs/components/UIToggle.h"
 
 namespace dx12e
 {

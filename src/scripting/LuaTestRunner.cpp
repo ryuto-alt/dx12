@@ -4,7 +4,10 @@
 #include "renderer/Mesh.h"   // Scene のメンバ unique_ptr<Mesh> の破棄に完全型が要る
 #include "scene/Scene.h"
 #include "scene/Entity.h"
-#include "ecs/Components.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "engine/core/EventBus.h"
 #include "core/PathResolver.h"
 #include "core/SafeRemove.h"

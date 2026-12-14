@@ -1,4 +1,16 @@
 #include "scene/Scene.h"
+#include "ecs/components/AnimatorController.h"
+#include "ecs/components/GridPlane.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/NodeAnimationComp.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/SculptMesh.h"
+#include "ecs/components/SkeletalAnimation.h"
+#include "ecs/components/Tag.h"
+#include "ecs/components/Terrain.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/VirtualGeometry.h"
 
 #include <algorithm>
 #include <cctype>

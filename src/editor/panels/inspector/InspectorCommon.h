@@ -25,7 +25,14 @@
 #include "editor/undo/ComponentEditTraits.h"   // Transform の汎用編集コマンドを禁止（TransformCommand を使う）
 #include "editor/undo/ScriptPropertyUndo.h"   // Lua プロパティの Undo（W05-14）
 #include "editor/AssetDrop.h"
-#include "ecs/Components.h"
+#include "ecs/components/Brain.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
+#include "ecs/components/UIRect.h"
+#include <entt/entt.hpp>
 #include "ecs/ParticleOneShot.h"   // ワンショットの寿命・再生（W1-A12）
 #include "ecs/InstanceGroup.h"   // インスタンス群（Inspector）
 #include "renderer/foliage/FoliageLayerOps.h"   // 植生 F1（Inspector の統計）

@@ -17,6 +17,10 @@
 #include <entt/entt.hpp>
 
 #include "scene/FolderOps.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/GridPlane.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
 
 #include "editor/EditorContext.h"
 #include "editor/HierarchyCommands.h"

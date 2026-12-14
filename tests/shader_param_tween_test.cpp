@@ -18,10 +18,13 @@
 
 #include "scene/ShaderParamTween.h"
 #include "resource/ShaderParams.h"
-#include "ecs/Components.h"
+#include "ecs/components/ComponentCommon.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/Trigger.h"
+#include <entt/entt.hpp>
 #include "renderer/Mesh.h"   // MeshRenderer が Mesh* を持つ（完全型が要る）
 
-#include <entt/entt.hpp>
 
 #include <cmath>
 #include <cstdio>

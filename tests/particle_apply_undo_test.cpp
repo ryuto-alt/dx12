@@ -5,6 +5,7 @@
 //  ・旧 ParticleLayer のデータ形式（gpu / offset / shaderPath）は適用で触らない
 //  ・パネルに確認の配線が残っている
 #include "editor/VfxApplyLogic.h"
+#include "ecs/components/ParticleEmitter.h"
 #include "editor/UndoCore.h"
 #include "editor/UndoSystem.h"
 

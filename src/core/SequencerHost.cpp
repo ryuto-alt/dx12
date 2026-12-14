@@ -1,4 +1,6 @@
 #include "core/SequencerHost.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/NameTag.h"
 
 #include <algorithm>
 #include <cctype>

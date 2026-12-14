@@ -7,7 +7,7 @@
 #include <cstdlib>
 #include <string>
 
-#include "ecs/Components.h"
+#include "ecs/components/EditorMarkers.h"
 
 namespace dx12e::folderstyle
 {

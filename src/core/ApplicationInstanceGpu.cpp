@@ -9,6 +9,9 @@
 //   ・★しきい値 0（無効）/ 条件を満たさない群 / 知覚・パストレーサーの要求フレームは従来の DrawItem 展開（絵は不変）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/Terrain.h"
+#include "ecs/components/Transform.h"
 #include "ecs/InstanceGroup.h"
 #include "renderer/ViewDesc.h"
 #include "renderer/EpicCsm.h"             // W2-CF2: DropNearPlane

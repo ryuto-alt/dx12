@@ -9,6 +9,13 @@
 // ★convert / explode はまとめて 1 つの Undo。Play 中は不可（Editor モードで）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/Colliders.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/InstanceGroupComp.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
 #include "core/mcp/McpManifestBuild.h"
 #include "ecs/InstanceGroup.h"
 #include "editor/InstanceGroupCommand.h"

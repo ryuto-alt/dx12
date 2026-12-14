@@ -3,7 +3,12 @@
 // ============================================================================
 #include "ai/AiSystem.h"
 
-#include "ecs/Components.h"
+#include "ecs/components/Brain.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/Tag.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "scene/Scene.h"
 #include "physics/PhysicsSystem.h"
 #include "engine/core/EventBus.h"

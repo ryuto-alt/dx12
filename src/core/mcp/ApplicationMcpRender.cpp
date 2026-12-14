@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "renderer/DdgiVolume.h"
 #include "core/AppAccess.h"
 #include "graphics/RenderBackendExt.h"
 

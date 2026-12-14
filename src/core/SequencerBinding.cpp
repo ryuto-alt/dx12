@@ -2,7 +2,11 @@
 
 #include <random>
 
-#include "ecs/Components.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 
 namespace dx12e
 {

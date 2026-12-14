@@ -6,9 +6,26 @@
 // 実行: ctest --output-on-failure
 
 #include "ecs/ComponentMeta.h"
-#include "ecs/Components.h"
-
+#include "ecs/components/ComponentCommon.h"
+#include "ecs/components/AnimatorController.h"
+#include "ecs/components/AudioSource.h"
+#include "ecs/components/Brain.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/CharacterController.h"
+#include "ecs/components/Colliders.h"
+#include "ecs/components/DecalComponent.h"
+#include "ecs/components/FootIK.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/NetworkIdentity.h"
+#include "ecs/components/NetworkTransform.h"
+#include "ecs/components/ReflectionProbe.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/Sprite2D.h"
+#include "ecs/components/Tag.h"
+#include "ecs/components/Transform.h"
 #include <entt/entt.hpp>
+
 
 #include <algorithm>
 #include <cstdio>

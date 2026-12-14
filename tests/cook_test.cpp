@@ -8,7 +8,12 @@
 #include "scene/Scene.h"
 #include "scene/SceneSerializer.h"
 #include "scene/Cook.h"
-#include "ecs/Components.h"
+#include "ecs/components/ComponentCommon.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "renderer/Mesh.h"
 #include "ecs/InstanceGroup.h"
 #include "core/DataDoc.h"

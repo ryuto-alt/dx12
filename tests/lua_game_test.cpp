@@ -6,6 +6,7 @@
 //  P-03 コンポーネントのリロード / 削除 / 無効化で、購読・タイマー・タスクが二重にならない・残らない
 
 #include "lua_game_fixture.h"
+#include "ecs/components/LuaScript.h"
 
 #include "scripting/ScriptBudget.h"
 

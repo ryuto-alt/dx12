@@ -7,7 +7,8 @@
 // ・純ロジック（entt::registry だけに依存）。tests/ から直接呼べる。
 
 #include <entt/entt.hpp>
-#include "ecs/Components.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/Transform.h"
 
 namespace dx12e::eflags
 {

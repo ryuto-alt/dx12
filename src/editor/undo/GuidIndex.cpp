@@ -7,7 +7,9 @@
 
 #include <entt/entt.hpp>
 
-#include "ecs/Components.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
 
 namespace dx12e
 {

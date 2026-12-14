@@ -5,6 +5,9 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
 #include "core/mcp/McpAtmosphere.h"   // 物理ベース大気 A1（set_sun の時刻 / 向きの振り分け）
 #include "scene/SceneLookProfile.h"   // W1-C10: ライティング・プリセットの空/IBL/露出補正/フォグの表
 

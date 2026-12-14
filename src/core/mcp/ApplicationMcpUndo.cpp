@@ -24,6 +24,7 @@
 //   ・commit / rollback の応答が返る前に届いた書き込みは MODE_CONFLICT（内外どちらか決められない）
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/Transform.h"
 #include "core/mcp/McpSafety.h"   // M5: トランザクションとファイルジャーナルの紐付け
 
 #include <chrono>

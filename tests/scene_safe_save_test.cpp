@@ -13,10 +13,14 @@
 #include "scene/Scene.h"
 #include "scene/SceneSerializer.h"
 #include "scene/ScenePartition.h"
-#include "ecs/Components.h"
+#include "ecs/components/ComponentCommon.h"
+#include "ecs/components/Colliders.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "renderer/Mesh.h"
 
-#include <entt/entt.hpp>
 #include <nlohmann/json.hpp>
 
 #include <cstdio>

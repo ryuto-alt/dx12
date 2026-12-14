@@ -15,7 +15,12 @@ static_assert(SOL_IS_ON(SOL_SAFE_FUNCTION_CALLS), "sol2 の安全チェックが
 
 #include "core/AssetRelPath.h"
 #include "core/Logger.h"
-#include "ecs/Components.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Tag.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "ecs/EditorFlags.h"
 #include "editor/TransformMath.h"   // xform::Reparent（ワールド位置を保つ親替え。ヘッダオンリー）
 #include "scene/Scene.h"

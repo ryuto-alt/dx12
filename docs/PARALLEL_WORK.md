@@ -77,6 +77,25 @@ pwsh tools/worktree_setup.ps1 -Path %USERPROFILE%\dx12-wt\wt-foo -Remove        
 注意: worktree は本体の vcpkg_installed を `VCPKG_MANIFEST_INSTALL=OFF` で共有する。レーンで `vcpkg.json` に依存を足しても
 worktree 側には入らない(本体で追加・再インストールしてから各 worktree を再 configure する)。
 
+### 2.1 作業用 worktree のプール(レーン外の作業向け。R1)
+
+新しい worktree の初回ビルドは ccache が 46% しか当たらず 10〜17 分かかる(docs/BUILD_SPEED.md §1)。
+レーン外の作業(リファクタ・調査・レビュー・単発の修正)は、固定パスの `dx12-wt\pool-<N>` を借りてブランチだけ切り替える。build/ が残るので ninja の増分と ccache(同じパスなら 100% 命中)がそのまま効く。
+
+```powershell
+pwsh tools/worktree_pool.ps1 -Action Status                                # 各スロットの状態(free / in-use / building / dirty)
+pwsh tools/worktree_pool.ps1 -Action Acquire -Branch refactor/foo -Base release/v3.3.0 -Owner "セッション名"   # パスを出力
+cd <出力されたパス>; pwsh tools/build.ps1 -Tests                           # 以降は通常どおり
+pwsh tools/worktree_pool.ps1 -Action Release -Slot 2                       # 終わったら返す(コミット済みであること)
+pwsh tools/worktree_pool.ps1 -Action Init -Count 3                         # プールを作る(worktree_setup.ps1 を内部で使う)
+```
+
+- 使用中の印は `dx12-wt\.pool\pool-<N>.lease.json`。他のセッションの有効な印があるスロット、ビルド中のスロット、未コミットの変更があるスロットは **取らない**(全部塞がっていれば終了コード 3)。
+- 貸出票は 12 時間で期限切れ(`-StaleHours`)。借り手の PID を `-OwnerPid` で渡すと、その PID が生きている間は期限を無視する。
+- `build.ps1` のスロット(Global\dx12-build*)とビルドディレクトリの Mutex は従来どおり別枠。プールは「作業用 worktree の排他」だけを担当する。
+- ブランチの切替は `git switch`。別の worktree で使用中のブランチは借りられない(終了コード 4)。返すときは detach するので、ブランチは他の worktree で使える。
+- push / master へのマージはしない。レーン(lane-a..g)は従来どおり `worktree_setup.ps1 -Lane`。
+
 ## 3. ビルドとテスト
 
 - ビルドは必ず `pwsh tools/build.ps1`(PC 全体で Mutex のスロット制。利用者が操作中はビルド 1 本、10 分以上操作が無いときだけ 2 本目を Idle 優先度・-j 8 で走らせる(`DX12_BUILD_IDLE_MIN`)。1 本目は BelowNormal。`DX12_BUILD_SLOTS` で 1〜3。同じビルドディレクトリは同時に建てない)。ビルドを待つレーンは最大 3。

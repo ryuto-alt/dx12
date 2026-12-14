@@ -9,6 +9,8 @@
 #include <iterator>
 
 #include "core/ApplicationInternal.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
 #include "core/AppAccess.h"
 #include "core/BuildJob.h"   // W2-BD-B6b: BsMockBuildSucceeded
 #include "core/QualityPresetApply.h"

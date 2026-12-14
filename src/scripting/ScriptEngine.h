@@ -11,9 +11,13 @@
 #include "core/Types.h"
 #include "core/loading/LoadingConfig.h"   // OptionMap（loadScene 等の第 2 引数 = ロード演出の上書き。標準ライブラリだけに依存）
 #include "scripting/ScriptConfig.h"   // scripting.json（hotReload / modulePaths）
-#include "ecs/Components.h"   // ScriptProp / ScriptPropType
-#include "scene/ShaderParamTween.h"   // Trigger の SetShaderParam / AnimShaderParam
+#include "ecs/components/Brain.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
 #include <entt/entt.hpp>
+#include "scene/ShaderParamTween.h"   // Trigger の SetShaderParam / AnimShaderParam
 #include "engine/core/EventBus.h"   // C++ 汎用イベントバス（events バインドの実体）
 
 // sol2 forward declaration

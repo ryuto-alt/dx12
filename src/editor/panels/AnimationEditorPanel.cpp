@@ -11,7 +11,8 @@
 
 #include <imgui.h>
 
-#include "ecs/Components.h"
+#include "ecs/components/NameTag.h"
+#include <entt/entt.hpp>
 #include "core/AtomicFileJson.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"

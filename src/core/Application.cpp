@@ -4,6 +4,24 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/AudioReverbZone.h"
+#include "ecs/components/AudioSource.h"
+#include "ecs/components/Brain.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/CharacterController.h"
+#include "ecs/components/FootIK.h"
+#include "ecs/components/GridPlane.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/ParticleEmitter.h"
+#include "ecs/components/SkeletalAnimation.h"
+#include "ecs/components/Sprite2D.h"
+#include "ecs/components/Terrain.h"
+#include "ecs/components/TrailRenderer.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
+#include "ecs/components/UICanvas.h"
 #include "renderer/FrameConstants.h"
 #include "core/SplashGame.h"     // 配布ゲームの起動画面の計測（W2-GR1）
 #include "core/GameSplashGate.h" // 配布ゲームの起動スプラッシュ（遅いときだけ出す）

@@ -1,9 +1,10 @@
 // UnoFX の実行時窓口の試験（FU-E-19）: GPU 初期化の失敗が黙殺されず、統計（vfx_stats の元）へ出る。GPU 不要。
-#include "ecs/Components.h"
+#include "ecs/components/ComponentCommon.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "ecs/components/VfxComponent.h"
 #include "renderer/vfx/VfxRuntime.h"
 #include "renderer/vfx/VfxSystem.h"
-#include <entt/entt.hpp>
 
 #include <cstdio>
 

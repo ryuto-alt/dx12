@@ -5,6 +5,13 @@
 //   ・表が参照する GG アイコンの id が実在する。gg_icons.txt / .json / .gen.h の個数が一致する
 //   ・strstr による判定が InspectorPanel / EntityGlyph に残っていない
 #include "editor/IconTable.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/Colliders.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/UISlider.h"
+#include "ecs/components/UIText.h"
 #include "editor/GgIconDraw.h"
 
 #include <algorithm>

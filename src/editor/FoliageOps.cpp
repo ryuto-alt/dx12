@@ -1,4 +1,8 @@
 #include "editor/FoliageOps.h"
+#include "ecs/components/FoliageLayer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Terrain.h"
+#include "ecs/components/Transform.h"
 
 #include <algorithm>
 #include <chrono>

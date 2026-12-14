@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "ecs/components/MeshRenderer.h"
 #include "editor/UiTokens.h"
 #include "editor/panels/MaterialEditorPanel.h"
 #include "editor/EditorContext.h"

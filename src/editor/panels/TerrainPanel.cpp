@@ -8,7 +8,11 @@
 #include "editor/undo/GuidIndex.h"
 #include "core/Logger.h"
 #include "core/PathResolver.h"
-#include "ecs/Components.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/SculptMesh.h"
+#include "ecs/components/Terrain.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "renderer/Camera.h"
 #include "scene/Scene.h"
 #include "terrain/HeightField.h"

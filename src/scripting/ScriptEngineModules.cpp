@@ -25,7 +25,9 @@ static_assert(SOL_IS_ON(SOL_SAFE_FUNCTION_CALLS), "sol2 の安全チェックが
 
 #include "core/Logger.h"
 #include "core/vfs/Vfs.h"
-#include "ecs/Components.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/LuaScript.h"
+#include <entt/entt.hpp>
 #include "scene/Entity.h"
 #include "scene/Scene.h"
 

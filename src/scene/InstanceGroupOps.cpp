@@ -10,7 +10,24 @@
 #include <unordered_set>
 
 #include "core/Logger.h"
-#include "ecs/Components.h"
+#include "ecs/components/Colliders.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/GridPlane.h"
+#include "ecs/components/InstanceGroupComp.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/NodeAnimationComp.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/SculptMesh.h"
+#include "ecs/components/SkeletalAnimation.h"
+#include "ecs/components/Terrain.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
+#include "ecs/components/VirtualGeometry.h"
+#include <entt/entt.hpp>
 #include "ecs/EditorFlags.h"
 #include "renderer/Mesh.h"
 // SkeletalAnimation は unique_ptr メンバを持つので、all_of でもストレージの実体化に完全型が要る。

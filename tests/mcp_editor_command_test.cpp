@@ -13,6 +13,9 @@
 // 実行: ctest --output-on-failure -R McpEditorCommand
 
 #include "editor/EditorCommandMcp.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/NameTag.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorStateMcp.h"
 #include "editor/Toast.h"

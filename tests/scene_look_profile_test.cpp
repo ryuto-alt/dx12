@@ -3,6 +3,7 @@
 // 往復（Undo 用の写し）、既存シーンが当てない限り不変なこと、表と LightingPreset の並びの一致を調べる。
 // Scene（GPU 不要）だけで完結する。
 #include "editor/LightingPresets.h"
+#include "ecs/components/Lights.h"
 #include "renderer/Mesh.h"   // Scene のデストラクタが Mesh の完全型を要る
 #include "scene/Scene.h"
 #include "scene/SceneLookProfile.h"

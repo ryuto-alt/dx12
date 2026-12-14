@@ -15,7 +15,16 @@
 #include "project/ProjectManager.h"
 #include "editor/viewport/GridFrame.h"
 #include "editor/panels/UndoHistoryPanel.h"
-#include "ecs/Components.h"
+#include "ecs/components/AudioSource.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/DecalComponent.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/ParticleEmitter.h"
+#include "ecs/components/ReflectionProbe.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
+#include <entt/entt.hpp>
 #include "scene/Scene.h"
 
 #include <algorithm>

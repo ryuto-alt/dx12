@@ -15,7 +15,14 @@
 #include "core/SequencerApply.h"
 #include "core/SequencerBinding.h"
 #include "core/SequencerHost.h"
-#include "ecs/Components.h"
+#include "ecs/components/ComponentCommon.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "renderer/Mesh.h"   // Scene のデストラクタに Mesh の完全型が要る
 #include "renderer/PostProcessSettings.h"
 #include "scene/Scene.h"

@@ -3,12 +3,14 @@
 //   ・GUID で引く（ハンドルが変わっても追従）。エンティティが消えたら何もしない
 //   ・ホットリロードで名前 / 型が変わっても例外を出さず、無関係なプロパティを壊さない
 //   ・「既定値に戻す」は複合 1 件で、Undo 1 回で全部戻る。差が無ければ積まない
-#include "ecs/Components.h"
+#include "ecs/components/ComponentCommon.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/LuaScript.h"
+#include <entt/entt.hpp>
 #include "editor/UndoCore.h"
 #include "editor/UndoSystem.h"
 #include "editor/undo/ScriptPropertyUndo.h"
 
-#include <entt/entt.hpp>
 
 #include <cmath>
 #include <cstdio>

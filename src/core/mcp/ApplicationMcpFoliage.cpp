@@ -11,6 +11,11 @@
 // ★undo: FoliageLayer を値で追跡する（_set はコピーオンライトの shared_ptr なので、Undo は古い実体へポインタを戻すだけ）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "renderer/foliage/FoliageMath.h"
+#include "ecs/components/FoliageLayer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Terrain.h"
+#include "ecs/components/Transform.h"
 #include "core/mcp/McpManifestBuild.h"
 #include "editor/FoliageOps.h"
 #include "editor/ScenePick.h"

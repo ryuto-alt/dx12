@@ -4,6 +4,22 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/SplitScreen.h"
+#include "ecs/components/AudioSource.h"
+#include "ecs/components/Brain.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/CharacterController.h"
+#include "ecs/components/Colliders.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/GridPlane.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/ReflectionProbe.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
 #include "core/ApplicationInternal.h"
 #include "core/AtmosphereHost.h"       // kAtmosphereSkyPath（大気の環境の目印）
 #include "core/jobs/JobSystem.h"       // HDR / EXR の準備を job へ（IBL）

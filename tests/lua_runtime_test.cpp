@@ -7,6 +7,10 @@
 //  呼び方の統一: モジュールの関数が mod.f(...) でも mod:f(...) でも同じ結果になる
 
 #include "lua_game_fixture.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Tag.h"
+#include "ecs/components/Transform.h"
 
 #include "scene/SceneSerializer.h"
 #include "scripting/ScriptConfig.h"

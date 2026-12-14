@@ -16,7 +16,16 @@
 #include "editor/HierarchyActions.h" // 目 / 鍵 / フォルダ / 並べ替え（Undo つき）
 #include "editor/EditorPrefs.h"      // 型チップの選択を永続化（hier.typeFilter）
 #include "gui/VirtualInputImGui.h"   // dx12_imgui_find 用アンカー
-#include "ecs/Components.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/GridPlane.h"
+#include "ecs/components/InstanceGroupComp.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
+#include <entt/entt.hpp>
 #include "ecs/EditorFlags.h"
 #include "scene/Scene.h"
 #include "core/Logger.h"

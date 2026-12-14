@@ -1,4 +1,5 @@
 #include "editor/panels/GitPanels.h"
+#include "ecs/components/Tag.h"
 
 #include "core/VirtualGuard.h"
 #include "editor/EditorIcons.h"

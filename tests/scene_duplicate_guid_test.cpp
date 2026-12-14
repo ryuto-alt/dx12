@@ -1,12 +1,15 @@
 // 読み込み時の guid の重複（分割保存のセルをまたいだマージの重複など）の扱いのテスト。GPU 不要。
 // 2 体とも残り、後から来た方に新しい guid が振られる。親子の解決（parentGuid）は先に読んだ方。
 
-#include "ecs/Components.h"
+#include "ecs/components/ComponentCommon.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "renderer/Mesh.h"
 #include "scene/Scene.h"
 #include "scene/SceneSerializer.h"
 
-#include <entt/entt.hpp>
 
 #include <cstdio>
 #include <string>

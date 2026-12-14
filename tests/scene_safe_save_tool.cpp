@@ -9,10 +9,14 @@
 #include "scene/SceneSerializer.h"
 #include "scene/ScenePartition.h"
 #include "core/AtomicFile.h"
-#include "ecs/Components.h"
+#include "ecs/components/ComponentCommon.h"
+#include "ecs/components/Colliders.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "renderer/Mesh.h"
 
-#include <entt/entt.hpp>
 
 #include <cmath>
 #include <cstdio>

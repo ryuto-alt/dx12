@@ -11,7 +11,8 @@
 #include "core/Logger.h"
 #include "core/PathResolver.h"
 #include "core/vfs/Vfs.h"
-#include "ecs/Components.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "ecs/components/VfxComponent.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/DeferredRelease.h"

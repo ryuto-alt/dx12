@@ -3,7 +3,17 @@
 #include <algorithm>
 #include <cmath>
 
-#include "ecs/Components.h"
+#include "ecs/components/AudioSource.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/DecalComponent.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/ParticleEmitter.h"
+#include "ecs/components/ReflectionProbe.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
+#include <entt/entt.hpp>
 #include "ecs/EditorFlags.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"

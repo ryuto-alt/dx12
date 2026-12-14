@@ -7,6 +7,9 @@
 // ★undo: WaterBody を値で追跡する（McpUndo().TrackByJsonKey）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/WaterBody.h"
 #include "core/mcp/McpManifestBuild.h"
 #include "renderer/water/WaterMath.h"
 

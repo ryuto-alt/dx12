@@ -5,6 +5,22 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/CharacterController.h"
+#include "ecs/components/DecalComponent.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/FoliageLayer.h"
+#include "ecs/components/InstanceGroupComp.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/ParticleEmitter.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/SkeletalAnimation.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/WaterBody.h"
 #include "core/AppAccess.h"   // W1-C9: IblRebakeWaitFrames
 #include "core/mcp/McpSafety.h"   // M5: ファイルジャーナル（書く直前に JournalBackup）
 #include "core/mcp/McpAtmosphere.h"   // 物理ベース大気 A1 の JSON 変換

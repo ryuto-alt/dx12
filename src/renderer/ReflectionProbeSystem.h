@@ -19,7 +19,7 @@
 #include <string>
 
 #include "core/Types.h"
-#include "ecs/Components.h"
+#include "ecs/components/ReflectionProbe.h"
 
 namespace dx12e
 {

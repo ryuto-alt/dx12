@@ -14,6 +14,7 @@
 #include <cstring>
 
 #include "core/QualityPresetScene.h"
+#include "ecs/components/Lights.h"
 #include "renderer/PostProcessSettings.h"
 #include "renderer/VolumetricFogSettings.h"
 #include "renderer/atmosphere/AtmosphereSettings.h"

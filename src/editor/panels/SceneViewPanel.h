@@ -5,7 +5,10 @@
 #include <utility>
 #include <DirectXMath.h>
 #include "core/Types.h"
-#include "ecs/Components.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/UIImage.h"
+#include "ecs/components/UIRect.h"
 
 struct ID3D12GraphicsCommandList;   // UI プレビューのテクスチャ遅延ロード用
 
