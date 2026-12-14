@@ -375,3 +375,21 @@
 - スパイクの結果によって、§8.4 の方式（静的化か、DLL のフォルダ分けか）と、`dxil.dll` を置くかどうかを決める。
 - Lua のバイトコードキャッシュと物理の `ResetWorld` を作るかどうか。段 0 の実測で決める。
 - リリースの版番号（今の master は v3.1.0-pre、Latest は v3.0.1）。公開直前に確認する。
+
+## 15. 統合の実装メモ（L3 クック + L4 pak をビルドへ繋いだ結果）
+
+- **ビルドのクック**（`ApplicationBuild.cpp` の `PackAssets`）: `assets/` と `engine/` のアセットを `cook::ClassifyAssetForShipping` で分け、
+  シーン → UNOS、登録済み JSON → UNOB、モデル → `.unomesh`（UNOM）にして `game.unopak` へ入れる。論理パスは変えない
+  （`scenes/x.json` も `models/x.glb` も同じ名前のまま、中身だけクック済みのバイト列）。
+- **モデルのパス対応**: クック済みモデルは**元と同じ論理パス**（例 `models/x.glb`）で pak に入る。実行時の `ModelLoader::LoadFromFile` は
+  ゲームモード（`vfs::InGameMode()`）でだけ pak のバイト列を読み、先頭が `UNOM` なら `cook::LoadCookedModel`（Application が
+  `ModelLoader::SetCookedModelLoader` で登録するフック。Resource ライブラリは Scene へ依存できないため）で復元する。`UNOM` でなければ従来どおり Assimp。
+- **キャッシュ**: モデルのクック結果は `<プロジェクト>/.dx12/cache/meshes`（キー = クッカー版 + モデルのバイト + `.import.json`）。2 回目以降のビルドは読み込むだけ。
+  GPU が要るクックは `ModelCookSession`（窓なし・別デバイス）を最初のキャッシュ外れで 1 回だけ作る。
+  ★ワーカースレッドの別デバイスの解放要求がメインの `DeferredRelease` キューへ積まれるとクラッシュするので、`DeferredRelease::ScopedImmediate`（スレッド単位の即時解放）で包む。
+- **フォールバック**: クックできないモデルは元のファイルのまま出荷し、`cookSummary.fallbackModels` と warnings に出す（ビルドは成功）。
+  アニメ元として別モデルから読まれるファイル（`.animfsm` の `extraClips`、`models/human/sneakWalk.gltf`）は Assimp が読むのでクックせず元のまま入れる（`keptSourceModels`。`.gltf` は JSON 文字列なので `jsonTextEntries` から差し引く）。
+- **登録されていない JSON はビルドエラー**。ゲーム側ツールのメタデータなどは `assets/build_exclude.txt`（1 行 1 グロブ、`#` はコメント、`audio/_gen/**` のように書く）で出荷から外す。
+- **ゼロ JSON の確認**: pak を書いた後に `InspectPak(sniff)` を走らせ、`jsonTextEntries` が許可分（ソースの `.gltf`）を超えたらビルドを失敗にして該当パスを列挙する。
+- `__manifest__` も UNOB（読み手は `vfs::ReadBootConfig`）。`loading.json` / `splash.json` は UNOB でも読める。
+- シーンの準備（`PrepareSceneData` / `ValidateSceneText`）は JSON と UNOS の両方を受け付け、壊れたシーンは S1 より前に拒否する。デコード済みの木は `PreparedScene::root` に残す（構築段で再読込しない。S4 を `BeginLoad` へ切り替えるのは Task B）。

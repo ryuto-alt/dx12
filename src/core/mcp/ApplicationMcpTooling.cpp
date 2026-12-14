@@ -146,8 +146,8 @@ void Application::RegisterMcpToolingMethods()
             std::string text;
             if (r["exists"].get<bool>())
             {
-                std::ifstream f(p, std::ios::binary);
-                text.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+                const std::vector<uint8_t> bytes = vfs::ReadAssetAbs(p.wstring());
+                text.assign(bytes.begin(), bytes.end());
             }
             loading::ParseResult pr = loading::ParseLoadingJson(text);
             r["valid"] = pr.Ok();
@@ -268,7 +268,9 @@ void Application::RegisterMcpToolingMethods()
         McpMeta m;
         m.summary    = "ゲームのビルド(build_game の裏ジョブ)の状態。{state: idle|running|succeeded|failed|cancelled, stage(1..stageCount), stageName, "
                        "pct(0..100。テクスチャの事前生成の段は読めないので段の始まりの値で indeterminate:true), done/total, elapsedSec, detail, outputDir, error?}。"
-                       "まだ一度も走らせていなければ {state:'idle'}。";
+                       "クックの結果は cookResults[{path,kind,result(ok|fallback|error),message,bytesIn,bytesOut,cacheHit}](失敗・フォールバックが先頭)と "
+                       "cookSummary{ok,cooked,fallback,error,total,meshCacheHits/Misses,cookMs,fallbackModels,keptSourceModels,jsonTextEntries,warnings,truncated}。"
+                       "成功時は outputSummary / unopakSummary も付く。まだ一度も走らせていなければ {state:'idle'}。";
         m.keywords   = "build game status progress ビルド 進捗 状態 配布 パック 完了 待つ get_build_status";
         m.category   = "project";
         m.effect     = McpEffect::Read;

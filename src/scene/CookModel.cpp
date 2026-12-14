@@ -12,6 +12,7 @@
 
 #include "core/Logger.h"
 #include "core/Window.h"
+#include "graphics/DeferredRelease.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/GraphicsDevice.h"
 #include "graphics/Texture.h"
@@ -590,6 +591,8 @@ ModelData LoadCookedModel(const std::string& bytes, GraphicsDevice& device, ID3D
 // ===================== クックの作業場 =====================
 struct ModelCookSession::Impl
 {
+    // 先頭に置く(最後に壊れる)。このスレッドの解放を即時にする（メインの DeferredRelease キューへ積まない）。DeferredRelease.h 参照。
+    DeferredRelease::ScopedImmediate immediateRelease;
     std::string error;
     bool ok = false;
     std::unique_ptr<Window> window;

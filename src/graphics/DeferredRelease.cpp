@@ -11,6 +11,15 @@ std::vector<DeferredRelease::Entry> DeferredRelease::s_entries;
 bool                                DeferredRelease::s_enabled = false;
 size_t                              DeferredRelease::s_peak    = 0;
 
+namespace
+{
+thread_local int t_immediateDepth = 0;
+}
+
+DeferredRelease::ScopedImmediate::ScopedImmediate() { ++t_immediateDepth; }
+DeferredRelease::ScopedImmediate::~ScopedImmediate() { --t_immediateDepth; }
+bool DeferredRelease::ThreadImmediate() { return t_immediateDepth > 0; }
+
 void DeferredRelease::Enable()
 {
     std::lock_guard<std::mutex> lock(s_mutex);
@@ -55,7 +64,7 @@ void DeferredRelease::Defer(Microsoft::WRL::ComPtr<ID3D12Resource> res, D3D12MA:
     Entry e{std::move(res), alloc};
     {
         std::lock_guard<std::mutex> lock(s_mutex);
-        if (s_enabled)
+        if (s_enabled && !ThreadImmediate())
         {
             s_entries.push_back(std::move(e));
             s_peak = std::max(s_peak, s_entries.size());
@@ -74,7 +83,7 @@ void DeferredRelease::Defer(Microsoft::WRL::ComPtr<IUnknown> object)
     e.unk = std::move(object);
     {
         std::lock_guard<std::mutex> lock(s_mutex);
-        if (s_enabled)
+        if (s_enabled && !ThreadImmediate())
         {
             s_entries.push_back(std::move(e));
             s_peak = std::max(s_peak, s_entries.size());
@@ -96,7 +105,7 @@ void DeferredRelease::Defer(Callback fn, u64 a, u32 b, u32 c)
     e.pc = c;
     {
         std::lock_guard<std::mutex> lock(s_mutex);
-        if (s_enabled)
+        if (s_enabled && !ThreadImmediate())
         {
             s_entries.push_back(std::move(e));
             s_peak = std::max(s_peak, s_entries.size());
