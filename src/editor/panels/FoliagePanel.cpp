@@ -1,4 +1,5 @@
 #include "editor/UiWidgets.h"
+#include "renderer/foliage/FoliageMath.h"
 #include "editor/UiTokens.h"
 #include "editor/panels/FoliagePanel.h"
 

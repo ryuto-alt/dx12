@@ -6,6 +6,7 @@
 //   FoliageActive() で先に弾くので、未使用シーンの描画コマンドは 1 命令も変わらない（決定論スクショ差分 0）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "renderer/foliage/FoliageMath.h"
 #include "ecs/components/FoliageLayer.h"
 #include "ecs/components/Transform.h"
 #include "renderer/ViewDesc.h"

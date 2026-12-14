@@ -75,3 +75,20 @@
 - ヘッダ側(Application.h / Scene.h など)が部品を include しなくなったので、それを経由して部品を使っていた 98 ファイルには、使う部品の include を直接足した。
 - `entt::` を使うファイルには `<entt/entt.hpp>` を、`tests/` の置き換えには `ComponentCommon.h`(標準ヘッダ + DirectXMath + Types.h。従来 Components.h が運んでいたもの)を足した。
 - 並行レーンへ: 新しいコードは部品ヘッダを直接 include する。従来の `ecs/Components.h` も動く。部品の中身を足す先は、上の表の移動先。
+
+## R3: Scene.h が重いヘッダから取っていた小さな型の分離(逐語)
+
+`scene/Scene.h`(147 TU)は、シーンの設定を値で持つために重いヘッダを丸ごと include していた。設定の型だけを小さなヘッダへ移し、Scene.h はそれだけを include する。
+元のヘッダは移した先を include するので、従来の include はそのまま動く。
+
+| 元(139cc10c) | 移動先 | 中身 |
+|---|---|---|
+| renderer/DdgiVolume.h 38〜80 行 | renderer/DdgiSettings.h | `DdgiSettings` / `GiMode` / `GiSettings`(シーン JSON に保存する設定。GPU クラス `DdgiVolume` は残る) |
+| terrain/SculptMesh.h 32〜52 行 | terrain/SculptTypes.h | `SculptBrushType` / `SculptPrimitive`(列挙のみ。`SculptMeshData` / `SculptBrushParams` は残る) |
+| renderer/foliage/SceneWind.h 17〜34 行 | renderer/foliage/SceneWindSettings.h | `foliage::SceneWind`(設定の struct のみ。`MakeWindFrame` は SceneWind.h に残る = FoliageMath.h / FoliageTypes.h / HiZMath.h を引くのはこちらだけ) |
+
+- Scene.h の include を `DdgiVolume.h` → `DdgiSettings.h`、`SceneWind.h` → `SceneWindSettings.h`、`SculptMesh.h` → `SculptTypes.h` に変えた。
+  これらの重い型(`DdgiVolume` / `SculptMeshData` / `WindFrame` / `foliage::` の型 / HiZMath)を Scene.h 経由で使っていた 11 ファイルには、直接 include を足した。
+- 並行レーンへ: `DdgiSettings` / `SculptPrimitive` / `SceneWind` に足す項目は、移動先のファイルへ。
+- 見送り: `EditorContext.h` の先頭の型(38〜171 行)・`GraphicsDevice.h`・`ApplicationInternal.h` は、分けても include する側を絞れる材料が無く(`ctx` を丸ごと使う TU がほとんど)、効果が測れないので触っていない。
+  `ApplicationInternal.h` は全 Application TU が使う 200 本の include のハブで、R4(docs/REFACTOR_R4_DESIGN.md)で状態をサブシステムへ移さないと縮まない。

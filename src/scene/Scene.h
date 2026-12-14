@@ -25,16 +25,16 @@
 #include "renderer/ShadingSettings.h"
 #include "renderer/ShadowPcssSettings.h"
 #include "renderer/RtSettings.h"
-#include "renderer/DdgiVolume.h"   // DdgiSettings
+#include "renderer/DdgiSettings.h"   // DdgiSettings / GiSettings（R3: DdgiVolume.h から分離。DdgiVolume.h 本体は GPU クラス）
 #include "renderer/vg/VgSettings.h"   // 仮想ジオメトリ（既定 OFF）
-#include "renderer/foliage/SceneWind.h"   // 植生 F1 の風（シーン設定。FoliageLayer が無ければ誰も読まない）
+#include "renderer/foliage/SceneWindSettings.h"   // 植生 F1 の風（シーン設定。FoliageLayer が無ければ誰も読まない）
 #include "renderer/atmosphere/AtmosphereSettings.h"   // 物理ベース大気 A1（既定 OFF＝従来の空）
 #include "renderer/SsrSettings.h"
 #include "renderer/SsgiSettings.h"
 #include "renderer/TaaSettings.h"
 #include "renderer/VolumetricFogSettings.h"
 // SpawnSculpt の既定引数で SculptPrimitive の列挙子を使うため（前方宣言では足りない）。
-#include "terrain/SculptMesh.h"
+#include "terrain/SculptTypes.h"
 // 自作ナビメッシュ（シーン単位で 1 枚。設定はシーン JSON、実体は .nav サイドカー）。
 #include "nav/NavTypes.h"
 

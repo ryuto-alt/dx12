@@ -4,6 +4,8 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/AssetRelPath.h"
+#include "renderer/DdgiVolume.h"
+#include "terrain/SculptMesh.h"
 #include "ecs/components/CameraComponent.h"
 #include "ecs/components/CameraRenderTarget.h"
 #include "ecs/components/DecalComponent.h"

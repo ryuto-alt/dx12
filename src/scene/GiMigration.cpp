@@ -1,4 +1,5 @@
 #include "scene/GiMigration.h"
+#include "renderer/DdgiVolume.h"
 
 #include <algorithm>
 #include <cmath>

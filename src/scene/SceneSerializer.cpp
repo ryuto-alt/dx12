@@ -1,4 +1,5 @@
 #include "scene/SceneSerializer.h"
+#include "renderer/foliage/FoliageMath.h"
 #include "core/DataDoc.h"
 #include "renderer/UpscalerMath.h"
 #include "core/AtomicFileJson.h"
