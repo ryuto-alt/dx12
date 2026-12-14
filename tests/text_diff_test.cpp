@@ -169,8 +169,8 @@ static void Test_Hunks()
     std::string c = a;
     c.replace(c.find("line5\n"), 6, "LINE5\n");
     c.replace(c.find("line8\n"), 6, "LINE8\n");
-    const DiffResult near = Diff(a, c);
-    CHECK(near.changes.size() == 2 && near.hunks.size() == 1);
+    const DiffResult nearDiff = Diff(a, c);   // (near は windows.h のマクロ。テスト PCH が windows.h を先に入れるので別名にする)
+    CHECK(nearDiff.changes.size() == 2 && nearDiff.hunks.size() == 1);
 }
 
 static void Test_Limits()

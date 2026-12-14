@@ -62,7 +62,7 @@ set(_uno_cc_user_extra "")
 if(EXISTS "${_uno_cc_conf}")
     file(STRINGS "${_uno_cc_conf}" _uno_cc_old ENCODING UTF-8)
     foreach(_l IN LISTS _uno_cc_old)
-        if(NOT _l MATCHES "^(#|msvc_dep_prefix|max_size|sloppiness|hash_dir|compression|base_dir)")
+        if(NOT _l MATCHES "^(#|msvc_dep_prefix|msvc_utf8|max_size|sloppiness|hash_dir|compression|base_dir)")
             string(APPEND _uno_cc_user_extra "${_l}\n")
         endif()
     endforeach()
@@ -71,6 +71,9 @@ string(APPEND _uno_cc_conf_text
     "max_size = 25G\n"
     "compression = true\n"
     "hash_dir = false\n"
+    # ccache は MSVC のプリプロセスに -utf-8 を足す。/source-charset:utf-8 を持つ TU(assimp)では cl が D8016 で落ち、
+    # その TU が全部 preprocessor_error → キャッシュ不可になる(実測 247 TU)。ソースは /utf-8 で扱っているので、足させない。
+    "msvc_utf8 = false\n"
     "sloppiness = pch_defines,time_macros\n")
 if(_uno_cc_prefix)
     string(APPEND _uno_cc_conf_text "msvc_dep_prefix = ${_uno_cc_prefix}\n")

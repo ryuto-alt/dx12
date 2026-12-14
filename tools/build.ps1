@@ -59,6 +59,7 @@ param(
     [int]$Jobs = 0,
     [switch]$Tests,
     [switch]$NoGameRuntime,
+    [switch]$KeepGoing,   # ninja -k 0: 失敗があっても建てられるものは全部建てる(失敗の一覧を一度に取りたいとき)
     [int]$WaitMinutes = 40,
     [int]$SlotProbe = 0,
     [ValidateSet('auto', 'require', 'off')][string]$Dlss = 'auto'
@@ -405,6 +406,7 @@ try {
         if ($hasIter) { $args2 += @('--target', 'UnoAllNoGameRuntime') } else { Write-Host '[build] -NoGameRuntime: UnoAllNoGameRuntime target not configured yet; building everything' }
     }
     $args2 += @('--', '-l', ([Environment]::ProcessorCount - 2))
+    if ($KeepGoing) { $args2 += @('-k', '0') }
     Write-Host "[build] cmake $($args2 -join ' ')  (jobs=$Jobs, priority=$prio$(if ($slotMode -eq 'ecore') { ', e-core affinity' }))"
     # ccache の命中数(ビルド前後の差。他のビルドも同じキャッシュを使うので、同時に走っていると混ざる)
     function Get-CcacheCounters {
