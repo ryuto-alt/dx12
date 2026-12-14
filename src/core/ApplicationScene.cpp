@@ -450,6 +450,7 @@ void Application::ForceSkyboxRebake()
     m_loadedSkyboxPath.clear();   // 旧パス一致による再ロードスキップを防ぐ
     m_skyboxDirty = true;
     m_skyboxAllowCache = false;
+    m_skyPrep.reset();            // 古い準備結果を使わない（ファイルが変わったかもしれない）
 }
 
 // CPU だけで決められること（同じ環境 / キャッシュヒット）を片付け、GPU の焼き込みが要るときだけ NeedBake を返す。
@@ -480,6 +481,7 @@ Application::SkyAction Application::ResolveSkybox()
         {
             ActivateIblSet(hit);   // 焼かずに切り替え（GPU 作業なし）
             m_loadedSkyboxPath = sky.envMapPath;
+            if (m_skyPrep && m_skyPrep->path != sky.envMapPath) m_skyPrep.reset();   // 別の環境の準備 job の残りを捨てる
             return SkyAction::None;
         }
     }

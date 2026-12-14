@@ -98,6 +98,11 @@ void IBLBaker::Initialize(GraphicsDevice& device, const std::wstring& shaderDirW
 void IBLBaker::RecreatePipelines(GraphicsDevice& device)
 {
     auto* dev = device.GetDevice();
+    // ホットリロードで IntegrateBRDF(V2) が変わったら LUT を焼き直す（次の Bake で。状態は SRV のまま残っているので BakeLutOnce が UAV へ戻す）
+    // ★「焼き済み」フラグは落とさない（落とすと次の Bake までシェーダが LUT 未準備の分岐へ落ちて絵が変わる。
+    //   起動直後にも 1 回リロードが走るのでゴールデンが崩れた）。焼き直しは次の Bake で行う。
+    m_lutRebake = true;
+    m_lutV2Rebake = true;
     auto makeCS = [&](const std::wstring& cso, Microsoft::WRL::ComPtr<ID3D12PipelineState>& out)
     {
         auto bc = ShaderCompiler::LoadFromFile(m_shaderDir + cso);
@@ -222,6 +227,7 @@ void IBLBaker::Bake(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList,
 
     // 焼き込み先。SetBakeTarget が無ければアクティブ＝その場で焼き直し（起動時・従来互換）。
     //   ★その場の焼き直しは、GPU がそのセットを読んでいない（WaitIdle 済み / 起動直後）ときだけ。
+    DX_ASSERT(!m_targetMode || m_target >= 0, "IBLBaker::Bake: AcquireIblBakeTarget 無しのその場焼き（GPU が読み中のセットを壊す）");
     const int setIdx = (m_target >= 0) ? m_target : m_active;
     m_target = -1;
     DerivedSet& set = m_sets[setIdx];
@@ -453,7 +459,8 @@ void IBLBaker::ReleaseSrvBlocks(DescriptorHeap& srvHeap)
 // BRDF LUT（512x512）を共有で 1 回だけ焼く。
 void IBLBaker::BakeLutOnce(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList, DescriptorHeap& srvHeap)
 {
-    if (m_lutBaked) return;
+    if (m_lutBaked && !m_lutRebake) return;
+    m_lutRebake = false;
     auto* dev = device.GetDevice();
     if (m_lutState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
     {
@@ -510,13 +517,25 @@ void IBLBaker::BakeLutOnce(GraphicsDevice& device, ID3D12GraphicsCommandList* cm
 // W2-C9: LUT v2 を 1 回だけ焼く（環境に依らない。Bake の末尾から呼ぶ。Bake は Execute + WaitIdle 込みで呼ばれる運用なので一時ディスクリプタは即 Free してよい）。
 void IBLBaker::BakeLutV2Once(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList, DescriptorHeap& srvHeap)
 {
-    if (m_lutV2Baked || !m_psoBrdfV2 || !m_brdfLutV2) return;
+    if ((m_lutV2Baked && !m_lutV2Rebake) || !m_psoBrdfV2 || !m_brdfLutV2) return;
+    m_lutV2Rebake = false;
     auto* dev = device.GetDevice();
     const u32 tmp = srvHeap.AllocateBlock(2);   // [0] = null の SRV（テーブルを張るため）/ [1] = LUT v2 の UAV
     if (tmp == DescriptorHeap::kInvalidIndex)
     {
         Logger::Warn("IBL: LUT v2 の一時ディスクリプタを確保できません（V2 は従来の LUT で描きます）");
         return;
+    }
+    if (m_lutV2State != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)   // 焼き直し（シェーダのホットリロード）では SRV から UAV へ戻す
+    {
+        D3D12_RESOURCE_BARRIER rb{};
+        rb.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        rb.Transition.pResource   = m_brdfLutV2.Get();
+        rb.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        rb.Transition.StateBefore = m_lutV2State;
+        rb.Transition.StateAfter  = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        cmdList->ResourceBarrier(1, &rb);
+        m_lutV2State = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     }
     {
         D3D12_SHADER_RESOURCE_VIEW_DESC sd{};

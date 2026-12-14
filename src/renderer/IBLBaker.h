@@ -55,7 +55,7 @@ public:
     static constexpr u32 PrefilterSize()  { return kPrefilterSize; }
     static constexpr u32 PrefilterMipCount() { return kPrefilterMips; }
     int   ActiveSet()          const { return m_active; }
-    void  SetBakeTarget(int set) { m_target = (set >= 0 && set < kMaxSets) ? set : -1; }
+    void  SetBakeTarget(int set) { m_target = (set >= 0 && set < kMaxSets) ? set : -1; m_targetMode = true; }
     // 焼かずにアクティブを切り替える（キャッシュヒット）。そのセットが焼き済み（valid）でなければ false。
     bool  ActivateSet(int set);
     // 終了時 / 全作り直し時に、全セットの SRV ブロックを返す。
@@ -116,6 +116,7 @@ private:
     DerivedSet m_sets[kMaxSets];
     int m_active = 0;
     int m_target = -1;
+    bool m_targetMode = false;   // 一度でも SetBakeTarget を使った baker は、毎回 Acquire した先へ焼く（アクティブへのその場焼きを禁止）
     u32 CbSlotBase(int set) const { return static_cast<u32>(set) * 8u; }   // m_cbUpload のセットごとのスロット先頭（0..5 を使う）
     void EnsureSetBlock(GraphicsDevice& device, DescriptorHeap& srvHeap, int set);
     // BRDF LUT（共有）を 1 回だけ焼く。環境に依らない。
@@ -131,6 +132,8 @@ private:
     std::wstring m_shaderDir;
 
     u32  m_rebakeBlock = 0xFFFFFFFFu;  // RebakeStage 用: (env SRV 1 + UAV 6) × 3 面ぶん。遅延確保
+    bool m_lutRebake = false;     // シェーダのホットリロード後、次の Bake で LUT を焼き直す（焼き済みフラグは保つ）
+    bool m_lutV2Rebake = false;
     bool m_lutV2Baked = false;   // LUT v2 を焼いたか（環境に依らない。1 回だけ）
     D3D12_RESOURCE_STATES m_lutV2State = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     bool m_lutBaked = false;   // BRDF LUT を一度でも焼いたか（環境に依らない。環境無しの Bake でも焼く）
