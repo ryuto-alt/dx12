@@ -1,0 +1,18 @@
+{"t":0.1,"f":7,"k":"scene_load","sev":"info","msg":"シーン main を読み込み","d":{"scene":"main","ms":312,"stages":{"S0":40,"S1":120,"S2":152}}}
+{"t":1.2,"f":14,"k":"input","sev":"info","d":{"key":"W","down":true}}
+{"t":3,"f":21,"k":"log","sev":"warn","msg":"テクスチャが大きすぎます","d":{"level":"warn","src":"render"}}
+{"t":4.5,"f":28,"k":"lua_error","sev":"error","sig":"1a2b3c4d5e6f7081","msg":"attempt to index a nil value (field 'door')","d":{"script":"components/Door.lua","line":42,"entity":"Door_01","func":"OnUpdate","traceback":"stack traceback:\n\tcomponents/Door.lua:42: in function OnUpdate"}}
+{"t":5.5,"f":35,"k":"lua_error","sev":"error","sig":"1a2b3c4d5e6f7081","msg":"attempt to index a nil value (field 'door')","d":{"script":"components/Door.lua","line":42,"entity":"Door_01","func":"OnUpdate","repeat":58}}
+{"t":5.9,"f":900,"k":"lua_err
+{"t":8,"f":42,"k":"hitch","sev":"warn","msg":"ヒッチ 48.2 ms","d":{"frameMs":48.2,"medianMs":16.6}}
+{"t":12,"f":49,"k":"bookmark","sev":"info","msg":"しおり: 床が抜ける","d":{"id":"b1","note":"床が抜ける","shot":"shots/000012.0_bookmark.jpg","snapshot":"snapshots/b1.json","by":"human"}}
+{"t":15,"f":56,"k":"pause","sev":"info","msg":"一時停止","d":{"reason":"lua_break"}}
+{"t":21,"f":63,"k":"resume","sev":"info","msg":"再開","d":{"reason":"lua_break"}}
+{"t":24,"f":70,"k":"anomaly","sev":"warn","sig":"9988776655443322","msg":"Crate_07 が世界の外へ落ちました","d":{"what":"fell_out_of_world","entity":"Crate_07"}}
+{"t":26,"f":77,"k":"pause","sev":"info","msg":"一時停止","d":{"reason":"f1"}}
+{"t":28.5,"f":84,"k":"resume","sev":"info","msg":"再開","d":{"reason":"f1"}}
+{"t":30,"f":91,"k":"lua_error","sev":"error","sig":"abcdef0123456789","msg":"bad argument #1 to 'play' (string expected, got nil)","d":{"script":"scripts/Audio.lua","line":7,"entity":"Speaker","func":"OnStart"}}
+{"t":33,"f":98,"k":"scene_load","sev":"info","msg":"シーン arena を読み込み","d":{"scene":"arena","ms":880,"stages":{"S0":60,"S1":400,"S2":420}}}
+{"t":40,"f":105,"k":"hitch","sev":"warn","msg":"ヒッチ 96.0 ms","d":{"frameMs":96,"medianMs":16.6}}
+{"t":44,"f":112,"k":"bookmark","sev":"info","msg":"しおり","d":{"id":"b2","note":"","snapshot":"snapshots/b2.json","by":"human"}}
+{"t":47.0,"f":9999,"k":"log","sev":"inf

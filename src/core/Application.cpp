@@ -2772,6 +2772,10 @@ void Application::Update()
         if (m_editorCtx->paused) Logger::Info("一時停止（シーンビューを操作できます。F1 で再開）");
         else                     Logger::Info("再開");
     }
+    // ===== Play 中の F8 = しおり（D3。F1 と同じく生入力で見る＝ゲームがマウスを掴んでいても効く）=====
+    // メモ入力ポップアップは PlayLogPanel が出し、確定で PlayRecorder::AddBookmark を呼ぶ。
+    if (!m_isGameMode && m_engineMode == EngineMode::Playing && m_inputSystem && m_inputSystem->IsKeyPressed(VK_F8))
+        m_editorCtx->playlogNoteRequest = true;
     // 一時停止中は「Playing だが時間は進めない」。ゲーム側の更新を全部止め、
     // カメラ操作はエディタ側（下の Editor 分岐）へ返す。
     const bool paused     = (!m_isGameMode && m_engineMode == EngineMode::Playing

@@ -42,6 +42,7 @@
 #include "editor/panels/LightingPanel.h"
 #include "editor/panels/AudioMixerPanel.h"
 #include "editor/panels/UndoHistoryPanel.h"
+#include "editor/panels/PlayLogPanel.h"
 
 #pragma warning(push)
 #pragma warning(disable: 4100 4189 4201 4244 4267 4996)
@@ -429,6 +430,9 @@ void EditorLayer::Render(bool isPlaying,
 
     // Undo 履歴（W2-A4。右カラムのタブ。Ctrl+Alt+Z の開閉もここで見る）
     RenderUndoHistoryPanel(*m_ctx);
+
+    // プレイ記録（D3。窓が閉じていても Play 中の F8 のメモ入力はここで出す）
+    RenderPlayLogPanel(*m_ctx, scene);
 
     m_assetBrowser->Render(*m_ctx, clock->GetDeltaTime());
 

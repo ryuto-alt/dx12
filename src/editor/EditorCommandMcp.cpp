@@ -81,6 +81,7 @@ const Override kOverrides[] = {
     {"play.toggle",       "runtime",      false, "",  false, false, false, false},
     {"play.stop",         "runtime",      false, "",  false, false, false, false},
     {"play.pause",        "runtime",      false, "",  false, false, false, false},
+    {"play.bookmark",     "runtime",      false, "",  false, false, false, false},   // Play 中のしおり（メモ入力ポップアップを開く）。MCP は playlog_bookmark が直接打てる
     // ---- コマンド ----
     {"palette.commands",  "",             false, "",  false, true,  false, false},
     {"palette.quickOpen", "",             false, "",  false, true,  false, false},
@@ -204,7 +205,7 @@ std::string DisabledReason(const EditorContext& ctx, std::string_view id)
     if (id == "view.gizmoMove" || id == "view.gizmoRotate" || id == "view.gizmoScale" || id == "view.gizmoSpace")
         return ctx.flyMode ? "キーボードフライ中はギズモを切り替えられない（view.flyMode で解除）"
                            : "2D ビュー中はギズモを切り替えられない（view.toggle2D で 3D に戻す）";
-    if (id == "play.stop" || id == "play.pause") return "Play 中ではない（play.toggle で開始）";
+    if (id == "play.stop" || id == "play.pause" || id == "play.bookmark") return "Play 中ではない（play.toggle で開始）";
     return "現在の状態では実行できない";
 }
 

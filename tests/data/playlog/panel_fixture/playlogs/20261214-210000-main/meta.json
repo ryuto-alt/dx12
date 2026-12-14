@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "sessionId": "20261214-210000-main",
+  "engineVersion": "3.3.0",
+  "mode": "editor",
+  "project": "Fixture",
+  "scenes": [
+    "main"
+  ],
+  "startedAt": "2026-12-14T12:00:00Z",
+  "endedAt": null,
+  "durationSec": 3,
+  "endReason": "crash",
+  "status": "new",
+  "pinned": true,
+  "note": "",
+  "counts": {
+    "errors": 1,
+    "warnings": 0,
+    "hitches": 0,
+    "bookmarks": 0,
+    "anomalies": 0
+  }
+}

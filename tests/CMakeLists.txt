@@ -2345,6 +2345,20 @@ if(TARGET Core)
     set_tests_properties(PlaylogTests PROPERTIES TIMEOUT 120)
 endif()
 
+# プレイ記録パネルの純ロジック（src/editor/panels/PlayLogModel.h。ヘッダオンリー）。fixture: tests/data/playlog/panel_fixture
+add_executable(PlaylogPanelTests playlog_panel_test.cpp)
+target_include_directories(PlaylogPanelTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_definitions(PlaylogPanelTests PRIVATE DX12E_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+find_package(nlohmann_json CONFIG REQUIRED)
+target_link_libraries(PlaylogPanelTests PRIVATE nlohmann_json::nlohmann_json)
+if(MSVC)
+    target_compile_options(PlaylogPanelTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(PlaylogPanelTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME PlaylogPanelTests COMMAND PlaylogPanelTests)
+set_tests_properties(PlaylogPanelTests PROPERTIES TIMEOUT 120)
+
 # GitIntegration::ToWebUrl（remote URL → ブラウザ用 https URL）の文字列変換テスト。
 # プレフィックス文字数のオフバイワン再発防止（実際に "ryuto-alt" → "yuto-alt" になった事例）。
 if(TARGET ProjectLib)

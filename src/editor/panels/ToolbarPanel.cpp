@@ -25,6 +25,7 @@
 #include "core/AtomicFile.h"
 #include "core/SceneBackup.h"      // 「以前の版に戻す」窓（世代の一覧）
 #include "core/PathResolver.h"
+#include "core/playlog/PlayRecorder.h"   // D3: ツールバーの「記録中 ●」
 #include "core/Version.h"          // ツールバーの版バッジ（文字列を直書きしない）
 #include "project/ProjectManager.h"
 #include "editor/panels/ShaderTemplates.h"
@@ -740,6 +741,23 @@ void ToolbarPanel::Render(bool isPlaying,
         {
             ImGui::TextDisabled("%s", st);
         }
+    }
+
+    // D3: プレイ記録の「記録中 ●」（F8 でしおり）
+    if (isPlaying && playlog::Recorder().IsRecording())
+    {
+        const char* rec = "記録中";
+        const float dotW = ui::Px(14.0f);   // 先頭の赤い丸（フォントに依らないよう描画リストで描く）
+        put(ImGui::CalcTextSize(rec).x + dotW + ui::Px(16.0f), lineH);
+        {
+            const ImVec2 cp = ImGui::GetCursorScreenPos();
+            ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(cp.x + ui::Px(5.0f), cp.y + ImGui::GetTextLineHeight() * 0.5f), ui::PxF(4.0f), ImGui::GetColorU32(th::Bad), 12);
+            ImGui::SetCursorScreenPos(ImVec2(cp.x + dotW, cp.y));
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, th::Bad);
+        ImGui::TextUnformatted(rec);
+        ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("プレイを記録しています。F8 でしおり（ツール > プレイ記録 で見る）");
     }
 
     // Lua error

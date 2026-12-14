@@ -428,6 +428,42 @@ void AppAccess::PlaylogShotPump(Application& a)
     g_shot = ShotState{};
 }
 
+// プレイ記録パネルの「この位置からテストプレイ」。名前が Player のエンティティ（無ければ CharacterController を持つ最初のもの）と
+// カメラを、しおりの位置へ置く。1 回で消える。見つからなければログ 1 行だけ（Play は普通に始まる）。
+void AppAccess::PlaylogApplyStartOverride(Application& a)
+{
+    if (!a.m_editorCtx || !a.m_editorCtx->playStartOverride.pending) return;
+    const auto o = a.m_editorCtx->playStartOverride;
+    a.m_editorCtx->playStartOverride = {};
+    if (a.m_scene && o.hasPlayer)
+    {
+        auto& reg = a.m_scene->GetRegistry();
+        entt::entity pl = entt::null;
+        for (auto [e, nt, tr] : reg.view<NameTag, Transform>().each())
+        {
+            (void)tr;
+            std::string n = nt.name;
+            for (char& c : n) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (n == "player") { pl = e; break; }
+        }
+        if (pl == entt::null)
+            for (auto e : reg.view<CharacterController, Transform>()) { pl = e; break; }
+        if (pl != entt::null)
+        {
+            auto& t = reg.get<Transform>(pl);
+            t.position = {o.player[0], o.player[1], o.player[2]};
+            Logger::Info("[playlog] しおりの位置からテストプレイ: プレイヤーを ({:.1f}, {:.1f}, {:.1f}) へ置きました", o.player[0], o.player[1], o.player[2]);
+        }
+        else Logger::Warn("[playlog] しおりの位置からテストプレイ: プレイヤー（Player / CharacterController）が見つかりません");
+    }
+    if (a.m_camera && o.hasCamera)
+    {
+        a.m_camera->SetPosition({o.camPos[0], o.camPos[1], o.camPos[2]});
+        a.m_camera->SetYaw(o.camYaw);
+        a.m_camera->SetPitch(o.camPitch);
+    }
+}
+
 std::filesystem::path AppAccess::PlaylogBaseDir(Application& a)
 {
     auto cur = playlog::Recorder().CurrentSessionDir();

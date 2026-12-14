@@ -30,6 +30,7 @@ target_sources(Editor PRIVATE
     viewport/EditorGridDraw.cpp      # W2-A5 床グリッドの描画の本体（D3D12 だけに依存）
     viewport/EditorGridFeature.cpp   # W2-A5 IRenderFeature（EditorOverlay の帯 300）
     panels/UndoHistoryPanel.cpp      # W2-A4 Undo 履歴の窓（EC-05）
+    panels/PlayLogPanel.cpp          # D3 プレイ記録パネル（純ロジックは panels/PlayLogModel.h）
     panels/GitHubPanel.cpp           # Git 強化 段階 3: GitHub 窓（PR / Issue / Actions / リリース / アカウント）
     panels/GitTeamPanel.cpp          # Git 強化 段階 4: Git チーム窓（LFS ロック / 保存点 / 競合の予報）
     viewport/EditorIconsDraw.cpp     # W2-A6 アイコン（SDF）と補助線の描画の本体（D3D12 だけに依存）

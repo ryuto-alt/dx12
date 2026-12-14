@@ -63,6 +63,10 @@ inline constexpr Desc kAll[] = {
     // W2-A4 Undo 履歴（右カラムのタブ）。番号は GG の tabIds の undoHistory（43）から引く（数値を直書きしない。K15）。
     {"undoHistory",    "Undo 履歴",                "Undo 履歴###UndoHistory", ICON_HISTORY,   "制作ツール",   &EditorContext::showUndoHistory,       DockSlot::RightTab, MenuHome::Tools, "undo history redo 履歴 元に戻す やり直し ジャンプ", theme::gg::TabNoOf("undoHistory")},
     // ==== lane-A:av end ====
+    // ==== dbg-panel begin ====
+    // D3 プレイ記録（ツール > プレイ記録）。Play の入力・エラー・ヒッチ・しおりを時系列で見る。
+    {"playLog",        "プレイ記録",               "プレイ記録###PlayLog",    ICON_HISTORY,   "接続・診断",   &EditorContext::showPlayLog,           DockSlot::Floating, MenuHome::Tools, "playlog play log record bookmark しおり プレイ記録 エラー ヒッチ タイムライン デバッグ"},
+    // ==== dbg-panel end ====
     {"skybox",         "Skybox / IBL",             "Skybox / IBL###Skybox / IBL", ICON_T_SUN,     "レンダリング", &EditorContext::showSkybox,            DockSlot::RightTab, MenuHome::View,  "空 環境光 sky ibl"},
     {"ssao",           "SSAO",                     "SSAO###SSAO",             ICON_T_GRID,    "レンダリング", &EditorContext::showSSAO,              DockSlot::RightTab, MenuHome::View,  "ambient occlusion"},
     {"ssr",            "SSR / SSGI",               "SSR / SSGI###SSR / SSGI", ICON_T_MONITOR, "レンダリング", &EditorContext::showScreenSpaceGi,     DockSlot::RightTab, MenuHome::View,  "反射 reflection gi"},

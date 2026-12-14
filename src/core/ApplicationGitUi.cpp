@@ -20,6 +20,7 @@
 #include "editor/UiWidgetsGg.h"
 #include "editor/panels/GitHubPanel.h"   // WriteBusy（GitHub への書き込み中は Git の操作を断る）
 #include "editor/panels/GitPanels.h"
+#include "editor/panels/PlayLogPanel.h"   // D3: サムネイルの Pump / 終了
 #include "project/GitOps.h"
 #include "project/GitOpsLogic.h"
 #include "project/GitParse.h"
@@ -452,6 +453,7 @@ void Application::ShutdownGitUi()
 {
     if (m_gitUi && m_gitUi->auxThread.joinable()) m_gitUi->auxThread.join();
     gitui::ShutdownGitPanels();
+    ShutdownPlayLogPanel();
 }
 
 int Application::GitStagedCount() const
@@ -502,6 +504,7 @@ void Application::PumpGitUiImages(void* cmdList)
 {
     // 窓が閉じていても呼ぶ（捨てたテクスチャの解放待ちを進める）
     gitui::PumpGitDiffImages(m_graphicsDevice.get(), m_srvHeap.get(), static_cast<ID3D12GraphicsCommandList*>(cmdList));
+    PumpPlayLogShots(m_graphicsDevice.get(), m_srvHeap.get(), cmdList);   // D3 プレイ記録のサムネイル（同じ経路で上げる）
 }
 
 // ---------------------------------------------------------------- 変更ツリー

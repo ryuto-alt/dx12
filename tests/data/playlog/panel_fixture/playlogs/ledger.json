@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "sig": "1a2b3c4d5e6f7081",
+      "k": "lua_error",
+      "msg": "attempt to index a nil value (field 'door')",
+      "script": "components/Door.lua",
+      "line": 42,
+      "count": 59,
+      "sessions": [
+        "20261215-143012-main"
+      ],
+      "firstSeen": "2026-12-15T05:30:16Z",
+      "lastSeen": "2026-12-15T05:30:17Z",
+      "status": "open",
+      "resolvedAt": null,
+      "resolvedNote": "",
+      "commit": ""
+    },
+    {
+      "sig": "9988776655443322",
+      "k": "anomaly",
+      "msg": "fell_out_of_world",
+      "script": "",
+      "line": 0,
+      "count": 2,
+      "sessions": [
+        "20261215-143012-main",
+        "20261215-150000-arena"
+      ],
+      "firstSeen": "2026-12-15T05:30:30Z",
+      "lastSeen": "2026-12-15T06:00:06Z",
+      "status": "resolved",
+      "resolvedAt": "2026-12-15T07:00:00Z",
+      "resolvedNote": "床のコライダーを修正",
+      "commit": "abc1234"
+    },
+    {
+      "sig": "abcdef0123456789",
+      "k": "lua_error",
+      "msg": "bad argument #1 to play",
+      "script": "scripts/Audio.lua",
+      "line": 7,
+      "count": 1,
+      "sessions": [
+        "20261215-143012-main"
+      ],
+      "firstSeen": "2026-12-15T05:30:42Z",
+      "lastSeen": "2026-12-15T05:30:42Z",
+      "status": "regressed",
+      "resolvedAt": "2026-12-14T00:00:00Z",
+      "resolvedNote": "",
+      "commit": ""
+    }
+  ]
+}

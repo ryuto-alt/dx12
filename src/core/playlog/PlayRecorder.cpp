@@ -1118,6 +1118,27 @@ std::string SetSessionStatus(const fs::path& baseDir, const std::string& session
     return WriteJsonAtomic(dir / "meta.json", m) ? std::string() : "meta.json を書けませんでした";
 }
 
+std::string SetLedgerEntryStatus(const fs::path& baseDir, const std::string& sig, const std::string& status, const std::string& note)
+{
+    if (sig.empty() || sig.size() > 64) return "署名が不正です";
+    if (status != "open" && status != "resolved" && status != "ignored") return "status は open / resolved / ignored のどれかです";
+    LedgerLock lock(baseDir);
+    if (!lock.Held()) return "ledger.lock を取れませんでした（あとでもう一度）";
+    json ledger = ReadJsonFile(baseDir / "ledger.json");
+    if (!ledger.is_object() || !ledger.contains("entries") || !ledger["entries"].is_array()) return "台帳が見つかりません";
+    bool found = false;
+    for (json& e : ledger["entries"])
+    {
+        if (!e.is_object() || e.value("sig", std::string()) != sig) continue;
+        e["status"] = status;
+        if (status == "resolved") { e["resolvedAt"] = IsoUtcNow(); e["resolvedNote"] = note; }
+        else if (status == "open") { e["resolvedAt"] = nullptr; e["resolvedNote"] = ""; }
+        found = true;
+    }
+    if (!found) return "台帳にこの署名がありません";
+    return WriteJsonAtomic(baseDir / "ledger.json", ledger) ? std::string() : "ledger.json を書けませんでした";
+}
+
 Settings SettingsFromValues(double enabled, double maxSessions, double maxMB, double shots)
 {
     Settings s;

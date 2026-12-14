@@ -168,6 +168,9 @@ inline constexpr Def kCommands[] = {
     {"play.toggle",      "再生 / 停止",                      "Play Stop",         "再生",     "F5",           "", "Play の開始 / 停止",                   Scope::Always, KeyMode::Global},
     {"play.stop",        "停止",                             "Stop",              "再生",     "Shift+F5",     "", "Play を停止してエディタへ戻る",        Scope::Always, KeyMode::Global},
     {"play.pause",       "一時停止 / 再開",                  "Pause Resume",      "再生",     "F1",           "", "Play 中に時間だけ止めてシーンビューを動かす", Scope::Always, KeyMode::External},
+    // D3: F8 は Play 中だけしおり（キーは Application が F1 と同じく生入力で見る＝ゲームがマウスを掴んでいても効く）。
+    //     マテリアルグラフの「次の診断へ」も F8 だったので、表では譲った（窓にフォーカスがあり Play 中でないときは F8 のまま。MaterialGraphPanel が自前で見る）。
+    {"play.bookmark",    "しおりを打つ（プレイ記録）",       "Play Bookmark Note", "再生",    "F8",           "", "Play 中にメモ付きのしおりを打つ（Enter で確定 / Esc でメモなし）", Scope::Always, KeyMode::External},
 
     // ---- コマンド ----
     {"palette.commands", "コマンドパレット",                 "Command Palette",   "コマンド", "Ctrl+K",       "", "コマンドを検索して実行",               Scope::Editor, KeyMode::Global},
@@ -209,7 +212,7 @@ inline constexpr Def kCommands[] = {
     {"matgraph.save",     "マテリアルグラフ: 保存",               "Material Graph Save",       "マテリアルグラフ", "",           "", "グラフを保存（Ctrl+S）",                  Scope::Always, KeyMode::Global},
     {"matgraph.saveAs",   "マテリアルグラフ: 名前を付けて保存…",  "Material Graph Save As",    "マテリアルグラフ", "",           "", "グラフを別名で保存（Ctrl+Shift+S）",      Scope::Always, KeyMode::Global},
     {"matgraph.recompile","マテリアルグラフ: HLSL を再生成",      "Material Graph Recompile",  "マテリアルグラフ", "Ctrl+Enter", "", "グラフを検証して HLSL を作り直す",         Scope::Always, KeyMode::Panel},
-    {"matgraph.nextDiag", "マテリアルグラフ: 次の診断へ移動",     "Material Graph Next Diagnostic", "マテリアルグラフ", "F8",   "", "診断リストの次の項目のノードへ移動",      Scope::Always, KeyMode::Panel},
+    {"matgraph.nextDiag", "マテリアルグラフ: 次の診断へ移動",     "Material Graph Next Diagnostic", "マテリアルグラフ", "",     "", "診断リストの次の項目のノードへ移動（窓にフォーカスがあり Play 中でないとき F8）", Scope::Always, KeyMode::Global},
     {"matgraph.copyHlsl", "マテリアルグラフ: 生成 HLSL をコピー", "Material Graph Copy HLSL",  "マテリアルグラフ", "",           "", "生成された HLSL をクリップボードへ",       Scope::Always, KeyMode::Global},
     {"matgraph.promote",  "マテリアルグラフ: 選択をパラメータに昇格", "Material Graph Promote Parameter", "マテリアルグラフ", "", "", "定数 / テクスチャサンプルをパラメータへ", Scope::Always, KeyMode::Global},
     {"matgraph.sample",   "マテリアルグラフ: 見本を読み込む",     "Material Graph Sample",     "マテリアルグラフ", "",           "", "テクスチャ x 色 / ノイズのラフネス / ノーマル / フレネルの見本グラフ", Scope::Always, KeyMode::Global},
