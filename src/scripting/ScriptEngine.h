@@ -288,6 +288,8 @@ public:
         std::function<void(const std::string&)> begin;      // 先読み開始（フレーム境界まで遅延）
         std::function<float()>                  progress;   // 0..1（未要求/完了は 1）
         std::function<std::string()>            current;    // いま読んでいるファイル（無ければ ""）
+        std::function<bool(const std::string&)> isPreloaded;// 先読みが済んだシーンか（Lua: isScenePreloaded）
+        std::function<void()>                   cancel;     // 先読みを取り消す（Lua: cancelScenePreload）
     };
 
     void SetLoadSceneCallback(LoadSceneCb cb) { m_loadSceneCb = std::move(cb); }

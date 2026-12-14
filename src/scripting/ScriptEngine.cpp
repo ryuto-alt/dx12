@@ -2113,6 +2113,11 @@ void ScriptEngine::RegisterBindings()
     lua["scenePreloadCurrent"] = [this]() -> std::string {
         return m_scenePreloadCb.current ? m_scenePreloadCb.current() : std::string();
     };
+    // 先読み API の続き（設計書 §4.6）: 済んでいるか / 取り消し。★キャッシュは追い出さない（済みの印だけ）。
+    lua["isScenePreloaded"] = [this](const std::string& rel) -> bool {
+        return m_scenePreloadCb.isPreloaded ? m_scenePreloadCb.isPreloaded(rel) : false;
+    };
+    lua["cancelScenePreload"] = [this]() { if (m_scenePreloadCb.cancel) m_scenePreloadCb.cancel(); };
     lua["nextScene"] = [this]() { if (m_nextSceneCb) m_nextSceneCb(); };
     lua["quit"]      = [this]() { if (m_quitCb) m_quitCb(); };
     // フェード等のトランジション付きシーン切替。

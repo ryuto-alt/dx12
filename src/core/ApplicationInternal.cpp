@@ -1155,6 +1155,8 @@ nlohmann::json McpLuaApi()
         "読んでいる間も OnUpdate と描画が回る＝ロード画面を動かしたままにできる。毎フレーム呼んでも安全)",
         "scenePreloadProgress() -> 0..1  (preloadSceneAsync の進み具合。未要求/完了は 1)",
         "scenePreloadCurrent() -> string  (いま読んでいる assets 相対パス。読んでいなければ \"\")",
+        "isScenePreloaded(rel) -> bool  (preloadSceneAsync が最後まで済んだシーンか)",
+        "cancelScenePreload()  (読んでいる先読みを取り消す。読み込み済みのアセットは残る)",
         "sceneTransition(rel,dur?)  (エディタの「トランジション」窓で選んだ既定プリセットで切替。"
         "秒を省くとプリセットの秒)",
         "transitionToScene(rel,typeOrId,dur?)  (第2引数はプリセットIDの文字列か型番号。"

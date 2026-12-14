@@ -2067,6 +2067,14 @@ function scenePreloadProgress() end
 ---@return string
 function scenePreloadCurrent() end
 
+---preloadSceneAsync が最後まで済んだシーンか
+---@param rel string assets 相対のシーンパス
+---@return boolean
+function isScenePreloaded(rel) end
+
+---読んでいる先読みを取り消す（読み込み済みのアセットは残る）
+function cancelScenePreload() end
+
 ---SceneFlow（sceneflow.json）の「次のシーン」へ
 function nextScene() end
 

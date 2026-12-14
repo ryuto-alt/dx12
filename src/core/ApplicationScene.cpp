@@ -668,6 +668,8 @@ void Application::WireScriptCallbacks()
             m_scenePreloadProgress = 0.0f;
         };
         spc.progress = [this]() -> float { return m_scenePreloadProgress; };
+        spc.isPreloaded = [this](const std::string& rel) { return m_preloadedScenes.count(rel) != 0; };
+        spc.cancel = [this]() { CancelScenePreloadJob(); };
         spc.current  = [this]() -> std::string { return GetScenePreloadCurrent(); };
         m_scriptEngine->SetScenePreloadCallbacks(std::move(spc));
     }
@@ -992,6 +994,7 @@ void Application::DoRuntimeSceneLoad(const std::string& rel, ID3D12GraphicsComma
     // 次フレーム冒頭に環境を確認する。★パスは消さない（設計書 §4.4）: 同じ環境なら何もせず、別の環境でも焼き済みのセットへ
     // 切り替えるだけで済む。焼き直しが要るときだけ GPU を使う（物理大気のシーンは従来どおり作り直す）。
     RequestSkyboxSync();
+    ++m_psoPrewarmGeneration;   // ランタイムの切替でも PSO の先作りを見直す（m_sceneGeneration は動かさない）
     LogSceneLoadSummary(m_resourceManager.get(), rel);
 
     Logger::Info("Runtime scene loaded: {}", rel);
@@ -1227,23 +1230,44 @@ void Application::UpdateScenePreloadJob(ID3D12GraphicsCommandList* cmdList)
     }
 
     // ---- 段3: キャッシュへ載せる（1 フレームの予算ぶんだけ）----
+    //   テクスチャは Prepare をワーカーへ（デコード・ミップ・BC をメインで踏まない）、メインは Commit だけを予算つきで。
+    //   モデルは従来どおり同期ロードを予算で刻む（段 B 2a と同じ分担）。
     const auto t0 = std::chrono::steady_clock::now();
+    if (!job.prepStarted)
+    {
+        job.prepStarted = true;
+        job.texTotal = KickTexturePrepare(job.assets);
+        for (const auto& a : job.assets) if (!a.isTexture) ++job.modelsTotal;
+    }
+    const size_t texPending = m_resourceManager
+        ? m_resourceManager->PumpTextureCommits(cmdList, kSceneCommitBudgetMs, kSceneCommitBytesPerFrame) : 0;
+    bool firstModel = true;
     while (job.next < job.assets.size())
     {
+        const SceneAssetRef& a = job.assets[job.next];
+        if (a.isTexture) { ++job.next; continue; }
+        if (!firstModel)
+        {
+            const f64 ms = std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (ms >= kScenePreloadBudgetMs) break;   // 1件は必ず処理してから測る（進まないと終わらない）
+        }
+        firstModel = false;
         // 先に current を更新してから読む。1 件で止まったときに
         // 「どのファイルで止まっているか」が Lua 側から見えるようにするため。
-        job.current = job.assets[job.next].path;
-        WarmSceneAssetRef(job.assets[job.next++], cmdList);
-        const f64 ms = std::chrono::duration<f64, std::milli>(
-                           std::chrono::steady_clock::now() - t0).count();
-        if (ms >= kScenePreloadBudgetMs) break;   // 1件は必ず処理してから測る（進まないと終わらない）
+        job.current = a.path;
+        WarmSceneAssetRef(a, cmdList);
+        ++job.next;
+        ++job.modelsDone;
     }
 
-    const size_t total = job.prewarmTotal + job.assets.size();
-    m_scenePreloadProgress =
-        static_cast<f32>(job.prewarmTotal + job.next) / static_cast<f32>(total);
+    const size_t progTotal = job.prewarmTotal + job.texTotal + job.modelsTotal;
+    const size_t texDone = job.texTotal > texPending ? job.texTotal - texPending : 0;
+    if (progTotal > 0)
+        m_scenePreloadProgress =
+            static_cast<f32>(job.prewarmTotal + texDone + job.modelsDone) / static_cast<f32>(progTotal);
 
-    if (job.next < job.assets.size()) return;   // 続きは次フレーム（この間も絵は動く）
+    if (job.next < job.assets.size() || texPending > 0) return;   // 続きは次フレーム（この間も絵は動く）
+    m_preloadedScenes.insert(job.rel);
 
     const f64 sec = std::chrono::duration<f64>(
                         std::chrono::steady_clock::now() - job.start).count();

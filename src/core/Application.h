@@ -1713,10 +1713,19 @@ private:
         bool   prewarmStarted = false;
         bool   prewarmDone    = false;
         size_t prewarmTotal   = 0;   // ワーカーに渡した枚数（0 = 段1 なし）
+        // ---- 段3: テクスチャは Prepare（ワーカー）+ Commit（メイン・予算つき）、モデルは同期（SceneLoadJob と同じ分担）----
+        bool   prepStarted = false;
+        size_t texTotal = 0, modelsDone = 0, modelsTotal = 0;
         std::chrono::steady_clock::time_point start{};
     };
     std::unique_ptr<ScenePreloadJob> m_scenePreloadJob;   // null = 先読みしていない
     std::string m_pendingScenePreloadAsync;   // Lua preloadSceneAsync の保留分（同時に1本）
+    // 先読みが済んだシーン（Lua: isScenePreloaded）。★キャッシュ（テクスチャ・モデル）は追い出せない
+    // （SRV 添字が永続である前提＝ResourceManager のコメント）ので LRU の上限は付けない。シーン切替で消えるのは「済み」の印だけ。
+    std::unordered_set<std::string> m_preloadedScenes;
+    // PSO の先作り（PsoPrewarmTick）の世代。エディタのシーンを開く（m_sceneGeneration と同時）/ ランタイムのシーン切替で増える。
+    // ★m_sceneGeneration（MCP の STALE_SCENE 検出用）の意味は変えない。
+    int m_psoPrewarmGeneration = 0;
     // 0..1。ジョブが無いときは 1（「読むものが無い」も「読み終わった」も 1）。
     // ★要求を受けた瞬間に 0 へ落とすこと。ジョブはフレーム境界で作るので、
     //   そうしないと要求直後の 1 回だけ 1 が返り、ゲーム側が「もう終わった」と誤解する。

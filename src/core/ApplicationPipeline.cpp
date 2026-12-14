@@ -2154,7 +2154,9 @@ void AppAccess::PsoPrewarmTick(Application& app)
     PsoCache* cache = PsoCache::Active();
     static int s_lastGen = -1;
     static int s_probeFrames = 0;   // シーンを開いたあと 4 フレーム、このティック（UpdateEpicCsm の直前）での hits/misses/作成時間を出す（Epic の PSO が先作りに当たっているか・ON/OFF の PSO 時間の比較。OFF でも作成時間は数える）
-    if (cache && app.m_scene && app.m_sceneGeneration != s_lastGen && !cache->PrewarmAllowed()) s_lastGen = app.m_sceneGeneration, s_probeFrames = 4;
+    // ★世代 = m_sceneGeneration（エディタのシーン変更）+ m_psoPrewarmGeneration（ランタイムのシーン切替でも増える）。どちらも単調増加なので和が変われば「新しいシーン」。
+    const int prewarmGen = app.m_sceneGeneration + app.m_psoPrewarmGeneration;
+    if (cache && app.m_scene && prewarmGen != s_lastGen && !cache->PrewarmAllowed()) s_lastGen = prewarmGen, s_probeFrames = 4;
     if (cache && s_probeFrames > 0)
     {
         --s_probeFrames;
@@ -2163,8 +2165,8 @@ void AppAccess::PsoPrewarmTick(Application& app)
                      (app.m_backendExt && app.m_backendExt->epicCsm.active) ? 1 : 0);
     }
     if (!cache || !cache->PrewarmAllowed() || !app.m_scene || !app.m_rootSignature || !app.m_graphicsDevice) return;
-    if (app.m_sceneGeneration == s_lastGen) return;
-    s_lastGen = app.m_sceneGeneration;
+    if (prewarmGen == s_lastGen) return;
+    s_lastGen = prewarmGen;
     s_probeFrames = 4;
     const u8 want = (app.m_scene->GetShadingSettings().shadingRevision == 2) ? 2 : 1;
     const bool needFwd = (want != s_shadingRevApplied);   // 今の PSO のまま使うなら フォワード系の先作りは要らない
