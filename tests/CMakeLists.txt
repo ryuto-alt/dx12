@@ -2294,6 +2294,17 @@ if(TARGET Core)
         target_compile_definitions(UnopakTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME UnopakTests COMMAND UnopakTests)
+
+    # ロード画面（設計書 §5）: 純ロジック（イージング・設定の検証・150ms スキップ・キーフレーム・統計）+ 窓なしの描画（WARP）
+    add_executable(LoadingOverlayTests loading_overlay_test.cpp)
+    target_link_libraries(LoadingOverlayTests PRIVATE Core)
+    target_include_directories(LoadingOverlayTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(LoadingOverlayTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(LoadingOverlayTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME LoadingOverlayTests COMMAND LoadingOverlayTests)
+    set_tests_properties(LoadingOverlayTests PROPERTIES TIMEOUT 300)
     set_tests_properties(UnopakTests PROPERTIES TIMEOUT 120)
 endif()
 

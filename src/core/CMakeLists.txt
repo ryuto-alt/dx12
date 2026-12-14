@@ -111,6 +111,8 @@ add_library(Core STATIC
     save/PlayerFiles.cpp             # settings.bin / input.bin と旧 JSON からの移行（tests/player_files_test.cpp）
     save/SaveFile.cpp               # セーブファイル 1 本の読み書き（純粋な部分。tests/save_file_test.cpp）
     save/SaveService.cpp             # Lua の save.* の窓口（置き場・プレイ時間）
+    loading/LoadingConfig.cpp        # ロード画面の設定（assets/loading.json）の解析・検証・上書き（tests/loading_overlay_test.cpp）
+    loading/LoadingOverlay.cpp       # メインが止まっても止まらないロード演出（専用スレッド + DComp + D2D。設計書 §5）
 )
 
 target_include_directories(Core
