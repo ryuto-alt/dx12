@@ -48,6 +48,13 @@ std::filesystem::path UserDataDir()
 {
     if (vfs::InGameMode())
     {
+        // 検証用の逃げ道: DX12E_USER_DATA_DIR があればそこをプレイヤーのデータ置き場にする（自動テストがユーザーの
+        // %LOCALAPPDATA%/<ゲーム名>/settings.bin を汚したり、前回の設定に左右されたりしないため）。
+        {
+            wchar_t ov[MAX_PATH] = {};
+            const DWORD n = GetEnvironmentVariableW(L"DX12E_USER_DATA_DIR", ov, MAX_PATH);
+            if (n > 0 && n < MAX_PATH) return std::filesystem::path(ov);
+        }
         vfs::BootConfig boot;
         std::string title;
         if (vfs::ReadBootConfig(boot)) title = boot.title;

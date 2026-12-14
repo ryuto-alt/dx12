@@ -55,7 +55,8 @@ void FillManifestChunk0(ManifestRows& o)
             P("name", "string", false, nullptr, nullptr, nullptr, nullptr, "エンティティ名(完全一致)。id の代わりに使える。Stop 後など id が変わる場面で安定。"),
         })});
     o.push_back({"build_game", M("プロジェクトをビルドして配布物(exe+暗号化 pak)を出力フォルダへ書く。★裏ジョブで始めて即応答する(エディタは固まらない)。"
-        "進捗は get_build_status、止めるのは cancel_build。保存していない編集は入らない(ディスクの内容が対象)。二重起動は started:false。wait:true は従来の同期。",
+        "進捗は get_build_status、止めるのは cancel_build。保存していない編集は入らない。二重起動は started:false。wait:true は同期。"
+        "アセットをクックする(シーン→UNOS・JSON→UNOB・モデル→.unomesh)。結果は get_build_status の cookResults / cookSummary。未登録 JSON はエラー(assets/build_exclude.txt で除外)。",
         "build game ゲームビルド",
         "project", "", "", McpEffect::Guarded, "any", 10000, false, false,
         "none", "dx12_build_game", {
@@ -1760,6 +1761,49 @@ void FillManifestChunk14(ManifestRows& o)
         })});
 }
 
+void FillManifestChunk15(ManifestRows& o)
+{
+    o.push_back({"unopak_inspect", M(".unopak を検査して {entryCount, blobCount, 種類別の件数と大きさ(kinds)、dedupSavedBytes / dedupRatio、compressionRatio、integrityOk(全 blob と TOC の認証)、jsonTextEntries(中身が JSON の文字列のエントリ数。配布では 0 であるべき)} を返す。読み取りだけ。",
+        "unopak pak inspect 検査 パック 配布 整合性 重複除去 圧縮 integrity verify",
+        "project", "", "", McpEffect::Read, "any", 30000, true, false,
+        "none", "dx12_unopak_inspect", {
+            P("path", "string", true, nullptr, nullptr, nullptr, nullptr, "game.unopak のパス、またはビルド出力フォルダ(その中の game.unopak を見る)。"),
+            P("exe", "string", false, nullptr, nullptr, nullptr, nullptr, "ゲームの exe(ゲームごとの秘密が埋まっている)。省略で pak と同じフォルダの *.exe。"),
+            P("sniff", "bool", false, nullptr, nullptr, nullptr, "true", "全エントリを復号して種類別(scene/mesh/texture/datadoc/audio/shader/jsonText/other)に集計する。"),
+            P("verify", "bool", false, nullptr, nullptr, nullptr, "true", "全 blob と TOC の認証を確かめる。"),
+        })});
+    o.push_back({"build_verify_output", M("ビルド出力フォルダを検査して {ok, issues[{severity, code, path, message}], files[], secretMatchesPak, pakVerified, ...} を返す。想定外のファイル(.bat・許可リスト外の DLL・settings.json・旧形式の game.pak)、exe / game.unopak / D3D12 / licenses の有無、exe の秘密で pak が開けるかを確かめる。読み取りだけ。",
+        "build verify output 配布 検査 ビルド出力 unexpected files dll exe pak secret licenses",
+        "project", "", "", McpEffect::Read, "any", 30000, true, false,
+        "none", "dx12_build_verify_output", {
+            P("dir", "string", true, nullptr, nullptr, nullptr, nullptr, "ビルド出力フォルダ(build_game / get_build_status の outputDir)。"),
+            P("verifyBlobs", "bool", false, nullptr, nullptr, nullptr, "true", "pak の全 blob を認証する。false なら TOC まで。"),
+        })});
+    o.push_back({"loading_screen_get", M("assets/loading.json を読んで検証した結果 {exists, valid, errors, warnings, style, config} を返す。無ければ既定(gauge)。",
+        "loading screen get ロード画面 設定 loading.json style gauge keyart minimal custom",
+        "project", "", "", McpEffect::Read, "any", 10000, true, false,
+        "none", "dx12_loading_screen_get", {
+        })});
+    o.push_back({"loading_screen_set", M("assets/loading.json を検証して書く({saved, errors, warnings, config})。範囲外の値は丸めて warnings に出し、致命的な誤りは書かずに errors で返す。validateOnly:true で検証だけ。",
+        "loading screen set ロード画面 設定 保存 loading.json 検証 validate",
+        "project", "", "", McpEffect::WriteFile, "any", 10000, false, false,
+        "none", "dx12_loading_screen_set", {
+            P("config", "any", true, nullptr, nullptr, nullptr, nullptr, "assets/loading.json の中身(style / images / accent / caption / tips / closeTransition ...)。"),
+            P("validateOnly", "bool", false, nullptr, nullptr, nullptr, "false", "true で検証だけ(保存しない)。"),
+        })});
+    o.push_back({"loading_screen_preview", M("窓を出さずにロード画面を疑似ロードで描いて、画像(PNG のパス)と描画間隔の統計 {images[{path, tMs, progress}], dir, renderIntervals{p50Ms, p99Ms, maxMs, passesA1}} を返す。画像は一時フォルダに出る。保存はしない。",
+        "loading screen preview ロード画面 プレビュー 画像 png 描画間隔 スタイル",
+        "project", "", "", McpEffect::Read, "any", 60000, true, false,
+        "none", "dx12_loading_screen_preview", {
+            P("style", "enum", false, "gauge|keyart|minimal|custom", nullptr, nullptr, nullptr, "loading.json の style を一時的に上書きして描く。"),
+            P("durationMs", "int", false, nullptr, "200", "20000", "3000", "疑似ロードの長さ ms。"),
+            P("intervalMs", "int", false, nullptr, "0", "200", "16", "描画の間隔 ms(0 = 待たずに描く)。"),
+            P("width", "int", false, nullptr, "320", "3840", "1280", "画像の幅。"),
+            P("height", "int", false, nullptr, "180", "2160", "720", "画像の高さ。"),
+            P("config", "any", false, nullptr, nullptr, nullptr, nullptr, "保存せずにこの設定で描く(loading.json と同じ形)。"),
+        })});
+}
+
 void FillGeneratedManifestRows(ManifestRows& o)
 {
     FillManifestChunk0(o);
@@ -1777,6 +1821,7 @@ void FillGeneratedManifestRows(ManifestRows& o)
     FillManifestChunk12(o);
     FillManifestChunk13(o);
     FillManifestChunk14(o);
+    FillManifestChunk15(o);
     // ==== lane-A begin ====
     o.push_back({"get_device_caps", M("デバイスの機能(caps)を返す: 最高シェーダモデル(0x69=SM6.9)・Enhanced Barriers・GPU Upload Heap・ルートシグネチャ最大版・DXR/SER/OMM・Fence Barriers・メッシュシェーダ・VRS など。起動時に 1 回だけ判定した値(読み取り専用)。",
         "get device caps デバイス機能 agility SM6.9 enhanced barriers",

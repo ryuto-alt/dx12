@@ -75,7 +75,23 @@ public:
     // 全件即時解放。GPU が完全に止まっている(WaitIdle済み)前提で呼ぶこと。
     static void FlushAll();
 
+    // このスレッドの Defer を「即時解放」に切り替える(スレッド単位・入れ子可)。
+    // 別の GraphicsDevice をワーカースレッドで使う処理(ModelCookSession: ビルド中のモデルのクック)用。
+    // その解放要求がメインの static キューへ積まれると、メインのフェンスで刻印され、ワーカーのデバイスが
+    // 消えた後でメインスレッドが解放してクラッシュする。使い終わるまで GPU を待つ責任は呼び出し側にある。
+    class ScopedImmediate
+    {
+    public:
+        ScopedImmediate();
+        ~ScopedImmediate();
+        ScopedImmediate(const ScopedImmediate&) = delete;
+        ScopedImmediate& operator=(const ScopedImmediate&) = delete;
+    };
+
 private:
+    static bool ThreadImmediate();
+    friend class ScopedImmediate;
+
     struct Entry
     {
         Microsoft::WRL::ComPtr<ID3D12Resource> res;

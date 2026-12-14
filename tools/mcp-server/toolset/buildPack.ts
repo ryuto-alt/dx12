@@ -8,6 +8,12 @@ import { unknownKeyIssues, bodyFromIssues } from "../validate.ts";
 import { envelope } from "../errors.ts";
 import { BUILD_PACK_DEFS, BUILD_PACK_TOOLS } from "../buildPackTools.ts";
 
+// docs/MCP.md との突き合わせ(schemaDrift.test.ts [docs])は server.registerTool を持つファイルの "dx12_…" リテラルを見る。
+// 登録は BUILD_PACK_TOOLS のループなので、名前をここにも明示しておく。
+export const BUILD_PACK_REGISTERED_NAMES = [
+  "dx12_unopak_inspect", "dx12_build_verify_output", "dx12_loading_screen_get", "dx12_loading_screen_set", "dx12_loading_screen_preview",
+] as const;
+
 if (ENHANCED && SURFACE !== "legacy") {
   for (const name of BUILD_PACK_TOOLS) {
     const def = BUILD_PACK_DEFS[name];
