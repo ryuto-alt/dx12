@@ -15,11 +15,6 @@ namespace dx12e
 class InputSystem;
 class Camera;
 
-// キー / パッドのボタン名（PlaySession とプレイ記録 core/playlog が同じ語彙を使う）。
-std::string PlayKeyName(int vk);
-// パッドのボタン表。i = 0.. で呼び、終わりで nullptr。bit は XINPUT のビット。
-const char* PlayPadBitName(size_t i, u32& bit);
-
 // Play 1 回ぶんの記録。
 //
 // 目的は「AI が Play を押し、人間が遊び、AI が後からその 1 回を読む」こと。

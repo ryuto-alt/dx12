@@ -3,15 +3,13 @@
 #include "core/AtomicFile.h"
 #include "core/AtomicFileJson.h"
 #include "core/Logger.h"
-#include "core/PlaySession.h"
 #include "core/SafeRemove.h"
 #include "core/loading/SceneLoadPipeline.h"
 #include "core/mcp/McpImageEncode.h"
+#include "core/playlog/PlaylogKeyNames.h"
 #include "core/playlog/PlaylogLogic.h"
 #include "core/playlog/PlaylogSig.h"
 #include "engine/core/EventBus.h"
-#include "input/InputSystem.h"
-#include "renderer/Camera.h"
 
 #include <nlohmann/json.hpp>
 
@@ -414,7 +412,8 @@ void WriterMain(PlayRecorder::Impl* im, fs::path sessionDir)
     std::error_code ec;
     fs::create_directories(sessionDir / "shots", ec);
     fs::create_directories(sessionDir / "snapshots", ec);
-    for (int i = 0; i < 3; ++i) fp[i] = _wfopen((sessionDir / kFileNames[i]).c_str(), L"ab");
+    for (int i = 0; i < 3; ++i)
+        if (_wfopen_s(&fp[i], (sessionDir / kFileNames[i]).c_str(), L"ab") != 0) fp[i] = nullptr;
 
     auto putLine = [&](int file, const std::string& text, bool priority)
     {
@@ -678,8 +677,9 @@ void PlayRecorder::End(const char* reason)
     }
 }
 
-void PlayRecorder::Update(const InputSystem& input, const Camera* cam, float fps, bool gameDevMode)
+void PlayRecorder::Update(const FrameInput& in)
 {
+    const float fps = in.fps;
     if (!m_active.load(std::memory_order_relaxed)) return;
     const auto tA = Clock::now();
     Impl& im = *m_impl;
@@ -689,37 +689,30 @@ void PlayRecorder::Update(const InputSystem& input, const Camera* cam, float fps
     // ---- 入力のエッジ ----
     for (int vk = 0; vk < 256; ++vk)
     {
-        const bool down = input.IsKeyDown(vk);
+        const bool down = in.keys[vk];
         if (down == im.prevKeys[vk]) continue;
         im.prevKeys[vk] = down;
         // F8（しおり）はここで拾う: ゲームランタイムはこの口で note 無しのしおり。エディタは D3 が打つ。
-        if (vk == VK_F8 && down && gameDevMode) { AddBookmark("", "human"); continue; }
-        im.Emit("input", "info", "", {{"key", PlayKeyName(vk)}, {"down", down}}, {}, false);
+        if (vk == VK_F8 && down && in.gameDevMode) { AddBookmark("", "human"); continue; }
+        im.Emit("input", "info", "", {{"key", KeyName(vk)}, {"down", down}}, {}, false);
     }
-    if (input.IsPadConnected(0))
+    if (in.padConnected)
     {
-        uint32_t pad = 0;
-        for (size_t i = 0;; ++i)
-        {
-            u32 bit = 0;
-            const char* nm = PlayPadBitName(i, bit);
-            if (!nm) break;
-            if (input.IsPadButtonDown(0, static_cast<int>(bit))) pad |= bit;
-        }
+        const uint32_t pad = in.padBits;
         const uint32_t diff = pad ^ im.prevPad;
         if (diff)
         {
             for (size_t i = 0;; ++i)
             {
-                u32 bit = 0;
-                const char* nm = PlayPadBitName(i, bit);
+                uint32_t bit = 0;
+                const char* nm = PadBitName(i, bit);
                 if (!nm) break;
                 if (diff & bit) im.Emit("input", "info", "", {{"pad", nm}, {"down", (pad & bit) != 0}}, {}, false);
             }
             im.prevPad = pad;
         }
     }
-    im.mouseAccum += std::fabs(static_cast<double>(input.GetMouseDeltaX())) + std::fabs(static_cast<double>(input.GetMouseDeltaY()));
+    im.mouseAccum += std::fabs(static_cast<double>(in.mouseDx)) + std::fabs(static_cast<double>(in.mouseDy));
 
     // ---- 10Hz: サンプル・ログ・動かない検知 ----
     if (t >= im.nextSampleT)
@@ -727,20 +720,19 @@ void PlayRecorder::Update(const InputSystem& input, const Camera* cam, float fps
         im.nextSampleT = t + 0.1;
         json s = {{"t", Round2(t)}, {"f", im.frame}, {"fps", Round2(static_cast<double>(fps))}, {"mouse", Round2(im.mouseAccum)}};
         im.mouseAccum = 0;
-        if (cam)
+        if (in.hasCam)
         {
-            const auto p = cam->GetPosition();
-            s["cam"] = json::array({Round2(static_cast<double>(p.x)), Round2(static_cast<double>(p.y)), Round2(static_cast<double>(p.z))});
-            s["yaw"] = Round2(static_cast<double>(cam->GetYaw()));
-            s["pitch"] = Round2(static_cast<double>(cam->GetPitch()));
+            s["cam"] = json::array({Round2(static_cast<double>(in.camPos[0])), Round2(static_cast<double>(in.camPos[1])), Round2(static_cast<double>(in.camPos[2]))});
+            s["yaw"] = Round2(static_cast<double>(in.camYaw));
+            s["pitch"] = Round2(static_cast<double>(in.camPitch));
         }
         float pp[3] = {};
         const bool havePlayer = im.probe.player && im.probe.player(pp);
         if (havePlayer) s["player"] = json::array({Round2(static_cast<double>(pp[0])), Round2(static_cast<double>(pp[1])), Round2(static_cast<double>(pp[2]))});
         im.Line(kLineSamples, FormatJsonLine(s), false, false);
 
-        const bool moveInput = input.IsKeyDown('W') || input.IsKeyDown('A') || input.IsKeyDown('S') || input.IsKeyDown('D')
-                            || input.IsKeyDown(VK_UP) || input.IsKeyDown(VK_DOWN) || input.IsKeyDown(VK_LEFT) || input.IsKeyDown(VK_RIGHT);
+        const bool moveInput = in.keys['W'] || in.keys['A'] || in.keys['S'] || in.keys['D']
+                            || in.keys[VK_UP] || in.keys[VK_DOWN] || in.keys[VK_LEFT] || in.keys[VK_RIGHT];
         if (!moveInput || !havePlayer) im.stuckSince = -1;
         else if (im.stuckSince < 0) { im.stuckSince = t; std::copy(pp, pp + 3, im.stuckRef); }
         else
@@ -868,7 +860,7 @@ void PlayRecorder::NotifyCrash(const std::string& reportPath)
                              {{"report", reportPath}});
     {
         std::unique_lock<std::mutex> lk(im.qm, std::try_to_lock);
-        for (int i = 0; i < 50 && !lk.owns_lock(); ++i) { Sleep(2); lk.try_lock(); }
+        for (int i = 0; i < 50 && !lk.owns_lock(); ++i) { Sleep(2); (void)lk.try_lock(); }
         if (!lk.owns_lock()) return;
         im.idle = false;
         im.q.push_back(std::move(j));

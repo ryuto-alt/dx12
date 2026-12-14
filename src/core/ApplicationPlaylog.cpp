@@ -14,6 +14,7 @@
 #include "core/PathResolver.h"
 #include "core/mcp/McpImageEncode.h"
 #include "core/playlog/PlayRecorder.h"
+#include "core/playlog/PlaylogKeyNames.h"
 #include "scene/SceneSerializer.h"
 
 #include <algorithm>
@@ -292,7 +293,31 @@ void AppAccess::PlaylogUpdate(Application& a)
 {
     auto& rec = playlog::Recorder();
     if (!rec.IsRecording() || !a.m_inputSystem) return;
-    rec.Update(*a.m_inputSystem, a.m_camera.get(), a.m_gameClock.GetFPS(), a.m_isGameMode);
+    const InputSystem& input = *a.m_inputSystem;
+    static playlog::FrameInput in;   // 毎フレーム作り直さない（256 本の bool を上書きするだけ）
+    for (int vk = 0; vk < 256; ++vk) in.keys[vk] = input.IsKeyDown(vk);
+    in.padConnected = input.IsPadConnected(0);
+    in.padBits = 0;
+    if (in.padConnected)
+        for (size_t i = 0;; ++i)
+        {
+            uint32_t bit = 0;
+            if (!playlog::PadBitName(i, bit)) break;
+            if (input.IsPadButtonDown(0, static_cast<int>(bit))) in.padBits |= bit;
+        }
+    in.mouseDx = input.GetMouseDeltaX();
+    in.mouseDy = input.GetMouseDeltaY();
+    in.hasCam = a.m_camera != nullptr;
+    if (a.m_camera)
+    {
+        const auto p = a.m_camera->GetPosition();
+        in.camPos[0] = p.x; in.camPos[1] = p.y; in.camPos[2] = p.z;
+        in.camYaw = a.m_camera->GetYaw();
+        in.camPitch = a.m_camera->GetPitch();
+    }
+    in.fps = a.m_gameClock.GetFPS();
+    in.gameDevMode = a.m_isGameMode;
+    rec.Update(in);
 }
 
 void AppAccess::PlaylogFrameEnd(Application& a, double frameMs)

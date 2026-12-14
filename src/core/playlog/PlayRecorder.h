@@ -69,6 +69,20 @@ struct BeginInfo
     std::string gpu, cpu, os;
 };
 
+// 毎フレームの入力・カメラ・fps（InputSystem / Camera に依存しないよう、Application が詰めて渡す）。
+struct FrameInput
+{
+    bool     keys[256] = {};          // VK ごとの押下
+    bool     padConnected = false;
+    uint32_t padBits = 0;             // XINPUT のボタンビット（パッド 0）
+    float    mouseDx = 0, mouseDy = 0;
+    bool     hasCam = false;
+    float    camPos[3] = {};
+    float    camYaw = 0, camPitch = 0;
+    float    fps = 0;
+    bool     gameDevMode = false;     // true のときだけ F8 = しおり（エディタは D3 が打つ）
+};
+
 struct ShotRequest
 {
     double      t = 0;                  // 記録開始からの秒
@@ -105,7 +119,7 @@ public:
     void SetProbe(WorldProbe probe);
 
     // ---- 毎フレーム（シミュレーションが走っているフレームだけ。Application::Update の末尾）----
-    void Update(const InputSystem& input, const Camera* cam, float fps, bool gameDevMode);
+    void Update(const FrameInput& in);
     // フレームの最後（Present の後）。frameMs = フレーム間隔。ヒッチなら detail を呼んで内訳 {cpuScopeMs, gpuPassMs} を作る。
     void OnFrameEnd(double frameMs, const std::function<void(nlohmann::json&)>& detail);
     // events バスの emit（EventBus のタップから。1 秒 20 件まで）。
