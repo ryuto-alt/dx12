@@ -212,6 +212,26 @@ try {
   await c.call("imgui_key", { key: "F9" });
   check(!!(await waitRunning(5000)), "F9 で続行");
   await c.call("stop", {}, 30000);
+
+  // --- プレイ記録（D1）との統合: 止まった / 再開が k:pause / k:resume の組で残り、停止ぶんがヒッチにならない ---
+  await sleep(1500);   // 記録の書き出しスレッドが閉じるのを待つ
+  {
+    const logsDir = path.join(project, ".uno", "playlogs");
+    const events = [];
+    try {
+      for (const id of fs.readdirSync(logsDir)) {
+        const f = path.join(logsDir, id, "events.ndjson");
+        if (fs.existsSync(f)) for (const l of fs.readFileSync(f, "utf8").split("\n").filter(Boolean)) { try { events.push(JSON.parse(l)); } catch { /* 途中行 */ } }
+      }
+    } catch { /* 記録が無ければ下の check が落ちる */ }
+    const pauses = events.filter((e) => e.k === "pause" && e.d?.reason === "lua_break");
+    const resumes = events.filter((e) => e.k === "resume" && e.d?.reason === "lua_break");
+    check(pauses.length >= 2 && pauses.length === resumes.length, `Lua デバッガの停止 / 再開が pause / resume の組で記録される（pause ${pauses.length} / resume ${resumes.length}）`);
+    const longStops = resumes.filter((e) => (e.d.stoppedMs ?? 0) >= 500);
+    check(longStops.length >= 1, `0.5 秒以上の停止が stoppedMs つきで残る（${longStops.length} 件）`);
+    const bad = events.filter((e) => e.k === "hitch" && longStops.some((r) => (e.d?.frameMs ?? 0) >= 0.5 * r.d.stoppedMs));
+    check(bad.length === 0, `停止ぶんの長いフレームがヒッチとして記録されていない（${bad.length} 件）`);
+  }
 } catch (e) {
   failures++;
   console.log(`FAIL 例外: ${e.stack || e}`);
