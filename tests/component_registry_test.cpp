@@ -40,23 +40,24 @@ struct DummyComp { int a = 0; std::string s; };
 struct DummyTransient { int x = 0; };
 
 bool DummyHas(const entt::registry& r, entt::entity e) { return r.all_of<DummyComp>(e); }
-void DummySave(const entt::registry& r, entt::entity e, json& out)
+void DummySave(const entt::registry& r, entt::entity e, Archive& out)
 {
     const auto& d = r.get<DummyComp>(e);
-    out = { {"a", d.a}, {"s", d.s} };
+    out.PutI32("a", d.a);
+    out.PutStr("s", d.s);
 }
-void DummyLoad(entt::registry& r, entt::entity e, const json& in)
+void DummyLoad(entt::registry& r, entt::entity e, Archive& in)
 {
     DummyComp d;
-    d.a = in.value("a", 0);
-    d.s = in.value("s", std::string());
+    in.GetI32("a", d.a);
+    in.GetStr("s", d.s);
     r.emplace_or_replace<DummyComp>(e, std::move(d));
 }
 void DummyRemove(entt::registry& r, entt::entity e) { r.remove<DummyComp>(e); }
 
 bool TransHas(const entt::registry& r, entt::entity e) { return r.all_of<DummyTransient>(e); }
-void TransSave(const entt::registry&, entt::entity, json& out) { out = { {"x", 1} }; }
-void TransLoad(entt::registry& r, entt::entity e, const json&) { r.emplace_or_replace<DummyTransient>(e); }
+void TransSave(const entt::registry&, entt::entity, Archive& out) { out.PutI32("x", 1); }
+void TransLoad(entt::registry& r, entt::entity e, Archive&) { r.emplace_or_replace<DummyTransient>(e); }
 bool TransSkip(const entt::registry&, entt::entity) { return true; }
 
 entt::entity Add(Scene& s, const char* name, uint64_t guid)

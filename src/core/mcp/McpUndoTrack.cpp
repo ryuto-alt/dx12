@@ -5,6 +5,7 @@
 #include "core/mcp/McpUndoTrack.h"
 
 #include "scene/ComponentSerializerRegistry.h"
+#include "scene/JsonArchive.h"
 
 #include <nlohmann/json.hpp>
 #include <random>
@@ -120,7 +121,7 @@ public:
     void Capture(entt::registry& reg, entt::entity e, std::optional<nlohmann::json>& dst)
     {
         dst.reset();
-        if (m_cs.has(reg, e)) { nlohmann::json j; m_cs.save(reg, e, j); dst = std::move(j); }
+        if (m_cs.has(reg, e)) { nlohmann::json j; { JsonArchive ar(j); m_cs.save(reg, e, ar); } dst = std::move(j); }
     }
     void CaptureBefore(entt::registry& reg, entt::entity e) { Capture(reg, e, m_before); }
     void CaptureAfter(entt::registry& reg, entt::entity e) override { Capture(reg, e, m_after); }
@@ -134,7 +135,9 @@ public:
             else Logger::Warn("[Undo] {} の remove が無いので、追加の取り消しで残ります", m_cs.typeName);
             return;
         }
-        m_cs.load(reg, e, *v);
+        const nlohmann::json& cv = *v;
+        JsonArchive ar(cv);
+        m_cs.load(reg, e, ar);
     }
 private:
     const ComponentSerializer& m_cs;

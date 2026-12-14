@@ -11,6 +11,7 @@
 #include "core/mcp/McpSafety.h"   // M5: ファイルジャーナル（書く直前に JournalBackup）
 #include "core/AtomicFile.h"      // 原子的な保存（Lua / シェーダの書き出し）
 #include "scene/ScenePartition.h"   // 分割保存のシーン（セルファイルの扱い）
+#include "scene/JsonArchive.h"      // §6.1: info.serialize/deserialize は Archive 越し
 
 namespace dx12e { nlohmann::json McpSafetyInfoJson(); }   // ApplicationMcpManifest.cpp
 #include "core/mcp/FleetGuard.h"   // ping の pid / uptime / idle / VRAM
@@ -1044,9 +1045,12 @@ void Application::RegisterMcpEntityMethods()
                 // 部分更新(マージ): 現在値を書き出してから data を被せる。未指定フィールドが
                 // デフォルトへ戻らない(従来は data のみで再生成=丸ごと置換の罠だった)。
                 json cur = json::object();
-                RuntimeComponentRegistry::Get().ForEach([&](const RuntimeComponentInfo& info) {
-                    if (info.serialize) info.serialize(reg, e, cur);
-                });
+                {
+                    JsonArchive curAr(cur);   // §6.1: serialize は Archive 越し（MCP のワイヤ形式は JSON のまま）
+                    RuntimeComponentRegistry::Get().ForEach([&](const RuntimeComponentInfo& info) {
+                        if (info.serialize) info.serialize(reg, e, curAr);
+                    });
+                }
                 json merged = (cur.contains(comp) && cur[comp].is_object()) ? cur[comp] : json::object();
                 // ★rigidBody を【新しく作る】ときだけ、新規作成の既定（摩擦 0.6 / 反発 0.1 / CCD ON）を下敷きにする
                 //   （既存の rigidBody の部分更新と、シーン JSON の読み込みは従来どおり。gi.mode と同じ「新規だけ」の方針）。
@@ -1063,8 +1067,10 @@ void Application::RegisterMcpEntityMethods()
                         "dx12_describe_components で settable な jsonKey を確かめる。メッシュの見た目は set_pbr / set_color / set_texture、Lua は set_lua_property");
                 json ej;
                 ej[comp] = merged;        // deserialize は ej.contains(jsonKey) を見る形
+                const json& cej = ej;
+                JsonArchive ejAr(cej);
                 RuntimeComponentRegistry::Get().ForEach([&](const RuntimeComponentInfo& info) {
-                    if (info.deserialize) info.deserialize(reg, e, ej);
+                    if (info.deserialize) info.deserialize(reg, e, ejAr);
                 });
             }
             resp["ok"] = true;

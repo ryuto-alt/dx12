@@ -30,6 +30,8 @@
 #include "scene/InstanceGroupIO.h"   // インスタンス群のサイドカー
 #include "resource/AssetPrefetch.h"  // 配布ゲームの開始シーン: モデルの先読み
 #include "scene/MissingModel.h"      //モデルが読めなかったエンティティの描画データを保持して書き戻す
+#include "scene/JsonArchive.h"       // §6.1: シリアライザの入出力は Archive 越し
+#include "scene/BinaryArchive.h"
 
 #pragma warning(push)
 #pragma warning(disable: 4189 4456 4458 4267 4996)
@@ -227,6 +229,68 @@ static bool JsonToMetaField(entt::meta_any& obj, const entt::meta_data& data, co
     return false;
 }
 
+// ---- Archive 版（JsonArchive / BinaryArchive 共通）。JSON 版と同じ型変換・同じ数値表現 ----
+// meta_any の値 → Archive。未対応型は false。
+static bool MetaFieldToArchive(Archive& ar, const char* name, const entt::meta_any& v)
+{
+    const auto t = v.type();
+    if (t == entt::resolve<f32>())         { ar.PutF32(name, v.cast<f32>()); return true; }
+    if (t == entt::resolve<i32>())         { ar.PutI32(name, v.cast<i32>()); return true; }
+    if (t == entt::resolve<u32>())         { ar.PutU32(name, v.cast<u32>()); return true; }
+    if (t == entt::resolve<bool>())        { ar.PutBool(name, v.cast<bool>()); return true; }
+    if (t == entt::resolve<std::string>()) { ar.PutStr(name, v.cast<std::string>()); return true; }
+    if (t == entt::resolve<XMFLOAT3>())
+    {
+        const auto f = v.cast<XMFLOAT3>();
+        const float a[3] = { f.x, f.y, f.z };
+        ar.PutF32s(name, a, 3);
+        return true;
+    }
+    if (t == entt::resolve<XMFLOAT2>())
+    {
+        const auto f = v.cast<XMFLOAT2>();
+        const float a[2] = { f.x, f.y };
+        ar.PutF32s(name, a, 2);
+        return true;
+    }
+    if (t == entt::resolve<XMFLOAT4>())
+    {
+        const auto f = v.cast<XMFLOAT4>();
+        const float a[4] = { f.x, f.y, f.z, f.w };
+        ar.PutF32s(name, a, 4);
+        return true;
+    }
+    if (t.is_enum())
+    {
+        entt::meta_any c = v;
+        if (c.allow_cast<int>()) { ar.PutI32(name, c.cast<int>()); return true; }
+    }
+    return false;
+}
+
+// Archive → meta フィールド。キーが無い / 型不一致は false（フィールド単位でスキップ）。
+static bool ArchiveToMetaField(Archive& ar, entt::meta_any& obj, const entt::meta_data& data, const char* name)
+{
+    const auto t = data.type();
+    if (t == entt::resolve<f32>())         { f32 x;  return ar.GetF32(name, x) && data.set(obj, x); }
+    if (t == entt::resolve<i32>())         { i32 x;  return ar.GetI32(name, x) && data.set(obj, x); }
+    if (t == entt::resolve<u32>())         { u32 x;  return ar.GetU32(name, x) && data.set(obj, x); }
+    if (t == entt::resolve<bool>())        { bool x; return ar.GetBool(name, x) && data.set(obj, x); }
+    if (t == entt::resolve<std::string>()) { std::string x; return ar.GetStr(name, x) && data.set(obj, x); }
+    if (t == entt::resolve<XMFLOAT3>())    { float a[3]; return ar.GetF32s(name, a, 3) && data.set(obj, XMFLOAT3{a[0], a[1], a[2]}); }
+    if (t == entt::resolve<XMFLOAT2>())    { float a[2]; return ar.GetF32s(name, a, 2) && data.set(obj, XMFLOAT2{a[0], a[1]}); }
+    if (t == entt::resolve<XMFLOAT4>())    { float a[4]; return ar.GetF32s(name, a, 4) && data.set(obj, XMFLOAT4{a[0], a[1], a[2], a[3]}); }
+    if (t.is_enum())
+    {
+        i32 x;
+        if (!ar.GetI32(name, x)) return false;
+        entt::meta_any v{x};
+        if (!v.allow_cast(t)) return false;
+        return data.set(obj, v);
+    }
+    return false;
+}
+
 // T の RuntimeComponentInfo を反射から生成する。
 // replaceExisting: true = emplace_or_replace / false = 既に持っていたら何もしない
 // （ライト/カメラは従来 emplace-if-absent だったので false、それ以外は true で挙動を維持）。
@@ -269,41 +333,35 @@ static RuntimeComponentInfo MakeReflectedInfo(const char* typeName, const char* 
     info.typeName = typeName;
     info.source   = ComponentSource::Core;
 
-    info.serialize = [key](const entt::registry& reg, entt::entity e, json& ej)
+    info.serialize = [key](const entt::registry& reg, entt::entity e, Archive& ej)
     {
         if (!reg.all_of<T>(e)) return;
         T comp = reg.get<T>(e);   // 値コピー（const 越しの meta get を避ける）
         entt::meta_any handle = entt::forward_as_meta(comp);
-        json out = json::object();
+        ObjectScope out(ej, key.c_str());
         for (auto&& [id, data] : entt::resolve<T>().data())
         {
             (void)id;
             const char* name = data.name();
             if (!name) continue;
-            json jv = MetaFieldToJson(data.get(handle));
-            if (jv.is_null())
-            {
+            if (!MetaFieldToArchive(ej, name, data.get(handle)))
                 Logger::Warn("MetaSerialize: 未対応のフィールド型です（{}.{}）", key, name);
-                continue;
-            }
-            out[name] = std::move(jv);
         }
-        ej[key] = std::move(out);
     };
 
-    info.deserialize = [key, replaceExisting](entt::registry& reg, entt::entity e, const json& ej)
+    info.deserialize = [key, replaceExisting](entt::registry& reg, entt::entity e, Archive& ej)
     {
-        if (!ej.contains(key) || !ej[key].is_object()) return;
-        const json& cj = ej[key];
+        ObjectScope cj(ej, key.c_str());
+        if (!cj) return;
 
-        T comp{};   // 既定値から開始し、JSON に存在するフィールドだけ上書き（後方互換）
+        T comp{};   // 既定値から開始し、保存データに存在するフィールドだけ上書き（後方互換）
         entt::meta_any handle = entt::forward_as_meta(comp);
         for (auto&& [id, data] : entt::resolve<T>().data())
         {
             (void)id;
             const char* name = data.name();
-            if (!name || !cj.contains(name)) continue;
-            if (!JsonToMetaField(handle, data, cj[name]))
+            if (!name || !ej.Has(name)) continue;
+            if (!ArchiveToMetaField(ej, handle, data, name))
                 Logger::Warn("MetaDeserialize: フィールドをスキップしました（{}.{}）", key, name);
         }
 
@@ -377,7 +435,7 @@ static void RegisterCoreComponentSerializers()
     {
         auto info = MakeReflectedInfo<FoliageLayer>("FoliageLayer", "foliageLayer", true);
         auto generic = info.serialize;
-        info.serialize = [generic](const entt::registry& reg, entt::entity e, json& ej)
+        info.serialize = [generic](const entt::registry& reg, entt::entity e, Archive& ej)
         {
             if (!reg.all_of<FoliageLayer>(e)) return;
             FoliageLayer& l = const_cast<entt::registry&>(reg).get<FoliageLayer>(e);
@@ -400,12 +458,12 @@ static void RegisterCoreComponentSerializers()
         RuntimeComponentInfo info;
         info.typeName = "InstanceGroup";
         info.source   = ComponentSource::Core;
-        info.serialize = [](const entt::registry& reg, entt::entity e, json& ej)
+        info.serialize = [](const entt::registry& reg, entt::entity e, Archive& ej)
         {
             const auto* g = reg.try_get<InstanceGroup>(e);
             if (!g) return;
-            json out = json::object();
-            out["count"] = g->_set ? g->_set->Count() : 0u;
+            ObjectScope out(ej, "instanceGroup");
+            ej.PutU64("count", static_cast<u64>(g->_set ? g->_set->Count() : 0u));
             if (g->_set)
             {
                 if (auto* col = instgroup::CurrentCollector())
@@ -416,27 +474,30 @@ static void RegisterCoreComponentSerializers()
                 else
                 {
                     instgroup::StoreRegister(g->_set);
-                    out["mem"] = g->_set->id;
+                    ej.PutU64("mem", static_cast<u64>(g->_set->id));
                 }
             }
-            ej["instanceGroup"] = std::move(out);
         };
-        info.deserialize = [](entt::registry& reg, entt::entity e, const json& ej)
+        info.deserialize = [](entt::registry& reg, entt::entity e, Archive& ej)
         {
-            if (!ej.contains("instanceGroup") || !ej["instanceGroup"].is_object()) return;
-            const json& cj = ej["instanceGroup"];
+            if (!ej.Has("instanceGroup")) return;
+            std::string entGuid, entName = "?";
+            ej.GetStr("guid", entGuid);
+            ej.GetStr("name", entName);
+            ObjectScope cj(ej, "instanceGroup");
+            if (!cj) return;
             instgroup::InstanceSetPtr set;
-            if (cj.contains("mem") && cj["mem"].is_number_unsigned())
-                set = instgroup::StoreFind(cj["mem"].get<u64>());
+            u64 memId = 0;
+            if (ej.GetU64("mem", memId))
+                set = instgroup::StoreFind(memId);
             if (!set)
             {
                 const std::string& scenePath = instgroup::CurrentLoadScenePath();
                 // .prefab は guid を落として保存するので、サイドカー名は "sidecar" に残す（SavePrefab が書く）。
                 std::string key;
-                if (cj.contains("sidecar") && cj["sidecar"].is_string()) key = cj["sidecar"].get<std::string>();
-                else
+                if (!ej.GetStr("sidecar", key))
                 {
-                    const uint64_t g = (ej.contains("guid") && ej["guid"].is_string()) ? ParseEntityGuidHex(ej["guid"].get<std::string>()) : 0ull;
+                    const uint64_t g = ParseEntityGuidHex(entGuid);
                     if (g != 0) key = FormatEntityGuidHex(g);
                 }
                 if (!scenePath.empty() && !key.empty() && key.find_first_of("/\\.:") == std::string::npos)
@@ -444,9 +505,10 @@ static void RegisterCoreComponentSerializers()
             }
             if (!set)
             {
-                const u64 want = cj.value("count", 0ull);
+                u64 want = 0;
+                ej.GetU64("count", want);
                 if (want > 0)
-                    Logger::Warn("インスタンス群のデータが見つかりません（{} 個の想定）: {}", want, ej.value("name", std::string("?")));
+                    Logger::Warn("インスタンス群のデータが見つかりません（{} 個の想定）: {}", want, entName);
                 set = instgroup::NewSet(std::vector<instgroup::InstanceTRS>{});
             }
             reg.emplace_or_replace<InstanceGroup>(e, InstanceGroup{ set });
@@ -462,7 +524,7 @@ static void RegisterCoreComponentSerializers()
     {
         auto info = MakeReflectedInfo<CameraComponent>("CameraComponent", "camera", false);
         auto generic = info.deserialize;
-        info.deserialize = [generic](entt::registry& reg, entt::entity e, const json& ej)
+        info.deserialize = [generic](entt::registry& reg, entt::entity e, Archive& ej)
         {
             const bool had = reg.all_of<CameraComponent>(e);
             generic(reg, e, ej);
@@ -483,22 +545,24 @@ static void RegisterCoreComponentSerializers()
     // ---- 独自フォーマット型（配列直値/型付きマップ）は手書きを維持 ----
 
     R.Register({ "Tag", ComponentSource::Core,
-        [](const entt::registry& reg, entt::entity entity, json& ej) {
+        [](const entt::registry& reg, entt::entity entity, Archive& ej) {
             if (reg.all_of<Tag>(entity)) {
                 const auto& t = reg.get<Tag>(entity);
                 if (!t.tags.empty()) {
-                    json arr = json::array();
-                    for (const auto& s : t.tags) arr.push_back(s);
-                    ej["tags"] = std::move(arr);
+                    ArrayScope arr(ej, "tags", t.tags.size());
+                    for (const auto& s : t.tags) ej.PutStr(nullptr, s);
                 }
             }
         },
-        [](entt::registry& reg, entt::entity e, const json& ej) {
-            if (ej.contains("tags") && ej["tags"].is_array()) {
+        [](entt::registry& reg, entt::entity e, Archive& ej) {
+            size_t n = 0;
+            if (ej.BeginArray("tags", n)) {
                 Tag t;
-                for (const auto& s : ej["tags"]) {
-                    if (s.is_string()) t.tags.push_back(s.get<std::string>());
+                for (size_t i = 0; i < n; ++i) {
+                    std::string s;
+                    if (ej.GetStrAt(i, s)) t.tags.push_back(std::move(s));
                 }
+                ej.EndArray();
                 if (!t.tags.empty())
                     reg.emplace_or_replace<Tag>(e, std::move(t));
             }
@@ -508,68 +572,80 @@ static void RegisterCoreComponentSerializers()
     // ★立っている（0 以外の）時だけキーを書く＝キーが無い旧シーンは従来どおり、フラグの無いシーンの JSON は 1 バイトも変わらない。
     //   editorHidden / editorLocked はエディタだけが見る（ゲームランタイムは読んでも描画に使わない）。
     R.Register({ "EditorFlags", ComponentSource::Core,
-        [](const entt::registry& reg, entt::entity entity, json& ej) {
-            if (reg.all_of<EditorHidden>(entity)) ej["editorHidden"] = true;
-            if (reg.all_of<EditorLocked>(entity)) ej["editorLocked"] = true;
-            if (reg.all_of<EditorFolder>(entity)) ej["editorFolder"] = true;
-            if (reg.all_of<PartitionRoot>(entity)) ej["partition"] = "root";   // 分割保存でも foo.json 側に置く印（§4.3）
+        [](const entt::registry& reg, entt::entity entity, Archive& ej) {
+            if (reg.all_of<EditorHidden>(entity)) ej.PutBool("editorHidden", true);
+            if (reg.all_of<EditorLocked>(entity)) ej.PutBool("editorLocked", true);
+            if (reg.all_of<EditorFolder>(entity)) ej.PutBool("editorFolder", true);
+            if (reg.all_of<PartitionRoot>(entity)) ej.PutStr("partition", "root");   // 分割保存でも foo.json 側に置く印（§4.3）
             if (const auto* t = reg.try_get<Transform>(entity); t && t->siblingOrder != 0)
-                ej["siblingOrder"] = t->siblingOrder;
+                ej.PutI32("siblingOrder", t->siblingOrder);
         },
-        [](entt::registry& reg, entt::entity e, const json& ej) {
-            auto flag = [&](const char* key) { return ej.contains(key) && ej[key].is_boolean() && ej[key].get<bool>(); };
+        [](entt::registry& reg, entt::entity e, Archive& ej) {
+            auto flag = [&](const char* key) { bool b = false; return ej.GetBool(key, b) && b; };
             if (flag("editorHidden")) reg.emplace_or_replace<EditorHidden>(e);
             if (flag("editorLocked")) reg.emplace_or_replace<EditorLocked>(e);
             if (flag("editorFolder")) reg.emplace_or_replace<EditorFolder>(e);
-            if (ej.contains("partition") && ej["partition"].is_string() && ej["partition"].get<std::string>() == "root")
+            std::string part;
+            if (ej.GetStr("partition", part) && part == "root")
                 reg.emplace_or_replace<PartitionRoot>(e);
-            if (ej.contains("siblingOrder") && ej["siblingOrder"].is_number_integer())
-                if (auto* t = reg.try_get<Transform>(e)) t->siblingOrder = ej["siblingOrder"].get<int>();
+            i32 so = 0;
+            if (ej.GetI32("siblingOrder", so))
+                if (auto* t = reg.try_get<Transform>(e)) t->siblingOrder = so;
         }, {}, {} });
 
     // ---- [I] エンティティの有効 / 無効（インスペクタの「有効」チェック。EntityDisabled）----
     // 無効の時だけ "disabled": true を書く（キーが無い旧シーンは従来どおり有効）。描画 / ライト / Lua / 物理から外れる（Play にも効く）。
     R.Register({ "EntityDisabled", ComponentSource::Core,
-        [](const entt::registry& reg, entt::entity entity, json& ej) {
-            if (reg.all_of<EntityDisabled>(entity)) ej["disabled"] = true;
+        [](const entt::registry& reg, entt::entity entity, Archive& ej) {
+            if (reg.all_of<EntityDisabled>(entity)) ej.PutBool("disabled", true);
         },
-        [](entt::registry& reg, entt::entity e, const json& ej) {
-            if (ej.contains("disabled") && ej["disabled"].is_boolean() && ej["disabled"].get<bool>())
+        [](entt::registry& reg, entt::entity e, Archive& ej) {
+            bool d = false;
+            if (ej.GetBool("disabled", d) && d)
                 reg.emplace_or_replace<EntityDisabled>(e);
         }, {}, {} });
 
     R.Register({ "DataComponent", ComponentSource::Core,
-        [](const entt::registry& reg, entt::entity entity, json& ej) {
+        [](const entt::registry& reg, entt::entity entity, Archive& ej) {
             if (reg.all_of<DataComponent>(entity)) {
                 const auto& dc = reg.get<DataComponent>(entity);
                 if (!dc.values.empty()) {
-                    json obj = json::object();
+                    ObjectScope obj(ej, "data");
                     for (const auto& [k, v] : dc.values) {
-                        json vj;
+                        ObjectScope vj(ej, k.c_str());
                         switch (v.type) {
-                        case DataValue::Type::Number: vj = {{"t", "number"}, {"v", v.num}}; break;
-                        case DataValue::Type::Bool:   vj = {{"t", "bool"},   {"v", v.b}};   break;
-                        case DataValue::Type::String: vj = {{"t", "string"}, {"v", v.str}}; break;
-                        case DataValue::Type::Vec3:   vj = {{"t", "vec3"},   {"v", SerializeFloat3(v.vec)}}; break;
+                        case DataValue::Type::Number: ej.PutStr("t", "number"); ej.PutF64("v", v.num); break;
+                        case DataValue::Type::Bool:   ej.PutStr("t", "bool");   ej.PutBool("v", v.b);   break;
+                        case DataValue::Type::String: ej.PutStr("t", "string"); ej.PutStr("v", v.str); break;
+                        case DataValue::Type::Vec3:
+                        {
+                            ej.PutStr("t", "vec3");
+                            const float a[3] = { v.vec.x, v.vec.y, v.vec.z };
+                            ej.PutF32s("v", a, 3);
+                            break;
                         }
-                        obj[k] = std::move(vj);
+                        }
                     }
-                    ej["data"] = std::move(obj);
                 }
             }
         },
-        [](entt::registry& reg, entt::entity e, const json& ej) {
-            if (ej.contains("data") && ej["data"].is_object()) {
+        [](entt::registry& reg, entt::entity e, Archive& ej) {
+            ObjectScope data(ej, "data");
+            if (data) {
                 DataComponent dc;
-                for (auto it = ej["data"].begin(); it != ej["data"].end(); ++it) {
-                    const json& vj = it.value();
+                std::vector<std::string> keys;
+                ej.Keys(keys);
+                for (const std::string& k : keys) {
+                    ObjectScope vj(ej, k.c_str());
+                    if (!vj) continue;
                     DataValue dv;
-                    const std::string t = vj.value("t", "number");
-                    if (t == "bool")        { dv.type = DataValue::Type::Bool;   dv.b   = vj.value("v", false); }
-                    else if (t == "string") { dv.type = DataValue::Type::String; dv.str = vj.value("v", std::string{}); }
-                    else if (t == "vec3")   { dv.type = DataValue::Type::Vec3;   if (vj.contains("v")) dv.vec = DeserializeFloat3(vj["v"]); }
-                    else                    { dv.type = DataValue::Type::Number; dv.num = vj.value("v", 0.0); }
-                    dc.values[it.key()] = std::move(dv);
+                    std::string t = "number";
+                    ej.GetStr("t", t);
+                    if (t == "bool")        { dv.type = DataValue::Type::Bool;   ej.GetBool("v", dv.b); }
+                    else if (t == "string") { dv.type = DataValue::Type::String; ej.GetStr("v", dv.str); }
+                    else if (t == "vec3")   { dv.type = DataValue::Type::Vec3;   float a[3]; if (ej.GetF32s("v", a, 3)) dv.vec = { a[0], a[1], a[2] }; }
+                    else                    { dv.type = DataValue::Type::Number; dv.num = 0.0; ej.GetF64("v", dv.num); }
+                    dc.values[k] = std::move(dv);
                 }
                 if (!dc.values.empty())
                     reg.emplace_or_replace<DataComponent>(e, std::move(dc));
@@ -618,6 +694,546 @@ void SceneSerializer::SetPreSerializeHook(PreSerializeHook fn, void* ctx)
     g_preSerializeCtx = ctx;
 }
 
+// ---- Archive 書き出しの小道具 ----
+static void PutVec3(Archive& ar, const char* key, const XMFLOAT3& v)
+{
+    const float a[3] = { v.x, v.y, v.z };
+    ar.PutF32s(key, a, 3);
+}
+
+// 単一エンティティを Archive へ書く（JsonArchive / BinaryArchive 共通。ej は「エンティティのオブジェクト」）。
+static void SerializeEntityAr(const entt::registry& reg, entt::entity entity,
+                              const std::string& assetsDir, Archive& ej)
+{
+    if (g_preSerializeHook) g_preSerializeHook(g_preSerializeCtx, reg);
+    // エンティティ参照の名前を guid から引き直す。★参照の正は guid で、名前は
+    // 人間と git diff のための派生値。ここで引き直すことで「guid は A を指すのに
+    // 名前は B」というドリフト状態が原理的に作れない。guid が 0（旧データ）か
+    // 指す先が消えているときだけ、元の名前をそのまま残す。
+    const auto refName = [&reg](uint64_t g, const std::string& fallback) -> std::string {
+        if (g == 0) return fallback;
+        const entt::entity t = FindEntityByGuid(reg, g);
+        if (t == entt::null) return fallback;
+        const auto* n = reg.try_get<NameTag>(t);
+        return n ? n->name : fallback;
+    };
+
+    RegisterCoreComponentSerializers();
+    const auto& tag       = reg.get<NameTag>(entity);
+    const auto& transform = reg.get<Transform>(entity);
+
+    {
+        ej.PutStr("name", tag.name);
+        {
+            ObjectScope t(ej, "transform");
+            PutVec3(ej, "position", transform.position);
+            PutVec3(ej, "rotation", transform.rotation);
+            PutVec3(ej, "scale",    transform.scale);
+        }
+
+        if (reg.all_of<MeshRenderer>(entity))
+        {
+            const auto& mr = reg.get<MeshRenderer>(entity);
+            // 地形メッシュ / スカルプトメッシュは CPU 生成で modelPath は内部マーカー
+            //（"__terrain__" / "__sculpt__"）。下の "terrain" / "sculpt" ブロックから作り直すので
+            // meshRenderer/primitive としては書かない（書くと復元時に Box になってしまう）。
+            // シェーダー/マテリアル割当は下でそのまま保存される。
+            const bool isGeneratedMesh = reg.all_of<Terrain>(entity) || reg.all_of<SculptMesh>(entity);
+            if (isGeneratedMesh)
+            {
+                // 何も書かない（"terrain" / "sculpt" ブロックが担当）
+            }
+            // プリミティブマーカー（"__primitive_box__" 等）は種別として保存
+            //
+            // ★種別しか書いていなかったので、球の半径と平面の一辺が保存されず、
+            //   読み込み側のハードコード（0.5 / 50）に化けていた。既定シーンの
+            //   Ground は SpawnPlane(..., 20.0f) なので、**開いて保存し直すだけで
+            //   20m→50m に広がる**（実測で再現）。box は scale が Transform に乗るので無事。
+            //   半径/一辺はメッシュに焼かれていて別途持っていないため AABB から復元する
+            //   （平面は 4 隅なので厳密、球は頂点分割ぶんだけ内側に出る可能性がある）。
+            else if (mr.modelPath.rfind("__primitive_", 0) == 0)
+            {
+                const Mesh* pmesh = (!mr.meshes.empty()) ? mr.meshes[0] : nullptr;
+                if (mr.modelPath == "__primitive_sphere__")
+                {
+                    ej.PutStr("primitive", "sphere");
+                    if (pmesh) ej.PutF32("primitiveSize", pmesh->GetAABBMax().x);          // 半径
+                }
+                else if (mr.modelPath == "__primitive_plane__")
+                {
+                    ej.PutStr("primitive", "plane");
+                    if (pmesh) ej.PutF32("primitiveSize", pmesh->GetAABBMax().x * 2.0f);   // 一辺
+                    // ★分割数も保存する。書かないと読み直したとき 4 頂点の板に戻り、
+                    //   水/海など「頂点を動かすシェーダー」を貼った平面が
+                    //   保存して開くだけで【波が消える】。
+                    //   一辺 n 分割の平面のインデックス数は n*n*6 なので、そこから戻す
+                    //   （primitiveSize を AABB から戻しているのと同じ流儀＝専用フィールドを増やさない）。
+                    if (pmesh)
+                    {
+                        const u32 idx = pmesh->GetIndexCountLod(0);
+                        const u32 sub = (idx >= 6)
+                            ? static_cast<u32>(std::llround(std::sqrt(static_cast<double>(idx) / 6.0)))
+                            : 1u;
+                        if (sub > 1) ej.PutU32("primitiveSubdiv", sub);
+                    }
+                }
+                else
+                {
+                    ej.PutStr("primitive", "box");
+                }
+            }
+            else
+            {
+                std::string relPath = MakeRelative(mr.modelPath, assetsDir);
+                if (!relPath.empty())
+                {
+                    ObjectScope m(ej, "meshRenderer");
+                    ej.PutStr("modelPath", relPath);
+                }
+                else
+                {
+                    ej.PutStr("primitive", "box");
+                }
+            }
+
+            // カスタムシェーダー割当（プリミティブ/モデル問わず。空なら既定 Forward）
+            if (!mr.shaderPath.empty())
+            {
+                ej.PutStr("shader", mr.shaderPath);
+                if (mr.shaderAlphaBlend)
+                    ej.PutBool("shaderAlphaBlend", true);
+                if (mr.effectValue != 0.0f)
+                    ej.PutF32("shaderEffectValue", mr.effectValue);
+                if (mr.shaderParams.x != 0.0f || mr.shaderParams.y != 0.0f
+                    || mr.shaderParams.z != 0.0f || mr.shaderParams.w != 0.0f)
+                {
+                    const float a[4] = { mr.shaderParams.x, mr.shaderParams.y, mr.shaderParams.z, mr.shaderParams.w };
+                    ej.PutF32s("shaderParams", a, 4);
+                }
+                // 名前付きパラメーターで使えるようになった旧 _pad(3 float)。
+                // 全部 0（＝従来のシェーダー）なら書かないので、既存シーンの差分は増えない。
+                if (mr.shaderParamsB.x != 0.0f || mr.shaderParamsB.y != 0.0f
+                    || mr.shaderParamsB.z != 0.0f)
+                {
+                    const float a[3] = { mr.shaderParamsB.x, mr.shaderParamsB.y, mr.shaderParamsB.z };
+                    ej.PutF32s("shaderParamsB", a, 3);
+                }
+            }
+
+            // マテリアルテクスチャ上書き（アセットブラウザからテクスチャをD&Dして割当、サブメッシュ単位）。
+            // Material 自体は同一モデルの全インスタンスで共有されるため、上書きは MeshRenderer 側に
+            // インスタンス単位で保持している(Application::EnsureMaterialOverrideSrv 参照)。
+            {
+                size_t maxLen = (std::max)({mr.overrideAlbedoTexture.size(),
+                                             mr.overrideNormalTexture.size(),
+                                             mr.overrideMetalRoughnessTexture.size(),
+                                             mr.overrideEmissiveTexture.size()});
+                bool anyOverride = false;
+                for (size_t i = 0; i < maxLen && !anyOverride; ++i)
+                {
+                    const u32 si = static_cast<u32>(i);
+                    anyOverride = !MeshRenderer::SafeGetOverride(mr.overrideAlbedoTexture, si).empty()
+                               || !MeshRenderer::SafeGetOverride(mr.overrideNormalTexture, si).empty()
+                               || !MeshRenderer::SafeGetOverride(mr.overrideMetalRoughnessTexture, si).empty()
+                               || !MeshRenderer::SafeGetOverride(mr.overrideEmissiveTexture, si).empty();
+                }
+                if (anyOverride)
+                {
+                    ArrayScope arr(ej, "materialTextureOverrides", maxLen);
+                    for (size_t i = 0; i < maxLen; ++i)
+                    {
+                        ObjectScope entry(ej, nullptr);
+                        const std::string& a = MeshRenderer::SafeGetOverride(mr.overrideAlbedoTexture, static_cast<u32>(i));
+                        const std::string& n = MeshRenderer::SafeGetOverride(mr.overrideNormalTexture, static_cast<u32>(i));
+                        const std::string& m = MeshRenderer::SafeGetOverride(mr.overrideMetalRoughnessTexture, static_cast<u32>(i));
+                        const std::string& em = MeshRenderer::SafeGetOverride(mr.overrideEmissiveTexture, static_cast<u32>(i));
+                        if (!a.empty()) ej.PutStr("albedo", a);
+                        if (!n.empty()) ej.PutStr("normal", n);
+                        if (!m.empty()) ej.PutStr("metalRoughness", m);
+                        if (!em.empty()) ej.PutStr("emissive", em);
+                    }
+                }
+            }
+
+            // マテリアルアセット割当（assets/materials/*.dxmat、サブメッシュ単位）。
+            // materialTextureOverrides より優先されるので別キーで保存する(Application 描画ループ参照)。
+            if (!mr.materialAsset.empty())
+            {
+                bool anyMaterial = false;
+                for (size_t i = 0; i < mr.materialAsset.size() && !anyMaterial; ++i)
+                    anyMaterial = !MeshRenderer::SafeGetOverride(mr.materialAsset, static_cast<u32>(i)).empty();
+                if (anyMaterial)
+                {
+                    ArrayScope arr(ej, "materialAssets", mr.materialAsset.size());
+                    for (size_t i = 0; i < mr.materialAsset.size(); ++i)
+                        ej.PutStr(nullptr, MeshRenderer::SafeGetOverride(mr.materialAsset, static_cast<u32>(i)));
+                }
+            }
+
+            // 材質名による一括差し替え(元の材質名 → .dxmat)。空なら書かない＝既存シーンは 1 バイトも変わらない。
+            if (!mr.materialRemap.empty())
+            {
+                ObjectScope remap(ej, "materialRemap");
+                for (const auto& [from, to] : mr.materialRemap) ej.PutStr(from.c_str(), to);
+            }
+
+            // 色ティント保存。明示的な割当(hasColorTint: JSONのcolor/scene:setColor由来)は
+            // モデルでも保存する(従来はプリミティブ限定で、エディタ保存のたびにモデルの
+            // 色指定が消えていた)。旧シーン互換: フラグが無いプリミティブはメッシュの
+            // 頂点色から従来どおり推定する(モデルは本来の頂点色と区別できないため除外)。
+            if (mr.hasColorTint)
+            {
+                const float a[3] = { mr.colorTint.x, mr.colorTint.y, mr.colorTint.z };
+                ej.PutF32s("color", a, 3);
+            }
+            else if (mr.modelPath.rfind("__primitive_", 0) == 0 && !mr.meshes.empty() && mr.meshes[0])
+            {
+                auto c = mr.meshes[0]->GetVertexColor();
+                if (c.x < 0.999f || c.y < 0.999f || c.z < 0.999f)
+                {
+                    const float a[3] = { c.x, c.y, c.z };
+                    ej.PutF32s("color", a, 3);
+                }
+            }
+
+            // PBR Material パラメータ保存（オーバーライド値優先）
+            //
+            // ★以前は `GetMaterial()` が非 null のときだけ書いていた。Material を持つのは
+            //   ModelLoader が読んだメッシュだけ（SetMaterial の呼び出しは ModelLoader.cpp:1145
+            //   の 1 箇所のみ）で、プリミティブ・地形・スカルプトは常に null。
+            //   ところが描画側は mat の有無に関わらず override を優先する
+            //   （ApplicationRender.cpp:553）ので、dx12_set_pbr でボックスを金属にすると
+            //   **絵は変わり MCP も成功を返すのに、保存すると消える**（実測で再現）。
+            //   override が入っているなら mat が無くても書く。
+            const auto* mat = (!mr.meshes.empty() && mr.meshes[0]) ? mr.meshes[0]->GetMaterial() : nullptr;
+            const bool  hasPbrOverride = (mr.overrideMetallic >= 0.0f) || (mr.overrideRoughness >= 0.0f);
+            // 自己発光は「上書きが入っているときだけ」書く。既定（継承）のままなら
+            // キーが 1 つも増えない＝既存シーンを開いて保存し直しても JSON は変わらない。
+            const bool  hasEmissive = (mr.overrideEmissiveIntensity >= 0.0f)
+                                   || (mr.overrideEmissiveColor.x >= 0.0f);
+            const bool  hasAoOverride = (mr.overrideAoStrength >= 0.0f);
+            // 透明（アルファクリップ / アルファブレンド）。
+            // ★書くのは「エンティティ側のオーバーライド」だけ。モデル焼き込みの alphaMode は
+            //   毎回 ModelLoader が読み直すので保存しない（既定のままなら 1 キーも増えない
+            //   ＝既存シーンを開いて保存し直しても JSON は変わらない）。
+            const bool  hasAlpha = (mr.alphaModeOverride >= 0 || mr.alphaCutoffOverride >= 0.0f || mr.opacity != 1.0f);
+            const bool  hasShading = mr.overrideShading.Any();
+            if ((mat || hasPbrOverride) || hasEmissive || hasAoOverride || hasShading || hasAlpha)
+            {
+                ObjectScope m(ej, "material");
+                if (mat || hasPbrOverride)
+                {
+                    // 既定値は描画側（ApplicationRender.cpp:553-556）と同じものを使う。
+                    f32 metallic  = (mr.overrideMetallic  >= 0.0f) ? mr.overrideMetallic
+                                  : (mat ? mat->defaultMetallic  : 0.0f);
+                    f32 roughness = (mr.overrideRoughness >= 0.0f) ? mr.overrideRoughness
+                                  : (mat ? mat->defaultRoughness : 0.5f);
+                    ej.PutF32("metallic", metallic);
+                    ej.PutF32("roughness", roughness);
+                }
+                if (hasEmissive)
+                {
+                    if (mr.overrideEmissiveColor.x >= 0.0f)
+                        PutVec3(ej, "emissiveColor", mr.overrideEmissiveColor);
+                    if (mr.overrideEmissiveIntensity >= 0.0f)
+                        ej.PutF32("emissiveIntensity", mr.overrideEmissiveIntensity);
+                }
+                // マテリアル AO の強さ（上書きが入っているときだけ書く＝既存シーンの JSON は増えない）
+                if (hasAoOverride)
+                    ej.PutF32("aoStrength", mr.overrideAoStrength);
+                // 拡張シェーディングの上書き（設定した欄だけ書く＝既存シーンの JSON は増えない）
+                if (hasShading)
+                {
+                    json tmp = json::object();
+                    shadingjson::WriteOverride(tmp, mr.overrideShading);
+                    for (auto it = tmp.begin(); it != tmp.end(); ++it) ej.PutTree(it.key().c_str(), it.value());
+                }
+                if (hasAlpha)
+                {
+                    if (mr.alphaModeOverride >= 0)
+                    {
+                        const char* names[3] = {"opaque", "mask", "blend"};
+                        ej.PutStr("alphaMode", names[(std::min)(mr.alphaModeOverride, 2)]);
+                    }
+                    if (mr.alphaCutoffOverride >= 0.0f) ej.PutF32("alphaCutoff", mr.alphaCutoffOverride);
+                    if (mr.opacity != 1.0f)             ej.PutF32("opacity", mr.opacity);
+                }
+            }
+
+            // UV タイリング
+            if (mr.uvScaleU != 1.0f || mr.uvScaleV != 1.0f)
+            {
+                ObjectScope o(ej, "uvTiling");
+                ej.PutF32("u", mr.uvScaleU);
+                ej.PutF32("v", mr.uvScaleV);
+            }
+
+            // UV スクロール（既定 0 のときは書かない）
+            if (mr.uvScrollU != 0.0f || mr.uvScrollV != 0.0f)
+            {
+                ObjectScope o(ej, "uvScroll");
+                ej.PutF32("u", mr.uvScrollU);
+                ej.PutF32("v", mr.uvScrollV);
+            }
+
+            // 影を落とさない（既定 true のときは書かない）
+            if (!mr.castShadows) ej.PutBool("castShadows", false);
+
+            // 連番アニメ（無効時は書かない）
+            if (mr.animFrames > 0)
+            {
+                ObjectScope o(ej, "flipbook");
+                ej.PutI32("frames", mr.animFrames); ej.PutF32("fps", mr.animFps);
+                ej.PutI32("cols",   mr.animCols);   ej.PutI32("row", mr.animRow);
+                ej.PutI32("rows",   mr.animRows);   ej.PutI32("mode", mr.animMode);
+            }
+        }
+
+        // 地形（ハイトフィールド）。高さ配列そのものは assets/terrain/*.hf 側にあり、
+        // ここにはパラメータとパスだけを書く（JSON に数万要素を入れない）。
+        if (reg.all_of<Terrain>(entity))
+        {
+            const auto& tr = reg.get<Terrain>(entity);
+            ObjectScope tj(ej, "terrain");
+            ej.PutU32("resolution",    tr.resolution);
+            ej.PutF32("worldSize",     tr.worldSize);
+            ej.PutF32("maxHeight",     tr.maxHeight);
+            ej.PutStr("heightmapPath", tr.heightmapPath);
+            ej.PutF32("uvScale",       tr.uvScale);
+            { const float a[4] = { tr.color.x, tr.color.y, tr.color.z, tr.color.w }; ej.PutF32s("color", a, 4); }
+            // テクスチャスプラット。
+            // ★条件に splatPath を足してある。以前は layerSetPath が空だと 1 つも書かず、
+            //   **レイヤーセットを外しただけで splatPath がシーンから消えた**。
+            //   再割り当てすると TerrainPanel は「splatPath が空 → 新規作成」と判断して
+            //   傾斜/標高からの自動ペイントを走らせ、しかも SaveSplat がエンティティ名から
+            //   同じファイル名を導くので、**手描きのスプラットがディスクごと上書きされる**。
+            //   （比べるために一時的にレイヤーを外す、が破壊操作になっていた）
+            //   layerSetPath も splatPath も空＝レイヤーを一度も使っていない地形では
+            //   従来どおり 1 つも書かないので、既存シーンの JSON は変わらない。
+            if (!tr.layerSetPath.empty() || !tr.splatPath.empty())
+            {
+                ej.PutStr("layerSetPath",       tr.layerSetPath);
+                ej.PutStr("splatPath",          tr.splatPath);
+                ej.PutF32("heightBlendDepth",   tr.heightBlendDepth);
+                ej.PutF32("triplanarSharpness", tr.triplanarSharpness);
+                ej.PutU32("terrainMatFlags",    tr.terrainMatFlags);
+                ej.PutF32("macroScale",         tr.macroScale);
+                ej.PutF32("macroStrength",      tr.macroStrength);
+                ej.PutF32("distTilingStart",    tr.distTilingStart);
+                ej.PutF32("distTilingFarScale", tr.distTilingFarScale);
+                ej.PutF32("normalStrength",     tr.normalStrength);
+                ej.PutF32("pomHeightScale",     tr.pomHeightScale);
+                ej.PutF32("pomFadeStart",       tr.pomFadeStart);
+                ej.PutF32("pomFadeEnd",         tr.pomFadeEnd);
+                ej.PutU32("pomMaxSteps",        tr.pomMaxSteps);
+                ej.PutU32("splatResolution",    tr.splatResolution);
+            }
+        }
+
+        // スカルプトメッシュ（異形）。頂点配列そのものは assets/sculpt/*.smsh 側にあり、
+        // ここにはパラメータとパスだけを書く（JSON に数万頂点を入れない）。
+        if (reg.all_of<SculptMesh>(entity))
+        {
+            const auto& sc = reg.get<SculptMesh>(entity);
+            ObjectScope sj(ej, "sculpt");
+            ej.PutStr("meshPath",  sc.meshPath);
+            ej.PutF32("uvScale",   sc.uvScale);
+            ej.PutBool("collision", sc.collision);
+            { const float a[4] = { sc.color.x, sc.color.y, sc.color.z, sc.color.w }; ej.PutF32s("color", a, 4); }
+        }
+
+        if (reg.all_of<GridPlane>(entity))
+        {
+            ObjectScope g(ej, "gridPlane");
+            ej.PutF32("size", kEditorGridSize);
+        }
+
+        // レジストリ登録済みコア部品をまとめて直列化（脱 if(all_of<T>) 連鎖）。
+        // 現状 light×3 / camera / rigidBody / 各 collider を担当。
+        RuntimeComponentRegistry::Get().ForEach([&](const RuntimeComponentInfo& info) {
+            if (info.serialize) info.serialize(reg, entity, ej);
+        });
+
+        // 上のどれにも当たらない型（W05-15 のレジストリ）。skipOnSave が真なら書かない。
+        for (const ComponentSerializer& cs : ComponentSerializers())
+            if (cs.has(reg, entity) && !(cs.skipOnSave && cs.skipOnSave(reg, entity)))
+            {
+                ObjectScope o(ej, cs.typeName);
+                cs.save(reg, entity, ej);
+            }
+
+        if (reg.all_of<Gimmick>(entity))
+        {
+            const auto& gm = reg.get<Gimmick>(entity);
+            ObjectScope o(ej, "gimmick");
+            ej.PutI32("kind",       gm.kind);
+            ej.PutF32("period",     gm.period);
+            ej.PutF32("phase",      gm.phase);
+            ej.PutF32("amplitude",  gm.amplitude);
+            ej.PutF32("threshold",  gm.threshold);
+            ej.PutBool("solid",     gm.solid);
+            ej.PutBool("deadly",    gm.deadly);
+        }
+
+        if (reg.all_of<AudioSource>(entity))
+        {
+            const auto& as = reg.get<AudioSource>(entity);
+            ObjectScope o(ej, "audioSource");
+            ej.PutStr("clipPath",    as.clipPath);
+            ej.PutF32("volume",      as.volume);
+            ej.PutBool("loop",       as.loop);
+            ej.PutBool("spatial",    as.spatial);
+            ej.PutBool("playOnStart", as.playOnStart);
+            ej.PutF32("minDistance", as.minDistance);
+            ej.PutF32("maxDistance", as.maxDistance);
+            // 空（= sfx）のときは書かない。既存シーンの保存結果を変えないため。
+            if (!as.bus.empty()) ej.PutStr("bus", as.bus);
+            if (as.priority != 128) ej.PutI32("priority", as.priority);
+        }
+
+        if (reg.all_of<ParticleEmitter>(entity))
+        {
+            const auto& emitter = reg.get<ParticleEmitter>(entity);
+            // レイヤー 1 枚を Archive へ。旧形式（フラット）とキー名は完全に同じにしてある。
+            // ★こうしておくと「1 枚だけのエミッタ」は旧エンジンでもそのまま読める。
+            auto writeLayer = [&ej](const ParticleLayer& pe) {
+                ej.PutI32("kind", pe.kind); ej.PutI32("blend", pe.blend); ej.PutI32("orient", pe.orient); ej.PutF32("rate", pe.rate);
+                ej.PutBool("playOnStart", pe.playOnStart); ej.PutBool("looping", pe.looping); ej.PutF32("duration", pe.duration);
+                PutVec3(ej, "dir", pe.dir); ej.PutF32("spread", pe.spread);
+                ej.PutF32("speed", pe.speed); ej.PutF32("speedVar", pe.speedVar);
+                ej.PutF32("size", pe.size); ej.PutF32("sizeEnd", pe.sizeEnd);
+                ej.PutF32("life", pe.life); ej.PutF32("lifeVar", pe.lifeVar);
+                PutVec3(ej, "color", pe.color); PutVec3(ej, "colorEnd", pe.colorEnd);
+                PutVec3(ej, "colorMid", pe.colorMid); ej.PutBool("hasColorMid", pe.hasColorMid);
+                ej.PutF32("intensity", pe.intensity); ej.PutF32("gravity", pe.gravity);
+                ej.PutF32("drag", pe.drag); ej.PutF32("up", pe.up); ej.PutF32("stretch", pe.stretch);
+                ej.PutF32("turbStrength", pe.turbStrength); ej.PutF32("turbFreq", pe.turbFreq);
+                ej.PutF32("sizeMid", pe.sizeMid); ej.PutF32("distort", pe.distort);
+                ej.PutBool("light", pe.light); ej.PutF32("lightRange", pe.lightRange);
+                ej.PutF32("flicker", pe.flicker); ej.PutF32("flickerFreq", pe.flickerFreq);
+                ej.PutBool("gpu", pe.gpu); ej.PutStr("texturePath", pe.texturePath);
+                // レイヤー化で増えた分は「既定値なら書かない」。1 枚だけのエミッタの
+                // JSON が旧形式とバイト単位で同じになり、無関係な差分が git に出ない。
+                if (!pe.name.empty())       ej.PutStr("name", pe.name);
+                if (!pe.shaderPath.empty()) ej.PutStr("shaderPath", pe.shaderPath);
+                if (!pe.vfxPath.empty())    ej.PutStr("vfxPath", pe.vfxPath);
+                if (pe.offset.x != 0.0f || pe.offset.y != 0.0f || pe.offset.z != 0.0f)
+                    PutVec3(ej, "offset", pe.offset);
+            };
+
+            if (emitter.layers.size() == 1)
+            {
+                // ★1 枚のときは旧形式のまま書く（前方互換 + 既存シーンの差分ゼロ）。
+                ObjectScope o(ej, "particleEmitter");
+                writeLayer(emitter.layers[0]);
+            }
+            else
+            {
+                // 2 枚以上のときだけ layers 配列にする。
+                ObjectScope o(ej, "particleEmitter");
+                ArrayScope arr(ej, "layers", emitter.layers.size());
+                for (const auto& l : emitter.layers)
+                {
+                    ObjectScope lo(ej, nullptr);
+                    writeLayer(l);
+                }
+            }
+        }
+
+        if (reg.all_of<Trigger>(entity))
+        {
+            const auto& tr = reg.get<Trigger>(entity);
+            // ★参照の正は guid。名前は「人間と git diff のための派生値」なので、
+            //   guid が生きているならその時点の NameTag で書き直す。こうしておくと
+            //   両者がドリフトした状態（guid は A を指すのに名前は B）が原理的に作れない。
+            //   guid が 0（旧データ）か指す先が消えているときだけ、元の名前をそのまま残す。
+            ObjectScope o(ej, "trigger");
+            ej.PutI32("shape", tr.shape); PutVec3(ej, "halfExtents", tr.halfExtents);
+            ej.PutF32("radius", tr.radius); PutVec3(ej, "offset", tr.offset);
+            ej.PutStr("filter", refName(tr.filterGuid, tr.filter)); ej.PutBool("once", tr.once);
+            {
+                ArrayScope acts(ej, "actions", tr.actions.size());
+                for (const auto& a : tr.actions)
+                {
+                    ObjectScope aj(ej, nullptr);
+                    ej.PutI32("when", a.when); ej.PutI32("type", a.type); ej.PutStr("target", refName(a.targetGuid, a.target));
+                    ej.PutStr("str", a.str); ej.PutF64("num", a.num); PutVec3(ej, "vec", a.vec);
+                    if (a.targetGuid != 0) ej.PutStr("targetGuid", GuidToHex(a.targetGuid));
+                }
+            }
+            if (tr.filterGuid != 0) ej.PutStr("filterGuid", GuidToHex(tr.filterGuid));
+        }
+
+        // --- Physics ---（RigidBody / 各 Collider の直列化は上の ForEach レジストリ走査が担当）
+
+        // ConvexHullCollider: autoCollider フラグだけ保存（頂点は起動時にメッシュから再生成）
+        if (reg.all_of<ConvexHullCollider>(entity))
+        {
+            ej.PutBool("convexHullCollider", true);
+        }
+
+        // --- LuaScript ---
+        if (reg.all_of<LuaScript>(entity))
+        {
+            const auto& ls = reg.get<LuaScript>(entity);
+            if (!ls.scriptPath.empty())
+            {
+                ObjectScope o(ej, "luaScript");
+                ej.PutStr("scriptPath", ls.scriptPath);
+                ej.PutBool("enabled",   ls.enabled);
+
+                // 公開プロパティのインスタンス値（型込みで自己記述的に保存）
+                if (!ls.props.empty())
+                {
+                    ArrayScope pa(ej, "props", ls.props.size());
+                    for (const auto& p : ls.props)
+                    {
+                        ObjectScope pj(ej, nullptr);
+                        ej.PutStr("name", p.name);
+                        ej.PutStr("type", ScriptPropTypeStr(p.type));
+                        switch (p.type)
+                        {
+                        case ScriptPropType::Float:  ej.PutF64("value", p.num); break;
+                        case ScriptPropType::Int:    ej.PutI64("value", static_cast<long long>(p.num)); break;
+                        case ScriptPropType::Bool:   ej.PutBool("value", p.b); break;
+                        case ScriptPropType::String: ej.PutStr("value", p.str); break;
+                        case ScriptPropType::Entity:
+                            // ★参照の正は guid。名前は保存時に引き直す派生値（Trigger と同じ流儀）。
+                            ej.PutStr("value", refName(p.guid, p.str));
+                            if (p.guid != 0) ej.PutStr("valueGuid", GuidToHex(p.guid));
+                            break;
+                        case ScriptPropType::Vec3:
+                        case ScriptPropType::Color:
+                            PutVec3(ej, "value", p.vec); break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // モデルが読めなかったエンティティ: 読み込み時に取っておいた描画まわりのキーを書き戻す
+    // （MeshRenderer が無いので上では何も書かれない。scene/MissingModel.h）。
+    // MeshRenderer が無い = 上の MeshRenderer 節は 1 つもキーを書いていないので、重複の検査は要らない。
+    if (const auto* mm = reg.try_get<MissingModel>(entity); mm && !reg.all_of<MeshRenderer>(entity))
+    {
+        const json keep = json::parse(mm->rendererJson, nullptr, /*allow_exceptions=*/false);
+        if (keep.is_object())
+            for (auto it = keep.begin(); it != keep.end(); ++it)
+                ej.PutTree(it.key().c_str(), it.value());
+    }
+}
+
+static json SerializeEntityJson(const entt::registry& reg, entt::entity entity,
+                                const std::string& assetsDir)
+{
+    json ej = json::object();
+    JsonArchive ar(ej);
+    SerializeEntityAr(reg, entity, assetsDir, ar);
+    return ej;
+}
+
+#if 0 // 旧 JSON 直書き版（Archive 版へ移行済み）
 static json SerializeEntityJson(const entt::registry& reg, entt::entity entity,
                                 const std::string& assetsDir)
 {
@@ -1130,6 +1746,7 @@ static json SerializeEntityJson(const entt::registry& reg, entt::entity entity,
 
     return ej;
 }
+#endif
 
 // シーン全エンティティを JSON ノードに直列化（共通処理）
 
@@ -2054,6 +2671,601 @@ struct LoadTimingsScope
 
 // JSON ノードから 1 エンティティを既存シーンに追加生成（Clear しない）
 // 失敗時は entt::null
+// 生成時の上書き（複製 / モデル差し替え / サブツリーのパス振り直し）。JSON の木をいじらずに済ませるための口。
+struct InstOverrides
+{
+    const std::string* name = nullptr;                  // 名前を差し替える（連番付与後の名前）
+    const std::string* terrainHeightmapPath = nullptr;  // 地形 / スカルプトの実体ファイルは Spawn の前に決める必要がある
+    const std::string* terrainSplatPath = nullptr;
+    const std::string* sculptMeshPath = nullptr;
+    const std::string* foliageInstancePath = nullptr;   // 植生は生成後に差し替える（実体は遅延読込）
+    bool swapModel = false;                             // モデル差し替え: primitive / color / meshRenderer を読まず下で決める
+    bool swapIsPrimitive = false;
+    std::string swapPrimitive;                          // "sphere" / "plane" / "box"
+    std::string swapModelRel;                           // assets 相対のモデルパス
+};
+
+static bool ReadVec3(Archive& ar, const char* key, XMFLOAT3& out)
+{
+    float a[3];
+    if (!ar.GetF32s(key, a, 3)) return false;
+    out = { a[0], a[1], a[2] };
+    return true;
+}
+
+static uint64_t GuidFromAr(Archive& ar, const char* key)
+{
+    std::string s;
+    if (!ar.GetStr(key, s)) return 0;
+    return ParseEntityGuidHex(s);
+}
+
+// Archive から 1 エンティティを既存シーンに追加生成（Clear しない）。失敗時は entt::null
+static entt::entity InstantiateEntityAr(Scene& scene, Archive& ej, const std::string& assetsDir,
+                                        const InstOverrides* ov = nullptr)
+{
+    RegisterCoreComponentSerializers();
+    std::string name = "Unnamed";
+    ej.GetStr("name", name);
+    if (ov && ov->name) name = *ov->name;
+
+    XMFLOAT3 pos   = {0, 0, 0};
+    XMFLOAT3 rot   = {0, 0, 0};
+    XMFLOAT3 scale = {1, 1, 1};
+
+    {
+        ObjectScope tj(ej, "transform");
+        if (tj)
+        {
+            ReadVec3(ej, "position", pos);
+            ReadVec3(ej, "rotation", rot);
+            ReadVec3(ej, "scale",    scale);
+        }
+    }
+
+    const bool swapActive = ov && ov->swapModel;
+    const bool hasMeshRenderer = swapActive ? !ov->swapIsPrimitive : ej.Has("meshRenderer");
+    const bool hasPrimitive    = swapActive ? ov->swapIsPrimitive  : ej.Has("primitive");
+
+    entt::entity e = entt::null;
+
+    if (ej.Has("gridPlane"))
+    {
+        // エディタグリッドは常に最新サイズで再生成する(保存値は無視)。
+        // 旧シーン(size=50 が焼かれてる)を開いても矩形に途切れず広く表示されるようにするため。
+        e = scene.SpawnPlane(name, pos, kEditorGridSize, true).GetHandle();
+        OutputDebugStringA(("[Load] SpawnPlane: " + name + "\n").c_str());
+    }
+    else if (ej.Has("terrain"))
+    {
+        // ハイトフィールド地形。高さ配列は heightmapPath の .hf から vfs 経由で読む
+        // （SpawnTerrain の中でロード。読めなければ平坦のまま警告して続行）。
+        Terrain tp;
+        tp.resolution = 128u; tp.worldSize = 200.0f; tp.maxHeight = 200.0f; tp.heightmapPath.clear(); tp.uvScale = 24.0f;
+        tp.layerSetPath.clear(); tp.splatPath.clear();
+        tp.heightBlendDepth = 0.2f; tp.triplanarSharpness = 4.0f; tp.terrainMatFlags = 0x0Du;
+        tp.macroScale = 90.0f; tp.macroStrength = 0.45f; tp.distTilingStart = 40.0f; tp.distTilingFarScale = 7.0f;
+        tp.normalStrength = 1.0f; tp.pomHeightScale = 0.05f; tp.pomFadeStart = 8.0f; tp.pomFadeEnd = 25.0f;
+        tp.pomMaxSteps = 24u; tp.splatResolution = 512u;
+        {
+            ObjectScope tj(ej, "terrain");
+            ej.GetU32("resolution", tp.resolution);
+            ej.GetF32("worldSize", tp.worldSize);
+            ej.GetF32("maxHeight", tp.maxHeight);
+            ej.GetStr("heightmapPath", tp.heightmapPath);
+            ej.GetF32("uvScale", tp.uvScale);
+            { float c[4]; if (ej.GetF32s("color", c, 4)) tp.color = { c[0], c[1], c[2], c[3] }; }
+            // テクスチャスプラット（無ければ既定値のまま = layerSetPath 空 = 従来経路）
+            ej.GetStr("layerSetPath", tp.layerSetPath);
+            ej.GetStr("splatPath", tp.splatPath);
+            ej.GetF32("heightBlendDepth", tp.heightBlendDepth);
+            ej.GetF32("triplanarSharpness", tp.triplanarSharpness);
+            ej.GetU32("terrainMatFlags", tp.terrainMatFlags);
+            ej.GetF32("macroScale", tp.macroScale);
+            ej.GetF32("macroStrength", tp.macroStrength);
+            ej.GetF32("distTilingStart", tp.distTilingStart);
+            ej.GetF32("distTilingFarScale", tp.distTilingFarScale);
+            ej.GetF32("normalStrength", tp.normalStrength);
+            ej.GetF32("pomHeightScale", tp.pomHeightScale);
+            ej.GetF32("pomFadeStart", tp.pomFadeStart);
+            ej.GetF32("pomFadeEnd", tp.pomFadeEnd);
+            ej.GetU32("pomMaxSteps", tp.pomMaxSteps);
+            ej.GetU32("splatResolution", tp.splatResolution);
+        }
+        if (ov && ov->terrainHeightmapPath) tp.heightmapPath = *ov->terrainHeightmapPath;
+        if (ov && ov->terrainSplatPath)     tp.splatPath     = *ov->terrainSplatPath;
+        e = scene.SpawnTerrain(name, pos, tp).GetHandle();
+        OutputDebugStringA(("[Load] SpawnTerrain: " + name + "\n").c_str());
+    }
+    else if (ej.Has("sculpt"))
+    {
+        // スカルプトメッシュ（異形）。頂点配列は meshPath の .smsh から vfs 経由で読む
+        //（SpawnSculpt の中でロード。読めなければ素体の球で続行）。
+        SculptMesh sp;
+        sp.meshPath.clear(); sp.uvScale = 1.0f; sp.collision = true;
+        {
+            ObjectScope sj(ej, "sculpt");
+            ej.GetStr("meshPath", sp.meshPath);
+            ej.GetF32("uvScale", sp.uvScale);
+            ej.GetBool("collision", sp.collision);
+            { float c[4]; if (ej.GetF32s("color", c, 4)) sp.color = { c[0], c[1], c[2], c[3] }; }
+        }
+        if (ov && ov->sculptMeshPath) sp.meshPath = *ov->sculptMeshPath;
+        e = scene.SpawnSculpt(name, pos, sp).GetHandle();
+        OutputDebugStringA(("[Load] SpawnSculpt: " + name + "\n").c_str());
+    }
+    else if (hasMeshRenderer)
+    {
+        std::string relPath;
+        if (swapActive) relPath = ov->swapModelRel;
+        else { ObjectScope m(ej, "meshRenderer"); ej.GetStr("modelPath", relPath); }
+        std::string absPath = assetsDir + relPath;
+        const auto tSpawn = g_loadTimings ? LoadClock::now() : LoadClock::time_point{};
+        auto entity = scene.Spawn(name, absPath, pos, rot, scale);
+        if (g_loadTimings) g_loadTimings->modelMs += LoadMsSince(tSpawn);
+        if (!entity.IsValid())
+        {
+            // ★エンティティごと捨てない（scene/MissingModel.h）。捨てると次の保存でシーンから消える。
+            //   本体は作り、描画まわりのキーだけ元の JSON のまま持って保存時に書き戻す。
+            OutputDebugStringA(("[Load] FAILED Spawn: " + name + " path=" + absPath + "\n").c_str());
+            auto& reg = scene.GetRegistry();
+            e = reg.create();
+            reg.emplace<NameTag>(e, NameTag{name});
+            json keep = json::object();
+            for (const char* k : kRendererKeys)
+            {
+                json v;
+                if (ej.GetTree(k, v)) keep[k] = std::move(v);
+            }
+            reg.emplace<MissingModel>(e, MissingModel{relPath, keep.dump()});
+            Logger::Warn("モデルが見つからないため、描画せずに残します（保存しても消えません）: {} ({})", name, relPath);
+        }
+        else
+        {
+            e = entity.GetHandle();
+            if (IsDebuggerPresent()) OutputDebugStringA(("[Load] Spawn: " + name + "\n").c_str());
+        }
+    }
+    else if (hasPrimitive)
+    {
+        std::string prim;
+        if (swapActive) prim = ov->swapPrimitive;
+        else ej.GetStr("primitive", prim);
+        // primitiveSize が無い旧シーンは従来どおりの既定値（0.5 / 50）で読む。
+        f32 psize = 0.0f;
+        ej.GetF32("primitiveSize", psize);
+        if (prim == "sphere")
+            e = scene.SpawnSphere(name, pos, psize > 0.0f ? psize : 0.5f).GetHandle();
+        else if (prim == "plane")
+        {
+            u32 sub = 1u;
+            ej.GetU32("primitiveSubdiv", sub);
+            e = scene.SpawnPlane(name, pos, psize > 0.0f ? psize : 50.0f, false, sub).GetHandle();
+        }
+        else
+            e = scene.SpawnBox(name, pos, rot, scale).GetHandle();
+        OutputDebugStringA(("[Load] SpawnPrimitive: " + name + " type=" + prim + "\n").c_str());
+    }
+    else
+    {
+        // ライトやカメラのみのエンティティ
+        auto& reg = scene.GetRegistry();
+        e = reg.create();
+        reg.emplace<NameTag>(e, NameTag{name});
+        OutputDebugStringA(("[Load] CreateBasic: " + name + "\n").c_str());
+    }
+
+    if (e != entt::null)
+    {
+        auto& reg = scene.GetRegistry();
+
+        // Spawn 系が引数を反映しないケースもあるため Transform を確定値で統一
+        if (!reg.all_of<Transform>(e))
+            reg.emplace<Transform>(e);
+        auto& t = reg.get<Transform>(e);
+        t.position = pos;
+        t.rotation = rot;
+        t.scale    = scale;
+
+        {
+            // レジストリ登録済みコア部品をまとめて復元（脱 if(ej.contains) 連鎖）。
+            // 現状 light×3 / camera / rigidBody / 各 collider を担当。
+            RuntimeComponentRegistry::Get().ForEach([&](const RuntimeComponentInfo& info) {
+                if (info.deserialize) info.deserialize(reg, e, ej);
+            });
+
+            for (const ComponentSerializer& cs : ComponentSerializers())
+            {
+                ObjectScope o(ej, cs.typeName);
+                if (o) cs.load(reg, e, ej);
+            }
+
+            if (ov && ov->foliageInstancePath)
+                if (auto* fl = reg.try_get<FoliageLayer>(e)) fl->instancePath = *ov->foliageInstancePath;
+
+            if (ej.Has("gimmick"))
+            {
+                ObjectScope gj(ej, "gimmick");
+                Gimmick gm;
+                gm.kind = 0; gm.period = 4.0f; gm.phase = 0.0f; gm.amplitude = 1.6f; gm.threshold = 0.5f; gm.solid = true; gm.deadly = false;
+                ej.GetI32("kind", gm.kind);
+                ej.GetF32("period", gm.period);
+                ej.GetF32("phase", gm.phase);
+                ej.GetF32("amplitude", gm.amplitude);
+                ej.GetF32("threshold", gm.threshold);
+                ej.GetBool("solid", gm.solid);
+                ej.GetBool("deadly", gm.deadly);
+                reg.emplace_or_replace<Gimmick>(e, gm);
+            }
+
+            if (ej.Has("particleEmitter"))
+            {
+                // ★後方互換: 旧形式はフラット（キーが直接並ぶ）、新形式は "layers" 配列。
+                //   旧シーンを開いたときはフラットな 1 枚を layers[0] として読む。
+                //   ここを両対応にしておかないと、レイヤー化した瞬間に
+                //   既存プロジェクトのエフェクトが全部消える。
+                ParticleEmitter emitter;
+                auto readLayer = [&ej]() {
+                    ParticleLayer pe;
+                    ej.GetStr("name", pe.name);
+                    ej.GetStr("vfxPath", pe.vfxPath);
+                    ReadVec3(ej, "offset", pe.offset);
+                    ej.GetI32("kind", pe.kind);
+                    ej.GetI32("blend", pe.blend);
+                    ej.GetI32("orient", pe.orient);
+                    ej.GetF32("rate", pe.rate);
+                    ej.GetBool("playOnStart", pe.playOnStart);
+                    ej.GetBool("looping", pe.looping);
+                    ej.GetF32("duration", pe.duration);
+                    ReadVec3(ej, "dir", pe.dir);
+                    ej.GetF32("spread", pe.spread);
+                    ej.GetF32("speed", pe.speed);
+                    ej.GetF32("speedVar", pe.speedVar);
+                    ej.GetF32("size", pe.size);
+                    ej.GetF32("sizeEnd", pe.sizeEnd);
+                    ej.GetF32("life", pe.life);
+                    ej.GetF32("lifeVar", pe.lifeVar);
+                    ReadVec3(ej, "color", pe.color);
+                    ReadVec3(ej, "colorEnd", pe.colorEnd);
+                    ReadVec3(ej, "colorMid", pe.colorMid);
+                    ej.GetBool("hasColorMid", pe.hasColorMid);
+                    ej.GetF32("intensity", pe.intensity);
+                    ej.GetF32("gravity", pe.gravity);
+                    ej.GetF32("drag", pe.drag);
+                    ej.GetF32("up", pe.up);
+                    ej.GetF32("stretch", pe.stretch);
+                    ej.GetF32("turbStrength", pe.turbStrength);
+                    ej.GetF32("turbFreq", pe.turbFreq);
+                    ej.GetF32("sizeMid", pe.sizeMid);
+                    ej.GetF32("distort", pe.distort);
+                    ej.GetBool("light", pe.light);
+                    ej.GetF32("lightRange", pe.lightRange);
+                    ej.GetF32("flicker", pe.flicker);
+                    ej.GetF32("flickerFreq", pe.flickerFreq);
+                    ej.GetBool("gpu", pe.gpu);
+                    ej.GetStr("texturePath", pe.texturePath);
+                    ej.GetStr("shaderPath", pe.shaderPath);
+                    return pe;
+                };
+                {
+                    ObjectScope pej(ej, "particleEmitter");
+                    if (pej)
+                    {
+                        size_t n = 0;
+                        if (ej.BeginArray("layers", n))
+                        {
+                            for (size_t i = 0; i < n; ++i)
+                            {
+                                ObjectAtScope lo(ej, i);
+                                if (lo) emitter.layers.push_back(readLayer());
+                            }
+                            ej.EndArray();
+                        }
+                        else
+                            emitter.layers.push_back(readLayer());
+                    }
+                }
+                reg.emplace_or_replace<ParticleEmitter>(e, std::move(emitter));
+            }
+
+            if (ej.Has("trigger"))
+            {
+                ObjectScope tj(ej, "trigger");
+                Trigger tr;
+                ReadVec3(ej, "halfExtents", tr.halfExtents);
+                ej.GetI32("shape", tr.shape);
+                ej.GetF32("radius", tr.radius);
+                ReadVec3(ej, "offset", tr.offset);
+                ej.GetStr("filter", tr.filter);
+                tr.filterGuid = GuidFromAr(ej, "filterGuid");
+                ej.GetBool("once", tr.once);
+                size_t n = 0;
+                if (ej.BeginArray("actions", n))
+                {
+                    for (size_t i = 0; i < n; ++i)
+                    {
+                        ObjectAtScope ao(ej, i);
+                        if (!ao) continue;
+                        TriggerAction a;
+                        ej.GetI32("when", a.when);
+                        ej.GetI32("type", a.type);
+                        ej.GetStr("target", a.target);
+                        a.targetGuid = GuidFromAr(ej, "targetGuid");
+                        ej.GetStr("str", a.str);
+                        ej.GetF64("num", a.num);
+                        ReadVec3(ej, "vec", a.vec);
+                        tr.actions.push_back(std::move(a));
+                    }
+                    ej.EndArray();
+                }
+                reg.emplace_or_replace<Trigger>(e, std::move(tr));
+            }
+
+            // --- Physics ---（RigidBody / 各 Collider の復元は上の ForEach レジストリ走査が担当）
+
+            // ConvexHullCollider: メッシュ頂点から再生成（MeshRendererが必要）
+            {
+                bool convex = false;
+                ej.GetBool("convexHullCollider", convex);
+                if (convex && reg.all_of<MeshRenderer>(e) && reg.all_of<Transform>(e))
+                {
+                    const auto& mr = reg.get<MeshRenderer>(e);
+                    const auto& tf = reg.get<Transform>(e);
+                    std::vector<XMFLOAT3> allPoints;
+                    for (const auto* mesh : mr.meshes)
+                    {
+                        if (!mesh) continue;
+                        for (const auto& p : mesh->GetPositions())
+                            allPoints.push_back({
+                                p.x * tf.scale.x,
+                                p.y * tf.scale.y,
+                                p.z * tf.scale.z });
+                    }
+                    allPoints = collider::ReduceHullPoints(allPoints, 256);   // 方向ごとの極値を残す（外形を保つ）
+                    if (!allPoints.empty())
+                    {
+                        ConvexHullCollider col;
+                        col.points = std::move(allPoints);
+                        reg.emplace_or_replace<ConvexHullCollider>(e, std::move(col));
+                    }
+                }
+            }
+
+            // Material PBR パラメータ復元（MeshRenderer のオーバーライド値に設定）
+            if (reg.all_of<MeshRenderer>(e))
+            {
+                ObjectScope mj(ej, "material");
+                if (mj)
+                {
+                    auto& mr = reg.get<MeshRenderer>(e);
+                    ej.GetF32("metallic", mr.overrideMetallic);
+                    ej.GetF32("roughness", mr.overrideRoughness);
+                    // 発光 / 透明 / 拡張シェーディングは JSON 版の読み関数（.dxmat・ApplyOverrides と共用）へ小さな木で渡す
+                    json mjson = json::object();
+                    std::vector<std::string> mkeys;
+                    ej.Keys(mkeys);
+                    for (const std::string& k : mkeys)
+                    {
+                        json v;
+                        if (ej.GetTree(k.c_str(), v)) mjson[k] = std::move(v);
+                    }
+                    ReadEmissiveOverrides(mjson, mr);
+                    ReadAlphaOverrides(mjson, mr);
+                }
+            }
+
+            // 頂点カラー復元（uvTiling より先に。色は m_verticesCache に焼くため）
+            if (!swapActive && reg.all_of<MeshRenderer>(e) && ej.Has("color"))
+            {
+                float c[3] = {1, 1, 1};
+                ej.GetF32s("color", c, 3);
+                auto& mr = reg.get<MeshRenderer>(e);
+                mr.colorTint    = {c[0], c[1], c[2], 1.0f};   // 保存で消えないよう意図を記録
+                mr.hasColorTint = true;
+                mr.instanceColor = mr.colorTint;
+                // ★共有 Mesh は塗らない。ここが最悪で、読み込みはエンティティ順に同じ Mesh を
+                //   塗り直すので **最後に読まれた 1 体の色が全員に残って**いた
+                //   （色違い 3 体を保存して開き直すと 3 体とも同じ色。色未指定の兄弟まで染まる）。
+            }
+
+            if (reg.all_of<MeshRenderer>(e))
+            {
+                auto& mr = reg.get<MeshRenderer>(e);
+
+                // UV タイリング復元
+                if (ej.Has("uvTiling"))
+                {
+                    ObjectScope uvj(ej, "uvTiling");
+                    mr.uvScaleU = 1.0f; mr.uvScaleV = 1.0f;
+                    ej.GetF32("u", mr.uvScaleU);
+                    ej.GetF32("v", mr.uvScaleV);
+                    if (mr.uvScaleU != 1.0f || mr.uvScaleV != 1.0f)
+                    {
+                        for (auto* mesh : mr.meshes)
+                        {
+                            if (mesh)
+                                mesh->ApplyUVScale(*scene.GetDevice(), mr.uvScaleU, mr.uvScaleV);
+                        }
+                    }
+                }
+
+                // 影を落とすか（MeshRenderer::castShadows。無ければ true のまま）
+                ej.GetBool("castShadows", mr.castShadows);
+
+                // UV スクロール復元（頂点は触らないのでロード時の再構築は不要）
+                if (ej.Has("uvScroll"))
+                {
+                    ObjectScope sj(ej, "uvScroll");
+                    mr.uvScrollU = 0.0f; mr.uvScrollV = 0.0f;
+                    ej.GetF32("u", mr.uvScrollU);
+                    ej.GetF32("v", mr.uvScrollV);
+                }
+
+                // 連番アニメ復元
+                if (ej.Has("flipbook"))
+                {
+                    ObjectScope fj(ej, "flipbook");
+                    mr.animFrames = 0; mr.animFps = 8.0f; mr.animCols = 0; mr.animRow = 0; mr.animRows = 0; mr.animMode = 0;
+                    ej.GetI32("frames", mr.animFrames);
+                    ej.GetF32("fps", mr.animFps);
+                    ej.GetI32("cols", mr.animCols);
+                    ej.GetI32("row", mr.animRow);
+                    ej.GetI32("rows", mr.animRows);
+                    ej.GetI32("mode", mr.animMode);
+                }
+
+                // カスタムシェーダー割当復元
+                if (ej.Has("shader"))
+                {
+                    mr.shaderPath.clear();
+                    ej.GetStr("shader", mr.shaderPath);
+                    mr.shaderAlphaBlend = false;
+                    ej.GetBool("shaderAlphaBlend", mr.shaderAlphaBlend);
+                    mr.effectValue = 0.0f;
+                    ej.GetF32("shaderEffectValue", mr.effectValue);
+                    float sp[4];
+                    if (ej.GetF32s("shaderParams", sp, 4)) mr.shaderParams = {sp[0], sp[1], sp[2], sp[3]};
+                    float sb[3];
+                    if (ej.GetF32s("shaderParamsB", sb, 3)) mr.shaderParamsB = {sb[0], sb[1], sb[2]};
+                }
+
+                // マテリアルテクスチャ上書き復元（サブメッシュ単位）
+                {
+                    size_t n = 0;
+                    if (ej.BeginArray("materialTextureOverrides", n))
+                    {
+                        for (size_t i = 0; i < n; ++i)
+                        {
+                            ObjectAtScope entry(ej, i);
+                            if (!entry) continue;
+                            const u32 smi = static_cast<u32>(i);
+                            std::string s;
+                            if (ej.GetStr("albedo", s))         MeshRenderer::SetOverride(mr.overrideAlbedoTexture, smi, s);
+                            if (ej.GetStr("normal", s))         MeshRenderer::SetOverride(mr.overrideNormalTexture, smi, s);
+                            if (ej.GetStr("metalRoughness", s)) MeshRenderer::SetOverride(mr.overrideMetalRoughnessTexture, smi, s);
+                            if (ej.GetStr("emissive", s))       MeshRenderer::SetOverride(mr.overrideEmissiveTexture, smi, s);
+                        }
+                        ej.EndArray();
+                    }
+                }
+
+                // マテリアルアセット割当復元（サブメッシュ単位、assets/materials/*.dxmat）
+                {
+                    size_t n = 0;
+                    if (ej.BeginArray("materialAssets", n))
+                    {
+                        for (size_t i = 0; i < n; ++i)
+                        {
+                            std::string s;
+                            if (ej.GetStrAt(i, s)) MeshRenderer::SetOverride(mr.materialAsset, static_cast<u32>(i), s);
+                        }
+                        ej.EndArray();
+                    }
+                }
+
+                // 材質名による一括差し替え復元
+                if (ej.Has("materialRemap"))
+                {
+                    ObjectScope rj(ej, "materialRemap");
+                    if (rj)
+                    {
+                        mr.materialRemap.clear();
+                        std::vector<std::string> keys;
+                        ej.Keys(keys);
+                        for (const std::string& from : keys)
+                        {
+                            std::string to;
+                            if (ej.GetStr(from.c_str(), to) && !to.empty()) mr.materialRemap[from] = to;
+                        }
+                        mr.InvalidateMaterialRemap();
+                    }
+                }
+            }
+
+            // LuaScript 復元（env は構築しない。Play 開始時に初期化される）
+            if (ej.Has("luaScript"))
+            {
+                ObjectScope lsj(ej, "luaScript");
+                LuaScript ls;
+                ej.GetStr("scriptPath", ls.scriptPath);
+                ls.enabled = true;
+                ej.GetBool("enabled", ls.enabled);
+
+                // 公開プロパティのインスタンス値（型は JSON に書いてあるのでスキーマ不要で復元できる）
+                size_t n = 0;
+                if (ej.BeginArray("props", n))
+                {
+                    for (size_t i = 0; i < n; ++i)
+                    {
+                        ObjectAtScope po(ej, i);
+                        if (!po) continue;
+                        ScriptProp p;
+                        ej.GetStr("name", p.name);
+                        if (p.name.empty()) continue;
+                        std::string ty = "float";
+                        ej.GetStr("type", ty);
+                        p.type = ScriptPropTypeFromStr(ty);
+                        switch (p.type)
+                        {
+                        case ScriptPropType::Float:
+                        case ScriptPropType::Int:
+                            p.num = 0.0; ej.GetF64("value", p.num); break;
+                        case ScriptPropType::Bool:
+                            p.b = false; ej.GetBool("value", p.b); break;
+                        case ScriptPropType::String:
+                            ej.GetStr("value", p.str); break;
+                        case ScriptPropType::Entity:
+                            ej.GetStr("value", p.str);
+                            p.guid = GuidFromAr(ej, "valueGuid");
+                            break;
+                        case ScriptPropType::Vec3:
+                            p.vec = {0.0f, 0.0f, 0.0f}; ReadVec3(ej, "value", p.vec); break;
+                        case ScriptPropType::Color:
+                            p.vec = {1.0f, 1.0f, 1.0f}; ReadVec3(ej, "value", p.vec); break;
+                        }
+                        ls.props.push_back(std::move(p));
+                    }
+                    ej.EndArray();
+                }
+
+                if (!ls.scriptPath.empty() && !reg.all_of<LuaScript>(e))
+                    reg.emplace<LuaScript>(e, std::move(ls));
+            }
+
+            // AudioSource 復元
+            if (ej.Has("audioSource"))
+            {
+                ObjectScope aj(ej, "audioSource");
+                AudioSource as;
+                as.clipPath.clear(); as.volume = 1.0f; as.loop = false; as.spatial = true; as.playOnStart = true;
+                as.minDistance = 1.0f; as.maxDistance = 30.0f; as.bus.clear(); as.priority = 128;
+                ej.GetStr("clipPath", as.clipPath);
+                ej.GetF32("volume", as.volume);
+                ej.GetBool("loop", as.loop);
+                ej.GetBool("spatial", as.spatial);
+                ej.GetBool("playOnStart", as.playOnStart);
+                ej.GetF32("minDistance", as.minDistance);
+                ej.GetF32("maxDistance", as.maxDistance);
+                ej.GetStr("bus", as.bus);
+                ej.GetI32("priority", as.priority);
+                reg.emplace_or_replace<AudioSource>(e, std::move(as));
+            }
+        }
+    }
+
+    return e;
+}
+
+// JSON ノードから 1 エンティティを既存シーンに追加生成（Clear しない）。失敗時は entt::null
+static entt::entity InstantiateEntityJson(Scene& scene, const json& ej, const std::string& assetsDir,
+                                          const InstOverrides* ov = nullptr)
+{
+    static const json kEmpty = json::object();
+    JsonArchive ar(ej.is_object() ? ej : kEmpty);
+    return InstantiateEntityAr(scene, ar, assetsDir, ov);
+}
+
+#if 0 // 旧 JSON 直読み版（Archive 版へ移行済み）
 static entt::entity InstantiateEntityJson(Scene& scene, const json& ej,
                                           const std::string& assetsDir)
 {
@@ -2538,6 +3750,7 @@ static entt::entity InstantiateEntityJson(Scene& scene, const json& ej,
 
     return e;
 }
+#endif
 
 // JSON ノードを既存シーンに展開（共通処理）
 // root は非 const: version >= 2 のとき入口で既定値表から補完する（補完後は v1 保存と同じ JSON になるので、

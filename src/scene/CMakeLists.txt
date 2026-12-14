@@ -2,6 +2,8 @@ add_library(Scene STATIC
     Entity.cpp
     Scene.cpp
     SceneSerializer.cpp
+    JsonArchive.cpp
+    BinaryArchive.cpp
     SceneFormatV2.cpp
     ScenePartition.cpp
     InstanceGroupIO.cpp
