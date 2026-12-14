@@ -11,6 +11,8 @@
 #include <string_view>
 #include <vector>
 
+#include "core/jobs/JobSystem.h"
+
 #include "core/vfs/GameSecret.h"
 #include "core/vfs/PakFormat.h"   // kPakFileName
 
@@ -68,14 +70,13 @@ bool Size(const std::string& relPath, uint64_t& outSize);
 bool List(const std::string& folder, std::vector<std::string>& out);
 
 // ---- 非同期の読み ----
-// ReadAsync(path) は裏のスレッドで ReadAsset と同じ読みをする。JobHandle<std::vector<uint8_t>>（src/core/jobs。別レーンで作成中）と
-// 同じ IsDone() / Get() の形にしてあり、JobSystem が入ったら中身だけ差し替える（呼び出し側は変えない）。
-// 今の実装は std::async（1 呼び出し 1 スレッド）なので、大量に投げる用途は JobSystem へ移ってから。
+// ReadAsync(path) は JobSystem（src/core/jobs。Global()）のワーカーで ReadAsset と同じ読みをする。
+// ハンドルの破棄は待たない（未着手なら取り消す）。読めなかった・取り消された・JobSystem が止まっていたときは空を返す（例外は出さない）。
 class ReadHandle
 {
 public:
     ReadHandle() = default;
-    bool Valid() const { return m_f.valid(); }
+    bool Valid() const { return m_job.Valid(); }
     // 完了していれば true（待たない）。無効なハンドルは true。
     bool IsDone() const;
     // 完了まで待って中身への参照を返す。読めなかったら空。
@@ -84,7 +85,8 @@ public:
     std::vector<uint8_t> Take();
 private:
     friend ReadHandle ReadAsync(const std::string& relPath);
-    std::shared_future<std::vector<uint8_t>> m_f;
+    jobs::JobHandle<std::vector<uint8_t>> m_job;
+    std::vector<uint8_t> m_taken;   // Take 済みの印と、Get が失敗したときの空
 };
 ReadHandle ReadAsync(const std::string& relPath);
 

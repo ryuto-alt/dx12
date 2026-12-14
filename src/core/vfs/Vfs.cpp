@@ -366,36 +366,37 @@ bool List(const std::string& folder, std::vector<std::string>& out)
 
 bool ReadHandle::IsDone() const
 {
-    if (!m_f.valid()) return true;
-    return m_f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    if (!m_job.Valid()) return true;
+    return m_job.IsDone();
 }
 
 const std::vector<uint8_t>& ReadHandle::Get() const
 {
     static const std::vector<uint8_t> kEmpty;
-    if (!m_f.valid()) return kEmpty;
-    return m_f.get();
+    if (!m_job.Valid()) return kEmpty;
+    m_job.Wait();
+    if (!m_job.Succeeded()) return kEmpty;   // 失敗・取り消し（JobSystem 停止後）は空
+    return m_job.Get();
 }
 
 std::vector<uint8_t> ReadHandle::Take()
 {
-    if (!m_f.valid()) return {};
-    std::vector<uint8_t> v = m_f.get();   // shared_future はコピーを返す
-    m_f = {};
+    if (!m_job.Valid()) return {};
+    m_job.Wait();
+    std::vector<uint8_t> v;
+    if (m_job.Succeeded()) v = m_job.Take();
+    m_job = {};
     return v;
 }
 
 ReadHandle ReadAsync(const std::string& relPath)
 {
-    // std::async の future は破棄時に完了を待ってしまう（捨てたハンドルでブロックする）ので、
-    // promise + 切り離したスレッドにする。ハンドルの破棄は待たない。
-    auto prom = std::make_shared<std::promise<std::vector<uint8_t>>>();
+    // ワーカーで読む。ハンドルの破棄は待たない（JobHandle は共有状態を持つだけ）。
     ReadHandle h;
-    h.m_f = prom->get_future().share();
-    std::thread([prom, relPath] {
-        try { prom->set_value(ReadAsset(relPath)); }
-        catch (...) { prom->set_value({}); }
-    }).detach();
+    h.m_job = jobs::JobSystem::Global().Submit([relPath]() -> std::vector<uint8_t> {
+        try { return ReadAsset(relPath); }
+        catch (...) { return {}; }
+    });
     return h;
 }
 
