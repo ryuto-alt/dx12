@@ -1290,7 +1290,7 @@ std::unique_ptr<Texture> TextureLoader::LoadFromFile(
         contentHash = TextureLoader::ContentHashForCacheKey(filePath);
     ApplyAnalysis(*texture, scratchImage, usage, srgb, contentHash);
 
-    Logger::Info("Texture loaded: {}x{}, mips={}, format={}",
+    Logger::Debug("Texture loaded: {}x{}, mips={}, format={}",
                  static_cast<u32>(meta.width),
                  static_cast<u32>(meta.height),
                  static_cast<u32>(meta.mipLevels),
@@ -1379,7 +1379,7 @@ std::unique_ptr<Texture> TextureLoader::LoadCubeFromFile(
     auto texture = std::make_unique<Texture>();
     texture->Initialize(device, cmdList, resourceDesc, subs.data(), static_cast<u32>(subs.size()));
 
-    Logger::Info("Cube texture loaded: {}x{}, mips={}, format={}",
+    Logger::Debug("Cube texture loaded: {}x{}, mips={}, format={}",
                  static_cast<u32>(meta.width), static_cast<u32>(meta.height),
                  static_cast<u32>(meta.mipLevels), static_cast<u32>(format));
 
@@ -1492,7 +1492,7 @@ std::unique_ptr<Texture> TextureLoader::LoadFromMemory(
     }
     ApplyAnalysis(*texture, scratchImage, usage, srgb, contentHash);
 
-    Logger::Info("Embedded texture loaded: {}x{}, mips={} (format={})",
+    Logger::Debug("Embedded texture loaded: {}x{}, mips={} (format={})",
                  static_cast<u32>(meta.width), static_cast<u32>(meta.height),
                  static_cast<u32>(meta.mipLevels), hint);
 
@@ -1686,7 +1686,7 @@ std::unique_ptr<Texture> UploadCubeScratch(GraphicsDevice& device, ID3D12Graphic
     auto texture = std::make_unique<Texture>();
     texture->Initialize(device, cmdList, resourceDesc, subs.data(), static_cast<u32>(subs.size()));
 
-    Logger::Info("Cube texture loaded ({}): {}x{}, mips={}, format={}",
+    Logger::Debug("Cube texture loaded ({}): {}x{}, mips={}, format={}",
                  label, static_cast<u32>(meta.width), static_cast<u32>(meta.height),
                  static_cast<u32>(meta.mipLevels), static_cast<u32>(format));
 

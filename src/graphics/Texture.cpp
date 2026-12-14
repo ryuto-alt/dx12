@@ -52,7 +52,7 @@ void Texture::Initialize(
         if (ring->UploadTexture(m_resource.Get(), desc, subresources, subresourceCount))
         {
             m_currentState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-            Logger::Info("Texture created async ({}x{}, format={})", m_width, m_height, static_cast<u32>(m_format));
+            Logger::Debug("Texture created async ({}x{}, format={})", m_width, m_height, static_cast<u32>(m_format));
             return;
         }
         // 同期へ落とす: COMMON → COPY_DEST（このあとの従来の経路が COPY_DEST から始まる）
@@ -163,7 +163,7 @@ void Texture::Initialize(
     cmdList->ResourceBarrier(1, &barrier);
     m_currentState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 
-    Logger::Info("Texture created ({}x{}, format={})", m_width, m_height, static_cast<u32>(m_format));
+    Logger::Debug("Texture created ({}x{}, format={})", m_width, m_height, static_cast<u32>(m_format));
 }
 
 void Texture::AdoptFrom(Texture& src)

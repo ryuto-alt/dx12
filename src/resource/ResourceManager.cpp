@@ -230,7 +230,7 @@ Texture* ResourceManager::GetOrLoadTexture(
     }
     sceneswitch::NoteCache(false, false);
     const bool swRec = sceneswitch::Recording();
-    const auto swT0 = swRec ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    const auto swT0 = std::chrono::steady_clock::now();
 
     // VFS 経由で読み込みを試みる（ゲームモード: pak から復号+展開、ディスクモード: ルーズファイル）。
     // 経路は再読込と共通（LoadTextureFromDisk のコメント参照）。
@@ -241,9 +241,11 @@ Texture* ResourceManager::GetOrLoadTexture(
         UploadContext uploadCtx;
         texture = LoadTextureFromDisk(*m_device, cmdList, filePath, srgb, usage, maxDimension);
     }
+    const double texLoadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - swT0).count();
+    ++m_loadSummary.textures;
+    m_loadSummary.textureMs += texLoadMs;
     if (swRec)
-        sceneswitch::NoteAsset("texture", PathResolver::WideToUtf8(filePath),
-                               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - swT0).count());
+        sceneswitch::NoteAsset("texture", PathResolver::WideToUtf8(filePath), texLoadMs);
 
     if (!texture)
     {
@@ -279,7 +281,7 @@ Texture* ResourceManager::GetOrLoadTexture(
     m_pendingUploads.push_back(rawPtr);   // フレーム末尾にステージングを遅延解放
     m_uploadsPending = true;
 
-    Logger::Info("Texture cached (srvIndex={})", rawPtr->GetSrvIndex());
+    Logger::Debug("Texture cached (srvIndex={})", rawPtr->GetSrvIndex());
 
     return rawPtr;
 }
@@ -332,6 +334,26 @@ std::vector<std::pair<std::wstring, u32>> ResourceManager::SnapshotTextureSrvInd
         if (entry.texture) out.emplace_back(key, entry.texture->GetSrvIndex());
     std::sort(out.begin(), out.end());
     return out;
+}
+
+ResourceManager::LoadSummary ResourceManager::TakeLoadSummary()
+{
+    LoadSummary s = m_loadSummary;
+    m_loadSummary = LoadSummary{};
+    return s;
+}
+
+bool ResourceManager::IsModelCached(const std::string& filePath)
+{
+    std::string key;
+    {
+        std::lock_guard<std::mutex> lk(m_normKeyMutex);
+        const auto nk = m_normKeyCache.find(filePath);
+        if (nk == m_normKeyCache.end()) return false;
+        key = nk->second;
+    }
+    const auto it = m_modelCache.find(key);
+    return it != m_modelCache.end() && it->second.model != nullptr;
 }
 
 const CachedModel* ResourceManager::GetOrLoadModel(
@@ -417,12 +439,14 @@ const CachedModel* ResourceManager::GetOrLoadModel(
     }
 
     const bool swRecM = sceneswitch::Recording();
-    const auto swT0M = swRecM ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    const auto swT0M = std::chrono::steady_clock::now();
     auto modelData = ModelLoader::LoadFromFile(*m_device, cmdList,
                                                std::filesystem::path(filePath), *this);
+    const double modelLoadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - swT0M).count();
+    ++m_loadSummary.models;
+    m_loadSummary.modelMs += modelLoadMs;
     if (swRecM)
-        sceneswitch::NoteAsset("model", filePath,
-                               std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - swT0M).count());
+        sceneswitch::NoteAsset("model", filePath, modelLoadMs);
 
     if (modelData.meshes.empty())
     {
@@ -460,7 +484,7 @@ const CachedModel* ResourceManager::GetOrLoadModel(
         m_pendingMeshUploads.push_back(mesh.get());
     m_uploadsPending = true;
 
-    Logger::Info("Model cached: {} ({} meshes)", filePath, rawPtr->meshes.size());
+    Logger::Debug("Model cached: {} ({} meshes)", filePath, rawPtr->meshes.size());
     return rawPtr;
 }
 

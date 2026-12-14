@@ -39,6 +39,7 @@ void DeferredRelease::ReleaseEntry(Entry& e)
         fn(e.pa, e.pb, e.pc);
     }
     e.res.Reset();
+    e.unk.Reset();
     if (e.alloc)
     {
         e.alloc->Release();
@@ -52,6 +53,25 @@ void DeferredRelease::Defer(Microsoft::WRL::ComPtr<ID3D12Resource> res, D3D12MA:
         return;
 
     Entry e{std::move(res), alloc};
+    {
+        std::lock_guard<std::mutex> lock(s_mutex);
+        if (s_enabled)
+        {
+            s_entries.push_back(std::move(e));
+            s_peak = std::max(s_peak, s_entries.size());
+            return;
+        }
+    }
+    ReleaseEntry(e);   // 無効時は lock の外で即時解放
+}
+
+void DeferredRelease::Defer(Microsoft::WRL::ComPtr<IUnknown> object)
+{
+    if (!object)
+        return;
+
+    Entry e;
+    e.unk = std::move(object);
     {
         std::lock_guard<std::mutex> lock(s_mutex);
         if (s_enabled)

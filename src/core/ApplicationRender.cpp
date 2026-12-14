@@ -4,6 +4,7 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/AssetRelPath.h"
+#include "core/DebugOut.h"             // §4.5: OutputDebugStringA はデバッガが付いているときだけ
 #include "core/SceneSwitchProfile.h"   // 段 0: シーン切替の計測（Present の間隔 / IBL）
 #include "core/SplitScreen.h"
 #include "renderer/ShadingV2Math.h"
@@ -3350,7 +3351,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         snprintf(dbgBuf, sizeof(dbgBuf), "[PendingSpawns] count=%zu mode=%s\n",
             m_editorCtx->pendingSpawns.size(),
             m_engineMode == EngineMode::Editor ? "Editor" : "Playing");
-        OutputDebugStringA(dbgBuf);
+        DebugOutA(dbgBuf);
     }
     if (!m_editorCtx->pendingSpawns.empty() && m_engineMode == EngineMode::Editor)
     {
@@ -4598,7 +4599,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         char dbgBuf[128];
         snprintf(dbgBuf, sizeof(dbgBuf),
             "[PendingScriptAttachments] processing %zu\n", attachments.size());
-        OutputDebugStringA(dbgBuf);
+        DebugOutA(dbgBuf);
 
         auto& reg = m_scene->GetRegistry();
         for (const auto& req : attachments)
@@ -4606,7 +4607,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
             if (!m_scriptEngine) break;
             if (!reg.valid(req.entity))
             {
-                OutputDebugStringA("[PendingScriptAttachments] SKIP invalid entity\n");
+                DebugOutA("[PendingScriptAttachments] SKIP invalid entity\n");
                 continue;
             }
 

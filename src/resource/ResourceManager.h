@@ -92,6 +92,19 @@ public:
         bool srgb = true,
         TextureUsage usage = TextureUsage::Unknown);
 
+    // ---- 読み込みの要約（設計書 §4.5。1 件ごとのログは Debug に下げ、区切りごとに 1 行の要約だけ Info で出す）----
+    //   キャッシュにミスして読んだ件数と、その壁時間の合計（メインスレッドだけが呼ぶ）。TakeLoadSummary で取り出して 0 に戻す。
+    struct LoadSummary
+    {
+        u32    textures = 0, models = 0;
+        double textureMs = 0.0, modelMs = 0.0;
+    };
+    LoadSummary TakeLoadSummary();
+
+    // 同じ絶対パスのモデルが読み込み済み（キャッシュにある）か。AssetPrefetch が「もう読んである物は先読みしない」の判定に使う。
+    // 正規化キーの索引（m_normKeyCache）に載っている物だけを「あり」とする（無ければ false = 先読みする側に倒す＝無害）。
+    bool IsModelCached(const std::string& filePath);
+
     Texture* GetDefaultWhiteTexture() const { return m_defaultWhite.get(); }
     Texture* GetDefaultNormalTexture() const { return m_defaultNormal.get(); }
     Texture* GetDefaultMetalRoughnessTexture() const { return m_defaultMetalRoughness.get(); }
@@ -198,6 +211,7 @@ private:
         bool          plain2d = true;             // 2D 単枚のみ張り直せる（cube/array は SRV の張り方が別）
     };
     std::unordered_map<std::wstring, TextureCacheEntry> m_textureCache;
+    LoadSummary m_loadSummary;
     std::unique_ptr<Texture> m_defaultWhite;
     std::unique_ptr<Texture> m_defaultNormal;         // (128,128,255,255) = flat normal
     std::unique_ptr<Texture> m_defaultMetalRoughness; // (0,128,0,255) = non-metal, mid-rough
