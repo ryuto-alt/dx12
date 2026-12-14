@@ -107,7 +107,9 @@ add_library(Core STATIC
     mcp/McpBridge.cpp
     mcp/McpJournal.cpp               # MCP ファイル書き込みジャーナル（M5。標準ライブラリだけ。tests/mcp_safety_test.cpp が単体検査）
     save/UserData.cpp                # ユーザー領域（%LOCALAPPDATA%/<ゲーム名> / <プロジェクト>/.dx12）
-    save/SaveFile.cpp                # セーブファイル 1 本の読み書き（純粋な部分。tests/save_file_test.cpp）
+    save/SaveCodec.cpp               # セーブの型付きバイナリ + HMAC（tests/player_files_test.cpp）
+    save/PlayerFiles.cpp             # settings.bin / input.bin と旧 JSON からの移行（tests/player_files_test.cpp）
+    save/SaveFile.cpp               # セーブファイル 1 本の読み書き（純粋な部分。tests/save_file_test.cpp）
     save/SaveService.cpp             # Lua の save.* の窓口（置き場・プレイ時間）
 )
 

@@ -20,6 +20,8 @@
 #include "graphics/DredReport.h"   // W05-05: デバイス消失のレポート
 #include "graphics/GpuRequirements.h"   // GPU の最低条件（足りなければ必要な条件と今の値を示して終了）
 #include "core/vfs/Vfs.h"
+#include "core/save/PlayerFiles.h"   // input.bin / 旧 input_bindings.json の移行（配布ゲーム）
+#include "core/save/UserData.h"
 #include "core/LogLocation.h"
 #include "core/PathResolver.h"
 #include "core/SafeRemove.h"   // 再帰削除の最後の砦（断った理由をログへ出す）
@@ -3243,6 +3245,17 @@ void Application::SaveActionBindings()
         if (arr.empty() && !list.empty()) continue;   // ハードウェアの割当しか無いアクションは書かない
         root[action] = std::move(arr);
     }
+    if (m_isGameMode)
+    {
+        // 配布ゲーム: %LOCALAPPDATA%/<ゲーム名>/input.bin（バイナリ・原子的に書く。exe の隣へは書かない）
+        const auto bin = save::InputBinPath();
+        std::string err;
+        if (!save::WriteInputFile(bin, root, &err))
+            Logger::Warn("キー割り当てを保存できませんでした: {} ({})", save::PathToUtf8(bin), err);
+        else
+            Logger::Info("キー割り当てを保存しました: {}", save::PathToUtf8(bin));
+        return;
+    }
     const std::string path = ActionBindingsPath();
     // 原子的に書く（途中で落ちても元のキー割り当てを壊さない）
     const atomicfile::Result wr = atomicfile::WriteJson(atomicfile::PathFromUtf8(path), root, 2);
@@ -3263,16 +3276,33 @@ void Application::LoadActionBindings()
     // 配布ゲーム: ビルドが pak へ入れたキー割り当ての既定（exe の隣へはコピーしなくなった。vfs::ReadShippedInputBindings）。
     // プレイヤーが後から保存した input_bindings.json が exe の隣にあれば、そちらが優先。
     std::error_code ec;
-    const bool hasLooseFile = std::filesystem::exists(path, ec);
-    if (!hasLooseFile && m_isGameMode)
+    const bool hasLooseFile = !m_isGameMode && std::filesystem::exists(path, ec);
+    if (m_isGameMode)
     {
-        const std::vector<uint8_t> shipped = vfs::ReadShippedInputBindings();
-        if (shipped.empty()) return;   // 無いのは正常（既定のまま）
-        try { root = nlohmann::json::parse(shipped.begin(), shipped.end()); }
-        catch (const std::exception& e)
+        // 配布ゲーム: プレイヤーの input.bin → （無ければ）旧版が exe の隣へ置いた input_bindings.json を移行 → （無ければ）pak の既定。
+        const auto bin = save::InputBinPath();
+        if (std::filesystem::exists(bin, ec))
         {
-            Logger::Warn("同梱のキー割り当てを読めませんでした（既定のまま進みます）: {}", e.what());
-            return;
+            if (!save::ReadInputFile(bin, root))
+                Logger::Warn("input.bin が壊れています。既定のキー割り当てで起動します: {}", save::PathToUtf8(bin));
+        }
+        else
+        {
+            const auto r = save::MigrateLegacyInput(std::filesystem::path(PathResolver::Utf8ToWide(path)), bin, root);
+            if (r == save::MigrateResult::Migrated)
+                Logger::Info("旧形式の input_bindings.json を input.bin へ移行しました（元は .migrated）");
+            else if (r == save::MigrateResult::Failed)
+                Logger::Warn("旧形式の input_bindings.json の移行に失敗しました（既定のまま進みます）");
+        }
+        if (!root.is_object())
+        {
+            const std::vector<uint8_t> shipped = vfs::ReadShippedInputBindings();   // ビルドが入れた既定（input.bin と同じバイナリ形式）
+            if (shipped.empty()) return;   // 無いのは正常（既定のまま）
+            if (!save::DecodeInputBindings(std::string_view(reinterpret_cast<const char*>(shipped.data()), shipped.size()), root))
+            {
+                Logger::Warn("同梱のキー割り当てを読めませんでした（既定のまま進みます）");
+                return;
+            }
         }
     }
     else if (!hasLooseFile) return;   // 無いのは正常（既定のまま）

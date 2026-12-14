@@ -18,6 +18,19 @@
 >   `game.unopak`, `D3D12/`, `licenses/` and DLLs only (no .bat, no settings.json: allowlisted defaults are
 >   inside the pak).
 >
+> - Output swap: the finished output is built in `<out>.new`, verified, then `<out>` -> `<out>.old`, `.new` -> `<out>`,
+>   `.old` deleted. Any failure removes `.new` and leaves the previous output untouched. The output folder is only
+>   replaced when it contains nothing but build products (exe, dll, game.unopak, legacy game.pak / .bat /
+>   settings.json / input_bindings.json, imgui.ini, D3D12/, licenses/); otherwise the build stops and lists the
+>   unknown files.
+> - Player files (stage E), all under `%LOCALAPPDATA%\<title>\`, never next to the exe: `settings.bin` and
+>   `input.bin` (small typed binary, atomic write, only the player's changes: shipped defaults stay a separate
+>   layer from the pak), `saves\<slot>.sav` (`UNSV` + typed binary of the Lua value + HMAC-SHA256; key =
+>   HKDF(engine secret || game secret), editor/dev builds use a fixed public dev key). A tampered save is refused
+>   (`tampered`) and Lua gets an error. Old JSON saves / `settings.json` / `input_bindings.json` are migrated on
+>   first run and the originals renamed `*.migrated`. Editor mode still uses the project's `settings.json` /
+>   `input_bindings.json` (authoring files that the build reads for shipped defaults).
+>
 > **What this is and is not.** This is obfuscation plus tamper detection, not DRM. The game secret sits in the
 > shipped exe and the engine secret in the engine binary, so anyone who runs the game (or reads its memory) can
 > recover the keys and the assets. What it does give: casual extraction needs real effort, and any modification

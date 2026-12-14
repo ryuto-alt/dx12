@@ -37,6 +37,9 @@ public:
     // 無ければ true（消す目的は達している）
     virtual bool Remove(const std::filesystem::path& p) = 0;
     virtual bool CreateDirs(const std::filesystem::path& dir) = 0;
+    // from を to へ改名する（to が既にあれば置き換える）。旧 JSON セーブの移行（*.migrated）に使う。
+    // 実装が無い偽物は false（移行はせず、読み取りだけ成功させる）。
+    virtual bool Rename(const std::filesystem::path& /*from*/, const std::filesystem::path& /*to*/) { return false; }
     // dir 直下の通常ファイル（ファイル名だけ）。dir が無ければ空。
     virtual std::vector<std::string> ListFiles(const std::filesystem::path& dir) = 0;
 };
@@ -51,7 +54,9 @@ enum class DecodeStatus
 {
     Ok,
     Missing,          // ファイルが無い
-    BadJson,          // JSON として読めない
+    BadJson,          // 旧 JSON として読めない（バイナリでもない）
+    BadFormat,        // バイナリ形式だが版・長さ・型コードが不正
+    Tampered,         // 署名（HMAC）が合わない: 書き換え・破損・別のゲームのセーブ。読み込みは拒否する
 };
 const char* DecodeStatusName(DecodeStatus s);
 
@@ -60,6 +65,7 @@ struct DecodeResult
     DecodeStatus   status = DecodeStatus::Missing;
     nlohmann::json body;
     std::string    detail;   // 人が読む補足（パースエラーの位置など）
+    bool           legacyJson = false;   // 旧 JSON 形式だった（ReadSlot が新形式へ移行する）
     bool ok() const { return status == DecodeStatus::Ok; }
 };
 DecodeResult DecodeSaveFile(std::string_view bytes);

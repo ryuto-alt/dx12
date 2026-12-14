@@ -84,7 +84,7 @@ bool PakWriter::Open(const std::string& outPath, const GameSecret& secret)
     abort();
     m_finalPath = outPath;
     m_tmpPath   = outPath + ".tmp";
-    m_entries.clear(); m_blobs.clear(); m_newNames.clear(); m_carriedEnum.clear();
+    m_entries.clear(); m_blobs.clear(); m_newNames.clear(); m_carriedEnum.clear(); m_enumFolders.clear();
     m_dedupHits = 0; m_anyCompressed = false; m_error.clear(); m_pos = 0;
 
     if (!RandomBytes(m_salt, sizeof(m_salt)))
@@ -119,7 +119,7 @@ bool PakWriter::OpenExtending(const std::string& outPath, const std::string& bas
 
     m_finalPath = outPath;
     m_tmpPath   = outPath + ".tmp";
-    m_entries.clear(); m_blobs.clear(); m_newNames.clear(); m_carriedEnum.clear();
+    m_entries.clear(); m_blobs.clear(); m_newNames.clear(); m_carriedEnum.clear(); m_enumFolders.clear();
     m_dedupHits = 0; m_error.clear(); m_pos = 0;
     m_anyCompressed = (bh.flags & kHeaderAnyCompressed) != 0;
     std::memcpy(m_salt, bh.salt, sizeof(m_salt));
@@ -284,7 +284,12 @@ bool PakWriter::addEntry(const std::string& relPath, const uint8_t* data, std::s
     }
 
     m_entries[hash] = e;
-    m_newNames.push_back(norm);
+    {
+        // 列挙表には元の大文字小文字のパスを残す（getBGMList の表示名に使う。引くときは Normalize されるので影響しない）
+        std::string orig = relPath;
+        for (char& c : orig) if (c == '\\') c = '/';
+        m_newNames.emplace_back(norm, std::move(orig));
+    }
     return true;
 }
 
@@ -306,8 +311,8 @@ bool PakWriter::Finish()
         auto c = m_carriedEnum.find(folder);
         if (c != m_carriedEnum.end()) names = c->second;
         const std::string prefix = folder + "/";
-        for (const std::string& n : m_newNames)
-            if (n.compare(0, prefix.size(), prefix) == 0) names.insert(n);
+        for (const auto& [norm, orig] : m_newNames)
+            if (norm.compare(0, prefix.size(), prefix) == 0) names.insert(orig);
         putStr(folder);
         put32(static_cast<uint32_t>(names.size()));
         for (const std::string& n : names) putStr(n);
@@ -379,7 +384,8 @@ bool PakWriter::Finish()
         DeleteFileW(wtmp.c_str());
         m_tmpPath.clear();
         if (ec == ERROR_SHARING_VIOLATION || ec == ERROR_ACCESS_DENIED)
-            return setError("出力先の " + m_finalPath + " を置き換えられません。ゲームが起動中なら閉じてください（error " + std::to_string(ec) + "）");
+            return setError("出力先の " + m_finalPath + " を置き換えられません。使用中の可能性があります（ゲームの起動中・読み取り専用・権限なし）。error "
+                            + std::to_string(ec));
         return setError("出力ファイルの置き換えに失敗しました: error " + std::to_string(ec));
     }
     m_tmpPath.clear();

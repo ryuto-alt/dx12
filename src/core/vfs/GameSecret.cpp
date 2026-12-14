@@ -111,6 +111,7 @@ bool PatchGameSecretInExe(const std::filesystem::path& exePath, const GameSecret
 
 bool ReadGameSecretFromExe(const std::filesystem::path& exePath, GameSecret& out, bool& patched)
 {
+    patched = false;
     std::string err;
     std::vector<uint8_t> head;
     uint64_t off = 0; uint32_t sz = 0;

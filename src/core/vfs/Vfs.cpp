@@ -13,6 +13,8 @@
 #include <chrono>
 #include <filesystem>
 #include <future>
+#include <memory>
+#include <thread>
 #include <optional>
 #include <fstream>
 #include <cctype>
@@ -385,8 +387,15 @@ std::vector<uint8_t> ReadHandle::Take()
 
 ReadHandle ReadAsync(const std::string& relPath)
 {
+    // std::async の future は破棄時に完了を待ってしまう（捨てたハンドルでブロックする）ので、
+    // promise + 切り離したスレッドにする。ハンドルの破棄は待たない。
+    auto prom = std::make_shared<std::promise<std::vector<uint8_t>>>();
     ReadHandle h;
-    h.m_f = std::async(std::launch::async, [relPath] { return ReadAsset(relPath); }).share();
+    h.m_f = prom->get_future().share();
+    std::thread([prom, relPath] {
+        try { prom->set_value(ReadAsset(relPath)); }
+        catch (...) { prom->set_value({}); }
+    }).detach();
     return h;
 }
 

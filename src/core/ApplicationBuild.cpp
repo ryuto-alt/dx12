@@ -17,6 +17,7 @@
 #include "core/vfs/PakArchive.h"
 #include "core/vfs/GameSecret.h"
 #include "core/vfs/ShippedSettings.h"
+#include "core/save/PlayerFiles.h"   // キー割り当ての既定をバイナリ形式へ
 #include "core/KeyArtSplashLogic.h"   // 起動スプラッシュの画像の検査（サイズ上限）
 #include "core/SplashGame.h"          // assets/splash.json の解析
 #include "resource/AssetPrewarmer.h"
@@ -24,7 +25,9 @@
 #include <chrono>
 #include <fstream>
 #include <iterator>
+#include <cstring>
 #include <map>
+#include <tuple>
 #include <unordered_set>
 
 namespace dx12e
@@ -56,25 +59,125 @@ struct Pipeline
     bool Fail(const std::string& m) { err = m; return false; }
 
     bool Run();
-    bool CopyRuntime(const fs::path& dest);
+    // honorCancel=false は Finalize 用（出力の入れ替え中はキャンセルを見ない）
+    bool CopyRuntime(const fs::path& dest, bool honorCancel = true);
     bool PackAssets(const fs::path& pakPath);
     void BakeTextures();
     bool Finalize();
+    bool Build(const fs::path& dir);
 };
 
-// 書き込みで開けない（実行中の exe / 開かれている pak）か。存在しなければ false。
-bool IsFileInUse(const fs::path& p)
+// システムエラーの文言（UTF-8）
+std::string SysErrorText(DWORD e)
+{
+    wchar_t buf[512] = {};
+    const DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, e, 0, buf, 512, nullptr);
+    std::string s = PathResolver::WideToUtf8(std::wstring(buf, n));
+    while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ')) s.pop_back();
+    return "error " + std::to_string(e) + (s.empty() ? std::string() : ": " + s);
+}
+
+// 書き込みで開けない（実行中の exe / 開かれている pak など）なら 0 以外のシステムエラーを返す。存在しなければ 0。
+// 「ゲームが起動中」とは限らない（読み取り専用・権限なしでも出る）ので、呼び出し側は断定しない文言にする。
+DWORD FileNotWritableError(const fs::path& p)
 {
     std::error_code ec;
-    if (!fs::exists(p, ec)) return false;
+    if (!fs::exists(p, ec)) return 0;
     HANDLE h = CreateFileW(p.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE)
     {
         const DWORD e = GetLastError();
-        return e == ERROR_SHARING_VIOLATION || e == ERROR_ACCESS_DENIED || e == ERROR_LOCK_VIOLATION;
+        if (e == ERROR_SHARING_VIOLATION || e == ERROR_ACCESS_DENIED || e == ERROR_LOCK_VIOLATION) return e;
+        return 0;
     }
     CloseHandle(h);
-    return false;
+    return 0;
+}
+
+std::string LowerAscii(std::string s)
+{
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+// 出力フォルダ（または .new / .old）の中の、このビルドが作ったとは言えないもの。
+// 既知: *.exe / game.unopak(.tmp) / 旧 game.pak / *.bat（旧 <製品名>.bat）/ 旧 settings.json・input_bindings.json /
+//       *.dll / imgui.ini（ゲームが書く）/ D3D12/ / licenses/。それ以外が 1 つでもあれば置き換え対象にしない。
+std::vector<std::string> UnknownEntries(const fs::path& dir)
+{
+    std::vector<std::string> bad;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(dir, ec))
+    {
+        const std::string n = LowerAscii(PathResolver::WideToUtf8(e.path().filename().wstring()));
+        std::error_code tec;
+        if (e.is_directory(tec))
+        {
+            if (n == "d3d12" || n == "licenses") continue;
+        }
+        else
+        {
+            const std::string ext = LowerAscii(PathResolver::WideToUtf8(e.path().extension().wstring()));
+            if (ext == ".exe" || ext == ".dll" || ext == ".bat") continue;
+            if (n == "game.unopak" || n == "game.unopak.tmp" || n == "game.pak" || n == "settings.json"
+                || n == "input_bindings.json" || n == "imgui.ini") continue;
+        }
+        bad.push_back(PathResolver::WideToUtf8(e.path().filename().wstring()));
+    }
+    return bad;
+}
+
+std::string JoinFirst(const std::vector<std::string>& v, size_t maxN = 8)
+{
+    std::string s;
+    for (size_t i = 0; i < v.size() && i < maxN; ++i) s += (i ? ", " : "") + v[i];
+    if (v.size() > maxN) s += " ...（他 " + std::to_string(v.size() - maxN) + " 件）";
+    return s;
+}
+
+// 24 時間より古い dx12e_build_* の一時フォルダ（落ちたビルドの残骸）だけを消す。接頭辞が完全に一致するものに限る。
+void CleanStaleBuildTemp()
+{
+    std::error_code ec;
+    const fs::path root = fs::temp_directory_path(ec);
+    if (ec || root.empty()) return;
+    const auto now = fs::file_time_type::clock::now();
+    for (const auto& e : fs::directory_iterator(root, ec))
+    {
+        std::error_code tec;
+        if (!e.is_directory(tec)) continue;
+        const std::string n = PathResolver::WideToUtf8(e.path().filename().wstring());
+        if (n.rfind("dx12e_build_", 0) != 0) continue;
+        const auto lw = fs::last_write_time(e.path(), tec);
+        if (tec || now - lw < std::chrono::hours(24)) continue;
+        std::error_code rec;
+        saferm::RemoveAll(e.path(), rec, root);
+        Logger::Info("古いビルド用一時フォルダを消しました: {}", n);
+    }
+}
+
+// 出力フォルダの兄弟（<out>.new / <out>.old）
+fs::path SiblingDir(const fs::path& out, const wchar_t* suffix)
+{
+    fs::path p = out;
+    while (!p.empty() && (p.filename().empty())) p = p.parent_path();   // 末尾の区切りを落とす
+    return p.parent_path() / (p.filename().wstring() + suffix);
+}
+fs::path SiblingDir(const fs::path& out, const char* suffix)
+{
+    return SiblingDir(out, std::wstring(suffix, suffix + std::strlen(suffix)).c_str());
+}
+
+std::uintmax_t DirectoryBytes(const fs::path& dir)
+{
+    std::uintmax_t total = 0;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
+    {
+        std::error_code fec;
+        if (it->is_regular_file(fec)) { const auto s = it->file_size(fec); if (!fec) total += s; }
+    }
+    return total;
 }
 
 // assets/scenes 配下のどれかのシーンが保存済み taa.upscaler == "dlss" か（nvngx_dlss.dll を同梱するかの判定）。
@@ -108,7 +211,7 @@ bool ProjectUsesDlss(const fs::path& assetsDir)
 // ---- 段 1〜2: 出力先の用意とランタイムのコピー ---------------------------------------------
 // dest（出力フォルダ、または作業用の一時フォルダ）へ、GameRuntime.exe（ゲームごとの秘密を書いたもの）・DLL・D3D12/・licenses/ を置く。
 // ★DLL・ライセンス文のコピーに失敗したらビルドを失敗にする（以前は失敗を無視して、欠けた配布物が「完了」になっていた）。
-bool Pipeline::CopyRuntime(const fs::path& dest)
+bool Pipeline::CopyRuntime(const fs::path& dest, bool honorCancel)
 {
     const fs::path runtimeSrc = in.exeDir / "GameRuntime.exe";
     std::error_code ec;
@@ -120,7 +223,7 @@ bool Pipeline::CopyRuntime(const fs::path& dest)
     fs::create_directories(dest, ec);
     const fs::path exeDst = dest / in.exeName;
     fs::copy_file(runtimeSrc, exeDst, fs::copy_options::overwrite_existing, ec);
-    if (ec) return Fail("GameRuntime.exe をコピーできません（出力先のゲームが起動中なら閉じてください）: " + ec.message());
+    if (ec) return Fail("GameRuntime.exe をコピーできません（使用中の可能性: ゲームの起動中・読み取り専用・権限なし）: " + ec.message());
     {
         // ゲームごとの秘密を書く（PE の .unogs セクション。vfs/GameSecret.h）。ここを飛ばすと pak の鍵が全ゲーム共通の値になるので失敗にする。
         std::string perr;
@@ -146,7 +249,7 @@ bool Pipeline::CopyRuntime(const fs::path& dest)
     std::vector<std::string> copiedDlls;
     for (auto& entry : fs::directory_iterator(in.exeDir, ec))
     {
-        if (Cancelled()) return false;
+        if (honorCancel && Cancelled()) return false;
         if (!entry.is_regular_file()) continue;
         auto ext = entry.path().extension().string();
         if (ext != ".dll" && ext != ".DLL") continue;
@@ -219,7 +322,7 @@ bool Pipeline::CopyRuntime(const fs::path& dest)
     // ★input_bindings.json / settings.json は exe の隣へコピーしない（開発機の設定が配布物に混ざる原因だった）。
     //   許可リストの設定の既定値とキー割り当ての既定は PackAssets が pak の中へ入れる（vfs::ReadShippedSettings /
     //   vfs::ReadShippedInputBindings。docs/perf/SETTINGS_ALLOWLIST.md）。
-    return !Cancelled();
+    return !(honorCancel && Cancelled());
 }
 
 // ---- 段 3: game.unopak へ assets / scripts / shaders を詰める ---------------------------------
@@ -373,12 +476,17 @@ bool Pipeline::PackAssets(const fs::path& pakPath)
         if (!in.bindingsSrc.empty() && fs::exists(in.bindingsSrc, bec))
         {
             std::ifstream f(in.bindingsSrc, std::ios::binary);
-            const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-            if (!bytes.empty())
+            const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            // JSON → 実行時と同じバイナリ形式（input.bin と同じ。save/PlayerFiles.h）へ変換して入れる
+            const nlohmann::json j = nlohmann::json::parse(text, nullptr, /*allow_exceptions*/ false);
+            if (j.is_object())
             {
-                addBlob(vfs::kShippedInputEntry, bytes.data(), bytes.size());
-                Logger::Info("キー割り当ての既定を pak へ入れました");
+                const std::string bin = save::EncodeInputBindings(j);
+                addBlob(vfs::kShippedInputEntry, reinterpret_cast<const uint8_t*>(bin.data()), bin.size());
+                Logger::Info("キー割り当ての既定を pak へ入れました（バイナリ形式）");
             }
+            else if (!text.empty())
+                Logger::Warn("input_bindings.json を読めないため、キー割り当ての既定は出荷しません");
         }
     }
 
@@ -669,29 +777,72 @@ bool Pipeline::Run()
         Logger::Error("ビルドを中止しました: 出力先を作り直せない場所です（{}）: {}", why, in.outputDir.string());
         return Fail("出力先を作り直せない場所です（" + why + "）:\n" + in.outputDir.string());
     }
-    if (fs::exists(in.outputDir))
     {
         std::error_code ec;
-        const bool looksLikeBuild = fs::exists(in.outputDir / "Game.exe")
-                                 || fs::exists(in.outputDir / in.exeName)
-                                 || fs::exists(in.outputDir / vfs::kPakFileName)
-                                 || fs::exists(in.outputDir / vfs::kLegacyPakFileName)   // 旧形式の前回の出力
-                                 || fs::is_empty(in.outputDir, ec);
-        if (!looksLikeBuild)
+        // 出力フォルダ（と、前回の入れ替えが途中で残した .new / .old）は「このビルドが作った物だけ」のときだけ置き換え対象にする。
+        // 知らないファイルが 1 つでもあれば、何も消さずに中止する（別のフォルダを選ぶか、中身を片づけてもらう）。
+        for (const fs::path& d : { in.outputDir, SiblingDir(in.outputDir, ".new"), SiblingDir(in.outputDir, ".old") })
         {
-            Logger::Error("ビルドを中止しました: 出力先に過去のビルド以外のデータが存在します（保護のため中断）: {}",
-                          in.outputDir.string());
-            return Fail("出力先に過去のビルド以外のデータが存在します（保護のため中断しました）:\n" + in.outputDir.string());
-        }
-        // 前回の出力のゲームが起動中だと exe も pak も置き換えられない。数分かけてから失敗する前に、ここで止める。
-        for (const fs::path& p : { in.outputDir / in.exeName, in.outputDir / "Game.exe", in.outputDir / vfs::kPakFileName })
-            if (IsFileInUse(p))
+            if (!fs::exists(d, ec)) continue;
+            const auto bad = UnknownEntries(d);
+            if (!bad.empty())
             {
-                Logger::Error("ビルドを中止しました: 出力先のゲームが起動中です: {}", p.string());
-                return Fail("出力先のゲームが起動中のため上書きできません。ゲームを閉じてからもう一度ビルドしてください:\n" + p.string());
+                Logger::Error("ビルドを中止しました: 出力先にこのビルドが作ったもの以外があります: {} ({})", d.string(), JoinFirst(bad));
+                return Fail("出力先にこのビルドが作ったもの以外のファイルがあるため、何も消さずに中止しました。別のフォルダを指定するか、これらを移動・削除してください:\n"
+                            + d.string() + "\n" + JoinFirst(bad));
             }
+        }
+        // 前回の出力が使用中だと exe も pak も置き換えられない。数分かけてから失敗する前に、ここで止める。
+        if (fs::exists(in.outputDir, ec))
+        {
+            std::vector<fs::path> probes = { in.outputDir / in.exeName, in.outputDir / "Game.exe", in.outputDir / vfs::kPakFileName };
+            for (const auto& e : fs::directory_iterator(in.outputDir, ec))
+                if (LowerAscii(PathResolver::WideToUtf8(e.path().extension().wstring())) == ".exe") probes.push_back(e.path());
+            for (const fs::path& p : probes)
+                if (const DWORD e = FileNotWritableError(p))
+                {
+                    Logger::Error("ビルドを中止しました: 出力先のファイルを置き換えられません: {} ({})", p.string(), SysErrorText(e));
+                    return Fail("出力先のファイルを置き換えられません。使用中の可能性があります（ゲームの起動中・読み取り専用・権限なし）:\n"
+                                + p.string() + "\n" + SysErrorText(e));
+                }
+        }
     }
     if (Cancelled()) return false;
+
+    // 落ちたビルドが残した 24 時間より古い一時フォルダを片づけ、空き容量を確かめる（必要量: pak 2 つ分 + ランタイム + 余裕）。
+    CleanStaleBuildTemp();
+    {
+        std::error_code ec;
+        const std::uintmax_t assetsBytes = DirectoryBytes(in.assetsDir);
+        std::uintmax_t exeBytes = 0;
+        for (const auto& e : fs::directory_iterator(in.exeDir, ec))
+        {
+            std::error_code fec;
+            const std::string x = LowerAscii(PathResolver::WideToUtf8(e.path().extension().wstring()));
+            if (e.is_regular_file(fec) && (x == ".exe" || x == ".dll")) exeBytes += e.file_size(fec);
+        }
+        const std::uintmax_t need = 2 * assetsBytes + exeBytes + (256ull << 20);
+        const fs::path tempRoot = fs::temp_directory_path(ec);
+        fs::path outParent = in.outputDir.parent_path();
+        std::error_code cec;
+        fs::create_directories(outParent, cec);
+        const bool sameVol = !tempRoot.empty() && tempRoot.root_name() == outParent.root_name();
+        for (const auto& [where, dir, req] : { std::tuple<const char*, fs::path, std::uintmax_t>{"一時フォルダ", tempRoot, sameVol ? need * 2 : need},
+                                               std::tuple<const char*, fs::path, std::uintmax_t>{"出力先", outParent, need} })
+        {
+            if (!sameVol || std::string(where) == "一時フォルダ")
+            {
+                std::error_code sec;
+                const auto sp = fs::space(dir, sec);
+                if (!sec && sp.available < req)
+                {
+                    Logger::Error("ビルドを中止しました: {}の空き容量が足りません", where);
+                    return Fail(std::string(where) + "（" + dir.string() + "）の空き容量が足りません。必要の目安 "
+                                + std::to_string(req >> 20) + " MB、空き " + std::to_string(sp.available >> 20) + " MB");
+                }
+            }
+        }
+    }
 
     // 作業用の一時フォルダ。出力フォルダには最後に 1 回だけ書く。
     {
@@ -726,28 +877,80 @@ bool Pipeline::Run()
 bool Pipeline::Finalize()
 {
     std::error_code ec;
-    prog.SetDetail("出力フォルダを作り直し中");
-    // 前回の出力（旧 game.pak・<製品名>.bat を含む）を消す。使用中などで消せなければ、黙って混ぜずに失敗にする。
-    if (fs::exists(in.outputDir, ec))
-    {
-        bool hadLegacy = fs::exists(in.outputDir / vfs::kLegacyPakFileName, ec) || fs::exists(in.outputDir / (in.productName + ".bat"), ec);
-        saferm::RemoveAll(in.outputDir, ec);
-        if (ec || fs::exists(in.outputDir / in.exeName) || fs::exists(in.outputDir / vfs::kPakFileName))
-            return Fail("前回の出力を消せません。ゲームが起動中か、フォルダを開いているアプリを閉じてください:\n" + in.outputDir.string()
-                        + (ec ? "\n" + ec.message() : std::string()));
-        if (hadLegacy) Logger::Info("前回の旧形式の出力（{} / {}.bat）を消しました", vfs::kLegacyPakFileName, in.productName);
-    }
+    prog.SetDetail("出力を作成中");
+    // 完成した出力を兄弟フォルダ <out>.new に作って検証し、最後に 旧 → <out>.old、新 → <out> と入れ替える。
+    // どこで失敗しても .new を消すだけで、前回の出力は手つかずで残る。
+    const fs::path newDir = SiblingDir(in.outputDir, ".new");
+    const fs::path oldDir = SiblingDir(in.outputDir, ".old");
+    const fs::path parent = newDir.parent_path();
+    bool swapped = false;
+    auto cleanup = [&] {
+        std::error_code cec;
+        if (!swapped) saferm::RemoveAll(newDir, cec, parent);
+    };
+    for (const fs::path& d : { newDir, oldDir })   // 前回の入れ替えの残り（事前検査で「ビルドの物だけ」と確認済み）
+        if (fs::exists(d, ec)) { std::error_code rec; saferm::RemoveAll(d, rec, parent); }
     ec.clear();
-    fs::create_directories(in.outputDir, ec);
-    if (ec) return Fail("出力フォルダを作れません: " + ec.message());
+    fs::create_directories(newDir, ec);
+    if (ec) return Fail("出力用のフォルダを作れません: " + newDir.string() + ": " + ec.message());
 
-    if (!CopyRuntime(in.outputDir)) return false;
+    if (!Build(newDir)) { cleanup(); return false; }
+
+    // 入れ替え。出力が空き領域上で使われていないかをここでも確かめる。
+    prog.SetDetail("出力を入れ替え中");
+    {
+        const auto bad = fs::exists(in.outputDir, ec) ? UnknownEntries(in.outputDir) : std::vector<std::string>{};
+        if (!bad.empty())
+        {
+            cleanup();
+            return Fail("出力先にこのビルドが作ったもの以外のファイルが現れたため、何も消さずに中止しました:\n" + in.outputDir.string() + "\n" + JoinFirst(bad));
+        }
+        const bool hadOld = fs::exists(in.outputDir, ec);
+        if (hadOld)
+        {
+            fs::rename(in.outputDir, oldDir, ec);
+            if (ec)
+            {
+                cleanup();
+                return Fail("前回の出力を退避できません。使用中の可能性があります（ゲームの起動中・フォルダを開いているアプリ・権限なし）:\n"
+                            + in.outputDir.string() + "\n" + ec.message());
+            }
+        }
+        fs::rename(newDir, in.outputDir, ec);
+        if (ec)
+        {
+            const std::string why = ec.message();
+            std::error_code bec;
+            if (hadOld) fs::rename(oldDir, in.outputDir, bec);   // 元へ戻す
+            cleanup();
+            return Fail("新しい出力を置けません（前回の出力は元に戻しました）: " + why);
+        }
+        swapped = true;
+        if (hadOld)
+        {
+            const bool hadLegacy = fs::exists(oldDir / vfs::kLegacyPakFileName, ec) || fs::exists(oldDir / (in.productName + ".bat"), ec);
+            std::error_code rec;
+            saferm::RemoveAll(oldDir, rec, parent);
+            if (rec || fs::exists(oldDir, ec))
+                Logger::Warn("前回の出力（{}）を消せませんでした。手で消してください", oldDir.string());
+            else if (hadLegacy)
+                Logger::Info("前回の旧形式の出力（{} / {}.bat）を消しました", vfs::kLegacyPakFileName, in.productName);
+        }
+    }
+    return true;
+}
+
+// dir に完成した出力（exe・DLL・licenses・最終の pak）を作って検証する。キャンセルは見ない。
+bool Pipeline::Build(const fs::path& dir)
+{
+    std::error_code ec;
+    if (!CopyRuntime(dir, /*honorCancel*/ false)) return false;
     if (!extraLicenses.empty())
     {
-        fs::create_directories(in.outputDir / "licenses", ec);
+        fs::create_directories(dir / "licenses", ec);
         for (const auto& [name, bytes] : extraLicenses)
         {
-            std::ofstream out(in.outputDir / "licenses" / name, std::ios::binary);
+            std::ofstream out(dir / "licenses" / name, std::ios::binary);
             out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
             if (!out) return Fail("licenses/" + name + " を書けません");
         }
@@ -756,7 +959,7 @@ bool Pipeline::Finalize()
     // 最終の pak: 1 回目の pak の blob を引き継ぎ、焼いたテクスチャを足して、.tmp -> FlushFileBuffers -> MoveFileExW で置き換える。
     prog.SetDetail("最終の pak を書き出し中");
     vfs::PakWriter pak;
-    const std::string finalPak = PathResolver::WideToUtf8((in.outputDir / vfs::kPakFileName).wstring());
+    const std::string finalPak = PathResolver::WideToUtf8((dir / vfs::kPakFileName).wstring());
     if (!pak.OpenExtending(finalPak, PathResolver::WideToUtf8((stageDir / vfs::kPakFileName).wstring()), secret))
         return Fail(std::string(vfs::kPakFileName) + " を書き出せません: " + pak.Error());
     for (const auto& [rel, src] : bakedTextures)
@@ -769,7 +972,7 @@ bool Pipeline::Finalize()
     {
         vfs::GameSecret fromExe{};
         bool patched = false;
-        if (!vfs::ReadGameSecretFromExe(in.outputDir / in.exeName, fromExe, patched) || !patched || fromExe != secret)
+        if (!vfs::ReadGameSecretFromExe(dir / in.exeName, fromExe, patched) || !patched || fromExe != secret)
             return Fail("出力の exe にゲームごとの秘密が書かれていません");
         vfs::PakArchive check;
         std::string verr;
@@ -796,7 +999,7 @@ void RunBuildJob(const BuildInput& in, BuildProgress& prog)
     if (!p.stageDir.empty())
     {
         std::error_code ec;
-        saferm::RemoveAll(p.stageDir, ec);
+        saferm::RemoveAll(p.stageDir, ec, p.stageDir.parent_path());
     }
     if (!ok && prog.cancelRequested.load())
     {

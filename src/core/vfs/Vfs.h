@@ -92,7 +92,7 @@ ReadHandle ReadAsync(const std::string& relPath);
 // ビルドが settings.json の許可リストのキーだけを pak へ入れる。読み手（Application::LoadPersistStore）が呼ぶ。
 // ゲームモードでなければ false。
 bool ReadShippedSettings(std::map<std::string, double>& out);
-// ビルドが pak へ入れたキー割り当ての既定（input_bindings.json の中身そのまま）。無ければ空。
+// ビルドが pak へ入れたキー割り当ての既定（save/PlayerFiles.h の input.bin と同じバイナリ形式）。無ければ空。
 std::vector<uint8_t> ReadShippedInputBindings();
 
 // 絶対パス版 Exists。ReadAssetAbs と同じプレフィックス剥がしで相対キーへ正規化してから

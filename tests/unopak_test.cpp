@@ -167,7 +167,7 @@ struct Fixture
         ok &= w.AddBlob("models/big.bin", big.data(), big.size());
         ok &= w.AddBlob("models/big2.bin", big2.data(), big2.size());
         ok &= w.AddBlob("data/empty.txt", nullptr, 0);                    // 0 バイト
-        ok &= w.AddBlob("audio/bgm/a.ogg", small1.data(), 100);
+        ok &= w.AddBlob("audio/bgm/Intro.ogg", small1.data(), 100);
         ok &= w.AddBlob("audio/bgm/sub/b.wav", small2.data(), 120);
         ok &= w.AddBlob("audio/sfx/x.wav", small2.data(), 130);
         ok &= w.Finish();
@@ -267,10 +267,25 @@ static void Test_Format()
     // 列挙表: 登録したフォルダだけ引ける（配下を再帰・昇順）
     std::vector<std::string> list;
     CHECK(a.List("audio/bgm", list));
-    CHECK(list.size() == 2 && list[0] == "audio/bgm/a.ogg" && list[1] == "audio/bgm/sub/b.wav");
+    CHECK(list.size() == 2 && list[0] == "audio/bgm/Intro.ogg" && list[1] == "audio/bgm/sub/b.wav");
     CHECK(a.List("assets/Audio/BGM/", list) && list.size() == 2);   // 正規化される
     CHECK(!a.List("audio/sfx", list));                              // 登録していない
 
+    // 列挙表は元の大文字小文字を保つ（Intro.ogg）。同じ writer を開き直したら列挙フォルダは引き継がない。
+    {
+        vfs::PakWriter w;
+        CHECK(w.Open((fx.dir / "reuse1.unopak").string(), fx.secret));
+        w.AddEnumFolder("audio/bgm");
+        CHECK(w.AddBlob("audio/bgm/X.ogg", fx.small1.data(), 10));
+        CHECK(w.Finish());
+        CHECK(w.Open((fx.dir / "reuse2.unopak").string(), fx.secret));
+        CHECK(w.AddBlob("audio/bgm/Y.ogg", fx.small1.data(), 10));
+        CHECK(w.Finish());
+        vfs::PakArchive r2;
+        CHECK(r2.Mount((fx.dir / "reuse2.unopak").string(), fx.secret));
+        std::vector<std::string> l2;
+        CHECK(!r2.List("audio/bgm", l2));   // 2 つ目には列挙フォルダが無い
+    }
     // 重複・衝突の登録は失敗する
     {
         vfs::PakWriter w;
@@ -558,7 +573,7 @@ static void Test_VfsFacade()
         CHECK(w.AddBlob("audio/bgm/z.wav", fx.small2.data(), 65));
         const Bytes st = vfs::PackShippedSettings({{"video_vsync", 1}, {"shadow_quality", 2}});
         CHECK(w.AddBlob(vfs::kShippedSettingsEntry, st.data(), st.size()));
-        const Bytes in = Str("{\"jump\":[{\"key\":32}]}");
+        const Bytes in = Str("UNIN-placeholder");
         CHECK(w.AddBlob(vfs::kShippedInputEntry, in.data(), in.size()));
         CHECK(w.Finish());
     }

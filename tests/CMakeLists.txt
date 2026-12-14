@@ -2974,6 +2974,19 @@ if(TARGET Scripting)
     endif()
     add_test(NAME LuaJsonTests COMMAND LuaJsonTests)
 
+    # プレイヤーのファイル（A9）: セーブの型付きバイナリ + HMAC（Lua の全部の値の往復・改ざん拒否）・旧 JSON からの移行・
+    # 原子的な書き込み・既定値の層。LuaJson.cpp を直接ビルドして Core（save/*）とリンクする。
+    add_executable(PlayerFilesTests player_files_test.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/LuaJson.cpp)
+    target_include_directories(PlayerFilesTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
+    target_link_libraries(PlayerFilesTests PRIVATE Core ${LUA_LIBRARIES} sol2::sol2 Microsoft::DirectXMath
+                                                   nlohmann_json::nlohmann_json)
+    if(MSVC)
+        target_compile_options(PlayerFilesTests PRIVATE ${DX12_COMPILE_OPTIONS} /bigobj)
+        target_compile_definitions(PlayerFilesTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME PlayerFilesTests COMMAND PlayerFilesTests)
+
     # Lua のサンドボックス（io / os / dofile / load(バイトコード) などを使えなくする・fs.* が外へ出ない）と
     # 実行時間の上限（while true do end が止まる）。Lua / sol2 だけに依存するので直接ビルドする。
     add_executable(LuaSandboxTests lua_sandbox_test.cpp

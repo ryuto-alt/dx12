@@ -69,7 +69,7 @@ private:
     std::map<uint64_t, PakEntry>          m_entries;         // pathHash 昇順
     std::unordered_map<std::string, BlobRef> m_blobs;        // contentHash(32B 生バイト) -> blob
     std::set<std::string>                 m_enumFolders;
-    std::vector<std::string>              m_newNames;        // この writer が追加したエントリの正規化パス
+    std::vector<std::pair<std::string, std::string>> m_newNames;   // この writer が追加したエントリの（正規化パス, 元の大文字小文字のパス）
     std::map<std::string, std::set<std::string>> m_carriedEnum;   // OpenExtending で引き継いだ列挙表
     uint8_t                               m_salt[kSaltLen] = {};
     PakKeys                               m_keys;

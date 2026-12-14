@@ -2452,6 +2452,8 @@ private:
     void   PersistSet(const std::string& key, double v);
     std::unordered_map<std::string, double> m_persistStore;
     bool m_persistLoaded = false;
+    // 出荷時の既定値の層（pak の許可リスト。配布ゲームのみ）。m_persistStore はプレイヤーが変えた分だけ。
+    std::unordered_map<std::string, double> m_persistDefaults;
 
     // W05-01b: 以後 W7 まで Application.h は凍結。追加メンバの入口はこの 2 つ（中身は各レーンの TU 側）
     std::unique_ptr<FeatureRegistry, FeatureRegistryDeleter>   m_features;     // α3 が作る

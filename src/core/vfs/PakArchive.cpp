@@ -185,7 +185,9 @@ bool PakArchive::Mount(const std::string& path, const GameSecret& secret)
     if (th.magic != kTocMagic || th.entryCount != h.entryCount)
         return fail("TOC の中身が不正です");
     const uint64_t entriesBytes = static_cast<uint64_t>(th.entryCount) * sizeof(PakEntry);
-    if (sizeof(TocHeader) + entriesBytes + th.enumBytes != toc.size())
+    // 加算が桁あふれしないよう、先に各項を toc.size() と比べる（認証済みでも値は検証する）
+    if (th.entryCount > toc.size() / sizeof(PakEntry) || th.enumBytes > toc.size()
+        || sizeof(TocHeader) + entriesBytes + th.enumBytes != toc.size())
         return fail("TOC の長さが合いません");
 
     m_toc.resize(th.entryCount);
@@ -203,7 +205,9 @@ bool PakArchive::Mount(const std::string& path, const GameSecret& secret)
         const PakEntry& e = m_toc[i];
         if (i > 0 && m_toc[i - 1].pathHash >= e.pathHash)
             return fail("TOC の並びが不正です");
-        st.totalOriginal += e.originalSize;
+        if (e.originalSize >= 0xFFFFFFFFull)   // 1 エントリは 4GiB 未満（BCrypt / Xpress の 32bit 長）
+            return fail("エントリのサイズが大きすぎます");
+        st.totalOriginal += e.originalSize;   // 各 < 4GiB かつ件数は TOC の長さで抑えられているので桁あふれしない
         if (e.flags & kEntryEmpty)
         {
             if (e.storedSize != 0 || e.originalSize != 0)
@@ -242,6 +246,8 @@ bool PakArchive::Mount(const std::string& path, const GameSecret& secret)
             std::string folder;
             uint32_t cnt = 0;
             if (!rdStr(folder) || !rd32(cnt))
+                return fail("列挙表が不正です");
+            if (static_cast<uint64_t>(cnt) * 4 > static_cast<uint64_t>(end - p))   // 各名前は最低 4 バイト（長さ）
                 return fail("列挙表が不正です");
             std::vector<std::string> names(cnt);
             for (uint32_t k = 0; k < cnt; ++k)
