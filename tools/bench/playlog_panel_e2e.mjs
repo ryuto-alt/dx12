@@ -114,19 +114,25 @@ try {
   await shot("d3_after_stop");   // 新しいセッションが一覧に載る
 
   // 新しいセッションを選んでしおりの行をクリック（左の一覧の先頭）
-  const row = await find(path.basename(dir).slice(9, 11) + ":" + path.basename(dir).slice(11, 13));
-  if (row && row.rect) { await click(row.rect.x + 20, row.rect.y + 10); await sleep(1500); }
+  const row = await find("playlog.session." + path.basename(dir), false);
+  const ri = row && row.items && row.items[0];
+  check(!!ri, "新しいセッションの行が見つかる");
+  if (ri) { await click(ri.center.x, ri.center.y); await sleep(1500); }
+  const tl = await find("playlog.timeline", false);
+  const ti = tl && tl.items && tl.items[0];
+  if (ti) { await click(ti.rect.x + ti.rect.w * 0.5, ti.rect.y + ti.rect.h * 0.9); await sleep(800); }   // しおり/イベントのマーカー付近を選ぶ
   await shot("d3_real_session");
 
   // ---- C. 右クリックメニュー（既存）
-  await c.call("editor_select", { name: "Player" }).catch(() => {});
+  await c.call("editor_select", { names: ["Player"] }).catch(() => {});
   await sleep(800);
   await shot("d3_inspector");
   const reset = await find("Position");
   console.log("find Position:", JSON.stringify(reset)?.slice(0, 200));
-  if (reset && (reset.rect || reset.x !== undefined)) {
-    const r = reset.rect ?? { x: reset.x, y: reset.y, w: 10, h: 10 };
-    await c.call("imgui_pointer", { action: "click", x: r.x + 4, y: r.y + 4, button: "right" });
+  const pi = reset && reset.items && reset.items[0];
+  console.log("Position items:", reset && reset.counts ? JSON.stringify(reset.counts) : "none");
+  if (pi) {
+    await c.call("imgui_pointer", { action: "click", x: pi.center.x, y: pi.center.y, button: "right" });
     await sleep(500);
     await shot("d3_rightclick");
     const menu = await find("既定値へリセット") ?? await find("リセット");

@@ -14,6 +14,7 @@
 #include "editor/panels/PlayLogModel.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/GraphicsDevice.h"
+#include "gui/VirtualInputImGui.h"   // AnchorLastItem（dx12_imgui_find 用）
 #include "scene/Scene.h"
 
 #include <Windows.h>
@@ -378,6 +379,7 @@ void DrawSessionList(State& s)
         if (ImGui::Selectable("##row", sel, 0, ImVec2(0, rowH)))
             if (!sel) OpenSession(s, m.id);
         const bool hov = ImGui::IsItemHovered();
+        vinput_gui::AnchorLastItem("item", ("playlog.session." + m.id).c_str());   // dx12_imgui_find 用
         ImGui::PopID();
         const float fh = ImGui::GetTextLineHeight();
         const float x = p0.x + ui::Px(8.0f);
@@ -532,6 +534,7 @@ void DrawTimeline(State& s, EditorContext& ctx, Scene* scene)
     const ImGuiIO& io = ImGui::GetIO();
 
     ImGui::InvisibleButton("##timeline", ImVec2(w, totalH), ImGuiButtonFlags_MouseButtonLeft);
+    vinput_gui::AnchorLastItem("item", "playlog.timeline");   // dx12_imgui_find 用（左端から labelW が時間軸の始まり）
     const bool hovered = ImGui::IsItemHovered();
     const bool active = ImGui::IsItemActive();
     const ImVec2 mp = io.MousePos;
@@ -935,6 +938,7 @@ void DrawDetail(State& s, EditorContext& ctx, Scene* scene)
             const bool can = !ctx.isPlaying && (s.snap.hasPlayer || s.snap.hasCamera);
             ImGui::BeginDisabled(!can);
             if (ui::PrimaryButton("この位置からテストプレイ")) RequestPlayFromBookmark(ctx, s.snap);
+            vinput_gui::AnchorLastItem("button", "playlog.playFromHere");
             ImGui::EndDisabled();
             if (!can && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("%s", ctx.isPlaying ? "Play を止めてから押してください" : "位置の記録がありません");
