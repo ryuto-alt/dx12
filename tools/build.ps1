@@ -295,6 +295,27 @@ try {
     Write-Host "[build] slot $slotGot/$slotCount (mode=$slotMode)"
     # スロット 2 以降は -Jobs 未指定なら -j 8(E コアの 2 本目は -j 10。利用者が戻ってきても影響を小さくする)
     if (-not $jobsExplicit -and $slotGot -ge 2) { $Jobs = if ($slotMode -eq 'ecore') { 10 } else { 8 } }
+    # 並列数の方針(docs/BUILD_SPEED.md): スロット 1 で -Jobs 未指定のとき
+    #   離席中(最後の入力から $idleMinMin 分以上)= 論理コア-4(i7-14700F なら 24)。操作中 = 従来どおり min(12, 論理コア/2)。
+    #   どちらも「空き物理メモリ / 1.5GB」(cl 1 本の実測ピーク ~1.5GB。sol2 / PCH の TU はもっと食う)で上限をかける。
+    #   スロット 2 以降・E コアの 2 本目(上の固定値)と明示 -Jobs も、メモリの上限だけは守る(明示 -Jobs は上限を超えるとき警告して下げる)。
+    $jobsWhy = if ($jobsExplicit) { 'explicit -Jobs' } elseif ($slotGot -ge 2) { "slot $slotGot ($slotMode)" } else { 'user active' }
+    if (-not $jobsExplicit -and $slotGot -eq 1) {
+        $idleNow = Get-UserIdleSec
+        if ($idleNow -ge $idleMinMin * 60) {
+            $Jobs = [Math]::Max(2, [Environment]::ProcessorCount - 4)
+            $jobsWhy = ('user idle {0:n0}s >= {1:n0}s: logical-4' -f $idleNow, ($idleMinMin * 60))
+        } else { $jobsWhy = ('user active (idle {0:n0}s): min(12, logical/2)' -f $idleNow) }
+    }
+    $gbPerJob = 1.5
+    if ($env:DX12_BUILD_GB_PER_JOB -match '^\d+(\.\d+)?$') { $gbPerJob = [double]$env:DX12_BUILD_GB_PER_JOB }
+    $freeNow = Get-FreePhysicalGb
+    $ramCap = [Math]::Max(2, [int][Math]::Floor($freeNow / $gbPerJob))
+    if ($Jobs -gt $ramCap) {
+        $jobsWhy += ('; capped by free RAM {0:n1} GB / {1:n1} GB = {2}' -f $freeNow, $gbPerJob, $ramCap)
+        $Jobs = $ramCap
+    }
+    Write-Host ("[build] jobs={0} ({1})" -f $Jobs, $jobsWhy)
     $prio = if ($slotGot -ge 2) { 'Idle' } else { 'BelowNormal' }
 
     # マーカー(ディレクトリが既にある場合だけ。無ければ cmake が作るので省略)
@@ -385,14 +406,32 @@ try {
     }
     $args2 += @('--', '-l', ([Environment]::ProcessorCount - 2))
     Write-Host "[build] cmake $($args2 -join ' ')  (jobs=$Jobs, priority=$prio$(if ($slotMode -eq 'ecore') { ', e-core affinity' }))"
+    # ccache の命中数(ビルド前後の差。他のビルドも同じキャッシュを使うので、同時に走っていると混ざる)
+    function Get-CcacheCounters {
+        $d = if ($env:UNO_CCACHE_DIR) { $env:UNO_CCACHE_DIR } else { Join-Path $env:USERPROFILE '.cache\uno-ccache' }
+        if (-not (Get-Command ccache -ErrorAction SilentlyContinue) -or -not (Test-Path $d)) { return $null }
+        $h = @{}
+        try {
+            $env:CCACHE_DIR = $d
+            foreach ($l in (& ccache --print-stats 2>$null)) { if ($l -match '^(\w+)\t(\d+)') { $h[$Matches[1]] = [int64]$Matches[2] } }
+        } catch { return $null }
+        return $h
+    }
+    $ccBefore = Get-CcacheCounters
     $bsw = [Diagnostics.Stopwatch]::StartNew()
-    $cmdArgs = ($args2 | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }) -join ' '
+    $cmdArgs =($args2 | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }) -join ' '
     $oldCp = $null
     try { $oldCp = ((& cmd /c chcp 2>$null) -replace '\D', '') } catch {}
     & cmd /c "chcp 65001>nul && cmake $cmdArgs"
     $code = $LASTEXITCODE
     if ($oldCp -match '^\d+$' -and $oldCp -ne '65001') { & cmd /c "chcp $oldCp>nul" }   # 呼び出し元のコンソール コードページを戻す
     Write-Host ("[build] {0} in {1:n1}s (exit {2})" -f ($(if ($code -eq 0) { 'OK' } else { 'FAILED' })), $bsw.Elapsed.TotalSeconds, $code)
+    $ccAfter = Get-CcacheCounters
+    if ($ccBefore -and $ccAfter) {
+        $dh = ($ccAfter['direct_cache_hit'] - $ccBefore['direct_cache_hit']) + ($ccAfter['preprocessed_cache_hit'] - $ccBefore['preprocessed_cache_hit'])
+        $dm = $ccAfter['cache_miss'] - $ccBefore['cache_miss']
+        if (($dh + $dm) -gt 0) { Write-Host ("[build] ccache: {0} hits / {1} misses ({2:p0} hit)" -f $dh, $dm, ($dh / ($dh + $dm))) }
+    }
     # スロットを先に手放す(以降の検査は読み取りだけ。他のビルドを待たせない。ディレクトリ単位のロックは finally まで持つ)
     if ($slotGot -ne 0) { try { $slotMutexes[$slotGot - 1].ReleaseMutex() } catch {}; $slotGot = 0 }
     # ビルド後に `#deps 0` の .obj の件数を表示する(0 が正常)。.ninja_deps が変わっていないなら前回の結果のまま

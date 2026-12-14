@@ -46,7 +46,7 @@ if (Test-Path $dlssLib) { Write-Host '[gate] OK   DLSS SDK (third_party/dlss)' }
 else { Write-Host '[gate] NG   DLSS SDK が無い（pwsh tools/fetch_dlss.ps1。性能ゲートは DLSS の列で判定する）'; $bad++ }
 if ($bad -gt 0) { exit 1 }
 if ($CheckOnly) { exit 0 }
-$cfg = @('-S', $root, '-B', (Join-Path $root $Dir), '-DUNO_GATE=ON', '-DUNO_ENABLE_DLSS=ON',
+$cfg = @('-S', $root, '-B', (Join-Path $root $Dir), '-DUNO_GATE=ON', '-DUNO_DEV_LINK=OFF', '-DUNO_ENABLE_DLSS=ON',
          '-DSPLASH_AV_REQUIRED=ON', '-DVFX_BAKE_REQUIRED=ON', '-DPARITY_REQUIRED=ON',
          "-DSPLASH_AV_PYTHON=$Python", "-DVFX_BAKE_PYTHON=$Python", "-DPARITY_PYTHON=$Python")
 Write-Host "[gate] cmake $($cfg -join ' ')"

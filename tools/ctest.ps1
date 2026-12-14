@@ -1,8 +1,10 @@
 <#
   ctest のラッパー。昼に GPU テストや UI テストを走らせてしまわないための既定を持つ。
 
-    pwsh tools/ctest.ps1                       # 既定: gpu と ui のラベルを除外して実行
-    pwsh tools/ctest.ps1 -R Anchor             # 名前の正規表現（ctest の -R をそのまま渡す）
+    pwsh tools/ctest.ps1                       # 既定(反復): -Changed(変更に関係するテストだけ)+ gpu / ui / slow ラベルを除外
+    pwsh tools/ctest.ps1 -All                  # 全件(-Changed なし)+ slow(遅い上位 7 本)も含める。gpu / ui は含めない
+    pwsh tools/ctest.ps1 -Slow                 # slow ラベルを含める(-Changed の絞り込みは既定のまま外れる)
+    pwsh tools/ctest.ps1 -R Anchor            # 名前の正規表現（ctest の -R をそのまま渡す）
     pwsh tools/ctest.ps1 -Changed              # 基準ブランチからの変更ファイルに関係するテストだけ(下記)
     pwsh tools/ctest.ps1 -Changed -Base master # 基準を指定(既定: DX12_BASE_REF > overhaul/wave0 > master)
     pwsh tools/ctest.ps1 -Changed -Plan        # 実行せず、選んだテストと理由だけを JSON で出す
@@ -47,9 +49,11 @@ param(
     [string]$Base = '',
     [switch]$Plan,
     [switch]$StrictRed,
+    [switch]$All,    # 全件(-Changed の絞り込みをしない)+ slow ラベルも含める。gpu / ui は含めない(それは -Gpu / -Ui)
+    [switch]$Slow,   # slow ラベル(遅い上位 7 本)を含める
     [string]$KnownRed = '',
     [string]$Dir = 'build\release',
-    [int]$Jobs = 10,   # CPU だけのテストの並列数。gpu / ui のテストは常に 1 本ずつ
+    [int]$Jobs = 10,   # CPU だけのテストの並列数(未指定: 操作中は 10 を E コアで、離席中は 論理コア-4 を空きメモリで頭打ち)。gpu / ui のテストは常に 1 本ずつ
     [int]$Timeout = 300,
     [int]$SlotWaitMinutes = -1,  # -1 = 既定: DX12_SLOT_WAIT_MIN > 8 分(エージェントの前景ツールは 10 分で切れる。取れなければ終了コード 3 + retry の案内)
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest
@@ -92,6 +96,16 @@ if (-not (Test-Path (Join-Path $buildDir 'CTestTestfile.cmake'))) {
 $exclude = @()
 if (-not $Gpu) { $exclude += 'gpu' }
 if (-not $Ui)  { $exclude += 'ui' }
+# slow ラベル(実測の遅い上位 7 本。tests/CMakeLists.txt の LABELS)は、日々の反復では外す。
+# 含める条件: -Slow / -All / -Gpu / -Ui(ゲートや離席中の全件)/ -R(名前を指定したテストは含める)/ -N(一覧)
+$includeSlow = $Slow -or $All -or $Gpu -or $Ui -or [bool]$R -or $N -or $Rest
+if (-not $includeSlow) { $exclude += 'slow' }
+# 反復の既定は -Changed(変更に関係するテストだけ)。絞り込まれるのは -R / -Gpu / -Ui / -All / -Slow / -StrictRed / -N / -Plan / -Base が無い素の呼び出しだけ。
+# 統合・ゲート(-StrictRed / -Gpu -Ui)や -All は従来どおり全件。DX12_CTEST_NO_CHANGED=1 で既定の -Changed をやめる。
+if (-not $Changed -and -not ($R -or $Gpu -or $Ui -or $All -or $Slow -or $StrictRed -or $N -or $Plan -or $Base -or $Rest) -and $env:DX12_CTEST_NO_CHANGED -ne '1' -and $env:DX12_STRICT_RED -ne '1') {
+    $Changed = [switch]$true
+    Write-Host '[ctest] 既定の反復モード: -Changed(変更に関係するテストだけ)+ slow / gpu / ui を除外。全件は -All(遅い 7 本も含む)'
+}
 
 # --- テスト一覧(名前・exe・ラベル)。-N 以外では常に取る(-Changed の選択と合格の記録に使う)
 function Get-TestList {
@@ -235,6 +249,17 @@ try {
             Where-Object { (-not $selectedNames) -or ($selectedNames -contains $_.name) } |
             Where-Object { (-not $R) -or ($_.name -match $R) } | ForEach-Object name)
     }
+    # CPU テストの並列数(-Jobs 未指定のとき): 離席中(枠 1 で最後の入力から DX12_BUILD_IDLE_MIN 分以上)= 論理コア-4・固定なし、
+    # 操作中 = 従来どおり 10 本・E コア固定。どちらも空き物理メモリ / 0.75GB(テスト 1 本の目安)で頭打ち。選んだ値は表示する。
+    $awayRun = $false
+    $jobsWhy = 'default'
+    if (-not $PSBoundParameters.ContainsKey('Jobs') -and $testSlot.Slot -le 1 -and (Test-DxUserAway)) {
+        $Jobs = [Math]::Max(2, [Environment]::ProcessorCount - 4); $awayRun = $true; $jobsWhy = 'user away: logical-4, no core pinning'
+    } elseif ($PSBoundParameters.ContainsKey('Jobs')) { $jobsWhy = 'explicit -Jobs' }
+    $freeGbNow = Get-DxSlotFreePhysicalGb
+    $ramCap = [Math]::Max(2, [int][Math]::Floor($freeGbNow / 0.75))
+    if ($Jobs -gt $ramCap) { $jobsWhy += ('; capped by free RAM {0:n1} GB / 0.75 = {1}' -f $freeGbNow, $ramCap); $Jobs = $ramCap }
+    Write-Host ("[ctest] cpu jobs={0} ({1})" -f $Jobs, $jobsWhy)
     $groups = @()   # @{ Name; Args; Jobs; Pin; Junit }
     $tmpBase = Join-Path ([IO.Path]::GetTempPath()) ("dx12-ctest-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
     if ($split) {
@@ -266,7 +291,7 @@ try {
         $groups += @{ Name = 'all'; Args = $fa; Jobs = $(if ($Gpu -or $Ui) { 1 } else { $Jobs }); Pin = (-not ($Gpu -or $Ui)); Junit = "$tmpBase-all.xml" }
     }
     $pinMask = $null
-    if ($testSlot.Slot -le 1 -and $env:DX12_CTEST_NO_PIN -ne '1') { $pinMask = Get-DxEfficiencyCoreMask }
+    if ($testSlot.Slot -le 1 -and -not $awayRun -and $env:DX12_CTEST_NO_PIN -ne '1') { $pinMask = Get-DxEfficiencyCoreMask }
     $origAffinity = $null
     try { $origAffinity = (Get-Process -Id $PID).ProcessorAffinity } catch {}
     $sw = [Diagnostics.Stopwatch]::StartNew()
