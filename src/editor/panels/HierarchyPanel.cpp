@@ -4,6 +4,8 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
+#include "editor/UiWidgetsGg.h"      // BeginModal / ConfirmHeader（フォルダ削除の確認）
+#include "editor/FolderStyle.h"      // フォルダの色
 #include "editor/panels/GitTeamPanel.h"   // シーンのファイルの LFS ロック（段階 4-A）
 #include "editor/UiMotion.h"      // 選択行の左指針のスライド（kSelectionSlide）
 #include "editor/EntityGlyph.h"
@@ -247,13 +249,31 @@ void HierarchyPanel::RefreshModel(entt::registry& reg, EditorContext& ctx)
     const unsigned mask = ctx.hierTypeFilter & hier::kAllTypes;
     m_filterActive = mask != 0 || !m_query.Empty();
 
+    // フォルダごとの中身の数（構造が変わった時だけ）
+    if (m_folderCountsVersion != m_structVersion)
+    {
+        m_folderCountsVersion = m_structVersion;
+        m_folderCounts.clear();
+        if (eflags::AnyOf<EditorFolder>(reg))
+            for (entt::entity f : reg.view<EditorFolder>())
+                m_folderCounts[f] = hier::CountLeafDescendants(reg, m_index, f);
+    }
+
     if (!m_filterActive)
     {
-        const uint64_t rk = Mix(Mix(m_structVersion, m_openVersion), 0x51);
+        const uint64_t rk = Mix(Mix(Mix(Mix(m_structVersion, m_openVersion), 0x51), m_autoGroup ? 1 : 2), static_cast<uint64_t>(m_mode) + 7);
         if (rk != m_rowsKey)
         {
-            hier::BuildRows(m_index, m_openNodes, m_rows);
+            LARGE_INTEGER f0, t0, t1;
+            QueryPerformanceFrequency(&f0); QueryPerformanceCounter(&t0);
+            hier::GroupOptions go;
+            go.autoGroup = m_autoGroup;
+            go.mode = m_mode;
+            hier::BuildRowsEx(reg, m_index, m_openNodes, m_openGroups, m_openAllGroupsPending, go, m_rows, m_gm);
+            m_openAllGroupsPending = false;
             m_rowsKey = rk;
+            QueryPerformanceCounter(&t1);
+            m_lastBuildMs = static_cast<float>(static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 / static_cast<double>(f0.QuadPart));
         }
     }
     else
@@ -365,7 +385,9 @@ void HierarchyPanel::DrawEntityNode(entt::registry& reg, EditorContext& ctx, ent
     ImGui::PushID(static_cast<int>(static_cast<u32>(e)));
 
     // フィルタ中の行は子の開閉をしない（一致した行だけを平らに並べる）。子を持つ親でも葉として描く。
-    const size_t childCount = flat ? 0 : m_index.ChildCount(e);
+    // 種類別ビューは実体の親子を無視する（全部葉として並べる）
+    const bool kindView = !flat && m_mode == hier::ViewMode::ByKind;
+    const size_t childCount = (flat || kindView) ? 0 : m_index.ChildCount(e);
     const bool hasChildren = childCount > 0;
     const bool selected = ctx.IsSelected(e);
 
@@ -499,17 +521,35 @@ void HierarchyPanel::DrawEntityNode(entt::registry& reg, EditorContext& ctx, ent
         const float alpha = dimmed ? 0.42f : 1.0f;
         const float tx = rowX + fs + st.FramePadding.x * 2.0f;
         EntityGlyph g = PickEntityGlyph(reg, e, hasChildren);
-        if (isFolder) g = {open && hasChildren ? ICON_FOLDER_OPEN : ICON_FOLDER, &th::TypeFolder};
+        ImVec4 folderTint = th::TypeFolder;
+        float folderRgb[3] = {};
+        const EditorFolder* fdata = isFolder ? reg.try_get<EditorFolder>(e) : nullptr;
+        const bool folderColored = fdata && folderstyle::ColorRgb(fdata->color, folderRgb);
+        if (folderColored) folderTint = ImVec4(folderRgb[0], folderRgb[1], folderRgb[2], 1.0f);
+        if (isFolder) g = {open && hasChildren ? ICON_FOLDER_OPEN : ICON_FOLDER, &folderTint};
         ui::DrawIconCentered(dl, g.glyph, ImVec2(tx + ui::Px(8.0f), cy),
                              ImGui::GetColorU32(th::WithAlpha(*g.tint, alpha)), ui::Px(16.0f));
-
-        // 折りたたんだ親（と、フォルダ）は「中に何個いるか」を行の右端に出す（畳んだままでも規模が分かる）。
-        // 数字は等幅。目 / 鍵の列のぶん内側へ寄せる。
-        float clipRight = rowMax.x - ui::Px(6.0f);
-        if (hasChildren && (!open || isFolder))
+        if (folderColored)
         {
+            // 色のドット（アイコンの右下。暗い縁取りで面から浮かせる）
+            const ImVec2 dc(tx + ui::Px(15.0f), cy + ui::Px(5.0f));
+            dl->AddCircleFilled(dc, ui::PxF(4.4f), ImGui::GetColorU32(th::Bg1), 12);
+            dl->AddCircleFilled(dc, ui::PxF(3.2f), ImGui::GetColorU32(th::WithAlpha(folderTint, alpha)), 12);
+        }
+
+        // 折りたたんだ親は「中に何個いるか」を行の右端に出す（畳んだままでも規模が分かる）。
+        // フォルダは開いていても出す（中身の数＝フォルダでない子孫の数）。数字は等幅。目 / 鍵の列のぶん内側へ寄せる。
+        float clipRight = rowMax.x - ui::Px(6.0f);
+        if ((hasChildren && !open) || isFolder)
+        {
+            size_t shown = childCount;
+            if (isFolder)
+            {
+                const auto fc = m_folderCounts.find(e);
+                shown = fc != m_folderCounts.end() ? fc->second : 0;
+            }
             char cntBuf[16];
-            snprintf(cntBuf, sizeof(cntBuf), "%zu", childCount);
+            snprintf(cntBuf, sizeof(cntBuf), "%zu", shown);
             ui::PushMono();
             const ImVec2 ts = ImGui::CalcTextSize(cntBuf);
             const float bx = rowMax.x - ts.x - ui::Px(6.0f);
@@ -580,7 +620,8 @@ void HierarchyPanel::DrawEntityNode(entt::registry& reg, EditorContext& ctx, ent
 
     // D&D ソース（親子設定・並べ替え用）
     // SourceNoHoldToOpenOthers: ドラッグ中に他ツリーの自動展開を抑制
-    if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoHoldToOpenOthers))
+    // 種類別ビューは見た目だけの並びなので、親子替え（D&D）は無効
+    if (!kindView && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoHoldToOpenOthers))
     {
         ImGui::SetDragDropPayload("HIERARCHY_ENTITY", &e, sizeof(entt::entity));
         // 複数選択を掴んでいるときは件数を出す（ドロップ先は選択ぜんぶを受け取る）
@@ -597,7 +638,7 @@ void HierarchyPanel::DrawEntityNode(entt::registry& reg, EditorContext& ctx, ent
     if (ImGui::BeginDragDropTarget())
     {
         const ImGuiDragDropFlags acceptFlags = ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect;
-        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("HIERARCHY_ENTITY", acceptFlags))
+        if (const ImGuiPayload* payload = kindView ? nullptr : ImGui::AcceptDragDropPayload("HIERARCHY_ENTITY", acceptFlags))
         {
             const entt::entity droppedEntity = *static_cast<const entt::entity*>(payload->Data);
             // 掴んだ行が選択に含まれていれば選択ぜんぶを一度に移す（1個ずつ引っ張らなくていい）。
@@ -742,23 +783,45 @@ void HierarchyPanel::DrawEntityContextMenu(entt::registry& reg, EditorContext& c
         }
         ImGui::EndMenu();
     }
-    if (ImGui::MenuItem("選択をフォルダに入れる"))
-    {
-        ensureSelected();
-        const entt::entity f = hier::CreateFolder(reg, ctx, ctx.selectedEntities);
-        if (f != entt::null)
-        {
-            ctx.Select(f);
-            ctx.requestRenameEntity = f;
-            m_openNodes.insert(f);
-            ++m_openVersion; ++m_localVersion;
-        }
-    }
-    // 選択をまとめる空の親を作る。親は原点・無回転なので見た目は一切動かない。
-    if (ImGui::MenuItem("選択をグループ化", "Ctrl+G", false, ctx.HasSelection()))
+    // 選択を整理用のフォルダにまとめる（フォルダは Transform が単位なので、ワールド位置は動かない・1 回の Undo）。
+    if (ImGui::MenuItem("選択をフォルダにまとめる", cmd::ShortcutText("edit.group")))
     {
         ensureSelected();   // 右クリックした行だけの場合
         ctx.pendingGroupSelection = true;
+    }
+    if (eflags::Self<EditorFolder>(reg, e))
+    {
+        if (ImGui::MenuItem("フォルダを解除", cmd::ShortcutText("edit.ungroup")))
+        {
+            ensureSelected();
+            std::vector<entt::entity> folders;
+            for (entt::entity se : ctx.selectedEntities)
+                if (reg.valid(se) && eflags::Self<EditorFolder>(reg, se)) folders.push_back(se);
+            const std::vector<entt::entity> moved = hier::UngroupFolders(reg, ctx, folders);
+            ctx.ClearSelection();
+            for (entt::entity me : moved) ctx.AddToSelection(me);
+            ++m_localVersion; ++m_openVersion;
+        }
+        if (ImGui::BeginMenu("フォルダの色"))
+        {
+            EditorFolder* fo = reg.try_get<EditorFolder>(e);
+            auto setColor = [&](int c) {
+                if (!fo || fo->color == c) return;
+                const EditorFolder before = *fo;
+                fo->color = c;
+                ctx.undoSystem.PushCommand(std::make_unique<ComponentEditCommand<EditorFolder>>(&reg, e, before, *fo, "Folder Color"));
+            };
+            if (ImGui::MenuItem("なし", nullptr, fo && fo->color < 0)) setColor(-1);
+            for (int ci = 0; ci < kFolderPaletteSize; ++ci)
+            {
+                const auto& sw = folderstyle::kPalette[ci];
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(sw.r, sw.g, sw.b, 1.0f));
+                const bool hit = ImGui::MenuItem(sw.name, nullptr, fo && fo->color == ci);
+                ImGui::PopStyleColor();
+                if (hit) setColor(ci);
+            }
+            ImGui::EndMenu();
+        }
     }
     // インスタンス群: 同じモデル・同じ材質の静的配置を 1 エンティティへ圧縮する（描画・当たりは同じ。読み込みが速くシーンが小さくなる）。
     if (ImGui::MenuItem("選択をインスタンス群にまとめる", nullptr, false, ctx.selectedEntities.size() >= 2))
@@ -844,6 +907,14 @@ void HierarchyPanel::DrawEntityContextMenu(entt::registry& reg, EditorContext& c
 
     if (ImGui::MenuItem("\xe5\x89\x8a\xe9\x99\xa4", cmd::ShortcutText("edit.delete")))  // 削除
     {
+        if (eflags::Self<EditorFolder>(reg, e) && m_index.ChildCount(e) > 0)
+        {
+            // 中身のあるフォルダは確認を挟む（中身ごと / フォルダだけ / キャンセル）
+            m_confirmFolders.assign(1, e);
+            m_confirmOpen = true;
+        }
+        else
+        {
         // Undo コマンドは Application の遅延削除処理で積まれる
         ctx.pendingDeletions.push_back(e);
         // e 本体だけでなく e のサブツリーに含まれる選択も外す（残すと削除後に
@@ -863,6 +934,7 @@ void HierarchyPanel::DrawEntityContextMenu(entt::registry& reg, EditorContext& c
         if (ctx.selectedEntity == e || (ctx.selectedEntity != entt::null
                                         && isSelfOrDescendant(ctx.selectedEntity)))
             ctx.selectedEntity = sel.empty() ? entt::null : sel.back();
+        }
     }
 }
 
@@ -929,24 +1001,39 @@ void HierarchyPanel::DrawHeader(entt::registry& reg, EditorContext& ctx, size_t 
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("ロックしている物: %zu 件（ビューポートで選べません）", nLocked);
     }
 
-    // 右端に折りたたむ/展開のアイコンボタン
+    // 右端に ⋯（表示の設定）/ 折りたたむ / 展開のアイコンボタン
     const float btn = ui::Px(22.0f);   // DPI
-    ImGui::SameLine(ImGui::GetContentRegionMax().x - btn * 2.0f - ui::Px(2.0f));
+    ImGui::SameLine(ImGui::GetContentRegionMax().x - btn * 3.0f - ui::Px(4.0f));
+    if (ui::IconButton("hierOptions", ICON_ELLIPSIS, "表示の設定（連番名の自動グループ）", false, nullptr, btn, ui::Px(15.0f)))
+        ImGui::OpenPopup("##HierOptions");
+    ui::PushMenuStyle();
+    if (ImGui::BeginPopup("##HierOptions"))
+    {
+        if (ImGui::MenuItem("連番名を自動でグループ化", nullptr, m_autoGroup))
+        {
+            m_autoGroup = !m_autoGroup;
+            ++m_openVersion;
+        }
+        ImGui::TextDisabled("R_Wall_1 … R_Wall_128 のように、同じ名前の連番が 4 つ以上並ぶと\n1 つのノード「R_Wall ×128」にまとめて見せます（データは変わりません）");
+        ImGui::EndPopup();
+    }
+    ui::PopMenuStyle();
+    ImGui::SameLine(0.0f, ui::Px(2.0f));
     if (ui::IconButton("collapseAll", ICON_FOLD_ALL, "すべて折りたたむ", false, nullptr, btn, ui::Px(15.0f)))
     {
         m_openNodes.clear();
+        m_openGroups.clear();
         ++m_openVersion;
     }
     ImGui::SameLine(0.0f, ui::Px(2.0f));
     if (ui::IconButton("expandAll", ICON_UNFOLD_ALL, "すべて展開", false, nullptr, btn, ui::Px(15.0f)))
     {
         m_openNodes.insert(m_index.parents.begin(), m_index.parents.end());   // 子を持つ親をすべて開く
-        ++m_openVersion;
+        OpenAllGroups();
     }
 
-    // ---- 検索 ----
-    ImGui::SetNextItemWidth(-1.0f);
-    ui::SearchField("##HierFilter", m_filterBuf, sizeof(m_filterBuf), "名前 / c: / tag: / t: で検索");
+    // ---- 表示モード + 検索 ----
+    DrawViewModeAndOptions(reg, ctx);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("名前・コンポーネント名・タグで検索します\n"
                           "tag:enemy   タグ\nc:light   コンポーネント名\nt:mesh   型（メッシュ / ライト / カメラ / UI / 物理 …）\n"
@@ -954,6 +1041,285 @@ void HierarchyPanel::DrawHeader(entt::registry& reg, EditorContext& ctx, size_t 
 
     // ---- 型チップ ----
     DrawTypeChips(ctx);
+}
+
+// ------------------------------------------------------------------ 仮想ノード / 表示モード ----
+
+void HierarchyPanel::OpenAllGroups()
+{
+    m_openAllGroupsPending = true;
+    ++m_openVersion;
+}
+
+// 上部: 表示モード（階層 / 種類別）+ 検索
+void HierarchyPanel::DrawViewModeAndOptions(entt::registry& reg, EditorContext& ctx)
+{
+    (void)reg; (void)ctx;
+    static const char* const kModes[] = {"階層", "種類別"};
+    int cur = static_cast<int>(m_mode);
+    ImGui::SetNextItemWidth(ui::Px(84.0f));
+    if (ui::Combo("##HierViewMode", &cur, kModes, 2))
+        SetViewMode(cur == 1 ? hier::ViewMode::ByKind : hier::ViewMode::Tree);
+    vinput_gui::AnchorLastItem("hier-viewmode", "表示モード");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("階層: 実際の親子（フォルダ・連番グループつき）\n種類別: カメラ / ライト / UI / モデル … に仕分けて見る（見た目だけ。親子替えはできません）");
+    ImGui::SameLine(0.0f, ui::Px(4.0f));
+    ImGui::SetNextItemWidth(-1.0f);
+    ui::SearchField("##HierFilter", m_filterBuf, sizeof(m_filterBuf), "名前 / c: / tag: / t: で検索");
+}
+
+// 仮想ノード（連番名の自動グループ「R_Wall ×128」/ 種類別の分類）の 1 行。見た目は実体の行と同じ作り。
+//   クリック = 中の全員を選択 / ダブルクリック = 全員にフォーカス / 右クリック = 選択・フォルダにまとめる・開閉。
+void HierarchyPanel::DrawVirtualRow(entt::registry& reg, EditorContext& ctx, const hier::Row& row)
+{
+    (void)reg;
+    if (row.gid >= m_gm.groups.size()) { m_dirty = true; return; }
+    const hier::VGroup& g = m_gm.groups[row.gid];
+    const uint64_t key = g.key;
+    const bool isCat = g.kind == hier::kRowCategory;
+    const size_t total = g.members.size();
+
+    // 表示名: 連番 =「語幹」+ 淡い「×N」/ 分類 = 分類名 + 淡い「N」
+    const std::string label = isCat ? std::string(hier::CategoryLabel(g.category)) : g.stem;
+    char cntBuf[24];
+    snprintf(cntBuf, sizeof(cntBuf), isCat ? "%zu" : "\xc3\x97%zu", total);   // × は UTF-8（C3 97）
+
+    // 全員が選択済みか（選択の集合は Render が毎フレーム作る）
+    bool allSel = total > 0 && m_selSet.size() >= total;
+    if (allSel)
+        for (entt::entity m : g.members)
+            if (!m_selSet.count(m)) { allSel = false; break; }
+
+    ImGui::PushID(reinterpret_cast<void*>(static_cast<uintptr_t>(key)));
+    const bool wasOpen = m_openGroups.count(key) != 0;
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+    if (allSel) flags |= ImGuiTreeNodeFlags_Selected;
+
+    const float rowX = ImGui::GetCursorScreenPos().x;
+    ImGui::SetNextItemOpen(wasOpen, ImGuiCond_Always);
+    ImGuiWindow* hostWin = ImGui::GetCurrentWindow();
+    const ImRect innerR = hostWin->InnerRect;
+    ImGui::PushStyleColor(ImGuiCol_Text,          ui::tok::V(ui::tok::K::Clear));
+    ImGui::PushStyleColor(ImGuiCol_Header,        ui::tok::V(ui::tok::K::Clear));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ui::tok::V(ui::tok::K::Clear));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive,  ui::tok::V(ui::tok::K::Clear));
+    const bool open = ImGui::TreeNodeEx("##vnode", flags, "%s %s", label.c_str(), cntBuf);
+    ImGui::PopStyleColor(4);
+    const bool itemHov = ImGui::IsItemHovered();
+    const bool itemClicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+    const bool itemActive = ImGui::IsItemActive();
+    const ImVec2 rowMin = ImGui::GetItemRectMin();
+    const ImVec2 rowMax = ImGui::GetItemRectMax();
+    vinput_gui::AnchorLastItem("vrow", (label + " " + cntBuf).c_str());
+    if (open != wasOpen)
+    {
+        if (open) m_openGroups.insert(key); else m_openGroups.erase(key);
+        ++m_openVersion;
+    }
+
+    {
+        namespace th = theme;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float cy = (rowMin.y + rowMax.y) * 0.5f;
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float fs = ImGui::GetFontSize();
+        const bool hov = itemHov;
+        PaintRowBg(dl, rowMin.y, rowMax.y, allSel, hov, itemActive, false);
+        ui::DrawIconCentered(dl, open ? ICON_CHEVRON_DOWN : ICON_CHEVRON_RIGHT,
+                             ImVec2(rowX + st.FramePadding.x + fs * 0.5f, cy),
+                             ImGui::GetColorU32(hov || allSel ? th::Text : th::TextDim), ui::Px(13.0f));
+        const float tx = rowX + fs + st.FramePadding.x * 2.0f;
+        // アイコン: 分類 = 型チップと同じ / 連番 = 重なりの印（淡色）
+        const char* glyph = ICON_T_LAYERS;
+        const ImVec4* tint = &th::TextDim;
+        if (isCat)
+        {
+            static const int kChip[hier::kCatCount] = {2, 1, 3, 0, 4, 6, 7, 5, 8, -1};
+            const int ci = kChip[g.category];
+            if (ci >= 0) { const ChipStyle cs = ChipFor(ci); glyph = cs.glyph; tint = cs.tint; }
+        }
+        ui::DrawIconCentered(dl, glyph, ImVec2(tx + ui::Px(8.0f), cy), ImGui::GetColorU32(*tint), ui::Px(16.0f));
+
+        // 名前（通常の太さ）+ 件数（淡い等幅）。件数は名前の直後に置く（「R_Wall ×128」）
+        const float nameX = tx + ui::Px(22.0f);
+        const float lineY = std::floor(cy - ImGui::GetTextLineHeight() * 0.5f + 0.5f);
+        const ImVec2 nameSz = ImGui::CalcTextSize(label.c_str());
+        dl->PushClipRect(ImVec2(rowMin.x, rowMin.y), ImVec2(rowMax.x - ui::Px(6.0f), rowMax.y), true);
+        dl->AddText(ImVec2(nameX, lineY), ImGui::GetColorU32(th::Text), label.c_str());
+        ui::PushMono();
+        dl->AddText(ImVec2(nameX + nameSz.x + ui::Px(6.0f), lineY), ImGui::GetColorU32(th::TextFaint), cntBuf);
+        ui::PopMono();
+        dl->PopClipRect();
+    }
+    (void)innerR;
+
+    // クリック = 全員を選択（Ctrl = 追加）/ ダブルクリック = 全員にフォーカス
+    auto selectAll = [&](bool additive) {
+        if (!additive) ctx.ClearSelection();
+        for (entt::entity m : g.members) ctx.AddToSelection(m);
+        if (!g.members.empty()) { ctx.selectedEntity = g.members.front(); m_selectAnchor = g.members.front(); }
+    };
+    if (itemHov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+    {
+        selectAll(false);
+        ctx.pendingFocusSelection = true;
+    }
+    else if (itemClicked && !ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+    {
+        // 矢印の上のクリックは開閉だけ（OpenOnArrow が処理する）。それ以外は選択
+        const float arrowRight = rowX + ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.x * 2.0f;
+        if (ImGui::GetIO().MousePos.x > arrowRight) selectAll(ImGui::GetIO().KeyCtrl);
+    }
+
+    if (itemHov)
+    {
+        if (isCat) ImGui::SetTooltip("%s（%zu 個）\nクリックで全員を選択", label.c_str(), total);
+        else if (!g.members.empty() && reg.valid(g.members.front()) && reg.valid(g.members.back()))
+            ImGui::SetTooltip("%s … %s（%zu 個）\nクリックで全員を選択 / 右クリックでフォルダにまとめる",
+                              reg.get<NameTag>(g.members.front()).name.c_str(), reg.get<NameTag>(g.members.back()).name.c_str(), total);
+    }
+
+    ui::PushMenuStyle();
+    if (ImGui::BeginPopupContextItem("VGroupCtx", ImGuiPopupFlags_MouseButtonRight))
+    {
+        if (ImGui::MenuItem("全員を選択")) selectAll(false);
+        if (!isCat)
+        {
+            if (ImGui::MenuItem("選択をフォルダにまとめる", cmd::ShortcutText("edit.group")))
+            {
+                selectAll(false);
+                ctx.pendingGroupSelection = true;
+            }
+        }
+        if (ImGui::MenuItem(open ? "折りたたむ" : "展開する"))
+        {
+            if (open) m_openGroups.erase(key); else m_openGroups.insert(key);
+            ++m_openVersion;
+        }
+        ImGui::EndPopup();
+    }
+    ui::PopMenuStyle();
+    ImGui::PopID();
+}
+
+// 中身のあるフォルダを消そうとしたときの確認。「中身ごと削除」/「フォルダだけ削除（中身は残す）」/ キャンセル。
+void HierarchyPanel::DrawFolderDeleteModal(entt::registry& reg, EditorContext& ctx)
+{
+    if (m_confirmOpen)
+    {
+        ImGui::OpenPopup("##HierFolderDelete");
+        m_confirmOpen = false;
+    }
+    if (!ui::BeginModal("##HierFolderDelete", ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) return;
+    // 消えた・フォルダでなくなったものは外す
+    m_confirmFolders.erase(std::remove_if(m_confirmFolders.begin(), m_confirmFolders.end(),
+        [&](entt::entity f) { return !reg.valid(f) || !eflags::Self<EditorFolder>(reg, f); }), m_confirmFolders.end());
+    if (m_confirmFolders.empty()) { ImGui::CloseCurrentPopup(); ui::EndModal(); return; }
+
+    size_t items = 0;
+    for (entt::entity f : m_confirmFolders)
+    {
+        const auto it = m_folderCounts.find(f);
+        items += it != m_folderCounts.end() ? it->second : hier::CountLeafDescendants(reg, m_index, f);
+    }
+    ui::ConfirmHeader("フォルダを削除", true);
+    if (m_confirmFolders.size() == 1)
+        ImGui::Text("「%s」には %zu 個のオブジェクトが入っています。", reg.get<NameTag>(m_confirmFolders.front()).name.c_str(), items);
+    else
+        ImGui::Text("%zu 個のフォルダ（中身は合わせて %zu 個）を削除します。", m_confirmFolders.size(), items);
+    ImGui::TextDisabled("「フォルダだけ削除」なら中身は 1 段上へ出ます（ワールド位置は変わりません）。");
+    ImGui::Spacing();
+    ImGui::Separator();
+    ui::ConfirmFooterHint();
+
+    const ImVec2 btn = ui::Px(150.0f, 0.0f);
+    bool close = false;
+    if (ImGui::Button("フォルダだけ削除", btn))
+    {
+        const std::vector<entt::entity> moved = hier::UngroupFolders(reg, ctx, m_confirmFolders);
+        ctx.ClearSelection();
+        for (entt::entity e : moved) ctx.AddToSelection(e);
+        ++m_localVersion; ++m_openVersion;
+        close = true;
+    }
+    ImGui::SameLine();
+    if (ui::DangerButton("中身ごと削除", btn))
+    {
+        for (entt::entity f : m_confirmFolders) ctx.pendingDeletions.push_back(f);
+        ctx.ClearSelection();
+        close = true;
+    }
+    ImGui::SameLine();
+    const bool cancel = ImGui::Button("キャンセル", btn) || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    ui::ConfirmSafeFocus();
+    if (cancel) close = true;
+    if (close)
+    {
+        m_confirmFolders.clear();
+        ImGui::CloseCurrentPopup();
+    }
+    ui::EndModal();
+}
+
+// シーンごとの展開状態（セッション中だけ覚える。ファイルには保存しない）。
+namespace {
+struct SceneUiState { std::vector<uint64_t> openGuids; std::vector<uint64_t> groups; };
+std::unordered_map<std::string, SceneUiState>& SceneUiStore() { static std::unordered_map<std::string, SceneUiState> s; return s; }
+}
+
+void HierarchyPanel::SyncSceneUiState(entt::registry& reg, EditorContext& ctx)
+{
+    auto& store = SceneUiStore();
+    const std::string& path = ctx.currentScenePath;
+    if (path != m_stateScene)
+    {
+        const bool first = m_stateScene.empty() && m_lastSavedVersion == ~0u && m_openNodes.empty() && m_openGroups.empty();
+        m_stateScene = path;
+        if (!first)
+        {
+            m_openNodes.clear();
+            m_openGroups.clear();
+            ++m_openVersion;
+            m_dirty = true;
+        }
+        m_restoreTries = 0;
+        m_restorePending = store.count(path) != 0;
+        m_lastSavedVersion = m_openVersion;
+        return;
+    }
+    if (m_restorePending)
+    {
+        // 読み込み中はエンティティがまだ揃っていない → 揃うまで（最大 200 回 × 8 フレーム）待つ
+        if ((m_frame % 8) != 0) return;
+        const SceneUiState& st = store[path];
+        std::unordered_set<entt::entity> resolved;
+        bool all = true;
+        for (uint64_t gd : st.openGuids)
+        {
+            const entt::entity e = GuidIndex::Find(reg, gd);
+            if (e == entt::null) all = false; else resolved.insert(e);
+        }
+        if (all || ++m_restoreTries >= 200)
+        {
+            m_openNodes = std::move(resolved);
+            m_openGroups.clear();
+            m_openGroups.insert(st.groups.begin(), st.groups.end());
+            ++m_openVersion;
+            m_restorePending = false;
+            m_lastSavedVersion = m_openVersion;
+        }
+        return;
+    }
+    if (m_lastSavedVersion != m_openVersion)
+    {
+        m_lastSavedVersion = m_openVersion;
+        SceneUiState& st = store[path];
+        st.openGuids.clear();
+        for (entt::entity e : m_openNodes)
+            if (reg.valid(e))
+                if (const auto* gd = reg.try_get<EntityGuid>(e); gd && gd->value != 0) st.openGuids.push_back(gd->value);
+        st.groups.assign(m_openGroups.begin(), m_openGroups.end());
+    }
 }
 
 // オブジェクトが 0 件のときの案内（パネルの中だけ。ゲームの絵には何も重ねない）
@@ -1088,8 +1454,16 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
         ctx.requestRenameEntity = entt::null;
     }
 
+    // シーンごとの展開状態の退避 / 復元（セッション中のみ）
+    SyncSceneUiState(reg, ctx);
+
     // 親→子の索引 / 表示行 / 検索結果（構造が変わった時だけ作り直す）
     RefreshModel(reg, ctx);
+
+    // 仮想ノードの「全員選択済み」判定用（選択が大きいときだけ作る）
+    m_selSet.clear();
+    if (!m_filterActive)
+        for (entt::entity s : ctx.selectedEntities) m_selSet.insert(s);
 
     // Undo / Redo / 削除で消えたエンティティを選択に残さない（無効な id を指す選択を持ち越さない）。
     {
@@ -1116,13 +1490,27 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
             for (int d = 0; p != entt::null && reg.valid(p) && d < 4096; ++d)
             {
                 changed |= m_openNodes.insert(p).second;
+                // 祖先の連番グループ（R_Wall ×128 の中の 1 つを選んだ → グループも開く）
+                if (const auto mg = m_gm.memberGroup.find(p); mg != m_gm.memberGroup.end() && mg->second < m_gm.groups.size())
+                    changed |= m_openGroups.insert(m_gm.groups[mg->second].key).second;
                 const auto* pt = reg.try_get<Transform>(p);
                 p = pt ? pt->parent : entt::null;
             }
+            // 選んだ実体自身が連番グループ / 分類の中にいるときも、その仮想ノードを開く
+            if (const auto mg = m_gm.memberGroup.find(ctx.selectedEntity); mg != m_gm.memberGroup.end() && mg->second < m_gm.groups.size())
+                changed |= m_openGroups.insert(m_gm.groups[mg->second].key).second;
+            if (m_mode == hier::ViewMode::ByKind)
+                if (const auto ck = m_gm.categoryOf.find(ctx.selectedEntity); ck != m_gm.categoryOf.end() && ck->second < m_gm.groups.size())
+                    changed |= m_openGroups.insert(m_gm.groups[ck->second].key).second;
             if (changed)
             {
                 ++m_openVersion;
                 RefreshModel(reg, ctx);   // 開いた分を表示行へ反映（同じフレームでスクロール先を描くため）
+                // 開いたことで新しく現れた仮想ノード（グループの中のグループ）も、もう一度だけ辿る
+                bool again = false;
+                if (const auto mg = m_gm.memberGroup.find(ctx.selectedEntity); mg != m_gm.memberGroup.end() && mg->second < m_gm.groups.size())
+                    again |= m_openGroups.insert(m_gm.groups[mg->second].key).second;
+                if (again) { ++m_openVersion; RefreshModel(reg, ctx); }
             }
             m_scrollToEntity = ctx.selectedEntity;
         }
@@ -1226,12 +1614,13 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
                 zebra(i);
                 if (r.depth > 0) ImGui::Indent(indentW * r.depth);
                 indentGuides(ImGui::GetCursorScreenPos(), r.depth, indentW);
-                if (r.e == m_scrollToEntity)
+                if (r.e != entt::null && r.e == m_scrollToEntity)
                 {
                     ImGui::SetScrollHereY(0.5f);
                     m_scrollToEntity = entt::null;
                 }
-                DrawEntityNode(reg, ctx, r.e, /*flat=*/false);
+                if (r.vk != hier::kRowEntity) DrawVirtualRow(reg, ctx, r);
+                else                          DrawEntityNode(reg, ctx, r.e, /*flat=*/false);
                 if (r.depth > 0) ImGui::Unindent(indentW * r.depth);
             }
         }
@@ -1243,6 +1632,7 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
             for (size_t si = 0; si < m_rows.size() && marks.size() < 256; ++si)
             {
                 const entt::entity re = m_rows[si].e;
+                if (re == entt::null) continue;   // 仮想ノードの行
                 const bool sel = ctx.IsSelected(re);
                 // エラーの印: モデルのパスがあるのに読めていない（meshes が空 = 画面に出ない）。プリミティブは対象外。
                 bool bad = false;
@@ -1271,12 +1661,40 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
                     && !ImGui::GetIO().WantTextInput;
     if (keyOk && ctx.HasSelection() && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
     {
+        // 中身のあるフォルダは確認を挟む（中身ごと / フォルダだけ / キャンセル）
+        std::vector<entt::entity> fullFolders;
         for (auto e : ctx.selectedEntities)
-            if (reg.valid(e)) ctx.pendingDeletions.push_back(e);
-        ctx.ClearSelection();
+        {
+            if (!reg.valid(e)) continue;
+            if (eflags::Self<EditorFolder>(reg, e) && m_index.ChildCount(e) > 0) fullFolders.push_back(e);
+        }
+        if (!fullFolders.empty())
+        {
+            auto underFolder = [&](entt::entity x) {
+                entt::entity p = reg.get<Transform>(x).parent;
+                for (int d = 0; p != entt::null && reg.valid(p) && d < 4096; ++d)
+                {
+                    if (std::find(fullFolders.begin(), fullFolders.end(), p) != fullFolders.end()) return true;
+                    p = reg.get<Transform>(p).parent;
+                }
+                return false;
+            };
+            for (auto e : ctx.selectedEntities)
+                if (reg.valid(e) && std::find(fullFolders.begin(), fullFolders.end(), e) == fullFolders.end() && !underFolder(e))
+                    ctx.pendingDeletions.push_back(e);
+            m_confirmFolders = fullFolders;
+            m_confirmOpen = true;
+        }
+        else
+        {
+            for (auto e : ctx.selectedEntities)
+                if (reg.valid(e)) ctx.pendingDeletions.push_back(e);
+            ctx.ClearSelection();
+        }
     }
+    DrawFolderDeleteModal(reg, ctx);
 
-    // Ctrl+G: 選択をグループ化（空の親にまとめる）。実処理は Application のフレーム境界。
+    // Ctrl+G: 選択をフォルダにまとめる。実処理は Application のフレーム境界。
     if (keyOk && ctx.HasSelection()
         && ImGui::GetIO().KeyCtrl
         && ImGui::IsKeyPressed(ImGuiKey_G, false))
@@ -1290,7 +1708,7 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
         if (!rows.empty())
         {
             ctx.ClearSelection();
-            for (const hier::Row& r : rows) ctx.AddToSelection(r.e);
+            for (const hier::Row& r : rows) if (r.e != entt::null) ctx.AddToSelection(r.e);
         }
     }
 

@@ -117,7 +117,7 @@ t.scale      -- Vec3
 | `:getScript(name?)` | table \| nil | そのエンティティの Lua コンポーネントの `self`。`name` は `"Health"` / `"Health.lua"` / `"components/Health.lua"`（省略で付いているもの）。`OnStart` 前・無し・エラー中は nil |
 | `:send(name, ...)` | bool | 相手の `OnMessage(self, name, ...)` を、同じフレームの更新の最後に呼ぶ（キュー）。引数は number / string / bool / Entity / Vec3 / 浅いテーブル（コピー）。相手に Lua コンポーネントが無ければ false |
 | `:setParent(parent\|nil, keepWorld?)` | bool | 親を付け替える（`keepWorld` 既定 true = ワールドの位置・向き・大きさを保つ）。循環・Transform 無しは false |
-| `:getParent()` / `:children()` | Entity \| nil / Entity[] | 親 / 直接の子（ヒエラルキー順） |
+| `:getParent()` / `:children()` | Entity \| nil / Entity[] | 親 / 直接の子（ヒエラルキー順）。エディタの**フォルダは透明**: フォルダを飛ばした最初の祖先 / フォルダの中身も直接の子として返す（フォルダ自身は含まない。docs/AUTHORING.md §11.5） |
 | `:destroy(delay?)` | — | `scene:remove(e)` と同じ後始末で破棄。`delay` 秒後も可（Play 停止で取り消し） |
 | `.name` | string | 名前（読み取り専用プロパティ） |
 | `.id` | int | 数値 ID（`events` の `source` / `other` と同じ値。`scene:entityById(id)` で Entity に戻せる） |
@@ -1444,7 +1444,8 @@ Trigger の `PlayEffect` / `StopEffect` で発火・停止できる。
 |---|---|
 | `dx12_set_transform` | 位置 / 回転（Euler or クォータニオン）/ スケール |
 | `dx12_set_component` / `dx12_remove_component` | コンポーネントの設定 / 除去 |
-| `dx12_set_parent` / `dx12_group_entities` | 親子付け / 空の親へまとめる（見た目は不変・Undo 可）|
+| `dx12_set_parent` / `dx12_group_entities` | 親子付け / 空の親（`folder` 指定ならフォルダ）へまとめる（見た目は不変・Undo 可）|
+| `dx12_ungroup_folder` | フォルダを 1 段解除（中身は 1 つ上へ・ワールド位置は不変・Undo 可）|
 | `dx12_rename_entity` / `dx12_select_entity` | リネーム / 選択（インスペクタに出す）|
 | `dx12_look_at` / `dx12_snap_to_ground` | 別のエンティティ（or 座標）へ向ける / 下の面へ接地させる |
 | `dx12_scatter` | seed 付きで一括配置（ランダム / グリッド・接地・ヨー乱数・スケール範囲）|

@@ -29,6 +29,7 @@
 #include "renderer/foliage/SceneWind.h"
 #include "ecs/InstanceGroup.h"
 #include "scene/InstanceGroupIO.h"   // インスタンス群のサイドカー
+#include "scene/FolderOps.h"         // フォルダの Transform を単位に直す（読み込みの最後）
 #include "resource/AssetPrefetch.h"  // 配布ゲームの開始シーン: モデルの先読み
 #include "scene/MissingModel.h"      //モデルが読めなかったエンティティの描画データを保持して書き戻す
 #include "scene/JsonArchive.h"       // §6.1: シリアライザの入出力は Archive 越し
@@ -576,7 +577,13 @@ static void RegisterCoreComponentSerializers()
         [](const entt::registry& reg, entt::entity entity, Archive& ej) {
             if (reg.all_of<EditorHidden>(entity)) ej.PutBool("editorHidden", true);
             if (reg.all_of<EditorLocked>(entity)) ej.PutBool("editorLocked", true);
-            if (reg.all_of<EditorFolder>(entity)) ej.PutBool("editorFolder", true);
+            if (const auto* fo = reg.try_get<EditorFolder>(entity))
+            {
+                // フォルダ: "folder": {color?, note?}（空のオブジェクトでも「フォルダである」印になる）
+                ObjectScope fj(ej, "folder");
+                if (fo->color >= 0) ej.PutI32("color", fo->color);
+                if (!fo->note.empty()) ej.PutStr("note", fo->note);
+            }
             if (reg.all_of<PartitionRoot>(entity)) ej.PutStr("partition", "root");   // 分割保存でも foo.json 側に置く印（§4.3）
             if (const auto* t = reg.try_get<Transform>(entity); t && t->siblingOrder != 0)
                 ej.PutI32("siblingOrder", t->siblingOrder);
@@ -585,7 +592,18 @@ static void RegisterCoreComponentSerializers()
             auto flag = [&](const char* key) { bool b = false; return ej.GetBool(key, b) && b; };
             if (flag("editorHidden")) reg.emplace_or_replace<EditorHidden>(e);
             if (flag("editorLocked")) reg.emplace_or_replace<EditorLocked>(e);
-            if (flag("editorFolder")) reg.emplace_or_replace<EditorFolder>(e);
+            if (flag("editorFolder")) reg.emplace_or_replace<EditorFolder>(e);   // 旧形式（フラグだけ）
+            {
+                ObjectScope fj(ej, "folder");
+                if (fj)
+                {
+                    EditorFolder fo;
+                    i32 c = -1;
+                    if (ej.GetI32("color", c)) fo.color = c;
+                    ej.GetStr("note", fo.note);
+                    reg.emplace_or_replace<EditorFolder>(e, std::move(fo));
+                }
+            }
             std::string part;
             if (ej.GetStr("partition", part) && part == "root")
                 reg.emplace_or_replace<PartitionRoot>(e);
@@ -3133,6 +3151,11 @@ static bool ApplyJobStep(ApplyJob& job, double budgetMs)
             reg.get<Transform>(e).parent = entt::null;
         }
     }
+
+    // 3.5パス目: フォルダの Transform は常に単位。単位でないフォルダ（旧データ・手書き JSON）は直下の子へ焼き込んで単位にする
+    // （子のワールドは変わらない。保存し直すと直った形になる）。
+    if (const int baked = fops::BakeFolderTransforms(reg); baked > 0)
+        Logger::Warn("フォルダの Transform が単位ではなかったため、子へ焼き込んで単位に直しました（{} 個。ワールド位置は変わりません）", baked);
 
     // 4パス目: Trigger の名前参照を guid へ昇格させる（メモリ上だけ）。
     // 全エンティティが揃った後でないと名前を引けないのでここに置く。

@@ -47,4 +47,19 @@ inline bool Self(const entt::registry& reg, entt::entity e)
     return s != nullptr && s->contains(e);
 }
 
+// フォルダを透過した親。e の親が（入れ子の）フォルダなら、その上の最初の「フォルダでない」祖先を返す。無ければ null。
+// Lua の getParent() / UI の子リストなど、「ゲームから見える階層」はこれを使う（フォルダは整理用で、ゲームには存在しないことにする）。
+inline entt::entity EffectiveParent(const entt::registry& reg, entt::entity e)
+{
+    const auto* t = reg.try_get<Transform>(e);
+    entt::entity p = t ? t->parent : entt::null;
+    for (int depth = 0; p != entt::null && reg.valid(p) && depth < 4096; ++depth)
+    {
+        if (!Self<EditorFolder>(reg, p)) return p;
+        const auto* pt = reg.try_get<Transform>(p);
+        p = pt ? pt->parent : entt::null;
+    }
+    return entt::null;
+}
+
 } // namespace dx12e::eflags

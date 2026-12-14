@@ -3576,6 +3576,18 @@ if(TARGET Editor)
     add_test(NAME McpEditorCommandTests COMMAND McpEditorCommandTests)
 endif()
 
+# ヒエラルキーのフォルダ / 連番名の自動グループ / 種類別ビュー（純ロジック + まとめる・解除の Undo + 保存往復）。窓も GPU も無し。
+if(TARGET Editor)
+    add_executable(HierarchyFolderTests hierarchy_folder_test.cpp)
+    target_include_directories(HierarchyFolderTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_link_libraries(HierarchyFolderTests PRIVATE Editor ProjectLib)
+    if(MSVC)
+        target_compile_options(HierarchyFolderTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(HierarchyFolderTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME HierarchyFolderTests COMMAND HierarchyFolderTests)
+endif()
+
 # ============================================================================
 # 植生 F1（FoliageLayer + GPU カリング + ExecuteIndirect + 風）
 #   FoliageTests    … 純ロジック: 32B パック / チャンク / .dxfoliage 往復と破損の拒否 / ポアソンディスク散布 / カリングの CPU 参照 /

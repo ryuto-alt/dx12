@@ -341,7 +341,7 @@ std::vector<ScenePickHit> RaycastScene(entt::registry& reg,
         // UIRect/UICanvas 持ちは 3D 空間に実体が無く（全部ワールド原点に居る）、
         // 拾うと原点付近のクリックを丸ごと奪ってしまう。UI は UI 編集モード／UI エディタで選ぶ。
         auto iconView = reg.view<const Transform>(
-            entt::exclude<MeshRenderer, GridPlane, UIRect, UICanvas>);
+            entt::exclude<MeshRenderer, GridPlane, UIRect, UICanvas, EditorFolder>);   // フォルダは整理専用（3D 空間に実体が無い）
         const f32 iconR2 = opt.iconPixelRadius * opt.iconPixelRadius;
 
         for (auto [e, transform] : iconView.each())

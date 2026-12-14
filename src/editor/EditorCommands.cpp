@@ -133,7 +133,7 @@ const char* IconFor(std::string_view id)
         {"file.closeProject", ICON_POWER},
         {"edit.undo", ICON_UNDO}, {"edit.redo", ICON_REDO}, {"edit.copy", ICON_COPY}, {"edit.paste", ICON_PASTE},
         {"edit.duplicate", ICON_T_LAYERS}, {"edit.delete", ICON_TRASH}, {"edit.rename", ICON_FILE_TEXT},
-        {"edit.group", ICON_T_GROUP}, {"edit.toggleHidden", ICON_EYE_OFF}, {"edit.isolate", ICON_EYE}, {"edit.showAll", ICON_EYE},
+        {"edit.group", ICON_T_GROUP}, {"edit.ungroup", ICON_FOLDER_OPEN}, {"edit.toggleHidden", ICON_EYE_OFF}, {"edit.isolate", ICON_EYE}, {"edit.showAll", ICON_EYE},
         {"edit.toggleLocked", ICON_LOCK}, {"edit.newFolder", ICON_FOLDER_PLUS}, {"edit.selectNone", ICON_POINTER}, {"edit.focus", ICON_EYE},
         {"view.gizmoMove", ICON_MOVE}, {"view.gizmoRotate", ICON_ROTATE}, {"view.gizmoScale", ICON_SCALE},
         {"view.gizmoSpace", ICON_SPACE_WORLD}, {"view.fill", ICON_T_SUN}, {"view.flyMode", ICON_KEYBOARD},
@@ -207,7 +207,7 @@ bool IsEnabled(const EditorContext& ctx, std::string_view id)
     if (id == "edit.redo")      return ctx.undoSystem.CanRedo();
     if (id == "edit.paste")     return !ctx.clipboard.empty();
     if (id == "edit.copy" || id == "edit.duplicate" || id == "edit.delete" || id == "edit.rename"
-        || id == "edit.group" || id == "edit.focus" || id == "edit.toggleHidden" || id == "edit.isolate"
+        || id == "edit.group" || id == "edit.ungroup" || id == "edit.focus" || id == "edit.toggleHidden" || id == "edit.isolate"
         || id == "edit.toggleLocked")
         return ctx.HasSelection();
     if (id == "view.gizmoMove" || id == "view.gizmoRotate" || id == "view.gizmoScale" || id == "view.gizmoSpace")
@@ -333,6 +333,19 @@ bool Execute(EditorContext& ctx, const Env& env, std::string_view id)
         return true;
     }
     if (id == "edit.focus")  { ctx.pendingFocusSelection = true; return true; }
+    if (id == "edit.ungroup")
+    {
+        if (!env.scene) return false;
+        auto& reg = env.scene->GetRegistry();
+        std::vector<entt::entity> folders;
+        for (entt::entity e : ctx.selectedEntities)
+            if (reg.valid(e) && eflags::Self<EditorFolder>(reg, e)) folders.push_back(e);
+        if (folders.empty()) { ctx.Notify(ui::ToastKind::Info, "フォルダを選んでください"); return true; }
+        const std::vector<entt::entity> moved = hier::UngroupFolders(reg, ctx, folders);
+        ctx.ClearSelection();
+        for (entt::entity e : moved) ctx.AddToSelection(e);
+        return true;
+    }
     // ---- ヒエラルキー: 表示 / ロック / フォルダ（エディタ専用）----
     if (id == "edit.toggleHidden" || id == "edit.isolate" || id == "edit.showAll" || id == "edit.toggleLocked" || id == "edit.newFolder")
     {

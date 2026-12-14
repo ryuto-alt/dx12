@@ -132,6 +132,7 @@ inline constexpr NameRow kComponentNames[] = {
     { "NameTag", Id::Tag }, { "Tag", Id::Tag }, { "EditorFlags", Id::Tag }, { "EntityDisabled", Id::Tag },
     { "EntityGuid", Id::Tag }, { "DataComponent", Id::Tag },
     { "Transform", Id::Transform },
+    { "フォルダ", Id::Folder },   // インスペクタの見出し（整理用フォルダ。Transform の代わりに出る）
     { "PrefabLink", Id::Prefab },
     // 描画
     { "MeshRenderer", Id::Mesh }, { "SculptMesh", Id::Mesh }, { "VirtualGeometry", Id::Mesh },

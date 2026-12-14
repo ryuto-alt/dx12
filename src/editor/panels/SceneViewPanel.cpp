@@ -122,13 +122,14 @@ void SceneViewPanel::RenderGizmo(entt::registry& reg,
 
     // [H] ロック中（祖先のロック含む）のエンティティにはギズモを出さない＝ビューポートで誤って動かさない。
     //     ヒエラルキー / インスペクタからは選べる・編集できる。複数選択ではロックされた物だけを変形の対象から外す（下の isMovable）。
-    if (eflags::IsLocked(reg, ctx.selectedEntity))
+    // フォルダ（整理専用。Transform は常に単位）も同じ: 動かせない。
+    if (eflags::IsLocked(reg, ctx.selectedEntity) || eflags::Self<EditorFolder>(reg, ctx.selectedEntity))
     {
         m_gizmoWasUsing = false;
         m_gizmoStartGroup.clear();
         return;
     }
-    auto isMovable = [&reg](entt::entity e) { return !eflags::IsLocked(reg, e); };
+    auto isMovable = [&reg](entt::entity e) { return !eflags::IsLocked(reg, e) && !eflags::Self<EditorFolder>(reg, e); };
 
     // 計測（perf_stats の cpuScopeMs "gizmo"）。editorUi にも同じ時間が入る二重計上だが、
     // 「エディタUIが重い」の内訳としてギズモを名指しするのが目的。
@@ -672,7 +673,8 @@ void SceneViewPanel::HandlePicking(entt::registry& reg,
         && reg.valid(ctx.selectedEntity) && reg.all_of<UIRect>(ctx.selectedEntity);
     // ★ギズモを隠している間は Manipulate が呼ばれず IsOver() がステイルになる（uiRectSelected と同じ理屈）ので見ない。
     // [H] 主選択がロック中ならギズモを出さない（Manipulate が呼ばれず IsOver() がステイルになる）ので同様に見ない。
-    const bool primaryLocked = ctx.selectedEntity != entt::null && eflags::IsLocked(reg, ctx.selectedEntity);
+    const bool primaryLocked = ctx.selectedEntity != entt::null
+        && (eflags::IsLocked(reg, ctx.selectedEntity) || (reg.valid(ctx.selectedEntity) && eflags::Self<EditorFolder>(reg, ctx.selectedEntity)));
     bool gizmoBlocking = ctx.HasSelection() && !uiRectSelected && !primaryLocked && ctx.vpPrefs.showGizmo
         && (ImGuizmo::IsUsing() || ImGuizmo::IsOver());
     if (ImGui::GetIO().KeyAlt                 // Alt+左ドラッグはオービット操作なのでピッキングしない
@@ -873,7 +875,7 @@ void SceneViewPanel::UpdateHover(entt::registry& reg, EditorContext& ctx, Camera
     const bool anyDown = io.MouseDown[0] || io.MouseDown[1] || io.MouseDown[2];
     const bool blocked = !ctx.vpPrefs.hoverHighlight || !camera || anyDown || io.KeyAlt || ctx.marqueeActive
         || ctx.floatingToolWindowHovered || ctx.uiEditMode || ctx.flyMode
-        || (ctx.vpPrefs.showGizmo && ctx.HasSelection() && !(ctx.selectedEntity != entt::null && eflags::IsLocked(reg, ctx.selectedEntity))
+        || (ctx.vpPrefs.showGizmo && ctx.HasSelection() && !(ctx.selectedEntity != entt::null && (eflags::IsLocked(reg, ctx.selectedEntity) || (reg.valid(ctx.selectedEntity) && eflags::Self<EditorFolder>(reg, ctx.selectedEntity))))
             && (ImGuizmo::IsUsing() || ImGuizmo::IsOver()))
         || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)
         || !ctx.IsCursorInViewport(mp.x, mp.y)

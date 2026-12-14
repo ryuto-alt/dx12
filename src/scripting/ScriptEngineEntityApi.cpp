@@ -369,7 +369,10 @@ sol::object ScriptEntityApi::GetParent(ScriptEngine& se, sol::this_state ts, Ent
     entt::registry& reg = se.m_scene->GetRegistry();
     const Transform* tf = reg.try_get<Transform>(e.GetHandle());
     if (!tf || tf->parent == entt::null || !reg.valid(tf->parent)) return sol::make_object(L, sol::lua_nil);
-    return sol::make_object(L, Entity(tf->parent, &reg));
+    // ヒエラルキーのフォルダ（整理専用）はスクリプトからは見えない: フォルダの上の、最初のフォルダでない親を返す
+    const entt::entity p = eflags::EffectiveParent(reg, e.GetHandle());
+    if (p == entt::null) return sol::make_object(L, sol::lua_nil);
+    return sol::make_object(L, Entity(p, &reg));
 }
 
 sol::table ScriptEntityApi::Children(ScriptEngine& se, sol::this_state ts, Entity& e)
@@ -379,8 +382,18 @@ sol::table ScriptEntityApi::Children(ScriptEngine& se, sol::this_state ts, Entit
     if (!se.m_scene || !e.IsValid()) return out;
     entt::registry& reg = se.m_scene->GetRegistry();
     std::vector<std::pair<int, entt::entity>> kids;
+    const bool anyFolder = eflags::AnyOf<EditorFolder>(reg);
     for (auto [c, tf] : reg.view<Transform>().each())
-        if (tf.parent == e.GetHandle()) kids.emplace_back(tf.siblingOrder, c);
+    {
+        if (tf.parent == e.GetHandle())
+        {
+            if (anyFolder && eflags::Self<EditorFolder>(reg, c)) continue;   // フォルダ自身は返さない（中身は下で拾う）
+            kids.emplace_back(tf.siblingOrder, c);
+        }
+        else if (anyFolder && tf.parent != entt::null && !eflags::Self<EditorFolder>(reg, c)
+                 && eflags::EffectiveParent(reg, c) == e.GetHandle())
+            kids.emplace_back(tf.siblingOrder, c);   // フォルダの中の子は、フォルダを飛ばして e の子として返す
+    }
     std::stable_sort(kids.begin(), kids.end(), [](const auto& a, const auto& b) {
         if (a.first != b.first) return a.first < b.first;
         return entt::to_integral(a.second) < entt::to_integral(b.second);

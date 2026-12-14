@@ -60,6 +60,7 @@ const Override kOverrides[] = {
     {"edit.delete",       "write_scene",  true,  "選択中のエンティティ（と子）を丸ごと削除する。呼び出し側から何が消えるか見えないため確認が要る（名前を指定する dx12_delete_entity は確認不要）", false, false, true, false},
     {"edit.rename",       "write_setting", false, "", false, false, true,  false},   // ヒエラルキーのインライン編集を開くだけ
     {"edit.group",        "write_scene",  false, "",  false, false, true,  false},
+    {"edit.ungroup",      "write_scene",  false, "",  false, false, false, false},
     {"edit.selectNone",   "write_setting", false, "", false, false, false, false},
     {"edit.focus",        "write_setting", false, "", false, false, true,  false},
     {"edit.toggleHidden", "write_scene",  false, "",  false, false, true,  false},
@@ -197,7 +198,7 @@ std::string DisabledReason(const EditorContext& ctx, std::string_view id)
     if (id == "edit.undo")  return "元に戻す履歴が無い";
     if (id == "edit.redo")  return "やり直す履歴が無い";
     if (id == "edit.paste") return "クリップボードが空（先に edit.copy）";
-    if (id == "edit.copy" || id == "edit.duplicate" || id == "edit.delete" || id == "edit.rename" || id == "edit.group"
+    if (id == "edit.copy" || id == "edit.duplicate" || id == "edit.delete" || id == "edit.rename" || id == "edit.group" || id == "edit.ungroup"
         || id == "edit.focus" || id == "edit.toggleHidden" || id == "edit.isolate" || id == "edit.toggleLocked")
         return "エンティティが選択されていない（dx12_editor_select で選ぶ）";
     if (id == "view.gizmoMove" || id == "view.gizmoRotate" || id == "view.gizmoScale" || id == "view.gizmoSpace")

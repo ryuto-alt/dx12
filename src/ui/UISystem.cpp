@@ -17,6 +17,7 @@
 #include "core/PathResolver.h"
 #include "core/vfs/Vfs.h"
 #include "ecs/Components.h"
+#include "ecs/EditorFlags.h"   // フォルダ（整理専用）を透過した親（EffectiveParent）
 #include "ui/UiEase.h"
 #include "ui/UiRichText.h"
 #include "engine/core/EventBus.h"
@@ -2155,11 +2156,18 @@ bool ResolveAndDrawCanvases(entt::registry& reg, float ox, float oy, float vw, f
                      { return a.canvas->sortOrder < b.canvas->sortOrder; });
 
     // 子リストを 1 パスで構築（HierarchyPanel と同じ view<Transform> 走査順 = 兄弟順）
+    // ★ヒエラルキーのフォルダ（整理専用）は UI から見えない: フォルダの子は、上の最初のフォルダでない親の子として扱う
+    //   （UI 部品をフォルダで整理しても、レイアウト・描画順・入力は変わらない）。
     std::unordered_map<entt::entity, std::vector<entt::entity>> children;
+    const bool anyFolder = eflags::AnyOf<EditorFolder>(reg);
     for (auto [e, t] : reg.view<const Transform>().each())
     {
         if (t.parent != entt::null && reg.valid(t.parent))
-            children[t.parent].push_back(e);
+        {
+            if (anyFolder && eflags::Self<EditorFolder>(reg, e)) continue;   // フォルダ自身は木に入れない
+            const entt::entity p = anyFolder ? eflags::EffectiveParent(reg, e) : t.parent;
+            if (p != entt::null) children[p].push_back(e);
+        }
     }
     // 兄弟順を UIRect::order 昇順に（stable = 同値・UIRect 無しノードは走査順を維持）。
     // UIエディタの階層ツリーの並べ替えがここに効く（後ろほど手前に描かれる）。
