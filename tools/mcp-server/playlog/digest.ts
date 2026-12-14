@@ -153,7 +153,14 @@ function bookmarkInfo(info: SessionInfo, e: EvRow, readSnap: boolean) {
   const rel = (v: unknown) => (typeof v === "string" && v ? v : undefined);
   const shotRel = rel(d.shot), snapRel = rel(d.snapshot);
   const abs = (r?: string) => { if (!r) return undefined; const p = path.resolve(info.dir, r); return isInside(info.dir, p) ? p : undefined; };
-  const shot = abs(shotRel);
+  let shot = abs(shotRel);
+  // 記録した相対パスの画像が無い(スクショは次の描画で非同期に書かれるので、名前の時刻が数コマずれる・まだ書かれていない)なら、
+  // しおりの時刻に最も近い bookmark 種類の画像を探す(3 秒以内)。それも無ければパスは出さない(存在しないパスを渡さない)。
+  if (shot && !fs.existsSync(shot)) shot = undefined;
+  if (!shot) {
+    const near = listShots(info).filter((s) => s.kind === "bookmark" && Math.abs(s.t - e.t) <= 3).sort((a, b) => Math.abs(a.t - e.t) - Math.abs(b.t - e.t))[0];
+    if (near) shot = near.file;
+  }
   const out: Record<string, unknown> = { id: d.id ?? "?", t: r1(e.t), by: d.by ?? "human", note: e.msg || d.note || "" };
   if (shot) out.shot = shot;
   const snapPath = abs(snapRel);

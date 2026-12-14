@@ -89,7 +89,8 @@ try {
   check(doorErr && /DoorBug\.lua/.test(doorErr.at ?? ""), "digest: 扉のエラーが script:line つきで出る", dg.errors);
   check(doorErr?.entity === "Door" && doorErr?.traceback, "digest: entity と traceback", doorErr);
   const flood = dg.errors?.find((e: any) => /flood error/.test(e.msg ?? ""));
-  check(flood && flood.count > 5, "digest: 洪水は 1 つの署名にまとまり回数が数えられる", flood);
+  // 毎フレーム error() するスクリプトは、エンジンが最初のエラーで止める版と間引いて続ける版がある。どちらでも署名は 1 つにまとまる
+  check(flood && flood.count >= 1 && dg.errors.filter((e: any) => /flood error/.test(e.msg ?? "")).length === 1, "digest: 洪水は 1 つの署名にまとまる(番号違いのメッセージが別署名にならない)", dg.errors);
   check(dg.bookmarks?.[0]?.note === "扉が開かない" && dg.bookmarks[0].shot && fs.existsSync(dg.bookmarks[0].shot), "digest: しおり(メモ・スクショが実在)", dg.bookmarks);
   check(dg.bookmarks?.[0]?.nearby, "digest: しおり時点の状態(nearby)", dg.bookmarks?.[0]);
   check(tokens !== undefined && tokens <= 4000, `digest: 約 4k token 以内(${tokens})`);

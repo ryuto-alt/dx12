@@ -160,6 +160,12 @@ console.log("[4] window / shot");
   const p3 = pickShot(info, ld.events, { t: 19, kind: "error" });
   check("kind で絞る", /000005\.2_error\.jpg$/.test(p3.shot?.file ?? ""), p3);
   check("無いしおりは null と理由", pickShot(info, ld.events, { bookmark: "zz" }).shot === null);
+  // 記録された相対パスの画像が無い(名前の時刻が数コマずれる)ときは、最も近い bookmark 画像を出す。それも遠ければパスを出さない
+  const missing = ld.events.map((e) => (e.k === "bookmark" ? { ...e, d: { ...e.d, shot: "shots/000044.9_bookmark.jpg" } } : e));
+  const dgM: any = buildDigest({ info, events: missing, samples: [], ledger: null });
+  check("しおりの画像パスが実在しなければ、近い画像に差し替える", /000045\.0_bookmark\.jpg$/.test(dgM.bookmarks[0].shot ?? ""), dgM.bookmarks[0]);
+  const far = ld.events.map((e) => (e.k === "bookmark" ? { ...e, t: 500, d: { ...e.d, shot: "shots/x.jpg" } } : e));
+  check("近い画像が無ければ shot を出さない(存在しないパスを渡さない)", (buildDigest({ info, events: far, samples: [], ledger: null }) as any).bookmarks[0].shot === undefined);
   // しおりの shot がフォルダ外を指していても読まない
   const evil = [{ t: 1, f: 1, k: "bookmark", sev: "info", msg: "x", d: { id: "e1", shot: "../../../secret.jpg" } }];
   check("しおりの shot がフォルダの外なら採用しない(時刻の近い画像へ)", !/secret/.test(pickShot(info, evil as any, { bookmark: "e1" }).shot?.file ?? ""));
