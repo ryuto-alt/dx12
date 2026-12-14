@@ -2,6 +2,7 @@
 //   段は前へだけ進む / 読み込み中の要求は最後の 1 件だけ残る / 窓を閉じたら（Cancel）ジョブと保留を捨てて End(false) /
 //   S1〜S5 だけが「構築中」（Lua・物理・描画を止める区間）/ ロード中のリサイズは遅らせる / リスナーへの通知の順序と回数。
 #include "core/loading/SceneLoadPipeline.h"
+#include "core/loading/ScenePrepare.h"
 
 #include <cstdio>
 #include <string>
@@ -262,10 +263,94 @@ void TestProgress()
     p.Request(Req("scenes/b.json"));
     CHECK(prog.Overall() < 0.05f);
 }
+// 壊れたシーンは S1（旧シーンの破棄）の前に弾く: 準備の門（ScenePrepare.h）が壊れた入力を全部断り、解釈できたものは中身を返す
+void TestCorruptSceneRejectedBeforeDestroy()
+{
+    nlohmann::json j;
+    std::string err;
+    CHECK(!ValidateSceneText("", SceneTextFormat::Json, j, err) && !err.empty());              // 空
+    err.clear();
+    CHECK(!ValidateSceneText("{\"entities\":[{\"name\":\"a\"", SceneTextFormat::Json, j, err));   // 途中で切れている
+    CHECK(!err.empty());
+    err.clear();
+    CHECK(!ValidateSceneText("not json at all", SceneTextFormat::Json, j, err));
+    CHECK(!ValidateSceneText("[1,2,3]", SceneTextFormat::Json, j, err));                          // 配列はシーンではない
+    CHECK(!ValidateSceneText("null", SceneTextFormat::Json, j, err));
+    err.clear();
+    CHECK(ValidateSceneText("{\"entities\":[{\"name\":\"a\"}]}", SceneTextFormat::Json, j, err) && err.empty());
+    CHECK(j.is_object() && j.contains("entities"));
+
+    // 門を通らなかった要求は状態機械へ入れない（＝S1 に到達しない・旧シーンは触られない）。Application の StartSceneLoad と同じ手順を再現する。
+    SceneLoadPipeline p;
+    Recorder rec;
+    p.AddListener(&rec);
+    const auto start = [&](const char* text, const char* scene) {
+        nlohmann::json doc;
+        std::string e;
+        if (!ValidateSceneText(text, SceneTextFormat::Json, doc, e)) return false;   // 弾く: Request しない
+        return p.Request(Req(scene));
+    };
+    CHECK(!start("{\"entities\":[", "scenes/broken.json"));
+    CHECK(!p.IsLoading() && p.Generation() == 0 && rec.log.empty());   // 何も始まっていない（Begin も Stage も来ない）
+    CHECK(start("{\"entities\":[]}", "scenes/ok.json"));
+    CHECK(p.IsLoading() && p.Generation() == 1);
+}
+
+// S6 の最初のフレームで Render が例外を投げても、読み込みは必ず終わる（Run の catch が行う回復と同じ手順）
+void TestRecoverAfterException()
+{
+    // Application::RecoverSceneLoadAfterException と同じ分岐: S6 → 表示して End(true) / S5（構築済み）→ S6 へ進めて End(true) / それ以前 → Cancel
+    const auto recover = [](SceneLoadPipeline& p, bool buildOk) {
+        if (!p.IsLoading()) return;
+        if (p.State() == LoadState::S6_Reveal) { p.NotifyFirstFramePresented(); p.End(true); return; }
+        if (p.State() == LoadState::S5_Finish && buildOk)
+        {
+            p.AdvanceTo(LoadState::S6_Reveal);
+            p.NotifyFirstFramePresented();
+            p.End(true);
+            return;
+        }
+        p.Cancel();
+    };
+
+    {   // S6 で例外
+        SceneLoadPipeline p;
+        Recorder rec;
+        p.AddListener(&rec);
+        p.Request(Req("scenes/a.json"));
+        p.AdvanceTo(LoadState::S1_Cover);
+        p.AdvanceTo(LoadState::S5_Finish);
+        p.AdvanceTo(LoadState::S6_Reveal);
+        recover(p, true);
+        CHECK(!p.IsLoading() && !p.BlocksResize());    // ジョブ（= トランジションの SetHold の元）もリサイズ保留も解放される
+        CHECK(rec.Count("end:") == 1 && rec.log.back() == "end:scenes/a.json:ok");
+        CHECK(p.Request(Req("scenes/b.json")));        // 次の読み込みを受け付ける
+    }
+    {   // リサイズ待ちの S5（構築済み）で例外
+        SceneLoadPipeline p;
+        p.Request(Req("scenes/a.json"));
+        p.AdvanceTo(LoadState::S5_Finish);
+        recover(p, true);
+        CHECK(!p.IsLoading());
+    }
+    {   // 構築の途中（S4）で例外 → 取り消し（End(false)）。保留の要求も捨てる
+        SceneLoadPipeline p;
+        Recorder rec;
+        p.AddListener(&rec);
+        p.Request(Req("scenes/a.json"));
+        p.AdvanceTo(LoadState::S4_Build);
+        p.Request(Req("scenes/b.json"));
+        recover(p, false);
+        CHECK(!p.IsLoading() && !p.HasPending());
+        CHECK(rec.log.back() == "end:scenes/a.json:fail" && rec.Count("first:") == 0);
+    }
+}
 }   // namespace
 
 int main()
 {
+    TestCorruptSceneRejectedBeforeDestroy();
+    TestRecoverAfterException();
     TestForwardOnly();
     TestLastRequestWins();
     TestCancelOnClose();

@@ -172,9 +172,19 @@ struct SceneAssetRef
     TextureUsage usage     = TextureUsage::BaseColor;   // 圧縮形式が変わる
 };
 
+// シーンの「準備」の結果（実体化より前に、読めること・解釈できることを確かめた証）。形式に依らない（今は JSON だけ。
+// L3 の SceneSerializer::BeginLoad / .unoscene が入ったら PrepareSceneData の中身だけを置き換える）。
+struct PreparedScene
+{
+    bool                       valid  = false;
+    std::string                format;           // "json"（将来 "unoscene"）
+    size_t                     bytes  = 0;       // 元ファイルの大きさ
+    std::vector<SceneAssetRef> refs;             // 同じ読みで集めた参照アセット
+};
+
 class Application
 {
-    friend struct PtHost;   // パストレーサーのスナップショットが描画リスト / SRV / カメラを読む
+    friend struct PtHost;  // パストレーサーのスナップショットが描画リスト / SRV / カメラを読む
     friend struct AppAccess;   // レーンごとの関数は core/AppAccess.h のレーンのブロックに static で宣言する
 public:
     Application();
@@ -1186,7 +1196,11 @@ private:
     bool EditorBuild(const std::string& fullPath, const std::string& rel, ID3D12GraphicsCommandList* cmdList);
     void SceneLoadReveal();                                        // Present の直後（S6）: 最初のフレームを通知して終わる
     void CancelSceneLoad(const char* why);                         // 窓を閉じた / Play を止めた: ジョブを捨てる
+    void RecoverSceneLoadAfterException();                         // フレームで例外が出たとき、進行中の読み込みを終わらせる（S6 なら表示、それ以外は取り消し）
+    void EditorLoadFailed(const std::string& fullPath, const std::string& rel, const std::string& why);   // エディタで開けなかったときの後始末（保存を止める・MCP へ失敗を返す）
     bool SceneBuilding() const { return m_loadPipe.IsBuilding(); }
+    // リサイズを保留しておくか（読み込み中は保留。ただし S4 のあとで保留中のリサイズを通すために覆いを 1 枚はさんでいる間は通す）
+    bool SceneLoadBlocksResize() const { return m_loadPipe.BlocksResize() && !(m_sceneLoadJob && m_sceneLoadJob->resizeWindow); }
     void RenderSceneLoadingOverlay();  // ロード中のオーバーレイ（進捗バー付き。ImGui の既存のものが可視のフォールバック）
     // 参照アセット1件をキャッシュへ載せる（先読み / 段階ロードの両方から使う）
     void WarmSceneAssetRef(const SceneAssetRef& ref, ID3D12GraphicsCommandList* cmdList);
@@ -1695,7 +1709,9 @@ private:
         bool                     staged = false;       // 重いシーン: S2/S3 を数フレームに分ける（false = 同じ呼び出しで S4 まで通る）
         bool                     destroyed = false;    // S1（旧シーンの破棄）を済ませたか
         bool                     buildScoped = false;  // 計測の「構築区間」（sceneswitch::BuildBegin）を開いているか
-        bool                     buildOk = false;      // S4〜S5 が成功したか（S6 の通知で使う）
+        bool                     buildOk = false;      // S4〜S5 が成功したか（成功したときだけ S6 の入口で m_currentSceneRel を確定する）
+        bool                     resizeWindow = false; // S4 のあと、保留中のリサイズを処理するために覆いのフレームを 1 枚はさんでいる間（Run がリサイズを通す）
+        std::string              prepareFormat;        // PrepareSceneData が読んだ形式（"json"）
     };
     // ★ロードの要求を受理してから End（最初のフレームの Present）までの間だけ非 null（旧: 重いシーンの段階ロード中だけ）。
     //   「シーンの読み込みが進行中」の判定（MCP の busy / Play の保留 / トランジションの SetHold）はこの有無を見る。

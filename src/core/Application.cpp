@@ -1818,7 +1818,7 @@ void Application::Run()
         //   シーン系 RT は下の UpdateRenderResolution() が renderScale 込みで面倒を見る）
         // ★シーン読み込み中（S6 の Present まで）はリサイズを遅らせる（§4.7 / §4.4: スワップチェーンの作り直しは WaitIdle を伴う）。
         //   窓側の resized フラグは立ったまま残るので、読み込みが終わった次のフレームで処理される。
-        if (m_window->WasResized() && !m_loadPipe.BlocksResize())
+        if (m_window->WasResized() && !SceneLoadBlocksResize())
         {
             m_window->ResetResizedFlag();
             u32 w = m_window->GetWidth();
@@ -1873,7 +1873,8 @@ void Application::Run()
         {
             m_scriptPollTimer = 0.0f;
             std::string scriptPath = PathResolver::GameLuaPath();
-            if (std::filesystem::exists(scriptPath))
+            // ★シーン読み込み中（S1〜S5）は Lua の状態を差し替えない（再構築の途中で game.lua を作り直さない。更新時刻は据え置き＝読み込み後の次の確認で拾う）
+            if (!SceneBuilding() && std::filesystem::exists(scriptPath))
             {
                 auto currentTime = std::filesystem::last_write_time(scriptPath);
                 if (currentTime != m_scriptLastWriteTime)
@@ -1915,7 +1916,7 @@ void Application::Run()
             // コンポーネント .lua（assets/components/*.lua 等）のホットリロード。
             // game.lua と違い RebuildScene は要らない: 該当エンティティの env を捨てるだけで、
             // 次の UpdateAttachedScripts が作り直す。Play を止めずにスクリプトを差し替えられる。
-            if (m_scriptEngine)
+            if (m_scriptEngine && !SceneBuilding())   // 読み込み中は見ない（旧シーンのスクリプトは破棄済み）
             {
                 const auto reloaded = m_scriptEngine->ReloadChangedScripts();
                 if (reloaded > 0)
@@ -2054,6 +2055,8 @@ void Application::Run()
             m_commandQueue->WaitIdle();
             if (m_frameResources)
                 m_frameResources->AbortFrame();
+            // 読み込み中だった（特に S6 の最初のフレームで Render が投げた）なら、ジョブとトランジションの SetHold を必ず解放する。
+            RecoverSceneLoadAfterException();
             if (m_engineMode == EngineMode::Playing)
             {
                 m_scriptEngine->OnPlayStop();
@@ -2109,7 +2112,8 @@ void Application::Run()
         // ★決定論キャプチャ（#31）: 時間依存を固定したまま N フレーム回して履歴を収束させ、
         //   0 になった時点で撮る。sceneRT はここで直接読めるが、バックバッファは Render() の
         //   中でしかコピーできないので pending を立てて次フレームに撮らせる。
-        if (m_deterministicCapture && m_deterministicFramesLeft > 0 && --m_deterministicFramesLeft == 0)
+        // ★シーン読み込み中（覆いのフレーム）は収束フレームを数えない・撮らない（覆いの絵を撮ってしまうため）
+        if (!SceneBuilding() && m_deterministicCapture && m_deterministicFramesLeft > 0 && --m_deterministicFramesLeft == 0)
         {
             if (m_mcpPerceive && m_mcpPerceive->phase == McpPerceiveJob::Phase::Settling)
             {

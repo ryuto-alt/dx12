@@ -19,7 +19,8 @@
 #include "resource/EnvironmentConvert.h" // .hdr / .exr の判別（スカイボックス）
 #include "core/save/SaveService.h"      // save.write の scene（WireScriptCallbacks）
 #include "core/SequencerHost.h"       // シーケンサー S1b（Play 直前の復元 / カメラのシェイク）
-#include "scene/ScenePartition.h"     // 分割保存のシーンの参照アセット収集（CollectSceneAssetRefs）
+#include "core/loading/ScenePrepare.h"   // シーンの準備（旧シーンを壊す前の検証）
+#include "scene/ScenePartition.h"    // 分割保存のシーンの参照アセット収集（CollectSceneAssetRefs）
 
 namespace dx12e
 {
@@ -1008,13 +1009,10 @@ bool IsModelRef(const std::string& s)
 //   （実際そうなっていた: 先読みは usage 既定 Unknown = 圧縮しない、
 //     描画は BaseColor/Normal/NonColor で要求するのでキーが一致しない）。
 //   JSON のキー名から種別を決める（法線は "normal"、ORM は "metalRoughness"、他は色）。
-std::vector<SceneAssetRef> CollectSceneAssetRefs(const std::string& rel)
+// 読み込み済みの JSON から集める版（PrepareSceneData が 1 回読んだ結果を使い回す）。rel は分割保存のセルの場所を決めるのに使う。
+std::vector<SceneAssetRef> CollectSceneAssetRefsFromJson(const nlohmann::json& j, const std::string& rel)
 {
     std::vector<SceneAssetRef> out;
-    auto bytes = dx12e::vfs::ReadAsset(rel);
-    if (bytes.empty()) return out;
-    nlohmann::json j = nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, false);
-    if (j.is_discarded()) return out;
 
     // 同じパスでも種別が違えば別エントリ（キャッシュキーが別なので両方温める必要がある）
     std::unordered_set<std::string> seen;
@@ -1080,6 +1078,41 @@ std::vector<SceneAssetRef> CollectSceneAssetRefs(const std::string& rel)
         }
     }
     return out;
+}
+
+std::vector<SceneAssetRef> CollectSceneAssetRefs(const std::string& rel)
+{
+    auto bytes = dx12e::vfs::ReadAsset(rel);
+    if (bytes.empty()) return {};
+    nlohmann::json j = nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, false);
+    if (j.is_discarded()) return {};
+    return CollectSceneAssetRefsFromJson(j, rel);
+}
+
+// シーンの「準備」: 実体化（S4）より前に、ファイルを読んで解釈できるかを確かめ、参照アセットも同じ読みで集める。
+// ★S1 で旧シーンを壊す【前に】呼ぶ（壊れたシーンへ切り替えて空のシーンが残るのを防ぐ）。
+// 形式に依らない 1 つの入口。今は JSON だけ。L3 の SceneSerializer::BeginLoad（read/parse/merge を Scene に触れずに行う）や
+// .unoscene が入ったら、この関数の中身だけを置き換える（呼ぶ側と PreparedScene は変えない）。
+bool PrepareSceneData(const std::string& fullPath, const std::string& rel, PreparedScene& out, std::string& err)
+{
+    out = PreparedScene{};
+    std::vector<uint8_t> bytes = dx12e::vfs::ReadAssetAbs(fullPath);
+    std::string text(bytes.begin(), bytes.end());
+    if (text.empty())
+    {
+        std::ifstream ifs(fullPath, std::ios::binary);
+        if (!ifs.is_open()) { err = "シーンファイルを開けません"; return false; }
+        std::ostringstream ss;
+        ss << ifs.rdbuf();
+        text = ss.str();
+    }
+    nlohmann::json j;
+    if (!dx12e::loading::ValidateSceneText(text, dx12e::loading::SceneTextFormat::Json, j, err)) return false;
+    out.format = "json";
+    out.bytes  = text.size();
+    out.refs   = CollectSceneAssetRefsFromJson(j, rel);
+    out.valid  = true;
+    return true;
 }
 } // namespace
 
@@ -1454,6 +1487,7 @@ void Application::StartSceneLoad(const loading::LoadRequest& reqIn)
     if (runtime && !dx12e::vfs::Exists(rel))
     {
         Logger::Warn("loadScene: シーンが見つかりません: {}", rel);
+        CancelScenePreloadJob();   // 旧: 構築区間の入口で先読みを止めていた（見つからなくても止める）
         sceneswitch::ScopedBuild swBuild;
         return;
     }
@@ -1463,23 +1497,32 @@ void Application::StartSceneLoad(const loading::LoadRequest& reqIn)
     // シーン切替が始まった＝非同期先読みは用済み（ここから先は切替側が同じ物を読む）。
     CancelScenePreloadJob();
 
+    // ---- シーンの準備（read + parse）。★旧シーンを壊す S1 より【前】に行う ----
+    // 壊れた・空・途中で切れたシーンへ切り替えて、旧シーンだけが消えた空のシーンが残るのを防ぐ。
+    // 解釈できなければ警告だけ出して、旧シーンには一切触れずに戻る。
+    PreparedScene prepared;
+    std::string prepErr;
+    if (!PrepareSceneData(fullPath, rel, prepared, prepErr))
+    {
+        Logger::Warn("シーンを読み込めないので切り替えません: {} ({})", rel, prepErr);
+        if (runtime)
+        {
+            sceneswitch::ScopedBuild swBuild;   // 計測の窓を閉じる
+        }
+        else
+        {
+            EditorLoadFailed(fullPath, rel, prepErr);   // 旧: EditorBuild の失敗側と同じ後始末（保存を止める・MCP の応答）
+        }
+        return;
+    }
+
     // 「重い」の判定は参照アセット数だけでは足りない。エンティティが数万あるシーンは
     // 参照アセットが数件でも SceneSerializer::Load 自体に秒単位かかる（＝固まって見える）。
     // JSON のサイズも見て、大きいシーンは必ずローディング UI を出す経路に乗せる。
-    std::error_code sizeEc;
-    const auto bytes = std::filesystem::file_size(fullPath, sizeEc);
-    const bool bigFile = !sizeEc && bytes >= kSceneLoadBigFileBytes;
+    const bool bigFile = prepared.bytes >= kSceneLoadBigFileBytes;
 
-    // 巨大な JSON では参照アセットの走査自体が重い（12MB で ~1 秒）。ここで走らせると
-    // ローディング UI が出る前に固まるので、大きいシーンでは【ここでは走査せず】
-    // needsScan を立てて UI を 1 枚出してから走査する（UpdateSceneLoadJob の頭）。
-    //
-    // ★以前はこの経路で走査を丸ごと諦めていた（assets が空のまま実体化へ）。
-    //   assets が空だと進捗バーは往復するだけになり %も件数も出ない。つまり
-    //   「いちばん重いシーンだけ、進んでいるのか固まったのか分からない」状態だった。
-    //   実測では 62 モデルのシーンがテクスチャ未圧縮の状態で 55 秒かかっており、
-    //   その 55 秒がまるごと無情報だった。走査を後ろへ回すだけで %が出せる。
-    auto refs = bigFile ? std::vector<SceneAssetRef>{} : CollectSceneAssetRefs(rel);
+    // 参照アセットは準備の読みで集め済み（旧: 大きいシーンは UI を出してから走査していた。いまは検証のために先に読むので走査は不要）。
+    auto refs = std::move(prepared.refs);
 
     // 軽いシーンは分割しない（オーバーレイが1フレームだけ光って見えるのを避ける）。
     // ★ただしテクスチャのデコードは、同期ロード（DoRuntimeSceneLoad / FinishSceneLoad）の前にワーカーへ投げておく。
@@ -1496,12 +1539,13 @@ void Application::StartSceneLoad(const loading::LoadRequest& reqIn)
     m_sceneLoadJob->rel       = rel;
     m_sceneLoadJob->runtime   = runtime;
     m_sceneLoadJob->assets    = std::move(refs);
-    m_sceneLoadJob->needsScan = bigFile;
+    m_sceneLoadJob->needsScan = false;
     m_sceneLoadJob->staged    = staged;
+    m_sceneLoadJob->prepareFormat = prepared.format;
     if (staged)
     {
         if (bigFile)
-            Logger::Info("シーンを分割ロード: {} (大きいシーン: UI 表示後にアセットを走査)", rel);
+            Logger::Info("シーンを分割ロード: {} (大きいシーン {}KB, アセット{}件)", rel, prepared.bytes / 1024, m_sceneLoadJob->assets.size());
         else
             Logger::Info("シーンを分割ロード: {} (アセット{}件)", rel, m_sceneLoadJob->assets.size());
     }
@@ -1683,13 +1727,30 @@ void Application::PumpSceneLoad(ID3D12GraphicsCommandList* cmdList)
                 if (m_editorCtx) m_editorCtx->sceneLoadProgress = -1.0f;
                 return;
             }
-            // ★m_currentSceneRel は S6 の入口で初めて確定する（ネットの SceneReady の判定が見ている。§4.3）
-            if (!m_loadingSceneRel.empty()) m_currentSceneRel = m_loadingSceneRel;
+            // 構築の途中でリサイズが保留されている（読み込み中は保留していた）。このまま S6 で描くと、新しいシーンの最初のフレームが
+            // 古い大きさのバックバッファ/ビューポートのまま出てしまう。覆いのフレームを 1 枚はさんで、次のフレームの頭でリサイズを通してから S6 へ入る。
+            if (m_window && m_window->WasResized())
+            {
+                job.resizeWindow = true;
+                return;   // 状態は S5 のまま（構築中扱い＝覆いのフレームを描く）
+            }
+            // ★m_currentSceneRel は S6 の入口で初めて確定する（ネットの SceneReady の判定が見ている。§4.3）。成功した読み込みだけ（autosave 復旧の "" もそのまま入れる）
+            m_currentSceneRel = m_loadingSceneRel;
             m_loadPipe.AdvanceTo(LS::S6_Reveal);
             return;   // この後の描画（S6）が最初のフレーム。Present したら SceneLoadReveal が終わらせる
         }
 
-        default:   // S5 / S6 / Idle: ここへ来る状態ではない（S5 は Build の中、S6 は上で return）
+        case LS::S5_Finish:
+        {
+            // 構築は済んでいて、リサイズを通すために 1 フレーム待っていた（Run の頭でリサイズ済み）。S6 へ入る。
+            if (!job.buildOk) return;
+            job.resizeWindow = false;
+            m_currentSceneRel = m_loadingSceneRel;
+            m_loadPipe.AdvanceTo(LS::S6_Reveal);
+            return;
+        }
+
+        default:   // S6 / Idle: ここへ来る状態ではない
             return;
         }
     }
@@ -1726,6 +1787,8 @@ void Application::SceneLoadDestroyOld(ID3D12GraphicsCommandList* cmdList)
 
         // 旧シーンの破棄（従来は S4 の SceneSerializer::Load の頭の Clear。物理の作り直しの後という順序は同じ）。
         m_scene->Clear();
+        // 覆いの間、前シーンの効果音を鳴らし続けない（BGM は触らない。S5 の RuntimeBuild でも従来どおり止める）
+        if (m_audioSystem) m_audioSystem->StopAllSFX();
     }
     else
     {
@@ -1762,6 +1825,12 @@ void Application::CancelSceneLoad(const char* why)
         m_sceneLoadJob.reset();
     }
     m_loadingSceneRel.clear();
+    // 開いている MCP open_scene の遅延応答は、取り消しで永遠に返らなくなる。失敗として返して空にする。
+    if (m_mcpLoadReply.client != 0)
+    {
+        FailMcp(m_mcpBridge.get(), m_mcpLoadReply, McpErr::ModeConflict, "scene load aborted");
+        m_mcpLoadReply = {};
+    }
     if (m_resourceManager) m_resourceManager->CancelTexturePrepares();
     if (m_editorCtx)
     {
@@ -1827,36 +1896,60 @@ bool Application::EditorBuild(const std::string& fullPath, const std::string& re
     }
     else
     {
-        // 壊れた・空・途中で切れたシーン。黙って空のシーンにして、後の保存で本体を上書きしてしまわない。
-        // （オートセーブからの復旧で開けなかったときは、本来のシーンを対象に案内する）
-        const std::string failedFor = m_autosaveRestoreTarget.empty() ? fullPath : m_autosaveRestoreTarget;
-        m_autosaveRestoreTarget.clear();
-        OnSceneLoadFailed(failedFor);
+        EditorLoadFailed(fullPath, rel, SceneSerializer::LastLoadError());
+        return false;
     }
 
-    // MCP open_scene の遅延応答。
+    // MCP open_scene の遅延応答（成功）。
     if (m_mcpLoadReply.client != 0)
     {
-        if (loaded)
-        {
-            auto& reg = m_scene->GetRegistry();
-            int entityCount = 0;
-            for (auto e : reg.view<NameTag>()) { (void)e; ++entityCount; }
-            CompleteMcp(m_mcpBridge.get(), m_mcpLoadReply,
-                nlohmann::json{{"sceneName", std::filesystem::path(fullPath).stem().string()},
-                               {"path", rel},
-                               {"entityCount", entityCount},
-                               {"sceneGeneration", m_sceneGeneration}});
-        }
-        else
-        {
-            FailMcp(m_mcpBridge.get(), m_mcpLoadReply, McpErr::Internal,
-                    "scene load failed: " + fullPath + " (" + SceneSerializer::LastLoadError() + ")",
-                    "壊れた・空のシーンです。空のシーンで上書きしないよう保存を止めました。dx12_call {name:\"scene_backups\", args:{op:\"list\"}} で以前の版を探し、op:\"restore\" で戻せます");
-        }
+        auto& reg = m_scene->GetRegistry();
+        int entityCount = 0;
+        for (auto e : reg.view<NameTag>()) { (void)e; ++entityCount; }
+        CompleteMcp(m_mcpBridge.get(), m_mcpLoadReply,
+            nlohmann::json{{"sceneName", std::filesystem::path(fullPath).stem().string()},
+                           {"path", rel},
+                           {"entityCount", entityCount},
+                           {"sceneGeneration", m_sceneGeneration}});
         m_mcpLoadReply = {};
     }
-    return loaded;
+    return true;
+}
+
+// エディタでシーンを開けなかったとき（準備の段で解釈できなかった / Load が false）の後始末。旧 EditorBuild の失敗側と同じ。
+void Application::EditorLoadFailed(const std::string& fullPath, const std::string& /*rel*/, const std::string& why)
+{
+    // 壊れた・空・途中で切れたシーン。黙って空のシーンにして、後の保存で本体を上書きしてしまわない。
+    // （オートセーブからの復旧で開けなかったときは、本来のシーンを対象に案内する）
+    const std::string failedFor = m_autosaveRestoreTarget.empty() ? fullPath : m_autosaveRestoreTarget;
+    m_autosaveRestoreTarget.clear();
+    OnSceneLoadFailed(failedFor);
+
+    // MCP open_scene の遅延応答（失敗）。
+    if (m_mcpLoadReply.client != 0)
+    {
+        FailMcp(m_mcpBridge.get(), m_mcpLoadReply, McpErr::Internal,
+                "scene load failed: " + fullPath + " (" + why + ")",
+                "壊れた・空のシーンです。空のシーンで上書きしないよう保存を止めました。dx12_call {name:\"scene_backups\", args:{op:\"list\"}} で以前の版を探し、op:\"restore\" で戻せます");
+        m_mcpLoadReply = {};
+    }
+}
+
+// フレームで例外が出たときの後始末（Run の catch から）。S6 まで来ていれば新シーンは構築済み＝表示して終える。
+// それより前（構築中・準備中）なら取り消す（旧シーンは壊れている可能性があるが、ジョブとホールドは必ず解放する）。
+void Application::RecoverSceneLoadAfterException()
+{
+    if (!m_loadPipe.IsLoading() && !m_sceneLoadJob) return;
+    using LS = loading::LoadState;
+    if (m_loadPipe.State() == LS::S6_Reveal) { SceneLoadReveal(); return; }
+    if (m_loadPipe.State() == LS::S5_Finish && m_sceneLoadJob && m_sceneLoadJob->buildOk)
+    {
+        m_currentSceneRel = m_loadingSceneRel;
+        m_loadPipe.AdvanceTo(LS::S6_Reveal);
+        SceneLoadReveal();
+        return;
+    }
+    CancelSceneLoad("フレームの例外");
 }
 
 void Application::RenderSceneLoadingOverlay()

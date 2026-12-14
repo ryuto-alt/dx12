@@ -3775,6 +3775,8 @@ add_test(NAME IblSetCacheTests COMMAND IblSetCacheTests)
 # リサイズの遅延 / リスナーへの通知の順序（GPU 不要・スタンドアロン）。
 add_executable(SceneLoadPipelineTests scene_load_pipeline_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/loading/SceneLoadPipeline.cpp)
 target_include_directories(SceneLoadPipelineTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+find_package(nlohmann_json CONFIG REQUIRED)
+target_link_libraries(SceneLoadPipelineTests PRIVATE nlohmann_json::nlohmann_json)
 if(MSVC)
     target_compile_options(SceneLoadPipelineTests PRIVATE /W4 /WX /permissive- /utf-8)
 else()

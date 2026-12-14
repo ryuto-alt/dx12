@@ -9770,7 +9770,7 @@ void Application::SubmitFrame(RenderFrameContext& frame)
     // ---- MCP dx12_imgui_screenshot: ImGui（パネル / ギズモ / 仮想カーソル）まで描き終えた後の
     //   バックバッファ全面を撮る。Present の直前なので、窓が背面 / 画面外 / 最小化でも撮れる
     //   （PrintWindow を使わない）。pending が立っているフレームだけ 1 命令も増やさない範囲で動く。
-    if (m_mcpFinalShot.pending && m_mcpFinalShot.withImGui)
+    if (m_mcpFinalShot.pending && m_mcpFinalShot.withImGui && !SceneBuilding())   // 覆いのフレームは撮らない（pending は残して、読み込み後の最初の絵で撮る）
     {
         const D3D12_RESOURCE_DESC bbd = backBuffer->GetDesc();
         CaptureFinalBackBufferRegion(nativeCmdList, backBuffer, 0, 0,
