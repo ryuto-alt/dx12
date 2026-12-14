@@ -338,6 +338,13 @@ bool PakArchive::Read(const std::string& relPath, std::vector<uint8_t>& out) con
     return readBlob(*e, out, true);
 }
 
+bool PakArchive::ReadEntry(const PakEntry& e, std::vector<uint8_t>& out) const
+{
+    out.clear();
+    if (!m_mounted) return false;
+    return readBlob(e, out, true);
+}
+
 bool PakArchive::VerifyAll(std::string& err) const
 {
     if (!m_mounted) { err = "マウントされていません"; return false; }

@@ -103,6 +103,7 @@ add_library(Core STATIC
     vfs/Compression.cpp
     vfs/PakWriter.cpp
     vfs/PakArchive.cpp
+    vfs/PakInspect.cpp
     vfs/Vfs.cpp
     mcp/McpBridge.cpp
     mcp/McpJournal.cpp               # MCP ファイル書き込みジャーナル（M5。標準ライブラリだけ。tests/mcp_safety_test.cpp が単体検査）

@@ -40,6 +40,8 @@ import "./sequenceCore.ts";
 import "./pathTracer.ts";
 // 仮想ジオメトリ(Nanite 風): dx12_vg_stats / dx12_set_virtual_geometry。legacy 面には出さない。full 面ではパストレーサーの次。
 import "./virtualGeometry.ts";
+// ビルド・パック・ロード画面(dx12_unopak_inspect / dx12_build_verify_output / dx12_loading_screen_*)。legacy 面には出さず、どの面でも tools/list には出さない長尾。
+import "./buildPack.ts";
 // 材質シェーディング設定(マルチスキャッタ): dx12_get_shading / dx12_set_shading。legacy 面には出さない。full 面では仮想ジオメトリの次。
 import "./shading.ts";
 // 品質プリセット(FU-E-40): dx12_get_quality_preset / dx12_set_quality_preset。legacy 面には出さず、どの面でも tools/list には出さない(長尾)。

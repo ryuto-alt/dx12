@@ -15,6 +15,7 @@
 #include "core/VirtualGuard.h"       // 仮想入力モード中は ShellExecute を実行しない
 #include "core/vfs/PakWriter.h"
 #include "core/vfs/PakArchive.h"
+#include "core/vfs/PakInspect.h"
 #include "core/vfs/GameSecret.h"
 #include "core/vfs/ShippedSettings.h"
 #include "core/save/PlayerFiles.h"   // キー割り当ての既定をバイナリ形式へ
@@ -1337,6 +1338,23 @@ nlohmann::json Application::BuildStatusJson() const
         j["detail"] = p.detail;
         j["outputDir"] = p.outputDir;
         if (!p.error.empty()) j["error"] = p.error;
+    }
+    if (st == BuildProgress::Succeeded)
+    {
+        // 出力の一覧（軽い確認。全 blob の認証と中身の種類別集計は MCP の build_verify_output / unopak_inspect で）
+        const std::string dir = j.value("outputDir", std::string());
+        if (!dir.empty())
+        {
+            nlohmann::json v = vfs::ToJson(vfs::VerifyOutputDir(dir, /*verifyBlobs=*/false));
+            nlohmann::json s;
+            for (const char* k : {"ok", "exe", "totalBytes", "dllCount", "issues", "files", "filesTruncated"})
+                if (v.contains(k)) s[k] = v[k];
+            j["outputSummary"] = std::move(s);
+            vfs::InspectOptions io; io.sniff = false; io.verify = false;
+            j["unopakSummary"] = vfs::ToJson(vfs::InspectPak((fs::path(dir) / vfs::kPakFileName).string(), "", io));
+        }
+        // TODO(cook): アセットごとのクック結果（クックのレーン統合後にここへ入れる。形は [{path, kind, ok, message}]）
+        j["cookResults"] = nlohmann::json::array();
     }
     return j;
 }

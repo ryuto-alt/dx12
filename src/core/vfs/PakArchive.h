@@ -47,6 +47,9 @@ public:
     // relPath を normalize -> hash -> lookup し、復号 + 展開した平文を out へ。0 バイトのエントリは true で空。
     bool Read(const std::string& relPath, std::vector<uint8_t>& out) const;
 
+    // TOC のエントリを直接読む（パス名を持たない検査用。Entries() の要素を渡す）。
+    bool ReadEntry(const PakEntry& e, std::vector<uint8_t>& out) const;
+
     bool Has(const std::string& relPath) const;
     // 平文のバイト数（復号しない）。
     bool Size(const std::string& relPath, uint64_t& outSize) const;

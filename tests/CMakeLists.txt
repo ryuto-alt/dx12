@@ -2306,6 +2306,17 @@ if(TARGET Core)
     add_test(NAME LoadingOverlayTests COMMAND LoadingOverlayTests)
     set_tests_properties(LoadingOverlayTests PROPERTIES TIMEOUT 300)
     set_tests_properties(UnopakTests PROPERTIES TIMEOUT 120)
+
+    # .unopak の検査 / ビルド出力の検査（MCP unopak_inspect / build_verify_output の純ロジック）
+    add_executable(PakInspectTests pak_inspect_test.cpp)
+    target_link_libraries(PakInspectTests PRIVATE Core)
+    target_include_directories(PakInspectTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(PakInspectTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(PakInspectTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME PakInspectTests COMMAND PakInspectTests)
+    set_tests_properties(PakInspectTests PROPERTIES TIMEOUT 120)
 endif()
 
 # CrashHandler 統合テスト（子プロセスをわざとアクセス違反で落とし、
