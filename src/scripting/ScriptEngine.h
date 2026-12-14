@@ -28,6 +28,7 @@ struct ScriptEntityApi;   // scripting/ScriptEntityApi.h（entityById / getScrip
 class ScriptUdpSocket;   // scripting/ScriptUdp.h（net.udpOpen）
 
 class Scene;
+class DebugDrawQueue;   // core/DebugDrawQueue.h（D5: Lua debug.*）
 class InputSystem;
 class Camera;
 class AudioSystem;
@@ -106,9 +107,16 @@ public:
     f32 GetTimeScale() const { return m_timeScale; }
     // タイムスケールを C++ から書く（シーケンサーの timeScale トラック用。Lua の time.setScale と同じ効果）。0 未満は 0。
     void SetTimeScale(f32 s) { m_timeScale = (s < 0.0f) ? 0.0f : s; }
+    // D5: エディタの時間倍率（GameClock の倍率。Lua の time.scale として読める。time.setScale とは別で、dt には Application 側で掛け済み）
+    void SetClockTimeScale(f32 s) { m_clockTimeScale = s; }
 
     // シーケンサー（.dxseq）の再生窓口を Lua の Sequence.* へ注入する（Application が一度だけ注入。null 許容）。
     void SetSequenceApi(ISequenceLuaApi* a) { m_sequenceApi = a; }
+    // D5: Lua の debug.line / sphere / box / arrow / text / text2d の出力先（無効なら何もしない）。
+    void SetDebugDraw(DebugDrawQueue* q) { m_debugDraw = q; }
+    // D5 ウォッチ: Play 中の LuaScript の self.<prop> の今の値（数値 / bool。bool は 0/1）。
+    // 読めない（スクリプトが無い・未起動・数値でない）ときは false。Lua は走らせない（テーブルの raw 読みだけ）。
+    bool ReadScriptSelfNumber(entt::registry& reg, entt::entity e, const std::string& prop, double& out);
 
     // グローバル関数（"fn" または入れ子 "Mod.fn"）を呼ぶ。シーケンサーのイベント kind:"lua" 用。
     // 引数は number / bool / string。失敗（関数が無い・Lua の実行時エラー）は false で err に理由。
@@ -359,6 +367,7 @@ private:
     void RegisterBindingsScene();   // Scene
     void RegisterBindingsGame();    // Input / Camera / 定数 / ゲーム制御 / ゲーム内 UI
     void RegisterBindingsFx();      // fx / time / Sequence / post / shader
+    void RegisterBindingsDebugDraw();   // D5: debug.line / sphere / box / arrow / text / text2d（ScriptEngineBindDebugDraw.cpp）
     // fs.* の読み取り用: assets 相対の rel が、シンボリックリンク等で assets の外へ出ないか
     //（配布ゲームは pak の中なので常に true）。
     bool AssetPathStaysInside(const std::string& rel) const;
@@ -496,6 +505,8 @@ private:
     double m_timeElapsed    = 0.0;   // スケール適用済み経過秒
     double m_timeUnscaled   = 0.0;   // 実時間経過秒
     float  m_timeScale      = 1.0f;
+    float  m_clockTimeScale = 1.0f;   // D5: GameClock の時間倍率（読み取り用）
+    DebugDrawQueue* m_debugDraw = nullptr;   // D5: debug.* の出力先（Application が持つ）
     float  m_timeDt         = 0.0f;  // 今フレームのスケール済み dt
     float  m_timeUnscaledDt = 0.0f;
     u64    m_timeFrame      = 0;

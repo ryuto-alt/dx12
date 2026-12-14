@@ -7262,10 +7262,13 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     {
         const bool physDraw = m_physicsDebugDraw && m_physicsDebugRenderer->IsEnabled();
         const bool navDraw  = m_scene && m_scene->GetNavDebugDraw() && m_scene->HasNavMesh();
-        if (view.Has(kViewDebugDraw) && (physDraw || navDraw)
+        // D5: Lua debug.* の線（キューが空・無効なら従来どおり何もしない＝ゴールデン不変）
+        const bool luaDraw  = m_debugDraw.Enabled() && !m_debugDraw.lines().empty();
+        if (view.Has(kViewDebugDraw) && (physDraw || navDraw || luaDraw)
             && !McpHidingGizmos())   // gizmos:false のスクショ中は止める
         {
             m_physicsDebugRenderer->BeginFrame();
+            if (luaDraw) m_physicsDebugRenderer->AppendQueue(m_debugDraw);
             // 選択中のエンティティとカメラ位置を渡す＝「選択中のみ」「カメラの近くだけ」で絞れる。
             // ★全部出すと壁と床の線で画面が埋まって読めないので、実シーンではほぼ必須。
             if (physDraw)

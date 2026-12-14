@@ -213,6 +213,7 @@ bool IsEnabled(const EditorContext& ctx, std::string_view id)
     if (id == "view.gizmoMove" || id == "view.gizmoRotate" || id == "view.gizmoScale" || id == "view.gizmoSpace")
         return !ctx.flyMode && !ctx.view2D;   // 2D / フライ中は W/E/R/T をカメラ移動に使う
     if (id == "play.stop" || id == "play.pause") return ctx.isPlaying;
+    if (id == "play.step") return ctx.isPlaying && ctx.paused;   // コマ送りは一時停止中だけ
     return true;
 }
 
@@ -410,6 +411,7 @@ bool Execute(EditorContext& ctx, const Env& env, std::string_view id)
     if (id == "play.toggle") { ctx.pendingPlayRequest = ctx.isPlaying ? 2 : 1; return true; }
     if (id == "play.stop")   { ctx.pendingPlayRequest = 2; return true; }
     if (id == "play.pause")  { ctx.paused = !ctx.paused; return true; }
+    if (id == "play.step")   { if (ctx.paused) ctx.playStepRequest = true; return true; }
 
     // ---- パレット ----
     if (id == "palette.commands")  { ctx.paletteRequest = 1; return true; }

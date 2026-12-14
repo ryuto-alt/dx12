@@ -33,6 +33,7 @@
 #include "core/mcp/McpUndoTrack.h"  // MCP の編集の値スナップショット（値メンバで持つので完全型が要る）
 #include "core/CpuScope.h"          // CpuScope / CpuScopeTimer（エディタとも共有するので独立ヘッダ）
 #include "core/PlaySession.h"       // Play 1 回ぶんの記録（値メンバで持つので完全型が要る）
+#include "core/DebugDrawQueue.h"    // D5: Lua debug.* の線・文字の受け皿（値メンバで持つので完全型が要る）
 #include "engine/input/ActionMap.h"  // キーリバインド（値メンバで持つので完全型が要る）
 #include "hardware/HwConfig.h"       // ReinitHardware の引数（nlohmann を出さない軽いヘッダ）
 #include "renderer/DrawItem.h"      // 描画リストの要素（エディタのピッキングも読むので独立ヘッダ）
@@ -1879,6 +1880,10 @@ private:
     //   マウスルックが死んだままになる（ESC を2回押すまで戻らない）。
     bool m_prevPaused        = false;
     bool m_pausedMouseCapture = false;
+    // [D5 dbg-play] 時間倍率の変化検出（記録の timescale イベント用）
+    f32  m_prevPlayTimeScale = 1.0f;
+    // [D5 dbg-play] Lua debug.line/sphere/box/arrow/text/text2d の受け皿。無効の間は何も溜めない（配布・表示 OFF）
+    DebugDrawQueue m_debugDraw;
 
     // ---- 決定論キャプチャ（#31）------------------------------------------------
     // 「設定を変えずに 2 回撮ると絵が違う」を潰すための一時モード。実測した犯人は 3 つ:

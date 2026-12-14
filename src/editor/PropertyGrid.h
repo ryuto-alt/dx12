@@ -44,9 +44,19 @@
 #include <cstdarg>
 #include <cstring>
 #include <algorithm>
+#include <functional>
 
 namespace dx12e::pg
 {
+
+// D5-3 ウォッチ: 呼び出し側が「次の 1 行」の道筋を path に入れておくと、その行の右クリックメニューに「ウォッチに追加」が出る
+// （ベクトルは成分ごと）。押したら add(path[.x|.y|.z]) を呼ぶ。行を描いたあと path を空に戻すのは呼び出し側の責任。
+struct WatchMenu
+{
+    std::string path;
+    std::function<void(const std::string&)> add;
+};
+inline WatchMenu& Watch() { static WatchMenu w; return w; }
 
 namespace detail
 {
@@ -289,6 +299,22 @@ inline bool RowFooter(const RowSpec& r, const Probe& whole)
         const bool canPaste = insp::DecodeNumbers(clipText, r.n, nums);
         if (ImGui::MenuItem("値を貼り付け", nullptr, false, canPaste))
             changed |= ApplyDecoded(r, nums);
+        if (const WatchMenu& wm = Watch(); !wm.path.empty() && wm.add)
+        {
+            ImGui::Separator();
+            if (r.n > 1 && r.kind == Kind::Float)
+            {
+                static const char kAxis[4] = { 'x', 'y', 'z', 'w' };
+                for (int i = 0; i < r.n && i < 4; ++i)
+                {
+                    char lbl[48];
+                    std::snprintf(lbl, sizeof(lbl), "ウォッチに追加: %c", kAxis[i]);
+                    if (ImGui::MenuItem(lbl)) wm.add(wm.path + "." + kAxis[i]);
+                }
+            }
+            else if (ImGui::MenuItem("ウォッチに追加"))
+                wm.add(wm.path);
+        }
         ImGui::EndPopup();
     }
     ui::PopMenuStyle();

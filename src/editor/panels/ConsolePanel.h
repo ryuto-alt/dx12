@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "core/Logger.h"
+#include "editor/panels/ReplHistory.h"   // D5-4: Lua 実行欄の履歴
 
 namespace dx12e
 {
@@ -60,6 +61,7 @@ private:
     std::vector<std::string> m_completions;
     int         m_completionSel = 0;
     std::string m_lastQuery;
+    repl::History m_replHistory;   // D5-4: Lua 実行欄の履歴（↑↓。候補が出ているときは Ctrl+↑↓）
 
     uint64_t m_selectedId   = 0;     // 詳細ペインに出すエントリ（0=なし）
     bool     m_prevPlaying  = false;

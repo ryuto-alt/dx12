@@ -837,6 +837,7 @@ void Application::WireScriptCallbacks()
     m_scriptEngine->SetUiSystem(m_uiSystem.get());   // input:isUiCapturing* 用
     m_scriptEngine->SetAiSystem(m_aiSystem.get());   // nav.agent* / ai.* / Brain
     if (m_sequencer) m_scriptEngine->SetSequenceApi(m_sequencer.get());   // Sequence.play / stop / seek …
+    m_scriptEngine->SetDebugDraw(&m_debugDraw);   // D5: debug.* の出力先
 }
 
 void Application::ApplyCameraTransformToGlobal(entt::entity camEntity)
@@ -2254,6 +2255,8 @@ void Application::EnterPlayMode()
     m_mcpCameraOverride = false;   // MCP の撮影用カメラ固定はモード遷移で必ず解除する
     m_viewLockCamEntity = entt::null;
     if (m_editorCtx) m_editorCtx->paused = false;   // 一時停止(F1)もモード遷移で必ず解除する
+    if (m_editorCtx) { m_editorCtx->playTimeScale = 1.0f; m_editorCtx->playStepRequest = false; m_editorCtx->playSimFrames = 0; m_editorCtx->playSimSec = 0.0; }   // D5: 時間倍率もモード遷移で戻す
+    m_gameClock.SetTimeScale(1.0f); m_gameClock.ConsumeStep();
 
     // カメラ設置チェック
     {
@@ -2582,6 +2585,8 @@ void Application::EnterEditorMode()
     m_mcpCameraOverride = false;   // MCP の撮影用カメラ固定はモード遷移で必ず解除する
     m_viewLockCamEntity = entt::null;
     if (m_editorCtx) m_editorCtx->paused = false;   // 一時停止(F1)もモード遷移で必ず解除する
+    if (m_editorCtx) { m_editorCtx->playTimeScale = 1.0f; m_editorCtx->playStepRequest = false; }   // D5
+    m_gameClock.SetTimeScale(1.0f); m_gameClock.ConsumeStep();
 
     m_commandQueue->WaitIdle();
 

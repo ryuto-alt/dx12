@@ -45,7 +45,19 @@ public:
     f32 GetFPS() const { return m_displayFps; }
     u64 GetFrameCount() const { return m_frameCount; }
 
+    // ── D5: Play 中の時間倍率とコマ送り（core/TimeControlLogic.h）──
+    // GetDeltaTime() 自体は変えない（既存の一時停止・決定論ステップの意味を保つ）。
+    // Application::Update が Play 中のシミュレーション dt にだけ TimeScale() を掛ける。
+    void SetTimeScale(f32 s) { m_timeScale = (s > 0.0f) ? s : 1.0f; }
+    f32  TimeScale() const   { return m_timeScale; }
+    // 一時停止中に 1 フレームだけ進める要求（F6 / ツールバーの「▶|」）。Application が 1 回だけ消費する。
+    void RequestStep()       { m_stepRequested = true; }
+    bool ConsumeStep()       { const bool r = m_stepRequested; m_stepRequested = false; return r; }
+
 private:
+    f32       m_timeScale = 1.0f;
+    bool      m_stepRequested = false;
+
     using Clock = std::chrono::high_resolution_clock;
     using TimePoint = Clock::time_point;
 

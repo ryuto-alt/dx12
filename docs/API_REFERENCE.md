@@ -609,6 +609,7 @@ for _, d in ipairs(hw.list()) do print(d.name, d.connected, d.port) end
 | `.dt()` / `.realDt()` | float | 今フレームの dt（スケール済み / 実時間） |
 | `.frame()` | int | フレームカウンタ |
 | `.setScale(s)` / `.getScale()` | — / float | タイムスケール。0=ポーズ、0.5=スローモ、2=早送り |
+| `.scale` | float（読み取り） | エディタの時間倍率（ツールバーの 0.1〜4x。dt・物理・アニメ・パーティクルへはエンジン側で掛け済み。`setScale` とは別で、最終的な dt は両方の積。配布ゲームでは 1） |
 | `.after(sec, fn)` | id | sec 秒後に fn を1回実行（スケール済み時間で進む） |
 | `.every(sec, fn)` | id | sec 秒ごとに fn を繰り返し実行 |
 | `.cancel(id)` | — | `after` / `every` の解除 |
@@ -688,6 +689,29 @@ function OnUpdate(self, dt)
   local v = c:released()
   if v then shootArrow(self, v * self.skipPerCharge) end  -- 引いた量でスキップ量が変わる
 end
+```
+
+### debug（`debug`）— デバッグ描画（Play 中のエディタ。D5）
+Lua 標準の `debug` ライブラリ（`getinfo` など）ではなく、描画専用の別物（標準のほうはサンドボックスで使えない）。
+エディタで Play 中かつツールバーの「デバッグ描画」が ON のときだけ描く。**配布ゲーム・表示 OFF・Editor では何もしない**（呼んだままで安全。ゴールデンの絵は変わらない）。
+
+| 関数 | 説明 |
+|---|---|
+| `debug.line(a, b, color?, sec?, depth?)` | 線分 |
+| `debug.sphere(center, radius, color?, sec?, depth?)` | 球（3 つの大円） |
+| `debug.box(center, half, rot?, color?, sec?, depth?)` | 箱の辺。`half` は各軸の半分の大きさ、`rot` はオイラー角（度） |
+| `debug.arrow(from, to, color?, sec?, depth?)` | 矢印（鏃つき） |
+| `debug.text(pos, msg, color?, sec?)` | ワールド位置の文字 |
+| `debug.text2d(x, y, msg, color?, sec?)` | 画面の左上からの px に文字 |
+
+- `color` は `{r,g,b}`（0..1。既定は黄）。`sec` は表示秒（省略・0 = 1 フレーム。ゲーム時間で数えるので一時停止中は消えず、時間倍率に従う）。
+- `depth=true` で壁の裏に隠れる（既定は常に見える）。
+- 上限は線 20000 本・文字 256 個。超えた分は捨てる。
+
+```lua
+debug.line(self.entity:position(), target, {1, 0, 0})            -- 1 フレームだけ赤い線
+debug.sphere(pos, 2.0, {0, 1, 0}, 3.0)                           -- 3 秒間 緑の球
+debug.text(pos, "hp=" .. hp, {1, 1, 1}, 0)
 ```
 
 ### Sequence（`Sequence`）— シーケンサー（`.dxseq`）の再生（v1.21+）

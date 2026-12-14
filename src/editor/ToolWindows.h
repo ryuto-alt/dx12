@@ -63,7 +63,9 @@ inline constexpr Desc kAll[] = {
     // W2-A4 Undo 履歴（右カラムのタブ）。番号は GG の tabIds の undoHistory（43）から引く（数値を直書きしない。K15）。
     {"undoHistory",    "Undo 履歴",                "Undo 履歴###UndoHistory", ICON_HISTORY,   "制作ツール",   &EditorContext::showUndoHistory,       DockSlot::RightTab, MenuHome::Tools, "undo history redo 履歴 元に戻す やり直し ジャンプ", theme::gg::TabNoOf("undoHistory")},
     // ==== lane-A:av end ====
-    {"skybox",         "Skybox / IBL",             "Skybox / IBL###Skybox / IBL", ICON_T_SUN,     "レンダリング", &EditorContext::showSkybox,            DockSlot::RightTab, MenuHome::View,  "空 環境光 sky ibl"},
+    // D5-3 ウォッチ（Play 中の値の一覧とグラフ・範囲外で一時停止）
+    {"watch",          "ウォッチ",                 "ウォッチ###Watch",        ICON_EYE,       "制作ツール",   &EditorContext::showWatch,             DockSlot::RightTab, MenuHome::Tools, "watch ウォッチ 値 監視 グラフ debug デバッグ"},
+    {"skybox",         "Skybox / IBL",            "Skybox / IBL###Skybox / IBL", ICON_T_SUN,     "レンダリング", &EditorContext::showSkybox,            DockSlot::RightTab, MenuHome::View,  "空 環境光 sky ibl"},
     {"ssao",           "SSAO",                     "SSAO###SSAO",             ICON_T_GRID,    "レンダリング", &EditorContext::showSSAO,              DockSlot::RightTab, MenuHome::View,  "ambient occlusion"},
     {"ssr",            "SSR / SSGI",               "SSR / SSGI###SSR / SSGI", ICON_T_MONITOR, "レンダリング", &EditorContext::showScreenSpaceGi,     DockSlot::RightTab, MenuHome::View,  "反射 reflection gi"},
     // ==== lane-B begin ====

@@ -81,6 +81,7 @@ const Override kOverrides[] = {
     {"play.toggle",       "runtime",      false, "",  false, false, false, false},
     {"play.stop",         "runtime",      false, "",  false, false, false, false},
     {"play.pause",        "runtime",      false, "",  false, false, false, false},
+    {"play.step",         "runtime",      false, "",  false, false, false, false},
     // ---- コマンド ----
     {"palette.commands",  "",             false, "",  false, true,  false, false},
     {"palette.quickOpen", "",             false, "",  false, true,  false, false},
@@ -204,6 +205,7 @@ std::string DisabledReason(const EditorContext& ctx, std::string_view id)
     if (id == "view.gizmoMove" || id == "view.gizmoRotate" || id == "view.gizmoScale" || id == "view.gizmoSpace")
         return ctx.flyMode ? "キーボードフライ中はギズモを切り替えられない（view.flyMode で解除）"
                            : "2D ビュー中はギズモを切り替えられない（view.toggle2D で 3D に戻す）";
+    if (id == "play.step") return ctx.isPlaying ? "一時停止中ではない（play.pause で止める）" : "Play 中ではない（play.toggle で開始）";
     if (id == "play.stop" || id == "play.pause") return "Play 中ではない（play.toggle で開始）";
     return "現在の状態では実行できない";
 }

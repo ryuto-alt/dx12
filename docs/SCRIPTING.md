@@ -160,6 +160,17 @@ time.cancel(id)                      -- 解除
 `time.after(2, fn, { global = true })` / `events:on("x", fn, { global = true })` / `task.spawnGlobal(fn)` と書く。
 `game.lua` から呼んだものは所有者なし（Play を止めるまで残る）。
 
+`time.scale` は読み取り専用で、エディタのツールバーの「時間倍率」（0.1〜4x）を返す。この倍率は Lua の dt だけでなく物理・アニメ・
+パーティクルにも掛かり、`setScale` とは別（最終的な dt は両方の積）。一時停止中の「▶|」（F6）は 1/60 秒だけ進める。
+
+デバッグ描画（Play 中のエディタだけ。配布では何もしない）:
+```lua
+debug.line(a, b, {1,0,0}, 0)        -- 色 {r,g,b}、秒（0 = 1 フレーム）、最後の引数 true で深度テスト
+debug.sphere(c, r) / debug.box(c, half, rotDeg) / debug.arrow(from, to)
+debug.text(pos, "msg") / debug.text2d(x, y, "msg")
+```
+詳細は API_REFERENCE の「debug」。Lua 標準の debug ライブラリとは別物。
+
 `setScale` は `OnUpdate` の dt に掛かるので、既存の移動コードはそのままスローモ/ポーズに追従する。
 ポーズ中も動かしたい処理（メニュー等）は `time.realDt()` / `time.realtime()` を使う。
 

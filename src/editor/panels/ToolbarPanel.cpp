@@ -17,6 +17,7 @@
 #include "editor/BottomDock.h"        // 下部ドックの登録タブの開閉
 #include "scripting/ScriptEngine.h"
 #include "core/GameClock.h"
+#include "core/TimeControlLogic.h"   // D5: 時間倍率の段
 #include "scene/Scene.h"
 #include "scene/SceneSerializer.h"
 #include "scene/SceneSettingsHash.h"   // 未保存判定に使う設定の指紋
@@ -676,6 +677,37 @@ void ToolbarPanel::Render(bool isPlaying,
                     wasPaused ? &th::Warn : nullptr, &th::Warn))
         {
             ctx.paused = !ctx.paused;
+        }
+
+        // D5: コマ送り（一時停止中だけ。キーは F6）と時間倍率。
+        {
+            const char* stepLbl = ICON_PLAY "|";
+            const float sw = ImGui::CalcTextSize(stepLbl).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+            put(sw + ui::Px(4.0f), frameH);
+            ImGui::BeginDisabled(!ctx.paused);
+            if (ImGui::Button(stepLbl)) ctx.playStepRequest = true;
+            ImGui::EndDisabled();
+            dx12e::vinput_gui::AnchorLastItem("button", "コマ送り");
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("コマ送り（F6）\n一時停止中に 1 フレームだけ進めます。");
+
+            static const char* const kScaleLabels[] = { "0.1x", "0.25x", "0.5x", "1x", "2x", "4x" };
+            static_assert(sizeof(kScaleLabels) / sizeof(kScaleLabels[0]) == timectl::kScaleCount, "倍率の表示名と段数が合わない");
+            int scaleIdx = timectl::ScaleIndex(ctx.playTimeScale);
+            if (scaleIdx < 0) scaleIdx = 3;
+            put(ui::Px(70.0f) + ui::Px(4.0f), frameH);
+            ImGui::SetNextItemWidth(ui::Px(70.0f));
+            if (ui::Combo("##play_time_scale", &scaleIdx, kScaleLabels, timectl::kScaleCount))
+                ctx.playTimeScale = timectl::kScales[scaleIdx];
+            dx12e::vinput_gui::AnchorLastItem("combo", "時間倍率");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("時間倍率\nPlay 中の Lua・物理・アニメ・パーティクルの進む速さ。");
+
+            // Lua の debug.line / text … を描くか（OFF なら何も溜めず何も描かない）
+            if (iconBtn("dbgdraw", ICON_BUG,
+                        ctx.showDebugDraw ? "デバッグ描画 ON（Lua の debug.line / sphere / box / arrow / text）\nクリックで OFF"
+                                          : "デバッグ描画 OFF\nクリックで ON",
+                        ctx.showDebugDraw, "デバッグ描画"))
+                ctx.showDebugDraw = !ctx.showDebugDraw;
         }
     }
 

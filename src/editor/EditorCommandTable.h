@@ -168,6 +168,7 @@ inline constexpr Def kCommands[] = {
     {"play.toggle",      "再生 / 停止",                      "Play Stop",         "再生",     "F5",           "", "Play の開始 / 停止",                   Scope::Always, KeyMode::Global},
     {"play.stop",        "停止",                             "Stop",              "再生",     "Shift+F5",     "", "Play を停止してエディタへ戻る",        Scope::Always, KeyMode::Global},
     {"play.pause",       "一時停止 / 再開",                  "Pause Resume",      "再生",     "F1",           "", "Play 中に時間だけ止めてシーンビューを動かす", Scope::Always, KeyMode::External},
+    {"play.step",        "コマ送り（1 フレーム）",           "Frame Step Advance", "再生",    "F6",           "", "一時停止中に 1 フレームだけ進める", Scope::Always, KeyMode::External},
 
     // ---- コマンド ----
     {"palette.commands", "コマンドパレット",                 "Command Palette",   "コマンド", "Ctrl+K",       "", "コマンドを検索して実行",               Scope::Editor, KeyMode::Global},

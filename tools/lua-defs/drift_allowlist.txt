@@ -16,3 +16,5 @@ Actor.y  # 同上
 Actor.z  # 同上
 charge.*  # インスタンスメソッド。型定義は `class Charge`（グローバル charge と別名）側に書いてある
 _G.Flick  # 内部用: Flicker の実行状態（Flick._list）を持つだけのテーブル。ユーザーが触る API ではないので型定義に書かない
+
+time.scale  # CallOnUpdate が毎フレーム time テーブルへ代入する読み取り専用値（エディタの時間倍率）。関数束縛ではないので検出器に見えない

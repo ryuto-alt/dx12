@@ -1,6 +1,7 @@
 // インスペクターの節: Transform（W2-A8a。InspectorPanel.cpp のラムダだった節の本体を、そのまま member 関数へ移したもの）。
 // 登録は InspectorSectionList.inc。状態（m_*Edit など）が InspectorPanel の member なので、節は InspectorPanel::Sec<名前> として定義する。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/panels/WatchPanel.h"   // D5-3: ウォッチに追加
 #include "editor/FolderStyle.h"
 #include "editor/HierarchyActions.h"   // UngroupFolders
 #include "editor/HierarchyGrouping.h"  // CountLeafDescendants
@@ -127,9 +128,14 @@ void InspectorPanel::SecTransform(entt::registry& reg, EditorContext& ctx, Scene
             bool anyActive = false, anyChanged = false;
             if (pg::Begin("Transform"))
             {
+                WatchInstallInspectorHook(reg, ctx);   // D5-3: 右クリック「ウォッチに追加」
+                pg::Watch().path = "Transform.position";
                 anyChanged |= pg::Float3("位置 Position", &t.position.x, 0.1f,  0, 0, "%.3f", &anyActive);
+                pg::Watch().path = "Transform.rotation";
                 anyChanged |= pg::Float3("回転 Rotation", &t.rotation.x, 1.0f,  0, 0, "%.2f", &anyActive);
+                pg::Watch().path = "Transform.scale";
                 anyChanged |= pg::Float3("拡縮 Scale",    &t.scale.x,    0.01f, 0, 0, "%.3f", &anyActive);
+                pg::Watch().path.clear();
                 pg::End();
             }
             if (anyActive || anyChanged)   // 右クリックのリセット / 貼り付けは「押している間」が無い＝変化した瞬間に確定へ回す

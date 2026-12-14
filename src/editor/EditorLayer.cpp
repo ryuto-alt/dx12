@@ -39,9 +39,11 @@
 #include "editor/LightHandles.h"
 #include "gui/ImGuizmo.h"
 #include "editor/AiDebugOverlay.h"
+#include "editor/DebugDrawOverlay.h"
 #include "editor/panels/LightingPanel.h"
 #include "editor/panels/AudioMixerPanel.h"
 #include "editor/panels/UndoHistoryPanel.h"
+#include "editor/panels/WatchPanel.h"
 
 #pragma warning(push)
 #pragma warning(disable: 4100 4189 4201 4244 4267 4996)
@@ -430,6 +432,9 @@ void EditorLayer::Render(bool isPlaying,
     // Undo 履歴（W2-A4。右カラムのタブ。Ctrl+Alt+Z の開閉もここで見る）
     RenderUndoHistoryPanel(*m_ctx);
 
+    // ウォッチ（D5-3。窓が閉じていても追加済みの値の採取・範囲判定は続ける）
+    RenderWatchPanel(reg, scriptEngine, *m_ctx);
+
     m_assetBrowser->Render(*m_ctx, clock->GetDeltaTime());
 
     // 下部ドックの登録タブ（タイムラインなど。BottomDock.h）
@@ -778,6 +783,7 @@ void EditorLayer::Render(bool isPlaying,
 
     // 選択中の Brain の知覚・行動（Play 中・一時停止中。エディタの編集操作には関わらない表示だけ）
     AiDebugOverlayFrame(reg, *m_ctx, camera);
+    DebugDrawOverlayFrame(*m_ctx, camera);   // D5: Lua debug.text / text2d
 
     // ===== 最下部のステータスバー（3D ビューに重ねない情報の置き場）=====
     theme::RestoreMainScale();

@@ -54,6 +54,8 @@ target_sources(Editor PRIVATE
 # 選択中の Brain（ゲーム AI）のデバッグ表示。ImGui の背景ドローリストへ描くだけ。
 target_sources(Editor PRIVATE
     AiDebugOverlay.cpp
+    DebugDrawOverlay.cpp
+    panels/WatchPanel.cpp
 )
 
 # 「更新内容」画面（更新後の初回起動 / コマンド「更新内容を表示」）。データは core/ReleaseNotes.h。
