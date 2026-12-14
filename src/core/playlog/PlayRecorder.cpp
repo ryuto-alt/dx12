@@ -20,6 +20,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <algorithm>
 #include <set>
 #include <sstream>
 #include <thread>
@@ -1077,6 +1078,30 @@ std::string SetSessionStatus(const fs::path& baseDir, const std::string& session
     {
         if (active) return "記録中のセッションは消せません（先に Stop してください）";
         if (isPinned) return "ピン留めされています（先にピンを外してください）";
+        if (status == "resolved")
+        {
+            // 消す前に、このセッションの署名を台帳で resolved にする（regressed の検出に台帳の記録が要る）。
+            std::vector<std::string> sigs;
+            {
+                std::istringstream is(ReadWhole(dir / "events.ndjson"));
+                for (std::string line; std::getline(is, line);)
+                {
+                    if (line.find("\"sig\"") == std::string::npos) continue;
+                    const json ev = json::parse(line, nullptr, false);
+                    if (ev.is_object() && ev.contains("sig") && ev["sig"].is_string()) sigs.push_back(ev["sig"].get<std::string>());
+                }
+                std::sort(sigs.begin(), sigs.end());
+                sigs.erase(std::unique(sigs.begin(), sigs.end()), sigs.end());
+            }
+            if (!sigs.empty())
+            {
+                LedgerLock lock(baseDir);
+                if (!lock.Held()) return "ledger.lock を取れませんでした（あとでもう一度）";
+                json ledger = ReadJsonFile(baseDir / "ledger.json");
+                if (MarkLedgerResolved(ledger, sigs, IsoUtcNow()) > 0 && !WriteJsonAtomic(baseDir / "ledger.json", ledger))
+                    return "ledger.json を書けませんでした";
+            }
+        }
         deleted = saferm::RemoveAll(dir, baseDir) > 0 || !fs::exists(dir, ec);
         return deleted ? std::string() : "フォルダを消せませんでした";
     }

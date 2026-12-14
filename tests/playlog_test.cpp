@@ -258,10 +258,21 @@ void TestRecorderFiles()
     err = SetSessionStatus(bi.baseDir, "../x", "discarded", nullptr, nullptr, deleted, "");
     Check(!err.empty(), "パスをたどる ID は拒否");
 
+    // resolved: 台帳の署名を resolved にしてからフォルダを消す（discarded は台帳に触れない）
+    {
+        auto lst = ListSessions(bi.baseDir);
+        Check(lst.size() == 1, "resolved の前提: 1 件残り");
+        err = SetSessionStatus(bi.baseDir, lst[0].id, "resolved", nullptr, nullptr, deleted, "");
+        const json l3 = json::parse(ReadAll(bi.baseDir / "ledger.json"), nullptr, false);
+        Check(err.empty() && deleted && !fs::exists(bi.baseDir / lst[0].id), "resolved はフォルダを消す");
+        Check(l3["entries"][0]["status"] == "resolved" && l3["entries"][0]["resolvedAt"].is_string(), "resolved で台帳が resolved + resolvedAt");
+        Check(!fs::exists(bi.baseDir / "ledger.lock"), "resolved 後にロックが残らない");
+    }
+
     // 空の記録（すぐ止めた）は残さない
     Check(rec.Begin(bi), "3 回目");
     rec.End("stop");
-    Check(ListSessions(bi.baseDir).size() == 1, "すぐ止めた空の記録は残らない");
+    Check(ListSessions(bi.baseDir).empty(), "すぐ止めた空の記録は残らない");
 
     saferm::RemoveAll(base, base.parent_path());
 }

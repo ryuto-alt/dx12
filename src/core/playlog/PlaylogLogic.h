@@ -327,6 +327,28 @@ struct LedgerHit
 
 inline nlohmann::json NewLedger() { return {{"version", 1}, {"entries", nlohmann::json::array()}}; }
 
+// セッションを resolved にするとき、そのセッションが含む署名を台帳で resolved にする（resolvedAt を記録）。
+//   ignored はそのまま。台帳に無い署名は作らない。戻り値 = 更新した件数。
+inline int MarkLedgerResolved(nlohmann::json& ledger, const std::vector<std::string>& sigs, const std::string& nowIso)
+{
+    if (!ledger.is_object() || !ledger.contains("entries") || !ledger["entries"].is_array()) return 0;
+    int n = 0;
+    for (auto& e : ledger["entries"])
+    {
+        if (!e.is_object()) continue;
+        const std::string s = e.value("sig", std::string());
+        bool hit = false;
+        for (const auto& x : sigs) if (x == s) { hit = true; break; }
+        if (!hit) continue;
+        const std::string st = e.value("status", std::string("open"));
+        if (st == "ignored") continue;
+        e["status"] = "resolved";
+        e["resolvedAt"] = nowIso;
+        ++n;
+    }
+    return n;
+}
+
 // 1 セッション分の署名を台帳へ合流させる。戻り値 = regressed になった署名。
 //   同じセッションを二度合流させても数えない（entry.sessions に居れば無視）。
 //   resolved の署名が出たら regressed（ignored / open / regressed はそのまま）。

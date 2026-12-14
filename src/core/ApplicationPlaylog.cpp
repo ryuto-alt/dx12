@@ -294,30 +294,30 @@ void AppAccess::PlaylogUpdate(Application& a)
     auto& rec = playlog::Recorder();
     if (!rec.IsRecording() || !a.m_inputSystem) return;
     const InputSystem& input = *a.m_inputSystem;
-    static playlog::FrameInput in;   // 毎フレーム作り直さない（256 本の bool を上書きするだけ）
-    for (int vk = 0; vk < 256; ++vk) in.keys[vk] = input.IsKeyDown(vk);
-    in.padConnected = input.IsPadConnected(0);
-    in.padBits = 0;
-    if (in.padConnected)
+    static playlog::FrameInput fin;   // 毎フレーム作り直さない（256 本の bool を上書きするだけ）
+    for (int vk = 0; vk < 256; ++vk) fin.keys[vk] = input.IsKeyDown(vk);
+    fin.padConnected = input.IsPadConnected(0);
+    fin.padBits = 0;
+    if (fin.padConnected)
         for (size_t i = 0;; ++i)
         {
             uint32_t bit = 0;
             if (!playlog::PadBitName(i, bit)) break;
-            if (input.IsPadButtonDown(0, static_cast<int>(bit))) in.padBits |= bit;
+            if (input.IsPadButtonDown(0, static_cast<int>(bit))) fin.padBits |= bit;
         }
-    in.mouseDx = input.GetMouseDeltaX();
-    in.mouseDy = input.GetMouseDeltaY();
-    in.hasCam = a.m_camera != nullptr;
+    fin.mouseDx = input.GetMouseDeltaX();
+    fin.mouseDy = input.GetMouseDeltaY();
+    fin.hasCam = a.m_camera != nullptr;
     if (a.m_camera)
     {
         const auto p = a.m_camera->GetPosition();
-        in.camPos[0] = p.x; in.camPos[1] = p.y; in.camPos[2] = p.z;
-        in.camYaw = a.m_camera->GetYaw();
-        in.camPitch = a.m_camera->GetPitch();
+        fin.camPos[0] = p.x; fin.camPos[1] = p.y; fin.camPos[2] = p.z;
+        fin.camYaw = a.m_camera->GetYaw();
+        fin.camPitch = a.m_camera->GetPitch();
     }
-    in.fps = a.m_gameClock.GetFPS();
-    in.gameDevMode = a.m_isGameMode;
-    rec.Update(in);
+    fin.fps = a.m_gameClock.GetFPS();
+    fin.gameDevMode = a.m_isGameMode;
+    rec.Update(fin);
 }
 
 void AppAccess::PlaylogFrameEnd(Application& a, double frameMs)
