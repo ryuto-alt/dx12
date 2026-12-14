@@ -32,6 +32,17 @@ public:
     // 専用（W05-11）。保存ファイル（Save / SaveToStringV2）には出さない。
     static std::string SaveToString(const Scene& scene, const std::string& assetsDir,
                                     bool writeEntityIds = false);
+    // ── 内部スナップショット（docs/SCENE_LOAD_UNOPAK_DESIGN.md §6.4）──
+    // Play/Stop・Undo・コピー/ペースト・複製が使う「型付きバイナリ」の塊（BinaryArchive。先頭 "UNOA"）。
+    // JSON の文字列化と構文解析を挟まない。LoadFromString / InstantiateEntity / InstantiateSubtree は
+    // 先頭のマジックで自動判別するので、JSON 文字列もそのまま渡せる（ファイル形式は従来どおり JSON）。
+    // シーン単位の設定ブロック（postProcess 等）だけは JSON の木のまま "settings" に入る。
+    static std::string SnapshotScene(const Scene& scene, const std::string& assetsDir,
+                                     bool writeEntityIds = false);
+    static std::string SnapshotEntity(const Scene& scene, entt::entity e, const std::string& assetsDir);
+    static std::string SnapshotSubtree(const Scene& scene, entt::entity root, const std::string& assetsDir);
+    static bool IsBinarySnapshot(const std::string& s);
+
     // 復元のオプション（W05-11）。preserveEntityIds=true なら "_eid" を持つエンティティを同じ id（版つき）で作り直す
     // （Undo の履歴が entt の id を握っているため）。作れなかったものがあれば idsPreserved=false（出力）。
     struct SceneLoadOptions

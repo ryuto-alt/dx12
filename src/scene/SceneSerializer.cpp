@@ -1786,7 +1786,10 @@ static json SerializeAtmosphere(const AtmosphereSettings& a)
     };
 }
 
-static json BuildSceneJson(const Scene& scene, const std::string& assetsDir, bool writeEntityIds = false)
+// entAr != nullptr のとき（内部スナップショット §6.4）: エンティティは JSON を経由せず entAr の "entities" 配列へ直接書く。
+// 戻り値の root["entities"] は空配列のまま（シーン単位の設定だけが JSON の木で返る）。
+static json BuildSceneJson(const Scene& scene, const std::string& assetsDir, bool writeEntityIds = false,
+                           Archive* entAr = nullptr)
 {
     json root;
     root["version"] = 1;
@@ -1834,6 +1837,29 @@ static json BuildSceneJson(const Scene& scene, const std::string& assetsDir, boo
     }
 
     // 2パス目: 直列化 + 親子関係を保存
+    if (entAr)
+    {
+        ArrayScope arr(*entAr, "entities", order.size());
+        for (auto entity : order)
+        {
+            ObjectScope eo(*entAr, nullptr);
+            SerializeEntityAr(reg, entity, assetsDir, *entAr);
+            if (const auto* g = reg.try_get<EntityGuid>(entity))
+                entAr->PutStr("guid", GuidToHex(g->value));
+            if (writeEntityIds)
+                entAr->PutU64("_eid", static_cast<uint64_t>(entt::to_integral(entity)));
+            const auto& transform = reg.get<Transform>(entity);
+            if (transform.parent != entt::null && reg.valid(transform.parent))
+            {
+                if (const auto* pg = reg.try_get<EntityGuid>(transform.parent))
+                    entAr->PutStr("parentGuid", GuidToHex(pg->value));
+                auto it = indexOf.find(transform.parent);
+                if (it != indexOf.end())
+                    entAr->PutI32("parent", it->second);
+            }
+        }
+    }
+    else
     for (auto entity : order)
     {
         json ej = SerializeEntityJson(reg, entity, assetsDir);
@@ -2814,6 +2840,9 @@ static entt::entity InstantiateEntityAr(Scene& scene, Archive& ej, const std::st
             json keep = json::object();
             for (const char* k : kRendererKeys)
             {
+                // モデル差し替えでは旧版が meshRenderer / color を消してから生成していた（新しい meshRenderer は読み込み失敗側）
+                if (swapActive && std::strcmp(k, "meshRenderer") == 0) { keep[k] = json{{"modelPath", relPath}}; continue; }
+                if (swapActive && std::strcmp(k, "color") == 0) continue;
                 json v;
                 if (ej.GetTree(k, v)) keep[k] = std::move(v);
             }
@@ -3757,6 +3786,15 @@ static entt::entity InstantiateEntityJson(Scene& scene, const json& ej,
 // 下流の InstantiateEntityJson は v1/v2 を区別しない）。
 static thread_local SceneSerializer::SceneLoadOptions* g_preserveIds = nullptr;   // LoadFromString が一時的に立てる（W05-11）
 
+// エンティティ列への入口。i 番目を Archive として開いて fn を呼ぶ（開けなければ false）。
+// JSON 経路は要素ごとの JsonArchive、内部スナップショットは BinaryArchive の配列要素。
+using EntityWith = std::function<bool(size_t, const std::function<void(Archive&)>&)>;
+
+// scene.Clear() と V2 の展開は済んだ root（シーン単位の設定）と、エンティティ列を受けて復元する本体。
+// hasEntities=false は「entities 配列が無い」（警告して設定だけ復元）。
+static bool ApplySceneCore(Scene& scene, json& root, const std::string& assetsDir,
+                           bool hasEntities, size_t entityCount, const EntityWith& with);
+
 static bool ApplySceneJson(Scene& scene, json& root, const std::string& assetsDir)
 {
     scene.Clear();
@@ -3771,6 +3809,23 @@ static bool ApplySceneJson(Scene& scene, json& root, const std::string& assetsDi
         }
     }
 
+    const bool has = root.contains("entities") && root["entities"].is_array();
+    const size_t n = has ? root["entities"].size() : 0;
+    // 配列は途中で変わらない（settings 復元は root の他のキーだけを見る）ので、要素への参照を保持してよい
+    EntityWith with = [&root](size_t i, const std::function<void(Archive&)>& fn) -> bool
+    {
+        const json& ej = root["entities"][i];
+        if (!ej.is_object()) return false;   // 値が object でない要素は従来どおり「スキップ（e=null）」
+        JsonArchive ar(ej);
+        fn(ar);
+        return true;
+    };
+    return ApplySceneCore(scene, root, assetsDir, has, n, with);
+}
+
+static bool ApplySceneCore(Scene& scene, json& root, const std::string& assetsDir,
+                           bool hasEntities, size_t entityCount, const EntityWith& with)
+{
     // JSON として valid でも「型」が想定と違う値（例: intensity が文字列）は
     // json::type_error を投げる。1 箇所のミスでシーン全体・アプリ全体を巻き込まず、
     // 該当セクション/エンティティだけスキップして警告に倒す。
@@ -3844,42 +3899,67 @@ static bool ApplySceneJson(Scene& scene, json& root, const std::string& assetsDi
     }
     catch (const json::exception& e) { Logger::Warn("partition 設定をスキップしました（型不正）: {}", e.what()); }
 
-    if (!root.contains("entities") || !root["entities"].is_array())
+    if (!hasEntities)
     {
         Logger::Warn("シーン JSON に entities 配列がありません");
         return true;
     }
 
+    // 親子・guid の復元に要る値は、生成と同じ 1 回の走査で拾っておく（以降のパスは Archive を再度開かない）。
+    struct EntMeta
+    {
+        uint64_t guid = 0, parentGuid = 0;
+        bool     hasParent = false, parentIsInt = false;
+        int      parentIdx = 0;
+        bool     present = false;      // object として開けた
+        std::string name;
+    };
+    std::vector<EntMeta> metas(entityCount);
+
     // 1パス目: 生成（配列インデックス → entity の対応を保持）
     const auto tEntities = LoadClock::now();
     std::vector<entt::entity> created;
-    created.reserve(root["entities"].size());
+    created.reserve(entityCount);
     scene.BeginBulkSpawn();   // Spawn の 1 体ごとのログは出さず、最後に「N 体配置」の 1 行へ
-    for (const auto& ej : root["entities"])
+    for (size_t ei = 0; ei < entityCount; ++ei)
     {
         entt::entity e = entt::null;
-        // W05-11: 次に reg.create() が返す id を "_eid" の値にそろえる（hint で作って即解放 → 空き列の先頭に載せる）
-        // ★規則: InstantiateEntityJson が最初に呼ぶ registry.create() は、そのエンティティ自身でなければならない
-        //   （各 Spawn* は Scene::CreateEntityWithTransform 経由、失敗時の退避も reg.create()）。
-        //   これが崩れると id がずれるが、直後の e != wantId の検査で idsPreserved=false になり Undo 履歴を捨てる側へ倒れる。
         entt::entity wantId = entt::null;
-        if (g_preserveIds && g_preserveIds->preserveEntityIds && ej.is_object()
-            && ej.contains("_eid") && ej["_eid"].is_number_unsigned())
-        {
-            auto& rg = scene.GetRegistry();
-            wantId = static_cast<entt::entity>(ej["_eid"].get<uint64_t>());
-            const entt::entity got = rg.create(wantId);
-            if (got == wantId) rg.destroy(got, entt::to_version(got));
-            else               { rg.destroy(got); wantId = entt::null; g_preserveIds->idsPreserved = false; }
-        }
         try
         {
-            e = InstantiateEntityJson(scene, ej, assetsDir);
+            with(ei, [&](Archive& ej)
+            {
+                EntMeta& m = metas[ei];
+                m.present = true;
+                ej.GetStr("name", m.name);
+                m.guid       = GuidFromAr(ej, "guid");
+                m.parentGuid = GuidFromAr(ej, "parentGuid");
+                m.hasParent  = ej.Has("parent");
+                if (m.hasParent)
+                {
+                    i32 pi = 0;
+                    m.parentIsInt = ej.GetI32("parent", pi);
+                    m.parentIdx = pi;
+                }
+                // W05-11: 次に reg.create() が返す id を "_eid" の値にそろえる（hint で作って即解放 → 空き列の先頭に載せる）
+                // ★規則: InstantiateEntityAr が最初に呼ぶ registry.create() は、そのエンティティ自身でなければならない
+                //   （各 Spawn* は Scene::CreateEntityWithTransform 経由、失敗時の退避も reg.create()）。
+                //   これが崩れると id がずれるが、直後の e != wantId の検査で idsPreserved=false になり Undo 履歴を捨てる側へ倒れる。
+                u64 eid = 0;
+                if (g_preserveIds && g_preserveIds->preserveEntityIds && ej.GetU64("_eid", eid))
+                {
+                    auto& rg = scene.GetRegistry();
+                    wantId = static_cast<entt::entity>(eid);
+                    const entt::entity got = rg.create(wantId);
+                    if (got == wantId) rg.destroy(got, entt::to_version(got));
+                    else               { rg.destroy(got); wantId = entt::null; g_preserveIds->idsPreserved = false; }
+                }
+                e = InstantiateEntityAr(scene, ej, assetsDir);
+            });
         }
         catch (const std::exception& ex)
         {
-            const std::string nm = (ej.is_object() && ej.contains("name") && ej["name"].is_string())
-                ? ej["name"].get<std::string>() : "?";
+            const std::string nm = metas[ei].name.empty() ? std::string("?") : metas[ei].name;
             Logger::Error("エンティティ [{}] \"{}\" をスキップしました（値不正）: {}", created.size(), nm, ex.what());
         }
         if (wantId != entt::null && e != wantId) g_preserveIds->idsPreserved = false;
@@ -3900,13 +3980,12 @@ static bool ApplySceneJson(Scene& scene, json& root, const std::string& assetsDi
     // guid を持つエンティティには EntityGuid を復元しておく（次の保存でそのまま残る）。
     std::unordered_map<uint64_t, entt::entity> byGuid;
     {
-        size_t gi = 0;
-        for (const auto& ej : root["entities"])
+        for (size_t curIdx = 0; curIdx < entityCount; ++curIdx)
         {
-            const size_t curIdx = gi++;
+            const EntMeta& m = metas[curIdx];
             const entt::entity e = created[curIdx];
-            if (e == entt::null || !ej.is_object()) continue;
-            const uint64_t g = GuidFromJson(ej, "guid");
+            if (e == entt::null || !m.present) continue;
+            const uint64_t g = m.guid;
             if (g == 0) continue;
             // 同じ guid が 2 つある = 分割保存のセルをまたいだマージの重複か、複製時の振り直し漏れ。
             // 親子の解決（parentGuid）は先勝ち。後から来た方は捨てずに新しい guid を振って残す（警告ログ）。
@@ -3914,8 +3993,7 @@ static bool ApplySceneJson(Scene& scene, json& root, const std::string& assetsDi
             auto [it, inserted] = byGuid.emplace(g, e);
             if (!inserted)
             {
-                const std::string nm = ej.contains("name") && ej["name"].is_string()
-                    ? ej["name"].get<std::string>() : "?";
+                const std::string nm = m.name.empty() ? std::string("?") : m.name;
                 uint64_t ng = NewEntityGuid();
                 while (ng == 0 || byGuid.count(ng)) ng = NewEntityGuid();
                 Logger::Warn("エンティティ [{}] \"{}\" の guid が重複していたため、後から来た方に新しい guid を振りました（親子の解決は先に読んだ方）", curIdx, nm);
@@ -3927,16 +4005,17 @@ static bool ApplySceneJson(Scene& scene, json& root, const std::string& assetsDi
     }
 
     size_t idx = 0;
-    for (const auto& ej : root["entities"])
+    for (size_t pi2 = 0; pi2 < entityCount; ++pi2)
     {
+        const EntMeta& m = metas[pi2];
         entt::entity e = created[idx++];
-        if (e == entt::null || !ej.is_object()) continue;
+        if (e == entt::null || !m.present) continue;
 
         // ★parentGuid を優先。index は entt のプール順に依存するので、他人が別の場所へ
         //   エンティティを足した JSON と git がマージされると黙ってズレる。
         //   guid が無い（旧シーン）ときだけ index へフォールバックする。
         entt::entity parent = entt::null;
-        if (const uint64_t pg = GuidFromJson(ej, "parentGuid"); pg != 0)
+        if (const uint64_t pg = m.parentGuid; pg != 0)
         {
             auto it = byGuid.find(pg);
             if (it != byGuid.end()) parent = it->second;
@@ -3945,13 +4024,13 @@ static bool ApplySceneJson(Scene& scene, json& root, const std::string& assetsDi
 
         if (parent == entt::null)
         {
-            if (!ej.contains("parent")) continue;
-            if (!ej["parent"].is_number_integer())
+            if (!m.hasParent) continue;
+            if (!m.parentIsInt)
             {
                 Logger::Warn("エンティティ [{}] の parent が整数ではないため、ルートのままにします", idx - 1);
                 continue;
             }
-            const int parentIdx = ej["parent"].get<int>();
+            const int parentIdx = m.parentIdx;
             if (parentIdx < 0 || parentIdx >= static_cast<int>(created.size())) continue;
             parent = created[static_cast<size_t>(parentIdx)];
             if (parent == entt::null)
@@ -4584,6 +4663,21 @@ std::string SceneSerializer::SaveToString(const Scene& scene, const std::string&
     return root.dump();
 }
 
+std::string SceneSerializer::SnapshotScene(const Scene& scene, const std::string& assetsDir, bool writeEntityIds)
+{
+    BinaryArchive ar;
+    // エンティティは型付きのまま直接書く。シーン単位の設定（約 25 ブロック）は JSON の木のまま "settings" へ入れる。
+    json settings = BuildSceneJson(scene, assetsDir, writeEntityIds, &ar);
+    settings.erase("entities");
+    ar.PutTree("settings", settings);
+    return ar.Finish();
+}
+
+bool SceneSerializer::IsBinarySnapshot(const std::string& s)
+{
+    return BinaryArchive::LooksBinary(s);
+}
+
 std::string SceneSerializer::SaveToStringV2(const Scene& scene, const std::string& assetsDir)
 {
     json root = BuildSceneJson(scene, assetsDir);
@@ -4598,7 +4692,41 @@ bool SceneSerializer::LoadFromString(Scene& scene, const std::string& jsonStr,
     struct Reset { SceneLoadOptions* prev; ~Reset() { g_preserveIds = prev; } } reset{ g_preserveIds };
     g_preserveIds = opts;
     if (opts) opts->idsPreserved = true;
-    const bool ok = LoadSceneText(scene, jsonStr, assetsDir, /*fromFile=*/false, &entityCount);
+    bool ok = false;
+    if (BinaryArchive::LooksBinary(jsonStr))
+    {
+        // 内部スナップショット（§6.4）。JSON の解析をせず、型付きのまま復元する。
+        BinaryArchive ar(jsonStr.data(), jsonStr.size());
+        if (!ar.Valid())
+        {
+            Logger::Error("スナップショットが壊れています（バイナリ）");
+            g_lastLoadError = "スナップショットが壊れています";
+            return false;
+        }
+        json settings = json::object();
+        ar.GetTree("settings", settings);
+        scene.Clear();
+        size_t n = 0;
+        const bool has = ar.BeginArray("entities", n);
+        EntityWith with = [&ar](size_t i, const std::function<void(Archive&)>& fn) -> bool
+        {
+            ObjectAtScope s(ar, i);
+            if (!s) return false;
+            fn(ar);
+            return true;
+        };
+        try { ok = ApplySceneCore(scene, settings, assetsDir, has, has ? n : 0, with); }
+        catch (const std::exception& e)
+        {
+            Logger::Error("シーン復元を中断しました（スナップショットの値が不正）: {}", e.what());
+            g_lastLoadError = std::string("スナップショットの値が不正です: ") + e.what();
+            ok = false;
+        }
+        if (has) ar.EndArray();
+        entityCount = has ? n : 0;
+    }
+    else
+        ok = LoadSceneText(scene, jsonStr, assetsDir, /*fromFile=*/false, &entityCount);
     if (ok)
         Logger::Info("Scene restored from snapshot ({} entities)", entityCount);
     return ok;
@@ -4732,6 +4860,19 @@ std::string SceneSerializer::SerializeEntity(const Scene& scene, entt::entity e,
     return ej.dump();
 }
 
+std::string SceneSerializer::SnapshotEntity(const Scene& scene, entt::entity e, const std::string& assetsDir)
+{
+    const auto& reg = scene.GetRegistry();
+    if (!reg.valid(e) || !reg.all_of<NameTag>(e) || !reg.all_of<Transform>(e))
+        return {};
+    BinaryArchive ar;
+    SerializeEntityAr(reg, e, assetsDir, ar);
+    // SerializeEntity と同じく guid も載せる（受け取り側が使うかは InstantiateEntity の keepGuid で決める）
+    if (const auto* g = reg.try_get<EntityGuid>(e))
+        ar.PutStr("guid", GuidToHex(g->value));
+    return ar.Finish();
+}
+
 static std::string MakeUniqueName(const Scene& scene, const std::string& base);
 
 // NameIndexScope の状態（スレッドごと）。active の間 MakeUniqueName は全走査せず names を引く。
@@ -4766,6 +4907,26 @@ entt::entity SceneSerializer::InstantiateEntity(Scene& scene, const std::string&
                                                 const std::string& assetsDir,
                                                 bool keepGuid)
 {
+    if (BinaryArchive::LooksBinary(jsonStr))
+    {
+        // 内部スナップショット（SnapshotEntity）。JSON 解析なしで型付きのまま作る。
+        BinaryArchive ar(jsonStr.data(), jsonStr.size());
+        if (!ar.Valid())
+        {
+            Logger::Error("スナップショットが壊れています（エンティティ）");
+            return entt::null;
+        }
+        std::string nm = "Unnamed";
+        ar.GetStr("name", nm);
+        const std::string uniq = MakeUniqueName(scene, nm);
+        InstOverrides ov;
+        ov.name = &uniq;
+        const uint64_t guid = keepGuid ? GuidFromAr(ar, "guid") : 0ull;
+        const entt::entity e = InstantiateEntityAr(scene, ar, assetsDir, &ov);
+        if (e != entt::null && guid != 0)
+            scene.GetRegistry().emplace_or_replace<EntityGuid>(e, EntityGuid{ guid });
+        return e;
+    }
     json ej;
     try { ej = json::parse(jsonStr); }
     catch (const json::parse_error& e)
@@ -4818,32 +4979,49 @@ entt::entity SceneSerializer::DuplicateEntity(Scene& scene, entt::entity src,
     if (!reg.valid(src) || !reg.all_of<NameTag>(src) || !reg.all_of<Transform>(src))
         return entt::null;
 
-    json ej = SerializeEntityJson(reg, src, assetsDir);
+    // §6.4: 複製は BinaryArchive 経由（JSON の木を作らない）。名前と生成アセットのパスは InstOverrides で差し替える。
+    BinaryArchive snapW;
+    SerializeEntityAr(reg, src, assetsDir, snapW);
+    const std::string snapBlob = snapW.Finish();
+    BinaryArchive ej(snapBlob.data(), snapBlob.size());
     const std::string uniqueName = MakeUniqueName(scene, reg.get<NameTag>(src).name);
-    ej["name"] = uniqueName;
+    InstOverrides ov;
+    ov.name = &uniqueName;
 
     // 地形(.hf) / スカルプト(.smsh) の実データはシーン JSON に入らず assets 配下の外部ファイルにある。
-    // JSON を素通しでコピーすると複製元と複製先が同じファイルを指し、どちらを彫っても
+    // 素通しでコピーすると複製元と複製先が同じファイルを指し、どちらを彫っても
     // 両方が同じ .hf へ自動保存されて壊れる。→ 複製先には固有のパスを振る。
     // 実データはこの時点でまだ存在しないので、下で複製元の中身をメモリ上でコピーし、
     // _needsSave を立てて TerrainPanel / SculptPanel に書き出させる。
-    if (ej.contains("terrain") && ej["terrain"].is_object())
+    std::string hfPath, splatPath, smshPath, folPath;
+    if (ej.Has("terrain"))
     {
-        ej["terrain"]["heightmapPath"] = terrain::MakeHeightFieldRelPath(uniqueName);
-        if (ej["terrain"].contains("splatPath")
-            && !ej["terrain"]["splatPath"].get<std::string>().empty())
-            ej["terrain"]["splatPath"] = terrain::MakeSplatRelPath(uniqueName);
+        hfPath = terrain::MakeHeightFieldRelPath(uniqueName);
+        ov.terrainHeightmapPath = &hfPath;
+        std::string oldSplat;
+        { ObjectScope tj(ej, "terrain"); ej.GetStr("splatPath", oldSplat); }
+        if (!oldSplat.empty())
+        {
+            splatPath = terrain::MakeSplatRelPath(uniqueName);
+            ov.terrainSplatPath = &splatPath;
+        }
     }
-    if (ej.contains("sculpt") && ej["sculpt"].is_object())
-        ej["sculpt"]["meshPath"] = sculpt::MakeSculptMeshRelPath(uniqueName);
+    if (ej.Has("sculpt"))
+    {
+        smshPath = sculpt::MakeSculptMeshRelPath(uniqueName);
+        ov.sculptMeshPath = &smshPath;
+    }
     // 植生(.dxfoliage)も同じ理由で複製先に固有のパスを振る（実体は下でコピーオンライトのまま共有し、書き出しを予約する）。
-    if (ej.contains("foliageLayer") && ej["foliageLayer"].is_object())
-        ej["foliageLayer"]["instancePath"] = foliage::MakeFoliageRelPath(uniqueName);
+    if (ej.Has("foliageLayer"))
+    {
+        folPath = foliage::MakeFoliageRelPath(uniqueName);
+        ov.foliageInstancePath = &folPath;
+    }
 
     // 複製元の植生の実体は、複製の前に必ず読み込んでおく（遅延読込のまま新パスを指すと、実体の無い複製になる）。
     if (auto* srcF0 = reg.try_get<FoliageLayer>(src)) foliage::EnsureLoaded(*srcF0);
 
-    entt::entity copy = InstantiateEntityJson(scene, ej, assetsDir);
+    entt::entity copy = InstantiateEntityAr(scene, ej, assetsDir, &ov);
     if (copy == entt::null) return entt::null;
 
     // 実データのコピー。Spawn* は「新パスのファイルが無い」ので平坦 / 素体へフォールバック
@@ -4908,31 +5086,35 @@ entt::entity SceneSerializer::SwapEntityModel(Scene& scene, entt::entity e,
         || !reg.all_of<MeshRenderer>(e))
         return entt::null;
 
-    json ej = SerializeEntityJson(reg, e, assetsDir);
+    BinaryArchive snapW;
+    SerializeEntityAr(reg, e, assetsDir, snapW);
+    const std::string snapBlob = snapW.Finish();
+    BinaryArchive ej(snapBlob.data(), snapBlob.size());
 
     // モデルパスを差し替え（プリミティブ⇔モデルの変更も許可。プリミティブ専用の
-    // 頂点カラーはモデルでは意味を持たないので一緒に落とす）
-    ej.erase("primitive");
-    ej.erase("color");
-    ej.erase("meshRenderer");
+    // 頂点カラーはモデルでは意味を持たないので一緒に落とす）。
+    // 旧実装の「primitive / color / meshRenderer を消して付け直す」は InstOverrides の swapModel が担当する。
+    InstOverrides ov;
+    ov.swapModel = true;
     if (newModelPath.rfind("__primitive_", 0) == 0)
     {
         // Undo でプリミティブへ戻すケース（modelPath にはマーカーが入っている）
-        if      (newModelPath == "__primitive_sphere__") ej["primitive"] = "sphere";
-        else if (newModelPath == "__primitive_plane__")  ej["primitive"] = "plane";
-        else                                              ej["primitive"] = "box";
+        ov.swapIsPrimitive = true;
+        if      (newModelPath == "__primitive_sphere__") ov.swapPrimitive = "sphere";
+        else if (newModelPath == "__primitive_plane__")  ov.swapPrimitive = "plane";
+        else                                              ov.swapPrimitive = "box";
     }
     else
     {
         std::string rel = MakeRelative(newModelPath, assetsDir);
         if (rel.empty()) rel = newModelPath;
-        ej["meshRenderer"] = json{{"modelPath", rel}};
+        ov.swapModelRel = rel;
     }
 
     const entt::entity parent = reg.get<Transform>(e).parent;
 
     // 先に新エンティティを生成し、成功してから旧を消す（ロード失敗時は旧を維持）
-    entt::entity ne = InstantiateEntityJson(scene, ej, assetsDir);
+    entt::entity ne = InstantiateEntityAr(scene, ej, assetsDir, &ov);
     if (ne == entt::null)
     {
         Logger::Error("モデル差し替え失敗（ロードエラー）: {}", newModelPath);
@@ -4959,6 +5141,7 @@ entt::entity SceneSerializer::SwapEntityModel(Scene& scene, entt::entity e,
 // 同じファイルへ自動保存され、両方が壊れる。
 // → リネームされたら実ファイルを新しい名前へコピーし、パスもそこへ付け替える。
 //   コピーできなかった場合はパスを付け替えない（＝従来どおり共有。参照切れで平坦になるより安全）。
+#if 0 // 旧 JSON 版（Archive 版 RepointGeneratedAssetsAr へ移行済み）
 static void RepointGeneratedAssets(json& ej, const std::string& oldName,
                                    const std::string& newName, const std::string& assetsDir)
 {
@@ -5002,6 +5185,8 @@ static void RepointGeneratedAssets(json& ej, const std::string& oldName,
     if (ej.contains("foliageLayer") && ej["foliageLayer"].is_object())
         repoint(ej["foliageLayer"], "instancePath", foliage::MakeFoliageRelPath(newName));
 }
+
+#endif
 
 // ---- プレハブが持つ「生成アセット」（.smsh / .hf / .splat）の面倒を見る ------------
 //
@@ -5406,6 +5591,294 @@ int SceneSerializer::CountAssetPathRefs(const Scene& scene, const std::string& r
     return n;
 }
 
+// RepointGeneratedAssets の Archive 版。JSON の木を書き換える代わりに、付け替え後のパスを InstOverrides へ返す。
+// （実ファイルのコピーと「コピーできなければ共有のまま」の方針は旧版と同じ）
+struct RepointStrings { std::string hf, splat, smsh, fol; };
+static void RepointGeneratedAssetsAr(Archive& ej, const std::string& oldName, const std::string& newName,
+                                     const std::string& assetsDir, RepointStrings& s, InstOverrides& ov)
+{
+    if (newName.empty() || oldName == newName) return;
+    if (!ej.Has("terrain") && !ej.Has("sculpt") && !ej.Has("foliageLayer")) return;
+
+    namespace fs = std::filesystem;
+    const std::string base = assetsDir.empty() ? PathResolver::AssetsDir() : assetsDir;
+
+    // comp.key の現在値を読み、新パスへ実ファイルをコピーできたら dst へ新パスを入れて true
+    auto repoint = [&](const char* comp, const char* key, const std::string& newRel, std::string& dst) -> bool
+    {
+        std::string oldRel;
+        {
+            ObjectScope node(ej, comp);
+            if (!node || !ej.GetStr(key, oldRel)) return false;
+        }
+        if (oldRel.empty() || oldRel == newRel) return false;   // 未保存はそのまま（保存時に自分の名前で決まる）
+
+        std::error_code ec;
+        const fs::path src(base + oldRel);
+        const fs::path dstP(base + newRel);
+        if (!fs::exists(src, ec)) return false;
+        fs::create_directories(dstP.parent_path(), ec);
+        {
+            const atomicfile::Result cr = atomicfile::CopyFileAtomic(src, dstP, /*overwrite=*/true);
+            if (!cr.ok) { ec = std::make_error_code(std::errc::io_error); Logger::Warn("複製時のコピー失敗: {}", cr.error); }
+        }
+        if (ec)
+        {
+            Logger::Warn("複製時に {} を {} へコピーできませんでした（元と共有します）: {}",
+                         oldRel, newRel, ec.message());
+            return false;
+        }
+        dst = newRel;
+        return true;
+    };
+
+    if (ej.Has("terrain"))
+    {
+        if (repoint("terrain", "heightmapPath", terrain::MakeHeightFieldRelPath(newName), s.hf))   ov.terrainHeightmapPath = &s.hf;
+        if (repoint("terrain", "splatPath",     terrain::MakeSplatRelPath(newName),        s.splat)) ov.terrainSplatPath     = &s.splat;
+    }
+    if (ej.Has("sculpt"))
+        if (repoint("sculpt", "meshPath", sculpt::MakeSculptMeshRelPath(newName), s.smsh)) ov.sculptMeshPath = &s.smsh;
+    if (ej.Has("foliageLayer"))
+        if (repoint("foliageLayer", "instancePath", foliage::MakeFoliageRelPath(newName), s.fol)) ov.foliageInstancePath = &s.fol;
+}
+
+std::string SceneSerializer::SnapshotSubtree(const Scene& scene, entt::entity root, const std::string& assetsDir)
+{
+    const auto& reg = scene.GetRegistry();
+    if (!reg.valid(root) || !reg.all_of<NameTag>(root) || !reg.all_of<Transform>(root))
+        return {};
+
+    // root を先頭に、BFS で root + 子孫を列挙（SerializeSubtree と同じ順序）
+    std::vector<entt::entity> order;
+    std::unordered_map<entt::entity, int> indexOf;
+    order.push_back(root);
+    indexOf[root] = 0;
+    for (size_t head = 0; head < order.size(); ++head)
+    {
+        entt::entity cur = order[head];
+        for (auto [child, tf] : reg.view<const Transform>().each())
+        {
+            if (tf.parent == cur && indexOf.find(child) == indexOf.end())
+            {
+                indexOf[child] = static_cast<int>(order.size());
+                order.push_back(child);
+            }
+        }
+    }
+
+    BinaryArchive ar;
+    ar.PutI32("version", 1);
+    ar.PutBool("prefab", true);
+    {
+        ArrayScope arr(ar, "entities", order.size());
+        for (auto e : order)
+        {
+            ObjectScope eo(ar, nullptr);
+            SerializeEntityAr(reg, e, assetsDir, ar);
+            if (const auto* g = reg.try_get<EntityGuid>(e))
+                ar.PutStr("guid", GuidToHex(g->value));
+            const auto& tf = reg.get<Transform>(e);
+            if (e != root && tf.parent != entt::null)
+            {
+                auto it = indexOf.find(tf.parent);
+                if (it != indexOf.end())
+                    ar.PutI32("parent", it->second);
+            }
+        }
+    }
+    return ar.Finish();
+}
+
+// サブツリー展開の本体。JSON（SerializeSubtree / .prefab）と内部スナップショット（SnapshotSubtree）で共通。
+static entt::entity InstantiateSubtreeCore(Scene& scene, const std::string& assetsDir,
+                                           std::vector<entt::entity>* outAll, bool keepGuids,
+                                           size_t count, const EntityWith& with)
+{
+    if (count == 0) return entt::null;
+    auto& reg = scene.GetRegistry();
+
+    struct SMeta
+    {
+        uint64_t guid = 0;
+        bool hasName = false, hasParent = false, parentIsInt = false, present = false;
+        int  parentIdx = 0;
+        std::string name;
+    };
+    std::vector<SMeta> metas(count);
+    for (size_t i = 0; i < count; ++i)
+        with(i, [&](Archive& ej)
+        {
+            SMeta& m = metas[i];
+            m.present = true;
+            m.hasName = ej.GetStr("name", m.name);
+            m.guid    = GuidFromAr(ej, "guid");
+            m.hasParent = ej.Has("parent");
+            if (m.hasParent) { i32 p = 0; m.parentIsInt = ej.GetI32("parent", p); m.parentIdx = p; }
+        });
+
+    // ★展開元に入っていた guid の集合。keepGuids=false のとき、参照がこの中の
+    //   guid を指していたら 0 へ落とす（3 パス目の直前）。落とさないと、複製したサブツリー内部の
+    //   参照が「切れる」のではなく**複製元の方を正しく指し続ける**。
+    std::unordered_set<uint64_t> srcGuids;
+    if (!keepGuids)
+        for (const SMeta& m : metas)
+            if (m.guid != 0) srcGuids.insert(m.guid);
+
+    // 1パス目: 生成（名前は重複しないよう連番付与）
+    // 件数が多いとき（体数 × 件数の 2 乗になる）だけ名前の索引を使う。少数なら全走査のほうが速い。
+    std::optional<SceneSerializer::NameIndexScope> nameScope;
+    if (count > 32) nameScope.emplace(scene);
+    std::vector<entt::entity> created;
+    created.reserve(count);
+    for (size_t i = 0; i < count; ++i)
+    {
+        entt::entity e = entt::null;
+        try
+        {
+            with(i, [&](Archive& ej)
+            {
+                const std::string oldName = metas[i].hasName ? metas[i].name : std::string("Unnamed");
+                const std::string newName = MakeUniqueName(scene, oldName);
+                // ★GUID は読ませない（InstantiateEntityAr は guid を使わない）。同じエンティティを作り直す
+                //   keepGuids のときだけ、生成後に下で emplace し直す（この関数の中だけで完結させる）。
+                InstOverrides ov;
+                ov.name = &newName;
+                RepointStrings rs;
+                // 地形/スカルプトの外部ファイルを複製先専用にする（共有バグの根治はここ）
+                RepointGeneratedAssetsAr(ej, oldName, newName, assetsDir, rs, ov);
+                e = InstantiateEntityAr(scene, ej, assetsDir, &ov);
+            });
+        }
+        catch (const std::exception& ex)
+        {
+            Logger::Error("サブツリーのエンティティ [{}] をスキップしました（値不正）: {}",
+                          created.size(), ex.what());
+        }
+        // 同じエンティティを作り直している経路（Undo の復元 / プレハブ適用の伝播）だけ
+        // guid を戻す。ここを忘れると、参照が guid を向いた瞬間に Undo とプレハブ適用の
+        // たびに黙って参照が切れる。
+        if (keepGuids && e != entt::null && metas[i].guid != 0)
+            reg.emplace_or_replace<EntityGuid>(e, EntityGuid{ metas[i].guid });
+        created.push_back(e);
+    }
+
+    // 2パス目: 親子関係の復元（root はサブツリー外の親を持たない）
+    // parent は ApplySceneJson と同じく整数型チェックしてから読む
+    for (size_t i = 0; i < count; ++i)
+    {
+        entt::entity e = created[i];
+        const SMeta& m = metas[i];
+        if (e == entt::null || !m.present || !m.hasParent || !m.parentIsInt) continue;
+        const int p = m.parentIdx;
+        if (p < 0 || p >= static_cast<int>(created.size())) continue;
+        entt::entity parent = created[static_cast<size_t>(p)];
+        if (parent != entt::null && parent != e && reg.all_of<Transform>(e))
+            reg.get<Transform>(e).parent = parent;
+    }
+
+    // 3パス目: サブツリー内部への名前参照を連番リネーム後の名前へ付け替える。
+    // Lua の entity プロパティ / Trigger の filter・actions[].target は名前文字列で
+    // 参照するため、リネームで内部参照が切れる（外部エンティティへの参照はそのまま）。
+    std::unordered_map<std::string, std::string> renamed;
+    for (size_t i = 0; i < count; ++i)
+    {
+        entt::entity e = created[i];
+        if (e == entt::null || !metas[i].present || !reg.all_of<NameTag>(e)) continue;
+        std::string oldName = metas[i].name;
+        const std::string& newName = reg.get<NameTag>(e).name;
+        if (!oldName.empty() && newName != oldName)
+            renamed.emplace(std::move(oldName), newName);   // 同名は先勝ち（root 優先）
+    }
+    // ★名前の付け替えより先に、サブツリー内部を指していた guid を落とす。
+    //   guid が残っていると解決が guid 優先なので、名前を付け替えても効かない。
+    ClearInternalEntityRefGuids(reg, created, srcGuids);
+
+    if (!renamed.empty())
+    {
+        auto remap = [&](std::string& ref)
+        {
+            auto it = renamed.find(ref);
+            if (it != renamed.end()) ref = it->second;
+        };
+        for (auto e : created)
+        {
+            if (e == entt::null) continue;
+            if (reg.all_of<LuaScript>(e))
+                for (auto& p : reg.get<LuaScript>(e).props)
+                    if (p.type == ScriptPropType::Entity) remap(p.str);
+            if (reg.all_of<Trigger>(e))
+            {
+                auto& tr = reg.get<Trigger>(e);
+                remap(tr.filter);
+                for (auto& a : tr.actions) remap(a.target);
+            }
+        }
+    }
+
+    if (outAll) *outAll = created;
+    return created.empty() ? entt::null : created[0];
+}
+
+entt::entity SceneSerializer::InstantiateSubtree(Scene& scene, const std::string& jsonStr,
+                                                 const std::string& assetsDir,
+                                                 std::vector<entt::entity>* outAll,
+                                                 bool keepGuids)
+{
+    if (BinaryArchive::LooksBinary(jsonStr))
+    {
+        BinaryArchive ar(jsonStr.data(), jsonStr.size());
+        if (!ar.Valid())
+        {
+            Logger::Error("スナップショットが壊れています（サブツリー）");
+            return entt::null;
+        }
+        size_t n = 0;
+        const bool has = ar.BeginArray("entities", n);
+        if (!has)
+        {
+            // 単一エンティティのスナップショット（SnapshotEntity）も受け付ける
+            if (!ar.Has("name")) return entt::null;
+            EntityWith single = [&ar](size_t, const std::function<void(Archive&)>& fn) -> bool { fn(ar); return true; };
+            return InstantiateSubtreeCore(scene, assetsDir, outAll, keepGuids, 1, single);
+        }
+        EntityWith with = [&ar](size_t i, const std::function<void(Archive&)>& fn) -> bool
+        {
+            ObjectAtScope s(ar, i);
+            if (!s) return false;
+            fn(ar);
+            return true;
+        };
+        const entt::entity r = InstantiateSubtreeCore(scene, assetsDir, outAll, keepGuids, n, with);
+        ar.EndArray();
+        return r;
+    }
+
+    json root;
+    try { root = json::parse(jsonStr); }
+    catch (const json::parse_error& e)
+    {
+        Logger::Error("JSON の解析に失敗しました（サブツリー）: {}", e.what());
+        return entt::null;
+    }
+    // 旧クリップボード形式（単一エンティティの JSON オブジェクト）も受け付ける
+    if (root.is_object() && !root.contains("entities") && root.contains("name"))
+        root = json{{"entities", json::array({std::move(root)})}};
+    if (!root.contains("entities") || !root["entities"].is_array() || root["entities"].empty())
+        return entt::null;
+
+    EntityWith with = [&root](size_t i, const std::function<void(Archive&)>& fn) -> bool
+    {
+        const json& ej = root["entities"][i];
+        if (!ej.is_object()) return false;
+        JsonArchive ar(ej);
+        fn(ar);
+        return true;
+    };
+    return InstantiateSubtreeCore(scene, assetsDir, outAll, keepGuids, root["entities"].size(), with);
+}
+
+#if 0 // 旧 JSON 版（InstantiateSubtreeCore へ移行済み）
 entt::entity SceneSerializer::InstantiateSubtree(Scene& scene, const std::string& jsonStr,
                                                  const std::string& assetsDir,
                                                  std::vector<entt::entity>* outAll,
@@ -5535,6 +6008,8 @@ entt::entity SceneSerializer::InstantiateSubtree(Scene& scene, const std::string
     if (outAll) *outAll = created;
     return created.empty() ? entt::null : created[0];
 }
+
+#endif
 
 std::vector<entt::entity> SceneSerializer::TopmostRoots(const Scene& scene,
                                                         const std::vector<entt::entity>& entities)
