@@ -9,6 +9,7 @@
 #include "core/ApplicationInternal.h"
 #include "core/AppAccess.h"
 #include "core/LogLocation.h"
+#include "core/PlayDebugNote.h"
 #include "core/Version.h"
 #include "core/loading/SceneLoadPipeline.h"
 #include "core/PathResolver.h"
@@ -318,6 +319,11 @@ void AppAccess::PlaylogUpdate(Application& a)
     fin.fps = a.m_gameClock.GetFPS();
     fin.gameDevMode = a.m_isGameMode;
     rec.Update(fin);
+}
+
+void NotePlayDebug(const char* kind, const std::string& msg)
+{
+    playlog::Recorder().Note(kind ? kind : "note", msg, json::object());
 }
 
 void AppAccess::PlaylogFrameEnd(Application& a, double frameMs)
