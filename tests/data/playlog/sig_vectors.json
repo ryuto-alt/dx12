@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "note": "エラー署名のテストベクタ。C++(PlaylogSig.h)と TS(tools/mcp-server/playlog/sig.ts)が同じ値になることを確かめる。",
+  "cases": [
+    {
+      "k": "lua_error",
+      "script": "assets/scripts/door.lua",
+      "line": 42,
+      "msg": "attempt to index a nil value (field 'target')",
+      "normalized": "attempt to index a nil value (field '#')",
+      "input": "lua_error|assets/scripts/door.lua|42|attempt to index a nil value (field '#')",
+      "sig": "aba66a7b76d4b7fc"
+    },
+    {
+      "k": "lua_error",
+      "script": "assets\\scripts\\door.lua",
+      "line": 42,
+      "msg": "attempt to index a nil value (field 'target')",
+      "normalized": "attempt to index a nil value (field '#')",
+      "input": "lua_error|assets/scripts/door.lua|42|attempt to index a nil value (field '#')",
+      "sig": "aba66a7b76d4b7fc"
+    },
+    {
+      "k": "lua_error",
+      "script": "assets/scripts/door.lua",
+      "line": 7,
+      "msg": "bad argument #1 to 'setPosition' (number expected, got nil) at 0x7ff6a1b2c3d4",
+      "normalized": "bad argument ## to '#' (number expected, got nil) at #",
+      "input": "lua_error|assets/scripts/door.lua|7|bad argument ## to '#' (number expected, got nil) at #",
+      "sig": "4f38888210e70199"
+    },
+    {
+      "k": "lua_error",
+      "script": "scripts/x.lua",
+      "line": 0,
+      "msg": "entity 12345 not found: \"Player_01\" after 3 retries",
+      "normalized": "entity # not found: \"#\" after # retries",
+      "input": "lua_error|scripts/x.lua|0|entity # not found: \"#\" after # retries",
+      "sig": "1a2771a866cf29a6"
+    },
+    {
+      "k": "lua_error",
+      "script": "scripts/x.lua",
+      "line": 10,
+      "msg": "hash deadbeef01 and 0XDEADbeef and 0x and 0xZZ and 12ab",
+      "normalized": "hash # and # and 0x and 0xZZ and 12ab",
+      "input": "lua_error|scripts/x.lua|10|hash # and # and 0x and 0xZZ and 12ab",
+      "sig": "e3a6ba916327bc3a"
+    },
+    {
+      "k": "lua_error",
+      "script": "",
+      "line": 0,
+      "msg": "  multiple   spaces\t\ttabs\r\nnewlines  ",
+      "normalized": "multiple spaces tabs newlines",
+      "input": "lua_error||0|multiple spaces tabs newlines",
+      "sig": "7fe650104274bac6"
+    },
+    {
+      "k": "lua_error",
+      "script": "scripts/jp.lua",
+      "line": 5,
+      "msg": "プレイヤー 'ゴブリン' が見つからない: 42 回目",
+      "normalized": "プレイヤー '#' が見つからない: # 回目",
+      "input": "lua_error|scripts/jp.lua|5|プレイヤー '#' が見つからない: # 回目",
+      "sig": "fa2e293a8b8368c6"
+    },
+    {
+      "k": "lua_error",
+      "script": "scripts/q.lua",
+      "line": 1,
+      "msg": "unclosed quote 'abc and 'x' ok \"y",
+      "normalized": "unclosed quote '#'x' ok \"y",
+      "input": "lua_error|scripts/q.lua|1|unclosed quote '#'x' ok \"y",
+      "sig": "753ae80d30c94807"
+    },
+    {
+      "k": "lua_error",
+      "script": "scripts/p.lua",
+      "line": 3,
+      "msg": "player1 OnUpdate_2 3d 1234567 abcdefab abcdefa",
+      "normalized": "player1 OnUpdate_2 3d # # abcdefa",
+      "input": "lua_error|scripts/p.lua|3|player1 OnUpdate_2 3d # # abcdefa",
+      "sig": "00114f19a8ee5358"
+    },
+    {
+      "k": "asset_fail",
+      "script": "",
+      "line": 0,
+      "msg": "failed to load assets/models/tree.glb",
+      "normalized": "failed to load assets/models/tree.glb",
+      "input": "asset_fail||0|failed to load assets/models/tree.glb",
+      "sig": "5ff23ddbcdfdb80e"
+    },
+    {
+      "k": "hitch",
+      "script": "",
+      "line": 0,
+      "msg": "",
+      "normalized": "",
+      "input": "hitch||0|",
+      "sig": "b2e76e5b3ce62a15"
+    },
+    {
+      "k": "crash",
+      "script": "",
+      "line": 0,
+      "msg": "EXCEPTION_ACCESS_VIOLATION at 0x00007FF612345678",
+      "normalized": "EXCEPTION_ACCESS_VIOLATION at #",
+      "input": "crash||0|EXCEPTION_ACCESS_VIOLATION at #",
+      "sig": "acd7b1fb243217fc"
+    },
+    {
+      "k": "lua_error",
+      "script": "a.lua",
+      "line": 2147483647,
+      "msg": "'' \"\" empty quotes 00 0 007",
+      "normalized": "'#' \"#\" empty quotes # # #",
+      "input": "lua_error|a.lua|2147483647|'#' \"#\" empty quotes # # #",
+      "sig": "beceb47b3691777c"
+    }
+  ]
+}

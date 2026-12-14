@@ -904,6 +904,7 @@ void Application::RecordPerfFrame()
     static_assert(GpuTimer::kHistory == Application::kPerfHistory, "GpuTimer::kHistory と Application::kPerfHistory がずれている");
     m_perfHistory[static_cast<size_t>(m_perfTotalFrames % kPerfHistory)] = f;
     ++m_perfTotalFrames;
+    if (f.frameMs > 0.0f) AppAccess::PlaylogFrameEnd(*this, static_cast<double>(f.frameMs));   // プレイ記録のヒッチ検出
 
     // benchmark 収集中: サンプルを貯め、満了したら遅延応答を返す
     if (m_benchFramesLeft > 0 && f.frameMs > 0.0f)

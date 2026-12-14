@@ -92,6 +92,9 @@ add_library(Core STATIC
     CrashHandler.cpp
     GameClock.cpp
     PlaySession.cpp                 # Play 1 回ぶんの記録（人間の操作を後から読む）
+    playlog/PlayRecorder.cpp        # プレイ記録（.uno/playlogs へ自動保存。docs/DEBUG_TOOLS_DESIGN.md。純ロジックは PlaylogLogic.h / PlaylogSig.h）
+    ApplicationPlaylog.cpp          # プレイ記録の配線（Play 開始/終了・スナップショット・スクショの読み戻し）
+    mcp/ApplicationMcpPlaylog.cpp   # playlog_current / playlog_bookmark / playlog_list / playlog_set_status
     PathResolver.cpp
     Updater.cpp
     UpdateWindow.cpp                # 更新の案内・進捗窓（起動画面と同じ Direct2D。MessageBox を使わない）と --preview-update-ui

@@ -1166,6 +1166,7 @@ void GitIntegration::WriteGitignore(const std::string& workDir)
         "assets/.modelcache/",  // 解析済みモデル・LOD（ModelSceneCache が生成）
         "assets/scenes/.autosave/",   // 自動保存（本体を保存すれば用済み）
         ".mcp.json",            // MCP の接続設定は各自の環境依存
+        ".uno/",                // プレイ記録（.uno/playlogs）・デバッガの設定。各自の環境の産物（docs/DEBUG_TOOLS_DESIGN.md §2）
         ".dx12/",               // エディタのユーザー領域（セーブ・バックアップ・ランチャーのサムネイル）。各自の環境の産物
     };
 

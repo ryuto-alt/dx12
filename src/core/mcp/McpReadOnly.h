@@ -75,6 +75,8 @@ inline bool IsMcpReadOnlyMethod(const std::string& method)
         "gh_release_list", "gh_release_create",
         "hw_status", "hw_flash_status", "material_graph_status", "render_reference_status",
         "list_shader_templates", "describe_shader_contract", "list_particle_layers",
+        // プレイ記録（.uno/playlogs）: シーンのデータは変えない。bookmark は記録フォルダへ書くだけ、set_status は meta を書くだけ。
+        "playlog_current", "playlog_bookmark", "playlog_list", "playlog_set_status",
     };
     return kReadOnly.find(method) != kReadOnly.end();
 }
