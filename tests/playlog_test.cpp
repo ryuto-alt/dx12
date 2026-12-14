@@ -307,8 +307,7 @@ void TestPauseTracker()
 
 void TestPauseAndBookmarkShot()
 {
-    std::printf("[10] 停止中のヒッチ除外 / しおりのスクショのパス\n");
-    Logger::Init();
+    std::printf("[10] 停止中のヒッチ除外 / しおりのスクショのパス\n");   // Logger は [8] で初期化済み
     const fs::path base = fs::temp_directory_path() / "dx12_playlog_test2";
     std::error_code ec;
     if (fs::exists(base, ec)) saferm::RemoveAll(base, base.parent_path());
@@ -386,6 +385,7 @@ void TestPauseAndBookmarkShot()
 
 int main()
 {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);   // 途中で落ちても、どこまで進んだかが残るように
     TestSigVectors();
     TestNames();
     TestThrottle();
@@ -395,7 +395,8 @@ int main()
     TestLedger();
     TestRecorderFiles();
     TestPauseTracker();
-    TestPauseAndBookmarkShot();
+    try { TestPauseAndBookmarkShot(); }
+    catch (const std::exception& ex) { ++g_failures; std::printf("  NG  例外: %s\n", ex.what()); }
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

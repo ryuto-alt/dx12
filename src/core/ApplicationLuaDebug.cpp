@@ -43,7 +43,9 @@ bool AllowedWhileStopped(const std::string& m)
     static const char* kPrefix[] = { "get_", "list_", "describe_", "imgui_", "screenshot", "editor_state", "editor_command_list", "ui_tree" };
     for (const char* p : kPrefix) if (m.rfind(p, 0) == 0) return true;
     static const char* kExact[] = { "ping", "lua_debug", "perf_stats", "diagnose", "audio_state", "asset_info", "read_lua_component",
-                                    "get_script_errors", "validate_scene", "read_shader", "query_entities", "find_entity", "transaction_status" };
+                                    "get_script_errors", "validate_scene", "read_shader", "query_entities", "find_entity", "transaction_status",
+                                    // プレイ記録（D1）: 読み取りと、止まった場所へしおりを打つ口。set_status は記録を消し得るので許さない
+                                    "playlog_current", "playlog_list", "playlog_bookmark" };
     for (const char* e : kExact) if (m == e) return true;
     return false;
 }

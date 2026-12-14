@@ -91,6 +91,8 @@ try {
     const { token } = await c.call("guard_token", { method: "eval_lua" });
     await c.call("eval_lua", { code: "audio:setMasterVolume(0)", confirm_token: token });
   }
+  // この検査は Lua エラーを故意に出す。D4 のデバッガは既定でエラーで止まるので、止まらないようにする
+  await c.call("lua_debug", { op: "break_on_error", enabled: false });
   const cur0 = await c.call("playlog_current", {});
   check(cur0.recording === false, "Play 前は記録していない");
 

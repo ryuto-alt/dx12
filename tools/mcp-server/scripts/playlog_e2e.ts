@@ -67,6 +67,8 @@ try {
   const ping = await mcp.call("dx12_ping", {});
   check(ping?.baseDir || ping?.pong, "エンジンに繋がる", ping);
   await mcp.call("dx12_eval_lua", { code: "audio:setMasterVolume(0)" }).catch(() => { /* 承認が要る環境なら無視 */ });
+  // この検査は Lua エラーを故意に出す。D4 のデバッガは既定でエラーで止まるので、止まらないようにする
+  await call("dx12_lua_debug", { op: "break_on_error", enabled: false });
 
   // ---- 1 回目の Play
   await mcp.call("dx12_play", {});
