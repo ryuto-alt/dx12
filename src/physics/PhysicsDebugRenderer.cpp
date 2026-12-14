@@ -521,7 +521,6 @@ void PhysicsDebugRenderer::Render(ID3D12GraphicsCommandList* cmdList,
     if (plainCount > kMaxVertices) plainCount = kMaxVertices;
     u32 depthCount = static_cast<u32>(m_depthVertices.size());
     if (plainCount + depthCount > kMaxVertices) depthCount = kMaxVertices - plainCount;
-    const u32 vertexCount = plainCount + depthCount;
 
     // Upload vertices（フレーム多重化: 区画リングへ書き込み）
     m_frameIdx = (m_frameIdx + 1) % kFrames;

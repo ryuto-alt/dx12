@@ -374,6 +374,13 @@ MCP `dx12_set_occlusion`。実装は `src/renderer/HiZPass.{h,cpp}`（深度ピ�
   実体は `EditorContext::paused` の 1 フラグで、`Application::Update` の分岐を `Editor || paused` にして
   エディタ側へ流し込むのが肝。★ゲームがマウスを掴んでいるとツールバーのボタンは押せないのでキーが本命。
   マウスキャプチャは退避・復元する。`m_isGameMode`（配布ランタイム）では無効）
+- **Play 中の道具（D5）**: ツールバーの**時間倍率**（0.1 / 0.25 / 0.5 / 1 / 2 / 4。Lua の dt・物理・アニメ・パーティクル・空間オーディオへ一貫して掛かる。
+  実体は `Application::Update` の `dt` への 1 回の乗算で、純ロジックは `core/TimeControlLogic.h`。MCP `step_frames` の決定論ステップ中は掛けない・
+  Lua の `time.setScale` / シーケンサーの timeScale トラックとは別で最終 dt は積・Play の開始と終了で 1 に戻る）と、一時停止中の**コマ送り**（**F6** / ツールバー「▶|」。
+  1/60 秒固定で 1 フレームだけ進む）。Lua の `time.scale` は読み取り専用。**Lua のデバッグ描画**（`debug.line/sphere/box/arrow/text/text2d`。
+  Play 中のエディタかつ「デバッグ描画」ON のときだけ。配布・OFF・Editor では何も溜めない＝ゴールデン不変。`core/DebugDrawQueue.h`）。
+  **ウォッチ**（ツール > ウォッチ。Inspector の Transform・Lua プロパティを右クリック「ウォッチに追加」。直近 10 秒のグラフ・範囲外で一時停止）。
+  **コンソールの Lua 実行欄**は ↑↓ で履歴（候補が出ているときは Ctrl+↑↓）
 
 #### エディタ
 - **W / E / R**: ギズモモード切替（移動 / 回転 / スケール）
