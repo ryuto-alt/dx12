@@ -354,8 +354,12 @@ bool AppAccess::ProtectHumanEdits(Application& app, EditorContext::DiscardReason
         CleanStaging(stageDir, stem);
         if (playing)
         {
+            // ★ファイルを開く（＝前の内容を切り詰める）より前に JSON へ戻す。戻せなかったら何も書かず失敗にする
+            std::string playJson;
+            try { playJson = SceneSerializer::SnapshotAsJson(app.m_playSceneJson); }   // 退避ファイルは従来どおり JSON
+            catch (const std::exception&) { playJson.clear(); }
+            if (playJson.empty()) { if (err) *err = "Play 開始時のスナップショットを JSON へ戻せません"; return {}; }
             std::ofstream f(fs::path(staging), std::ios::binary | std::ios::trunc);
-            const std::string playJson = SceneSerializer::SnapshotAsJson(app.m_playSceneJson);   // 退避ファイルは従来どおり JSON
             f.write(playJson.data(), static_cast<std::streamsize>(playJson.size()));
             if (!f.good()) { if (err) *err = "退避用にシーンを書けません"; return {}; }
         }

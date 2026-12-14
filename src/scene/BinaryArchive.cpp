@@ -16,7 +16,7 @@ using json = nlohmann::json;
 namespace
 {
 constexpr uint8_t kTagNull = 0, kTagFalse = 1, kTagTrue = 2, kTagI64 = 3, kTagU64 = 4, kTagF32 = 5, kTagF64 = 6,
-                  kTagStr = 7, kTagObj = 8, kTagArr = 9, kTagF32s = 10;
+                  kTagStr = 7, kTagObj = 8, kTagArr = 9, kTagF32s = 10, kTagStrRaw = 11;
 constexpr uint32_t kMaxCount = (1u << 21) - 1u;   // 3 バイトの varint
 constexpr int kMaxDepth = 96;
 
@@ -64,7 +64,15 @@ uint32_t BinaryArchive::Intern(const std::string& s)
 void BinaryArchive::WriteKey(const char* key)
 {
     if (!m_wstack.empty()) ++m_wstack.back().count;
-    if (key) WVarint(Intern(key));
+    if (!key) return;
+    // 欄の名前はほとんどが文字列リテラル。ポインタで引ける小さな直接写像の索引を置き、ハッシュと一時 std::string を避ける。
+    // ★ポインタが再利用される（一時文字列の c_str など）ことがあるので、当たりでも中身を比べて確かめる。
+    const size_t slot = (reinterpret_cast<uintptr_t>(key) >> 3) & (kKeyCache - 1);
+    KeyCacheEntry& ce = m_keyCache[slot];
+    if (ce.ptr == key && m_strings[ce.id].compare(key) == 0) { WVarint(ce.id); return; }
+    const uint32_t id = Intern(key);
+    ce.ptr = key; ce.id = id;
+    WVarint(id);
 }
 
 void BinaryArchive::OpenScope(uint8_t tag, bool isArray)
@@ -166,7 +174,26 @@ void BinaryArchive::PutI64(const char* key, int64_t v) { WriteKey(key); WTag(kTa
 void BinaryArchive::PutU64(const char* key, uint64_t v) { WriteKey(key); WTag(kTagU64); WVarint(v); }
 void BinaryArchive::PutF32(const char* key, float v) { WriteKey(key); WTag(kTagF32); m_body.append(reinterpret_cast<const char*>(&v), 4); }
 void BinaryArchive::PutF64(const char* key, double v) { WriteKey(key); WTag(kTagF64); m_body.append(reinterpret_cast<const char*>(&v), 8); }
-void BinaryArchive::PutStr(const char* key, const std::string& v) { WriteKey(key); WTag(kTagStr); WVarint(Intern(v)); }
+// 文字列の値。16 桁の 16 進（エンティティ guid）のように「ほぼ全部が別の値」の文字列は表に入れず、その場に書く
+// （表に入れると表が膨らむだけで共有の利点が無い）。
+void BinaryArchive::WStrValue(const std::string& s)
+{
+    bool hex16 = s.size() == 16;
+    if (hex16)
+        for (char c : s)
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) { hex16 = false; break; }
+    if (hex16) { WTag(kTagStrRaw); WVarint(s.size()); m_body.append(s); }
+    else       { WTag(kTagStr); WVarint(Intern(s)); }
+}
+
+bool BinaryArchive::NodeStr(const Node& n, std::string& out) const
+{
+    if (n.type == kStr)    { out = m_rstrings[static_cast<size_t>(n.first)]; return true; }
+    if (n.type == kStrRaw) { out.assign(m_data.data() + n.first, n.count); return true; }
+    return false;
+}
+
+void BinaryArchive::PutStr(const char* key, const std::string& v) { WriteKey(key); WStrValue(v); }
 
 void BinaryArchive::PutF32s(const char* key, const float* v, size_t n)
 {
@@ -193,7 +220,7 @@ void BinaryArchive::WJson(const json& v)
         else                             { WTag(kTagF64); m_body.append(reinterpret_cast<const char*>(&d), 8); }
         break;
     }
-    case json::value_t::string:          WTag(kTagStr); WVarint(Intern(v.get_ref<const std::string&>())); break;
+    case json::value_t::string:          WStrValue(v.get_ref<const std::string&>()); break;
     case json::value_t::array:
         OpenScope(kTagArr, true);
         for (const json& e : v) { WriteKey(nullptr); WJson(e); }
@@ -243,8 +270,13 @@ bool BinaryArchive::Parse(const unsigned char* p, size_t n)
     // F32 配列の生データは m_data から読むので、全体を保持する（Node.first はこの先頭からのバイト位置）
     m_data.assign(reinterpret_cast<const char*>(base), n);
     m_nodes.emplace_back();
-    const unsigned char* q = p;
-    if (!ParseValue(q, end, 0, 0)) return false;
+    // ★以降の解析は呼び出し側のバッファではなく m_data を指して行う（F32 配列の位置 = m_data 先頭からの差。
+    //   呼び出し側のバッファを基準にすると、バッファが先に消えたとき読み出しが解放済みメモリを指す）
+    const unsigned char* const mbase = reinterpret_cast<const unsigned char*>(m_data.data());
+    const unsigned char* q = mbase + (p - base);
+    const unsigned char* const mend = mbase + n;
+    (void)end;
+    if (!ParseValue(q, mend, 0, 0)) return false;
     if (m_nodes[0].type != kObj) return false;
     // 位置を m_data 基準へ直すため、F32 配列の first は ParseValue 側で base からの差を入れている
     return true;
@@ -278,6 +310,12 @@ bool BinaryArchive::ParseValue(const unsigned char*& p, const unsigned char* end
     case kTagStr:
         if (!ReadVarint(p, end, v) || v >= m_rstrings.size()) return false;
         m_nodes[ni].type = kStr; m_nodes[ni].first = v; return true;
+    case kTagStrRaw:
+        if (!ReadVarint(p, end, v) || v > static_cast<uint64_t>(end - p)) return false;
+        m_nodes[ni].type = kStrRaw; m_nodes[ni].count = static_cast<uint32_t>(v);
+        m_nodes[ni].first = static_cast<uint64_t>(p - base);
+        p += v;
+        return true;
     case kTagF32s:
     {
         if (!ReadVarint(p, end, v) || v > static_cast<uint64_t>(end - p) / 4) return false;
@@ -396,9 +434,8 @@ bool BinaryArchive::GetF64(const char* key, double& out)
 bool BinaryArchive::GetStr(const char* key, std::string& out)
 {
     const Node* n = FindChild(key);
-    if (!n || n->type != kStr) return false;
-    out = m_rstrings[static_cast<size_t>(n->first)];
-    return true;
+    if (!n) return false;
+    return NodeStr(*n, out);
 }
 bool BinaryArchive::GetF32s(const char* key, float* out, size_t cnt)
 {
@@ -429,9 +466,7 @@ bool BinaryArchive::GetStrAt(size_t index, std::string& out)
     const Node& cur = m_nodes[m_rstack.back()];
     if (cur.type != kArr || index >= cur.count) return false;
     const Node& c = m_nodes[cur.first + index];
-    if (c.type != kStr) return false;
-    out = m_rstrings[static_cast<size_t>(c.first)];
-    return true;
+    return NodeStr(c, out);
 }
 
 bool BinaryArchive::NodeToJson(uint32_t idx, json& out) const
@@ -446,7 +481,8 @@ bool BinaryArchive::NodeToJson(uint32_t idx, json& out) const
     case kU64:   out = static_cast<uint64_t>(n.first); return true;
     case kF32:   { const uint32_t b = static_cast<uint32_t>(n.first); float f; std::memcpy(&f, &b, 4); out = static_cast<double>(f); return true; }
     case kF64:   { const uint64_t b = n.first; double d; std::memcpy(&d, &b, 8); out = d; return true; }
-    case kStr:   out = m_rstrings[static_cast<size_t>(n.first)]; return true;
+    case kStr:
+    case kStrRaw: { std::string s; NodeStr(n, s); out = std::move(s); return true; }
     case kF32s:
     {
         out = json::array();

@@ -3479,7 +3479,11 @@ bool Application::WriteAutosave()
     const std::string sceneNewPath = autosave::ScenePath(dir) + ".new";
     if (playing)
     {
-        if (!atomicfile::WriteFile(atomicfile::PathFromUtf8(sceneNewPath), SceneSerializer::SnapshotAsJson(m_playSceneJson)).ok)
+        // ★ファイルへ触れる前に JSON へ戻す。戻せなければ（空 / 例外）何も書かず失敗にする（前の退避を壊さない）
+        std::string playJson;
+        try { playJson = SceneSerializer::SnapshotAsJson(m_playSceneJson); }
+        catch (const std::exception&) { playJson.clear(); }
+        if (playJson.empty() || !atomicfile::WriteFile(atomicfile::PathFromUtf8(sceneNewPath), playJson).ok)
         {
             Logger::Warn("オートセーブ（Play 開始時の状態）を一時ファイルへ書けませんでした: {}", sceneNewPath);
             fs::remove(atomicfile::PathFromUtf8(sceneNewPath), ec);

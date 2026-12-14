@@ -65,6 +65,10 @@ public:
     bool GetStrAt(size_t index, std::string& out) override;
     bool GetTree(const char* key, nlohmann::json& out) override;
 
+    // 読む側の入れ子の深さ（1 体ずつ読むループが、失敗しても次の体の位置を壊さないための保険）
+    size_t ScopeDepth() const { return m_rstack.size(); }
+    void RestoreScopeDepth(size_t d) { while (m_rstack.size() > d && m_rstack.size() > 1) m_rstack.pop_back(); }
+
     // 先頭が BinaryArchive の magic か（std::string に JSON とバイナリが混在する経路の判別用）
     static bool LooksBinary(const std::string& s) { return s.size() >= 4 && s[0] == 'U' && s[1] == 'N' && s[2] == 'O' && s[3] == 'A'; }
 
@@ -80,7 +84,7 @@ private:
     void CloseScope();
 
     // ---- 読む側 ----
-    enum NodeType : uint8_t { kNull, kFalse, kTrue, kI64, kU64, kF32, kF64, kStr, kObj, kArr, kF32s };
+    enum NodeType : uint8_t { kNull, kFalse, kTrue, kI64, kU64, kF32, kF64, kStr, kObj, kArr, kF32s, kStrRaw };
     struct Node
     {
         NodeType type = kNull;
@@ -88,6 +92,11 @@ private:
         uint32_t count = 0;        // kObj / kArr / kF32s の個数
         uint64_t first = 0;        // kObj / kArr: 子の先頭（m_nodes の index）。kF32s: データ先頭のバイト位置。kI64/kU64/kF32/kF64: ビット列。kStr: 文字列表 index
     };
+    void WStrValue(const std::string& s);
+    bool NodeStr(const Node& n, std::string& out) const;
+    struct KeyCacheEntry { const char* ptr = nullptr; uint32_t id = 0; };
+    static constexpr size_t kKeyCache = 256;
+    KeyCacheEntry m_keyCache[kKeyCache];
     bool Parse(const unsigned char* p, size_t n);
     bool ParseValue(const unsigned char*& p, const unsigned char* end, uint32_t nodeIndex, int depth);
     const Node* FindChild(const char* key) const;

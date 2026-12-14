@@ -18,6 +18,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdio>
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -214,6 +215,26 @@ void TestCorruptRejected()
         }
     }
     CHECK(true);
+}
+
+// 読み側は構築時に必要なものを全部自分で持つ（呼び出し側のバッファが先に消えても F32 配列・文字列を読める）
+void TestSourceBufferMayDie()
+{
+    BinaryArchive bw;
+    WriteDoc(bw);
+    bw.PutStr("guid", "0123456789abcdef");   // 16 桁 16 進は表に入れずその場に書く文字列
+    const std::string blob = bw.Finish();
+    std::vector<char> buf(blob.begin(), blob.end());
+    BinaryArchive r(buf.data(), buf.size());
+    CHECK(r.Valid());
+    std::fill(buf.begin(), buf.end(), static_cast<char>(0xCD));   // 元のバッファを潰す
+    buf.clear(); buf.shrink_to_fit();
+    float v3[3] = {};
+    CHECK(r.GetF32s("v3", v3, 3) && v3[0] == 1.5f && v3[1] == -2.25f && v3[2] == 1e-7f);
+    std::string g; CHECK(r.GetStr("guid", g) && g == "0123456789abcdef");
+    json t; CHECK(r.GetTree("tree", t));
+    // guid は文字列表へ入らない
+    CHECK(blob.find("0123456789abcdef") != std::string::npos);
 }
 
 void TestTreeFidelity()
@@ -446,6 +467,7 @@ int main()
     setvbuf(stdout, nullptr, _IONBF, 0);
     std::printf("roundtrip\n"); TestJsonAndBinaryRoundTrip();
     std::printf("corrupt\n");   TestCorruptRejected();
+    std::printf("srcdie\n");    TestSourceBufferMayDie();
     std::printf("tree\n");      TestTreeFidelity();
     std::printf("scene\n");     TestSceneSnapshot();
     std::printf("entity\n");    TestEntityAndSubtree();

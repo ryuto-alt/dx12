@@ -556,13 +556,12 @@ static void RegisterCoreComponentSerializers()
         },
         [](entt::registry& reg, entt::entity e, Archive& ej) {
             size_t n = 0;
-            if (ej.BeginArray("tags", n)) {
+            ArrayScope arr_tags(ej, "tags"); n = arr_tags.Count(); if (arr_tags) {
                 Tag t;
                 for (size_t i = 0; i < n; ++i) {
                     std::string s;
                     if (ej.GetStrAt(i, s)) t.tags.push_back(std::move(s));
                 }
-                ej.EndArray();
                 if (!t.tags.empty())
                     reg.emplace_or_replace<Tag>(e, std::move(t));
             }
@@ -611,7 +610,14 @@ static void RegisterCoreComponentSerializers()
                 const auto& dc = reg.get<DataComponent>(entity);
                 if (!dc.values.empty()) {
                     ObjectScope obj(ej, "data");
-                    for (const auto& [k, v] : dc.values) {
+                    // 欄はキーの昇順で書く（unordered_map の順だと、同じ内容でもバイナリが毎回違う＝指紋比較が揺れる）
+                    std::vector<const std::pair<const std::string, DataValue>*> sorted;
+                    sorted.reserve(dc.values.size());
+                    for (const auto& kv : dc.values) sorted.push_back(&kv);
+                    std::sort(sorted.begin(), sorted.end(), [](const auto* a, const auto* b) { return a->first < b->first; });
+                    for (const auto* kvp : sorted) {
+                        const std::string& k = kvp->first;
+                        const DataValue& v = kvp->second;
                         ObjectScope vj(ej, k.c_str());
                         switch (v.type) {
                         case DataValue::Type::Number: ej.PutStr("t", "number"); ej.PutF64("v", v.num); break;
@@ -2467,14 +2473,13 @@ static entt::entity InstantiateEntityAr(Scene& scene, Archive& ej, const std::st
                     if (pej)
                     {
                         size_t n = 0;
-                        if (ej.BeginArray("layers", n))
+                        ArrayScope arr_layers(ej, "layers"); n = arr_layers.Count(); if (arr_layers)
                         {
                             for (size_t i = 0; i < n; ++i)
                             {
                                 ObjectAtScope lo(ej, i);
                                 if (lo) emitter.layers.push_back(readLayer());
                             }
-                            ej.EndArray();
                         }
                         else
                             emitter.layers.push_back(readLayer());
@@ -2495,7 +2500,7 @@ static entt::entity InstantiateEntityAr(Scene& scene, Archive& ej, const std::st
                 tr.filterGuid = GuidFromAr(ej, "filterGuid");
                 ej.GetBool("once", tr.once);
                 size_t n = 0;
-                if (ej.BeginArray("actions", n))
+                ArrayScope arr_actions(ej, "actions"); n = arr_actions.Count(); if (arr_actions)
                 {
                     for (size_t i = 0; i < n; ++i)
                     {
@@ -2511,7 +2516,6 @@ static entt::entity InstantiateEntityAr(Scene& scene, Archive& ej, const std::st
                         ReadVec3(ej, "vec", a.vec);
                         tr.actions.push_back(std::move(a));
                     }
-                    ej.EndArray();
                 }
                 reg.emplace_or_replace<Trigger>(e, std::move(tr));
             }
@@ -2556,16 +2560,21 @@ static entt::entity InstantiateEntityAr(Scene& scene, Archive& ej, const std::st
                     ej.GetF32("metallic", mr.overrideMetallic);
                     ej.GetF32("roughness", mr.overrideRoughness);
                     // 発光 / 透明 / 拡張シェーディングは JSON 版の読み関数（.dxmat・ApplyOverrides と共用）へ小さな木で渡す
-                    json mjson = json::object();
+                    // 木を作るのは metallic / roughness 以外の欄があるときだけ（大半のエンティティは PBR 2 欄のみ）
                     std::vector<std::string> mkeys;
                     ej.Keys(mkeys);
+                    json mjson = json::object();
                     for (const std::string& k : mkeys)
                     {
+                        if (k == "metallic" || k == "roughness") continue;
                         json v;
                         if (ej.GetTree(k.c_str(), v)) mjson[k] = std::move(v);
                     }
-                    ReadEmissiveOverrides(mjson, mr);
-                    ReadAlphaOverrides(mjson, mr);
+                    if (!mjson.empty())
+                    {
+                        ReadEmissiveOverrides(mjson, mr);
+                        ReadAlphaOverrides(mjson, mr);
+                    }
                 }
             }
 
@@ -2647,7 +2656,7 @@ static entt::entity InstantiateEntityAr(Scene& scene, Archive& ej, const std::st
                 // マテリアルテクスチャ上書き復元（サブメッシュ単位）
                 {
                     size_t n = 0;
-                    if (ej.BeginArray("materialTextureOverrides", n))
+                    ArrayScope arr_materialTextureOverrides(ej, "materialTextureOverrides"); n = arr_materialTextureOverrides.Count(); if (arr_materialTextureOverrides)
                     {
                         for (size_t i = 0; i < n; ++i)
                         {
@@ -2660,21 +2669,19 @@ static entt::entity InstantiateEntityAr(Scene& scene, Archive& ej, const std::st
                             if (ej.GetStr("metalRoughness", s)) MeshRenderer::SetOverride(mr.overrideMetalRoughnessTexture, smi, s);
                             if (ej.GetStr("emissive", s))       MeshRenderer::SetOverride(mr.overrideEmissiveTexture, smi, s);
                         }
-                        ej.EndArray();
                     }
                 }
 
                 // マテリアルアセット割当復元（サブメッシュ単位、assets/materials/*.dxmat）
                 {
                     size_t n = 0;
-                    if (ej.BeginArray("materialAssets", n))
+                    ArrayScope arr_materialAssets(ej, "materialAssets"); n = arr_materialAssets.Count(); if (arr_materialAssets)
                     {
                         for (size_t i = 0; i < n; ++i)
                         {
                             std::string s;
                             if (ej.GetStrAt(i, s)) MeshRenderer::SetOverride(mr.materialAsset, static_cast<u32>(i), s);
                         }
-                        ej.EndArray();
                     }
                 }
 
@@ -2708,7 +2715,7 @@ static entt::entity InstantiateEntityAr(Scene& scene, Archive& ej, const std::st
 
                 // 公開プロパティのインスタンス値（型は JSON に書いてあるのでスキーマ不要で復元できる）
                 size_t n = 0;
-                if (ej.BeginArray("props", n))
+                ArrayScope arr_props(ej, "props"); n = arr_props.Count(); if (arr_props)
                 {
                     for (size_t i = 0; i < n; ++i)
                     {
@@ -2740,7 +2747,6 @@ static entt::entity InstantiateEntityAr(Scene& scene, Archive& ej, const std::st
                         }
                         ls.props.push_back(std::move(p));
                     }
-                    ej.EndArray();
                 }
 
                 if (!ls.scriptPath.empty() && !reg.all_of<LuaScript>(e))
@@ -3681,14 +3687,23 @@ bool SceneSerializer::IsBinarySnapshot(const std::string& s)
 std::string SceneSerializer::SnapshotAsJson(const std::string& s)
 {
     if (!BinaryArchive::LooksBinary(s)) return s;
-    BinaryArchive ar(s.data(), s.size());
-    if (!ar.Valid()) return {};
-    json root = json::object();
-    ar.GetTree("settings", root);
-    json ents;
-    if (ar.GetTree("entities", ents) && ents.is_array()) root["entities"] = std::move(ents);
-    else root["entities"] = json::array();
-    return root.dump();
+    // 失敗（壊れたデータ・不正な UTF-8 で dump が例外）は空を返す。呼び出し側は空なら何も書かない
+    try
+    {
+        BinaryArchive ar(s.data(), s.size());
+        if (!ar.Valid()) return {};
+        json root = json::object();
+        ar.GetTree("settings", root);
+        json ents;
+        if (ar.GetTree("entities", ents) && ents.is_array()) root["entities"] = std::move(ents);
+        else root["entities"] = json::array();
+        return root.dump();
+    }
+    catch (const std::exception& e)
+    {
+        Logger::Error("スナップショットを JSON へ戻せませんでした: {}", e.what());
+        return {};
+    }
 }
 
 std::string SceneSerializer::SaveToStringV2(const Scene& scene, const std::string& assetsDir)
@@ -3719,14 +3734,20 @@ bool SceneSerializer::LoadFromString(Scene& scene, const std::string& jsonStr,
         json settings = json::object();
         ar.GetTree("settings", settings);
         scene.Clear();
-        size_t n = 0;
-        const bool has = ar.BeginArray("entities", n);
+        ArrayScope entsArr(ar, "entities");
+        const bool has = static_cast<bool>(entsArr);
+        const size_t n = entsArr.Count();
         EntityWith with = [&ar](size_t i, const std::function<void(Archive&)>& fn) -> bool
         {
-            ObjectAtScope s(ar, i);
-            if (!s) return false;
-            fn(ar);
-            return true;
+            // 1 体の失敗が次の体の読み位置を壊さないよう、入った深さを覚えて必ず戻す
+            const size_t depth = ar.ScopeDepth();
+            bool ran = false;
+            {
+                ObjectAtScope s(ar, i);
+                if (s) { ran = true; fn(ar); }
+            }
+            ar.RestoreScopeDepth(depth);
+            return ran;
         };
         try { ok = ApplySceneCore(scene, settings, assetsDir, has, has ? n : 0, with); }
         catch (const std::exception& e)
@@ -3735,7 +3756,6 @@ bool SceneSerializer::LoadFromString(Scene& scene, const std::string& jsonStr,
             g_lastLoadError = std::string("スナップショットの値が不正です: ") + e.what();
             ok = false;
         }
-        if (has) ar.EndArray();
         entityCount = has ? n : 0;
     }
     else
@@ -4800,8 +4820,9 @@ entt::entity SceneSerializer::InstantiateSubtree(Scene& scene, const std::string
             Logger::Error("スナップショットが壊れています（サブツリー）");
             return entt::null;
         }
-        size_t n = 0;
-        const bool has = ar.BeginArray("entities", n);
+        ArrayScope entsArr(ar, "entities");
+        const bool has = static_cast<bool>(entsArr);
+        const size_t n = entsArr.Count();
         if (!has)
         {
             // 単一エンティティのスナップショット（SnapshotEntity）も受け付ける
@@ -4811,14 +4832,16 @@ entt::entity SceneSerializer::InstantiateSubtree(Scene& scene, const std::string
         }
         EntityWith with = [&ar](size_t i, const std::function<void(Archive&)>& fn) -> bool
         {
-            ObjectAtScope s(ar, i);
-            if (!s) return false;
-            fn(ar);
-            return true;
+            const size_t depth = ar.ScopeDepth();
+            bool ran = false;
+            {
+                ObjectAtScope s(ar, i);
+                if (s) { ran = true; fn(ar); }
+            }
+            ar.RestoreScopeDepth(depth);
+            return ran;
         };
-        const entt::entity r = InstantiateSubtreeCore(scene, assetsDir, outAll, keepGuids, n, with);
-        ar.EndArray();
-        return r;
+        return InstantiateSubtreeCore(scene, assetsDir, outAll, keepGuids, n, with);
     }
 
     json root;
