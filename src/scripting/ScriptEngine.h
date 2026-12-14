@@ -105,6 +105,8 @@ public:
     f32 GetTimeScale() const { return m_timeScale; }
     // タイムスケールを C++ から書く（シーケンサーの timeScale トラック用。Lua の time.setScale と同じ効果）。0 未満は 0。
     void SetTimeScale(f32 s) { m_timeScale = (s < 0.0f) ? 0.0f : s; }
+    // D5: エディタの時間倍率（GameClock の倍率。Lua の time.scale として読める。time.setScale とは別で、dt には Application 側で掛け済み）
+    void SetClockTimeScale(f32 s) { m_clockTimeScale = s; }
 
     // シーケンサー（.dxseq）の再生窓口を Lua の Sequence.* へ注入する（Application が一度だけ注入。null 許容）。
     void SetSequenceApi(ISequenceLuaApi* a) { m_sequenceApi = a; }
@@ -491,6 +493,7 @@ private:
     double m_timeElapsed    = 0.0;   // スケール適用済み経過秒
     double m_timeUnscaled   = 0.0;   // 実時間経過秒
     float  m_timeScale      = 1.0f;
+    float  m_clockTimeScale = 1.0f;   // D5: GameClock の時間倍率（読み取り用）
     float  m_timeDt         = 0.0f;  // 今フレームのスケール済み dt
     float  m_timeUnscaledDt = 0.0f;
     u64    m_timeFrame      = 0;

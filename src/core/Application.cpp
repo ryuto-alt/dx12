@@ -5,6 +5,8 @@
 // ===========================================================================
 #include "core/ApplicationInternal.h"
 #include "renderer/FrameConstants.h"
+#include "core/TimeControlLogic.h"   // D5: 時間倍率・コマ送り
+#include "core/PlayDebugNote.h"      // D5: プレイ記録（D1）へ時間倍率・コマ送りを出す口
 #include "core/SplashGame.h"     // 配布ゲームの起動画面の計測（W2-GR1）
 #include "core/GameSplashGate.h" // 配布ゲームの起動スプラッシュ（遅いときだけ出す）
 #include "core/SplashScreen.h"   // 直接 include（ApplicationInternal.h 経由に頼らない。W05-01）
@@ -2768,8 +2770,28 @@ void Application::Update()
     }
     // 一時停止中は「Playing だが時間は進めない」。ゲーム側の更新を全部止め、
     // カメラ操作はエディタ側（下の Editor 分岐）へ返す。
-    const bool paused     = (!m_isGameMode && m_engineMode == EngineMode::Playing
+    const bool pausedRaw  = (!m_isGameMode && m_engineMode == EngineMode::Playing
                              && m_editorCtx->paused);
+    // ===== D5: コマ送り（F6 / ツールバー「▶|」）と時間倍率 =====
+    // 一時停止中に要求されたら、このフレームだけ「再生中」として dt=1/60 で進める（paused フラグ自体は触らない＝
+    // 次のフレームは一時停止へ戻る）。一時停止中でなければ要求は捨てる。
+    if (!m_isGameMode && m_engineMode == EngineMode::Playing && m_editorCtx
+        && m_inputSystem && m_inputSystem->IsKeyPressed(VK_F6) && m_editorCtx->paused)
+        m_editorCtx->playStepRequest = true;
+    if (m_editorCtx) { m_gameClock.SetTimeScale(m_editorCtx->playTimeScale); if (m_editorCtx->playStepRequest) { m_gameClock.RequestStep(); m_editorCtx->playStepRequest = false; } }
+    const bool stepNow    = m_gameClock.ConsumeStep() && pausedRaw;
+    const bool paused     = pausedRaw && !stepNow;
+    const f32  dtUnscaled = stepNow ? timectl::kStepDt : dt;   // 実時間の流れを前提にするもの（シーケンサーの real クロック）用
+    if (stepNow) { NotePlayDebug("step", "コマ送り"); }
+    if (m_engineMode == EngineMode::Playing && m_gameClock.TimeScale() != m_prevPlayTimeScale)
+    {
+        NotePlayDebug("timescale", "時間倍率 " + std::to_string(m_gameClock.TimeScale()));
+        m_prevPlayTimeScale = m_gameClock.TimeScale();
+    }
+    // Play 中のシミュレーション dt へだけ倍率を掛ける（Editor の dt・UI アニメ・FPS には掛けない）。
+    if (m_engineMode == EngineMode::Playing && (!pausedRaw || stepNow))   // 一時停止中のエディタカメラ操作は実 dt のまま
+        dt = timectl::SimDt(dt, m_gameClock.TimeScale(), m_gameClock.HasFixedDelta(), stepNow);
+    if (m_scriptEngine) m_scriptEngine->SetClockTimeScale(m_gameClock.TimeScale());
     // ★シーン読み込み中（S1〜S5）は旧シーンが壊れて新シーンがまだ無い。Lua / 物理 / アニメ / AI / ネット / シーケンサーの更新を止める（§4.7）。
     const bool sceneBuilding = SceneBuilding();
     const bool simRunning = (m_engineMode == EngineMode::Playing) && !paused && !sceneBuilding;
@@ -2779,13 +2801,13 @@ void Application::Update()
 
     // 一時停止の切り替わりでマウスキャプチャを退避／復元する（下の Editor 分岐が
     // 「右ドラッグしていない＝解除」を毎フレームやるので、覚えておかないと戻せない）。
-    if (paused != m_prevPaused)
+    if (pausedRaw != m_prevPaused)
     {
-        if (paused)
+        if (pausedRaw)
             m_pausedMouseCapture = (m_inputSystem && m_inputSystem->IsMouseCaptured());
         else if (m_inputSystem && m_pausedMouseCapture)
             m_inputSystem->SetMouseCapture(true);
-        m_prevPaused = paused;
+        m_prevPaused = pausedRaw;
     }
 
     // ===== エディタのコマンド（ショートカット / メニュー / パレット）が立てた要求の消化 =====
@@ -2980,7 +3002,7 @@ void Application::Update()
         // シーケンサー: Play 中の再生（Sequence.play / sequence_play / シーンの自動再生）。
         // ★Lua / Trigger / AI の【後】・カメラ同期の【前】: スクリプトが同じフレームに書いた値をシーケンサーが上書きし、
         //   その結果（カットのカメラ・シェイク）を下のカメラ同期が拾う。Scene::Update（Animator）はその後。
-        UpdateSequencers(dt, /*paused=*/false);
+        UpdateSequencers(dtUnscaled, /*paused=*/false);   // D5: 実時間クロックのシーケンスは時間倍率の影響を受けない
 
         // アクティブカメラの Transform をグローバル Camera に同期。
         // 親階層込みのワールド変換で反映するので、親オブジェクトにアタッチした

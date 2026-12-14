@@ -408,6 +408,10 @@ public:
     // カメラをエディタ操作へ返す＝Play したままシーンビューを飛び回って調べられる。
     // ★モード遷移（EnterPlayMode / ExitPlayMode）で必ず false へ戻すこと。
     bool paused = false;
+    // D5: Play 中の時間倍率（0.1〜4。core/TimeControlLogic.h）とコマ送りの要求。
+    //   Application::Update が毎フレーム GameClock へ写す。Play の開始・終了で 1 / false へ戻す。
+    float playTimeScale   = 1.0f;
+    bool  playStepRequest = false;   // 一時停止中に 1 フレーム進める（F6 / ツールバー「▶|」）。Application が消費して false へ戻す
 
     // ---- ツール窓の表示トグル（既定OFF=スッキリ中核4窓。ツールバー「窓」/メニュー「ウィンドウ」から開閉）----
     // ON の窓だけ Inspector の下（右カラム下部）にタブで現れる。全OFFなら Inspector が右カラム全高。

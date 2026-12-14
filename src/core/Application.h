@@ -1863,6 +1863,8 @@ private:
     //   マウスルックが死んだままになる（ESC を2回押すまで戻らない）。
     bool m_prevPaused        = false;
     bool m_pausedMouseCapture = false;
+    // [D5 dbg-play] 時間倍率の変化検出（記録の timescale イベント用）
+    f32  m_prevPlayTimeScale = 1.0f;
 
     // ---- 決定論キャプチャ（#31）------------------------------------------------
     // 「設定を変えずに 2 回撮ると絵が違う」を潰すための一時モード。実測した犯人は 3 つ:

@@ -1740,6 +1740,7 @@ void ScriptEngine::CallOnUpdate(f32 dt)
     m_timeUnscaled  += dt;
     m_timeElapsed   += m_timeDt;
     ++m_timeFrame;
+    { sol::table tm = (*m_lua)["time"]; if (tm.valid()) tm["scale"] = m_clockTimeScale; }   // D5: time.scale（読み取り）
     {
         sol::protected_function tick = (*m_lua)["__time_tick"];
         if (tick.valid())

@@ -2244,6 +2244,8 @@ void Application::EnterPlayMode()
     m_mcpCameraOverride = false;   // MCP の撮影用カメラ固定はモード遷移で必ず解除する
     m_viewLockCamEntity = entt::null;
     if (m_editorCtx) m_editorCtx->paused = false;   // 一時停止(F1)もモード遷移で必ず解除する
+    if (m_editorCtx) { m_editorCtx->playTimeScale = 1.0f; m_editorCtx->playStepRequest = false; }   // D5: 時間倍率もモード遷移で戻す
+    m_gameClock.SetTimeScale(1.0f); m_gameClock.ConsumeStep();
 
     // カメラ設置チェック
     {
@@ -2571,6 +2573,8 @@ void Application::EnterEditorMode()
     m_mcpCameraOverride = false;   // MCP の撮影用カメラ固定はモード遷移で必ず解除する
     m_viewLockCamEntity = entt::null;
     if (m_editorCtx) m_editorCtx->paused = false;   // 一時停止(F1)もモード遷移で必ず解除する
+    if (m_editorCtx) { m_editorCtx->playTimeScale = 1.0f; m_editorCtx->playStepRequest = false; }   // D5
+    m_gameClock.SetTimeScale(1.0f); m_gameClock.ConsumeStep();
 
     m_commandQueue->WaitIdle();
 
