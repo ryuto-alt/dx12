@@ -3777,3 +3777,41 @@ if(TARGET Scene)
     endif()
     add_test(NAME ArchiveTests COMMAND ArchiveTests)
 endif()
+
+# クック（.unoscene / UNOB / DataDoc / 分類 / フォルダごとのクック）の単体テスト。GPU 不要。
+# 引数: リポジトリ内のプロジェクトの assets フォルダ（DataDoc の JSON/UNOB 一致と、シーンの クック前後一致を全部見る）
+if(TARGET Scene)
+    add_executable(CookTests cook_test.cpp)
+    target_link_libraries(CookTests PRIVATE Scene)
+    target_include_directories(CookTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(CookTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(CookTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    file(GLOB COOK_TEST_ASSETS LIST_DIRECTORIES true
+         "${CMAKE_CURRENT_SOURCE_DIR}/golden/projects/*/assets"
+         "${CMAKE_CURRENT_SOURCE_DIR}/golden/projects/showcase/*/assets"
+         "${CMAKE_CURRENT_SOURCE_DIR}/golden/ui_project/assets"
+         "${CMAKE_CURRENT_SOURCE_DIR}/../hardware/lab/*/assets")
+    add_test(NAME CookTests COMMAND CookTests ${COOK_TEST_ASSETS})
+
+    # プロジェクトの assets をまるごとクックして件数・サイズ・失敗・JSON 残り=0 を報告する CLI（ctest には登録しない）。
+    add_executable(UnoCookTool cook_tool.cpp)
+    target_link_libraries(UnoCookTool PRIVATE Scene Input)
+    target_include_directories(UnoCookTool PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(UnoCookTool PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(UnoCookTool PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+
+    # .unomesh と Assimp 経由の ModelData の一致（GPU が要る。窓は出さない）。
+    add_executable(UnoMeshTests unomesh_test.cpp)
+    target_link_libraries(UnoMeshTests PRIVATE Scene Input)
+    target_include_directories(UnoMeshTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_compile_definitions(UnoMeshTests PRIVATE DX12E_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+    if(MSVC)
+        target_compile_options(UnoMeshTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(UnoMeshTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME UnoMeshTests COMMAND UnoMeshTests)
+endif()

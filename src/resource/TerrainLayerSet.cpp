@@ -1,4 +1,5 @@
 #include "resource/TerrainLayerSet.h"
+#include "core/DataDoc.h"
 
 #include "core/Logger.h"
 #include "core/PathResolver.h"
@@ -131,7 +132,7 @@ bool ParseTerrainLayerSet(const std::vector<uint8_t>& jsonBytes, TerrainLayerSet
     if (jsonBytes.empty()) return false;
 
     json j;
-    try { j = json::parse(jsonBytes.begin(), jsonBytes.end()); }
+    try { j = datadoc::Parse(jsonBytes.begin(), jsonBytes.end()); }
     catch (const json::exception&) { return false; }
     if (!j.is_object()) return false;
 

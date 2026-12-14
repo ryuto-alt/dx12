@@ -135,9 +135,39 @@ struct StaticModelCpu
     uint32_t mirroredNodes = 0;          // 行列式が負のノード（巻き順を反転して外向きに揃えた）
 };
 
+// ── クック（.unomesh）の記録口 ──
+// ModelLoader::SetCookSink で渡すと、LoadFromFile が「GPU へ渡す直前の CPU データ」を同時にここへ書く
+// （頂点・インデックスは Mesh::Initialize に渡すものと同じ。テクスチャは読んだ元＝パス / 埋め込みバイト列）。
+// 既定は null＝何も記録しない（通常の読み込みには 1 ビットも影響しない）。呼んだスレッドだけに効く（thread_local）。
+struct ModelCookSink
+{
+    struct TexNote
+    {
+        const void* texture = nullptr;     // GetOrLoadXxx が返した Texture*（Material のスロットと突き合わせる鍵）
+        bool        embedded = false;
+        std::wstring path;                 // 実ファイル（embedded=false）
+        std::string  key;                  // 埋め込みのキャッシュ鍵（モデルのパスを含む）
+        std::string  hint;                 // 埋め込みの形式ヒント
+        std::vector<uint8_t> bytes;        // 埋め込みの圧縮済み画像
+        bool        srgb = true;
+        int         usage = 0;             // TextureUsage の値
+    };
+    struct MeshNote
+    {
+        std::vector<Vertex>   vertices;    // Mesh::Initialize に渡す頂点（UV 焼き込み・ボーン重み込み）
+        std::vector<uint32_t> indices;
+        unsigned int          aiMaterialIndex = 0;   // 同じ値のメッシュは材質 SRV ブロックを共有する
+    };
+    std::vector<TexNote>  textures;
+    std::vector<MeshNote> meshes;          // result.meshes と同じ並び
+};
+
 class ModelLoader
 {
 public:
+    // クックの記録口（上記）。null で解除。
+    static void SetCookSink(ModelCookSink* sink);
+
     // VG の自動 cook 用（裏のスレッドから呼んでよい。GPU・ResourceManager に触らない）。失敗は false と err。
     // countOnly = true なら頂点を作らず triangles / hasSkin / hasAnimation / 材質だけ埋める（しきい値の判定用）。
     static bool ExtractStaticForVg(const std::filesystem::path& filePath, StaticModelCpu& out, std::string* err,

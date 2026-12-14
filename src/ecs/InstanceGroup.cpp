@@ -1,5 +1,6 @@
 #include "ecs/InstanceGroup.h"
 #include "ecs/Components.h"
+#include "core/DataDoc.h"
 
 #include <algorithm>
 #include <charconv>
@@ -242,6 +243,37 @@ InstanceSetPtr ParseSidecar(std::string_view text, ParseReport* report)
 {
     ParseReport rep;
     std::vector<InstanceTRS> items;
+    // クック済み（UNOB: 1 行 = 数値 3 / 6 / 9 個の配列、全体はその配列の配列）
+    if (datadoc::IsUnob(text.data(), text.size()))
+    {
+        nlohmann::json doc;
+        if (datadoc::DecodeUnob(text.data(), text.size(), doc) && doc.is_array())
+        {
+            items.reserve(doc.size());
+            for (const auto& line : doc)
+            {
+                ++rep.lines;
+                const size_t cnt = line.is_array() ? line.size() : 0;
+                bool ok = (cnt == 3 || cnt == 6 || cnt == 9);
+                f32 v[9] = {};
+                for (size_t i = 0; ok && i < cnt; ++i)
+                {
+                    if (!line[i].is_number()) ok = false;
+                    else v[i] = static_cast<f32>(line[i].get<double>());
+                }
+                if (!ok) { ++rep.bad; continue; }
+                InstanceTRS t;
+                t.p = {v[0], v[1], v[2]};
+                if (cnt >= 6) t.r = {v[3], v[4], v[5]};
+                if (cnt >= 9) t.s = {v[6], v[7], v[8]};
+                items.push_back(t);
+                ++rep.ok;
+            }
+        }
+        else rep.bad = 1;
+        if (report) *report = std::move(rep);
+        return NewSet(std::move(items));
+    }
     items.reserve(text.size() / 40 + 1);
     size_t pos = 0, lineNo = 0;
     while (pos < text.size())

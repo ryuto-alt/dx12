@@ -1,4 +1,5 @@
 #include "scene/SceneSerializer.h"
+#include "core/DataDoc.h"
 #include "renderer/UpscalerMath.h"
 #include "core/AtomicFileJson.h"
 #include "core/SceneBackup.h"
@@ -32,6 +33,7 @@
 #include "scene/MissingModel.h"      //モデルが読めなかったエンティティの描画データを保持して書き戻す
 #include "scene/JsonArchive.h"       // §6.1: シリアライザの入出力は Archive 越し
 #include "scene/BinaryArchive.h"
+#include "scene/Cook.h"              // .unoscene（クック済みシーン）の読み込みとエディタのキャッシュ
 
 #pragma warning(push)
 #pragma warning(disable: 4189 4456 4458 4267 4996)
@@ -2173,7 +2175,11 @@ struct LoadTimings
     size_t   partFiles = 0;
     unsigned partThreads = 0;
     double   partReadMs = 0, partParseMs = 0, partMergeMs = 0;
+    // エディタのシーンキャッシュ（.unoscene）: 依存のハッシュの計算時間 / キャッシュから読んだか
+    double   cacheHashMs = 0;
+    bool     fromCache = false;
 };
+bool g_editorSceneCache = false;   // エディタだけが有効にする（SceneSerializer::SetEditorSceneCacheEnabled）
 thread_local LoadTimings* g_loadTimings = nullptr;   // Load の間だけ非 null（Play 復元など他経路では計らない）
 double LoadMsSince(LoadClock::time_point t0)
 {
@@ -2829,9 +2835,38 @@ static bool ApplySceneJson(Scene& scene, json& root, const std::string& assetsDi
     return ApplySceneCore(scene, root, assetsDir, has, n, with);
 }
 
-static bool ApplySceneCore(Scene& scene, json& root, const std::string& assetsDir,
-                           bool hasEntities, size_t entityCount, const EntityWith& with)
+// エンティティの復元を「時間予算つきの塊」に分けて進めるための作業状態（ApplySceneCore の中身をそのまま段階化したもの）。
+//   Begin: シーン単位の設定を復元（エンティティ以外）。Step: 生成 → （全部終わったら）親子・guid・サイクル・参照の仕上げ。
+//   一括の ApplySceneCore は Begin → Step(無制限) と同じ結果になる。
+struct ApplyJob
 {
+    struct EntMeta
+    {
+        uint64_t guid = 0, parentGuid = 0;
+        bool     hasParent = false, parentIsInt = false;
+        int      parentIdx = 0;
+        bool     present = false;      // object として開けた
+        std::string name;
+    };
+    enum class Phase { Entities, Finish, Done };
+
+    Scene*             scene = nullptr;
+    json*              root = nullptr;
+    std::string        assetsDir;
+    bool               hasEntities = false;
+    size_t             entityCount = 0;
+    EntityWith         with;
+    std::vector<EntMeta>       metas;
+    std::vector<entt::entity>  created;
+    size_t             next = 0;
+    Phase              phase = Phase::Done;
+};
+
+static void ApplyJobBegin(ApplyJob& job)
+{
+    Scene& scene = *job.scene;
+    json& root = *job.root;
+    const bool hasEntities = job.hasEntities;
     // JSON として valid でも「型」が想定と違う値（例: intensity が文字列）は
     // json::type_error を投げる。1 箇所のミスでシーン全体・アプリ全体を巻き込まず、
     // 該当セクション/エンティティだけスキップして警告に倒す。
@@ -2908,27 +2943,38 @@ static bool ApplySceneCore(Scene& scene, json& root, const std::string& assetsDi
     if (!hasEntities)
     {
         Logger::Warn("シーン JSON に entities 配列がありません");
-        return true;
+        job.phase = ApplyJob::Phase::Done;
+        return;
     }
 
     // 親子・guid の復元に要る値は、生成と同じ 1 回の走査で拾っておく（以降のパスは Archive を再度開かない）。
-    struct EntMeta
-    {
-        uint64_t guid = 0, parentGuid = 0;
-        bool     hasParent = false, parentIsInt = false;
-        int      parentIdx = 0;
-        bool     present = false;      // object として開けた
-        std::string name;
-    };
-    std::vector<EntMeta> metas(entityCount);
+    job.metas.assign(job.entityCount, ApplyJob::EntMeta{});
+    job.created.clear();
+    job.created.reserve(job.entityCount);
+    job.next = 0;
+    job.phase = ApplyJob::Phase::Entities;
+}
 
+// 1 回分（budgetMs < 0 なら無制限）。全部終わったら true。最低でも 1 体は進める。
+static bool ApplyJobStep(ApplyJob& job, double budgetMs)
+{
+    using EntMeta = ApplyJob::EntMeta;
+    Scene& scene = *job.scene;
+    const std::string& assetsDir = job.assetsDir;
+    const EntityWith& with = job.with;
+    const size_t entityCount = job.entityCount;
+    auto& metas = job.metas;
+    auto& created = job.created;
+    const auto tStep = LoadClock::now();
+
+    if (job.phase == ApplyJob::Phase::Entities)
+    {
     // 1パス目: 生成（配列インデックス → entity の対応を保持）
     const auto tEntities = LoadClock::now();
-    std::vector<entt::entity> created;
-    created.reserve(entityCount);
-    scene.BeginBulkSpawn();   // Spawn の 1 体ごとのログは出さず、最後に「N 体配置」の 1 行へ
-    for (size_t ei = 0; ei < entityCount; ++ei)
+    scene.BeginBulkSpawn();   // Spawn の 1 体ごとのログは出さず、最後に「N 体配置」の 1 行へ（段階ロードでは塊ごと）
+    while (job.next < entityCount)
     {
+        const size_t ei = job.next++;
         entt::entity e = entt::null;
         entt::entity wantId = entt::null;
         try
@@ -2970,6 +3016,7 @@ static bool ApplySceneCore(Scene& scene, json& root, const std::string& assetsDi
         }
         if (wantId != entt::null && e != wantId) g_preserveIds->idsPreserved = false;
         created.push_back(e);
+        if (budgetMs >= 0.0 && LoadMsSince(tStep) >= budgetMs) break;   // 予算切れ（次の呼び出しで続き）
     }
     scene.EndBulkSpawn();
     if (g_loadTimings)
@@ -2977,6 +3024,12 @@ static bool ApplySceneCore(Scene& scene, json& root, const std::string& assetsDi
         g_loadTimings->entitiesMs += LoadMsSince(tEntities);
         g_loadTimings->entities = created.size();
     }
+    if (job.next < entityCount) return false;
+    job.phase = ApplyJob::Phase::Finish;
+    if (budgetMs >= 0.0 && LoadMsSince(tStep) >= budgetMs) return false;   // 仕上げは次の呼び出しへ
+    }
+
+    if (job.phase == ApplyJob::Phase::Done) return true;
 
     // 2パス目: 親子関係の復元
     const auto tParents = LoadClock::now();
@@ -3080,6 +3133,18 @@ static bool ApplySceneCore(Scene& scene, json& root, const std::string& assetsDi
     PromoteEntityRefsToGuid(reg);
 
     if (g_loadTimings) g_loadTimings->parentMs += LoadMsSince(tParents);
+    job.phase = ApplyJob::Phase::Done;
+    return true;
+}
+
+static bool ApplySceneCore(Scene& scene, json& root, const std::string& assetsDir,
+                           bool hasEntities, size_t entityCount, const EntityWith& with)
+{
+    ApplyJob job;
+    job.scene = &scene; job.root = &root; job.assetsDir = assetsDir;
+    job.hasEntities = hasEntities; job.entityCount = entityCount; job.with = with;
+    ApplyJobBegin(job);
+    while (!ApplyJobStep(job, -1.0)) {}
     return true;
 }
 
@@ -3438,12 +3503,26 @@ static void LoadNavMeshSidecar(Scene& scene, const std::string& scenePath)
 }
 
 // JSON テキスト → シーン（Load / LoadFromString 共通）。fromFile は失敗時のメッセージの出し分けだけに使う。
-static bool LoadSceneText(Scene& scene, const std::string& text, const std::string& assetsDir,
-                          bool fromFile, size_t* outEntityCount, const std::string* scenePath = nullptr)
+// 配布ゲーム（pak）の先回り読み（resource/AssetPrefetch）の後始末。読み込みが終わったら（例外でも）必ず止める。
+struct PrefetchGuard
 {
-    json root;
+    bool on = false;
+    void Stop() { if (on) { prefetch::EndScene(); on = false; } }
+    ~PrefetchGuard() { Stop(); }
+};
+
+// テキスト（または、クック済みの木）→ 統合済みの root（まだ Scene には触らない）。LoadSceneText と段階ロード（BeginLoad）の共通部。
+static bool PrepareSceneRoot(json& root, bool& hadParts, PrefetchGuard& prefetchGuard,
+                             const std::string& text, const std::string& assetsDir,
+                             bool fromFile, const std::string* scenePath,
+                             json* cooked, bool cookedHadParts,
+                             const std::string* cacheWritePath, const std::string* cacheDepHash)
+{
+    // クック済み（.unoscene / エディタキャッシュ）から来た木は、分割保存の統合まで済んでいる。パースも統合も飛ばす。
+    hadParts = false;
+    if (cooked) { root = std::move(*cooked); hadParts = cookedHadParts; }
     const auto tParse = LoadClock::now();
-    try
+    if (!cooked) try
     {
         root = json::parse(text);
     }
@@ -3459,8 +3538,7 @@ static bool LoadSceneText(Scene& scene, const std::string& text, const std::stri
 
     // 分割保存のシーン（foo.json の "parts"）: セルファイルを全部読んで 1 つの entities へ統合する（パースは並列）。
     // 以降は 1 ファイルのシーンと同じ処理。読めないセルがあれば開かない（黙って欠けたまま保存して消すのを避ける）。
-    bool hadParts = false;
-    if (scenePath && root.is_object() && root.contains("parts"))
+    if (!cooked && scenePath && root.is_object() && root.contains("parts"))
     {
         hadParts = true;
         const std::string partsDir = scenepart::PartsDirFor(*scenePath);
@@ -3495,7 +3573,6 @@ static bool LoadSceneText(Scene& scene, const std::string& text, const std::stri
 
     // 配布ゲーム（pak）だけ: モデルの pak 読み出し・Assimp 解析・テクスチャの解析を、使われる順に裏のスレッドで先回りする
     // （resource/AssetPrefetch。GPU に触る部分はこのスレッドが従来どおり行う）。読み込みが終わったら（例外でも）必ず止める。
-    struct PrefetchGuard { bool on = false; ~PrefetchGuard() { if (on) prefetch::EndScene(); } } prefetchGuard;
     if (fromFile && vfs::InGameMode() && root.is_object() && root.contains("entities") && root["entities"].is_array())
     {
         std::vector<std::string> modelPaths;
@@ -3512,6 +3589,54 @@ static bool LoadSceneText(Scene& scene, const std::string& text, const std::stri
         prefetch::BeginScene(modelPaths);
         prefetchGuard.on = true;
     }
+
+    // エディタのキャッシュ（.dx12/cache/scenes/<依存のハッシュ>.unoscene）: 初めて開くときに、統合済みの木をバイナリへ残す。
+    //   ★ApplySceneJson は root を補完で書き換えるので、書くのはその前。失敗してもロードは続ける（キャッシュは無くてよい）。
+    if (cacheWritePath && cacheDepHash && !cacheWritePath->empty() && root.is_object())
+    {
+        const auto tCache = LoadClock::now();
+        try
+        {
+            cook::CookResult cr = cook::BuildUnoscene(root, hadParts, assetsDir, *cacheDepHash);
+            if (cr.ok)
+            {
+                namespace fs = std::filesystem;
+                std::error_code ec;
+                fs::create_directories(fs::path(*cacheWritePath).parent_path(), ec);
+                const std::string tmp = *cacheWritePath + ".tmp" + std::to_string(GetCurrentProcessId());
+                {
+                    std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+                    o.write(cr.bytes.data(), static_cast<std::streamsize>(cr.bytes.size()));
+                    if (!o.good()) { o.close(); fs::remove(tmp, ec); }
+                    else o.close();
+                }
+                if (fs::exists(tmp, ec))
+                {
+                    fs::rename(tmp, *cacheWritePath, ec);
+                    if (ec) fs::remove(tmp, ec);
+                }
+            }
+        }
+        catch (const std::exception& e)
+        {
+            Logger::Warn("シーンのキャッシュを書けませんでした（続行します）: {}", e.what());
+        }
+        Logger::Info("シーンのキャッシュを書きました: {:.1f} ms", LoadMsSince(tCache));
+    }
+    return true;
+}
+
+static bool LoadSceneText(Scene& scene, const std::string& text, const std::string& assetsDir,
+                          bool fromFile, size_t* outEntityCount, const std::string* scenePath = nullptr,
+                          json* cooked = nullptr, bool cookedHadParts = false,
+                          const std::string* cacheWritePath = nullptr, const std::string* cacheDepHash = nullptr)
+{
+    json root;
+    bool hadParts = false;
+    PrefetchGuard prefetchGuard;
+    if (!PrepareSceneRoot(root, hadParts, prefetchGuard, text, assetsDir, fromFile, scenePath, cooked, cookedHadParts,
+                          cacheWritePath, cacheDepHash))
+        return false;
 
     bool ok = false;
     try
@@ -3534,10 +3659,33 @@ static bool LoadSceneText(Scene& scene, const std::string& text, const std::stri
     return ok;
 }
 
-bool SceneSerializer::Load(Scene& scene, const std::string& filePath,
-                           const std::string& assetsDir)
+// 段階ロードの作業状態（ヘッダの LoadJob）。Load もこれを通る。
+class SceneSerializer::LoadJob
 {
+public:
+    Scene*      scene = nullptr;
+    std::string filePath, assetsDir;
     LoadTimings tm;
+    json        root;
+    bool        hadParts = false;
+    PrefetchGuard prefetch;
+    ApplyJob    apply;
+    bool        failed = false;     // BeginLoad で失敗
+    bool        started = false;    // 初回の LoadIncremental（Clear + 設定）まで済んだ
+    bool        finished = false;
+    bool        ok = false;
+    size_t      entityCount = 0;
+    double      totalMs = 0;
+};
+
+void SceneSerializer::LoadJobDeleter::operator()(LoadJob* p) const { delete p; }
+
+SceneSerializer::LoadJobPtr SceneSerializer::BeginLoad(Scene& scene, const std::string& filePath,
+                                                       const std::string& assetsDir)
+{
+    LoadJobPtr job(new LoadJob());
+    job->scene = &scene; job->filePath = filePath; job->assetsDir = assetsDir;
+    LoadTimings& tm = job->tm;
     const auto tTotal = LoadClock::now();
     loadprof::ScopedTrackedTimer sceneLoadTimer(loadprof::Slot::SceneLoad);   // シーン切替の計測中だけ数える
     g_lastLoadError.clear();
@@ -3550,7 +3698,8 @@ bool SceneSerializer::Load(Scene& scene, const std::string& filePath,
     {
         Logger::Error("分割保存のセルファイルは直接開けません。本体のシーン（{}.json）を開いてください: {}",
                       std::filesystem::path(filePath).parent_path().stem().string(), filePath);
-        return false;
+        job->failed = true;
+        return job;
     }
 
     // VFS 経由で読む（ゲームモード: pak 復号。エディタ: ディスク）。
@@ -3570,7 +3719,8 @@ bool SceneSerializer::Load(Scene& scene, const std::string& filePath,
             {
                 Logger::Error("シーンファイルを開けません: {}", filePath);
                 g_lastLoadError = "シーンファイルを開けません（ファイルが無いか、他のプログラムが使用中です）";
-                return false;
+                job->failed = true;
+                return job;
             }
             ifs.seekg(0, std::ios::end);
             const std::streamoff sz = ifs.tellg();
@@ -3584,17 +3734,123 @@ bool SceneSerializer::Load(Scene& scene, const std::string& filePath,
     }
     tm.readMs = LoadMsSince(tRead);
 
-    size_t entityCount = 0;
     bool ok = false;
     {
         LoadTimingsScope scope(&tm);
         instgroup::ScopedLoadScene instLoadScene(filePath);   // インスタンス群のサイドカーを読む先
-        ok = LoadSceneText(scene, text, assetsDir, /*fromFile=*/true, &entityCount, &filePath);
+
+        // クック済み（.unoscene: 論理パスは scenes/x.json のまま。先頭の magic で判別）、またはエディタのキャッシュ
+        json cookedRoot;
+        bool useCooked = false, cookedParts = false;
+        std::string cachePath, depHash;
+        if (cook::IsUnoscene(text))
+        {
+            const auto tDec = LoadClock::now();
+            std::string err;
+            if (!cook::DecodeUnoscene(text.data(), text.size(), cookedRoot, cookedParts, err))
+            {
+                Logger::Error("クック済みシーンを読めません（{}）: {}", filePath, err);
+                g_lastLoadError = err;
+                job->failed = true;
+                return job;
+            }
+            tm.parseMs += LoadMsSince(tDec);
+            useCooked = true;
+        }
+        else if (g_editorSceneCache && !vfs::InGameMode() && !assetsDir.empty())
+        {
+            std::error_code ec;
+            if (std::filesystem::is_directory(assetsDir, ec))
+            {
+                const auto tHash = LoadClock::now();
+                depHash = cook::ComputeSceneDependencyHash(filePath, text, assetsDir);
+                cachePath = cook::EditorCachePath(assetsDir, depHash);
+                tm.cacheHashMs = LoadMsSince(tHash);
+                std::string cbytes;
+                std::ifstream cf(cachePath, std::ios::binary);
+                if (cf)
+                {
+                    cf.seekg(0, std::ios::end);
+                    const std::streamoff csz = cf.tellg();
+                    cf.seekg(0, std::ios::beg);
+                    cbytes.resize(csz > 0 ? static_cast<size_t>(csz) : 0);
+                    if (csz > 0) cf.read(cbytes.data(), csz);
+                    const auto tDec = LoadClock::now();
+                    std::string err;
+                    if (cook::DecodeUnoscene(cbytes.data(), cbytes.size(), cookedRoot, cookedParts, err, nullptr, depHash))
+                    {
+                        tm.parseMs += LoadMsSince(tDec);
+                        useCooked = true;
+                        tm.fromCache = true;
+                    }
+                    else
+                    {
+                        Logger::Warn("シーンのキャッシュを読めませんでした。作り直します: {}", err);
+                        cookedRoot = json();
+                    }
+                }
+            }
+        }
+        if (useCooked)
+            ok = PrepareSceneRoot(job->root, job->hadParts, job->prefetch, text, assetsDir, /*fromFile=*/true, &filePath,
+                                  &cookedRoot, cookedParts, nullptr, nullptr);
+        else
+            ok = PrepareSceneRoot(job->root, job->hadParts, job->prefetch, text, assetsDir, /*fromFile=*/true, &filePath,
+                                  nullptr, false, cachePath.empty() ? nullptr : &cachePath,
+                                  cachePath.empty() ? nullptr : &depHash);
+        if (ok)
+        {
+            // v2 → 内部形への展開（Scene には触らない。旧 ApplySceneJson の先頭と同じ位置づけ）
+            try
+            {
+                const auto tInflate = LoadClock::now();
+                scenefmt::InflateScene(job->root);
+                tm.inflateMs += LoadMsSince(tInflate);
+                tm.version = scenefmt::IsV2(job->root) ? job->root.value("version", 2) : 1;
+            }
+            catch (const json::exception& e)
+            {
+                Logger::Error("シーン読み込みを中断しました（JSON の値が不正）: {}", e.what());
+                g_lastLoadError = std::string("シーンの値が不正です: ") + e.what();
+                ok = false;
+            }
+        }
     }
-    if (ok)
+    if (!ok)
     {
-        LoadNavMeshSidecar(scene, filePath);
-        const double loadTotalMs = LoadMsSince(tTotal);   // 検証フックの時間を含めない
+        job->failed = true;
+        job->prefetch.Stop();
+        return job;
+    }
+
+    // エンティティ列の入口（段階 4 の作業状態）。配列は途中で変わらない（settings 復元は root の他のキーだけを見る）
+    {
+        json& root = job->root;
+        const bool has = root.is_object() && root.contains("entities") && root["entities"].is_array();
+        job->entityCount = has ? root["entities"].size() : 0;
+        ApplyJob& a = job->apply;
+        a.scene = &scene; a.root = &root; a.assetsDir = assetsDir;
+        a.hasEntities = has; a.entityCount = job->entityCount;
+        json* rp = &root;
+        a.with = [rp](size_t i, const std::function<void(Archive&)>& fn) -> bool
+        {
+            const json& ej = (*rp)["entities"][i];
+            if (!ej.is_object()) return false;   // 値が object でない要素は従来どおり「スキップ（e=null）」
+            JsonArchive ar(ej);
+            fn(ar);
+            return true;
+        };
+    }
+    job->totalMs += LoadMsSince(tTotal);
+    return job;
+}
+
+// 読み込み完了後の仕上げ（NavMesh のサイドカー・検証フック・ログ）。
+static void FinishLoadPost(Scene& scene, const std::string& filePath, const std::string& assetsDir,
+                           const LoadTimings& tm, size_t entityCount, double loadTotalMs)
+{
+    {
+        LoadNavMeshSidecar(scene, filePath);   // loadTotalMs は検証フックの時間を含めない
 
         // ★検証用の隠しフック（通常は何も起きない）。環境変数 DX12E_SCENE_FORMAT_CHECK_DIR があるとき、
         //   読み込み直後のシーンから <stem>.v1full.json（SaveToString = v1 完全形。F1 等価性の基準）と
@@ -3614,7 +3870,7 @@ bool SceneSerializer::Load(Scene& scene, const std::string& filePath,
                     o.write(body.data(), static_cast<std::streamsize>(body.size()));
                 };
                 const auto t1 = LoadClock::now();
-                const std::string v1full = SaveToString(scene, assetsDir);
+                const std::string v1full = SceneSerializer::SaveToString(scene, assetsDir);
                 const double v1fullMs = LoadMsSince(t1);
                 writeBin(stem + ".v1full.json", v1full);
                 // 旧 Save 相当（BuildSceneJson + dump(2)）の時間と大きさ。
@@ -3623,7 +3879,7 @@ bool SceneSerializer::Load(Scene& scene, const std::string& filePath,
                 const double v1prettyMs = LoadMsSince(t2);
                 // 新 Save 相当（BuildSceneJson + v2 変換 + 整形）。
                 const auto t3 = LoadClock::now();
-                const std::string v2 = SaveToStringV2(scene, assetsDir);
+                const std::string v2 = SceneSerializer::SaveToStringV2(scene, assetsDir);
                 const double v2Ms = LoadMsSince(t3);
                 writeBin(stem + ".v2.json", v2);
                 writeBin(stem + ".v1save.json", v1pretty);   // 旧 Save が書いていたもの（F4: v1 と v2 の読み込み時間の比較用）
@@ -3655,12 +3911,81 @@ bool SceneSerializer::Load(Scene& scene, const std::string& filePath,
         Logger::Info("Scene loaded ({} entities, format v{}): {} | read {:.0f} ms, parse {:.0f}, inflate {:.0f}, entities {:.0f} (models {:.0f}), parents {:.0f}, total {:.0f} ms",
                      entityCount, tm.version, filePath, tm.readMs, tm.parseMs, tm.inflateMs,
                      tm.entitiesMs, tm.modelMs, tm.parentMs, loadTotalMs);
+        if (tm.cacheHashMs > 0 || tm.fromCache)
+            Logger::Info("Scene cache: {} (dependency hash {:.1f} ms)", tm.fromCache ? "hit" : "miss", tm.cacheHashMs);
         if (tm.partFiles > 0)
             Logger::Info("Scene parts: {} files (cell {:.0f} m) | read {:.0f} ms, parse {:.0f} ms ({} threads), merge {:.0f} ms",
                          tm.partFiles, static_cast<double>(scene.GetPartitionCellSize()), tm.partReadMs, tm.partParseMs,
                          tm.partThreads, tm.partMergeMs);
     }
-    return ok;
+}
+
+SceneSerializer::LoadProgress SceneSerializer::LoadIncremental(LoadJob& job, double budgetMs)
+{
+    LoadProgress pr;
+    const auto t0 = LoadClock::now();
+    if (!job.finished)
+    {
+        if (job.failed)
+        {
+            job.finished = true;
+            job.ok = false;
+        }
+        else
+        {
+            loadprof::ScopedTrackedTimer sceneLoadTimer(loadprof::Slot::SceneLoad);
+            LoadTimingsScope scope(&job.tm);
+            instgroup::ScopedLoadScene instLoadScene(job.filePath);   // インスタンス群のサイドカーを読む先
+            try
+            {
+                Scene& scene = *job.scene;
+                if (!job.started)
+                {
+                    job.started = true;
+                    scene.Clear();
+                    ApplyJobBegin(job.apply);   // シーン単位の設定
+                }
+                if (ApplyJobStep(job.apply, budgetMs))
+                {
+                    // parts があるのに partition の設定が無い手書きのシーン: 既定のセルの大きさで分割保存を続ける
+                    if (job.hadParts && scene.GetPartitionCellSize() <= 0.0f)
+                        scene.SetPartitionCellSize(static_cast<float>(scenepart::kDefaultCellSize));
+                    job.ok = true;
+                    job.finished = true;
+                }
+            }
+            catch (const json::exception& e)
+            {
+                // ApplyJob 内でセクション/エンティティ単位に捕捉しているが、最後の保険
+                Logger::Error("シーン読み込みを中断しました（JSON の値が不正）: {}", e.what());
+                g_lastLoadError = std::string("シーンの値が不正です: ") + e.what();
+                job.ok = false;
+                job.finished = true;
+            }
+        }
+        job.totalMs += LoadMsSince(t0);
+        if (job.finished)
+        {
+            job.prefetch.Stop();
+            if (job.ok) FinishLoadPost(*job.scene, job.filePath, job.assetsDir, job.tm, job.entityCount, job.totalMs);
+        }
+    }
+    pr.done = job.finished;
+    pr.ok = job.finished && job.ok;
+    pr.entitiesDone = job.apply.created.size();
+    pr.entitiesTotal = job.entityCount;
+    pr.spentMs = LoadMsSince(t0);
+    pr.totalMs = job.totalMs;
+    return pr;
+}
+
+bool SceneSerializer::Load(Scene& scene, const std::string& filePath,
+                           const std::string& assetsDir)
+{
+    LoadJobPtr job = BeginLoad(scene, filePath, assetsDir);
+    LoadProgress p;
+    do { p = LoadIncremental(*job, -1.0); } while (!p.done);
+    return p.ok;
 }
 
 std::string SceneSerializer::SaveToString(const Scene& scene, const std::string& assetsDir, bool writeEntityIds)
@@ -3678,6 +4003,8 @@ std::string SceneSerializer::SnapshotScene(const Scene& scene, const std::string
     ar.PutTree("settings", settings);
     return ar.Finish();
 }
+
+void SceneSerializer::SetEditorSceneCacheEnabled(bool on) { g_editorSceneCache = on; }
 
 bool SceneSerializer::IsBinarySnapshot(const std::string& s)
 {
@@ -4845,7 +5172,7 @@ entt::entity SceneSerializer::InstantiateSubtree(Scene& scene, const std::string
     }
 
     json root;
-    try { root = json::parse(jsonStr); }
+    try { root = datadoc::Parse(jsonStr); }
     catch (const json::parse_error& e)
     {
         Logger::Error("JSON の解析に失敗しました（サブツリー）: {}", e.what());
@@ -4953,7 +5280,7 @@ bool ReadPrefabJson(const std::string& absPath, json& out)
         const std::string s = ss.str();
         b.assign(s.begin(), s.end());
     }
-    out = json::parse(b.begin(), b.end(), nullptr, /*allow_exceptions=*/false);
+    out = datadoc::ParseT<json>(b.begin(), b.end(), /*allow_exceptions=*/false);
     return !out.is_discarded() && out.is_object() && out.contains("entities")
         && out["entities"].is_array();
 }

@@ -1,4 +1,5 @@
 #include "resource/MaterialAssetIO.h"
+#include "core/DataDoc.h"
 
 #include <nlohmann/json.hpp>
 
@@ -70,7 +71,7 @@ bool ParseMaterialAsset(const std::vector<uint8_t>& jsonBytes, MaterialAssetData
     json j;
     try
     {
-        j = json::parse(jsonBytes.begin(), jsonBytes.end());
+        j = datadoc::Parse(jsonBytes.begin(), jsonBytes.end());
     }
     catch (const json::exception&)
     {

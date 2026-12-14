@@ -1,4 +1,5 @@
 #include "sequencer/SeqSerialize.h"
+#include "core/DataDoc.h"
 
 #include <algorithm>
 #include <charconv>
@@ -771,7 +772,7 @@ void ParseInto(const OJson& root, Sequence& out, std::vector<std::string>& warni
 ParseResult ParseSequence(std::string_view text, Sequence& out)
 {
     ParseResult r;
-    OJson root = OJson::parse(text.begin(), text.end(), nullptr, false);
+    OJson root = dx12e::datadoc::ParseT<OJson>(text.begin(), text.end(), false);
     if (root.is_discarded())
     {
         r.error = "JSON として読めない";

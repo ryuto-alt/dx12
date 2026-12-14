@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 #include <entt/entt.hpp>
@@ -23,6 +24,40 @@ public:
                      const std::string& assetsDir);
     static bool Load(Scene& scene, const std::string& filePath,
                      const std::string& assetsDir);
+    // ── 段階ロード（docs/SCENE_LOAD_UNOPAK_DESIGN.md §4.3 S4）──
+    // Load と同じ結果（シーン・タイミング・ログ・失敗時の LastLoadError）を、エンティティの生成を時間予算つきの塊に
+    // 分けて得る。Load 自体は BeginLoad → LoadIncremental(無制限) の薄い包み。
+    //
+    //   auto job = SceneSerializer::BeginLoad(scene, path, assetsDir);   // 重い準備（下記）。Scene には触らない
+    //   SceneSerializer::LoadProgress p;
+    //   do { p = SceneSerializer::LoadIncremental(*job, 4.0); /* 1 回 4 ms 目安 */ } while (!p.done);
+    //   if (!p.ok) ... SceneSerializer::LastLoadError() ...
+    //
+    // BeginLoad（同じスレッドで）: 復旧・読み出し・（.unoscene / エディタのキャッシュの復号）・JSON のパース・分割保存（.parts）の統合・
+    //   v2 の展開・pak の先回り読みの開始まで。ここで失敗したら job は「終了済み・失敗」で返る（LoadIncremental が ok=false, done=true を返す）。
+    //   Scene は変更しない（旧シーンはそのまま）。
+    // LoadIncremental（BeginLoad と同じスレッド・同じ Scene で、1 つの job を最後まで呼ぶ）:
+    //   初回に scene.Clear() とシーン単位の設定の復元、続けてエンティティを 1 体ずつ生成（モデル読み込み・prefab 展開・.inst の群を含む）。
+    //   budgetMs（ミリ秒）を超えたら次の 1 体を始めずに戻る（最低 1 体は進める。budgetMs < 0 は無制限）。1 体の生成は途中で分けない。
+    //   全部の生成が終わったら、親子（parentGuid 優先 → index）・guid 索引・サイクル切り離し・Trigger 参照の guid 昇格を行う
+    //   （この仕上げは 1 回の呼び出しで一括。予算を超えていれば次の呼び出しになる）。最後に NavMesh のサイドカーとログ。
+    //   job を途中で捨てたら Scene は「途中まで作られた状態」のまま（呼び出し側が Clear するか別シーンを読むこと）。
+    //   ★生成の途中で Scene を触らない（エンティティの追加・削除・Undo）こと。created の対応表が崩れる。
+    class LoadJob;
+    struct LoadJobDeleter { void operator()(LoadJob* p) const; };
+    using LoadJobPtr = std::unique_ptr<LoadJob, LoadJobDeleter>;
+    struct LoadProgress
+    {
+        bool   done = false;          // true なら以降の呼び出しは不要
+        bool   ok = false;            // done のとき: Load の戻り値と同じ
+        size_t entitiesDone = 0;      // 生成済み（スキップされたものも数える）
+        size_t entitiesTotal = 0;
+        double spentMs = 0;           // この呼び出しで使った時間
+        double totalMs = 0;           // BeginLoad からの累計（呼び出しの間の待ちは含めない）
+    };
+    static LoadJobPtr BeginLoad(Scene& scene, const std::string& filePath, const std::string& assetsDir);
+    static LoadProgress LoadIncremental(LoadJob& job, double budgetMs);
+
     // 既存エンティティの Transform / Material を JSON から上書き（エンティティは作らない）
     static bool ApplyOverrides(Scene& scene, const std::string& filePath,
                                const std::string& assetsDir);
@@ -44,6 +79,11 @@ public:
     static bool IsBinarySnapshot(const std::string& s);
     // スナップショットを JSON のシーン文字列へ戻す（退避ファイルなど「人が読む / 従来形式で書く」用）。JSON ならそのまま返す。
     static std::string SnapshotAsJson(const std::string& s);
+
+    // エディタのシーンキャッシュ（<プロジェクト>/.dx12/cache/scenes/<依存のハッシュ>.unoscene。§6.2）。
+    // 既定は OFF（単体テスト・ツールがプロジェクトのフォルダへ書かないため）。エディタ（配布ゲームではない）が起動時に ON にする。
+    // ON のとき Load は、ハッシュが合うキャッシュがあれば JSON のパース・分割保存の統合を飛ばして読み、無ければ作る。
+    static void SetEditorSceneCacheEnabled(bool on);
 
     // 復元のオプション（W05-11）。preserveEntityIds=true なら "_eid" を持つエンティティを同じ id（版つき）で作り直す
     // （Undo の履歴が entt の id を握っているため）。作れなかったものがあれば idsPreserved=false（出力）。

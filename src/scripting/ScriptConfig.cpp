@@ -1,4 +1,5 @@
 #include "scripting/ScriptConfig.h"
+#include "core/DataDoc.h"
 
 #include "core/AssetRelPath.h"
 
@@ -12,7 +13,7 @@ bool ParseScriptingConfig(const std::string& jsonText, ScriptingConfig& out, std
     out = ScriptingConfig{};
     err.clear();
 
-    const nlohmann::json root = nlohmann::json::parse(jsonText, nullptr, /*allow_exceptions*/ false);
+    const nlohmann::json root = dx12e::datadoc::Parse(jsonText, /*allow_exceptions*/ false);
     if (root.is_discarded() || !root.is_object())
     {
         err = "scripting.json が JSON のオブジェクトとして読めない";

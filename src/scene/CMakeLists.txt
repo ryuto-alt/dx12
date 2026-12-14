@@ -4,6 +4,8 @@ add_library(Scene STATIC
     SceneSerializer.cpp
     JsonArchive.cpp
     BinaryArchive.cpp
+    Cook.cpp
+    CookModel.cpp
     SceneFormatV2.cpp
     ScenePartition.cpp
     InstanceGroupIO.cpp

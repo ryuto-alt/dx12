@@ -1,4 +1,5 @@
 #include "renderer/vfx/VfxAsset.h"
+#include "core/DataDoc.h"
 
 #include <algorithm>
 #include <cmath>
@@ -636,7 +637,7 @@ const std::vector<std::string>& UpdateModuleNames()
 ParseResult ParseUvfx(const std::string& text)
 {
     ParseResult res;
-    json j = json::parse(text, nullptr, /*allow_exceptions=*/false);
+    json j = datadoc::Parse(text, /*allow_exceptions=*/false);
     if (j.is_discarded()) { res.error = "JSON として読めない"; return res; }
     if (!j.is_object()) { res.error = "ルートはオブジェクト"; return res; }
     if (!j.contains("uvfx") || !j["uvfx"].is_number_integer() || j["uvfx"].get<int>() != 1)

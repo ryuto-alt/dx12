@@ -90,6 +90,7 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
     // 再帰削除を断ったら必ずログに残す（2026-10-02 の C ドライブ再帰削除の再発防止。src/core/SafeRemove.h）
     saferm::SetRefusalHook([](const std::string& msg) { Logger::Error("{}", msg); });
     m_isGameMode = gameMode;
+    SceneSerializer::SetEditorSceneCacheEnabled(!gameMode);   // エディタだけ: シーンを開くときの .unoscene キャッシュ（§6.2）
     m_showLauncher = !gameMode;  // ゲームモードではランチャーを表示しない
     // エディタで、前回表示した版と違う＝更新された/初回 のときだけ「更新内容」を出す。
     // ★自動化（--background / --headless / --virtual-input）では出さない: モーダルがエンジンの操作を塞ぐうえ、

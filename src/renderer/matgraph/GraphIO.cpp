@@ -1,4 +1,5 @@
 #include "renderer/matgraph/GraphIO.h"
+#include "core/DataDoc.h"
 #include "core/AtomicFile.h"   // 原子的な保存（標準ライブラリ + Win32 だけ。MatGraph は AtomicFile.cpp を自前で持つ）
 
 #include <charconv>
@@ -217,7 +218,7 @@ bool LoadDxmg(const std::string& text, MaterialGraph& out, std::string* error)
         if (error) *error = msg;
         return false;
     };
-    const Json j = Json::parse(text, nullptr, false);
+    const Json j = dx12e::datadoc::ParseT<Json>(text.begin(), text.end(), false);
     if (j.is_discarded() || !j.is_object()) return fail("JSON として読めません");
     if (!j.contains("version") || !j["version"].is_number_integer()) return fail("version がありません");
     const int version = j["version"].get<int>();

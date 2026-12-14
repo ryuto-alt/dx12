@@ -1,4 +1,5 @@
 #include "network/NetworkConfig.h"
+#include "core/DataDoc.h"
 #include "core/Logger.h"
 #include "core/AtomicFileJson.h"
 #include "core/vfs/Vfs.h"
@@ -13,7 +14,7 @@ using json = nlohmann::json;
 bool NetworkConfig::LoadFromString(const std::string& jsonStr)
 {
     json j;
-    try { j = json::parse(jsonStr); }
+    try { j = datadoc::Parse(jsonStr); }
     catch (const std::exception& e)
     {
         Logger::Warn("NetworkConfig の解析に失敗しました: {}", e.what());

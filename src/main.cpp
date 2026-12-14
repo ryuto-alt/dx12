@@ -1,4 +1,5 @@
 #include "core/Application.h"
+#include "core/DataDoc.h"   // クック済み（UNOB）の splash.json
 #include "core/CrashHandler.h"
 #include "core/PathResolver.h"
 #include "core/Updater.h"
@@ -959,7 +960,16 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                 // ゲームの設定（任意）: assets/splash.json の title / version / accent（"#RRGGBB"。読みにくい色は既定に戻す）
                 const std::vector<uint8_t> sj = dx12e::vfs::ReadAsset("splash.json");
                 if (!sj.empty())
-                    dx12e::splash::ApplyGameSplashJson(std::string_view(reinterpret_cast<const char*>(sj.data()), sj.size()), scfg);
+                {
+                    // クック済み（UNOB）なら JSON テキストへ戻す（ApplyGameSplashJson は平たい JSON の走査器）
+                    std::string sjText(reinterpret_cast<const char*>(sj.data()), sj.size());
+                    if (dx12e::datadoc::IsUnob(sjText))
+                    {
+                        nlohmann::json sjDoc;
+                        if (dx12e::datadoc::DecodeUnob(sjText.data(), sjText.size(), sjDoc)) sjText = sjDoc.dump(); else sjText.clear();
+                    }
+                    dx12e::splash::ApplyGameSplashJson(sjText, scfg);
+                }
                 // 実ブート経路の自動検査（窓を人の画面に出さない）: DX12E_SPLASH_NOSHOW=1 → 起動画面もゲームの窓も表示しない。
                 //   Application が GameBoot のログ（起動画面の 1 枚目 / Finish / 窓の表示要求 / 最初のゲームフレーム）を残す。
                 {

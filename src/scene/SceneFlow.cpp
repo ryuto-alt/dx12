@@ -1,4 +1,5 @@
 #include "scene/SceneFlow.h"
+#include "core/DataDoc.h"
 #include "core/Logger.h"
 #include "core/AtomicFileJson.h"
 #include "core/vfs/Vfs.h"
@@ -14,7 +15,7 @@ using json = nlohmann::json;
 bool SceneFlow::LoadFromString(const std::string& jsonStr)
 {
     json j;
-    try { j = json::parse(jsonStr); }
+    try { j = datadoc::Parse(jsonStr); }
     catch (const std::exception& e)
     {
         Logger::Warn("SceneFlow の解析に失敗しました: {}", e.what());

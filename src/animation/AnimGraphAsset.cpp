@@ -1,4 +1,5 @@
 #include "animation/AnimGraphAsset.h"
+#include "core/DataDoc.h"
 
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -213,7 +214,7 @@ bool ParseAnimGraphAsset(const std::vector<uint8_t>& jsonBytes, AnimGraphAsset& 
     json j;
     try
     {
-        j = json::parse(jsonBytes.begin(), jsonBytes.end(), nullptr, true, true);  // 末尾コメント許可
+        j = datadoc::Parse(jsonBytes.begin(), jsonBytes.end(), true, true);  // 末尾コメント許可
     }
     catch (const std::exception& e)
     {
