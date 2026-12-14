@@ -42,6 +42,7 @@
 #include "renderer/DecalSystem.h"            // DecalGPU を値で持つので同上
 #include "renderer/LightCookieSystem.h"     // スポットのクッキー / IES（unique_ptr のデストラクタに完全型が要る）
 #include "core/ApplicationGpuInstance.h"     // GPU 駆動のインスタンス群の状態（GpuInstState を値で持つので完全型が要る）
+#include "core/loading/SceneLoadPipeline.h"  // シーン読み込みの状態機械 S0〜S6（値メンバで持つので完全型が要る）
 
 // Forward declarations for graphics module
 namespace dx12e
@@ -433,6 +434,8 @@ private:
     void RenderPostChain(const PostChainInputs& in, ID3D12Resource*& outBackBuffer,
                          D3D12_CPU_DESCRIPTOR_HANDLE& outRtv);
     void RenderViewportOverlays(RenderFrameContext& frame);
+    // シーン読み込み中（S1〜S5）の覆いの 1 フレーム: シーンは描かずバックバッファを黒で塗り、ImGui（既存のローディング UI）だけ重ねる。
+    void RenderCoverFrame(RenderFrameContext& frame);
     void RenderImGuiFrame(RenderFrameContext& frame);
     void SubmitFrame(RenderFrameContext& frame);
 
@@ -1164,19 +1167,35 @@ private:
     std::string m_thumbAutoRoot;
     void RenderLoadingOverlay();      // ローディングオーバーレイ描画
 
-    // ---- 段階的シーンロード（重いシーンでウィンドウが固まらないようにする）----
-    // シーンが参照するテクスチャ/モデルのロードを複数フレームへ分割し、その間ずっと
-    // ローディング UI を描く。全部キャッシュに載ってから SceneSerializer::Load を
-    // 走らせるので、実体化フェーズは一瞬で終わる。
-    // 軽いシーン（参照アセットが kSceneLoadAsyncThreshold 未満）は従来どおり同期ロード。
-    void BeginSceneLoadJob(const std::string& fullPath, const std::string& rel, bool runtime);
-    void UpdateSceneLoadJob(ID3D12GraphicsCommandList* cmdList);  // 毎フレーム少しずつ進める
-    void RenderSceneLoadingOverlay();  // ロード中のオーバーレイ（進捗バー付き）
+    // ---- シーンの読み込み（設計書 §3 / §4.7。すべての切替の唯一の経路）----
+    // 入口は 3 つだけで、どれも m_loadPipe（SceneLoadPipeline の状態機械 S0〜S6）に要求を出す:
+    //   ・ランタイムの切替（Lua loadScene / nextScene / fadeToScene / sceneTransition、Trigger の LoadScene / FadeToScene、
+    //     シーケンサーのイベント、ネットの Welcome、トランジションの中間点）= EditorContext::pendingGameLoadPath（要求の受け箱。最後の 1 件が残る）
+    //   ・エディタで Play 中の切替（同じ経路。m_engineMode == Playing のとき）
+    //   ・エディタでシーンを開く = EditorContext::pendingLoadPath（未保存の確認の後）
+    // PumpSceneLoad が毎フレーム（フレーム境界。ProcessFrameBoundaryCommands）受け箱を空にして状態機械を進める:
+    //   S0 受付 → S1 旧シーンの破棄 → S2 準備（重いシーンだけ数フレーム: ワーカーのデコード + モデルの先読み）→ S3 登録（テクスチャの Commit）
+    //   → S4 構築（SceneSerializer::Load）→ S5 仕上げ（Lua・物理・IBL/PSO の要求）→ S6 最初のフレームを描く → Present 後に End。
+    // 軽いシーン（参照アセットが kSceneLoadAsyncThreshold 未満）は S1〜S5 を 1 回の呼び出しで通る（従来の同期ロードと同じ）。
+    // S1〜S5 の間（SceneBuilding）は Lua / 物理 / アニメ / AI / ネット / シーケンサーの更新とシーンの描画を止め、覆いの 1 フレームだけを描く。
+    void StartSceneLoad(const loading::LoadRequest& req);          // S0（受理できたら S1 の入口まで）
+    void PumpSceneLoad(ID3D12GraphicsCommandList* cmdList);        // 毎フレーム
+    void SceneLoadDestroyOld(ID3D12GraphicsCommandList* cmdList);  // S1（旧シーンを壊す。従来の順序のまま）
+    bool SceneLoadBuild(ID3D12GraphicsCommandList* cmdList);       // S4〜S5（false = 読み込みに失敗）
+    bool RuntimeBuild(const std::string& fullPath, const std::string& rel, ID3D12GraphicsCommandList* cmdList);
+    bool EditorBuild(const std::string& fullPath, const std::string& rel, ID3D12GraphicsCommandList* cmdList);
+    void SceneLoadReveal();                                        // Present の直後（S6）: 最初のフレームを通知して終わる
+    void CancelSceneLoad(const char* why);                         // 窓を閉じた / Play を止めた: ジョブを捨てる
+    bool SceneBuilding() const { return m_loadPipe.IsBuilding(); }
+    void RenderSceneLoadingOverlay();  // ロード中のオーバーレイ（進捗バー付き。ImGui の既存のものが可視のフォールバック）
     // 参照アセット1件をキャッシュへ載せる（先読み / 段階ロードの両方から使う）
     void WarmSceneAssetRef(const SceneAssetRef& ref, ID3D12GraphicsCommandList* cmdList);
-    void FinishSceneLoad(const std::string& fullPath, const std::string& rel, bool runtime,
-                         ID3D12GraphicsCommandList* cmdList);  // 実体化（同期/非同期の共通後段）
     bool IsSceneLoadJobActive() const { return m_sceneLoadJob != nullptr; }
+public:
+    // 表示側（LoadingOverlay 等）が ILoadListener を登録する口（BeginLoading / EndLoading / 段の変化 / 最初のフレームの Present）。
+    loading::SceneLoadPipeline& SceneLoadPipelineRef() { return m_loadPipe; }
+private:
+    loading::SceneLoadPipeline m_loadPipe;
     // ---- 非同期シーン先読み（Lua: preloadSceneAsync / scenePreloadProgress）----
     // シーンは切り替えず、参照アセットのキャッシュだけを毎フレーム数 ms ずつ温める。
     // 進み具合を Lua から読めるので、ゲーム側のロード画面が実測で動かせる。
@@ -1336,8 +1355,6 @@ private:
     // カメラエンティティの「親階層込みワールド変換」をグローバル Camera の
     // 位置・yaw・pitch に反映する（親オブジェクトにアタッチしたカメラを追従させる）。
     void ApplyCameraTransformToGlobal(entt::entity camEntity);
-    // Play 中のシーン切替（フレーム境界で安全に実行）
-    void DoRuntimeSceneLoad(const std::string& assetsRelPath, ID3D12GraphicsCommandList* cmdList);
     void DoScenePreload(const std::string& assetsRelPath, ID3D12GraphicsCommandList* cmdList);
 
     std::unique_ptr<Window>         m_window;
@@ -1674,8 +1691,17 @@ private:
         bool                     prepStarted = false;
         size_t                   texTotal = 0, modelsDone = 0, modelsTotal = 0;   // 進捗の分母 / 分子（モデルは同期ロード）
         size_t                   texPending = 0;   // まだ Commit されていないテクスチャ（ResourceManager の待ち件数）
+        // ---- 状態機械（PumpSceneLoad）が使う ----
+        bool                     staged = false;       // 重いシーン: S2/S3 を数フレームに分ける（false = 同じ呼び出しで S4 まで通る）
+        bool                     destroyed = false;    // S1（旧シーンの破棄）を済ませたか
+        bool                     buildScoped = false;  // 計測の「構築区間」（sceneswitch::BuildBegin）を開いているか
+        bool                     buildOk = false;      // S4〜S5 が成功したか（S6 の通知で使う）
     };
-    std::unique_ptr<SceneLoadJob> m_sceneLoadJob;   // null = ロード中でない
+    // ★ロードの要求を受理してから End（最初のフレームの Present）までの間だけ非 null（旧: 重いシーンの段階ロード中だけ）。
+    //   「シーンの読み込みが進行中」の判定（MCP の busy / Play の保留 / トランジションの SetHold）はこの有無を見る。
+    std::unique_ptr<SceneLoadJob> m_sceneLoadJob;
+    // S4 で新シーンを読めたら立つ（S6 で m_currentSceneRel へ確定するまでの間、SaveService の「いまのシーン」の問い合わせにだけ使う）。
+    std::string m_loadingSceneRel;
     // 参照アセットがこれ以上あるシーンは分割ロード＋ローディング UI に切り替える。
     // これ未満なら1フレームで終わるので従来どおり同期ロード（画面の一瞬のチラつきを避ける）。
     static constexpr size_t kSceneLoadAsyncThreshold = 8;

@@ -2,10 +2,10 @@
 // ===========================================================================
 // SceneLoadPipeline — シーン読み込みの状態機械の骨組み（設計書 §3 / §4.7。段 A）
 //
-//   状態は S0〜S6 を前へ進むだけ（後戻りしない。通らない段は飛ばしてよい）。いまの実装では既存の読み込み経路
-//   （BeginSceneLoadJob → UpdateSceneLoadJob → FinishSceneLoad / DoRuntimeSceneLoad）が各段の入口で通知する。
-//   ★この層は【挙動を一切変えない】: 状態の記録・進捗の集計・リスナーへの通知だけ。Prepare / Commit の分離や
-//     チャンク構築（段 B 以降）は、この状態機械の段を実際に区切る形で後から入る。
+//   状態は S0〜S6 を前へ進むだけ（後戻りしない。通らない段は飛ばしてよい）。Application（ApplicationScene.cpp の PumpSceneLoad）が
+//   この状態機械を毎フレーム駆動する唯一の経路で、ランタイムの切替（Lua / Trigger / シーケンサー）・Play 中の切替・
+//   エディタのシーンを開く、のすべてがここを通る。この層自身は状態の記録・進捗の集計・リスナーへの通知だけを持ち、
+//   GPU やシーンには触れない（純ロジック。tests/scene_load_pipeline_test.cpp が単体で検査する）。
 //
 //   BeginLoading / EndLoading（フック）:
 //     ・LoadingOverlay などの表示側は ILoadListener を AddListener で登録し、OnBeginLoading / OnEndLoading /
@@ -33,6 +33,7 @@ struct LoadRequest
     std::string scene;          // assets 相対パス（例 scenes/v7_proto.json）
     bool        runtime = true; // true = Play / 配布ゲームのシーン切替、false = エディタでシーンを開く
     bool        staged  = false;// 段階ロード（ローディング UI つき）の経路に乗ったか
+    std::string fullPath;       // シーンの絶対パス（保留された要求が、受理されたとき同じ物を読めるように持つ）
 };
 
 // 状態（段と 1 対 1。Idle は読み込みなし）
@@ -59,6 +60,9 @@ public:
     virtual void OnBeginLoading(const LoadRequest& /*req*/) {}
     virtual void OnStageChanged(LoadState /*from*/, LoadState /*to*/) {}
     virtual void OnEndLoading(const LoadRequest& /*req*/, bool /*ok*/) {}
+    // 新しいシーンの最初のフレームが Present された（S6。OnEndLoading の直前に 1 回だけ来る。取り消し・失敗では来ない）。
+    // LoadingOverlay はここで不透明度を下げ始める。
+    virtual void OnFirstFramePresented(const LoadRequest& /*req*/) {}
 };
 
 class SceneLoadPipeline
@@ -69,9 +73,20 @@ public:
     bool Request(const LoadRequest& req);
     bool AdvanceTo(LoadState next);
     void End(bool ok);
+    // S6 で新シーンの最初のフレームを Present した直後に呼ぶ。リスナーへ OnFirstFramePresented を 1 回だけ通知する
+    // （S6 でなければ / 既に通知済みなら false）。続けて End(true) を呼ぶこと。
+    bool NotifyFirstFramePresented();
+    // 取り消し（窓を閉じた・Play を止めた）: 読み込み中なら End(false) し、保留の要求も捨てる。読み込み中だったら true。
+    bool Cancel();
 
     LoadState State() const { return m_state; }
     bool IsLoading() const { return m_state != LoadState::Idle; }
+    // 旧シーンを壊し終えて新シーンがまだ出来ていない区間（S1〜S5）。Lua・物理・アニメ・AI・ネット・シーケンサーの更新と
+    // シーンの描画を止め、覆いの 1 フレームだけを描く（§4.7）。S6（最初のフレームを描く間）は含まない。
+    bool IsBuilding() const { return m_state != LoadState::Idle && m_state != LoadState::S0_Accept && m_state != LoadState::S6_Reveal; }
+    // ウィンドウのリサイズはロード中（S6 の Present まで）遅らせる（§4.7 / §4.4）。Window の resized フラグは立ったまま残り、
+    // End の後のフレームで処理される。
+    bool BlocksResize() const { return IsLoading(); }
     const LoadRequest* Current() const { return IsLoading() ? &m_current : nullptr; }
     // 保留中の要求（読み込み中に来た最後の 1 件）。取り出すと空になる。
     std::optional<LoadRequest> TakePending();
@@ -100,6 +115,7 @@ private:
     double m_enterMs[kLoadStageCount] = {-1, -1, -1, -1, -1, -1, -1};
     uint64_t m_generation = 0;
     uint32_t m_coalesced = 0;
+    bool m_firstFrameNotified = false;
 };
 
 } // namespace dx12e::loading

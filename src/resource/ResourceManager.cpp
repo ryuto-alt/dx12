@@ -348,6 +348,13 @@ void ResourceManager::BeginTexturePrepare(const std::wstring& filePath, bool srg
     m_texPendingOrder.push_back(cacheKey);
 }
 
+void ResourceManager::CancelTexturePrepares()
+{
+    for (auto& [key, pt] : m_texPending) pt.job.Cancel();
+    m_texPending.clear();
+    m_texPendingOrder.clear();
+}
+
 bool ResourceManager::IsTextureResolved(const std::wstring& filePath, bool srgb, TextureUsage usage, u32 maxDimension) const
 {
     return m_textureCache.count(MakeTextureCacheKey(filePath, srgb, usage, maxDimension)) != 0;

@@ -95,6 +95,9 @@ public:
     bool   IsTextureResolved(const std::wstring& filePath, bool srgb = true,
                              TextureUsage usage = TextureUsage::Unknown, u32 maxDimension = 0) const;
     size_t PendingTexturePrepares() const { return m_texPending.size(); }
+    //   CancelTexturePrepares … 待ちの Prepare を全部捨てる（まだ着手していないジョブは走らせない。走行中のものは終わるまで待たず、結果は使われない）。
+    //                           窓を閉じた / Play を止めたときのロード取り消し用（メインスレッド）。
+    void   CancelTexturePrepares();
 
     // モデル読み込み（キャッシュ付き）
     const CachedModel* GetOrLoadModel(

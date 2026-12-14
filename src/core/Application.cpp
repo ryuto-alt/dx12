@@ -1816,7 +1816,9 @@ void Application::Run()
 
         // リサイズ処理（★ここで作り直すのはスワップチェイン＝表示解像度だけ。
         //   シーン系 RT は下の UpdateRenderResolution() が renderScale 込みで面倒を見る）
-        if (m_window->WasResized())
+        // ★シーン読み込み中（S6 の Present まで）はリサイズを遅らせる（§4.7 / §4.4: スワップチェーンの作り直しは WaitIdle を伴う）。
+        //   窓側の resized フラグは立ったまま残るので、読み込みが終わった次のフレームで処理される。
+        if (m_window->WasResized() && !m_loadPipe.BlocksResize())
         {
             m_window->ResetResizedFlag();
             u32 w = m_window->GetWidth();
@@ -2397,6 +2399,9 @@ void Application::Shutdown()
     // ゲームビルドの裏ジョブ（走っていれば止めて回収。join 前に破棄すると std::terminate）。
     JoinBuildJob();
 
+    // 読み込み中に窓を閉じた: シーン読み込みの状態機械・保留・待ちの Prepare ジョブを捨てる（ジョブは JobSystem の終了で join される）。
+    CancelSceneLoad("窓を閉じた");
+
     // バックグラウンドの BC 圧縮先読みを止める（ResourceManager/Logger より先に）。
     if (m_assetPrewarmer) m_assetPrewarmer.reset();
 
@@ -2752,7 +2757,9 @@ void Application::Update()
     // カメラ操作はエディタ側（下の Editor 分岐）へ返す。
     const bool paused     = (!m_isGameMode && m_engineMode == EngineMode::Playing
                              && m_editorCtx->paused);
-    const bool simRunning = (m_engineMode == EngineMode::Playing) && !paused;
+    // ★シーン読み込み中（S1〜S5）は旧シーンが壊れて新シーンがまだ無い。Lua / 物理 / アニメ / AI / ネット / シーケンサーの更新を止める（§4.7）。
+    const bool sceneBuilding = SceneBuilding();
+    const bool simRunning = (m_engineMode == EngineMode::Playing) && !paused && !sceneBuilding;
     // MCP 決定論ステップの hold は Editor では EditorContext::paused だけが立つ（paused は Playing 専用）。
     // エディタの粒子はこの間も実 dt で進んでしまうので、hold 中は放出も前進も止める（分割ステップの連続性）。
     const bool edStepHeld = (!m_isGameMode && m_engineMode == EngineMode::Editor && m_editorCtx && m_editorCtx->paused);
@@ -2918,9 +2925,9 @@ void Application::Update()
         //   実行結果は EditorContext の pending* フラグで受け取り、上の共通ブロックが消化する。
 
         // シーケンサー: エディタのスクラブ / プレビュー再生（Play 中の一時停止も此処を通る）。m_scene->Update の前
-        UpdateSequencers(dt, paused);
+        if (!sceneBuilding) UpdateSequencers(dt, paused);
     }
-    else
+    else if (!sceneBuilding)
     {
         // ネットワーク受信/接続処理（スクリプト実行より前 — このフレームのシムに反映するため）。
         if (m_networkSystem) m_networkSystem->PreSimUpdate(dt, m_scene->GetRegistry());
@@ -3110,7 +3117,7 @@ void Application::Update()
           m_physicsSystem->Update(dt, m_scene->GetRegistry()); }
     }
     // エディタ中は meshCollider の三角形形状を裏で先に組んでおく（Play を押した瞬間に十数秒固まらないように）
-    else if (m_engineMode == EngineMode::Editor && !m_isGameMode)
+    else if (m_engineMode == EngineMode::Editor && !m_isGameMode && !sceneBuilding)
     {
         m_physicsSystem->PrewarmMeshShapes(m_scene->GetRegistry());
     }

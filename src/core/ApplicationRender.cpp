@@ -2934,7 +2934,16 @@ void Application::Render()
     //   必ずここ＝Render のトップレベルから無条件に呼ぶこと。エディタ UI の分岐（ランチャー
     //   表示中は通らない）の中へ移すと、ランチャー表示中に MCP の遅延応答が返らず永久に
     //   待たせる（前例あり）。
-    ProcessFrameBoundaryCommands(frame.cmd);
+    ProcessFrameBoundaryCommands(frame.cmd);   // ここでシーン読み込みの状態機械（PumpSceneLoad）が進む
+    if (SceneBuilding())
+    {
+        // シーン読み込み中（S1〜S5）: 旧シーンは壊れ、新シーンはまだ無い。シーンは描かず、覆いの 1 フレーム（黒 + ImGui のローディング UI）だけを
+        // 毎フレーム Present し続ける（メッセージポンプ・入力・窓の「応答なし」回避のため）。§4.7
+        RenderCoverFrame(frame);
+        RenderImGuiFrame(frame);
+        SubmitFrame(frame);
+        return;
+    }
     PrepareFrame(frame);
     RenderView(MakeMainViewDesc(frame), frame);
     RenderSplitViews(frame);   // 画面分割: 区画 2..N（無効なら何もしない）
@@ -2943,6 +2952,30 @@ void Application::Render()
     RenderViewportOverlays(frame);
     RenderImGuiFrame(frame);
     SubmitFrame(frame);
+    SceneLoadReveal();   // S6: 新しいシーンの最初のフレームを Present した。表示側へ通知して読み込みを終える（読み込み中でなければ何もしない）
+}
+
+// シーン読み込み中の覆いの 1 フレーム。RenderView（ポスト → バックバッファ）の代わりに、バックバッファを PRESENT → RENDER_TARGET へ遷移して黒で塗る。
+// 以降の RenderImGuiFrame / SubmitFrame が必要とする frame の値（表示矩形・バックバッファ・RTV）をここで埋める。
+void Application::RenderCoverFrame(RenderFrameContext& frame)
+{
+    ID3D12GraphicsCommandList* const cmd = frame.cmd;
+    frame.frameIndex = m_swapChain->GetCurrentBackBufferIndex();
+    frame.totalTime  = m_gameClock.GetTotalTime();
+    u32 vpLeft, vpTop, vpW, vpH;
+    GetDisplayViewport(vpLeft, vpTop, vpW, vpH);
+    frame.vpLeft = vpLeft;  frame.vpTop = vpTop;  frame.vpW = vpW;  frame.vpH = vpH;
+    frame.backBuffer = m_swapChain->GetCurrentBackBuffer();
+    frame.rtv        = m_swapChain->GetCurrentRTV();
+    frame.mainViewValid = false;
+
+    GpuMarker::Begin(cmd, m_gpuTimer.get(), GpuTimer::UI);   // RenderViewportOverlays が開く計測と同じ（SubmitFrame が閉じる）
+    m_commandList->TransitionResource(frame.backBuffer, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    cmd->ClearRenderTargetView(frame.rtv, black, 0, nullptr);
+    m_commandList->SetRenderTarget(frame.rtv);
+    m_commandList->SetViewportAndScissor(m_window->GetWidth(), m_window->GetHeight());
+    m_commandList->SetDescriptorHeap(m_srvHeap->GetHeap());   // ImGui のバックエンドは SRV ヒープが張ってある前提で描く
 }
 
 // フェンス待ち → コマンドリストを開く → GPU 計測の開始 → ホットリロード監視。
@@ -3251,9 +3284,12 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         m_editorCtx->pendingLoadPath.clear();
         m_editorCtx->pendingLoadSkipConfirm = false;
 
-        BeginSceneLoadJob(loadPath, ToAssetRel(loadPath), false);
-        if (!m_sceneLoadJob)   // 軽いシーンは従来どおり即ロード
-            FinishSceneLoad(loadPath, ToAssetRel(loadPath), false, nativeCmdList);
+        // エディタでシーンを開く = 状態機械への要求（実際の段は下の PumpSceneLoad が進める。軽いシーンは同じフレームで S5 まで通る）
+        loading::LoadRequest openReq;
+        openReq.scene    = ToAssetRel(loadPath);
+        openReq.runtime  = false;
+        openReq.fullPath = loadPath;
+        StartSceneLoad(openReq);
     }
 
     // Lua preloadScene: 次シーンが参照するテクスチャ/モデルをキャッシュへ先読み
@@ -3280,27 +3316,12 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
             m_transitionTargetScene.clear();
         }
 
-        if (!m_editorCtx->pendingGameLoadPath.empty() && m_engineMode == EngineMode::Playing)
-        {
-            if (!m_sceneLoadJob)   // ロード中なら消化後に拾う
-            {
-                std::string rel = std::move(m_editorCtx->pendingGameLoadPath);
-                m_editorCtx->pendingGameLoadPath.clear();
-                // 重いシーンは段階ロード（ローディング UI を出しながら数フレームに分ける）
-                BeginSceneLoadJob(PathResolver::AssetsDir() + rel, rel, true);
-                if (!m_sceneLoadJob)
-                    DoRuntimeSceneLoad(rel, nativeCmdList);
-            }
-        }
-        else if (!m_editorCtx->pendingGameLoadPath.empty())
-        {
-            // Play 中でなければ無視（誤発火防止）
-            m_editorCtx->pendingGameLoadPath.clear();
-        }
+        // 受け箱（pendingGameLoadPath。Lua / Trigger / シーケンサー / ネット / トランジションの中間点）→ 状態機械へ。
+        // 読み込み中に来た要求は最後の 1 件だけ保留され、終わったあとに続けて行う（§4.7）。Play 中でなければ無視（誤発火防止）。
+        // 重いシーンは段階ロード（ローディング UI を出しながら数フレームに分ける）。状態機械を 1 フレームぶん進める。
+        PumpSceneLoad(nativeCmdList);
     }
 
-    // 段階ロードのジョブを1フレームぶん進める（先読み完了で実体化まで済ませる）。
-    UpdateSceneLoadJob(nativeCmdList);
     // ジョブ外で Prepare だけ投げて使われなかった物（軽いシーンの先行 Prepare の余り）を予算つきで片づける。
     if (!m_sceneLoadJob && m_resourceManager && m_resourceManager->PendingTexturePrepares() > 0 && nativeCmdList)
         m_resourceManager->PumpTextureCommits(nativeCmdList, kSceneCommitBudgetMs, kSceneCommitBytesPerFrame);
@@ -9711,7 +9732,7 @@ void Application::RenderImGuiFrame(RenderFrameContext& frame)
     //              ★Seek のように中間点が真っ黒でない型（紺地＋シークバー）があるため、
     //                ここで止めると「遷移の絵 → 黒 → 遷移の絵」と一瞬戻って見える。
     //              ロード中は SetHold で中間点に固定されている＝画面は覆われたまま。
-    if (m_sceneTransition && m_sceneTransition->IsActive() && (!m_sceneLoadJob || m_isGameMode))
+    if (m_sceneTransition && m_sceneTransition->IsActive() && (!SceneBuilding() || m_isGameMode))
     {
         u32 tLeft = 0, tTop = 0;
         u32 tW = m_window->GetWidth(), tH = m_window->GetHeight();

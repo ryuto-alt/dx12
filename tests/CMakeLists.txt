@@ -3770,3 +3770,15 @@ else()
     target_compile_options(IblSetCacheTests PRIVATE -Wall -Wextra -Werror)
 endif()
 add_test(NAME IblSetCacheTests COMMAND IblSetCacheTests)
+
+# シーン読み込みの状態機械（core/loading/SceneLoadPipeline。設計書 §3 / §4.7）: 段は前へだけ / 最後の 1 件だけ残る / 取り消し / 構築中の区間 /
+# リサイズの遅延 / リスナーへの通知の順序（GPU 不要・スタンドアロン）。
+add_executable(SceneLoadPipelineTests scene_load_pipeline_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/loading/SceneLoadPipeline.cpp)
+target_include_directories(SceneLoadPipelineTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(SceneLoadPipelineTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(SceneLoadPipelineTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME SceneLoadPipelineTests COMMAND SceneLoadPipelineTests)
+set_tests_properties(SceneLoadPipelineTests PROPERTIES TIMEOUT 60)

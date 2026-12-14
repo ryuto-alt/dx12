@@ -17,6 +17,7 @@ bool SceneLoadPipeline::Request(const LoadRequest& req)
     m_current = req;
     m_pending.reset();
     m_progress.Reset();
+    m_firstFrameNotified = false;
     ++m_generation;
     m_t0 = Clock::now();
     for (double& d : m_enterMs) d = -1.0;
@@ -56,6 +57,24 @@ void SceneLoadPipeline::End(bool ok)
     m_state = LoadState::Idle;
     for (ILoadListener* l : std::vector<ILoadListener*>(m_listeners))
         l->OnEndLoading(done, ok);
+}
+
+bool SceneLoadPipeline::NotifyFirstFramePresented()
+{
+    if (m_state != LoadState::S6_Reveal || m_firstFrameNotified) return false;
+    m_firstFrameNotified = true;
+    const LoadRequest cur = m_current;
+    for (ILoadListener* l : std::vector<ILoadListener*>(m_listeners))
+        l->OnFirstFramePresented(cur);
+    return true;
+}
+
+bool SceneLoadPipeline::Cancel()
+{
+    m_pending.reset();
+    if (!IsLoading()) return false;
+    End(false);
+    return true;
 }
 
 std::optional<LoadRequest> SceneLoadPipeline::TakePending()
