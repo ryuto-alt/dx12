@@ -62,7 +62,7 @@ struct Pipeline
     // honorCancel=false は Finalize 用（出力の入れ替え中はキャンセルを見ない）
     bool CopyRuntime(const fs::path& dest, bool honorCancel = true);
     bool PackAssets(const fs::path& pakPath);
-    void BakeTextures();
+    bool BakeTextures();   // false = 失敗（err に理由。DX12E_ALLOW_BAKE_FAILURE=1 なら警告だけで true）
     bool Finalize();
     bool Build(const fs::path& dir);
 };
@@ -604,7 +604,7 @@ bool Pipeline::PackAssets(const fs::path& pakPath)
 //   やり方: 出来上がった Game を隠し窓で 1 回だけ走らせ（DX12E_TEXBAKE_*）、実際に読み込まれた
 //   テクスチャの圧縮結果（エディタ側の assets/.texcache の .dds）を使われたものだけ pak へ追記する。
 //   失敗しても配布物は正しく動く（プレイヤーの PC で従来どおり初回に圧縮されるだけ）。
-void Pipeline::BakeTextures()
+bool Pipeline::BakeTextures()
 {
     prog.SetStage(4, "ゲームを非表示で 1 回実行して圧縮済みの画像を集めます", 0);
     const auto t0 = std::chrono::steady_clock::now();
@@ -673,12 +673,20 @@ void Pipeline::BakeTextures()
     si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
     PROCESS_INFORMATION pi{};
     const bool started = CreateProcessW(exePath.c_str(), cmd.data(), nullptr, nullptr, FALSE,
-                                        BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                                        // 優先度は NORMAL。BELOW_NORMAL だと他のビルドが CPU を使い切る間ずっと実行待ち（Ready のまま）になり、
+                                        // 30 分で打ち切られた（2026-12-14 に確認: 子の CPU 時間が 40 秒で 1 秒しか進まず、スレッドは Ready）。
+                                        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
                                         envBlock.data(), stageDir.wstring().c_str(), &si, &pi) != FALSE;
 
-    bool finished = false, cancelled = false;
+    bool finished = false, cancelled = false, timedOut = false;
+    DWORD childExit = 0;
+    // 失敗を許す指定（環境変数 DX12E_ALLOW_BAKE_FAILURE=1）。既定は失敗でビルドを止める
+    // （黙って 0 枚で出荷すると、プレイヤーの初回起動が 60〜90 秒遅くなるため）。
+    const bool allowBakeFailure = []{ char b[8]{}; return GetEnvironmentVariableA("DX12E_ALLOW_BAKE_FAILURE", b, sizeof(b)) > 0 && b[0] == '1'; }();
+    std::string bakeFailure;
     if (!started)
     {
+        bakeFailure = "テクスチャ事前生成のゲームを起動できません（CreateProcess エラー " + std::to_string(GetLastError()) + "）";
         Logger::Warn("テクスチャの事前生成を開始できません（初回起動時に圧縮されます）");
     }
     else
@@ -691,9 +699,12 @@ void Pipeline::BakeTextures()
             if (r == WAIT_OBJECT_0) { finished = true; break; }
             const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             if (Cancelled()) { TerminateProcess(pi.hProcess, 1); WaitForSingleObject(pi.hProcess, 5000); cancelled = true; break; }
-            if (sec > 30 * 60) { TerminateProcess(pi.hProcess, 1); WaitForSingleObject(pi.hProcess, 5000); break; }
+            if (sec > 30 * 60) { TerminateProcess(pi.hProcess, 1); WaitForSingleObject(pi.hProcess, 5000); timedOut = true; break; }
             prog.SetDetail("経過 " + std::to_string(static_cast<int>(sec)) + " 秒（初回は圧縮に時間がかかります）");
         }
+        if (finished) GetExitCodeProcess(pi.hProcess, &childExit);
+        if (timedOut) bakeFailure = "テクスチャ事前生成のゲームが 30 分で終わらないため打ち切りました（作業フォルダ: " + stageDir.string() + "）";
+        else if (finished && childExit != 0) bakeFailure = "テクスチャ事前生成のゲームが異常終了しました（終了コード " + std::to_string(childExit) + "）";
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
     }
@@ -719,13 +730,22 @@ void Pipeline::BakeTextures()
     }
     else if (started && !cancelled)
     {
+        if (bakeFailure.empty()) bakeFailure = "テクスチャ事前生成のゲームが使用テクスチャの一覧を書かずに終わりました";
         Logger::Warn("テクスチャの事前生成が完了しませんでした（初回起動時に圧縮されます）");
     }
+    // 一覧が書かれても子が異常終了・打ち切りなら、集めた結果は信用しない
+    if (!bakeFailure.empty() && !cancelled) bakedTextures.clear();
 
     saferm::RemoveAll(work, ec);
     const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     Logger::Info("テクスチャの事前生成: {} 枚 ({:.0f} MB) を最終の pak へ入れます ({:.1f} 秒)", added,
                  totalBytes / (1024.0 * 1024.0), sec);
+    if (!bakeFailure.empty() && !cancelled)
+    {
+        if (allowBakeFailure) { Logger::Warn("{}（DX12E_ALLOW_BAKE_FAILURE=1 のため続行します。圧縮済みテクスチャは 0 枚です）", bakeFailure); return true; }
+        return Fail(bakeFailure + "。0 枚のまま出荷しないためビルドを止めます（許すときは環境変数 DX12E_ALLOW_BAKE_FAILURE=1）");
+    }
+    return true;
 }
 
 // 起動スプラッシュ（assets/splash.json の image）の検査。問題があっても警告だけ（ビルドは止めない。起動時は題名 + メーターの画面になる）。
@@ -863,7 +883,7 @@ bool Pipeline::Run()
     if (!PackAssets(stageDir / vfs::kPakFileName)) return false;
     if (Cancelled()) return false;
 
-    BakeTextures();
+    if (!BakeTextures()) return false;
     if (Cancelled()) return false;
 
     prog.SetStage(5);

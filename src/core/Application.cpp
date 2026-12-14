@@ -2015,6 +2015,9 @@ void Application::Run()
                     static int bakeFrames = 0;
                     ++bakeFrames;
                     const bool idle = !m_scenePreloadJob && m_pendingScenePreloadAsync.empty() && !m_sceneLoadJob;
+                    if (bakeFrames % 60 == 0)   // 進み具合（固まったときに、どこで止まったかが分かる）
+                        Logger::Info("TEXBAKE: frame {} idle={} queue={} preloadJob={} pending={}", bakeFrames, idle, queue.size(),
+                                     m_scenePreloadJob != nullptr, m_pendingScenePreloadAsync);
                     if (idle && !queue.empty() && bakeFrames >= 3)
                     {
                         m_pendingScenePreloadAsync = queue.back();
