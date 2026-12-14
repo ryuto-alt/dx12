@@ -2331,6 +2331,18 @@ if(TARGET Core)
         target_compile_definitions(CrashHandlerTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME CrashHandlerTests COMMAND CrashHandlerTests)
+
+    # プレイ記録（src/core/playlog。署名のテストベクタ・間引き・書式・保持・台帳・実ファイル）。D2 の TS も tests/data/playlog/sig_vectors.json を読む。
+    add_executable(PlaylogTests playlog_test.cpp)
+    target_link_libraries(PlaylogTests PRIVATE Core)
+    target_include_directories(PlaylogTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_compile_definitions(PlaylogTests PRIVATE DX12E_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+    if(MSVC)
+        target_compile_options(PlaylogTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(PlaylogTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME PlaylogTests COMMAND PlaylogTests)
+    set_tests_properties(PlaylogTests PROPERTIES TIMEOUT 120)
 endif()
 
 # GitIntegration::ToWebUrl（remote URL → ブラウザ用 https URL）の文字列変換テスト。

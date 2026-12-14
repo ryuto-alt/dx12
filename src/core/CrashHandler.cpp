@@ -1,5 +1,6 @@
 #include "CrashHandler.h"
 #include "Version.h"
+#include "playlog/PlayRecorder.h"
 
 #include <Windows.h>
 #include <DbgHelp.h>
@@ -189,6 +190,18 @@ void WriteMiniDump(EXCEPTION_POINTERS* ep)
     CloseHandle(file);
 }
 
+// プレイ記録への crash 通知。__try はオブジェクトの巻き戻しを持つ関数には置けないので、専用の小さな関数にする。
+void NotifyPlaylogCrash(const char* reportUtf8)
+{
+    __try
+    {
+        dx12e::playlog::NotifyCrash(reportUtf8);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+    }
+}
+
 LONG WINAPI OnUnhandledException(EXCEPTION_POINTERS* ep)
 {
     // 再入ガード(レポート書き込み中に再クラッシュしたら何もせず死ぬ)
@@ -238,6 +251,13 @@ LONG WINAPI OnUnhandledException(EXCEPTION_POINTERS* ep)
         std::fprintf(out, "\nミニダンプ: %s (Visual Studio で開くと該当行へ飛べる)\n", g_dmpNameForLog);
         std::fprintf(out, "直前の実行ログ: %s\n", g_engineLogNameForLog);
         std::fclose(out);
+    }
+
+    // プレイ記録（.uno/playlogs）へ crash を書いて閉じる。レポートを書き終えた後の最後の仕事＝ここで失敗してもレポートは残る。
+    {
+        char reportUtf8[kPathCap * 3] = {};
+        WideCharToMultiByte(CP_UTF8, 0, g_logPathW[0] ? g_logPathW : L"dx12_crash.log", -1, reportUtf8, static_cast<int>(sizeof(reportUtf8)) - 1, nullptr, nullptr);
+        NotifyPlaylogCrash(reportUtf8);
     }
 
     return EXCEPTION_EXECUTE_HANDLER;   // WER のダイアログは出さずプロセス終了

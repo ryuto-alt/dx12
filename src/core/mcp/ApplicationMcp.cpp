@@ -118,6 +118,7 @@ void Application::EnsureMcpMethodTable()
     RegisterMcpLaneBMethods();
     RegisterMcpLaneCMethods();
     RegisterMcpLaneDMethods();
+    RegisterMcpPlaylogMethods();    // [dbg-recorder] playlog_current / bookmark / list / set_status
     RegisterMcpManifestMethods();   // describe_mcp_manifest（meta を直接渡す最初の method）
     ApplyMcpManifest();            // 全 method へ meta を流し込み、manifestHash を 1 度だけ計算する
 
@@ -840,6 +841,8 @@ std::string Application::CaptureSceneScreenshot(std::string& err, const std::str
 void Application::CaptureFinalBackBufferRegion(ID3D12GraphicsCommandList* cmd, ID3D12Resource* backBuffer,
                                                u32 vpX, u32 vpY, u32 vpW, u32 vpH, bool afterImGui)
 {
+    // プレイ記録のスクショ（独立した経路。MCP の撮影とは別の readback）。ImGui の前だけ。
+    if (!afterImGui) AppAccess::PlaylogShotHook(*this, cmd, backBuffer, vpX, vpY, vpW, vpH);
     if (!m_mcpFinalShot.pending || !cmd || !backBuffer) return;
     // ImGui の前（従来）と後（dx12_imgui_screenshot）のどちらで撮る要求かで、呼び出し位置を分ける。
     if (m_mcpFinalShot.withImGui != afterImGui) return;
