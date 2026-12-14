@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "core/Types.h"
-#include "ecs/Components.h"
+#include "ecs/components/FoliageLayer.h"
 #include "renderer/foliage/FoliageMath.h"
 #include "renderer/foliage/FoliageTypes.h"
 

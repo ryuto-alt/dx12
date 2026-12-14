@@ -3,7 +3,8 @@
 //   ヘッダだけ。ecs/Components.h を読む TU（ApplicationRender / ApplicationPathTracer / インスペクタ）だけが include する。
 #include <entt/entity/registry.hpp>
 
-#include "ecs/Components.h"
+#include "ecs/components/Lights.h"
+#include <entt/entt.hpp>
 #include "ecs/EditorFlags.h"
 #include "ecs/components/SunDisk.h"
 

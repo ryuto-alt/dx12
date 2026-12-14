@@ -2,7 +2,10 @@
 #include "editor/EditorContext.h"
 #include "editor/Toast.h"
 #include "editor/ToolWindows.h"
-#include "ecs/Components.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/NameTag.h"
+#include <entt/entt.hpp>
 #include "gui/VirtualInputImGui.h"
 #include "core/mcp/McpMeta.h"   // McpFnv1a64 / McpHex16（依存ゼロのヘッダ）
 

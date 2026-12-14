@@ -1,4 +1,11 @@
 #include "editor/UndoSystem.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/NetworkIdentity.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
 #include "scene/Scene.h"
 #include "renderer/Mesh.h"   // MeshRendererLookCommand が ApplyUVScale を呼ぶ
 #include "scene/Entity.h"

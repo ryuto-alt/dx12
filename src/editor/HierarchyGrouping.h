@@ -18,6 +18,9 @@
 #include <entt/entt.hpp>
 
 #include "editor/HierarchyLogic.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/NameTag.h"
 
 namespace dx12e::hier
 {

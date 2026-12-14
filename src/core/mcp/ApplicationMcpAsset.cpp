@@ -5,6 +5,13 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/NodeAnimationComp.h"
+#include "ecs/components/SkeletalAnimation.h"
+#include "ecs/components/Transform.h"
 #include "core/mcp/McpSafety.h"   // M5: ファイルジャーナル（書く直前に JournalBackup）
 #include "core/SafeRemove.h"   // 再帰削除の最後の砦（ルート・ホームなどは消さない）
 #include "core/PathTracerHost.h"   // PtHost::Invalidate（再読込でジョブを中止）

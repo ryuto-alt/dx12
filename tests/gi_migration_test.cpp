@@ -6,6 +6,9 @@
 //   ・テンプレート: 3D（empty / fps / tps）の全シーンが gi=new + 焼いた DDGI 格子 + ambient 0、2d は旧のまま
 
 #include "editor/GiMigrationCommand.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
 #include "project/ProjectTemplates.h"
 #include "scene/GiMigration.h"
 #include "scene/Scene.h"

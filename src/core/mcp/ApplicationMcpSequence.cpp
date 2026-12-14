@@ -10,6 +10,8 @@
 //   ・dryRun:true(dx12_call / dx12_sequence)は apply_op / save / scrub / play のプレビューを返す(何も変えない)。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
 #include "core/SequencerHost.h"
 #include "core/mcp/McpManifestBuild.h"
 #include "core/mcp/McpSafety.h"

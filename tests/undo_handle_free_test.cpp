@@ -5,12 +5,23 @@
 //   ・Spawn / Delete / Group を Stop（Scene::Clear + id 保存の再読込）の前後でまたいで Undo / Redo が往復する
 #include "scene/Scene.h"
 #include "scene/SceneSerializer.h"
-#include "ecs/Components.h"
+#include "ecs/components/ComponentCommon.h"
+#include "ecs/components/AudioSource.h"
+#include "ecs/components/CharacterController.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/FoliageLayer.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/NetworkIdentity.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "renderer/Mesh.h"
 #include "editor/UndoCore.h"
 #include "editor/UndoSystem.h"
 
-#include <entt/entt.hpp>
 
 #include <cstdint>
 #include <cstdio>

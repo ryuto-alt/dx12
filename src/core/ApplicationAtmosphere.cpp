@@ -7,6 +7,8 @@
 //                     → 空(Sky-View LUT)→ 環境キューブ → IBL(irradiance / prefilter の増分再ベイク)→ DDGI の空項(IBL の irradiance キューブを読む)
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/Transform.h"
 #include "core/AppAccess.h"
 #include "core/AtmosphereHost.h"
 #include "ecs/EditorFlags.h"

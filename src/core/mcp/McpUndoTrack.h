@@ -32,6 +32,11 @@
 #include <vector>
 #include <entt/entt.hpp>
 #include "core/Types.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/Tag.h"
+#include "ecs/components/Transform.h"
 #include "editor/UndoCore.h"
 #include "editor/UndoValueTraits.h"
 

@@ -5,6 +5,10 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/AnimatorController.h"
+#include "ecs/components/FootIK.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/SkeletalAnimation.h"
 #include "core/SafeRemove.h"   // 再帰削除の最後の砦（ルート・ホームなどは消さない）
 #include "core/AtomicFile.h"
 #include "core/loading/LoadingConfig.h"

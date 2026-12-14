@@ -20,7 +20,8 @@
 
 #include <entt/entt.hpp>
 
-#include "ecs/Components.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/Transform.h"
 #include "sequencer/SeqBinding.h"
 #include "sequencer/SeqEval.h"
 #include "sequencer/SeqModel.h"

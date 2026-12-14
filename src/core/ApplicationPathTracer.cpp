@@ -8,6 +8,12 @@
 //     ジョブの途中でシーンが切り替わる / メッシュが解放されると中止する(専用 TLAS は解放されたバッファを指せないため)。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/SkeletalAnimation.h"
+#include "ecs/components/Terrain.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/VirtualGeometry.h"
 #include "core/PathTracerHost.h"
 #include "core/AtomicFileJson.h"
 #include "core/AtmosphereHost.h"   // 物理大気(A1): m_atmo(SRV ブロック先頭を PT の環境へ渡す)

@@ -7,7 +7,12 @@
 #include <DirectXMath.h>
 #include <entt/entt.hpp>
 #include "core/Types.h"
-#include "ecs/Components.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
+#include "renderer/ShadingExt.h"
 #include "editor/UndoCore.h"
 #include "editor/UndoValueTraits.h"
 #include "editor/undo/EntityRef.h"

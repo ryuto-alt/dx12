@@ -21,7 +21,10 @@
 
 #include <entt/entt.hpp>
 
-#include "ecs/Components.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NodeAnimationComp.h"
+#include "ecs/components/SkeletalAnimation.h"
+#include "ecs/components/Terrain.h"
 
 namespace dx12e::vg
 {

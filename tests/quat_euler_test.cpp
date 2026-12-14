@@ -9,7 +9,8 @@
 //
 // 判定は euler の一致ではなく**回転そのものの一致**で行う（euler は表現が一意でないため）。
 // クォータニオン q と -q は同じ回転なので |dot| を見る。
-#include "ecs/Components.h"
+#include "ecs/components/ComponentCommon.h"
+#include "ecs/components/Transform.h"
 
 #include <cmath>
 #include <cstdio>

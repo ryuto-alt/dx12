@@ -1,4 +1,5 @@
 #include "renderer/foliage/FoliageLayerOps.h"
+#include "ecs/components/FoliageLayer.h"
 
 #include <algorithm>
 

@@ -20,10 +20,15 @@
 
 #include "physics/PhysicsSystem.h"
 #include "physics/ColliderShape.h"
-#include "ecs/Components.h"
+#include "ecs/components/ComponentCommon.h"
+#include "ecs/components/CharacterController.h"
+#include "ecs/components/Colliders.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
+#include <entt/entt.hpp>
 #include "engine/core/EventBus.h"
 
-#include <entt/entt.hpp>
 
 #include <cmath>
 #include <cstdint>

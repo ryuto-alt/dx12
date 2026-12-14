@@ -7,6 +7,8 @@
 // Play 中（step_frames で止めている間も含む）にしか無い。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/Brain.h"
+#include "ecs/components/NameTag.h"
 
 namespace dx12e
 {

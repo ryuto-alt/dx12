@@ -24,8 +24,12 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $root
 
+# Components = 「Components.h の 1 部品」。分割後(R2)は部品ヘッダ Terrain.h を、分割前は Components.h を触る(同じ意味の比較)。
+# ComponentsHot = 最も多くの TU が使う部品(分割後だけ。Transform.h)。ComponentsUmbrella = 傘ヘッダ(Components.h)そのもの。
 $files = @{
-    Components     = 'src/ecs/Components.h'
+    Components     = $(if (Test-Path (Join-Path $root 'src/ecs/components/Terrain.h')) { 'src/ecs/components/Terrain.h' } else { 'src/ecs/Components.h' })
+    ComponentsHot  = 'src/ecs/components/Transform.h'
+    ComponentsUmbrella = 'src/ecs/Components.h'
     Application    = 'src/core/Application.h'
     EditorContext  = 'src/editor/EditorContext.h'
     Scene          = 'src/scene/Scene.h'
@@ -66,7 +70,10 @@ foreach ($c in $Case) {
     } finally {
         git checkout -- $f
     }
-    $null = Invoke-Build "restore-$c"   # 測らない。次のケースの基準をそろえる
+    # 測らない。次のケースの基準をそろえる。ccache を有効に戻す(元の内容の TU は直前の基準ビルドで保存済みなので命中して速い)
+    Remove-Item Env:\CCACHE_DISABLE -ErrorAction SilentlyContinue
+    $null = Invoke-Build "restore-$c"
+    $env:CCACHE_DISABLE = '1'
 }
 
 $results | Select-Object Label, Sec, Steps, Exit | Format-Table -AutoSize | Out-String | Write-Host

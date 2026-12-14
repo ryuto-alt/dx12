@@ -4,7 +4,11 @@
 
 #include "core/Logger.h"
 #include "core/PathResolver.h"
-#include "ecs/Components.h"
+#include "ecs/components/FoliageLayer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Terrain.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "editor/EditorContext.h"
 #include "editor/FoliageOps.h"
 #include "editor/PropertyGrid.h"

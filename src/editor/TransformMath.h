@@ -9,7 +9,8 @@
 //   親の変換が掛かり直すので、見た目の位置・向き・大きさが飛ぶ。UE / Unity は既定で
 //   ワールド変換を保つ（新しいローカル = 自分のワールド行列 × 新しい親のワールド行列の逆行列）。
 
-#include "ecs/Components.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 
 #include <DirectXMath.h>
 #include <algorithm>

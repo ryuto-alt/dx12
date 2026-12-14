@@ -10,7 +10,9 @@
 #include "editor/UiMotion.h"      // アクティブツールの下線のスライド（kToolUnderline）
 #include "editor/EditorCommandTable.h"
 #include "gui/VirtualInputImGui.h"   // dx12_imgui_find 用アンカー
-#include "ecs/Components.h"
+#include "ecs/components/GridPlane.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "renderer/Camera.h"
 #include "scene/Scene.h"
 

@@ -6,7 +6,16 @@
 
 #include "core/Logger.h"
 #include "core/vfs/Vfs.h"
-#include "ecs/Components.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Sprite2D.h"
+#include "ecs/components/SpriteAnimator.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/UIAnimPlayer.h"
+#include "ecs/components/UIImage.h"
+#include "ecs/components/UIRect.h"
+#include "ecs/components/UIText.h"
+#include <entt/entt.hpp>
 #include "ecs/EditorFlags.h"   // フォルダ（整理専用）を透過した親（EffectiveParent）
 
 namespace dx12e

@@ -2,6 +2,7 @@
 //   太陽（DirectionalLight）の見かけの大きさ。V2 のシェーディング（shadingRevision=2 かつ「太陽の円盤」）が鏡面のハイライトの形に使い、
 //   linkPenumbra なら PCSS の半影とパストレーサーの太陽の大きさも同じ角度から作る。付いていない太陽は従来どおり（ハイライトは点光源の形）。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "ecs/components/Lights.h"
 
 #include "ecs/components/SunDisk.h"
 

@@ -14,7 +14,8 @@
 #include <entt/entt.hpp>
 
 #include "core/Types.h"
-#include "ecs/Components.h"
+#include "ecs/components/FoliageLayer.h"
+#include "ecs/components/Transform.h"
 #include "renderer/DrawItem.h"
 #include "renderer/foliage/FoliageScatter.h"
 

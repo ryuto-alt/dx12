@@ -11,6 +11,10 @@
 //   VG 対象外の判定（renderer/vg/VgEligibility.h）/ 決定論（stableOrder）。VG のディスクリプタはアプリの SRV ヒープへ一本化。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/VirtualGeometry.h"
 #include "core/PathTracerHost.h"   // PtHost::Invalidate（張り替えでジョブを中止）
 #include "renderer/ViewDesc.h"
 #include "renderer/EpicCsm.h"

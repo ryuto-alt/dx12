@@ -11,11 +11,16 @@
 #include "scene/SceneSerializer.h"
 #include "scene/InstanceGroupIO.h"
 #include "scene/Entity.h"
-#include "ecs/Components.h"
+#include "ecs/components/ComponentCommon.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/InstanceGroupComp.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/PrefabLink.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "ecs/InstanceGroup.h"
 #include "renderer/Mesh.h"   // Scene のデストラクタが Mesh の完全型を要る
 
-#include <entt/entt.hpp>
 
 #include <cmath>
 #include <cstdint>

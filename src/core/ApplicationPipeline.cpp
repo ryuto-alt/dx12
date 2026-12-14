@@ -4,6 +4,13 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/FoliageLayer.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/ParticleEmitter.h"
+#include "ecs/components/Sprite2D.h"
+#include "ecs/components/Terrain.h"
+#include "ecs/components/WaterBody.h"
 #include "resource/ShaderDiagnostics.h"
 #include "core/LoadProfile.h"   // 段 0: シーン切替の計測（PSO の事前生成 / 作り直し）
 #include "core/SplitScreen.h"

@@ -2,7 +2,7 @@
 // ワンショット放出器（ParticleLayer::looping=false）の寿命と再トリガー（W1-A12 / BUG-12）。
 // Application.cpp の放出ループと InspectorPanel の「再生」ボタンが同じ規則を使う。
 // データ形式（ParticleLayer のシリアライズ項目）は変えない。_active/_age/_emitAccum はランタイム専有。
-#include "ecs/Components.h"
+#include "ecs/components/ParticleEmitter.h"
 
 namespace dx12e::ParticleOneShot
 {

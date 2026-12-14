@@ -1,4 +1,6 @@
 #include "editor/undo/ScriptPropertyUndo.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/LuaScript.h"
 #include "editor/undo/GuidIndex.h"   // 線形走査の FindEntityByGuid の代わり（W2-A3）
 
 namespace dx12e

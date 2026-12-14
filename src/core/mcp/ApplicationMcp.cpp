@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/NameTag.h"
 #include "core/mcp/McpImageEncode.h"
 #include "core/AppAccess.h"
 #include "core/SceneBackup.h"        // W05-02: 人の未保存の変更の退避 / settings 指紋の追跡

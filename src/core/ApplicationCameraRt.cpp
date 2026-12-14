@@ -7,6 +7,9 @@
 // ★Play と配布ビルドだけ。エディタの編集中は資源も確保しない（材質は黒のまま）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/CameraRenderTarget.h"
+#include "ecs/components/Transform.h"
 
 #include "ecs/EditorFlags.h"
 

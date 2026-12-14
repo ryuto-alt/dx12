@@ -5,12 +5,17 @@
 //   ・id が使用中で作れないときは idsPreserved=false（呼び出し側が Undo を破棄する）
 #include "scene/Scene.h"
 #include "scene/SceneSerializer.h"
-#include "ecs/Components.h"
+#include "ecs/components/ComponentCommon.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "renderer/Mesh.h"   // Scene のデストラクタが Mesh の完全型を要る
 #include "editor/UndoCore.h"
 #include "editor/UndoSystem.h"   // 実コマンド（ComponentEditCommand / AddComponentCommand はヘッダ内で完結する）
 
-#include <entt/entt.hpp>
 
 #include <cstdio>
 #include <string>

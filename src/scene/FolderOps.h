@@ -14,7 +14,8 @@
 #include <DirectXMath.h>
 #include <entt/entt.hpp>
 
-#include "ecs/Components.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/Transform.h"
 #include "ecs/EditorFlags.h"
 #include "editor/TransformMath.h"
 

@@ -23,7 +23,12 @@ static_assert(SOL_IS_ON(SOL_SAFE_FUNCTION_CALLS), "sol2 の安全チェックが
 
 #include "scene/Scene.h"
 #include "scene/Entity.h"
-#include "ecs/Components.h"
+#include "ecs/components/AnimatorController.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Trigger.h"
+#include <entt/entt.hpp>
 #include "scripting/ScriptPayload.h"     // events:emit の Entity / 浅いテーブル（E-12）。sol の後
 #include "scripting/ScriptEntityApi.h"   // entityById / getScript / send / 親子 / instantiate（sol の後）
 #include "ecs/EditorFlags.h"   // EntityDisabled（無効なエンティティは OnUpdate を回さない）

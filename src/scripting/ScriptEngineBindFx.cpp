@@ -1,5 +1,8 @@
 // ScriptEngine::RegisterBindingsFx — ScriptEngine.cpp から移した Lua バインドの一部(中身は元のまま)。共有物は ScriptEngineBindCommon.h。
 #include "scripting/ScriptEngineBindCommon.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/ParticleEmitter.h"
+#include "ecs/components/Trigger.h"
 
 namespace dx12e
 {

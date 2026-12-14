@@ -15,6 +15,9 @@
 // ★モーダル / ダイアログ / パレットが開いている間の run は E_MODAL_OPEN（キー操作が効かないのと同じ規則）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/GridPlane.h"
+#include "ecs/components/NameTag.h"
 #include "core/mcp/McpManifestBuild.h"
 #include "core/mcp/McpPendingReplies.h"
 #include "core/mcp/McpScenePath.h"

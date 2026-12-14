@@ -21,6 +21,7 @@
 //       プリセットの選択を変えることはない。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/SkeletalAnimation.h"
 #include "core/AppAccess.h"
 #include "renderer/TaauMath.h"
 

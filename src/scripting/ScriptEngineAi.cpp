@@ -22,7 +22,10 @@
 
 #include "scene/Scene.h"
 #include "scene/Entity.h"
-#include "ecs/Components.h"
+#include "ecs/components/Brain.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "nav/NavCorridor.h"
 #include "nav/NavCrowd.h"
 #include "ai/AiSystem.h"

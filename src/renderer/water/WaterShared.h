@@ -12,6 +12,7 @@
 #include <cstring>
 
 #include "renderer/water/WaterMath.h"
+#include "ecs/components/WaterBody.h"
 
 namespace dx12e::water
 {

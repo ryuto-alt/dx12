@@ -8,7 +8,15 @@
 #include <entt/entt.hpp>
 #include <DirectXMath.h>
 #include "core/Types.h"
-#include "ecs/Components.h"
+#include "ecs/components/AnimatorController.h"
+#include "ecs/components/DecalComponent.h"
+#include "ecs/components/FoliageLayer.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/SculptMesh.h"
+#include "ecs/components/Terrain.h"
+#include "ecs/components/Transform.h"
 #include "scene/Entity.h"
 #include "renderer/PostProcessSettings.h"
 #include "renderer/SSAOSettings.h"

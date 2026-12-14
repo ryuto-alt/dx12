@@ -6,7 +6,10 @@
 #include "core/AtomicFileJson.h"
 #include "editor/EditorContext.h"
 #include "editor/UndoSystem.h"
-#include "ecs/Components.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/ParticleEmitter.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "graphics/GraphicsDevice.h"
 #include "graphics/CommandList.h"
 #include "input/VirtualInput.h"   // 仮想入力モード中は OS のカーソルに触らない

@@ -13,7 +13,8 @@
 
 #include "core/PathResolver.h"
 #include "core/AtomicFileJson.h"
-#include "ecs/Components.h"
+#include "ecs/components/SpriteAnimator.h"
+#include <entt/entt.hpp>
 #include "editor/EditorContext.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/Texture.h"

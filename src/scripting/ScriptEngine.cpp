@@ -1,4 +1,18 @@
 #include "scripting/ScriptEngineBindCommon.h"
+#include "ecs/components/AudioSource.h"
+#include "ecs/components/Brain.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/ParticleEmitter.h"
+#include "ecs/components/Sprite2D.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
+#include "ecs/components/UIImage.h"
+#include "ecs/components/UIRect.h"
+#include "ecs/components/UiTween.h"
 
 namespace dx12e
 {

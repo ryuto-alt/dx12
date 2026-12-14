@@ -12,6 +12,7 @@
 //   ・エディタ UI（ノード編集）は別担当。ここは AI / スクリプト向けの入口だけ。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/MeshRenderer.h"
 #include "core/mcp/McpManifestBuild.h"
 #include "core/mcp/McpSafety.h"
 #include "core/AtomicFile.h"

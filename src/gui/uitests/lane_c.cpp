@@ -4,7 +4,14 @@
 
 #include "core/Application.h"
 #include "core/PathResolver.h"
-#include "ecs/Components.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/ParticleEmitter.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/UICanvas.h"
+#include "ecs/components/UIImage.h"
+#include "ecs/components/UIScrollView.h"
+#include <entt/entt.hpp>
 #include "editor/EditorCommands.h"
 #include "editor/EditorContext.h"
 #include "renderer/Mesh.h"

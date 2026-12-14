@@ -1,4 +1,6 @@
 #include "editor/EditorCommands.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/Gimmick.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
 #include "editor/EditorPrefs.h"   // ui.themeVariant（W1-A14）

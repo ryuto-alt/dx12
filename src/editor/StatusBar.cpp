@@ -9,7 +9,9 @@
 #include "core/GameClock.h"
 #include "core/Version.h"
 #include "core/mcp/FleetGuard.h"        // QueryVideoMemoryMB
-#include "ecs/Components.h"
+#include "ecs/components/GridPlane.h"
+#include "ecs/components/NameTag.h"
+#include <entt/entt.hpp>
 #include "gui/UiClock.h"
 #include "renderer/Camera.h"
 #include "scene/Scene.h"

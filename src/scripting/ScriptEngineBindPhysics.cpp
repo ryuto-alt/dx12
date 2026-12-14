@@ -1,5 +1,10 @@
 // ScriptEngine::RegisterPhysicsBindings — ScriptEngine.cpp から移した Lua バインドの一部(中身は元のまま)。共有物は ScriptEngineBindCommon.h。
 #include "scripting/ScriptEngineBindCommon.h"
+#include "ecs/components/CharacterController.h"
+#include "ecs/components/Colliders.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/Transform.h"
 
 namespace dx12e
 {

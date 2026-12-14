@@ -8,7 +8,16 @@
 #include <DirectXMath.h>
 #include <entt/entt.hpp>
 #include "core/Types.h"
-#include "ecs/Components.h"
+#include "ecs/components/AudioSource.h"
+#include "ecs/components/CharacterController.h"
+#include "ecs/components/FoliageLayer.h"
+#include "ecs/components/InstanceGroupComp.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NetworkIdentity.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/SculptMesh.h"
+#include "ecs/components/Terrain.h"
 
 namespace dx12e
 {

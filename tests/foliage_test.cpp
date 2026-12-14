@@ -5,6 +5,8 @@
 //   ・風: 決定論 / 無風で 0 / 曲げで長さが保たれる / 時間に連続 / 位相がインスタンスごとに違う
 //   ・性能の目安: 100 万インスタンスのチャンク構築（時間は表示するだけ。判定は「終わること」）
 #include "renderer/Frustum.h"
+#include "ecs/components/FoliageLayer.h"
+#include "ecs/components/Transform.h"
 #include "renderer/foliage/FoliageIO.h"
 #include "renderer/foliage/FoliageLayerOps.h"
 #include "renderer/foliage/FoliageMath.h"

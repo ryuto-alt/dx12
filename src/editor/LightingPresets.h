@@ -13,7 +13,8 @@
 #include <cstring>
 
 #include "core/Types.h"
-#include "ecs/Components.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/Transform.h"
 #include "editor/LightMath.h"
 #include "renderer/PostProcessSettings.h"
 

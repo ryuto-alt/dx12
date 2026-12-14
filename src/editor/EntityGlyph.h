@@ -8,14 +8,14 @@
 #include "editor/EditorTheme.h"
 #include "editor/IconTable.h"
 #include "editor/EditorIcons.h"
-#include "ecs/Components.h"
+#include "ecs/components/ComponentCommon.h"
+#include <entt/entt.hpp>
 
 #pragma warning(push)
 #pragma warning(disable: 4201)
 #include <imgui.h>
 #pragma warning(pop)
 
-#include <entt/entt.hpp>
 
 namespace dx12e
 {

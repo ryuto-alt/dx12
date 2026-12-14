@@ -10,11 +10,23 @@
 #include "scene/SceneSerializer.h"
 #include "scene/MissingModel.h"
 #include "scene/Entity.h"
-#include "ecs/Components.h"
+#include "ecs/components/ComponentCommon.h"
+#include "ecs/components/AudioSource.h"
+#include "ecs/components/Colliders.h"
+#include "ecs/components/DataComponent.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/PrefabLink.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/Tag.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
+#include <entt/entt.hpp>
 #include "ecs/ComponentMeta.h"
 #include "renderer/Mesh.h"   // Scene のデストラクタが Mesh の完全型を要る
 
-#include <entt/entt.hpp>
 #include <nlohmann/json.hpp>
 
 #include <cstdio>

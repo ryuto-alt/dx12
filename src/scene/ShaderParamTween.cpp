@@ -1,6 +1,8 @@
 #include "scene/ShaderParamTween.h"
 
-#include "ecs/Components.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/MeshRenderer.h"
+#include <entt/entt.hpp>
 #include "resource/ShaderDiagnostics.h"
 
 #include <algorithm>

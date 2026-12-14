@@ -6,6 +6,7 @@
 #include <entt/entt.hpp>
 
 #include "core/Types.h"
+#include "ecs/components/ParticleEmitter.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/RenderTarget.h"
 #include "renderer/ParticleSystem.h"

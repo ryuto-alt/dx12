@@ -1,5 +1,7 @@
 // ScriptEngine::RegisterEventsBinding — ScriptEngine.cpp から移した Lua バインドの一部(中身は元のまま)。共有物は ScriptEngineBindCommon.h。
 #include "scripting/ScriptEngineBindCommon.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/NetworkIdentity.h"
 
 namespace dx12e
 {

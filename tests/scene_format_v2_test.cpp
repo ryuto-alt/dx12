@@ -16,10 +16,15 @@
 #include "scene/SceneSerializer.h"
 #include "scene/SceneFormatV2.h"
 #include "scene/Entity.h"
-#include "ecs/Components.h"
+#include "ecs/components/ComponentCommon.h"
+#include "ecs/components/Colliders.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "renderer/Mesh.h"   // Scene のデストラクタが Mesh の完全型を要る
 
-#include <entt/entt.hpp>
 
 #include <cfloat>
 #include <cmath>

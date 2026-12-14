@@ -8,6 +8,16 @@
 // GPU も窓も要らない。
 
 #include "editor/HierarchyLogic.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/GridPlane.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/Tag.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/UIRect.h"
 #include "editor/HierarchyCommands.h"
 
 #include "scene/Scene.h"
