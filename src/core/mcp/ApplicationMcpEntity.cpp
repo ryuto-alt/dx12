@@ -11,6 +11,9 @@
 #include "core/mcp/McpSafety.h"   // M5: ファイルジャーナル（書く直前に JournalBackup）
 #include "core/AtomicFile.h"      // 原子的な保存（Lua / シェーダの書き出し）
 #include "scene/ScenePartition.h"   // 分割保存のシーン（セルファイルの扱い）
+#include "editor/HierarchyActions.h"   // フォルダの作成 / 解除（group_entities の folder / ungroup_folder）
+#include "editor/FolderStyle.h"
+#include "ecs/EditorFlags.h"
 #include "scene/JsonArchive.h"      // §6.1: info.serialize/deserialize は Archive 越し
 
 namespace dx12e { nlohmann::json McpSafetyInfoJson(); }   // ApplicationMcpManifest.cpp
@@ -28,6 +31,31 @@ namespace dx12e { nlohmann::json McpSafetyInfoJson(); }   // ApplicationMcpManif
 namespace dx12e
 {
 using namespace appdetail;
+
+namespace
+{
+// 「id（数値）/ guid（16 桁 hex）/ 名前」のどれでもエンティティを引く（フォルダ操作用の共通口）。
+entt::entity resolveFlexible(entt::registry& reg, const nlohmann::json& v, const char* what)
+{
+    if (v.is_number_integer() || v.is_number_unsigned())
+    {
+        const auto e = static_cast<entt::entity>(v.get<u32>());
+        if (!reg.valid(e)) throw McpError(McpErr::NotFound,
+            std::string("invalid ") + what + " id: " + std::to_string(v.get<u32>()),
+            "今のシーンの entityId を渡す（Stop / シーン再読込で id は変わる。guid や名前でも指せる）");
+        return e;
+    }
+    if (!v.is_string()) throw McpError(McpErr::InvalidParam, std::string(what) + ": id(数値) / guid / 名前 のいずれかを渡す",
+        "数値（entityId）・16 桁 hex の guid・完全一致の名前のどれかで指す。dx12_list_entities で確かめられる");
+    const std::string s = v.get<std::string>();
+    if (const uint64_t g = ParseEntityGuidHex(s); g != 0 && s.size() == 16)
+        if (const entt::entity e = FindEntityByGuid(reg, g); e != entt::null) return e;
+    for (auto [oe, tag] : reg.view<NameTag>().each())
+        if (tag.name == s) return oe;
+    throw McpError(McpErr::NotFound, std::string(what) + " not found: " + s,
+        "guid（16 桁 hex。dx12_list_entities の guid）か完全一致の名前を渡す");
+}
+}
 
 
 // ---- エンティティ / コンポーネント / シーン入出力 ----
@@ -67,6 +95,11 @@ void Application::RegisterMcpEntityMethods()
                 ++matched;
                 if (!inPage) continue;
                 json item{{"entityId", static_cast<u32>(e)}, {"id", static_cast<u32>(e)}, {"name", nm}};
+                if (reg.all_of<EditorFolder>(e))
+                {
+                    item["isFolder"] = true;   // 整理用フォルダ（Transform は単位・ゲームの挙動に影響しない）
+                    if (const auto* gd = reg.try_get<EntityGuid>(e)) item["guid"] = FormatEntityGuidHex(gd->value);
+                }
                 if (verbose) item["componentTypes"] = std::move(types);
                 arr.push_back(std::move(item));
             }
@@ -1372,23 +1405,18 @@ void Application::RegisterMcpEntityMethods()
             resp["ok"] = true;
         });
 
-    McpDefine("group_entities", "entities:any,name:string,names:any", DX12E_MCP_HANDLER
+    McpDefine("group_entities", "color:any,entities:any,folder:string,name:string,names:any,parent:any", DX12E_MCP_HANDLER
         {
-            // 複数エンティティを空の親(グループ)へまとめる。ヒエラルキーの Ctrl+G と同じ動作。
-            // 親は原点・無回転・スケール1で作るので、子のワールド行列は変わらない＝見た目は動かない。
+            // 複数エンティティをまとめる。
+            //   folder 指定あり: 整理用のフォルダ（Folder）を作る。ヒエラルキーの Ctrl+G と同じ。★1 回の Undo。★ワールド位置は保つ。
+            //   folder 指定なし: 従来どおり空の親(グループ)。親は原点・無回転・スケール1で作るので、子のワールド行列は変わらない＝見た目は動かない。
             auto& reg = m_scene->GetRegistry();
 
-            // entities(id 配列) と names(名前配列) の両方を受ける
+            // entities(id / guid / 名前の配列) と names(名前配列) の両方を受ける
             std::vector<entt::entity> targets;
             if (params.contains("entities"))
                 for (const auto& v : params["entities"])
-                {
-                    auto e = static_cast<entt::entity>(v.get<u32>());
-                    if (!reg.valid(e)) throw McpError(McpErr::NotFound,
-                        "invalid entity id: " + std::to_string(v.get<u32>()),
-                        "entities には今のシーンの entityId を渡す（Stop / シーン再読込で id は変わる。dx12_list_entities で取り直す）");
-                    targets.push_back(e);
-                }
+                    targets.push_back(resolveFlexible(reg, v, "entities"));
             if (params.contains("names"))
             {
                 // 名前 → 最初に見つかる 1 体（従来の線形走査と同じ解決）。件数が多いとき（M×N の 2 乗）は索引を 1 回だけ作る
@@ -1415,6 +1443,57 @@ void Application::RegisterMcpEntityMethods()
                 }
             }
             if (targets.empty()) throw std::runtime_error("missing 'entities' or 'names'");
+
+            if (params.contains("folder") && params["folder"].is_string())
+            {
+                // ---- フォルダを作る（HierarchyPanel の Ctrl+G と同じ関数 hier::CreateFolder）----
+                if (!m_editorCtx) throw McpError(McpErr::ModeConflict, "editor context unavailable",
+                    "フォルダの作成は Undo を積むため、エディタ起動中にだけ使える");
+                std::string base = params["folder"].get<std::string>();
+                if (base.empty()) base = "Folder";
+                auto taken = [&](const std::string& s) {
+                    for (auto [oe, tag] : reg.view<NameTag>().each()) if (tag.name == s) return true;
+                    return false;
+                };
+                std::string fname = base;
+                for (int n = 2; taken(fname); ++n) fname = base + "_" + std::to_string(n);
+
+                entt::entity parentOverride = entt::null;
+                if (params.contains("parent") && !params["parent"].is_null())
+                {
+                    parentOverride = resolveFlexible(reg, params["parent"], "parent");
+                    if (!reg.all_of<Transform>(parentOverride)) throw std::runtime_error("parent has no Transform");
+                }
+                int color = -1;
+                if (params.contains("color") && !params["color"].is_null())
+                {
+                    if (params["color"].is_number_integer()) color = params["color"].get<int>();
+                    else
+                    {
+                        color = folderstyle::ParseColor(params["color"].get<std::string>());
+                        if (color == -2) throw std::runtime_error("color: 赤/橙/黄/緑/水/青/紫/桃 または red/orange/yellow/green/cyan/blue/purple/pink、#RRGGBB、none");
+                    }
+                }
+                const size_t before = reg.storage<EditorFolder>().size();
+                const entt::entity folder = hier::CreateFolder(reg, *m_editorCtx, targets, fname.c_str(), parentOverride, color);
+                if (folder == entt::null || reg.storage<EditorFolder>().size() == before)
+                    throw std::runtime_error("folder was not created");
+                m_editorCtx->Select(folder);
+                size_t moved = 0;
+                for (auto [e2, t2] : reg.view<Transform>().each()) if (t2.parent == folder) ++moved;
+                const auto* gd = reg.try_get<EntityGuid>(folder);
+                resp["ok"] = true;
+                resp["result"] = nlohmann::json{
+                    {"folderId", static_cast<u32>(folder)},
+                    {"folder", gd ? FormatEntityGuidHex(gd->value) : std::string()},
+                    {"guid", gd ? FormatEntityGuidHex(gd->value) : std::string()},
+                    {"name", fname},
+                    {"count", moved},
+                    {"sceneGeneration", m_sceneGeneration},
+                };
+                Logger::Info("MCP group_entities: フォルダ '{}' に {} 件をまとめました", fname, moved);
+                return;
+            }
 
             // 祖先も対象に含まれている子は除く(親ごと動くので二重に付け替えない)。
             // 対象が多いとき線形探索だと M の 2 乗になるので集合で引く
@@ -1479,6 +1558,27 @@ void Application::RegisterMcpEntityMethods()
                 {"sceneGeneration", m_sceneGeneration},
             };
             Logger::Info("MCP group_entities: '{}' に {} 件をまとめました", gname, members.size());
+        });
+
+    McpDefine("ungroup_folder", "folder:any", DX12E_MCP_HANDLER
+        {
+            // フォルダを解除する（1 段）。中身はフォルダの親（無ければルート）へ出る。ワールド位置は保つ。1 回の Undo。
+            auto& reg = m_scene->GetRegistry();
+            if (!params.contains("folder")) throw std::runtime_error("missing 'folder'");
+            const entt::entity f = resolveFlexible(reg, params["folder"], "folder");
+            if (!eflags::Self<EditorFolder>(reg, f)) throw McpError(McpErr::InvalidParam, "entity is not a folder",
+                "folder には dx12_group_entities の folder で作ったフォルダ（list_entities の isFolder:true）を渡す");
+            if (!m_editorCtx) throw McpError(McpErr::ModeConflict, "editor context unavailable",
+                "フォルダの解除は Undo を積むため、エディタ起動中にだけ使える");
+            const std::string fname = reg.all_of<NameTag>(f) ? reg.get<NameTag>(f).name : std::string();
+            const std::vector<entt::entity> moved = hier::UngroupFolders(reg, *m_editorCtx, {f});
+            resp["ok"] = true;
+            resp["result"] = nlohmann::json{
+                {"name", fname},
+                {"count", moved.size()},
+                {"sceneGeneration", m_sceneGeneration},
+            };
+            Logger::Info("MCP ungroup_folder: '{}' を解除（中身 {} 件）", fname, moved.size());
         });
 
     McpDefine("rename_entity", "entity:any,name:string", DX12E_MCP_HANDLER

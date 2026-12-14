@@ -239,7 +239,7 @@ void FillManifestChunk2(ManifestRows& o)
             P("entity", "entityRef", false, nullptr, nullptr, nullptr, nullptr, "エンティティ id(int)。name と排他。"),
             P("name", "string", false, nullptr, nullptr, nullptr, nullptr, "エンティティ名(完全一致)。id の代わりに使える。Stop 後など id が変わる場面で安定。"),
         })});
-    o.push_back({"get_hierarchy", M("シーン全体の親子ツリーを返す。{roots:[{entityId, name, children:[...]}], count, sceneGeneration}。"
+    o.push_back({"get_hierarchy", M("シーン全体の親子ツリーを返す。{roots:[{entityId, name, children:[...]}], count, sceneGeneration}。整理用フォルダのノードは isFolder:true。"
         "ノードが多いと既定 20000 個で打ち切り、truncated:true と nextRootOffset を付ける（rootOffset で続き・limit:0 で無制限・root で部分木だけ）。",
         "get hierarchy シーン階層ツリー取得",
         "entity", "", "", McpEffect::Read, "any", 8000, true, false,
@@ -436,13 +436,22 @@ void FillManifestChunk4(ManifestRows& o)
 
 void FillManifestChunk5(ManifestRows& o)
 {
-    o.push_back({"group_entities", M("複数エンティティを空の親(グループ)へまとめる。ヒエラルキーの Ctrl+G と同じ。★親は原点・無回転・スケール1で作るので子のワールド位置は動かない(見た目は完全に同じまま)。",
-        "group entities グループ化",
+    o.push_back({"group_entities", M("複数エンティティをまとめる。folder 指定ありならヒエラルキーの Ctrl+G と同じ「フォルダ」を作る(整理専用: Transform は常に単位・ゲームの挙動に影響しない・ワールド位置は保つ・1 回の Undo)。folder 省略なら従来の空の親(グループ)。★親は原点・無回転・スケール1で作るので子のワールド位置は動かない(見た目は完全に同じまま)。",
+        "group entities グループ化 フォルダ",
         "entity", "", "", McpEffect::WriteScene, "any", 10000, false, false,
         "none", "dx12_group_entities", {
-            P("entities", "array", false, nullptr, nullptr, nullptr, nullptr, "まとめる エンティティ id の配列。names と併用可。"),
+            P("entities", "array", false, nullptr, nullptr, nullptr, nullptr, "まとめる エンティティの配列。要素は id(数値) / guid(16桁hex) / 名前。names と併用可。"),
             P("names", "array", false, nullptr, nullptr, nullptr, nullptr, "まとめる エンティティ名(完全一致)の配列。entities と併用可。"),
-            P("name", "string", false, nullptr, nullptr, nullptr, nullptr, "グループ名。省略時 'Group'。重複したら連番が付く。"),
+            P("name", "string", false, nullptr, nullptr, nullptr, nullptr, "グループ名(folder 省略時)。省略時 'Group'。重複したら連番が付く。"),
+            P("folder", "string", false, nullptr, nullptr, nullptr, nullptr, "指定するとフォルダを作る(その名前)。重複したら連番。応答に folderId / folder(guid) / guid。"),
+            P("parent", "any", false, nullptr, nullptr, nullptr, nullptr, "folder 指定時: フォルダの親(id / guid / 名前)。省略で、まとめる物の元の親(全員同じなら)かルート。"),
+            P("color", "any", false, nullptr, nullptr, nullptr, nullptr, "folder 指定時: 色(0..7 / 赤 橙 黄 緑 水 青 紫 桃 / red orange yellow green cyan blue purple pink / #RRGGBB / none)。"),
+        })});
+    o.push_back({"ungroup_folder", M("フォルダを解除する(1 段)。中身はフォルダの親(無ければルート)へ出て、フォルダは消える。ワールド位置は保つ。1 回の Undo。",
+        "ungroup folder フォルダ解除",
+        "entity", "", "", McpEffect::WriteScene, "any", 10000, false, false,
+        "none", "dx12_ungroup_folder", {
+            P("folder", "any", true, nullptr, nullptr, nullptr, nullptr, "解除するフォルダ(id / guid / 名前)。list_entities の isFolder:true のもの。"),
         })});
     o.push_back({"imgui_find", M("ImGui のウィンドウ / ドックのタブ / 名前つき要素を名前で探し、矩形を返す。★座標を推測せず狙うための道具(dx12_imgui_pointer の x,y にそのまま渡せる)。",
         "imgui find UI要素を名前で探す",
@@ -518,7 +527,7 @@ void FillManifestChunk5(ManifestRows& o)
         "none", "dx12_list_assets", {
             P("type", "enum", false, "model|texture|script|audio|scene|prefab|shader", nullptr, nullptr, nullptr, "種別フィルタ。省略で全種別。"),
         })});
-    o.push_back({"list_entities", M("今開いてるシーンのエンティティ一覧(entityId, name)を返す。verbose で componentTypes も付く。",
+    o.push_back({"list_entities", M("今開いてるシーンのエンティティ一覧(entityId, name)を返す。verbose で componentTypes も付く。整理用フォルダは isFolder:true と guid が付く。",
         "list entities エンティティ一覧",
         "entity", "", "", McpEffect::Read, "any", 8000, true, false,
         "none", "dx12_list_entities", {

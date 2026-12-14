@@ -4,7 +4,8 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/AssetRelPath.h"
-#include "core/DebugOut.h"             // §4.5: OutputDebugStringA はデバッガが付いているときだけ
+#include "editor/HierarchyActions.h"   // フォルダにまとめる（Ctrl+G）
+#include "core/DebugOut.h"           // §4.5: OutputDebugStringA はデバッガが付いているときだけ
 #include "core/SceneSwitchProfile.h"   // 段 0: シーン切替の計測（Present の間隔 / IBL）
 #include "core/SplitScreen.h"
 #include "renderer/ShadingV2Math.h"
@@ -4166,53 +4167,14 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         m_editorCtx->pendingGroupSelection = false;
         auto& reg = m_scene->GetRegistry();
 
-        // 祖先も一緒に選ばれている子は除く（親ごと動くので二重に付け替えない）
-        auto ancestorSelected = [&](entt::entity e) {
-            const auto* t = reg.try_get<Transform>(e);
-            entt::entity cur = t ? t->parent : entt::null;
-            for (int d = 0; cur != entt::null && reg.valid(cur) && d < 4096; ++d)
-            {
-                if (m_editorCtx->IsSelected(cur)) return true;
-                const auto* pt = reg.try_get<Transform>(cur);
-                cur = pt ? pt->parent : entt::null;
-            }
-            return false;
-        };
-
-        std::vector<std::pair<entt::entity, entt::entity>> members;   // (子, 元の親)
-        for (entt::entity e : m_editorCtx->selectedEntities)
+        // 「選択をフォルダにまとめる」: 整理用のフォルダ（Transform は単位）を作って選択を入れる。ワールド位置は保つ・1 回の Undo。
+        if (!hier::TopLevelMembers(reg, m_editorCtx->selectedEntities).empty())
         {
-            if (!reg.valid(e) || !reg.all_of<Transform>(e)) continue;
-            if (reg.all_of<GridPlane>(e)) continue;      // 内部用グリッドは巻き込まない
-            if (ancestorSelected(e)) continue;
-            members.emplace_back(e, reg.get<Transform>(e).parent);
-        }
-
-        if (!members.empty())
-        {
-            // 元の親が全員同じならグループもそこへ入れる（階層の位置を保つ）
-            const entt::entity commonParent = members.front().second;
-            const bool sameParent = std::all_of(members.begin(), members.end(),
-                [&](const auto& m) { return m.second == commonParent; });
-
-            entt::entity group = reg.create();
-            reg.emplace<NameTag>(group, NameTag{"Group"});
-            Transform gt{};
-            if (sameParent) gt.parent = commonParent;
-            reg.emplace<Transform>(group, gt);
-
-            for (const auto& [child, oldParent] : members)
-            {
-                (void)oldParent;
-                reg.get<Transform>(child).parent = group;
-            }
-
-            m_editorCtx->undoSystem.PushCommand(
-                std::make_unique<GroupCommand>(&reg, "Group", group,
-                                               sameParent ? commonParent : entt::null, members));
-            m_editorCtx->Select(group);
-            m_editorCtx->requestRenameEntity = group;   // その場で名前を入力させる
-            Logger::Info("グループ化: {} 件をまとめました", members.size());
+            const size_t n = hier::TopLevelMembers(reg, m_editorCtx->selectedEntities).size();
+            const entt::entity folder = hier::CreateFolder(reg, *m_editorCtx, m_editorCtx->selectedEntities);
+            m_editorCtx->Select(folder);
+            m_editorCtx->requestRenameEntity = folder;   // その場で名前を入力させる
+            Logger::Info("フォルダにまとめる: {} 件をまとめました", n);
         }
     }
 

@@ -554,7 +554,8 @@ MCP ツール名は `dx12_` 接頭辞付き。同期欄: **同期** = 即返り�
 | `dx12_set_component` | `{entity:int, component:string(jsonKey), data:object\|array}` | `{entityId, component}` |
 | `dx12_remove_component` | `{entity:int, component:string}` | `{entityId, removed}` |
 | `dx12_set_parent` | `{entity:int, parent?:int}` | `ok` ※parent 省略で親解除 |
-| `dx12_group_entities` | `{entities?:int[], names?:string[], name?:string}` | `{groupId, name, count}` ※空の親にまとめる（原点・単位スケール＝見た目は不変）。入れ子の子は自動除外、Undo 可 |
+| `dx12_group_entities` | `{entities?:(int\|string)[], names?:string[], name?:string, folder?:string, parent?:int\|string, color?:int\|string}` | `folder` なし: `{groupId, name, count}` ※空の親にまとめる（原点・単位スケール＝見た目は不変）。`folder` あり: **フォルダ**を作る（ヒエラルキーの Ctrl+G と同じ。整理専用・Transform は常に単位・ワールド位置は保つ・1 回の Undo）→ `{folderId, folder(guid), guid, name, count}`。`entities` の要素は id（数値）/ guid（16 桁 hex）/ 名前。`parent` でフォルダの親、`color` は 0..7 / 赤 橙 黄 緑 水 青 紫 桃 / red … pink / `#RRGGBB` / `none`。入れ子の子は自動除外、Undo 可 |
+| `dx12_ungroup_folder` | `{folder:int\|string}`（id / guid / 名前） | `{name, count}` ※フォルダを 1 段解除。中身はフォルダの親（無ければルート）へ出て、フォルダは消える。ワールド位置は保つ・1 回の Undo。`dx12_list_entities` / `dx12_get_hierarchy` は整理用フォルダに `isFolder:true`（list は `guid` も）を付ける |
 | `dx12_rename_entity` | `{entity:int, name:string}` | `{name}` ※重複は連番付与 |
 | `dx12_select_entity` | `{entity:int}` | `{selected}` | ※1 体だけ選ぶ旧ツール(無傷で残る)。**複数選択・名前パターン・追加/解除・全解除・フォーカスは `dx12_editor_select`(§0-9)** |
 | `dx12_focus_camera` | `{entity:int}` | `{cameraPos:[x,y,z], target, distance}` |

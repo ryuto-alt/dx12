@@ -114,6 +114,69 @@ private:
     std::vector<std::pair<EntityRef, EntityRef>> m_children;   // (子, 元の親)
 };
 
+// ── フォルダ 1 個の生成 / 破棄（フォルダにまとめる・フォルダを解除の Undo 用）──
+// 子の付け替えは別（TransformCommand。parent / 位置 / 兄弟順を guid つきで持つ）。CompositeCommand で束ねて 1 エントリにする:
+//   まとめる … [FolderLifeCommand(exists=true), TransformCommand × N]   Undo は逆順（子を戻してからフォルダを消す）
+//   解除     … [TransformCommand × N, FolderLifeCommand(exists=false)]   Undo は逆順（フォルダを作り直してから子を戻す）
+// 作成のたびに同じ guid を付け直すので、後続のコマンドが持つ guid 参照は引き直せる。
+class FolderLifeCommand : public IUndoCommand
+{
+public:
+    // exists: Redo したあとにフォルダが「ある」か。folder は今あるフォルダ（作る側は作成済み / 解除側は破棄する前）。
+    FolderLifeCommand(entt::registry* reg, entt::entity folder, bool exists)
+        : m_reg(reg), m_exists(exists), m_ref(MakeRef(reg, folder))
+    {
+        if (const auto* n = reg->try_get<NameTag>(folder)) m_name = n->name;
+        if (const auto* f = reg->try_get<EditorFolder>(folder)) m_data = *f;
+        if (const auto* t = reg->try_get<Transform>(folder))
+        {
+            m_parent = MakeRef(reg, t->parent);
+            m_order = t->siblingOrder;
+        }
+        m_hidden   = reg->all_of<EditorHidden>(folder);
+        m_locked   = reg->all_of<EditorLocked>(folder);
+        m_disabled = reg->all_of<EntityDisabled>(folder);
+    }
+
+    void Redo() override { if (m_exists) Create(); else Destroy(); }
+    void Undo() override { if (m_exists) Destroy(); else Create(); }
+    const char* GetName() const override { return m_exists ? "Create Folder" : "Delete Folder"; }
+
+private:
+    void Create()
+    {
+        if (m_ref.Resolve(*m_reg) != entt::null) return;
+        const entt::entity f = m_reg->create();
+        m_reg->emplace<NameTag>(f, NameTag{m_name});
+        Transform t{};
+        const entt::entity p = m_parent.Resolve(*m_reg);
+        if (p != entt::null) t.parent = p;
+        t.siblingOrder = m_order;
+        m_reg->emplace<Transform>(f, t);
+        m_reg->emplace<EditorFolder>(f, m_data);
+        if (m_hidden)   m_reg->emplace<EditorHidden>(f);
+        if (m_locked)   m_reg->emplace<EditorLocked>(f);
+        if (m_disabled) m_reg->emplace<EntityDisabled>(f);
+        m_ref = AdoptRef(*m_reg, f, m_ref.guid);
+    }
+    void Destroy()
+    {
+        const entt::entity f = m_ref.Resolve(*m_reg);
+        if (f == entt::null) return;
+        m_reg->destroy(f);
+        m_ref.hint = entt::null;   // guid は残す（もう一度作るとき同じ guid を付ける）
+    }
+
+    entt::registry* m_reg;
+    bool            m_exists;
+    EntityRef       m_ref;
+    EntityRef       m_parent;
+    std::string     m_name;
+    EditorFolder    m_data;
+    int             m_order = 0;
+    bool            m_hidden = false, m_locked = false, m_disabled = false;
+};
+
 // ── 空の子エンティティの作成（Undo で消す / Redo で作り直す）──
 class CreateEmptyCommand : public IUndoCommand
 {

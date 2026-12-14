@@ -1086,6 +1086,8 @@ void Application::RegisterMcpEditorMethods()
                 // 計測は tier 0 で行うこと（間引き中の fps / frameMs は上限で頭打ちになる）。
                 rep["throttleTier"]    = m_editorCtx ? m_editorCtx->frameThrottle.tier : 0;
                 rep["alwaysRealtime"]  = m_editorCtx ? m_editorCtx->frameThrottle.alwaysRealtime : false;
+                // ヒエラルキーパネルの Render（行の構築 + 描画）の CPU 時間。直近 1 フレームの値（editorUi の内数）。
+                rep["hierarchyPanelMs"] = m_editorCtx ? std::round(static_cast<double>(m_editorCtx->hierRenderMs) * 1000.0) / 1000.0 : 0.0;
             }
             rep["dred"] = m_graphicsDevice ? m_graphicsDevice->GetOptions().dred : false;
             rep["instancing"] = m_instancingEnabled;   // settings.json "render_instancing" で A/B 可

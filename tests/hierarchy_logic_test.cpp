@@ -509,7 +509,7 @@ void TestSerialization()
 
     const std::string jf = SceneSerializer::SerializeEntity(src, flagged, "");
     const auto fj = nlohmann::json::parse(jf);
-    CHECK(fj.value("editorHidden", false) && fj.value("editorLocked", false) && fj.value("editorFolder", false));
+    CHECK(fj.value("editorHidden", false) && fj.value("editorLocked", false) && fj.contains("folder") && fj["folder"].is_object());
     CHECK(fj.value("siblingOrder", 0) == 48);
 
     // 往復

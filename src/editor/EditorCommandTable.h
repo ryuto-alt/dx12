@@ -99,7 +99,8 @@ inline constexpr Def kCommands[] = {
     {"edit.duplicate",   "複製",                             "Duplicate",         "編集",     "Ctrl+D",       "", "選択を複製",                           Scope::Editor, KeyMode::Typing},
     {"edit.delete",      "削除",                             "Delete",            "編集",     "Del",          "", "削除（フォーカス中のパネルだけが反応）", Scope::Editor, KeyMode::Panel},
     {"edit.rename",      "名前を変更",                       "Rename",            "編集",     "F2",           "", "選択エンティティの名前を変更",         Scope::Editor, KeyMode::Typing},
-    {"edit.group",       "選択をグループ化",                 "Group",             "編集",     "Ctrl+G",       "", "選択をグループ化（ヒエラルキーにフォーカス時）", Scope::Editor, KeyMode::Panel},
+    {"edit.group",       "選択をフォルダにまとめる",         "Group Folder",      "編集",     "Ctrl+G",       "", "選択を整理用のフォルダにまとめる（ワールド位置は保つ・ヒエラルキーにフォーカス時）", Scope::Editor, KeyMode::Panel},
+    {"edit.ungroup",     "フォルダを解除",                   "Ungroup Folder",    "編集",     "Ctrl+Alt+G",   "", "選択したフォルダを解除する（中身を 1 段上へ出す。ワールド位置は保つ）", Scope::Editor, KeyMode::Typing},
     {"edit.selectNone",  "選択を解除",                       "Deselect",          "編集",     "Esc",          "", "選択解除（フライ中は解除 / Play 一時停止中は停止）", Scope::Always, KeyMode::Typing},
     // ==== lane-B begin ====
     // ==== lane-B end ====

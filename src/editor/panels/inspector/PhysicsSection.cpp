@@ -11,7 +11,8 @@ void InspectorPanel::SecRigidBody(entt::registry& reg, EditorContext& ctx, Scene
 {
     {
         bool hasRb = reg.all_of<RigidBody>(ctx.selectedEntity);
-        if (ctx.selectedEntities.size() <= 1 && (!pg::FilterActive() || insp::PropertyMatches(g_ui.filter, "Physics"))
+        const bool isFolder = reg.all_of<EditorFolder>(ctx.selectedEntity);   // フォルダは整理専用（物理を付けない）
+        if (!isFolder && ctx.selectedEntities.size() <= 1 && (!pg::FilterActive() || insp::PropertyMatches(g_ui.filter, "Physics"))
             && ui::Checkbox("Physics", &hasRb))
         {
             if (hasRb)

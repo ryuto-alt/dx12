@@ -415,7 +415,9 @@ struct Index
 };
 
 // 表示行（開いている親の子だけ）。明示スタックの DFS。
-struct Row { entt::entity e; int depth; };
+// vk: 行の種類（0 = 実体 / 1 = 連番名の自動グループ / 2 = 種類別の分類。editor/HierarchyGrouping.h の RowKind）。
+//     仮想ノード（vk != 0）は e == null で、gid が GroupModel::groups の番号。
+struct Row { entt::entity e; int depth; unsigned char vk = 0; uint32_t gid = 0; };
 
 inline void BuildRows(const Index& idx, const std::unordered_set<entt::entity>& open, std::vector<Row>& rows,
                       bool openAll = false)
@@ -452,13 +454,15 @@ inline bool RangeBetween(const std::vector<Row>& rows, entt::entity a, entt::ent
     size_t ia = rows.size(), ib = rows.size();
     for (size_t i = 0; i < rows.size(); ++i)
     {
+        if (rows[i].vk != 0) continue;   // 仮想ノード（グループ）は端点にならない
         if (rows[i].e == a) ia = i;
         if (rows[i].e == b) ib = i;
     }
     if (ia == rows.size() || ib == rows.size()) return false;
     if (ia > ib) std::swap(ia, ib);
     out.clear();
-    for (size_t i = ia; i <= ib; ++i) out.push_back(rows[i].e);
+    for (size_t i = ia; i <= ib; ++i)
+        if (rows[i].vk == 0) out.push_back(rows[i].e);   // 範囲の中の仮想ノードは飛ばす（中身は畳まれていれば含まれない）
     return true;
 }
 

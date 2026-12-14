@@ -555,9 +555,82 @@ static void TestReviewFixes(const fs::path& tmpRoot)
     }
 }
 
+// ヒエラルキーのフォルダ（EditorFolder: color / note）が .unoscene へクックされ、GameRuntime と同じ読み込み（Load）で
+// 入れ子の構造ごと元どおりに戻ること。フォルダは整理専用（Transform は単位）。
+static void TestFolderCook(const fs::path& tmpRoot)
+{
+    const fs::path src = tmpRoot / "folders" / "src" / "assets";
+    const fs::path out = tmpRoot / "folders" / "out" / "assets";
+    {
+        Scene sc;
+        auto& r = sc.GetRegistry();
+        auto mk = [&](const char* name, entt::entity parent) {
+            const entt::entity e = r.create();
+            r.emplace<NameTag>(e, NameTag{name});
+            Transform t; t.parent = parent;
+            r.emplace<Transform>(e, t);
+            return e;
+        };
+        const entt::entity fA = mk("FolderA", entt::null);
+        const entt::entity fB = mk("FolderB_Inner", fA);
+        const entt::entity fC = mk("FolderC_Empty", entt::null);
+        r.emplace<EditorFolder>(fA, EditorFolder{3, "outer note"});
+        r.emplace<EditorFolder>(fB, EditorFolder{kFolderColorCustomFlag | 0x336699, ""});
+        r.emplace<EditorFolder>(fC, EditorFolder{});
+        const entt::entity w1 = mk("Wall_1", fB);
+        const entt::entity w2 = mk("Wall_2", fB);
+        const entt::entity lone = mk("Lone", fA);
+        r.get<Transform>(w1).position = {1.0f, 2.0f, 3.0f};
+        r.get<Transform>(w2).position = {-4.0f, 0.5f, 7.0f};
+        r.get<Transform>(lone).position = {0.0f, 9.0f, 0.0f};
+        mk("RootThing", entt::null);
+        fs::create_directories(src / "scenes");
+        CHECK(SceneSerializer::Save(sc, (src / "scenes" / "folders.json").string(), src.string() + "/"), "フォルダ付きシーンを保存できない");
+    }
+    cook::ProjectCookOptions opt;
+    const cook::ProjectCookReport rep = cook::CookProjectFolder(src.string(), out.string(), opt);
+    CHECK(rep.failures.empty(), "フォルダ付きシーンのクックに失敗");
+    CHECK(rep.jsonLeft == 0, "JSON が残っている");
+    const std::string srcAssets = src.string() + "/", outAssets = out.string() + "/";
+    const fs::path cookedPath = out / "scenes" / "folders.json";
+    CHECK(cook::IsUnoscene(ReadAll(cookedPath)), "UNOS ではない");
+
+    Scene a, b;
+    CHECK(SceneSerializer::Load(a, (src / "scenes" / "folders.json").string(), srcAssets));
+    CHECK(SceneSerializer::Load(b, cookedPath.string(), outAssets), "クック済みのフォルダ付きシーンを読めない");
+    CHECK(DumpScene(a, srcAssets) == DumpScene(b, srcAssets), "クック前後でフォルダ付きシーンが違う");
+
+    auto& rb = b.GetRegistry();
+    auto find = [&](const char* nm) {
+        for (auto [e, n] : rb.view<NameTag>().each()) if (n.name == nm) return e;
+        return entt::entity{entt::null};
+    };
+    const entt::entity fA = find("FolderA"), fB = find("FolderB_Inner"), fC = find("FolderC_Empty"), w1 = find("Wall_1"), lone = find("Lone");
+    CHECK(fA != entt::null && fB != entt::null && fC != entt::null && w1 != entt::null && lone != entt::null);
+    if (fA == entt::null || fB == entt::null || fC == entt::null || w1 == entt::null || lone == entt::null) return;
+    CHECK(rb.all_of<EditorFolder>(fA) && rb.all_of<EditorFolder>(fB) && rb.all_of<EditorFolder>(fC));
+    CHECK(rb.get<EditorFolder>(fA).color == 3 && rb.get<EditorFolder>(fA).note == "outer note", "フォルダの色 / 注釈が落ちた");
+    CHECK(rb.get<EditorFolder>(fB).color == (kFolderColorCustomFlag | 0x336699), "任意色が落ちた");
+    CHECK(rb.get<EditorFolder>(fC).color == -1 && rb.get<EditorFolder>(fC).note.empty(), "空フォルダの既定値が違う");
+    CHECK(rb.get<Transform>(fB).parent == fA, "入れ子のフォルダの親が違う");
+    CHECK(rb.get<Transform>(w1).parent == fB && rb.get<Transform>(lone).parent == fA, "フォルダの中身の親が違う");
+    CHECK(rb.get<Transform>(fA).parent == entt::null && rb.get<Transform>(fC).parent == entt::null);
+    CHECK(!rb.all_of<EditorFolder>(w1), "フォルダでない物がフォルダになった");
+    // 位置は保たれる（フォルダは単位なのでワールド = ローカル）
+    const Transform& tw = rb.get<Transform>(w1);
+    CHECK(tw.position.x == 1.0f && tw.position.y == 2.0f && tw.position.z == 3.0f);
+}
+
 int main(int argc, char** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    {
+        const fs::path rr = fs::temp_directory_path() / ("uno_cook_folders_" + std::to_string(GetCurrentProcessId()));
+        std::error_code e0;
+        fs::remove_all(rr, e0);
+        TestFolderCook(rr);
+        fs::remove_all(rr, e0);
+    }
     TestDataDocSynthetic();
     TestClassify();
     TestUnosRejects();

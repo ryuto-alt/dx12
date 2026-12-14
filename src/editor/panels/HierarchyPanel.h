@@ -3,6 +3,7 @@
 #include <entt/entt.hpp>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -12,6 +13,7 @@
 #pragma warning(pop)
 
 #include "editor/HierarchyLogic.h"
+#include "editor/HierarchyGrouping.h"
 
 namespace dx12e
 {
@@ -39,10 +41,25 @@ public:
     size_t OpenNodeCount() const { return m_openNodes.size(); }
     bool   IsOpenByGuid(entt::registry& reg, uint64_t guid) const;
     void   SetOpenForTest(entt::entity e, bool open) { if (open) m_openNodes.insert(e); else m_openNodes.erase(e); ++m_openVersion; }
+    // 自動グループ / 表示モード（MCP・UI テスト・スクリーンショット用）
+    void SetAutoGroup(bool on) { if (m_autoGroup != on) { m_autoGroup = on; ++m_openVersion; } }
+    bool AutoGroup() const { return m_autoGroup; }
+    void SetViewMode(hier::ViewMode m) { if (m_mode != m) { m_mode = m; ++m_openVersion; } }
+    hier::ViewMode ViewModeValue() const { return m_mode; }
+    void OpenAllGroups();                       // すべての仮想ノード（自動グループ / 分類）を開く
+    const std::vector<hier::Row>& RowsForTest() const { return m_rows; }
+    const hier::GroupModel& GroupsForTest() const { return m_gm; }
+    float LastModelBuildMs() const { return m_lastBuildMs; }
 
 private:
     // depth: ツリーの深さ（フィルタ中は 0）。flat=true: フィルタ中の行（子の開閉はしない。選択 / 右クリック / D&D / 改名は通常行と同じ）。
     void DrawEntityNode(entt::registry& reg, EditorContext& ctx, entt::entity e, bool flat);
+    // 仮想ノード（連番名の自動グループ / 種類別の分類）の行。クリックで全員を選択する。
+    void DrawVirtualRow(entt::registry& reg, EditorContext& ctx, const hier::Row& row);
+    void DrawViewModeAndOptions(entt::registry& reg, EditorContext& ctx);   // 上部: 表示モード + ⋯ メニュー
+    void DrawFolderDeleteModal(entt::registry& reg, EditorContext& ctx);    // フォルダ削除の確認（中身ごと / 中身を残す）
+    // シーンごとの展開状態（セッション中だけ覚える）。シーンが変わったら退避 / 復元する。
+    void SyncSceneUiState(entt::registry& reg, EditorContext& ctx);
     void DrawHeader(entt::registry& reg, EditorContext& ctx, size_t objCount);
     void DrawTypeChips(EditorContext& ctx);
     void DrawEmptyState(entt::registry& reg, EditorContext& ctx);
@@ -80,8 +97,27 @@ private:
     uint32_t    m_frame = 0;
     bool        m_dirty = false;               // 描画中に古い行（無効なエンティティ）を見つけた → 次のフレームで作り直す
     bool        m_prefsLoaded = false;         // 型チップの選択（prefs）を読み込んだか
-    std::vector<hier::Row> m_rows;             // ツリー表示の可視行（開いてる親の子だけ）
+    std::vector<hier::Row> m_rows;             // ツリー表示の可視行（開いてる親の子だけ。仮想ノードの行を含む）
     uint64_t    m_rowsKey = 0;
+
+    // ---- 見た目だけのグルーピング（データは変えない。editor/HierarchyGrouping.h）----
+    hier::GroupModel m_gm;                              // 今の行が持つ仮想ノード（行の gid が指す）
+    std::unordered_set<uint64_t> m_openGroups;          // 開いている仮想ノード（VGroup::key）
+    bool           m_autoGroup = true;                  // 連番名の自動グループ（⋯ メニューで切替。既定 ON）
+    hier::ViewMode m_mode = hier::ViewMode::Tree;       // 表示モード（階層 / 種類別）
+    float          m_lastBuildMs = 0.0f;                // 表示行を作り直すのにかかった CPU 時間
+    std::unordered_map<entt::entity, size_t> m_folderCounts;   // フォルダ → 中身の数（構造が変わった時だけ作り直す）
+    uint32_t       m_folderCountsVersion = ~0u;
+    std::unordered_set<entt::entity> m_selSet;          // 今フレームの選択（仮想ノードの「全員選択済み」判定用）
+    // フォルダ削除の確認（中身を持つフォルダを消そうとしたとき）
+    std::vector<entt::entity> m_confirmFolders;
+    bool           m_confirmOpen = false;
+    // シーンごとの展開状態（セッション中のみ）
+    std::string    m_stateScene;
+    bool           m_openAllGroupsPending = false;   // 次の行の作り直しで、出会った仮想ノードを全部開く
+    bool           m_restorePending = false;         // シーンが替わった直後: 覚えていた展開状態を、エンティティが揃ってから戻す
+    int            m_restoreTries = 0;
+    uint32_t       m_lastSavedVersion = ~0u;         // 展開状態を最後に保存した m_openVersion
     std::vector<hier::Row> m_allRows;          // フィルタ用: 全展開した並び（検索結果の元）
     std::vector<hier::Row> m_filterRows;       // フィルタ中の一致行（ツリー順。depth は 0）
     uint64_t    m_filterKey = 0;

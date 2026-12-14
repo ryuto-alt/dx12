@@ -384,6 +384,7 @@ void Application::RegisterMcpAssetMethods()
                 if (budget > 0) --budget;
                 json n{{"entityId", static_cast<u32>(e)},
                        {"name", reg.all_of<NameTag>(e) ? reg.get<NameTag>(e).name : std::string()}};
+                if (reg.all_of<EditorFolder>(e)) n["isFolder"] = true;   // 整理用フォルダ
                 auto it = children.find(e);
                 if (it == children.end()) return n;
                 if (depth >= maxDepth)

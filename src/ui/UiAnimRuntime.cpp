@@ -7,6 +7,7 @@
 #include "core/Logger.h"
 #include "core/vfs/Vfs.h"
 #include "ecs/Components.h"
+#include "ecs/EditorFlags.h"   // フォルダ（整理専用）を透過した親（EffectiveParent）
 
 namespace dx12e
 {
@@ -38,9 +39,11 @@ const std::string& EntityName(const entt::registry& reg, entt::entity e)
 // 直下の子から name 一致を探す。同名が複数なら registry 走査順の最初。
 entt::entity FindChildByName(const entt::registry& reg, entt::entity parent, const std::string& name)
 {
+    const bool anyFolder = eflags::AnyOf<EditorFolder>(reg);
     for (auto [child, tr] : reg.view<const Transform>().each())
     {
-        if (tr.parent != parent) continue;
+        // ヒエラルキーのフォルダ（整理専用）は経路に現れない: フォルダの中の子も parent の直下として探す
+        if (anyFolder ? eflags::EffectiveParent(reg, child) != parent || eflags::Self<EditorFolder>(reg, child) : tr.parent != parent) continue;
         if (EntityName(reg, child) == name) return child;
     }
     return entt::null;

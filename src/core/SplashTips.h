@@ -54,7 +54,7 @@ inline constexpr const char* kSplashTips[] = {
     // tip.duplicate
     "Ctrl+D で複製、Ctrl+C / Ctrl+V でコピーと貼り付け",
     // tip.group
-    "ヒエラルキーで Ctrl+G を押すと、選択をグループ化します",
+    "ヒエラルキーで Ctrl+G を押すと、選択をフォルダにまとめます",
     // tip.lightingPresets
     "ライティング窓のプリセットは昼・夕暮れ・夜・屋内・ホラー・スタジオ",
     // tip.terrainBrush
