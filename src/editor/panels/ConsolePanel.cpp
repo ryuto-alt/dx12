@@ -498,9 +498,9 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
             ImGui::TextColored(theme::TextDim, "%s", ICON_TERMINAL);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-1.0f);
-        // D5-4: 何に対して実行されるか。Play 中はゲームの状態、停止中は編集中のシーン（Play していないのでゲームの変数は無い）
-        static const std::string kHintPlay = std::string("Lua を実行（ゲーム実行中の状態）... 例: ") + kConsoleLuaExample + "   ↑↓ 履歴";
-        static const std::string kHintEdit = std::string("Lua を実行（停止中: 編集中のシーン）... 例: ") + kConsoleLuaExample + "   ↑↓ 履歴";
+        // D5-4: 評価は Play 中も停止中も同じ Lua 環境。違いは「Play 中でないとゲームのスクリプトが走っておらず、その状態は無い」だけ。
+        static const std::string kHintPlay = std::string("Lua を実行（Play 中・ゲームと同じ環境）... 例: ") + kConsoleLuaExample + "   ↑↓ 履歴";
+        static const std::string kHintEdit = std::string("Lua を実行（停止中・同じ環境。ゲームのスクリプトは未実行）... 例: ") + kConsoleLuaExample + "   ↑↓ 履歴";
         const std::string& kHint = isPlaying ? kHintPlay : kHintEdit;
         const bool entered = ImGui::InputTextWithHint("##luainput",
             kHint.c_str(),
