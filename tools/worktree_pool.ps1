@@ -6,7 +6,7 @@
 
     pwsh tools/worktree_pool.ps1 -Action Init -Count 3                       # pool-1..3 を作る(worktree_setup.ps1 と同じ configure。1 本 数分 + build/ はまだ空)
     pwsh tools/worktree_pool.ps1 -Action Status                              # 各スロットのブランチ・借り手・build 中か・未コミットの有無
-    pwsh tools/worktree_pool.ps1 -Action Acquire -Branch feature/foo         # 空きを 1 本借りてブランチを切り替える(無ければ -Base から作る)。パスを出力
+    pwsh tools/worktree_pool.ps1 -Action Acquire -Branch feature/foo         # 空きを 1 本借りてブランチを切り替える(無ければ -Base から作る。既定は fetch した origin/master)。パスを出力
     pwsh tools/worktree_pool.ps1 -Action Acquire -Branch feature/foo -Base release/v3.3.0 -Owner "セッション名"
     pwsh tools/worktree_pool.ps1 -Action Release -Slot 2                     # 返す(未コミットがあれば拒む。ブランチは外す=detach するので他の人が使える)
     pwsh tools/worktree_pool.ps1 -Action Release -Slot 2 -Force              # 借り手が消えたときの強制返却(貸出票が有効でも返す。未コミットがあるスロットは -Force でも返さない)
@@ -31,7 +31,8 @@ param(
     [int]$Count = 3,                 # Init: 作る本数(pool-1..Count。既にあるものは飛ばす)
     [int]$Slot = 0,                  # Release: 返すスロット番号。Acquire: 指定すればそのスロットだけを試す
     [string]$Branch = '',            # Acquire: 切り替え先のブランチ
-    [string]$Base = '',              # Acquire: ブランチが無いときの作成元(既定は現在の HEAD)
+    [string]$Base = '',              # Init: プールの初期ブランチの作成元 / Acquire: ブランチが無いときの作成元。省略 = git fetch した <Remote>/master(ローカルの master / 本体の HEAD は使わない)。指定すれば fetch せずそのまま使う
+    [string]$Remote = 'origin',      # 省略時の -Base に使う remote(fetch に失敗したらエラーで止まる)
     [string]$Owner = '',             # Acquire: 貸出票に書く名前(既定: ユーザー@ホスト)。Release: 借り手本人として同じ名前を渡すと返せる
     [int]$OwnerPid = 0,              # Acquire: 借り手の PID(生きている間は期限を無視)。0 = 期限だけで判断
     [double]$StaleHours = 12,
@@ -95,15 +96,32 @@ function Get-ExistingSlots {
         ForEach-Object { [int]($_.Name -replace '^pool-', '') } | Sort-Object)
 }
 
+# 作成元の ref を決める。-Base 指定あり = そのまま(fetch しない)。無し = git fetch <Remote> してから <Remote>/master。fetch 失敗は止める。
+function Resolve-BaseRef {
+    if ($Base) { $ref = $Base }
+    else {
+        git -C $main fetch $Remote 2>&1 | ForEach-Object { Write-Host "[pool] fetch: $_" }
+        if ($LASTEXITCODE -ne 0) { Write-Host "[pool] git fetch $Remote に失敗。ローカルの master には切り替えず中止する(-Base を指定すれば fetch なしで進める)"; exit 5 }
+        $ref = "$Remote/master"
+    }
+    $sha = (git -C $main rev-parse --verify --quiet "$ref^{commit}" 2>$null)
+    if ($LASTEXITCODE -ne 0 -or -not $sha) { Write-Host "[pool] 作成元 $ref が見つからない"; exit 5 }
+    Write-Host "[pool] 作成元: $ref ($($sha.Trim().Substring(0, 8)))"
+    return $ref
+}
+
 switch ($Action) {
     'Init' {
         New-Item -ItemType Directory -Force -Path $leaseDir | Out-Null
+        $needNew = 1..$Count | Where-Object { -not (Test-Path (Get-SlotPath $_)) }
+        $baseRef = if ($needNew) { Resolve-BaseRef } else { '' }
         for ($i = 1; $i -le $Count; $i++) {
             $p = Get-SlotPath $i
             if (Test-Path $p) { Write-Host "[pool] pool-$i は既にある。スキップ"; continue }
             Write-Host "[pool] pool-$i を作る(configure まで。数分)"
-            & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'worktree_setup.ps1') -Path $p -Branch "pool/$i" -NoNpm
+            & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'worktree_setup.ps1') -Path $p -Branch "pool/$i" -Base $baseRef -NoNpm
             if ($LASTEXITCODE -ne 0) { Write-Host "[pool] pool-$i の作成に失敗"; exit 1 }
+            Write-Host "[pool] pool-${i}: ブランチ pool/$i を $baseRef から作った"
         }
         Write-Host '[pool] 完了。最初の借り手が pwsh tools/build.ps1 -Tests で 1 回だけ build/ を温める(以降は増分 + ccache)'
     }
@@ -125,6 +143,8 @@ switch ($Action) {
         # このブランチが別の worktree で使われていたら、切り替えられない(git の制約)。先に知らせる。
         $inUse = git -C $main worktree list --porcelain | Where-Object { $_ -eq "branch refs/heads/$Branch" }
         if ($inUse) { Write-Host "[pool] ブランチ $Branch は別の worktree で使用中(git worktree list)。そこで作業するか、別名のブランチを切る"; exit 4 }
+        git -C $main show-ref --verify --quiet "refs/heads/$Branch"
+        $baseRef = if ($LASTEXITCODE -ne 0) { Resolve-BaseRef } else { '' }   # ブランチが無いときだけ作成元が要る(貸出票を取る前に fetch の失敗で止める)
         foreach ($n in $cands) {
             $st = Get-SlotState $n
             if ($st.state -ne 'free') { continue }
@@ -141,11 +161,10 @@ switch ($Action) {
             if ((Get-SlotState $n).dirty) { Remove-Item -Force $lp; continue }
             $path = $st.path
             git -C $main show-ref --verify --quiet "refs/heads/$Branch"
-            if ($LASTEXITCODE -eq 0) { git -C $path switch $Branch }
-            elseif ($Base) { git -C $path switch -c $Branch $Base }
-            else { git -C $path switch -c $Branch }
+            if ($LASTEXITCODE -eq 0) { git -C $path switch $Branch; $from = '既存のブランチ' }
+            else { git -C $path switch -c $Branch $baseRef; $from = "$baseRef から新規作成" }
             if ($LASTEXITCODE -ne 0) { Remove-Item -Force $lp; Write-Host "[pool] ブランチ切替に失敗: $Branch"; exit 1 }
-            Write-Host "[pool] pool-$n を借りた: $path (branch $Branch)"
+            Write-Host "[pool] pool-$n を借りた: $path (branch $Branch、$from)"
             Write-Host "[pool] 次: cd $path; pwsh tools/build.ps1 -Tests   (DX12_BUILD_SLOTS / DX12_BUILD_MIN_FREE_GB は従来どおり)"
             Write-Output $path
             exit 0
