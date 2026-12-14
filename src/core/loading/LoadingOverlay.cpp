@@ -166,7 +166,26 @@ struct PaintInput
     float styleAlpha = 1.0f;     // 様式の絵の濃さ（下地からのフェードイン）
     float outAlpha = 1.0f;       // 全体の濃さ（クロスフェードの不透明度）
     uint32_t itemsDone = 0, itemsTotal = 0;
+    int stage = 0;               // LoadStage（0..6）。ゲージの工程の名前と位置になる
 };
+
+// ロード画面の工程（S0〜S6 を 4 つにまとめる）。起動画面の工程名（コア / デバイス…）は使わない。
+constexpr int kLoadStepCount = 4;
+const wchar_t* LoadStepName(int step)
+{
+    static const wchar_t* const k[kLoadStepCount] = {L"シーン", L"アセット", L"構築", L"仕上げ"};
+    return step >= 0 && step < kLoadStepCount ? k[step] : L"";
+}
+int LoadStepOfStage(int stage)
+{
+    switch (stage)
+    {
+    case 0: case 1: return 0;   // 受付・覆い
+    case 2: return 1;           // 準備（読み出し・デコード）
+    case 3: case 4: return 2;   // 登録・構築
+    default: return 3;          // 仕上げ・開く
+    }
+}
 
 class Painter
 {
@@ -317,7 +336,7 @@ private:
         if (!in.tip.empty()) Text(in.tip, 18.0f * ui, false, 0xE6E2DA, 0.92f * a, W * 0.1f, H - 96.0f * ui, W * 0.8f, DWRITE_TEXT_ALIGNMENT_CENTER);
         if (caption)
         {
-            const std::wstring c = m_cfg.caption.empty() ? in.label : Widen(m_cfg.caption);
+            const std::wstring c = !m_cfg.caption.empty() ? Widen(m_cfg.caption) : (in.label.empty() ? std::wstring(L"読み込み中") : in.label);
             Text(c, 16.0f * ui, true, accent, 0.95f * a, 40.0f * ui, H - 52.0f * ui, W * 0.6f, DWRITE_TEXT_ALIGNMENT_LEADING);
         }
     }
@@ -342,13 +361,18 @@ private:
             m_info.drawingNo = L"UN-LD";
             m_info.hasAccent = m_cfg.hasAccent;
             m_info.accentRgb = m_cfg.accentRgb;
-            for (int i = 0; i < 5; ++i)
+            // 起動画面の文言は使わない（既定は「読み込み中」。loading.json の caption で変えられる）
+            m_info.eyebrowText = m_cfg.caption.empty() ? L"読み込み中" : Widen(m_cfg.caption);
+            m_info.headText = L"読み込み";
+            m_info.statusWorking = L"読み込み中";
+            m_info.statusDone = L"完了";
+            for (int i = 0; i < kLoadStepCount; ++i)
             {
                 sp::SplashStepCell c;
                 wchar_t no[8];
                 std::swprintf(no, 8, L"%02d", i + 1);
                 c.no = no;
-                c.name = sp::GameStepName(i);
+                c.name = LoadStepName(i);
                 m_info.steps.push_back(std::move(c));
             }
             m_drvStartMs = in.tMs;
@@ -358,9 +382,9 @@ private:
         m_drv->TakeCues();   // 音は鳴らさない（キューを捨てる）
         const sp::GaugeFrame fr = m_drv->Frame(t);
         m_info.progress = in.progress;
-        m_info.stepTitle = m_cfg.caption.empty() ? in.label : Widen(m_cfg.caption);
+        m_info.stepCur = LoadStepOfStage(in.stage);
+        m_info.stepTitle = in.label.empty() ? std::wstring(LoadStepName(m_info.stepCur)) + L"を読み込み中" : in.label;
         m_info.stepDetail = in.tip;
-        m_info.stepCur = StepFor(in.progress);
         dc->SetTarget(m_gaugeBmp.Get());
         if (!m_gauge->Render(fr, m_info)) return false;
         dc->SetTarget(m_scene.Get());
@@ -372,8 +396,6 @@ private:
         dc->DrawBitmap(m_gaugeBmp.Get(), D2D1::RectF((W - dw) * 0.5f, (H - dh) * 0.5f, (W + dw) * 0.5f, (H + dh) * 0.5f), a, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
         return SUCCEEDED(dc->EndDraw());
     }
-
-    static int StepFor(float p) { return std::clamp(static_cast<int>(p * 5.0f), 0, 4); }
 
     bool PaintKeyArt(const PaintInput& in, float a)
     {
@@ -983,6 +1005,7 @@ struct LoadingOverlay::Impl
             in.progress = shown;
             in.finishing = ended;
             in.label = label;
+            in.stage = pipeline ? static_cast<int>(pipeline->Progress().CurrentStage()) : 0;
             in.styleAlpha = std::min(1.0f, static_cast<float>(in.tMs) / kStyleFadeInMs);
             if (cfg && !cfg->tips.empty())
             {
@@ -1128,8 +1151,7 @@ void LoadingOverlay::OnStageChanged(LoadState /*from*/, LoadState to)
     Impl::Cmd c{Impl::CmdKind::Stage};
     if (p_->pipeline)
     {
-        const std::string& l = p_->pipeline->Progress().Label();
-        c.label = Widen(l.empty() ? std::string(StateName(to)) : l);
+        c.label = Widen(p_->pipeline->Progress().Label());   // 空ならゲージ側が工程名から作る（英語の段の名前は出さない）
     }
     p_->Post(std::move(c));
 }
@@ -1230,7 +1252,7 @@ PreviewResult RenderPreviewFrames(const LoadingConfig& configIn, const PreviewOp
                         acc += kDefaultStageWeights[i];
                         if (raw < acc) { st = static_cast<LoadStage>(i); break; }
                     }
-                    in.label = Widen(StageName(st));
+                    in.stage = static_cast<int>(st);
                 }
                 in.styleAlpha = std::min(1.0f, static_cast<float>(t) / kStyleFadeInMs);
                 if (!cfg.tips.empty())
