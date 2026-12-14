@@ -15,6 +15,7 @@
 namespace dx12e
 {
 namespace {
+using json = nlohmann::json;
 json SessionJson(const playlog::SessionSummary& s)
 {
     return json{{"sessionId", s.id}, {"status", s.status}, {"pinned", s.pinned}, {"note", s.note}, {"mode", s.mode},
@@ -28,6 +29,8 @@ json SessionJson(const playlog::SessionSummary& s)
 void Application::RegisterMcpPlaylogMethods()
 {
     using mcpdata::P;
+    namespace McpErr = appdetail::McpErr;
+    using appdetail::McpError;
 
     McpMeta cur;
     cur.summary  = "プレイ記録の状態。記録中なら {recording:true, sessionId, dir, baseDir, durationSec}。記録は Play を押すと自動で始まる（.uno/playlogs/）";
