@@ -50,9 +50,9 @@ void TestSigVectors()
 {
     std::printf("[1] 署名のテストベクタ\n");
     const json j = json::parse(ReadAll(fs::path(DX12E_SOURCE_ROOT) / "tests" / "data" / "playlog" / "sig_vectors.json"), nullptr, false);
-    Check(j.is_object() && j.contains("vectors"), "sig_vectors.json を読める");
-    if (!j.is_object()) return;
-    for (const auto& v : j["vectors"])
+    Check(j.is_object() && j.contains("cases"), "sig_vectors.json を読める");
+    if (!j.is_object() || !j.contains("cases")) return;
+    for (const auto& v : j["cases"])
     {
         const std::string k = v["k"], script = v["script"], msg = v["msg"];
         const int line = v["line"];
@@ -229,12 +229,16 @@ void TestRecorderFiles()
     l2["entries"][0]["status"] = "resolved";
     std::ofstream(bi.baseDir / "ledger.json", std::ios::binary) << l2.dump(2);
     bi.scene = "other";
+    // 放棄された古いロック（11 秒前）が残っていても取り直せる
+    std::ofstream(bi.baseDir / "ledger.lock", std::ios::binary) << "x";
+    fs::last_write_time(bi.baseDir / "ledger.lock", fs::file_time_type::clock::now() - std::chrono::seconds(11));
     Check(rec.Begin(bi), "2 回目の Begin");
     rec.AddEvent("lua_error", "error", "again", {}, sig);
     rec.AddBookmark("", "ai");
     rec.End("stop");
     const json led2 = json::parse(ReadAll(bi.baseDir / "ledger.json"), nullptr, false);
     Check(led2["entries"][0]["status"] == "regressed", "2 回目に resolved の署名が出ると regressed");
+    Check(!fs::exists(bi.baseDir / "ledger.lock"), "ロックは終わったら消える");
 
     // 一覧・状態
     auto list = ListSessions(bi.baseDir);

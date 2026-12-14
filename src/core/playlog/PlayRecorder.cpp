@@ -134,6 +134,48 @@ bool WriteJsonAtomic(const fs::path& p, const json& j)
     return static_cast<bool>(atomicfile::WriteFile(p, text, atomicfile::JsonVerifier()));
 }
 
+// ledger.json の排他（D2 の TS 側と同じ手順）:
+//   <baseDir>/ledger.lock を排他作成（CREATE_NEW）→ 取れなければ 25ms 間隔で最大 2 秒再試行 →
+//   更新時刻が 10 秒より古いロックは放棄されたものとして消して再試行 → 読み直し・合流 → tmp→rename → ロック削除。
+//   2 秒待っても取れなければ false（呼び出し側は台帳の更新を諦める。記録そのものは失わない）。
+class LedgerLock
+{
+public:
+    explicit LedgerLock(const fs::path& baseDir) : m_path(baseDir / "ledger.lock")
+    {
+        const auto t0 = std::chrono::steady_clock::now();
+        for (;;)
+        {
+            HANDLE h = CreateFileW(m_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (h != INVALID_HANDLE_VALUE)
+            {
+                const DWORD pid = GetCurrentProcessId();
+                DWORD w = 0;
+                WriteFile(h, &pid, sizeof(pid), &w, nullptr);
+                CloseHandle(h);
+                m_held = true;
+                return;
+            }
+            std::error_code ec;
+            const auto mt = fs::last_write_time(m_path, ec);
+            if (!ec && fs::file_time_type::clock::now() - mt > std::chrono::seconds(10))
+            {
+                fs::remove(m_path, ec);   // 放棄されたロック
+                continue;
+            }
+            if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(2)) return;
+            Sleep(25);
+        }
+    }
+    ~LedgerLock() { if (m_held) { std::error_code ec; fs::remove(m_path, ec); } }
+    LedgerLock(const LedgerLock&) = delete;
+    LedgerLock& operator=(const LedgerLock&) = delete;
+    bool Held() const { return m_held; }
+private:
+    fs::path m_path;
+    bool m_held = false;
+};
+
 SessionSummary SummaryFromMeta(const json& m, const std::string& id)
 {
     SessionSummary s;
@@ -661,6 +703,12 @@ void PlayRecorder::End(const char* reason)
     if (!im.hits.empty())
     {
         const fs::path lp = im.info.baseDir / "ledger.json";
+        LedgerLock lock(im.info.baseDir);
+        if (!lock.Held())
+        {
+            Logger::Warn("[playlog] ledger.lock を 2 秒待っても取れず、台帳の更新を見送りました");
+            return;
+        }
         json ledger = ReadJsonFile(lp);
         if (!ledger.is_object())
         {
