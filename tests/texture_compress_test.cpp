@@ -27,7 +27,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 #include <vector>
+#include <objbase.h>
 
 using namespace dx12e;
 
@@ -729,8 +731,93 @@ static void Test_StripSrgbBeforeConvert()
     }
 }
 
+// ワーカー経路（PrepareFromMemory + SetCompressOnWorker）の BC7 圧縮が並列に走ること。
+// v3.2.0 ではワーカー圧縮が 1 スレッド固定で、2048x2816 の BC7 QUICK に 57 秒かかった（プロジェクトを開く待ちに直撃）。
+// 同じサイズの合成画像を「1 スレッド」と「既定（max(2, コア数-4)）」で圧縮して時間を比べる。
+static std::vector<uint8_t> MakePngNoise(uint32_t seed, size_t w, size_t h)
+{
+    DirectX::ScratchImage img;
+    std::vector<uint8_t> out;
+    if (FAILED(img.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, w, h, 1, 1))) return out;
+    uint32_t s = seed * 2654435761u + 1u;
+    uint8_t* p = img.GetPixels();
+    for (size_t y = 0; y < h; ++y)
+        for (size_t x = 0; x < w; ++x)
+        {
+            s = s * 1664525u + 1013904223u;
+            uint8_t* px = p + (y * w + x) * 4;
+            // 滑らかな勾配 + ノイズ（ブロックごとにモード探索が働く程度の中身）
+            px[0] = static_cast<uint8_t>((x >> 3) + (s >> 28));
+            px[1] = static_cast<uint8_t>((y >> 3) + ((s >> 24) & 15));
+            px[2] = static_cast<uint8_t>(((x + y) >> 4) + ((s >> 20) & 15));
+            px[3] = 255;
+        }
+    DirectX::Blob blob;
+    if (SUCCEEDED(DirectX::SaveToWICMemory(*img.GetImage(0, 0, 0), DirectX::WIC_FLAGS_NONE,
+                                           DirectX::GetWICCodec(DirectX::WIC_CODEC_PNG), blob)))
+        out.assign(static_cast<const uint8_t*>(blob.GetBufferPointer()),
+                   static_cast<const uint8_t*>(blob.GetBufferPointer()) + blob.GetBufferSize());
+    return out;
+}
+
+static double TimeWorkerPrepare(const std::vector<uint8_t>& png, const char* key, int threads)
+{
+    TextureLoader::SetWorkerCompressThreads(threads);
+    double ms = -1.0;
+    bool ok = false;
+    std::thread th([&] {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        TextureLoader::SetCompressOnWorker(true);
+        const auto t0 = std::chrono::steady_clock::now();
+        auto p = TextureLoader::PrepareFromMemory(png.data(), png.size(), "png", true,
+                                                  TextureUsage::BaseColor, key, 0);
+        ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        ok = (p != nullptr);
+        CoUninitialize();
+    });
+    th.join();
+    TextureLoader::SetWorkerCompressThreads(0);
+    return ok ? ms : -1.0;
+}
+
+static void Test_WorkerCompressParallel()
+{
+    namespace fs = std::filesystem;
+    const fs::path cacheDir = fs::path(PathResolver::AssetsDir()) / ".texcache";
+    std::error_code ec;
+    std::vector<fs::path> before;
+    if (fs::exists(cacheDir, ec))
+        for (auto& e : fs::directory_iterator(cacheDir, ec)) before.push_back(e.path());
+
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);   // PNG エンコード（WIC）用
+    // 実機で問題になったのは 2048x2816（1 スレッド 57〜122 秒）。テストは 1/4 の面積にして 1 スレッド側を 30 秒前後に抑える。
+    const size_t W = 1024, H = 1408;
+    const uint32_t seed = static_cast<uint32_t>(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto pngA = MakePngNoise(seed, W, H);
+    const auto pngB = MakePngNoise(seed + 1, W, H);
+    CHECK(!pngA.empty() && !pngB.empty());
+    if (pngA.empty() || pngB.empty()) return;
+
+    TextureLoader::SetCompressionMode(1);   // 高速（BC7 QUICK）
+    const double single = TimeWorkerPrepare(pngA, "worker_single_test", 1);
+    const double fast   = TimeWorkerPrepare(pngB, "worker_parallel_test", 0);
+    std::printf("worker BC7 QUICK %zux%zu: single-thread %.0f ms, bounded-parallel (default) %.0f ms, speedup x%.1f (hw=%u)\n",
+                W, H, single, fast, (fast > 0 ? single / fast : 0.0), std::thread::hardware_concurrency());
+    CHECK(single > 0 && fast > 0);
+    if (std::thread::hardware_concurrency() >= 8)
+        CHECK(fast * 2.5 < single);   // 実測は 6 倍以上。余裕を見て 2.5 倍を下限にする
+
+    // このテストが作った .texcache を消す（ほかの物は触らない）
+    if (fs::exists(cacheDir, ec))
+        for (auto& e : fs::directory_iterator(cacheDir, ec))
+            if (std::find(before.begin(), before.end(), e.path()) == before.end())
+                fs::remove(e.path(), ec);
+}
+
 int main()
 {
+    Test_WorkerCompressParallel();
     Test_ExrDecode();
     Test_ExrRealFiles();
     Test_EquirectToCube();
