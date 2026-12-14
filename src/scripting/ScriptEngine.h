@@ -349,6 +349,11 @@ public:
 
 private:
     void RegisterBindings();
+    // RegisterBindings の本体(並列コンパイルのため ScriptEngineBind*.cpp へ分けた。呼ぶ順序は元のまま)
+    void RegisterBindingsCore();    // Vec3 / Transform / Light / Entity
+    void RegisterBindingsScene();   // Scene
+    void RegisterBindingsGame();    // Input / Camera / 定数 / ゲーム制御 / ゲーム内 UI
+    void RegisterBindingsFx();      // fx / time / Sequence / post / shader
     // fs.* の読み取り用: assets 相対の rel が、シンボリックリンク等で assets の外へ出ないか
     //（配布ゲームは pak の中なので常に true）。
     bool AssetPathStaysInside(const std::string& rel) const;

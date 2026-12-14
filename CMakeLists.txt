@@ -7,6 +7,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # ★これがあると ninja 1.13 が「Assertion failed: edge && !edge->outputs_ready()」で落ち、
 #   「中止/再試行/無視」のダイアログが出てビルドが止まる（2026-10-01 に多発）。走査ぶん速くもなる。
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+# ccache を全 worktree で共有(ccache が PATH にあれば自動。-DUNO_CCACHE=OFF で無効)。docs/BUILD_SPEED.md
+include(${CMAKE_SOURCE_DIR}/cmake/UnoCcache.cmake)
 
 option(DX12_BUILD_TESTS "Build unit tests" ON)
 # 実機検証用のフック（GPU の最低条件を満たさない GPU を装う、など）。既定 OFF ＝ 配布ビルドには 1 バイトも入らない。
@@ -42,10 +44,12 @@ set(DX12_COMPILE_DEFS UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 # Release も /DEBUG + /OPT:REF,ICF で従来の /Zi 構成と同じ PDB が出る。
 if(MSVC)
     set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,Release>:Embedded>")
-    # UNO_DEV_LINK(レーンの worktree 用の開発リンク。既定 OFF。統合・ゲート・リリースは OFF のまま):
+    # UNO_DEV_LINK(開発用リンク。CMake の既定は OFF。tools/worktree_setup.ps1 は全 worktree で ON にして構成する。
+    #   統合(本体の build\release)・ゲート(tools/gate_configure.ps1)・夜間/リリース(tools/nightly.ps1・installer)は OFF のまま):
     #   /OPT:NOICF /OPT:NOREF /INCREMENTAL。バイナリの配置は変わるが描画結果は変わらない。
     #   (/INCREMENTAL は /OPT:REF と /OPT:ICF があると無視されるので 3 つ組。ICF だけ外す案はリンクの数秒短縮のみ)
-    option(UNO_DEV_LINK "開発用リンカ設定(/OPT:NOICF /OPT:NOREF /INCREMENTAL)。レーンの worktree だけ ON" OFF)
+    #   ★配布物・性能計測は UNO_DEV_LINK=OFF のビルドディレクトリで作る(exe のサイズ・配置が変わるため)。
+    option(UNO_DEV_LINK "開発用リンカ設定(/OPT:NOICF /OPT:NOREF /INCREMENTAL)。worktree の開発ビルドだけ ON" OFF)
     if(UNO_DEV_LINK)
         add_link_options("$<$<CONFIG:Release>:/DEBUG>" "$<$<CONFIG:Release>:/OPT:NOREF>" "$<$<CONFIG:Release>:/OPT:NOICF>" "$<$<CONFIG:Release>:/INCREMENTAL>")
     else()

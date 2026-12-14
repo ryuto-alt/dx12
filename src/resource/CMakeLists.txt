@@ -14,7 +14,35 @@ set(ASSIMP_BUILD_ASSIMP_TOOLS OFF CACHE BOOL "" FORCE)
 set(ASSIMP_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(ASSIMP_BUILD_ZLIB ON CACHE BOOL "" FORCE)
+# assimp は ccache があると「全ターゲット」の RULE_LAUNCH_COMPILE を ccache にする(グローバル。設定なしの素の ccache)。
+# 自前の ccache(cmake/UnoCcache.cmake。CCACHE_DIR / BASEDIR / msvc_dep_prefix つきの launcher)の外側に二重に付いて、
+# 外側が `cmake -E env ...` をコンパイラと見なして全部 uncacheable になる(2026-12 に実測: 2847 件が全部 uncacheable)。
+set(ASSIMP_BUILD_USE_CCACHE OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(assimp)
+
+# assimp は ADD_COMPILE_OPTIONS(/MP) を足す。ccache は /MP つきのコンパイルを「キャッシュ不可」にする(2026-12 実測: assimp の 247 TU が全部 uncacheable)。
+# ninja が並列化するので /MP は要らない。ccache を使うときだけ、assimp 配下のターゲットから外す。
+if(UNO_CCACHE_ACTIVE)
+    function(uno_strip_mp_in_dir dir)
+        get_property(_ts DIRECTORY "${dir}" PROPERTY BUILDSYSTEM_TARGETS)
+        foreach(_t IN LISTS _ts)
+            get_target_property(_type ${_t} TYPE)
+            if(_type STREQUAL "INTERFACE_LIBRARY")
+                continue()
+            endif()
+            get_target_property(_o ${_t} COMPILE_OPTIONS)
+            if(_o)
+                list(REMOVE_ITEM _o "/MP")
+                set_property(TARGET ${_t} PROPERTY COMPILE_OPTIONS "${_o}")
+            endif()
+        endforeach()
+        get_property(_subs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
+        foreach(_s IN LISTS _subs)
+            uno_strip_mp_in_dir("${_s}")
+        endforeach()
+    endfunction()
+    uno_strip_mp_in_dir("${assimp_SOURCE_DIR}")
+endif()
 
 add_library(Resource STATIC
     ShaderCompiler.cpp

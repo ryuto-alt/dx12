@@ -1,6 +1,13 @@
 add_library(Scripting STATIC
     ScriptEngine.cpp
-    ScriptEngineAi.cpp      # nav / 群衆 / Brain の Lua API
+    # ScriptEngine.cpp(120 秒。sol2 の束縛)を並列にコンパイルするため、RegisterBindings 等の本体をテーマ別の TU へ分けた(共有物は ScriptEngineBindCommon.h)
+    ScriptEngineBindCore.cpp
+    ScriptEngineBindScene.cpp
+    ScriptEngineBindGame.cpp
+    ScriptEngineBindFx.cpp
+    ScriptEngineBindPhysics.cpp
+    ScriptEngineBindEventsNet.cpp
+    ScriptEngineAi.cpp     # nav / 群衆 / Brain の Lua API
     ScriptAudioBindings.cpp   # Lua の audio（音の担当。ScriptEngine.cpp から分けて衝突を避ける）
     ScriptSaveBindings.cpp    # Lua の save（セーブの担当。同上）
     ScriptUdp.cpp             # Lua の net.udpOpen（127.0.0.1 専用 UDP。tests/script_udp_test.cpp）

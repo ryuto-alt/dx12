@@ -176,7 +176,10 @@ int main()
         CHECK(sync.find("ReleaseAll") != std::string::npos);
         const std::string ser = ReadSrc("src/scene/SceneSerializer.cpp");
         CHECK(ser.find("\"cameraRenderTarget\"") != std::string::npos);
-        const std::string lua = ReadSrc("src/scripting/ScriptEngine.cpp");
+        // 束縛の本体は ScriptEngine.cpp から ScriptEngineBind*.cpp へ移した(並列コンパイルのため)。分割した全部を連結して探す
+        std::string lua = ReadSrc("src/scripting/ScriptEngine.cpp");
+        for (const char* part : {"Core", "Scene", "Game", "Fx", "Physics", "EventsNet"})
+            lua += ReadSrc((std::string("src/scripting/ScriptEngineBind") + part + ".cpp").c_str());
         for (const char* k : {"\"setRenderTarget\"", "\"setRenderTargetEnabled\"", "\"setMaterialTexture\""})
             if (lua.find(k) == std::string::npos) { std::printf("FAIL Lua 束縛が無い: %s\n", k); ++g_fail; }
     }

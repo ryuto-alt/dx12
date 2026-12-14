@@ -239,7 +239,7 @@ else()
     target_compile_options(UpdateApplyTests PRIVATE -Wall -Wextra -Werror)
 endif()
 add_test(NAME UpdateApplyTests COMMAND UpdateApplyTests)
-set_tests_properties(UpdateApplyTests PROPERTIES TIMEOUT 240)
+set_tests_properties(UpdateApplyTests PROPERTIES LABELS slow TIMEOUT 240)   # slow: 実測 93 秒。日々の反復では外す(ctest.ps1 -Slow / -All / -R で含める)
 
 # GPU の最低条件の判定（graphics/GpuRequirements.h。純関数）: SM 6.6 / Resource Binding Tier 2 の判定・縮退メモ・利用者向けの文言。
 add_executable(GpuRequirementsTests gpu_requirements_test.cpp)
@@ -1473,7 +1473,7 @@ if(TARGET Core)
         target_compile_definitions(SplashMaterialTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME SplashMaterialTests COMMAND SplashMaterialTests ${DX12_REPO_ROOT})
-    set_tests_properties(SplashMaterialTests PROPERTIES TIMEOUT 600)
+    set_tests_properties(SplashMaterialTests PROPERTIES LABELS slow TIMEOUT 600)
     # GPU の増分（<= 0.6ms）の測定は実 GPU を使うので別エントリ・LABELS gpu（昼の CPU ctest に混ぜない）
     add_test(NAME SplashMaterialGpuTiming COMMAND SplashMaterialTests ${DX12_REPO_ROOT} --gpu-timing)
     set_tests_properties(SplashMaterialGpuTiming PROPERTIES LABELS gpu TIMEOUT 300 RUN_SERIAL TRUE)
@@ -1517,10 +1517,10 @@ set_tests_properties(SplashGameSelftestGdi PROPERTIES TIMEOUT 120 ENVIRONMENT "U
 find_program(DX12_PWSH_EXE pwsh)
 if(DX12_PWSH_EXE)
     add_test(NAME GameBootSplash COMMAND ${DX12_PWSH_EXE} -NoProfile -File ${CMAKE_CURRENT_SOURCE_DIR}/game_boot_splash_test.ps1 -EngineExe $<TARGET_FILE:DX12Engine>)
-    set_tests_properties(GameBootSplash PROPERTIES LABELS gpu TIMEOUT 300 SKIP_RETURN_CODE 77)
+    set_tests_properties(GameBootSplash PROPERTIES LABELS "gpu;slow" TIMEOUT 300 SKIP_RETURN_CODE 77)
     # 使わない描画機能の遅延初期化（W2-GR2 / GR-3）: 使わないシーンは RT / DLSS / SSR・SSGI を作らず、使うシーンは従来どおり作る。設定 feature_* = 0 と DX12E_LAZY_INIT=0 も。
     add_test(NAME LazyFeatures COMMAND ${DX12_PWSH_EXE} -NoProfile -File ${CMAKE_CURRENT_SOURCE_DIR}/lazy_features_test.ps1 -EngineExe $<TARGET_FILE:DX12Engine>)
-    set_tests_properties(LazyFeatures PROPERTIES LABELS gpu TIMEOUT 600 SKIP_RETURN_CODE 77)
+    set_tests_properties(LazyFeatures PROPERTIES LABELS "gpu;slow" TIMEOUT 600 SKIP_RETURN_CODE 77)
 endif()
 # UI 効果音の判定（W2 BD-B6）: モード x 群・重なり・回数の上限・まとめ・同時発音・再生中の減衰・揺らぎの決定論・CPU。ヘッダだけ（デバイス不要）。
 add_executable(EditorSfxLogicTests editor_sfx_logic_test.cpp)
@@ -2202,6 +2202,7 @@ set_tests_properties(VfxBakePyTests PROPERTIES
 add_test(NAME SplashAvPyTests
     COMMAND ${CMAKE_COMMAND} -DSPLASH_AV_TOOLS=${CMAKE_CURRENT_SOURCE_DIR}/../tools -DSPLASH_AV_PYTHON=${SPLASH_AV_PYTHON} -DSPLASH_AV_REQUIRED=${SPLASH_AV_REQUIRED} -P ${CMAKE_CURRENT_SOURCE_DIR}/../tools/run_splash_av_tests.cmake)
 set_tests_properties(SplashAvPyTests PROPERTIES
+    LABELS slow
     SKIP_REGULAR_EXPRESSION "SPLASHAV_SKIP"
     ENVIRONMENT "PYTHONUTF8=1"
     TIMEOUT 900)
@@ -2839,7 +2840,7 @@ if(TARGET Microsoft::DirectXShaderCompiler)
             COMMENT "Bundling dxcompiler.dll / dxil.dll next to ForwardShadeTests.exe")
     endif()
     add_test(NAME ForwardShadeTests COMMAND ForwardShadeTests)
-    set_tests_properties(ForwardShadeTests PROPERTIES LABELS dxc TIMEOUT 300)
+    set_tests_properties(ForwardShadeTests PROPERTIES LABELS "dxc;slow" TIMEOUT 300)
 endif()
 
 # マテリアルグラフ G2a: メイン RS のバインドレスフラグの実機検証（フラグ / DWORD / 既存 PSO / probe PSO / SRV 添字の永続性 + 実 GPU で
@@ -3329,7 +3330,7 @@ if(TARGET Editor AND TARGET MatGraph)
                 COMMENT "Bundling dxcompiler.dll / dxil.dll next to MatGraphG2cGpuTests.exe")
         endif()
         add_test(NAME MatGraphG2cGpuTests COMMAND MatGraphG2cGpuTests)
-        set_tests_properties(MatGraphG2cGpuTests PROPERTIES LABELS gpu TIMEOUT 600 SKIP_RETURN_CODE 77)
+        set_tests_properties(MatGraphG2cGpuTests PROPERTIES LABELS "gpu;slow" TIMEOUT 600 SKIP_RETURN_CODE 77)
     endif()
 endif()
 

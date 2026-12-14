@@ -1,0 +1,77 @@
+# ビルド / テストを速くする仕組み(2026-12。feature/build-speed)
+
+数値は末尾の表(2026-12-14 の実測)。
+
+## 1. ccache(全 worktree 共有)
+- `cmake/UnoCcache.cmake`。ccache が PATH にあれば configure 時に自動で有効。`-DUNO_CCACHE=OFF` で無効。
+- 置き場 `%USERPROFILE%\.cache\uno-ccache`(`UNO_CCACHE_DIR` 環境変数 / `-DUNO_CCACHE_DIR=` で変更)。上限 25G。設定は同フォルダの `ccache.conf`(configure が書く)。
+- 設定: `CCACHE_BASEDIR=%USERPROFILE%`、`hash_dir=false`、`sloppiness=pch_defines,time_macros`(PCH の /Yc /Yu つき TU もキャッシュ)、`msvc_utf8=false`。
+- デバッグ情報は /Z7(ccache が扱えるのは /Z7 のみ)。命中した obj のデバッグ情報には、キャッシュを作った worktree の絶対パスが残る(実行結果には影響しない)。
+- `msvc_dep_prefix` は CMake が検出した接頭辞(日本語: `メモ: インクルード ファイル:`)を ccache.conf へ書く。ずれると命中した obj の依存が ninja に渡らず `#deps 0` になる。
+- 配布物 / 性能計測のビルドで使いたくなければ `-DUNO_CCACHE=OFF`。
+- 実測で見つけた 3 つの落とし穴(どれも対処済み):
+  1. assimp の `ASSIMP_BUILD_USE_CCACHE=ON`(既定)が全ターゲットの RULE_LAUNCH_COMPILE に素の ccache を二重に付け、外側が `cmake -E env ...` をコンパイラ扱いして **全 TU が uncacheable(2847 件)**。`src/resource/CMakeLists.txt` で OFF。
+  2. assimp は `/MP` を足し、ccache は /MP つきを扱えない。ccache 使用時だけ assimp 配下のターゲットから外す(ninja が並列化するので不要)。
+  3. ccache は MSVC のプリプロセスに `-utf-8` を足し、`/source-charset:utf-8` を持つ TU(assimp)で cl が D8016 で落ちて preprocessor_error。`msvc_utf8=false`。
+- **同じパス**での clean 再ビルド: 1221 件中 100% 命中、66 秒(コンパイル全部。リンク込み)。ブランチ切替・revert・同じ build dir を消した再構築に効く。
+- **別パス(別 worktree)**: 命中は 46%(560 / 1221)、ビルド 588 秒。命中するのは assimp(247)と PCH を使わない TU だけで、**PCH を使う TU(ライブラリ + 共有 PCH のテスト)は別パスでは命中しない**。
+  原因(ccache の入力を diff して確認): ① 引数の `-I<絶対パス>` がそのままハッシュされる(base_dir は MSVC の引数では効かない)② PCH の /Yc は `cmake_pch.cxx` が絶対パスの `cmake_pch.hxx` を include し、プリプロセス結果の `#line` もバックスラッシュが二重で base_dir の置換が当たらない ③ /Yc が外れると作り直された .pch のバイト列が変わり、/Yu を使う全 TU の鍵が変わる。
+  → 「別 worktree で最初の clean ビルドが速くなる」効果は PCH 構成では出ない(同じパスでの再構築には効く)。解決するなら PCH を捨てる(コールドが遅くなる)か、ビルドのパスを揃える必要があり、今回は見送り。
+- 本体 `dx12\build\release` と `dx12-wt\<名前>\build\release` の間も同じ理由で合わない。
+- `tools/build.ps1` は終了時に「ccache: N hits / M misses」を表示(ビルド前後の差。同時に走る他のビルドも混ざる)。
+
+## 2. -j 方針(tools/build.ps1 / tools/ctest.ps1)
+- build.ps1(枠 1): 操作中 = min(12, 論理コア/2)・BelowNormal(従来どおり)。離席中(最後の入力から `DX12_BUILD_IDLE_MIN` 分、既定 10)= 論理コア-4(i7-14700F で 24)。
+  どちらも「空き物理メモリ / 1.5GB」(`DX12_BUILD_GB_PER_JOB` で変更)で頭打ち。選んだ値と理由は `[build] jobs=N (...)` に出る。枠 2 以降・E コア枠・明示 `-Jobs` は従来の値(メモリの頭打ちだけ適用)。
+- ctest.ps1(CPU テスト): 離席中 = 論理コア-4・コア固定なし。操作中 = 10 本・E コア固定(従来どおり)。空きメモリ / 0.75GB で頭打ち。`[ctest] cpu jobs=N (...)` に出る。
+
+## 3. テストの PCH
+- `cmake/UnoDevBuild.cmake` の L13。`UnoTestPch`(OBJECT。src/pch.h を 1 回だけコンパイル)を、条件に合うテスト exe が `REUSE_FROM` で共有。configure ログに「テスト PCH: N 本が共有、M 本は対象外」。
+- 条件: ソースが全部 .cpp / `DX12_COMPILE_OPTIONS`(/bigobj 含む)と `DX12_COMPILE_DEFS` が付いている / /fsanitize・/Zi を使わない / **Core へ(PUBLIC で)繋がり、imgui::imgui へは繋がらない** / プロパティ `UNO_NO_TEST_PCH` が無い。外したいテストは `set_target_properties(<t> PROPERTIES UNO_NO_TEST_PCH ON)`。
+  - Core に繋がらないテストは spdlog / fmt の -D が揃わず C4651、PCH の windows.h / entt がテスト内の独自定義とぶつかる(実測: 全部入れると 35 本が落ちた)。
+  - imgui へ繋がるテストは、vcpkg の imgui の `-DIMGUI_ENABLE_FREETYPE`(=1)と imconfig.h の値なし定義が PCH 読み込み時に C4005 になる(/wd では消せない)ので対象外。
+  - 共有するテストには `/wd4651 /wd4652 /wd4005` を足す(/openmp など INTERFACE のオプション差は現在のオプションが優先され、PCH はそのまま使われる)。
+- `-DUNO_TEST_PCH=OFF` で全部やめる。スタンドアロン(`cmake -S tests`)は影響を受けない。
+- 現在 96 本が共有、181 本が対象外。windows.h のマクロ(`near` / `far`)で落ちたのは `text_diff_test.cpp` の 1 本(変数名を変えた)。
+
+## 4. 開発リンク(UNO_DEV_LINK)
+- `tools/worktree_setup.ps1` は全 worktree で `-DUNO_DEV_LINK=ON`(/INCREMENTAL /OPT:NOREF /OPT:NOICF)。以前はレーンだけだった。
+- 本体の `build\release`(統合・installer・build_game の元)、`tools/gate_configure.ps1`(`-DUNO_DEV_LINK=OFF` を明示)、`tools/nightly.ps1`(同)は最適化リンクのまま。CMake の既定も OFF。
+- 配布物・性能計測は UNO_DEV_LINK=OFF のビルドディレクトリで作る。
+
+## 5. Defender 除外
+```
+pwsh -NoProfile -File tools\dev\Set-DefenderBuildExclusions.ps1            # 追加(UAC が出る)
+pwsh -NoProfile -File tools\dev\Set-DefenderBuildExclusions.ps1 -Remove    # 外す
+pwsh -NoProfile -File tools\dev\Set-DefenderBuildExclusions.ps1 -List      # 表示だけ(昇格しない)
+```
+対象は `dx12\build`、`dx12-wt\*\build`、`.cache\uno-ccache` の 3 つだけ(プロセス・ソース・Downloads は入れない)。
+
+## 6. ScriptEngine.cpp の分割
+`ScriptEngine.cpp`(5950 行・120 秒)の `RegisterBindings` / `RegisterPhysicsBindings` / `RegisterEventsBinding` / `RegisterNetworkBindings` の本体を、そのまま(逐語)テーマ別の TU へ移した:
+`ScriptEngineBindCore.cpp`(Vec3 / Transform / Light / Entity)、`BindScene`、`BindGame`(Input〜ゲーム内 UI)、`BindFx`(fx / time / Sequence / post / shader)、`BindPhysics`、`BindEventsNet`。
+共有の include と補助関数は `ScriptEngineBindCommon.h`。登録の順序は元のまま。ScriptEngine.h に private 関数 4 つの宣言を足しただけ。SceneSerializer.cpp / Application*.cpp は触っていない(統合との衝突回避)。
+
+## 7. 反復用 ctest
+- 遅い上位 7 本に `slow` ラベル(UpdateApplyTests / MatGraphG2cGpuTests / SplashAvPyTests / SplashMaterialTests / LazyFeatures / GameBootSplash / ForwardShadeTests)。
+- `tools/ctest.ps1` の既定 = `-Changed`(変更に関係するテストだけ)+ gpu / ui / slow を除外。`-All`(全件 + slow)/ `-Slow` / `-R`(名前指定)/ `-Gpu` / `-Ui` / `-StrictRed` / `-N` / `-Plan` のどれかがあれば従来どおり。`DX12_CTEST_NO_CHANGED=1` で既定の -Changed をやめる。
+- 統合・ゲートは `-StrictRed` か `-Gpu -Ui`(slow を含む)または `-All`。
+
+## 計測(2026-12-14。i7-14700F、-Tests 全ターゲット 1805 ステップ。どれも操作中に近い状態で実測)
+| 項目 | 前(.ninja_log の実測) | 後 |
+|---|---|---|
+| clean ビルド(cold ccache) | 8〜10 分 (-j12) | 17 分 24 秒 ★1 |
+| clean ビルド(別パス・warm ccache) | 同上 | 9 分 48 秒(命中 46%) |
+| clean ビルド(同じパス・warm ccache) | 同上 | 約 1 分 5 秒(命中 100%) |
+| 増分: src/core/AtomicFile.cpp を 1 行変更(-Tests) | | 18 秒(8 TU。リンクは 3 秒) |
+| 増分: src/scripting/ScriptEngine.h を 1 行変更(-Tests) | | 224 秒(93 TU。ヘッダを足す側なので避けられない) |
+| DX12Engine / GameRuntime のリンク | 9 秒 / 16 秒 | フル 14 / 13 秒、増分 3.0 / 2.7 秒(UNO_DEV_LINK) |
+| ctest 反復(既定: slow / gpu / ui 除外、-j24) | 全件 908 秒 | 81 秒(268 件) |
+| ctest 全件(-All、slow 込み、gpu / ui 除外、-j24) | 908 秒(gpu / ui 込みの旧計測) | 143 秒(272 件、全部緑) |
+
+★1 cold の計測は、別のビルドが枠 1 を持っていたため **枠 2(E コア固定・Idle 優先度・-j10)** で走った。-j12 / 通常の CPU での比較ではない。
+  「前」の 8〜10 分と比べるなら、ccache の cold(= 通常ビルドに ccache の書き込みが乗る)は PCH 込みでもこの差は枠の条件によるもので、同条件の旧構成での再計測はしていない。
+- ScriptEngine.cpp の分割後も、全ビルドでコンパイルエラーは出なかった。
+- ccache の命中数は `tools/build.ps1` の `[build] ccache:` 行で見る。
+- 全件 ctest の NOT RUN は VfxBakePyTests / ParityHarnessPyTests(Python の依存が無い環境スキップ。従来どおり)。
+- 遅い上位 7 本の待ち: UpdateApplyTests(93 秒)は更新の適用バッチの「プロセス終了待ち + 再試行」そのものが検査対象(`ms >= 2500` を確かめる)で、固定待ちを削ると意味が変わるので触っていない。他(SplashMaterial / ForwardShade / MatGraphG2c / SplashAvPy)は sleep ではなく計算・GPU・Python 側の時間。

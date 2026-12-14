@@ -225,7 +225,7 @@ if (-not $NoConfigure) {
             "-DCMAKE_TOOLCHAIN_FILE=$tc", '-DVCPKG_TARGET_TRIPLET=x64-windows',
             "-DVCPKG_INSTALLED_DIR=$vcpkgInstC", "-DVCPKG_MANIFEST_INSTALL=$(if ($ownInst) { 'ON' } else { 'OFF' })",
             "-DFETCHCONTENT_SOURCE_DIR_ASSIMP=$assimpC")
-        if ($Lane) { $cfg += '-DUNO_DEV_LINK=ON' }   # レーンの worktree だけ開発用リンカ設定(/OPT:NOICF /OPT:NOREF /INCREMENTAL)。統合・リリースは OFF のまま
+        $cfg += '-DUNO_DEV_LINK=ON'   # worktree は全部、開発用リンカ設定(/OPT:NOICF /OPT:NOREF /INCREMENTAL)。統合(本体)・ゲート・夜間/リリースは OFF のまま(docs/BUILD_SPEED.md)
         $q = ($cfg | ForEach-Object { "`"$_`"" }) -join ' '
         & cmd /c "chcp 65001>nul && cmake $q"
         if ($LASTEXITCODE -ne 0) { Write-Host '[wt] configure failed'; exit 1 }

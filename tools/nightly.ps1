@@ -230,7 +230,7 @@ try {
         $cfg = @('-S', '.', '-B', 'build\release', '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
             "-DCMAKE_TOOLCHAIN_FILE=$($tc -replace '\\','/')", '-DVCPKG_TARGET_TRIPLET=x64-windows',
             "-DVCPKG_INSTALLED_DIR=$($vcpkgInst -replace '\\','/')", '-DVCPKG_MANIFEST_INSTALL=OFF',
-            "-DFETCHCONTENT_SOURCE_DIR_ASSIMP=$($assimp -replace '\\','/')", "-DUNO_ENABLE_DLSS=$dlssFlag")
+            "-DFETCHCONTENT_SOURCE_DIR_ASSIMP=$($assimp -replace '\\','/')", "-DUNO_ENABLE_DLSS=$dlssFlag", '-DUNO_DEV_LINK=OFF')
         $q = ($cfg | ForEach-Object { "`"$_`"" }) -join ' '
         Push-Location $Worktree
         try {
