@@ -139,7 +139,7 @@ void Application::RegisterMcpEditorMethods()
             if (sky.contains("iblIntensity"))    s.iblIntensity    = sky["iblIntensity"].get<float>();
             if (sky.contains("skyboxIntensity")) s.skyboxIntensity = sky["skyboxIntensity"].get<float>();
             if (sky.contains("drawSkybox"))      s.drawSkybox      = sky["drawSkybox"].get<bool>();
-            if (envChanged) { m_loadedSkyboxPath.clear(); m_skyboxDirty = true; }  // 環境マップ再ベイク要求
+            if (envChanged) ForceSkyboxRebake();  // 環境マップ再ベイク要求
 
             // デカールアトラス(assets 相対)。空文字でデカールを無効化できる。
             if (params.contains("decalAtlasPath"))

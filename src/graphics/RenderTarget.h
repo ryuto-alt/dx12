@@ -3,6 +3,8 @@
 #include <directx/d3d12.h>
 #include <wrl/client.h>
 
+#include <utility>
+
 #include "core/Types.h"
 
 namespace dx12e
@@ -34,6 +36,9 @@ public:
 
     // リソースだけ解放する（RTV / SRV のスロットは残す。再利用は Resize）。呼ぶ側は GPU が使い終えていること。
     void ReleaseResource() { m_resource.Reset(); }
+    // リソースを呼び出し側へ渡して、この RT は空にする（RTV / SRV のスロットは残す）。GPU がまだ読んでいるかもしれない資源を
+    // DeferredRelease へ回すための口（ReleaseResource は即時解放）。
+    Microsoft::WRL::ComPtr<ID3D12Resource> DetachResource() { return std::move(m_resource); }
     bool HasResource() const { return m_resource != nullptr; }
 
     // 現在の状態から newState へ遷移（同一状態ならスキップ）。

@@ -25,6 +25,7 @@
 #include "core/SafeRemove.h"   // 再帰削除の最後の砦（断った理由をログへ出す）
 #include "core/ReleaseNotes.h"   // 「更新内容」の前回→今の版の範囲（--show-whats-new の既定の前回版）
 #include <functional>
+#include "core/jobs/JobSystem.h"
 // AssetPrefetch.h は assimp のヘッダを引くので、Application.cpp（assimp のインクルードパスが無い）からは宣言だけを置く。
 namespace dx12e::prefetch { void SetModelCachedQuery(std::function<bool(const std::string&)> query); }
 #include "resource/AssetPrewarmer.h"   // unique_ptr のデストラクタに完全型が要る
@@ -2513,8 +2514,7 @@ void Application::Shutdown()
     AtmosphereShutdown();   // 物理ベース大気 A1（LUT・ディスクリプタを srvHeap 生存中に返す。確保していなければ何もしない）
     if (m_iblBaker)
     {
-        if (m_iblReady && m_srvHeap)
-            m_srvHeap->FreeBlock(m_iblBaker->GetSrvBlockStart(), m_iblBaker->GetSrvBlockCount());
+        if (m_srvHeap) m_iblBaker->ReleaseSrvBlocks(*m_srvHeap);   // 3 セットぶんの永続ブロック
         if (m_srvHeap) m_iblBaker->FreeRebakeDescriptors(*m_srvHeap);
         m_iblBaker->Reset();
         m_iblBaker.reset();
@@ -2525,6 +2525,8 @@ void Application::Shutdown()
         m_envCubeSrvIndex = DescriptorHeap::kInvalidIndex;
     }
     m_envCubeTex.reset();
+    ReleaseIblEnvResources();   // 退避中の環境キューブ（アクティブでないセットの物）と準備 job
+    jobs::JobSystem::ShutdownGlobal();   // 準備 job が残っていれば取り消して join（Texture 等は触らないが、終了時の競合を避ける）
     m_cameraPreviewLdrRT.reset();
     m_cameraPreviewRT.reset();
     m_sceneRT.reset();

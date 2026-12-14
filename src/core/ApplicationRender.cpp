@@ -2966,28 +2966,35 @@ void Application::BeginRenderFrame(RenderFrameContext& frame)
     if (m_editorCtx && m_editorCtx->pendingSkyboxRebake)
     {
         m_editorCtx->pendingSkyboxRebake = false;
-        m_loadedSkyboxPath.clear();   // 旧パス一致による再ロードスキップを防ぐ
-        m_skyboxDirty = true;
+        ForceSkyboxRebake();   // 旧パス一致による再ロードスキップを防ぐ + キャッシュを使わない
     }
 
     // スポットのクッキー / IES: 新しい画像が増えたときだけ WaitIdle して作る（Skybox 再ベイクと同じ作法）。
     SyncLightCookies();
 
-    // Skybox 再ベイク要求（エディタでパス変更時）。専用 cmdList + WaitIdle で安全に処理。
+    // Skybox 再ベイク要求（シーン切替 / エディタでパス変更時）。
+    //   ★設計書 §4.4: 同じ環境なら何もしない / 焼き済みのセットがあれば切り替えるだけ（GPU 作業なし）。焼き直しが要るときだけ
+    //   専用 cmdList を作り、WaitIdle はしない（焼き込み先は GPU が読んでいないセット。cmdList は同じ Direct キューで本体フレームより
+    //   先に実行されるので GPU の順序はキューが保証する）。物理大気が環境の元のときだけ従来どおり WaitIdle で包む（大気の空キューブは
+    //   毎フレーム書き換わるため、この変更では触らない）。
     if (m_skyboxDirty && m_iblBaker)
     {
         m_skyboxDirty = false;
-        loadprof::ScopedTrackedTimer iblTimer(loadprof::Slot::IblBake);   // 段 0 の計測（このブロックの終わりまで）
-        sceneswitch::NoteIblBake();
-        m_commandQueue->WaitIdle();   // 前フレームの GPU 完了を待ってから SRV を入れ替える
-        auto* bakeCmd = m_frameResources->BeginFrame(*m_commandQueue);
-        LoadSkyboxIfNeeded(bakeCmd);
-        ThrowIfFailed(bakeCmd->Close());
-        m_commandQueue->ExecuteCommandList(bakeCmd);
-        m_commandQueue->WaitIdle();
-        m_frameResources->EndFrame(*m_commandQueue);
-        if (m_envCubeTex) m_envCubeTex->FinishUpload();
-        m_resourceManager->FinishUploads();
+        if (ResolveSkybox() == SkyAction::NeedBake)
+        {
+            loadprof::ScopedTrackedTimer iblTimer(loadprof::Slot::IblBake);   // 段 0 の計測（このブロックの終わりまで）
+            sceneswitch::NoteIblBake();
+            const bool atmoWait = AtmosphereWantsEnvironment() || m_loadedSkyboxPath == kAtmosphereSkyPath;
+            if (atmoWait) m_commandQueue->WaitIdle();   // 前フレームの GPU 完了を待ってから SRV を入れ替える
+            auto* bakeCmd = m_frameResources->BeginFrame(*m_commandQueue);
+            LoadSkyboxIfNeeded(bakeCmd);
+            ThrowIfFailed(bakeCmd->Close());
+            m_commandQueue->ExecuteCommandList(bakeCmd);
+            if (atmoWait) m_commandQueue->WaitIdle();
+            m_frameResources->EndFrame(*m_commandQueue);
+            if (m_envCubeTex) m_envCubeTex->FinishUpload();
+            m_resourceManager->FinishUploads();
+        }
     }
 
     // フェンス待ち時間を計測（GPU がフレームを消化しきれていないとここが伸びる＝GPUバウンドの指標）
@@ -3146,9 +3153,8 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         }
         m_editorLayer->RefreshAssetBrowser();
         // 新シーンの SkyboxSettings で IBL/skybox を次フレーム冒頭に再ベイク。
-        // m_loadedSkyboxPath をクリアして「偶然旧パス一致でスキップ」の取りこぼしを防ぐ。
-        m_loadedSkyboxPath.clear();
-        m_skyboxDirty = true;
+        // ★パスは消さない（同じ環境なら焼き直さない。別の環境は ResolveSkybox が焼き済みのセット / 焼き直しを選ぶ）。
+        RequestSkyboxSync();
         ++m_sceneGeneration;   // 古い entity id を無効化(MCP の STALE_SCENE 検出用)
         m_mcpIdempotency.clear();   // 別シーンの entity を idempotentReplay で誤返却しないようクリア
         m_editorCtx->sceneLoadFailedPath.clear();   // 新しく作った＝開けなかったシーンの保存停止は解除

@@ -49,6 +49,13 @@ public:
     enum class CompressionMode : int { Off = 0, Fast = 1, HighQuality = 2 };
     static void SetCompressionMode(int mode);
     static CompressionMode GetCompressionMode();
+
+    // ---- BC キャッシュの当たり具合（診断。設計書 §4.5 の読み込み要約と、pak の texcache が効いているかの確認用）----
+    //   pakHit = ビルド時に pak へ焼いた "texcache/" に当たった / diskHit = 実行時のローカルキャッシュに当たった /
+    //   miss = どちらにも無くデコード + 圧縮した（BC 対象のテクスチャだけ数える。usage==Unknown・DDS は対象外）/
+    //   unknownUsage = usage==Unknown のためキャッシュを引かずに毎回デコードした枚数（UI 画像・スプライト）。
+    struct CacheStats { uint32_t pakHit = 0, diskHit = 0, miss = 0, unknownUsage = 0; };
+    static CacheStats TakeCacheStats();   // 取り出して 0 に戻す（どのスレッドからでも）
     static bool IsCompressionEnabled();
 
     // 用途 + 元フォーマットから BC 形式を決める純関数（DXGI_FORMAT_UNKNOWN = 圧縮しない）。
@@ -213,6 +220,20 @@ public:
         const uint8_t* data, size_t dataSize,
         const std::string& ext,
         const std::string& cacheKey);
+
+    // 上の LoadCubeFromEquirectMemory を「CPU の部分」と「GPU へ上げる部分」に割った物（設計書 §4.4: デコード + ハッシュを job へ）。
+    //   Prepare … ハッシュ → キャッシュ読み / デコード + キューブ変換 → キャッシュ保存。D3D に触らないのでワーカーから呼んでよい。
+    //   Upload  … メインスレッドで GPU へ上げる（cmdList へ記録）。2 つを続けて呼ぶと LoadCubeFromEquirectMemory と同じ結果。
+    //   ★data は Prepare が戻るまで生きていること。戻り値は中身を隠した不透明型（DirectXTex のヘッダを引かないため）。
+    struct PreparedCube;
+    static std::shared_ptr<PreparedCube> PrepareCubeFromEquirectMemory(
+        const uint8_t* data, size_t dataSize,
+        const std::string& ext,
+        const std::string& cacheKey);
+    static std::unique_ptr<Texture> UploadPreparedCube(
+        GraphicsDevice& device,
+        ID3D12GraphicsCommandList* cmdList,
+        PreparedCube& prepared);
 };
 
 } // namespace dx12e

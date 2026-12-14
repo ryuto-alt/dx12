@@ -36,6 +36,7 @@
 #include "engine/input/ActionMap.h"  // キーリバインド（値メンバで持つので完全型が要る）
 #include "hardware/HwConfig.h"       // ReinitHardware の引数（nlohmann を出さない軽いヘッダ）
 #include "renderer/DrawItem.h"      // 描画リストの要素（エディタのピッキングも読むので独立ヘッダ）
+#include "renderer/IblSetCache.h"   // IBL セットの LRU（値で持つ。D3D 非依存の軽量ヘッダ）
 #include "renderer/LightBudget.h"             // 効かないライトの判定 / 上限超過警告の 1 回だけ制御
 #include "renderer/ClusteredLightCulling.h"  // LightGPU を値で持つので完全型が要る（軽量ヘッダ）
 #include "renderer/DecalSystem.h"            // DecalGPU を値で持つので同上
@@ -2287,6 +2288,26 @@ private:
     bool  m_drawSkybox        = true;
     std::string m_loadedSkyboxPath;                    // 二重ロード防止
     bool  m_skyboxDirty       = false;                 // エディタでパス変更時に再ベイク要求
+
+    // ---- IBL セットの LRU（設計書 §4.4。最大 3 セット。シーン切替で同じ環境へ戻るとき焼き直さない）----
+    //   アクティブなセットの環境キューブは m_envCubeTex / m_envCubeSrvIndex。アクティブでないセットの物はここへ退避する
+    //   （セットを上書きするまで生かす）。ResolveSkybox / CommitIblBake / ActivateIblSet が管理する。
+    IblSetCache              m_iblCache;
+    std::unique_ptr<Texture> m_iblParkedEnvTex[IblSetCache::kMaxSets];
+    u32                      m_iblParkedEnvSrv[IblSetCache::kMaxSets] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+    u64                      m_iblTick = 0;
+    bool                     m_skyboxAllowCache = false;   // シーン切替の同期要求のときだけキャッシュを使ってよい（明示の再ベイクは必ず焼き直す）
+    struct SkyPrepare;                                     // HDR/EXR のデコード + ハッシュを回している job（ApplicationScene.cpp で定義）
+    std::shared_ptr<SkyPrepare> m_skyPrep;
+    enum class SkyAction { None, NeedBake };
+    void StartSkyPrepare(const std::string& path, const std::string& ext);   // HDR/EXR の準備 job を（まだ無ければ）始める
+    SkyAction ResolveSkybox();                          // CPU だけ。キャッシュヒットなら切り替えて None、焼く必要があれば NeedBake
+    void RequestSkyboxSync();                              // シーン切替: パスを消さずに「環境が合っているか確認して」と頼む（同じなら何もしない）
+    void ForceSkyboxRebake();                              // 明示の再ベイク（エディタ操作・MCP）。キャッシュを使わず焼き直す
+    int  AcquireIblBakeTarget();                           // 焼き込み先のセットを選び、baker へ伝える
+    void CommitIblBake(int set, u64 key, bool cacheable, std::unique_ptr<Texture> envTex, u32 envSrv);
+    void ActivateIblSet(int set);                          // 焼かずに切り替え（キャッシュヒット）
+    void ReleaseIblEnvResources();                         // 終了時: 退避中の環境キューブをすべて返す
 
     // カメラプレビュー（選択カメラ視点を小窓表示）。専用 RT + 専用 per-frame CB。
     std::unique_ptr<RenderTarget>   m_cameraPreviewRT;

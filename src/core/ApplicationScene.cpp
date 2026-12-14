@@ -5,6 +5,11 @@
 // ===========================================================================
 #include "core/SplitScreen.h"
 #include "core/ApplicationInternal.h"
+#include "core/AtmosphereHost.h"       // kAtmosphereSkyPath（大気の環境の目印）
+#include "core/jobs/JobSystem.h"       // HDR / EXR の準備を job へ（IBL）
+#include "renderer/IBLBaker.h"
+#include "resource/TextureLoader.h"
+#include <chrono>
 #include "editor/EditorSfxControl.h"   // W2-BD-B6b: play.start / play.stop（エディタの Play / Stop だけ）
 #include "core/AppAccess.h"           // RQ-B4: OnSceneEntitiesRebuilt（GuidIndex の作り直しの通知）
 #include "core/SceneSwitchProfile.h"  // 段 0: シーン切替の計測
@@ -179,6 +184,14 @@ static std::unique_ptr<Texture> MakeProceduralSkyCube(GraphicsDevice& device,
     return tex;
 }
 
+// HDR / EXR の準備（読み出し + ハッシュ + デコード + キューブ変換）を回している job（Application.h の m_skyPrep）
+struct Application::SkyPrepare
+{
+    std::string path;
+    std::chrono::steady_clock::time_point start;
+    jobs::JobHandle<std::shared_ptr<TextureLoader::PreparedCube>> job;
+};
+
 void Application::LoadSkyboxIfNeeded(ID3D12GraphicsCommandList* cmd)
 {
     if (!m_scene || !m_iblBaker) return;
@@ -192,26 +205,26 @@ void Application::LoadSkyboxIfNeeded(ID3D12GraphicsCommandList* cmd)
     //   OFF のときは false を返すだけ＝従来の経路には 1 行も触れない。
     if (LoadAtmosphereEnvironment(cmd)) return;
 
+    // セットのキー（パス + 焼き込みパラメータ）。空パス = ダミー（環境なし）のセット。
+    const u64 setKey = IblSetCache::MakeKey(sky.envMapPath, IBLBaker::IrradianceSize(), IBLBaker::PrefilterSize(),
+                                            IBLBaker::PrefilterMipCount());
+    constexpr u32 kNoSrv = DescriptorHeap::kInvalidIndex;
+
     // パス未指定: IBL 無し（ダミーを1度だけベイクしてテーブルは常に有効化）
     if (sky.envMapPath.empty())
     {
-        // 「解放 + ダミー再ベイク」が要るのは、(a) まだ一度もベイクしていない
+        // 「ダミー再ベイク」が要るのは、(a) まだ一度もベイクしていない
         // (=!m_iblReady)か、(b) 実 env が読み込まれている(=直前は別シーンで envMap 有り)
         // のいずれか。判定を m_loadedSkyboxPath 文字列ではなく実 env の有無で行うことで、
         // シーンロード時に m_loadedSkyboxPath をクリアしても env→empty 切替を取りこぼさない。
         const bool hasRealEnv = (m_envCubeTex != nullptr) || m_iblBaker->HasEnvironment();
         if (hasRealEnv || !m_iblReady)
         {
-            // 既存 env を解放
-            if (m_envCubeSrvIndex != DescriptorHeap::kInvalidIndex && m_srvHeap)
-                m_srvHeap->Free(m_envCubeSrvIndex);
-            m_envCubeSrvIndex = DescriptorHeap::kInvalidIndex;
-            m_envCubeTex.reset();
-            if (m_iblReady && m_srvHeap)
-                m_srvHeap->FreeBlock(m_iblBaker->GetSrvBlockStart(), m_iblBaker->GetSrvBlockCount());
-            // ダミーベイク（env=null）
+            // ダミーベイク（env=null）。焼き込み先は GPU が読んでいないセット（旧セットは CommitIblBake が退避する）
+            const int target = AcquireIblBakeTarget();
             m_iblBaker->Bake(*m_graphicsDevice, cmd, *m_srvHeap, nullptr);
             m_iblReady = m_iblBaker->IsValid();
+            CommitIblBake(target, setKey, /*cacheable=*/true, nullptr, kNoSrv);
         }
         m_loadedSkyboxPath = "";
         return;
@@ -221,31 +234,44 @@ void Application::LoadSkyboxIfNeeded(ID3D12GraphicsCommandList* cmd)
     if (sky.envMapPath == m_loadedSkyboxPath && m_iblReady && m_iblBaker->HasEnvironment())
         return;
 
-    // 既存 IBL/env を解放してから再ロード
-    if (m_iblReady && m_srvHeap)
-        m_srvHeap->FreeBlock(m_iblBaker->GetSrvBlockStart(), m_iblBaker->GetSrvBlockCount());
-    if (m_envCubeSrvIndex != DescriptorHeap::kInvalidIndex && m_srvHeap)
-        m_srvHeap->Free(m_envCubeSrvIndex);
-    m_envCubeSrvIndex = DescriptorHeap::kInvalidIndex;
-    m_envCubeTex.reset();
-    m_iblReady = false;
+    // ここへ来るのは「焼き直しが要る」とき（ResolveSkybox がキャッシュヒットを先に処理している）。
+    // ★既存の IBL / env は、新しい物が焼けるまで触らない（旧セットは GPU がまだ読んでいる）。
+    std::unique_ptr<Texture> envTex;
+
+    // 拡張子（.hdr / .exr = equirect。キューブへ変換して読む。結果は texcache に残り、次回以降は変換しない）
+    std::string envExt = std::filesystem::path(sky.envMapPath).extension().string();
+    for (char& ch : envExt) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    const bool envIsEquirect = envconv::IsEquirectExtension(envExt);
 
     // 手続きスカイ: ファイルを読まずにその場で生成する（新規プロジェクトの既定）
     if (sky.envMapPath == kProceduralSkyPath)
     {
-        m_envCubeTex = MakeProceduralSkyCube(*m_graphicsDevice, cmd);
+        envTex = MakeProceduralSkyCube(*m_graphicsDevice, cmd);
+    }
+    else if (envIsEquirect && m_iblReady)
+    {
+        // ★HDR / EXR のデコード + ハッシュ + キューブ変換は job（ワーカー）へ。切替の間もメインを止めない（設計書 §4.4）。
+        //   できあがるまでは前の環境のまま描き、毎フレーム見に来る（m_skyboxDirty を立て直す）。最初の 1 回（!m_iblReady）は同期。
+        StartSkyPrepare(sky.envMapPath, envExt);
+        const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_skyPrep->start).count();
+        if (!m_skyPrep->job.IsDone() && waited < 2.0)
+        {
+            m_skyboxDirty = true;   // まだ。次のフレームでもう一度見る
+            return;
+        }
+        std::shared_ptr<TextureLoader::PreparedCube> prepared;
+        try { m_skyPrep->job.Wait(); prepared = m_skyPrep->job.Take(); }
+        catch (const std::exception& e) { Logger::Warn("環境マップの準備に失敗: {}", e.what()); }
+        m_skyPrep.reset();
+        if (prepared) envTex = TextureLoader::UploadPreparedCube(*m_graphicsDevice, cmd, *prepared);
     }
     // VFS 経由でまず試みる（ゲームモード = pak から復号、ディスクモード = loose file）
     else
     {
         auto envBytes = vfs::ReadAsset(sky.envMapPath);
-        // .hdr / .exr(equirect)はキューブへ変換して読む(結果は texcache に残り、次回以降は変換しない)。
-        std::string envExt = std::filesystem::path(sky.envMapPath).extension().string();
-        for (char& ch : envExt) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        const bool envIsEquirect = envconv::IsEquirectExtension(envExt);
         if (!envBytes.empty())
         {
-            m_envCubeTex = envIsEquirect
+            envTex = envIsEquirect
                 ? TextureLoader::LoadCubeFromEquirectMemory(*m_graphicsDevice, cmd, envBytes.data(),
                                                             envBytes.size(), envExt, sky.envMapPath)
                 : TextureLoader::LoadCubeFromMemory(*m_graphicsDevice, cmd,
@@ -259,8 +285,10 @@ void Application::LoadSkyboxIfNeeded(ID3D12GraphicsCommandList* cmd)
             {
                 Logger::Warn("スカイボックスの環境マップが見つかりません: {}", fullPath);
                 // ダミーベイクしてフォールバック
+                const int target = AcquireIblBakeTarget();
                 m_iblBaker->Bake(*m_graphicsDevice, cmd, *m_srvHeap, nullptr);
                 m_iblReady = m_iblBaker->IsValid();
+                CommitIblBake(target, setKey, /*cacheable=*/false, nullptr, kNoSrv);
                 m_loadedSkyboxPath = sky.envMapPath;
                 return;
             }
@@ -270,33 +298,214 @@ void Application::LoadSkyboxIfNeeded(ID3D12GraphicsCommandList* cmd)
                 std::ifstream envFile(std::filesystem::path(wpath), std::ios::binary);
                 std::vector<uint8_t> raw((std::istreambuf_iterator<char>(envFile)), std::istreambuf_iterator<char>());
                 if (!raw.empty())
-                    m_envCubeTex = TextureLoader::LoadCubeFromEquirectMemory(*m_graphicsDevice, cmd, raw.data(),
-                                                                             raw.size(), envExt, sky.envMapPath);
+                    envTex = TextureLoader::LoadCubeFromEquirectMemory(*m_graphicsDevice, cmd, raw.data(),
+                                                                       raw.size(), envExt, sky.envMapPath);
             }
             else
-                m_envCubeTex = TextureLoader::LoadCubeFromFile(*m_graphicsDevice, cmd, wpath, /*srgb=*/false);
+                envTex = TextureLoader::LoadCubeFromFile(*m_graphicsDevice, cmd, wpath, /*srgb=*/false);
         }
     }
-    if (!m_envCubeTex)
+    if (!envTex)
     {
         Logger::Warn("スカイボックス（キューブマップ / .hdr / .exr）の読み込みに失敗: {}", sky.envMapPath);
+        const int target = AcquireIblBakeTarget();
         m_iblBaker->Bake(*m_graphicsDevice, cmd, *m_srvHeap, nullptr);
         m_iblReady = m_iblBaker->IsValid();
+        CommitIblBake(target, setKey, /*cacheable=*/false, nullptr, kNoSrv);
         m_loadedSkyboxPath = sky.envMapPath;
         return;
     }
 
     // env cube の TextureCube SRV を shader-visible ヒープに作成
-    m_envCubeSrvIndex = m_srvHeap->AllocateIndex();
-    m_envCubeTex->CreateCubeSRV(*m_graphicsDevice,
-        m_srvHeap->GetCpuHandle(m_envCubeSrvIndex), m_envCubeTex->GetMipLevels());
+    const u32 envSrv = m_srvHeap->AllocateIndex();
+    envTex->CreateCubeSRV(*m_graphicsDevice, m_srvHeap->GetCpuHandle(envSrv), envTex->GetMipLevels());
 
-    // 派生をベイク
-    m_iblBaker->Bake(*m_graphicsDevice, cmd, *m_srvHeap, m_envCubeTex->GetResource());
+    // 派生をベイク（GPU が読んでいないセットへ。Direct キューの順序で、本体フレームより先に実行される）
+    const int target = AcquireIblBakeTarget();
+    m_iblBaker->Bake(*m_graphicsDevice, cmd, *m_srvHeap, envTex->GetResource());
     m_iblReady = m_iblBaker->IsValid();
+    CommitIblBake(target, setKey, /*cacheable=*/true, std::move(envTex), envSrv);
     m_loadedSkyboxPath = sky.envMapPath;
 
-    Logger::Info("Skybox loaded: {} (ibl={}, sky={})", sky.envMapPath, m_iblIntensity, m_skyboxIntensity);
+    // 1 件ごとのログは Debug。要約（Info）は 1 行だけ。
+    Logger::Info("Skybox loaded: {} (set {}, ibl={}, sky={})", sky.envMapPath, target, m_iblIntensity, m_skyboxIntensity);
+}
+
+// ---------------------------------------------------------------------------
+// IBL セットの LRU（設計書 §4.4）。環境キューブを持つアクティブなセットの物は m_envCubeTex / m_envCubeSrvIndex、
+// それ以外は m_iblParkedEnv* に退避してある。
+// ---------------------------------------------------------------------------
+void Application::StartSkyPrepare(const std::string& path, const std::string& ext)
+{
+    if (m_skyPrep && m_skyPrep->path == path) return;
+    auto prep = std::make_shared<SkyPrepare>();
+    prep->path  = path;
+    prep->start = std::chrono::steady_clock::now();
+    prep->job   = jobs::JobSystem::Global().Submit(
+        [path, ext]() -> std::shared_ptr<TextureLoader::PreparedCube>
+        {
+            std::vector<uint8_t> bytes = vfs::ReadAsset(path);   // pak の復号 + 展開 / loose file
+            if (bytes.empty())
+            {
+                // disk fallback（ディスクモードかつファイルが存在する場合）
+                std::ifstream f(std::filesystem::path(PathResolver::Utf8ToWide(PathResolver::AssetsDir() + path)),
+                                std::ios::binary);
+                bytes.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            }
+            if (bytes.empty()) return nullptr;
+            return TextureLoader::PrepareCubeFromEquirectMemory(bytes.data(), bytes.size(), ext, path);
+        },
+        jobs::Priority::Normal);
+    m_skyPrep = std::move(prep);
+}
+
+int Application::AcquireIblBakeTarget()
+{
+    // 焼き込み先 = アクティブでなく、退役フェンスが完了済みのセット。無ければ（3 セットが全部直近で使われた）最も古い退役を待つ
+    //   （WaitIdle ではなくそのフェンスだけ）。
+    int t = m_iblCache.PickBakeTarget(m_commandQueue->GetCompletedValue());
+    if (t == IblSetCache::kNone)
+    {
+        t = m_iblCache.PickOldestNonActive();
+        m_commandQueue->WaitForValue(m_iblCache.Get(t).retireFence);
+    }
+    m_iblBaker->SetBakeTarget(t);
+    return t;
+}
+
+void Application::CommitIblBake(int set, u64 key, bool cacheable, std::unique_ptr<Texture> envTex, u32 envSrv)
+{
+    // このセットに残っていた退避中の環境（上書きされる）は返す。ディスクリプタ / リソースの解放はどちらも遅延（フェンス連動）。
+    if (m_iblParkedEnvSrv[set] != DescriptorHeap::kInvalidIndex && m_srvHeap)
+        m_srvHeap->Free(m_iblParkedEnvSrv[set]);
+    m_iblParkedEnvSrv[set] = DescriptorHeap::kInvalidIndex;
+    m_iblParkedEnvTex[set].reset();
+
+    const int prev = m_iblCache.Active();
+    if (prev != IblSetCache::kNone && prev != set)
+    {
+        // これまでアクティブだった環境は退避（GPU がまだ読んでいる。このセットを上書きするまで生かす）
+        m_iblParkedEnvTex[prev] = std::move(m_envCubeTex);
+        m_iblParkedEnvSrv[prev] = m_envCubeSrvIndex;
+    }
+    else if (m_envCubeSrvIndex != DescriptorHeap::kInvalidIndex && m_srvHeap)
+    {
+        m_srvHeap->Free(m_envCubeSrvIndex);   // アクティブが無い / その場の焼き直し: そのまま返す
+    }
+    m_envCubeTex      = std::move(envTex);
+    m_envCubeSrvIndex = envSrv;
+
+    ++m_iblTick;
+    m_iblCache.MarkBaked(set, key, cacheable, m_iblTick);
+    m_iblCache.Activate(set, m_iblTick, m_commandQueue->GetLastSignaledValue());
+}
+
+void Application::ActivateIblSet(int set)
+{
+    const int prev = m_iblCache.Active();
+    if (set == prev) return;
+    if (!m_iblBaker->ActivateSet(set)) return;
+    if (prev != IblSetCache::kNone)
+    {
+        m_iblParkedEnvTex[prev] = std::move(m_envCubeTex);
+        m_iblParkedEnvSrv[prev] = m_envCubeSrvIndex;
+    }
+    m_envCubeTex      = std::move(m_iblParkedEnvTex[set]);
+    m_envCubeSrvIndex = m_iblParkedEnvSrv[set];
+    m_iblParkedEnvSrv[set] = DescriptorHeap::kInvalidIndex;
+    ++m_iblTick;
+    m_iblCache.Activate(set, m_iblTick, m_commandQueue->GetLastSignaledValue());
+    m_iblReady = m_iblBaker->IsValid();
+}
+
+void Application::ReleaseIblEnvResources()
+{
+    for (int i = 0; i < IblSetCache::kMaxSets; ++i)
+    {
+        if (m_iblParkedEnvSrv[i] != DescriptorHeap::kInvalidIndex && m_srvHeap)
+            m_srvHeap->Free(m_iblParkedEnvSrv[i]);
+        m_iblParkedEnvSrv[i] = DescriptorHeap::kInvalidIndex;
+        m_iblParkedEnvTex[i].reset();
+    }
+    m_skyPrep.reset();
+}
+
+// シーン切替からの同期要求: パスを消さない。同じ環境なら ResolveSkybox が何もせずに済ませる（以前は毎回焼き直していた）。
+void Application::RequestSkyboxSync()
+{
+    // 物理大気が環境の元（または今の環境が大気）のときは従来どおり（大気の環境はシーンごとに作り直す）
+    if (AtmosphereWantsEnvironment() || m_loadedSkyboxPath == kAtmosphereSkyPath)
+    {
+        m_loadedSkyboxPath.clear();
+        m_skyboxDirty = true;
+        m_skyboxAllowCache = false;
+        return;
+    }
+    if (!m_skyboxDirty) m_skyboxAllowCache = true;   // 明示の再ベイク要求が先に立っているときは、そちらを優先（キャッシュを使わない）
+    m_skyboxDirty = true;
+}
+
+void Application::ForceSkyboxRebake()
+{
+    m_loadedSkyboxPath.clear();   // 旧パス一致による再ロードスキップを防ぐ
+    m_skyboxDirty = true;
+    m_skyboxAllowCache = false;
+}
+
+// CPU だけで決められること（同じ環境 / キャッシュヒット）を片付け、GPU の焼き込みが要るときだけ NeedBake を返す。
+Application::SkyAction Application::ResolveSkybox()
+{
+    if (!m_scene || !m_iblBaker) return SkyAction::None;
+    if (AtmosphereWantsEnvironment()) return SkyAction::NeedBake;   // 大気: 従来どおり（LoadAtmosphereEnvironment が判断）
+    const auto& sky = m_scene->GetSkyboxSettings();
+    const bool allowCache = m_skyboxAllowCache;
+    m_skyboxAllowCache = false;
+
+    const u64 setKey = IblSetCache::MakeKey(sky.envMapPath, IBLBaker::IrradianceSize(), IBLBaker::PrefilterSize(),
+                                            IBLBaker::PrefilterMipCount());
+    if (sky.envMapPath.empty())
+    {
+        const bool hasRealEnv = (m_envCubeTex != nullptr) || m_iblBaker->HasEnvironment();
+        if (!hasRealEnv && m_iblReady) { m_loadedSkyboxPath = ""; return SkyAction::None; }
+    }
+    else if (sky.envMapPath == m_loadedSkyboxPath && m_iblReady && m_iblBaker->HasEnvironment())
+    {
+        return SkyAction::None;   // 同じ環境のまま（切替の大半はこれ）
+    }
+
+    if (allowCache)
+    {
+        const int hit = m_iblCache.Find(setKey);
+        if (hit != IblSetCache::kNone)
+        {
+            ActivateIblSet(hit);   // 焼かずに切り替え（GPU 作業なし）
+            m_loadedSkyboxPath = sky.envMapPath;
+            return SkyAction::None;
+        }
+    }
+    else
+    {
+        m_iblCache.Invalidate(setKey);   // 明示の再ベイク: ファイルが変わったかもしれないので古い物は引かない
+    }
+
+    // HDR / EXR の準備（job）がまだなら、GPU の焼き込み用 cmdList を作らずに次のフレームへ持ち越す（2 秒を超えたら待つ）。
+    if (!sky.envMapPath.empty() && sky.envMapPath != kProceduralSkyPath && m_iblReady)
+    {
+        std::string ext = std::filesystem::path(sky.envMapPath).extension().string();
+        for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (envconv::IsEquirectExtension(ext))
+        {
+            StartSkyPrepare(sky.envMapPath, ext);
+            const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_skyPrep->start).count();
+            if (!m_skyPrep->job.IsDone() && waited < 2.0)
+            {
+                m_skyboxDirty = true;
+                m_skyboxAllowCache = allowCache;
+                return SkyAction::None;
+            }
+        }
+    }
+    return SkyAction::NeedBake;
 }
 
 
@@ -641,6 +850,17 @@ void Application::SyncActiveCameraToGlobal()
     }
 }
 
+// 読み込みの要約（1 件ごとのログは Debug に下げたので、シーン 1 つにつき Info を 1 行だけ出す。設計書 §4.5）。
+//   キャッシュにミスして読んだ件数と合計時間 + BC キャッシュの当たり具合（pak = 配布に焼いた物 / disk = 実行時のローカル / miss = 圧縮し直し）。
+static void LogSceneLoadSummary(ResourceManager* rm, const std::string& rel)
+{
+    if (!rm) return;
+    const ResourceManager::LoadSummary s = rm->TakeLoadSummary();
+    const TextureLoader::CacheStats c = TextureLoader::TakeCacheStats();
+    Logger::Info("シーン読み込み: {} テクスチャ {} 枚 ({:.0f} ms) モデル {} 件 ({:.0f} ms) / BC キャッシュ pak {} disk {} ミス {} / 用途不明(毎回デコード) {}",
+                 rel, s.textures, s.textureMs, s.models, s.modelMs, c.pakHit, c.diskHit, c.miss, c.unknownUsage);
+}
+
 void Application::DoRuntimeSceneLoad(const std::string& rel, ID3D12GraphicsCommandList* cmdList)
 {
     sceneswitch::ScopedBuild swBuild;   // 計測: 構築区間（入れ子は外側だけ数える）
@@ -767,9 +987,10 @@ void Application::DoRuntimeSceneLoad(const std::string& rel, ID3D12GraphicsComma
     physRegTimer.reset();   // 登録区間はここまで
 
     // ランタイムでシーンが切り替わったので、新シーンの SkyboxSettings で IBL/skybox を
-    // 次フレーム冒頭に再ベイク。m_loadedSkyboxPath はクリアして旧パス一致のスキップを防ぐ。
-    m_loadedSkyboxPath.clear();
-    m_skyboxDirty = true;
+    // 次フレーム冒頭に環境を確認する。★パスは消さない（設計書 §4.4）: 同じ環境なら何もせず、別の環境でも焼き済みのセットへ
+    // 切り替えるだけで済む。焼き直しが要るときだけ GPU を使う（物理大気のシーンは従来どおり作り直す）。
+    RequestSkyboxSync();
+    LogSceneLoadSummary(m_resourceManager.get(), rel);
 
     Logger::Info("Runtime scene loaded: {}", rel);
 }
@@ -1333,9 +1554,8 @@ void Application::FinishSceneLoad(const std::string& fullPath, const std::string
         EnsureEditorGrid();
         // ロードしたシーンの SkyboxSettings(envMapPath/iblIntensity 等) を反映するため
         // 次フレーム冒頭で再ベイクを要求。別 envMapPath のシーンを開いても自動追従する。
-        // 差分判定の取りこぼし防止に m_loadedSkyboxPath をクリア。
-        m_loadedSkyboxPath.clear();
-        m_skyboxDirty = true;
+        // ★パスは消さない（同じ環境なら焼き直さない。別の環境でも焼き済みのセットへ切り替えるだけ）。
+        RequestSkyboxSync();
         ++m_sceneGeneration;   // 古い entity id を無効化(MCP の STALE_SCENE 検出用)
         m_mcpIdempotency.clear();   // 別シーンの entity を idempotentReplay で誤返却しないようクリア
         AppAccess::OnSceneEntitiesRebuilt(*this);   // RQ-B4: シーンの読み込みの完了（A3 の GuidIndex の作り直し）
@@ -2029,8 +2249,7 @@ void Application::EnterEditorMode()
     //   m_loadedSkyboxPath でキャッシュされ、m_skyboxDirty 経由でしか焼き直さない）。
     //   ランタイムのシーン切替をしたあと Stop すると、空と環境光だけが切替先のまま残り、
     //   「明るさは合っているのに背景と色味だけ違う」という気づきにくい形になる。
-    m_loadedSkyboxPath.clear();
-    m_skyboxDirty = true;
+    RequestSkyboxSync();   // パスは消さない（旧シーンと同じ環境なら何もしない / 別なら焼き済みのセットへ切り替え）
 
     // 選択は復元後に GUID から張り直す（W05-11）。ここでは一旦外す（古い entity を指したままにしない）。
     m_editorCtx->ClearSelection();
