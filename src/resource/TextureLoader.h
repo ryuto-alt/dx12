@@ -193,7 +193,9 @@ public:
     static std::unique_ptr<Texture> CommitPrepared(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList,
                                                    PreparedTexture& prepared);
     static uint64_t PreparedUploadBytes(const PreparedTexture& prepared);   // GPU へ送るバイト数の目安（Commit の予算用）
-    static void SetCompressOnWorker(bool on);                               // 今のスレッドの BC 圧縮を「1 本にまとめる・並列にしない」モードにする
+    static void SetCompressOnWorker(bool on);                               // 今のスレッドの BC 圧縮を「同時 1 枚（funnel）・スレッド数を絞った並列」モードにする
+    // ワーカー圧縮の OpenMP スレッド数。0 = 自動 max(2, コア数-4)、1 = 並列なし、n = n スレッド（テスト/調整用）。
+    static void SetWorkerCompressThreads(int n);
 
     // glTF の occlusionTexture が metallicRoughness と別画像のとき、読み込み時に ORM（R=AO / G=roughness /
     // B=metallic）を 1 枚へ詰める。入力はエンコード済みバイト列（PNG/JPG 等の WIC 形式）。

@@ -28,6 +28,9 @@
 #include <mutex>       // 同上（プリウォームのワーカースレッドと共有するメモ）
 #include <string>
 #include <unordered_map>
+#include <optional>
+#include <thread>      // hardware_concurrency（ワーカー圧縮のスレッド数）
+#include <windows.h>   // GetModuleHandleW / GetProcAddress（vcomp140 の omp_set_num_threads）
 
 namespace dx12e
 {
@@ -606,8 +609,44 @@ bool TryLoadCachedCompressed(const DirectX::TexMetadata& srcMeta, TextureUsage u
 
 // ワーカー（Prepare ジョブ）の BC 圧縮は 1 本にまとめる（TEX_COMPRESS_PARALLEL を使わず、同時に 1 枚だけ）。
 //   並列圧縮は全コアを掴むので、切替中のメインスレッド / 描画を巻き込む。キャッシュヒット（大半）はここを通らない。
+//   ただし 1 スレッド固定にすると 2048x2816 の BC7 が 57 秒かかり、プロジェクトを開く待ちに直撃した（v3.2.0）。
+//   そこで並列圧縮は残し、OpenMP のスレッド数だけ「全コア − 余裕」に絞る（既定 max(2, コア数 − 4)）。
 thread_local bool t_compressOnWorker = false;
 std::mutex        g_compressFunnel;
+std::atomic<int>  g_workerCompressThreads{0};   // 0 = 自動、1 = 並列なし（従来のワーカー挙動）、n = n スレッド
+
+int ResolveWorkerCompressThreads()
+{
+    const int cfg = g_workerCompressThreads.load();
+    if (cfg > 0) return cfg;
+    const int hc = static_cast<int>(std::thread::hardware_concurrency());
+    return (std::max)(2, hc - 4);
+}
+
+// この呼び出しの間だけ、呼び出しスレッドの OpenMP スレッド数を絞る（DirectXTex.dll が使う vcomp140.dll の
+// omp_set_num_threads は呼び出しスレッドごとの設定）。vcomp が見つからなければ何もしない（＝全コア並列のまま）。
+class ScopedOmpThreads
+{
+public:
+    explicit ScopedOmpThreads(int n)
+    {
+        HMODULE h = GetModuleHandleW(L"vcomp140.dll");
+        if (!h) return;
+        m_set = reinterpret_cast<SetFn>(GetProcAddress(h, "omp_set_num_threads"));
+        auto get = reinterpret_cast<GetFn>(GetProcAddress(h, "omp_get_max_threads"));
+        if (!m_set || !get) { m_set = nullptr; return; }
+        m_prev = get();
+        m_set(n);
+    }
+    ~ScopedOmpThreads() { if (m_set && m_prev > 0) m_set(m_prev); }
+    ScopedOmpThreads(const ScopedOmpThreads&) = delete;
+    ScopedOmpThreads& operator=(const ScopedOmpThreads&) = delete;
+private:
+    using SetFn = void(__cdecl*)(int);
+    using GetFn = int(__cdecl*)();
+    SetFn m_set  = nullptr;
+    int   m_prev = 0;
+};
 
 void CompressInPlace(DirectX::ScratchImage& scratch, TextureUsage usage, bool srgb,
                      uint64_t contentHash, const std::string& cacheKey,
@@ -650,7 +689,8 @@ void CompressInPlace(DirectX::ScratchImage& scratch, TextureUsage usage, bool sr
     if (!ConvertForCompression(scratch, dst))
         return;
 
-    TEX_COMPRESS_FLAGS flags = t_compressOnWorker ? TEX_COMPRESS_DEFAULT : TEX_COMPRESS_PARALLEL;
+    const int workerThreads = t_compressOnWorker ? ResolveWorkerCompressThreads() : 0;
+    TEX_COMPRESS_FLAGS flags = (t_compressOnWorker && workerThreads <= 1) ? TEX_COMPRESS_DEFAULT : TEX_COMPRESS_PARALLEL;
     if (IsSRGB(dst))
         flags |= TEX_COMPRESS_SRGB;   // 誤差評価を知覚空間で行う（sRGB 入力 → sRGB 出力）
     // 高速モードは BC7 の探索を mode6 だけに絞る（30〜35 倍速く、PSNR は 3〜4 dB 落ちる）。
@@ -661,6 +701,8 @@ void CompressInPlace(DirectX::ScratchImage& scratch, TextureUsage usage, bool sr
     ScratchImage compressed;
     std::unique_lock<std::mutex> funnel(g_compressFunnel, std::defer_lock);
     if (t_compressOnWorker) funnel.lock();
+    std::optional<ScopedOmpThreads> ompScope;
+    if (t_compressOnWorker && workerThreads > 1) ompScope.emplace(workerThreads);
     const auto t0 = std::chrono::steady_clock::now();
     const HRESULT hr = Compress(scratch.GetImages(), scratch.GetImageCount(), scratch.GetMetadata(),
                                 dst, flags, TEX_THRESHOLD_DEFAULT, compressed);
@@ -1264,6 +1306,7 @@ std::shared_ptr<TextureLoader::PreparedTexture> BuildPrepared(DirectX::ScratchIm
 } // namespace
 
 void TextureLoader::SetCompressOnWorker(bool on) { t_compressOnWorker = on; }
+void TextureLoader::SetWorkerCompressThreads(int n) { g_workerCompressThreads.store(n < 0 ? 0 : n); }
 
 uint64_t TextureLoader::PreparedUploadBytes(const PreparedTexture& prepared) { return prepared.bytes; }
 
