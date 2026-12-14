@@ -32,6 +32,9 @@ using Microsoft::WRL::ComPtr;
 
 static_assert(std::is_trivially_copyable_v<Vertex>, "Vertex は生のバイト列で保存する");
 static_assert(std::is_trivially_copyable_v<ShadingExt>, "ShadingExt は生のバイト列で保存する");
+// どちらも float だけで隙間が無い（隙間があると書き出すバイト列が実行ごとに変わりうる）。変えるなら kMaterialLayoutVersion / kUnomeshVersion を上げる
+static_assert(sizeof(Vertex) == 96, "Vertex の並びが変わった: .unomesh の版を上げること");
+static_assert(sizeof(ShadingExt) == 13 * sizeof(float), "ShadingExt の並びが変わった: kMaterialLayoutVersion を上げること");
 
 namespace
 {
@@ -59,6 +62,9 @@ struct BR
 {
     const char* p; const char* end; bool ok = true;
     bool Raw(void* dst, size_t n) { if (!ok || static_cast<size_t>(end - p) < n) { ok = false; return false; } std::memcpy(dst, p, n); p += n; return true; }
+    // 個数 n の要素列が、残りのバイト数に収まるか（1 要素あたり最低 minElem バイトを使う）。resize の前に必ず通す
+    //   （入力の大きさを超える巨大な確保を、壊れた / 悪意のあるファイルに起こさせない）
+    bool CountOk(uint64_t n, size_t minElem) { if (!ok || n > static_cast<uint64_t>(end - p) / minElem) { ok = false; return false; } return true; }
     template <class T> T Pod() { T v{}; Raw(&v, sizeof(T)); return v; }
     uint32_t U32() { return Pod<uint32_t>(); }
     std::string Str()
@@ -91,7 +97,7 @@ bool GetClip(BR& r, CookedClip& c)
 {
     c.name = r.Str(); c.duration = r.Pod<float>(); c.ticksPerSecond = r.Pod<float>();
     const uint32_t n = r.U32();
-    if (!r.ok || n > (1u << 24)) return false;
+    if (!r.ok || !r.CountOk(n, 28)) return false;   // トラック 1 本 = 添字 4 + 6 本の配列の長さ 24 以上
     c.targets.resize(n); c.tracks.resize(n);
     for (uint32_t i = 0; i < n; ++i)
     {
@@ -135,7 +141,10 @@ std::string EncodeCookedModel(const CookedModel& m)
     const uint16_t ver = kUnomeshVersion, minr = kUnomeshMinReader;
     w.Pod(ver); w.Pod(minr);
     w.Str(m.sourceName);
+    // 生のバイト列で持つ構造体の大きさと材質の並びの版（食い違う .unomesh は読まずに「再クック」を促す）。どちらも隙間（パディング）の無い float だけの構造体
     w.U32(static_cast<uint32_t>(sizeof(Vertex)));
+    w.U32(static_cast<uint32_t>(sizeof(ShadingExt)));
+    w.U32(kMaterialLayoutVersion);
 
     w.U32(static_cast<uint32_t>(m.textures.size()));
     for (const CookedTexRef& t : m.textures)
@@ -187,9 +196,10 @@ bool DecodeCookedModel(const char* data, size_t n, CookedModel& m, std::string& 
     if (ver < kUnomeshMinReader) { err = ".unomesh の形式が古すぎます。再クック（ゲームのビルド）してください"; return false; }
     m.sourceName = r.Str();
     if (r.U32() != sizeof(Vertex)) { err = ".unomesh の頂点の大きさが合いません。再クックしてください"; return false; }
+    if (r.U32() != sizeof(ShadingExt) || r.U32() != kMaterialLayoutVersion) { err = ".unomesh の材質の形式が合いません。再クックしてください"; return false; }
 
     const uint32_t nt = r.U32();
-    if (!r.ok || nt > (1u << 20)) { err = ".unomesh が壊れています（テクスチャ表）"; return false; }
+    if (!r.ok || !r.CountOk(nt, 22)) { err = ".unomesh が壊れています（テクスチャ表）"; return false; }
     m.textures.resize(nt);
     for (CookedTexRef& t : m.textures)
     {
@@ -197,7 +207,7 @@ bool DecodeCookedModel(const char* data, size_t n, CookedModel& m, std::string& 
         t.path = r.Str(); t.keySuffix = r.Str(); t.hint = r.Str(); r.Vec(t.bytes);
     }
     const uint32_t nm = r.U32();
-    if (!r.ok || nm > (1u << 24)) { err = ".unomesh が壊れています（メッシュ数）"; return false; }
+    if (!r.ok || !r.CountOk(nm, 64)) { err = ".unomesh が壊れています（メッシュ数）"; return false; }
     m.meshes.resize(nm); m.materials.resize(nm);
     for (uint32_t i = 0; i < nm; ++i)
     {
@@ -216,7 +226,7 @@ bool DecodeCookedModel(const char* data, size_t n, CookedModel& m, std::string& 
     }
     m.hasSkeleton = r.Pod<uint8_t>() != 0;
     const uint32_t nb = r.U32();
-    if (!r.ok || nb > (1u << 20)) { err = ".unomesh が壊れています（ボーン）"; return false; }
+    if (!r.ok || !r.CountOk(nb, 200)) { err = ".unomesh が壊れています（ボーン）"; return false; }
     m.bones.resize(nb);
     for (CookedBone& b : m.bones)
     {
@@ -225,23 +235,60 @@ bool DecodeCookedModel(const char* data, size_t n, CookedModel& m, std::string& 
         b.hasPreTransform = r.Pod<uint8_t>() != 0;
     }
     const uint32_t nc = r.U32();
-    if (!r.ok || nc > (1u << 20)) { err = ".unomesh が壊れています（クリップ）"; return false; }
+    if (!r.ok || !r.CountOk(nc, 16)) { err = ".unomesh が壊れています（クリップ）"; return false; }
     m.animClips.resize(nc);
     for (CookedClip& c : m.animClips) if (!GetClip(r, c)) { err = ".unomesh が壊れています（アニメ）"; return false; }
     m.hasNodeGraph = r.Pod<uint8_t>() != 0;
     const uint32_t nn = r.U32();
-    if (!r.ok || nn > (1u << 24)) { err = ".unomesh が壊れています（ノード）"; return false; }
+    if (!r.ok || !r.CountOk(nn, 140)) { err = ".unomesh が壊れています（ノード）"; return false; }
     m.nodes.resize(nn);
     for (CookedNode& nd : m.nodes)
     {
         nd.name = r.Str(); nd.parentIndex = r.Pod<int32_t>(); r.Raw(nd.localDefault, 64); r.Raw(nd.inverseDefaultGlobal, 64); r.Vec(nd.meshIndices);
     }
     const uint32_t nnc = r.U32();
-    if (!r.ok || nnc > (1u << 20)) { err = ".unomesh が壊れています（ノードアニメ）"; return false; }
+    if (!r.ok || !r.CountOk(nnc, 16)) { err = ".unomesh が壊れています（ノードアニメ）"; return false; }
     m.nodeAnimClips.resize(nnc);
     for (CookedClip& c : m.nodeAnimClips) if (!GetClip(r, c)) { err = ".unomesh が壊れています（ノードアニメ）"; return false; }
     r.Vec(m.vgMaterialOfMesh);
     if (!r.ok) { err = ".unomesh が壊れています（途中で切れています）"; return false; }
+    if (r.p != r.end) { err = ".unomesh が壊れています（末尾に余分なバイトがあります）"; return false; }
+    return ValidateCookedModel(m, err);
+}
+
+// 参照（添字）の検証。読み込み側（Skeleton / NodeGraph / Animator / Mesh）は添字を信用して配列を引くので、範囲外を通さない。
+bool ValidateCookedModel(const CookedModel& m, std::string& err)
+{
+    auto bad = [&](const char* what) { err = std::string(".unomesh が壊れています（") + what + "）"; return false; };
+    if (m.materials.size() != m.meshes.size()) return bad("材質の数");
+    if (!m.vgMaterialOfMesh.empty() && m.vgMaterialOfMesh.size() != m.meshes.size()) return bad("仮想ジオメトリの材質表");
+    const size_t boneCount = m.bones.size(), nodeCount = m.nodes.size();
+    if (!m.hasSkeleton && boneCount != 0) return bad("スケルトンの有無");
+    if (!m.hasNodeGraph && nodeCount != 0) return bad("ノードグラフの有無");
+    for (size_t i = 0; i < m.meshes.size(); ++i)
+    {
+        if (m.materials[i].alphaMode > 2) return bad("材質の透明モード");
+        for (int32_t t : m.materials[i].tex)
+            if (t < -1 || t >= static_cast<int32_t>(m.textures.size())) return bad("材質のテクスチャ番号");
+        const CookedMesh& me = m.meshes[i];
+        for (uint32_t idx : me.indices) if (idx >= me.vertices.size()) return bad("インデックス");
+        if (boneCount > 0)
+            for (const Vertex& v : me.vertices)
+                if (v.boneIndices.x >= boneCount || v.boneIndices.y >= boneCount || v.boneIndices.z >= boneCount || v.boneIndices.w >= boneCount)
+                    return bad("頂点のボーン番号");
+    }
+    for (size_t i = 0; i < boneCount; ++i)
+        if (m.bones[i].parentIndex < -1 || m.bones[i].parentIndex >= static_cast<int32_t>(i)) return bad("ボーンの親（親は自分より前）");
+    for (size_t i = 0; i < nodeCount; ++i)
+    {
+        const CookedNode& n = m.nodes[i];
+        if (n.parentIndex < -1 || n.parentIndex >= static_cast<int32_t>(i)) return bad("ノードの親（親は自分より前）");
+        for (uint32_t mi : n.meshIndices) if (mi >= m.meshes.size()) return bad("ノードのメッシュ番号");
+    }
+    for (const CookedClip& c : m.animClips)
+        for (uint32_t t : c.targets) if (t >= boneCount) return bad("アニメのボーン番号");
+    for (const CookedClip& c : m.nodeAnimClips)
+        for (uint32_t t : c.targets) if (t >= nodeCount) return bad("ノードアニメのノード番号");
     return true;
 }
 
@@ -630,11 +677,20 @@ CookResult ModelCookSession::Cook(const std::string& absModelPath)
     CookResult r;
     if (!m_->ok) { r.errors.push_back("GPU セッションがありません: " + m_->error); return r; }
     ModelCookSink sink;
-    ModelLoader::SetCookSink(&sink);
+    // thread_local のフックは例外で抜けても必ず外す（外し忘れると次のモデルの読み込みが前の sink へ書き込む）
+    struct SinkGuard { SinkGuard(ModelCookSink* s) { ModelLoader::SetCookSink(s); } ~SinkGuard() { ModelLoader::SetCookSink(nullptr); } };
     ModelData d;
-    try { d = ModelLoader::LoadFromFile(*m_->dev, m_->list.Get(), fs::path(absModelPath), *m_->rm); }
-    catch (const std::exception& e) { ModelLoader::SetCookSink(nullptr); r.errors.push_back(std::string("読み込みに失敗: ") + e.what()); return r; }
-    ModelLoader::SetCookSink(nullptr);
+    try
+    {
+        SinkGuard guard(&sink);
+        d = ModelLoader::LoadFromFile(*m_->dev, m_->list.Get(), fs::path(absModelPath), *m_->rm);
+    }
+    catch (const std::exception& e)
+    {
+        Flush();   // 途中までの GPU 記録を流して、次のモデルへ持ち越さない
+        r.errors.push_back(std::string("読み込みに失敗: ") + e.what());
+        return r;
+    }
     Flush();
     if (d.meshes.empty()) { r.errors.push_back("モデルを読めませんでした（メッシュが 0 個）"); return r; }
     CookedModel cm;

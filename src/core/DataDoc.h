@@ -85,9 +85,11 @@ struct Writer
         return id;
     }
     template <class J> static bool FloatExact(const J& v) { return v.is_number_float() && static_cast<double>(static_cast<float>(v.template get<double>())) == v.template get<double>(); }
-    template <class JT> void Value(const JT& v)
+    // 深さの上限は読み側（Reader::Value）と同じ。超えるものは書かない（書けても読めないものを作らない）→ std::length_error
+    template <class JT> void Value(const JT& v, int depth = 0)
     {
         using J = JT;
+        if (depth > kMaxDepth) throw std::length_error("UNOB: 入れ子が深すぎます（上限 128）");
         switch (v.type())
         {
         case J::value_t::null: body.push_back(kNull); break;
@@ -112,7 +114,7 @@ struct Writer
         case J::value_t::object:
             body.push_back(kObj);
             Var(body, v.size());
-            for (auto it = v.begin(); it != v.end(); ++it) { Var(body, Intern(it.key())); Value(it.value()); }
+            for (auto it = v.begin(); it != v.end(); ++it) { Var(body, Intern(it.key())); Value(it.value(), depth + 1); }
             break;
         case J::value_t::array:
         {
@@ -128,7 +130,7 @@ struct Writer
             {
                 body.push_back(kArr);
                 Var(body, v.size());
-                for (const auto& e : v) Value(e);
+                for (const auto& e : v) Value(e, depth + 1);
             }
             break;
         }
@@ -142,6 +144,17 @@ struct Reader
     const unsigned char* p;
     const unsigned char* end;
     std::vector<std::string> strings;
+    // 展開の予算（バイト）。文字列表の 1 つを何度も参照させて入力の何千倍もの出力を作らせる攻撃（増幅）を止める。
+    // 値 1 個あたり kNodeCost、文字列の参照は長さぶんを引く。予算は呼び出し側が入力の大きさの 64 倍 + 1 MB に設定する。
+    uint64_t budget = ~0ull;
+    static constexpr uint64_t kNodeCost = 24;
+    bool Charge(uint64_t n)
+    {
+        if (n > budget) return false;
+        budget -= n;
+        return true;
+    }
+    void SetBudgetFor(size_t inputBytes) { budget = static_cast<uint64_t>(inputBytes) * 64ull + (1ull << 20); }
 
     bool Var(uint64_t& out)
     {
@@ -157,7 +170,7 @@ struct Reader
     }
     template <class J> bool Value(J& out, int depth)
     {
-        if (depth > kMaxDepth || p >= end) return false;
+        if (depth > kMaxDepth || p >= end || !Charge(kNodeCost)) return false;
         const uint8_t tag = *p++;
         uint64_t v = 0;
         switch (tag)
@@ -169,7 +182,10 @@ struct Reader
         case kUint: if (!Var(v)) return false; out = static_cast<uint64_t>(v); return true;
         case kF32: { if (end - p < 4) return false; float f; std::memcpy(&f, p, 4); p += 4; out = static_cast<double>(f); return true; }
         case kF64: { if (end - p < 8) return false; double d; std::memcpy(&d, p, 8); p += 8; out = d; return true; }
-        case kStr: if (!Var(v) || v >= strings.size()) return false; out = strings[static_cast<size_t>(v)]; return true;
+        case kStr:
+            if (!Var(v) || v >= strings.size() || !Charge(strings[static_cast<size_t>(v)].size())) return false;
+            out = strings[static_cast<size_t>(v)];
+            return true;
         case kObj:
         {
             if (!Var(v) || v > static_cast<uint64_t>(end - p)) return false;
@@ -177,7 +193,7 @@ struct Reader
             for (uint64_t i = 0; i < v; ++i)
             {
                 uint64_t k;
-                if (!Var(k) || k >= strings.size()) return false;
+                if (!Var(k) || k >= strings.size() || !Charge(strings[static_cast<size_t>(k)].size())) return false;
                 J c;
                 if (!Value(c, depth + 1)) return false;
                 out[strings[static_cast<size_t>(k)]] = std::move(c);
@@ -198,7 +214,7 @@ struct Reader
         }
         case kF32s:
         {
-            if (!Var(v) || v > static_cast<uint64_t>(end - p) / 4) return false;
+            if (!Var(v) || v > static_cast<uint64_t>(end - p) / 4 || !Charge(v * 16)) return false;
             out = J::array();
             for (uint64_t i = 0; i < v; ++i) { float f; std::memcpy(&f, p, 4); p += 4; out.push_back(static_cast<double>(f)); }
             return true;
@@ -208,6 +224,103 @@ struct Reader
     }
 };
 } // namespace detail
+
+namespace detail
+{
+// 文字列表 + 本体（w.body）→ UNOB のバイト列
+inline std::string Assemble(Writer& w, Kind kind)
+{
+    std::string out;
+    out.reserve(w.body.size() + 64);
+    out.append("UNOB", 4);
+    const uint16_t ver = kUnobVersion, minr = kUnobMinReader;
+    out.append(reinterpret_cast<const char*>(&ver), 2);
+    out.append(reinterpret_cast<const char*>(&minr), 2);
+    out.push_back(static_cast<char>(kind));
+    out.append(3, '\0');
+    w.Var(out, w.strings.size());
+    for (const std::string& s : w.strings) { w.Var(out, s.size()); out.append(s); }
+    out.append(w.body);
+    return out;
+}
+
+// ヘッダ + 文字列表を読んで、本体の先頭に r を置く。
+inline bool OpenUnob(const char* data, size_t n, Reader& r, Kind* kindOut, std::string* err)
+{
+    auto fail = [&](const char* m) { if (err) *err = m; return false; };
+    if (!IsUnob(data, n)) return fail("UNOB ではありません");
+    uint16_t ver, minr;
+    std::memcpy(&ver, data + 4, 2);
+    std::memcpy(&minr, data + 6, 2);
+    if (minr > kUnobVersion) return fail("UNOB の版が新しすぎます。エンジンを更新してください");
+    if (ver < kUnobMinReader) return fail("UNOB の版が古すぎます。再クックしてください");
+    if (kindOut) *kindOut = static_cast<Kind>(static_cast<uint8_t>(data[8]));
+    r.p = reinterpret_cast<const unsigned char*>(data) + 12;
+    r.end = reinterpret_cast<const unsigned char*>(data) + n;
+    r.SetBudgetFor(n);
+    uint64_t sc;
+    if (!r.Var(sc) || sc > static_cast<uint64_t>(r.end - r.p)) return fail("UNOB の文字列表が壊れています");
+    r.strings.reserve(static_cast<size_t>(sc));
+    for (uint64_t i = 0; i < sc; ++i)
+    {
+        uint64_t len;
+        if (!r.Var(len) || len > static_cast<uint64_t>(r.end - r.p)) return fail("UNOB の文字列表が壊れています");
+        r.strings.emplace_back(reinterpret_cast<const char*>(r.p), static_cast<size_t>(len));
+        r.p += len;
+    }
+    return true;
+}
+} // namespace detail
+
+// 数値の行列（インスタンスのサイドカーなど）。木を作らずに直接読み書きする。
+//   本体 = オブジェクト {"n": 行数, "stride": 1 行の個数, "v": f32 配列（n * stride 個）}。一般の Parse でも普通の JSON として読める。
+inline std::string EncodeUnobF32Rows(const float* v, uint64_t rows, uint32_t stride, Kind kind)
+{
+    detail::Writer w;
+    const uint32_t kn = w.Intern("n"), ks = w.Intern("stride"), kv = w.Intern("v");
+    w.body.push_back(detail::kObj);
+    w.Var(w.body, 3);
+    w.Var(w.body, kn); w.body.push_back(detail::kUint); w.Var(w.body, rows);
+    w.Var(w.body, ks); w.body.push_back(detail::kUint); w.Var(w.body, stride);
+    w.Var(w.body, kv); w.body.push_back(detail::kF32s);
+    w.Var(w.body, rows * stride);
+    if (rows * stride) w.body.append(reinterpret_cast<const char*>(v), static_cast<size_t>(rows * stride) * 4);
+    return detail::Assemble(w, kind);
+}
+
+inline bool DecodeUnobF32Rows(const char* data, size_t n, std::vector<float>& out, uint64_t& rows, uint32_t& stride,
+                              Kind* kind = nullptr, std::string* err = nullptr)
+{
+    auto fail = [&](const char* m) { if (err) *err = m; return false; };
+    detail::Reader r{nullptr, nullptr, {}};
+    if (!detail::OpenUnob(data, n, r, kind, err)) return false;
+    if (r.p >= r.end || *r.p++ != detail::kObj) return fail("UNOB: 数値の行列ではありません");
+    uint64_t cnt;
+    if (!r.Var(cnt) || cnt != 3) return fail("UNOB: 数値の行列ではありません");
+    bool gotN = false, gotS = false, gotV = false;
+    uint64_t nv = 0;
+    uint64_t strideV = 0;
+    for (int i = 0; i < 3; ++i)
+    {
+        uint64_t k, x;
+        if (!r.Var(k) || k >= r.strings.size() || r.p >= r.end) return fail("UNOB: 数値の行列が壊れています");
+        const std::string& name = r.strings[static_cast<size_t>(k)];
+        const uint8_t tag = *r.p++;
+        if (name == "n" && tag == detail::kUint && r.Var(x)) { rows = x; gotN = true; }
+        else if (name == "stride" && tag == detail::kUint && r.Var(x)) { strideV = x; gotS = true; }
+        else if (name == "v" && tag == detail::kF32s && r.Var(nv) && nv <= static_cast<uint64_t>(r.end - r.p) / 4)
+        {
+            out.resize(static_cast<size_t>(nv));
+            if (nv) std::memcpy(out.data(), r.p, static_cast<size_t>(nv) * 4);
+            r.p += nv * 4;
+            gotV = true;
+        }
+        else return fail("UNOB: 数値の行列が壊れています");
+    }
+    if (!gotN || !gotS || !gotV || strideV == 0 || strideV > 64 || rows > nv || rows * strideV != nv) return fail("UNOB: 数値の行列の大きさが合いません");
+    stride = static_cast<uint32_t>(strideV);
+    return true;
+}
 
 // json -> UNOB のバイト列。
 template <class J>
@@ -233,26 +346,9 @@ inline std::string EncodeUnobT(const J& v, Kind kind = Kind::Generic)
 template <class J>
 inline bool DecodeUnobT(const char* data, size_t n, J& out, Kind* kindOut = nullptr, std::string* err = nullptr)
 {
-    auto fail = [&](const char* m) { if (err) *err = m; return false; };
-    if (!IsUnob(data, n)) return fail("UNOB ではありません");
-    uint16_t ver, minr;
-    std::memcpy(&ver, data + 4, 2);
-    std::memcpy(&minr, data + 6, 2);
-    if (minr > kUnobVersion) return fail("UNOB の版が新しすぎます。エンジンを更新してください");
-    if (ver < kUnobMinReader) return fail("UNOB の版が古すぎます。再クックしてください");
-    if (kindOut) *kindOut = static_cast<Kind>(static_cast<uint8_t>(data[8]));
-    detail::Reader r{reinterpret_cast<const unsigned char*>(data) + 12, reinterpret_cast<const unsigned char*>(data) + n, {}};
-    uint64_t sc;
-    if (!r.Var(sc) || sc > static_cast<uint64_t>(r.end - r.p)) return fail("UNOB の文字列表が壊れています");
-    r.strings.reserve(static_cast<size_t>(sc));
-    for (uint64_t i = 0; i < sc; ++i)
-    {
-        uint64_t len;
-        if (!r.Var(len) || len > static_cast<uint64_t>(r.end - r.p)) return fail("UNOB の文字列表が壊れています");
-        r.strings.emplace_back(reinterpret_cast<const char*>(r.p), static_cast<size_t>(len));
-        r.p += len;
-    }
-    if (!r.Value(out, 0)) return fail("UNOB の本体が壊れています");
+    detail::Reader r{nullptr, nullptr, {}};
+    if (!detail::OpenUnob(data, n, r, kindOut, err)) return false;
+    if (!r.Value(out, 0)) { if (err) *err = "UNOB の本体が壊れています（または展開が大きすぎます）"; return false; }
     return true;
 }
 

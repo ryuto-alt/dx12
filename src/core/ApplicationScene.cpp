@@ -15,6 +15,7 @@
 #include "core/save/SaveService.h"      // save.write の scene（WireScriptCallbacks）
 #include "core/SequencerHost.h"       // シーケンサー S1b（Play 直前の復元 / カメラのシェイク）
 #include "scene/ScenePartition.h"     // 分割保存のシーンの参照アセット収集（CollectSceneAssetRefs）
+#include "scene/Cook.h"               // クック済みシーン（.unoscene）のアセット参照表（CollectSceneAssetRefs）
 
 namespace dx12e
 {
@@ -806,16 +807,11 @@ std::vector<SceneAssetRef> CollectSceneAssetRefs(const std::string& rel)
     std::vector<SceneAssetRef> out;
     auto bytes = dx12e::vfs::ReadAsset(rel);
     if (bytes.empty()) return out;
-    nlohmann::json j = nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, false);
-    if (j.is_discarded()) return out;
-
     // 同じパスでも種別が違えば別エントリ（キャッシュキーが別なので両方温める必要がある）
     std::unordered_set<std::string> seen;
-    std::function<void(const nlohmann::json&, const std::string&)> walk =
-        [&](const nlohmann::json& node, const std::string& key) {
-        if (node.is_string())
+    // 文字列 1 個（s）と、それが入っていた JSON のキー（key）から、先読みの対象なら out へ足す
+    auto consider = [&](const std::string& s, const std::string& key) {
         {
-            const std::string s = node.get<std::string>();
             SceneAssetRef r;
             r.path = s;
             if (IsTextureRef(s))
@@ -848,6 +844,28 @@ std::vector<SceneAssetRef> CollectSceneAssetRefs(const std::string& rel)
             const std::string dedup = s + "|" + std::to_string(static_cast<int>(r.usage))
                                     + (r.srgb ? "1" : "0");
             if (seen.insert(dedup).second) out.push_back(std::move(r));
+        }
+    };
+
+    // クック済み（.unoscene）: シーン全体を復号せず、アセット参照表（パス + 入っていたキー）だけを使う。
+    // ★JSON として parse すると空になり、配布ゲームの先読み・進捗が壊れる。
+    if (dx12e::cook::IsUnoscene(reinterpret_cast<const char*>(bytes.data()), bytes.size()))
+    {
+        dx12e::cook::UnosInfo info;
+        std::string err;
+        if (dx12e::cook::ReadUnosceneInfo(reinterpret_cast<const char*>(bytes.data()), bytes.size(), info, err))
+            for (const auto& a : info.assets) consider(a.path, a.key);
+        return out;
+    }
+
+    nlohmann::json j = nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, false);
+    if (j.is_discarded()) return out;
+
+    std::function<void(const nlohmann::json&, const std::string&)> walk =
+        [&](const nlohmann::json& node, const std::string& key) {
+        if (node.is_string())
+        {
+            consider(node.get<std::string>(), key);
         }
         else if (node.is_object())
         {

@@ -2971,7 +2971,14 @@ static bool ApplyJobStep(ApplyJob& job, double budgetMs)
     {
     // 1パス目: 生成（配列インデックス → entity の対応を保持）
     const auto tEntities = LoadClock::now();
-    scene.BeginBulkSpawn();   // Spawn の 1 体ごとのログは出さず、最後に「N 体配置」の 1 行へ（段階ロードでは塊ごと）
+    // Spawn の 1 体ごとのログは出さず、最後に「N 体配置」の 1 行へ（段階ロードでは塊ごと）。例外で抜けても BeginBulkSpawn の釣り合いを取る
+    struct BulkGuard
+    {
+        Scene& s; bool open = true;
+        explicit BulkGuard(Scene& sc) : s(sc) { s.BeginBulkSpawn(); }
+        void End() { if (open) { open = false; s.EndBulkSpawn(); } }
+        ~BulkGuard() { End(); }
+    } bulk(scene);
     while (job.next < entityCount)
     {
         const size_t ei = job.next++;
@@ -3018,7 +3025,7 @@ static bool ApplyJobStep(ApplyJob& job, double budgetMs)
         created.push_back(e);
         if (budgetMs >= 0.0 && LoadMsSince(tStep) >= budgetMs) break;   // 予算切れ（次の呼び出しで続き）
     }
-    scene.EndBulkSpawn();
+    bulk.End();
     if (g_loadTimings)
     {
         g_loadTimings->entitiesMs += LoadMsSince(tEntities);
@@ -3600,21 +3607,9 @@ static bool PrepareSceneRoot(json& root, bool& hadParts, PrefetchGuard& prefetch
             cook::CookResult cr = cook::BuildUnoscene(root, hadParts, assetsDir, *cacheDepHash);
             if (cr.ok)
             {
-                namespace fs = std::filesystem;
-                std::error_code ec;
-                fs::create_directories(fs::path(*cacheWritePath).parent_path(), ec);
-                const std::string tmp = *cacheWritePath + ".tmp" + std::to_string(GetCurrentProcessId());
-                {
-                    std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
-                    o.write(cr.bytes.data(), static_cast<std::streamsize>(cr.bytes.size()));
-                    if (!o.good()) { o.close(); fs::remove(tmp, ec); }
-                    else o.close();
-                }
-                if (fs::exists(tmp, ec))
-                {
-                    fs::rename(tmp, *cacheWritePath, ec);
-                    if (ec) fs::remove(tmp, ec);
-                }
+                // 一時ファイルへ書き、close 後の状態を確かめてから置き換える。成功したら同じシーンの古いキャッシュを消し、全体を上限内に収める
+                if (cook::WriteFileAtomic(*cacheWritePath, cr.bytes)) cook::PruneEditorCache(*cacheWritePath);
+                else Logger::Warn("シーンのキャッシュを書けませんでした（続行します）: {}", *cacheWritePath);
             }
         }
         catch (const std::exception& e)
@@ -3672,6 +3667,7 @@ public:
     ApplyJob    apply;
     bool        failed = false;     // BeginLoad で失敗
     bool        started = false;    // 初回の LoadIncremental（Clear + 設定）まで済んだ
+    u64         generation = 0;     // started 時点の Scene::Generation()。変わっていたら割り込まれた
     bool        finished = false;
     bool        ok = false;
     size_t      entityCount = 0;
@@ -3763,11 +3759,12 @@ SceneSerializer::LoadJobPtr SceneSerializer::BeginLoad(Scene& scene, const std::
             if (std::filesystem::is_directory(assetsDir, ec))
             {
                 const auto tHash = LoadClock::now();
-                depHash = cook::ComputeSceneDependencyHash(filePath, text, assetsDir);
-                cachePath = cook::EditorCachePath(assetsDir, depHash);
+                depHash = cook::ComputeSceneDependencyHash(filePath, text, assetsDir, cook::HashScope::TreeOnly);
+                cachePath = cook::EditorCachePath(assetsDir, filePath, depHash);
                 tm.cacheHashMs = LoadMsSince(tHash);
                 std::string cbytes;
-                std::ifstream cf(cachePath, std::ios::binary);
+                std::ifstream cf(std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(cachePath.data()), cachePath.size())),
+                                 std::ios::binary);
                 if (cf)
                 {
                     cf.seekg(0, std::ios::end);
@@ -3782,6 +3779,7 @@ SceneSerializer::LoadJobPtr SceneSerializer::BeginLoad(Scene& scene, const std::
                         tm.parseMs += LoadMsSince(tDec);
                         useCooked = true;
                         tm.fromCache = true;
+                        cook::TouchCacheFile(cachePath);   // LRU: 使ったことを記録
                     }
                     else
                     {
@@ -3943,9 +3941,18 @@ SceneSerializer::LoadProgress SceneSerializer::LoadIncremental(LoadJob& job, dou
                 {
                     job.started = true;
                     scene.Clear();
+                    job.generation = scene.Generation();
                     ApplyJobBegin(job.apply);   // シーン単位の設定
                 }
-                if (ApplyJobStep(job.apply, budgetMs))
+                else if (scene.Generation() != job.generation)
+                {
+                    // 途中で別の読み込み・新規シーン・Clear が割り込んだ。ここから続けると作りかけの別シーンへ混ざるので中断する
+                    Logger::Error("段階ロードを中断しました: 読み込み中にシーンが差し替えられました ({})", job.filePath);
+                    g_lastLoadError = "シーンの読み込み中に、別のシーン操作（読み込み・新規作成など）が割り込みました";
+                    job.ok = false;
+                    job.finished = true;
+                }
+                if (!job.finished && ApplyJobStep(job.apply, budgetMs))
                 {
                     // parts があるのに partition の設定が無い手書きのシーン: 既定のセルの大きさで分割保存を続ける
                     if (job.hadParts && scene.GetPartitionCellSize() <= 0.0f)
@@ -3962,6 +3969,20 @@ SceneSerializer::LoadProgress SceneSerializer::LoadIncremental(LoadJob& job, dou
                 job.ok = false;
                 job.finished = true;
             }
+            catch (const std::exception& e)
+            {
+                Logger::Error("シーン読み込みを中断しました（予期しない例外）: {}", e.what());
+                g_lastLoadError = std::string("シーンの読み込み中に予期しないエラーが起きました: ") + e.what();
+                job.ok = false;
+                job.finished = true;
+            }
+            catch (...)
+            {
+                Logger::Error("シーン読み込みを中断しました（原因不明の例外）");
+                g_lastLoadError = "シーンの読み込み中に原因不明のエラーが起きました";
+                job.ok = false;
+                job.finished = true;
+            }
         }
         job.totalMs += LoadMsSince(t0);
         if (job.finished)
@@ -3972,6 +3993,7 @@ SceneSerializer::LoadProgress SceneSerializer::LoadIncremental(LoadJob& job, dou
     }
     pr.done = job.finished;
     pr.ok = job.finished && job.ok;
+    pr.simulationSafe = pr.ok;
     pr.entitiesDone = job.apply.created.size();
     pr.entitiesTotal = job.entityCount;
     pr.spentMs = LoadMsSince(t0);

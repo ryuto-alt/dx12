@@ -523,6 +523,7 @@ void Scene::ApplyPendingSphereSubdiv()
 
 void Scene::Clear()
 {
+    ++m_generation;
     m_registry.clear();
     m_glowMeshCache.clear();   // m_ownedMeshes の前にクリア（dangling 回避）
     m_ownedMeshes.clear();

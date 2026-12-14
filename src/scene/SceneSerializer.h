@@ -43,6 +43,15 @@ public:
     //   （この仕上げは 1 回の呼び出しで一括。予算を超えていれば次の呼び出しになる）。最後に NavMesh のサイドカーとログ。
     //   job を途中で捨てたら Scene は「途中まで作られた状態」のまま（呼び出し側が Clear するか別シーンを読むこと）。
     //   ★生成の途中で Scene を触らない（エンティティの追加・削除・Undo）こと。created の対応表が崩れる。
+    //   ★途中の Scene は「親子・guid 索引・Trigger 参照が未解決の作りかけ」。done になる（LoadProgress::simulationSafe が true になる）まで、
+    //     シミュレーション（物理・Lua・アニメ・ネット・シーケンサー）・描画・エディタの操作・保存・Undo の積み上げは止めること。
+    //     呼び出し側（シーン読み込みのパイプライン）が「読み込み中」の状態を持ち、その間は Scene を更新・描画しない。
+    //   ★別の読み込み・新規シーン・Clear が間に入ると（Scene::Generation が変わる）次の LoadIncremental は中断して ok=false を返す。
+    //     例外（std::exception / それ以外）も ok=false で終わらせる（Scene は作りかけのまま。呼び出し側が片づける）。
+    //
+    //   Load との違い（失敗時の挙動）: v2 の展開（InflateScene）は旧実装では scene.Clear() の後だったので、展開が値の不正で失敗すると
+    //   「旧シーンが消えて空のまま失敗」だった。いまは展開を BeginLoad（Scene に触る前）に移したので、その失敗では旧シーンが残る。
+    //   エンティティ生成の途中の失敗は従来どおり（その時点までの作りかけが残る）。
     class LoadJob;
     struct LoadJobDeleter { void operator()(LoadJob* p) const; };
     using LoadJobPtr = std::unique_ptr<LoadJob, LoadJobDeleter>;
@@ -50,6 +59,7 @@ public:
     {
         bool   done = false;          // true なら以降の呼び出しは不要
         bool   ok = false;            // done のとき: Load の戻り値と同じ
+        bool   simulationSafe = false; // done && ok のときだけ true。false の間は Scene をシミュレーション・描画・保存へ回さない
         size_t entitiesDone = 0;      // 生成済み（スキップされたものも数える）
         size_t entitiesTotal = 0;
         double spentMs = 0;           // この呼び出しで使った時間

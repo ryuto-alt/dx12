@@ -1,6 +1,9 @@
 #include "scene/Cook.h"
 
+#include <Windows.h>
+
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <charconv>
 #include <cctype>
@@ -108,7 +111,100 @@ uint64_t Fnv64(const std::string& s)
     for (unsigned char c : s) { h ^= c; h *= 1099511628211ull; }
     return h;
 }
+
+// UTF-8 の std::string <-> fs::path（Windows の narrow は ANSI 扱いなので、日本語名を壊さないよう必ず通す）
+std::string ToU8(const fs::path& p)
+{
+    const auto u = p.generic_u8string();
+    return std::string(reinterpret_cast<const char*>(u.data()), u.size());
+}
+fs::path FromU8(const std::string& s)
+{
+    return fs::path(std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size()));
+}
+
+// 長さ付きで混ぜる（"ab"+"c" と "a"+"bc" を区別する）
+void HashField(Hasher128& h, const std::string& s)
+{
+    const uint64_t n = s.size();
+    h.Update(&n, sizeof(n));
+    h.Update(s.data(), s.size());
+}
 } // namespace
+
+bool WriteFileAtomic(const std::string& path, const std::string& bytes)
+{
+    std::error_code ec;
+    const fs::path target = FromU8(path);
+    fs::create_directories(target.parent_path(), ec);
+    static std::atomic<uint32_t> s_seq{0};
+    fs::path tmp = target;
+    tmp += ".tmp" + std::to_string(GetCurrentProcessId()) + "_" + std::to_string(s_seq++);
+    bool ok = false;
+    {
+        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+        if (o)
+        {
+            o.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            o.close();
+            ok = !o.fail();   // close 後に確かめる（バッファの書き出しの失敗はここで出る）
+        }
+    }
+    if (ok)
+    {
+        fs::rename(tmp, target, ec);
+        if (ec) { fs::remove(target, ec); ec.clear(); fs::rename(tmp, target, ec); }   // 既存を置き換えられない環境への保険
+        ok = !ec;
+    }
+    if (!ok) fs::remove(tmp, ec);
+    return ok;
+}
+
+void TouchCacheFile(const std::string& path)
+{
+    std::error_code ec;
+    fs::last_write_time(FromU8(path), fs::file_time_type::clock::now(), ec);
+}
+
+size_t TrimCacheDir(const std::string& dir, const char* ext, size_t maxFiles, uint64_t maxBytes)
+{
+    std::error_code ec;
+    const fs::path d = FromU8(dir);
+    if (!fs::is_directory(d, ec)) return 0;
+    struct F { fs::path p; fs::file_time_type t; uint64_t sz; };
+    std::vector<F> files;
+    size_t removed = 0;
+    const auto now = fs::file_time_type::clock::now();
+    for (fs::directory_iterator it(d, ec), end; !ec && it != end; it.increment(ec))
+    {
+        std::error_code e2;
+        if (!it->is_regular_file(e2)) continue;
+        const fs::path& p = it->path();
+        const std::string name = ToU8(p.filename());
+        const auto t = fs::last_write_time(p, e2);
+        if (name.find(".tmp") != std::string::npos)
+        {
+            // 他のプロセスが今書いている途中のものは触らない（10 分より古いものだけ残骸とみなす）
+            if (!e2 && now - t > std::chrono::minutes(10)) { fs::remove(p, e2); ++removed; }
+            continue;
+        }
+        if (p.extension() != ext) continue;
+        files.push_back({p, t, static_cast<uint64_t>(fs::file_size(p, e2))});
+    }
+    std::sort(files.begin(), files.end(), [](const F& a, const F& b) { return a.t > b.t; });   // 新しい順
+    uint64_t total = 0;
+    for (size_t i = 0; i < files.size(); ++i)
+    {
+        total += files[i].sz;
+        if (i >= maxFiles || total > maxBytes)
+        {
+            std::error_code e2;
+            fs::remove(files[i].p, e2);
+            ++removed;
+        }
+    }
+    return removed;
+}
 
 // ===================== 分類 =====================
 const char* AssetClassName(AssetClass c)
@@ -132,8 +228,28 @@ AssetClass ClassifyAssetForShipping(const std::string& relPath, const ClassifyOp
     for (const std::string& g : opt.excludeGlobs)
         if (GlobMatch(Norm(g), p)) return AssetClass::Excluded;
 
-    const datadoc::Kind k = datadoc::KindForPath(p);
-    if (k == datadoc::Kind::SceneCell) return AssetClass::AbsorbedIntoScene;
+    // 分割保存のセルは「<名前>.parts/cell_*.json」（1 段だけ）で、隣に <名前>.json があるものだけ。他は普通の .json として扱う。
+    {
+        const size_t slash = p.rfind('/');
+        if (slash != std::string::npos && EndsWith(p, ".json"))
+        {
+            const std::string dir = p.substr(0, slash);
+            const std::string file = p.substr(slash + 1);
+            if (EndsWith(dir, ".parts") && file.rfind("cell_", 0) == 0)
+            {
+                bool hasScene = true;
+                if (!opt.assetsDir.empty())
+                {
+                    std::error_code ec;
+                    hasScene = fs::exists(FromU8(opt.assetsDir) / FromU8(dir.substr(0, dir.size() - 6) + ".json"), ec);
+                }
+                if (hasScene) return AssetClass::AbsorbedIntoScene;
+            }
+        }
+    }
+
+    datadoc::Kind k = datadoc::KindForPath(p);
+    if (k == datadoc::Kind::SceneCell) k = datadoc::Kind::Generic;   // 上の厳密な判定を通らなかった .parts 下の json は普通の json
     if (k != datadoc::Kind::Generic && k != datadoc::Kind::Manifest) return AssetClass::CookDataDoc;
     if (k == datadoc::Kind::Manifest) return AssetClass::CookDataDoc;
 
@@ -160,8 +276,11 @@ CookResult CookDataDocBytes(const std::string& relPath, const std::string& bytes
 
     if (kind == datadoc::Kind::InstSidecar)
     {
-        ojson lines = ojson::array();
-        size_t pos = 0, lineNo = 0;
+        // 実行時と同じ ParseLine で 1 行ずつ読み、平らな f32 配列（1 行 9 個 = 位置・回転・スケール。省略された末尾は既定値）にする。
+        // ★壊れた行が 1 つでもあればクックを拒否する（実行時のテキスト読みは壊れた行を読み飛ばすが、出荷物では黙って欠けさせない）。
+        std::vector<float> flat;
+        flat.reserve(bytes.size() / 40 * 9 + 9);
+        size_t pos = 0, lineNo = 0, rows = 0;
         while (pos < bytes.size())
         {
             size_t e = bytes.find('\n', pos);
@@ -169,46 +288,41 @@ CookResult CookDataDocBytes(const std::string& relPath, const std::string& bytes
             std::string_view line(bytes.data() + pos, e - pos);
             pos = e + 1;
             ++lineNo;
-            size_t i = 0;
-            auto ws = [&] { while (i < line.size() && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r')) ++i; };
-            ws();
-            if (i == line.size()) continue;
-            ojson arr = ojson::array();
-            bool ok = i < line.size() && line[i] == '[';
-            if (ok) ++i;
-            while (ok)
+            size_t k = 0;
+            while (k < line.size() && (line[k] == ' ' || line[k] == '\t' || line[k] == '\r')) ++k;
+            if (k == line.size()) continue;   // 空行は無視（実行時と同じ）
+            instgroup::InstanceTRS t;
+            if (!instgroup::ParseLine(line, t))
             {
-                ws();
-                float x = 0.0f;
-                const auto res = std::from_chars(line.data() + i, line.data() + line.size(), x);
-                if (res.ec != std::errc{} || res.ptr == line.data() + i || !std::isfinite(x)) { ok = false; break; }
-                arr.push_back(static_cast<double>(x));
-                i = static_cast<size_t>(res.ptr - line.data());
-                ws();
-                if (i < line.size() && line[i] == ',') { ++i; continue; }
-                if (i < line.size() && line[i] == ']') { ++i; ws(); ok = (i == line.size()); break; }
-                ok = false;
-            }
-            if (!ok || (arr.size() != 3 && arr.size() != 6 && arr.size() != 9))
-            {
-                r.errors.push_back(relPath + ": " + std::to_string(lineNo) + " 行目を読めません");
+                r.errors.push_back(relPath + ": " + std::to_string(lineNo) + " 行目を読めません（壊れた行があるサイドカーはクックしません）");
                 return r;
             }
-            lines.push_back(std::move(arr));
+            const float v[9] = {t.p.x, t.p.y, t.p.z, t.r.x, t.r.y, t.r.z, t.s.x, t.s.y, t.s.z};
+            flat.insert(flat.end(), v, v + 9);
+            ++rows;
         }
-        r.bytes = datadoc::EncodeUnobT<ojson>(lines, kind);
+        r.bytes = datadoc::EncodeUnobF32Rows(flat.data(), rows, 9, kind);
         r.ok = true;
         return r;
     }
 
-    // コメント・末尾カンマは .animfsm だけの約束だが、コメントを許す読み方は JSON として正しいものを変えない
-    ojson doc = datadoc::ParseT<ojson>(bytes.begin(), bytes.end(), /*allow_exceptions=*/false, /*ignore_comments=*/true);
-    if (doc.is_discarded())
+    // コメント許可は実行時のローダーと同じ種類だけ（.animfsm）。他は厳密な JSON（実行時に読めないものをクックで通さない）
+    const bool ignoreComments = (kind == datadoc::Kind::AnimFsm);
+    try
     {
-        r.errors.push_back(relPath + ": JSON として読めません");
+        ojson doc = datadoc::ParseT<ojson>(bytes.begin(), bytes.end(), /*allow_exceptions=*/false, ignoreComments);
+        if (doc.is_discarded())
+        {
+            r.errors.push_back(relPath + ": JSON として読めません");
+            return r;
+        }
+        r.bytes = datadoc::EncodeUnobT<ojson>(doc, kind);
+    }
+    catch (const std::exception& e)
+    {
+        r.errors.push_back(relPath + ": " + e.what());
         return r;
     }
-    r.bytes = datadoc::EncodeUnobT<ojson>(doc, kind);
     r.ok = true;
     return r;
 }
@@ -226,18 +340,20 @@ CookResult CookDataDoc(const std::string& absPath)
 }
 
 // ===================== 依存のハッシュ =====================
-std::string ComputeSceneDependencyHash(const std::string& scenePath, const std::string& sceneText, const std::string& assetsDir)
+std::string ComputeSceneDependencyHash(const std::string& scenePath, const std::string& sceneText, const std::string& assetsDir,
+                                       HashScope scope)
 {
     Hasher128 h;
-    h.UpdateStr("UNOS");
+    HashField(h, "UNOS");
     const uint32_t vs[2] = {kUnosVersion, kSerializerVersion};
     h.Update(vs, sizeof(vs));
+    if (scope == HashScope::Full)
     {
-        // 既定値の表（埋め込み）。表が変わるとクックの結果（v2 補完後の値）が変わる
+        // 既定値の表（埋め込み）。表が変わると v2 補完後の値が変わる（出荷用の記録）
         static const std::string defaultsHash = Hash128Hex(scenefmt::DefaultsV2().dump());
-        h.UpdateStr(defaultsHash);
+        HashField(h, defaultsHash);
     }
-    h.UpdateStr(sceneText);
+    HashField(h, sceneText);
 
     auto hashDir = [&](const fs::path& dir, const char* ext) {
         std::error_code ec;
@@ -248,12 +364,14 @@ std::string ComputeSceneDependencyHash(const std::string& scenePath, const std::
         std::sort(files.begin(), files.end());
         for (const fs::path& f : files)
         {
-            h.UpdateStr(f.filename().string());
+            HashField(h, ToU8(f.filename()));
             std::string b;
-            if (ReadFileAll(f, b)) h.UpdateStr(b);
+            ReadFileAll(f, b);
+            HashField(h, b);
         }
     };
-    hashDir(scenepart::PartsDirFor(scenePath), ".json");          // 分割保存のセル
+    hashDir(scenepart::PartsDirFor(scenePath), ".json");          // 分割保存のセル（木に統合される）
+    if (scope == HashScope::TreeOnly) return h.Hex();
     hashDir(instgroup::SidecarDirFor(scenePath), ".jsonl");      // インスタンス群
 
     // プレハブ（prefabLink の sourcePath）。本文の文字列走査で拾う（パースしない）
@@ -274,18 +392,50 @@ std::string ComputeSceneDependencyHash(const std::string& scenePath, const std::
     }
     for (const std::string& pf : prefabs)
     {
-        h.UpdateStr(pf);
+        HashField(h, pf);
         std::string b;
-        if (!assetsDir.empty() && ReadFileAll(fs::path(assetsDir) / pf, b)) h.UpdateStr(b);
+        if (!assetsDir.empty()) ReadFileAll(FromU8(assetsDir) / FromU8(pf), b);
+        HashField(h, b);
     }
     return h.Hex();
 }
 
-std::string EditorCachePath(const std::string& assetsDir, const std::string& dependencyHash)
+namespace
 {
-    fs::path a(assetsDir);
+// <名前>-<パスの短いハッシュ>-  （同じファイルのキャッシュを探す前置き）
+std::string CachePrefix(const std::string& scenePath)
+{
+    const fs::path sp = FromU8(scenePath);
+    std::string norm = Norm(ToU8(sp));
+    std::string stem = ToU8(sp.stem());
+    for (char& c : stem) if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') c = '_';
+    return stem + "-" + Hash128Hex(norm).substr(0, 8) + "-";
+}
+} // namespace
+
+std::string EditorCachePath(const std::string& assetsDir, const std::string& scenePath, const std::string& dependencyHash)
+{
+    fs::path a = FromU8(assetsDir);
     if (!a.has_filename()) a = a.parent_path();   // 末尾の区切りを落とす
-    return (a.parent_path() / ".dx12" / "cache" / "scenes" / (dependencyHash + ".unoscene")).string();
+    return ToU8(a.parent_path() / ".dx12" / "cache" / "scenes" / FromU8(CachePrefix(scenePath) + dependencyHash + ".unoscene"));
+}
+
+void PruneEditorCache(const std::string& cachePathJustWritten)
+{
+    std::error_code ec;
+    const fs::path cur = FromU8(cachePathJustWritten);
+    const std::string name = ToU8(cur.filename());
+    const size_t dash = name.rfind('-');                 // 末尾の "-<依存のハッシュ>.unoscene" の前まで = シーンの前置き
+    if (dash == std::string::npos) return;
+    const std::string prefix = name.substr(0, dash + 1);
+    for (fs::directory_iterator it(cur.parent_path(), ec), end; !ec && it != end; it.increment(ec))
+    {
+        std::error_code e2;
+        if (!it->is_regular_file(e2) || it->path() == cur || it->path().extension() != ".unoscene") continue;
+        const std::string n = ToU8(it->path().filename());
+        if (n.rfind(prefix, 0) == 0) fs::remove(it->path(), e2);   // 同じシーンの古い版
+    }
+    TrimCacheDir(ToU8(cur.parent_path()), ".unoscene", kEditorCacheMaxFiles, kEditorCacheMaxBytes);
 }
 
 // ===================== .unoscene =====================
@@ -304,11 +454,13 @@ bool LooksLikeAssetPath(const std::string& s)
     return false;
 }
 
-void CollectAssetStrings(const json& v, std::set<std::string>& out)
+// (パス, それが入っていた JSON のキー)。配列の中は親のキーを引き継ぐ（実行時の先読みと同じ規則）。
+void CollectAssetStrings(const json& v, const std::string& key, std::set<std::pair<std::string, std::string>>& out, int depth = 0)
 {
-    if (v.is_string()) { const std::string& s = v.get_ref<const std::string&>(); if (LooksLikeAssetPath(s)) out.insert(s); }
-    else if (v.is_object()) { for (auto it = v.begin(); it != v.end(); ++it) CollectAssetStrings(it.value(), out); }
-    else if (v.is_array()) { for (const auto& e : v) CollectAssetStrings(e, out); }
+    if (depth > 200) return;
+    if (v.is_string()) { const std::string& s = v.get_ref<const std::string&>(); if (LooksLikeAssetPath(s)) out.insert({s, key}); }
+    else if (v.is_object()) { for (auto it = v.begin(); it != v.end(); ++it) CollectAssetStrings(it.value(), it.key(), out, depth + 1); }
+    else if (v.is_array()) { for (const auto& e : v) CollectAssetStrings(e, key, out, depth + 1); }
 }
 
 void CollectFeatures(const json& root, std::set<std::string>& f)
@@ -355,16 +507,19 @@ CookResult BuildUnoscene(const json& mergedRoot, bool hadParts, const std::strin
     CookResult r;
     if (!mergedRoot.is_object()) { r.errors.push_back("シーンのルートがオブジェクトではありません"); return r; }
 
-    // --- メタ（entities 以外のルートのキー）---
+    // entities が配列でないシーン（壊れた手書き）は、そのまま meta に残して読み側に従来の警告（entities 配列がありません）を出させる
+    const bool entitiesIsArray = mergedRoot.contains("entities") && mergedRoot["entities"].is_array();
+
+    // --- メタ（配列の entities 以外のルートのキー）---
     json meta = json::object();
     for (auto it = mergedRoot.begin(); it != mergedRoot.end(); ++it)
-        if (it.key() != "entities") meta[it.key()] = it.value();
+        if (!(it.key() == "entities" && entitiesIsArray)) meta[it.key()] = it.value();
 
     // --- エンティティ表 + コンポーネントのチャンク（SoA）---
     json table = json::array();
     std::map<std::string, std::pair<std::vector<uint64_t>, json>> chunks;   // 名前 → (エンティティ番号, 値の配列)
     size_t entityCount = 0;
-    if (mergedRoot.contains("entities") && mergedRoot["entities"].is_array())
+    if (entitiesIsArray)
     {
         const json& ents = mergedRoot["entities"];
         entityCount = ents.size();
@@ -401,25 +556,26 @@ CookResult BuildUnoscene(const json& mergedRoot, bool hadParts, const std::strin
     }
     meta["__hadParts"] = hadParts;
     meta["__entityCount"] = entityCount;
-    meta["__hasEntities"] = mergedRoot.contains("entities");
+    meta["__hasEntities"] = entitiesIsArray;
 
-    // --- アセット参照表 ---
-    std::set<std::string> assetStrs;
-    CollectAssetStrings(mergedRoot, assetStrs);
+    // --- アセット参照表（パスのハッシュ・サイズ・パス・入っていたキー）---
+    std::set<std::pair<std::string, std::string>> assetStrs;
+    CollectAssetStrings(mergedRoot, std::string(), assetStrs);
     json assets = json::array();
     std::vector<UnosInfo::AssetRef> assetRefs;
-    for (const std::string& s : assetStrs)
+    for (const auto& [s, key] : assetStrs)
     {
         UnosInfo::AssetRef ar;
         ar.path = s;
+        ar.key = key;
         ar.pathHash = Fnv64(Norm(s));
         if (!assetsDir.empty())
         {
             std::error_code ec;
-            const auto sz = fs::file_size(fs::path(assetsDir) / s, ec);
+            const auto sz = fs::file_size(FromU8(assetsDir) / FromU8(s), ec);
             if (!ec) ar.size = sz;
         }
-        assets.push_back(json::array({ar.pathHash, ar.size, ar.path}));
+        assets.push_back(json::array({ar.pathHash, ar.size, ar.path, ar.key}));
         assetRefs.push_back(std::move(ar));
     }
 
@@ -431,11 +587,19 @@ CookResult BuildUnoscene(const json& mergedRoot, bool hadParts, const std::strin
 
     // --- 書く ---
     datadoc::detail::Writer w;
-    w.Value(meta);
-    w.Value(assets);
-    w.Value(features);
-    w.Value(table);
-    w.Value(chunkArr);
+    try
+    {
+        w.Value(meta);
+        w.Value(assets);
+        w.Value(features);
+        w.Value(table);
+        w.Value(chunkArr);
+    }
+    catch (const std::exception& e)
+    {
+        r.errors.push_back(std::string("シーンを書けません: ") + e.what());   // 入れ子が深すぎる等（読み側の上限 128 と同じ）
+        return r;
+    }
 
     std::string out;
     out.reserve(w.body.size() + 256);
@@ -473,12 +637,14 @@ CookResult BuildUnoscene(const json& mergedRoot, bool hadParts, const std::strin
     return r;
 }
 
-bool DecodeUnoscene(const char* data, size_t n, json& root, bool& hadParts, std::string& err,
-                    UnosInfo* info, const std::string& expectDependencyHash)
+namespace
+{
+// ヘッダと文字列表を読む（DecodeUnoscene / ReadUnosceneInfo 共通）。成功したら rd は META の先頭を指す。
+bool OpenUnos(const char* data, size_t n, datadoc::detail::Reader& rd, uint16_t& ver, uint32_t& ser, uint32_t& flags,
+              std::string& hexOut, std::string& err, const std::string& expectDependencyHash)
 {
     if (!IsUnoscene(data, n)) { err = "UNOS ではありません"; return false; }
-    uint16_t ver, minr;
-    uint32_t ser, flags;
+    uint16_t minr;
     std::memcpy(&ver, data + 4, 2);
     std::memcpy(&minr, data + 6, 2);
     std::memcpy(&ser, data + 8, 4);
@@ -497,8 +663,11 @@ bool DecodeUnoscene(const char* data, size_t n, json& root, bool& hadParts, std:
         hex[32] = 0;
     }
     if (!expectDependencyHash.empty() && expectDependencyHash != hex) { err = "依存のハッシュが合いません"; return false; }
+    hexOut = hex;
 
-    datadoc::detail::Reader rd{reinterpret_cast<const unsigned char*>(data) + 32, reinterpret_cast<const unsigned char*>(data) + n, {}};
+    rd.p = reinterpret_cast<const unsigned char*>(data) + 32;
+    rd.end = reinterpret_cast<const unsigned char*>(data) + n;
+    rd.SetBudgetFor(n);
     uint64_t sc;
     if (!rd.Var(sc) || sc > static_cast<uint64_t>(rd.end - rd.p)) { err = "クック済みシーンの文字列表が壊れています"; return false; }
     rd.strings.reserve(static_cast<size_t>(sc));
@@ -509,6 +678,26 @@ bool DecodeUnoscene(const char* data, size_t n, json& root, bool& hadParts, std:
         rd.strings.emplace_back(reinterpret_cast<const char*>(rd.p), static_cast<size_t>(len));
         rd.p += len;
     }
+    return true;
+}
+
+void FillAssets(const json& assets, const json& features, UnosInfo& info)
+{
+    for (const auto& f : features) if (f.is_string()) info.features.push_back(f.get<std::string>());
+    for (const auto& a : assets)
+        if (a.is_array() && (a.size() == 3 || a.size() == 4) && a[0].is_number_unsigned() && a[1].is_number_unsigned() && a[2].is_string())
+            info.assets.push_back({a[0].get<uint64_t>(), a[1].get<uint64_t>(), a[2].get<std::string>(),
+                                   a.size() == 4 && a[3].is_string() ? a[3].get<std::string>() : std::string()});
+}
+
+bool DecodeUnosceneImpl(const char* data, size_t n, json& root, bool& hadParts, std::string& err,
+                        UnosInfo* info, const std::string& expectDependencyHash)
+{
+    datadoc::detail::Reader rd{nullptr, nullptr, {}};
+    uint16_t ver = 0;
+    uint32_t ser = 0, flags = 0;
+    std::string hex;
+    if (!OpenUnos(data, n, rd, ver, ser, flags, hex, err, expectDependencyHash)) return false;
     json meta, assets, features, table, chunkArr;
     if (!rd.Value(meta, 0) || !rd.Value(assets, 0) || !rd.Value(features, 0) || !rd.Value(table, 0) || !rd.Value(chunkArr, 0)
         || !meta.is_object() || !table.is_array() || !chunkArr.is_array())
@@ -528,13 +717,15 @@ bool DecodeUnoscene(const char* data, size_t n, json& root, bool& hadParts, std:
     for (size_t i = 0; i < table.size(); ++i) ents[i] = std::move(table[i]);
     for (auto& c : chunkArr)
     {
-        if (!c.is_object() || !c.contains("n") || !c.contains("e") || !c.contains("v")) { err = "チャンクが壊れています"; return false; }
-        const std::string name = c["n"].get<std::string>();
+        if (!c.is_object() || !c.contains("n") || !c.contains("e") || !c.contains("v") || !c["n"].is_string())
+        { err = "チャンクが壊れています"; return false; }
+        const std::string& name = c["n"].get_ref<const std::string&>();
         json& idxs = c["e"];
         json& vals = c["v"];
         if (!idxs.is_array() || !vals.is_array() || idxs.size() != vals.size()) { err = "チャンクが壊れています"; return false; }
         for (size_t k = 0; k < idxs.size(); ++k)
         {
+            if (!idxs[k].is_number_unsigned()) { err = "チャンクの参照が壊れています"; return false; }
             const uint64_t ei = idxs[k].get<uint64_t>();
             if (ei >= ents.size() || !ents[ei].is_object()) { err = "チャンクの参照が壊れています"; return false; }
             ents[ei][name] = std::move(vals[k]);
@@ -557,12 +748,54 @@ bool DecodeUnoscene(const char* data, size_t n, json& root, bool& hadParts, std:
         info->hadParts = hadParts;
         info->entityCount = static_cast<uint32_t>(table.size());
         info->chunkCount = static_cast<uint32_t>(chunkArr.size());
-        for (const auto& f : features) if (f.is_string()) info->features.push_back(f.get<std::string>());
-        for (const auto& a : assets)
-            if (a.is_array() && a.size() == 3)
-                info->assets.push_back({a[0].get<uint64_t>(), a[1].get<uint64_t>(), a[2].get<std::string>()});
+        FillAssets(assets, features, *info);
     }
     return true;
+}
+} // namespace
+
+// 型の食い違い（nlohmann の type_error など）は例外ではなく「壊れている」として返す
+// （エディタのキャッシュなら呼び出し側が「無かったこと」にして作り直す。配布ゲームなら読み込み失敗の案内になる）。
+bool DecodeUnoscene(const char* data, size_t n, json& root, bool& hadParts, std::string& err,
+                    UnosInfo* info, const std::string& expectDependencyHash)
+{
+    try { return DecodeUnosceneImpl(data, n, root, hadParts, err, info, expectDependencyHash); }
+    catch (const std::exception& e)
+    {
+        err = std::string("クック済みシーンが壊れています（値の型が合いません）: ") + e.what();
+        return false;
+    }
+}
+
+bool ReadUnosceneInfo(const char* data, size_t n, UnosInfo& info, std::string& err)
+{
+    try
+    {
+        datadoc::detail::Reader rd{nullptr, nullptr, {}};
+        uint16_t ver = 0;
+        uint32_t ser = 0, flags = 0;
+        std::string hex;
+        if (!OpenUnos(data, n, rd, ver, ser, flags, hex, err, std::string())) return false;
+        json meta, assets, features;
+        if (!rd.Value(meta, 0) || !rd.Value(assets, 0) || !rd.Value(features, 0) || !meta.is_object())
+        {
+            err = "クック済みシーンの本体が壊れています";
+            return false;
+        }
+        info = UnosInfo{};
+        info.version = ver;
+        info.serializerVersion = ser;
+        info.dependencyHash = hex;
+        info.hadParts = (flags & 1u) != 0;
+        info.entityCount = meta.value("__entityCount", 0u);
+        FillAssets(assets, features, info);
+        return true;
+    }
+    catch (const std::exception& e)
+    {
+        err = std::string("クック済みシーンが壊れています: ") + e.what();
+        return false;
+    }
 }
 
 CookResult CookScene(const std::string& sourcePath, const std::string& assetsDir)
@@ -573,6 +806,13 @@ CookResult CookScene(const std::string& sourcePath, const std::string& assetsDir
     if (IsUnoscene(text)) { r.bytes = std::move(text); r.ok = true; return r; }   // 既にクック済み
     json root = json::parse(text, nullptr, /*allow_exceptions=*/false);
     if (root.is_discarded() || !root.is_object()) { r.errors.push_back("シーンを JSON として読めません: " + sourcePath); return r; }
+    if (!root.contains("entities") && !root.contains("parts"))
+    {
+        r.notScene = true;
+        r.errors.push_back("scenes/ の下の JSON ですが、シーンではありません（entities も parts もありません）。"
+                           "ゲーム側ツールの JSON なら除外リストへ、シーンなら中身を確認してください");
+        return r;
+    }
     bool hadParts = false;
     if (root.contains("parts"))
     {
@@ -602,6 +842,9 @@ std::string ProjectCookReport::Summary() const
         o << "  " << AssetClassName(c) << ": " << counts[i] << " files, src " << srcBytes[i] << " B -> out " << outBytes[i] << " B\n";
     }
     o << "  meshes not cooked (no cooker): " << meshesSkipped << "\n";
+    o << "  mesh cache: " << meshCacheHits << " hit / " << meshCacheMisses << " miss, mesh cook " << static_cast<long long>(meshCookMs) << " ms\n";
+    o << "  fallback to source model (runtime Assimp): " << fallbackModels.size() << "\n";
+    for (const Fallback& f : fallbackModels) o << "    FALLBACK " << f.rel << ": " << f.reason << "\n";
     o << "  failures: " << failures.size() << "\n";
     for (const std::string& f : failures) o << "    FAIL " << f << "\n";
     for (const std::string& w : warnings) o << "    warn " << w << "\n";
@@ -618,14 +861,12 @@ ProjectCookReport CookProjectFolder(const std::string& assetsDir, const std::str
     if (!fs::is_directory(root, ec)) { rep.failures.push_back("フォルダがありません: " + assetsDir); return rep; }
     fs::create_directories(outDir, ec);
 
+    // 出力の相対パスは UTF-8（generic_u8string）で扱い、書くときに path へ戻す（日本語名を壊さない）。書けたことは close 後に確かめる
     auto writeOut = [&](const std::string& rel, const std::string& bytes) {
-        const fs::path o = fs::path(outDir) / rel;
-        std::error_code e2;
-        fs::create_directories(o.parent_path(), e2);
-        std::ofstream f(o, std::ios::binary | std::ios::trunc);
-        f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        return f.good();
+        return WriteFileAtomic(ToU8(fs::path(outDir)) + "/" + rel, bytes);
     };
+    ClassifyOptions copt = opt.classify;
+    if (copt.assetsDir.empty()) copt.assetsDir = ToU8(root);
 
     std::vector<fs::path> files;
     for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
@@ -643,8 +884,8 @@ ProjectCookReport CookProjectFolder(const std::string& assetsDir, const std::str
 
     for (const fs::path& p : files)
     {
-        std::string rel = fs::relative(p, root, ec).generic_string();
-        const AssetClass cls = ClassifyAssetForShipping(rel, opt.classify);
+        const std::string rel = ToU8(fs::relative(p, root, ec));
+        const AssetClass cls = ClassifyAssetForShipping(rel, copt);
         const int ci = static_cast<int>(cls);
         const uint64_t sz = fs::file_size(p, ec);
         ++rep.counts[ci];
@@ -652,12 +893,90 @@ ProjectCookReport CookProjectFolder(const std::string& assetsDir, const std::str
         CookResult r;
         switch (cls)
         {
-        case AssetClass::CookScene: r = CookScene(p.string(), assetsDir); break;
+        case AssetClass::CookScene:
+            r = CookScene(p.string(), assetsDir);
+            if (r.notScene)
+            {
+                // scenes/ の下だがシーンではない JSON → 登録されていない JSON として拒否（理由つき）
+                --rep.counts[ci]; rep.srcBytes[ci] -= sz;
+                const int rj = static_cast<int>(AssetClass::RejectUnregisteredJson);
+                ++rep.counts[rj]; rep.srcBytes[rj] += sz;
+                rep.failures.push_back(rel + ": " + r.errors[0]);
+                continue;
+            }
+            break;
         case AssetClass::CookDataDoc: r = CookDataDoc(p.string()); break;
         case AssetClass::CookMesh:
-            if (opt.meshCooker) r = opt.meshCooker(p.string());
-            else { ++rep.meshesSkipped; continue; }
+        {
+            if (!opt.meshCooker) { ++rep.meshesSkipped; continue; }
+            const auto tm0 = std::chrono::steady_clock::now();
+            std::string cachePath;
+            bool hit = false;
+            if (!opt.meshCacheDir.empty())
+            {
+                // 鍵 = クッカーの版 + モデルのバイト列 + 隣の import.json。変わらなければ前回の .unomesh をそのまま使う
+                Hasher128 h;
+                HashField(h, "UNOM");
+                HashField(h, opt.meshCookerVersion);
+                std::string srcBytes, imp;
+                ReadFileAll(p, srcBytes);
+                HashField(h, srcBytes);
+                fs::path impPath = p;
+                impPath += ".import.json";
+                ReadFileAll(impPath, imp);
+                HashField(h, imp);
+                cachePath = opt.meshCacheDir + "/" + CachePrefix(rel) + h.Hex() + ".unomesh";
+                std::string cached;
+                if (ReadFileAll(FromU8(cachePath), cached) && cached.size() >= 8 && std::memcmp(cached.data(), "UNOM", 4) == 0)
+                {
+                    r.bytes = std::move(cached);
+                    r.ok = true;
+                    hit = true;
+                    TouchCacheFile(cachePath);
+                    ++rep.meshCacheHits;
+                }
+            }
+            if (!hit)
+            {
+                r = opt.meshCooker(p.string());
+                ++rep.meshCacheMisses;
+                if (r.ok && !cachePath.empty())
+                {
+                    if (WriteFileAtomic(cachePath, r.bytes))
+                    {
+                        // 同じモデルの古い版のキャッシュを消す
+                        const fs::path cp = FromU8(cachePath);
+                        const std::string fname = ToU8(cp.filename());
+                        const std::string prefix = fname.substr(0, fname.rfind('-') + 1);
+                        std::error_code e3;
+                        for (fs::directory_iterator it(cp.parent_path(), e3), end; !e3 && it != end; it.increment(e3))
+                        {
+                            std::error_code e4;
+                            if (it->path() == cp || it->path().extension() != ".unomesh") continue;
+                            if (ToU8(it->path().filename()).rfind(prefix, 0) == 0) fs::remove(it->path(), e4);
+                        }
+                    }
+                    else rep.warnings.push_back(rel + ": モデルのキャッシュを書けませんでした（続行します）");
+                }
+            }
+            rep.meshCookMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tm0).count();
+            if (!r.ok)
+            {
+                // 元のモデルが不正などでクックできない: 失敗にはせず元のファイルをそのまま出荷する（実行時は従来どおり Assimp が読む）
+                std::string reason;
+                for (const std::string& e : r.errors) reason += (reason.empty() ? "" : " / ") + e;
+                if (reason.empty()) reason = "クックに失敗しました";
+                std::string b;
+                if (ReadFileAll(p, b) && writeOut(rel, b))
+                {
+                    rep.outBytes[ci] += b.size();
+                    rep.fallbackModels.push_back({rel, reason});
+                }
+                else rep.failures.push_back(rel + ": クックに失敗し、元のモデルも出力へ書けません: " + reason);
+                continue;
+            }
             break;
+        }
         case AssetClass::RejectUnregisteredJson:
             rep.failures.push_back(rel + ": 登録されていない JSON です（ゲーム側ツールの JSON なら除外リストへ）");
             continue;
@@ -665,7 +984,7 @@ ProjectCookReport CookProjectFolder(const std::string& assetsDir, const std::str
             if (opt.copyPassThrough)
             {
                 std::string b;
-                if (ReadFileAll(p, b)) { writeOut(rel, b); rep.outBytes[ci] += b.size(); }
+                if (ReadFileAll(p, b)) { if (writeOut(rel, b)) rep.outBytes[ci] += b.size(); else rep.failures.push_back(rel + ": 書けません"); }
                 else rep.failures.push_back(rel + ": 読めません");
             }
             continue;
@@ -687,7 +1006,12 @@ ProjectCookReport CookProjectFolder(const std::string& assetsDir, const std::str
         const bool magic = datadoc::IsUnob(r.bytes) || IsUnoscene(r.bytes) || (r.bytes.size() >= 8 && std::memcmp(r.bytes.data(), "UNOM", 4) == 0);
         if (!magic) ++rep.jsonLeft;
     }
-    rep.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (rep.meshesSkipped > 0 && !opt.allowSkipMeshes)
+        rep.failures.push_back(std::to_string(rep.meshesSkipped) + " 個のモデルをクックしていません（meshCooker が未指定。"
+                               "GPU の無い用途で承知のうえ飛ばすなら allowSkipMeshes）。出荷物にはモデルが入りません");
+    if (!opt.meshCacheDir.empty())
+        TrimCacheDir(opt.meshCacheDir, ".unomesh", opt.meshCacheMaxFiles, opt.meshCacheMaxBytes);
+    rep.ms =std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return rep;
 }
 

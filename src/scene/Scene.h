@@ -167,6 +167,9 @@ public:
     // registry を直接 destroy する経路・Clear はこのフックを通らない。
     void SetOnBeforeRemove(std::function<void(entt::entity)> fn) { m_onBeforeRemove = std::move(fn); }
     void Clear();
+    // Clear のたびに増える世代。段階ロード（SceneSerializer::LoadIncremental）が「読み込み中に別の読み込み・新規・Clear が
+    // 割り込んだ」ことを検出して中断するために使う。
+    u64 Generation() const { return m_generation; }
     void Update(f32 dt);
 
     template<typename Fn>
@@ -370,6 +373,7 @@ private:
     ID3D12GraphicsCommandList* m_cmdList = nullptr;
     int    m_bulkSpawnDepth = 0;   // >0 の間は Spawn が個別ログを出さず数だけ数える
     size_t m_bulkSpawnCount = 0;
+    u64    m_generation = 0;       // Clear のたびに +1
 };
 
 } // namespace dx12e

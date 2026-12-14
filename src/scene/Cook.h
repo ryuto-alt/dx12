@@ -33,9 +33,16 @@ struct ClassifyOptions
     // 出荷から外す（＝クックも拒否もしない）ゲーム側ツールの JSON。assets からの相対パス。
     // "*" だけ使える（例 "tools/*.json" / "data/balance.json"）。
     std::vector<std::string> excludeGlobs;
+    // 空でなければ、分割保存のセル判定に「<名前>.parts/cell_*.json の隣に <名前>.json があるか」を実際に確かめる。
+    // （空のときは名前の形だけで判定する）
+    std::string assetsDir;
 };
 
 // assets からの相対パス（区切りは / でも \ でも可）→ 分類。
+//   ・分割保存のセルは「<名前>.parts/cell_*.json」の形で、隣に <名前>.json（シーン）があるものだけ AbsorbedIntoScene。
+//     それ以外の .parts 下の .json は普通の .json として扱う。
+//   ・scenes/ 下の .json は CookScene 候補。中身が JSON のオブジェクトで entities か parts を持たなければ、
+//     クックの段階で RejectUnregisteredJson へ振り直される（CookProjectFolder）。
 AssetClass ClassifyAssetForShipping(const std::string& relPath, const ClassifyOptions& opt = {});
 const char* AssetClassName(AssetClass c);
 
@@ -46,7 +53,16 @@ struct CookResult
     std::string bytes;                 // クック済みの中身
     std::vector<std::string> errors;
     std::vector<std::string> warnings;
+    bool notScene = false;             // CookScene: JSON として読めたが、シーンではない（entities も parts も無い）
 };
+
+// ファイルを一時ファイルへ書いて閉じ、書けたこと（close 後の failbit なし）を確かめてから置き換える。失敗したら一時ファイルを消して false。
+bool WriteFileAtomic(const std::string& path, const std::string& bytes);
+// 拡張子 ext のキャッシュファイルを、新しい順に maxFiles 個 / maxBytes バイトまで残して古いものから消す。
+// 同じフォルダの古い一時ファイル（*.tmp*、10 分より古い）も消す。消した個数を返す。
+size_t TrimCacheDir(const std::string& dir, const char* ext, size_t maxFiles, uint64_t maxBytes);
+// キャッシュの使用を記録する（最終更新時刻を今にする。LRU の「最近使った」）
+void TouchCacheFile(const std::string& path);
 
 // ---- .unoscene ----
 constexpr uint16_t kUnosVersion = 1;
@@ -64,7 +80,8 @@ struct UnosInfo
     std::string dependencyHash;                 // 32 桁 16 進
     bool hadParts = false;                      // 元が分割保存だった
     std::vector<std::string> features;          // 使う機能（PSO の先読み用）
-    struct AssetRef { uint64_t pathHash = 0; uint64_t size = 0; std::string path; };
+    // key = その参照が入っていた JSON のキー名（配列の中は親のキー）。テクスチャの種別（法線 / ORM / 色）の判定に使う。
+    struct AssetRef { uint64_t pathHash = 0; uint64_t size = 0; std::string path; std::string key; };
     std::vector<AssetRef> assets;               // アセット参照表（パスのハッシュとサイズ）
     uint32_t entityCount = 0;
     uint32_t chunkCount = 0;                    // コンポーネント種類ごとのチャンク数
@@ -79,14 +96,31 @@ CookResult BuildUnoscene(const nlohmann::json& mergedRoot, bool hadParts, const 
 bool DecodeUnoscene(const char* data, size_t n, nlohmann::json& root, bool& hadParts, std::string& err,
                     UnosInfo* info = nullptr, const std::string& expectDependencyHash = {});
 
+// .unoscene のヘッダ・文字列表・メタ・アセット参照表・使う機能だけを読む（エンティティの木は作らない）。
+// 配布ゲームの先読み（アセット参照の収集）が、シーン全体を復号せずに参照だけを得るための入口。
+bool ReadUnosceneInfo(const char* data, size_t n, UnosInfo& info, std::string& err);
+
 // ディスクのシーン（sourcePath = 絶対パス。分割保存・v2 も可）→ .unoscene。
+// JSON のオブジェクトでも entities も parts も無いものは notScene=true の失敗にする。
 CookResult CookScene(const std::string& sourcePath, const std::string& assetsDir);
 
-// 依存のハッシュ（本文 = ディスクから読んだシーン本文。分割保存のセル・インスタンスのサイドカー・プレハブ・既定値の表・版を含める）。
-std::string ComputeSceneDependencyHash(const std::string& scenePath, const std::string& sceneText, const std::string& assetsDir);
+// 依存のハッシュ。本文 = ディスクから読んだシーン本文。各欄は長さ付きで混ぜる（境界の曖昧さを無くす）。
+//   Full      … 版・既定値の表・本文・分割保存のセル・インスタンスのサイドカー・プレハブ（出荷用ヘッダに入れる記録）
+//   TreeOnly  … 版・本文・分割保存のセルだけ（エディタのキャッシュ用）。
+//     ★キャッシュに入る木は「パース + セル統合」までの JSON（v2 の展開 InflateScene は復号の後に毎回やる）なので、
+//       既定値の表・プレハブ（prefabLink は sourcePath の文字列のまま木に入り、展開はエンティティ生成時）・
+//       .inst（個数だけが木に入り、実体は生成時に読む）が変わっても木は変わらない。これらを入れると無駄に作り直す。
+enum class HashScope { Full, TreeOnly };
+std::string ComputeSceneDependencyHash(const std::string& scenePath, const std::string& sceneText, const std::string& assetsDir,
+                                       HashScope scope = HashScope::Full);
 
-// エディタキャッシュ: <プロジェクト>/.dx12/cache/scenes/<hash>.unoscene
-std::string EditorCachePath(const std::string& assetsDir, const std::string& dependencyHash);
+// エディタキャッシュ: <プロジェクト>/.dx12/cache/scenes/<シーン名>-<パスの短いハッシュ>-<依存のハッシュ>.unoscene
+// （同じシーンの古いキャッシュを探して消せるよう、<シーン名>-<パスの短いハッシュ>- を前置きにする）
+std::string EditorCachePath(const std::string& assetsDir, const std::string& scenePath, const std::string& dependencyHash);
+// 書いた後の整理: 同じシーンの古いキャッシュを消し、全体を 50 ファイル / 500 MB に収める。
+void PruneEditorCache(const std::string& cachePathJustWritten);
+constexpr size_t kEditorCacheMaxFiles = 50;
+constexpr uint64_t kEditorCacheMaxBytes = 500ull * 1024 * 1024;
 
 // ---- UNOB ----
 // 登録済みの JSON 系 1 ファイル → UNOB。path は拡張子/名前で種類を決めるだけに使う（中身はディスクから読む）。
@@ -117,6 +151,15 @@ struct ProjectCookOptions
     bool copyPassThrough = false;   // true: そのまま入れるファイルも出力へコピーする（既定は数えるだけ）
     // .unomesh を作る関数（absPath → 結果）。未指定ならモデルは数えるだけ（GPU の要らない用途）。
     std::function<CookResult(const std::string& absPath)> meshCooker;
+    // meshCooker が無いままモデルがあるのは失敗（出荷物にモデルが入らないため）。GPU の無い用途で承知のうえ飛ばすときだけ true。
+    bool allowSkipMeshes = false;
+    // 空でなければ .unomesh の差分キャッシュを使う（<プロジェクト>/.dx12/cache/meshes）。
+    //   鍵 = モデルのバイト列 + 隣の <モデル>.import.json + クッカーの版（meshCookerVersion）。変わらないモデルは再クックしない。
+    //   ★外部テクスチャの中身は .unomesh に入らない（パスだけ）ので鍵に含めない。
+    std::string meshCacheDir;
+    std::string meshCookerVersion = "1";   // クッカーの出力が変わる変更をしたら上げる
+    size_t meshCacheMaxFiles = 4096;
+    uint64_t meshCacheMaxBytes = 4ull * 1024 * 1024 * 1024;
 };
 
 struct ProjectCookReport
@@ -126,7 +169,13 @@ struct ProjectCookReport
     uint64_t srcBytes[8] = {}, outBytes[8] = {};
     std::vector<std::string> failures;   // 読めない・登録されていない JSON など（1 件でもあれば出荷できない）
     std::vector<std::string> warnings;
-    size_t meshesSkipped = 0;            // meshCooker 未指定で数えただけのモデル
+    size_t meshesSkipped = 0;            // meshCooker 未指定で数えただけのモデル（allowSkipMeshes=false なら failures にも入る）
+    // クックできなかった元のモデル（不正な素材など）。失敗にはせず、元のファイルをそのまま出力へ入れる（実行時は Assimp が読む）。
+    // 実行時に読めない素材ならクックでも読めないので、出荷物の挙動は変わらない。
+    struct Fallback { std::string rel, reason; };
+    std::vector<Fallback> fallbackModels;
+    size_t meshCacheHits = 0, meshCacheMisses = 0;
+    double meshCookMs = 0;               // モデルのクックに掛かった時間（キャッシュの読み出しを含む）
     size_t jsonLeft = 0;                 // 出力の中に、まだ JSON テキストのままの登録済みファイルが何個あるか（0 が合格）
     double ms = 0;
     std::vector<Item> items;

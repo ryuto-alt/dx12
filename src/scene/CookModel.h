@@ -25,6 +25,7 @@ namespace dx12e::cook
 
 constexpr uint16_t kUnomeshVersion = 1;
 constexpr uint16_t kUnomeshMinReader = 1;
+constexpr uint32_t kMaterialLayoutVersion = 1;   // CookedMaterial / ShadingExt のバイト列の並び
 
 inline bool IsUnomesh(const char* p, size_t n) { return n >= 8 && std::memcmp(p, "UNOM", 4) == 0; }
 inline bool IsUnomesh(const std::string& s) { return IsUnomesh(s.data(), s.size()); }
@@ -110,6 +111,8 @@ struct CookedModel
 
 std::string EncodeCookedModel(const CookedModel& m);
 bool DecodeCookedModel(const char* data, size_t n, CookedModel& out, std::string& err);
+// 参照（添字）の整合性: ボーン / ノードの親・アニメの対象・ノードのメッシュ番号・頂点のボーン番号・材質の透明モードなど。Decode の最後に呼ばれる
+bool ValidateCookedModel(const CookedModel& m, std::string& err);
 
 // ModelLoader::LoadFromFile の結果 + 記録口（ModelCookSink）→ CPU の形。
 bool CaptureCookedModel(const ModelData& model, const ModelCookSink& sink, const std::filesystem::path& modelPath,

@@ -243,32 +243,26 @@ InstanceSetPtr ParseSidecar(std::string_view text, ParseReport* report)
 {
     ParseReport rep;
     std::vector<InstanceTRS> items;
-    // クック済み（UNOB: 1 行 = 数値 3 / 6 / 9 個の配列、全体はその配列の配列）
+    // クック済み（UNOB の数値の行列: 平らな f32 配列 + 1 行の個数 stride = 3 / 6 / 9。木は作らない）。
+    // クック側は壊れた行が 1 つでもあれば拒否する（読み飛ばして黙って欠けた状態で出荷しない）ので、ここに壊れた行は無い。
     if (datadoc::IsUnob(text.data(), text.size()))
     {
-        nlohmann::json doc;
-        if (datadoc::DecodeUnob(text.data(), text.size(), doc) && doc.is_array())
+        std::vector<float> flat;
+        uint64_t rows = 0;
+        uint32_t stride = 0;
+        if (datadoc::DecodeUnobF32Rows(text.data(), text.size(), flat, rows, stride) && (stride == 3 || stride == 6 || stride == 9))
         {
-            items.reserve(doc.size());
-            for (const auto& line : doc)
+            items.resize(static_cast<size_t>(rows));
+            for (size_t i = 0; i < items.size(); ++i)
             {
-                ++rep.lines;
-                const size_t cnt = line.is_array() ? line.size() : 0;
-                bool ok = (cnt == 3 || cnt == 6 || cnt == 9);
-                f32 v[9] = {};
-                for (size_t i = 0; ok && i < cnt; ++i)
-                {
-                    if (!line[i].is_number()) ok = false;
-                    else v[i] = static_cast<f32>(line[i].get<double>());
-                }
-                if (!ok) { ++rep.bad; continue; }
+                const float* v = flat.data() + i * stride;
                 InstanceTRS t;
                 t.p = {v[0], v[1], v[2]};
-                if (cnt >= 6) t.r = {v[3], v[4], v[5]};
-                if (cnt >= 9) t.s = {v[6], v[7], v[8]};
-                items.push_back(t);
-                ++rep.ok;
+                if (stride >= 6) t.r = {v[3], v[4], v[5]};
+                if (stride >= 9) t.s = {v[6], v[7], v[8]};
+                items[i] = t;
             }
+            rep.lines = rep.ok = items.size();
         }
         else rep.bad = 1;
         if (report) *report = std::move(rep);

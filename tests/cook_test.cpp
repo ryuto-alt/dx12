@@ -404,12 +404,170 @@ static void TestUnosRejects()
     CHECK(t == r3);
 }
 
+// レビュー指摘の修正の確認（アセット参照表・増幅攻撃・深さ・型エラー・出荷分類・キャッシュ整理・段階ロードの安全）
+static void TestReviewFixes(const fs::path& tmpRoot)
+{
+    // 1. クック済みシーンのアセット参照表が空でない（CollectSceneAssetRefs / ReadUnosceneInfo の元）
+    json root = json::parse(R"({"entities":[{"name":"a","meshRenderer":{"modelPath":"models/x.glb","albedo":"tex/a.png"},"material":{"normalMap":"tex/n.png"}}]})");
+    cook::UnosInfo info;
+    cook::CookResult c = cook::BuildUnoscene(root, false, "", "00112233445566778899aabbccddeeff", &info);
+    CHECK(c.ok);
+    cook::UnosInfo ri;
+    std::string err;
+    CHECK(cook::ReadUnosceneInfo(c.bytes.data(), c.bytes.size(), ri, err), "%s", err.c_str());
+    CHECK(!ri.assets.empty() && ri.assets.size() == info.assets.size(), "UNOS のアセット参照が空");
+    bool keyed = false;
+    for (const auto& a : ri.assets) if (a.path == "tex/a.png" && a.key == "albedo") keyed = true;
+    CHECK(keyed, "アセット参照にキーが無い");
+    CHECK(!cook::ReadUnosceneInfo(c.bytes.data(), 20, ri, err));
+
+    // 4. 展開の増幅: 同じ長い文字列を大量に参照する小さな UNOB は予算で拒否される
+    {
+        json big = json::array();
+        const std::string s(100000, 'x');
+        for (int i = 0; i < 2000; ++i) big.push_back(s);
+        const std::string enc = datadoc::EncodeUnobT<json>(json{{"a", big}});
+        json out;
+        std::string e;
+        CHECK(datadoc::DecodeUnob(enc.data(), enc.size(), out, nullptr, &e) || true);   // 同じ文字列は表で 1 回 → 小さい
+        // 手作りの増幅: 文字列表 1 個 (1 MB) を参照する 1 要素 2 バイトの配列を 100 万個
+        std::string amp = "UNOB";
+        amp += std::string("\x01\x00\x01\x00\x00\x00\x00\x00", 8);
+        amp.push_back(1);                                    // 文字列 1 個
+        std::string len; size_t L = 1 << 20; while (L >= 0x80) { len.push_back(static_cast<char>((L & 0x7f) | 0x80)); L >>= 7; } len.push_back(static_cast<char>(L));
+        amp += len; amp += std::string(1 << 20, 'y');
+        amp.push_back(9);                                    // arr
+        size_t N = 1000000; std::string cnt; while (N >= 0x80) { cnt.push_back(static_cast<char>((N & 0x7f) | 0x80)); N >>= 7; } cnt.push_back(static_cast<char>(N));
+        amp += cnt;
+        for (int i = 0; i < 1000000; ++i) { amp.push_back(7); amp.push_back(0); }   // str #0
+        json o2; std::string e2;
+        const bool ok = datadoc::DecodeUnob(amp.data(), amp.size(), o2, nullptr, &e2);
+        CHECK(!ok, "展開の増幅を止められなかった");
+    }
+    // 10. 書き手の深さ制限
+    {
+        json deep = 1;
+        for (int i = 0; i < 300; ++i) deep = json::array({deep});
+        bool threw = false;
+        try { (void)datadoc::EncodeUnobT<json>(deep); } catch (const std::exception&) { threw = true; }
+        CHECK(threw, "深すぎる木を書けてしまった");
+        cook::CookResult br = cook::BuildUnoscene(json{{"entities", json::array({json{{"x", deep}}})}}, false, "", "00112233445566778899aabbccddeeff");
+        CHECK(!br.ok && !br.errors.empty());
+    }
+    // 5. 型の食い違いは例外ではなくエラー
+    {
+        std::string bad = c.bytes;
+        for (size_t i = 40; i < bad.size(); i += 3) bad[i] = static_cast<char>(bad[i] ^ 0x5a);
+        json t; bool hp; std::string e;
+        try { cook::DecodeUnoscene(bad.data(), bad.size(), t, hp, e); CHECK(true); }
+        catch (...) { CHECK(false, "DecodeUnoscene が例外を投げた"); }
+    }
+    // 8. .inst の平坦な f32 配列
+    {
+        const float rows[18] = {1,2,3, 0,0,0, 1,1,1,  4,5,6, 0,1,0, 2,2,2};
+        const std::string enc = datadoc::EncodeUnobF32Rows(rows, 2, 9, datadoc::Kind::InstSidecar);
+        std::vector<float> v; uint64_t n = 0; uint32_t stride = 0; std::string e;
+        CHECK(datadoc::DecodeUnobF32Rows(enc.data(), enc.size(), v, n, stride, nullptr, &e), "%s", e.c_str());
+        CHECK(n == 2 && stride == 9 && v.size() == 18 && std::memcmp(v.data(), rows, sizeof(rows)) == 0);
+        CHECK(!datadoc::DecodeUnobF32Rows(enc.data(), enc.size() - 4, v, n, stride, nullptr, &e));
+    }
+    // 12. 分割セルは兄弟の <stem>.json があるときだけ吸収
+    {
+        const fs::path d = tmpRoot / "classify" / "assets";
+        WriteAll(d / "scenes" / "a.json", "{\"entities\":[]}");
+        WriteAll(d / "scenes" / "a.parts" / "cell_0_0.json", "{}");
+        WriteAll(d / "scenes" / "b.parts" / "cell_0_0.json", "{}");
+        cook::ClassifyOptions o; o.assetsDir = d.string();
+        CHECK(cook::ClassifyAssetForShipping("scenes/a.parts/cell_0_0.json", o) == cook::AssetClass::AbsorbedIntoScene);
+        CHECK(cook::ClassifyAssetForShipping("scenes/b.parts/cell_0_0.json", o) != cook::AssetClass::AbsorbedIntoScene);
+        // 13. scenes/ の下のシーンでない JSON は拒否（理由つき）、シーンは通る
+        WriteAll(d / "scenes" / "tool.json", "{\"hp\":3}");
+        const fs::path out = tmpRoot / "classify" / "out";
+        cook::ProjectCookOptions po;
+        po.allowSkipMeshes = true;
+        const cook::ProjectCookReport rep = cook::CookProjectFolder(d.string(), out.string(), po);
+        bool toolRejected = false;
+        for (const auto& f : rep.failures) if (f.find("tool.json") != std::string::npos && f.find("シーンではありません") != std::string::npos) toolRejected = true;
+        CHECK(toolRejected, "シーンでない JSON が拒否されない");
+        CHECK(fs::exists(out / "scenes" / "a.json"));
+        // 11. メッシュ未クック（cooker 無し）は既定で失敗
+        WriteAll(d / "models" / "m.glb", "glTF");
+        po.allowSkipMeshes = false;
+        const cook::ProjectCookReport rep2 = cook::CookProjectFolder(d.string(), (tmpRoot / "classify" / "out2").string(), po);
+        CHECK(rep2.meshesSkipped == 1 && !rep2.failures.empty(), "meshCooker 無しで失敗にならない");
+        // 15. クッカーが失敗したモデルは元のファイルを出荷し、失敗にはしない（キャッシュ整理も確認）
+        cook::ProjectCookOptions po3;
+        po3.meshCooker = [](const std::string&) { cook::CookResult r; r.errors.push_back("テスト用の失敗"); return r; };
+        const cook::ProjectCookReport rep3 = cook::CookProjectFolder(d.string(), (tmpRoot / "classify" / "out3").string(), po3);
+        CHECK(rep3.fallbackModels.size() == 1 && rep3.fallbackModels[0].rel == "models/m.glb", "フォールバックが記録されない");
+        bool toolOnly = true;
+        for (const auto& f : rep3.failures) if (f.find("m.glb") != std::string::npos) toolOnly = false;
+        CHECK(toolOnly);
+        CHECK(fs::exists(tmpRoot / "classify" / "out3" / "models" / "m.glb"), "元のモデルが出荷されない");
+        // 14. メッシュのキャッシュ: 2 回目はクッカーを呼ばない
+        int calls = 0;
+        cook::ProjectCookOptions po4;
+        po4.meshCacheDir = (tmpRoot / "classify" / "meshcache").string();
+        po4.meshCooker = [&](const std::string&) { ++calls; cook::CookResult r; r.ok = true; r.bytes = std::string("UNOM") + std::string(16, 'z'); return r; };
+        cook::CookProjectFolder(d.string(), (tmpRoot / "classify" / "out4").string(), po4);
+        cook::CookProjectFolder(d.string(), (tmpRoot / "classify" / "out5").string(), po4);
+        CHECK(calls == 1, "メッシュのキャッシュが効かない (%d)", calls);
+        WriteAll(d / "models" / "m.glb", "glTF-changed");
+        const cook::ProjectCookReport rep6 = cook::CookProjectFolder(d.string(), (tmpRoot / "classify" / "out6").string(), po4);
+        CHECK(calls == 2 && rep6.meshCacheMisses == 1, "ソース変更でキャッシュが無効にならない");
+        int files = 0;
+        for (auto& e : fs::directory_iterator(po4.meshCacheDir)) { (void)e; ++files; }
+        CHECK(files == 1, "古いキャッシュが残っている (%d)", files);
+    }
+    // 9. エディタのキャッシュ: 同じシーンの古い版を消す / 上限
+    {
+        const fs::path d = tmpRoot / "ecache";
+        const std::string p1 = cook::EditorCachePath(d.string(), (d / "scenes" / "x.json").string(), "00000000000000000000000000000001");
+        const std::string p2 = cook::EditorCachePath(d.string(), (d / "scenes" / "x.json").string(), "00000000000000000000000000000002");
+        const std::string p3 = cook::EditorCachePath(d.string(), (d / "scenes" / "y.json").string(), "00000000000000000000000000000001");
+        CHECK(p1 != p2 && p1 != p3);
+        CHECK(cook::WriteFileAtomic(p1, "UNOS-a"));
+        CHECK(cook::WriteFileAtomic(p3, "UNOS-c"));
+        CHECK(cook::WriteFileAtomic(p2, "UNOS-b"));
+        cook::PruneEditorCache(p2);
+        std::error_code e;
+        CHECK(!fs::exists(fs::path(std::u8string(p1.begin(), p1.end())), e), "同じシーンの古いキャッシュが残っている");
+        CHECK(fs::exists(fs::path(std::u8string(p2.begin(), p2.end())), e) && fs::exists(fs::path(std::u8string(p3.begin(), p3.end())), e));
+    }
+    // 6. 段階ロードの割り込み検出（Scene::Clear で世代が進む）と simulationSafe
+    {
+        const fs::path d = tmpRoot / "gen" / "assets";
+        json s = {{"entities", json::array()}};
+        for (int i = 0; i < 20; ++i) s["entities"].push_back({{"name", "e" + std::to_string(i)}, {"guid", "00000000000000" + std::string(i < 10 ? "0" : "1") + std::to_string(i % 10)}});
+        WriteAll(d / "scenes" / "s.json", s.dump());
+        Scene sc;
+        auto job = SceneSerializer::BeginLoad(sc, (d / "scenes" / "s.json").string(), d.string() + "/");
+        auto p = SceneSerializer::LoadIncremental(*job, 0.0);
+        CHECK(!p.done && !p.simulationSafe);
+        sc.Clear();   // 割り込み
+        for (int i = 0; i < 100 && !p.done; ++i) p = SceneSerializer::LoadIncremental(*job, 0.0);
+        CHECK(p.done && !p.ok && !p.simulationSafe, "割り込みを検出できない");
+        Scene sc2;
+        auto job2 = SceneSerializer::BeginLoad(sc2, (d / "scenes" / "s.json").string(), d.string() + "/");
+        SceneSerializer::LoadProgress q;
+        do { q = SceneSerializer::LoadIncremental(*job2, 1.0); } while (!q.done);
+        CHECK(q.ok && q.simulationSafe);
+    }
+}
+
 int main(int argc, char** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     TestDataDocSynthetic();
     TestClassify();
     TestUnosRejects();
+    {
+        const fs::path rr = fs::temp_directory_path() / ("uno_cook_review_" + std::to_string(GetCurrentProcessId()));
+        std::error_code e0;
+        fs::remove_all(rr, e0);
+        TestReviewFixes(rr);
+        fs::remove_all(rr, e0);
+    }
     const fs::path tmpRoot = fs::temp_directory_path() / ("uno_cook_test_" + std::to_string(GetCurrentProcessId()));
     std::error_code ec;
     fs::remove_all(tmpRoot, ec);

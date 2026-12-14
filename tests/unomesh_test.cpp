@@ -131,9 +131,69 @@ static bool IsModelFile(const fs::path& p)
     return e == ".glb" || e == ".gltf" || e == ".fbx" || e == ".obj" || e == ".dae";
 }
 
+// GPU を使わない確認: 参照の検証と、巨大な個数の拒否
+static void TestDecodeHardening()
+{
+    cook::CookedModel m;
+    m.sourceName = "t";
+    cook::CookedMesh me;
+    me.name = "m";
+    Vertex v{};
+    me.vertices.assign(3, v);
+    me.indices = {0, 1, 2};
+    m.meshes.push_back(me);
+    m.materials.resize(1);
+    m.hasSkeleton = true;
+    m.bones.resize(2);
+    m.bones[0].parentIndex = -1;
+    m.bones[1].parentIndex = 0;
+    m.hasNodeGraph = true;
+    m.nodes.resize(2);
+    m.nodes[1].parentIndex = 0;
+    m.nodes[1].meshIndices = {0};
+    std::string err;
+    const std::string good = cook::EncodeCookedModel(m);
+    cook::CookedModel back;
+    CHECK(cook::DecodeCookedModel(good.data(), good.size(), back, err), "正しいモデルが拒否された: %s", err.c_str());
+
+    auto rejects = [&](const char* what, auto mutate) {
+        cook::CookedModel x = m;
+        mutate(x);
+        const std::string b = cook::EncodeCookedModel(x);
+        cook::CookedModel y;
+        std::string e;
+        CHECK(!cook::DecodeCookedModel(b.data(), b.size(), y, e), "%s を受け付けた", what);
+    };
+    rejects("ボーンの親が後ろ", [](cook::CookedModel& x) { x.bones[0].parentIndex = 1; });
+    rejects("ボーンの親が範囲外", [](cook::CookedModel& x) { x.bones[1].parentIndex = 7; });
+    rejects("ノードの親が範囲外", [](cook::CookedModel& x) { x.nodes[1].parentIndex = 5; });
+    rejects("ノードのメッシュ番号が範囲外", [](cook::CookedModel& x) { x.nodes[1].meshIndices = {3}; });
+    rejects("仮想ジオメトリの材質表の長さ違い", [](cook::CookedModel& x) { x.vgMaterialOfMesh = {0, 0, 0}; });
+    rejects("透明モードが範囲外", [](cook::CookedModel& x) { x.materials[0].alphaMode = 9; });
+    rejects("インデックスが頂点数以上", [](cook::CookedModel& x) { x.meshes[0].indices = {0, 1, 9}; });
+    rejects("頂点のボーン番号が範囲外", [](cook::CookedModel& x) { x.meshes[0].vertices[0].boneIndices.x = 2; });
+    {
+        cook::CookedClip c;
+        c.targets = {5};
+        c.tracks.resize(1);
+        rejects("アニメの対象ボーンが範囲外", [&](cook::CookedModel& x) { x.animClips.push_back(c); });
+    }
+    // どの 4 バイトを巨大な個数に書き換えても、落ちず・巨大確保せず（= 速やかに）拒否 / 受理のどちらかで返る
+    for (size_t off = 0; off + 4 <= good.size(); off += 1)
+    {
+        std::string b = good;
+        const uint32_t big = 0xFFFFFF00u;
+        std::memcpy(&b[off], &big, 4);
+        cook::CookedModel y;
+        std::string e;
+        cook::DecodeCookedModel(b.data(), b.size(), y, e);
+    }
+}
+
 int main(int argc, char** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    TestDecodeHardening();
     std::vector<fs::path> models;
     auto addPath = [&](const fs::path& p) {
         std::error_code ec;
