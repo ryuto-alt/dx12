@@ -6,7 +6,7 @@
 
     pwsh tools/worktree_pool.ps1 -Action Init -Count 3                       # pool-1..3 を作る(worktree_setup.ps1 と同じ configure。1 本 数分 + build/ はまだ空)
     pwsh tools/worktree_pool.ps1 -Action Status                              # 各スロットのブランチ・借り手・build 中か・未コミットの有無
-    pwsh tools/worktree_pool.ps1 -Action Acquire -Branch feature/foo         # 空きを 1 本借りてブランチを切り替える(無ければ -Base から作る)。パスを出力
+    pwsh tools/worktree_pool.ps1 -Action Acquire -Branch feature/foo         # 空きを 1 本借りてブランチを切り替える(無ければ -Base から作る。既定は master)。パスを出力
     pwsh tools/worktree_pool.ps1 -Action Acquire -Branch feature/foo -Base release/v3.3.0 -Owner "セッション名"
     pwsh tools/worktree_pool.ps1 -Action Release -Slot 2                     # 返す(未コミットがあれば拒む。ブランチは外す=detach するので他の人が使える)
     pwsh tools/worktree_pool.ps1 -Action Release -Slot 2 -Force              # 借り手が消えたときの強制返却(貸出票が有効でも返す。未コミットがあるスロットは -Force でも返さない)
@@ -31,7 +31,7 @@ param(
     [int]$Count = 3,                 # Init: 作る本数(pool-1..Count。既にあるものは飛ばす)
     [int]$Slot = 0,                  # Release: 返すスロット番号。Acquire: 指定すればそのスロットだけを試す
     [string]$Branch = '',            # Acquire: 切り替え先のブランチ
-    [string]$Base = '',              # Acquire: ブランチが無いときの作成元(既定は現在の HEAD)
+    [string]$Base = 'master',        # Init: プールの初期ブランチの作成元 / Acquire: ブランチが無いときの作成元(本体の HEAD は使わない)
     [string]$Owner = '',             # Acquire: 貸出票に書く名前(既定: ユーザー@ホスト)。Release: 借り手本人として同じ名前を渡すと返せる
     [int]$OwnerPid = 0,              # Acquire: 借り手の PID(生きている間は期限を無視)。0 = 期限だけで判断
     [double]$StaleHours = 12,
@@ -102,8 +102,9 @@ switch ($Action) {
             $p = Get-SlotPath $i
             if (Test-Path $p) { Write-Host "[pool] pool-$i は既にある。スキップ"; continue }
             Write-Host "[pool] pool-$i を作る(configure まで。数分)"
-            & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'worktree_setup.ps1') -Path $p -Branch "pool/$i" -NoNpm
+            & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'worktree_setup.ps1') -Path $p -Branch "pool/$i" -Base $Base -NoNpm
             if ($LASTEXITCODE -ne 0) { Write-Host "[pool] pool-$i の作成に失敗"; exit 1 }
+            Write-Host "[pool] pool-${i}: ブランチ pool/$i を $Base から作った"
         }
         Write-Host '[pool] 完了。最初の借り手が pwsh tools/build.ps1 -Tests で 1 回だけ build/ を温める(以降は増分 + ccache)'
     }
@@ -141,11 +142,10 @@ switch ($Action) {
             if ((Get-SlotState $n).dirty) { Remove-Item -Force $lp; continue }
             $path = $st.path
             git -C $main show-ref --verify --quiet "refs/heads/$Branch"
-            if ($LASTEXITCODE -eq 0) { git -C $path switch $Branch }
-            elseif ($Base) { git -C $path switch -c $Branch $Base }
-            else { git -C $path switch -c $Branch }
+            if ($LASTEXITCODE -eq 0) { git -C $path switch $Branch; $from = '既存のブランチ' }
+            else { git -C $path switch -c $Branch $Base; $from = "$Base から新規作成" }
             if ($LASTEXITCODE -ne 0) { Remove-Item -Force $lp; Write-Host "[pool] ブランチ切替に失敗: $Branch"; exit 1 }
-            Write-Host "[pool] pool-$n を借りた: $path (branch $Branch)"
+            Write-Host "[pool] pool-$n を借りた: $path (branch $Branch、$from)"
             Write-Host "[pool] 次: cd $path; pwsh tools/build.ps1 -Tests   (DX12_BUILD_SLOTS / DX12_BUILD_MIN_FREE_GB は従来どおり)"
             Write-Output $path
             exit 0
