@@ -2193,3 +2193,18 @@ AI が「作る側」のとき、テストや採点器を書き換えて通す�
 - 封印後に金画像・`oracles.json`・封印したプレイテストが変わると `ORACLE_TAMPERED`(blocking)。金画像との差は `ORACLE_VIEW_DIFF`(差分画像 `out/<name>.diff.png`)、予算超過は `ORACLE_PERF_OVER`。未封印は警告(`ORACLE_UNSEALED`)。
 - **AI は `seal` を自分で実行しない・ゲートを通すために金画像(`capture`)や予算を書き換えない。** 差が出たら絵・性能の側を直す。意図した更新だと思うなら、差分画像を人に見せて、人が確認して封印し直す。`seal` は承認が無いと `E_GUARDED` になる。
 - 封印したプレイテスト(`oracles.json` の `playtests`)は、`playtests` を渡さなくてもゲートが再生する。`checks` を絞っても `oracles` は走る。
+
+## 人が遊んだ記録を見て直す(dx12_playlog_*)
+
+人が Play で遊ぶと、エンジンが `<project>/.uno/playlogs/<セッション>/` へ自動で記録する(Lua エラー・ヒッチ・シーン切替・異常・F8 のしおり+スクショ)。AI は**自分で遊ぶより先に、この記録を読む**。
+
+**流れ: 人が遊ぶ → `dx12_playlog_digest` → 直す → `dx12_lua_step` / `dx12_run_playtests` で同じ所を確認 → `dx12_playlog_resolve`**
+
+- 9 本は**ロングテール**(`tools/list` には載らない)。`dx12_tool_search {query:"playlog"}` で見つけ、`dx12_call {name:"dx12_playlog_digest", args:{}}` で呼ぶ。
+- `dx12_playlog_list` … セッション一覧(新しい順。status・counts・しおり数)。`dx12_playlog_digest` … **最初に呼ぶ口**。1 セッションを約 4k token に要約(重複をまとめたエラー=sig・回数・初出時刻・場所・traceback 先頭・台帳の状態・`regressed` 印 / ヒッチ上位の内訳 / シーン切替の ms / 異常 / しおり(メモ・スクショのパス)/ 困りごと `struggle`)。`sessionId` 省略 = いちばん新しい。
+- 詳しく見る: `dx12_playlog_window {t, sec}`(時刻の前後の生イベント・サンプル)/ `dx12_playlog_shot {bookmark|t}`(画像)/ `dx12_playlog_issues`(全セッション横断の台帳。regressed → open の順)。
+- `regressed` = 前に `resolve` したエラーがまた出た。直し方が足りなかったので、`resolvedNote` と `commit` を読んで原因を見直す。
+- 直したら `dx12_playlog_to_playtest {name}` で人の入力から `.playtest` を作り(エンジンが要る。`dryRun:true` で変換だけ見られる)、`dx12_run_playtests` で回す。
+- `dx12_playlog_resolve {sigs, note, commit}` … 台帳で `resolved` にし、**そのエラーしか含まないセッションの生データを消す**(pinned・記録中・ほかの未解決エラーを含む・しおり付きは残す)。**消すので guarded**: 先に `dryRun:true` で何が消えるかを人に見せ、承認(`dx12_call {confirm:true}`)を得てから撃つ。`discard:false` なら台帳だけ更新(承認不要)。`status:"ignored"` で「直さない」。
+- `dx12_playlog_discard {sessionId}` … 1 セッションを消す(guarded・pinned は拒否・`dryRun` あり)。`dx12_playlog_bookmark {note}` … Play 中にしおりを打つ(by:"ai")。
+- 削除は `.uno/playlogs/` の中だけ。記録は人の遊びの証拠なので、**直していないのに `resolve` / `discard` しない**。

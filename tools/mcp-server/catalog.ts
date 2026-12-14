@@ -170,6 +170,9 @@ export const CONDITIONAL_GUARDED: Record<string, (args: Record<string, unknown>)
   dx12_visual: (a) => a.op === "approve" && a.suite === "golden",
   // 仕様に無いエンティティを消す適用(prune)は削除 = guarded。plan(mode:"plan" / dryRun)は誰でも撃てる。
   dx12_apply_scene_spec: (a) => a.prune === true && a.mode !== "plan" && a.dryRun !== true,
+  // プレイ記録の破棄(toolset/playlog.ts)。resolve は discard が有効(既定)で dryRun でないとき、discard は dryRun でないとき = 生データを消す = guarded。
+  dx12_playlog_resolve: (a) => a.discard !== false && a.dryRun !== true,
+  dx12_playlog_discard: (a) => a.dryRun !== true,
 };
 
 export function effectClassOf(effect: EffectName): EffectClass {
