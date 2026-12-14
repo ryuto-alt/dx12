@@ -54,7 +54,7 @@ int main()
     s.Open(id1, root / id1);
     for (int i = 0; i < 50 && s.Loading(); ++i) s.Pump(8.0, /*active=*/false);
     Check(!s.Loading(), "読み終える");
-    Check(s.badLines == 1, "壊れた行を数える: " + std::to_string(s.badLines));
+    Check(s.badLines == 2, "壊れた行 1 + 終わったセッションの書きかけの末尾 1 を数える: " + std::to_string(s.badLines));
     Check(s.events.size() == 16, "イベント数（壊れた行と書きかけを除く）: " + std::to_string(s.events.size()));
     Check(s.samples.size() >= 450, "サンプル");
     Check(s.duration >= 45.9 && s.duration < 47.0, "長さ");
