@@ -553,8 +553,12 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
             Logger::Info("> {}", code);
             if (scriptEngine)
             {
-                std::string result, err;
-                if (scriptEngine->EvalLua(code, result, err))
+                std::string result, err, synErr;
+                // D5-4: 式だけ（1+2*3 / player.hp）も結果を出す。"return " を付けて構文が通るときだけそちらで実行し、
+                //   通らなければ（文・代入・複数文）そのまま実行する。実行は 1 回だけ（失敗しても二重に走らせない）。
+                const std::string asExpr = "return " + code;
+                const std::string& toRun = scriptEngine->CheckLuaSyntax(asExpr, synErr) ? asExpr : code;
+                if (scriptEngine->EvalLua(toRun, result, err))
                 {
                     if (!result.empty()) Logger::Info("= {}", result);
                 }
