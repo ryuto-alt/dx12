@@ -355,7 +355,8 @@ bool AppAccess::ProtectHumanEdits(Application& app, EditorContext::DiscardReason
         if (playing)
         {
             std::ofstream f(fs::path(staging), std::ios::binary | std::ios::trunc);
-            f.write(app.m_playSceneJson.data(), static_cast<std::streamsize>(app.m_playSceneJson.size()));
+            const std::string playJson = SceneSerializer::SnapshotAsJson(app.m_playSceneJson);   // 退避ファイルは従来どおり JSON
+            f.write(playJson.data(), static_cast<std::streamsize>(playJson.size()));
             if (!f.good()) { if (err) *err = "退避用にシーンを書けません"; return {}; }
         }
         else if (!SceneSerializer::Save(*app.m_scene, staging, PathResolver::AssetsDir()))

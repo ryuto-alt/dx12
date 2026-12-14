@@ -297,7 +297,7 @@ bool Execute(EditorContext& ctx, const Env& env, std::string_view id)
         ctx.clipboard.clear();
         for (auto e : SceneSerializer::TopmostRoots(*env.scene, ctx.selectedEntities))
         {
-            std::string snap = SceneSerializer::SerializeSubtree(*env.scene, e, env.assetsDir);
+            std::string snap = SceneSerializer::SnapshotSubtree(*env.scene, e, env.assetsDir);
             if (!snap.empty()) ctx.clipboard.push_back(std::move(snap));
         }
         if (!ctx.clipboard.empty()) ctx.Notify(ui::ToastKind::Info, "コピーしました");

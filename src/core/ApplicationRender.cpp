@@ -4308,7 +4308,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
             if (!reg.valid(e) || !reg.all_of<PrefabLink>(e)) continue;
 
             // Undo 用に「戻す前の姿」と外部親を捕まえてから作り直す
-            const std::string before = SceneSerializer::SerializeSubtree(*m_scene, e, assets);
+            const std::string before = SceneSerializer::SnapshotSubtree(*m_scene, e, assets);
             const entt::entity extParent =
                 reg.all_of<Transform>(e) ? reg.get<Transform>(e).parent : entt::null;
 
@@ -4488,7 +4488,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
             for (auto e : subtree)
             {
                 DeletedEntityRecord rec;
-                rec.snapshot = SceneSerializer::SerializeEntity(*m_scene, e, PathResolver::AssetsDir());
+                rec.snapshot = SceneSerializer::SnapshotEntity(*m_scene, e, PathResolver::AssetsDir());
                 if (reg.all_of<Transform>(e))
                 {
                     auto parent = reg.get<Transform>(e).parent;
@@ -9474,7 +9474,7 @@ void Application::RenderImGuiFrame(RenderFrameContext& frame)
                 for (auto e : subtree)
                 {
                     DeletedEntityRecord rec;
-                    rec.snapshot = SceneSerializer::SerializeEntity(
+                    rec.snapshot = SceneSerializer::SnapshotEntity(
                         *m_scene, e, PathResolver::AssetsDir());
                     if (reg.all_of<Transform>(e))
                     {

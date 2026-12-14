@@ -42,6 +42,8 @@ public:
     static std::string SnapshotEntity(const Scene& scene, entt::entity e, const std::string& assetsDir);
     static std::string SnapshotSubtree(const Scene& scene, entt::entity root, const std::string& assetsDir);
     static bool IsBinarySnapshot(const std::string& s);
+    // スナップショットを JSON のシーン文字列へ戻す（退避ファイルなど「人が読む / 従来形式で書く」用）。JSON ならそのまま返す。
+    static std::string SnapshotAsJson(const std::string& s);
 
     // 復元のオプション（W05-11）。preserveEntityIds=true なら "_eid" を持つエンティティを同じ id（版つき）で作り直す
     // （Undo の履歴が entt の id を握っているため）。作れなかったものがあれば idsPreserved=false（出力）。

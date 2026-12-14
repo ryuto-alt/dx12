@@ -19,6 +19,10 @@
 #include <entt/entt.hpp>
 #include <nlohmann/json.hpp>
 
+#include "scene/MissingModel.h"
+
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -207,6 +211,121 @@ static void DumpScene(Scene& s, const fs::path& out, const std::string& stem, co
     WriteAll(out / (stem + ".v1b.json"), SceneSerializer::SaveToString(s, assets));
 }
 
+// ---- 検証（Archive 化・内部バイナリ化後も JSON 経路と同じ結果になるか）----
+static int g_checks = 0, g_failures = 0;
+#define VCHECK(cond, what)                                                          \
+    do {                                                                            \
+        ++g_checks;                                                                 \
+        if (!(cond)) { std::printf("FAIL [%s] %s (%s:%d)\n", what, #cond, __FILE__, __LINE__); ++g_failures; } \
+    } while (0)
+
+using Clock = std::chrono::steady_clock;
+static double MsSince(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
+
+static void Verify(Scene& s, const std::string& name, const std::string& assets)
+{
+    AssignDeterministicGuids(s);
+    const std::string jsonSnap = SceneSerializer::SaveToString(s, assets, true);
+    const std::string bin = SceneSerializer::SnapshotScene(s, assets, true);
+    VCHECK(SceneSerializer::IsBinarySnapshot(bin), name.c_str());
+    // (a) バイナリ → JSON に戻すと、JSON 経路の保存と同じ
+    VCHECK(nlohmann::json::parse(SceneSerializer::SnapshotAsJson(bin)) == nlohmann::json::parse(jsonSnap), name.c_str());
+    // (b) 両方から復元（id を保つ）して、再保存が一致・往復で不変・id が一致
+    Scene a, b;
+    SceneSerializer::SceneLoadOptions oa; oa.preserveEntityIds = true;
+    SceneSerializer::SceneLoadOptions ob; ob.preserveEntityIds = true;
+    VCHECK(SceneSerializer::LoadFromString(a, jsonSnap, assets, &oa), name.c_str());
+    VCHECK(SceneSerializer::LoadFromString(b, bin, assets, &ob), name.c_str());
+    VCHECK(oa.idsPreserved && ob.idsPreserved, name.c_str());
+    const std::string ra = SceneSerializer::SaveToString(a, assets, true);
+    const std::string rb = SceneSerializer::SaveToString(b, assets, true);
+    VCHECK(ra == rb, name.c_str());
+    // 往復で不変（合成シーンは「モデル無しの MeshRenderer」を含み、読み直すと MissingModel へ変わるので対象外）
+    if (name != "synthetic") VCHECK(rb == jsonSnap, name.c_str());
+    {
+        auto& rg = s.GetRegistry();
+        auto& rb2 = b.GetRegistry();
+        bool idsOk = true;
+        for (auto [e, nt] : rg.view<NameTag>().each()) { (void)nt; if (!rb2.valid(e) || !rb2.all_of<NameTag>(e)) idsOk = false; }
+        VCHECK(idsOk, name.c_str());
+        // MissingModel（読めなかったモデルの描画キー）も残る
+        size_t mmA = 0, mmB = 0;
+        for (auto [e, m] : a.GetRegistry().view<MissingModel>().each()) { (void)e; (void)m; ++mmA; }
+        for (auto [e, m] : rb2.view<MissingModel>().each()) { (void)e; (void)m; ++mmB; }
+        VCHECK(mmA == mmB, name.c_str());
+    }
+    // (c) エンティティ単位（Undo の削除/復元）
+    {
+        auto& rg = s.GetRegistry();
+        int n = 0;
+        for (auto [e, nt] : rg.view<NameTag>().each())
+        {
+            (void)nt;
+            if (++n > 200) break;
+            Scene x, y;
+            const entt::entity ex = SceneSerializer::InstantiateEntity(x, SceneSerializer::SerializeEntity(s, e, assets), assets, true);
+            const entt::entity ey = SceneSerializer::InstantiateEntity(y, SceneSerializer::SnapshotEntity(s, e, assets), assets, true);
+            VCHECK((ex == entt::null) == (ey == entt::null), name.c_str());
+            if (ex != entt::null && ey != entt::null)
+                VCHECK(SceneSerializer::SerializeEntity(x, ex, assets) == SceneSerializer::SerializeEntity(y, ey, assets), name.c_str());
+        }
+    }
+    // (d) サブツリー（コピペ・複製・プレハブ）
+    {
+        auto& rg = s.GetRegistry();
+        int n = 0;
+        for (auto [e, tf] : rg.view<Transform>().each())
+        {
+            if (tf.parent != entt::null) continue;
+            if (++n > 20) break;
+            Scene x, y;
+            SceneSerializer::InstantiateSubtree(x, SceneSerializer::SerializeSubtree(s, e, assets), assets, nullptr, true);
+            SceneSerializer::InstantiateSubtree(y, SceneSerializer::SnapshotSubtree(s, e, assets), assets, nullptr, true);
+            VCHECK(SceneSerializer::SaveToString(x, assets, true) == SceneSerializer::SaveToString(y, assets, true), name.c_str());
+        }
+    }
+}
+
+// 時間の計測（JSON 経路 = 従来の文字列スナップショット、バイナリ経路 = 内部スナップショット）
+static void Timing(Scene& s, const std::string& name, const std::string& assets)
+{
+    const int N = 5;
+    double jSave = 1e9, bSave = 1e9, jLoad = 1e9, bLoad = 1e9;
+    std::string js, bs;
+    for (int i = 0; i < N; ++i)
+    {
+        auto t = Clock::now(); js = SceneSerializer::SaveToString(s, assets, true); jSave = (std::min)(jSave, MsSince(t));
+        t = Clock::now(); bs = SceneSerializer::SnapshotScene(s, assets, true); bSave = (std::min)(bSave, MsSince(t));
+    }
+    for (int i = 0; i < N; ++i)
+    {
+        Scene a, b;
+        SceneSerializer::SceneLoadOptions oa; oa.preserveEntityIds = true;
+        SceneSerializer::SceneLoadOptions ob; ob.preserveEntityIds = true;
+        auto t = Clock::now(); SceneSerializer::LoadFromString(a, js, assets, &oa); jLoad = (std::min)(jLoad, MsSince(t));
+        t = Clock::now(); SceneSerializer::LoadFromString(b, bs, assets, &ob); bLoad = (std::min)(bLoad, MsSince(t));
+    }
+    // Undo の 1 手相当（1 エンティティの削除スナップショット + 復元）。先頭 100 体の平均
+    auto& rg = s.GetRegistry();
+    std::vector<entt::entity> es;
+    for (auto [e, nt] : rg.view<NameTag>().each()) { (void)nt; if (es.size() < 100) es.push_back(e); }
+    double jU = 1e9, bU = 1e9, jUs = 1e9, bUs = 1e9;
+    for (int i = 0; i < N; ++i)
+    {
+        std::vector<std::string> sj, sb;
+        auto t = Clock::now(); for (auto e : es) sj.push_back(SceneSerializer::SerializeEntity(s, e, assets)); jUs = (std::min)(jUs, MsSince(t));
+        t = Clock::now(); for (auto e : es) sb.push_back(SceneSerializer::SnapshotEntity(s, e, assets)); bUs = (std::min)(bUs, MsSince(t));
+        Scene x, y;
+        t = Clock::now(); for (auto& m : sj) SceneSerializer::InstantiateEntity(x, m, assets, true); jU = (std::min)(jU, MsSince(t));
+        t = Clock::now(); for (auto& m : sb) SceneSerializer::InstantiateEntity(y, m, assets, true); bU = (std::min)(bU, MsSince(t));
+    }
+    const double per = es.empty() ? 1.0 : static_cast<double>(es.size());
+    std::printf("TIMING %s entities=%zu | scene save json %.2f ms (%zu B) / binary %.2f ms (%zu B) | scene restore json %.2f ms / binary %.2f ms"
+                " | undo(1 entity) snapshot json %.3f / binary %.3f ms, restore json %.3f / binary %.3f ms\n",
+                name.c_str(), rg.view<NameTag>().size(), jSave, js.size(), bSave, bs.size(), jLoad, bLoad,
+                jUs / per, bUs / per, jU / per, bU / per);
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2) { std::printf("usage: SceneResaveTool <outDir> [files...]\n"); return 2; }
@@ -240,6 +359,8 @@ int main(int argc, char** argv)
         fs::remove(tmp);
         if (!ok) continue;
         DumpScene(scene, out, stem, assets);
+        Verify(scene, in.filename().string(), assets);
+        if (in.filename().string().find("v7_proto") != std::string::npos) Timing(scene, in.filename().string(), assets);
     }
     // 合成シーン
     {
@@ -247,6 +368,7 @@ int main(int argc, char** argv)
         Scene scene;
         BuildSynthetic(scene);
         DumpScene(scene, out, "synthetic", "");
+        Verify(scene, "synthetic", "");
         auto& reg = scene.GetRegistry();
         int n = 0;
         for (auto [e, nt] : reg.view<NameTag>().each())
@@ -263,5 +385,6 @@ int main(int argc, char** argv)
         SceneSerializer::LoadFromString(back, snap, "");
         WriteAll(out / "synthetic_roundtrip.v1.json", SceneSerializer::SaveToString(back, ""));
     }
-    return 0;
+    std::printf("VERIFY checks=%d failures=%d\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
 }

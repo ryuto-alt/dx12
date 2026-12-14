@@ -3479,7 +3479,7 @@ bool Application::WriteAutosave()
     const std::string sceneNewPath = autosave::ScenePath(dir) + ".new";
     if (playing)
     {
-        if (!atomicfile::WriteFile(atomicfile::PathFromUtf8(sceneNewPath), m_playSceneJson).ok)
+        if (!atomicfile::WriteFile(atomicfile::PathFromUtf8(sceneNewPath), SceneSerializer::SnapshotAsJson(m_playSceneJson)).ok)
         {
             Logger::Warn("オートセーブ（Play 開始時の状態）を一時ファイルへ書けませんでした: {}", sceneNewPath);
             fs::remove(atomicfile::PathFromUtf8(sceneNewPath), ec);

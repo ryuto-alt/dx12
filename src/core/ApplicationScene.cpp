@@ -1654,7 +1654,7 @@ void Application::EnterPlayMode()
     // Lua が触る前のエディタ状態を Stop 時の完全復元用に保存
     // W05-11: Stop で Undo 履歴を残すため、各エンティティの entt id（"_eid"）・選択の GUID・Undo の位置を控える。
     //   ★SaveToString が GUID を未付与のエンティティへ振るので、選択の GUID はその後に読む。
-    m_playSceneJson = SceneSerializer::SaveToString(*m_scene, PathResolver::AssetsDir(), /*writeEntityIds=*/true);
+    m_playSceneJson = SceneSerializer::SnapshotScene(*m_scene, PathResolver::AssetsDir(), /*writeEntityIds=*/true);   // §6.4: 型付きバイナリ（中身は SnapshotAsJson で JSON に戻せる）
     m_editorCtx->playUndoSeq   = m_editorCtx->undoSystem.PushSeq();
     m_editorCtx->playHumanSeq  = m_editorCtx->undoSystem.LastHumanEditSeq();
     m_editorCtx->playSelectionGuids.clear();

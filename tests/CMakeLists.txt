@@ -3758,4 +3758,22 @@ if(TARGET Scene)
         target_compile_options(SceneResaveTool PRIVATE ${DX12_COMPILE_OPTIONS})
         target_compile_definitions(SceneResaveTool PRIVATE ${DX12_COMPILE_DEFS})
     endif()
+    # リポジトリ内のテストシーン全部と合成シーンについて、JSON 経路とバイナリ経路（内部スナップショット）の
+    # 復元結果・Play/Stop の id 保存・Undo 相当・コピペ相当が一致することを確かめる（失敗があれば終了コード 1）。
+    file(GLOB_RECURSE SCENE_SNAPSHOT_SCENES "${CMAKE_CURRENT_SOURCE_DIR}/golden/*/scenes/*.json"
+                                             "${CMAKE_CURRENT_SOURCE_DIR}/golden/scenes/*.json")
+    add_test(NAME SceneSnapshotVerify
+             COMMAND SceneResaveTool ${CMAKE_CURRENT_BINARY_DIR}/scene_snapshot_verify_out ${SCENE_SNAPSHOT_SCENES})
+endif()
+
+# Archive（JsonArchive / BinaryArchive）とスナップショットの単体テスト。GPU 不要。
+if(TARGET Scene)
+    add_executable(ArchiveTests archive_test.cpp)
+    target_link_libraries(ArchiveTests PRIVATE Scene)
+    target_include_directories(ArchiveTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(ArchiveTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(ArchiveTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME ArchiveTests COMMAND ArchiveTests)
 endif()

@@ -237,7 +237,7 @@ std::string McpUndoTracker::Fingerprint(entt::entity e)
     auto& reg = Registry();
     if (!reg.valid(e)) return {};
     std::string fp;
-    try { fp = SceneSerializer::SerializeEntity(*m_scene, e, m_assetsDir); }
+    try { fp = SceneSerializer::SnapshotEntity(*m_scene, e, m_assetsDir); }   // §6.4: 型付きバイナリで比べる
     catch (const std::exception&) { fp.clear(); }
     // 直列化できない（名前が不正 UTF-8 / NameTag か Transform が無い）ときは「変わった」側に倒す。
     // 取りこぼして Undo できない方が、空の Undo が 1 つ積まれるより害が大きい。
