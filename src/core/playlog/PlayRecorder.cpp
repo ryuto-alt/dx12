@@ -272,7 +272,10 @@ struct PlayRecorder::Impl
     double      mainUsTotal = 0;
     uint64_t    updateCalls = 0;
 
-    double Now() const { return std::chrono::duration<double>(Clock::now() - t0).count(); }
+    PauseTracker pause;   // 停止（Lua デバッガ / F1）の勘定。メインスレッド専用
+    double Wall() const { return std::chrono::duration<double>(Clock::now() - t0).count(); }
+    // プレイ時間（止まっていた時間は含めない）
+    double Now() const { return pause.PlayTime(Wall()); }
 
     // ---- キュー ----
     void Enqueue(Job&& j)
@@ -343,25 +346,28 @@ struct PlayRecorder::Impl
     }
 
     // スクショの依頼（間引き付き）。bookmark は必ず通す。
-    void RequestShot(const std::string& kind, bool force)
+    // 戻り値 = 依頼したスクショのセッション相対パス（依頼しなかったら空）
+    std::string RequestShot(const std::string& kind, bool force)
     {
-        if (!info.settings.shots) return;
+        if (!info.settings.shots) return {};
         const double t = Now();
         if (!force)
         {
-            if (t - lastAutoShotT < 5.0) return;
-            if (!shotRate.Allow(t)) return;
+            if (t - lastAutoShotT < 5.0) return {};
+            if (!shotRate.Allow(t)) return {};
             lastAutoShotT = t;
         }
-        if (shotReqs.size() >= 4) return;
+        if (shotReqs.size() >= 4) return {};
         ShotRequest r;
         r.t = t; r.kind = kind;
         char nm[64];
         std::snprintf(nm, sizeof(nm), "%06.1f_%s.jpg", t, kind.c_str());
         r.relPath = std::string("shots/") + nm;
         r.absPath = dir / "shots" / nm;
+        std::string rel = r.relPath;
         shotReqs.push_back(std::move(r));
         if (shotPendingFlag) shotPendingFlag->store(true, std::memory_order_relaxed);
+        return rel;
     }
 
     void HandleLuaError(const LuaErrorLog& le, const std::string& stackFromLog)
@@ -629,6 +635,7 @@ bool PlayRecorder::Begin(const BeginInfo& info)
     im.sessionId = id;
     im.probe = std::move(keepProbe);
     im.t0 = Clock::now();
+    im.pause.Reset();
     im.frame = 0;
     im.nErrors = im.nWarnings = im.nHitches = im.nBookmarks = im.nAnomalies = 0;
     im.bookmarkSeq = 0;
@@ -829,6 +836,8 @@ void PlayRecorder::OnFrameEnd(double frameMs, const std::function<void(json&)>& 
     if (!m_active.load(std::memory_order_relaxed) || frameMs <= 0.0) return;
     const auto tA = Clock::now();
     Impl& im = *m_impl;
+    // 止まっている間と再開直後の 1 フレームは、ヒッチ判定・中央値・平均から外す（停止ぶんが長いフレームに見えるため）
+    if (im.pause.ConsumeFrameSkip()) return;
     im.accFrameMs += frameMs; ++im.accFrames;
     im.maxFrameMs = (std::max)(im.maxFrameMs, frameMs);
     const double med = im.median.Median();
@@ -876,6 +885,25 @@ void PlayRecorder::Note(const std::string& kind, const std::string& msg, const j
     AddEvent(kind, "info", msg, data);
 }
 
+void PlayRecorder::NotePause(const std::string& reason)
+{
+    if (!m_active.load(std::memory_order_relaxed)) return;
+    Impl& im = *m_impl;
+    // 先に書く（t は止まる直前のプレイ時間）。数えるのは書いた後
+    im.Emit("pause", "info", reason == "lua_break" ? "Lua デバッガで停止" : "一時停止", {{"reason", reason}}, {}, false);
+    im.pause.Begin(im.Wall());
+}
+
+void PlayRecorder::NoteResume(const std::string& reason)
+{
+    if (!m_active.load(std::memory_order_relaxed)) return;
+    Impl& im = *m_impl;
+    if (!im.pause.Paused()) return;   // 対になっていない再開は書かない
+    const double stopped = im.pause.End(im.Wall());
+    im.Emit("resume", "info", reason == "lua_break" ? "Lua デバッガから再開" : "再開",
+            {{"reason", reason}, {"stoppedMs", Round2(stopped * 1000.0)}}, {}, false);
+}
+
 std::string PlayRecorder::AddBookmark(const std::string& note, const std::string& by)
 {
     if (!m_active.load(std::memory_order_relaxed)) return {};
@@ -889,9 +917,9 @@ std::string PlayRecorder::AddBookmark(const std::string& note, const std::string
     json d = {{"id", id}, {"note", note}, {"snapshot", snapRel}, {"by", by}};
     if (im.info.settings.shots)
     {
-        im.RequestShot("bookmark", true);
-        if (!im.shotReqs.empty()) d["shot"] = im.shotReqs.back().relPath;
-        m_shotPending.store(true);
+        // 依頼した名前でそのまま保存される（SubmitShot は req.absPath へ書く）。依頼が通らなかったとき（キュー満杯）は d.shot を付けない
+        const std::string planned = im.RequestShot("bookmark", true);
+        if (!planned.empty()) { d["shot"] = planned; m_shotPending.store(true); }
     }
     im.Emit("bookmark", "info", note.empty() ? "しおり" : "しおり: " + note, d, {}, true);
     im.FlushMeta(false, nullptr);

@@ -250,6 +250,51 @@ inline bool IsHitch(double frameMs, double medianMs)
     return frameMs > (std::max)(2.0 * medianMs, 33.0);
 }
 
+// ---- 停止の勘定（Lua デバッガの停止 / F1 一時停止）----
+// 止まっていた時間は「プレイ時間」から引く（t は止まっている間進まない）。止まっている間と、再開後の最初の 1 フレームは
+// ヒッチ判定から外す（再開直後のフレームは停止ぶん長く見えるため）。入れ子（F1 中にデバッガで止まる等）は深さで数える。
+class PauseTracker
+{
+public:
+    // 戻り値 = 最初の停止（深さ 0→1）なら true
+    bool Begin(double wallNow)
+    {
+        if (m_depth++ > 0) return false;
+        m_since = wallNow;
+        return true;
+    }
+    // 戻り値 = 停止していた秒（最後の再開でだけ非 0。入れ子の途中や未停止は 0）
+    double End(double wallNow)
+    {
+        if (m_depth <= 0) return 0.0;
+        if (--m_depth > 0) return 0.0;
+        const double dur = (std::max)(0.0, wallNow - m_since);
+        m_total += dur;
+        m_skipFrames = 1;
+        return dur;
+    }
+    bool Paused() const { return m_depth > 0; }
+    // 壁時計 → プレイ時間（止まっている間は止まった時点で固定）
+    double PlayTime(double wallNow) const
+    {
+        const double stopped = m_total + (m_depth > 0 ? (std::max)(0.0, wallNow - m_since) : 0.0);
+        return wallNow - stopped;
+    }
+    double TotalStopped() const { return m_total; }
+    // フレームの終わりごとに 1 回。true ならそのフレームはヒッチ判定・中央値・平均から外す
+    bool ConsumeFrameSkip()
+    {
+        if (m_depth > 0) return true;
+        if (m_skipFrames > 0) { --m_skipFrames; return true; }
+        return false;
+    }
+    void Reset() { *this = PauseTracker(); }
+private:
+    int    m_depth = 0;
+    double m_since = 0, m_total = 0;
+    int    m_skipFrames = 0;
+};
+
 // ---- ndjson 1 行 ----
 inline double Round2(double v) { return std::round(v * 100.0) / 100.0; }
 

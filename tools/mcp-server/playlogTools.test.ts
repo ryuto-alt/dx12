@@ -168,6 +168,26 @@ console.log("[6] エンジンが動いているとき: 削除は playlog_set_sta
   engineBase.dir = root;
 }
 
+console.log("[7] しおりの画像: d.shot を最優先・無ければ 3 秒以内の最も近い bookmark 画像");
+{
+  const id = "20261220-100000-shot";
+  const bm = (t: number, n: string, shot?: string) => ({ t, f: t * 60, k: "bookmark", sev: "info", msg: n, d: { id: n, note: n, by: "human", ...(shot ? { shot } : {}) } });
+  const evs = [bm(10, "b1", "shots/000010.8_bookmark.jpg"), bm(30, "b2", "shots/000099.0_bookmark.jpg"), bm(60, "b3")];
+  const shotDir = writeSession(root, id, sessionMeta(id, { counts: { errors: 0, warnings: 0, hitches: 0, bookmarks: 3, anomalies: 0 } }), evs, [],
+    ["000009.9_bookmark.jpg", "000010.8_bookmark.jpg", "000031.0_bookmark.jpg", "000045.0_bookmark.jpg"]);
+  const dg = await callTool("dx12_playlog_digest", { sessionId: id, judge: false, snapshots: false });
+  const bms: any[] = (dg.result ?? dg).bookmarks ?? [];
+  const byId = (n: string) => bms.find((b) => b.id === n);
+  const norm = (p?: string) => (p ?? "").replace(/\\/g, "/");
+  check("d.shot がある b1 は、より近い別の画像ではなく d.shot のファイルを返す", norm(byId("b1")?.shot).endsWith("/shots/000010.8_bookmark.jpg"), bms);
+  check("d.shot のファイルが無い b2 は 3 秒以内の最も近い bookmark 画像へフォールバック", norm(byId("b2")?.shot).endsWith("/shots/000031.0_bookmark.jpg"), bms);
+  check("d.shot が無く 3 秒以内にも画像が無い b3 はパスを出さない", byId("b3") && byId("b3").shot === undefined, bms);
+  const sh = await full.rpc("tools/call", { name: "dx12_call", arguments: { name: "dx12_playlog_shot", args: { sessionId: id, bookmark: "b1" } } });
+  const img = sh.result.content.find((c: any) => c.type === "image");
+  check("dx12_playlog_shot の bookmark も d.shot を使う", Buffer.from(img?.data ?? "", "base64").toString() === "JPEGDATA-000010.8_bookmark.jpg", sh.result.content.map((c: any) => c.type));
+  void shotDir;
+}
+
 for (const c of clients) { try { c.proc.stdin!.end(); } catch { /* 無視 */ } }
 await sleep(300);
 for (const c of clients) { try { c.close(); } catch { /* 無視 */ } }

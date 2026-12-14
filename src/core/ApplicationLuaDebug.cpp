@@ -13,6 +13,7 @@
 #include "core/ApplicationInternal.h"
 #include "core/mcp/McpManifestBuild.h"
 #include "editor/EditorContext.h"
+#include "core/playlog/PlayRecorder.h"
 #include "input/InputSystem.h"
 #include "scripting/debugger/LuaDebugger.h"
 #include "scripting/debugger/LuaDebuggerStore.h"
@@ -92,6 +93,7 @@ struct AppAccess::LuaDbgHost final : luadbg::IHost
             savedCapture = a.m_inputSystem->IsMouseCaptured();
             if (savedCapture) a.m_inputSystem->SetMouseCapture(false);   // 止まっている間は UI を触れるように
         }
+        playlog::Recorder().NotePause("lua_break");   // プレイ記録: 停止ぶんの時間をヒッチ判定から外す
         Logger::Info("Lua デバッガ: 停止");
     }
 
@@ -172,6 +174,7 @@ struct AppAccess::LuaDbgHost final : luadbg::IHost
         savedCapture = false;
         // 長い停止の後の最初のフレームで dt が跳ばないよう、時計を 1 度進めて捨てる（GameClock は dt を 0.1 秒に丸めるので念のため）
         a.m_gameClock.Tick();
+        playlog::Recorder().NoteResume("lua_break");
         Logger::Info("Lua デバッガ: 再開{}", aborted ? "（中断）" : "");
     }
 };

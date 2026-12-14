@@ -131,6 +131,10 @@ public:
                   const nlohmann::json& d, const std::string& sig = {});
     // D5 用: pause / resume / step / timescale など。例 Note("timescale", "0.5 倍", {{"scale", 0.5}})
     void Note(const std::string& kind, const std::string& msg, const nlohmann::json& data);
+    // 停止の記録（Lua デバッガの停止 = "lua_break" / F1 の一時停止 = "f1"）。k:"pause" / k:"resume"（d.reason）を書き、
+    // 止まっていた時間はプレイ時間（t）とヒッチ判定から外す。再開は対になる停止があるときだけ書く。
+    void NotePause(const std::string& reason);
+    void NoteResume(const std::string& reason);
     // しおり。note 空でもよい。by = "human" | "ai"。戻り値 = しおり ID（"b1"）。記録中でなければ空。
     // スクショは次の描画で撮られる（PollShotRequest / SubmitShot）。スナップショットは今すぐ書く。
     std::string AddBookmark(const std::string& note, const std::string& by);

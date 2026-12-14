@@ -276,6 +276,112 @@ void TestRecorderFiles()
 
     saferm::RemoveAll(base, base.parent_path());
 }
+size_t CountKind(const std::string& ndjson, const std::string& kind)
+{
+    size_t n = 0;
+    std::istringstream is(ndjson);
+    for (std::string l; std::getline(is, l);)
+    {
+        const json j = json::parse(l, nullptr, false);
+        if (j.is_object() && j.value("k", std::string()) == kind) ++n;
+    }
+    return n;
+}
+
+void TestPauseTracker()
+{
+    std::printf("[9] 停止の勘定（PauseTracker）\n");
+    PauseTracker p;
+    Check(!p.Paused() && !p.ConsumeFrameSkip() && std::fabs(p.PlayTime(5.0) - 5.0) < 1e-9, "初期は止まっていない");
+    Check(p.Begin(10.0) && p.Paused(), "停止の開始");
+    Check(std::fabs(p.PlayTime(14.0) - 10.0) < 1e-9, "止まっている間はプレイ時間が進まない");
+    Check(p.ConsumeFrameSkip(), "止まっている間のフレームは判定から外す");
+    Check(!p.Begin(11.0), "入れ子の停止は 2 つ目を数えるだけ");
+    Check(p.End(12.0) == 0.0 && p.Paused(), "入れ子の再開では止まったまま");
+    const double dur = p.End(16.0);
+    Check(std::fabs(dur - 6.0) < 1e-9 && !p.Paused(), "最後の再開で停止時間を返す");
+    Check(std::fabs(p.PlayTime(20.0) - 14.0) < 1e-9, "再開後のプレイ時間 = 壁時計 - 停止ぶん");
+    Check(p.ConsumeFrameSkip() && !p.ConsumeFrameSkip(), "再開後の最初の 1 フレームだけ判定から外す");
+    Check(p.End(30.0) == 0.0, "対のない再開は何もしない");
+}
+
+void TestPauseAndBookmarkShot()
+{
+    std::printf("[10] 停止中のヒッチ除外 / しおりのスクショのパス\n");
+    Logger::Init();
+    const fs::path base = fs::temp_directory_path() / "dx12_playlog_test2";
+    std::error_code ec;
+    if (fs::exists(base, ec)) saferm::RemoveAll(base, base.parent_path());
+    PlayRecorder rec;
+    BeginInfo bi;
+    bi.baseDir = base / ".uno" / "playlogs";
+    bi.project = "T"; bi.engineVersion = "0"; bi.mode = "editor"; bi.scene = "scenes/main.json";
+    Check(rec.Begin(bi), "Begin");
+    for (int i = 0; i < 60; ++i) rec.OnFrameEnd(16.6, nullptr);
+
+    // デバッガの停止 → 再開の直後の長いフレームはヒッチにしない。その次の本当に長いフレームはヒッチ
+    rec.NotePause("lua_break");
+    rec.OnFrameEnd(8.0, nullptr);           // 止まっている間のフレーム
+    rec.NoteResume("lua_break");
+    rec.OnFrameEnd(4000.0, nullptr);        // 再開直後（停止ぶん）
+    rec.NoteResume("lua_break");            // 対のない再開は書かない
+    rec.OnFrameEnd(200.0, nullptr);         // 本物のヒッチ
+
+    // しおり: d.shot は依頼した名前。そのまま保存される
+    const std::string id = rec.AddBookmark("x", "human");
+    Check(id == "b1", "しおり ID");
+    ShotRequest req;   // b1 の依頼（先に ヒッチの依頼が積まれているので kind で選ぶ）
+    {
+        ShotRequest r;
+        while (rec.PollShotRequest(r))
+        {
+            if (r.kind == "bookmark") req = r;
+            std::vector<uint8_t> px(8 * 8 * 4, 128);
+            rec.SubmitShot(r, std::move(px), 8, 8);
+        }
+    }
+    Check(req.kind == "bookmark" && !req.relPath.empty(), "しおりのスクショの依頼が出る");
+    // 4 件まで依頼が溜まる。溜まりきったあとのしおりは d.shot を持たない（古い依頼のパスを入れない）
+    for (int i = 0; i < 6; ++i) rec.AddBookmark("y", "ai");
+    rec.End("stop");
+
+    fs::path sdir;
+    for (fs::directory_iterator it(bi.baseDir, ec), end; !ec && it != end; it.increment(ec))
+        if (it->is_directory(ec)) sdir = it->path();
+    const std::string ev = ReadAll(sdir / "events.ndjson");
+    Check(CountKind(ev, "pause") == 1 && CountKind(ev, "resume") == 1, "pause / resume が 1 組だけ書かれる");
+    bool pauseReason = false, resumeReason = false;
+    {
+        std::istringstream is(ev);
+        for (std::string l; std::getline(is, l);)
+        {
+            const json j = json::parse(l, nullptr, false);
+            if (!j.is_object()) continue;
+            if (j["k"] == "pause" && j["d"]["reason"] == "lua_break") pauseReason = true;
+            if (j["k"] == "resume" && j["d"]["reason"] == "lua_break" && j["d"].contains("stoppedMs")) resumeReason = true;
+        }
+    }
+    Check(pauseReason && resumeReason, "d.reason = lua_break");
+    Check(CountKind(ev, "hitch") == 1, "再開直後の長いフレームはヒッチにならず、その次の本物だけがヒッチ");
+
+    // b1 の d.shot = 依頼の名前 = 保存されたファイル
+    std::string shotRel;
+    int withShot = 0, bookmarks = 0;
+    {
+        std::istringstream is(ev);
+        for (std::string l; std::getline(is, l);)
+        {
+            const json j = json::parse(l, nullptr, false);
+            if (!j.is_object() || j["k"] != "bookmark") continue;
+            ++bookmarks;
+            if (j["d"].contains("shot")) { ++withShot; if (j["d"]["id"] == "b1") shotRel = j["d"]["shot"].get<std::string>(); }
+        }
+    }
+    Check(shotRel == req.relPath && !shotRel.empty(), "bookmark の d.shot は依頼したパス");
+    Check(fs::exists(sdir / shotRel), "d.shot のファイルが実際に保存される");
+    Check(bookmarks == 7 && withShot == 5, "依頼が通らなかったしおりには d.shot を付けない（b1 + 溜まった 4 件だけ）");
+    saferm::RemoveAll(base, base.parent_path());
+}
 } // namespace
 
 int main()
@@ -288,6 +394,8 @@ int main()
     TestRetention();
     TestLedger();
     TestRecorderFiles();
+    TestPauseTracker();
+    TestPauseAndBookmarkShot();
     std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

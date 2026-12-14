@@ -6,6 +6,7 @@
 #include "core/ApplicationInternal.h"
 #include "renderer/FrameConstants.h"
 #include "core/TimeControlLogic.h"   // D5: 時間倍率・コマ送り
+#include "core/playlog/PlayRecorder.h"
 #include "core/PlayDebugNote.h"      // D5: プレイ記録（D1）へ時間倍率・コマ送りを出す口
 #include "core/SplashGame.h"     // 配布ゲームの起動画面の計測（W2-GR1）
 #include "core/GameSplashGate.h" // 配布ゲームの起動スプラッシュ（遅いときだけ出す）
@@ -2821,6 +2822,9 @@ void Application::Update()
         else if (m_inputSystem && m_pausedMouseCapture)
             m_inputSystem->SetMouseCapture(true);
         m_prevPaused = pausedRaw;
+        // プレイ記録: F1 の一時停止 / 再開（停止ぶんの時間はヒッチ判定から外れる）
+        if (pausedRaw) playlog::Recorder().NotePause("f1");
+        else           playlog::Recorder().NoteResume("f1");
     }
 
     // ===== エディタのコマンド（ショートカット / メニュー / パレット）が立てた要求の消化 =====
