@@ -757,6 +757,12 @@ OFF のときは TAA を一時的に ON にして撮る（`warnings` に出る�
 | `dx12_perf_stats` | `{window?:int=60(..240)}` | `fps` / `frameMs{avg,min,max,p95}` / `cpu{workMs,fenceWaitMs,presentMs}` / `gpuPassMs{total,shadows,depthPrepass,prepassSsao,clusterCull,raytracing,rtScreen,rtReflection,ddgi,screenSpaceGi,volFog,hiZ,mainScene,particles,postFx,ui,vgCull}` / `drawCalls` / `culled` / `triangles` / `occlusion{...}` / `analysis{verdict:"gpu-bound"\|"cpu-bound"\|"fps-limit-capped"…, notes}` / **`luaTop[{script,callback,avgMs,maxMs,calls,frameMs}]`**（Lua の処理時間の上位 10 件。スクリプト = コンポーネントの scriptPath、callback = OnUpdate / OnStart / event / timer …。常時集計・Play 開始で取り直し）/ `luaTotalMs`（Lua の 1 フレームの合計 ms）※**FPS が出ないときはまずこれで犯人を特定する。Lua が重いなら `luaTop` が「どのスクリプトの何」かを名指しする** |
 | `dx12_benchmark` | `{...}` | 規模の梯子を測るベンチハーネス（同一シーンを条件を変えて回し、どこで折れるかを出す）|
 
+**Lua デバッガ（`dx12_lua_debug`。エンジンの method `lua_debug`。ロングテール＝`dx12_tool_search` で見つけて `dx12_call` で呼ぶ）**:
+`{op?:"status"|"set_breakpoint"|"remove_breakpoint"|"clear_breakpoints"|"breakpoints"|"break_on_error"|"add_watch"|"remove_watch"|"watches"|"stack"|"locals"|"upvalues"|"children"|"evaluate"|"continue"|"step_over"|"step_in"|"step_out"|"pause"|"cancel_pause", file?, line?, condition?, hitCount?, enabled?, once?, expr?, frame?, root?, index?, path?}`
+→ op ごとの結果（`status` は `{stopped, stop{reason,file,line,message,serial}, breakpoints, watches, hookInstalled, canStop}`）。
+ブレークポイントを置いて Play し、止まったら `stack` / `locals` / `evaluate` で調べて `step_*` / `continue`。止まっている間もエディタと MCP の読み取りは動く（ゲームの時間・物理・Lua は進まない）。
+設計と制限は [`docs/LUA_DEBUGGER.md`](LUA_DEBUGGER.md)。
+
 **入力テストの型**:
 
 ```

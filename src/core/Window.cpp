@@ -739,6 +739,20 @@ LRESULT CALLBACK Window::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 vinput::RequestEscape();
                 return 0;
             }
+            // F10（Lua デバッガのステップオーバー）。素通しすると OS のメニューモードに入って入力を奪われるので、キーとして扱う。
+            if (wParam == VK_F10 && !vblock)
+            {
+                if (window->m_inputSystem) window->m_inputSystem->OnKeyDown(static_cast<int>(wParam));
+                return 0;
+            }
+            break;
+
+        case WM_SYSKEYUP:
+            if (wParam == VK_F10 && !vblock)
+            {
+                if (window->m_inputSystem) window->m_inputSystem->OnKeyUp(static_cast<int>(wParam));
+                return 0;
+            }
             break;
 
         case WM_KEYUP:

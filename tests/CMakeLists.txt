@@ -3074,6 +3074,22 @@ if(TARGET Scripting)
     endif()
     add_test(NAME LuaProfileTests COMMAND LuaProfileTests)
     set_tests_properties(LuaProfileTests PROPERTIES TIMEOUT 120)
+
+    # Lua デバッガのコア（D4。ブレークポイント / ステップ / 評価 / エラーで停止 / 設定の保存。docs/LUA_DEBUGGER.md）
+    find_package(nlohmann_json CONFIG REQUIRED)
+    add_executable(LuaDebuggerTests lua_debugger_test.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/debugger/LuaDebugger.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/debugger/LuaDebuggerStore.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptBudget.cpp
+                   ${CMAKE_CURRENT_SOURCE_DIR}/../src/scripting/ScriptProfile.cpp)
+    target_include_directories(LuaDebuggerTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
+    target_link_libraries(LuaDebuggerTests PRIVATE ${LUA_LIBRARIES} nlohmann_json::nlohmann_json)
+    if(MSVC)
+        target_compile_options(LuaDebuggerTests PRIVATE ${DX12_COMPILE_OPTIONS} /bigobj)
+        target_compile_definitions(LuaDebuggerTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME LuaDebuggerTests COMMAND LuaDebuggerTests)
+    set_tests_properties(LuaDebuggerTests PROPERTIES TIMEOUT 120)
 endif()
 
 # ============================================================================

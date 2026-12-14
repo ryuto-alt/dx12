@@ -78,6 +78,8 @@ inline constexpr Desc kAll[] = {
     // ==== lane-C begin ====
     // ==== lane-C end ====
     // ==== lane-D begin ====
+    // D4 Lua デバッガ（docs/LUA_DEBUGGER.md）。ブレークポイントで止まると自動で開く。
+    {"luaDebugger",    "Lua デバッガ",             "Lua デバッガ###LuaDebugger", ICON_BUG,    "接続・診断",   &EditorContext::showLuaDebugger,       DockSlot::Floating, MenuHome::Tools, "lua debugger breakpoint step デバッガ ブレークポイント ステップ 停止 ウォッチ"},
     // ==== lane-D end ====
     {"sceneFlow",      "Scene Flow",               "Scene Flow",              ICON_T_SPLINE,  "プロジェクト", &EditorContext::showSceneFlow,         DockSlot::RightTab, MenuHome::View,  "シーン遷移"},
     {"project",        "Project",                  "Project",                 ICON_FOLDER,    "プロジェクト", &EditorContext::showProject,           DockSlot::RightTab, MenuHome::View,  "プロジェクト"},

@@ -207,6 +207,7 @@ std::string DisabledReason(const EditorContext& ctx, std::string_view id)
                            : "2D ビュー中はギズモを切り替えられない（view.toggle2D で 3D に戻す）";
     if (id == "play.step") return ctx.isPlaying ? "一時停止中ではない（play.pause で止める）" : "Play 中ではない（play.toggle で開始）";
     if (id == "play.stop" || id == "play.pause") return "Play 中ではない（play.toggle で開始）";
+    if (id.rfind("debug.", 0) == 0) return "Lua デバッガで止まっていない（dx12_lua_debug で状態を見る）";
     return "現在の状態では実行できない";
 }
 

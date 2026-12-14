@@ -44,6 +44,7 @@
 #include "editor/panels/AudioMixerPanel.h"
 #include "editor/panels/UndoHistoryPanel.h"
 #include "editor/panels/WatchPanel.h"
+#include "editor/panels/LuaDebuggerPanel.h"
 
 #pragma warning(push)
 #pragma warning(disable: 4100 4189 4201 4244 4267 4996)
@@ -434,6 +435,8 @@ void EditorLayer::Render(bool isPlaying,
 
     // ウォッチ（D5-3。窓が閉じていても追加済みの値の採取・範囲判定は続ける）
     RenderWatchPanel(reg, scriptEngine, *m_ctx);
+    // Lua デバッガ（D4。止まると自動で開く。止まっている間もこの経路で描く）
+    RenderLuaDebuggerPanel(*m_ctx);
 
     m_assetBrowser->Render(*m_ctx, clock->GetDeltaTime());
 

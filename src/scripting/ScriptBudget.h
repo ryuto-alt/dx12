@@ -36,6 +36,7 @@
 #include <string>
 
 struct lua_State;
+struct lua_Debug;
 
 namespace dx12e::scriptbudget
 {
@@ -48,6 +49,34 @@ void Install(lua_State* L);
 void Uninstall();
 void SetLimitMs(int ms);   // 既定 kDefaultLimitMs。テスト用に短くできる
 int  LimitMs();
+
+// ---- フックの共有（Lua デバッガ。scripting/debugger/LuaDebugger.h）----
+// lua_sethook は state ごとに 1 本しか張れないので、ScriptBudget が張るフック（Hook）を唯一の入口にして、
+// 上限切れでなければ共有フックへ配る。デバッガを使っていないとき（SetSharedHook(nullptr, 0)）はフックを一切張らない。
+//   fn   … 共有フック（lua_Hook と同じ形）。呼ばれるのは mask に含めたイベントだけ（LUA_MASKLINE など）
+//   mask … LUA_MASK*。Install した state と、coroutine.resume / wrap を通った state（新しい coroutine は作った state から引き継ぐ）へ配る
+// Lua を動かすスレッド（メイン）だけが呼ぶ。
+using SharedHookFn = void (*)(lua_State*, lua_Debug*);
+void SetSharedHook(SharedHookFn fn, int mask);
+bool HasSharedHook();
+
+// デバッガが止まっている間、上限（3 秒）の時計を止める。止まっていた時間は期限へ足し戻し、処理時間の集計（ScriptProfile）からも引く。
+// 入れ子可（最後の Resume で再開）。
+void SuspendClock();
+void ResumeClock();
+bool ClockSuspended();
+
+// 実行中の Guard の残りを強制的に中断する（デバッガの停止中に「Stop・シーン切替・ウィンドウを閉じる」の要求が来たとき）。
+// 以後、Lua の命令ごとに message のエラーを起こし、いちばん外側の Guard が閉じたら解除される。Tripped() は true にしない
+// （上限切れではないので、game.lua の OnUpdate を止めたりしない）。
+void RequestAbort(const char* message);
+bool Aborting();
+
+// いちばん外側の Guard を開くたびに増える通し番号。デバッガのステップが「呼び出しをまたいだか」を知る。
+std::uint64_t OutermostSerial();
+
+// デバッガの停止などで止まっていた累計時間（ns）。
+std::int64_t PausedNs();
 
 class Guard
 {
@@ -74,6 +103,7 @@ private:
     const std::string* m_profileScript;   // 集計に出すスクリプト名（label か profileScript）
     const char*        m_callback;
     std::int64_t       m_startNs;         // steady_clock の開始時刻（ns。いちばん外側のときだけ意味がある）
+    std::int64_t       m_pausedAtStartNs = 0;   // 開始時点の PausedNs()（停止していた時間を集計から引く）
 };
 
 } // namespace dx12e::scriptbudget

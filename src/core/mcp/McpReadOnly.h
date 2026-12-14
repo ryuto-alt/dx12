@@ -77,6 +77,7 @@ inline bool IsMcpReadOnlyMethod(const std::string& method)
         "list_shader_templates", "describe_shader_contract", "list_particle_layers",
         // プレイ記録（.uno/playlogs）: シーンのデータは変えない。bookmark は記録フォルダへ書くだけ、set_status は meta を書くだけ。
         "playlog_current", "playlog_bookmark", "playlog_list", "playlog_set_status",
+        "lua_debug",   // D4: Lua デバッガ（シーンのデータは変えない。ブレークポイント等は .uno/debugger.json）
     };
     return kReadOnly.find(method) != kReadOnly.end();
 }

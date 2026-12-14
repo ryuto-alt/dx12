@@ -1019,6 +1019,10 @@ dx12_lua_step(before:"P=scene:findEntity('Player')", keys:["D"], frames:30, dete
 # → samples:[{frame:10,result:…},{frame:20,…},{frame:30,…}]。キーは終わったら必ず離される
 ```
 
+**Lua の途中の状態を見たいときは `dx12_lua_debug`**（ブレークポイントで止めて、スタック・ローカル・式を見る。詳細は docs/LUA_DEBUGGER.md）。
+`set_breakpoint(file:"components/Door.lua", line:12)` → `dx12_play` → `op:status` で `stopped:true` を待つ → `stack` / `locals` / `evaluate` → `step_over` / `continue`。
+止まっている間は `play` / `stop` / `open_scene` / `eval_lua` などは保留され（Lua を打ち切ってから実行）、編集系は「デバッガで停止中」のエラーになる。見終わったら必ず `continue`。
+
 **繰り返し確かめたい振る舞いは `dx12_lua_test` で `tests/*.test.lua` に書いて回す。** エディタを使わず別プロセス（窓なし・GPU なし）で走り、
 `test("名前", function() ... expect(x):toBe(y) end)` と `step(n)` / `seconds(s)` / `spawn(名前, スクリプト, props)` / `emit(イベント)` が使える
 （書き方は docs/SCRIPTING.md「Lua のテスト」、レシピは docs/LUA_COOKBOOK.md）。

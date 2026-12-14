@@ -439,6 +439,7 @@ public:
     bool showNetworkSettings = false;  // マルチプレイ設定窓（snapshotRate/port等、assets/network.json、フェーズ⑨）
     bool showUndoHistory     = false;  // W2-A1: 履歴の窓（A4。ToolWindows の flag が指す。窓の中の状態＝検索・展開はパネルのクラスが持つ）
     bool showGitDiff         = false;  // Git 段階 2: 差分窓（panels/GitDiffPanel）
+    bool showLuaDebugger     = false;  // D4: Lua デバッガ窓（panels/LuaDebuggerPanel。止まると自動で開く）
     bool showGitHistory      = false;  // Git 段階 2: 履歴窓（panels/GitHistoryPanel）
     bool showGitConflicts    = false;  // Git 段階 2: シーンの競合を解決する窓（panels/GitSceneConflictPanel）
 
