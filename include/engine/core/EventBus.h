@@ -110,9 +110,13 @@ public:
         }
     }
 
+    // 全 Emit を見張る口（プレイ記録 core/playlog が使う）。空なら何もしない。Clear() では消えない。
+    void SetTap(Handler h) { m_tap = std::move(h); }
+
     // 即時発火。ハンドラ列のコピーを回すので、ハンドラ内で On/Off しても安全。
     void Emit(const EngineEvent& e) const
     {
+        if (m_tap) m_tap(e);
         auto it = m_handlers.find(e.name);
         if (it != m_handlers.end())
         {
@@ -179,6 +183,7 @@ private:
     std::unordered_map<std::string, std::vector<Entry>>       m_handlers;
     std::unordered_map<std::string, std::vector<ScopedEntry>> m_scopedHandlers;
     std::vector<EngineEvent> m_queue;
+    Handler m_tap;
     std::uint32_t m_nextId = 0;
 };
 

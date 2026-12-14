@@ -237,5 +237,22 @@ struct AppAccess
     static void SceneSwitchFrameBegin(Application&);
     static nlohmann::json SceneSwitchMcp(Application&, const nlohmann::json& params);
     // ==== scene-switch profile end ====
+
+    // ==== dbg-recorder begin ====
+    // プレイ記録の配線（定義は ApplicationPlaylog.cpp。設計は docs/DEBUG_TOOLS_DESIGN.md §2）。
+    //   PlaylogBegin / End  … Play の開始 / 終了（EnterPlayMode / ExitPlayMode / Shutdown。reason = "stop" | "quit"）
+    //   PlaylogUpdate       … Application::Update の末尾（シミュレーションが走るフレームだけ）
+    //   PlaylogFrameEnd     … RecordPerfFrame の末尾（ヒッチ検出。内訳は履歴の直近 1 件から）
+    //   PlaylogShotHook     … CaptureFinalBackBufferRegion の先頭（ImGui の前）。依頼があれば専用 readback へコピーを積む
+    //   PlaylogShotPump     … Render() の後。フェンス完了で読み出して書き出しスレッドへ渡す
+    //   PlaylogBaseDir      … playlogs フォルダ（記録中でなくても返す。プロジェクト無し・ゲームで記録していなければ空）
+    static void PlaylogBegin(Application&);
+    static void PlaylogEnd(Application&, const char* reason);
+    static void PlaylogUpdate(Application&);
+    static void PlaylogFrameEnd(Application&, double frameMs);
+    static void PlaylogShotHook(Application&, ID3D12GraphicsCommandList*, ID3D12Resource* backBuffer, u32 vpX, u32 vpY, u32 vpW, u32 vpH);
+    static void PlaylogShotPump(Application&);
+    static std::filesystem::path PlaylogBaseDir(Application&);
+    // ==== dbg-recorder end ====
 };
 } // namespace dx12e
