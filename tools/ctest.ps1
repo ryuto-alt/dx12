@@ -240,6 +240,8 @@ try {
     # --- 2. 優先度(枠 2 以降は Idle)
     try { (Get-Process -Id $PID).PriorityClass = $(if ($testSlot.Priority -eq 'Idle' -or ($gpuSlot -and $gpuSlot.Priority -eq 'Idle')) { 'Idle' } else { 'BelowNormal' }) } catch {}
     $serialLabel = '^(gpu|ui)$'
+    # CPU グループ(と時間で決まるグループ)は gpu / ui に加えて、slow を外す指定のときは slow も除外する
+    $cpuLE = if ($includeSlow) { $serialLabel } else { '^(gpu|ui|slow)$' }
     # グループ分け: 一覧が読めて -Rest(ctest へ素通しの追加引数)が無いときだけ、CPU グループと gpu/ui グループの 2 回に分ける。
     # 分けないとき(一覧が読めない等)は 1 回で、gpu / ui を含むなら 1 本ずつ。
     $serialNames = @()
@@ -269,7 +271,7 @@ try {
             Where-Object { -not ($_.labels | Where-Object { $_ -eq 'gpu' -or $_ -eq 'ui' }) } |
             Where-Object { (-not $selectedNames) -or ($selectedNames -contains $_.name) } |
             Where-Object { (-not $R) -or ($_.name -match $R) } | ForEach-Object name)
-        $cpuArgs = @('-LE', $serialLabel)
+        $cpuArgs = @('-LE', $cpuLE)
         $timingRx = ''
         if ($timingNames.Count -gt 0) {
             $timingRx = '^(' + (($timingNames | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')$'
@@ -278,7 +280,7 @@ try {
         $groups += @{ Name = 'cpu'; Args = $cpuArgs; Jobs = $Jobs; Pin = $true; Junit = "$tmpBase-cpu.xml" }
         if ($timingRx) {
             # -R は 1 つしか持てないので、基本の引数の -R を「時間で決まるテストだけ」に差し替える
-            $groups += @{ Name = 'timing'; Args = @('-LE', $serialLabel); Jobs = 1; Pin = $false; Junit = "$tmpBase-timing.xml"; Rx = $timingRx }
+            $groups += @{ Name = 'timing'; Args = @('-LE', $cpuLE); Jobs = 1; Pin = $false; Junit = "$tmpBase-timing.xml"; Rx = $timingRx }
         }
         if ($serialNames.Count -gt 0) {
             $sa = @('-L', $serialLabel)
