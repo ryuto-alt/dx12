@@ -57,6 +57,20 @@ pwsh -NoProfile -File tools\dev\Set-DefenderBuildExclusions.ps1 -List      # 表
 - `tools/ctest.ps1` の既定 = `-Changed`(変更に関係するテストだけ)+ gpu / ui / slow を除外。`-All`(全件 + slow)/ `-Slow` / `-R`(名前指定)/ `-Gpu` / `-Ui` / `-StrictRed` / `-N` / `-Plan` のどれかがあれば従来どおり。`DX12_CTEST_NO_CHANGED=1` で既定の -Changed をやめる。
 - 統合・ゲートは `-StrictRed` か `-Gpu -Ui`(slow を含む)または `-All`。
 
+## 8. worktree のプール(R1。2026-12-15)
+新しい worktree の初回ビルドは ccache が当たらず 10〜17 分(§1)。レーン外の作業(リファクタ・調査・レビュー・単発の修正)は固定パスの `dx12-wt\pool-<N>` を借り、ブランチだけ切り替えて build/ を使い回す(ninja の増分 + 同じパスの ccache 100% 命中)。
+`pwsh tools/worktree_pool.ps1 -Action Status|Acquire|Release|Init`。使用中の印・他セッションが使用中のスロットは取らない仕様は docs/PARALLEL_WORK.md §2.1。
+
+## 9. 再コンパイルの重さの順位表(R0。tools/bench/header_cost.mjs)
+`node tools/bench/header_cost.mjs --dir build/release --top 30 [--md] [--json out.json]`(vcvars 済みのシェルで。`ninja -t deps` と `.ninja_log` を読むだけで、ビルドは走らせない)。
+重さ = そのヘッダを(推移的に)含む TU 数 × その TU のコンパイル時間(`.ninja_log` の end - start)の合計 = 「そのヘッダを 1 行変えたとき、-j1 換算で再コンパイルに掛かる秒数」。
+他のビルドと並走した計測は時間が膨らむので、順位の比較用(絶対値ではない)。`#deps 0` の TU があれば警告する(その TU はヘッダ変更を拾わない)。
+
+## 10. 増分ビルドの計測(R0。tools/bench/incremental_bench.ps1)
+代表の 6 種(Components.h の 1 部品 / Application.h / EditorContext.h / Scene.h / GraphicsDevice.h / ScriptEngine.h)の末尾に `namespace dx12e_bench { inline constexpr int kTouch = <乱数>; }` を足し、`CCACHE_DISABLE=1` で `build.ps1 -Tests -Jobs 4` を測る(コメントだけの変更だと ccache が命中して測れない)。
+測り終えたら `git checkout` で戻し、測らずに建て直す(ccache 有効。直前の基準ビルドで保存済みの TU は命中する)。再コンパイルした TU 数は ninja の `[N/M]` の N。
+`pwsh tools/bench/incremental_bench.ps1 [-Case Components,Scene] [-Jobs 4] [-OutJson f.json]`。リファクタの前後は同じ時間帯・同じ -Jobs で比べる。
+
 ## 計測(2026-12-14。i7-14700F、-Tests 全ターゲット 1805 ステップ。どれも操作中に近い状態で実測)
 | 項目 | 前(.ninja_log の実測) | 後 |
 |---|---|---|

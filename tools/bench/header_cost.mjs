@@ -74,7 +74,8 @@ const flush = () => {
   if (cur === null) return;
   tuCount++;
   totalMs += curMs;
-  if (curDeps.length === 0) zeroDeps++;
+  // _deps(assimp など外部)と .res(リソース)は対象外。プロジェクトのヘッダを 1 つも include しない TU(標準ヘッダだけのテスト)は本当に 0 件になる
+  if (curDeps.length === 0 && !/(^|[\\/])_deps[\\/]/.test(cur) && !/\.res$/i.test(cur)) zeroDeps++;
   for (const d of curDeps) {
     let e = cost.get(d);
     if (!e) { e = { tus: 0, ms: 0 }; cost.set(d, e); }
@@ -117,4 +118,4 @@ if (md) {
 } else {
   rows.slice(0, top).forEach((r, i) => console.log(`${String(i + 1).padStart(3)}  ${String(r.sec).padStart(8)} s  ${String(r.tus).padStart(4)} TU  ${r.header}`));
 }
-if (zeroDeps > 0) { console.error(`警告: #deps 0 の TU が ${zeroDeps} 件ある(順位が不正確。chcp 65001 で建て直す)`); }
+if (zeroDeps > 0) { console.error(`注意: プロジェクトのヘッダを 1 つも記録していない TU が ${zeroDeps} 件ある(標準ヘッダだけのテストなら正常。ほかの TU も 0 件なら chcp 65001 で建て直す: build.ps1 が検査する)`); }
