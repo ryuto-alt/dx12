@@ -249,15 +249,15 @@ void AppAccess::PlaylogBegin(Application& a)
         out["selected"] = sel;
         if (haveCenter)
         {
-            std::vector<std::pair<float, entt::entity>> near;
+            std::vector<std::pair<float, entt::entity>> nearby;
             for (auto [e, tr] : reg.view<Transform>().each())
             {
                 const float dx = tr.position.x - center.x, dy = tr.position.y - center.y, dz = tr.position.z - center.z;
                 const float d2 = dx * dx + dy * dy + dz * dz;
-                if (d2 <= 15.0f * 15.0f) near.emplace_back(d2, e);
+                if (d2 <= 15.0f * 15.0f) nearby.emplace_back(d2, e);
             }
-            std::sort(near.begin(), near.end(), [](const auto& l, const auto& r) { return l.first < r.first; });
-            for (const auto& n : near)
+            std::sort(nearby.begin(), nearby.end(), [](const auto& l, const auto& r) { return l.first < r.first; });
+            for (const auto& n : nearby)
             {
                 if (list.size() >= 50) break;
                 if (std::find(list.begin(), list.end(), n.second) == list.end()) list.push_back(n.second);

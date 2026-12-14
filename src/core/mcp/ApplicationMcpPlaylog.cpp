@@ -15,6 +15,7 @@
 namespace dx12e
 {
 namespace {
+using json = nlohmann::json;
 json SessionJson(const playlog::SessionSummary& s)
 {
     return json{{"sessionId", s.id}, {"status", s.status}, {"pinned", s.pinned}, {"note", s.note}, {"mode", s.mode},
@@ -28,13 +29,15 @@ json SessionJson(const playlog::SessionSummary& s)
 void Application::RegisterMcpPlaylogMethods()
 {
     using mcpdata::P;
+    namespace McpErr = appdetail::McpErr;
+    using appdetail::McpError;
 
     McpMeta cur;
     cur.summary  = "プレイ記録の状態。記録中なら {recording:true, sessionId, dir, baseDir, durationSec}。記録は Play を押すと自動で始まる（.uno/playlogs/）";
     cur.keywords = "playlog current プレイ記録 記録中 セッション";
     cur.category = "play"; cur.group = "playlog"; cur.target = "current";
     cur.effect = McpEffect::Read; cur.timeoutMs = 5000; cur.idempotent = true;
-    McpDefine("playlog_current", std::move(cur), DX12E_MCP_HANDLER
+    McpDefine("playlog_current", McpMeta(cur), DX12E_MCP_HANDLER
         {
             auto& rec = playlog::Recorder();
             const auto base = AppAccess::PlaylogBaseDir(*this);
@@ -60,7 +63,7 @@ void Application::RegisterMcpPlaylogMethods()
     bm.effect = McpEffect::Runtime; bm.mode = "playing"; bm.timeoutMs = 5000;
     bm.params = {P("note", "string", false, nullptr, nullptr, nullptr, "\"\"", "しおりのメモ（短く）。空でもよい"),
                  P("by", "enum", false, "human|ai", nullptr, nullptr, "\"ai\"", "誰が打ったか。MCP からは既定 ai")};
-    McpDefine("playlog_bookmark", std::move(bm), DX12E_MCP_HANDLER
+    McpDefine("playlog_bookmark", McpMeta(bm), DX12E_MCP_HANDLER
         {
             auto& rec = playlog::Recorder();
             if (!rec.IsRecording())
@@ -79,7 +82,7 @@ void Application::RegisterMcpPlaylogMethods()
     ls.effect = McpEffect::Read; ls.timeoutMs = 10000; ls.idempotent = true;
     ls.params = {P("status", "enum", false, "new|reviewing|resolved|discarded", nullptr, nullptr, nullptr, "この status だけ"),
                  P("limit", "int", false, nullptr, "1", "500", "50", "返す件数の上限")};
-    McpDefine("playlog_list", std::move(ls), DX12E_MCP_HANDLER
+    McpDefine("playlog_list", McpMeta(ls), DX12E_MCP_HANDLER
         {
             const auto base = AppAccess::PlaylogBaseDir(*this);
             const std::string only = params.value("status", std::string());
@@ -106,7 +109,7 @@ void Application::RegisterMcpPlaylogMethods()
                  P("status", "enum", false, "new|reviewing|resolved|discarded", nullptr, nullptr, nullptr, "省くと変えない。resolved / discarded は生データを消す"),
                  P("note", "string", false, nullptr, nullptr, nullptr, nullptr, "メモ"),
                  P("pinned", "bool", false, nullptr, nullptr, nullptr, nullptr, "ピン留め（保持の上限で消えなくなる）")};
-    McpDefine("playlog_set_status", std::move(ss), DX12E_MCP_HANDLER
+    McpDefine("playlog_set_status", McpMeta(ss), DX12E_MCP_HANDLER
         {
             const auto base = AppAccess::PlaylogBaseDir(*this);
             if (base.empty()) throw McpError(McpErr::InvalidParam, "プレイ記録の置き場が分かりません", "プロジェクトを開いてください");

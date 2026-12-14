@@ -266,6 +266,7 @@ struct PlayRecorder::Impl
     double      stuckSince = -1;
     float       stuckRef[3] = {};
     std::deque<ShotRequest> shotReqs;
+    std::atomic<bool>* shotPendingFlag = nullptr;   // PlayRecorder::m_shotPending（メインスレッドが拾う合図）
 
     // 計測
     double      mainUsTotal = 0;
@@ -360,6 +361,7 @@ struct PlayRecorder::Impl
         r.relPath = std::string("shots/") + nm;
         r.absPath = dir / "shots" / nm;
         shotReqs.push_back(std::move(r));
+        if (shotPendingFlag) shotPendingFlag->store(true, std::memory_order_relaxed);
     }
 
     void HandleLuaError(const LuaErrorLog& le, const std::string& stackFromLog)
@@ -588,7 +590,7 @@ void WriterMain(PlayRecorder::Impl* im, fs::path sessionDir)
 } // namespace
 
 // ===========================================================================
-PlayRecorder::PlayRecorder() : m_impl(std::make_unique<Impl>()) {}
+PlayRecorder::PlayRecorder() : m_impl(std::make_unique<Impl>()) { m_impl->shotPendingFlag = &m_shotPending; }
 PlayRecorder::~PlayRecorder()
 {
     if (m_active.load()) End("quit");
