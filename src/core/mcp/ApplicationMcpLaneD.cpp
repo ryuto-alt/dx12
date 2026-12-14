@@ -38,5 +38,39 @@ void Application::RegisterMcpLaneDMethods()
             resp["ok"] = true;
             resp["result"] = AppAccess::SceneSwitchMcp(*this, params);
         });
+
+    // D4: Lua デバッガ（docs/LUA_DEBUGGER.md）。ブレークポイント・止まった位置の確認・ステップ。実体は core/ApplicationLuaDebug.cpp。
+    McpMeta dm;
+    dm.summary   = "Lua デバッガ。ブレークポイントを置いて Play し、ブレーク中のコールスタック・ローカル・アップバリュー・式の評価を見て、ステップ / 続行する。"
+                   "ブレーク中もエディタと MCP の読み取りは動く（ゲームの時間・物理・Lua は進まない）";
+    dm.keywords  = "lua debugger debug breakpoint step stack locals watch evaluate デバッガ ブレークポイント ステップ実行 ローカル変数 ウォッチ";
+    dm.category  = "script";
+    dm.group     = "script";
+    dm.target    = "lua_debug";
+    dm.effect    = McpEffect::Runtime;
+    dm.timeoutMs = 10000;
+    dm.params    = {P("op", "enum", false,
+                      "status|set_breakpoint|remove_breakpoint|clear_breakpoints|breakpoints|break_on_error|add_watch|remove_watch|watches|stack|locals|upvalues|children|evaluate|continue|step_over|step_in|step_out|pause|cancel_pause",
+                      nullptr, nullptr, "\"status\"",
+                      "status=停止状態とブレークポイント / set_breakpoint=file,line(,condition,hitCount,enabled) / stack・locals・upvalues・children・evaluate=止まっている間だけ / continue・step_*=再開"),
+                    P("file", "string", false, nullptr, nullptr, nullptr, nullptr, "set/remove_breakpoint: チャンク名（例 components/Door.lua）。末尾一致で照合"),
+                    P("line", "int", false, nullptr, "1", nullptr, nullptr, "set/remove_breakpoint: 行番号"),
+                    P("condition", "string", false, nullptr, nullptr, nullptr, nullptr, "set_breakpoint: Lua の式（止まる位置のローカルが見える）。真のときだけ止まる"),
+                    P("hitCount", "int", false, nullptr, "0", nullptr, "0", "set_breakpoint: N 回目以降だけ止まる（0=毎回）"),
+                    P("enabled", "bool", false, nullptr, nullptr, nullptr, nullptr, "set_breakpoint / break_on_error: 有効か"),
+                    P("once", "bool", false, nullptr, nullptr, nullptr, nullptr, "break_on_error: 同じエラーは 1 回だけ止める"),
+                    P("expr", "string", false, nullptr, nullptr, nullptr, nullptr, "evaluate / add_watch / children(root:expr): Lua の式。evaluate は代入・文も可（ローカルへの代入は書き戻す）"),
+                    P("frame", "int", false, nullptr, "0", nullptr, "0", "stack の番号（0=止まった位置）"),
+                    P("root", "enum", false, "local|upvalue|expr", nullptr, nullptr, "\"local\"", "children: たどる根"),
+                    P("index", "int", false, nullptr, "0", nullptr, nullptr, "children: locals / upvalues の ord / remove_watch の番号"),
+                    P("path", "array", false, nullptr, nullptr, nullptr, nullptr, "children: 子の ord の列（-1=メタテーブル）")};
+    dm.next      = {{"lua_debug", "op:status で stopped:true を確認 → stack / locals → step_over / continue"}};
+    dm.examples  = {{"{\"op\":\"set_breakpoint\",\"file\":\"components/Door.lua\",\"line\":12}", "Door.lua の 12 行目にブレークポイント"},
+                    {"{\"op\":\"locals\"}", "止まっている位置のローカル"}};
+    McpDefine("lua_debug", McpMeta(dm), DX12E_MCP_HANDLER
+        {
+            resp["ok"] = true;
+            resp["result"] = AppAccess::LuaDebugMcp(*this, params);
+        });
 }
 } // namespace dx12e

@@ -42,15 +42,46 @@ std::thread             g_thread;
 int                     g_refs = 0;
 bool                    g_stop = false;
 
+// ---- デバッガとのフック共有 / 時計の一時停止 / 強制中断（Lua を動かすスレッド = メインだけが触る。時計は g_mu の中）----
+SharedHookFn            g_shared     = nullptr;
+int                     g_sharedMask = 0;
+lua_State*              g_mainL      = nullptr;
+int                     g_suspendDepth = 0;                    // g_mu
+Clock::time_point       g_suspendStart{};                      // g_mu
+std::atomic<std::int64_t>  g_pausedNs{ 0 };
+std::atomic<std::uint64_t> g_serial{ 0 };
+std::string             g_abortMessage;                        // g_mu。空でなければ強制中断（上限切れではない）
+
 constexpr int kHookMask = LUA_MASKCALL | LUA_MASKRET | LUA_MASKLINE | LUA_MASKCOUNT;
 
-// 中断中なら Lua エラーで止める。中断中でなければ（古い期限の残り）何もせず自分を外す。
+void Hook(lua_State* L, lua_Debug* ar);
+
+// 上限切れの中断を解いたあと、共有フックがあれば張り直し、無ければフックを外す。
+void RestoreHook(lua_State* L)
+{
+    if (g_shared && g_sharedMask != 0) lua_sethook(L, Hook, g_sharedMask, 0);
+    else lua_sethook(L, nullptr, 0, 0);
+}
+
+// 中断中なら Lua エラーで止める。中断中でなければ（古い期限の残り）共有フックへ配る（無ければ自分を外す）。
 void Hook(lua_State* L, lua_Debug* ar)
 {
     if (!g_fired.load())
     {
-        lua_sethook(L, nullptr, 0, 0);   // 古いフック（止まったコルーチンに残った分）。次の正常な呼び出しを止めない
+        if (g_shared && (g_sharedMask & (1 << ar->event)) != 0)   // LUA_HOOKCALL..COUNT は 0..4。mask のビットと event は同じ並び
+        {
+            g_shared(L, ar);
+            return;
+        }
+        if (!g_shared) lua_sethook(L, nullptr, 0, 0);   // 古いフック（止まったコルーチンに残った分）。次の正常な呼び出しを止めない
         return;
+    }
+
+    // デバッガからの強制中断（上限切れとは別。メッセージはそのまま出す）
+    if (!g_abortMessage.empty())
+    {
+        lua_pushfstring(L, "%s", g_abortMessage.c_str());
+        lua_error(L);
     }
 
     std::string where;
@@ -81,7 +112,7 @@ void WatchLoop()
     {
         g_cv.wait_for(lk, std::chrono::milliseconds(kWatchIntervalMs));
         if (g_stop) break;
-        if (!g_active) continue;
+        if (!g_active || g_suspendDepth > 0) continue;   // デバッガが止めている間は期限を見ない
         if (!g_fired.load())
         {
             if (Clock::now() < g_deadline) continue;
@@ -125,6 +156,8 @@ int AuxResume(lua_State* L, lua_State* co, int narg)
         return -1;
     }
     lua_xmove(L, co, narg);
+    if (g_shared && g_sharedMask != 0 && (lua_gethook(co) != Hook || lua_gethookmask(co) != g_sharedMask))
+        lua_sethook(co, Hook, g_sharedMask, 0);   // デバッガ: 既存のコルーチンにも共有フックを配る
     int nres = 0;
     PushResume(co);
     const int status = lua_resume(co, L, narg, &nres);
@@ -200,6 +233,7 @@ int L_Wrap(lua_State* L)
 
 void Install(lua_State* L)
 {
+    g_mainL = L;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_refs++ == 0)
@@ -231,6 +265,7 @@ void Uninstall()
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_refs <= 0) return;
         if (--g_refs > 0) return;
+        g_mainL = nullptr;   // state は捨てられる。共有フックの配り先から外す
         g_stop = true;
         t = std::move(g_thread);
     }
@@ -270,6 +305,9 @@ Guard::Guard(lua_State* L, const std::string* label, const char* callback, const
             g_deadline = now + std::chrono::milliseconds(g_limitMs);
             g_tripped.store(false);
             g_fired.store(false);
+            g_abortMessage.clear();
+            g_serial.fetch_add(1);
+            m_pausedAtStartNs = g_pausedNs.load();
             g_active = true;
             g_guardLs.clear();
             g_resumeStack.clear();
@@ -288,7 +326,8 @@ Guard::~Guard()
     {
         const std::int64_t endNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
             Clock::now().time_since_epoch()).count();
-        scriptprofile::Record(m_profileScript, m_callback, static_cast<double>(endNs - m_startNs) * 1.0e-6);
+        const std::int64_t paused = g_pausedNs.load() - m_pausedAtStartNs;   // デバッガの停止中の時間は引く
+        scriptprofile::Record(m_profileScript, m_callback, static_cast<double>(endNs - m_startNs - paused) * 1.0e-6);
     }
     std::lock_guard<std::mutex> lk(g_mu);
     --g_depth;
@@ -301,10 +340,68 @@ Guard::~Guard()
         g_resumeStack.clear();
         // 中断していたら、Guard の state のフックを外して中断の状態を解除する（mutex の中なので、
         // 監視スレッドの設定とは重ならない）。ほかのスレッドに残った分は次に動いたとき自分で外れる。
-        if (g_fired.exchange(false)) lua_sethook(m_L, nullptr, 0, 0);
+        const bool wasFired = g_fired.exchange(false);
+        g_abortMessage.clear();
+        if (wasFired) RestoreHook(m_L);
     }
 }
 
 bool Guard::Tripped() const { return g_tripped.load(); }
+
+// ---- デバッガ連携 ----
+void SetSharedHook(SharedHookFn fn, int mask)
+{
+    g_shared     = fn;
+    g_sharedMask = fn ? mask : 0;
+    if (g_mainL && !g_fired.load())
+    {
+        if (g_shared && g_sharedMask != 0) lua_sethook(g_mainL, Hook, g_sharedMask, 0);
+        else lua_sethook(g_mainL, nullptr, 0, 0);
+    }
+}
+
+bool HasSharedHook() { return g_shared != nullptr && g_sharedMask != 0; }
+
+void SuspendClock()
+{
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_suspendDepth++ == 0) g_suspendStart = Clock::now();
+}
+
+void ResumeClock()
+{
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_suspendDepth <= 0) return;
+    if (--g_suspendDepth == 0)
+    {
+        const auto d = Clock::now() - g_suspendStart;
+        g_deadline += d;
+        g_pausedNs.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(d).count());
+    }
+}
+
+bool ClockSuspended()
+{
+    std::lock_guard<std::mutex> lk(g_mu);
+    return g_suspendDepth > 0;
+}
+
+void RequestAbort(const char* message)
+{
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_abortMessage = (message && message[0]) ? message : "デバッガにより中断しました";
+    g_fired.store(true);   // g_tripped は立てない（上限切れではない）
+    for (lua_State* L : g_guardLs) lua_sethook(L, Hook, kHookMask, 1);
+    for (lua_State* L : g_resumeStack) lua_sethook(L, Hook, kHookMask, 1);
+    if (g_mainL) lua_sethook(g_mainL, Hook, kHookMask, 1);
+}
+
+bool Aborting()
+{
+    return g_fired.load() && !g_abortMessage.empty();
+}
+
+std::uint64_t OutermostSerial() { return g_serial.load(); }
+std::int64_t  PausedNs() { return g_pausedNs.load(); }
 
 } // namespace dx12e::scriptbudget

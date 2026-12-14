@@ -1501,7 +1501,9 @@ void Application::Run()
     //   mcpActivity: このフレーム（または直前の待ち中）に MCP の要求を 1 件でも処理した。
     //   間引き中の待ちは短い刻みで MCP の要求を Poll して、要求を受けた瞬間に起きる（応答を遅らせない）。
     bool mcpActivity = false;
+    AppAccess::LuaDebugInit(*this);   // D4: Lua デバッガのホスト登録（配布ゲームでは何もしない）
     auto pollMcp = [this, &mcpActivity]() {
+        AppAccess::LuaDebugFlushDeferred(*this);   // D4: Lua の停止中に保留した要求（play / stop など）を流す
         m_mcpBridge->Poll([this, &mcpActivity](uint64_t client, const std::string& line) {
             mcpActivity = true;
             return HandleMcpCommand(client, line);
@@ -2397,6 +2399,7 @@ u32 Application::GetClientHeightPx() const { return m_window ? m_window->GetHeig
 void Application::Shutdown()
 {
     Logger::Info("Application shutting down...");
+    AppAccess::LuaDebugShutdown(*this);   // D4: ホストを外す（以後は止まらない）
 
     // MCP ブリッジを最優先で停止(worker を join)。これより後で Logger/scene/scriptengine を
     // 破棄するので、ここで止めないと worker がそれらを破棄後に触って data race/UAF になる。

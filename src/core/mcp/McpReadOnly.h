@@ -75,6 +75,7 @@ inline bool IsMcpReadOnlyMethod(const std::string& method)
         "gh_release_list", "gh_release_create",
         "hw_status", "hw_flash_status", "material_graph_status", "render_reference_status",
         "list_shader_templates", "describe_shader_contract", "list_particle_layers",
+        "lua_debug",   // D4: Lua デバッガ（シーンのデータは変えない。ブレークポイント等は .uno/debugger.json）
     };
     return kReadOnly.find(method) != kReadOnly.end();
 }

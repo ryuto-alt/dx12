@@ -12,6 +12,7 @@
 #include "editor/HierarchyActions.h"   // 非表示 / ロック / フォルダ（ヒエラルキー。Undo つき）
 #include "core/LuaDefsInstaller.h"     // ツール > Lua の型定義を配置
 #include "core/PathResolver.h"
+#include "scripting/debugger/LuaDebugger.h"   // debug.* コマンド（D4。止まっている Lua の続行・ステップ）
 
 #pragma warning(push)
 #pragma warning(disable: 4100 4189 4201 4244 4267 4996)
@@ -213,6 +214,7 @@ bool IsEnabled(const EditorContext& ctx, std::string_view id)
     if (id == "view.gizmoMove" || id == "view.gizmoRotate" || id == "view.gizmoScale" || id == "view.gizmoSpace")
         return !ctx.flyMode && !ctx.view2D;   // 2D / フライ中は W/E/R/T をカメラ移動に使う
     if (id == "play.stop" || id == "play.pause") return ctx.isPlaying;
+    if (id.rfind("debug.", 0) == 0) return luadbg::Debugger::Instance().IsStopped();   // D4: Lua が止まっている間だけ
     return true;
 }
 
@@ -410,6 +412,11 @@ bool Execute(EditorContext& ctx, const Env& env, std::string_view id)
     if (id == "play.toggle") { ctx.pendingPlayRequest = ctx.isPlaying ? 2 : 1; return true; }
     if (id == "play.stop")   { ctx.pendingPlayRequest = 2; return true; }
     if (id == "play.pause")  { ctx.paused = !ctx.paused; return true; }
+    // ---- Lua デバッガ（D4）----
+    if (id == "debug.continue") { return luadbg::Debugger::Instance().Continue(); }
+    if (id == "debug.stepOver") { return luadbg::Debugger::Instance().StepOver(); }
+    if (id == "debug.stepIn")   { return luadbg::Debugger::Instance().StepIn(); }
+    if (id == "debug.stepOut")  { return luadbg::Debugger::Instance().StepOut(); }
 
     // ---- パレット ----
     if (id == "palette.commands")  { ctx.paletteRequest = 1; return true; }

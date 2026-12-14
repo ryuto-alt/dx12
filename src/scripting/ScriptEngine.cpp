@@ -1,4 +1,6 @@
 #include "scripting/ScriptEngineBindCommon.h"
+#include "scripting/debugger/LuaDebugger.h"   // D4: Lua デバッガ（エラーで止まる / ブレークポイント）
+#include "scripting/debugger/LuaDebuggerStore.h"
 
 namespace dx12e
 {
@@ -203,6 +205,7 @@ void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
     m_moduleUsers.clear(); m_moduleDeps.clear(); m_moduleMtimes.clear(); m_modulePending.clear(); m_scriptPending.clear();
     m_reloadErrors.clear();
     ReloadScriptingConfig();   // assets/scripting.json（hotReload / modulePaths）
+    if (m_lua) luadbg::Debugger::Instance().DetachState(m_lua->lua_state());   // D4: デバッガは古い state から手を離す
     m_lua.reset();   // 古い state を先に捨てる（アロケーターの計数が古い state の解放で狂わないように）
     if (m_budgetOn) { scriptbudget::Uninstall(); m_budgetOn = false; }
     m_luaMem = std::make_unique<luasandbox::MemoryLimit>();
@@ -272,6 +275,15 @@ void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
     // coroutine.resume / wrap を包むので、prelude（task / time / Sequence）より前に呼ぶ
     scriptbudget::Install(m_lua->lua_state());   // 監視スレッド（普段は負荷ゼロ）を起動。Shutdown / 再 Initialize で Uninstall
     m_budgetOn = true;
+    // D4 Lua デバッガ: sol2 の既定のエラーハンドラ（traceback）を、エラーで止まれる版へ差し替える（ホストが無ければ traceback だけで従来どおり）。
+    //   ブレークポイントの無い間はフックを張らない（普段の負荷はゼロ）。docs/LUA_DEBUGGER.md
+    {
+        lua_State* dbgL = m_lua->lua_state();
+        lua_pushcfunction(dbgL, &luadbg::Debugger::ErrorHandler);
+        sol::protected_function::set_default_handler(sol::stack::pop<sol::object>(dbgL));
+        luadbg::Debugger::Instance().AttachState(dbgL);
+        luadbg::SyncProject(luadbg::Debugger::Instance(), PathResolver::BaseDir());   // .uno/debugger.json（プロジェクトを替えたときだけ読む）
+    }
 
     RegisterBindings();
     LoadPrelude();
@@ -2980,6 +2992,7 @@ void ScriptEngine::Shutdown()
     m_reloadErrors.clear();
     if (m_lua)
     {
+        luadbg::Debugger::Instance().DetachState(m_lua->lua_state());   // D4
         m_lua.reset();
         if (m_budgetOn) { scriptbudget::Uninstall(); m_budgetOn = false; }
         Logger::Info("ScriptEngine shutdown");

@@ -228,6 +228,16 @@ struct AppAccess
     // ==== lane-C:cf end ====
 
     // ==== lane-D begin ====
+    // D4 Lua デバッガのホスト側（定義は ApplicationLuaDebug.cpp。方式は docs/LUA_DEBUGGER.md）。
+    //   LuaDebugInit          … Run の先頭。デバッガへホスト（停止中に 1 フレームずつ UI と MCP の読み取りだけを回す）を登録する（配布ゲームでは何もしない）。
+    //   LuaDebugShutdown      … Shutdown の先頭。ホストを外す。
+    //   LuaDebugFlushDeferred … Run の MCP ポーリングの頭。停止中に届いて保留した「Lua を止めて実行すべき要求」（play / stop / open_scene 等）を流す。
+    //   LuaDebugMcp           … MCP lua_debug の本体（登録は RegisterMcpLaneDMethods から）。
+    struct LuaDbgHost;   // luadbg::IHost の実装（入れ子にして Application の private へ触れる）
+    static void LuaDebugInit(Application&);
+    static void LuaDebugShutdown(Application&);
+    static void LuaDebugFlushDeferred(Application&);
+    static nlohmann::json LuaDebugMcp(Application&, const nlohmann::json& params);
     // ==== lane-D end ====
 
     // ==== scene-switch profile (段 0) begin ====

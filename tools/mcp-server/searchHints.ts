@@ -355,7 +355,8 @@ export const SEARCH_HINTS: Record<string, string> = {
   loading_screen_get: "ロード画面 設定 読む loading.json 現在のスタイル gauge keyart minimal custom",
   loading_screen_set: "ロード画面 設定 書く 保存 loading.json スタイル変更 ヒント 画像 検証",
   loading_screen_preview: "ロード画面 プレビュー 見た目 確認 画像 疑似ロード 描画間隔 窓を出さずに",
-  scene_switch_profile: "シーン切替 計測 プロファイル 切替時間 ロード時間 ステージ S0 S6 速くなったか scene switch profile",
+  lua_debug: "Lua デバッガ ブレークポイント ステップ実行 ローカル変数 コールスタック ウォッチ デバッグ",
+  scene_switch_profile: "シーン切替 計測 プロファイル 切替時間ロード時間 ステージ S0 S6 速くなったか scene switch profile",
 };
 
 // 英語の言い回し(同じ意味の日本語は上の表)。Claude は英語で検索することも多いので、主要なツールに足してある。
@@ -542,5 +543,6 @@ export const SEARCH_HINTS_EN: Record<string, string> = {
   loading_screen_get: "loading screen get read loading.json config current style gauge keyart minimal custom",
   loading_screen_set: "loading screen set write save loading.json config style validate tips images",
   loading_screen_preview: "loading screen preview render images fake load render intervals without window png",
+  lua_debug: "lua debugger breakpoint step into over out locals call stack watch evaluate debug inspect",
   scene_switch_profile: "scene switch profile measure switch time load time stages s0 s6 faster scene change benchmark",
 };
