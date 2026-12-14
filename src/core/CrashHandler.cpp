@@ -29,6 +29,13 @@ char           g_crumbs[kCrumbCount][kCrumbLen] = {};
 volatile LONG  g_crumbSeq = 0;            // 累計書き込み数(次に書くスロット = seq % kCrumbCount)
 ULONGLONG      g_startTick = GetTickCount64();
 
+// ---- ログの尾（Logger §4.5: ファイルへは 1 秒ごとにしか書かないので、直近の数行をここで持つ）----
+// Breadcrumb と同じ作り。ロックなし・ヒープなし・固定長。torn write（競合で 1 行が混ざる）は許容する。
+constexpr int  kLogTailCount = 64;
+constexpr int  kLogTailLen   = 224;
+char           g_logTail[kLogTailCount][kLogTailLen] = {};
+volatile LONG  g_logTailSeq = 0;
+
 // 出力先（SetOutputDirectory が事前に組む。クラッシュ中は組み立てない）。空なら従来どおり CWD 相対。
 constexpr size_t kPathCap = 1024;
 wchar_t        g_logPathW[kPathCap] = {};   // <dir>\dx12_crash.log
@@ -148,6 +155,21 @@ void WriteBreadcrumbs(FILE* out)
     }
 }
 
+void WriteLogTail(FILE* out)
+{
+    const LONG seq = g_logTailSeq;
+    if (seq <= 0)
+        return;
+
+    std::fprintf(out, "\n--- 直近のログ(古い順。dx12_engine.log へまだ書き出されていない分を含む) ---\n");
+    const int shown = (seq < kLogTailCount) ? static_cast<int>(seq) : kLogTailCount;
+    for (int i = shown - 1; i >= 0; --i)
+    {
+        const LONG idx = (seq - 1 - i) % kLogTailCount;
+        std::fprintf(out, "  %s\n", g_logTail[idx]);
+    }
+}
+
 void WriteMiniDump(EXCEPTION_POINTERS* ep)
 {
     HANDLE file = CreateFileW(g_dmpPathW[0] ? g_dmpPathW : L"dx12_crash.dmp", GENERIC_WRITE, 0, nullptr,
@@ -207,6 +229,7 @@ LONG WINAPI OnUnhandledException(EXCEPTION_POINTERS* ep)
         }
 
         WriteBreadcrumbs(out);
+        WriteLogTail(out);
 
         std::fprintf(out, "\n--- スタックトレース(クラッシュスレッド) ---\n");
         if (ep && ep->ContextRecord)
@@ -273,6 +296,19 @@ void CrashHandler::Breadcrumb(const char* text)
     const double sec = static_cast<double>(GetTickCount64() - g_startTick) / 1000.0;
     // 起動からの経過秒を頭に付ける(「固まった」報告でどこで止まったか分かる)
     std::snprintf(g_crumbs[slot], kCrumbLen, "+%.1fs %s", sec, text);
+}
+
+void CrashHandler::NoteLogLine(int level, const char* text, size_t len)
+{
+    if (text == nullptr)
+        return;
+
+    const LONG slot = (InterlockedIncrement(&g_logTailSeq) - 1) % kLogTailCount;
+    const double sec = static_cast<double>(GetTickCount64() - g_startTick) / 1000.0;
+    const char tag = level >= 5 ? 'C' : level == 4 ? 'E' : level == 3 ? 'W' : 'I';
+    const int maxText = kLogTailLen - 24;
+    const int n = static_cast<int>(len < static_cast<size_t>(maxText) ? len : static_cast<size_t>(maxText));
+    std::snprintf(g_logTail[slot], kLogTailLen, "+%.2fs [%c] %.*s", sec, tag, n, text);
 }
 
 void CrashHandler::Install()

@@ -10,7 +10,8 @@
 //   （RenderView の出口）。つまり主ビューが読む瞬間（フレームの頭〜主ビュー）は必ず PIXEL_SHADER_RESOURCE。
 //   読むのは「前フレームまでに描かれた絵」＝ 1 フレーム遅れ。自分自身を映すカメラ（テレビがテレビを映す入れ子）も
 //   同じ理由で落ちない（その RT を描いている間だけ、その RT を参照する材質は黒に差し替える）。
-// ★資源の作成 / 作り直し / 解放は Sync() だけ（Run ループのフレーム外。必要なときだけ waitIdle を呼ぶ）。
+// ★資源の作成 / 作り直し / 解放は Sync() だけ（Run ループのフレーム外。WaitIdle はしない: 解放は DeferredRelease、
+//   スロットの再利用は退役フェンスの完了待ち）。
 //   スロット数は camrt::kMaxTargets で固定。RTV / DSV / SRV のスロットは初回に 1 度だけ確保し、
 //   解放しても返さない（再利用）ので、SRV ヒープを食い尽くさない（最大 8 本 x SRV 2 個）。
 // ===========================================================================
@@ -51,6 +52,7 @@ public:
         D3D12_CPU_DESCRIPTOR_HANDLE     dsv{};
         std::unique_ptr<ConstantBuffer> frameCB;   // このビュー専用の b1
         bool        viewsReady = false;       // RTV / DSV / SRV を確保済みか
+        u64         retireFence = 0;          // 捨てた時点の lastSignaled。これが完了するまで、このスロットのディスクリプタを書き換えない
 
         // Sync が毎フレーム更新する要求
         bool enabled = false;
@@ -70,13 +72,19 @@ public:
     CameraRenderTargetPool& operator=(const CameraRenderTargetPool&) = delete;
 
     void Initialize(GraphicsDevice& device, DescriptorHeap* srvHeap);
-    // 全スロットの資源を捨てる（waitIdle は呼び出し側が渡す）。終了時 / シーン切替時。
-    void ReleaseAll(const std::function<void()>& waitIdle);
-    void ReleaseSlot(u32 index, const std::function<void()>& waitIdle);   // 1 本だけ捨てる（持ち主のカメラが消えた）
+    // GPU フェンスの見え方（設計書 §4.4: WaitIdle の代わり）。Application が CommandQueue から詰めて渡す。
+    //   completed … GPU が完了した最後の値 / lastSignaled … これまでに Signal した最後の値（この時点までに投入されたフレームが旧資源を読む）。
+    struct Fence { u64 completed = 0; u64 lastSignaled = 0; };
 
-    // 要求列（カメラ 1 台 = 1 要求）へスロットを合わせる。資源を壊す・作り直すときだけ waitIdle を呼ぶ。
+    // 全スロットの資源を捨てる。終了時 / シーン切替時。資源は DeferredRelease（フェンス連動）で返し、
+    // スロットの RTV / SRV を再利用できるのは「fence.lastSignaled までのフレームが完了してから」（Slot::retireFence）。WaitIdle はしない。
+    void ReleaseAll(const Fence& fence);
+    void ReleaseSlot(u32 index, const Fence& fence);   // 1 本だけ捨てる（持ち主のカメラが消えた）
+
+    // 要求列（カメラ 1 台 = 1 要求）へスロットを合わせる。作成 / 大きさ変更は、そのスロットの退役フェンスが完了しているときだけ行う
+    //   （まだなら今回は見送り、次の Sync で同じ計画をやり直す）。大きさ変更は「捨てる → 後で作る」の 2 段。
     // 戻り値 true = 構成が変わった（Version が進んだ）。
-    bool Sync(const std::vector<camrt::Request>& requests, const std::function<void()>& waitIdle);
+    bool Sync(const std::vector<camrt::Request>& requests, const Fence& fence);
 
     Slot*       Find(const std::string& name);          // Ready() なスロット。無ければ nullptr
     Slot*       At(u32 i)       { return i < camrt::kMaxTargets ? &m_slots[i] : nullptr; }
@@ -88,7 +96,8 @@ public:
 
 private:
     void CreateResources(Slot& s, u32 w, u32 h);
-    void DestroyResources(Slot& s);
+    void DestroyResources(Slot& s, const Fence& fence);   // 資源を遅延解放へ回し、スロットは空にする
+    void RetireResources(Slot& s, const Fence& fence);     // 資源だけ捨てる（used / name は残す＝大きさ変更の前半）
 
     GraphicsDevice* m_device = nullptr;
     DescriptorHeap* m_srvHeap = nullptr;

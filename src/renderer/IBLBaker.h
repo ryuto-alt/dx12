@@ -44,25 +44,42 @@ public:
     // RebakeStage が確保したディスクリプタを返す（Application の終了時 / SRV ブロックを解放するとき）。
     void  FreeRebakeDescriptors(DescriptorHeap& srvHeap);
 
-    bool  IsValid()            const { return m_valid; }
-    bool  HasEnvironment()     const { return m_hasEnv; }
-    u32   GetIrradianceSrv()   const { return m_blockStart; }  // ブロック先頭(=t5)
+    // ---- 派生セットの複数持ち（設計書 §4.4。最大 kMaxSets 個。キャッシュの管理は IblSetCache / Application 側）----
+    //   各セット = irradiance + prefiltered + 自前の永続 SRV ブロック（6 枚）。BRDF LUT はセット間で共有（1 回だけ焼く）。
+    //   Bake は「バックグラウンドで焼く先」（SetBakeTarget。未指定ならアクティブ＝その場で焼き直し）へ書き、終わったらそのセットをアクティブにする。
+    //   ★GPU が読んでいるかもしれないセット（直前までアクティブだった物）へ焼いてはいけない。選ぶのは IblSetCache の仕事。
+    //   ★SRV ブロックはセットごとに永続（Bake のたびに作り直さない）。呼び出し側は FreeBlock しない（ReleaseSrvBlocks が終了時に返す）。
+    static constexpr int kMaxSets = 3;
+    // IblSetCache のキー（パス + 焼き込みパラメータ）に混ぜる値。サイズを変えたら別キーになる。
+    static constexpr u32 IrradianceSize() { return kIrradianceSize; }
+    static constexpr u32 PrefilterSize()  { return kPrefilterSize; }
+    static constexpr u32 PrefilterMipCount() { return kPrefilterMips; }
+    int   ActiveSet()          const { return m_active; }
+    void  SetBakeTarget(int set) { m_target = (set >= 0 && set < kMaxSets) ? set : -1; m_targetMode = true; }
+    // 焼かずにアクティブを切り替える（キャッシュヒット）。そのセットが焼き済み（valid）でなければ false。
+    bool  ActivateSet(int set);
+    // 終了時 / 全作り直し時に、全セットの SRV ブロックを返す。
+    void  ReleaseSrvBlocks(DescriptorHeap& srvHeap);
+
+    bool  IsValid()            const { return m_sets[m_active].valid; }
+    bool  HasEnvironment()     const { return m_sets[m_active].hasEnv; }
+    u32   GetIrradianceSrv()   const { return m_sets[m_active].block; }  // ブロック先頭(=t5)
     float GetMaxPrefilterMip() const { return static_cast<float>(kPrefilterMips - 1); }
     // BRDF LUT（t7。rg = split-sum / b = シーンの方向アルベド）が焼けているか / その SRV（ブロック先頭 + 2）。
     // マルチスキャッタの補償はこれが焼けているときだけ有効にする（未初期化の LUT を読むと金属が真っ白に飛ぶ）。
-    bool  IsBrdfLutReady()     const { return m_lutBaked && m_blockStart != 0xFFFFFFFFu; }
-    u32   GetBrdfLutSrv()      const { return m_blockStart + 2; }
+    bool  IsBrdfLutReady()     const { return m_lutBaked && m_sets[m_active].block != 0xFFFFFFFFu; }
+    u32   GetBrdfLutSrv()      const { return m_sets[m_active].block + 2; }
 
     // ---- W2-C9 / MH-2: BRDF LUT v2（64 x 66。shaders/ibl/IntegrateBRDFV2.hlsl）と V2 用の SRV ブロック ----
     // V1 と同じ並び（irradiance / prefiltered / LUT）で、+2 の位置だけ LUT v2 にしたブロックが同じ連続領域の後半（+3..+5）にある。
     // shadingRevision=2 かつ brdfV2 のビューだけがこちらを張る（RS の DWORD も t7 の宣言も変えない）。V1 のビュー・プレビュー・サムネイル・反射プローブは従来のブロックのまま。
     // LUT v2 が焼けていない（.cso が無い等）ときは false。呼ぶ側は V1 のブロックへ縮退し、フラグも立てない。
-    bool  IsBrdfLutV2Ready()   const { return m_lutV2Baked && m_blockStart != 0xFFFFFFFFu; }
-    u32   GetIrradianceSrvV2() const { return m_blockStart + 3; }   // IBL テーブル（t5, t6, t7）の先頭（V2 の LUT 入り）
-    u32   GetBrdfLutSrvV2()    const { return m_blockStart + 5; }
+    bool  IsBrdfLutV2Ready()   const { return m_lutV2Baked && m_sets[m_active].block != 0xFFFFFFFFu; }
+    u32   GetIrradianceSrvV2() const { return m_sets[m_active].block + 3; }   // IBL テーブル（t5, t6, t7）の先頭（V2 の LUT 入り）
+    u32   GetBrdfLutSrvV2()    const { return m_sets[m_active].block + 5; }
 
-    // SRV ブロックの先頭/枚数（Application が Free する用。V1 の 3 枚 + V2 の 3 枚）
-    u32   GetSrvBlockStart()   const { return m_blockStart; }
+    // アクティブなセットの SRV ブロック（V1 の 3 枚 + V2 の 3 枚）。★解放は ReleaseSrvBlocks だけ（セットごとの永続ブロック）。
+    u32   GetSrvBlockStart()   const { return m_sets[m_active].block; }
     u32   GetSrvBlockCount()   const { return 6; }
 
     void  Reset();   // Shutdown で device 解放前に呼ぶ
@@ -85,8 +102,27 @@ private:
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoBrdf;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoBrdfV2;   // IntegrateBRDFV2_CS（無くても動く。V2 の LUT が無いだけ）
 
-    Microsoft::WRL::ComPtr<ID3D12Resource> m_irradianceCube;
-    Microsoft::WRL::ComPtr<ID3D12Resource> m_prefilteredCube;
+    // 派生セット（irradiance + prefiltered）。state は 2 枚の現在ステート（Bake は何度も呼ばれるので毎回見て遷移する）
+    struct DerivedSet
+    {
+        Microsoft::WRL::ComPtr<ID3D12Resource> irradiance;
+        Microsoft::WRL::ComPtr<ID3D12Resource> prefiltered;
+        D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        u32  block = 0xFFFFFFFFu;     // 永続の SRV ブロック（6 枚）。初回の Bake で確保
+        u32  bakedEnvSize = 0;        // 最後の Bake の環境キューブ 1 面サイズ（RebakeStage の定数と対応）
+        bool valid  = false;
+        bool hasEnv = false;
+    };
+    DerivedSet m_sets[kMaxSets];
+    int m_active = 0;
+    int m_target = -1;
+    bool m_targetMode = false;   // 一度でも SetBakeTarget を使った baker は、毎回 Acquire した先へ焼く（アクティブへのその場焼きを禁止）
+    u32 CbSlotBase(int set) const { return static_cast<u32>(set) * 8u; }   // m_cbUpload のセットごとのスロット先頭（0..5 を使う）
+    void EnsureSetBlock(GraphicsDevice& device, DescriptorHeap& srvHeap, int set);
+    // BRDF LUT（共有）を 1 回だけ焼く。環境に依らない。
+    void BakeLutOnce(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList, DescriptorHeap& srvHeap);
+    D3D12_RESOURCE_STATES m_lutState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+
     Microsoft::WRL::ComPtr<ID3D12Resource> m_brdfLut;
     Microsoft::WRL::ComPtr<ID3D12Resource> m_brdfLutV2;   // 64 x 66 RGBA16F（本体 64 x 64 + 行 64 の平均 + 予約の行）
     // constants 用 upload バッファ（Dispatch ごとに別オフセット）
@@ -95,16 +131,9 @@ private:
     // RecreatePipelines 用に保持
     std::wstring m_shaderDir;
 
-    // 派生3枚の現在ステート。Bake は 1 回きりではなく環境マップ差し替え/シーン切替でも
-    // 呼ばれる。前回の末尾で PIXEL_SHADER_RESOURCE にしてあるので、2 回目以降は
-    // UAV へ戻してから書く（戻し忘れるとステート不整合でドライバが落ちる）。
-    D3D12_RESOURCE_STATES m_derivedState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-
     u32  m_rebakeBlock = 0xFFFFFFFFu;  // RebakeStage 用: (env SRV 1 + UAV 6) × 3 面ぶん。遅延確保
-    u32  m_bakedEnvSize = 0;           // 最後の Bake の環境キューブ 1 面サイズ（m_cbUpload の定数と対応）
-    u32  m_blockStart = 0xFFFFFFFFu;  // srvHeap 上の連続3枚先頭(=irradiance)
-    bool m_valid  = false;
-    bool m_hasEnv = false;
+    bool m_lutRebake = false;     // シェーダのホットリロード後、次の Bake で LUT を焼き直す（焼き済みフラグは保つ）
+    bool m_lutV2Rebake = false;
     bool m_lutV2Baked = false;   // LUT v2 を焼いたか（環境に依らない。1 回だけ）
     D3D12_RESOURCE_STATES m_lutV2State = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     bool m_lutBaked = false;   // BRDF LUT を一度でも焼いたか（環境に依らない。環境無しの Bake でも焼く）

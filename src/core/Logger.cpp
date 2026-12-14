@@ -1,7 +1,10 @@
 #include "Logger.h"
+#include "core/CrashHandler.h"
 #include "core/CrashReport.h"
 #include "core/ErrorLog.h"
 #include "core/LogLocation.h"
+
+#include <Windows.h>   // GetEnvironmentVariableA（DX12E_LOG_DEBUG）
 
 #include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/sinks/base_sink.h>
@@ -47,6 +50,7 @@ protected:
         e.level   = static_cast<int>(msg.level);
         e.epochMs = std::chrono::duration_cast<std::chrono::milliseconds>(msg.time.time_since_epoch()).count();
         const std::string full(msg.payload.data(), msg.payload.size());
+        if (msg.level >= spdlog::level::info) CrashHandler::NoteLogLine(e.level, full.data(), full.size());   // クラッシュ時の尾（lock-free）
         e.category = ClassifyLogCategory(e.level, full);
         SplitLuaStack(full, e.text, e.stack);
         e.frame   = g_frame.load(std::memory_order_relaxed);
@@ -88,13 +92,29 @@ void Logger::Init()
     try { CrashReport::CaptureIfPresent(logDir.empty() ? std::filesystem::current_path() : logDir, CrashReport::DefaultRoot(), &crashId); }
     catch (...) {}
 
+    // §4.5: コンソールとファイルには Info 以上だけを書く（読み込み 1 件ごとの Debug はリングバッファにだけ入る）。
+    //   DX12E_LOG_DEBUG=1 なら従来どおり Debug も書く。
+    const auto fileLevel = [] {
+        char buf[8] = {};
+        const DWORD n = GetEnvironmentVariableA("DX12E_LOG_DEBUG", buf, sizeof(buf));
+        return (n > 0 && n < sizeof(buf) && buf[0] != '0') ? spdlog::level::debug : spdlog::level::info;
+    }();
+
     std::vector<spdlog::sink_ptr> sinks;
-    sinks.push_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
+    {
+        auto console = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+        console->set_level(fileLevel);
+        sinks.push_back(console);
+    }
     // GUI アプリはコンソールが無いので、ログをファイルにも残す（CWD 直下に上書き作成）。
     // 例: build/release から起動すると build/release/dx12_engine.log に出る。
     try {
         auto fileSink = std::make_shared<WidePathFileSink>(loglocation::Resolve("dx12_engine.log"));
-        if (fileSink->IsOpen()) sinks.push_back(fileSink);   // 開けなければコンソールのみで続行
+        if (fileSink->IsOpen())
+        {
+            fileSink->set_level(fileLevel);
+            sinks.push_back(fileSink);   // 開けなければコンソールのみで続行
+        }
     } catch (...) { /* ファイルを開けなくてもコンソールのみで続行 */ }
 
     // エディタのコンソールパネル / log_read 用（インメモリ・直近 kBufCap 件）
@@ -103,8 +123,11 @@ void Logger::Init()
     s_logger = std::make_shared<spdlog::logger>("DX12Engine", sinks.begin(), sinks.end());
     spdlog::set_pattern("[%H:%M:%S.%e] [%^%l%$] %v");
     s_logger->set_level(spdlog::level::debug);
-    s_logger->flush_on(spdlog::level::debug);  // クラッシュ前でも残るよう即時フラッシュ
+    // §4.5: 以前は全レベルで同期フラッシュ（Info のたびにファイルへ書き出し）していた。警告以上だけ即時にし、
+    //   残りは 1 秒ごとに裏のスレッドが書き出す。クラッシュ時の直近ログは CrashHandler の lock-free な尾（NoteLogLine）が持つ。
+    s_logger->flush_on(spdlog::level::warn);
     spdlog::register_logger(s_logger);
+    spdlog::flush_every(std::chrono::seconds(1));
 
     s_logger->info("Logger initialized");
     if (!crashId.empty())
@@ -150,6 +173,7 @@ void Logger::Shutdown()
     if (s_logger)
     {
         s_logger->info("Logger shutting down");
+        s_logger->flush();   // flush_every に任せていた分を落とす前に書き出す
         spdlog::drop("DX12Engine");
         s_logger.reset();
     }

@@ -9,6 +9,8 @@
 
 #include "core/Types.h"
 #include "resource/TextureLoader.h"   // TextureUsage（BC 圧縮の形式選択に使う）
+#include "core/jobs/JobSystem.h"      // テクスチャの Prepare ジョブ（設計書 §4.2）
+#include <deque>
 
 struct ID3D12GraphicsCommandList;
 
@@ -78,6 +80,22 @@ public:
         TextureUsage usage = TextureUsage::Unknown,
         u32 maxDimension = 0);
 
+    // ---- テクスチャの Prepare / Commit（設計書 §4.2）----
+    //   BeginTexturePrepare … メインスレッド。キャッシュに無く、準備中でもなければ Prepare ジョブ（Critical）を 1 本投げる。
+    //                         ジョブはファイル読み・デコード・CPU ミップ・BC 圧縮（1 本にまとめる）・解析まで。GPU / SRV / キャッシュに触らない。
+    //                         usage==Unknown の UI / スプライトもここでデコードする（切替中にメインでデコードしない）。
+    //   PumpTextureCommits  … 毎フレーム（メインスレッド）。準備が済んだ物を、時間（budgetMs）と転送量（budgetBytes）の範囲で
+    //                         SRV 確保・キャッシュ登録・UploadRing へ Commit する。超えた分は次のフレームへ回る。
+    //                         リングの空きが足りないときも回す（専用 staging を増やさない）。1 件目は必ず進める。戻り値 = まだ準備中 / 待ちの件数。
+    //   IsTextureResolved   … キャッシュにある（読めなかった印も含む）＝その参照は片づいた。
+    //   GetOrLoadTexture は準備中の物があれば、そのジョブの完了を待って Commit する（同じ画像を 2 回デコードしない）。
+    void   BeginTexturePrepare(const std::wstring& filePath, bool srgb = true,
+                               TextureUsage usage = TextureUsage::Unknown, u32 maxDimension = 0);
+    size_t PumpTextureCommits(ID3D12GraphicsCommandList* cmdList, double budgetMs, u64 budgetBytes);
+    bool   IsTextureResolved(const std::wstring& filePath, bool srgb = true,
+                             TextureUsage usage = TextureUsage::Unknown, u32 maxDimension = 0) const;
+    size_t PendingTexturePrepares() const { return m_texPending.size(); }
+
     // モデル読み込み（キャッシュ付き）
     const CachedModel* GetOrLoadModel(
         const std::string& filePath,
@@ -91,6 +109,19 @@ public:
         ID3D12GraphicsCommandList* cmdList,
         bool srgb = true,
         TextureUsage usage = TextureUsage::Unknown);
+
+    // ---- 読み込みの要約（設計書 §4.5。1 件ごとのログは Debug に下げ、区切りごとに 1 行の要約だけ Info で出す）----
+    //   キャッシュにミスして読んだ件数と、その壁時間の合計（メインスレッドだけが呼ぶ）。TakeLoadSummary で取り出して 0 に戻す。
+    struct LoadSummary
+    {
+        u32    textures = 0, models = 0;
+        double textureMs = 0.0, modelMs = 0.0;
+    };
+    LoadSummary TakeLoadSummary();
+
+    // 同じ絶対パスのモデルが読み込み済み（キャッシュにある）か。AssetPrefetch が「もう読んである物は先読みしない」の判定に使う。
+    // 正規化キーの索引（m_normKeyCache）に載っている物だけを「あり」とする（無ければ false = 先読みする側に倒す＝無害）。
+    bool IsModelCached(const std::string& filePath);
 
     Texture* GetDefaultWhiteTexture() const { return m_defaultWhite.get(); }
     Texture* GetDefaultNormalTexture() const { return m_defaultNormal.get(); }
@@ -198,6 +229,22 @@ private:
         bool          plain2d = true;             // 2D 単枚のみ張り直せる（cube/array は SRV の張り方が別）
     };
     std::unordered_map<std::wstring, TextureCacheEntry> m_textureCache;
+
+    // Prepare ジョブの待ち行列（キー = キャッシュキー。メインスレッドだけが触る）
+    struct PendingTexture
+    {
+        std::wstring path;
+        bool         srgb = true;
+        TextureUsage usage = TextureUsage::Unknown;
+        u32          maxDimension = 0;
+        jobs::JobHandle<std::shared_ptr<TextureLoader::PreparedTexture>> job;
+    };
+    std::unordered_map<std::wstring, PendingTexture> m_texPending;
+    std::deque<std::wstring>                         m_texPendingOrder;   // 投げた順（Commit もこの順を優先）
+    // 読み込み結果（nullptr = 失敗）をキャッシュへ載せる共通の後段（SRV 確保・登録・遅延解放の予約）
+    Texture* FinishTextureLoad(const std::wstring& cacheKey, const std::wstring& filePath, bool srgb,
+                               TextureUsage usage, u32 maxDimension, std::unique_ptr<Texture> texture);
+    LoadSummary m_loadSummary;
     std::unique_ptr<Texture> m_defaultWhite;
     std::unique_ptr<Texture> m_defaultNormal;         // (128,128,255,255) = flat normal
     std::unique_ptr<Texture> m_defaultMetalRoughness; // (0,128,0,255) = non-metal, mid-rough

@@ -49,6 +49,13 @@ public:
     enum class CompressionMode : int { Off = 0, Fast = 1, HighQuality = 2 };
     static void SetCompressionMode(int mode);
     static CompressionMode GetCompressionMode();
+
+    // ---- BC キャッシュの当たり具合（診断。設計書 §4.5 の読み込み要約と、pak の texcache が効いているかの確認用）----
+    //   pakHit = ビルド時に pak へ焼いた "texcache/" に当たった / diskHit = 実行時のローカルキャッシュに当たった /
+    //   miss = どちらにも無くデコード + 圧縮した（BC 対象のテクスチャだけ数える。usage==Unknown・DDS は対象外）/
+    //   unknownUsage = usage==Unknown のためキャッシュを引かずに毎回デコードした枚数（UI 画像・スプライト）。
+    struct CacheStats { uint32_t pakHit = 0, diskHit = 0, miss = 0, unknownUsage = 0; };
+    static CacheStats TakeCacheStats();   // 取り出して 0 に戻す（どのスレッドからでも）
     static bool IsCompressionEnabled();
 
     // 用途 + 元フォーマットから BC 形式を決める純関数（DXGI_FORMAT_UNKNOWN = 圧縮しない）。
@@ -169,6 +176,25 @@ public:
         const std::string& cacheKey = std::string(),
         uint32_t maxDimension = 0);
 
+    // ---- Prepare / Commit（設計書 §4.2。LoadFromMemory / LoadFromFile を「CPU の部分」と「GPU へ上げる部分」に割った物）----
+    //   Prepare … ファイル / メモリ → BC キャッシュ引き or デコード → 縮小 → ミップ → BC 圧縮 → 透明・G/B 解析。D3D に一切触れない
+    //             （ワーカーから呼んでよい。usage==Unknown の UI / スプライトもここで CPU ミップまで済む）。失敗は nullptr。
+    //   Commit  … メインスレッド。Texture::Initialize（UploadContext の中なら UploadRing へ出る）。
+    //   LoadFromMemory / LoadFromFile = Prepare + Commit（従来の呼び出し側はそのまま動く）。
+    //   ★ワーカーから使うときは、先にそのスレッドで SetCompressOnWorker(true)（BC 圧縮を 1 本に絞り、TEX_COMPRESS_PARALLEL を使わない）。
+    struct PreparedTexture;
+    static std::shared_ptr<PreparedTexture> PrepareFromMemory(
+        const uint8_t* data, size_t dataSize, const char* formatHint,
+        bool srgb = true, TextureUsage usage = TextureUsage::Unknown,
+        const std::string& cacheKey = std::string(), uint32_t maxDimension = 0);
+    static std::shared_ptr<PreparedTexture> PrepareFromFile(
+        const std::wstring& filePath, bool srgb = true, TextureUsage usage = TextureUsage::Unknown,
+        uint32_t maxDimension = 0);
+    static std::unique_ptr<Texture> CommitPrepared(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList,
+                                                   PreparedTexture& prepared);
+    static uint64_t PreparedUploadBytes(const PreparedTexture& prepared);   // GPU へ送るバイト数の目安（Commit の予算用）
+    static void SetCompressOnWorker(bool on);                               // 今のスレッドの BC 圧縮を「1 本にまとめる・並列にしない」モードにする
+
     // glTF の occlusionTexture が metallicRoughness と別画像のとき、読み込み時に ORM（R=AO / G=roughness /
     // B=metallic）を 1 枚へ詰める。入力はエンコード済みバイト列（PNG/JPG 等の WIC 形式）。
     //   ao  : AO 画像（R を AO として使う。グレースケールも R に入る）
@@ -213,6 +239,20 @@ public:
         const uint8_t* data, size_t dataSize,
         const std::string& ext,
         const std::string& cacheKey);
+
+    // 上の LoadCubeFromEquirectMemory を「CPU の部分」と「GPU へ上げる部分」に割った物（設計書 §4.4: デコード + ハッシュを job へ）。
+    //   Prepare … ハッシュ → キャッシュ読み / デコード + キューブ変換 → キャッシュ保存。D3D に触らないのでワーカーから呼んでよい。
+    //   Upload  … メインスレッドで GPU へ上げる（cmdList へ記録）。2 つを続けて呼ぶと LoadCubeFromEquirectMemory と同じ結果。
+    //   ★data は Prepare が戻るまで生きていること。戻り値は中身を隠した不透明型（DirectXTex のヘッダを引かないため）。
+    struct PreparedCube;
+    static std::shared_ptr<PreparedCube> PrepareCubeFromEquirectMemory(
+        const uint8_t* data, size_t dataSize,
+        const std::string& ext,
+        const std::string& cacheKey);
+    static std::unique_ptr<Texture> UploadPreparedCube(
+        GraphicsDevice& device,
+        ID3D12GraphicsCommandList* cmdList,
+        PreparedCube& prepared);
 };
 
 } // namespace dx12e

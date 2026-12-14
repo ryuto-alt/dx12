@@ -1,6 +1,7 @@
 #include "resource/ModelLoader.h"
 
 #include "core/Assert.h"
+#include "core/DebugOut.h"
 #include "core/Logger.h"
 #include "graphics/GraphicsDevice.h"
 #include "graphics/Texture.h"
@@ -1183,7 +1184,7 @@ ModelData ModelLoader::LoadFromFile(
                         char dbg[512];
                         snprintf(dbg, sizeof(dbg), "[Texture] mat=%u path='%s' embedded=%u\n",
                             aiMeshPtr->mMaterialIndex, texPath.C_Str(), scene->mNumTextures);
-                        OutputDebugStringA(dbg);
+                        DebugOutA(dbg);
                     }
 
                     // Assimp: 埋め込みテクスチャは "*N" か GetEmbeddedTexture で取得
@@ -1871,7 +1872,7 @@ ModelData ModelLoader::LoadFromFile(
 
     result.skeleton = std::move(skeleton);
 
-    Logger::Info("Model loaded: {} ({} meshes)", filePath.string(),
+    Logger::Debug("Model loaded: {} ({} meshes)", filePath.string(),
                  static_cast<u32>(result.meshes.size()));
 
     return result;

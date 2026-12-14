@@ -26,6 +26,10 @@
 #include "core/PathResolver.h"
 #include "core/SafeRemove.h"   // 再帰削除の最後の砦（断った理由をログへ出す）
 #include "core/ReleaseNotes.h"   // 「更新内容」の前回→今の版の範囲（--show-whats-new の既定の前回版）
+#include <functional>
+#include "core/jobs/JobSystem.h"
+// AssetPrefetch.h は assimp のヘッダを引くので、Application.cpp（assimp のインクルードパスが無い）からは宣言だけを置く。
+namespace dx12e::prefetch { void SetModelCachedQuery(std::function<bool(const std::string&)> query); }
 #include "resource/AssetPrewarmer.h"   // unique_ptr のデストラクタに完全型が要る
 #include "resource/TextureLoader.h"   // TEXBAKE: 使ったキャッシュ一覧の書き出し
 #include <fstream>
@@ -512,6 +516,8 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
         SplashScreen::SetStage(splash::Stage::Assets);
         m_resourceManager = std::make_unique<ResourceManager>();
         m_resourceManager->Initialize(m_graphicsDevice.get(), m_srvHeap.get(), cmdList);
+        // 起動の先読み（ゲームのみ）は、もう読み込み済みのモデルを先読みしない（warm の切替の無駄な 8 スレッドを止める）。
+        prefetch::SetModelCachedQuery([rm = m_resourceManager.get()](const std::string& p) { return rm->IsModelCached(p); });
 
         m_materialAssetManager = std::make_unique<MaterialAssetManager>();
         m_materialAssetManager->Initialize(m_resourceManager.get(), m_graphicsDevice.get(), m_srvHeap.get());
@@ -2513,8 +2519,7 @@ void Application::Shutdown()
     AtmosphereShutdown();   // 物理ベース大気 A1（LUT・ディスクリプタを srvHeap 生存中に返す。確保していなければ何もしない）
     if (m_iblBaker)
     {
-        if (m_iblReady && m_srvHeap)
-            m_srvHeap->FreeBlock(m_iblBaker->GetSrvBlockStart(), m_iblBaker->GetSrvBlockCount());
+        if (m_srvHeap) m_iblBaker->ReleaseSrvBlocks(*m_srvHeap);   // 3 セットぶんの永続ブロック
         if (m_srvHeap) m_iblBaker->FreeRebakeDescriptors(*m_srvHeap);
         m_iblBaker->Reset();
         m_iblBaker.reset();
@@ -2525,6 +2530,8 @@ void Application::Shutdown()
         m_envCubeSrvIndex = DescriptorHeap::kInvalidIndex;
     }
     m_envCubeTex.reset();
+    ReleaseIblEnvResources();   // 退避中の環境キューブ（アクティブでないセットの物）と準備 job
+    jobs::JobSystem::ShutdownGlobal();   // 準備 job が残っていれば取り消して join（Texture 等は触らないが、終了時の競合を避ける）
     m_cameraPreviewLdrRT.reset();
     m_cameraPreviewRT.reset();
     m_sceneRT.reset();
@@ -2605,6 +2612,7 @@ void Application::Shutdown()
     m_previewFrameCB.reset();
     m_split.reset();   // m_scriptEngine（req を借りている）より後・m_srvHeap/デバイスより前
     m_camRt.reset();   // カメラのレンダーターゲット（m_srvHeap より前。GPU はこの時点で止まっている）
+    prefetch::SetModelCachedQuery(nullptr);   // 先読みが ResourceManager を指したままにしない
     m_resourceManager.reset();
     ShaderManager::SetInstance(nullptr);
     m_shaderManager.reset();

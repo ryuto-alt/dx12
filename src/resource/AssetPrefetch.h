@@ -11,6 +11,7 @@
 // 先回りしすぎてメモリを食わないよう、読み込み側（メインスレッド）が使った位置から一定数だけ先を読む。
 // 先読みが間に合っていない / 外れたものは、従来どおりメインスレッドが自分で読む（結果は同じ）。
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -30,7 +31,15 @@ struct ImportedScene
     unsigned int                      flags     = 0;       // 解析に使った Assimp の後処理フラグ
 };
 
+// 「このモデルはもう ResourceManager のキャッシュにある」かを答える関数を登録する（Application が起動時に 1 回）。
+// ★2 回目以降のシーン切替（warm）では、シーンのモデルのほとんどが既にキャッシュにある。それを先読みすると、8 スレッドが
+//   Assimp の解析と pak の復号をやり直した挙句に誰にも引き取られず捨てられる（実測: v7_proto への warm 切替でプロセスの
+//   CPU 1.9 秒に対しメインの CPU 0.3 秒。メインはその CPU の奪い合いで sceneLoad の壁時間が CPU 時間の 3.6 倍になっていた）。
+//   登録が無ければ従来どおり全部を先読みする。呼ばれるのはメインスレッド（BeginScene の中）だけ。
+void SetModelCachedQuery(std::function<bool(const std::string&)> query);
+
 // 先読みを始める。modelAbsPaths は読み込まれる順（Scene::Spawn に渡す絶対パスと同じ形）。ゲームモード以外では何もしない。
+// キャッシュ済みのモデル（SetModelCachedQuery）は除く。残りが 0 件なら何も始めない。
 void BeginScene(const std::vector<std::string>& modelAbsPaths);
 
 // ModelLoader::LoadFromFile から: 先読みした解析結果を引き取る。まだ始まっていないモデルは false（呼び出し側が自分で読む。

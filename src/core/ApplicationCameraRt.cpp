@@ -16,11 +16,15 @@ using namespace appdetail;
 
 void Application::SyncCameraRenderTargets()
 {
-    auto waitIdle = [this]() { if (m_commandQueue) m_commandQueue->WaitIdle(); };
+    // ★WaitIdle はしない（設計書 §4.4）。資源は DeferredRelease でフェンス連動に返し、スロットの再利用は退役フェンスの完了後。
+    //   シーン切替の窓で GPU を丸ごと待っていた（実測 4.3 ms ほか）のをやめる。
+    const CameraRenderTargetPool::Fence fence{
+        m_commandQueue ? m_commandQueue->GetCompletedValue() : ~0ull,
+        m_commandQueue ? m_commandQueue->GetLastSignaledValue() : 0ull };
     const bool playing = (m_isGameMode || m_engineMode == EngineMode::Playing) && m_scene && m_graphicsDevice && m_srvHeap;
     if (!playing)
     {
-        if (m_camRt) m_camRt->ReleaseAll(waitIdle);   // 停止 / ランチャー: 資源を持ち越さない
+        if (m_camRt) m_camRt->ReleaseAll(fence);   // 停止 / ランチャー: 資源を持ち越さない
         m_camRtSceneGen = -1;
         return;
     }
@@ -52,7 +56,7 @@ void Application::SyncCameraRenderTargets()
     // 同じ名前のカメラが次のシーンにあっても、前のシーンの最後の絵を持ち越さない。
     if (m_camRtSceneGen != m_sceneGeneration)
     {
-        m_camRt->ReleaseAll(waitIdle);
+        m_camRt->ReleaseAll(fence);
         m_camRtSceneGen = m_sceneGeneration;
     }
     // 持ち主のカメラが消えた / CameraRenderTarget を外した（シーン切替で registry ごと作り直された場合を含む）スロットは捨てる。
@@ -62,10 +66,10 @@ void Application::SyncCameraRenderTargets()
         if (!s || !s->used) continue;
         const entt::entity owner = static_cast<entt::entity>(s->owner);
         if (!reg.valid(owner) || !reg.all_of<CameraRenderTarget, CameraComponent>(owner))
-            m_camRt->ReleaseSlot(i, waitIdle);
+            m_camRt->ReleaseSlot(i, fence);
     }
 
-    m_camRt->Sync(reqs, waitIdle);
+    m_camRt->Sync(reqs, fence);
 
     // ready の旗をコンポーネントへ返す（Lua の getRenderTarget / テスト用）
     for (auto [e, crt] : reg.view<CameraRenderTarget>().each())

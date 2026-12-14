@@ -7,6 +7,7 @@
 #include <D3D12MemAlloc.h>
 
 #include <mutex>
+#include <utility>
 #include <vector>
 
 #include "core/Types.h"
@@ -40,6 +41,20 @@ public:
     // 所有権を受け取る。alloc は呼び出し側でメンバを nullptr にすること。
     static void Defer(Microsoft::WRL::ComPtr<ID3D12Resource> res, D3D12MA::Allocation* alloc);
 
+    // 任意の COM オブジェクト（PSO・ルートシグネチャ・深度バッファなど ID3D12Resource 以外）を、フェンス完了まで保持して
+    // から Release する（設計書 §4.4: WaitIdle の代わり）。所有権を受け取る。
+    // Enable 前/Disable 後は即時に解放する。nullptr は何もしない。
+    static void Defer(Microsoft::WRL::ComPtr<IUnknown> object);
+    template <class T>
+    static void DeferObject(Microsoft::WRL::ComPtr<T>& obj)   // obj を空にして預ける
+    {
+        if (!obj) return;
+        Microsoft::WRL::ComPtr<IUnknown> u;
+        obj.As(&u);
+        obj.Reset();
+        Defer(std::move(u));
+    }
+
     // 任意の後始末を、現在投入中のフレームのフェンス完了後に実行する(W05-06: ディスクリプタの遅延返却)。
     // Enable 前/Disable 後は即時に実行する。fn は Collect/FlushAll の中で、
     // mutex の外で呼ばれる(fn から Defer / DescriptorHeap::Free を呼んでもよい)。
@@ -70,6 +85,7 @@ private:
         u32                                    pb = 0;
         u32                                    pc = 0;
         u64                                    fence = 0;   // 0 = 未確定(Stamp待ち)
+        Microsoft::WRL::ComPtr<IUnknown>       unk;         // Defer(ComPtr<IUnknown>) で預かった任意の COM オブジェクト（aggregate 初期化の順序を保つため末尾）
     };
 
     static void ReleaseEntry(Entry& e);

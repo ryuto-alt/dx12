@@ -3772,3 +3772,25 @@ if(TARGET Scene)
     endif()
     add_test(NAME scene_duplicate_guid_test COMMAND SceneDuplicateGuidTests)
 endif()
+
+# シーン切替の高速化 段 A（docs/SCENE_LOAD_UNOPAK_DESIGN.md §4.1 / §4.4）: 純ロジックの単体テスト（GPU 不要・スタンドアロン）。
+#   JobsTests    … 優先度の順序 / 結果と例外の伝播 / Then / WhenAll / 取り消し / 終了時の join / Background の同時本数の上限
+#   IblSetCacheTests … IBL セットの LRU（キー一致 / 空き → 揮発 → 最古の順の焼き先選び / フェンスでの再利用可否）
+add_executable(JobsTests jobs_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/jobs/JobSystem.cpp)
+target_include_directories(JobsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(JobsTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(JobsTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME JobsTests COMMAND JobsTests)
+set_tests_properties(JobsTests PROPERTIES TIMEOUT 60)
+
+add_executable(IblSetCacheTests ibl_set_cache_test.cpp)
+target_include_directories(IblSetCacheTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(IblSetCacheTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(IblSetCacheTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME IblSetCacheTests COMMAND IblSetCacheTests)

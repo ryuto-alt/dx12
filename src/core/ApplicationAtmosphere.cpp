@@ -386,14 +386,8 @@ bool Application::LoadAtmosphereEnvironment(ID3D12GraphicsCommandList* cmd)
     AtmoHost& h = *m_atmo;
     const AtmosphereSettings& s = m_scene->GetAtmosphereSettings();
 
-    // 既存の IBL / 環境を解放（LoadSkyboxIfNeeded と同じ手順）
-    if (m_iblReady && m_srvHeap)
-        m_srvHeap->FreeBlock(m_iblBaker->GetSrvBlockStart(), m_iblBaker->GetSrvBlockCount());
-    if (m_envCubeSrvIndex != DescriptorHeap::kInvalidIndex && m_srvHeap)
-        m_srvHeap->Free(m_envCubeSrvIndex);
-    m_envCubeSrvIndex = DescriptorHeap::kInvalidIndex;
-    m_envCubeTex.reset();
-    m_iblReady = false;
+    // 焼き込み先は GPU が読んでいないセット（旧セットは CommitIblBake が退避する。大気のセットは揮発＝キャッシュしない）
+    const int atmoTarget = AcquireIblBakeTarget();
 
     // LUT（全部）+ 環境キューブ
     const XMFLOAT3 cam = m_camera ? m_camera->GetPosition() : XMFLOAT3{0, 0, 0};
@@ -408,6 +402,8 @@ bool Application::LoadAtmosphereEnvironment(ID3D12GraphicsCommandList* cmd)
     // 派生（irradiance / prefilter / BRDF LUT）
     m_iblBaker->Bake(*m_graphicsDevice, cmd, *m_srvHeap, h.renderer.SkyCubeResource());
     m_iblReady = m_iblBaker->IsValid();
+    CommitIblBake(atmoTarget, IblSetCache::MakeKey(kAtmosphereSkyPath, 0, 0, 0), /*cacheable=*/false, nullptr,
+                  DescriptorHeap::kInvalidIndex);
     m_loadedSkyboxPath = kAtmosphereSkyPath;
 
     h.iblValid = m_iblReady;

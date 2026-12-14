@@ -217,10 +217,15 @@ void Application::UpdateProjectLoad(f32 dt)
             const char* base = (slash == std::string::npos)
                              ? job.current.c_str() : job.current.c_str() + slash + 1;
             // %を先頭に出す。スプラッシュは横に長いので、割合 → 件数 → ファイル名の順。
+            // 件数 = Commit 済みのテクスチャ + 読み終えたモデル（テクスチャはワーカーで準備して予算つきで Commit する）
+            const size_t total = job.texTotal + job.modelsTotal;
+            const size_t texDone = job.texTotal > job.texPending ? job.texTotal - job.texPending : 0;
+            const size_t done = job.prepStarted ? (texDone + job.modelsDone) : job.next;
+            const size_t denom = job.prepStarted && total > 0 ? total : job.assets.size();
             const int pct = static_cast<int>(
-                static_cast<f64>(job.next) / static_cast<f64>(job.assets.size()) * 100.0 + 0.5);
+                static_cast<f64>(done) / static_cast<f64>(denom) * 100.0 + 0.5);
             snprintf(buf, sizeof(buf), "アセットを読み込み中... %d%%  (%zu / %zu)  %s",
-                     pct, job.next, job.assets.size(), base);
+                     pct, done, denom, base);
         }
         else if (job.needsScan)
         {

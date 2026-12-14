@@ -4,6 +4,7 @@
 
 #include "core/Assert.h"
 #include "core/Logger.h"
+#include "graphics/DeferredRelease.h"
 #include "graphics/FrameResources.h"
 #include "graphics/GraphicsDevice.h"
 
@@ -29,12 +30,22 @@ void CameraRenderTargetPool::Initialize(GraphicsDevice& device, DescriptorHeap* 
     m_dsvHeap->Initialize(device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV, camrt::kMaxTargets, false);
 }
 
-void CameraRenderTargetPool::DestroyResources(Slot& s)
+// 資源だけを遅延解放へ回す。進行中のフレームが読んでいるかもしれないので即時には壊さない（DeferredRelease はフェンス連動）。
+// スロットの RTV / SRV / DSV を書き換えてよいのは fence.lastSignaled までのフレームが完了してから（retireFence）。
+void CameraRenderTargetPool::RetireResources(Slot& s, const Fence& fence)
+{
+    if (s.hdr) { auto r = s.hdr->DetachResource(); DeferredRelease::DeferObject(r); }
+    if (s.ldr) { auto r = s.ldr->DetachResource(); DeferredRelease::DeferObject(r); }
+    DeferredRelease::DeferObject(s.depth);
+    s.retireFence = fence.lastSignaled;
+    s.width = s.height = 0;
+    ++s.generation;
+}
+
+void CameraRenderTargetPool::DestroyResources(Slot& s, const Fence& fence)
 {
     if (s.used) Logger::Info("CameraRenderTarget: '{}' を解放（スロット {}）", s.name, static_cast<int>(&s - m_slots));
-    if (s.hdr) s.hdr->ReleaseResource();
-    if (s.ldr) s.ldr->ReleaseResource();
-    s.depth.Reset();
+    RetireResources(s, fence);
     s.used = false;
     s.name.clear();
     s.width = s.height = 0;
@@ -97,8 +108,7 @@ void CameraRenderTargetPool::CreateResources(Slot& s, u32 w, u32 h)
     ++s.generation;
 }
 
-bool CameraRenderTargetPool::Sync(const std::vector<camrt::Request>& requests,
-                                  const std::function<void()>& waitIdle)
+bool CameraRenderTargetPool::Sync(const std::vector<camrt::Request>& requests, const Fence& fence)
 {
     if (!m_device) return false;
 
@@ -115,30 +125,40 @@ bool CameraRenderTargetPool::Sync(const std::vector<camrt::Request>& requests,
     }
 
     bool changed = false;
-    const bool destructive = !plan.toFree.empty() || !plan.toResize.empty() || !plan.toCreate.empty();
-    // 作成も待つ: 材質の SRV ブロックを張り直すので、描画中のフレームが旧ディスクリプタを読んでいない状態にする。
-    if (destructive && waitIdle) waitIdle();
+    // ★WaitIdle はしない（設計書 §4.4）。壊す資源は DeferredRelease へ、スロットのディスクリプタは「退役フェンスの完了後」にだけ
+    //   書き換える。まだ完了していないスロットは今回は見送り（plan は状態から毎回作り直すので、次の Sync で同じ作業が出る）。
+    //   材質の SRV は Version() が進んだときに張り直される（ApplicationPipeline）ので、Ready() でない間は Find が null＝黒のまま。
 
     for (u32 s : plan.toFree)
     {
-        DestroyResources(m_slots[s]);
+        DestroyResources(m_slots[s], fence);
         changed = true;
     }
     for (u32 s : plan.toResize)
     {
-        // 大きさは該当する要求から取る
+        // 大きさ変更 = 「資源を捨てる」→（退役フェンス完了後に）「作る」の 2 段。大きさは該当する要求から取る。
         for (size_t i = 0; i < requests.size(); ++i)
             if (plan.slotOfRequest[i] == static_cast<int>(s))
             {
+                Slot& sl = m_slots[s];
                 const u32 w = camrt::ClampSize(requests[i].width), h = camrt::ClampSize(requests[i].height);
-                Logger::Info("CameraRenderTarget: '{}' を {}x{} へ", m_slots[s].name, w, h);
-                CreateResources(m_slots[s], w, h);
-                changed = true;
+                if (sl.hdr && sl.hdr->HasResource())
+                {
+                    Logger::Info("CameraRenderTarget: '{}' を {}x{} へ", sl.name, w, h);
+                    RetireResources(sl, fence);   // used / name は残す。width = 0 なので次の計画でも toResize に出る
+                    changed = true;
+                }
+                if (sl.retireFence <= fence.completed)
+                {
+                    CreateResources(sl, w, h);
+                    changed = true;
+                }
                 break;
             }
     }
     for (u32 s : plan.toCreate)
     {
+        if (m_slots[s].retireFence > fence.completed) continue;   // 直前まで別の持ち主が使っていた。GPU が読み終わるまで待つ
         for (size_t i = 0; i < requests.size(); ++i)
             if (plan.slotOfRequest[i] == static_cast<int>(s))
             {
@@ -169,22 +189,20 @@ bool CameraRenderTargetPool::Sync(const std::vector<camrt::Request>& requests,
     return changed;
 }
 
-void CameraRenderTargetPool::ReleaseAll(const std::function<void()>& waitIdle)
+void CameraRenderTargetPool::ReleaseAll(const Fence& fence)
 {
     bool any = false;
     for (auto& s : m_slots) if (s.used) any = true;
     if (!any) return;
-    if (waitIdle) waitIdle();
     for (auto& s : m_slots)
-        if (s.used) DestroyResources(s);
+        if (s.used) DestroyResources(s, fence);
     ++m_version;
 }
 
-void CameraRenderTargetPool::ReleaseSlot(u32 index, const std::function<void()>& waitIdle)
+void CameraRenderTargetPool::ReleaseSlot(u32 index, const Fence& fence)
 {
     if (index >= camrt::kMaxTargets || !m_slots[index].used) return;
-    if (waitIdle) waitIdle();
-    DestroyResources(m_slots[index]);
+    DestroyResources(m_slots[index], fence);
     ++m_version;
 }
 

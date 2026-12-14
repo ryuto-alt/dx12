@@ -53,6 +53,7 @@ struct State
 };
 
 State g_s;
+std::function<bool(const std::string&)> g_modelCachedQuery;   // SetModelCachedQuery
 
 constexpr size_t kWindow = 48;                    // 本体が使った位置より先を読む個数の上限
 constexpr size_t kMaxPrefetchBytes = 768ull << 20; // 先読みキャッシュの上限（超えたら本体が消費するまで待つ）
@@ -195,10 +196,30 @@ void WorkerMain()
 
 } // namespace
 
+void SetModelCachedQuery(std::function<bool(const std::string&)> query)
+{
+    g_modelCachedQuery = std::move(query);
+}
+
 void BeginScene(const std::vector<std::string>& modelAbsPaths)
 {
     if (!vfs::InGameMode() || modelAbsPaths.empty()) return;
     EndScene();
+    // 読み込み済みのモデルは先読みしない（warm の切替で全部が無駄になる）。重複の除去は下のループが行う。
+    std::vector<std::string> wanted;
+    if (g_modelCachedQuery)
+    {
+        wanted.reserve(modelAbsPaths.size());
+        std::unordered_set<std::string> seenCached;
+        for (const std::string& p : modelAbsPaths)
+        {
+            if (seenCached.count(p)) continue;
+            if (g_modelCachedQuery(p)) { seenCached.insert(p); continue; }
+            wanted.push_back(p);
+        }
+        if (wanted.empty()) return;
+    }
+    const std::vector<std::string>& paths = g_modelCachedQuery ? wanted : modelAbsPaths;
     {
         std::lock_guard<std::mutex> lk(g_s.m);
         g_s.jobs.clear();
@@ -208,7 +229,7 @@ void BeginScene(const std::vector<std::string>& modelAbsPaths)
         g_s.stop = false;
         g_s.imported = g_s.taken = g_s.skipped = g_s.waits = 0;
         g_s.waitUs = 0;
-        for (const std::string& p : modelAbsPaths)
+        for (const std::string& p : paths)
         {
             const std::string key = LowerSlash(p);
             if (key.empty() || key.rfind("__primitive_", 0) == 0 || EndsWith(key, ".vgeo")) continue;

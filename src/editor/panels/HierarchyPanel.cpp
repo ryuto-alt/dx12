@@ -1,4 +1,5 @@
 #include "editor/panels/HierarchyPanel.h"
+#include "core/DebugOut.h"
 #include "editor/UiTokens.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
@@ -655,7 +656,7 @@ void HierarchyPanel::DrawEntityNode(entt::registry& reg, EditorContext& ctx, ent
             snprintf(dbgBuf, sizeof(dbgBuf),
                 "[Hierarchy DND_SCRIPT] entity=%u abs=%s base=%s rel=%s\n",
                 static_cast<u32>(e), abs.c_str(), base.c_str(), rel.c_str());
-            OutputDebugStringA(dbgBuf);
+            DebugOutA(dbgBuf);
 
             ctx.pendingScriptAttachments.push_back({e, rel});
         }

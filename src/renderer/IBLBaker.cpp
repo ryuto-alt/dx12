@@ -98,6 +98,11 @@ void IBLBaker::Initialize(GraphicsDevice& device, const std::wstring& shaderDirW
 void IBLBaker::RecreatePipelines(GraphicsDevice& device)
 {
     auto* dev = device.GetDevice();
+    // ホットリロードで IntegrateBRDF(V2) が変わったら LUT を焼き直す（次の Bake で。状態は SRV のまま残っているので BakeLutOnce が UAV へ戻す）
+    // ★「焼き済み」フラグは落とさない（落とすと次の Bake までシェーダが LUT 未準備の分岐へ落ちて絵が変わる。
+    //   起動直後にも 1 回リロードが走るのでゴールデンが崩れた）。焼き直しは次の Bake で行う。
+    m_lutRebake = true;
+    m_lutV2Rebake = true;
     auto makeCS = [&](const std::wstring& cso, Microsoft::WRL::ComPtr<ID3D12PipelineState>& out)
     {
         auto bc = ShaderCompiler::LoadFromFile(m_shaderDir + cso);
@@ -156,8 +161,13 @@ void IBLBaker::CreateDerivedResources(GraphicsDevice& device)
             &d, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&out)));
     };
 
-    makeArrayTex(kIrradianceSize, 6, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, m_irradianceCube);
-    makeArrayTex(kPrefilterSize, 6, kPrefilterMips, DXGI_FORMAT_R16G16B16A16_FLOAT, m_prefilteredCube);
+    for (int i = 0; i < kMaxSets; ++i)
+    {
+        makeArrayTex(kIrradianceSize, 6, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, m_sets[i].irradiance);
+        makeArrayTex(kPrefilterSize, 6, kPrefilterMips, DXGI_FORMAT_R16G16B16A16_FLOAT, m_sets[i].prefiltered);
+        m_sets[i].state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    }
+    m_lutState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 
     {
         D3D12_RESOURCE_DESC d{};
@@ -190,11 +200,11 @@ void IBLBaker::CreateDerivedResources(GraphicsDevice& device)
         m_lutV2Baked = false;
     }
 
-    // constants upload バッファ（dispatch ぶんの 256B スロット）
+    // constants upload バッファ（dispatch ぶんの 256B スロット）。セットごとに 8 スロット（CbSlotBase）+ 共有の LUT 用 2 スロット
     {
         D3D12_RESOURCE_DESC bd{};
         bd.Dimension        = D3D12_RESOURCE_DIMENSION_BUFFER;
-        bd.Width            = kCBSlotStride * 8;
+        bd.Width            = kCBSlotStride * (kMaxSets * 8 + 2);
         bd.Height           = 1;
         bd.DepthOrArraySize = 1;
         bd.MipLevels        = 1;
@@ -215,103 +225,47 @@ void IBLBaker::Bake(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList,
     DX_ASSERT(m_initialized, "IBLBaker::Initialize must be called before Bake");
     auto* dev = device.GetDevice();
 
-    m_hasEnv = (envCube != nullptr);
+    // 焼き込み先。SetBakeTarget が無ければアクティブ＝その場で焼き直し（起動時・従来互換）。
+    //   ★その場の焼き直しは、GPU がそのセットを読んでいない（WaitIdle 済み / 起動直後）ときだけ。
+    DX_ASSERT(!m_targetMode || m_target >= 0, "IBLBaker::Bake: AcquireIblBakeTarget 無しのその場焼き（GPU が読み中のセットを壊す）");
+    const int setIdx = (m_target >= 0) ? m_target : m_active;
+    m_target = -1;
+    DerivedSet& set = m_sets[setIdx];
 
-    // ----- shader-visible 永続 SRV ブロック(3枚): t5=irradiance, t6=prefiltered, t7=brdf -----
-    // W2-C9: 後ろに V2 用の 3 枚（irradiance / prefiltered / LUT v2。同じ並び）を足して 6 枚の連続領域にする（GetSrvBlockCount = 6。Free する側は件数を取るだけ）。
-    m_blockStart = srvHeap.AllocateBlock(6);
-    DX_ASSERT(m_blockStart != DescriptorHeap::kInvalidIndex, "IBL SRV block allocation failed");
-    {
-        D3D12_SHADER_RESOURCE_VIEW_DESC s{};
-        s.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        s.Format                  = DXGI_FORMAT_R16G16B16A16_FLOAT;
-        s.ViewDimension           = D3D12_SRV_DIMENSION_TEXTURECUBE;
-        s.TextureCube.MipLevels   = 1;
-        dev->CreateShaderResourceView(m_irradianceCube.Get(), &s, srvHeap.GetCpuHandle(m_blockStart));
+    set.hasEnv = (envCube != nullptr);
+    EnsureSetBlock(device, srvHeap, setIdx);   // セットごとの永続 SRV ブロック（初回だけ確保 + ビューを張る）
 
-        s.TextureCube.MipLevels = kPrefilterMips;
-        dev->CreateShaderResourceView(m_prefilteredCube.Get(), &s, srvHeap.GetCpuHandle(m_blockStart + 1));
-
-        D3D12_SHADER_RESOURCE_VIEW_DESC l{};
-        l.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        l.Format                  = kBrdfFormat;
-        l.ViewDimension           = D3D12_SRV_DIMENSION_TEXTURE2D;
-        l.Texture2D.MipLevels     = 1;
-        dev->CreateShaderResourceView(m_brdfLut.Get(), &l, srvHeap.GetCpuHandle(m_blockStart + 2));
-
-        // V2 のブロック: 環境の 2 枚は同じ実体、LUT だけ v2（64 x 66）
-        s.TextureCube.MipLevels = 1;
-        dev->CreateShaderResourceView(m_irradianceCube.Get(), &s, srvHeap.GetCpuHandle(m_blockStart + 3));
-        s.TextureCube.MipLevels = kPrefilterMips;
-        dev->CreateShaderResourceView(m_prefilteredCube.Get(), &s, srvHeap.GetCpuHandle(m_blockStart + 4));
-        dev->CreateShaderResourceView(m_brdfLutV2.Get(), &l, srvHeap.GetCpuHandle(m_blockStart + 5));
-    }
-
-    // 派生3枚のステート遷移。★Bake は環境マップ差し替え/シーン切替で何度も呼ばれるので、
+    // セットの派生 2 枚のステート遷移。★Bake は環境マップ差し替え/シーン切替で何度も呼ばれるので、
     //   毎回「今どのステートか」を見て動かす。決め打ちで UNORDERED_ACCESS を StateBefore に
     //   すると 2 回目以降で不整合になり、ドライバが ACCESS_VIOLATION で落ちる。
     auto transitionDerived = [&](D3D12_RESOURCE_STATES after)
     {
-        if (m_derivedState == after) return;
-        D3D12_RESOURCE_BARRIER b[3]{};
-        ID3D12Resource* res[3] = { m_irradianceCube.Get(), m_prefilteredCube.Get(), m_brdfLut.Get() };
-        for (int i = 0; i < 3; ++i)
+        if (set.state == after) return;
+        D3D12_RESOURCE_BARRIER b[2]{};
+        ID3D12Resource* res[2] = { set.irradiance.Get(), set.prefiltered.Get() };
+        for (int i = 0; i < 2; ++i)
         {
             b[i].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
             b[i].Transition.pResource   = res[i];
             b[i].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-            b[i].Transition.StateBefore = m_derivedState;
+            b[i].Transition.StateBefore = set.state;
             b[i].Transition.StateAfter  = after;
         }
-        cmdList->ResourceBarrier(3, b);
-        m_derivedState = after;
+        cmdList->ResourceBarrier(2, b);
+        set.state = after;
     };
 
     // env が無ければ irradiance / prefiltered は焼かず、リソースを SRV へ遷移して bind 可能にして終了（hasIBL=false 運用）。
     // ★BRDF LUT だけは環境に依らないので焼く（マルチスキャッタの補償・シーンの方向アルベドは直接光でも使う。
-    //   焼かずに放置すると中身が未初期化のまま読まれる）。
+    //   焼かずに放置すると中身が未初期化のまま読まれる）。LUT はセット共有で 1 回だけ。
     if (!envCube)
     {
-        if (!m_lutBaked)
-        {
-            transitionDerived(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            const u32 tmp = srvHeap.AllocateBlock(2);   // [0] = 未使用の SRV（テーブルを張るため null）/ [1] = LUT の UAV
-            DX_ASSERT(tmp != DescriptorHeap::kInvalidIndex, "IBL LUT temp descriptor allocation failed");
-            {
-                D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
-                sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-                sd.ViewDimension           = D3D12_SRV_DIMENSION_TEXTURECUBE;
-                sd.Format                  = DXGI_FORMAT_R16G16B16A16_FLOAT;
-                sd.TextureCube.MipLevels   = 1;
-                dev->CreateShaderResourceView(nullptr, &sd, srvHeap.GetCpuHandle(tmp));
-                D3D12_UNORDERED_ACCESS_VIEW_DESC lu{};
-                lu.Format        = kBrdfFormat;
-                lu.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-                dev->CreateUnorderedAccessView(m_brdfLut.Get(), nullptr, &lu, srvHeap.GetCpuHandle(tmp + 1));
-            }
-            u8* cbBase = nullptr;
-            ThrowIfFailed(m_cbUpload->Map(0, nullptr, reinterpret_cast<void**>(&cbBase)));
-            const IBLConstants c{ kBrdfSize, 0.0f, 0u, 0u };
-            std::memcpy(cbBase + static_cast<size_t>(1 + kPrefilterMips) * kCBSlotStride, &c, sizeof(c));
-            m_cbUpload->Unmap(0, nullptr);
-            ID3D12DescriptorHeap* heaps[] = { srvHeap.GetHeap() };
-            cmdList->SetDescriptorHeaps(1, heaps);
-            cmdList->SetComputeRootSignature(m_computeRS.Get());
-            cmdList->SetPipelineState(m_psoBrdf.Get());
-            cmdList->SetComputeRootConstantBufferView(0, m_cbUpload->GetGPUVirtualAddress()
-                + static_cast<UINT64>(1 + kPrefilterMips) * kCBSlotStride);
-            cmdList->SetComputeRootDescriptorTable(1, srvHeap.GetGpuHandle(tmp));
-            cmdList->SetComputeRootDescriptorTable(2, srvHeap.GetGpuHandle(tmp + 1));
-            cmdList->Dispatch(kBrdfSize / 8, kBrdfSize / 8, 1);
-            transitionDerived(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-            // Bake は Execute + WaitIdle 込みで呼ばれる運用（下の env 経路と同じ）なので即時 Free で安全
-            srvHeap.FreeBlock(tmp, 2);
-            m_lutBaked = true;
-            Logger::Info("IBL: BRDF LUT を焼きました（環境マップ無し。マルチスキャッタ / シーン用）");
-        }
+        BakeLutOnce(device, cmdList, srvHeap);
         transitionDerived(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         BakeLutV2Once(device, cmdList, srvHeap);
-        m_valid = true;   // テーブルは有効（irradiance / prefiltered は中身ダミー、LUT は実物）
+        set.bakedEnvSize = 0;
+        set.valid = true;   // テーブルは有効（irradiance / prefiltered は中身ダミー、LUT は実物）
+        m_active = setIdx;
         return;
     }
 
@@ -333,7 +287,7 @@ void IBLBaker::Bake(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList,
     // compute のディスクリプタテーブルは shader-visible ヒープが要る。
     // env SRV(1) + UAV(irr1 + prefilter5 + brdf1 = 7) を srvHeap に一時確保し、終了後 Free する。
     const u32 tmpEnvSrv   = srvHeap.AllocateIndex();
-    const u32 tmpUavStart = srvHeap.AllocateBlock(7);
+    const u32 tmpUavStart = srvHeap.AllocateBlock(6);
     DX_ASSERT(tmpEnvSrv != DescriptorHeap::kInvalidIndex && tmpUavStart != DescriptorHeap::kInvalidIndex,
               "IBL temp descriptor allocation failed");
 
@@ -358,26 +312,21 @@ void IBLBaker::Bake(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList,
         u.Texture2DArray.ArraySize       = 6;
         dev->CreateUnorderedAccessView(res, nullptr, &u, srvHeap.GetCpuHandle(dstIdx));
     };
-    makeArrayUAV(m_irradianceCube.Get(), 0, tmpUavStart);
+    makeArrayUAV(set.irradiance.Get(), 0, tmpUavStart);
     for (u32 m = 0; m < kPrefilterMips; ++m)
-        makeArrayUAV(m_prefilteredCube.Get(), m, tmpUavStart + 1 + m);
-    {
-        D3D12_UNORDERED_ACCESS_VIEW_DESC lu{};
-        lu.Format        = kBrdfFormat;
-        lu.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-        dev->CreateUnorderedAccessView(m_brdfLut.Get(), nullptr, &lu,
-            srvHeap.GetCpuHandle(tmpUavStart + 1 + kPrefilterMips));
-    }
+        makeArrayUAV(set.prefiltered.Get(), m, tmpUavStart + 1 + m);
 
     // src env cube の 1 面サイズ(mip0)。PrefilterEnv の PDF ベース mip 選択に渡す。
     const u32 envFaceSize = static_cast<u32>(envCube->GetDesc().Width);
-    m_bakedEnvSize = envFaceSize;
+    set.bakedEnvSize = envFaceSize;
 
-    // constants
+    // constants（このセットのスロット。他のセット・LUT のスロットは触らない＝GPU が読んでいる最中でも安全）
+    const u32 cbBaseSlot = CbSlotBase(setIdx);
     u8* cbBase = nullptr;
     ThrowIfFailed(m_cbUpload->Map(0, nullptr, reinterpret_cast<void**>(&cbBase)));
     auto writeCB = [&](u32 slot, u32 faceSize, float roughness, u32 envSize) -> D3D12_GPU_VIRTUAL_ADDRESS {
         IBLConstants c{ faceSize, roughness, envSize, 0u };
+        slot += cbBaseSlot;
         std::memcpy(cbBase + static_cast<size_t>(slot) * kCBSlotStride, &c, sizeof(c));
         return m_cbUpload->GetGPUVirtualAddress() + static_cast<UINT64>(slot) * kCBSlotStride;
     };
@@ -389,8 +338,10 @@ void IBLBaker::Bake(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList,
         float rough = static_cast<float>(m) / static_cast<float>(kPrefilterMips - 1);
         cbPre[m] = writeCB(1 + m, sz, rough, envFaceSize);
     }
-    D3D12_GPU_VIRTUAL_ADDRESS cbBrdf = writeCB(1 + kPrefilterMips, kBrdfSize, 0.0f, envFaceSize);
     m_cbUpload->Unmap(0, nullptr);
+
+    // BRDF LUT は共有・1 回だけ（env の有無に依らない。以前は焼くたびに 512x512 を撃ち直していた）
+    BakeLutOnce(device, cmdList, srvHeap);
 
     // ★ディスクリプタテーブルを積む前に shader-visible ヒープを必ず bind する。
     //   Bake は「毎フレームのレンダ経路」だけでなく Application::Initialize の専用
@@ -427,10 +378,6 @@ void IBLBaker::Bake(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList,
         dispatch(m_psoPrefilter.Get(), cbPre[m], tmpUavStart + 1 + m, g, g, 6);
     }
 
-    // brdf LUT (env table は使われないが bind は維持)
-    dispatch(m_psoBrdf.Get(), cbBrdf, tmpUavStart + 1 + kPrefilterMips,
-             kBrdfSize / 8, kBrdfSize / 8, 1);
-
     // UAV → PIXEL_SHADER_RESOURCE（forward が読む）
     transitionDerived(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 
@@ -445,26 +392,150 @@ void IBLBaker::Bake(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList,
         cmdList->ResourceBarrier(1, &b);
     }
 
-    // 一時ディスクリプタを返却。Bake は Execute+WaitIdle 込みで1回呼ばれる運用のため即時 Free で安全。
+    // 一時ディスクリプタを返却。DescriptorHeap の Free は DeferredRelease 経由（フェンス完了まで再利用されない）なので、
+    // 呼び出し側が WaitIdle しなくても、この cmdList が実行される前にスロットが書き換わることはない。
     srvHeap.Free(tmpEnvSrv);
-    srvHeap.FreeBlock(tmpUavStart, 7);
+    srvHeap.FreeBlock(tmpUavStart, 6);
 
-    m_lutBaked = true;
     BakeLutV2Once(device, cmdList, srvHeap);
-    m_valid = true;
-    Logger::Info("IBL baked (irradiance/prefiltered/BRDF LUT)");
+    set.valid = true;
+    m_active = setIdx;
+    Logger::Debug("IBL baked into set {} (irradiance/prefiltered)", setIdx);
+}
+
+void IBLBaker::EnsureSetBlock(GraphicsDevice& device, DescriptorHeap& srvHeap, int setIdx)
+{
+    DerivedSet& set = m_sets[setIdx];
+    if (set.block != DescriptorHeap::kInvalidIndex) return;
+    auto* dev = device.GetDevice();
+    // ----- shader-visible 永続 SRV ブロック(3枚): t5=irradiance, t6=prefiltered, t7=brdf -----
+    // W2-C9: 後ろに V2 用の 3 枚（irradiance / prefiltered / LUT v2。同じ並び）を足して 6 枚の連続領域にする。
+    set.block = srvHeap.AllocateBlock(6);
+    DX_ASSERT(set.block != DescriptorHeap::kInvalidIndex, "IBL SRV block allocation failed");
+    D3D12_SHADER_RESOURCE_VIEW_DESC s{};
+    s.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    s.Format                  = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    s.ViewDimension           = D3D12_SRV_DIMENSION_TEXTURECUBE;
+    s.TextureCube.MipLevels   = 1;
+    dev->CreateShaderResourceView(set.irradiance.Get(), &s, srvHeap.GetCpuHandle(set.block));
+
+    s.TextureCube.MipLevels = kPrefilterMips;
+    dev->CreateShaderResourceView(set.prefiltered.Get(), &s, srvHeap.GetCpuHandle(set.block + 1));
+
+    D3D12_SHADER_RESOURCE_VIEW_DESC l{};
+    l.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    l.Format                  = kBrdfFormat;
+    l.ViewDimension           = D3D12_SRV_DIMENSION_TEXTURE2D;
+    l.Texture2D.MipLevels     = 1;
+    dev->CreateShaderResourceView(m_brdfLut.Get(), &l, srvHeap.GetCpuHandle(set.block + 2));
+
+    // V2 のブロック: 環境の 2 枚は同じ実体、LUT だけ v2（64 x 66）
+    s.TextureCube.MipLevels = 1;
+    dev->CreateShaderResourceView(set.irradiance.Get(), &s, srvHeap.GetCpuHandle(set.block + 3));
+    s.TextureCube.MipLevels = kPrefilterMips;
+    dev->CreateShaderResourceView(set.prefiltered.Get(), &s, srvHeap.GetCpuHandle(set.block + 4));
+    dev->CreateShaderResourceView(m_brdfLutV2.Get(), &l, srvHeap.GetCpuHandle(set.block + 5));
+}
+
+bool IBLBaker::ActivateSet(int setIdx)
+{
+    if (setIdx < 0 || setIdx >= kMaxSets || !m_sets[setIdx].valid || m_sets[setIdx].block == DescriptorHeap::kInvalidIndex)
+        return false;
+    m_active = setIdx;
+    return true;
+}
+
+void IBLBaker::ReleaseSrvBlocks(DescriptorHeap& srvHeap)
+{
+    for (auto& s : m_sets)
+    {
+        if (s.block != DescriptorHeap::kInvalidIndex) srvHeap.FreeBlock(s.block, 6);
+        s.block = DescriptorHeap::kInvalidIndex;
+        s.valid = false;
+        s.hasEnv = false;
+    }
+}
+
+// BRDF LUT（512x512）を共有で 1 回だけ焼く。
+void IBLBaker::BakeLutOnce(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList, DescriptorHeap& srvHeap)
+{
+    if (m_lutBaked && !m_lutRebake) return;
+    m_lutRebake = false;
+    auto* dev = device.GetDevice();
+    if (m_lutState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+    {
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition.pResource   = m_brdfLut.Get();
+        b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        b.Transition.StateBefore = m_lutState;
+        b.Transition.StateAfter  = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        cmdList->ResourceBarrier(1, &b);
+        m_lutState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    }
+    const u32 tmp = srvHeap.AllocateBlock(2);   // [0] = 未使用の SRV（テーブルを張るため null）/ [1] = LUT の UAV
+    DX_ASSERT(tmp != DescriptorHeap::kInvalidIndex, "IBL LUT temp descriptor allocation failed");
+    {
+        D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+        sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        sd.ViewDimension           = D3D12_SRV_DIMENSION_TEXTURECUBE;
+        sd.Format                  = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        sd.TextureCube.MipLevels   = 1;
+        dev->CreateShaderResourceView(nullptr, &sd, srvHeap.GetCpuHandle(tmp));
+        D3D12_UNORDERED_ACCESS_VIEW_DESC lu{};
+        lu.Format        = kBrdfFormat;
+        lu.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        dev->CreateUnorderedAccessView(m_brdfLut.Get(), nullptr, &lu, srvHeap.GetCpuHandle(tmp + 1));
+    }
+    constexpr u32 kSlot = kMaxSets * 8;   // 共有の LUT 用スロット（セットのスロットの後ろ）
+    u8* cbBase = nullptr;
+    ThrowIfFailed(m_cbUpload->Map(0, nullptr, reinterpret_cast<void**>(&cbBase)));
+    const IBLConstants c{ kBrdfSize, 0.0f, 0u, 0u };
+    std::memcpy(cbBase + static_cast<size_t>(kSlot) * kCBSlotStride, &c, sizeof(c));
+    m_cbUpload->Unmap(0, nullptr);
+    ID3D12DescriptorHeap* heaps[] = { srvHeap.GetHeap() };
+    cmdList->SetDescriptorHeaps(1, heaps);
+    cmdList->SetComputeRootSignature(m_computeRS.Get());
+    cmdList->SetPipelineState(m_psoBrdf.Get());
+    cmdList->SetComputeRootConstantBufferView(0, m_cbUpload->GetGPUVirtualAddress() + static_cast<UINT64>(kSlot) * kCBSlotStride);
+    cmdList->SetComputeRootDescriptorTable(1, srvHeap.GetGpuHandle(tmp));
+    cmdList->SetComputeRootDescriptorTable(2, srvHeap.GetGpuHandle(tmp + 1));
+    cmdList->Dispatch(kBrdfSize / 8, kBrdfSize / 8, 1);
+    D3D12_RESOURCE_BARRIER b{};
+    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    b.Transition.pResource   = m_brdfLut.Get();
+    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b.Transition.StateBefore = m_lutState;
+    b.Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    cmdList->ResourceBarrier(1, &b);
+    m_lutState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    srvHeap.FreeBlock(tmp, 2);   // 遅延返却（フェンス完了まで再利用されない）
+    m_lutBaked = true;
+    Logger::Info("IBL: BRDF LUT を焼きました（セット共有・1 回だけ）");
 }
 
 // W2-C9: LUT v2 を 1 回だけ焼く（環境に依らない。Bake の末尾から呼ぶ。Bake は Execute + WaitIdle 込みで呼ばれる運用なので一時ディスクリプタは即 Free してよい）。
 void IBLBaker::BakeLutV2Once(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList, DescriptorHeap& srvHeap)
 {
-    if (m_lutV2Baked || !m_psoBrdfV2 || !m_brdfLutV2) return;
+    if ((m_lutV2Baked && !m_lutV2Rebake) || !m_psoBrdfV2 || !m_brdfLutV2) return;
+    m_lutV2Rebake = false;
     auto* dev = device.GetDevice();
     const u32 tmp = srvHeap.AllocateBlock(2);   // [0] = null の SRV（テーブルを張るため）/ [1] = LUT v2 の UAV
     if (tmp == DescriptorHeap::kInvalidIndex)
     {
         Logger::Warn("IBL: LUT v2 の一時ディスクリプタを確保できません（V2 は従来の LUT で描きます）");
         return;
+    }
+    if (m_lutV2State != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)   // 焼き直し（シェーダのホットリロード）では SRV から UAV へ戻す
+    {
+        D3D12_RESOURCE_BARRIER rb{};
+        rb.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        rb.Transition.pResource   = m_brdfLutV2.Get();
+        rb.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        rb.Transition.StateBefore = m_lutV2State;
+        rb.Transition.StateAfter  = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        cmdList->ResourceBarrier(1, &rb);
+        m_lutV2State = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     }
     {
         D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
@@ -478,7 +549,7 @@ void IBLBaker::BakeLutV2Once(GraphicsDevice& device, ID3D12GraphicsCommandList* 
         lu.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
         dev->CreateUnorderedAccessView(m_brdfLutV2.Get(), nullptr, &lu, srvHeap.GetCpuHandle(tmp + 1));
     }
-    constexpr u32 kSlot = 7;   // 定数のスロット（V1 の LUT は 1 + kPrefilterMips = 6。シェーダは定数を読まない）
+    constexpr u32 kSlot = kMaxSets * 8 + 1;   // 定数のスロット（V1 の LUT の次。シェーダは定数を読まない）
     u8* cbBase = nullptr;
     ThrowIfFailed(m_cbUpload->Map(0, nullptr, reinterpret_cast<void**>(&cbBase)));
     const IBLConstants c{ 64, 0.0f, 0u, 0u };
@@ -515,9 +586,10 @@ void IBLBaker::FreeRebakeDescriptors(DescriptorHeap& srvHeap)
 bool IBLBaker::RebakeStage(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList, DescriptorHeap& srvHeap,
                            ID3D12Resource* envCube, u32 stage, u32 frameSlot)
 {
-    if (!m_initialized || !m_valid || !m_hasEnv || !envCube || stage >= kRebakeStageCount) return false;
-    if (static_cast<u32>(envCube->GetDesc().Width) != m_bakedEnvSize) return false;   // 定数(envSize)が合わない → Bake し直し
-    if (m_derivedState != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) return false;
+    DerivedSet& set = m_sets[m_active];   // 増分再ベイクはアクティブなセットをその場で焼き直す（大気用。キャッシュ対象外の揮発セット）
+    if (!m_initialized || !set.valid || !set.hasEnv || !envCube || stage >= kRebakeStageCount) return false;
+    if (static_cast<u32>(envCube->GetDesc().Width) != set.bakedEnvSize) return false;   // 定数(envSize)が合わない → Bake し直し
+    if (set.state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) return false;
 
     auto* dev = device.GetDevice();
     if (m_rebakeBlock == DescriptorHeap::kInvalidIndex)
@@ -546,7 +618,7 @@ bool IBLBaker::RebakeStage(GraphicsDevice& device, ID3D12GraphicsCommandList* cm
     };
     const bool irr = (stage == 0);
     const u32 mip = irr ? 0u : stage - 1u;
-    ID3D12Resource* target = irr ? m_irradianceCube.Get() : m_prefilteredCube.Get();
+    ID3D12Resource* target = irr ? set.irradiance.Get() : set.prefiltered.Get();
     const u32 uavIdx = irr ? base + 1 : base + 2 + mip;
     makeArrayUAV(target, mip, uavIdx);
 
@@ -567,7 +639,8 @@ bool IBLBaker::RebakeStage(GraphicsDevice& device, ID3D12GraphicsCommandList* cm
     cmdList->SetDescriptorHeaps(1, heaps);
     cmdList->SetComputeRootSignature(m_computeRS.Get());
     // 定数は Bake が m_cbUpload に書いた物をそのまま使う（slot 0 = irradiance / slot 1+m = prefilter mip m。envSize は一致確認済み）。
-    const D3D12_GPU_VIRTUAL_ADDRESS cb = m_cbUpload->GetGPUVirtualAddress() + static_cast<UINT64>(irr ? 0u : 1u + mip) * kCBSlotStride;
+    const D3D12_GPU_VIRTUAL_ADDRESS cb = m_cbUpload->GetGPUVirtualAddress()
+        + static_cast<UINT64>(CbSlotBase(m_active) + (irr ? 0u : 1u + mip)) * kCBSlotStride;
     // 拡散は、環境キューブに mip があるとき（大気の空）だけ軽い版（mip を引いてサンプル数 1/8）。無ければ従来の畳み込み。
     const bool envHasMips = envCube->GetDesc().MipLevels > 1;
     cmdList->SetPipelineState(irr ? (envHasMips ? m_psoIrradianceMip.Get() : m_psoIrradiance.Get()) : m_psoPrefilter.Get());
@@ -591,17 +664,16 @@ void IBLBaker::Reset()
     m_psoBrdf.Reset();
     m_psoBrdfV2.Reset();
     m_computeRS.Reset();
-    m_irradianceCube.Reset();
-    m_prefilteredCube.Reset();
+    for (auto& s : m_sets)
+        s = DerivedSet{};   // リソース・ステート（作り直したら UAV から）・ブロック・valid を全部初期化
+    m_active = 0;
+    m_target = -1;
     m_brdfLut.Reset();
     m_brdfLutV2.Reset();
     m_lutV2Baked = false;
+    m_lutState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     m_cbUpload.Reset();
-    m_derivedState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;  // 作り直したら UAV から
     m_rebakeBlock = 0xFFFFFFFFu;
-    m_bakedEnvSize = 0;
-    m_valid = false;
-    m_hasEnv = false;
     m_lutBaked = false;
     m_initialized = false;
 }

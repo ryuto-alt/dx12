@@ -237,6 +237,14 @@ u64 UploadRing::FlushLocked()
     return v;
 }
 
+u64 UploadRing::FreeBytes()
+{
+    std::lock_guard<std::mutex> lk(m_mutex);
+    if (m_ring) ReclaimLocked();   // 返却を見直してから数える（リング未作成なら全部空き）
+    const u64 used = m_alloc.Used();
+    return used >= kRingBytes ? 0 : kRingBytes - used;
+}
+
 u64 UploadRing::Flush()
 {
     std::lock_guard<std::mutex> lk(m_mutex);
