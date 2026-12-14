@@ -32,7 +32,7 @@ param(
     [int]$Slot = 0,                  # Release: 返すスロット番号。Acquire: 指定すればそのスロットだけを試す
     [string]$Branch = '',            # Acquire: 切り替え先のブランチ
     [string]$Base = '',              # Acquire: ブランチが無いときの作成元(既定は現在の HEAD)
-    [string]$Owner = '',             # Acquire: 貸出票に書く名前(既定: ユーザー@ホスト)
+    [string]$Owner = '',             # Acquire: 貸出票に書く名前(既定: ユーザー@ホスト)。Release: 借り手本人として同じ名前を渡すと返せる
     [int]$OwnerPid = 0,              # Acquire: 借り手の PID(生きている間は期限を無視)。0 = 期限だけで判断
     [double]$StaleHours = 12,
     [switch]$Force,
@@ -160,7 +160,8 @@ switch ($Action) {
         if (-not $st.exists) { Write-Host "[pool] pool-$Slot が無い"; exit 2 }
         if ($st.building) { Write-Host '[pool] ビルド中。終わってから返す'; exit 3 }
         if ($st.dirty) { Write-Host "[pool] 未コミットの変更がある。コミットか退避をしてから返す(借り手が消えたなら、変更はそのまま残す = 誰かが拾う)"; exit 3 }
-        if ($st.lease -and $st.leaseActive -and -not $Force) {
+        $isBorrower = $st.lease -and $Owner -and ($st.lease.owner -eq $Owner)   # 借り手本人は -Owner を同じ名前で渡して返せる
+        if ($st.lease -and $st.leaseActive -and -not $Force -and -not $isBorrower) {
             Write-Host "[pool] 貸出票は有効($($st.lease.owner), $($st.lease.acquired))。借り手本人が返す。強制は -Force"
             exit 3
         }
