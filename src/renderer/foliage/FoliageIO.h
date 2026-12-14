@@ -29,7 +29,7 @@ inline bool DecodeFoliage(const std::vector<u8>& b, FoliageInstanceSet& out, std
     return DecodeFoliage(b.data(), b.size(), out, err);
 }
 
-// assets 相対パス（vfs 経由。ゲームは game.pak）から読む。ファイルが無い / 不正なら false。
+// assets 相対パス（vfs 経由。ゲームは game.unopak）から読む。ファイルが無い / 不正なら false。
 bool LoadFoliageAsset(const std::string& relPath, FoliageInstanceSet& out, std::string* err = nullptr);
 // 絶対パスへ書く（エディタ専用。中間ディレクトリは作る）。
 bool SaveFoliageFile(const std::string& absPath, const FoliageInstanceSet& set, std::string* err = nullptr);

@@ -2259,7 +2259,7 @@ properties = nil
 ---@class FsApi
 fs = {}
 
----assets 相対（配布ゲームでは game.pak の中）または "saves/..."（セーブ置き場）から読む。
+---assets 相対（配布ゲームでは game.unopak の中）または "saves/..."（セーブ置き場）から読む。
 ---@param rel string
 ---@return string|nil text 読めなければ nil
 ---@return string|nil err

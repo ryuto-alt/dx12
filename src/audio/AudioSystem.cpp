@@ -216,17 +216,31 @@ void AudioSystem::ScanAudioFiles()
     // std::filesystem::path(=ACP 解釈)に通すと非 ASCII フォルダ名で例外になり得る。
     if (vfs::InGameMode())
     {
-        // ★配布ゲームでは一覧が必ず空になる（pak の中身は列挙しない）。
-        //   Lua の audio:getBGMList() / getSFXList() でサウンドテスト画面を作ると、
-        //   エディタでは埋まるのに配布物では**無言で空リスト**になるので、理由を残す。
-        static bool warned = false;
-        if (!warned)
+        // 配布ゲーム: .unopak の TOC に入れた列挙表（ビルドが audio/bgm・audio/sfx を AddEnumFolder する）から一覧を作る。
+        // 以前は常に空だった。旧形式でビルドした pak には表が無いので空のまま（その場合は警告を 1 回出す）。
+        auto fromTable = [&](const char* folder, std::vector<std::string>& outList) {
+            std::vector<std::string> names;
+            if (!vfs::List(folder, names)) return false;
+            for (const std::string& rel : names)
+            {
+                std::string ext = std::filesystem::path(rel).extension().string();
+                std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+                if (ext == ".wav" || ext == ".mp3" || ext == ".ogg") outList.push_back(rel);
+            }
+            return true;
+        };
+        const bool okBgm = fromTable("audio/bgm", m_bgmList);
+        const bool okSfx = fromTable("audio/sfx", m_sfxList);
+        if (!okBgm || !okSfx)
         {
-            warned = true;
-            Logger::Warn("配布ゲームでは audio:getBGMList()/getSFXList() は常に空です"
-                         "（一覧はエディタのピッカ用で、pak の中身は列挙しません）。"
-                         "曲名一覧が要るならスクリプト側に配列を持ってください");
+            static bool warned = false;
+            if (!warned)
+            {
+                warned = true;
+                Logger::Warn("この pak には音声の一覧表がありません。audio:getBGMList()/getSFXList() は空になります（ビルドし直してください）");
+            }
         }
+        Logger::Info("Audio scan (pak): {} BGM, {} SFX found", m_bgmList.size(), m_sfxList.size());
         return;
     }
 

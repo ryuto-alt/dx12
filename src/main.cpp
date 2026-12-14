@@ -891,7 +891,8 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
 #endif
 
 #ifdef DX12_GAME_RUNTIME
-        // game.pak をマウント（GameRuntime ブート時の必須手順）。失敗したら致命的エラー。
+        // game.unopak（.unopak v2。vfs::kPakFileName）をマウント（GameRuntime ブート時の必須手順）。失敗したら致命的エラー。
+        // 旧形式の game.pak は読まない。鍵はこの exe に埋まったゲームごとの秘密から導く（別のゲームの exe では開けない）。
         {
             wchar_t _exeBuf[MAX_PATH] = {};
             GetModuleFileNameW(nullptr, _exeBuf, MAX_PATH);
@@ -899,9 +900,9 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
             // MountPak expects UTF-8。path::string() は ACP(日本語環境=Shift-JIS)を返すため、
             // 非 ASCII フォルダ("新しいフォルダー"等)だと Utf8ToWide で化けて CreateFileW が失敗する。
             // u8string() で UTF-8 バイト列を保ったまま渡す。
-            const std::u8string _pakU8 = (_exeDir / "game.pak").u8string();
+            const std::u8string _pakU8 = (_exeDir / dx12e::vfs::kPakFileNameW).u8string();
             if (!dx12e::vfs::MountPak(std::string(_pakU8.begin(), _pakU8.end())))
-                throw std::runtime_error("game.pak not found or corrupt");
+                throw std::runtime_error(std::string(dx12e::vfs::kPakFileName) + " not found or corrupt: " + dx12e::vfs::LastMountError());
         }
 
         // ログと crash の出力先を、書き込める固定の場所（%LOCALAPPDATA%\<ゲーム名>\logs）へ。CWD は起動の仕方で決まり

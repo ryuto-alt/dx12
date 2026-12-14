@@ -9,7 +9,7 @@
 //   RegisterFs(lua, cfg) … 代わりの薄いファイル API（グローバル fs）
 //       fs.read(rel) / fs.write(rel, text) / fs.exists(rel) / fs.list(rel)
 //       - rel は assets 相対（"kart/track.txt"）。絶対パス・'..'・ドライブ指定・'\' ・制御文字は拒否。
-//       - 読み取り: assets 配下は vfs 経由（配布ゲームでは game.pak の中身）。
+//       - 読み取り: assets 配下は vfs 経由（配布ゲームでは game.unopak の中身）。
 //         "saves/" で始まるパスはセーブ置き場（SaveService と同じ saves ディレクトリ）の中を読む。
 //       - 書き込み: "saves/" で始まるパスだけ（セーブ置き場の中）。assets へは書けない。
 //       - シンボリックリンクなどで実体がルートの外へ出るものは拒否する。

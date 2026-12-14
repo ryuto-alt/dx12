@@ -655,7 +655,7 @@ constexpr u32 kNone = VolumetricFogPass::ViewParams::kNoIndex;
 // STBN（tools/gen/blue_noise.py の出力。DX10 ヘッダ付き DDS の R8_UNORM Texture2DArray 64x64x32）を読む。失敗なら空。
 std::vector<u8> LoadStbnDds()
 {
-    // ★vfs 経由（配布ゲームでは assets が game.pak の中。ifstream で直に開くと必ず失敗して、フォグがジッタに落ちていた）
+    // ★vfs 経由（配布ゲームでは assets が game.unopak の中。ifstream で直に開くと必ず失敗して、フォグがジッタに落ちていた）
     std::vector<u8> all = vfs::ReadEngineAsset("engine/noise/stbn_scalar_64x64x32.dds");
     if (all.empty()) return {};
     constexpr size_t kHeader = 4 + 124 + 20, kBytes = 64u * 64u * 32u;

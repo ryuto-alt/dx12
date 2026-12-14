@@ -46,47 +46,61 @@ static std::vector<uint8_t> MakeBytes(const std::string& s)
     return std::vector<uint8_t>(s.begin(), s.end());
 }
 
+// テスト用のゲームの秘密（実 exe の埋め込み領域には依存しない）。
+static vfs::GameSecret MakeSecret(uint8_t seed)
+{
+    vfs::GameSecret s{};
+    for (size_t i = 0; i < s.size(); ++i) s[i] = static_cast<uint8_t>(seed * 31 + i * 7 + 1);
+    return s;
+}
+static const vfs::GameSecret kSecret = MakeSecret(1);
+
 static void Test_AesRoundTrip()
 {
-    std::array<uint8_t, vfs::kKeyLen> key{};
+    vfs::Key32 key{};
     vfs::AssembleKey(key);
+    vfs::AesGcmKey k;
+    CHECK(k.Create(key.data()));
 
-    std::vector<uint8_t> plain = MakeBytes("Hello GMPK! AES-256-GCM round trip test payload 0123456789");
+    std::vector<uint8_t> plain = MakeBytes("Hello UNOP! AES-256-GCM round trip test payload 0123456789");
     uint8_t nonce[vfs::kNonceLen] = {};
     uint8_t tag[vfs::kTagLen]     = {};
-    std::vector<uint8_t> cipher;
-    CHECK(vfs::AesGcmEncrypt(key.data(), plain.data(), plain.size(), nonce, tag, cipher));
-    CHECK(cipher.size() == plain.size()); // GCM は平文長を変えない
+    CHECK(vfs::RandomBytes(nonce, sizeof(nonce)));
+    const uint8_t aad[] = {1, 2, 3, 4};
+    std::vector<uint8_t> cipher(plain.size());
+    CHECK(k.Encrypt(plain.data(), plain.size(), nonce, aad, sizeof(aad), tag, cipher.data()));
     CHECK(cipher != plain);
 
-    std::vector<uint8_t> out;
-    CHECK(vfs::AesGcmDecrypt(key.data(), cipher.data(), cipher.size(), nonce, tag, out));
+    std::vector<uint8_t> out(plain.size());
+    CHECK(k.Decrypt(cipher.data(), cipher.size(), nonce, aad, sizeof(aad), tag, out.data()));
     CHECK(out == plain);
+    // AAD が違えば失敗する
+    const uint8_t aad2[] = {1, 2, 3, 5};
+    CHECK(!k.Decrypt(cipher.data(), cipher.size(), nonce, aad2, sizeof(aad2), tag, out.data()));
 }
 
 static void Test_AesTamperFails()
 {
-    std::array<uint8_t, vfs::kKeyLen> key{};
+    vfs::Key32 key{};
     vfs::AssembleKey(key);
+    vfs::AesGcmKey k;
+    CHECK(k.Create(key.data()));
 
     std::vector<uint8_t> plain = MakeBytes("tamper detection target bytes ----------------------------");
     uint8_t nonce[vfs::kNonceLen] = {};
     uint8_t tag[vfs::kTagLen]     = {};
-    std::vector<uint8_t> cipher;
-    CHECK(vfs::AesGcmEncrypt(key.data(), plain.data(), plain.size(), nonce, tag, cipher));
-    CHECK(!cipher.empty());
+    std::vector<uint8_t> cipher(plain.size());
+    CHECK(k.Encrypt(plain.data(), plain.size(), nonce, nullptr, 0, tag, cipher.data()));
 
     // ciphertext 1 バイトを反転 -> tag mismatch で false になるべき。
-    cipher[cipher.size() / 2] ^= 0xFF;
-    std::vector<uint8_t> out;
-    CHECK(!vfs::AesGcmDecrypt(key.data(), cipher.data(), cipher.size(), nonce, tag, out));
+    std::vector<uint8_t> bad = cipher;
+    bad[bad.size() / 2] ^= 0xFF;
+    std::vector<uint8_t> out(plain.size());
+    CHECK(!k.Decrypt(bad.data(), bad.size(), nonce, nullptr, 0, tag, out.data()));
 
     // tag 改竄でも false。
-    std::vector<uint8_t> cipher2;
-    CHECK(vfs::AesGcmEncrypt(key.data(), plain.data(), plain.size(), nonce, tag, cipher2));
     tag[0] ^= 0x01;
-    std::vector<uint8_t> out2;
-    CHECK(!vfs::AesGcmDecrypt(key.data(), cipher2.data(), cipher2.size(), nonce, tag, out2));
+    CHECK(!k.Decrypt(cipher.data(), cipher.size(), nonce, nullptr, 0, tag, out.data()));
 }
 
 static void Test_XpressRoundTrip()
@@ -149,10 +163,10 @@ static void Test_PakRoundTrip()
     }
 
     // pack。
-    fs::path pakPath = dir / "test.pak";
+    fs::path pakPath = dir / vfs::kPakFileName;
     {
         vfs::PakWriter w;
-        CHECK(w.Open(pakPath.string()));
+        CHECK(w.Open(pakPath.string(), kSecret));
         int k = 0;
         for (auto& it : items)
         {
@@ -163,14 +177,17 @@ static void Test_PakRoundTrip()
         std::string manifest = "{\"title\":\"T\",\"startScene\":\"scenes/title.json\"}";
         CHECK(w.AddBlob("__manifest__",
                         reinterpret_cast<const uint8_t*>(manifest.data()), manifest.size()));
-        CHECK(w.Finish(/*stripStrings=*/false));
+        CHECK(w.Finish());
     }
     CHECK(fs::exists(pakPath));
+    CHECK(!fs::exists(pakPath.string() + ".tmp"));   // .tmp は置き換えで消える
 
     // mount して全エントリ照合。
     {
         vfs::PakArchive a;
-        CHECK(a.Mount(pakPath.string()));
+        CHECK(a.Mount(pakPath.string(), kSecret));
+        std::string verr;
+        CHECK(a.VerifyAll(verr));
         for (auto& it : items)
         {
             std::vector<uint8_t> got;
@@ -226,20 +243,20 @@ static void Test_ReadAssetAbs_GameMode()
                 static_cast<std::streamsize>(it.bytes.size()));
     }
 
-    fs::path pakPath = dir / "game.pak";
+    fs::path pakPath = dir / vfs::kPakFileName;
     {
         vfs::PakWriter w;
-        CHECK(w.Open(pakPath.string()));
+        CHECK(w.Open(pakPath.string(), kSecret));
         int k = 0;
         for (auto& it : items)
         {
             fs::path p = dir / "src" / ("f" + std::to_string(k++) + ".dat");
             CHECK(w.AddFile(p.string(), it.rel));
         }
-        CHECK(w.Finish(/*stripStrings=*/true));
+        CHECK(w.Finish());
     }
 
-    CHECK(vfs::MountPak(pakPath.string()));
+    CHECK(vfs::MountPak(pakPath.string(), kSecret));
     CHECK(vfs::InGameMode());
 
     const std::string base   = PathResolver::BaseDir();    // dir/
@@ -281,9 +298,9 @@ static void Test_ReadAssetAbs_GameMode()
     fs::remove_all(dir, ec);
 }
 
-// 非 ASCII(日本語)フォルダから game.pak を mount できること。
+// 非 ASCII(日本語)フォルダから game.unopak を mount できること。
 // バグ: main.cpp が path::string()(=ACP/Shift-JIS) を UTF-8 前提の MountPak に渡し、
-// "新しいフォルダー" 等に置いた配布ゲームが起動時 CreateFileW 失敗 -> "game.pak not found
+// "新しいフォルダー" 等に置いた配布ゲームが起動時 CreateFileW 失敗 -> "game.unopak not found
 // or corrupt" になっていた。修正は u8string() で UTF-8 バイトを保って渡すこと。
 static void Test_MountPak_NonAsciiPath()
 {
@@ -301,22 +318,22 @@ static void Test_MountPak_NonAsciiPath()
     // ビルドは常に ASCII パスで pak を生成する -> ASCII temp に作る。
     fs::path src = fs::temp_directory_path() / "dx12_nonascii_src.dat";
     { std::ofstream o(src, std::ios::binary); o.put('x'); }
-    fs::path asciiPak = fs::temp_directory_path() / "dx12_nonascii.pak";
+    fs::path asciiPak = fs::temp_directory_path() / "dx12_nonascii.unopak";
     {
         vfs::PakWriter w;
-        CHECK(w.Open(asciiPak.string()));
+        CHECK(w.Open(asciiPak.string(), kSecret));
         CHECK(w.AddFile(src.string(), "scenes/title.json"));
-        CHECK(w.Finish(/*stripStrings=*/true));
+        CHECK(w.Finish());
     }
 
     // ユーザが build/game を日本語フォルダへコピーして起動する状況を再現。
-    fs::path jpPak = dir / "game.pak";
+    fs::path jpPak = dir / vfs::kPakFileName;
     fs::copy_file(asciiPak, jpPak, fs::copy_options::overwrite_existing, ec);
     CHECK(!ec);
 
     // 修正後の main.cpp と同じ渡し方(UTF-8)なら mount 成功。
     const std::u8string u8 = jpPak.u8string();
-    CHECK(vfs::MountPak(std::string(u8.begin(), u8.end())));
+    CHECK(vfs::MountPak(std::string(u8.begin(), u8.end()), kSecret));
     vfs::Unmount();
 
     // バグの正体: ACP バイト列(.string())は UTF-8 と解釈されて化け、mount に失敗する。
@@ -325,7 +342,7 @@ static void Test_MountPak_NonAsciiPath()
     try { acp = jpPak.string(); } catch (...) { acp.clear(); }
     if (!acp.empty() && acp != std::string(u8.begin(), u8.end()))
     {
-        CHECK(!vfs::MountPak(acp));
+        CHECK(!vfs::MountPak(acp, kSecret));
         vfs::Unmount();
     }
 
@@ -375,40 +392,47 @@ static void Test_PakAppend()
         o.write(reinterpret_cast<const char*>(v.data()), static_cast<std::streamsize>(v.size()));
         return (dir / n).string();
     };
-    const std::string pakPath = (dir / "g.pak").string();
+    const std::string pak1 = (dir / "g1.unopak").string();
+    const std::string pak2 = (dir / "g2.unopak").string();
+    const std::string pak3 = (dir / "g3.unopak").string();
     {
         vfs::PakWriter w;
-        CHECK(w.Open(pakPath));
+        CHECK(w.Open(pak1, kSecret));
         CHECK(w.AddFile(wr("a.bin", a), "scenes/a.json"));
         CHECK(w.AddFile(wr("b.bin", b), "models/b.bin"));
-        CHECK(w.Finish(/*stripStrings=*/true));
+        CHECK(w.Finish());
     }
     {
-        vfs::PakWriter w;
-        CHECK(w.OpenAppend(pakPath));
+        vfs::PakWriter w;   // 既存の blob を引き継いで新しいファイルを 1 回で書く
+        CHECK(w.OpenExtending(pak2, pak1, kSecret));
         CHECK(w.AddFile(wr("c.bin", c), "texcache/t0123456789abcdef.dds"));
         CHECK(!w.AddFile(wr("a2.bin", a), "scenes/a.json"));   // 既存と同じキーは拒否（衝突）
-        CHECK(w.Finish(/*stripStrings=*/true));
+        CHECK(w.Finish());
     }
     {
         vfs::PakArchive pk;
-        CHECK(pk.Mount(pakPath));
+        CHECK(pk.Mount(pak2, kSecret));
         std::vector<uint8_t> g;
         CHECK(pk.Read("scenes/a.json", g)); CHECK(g == a);
         CHECK(pk.Read("models/b.bin", g));  CHECK(g == b);
         CHECK(pk.Read("texcache/t0123456789abcdef.dds", g)); CHECK(g == c);
+        std::string err;
+        CHECK(pk.VerifyAll(err));
     }
-    // 追記をもう一度（2 回目の追記でも壊れない）
+    // もう一度引き継ぐ（2 回目でも壊れない）
     {
         vfs::PakWriter w;
-        CHECK(w.OpenAppend(pakPath));
+        CHECK(w.OpenExtending(pak3, pak2, kSecret));
         CHECK(w.AddFile(wr("c.bin", c), "texcache/t1111111111111111.dds"));
-        CHECK(w.Finish(true));
+        CHECK(w.Finish());
         vfs::PakArchive pk;
-        CHECK(pk.Mount(pakPath));
+        CHECK(pk.Mount(pak3, kSecret));
         std::vector<uint8_t> g;
         CHECK(pk.Read("models/b.bin", g)); CHECK(g == b);
         CHECK(pk.Read("texcache/t1111111111111111.dds", g)); CHECK(g == c);
+        CHECK(pk.Stats().dedupSaved > 0);   // 同じ中身の c は 1 つの blob を共有
+        std::string err;
+        CHECK(pk.VerifyAll(err));
     }
     fs::remove_all(dir, ec);
 }

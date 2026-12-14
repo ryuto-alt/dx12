@@ -1,10 +1,19 @@
 #pragma once
 //
-// game.pak のオンディスク構造 + 共有ユーティリティ（Normalize / FnvHash）。
+// game.unopak（形式 v2）のオンディスク構造 + 共有ユーティリティ（Normalize / FnvHash）。
 // Writer（パック時）と Runtime（読み込み時）の両方がこの 1 ファイルを共有する。
 // Normalize / FnvHash の不一致 = 静かな「アセットが見つからない」になるので、
 // 唯一の正準実装としてここに置く（ヘッダオンリーで inline）。
 //
+// ファイル全体の並び（すべてリトルエンディアン）:
+//   [0, 4096)                    ヘッダ（PakHeader + 0 埋め）。TOC の AAD は PakHeader の「tocNonce より前」
+//   [4096, 4096+blobRegionLength) blob 領域（暗号化済みの blob を並べる。64KB 以上は 4KB 境界、未満は 16B 境界）
+//   [tocOffset, +tocStoredLength) TOC（AES-256-GCM で暗号化 + 認証）。tocOffset = 4096 + blobRegionLength
+//   ファイル末尾 = tocOffset + tocStoredLength = fileLength（ヘッダが持つ。短いファイルは開いた時点で弾く）
+// 鍵: HKDF-SHA256( エンジン秘密 || ゲーム秘密 , salt = ヘッダの salt , info = "UNOPAK2 toc/blob" ) から TOC 用・blob 用の 2 本。
+// 強さは「難読化と改ざん検知」であって DRM ではない（GameSecret.h 参照）。
+//
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -13,51 +22,83 @@
 namespace dx12e::vfs
 {
 
-// 'G','M','P','K' をリトルエンディアンの uint32 にしたもの（0x4B504D47）。
-inline constexpr uint32_t kPakMagic       = 0x4B504D47u;
-inline constexpr uint32_t kPakVersion     = 1u;
-inline constexpr uint32_t kEndianSentinel = 0x01020304u;
+// 出力フォルダの pak の名前。ハードコードせず、必ずこの定数を使う。
+inline constexpr const char*    kPakFileName       = "game.unopak";
+inline constexpr const wchar_t* kPakFileNameW      = L"game.unopak";
+// 旧形式（v1）の名前。実行時は読まない。ビルドが前回の出力から消すためだけに持つ。
+inline constexpr const char*    kLegacyPakFileName = "game.pak";
 
-// PakEntry::flags / PakHeader::flags のビット。
-inline constexpr uint16_t kEntryCompressed = 0x1; // bit0: XPRESS_HUFF 圧縮済み
-inline constexpr uint16_t kEntryEncrypted  = 0x2; // bit1: AES-256-GCM 暗号化済み
+// "UNOP"（リトルエンディアンの uint32）。
+inline constexpr uint32_t kPakMagic            = 0x504F4E55u;
+inline constexpr uint16_t kPakFormatVersion    = 2;   // この版のライターが書く版
+inline constexpr uint16_t kPakMinReaderVersion = 2;   // 読み手がこれ未満なら読めない
+inline constexpr uint16_t kPakReaderVersion    = 2;   // この版のリーダーが読める最大の minReaderVersion
+inline constexpr uint32_t kTocMagic            = 0x32434F54u;   // "TOC2"
 
-inline constexpr uint32_t kHeaderAnyXpress       = 0x1; // bit0
-inline constexpr uint32_t kHeaderEntriesEncrypted = 0x2; // bit1
-inline constexpr uint32_t kHeaderStringsStripped = 0x4; // bit2
+inline constexpr uint64_t kHeaderRegion   = 4096;     // ヘッダ領域（blob 領域の開始位置）
+inline constexpr uint64_t kBigBlobBytes   = 64 * 1024;
+inline constexpr uint64_t kBigBlobAlign   = 4096;
+inline constexpr uint64_t kSmallBlobAlign = 16;
+inline constexpr std::size_t kSaltLen     = 32;
 
-inline constexpr uint32_t kNoNameOff = 0xFFFFFFFFu; // 文字列テーブルが strip された場合
+// PakHeader::flags
+inline constexpr uint32_t kHeaderAnyCompressed = 0x1;
+
+// PakEntry::flags
+inline constexpr uint16_t kEntryCompressed = 0x1;   // XPRESS_HUFF 圧縮済み
+inline constexpr uint16_t kEntryEmpty      = 0x4;   // 0 バイトのファイル（blob なし）
 
 #pragma pack(push, 1)
 struct PakHeader
 {
-    uint32_t magic;          // 'GMPK'
-    uint32_t version;        // = 1
-    uint32_t endianSentinel; // = 0x01020304
-    uint32_t flags;          // bit0 any_xpress, bit1 entries_encrypted, bit2 strings_stripped
-    uint64_t tocOffset;      // 先頭 PakEntry の絶対オフセット
-    uint32_t entryCount;     // N
-    uint32_t strtabSize;     // 文字列テーブルのバイト数（strip 時 0）
+    uint32_t magic;               // 'UNOP'
+    uint16_t formatVersion;       // 2
+    uint16_t minReaderVersion;    // 2
+    uint32_t flags;
+    uint32_t headerSize;          // sizeof(PakHeader)
+    uint8_t  salt[kSaltLen];      // pak ごとの乱数
+    uint64_t fileLength;          // ファイル全体の長さ
+    uint64_t blobRegionOffset;    // = kHeaderRegion
+    uint64_t blobRegionLength;
+    uint64_t tocOffset;
+    uint64_t tocStoredLength;     // TOC の暗号文の長さ（= 平文の長さ）
+    uint32_t entryCount;
+    uint32_t reserved;
+    // ---- ここまでが TOC の AAD ----
+    uint8_t  tocNonce[12];
+    uint8_t  tocTag[16];
 };
 #pragma pack(pop)
-static_assert(sizeof(PakHeader) == 32, "PakHeader must be exactly 32 bytes");
+inline constexpr std::size_t kHeaderAadLen = offsetof(PakHeader, tocNonce);
+static_assert(sizeof(PakHeader) <= kHeaderRegion, "PakHeader must fit in the header region");
 
+// TOC の平文 = TocHeader + PakEntry[entryCount]（pathHash の昇順）+ 列挙表（enumBytes バイト）。
 #pragma pack(push, 1)
+struct TocHeader
+{
+    uint32_t magic;          // 'TOC2'
+    uint32_t entryCount;
+    uint32_t enumFolderCount;
+    uint32_t reserved;
+    uint64_t enumBytes;
+};
 struct PakEntry
 {
-    uint64_t pathHash;     // 0  : 正規化パスの FNV-1a 64
-    uint64_t dataOffset;   // 8  : data セクション内の ciphertext 絶対オフセット
-    uint32_t storedSize;   // 16 : ディスク上のバイト数 = ciphertext 長 = 圧縮後長
-    uint32_t originalSize; // 20 : 平文（圧縮前）の長さ
-    uint16_t flags;        // 24 : bit0 compressed, bit1 encrypted
-    uint16_t _pad0;        // 26
-    uint8_t  nonce[12];    // 28 : GCM ノンス（エントリ毎ランダム）
-    uint8_t  tag[16];      // 40 : GCM 認証タグ
-    uint32_t nameOff;      // 56 : 文字列テーブルへのバイトオフセット（strip 時 0xFFFFFFFF）
-    uint32_t _reserved;    // 60 : 0
-};                         // 64
+    uint64_t pathHash;       // 正規化パスの FNV-1a 64
+    uint64_t dataOffset;     // ファイル先頭からの絶対オフセット（空ファイルは 0）
+    uint64_t storedSize;     // blob（暗号文）の長さ = 圧縮後の長さ
+    uint64_t originalSize;   // 平文（圧縮前）の長さ
+    uint16_t flags;
+    uint16_t _pad0;
+    uint32_t _pad1;
+    uint8_t  contentHash[32];// 平文の SHA-256。blob の AAD。同じ値のエントリは 1 つの blob を共有する（重複除去）
+    uint8_t  nonce[12];
+    uint8_t  tag[16];
+    uint32_t _pad2;
+};
 #pragma pack(pop)
-static_assert(sizeof(PakEntry) == 64, "PakEntry must be exactly 64 bytes");
+static_assert(sizeof(PakEntry) == 104, "PakEntry layout");
+static_assert(sizeof(TocHeader) == 24, "TocHeader layout");
 
 // 正規化（唯一の正準関数）:
 //   小文字化、'\\' -> '/'、"//" "/./" "x/../" を畳む、先頭 '/' を除去、先頭 "assets/" のみ除去。

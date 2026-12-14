@@ -437,7 +437,7 @@ Inspector のシェーダー選択コンボは、**用途の違うシェーダ�
 戻す。alphaBlend:true で上記の半透明ブレンドを有効化）。
 詳細は [`MCP.md`](MCP.md) 参照。
 
-`DX12Engine.exe --build`（配布ビルド）でも、コンパイル済みバイトコードが `game.pak` に封入され
+`DX12Engine.exe --build`（配布ビルド）でも、コンパイル済みバイトコードが `game.unopak` に封入され
 プレイ時に反映される。プロジェクトシェーダーが壊れているとビルド自体が失敗する（黙って古い版を
 出荷しない設計）。
 
@@ -843,7 +843,7 @@ Ctrl+Z / Ctrl+Y = パネル内 Undo（ECS の Undo とは別勘定）。
 **高さデータの置き場**: 解像度 256 で 6 万要素になるのでシーン JSON には入れず、
 `<project>/assets/terrain/<名前>.hf`（`"DXHF"` + version + 解像度 + サイズ + `f32` 配列）に保存する。
 **ストロークが終わるたび自動保存**されるので、彫ったあと Play しても内容は失われない。
-読み込みは vfs 経由なので配布ビルドでは `game.pak` から復号して読む。
+読み込みは vfs 経由なので配布ビルドでは `game.unopak` から復号して読む。
 
 シーン JSON（エンティティの `terrain` ブロック。`meshRenderer` / `primitive` は書かない）:
 ```json
@@ -1017,7 +1017,7 @@ Jolt の **`MeshShape`（三角形メッシュ形状）**として登録され�
 頂点配列はシーン JSON に入れず、`<project>/assets/sculpt/<名前>.smsh`
 （`"SMSH"` + version + 頂点数 + インデックス数 + 各配列）に保存する。**ストロークが終わるたび自動保存**
 されるので、彫ったあと Play しても内容は失われない（窓の「メッシュを保存 (.smsh)」は手動の念押し）。
-読み込みは vfs 経由なので配布ビルドでは `game.pak` から復号して読む。
+読み込みは vfs 経由なので配布ビルドでは `game.unopak` から復号して読む。
 
 シーン JSON（エンティティの `sculpt` ブロック。`meshRenderer` / `primitive` は書かない）:
 ```json

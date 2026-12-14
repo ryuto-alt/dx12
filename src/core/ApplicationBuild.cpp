@@ -14,6 +14,9 @@
 #include "core/BundledFont.h"        // プロジェクトにフォントが無いとき同梱する日本語フォント
 #include "core/VirtualGuard.h"       // 仮想入力モード中は ShellExecute を実行しない
 #include "core/vfs/PakWriter.h"
+#include "core/vfs/PakArchive.h"
+#include "core/vfs/GameSecret.h"
+#include "core/vfs/ShippedSettings.h"
 #include "core/KeyArtSplashLogic.h"   // 起動スプラッシュの画像の検査（サイズ上限）
 #include "core/SplashGame.h"          // assets/splash.json の解析
 #include "resource/AssetPrewarmer.h"
@@ -21,6 +24,7 @@
 #include <chrono>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <unordered_set>
 
 namespace dx12e
@@ -38,14 +42,40 @@ struct Pipeline
     BuildProgress&    prog;
     std::string       err;
 
+    // 作業用の一時フォルダ（exe + DLL + 1 回目の pak を置き、そこでテクスチャの焼き込みを走らせる）。
+    // 出力フォルダには最後に 1 回だけ書く（途中で失敗・中断しても前回の出力を半端に壊さない）。
+    fs::path          stageDir;
+    vfs::GameSecret   secret{};       // このビルドのゲームごとの秘密（stage の exe と出力の exe に同じものを書く）
+    bool              bundleDlss = false;
+    // 出力フォルダの licenses/ へ置く追加ファイル（フォント同梱時のライセンス文）
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> extraLicenses;
+    // 焼き込みで得たテクスチャキャッシュ（pak のエントリ名 → 実ファイル）
+    std::vector<std::pair<std::string, std::string>> bakedTextures;
+
     bool Cancelled() const { return prog.cancelRequested.load(); }
     bool Fail(const std::string& m) { err = m; return false; }
 
     bool Run();
-    bool CopyRuntime();
-    bool PackAssets();
+    bool CopyRuntime(const fs::path& dest);
+    bool PackAssets(const fs::path& pakPath);
     void BakeTextures();
+    bool Finalize();
 };
+
+// 書き込みで開けない（実行中の exe / 開かれている pak）か。存在しなければ false。
+bool IsFileInUse(const fs::path& p)
+{
+    std::error_code ec;
+    if (!fs::exists(p, ec)) return false;
+    HANDLE h = CreateFileW(p.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+    {
+        const DWORD e = GetLastError();
+        return e == ERROR_SHARING_VIOLATION || e == ERROR_ACCESS_DENIED || e == ERROR_LOCK_VIOLATION;
+    }
+    CloseHandle(h);
+    return false;
+}
 
 // assets/scenes 配下のどれかのシーンが保存済み taa.upscaler == "dlss" か（nvngx_dlss.dll を同梱するかの判定）。
 // 使わないゲームに 56MB の DLL を入れない。実行時に DLL が無い場合は UpscalerPass が DLSS を使えないと
@@ -76,9 +106,10 @@ bool ProjectUsesDlss(const fs::path& assetsDir)
 }
 
 // ---- 段 1〜2: 出力先の用意とランタイムのコピー ---------------------------------------------
-bool Pipeline::CopyRuntime()
+// dest（出力フォルダ、または作業用の一時フォルダ）へ、GameRuntime.exe（ゲームごとの秘密を書いたもの）・DLL・D3D12/・licenses/ を置く。
+// ★DLL・ライセンス文のコピーに失敗したらビルドを失敗にする（以前は失敗を無視して、欠けた配布物が「完了」になっていた）。
+bool Pipeline::CopyRuntime(const fs::path& dest)
 {
-    prog.SetStage(2);
     const fs::path runtimeSrc = in.exeDir / "GameRuntime.exe";
     std::error_code ec;
     if (!fs::exists(runtimeSrc, ec))
@@ -86,13 +117,21 @@ bool Pipeline::CopyRuntime()
         Logger::Error("GameRuntime.exe が見つかりません（{}）。先にエンジンをビルドしてください", runtimeSrc.string());
         return Fail("GameRuntime.exe が見つかりません。先にエンジンをビルドしてください");
     }
-    fs::copy_file(runtimeSrc, in.outputDir / in.exeName, fs::copy_options::overwrite_existing, ec);
-    if (ec) return Fail("GameRuntime.exe をコピーできません: " + ec.message());
-    Logger::Info("Copied GameRuntime.exe -> {}", in.exeName);
+    fs::create_directories(dest, ec);
+    const fs::path exeDst = dest / in.exeName;
+    fs::copy_file(runtimeSrc, exeDst, fs::copy_options::overwrite_existing, ec);
+    if (ec) return Fail("GameRuntime.exe をコピーできません（出力先のゲームが起動中なら閉じてください）: " + ec.message());
+    {
+        // ゲームごとの秘密を書く（PE の .unogs セクション。vfs/GameSecret.h）。ここを飛ばすと pak の鍵が全ゲーム共通の値になるので失敗にする。
+        std::string perr;
+        if (!vfs::PatchGameSecretInExe(exeDst, secret, perr))
+            return Fail("ゲームごとの秘密を exe へ書けません: " + perr);
+    }
+    Logger::Info("Copied GameRuntime.exe -> {}（ゲームごとの秘密を書き込み済み）", exeDst.string());
 
     // 同じフォルダの .dll をすべて配布フォルダへ。
     // dxcompiler.dll(実行時シェーダーコンパイル専用、エディタのみ必要)だけ除外する。
-    // ゲームは ShaderCompiler::LoadFromFile が game.pak から .cso を読むだけで実行時コンパイルは
+    // ゲームは ShaderCompiler::LoadFromFile が game.unopak から .cso を読むだけで実行時コンパイルは
     // 不要なため、同梱すると無駄に容量が増えるだけ(~25MB)。GameRuntime は dxcompiler.dll を
     // delay-load にしてある(ルート CMakeLists.txt)ので、同梱しなくても exe は正常起動する。
     // ※ dxil.dll は除外しない: これは D3D12 ランタイムが CreatePipelineState 時に
@@ -103,8 +142,8 @@ bool Pipeline::CopyRuntime()
     //   ビルドしたときに、プロファイラのクライアントが配布物へ紛れ込むのを防ぐ。
     static const std::unordered_set<std::string> kDllExcludeList = { "dxcompiler.dll", "tracyclient.dll" };
     // ★nvngx_dlss.dll（56MB）は、どれかのシーンが DLSS を指定しているときだけ同梱する（ProjectUsesDlss）。
-    const bool bundleDlss = ProjectUsesDlss(in.assetsDir);
     Logger::Info("nvngx_dlss.dll の同梱: {}", bundleDlss ? "する（シーンが DLSS を指定）" : "しない（DLSS を指定するシーンが無い）");
+    std::vector<std::string> copiedDlls;
     for (auto& entry : fs::directory_iterator(in.exeDir, ec))
     {
         if (Cancelled()) return false;
@@ -116,28 +155,35 @@ bool Pipeline::CopyRuntime()
         if (kDllExcludeList.count(lowerName)) continue;
         if (lowerName == "nvngx_dlss.dll" && !bundleDlss) continue;
         std::error_code cec;
-        fs::copy_file(entry.path(), in.outputDir / entry.path().filename(), fs::copy_options::overwrite_existing, cec);
-        Logger::Info("Copied dll -> {}", entry.path().filename().string());
+        fs::copy_file(entry.path(), dest / entry.path().filename(), fs::copy_options::overwrite_existing, cec);
+        if (cec)
+        {
+            Logger::Error("DLL のコピーに失敗しました: {} ({})", entry.path().filename().string(), cec.message());
+            return Fail("DLL をコピーできません: " + entry.path().filename().string() + "（" + cec.message() + "）");
+        }
+        copiedDlls.push_back(entry.path().filename().string());
     }
+    if (ec) return Fail("実行ファイルのフォルダを走査できません: " + ec.message());
+    Logger::Info("Copied {} dll -> {}", copiedDlls.size(), dest.string());
 
     // ★nvngx_dlss.dll を配るときは NVIDIA のライセンス文もセットで入れる（再頒布条件。DLL だけ配らない）。
     //   ライセンス文は cmake が <exe>/licenses/NVIDIA_DLSS_LICENSE.txt へ置く（third_party/dlss/LICENSE.txt の写し）。
-    if (bundleDlss && fs::exists(in.outputDir / "nvngx_dlss.dll", ec))
+    if (bundleDlss && fs::exists(dest / "nvngx_dlss.dll", ec))
     {
         const fs::path dlssLic = in.exeDir / "licenses" / "NVIDIA_DLSS_LICENSE.txt";
         std::error_code lec;
         if (fs::exists(dlssLic, lec))
         {
-            fs::create_directories(in.outputDir / "licenses", lec);
+            fs::create_directories(dest / "licenses", lec);
             lec.clear();
-            fs::copy_file(dlssLic, in.outputDir / "licenses" / "NVIDIA_DLSS_LICENSE.txt", fs::copy_options::overwrite_existing, lec);
+            fs::copy_file(dlssLic, dest / "licenses" / "NVIDIA_DLSS_LICENSE.txt", fs::copy_options::overwrite_existing, lec);
             if (lec) return Fail("NVIDIA DLSS のライセンス文をコピーできません: " + lec.message());
             Logger::Info("Copied licenses/NVIDIA_DLSS_LICENSE.txt");
         }
         else
         {
             // DLL だけを配る状態は作らない
-            fs::remove(in.outputDir / "nvngx_dlss.dll", lec);
+            fs::remove(dest / "nvngx_dlss.dll", lec);
             Logger::Warn("NVIDIA DLSS のライセンス文が見つからないため nvngx_dlss.dll を同梱しません（{}）", PathResolver::WideToUtf8(dlssLic.wstring()));
         }
     }
@@ -153,9 +199,9 @@ bool Pipeline::CopyRuntime()
             Logger::Error("D3D12/D3D12Core.dll が見つかりません（{}）。cmake の configure（Agility の取得）とビルドをやり直してください", PathResolver::WideToUtf8(agilitySrc.wstring()));
             return Fail("D3D12/D3D12Core.dll が見つかりません。エンジンをビルドし直してください（Agility SDK のランタイム）");
         }
-        fs::create_directories(in.outputDir / "D3D12", aec);
+        fs::create_directories(dest / "D3D12", aec);
         aec.clear();
-        fs::copy_file(agilitySrc, in.outputDir / "D3D12" / "D3D12Core.dll", fs::copy_options::overwrite_existing, aec);
+        fs::copy_file(agilitySrc, dest / "D3D12" / "D3D12Core.dll", fs::copy_options::overwrite_existing, aec);
         if (aec) return Fail("D3D12/D3D12Core.dll をコピーできません: " + aec.message());
         Logger::Info("Copied D3D12/D3D12Core.dll");
         // 再配布条件: ライセンス文を licenses/ へ添える（インストーラ・更新 zip と同じ名前）。
@@ -163,49 +209,21 @@ bool Pipeline::CopyRuntime()
         if (fs::exists(agilityLic, aec))
         {
             aec.clear();
-            fs::create_directories(in.outputDir / "licenses", aec);
+            fs::create_directories(dest / "licenses", aec);
             aec.clear();
-            fs::copy_file(agilityLic, in.outputDir / "licenses" / "Microsoft.Direct3D.D3D12-LICENSE.txt", fs::copy_options::overwrite_existing, aec);
-            if (aec) Logger::Warn("Agility のライセンス文をコピーできません: {}", aec.message());
+            fs::copy_file(agilityLic, dest / "licenses" / "Microsoft.Direct3D.D3D12-LICENSE.txt", fs::copy_options::overwrite_existing, aec);
+            if (aec) return Fail("Agility のライセンス文をコピーできません: " + aec.message());
         }
     }
 
-    // ★エディタで作ったキー割り当てを配布物へ持っていく。
-    //   input_bindings.json はプロジェクトルート直下にあり、pak に入るのは
-    //   assets / scripts / shaders の 3 本だけなので、これまで **一度も同梱されていなかった**。
-    //   ゲーム側の LoadActionBindings は exe の隣を見る（プレイヤーが後から書き換える
-    //   ファイルなので pak ではなく生ファイルで正しい）。ここへ既定値として置いてやる。
-    {
-        std::error_code bec;
-        if (!in.bindingsSrc.empty() && fs::exists(in.bindingsSrc, bec))
-        {
-            fs::copy_file(in.bindingsSrc, in.outputDir / in.bindingsSrc.filename(),
-                          fs::copy_options::overwrite_existing, bec);
-            if (bec) Logger::Warn("キー割り当ての同梱に失敗しました: {}", bec.message());
-            else     Logger::Info("Copied input_bindings.json");
-        }
-    }
-
-    // ★settings.json も同じ理由で同梱する。ゲームは起動時に PersistGet で
-    //   render_instancing / render_clustered / 影の解像度 / CSM / テクスチャ圧縮 /
-    //   video_* を読むのに、このファイルが配布物に無いので**全部エンジンの既定値**で
-    //   動いていた（エディタで詰めた描画品質が一切届かない）。
-    //   置き先は exe の隣＝プレイヤーが後から書き換える場所そのものなので、
-    //   「作者が選んだ既定値」として置き、以後はプレイヤーの変更が上書きしていく。
-    {
-        std::error_code sec;
-        if (!in.persistSrc.empty() && fs::exists(in.persistSrc, sec))
-        {
-            fs::copy_file(in.persistSrc, in.outputDir / "settings.json", fs::copy_options::overwrite_existing, sec);
-            if (sec) Logger::Warn("設定の同梱に失敗しました: {}", sec.message());
-            else     Logger::Info("Copied settings.json");
-        }
-    }
+    // ★input_bindings.json / settings.json は exe の隣へコピーしない（開発機の設定が配布物に混ざる原因だった）。
+    //   許可リストの設定の既定値とキー割り当ての既定は PackAssets が pak の中へ入れる（vfs::ReadShippedSettings /
+    //   vfs::ReadShippedInputBindings。docs/perf/SETTINGS_ALLOWLIST.md）。
     return !Cancelled();
 }
 
-// ---- 段 3: game.pak へ assets / scripts / shaders を詰める ------------------------------------
-bool Pipeline::PackAssets()
+// ---- 段 3: game.unopak へ assets / scripts / shaders を詰める ---------------------------------
+bool Pipeline::PackAssets(const fs::path& pakPath)
 {
     // 詰める対象を先に数える（進捗バーの分母）。"." 始まりのフォルダ（.thumbcache / .texcache）は
     // エディタ専用のキャッシュで、出荷 pak に入れても実行時には参照されず容量を食うだけなので丸ごと除外する。
@@ -282,37 +300,92 @@ bool Pipeline::PackAssets()
     prog.SetStage(3, {}, static_cast<int>(items.size() + shaderBlobs.size() + in.blobs.size()));
 
     vfs::PakWriter pak;
-    if (!pak.Open((in.outputDir / "game.pak").string()))
+    if (!pak.Open(PathResolver::WideToUtf8(pakPath.wstring()), secret))   // PakWriter / PakArchive のパスは UTF-8
     {
-        Logger::Error("game.pak を書き込み用に開けません");
-        return Fail("game.pak を書き込み用に開けません");
+        Logger::Error("{} を書き込み用に開けません: {}", vfs::kPakFileName, pak.Error());
+        return Fail(std::string(vfs::kPakFileName) + " を書き込み用に開けません: " + pak.Error());
     }
+    // 列挙が要るフォルダ（getBGMList / getSFXList がゲームでも動くように、名前の表を TOC へ入れる）
+    pak.AddEnumFolder("audio/bgm");
+    pak.AddEnumFolder("audio/sfx");
 
-    // ★以前は AddFile の戻り値を全部捨てていた。読めないファイルが 1 つあるだけで**そのアセットが欠けた pak が
+    // ★AddFile / AddBlob の戻り値は必ず確かめる。読めない・入らないファイルが 1 つあるだけで**そのアセットが欠けた pak が
     //   「ビルド完了」として出荷される**ので、拾って最後に失敗させる。
+    auto addBlob = [&](const std::string& rel, const uint8_t* data, std::size_t len) {
+        if (!pak.AddBlob(rel, data, len)) packFailures.push_back(rel + "  <- (メモリ上のデータ) " + pak.Error());
+    };
     int n = 0;
     for (const Item& it : items)
     {
         if (Cancelled()) return false;
-        if (!pak.AddFile(it.abs, it.rel)) packFailures.push_back(it.rel + "  <- " + it.abs);
+        if (!pak.AddFile(it.abs, it.rel)) packFailures.push_back(it.rel + "  <- " + it.abs + "  " + pak.Error());
         prog.done = ++n;
         if ((n & 63) == 0) prog.SetDetail(std::to_string(n) + " / " + std::to_string(prog.total.load()) + " ファイル");
     }
     for (const auto& sb : shaderBlobs)
     {
-        pak.AddBlob(sb.first, sb.second->data(), sb.second->size());
+        addBlob(sb.first, sb.second->data(), sb.second->size());
         prog.done = ++n;
     }
     for (const auto& b : in.blobs)
     {
-        pak.AddBlob(b.rel, b.bytes.data(), b.bytes.size());
+        addBlob(b.rel, b.bytes.data(), b.bytes.size());
         prog.done = ++n;
+    }
+
+    // 設定の既定値: 開発機の settings.json から「許可リスト（vfs/ShippedSettings.h）のキーだけ」を pak へ入れる。
+    // 許可リストに無いキー（エディタ専用・Lua の savePersist の名残）は出荷しない（ログに出す）。
+    {
+        std::map<std::string, double> shipped;
+        std::vector<std::string> notShipped;
+        std::error_code sec;
+        if (!in.persistSrc.empty() && fs::exists(in.persistSrc, sec))
+        {
+            try
+            {
+                std::ifstream f(in.persistSrc);
+                const nlohmann::json j = nlohmann::json::parse(f);
+                for (auto& [k, v] : j.items())
+                {
+                    if (!v.is_number()) continue;
+                    if (vfs::IsShippedSettingKey(k)) shipped[k] = v.get<double>();
+                    else notShipped.push_back(k);
+                }
+            }
+            catch (const std::exception& e)
+            {
+                Logger::Warn("settings.json を読めないため、設定の既定値は出荷しません: {}", e.what());
+            }
+        }
+        if (!notShipped.empty())
+        {
+            std::string list;
+            for (const auto& k : notShipped) list += (list.empty() ? "" : ", ") + k;
+            Logger::Info("出荷しない設定のキー: {}", list);
+        }
+        const std::vector<uint8_t> blob = vfs::PackShippedSettings(shipped);
+        addBlob(vfs::kShippedSettingsEntry, blob.data(), blob.size());
+        Logger::Info("設定の既定値を pak へ入れました: {} キー", shipped.size());
+    }
+    // キー割り当ての既定（input_bindings.json）。以前は exe の隣へコピーしていた。
+    {
+        std::error_code bec;
+        if (!in.bindingsSrc.empty() && fs::exists(in.bindingsSrc, bec))
+        {
+            std::ifstream f(in.bindingsSrc, std::ios::binary);
+            const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            if (!bytes.empty())
+            {
+                addBlob(vfs::kShippedInputEntry, bytes.data(), bytes.size());
+                Logger::Info("キー割り当ての既定を pak へ入れました");
+            }
+        }
     }
 
     // 1 件でも詰め損ねていたら「完了」と言わない（欠けた配布物を出さない）。
     if (!packFailures.empty())
     {
-        std::string msg = "game.pak に入れられなかったファイルがあります。ビルドを中止しました:\n";
+        std::string msg = std::string(vfs::kPakFileName) + " に入れられなかったファイルがあります。ビルドを中止しました:\n";
         for (std::size_t i = 0; i < packFailures.size() && i < 20; ++i) msg += "  - " + packFailures[i] + "\n";
         if (packFailures.size() > 20) msg += "  ...ほか " + std::to_string(packFailures.size() - 20) + " 件\n";
         Logger::Error("{}", msg);
@@ -367,14 +440,13 @@ bool Pipeline::PackAssets()
                     const std::vector<uint8_t> lic = in.bundledFontLicense.empty() ? std::vector<uint8_t>{} : readAll(in.bundledFontLicense);
                     if (!lic.empty())
                     {
-                        pak.AddBlob(bundled_font::kPakLicenseRel, lic.data(), lic.size());
-                        std::error_code lec;
-                        fs::create_directories(in.outputDir / "licenses", lec);
-                        std::ofstream lout(in.outputDir / "licenses" / "NotoSansJP-OFL.txt", std::ios::binary);
-                        lout.write(reinterpret_cast<const char*>(lic.data()), static_cast<std::streamsize>(lic.size()));
-                        std::ofstream nout(in.outputDir / "licenses" / "README.txt", std::ios::binary);
-                        nout << "This game bundles Noto Sans JP (subset), (c) 2014-2021 Adobe, licensed under the SIL Open Font License 1.1.\r\n"
-                                "See NotoSansJP-OFL.txt. https://github.com/google/fonts/tree/main/ofl/notosansjp\r\n";
+                        addBlob(bundled_font::kPakLicenseRel, lic.data(), lic.size());
+                        // 出力フォルダの licenses/ へは最後（Finalize）に置く（出力フォルダはここでは触らない）
+                        extraLicenses.push_back({"NotoSansJP-OFL.txt", lic});
+                        static const char kReadme[] =
+                            "This game bundles Noto Sans JP (subset), (c) 2014-2021 Adobe, licensed under the SIL Open Font License 1.1.\r\n"
+                            "See NotoSansJP-OFL.txt. https://github.com/google/fonts/tree/main/ofl/notosansjp\r\n";
+                        extraLicenses.push_back({"README.txt", std::vector<uint8_t>(kReadme, kReadme + sizeof(kReadme) - 1)});
                     }
                     else
                         Logger::Warn("同梱フォントのライセンス文(LICENSE-NotoSansJP-OFL.txt)が見つかりません");
@@ -397,20 +469,27 @@ bool Pipeline::PackAssets()
             "  \"windowWidth\": " + std::to_string(in.winW) + ",\n" +
             "  \"windowHeight\": " + std::to_string(in.winH) + "\n" +
             "}\n";
-        pak.AddBlob("__manifest__", reinterpret_cast<const uint8_t*>(manifest.data()), manifest.size());
+        addBlob("__manifest__", reinterpret_cast<const uint8_t*>(manifest.data()), manifest.size());
+    }
+    if (!packFailures.empty())
+    {
+        std::string msg = std::string(vfs::kPakFileName) + " にマニフェスト・フォントを入れられませんでした:\n";
+        for (const auto& f : packFailures) msg += "  - " + f + "\n";
+        Logger::Error("{}", msg);
+        return Fail(msg);
     }
 
     prog.SetDetail("pak を書き出し中");
-    if (!pak.Finish(/*stripStrings=*/true))
+    if (!pak.Finish())
     {
-        Logger::Error("game.pak の書き出しに失敗しました");
-        return Fail("game.pak の書き出しに失敗しました");
+        Logger::Error("{} の書き出しに失敗しました: {}", vfs::kPakFileName, pak.Error());
+        return Fail(std::string(vfs::kPakFileName) + " の書き出しに失敗しました: " + pak.Error());
     }
-    Logger::Info("Packed game.pak (startScene = {})", in.startSceneRel);
+    Logger::Info("Packed {} (startScene = {}, 重複除去 {} 件)", vfs::kPakFileName, in.startSceneRel, pak.DedupHits());
     return !Cancelled();
 }
 
-// ---- 段 4: テクスチャを BC 圧縮済みの形で game.pak へ焼く -----------------------------------
+// ---- 段 4: テクスチャを BC 圧縮済みの形で game.unopak へ焼く --------------------------------
 //   BC7 の CPU 圧縮は 1 枚数秒で、プレイヤーの PC の初回起動で全テクスチャ分を払うと 60〜90 秒掛かっていた。
 //   キャッシュのキーから絶対パスを外したので（TextureLoader::NormalizeCacheKey）、ここで同じキャッシュを作って
 //   pak の "texcache/" に入れておけば、初回から当たる。
@@ -426,8 +505,9 @@ void Pipeline::BakeTextures()
     const fs::path texDir = in.assetsDir / ".texcache";
     fs::create_directories(texDir, ec);
 
-    // 作業フォルダ（リスト・ゲームのユーザーデータ置き場）。出力フォルダを汚さない。
-    const fs::path work = fs::temp_directory_path(ec) / ("dx12e_texbake_" + std::to_string(GetCurrentProcessId()));
+    // 作業フォルダ（リスト・ゲームのユーザーデータ置き場）。一時フォルダの中なので出力フォルダは汚れない
+    // （焼き込みの子プロセスは stageDir の exe を stageDir を作業フォルダにして走らせる）。
+    const fs::path work = stageDir / "bake";
     saferm::RemoveAll(work, ec);
     fs::create_directories(work / "data", ec);
     const fs::path filesTxt = work / "files.txt";
@@ -449,20 +529,6 @@ void Pipeline::BakeTextures()
             for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (ext != ".json" && ext != ".dxmat" && ext != ".dxprefab" && ext != ".prefab") continue;
             f << it->path().lexically_relative(in.assetsDir).generic_string() << "\n";
-        }
-    }
-
-    // 出力フォルダの「走らせる前」の状態を覚えて、ゲームが書いた物を後で消す（settings.json 等は元へ戻す）。
-    std::unordered_set<std::string> before;
-    std::unordered_map<std::string, std::string> keep;
-    for (auto& e : fs::directory_iterator(in.outputDir, ec))
-    {
-        const std::string n = e.path().filename().string();
-        before.insert(n);
-        if (n == "settings.json" || n == "input_bindings.json")
-        {
-            std::ifstream f(e.path(), std::ios::binary);
-            keep[n].assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
         }
     }
 
@@ -492,7 +558,7 @@ void Pipeline::BakeTextures()
     for (const auto& v : extraVars) { envBlock += v; envBlock.push_back(L'\0'); }
     envBlock.push_back(L'\0');
 
-    const std::wstring exePath = (in.outputDir / in.exeName).wstring();
+    const std::wstring exePath = (stageDir / in.exeName).wstring();
     // 前面に出さない（--background=offscreen,notool）。ユーザーの操作を奪わない。
     std::wstring cmd = L"\"" + exePath + L"\" --background=offscreen,notool";
     STARTUPINFOW si{}; si.cb = sizeof(si);
@@ -500,7 +566,7 @@ void Pipeline::BakeTextures()
     PROCESS_INFORMATION pi{};
     const bool started = CreateProcessW(exePath.c_str(), cmd.data(), nullptr, nullptr, FALSE,
                                         BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
-                                        envBlock.data(), in.outputDir.wstring().c_str(), &si, &pi) != FALSE;
+                                        envBlock.data(), stageDir.wstring().c_str(), &si, &pi) != FALSE;
 
     bool finished = false, cancelled = false;
     if (!started)
@@ -524,42 +590,23 @@ void Pipeline::BakeTextures()
         CloseHandle(pi.hProcess);
     }
 
-    // ゲームが出力フォルダに書いた物を片付ける
-    for (auto& e : fs::directory_iterator(in.outputDir, ec))
-    {
-        const std::string n = e.path().filename().string();
-        if (before.count(n)) continue;
-        std::error_code rec;
-        saferm::RemoveAll(e.path(), rec, in.outputDir);
-    }
-    for (auto& [n, bytes] : keep)
-    {
-        std::ofstream out(in.outputDir / n, std::ios::binary | std::ios::trunc);
-        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    }
-
-    // 使われたキャッシュを pak へ追記
+    // 使われたキャッシュの一覧を集める（pak への書き込みは Finalize が最終の pak を 1 回で書くときに行う）
     size_t added = 0, totalBytes = 0;
+    bakedTextures.clear();
     if (finished && !cancelled && fs::exists(listTxt, ec))
     {
-        prog.SetDetail("pak へ追記中");
-        vfs::PakWriter pak;
-        if (pak.OpenAppend((in.outputDir / "game.pak").string()))
+        std::ifstream lf(listTxt);
+        std::string name;
+        while (std::getline(lf, name))
         {
-            std::ifstream lf(listTxt);
-            std::string name;
-            while (std::getline(lf, name))
-            {
-                while (!name.empty() && (name.back() == '\r' || name.back() == ' ')) name.pop_back();
-                if (name.empty()) continue;
-                const fs::path src = texDir / name;
-                std::error_code fec;
-                const auto sz = fs::file_size(src, fec);
-                if (fec) continue;
-                if (pak.AddFile(src.string(), "texcache/" + name)) { ++added; totalBytes += static_cast<size_t>(sz); }
-            }
-            if (!pak.Finish(/*stripStrings=*/true))
-                Logger::Error("テクスチャキャッシュの pak への追記に失敗しました。ビルドをやり直してください");
+            while (!name.empty() && (name.back() == '\r' || name.back() == ' ')) name.pop_back();
+            if (name.empty()) continue;
+            const fs::path src = texDir / name;
+            std::error_code fec;
+            const auto sz = fs::file_size(src, fec);
+            if (fec) continue;
+            bakedTextures.push_back({"texcache/" + name, src.string()});
+            ++added; totalBytes += static_cast<size_t>(sz);
         }
     }
     else if (started && !cancelled)
@@ -569,7 +616,7 @@ void Pipeline::BakeTextures()
 
     saferm::RemoveAll(work, ec);
     const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    Logger::Info("テクスチャの事前生成: {} 枚 ({:.0f} MB) を pak へ追記 ({:.1f} 秒)", added,
+    Logger::Info("テクスチャの事前生成: {} 枚 ({:.0f} MB) を最終の pak へ入れます ({:.1f} 秒)", added,
                  totalBytes / (1024.0 * 1024.0), sec);
 }
 
@@ -627,7 +674,8 @@ bool Pipeline::Run()
         std::error_code ec;
         const bool looksLikeBuild = fs::exists(in.outputDir / "Game.exe")
                                  || fs::exists(in.outputDir / in.exeName)
-                                 || fs::exists(in.outputDir / "game.pak")
+                                 || fs::exists(in.outputDir / vfs::kPakFileName)
+                                 || fs::exists(in.outputDir / vfs::kLegacyPakFileName)   // 旧形式の前回の出力
                                  || fs::is_empty(in.outputDir, ec);
         if (!looksLikeBuild)
         {
@@ -635,33 +683,101 @@ bool Pipeline::Run()
                           in.outputDir.string());
             return Fail("出力先に過去のビルド以外のデータが存在します（保護のため中断しました）:\n" + in.outputDir.string());
         }
-        saferm::RemoveAll(in.outputDir, ec);
-    }
-    {
-        std::error_code ec;
-        fs::create_directories(in.outputDir, ec);
-        if (ec) return Fail("出力フォルダを作れません: " + ec.message());
+        // 前回の出力のゲームが起動中だと exe も pak も置き換えられない。数分かけてから失敗する前に、ここで止める。
+        for (const fs::path& p : { in.outputDir / in.exeName, in.outputDir / "Game.exe", in.outputDir / vfs::kPakFileName })
+            if (IsFileInUse(p))
+            {
+                Logger::Error("ビルドを中止しました: 出力先のゲームが起動中です: {}", p.string());
+                return Fail("出力先のゲームが起動中のため上書きできません。ゲームを閉じてからもう一度ビルドしてください:\n" + p.string());
+            }
     }
     if (Cancelled()) return false;
 
+    // 作業用の一時フォルダ。出力フォルダには最後に 1 回だけ書く。
+    {
+        std::error_code ec;
+        stageDir = fs::temp_directory_path(ec) / ("dx12e_build_" + std::to_string(GetCurrentProcessId()) + "_"
+                   + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count() & 0xFFFFFF));
+        saferm::RemoveAll(stageDir, ec);
+        ec.clear();
+        fs::create_directories(stageDir, ec);
+        if (ec) return Fail("作業用の一時フォルダを作れません: " + ec.message());
+    }
+    if (!vfs::GenerateGameSecret(secret)) return Fail("ゲームごとの秘密の乱数を作れません");
+    bundleDlss = ProjectUsesDlss(in.assetsDir);
+
     CheckStartupSplash(in.assetsDir);
-    if (!CopyRuntime()) return false;
-    if (!PackAssets()) return false;
+    prog.SetStage(2);
+    if (!CopyRuntime(stageDir)) return false;
+    if (!PackAssets(stageDir / vfs::kPakFileName)) return false;
     if (Cancelled()) return false;
 
     BakeTextures();
     if (Cancelled()) return false;
 
-    // 起動用バッチ（GameRuntime は --game 不要: 常にゲームモード）。
-    // （shaders は game.pak に暗号化封入済み＝プレーンな shaders/ は出力しない）
     prog.SetStage(5);
-    {
-        std::ofstream bat(in.outputDir / (in.productName + ".bat"));
-        bat << "@echo off\n";
-        bat << "\"" << in.exeName << "\"\n";
-        bat << "pause\n";
-    }
+    if (!Finalize()) return false;
     Logger::Info("Game build complete: {}", in.outputDir.string());
+    return true;
+}
+
+// 出力フォルダを作り直し、exe・DLL・licenses を置いて、焼き込み結果を含めた最終の pak を 1 回で書く。
+// ここから先はキャンセルしない（途中で止めると出力が半端になる）。
+bool Pipeline::Finalize()
+{
+    std::error_code ec;
+    prog.SetDetail("出力フォルダを作り直し中");
+    // 前回の出力（旧 game.pak・<製品名>.bat を含む）を消す。使用中などで消せなければ、黙って混ぜずに失敗にする。
+    if (fs::exists(in.outputDir, ec))
+    {
+        bool hadLegacy = fs::exists(in.outputDir / vfs::kLegacyPakFileName, ec) || fs::exists(in.outputDir / (in.productName + ".bat"), ec);
+        saferm::RemoveAll(in.outputDir, ec);
+        if (ec || fs::exists(in.outputDir / in.exeName) || fs::exists(in.outputDir / vfs::kPakFileName))
+            return Fail("前回の出力を消せません。ゲームが起動中か、フォルダを開いているアプリを閉じてください:\n" + in.outputDir.string()
+                        + (ec ? "\n" + ec.message() : std::string()));
+        if (hadLegacy) Logger::Info("前回の旧形式の出力（{} / {}.bat）を消しました", vfs::kLegacyPakFileName, in.productName);
+    }
+    ec.clear();
+    fs::create_directories(in.outputDir, ec);
+    if (ec) return Fail("出力フォルダを作れません: " + ec.message());
+
+    if (!CopyRuntime(in.outputDir)) return false;
+    if (!extraLicenses.empty())
+    {
+        fs::create_directories(in.outputDir / "licenses", ec);
+        for (const auto& [name, bytes] : extraLicenses)
+        {
+            std::ofstream out(in.outputDir / "licenses" / name, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            if (!out) return Fail("licenses/" + name + " を書けません");
+        }
+    }
+
+    // 最終の pak: 1 回目の pak の blob を引き継ぎ、焼いたテクスチャを足して、.tmp -> FlushFileBuffers -> MoveFileExW で置き換える。
+    prog.SetDetail("最終の pak を書き出し中");
+    vfs::PakWriter pak;
+    const std::string finalPak = PathResolver::WideToUtf8((in.outputDir / vfs::kPakFileName).wstring());
+    if (!pak.OpenExtending(finalPak, PathResolver::WideToUtf8((stageDir / vfs::kPakFileName).wstring()), secret))
+        return Fail(std::string(vfs::kPakFileName) + " を書き出せません: " + pak.Error());
+    for (const auto& [rel, src] : bakedTextures)
+        if (!pak.AddFile(src, rel))
+            Logger::Warn("テクスチャキャッシュを pak へ入れられません（初回起動時に圧縮されます）: {} ({})", rel, pak.Error());
+    if (!pak.Finish())
+        return Fail(std::string(vfs::kPakFileName) + " の書き出しに失敗しました: " + pak.Error());
+
+    // 出力の検査: 出力の pak を実際に開いて全 blob を認証する（このビルドの exe に書いた秘密で開けること）。
+    {
+        vfs::GameSecret fromExe{};
+        bool patched = false;
+        if (!vfs::ReadGameSecretFromExe(in.outputDir / in.exeName, fromExe, patched) || !patched || fromExe != secret)
+            return Fail("出力の exe にゲームごとの秘密が書かれていません");
+        vfs::PakArchive check;
+        std::string verr;
+        if (!check.Mount(finalPak, fromExe) || !check.VerifyAll(verr))
+            return Fail("出力した pak の検証に失敗しました: " + (verr.empty() ? check.Error() : verr));
+        Logger::Info("出力した pak を検証しました: {} エントリ、{} blob、重複除去で {} KB 削減",
+                     check.Stats().entryCount, check.Stats().blobCount, check.Stats().dedupSaved / 1024);
+    }
     return true;
 }
 
@@ -676,11 +792,15 @@ void RunBuildJob(const BuildInput& in, BuildProgress& prog)
         Logger::Error("ビルド中に例外が発生しました: {}", e.what());
         p.err = std::string("ビルド中に例外が発生しました: ") + e.what();
     }
+    // 作業用の一時フォルダを片付ける（成功・失敗・キャンセルのどれでも）
+    if (!p.stageDir.empty())
+    {
+        std::error_code ec;
+        saferm::RemoveAll(p.stageDir, ec);
+    }
     if (!ok && prog.cancelRequested.load())
     {
-        // 中途半端な出力を残さない（この出力フォルダは開始時に作り直した自分のもの）
-        std::error_code ec;
-        saferm::RemoveAll(in.outputDir, ec);
+        // 出力フォルダは最後（Finalize）まで触らないので、キャンセルしても前回の出力は残る
         Logger::Info("ビルドをキャンセルしました");
         prog.Finish(BuildProgress::Cancelled);
         return;

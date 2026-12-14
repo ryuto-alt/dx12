@@ -99,6 +99,7 @@ add_library(Core STATIC
     ReleaseNotes.cpp                # 更新内容の唯一の正（データは ReleaseNotesData.inc。画面・ランチャー・GitHub 本文）
     Http.cpp
     vfs/Crypto.cpp
+    vfs/GameSecret.cpp               # ゲームごとの秘密（PE セクション .unopak 用。.unogs）。tests/vfs_test.cpp
     vfs/Compression.cpp
     vfs/PakWriter.cpp
     vfs/PakArchive.cpp

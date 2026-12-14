@@ -336,6 +336,14 @@ void Application::LoadPersistStore()
     if (m_persistLoaded) return;
     m_persistLoaded = true;
     m_persistStore.clear();
+    // 【L2 追加の独立した塊】配布ゲーム: ビルドが pak へ入れた許可リストの既定値（vfs/ShippedSettings.h）を先に取り込む。
+    // 以前は開発機の settings.json を exe の隣へコピーしていた。exe の隣に settings.json があれば、下の読み込みが上書きする。
+    if (m_isGameMode)
+    {
+        std::map<std::string, double> shipped;
+        if (vfs::ReadShippedSettings(shipped))
+            for (const auto& [k, v] : shipped) m_persistStore[k] = v;
+    }
     std::ifstream f(PersistPath());
     if (!f) return;
     try

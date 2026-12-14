@@ -2284,6 +2284,17 @@ if(TARGET Core)
         target_compile_definitions(VfsTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME VfsTests COMMAND VfsTests)
+
+    # .unopak v2: HKDF のテストベクタ・形式・重複除去・改ざん検知（A8）・原子的な書き込み・ゲームごとの秘密
+    add_executable(UnopakTests unopak_test.cpp)
+    target_link_libraries(UnopakTests PRIVATE Core)
+    target_include_directories(UnopakTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(UnopakTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(UnopakTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME UnopakTests COMMAND UnopakTests)
+    set_tests_properties(UnopakTests PROPERTIES TIMEOUT 120)
 endif()
 
 # CrashHandler 統合テスト（子プロセスをわざとアクセス違反で落とし、

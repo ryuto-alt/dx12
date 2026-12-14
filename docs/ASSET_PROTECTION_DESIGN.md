@@ -1,5 +1,29 @@
 # Asset Protection & Game-Only Runtime Design
 
+> **UPDATE (.unopak v2, SCENE_LOAD_UNOPAK_DESIGN §8).** The pak is now `game.unopak` (v2). The body of this
+> document describes the original `game.pak` design and is kept for history; where it conflicts, this note wins.
+>
+> - Header (4096 B): magic `UNOP`, formatVersion 2, minReaderVersion, per-pak 32-byte salt, total file length,
+>   blob-region length. Blobs follow (>= 64 KB: 4 KB aligned; others: 16 B). The TOC is last.
+> - The TOC is AES-256-GCM encrypted *and authenticated*; AAD = header minus the TOC nonce/tag. Each blob is
+>   AES-256-GCM with AAD = SHA-256 of its plaintext (so swapping blobs between entries fails). Identical
+>   content shares one blob (dedup). Zero-byte files are real entries. Sizes are u64 (one entry must still be
+>   < 4 GiB: BCrypt and Xpress take 32-bit lengths; the writer rejects larger).
+> - Key = HKDF-SHA256(IKM = engine secret || per-game secret, salt = pak salt, info = "UNOPAK2 keys"). The
+>   per-game 32-byte secret is generated at build time and written into the `.unogs` PE section of the copied
+>   exe. A different game's exe (or the unpatched editor exe) cannot open the pak.
+> - Old `game.pak` is never read. The build deletes a previous `game.pak` / `<product>.bat` in the output.
+> - Build output is atomic: first pak + exe go to a temp folder, textures are baked there, then the final pak is
+>   written once as `.tmp` -> FlushFileBuffers -> MoveFileExW. The output folder holds `<name>.exe`,
+>   `game.unopak`, `D3D12/`, `licenses/` and DLLs only (no .bat, no settings.json: allowlisted defaults are
+>   inside the pak).
+>
+> **What this is and is not.** This is obfuscation plus tamper detection, not DRM. The game secret sits in the
+> shipped exe and the engine secret in the engine binary, so anyone who runs the game (or reads its memory) can
+> recover the keys and the assets. What it does give: casual extraction needs real effort, and any modification
+> of the pak (bit flips, swapped or edited entries, truncation, a pak from another game) is detected.
+> Patching the secret invalidates an Authenticode signature: sign the exe *after* the build.
+
 Status: design spec, ready to implement.
 Author: architect (synthesized from web research + codebase load-point map).
 Audience: an engineer with the repo open and no other context.

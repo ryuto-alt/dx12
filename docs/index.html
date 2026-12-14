@@ -524,7 +524,7 @@ footer{position:relative; z-index:1; border-top:1px solid var(--border); margin-
           <div class="card c-span3">
             <div class="cic" style="background:rgba(95,199,126,.12)"><img src="img/github.png" alt=""/></div>
             <h3>暗号化して配布</h3>
-            <p>専用ランタイム <code class="inl">Game.exe</code> + AES暗号化 <code class="inl">game.pak</code> を出力。平文アセットは出ない。GitHub Releases 経由の自動アップデートも内蔵。</p>
+            <p>専用ランタイム <code class="inl">Game.exe</code> + AES暗号化 <code class="inl">game.unopak</code> を出力。平文アセットは出ない。GitHub Releases 経由の自動アップデートも内蔵。</p>
           </div>
         </div>
 
@@ -775,7 +775,7 @@ properties = {                                     <span class="tok-c">-- Inspec
         <p>窓を閉じるか「ブラシ有効」を OFF にすると通常の選択に戻る。<b>地形ツール窓とスカルプト窓は同時に開かないこと</b>（ビューポートのクリックは地形ブラシが先に取る）。</p>
         <div class="note">
           <span class="ti">i</span>
-          <div>高さ配列と頂点配列は<b>シーン JSON に入らない</b>（数万要素で JSON が破綻するため）。専用のバイナリへ<b>ストロークが終わるたび自動保存</b>され、配布ビルドでは <code class="inl">game.pak</code> から復号して読む。詳しい手順とシーン JSON の書式は <a href="https://github.com/ryuto-alt/dx12/blob/master/docs/AUTHORING.md" target="_blank" rel="noopener">AUTHORING.md</a> の 10.5 / 10.6 節。</div>
+          <div>高さ配列と頂点配列は<b>シーン JSON に入らない</b>（数万要素で JSON が破綻するため）。専用のバイナリへ<b>ストロークが終わるたび自動保存</b>され、配布ビルドでは <code class="inl">game.unopak</code> から復号して読む。詳しい手順とシーン JSON の書式は <a href="https://github.com/ryuto-alt/dx12/blob/master/docs/AUTHORING.md" target="_blank" rel="noopener">AUTHORING.md</a> の 10.5 / 10.6 節。</div>
         </div>
 
         <h3>ライティングを画面で詰める</h3>
@@ -2200,7 +2200,7 @@ args = [<span class="tok-s">"&lt;REPO&gt;/index.ts"</span>]</code></pre>
         <p><code class="inl">&lt;projectDir&gt;/build/game/</code> に次が出力される（平文アセットは出ない）:</p>
         <ul class="clean">
           <li><code class="inl">Game.exe</code> = ゲーム専用ランタイム（<code class="inl">GameRuntime</code>。コンパイル時にゲームモード固定でエディタ経路を除外）</li>
-          <li><code class="inl">game.pak</code> = 全アセットを <b>AES-256-GCM 暗号化</b> + 圧縮した単一パック（GCMタグで改ざん検知）</li>
+          <li><code class="inl">game.unopak</code> = 全アセットを <b>AES-256-GCM 暗号化</b> + 圧縮した単一パック（GCMタグで改ざん検知）</li>
           <li><code class="inl">shaders/</code> と必要な DLL</li>
         </ul>
 
@@ -2215,7 +2215,7 @@ args = [<span class="tok-s">"&lt;REPO&gt;/index.ts"</span>]</code></pre>
         <p>配布レイアウト（exe隣にassets/）でのみ、起動時に GitHub の <code class="inl">releases/latest</code> を見て、タグが新しければ確認ダイアログ → zip をダウンロード → 本体終了を待って上書き再起動する。リポジトリは <b>public 必須</b>（無認証API）。</p>
         <div class="note good">
           <span class="ti">+</span>
-          <div>つまり配布物は「エディタにならない・アセットが読めない・勝手に最新化される」ゲーム専用ビルドになる。開発は単一の <code class="inl">DX12Engine.exe</code>、配布は <code class="inl">Game.exe</code> + <code class="inl">game.pak</code>。</div>
+          <div>つまり配布物は「エディタにならない・アセットが読めない・勝手に最新化される」ゲーム専用ビルドになる。開発は単一の <code class="inl">DX12Engine.exe</code>、配布は <code class="inl">Game.exe</code> + <code class="inl">game.unopak</code>。</div>
         </div>
       </section>
 

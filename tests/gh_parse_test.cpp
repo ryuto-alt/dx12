@@ -323,7 +323,7 @@ static void TestDraftsAndBugReport()
 static void TestRelease()
 {
     std::vector<ReleaseFileEntry> files = {
-        { "Game.exe", 5000000 }, { "game.pak", 900000000 }, { "Game.pdb", 80000000 }, { "assets/a.png", 100 },
+        { "Game.exe", 5000000 }, { "game.unopak", 900000000 }, { "Game.pdb", 80000000 }, { "assets/a.png", 100 },
         { "assets\\sub\\b.WAV", 200 }, { "D3D12/D3D12Core.dll", 3000 }, { "logs/run.log", 10 }, { ".git/config", 5 },
         { "Thumbs.db", 1 }, { "nested/.dx12/x.json", 3 }, { S(u8"データ/日本語.dat"), 77 }, { "huge.bin", kGhAssetLimitBytes },
         { "old.zip", 10 }, { "CMakeFiles/x", 1 }, { "obj/model.obj", 4 },
@@ -331,7 +331,7 @@ static void TestRelease()
     const ReleasePlan p = SelectReleaseFiles(files);
     auto has = [](const std::vector<std::string>& v, const std::string& s) { for (const auto& x : v) if (x == s) return true; return false; };
     CHECK(has(p.included, "Game.exe"));
-    CHECK(has(p.included, "game.pak"));
+    CHECK(has(p.included, "game.unopak"));
     CHECK(has(p.included, "assets/a.png"));
     CHECK(has(p.included, "assets\\sub\\b.WAV"));
     CHECK(has(p.included, S(u8"データ/日本語.dat")));

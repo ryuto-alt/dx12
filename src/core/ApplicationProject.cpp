@@ -2617,7 +2617,7 @@ void Application::RenderBuildSettingsWindow()
         return;
     }
 
-    ImGui::TextDisabled("ゲームを単体 exe + 暗号化アセット(game.pak) に書き出す");
+    ImGui::TextDisabled("ゲームを単体 exe + 暗号化アセット(game.unopak) に書き出す");
     ImGui::Spacing();
 
     // ===== シーン =====
@@ -2635,7 +2635,7 @@ void Application::RenderBuildSettingsWindow()
             : cfg.startScene.c_str();
         if (pg::Begin("##bsScene"))
         {
-        pg::Label("開始シーン", "全シーンが game.pak に含まれます。起動シーンを選びます。");
+        pg::Label("開始シーン", "全シーンが game.unopak に含まれます。起動シーンを選びます。");
         if (ui::BeginCombo("##startScene", curLabel))
         {
             if (ImGui::Selectable("(\xe7\x8f\xbe\xe5\x9c\xa8\xe9\x96\x8b\xe3\x81\x84\xe3\x81\xa6\xe3\x81\x84\xe3\x82\x8b\xe3\x82\xb7\xe3\x83\xbc\xe3\x83\xb3)",

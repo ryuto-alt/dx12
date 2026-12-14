@@ -5,16 +5,25 @@
 //   ディスクモード（エディタ / --validate）: AssetsDir からルーズファイルを読む（バイト等価）。
 //
 #include <cstdint>
+#include <future>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "core/vfs/GameSecret.h"
+#include "core/vfs/PakFormat.h"   // kPakFileName
+
 namespace dx12e::vfs
 {
 
-// pak をマウント（GameRuntime のブート）。ファイル欠落 / 不正なら false（呼び出し側はディスクモード可）。
+// pak をマウント（GameRuntime のブート）。ファイル欠落 / 不正 / 別のゲームの exe なら false（理由は LastMountError()）。
+// 鍵は実行中の exe に埋まったゲームの秘密から導く。.unopak v2 だけを読む（旧 game.pak は読まない）。
 bool MountPak(const std::string& pakPath);
+// ゲームの秘密を明示する版（テスト用）。
+bool MountPak(const std::string& pakPath, const GameSecret& secret);
 void Unmount();
+const std::string& LastMountError();
 
 // pak がマウントされていれば true（= 出荷ゲーム）。エディタ / --validate では false（ディスクモード）。
 bool InGameMode();
@@ -48,6 +57,43 @@ void   PrefetchClear();                // 引き取られなかった分を全�
 std::vector<uint8_t> ReadAssetNoPrefetch(const std::string& relPath);
 
 bool Exists(const std::string& relPath);
+
+// 平文のバイト数（ゲームモードは TOC を引くだけで復号しない。ディスクモードはファイルサイズ）。無ければ false。
+// 「大きいシーンか」の判定など、読まずにサイズだけ要る場面用。
+bool Size(const std::string& relPath, uint64_t& outSize);
+
+// 列挙（BGM の一覧など）。ゲームモード: クック時に AddEnumFolder したフォルダだけ引ける（正規化パス・昇順）。
+// ディスクモード: AssetsDir 配下を再帰で列挙して同じ形（assets 相対・小文字・'/' 区切り）で返す。
+// 引けないフォルダは false。
+bool List(const std::string& folder, std::vector<std::string>& out);
+
+// ---- 非同期の読み ----
+// ReadAsync(path) は裏のスレッドで ReadAsset と同じ読みをする。JobHandle<std::vector<uint8_t>>（src/core/jobs。別レーンで作成中）と
+// 同じ IsDone() / Get() の形にしてあり、JobSystem が入ったら中身だけ差し替える（呼び出し側は変えない）。
+// 今の実装は std::async（1 呼び出し 1 スレッド）なので、大量に投げる用途は JobSystem へ移ってから。
+class ReadHandle
+{
+public:
+    ReadHandle() = default;
+    bool Valid() const { return m_f.valid(); }
+    // 完了していれば true（待たない）。無効なハンドルは true。
+    bool IsDone() const;
+    // 完了まで待って中身への参照を返す。読めなかったら空。
+    const std::vector<uint8_t>& Get() const;
+    // 完了まで待って中身を取り出す（2 回目以降は空）。
+    std::vector<uint8_t> Take();
+private:
+    friend ReadHandle ReadAsync(const std::string& relPath);
+    std::shared_future<std::vector<uint8_t>> m_f;
+};
+ReadHandle ReadAsync(const std::string& relPath);
+
+// ---- 出荷する設定の既定値（SETTINGS_ALLOWLIST.md）----
+// ビルドが settings.json の許可リストのキーだけを pak へ入れる。読み手（Application::LoadPersistStore）が呼ぶ。
+// ゲームモードでなければ false。
+bool ReadShippedSettings(std::map<std::string, double>& out);
+// ビルドが pak へ入れたキー割り当ての既定（input_bindings.json の中身そのまま）。無ければ空。
+std::vector<uint8_t> ReadShippedInputBindings();
 
 // 絶対パス版 Exists。ReadAssetAbs と同じプレフィックス剥がしで相対キーへ正規化してから
 // 存在確認する（ゲームモード: pak の TOC 照会のみで復号しない。ディスクモード: ファイル存在）。

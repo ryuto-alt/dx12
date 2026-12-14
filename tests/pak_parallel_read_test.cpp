@@ -52,7 +52,9 @@ int main()
     std::error_code ec;
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);
-    const std::string pakPath = (dir / "t.pak").string();
+    const std::string pakPath = (dir / vfs::kPakFileName).string();
+    vfs::GameSecret kSecret{};
+    for (size_t i = 0; i < kSecret.size(); ++i) kSecret[i] = static_cast<uint8_t>(i * 5 + 3);
 
     // エントリ生成: 圧縮される（反復）/ されにくい（乱数）/ 小さい、を混ぜる。暗号化は全エントリ既定。
     constexpr int kEntries = 48;
@@ -60,7 +62,7 @@ int main()
     {
         std::mt19937 rng(12345);
         vfs::PakWriter w;
-        CHECK(w.Open(pakPath));
+        CHECK(w.Open(pakPath, kSecret));
         for (int i = 0; i < kEntries; ++i)
         {
             std::vector<uint8_t> data;
@@ -74,11 +76,11 @@ int main()
             CHECK(w.AddBlob(rel, data.data(), data.size()));
             names.push_back(rel);
         }
-        CHECK(w.Finish(/*stripStrings=*/true));
+        CHECK(w.Finish());
     }
 
     vfs::PakArchive pak;
-    CHECK(pak.Mount(pakPath));
+    CHECK(pak.Mount(pakPath, kSecret));
 
     // 直列の基準。
     std::vector<uint64_t> ref(kEntries);
@@ -107,16 +109,16 @@ int main()
     for (auto& x : th) x.join();
     CHECK(mismatches.load() == 0);
 
-    // 末尾をまたぐ読み取り: pak を途中で切り詰める（フッタが失われるので Mount 自体が失敗する）。
+    // 末尾をまたぐ読み取り: pak を途中で切り詰める（ヘッダのファイル全体の長さと合わないので Mount 自体が失敗する）。
     {
-        const std::string cut = (dir / "cut.pak").string();
+        const std::string cut = (dir / "cut.unopak").string();
         std::ifstream in(pakPath, std::ios::binary);
         std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         std::ofstream o(cut, std::ios::binary);
         o.write(bytes.data(), static_cast<std::streamsize>(bytes.size() / 2));
         o.close();
         vfs::PakArchive bad;
-        CHECK(!bad.Mount(cut));
+        CHECK(!bad.Mount(cut, kSecret));
         std::vector<uint8_t> out;
         CHECK(!bad.Read(names[0], out));
     }

@@ -3259,10 +3259,24 @@ void Application::LoadActionBindings()
     //   キー割り当てがそのまま生き残っていた**。
     m_actionMap.Clear();
 
-    std::error_code ec;
-    if (!std::filesystem::exists(path, ec)) return;   // 無いのは正常（既定のまま）
-
     nlohmann::json root;
+    // 配布ゲーム: ビルドが pak へ入れたキー割り当ての既定（exe の隣へはコピーしなくなった。vfs::ReadShippedInputBindings）。
+    // プレイヤーが後から保存した input_bindings.json が exe の隣にあれば、そちらが優先。
+    std::error_code ec;
+    const bool hasLooseFile = std::filesystem::exists(path, ec);
+    if (!hasLooseFile && m_isGameMode)
+    {
+        const std::vector<uint8_t> shipped = vfs::ReadShippedInputBindings();
+        if (shipped.empty()) return;   // 無いのは正常（既定のまま）
+        try { root = nlohmann::json::parse(shipped.begin(), shipped.end()); }
+        catch (const std::exception& e)
+        {
+            Logger::Warn("同梱のキー割り当てを読めませんでした（既定のまま進みます）: {}", e.what());
+            return;
+        }
+    }
+    else if (!hasLooseFile) return;   // 無いのは正常（既定のまま）
+    else
     try { std::ifstream ifs(path, std::ios::binary); if (!ifs) return; ifs >> root; }
     catch (const std::exception& e)
     {
@@ -3548,7 +3562,7 @@ bool Application::WriteAutosave()
 std::string Application::McpBackupDir()
 {
     // プロジェクトルート配下。assets/ の外に置くのは、これが「ゲームの素材」ではなく
-    // 「編集履歴の退避」だから（game.pak にも入らないし、assets 相対の参照解決も要らない）。
+    // 「編集履歴の退避」だから（game.unopak にも入らないし、assets 相対の参照解決も要らない）。
     return PathResolver::BaseDir() + ".dx12/backups/";
 }
 

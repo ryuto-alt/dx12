@@ -5,6 +5,7 @@
 #include "core/Assert.h"
 #include "core/Logger.h"
 #include "core/PathResolver.h"
+#include "core/vfs/PakFormat.h"   // vfs::kPakFileNameW（ヘッダオンリー）
 #include "core/Window.h"
 #include "graphics/AgilityRuntime.h"
 #include "core/SplashInfoText.h"   // splash::FormatDriverVersion（ドライバ版の表示。ヘッダオンリー）
@@ -26,7 +27,7 @@ namespace
 constexpr UINT kExitMissingAgility = 0x2A;
 
 // <exeDir>\D3D12\D3D12Core.dll が無く、in-box のランタイムが lock の SDK 未満でデバイスを作れなかった。
-// GameRuntime（game.pak が exe の隣にある配布ゲーム）は利用者向けのメッセージを出す。エディタはログだけ。
+// GameRuntime（game.unopak が exe の隣にある配布ゲーム）は利用者向けのメッセージを出す。エディタはログだけ。
 [[noreturn]] void FailMissingAgility(HRESULT hr)
 {
     Logger::Error("D3D12 runtime: D3D12/D3D12Core.dll が <exe>/D3D12/ に無く、デバイスを作れません（0x{:08X}）。"
@@ -34,7 +35,7 @@ constexpr UINT kExitMissingAgility = 0x2A;
     Logger::Shutdown();
     wchar_t exe[MAX_PATH * 4] = {};
     const DWORD n = ::GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
-    const std::filesystem::path pak = std::filesystem::path(std::wstring(exe, n)).parent_path() / L"game.pak";
+    const std::filesystem::path pak = std::filesystem::path(std::wstring(exe, n)).parent_path() / dx12e::vfs::kPakFileNameW;
     std::error_code ec;
     if (std::filesystem::exists(pak, ec))
     {

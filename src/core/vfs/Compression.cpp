@@ -47,16 +47,25 @@ bool XpressCompress(const uint8_t* src, std::size_t len, std::vector<uint8_t>& o
 bool XpressDecompress(const uint8_t* src, std::size_t len, std::size_t expectedOriginalSize,
                       std::vector<uint8_t>& outPlain)
 {
-    DECOMPRESSOR_HANDLE h = nullptr;
-    if (!CreateDecompressor(COMPRESS_ALGORITHM_XPRESS_HUFF, nullptr, &h))
+    // 展開器はスレッドごとに 1 つ作って使い回す（毎回 Create/Close しない）。
+    struct Holder
+    {
+        DECOMPRESSOR_HANDLE h = nullptr;
+        ~Holder() { if (h) CloseDecompressor(h); }
+    };
+    thread_local Holder tl;
+    if (!tl.h && !CreateDecompressor(COMPRESS_ALGORITHM_XPRESS_HUFF, nullptr, &tl.h))
+    {
+        tl.h = nullptr;
         return false;
+    }
+    DECOMPRESSOR_HANDLE h = tl.h;
 
     outPlain.resize(expectedOriginalSize);
     SIZE_T produced = 0;
     BOOL r = Decompress(h, src, static_cast<SIZE_T>(len),
                         outPlain.empty() ? nullptr : outPlain.data(),
                         outPlain.size(), &produced);
-    CloseDecompressor(h);
 
     if (!r)
     {

@@ -313,7 +313,7 @@ const std::vector<std::string>& DefaultLfsPatterns()
         "*.png", "*.jpg", "*.jpeg", "*.tga", "*.dds", "*.ktx2", "*.hdr", "*.exr", "*.psd",
         "*.wav", "*.ogg", "*.mp3", "*.flac",
         "*.glb", "*.fbx", "*.blend", "*.bin",
-        "*.hf", "*.smsh", "*.splat", "*.pak",
+        "*.hf", "*.smsh", "*.splat", "*.unopak", "*.pak",
         "*.mp4", "*.ttf", "*.otf",
     };
     return kPatterns;

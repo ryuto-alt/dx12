@@ -43,7 +43,7 @@ vcpkg_installed/
 .vscode/
 
 # ユーザーごとの設定（音量・解像度・VSync など）。エディタが assets の隣に書く。
-# 以前は末尾スラッシュの取りこぼしで assets/ の中に落ちていた（= game.pak に混ざる）。
+# 以前は末尾スラッシュの取りこぼしで assets/ の中に落ちていた（= game.unopak に混ざる）。
 /settings.json
 /assets/settings.json
 

@@ -4,13 +4,13 @@
 //
 // ★なぜ exe の隣や assets ではないか:
 //   配布ゲームは Program Files 配下へ入れられると exe の隣へ書けない（settings.json が
-//   実際にそれで無言で消えていた）。assets はゲームビルドで game.pak に丸ごと詰められるので、
+//   実際にそれで無言で消えていた）。assets はゲームビルドで game.unopak に丸ごと詰められるので、
 //   開発機のセーブが配布物へ混ざる。OS のユーザー領域へ分ける。
 //
 //   配布ゲーム（pak マウント済み）: %LOCALAPPDATA%/<ゲーム名>/
 //   エディタ / ヘッドレス          : <プロジェクト>/.dx12/   （本番のセーブを汚さない）
 //
-// ゲーム名は game.pak の manifest の title（ビルド設定の「ゲーム名」）。
+// ゲーム名は game.unopak の manifest の title（ビルド設定の「ゲーム名」）。
 // パスは UTF-8 で持ち、Win32 へ渡すときは必ずワイド文字列にする
 // （std::filesystem::path(std::string) は ACP 解釈なので日本語のゲーム名が化ける）。
 
