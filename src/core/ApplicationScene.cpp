@@ -1111,6 +1111,21 @@ void Application::WarmSceneAssetRef(const SceneAssetRef& r, ID3D12GraphicsComman
         m_resourceManager->GetOrLoadModel(PathResolver::AssetsDir() + r.path, cmdList);
 }
 
+// 参照のテクスチャへ Prepare ジョブ（ワーカー）を投げる。キーは WarmSceneAssetRef と同じ（実ロード経路と一致）。
+size_t Application::KickTexturePrepare(const std::vector<SceneAssetRef>& refs)
+{
+    if (!m_resourceManager) return 0;
+    size_t n = 0;
+    for (const SceneAssetRef& r : refs)
+    {
+        if (!r.isTexture) continue;
+        ++n;
+        m_resourceManager->BeginTexturePrepare(
+            PathResolver::Utf8ToWide(PathResolver::AssetsDir() + r.path), r.srgb, r.usage);
+    }
+    return n;
+}
+
 // シーン JSON を走査し、参照されているテクスチャ/モデルをキャッシュへ先読みする。
 // シーンは構築しない(エンティティ/物理/スクリプトに影響なし)。
 void Application::DoScenePreload(const std::string& rel, ID3D12GraphicsCommandList* cmdList)
@@ -1436,8 +1451,14 @@ void Application::BeginSceneLoadJob(const std::string& fullPath, const std::stri
     //   その 55 秒がまるごと無情報だった。走査を後ろへ回すだけで %が出せる。
     auto refs = bigFile ? std::vector<SceneAssetRef>{} : CollectSceneAssetRefs(rel);
 
-    // 軽いシーンは分割しない（オーバーレイが1フレームだけ光って見えるのを避ける）
-    if (!bigFile && refs.size() < kSceneLoadAsyncThreshold) return;
+    // 軽いシーンは分割しない（オーバーレイが1フレームだけ光って見えるのを避ける）。
+    // ★ただしテクスチャのデコードは、同期ロード（DoRuntimeSceneLoad / FinishSceneLoad）の前にワーカーへ投げておく。
+    //   同期側の GetOrLoadTexture は準備中のジョブを待って Commit するだけ＝デコードをメインで踏まない。
+    if (!bigFile && refs.size() < kSceneLoadAsyncThreshold)
+    {
+        KickTexturePrepare(refs);
+        return;
+    }
 
     m_sceneLoadJob = std::make_unique<SceneLoadJob>();
     m_sceneLoadJob->fullPath  = fullPath;
@@ -1477,30 +1498,54 @@ void Application::UpdateSceneLoadJob(ID3D12GraphicsCommandList* cmdList)
         return;   // 走査に使ったフレームでは先読みしない（UI を必ず 1 回更新する）
     }
 
-    // 時間予算ぶんだけ進める。1件も進まないと永久に終わらないので必ず1件は処理してから測る。
+    // ---- 設計書 §4.2: テクスチャは Prepare（ワーカー。デコード・ミップ・BC 圧縮）→ Commit（メイン。予算つき）----
+    //   モデルは Assimp + メッシュ生成 + 転送が 1 本の同期処理のままなので、従来どおり予算（kSceneLoadBudgetMs）で刻む。
     const auto t0 = std::chrono::steady_clock::now();
-    if (!job.warmStarted) { job.warmStarted = true; job.warmStart = t0; }
-    auto stagedTimer = std::make_unique<loadprof::ScopedTrackedTimer>(loadprof::Slot::StagedPrewarm);   // 計測: このフレームぶんの先読み
-    while (job.next < job.assets.size())
+    if (!job.warmStarted)
     {
-        // 先に current を更新してから読む。1 件に数秒かかる（初回の BC 圧縮など）
-        // ケースで「どのファイルで止まっているか」が画面に出るようにするため。
-        job.current = job.assets[job.next].path;   // 進捗表示はパスだけ
-        WarmSceneAssetRef(job.assets[job.next++], cmdList);
-        const f64 ms = std::chrono::duration<f64, std::milli>(
-                           std::chrono::steady_clock::now() - t0).count();
-        if (ms >= kSceneLoadBudgetMs) break;
+        job.warmStarted = true;
+        job.warmStart = t0;
+        job.texTotal = KickTexturePrepare(job.assets);   // 全テクスチャ参照の Prepare を Critical で一斉に投げる
+        for (const auto& a : job.assets) if (!a.isTexture) ++job.modelsTotal;
+        job.prepStarted = true;
+    }
+    auto stagedTimer = std::make_unique<loadprof::ScopedTrackedTimer>(loadprof::Slot::StagedPrewarm);   // 計測: このフレームぶんの先読み
+    size_t texPending = m_resourceManager ? m_resourceManager->PumpTextureCommits(cmdList, kSceneCommitBudgetMs, kSceneCommitBytesPerFrame) : 0;
+    job.texPending = texPending;
+    {
+        // 残りの予算でモデルを進める。1 件は必ず処理する（進まないと永久に終わらない）。
+        bool first = true;
+        while (job.next < job.assets.size())
+        {
+            const SceneAssetRef& a = job.assets[job.next];
+            if (a.isTexture) { ++job.next; continue; }   // テクスチャは上の Prepare / Commit が担当
+            if (!first)
+            {
+                const f64 ms = std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                if (ms >= kSceneLoadBudgetMs) break;
+            }
+            first = false;
+            job.current = a.path;   // 先に current を更新してから読む（1 件に数秒かかる場合に、止まっているファイルが画面に出る）
+            WarmSceneAssetRef(a, cmdList);
+            ++job.next;
+            ++job.modelsDone;
+        }
     }
     stagedTimer.reset();
-    if (job.next >= job.assets.size())
+    const bool modelsFinished = job.next >= job.assets.size();
+    if (modelsFinished && texPending == 0)
         job.current.clear();
 
     // ステータスバー用の進捗（ローディングオーバーレイと同じ割合）
-    if (m_editorCtx && !job.assets.empty())
+    const size_t progTotal = job.texTotal + job.modelsTotal;
+    if (m_editorCtx && progTotal > 0)
+    {
+        const size_t texDone = job.texTotal > texPending ? job.texTotal - texPending : 0;
         m_editorCtx->sceneLoadProgress =
-            static_cast<f32>(job.next) / static_cast<f32>(job.assets.size());
+            static_cast<f32>(texDone + job.modelsDone) / static_cast<f32>(progTotal);
+    }
 
-    if (job.next < job.assets.size()) return;   // 続きは次フレーム（この間もUIは動く）
+    if (!modelsFinished || texPending > 0) return;   // 続きは次フレーム（この間もUIは動く）
 
     // 先読み完了 → 実体化。参照アセットは全てキャッシュ済みなのでここは短時間で終わる。
     const std::string full = job.fullPath;

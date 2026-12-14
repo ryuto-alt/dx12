@@ -604,6 +604,11 @@ bool TryLoadCachedCompressed(const DirectX::TexMetadata& srcMeta, TextureUsage u
 // allowArray: 配列テクスチャ（地形レイヤー配列）も圧縮対象にする。既定は false ＝従来どおり
 //   arraySize>1 は圧縮しない（IBL の焼き済み .dds を二重圧縮しないため）。
 
+// ワーカー（Prepare ジョブ）の BC 圧縮は 1 本にまとめる（TEX_COMPRESS_PARALLEL を使わず、同時に 1 枚だけ）。
+//   並列圧縮は全コアを掴むので、切替中のメインスレッド / 描画を巻き込む。キャッシュヒット（大半）はここを通らない。
+thread_local bool t_compressOnWorker = false;
+std::mutex        g_compressFunnel;
+
 void CompressInPlace(DirectX::ScratchImage& scratch, TextureUsage usage, bool srgb,
                      uint64_t contentHash, const std::string& cacheKey,
                      bool allowArray = false, bool srgbStripped = false)
@@ -645,7 +650,7 @@ void CompressInPlace(DirectX::ScratchImage& scratch, TextureUsage usage, bool sr
     if (!ConvertForCompression(scratch, dst))
         return;
 
-    TEX_COMPRESS_FLAGS flags = TEX_COMPRESS_PARALLEL;
+    TEX_COMPRESS_FLAGS flags = t_compressOnWorker ? TEX_COMPRESS_DEFAULT : TEX_COMPRESS_PARALLEL;
     if (IsSRGB(dst))
         flags |= TEX_COMPRESS_SRGB;   // 誤差評価を知覚空間で行う（sRGB 入力 → sRGB 出力）
     // 高速モードは BC7 の探索を mode6 だけに絞る（30〜35 倍速く、PSNR は 3〜4 dB 落ちる）。
@@ -654,6 +659,8 @@ void CompressInPlace(DirectX::ScratchImage& scratch, TextureUsage usage, bool sr
         flags |= TEX_COMPRESS_BC7_QUICK;
 
     ScratchImage compressed;
+    std::unique_lock<std::mutex> funnel(g_compressFunnel, std::defer_lock);
+    if (t_compressOnWorker) funnel.lock();
     const auto t0 = std::chrono::steady_clock::now();
     const HRESULT hr = Compress(scratch.GetImages(), scratch.GetImageCount(), scratch.GetMetadata(),
                                 dst, flags, TEX_THRESHOLD_DEFAULT, compressed);
@@ -1198,9 +1205,95 @@ bool TextureLoader::ConvertToPng(const std::wstring& srcPath, const std::wstring
     return true;
 }
 
+// Prepare の成果物。ScratchImage が画素を持ち、subs はその中を指す（PreparedTexture を動かさない・shared_ptr のまま渡す）。
+struct TextureLoader::PreparedTexture
+{
+    DirectX::ScratchImage              scratch;
+    D3D12_RESOURCE_DESC                desc{};
+    std::vector<D3D12_SUBRESOURCE_DATA> subs;
+    bool  hasAlpha = false;      // ApplyAnalysis の結果（Commit で Texture へ写す）
+    float avgG = 1.0f, avgB = 1.0f;
+    uint64_t bytes = 0;
+};
+
+namespace
+{
+// 最終形の画像 → 転送の準備（desc / subresource / 解析）。Prepare 2 本の共通の後段。
+std::shared_ptr<TextureLoader::PreparedTexture> BuildPrepared(DirectX::ScratchImage&& scratchImage, bool srgb,
+                                                              TextureUsage usage, uint64_t contentHash)
+{
+    auto p = std::make_shared<TextureLoader::PreparedTexture>();
+    p->scratch = std::move(scratchImage);
+
+    const DirectX::TexMetadata meta = p->scratch.GetMetadata();
+    const DXGI_FORMAT format = TextureLoader::SelectViewFormat(meta.format, srgb);
+
+    D3D12_RESOURCE_DESC& rd = p->desc;
+    rd.Dimension          = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    rd.Alignment          = 0;
+    rd.Width              = static_cast<UINT64>(meta.width);
+    rd.Height             = static_cast<UINT>(meta.height);
+    rd.DepthOrArraySize   = static_cast<UINT16>(meta.arraySize);
+    rd.MipLevels          = static_cast<UINT16>(meta.mipLevels);
+    rd.Format             = format;
+    rd.SampleDesc.Count   = 1;
+    rd.SampleDesc.Quality = 0;
+    rd.Layout             = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    rd.Flags              = D3D12_RESOURCE_FLAG_NONE;
+
+    p->subs = BuildSubresources(p->scratch);
+    if (p->subs.empty())
+    {
+        Logger::Error("ScratchImage から画像データを取得できません");
+        return nullptr;
+    }
+    p->bytes = static_cast<uint64_t>(p->scratch.GetPixelsSize());
+
+    // 透明の有無・G/B 平均（Texture へ直接書く ApplyAnalysis を、GPU を持たない入れ物へ書かせて値だけ控える）
+    Texture holder;
+    ApplyAnalysis(holder, p->scratch, usage, srgb, contentHash);
+    p->hasAlpha = holder.HasTransparentAlpha();
+    p->avgG     = holder.AverageG();
+    p->avgB     = holder.AverageB();
+
+    Logger::Debug("Texture prepared: {}x{}, mips={}, format={}",
+                  static_cast<u32>(meta.width), static_cast<u32>(meta.height),
+                  static_cast<u32>(meta.mipLevels), static_cast<u32>(format));
+    return p;
+}
+} // namespace
+
+void TextureLoader::SetCompressOnWorker(bool on) { t_compressOnWorker = on; }
+
+uint64_t TextureLoader::PreparedUploadBytes(const PreparedTexture& prepared) { return prepared.bytes; }
+
+std::unique_ptr<Texture> TextureLoader::CommitPrepared(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList,
+                                                       PreparedTexture& p)
+{
+    auto texture = std::make_unique<Texture>();
+    {
+        loadprof::ScopedLoadTimer lt(loadprof::Slot::TexUpload);
+        texture->Initialize(device, cmdList, p.desc, p.subs.data(), static_cast<u32>(p.subs.size()));
+    }
+    texture->SetHasTransparentAlpha(p.hasAlpha);
+    texture->SetChannelAverages(p.avgG, p.avgB);
+    return texture;
+}
+
 std::unique_ptr<Texture> TextureLoader::LoadFromFile(
     GraphicsDevice& device,
     ID3D12GraphicsCommandList* cmdList,
+    const std::wstring& filePath,
+    bool srgb,
+    TextureUsage usage,
+    uint32_t maxDimension)
+{
+    auto prepared = PrepareFromFile(filePath, srgb, usage, maxDimension);
+    if (!prepared) return nullptr;
+    return CommitPrepared(device, cmdList, *prepared);
+}
+
+std::shared_ptr<TextureLoader::PreparedTexture> TextureLoader::PrepareFromFile(
     const std::wstring& filePath,
     bool srgb,
     TextureUsage usage,
@@ -1274,49 +1367,11 @@ std::unique_ptr<Texture> TextureLoader::LoadFromFile(
             CompressInPlace(scratchImage, usage, srgb, contentHash, pathStr, false, srgbStripped);
     }
 
-    DirectX::TexMetadata meta = scratchImage.GetMetadata();
-    DXGI_FORMAT format = TextureLoader::SelectViewFormat(meta.format, srgb);
-
-    // D3D12_RESOURCE_DESC 構築
-    D3D12_RESOURCE_DESC resourceDesc = {};
-    resourceDesc.Dimension          = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    resourceDesc.Alignment          = 0;
-    resourceDesc.Width              = static_cast<UINT64>(meta.width);
-    resourceDesc.Height             = static_cast<UINT>(meta.height);
-    resourceDesc.DepthOrArraySize   = static_cast<UINT16>(meta.arraySize);
-    resourceDesc.MipLevels          = static_cast<UINT16>(meta.mipLevels);
-    resourceDesc.Format             = format;
-    resourceDesc.SampleDesc.Count   = 1;
-    resourceDesc.SampleDesc.Quality = 0;
-    resourceDesc.Layout             = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-    resourceDesc.Flags              = D3D12_RESOURCE_FLAG_NONE;
-
-    // 全 subresource（arraySize×mip）をアップロード
-    // (旧: mip0 のみ = DDS のミップは VRAM を確保するだけの未初期化ゴミだった)
-    auto subs = BuildSubresources(scratchImage);
-    if (subs.empty())
-    {
-        Logger::Error("ScratchImage から画像データを取得できません");
-        return nullptr;
-    }
-
-    auto texture = std::make_unique<Texture>();
-    {
-        loadprof::ScopedLoadTimer lt(loadprof::Slot::TexUpload);
-        texture->Initialize(device, cmdList, resourceDesc, subs.data(), static_cast<u32>(subs.size()));
-    }
     // 透明の有無・G/B 平均（解析キャッシュ経由）。DDS 入力は BC キャッシュのキーを作っていないのでここで中身を見る。
     if (contentHash == 0 && (usage == TextureUsage::BaseColor || usage == TextureUsage::NonColor))
         contentHash = TextureLoader::ContentHashForCacheKey(filePath);
-    ApplyAnalysis(*texture, scratchImage, usage, srgb, contentHash);
-
-    Logger::Debug("Texture loaded: {}x{}, mips={}, format={}",
-                 static_cast<u32>(meta.width),
-                 static_cast<u32>(meta.height),
-                 static_cast<u32>(meta.mipLevels),
-                 static_cast<u32>(format));
-
-    return texture;
+    // 全 subresource（arraySize×mip）をアップロード用に控える
+    return BuildPrepared(std::move(scratchImage), srgb, usage, contentHash);
 }
 
 std::unique_ptr<Texture> TextureLoader::LoadCubeFromFile(
@@ -1416,6 +1471,19 @@ std::unique_ptr<Texture> TextureLoader::LoadFromMemory(
     const std::string& cacheKey,
     uint32_t maxDimension)
 {
+    auto prepared = PrepareFromMemory(data, dataSize, formatHint, srgb, usage, cacheKey, maxDimension);
+    if (!prepared) return nullptr;
+    return CommitPrepared(device, cmdList, *prepared);
+}
+
+std::shared_ptr<TextureLoader::PreparedTexture> TextureLoader::PrepareFromMemory(
+    const uint8_t* data, size_t dataSize,
+    const char* formatHint,
+    bool srgb,
+    TextureUsage usage,
+    const std::string& cacheKey,
+    uint32_t maxDimension)
+{
     DirectX::ScratchImage scratchImage;
 
     HRESULT hr = S_OK;
@@ -1484,40 +1552,13 @@ std::unique_ptr<Texture> TextureLoader::LoadFromMemory(
             CompressInPlace(scratchImage, usage, srgb, contentHash, cacheKey, false, srgbStripped);
     }
 
-    DirectX::TexMetadata meta = scratchImage.GetMetadata();
-    DXGI_FORMAT format = TextureLoader::SelectViewFormat(meta.format, srgb);
-
-    D3D12_RESOURCE_DESC resourceDesc = {};
-    resourceDesc.Dimension          = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    resourceDesc.Width              = static_cast<UINT64>(meta.width);
-    resourceDesc.Height             = static_cast<UINT>(meta.height);
-    resourceDesc.DepthOrArraySize   = static_cast<UINT16>(meta.arraySize);
-    resourceDesc.MipLevels          = static_cast<UINT16>(meta.mipLevels);
-    resourceDesc.Format             = format;
-    resourceDesc.SampleDesc.Count   = 1;
-    resourceDesc.Layout             = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-
-    auto subs = BuildSubresources(scratchImage);
-    if (subs.empty()) return nullptr;
-
-    auto texture = std::make_unique<Texture>();
-    {
-        loadprof::ScopedLoadTimer lt(loadprof::Slot::TexUpload);
-        texture->Initialize(device, cmdList, resourceDesc, subs.data(), static_cast<u32>(subs.size()));
-    }
     // 透明の有無・G/B 平均（解析キャッシュ経由）。DDS 入力は BC キャッシュのキーを作っていないのでここで中身を見る。
     if (contentHash == 0 && (usage == TextureUsage::BaseColor || usage == TextureUsage::NonColor))
     {
         loadprof::ScopedLoadTimer lt(loadprof::Slot::TexHash);
         contentHash = HashBytes(data, dataSize);
     }
-    ApplyAnalysis(*texture, scratchImage, usage, srgb, contentHash);
-
-    Logger::Debug("Embedded texture loaded: {}x{}, mips={} (format={})",
-                 static_cast<u32>(meta.width), static_cast<u32>(meta.height),
-                 static_cast<u32>(meta.mipLevels), hint);
-
-    return texture;
+    return BuildPrepared(std::move(scratchImage), srgb, usage, contentHash);
 }
 
 bool TextureLoader::ComposeOrmPng(const uint8_t* mrData, size_t mrSize,

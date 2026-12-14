@@ -176,6 +176,25 @@ public:
         const std::string& cacheKey = std::string(),
         uint32_t maxDimension = 0);
 
+    // ---- Prepare / Commit（設計書 §4.2。LoadFromMemory / LoadFromFile を「CPU の部分」と「GPU へ上げる部分」に割った物）----
+    //   Prepare … ファイル / メモリ → BC キャッシュ引き or デコード → 縮小 → ミップ → BC 圧縮 → 透明・G/B 解析。D3D に一切触れない
+    //             （ワーカーから呼んでよい。usage==Unknown の UI / スプライトもここで CPU ミップまで済む）。失敗は nullptr。
+    //   Commit  … メインスレッド。Texture::Initialize（UploadContext の中なら UploadRing へ出る）。
+    //   LoadFromMemory / LoadFromFile = Prepare + Commit（従来の呼び出し側はそのまま動く）。
+    //   ★ワーカーから使うときは、先にそのスレッドで SetCompressOnWorker(true)（BC 圧縮を 1 本に絞り、TEX_COMPRESS_PARALLEL を使わない）。
+    struct PreparedTexture;
+    static std::shared_ptr<PreparedTexture> PrepareFromMemory(
+        const uint8_t* data, size_t dataSize, const char* formatHint,
+        bool srgb = true, TextureUsage usage = TextureUsage::Unknown,
+        const std::string& cacheKey = std::string(), uint32_t maxDimension = 0);
+    static std::shared_ptr<PreparedTexture> PrepareFromFile(
+        const std::wstring& filePath, bool srgb = true, TextureUsage usage = TextureUsage::Unknown,
+        uint32_t maxDimension = 0);
+    static std::unique_ptr<Texture> CommitPrepared(GraphicsDevice& device, ID3D12GraphicsCommandList* cmdList,
+                                                   PreparedTexture& prepared);
+    static uint64_t PreparedUploadBytes(const PreparedTexture& prepared);   // GPU へ送るバイト数の目安（Commit の予算用）
+    static void SetCompressOnWorker(bool on);                               // 今のスレッドの BC 圧縮を「1 本にまとめる・並列にしない」モードにする
+
     // glTF の occlusionTexture が metallicRoughness と別画像のとき、読み込み時に ORM（R=AO / G=roughness /
     // B=metallic）を 1 枚へ詰める。入力はエンコード済みバイト列（PNG/JPG 等の WIC 形式）。
     //   ao  : AO 画像（R を AO として使う。グレースケールも R に入る）

@@ -1670,6 +1670,10 @@ private:
         // 経過時間と残り時間の推定（%だけだと 1 件が重いときに進んでいるか分からない）。
         std::chrono::steady_clock::time_point warmStart{};
         bool                     warmStarted = false;
+        // テクスチャの Prepare ジョブを投げたか（設計書 §4.2。投げた後は Commit だけをメインで予算つきで進める）
+        bool                     prepStarted = false;
+        size_t                   texTotal = 0, modelsDone = 0, modelsTotal = 0;   // 進捗の分母 / 分子（モデルは同期ロード）
+        size_t                   texPending = 0;   // まだ Commit されていないテクスチャ（ResourceManager の待ち件数）
     };
     std::unique_ptr<SceneLoadJob> m_sceneLoadJob;   // null = ロード中でない
     // 参照アセットがこれ以上あるシーンは分割ロード＋ローディング UI に切り替える。
@@ -1680,6 +1684,11 @@ private:
     static constexpr uintmax_t kSceneLoadBigFileBytes = 512 * 1024;
     // 1フレームで先読みに使ってよい時間(ms)。超えたら残りは次フレームへ回す＝UIが動き続ける。
     static constexpr f64    kSceneLoadBudgetMs       = 6.0;
+    // 準備が済んだテクスチャの Commit（SRV 確保・UploadRing への転送）に 1 フレームで使ってよい時間(ms)と転送量。超えた分は次フレーム。
+    static constexpr f64    kSceneCommitBudgetMs     = 4.0;
+    static constexpr u64    kSceneCommitBytesPerFrame = 16ull * 1024 * 1024;
+    // 参照のテクスチャへ Prepare ジョブを投げる（既にキャッシュ済み / 準備中は何もしない）。戻り値 = テクスチャ参照の数
+    size_t KickTexturePrepare(const std::vector<SceneAssetRef>& refs);
 
     // ---- 非同期シーン先読み（Lua: preloadSceneAsync）----
     // ★同期版 preloadScene は参照アセットを【1 フレームで全部】読む。重いシーンでは

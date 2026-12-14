@@ -16,7 +16,11 @@
 #include "renderer/Mesh.h"
 #include "renderer/Material.h"
 
+#include <Windows.h>
+#include <objbase.h>   // CoInitializeEx（Prepare ジョブのワーカー）
+
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 
@@ -169,10 +173,9 @@ int64_t FileStamp(const std::string& path)
 // (LoadFromFile)は **BC 圧縮キャッシュのキーの作り方が違う**（前者は元バイト列の
 // ハッシュ、後者は パス+サイズ+更新時刻）。経路を分けると、同じ画像に対して
 // .texcache が 2 系統でき、再読込のたびに BC7 圧縮をやり直す羽目になる（実際に踏んだ）。
-std::unique_ptr<Texture> LoadTextureFromDisk(GraphicsDevice& device,
-                                             ID3D12GraphicsCommandList* cmdList,
-                                             const std::wstring& filePath,
-                                             bool srgb, TextureUsage usage, u32 maxDimension)
+// CPU の部分だけ（ワーカーから呼べる。D3D12 に触れない）。LoadTextureFromDisk の前半。
+std::shared_ptr<TextureLoader::PreparedTexture> PrepareTextureFromDisk(const std::wstring& filePath,
+                                                                       bool srgb, TextureUsage usage, u32 maxDimension)
 {
     // 拡張子から formatHint を決定 (.dds → "dds"、それ以外 → "")
     const auto dotPos = filePath.rfind(L'.');
@@ -188,14 +191,32 @@ std::unique_ptr<Texture> LoadTextureFromDisk(GraphicsDevice& device,
     }
     if (!bytes.empty())
     {
-        auto tex = TextureLoader::LoadFromMemory(
-            device, cmdList, bytes.data(), bytes.size(), formatHint.c_str(), srgb, usage,
+        auto prepared = TextureLoader::PrepareFromMemory(
+            bytes.data(), bytes.size(), formatHint.c_str(), srgb, usage,
             /*cacheKey=*/PathResolver::WideToUtf8(filePath), maxDimension);
-        if (tex) return tex;
+        if (prepared) return prepared;
     }
     // VFS が空（ディスクモード / マウント前 / ファイル不在）なら元のファイル読み込みへ
-    return TextureLoader::LoadFromFile(device, cmdList, filePath, srgb, usage, maxDimension);
+    return TextureLoader::PrepareFromFile(filePath, srgb, usage, maxDimension);
 }
+
+std::unique_ptr<Texture> LoadTextureFromDisk(GraphicsDevice& device,
+                                             ID3D12GraphicsCommandList* cmdList,
+                                             const std::wstring& filePath,
+                                             bool srgb, TextureUsage usage, u32 maxDimension)
+{
+    auto prepared = PrepareTextureFromDisk(filePath, srgb, usage, maxDimension);
+    if (!prepared) return nullptr;
+    return TextureLoader::CommitPrepared(device, cmdList, *prepared);
+}
+
+// ワーカースレッドの COM 初期化（WIC が要求する）。スレッドごとに 1 回。
+struct WorkerCom
+{
+    HRESULT hr;
+    WorkerCom() : hr(CoInitializeEx(nullptr, COINIT_MULTITHREADED)) {}
+    ~WorkerCom() { if (SUCCEEDED(hr)) CoUninitialize(); }
+};
 
 std::wstring MakeTextureCacheKey(const std::wstring& path, bool srgb, TextureUsage usage,
                                  uint32_t maxDim)
@@ -236,10 +257,24 @@ Texture* ResourceManager::GetOrLoadTexture(
     // 経路は再読込と共通（LoadTextureFromDisk のコメント参照）。
     // W2-CF4: UploadContext を渡す＝転送を Copy キューへ出し、Direct キューは次の Execute の前に GPU 側で待つ（WaitIdle なし）。
     //   再読込（ReloadChangedAssets）・IBL などのキューブは範囲の外＝従来の同期の経路のまま。
+    // 準備中のジョブがあればそれを待って使う（同じ画像を 2 回デコードしない）。無ければここで Prepare + Commit（同期）。
     std::unique_ptr<Texture> texture;
     {
         UploadContext uploadCtx;
-        texture = LoadTextureFromDisk(*m_device, cmdList, filePath, srgb, usage, maxDimension);
+        auto pit = m_texPending.find(cacheKey);
+        if (pit != m_texPending.end())
+        {
+            std::shared_ptr<TextureLoader::PreparedTexture> prepared;
+            pit->second.job.Wait();
+            try { prepared = pit->second.job.Take(); }
+            catch (const std::exception& e) { Logger::Warn("テクスチャの準備に失敗: {}", e.what()); }
+            m_texPending.erase(pit);   // m_texPendingOrder の残骸は Pump が読み飛ばす
+            if (prepared) texture = TextureLoader::CommitPrepared(*m_device, cmdList, *prepared);
+        }
+        else
+        {
+            texture = LoadTextureFromDisk(*m_device, cmdList, filePath, srgb, usage, maxDimension);
+        }
     }
     const double texLoadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - swT0).count();
     ++m_loadSummary.textures;
@@ -247,6 +282,13 @@ Texture* ResourceManager::GetOrLoadTexture(
     if (swRec)
         sceneswitch::NoteAsset("texture", PathResolver::WideToUtf8(filePath), texLoadMs);
 
+    return FinishTextureLoad(cacheKey, filePath, srgb, usage, maxDimension, std::move(texture));
+}
+
+// 読み込み結果（nullptr = 失敗）をキャッシュへ載せる。GetOrLoadTexture（同期）と PumpTextureCommits（予算つき）の共通の後段。
+Texture* ResourceManager::FinishTextureLoad(const std::wstring& cacheKey, const std::wstring& filePath, bool srgb,
+                                            TextureUsage usage, u32 maxDimension, std::unique_ptr<Texture> texture)
+{
     if (!texture)
     {
         Logger::Warn("テクスチャの読み込みに失敗しました（nullptr をキャッシュし、以後は再試行しません）");
@@ -284,6 +326,91 @@ Texture* ResourceManager::GetOrLoadTexture(
     Logger::Debug("Texture cached (srvIndex={})", rawPtr->GetSrvIndex());
 
     return rawPtr;
+}
+
+void ResourceManager::BeginTexturePrepare(const std::wstring& filePath, bool srgb, TextureUsage usage, u32 maxDimension)
+{
+    const std::wstring cacheKey = MakeTextureCacheKey(filePath, srgb, usage, maxDimension);
+    if (m_textureCache.count(cacheKey) || m_texPending.count(cacheKey)) return;
+
+    PendingTexture pt;
+    pt.path = filePath; pt.srgb = srgb; pt.usage = usage; pt.maxDimension = maxDimension;
+    // ★ワーカーは GPU / SRV / キャッシュに触らない。読む → デコード → ミップ → BC 圧縮（1 本にまとめる）→ 解析まで。
+    pt.job = jobs::JobSystem::Global().Submit(
+        [filePath, srgb, usage, maxDimension]() -> std::shared_ptr<TextureLoader::PreparedTexture>
+        {
+            thread_local WorkerCom com;   // WIC
+            TextureLoader::SetCompressOnWorker(true);
+            return PrepareTextureFromDisk(filePath, srgb, usage, maxDimension);
+        },
+        jobs::Priority::Critical);
+    m_texPending.emplace(cacheKey, std::move(pt));
+    m_texPendingOrder.push_back(cacheKey);
+}
+
+bool ResourceManager::IsTextureResolved(const std::wstring& filePath, bool srgb, TextureUsage usage, u32 maxDimension) const
+{
+    return m_textureCache.count(MakeTextureCacheKey(filePath, srgb, usage, maxDimension)) != 0;
+}
+
+size_t ResourceManager::PumpTextureCommits(ID3D12GraphicsCommandList* cmdList, double budgetMs, u64 budgetBytes)
+{
+    if (!cmdList || m_texPending.empty())
+    {
+        m_texPendingOrder.clear();
+        return m_texPending.size();
+    }
+    UploadRing* ring = UploadRing::Active();
+    const auto t0 = std::chrono::steady_clock::now();
+    u64 spent = 0;
+    bool any = false;
+    // 投げた順に、準備が済んだ物だけ Commit する（未完了は飛ばして次のフレームで見る）
+    for (size_t n = m_texPendingOrder.size(); n > 0; --n)
+    {
+        const std::wstring key = m_texPendingOrder.front();
+        m_texPendingOrder.pop_front();
+        auto it = m_texPending.find(key);
+        if (it == m_texPending.end()) continue;      // GetOrLoadTexture が先に消化した
+        if (!it->second.job.IsDone()) { m_texPendingOrder.push_back(key); continue; }
+
+        std::shared_ptr<TextureLoader::PreparedTexture> prepared;
+        try { prepared = it->second.job.Get(); }   // 共有の結果のコピー（延期しても中身は残る）
+        catch (const std::exception& e) { Logger::Warn("テクスチャの準備に失敗: {}", e.what()); }
+
+        const u64 bytes = prepared ? TextureLoader::PreparedUploadBytes(*prepared) : 0;
+        // 予算超過 / リングの空き不足は、1 件も進めていない（any=false）ときだけ無視する（永久に進まなくなるのを防ぐ）。
+        // 空きが足りないうちに押し込むと UploadRing が専用 staging を作る＝次のフレームへ回す。
+        const bool overBytes = any && (spent + bytes > budgetBytes);
+        const bool noRoom    = any && ring && bytes > 0 && ring->FreeBytes() < bytes;
+        if (overBytes || noRoom)
+        {
+            m_texPendingOrder.push_front(key);   // 次のフレームの先頭で最初に見る
+            break;
+        }
+
+        const PendingTexture pt = std::move(it->second);
+        m_texPending.erase(it);
+        const std::wstring cacheKey = MakeTextureCacheKey(pt.path, pt.srgb, pt.usage, pt.maxDimension);
+
+        const bool swRec = sceneswitch::Recording();
+        const auto c0 = std::chrono::steady_clock::now();
+        std::unique_ptr<Texture> texture;
+        if (prepared)
+        {
+            UploadContext uploadCtx;
+            texture = TextureLoader::CommitPrepared(*m_device, cmdList, *prepared);
+        }
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
+        ++m_loadSummary.textures;
+        m_loadSummary.textureMs += ms;
+        if (swRec) sceneswitch::NoteAsset("texture", PathResolver::WideToUtf8(pt.path), ms);
+        FinishTextureLoad(cacheKey, pt.path, pt.srgb, pt.usage, pt.maxDimension, std::move(texture));
+
+        any = true;
+        spent += bytes;
+        if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() >= budgetMs) break;
+    }
+    return m_texPending.size();
 }
 
 u32 ResourceManager::GetOrLoadTextureSrvIndex(const std::wstring& filePath,

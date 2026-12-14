@@ -3301,6 +3301,9 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
 
     // 段階ロードのジョブを1フレームぶん進める（先読み完了で実体化まで済ませる）。
     UpdateSceneLoadJob(nativeCmdList);
+    // ジョブ外で Prepare だけ投げて使われなかった物（軽いシーンの先行 Prepare の余り）を予算つきで片づける。
+    if (!m_sceneLoadJob && m_resourceManager && m_resourceManager->PendingTexturePrepares() > 0 && nativeCmdList)
+        m_resourceManager->PumpTextureCommits(nativeCmdList, kSceneCommitBudgetMs, kSceneCommitBytesPerFrame);
 
     // ネットワーク複製: サーバーが RequestSpawn した(またはクライアントが Spawn パケットを
     // 受信した)エンティティをフレーム境界で実体化する。InstantiatePrefab はモデルロードに

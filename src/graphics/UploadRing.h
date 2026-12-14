@@ -106,6 +106,10 @@ public:
     // 開いているバッチを Copy キューへ出す。出したフェンスの値（無ければ 0）。
     u64 Flush();
 
+    // リングの空きバイト（返却済みを数え直した値。断片化は見ない目安）。呼び出し側のバックプレッシャー用:
+    // 空きが足りないうちは次のフレームへ回し、専用の staging（dedicatedStaging）を増やさない。
+    u64 FreeBytes();
+
     // Direct キューが、これまでの転送の完了を GPU 側で待つ（CPU は待たない）。未出のバッチは先に Flush する。
     // 積み済みなら何もしない（CommandQueue::ExecuteCommandList と、フレーム先頭の RQ-C16 の両方から呼ぶ）。
     void WaitPendingOnDirect(CommandQueue& direct);
