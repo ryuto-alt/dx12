@@ -264,6 +264,36 @@ void TestConfigParse()
     CHECK(TransitionKindFromName("fadeblack") == std::optional<int>(0));   // 大文字小文字を区別しない
 }
 
+// 配線の純ロジック（段 1: Application が使う LoadOptionStash / 閉じる遷移の決め方）
+void TestWiringLogic()
+{
+    LoadOptionStash st;
+    LoadOptions o;
+    o.style = LoadingStyle::KeyArt;
+    o.closeTransition = 5;
+    st.Set("scenes/a.json", o);
+    CHECK(st.HasFor("scenes/a.json"));
+    CHECK(!st.HasFor("scenes/b.json"));
+    CHECK(!st.Take("scenes/b.json").has_value());   // 別のシーンには渡さない
+    CHECK(!st.HasFor("scenes/a.json"));             // しかも 1 回で捨てる（次の a にも漏れない）
+    st.Set("scenes/a.json", o);
+    auto t = st.Take("scenes/a.json");
+    CHECK(t && t->style == std::optional<LoadingStyle>(LoadingStyle::KeyArt));
+    CHECK(!st.Take("scenes/a.json").has_value());   // 2 回目は空
+    st.Set("scenes/a.json", LoadOptions{});
+    CHECK(!st.Take("scenes/a.json").has_value());   // 中身が空なら渡さない
+
+    // 優先順: 表 > 明示の型 > loading.json > 既定
+    CHECK(ResolveCloseTransition(0, std::optional<int>(7), 3, 1, 28) == 7);
+    CHECK(ResolveCloseTransition(0, std::nullopt, 3, 1, 28) == 0);
+    CHECK(ResolveCloseTransition(-1, std::nullopt, 3, 1, 28) == 3);
+    CHECK(ResolveCloseTransition(-1, std::nullopt, -1, 1, 28) == 1);
+    CHECK(ResolveCloseTransition(99, std::optional<int>(99), 99, 1, 28) == 1);   // 範囲外はすべて無視
+    CHECK_NEAR(ResolveCloseSeconds(0.5f, 900, 1.0f), 0.5, 1e-6);
+    CHECK_NEAR(ResolveCloseSeconds(0.0f, 900, 1.0f), 0.9, 1e-6);
+    CHECK_NEAR(ResolveCloseSeconds(0.0f, 0, 1.0f), 1.0, 1e-6);
+}
+
 void TestLoadOptions()
 {
     OptionMap m;
@@ -577,6 +607,7 @@ int main(int argc, char** argv)
     TestIntervalStats();
     TestConfigParse();
     TestLoadOptions();
+    TestWiringLogic();
     TestRenderSmoke(outDir, hw);
     TestOverlayFlow();
     if (stats) MeasureStats(hw, outDir);

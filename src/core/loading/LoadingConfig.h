@@ -335,6 +335,48 @@ inline FrameIntervalStats SummarizeFrameIntervals(std::vector<double> ms)
     return s;
 }
 
+// ---------------------------------------------------------------- 配線の純ロジック（Application が使う。tests/loading_overlay_test.cpp が検査）
+
+// Lua の表（loadScene(path, {…}) など）を「次のロード 1 回だけ」預かる。切替先（assets 相対）が一致した要求にだけ渡し、
+// 一致しても一致しなくても Take で捨てる（別のシーンへの切替に前の上書きが漏れない）。
+class LoadOptionStash
+{
+public:
+    void Set(const std::string& rel, LoadOptions opt) { m_rel = rel; m_opt = std::move(opt); }
+    bool HasFor(const std::string& rel) const { return !m_rel.empty() && m_rel == rel; }
+    const LoadOptions& Peek() const { return m_opt; }
+    // 切替先が一致したときだけ値を返す（空の LoadOptions は nullopt）。どちらでも預かりは空になる。
+    std::optional<LoadOptions> Take(const std::string& rel)
+    {
+        std::optional<LoadOptions> r;
+        if (HasFor(rel) && !m_opt.empty()) r = m_opt;
+        m_rel.clear();
+        m_opt = LoadOptions{};
+        return r;
+    }
+private:
+    std::string m_rel;
+    LoadOptions m_opt;
+};
+
+// 閉じる遷移の種類の決め方。優先順: Lua の表の transition > 明示の型（fadeToScene = 0 / transitionToScene の番号 / ID）>
+// loading.json の closeTransition > プロジェクトの既定。typeCount は遷移の種類数（範囲外は無視）。
+inline int ResolveCloseTransition(int requestedType, const std::optional<int>& optsType, int configType, int projectDefault, int typeCount)
+{
+    auto ok = [&](int v) { return v >= 0 && v < typeCount; };
+    if (optsType && ok(*optsType)) return *optsType;
+    if (ok(requestedType)) return requestedType;
+    if (ok(configType)) return configType;
+    return projectDefault;
+}
+// 閉じる遷移の秒。0 以下 = 指定なし → loading.json の closeMs → プロジェクトの既定。
+inline float ResolveCloseSeconds(float requestedSec, int configCloseMs, float projectDefaultSec)
+{
+    if (requestedSec > 0.0f) return requestedSec;
+    if (configCloseMs > 0) return static_cast<float>(configCloseMs) / 1000.0f;
+    return projectDefaultSec;
+}
+
 // ヒントの選び方（時間で順に切り替える。空なら -1）
 inline int TipIndexAt(size_t tipCount, float tipIntervalSec, double elapsedMs, uint32_t seed)
 {

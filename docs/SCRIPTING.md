@@ -830,6 +830,7 @@ transitionToScene("scenes/select.json", "spiral", 1.3) -- 秒も指定する
 -- ID は 28 種類。一覧は docs/API_REFERENCE.md「トランジションのプリセット」を参照。
 -- 番号でも渡せるが（0=暗転 1=横ワイプ 2=アイリス …）覚えなくていい ID 文字列を推奨。
 loadScene("scenes/level1.json")          -- 即ロード（フェード無し）
+loadScene("scenes/ch2.json", { loading = "keyart", image = "ui/chapter2.png" })  -- この 1 回だけロード画面を上書き（詳細は API_REFERENCE「ロード画面」）
 nextScene()                              -- sceneflow の次へ
 preloadScene("scenes/select.json")       -- 次シーンのテクスチャ/モデルを先読み(切替はしない。遷移カクつき対策)
                                          -- ★同期。読み終わるまで戻らないのでロード画面では使わない

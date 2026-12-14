@@ -1135,6 +1135,7 @@ void Application::LoadProject(const ProjectInfo& info)
     // 既定トランジション（「トランジション」窓のプリセット）。プロジェクトごとの設定なので
     // ここで読み直さないと、前のプロジェクトで選んだ演出を引きずる。
     LoadTransitionPrefs();
+    ReloadLoadingConfig();   // ロード画面（assets/loading.json）もプロジェクトごと。前のプロジェクトの設定を引きずらない
 
     // ★影の解像度と CSM の調整値。書き込み側（ApplicationRender.cpp）とセットで、
     //   これが無いと保存はされるのに読み出されない＝毎回既定に戻る。

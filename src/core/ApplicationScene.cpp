@@ -666,6 +666,9 @@ void Application::WireScriptCallbacks()
 
     m_scriptEngine->SetLoadSceneCallback(
         [this](const std::string& rel) { m_editorCtx->pendingGameLoadPath = rel; });
+    // loadScene / fadeToScene / sceneTransition / transitionToScene の末尾の表（ロード演出の上書き。次のロード 1 回だけ）
+    m_scriptEngine->SetLoadOptionsCallback(
+        [this](const std::string& rel, const loading::OptionMap& om) { StashLoadOptions(rel, om); });
 
     m_scriptEngine->SetNextSceneCallback(
         [this]() {
@@ -685,8 +688,10 @@ void Application::WireScriptCallbacks()
     m_scriptEngine->SetTransitionCallback(
         [this](const std::string& rel, int type, float dur) {
             if (!m_sceneTransition) return;
-            if (type < 0 || type >= kTransitionTypeCount) type = m_defaultTransitionType;
-            if (dur <= 0.0f) dur = m_defaultTransitionDur;
+            // 優先順: Lua の表の transition > 明示の型（fadeToScene = 0 / transitionToScene）> loading.json の closeTransition > プロジェクトの既定
+            type = loading::ResolveCloseTransition(type, m_loadOptStash.HasFor(rel) ? m_loadOptStash.Peek().closeTransition : std::nullopt,
+                                                   m_loadingConfig.closeTransition, m_defaultTransitionType, kTransitionTypeCount);
+            dur = loading::ResolveCloseSeconds(dur, m_loadingConfig.closeMs, m_defaultTransitionDur);
             m_transitionTargetScene = rel;
             m_sceneTransition->Start(static_cast<TransitionType>(type), dur);
         });
@@ -1606,6 +1611,9 @@ void Application::StartSceneLoad(const loading::LoadRequest& reqIn)
         KickTexturePrepare(refs);
 
     req.staged = staged;
+    // ロード演出: ゲーム領域の矩形を渡し、Lua の表（loadScene(path, {…})）があれば次の 1 回だけ上書きする（OnBeginLoading より前）
+    SyncLoadingOverlayViewport(true);
+    ApplyStashedLoadOptions(req.scene);
     if (!m_loadPipe.Request(req)) return;   // 通常は来ない（上で読み込み中を弾いている）。来たら保留に入っている
 
     m_sceneLoadJob = std::make_unique<SceneLoadJob>();
@@ -1630,6 +1638,8 @@ void Application::PumpSceneLoad(ID3D12GraphicsCommandList* cmdList)
 {
     using LS = loading::LoadState;
     using loading::LoadStage;
+
+    if (m_loadPipe.IsLoading()) SyncLoadingOverlayViewport(false);   // 窓の移動・リサイズ・ゲームビューの変化に追従（変化したときだけ）
 
     // ---- (1) 受け箱 → 状態機械（ランタイムの切替の入口。Play 中だけ受け付ける）----
     if (m_editorCtx && !m_editorCtx->pendingGameLoadPath.empty())

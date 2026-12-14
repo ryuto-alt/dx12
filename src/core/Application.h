@@ -43,6 +43,7 @@
 #include "renderer/LightCookieSystem.h"     // スポットのクッキー / IES（unique_ptr のデストラクタに完全型が要る）
 #include "core/ApplicationGpuInstance.h"     // GPU 駆動のインスタンス群の状態（GpuInstState を値で持つので完全型が要る）
 #include "core/loading/SceneLoadPipeline.h"  // シーン読み込みの状態機械 S0〜S6（値メンバで持つので完全型が要る）
+#include "core/loading/LoadingOverlay.h"     // ロード演出（専用スレッドの重ね窓。値メンバ）
 
 // Forward declarations for graphics module
 namespace dx12e
@@ -1213,6 +1214,20 @@ public:
     loading::SceneLoadPipeline& SceneLoadPipelineRef() { return m_loadPipe; }
 private:
     loading::SceneLoadPipeline m_loadPipe;
+
+    // ---- ロード演出（LoadingOverlay。専用スレッドの重ね窓。docs/LOADING_OVERLAY.md）。ApplicationLoadingOverlay.cpp ----
+    // m_loadPipe より後ろに宣言する（破棄はこちらが先。Shutdown でも明示的に Detach する）。
+    loading::LoadingOverlay m_loadingOverlay;
+    loading::LoadingConfig  m_loadingConfig;                  // assets/loading.json（無ければ既定 = gauge）
+    loading::OverlayRect    m_loadingOverlayRect{};           // 直近に渡した矩形（変化したときだけ SetViewport）
+    loading::LoadOptionStash m_loadOptStash;                  // Lua の表（loadScene(path, {…})）。次のロード 1 回だけ有効
+    void InitLoadingOverlay();            // 起動時 1 回（窓・パイプラインができたあと）。loading.json を読み、リスナー登録
+    void ReloadLoadingConfig();           // プロジェクトを開き直したときなど（loading.json の読み直し）
+    void ShutdownLoadingOverlay();        // 終了時（スレッドを合流）
+    loading::OverlayRect ComputeLoadingOverlayRect() const;   // ゲーム領域のスクリーン座標（--background は画面外）
+    void SyncLoadingOverlayViewport(bool force);               // 窓の移動・リサイズ・ゲームビューの変化に追従
+    void StashLoadOptions(const std::string& rel, const loading::OptionMap& om);   // Lua の表（次のロードだけ）
+    void ApplyStashedLoadOptions(const std::string& rel);      // Request の直前。切替先が一致したときだけ overlay へ渡す
     // ---- 非同期シーン先読み（Lua: preloadSceneAsync / scenePreloadProgress）----
     // シーンは切り替えず、参照アセットのキャッシュだけを毎フレーム数 ms ずつ温める。
     // 進み具合を Lua から読めるので、ゲーム側のロード画面が実測で動かせる。

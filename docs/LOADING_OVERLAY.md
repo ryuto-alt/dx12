@@ -1,7 +1,19 @@
 # LoadingOverlay 組み込みメモ（設計書 §5 / 段 C）
 
 実装は `src/core/loading/`（`LoadingConfig.{h,cpp}` = 設定と純ロジック、`LoadingOverlay.{h,cpp}` = 窓・スレッド・描画）。
-Application の実行ループ・ApplicationScene・ApplicationRender は【触っていない】。次の配線は統合する側が行う。
+
+**v3.3.0 で配線済み**（`src/core/ApplicationLoadingOverlay.cpp`）。以下の「配線」の節は、その中身の説明。実際の配線は次のとおり:
+- `Application::Initialize`（`m_sceneTransition` の直後）で `InitLoadingOverlay()` = `ReadLoadingConfig` + `SetLog` + `SetWaitForFirstPresent(true)` + `Attach`。
+  `--headless` は hwnd を渡さず窓なし（WARP）。`--background` は重ね窓を画面外（-20000）に置く。
+- プロジェクトを開いたとき（`LoadProject`）に `ReloadLoadingConfig()`。終了時（`Shutdown`、`CancelSceneLoad` の直後）に `Detach()`。
+- 状態機械（`StartSceneLoad`）が `Request` する直前にゲーム領域の矩形を渡し、Lua の表があれば `SetNextLoadOptions`。読み込み中は `PumpSceneLoad` が毎フレーム矩形の変化に追従する。
+- 最初のフレームの Present（`SceneLoadReveal` → `SceneLoadPipeline::NotifyFirstFramePresented`）を `LoadingOverlay::OnFirstFramePresented` が受けて重ね窓の不透明度を下げ始める。
+- エディタで「シーンを開く」（`LoadRequest::runtime == false`）は既定で出さない（`SetShowForEditorOpen(true)` で出せる）。エディタの Play 中の切替は出る。
+- Lua: `loadScene(path, opts)` / `fadeToScene(path, dur, opts)` / `sceneTransition(path, dur, opts)` / `transitionToScene(path, type, dur, opts)`（`scene.load` という関数は無い）。
+  Trigger の `FadeToScene` は表を持てないので `loading.json` の設定だけが効く。`openTransition` は読むだけ（`SceneTransition` は閉じる・開くを同じ種類で動かす）。
+- `SetCoverImage`（覆い切った最後の絵）は未配線。下地は設定の地色。
+- 検証用の故障注入: 環境変数 `DX12E_LOADING_FAULT=throw` で描画スレッドに例外を起こす（重ね窓だけが閉じ、読み込みは続くことの確認）。
+- ログ（Info）: `ロード画面: 出さずに終了`（150ms 未満）/ `ロード画面: 表示（…）` / `ロード画面: 終了（表示 ms、枚数、Present 間隔の最大、進捗 a→b、後戻り n 回）`。
 
 ## 構造
 

@@ -22,6 +22,7 @@
 #include <map>
 #include <mutex>
 #include <random>
+#include <stdexcept>
 #include <thread>
 
 #include "core/SplashGame.h"
@@ -817,6 +818,11 @@ struct LoadingOverlay::Impl
         uint32_t seq0 = 0;
         bool stale = false, ended = false, firstPresentSeen = false, loadOk = true;
         double beginMs = 0, shownMs = 0, endMs = 0, lastPresentMs = 0;
+        // 1 回のロードの計測（ログの要約用。段 1 の受け入れ確認: 進捗が単調・描画スレッドが動き続けた）
+        uint64_t loadFrames = 0;
+        double loadMaxIntervalMs = 0.0;
+        float loadPrevShown = 0.0f, loadFirstShown = -1.0f;
+        int loadProgressRegress = 0;
         uint32_t seed = 0;
         bool needResize = false;
         OverlayRect rect;
@@ -893,7 +899,15 @@ struct LoadingOverlay::Impl
                     xfade.Reset();
                     label.clear();
                     mode = Mode::Gating;
-                    if (!owner->m_failed.load() && ensureGfx()) { painter->SetConfig(*cfg, seed); painter->Warm(); }
+                    loadFrames = 0; loadMaxIntervalMs = 0.0; loadPrevShown = 0.0f; loadFirstShown = -1.0f; loadProgressRegress = 0;
+                    if (!owner->m_failed.load() && ensureGfx())
+                    {
+                        // 検証用の故障注入（DX12E_LOADING_FAULT=throw）: 描画スレッドで例外を起こし、重ね窓だけが閉じて読み込みは続くことを確かめる
+                        static const bool kFaultThrow = [] { char b[16] = {}; return GetEnvironmentVariableA("DX12E_LOADING_FAULT", b, sizeof(b)) > 0 && std::string(b) == "throw"; }();
+                        if (kFaultThrow) throw std::runtime_error("DX12E_LOADING_FAULT=throw（検証用の故障注入）");
+                        painter->SetConfig(*cfg, seed);
+                        painter->Warm();
+                    }
                     break;
                 }
                 case CmdKind::Stage: label = c.label; break;
@@ -950,7 +964,12 @@ struct LoadingOverlay::Impl
             if (mode == Mode::Gating)
             {
                 const ShowGate::Action a = gate.Poll(now);
-                if (a == ShowGate::Action::None) { mode = Mode::Idle; owner->m_finished = true; continue; }   // 出す前に終わった
+                if (a == ShowGate::Action::None)   // 出す前に終わった（skipBelowMs 未満）
+                {
+                    mode = Mode::Idle; owner->m_finished = true;
+                    Log("ロード画面: 出さずに終了（" + std::to_string(static_cast<int>(now - beginMs)) + "ms < " + std::to_string(cfg ? cfg->skipBelowMs : 0) + "ms）");
+                    continue;
+                }
                 if (a == ShowGate::Action::Show)
                 {
                     if (!gfx || !painter) { mode = Mode::Idle; owner->m_finished = true; continue; }
@@ -965,6 +984,8 @@ struct LoadingOverlay::Impl
                         std::lock_guard<std::mutex> lk(m);
                         shownEver = true;
                     }
+                    Log("ロード画面: 表示（開始から " + std::to_string(static_cast<int>(now - beginMs)) + "ms、窓 "
+                        + std::to_string(rect.x) + "," + std::to_string(rect.y) + " " + std::to_string(rect.w) + "x" + std::to_string(rect.h) + "）");
                 }
                 else continue;
             }
@@ -1027,6 +1048,11 @@ struct LoadingOverlay::Impl
                 if (frames > 0 && intervals.size() < 100000) intervals.push_back(after - lastPresentMs);
                 ++frames;
             }
+            if (loadFrames > 0) loadMaxIntervalMs = std::max(loadMaxIntervalMs, after - lastPresentMs);
+            ++loadFrames;
+            if (loadFirstShown < 0.0f) loadFirstShown = shown;
+            if (shown + 1e-6f < loadPrevShown) ++loadProgressRegress;
+            loadPrevShown = shown;
             lastPresentMs = after;
 
             if (mode == Mode::Revealing && xfade.Done(now, kRevealFadeMs))
@@ -1036,6 +1062,11 @@ struct LoadingOverlay::Impl
                 mode = Mode::Idle;
                 owner->m_shown = false;
                 owner->m_finished = true;
+                char sum[256];
+                snprintf(sum, sizeof(sum), "ロード画面: 終了（表示 %dms、%llu 枚、Present 間隔の最大 %.1fms、進捗 %.2f→%.2f、後戻り %d 回）",
+                         static_cast<int>(now - shownMs), static_cast<unsigned long long>(loadFrames), loadMaxIntervalMs,
+                         loadFirstShown < 0.0f ? 0.0f : loadFirstShown, loadPrevShown, loadProgressRegress);
+                Log(sum);
             }
         }
         if (win) ShowWindow(win, SW_HIDE);
@@ -1122,8 +1153,11 @@ OverlayStats LoadingOverlay::Stats() const
 }
 void LoadingOverlay::ResetStats() { std::lock_guard<std::mutex> lk(p_->m); p_->intervals.clear(); p_->frames = 0; }
 
-void LoadingOverlay::OnBeginLoading(const LoadRequest& /*req*/)
+void LoadingOverlay::OnBeginLoading(const LoadRequest& req)
 {
+    // エディタで「シーンを開く」（runtime == false）は出さない（エディタ自身の進捗 UI がある）。以後の通知も無視する。
+    m_skipThisLoad = !req.runtime && !m_showForEditorOpen.load();
+    if (m_skipThisLoad.load()) return;
     if (m_failed.load() || !p_->pipeline) return;
     LoadingConfig eff;
     {
@@ -1147,7 +1181,7 @@ void LoadingOverlay::OnBeginLoading(const LoadRequest& /*req*/)
 
 void LoadingOverlay::OnStageChanged(LoadState /*from*/, LoadState to)
 {
-    if (!p_->running.load() || to == LoadState::Idle) return;
+    if (m_skipThisLoad.load() || !p_->running.load() || to == LoadState::Idle) return;
     Impl::Cmd c{Impl::CmdKind::Stage};
     if (p_->pipeline)
     {
@@ -1156,9 +1190,14 @@ void LoadingOverlay::OnStageChanged(LoadState /*from*/, LoadState to)
     p_->Post(std::move(c));
 }
 
+void LoadingOverlay::OnFirstFramePresented(const LoadRequest& /*req*/)
+{
+    if (!m_skipThisLoad.load()) NotifyFirstFramePresented();
+}
+
 void LoadingOverlay::OnEndLoading(const LoadRequest& /*req*/, bool ok)
 {
-    if (!p_->running.load()) return;
+    if (m_skipThisLoad.load() || !p_->running.load()) return;
     Impl::Cmd c{Impl::CmdKind::End};
     c.ok = ok;
     p_->Post(std::move(c));

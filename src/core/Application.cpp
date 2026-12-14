@@ -1364,6 +1364,9 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
         m_sceneTransition = std::make_unique<SceneTransition>();
         m_sceneTransition->Initialize(*m_graphicsDevice, m_swapChain->GetFormat(), PathResolver::ShaderDirW());
 
+        // ロード演出（専用スレッドの重ね窓。窓・スレッドは最初のロードまで作らない）。assets/loading.json を読み、状態機械へリスナー登録する
+        InitLoadingOverlay();
+
         // IBL 環境マップ（irradiance/prefiltered/BRDF LUT）+ 任意スカイボックス
         m_iblBaker = std::make_unique<IBLBaker>();
         m_iblBaker->Initialize(*m_graphicsDevice, PathResolver::ShaderDirW());
@@ -2414,6 +2417,7 @@ void Application::Shutdown()
 
     // 読み込み中に窓を閉じた: シーン読み込みの状態機械・保留・待ちの Prepare ジョブを捨てる（ジョブは JobSystem の終了で join される）。
     CancelSceneLoad("窓を閉じた");
+    ShutdownLoadingOverlay();   // ロード演出のリスナーを外し、描画スレッドを合流する
 
     // バックグラウンドの BC 圧縮先読みを止める（ResourceManager/Logger より先に）。
     if (m_assetPrewarmer) m_assetPrewarmer.reset();

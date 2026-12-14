@@ -100,11 +100,17 @@ public:
     void OnBeginLoading(const LoadRequest& req) override;
     void OnStageChanged(LoadState from, LoadState to) override;
     void OnEndLoading(const LoadRequest& req, bool ok) override;
+    void OnFirstFramePresented(const LoadRequest& req) override;   // SetWaitForFirstPresent 用。NotifyFirstFramePresented と同じ
+
+    // エディタで「シーンを開く」（LoadRequest::runtime == false）でも出すか。既定 false（出さない）。
+    void SetShowForEditorOpen(bool on) { m_showForEditorOpen = on; }
 
     struct Impl;
 
 private:
     std::unique_ptr<Impl> p_;
+    std::atomic<bool> m_showForEditorOpen{false};
+    std::atomic<bool> m_skipThisLoad{false};
     std::atomic<bool> m_shown{false};
     std::atomic<bool> m_finished{true};
     std::atomic<bool> m_failed{false};

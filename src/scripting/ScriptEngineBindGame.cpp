@@ -4,9 +4,40 @@
 namespace dx12e
 {
 
+namespace
+{
+// Lua のテーブル → 中立の OptionMap（キー = 文字列のものだけ。値は 数値 / 文字列 / 文字列の配列。それ以外は捨てる）
+loading::OptionMap TableToOptionMap(const sol::table& t)
+{
+    loading::OptionMap m;
+    for (const auto& kv : t)
+    {
+        if (!kv.first.is<std::string>()) continue;
+        loading::OptionValue v;
+        const sol::object& o = kv.second;
+        if (o.is<double>() && o.get_type() == sol::type::number) { v.isNumber = true; v.number = o.as<double>(); }
+        else if (o.is<std::string>() && o.get_type() == sol::type::string) v.str = o.as<std::string>();
+        else if (o.get_type() == sol::type::table)
+        {
+            v.isList = true;
+            for (const auto& e : o.as<sol::table>())
+                if (e.second.get_type() == sol::type::string) v.list.push_back(e.second.as<std::string>());
+        }
+        else continue;
+        m[kv.first.as<std::string>()] = std::move(v);
+    }
+    return m;
+}
+} // namespace
+
 void ScriptEngine::RegisterBindingsGame()
 {
     auto& lua = *m_lua;
+
+    // loadScene / fadeToScene 等の末尾の表（{loading=, image=, transition=, tips=, caption=, minShow=}）をアプリへ渡す。表が無ければ何もしない。
+    auto passLoadOptions = [this](const std::string& rel, const sol::optional<sol::table>& opts) {
+        if (opts && m_loadOptionsCb) m_loadOptionsCb(rel, TableToOptionMap(*opts));
+    };
 
     // --- Input ---
     lua.new_usertype<InputSystem>("Input",
@@ -291,7 +322,10 @@ void ScriptEngine::RegisterBindingsGame()
     }
 
     // --- ゲーム制御（Application が注入したコールバック経由）---
-    lua["loadScene"] = [this](const std::string& rel) { if (m_loadSceneCb) m_loadSceneCb(rel); };
+    lua["loadScene"] = [this, passLoadOptions](const std::string& rel, sol::optional<sol::table> opts) {
+        passLoadOptions(rel, opts);
+        if (m_loadSceneCb) m_loadSceneCb(rel);
+    };
     // シーンが参照するテクスチャ/モデルをキャッシュへ先読み(シーン切替時のカクつき対策)。
     // シーン自体は切り替えない。例: title の OnStart で preloadScene("scenes/stage_select.json")
     lua["preloadScene"] = [this](const std::string& rel) { if (m_preloadSceneCb) m_preloadSceneCb(rel); };
@@ -323,12 +357,14 @@ void ScriptEngine::RegisterBindingsGame()
     // 型の一覧は renderer/SceneTransition.h（番号）と renderer/TransitionPresets.h（ID）。
     // ★秒を省いたときの既定は kDefaultTransitionDuration = 1.0 秒。以前の 0.6 秒は
     //   「切り替わった」と認識する前に終わってしまい、演出の形も読み取れなかった。
-    lua["fadeToScene"] = [this](const std::string& rel, sol::optional<float> dur) {
+    lua["fadeToScene"] = [this, passLoadOptions](const std::string& rel, sol::optional<float> dur, sol::optional<sol::table> opts) {
+        passLoadOptions(rel, opts);
         if (m_transitionCb) m_transitionCb(rel, 0, dur.value_or(kDefaultTransitionDuration));
     };
     // エディタ（トランジション窓）で選んだ既定プリセットで切り替える。
     // type/dur を渡さない＝ -1 / 0 が「既定を使え」の合図（Application 側で解決する）。
-    lua["sceneTransition"] = [this](const std::string& rel, sol::optional<float> dur) {
+    lua["sceneTransition"] = [this, passLoadOptions](const std::string& rel, sol::optional<float> dur, sol::optional<sol::table> opts) {
+        passLoadOptions(rel, opts);
         if (m_transitionCb) m_transitionCb(rel, -1, dur.value_or(0.0f));
     };
     // type は番号でもプリセット ID の文字列でも受ける。ID の一覧は TransitionPresets.h
@@ -337,9 +373,10 @@ void ScriptEngine::RegisterBindingsGame()
     //   "diamond" / "star" / "plus" / "heart" / "melt" / "shatter" / "glitch" / "hex" /
     //   "checker" / "ripple" / "flood" / "burn" / "rush" / "seek"）。
     // 番号は enum の値と直結していて覚えられないので、Lua からは ID を勧める。
-    lua["transitionToScene"] = [this](const std::string& rel, sol::object type,
-                                      sol::optional<float> dur) {
+    lua["transitionToScene"] = [this, passLoadOptions](const std::string& rel, sol::object type,
+                                      sol::optional<float> dur, sol::optional<sol::table> opts) {
         if (!m_transitionCb) return;
+        passLoadOptions(rel, opts);
         int t = -1;
         if (type.is<int>())
         {

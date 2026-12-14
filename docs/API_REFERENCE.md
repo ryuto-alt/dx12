@@ -911,16 +911,34 @@ Lighting.pulse(alarm, 0.8, 0.5, 4.0)
 ### シーン遷移
 | 関数 | 説明 |
 |---|---|
-| `loadScene(rel)` | シーンを即切替 |
+| `loadScene(rel, opts?)` | シーンを即切替。`opts` はロード画面の上書き（下の「ロード画面」参照） |
 | `nextScene()` | SceneFlow の次シーンへ |
 | `quit()` | ゲーム終了 |
-| `fadeToScene(rel, dur?=1.0)` | フェード切替（型は常に暗転） |
-| `sceneTransition(rel, dur?)` | **エディタで選んだ既定プリセット**で切替。秒を省くとプリセットの秒 |
-| `transitionToScene(rel, typeOrId, dur?)` | トランジション切替。第 2 引数は**プリセット ID の文字列**か型番号 |
+| `fadeToScene(rel, dur?=1.0, opts?)` | フェード切替（型は常に暗転） |
+| `sceneTransition(rel, dur?, opts?)` | **エディタで選んだ既定プリセット**で切替。秒を省くとプリセットの秒 |
+| `transitionToScene(rel, typeOrId, dur?, opts?)` | トランジション切替。第 2 引数は**プリセット ID の文字列**か型番号 |
 | `preloadScene(rel)` | シーンが参照するテクスチャ/モデルをキャッシュへ先読み（切替はしない）。タイトル等で次シーンを先読みしておくと遷移時のカクつきが消える。**同期**（読み終わるまで戻らない） |
 | `preloadSceneAsync(rel)` | 上の**非同期版**。1 フレーム 10ms ずつしか読まないので、読んでいる間も `OnUpdate` と描画が回る。ロード画面はこちらを使う。毎フレーム呼んでも安全 |
 | `scenePreloadProgress()` | `preloadSceneAsync` の進み具合 `0..1`。未要求 / 読み終わりは `1` |
 | `scenePreloadCurrent()` | いま読んでいるアセットの assets 相対パス（読んでいなければ `""`） |
+
+#### ロード画面（エンジンの重ね窓）
+
+シーン切替が **150ms 以上**かかるときだけ、ゲーム窓の上にロード画面（既定は計器盤のゲージ）が出る。メインスレッドが重い処理で止まっても、
+専用スレッドが描くので動き続ける。150ms 未満で終わる切替では一度も出ない。設定はプロジェクトの `assets/loading.json`
+（エディタの「プロジェクト設定 > ロード画面」）。`loadScene` / `fadeToScene` / `sceneTransition` / `transitionToScene` の**末尾に表**を渡すと、その 1 回だけ上書きできる。
+
+| キー | 型 | 意味 |
+|---|---|---|
+| `loading` | 文字列 | `"gauge"` / `"keyart"` / `"minimal"` / `"custom"` |
+| `image` | 文字列 | 背景の絵 1 枚（assets 相対。`..`・絶対パスは拒否）。`loading` を省くと `keyart` |
+| `transition` | 番号 0..27 または名前 | 閉じる遷移（`fadeToScene` 等の型より優先） |
+| `tips` | 文字列または配列 | ヒント |
+| `caption` | 文字列 | 文言 |
+| `minShow` | ミリ秒 | 最短表示時間 |
+
+未知のキー・不正な値は警告ログを出して無視する（切替は失敗しない）。`dur` を省いて表だけ渡すときは `fadeToScene(rel, nil, {image="ui/ch2.png"})` と `nil` を置く。
+`loadScene("scenes/ch2.json", { loading = "keyart", image = "ui/chapter2.png", tips = {"…", "…"} })`
 
 #### 非同期先読み（ロード画面の作り方）
 `preloadScene` は**読み終わるまで戻ってこない**。参照アセットが多いシーンでは十数秒メッセージポンプが

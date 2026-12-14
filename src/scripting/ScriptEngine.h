@@ -9,6 +9,7 @@
 #include <unordered_set>
 #include <vector>
 #include "core/Types.h"
+#include "core/loading/LoadingConfig.h"   // OptionMap（loadScene 等の第 2 引数 = ロード演出の上書き。標準ライブラリだけに依存）
 #include "scripting/ScriptConfig.h"   // scripting.json（hotReload / modulePaths）
 #include "ecs/Components.h"   // ScriptProp / ScriptPropType
 #include "scene/ShaderParamTween.h"   // Trigger の SetShaderParam / AnimShaderParam
@@ -298,6 +299,10 @@ public:
     void SetNextSceneCallback(VoidCb cb)      { m_nextSceneCb = std::move(cb); }
     void SetQuitCallback(VoidCb cb)           { m_quitCb = std::move(cb); }
     void SetTransitionCallback(TransitionCb cb) { m_transitionCb = std::move(cb); }
+    // loadScene / fadeToScene / sceneTransition / transitionToScene の「オプションの表」（ロード演出の上書き）。
+    // 表が渡されたとき、本体のコールバック（LoadSceneCb / TransitionCb）より【前に】1 回呼ぶ。次のロード 1 回だけ有効。
+    using LoadOptionsCb = std::function<void(const std::string& rel, const loading::OptionMap& opts)>;
+    void SetLoadOptionsCallback(LoadOptionsCb cb) { m_loadOptionsCb = std::move(cb); }
     void SetUiCallbacks(UiTextCb t, UiButtonCb b, UiImageCb i)
     { m_uiTextCb = std::move(t); m_uiButtonCb = std::move(b); m_uiImageCb = std::move(i); }
     void SetUiRectCallback(UiRectCb r) { m_uiRectCb = std::move(r); }
@@ -516,6 +521,7 @@ private:
     VoidCb       m_quitCb;
     VoidCb       m_actionSaveCb;
     TransitionCb m_transitionCb;
+    LoadOptionsCb m_loadOptionsCb;
     UiTextCb    m_uiTextCb;
     UiButtonCb  m_uiButtonCb;
     UiImageCb   m_uiImageCb;

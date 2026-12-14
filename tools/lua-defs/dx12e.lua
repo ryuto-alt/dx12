@@ -2012,7 +2012,8 @@ function print(...) end
 ---プロジェクトの既定トランジション（エディタのトランジション窓で選んだもの）でシーンを切り替える
 ---@param rel string assets/ からの相対パス
 ---@param dur? number 秒（省略で既定）
-function sceneTransition(rel, dur) end
+---@param opts? LoadScreenOptions ロード画面の上書き（この 1 回だけ有効）
+function sceneTransition(rel, dur, opts) end
 
 ---フォーカスナビ（矢印 / D-pad + Enter/Space/A）へ初期フォーカスを与える。
 ---メニュー表示時に既定ボタンへ当てて、パッドですぐ操作できるようにする用。
@@ -2045,7 +2046,17 @@ function loadPersist(key, def) end
 
 ---シーンを即切替（フェード無し）
 ---@param rel string assets/ からの相対パス（例: "scenes/level1.json"）
-function loadScene(rel) end
+---@param opts? LoadScreenOptions ロード画面の上書き（この 1 回だけ有効）
+function loadScene(rel, opts) end
+
+---@class LoadScreenOptions
+---@field loading? string 様式: "gauge" | "keyart" | "minimal" | "custom"（image だけ指定すると keyart）
+---@field image? string 背景の絵 1 枚（assets 相対。.. ・絶対パスは拒否）
+---@field transition? integer|string 閉じる遷移（0..27 または "FadeBlack" など名前）
+---@field openTransition? integer|string 開く遷移（現状は読むだけで、閉じると同じ種類を使う）
+---@field tips? string|string[] ヒントの文章
+---@field caption? string 文言
+---@field minShow? number 最短表示（ミリ秒）
 
 ---シーンが参照するテクスチャ/モデルをキャッシュへ先読み（シーン切替はしない）
 ---タイトル等で次シーンを先読みしておくと遷移時のカクつきが消える
@@ -2119,13 +2130,15 @@ function time.setScale(s) end
 ---フェード付きシーン切替
 ---@param rel string assets/ からの相対パス
 ---@param dur? number フェード秒（既定 0.6）
-function fadeToScene(rel, dur) end
+---@param opts? LoadScreenOptions ロード画面の上書き（この 1 回だけ有効。dur を省くときは nil を置く）
+function fadeToScene(rel, dur, opts) end
 
 ---トランジション付きシーン切替
 ---@param rel string assets/ からの相対パス
 ---@param type integer 0=フェード 1=ワイプ 2=サークル 3=縦ワイプ
 ---@param dur? number 秒（既定 0.6）
-function transitionToScene(rel, type, dur) end
+---@param opts? LoadScreenOptions ロード画面の上書き（この 1 回だけ有効）
+function transitionToScene(rel, type, dur, opts) end
 
 -- ============================================================
 -- グローバル定数
