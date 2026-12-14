@@ -2405,6 +2405,7 @@ void Application::EnterPlayMode()
     // プレイセッション記録を開始（Play を押した時点で自動。開始用ツールは要らない）。
     // OnPlayStart の後＝ここまでに出た Lua のロードエラーもログ経由で記録に載る。
     m_playSession.Start(m_gameClock.GetTotalTime());
+    AppAccess::PlaylogBegin(*this);   // プレイ記録（.uno/playlogs）。設定が OFF / 配布ゲームなら何もしない
     if (m_uiAnimRuntime) m_uiAnimRuntime->OnPlayStart(m_scene->GetRegistry());
     if (m_particleSystem) { m_particleSystem->Clear(); m_detStepPrimed = false; }  // Play 開始時に粒子をリセット
     if (m_gpuParticles) m_gpuParticles->Clear();
@@ -2616,6 +2617,7 @@ void Application::EnterEditorMode()
         m_scriptEngine->OnPlayStop();
     // 記録を閉じる（中身は次の Play まで残す＝遊び終えてから MCP で取りに来られる）。
     m_playSession.Stop(m_gameClock.GetTotalTime());
+    AppAccess::PlaylogEnd(*this, "stop");   // プレイ記録を閉じる（台帳へ合流・保持の上限）
 
     // EventBus には Play 中に登録された Lua ハンドラのラムダが残っている。
     // 物理を Shutdown→Initialize で作り直す前に購読を消し、物理側の EventBus 参照も外す。

@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "algorithm": "FNV-1a 64 over UTF-8 of k|script|line|normalize(msg); see src/core/playlog/PlaylogSig.h",
+  "vectors": [
+    {
+      "k": "lua_error",
+      "script": "components/Door.lua",
+      "line": 12,
+      "msg": "attempt to index a nil value (field 'x')",
+      "normalized": "attempt to index a nil value (field '#')",
+      "input": "lua_error|components/Door.lua|12|attempt to index a nil value (field '#')",
+      "sig": "1121d04822f5cb15"
+    },
+    {
+      "k": "lua_error",
+      "script": "components/Door.lua",
+      "line": 12,
+      "msg": "attempt to index a nil value (field 'y')",
+      "normalized": "attempt to index a nil value (field '#')",
+      "input": "lua_error|components/Door.lua|12|attempt to index a nil value (field '#')",
+      "sig": "1121d04822f5cb15"
+    },
+    {
+      "k": "lua_error",
+      "script": "components\\Door.lua",
+      "line": 12,
+      "msg": "attempt to index a nil value (field \"zzz\")",
+      "normalized": "attempt to index a nil value (field \"#\")",
+      "input": "lua_error|components/Door.lua|12|attempt to index a nil value (field \"#\")",
+      "sig": "fe23b82f03ac5f5d"
+    },
+    {
+      "k": "lua_error",
+      "script": "scripts/a.lua",
+      "line": 7,
+      "msg": "table: 0x55d0c8a0 expected number got 42",
+      "normalized": "table: # expected number got #",
+      "input": "lua_error|scripts/a.lua|7|table: # expected number got #",
+      "sig": "e30784f6a4c276fa"
+    },
+    {
+      "k": "lua_error",
+      "script": "scripts/a.lua",
+      "line": 7,
+      "msg": "crash at 00007FF6ABCD1234 in module",
+      "normalized": "crash at # in module",
+      "input": "lua_error|scripts/a.lua|7|crash at # in module",
+      "sig": "13694b23b4b18ec3"
+    },
+    {
+      "k": "lua_error",
+      "script": "scripts/a.lua",
+      "line": 0,
+      "msg": "  a   b\t\nc  ",
+      "normalized": "a b c",
+      "input": "lua_error|scripts/a.lua|0|a b c",
+      "sig": "f1adb39aed7ecfd8"
+    },
+    {
+      "k": "lua_error",
+      "script": "",
+      "line": 0,
+      "msg": "player1 OnUpdate x12 3.5 10",
+      "normalized": "player1 OnUpdate x12 #.# #",
+      "input": "lua_error||0|player1 OnUpdate x12 #.# #",
+      "sig": "f38a9e2ec3333a74"
+    },
+    {
+      "k": "log",
+      "script": "",
+      "line": 0,
+      "msg": "it's broken",
+      "normalized": "it's broken",
+      "input": "log||0|it's broken",
+      "sig": "d142bbb5ed73f617"
+    },
+    {
+      "k": "lua_error",
+      "script": "scripts/ja.lua",
+      "line": 3,
+      "msg": "スクリプト 123 が失敗 'name' deadbeef",
+      "normalized": "スクリプト # が失敗 '#' #",
+      "input": "lua_error|scripts/ja.lua|3|スクリプト # が失敗 '#' #",
+      "sig": "44816a3c5517ef69"
+    },
+    {
+      "k": "asset_fail",
+      "script": "assets/models/rock.glb",
+      "line": 0,
+      "msg": "failed to load assets/models/rock.glb: file not found (code 2)",
+      "normalized": "failed to load assets/models/rock.glb: file not found (code #)",
+      "input": "asset_fail|assets/models/rock.glb|0|failed to load assets/models/rock.glb: file not found (code #)",
+      "sig": "a77d221dff85d096"
+    },
+    {
+      "k": "anomaly",
+      "script": "",
+      "line": 0,
+      "msg": "fell_out_of_world Player",
+      "normalized": "fell_out_of_world Player",
+      "input": "anomaly||0|fell_out_of_world Player",
+      "sig": "ebfb99a2e5224a78"
+    },
+    {
+      "k": "log",
+      "script": "",
+      "line": 0,
+      "msg": "0x and 0xZZ and 0x1F and deadbee and abcdefgh and 12345678",
+      "normalized": "0x and 0xZZ and # and deadbee and abcdefgh and #",
+      "input": "log||0|0x and 0xZZ and # and deadbee and abcdefgh and #",
+      "sig": "bff5e61502c33e96"
+    }
+  ]
+}

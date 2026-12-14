@@ -65,6 +65,15 @@ constexpr PadBit kPadBits[] = {
 
 } // namespace
 
+// プレイ記録（core/playlog）と語彙を揃えるための公開口。
+std::string PlayKeyName(int vk) { return VkName(vk); }
+const char* PlayPadBitName(size_t i, u32& bit)
+{
+    if (i >= sizeof(kPadBits) / sizeof(kPadBits[0])) return nullptr;
+    bit = kPadBits[i].bit;
+    return kPadBits[i].name;
+}
+
 void PlaySession::Start(f32 nowSec)
 {
     *this = PlaySession{};   // 前回の記録を捨てる（Play ごとに 1 セッション）

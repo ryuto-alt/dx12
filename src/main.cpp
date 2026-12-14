@@ -1,6 +1,7 @@
 #include "core/Application.h"
 #include "core/DataDoc.h"   // クック済み（UNOB）の splash.json
 #include "core/CrashHandler.h"
+#include "core/playlog/PlayRecorder.h"   // --playlog（開発ビルドのゲームのプレイ記録）
 #include "core/PathResolver.h"
 #include "core/Updater.h"
 #include "core/UpdateWindow.h"   // --preview-update-ui（更新案内窓を窓なしで PNG に描く検証入口）
@@ -681,6 +682,10 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
 
             if (args.find("--game") != std::string::npos)
                 gameMode = true;
+            // --playlog: 開発ビルドのゲームでもプレイ記録（%LOCALAPPDATA%\<タイトル>\playlogs\）を取る。F8 = しおり。
+            // 封印ランタイム（DX12_GAME_RUNTIME）はこのブロックごと存在しないので、配布ゲームでは記録されない。
+            if (args.find("--playlog") != std::string::npos)
+                dx12e::playlog::SetGameDevRequested(true);
             // --build [<projectDir>]: ヘッドレスでゲームをビルド。プロジェクトパスを
             // 渡すとそのプロジェクトを対象にする（GUI なしでビルド可能 = CLI から検証できる）。
             size_t bpos = args.find("--build");

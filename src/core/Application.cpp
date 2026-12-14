@@ -2159,6 +2159,7 @@ void Application::Run()
 
         // screenshot_final: Render() 内でバックバッファをコピー済みなら PNG 化して遅延応答を返す。
         FinishFinalScreenshot();
+        AppAccess::PlaylogShotPump(*this);   // プレイ記録のスクショ（フェンス完了で読み出す。待たない）
         // dx12_perceive: Render() が ID パスを記録済みなら読み戻して集計し、遅延応答を返す。
         FinishPerception();
 
@@ -2397,6 +2398,7 @@ u32 Application::GetClientHeightPx() const { return m_window ? m_window->GetHeig
 void Application::Shutdown()
 {
     Logger::Info("Application shutting down...");
+    AppAccess::PlaylogEnd(*this, "quit");   // 記録中なら閉じる（台帳へ合流）
 
     // MCP ブリッジを最優先で停止(worker を join)。これより後で Logger/scene/scriptengine を
     // 破棄するので、ここで止めないと worker がそれらを破棄後に触って data race/UAF になる。
@@ -3238,6 +3240,8 @@ void Application::Update()
         if (m_inputSystem)
             m_playSession.Update(m_gameClock.GetTotalTime(), *m_inputSystem,
                                  m_camera.get(), m_gameClock.GetFPS());
+        // プレイ記録（.uno/playlogs。別スレッドの書き出しキュー。記録中でなければ何もしない）
+        AppAccess::PlaylogUpdate(*this);
     }
 }
 
