@@ -172,14 +172,17 @@ struct SceneAssetRef
     TextureUsage usage     = TextureUsage::BaseColor;   // 圧縮形式が変わる
 };
 
-// シーンの「準備」の結果（実体化より前に、読めること・解釈できることを確かめた証）。形式に依らない（今は JSON だけ。
-// L3 の SceneSerializer::BeginLoad / .unoscene が入ったら PrepareSceneData の中身だけを置き換える）。
+// シーンの「準備」の結果（実体化より前に、読めること・解釈できることを確かめた証）。形式に依らない
+// （JSON と クック済み .unoscene。先頭の magic で判別）。
 struct PreparedScene
 {
     bool                       valid  = false;
-    std::string                format;           // "json"（将来 "unoscene"）
+    std::string                format;           // "json" / "unoscene"
     size_t                     bytes  = 0;       // 元ファイルの大きさ
     std::vector<SceneAssetRef> refs;             // 同じ読みで集めた参照アセット
+    // 解釈（UNOS は復号）済みのシーンの木。S4 へ渡すために保持する（同じファイルをもう一度読まない・復号しない）。
+    // 分割保存のセルの統合・v2 の展開は S4 側（SceneSerializer）が行うので、ここは「読んで解釈できた」時点の木。
+    std::shared_ptr<nlohmann::json> root;
 };
 
 class Application

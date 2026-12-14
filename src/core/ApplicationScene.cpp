@@ -23,6 +23,7 @@
 #include "core/SequencerHost.h"       // シーケンサー S1b（Play 直前の復元 / カメラのシェイク）
 #include "core/loading/ScenePrepare.h"   // シーンの準備（旧シーンを壊す前の検証）
 #include "scene/ScenePartition.h"    // 分割保存のシーンの参照アセット収集（CollectSceneAssetRefs）
+#include "scene/Cook.h"               // クック済みシーン（.unoscene）のアセット参照表（CollectSceneAssetRefs）
 
 namespace dx12e
 {
@@ -1050,17 +1051,16 @@ bool IsModelRef(const std::string& s)
 //     描画は BaseColor/Normal/NonColor で要求するのでキーが一致しない）。
 //   JSON のキー名から種別を決める（法線は "normal"、ORM は "metalRoughness"、他は色）。
 // 読み込み済みの JSON から集める版（PrepareSceneData が 1 回読んだ結果を使い回す）。rel は分割保存のセルの場所を決めるのに使う。
-std::vector<SceneAssetRef> CollectSceneAssetRefsFromJson(const nlohmann::json& j, const std::string& rel)
+// unos が非 null のときはクック済み（.unoscene）: JSON は使わず、アセット参照表（パス + 入っていたキー）だけから集める。
+std::vector<SceneAssetRef> CollectSceneAssetRefsFromJson(const nlohmann::json& j, const std::string& rel,
+                                                         const dx12e::cook::UnosInfo* unos = nullptr)
 {
     std::vector<SceneAssetRef> out;
-
     // 同じパスでも種別が違えば別エントリ（キャッシュキーが別なので両方温める必要がある）
     std::unordered_set<std::string> seen;
-    std::function<void(const nlohmann::json&, const std::string&)> walk =
-        [&](const nlohmann::json& node, const std::string& key) {
-        if (node.is_string())
+    // 文字列 1 個（s）と、それが入っていた JSON のキー（key）から、先読みの対象なら out へ足す
+    auto consider = [&](const std::string& s, const std::string& key) {
         {
-            const std::string s = node.get<std::string>();
             SceneAssetRef r;
             r.path = s;
             if (IsTextureRef(s))
@@ -1094,6 +1094,22 @@ std::vector<SceneAssetRef> CollectSceneAssetRefsFromJson(const nlohmann::json& j
                                     + (r.srgb ? "1" : "0");
             if (seen.insert(dedup).second) out.push_back(std::move(r));
         }
+    };
+
+    // クック済み（.unoscene）: シーン全体を復号せず、アセット参照表だけを使う。
+    // ★JSON として parse すると空になり、配布ゲームの先読み・進捗が壊れる。
+    if (unos)
+    {
+        for (const auto& a : unos->assets) consider(a.path, a.key);
+        return out;
+    }
+
+    std::function<void(const nlohmann::json&, const std::string&)> walk =
+        [&](const nlohmann::json& node, const std::string& key) {
+        if (node.is_string())
+        {
+            consider(node.get<std::string>(), key);
+        }
         else if (node.is_object())
         {
             for (auto it = node.begin(); it != node.end(); ++it) walk(it.value(), it.key());
@@ -1124,15 +1140,30 @@ std::vector<SceneAssetRef> CollectSceneAssetRefs(const std::string& rel)
 {
     auto bytes = dx12e::vfs::ReadAsset(rel);
     if (bytes.empty()) return {};
+    // クック済み（.unoscene）: 復号せず、アセット参照表だけを読む（配布ゲームの先読み）
+    if (dx12e::cook::IsUnoscene(reinterpret_cast<const char*>(bytes.data()), bytes.size()))
+    {
+        dx12e::cook::UnosInfo info;
+        std::string err;
+        if (!dx12e::cook::ReadUnosceneInfo(reinterpret_cast<const char*>(bytes.data()), bytes.size(), info, err))
+            return {};
+        return CollectSceneAssetRefsFromJson(nlohmann::json(), rel, &info);
+    }
     nlohmann::json j = nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, false);
     if (j.is_discarded()) return {};
     return CollectSceneAssetRefsFromJson(j, rel);
 }
 
+bool DecodeUnosForPrepare(const std::string& bytes, nlohmann::json& root, std::string& err)
+{
+    bool hadParts = false;
+    return dx12e::cook::DecodeUnoscene(bytes.data(), bytes.size(), root, hadParts, err);
+}
+
 // シーンの「準備」: 実体化（S4）より前に、ファイルを読んで解釈できるかを確かめ、参照アセットも同じ読みで集める。
 // ★S1 で旧シーンを壊す【前に】呼ぶ（壊れたシーンへ切り替えて空のシーンが残るのを防ぐ）。
-// 形式に依らない 1 つの入口。今は JSON だけ。L3 の SceneSerializer::BeginLoad（read/parse/merge を Scene に触れずに行う）や
-// .unoscene が入ったら、この関数の中身だけを置き換える（呼ぶ側と PreparedScene は変えない）。
+// 形式に依らない 1 つの入口。JSON もクック済み .unoscene（UNOS）も、どちらの壊れ方もここで断る（S1 の前）。
+// 解釈した木は PreparedScene::root に保持する（S4 が BeginLoad / LoadIncremental へ切り替わるときに使い回す）。
 bool PrepareSceneData(const std::string& fullPath, const std::string& rel, PreparedScene& out, std::string& err)
 {
     out = PreparedScene{};
@@ -1146,11 +1177,14 @@ bool PrepareSceneData(const std::string& fullPath, const std::string& rel, Prepa
         ss << ifs.rdbuf();
         text = ss.str();
     }
-    nlohmann::json j;
-    if (!dx12e::loading::ValidateSceneText(text, dx12e::loading::SceneTextFormat::Json, j, err)) return false;
-    out.format = "json";
+    const dx12e::loading::SceneTextFormat fmt = dx12e::loading::DetectSceneFormat(text);
+    auto j = std::make_shared<nlohmann::json>();
+    if (!dx12e::loading::ValidateSceneText(text, fmt, *j, err, &DecodeUnosForPrepare)) return false;
+    out.format = (fmt == dx12e::loading::SceneTextFormat::Unoscene) ? "unoscene" : "json";
     out.bytes  = text.size();
-    out.refs   = CollectSceneAssetRefsFromJson(j, rel);
+    // 復号した UNOS の木は JSON と同じキー名を持つので、同じ走査で参照が取れる（テクスチャの種別もキーで決まる）。
+    out.refs   = CollectSceneAssetRefsFromJson(*j, rel);
+    out.root   = std::move(j);
     out.valid  = true;
     return true;
 }
@@ -2255,7 +2289,7 @@ void Application::EnterPlayMode()
     // Lua が触る前のエディタ状態を Stop 時の完全復元用に保存
     // W05-11: Stop で Undo 履歴を残すため、各エンティティの entt id（"_eid"）・選択の GUID・Undo の位置を控える。
     //   ★SaveToString が GUID を未付与のエンティティへ振るので、選択の GUID はその後に読む。
-    m_playSceneJson = SceneSerializer::SaveToString(*m_scene, PathResolver::AssetsDir(), /*writeEntityIds=*/true);
+    m_playSceneJson = SceneSerializer::SnapshotScene(*m_scene, PathResolver::AssetsDir(), /*writeEntityIds=*/true);   // §6.4: 型付きバイナリ（中身は SnapshotAsJson で JSON に戻せる）
     m_editorCtx->playUndoSeq   = m_editorCtx->undoSystem.PushSeq();
     m_editorCtx->playHumanSeq  = m_editorCtx->undoSystem.LastHumanEditSeq();
     m_editorCtx->playSelectionGuids.clear();

@@ -3,6 +3,7 @@
 //   Finish() のコマンドの Undo / Redo が JSON までそのまま戻すこと。追加の Undo は remove で消えること。
 #include "core/mcp/McpUndoTrack.h"
 #include "scene/ComponentSerializerRegistry.h"
+#include "scene/JsonArchive.h"
 #include "scene/Scene.h"
 #include "ecs/Components.h"
 #include "renderer/Mesh.h"   // Scene のデストラクタが Mesh の完全型を要る
@@ -29,16 +30,17 @@ int g_checks = 0, g_failures = 0;
 
 struct DummyComp { int a = 0; std::string s; };
 bool DummyHas(const entt::registry& r, entt::entity e) { return r.all_of<DummyComp>(e); }
-void DummySave(const entt::registry& r, entt::entity e, json& out)
+void DummySave(const entt::registry& r, entt::entity e, Archive& out)
 {
     const auto& d = r.get<DummyComp>(e);
-    out = { {"a", d.a}, {"s", d.s} };
+    out.PutI32("a", d.a);
+    out.PutStr("s", d.s);
 }
-void DummyLoad(entt::registry& r, entt::entity e, const json& in)
+void DummyLoad(entt::registry& r, entt::entity e, Archive& in)
 {
     DummyComp d;
-    d.a = in.value("a", 0);
-    d.s = in.value("s", std::string());
+    in.GetI32("a", d.a);
+    in.GetStr("s", d.s);
     r.emplace_or_replace<DummyComp>(e, std::move(d));
 }
 void DummyRemove(entt::registry& r, entt::entity e) { r.remove<DummyComp>(e); }
@@ -47,7 +49,7 @@ void DummyRemove(entt::registry& r, entt::entity e) { r.remove<DummyComp>(e); }
 json Snap(entt::registry& r, entt::entity e)
 {
     json j;
-    if (DummyHas(r, e)) DummySave(r, e, j);
+    if (DummyHas(r, e)) { JsonArchive ar(j); DummySave(r, e, ar); }
     return j;
 }
 

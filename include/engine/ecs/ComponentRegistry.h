@@ -22,7 +22,7 @@
 #include <functional>
 
 #include <entt/entt.hpp>
-#include <nlohmann/json_fwd.hpp>
+#include "engine/serial/Archive.h"
 
 namespace dx12e
 {
@@ -43,12 +43,13 @@ struct RuntimeComponentInfo
     std::string     typeName;
     ComponentSource source = ComponentSource::Core;
 
-    // entity が当該コンポーネントを持つとき out へ書き出す（持たなければ無操作）。
-    std::function<void(const entt::registry&, entt::entity, nlohmann::json& out)> serialize;
-    // in から当該コンポーネントを生成/設定する。
-    std::function<void(entt::registry&, entt::entity, const nlohmann::json& in)>  deserialize;
+    // entity が当該コンポーネントを持つとき out（エンティティのオブジェクト）へ書き出す（持たなければ無操作）。
+    // out は JsonArchive / BinaryArchive のどちらでもよい（§6.1）。
+    std::function<void(const entt::registry&, entt::entity, Archive& out)> serialize;
+    // in（エンティティのオブジェクト）から当該コンポーネントを生成/設定する。
+    std::function<void(entt::registry&, entt::entity, Archive& in)>        deserialize;
     // Play 時のエディタ値の部分上書き（位置/マテリアル等）。未対応なら空でよい。
-    std::function<void(entt::registry&, entt::entity, const nlohmann::json& in)>  applyOverride;
+    std::function<void(entt::registry&, entt::entity, Archive& in)>        applyOverride;
     // 依存順がある後処理（例: ConvexHull の Mesh 由来頂点再生成）。未対応なら空でよい。
     std::function<void(entt::registry&, entt::entity)>                            postLoad;
 };

@@ -9,8 +9,9 @@
 //   登録は .inc の明示リストだけで行う。
 //   Fn は `void Fn(std::vector<ComponentSerializer>& out)` で、自分の ComponentSerializer を push_back する。
 #include <entt/entt.hpp>
-#include <nlohmann/json_fwd.hpp>
 #include <vector>
+
+#include "engine/serial/Archive.h"
 
 namespace dx12e
 {
@@ -19,8 +20,9 @@ struct ComponentSerializer
 {
     const char* typeName = nullptr;                                         // JSON のキー（エンティティの直下）
     bool (*has)(const entt::registry&, entt::entity) = nullptr;
-    void (*save)(const entt::registry&, entt::entity, nlohmann::json& out) = nullptr;
-    void (*load)(entt::registry&, entt::entity, const nlohmann::json& in) = nullptr;
+    // save / load は「typeName の欄のオブジェクト」の中を読み書きする（欄を開くのは呼び出し側）。
+    void (*save)(const entt::registry&, entt::entity, Archive& out) = nullptr;
+    void (*load)(entt::registry&, entt::entity, Archive& in) = nullptr;
     bool (*skipOnSave)(const entt::registry&, entt::entity) = nullptr;      // 保存から外す述語（EditorTransient 用）。null なら外さない
     // Undo で「前は無かった」状態へ戻すときに呼ぶ（McpUndoTrack のフォールバック用）。必須（無い登録は無視される）。
     // 加えて typeName は Core の JSON キー（transform / rigidBody …）や RuntimeComponentRegistry の jsonKey と重ならないこと。

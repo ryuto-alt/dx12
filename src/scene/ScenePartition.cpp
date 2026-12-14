@@ -1,5 +1,6 @@
 #include "scene/ScenePartition.h"
 #include "scene/SceneFormatV2.h"
+#include "scene/Cook.h"
 #include "core/AtomicFileJson.h"
 
 #include <algorithm>
@@ -654,6 +655,14 @@ bool ReadSceneFileMerged(const std::string& absPath, json& root, std::string& er
 {
     std::string text;
     if (!ReadWhole(absPath, text)) { err = "シーンファイルを開けません: " + absPath; return false; }
+    // クック済み（.unoscene）は分割保存の統合まで済んだ木なので、そのまま返す
+    if (cook::IsUnoscene(text))
+    {
+        bool hadParts = false;
+        std::string derr;
+        if (!cook::DecodeUnoscene(text.data(), text.size(), root, hadParts, derr)) { err = "クック済みシーンを読めません: " + derr; return false; }
+        return true;
+    }
     root = json::parse(text, nullptr, /*allow_exceptions=*/false);
     if (root.is_discarded()) { err = "JSON の解析に失敗しました: " + absPath; return false; }
     return MergePartsFromDisk(root, absPath, err);

@@ -3830,3 +3830,70 @@ else()
 endif()
 add_test(NAME SceneLoadPipelineTests COMMAND SceneLoadPipelineTests)
 set_tests_properties(SceneLoadPipelineTests PROPERTIES TIMEOUT 60)
+
+# シーン再保存ダンプ（Archive 化前後のバイト一致検証用の道具。ctest には登録しない）。GPU 不要。
+if(TARGET Scene)
+    add_executable(SceneResaveTool scene_resave_tool.cpp)
+    target_link_libraries(SceneResaveTool PRIVATE Scene)
+    target_include_directories(SceneResaveTool PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(SceneResaveTool PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(SceneResaveTool PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    # リポジトリ内のテストシーン全部と合成シーンについて、JSON 経路とバイナリ経路（内部スナップショット）の
+    # 復元結果・Play/Stop の id 保存・Undo 相当・コピペ相当が一致することを確かめる（失敗があれば終了コード 1）。
+    file(GLOB_RECURSE SCENE_SNAPSHOT_SCENES "${CMAKE_CURRENT_SOURCE_DIR}/golden/*/scenes/*.json"
+                                             "${CMAKE_CURRENT_SOURCE_DIR}/golden/scenes/*.json")
+    add_test(NAME SceneSnapshotVerify
+             COMMAND SceneResaveTool ${CMAKE_CURRENT_BINARY_DIR}/scene_snapshot_verify_out ${SCENE_SNAPSHOT_SCENES})
+endif()
+
+# Archive（JsonArchive / BinaryArchive）とスナップショットの単体テスト。GPU 不要。
+if(TARGET Scene)
+    add_executable(ArchiveTests archive_test.cpp)
+    target_link_libraries(ArchiveTests PRIVATE Scene)
+    target_include_directories(ArchiveTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(ArchiveTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(ArchiveTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME ArchiveTests COMMAND ArchiveTests)
+endif()
+
+# クック（.unoscene / UNOB / DataDoc / 分類 / フォルダごとのクック）の単体テスト。GPU 不要。
+# 引数: リポジトリ内のプロジェクトの assets フォルダ（DataDoc の JSON/UNOB 一致と、シーンの クック前後一致を全部見る）
+if(TARGET Scene)
+    add_executable(CookTests cook_test.cpp)
+    target_link_libraries(CookTests PRIVATE Scene)
+    target_include_directories(CookTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(CookTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(CookTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    file(GLOB COOK_TEST_ASSETS LIST_DIRECTORIES true
+         "${CMAKE_CURRENT_SOURCE_DIR}/golden/projects/*/assets"
+         "${CMAKE_CURRENT_SOURCE_DIR}/golden/projects/showcase/*/assets"
+         "${CMAKE_CURRENT_SOURCE_DIR}/golden/ui_project/assets"
+         "${CMAKE_CURRENT_SOURCE_DIR}/../hardware/lab/*/assets")
+    add_test(NAME CookTests COMMAND CookTests ${COOK_TEST_ASSETS})
+
+    # プロジェクトの assets をまるごとクックして件数・サイズ・失敗・JSON 残り=0 を報告する CLI（ctest には登録しない）。
+    add_executable(UnoCookTool cook_tool.cpp)
+    target_link_libraries(UnoCookTool PRIVATE Scene Input)
+    target_include_directories(UnoCookTool PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(UnoCookTool PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(UnoCookTool PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+
+    # .unomesh と Assimp 経由の ModelData の一致（GPU が要る。窓は出さない）。
+    add_executable(UnoMeshTests unomesh_test.cpp)
+    target_link_libraries(UnoMeshTests PRIVATE Scene Input)
+    target_include_directories(UnoMeshTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_compile_definitions(UnoMeshTests PRIVATE DX12E_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+    if(MSVC)
+        target_compile_options(UnoMeshTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(UnoMeshTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME UnoMeshTests COMMAND UnoMeshTests)
+endif()

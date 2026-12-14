@@ -12,26 +12,22 @@ namespace
 {
 bool VfxHas(const entt::registry& r, entt::entity e) { return r.all_of<VfxComponent>(e); }
 
-void VfxSave(const entt::registry& r, entt::entity e, nlohmann::json& out)
+void VfxSave(const entt::registry& r, entt::entity e, Archive& out)
 {
     const VfxComponent& v = r.get<VfxComponent>(e);
-    out = nlohmann::json::object();
-    out["asset"] = v.asset;
-    if (!v.autoplay)         out["autoplay"]  = false;
-    if (v.timeScale != 1.0f) out["timeScale"] = v.timeScale;
-    if (v.seed != 0)         out["seed"]      = v.seed;
+    out.PutStr("asset", v.asset);
+    if (!v.autoplay)         out.PutBool("autoplay", false);
+    if (v.timeScale != 1.0f) out.PutF32("timeScale", v.timeScale);
+    if (v.seed != 0)         out.PutU32("seed", v.seed);
 }
 
-void VfxLoad(entt::registry& r, entt::entity e, const nlohmann::json& in)
+void VfxLoad(entt::registry& r, entt::entity e, Archive& in)
 {
     VfxComponent v;
-    if (in.is_object())
-    {
-        if (in.contains("asset") && in["asset"].is_string()) v.asset = in["asset"].get<std::string>();
-        if (in.contains("autoplay") && in["autoplay"].is_boolean()) v.autoplay = in["autoplay"].get<bool>();
-        if (in.contains("timeScale") && in["timeScale"].is_number()) v.timeScale = in["timeScale"].get<float>();
-        if (in.contains("seed") && in["seed"].is_number_unsigned()) v.seed = in["seed"].get<u32>();
-    }
+    in.GetStr("asset", v.asset);
+    in.GetBool("autoplay", v.autoplay);
+    in.GetF32("timeScale", v.timeScale);
+    in.GetU32("seed", v.seed);
     r.emplace_or_replace<VfxComponent>(e, std::move(v));
 }
 

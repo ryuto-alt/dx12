@@ -16,22 +16,18 @@ bool SubHas(const entt::registry& r, entt::entity e)
     return s && (s->slices != 16u || s->stacks != 16u);
 }
 
-void SubSave(const entt::registry& r, entt::entity e, nlohmann::json& out)
+void SubSave(const entt::registry& r, entt::entity e, Archive& out)
 {
     const SphereSubdiv& s = r.get<SphereSubdiv>(e);
-    out = nlohmann::json::object();
-    out["slices"] = s.slices;
-    out["stacks"] = s.stacks;
+    out.PutU32("slices", s.slices);
+    out.PutU32("stacks", s.stacks);
 }
 
-void SubLoad(entt::registry& r, entt::entity e, const nlohmann::json& in)
+void SubLoad(entt::registry& r, entt::entity e, Archive& in)
 {
     SphereSubdiv s;
-    if (in.is_object())
-    {
-        if (in.contains("slices") && in["slices"].is_number_unsigned()) s.slices = in["slices"].get<u32>();
-        if (in.contains("stacks") && in["stacks"].is_number_unsigned()) s.stacks = in["stacks"].get<u32>();
-    }
+    in.GetU32("slices", s.slices);
+    in.GetU32("stacks", s.stacks);
     // 極端な値でメッシュを作らない（既存の SpawnSphere の下限と、頂点数の上限）。
     if (s.slices < 3u) s.slices = 3u;
     if (s.stacks < 2u) s.stacks = 2u;

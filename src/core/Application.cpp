@@ -96,6 +96,7 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
     // 再帰削除を断ったら必ずログに残す（2026-10-02 の C ドライブ再帰削除の再発防止。src/core/SafeRemove.h）
     saferm::SetRefusalHook([](const std::string& msg) { Logger::Error("{}", msg); });
     m_isGameMode = gameMode;
+    SceneSerializer::SetEditorSceneCacheEnabled(!gameMode);   // エディタだけ: シーンを開くときの .unoscene キャッシュ（§6.2）
     m_showLauncher = !gameMode;  // ゲームモードではランチャーを表示しない
     // エディタで、前回表示した版と違う＝更新された/初回 のときだけ「更新内容」を出す。
     // ★自動化（--background / --headless / --virtual-input）では出さない: モーダルがエンジンの操作を塞ぐうえ、
@@ -3545,7 +3546,11 @@ bool Application::WriteAutosave()
     const std::string sceneNewPath = autosave::ScenePath(dir) + ".new";
     if (playing)
     {
-        if (!atomicfile::WriteFile(atomicfile::PathFromUtf8(sceneNewPath), m_playSceneJson).ok)
+        // ★ファイルへ触れる前に JSON へ戻す。戻せなければ（空 / 例外）何も書かず失敗にする（前の退避を壊さない）
+        std::string playJson;
+        try { playJson = SceneSerializer::SnapshotAsJson(m_playSceneJson); }
+        catch (const std::exception&) { playJson.clear(); }
+        if (playJson.empty() || !atomicfile::WriteFile(atomicfile::PathFromUtf8(sceneNewPath), playJson).ok)
         {
             Logger::Warn("オートセーブ（Play 開始時の状態）を一時ファイルへ書けませんでした: {}", sceneNewPath);
             fs::remove(atomicfile::PathFromUtf8(sceneNewPath), ec);

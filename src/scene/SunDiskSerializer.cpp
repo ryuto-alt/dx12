@@ -12,22 +12,18 @@ namespace
 {
 bool SdHas(const entt::registry& r, entt::entity e) { return r.try_get<SunDisk>(e) != nullptr; }
 
-void SdSave(const entt::registry& r, entt::entity e, nlohmann::json& out)
+void SdSave(const entt::registry& r, entt::entity e, Archive& out)
 {
     const SunDisk& s = r.get<SunDisk>(e);
-    out = nlohmann::json::object();
-    out["angularDiameterDeg"] = s.angularDiameterDeg;
-    out["linkPenumbra"]       = s.linkPenumbra;
+    out.PutF32("angularDiameterDeg", s.angularDiameterDeg);
+    out.PutBool("linkPenumbra", s.linkPenumbra);
 }
 
-void SdLoad(entt::registry& r, entt::entity e, const nlohmann::json& in)
+void SdLoad(entt::registry& r, entt::entity e, Archive& in)
 {
     SunDisk s;
-    if (in.is_object())
-    {
-        if (in.contains("angularDiameterDeg") && in["angularDiameterDeg"].is_number()) s.angularDiameterDeg = in["angularDiameterDeg"].get<f32>();
-        if (in.contains("linkPenumbra") && in["linkPenumbra"].is_boolean()) s.linkPenumbra = in["linkPenumbra"].get<bool>();
-    }
+    in.GetF32("angularDiameterDeg", s.angularDiameterDeg);
+    in.GetBool("linkPenumbra", s.linkPenumbra);
     s.angularDiameterDeg = std::clamp(s.angularDiameterDeg == s.angularDiameterDeg ? s.angularDiameterDeg : 0.5357f, SunDisk::kMinDeg, SunDisk::kMaxDeg);
     r.emplace_or_replace<SunDisk>(e, s);
 }

@@ -2611,6 +2611,7 @@ void TestPurity()
                                                    "fstream", "functional", "initializer_list", "iterator", "map", "optional", "random", "sstream", "string",
                                                    "string_view", "unordered_map", "unordered_set", "utility", "variant", "vector",
                                                    "nlohmann/json.hpp" };
+    // 例外: "core/DataDoc.h"（UNOB＝クック済みも読むための単体ヘッダ。標準 + nlohmann だけに依存）
     int files = 0, includes = 0;
     bool clean = true;
     for (const auto& e : fs::directory_iterator(dir))
@@ -2630,7 +2631,7 @@ void TestPurity()
             const char close = line[a] == '<' ? '>' : '"';
             const std::size_t b = line.find(close, a + 1);
             const std::string name = line.substr(a + 1, b - a - 1);
-            const bool ok = (line[a] == '"') ? name.rfind("sequencer/", 0) == 0 : allowed.count(name) != 0;
+            const bool ok = (line[a] == '"') ? (name.rfind("sequencer/", 0) == 0 || name == "core/DataDoc.h") : allowed.count(name) != 0;
             if (!ok) { clean = false; std::printf("  禁止/未許可の include: %s (%s)\n", name.c_str(), e.path().filename().string().c_str()); }
         }
     }

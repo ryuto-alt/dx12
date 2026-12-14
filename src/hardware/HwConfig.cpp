@@ -1,4 +1,5 @@
 #include "hardware/HwConfig.h"
+#include "core/DataDoc.h"
 
 #include "core/AtomicFileJson.h"
 #include "core/vfs/Vfs.h"
@@ -57,7 +58,7 @@ bool ParseHwConfig(std::string_view text, HwConfig& out, std::string& err)
 
     try
     {
-        const json root = json::parse(text.begin(), text.end());
+        const json root = datadoc::Parse(text.begin(), text.end());
         if (!root.is_object()) { err = "hardware.json のルートがオブジェクトではありません"; return false; }
         out.arduinoCli = GetStr(root, "arduinoCli");
         auto devs = root.find("devices");

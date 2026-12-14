@@ -1,4 +1,5 @@
 #include "resource/ModelLoader.h"
+#include "core/DataDoc.h"
 
 #include "core/Assert.h"
 #include "core/DebugOut.h"
@@ -651,7 +652,7 @@ std::vector<GltfShadingEntry> LoadGltfShadingEntries(const std::filesystem::path
 ModelImportOptions ModelImportOptions::Parse(const std::string& jsonText)
 {
     ModelImportOptions o;
-    const nlohmann::json j = nlohmann::json::parse(jsonText, nullptr, /*allow_exceptions=*/false);
+    const nlohmann::json j = dx12e::datadoc::Parse(jsonText, /*allow_exceptions=*/false);
     if (!j.is_object()) return o;
     if (auto it = j.find("specularIsORM"); it != j.end() && it->is_boolean())
         o.specularIsORM = it->get<bool>();
@@ -829,6 +830,40 @@ ModelProbeInfo ModelLoader::Probe(const std::filesystem::path& filePath)
     info.ok = true;
     return info;
 }
+
+// ---- クックの記録口 ----
+namespace
+{
+thread_local ModelCookSink* g_cookSink = nullptr;
+
+Texture* CookLoadEmbedded(ResourceManager& rm, const std::string& key, const uint8_t* data, size_t size, const char* hint,
+                          ID3D12GraphicsCommandList* cmd, bool srgb, TextureUsage usage)
+{
+    Texture* t = rm.GetOrLoadEmbeddedTexture(key, data, size, hint, cmd, srgb, usage);
+    if (g_cookSink && t)
+    {
+        ModelCookSink::TexNote n;
+        n.texture = t; n.embedded = true; n.key = key; n.hint = hint ? hint : "";
+        n.bytes.assign(data, data + size); n.srgb = srgb; n.usage = static_cast<int>(usage);
+        g_cookSink->textures.push_back(std::move(n));
+    }
+    return t;
+}
+
+Texture* CookLoadTexture(ResourceManager& rm, const std::wstring& path, ID3D12GraphicsCommandList* cmd, bool srgb, TextureUsage usage)
+{
+    Texture* t = rm.GetOrLoadTexture(path, cmd, srgb, usage);
+    if (g_cookSink && t)
+    {
+        ModelCookSink::TexNote n;
+        n.texture = t; n.path = path; n.srgb = srgb; n.usage = static_cast<int>(usage);
+        g_cookSink->textures.push_back(std::move(n));
+    }
+    return t;
+}
+} // namespace
+
+void ModelLoader::SetCookSink(ModelCookSink* sink) { g_cookSink = sink; }
 
 ModelData ModelLoader::LoadFromFile(
     GraphicsDevice& device,
@@ -1163,6 +1198,7 @@ ModelData ModelLoader::LoadFromFile(
                         const std::string* nameOverride)
     {
         // --- Create Mesh ---
+        if (g_cookSink) g_cookSink->meshes.push_back({vertices, indices, aiMeshPtr->mMaterialIndex});   // クック: GPU へ渡す前の CPU データ
         auto mesh = std::make_unique<Mesh>();
         mesh->Initialize(device, vertices, indices, cmdList);   // DEFAULT ヒープ(VRAM)常駐
 
@@ -1195,7 +1231,7 @@ ModelData ModelLoader::LoadFromFile(
                         std::string key = filePath.string() + "_emb_" + texPath.C_Str();
                         if (embTex->mHeight == 0)
                         {
-                            Texture* texture = resourceManager.GetOrLoadEmbeddedTexture(
+                            Texture* texture = CookLoadEmbedded(resourceManager, 
                                 key,
                                 reinterpret_cast<const uint8_t*>(embTex->pcData),
                                 embTex->mWidth,
@@ -1228,7 +1264,7 @@ ModelData ModelLoader::LoadFromFile(
                             {
                                 // 圧縮形式（jpg/png等）: mWidth = バイトサイズ
                                 std::string key = filePath.string() + "_emb_" + std::to_string(embIdx);
-                                Texture* texture = resourceManager.GetOrLoadEmbeddedTexture(
+                                Texture* texture = CookLoadEmbedded(resourceManager, 
                                     key,
                                     reinterpret_cast<const uint8_t*>(aiTex->pcData),
                                     aiTex->mWidth,
@@ -1244,7 +1280,7 @@ ModelData ModelLoader::LoadFromFile(
                         auto resolvedPath = ResolveTexturePath(texPath.C_Str(), parentDir);
                         if (!resolvedPath.empty())
                         {
-                            Texture* texture = resourceManager.GetOrLoadTexture(
+                            Texture* texture = CookLoadTexture(resourceManager, 
                                 resolvedPath.wstring(), cmdList,
                                 /*srgb=*/true, TextureUsage::BaseColor);
                             if (texture)
@@ -1271,7 +1307,7 @@ ModelData ModelLoader::LoadFromFile(
                 if (emb && emb->mHeight == 0)
                 {
                     std::string key = filePath.string() + "_emb_" + tp.C_Str();
-                    return resourceManager.GetOrLoadEmbeddedTexture(
+                    return CookLoadEmbedded(resourceManager, 
                         key, reinterpret_cast<const uint8_t*>(emb->pcData),
                         emb->mWidth, emb->achFormatHint, cmdList, srgb, usage);
                 }
@@ -1279,7 +1315,7 @@ ModelData ModelLoader::LoadFromFile(
                 {
                     auto resolved = ResolveTexturePath(tp.C_Str(), parentDir);
                     if (!resolved.empty())
-                        return resourceManager.GetOrLoadTexture(resolved.wstring(), cmdList, srgb, usage);
+                        return CookLoadTexture(resourceManager, resolved.wstring(), cmdList, srgb, usage);
                 }
                 return nullptr;
             };
@@ -1356,7 +1392,7 @@ ModelData ModelLoader::LoadFromFile(
                     {
                         const std::string key = filePath.string() + "_orm_" + (hasMr ? oi.mrPath.C_Str() : "-")
                                               + "+" + oi.occPath.C_Str();
-                        Texture* orm = resourceManager.GetOrLoadEmbeddedTexture(
+                        Texture* orm = CookLoadEmbedded(resourceManager, 
                             key, ormPng.data(), ormPng.size(), "png", cmdList, /*srgb=*/false, TextureUsage::NonColor);
                         if (orm)
                         {

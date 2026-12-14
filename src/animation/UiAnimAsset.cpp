@@ -1,4 +1,5 @@
 #include "animation/UiAnimAsset.h"
+#include "core/DataDoc.h"
 
 #include <nlohmann/json.hpp>
 
@@ -36,7 +37,7 @@ const char* UiAnimPropName(int prop)
 
 bool ParseUiAnimClip(const std::vector<uint8_t>& jsonBytes, UiAnimClip& out)
 {
-    json j = json::parse(jsonBytes.begin(), jsonBytes.end(), nullptr, /*allow_exceptions=*/false);
+    json j = datadoc::Parse(jsonBytes.begin(), jsonBytes.end(), /*allow_exceptions=*/false);
     if (j.is_discarded() || !j.is_object()) return false;
 
     out = UiAnimClip{};

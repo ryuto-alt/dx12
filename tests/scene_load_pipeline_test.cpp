@@ -280,6 +280,23 @@ void TestCorruptSceneRejectedBeforeDestroy()
     CHECK(ValidateSceneText("{\"entities\":[{\"name\":\"a\"}]}", SceneTextFormat::Json, j, err) && err.empty());
     CHECK(j.is_object() && j.contains("entities"));
 
+    // クック済み（UNOS）も同じ門で断る。形式は先頭の magic で決まり、復号は呼ぶ側の関数（ここでは偽物）に任せる。
+    const std::string fakeUnos = std::string("UNOS") + std::string(40, '\0');
+    CHECK(DetectSceneFormat(fakeUnos) == SceneTextFormat::Unoscene);
+    CHECK(DetectSceneFormat("{\"entities\":[]}") == SceneTextFormat::Json);
+    CHECK(DetectSceneFormat("UNOS") == SceneTextFormat::Json);   // 32 バイト未満は UNOS ではない（JSON としても壊れている）
+    const UnosDecodeFn bad = [](const std::string&, nlohmann::json&, std::string& e) { e = "壊れています"; return false; };
+    const UnosDecodeFn good = [](const std::string&, nlohmann::json& r, std::string&) {
+        r = nlohmann::json::parse("{\"entities\":[]}");
+        return true;
+    };
+    err.clear();
+    CHECK(!ValidateSceneText(fakeUnos, SceneTextFormat::Unoscene, j, err, bad) && err == "壊れています");
+    err.clear();
+    CHECK(!ValidateSceneText(fakeUnos, SceneTextFormat::Unoscene, j, err, nullptr) && !err.empty());   // 復号が無い
+    err.clear();
+    CHECK(ValidateSceneText(fakeUnos, SceneTextFormat::Unoscene, j, err, good) && j.contains("entities"));
+
     // 門を通らなかった要求は状態機械へ入れない（＝S1 に到達しない・旧シーンは触られない）。Application の StartSceneLoad と同じ手順を再現する。
     SceneLoadPipeline p;
     Recorder rec;

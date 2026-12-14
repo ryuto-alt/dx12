@@ -323,7 +323,7 @@ void SpawnEntityCommand::Undo()
         if (const auto* t = reg.try_get<Transform>(e))
             m_externalParent = MakeRef(reg, t->parent);
         // Redo 用にスナップショットを取ってから削除する
-        m_snapshot = SceneSerializer::SerializeEntity(*m_scene, e, m_assetsDir);
+        m_snapshot = SceneSerializer::SnapshotEntity(*m_scene, e, m_assetsDir);   // §6.4: 型付きバイナリ
         m_scene->Remove(Entity(e, &reg));
     }
 }
@@ -362,7 +362,7 @@ void SpawnPrefabCommand::Undo()
         // ため、Redo で親子関係を復元できるよう削除前にここで捕捉する
         if (const auto* t = reg.try_get<Transform>(root))
             m_externalParent = MakeRef(reg, t->parent);
-        m_snapshot = SceneSerializer::SerializeSubtree(*m_scene, root, m_assetsDir);
+        m_snapshot = SceneSerializer::SnapshotSubtree(*m_scene, root, m_assetsDir);   // §6.4: 型付きバイナリ
     }
 
     // 子 → 親 の順で削除（Scene::Remove はカスケードしないので全要素を明示削除）
@@ -404,7 +404,7 @@ void SwapSubtree(Scene* scene, const std::string& assetsDir, const std::string& 
     auto& reg = scene->GetRegistry();
     const entt::entity root = entities.empty() ? entt::null : entities[0].Resolve(reg);
     if (root != entt::null)
-        outCapturedJson = SceneSerializer::SerializeSubtree(*scene, root, assetsDir);
+        outCapturedJson = SceneSerializer::SnapshotSubtree(*scene, root, assetsDir);   // §6.4: 型付きバイナリ
 
     for (auto it = entities.rbegin(); it != entities.rend(); ++it)
     {
