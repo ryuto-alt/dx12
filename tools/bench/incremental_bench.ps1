@@ -21,14 +21,16 @@ param(
     [string]$OutJson = ''
 )
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$Case = @($Case | ForEach-Object { $_ -split ',' } | Where-Object { $_ })   # -File 経由だと "A,B" が 1 つの文字列で来る
+$root =Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $root
 
 # Components = 「Components.h の 1 部品」。分割後(R2)は部品ヘッダ Terrain.h を、分割前は Components.h を触る(同じ意味の比較)。
-# ComponentsHot = 最も多くの TU が使う部品(分割後だけ。Transform.h)。ComponentsUmbrella = 傘ヘッダ(Components.h)そのもの。
+# ComponentsHot = 最も多くの TU が使う部品(分割後だけ。Transform.h)。ComponentsLeaf = 使う TU が少ない部品(分割後だけ。UIButton.h)。ComponentsUmbrella = 傘ヘッダ(Components.h)そのもの。
 $files = @{
     Components     = $(if (Test-Path (Join-Path $root 'src/ecs/components/Terrain.h')) { 'src/ecs/components/Terrain.h' } else { 'src/ecs/Components.h' })
     ComponentsHot  = 'src/ecs/components/Transform.h'
+    ComponentsLeaf = 'src/ecs/components/UIButton.h'
     ComponentsUmbrella = 'src/ecs/Components.h'
     Application    = 'src/core/Application.h'
     EditorContext  = 'src/editor/EditorContext.h'
