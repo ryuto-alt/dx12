@@ -63,7 +63,7 @@ struct BuildProgress
         {
         case 1: return "準備";
         case 2: return "ランタイムのコピー";
-        case 3: return "アセットのパック";
+        case 3: return "アセットのクックとパック";
         case 4: return "テクスチャの事前生成";
         case 5: return "仕上げ";
         default: return "";
@@ -91,13 +91,14 @@ struct BuildProgress
     mutable std::mutex mu;
     std::string detail;                // 段の補足（「123 / 456 ファイル」など）
     std::string error;                 // 失敗の理由（空なら汎用）
+    std::string cookReportJson;        // クックの結果（{"results":[...],"summary":{...}} の JSON 文字列。get_build_status / build_game の cookResults の元。失敗でも入る）
     std::string outputDir;
     std::chrono::steady_clock::time_point t0{}, t1{};
 
     void Begin(const std::string& out)
     {
         std::lock_guard<std::mutex> lk(mu);
-        detail.clear(); error.clear(); outputDir = out;
+        detail.clear(); error.clear(); cookReportJson.clear(); outputDir = out;
         t0 = std::chrono::steady_clock::now(); t1 = {};
         stage = 0; done = 0; total = 0; notified = false; cancelRequested = false;
         state = Running;
@@ -108,6 +109,7 @@ struct BuildProgress
         stage = s; done = 0; total = tot; detail = d;
     }
     void SetDetail(const std::string& d) { std::lock_guard<std::mutex> lk(mu); detail = d; }
+    void SetCookReport(std::string json) { std::lock_guard<std::mutex> lk(mu); cookReportJson = std::move(json); }
     void Finish(State s, const std::string& err = {})
     {
         std::lock_guard<std::mutex> lk(mu);

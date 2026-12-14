@@ -865,6 +865,9 @@ Texture* CookLoadTexture(ResourceManager& rm, const std::wstring& path, ID3D12Gr
 
 void ModelLoader::SetCookSink(ModelCookSink* sink) { g_cookSink = sink; }
 
+namespace { ModelLoader::CookedModelLoaderFn g_cookedLoader = nullptr; }
+void ModelLoader::SetCookedModelLoader(CookedModelLoaderFn fn) { g_cookedLoader = fn; }
+
 ModelData ModelLoader::LoadFromFile(
     GraphicsDevice& device,
     ID3D12GraphicsCommandList* cmdList,
@@ -878,6 +881,22 @@ ModelData ModelLoader::LoadFromFile(
         // プロキシ（≤ 25 万三角形）の LOD も .modelcache に覚える（自動 cook の差し替えで毎回 4 段の簡略化をしない）
         modelcache::LodCacheScope vgLodScope(filePath);
         return LoadVgeoProxy(device, cmdList, filePath, resourceManager);
+    }
+
+    // クック済み（.unomesh）: 配布ゲームの pak の中身が UNOM で始まっていれば、Assimp を通さずにそのまま復元する。
+    // 論理パスは元のモデルのまま（models/x.glb）。クックできなかったモデルは元のバイト列のまま入っているので下の Assimp 経路へ落ちる。
+    if (g_cookedLoader && vfs::InGameMode())
+    {
+        const std::vector<uint8_t> raw = vfs::ReadAssetAbs(filePath.wstring());
+        if (raw.size() >= 8 && std::memcmp(raw.data(), "UNOM", 4) == 0)
+        {
+            std::string err;
+            ModelData cooked = g_cookedLoader(std::string(reinterpret_cast<const char*>(raw.data()), raw.size()),
+                                              device, cmdList, filePath, resourceManager, &err);
+            if (cooked.meshes.empty())
+                Logger::Error("クック済みモデル（.unomesh）を読めません: {} ({})", filePath.string(), err);
+            return cooked;
+        }
     }
 
     // スキンメッシュ用の「単位正規化なし再読み」(下記)。Assimp::Importer は

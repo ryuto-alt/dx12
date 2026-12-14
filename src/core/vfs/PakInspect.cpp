@@ -32,6 +32,7 @@ ContentKind SniffContent(const uint8_t* d, size_t n)
     if (!d || n == 0) return ContentKind::Other;
     if (Starts(d, n, kSceneMagic, 4)) return ContentKind::Scene;
     if (Starts(d, n, kDataDocMagic, 4)) return ContentKind::DataDoc;
+    if (n >= 8 && Starts(d, n, kMeshMagic, 4)) return ContentKind::Mesh;   // .unomesh（cook::IsUnomesh と同じ判定）
     // テクスチャ
     if (Starts(d, n, "DDS ", 4)) return ContentKind::Texture;
     if (n >= 8 && d[0] == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G') return ContentKind::Texture;

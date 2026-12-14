@@ -5,6 +5,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "core/DataDoc.h"   // テキストでもクック済み（UNOB）でも読む
 #include "core/vfs/Vfs.h"
 
 namespace dx12e::loading
@@ -147,7 +148,8 @@ ParseResult ParseLoadingJson(std::string_view text)
     for (char ch : text) if (!std::isspace(static_cast<unsigned char>(ch))) { blank = false; break; }
     if (blank) return r;
 
-    json j = json::parse(text.begin(), text.end(), nullptr, /*allow_exceptions*/ false);
+    // JSON テキストとクック済み（UNOB）のどちらでも読める（配布の pak の loading.json は UNOB）
+    json j = datadoc::Parse(text, /*allowExceptions*/ false);
     if (j.is_discarded() || !j.is_object())
     {
         r.errors.push_back("loading.json を JSON として読めません");
@@ -296,7 +298,7 @@ bool FillDefaultKeyArtImage(LoadingConfig& cfg)
     if (cfg.style != LoadingStyle::KeyArt || !cfg.images.empty()) return false;
     const std::vector<uint8_t> bytes = vfs::ReadAsset("splash.json");
     if (bytes.empty()) return false;
-    const json j = json::parse(bytes.begin(), bytes.end(), nullptr, /*allow_exceptions*/ false);
+    const json j = datadoc::Parse(bytes, /*allowExceptions*/ false);   // テキストでも UNOB でも
     if (j.is_discarded() || !j.is_object()) return false;
     auto it = j.find("image");
     if (it == j.end() || !it->is_string()) return false;

@@ -168,6 +168,15 @@ public:
     // クックの記録口（上記）。null で解除。
     static void SetCookSink(ModelCookSink* sink);
 
+    // クック済みモデル（.unomesh）の実行時の読み口。論理パスは元のモデルのまま（models/x.glb）で、pak の中身が UNOM で始まっていたら
+    // LoadFromFile がこれを呼ぶ（UNOM でなければ従来どおり Assimp。クックできなかったモデルは元のファイルのまま入る）。
+    // 実体（scene/CookModel.cpp の LoadCookedModel）は Scene ライブラリにあり、Resource からは直接リンクできないので、
+    // 起動時（Application）が登録する。配布ゲーム（vfs::InGameMode）でだけ見る＝エディタの通常のモデル読み込みには影響しない。
+    using CookedModelLoaderFn = ModelData (*)(const std::string& bytes, GraphicsDevice& device,
+                                              ID3D12GraphicsCommandList* cmdList, const std::filesystem::path& modelPath,
+                                              ResourceManager& resourceManager, std::string* err);
+    static void SetCookedModelLoader(CookedModelLoaderFn fn);
+
     // VG の自動 cook 用（裏のスレッドから呼んでよい。GPU・ResourceManager に触らない）。失敗は false と err。
     // countOnly = true なら頂点を作らず triangles / hasSkin / hasAnimation / 材質だけ埋める（しきい値の判定用）。
     static bool ExtractStaticForVg(const std::filesystem::path& filePath, StaticModelCpu& out, std::string* err,

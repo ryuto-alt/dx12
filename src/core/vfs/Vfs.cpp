@@ -3,6 +3,7 @@
 #include "core/vfs/PakFormat.h"
 #include "core/vfs/ShippedSettings.h"
 #include "core/PathResolver.h"
+#include "core/DataDoc.h"   // __manifest__ はクック済み（UNOB）
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -448,7 +449,14 @@ bool ReadBootConfig(BootConfig& out)
     std::vector<uint8_t> bytes;
     if (!g_pak->Read("__manifest__", bytes) || bytes.empty())
         return false;
-    const std::string json(bytes.begin(), bytes.end());
+    std::string json(bytes.begin(), bytes.end());
+    // クック済み（UNOB。ビルドは __manifest__ を JSON テキストのまま出荷しない）なら、JSON テキストへ戻して同じ走査器で読む
+    if (datadoc::IsUnob(json))
+    {
+        nlohmann::json doc;
+        if (!datadoc::DecodeUnob(json.data(), json.size(), doc) || !doc.is_object()) return false;
+        json = doc.dump();
+    }
     ExtractJsonString(json, "title", out.title);
     ExtractJsonString(json, "startScene", out.startScene);
     ExtractJsonInt(json, "windowWidth", out.windowWidth);

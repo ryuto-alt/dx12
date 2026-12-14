@@ -852,6 +852,58 @@ std::string ProjectCookReport::Summary() const
     return o.str();
 }
 
+// モデル 1 本を .unomesh へ（差分キャッシュつき）。opt.meshCooker は必須。キャッシュの鍵 = クッカーの版 + モデルのバイト列 + 隣の import.json。
+MeshCookOutcome CookMeshWithCache(const std::string& absPath, const std::string& rel, const ProjectCookOptions& opt)
+{
+    MeshCookOutcome out;
+    const fs::path p = FromU8(absPath);
+    std::string cachePath;
+    if (!opt.meshCacheDir.empty())
+    {
+        // 変わらなければ前回の .unomesh をそのまま使う
+        Hasher128 h;
+        HashField(h, "UNOM");
+        HashField(h, opt.meshCookerVersion);
+        std::string srcBytes, imp;
+        ReadFileAll(p, srcBytes);
+        HashField(h, srcBytes);
+        fs::path impPath = p;
+        impPath += ".import.json";
+        ReadFileAll(impPath, imp);
+        HashField(h, imp);
+        cachePath = opt.meshCacheDir + "/" + CachePrefix(rel) + h.Hex() + ".unomesh";
+        std::string cached;
+        if (ReadFileAll(FromU8(cachePath), cached) && cached.size() >= 8 && std::memcmp(cached.data(), "UNOM", 4) == 0)
+        {
+            out.result.bytes = std::move(cached);
+            out.result.ok = true;
+            out.cacheHit = true;
+            TouchCacheFile(cachePath);
+            return out;
+        }
+    }
+    out.result = opt.meshCooker(absPath);
+    if (out.result.ok && !cachePath.empty())
+    {
+        if (WriteFileAtomic(cachePath, out.result.bytes))
+        {
+            // 同じモデルの古い版のキャッシュを消す
+            const fs::path cp = FromU8(cachePath);
+            const std::string fname = ToU8(cp.filename());
+            const std::string prefix = fname.substr(0, fname.rfind('-') + 1);
+            std::error_code e3;
+            for (fs::directory_iterator it(cp.parent_path(), e3), end; !e3 && it != end; it.increment(e3))
+            {
+                std::error_code e4;
+                if (it->path() == cp || it->path().extension() != ".unomesh") continue;
+                if (ToU8(it->path().filename()).rfind(prefix, 0) == 0) fs::remove(it->path(), e4);
+            }
+        }
+        else out.cacheWriteWarning = "モデルのキャッシュを書けませんでした（続行します）";
+    }
+    return out;
+}
+
 ProjectCookReport CookProjectFolder(const std::string& assetsDir, const std::string& outDir, const ProjectCookOptions& opt)
 {
     ProjectCookReport rep;
@@ -910,55 +962,10 @@ ProjectCookReport CookProjectFolder(const std::string& assetsDir, const std::str
         {
             if (!opt.meshCooker) { ++rep.meshesSkipped; continue; }
             const auto tm0 = std::chrono::steady_clock::now();
-            std::string cachePath;
-            bool hit = false;
-            if (!opt.meshCacheDir.empty())
-            {
-                // 鍵 = クッカーの版 + モデルのバイト列 + 隣の import.json。変わらなければ前回の .unomesh をそのまま使う
-                Hasher128 h;
-                HashField(h, "UNOM");
-                HashField(h, opt.meshCookerVersion);
-                std::string srcBytes, imp;
-                ReadFileAll(p, srcBytes);
-                HashField(h, srcBytes);
-                fs::path impPath = p;
-                impPath += ".import.json";
-                ReadFileAll(impPath, imp);
-                HashField(h, imp);
-                cachePath = opt.meshCacheDir + "/" + CachePrefix(rel) + h.Hex() + ".unomesh";
-                std::string cached;
-                if (ReadFileAll(FromU8(cachePath), cached) && cached.size() >= 8 && std::memcmp(cached.data(), "UNOM", 4) == 0)
-                {
-                    r.bytes = std::move(cached);
-                    r.ok = true;
-                    hit = true;
-                    TouchCacheFile(cachePath);
-                    ++rep.meshCacheHits;
-                }
-            }
-            if (!hit)
-            {
-                r = opt.meshCooker(p.string());
-                ++rep.meshCacheMisses;
-                if (r.ok && !cachePath.empty())
-                {
-                    if (WriteFileAtomic(cachePath, r.bytes))
-                    {
-                        // 同じモデルの古い版のキャッシュを消す
-                        const fs::path cp = FromU8(cachePath);
-                        const std::string fname = ToU8(cp.filename());
-                        const std::string prefix = fname.substr(0, fname.rfind('-') + 1);
-                        std::error_code e3;
-                        for (fs::directory_iterator it(cp.parent_path(), e3), end; !e3 && it != end; it.increment(e3))
-                        {
-                            std::error_code e4;
-                            if (it->path() == cp || it->path().extension() != ".unomesh") continue;
-                            if (ToU8(it->path().filename()).rfind(prefix, 0) == 0) fs::remove(it->path(), e4);
-                        }
-                    }
-                    else rep.warnings.push_back(rel + ": モデルのキャッシュを書けませんでした（続行します）");
-                }
-            }
+            MeshCookOutcome mo = CookMeshWithCache(p.string(), rel, opt);
+            r = std::move(mo.result);
+            if (mo.cacheHit) ++rep.meshCacheHits; else ++rep.meshCacheMisses;
+            if (!mo.cacheWriteWarning.empty()) rep.warnings.push_back(rel + ": " + mo.cacheWriteWarning);
             rep.meshCookMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tm0).count();
             if (!r.ok)
             {

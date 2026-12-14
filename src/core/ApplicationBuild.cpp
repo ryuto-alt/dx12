@@ -18,6 +18,9 @@
 #include "core/vfs/PakInspect.h"
 #include "core/vfs/GameSecret.h"
 #include "core/vfs/ShippedSettings.h"
+#include "core/DataDoc.h"             // アニメグラフの extraClips の洗い出し / __manifest__ のクック
+#include "scene/Cook.h"               // 出荷の分類とクック（シーン → UNOS・データ → UNOB・モデル → .unomesh）
+#include "scene/CookModel.h"          // ModelCookSession（モデルのクックの作業場）
 #include "core/save/PlayerFiles.h"   // キー割り当ての既定をバイナリ形式へ
 #include "core/KeyArtSplashLogic.h"   // 起動スプラッシュの画像の検査（サイズ上限）
 #include "core/SplashGame.h"          // assets/splash.json の解析
@@ -55,6 +58,27 @@ struct Pipeline
     std::vector<std::pair<std::string, std::vector<uint8_t>>> extraLicenses;
     // 焼き込みで得たテクスチャキャッシュ（pak のエントリ名 → 実ファイル）
     std::vector<std::pair<std::string, std::string>> bakedTextures;
+
+    // クックの結果（get_build_status / build_game の cookResults と summary の元）。
+    //   kind = cook::AssetClassName（cookScene / cookDataDoc / cookMesh）、result = ok / fallback / error
+    struct CookEntry
+    {
+        std::string rel, kind, result, message;
+        uint64_t srcBytes = 0, outBytes = 0;
+        bool cacheHit = false;
+    };
+    std::vector<CookEntry> cookEntries;
+    size_t   passThroughCount = 0;
+    uint64_t passThroughBytes = 0;
+    size_t   meshCacheHits = 0, meshCacheMisses = 0;
+    double   cookMs = 0, meshCookMs = 0;
+    std::vector<std::string> cookWarnings;
+    std::vector<std::pair<std::string, std::string>> fallbackModels;   // クックできず元のモデルを出荷した（rel, 理由）
+    std::vector<std::string> keptSourceModels;                         // アニメの読み元などで元のまま出荷したモデル
+    std::vector<std::string> packedRels;                               // pak へ入れた論理パス（JSON テキストが残ったときの犯人探し用）
+    size_t   sourceJsonTextShipped = 0;                                // 元のまま出荷したもののうち JSON テキストの個数（.gltf。0 であるべき数から差し引く）
+    size_t   jsonTextInPak = 0;                                        // 最終の pak を走査した結果（JSON テキストのエントリ数）
+    void PublishCookReport(bool ok, const std::string& failure = {});
 
     bool Cancelled() const { return prog.cancelRequested.load(); }
     bool Fail(const std::string& m) { err = m; return false; }
@@ -326,12 +350,52 @@ bool Pipeline::CopyRuntime(const fs::path& dest, bool honorCancel)
     return !(honorCancel && Cancelled());
 }
 
+// クックの結果を JSON にして BuildProgress へ置く（get_build_status / build_game の cookResults）。失敗したビルドでも読める。
+void Pipeline::PublishCookReport(bool ok, const std::string& failure)
+{
+    constexpr size_t kMaxListed = 3000;   // 応答が巨大にならないよう、結果の一覧は先頭だけ（失敗・フォールバックを先に）
+    nlohmann::json results = nlohmann::json::array();
+    auto add = [&](const CookEntry& e) {
+        nlohmann::json j = {{"path", e.rel}, {"kind", e.kind}, {"result", e.result}, {"bytesIn", e.srcBytes}, {"bytesOut", e.outBytes}};
+        if (e.kind == "cookMesh") j["cacheHit"] = e.cacheHit;
+        if (!e.message.empty()) j["message"] = e.message;
+        results.push_back(std::move(j));
+    };
+    size_t listed = 0, okN = 0, fbN = 0, errN = 0;
+    uint64_t inBytes = 0, outBytes = 0;
+    for (const CookEntry& e : cookEntries)
+    {
+        if (e.result == "ok") ++okN; else if (e.result == "fallback") ++fbN; else ++errN;
+        inBytes += e.srcBytes; outBytes += e.outBytes;
+    }
+    for (const CookEntry& e : cookEntries)
+        if (e.result != "ok" && listed < kMaxListed) { add(e); ++listed; }
+    for (const CookEntry& e : cookEntries)
+        if (e.result == "ok" && listed < kMaxListed) { add(e); ++listed; }
+    nlohmann::json fb = nlohmann::json::array();
+    for (const auto& f : fallbackModels) fb.push_back({{"path", f.first}, {"reason", f.second}});
+    nlohmann::json summary = {
+        {"ok", ok}, {"cooked", okN}, {"fallback", fbN}, {"error", errN}, {"total", cookEntries.size()},
+        {"passThroughFiles", passThroughCount}, {"passThroughBytes", passThroughBytes},
+        {"cookedBytesIn", inBytes}, {"cookedBytesOut", outBytes},
+        {"meshCacheHits", meshCacheHits}, {"meshCacheMisses", meshCacheMisses},
+        {"cookMs", cookMs}, {"meshCookMs", meshCookMs},
+        {"fallbackModels", std::move(fb)}, {"keptSourceModels", keptSourceModels},
+        {"jsonTextEntries", jsonTextInPak}, {"sourceJsonTextAllowed", sourceJsonTextShipped},
+        {"warnings", cookWarnings}, {"truncated", listed < cookEntries.size()},
+    };
+    if (!failure.empty()) summary["failure"] = failure;
+    prog.SetCookReport(nlohmann::json{{"results", std::move(results)}, {"summary", std::move(summary)}}.dump());
+}
+
 // ---- 段 3: game.unopak へ assets / scripts / shaders を詰める ---------------------------------
 bool Pipeline::PackAssets(const fs::path& pakPath)
 {
     // 詰める対象を先に数える（進捗バーの分母）。"." 始まりのフォルダ（.thumbcache / .texcache）は
     // エディタ専用のキャッシュで、出荷 pak に入れても実行時には参照されず容量を食うだけなので丸ごと除外する。
-    struct Item { std::string abs, rel; };
+    //   cook = true は出荷の分類（cook::ClassifyAssetForShipping）に通す物（assets とエンジン同梱の assets）。
+    //   scripts/ と shaders/ は分類しない（.lua / .cso / .hlsl はそのまま入れる）。
+    struct Item { std::string abs, rel; bool cook = false; };
     std::vector<Item> items;
     std::vector<std::string> packFailures;
     {
@@ -352,7 +416,7 @@ bool Pipeline::PackAssets(const fs::path& pakPath)
                 continue;
             }
             if (!it->is_regular_file(ec)) continue;
-            items.push_back({it->path().string(), it->path().lexically_relative(in.assetsDir).generic_string()});
+            items.push_back({it->path().string(), it->path().lexically_relative(in.assetsDir).generic_string(), true});
         }
         // エンジンが固定名で読む同梱アセット（engine/noise の STBN・engine/light のクッキー / IES）。
         // これらはプロジェクトの assets には入っていない（エンジン側の assets にある）ので、そのままだと pak に入らず、
@@ -372,7 +436,7 @@ bool Pipeline::PackAssets(const fs::path& pakPath)
                     {
                         if (!eit->is_regular_file(ec)) continue;
                         const std::string rel = eit->path().lexically_relative(in.engineAssetsDir).generic_string();
-                        if (have.insert(rel).second) { items.push_back({eit->path().string(), rel}); ++added; }
+                        if (have.insert(rel).second) { items.push_back({eit->path().string(), rel, true}); ++added; }
                     }
                 Logger::Info("BuildGame: エンジン同梱アセット {} を pak へ追加: {} ファイル（{}）", sub, added, dir.string());
             }
@@ -418,14 +482,192 @@ bool Pipeline::PackAssets(const fs::path& pakPath)
     auto addBlob = [&](const std::string& rel, const uint8_t* data, std::size_t len) {
         if (!pak.AddBlob(rel, data, len)) packFailures.push_back(rel + "  <- (メモリ上のデータ) " + pak.Error());
     };
+    // ---- クック: 出荷するものはすべて出荷の分類（cook::ClassifyAssetForShipping）に通す ----
+    //   シーン → UNOS（論理パスは scenes/x.json のまま）・登録済みの JSON → UNOB・モデル → .unomesh（論理パスは models/x.glb のまま。
+    //   実行時は ModelLoader::LoadFromFile が pak の中身の先頭 "UNOM" で見分けて、Assimp を通さず復元する）。
+    //   クックできなかったモデルは元のファイルのまま入れて警告（実行時は従来どおり Assimp）。登録されていない JSON はビルドエラー。
+    cook::ClassifyOptions copt;
+    copt.assetsDir = PathResolver::WideToUtf8(in.assetsDir.wstring());
+    copt.excludeGlobs.push_back("build_exclude.txt");   // 除外リスト自身は出荷しない
+    {
+        // assets/build_exclude.txt: 出荷しないゲーム側ツールの JSON（1 行 1 パターン。"*" だけ使える。# で始まる行はコメント）
+        std::ifstream ef(in.assetsDir / "build_exclude.txt");
+        std::string line;
+        while (std::getline(ef, line))
+        {
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
+            size_t b = 0;
+            while (b < line.size() && (line[b] == ' ' || line[b] == '\t')) ++b;
+            line.erase(0, b);
+            if (!line.empty() && line[0] != '#') copt.excludeGlobs.push_back(line);
+        }
+    }
+    cook::ProjectCookOptions mopt;
+    {
+        const fs::path ap = in.assetsDir.has_filename() ? in.assetsDir : in.assetsDir.parent_path();
+        mopt.meshCacheDir = PathResolver::WideToUtf8((ap.parent_path() / ".dx12" / "cache" / "meshes").wstring());
+    }
+    std::unique_ptr<cook::ModelCookSession> meshSession;   // 最初のキャッシュ外れのときだけ作る（温かいビルドは GPU を使わない）
+    std::string meshSessionError;
+    mopt.meshCooker = [&](const std::string& absU8) -> cook::CookResult {
+        if (!meshSession) meshSession = std::make_unique<cook::ModelCookSession>();
+        if (!meshSession->Ok())
+        {
+            meshSessionError = meshSession->Error();
+            cook::CookResult r;
+            r.errors.push_back("モデルのクック用の GPU セッションを作れません: " + meshSessionError);
+            return r;
+        }
+        return meshSession->Cook(absU8);
+    };
+
+    // アニメグラフ（.animfsm）の extraClips と、エンジンが固定名で読む sneakWalk.gltf は、実行時に Assimp で
+    // 別のスケルトンへ流し込む（ModelLoader::LoadAnimationsFromFile）ので、クックせず元のまま入れる。
+    std::unordered_set<std::string> keepSource = {"models/human/sneakwalk.gltf"};
+    auto lowerRel = [](std::string s) {
+        for (char& c : s) { if (c == '\\') c = '/'; c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
+        return s;
+    };
+    for (const Item& it : items)
+    {
+        const std::string lr = lowerRel(it.rel);
+        if (!it.cook || lr.size() < 8 || lr.compare(lr.size() - 8, 8, ".animfsm") != 0) continue;
+        std::ifstream af(it.abs, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(af)), std::istreambuf_iterator<char>());
+        const nlohmann::json j = datadoc::Parse(text, /*allowExceptions*/ false, /*ignoreComments*/ true);
+        if (j.is_object() && j.contains("extraClips") && j["extraClips"].is_array())
+            for (const auto& ej : j["extraClips"])
+                if (ej.is_object() && ej.value("path", std::string()).size() > 0) keepSource.insert(lowerRel(ej.value("path", std::string())));
+    }
+
+    const auto tCook0 = std::chrono::steady_clock::now();
+    auto sniffIsJsonText = [](const std::string& absAcp) {
+        std::ifstream sf(absAcp, std::ios::binary);
+        const std::string t((std::istreambuf_iterator<char>(sf)), std::istreambuf_iterator<char>());
+        return vfs::SniffContent(reinterpret_cast<const uint8_t*>(t.data()), t.size()) == vfs::ContentKind::JsonText;
+    };
+    auto fileSize = [](const std::string& absAcp) { std::error_code sec; const auto s = fs::file_size(fs::path(absAcp), sec); return sec ? uint64_t(0) : uint64_t(s); };
+    size_t absorbed = 0, excluded = 0;
     int n = 0;
     for (const Item& it : items)
     {
         if (Cancelled()) return false;
-        if (!pak.AddFile(it.abs, it.rel)) packFailures.push_back(it.rel + "  <- " + it.abs + "  " + pak.Error());
         prog.done = ++n;
         if ((n & 63) == 0) prog.SetDetail(std::to_string(n) + " / " + std::to_string(prog.total.load()) + " ファイル");
+        cook::AssetClass cls = it.cook ? cook::ClassifyAssetForShipping(it.rel, copt) : cook::AssetClass::PassThrough;
+        const std::string kind = cook::AssetClassName(cls);
+        const std::string absU8 = PathResolver::WideToUtf8(fs::path(it.abs).wstring());
+        CookEntry ce;
+        ce.rel = it.rel; ce.kind = kind; ce.srcBytes = fileSize(it.abs);
+
+        if (cls == cook::AssetClass::CookMesh && keepSource.count(lowerRel(it.rel)))
+        {
+            // 元のまま出荷（アニメの読み元）。情報として残す
+            keptSourceModels.push_back(it.rel);
+            if (sniffIsJsonText(it.abs)) ++sourceJsonTextShipped;
+            cls = cook::AssetClass::PassThrough;
+        }
+
+        switch (cls)
+        {
+        case cook::AssetClass::PassThrough:
+            if (!pak.AddFile(it.abs, it.rel)) packFailures.push_back(it.rel + "  <- " + it.abs + "  " + pak.Error());
+            else packedRels.push_back(it.rel);
+            ++passThroughCount;
+            passThroughBytes += ce.srcBytes;
+            break;
+        case cook::AssetClass::AbsorbedIntoScene: ++absorbed; break;
+        case cook::AssetClass::Excluded: ++excluded; break;
+        case cook::AssetClass::RejectUnregisteredJson:
+            ce.result = "error";
+            ce.message = "登録されていない JSON です（ゲーム側ツールの JSON なら assets/build_exclude.txt に書いて出荷から外してください）";
+            packFailures.push_back(it.rel + ": " + ce.message);
+            cookEntries.push_back(std::move(ce));
+            break;
+        case cook::AssetClass::CookScene:
+        case cook::AssetClass::CookDataDoc:
+        case cook::AssetClass::CookMesh:
+        {
+            cook::CookResult r;
+            if (cls == cook::AssetClass::CookScene) r = cook::CookScene(absU8, copt.assetsDir);
+            else if (cls == cook::AssetClass::CookDataDoc) r = cook::CookDataDoc(absU8);
+            else
+            {
+                prog.SetDetail("モデルをクック中: " + it.rel);
+                const auto tm0 = std::chrono::steady_clock::now();
+                cook::MeshCookOutcome mo = cook::CookMeshWithCache(absU8, it.rel, mopt);
+                meshCookMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tm0).count();
+                r = std::move(mo.result);
+                ce.cacheHit = mo.cacheHit;
+                if (mo.cacheHit) ++meshCacheHits; else ++meshCacheMisses;
+                if (!mo.cacheWriteWarning.empty()) cookWarnings.push_back(it.rel + ": " + mo.cacheWriteWarning);
+                if (!r.ok && meshSessionError.empty())
+                {
+                    // クックできない元のモデル（不正な素材など）: 失敗にはせず、元のファイルのまま出荷する（実行時は Assimp が読む）
+                    std::string reason;
+                    for (const std::string& e : r.errors) reason += (reason.empty() ? "" : " / ") + e;
+                    if (reason.empty()) reason = "クックに失敗しました";
+                    if (!pak.AddFile(it.abs, it.rel))
+                    {
+                        ce.result = "error"; ce.message = reason + "（元のモデルも pak へ入れられません: " + pak.Error() + "）";
+                        packFailures.push_back(it.rel + ": " + ce.message);
+                    }
+                    else
+                    {
+                        packedRels.push_back(it.rel);
+                        ce.result = "fallback"; ce.message = reason; ce.outBytes = ce.srcBytes;
+                        fallbackModels.push_back({it.rel, reason});
+                        if (sniffIsJsonText(it.abs)) ++sourceJsonTextShipped;
+                        Logger::Warn("モデルをクックできないため元のファイルを出荷します: {} ({})", it.rel, reason);
+                    }
+                    cookEntries.push_back(std::move(ce));
+                    break;
+                }
+            }
+            if (!r.ok || r.bytes.size() < 8)
+            {
+                // GPU セッションの失敗（meshSessionError）もここへ来る＝黙って元のモデルに落とさず、ビルドを止める
+                std::string reason;
+                for (const std::string& e : r.errors) reason += (reason.empty() ? "" : " / ") + e;
+                if (reason.empty()) reason = "クックに失敗しました";
+                if (r.notScene) reason = "シーンではない JSON です（scenes/ の下の JSON は entities か parts を持つ必要があります）: " + reason;
+                ce.result = "error"; ce.message = reason;
+                packFailures.push_back(it.rel + ": " + reason);
+                cookEntries.push_back(std::move(ce));
+                break;
+            }
+            // 出荷物にテキストの JSON が紛れないよう、クック結果の先頭の magic を確かめる（UNOS / UNOB / UNOM）
+            const bool magic = std::memcmp(r.bytes.data(), "UNOS", 4) == 0 || std::memcmp(r.bytes.data(), "UNOB", 4) == 0
+                            || std::memcmp(r.bytes.data(), "UNOM", 4) == 0;
+            if (!magic)
+            {
+                ce.result = "error"; ce.message = "クックの出力が UNOS / UNOB / UNOM ではありません";
+                packFailures.push_back(it.rel + ": " + ce.message);
+                cookEntries.push_back(std::move(ce));
+                break;
+            }
+            for (const std::string& w : r.warnings) cookWarnings.push_back(it.rel + ": " + w);
+            if (!pak.AddBlob(it.rel, reinterpret_cast<const uint8_t*>(r.bytes.data()), r.bytes.size()))
+            {
+                ce.result = "error"; ce.message = "pak へ入れられません: " + pak.Error();
+                packFailures.push_back(it.rel + ": " + ce.message);
+            }
+            else
+            {
+                packedRels.push_back(it.rel);
+                ce.result = "ok"; ce.outBytes = r.bytes.size();
+            }
+            cookEntries.push_back(std::move(ce));
+            break;
+        }
+        }
     }
+    mopt.meshCacheMaxFiles = 4096;
+    cook::TrimMeshCache(mopt);
+    cookMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tCook0).count();
+    if (absorbed || excluded)
+        Logger::Info("クック: 分割保存のセル {} 件はシーンへ統合、除外リストで {} 件を出荷から外しました", absorbed, excluded);
+    meshSession.reset();   // 作業用の GPU セッションを閉じる
     for (const auto& sb : shaderBlobs)
     {
         addBlob(sb.first, sb.second->data(), sb.second->size());
@@ -494,6 +736,7 @@ bool Pipeline::PackAssets(const fs::path& pakPath)
     // 1 件でも詰め損ねていたら「完了」と言わない（欠けた配布物を出さない）。
     if (!packFailures.empty())
     {
+        PublishCookReport(false);
         std::string msg = std::string(vfs::kPakFileName) + " に入れられなかったファイルがあります。ビルドを中止しました:\n";
         for (std::size_t i = 0; i < packFailures.size() && i < 20; ++i) msg += "  - " + packFailures[i] + "\n";
         if (packFailures.size() > 20) msg += "  ...ほか " + std::to_string(packFailures.size() - 20) + " 件\n";
@@ -578,7 +821,12 @@ bool Pipeline::PackAssets(const fs::path& pakPath)
             "  \"windowWidth\": " + std::to_string(in.winW) + ",\n" +
             "  \"windowHeight\": " + std::to_string(in.winH) + "\n" +
             "}\n";
-        addBlob("__manifest__", reinterpret_cast<const uint8_t*>(manifest.data()), manifest.size());
+        // 他の JSON 系アセットと同じく UNOB へ（pak に JSON テキストを残さない。読み手は vfs::ReadBootConfig）
+        const cook::CookResult manifestCooked = cook::CookDataDocBytes("__manifest__", manifest);
+        if (manifestCooked.ok)
+            addBlob("__manifest__", reinterpret_cast<const uint8_t*>(manifestCooked.bytes.data()), manifestCooked.bytes.size());
+        else
+            packFailures.push_back("__manifest__ をクックできません: " + (manifestCooked.errors.empty() ? std::string("理由不明") : manifestCooked.errors[0]));
     }
     if (!packFailures.empty())
     {
@@ -595,6 +843,13 @@ bool Pipeline::PackAssets(const fs::path& pakPath)
         return Fail(std::string(vfs::kPakFileName) + " の書き出しに失敗しました: " + pak.Error());
     }
     Logger::Info("Packed {} (startScene = {}, 重複除去 {} 件)", vfs::kPakFileName, in.startSceneRel, pak.DedupHits());
+    {
+        size_t okN = 0, fbN = 0, errN = 0;
+        for (const CookEntry& e : cookEntries) { if (e.result == "ok") ++okN; else if (e.result == "fallback") ++fbN; else ++errN; }
+        Logger::Info("クック: 成功 {} / 元のまま出荷（フォールバック）{} / 失敗 {}、そのまま入れたもの {} 件、モデルのキャッシュ {} 命中 / {} 外れ、全体 {:.0f} ms（モデル {:.0f} ms）",
+                     okN, fbN, errN, passThroughCount, meshCacheHits, meshCacheMisses, cookMs, meshCookMs);
+    }
+    PublishCookReport(true);
     return !Cancelled();
 }
 
@@ -1001,6 +1256,42 @@ bool Pipeline::Build(const fs::path& dir)
             return Fail("出力した pak の検証に失敗しました: " + (verr.empty() ? check.Error() : verr));
         Logger::Info("出力した pak を検証しました: {} エントリ、{} blob、重複除去で {} KB 削減",
                      check.Stats().entryCount, check.Stats().blobCount, check.Stats().dedupSaved / 1024);
+
+        // 出荷物に JSON のテキストが 1 つも残っていないこと（unopak_inspect の jsonTextEntries == 0。設計書 A7）。
+        //   例外は「元のまま出荷した .gltf」（アニメの読み元・クックできなかったモデル。JSON テキストが正の形式）だけで、その個数は差し引く。
+        vfs::InspectOptions io;
+        io.sniff = true; io.verify = false;
+        const vfs::PakInspectReport rep = vfs::InspectPak(finalPak, PathResolver::WideToUtf8((dir / in.exeName).wstring()), io);
+        if (!rep.mounted)
+        {
+            PublishCookReport(false, "出力した pak を検査できません: " + rep.error);
+            return Fail("出力した pak を検査できません: " + rep.error);
+        }
+        jsonTextInPak = rep.jsonTextEntries;
+        if (rep.jsonTextEntries > sourceJsonTextShipped)
+        {
+            // どのパスが JSON のままか: 入れた論理パスを読み直して中身で調べる
+            std::vector<std::string> offenders;
+            for (const std::string& rel : packedRels)
+            {
+                std::vector<uint8_t> bytes;
+                if (check.Read(rel, bytes) && vfs::SniffContent(bytes.data(), bytes.size()) == vfs::ContentKind::JsonText)
+                {
+                    const bool isSourceGltf = std::find(keptSourceModels.begin(), keptSourceModels.end(), rel) != keptSourceModels.end()
+                        || std::any_of(fallbackModels.begin(), fallbackModels.end(), [&](const auto& f) { return f.first == rel; });
+                    if (!isSourceGltf) offenders.push_back(rel);
+                }
+            }
+            std::string msg = std::string(vfs::kPakFileName) + " に JSON のテキストが " + std::to_string(rep.jsonTextEntries - sourceJsonTextShipped)
+                            + " 個残っています（出荷物に JSON を残さない決まりです）:\n";
+            if (offenders.empty()) msg += "  （入れたパスからは特定できません: エンジンが直接入れた blob の可能性）\n";
+            for (size_t i = 0; i < offenders.size() && i < 20; ++i) msg += "  - " + offenders[i] + "\n";
+            if (offenders.size() > 20) msg += "  ...ほか " + std::to_string(offenders.size() - 20) + " 件\n";
+            Logger::Error("{}", msg);
+            PublishCookReport(false, msg);
+            return Fail(msg);
+        }
+        PublishCookReport(true);
     }
     return true;
 }
@@ -1353,8 +1644,26 @@ nlohmann::json Application::BuildStatusJson() const
             vfs::InspectOptions io; io.sniff = false; io.verify = false;
             j["unopakSummary"] = vfs::ToJson(vfs::InspectPak((fs::path(dir) / vfs::kPakFileName).string(), "", io));
         }
-        // TODO(cook): アセットごとのクック結果（クックのレーン統合後にここへ入れる。形は [{path, kind, ok, message}]）
-        j["cookResults"] = nlohmann::json::array();
+    }
+    // クックの結果（成功・失敗のどちらでも、段 3 を通っていれば入る）。
+    //   cookResults = アセットごと [{path, kind(cookScene|cookDataDoc|cookMesh|rejectUnregisteredJson), result(ok|fallback|error),
+    //                              bytesIn, bytesOut, cacheHit(モデルだけ), message?}]。失敗・フォールバックが先頭。
+    //   cookSummary = 件数・サイズ・モデルのキャッシュの当たり外れ・所要・フォールバック一覧・元のまま出荷したモデル・警告。
+    {
+        nlohmann::json report;
+        {
+            std::lock_guard<std::mutex> lk(p.mu);
+            if (!p.cookReportJson.empty()) report = nlohmann::json::parse(p.cookReportJson, nullptr, /*allow_exceptions*/ false);
+        }
+        if (report.is_object())
+        {
+            j["cookResults"] = report.value("results", nlohmann::json::array());
+            j["cookSummary"] = report.value("summary", nlohmann::json::object());
+        }
+        else if (st == BuildProgress::Succeeded)
+        {
+            j["cookResults"] = nlohmann::json::array();
+        }
     }
     return j;
 }

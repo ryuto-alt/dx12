@@ -64,6 +64,7 @@ int main()
     CHECK(K(Pad(B("glTF"), 64)) == vfs::ContentKind::Mesh);
     CHECK(K(Pad(B("UNOS"), 64)) == vfs::ContentKind::Scene);
     CHECK(K(Pad(B("UNOB"), 64)) == vfs::ContentKind::DataDoc);
+    CHECK(K(Pad(B("UNOM"), 64)) == vfs::ContentKind::Mesh);   // .unomesh
     CHECK(K(B("{\"a\":1}")) == vfs::ContentKind::JsonText);
     CHECK(K(B("  \r\n[1,2,3]")) == vfs::ContentKind::JsonText);
     CHECK(K(Bytes{0xEF, 0xBB, 0xBF, '{', '}'}) == vfs::ContentKind::JsonText);

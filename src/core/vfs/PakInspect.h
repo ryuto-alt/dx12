@@ -23,13 +23,14 @@ const char* ContentKindName(ContentKind k);
 
 // 平文の先頭 n バイトから種類を決める。
 //   Texture: DDS / PNG / JPEG / KTX2 / BMP。 Audio: RIFF(WAVE) / OggS / ID3 / fLaC / MP3 の同期。 Shader: DXBC。 Mesh: glTF バイナリ / FBX バイナリ。
-//   Scene / DataDoc: クックの中間形式（L3 の UNOB / .unoscene。マジックは下の kScene / kDataDoc。★クックの統合時にここの値を合わせる）。
+//   Scene / DataDoc / Mesh(.unomesh): クック済みの形式（.unoscene "UNOS" / UNOB "UNOB" / .unomesh "UNOM"。マジックは下の定数。scene/Cook.h・scene/CookModel.h と同じ値）。
 //   JsonText: BOM と空白を飛ばした先頭が { か [ で、全体が JSON として読めるもの（scene は JSON のまま入っているかの検出に使う）。
 //   それ以外は Other。
 ContentKind SniffContent(const uint8_t* data, size_t n);
-// クックの中間形式のマジック（TODO(cook): L3 の DataDoc / .unoscene の実際のマジックに合わせる）
-inline constexpr char kSceneMagic[4]   = {'U', 'N', 'O', 'S'};
-inline constexpr char kDataDocMagic[4] = {'U', 'N', 'O', 'B'};
+// クック済み形式のマジック（L3 の実際の値）
+inline constexpr char kSceneMagic[4]   = {'U', 'N', 'O', 'S'};   // .unoscene
+inline constexpr char kDataDocMagic[4] = {'U', 'N', 'O', 'B'};   // UNOB
+inline constexpr char kMeshMagic[4]    = {'U', 'N', 'O', 'M'};   // .unomesh
 
 struct KindTotals
 {

@@ -20,6 +20,7 @@
 #include "graphics/DredReport.h"   // W05-05: デバイス消失のレポート
 #include "graphics/GpuRequirements.h"   // GPU の最低条件（足りなければ必要な条件と今の値を示して終了）
 #include "core/vfs/Vfs.h"
+#include "scene/CookModel.h"        // LoadCookedModel（配布ゲームのクック済みモデルの読み口）
 #include "core/save/PlayerFiles.h"   // input.bin / 旧 input_bindings.json の移行（配布ゲーム）
 #include "core/save/UserData.h"
 #include "core/LogLocation.h"
@@ -428,6 +429,8 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
 
     // ResourceManager
     m_resourceManager = std::make_unique<ResourceManager>();
+    // クック済みモデル（.unomesh）の読み口を登録する（配布ゲームの pak の中身が UNOM のとき、ModelLoader が呼ぶ）
+    ModelLoader::SetCookedModelLoader(&cook::LoadCookedModel);
     // ResourceManager は暫定コマンドリストで初期化（デフォルトテクスチャ作成のため）
     // → モデルロード用の BeginFrame の後に初期化する
 

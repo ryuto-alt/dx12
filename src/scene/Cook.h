@@ -162,6 +162,22 @@ struct ProjectCookOptions
     uint64_t meshCacheMaxBytes = 4ull * 1024 * 1024 * 1024;
 };
 
+// モデル 1 本をクック（差分キャッシュつき。CookProjectFolder とゲームビルド=ApplicationBuild が共有する）。
+// absPath = 絶対パス（UTF-8）、rel = assets からの論理パス（キャッシュ名の前置きに使う）。opt.meshCooker は必須。
+// キャッシュに当たれば meshCooker を呼ばない。失敗（result.ok=false）のときの扱い（元のモデルを出荷するか）は呼び出し側が決める。
+struct MeshCookOutcome
+{
+    CookResult result;
+    bool cacheHit = false;
+    std::string cacheWriteWarning;   // 空でなければキャッシュを書けなかった（クック自体は成功）
+};
+MeshCookOutcome CookMeshWithCache(const std::string& absPath, const std::string& rel, const ProjectCookOptions& opt);
+// 使い終わりの整理: opt.meshCacheDir を meshCacheMaxFiles / meshCacheMaxBytes に収める。
+inline void TrimMeshCache(const ProjectCookOptions& opt)
+{
+    if (!opt.meshCacheDir.empty()) TrimCacheDir(opt.meshCacheDir, ".unomesh", opt.meshCacheMaxFiles, opt.meshCacheMaxBytes);
+}
+
 struct ProjectCookReport
 {
     struct Item { std::string rel; AssetClass cls = AssetClass::PassThrough; uint64_t srcBytes = 0, outBytes = 0; };
