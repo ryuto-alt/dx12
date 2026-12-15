@@ -1012,6 +1012,15 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
         //   --headless --project で起動するツール（tools/bench/golden.mjs・engine.mjs など）が
         //   プロジェクト読込のスプラッシュ（ApplicationProject の ShowProjectLoad）を**人の画面の前面へ**出していた。
         //   環境変数 DX12E_NO_SPLASH=1 でも止められる（自動化から起動する道具の保険）。
+        // 更新の適用中（update_applying.txt が 5 分以内）に起動し直されたら、知らせて起動せずに終わる。
+        // 適用中に起動すると、つかまれたファイルで上書きが失敗してロールバックされるため。
+        // 人が見ない起動（--background / --headless / --build / --validate など）では、知らせも終了もしない。
+        if (!buildMode && !bgOpt.Active() && !virtualInput && !headless && !demoUpdate && dx12e::Updater::IsApplyingUpdate())
+        {
+            MessageBoxW(nullptr, L"更新を適用しています。終わると自動で起動します。", L"Uno Engine",
+                        MB_OK | MB_ICONINFORMATION);
+            return EXIT_SUCCESS;
+        }
         wchar_t noSplashEnv[8] = {};
         const bool noSplashByEnv = GetEnvironmentVariableW(L"DX12E_NO_SPLASH", noSplashEnv, 8) > 0
                                    && noSplashEnv[0] != L'0';

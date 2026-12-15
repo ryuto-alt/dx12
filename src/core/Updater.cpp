@@ -24,6 +24,8 @@
 #include <filesystem>
 #include <functional>
 #include <cstdint>
+#include <ctime>
+#include <iterator>
 #include <cstdlib>
 #include <cwchar>
 #include <cmath>
@@ -511,6 +513,13 @@ fs::path UpdateResultPath()
     return p.empty() ? fs::path() : p.parent_path() / "update_result.txt";
 }
 
+// 更新の適用中を示す目印（バッチを起動する直前に本体が書き、バッチが再起動の前に消す）。
+fs::path ApplyingMarkerPath()
+{
+    fs::path p = UpdateStatePath();
+    return p.empty() ? fs::path() : p.parent_path() / "update_applying.txt";
+}
+
 // SHA-256（小文字 16 進 64 桁）。失敗したら空。
 std::string Sha256OfFile(const fs::path& path)
 {
@@ -620,6 +629,7 @@ bool LaunchUpdaterBatch(const fs::path& srcDir, const fs::path& installDir, cons
     bp.restartExe = installDir / "DX12Engine.exe";
     bp.plan = &plan;
     if (bp.resultFile.empty()) { err = "更新の結果ファイルの場所を決められません。"; return false; }
+    bp.applyingFile = ApplyingMarkerPath();
 
     wchar_t tmpW[MAX_PATH] = {};
     GetTempPathW(MAX_PATH, tmpW);
@@ -631,6 +641,14 @@ bool LaunchUpdaterBatch(const fs::path& srcDir, const fs::path& installDir, cons
     std::vector<wchar_t> buf(cmd.begin(), cmd.end());
     buf.push_back(L'\0');
 
+    // 適用中の目印。バッチを起動する直前に書く（更新中に起動し直されて、つかまれたファイルで失敗するのを防ぐ）。バッチが再起動の前に消す。
+    if (!bp.applyingFile.empty())
+    {
+        std::string werr;
+        updateapply::WriteTextFile(bp.applyingFile,
+            updateapply::BuildApplyingMarkerText(tag, static_cast<long long>(std::time(nullptr))), werr);
+    }
+
     // CREATE_NO_WINDOW のみ（DETACHED_PROCESS との併用は MSDN 上は無効な組み合わせで
     // 環境次第で再起動に失敗し得る）。隠しコンソールで batch を実行し、本体終了後も生き残る。
     STARTUPINFOW si{}; si.cb = sizeof(si);
@@ -639,6 +657,7 @@ bool LaunchUpdaterBatch(const fs::path& srcDir, const fs::path& installDir, cons
         CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
     {
         err = "更新を適用するプログラムを起動できませんでした。";
+        if (!bp.applyingFile.empty()) { std::error_code rec; fs::remove(bp.applyingFile, rec); }
         return false;
     }
     CloseHandle(pi.hProcess);
@@ -961,6 +980,21 @@ bool PresentOffer(const Offer& offer)
     return true;  // 呼び出し側（main）は即終了する
 }
 } // namespace
+
+bool Updater::IsApplyingUpdate()
+{
+    const fs::path mp = ApplyingMarkerPath();
+    std::error_code ec;
+    if (mp.empty() || !fs::is_regular_file(mp, ec)) return false;
+    std::string text;
+    {
+        std::ifstream f(mp, std::ios::binary);
+        if (f) text.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    }
+    if (updateapply::IsApplyingMarkerFresh(text, static_cast<long long>(std::time(nullptr)), 5 * 60)) return true;
+    fs::remove(mp, ec);   // 5 分より古い目印は、バッチが途中で死んだ残り。消して通常どおり起動する
+    return false;
+}
 
 void Updater::FlushPendingLog()
 {

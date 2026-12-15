@@ -65,7 +65,15 @@ struct BatchParams
     int                   copyWaitSec = 1;      // robocopy /W:
     int                   copyAttempts = 2;     // robocopy 全体のやり直し回数（これで失敗なら戻す）
     int                   waitPidTries = 50;    // 本体終了を待つ最大回数（1 回 約 1 秒）
+    std::filesystem::path applyingFile;         // 適用中を示す目印。空でなければ、再起動の前（成功・ロールバック共通）に消す
 };
+
+// 本体の終了を待つ行（tasklist | find ... || goto apply）。cmd の引用の数え方で壊れない形（実装のコメント参照）。
+std::string BuildWaitLine(unsigned long pid);
+
+// 適用中の目印（update_applying.txt）の中身と、起動時の新しさの判定。
+std::string BuildApplyingMarkerText(const std::string& tag, long long unixSeconds);
+bool        IsApplyingMarkerFresh(const std::string& text, long long nowUnixSeconds, int maxAgeSec);
 
 // UTF-8（BOM 無し）のバッチ本文。先頭で chcp 65001 を実行するので、日本語・韓国語のパスでも動く。
 std::string BuildBatch(const BatchParams& p);

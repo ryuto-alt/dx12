@@ -9,6 +9,7 @@
 #include "core/UpdateApply.h"
 #include "core/UpdateIntegrity.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -44,9 +45,11 @@ static std::string Get(const fs::path& p)
 static bool Exists(const fs::path& p) { std::error_code ec; return fs::exists(p, ec); }
 
 // バッチを実行して終了を待つ。経過ミリ秒を返す（失敗は -1）。
-static long long RunBatch(const fs::path& bat)
+static long long RunBatch(const fs::path& bat, const fs::path& outFile = {})
 {
-    std::wstring cmd = L"cmd.exe /c \"\"" + bat.wstring() + L"\"\"";   // Updater.cpp と同じ起動の仕方
+    std::wstring cmd = L"cmd.exe /c \"\"" + bat.wstring() + L"\"";   // Updater.cpp と同じ起動の仕方
+    if (!outFile.empty()) cmd += L" >\"" + outFile.wstring() + L"\" 2>&1";   // バッチの出力（エラー含む）を拾う
+    cmd += L"\"";
     std::vector<wchar_t> buf(cmd.begin(), cmd.end());
     buf.push_back(L'\0');
     STARTUPINFOW si{}; si.cb = sizeof(si);
@@ -308,6 +311,76 @@ static void TestWaitForPid(const fs::path& base)
     Cleanup(fx.root, base);
 }
 
+// 存在しない PID なら待ちを即抜ける（以前は findstr の引用が壊れ、毎回 waitPidTries 回 = 約 1 分待っていた）。
+// 生きている PID なら waitPidTries 回だけ待ってから進む。出力に "Cannot open" が出ない。
+static void TestWaitLine(const fs::path& base)
+{
+    // 日本語・全角括弧・空白・! & ( ) を含むインストール先でも動く
+    Fixture fx(base, L"待ち 行（全角） &co! (x)");
+    const ua::Plan plan = ua::MakePlan(fx.src, fx.install);
+    std::string err;
+    CHECK(ua::CreateBackup(plan, fx.install, fx.backup, err));
+    CHECK(ua::WriteTextFile(fx.root / L"manifest.new", ua::BuildManifestText(plan), err));
+
+    // 待ちの行の形: 引用符が偶数個（cmd は " の数で引用の開閉を数える）。findstr は使わない。
+    const std::string wl = ua::BuildWaitLine(1234);
+    CHECK(std::count(wl.begin(), wl.end(), '"') % 2 == 0);
+    CHECK(wl.find("findstr") == std::string::npos);
+    CHECK(wl.find("find \",\"\"1234\"\",\"") != std::string::npos);
+
+    // 存在しない PID: 10 秒未満で終わる（直す前は約 60 秒）
+    {
+        ua::BatchParams bp = MakeParams(fx, plan, 4000000000ul);
+        bp.waitPidTries = 50;
+        bp.applyingFile = fx.root / L"update_applying.txt";
+        Put(bp.applyingFile, "tag=v3.0.2\ntime=0\n");
+        const fs::path bat = fx.root / L"apply.cmd";
+        const fs::path out = fx.root / L"out.txt";
+        CHECK(ua::WriteTextFile(bat, ua::BuildBatch(bp), err));
+        const long long ms = RunBatch(bat, out);
+        std::printf("  dead PID: %lld ms\n", ms);
+        CHECK(ms >= 0 && ms < 10000);
+        CHECK(Get(out).find("Cannot open") == std::string::npos);
+        CHECK(Get(out).find("FINDSTR") == std::string::npos);
+        CHECK(ui::ParseUpdateResult(Get(fx.result)).status == ui::UpdateResult::Status::Ok);
+        CHECK(!Exists(bp.applyingFile));   // 再起動の前に目印を消す
+    }
+
+    // 生きている PID（このテスト自身）: waitPidTries = 3 で、その回数ぶん待ってから進む
+    {
+        Fixture fx2(base, L"待ち 行 live");
+        const ua::Plan plan2 = ua::MakePlan(fx2.src, fx2.install);
+        CHECK(ua::CreateBackup(plan2, fx2.install, fx2.backup, err));
+        CHECK(ua::WriteTextFile(fx2.root / L"manifest.new", ua::BuildManifestText(plan2), err));
+        ua::BatchParams bp = MakeParams(fx2, plan2, GetCurrentProcessId());
+        bp.waitPidTries = 3;
+        const fs::path bat = fx2.root / L"apply.cmd";
+        const fs::path out = fx2.root / L"out.txt";
+        CHECK(ua::WriteTextFile(bat, ua::BuildBatch(bp), err));
+        const long long ms = RunBatch(bat, out);
+        std::printf("  live PID x3: %lld ms\n", ms);
+        CHECK(ms >= 1800 && ms < 20000);   // 3 回目で打ち切り = ping 2 回ぶん（約 2 秒）。待たなければ 1 秒未満
+        CHECK(Get(out).find("Cannot open") == std::string::npos);
+        CHECK(ui::ParseUpdateResult(Get(fx2.result)).status == ui::UpdateResult::Status::Ok);
+        Cleanup(fx2.root, base);
+    }
+    Cleanup(fx.root, base);
+}
+
+// 適用中の目印の新しさ判定（5 分以内なら起動を見送る・古ければ無視）
+static void TestApplyingMarker()
+{
+    const std::string m = ua::BuildApplyingMarkerText("v3.4.1", 1000000);
+    CHECK(m.find("tag=v3.4.1") != std::string::npos);
+    CHECK(ua::IsApplyingMarkerFresh(m, 1000000, 300));
+    CHECK(ua::IsApplyingMarkerFresh(m, 1000299, 300));
+    CHECK(!ua::IsApplyingMarkerFresh(m, 1000301, 300));    // 5 分より古い
+    CHECK(ua::IsApplyingMarkerFresh(m, 999990, 300));      // 時計が少し戻っていても新しい扱い
+    CHECK(!ua::IsApplyingMarkerFresh(m, 900000, 300));     // 大きく戻っているものは信用しない
+    CHECK(!ua::IsApplyingMarkerFresh("", 1000000, 300));
+    CHECK(!ua::IsApplyingMarkerFresh("tag=v1\n", 1000000, 300));
+}
+
 int main()
 {
     wchar_t tmp[MAX_PATH] = {};
@@ -322,6 +395,8 @@ int main()
     TestRollback(base);
     TestBackupKeepsPrevious(base);
     TestWaitForPid(base);
+    TestWaitLine(base);
+    TestApplyingMarker();
 
     if (GetEnvironmentVariableW(L"DX12E_TEST_KEEP", nullptr, 0) == 0)
         saferm::RemoveAll(base, ec, base.parent_path());
