@@ -78,8 +78,9 @@ try {
     if (area) sc.entities.push({ name: "Panel", areaLight: area, transform: { position: [0, 2.6, 1.1], rotation: [90, 0, 0], scale: [1, 1, 1] } });
     const rel = `scenes/_al_${++sceneSeq}.json`;
     fs.writeFileSync(path.join(project, "assets", rel), JSON.stringify(sc));
+    const before = (await waitFor(async () => { const p = await c.call("ping"); return p.sceneLoading ? null : p; }, 120000)).sceneGeneration;
     await c.call("open_scene", { path: rel }, 120000);
-    await waitFor(async () => !(await c.call("ping")).sceneLoading);
+    await waitFor(async () => { const p = await c.call("ping"); return !p.sceneLoading && p.sceneGeneration > before; }, 120000);
     await c.call("set_editor_camera", { position: [0, 3.4, 6.2], target: [0, 0.4, 1.0] });
   };
   const L = (img) => meanLum(img, 0.1, 0.4, 0.9, 0.9);
