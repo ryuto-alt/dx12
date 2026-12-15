@@ -268,9 +268,9 @@ inline bool AudioDrivesPicture(bool audioExpected, bool audioStarted, const Time
 }
 
 // 起動音のモード（editor_state.json の startupSoundMode。W2-BD-B4）。値の文字列は "full" | "always" | "off"。
-//   Full   = 速い経路でも遅い経路でも全部鳴らす（既定）
+//   Full   = 速い経路でも遅い経路でも全部鳴らす（明示したときだけ。既定は Off）
 //   Always = 2 回目以降の起動でも同じ長さで鳴らす（sfx_spec §5.4 の「2 回目以降の圧縮」をしない）
-//   Off    = 鳴らさない。デバイスも開かない
+//   Off    = 鳴らさない。デバイスも開かない（既定）
 inline const char* StartupSoundModeName(StartupSoundMode m)
 {
     switch (m)
@@ -292,25 +292,23 @@ inline bool ParseStartupSoundMode(const char* name, StartupSoundMode& outMode)
 }
 // 保存された 2 つのキーから実効のモードを決める。modeName = startupSoundMode（無い・文字列でないなら nullptr）、
 // legacy = 古いキー startupSound（bool。無い・bool でないなら -1、false=0、true=1）。
-//   ・どちらも無い → Full。 ・startupSound だけ（古い設定ファイル）→ false=Off / true=Full。
-//   ・startupSoundMode が正しい名前 → それ。ただし古いビルドが startupSound だけを書き換えた（両方のキーが食い違う）ときは新しい方の意図
-//     （古いキー）を採る: モードがオフ以外なのに startupSound=false → Off、モードがオフなのに startupSound=true → Full。
+// 既定は Off（鳴らさない）。ユーザーが startupSoundMode に "full" / "always" を明示したときだけ鳴る。
+//   ・startupSoundMode が無い・壊れている・知らない名前 → Off（startupSound=true だけの古い設定ファイルも Off）。
+//   ・startupSoundMode が "full" / "always" → それ。ただし古いビルドが startupSound=false に切り替えた（食い違い）ときは Off。
+//   ・startupSoundMode が "off" → Off（startupSound=true が残っていても鳴らさない）。
 inline StartupSoundMode ResolveStartupSoundMode(const char* modeName, int legacy)
 {
-    StartupSoundMode m = StartupSoundMode::Full;
-    const bool hasMode = ParseStartupSoundMode(modeName, m);
-    if (legacy < 0) return m;                                   // 古いキーが無い（モードが無ければ Full）
-    if (!hasMode) return legacy ? StartupSoundMode::Full : StartupSoundMode::Off;
-    const bool modeOn = m != StartupSoundMode::Off;
-    if (modeOn == (legacy != 0)) return m;                      // 整合している
-    return legacy ? StartupSoundMode::Full : StartupSoundMode::Off;
+    StartupSoundMode m = StartupSoundMode::Off;
+    if (!ParseStartupSoundMode(modeName, m)) return StartupSoundMode::Off;
+    if (m != StartupSoundMode::Off && legacy == 0) return StartupSoundMode::Off;   // 古いビルドでオフにされた
+    return m;
 }
 
 // 鳴らさない条件（GG の se_cue_sheet §5 から。EXEC §2.6 / W2-BD-B4）。どれか 1 つでも当てはまれば音声デバイスを開かない。
 // 引数・環境変数・ヘッドレス（--headless / --background / selftest）・リモートデスクトップは、モードに関わらず優先する（Always でも鳴らさない）。
 struct SoundGate
 {
-    StartupSoundMode mode = StartupSoundMode::Full;   // 設定 startupSoundMode（Off で無音）
+    StartupSoundMode mode = StartupSoundMode::Off;    // 設定 startupSoundMode（既定 Off で無音。full / always を明示したときだけ鳴る）
     bool argOn = true;           // --no-splash-sound が無い
     bool envOff = false;         // UNO_NO_SPLASH_SOUND
     bool headless = false;       // --headless / --background / --splash-selftest / テストの窓なし

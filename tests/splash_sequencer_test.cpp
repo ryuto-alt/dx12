@@ -629,6 +629,10 @@ void TestGate()
     int opens = 0;
     auto open = [&]() { ++opens; return true; };
     sp::SoundGate g;
+    CHECK(!sp::SoundGate{}.Allowed());                 // 既定は Off（鳴らさない）
+    CHECK(!sp::OpenIfAllowed(g, open));
+    CHECK(opens == 0);
+    g.mode = sp::StartupSoundMode::Full;               // 明示したときだけ開く
     CHECK(sp::OpenIfAllowed(g, open));
     CHECK(opens == 1);
 
@@ -652,7 +656,7 @@ void TestGate()
         for (const sp::SoundGate& x : c) sp::OpenIfAllowed(x, open);
         CHECK(opens - before == (m != sp::StartupSoundMode::Off ? 1 : 0));   // 開くのは「条件なし」の Full / Always だけ
     }
-    CHECK(sp::SoundGate{}.MayCompressRepeat());
+    { sp::SoundGate f; f.mode = sp::StartupSoundMode::Full; CHECK(f.MayCompressRepeat() && f.Allowed()); }
     { sp::SoundGate a2; a2.mode = sp::StartupSoundMode::Always; CHECK(!a2.MayCompressRepeat() && a2.Allowed()); }
     { sp::SoundGate o; o.mode = sp::StartupSoundMode::Off; CHECK(!o.Allowed()); }
 }
@@ -669,23 +673,25 @@ void TestStartupSoundMode()
     M x = M::Always;
     CHECK(!sp::ParseStartupSoundMode("FULL", x) && !sp::ParseStartupSoundMode("", x) && !sp::ParseStartupSoundMode(nullptr, x));
     CHECK(x == M::Always);                                      // 失敗では触らない
-    // 古い設定ファイル: startupSound だけ
-    CHECK(sp::ResolveStartupSoundMode(nullptr, 0) == M::Off);   // startupSound=false だけ → off
-    CHECK(sp::ResolveStartupSoundMode(nullptr, 1) == M::Full);
-    CHECK(sp::ResolveStartupSoundMode(nullptr, -1) == M::Full); // どちらも無い
-    // 新しいキー
+    // 既定は Off。古い設定ファイル（startupSound だけ）も、キーが無いときも鳴らさない
+    CHECK(sp::ResolveStartupSoundMode(nullptr, 0) == M::Off);
+    CHECK(sp::ResolveStartupSoundMode(nullptr, 1) == M::Off);   // 過去にオンだった人も黙らせる
+    CHECK(sp::ResolveStartupSoundMode(nullptr, -1) == M::Off);  // どちらも無い
+    // 新しいキー: 明示した full / always だけ鳴る
+    CHECK(sp::ResolveStartupSoundMode("full", -1) == M::Full);
     CHECK(sp::ResolveStartupSoundMode("always", -1) == M::Always);
     CHECK(sp::ResolveStartupSoundMode("off", -1) == M::Off);
-    CHECK(sp::ResolveStartupSoundMode("bogus", -1) == M::Full); // 知らない名前は既定
-    CHECK(sp::ResolveStartupSoundMode("bogus", 0) == M::Off);   // 知らない名前でも古いキーは効く
+    CHECK(sp::ResolveStartupSoundMode("bogus", -1) == M::Off);  // 知らない名前は Off
+    CHECK(sp::ResolveStartupSoundMode("bogus", 1) == M::Off);
+    CHECK(sp::ResolveStartupSoundMode("bogus", 0) == M::Off);
     // 両方（新しいビルドの書き出し）: 整合しているならモードのまま
     CHECK(sp::ResolveStartupSoundMode("always", 1) == M::Always);
     CHECK(sp::ResolveStartupSoundMode("full", 1) == M::Full);
     CHECK(sp::ResolveStartupSoundMode("off", 0) == M::Off);
-    // 古いビルドが startupSound だけを切り替えた（食い違い）→ 古いキー側の意図
+    // 古いビルドが startupSound=false に切り替えた → Off。モードが off なら startupSound=true が残っても Off
     CHECK(sp::ResolveStartupSoundMode("always", 0) == M::Off);
     CHECK(sp::ResolveStartupSoundMode("full", 0) == M::Off);
-    CHECK(sp::ResolveStartupSoundMode("off", 1) == M::Full);
+    CHECK(sp::ResolveStartupSoundMode("off", 1) == M::Off);
 }
 
 void TestPanLaw()

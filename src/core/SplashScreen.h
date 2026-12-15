@@ -84,13 +84,14 @@ public:
     // true の間 Show / ShowProjectLoad は何もしない（--background / --headless: 人の画面に窓を出さない）。
     static void SetSuppressed(bool on);
 
-    // 起動音の有効/無効（--no-splash-sound）。既定は有効。次の 3 つのどれかで切れる（どれかが「オフ」なら鳴らさない）:
+    // 起動音の有効/無効（--no-splash-sound）。起動音は設定 startupSoundMode が "full" / "always" のときだけ鳴る（既定は Off）。
+    // さらに次の 3 つのどれかで切れる（どれかが「オフ」なら鳴らさない）:
     //   ・引数 --no-splash-sound（main.cpp が SetSoundEnabled(false)）
     //   ・環境変数 UNO_NO_SPLASH_SOUND=1
     //   ・保存された設定 startupSound=false（下の Get/Set。エンジン設定の「起動音」チェックボックス）
     static void SetSoundEnabled(bool on);
 
-    // 保存される設定 startupSound（既定 true）。%APPDATA%\DX12Engine\editor_state.json に持つ
+    // 保存される設定 startupSoundMode（既定 "off"。startupSound=true だけの古い設定も鳴らさない）。%APPDATA%\DX12Engine\editor_state.json に持つ
     // （プロジェクトに依らないエディタ全体の設定。既存の lastOpenedScene と同じファイルで、読んでマージして書く）。
     static bool GetStartupSoundSetting();
     static void SetStartupSoundSetting(bool on);
