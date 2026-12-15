@@ -113,6 +113,19 @@ void CSScatter(uint3 tid : SV_DispatchThreadID)
             }
             float3 radiance = Lt.color * att;
 
+            if (Lt.type > 1.5)
+            {
+                // W3-C4: 面光源（type 2 以上。cosInner は半幅 / 半径で、角度ではない）は中心の点光源 + 形状係数のクランプで近似する
+                //   （RT / DDGI と同じ。影・コーン無し）。放射照度 = L * min(π, 面積 * cosθ / d²)（froxel の大きさで d² の下限 0.25）。
+                const float aCos  = saturate(dot(Lt.direction, -Ldir));
+                const float aArea = (Lt.type < 2.5) ? 4.0 * Lt.cosInner * abs(Lt.cookieTanOuter)
+                                  : ((Lt.type < 3.5) ? 3.14159265 * Lt.cosInner * Lt.cosInner : 4.0 * Lt.cosInner * Lt._pad);
+                const float aTw   = saturate((1.0 - dist / Lt.range) * 4.0);
+                const float aWin  = aTw * aTw * (3.0 - 2.0 * aTw);
+                inscatter += Lt.color * (min(3.14159265, aArea * ((Lt.type > 3.5) ? 1.0 : aCos) / max(dist * dist, 0.25)) * aWin)
+                           * FogV2Phase(dot(-V, Ldir));
+                continue;
+            }
             if (Lt.type > 0.5)
             {
                 float cd   = dot(Lt.direction, -Ldir);
@@ -249,6 +262,18 @@ void CSScatter(uint3 tid : SV_DispatchThreadID)
             }
             float3 radiance = Lt.color * att;
 
+            if (Lt.type > 1.5)
+            {
+                // W3-C4: 面光源（type 2 以上）。V2 のフォグの分岐と同じ近似（点光源 + 形状係数のクランプ。影・コーン無し）。
+                const float aCos  = saturate(dot(Lt.direction, -Ldir));
+                const float aArea = (Lt.type < 2.5) ? 4.0 * Lt.cosInner * abs(Lt.cookieTanOuter)
+                                  : ((Lt.type < 3.5) ? 3.14159265 * Lt.cosInner * Lt.cosInner : 4.0 * Lt.cosInner * Lt._pad);
+                const float aTw   = saturate((1.0 - dist / Lt.range) * 4.0);
+                const float aWin  = aTw * aTw * (3.0 - 2.0 * aTw);
+                inscatter += Lt.color * (min(3.14159265, aArea * ((Lt.type > 3.5) ? 1.0 : aCos) / max(dist * dist, 0.25)) * aWin)
+                           * HenyeyGreenstein(dot(-V, Ldir), gAnisotropy);
+                continue;
+            }
             if (Lt.type > 0.5)   // spot
             {
                 float cd   = dot(Lt.direction, -Ldir);

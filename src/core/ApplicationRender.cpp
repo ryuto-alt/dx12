@@ -18,6 +18,8 @@
 #include "ecs/components/GridPlane.h"
 #include "ecs/components/InstanceGroupComp.h"
 #include "ecs/components/Lights.h"
+#include "ecs/components/AreaLight.h"       // W3-C4
+#include "renderer/AreaLightPacking.h"      // W3-C4（面光源 → LightGPU の唯一の口）
 #include "ecs/components/LuaScript.h"
 #include "ecs/components/MeshRenderer.h"
 #include "ecs/components/NameTag.h"
@@ -3482,6 +3484,9 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
                 else if (req.modelPath == "__directional_light__") name = "DirectionalLight";
                 else if (req.modelPath == "__point_light__")      name = "PointLight";
                 else if (req.modelPath == "__spot_light__")       name = "SpotLight";
+                else if (req.modelPath == "__area_light_rect__")  name = "AreaLight";
+                else if (req.modelPath == "__area_light_disk__")  name = "AreaLightDisk";
+                else if (req.modelPath == "__area_light_tube__")  name = "AreaLightTube";
                 else if (req.modelPath == "__particle_emitter__") name = "ParticleEmitter";
                 else if (req.modelPath == "__trigger__")          name = "Trigger";
                 else if (req.modelPath == "__decal__")            name = "Decal";
@@ -3563,6 +3568,20 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
                 reg.emplace<NameTag>(e, NameTag{name});
                 reg.emplace<Transform>(e, Transform{req.position, {-60.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}});
                 reg.emplace<SpotLight>(e, SpotLight{});
+                spawnedEntity = e;
+            }
+            else if (req.modelPath == "__area_light_rect__" || req.modelPath == "__area_light_disk__" || req.modelPath == "__area_light_tube__")
+            {
+                // W3-C4: 面光源。向きは放射の法線 = +Z。X 軸まわり +90°で真下（天井灯）を向く。
+                auto& reg = m_scene->GetRegistry();
+                auto e = reg.create();
+                reg.emplace<NameTag>(e, NameTag{name});
+                reg.emplace<Transform>(e, Transform{req.position, {90.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}});
+                dx12e::AreaLight al;
+                if (req.modelPath == "__area_light_disk__") { al.shape = dx12e::AreaLightShape::Disk; al.width = 1.0f; }
+                else if (req.modelPath == "__area_light_tube__") { al.shape = dx12e::AreaLightShape::Tube; al.width = 2.0f; al.height = 0.1f; }
+                else { al.width = 2.0f; al.height = 1.0f; }
+                reg.emplace<dx12e::AreaLight>(e, al);
                 spawnedEntity = e;
             }
             else if (req.modelPath == "__gimmick_spike__" || req.modelPath == "__gimmick_slide__" ||
@@ -8575,6 +8594,48 @@ void Application::CollectLightsAndDecals(FrameConstants& fc)
         }
     }
 
+    // W3-C4 / LS-06: 面光源（AreaLight）。V2 の PSO が全部載っているシーンは type 2/3/4（LTC。上限 maxLtcLights 灯、超えた灯は代表点）、
+    // それ以外（V1 のシーン、mode=1、表が読めない）は中心のスポットへ縮退して送る（V1 の .cso は type 2 以上を知らない）。
+    // AreaLight が 1 つも無いシーンは何も足さない（ライト列も統計も従来のまま）。
+    Sub<LightingState>().areaLightsTotal = Sub<LightingState>().areaLightsLtc = 0;
+    Sub<LightingState>().areaLightsRepPoint = Sub<LightingState>().areaLightsV1Fallback = 0;
+    {
+        auto& reg = m_scene->GetRegistry();
+        auto alView = reg.view<const dx12e::AreaLight, const Transform>();
+        const auto& shd = m_scene->GetShadingSettings();
+        const bool v2Area = AppAccess::AreaLightsV2Ready(*this);
+        const bool tableOk = Sub<LightingState>().ltcTables && Sub<LightingState>().ltcTables->IsReady()
+                          && Sub<LightingState>().ltcTableWritten;   // 表は SyncLightCookies が先に作る（無ければ代表点）
+        const u32  maxLtc  = shd.maxLtcLights ? shd.maxLtcLights : 16u;
+        const bool wantLtc = v2Area && shd.areaLightsMode == 0 && tableOk;
+        for (auto [e, al, tf] : alView.each())
+        {
+            if (eflags::IsDisabled(reg, e)) continue;
+            const f32 k = al.Intensity();
+            if (!lightbudget::IsLightEffective(al.color.x, al.color.y, al.color.z, k, 1.0f)) continue;
+            if (Sub<LightingState>().clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) { ++m_lightsDroppedPoint; continue; }
+            const XMMATRIX world = (tf.parent != entt::null) ? ComputeWorldMatrix(reg, e) : tf.GetWorldMatrix();
+            XMFLOAT3 p, xa, ya, za;
+            XMStoreFloat3(&p, world.r[3]); XMStoreFloat3(&xa, world.r[0]);
+            XMStoreFloat3(&ya, world.r[1]); XMStoreFloat3(&za, world.r[2]);
+            const arealight::Basis basis = arealight::MakeBasis(p, xa, ya, za);
+            ++Sub<LightingState>().areaLightsTotal;
+            ClusterLightGPU g{};
+            if (wantLtc && Sub<LightingState>().areaLightsLtc < maxLtc)
+            {
+                g = arealight::PackAreaLight(al, basis);
+                ++Sub<LightingState>().areaLightsLtc;
+            }
+            else
+            {
+                g = arealight::PackAreaLightAsSpotV1(al, basis);
+                if (v2Area) ++Sub<LightingState>().areaLightsRepPoint; else ++Sub<LightingState>().areaLightsV1Fallback;
+            }
+            Sub<LightingState>().clusterLights.push_back(g);
+            fc.numPointLights++;
+        }
+    }
+
     // パーティクルライト: light=true の明るい粒子上位を空き枠へ注ぐ
     // （炎や魔法が実際に周囲を照らす。シーン配置のライトが優先）
     if (m_particleSystem && Sub<LightingState>().clusterLights.size() < ClusteredLightCulling::kMaxSceneLights)
@@ -8662,6 +8723,33 @@ void Application::SyncLightCookies()
     if (!Sub<LightingState>().lightCookies || !m_scene || !Sub<LightingState>().clusteredLighting || !Sub<LightingState>().clusteredLighting->IsReady()
         || !m_graphicsDevice || !m_frameResources || !m_commandQueue || !m_srvHeap)
         return;
+    // W3-C4 / LS-06: 面光源の LTC の表（t35）。V2 の PSO が載っているシーンに AreaLight が現れた最初のフレームに 1 回だけ作る
+    //   （WaitIdle して専用 cmdList で作る。クッキーと同じ作法）。AreaLight の無いシーンは作らない・何も足さない。
+    {
+        auto& ls = Sub<LightingState>();
+        if (!ls.ltcTableWritten && !(ls.ltcTables && ls.ltcTables->Failed())
+            && AppAccess::AreaLightsV2Ready(*this) && !m_scene->GetRegistry().view<const dx12e::AreaLight>().empty())
+        {
+            if (!ls.ltcTables) ls.ltcTables = std::make_unique<LtcTables>();
+            m_commandQueue->WaitIdle();
+            auto* cmd = m_frameResources->BeginFrame(*m_commandQueue);
+            const bool ok = ls.ltcTables->Build(*m_graphicsDevice, cmd);
+            ThrowIfFailed(cmd->Close());
+            m_commandQueue->ExecuteCommandList(cmd);
+            m_commandQueue->WaitIdle();
+            m_frameResources->EndFrame(*m_commandQueue);
+            if (ok)
+            {
+                for (u32 f = 0; f < ClusteredLightCulling::kFrameCount; ++f)
+                {
+                    const u32 block = ls.clusteredLighting->GetSrvTableIndex(f);
+                    if (block == DescriptorHeap::kInvalidIndex) continue;
+                    ls.ltcTables->WriteSrv(*m_graphicsDevice, m_srvHeap->GetCpuHandle(block + ClusterTableOffsetOf(35)));
+                }
+                ls.ltcTableWritten = true;
+            }
+        }
+    }
     {
         auto& reg = m_scene->GetRegistry();
         Sub<LightingState>().lightCookies->BeginRequests();

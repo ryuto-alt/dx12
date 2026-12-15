@@ -19,7 +19,9 @@
     B(brdfV2)                                  \
     B(eonDiffuse)                              \
     B(sphereRepPoint)                          \
-    B(sunDisk)
+    B(sunDisk)                                 \
+    I(areaLightsMode)                          \
+    I(maxLtcLights)
 #define UNO_SV2_SHADING(B, F, I, V, S) UNO_SV2_SHADING_LANE_C(B, F, I, V, S)
 
 // ---- shadowPcss（CSM の静的キャッシュ C5 / 受光面バイアス）----

@@ -14,6 +14,7 @@
 #include "renderer/DecalSystem.h"             // 同上（DecalGPU）
 #include "renderer/IblSetCache.h"             // IblSetCache（値）/ kMaxSets
 #include "renderer/LightCookieSystem.h"       // unique_ptr のデストラクタに完全型が要る
+#include "renderer/LtcTables.h"               // 同上（W3-C4）
 
 #include <DirectXMath.h>
 
@@ -45,6 +46,14 @@ struct LightingState
 
     // ---- スポットのクッキー / IES（slot11 テーブルの t31 / t32）----
     std::unique_ptr<LightCookieSystem> lightCookies;
+
+    // ---- 面光源（W3-C4 / LS-06）: LTC の表（t35。V2 のシーンに面光源が現れた最初のフレームに作る）と、集計（lint / MCP 用）----
+    std::unique_ptr<LtcTables> ltcTables;
+    bool ltcTableWritten = false;        // 全フレームの t35 へ SRV を書いた
+    u32  areaLightsTotal = 0;            // 今フレーム収集した面光源の数（無効を除く）
+    u32  areaLightsLtc = 0;              // うち LTC（type 2/3/4）で送った数
+    u32  areaLightsRepPoint = 0;         // うち代表点（中心のスポット）へ縮退した数（V2 だが上限超過 / mode=1 / 表なし）
+    u32  areaLightsV1Fallback = 0;       // うち V1 のシーンで縮退した数（scene_lint の AREA_LIGHT_V1_FALLBACK）
 
     // ---- IBL セットの LRU（最大 3 セット。シーン切替で同じ環境へ戻るとき焼き直さない）----
     //   アクティブなセットの環境キューブは Application の m_envCubeTex / m_envCubeSrvIndex。

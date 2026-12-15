@@ -41,7 +41,13 @@ struct ShadingSettings
     bool sphereRepPoint = true;   // bit3 球光の representative point（C9）
     bool sunDisk        = true;   // bit4 太陽の円盤（C9）
 
-    u8 _pad[3] = {};
+    // ▼ areaLights（W3-C4 / LS-06。重ヘッダなのでこの 1 回だけ。_pad[3] の中身を名前付きにしただけ＝構造体の大きさとバイト列は 0 のとき不変
+    //   ＝既存シーンの設定の指紋は 1 ビットも変わらない。そのため「0 = 既定」になる向きで持つ）。
+    //   areaLightsMode: 0 = LTC（既定。V2 のシーンの面光源を LTC で解析的に評価）/ 1 = 代表点（点光源として評価。Low 品質の縮退）。
+    //   maxLtcLights  : LTC で評価する面光源の灯数の上限（超えた灯は代表点）。0 = 既定 16。保存・読み込みは SceneSettingsV2Fields.h。
+    u8 areaLightsMode = 0;
+    u8 maxLtcLights   = 0;
+    u8 _pad[1] = {};
 
     f32 microShadowK = 1.0f;   // 0 .. 2（0 = 効果なし相当、1 = 標準）
     f32 horizonK     = 1.0f;   // 0 .. 2（同上）

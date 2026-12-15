@@ -9,6 +9,7 @@ UNO_COMPONENT_SERIALIZER(RegisterVfxComponentSerializer)   // W1-BD4: UnoFX（"v
 // ==== lane-C begin ====
 UNO_COMPONENT_SERIALIZER(RegisterSphereSubdivSerializer)   // W1-C13: 球の分割数（"sphereSubdiv"）
 UNO_COMPONENT_SERIALIZER(RegisterSunDiskSerializer)        // W2-C9: 太陽の円盤（"sunDisk"）
+UNO_COMPONENT_SERIALIZER(RegisterAreaLightSerializer)      // W3-C4: 面光源（"areaLight"）
 // ==== lane-C end ====
 // ==== lane-D begin ====
 // ==== lane-D end ====

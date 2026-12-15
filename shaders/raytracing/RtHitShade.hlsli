@@ -192,7 +192,17 @@ float3 DdgiShadeLight(ClusterLight L, float3 posWS, float3 nWS)
     }
     float3 radiance = L.color * att;                   // ★color は intensity 乗算済み
 
-    if (L.type > 0.5)   // spot
+    if (L.type > 1.5)
+    {
+        // W3-C4: 面光源（type 2 以上。cosInner は半幅 / 半径）は中心の点光源 + 形状係数のクランプ min(π, 面積 cosθ / d²)で近似する（LTC は入れない）。
+        const float aCos  = saturate(dot(L.direction, -Ldir));
+        const float aArea = (L.type < 2.5) ? 4.0 * L.cosInner * abs(L.cookieTanOuter)
+                          : ((L.type < 3.5) ? 3.14159265 * L.cosInner * L.cosInner : 4.0 * L.cosInner * L._pad);
+        const float aTw   = saturate((1.0 - dist / L.range) * 4.0);
+        const float aWin  = aTw * aTw * (3.0 - 2.0 * aTw);
+        radiance = L.color * (min(3.14159265, aArea * ((L.type > 3.5) ? 1.0 : aCos) / max(dist * dist, 0.01)) * aWin);
+    }
+    else if (L.type > 0.5)   // spot
     {
         float cd   = dot(L.direction, -Ldir);
         float cone = saturate((cd - L.cosOuter) / max(L.cosInner - L.cosOuter, 0.001));

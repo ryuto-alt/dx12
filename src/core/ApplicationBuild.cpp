@@ -428,7 +428,7 @@ bool Pipeline::PackAssets(const fs::path& pakPath)
         {
             std::unordered_set<std::string> have;
             for (const Item& it : items) have.insert(it.rel);
-            for (const char* sub : { "engine/noise", "engine/light", "engine/vfx2", "engine/vfx_core" })
+            for (const char* sub : { "engine/noise", "engine/light", "engine/ltc", "engine/vfx2", "engine/vfx_core" })
             {
                 const fs::path dir = in.engineAssetsDir / sub;
                 size_t added = 0;
