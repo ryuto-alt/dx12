@@ -5,6 +5,7 @@
 // ==== lane-B begin ====
 UNO_LUA_BIND(BindPost)   // post.* / ssao.*（bind/Post.cpp）
 UNO_LUA_BIND(BindTaaV2)  // taa.v2.*（bind/TaaV2.cpp。W2-BD-B2）
+UNO_LUA_BIND(BindPhysicalCamera)   // physicalCamera.*（bind/PhysicalCamera.cpp。W3-B6）
 // ==== lane-B end ====
 // ==== lane-C begin ====
 // ==== lane-C end ====

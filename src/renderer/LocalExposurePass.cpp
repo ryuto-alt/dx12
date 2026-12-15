@@ -42,7 +42,7 @@ inline u32 DivUp(u32 a, u32 b) { return (a + b - 1u) / b; }
 void ResolveExposure(const PostProcessSettings& s, bool haveExposureBuf, float& scalar, bool& useBuf)
 {
     const float legacyGain = (s.enabled && s.exposureOn) ? s.exposure : 1.0f;
-    if (s.exposureMode == 1)
+    if (s.exposureMode == 1 || s.exposureMode == 3)   // 3（カメラ）は通常 ApplyPhysicalCamera が 1 へ書き換えて届く。カメラが無いときは手動と同じ（PostProcess と同じ縮退）
     {
         scalar = legacyGain * photo::ManualExposureScale(s.ev100, s.evComp);
         useBuf = false;

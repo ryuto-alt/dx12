@@ -23,6 +23,8 @@
 #include "core/SplashSequencer.h"
 #include "core/vfs/Vfs.h"
 #include "ecs/components/VfxComponent.h"
+#include "ecs/components/PhysicalCamera.h"   // W3-B6
+#include "renderer/PhysicalCameraMath.h"      // W3-B6
 #include "editor/UndoSystem.h"
 #include "renderer/QualityPreset.h"
 #include "renderer/ReactiveMaskFeature.h"
@@ -660,6 +662,56 @@ void AppAccess::BsRegisterMcp(Application& app)
             splash::SetSplashStyle(s);
             resp["ok"] = true;
             resp["result"] = { {"style", splash::material::StyleName(s)}, {"appliesFrom", "next launch"} };
+        });
+
+    // ---- W3-B6: 物理カメラ（PhysicalCameraComponent）の読み書き ----
+    auto pcToJson = [](const PhysicalCameraComponent& c) {
+        nlohmann::json j = { {"enabled", c.enabled}, {"blades", c.blades}, {"bladeCurvature", c.bladeCurvature}, {"bladeRotationDeg", c.bladeRotationDeg},
+                             {"anamorphic", c.anamorphic}, {"driveExposure", c.driveExposure}, {"driveDof", c.driveDof}, {"driveMotionBlur", c.driveMotionBlur},
+                             {"focusEntityGuid", std::to_string(c.focusEntityGuid)} };
+        for (std::size_t i = 0; i < kPhysicalCameraPropCount; ++i)
+            j[kPhysicalCameraProps[i].name] = *reinterpret_cast<const float*>(reinterpret_cast<const char*>(&c) + kPhysicalCameraProps[i].offset);
+        j["ev100"] = pcam::Ev100(c.fStop, c.shutterS, c.iso);
+        j["vfovDeg"] = pcam::VFovRad(c.sensorH, c.focalMm) * 180.0 / pcam::kPi;
+        return j;
+    };
+    app.McpDefine("get_physical_camera", "entity:any,name:string",
+        [&app, pcToJson](const nlohmann::json& params, nlohmann::json& resp, const std::string&, McpDeferred&, bool&, bool)
+        {
+            const entt::entity e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
+            const auto* c = reg.try_get<PhysicalCameraComponent>(e);
+            if (!c) throw McpError(McpErr::NotFound, "そのエンティティに PhysicalCameraComponent が無い", "dx12_set_physical_camera で付ける（enabled:true）");
+            resp["ok"] = true;
+            resp["result"] = pcToJson(*c);
+        });
+    app.McpDefine("set_physical_camera",
+        "entity:any,name:string,enabled:bool,sensorW:number,sensorH:number,focalMm:number,fStop:number,shutterS:number,iso:number,focusDist:number,"
+        "blades:number,bladeCurvature:number,bladeRotationDeg:number,anamorphic:number,driveExposure:bool,driveDof:bool,driveMotionBlur:bool",
+        [&app, pcToJson](const nlohmann::json& params, nlohmann::json& resp, const std::string&, McpDeferred&, bool&, bool)
+        {
+            const entt::entity e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
+            PhysicalCameraComponent* c = reg.try_get<PhysicalCameraComponent>(e);
+            if (!c) c = &reg.emplace<PhysicalCameraComponent>(e);
+            for (std::size_t i = 0; i < kPhysicalCameraPropCount; ++i)
+            {
+                const auto& pr = kPhysicalCameraProps[i];
+                if (!params.contains(pr.name)) continue;
+                if (!params[pr.name].is_number())
+                    throw McpError(McpErr::InvalidParam, std::string(pr.name) + " は数値", "例: fStop:2.8");
+                const float v = params[pr.name].get<float>();
+                if (!(v >= pr.lo && v <= pr.hi))
+                    throw McpError(McpErr::InvalidParam, std::string(pr.name) + " の範囲外", "範囲 " + std::to_string(pr.lo) + " 〜 " + std::to_string(pr.hi));
+                *reinterpret_cast<float*>(reinterpret_cast<char*>(c) + pr.offset) = v;
+            }
+            auto setB = [&](const char* k, bool& dst) { if (params.contains(k) && params[k].is_boolean()) dst = params[k].get<bool>(); };
+            setB("enabled", c->enabled); setB("driveExposure", c->driveExposure); setB("driveDof", c->driveDof); setB("driveMotionBlur", c->driveMotionBlur);
+            auto setF = [&](const char* k, float& dst) { if (params.contains(k) && params[k].is_number()) dst = params[k].get<float>(); };
+            setF("bladeCurvature", c->bladeCurvature); setF("bladeRotationDeg", c->bladeRotationDeg); setF("anamorphic", c->anamorphic);
+            if (params.contains("blades") && params["blades"].is_number()) c->blades = std::clamp(params["blades"].get<int>(), 3, 16);
+            resp["ok"] = true;
+            resp["result"] = pcToJson(*c);
         });
 }
 

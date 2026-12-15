@@ -8,6 +8,8 @@
 #include "ecs/components/PhysicalCamera.h"
 #include "ecs/components/Transform.h"
 #include "renderer/Mesh.h"   // Scene のデストラクタが Mesh の完全型を要る
+#include "renderer/PhysicalCameraApply.h"
+#include "renderer/PhysicalCameraMath.h"
 #include "renderer/PostProcessSettings.h"
 #include "scene/ComponentSerializerRegistry.h"
 #include "scene/PostV2Fields.h"
@@ -17,6 +19,7 @@
 #include <entt/entt.hpp>
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -100,7 +103,8 @@ int main()
             const auto* c = dst.GetRegistry().try_get<PhysicalCameraComponent>(e2);
             CHECK(c != nullptr);
             if (c) CHECK(c->enabled == false && c->sensorW == 36.0f && c->fStop == 4.0f && c->focusEntityGuid == 0);
-            CHECK(SceneSerializer::SerializeEntity(dst, e2, "") == s1);
+            // エンティティ全体（GUID などは割り直されうる）ではなく、このコンポーネントの JSON が一致すること
+            CHECK(json::parse(SceneSerializer::SerializeEntity(dst, e2, ""))["physicalCamera"] == ej["physicalCamera"]);
         }
     }
 
@@ -125,7 +129,7 @@ int main()
                   d->bladeCurvature == c.bladeCurvature && d->bladeRotationDeg == c.bladeRotationDeg && d->anamorphic == c.anamorphic &&
                   d->focusDist == c.focusDist && d->focusEntityGuid == c.focusEntityGuid && !d->driveExposure && !d->driveDof &&
                   !d->driveMotionBlur);
-            CHECK(SceneSerializer::SerializeEntity(dst, e2, "") == s1);
+            CHECK(json::parse(SceneSerializer::SerializeEntity(dst, e2, ""))["physicalCamera"] == json::parse(s1)["physicalCamera"]);
         }
     }
 
@@ -155,6 +159,57 @@ int main()
         PostProcessSettings q;
         UNO_POST_V2_LOAD(DX12E_POST_FIELDS_V2, q, j)
         CHECK(q.cgV2On && q.wbTempK == 3200.0f && q.ccShadowsGain.z == 0.9f && q.dofSensorHeightMm == 24.89f && q.agxLook == 1);
+    }
+
+    // ── B6: 式 ──
+    {
+        CHECK(std::fabs(pcam::Ev100(16.0, 1.0 / 100.0, 100.0) - 14.644) < 1e-3);
+        CHECK(std::fabs(pcam::Ev100(1.0, 1.0, 100.0)) < 1e-12);
+        CHECK(std::fabs(pcam::Ev100(1.0, 1.0, 200.0) + 1.0) < 1e-12);   // ISO が 2 倍 = 1 段暗い基準
+        CHECK(std::fabs(pcam::VFovRad(24.0, 50.0) * 180.0 / pcam::kPi - 26.99) < 0.01);
+        CHECK(std::fabs(pcam::FocalMmFromVFov(24.0, pcam::VFovRad(24.0, 35.0)) - 35.0) < 1e-9);
+        CHECK(std::fabs(pcam::MotionBlurStrength(1.0 / 120.0, 60.0) - 0.5) < 1e-12);
+        CHECK(std::fabs(pcam::ShutterAngleDeg(1.0 / 48.0, 24.0) - 180.0) < 1e-9);
+        // CoC: 合焦で 0、手前 / 奥で正。F 値が 2 倍なら半分
+        CHECK(pcam::CocMeters(8.0, 8.0, 0.05, 2.8) == 0.0);
+        const double c1 = pcam::CocMeters(4.0, 8.0, 0.05, 2.8), c2 = pcam::CocMeters(4.0, 8.0, 0.05, 5.6);
+        CHECK(c1 > 0.0 && std::fabs(c1 / c2 - 2.0) < 1e-9);
+    }
+
+    // ── B6: ApplyPhysicalCamera ──
+    {
+        entt::registry reg;
+        const entt::entity cam = reg.create();
+        const DirectX::XMFLOAT3 vp{ 0, 0, 0 };
+        PostProcessSettings base;
+        base.exposureMode = 3;
+        base.dofOn = false;
+        base.motionBlurOn = false;
+
+        // コンポーネント無し / 無効 = 何もしない
+        { PostProcessSettings p = base; ApplyPhysicalCamera(p, reg, cam, vp, 60.0f); CHECK(std::memcmp(&p, &base, sizeof(p)) == 0 || p.exposureMode == 3); CHECK(p.exposureMode == 3); }
+        auto& pc = reg.emplace<PhysicalCameraComponent>(cam);
+        { PostProcessSettings p = base; ApplyPhysicalCamera(p, reg, cam, vp, 60.0f); CHECK(p.exposureMode == 3); CHECK(p.dofAperture == base.dofAperture); }
+
+        // 有効: モード 3 -> 1、EV100 は式どおり。DoF / MB の ON/OFF は触らない
+        pc.enabled = true; pc.fStop = 16.0f; pc.shutterS = 1.0f / 100.0f; pc.iso = 100.0f; pc.focalMm = 85.0f; pc.sensorH = 18.66f; pc.focusDist = 3.0f;
+        { PostProcessSettings p = base; ApplyPhysicalCamera(p, reg, cam, vp, 60.0f);
+          CHECK(p.exposureMode == 1);
+          CHECK(std::fabs(p.ev100 - 14.644f) < 1e-3f);
+          CHECK(p.dofAperture == 16.0f && p.dofFocalLength == 85.0f && p.dofSensorHeightMm == 18.66f && p.dofFocusDist == 3.0f);
+          CHECK(std::fabs(p.mbStrength - 0.6f) < 1e-5f);
+          CHECK(!p.dofOn && !p.motionBlurOn); }
+
+        // EV100 = 15 ちょうどなら、モード 3 とモード 1（ev100=15）の結果の設定が同じ
+        pc.fStop = 1.0f; pc.shutterS = 1.0f / 32768.0f; pc.iso = 100.0f;   // log2(1 * 32768) = 15
+        { PostProcessSettings p = base; ApplyPhysicalCamera(p, reg, cam, vp, 60.0f);
+          CHECK(p.exposureMode == 1 && p.ev100 == 15.0f); }
+
+        // 露出モードが 3 でなければ露出は触らない
+        { PostProcessSettings p = base; p.exposureMode = 1; p.ev100 = 12.0f; ApplyPhysicalCamera(p, reg, cam, vp, 60.0f); CHECK(p.exposureMode == 1 && p.ev100 == 12.0f); }
+        // drive フラグ OFF
+        pc.driveExposure = false; pc.driveDof = false; pc.driveMotionBlur = false;
+        { PostProcessSettings p = base; ApplyPhysicalCamera(p, reg, cam, vp, 60.0f); CHECK(p.exposureMode == 3 && p.dofAperture == base.dofAperture && p.mbStrength == base.mbStrength); }
     }
 
     std::printf("PhysicalCameraTests: %d checks, %d failures\n", g_checks, g_failures);

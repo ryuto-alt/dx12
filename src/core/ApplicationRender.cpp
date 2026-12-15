@@ -7,6 +7,7 @@
 #include "core/sub/PlayState.h"
 #include "core/sub/LightingState.h"
 #include "renderer/DdgiVolume.h"
+#include "renderer/PhysicalCameraApply.h"   // W3-B6: 物理カメラの反映
 #include "terrain/SculptMesh.h"
 #include "ecs/components/CameraComponent.h"
 #include "ecs/components/CameraRenderTarget.h"
@@ -7779,6 +7780,9 @@ void Application::RenderPostChain(const PostChainInputs& in, ID3D12Resource*& ou
         // シーケンサーのポスト / DoF（描画時のコピーへの上書き = シーンの設定は書き換えない）。
         // エディタの自由カメラのビューには DoF を掛けない（フォーカス距離はカットのカメラ基準のため）。
         if (m_sequencer) m_sequencer->ApplyPostOverrides(ppApplied, /*cameraView=*/isGameView);
+        // W3-B6: 物理カメラ（アクティブカメラの PhysicalCameraComponent。描画用の写しにだけ書く。エディタの自由カメラのビューには掛けない）
+        if (isGameView)
+            ApplyPhysicalCamera(ppApplied, m_scene->GetRegistry(), FindActiveCameraEntity(), DirectX::XMFLOAT3{}, m_gameClock.GetFPS());
 
         // ---- TAA と FXAA の排他 ----
         // TAA 解決済みの絵に FXAA を掛けると輪郭が二重にぼける。TAA が走るなら FXAA は落とす。

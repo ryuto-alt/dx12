@@ -51,6 +51,7 @@ X("Material", 420, InspAlways, DrawMaterial)
 X("LuaScript", 900, InspLuaScriptApplies, DrawLuaScript)
 // ==== lane-A end ====
 // ==== lane-B begin ====
+X("PhysicalCamera", 1000, InspPhysicalCameraApplies, DrawPhysicalCamera)   // W3-B6 / PI-04: 物理カメラ
 // ==== lane-B end ====
 // ==== lane-C begin ====
 X("SunDisk", 1100, InspSunDiskApplies, DrawSunDisk)   // W2-C9 / RQ-C5: 太陽の円盤
