@@ -276,7 +276,7 @@ Core を変えると約 140 本のリンクが必ず走る(ステップ数の大
 | ケース | 秒 | ステップ(N) | コンパイル(.obj) | メモ |
 |---|---|---|---|---|
 | Application.h に 1 行 | 347.4 | 218 | **76** | 段 7 後(301.4 秒 / 218 / 76)と同じ。Application.h を include する TU の数は変わらない |
-| `core/sub/LightingState.h` に 1 行 | 93.4 | 146 | **8** | ApplicationRender / Scene / Application / Pipeline / ReflectionProbe / Vg / mcp の LaneC と SubsystemSet.cpp。ApplicationRender は 9,000 行台の大きな TU なので秒の割に重い |
+| `core/sub/LightingState.h` に 1 行 | 93.4 | 146 | **8** | LightingState.h を include する 7 TU(Application / Pipeline / ReflectionProbe / Render / Scene / Vg / mcp の LaneC)と SubsystemSet.cpp(内訳は未分解) |
 
 - Application.h から外した include は 4 本(ClusteredLightCulling.h / DecalSystem.h / LightCookieSystem.h / IblSetCache.h)。Application.h は 7a3b31ba の 2629 行・include 67 本から **2285 行・58 本**(段 4b 後は 2310 行・62 本)。
 - Application.h に 1 行足したときの再コンパイルは 76 本のままで、R4 の狙い(足し口を Application.h の外に作る)どおり。Lighting の足し口は LightingState.h の 8 本。
