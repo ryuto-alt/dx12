@@ -9,6 +9,7 @@
 #include <wrl/client.h>
 #include <xaudio2.h>
 #include <x3daudio.h>
+#include "audio/AudioMutePolicy.h"
 #include "core/Types.h"
 #include "audio/AudioMath.h"
 #include "audio/AudioStream.h"
@@ -276,6 +277,9 @@ public:
     bool CreateBus(const std::string& name, const std::string& parent = {});
     bool HasBus(const std::string& name) const { return FindBus(name) >= 0; }
     void SetBusVolume(const std::string& name, f32 volume);     // 0..4（1 超は増幅）
+    // --background / --headless の無音固定（audio/AudioMutePolicy.h）。on にするとマスターを 0 にして、解除するまで上げられない。
+    void SetMasterLocked(bool on);
+    bool IsMasterLocked() const { return m_masterLock.Locked(); }
     f32  GetBusVolume(const std::string& name) const;          // 無いバスは 0
     void SetBusMute(const std::string& name, bool muted);
     bool IsBusMuted(const std::string& name) const;
@@ -402,6 +406,7 @@ private:
         f32  appliedFilter = -1.0f;
     };
     std::vector<Bus> m_buses;                   // [0] = master。親は必ず子より前に並ぶ
+    audiopolicy::MasterLock m_masterLock;       // --background / --headless ではマスターを 0 に固定する
     i32  FindBus(const std::string& name) const;
     i32  ResolveBusOrSfx(const std::string& name);    // 空/未知 → sfx（未知は 1 度だけ警告）
     bool CreateBusVoice(Bus& bus);

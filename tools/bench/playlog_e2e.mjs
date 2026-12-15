@@ -87,9 +87,14 @@ try {
   const raw = c.call.bind(c);   // result が object のメソッドは result を返す（playlog_*）
   c.call = async (m, p, t) => { const r = await raw(m, p, t); return r && typeof r.result === "object" && r.result !== null ? r.result : r; };
   await c.call("ping", {});
-  {  // 音を出さない
+  {  // 音: --background は起動時からマスター 0 に固定される（eval_lua で消す必要は無い）。Lua から上げようとしても上がらない
+    const st = await c.call("audio_state", {});
+    const master = (st.buses ?? []).find((b) => b.name === "master");
+    check(st.masterLocked === true && master && master.volume === 0, "--background は起動時からマスター音量 0 に固定されている");
     const { token } = await c.call("guard_token", { method: "eval_lua" });
-    await c.call("eval_lua", { code: "audio:setMasterVolume(0)", confirm_token: token });
+    await c.call("eval_lua", { code: "audio:setMasterVolume(1)", confirm_token: token });
+    const st2 = await c.call("audio_state", {});
+    check((st2.buses ?? []).find((b) => b.name === "master")?.volume === 0, "Lua の setMasterVolume(1) でも上がらない");
   }
   // この検査は Lua エラーを故意に出す。D4 のデバッガは既定でエラーで止まるので、止まらないようにする
   await c.call("lua_debug", { op: "break_on_error", enabled: false });

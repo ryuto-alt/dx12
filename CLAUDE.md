@@ -46,6 +46,9 @@ computer-use / PrintWindow でのキャプチャ）は**使わない**。過去�
 - 起動: `DX12Engine.exe --background --project <dir> --mcp-port N`（窓は手前に出ない。既定は画面外。仮想入力モードも含意）
 - 操作: `dx12_imgui_pointer` / `dx12_imgui_key`、狙う場所: `dx12_imgui_find`、画面: `dx12_imgui_screenshot`（ImGui 込み・背面でも撮れる）
 - 詳細: [`docs/MCP.md`](docs/MCP.md) §4-18。人の脱出口は Ctrl+Alt+Shift+F12（実キーボード）/ MCP が 5 秒切れると自動 OFF。
+- **音**: `--background` / `--headless` は**既定で無音**。オーディオ初期化の直後（最初のフレームより前）にマスターを 0 に固定する。
+  固定中は Lua の `audio:setMasterVolume` や Inspector のスライダーでも 0 より上げられず（ログへ警告を 1 回）、下げるのは通る。
+  音が要る検証だけ `--audio` を付ける（`src/audio/AudioMutePolicy.h`、テストは `AudioMutePolicyTests`）。別プロセスのミュート監視は要らない。
 
 ## データ駆動オーサリング（人間 & Claude Code 両対応）
 ゲームの中身は全部データ（シーン JSON + `.lua` コンポーネント）。同じものを人間はエディタで、

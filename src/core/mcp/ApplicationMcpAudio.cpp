@@ -55,6 +55,7 @@ void Application::RegisterMcpAudioMethods()
             AudioSystem& a = *m_audioSystem;
 
             json r;
+            r["masterLocked"] = a.IsMasterLocked();   // --background / --headless ではマスターを 0 に固定（--audio で解除）
             r["device"] = {
                 {"ready",      a.IsDeviceReady()},
                 {"status",     a.GetDeviceStatus()},

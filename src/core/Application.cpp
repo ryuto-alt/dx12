@@ -384,6 +384,12 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
     SplashScreen::SetStage(splash::Stage::Audio);
     m_audioSystem = std::make_unique<AudioSystem>();
     m_audioSystem->Initialize(PathResolver::AssetsDir());
+    // --background / --headless は最初のフレームより前にマスターを 0 に固定する（--audio で解除。audio/AudioMutePolicy.h）
+    if (audiopolicy::StartupMuted(m_bgOptions.Active(), m_headless, audiopolicy::ExplicitAudio()))
+    {
+        m_audioSystem->SetMasterLocked(true);
+        Logger::Info("audio: --background / --headless のためマスター音量を 0 に固定（音が要るときは --audio）");
+    }
     // W2-BD-B6: UI 効果音（editor バス）。ゲームモードでは作らない。--headless / --background はデバイスの枠を作らず判定の記録だけ。
     if (!gameMode)
         ui::sfx::Init(m_audioSystem.get(), m_headless || m_bgOptions.Active());

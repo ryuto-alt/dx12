@@ -61,7 +61,7 @@ const BP_LINE = 6;
 let failures = 0, checks = 0;
 const check = (cond, msg) => { checks++; if (!cond) { failures++; console.log(`FAIL ${msg}`); } else console.log(`ok   ${msg}`); };
 
-spawnSync("pwsh", ["-NoProfile", "-File", "C:\\Users\\ryuto\\tools\\mute-process\\Start-MuteWatcher.ps1"], { stdio: "ignore" });
+// 音: --background / --headless のエンジンは起動時からマスター 0 に固定されるので、別プロセスのミュート監視は要らない（--audio を付けない限り）。
 
 // --direct: engine_instance.ps1（pwsh）を使わず exe を直接起動する（ストア版 pwsh が使えない計画タスク / 遠隔 PC の対話セッション用）。
 //   exe の入っているフォルダを占有するので、終わったら必ず止める。ビルドの出力フォルダ直下の exe を使う。

@@ -1611,8 +1611,21 @@ void AudioSystem::SetBusVolume(const std::string& name, f32 volume)
     const i32 i = FindBus(name);
     if (i < 0) { Logger::Warn("setBusVolume: バス '{}' がありません", name); return; }
     auto& b = m_buses[static_cast<size_t>(i)];
+    if (i == 0)   // master。--background / --headless で固定中は上げさせない（下げる・0 は通る）
+    {
+        bool rejected = false;
+        volume = m_masterLock.Apply(volume, rejected);
+        if (rejected && m_masterLock.ShouldWarn())
+            Logger::Warn("audio: --background / --headless のためマスター音量は 0 に固定されています（音が要るときは --audio を付けて起動）");
+    }
     b.volume = std::clamp(volume, 0.0f, 4.0f);
     ApplyBus(b);
+}
+
+void AudioSystem::SetMasterLocked(bool on)
+{
+    if (on) { m_masterLock.Lock(); SetBusVolume("master", 0.0f); }
+    else    m_masterLock.Unlock();
 }
 
 f32 AudioSystem::GetBusVolume(const std::string& name) const

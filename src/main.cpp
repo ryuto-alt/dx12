@@ -40,6 +40,7 @@
 #include <set>
 #include <filesystem>
 #include <nlohmann/json.hpp>
+#include "audio/AudioMutePolicy.h"
 
 #ifndef DX12_GAME_RUNTIME
 namespace {
@@ -751,6 +752,8 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                         headlessAllowSave = true;
                     else if (wcscmp(argv[i], L"--virtual-input") == 0)
                         virtualInput = true;
+                    else if (wcscmp(argv[i], L"--audio") == 0)
+                        dx12e::audiopolicy::ExplicitAudio() = true;   // --background / --headless でも音を出す（既定は無音）
                     else if (wcscmp(argv[i], L"--demo-update") == 0 || wcscmp(argv[i], L"--demo-update=error") == 0)
                     {
                         demoUpdate = true;

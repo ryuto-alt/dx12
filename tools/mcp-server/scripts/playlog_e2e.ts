@@ -66,7 +66,8 @@ try {
   const R = (x: any) => x?.result ?? x;
   const ping = await mcp.call("dx12_ping", {});
   check(ping?.baseDir || ping?.pong, "エンジンに繋がる", ping);
-  await mcp.call("dx12_eval_lua", { code: "audio:setMasterVolume(0)" }).catch(() => { /* 承認が要る環境なら無視 */ });
+  // 音: --background はマスター 0 に固定済み（音を消す eval_lua は要らない）
+  { const st = R(await call("dx12_audio_state")); check(st?.masterLocked === true, "--background は起動時から無音（マスター固定）", st?.masterLocked); }
   // この検査は Lua エラーを故意に出す。D4 のデバッガは既定でエラーで止まるので、止まらないようにする
   await call("dx12_lua_debug", { op: "break_on_error", enabled: false });
 
