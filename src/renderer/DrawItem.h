@@ -65,7 +65,7 @@ struct DrawItem
     u64                 batchOrder;
     u64                 guid;
     // 仮想ジオメトリ（P3）: この物は VG 本体が可視性バッファへ描く（このフレーム VG のラスタが有効で、アセットが準備済み）。
-    //   ★主ビューの深度プリパス / フォワードだけが skip する（Application::m_vgSkipProxies が true の間）。影 / TLAS / ピッキング / 物理は
+    //   ★主ビューの深度プリパス / フォワードだけが skip する（Sub<VgState>().skipProxies（Application）が true の間）。影 / TLAS / ピッキング / 物理は
     //     このフラグを見ずプロキシをそのまま扱う。立てた物は batchKey = 0（自動インスタンシングに混ぜない＝バッチ単位の skip が要らない）。
     bool                vg;
     // マテリアルグラフ（G2b）: サブメッシュ 0 のグラフ材質が使う HLSL ハッシュ（GraphMaterialSystem::PeekShaderHash。

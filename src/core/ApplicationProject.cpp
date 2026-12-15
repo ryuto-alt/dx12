@@ -6,6 +6,7 @@
 #include "editor/UiWidgets.h"
 #include "editor/PropertyGrid.h"   // フェーズ 1b: ビルド設定窓を pg:: 2 カラムへ
 #include "core/ApplicationInternal.h"
+#include "core/sub/GpuInstState.h"
 #include "core/sub/McpJobState.h"
 #include "core/SplashScreen.h"   // 直接 include（ApplicationInternal.h 経由に頼らない。W05-01）
 #include "core/SplashHandoffTarget.h"   // 起動画面 → エディタの引き継ぎの目標（W2 BD-B5）
@@ -1163,8 +1164,8 @@ void Application::LoadProject(const ProjectInfo& info)
     m_instancingEnabled = PersistGet("render_instancing", 1.0) != 0.0;
     Logger::Info("自動インスタンシング: {}", m_instancingEnabled ? "ON" : "OFF");
     // GPU 駆動のインスタンス群（4-3）: このしきい値以上の不透明な群を GPU カリング + ExecuteIndirect で描く。0 = 無効（従来の DrawItem 展開）。
-    m_gpuInst.threshold = static_cast<u32>(std::max(0.0, PersistGet("instance_gpu_threshold", 1024.0)));
-    Logger::Info("GPU 駆動のインスタンス群: しきい値 {}（0 = 無効。settings.json instance_gpu_threshold）", m_gpuInst.threshold);
+    Sub<GpuInstState>().threshold = static_cast<u32>(std::max(0.0, PersistGet("instance_gpu_threshold", 1024.0)));
+    Logger::Info("GPU 駆動のインスタンス群: しきい値 {}（0 = 無効。settings.json instance_gpu_threshold）", Sub<GpuInstState>().threshold);
 
     // クラスタードライティング（Forward+）。0 で「先頭 64 灯を総当たり」フォールバックへ倒す。
     m_clusteredEnabled = PersistGet("render_clustered", 1.0) != 0.0;

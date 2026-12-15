@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/VgState.h"
 #include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
@@ -1168,7 +1169,7 @@ void Application::RegisterMcpEditorMethods()
             }
             rep["occlusion"]  = OcclusionReportJson();
             rep["upscaler"]   = UpscalerJson();   // 時間方向アップスケーラ（off/taa/dlss・内部/出力解像度）。gpuPassMs.upscale が DLSS の GPU 時間
-            if (m_vg) rep["virtualGeometry"] = VirtualGeometryStatsJson();   // 仮想ジオメトリ P2（有効化した後だけ出る）
+            if (Sub<VgState>().vg) rep["virtualGeometry"] = VirtualGeometryStatsJson();   // 仮想ジオメトリ P2（有効化した後だけ出る）
             if (m_foliage) rep["foliage"] = FoliageStatsJson();               // 植生 F1（FoliageLayer があるときだけ出る）
             rep["instanceGpu"] = GpuInstStatsJson();                         // GPU 駆動のインスタンス群（4-3。しきい値 / 今フレームの群数・カリング数・ExecuteIndirect 数）
             if (m_water) rep["water"] = WaterStatsJson();                    // 水面 W1（WaterBody があるときだけ出る）

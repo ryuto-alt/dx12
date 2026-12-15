@@ -1,5 +1,8 @@
 #pragma once
 // ===========================================================================
+// GpuInstState（R4 段 3。旧 core/ApplicationGpuInstance.h を core/sub/ へ移した）: 旧 Application::m_gpuInst。
+//   使う側はこのヘッダだけを include して `Sub<GpuInstState>()` を呼ぶ（対応表は docs/REFACTOR_MAP.md の R4 段 3）。
+//   ★GPU リソース（culler / groups / cmdSig）を持つ。Application::ShutdownGpuInst()（Shutdown の表 #9）が元の位置で解放する。
 // GPU 駆動のインスタンス群（設計 docs/SCENE_FORMAT_DESIGN.md §4.2 = 4-3）: Application 側の状態。実装は ApplicationInstanceGpu.cpp。
 // ---------------------------------------------------------------------------
 //   ・しきい値（settings.json "instance_gpu_threshold"。0 = 無効。既定 1024）以上のインスタンスを持つ不透明の群だけが GPU 経路に乗る。
@@ -8,6 +11,8 @@
 //   ・★無効（0）/ 条件を満たさない群 / 知覚・パストレーサーの要求フレームは従来の DrawItem 展開のまま（絵・挙動は不変）。
 // ===========================================================================
 #include <DirectXMath.h>
+#include <directx/d3d12.h>
+#include <wrl/client.h>
 
 #include <memory>
 #include <string>

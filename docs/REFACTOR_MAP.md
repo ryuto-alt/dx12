@@ -207,3 +207,24 @@ GPU リソース / ディスクリプタを持つ State を段 2 以降で移す
 - 移さなかったもの: `m_perceptionPass`(GPU)/ `kMcpTxIdleTimeoutSec` と `McpNowSec()`(定数と関数。値メンバではない)/ GUI 側の `m_gitCancel` ほか(GUI の Git 用。MCP とは別)。
 - Application.h から外した include: `core/mcp/McpMeta.h` / `core/mcp/McpUndoTrack.h`(ApplicationInternal.h へ移した)。`McpHandler` は `core/mcp/McpHandler.h`(軽い)を Application.h が引く。
 - 外せなかった include: `core/mcp/McpDeferred.h`(`m_benchReply` / 各種 pending リクエストが値で持つ。依存ゼロの軽いヘッダ)。
+
+## R4 段 3: VG / GpuInstance(VgState / GpuInstState)
+
+2 つの State に分けた(`SUBSYSTEM(Vg, VgState, ...)` / `SUBSYSTEM(GpuInst, GpuInstState, ...)`)。理由: 使う TU がほぼ別(VG = ApplicationVg / Render / Pipeline、GpuInst = ApplicationInstanceGpu / Render / mcp)で、1 つにまとめると片方の State.h を変えただけで他方の利用 TU も建て直る。
+使う TU は `#include "core/sub/VgState.h"` / `"core/sub/GpuInstState.h"` を書いて `Sub<VgState>()` / `Sub<GpuInstState>()` を呼ぶ。置換は計 234 件・9 ファイル(コメント・コードを含む。ALLOW_SCRIPT_EDIT の node スクリプト、置換 0 件の TU があれば何も書かずに止まる形)。
+
+| 旧(Application のメンバ) | 新 | 置換件数 |
+|---|---|---|
+| `m_vg`(unique_ptr<VirtualGeometrySystem>)/ `m_vgHiZ` / `m_vgHiZHistory` | `Sub<VgState>().vg` / `.hiZ` / `.hiZHistory` | 78 / 28 / 8 |
+| `m_vgUnavailable` / `m_vgPrevViewProj` / `m_vgPrevWorld` | `.unavailable` / `.prevViewProj` / `.prevWorld` | 3 / 2 / 4 |
+| `m_vgHiddenEntities` / `m_vgSkipProxies` / `m_vgShadowSkipProxies` / `m_vgAutoPresent` | `.hiddenEntities` / `.skipProxies` / `.shadowSkipProxies` / `.autoPresent` | 10 / 7 / 4 / 3 |
+| `m_vgShadowActiveThisFrame` / `m_vgShadowCasterCap` / `m_vgShadowCasters` / `m_vgShadowInst` | `.shadowActiveThisFrame` / `.shadowCasterCap` / `.shadowCasters` / `.shadowInst` | 3 / 3 / 8 / 14 |
+| `m_vgShadowSkip` / `m_vgShadowSlice` / `m_vgShadowVgViews` / `m_vgLodHeight` | `.shadowSkip` / `.shadowSlice` / `.shadowVgViews` / `.lodHeight` | 4 / 3 / 4 / 2 |
+| `m_gpuInst`(GpuInstState) | `Sub<GpuInstState>()`(`.frame` / `.threshold` ほか中身は同じ) | 46 |
+
+- `core/ApplicationGpuInstance.h` は `core/sub/GpuInstState.h` へ移動(git mv。中身は同じ + 説明)。
+- Application.h から外した include: `renderer/vg/VgGpuTypes.h` / `core/ApplicationGpuInstance.h`。前方宣言を足した: `struct GpuInstGroupRt;` `struct GpuInstFrameGroup;`(GpuInst* メンバ関数の宣言が使う)。
+- 移さなかったもの(迷うもの): `VgRasterIn` / `VgResolveIn`(メンバ関数の引数用の入れ子型。データメンバではない)/ `m_texMipBias` など同じ節に隣り合うが VG でないもの / Scene の `m_vg`(VirtualGeometrySettings。別クラス)/ ResourceManager の `m_vgRetiredModels`(別クラス)。
+- 破棄: 表 #9 の `ShutdownVirtualGeometry()`(vg->Shutdown + reset / hiZ Shutdown + reset / prevWorld clear)と `ShutdownGpuInst()`(frame / pick / groups / cmdSig / culler の解放)は**元の位置のまま**(中身は `Sub<>()` 経由に読み替えただけ)。
+  残りの CPU だけのメンバ(shadowInst ほか)と `GpuInstState::overlayItems` は `m_sub` の破棄(`m_gameClock` の直後)まで生きる。overlayItems は DrawItem の値(共有の GPU リソースを所有しない)で、元も Shutdown では空にしていなかった。
+- 後続レーンへ: VG に状態を足すなら `VgState.h`、GPU 駆動インスタンスなら `GpuInstState.h` へ(Application.h は変わらない)。

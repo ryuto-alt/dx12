@@ -62,6 +62,8 @@
 #include "editor/LightMath.h"   // 新規シーンの太陽の既定（W05-22）
 #include "editor/LauncherScreen.h"   // プロジェクトランチャー
 #include "core/ApplicationInternal.h"
+#include "core/sub/GpuInstState.h"
+#include "core/sub/VgState.h"
 #include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/mcp/McpScenePath.h"
@@ -646,7 +648,7 @@ void Application::BuildDrawList()
         }
         // 仮想ジオメトリ P3: VG 本体が描くエンティティはプロキシを主ビューの深度プリパス / フォワードから外す印を立てる。
         //   自動インスタンシングには混ぜない（バッチ単位で skip できないため）。影 / TLAS / ピッキングはこの印を見ない。
-        if (!m_vgHiddenEntities.empty() && m_vgHiddenEntities.count(static_cast<u32>(entt::to_integral(e))))
+        if (!Sub<VgState>().hiddenEntities.empty() && Sub<VgState>().hiddenEntities.count(static_cast<u32>(entt::to_integral(e))))
         {
             item.vg = true;
             item.batchKey = 0;
@@ -715,7 +717,7 @@ void Application::BuildDrawList()
         // GPU 駆動（4-3）: しきい値以上の不透明な群は DrawItem へ展開せず、描画パスが GPU でカリング → ExecuteIndirect する。
         // インスタンス 0 を普通に emitItem して（分類 = sortKey / alphaClass / スキン等 と TLAS ハッシュはここで確定する）、
         // 乗れるなら取り除く。乗れないなら 0 番はそのまま残して 1 番から展開を続ける（従来と完全に同じ並び）。
-        if (m_gpuInst.threshold > 0 && n >= m_gpuInst.threshold && GpuInstUsable())
+        if (Sub<GpuInstState>().threshold > 0 && n >= Sub<GpuInstState>().threshold && GpuInstUsable())
         {
             emitInstance(0);
             XMFLOAT4X4 prevGroupWorldF;
@@ -1003,7 +1005,7 @@ void Application::RecordPerfFrame()
             rep["clustered"]  = m_clusteredEnabled;
             rep["occlusion"]  = OcclusionReportJson();
             rep["upscaler"]   = UpscalerJson();   // 時間方向アップスケーラ（off/taa/dlss・内部/出力解像度）。gpuPassMs.upscale が DLSS の GPU 時間
-            if (m_vg) rep["virtualGeometry"] = VirtualGeometryStatsJson();   // 仮想ジオメトリ P2（有効化した後だけ出る）
+            if (Sub<VgState>().vg) rep["virtualGeometry"] = VirtualGeometryStatsJson();   // 仮想ジオメトリ P2（有効化した後だけ出る）
             if (m_foliage) rep["foliage"] = FoliageStatsJson();               // 植生 F1（FoliageLayer があるときだけ出る）
             if (m_water) rep["water"] = WaterStatsJson();                    // 水面 W1（WaterBody があるときだけ出る）
             rep["renderScale"]      = m_renderScale;      // #16。GPU 時間の A/B ではここも見ること
@@ -1584,9 +1586,9 @@ void Application::RenderSceneMeshes(ID3D12GraphicsCommandList* nativeCmdList, u3
     for (size_t i = firstItem; i < itemCount; )
     {
         const DrawItem& head = m_drawItems[i];
-        // 仮想ジオメトリ P3: VG 本体が描くエンティティのプロキシは主ビューのフォワードから外す（m_vgSkipProxies は主ビューの間だけ true）。
+        // 仮想ジオメトリ P3: VG 本体が描くエンティティのプロキシは主ビューのフォワードから外す（Sub<VgState>().skipProxies は主ビューの間だけ true）。
         //   vg の物は batchKey = 0 なので、この 1 行でバッチ区間の心配は要らない。
-        if (head.vg && m_vgSkipProxies) { ++i; continue; }
+        if (head.vg && Sub<VgState>().skipProxies) { ++i; continue; }
         if (head.batchKey == 0 || !instPso)
         {
             XMMATRIX world = XMLoadFloat4x4(&head.world);
@@ -1890,7 +1892,7 @@ void Application::RenderSceneMeshes(ID3D12GraphicsCommandList* nativeCmdList, u3
 
     // GPU 駆動のインスタンス群（4-3）: DrawItem へ展開しなかった群を GPU カリング → ExecuteIndirect で描く。水パスの後（phase 2）は不透明を描かない。
     // ★上のループの「直前と同じなら張り直さない」キャッシュ（lastPso など）は、群の描画が PSO / VB を替えるので無効化する。
-    if (m_meshPhase != 2 && !m_gpuInst.frame.empty())
+    if (m_meshPhase != 2 && !Sub<GpuInstState>().frame.empty())
     {
         GpuInstDrawMain(nativeCmdList, frameIndex, viewProj, depthPrepassActive);
         lastPso = nullptr; lastMatSrv = ~0ull; lastVbMesh = nullptr; lastLod = ~0u;
@@ -2276,10 +2278,10 @@ void Application::RenderDepthOnlyScene(DirectX::XMMATRIX viewProj, PipelineState
     {
         const DrawItem& item = m_drawItems[i];
 
-        // 仮想ジオメトリ P3: VG 本体が描くエンティティのプロキシは主ビューの深度プリパスから外す（影パスでは m_vgSkipProxies = false）。
-        if (item.vg && m_vgSkipProxies) continue;
-        // 影（2026-11-10）: VG が CSM へ実ジオメトリを描くフレームは、CSM にプロキシを描かない（m_vgShadowSkipProxies は CSM パスの間だけ）
-        if (item.vg && shadowPass && m_vgShadowSkipProxies && !VgShadowDrawsProxy(item.e, m_vgShadowSlice)) continue;
+        // 仮想ジオメトリ P3: VG 本体が描くエンティティのプロキシは主ビューの深度プリパスから外す（影パスでは Sub<VgState>().skipProxies = false）。
+        if (item.vg && Sub<VgState>().skipProxies) continue;
+        // 影（2026-11-10）: VG が CSM へ実ジオメトリを描くフレームは、CSM にプロキシを描かない（Sub<VgState>().shadowSkipProxies は CSM パスの間だけ）
+        if (item.vg && shadowPass && Sub<VgState>().shadowSkipProxies && !VgShadowDrawsProxy(item.e, Sub<VgState>().shadowSlice)) continue;
 
         // 半透明（カスタムシェーダ + shaderAlphaBlend）はカメラのプリパスから除外する。
         // ＝プリパスが半透明の深度を書いてしまうと、その裏の不透明が forward の LESS_EQUAL で
@@ -2549,7 +2551,7 @@ void Application::RenderDepthOnlyScene(DirectX::XMMATRIX viewProj, PipelineState
     // GPU 駆動のインスタンス群（4-3）: DrawItem へ展開しなかった群をこのパスの視錐台で GPU カリング → ExecuteIndirect。
     // ★RT が担当するぶん（静的な不透明 = IsRaytracedItem）は CSM から外す規則を、群にも同じに適用する（skipRtCovered）。
     // W2-C5: 動いている群（moved）は動的な物として扱う。静的層の描き直し（StaticOnly）では描かず、動的 CSM が ExcludeStatic のときも描く。
-    if (!m_gpuInst.frame.empty() && instPsoForGpu && !skipRtCovered)
+    if (!Sub<GpuInstState>().frame.empty() && instPsoForGpu && !skipRtCovered)
     {
         if (csmFilter == CsmFilter::All)
             GpuInstDrawDepth(viewProj, instPsoForGpu, frameIndex, lodBias, cascadeTexelWorld, velocityMode, prevViewProj, jitterNdc);
@@ -2559,16 +2561,16 @@ void Application::RenderDepthOnlyScene(DirectX::XMMATRIX viewProj, PipelineState
             const bool wantStaticGroups = (csmFilter == CsmFilter::StaticOnly);
             const std::vector<u8>& gflags = csmc->StaticGroupFlags();
             std::vector<GpuInstFrameGroup> picked;
-            for (size_t gi = 0; gi < m_gpuInst.frame.size(); ++gi)
+            for (size_t gi = 0; gi < Sub<GpuInstState>().frame.size(); ++gi)
             {
                 const bool st = gi < gflags.size() && gflags[gi] != 0;
-                if (st == wantStaticGroups) picked.push_back(m_gpuInst.frame[gi]);
+                if (st == wantStaticGroups) picked.push_back(Sub<GpuInstState>().frame[gi]);
             }
             if (!picked.empty())
             {
-                m_gpuInst.frame.swap(picked);
+                Sub<GpuInstState>().frame.swap(picked);
                 GpuInstDrawDepth(viewProj, instPsoForGpu, frameIndex, lodBias, cascadeTexelWorld, velocityMode, prevViewProj, jitterNdc);
-                m_gpuInst.frame.swap(picked);
+                Sub<GpuInstState>().frame.swap(picked);
             }
         }
     }
@@ -5425,7 +5427,7 @@ void Application::PrepareFrame(RenderFrameContext& frame)
             // GPU 駆動のインスタンス群（4-3）: DrawItem へ展開していない群のインスタンスを、群の実体（CPU 側のデータ）から TLAS へ入れる。
             // 不透明の静的メッシュだけが GPU 経路に乗る条件なので IsRaytracedItem は常に true。材質（GeometryInfo）は群で共通＝サブメッシュごとに 1 回だけ解決する。
             // 組み直す（TLAS の内容ハッシュが変わった）フレームだけここへ来る。
-            for (const GpuInstFrameGroup& fg : m_gpuInst.frame)
+            for (const GpuInstFrameGroup& fg : Sub<GpuInstState>().frame)
             {
                 if (staticReuse) break;   // GPU 駆動の群は静的＝キャッシュに入っている
                 const MeshRenderer& r = *fg.renderer;
@@ -5596,8 +5598,8 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     const bool     viewOrtho = view.orthographic;
     const bool     primary   = view.primary;
     // 仮想ジオメトリ P3: プロキシの skip は主ビューの深度プリパス〜フォワードの間だけ（影パスや別ビューへ漏らさない。どの出口でも戻す）。
-    m_vgSkipProxies = false;
-    struct VgSkipReset { bool& f; ~VgSkipReset() { f = false; } } vgSkipReset{m_vgSkipProxies};
+    Sub<VgState>().skipProxies = false;
+    struct VgSkipReset { bool& f; ~VgSkipReset() { f = false; } } vgSkipReset{Sub<VgState>().skipProxies};
 
     // PrepareFrame / ViewDesc が確定した値（名前は旧 Render() のローカル変数に揃えてある）
     const u32 frameIndex = frame.frameIndex;
@@ -6086,13 +6088,13 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             // 仮想ジオメトリの影（2026-11-10）: VG の物は CSM へ VG の実ジオメトリで描く（プロキシは外す）。
             //   ★RT サン影のフレームは CSM が静的物を描かない（skipRtCovered）＝ VG の影も描かない（RT は TLAS のプロキシ）。
             const bool vgShadow = primary && !m_rtShadowActiveThisFrame && PrepareVirtualGeometryShadow(viewPos);
-            m_vgShadowSkipProxies = vgShadow;
-            m_vgShadowSlice = 0;
+            Sub<VgState>().shadowSkipProxies = vgShadow;
+            Sub<VgState>().shadowSlice = 0;
             if (vgShadow)
             {
                 // スライス番号（= カスケード番号）を RenderDepthOnlyScene へ渡す（そのカスケードで VG が描く物のプロキシを外す）
                 auto inner = csmIn.drawDepth;
-                csmIn.drawDepth = [this, inner, slice = 0u](const ShadowMapPass::Slice& sl) mutable { m_vgShadowSlice = slice++; inner(sl); };
+                csmIn.drawDepth = [this, inner, slice = 0u](const ShadowMapPass::Slice& sl) mutable { Sub<VgState>().shadowSlice = slice++; inner(sl); };
             }
             // W2-C5: 静的層が全カスケード有効なら、動的 CSM は静的な物を描かない（C6 が読む側を結んだときだけ true。C5 は常に false）
             CsmStaticCache* const csmCacheW = (m_backendExt && m_backendExt->csmCache) ? m_backendExt->csmCache.get() : nullptr;
@@ -6107,13 +6109,13 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             if (csmCacheW && csmCacheW->DynamicSkipsStatic()) csmCacheW->Override().filter = CsmStaticCache::PassOverride::Filter::ExcludeStatic;
             ShadowMapPass(std::move(csmIn)).Execute(passCtx);
             if (csmCacheW) csmCacheW->Override() = CsmStaticCache::PassOverride{};
-            m_vgShadowSkipProxies = false;
-            m_vgShadowActiveThisFrame = false;
+            Sub<VgState>().shadowSkipProxies = false;
+            Sub<VgState>().shadowActiveThisFrame = false;
             if (vgShadow)
             {
                 m_commandList->TransitionResource(m_shadowMap.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
                 gpuBegin(GpuTimer::VgShadow);
-                m_vgShadowActiveThisFrame = RunVirtualGeometryShadowCsm(nativeCmdList, frameIndex);
+                Sub<VgState>().shadowActiveThisFrame = RunVirtualGeometryShadowCsm(nativeCmdList, frameIndex);
                 gpuEnd(GpuTimer::VgShadow);
                 m_commandList->TransitionResource(m_shadowMap.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 // VG は専用のルートシグネチャ / ビューポートを張ったまま返る。以降のパスは自分で張り直す（DepthPrepassPass ほか）が、念のため戻す
@@ -6205,7 +6207,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     // P3: メッシュシェーダで VG 本体を可視性バッファ + 深度へ描く（対応 GPU + raster=true）。true の間だけプロキシ（DrawItem::vg）を主ビューから外す。
     const bool useVgRaster = useVgCull && VirtualGeometryRasterWanted(primary);
     const bool useDepthPrepass = prepassWithoutHiZ || useHiZ || useVgCull;
-    m_vgSkipProxies = useVgRaster;
+    Sub<VgState>().skipProxies = useVgRaster;
     if (primary)
     {
         m_diagPrepassWithoutHiZ = prepassWithoutHiZ;

@@ -3,14 +3,15 @@
 // ---------------------------------------------------------------------------
 // 本体は renderer/vg/VirtualGeometrySystem（専用ルートシグネチャ・専用ディスクリプタヒープ。D3D12 デバイスだけで動く）。
 // ここは Application 側の糊: VirtualGeometry コンポーネントを持つエンティティの world 行列を集め、
-// .vgeo を非同期に読み込み、二相 HZB（m_vgHiZ）を渡して Execute を呼ぶ。
+// .vgeo を非同期に読み込み、二相 HZB（Sub<VgState>().hiZ）を渡して Execute を呼ぶ。
 // ★P3: メッシュシェーダ対応 GPU では VG 本体が可視性バッファ + 深度へ描かれ、プロキシは主ビューの深度プリパス / フォワードから外れる
 //   （DrawItem::vg。影 / TLAS / ピッキング / 物理はプロキシのまま）。非対応 GPU / raster=false ではプロキシが従来経路で描かれる（P2 と同じ）。
-// ★既定 OFF（Scene の VirtualGeometrySettings::enabled）。OFF の間は m_vg も m_vgHiZ も作らない。
+// ★既定 OFF（Scene の VirtualGeometrySettings::enabled）。OFF の間は Sub<VgState>().vg も Sub<VgState>().hiZ も作らない。
 // ★P4: 材質 resolve（H3。DrawVirtualGeometryResolve）/ 速度 + G-Buffer（H2。RunVirtualGeometryGBuffer）/ 材質表の登録 /
 //   VG 対象外の判定（renderer/vg/VgEligibility.h）/ 決定論（stableOrder）。VG のディスクリプタはアプリの SRV ヒープへ一本化。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/VgState.h"
 #include "core/sub/PlayState.h"
 #include "ecs/components/MeshRenderer.h"
 #include "ecs/components/NameTag.h"
@@ -106,10 +107,10 @@ bool VgAssetDrawable(const vg::VirtualGeometrySystem& sys, u32 id)
 
 bool Application::VirtualGeometryCullWanted(bool primary) const
 {
-    if (!primary || m_vgUnavailable || !m_scene || !m_graphicsDevice) return false;
+    if (!primary || Sub<VgState>().unavailable || !m_scene || !m_graphicsDevice) return false;
     if (!m_graphicsDevice->SupportsDynamicResources()) return false;   // SM 6.6 + Resource Binding Tier 3
     // 自動 cook のエンティティがあればシーンの設定が OFF でも回す（それらだけを描く。ForEachVgEntity）
-    return m_scene->GetVirtualGeometrySettings().enabled || m_vgAutoPresent;
+    return m_scene->GetVirtualGeometrySettings().enabled || Sub<VgState>().autoPresent;
 }
 
 // P3: このフレーム、VG のラスタ（メッシュシェーダ）を回すか。設定 ON + raster + GPU 対応 + 初期化済み（未初期化なら見込みで true）。
@@ -118,14 +119,14 @@ bool Application::VirtualGeometryRasterWanted(bool primary) const
     if (!VirtualGeometryCullWanted(primary)) return false;
     if (!m_scene->GetVirtualGeometrySettings().raster) return false;
     if (!m_graphicsDevice->SupportsMeshShaders()) return false;
-    if (m_vg && !m_vg->RasterSupported()) return false;
+    if (Sub<VgState>().vg && !Sub<VgState>().vg->RasterSupported()) return false;
     // P4: VG 本体の最終色は resolve（メイン RS + バインドレス）で塗る。それが使えない環境（メイン RS にバインドレスが無い /
     //   resolve の PSO が作れない）では VG を描かずプロキシを従来経路で描く（暫定シェーディングの灰色で出さない）。
     //   ★resolve:false（A/B 用の暫定シェーディング）のときはこの条件を見ない。
     if (m_scene->GetVirtualGeometrySettings().resolve)
     {
         if (!m_rootSignature || !m_rootSignature->IsBindless()) return false;
-        if (m_vg && !m_vg->ResolveSupported()) return false;
+        if (Sub<VgState>().vg && !Sub<VgState>().vg->ResolveSupported()) return false;
     }
     return true;
 }
@@ -133,9 +134,9 @@ bool Application::VirtualGeometryRasterWanted(bool primary) const
 // P3: VG 本体が描くエンティティ（ラスタ有効 + アセット準備済み + VirtualGeometry.enabled）を集める。BuildDrawList が DrawItem::vg を立てる。
 void Application::VirtualGeometryCollectProxyHide()
 {
-    m_vgHiddenEntities.clear();
+    Sub<VgState>().hiddenEntities.clear();
     // 自動 cook のエンティティがあるか（VirtualGeometryCullWanted が見る。毎フレーム数え直す）
-    m_vgAutoPresent = false;
+    Sub<VgState>().autoPresent = false;
     if (m_scene)
     {
         entt::registry& r = m_scene->GetRegistry();
@@ -143,19 +144,19 @@ void Application::VirtualGeometryCollectProxyHide()
         {
             if (mr.vgAutoPath.empty()) continue;
             if (const VirtualGeometry* vgc = r.try_get<VirtualGeometry>(e); vgc && !vgc->enabled) continue;
-            m_vgAutoPresent = true;
+            Sub<VgState>().autoPresent = true;
             break;
         }
     }
-    if (!m_scene || !m_vg || !VirtualGeometryRasterWanted(true)) return;
+    if (!m_scene || !Sub<VgState>().vg || !VirtualGeometryRasterWanted(true)) return;
     entt::registry& reg = m_scene->GetRegistry();
     const auto isGraph = VgGraphPredicate();
     ForEachVgEntity(reg, m_scene->GetVirtualGeometrySettings().enabled,
         [&](entt::entity e, const std::string& path, const MeshRenderer*, bool)
         {
             if (vg::VgIneligibleReason(reg, e, isGraph)) return;   // P4: 対象外（スキンド / 半透明 / カスタムシェーダー / グラフ材質 …）はプロキシで描く
-            const u32 id = m_vg->FindAsset(ResolveVgPath(path));
-            if (id != 0xFFFFFFFFu && VgAssetDrawable(*m_vg, id)) m_vgHiddenEntities.insert(static_cast<u32>(entt::to_integral(e)));
+            const u32 id = Sub<VgState>().vg->FindAsset(ResolveVgPath(path));
+            if (id != 0xFFFFFFFFu && VgAssetDrawable(*Sub<VgState>().vg, id)) Sub<VgState>().hiddenEntities.insert(static_cast<u32>(entt::to_integral(e)));
         });
 }
 
@@ -170,10 +171,10 @@ std::function<bool(const std::string&)> Application::VgGraphPredicate() const
 }
 
 // 影（2026-11-10）: VG の物の影を太陽の CSM へ VG の実ジオメトリで描くか。主ビューが VG 本体を描いているエンティティだけが対象
-//   （m_vgHiddenEntities。プロキシを主ビューから外しているのと同じ集合 = 影でもプロキシと二重にならない）。
+//   （Sub<VgState>().hiddenEntities。プロキシを主ビューから外しているのと同じ集合 = 影でもプロキシと二重にならない）。
 bool Application::VirtualGeometryShadowWanted() const
 {
-    if (!m_vg || !m_scene || m_vgHiddenEntities.empty()) return false;
+    if (!Sub<VgState>().vg || !m_scene || Sub<VgState>().hiddenEntities.empty()) return false;
     if (!m_scene->GetVirtualGeometrySettings().shadows) return false;
     return VirtualGeometryRasterWanted(true);
 }
@@ -184,27 +185,27 @@ bool Application::VirtualGeometryShadowWanted() const
 bool Application::PrepareVirtualGeometryShadow(const DirectX::XMFLOAT3& camPos)
 {
     using namespace DirectX;
-    m_vgShadowInst.clear();
-    m_vgShadowSkip.clear();
-    m_vgShadowVgViews = 0;
-    for (u32& c : m_vgShadowCasters) c = 0;
+    Sub<VgState>().shadowInst.clear();
+    Sub<VgState>().shadowSkip.clear();
+    Sub<VgState>().shadowVgViews = 0;
+    for (u32& c : Sub<VgState>().shadowCasters) c = 0;
     if (!VirtualGeometryShadowWanted()) return false;
     const vg::VirtualGeometrySettings& st = m_scene->GetVirtualGeometrySettings();
     entt::registry& reg = m_scene->GetRegistry();
-    m_vgShadowInst.reserve(m_vgHiddenEntities.size());
+    Sub<VgState>().shadowInst.reserve(Sub<VgState>().hiddenEntities.size());
     std::unordered_map<u32, f32> proxyErrById;
     ForEachVgEntity(reg, st.enabled, [&](entt::entity e, const std::string& path, const MeshRenderer* mr, bool)
     {
         const u32 key = static_cast<u32>(entt::to_integral(e));
-        if (!m_vgHiddenEntities.count(key)) return;
+        if (!Sub<VgState>().hiddenEntities.count(key)) return;
         if (mr && !mr->castShadows) return;                       // プロキシと同じ規則（castShadows = false は影マップに出さない）
-        const u32 id = m_vg->FindAsset(ResolveVgPath(path));
-        if (id == 0xFFFFFFFFu || !VgAssetDrawable(*m_vg, id)) return;
+        const u32 id = Sub<VgState>().vg->FindAsset(ResolveVgPath(path));
+        if (id == 0xFFFFFFFFu || !VgAssetDrawable(*Sub<VgState>().vg, id)) return;
         auto pe = proxyErrById.find(id);
         if (pe == proxyErrById.end())
         {
             vg::AssetInfo ai;
-            pe = proxyErrById.emplace(id, m_vg->GetAssetInfo(id, ai) ? ai.proxyError : 0.0f).first;
+            pe = proxyErrById.emplace(id, Sub<VgState>().vg->GetAssetInfo(id, ai) ? ai.proxyError : 0.0f).first;
         }
         XMFLOAT4X4 w;
         XMStoreFloat4x4(&w, ComputeWorldMatrix(reg, e));
@@ -222,12 +223,12 @@ bool Application::PrepareVirtualGeometryShadow(const DirectX::XMFLOAT3& camPos)
             if (!(tpm > 0.0f) || vg::ShadowProxySuffices(errWorld, tpm, st.shadowLodTexels)) skip |= 1u << ci;
         }
         in.shadowSkipMask = skip;
-        m_vgShadowInst.push_back(in);
+        Sub<VgState>().shadowInst.push_back(in);
     });
-    if (m_vgShadowInst.empty()) return false;
+    if (Sub<VgState>().shadowInst.empty()) return false;
 
     // 三角形の目安（カスケード 1 枚あたり shadowTriBudgetM 百万）: カスケードに入る VG の候補をカメラに近い順に並べ、
-    //   上限 m_vgShadowCasterCap[ci] を超えた遠い物はプロキシへ回す（近くの影ほど細かさが見えるので近い物を優先）。
+    //   上限 Sub<VgState>().shadowCasterCap[ci] を超えた遠い物はプロキシへ回す（近くの影ほど細かさが見えるので近い物を優先）。
     //   上限は前の統計（1 物あたりの三角形数）から決める。並びは距離と entity 番号で決まる（決定的）。
     {
         vg::AssetInfo ai;
@@ -239,15 +240,15 @@ bool Application::PrepareVirtualGeometryShadow(const DirectX::XMFLOAT3& camPos)
             vg::ExtractFrustumPlanes(&m_cascadeViewProj[ci]._11, fp);
             if (m_backendExt && m_backendExt->epicCsm.active && m_backendExt->epicCsm.pancake) epiccsm::DropNearPlane(fp.p);   // W1-C6: pancaking（near 面で落とさない）
             cand.clear();
-            for (u32 i = 0; i < m_vgShadowInst.size(); ++i)
+            for (u32 i = 0; i < Sub<VgState>().shadowInst.size(); ++i)
             {
-                vg::VgInstanceInput& in = m_vgShadowInst[i];
+                vg::VgInstanceInput& in = Sub<VgState>().shadowInst[i];
                 if ((in.shadowSkipMask >> ci) & 1u) continue;
                 auto sp = sphereById.find(in.assetId);
                 if (sp == sphereById.end())
                 {
                     std::array<f32, 4> s4{0, 0, 0, 0};
-                    if (m_vg->GetAssetInfo(in.assetId, ai)) for (int k = 0; k < 4; ++k) s4[k] = ai.boundingSphere[k];
+                    if (Sub<VgState>().vg->GetAssetInfo(in.assetId, ai)) for (int k = 0; k < 4; ++k) s4[k] = ai.boundingSphere[k];
                     sp = sphereById.emplace(in.assetId, s4).first;
                 }
                 f32 rows[12], c[3];
@@ -261,26 +262,26 @@ bool Application::PrepareVirtualGeometryShadow(const DirectX::XMFLOAT3& camPos)
             std::sort(cand.begin(), cand.end(), [&](const auto& a, const auto& b)
             {
                 if (a.first != b.first) return a.first < b.first;
-                return m_vgShadowInst[a.second].entityId < m_vgShadowInst[b.second].entityId;
+                return Sub<VgState>().shadowInst[a.second].entityId < Sub<VgState>().shadowInst[b.second].entityId;
             });
-            const size_t cap = (st.shadowTriBudgetM > 0.0f) ? static_cast<size_t>(std::max(1.0f, m_vgShadowCasterCap[ci])) : cand.size();
-            for (size_t k = cap; k < cand.size(); ++k) m_vgShadowInst[cand[k].second].shadowSkipMask |= 1u << ci;
-            m_vgShadowCasters[ci] = static_cast<u32>(std::min(cap, cand.size()));
-            if (m_vgShadowCasters[ci] > 0) m_vgShadowVgViews |= 1u << ci;
+            const size_t cap = (st.shadowTriBudgetM > 0.0f) ? static_cast<size_t>(std::max(1.0f, Sub<VgState>().shadowCasterCap[ci])) : cand.size();
+            for (size_t k = cap; k < cand.size(); ++k) Sub<VgState>().shadowInst[cand[k].second].shadowSkipMask |= 1u << ci;
+            Sub<VgState>().shadowCasters[ci] = static_cast<u32>(std::min(cap, cand.size()));
+            if (Sub<VgState>().shadowCasters[ci] > 0) Sub<VgState>().shadowVgViews |= 1u << ci;
         }
     }
-    for (const vg::VgInstanceInput& in : m_vgShadowInst) m_vgShadowSkip[in.entityId] = in.shadowSkipMask;
+    for (const vg::VgInstanceInput& in : Sub<VgState>().shadowInst) Sub<VgState>().shadowSkip[in.entityId] = in.shadowSkipMask;
 
     // 次のフレームの上限: 統計（2 フレーム前）の「VG で描いた 1 物あたりの三角形数」から、目安に収まる数（ゆっくり動かす = 毎フレーム入れ替わらない）
     {
-        const vg::ShadowStats& ss = m_vg->GetShadowStats();
+        const vg::ShadowStats& ss = Sub<VgState>().vg->GetShadowStats();
         for (u32 ci = 0; ci < kNumCascades && ci < ss.views; ++ci)
         {
             // ★統計を作ったフレームの物の数（viewUserCount）で割る（今のフレームの数で割ると、上限を変えた直後に食い違って振動した）
             if (!ss.valid || ss.viewUserCount[ci] == 0 || ss.viewTriangles[ci] == 0 || !(st.shadowTriBudgetM > 0.0f)) continue;
             const f32 perCaster = static_cast<f32>(ss.viewTriangles[ci]) / static_cast<f32>(ss.viewUserCount[ci]);
             const f32 want = std::max(1.0f, st.shadowTriBudgetM * 1.0e6f / std::max(perCaster, 1.0f));
-            f32& capRef = m_vgShadowCasterCap[ci];
+            f32& capRef = Sub<VgState>().shadowCasterCap[ci];
             if (capRef > 1.0e8f) capRef = want;                                  // 初回
             else if (want < capRef * 0.9f || want > capRef * 1.25f) capRef = capRef * 0.5f + want * 0.5f;   // 10% 以上ずれたら半分だけ寄せる
         }
@@ -291,14 +292,14 @@ bool Application::PrepareVirtualGeometryShadow(const DirectX::XMFLOAT3& camPos)
 // CSM の slice でエンティティのプロキシを描くか。VG の影の対象外（集合に無い）なら従来どおり描く。
 bool Application::VgShadowDrawsProxy(entt::entity e, u32 slice) const
 {
-    const auto it = m_vgShadowSkip.find(static_cast<u32>(entt::to_integral(e)));
-    if (it == m_vgShadowSkip.end()) return true;
+    const auto it = Sub<VgState>().shadowSkip.find(static_cast<u32>(entt::to_integral(e)));
+    if (it == Sub<VgState>().shadowSkip.end()) return true;
     return ((it->second >> slice) & 1u) != 0u;
 }
 
 bool Application::RunVirtualGeometryShadowCsm(ID3D12GraphicsCommandList* cmd, u32 frameIndex)
 {
-    if (m_vgShadowInst.empty() || m_vgShadowVgViews == 0) return false;
+    if (Sub<VgState>().shadowInst.empty() || Sub<VgState>().shadowVgViews == 0) return false;
     const vg::VirtualGeometrySettings& st = m_scene->GetVirtualGeometrySettings();
     // ビュー番号 = カスケード番号（インスタンスの shadowSkipMask のビットと一致させる）
     const EpicCsmState* const epicSt = (m_backendExt && m_backendExt->epicCsm.active) ? &m_backendExt->epicCsm : nullptr;   // W1-C6
@@ -312,14 +313,14 @@ bool Application::RunVirtualGeometryShadowCsm(ID3D12GraphicsCommandList* cmd, u3
         v.lodScale = vg::CascadeTexelsPerMeter(static_cast<f32>(m_shadowMapSize), m_cascadeRadius[ci]);
         v.size = m_shadowMapSize;
         v.dsv = m_shadowDsvHandles[ci];
-        v.userCount = m_vgShadowCasters[ci];   // 統計と一緒に返る（三角形の目安の見直しに使う）
+        v.userCount = Sub<VgState>().shadowCasters[ci];   // 統計と一緒に返る（三角形の目安の見直しに使う）
         v.dropNearPlane = (epicSt != nullptr && epicSt->pancake);
     }
     vg::ShadowDesc d;
     d.cmd = cmd;
     d.frameSlot = frameIndex % FrameResources::kFrameCount;
-    d.instances = m_vgShadowInst.data();
-    d.instanceCount = static_cast<u32>(m_vgShadowInst.size());
+    d.instances = Sub<VgState>().shadowInst.data();
+    d.instanceCount = static_cast<u32>(Sub<VgState>().shadowInst.size());
     d.views = views.data();
     d.viewCount = nv;
     d.tauTexels = st.shadowLodTexels;
@@ -329,18 +330,18 @@ bool Application::RunVirtualGeometryShadowCsm(ID3D12GraphicsCommandList* cmd, u3
     d.depthClip = (epicSt == nullptr || !epicSt->pancake);
     d.cullBack = true;
     d.restoreHeap = m_srvHeap->GetHeap();
-    return m_vg->ExecuteShadow(d);
+    return Sub<VgState>().vg->ExecuteShadow(d);
 }
 
 bool Application::VirtualGeometryHidesProxy(entt::entity e) const
 {
-    return m_vgHiddenEntities.count(static_cast<u32>(entt::to_integral(e))) != 0;
+    return Sub<VgState>().hiddenEntities.count(static_cast<u32>(entt::to_integral(e))) != 0;
 }
 
 bool Application::DrawVirtualGeometryDebug(ID3D12GraphicsCommandList* cmd, u32 frameIndex, u32 mode, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
                                            u32 w, u32 h, f32 zFar)
 {
-    if (!m_vg) return false;
+    if (!Sub<VgState>().vg) return false;
     vg::DebugDrawDesc d;
     d.cmd = cmd;
     d.frameSlot = frameIndex % FrameResources::kFrameCount;
@@ -352,7 +353,7 @@ bool Application::DrawVirtualGeometryDebug(ID3D12GraphicsCommandList* cmd, u32 f
     d.overdrawMax = 8.0f;
     d.zFar = zFar;
     d.restoreHeap = m_srvHeap->GetHeap();
-    return m_vg->DrawDebug(d);
+    return Sub<VgState>().vg->DrawDebug(d);
 }
 
 // ---------------------------------------------------------------------------
@@ -363,15 +364,15 @@ bool Application::DrawVirtualGeometryDebug(ID3D12GraphicsCommandList* cmd, u32 f
 // ---------------------------------------------------------------------------
 void Application::VirtualGeometryBindMaterials(ID3D12GraphicsCommandList* cmd)
 {
-    if (!m_vg || !m_resourceManager) return;
+    if (!Sub<VgState>().vg || !m_resourceManager) return;
     namespace fs = std::filesystem;
-    const u32 n = m_vg->AssetCount();
+    const u32 n = Sub<VgState>().vg->AssetCount();
     for (u32 id = 0; id < n; ++id)
     {
         vg::AssetInfo info;
-        if (!m_vg->GetAssetInfo(id, info) || !info.ready || info.materialsBound || info.materialCount == 0) continue;
+        if (!Sub<VgState>().vg->GetAssetInfo(id, info) || !info.ready || info.materialsBound || info.materialCount == 0) continue;
         std::vector<vg::AssetMaterial> mats;
-        if (!m_vg->GetAssetMaterials(id, mats) || mats.empty()) continue;
+        if (!Sub<VgState>().vg->GetAssetMaterials(id, mats) || mats.empty()) continue;
 
         const fs::path dir = fs::path(std::u8string(info.path.begin(), info.path.end())).parent_path();
         auto loadTex = [&](const std::string& rel, bool srgb, TextureUsage usage) -> u32
@@ -426,7 +427,7 @@ void Application::VirtualGeometryBindMaterials(ID3D12GraphicsCommandList* cmd)
                 g.emissiveIntensity = 1.0f;
             }
         }
-        if (m_vg->SetAssetMaterials(id, gpu.data(), static_cast<u32>(gpu.size())))
+        if (Sub<VgState>().vg->SetAssetMaterials(id, gpu.data(), static_cast<u32>(gpu.size())))
             Logger::Info("仮想ジオメトリ: 材質を登録しました（{} / {} 個）", info.path, static_cast<u32>(gpu.size()));
     }
 }
@@ -437,7 +438,7 @@ void Application::VirtualGeometryBindMaterials(ID3D12GraphicsCommandList* cmd)
 // ---------------------------------------------------------------------------
 bool Application::RunVirtualGeometryGBuffer(u32 frameIndex)
 {
-    if (!m_vg || !m_gbufferRT || !m_taaPass || !m_taaPass->GetVelocityRT()) return false;
+    if (!Sub<VgState>().vg || !m_gbufferRT || !m_taaPass || !m_taaPass->GetVelocityRT()) return false;
     RenderTarget* vel = m_taaPass->GetVelocityRT();
     vel->Transition(*m_commandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
     m_gbufferRT->Transition(*m_commandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -449,7 +450,7 @@ bool Application::RunVirtualGeometryGBuffer(u32 frameIndex)
     d.velocityFormat = TaaPass::kVelocityFormat;
     d.gbufferFormat = appdetail::kGBufferFormat;
     d.restoreHeap = m_srvHeap->GetHeap();
-    const bool ok = m_vg->DrawGBuffer(d);
+    const bool ok = Sub<VgState>().vg->DrawGBuffer(d);
     // 出口の契約（DepthPrepassPass と同じ置き場）
     vel->Transition(*m_commandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     m_gbufferRT->Transition(*m_commandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -462,7 +463,7 @@ bool Application::RunVirtualGeometryGBuffer(u32 frameIndex)
 // ---------------------------------------------------------------------------
 bool Application::DrawVirtualGeometryResolve(ID3D12GraphicsCommandList* cmd, const VgResolveIn& in)
 {
-    if (!m_vg || !m_vg->ResolveSupported() || !m_rootSignature || !m_rootSignature->IsBindless()) return false;
+    if (!Sub<VgState>().vg || !Sub<VgState>().vg->ResolveSupported() || !m_rootSignature || !m_rootSignature->IsBindless()) return false;
     if (!m_scene || !m_scene->GetVirtualGeometrySettings().resolve) return false;
     // ForwardScenePass::Execute と同じ順序（ヒープ → RS。★フラグ付き RS はヒープが先）
     m_commandList->SetDescriptorHeap(m_srvHeap->GetHeap());
@@ -474,7 +475,7 @@ bool Application::DrawVirtualGeometryResolve(ID3D12GraphicsCommandList* cmd, con
     {
         // W2-C9: V2 のビューは LUT v2 入りのブロック（ApplicationRender の fwd.iblTable と同じ判定）
         //   さらに VG の resolve PSO 自身が V2 の PS のとき（V2PsoCount）だけ。V1 の PS が LUT v2 を読むと壊れる。
-        const bool lutV2 = AppAccess::LutV2Usable(*this) && m_vg->V2PsoCount() > 0;
+        const bool lutV2 = AppAccess::LutV2Usable(*this) && Sub<VgState>().vg->V2PsoCount() > 0;
         m_commandList->SetSRVTable(RootSignature::kSlotIBLTable, m_srvHeap->GetGpuHandle(lutV2 ? m_iblBaker->GetIrradianceSrvV2() : m_iblBaker->GetIrradianceSrv()));
     }
     if (m_clusteredLighting && m_clusteredLighting->IsReady())
@@ -499,7 +500,7 @@ bool Application::DrawVirtualGeometryResolve(ID3D12GraphicsCommandList* cmd, con
     d.rtFormat = appdetail::kSceneColorFormat;
     d.width = in.width; d.height = in.height;
     std::memcpy(d.viewProjJ, &in.viewProjJ, 64);
-    return m_vg->DrawResolve(d);
+    return Sub<VgState>().vg->DrawResolve(d);
 }
 
 // ---------------------------------------------------------------------------
@@ -514,7 +515,7 @@ bool Application::DrawVirtualGeometryResolve(ID3D12GraphicsCommandList* cmd, con
 // ---------------------------------------------------------------------------
 u32 Application::VgEntityMaterialBase(entt::entity e, const MeshRenderer& mr, u32 assetId, ID3D12GraphicsCommandList* cmd)
 {
-    if (!m_vg) return VG_NONE;
+    if (!Sub<VgState>().vg) return VG_NONE;
     mr.RefreshMaterialRemap();
     const u32 nSub = static_cast<u32>(mr.meshes.size());
     const bool shadingOv = HashShadingExtOverride(mr.overrideShading) != HashShadingExtOverride(ShadingExtOverride{});
@@ -524,9 +525,9 @@ u32 Application::VgEntityMaterialBase(entt::entity e, const MeshRenderer& mr, u3
     if (!any) return VG_NONE;
 
     std::vector<vg::VgMaterialGpu> mats;
-    if (!m_vg->GetAssetMaterialsGpu(assetId, mats)) return VG_NONE;
+    if (!Sub<VgState>().vg->GetAssetMaterialsGpu(assetId, mats)) return VG_NONE;
     std::vector<vg::AssetMaterial> src;
-    m_vg->GetAssetMaterials(assetId, src);
+    Sub<VgState>().vg->GetAssetMaterials(assetId, src);
 
     // サブメッシュ → .vgeo の材質番号（プロキシは .vgeo の材質ごとに 1 メッシュ。CachedModel::vgMaterialOfMesh）
     const std::vector<u32>* map = nullptr;
@@ -611,7 +612,7 @@ u32 Application::VgEntityMaterialBase(entt::entity e, const MeshRenderer& mr, u3
         const PackedShadingExt ext = PackShadingExt(ResolveShadingExt(baseExt, mr.overrideShading));
         std::memcpy(g.ext, ext.data(), sizeof(g.ext));
     }
-    return m_vg->SetKeyedMaterials(static_cast<u32>(entt::to_integral(e)), mats.data(), static_cast<u32>(mats.size()));
+    return Sub<VgState>().vg->SetKeyedMaterials(static_cast<u32>(entt::to_integral(e)), mats.data(), static_cast<u32>(mats.size()));
 }
 
 // ---------------------------------------------------------------------------
@@ -709,12 +710,12 @@ int Application::RebindModelEntities(const std::unordered_map<std::string, const
 
 void Application::ShutdownVirtualGeometry()
 {
-    if (m_vg) m_vg->Shutdown();
-    m_vg.reset();
-    if (m_vgHiZ) m_vgHiZ->Shutdown();
-    m_vgHiZ.reset();
-    m_vgHiZHistory = false;
-    m_vgPrevWorld.clear();
+    if (Sub<VgState>().vg) Sub<VgState>().vg->Shutdown();
+    Sub<VgState>().vg.reset();
+    if (Sub<VgState>().hiZ) Sub<VgState>().hiZ->Shutdown();
+    Sub<VgState>().hiZ.reset();
+    Sub<VgState>().hiZHistory = false;
+    Sub<VgState>().prevWorld.clear();
 }
 
 void Application::RunVirtualGeometryCull(ID3D12GraphicsCommandList* cmd, const ViewDesc& view, u32 frameIndex,
@@ -724,7 +725,7 @@ void Application::RunVirtualGeometryCull(ID3D12GraphicsCommandList* cmd, const V
     const vg::VirtualGeometrySettings& st = m_scene->GetVirtualGeometrySettings();
 
     // ---- 遅延初期化（OFF の間は何も確保しない）----
-    if (!m_vg)
+    if (!Sub<VgState>().vg)
     {
         auto sys = std::make_unique<vg::VirtualGeometrySystem>();
         vg::SystemDesc d;
@@ -742,32 +743,32 @@ void Application::RunVirtualGeometryCull(ID3D12GraphicsCommandList* cmd, const V
         if (!sys->Initialize(d, &err))
         {
             Logger::Warn("仮想ジオメトリ: 初期化に失敗したので無効にする（{}）。プロキシは従来経路で描かれる", err);
-            m_vgUnavailable = true;
+            Sub<VgState>().unavailable = true;
             return;
         }
-        m_vg = std::move(sys);
-        Logger::Info("仮想ジオメトリ: GPU カリングを有効化（P3: メッシュシェーダ ラスタ {}）", m_vg->RasterSupported() ? "使用可" : "使用不可（プロキシを描く）");
+        Sub<VgState>().vg = std::move(sys);
+        Logger::Info("仮想ジオメトリ: GPU カリングを有効化（P3: メッシュシェーダ ラスタ {}）", Sub<VgState>().vg->RasterSupported() ? "使用可" : "使用不可（プロキシを描く）");
     }
-    m_vg->SetVramBudgetMB(static_cast<u32>(std::max(64, st.vramBudgetMB)));
+    Sub<VgState>().vg->SetVramBudgetMB(static_cast<u32>(std::max(64, st.vramBudgetMB)));
 
     // 二相 HZB（前フレームの深度から作った物 → 二相目で今フレームの深度から作り直す）
     const u32 rW = view.width, rH = view.height;
-    if (!m_vgHiZ)
+    if (!Sub<VgState>().hiZ)
     {
-        m_vgHiZ = std::make_unique<HiZPass>();
-        m_vgHiZ->Initialize(*m_graphicsDevice, m_srvHeap.get(), rW, rH, PathResolver::ShaderDirW());
-        m_vgHiZHistory = false;
+        Sub<VgState>().hiZ = std::make_unique<HiZPass>();
+        Sub<VgState>().hiZ->Initialize(*m_graphicsDevice, m_srvHeap.get(), rW, rH, PathResolver::ShaderDirW());
+        Sub<VgState>().hiZHistory = false;
     }
-    else if (m_vgHiZ->GetWidth() != rW || m_vgHiZ->GetHeight() != rH)
+    else if (Sub<VgState>().hiZ->GetWidth() != rW || Sub<VgState>().hiZ->GetHeight() != rH)
     {
         // 通常は ApplyRenderResolution（WaitIdle 済み）が作り直す。ここに来るのはその前に描いた場合だけ（古いピラミッドが飛行中かも）。
         m_commandQueue->WaitIdle();
-        m_vgHiZ->Resize(*m_graphicsDevice, rW, rH);
-        m_vgHiZHistory = false;          // 寸法が変わったら履歴は使えない
+        Sub<VgState>().hiZ->Resize(*m_graphicsDevice, rW, rH);
+        Sub<VgState>().hiZHistory = false;          // 寸法が変わったら履歴は使えない
     }
 
-    m_vg->Pump();                        // 非同期読込が終わったアセットを有効化
-    m_vg->CollectStats(frameIndex);      // このスロットの前回の結果（GPU 完了後）
+    Sub<VgState>().vg->Pump();                        // 非同期読込が終わったアセットを有効化
+    Sub<VgState>().vg->CollectStats(frameIndex);      // このスロットの前回の結果（GPU 完了後）
     VirtualGeometryBindMaterials(cmd);   // P4: 準備できたアセットの材質（テクスチャ）を材質表へ
 
     // ---- インスタンス収集 ----
@@ -783,16 +784,16 @@ void Application::RunVirtualGeometryCull(ID3D12GraphicsCommandList* cmd, const V
         u32 id;
         auto it = idCache.find(path);
         if (it != idCache.end()) id = it->second;
-        else { id = m_vg->RequestAsset(ResolveVgPath(path)); idCache.emplace(path, id); }
-        if (id == 0xFFFFFFFFu || !VgAssetDrawable(*m_vg, id)) return;
+        else { id = Sub<VgState>().vg->RequestAsset(ResolveVgPath(path)); idCache.emplace(path, id); }
+        if (id == 0xFFFFFFFFu || !VgAssetDrawable(*Sub<VgState>().vg, id)) return;
 
         XMFLOAT4X4 w;
         XMStoreFloat4x4(&w, ComputeWorldMatrix(reg, e));
         vg::VgInstanceInput in;
         std::memcpy(in.world, &w, 64);
         const u32 key = static_cast<u32>(entt::to_integral(e));
-        auto pv = m_vgPrevWorld.find(key);
-        if (pv != m_vgPrevWorld.end()) { std::memcpy(in.prevWorld, &pv->second, 64); in.hasPrev = true; }
+        auto pv = Sub<VgState>().prevWorld.find(key);
+        if (pv != Sub<VgState>().prevWorld.end()) { std::memcpy(in.prevWorld, &pv->second, 64); in.hasPrev = true; }
         else { std::memcpy(in.prevWorld, &w, 64); in.hasPrev = false; }
         in.assetId = id;
         in.entityId = key;
@@ -824,21 +825,21 @@ void Application::RunVirtualGeometryCull(ID3D12GraphicsCommandList* cmd, const V
         inst.push_back(in);
         nextPrev.emplace(key, w);
     });
-    m_vg->EndKeyedMaterialFrame();   // 上書きが外れた / 消えたエンティティの材質区間を返す
-    m_vgPrevWorld = std::move(nextPrev);
+    Sub<VgState>().vg->EndKeyedMaterialFrame();   // 上書きが外れた / 消えたエンティティの材質区間を返す
+    Sub<VgState>().prevWorld = std::move(nextPrev);
 
     // ---- 実行 ----
     vg::ExecuteDesc d;
     d.cmd = cmd;
     d.frameSlot = frameIndex % FrameResources::kFrameCount;
     std::memcpy(d.viewProj, &view.viewProjJittered, 64);
-    std::memcpy(d.prevViewProj, m_vgHiZHistory ? &m_vgPrevViewProj : &view.viewProjJittered, 64);
+    std::memcpy(d.prevViewProj, Sub<VgState>().hiZHistory ? &Sub<VgState>().prevViewProj : &view.viewProjJittered, 64);
     d.camPos[0] = view.position.x; d.camPos[1] = view.position.y; d.camPos[2] = view.position.z;
     d.zNear = view.nearZ;
     // 0.5 * H / tan(fovY / 2)（proj._22 = cot(fovY/2)）。H は出力解像度（DLSS で内部 720p → 出力 1080p なら 1080。VgLodMath.h）
     //   既定は内部解像度の px（lodOutputPixels = false）。
     const u32 lodH = st.lodOutputPixels ? std::max<u32>(rH, m_postH) : rH;
-    m_vgLodHeight = lodH;
+    Sub<VgState>().lodHeight = lodH;
     d.projScale = vg::LodProjScale(static_cast<f32>(rH), static_cast<f32>(lodH), view.proj._22);
     d.vpX = 0.0f; d.vpY = 0.0f; d.vpW = static_cast<f32>(rW); d.vpH = static_cast<f32>(rH);
     d.instances = inst.data();
@@ -857,7 +858,7 @@ void Application::RunVirtualGeometryCull(ID3D12GraphicsCommandList* cmd, const V
     d.hasVelocityVp = true;
     d.restoreHeap = m_srvHeap->GetHeap();
     // ---- P3: ラスタ（可視性バッファ + 深度）----
-    const bool rasterOn = rasterIn && rasterIn->active && m_vg->RasterSupported();
+    const bool rasterOn = rasterIn && rasterIn->active && Sub<VgState>().vg->RasterSupported();
     if (rasterOn)
     {
         const bool dbgOverdraw = m_renderDebugMode == static_cast<u32>(RenderDebugMode::VgOverdraw);
@@ -873,29 +874,29 @@ void Application::RunVirtualGeometryCull(ID3D12GraphicsCommandList* cmd, const V
         d.raster.overdrawImage = dbgOverdraw;
         d.raster.edgeHist = st.measure;
     }
-    if (d.settings.hzbCulling && m_vgHiZ->IsReady())
+    if (d.settings.hzbCulling && Sub<VgState>().hiZ->IsReady())
     {
-        d.hzb.prev = m_vgHiZ->GetResource();
-        d.hzb.prevValid = m_vgHiZHistory;
-        d.hzb.cur = m_vgHiZ->GetResource();
+        d.hzb.prev = Sub<VgState>().hiZ->GetResource();
+        d.hzb.prevValid = Sub<VgState>().hiZHistory;
+        d.hzb.cur = Sub<VgState>().hiZ->GetResource();
         d.hzb.curValid = false;                       // Build のコールバックが作る
-        d.hzb.width = m_vgHiZ->GetWidth();
-        d.hzb.height = m_vgHiZ->GetHeight();
-        d.hzb.mips = m_vgHiZ->GetMipCount();
+        d.hzb.width = Sub<VgState>().hiZ->GetWidth();
+        d.hzb.height = Sub<VgState>().hiZ->GetHeight();
+        d.hzb.mips = Sub<VgState>().hiZ->GetMipCount();
         d.hzb.buildBetweenPhases = [this, depthSrvGpu](ID3D12GraphicsCommandList* c)
         {
             ID3D12DescriptorHeap* heaps[] = {m_srvHeap->GetHeap()};   // HiZPass はアプリの SRV ヒープのテーブルを使う
             c->SetDescriptorHeaps(1, heaps);
-            m_vgHiZ->Build(c, depthSrvGpu);
+            Sub<VgState>().hiZ->Build(c, depthSrvGpu);
         };
         // ラスタあり: 二相目のラスタの後にもう 1 度作り直す（VG 自身の深度が入った最終深度 = 次フレームの一相目の入力）
         if (rasterOn) d.hzb.buildFinal = d.hzb.buildBetweenPhases;
     }
-    m_vg->Execute(d);
+    Sub<VgState>().vg->Execute(d);
 
     // 次フレームの一相目の入力（この HZB = 今フレームの深度）
-    m_vgHiZHistory = d.settings.hzbCulling && m_vgHiZ->IsReady();
-    std::memcpy(&m_vgPrevViewProj, &view.viewProjJittered, 64);
+    Sub<VgState>().hiZHistory = d.settings.hzbCulling && Sub<VgState>().hiZ->IsReady();
+    std::memcpy(&Sub<VgState>().prevViewProj, &view.viewProjJittered, 64);
 }
 
 nlohmann::json Application::VirtualGeometryStatsJson() const
@@ -905,8 +906,8 @@ nlohmann::json Application::VirtualGeometryStatsJson() const
     json j;
     j["enabled"] = st.enabled;
     j["gpuSupported"] = m_graphicsDevice ? m_graphicsDevice->SupportsDynamicResources() : false;
-    j["available"] = !m_vgUnavailable;
-    j["active"] = (m_vg != nullptr) && st.enabled;
+    j["available"] = !Sub<VgState>().unavailable;
+    j["active"] = (Sub<VgState>().vg != nullptr) && st.enabled;
     j["settings"] = {{"lodPixelError", st.lodPixelError}, {"hzbCulling", st.hzbCulling}, {"coneCulling", st.coneCulling},
                      {"instanceMinPx", st.instanceMinPx}, {"vramBudgetMB", st.vramBudgetMB},
                      {"raster", st.raster}, {"rasterAs", st.rasterAs}, {"smallPrimCull", st.smallPrimCull},
@@ -916,7 +917,7 @@ nlohmann::json Application::VirtualGeometryStatsJson() const
                      {"shadows", st.shadows}, {"shadowLodTexels", st.shadowLodTexels}, {"shadowTriBudgetM", st.shadowTriBudgetM}};
     j["meshShaders"] = m_graphicsDevice ? m_graphicsDevice->SupportsMeshShaders() : false;
     j["rasterWanted"] = VirtualGeometryRasterWanted(true);
-    j["hiddenProxies"] = m_vgHiddenEntities.size();     // VG 本体が描くためプロキシを外しているエンティティ数
+    j["hiddenProxies"] = Sub<VgState>().hiddenEntities.size();     // VG 本体が描くためプロキシを外しているエンティティ数
     j["note"] = "P4: メッシュシェーダ対応 GPU では VG 本体が可視性バッファ + 深度へ描かれ、材質 resolve（フォワードと同じライティング）で"
                 "色が付く。プロキシは主ビューの深度プリパス / フォワードから外れる（影 / TLAS / ピッキング / 物理はプロキシ）。"
                 "対象外（スキンド / 半透明 / カスタムシェーダー / マテリアルグラフ …）はプロキシで描く（ineligible）。.dxmat・テクスチャ上書き・"
@@ -946,9 +947,9 @@ nlohmann::json Application::VirtualGeometryStatsJson() const
         // 通常メッシュのまま描かれている「cook 中」「対象外」の理由（自動 cook の判定）
         j["autoCook"] = vgauto::Cooker::Get().StatusJson();
     }
-    if (!m_vg) return j;
+    if (!Sub<VgState>().vg) return j;
 
-    const vg::FrameStats& s = m_vg->GetStats();
+    const vg::FrameStats& s = Sub<VgState>().vg->GetStats();
     auto r3 = [](double v) { return std::round(v * 1000.0) / 1000.0; };
     j["valid"] = s.valid;
     j["instances"] = s.instances;
@@ -963,7 +964,7 @@ nlohmann::json Application::VirtualGeometryStatsJson() const
     j["cullGpuMs"] = r3(s.cullGpuMs);              // Execute からラスタを除いた GPU 時間（カリング + HZB 再構築）
     j["executeGpuMs"] = r3(s.executeGpuMs);        // Execute 全体（カリング + ラスタ + HZB 再構築）
     j["raster"] = {
-        {"active", s.rasterActive}, {"usedAs", s.rasterUsedAs}, {"supported", m_vg->RasterSupported()},
+        {"active", s.rasterActive}, {"usedAs", s.rasterUsedAs}, {"supported", Sub<VgState>().vg->RasterSupported()},
         {"gpuMs", r3(s.rasterGpuMs)}, {"gpuMsPhase1", r3(s.rasterPhaseGpuMs[0])}, {"gpuMsPhase2", r3(s.rasterPhaseGpuMs[1])},
         {"clusters", s.rasterClusters}, {"trianglesDrawn", s.trianglesDrawn},
         {"trianglesHw", s.trianglesDrawn}, {"trianglesSw", 0},          // SW ラスタは未実装（P3b。実測ゲートの判定は VG_P3_REPORT.md）
@@ -993,44 +994,44 @@ nlohmann::json Application::VirtualGeometryStatsJson() const
     // P4: G-Buffer（H2）/ 材質 resolve（H3）/ 決定論
     {
         u32 bound = 0, total = 0;
-        const u32 na = m_vg->AssetCount();
+        const u32 na = Sub<VgState>().vg->AssetCount();
         for (u32 i = 0; i < na; ++i)
         {
             vg::AssetInfo a;
-            if (!m_vg->GetAssetInfo(i, a) || !a.ready) continue;
+            if (!Sub<VgState>().vg->GetAssetInfo(i, a) || !a.ready) continue;
             ++total;
             if (a.materialsBound || a.materialCount == 0) ++bound;
         }
         j["resolve"] = {
-            {"supported", m_vg->ResolveSupported()}, {"active", s.resolveActive}, {"gpuMs", r3(s.resolveGpuMs)},
+            {"supported", Sub<VgState>().vg->ResolveSupported()}, {"active", s.resolveActive}, {"gpuMs", r3(s.resolveGpuMs)},
             {"gbufferActive", s.gbufferActive}, {"gbufferGpuMs", r3(s.gbufferGpuMs)},
             {"mainRsBindless", m_rootSignature ? m_rootSignature->IsBindless() : false},
             {"assetsWithMaterials", bound}, {"assetsReady", total},
-            {"appHeapDescriptors", m_vg->DescriptorsInUse()}, {"sharedAppHeap", m_vg->UsesExternalHeap()}};
+            {"appHeapDescriptors", Sub<VgState>().vg->DescriptorsInUse()}, {"sharedAppHeap", Sub<VgState>().vg->UsesExternalHeap()}};
         j["stableOrder"] = {{"active", s.stableOrder}, {"sortedClusters", s.sortedClusters}, {"skippedPhases", s.sortSkipped}};
         // VG の GPU 合計（カリング + ラスタ + HZB 再構築 + G-Buffer + resolve）
         j["vgGpuTotalMs"] = r3(s.executeGpuMs + s.gbufferGpuMs + s.resolveGpuMs);
     }
     // 影（2026-11-10）: 太陽の CSM へ VG の実ジオメトリで描いた分
     {
-        const vg::ShadowStats& ss = m_vg->GetShadowStats();
+        const vg::ShadowStats& ss = Sub<VgState>().vg->GetShadowStats();
         json vt = json::array(), vc = json::array();
         for (u32 i = 0; i < ss.views; ++i) { vt.push_back(ss.viewTriangles[i]); vc.push_back(ss.viewClusters[i]); }
         json texel = json::array();   // カスケードの 1 テクセル（cm）= LOD の誤差しきい値の単位
         for (u32 ci = 0; ci < kNumCascades; ++ci) texel.push_back(r3(200.0 * m_cascadeRadius[ci] / static_cast<double>(std::max(1u, m_shadowMapSize))));
-        j["shadow"] = {{"enabled", st.shadows}, {"active", m_vgShadowActiveThisFrame}, {"lodTexels", st.shadowLodTexels},
+        j["shadow"] = {{"enabled", st.shadows}, {"active", Sub<VgState>().shadowActiveThisFrame}, {"lodTexels", st.shadowLodTexels},
                        {"views", ss.views}, {"instances", ss.instances}, {"clusters", ss.clusters}, {"triangles", ss.triangles},
                        {"perViewTriangles", vt}, {"perViewClusters", vc}, {"nodesVisited", ss.nodesVisited},
                        {"clustersTested", ss.clustersTested}, {"overflow", ss.overflow}, {"gpuMs", r3(ss.gpuMs)}, {"cascadeTexelCm", texel},
-                       {"vgCascadesMask", m_vgShadowVgViews}, {"casters", m_vgShadowInst.size()},
-                       {"vgCastersPerCascade", {m_vgShadowCasters[0], m_vgShadowCasters[1], m_vgShadowCasters[2], m_vgShadowCasters[3]}},
+                       {"vgCascadesMask", Sub<VgState>().shadowVgViews}, {"casters", Sub<VgState>().shadowInst.size()},
+                       {"vgCastersPerCascade", {Sub<VgState>().shadowCasters[0], Sub<VgState>().shadowCasters[1], Sub<VgState>().shadowCasters[2], Sub<VgState>().shadowCasters[3]}},
                        {"triBudgetM", st.shadowTriBudgetM},
                        {"note", "太陽の CSM だけ（スポット / ポイント / RT 影 / 物理はプロキシ）。カスケードごとに、プロキシの偏差が lodTexels 以下ならプロキシ・超えるなら VG（vgCascadesMask）。RT サン影が有効なフレームは CSM が静的物を描かないので VG の影も描かない"}};
     }
     j["vramMB"] = r3(static_cast<double>(s.vramBytes) / 1048576.0);
     j["overflow"] = s.overflow;
     j["tauUsed"] = r3(s.tauUsed);
-    j["lodPixelHeight"] = m_vgLodHeight;   // τ を測る画面の高さ（px）。アップスケール時は出力解像度（内部解像度ではない）
+    j["lodPixelHeight"] = Sub<VgState>().lodHeight;   // τ を測る画面の高さ（px）。アップスケール時は出力解像度（内部解像度ではない）
     j["culled"] = {{"clustersFrustum", s.clustersCulledFrustum}, {"clustersCone", s.clustersCulledCone},
                    {"clustersHzbDeferred", s.clustersDeferred}, {"clustersHzbDropped", s.clustersHzbDropped},
                    {"nodesFrustum", s.nodesCulledFrustum}, {"nodesLod", s.nodesCulledLod}, {"nodesHzbDeferred", s.nodesDeferred},
@@ -1042,15 +1043,15 @@ nlohmann::json Application::VirtualGeometryStatsJson() const
     for (u32 i = 0; i < VG_HIST_LEVELS; ++i) if (s.levelHistogram[i]) last = i;
     for (u32 i = 0; i <= last; ++i) hist.push_back(s.levelHistogram[i]);
     j["levelHistogram"] = hist;
-    j["hzb"] = {{"history", m_vgHiZHistory},
-                {"width", m_vgHiZ ? m_vgHiZ->GetWidth() : 0}, {"height", m_vgHiZ ? m_vgHiZ->GetHeight() : 0},
-                {"mips", m_vgHiZ ? m_vgHiZ->GetMipCount() : 0}};
+    j["hzb"] = {{"history", Sub<VgState>().hiZHistory},
+                {"width", Sub<VgState>().hiZ ? Sub<VgState>().hiZ->GetWidth() : 0}, {"height", Sub<VgState>().hiZ ? Sub<VgState>().hiZ->GetHeight() : 0},
+                {"mips", Sub<VgState>().hiZ ? Sub<VgState>().hiZ->GetMipCount() : 0}};
     json assets = json::array();
-    const u32 n = m_vg->AssetCount();
+    const u32 n = Sub<VgState>().vg->AssetCount();
     for (u32 i = 0; i < n; ++i)
     {
         vg::AssetInfo a;
-        if (!m_vg->GetAssetInfo(i, a)) continue;
+        if (!Sub<VgState>().vg->GetAssetInfo(i, a)) continue;
         json aj = {{"id", a.id}, {"path", a.path}, {"ready", a.ready}, {"failed", a.failed}};
         if (a.ready)
         {
@@ -1062,8 +1063,8 @@ nlohmann::json Application::VirtualGeometryStatsJson() const
         assets.push_back(aj);
     }
     j["assets"] = assets;
-    j["pendingLoads"] = m_vg->PendingLoads();
-    j["entityMaterials"] = {{"entities", m_vg->KeyedMaterialCount()}, {"slots", m_vg->InstanceMaterialSlots()}};   // エンティティ単位の材質区間
+    j["pendingLoads"] = Sub<VgState>().vg->PendingLoads();
+    j["entityMaterials"] = {{"entities", Sub<VgState>().vg->KeyedMaterialCount()}, {"slots", Sub<VgState>().vg->InstanceMaterialSlots()}};   // エンティティ単位の材質区間
     return j;
 }
 

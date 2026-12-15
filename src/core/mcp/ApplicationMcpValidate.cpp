@@ -15,6 +15,7 @@
 // 物理（Jolt）を使わないので **Editor モードで動く**（Play しないと分からない、では手遅れ）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/GpuInstState.h"
 #include "ecs/components/CharacterController.h"
 #include "ecs/components/Colliders.h"
 #include "ecs/components/GridPlane.h"
@@ -576,7 +577,7 @@ Application::LayoutReport Application::RunLayoutValidation(int fixMode, float to
             }
             r.done = true;
         };
-        const bool canParallel = m_gpuInst.frame.empty() && props.size() >= 256;
+        const bool canParallel = Sub<GpuInstState>().frame.empty() && props.size() >= 256;
         const unsigned workers = canParallel
             ? (std::max)(1u, (std::min)(8u, std::thread::hardware_concurrency() / 4)) : 1u;
         if (workers <= 1)

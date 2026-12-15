@@ -4,6 +4,7 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/VgState.h"
 #include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
 #include "ecs/components/CameraComponent.h"
@@ -847,7 +848,7 @@ void Application::ApplyRenderResolution(u32 w, u32 h, u32 pw, u32 ph)
     if (m_hiZPass)          m_hiZPass->Resize(*m_graphicsDevice, w, h);
     m_foliageHzbValid = false;   // 植生: 作り直した Hi-Z はまだ一度も構築されていない（UAV 状態の空のテクスチャ）＝読まない
     // 仮想ジオメトリ P2 の二相 HZB（履歴も捨てる）。ここは WaitIdle 済みなので古いピラミッドを解放してよい。
-    if (m_vgHiZ)            { m_vgHiZ->Resize(*m_graphicsDevice, w, h); m_vgHiZHistory = false; }
+    if (Sub<VgState>().hiZ)            { Sub<VgState>().hiZ->Resize(*m_graphicsDevice, w, h); Sub<VgState>().hiZHistory = false; }
     if (m_contactShadowPass)m_contactShadowPass->Resize(*m_graphicsDevice, w, h);
     // ★ポスト後段（アップスケーラの出力より後ろ）は (pw,ph)。DLSS を使わなければ (w,h) と同じ。
     //   どれも深度 / 速度を UV でサンプルするので、内部解像度の深度とは寸法が違ってよい。
@@ -1246,7 +1247,7 @@ void AppAccess::UpdateShadingRevision(Application& app)
     const bool v2 = (want == 2);
     const bool waterOff = app.m_water && app.m_water->IsReady() && app.m_water->ShadingV2Requested() != v2;
     const bool foliageOff = app.m_foliage && app.m_foliage->ShadingV2Requested() != v2;
-    const bool vgOff = app.m_vg && app.m_vg->ShadingV2Requested() != v2;
+    const bool vgOff = app.Sub<VgState>().vg && app.Sub<VgState>().vg->ShadingV2Requested() != v2;
     const bool fwdOff = (want != s_shadingRevApplied);
     if (!fwdOff && !waterOff && !foliageOff && !vgOff) return;
     loadprof::ScopedTrackedTimer psoRebuildTimer(loadprof::Slot::PsoRebuild);   // 段 0 の計測: shadingRevision の追従（WaitIdle + PSO 作り直し）
@@ -1254,12 +1255,12 @@ void AppAccess::UpdateShadingRevision(Application& app)
     // 戻り値が偽 = シェーダを読めず前の PSO / PS のまま（要求は更新済みなので毎フレームは再試行しない。警告は各システムが出す）
     if (waterOff && !app.m_water->SetShadingV2(v2)) Logger::Warn("水: shadingRevision={} への切替に失敗（前の PSO のまま）", v2 ? 2 : 1);
     if (foliageOff && !app.m_foliage->SetShadingV2(v2)) Logger::Warn("植生: shadingRevision={} への切替に失敗（前の PSO のまま）", v2 ? 2 : 1);
-    if (vgOff && !app.m_vg->SetShadingV2(v2)) Logger::Warn("VG: shadingRevision={} への切替に失敗（前の PS のまま）", v2 ? 2 : 1);
+    if (vgOff && !app.Sub<VgState>().vg->SetShadingV2(v2)) Logger::Warn("VG: shadingRevision={} への切替に失敗（前の PS のまま）", v2 ? 2 : 1);
     if (!fwdOff)
     {
         Logger::Info("shadingRevision={}: 水 {} / 植生 {} / VG {} の V2 PSO を追従させました", static_cast<int>(want),
                      app.m_water ? app.m_water->V2PsoCount() : 0, app.m_foliage ? app.m_foliage->V2PsoCount() : 0,
-                     app.m_vg ? app.m_vg->V2PsoCount() : 0);
+                     app.Sub<VgState>().vg ? app.Sub<VgState>().vg->V2PsoCount() : 0);
         return;
     }
     s_shadingRevApplied = want;
@@ -1269,7 +1270,7 @@ void AppAccess::UpdateShadingRevision(Application& app)
     app.InvalidateTemporalHistory(true);   // V1<->V2 で絵が変わる（C5 以降）ので TAA / DDGI / フォグの履歴を捨てる
     Logger::Info("shadingRevision: {}（フォワード系 PSO を差し替えました。V2 PSO {} 本。水 {} / 植生 {} / VG {}）", static_cast<int>(want),
                  s_v2PsoCount[0] + s_v2PsoCount[1] + s_v2PsoCount[2], app.m_water ? app.m_water->V2PsoCount() : 0,
-                 app.m_foliage ? app.m_foliage->V2PsoCount() : 0, app.m_vg ? app.m_vg->V2PsoCount() : 0);
+                 app.m_foliage ? app.m_foliage->V2PsoCount() : 0, app.Sub<VgState>().vg ? app.Sub<VgState>().vg->V2PsoCount() : 0);
 }
 
 int AppAccess::AppliedShadingRevision() { return s_shadingRevApplied; }
@@ -1297,7 +1298,7 @@ void AppAccess::QueryShadingPsos(const Application& app, int& appliedRevision, i
     v2Terrain = s_v2PsoCount[2];
     v2Water = app.m_water ? app.m_water->V2PsoCount() : 0;       // FU-E-25: 実体が無ければ 0（V1 のシーンも 0）
     v2Foliage = app.m_foliage ? app.m_foliage->V2PsoCount() : 0;
-    v2Vg = app.m_vg ? app.m_vg->V2PsoCount() : 0;
+    v2Vg = app.Sub<VgState>().vg ? app.Sub<VgState>().vg->V2PsoCount() : 0;
 }
 
 // W2-C3: ForwardV2 / ForwardPhysV2 / ForwardMaskV2 / ForwardMaskPhysV2 / TerrainV2 / TerrainPhysV2 は ShaderRegistry に載った
@@ -1321,17 +1322,17 @@ void Application::RegisterShaderReloadHandlers()
         { L"Forward_VS.cso", L"Forward_PS.cso", L"ForwardLdr_PS.cso", L"ForwardInstanced_VS.cso",
           L"ForwardMask_PS.cso", L"ForwardPhys_PS.cso", L"ForwardMaskPhys_PS.cso",
           L"ForwardV2_PS.cso", L"ForwardMaskV2_PS.cso", L"ForwardPhysV2_PS.cso", L"ForwardMaskPhysV2_PS.cso" },
-        [this]() { WarnReloadAtV2(m_water ? m_water->V2PsoCount() : 0, m_foliage ? m_foliage->V2PsoCount() : 0, m_vg ? m_vg->V2PsoCount() : 0); RecreateForwardPsos(); });
+        [this]() { WarnReloadAtV2(m_water ? m_water->V2PsoCount() : 0, m_foliage ? m_foliage->V2PsoCount() : 0, Sub<VgState>().vg ? Sub<VgState>().vg->V2PsoCount() : 0); RecreateForwardPsos(); });
     m_shaderManager->RegisterReloadHandler(
         { L"ForwardSkinned_VS.cso", L"Forward_PS.cso", L"ForwardMask_PS.cso", L"ForwardPhys_PS.cso", L"ForwardMaskPhys_PS.cso",
           L"ForwardV2_PS.cso", L"ForwardMaskV2_PS.cso", L"ForwardPhysV2_PS.cso", L"ForwardMaskPhysV2_PS.cso" },
-        [this]() { WarnReloadAtV2(m_water ? m_water->V2PsoCount() : 0, m_foliage ? m_foliage->V2PsoCount() : 0, m_vg ? m_vg->V2PsoCount() : 0); RecreateSkinnedPsos(); });
+        [this]() { WarnReloadAtV2(m_water ? m_water->V2PsoCount() : 0, m_foliage ? m_foliage->V2PsoCount() : 0, Sub<VgState>().vg ? Sub<VgState>().vg->V2PsoCount() : 0); RecreateSkinnedPsos(); });
     m_shaderManager->RegisterReloadHandler(
         { L"ForwardGrid_VS.cso", L"ForwardGrid_PS.cso" },
         [this]() { RecreateGridPso(); });
     m_shaderManager->RegisterReloadHandler(
         { L"Terrain_VS.cso", L"Terrain_PS.cso", L"TerrainPhys_PS.cso", L"TerrainV2_PS.cso", L"TerrainPhysV2_PS.cso" },
-        [this]() { WarnReloadAtV2(m_water ? m_water->V2PsoCount() : 0, m_foliage ? m_foliage->V2PsoCount() : 0, m_vg ? m_vg->V2PsoCount() : 0); RecreateTerrainPsos(); });
+        [this]() { WarnReloadAtV2(m_water ? m_water->V2PsoCount() : 0, m_foliage ? m_foliage->V2PsoCount() : 0, Sub<VgState>().vg ? Sub<VgState>().vg->V2PsoCount() : 0); RecreateTerrainPsos(); });
     m_shaderManager->RegisterReloadHandler(
         { L"Emissive_VS.cso", L"Emissive_PS.cso" },
         [this]() { RecreateEmissivePso(); });

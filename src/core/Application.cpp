@@ -4,6 +4,7 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/GpuInstState.h"
 #include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
@@ -313,7 +314,7 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
     {
         m_fpsLimit = static_cast<f32>(PersistGet("video_fps", m_fpsLimit));
         m_instancingEnabled = PersistGet("render_instancing", 1.0) != 0.0;
-        m_gpuInst.threshold = static_cast<u32>(std::max(0.0, PersistGet("instance_gpu_threshold", 1024.0)));   // GPU 駆動のインスタンス群（4-3）
+        Sub<GpuInstState>().threshold = static_cast<u32>(std::max(0.0, PersistGet("instance_gpu_threshold", 1024.0)));   // GPU 駆動のインスタンス群（4-3）
         // クラスタードライティング（Forward+）。0 にすると「先頭 64 灯を総当たり」
         // フォールバックへ倒す（A/B 検証用。旧 8 灯経路そのものは残していない）。
         m_clusteredEnabled  = PersistGet("render_clustered", 1.0) != 0.0;
@@ -2559,7 +2560,7 @@ void Application::Shutdown()
     if (m_occlusionCull) m_occlusionCull->Shutdown();
     m_occlusionCull.reset();
     PathTracerShutdown();        // DXR パストレーサー（累積バッファ / 専用 TLAS。実行中のジョブがあればここで GPU 完了を待って落とす）
-    ShutdownVirtualGeometry();   // 仮想ジオメトリ P2（専用ヒープ / COPY キュー / m_vgHiZ のディスクリプタ）。ヒープより先に返す
+    ShutdownVirtualGeometry();   // 仮想ジオメトリ P2（専用ヒープ / COPY キュー / Sub<VgState>().hiZ のディスクリプタ）。ヒープより先に返す
     ShutdownFoliage();           // 植生 F1（compute / 間接描画バッファ。デバイス解放より前に）
     ShutdownGpuInst();           // GPU 駆動のインスタンス群（4-3。compute / 永続バッファ。デバイス解放より前に）
     ShutdownReflectionProbes();  // 反射プローブ（ディスクリプタ / キューブ配列。ヒープより前に）

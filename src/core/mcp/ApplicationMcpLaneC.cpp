@@ -4,6 +4,7 @@
 // Application の private に触れる処理は core/AppAccess.h のレーン C のブロックへ宣言する。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/GpuInstState.h"
 #include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
@@ -431,10 +432,10 @@ void AppAccess::CsmStaticCacheRecord(Application& app, ID3D12GraphicsCommandList
     //   ヒステリシス（CsmStaticCache::UpdateGroups）を通し、静的な群の集合が変わったときだけ全面を作り直す。
     static std::vector<CsmStaticCache::GroupIn> groupsIn;
     static std::vector<u8> groupFlags;
-    groupsIn.resize(app.m_gpuInst.frame.size());
-    for (size_t i = 0; i < app.m_gpuInst.frame.size(); ++i)
+    groupsIn.resize(app.Sub<GpuInstState>().frame.size());
+    for (size_t i = 0; i < app.Sub<GpuInstState>().frame.size(); ++i)
     {
-        const GpuInstFrameGroup& g = app.m_gpuInst.frame[i];
+        const GpuInstFrameGroup& g = app.Sub<GpuInstState>().frame[i];
         CsmStaticCache::GroupIn& o = groupsIn[i];
         o.key = Fnv(Fnv(1469598103934665603ull, &g.e, sizeof(g.e)), &g.guid, sizeof(g.guid));
         u64 h = Fnv(1469598103934665603ull, &g.guid, sizeof(g.guid));

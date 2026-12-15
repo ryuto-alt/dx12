@@ -24,6 +24,14 @@ SUBSYSTEM(McpIo, McpIoState, "core/sub/McpIoState.h")   // 段 2a: MCP の入出
 #include "core/sub/McpJobState.h"
 #endif
 SUBSYSTEM(McpJob, McpJobState, "core/sub/McpJobState.h")   // 段 2b: MCP の仕事（Git ジョブ / 知覚 / Undo 追跡 / 冪等キー / ディスパッチ表）
+#ifdef UNO_SUBSYSTEM_INCLUDES
+#include "core/sub/VgState.h"
+#endif
+SUBSYSTEM(Vg, VgState, "core/sub/VgState.h")   // 段 3: 仮想ジオメトリ（m_vg ほか m_vg* 一式）
+#ifdef UNO_SUBSYSTEM_INCLUDES
+#include "core/sub/GpuInstState.h"
+#endif
+SUBSYSTEM(GpuInst, GpuInstState, "core/sub/GpuInstState.h")   // 段 3: GPU 駆動のインスタンス群（旧 m_gpuInst）
 // ==== r4 end ====
 // ==== lane-A begin ====
 // ==== lane-A end ====

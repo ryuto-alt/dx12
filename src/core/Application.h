@@ -1,6 +1,4 @@
 #pragma once
-#include "renderer/vg/VgGpuTypes.h"   // 影: vg::VgInstanceInput（m_vgShadowInst）
-
 #include "Types.h"
 #include "Window.h"
 #include "GameClock.h"
@@ -62,7 +60,6 @@
 #include "renderer/ClusteredLightCulling.h"  // LightGPU を値で持つので完全型が要る（軽量ヘッダ）
 #include "renderer/DecalSystem.h"            // DecalGPU を値で持つので同上
 #include "renderer/LightCookieSystem.h"     // スポットのクッキー / IES（unique_ptr のデストラクタに完全型が要る）
-#include "core/ApplicationGpuInstance.h"     // GPU 駆動のインスタンス群の状態（GpuInstState を値で持つので完全型が要る）
 #include "core/loading/SceneLoadPipeline.h"  // シーン読み込みの状態機械 S0〜S6（値メンバで持つので完全型が要る）
 #include "core/loading/LoadingOverlay.h"     // ロード演出（専用スレッドの重ね窓。値メンバ）
 
@@ -93,6 +90,8 @@ namespace dx12e
     class SSAOPass;
     class ContactShadowPass;
     class HiZPass;
+    struct GpuInstGroupRt;      // core/sub/GpuInstState.h（GPU 駆動のインスタンス群。R4 段 3）
+    struct GpuInstFrameGroup;   // 同上
     class OcclusionCullPass;
     struct CachedModel;   // resource/ResourceManager.h（RebindModelEntities）
     namespace vg { class VirtualGeometrySystem; }   // renderer/vg/VirtualGeometrySystem.h（仮想ジオメトリ P2）
@@ -1889,12 +1888,7 @@ private:
     // ON にすると深度プリパスが走り（HZB の入力）、VirtualGeometry コンポーネントを持つエンティティを GPU でカリングして
     // 統計だけを出す（MCP vg_stats / perf_stats.gpuPassMs.vgCull）。プロキシ（MeshRenderer）は従来経路で描かれる。
     // 実装は ApplicationVg.cpp。専用ルートシグネチャ・専用ディスクリプタヒープ（メインの RS / SRV ヒープには触れない）。
-    std::unique_ptr<vg::VirtualGeometrySystem> m_vg;
-    std::unique_ptr<HiZPass>                   m_vgHiZ;             // 二相 HZB（前フレームの深度 → 二相目で今フレームの深度から作り直す）
-    bool                                       m_vgUnavailable = false;   // 初期化に失敗した（GPU 非対応など）。以後は試さない
-    bool                                       m_vgHiZHistory  = false;   // m_vgHiZ に前フレームの深度が入っている
-    DirectX::XMFLOAT4X4                        m_vgPrevViewProj{};        // 前フレームの（ジッタ付き）VP
-    std::unordered_map<u32, DirectX::XMFLOAT4X4> m_vgPrevWorld;         // entity → 前フレームの world（HZB 一相目の再投影用）
+    // ★状態（旧 m_vg / m_vgHiZ ほか m_vg* 18 個）は core/sub/VgState.h（R4 段 3）。`Sub<VgState>()` で読む。
     bool VirtualGeometryCullWanted(bool primary) const;   // 設定が ON かつ初期化に失敗していない
     // P3: ラスタの入力（RenderView が深度まわりを渡す）。active でなければ P2 と同じ（カリングだけ）。
     struct VgRasterIn
@@ -1911,26 +1905,12 @@ private:
     // P3: VG が描くエンティティ（アセット準備済み）の集合を作る。BuildDrawList が DrawItem::vg を立てるのに使う（ラスタ OFF なら空）
     void VirtualGeometryCollectProxyHide();
     bool VirtualGeometryHidesProxy(entt::entity e) const;
-    std::unordered_set<u32> m_vgHiddenEntities;
-    bool m_vgSkipProxies = false;    // 主ビューの深度プリパス〜フォワードの間だけ true（影 / TLAS / ピッキングは常にプロキシを見る）
-    // 影（2026-11-10）: 太陽の CSM へ VG のクラスタを深度だけで描く。true の間（CSM パスの間だけ）は CSM がプロキシを描かない。
-    bool m_vgShadowSkipProxies = false;
     bool VirtualGeometryShadowWanted() const;     // 設定 shadows + ラスタ有効 + VG が描くエンティティがある
     // CSM の全カスケードへ VG を描く（影マップは DEPTH_WRITE で渡す。プロキシ等はもう描いてある）。描いたら true
     bool RunVirtualGeometryShadowCsm(ID3D12GraphicsCommandList* cmd, u32 frameIndex);
-    bool m_vgShadowActiveThisFrame = false;
     // 影: このフレームの CSM で VG を描くインスタンス（PrepareVirtualGeometryShadow が作る）と、エンティティ → 「VG を描かないカスケード」のビット
     bool PrepareVirtualGeometryShadow(const DirectX::XMFLOAT3& camPos);
-    f32 m_vgShadowCasterCap[4] = {1e9f, 1e9f, 1e9f, 1e9f};   // カスケードごとに VG で描く物の数の上限（三角形の目安から毎フレーム見直す）
-    u32 m_vgShadowCasters[4] = {};                          // 統計: このフレーム VG で描く物の数（カスケードごと）
     bool VgShadowDrawsProxy(entt::entity e, u32 slice) const;   // CSM の slice でこのエンティティのプロキシを描くか
-    std::vector<vg::VgInstanceInput> m_vgShadowInst;
-    std::unordered_map<u32, u32> m_vgShadowSkip;
-    u32 m_vgShadowSlice = 0;
-    u32 m_vgShadowVgViews = 0;   // 統計: VG が 1 体以上を描くカスケードのビット
-    // 自動 cook（MeshRenderer::vgAutoPath）のエンティティがシーンにある。シーンの VG 設定が OFF でもそれらだけは VG で描く
-    // （「置くだけで VG」。VirtualGeometryCollectProxyHide が毎フレーム数え直す）。
-    bool m_vgAutoPresent = false;
     // 暫定シェーディング / デバッグ可視化（P4 の resolve まで）。描いたら true
     bool DrawVirtualGeometryDebug(ID3D12GraphicsCommandList* cmd, u32 frameIndex, u32 mode, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
                                   u32 w, u32 h, f32 zFar);
@@ -1983,7 +1963,7 @@ private:
     // ---- GPU 駆動のインスタンス群（設計 docs/SCENE_FORMAT_DESIGN.md §4.2 = 4-3）。実装は ApplicationInstanceGpu.cpp ----
     // ★しきい値（settings.json "instance_gpu_threshold"。0 = 無効）以上の不透明な群だけが GPU 経路に乗る。BuildDrawList は乗った群を DrawItem へ展開せず
     //   m_gpuInst.frame へ積み、描画パスが群ごとに GPU カリング → ExecuteIndirect する。無効 / 乗れない群 / 知覚・パストレーサーの要求フレームは従来の展開。
-    GpuInstState m_gpuInst;
+    // ★状態（旧 m_gpuInst）は core/sub/GpuInstState.h（R4 段 3）。`Sub<GpuInstState>()` で読む。
     bool GpuInstUsable() const;
     bool GpuInstEnsureSystem();
     void GpuInstBeginFrame(const DirectX::XMFLOAT3& camPos);
@@ -2045,7 +2025,6 @@ private:
     bool m_dlssThisFrame     = false;   // PrepareFrame が決める「今フレーム DLSS で解決するか」（ジッタ位相・ミップバイアスもこれに従う）
     bool m_dlssFallbackLogged = false;  // 縮退の理由をログに出したか（モードを変えるとリセット）
     u32  m_postW = 0, m_postH = 0;      // ポスト後段（DLSS 出力以降）の解像度。DLSS でなければ m_renderW/H と同じ
-    u32  m_vgLodHeight = 0;             // VG: τ を測った画面の高さ（出力解像度。vg_stats.lodPixelHeight）
     f32  m_texMipBias = 0.0f;           // 今フレームのテクスチャのミップバイアス（b1 の _clusterReserved[8].y）
     // 今フレーム DLSS を使うべきか（設定 + 可用性 + 透視ビュー）。reason は使えない理由（使うなら空）。
     bool DlssWanted(std::string* reason = nullptr) const;

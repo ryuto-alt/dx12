@@ -9,6 +9,7 @@
 //   ・★しきい値 0（無効）/ 条件を満たさない群 / 知覚・パストレーサーの要求フレームは従来の DrawItem 展開（絵は不変）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/GpuInstState.h"
 #include "core/sub/McpJobState.h"
 #include "ecs/components/MeshRenderer.h"
 #include "ecs/components/Terrain.h"
@@ -80,7 +81,7 @@ GpuInstPickCache& EnsurePickCache(GpuInstState& S, u32 key, const instgroup::Ins
 // ---------------------------------------------------------------------------
 bool Application::GpuInstUsable() const
 {
-    if (m_gpuInst.threshold == 0 || m_gpuInst.unavailable || m_gpuInst.forceCpuThisFrame) return false;
+    if (Sub<GpuInstState>().threshold == 0 || Sub<GpuInstState>().unavailable || Sub<GpuInstState>().forceCpuThisFrame) return false;
     // 描画に使うインスタンシング PSO が全部あること（無いと、DrawItem へ展開しない群が描かれなくなる）
     if (!m_instancingEnabled || !m_pipelineStateInst || !m_pipelineStateInstLEqual) return false;
     if (!m_shadowPipelineStateInst || !m_depthPrepassPSOInst) return false;
@@ -90,14 +91,14 @@ bool Application::GpuInstUsable() const
 
 bool Application::GpuInstEnsureSystem()
 {
-    if (m_gpuInst.culler) return m_gpuInst.culler->IsReady() && m_gpuInst.cmdSig;
-    if (m_gpuInst.unavailable || !m_graphicsDevice) return false;
+    if (Sub<GpuInstState>().culler) return Sub<GpuInstState>().culler->IsReady() && Sub<GpuInstState>().cmdSig;
+    if (Sub<GpuInstState>().unavailable || !m_graphicsDevice) return false;
     auto c = std::make_unique<instgpu::InstanceGpuCuller>();
     std::string err;
     if (!c->Initialize(m_graphicsDevice->GetDevice(), PathResolver::ShaderDirW(), FrameResources::kFrameCount, &err))
     {
         Logger::Warn("GPU 駆動のインスタンス群: 初期化に失敗したので無効にする（{}）。大きな群は従来の展開で描く", err);
-        m_gpuInst.unavailable = true;
+        Sub<GpuInstState>().unavailable = true;
         return false;
     }
     // コマンドシグネチャ（DrawIndexedInstanced 引数だけ。ルート引数は差し替えない＝ルートシグネチャ無し）
@@ -107,33 +108,33 @@ bool Application::GpuInstEnsureSystem()
     cs.ByteStride = 20;
     cs.NumArgumentDescs = 1;
     cs.pArgumentDescs = &arg;
-    if (FAILED(m_graphicsDevice->GetDevice()->CreateCommandSignature(&cs, nullptr, IID_PPV_ARGS(&m_gpuInst.cmdSig))))
+    if (FAILED(m_graphicsDevice->GetDevice()->CreateCommandSignature(&cs, nullptr, IID_PPV_ARGS(&Sub<GpuInstState>().cmdSig))))
     {
         Logger::Warn("GPU 駆動のインスタンス群: コマンドシグネチャの作成に失敗したので無効にする");
-        m_gpuInst.unavailable = true;
+        Sub<GpuInstState>().unavailable = true;
         return false;
     }
-    m_gpuInst.culler = std::move(c);
+    Sub<GpuInstState>().culler = std::move(c);
     SetPickExtraSource([this](const PickInstanceVisitor& fn) { GpuInstVisitPick(fn); });   // ピッキング / ホバー / MCP のレイキャストが群のインスタンスも拾う
-    Logger::Info("GPU 駆動のインスタンス群: 初期化（しきい値 {} 個以上の不透明な群を GPU カリング + ExecuteIndirect）", m_gpuInst.threshold);
+    Logger::Info("GPU 駆動のインスタンス群: 初期化（しきい値 {} 個以上の不透明な群を GPU カリング + ExecuteIndirect）", Sub<GpuInstState>().threshold);
     return true;
 }
 
 void Application::ShutdownGpuInst()
 {
-    m_gpuInst.frame.clear();
+    Sub<GpuInstState>().frame.clear();
     SetPickExtraSource(nullptr);
-    m_gpuInst.pick.clear();
-    m_gpuInst.groups.clear();   // Group のデストラクタが DeferredRelease へ渡す（呼び出し側が GPU を止めた後なので即時でもよい）
-    m_gpuInst.cmdSig.Reset();
-    if (m_gpuInst.culler) m_gpuInst.culler->Shutdown();
-    m_gpuInst.culler.reset();
+    Sub<GpuInstState>().pick.clear();
+    Sub<GpuInstState>().groups.clear();   // Group のデストラクタが DeferredRelease へ渡す（呼び出し側が GPU を止めた後なので即時でもよい）
+    Sub<GpuInstState>().cmdSig.Reset();
+    if (Sub<GpuInstState>().culler) Sub<GpuInstState>().culler->Shutdown();
+    Sub<GpuInstState>().culler.reset();
 }
 
 // BuildDrawList の先頭で呼ぶ（フレームの状態をリセット）。
 void Application::GpuInstBeginFrame(const DirectX::XMFLOAT3& camPos)
 {
-    GpuInstState& S = m_gpuInst;
+    GpuInstState& S = Sub<GpuInstState>();
     S.lastStats = S.stats;
     S.stats = GpuInstStats{};
     S.frame.clear();
@@ -155,7 +156,7 @@ bool Application::GpuInstTakeGroup(entt::entity e, const MeshRenderer& r, const 
                                    const std::shared_ptr<instgroup::InstanceSet>& set, const DirectX::XMFLOAT4X4& groupWorld,
                                    bool moved, const DirectX::XMFLOAT4X4& prevGroupWorld, u64 guid)
 {
-    GpuInstState& S = m_gpuInst;
+    GpuInstState& S = Sub<GpuInstState>();
     auto why = [&](const char* msg)
     {
         ++S.stats.cpuFallbackGroups;
@@ -202,7 +203,7 @@ bool Application::GpuInstTakeGroup(entt::entity e, const MeshRenderer& r, const 
 GpuInstGroupRt* Application::GpuInstPrepare(ID3D12GraphicsCommandList* cmd, const GpuInstFrameGroup& fg)
 {
     using namespace DirectX;
-    GpuInstState& S = m_gpuInst;
+    GpuInstState& S = Sub<GpuInstState>();
     GpuInstGroupRt& rt = S.groups[static_cast<u32>(entt::to_integral(fg.e))];
     if (rt.lastFrame == S.frameCounter) return (rt.gpu && !rt.failed && rt.gpu->HasData()) ? &rt : nullptr;   // 今フレームは準備済み
     rt.lastFrame = S.frameCounter;
@@ -306,7 +307,7 @@ bool Application::GpuInstCull(ID3D12GraphicsCommandList* cmd, GpuInstGroupRt& rt
                               f32 texelWorld, const float color[4], bool writePrev, u32 frameIndex, bool mainView)
 {
     using namespace DirectX;
-    GpuInstState& S = m_gpuInst;
+    GpuInstState& S = Sub<GpuInstState>();
     instgpu::CullView cv;
     XMFLOAT4X4 vp;
     XMStoreFloat4x4(&vp, viewProj);
@@ -352,8 +353,8 @@ void Application::GpuInstExecute(ID3D12GraphicsCommandList* cmd, const GpuInstFr
     {
         const D3D12_INDEX_BUFFER_VIEW ib = mesh->GetIndexBufferLod(l).GetView();
         cmd->IASetIndexBuffer(&ib);
-        cmd->ExecuteIndirect(m_gpuInst.cmdSig.Get(), 1, rt.gpu->ArgsResource(), rt.gpu->ArgsOffset(sub, l), nullptr, 0);
-        ++m_gpuInst.stats.draws;
+        cmd->ExecuteIndirect(Sub<GpuInstState>().cmdSig.Get(), 1, rt.gpu->ArgsResource(), rt.gpu->ArgsOffset(sub, l), nullptr, 0);
+        ++Sub<GpuInstState>().stats.draws;
         ++m_statDraws;
         ++m_passBucket->draws;
     }
@@ -367,7 +368,7 @@ void Application::GpuInstDrawDepth(const DirectX::XMMATRIX& viewProj, PipelineSt
                                    bool velocityMode, const DirectX::XMMATRIX& prevViewProj, const DirectX::XMFLOAT2& jitterNdc)
 {
     using namespace DirectX;
-    GpuInstState& S = m_gpuInst;
+    GpuInstState& S = Sub<GpuInstState>();
     if (S.frame.empty() || !instPSO || !S.culler) return;
     ID3D12GraphicsCommandList* cmd = m_commandList->GetNative();
     const XMMATRIX passVpT = XMMatrixTranspose(viewProj);
@@ -411,7 +412,7 @@ void Application::GpuInstDrawDepth(const DirectX::XMMATRIX& viewProj, PipelineSt
 void Application::GpuInstDrawMain(ID3D12GraphicsCommandList* cmd, u32 frameIndex, const DirectX::XMMATRIX& viewProj, bool depthPrepassActive)
 {
     using namespace DirectX;
-    GpuInstState& S = m_gpuInst;
+    GpuInstState& S = Sub<GpuInstState>();
     if (S.frame.empty() || !S.culler) return;
     PipelineState* instPso = depthPrepassActive ? m_pipelineStateInstLEqual.get() : m_pipelineStateInst.get();
     if (!instPso) return;
@@ -495,7 +496,7 @@ void Application::GpuInstDrawMain(ID3D12GraphicsCommandList* cmd, u32 frameIndex
 void Application::GpuInstVisitPick(const std::function<void(entt::entity, const DirectX::XMFLOAT4X4&, const DirectX::XMFLOAT3&, f32, u32)>& fn)
 {
     using namespace DirectX;
-    GpuInstState& S = m_gpuInst;
+    GpuInstState& S = Sub<GpuInstState>();
     if (S.frame.empty() || !m_scene) return;
     auto& reg = m_scene->GetRegistry();
     for (const GpuInstFrameGroup& fg : S.frame)
@@ -519,7 +520,7 @@ void Application::GpuInstVisitPick(const std::function<void(entt::entity, const 
 const std::vector<DrawItem>* Application::GpuInstOverlayItems()
 {
     using namespace DirectX;
-    GpuInstState& S = m_gpuInst;
+    GpuInstState& S = Sub<GpuInstState>();
     if (S.frame.empty() || !m_editorCtx || !m_scene) return &m_drawItems;
     auto& reg = m_scene->GetRegistry();
     std::unordered_set<entt::entity> roots(m_editorCtx->selectedEntities.begin(), m_editorCtx->selectedEntities.end());
@@ -596,7 +597,7 @@ const std::vector<DrawItem>* Application::GpuInstOverlayItems()
 
 nlohmann::json Application::GpuInstStatsJson() const
 {
-    const GpuInstState& S = m_gpuInst;
+    const GpuInstState& S = Sub<GpuInstState>();
     const GpuInstStats& t = S.lastStats;
     nlohmann::json j;
     j["threshold"] = S.threshold;
