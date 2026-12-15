@@ -93,11 +93,13 @@ ImVec4 KindTint(relnotes::Kind k)
 }
 
 // 文字の大きさ（論理 px。描くときに P() を通す）。本文はエディタ標準（16）以上に揃える。
-constexpr float kPillPx = 13.0f;     // バッジ（種類・件数）
-constexpr float kPillH  = 24.0f;
-constexpr float kBodyPx = 16.0f;     // 本文・項目の題
-constexpr float kDescPx = 15.0f;     // 説明文
-constexpr float kMetaPx = 14.0f;     // 日付・件数・補足
+// （このフォントは em が小さく、ImGui の既定 16 で描いても見かけは 12px 相当。そのぶん大きめに取る）
+constexpr float kPillPx = 14.0f;     // バッジ（種類・件数）・分野名
+constexpr float kPillH  = 26.0f;
+constexpr float kBodyPx = 18.0f;     // 本文・項目の題
+constexpr float kDescPx = 17.0f;     // 説明文
+constexpr float kMetaPx = 15.0f;     // 日付・件数・補足
+constexpr float kCardTitlePx = 19.0f;
 
 // 色つきの小さなラベル（角丸の薄い面 + 文字）。幅を返す。
 float Pill(ImDrawList* dl, ImVec2 pos, const char* label, const ImVec4& tint)
@@ -163,7 +165,7 @@ Action Draw(State& s)
     {
         int f[3];
         const bool upgraded = !s.manual && relnotes::ParseVersion(s.from, f) && relnotes::CompareVersions(s.from, s.to) < 0;
-        const float px = 26.0f;
+        const float px = 28.0f;
         float x = wp.x + pad;
         const float lineH = P(px) + P(4.0f);
         auto seg = [&](const char* t, const ImVec4& c) {
@@ -208,7 +210,7 @@ Action Draw(State& s)
     }
 
     // ================= 本文（スクロール） =================
-    const float footerH = P(70.0f);
+    const float footerH = P(74.0f);
     ImGui::SetCursorScreenPos(ImVec2(wp.x, hy));
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, P(8.0f));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4());
@@ -231,7 +233,7 @@ Action Draw(State& s)
             // ---- 版の見出し行（複数の版のときだけ。単独は画面の見出しが担う）----
             if (multi)
             {
-                const float rh = P(54.0f);
+                const float rh = P(58.0f);
                 const ImVec2 a(x0, y), b(x0 + w, y + rh);
                 ImGui::SetCursorScreenPos(a);
                 const bool clicked = ImGui::InvisibleButton("##rel", ImVec2(w, rh));
@@ -243,8 +245,8 @@ Action Draw(State& s)
                 cdl->AddRect(a, b, U(Mix(th::Border, HueHi(), h * 0.6f)), Rd(6.0f), 0, 1.0f);
                 ui::DrawIconCentered(cdl, open ? ICON_CHEVRON_DOWN : ICON_CHEVRON_RIGHT, ImVec2(a.x + P(20.0f), a.y + rh * 0.5f), U(th::TextMid), P(16.0f));
                 const std::string v = "v" + r.version;
-                const float vw = TextW(FBold(), 18.0f, v.c_str());
-                cdl->AddText(FBold(), P(18.0f), ImVec2(a.x + P(40.0f), a.y + (rh - P(18.0f)) * 0.5f - P(1.0f)), U(ri == 0 ? HueHi() : th::Text), v.c_str());
+                const float vw = TextW(FBold(), kCardTitlePx, v.c_str());
+                cdl->AddText(FBold(), P(kCardTitlePx), ImVec2(a.x + P(40.0f), a.y + (rh - P(kCardTitlePx)) * 0.5f - P(1.0f)), U(ri == 0 ? HueHi() : th::Text), v.c_str());
                 cdl->AddText(FMono(), P(kMetaPx), ImVec2(a.x + P(40.0f) + vw + P(12.0f), a.y + (rh - P(kMetaPx)) * 0.5f), U(th::TextMid), r.date.c_str());
                 // 件数のラベル（右寄せ）。幅が足りなければ見出し文を優先して省く。
                 float rx = b.x - P(12.0f);
@@ -295,7 +297,7 @@ Action Draw(State& s)
                     for (size_t c = 0; c < 2 && i + c < r.highlights.size(); ++c)
                     {
                         const relnotes::Highlight& hl = r.highlights[i + c];
-                        const float head = std::max(iconD, P(18.0f) + P(4.0f) + TextH(FBold(), 17.0f, titleW, hl.title.c_str()));
+                        const float head = std::max(iconD, P(21.0f) + P(4.0f) + TextH(FBold(), kCardTitlePx, titleW, hl.title.c_str()));
                         hs[c] = cpad + head + P(10.0f) + TextH(FBody(), kDescPx, bodyW, hl.body.c_str()) + cpad;
                         rowH = std::max(rowH, hs[c]);
                     }
@@ -320,8 +322,8 @@ Action Draw(State& s)
                         ui::DrawIconCentered(cdl, AreaIcon(hl.area), ic, U(Mix(tint, th::Text, 0.25f)), P(20.0f));
                         // 分野名 + 題
                         cdl->AddText(FBody(), P(kPillPx), ImVec2(a.x + textX, a.y + cpad - P(1.0f)), U(Mix(tint, th::Text, 0.45f)), relnotes::AreaLabel(hl.area));
-                        const float th_ = Wrapped(cdl, FBold(), 17.0f, ImVec2(a.x + textX, a.y + cpad + P(18.0f)), U(th::Text), hl.title.c_str(), titleW);
-                        const float head = std::max(iconD, P(18.0f) + P(4.0f) + th_);
+                        const float th_ = Wrapped(cdl, FBold(), kCardTitlePx, ImVec2(a.x + textX, a.y + cpad + P(21.0f)), U(th::Text), hl.title.c_str(), titleW);
+                        const float head = std::max(iconD, P(21.0f) + P(4.0f) + th_);
                         Wrapped(cdl, FBody(), kDescPx, ImVec2(a.x + cpad, a.y + cpad + head + P(10.0f)), U(th::TextMid), hl.body.c_str(), bodyW);
                         if (!hl.detail.empty())
                         {
