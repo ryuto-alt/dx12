@@ -270,13 +270,17 @@ Action Draw(State& s)
                 if (availW > P(60.0f))
                 {
                     std::string t = r.headline;
-                    while (t.size() > 3 && TextW(FBody(), kDescPx, t.c_str()) > availW)
+                    if (TextW(FBody(), kDescPx, t.c_str()) > availW)
                     {
-                        size_t cut = t.size() - 1;
-                        while (cut > 0 && (static_cast<unsigned char>(t[cut]) & 0xC0) == 0x80) --cut;   // UTF-8 の先頭バイトまで戻す
-                        t.resize(cut);
-                        // 省略記号は ASCII の「...」で描く（このフォントに「…」の字が無く、何も出ずに切れて見えた）
-                        if (t.size() > 3 && TextW(FBody(), kDescPx, (t + "...").c_str()) <= availW) { t += "..."; break; }
+                        // 省略記号は ASCII の「...」で描く（このフォントに「…」の字が無く、何も出ずに切れて見えた）。
+                        // 「...」を付けても収まるところまで削ってから付ける。
+                        while (t.size() > 3 && TextW(FBody(), kDescPx, (t + "...").c_str()) > availW)
+                        {
+                            size_t cut = t.size() - 1;
+                            while (cut > 0 && (static_cast<unsigned char>(t[cut]) & 0xC0) == 0x80) --cut;   // UTF-8 の先頭バイトまで戻す
+                            t.resize(cut);
+                        }
+                        t += "...";
                     }
                     cdl->AddText(FBody(), P(kDescPx), ImVec2(hx, a.y + (rh - P(kDescPx)) * 0.5f - P(0.5f)), U(th::TextMid), t.c_str());
                 }
