@@ -199,9 +199,71 @@ Core を変えると約 140 本のリンクが必ず走る(ステップ数の大
 - State のヘッダを 1 行変えたときの再コンパイルは 5〜7 本(残り約 138 ステップはリンク)。Application.h を 1 行変えたときの 75 本より 1 桁少ない。足し口を State に寄せる狙いどおりに効いている。
 - ステップ数は決定的。秒は他セッション(W3 のビルド)との同居でぶれる。Application.h の秒は段 1 の 361.6 とほぼ同じで、**Application.h を触ると全 Application TU が建て直る構造は R4 では変わらない**(R4 の成果は「触らずに済む足し口を作ること」)。
 - 段 3・4 で Application.h から外した include: `renderer/vg/VgGpuTypes.h` / `core/ApplicationGpuInstance.h` / `project/Project.h` / `project/GitStatusService.h`(GitIntegration.h・GitParse.h・`<thread>` などを連れていたもの)。Application.h を include するだけの TU(エディタのパネルなど)は、これらを直接 include する必要が出た所だけ足した(ビルドで赤くならなかった)。
-- Core.lib の LNK1235(COFF シンボル テーブルが壊れている)が、段 3 と段 4a の初回ビルドで 1 回ずつ出た(GameRuntime / DX12Engine のリンク)。`Core.lib` を消して同じコマンドを再実行すると通った(段 4b は 1 回で通った)。原因は未調査(他セッションのビルドと同時に Core.lib を書いた可能性)。
+- Core.lib の LNK1235(COFF シンボル テーブルが壊れている)が、段 3 と段 4a の初回ビルドで 1 回ずつ出た(GameRuntime / DX12Engine のリンク)。`Core.lib` を消して同じコマンドを再実行すると通った(段 4b は 1 回で通った)。原因は §12.8(増分リンクの .ilk。lib を消す必要はない。build.ps1 が自動で建て直す)。
 
 ### 12.5 段 3・4 のテスト
 
 - Release /W4 /WX の -Tests ビルド: 3 コミットとも成功、`#deps 0` は 0
 - ctest -All -StrictRed(サブ PC): 3 コミットとも 280 件中 278 件合格。赤は UiTokenLintTests / SplashGameSelftest の 2 件だけ(既知)。LookdevCheckUnit は今回通った(npm ci 済み)。
+
+### 12.6 段 7(MCP 登録の自由関数化。全 36 グループ移行後。2026-12-15、サブ PC、-Jobs 4、CCACHE_DISABLE=1)
+
+`incremental_bench.ps1` に `McpRegisterList`(登録表の末尾へコメント 1 行。.inc は X マクロの中で展開されるので namespace 行は足せない)と `McpNewGroup`(中身の無い `ApplicationMcpBench.cpp` + 表に `MCP_REGISTER(Bench)` + `core/CMakeLists.txt` に 1 行 = 再 configure を含む)のケースを足した。
+
+| ケース | 秒 | ステップ(N) | コンパイル(.obj) | メモ |
+|---|---|---|---|---|
+| Application.h に 1 行 | 301.4 | 218 | **76** | 段 4b 後(399.6 秒 / 217 / 75)とほぼ同じ。+1 本は段 7 で増えた `McpContext.cpp`(Core)。Application.h を触ると Application 系 TU が建て直る構造は変わらない |
+| `core/sub/GitState.h` に 1 行 | 91.7 | 143 | **5** | 段 4b 後と同じ(80.2 秒 / 143 / 5) |
+| `core/mcp/McpRegisterList.inc` に 1 行 | 172.5 | 172 | **34** | 表を展開する TU(`McpRegistrar.h` を include する MCP の TU 全部 + ApplicationMcp.cpp)。Application.h(76)の半分以下だが、State(5)よりは多い |
+| 新しい MCP グループを 1 つ足す(+ CMake 再 configure) | 271.9 | 177 | **37** | 新しい .cpp 1 本 + 表の展開 TU。**Application.h は触らない**。ステップ数は §12.8 の LNK1235 の自動復旧(.ilk を消して建て直し)を含む。復旧なしの 1 回目は 82 ステップ・37 コンパイルで LNK1235 で止まった |
+
+- 段 7 以前は、新しい MCP グループを足すと Application.h に宣言 1 行(`RegisterMcpXxxMethods()`)を足す必要があり、**76 本のコンパイル**だった。段 7 後は表(34 本)と新しい .cpp(1 本)だけで、Application.h の 76 本を避けられる。
+- 秒はサブ PC の他セッションのビルドと同居してぶれる。比べるのはステップ数・コンパイル数。
+
+### 12.7 R4 全体のまとめ(段 0〜7)
+
+「Application.h に 1 行」「State.h に 1 行」をヘッダごとに測り、**同条件**(サブ PC、-Jobs 4、CCACHE_DISABLE=1、`incremental_bench.ps1`、`build.ps1 -Tests`)の項目と条件が違う項目に分ける。
+
+**同条件(秒は他セッションの負荷でぶれるのでステップ数とコンパイル数で見る)**
+
+| 段 | Application.h に 1 行(ステップ / コンパイル) | State.h に 1 行(ステップ / コンパイル) |
+|---|---|---|
+| R3 後(参考。別の時間帯・別の PC 負荷) | 211 / 記録なし | - |
+| 段 0(土台のみ) | 217 / 記録なし | - |
+| 段 1(Play) | 218 / 記録なし | PlayState 155 / 記録なし |
+| 段 2b(Mcp 状態) | 217 / 記録なし | McpIoState 159 / 記録なし、McpJobState 154 / 記録なし |
+| 段 4b(VG / GpuInst / Project / Build / Git) | 217 / 75 | GitState 143 / 5、VgState 143 / 5、GpuInstState 145 / 7 |
+| **段 7 後(最終)** | **218 / 76** | **GitState 143 / 5** |
+
+**条件が違う項目**
+
+- コンパイル数の列は段 4b(12.4)から測り始めた。段 0〜2b は「記録なし」(ステップ数だけ)。
+- 段 1〜2b の State のステップ(155 / 159 / 154)は、当時 State を include する TU がまだ多かった時点の値。段 3・4 以降の State(143〜145)とは、State を include する TU の数が違う(State の中身が小さいほど、リンクの約 138 ステップを除いた**コンパイルは 5〜7 本**に絞れる)。
+- 秒は段ごとに他のビルドの同居状況が違う(段 0 が 636 秒、段 7 が 301 秒など)。**秒どうしは比べない**。
+- 段 7 の `McpRegisterList` / `McpNewGroup` は新しいケースで、段 6 以前には対応する値がない(段 7 前は新しい MCP グループを足すのに Application.h を触る必要があった=Application.h のケースがそのまま対応する)。
+
+**まとめ**
+
+- 「State に足す」変更は、Application.h を触る場合の **76 本のコンパイルに対して 5〜7 本**で済む(1 桁少ない)。
+- 「MCP グループを足す」変更は、Application.h を触らずに **37 本**(新しい .cpp + 登録表の展開 TU)。
+- Application.h そのものを触ったときの再コンパイルは R3 から変わらない(約 76 本・217 ステップ)。R4 の成果は、足し口を Application.h の外へ作ったこと。
+
+### 12.8 LNK1235(COFF シンボル テーブルが壊れている)の原因
+
+**原因: 開発リンク(UNO_DEV_LINK の `/INCREMENTAL`)の増分リンクと、CoreApp.lib / Core.lib の中身の構成の変化の組み合わせ。**ライブラリ自体は壊れていない。
+
+- 再現手順(確実に再現する): `src/core/mcp/ApplicationMcpBench.cpp` を足し、`McpRegisterList.inc` に 1 行、`core/CMakeLists.txt` の CoreApp の一覧に 1 行(= `McpNewGroup` ケース)。その前に DX12Engine / GameRuntime が**フルリンク(.ilk を作り直した直後)**で建たれた状態から建てると、DX12Engine と GameRuntime の 2 本が `src\core\CoreApp.lib : fatal error LNK1235` で落ちる(`/DEBUG` で `/INCREMENTAL` の 2 本だけ。テスト exe は `/DEBUG:NONE` で出ない)。ccache の有無に関係なく出る(ccache あり・なし両方で再現)。
+- 決め手:
+  1. 落ちた直後に同じコマンドをもう一度流すと通る(ライブラリは作り直していない)。リンクが落ちると link.exe が .ilk を捨てるので、2 回目はフルリンクになる。
+  2. 構成を変える前に `DX12Engine.ilk` / `GameRuntime.ilk` を消しておくと、1 回目から通る。
+  3. 過去に「Core.lib / CoreApp.lib を消して再実行すると通った」のは、再実行したから通っただけ(ライブラリを消す必要はなかった)。
+  4. メンバを**減らす**方向(元に戻す)では出ない。増分リンクで作った .ilk の状態から足したときも通った(1 回)。出るのは「フルリンクで作った直後の .ilk + ライブラリのメンバ追加」で、4 回中 4 回(.ilk を消した場合は 1 回中 0 回)。
+- 否定できたもの: ccache(あり・なし両方で出る)、`/Z7`(ライブラリのサイズは 1.46GB で正常。同じライブラリで .ilk を消すだけで通る)、同時に走る別のビルドとライブラリの取り合い(ライブラリを作り直さない再実行で通る)、lib.exe の増分更新と ninja の restat(どちらもライブラリの中身ではなく .ilk を消すだけで直るので無関係。ninja / lib.exe の設定は読んだだけで未検証)。
+- **直した**: `tools/build.ps1` がビルドの出力に `LNK1235` を見つけたら、`.ilk` を消して 1 回だけ建て直す(ビルドの出力はそのまま流しながら溜める。`[build] LNK1235 を検出...` を出す)。`McpNewGroup` ケースで 1 回目 LNK1235 → 自動の建て直しで成功(再現手順で確認)。link.exe 側の不具合の根本原因(.ilk が持つ入力ライブラリのメンバ表と新しい構成の食い違いと推測)は未特定。
+
+### 12.9 段 7 のテスト・manifest・ゴールデン(サブ PC)
+
+- Release /W4 /WX の -Tests ビルド: 成功、`#deps 0` は 0。
+- ctest -All -StrictRed: 280 件中 278 件合格。赤は UiTokenLintTests / SplashGameSelftest の 2 件だけ(既知)。
+- MCP manifest: 7a3b31ba(v3.4.0)と最新(段 7 後)で `describe_mcp_manifest` を `--background` のエンジンから取り、**ファイルがバイト一致**(331 methods、`manifestHash` 91f4f68eccae1efd、引数スキーマ・並びを含む)。
+- golden_core(19 シーン、PNG 38 枚): 7a3b31ba と最新で SHA-256 が **37/38 一致**。不一致の 1 枚は `mb_wheel.native.png`(ネイティブ解像度の絵)。縮小後の `mb_wheel.png` は一致している。**7a3b31ba 同士(同じビルドを 3 回撮る)でも 2 種類のハッシュが出る**(run1・2 が 4FDDA5C6…、run3 が 5B682865…。最新のビルドの出力は 5B682865…、7a3b31ba の 1 回目は 4FDDA5C6…)ので、`mb_wheel` は元から画素が揺れる非決定論のシーン(R4 の回帰ではない)。段 2b の比較では揺れなかっただけ。

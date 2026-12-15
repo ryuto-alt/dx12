@@ -295,7 +295,7 @@ GPU リソース / ディスクリプタを持つ State を段 2 以降で移す
   - `LayoutIssue` / `HwReadPending` / `HwFlashRequest` / `EngineMode::` など Application の入れ子の型 → `Application::` を付ける。
   - Hardware / Validate / Manifest は同じ .cpp に Application のメンバ関数(`Application::InitHardware` など)も定義している。書き換えるのは `McpRegistrar::RegisterXxx` の本体だけ(それより前のメンバ関数の `m_` や `HwToolchainRef()` に `app.` を付けない)。
   - `[this]` のキャプチャ → `[&app, ctx]`。`[=, this]` → `[=, &app]`。局所ヘルパのラムダ(`[this, resolveLayer]` など)も同様。`DX12E_MCP_HANDLER` のようなローカルマクロ(`FOLIAGE_HANDLER` / `SEQ_HANDLER`)の `[this, ...]` も書き換える。
-  - `LNK1235: CoreApp.lib` が出たら `build\release\src\core\CoreApp.lib` を消して同じコマンドを再実行する。
+  - `LNK1235: CoreApp.lib` は増分リンク(.ilk)の問題で、`tools/build.ps1` が自動で .ilk を消して建て直す(docs/BUILD_SPEED.md §12.8)。lib を消す必要はない。
 
 ### 段 7c
 - 移行済み(追加): Entity / Editor / Render / Tooling / Asset / Git / GitOps / Perceive / Undo / ImGui / EditorUi / LaneA / LaneB / LaneC / LaneD。
