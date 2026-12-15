@@ -233,7 +233,8 @@ Core を変えると約 140 本のリンクが必ず走る(ステップ数の大
 | 段 1(Play) | 218 / 記録なし | PlayState 155 / 記録なし |
 | 段 2b(Mcp 状態) | 217 / 記録なし | McpIoState 159 / 記録なし、McpJobState 154 / 記録なし |
 | 段 4b(VG / GpuInst / Project / Build / Git) | 217 / 75 | GitState 143 / 5、VgState 143 / 5、GpuInstState 145 / 7 |
-| **段 7 後(最終)** | **218 / 76** | **GitState 143 / 5** |
+| 段 7 後 | 218 / 76 | GitState 143 / 5 |
+| **段 5 後(Lighting。master v3.4.2 取り込み後。§12.10)** | **218 / 76** | **LightingState 146 / 8** |
 
 **条件が違う項目**
 
@@ -267,3 +268,24 @@ Core を変えると約 140 本のリンクが必ず走る(ステップ数の大
 - ctest -All -StrictRed: 280 件中 278 件合格。赤は UiTokenLintTests / SplashGameSelftest の 2 件だけ(既知)。
 - MCP manifest: 7a3b31ba(v3.4.0)と最新(段 7 後)で `describe_mcp_manifest` を `--background` のエンジンから取り、**ファイルがバイト一致**(331 methods、`manifestHash` 91f4f68eccae1efd、引数スキーマ・並びを含む)。
 - golden_core(19 シーン、PNG 38 枚): 7a3b31ba と最新で SHA-256 が **37/38 一致**。不一致の 1 枚は `mb_wheel.native.png`(ネイティブ解像度の絵)。縮小後の `mb_wheel.png` は一致している。**7a3b31ba 同士(同じビルドを 3 回撮る)でも 2 種類のハッシュが出る**(run1・2 が 4FDDA5C6…、run3 が 5B682865…。最新のビルドの出力は 5B682865…、7a3b31ba の 1 回目は 4FDDA5C6…)ので、`mb_wheel` は元から画素が揺れる非決定論のシーン(R4 の回帰ではない)。段 2b の比較では揺れなかっただけ。
+
+### 12.10 段 5(Lighting を LightingState へ移した後。master v3.4.2 取り込み後。2026-12-15、サブ PC、-Jobs 4、CCACHE_DISABLE=1)
+
+`LightingState`(`core/sub/LightingState.h`)へ移したのは `m_clusteredLighting` `m_clusterLights` `m_decalSystem` `m_decalAtlas*` `m_decalSrvDirty` `m_decalEntries` `m_decalGpu` `m_lightCookies` `m_iblCache` `m_iblParkedEnv*` `m_iblTick`(対応表は REFACTOR_MAP.md の R4 段 5)。`incremental_bench.ps1` に `LightingState` のケースを足した。
+
+| ケース | 秒 | ステップ(N) | コンパイル(.obj) | メモ |
+|---|---|---|---|---|
+| Application.h に 1 行 | 347.4 | 218 | **76** | 段 7 後(301.4 秒 / 218 / 76)と同じ。Application.h を include する TU の数は変わらない |
+| `core/sub/LightingState.h` に 1 行 | 93.4 | 146 | **8** | ApplicationRender / Scene / Application / Pipeline / ReflectionProbe / Vg / mcp の LaneC と SubsystemSet.cpp。ApplicationRender は 9,000 行台の大きな TU なので秒の割に重い |
+
+- Application.h から外した include は 4 本(ClusteredLightCulling.h / DecalSystem.h / LightCookieSystem.h / IblSetCache.h)。Application.h は 7a3b31ba の 2629 行・include 67 本から **2285 行・58 本**(段 4b 後は 2310 行・62 本)。
+- Application.h に 1 行足したときの再コンパイルは 76 本のままで、R4 の狙い(足し口を Application.h の外に作る)どおり。Lighting の足し口は LightingState.h の 8 本。
+- 外した 4 本のヘッダを Application.h 経由で拾っていた TU は `ApplicationAtmosphere.cpp`(`IblSetCache::MakeKey`)だけで、直接 include を足した。`ApplicationInternal.h` は `DecalSystem.h` を自前で include している(これは残した)。
+- Core.lib の LNK1235 が初回ビルドで 1 回出て、build.ps1 の自動復旧(§12.8)で通った。
+
+### 12.11 段 5 のテスト・manifest・ゴールデン(サブ PC)
+
+- Release /W4 /WX の -Tests ビルド: 成功、`#deps 0` は 0。
+- ctest -All -StrictRed: 280 件中 279 件合格。赤は SplashGameSelftest の 1 件だけ(既知)。UiTokenLintTests / LuaProfileTests は今回通った。DlssWiringCheck も通った(サブ PC は pwsh が PATH にあるため)。
+- MCP manifest: `describe_mcp_manifest` を `--background` のエンジンから取り直して 331 methods、`manifestHash` 91f4f68eccae1efd。リポジトリの `manifest.snapshot.json`(master の v3.4.2)と**一致**(改行以外の差なし)。
+- golden_core(19 シーン、PNG 38 枚): master v3.4.2(66eb1dbe)のビルドと段 5 のビルドの出力を SHA-256 で比べて **38/38 一致**(`mb_wheel.native.png` も今回は一致)。リポジトリ内の基準 PNG(960x540)とは、この環境の解像度(878x494)が違うため golden.mjs 自体は 19 件とも「ネイティブ解像度が基準と違う」で FAIL する。環境の差で、段 7 までと同じ。
