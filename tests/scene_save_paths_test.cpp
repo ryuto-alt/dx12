@@ -10,6 +10,7 @@
 
 #include <Windows.h>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 
@@ -230,8 +231,22 @@ int main()
     const fs::path root = fs::temp_directory_path() / ("scene_save_paths_test_" + std::to_string(GetCurrentProcessId()));
     fs::remove_all(root);
     fs::create_directories(root / "data");
+    // Win32 の環境と CRT の環境の両方へ入れる（CRT のコピーは SetEnvironmentVariable では更新されない）
     SetEnvironmentVariableA("DX12E_DATA_DIR", (root / "data").string().c_str());
     SetEnvironmentVariableA("DX12E_LUA_DEFS_DIR", DX12E_LUA_DEFS_SRC_DIR);   // 型定義の配置元（ソースツリーの tools/lua-defs）
+    _putenv_s("DX12E_DATA_DIR", (root / "data").string().c_str());
+    _putenv_s("DX12E_LUA_DEFS_DIR", DX12E_LUA_DEFS_SRC_DIR);
+
+    // 回帰: 差し替えが効いていなければ、実ユーザーのデータに書く前に止める（実 editor_state.json を壊した事故の再発防止）
+    {
+        const fs::path got = fs::weakly_canonical(fs::path(dx12e::ProjectManager::DataDir()));
+        const fs::path want = fs::weakly_canonical(root / "data");
+        if (got != want)
+        {
+            std::printf("scene_save_paths_test: DataDir() が DX12E_DATA_DIR の差し替えに従わない（%s）。実データを守るため中止\n", got.string().c_str());
+            return 1;
+        }
+    }
 
     TestNames();
     TestExistence(root);

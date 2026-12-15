@@ -41,6 +41,10 @@ public:
     // Logger::Init の直後に 1 度呼ぶと保留分をログへ書き出し、以後は直接ログに書く。
     static void FlushPendingLog();
 
+    // 更新の適用中（update_applying.txt があって 5 分以内）なら true。5 分より古い目印は消して false。
+    // true のとき呼び出し側は、案内を出して起動せずに終わる（適用中に起動し直すと、つかまれたファイルで更新が失敗するため）。
+    static bool IsApplyingUpdate();
+
     // 新しい版が見つかっていて、まだ案内していない（PresentOfferIfReady を呼べば窓が出る）なら true。軽い。
     // 確認が初期化より後に終わったときに、エディタが「作業の邪魔にならない時」を見計らって案内し直すために使う。
     static bool OfferPending();

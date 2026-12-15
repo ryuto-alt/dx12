@@ -218,7 +218,7 @@ void SaveStartupMs(double measuredMs)
     if (f) f << sp::FormatStartupJson(next);
 }
 
-// 設定 startupSound（既定 true）。エディタ全体（プロジェクトに依らない）の設定なので、既存のグローバルな
+// 設定 startupSoundMode（既定 off = 鳴らさない）。エディタ全体（プロジェクトに依らない）の設定なので、既存のグローバルな
 // エディタ状態 %APPDATA%\DX12Engine\editor_state.json（ProjectManager が lastOpenedScene を持つ JSON。
 // 読み書きは「既存を読んでマージ」）に camelCase のキーで持つ。プロジェクトごとの settings.json は
 // プロジェクトを開く前（=スプラッシュの時点）には無いので使えない。
@@ -230,15 +230,16 @@ std::filesystem::path EditorStatePath()
 }
 
 // 保存された起動音のモード。startupSoundMode（"full"|"always"|"off"）と古いキー startupSound（bool）の両方を読んで決める
-// （規則は sp::ResolveStartupSoundMode。startupSound だけの古い設定ファイルは false → Off / true → Full）。
+// （規則は sp::ResolveStartupSoundMode。既定は Off。キーが無い・壊れている・読めない・startupSound だけの古い設定ファイルも Off。
+//  "full" / "always" を明示したときだけ鳴る）。
 sp::StartupSoundMode ReadStartupSoundMode()
 {
     const auto p = EditorStatePath();
-    if (p.empty()) return sp::StartupSoundMode::Full;
+    if (p.empty()) return sp::StartupSoundMode::Off;
     std::ifstream f(p);
-    if (!f) return sp::StartupSoundMode::Full;
+    if (!f) return sp::StartupSoundMode::Off;
     const nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
-    if (!j.is_object()) return sp::StartupSoundMode::Full;
+    if (!j.is_object()) return sp::StartupSoundMode::Off;
     std::string name;
     const char* namePtr = nullptr;
     if (j.contains("startupSoundMode") && j["startupSoundMode"].is_string())

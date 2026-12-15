@@ -619,7 +619,7 @@ void DrawTimeline(State& s, EditorContext& ctx, Scene* scene)
             if (have)
             {
                 dl->AddLine(prevM, mn, Col(WithA(th::Warn, 0.55f)), ui::PxF(1.0f));
-                dl->AddLine(prevA, a, Col(th::Accent), ui::PxF(1.5f));
+                dl->AddLine(prevA, a, Col(th::Info), ui::PxF(1.5f));   // 平均の線。黄（Accent）は線に使わない（UiTokenLint）
             }
             prevA = a; prevM = mn; have = true;
         }

@@ -1151,7 +1151,7 @@ void InspectorPanel::RenderEngineSettings(EditorContext& ctx,
             // 起動音（エディタ起動画面の効果音）。プロジェクトに依らない設定なので editor_state.json に保存する。
             // 読むのは表示中の一度だけ（ディスクを毎フレーム叩かない）。
             {
-                static bool s_startupSound = true, s_startupSoundLoaded = false;
+                static bool s_startupSound = false, s_startupSoundLoaded = false;
                 if (!s_startupSoundLoaded) { s_startupSound = SplashScreen::GetStartupSoundSetting(); s_startupSoundLoaded = true; }
                 if (pg::Checkbox("起動音", &s_startupSound,
                         "エディタの起動画面で鳴る効果音。次回の起動から反映される。"

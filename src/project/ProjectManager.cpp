@@ -64,17 +64,24 @@ bool WriteJsonFile(const fs::path& p, const nlohmann::json& j)
 std::string ProjectManager::DataDir()
 {
     // 検証用の差し替え（実ユーザーの一覧を触らない）。
-    char* env = nullptr;
-    size_t n = 0;
-    if (_dupenv_s(&env, &n, "DX12E_DATA_DIR") == 0 && env && *env)
+    // ★GetEnvironmentVariableW で読む。_dupenv_s は起動時にコピーした CRT の環境を読むので、テストが
+    //   SetEnvironmentVariable だけで差し替えても効かず、実ユーザーの editor_state.json を上書きしてしまう（2026-12-15 に実害）。
     {
-        std::string r(env);
-        free(env);
-        std::error_code ec;
-        fs::create_directories(launcher::PathFromUtf8(r), ec);
-        return r;
+        const DWORD need = GetEnvironmentVariableW(L"DX12E_DATA_DIR", nullptr, 0);
+        if (need > 1)
+        {
+            std::wstring w(need, L'\0');
+            const DWORD got = GetEnvironmentVariableW(L"DX12E_DATA_DIR", w.data(), need);
+            w.resize(got);
+            if (!w.empty())
+            {
+                std::string r = WideToUtf8(w);
+                std::error_code ec;
+                fs::create_directories(launcher::PathFromUtf8(r), ec);
+                return r;
+            }
+        }
     }
-    if (env) free(env);
 
     PWSTR appData = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData)) && appData)

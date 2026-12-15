@@ -38,11 +38,13 @@ void DebugDrawOverlayFrame(EditorContext& ctx, Camera* camera)
             if (!lm::WorldToScreen(viewProj, t.pos, vpX, vpY, vpW, vpH, s)) continue;
             p = ImVec2(s.x, s.y);
         }
-        const ImU32 col = IM_COL32(static_cast<int>(t.color.x * 255.0f), static_cast<int>(t.color.y * 255.0f),
-                                   static_cast<int>(t.color.z * 255.0f), 255);
+        // 文字色は Lua が指定した値（内容を表す色）。不透明で描く。
+        const ImU32 col = ImGui::ColorConvertFloat4ToU32(ImVec4(t.color.x, t.color.y, t.color.z, 1.0f));
         const ImVec2 sz = ImGui::CalcTextSize(t.msg.c_str());
-        // 読みやすさのための影（背景に溶けないように 1px の黒）
-        dl->AddRectFilled(ImVec2(p.x - 2.0f, p.y - 1.0f), ImVec2(p.x + sz.x + 2.0f, p.y + sz.y + 1.0f), IM_COL32(0, 0, 0, 120));
+        // 読みやすさのための影（背景に溶けないように、テーマの最背面色を半透明で敷く）
+        ImVec4 shade = theme::Bg0;
+        shade.w = 0.47f;
+        dl->AddRectFilled(ImVec2(p.x - 2.0f, p.y - 1.0f), ImVec2(p.x + sz.x + 2.0f, p.y + sz.y + 1.0f), ImGui::ColorConvertFloat4ToU32(shade));
         dl->AddText(p, col, t.msg.c_str());
     }
     dl->PopClipRect();

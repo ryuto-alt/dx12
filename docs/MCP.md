@@ -1073,7 +1073,7 @@ Jev(TypeSafe System One)は文章を生成せず型付きの判断(noul / choice
 | `--splash-preview <出力dir> --splash-keyart <PNG\|JPG> [--dpi-scale N] [--splash-game-accent #RRGGBB] [--splash-no-progress-bar] [--splash-work 幅,高さ]` | **配布ゲームのキーアート起動スプラッシュの見た目の検証**。窓なしで、実窓と同じ描画関数で進み具合 0% / 50% / 100% の `keyart_0.png` / `keyart_50.png` / `keyart_100.png` を書いて即終了する。`assets/splash.json` の `image` / `showAfterMs` / `minShowMs` / `progressBar` の仕様は [`docs/GAME_SPLASH.md`](GAME_SPLASH.md) |
 | `--splash-selftest <出力dir>` | 起動画面の実窓コード(専用スレッド・60fps・D2D・UpdateLayeredWindow・Finish の連携)を**窓を表示せずに**通し、フレーム数/描画時間/CPU 使用率を `<dir>/selftest.txt` に書く。終了コード 0 = 合格 |
 | `--size <幅>x<高さ>` | **`dx12_screenshot_final` の既定の撮影解像度**(Q2 校正。例 `--size 1920x1080`)。`width`/`height` を省いた撮影が、ビューポート / ウィンドウ / 16:9 レターボックスに依存しないオフスクリーン出力(シーン系 RT をその大きさで作って描き出し、撮影後に元へ戻る)になる。1 辺 16〜8192・総画素 8192x4096 まで(不正な値は無視してログに理由)。詳細は `docs/PARITY_HARNESS.md` §11.6 |
-| `--no-splash-sound` | 起動画面の起動音を鳴らさない(環境変数 `UNO_NO_SPLASH_SOUND=1` と、エンジン設定 > 設定 の「起動音」チェック(`%APPDATA%\DX12Engine\editor_state.json` の `startupSound`)でも切れる)。`--background` / `--headless` では元から鳴らさない |
+| `--no-splash-sound` | 起動画面の起動音を鳴らさない。起動音は**既定でオフ**で、`%APPDATA%\DX12Engine\editor_state.json` の `startupSoundMode` が `"full"` / `"always"` のときだけ鳴る(キーが無い・壊れている・古い `startupSound` だけのときは鳴らさない。エンジン設定 > 設定 の「起動音」チェックと MCP `set_startup_sound_mode` で切り替える)。環境変数 `UNO_NO_SPLASH_SOUND=1` でも切れる。`--background` / `--headless` では元から鳴らさない |
 
 `--background` の共通の挙動: `WS_EX_NOACTIVATE`(クリックされてもアクティブ化しない)/ `SetForegroundWindow` を一切呼ばない / スプラッシュ窓を出さない(起動・プロジェクト読込とも。起動音も鳴らさない)/
 自動更新の確認をしない / 最大化・最小化・フルスクリーン・リサイズ・F11 を無効化 / クライアント領域は論理解像度 **1920×1080 × 表示倍率(`--dpi-scale` か OS の倍率。既定 100% なら 1920×1080 の物理 px)** 固定(最小化しても WM_SIZE で縮めない)/
