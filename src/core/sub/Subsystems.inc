@@ -44,6 +44,10 @@ SUBSYSTEM(Build, BuildState, "core/sub/BuildState.h")   // 段 4a: ゲームビ�
 #include "core/sub/GitState.h"
 #endif
 SUBSYSTEM(Git, GitState, "core/sub/GitState.h")   // 段 4b: Git / GitHub の UI 側の状態・ワーカー・シーンのディスク監視
+#ifdef UNO_SUBSYSTEM_INCLUDES
+#include "core/sub/LightingState.h"
+#endif
+SUBSYSTEM(Lighting, LightingState, "core/sub/LightingState.h")   // 段 5: クラスタ / デカール / クッキー・IES / IBL セット LRU
 // ==== r4 end ====
 // ==== lane-A begin ====
 // ==== lane-A end ====

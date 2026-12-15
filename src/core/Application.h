@@ -53,11 +53,7 @@
 #include "core/DebugDrawQueue.h"    // D5: Lua debug.* の線・文字の受け皿（値メンバで持つので完全型が要る）
 #include "hardware/HwConfig.h"       // ReinitHardware の引数（nlohmann を出さない軽いヘッダ）
 #include "renderer/DrawItem.h"      // 描画リストの要素（エディタのピッキングも読むので独立ヘッダ）
-#include "renderer/IblSetCache.h"   // IBL セットの LRU（値で持つ。D3D 非依存の軽量ヘッダ）
 #include "renderer/LightBudget.h"             // 効かないライトの判定 / 上限超過警告の 1 回だけ制御
-#include "renderer/ClusteredLightCulling.h"  // LightGPU を値で持つので完全型が要る（軽量ヘッダ）
-#include "renderer/DecalSystem.h"            // DecalGPU を値で持つので同上
-#include "renderer/LightCookieSystem.h"     // スポットのクッキー / IES（unique_ptr のデストラクタに完全型が要る）
 #include "core/loading/SceneLoadPipeline.h"  // シーン読み込みの状態機械 S0〜S6（値メンバで持つので完全型が要る）
 #include "core/loading/LoadingOverlay.h"     // ロード演出（専用スレッドの重ね窓。値メンバ）
 
@@ -1999,7 +1995,6 @@ private:
     // StructuredBuffer + クラスタ別ライトリスト（16x9x24=3456 クラスタ）へ移行した。
     // 無効時（正射カメラ / カメラプレビュー / render_clustered=0）は
     // 「先頭 64 灯を総当たり」フォールバックで動く（旧 8 灯より緩い）。
-    std::unique_ptr<ClusteredLightCulling> m_clusteredLighting;
     bool m_clusteredEnabled  = true;   // settings.json "render_clustered" で A/B 可
     // 深度プリパスを他機能と無関係に単独で ON にする A/B スイッチ（計画10 A2）。
     // settings.json "render_depth_prepass" / MCP dx12_set_depth_prepass。
@@ -2018,8 +2013,6 @@ private:
     bool m_diagPrepassWithoutHiZ = false;
     bool m_diagOcclusionActive   = false;   // 直近フレームで実際にカリングが走ったか
     u32  m_clusterDebugMode  = 0;      // 0=off / 1=ライト複雑度ヒートマップ / 2=クラスタ境界
-    // 毎フレームのライト収集バッファ（再確保を避けるためメンバで使い回す）
-    std::vector<ClusteredLightCulling::LightGPU> m_clusterLights;
     // 上限（kMaxSceneLights）を超えて捨てた灯の数（CollectLightsAndDecals が書き、主ビューが警告に使う）と、
     // 警告を 1 回だけにする状態。副ビュー側（先頭 64 灯に入れなかった灯）はビュー名ごとに 1 回だけ。
     u32 m_lightsDroppedPoint = 0, m_lightsDroppedSpot = 0;
@@ -2033,19 +2026,10 @@ private:
     std::unique_ptr<VolumetricFogPass> m_volumetricFogPass;
 
     // ---- デカール（クラスタードフォワードデカール。計画06 D1〜D5）----
-    // クラスタカリングの直後にデカールをビニングし、フォワード PS が
-    // kSlotClusterSRV テーブルの t18..t21 から読む（ルートシグネチャの増分 0）。
-    std::unique_ptr<DecalSystem> m_decalSystem;
-    // シーン設定 decalAtlas の解決キャッシュ。パスが変わったときだけ SRV を貼り直す。
-    std::string m_decalAtlasLoaded;
-    u32         m_decalAtlasSrvIndex = 0xFFFFFFFFu;
-    // t21 の SRV を「宛先へ作り直す」ために実体が要る（ディスクリプタのコピーは
-    // シェーダ可視ヒープからは不正）。ResourceManager のキャッシュが所有者。
-    Texture*    m_decalAtlasTex      = nullptr;
-    bool        m_decalSrvDirty      = true;
 
+    // ★クラスタ / デカール / クッキー・IES / IBL セット LRU の状態（旧 m_clusteredLighting m_clusterLights m_decalSystem m_decalAtlas* m_lightCookies
+    //   m_decalEntries m_decalGpu m_iblCache m_iblParked* m_iblTick）は core/sub/LightingState.h（R4 段 5）。`Sub<LightingState>()` で読む。
     // ---- スポットのクッキー / IES（LightCookieSystem。slot11 テーブルの t31 / t32）----
-    std::unique_ptr<LightCookieSystem> m_lightCookies;
     // ---- ローカル光のコンタクトシャドウ（ContactShadowPass の RGBA8 の G/B/A に割り当てた灯。影スロットを持つ灯が先）----
     entt::entity      m_contactLocalEntity[3]{entt::null, entt::null, entt::null};
     DirectX::XMFLOAT4 m_contactLocalPosRange[3]{};   // world 位置 + range
@@ -2053,11 +2037,6 @@ private:
     u32               m_contactLocalSrv   = 0xFFFFFFFFu;   // 今フレーム ContactShadowPass が出した SRV（t11 がこれのときだけ PS が G/B/A を読む）
     void SyncLightCookies();          // 毎フレーム: 要求の集計 → 増えたときだけ WaitIdle して作り直す（BeginFrame の前）
     void BuildContactLocalLights(bool on);   // 影スロット確定後に G/B/A へ灯を割り当てる
-    // 毎フレームのデカール収集バッファ（再確保を避けるためメンバで使い回す）。
-    // sortOrder 昇順に並べてから GPU へ送る＝重ね順が「下から上へ」で決まる。
-    struct DecalEntry { int sortOrder; DecalSystem::DecalGPU gpu; };
-    std::vector<DecalEntry>            m_decalEntries;
-    std::vector<DecalSystem::DecalGPU> m_decalGpu;
 
     // IBL 環境マップ（irradiance/prefiltered/BRDF LUT）+ 任意スカイボックス
     std::unique_ptr<IBLBaker>       m_iblBaker;
@@ -2075,10 +2054,6 @@ private:
     // ---- IBL セットの LRU（設計書 §4.4。最大 3 セット。シーン切替で同じ環境へ戻るとき焼き直さない）----
     //   アクティブなセットの環境キューブは m_envCubeTex / m_envCubeSrvIndex。アクティブでないセットの物はここへ退避する
     //   （セットを上書きするまで生かす）。ResolveSkybox / CommitIblBake / ActivateIblSet が管理する。
-    IblSetCache              m_iblCache;
-    std::unique_ptr<Texture> m_iblParkedEnvTex[IblSetCache::kMaxSets];
-    u32                      m_iblParkedEnvSrv[IblSetCache::kMaxSets] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
-    u64                      m_iblTick = 0;
     bool                     m_skyboxAllowCache = false;   // シーン切替の同期要求のときだけキャッシュを使ってよい（明示の再ベイクは必ず焼き直す）
     struct SkyPrepare;                                     // HDR/EXR のデコード + ハッシュを回している job（ApplicationScene.cpp で定義）
     std::shared_ptr<SkyPrepare> m_skyPrep;

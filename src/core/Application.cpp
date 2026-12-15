@@ -4,6 +4,7 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/LightingState.h"
 #include "core/sub/GitState.h"
 #include "core/sub/BuildState.h"
 #include "core/sub/ProjectState.h"
@@ -1276,8 +1277,8 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
 
         // クラスタードライティング（Forward+）。ライトカリング compute 2 パス + SRV テーブル。
         // 旧「点光源 8 / スポット 8」の cbuffer 固定配列を置き換える本体。
-        m_clusteredLighting = std::make_unique<ClusteredLightCulling>();
-        m_clusteredLighting->Initialize(*m_graphicsDevice, m_srvHeap.get(), PathResolver::ShaderDirW());
+        Sub<LightingState>().clusteredLighting = std::make_unique<ClusteredLightCulling>();
+        Sub<LightingState>().clusteredLighting->Initialize(*m_graphicsDevice, m_srvHeap.get(), PathResolver::ShaderDirW());
         // サムネイルレンダラもメインの RootSig / Forward PSO を流用するのでテーブルが要る
         // （灯数 0 なので中身は読まれない。テーブルはサムネイル側が自前のダミーを持つ）。
 
@@ -1289,22 +1290,22 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
         // デカール（クラスタードフォワードデカール）。SRV は ClusteredLightCulling の
         // テーブル（7 本）の +3..+6 を借りるので、自前のディスクリプタは 1 本も取らない。
         // スポットのクッキー / IES（t31 / t32）。GPU テクスチャは最初のフレームで SyncLightCookies が作る。
-        m_lightCookies = std::make_unique<LightCookieSystem>();
-        m_decalSystem = std::make_unique<DecalSystem>();
-        m_decalSystem->Initialize(*m_graphicsDevice, m_srvHeap.get(), PathResolver::ShaderDirW());
+        Sub<LightingState>().lightCookies = std::make_unique<LightCookieSystem>();
+        Sub<LightingState>().decalSystem = std::make_unique<DecalSystem>();
+        Sub<LightingState>().decalSystem->Initialize(*m_graphicsDevice, m_srvHeap.get(), PathResolver::ShaderDirW());
         // ★ここで即座に t18..t21 を「正しい型の」ディスクリプタで埋める。
         //   ClusteredLightCulling が置いた仮埋め（カウントバッファの SRV の複製）のままだと、
         //   フォワード PS が t21 を Texture2D として宣言している以上、最初のサムネイル描画などで
         //   型不一致になる（GPU ベース検証が騒ぐ）。アトラスは 1x1 黒ダミー＝アルファ 0 で不可視。
-        if (m_clusteredLighting && m_clusteredLighting->IsReady()
+        if (Sub<LightingState>().clusteredLighting && Sub<LightingState>().clusteredLighting->IsReady()
             && m_ssBlackSrvIndex != DescriptorHeap::kInvalidIndex)
         {
             for (u32 f = 0; f < DecalSystem::kFrameCount; ++f)
-                m_decalSystem->WriteSrvsInto(*m_graphicsDevice, *m_srvHeap,
-                                             m_clusteredLighting->GetSrvTableIndex(f), f,
+                Sub<LightingState>().decalSystem->WriteSrvsInto(*m_graphicsDevice, *m_srvHeap,
+                                             Sub<LightingState>().clusteredLighting->GetSrvTableIndex(f), f,
                                              m_ssBlackTex.get());
         }
-        m_decalSrvDirty = true;
+        Sub<LightingState>().decalSrvDirty = true;
         if (m_isGameMode) SplashScreen::SetStageProgress(0.8f);   // クラスタ・フォグ・デカールが済んだ
 
         // 反射プローブ（撮影用 RT / キューブ配列。テーブルの +12/+13 = t33/t34 をここで有効なディスクリプタで埋める）
@@ -2610,10 +2611,10 @@ void Application::Shutdown()
     m_sceneRT.reset();
     m_offscreenRtvHeap.reset();
     // クラスタードライティング: SRV ブロックを返してから（m_srvHeap の破棄より前に）解放する。
-    if (m_clusteredLighting)
+    if (Sub<LightingState>().clusteredLighting)
     {
-        m_clusteredLighting->Shutdown();
-        m_clusteredLighting.reset();
+        Sub<LightingState>().clusteredLighting->Shutdown();
+        Sub<LightingState>().clusteredLighting.reset();
     }
     // ボリュメトリックフォグも SRV/UAV ブロックを持っている（同上）。
     if (m_volumetricFogPass)
@@ -2623,10 +2624,10 @@ void Application::Shutdown()
     }
     // デカールは自前のディスクリプタを持たない（クラスタのブロックを借りるだけ）が、
     // UPLOAD バッファの Unmap があるので明示的に落とす。
-    if (m_decalSystem)
+    if (Sub<LightingState>().decalSystem)
     {
-        m_decalSystem->Shutdown();
-        m_decalSystem.reset();
+        Sub<LightingState>().decalSystem->Shutdown();
+        Sub<LightingState>().decalSystem.reset();
     }
     m_sceneFlow.reset();
     if (m_physicsSystem)
@@ -2661,7 +2662,7 @@ void Application::Shutdown()
     // Allocation::Release して落ちる（終了時のクラッシュ。dx12_crash.log の LightCookieSystem::~LightCookieSystem →
     // DeferredRelease::Defer → D3D12MA::Allocation::ReleaseThis。デバイス消失で終了する経路も同じ）。
     // m_particleSystem は m_scriptEngine が生ポインタを持つので、スクリプトエンジンの破棄より後に置く。
-    m_lightCookies.reset();
+    Sub<LightingState>().lightCookies.reset();
     m_particleSystem.reset();
     m_linearCapture.reset();
     m_offscreenOutRT.reset();

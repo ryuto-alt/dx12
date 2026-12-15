@@ -5,6 +5,7 @@
 // ===========================================================================
 #include "core/SplitScreen.h"
 #include "core/sub/PlayState.h"
+#include "core/sub/LightingState.h"
 #include "ecs/components/AudioSource.h"
 #include "ecs/components/Brain.h"
 #include "ecs/components/CameraComponent.h"
@@ -387,11 +388,11 @@ int Application::AcquireIblBakeTarget()
 {
     // 焼き込み先 = アクティブでなく、退役フェンスが完了済みのセット。無ければ（3 セットが全部直近で使われた）最も古い退役を待つ
     //   （WaitIdle ではなくそのフェンスだけ）。
-    int t = m_iblCache.PickBakeTarget(m_commandQueue->GetCompletedValue());
+    int t = Sub<LightingState>().iblCache.PickBakeTarget(m_commandQueue->GetCompletedValue());
     if (t == IblSetCache::kNone)
     {
-        t = m_iblCache.PickOldestNonActive();
-        m_commandQueue->WaitForValue(m_iblCache.Get(t).retireFence);
+        t = Sub<LightingState>().iblCache.PickOldestNonActive();
+        m_commandQueue->WaitForValue(Sub<LightingState>().iblCache.Get(t).retireFence);
     }
     m_iblBaker->SetBakeTarget(t);
     return t;
@@ -400,17 +401,17 @@ int Application::AcquireIblBakeTarget()
 void Application::CommitIblBake(int set, u64 key, bool cacheable, std::unique_ptr<Texture> envTex, u32 envSrv)
 {
     // このセットに残っていた退避中の環境（上書きされる）は返す。ディスクリプタ / リソースの解放はどちらも遅延（フェンス連動）。
-    if (m_iblParkedEnvSrv[set] != DescriptorHeap::kInvalidIndex && m_srvHeap)
-        m_srvHeap->Free(m_iblParkedEnvSrv[set]);
-    m_iblParkedEnvSrv[set] = DescriptorHeap::kInvalidIndex;
-    m_iblParkedEnvTex[set].reset();
+    if (Sub<LightingState>().iblParkedEnvSrv[set] != DescriptorHeap::kInvalidIndex && m_srvHeap)
+        m_srvHeap->Free(Sub<LightingState>().iblParkedEnvSrv[set]);
+    Sub<LightingState>().iblParkedEnvSrv[set] = DescriptorHeap::kInvalidIndex;
+    Sub<LightingState>().iblParkedEnvTex[set].reset();
 
-    const int prev = m_iblCache.Active();
+    const int prev = Sub<LightingState>().iblCache.Active();
     if (prev != IblSetCache::kNone && prev != set)
     {
         // これまでアクティブだった環境は退避（GPU がまだ読んでいる。このセットを上書きするまで生かす）
-        m_iblParkedEnvTex[prev] = std::move(m_envCubeTex);
-        m_iblParkedEnvSrv[prev] = m_envCubeSrvIndex;
+        Sub<LightingState>().iblParkedEnvTex[prev] = std::move(m_envCubeTex);
+        Sub<LightingState>().iblParkedEnvSrv[prev] = m_envCubeSrvIndex;
     }
     else if (m_envCubeSrvIndex != DescriptorHeap::kInvalidIndex && m_srvHeap)
     {
@@ -419,26 +420,26 @@ void Application::CommitIblBake(int set, u64 key, bool cacheable, std::unique_pt
     m_envCubeTex      = std::move(envTex);
     m_envCubeSrvIndex = envSrv;
 
-    ++m_iblTick;
-    m_iblCache.MarkBaked(set, key, cacheable, m_iblTick);
-    m_iblCache.Activate(set, m_iblTick, m_commandQueue->GetLastSignaledValue());
+    ++Sub<LightingState>().iblTick;
+    Sub<LightingState>().iblCache.MarkBaked(set, key, cacheable, Sub<LightingState>().iblTick);
+    Sub<LightingState>().iblCache.Activate(set, Sub<LightingState>().iblTick, m_commandQueue->GetLastSignaledValue());
 }
 
 void Application::ActivateIblSet(int set)
 {
-    const int prev = m_iblCache.Active();
+    const int prev = Sub<LightingState>().iblCache.Active();
     if (set == prev) return;
     if (!m_iblBaker->ActivateSet(set)) return;
     if (prev != IblSetCache::kNone)
     {
-        m_iblParkedEnvTex[prev] = std::move(m_envCubeTex);
-        m_iblParkedEnvSrv[prev] = m_envCubeSrvIndex;
+        Sub<LightingState>().iblParkedEnvTex[prev] = std::move(m_envCubeTex);
+        Sub<LightingState>().iblParkedEnvSrv[prev] = m_envCubeSrvIndex;
     }
-    m_envCubeTex      = std::move(m_iblParkedEnvTex[set]);
-    m_envCubeSrvIndex = m_iblParkedEnvSrv[set];
-    m_iblParkedEnvSrv[set] = DescriptorHeap::kInvalidIndex;
-    ++m_iblTick;
-    m_iblCache.Activate(set, m_iblTick, m_commandQueue->GetLastSignaledValue());
+    m_envCubeTex      = std::move(Sub<LightingState>().iblParkedEnvTex[set]);
+    m_envCubeSrvIndex = Sub<LightingState>().iblParkedEnvSrv[set];
+    Sub<LightingState>().iblParkedEnvSrv[set] = DescriptorHeap::kInvalidIndex;
+    ++Sub<LightingState>().iblTick;
+    Sub<LightingState>().iblCache.Activate(set, Sub<LightingState>().iblTick, m_commandQueue->GetLastSignaledValue());
     m_iblReady = m_iblBaker->IsValid();
 }
 
@@ -446,10 +447,10 @@ void Application::ReleaseIblEnvResources()
 {
     for (int i = 0; i < IblSetCache::kMaxSets; ++i)
     {
-        if (m_iblParkedEnvSrv[i] != DescriptorHeap::kInvalidIndex && m_srvHeap)
-            m_srvHeap->Free(m_iblParkedEnvSrv[i]);
-        m_iblParkedEnvSrv[i] = DescriptorHeap::kInvalidIndex;
-        m_iblParkedEnvTex[i].reset();
+        if (Sub<LightingState>().iblParkedEnvSrv[i] != DescriptorHeap::kInvalidIndex && m_srvHeap)
+            m_srvHeap->Free(Sub<LightingState>().iblParkedEnvSrv[i]);
+        Sub<LightingState>().iblParkedEnvSrv[i] = DescriptorHeap::kInvalidIndex;
+        Sub<LightingState>().iblParkedEnvTex[i].reset();
     }
     m_skyPrep.reset();
 }
@@ -500,7 +501,7 @@ Application::SkyAction Application::ResolveSkybox()
 
     if (allowCache)
     {
-        const int hit = m_iblCache.Find(setKey);
+        const int hit = Sub<LightingState>().iblCache.Find(setKey);
         if (hit != IblSetCache::kNone)
         {
             ActivateIblSet(hit);   // 焼かずに切り替え（GPU 作業なし）
@@ -511,7 +512,7 @@ Application::SkyAction Application::ResolveSkybox()
     }
     else
     {
-        m_iblCache.Invalidate(setKey);   // 明示の再ベイク: ファイルが変わったかもしれないので古い物は引かない
+        Sub<LightingState>().iblCache.Invalidate(setKey);   // 明示の再ベイク: ファイルが変わったかもしれないので古い物は引かない
     }
 
     // HDR / EXR の準備（job）がまだなら、GPU の焼き込み用 cmdList を作らずに次のフレームへ持ち越す（2 秒を超えたら待つ）。

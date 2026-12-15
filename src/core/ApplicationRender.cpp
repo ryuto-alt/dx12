@@ -5,6 +5,7 @@
 // ===========================================================================
 #include "core/AssetRelPath.h"
 #include "core/sub/PlayState.h"
+#include "core/sub/LightingState.h"
 #include "renderer/DdgiVolume.h"
 #include "terrain/SculptMesh.h"
 #include "ecs/components/CameraComponent.h"
@@ -5225,7 +5226,7 @@ void Application::PrepareFrame(RenderFrameContext& frame)
     m_rtSkinnedActiveThisFrame = false;
     bool rtAoActive = false;
     // ★DDGI のプローブ更新は「ここ」では回せない。プローブが点光源/スポットを拾うには
-    //   m_clusteredLighting->UploadLights() が済んでいる必要があり、それは後段（クラスタ
+    //   Sub<LightingState>().clusteredLighting->UploadLights() が済んでいる必要があり、それは後段（クラスタ
     //   カリング）で起きる。ここでは TLAS のアドレスだけ持ち越して、更新は後段でやる。
     bool ddgiTlasOk = false;
     D3D12_GPU_VIRTUAL_ADDRESS ddgiTlas = 0, ddgiGeoInfo = 0;
@@ -5653,7 +5654,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     struct StageWiring
     {
         Application*              app = nullptr;
-        std::vector<ClusterLight> lights;          // AppendClusterLights の受け皿（ライト収集の後で m_clusterLights へ足す）
+        std::vector<ClusterLight> lights;          // AppendClusterLights の受け皿（ライト収集の後で Sub<LightingState>().clusterLights へ足す）
         bool                      velocityReq = false;
         ContactShadowWriter       contactShadow;
         bool                      sceneValid  = false;   // sceneRT が RENDER_TARGET で描画済みの位置か
@@ -6525,10 +6526,10 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
                 // GI モード New: ミスしたレイは IBL ではなくその画素の DDGI irradiance。条件はフォワード
                 // （FillSceneFrameConstants の giNewActive）と同じ。ディスクリプタはクラスタテーブルの DDGI 3 本
                 // （t22/t23/t30。DDGI が使えないフレームは黒ダミー）をそのまま指す。
-                if (m_clusteredLighting && m_clusteredLighting->IsReady() && m_ddgi)
+                if (Sub<LightingState>().clusteredLighting && Sub<LightingState>().clusteredLighting->IsReady() && m_ddgi)
                 {
                     const DdgiSettings& dgc = m_scene->GetDdgiSettings();
-                    const u32 block = m_clusteredLighting->GetSrvTableIndex(frameIndex);
+                    const u32 block = Sub<LightingState>().clusteredLighting->GetSrvTableIndex(frameIndex);
                     if (block != DescriptorHeap::kInvalidIndex)
                     {
                         gd.ddgiSrv = m_srvHeap->GetGpuHandle(block + ClusteredLightCulling::kDdgiSrvOffset);
@@ -6671,7 +6672,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
 
     // ===== ライト収集（point / spot を 1 本の配列へ統合してクラスタード用 SB へ送る）=====
     // 旧 8 灯固定配列は撤廃。上限は ClusteredLightCulling::kMaxSceneLights（1024）。
-    // m_clusterLights はフレーム間で使い回すメンバ（毎フレーム malloc しない）。
+    // Sub<LightingState>().clusterLights はフレーム間で使い回すメンバ（毎フレーム malloc しない）。
     // ★ここは ECS を全走査して灯ごとに ComputeWorldMatrix を回す。灯が増えるほど効く。
     //   prepass と同じ理由で RAII を使わない（区間の外まで生きて二重計上になる）。
     const auto _lightsT0 = std::chrono::high_resolution_clock::now();
@@ -6683,7 +6684,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         for (const ClusterLight& l : wiring.lights)
         {
             if (!lightbudget::IsLightEffective(l.color.x, l.color.y, l.color.z, l.intensity, l.range)) continue;
-            if (m_clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) { ++m_lightsDroppedPoint; continue; }
+            if (Sub<LightingState>().clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) { ++m_lightsDroppedPoint; continue; }
             ClusteredLightCulling::LightGPU g{};
             g.position = l.position;
             g.range    = l.range;
@@ -6694,7 +6695,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             g.shadowIndex = -1.0f;
             g.cookieIndex = -1.0f; g.iesIndex = -1.0f; g.cookieStrength = 0.0f; g.contactChannel = -1.0f;
             g.cookieTanOuter = 0.0f; g.axisRight = {1.0f, 0.0f, 0.0f};
-            m_clusterLights.push_back(g);
+            Sub<LightingState>().clusterLights.push_back(g);
             fc.numPointLights++;
         }
     }
@@ -6706,7 +6707,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         if (m_warnSceneLights.Update(dropped))
             Logger::Warn("ライトが上限を超えた: 効くライト {} 灯のうち {} 灯を捨てた（上限は点光源とスポットの合計 {} 灯。"
                          "捨てたのは点光源 {} 灯 / スポット {} 灯。配列の後ろから落ちるので、灯を減らすか range を広げてまとめること）",
-                         static_cast<u32>(m_clusterLights.size()) + dropped, dropped, ClusteredLightCulling::kMaxSceneLights,
+                         static_cast<u32>(Sub<LightingState>().clusterLights.size()) + dropped, dropped, ClusteredLightCulling::kMaxSceneLights,
                          m_lightsDroppedPoint, m_lightsDroppedSpot);
     }
 
@@ -6715,10 +6716,10 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     // 設定 OFF のときは「先頭 64 灯の総当たり」フォールバックへ倒す（旧 8 灯より緩い）。
     // ★クラスタのリスト（t14/t15）とデカールのビニングはフレームに 1 組しか無く、主ビューの視点で
     //   作る。副ビューは総当たりへ倒す（別視点でメインのクラスタを引くと完全に間違ったライトになる）。
-    const u32 numClusterLights = static_cast<u32>(m_clusterLights.size());
+    const u32 numClusterLights = static_cast<u32>(Sub<LightingState>().clusterLights.size());
     const bool clusterOn = primary && view.Has(kViewClustered)
-                        && m_clusteredEnabled && m_clusteredLighting
-                        && m_clusteredLighting->IsReady() && !viewOrtho;
+                        && m_clusteredEnabled && Sub<LightingState>().clusteredLighting
+                        && Sub<LightingState>().clusteredLighting->IsReady() && !viewOrtho;
     // ★クラスタードを使わないビューは、ライト配列の先頭 64 灯ではなく「このビューに効く最大 64 灯」をここで選ぶ
     //   （視錐台と交わるライトを、カメラからの球の表面までの距離の昇順 → 明るさの降順で。renderer/FallbackLightSelect.h）。
     //   添字は ClusteredLightCulling のフレームごとのリング（t50）へ書き、シェーダは g_fallbackLightIndex[base + k] を引く。
@@ -6726,13 +6727,13 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     {
         XMFLOAT4& fb = Pf(fc, PfSlot::FallbackLight);
         fb = {0.0f, 0.0f, 0.0f, 0.0f};
-        if (!clusterOn && numClusterLights > 0 && m_clusteredLighting && m_clusteredLighting->IsReady())
+        if (!clusterOn && numClusterLights > 0 && Sub<LightingState>().clusteredLighting && Sub<LightingState>().clusteredLighting->IsReady())
         {
             static thread_local std::vector<fallbacklight::LightSphere> spheres;
             spheres.resize(numClusterLights);
             for (u32 i = 0; i < numClusterLights; ++i)
             {
-                const auto& l = m_clusterLights[i];
+                const auto& l = Sub<LightingState>().clusterLights[i];
                 spheres[i] = {l.position.x, l.position.y, l.position.z, l.range,
                               (std::max)({l.color.x, l.color.y, l.color.z})};
             }
@@ -6747,7 +6748,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
                 Logger::Warn("ビュー「{}」（クラスタード無効）: 視錐台に入るライト {} 灯のうち {} 灯を評価できない（"
                              "カメラに近い順で最大 {} 灯まで）", view.name ? view.name : "view", candidates, candidates - pn,
                              cluster::kFallbackMaxLights);
-            const u32 base = m_clusteredLighting->AllocFallbackIndices(frameIndex, m_perfTotalFrames, picked, pn);
+            const u32 base = Sub<LightingState>().clusteredLighting->AllocFallbackIndices(frameIndex, m_perfTotalFrames, picked, pn);
             if (base != 0xFFFFFFFFu)
                 fb = {static_cast<f32>(base), static_cast<f32>(pn), 1.0f, 0.0f};
         }
@@ -6776,7 +6777,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         fc.clusterExtra    = {static_cast<f32>(numClusterLights),
                               static_cast<f32>(cluster::kMaxLightsPerCluster),
                               view.Has(kViewDebugDraw) ? static_cast<f32>(m_clusterDebugMode) : 0.0f,
-                              clusterOn ? static_cast<f32>(m_decalGpu.size()) : 0.0f};
+                              clusterOn ? static_cast<f32>(Sub<LightingState>().decalGpu.size()) : 0.0f};
     }
 
     // b1 はビューごとに別バッファ（同じフレーム内で別視点を描くので主ビューの分を上書きできない）。
@@ -6799,12 +6800,12 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         XMStoreFloat4x4(&cullProjF, camProj);
         u32 ddgiLightSrvIndex = DescriptorHeap::kInvalidIndex;   // DDGI が読む t13 の SRV index
         u32 ddgiLightCount    = 0;
-        if (m_clusteredLighting && m_clusteredLighting->IsReady())
+        if (Sub<LightingState>().clusteredLighting && Sub<LightingState>().clusteredLighting->IsReady())
         {
-            const u32 uploaded = m_clusteredLighting->UploadLights(
-                m_clusterLights.data(), numClusterLights, frameIndex);
+            const u32 uploaded = Sub<LightingState>().clusteredLighting->UploadLights(
+                Sub<LightingState>().clusterLights.data(), numClusterLights, frameIndex);
             ClusterCullPass::Inputs ci{};
-            ci.culling     = m_clusteredLighting.get();
+            ci.culling     = Sub<LightingState>().clusteredLighting.get();
             ci.cull        = clusterOn;
             ci.view        = view.view;
             ci.proj11      = cullProjF._11;
@@ -6814,7 +6815,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             ci.zFarCamera  = viewFar;
             ci.lightCount  = uploaded;
             ClusterCullPass(ci).Execute(passCtx);
-            ddgiLightSrvIndex = m_clusteredLighting->GetSrvTableIndex(frameIndex);  // = t13
+            ddgiLightSrvIndex = Sub<LightingState>().clusteredLighting->GetSrvTableIndex(frameIndex);  // = t13
             ddgiLightCount    = uploaded;
         }
         // ライト収集〜クラスタ転送まで（灯数に比例する CPU コスト）。
@@ -6960,16 +6961,16 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         // ★クラスタカリングの直後（同じ compute のかたまり）に置く。
         //   フォワード PS は t18..t21 を kSlotClusterSRV のテーブル越しに読むので、
         //   バインドはクラスタライトと同じ 1 本のままで増えない。
-        if (m_decalSystem && m_decalSystem->IsReady()
-            && m_clusteredLighting && m_clusteredLighting->IsReady())
+        if (Sub<LightingState>().decalSystem && Sub<LightingState>().decalSystem->IsReady()
+            && Sub<LightingState>().clusteredLighting && Sub<LightingState>().clusteredLighting->IsReady())
         {
             // アトラスの解決（パスが変わったときだけ。空なら 1x1 黒ダミー＝アルファ 0 で不可視）。
             const std::string& atlasPath = m_scene->GetDecalAtlasPath();
-            if (atlasPath != m_decalAtlasLoaded)
+            if (atlasPath != Sub<LightingState>().decalAtlasLoaded)
             {
-                m_decalAtlasLoaded   = atlasPath;
-                m_decalAtlasSrvIndex = DescriptorHeap::kInvalidIndex;
-                m_decalAtlasTex      = nullptr;
+                Sub<LightingState>().decalAtlasLoaded   = atlasPath;
+                Sub<LightingState>().decalAtlasSrvIndex = DescriptorHeap::kInvalidIndex;
+                Sub<LightingState>().decalAtlasTex      = nullptr;
                 if (!atlasPath.empty() && m_resourceManager)
                 {
                     const std::wstring wpath =
@@ -6977,32 +6978,32 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
                     if (Texture* tex = m_resourceManager->GetOrLoadTexture(
                             wpath, nativeCmdList, /*srgb*/ true, TextureUsage::BaseColor))
                     {
-                        m_decalAtlasSrvIndex = tex->GetSrvIndex();
-                        m_decalAtlasTex      = tex;
+                        Sub<LightingState>().decalAtlasSrvIndex = tex->GetSrvIndex();
+                        Sub<LightingState>().decalAtlasTex      = tex;
                     }
-                    if (m_decalAtlasSrvIndex == DescriptorHeap::kInvalidIndex)
+                    if (Sub<LightingState>().decalAtlasSrvIndex == DescriptorHeap::kInvalidIndex)
                         Logger::Warn("デカールアトラスを読めませんでした: {}", atlasPath);
                 }
-                m_decalSrvDirty = true;
+                Sub<LightingState>().decalSrvDirty = true;
             }
-            if (m_decalSrvDirty)
+            if (Sub<LightingState>().decalSrvDirty)
             {
-                Texture* atlasTex = m_decalAtlasTex ? m_decalAtlasTex : m_ssBlackTex.get();
+                Texture* atlasTex = Sub<LightingState>().decalAtlasTex ? Sub<LightingState>().decalAtlasTex : m_ssBlackTex.get();
                 if (atlasTex)
                 {
                     for (u32 f = 0; f < DecalSystem::kFrameCount; ++f)
                     {
-                        const u32 block = m_clusteredLighting->GetSrvTableIndex(f);
-                        m_decalSystem->WriteSrvsInto(*m_graphicsDevice, *m_srvHeap, block, f, atlasTex);
+                        const u32 block = Sub<LightingState>().clusteredLighting->GetSrvTableIndex(f);
+                        Sub<LightingState>().decalSystem->WriteSrvsInto(*m_graphicsDevice, *m_srvHeap, block, f, atlasTex);
                     }
-                    m_decalSrvDirty = false;
+                    Sub<LightingState>().decalSrvDirty = false;
                 }
             }
 
             const u32 uploadedDecals =
-                m_decalSystem->Upload(m_decalGpu.data(), static_cast<u32>(m_decalGpu.size()), frameIndex);
+                Sub<LightingState>().decalSystem->Upload(Sub<LightingState>().decalGpu.data(), static_cast<u32>(Sub<LightingState>().decalGpu.size()), frameIndex);
             DecalCullPass::Inputs dci{};
-            dci.decals      = m_decalSystem.get();
+            dci.decals      = Sub<LightingState>().decalSystem.get();
             dci.cull        = clusterOn && uploadedDecals > 0;   // 0 個 / 総当たりなら読取状態にするだけ
             dci.view        = view.view;
             dci.proj11      = cullProjF._11;
@@ -7031,7 +7032,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     const bool volFogActive = primary && view.Has(kViewVolumetricFog)
                             && fogCfg.enabled && fogCfg.density > 0.0f
                             && m_volumetricFogPass && m_volumetricFogPass->IsReady()
-                            && m_clusteredLighting && m_clusteredLighting->IsReady()
+                            && Sub<LightingState>().clusteredLighting && Sub<LightingState>().clusteredLighting->IsReady()
                             && viewSupportsScreenSpace;
     bool volFogBuilt = false;
     bool fogV2Built  = false;   // W2-C7: V2 が今フレーム動いた（合成順 / ゴッドレイの自動停止の判定）
@@ -7065,7 +7066,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         fv.spotShadowTexel = fc.spotShadowTexel;
         fv.pointShadowNear = fc.pointShadowNear;
         fv.csmSrv          = m_srvHeap->GetGpuHandle(m_shadowSrvIndex);
-        fv.clusterSrv      = m_clusteredLighting->GetSrvTable(frameIndex);
+        fv.clusterSrv      = Sub<LightingState>().clusteredLighting->GetSrvTable(frameIndex);
         // t9,t10 と同じ「スポット影配列 → ポイント影キューブ配列」の 2 本連番。
         fv.punctualShadowSrv = m_srvHeap->GetGpuHandle(m_spotShadowSrvIndex);
 
@@ -7074,7 +7075,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         {
             fv.sliceCount        = static_cast<u32>(std::clamp(fogCfg.sliceCount, 8, 128));
             fv.csmSrvIndex       = m_shadowSrvIndex;
-            fv.clusterSrvIndex   = m_clusteredLighting->GetSrvTableIndex(frameIndex);
+            fv.clusterSrvIndex   = Sub<LightingState>().clusteredLighting->GetSrvTableIndex(frameIndex);
             fv.punctualSrvIndex  = m_spotShadowSrvIndex;
             fv.deterministic     = Sub<PlayState>().deterministicCapture;
             fv.skyIblIntensity   = fc.iblIntensity;   // DDGI の有無に関わらず空の SH（ambientMode 1 / 2）へ掛ける
@@ -7121,7 +7122,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             // DDGI（GI モード「新」だけ。プローブデータが無い従来の固定ボリュームは読まない）
             if (m_ddgi && m_ddgiActiveThisFrame && fc.ddgiOrigin.w > 0.0f && fc.giParams.x > 0.5f)
             {
-                const u32 blk = m_clusteredLighting->GetSrvTableIndex(frameIndex);
+                const u32 blk = Sub<LightingState>().clusteredLighting->GetSrvTableIndex(frameIndex);
                 fv.ddgiActive          = true;
                 fv.ddgiIrradianceIndex = blk + ClusteredLightCulling::kDdgiSrvOffset;
                 fv.ddgiDistanceIndex   = blk + ClusteredLightCulling::kDdgiDistSrvOffset;
@@ -7229,9 +7230,9 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             const bool lutV2 = AppAccess::LutV2Usable(*this);   // V1 の PSO が 1 本でも混ざるときは V1 のブロック
             fwd.iblTable        = m_srvHeap->GetGpuHandle(lutV2 ? m_iblBaker->GetIrradianceSrvV2() : m_iblBaker->GetIrradianceSrv());
         }
-        fwd.hasClusterTable     = (m_clusteredLighting && m_clusteredLighting->IsReady());
+        fwd.hasClusterTable     = (Sub<LightingState>().clusteredLighting && Sub<LightingState>().clusteredLighting->IsReady());
         if (fwd.hasClusterTable)
-            fwd.clusterTable    = m_clusteredLighting->GetSrvTable(frameIndex);
+            fwd.clusterTable    = Sub<LightingState>().clusteredLighting->GetSrvTable(frameIndex);
         fwd.sceneRtv   = sceneRT->GetRtv();
         fwd.depthDsv   = depthDsv;
         fwd.sceneColor = sceneRT->GetResource();
@@ -8269,9 +8270,9 @@ void Application::FillSceneFrameConstants(FrameConstants& fc, const RenderFrameC
         // t22 は slot11 テーブルの中（＝専用 SRV index では届かない）。毎フレーム書き直す。
         // ディスクリプタ 1 本の CreateSRV は数百 ns なので、変化検出を持つより安い。
         // ★BeginFrame がこのフレームの GPU 完了を待っているので、いま書いて安全。
-        if (m_clusteredLighting && m_clusteredLighting->IsReady() && m_srvHeap)
+        if (Sub<LightingState>().clusteredLighting && Sub<LightingState>().clusteredLighting->IsReady() && m_srvHeap)
         {
-            const u32 block = m_clusteredLighting->GetSrvTableIndex(frameIndex);
+            const u32 block = Sub<LightingState>().clusteredLighting->GetSrvTableIndex(frameIndex);
             if (block != DescriptorHeap::kInvalidIndex)
             {
                 const auto dst = m_srvHeap->GetCpuHandle(
@@ -8444,7 +8445,7 @@ void Application::FillSceneFrameConstants(FrameConstants& fc, const RenderFrameC
 
 // ---------------------------------------------------------------------------
 // ライト（点光源 → スポット → パーティクル発光の順）とデカールを ECS から集める。
-// m_clusterLights / m_decalEntries / m_decalGpu と fc の灯数（統計用）を書く。
+// Sub<LightingState>().clusterLights / Sub<LightingState>().decalEntries / Sub<LightingState>().decalGpu と fc の灯数（統計用）を書く。
 // フレームで 1 回＝主ビューの仕事（副ビューは主ビューの結果を読む）。GPU 命令は積まない。
 // 影スロット（m_*ShadowEntity）は影の段で確定済みであること（shadowIndex の突き合わせに使う）。
 // ---------------------------------------------------------------------------
@@ -8453,8 +8454,8 @@ void Application::CollectLightsAndDecals(FrameConstants& fc)
     using namespace DirectX;
     using ClusterLightGPU = ClusteredLightCulling::LightGPU;
 
-    m_clusterLights.clear();
-    m_clusterLights.reserve(64);
+    Sub<LightingState>().clusterLights.clear();
+    Sub<LightingState>().clusterLights.reserve(64);
     fc.numPointLights = 0;
     fc.numSpotLights  = 0;
     m_lightsDroppedPoint = 0;
@@ -8469,7 +8470,7 @@ void Application::CollectLightsAndDecals(FrameConstants& fc)
             if (eflags::IsDisabled(reg, e)) continue;   // [I] 無効（インスペクタの「有効」OFF）のライトは寄与しない
             // 効かないライト（明るさ 0 / range 0 以下）は配列にも上限の数にも入れない（renderer/LightBudget.h）。
             if (!lightbudget::IsLightEffective(pl.color.x, pl.color.y, pl.color.z, pl.intensity, pl.range)) continue;
-            if (m_clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) { ++m_lightsDroppedPoint; continue; }   // 上限超過: 数だけ数えて警告へ
+            if (Sub<LightingState>().clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) { ++m_lightsDroppedPoint; continue; }   // 上限超過: 数だけ数えて警告へ
             ClusterLightGPU pld{};
             XMMATRIX world = (tf.parent != entt::null)
                 ? ComputeWorldMatrix(reg, e) : tf.GetWorldMatrix();
@@ -8497,7 +8498,7 @@ void Application::CollectLightsAndDecals(FrameConstants& fc)
                 { pld.shadowIndex = static_cast<f32>(si); break; }
             }
 
-            m_clusterLights.push_back(pld);
+            Sub<LightingState>().clusterLights.push_back(pld);
             fc.numPointLights++;
         }
     }
@@ -8510,7 +8511,7 @@ void Application::CollectLightsAndDecals(FrameConstants& fc)
         {
             if (eflags::IsDisabled(reg, e)) continue;   // [I] 無効（インスペクタの「有効」OFF）のライトは寄与しない
             if (!lightbudget::IsLightEffective(sl.color.x, sl.color.y, sl.color.z, sl.intensity, sl.range)) continue;
-            if (m_clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) { ++m_lightsDroppedSpot; continue; }
+            if (Sub<LightingState>().clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) { ++m_lightsDroppedSpot; continue; }
             ClusterLightGPU sld{};
             XMMATRIX world = (tf.parent != entt::null)
                 ? ComputeWorldMatrix(reg, e) : tf.GetWorldMatrix();
@@ -8536,10 +8537,10 @@ void Application::CollectLightsAndDecals(FrameConstants& fc)
             // クッキー / IES（LightCookieSystem のスライス / 行。無い・読めない・満杯は -1）
             sld.cookieIndex = -1.0f; sld.iesIndex = -1.0f; sld.cookieStrength = 0.0f;
             sld.cookieTanOuter = std::tan(XMConvertToRadians((std::min)(outerDeg, 89.0f)));
-            if (m_lightCookies)
+            if (Sub<LightingState>().lightCookies)
             {
-                const int ck = m_lightCookies->CookieSlot(sl.cookiePath);
-                const int ie = m_lightCookies->IesSlot(sl.iesPath);
+                const int ck = Sub<LightingState>().lightCookies->CookieSlot(sl.cookiePath);
+                const int ie = Sub<LightingState>().lightCookies->IesSlot(sl.iesPath);
                 if (ck >= 0) { sld.cookieIndex = static_cast<f32>(ck); sld.cookieStrength = std::clamp(sl.cookieStrength, 0.0f, 1.0f); }
                 if (ie >= 0) sld.iesIndex = static_cast<f32>(ie);
             }
@@ -8568,17 +8569,17 @@ void Application::CollectLightsAndDecals(FrameConstants& fc)
                 if (m_spotShadowEntity[si] == e) { sld.shadowIndex = static_cast<f32>(si); break; }
             }
 
-            m_clusterLights.push_back(sld);
+            Sub<LightingState>().clusterLights.push_back(sld);
             fc.numSpotLights++;
         }
     }
 
     // パーティクルライト: light=true の明るい粒子上位を空き枠へ注ぐ
     // （炎や魔法が実際に周囲を照らす。シーン配置のライトが優先）
-    if (m_particleSystem && m_clusterLights.size() < ClusteredLightCulling::kMaxSceneLights)
+    if (m_particleSystem && Sub<LightingState>().clusterLights.size() < ClusteredLightCulling::kMaxSceneLights)
     {
         const u32 room = ClusteredLightCulling::kMaxSceneLights
-                       - static_cast<u32>(m_clusterLights.size());
+                       - static_cast<u32>(Sub<LightingState>().clusterLights.size());
         // 粒子ライトは実用上せいぜい数十灯。1024 枠ぶんの一時配列をスタックへ積むのは
         // 無駄なので受け皿は 64 で頭打ちにする（従来は 8 だった）。
         constexpr u32 kMaxParticleLights = 64;
@@ -8599,7 +8600,7 @@ void Application::CollectLightsAndDecals(FrameConstants& fc)
             pld.shadowIndex = -1.0f;
             pld.cookieIndex = -1.0f; pld.iesIndex = -1.0f; pld.cookieStrength = 0.0f; pld.contactChannel = -1.0f;
             pld.cookieTanOuter = 0.0f; pld.axisRight = {1.0f, 0.0f, 0.0f};
-            m_clusterLights.push_back(pld);
+            Sub<LightingState>().clusterLights.push_back(pld);
             fc.numPointLights++;
         }
     }
@@ -8607,20 +8608,20 @@ void Application::CollectLightsAndDecals(FrameConstants& fc)
     // ===== デカールの収集（sortOrder 昇順）=====
     // ★クラスタのフォールバック経路（正射 / プレビュー / 設定 OFF）にはデカールリストが無いので、
     //   そのときは 0 個扱いにしてフォワード PS の分岐ごと切る。
-    m_decalEntries.clear();
-    if (m_decalSystem && m_decalSystem->IsReady())
+    Sub<LightingState>().decalEntries.clear();
+    if (Sub<LightingState>().decalSystem && Sub<LightingState>().decalSystem->IsReady())
     {
         auto& reg = m_scene->GetRegistry();
         auto dView = reg.view<const Transform, const DecalComponent>();
         for (auto [e, tf, dc] : dView.each())
         {
-            if (m_decalEntries.size() >= DecalSystem::kMaxDecals) break;
+            if (Sub<LightingState>().decalEntries.size() >= DecalSystem::kMaxDecals) break;
             if (dc.opacity <= 0.0f) continue;
 
             XMMATRIX world = (tf.parent != entt::null)
                 ? ComputeWorldMatrix(reg, e) : tf.GetWorldMatrix();
 
-            DecalEntry entry{};
+            LightingState::DecalEntry entry{};
             entry.sortOrder = dc.sortOrder;
             auto& d = entry.gpu;
             XMStoreFloat4x4(&d.invWorld, XMMatrixTranspose(XMMatrixInverse(nullptr, world)));
@@ -8640,13 +8641,13 @@ void Application::CollectLightsAndDecals(FrameConstants& fc)
             const f32 fadeDeg = (std::min)((std::max)(dc.angleFadeDeg, 0.0f), 89.0f);
             d.cosAngleFade   = std::cos(XMConvertToRadians(fadeDeg));
             d.fadeEdge       = (std::max)(dc.fadeEdge, 0.001f);
-            m_decalEntries.push_back(entry);
+            Sub<LightingState>().decalEntries.push_back(entry);
         }
-        std::stable_sort(m_decalEntries.begin(), m_decalEntries.end(),
-                         [](const DecalEntry& a, const DecalEntry& b) { return a.sortOrder < b.sortOrder; });
-        m_decalGpu.clear();
-        m_decalGpu.reserve(m_decalEntries.size());
-        for (const auto& en : m_decalEntries) m_decalGpu.push_back(en.gpu);
+        std::stable_sort(Sub<LightingState>().decalEntries.begin(), Sub<LightingState>().decalEntries.end(),
+                         [](const LightingState::DecalEntry& a, const LightingState::DecalEntry& b) { return a.sortOrder < b.sortOrder; });
+        Sub<LightingState>().decalGpu.clear();
+        Sub<LightingState>().decalGpu.reserve(Sub<LightingState>().decalEntries.size());
+        for (const auto& en : Sub<LightingState>().decalEntries) Sub<LightingState>().decalGpu.push_back(en.gpu);
     }
 }
 
@@ -8657,33 +8658,33 @@ void Application::CollectLightsAndDecals(FrameConstants& fc)
 // ---------------------------------------------------------------------------
 void Application::SyncLightCookies()
 {
-    if (!m_lightCookies || !m_scene || !m_clusteredLighting || !m_clusteredLighting->IsReady()
+    if (!Sub<LightingState>().lightCookies || !m_scene || !Sub<LightingState>().clusteredLighting || !Sub<LightingState>().clusteredLighting->IsReady()
         || !m_graphicsDevice || !m_frameResources || !m_commandQueue || !m_srvHeap)
         return;
     {
         auto& reg = m_scene->GetRegistry();
-        m_lightCookies->BeginRequests();
+        Sub<LightingState>().lightCookies->BeginRequests();
         for (auto [e, sl] : reg.view<const dx12e::SpotLight>().each())
         {
             (void)e;
             if (!sl.cookiePath.empty() || !sl.iesPath.empty())
-                m_lightCookies->Request(sl.cookiePath, sl.iesPath);
+                Sub<LightingState>().lightCookies->Request(sl.cookiePath, sl.iesPath);
         }
     }
-    if (!m_lightCookies->NeedsRebuild()) return;
+    if (!Sub<LightingState>().lightCookies->NeedsRebuild()) return;
 
     m_commandQueue->WaitIdle();
     auto* cmd = m_frameResources->BeginFrame(*m_commandQueue);
-    m_lightCookies->Rebuild(*m_graphicsDevice, cmd);
+    Sub<LightingState>().lightCookies->Rebuild(*m_graphicsDevice, cmd);
     ThrowIfFailed(cmd->Close());
     m_commandQueue->ExecuteCommandList(cmd);
     m_commandQueue->WaitIdle();
     m_frameResources->EndFrame(*m_commandQueue);
     for (u32 f = 0; f < ClusteredLightCulling::kFrameCount; ++f)
     {
-        const u32 block = m_clusteredLighting->GetSrvTableIndex(f);
+        const u32 block = Sub<LightingState>().clusteredLighting->GetSrvTableIndex(f);
         if (block == DescriptorHeap::kInvalidIndex) continue;
-        m_lightCookies->WriteSrvs(*m_graphicsDevice,
+        Sub<LightingState>().lightCookies->WriteSrvs(*m_graphicsDevice,
             m_srvHeap->GetCpuHandle(block + ClusteredLightCulling::kCookieSrvOffset),
             m_srvHeap->GetCpuHandle(block + ClusteredLightCulling::kIesSrvOffset));
     }

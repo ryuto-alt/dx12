@@ -11,6 +11,7 @@
 //   VG 対象外の判定（renderer/vg/VgEligibility.h）/ 決定論（stableOrder）。VG のディスクリプタはアプリの SRV ヒープへ一本化。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/LightingState.h"
 #include "core/sub/VgState.h"
 #include "core/sub/PlayState.h"
 #include "ecs/components/MeshRenderer.h"
@@ -478,8 +479,8 @@ bool Application::DrawVirtualGeometryResolve(ID3D12GraphicsCommandList* cmd, con
         const bool lutV2 = AppAccess::LutV2Usable(*this) && Sub<VgState>().vg->V2PsoCount() > 0;
         m_commandList->SetSRVTable(RootSignature::kSlotIBLTable, m_srvHeap->GetGpuHandle(lutV2 ? m_iblBaker->GetIrradianceSrvV2() : m_iblBaker->GetIrradianceSrv()));
     }
-    if (m_clusteredLighting && m_clusteredLighting->IsReady())
-        m_commandList->SetSRVTable(RootSignature::kSlotClusterSRV, m_clusteredLighting->GetSrvTable(in.frameIndex));
+    if (Sub<LightingState>().clusteredLighting && Sub<LightingState>().clusteredLighting->IsReady())
+        m_commandList->SetSRVTable(RootSignature::kSlotClusterSRV, Sub<LightingState>().clusteredLighting->GetSrvTable(in.frameIndex));
     // RenderSceneMeshes と同じ AO / コンタクト / SSR / SSGI（無効時は白 / 黒ダミー）
     if (in.aoSrv != DescriptorHeap::kInvalidIndex)
         m_commandList->SetSRVTable(RootSignature::kSlotAOSRV, m_srvHeap->GetGpuHandle(in.aoSrv));

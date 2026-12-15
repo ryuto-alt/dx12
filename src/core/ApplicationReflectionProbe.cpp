@@ -7,6 +7,7 @@
 // ★毎フレームは描かない: シーンの読み込み後（DDGI が落ち着くのを待つ）/ プローブが動いた後 / 明示操作だけ。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/LightingState.h"
 #include "ecs/components/NameTag.h"
 #include "ecs/components/ReflectionProbe.h"
 #include "ecs/components/Transform.h"
@@ -29,7 +30,7 @@ constexpr u32 kMovedCaptureDelayFrames = 45;   // 動かした後に焼き直す
 
 void Application::InitReflectionProbes()
 {
-    if (m_reflProbes || !m_graphicsDevice || !m_clusteredLighting || !m_clusteredLighting->IsReady()) return;
+    if (m_reflProbes || !m_graphicsDevice || !Sub<LightingState>().clusteredLighting || !Sub<LightingState>().clusteredLighting->IsReady()) return;
     try
     {
         auto sys = std::make_unique<ReflectionProbeSystem>();
@@ -37,7 +38,7 @@ void Application::InitReflectionProbes()
         sys->Initialize(*m_graphicsDevice, m_srvHeap.get(), m_offscreenRtvHeap.get(), m_dsvHeap.get(),
                         PathResolver::ShaderDirW(), 1600);
         for (u32 f = 0; f < ClusteredLightCulling::kFrameCount; ++f)
-            sys->WriteTableDummy(*m_graphicsDevice, *m_srvHeap, m_clusteredLighting->GetSrvTableIndex(f), f);
+            sys->WriteTableDummy(*m_graphicsDevice, *m_srvHeap, Sub<LightingState>().clusteredLighting->GetSrvTableIndex(f), f);
         m_reflProbes = std::move(sys);
     }
     catch (const std::exception& e)
@@ -140,8 +141,8 @@ void Application::FillReflectionProbeFrame(DirectX::XMFLOAT4* out, u32 frameInde
     gpu.reserve(list.size());
     for (const auto& e : list) gpu.push_back(e.g);
 
-    if (m_clusteredLighting && m_clusteredLighting->IsReady())
-        m_reflProbes->WriteFrame(*m_graphicsDevice, *m_srvHeap, m_clusteredLighting->GetSrvTableIndex(frameIndex),
+    if (Sub<LightingState>().clusteredLighting && Sub<LightingState>().clusteredLighting->IsReady())
+        m_reflProbes->WriteFrame(*m_graphicsDevice, *m_srvHeap, Sub<LightingState>().clusteredLighting->GetSrvTableIndex(frameIndex),
                                  frameIndex, gpu.data(), static_cast<u32>(gpu.size()));
     out->x = static_cast<f32>(gpu.size());
     out->y = static_cast<f32>(ReflectionProbeSystem::kFilteredMips - 1);

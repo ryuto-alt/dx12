@@ -4,6 +4,7 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/LightingState.h"
 #include "core/sub/VgState.h"
 #include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
@@ -1478,17 +1479,17 @@ void Application::RegisterShaderReloadHandlers()
             { L"ExposureHistogram_CS.cso", L"ExposureAdapt_CS.cso" },
             [this]() { m_autoExposure->RecreatePipelines(*m_graphicsDevice); });
     }
-    if (m_clusteredLighting)
+    if (Sub<LightingState>().clusteredLighting)
     {
         m_shaderManager->RegisterReloadHandler(
             { L"ClusterBuild_CS.cso", L"ClusterCull_CS.cso" },
-            [this]() { m_clusteredLighting->RecreatePipelines(*m_graphicsDevice); });
+            [this]() { Sub<LightingState>().clusteredLighting->RecreatePipelines(*m_graphicsDevice); });
     }
-    if (m_decalSystem)
+    if (Sub<LightingState>().decalSystem)
     {
         m_shaderManager->RegisterReloadHandler(
             { L"ClusterCullDecals_CS.cso" },
-            [this]() { m_decalSystem->RecreatePipelines(*m_graphicsDevice); });
+            [this]() { Sub<LightingState>().decalSystem->RecreatePipelines(*m_graphicsDevice); });
     }
     if (m_volumetricFogPass)
     {

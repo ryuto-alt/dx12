@@ -4,6 +4,7 @@
 // Application の private に触れる処理は core/AppAccess.h のレーン C のブロックへ宣言する。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/LightingState.h"
 #include "core/mcp/McpRegistrar.h"
 #include "core/sub/GpuInstState.h"
 #include "core/sub/McpJobState.h"
@@ -331,7 +332,7 @@ void AppAccess::CsmStaticCacheTick(Application& app)
     CsmStaticCache* cache = (app.m_backendExt && app.m_backendExt->csmCache) ? app.m_backendExt->csmCache.get() : nullptr;
     const auto writeT49 = [&app](ID3D12Resource* r)
     {
-        WriteCsmStaticT49(app.m_clusteredLighting.get(), app.m_srvHeap.get(), app.m_graphicsDevice->GetDevice(), r);
+        WriteCsmStaticT49(app.Sub<LightingState>().clusteredLighting.get(), app.m_srvHeap.get(), app.m_graphicsDevice->GetDevice(), r);
     };
     const ShadowPcssSettings& pc = app.m_scene->GetShadowPcssSettings();
     const bool epicOk = app.m_backendExt && app.m_backendExt->epicCsm.active && app.m_backendExt->epicCsm.psosValid;
@@ -352,7 +353,7 @@ void AppAccess::CsmStaticCacheTick(Application& app)
     if (cache && cache->Created() && cache->Mode() == wantMode && cache->Res() == wantRes)
     {
         // クラスタのテーブルが後から用意された場合の取りこぼし
-        if (!g_csmT49Written && app.m_clusteredLighting && app.m_clusteredLighting->IsReady())
+        if (!g_csmT49Written && app.Sub<LightingState>().clusteredLighting && app.Sub<LightingState>().clusteredLighting->IsReady())
         {
             app.m_commandQueue->WaitIdle();
             writeT49(cache->Resource());
@@ -364,7 +365,7 @@ void AppAccess::CsmStaticCacheTick(Application& app)
     if (g_csmT49Written) { writeT49(nullptr); g_csmT49Written = false; }   // 作り直す前にヌルへ戻す
     if (!app.m_backendExt->csmCache) app.m_backendExt->csmCache.reset(new CsmStaticCache());
     if (app.m_backendExt->csmCache->Create(app.m_graphicsDevice->GetDevice(), app.m_srvHeap.get(), wantMode, wantRes) &&
-        app.m_clusteredLighting && app.m_clusteredLighting->IsReady())
+        app.Sub<LightingState>().clusteredLighting && app.Sub<LightingState>().clusteredLighting->IsReady())
     {
         writeT49(app.m_backendExt->csmCache->Resource());
         g_csmT49Written = true;

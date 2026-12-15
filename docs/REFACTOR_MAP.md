@@ -271,6 +271,21 @@ GPU リソース / ディスクリプタを持つ State を段 2 以降で移す
   - `m_sub`(= GitState)が壊れるのは `~Application` のメンバ破棄の段(`m_gameClock` の直後の宣言位置)で、Shutdown(ctor 後に `m_isRunning` が立っていれば dtor が呼ぶ)の**後**。ワーカー(gitThread / gitSvc / gitUi の補助 / gitMergeCountSlot に書く使い捨てスレッド)は Shutdown までにすべて join 済みか、`gitMergeCountSlot` のように `shared_ptr` を値でキャプチャして Application を参照しない。よって「スレッドが生きたまま State が壊れる」ことは起きない。
   - GitState の中の破棄順は旧 Application の宣言順どおり(宣言順の逆に壊れ、`gitThread` は書き込み先の `gitPending*` ・ `gitOpDone` より後ろに宣言してあるので先に壊れる)。`gitThread` が joinable のまま壊れると `std::terminate` になるのは旧と同じ(Shutdown が必ず join する)。
 
+## R4 段 5: Lighting(LightingState)
+
+`src/core/sub/LightingState.h`(`SUBSYSTEM(Lighting, LightingState, ...)`)。使う TU は `#include "core/sub/LightingState.h"` を書いて `Sub<LightingState>()`(MCP の AppAccess 側は `app.Sub<LightingState>()`)を呼ぶ。名前は旧メンバから `m_` だけを外した。
+
+| 旧(Application のメンバ) | 新 |
+|---|---|
+| `m_clusteredLighting` / `m_clusterLights` | `.clusteredLighting` / `.clusterLights` |
+| `m_decalSystem` / `m_decalAtlasLoaded` / `m_decalAtlasSrvIndex` / `m_decalAtlasTex` / `m_decalSrvDirty` / `m_decalEntries` / `m_decalGpu`(`Application::DecalEntry` は `LightingState::DecalEntry`) | 同名(`m_` を外す) |
+| `m_lightCookies` | `.lightCookies` |
+| `m_iblCache` / `m_iblParkedEnvTex` / `m_iblParkedEnvSrv` / `m_iblTick` | 同名(`m_` を外す) |
+
+- Application.h から外した include: ClusteredLightCulling.h / DecalSystem.h / LightCookieSystem.h / IblSetCache.h。
+- Application のまま残したもの: `m_clusteredEnabled` `m_clusterDebugMode` `m_lightsDropped*` `m_warnSceneLights`(設定・診断のフラグ。型が軽い)、`m_contactLocal*`、`m_envCubeTex` / `m_envCubeSrvIndex`(アクティブなセットの環境キューブ)。
+- 破棄順は変えていない。`Shutdown()` の clusteredLighting → decalSystem → … → lightCookies の明示 reset と、`ReleaseIblEnvResources()` の位置は元のまま(参照先が `Sub<LightingState>()` に変わっただけ)。
+
 ## R4 段 7: McpContext と MCP 登録の自由関数化
 
 新しい MCP method のグループを足すときに **Application.h を触らない**ための形。
