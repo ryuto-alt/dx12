@@ -52,8 +52,7 @@
 #include "editor/EditorIcons.h"
 #include "engine/core/EventBus.h"   // ヘッダオンリー、GPU 非依存。entt の後に置く
 #include "core/mcp/McpDeferred.h"   // MCP 遅延応答の相関情報（値メンバで持つので完全型が要る）
-#include "core/mcp/McpMeta.h"       // MCP マニフェストのメタ情報（McpMethodEntry が値で持つ。依存ゼロ）
-#include "core/mcp/McpUndoTrack.h"  // MCP の編集の値スナップショット（値メンバで持つので完全型が要る）
+#include "core/mcp/McpHandler.h"     // McpHandler（MCP ハンドラの型。McpDefine の引数）
 #include "core/CpuScope.h"          // CpuScope / CpuScopeTimer（エディタとも共有するので独立ヘッダ）
 #include "core/DebugDrawQueue.h"    // D5: Lua debug.* の線・文字の受け皿（値メンバで持つので完全型が要る）
 #include "hardware/HwConfig.h"       // ReinitHardware の引数（nlohmann を出さない軽いヘッダ）
@@ -164,6 +163,9 @@ namespace dx12e
     class PerceptionPass;      // renderer/PerceptionPass.h（知覚層の ID パス。dx12_perceive の要求時だけ作る）
     struct ViewDesc;           // renderer/ViewDesc.h（1 ビューの記述。Application::RenderView が受け取る）
     struct McpPerceiveJob;     // core/mcp/McpPerceive.h（dx12_perceive 1 回ぶんの状態）
+    struct McpMeta;            // core/mcp/McpMeta.h（McpDefine の引数）
+    class McpUndoTracker;      // core/mcp/McpUndoTrack.h（McpUndo() の戻り値）
+    struct McpGitJobSpec;      // core/sub/McpJobState.h（McpGitStart の引数）
     namespace seqhost { class SequencerHost; }   // core/SequencerHost.h（シーケンサー S1b: .dxseq の再生・エディタの非破壊スクラブ）
 }
 
@@ -505,25 +507,6 @@ private:
     // ハンドラの引数名は旧 else-if チェーンのローカル変数と同じにしてある
     //   （params / resp / method / deferred / isDeferred / busyPlaying）。
     //   おかげで 118 本の本文を 1 行も書き換えずに移設できた。DX12E_MCP_HANDLER が定型を包む。
-    using McpHandler = std::function<void(const nlohmann::json& params,
-                                          nlohmann::json&       resp,
-                                          const std::string&    method,
-                                          McpDeferred&          deferred,
-                                          bool&                 isDeferred,
-                                          bool                  busyPlaying)>;
-    struct McpMethodEntry
-    {
-        // 受け付ける params のキー表 "key:type,key:type,..."（type は bool/int/number/string/vec3/object/any）。
-        // dx12_describe_mcp_params がそのまま返す。**本文で読むキーと一致させること。**
-        const char* paramSpec = "";
-        McpHandler  fn;
-        // マニフェスト用のメタ情報（core/mcp/McpMeta.h）。EnsureMcpMethodTable の最後に
-        // ApplyMcpManifest() が全 method へ流し込む（データ表 or paramSpec からの自動導出）。
-        // meta を McpDefine へ直接渡した method は登録時から入っていて、params は中央検査される。
-        McpMeta     meta;
-        bool        hasMeta = false;
-        bool        derived = false;   // データ表に無く paramSpec から導出した（ctest は 0 件を要求する）
-    };
     // 名前は "a" か "a|b"（get/set を 1 本のハンドラで捌く場合。本文が method を見て分ける）。
     void McpDefine(const char* names, const char* paramSpec, McpHandler fn);
     // meta を直接渡す版（新規 method はこちら）。params の必須/型/列挙/範囲がハンドラの前に検査される。
@@ -565,7 +548,7 @@ private:
     // 開いているトランザクションを確定扱いで閉じる（Play / シーン切り替え / 人の Ctrl+Z の直前）。
     void McpUndoAutoClose(const char* reason);
     // ハンドラが「書き換える前に触るコンポーネントを申告する」口。McpUndo().Track<T>(e)。
-    McpUndoTracker& McpUndo() { return m_mcpUndoTrack; }
+    McpUndoTracker& McpUndo();   // 定義は Application.cpp（McpJobState.h の完全型が要る）
     void RegisterMcpAudioMethods();       // 音の観測（audio_state: バス・メーター・ボイス・リバーブ）
     void RegisterMcpAiMethods();          // ゲーム AI の観測（brain_state: 黒板 / 知覚 / 得点の内訳 / 移動）
     void RegisterMcpPathTracerMethods();  // DXR パストレーサー（render_reference / _status / _cancel）
@@ -620,7 +603,7 @@ private:
     // Run ループの Render() 直後で呼ぶ。captured が立っていれば PNG 化して遅延応答を返す。
     void FinishFinalScreenshot();
 
-    // ---- dx12_perceive（知覚層）。状態は m_mcpPerceive、GPU は m_perceptionPass ----
+    // ---- dx12_perceive（知覚層）。状態は Sub<McpJobState>().perceive、GPU は m_perceptionPass ----
     // Render() の CaptureFinalBackBufferRegion の直後で呼ぶ。要求が Pending のフレームだけ
     // 最終画のコピー・ID パス・被覆マスクを記録する（それ以外は 1 命令も積まない）。実装は ApplicationRender.cpp。
     void RecordPerceptionIds(ID3D12GraphicsCommandList* cmd, ID3D12Resource* backBuffer,
@@ -1233,43 +1216,7 @@ private:
     // 戻り値: ワーカーを起動できたか（実行中・GitHub 窓の書き込み中・保存に失敗したときは false）。
     bool RunGitAsync(const std::string& label, std::function<GitResult()> task, bool isLogin = false, bool treeChange = false);
     void UpdateGitOp();   // 毎フレーム: ワーカー完了を回収して結果を反映
-    // ---- MCP の Git ジョブ（M-4。mcp/ApplicationMcpGit.cpp）----
-    // 長い操作（push / pull / fetch / checkout / merge / commit / gh_*）を Git ワーカー（RunGitAsync）で走らせ、メインスレッドで git / gh を
-    // 同期実行しない。method は遅延応答（完了時に ServiceMcpGitJob が送る）。background:true なら即座に {started, opId} を返し、
-    // git_op_status で進捗と結果を読む。GUI の Git 操作・GitHub 書き込みとはワーカーを共有する＝同時には走らない（E_GIT_BUSY）。
-    using McpGitTask = std::function<GitResult(nlohmann::json& data, const GitRunOptions& opt)>;
-    using McpGitFinish = std::function<void(nlohmann::json& result, const GitResult& r)>;
-    struct McpGitJobSpec
-    {
-        std::string  method;            // MCP method 名（応答・状態に載せる）
-        std::string  label;             // バナー表示名（日本語）
-        bool         treeChange = false;   // 作業ツリーを書き換える（保存点・シーン読み直し・changedFiles を付ける）
-        bool         network    = false;   // ネットワークに出る（時間制限なし・キャンセル可）。false は 10 分の上限
-        McpGitTask   task;              // ワーカー上で実行。data へ操作固有の結果を書く
-        McpGitFinish finish;            // メインスレッドで result を整える（任意。McpError を投げると失敗応答になる）
-    };
-    struct McpGitJob
-    {
-        bool         active = false;
-        bool         background = false;
-        McpDeferred  reply;             // client==0: 遅延応答なし（background）
-        std::string  opId, method, label;
-        bool         treeChange = false;
-        bool         network = false;
-        std::chrono::steady_clock::time_point startedAt;
-        std::int64_t startedUnix = 0;
-        std::shared_ptr<nlohmann::json> data;   // ワーカーが書く（完了後にメインが読む）
-        McpGitFinish finish;
-        // 完了後、シーンの読み直しを待っている間
-        bool         waitingReload = false;
-        int          genBefore = 0;
-        int          waitFrames = 0;
-        nlohmann::json pending;         // 待っている間の結果
-        GitResult    gitResult;
-    };
-    McpGitJob      m_mcpGitJob;
-    nlohmann::json m_mcpGitLast;        // 直近に終わったジョブ {opId, method, ok, finishedAt, result|error}
-    std::uint64_t  m_mcpGitSeq = 0;
+    // ---- MCP の Git ジョブ（M-4。mcp/ApplicationMcpGit.cpp。型と状態は core/sub/McpJobState.h の Sub<McpJobState>().gitJob）----
     // ジョブを始める。method の遅延応答にする（background なら即応答）。排他・Play 中の拒否・保存はここで済ませる。
     void McpGitStart(const McpGitJobSpec& spec, const nlohmann::json& params, nlohmann::json& resp,
                      McpDeferred& deferred, bool& isDeferred);
@@ -1590,7 +1537,6 @@ private:
     std::string              m_gitStatusError;
     // 進捗とキャンセル（ネットワーク操作）
     std::atomic<bool>        m_gitCancel{false};
-    std::atomic<bool>        m_mcpGitCancel{false};      // MCP の Git ジョブ専用の取り消し（git_op_cancel。GUI の m_gitCancel とは分ける）
     std::atomic<bool>        m_gitCkptTimedOut{false};   // 操作の直前の保存点が時間切れ（ワーカーが立て、完了時にトーストを出す）
     std::mutex               m_gitProgMutex;
     std::string              m_gitProgress;              // 直近の進捗行（ワーカーが書く）
@@ -1818,8 +1764,6 @@ private:
     bool m_offscreenWasActive   = false;          // 直前のフレームでオフスクリーン撮影中だった（終了時に即時で元の解像度へ戻す）
     std::unique_ptr<LinearCapturePass> m_linearCapture;   // 線形 HDR スクリーンショット（初回の要求で作る）
     std::unique_ptr<RenderTarget>      m_offscreenOutRT;  // オフスクリーン撮影の出力先（LDR。バックバッファと同じ形式）
-    // dx12_perceive の状態（null = 受け付けていない）と GPU 側（最初の要求で作る）。
-    std::unique_ptr<McpPerceiveJob> m_mcpPerceive;
     std::unique_ptr<PerceptionPass> m_perceptionPass;
     // 直近の Play 中の同期で、ビューをそのカメラの視点へ合わせた CameraComponent のエンティティと、そのとき書いた姿勢。
     // 一時停止中のシーンビューが「まだそのカメラの視点のまま」か（＝自分の枠を描かない）の判定に使う。
@@ -1849,23 +1793,9 @@ private:
     //   アニメーション）は止まらないので、厳密に比べたいときは dx12_stop してから撮ること。
     // ★フラグ本体と残りフレームは PlayState（R4 段 1）へ移した: Sub<PlayState>().deterministicCapture / .deterministicFramesLeft
     static constexpr f32 kDeterministicTime = 8.0f;   // 固定する totalTime（0 は「未初期化」と紛れるので避ける）
-    std::unordered_map<std::string, uint32_t> m_mcpIdempotency;  // idempotency_key -> 生成済み entityId
-    // ---- MCP の Undo（McpUndoRouter は EditorContext::mcpUndo。ここはエンジン側の部品）----
-    McpUndoTracker m_mcpUndoTrack;   // 呼び出し 1 回ぶんの値スナップショット
-    // フレーム境界で処理する undo / redo / commit / rollback（受けた順に処理する）
-    struct McpUndoRequest
-    {
-        enum class Kind { Undo, Redo, Commit, Rollback } kind = Kind::Undo;
-        bool        onlyAi = true;
-        McpDeferred reply;
-    };
-    std::vector<McpUndoRequest> m_mcpUndoRequests;
     // 放置で自動確定するまでの秒数（最後の MCP 活動から。読み取りも活動に数える）
     static constexpr double kMcpTxIdleTimeoutSec = 600.0;
     double McpNowSec() const;
-    // method 名 → ハンドラ。EnsureMcpMethodTable() が初回に 1 度だけ組む（#30 / N37 の根治）。
-    std::unordered_map<std::string, McpMethodEntry> m_mcpMethods;
-    std::string m_mcpManifestHash;   // 表を組んだ時に 1 度だけ計算（ping / describe_mcp_manifest が読む）
     std::unique_ptr<AudioSystem>       m_audioSystem;
     std::unique_ptr<PhysicsSystem>     m_physicsSystem;
     std::unique_ptr<NetworkSystem>     m_networkSystem;   // マルチプレイ（GPU非依存、Play/Stopでも再構築しない）

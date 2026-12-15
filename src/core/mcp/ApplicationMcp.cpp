@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
 #include "ecs/components/NameTag.h"
@@ -50,7 +51,7 @@ void Application::McpDefine(const char* names, const char* paramSpec, McpHandler
         const std::string one = all.substr(pos, bar == std::string::npos ? std::string::npos : bar - pos);
         if (!one.empty())
         {
-            if (!m_mcpMethods.emplace(one, McpMethodEntry{paramSpec, fn}).second)
+            if (!Sub<McpJobState>().methods.emplace(one, McpMethodEntry{paramSpec, fn}).second)
                 Logger::Error("MCP: duplicate method name '{}' (dispatch table)", one);
         }
         if (bar == std::string::npos) break;
@@ -78,7 +79,7 @@ void Application::McpDefine(const char* names, McpMeta meta, McpHandler fn)
             McpMethodEntry entry{spec, fn};
             entry.meta    = meta;
             entry.hasMeta = true;
-            if (!m_mcpMethods.emplace(one, std::move(entry)).second)
+            if (!Sub<McpJobState>().methods.emplace(one, std::move(entry)).second)
                 Logger::Error("MCP: duplicate method name '{}' (dispatch table)", one);
         }
         if (bar == std::string::npos) break;
@@ -89,8 +90,8 @@ void Application::McpDefine(const char* names, McpMeta meta, McpHandler fn)
 // 表は初回の MCP コマンドで 1 度だけ組む（起動時コストをエディタ操作に持ち込まない）。
 void Application::EnsureMcpMethodTable()
 {
-    if (!m_mcpMethods.empty()) return;
-    m_mcpMethods.reserve(192);
+    if (!Sub<McpJobState>().methods.empty()) return;
+    Sub<McpJobState>().methods.reserve(192);
     RegisterMcpEntityMethods();
     RegisterMcpEditorMethods();
     RegisterMcpRenderMethods();
@@ -210,7 +211,7 @@ std::string Application::HandleMcpCommand(uint64_t client, const std::string& li
         if (!undoRec || undoEnded) return false;
         undoEnded = true;
         std::vector<std::unique_ptr<IUndoCommand>> snaps;
-        try { snaps = m_mcpUndoTrack.Finish(); }
+        try { snaps = Sub<McpJobState>().undoTrack.Finish(); }
         catch (const std::exception& ex) { Logger::Warn("MCP undo: スナップショットの確定に失敗: {}", ex.what()); }
         for (auto& snap : snaps) m_editorCtx->mcpUndo.AddToCall(std::move(snap));
         return m_editorCtx->mcpUndo.EndCall(McpNowSec());
@@ -243,7 +244,7 @@ std::string Application::HandleMcpCommand(uint64_t client, const std::string& li
                     "閉じてから " + method + " を呼ぶこと");
             // commit / rollback はフレーム境界で処理する。その応答が返る前に届いた書き込みは、
             // トランザクションの内外どちらに入るべきか決められないので断る。
-            const bool closing = std::any_of(m_mcpUndoRequests.begin(), m_mcpUndoRequests.end(),
+            const bool closing = std::any_of(Sub<McpJobState>().undoRequests.begin(), Sub<McpJobState>().undoRequests.end(),
                 [](const McpUndoRequest& r) {
                     return r.kind == McpUndoRequest::Kind::Commit || r.kind == McpUndoRequest::Kind::Rollback;
                 });
@@ -257,8 +258,8 @@ std::string Application::HandleMcpCommand(uint64_t client, const std::string& li
         // ★ディスパッチ（旧: 118 本の else-if 連鎖 = C1061 の温床。N37 / N43）。
         //   表引きなので method を何本足しても入れ子は深くならない。
         EnsureMcpMethodTable();
-        const auto it = m_mcpMethods.find(method);
-        if (it != m_mcpMethods.end())
+        const auto it = Sub<McpJobState>().methods.find(method);
+        if (it != Sub<McpJobState>().methods.end())
         {
             // ---- 全 method 共通の任意キー expectGeneration（古いシーンへの書き込みを弾く）----
             // entityId を取ってからシーンが切り替わった（open_scene / new_scene / Stop）後の呼び出しを、
@@ -330,7 +331,7 @@ std::string Application::HandleMcpCommand(uint64_t client, const std::string& li
             std::string idemNewKey;
             uint64_t    idemNewHash = 0;
             if (!skipRun && !nativeDry && !isReadMethod && !deferred.idempotencyKey.empty()
-                && method != "create_entity" && method != "spawn_model" && method != "spawn_prefab"   // 既存の m_mcpIdempotency 実装を維持
+                && method != "create_entity" && method != "spawn_model" && method != "spawn_prefab"   // 既存の Sub<McpJobState>().idempotency 実装を維持
                 && method != "guard_token" && method != "cancel")
             {
                 json h = params;
@@ -461,7 +462,7 @@ std::string Application::HandleMcpCommand(uint64_t client, const std::string& li
                 if (undoRec)
                 {
                     m_editorCtx->mcpUndo.BeginCall(method);
-                    m_mcpUndoTrack.Begin(m_scene.get(), PathResolver::AssetsDir());
+                    Sub<McpJobState>().undoTrack.Begin(m_scene.get(), PathResolver::AssetsDir());
                 }
                 it->second.fn(*hp, resp, method, deferred, isDeferred, busyPlaying);
                 undoRecorded = endUndo();

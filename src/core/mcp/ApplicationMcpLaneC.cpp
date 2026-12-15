@@ -4,6 +4,7 @@
 // Application の private に触れる処理は core/AppAccess.h のレーン C のブロックへ宣言する。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
 #include "core/AppAccess.h"
@@ -115,7 +116,7 @@ void AppAccess::FreezeApply(Application& app, bool restartHistory, bool released
     FreezeView v;
     v.captureOn       = app.Sub<PlayState>().deterministicCapture;
     v.shotInFlight    = app.Sub<McpIoState>().finalShot.reply.client != 0 || app.Sub<McpIoState>().finalShot.pending || app.Sub<McpIoState>().finalShot.captured   // ★deterministic / wantSceneRt は撮影後も残る印なので見ない（reply.client が撮影中の印）
-                        || app.m_mcpPerceive != nullptr || app.Sub<PlayState>().deterministicFramesLeft > 0;
+                        || app.Sub<McpJobState>().perceive != nullptr || app.Sub<PlayState>().deterministicFramesLeft > 0;
     v.playing         = app.m_engineMode == Application::EngineMode::Playing && !app.m_isGameMode;
     v.paused          = app.m_editorCtx && app.m_editorCtx->paused;
     v.stepping        = app.Sub<McpIoState>().stepFramesLeft > 0 || app.Sub<McpIoState>().stepReply.client != 0;
@@ -187,7 +188,7 @@ void Application::RegisterMcpLaneCMethods()
     };
     // 凍結する（張り直す）。実行中の撮影と衝突させない。
     static const auto engageFreeze = [](Application& app, bool pinRender) {
-        if (app.Sub<McpIoState>().finalShot.reply.client != 0 || app.m_mcpPerceive != nullptr)
+        if (app.Sub<McpIoState>().finalShot.reply.client != 0 || app.Sub<McpJobState>().perceive != nullptr)
             throw McpError(McpErr::ModeConflict, "撮影（screenshot_final / perceive）の最中は凍結を変えられない",
                            "撮影の応答を待ってから呼ぶ");
         g_freeze.frozen    = true;
@@ -214,7 +215,7 @@ void Application::RegisterMcpLaneCMethods()
             }
             else
             {
-                if (Sub<McpIoState>().finalShot.reply.client != 0 || m_mcpPerceive != nullptr)
+                if (Sub<McpIoState>().finalShot.reply.client != 0 || Sub<McpJobState>().perceive != nullptr)
                     throw McpError(McpErr::ModeConflict, "撮影の最中は凍結を解除できない", "撮影の応答を待ってから呼ぶ");
                 g_freeze.frozen = false;
                 AppAccess::FreezeApply(*this, /*restartHistory*/ false, /*releasedNow*/ true);   // 固定と paused を戻す

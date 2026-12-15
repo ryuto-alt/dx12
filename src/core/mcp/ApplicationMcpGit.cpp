@@ -16,6 +16,7 @@
 //   ・追加の method は ApplicationMcpGitOps.cpp。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/AppAccess.h"   // ProtectHumanEditsOrSave（人の未保存の編集を上書きせず退避する）
 #include "core/mcp/McpGitCommon.h"
@@ -123,9 +124,9 @@ void Application::McpGitBeforeTreeChange()
 // エディタの Git 窓 / 別の MCP の Git 操作が実行している間は触らない（同じ作業ツリーを二重に書き換えない）。
 void Application::McpGitRefuseWhileGuiBusy()
 {
-    if (m_mcpGitJob.active)
+    if (Sub<McpJobState>().gitJob.active)
     {
-        McpError e(McpErr::ModeConflict, "another MCP git operation is running (" + m_mcpGitJob.method + ", " + m_mcpGitJob.opId + ")",
+        McpError e(McpErr::ModeConflict, "another MCP git operation is running (" + Sub<McpJobState>().gitJob.method + ", " + Sub<McpJobState>().gitJob.opId + ")",
                    "git_op_status で終わるのを待つか、git_op_cancel で止めてから撃ち直すこと");
         e.name  = "E_GIT_BUSY";
         e.cause = "Git の操作は同時に 1 本だけ（作業ツリーを二重に書き換えないため）";
@@ -153,11 +154,11 @@ void Application::McpGitStart(const McpGitJobSpec& spec, const nlohmann::json& p
     else      McpGitRefuseWhileGuiBusy();
 
     const std::string root = m_projectInfo.rootDir;
-    // MCP のジョブは専用の取り消しフラグ（m_mcpGitCancel）を見る。GUI の操作（m_gitCancel）とは分ける
+    // MCP のジョブは専用の取り消しフラグ（Sub<McpJobState>().gitCancel）を見る。GUI の操作（m_gitCancel）とは分ける
     // （git_op_cancel が Git 窓の操作まで止めないため）。Git 窓の「キャンセル」はジョブ中なら両方を立てる。
-    m_mcpGitCancel.store(false);
-    GitRunOptions opt = spec.network ? GitNetOptions() : GitIntegration::TreeChangeOptions(&m_mcpGitCancel);
-    opt.cancel = &m_mcpGitCancel;
+    Sub<McpJobState>().gitCancel.store(false);
+    GitRunOptions opt = spec.network ? GitNetOptions() : GitIntegration::TreeChangeOptions(&Sub<McpJobState>().gitCancel);
+    opt.cancel = &Sub<McpJobState>().gitCancel;
     // エンジン側の上限（TS 側のタイムアウト 700 秒より短い 600 秒）。止めるのは git_op_cancel / Git 窓のキャンセル
     opt.timeoutMs = kMcpGitJobTimeoutMs;
 
@@ -209,11 +210,11 @@ void Application::McpGitStart(const McpGitJobSpec& spec, const nlohmann::json& p
         throw e;
     }
 
-    m_mcpGitJob = McpGitJob{};
-    McpGitJob& j = m_mcpGitJob;
+    Sub<McpJobState>().gitJob = McpGitJob{};
+    McpGitJob& j = Sub<McpJobState>().gitJob;
     j.active      = true;
     j.background  = background;
-    j.opId        = "git-" + std::to_string(++m_mcpGitSeq);
+    j.opId        = "git-" + std::to_string(++Sub<McpJobState>().gitSeq);
     j.method      = spec.method;
     j.label       = spec.label;
     j.treeChange  = tree;
@@ -239,7 +240,7 @@ void Application::McpGitStart(const McpGitJobSpec& spec, const nlohmann::json& p
 void Application::ServiceMcpGitJob()
 {
     using json = nlohmann::json;
-    McpGitJob& j = m_mcpGitJob;
+    McpGitJob& j = Sub<McpJobState>().gitJob;
     if (!j.active) return;
 
     auto sendOk = [this, &j](json result, bool reloaded, const char* note)
@@ -251,7 +252,7 @@ void Application::ServiceMcpGitJob()
             result["sceneGeneration"] = m_sceneGeneration;
             if (note) result["sceneNote"] = note;
         }
-        m_mcpGitLast = {{"opId", j.opId}, {"method", j.method}, {"ok", true}, {"finishedAt", NowUnix()}, {"result", result}};
+        Sub<McpJobState>().gitLast = {{"opId", j.opId}, {"method", j.method}, {"ok", true}, {"finishedAt", NowUnix()}, {"result", result}};
         if (j.reply.client != 0) CompleteMcp(Sub<McpIoState>().bridge.get(), j.reply, std::move(result));
         j.active = false;
     };
@@ -259,7 +260,7 @@ void Application::ServiceMcpGitJob()
     {
         json err = json::object();
         FillMcpErrorFields(err, e);
-        m_mcpGitLast = {{"opId", j.opId}, {"method", j.method}, {"ok", false}, {"finishedAt", NowUnix()}, {"error", err}};
+        Sub<McpJobState>().gitLast = {{"opId", j.opId}, {"method", j.method}, {"ok", false}, {"finishedAt", NowUnix()}, {"error", err}};
         if (j.reply.client != 0) SendMcp(Sub<McpIoState>().bridge.get(), j.reply, err);
         j.active = false;
     };
@@ -436,7 +437,7 @@ void Application::RegisterMcpGitMethods()
                 // 退避（stash）と保存点（checkpoint）の件数。中身は git_stash_list / git_checkpoint_list
                 {"stashCount",      gitops::StashList(root).size()},
                 {"checkpointCount", gitcheckpoint::List(root, "", 0).size()},
-                {"opRunning",       m_gitOpRunning || m_mcpGitJob.active},
+                {"opRunning",       m_gitOpRunning || Sub<McpJobState>().gitJob.active},
             };
         });
 
@@ -721,7 +722,7 @@ void Application::RegisterMcpGitMethods()
         m.next = {{"git_op_cancel", "実行中の操作を止める"}};
         McpDefine("git_op_status", McpMeta(m), DX12E_MCP_HANDLER
             {
-                const McpGitJob& j = m_mcpGitJob;
+                const McpGitJob& j = Sub<McpJobState>().gitJob;
                 const std::string want = params.value("opId", std::string());
                 std::string progress;
                 { std::lock_guard<std::mutex> lk(m_gitProgMutex); progress = m_gitProgress; }
@@ -737,8 +738,8 @@ void Application::RegisterMcpGitMethods()
                     r["elapsedSec"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - j.startedAt).count();
                     r["waitingForSceneReload"] = j.waitingReload;
                 }
-                if (!m_mcpGitLast.is_null() && (want.empty() || m_mcpGitLast.value("opId", std::string()) == want))
-                    r["last"] = m_mcpGitLast;
+                if (!Sub<McpJobState>().gitLast.is_null() && (want.empty() || Sub<McpJobState>().gitLast.value("opId", std::string()) == want))
+                    r["last"] = Sub<McpJobState>().gitLast;
                 else if (!want.empty() && !(j.active && j.opId == want))
                 {
                     McpError e(McpErr::NotFound, "no such git operation: " + want, "opId は background:true の応答に入っている。直近の 1 件しか覚えていない");
@@ -755,23 +756,23 @@ void Application::RegisterMcpGitMethods()
         McpDefine("git_op_cancel", McpMeta(c), DX12E_MCP_HANDLER
             {
                 const std::string want = params.value("opId", std::string());
-                if (!m_mcpGitJob.active || (!want.empty() && want != m_mcpGitJob.opId))
+                if (!Sub<McpJobState>().gitJob.active || (!want.empty() && want != Sub<McpJobState>().gitJob.opId))
                 {
                     McpError e(McpErr::NotFound, "no running MCP git operation", "git_op_status で実行中の操作を確かめる");
                     e.name = "E_NOT_FOUND";
                     throw e;
                 }
                 // 作業スレッドが動いている間だけ取り消しを立てる。完了済みでシーンの読み直し待ちなら「すでに終了」
-                if (m_mcpGitJob.waitingReload || !m_gitOpRunning)
+                if (Sub<McpJobState>().gitJob.waitingReload || !m_gitOpRunning)
                 {
                     resp["ok"] = true;
-                    resp["result"] = {{"cancelRequested", false}, {"alreadyFinished", true}, {"opId", m_mcpGitJob.opId}, {"method", m_mcpGitJob.method},
+                    resp["result"] = {{"cancelRequested", false}, {"alreadyFinished", true}, {"opId", Sub<McpJobState>().gitJob.opId}, {"method", Sub<McpJobState>().gitJob.method},
                                       {"note", "操作はすでに終わっている（結果は git_op_status か元の呼び出しの応答）"}};
                     return;
                 }
-                m_mcpGitCancel.store(true);
+                Sub<McpJobState>().gitCancel.store(true);
                 resp["ok"] = true;
-                resp["result"] = {{"cancelRequested", true}, {"opId", m_mcpGitJob.opId}, {"method", m_mcpGitJob.method},
+                resp["result"] = {{"cancelRequested", true}, {"opId", Sub<McpJobState>().gitJob.opId}, {"method", Sub<McpJobState>().gitJob.method},
                                   {"note", "止まるまで少しかかる。結果は git_op_status か元の呼び出しの応答（E_CANCELLED）で分かる"}};
             });
     }

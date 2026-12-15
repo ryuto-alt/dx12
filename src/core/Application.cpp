@@ -4,6 +4,7 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
 #include "ecs/components/AudioReverbZone.h"
@@ -88,13 +89,15 @@ const PlaySession& Application::GetPlaySession() const
     return Sub<PlayState>().session;
 }
 
+McpUndoTracker& Application::McpUndo() { return Sub<McpJobState>().undoTrack; }
+
 void Application::SetMcpPort(int port) { Sub<McpIoState>().portRequest = port; }
 
 bool Application::McpHidingGizmos() const
 {
     return (Sub<McpIoState>().finalShot.hideGizmos
             && (Sub<McpIoState>().finalShot.pending || Sub<PlayState>().deterministicCapture))
-        || m_mcpPerceive != nullptr;   // dx12_perceive の間も止める（ID パスに無い線が最終画に乗らないように）
+        || Sub<McpJobState>().perceive != nullptr;   // dx12_perceive の間も止める（ID パスに無い線が最終画に乗らないように）
 }
 
 // ── TU 間のレイアウト整合（仕掛けの説明は Application.h の appdetail のところ）──
@@ -1569,9 +1572,9 @@ void Application::Run()
             || IsSceneLoadJobActive() || m_buildJob != nullptr
             // 遅延応答・毎フレーム少しずつ進むジョブ（5 秒を超えても間引かない）
             || Sub<McpIoState>().finalShot.reply.client != 0 || Sub<McpIoState>().finalShot.pending   // screenshot_final / オフスクリーン撮影の収束待ち
-            || m_mcpPerceive != nullptr                                      // dx12_perceive
+            || Sub<McpJobState>().perceive != nullptr                                      // dx12_perceive
             || !m_hwReads.empty()                                            // hw_read（最長 10 秒）
-            || !m_mcpUndoRequests.empty()                                    // undo / redo / commit / rollback
+            || !Sub<McpJobState>().undoRequests.empty()                                    // undo / redo / commit / rollback
             || Sub<PlayState>().deterministicFramesLeft > 0                                 // 決定論撮影の収束フレーム
             || m_benchReply.client != 0 || Sub<McpIoState>().renderDebugReply.client != 0
             || m_loading || m_scenePreloadJob != nullptr                     // プロジェクト読み込み・シーン先読み
@@ -2173,10 +2176,10 @@ void Application::Run()
         // ★シーン読み込み中（覆いのフレーム）は収束フレームを数えない・撮らない（覆いの絵を撮ってしまうため）
         if (!SceneBuilding() && Sub<PlayState>().deterministicCapture && Sub<PlayState>().deterministicFramesLeft > 0 && --Sub<PlayState>().deterministicFramesLeft == 0)
         {
-            if (m_mcpPerceive && m_mcpPerceive->phase == McpPerceiveJob::Phase::Settling)
+            if (Sub<McpJobState>().perceive && Sub<McpJobState>().perceive->phase == McpPerceiveJob::Phase::Settling)
             {
                 // dx12_perceive: 次フレームの Render が最終画のコピーと ID パスを同じコマンドリストへ積む
-                m_mcpPerceive->phase = McpPerceiveJob::Phase::Pending;
+                Sub<McpJobState>().perceive->phase = McpPerceiveJob::Phase::Pending;
             }
             else if (Sub<McpIoState>().finalShot.wantSceneRt)
             {
@@ -2479,7 +2482,7 @@ void Application::Shutdown()
     // ログイン待ちポーリングは abort で即抜けさせ、git/gh の子プロセスは終わるまで待つ。
     m_gitAbort.store(true);
     m_gitCancel.store(true);   // 実行中のネットワーク操作（プッシュ・プル等）も止める
-    m_mcpGitCancel.store(true);
+    Sub<McpJobState>().gitCancel.store(true);
     if (m_gitThread.joinable())
         m_gitThread.join();
     m_gitSvc.Stop();   // 変更一覧の自動追従ワーカー

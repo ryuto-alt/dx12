@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "ecs/components/EditorMarkers.h"
 #include "ecs/components/EntityGuid.h"
@@ -595,8 +596,8 @@ void Application::RegisterMcpEntityMethods()
             // idempotency: 同 key で既に生成済みかつ有効ならそれを即返す(再試行の重複生成防止)。
             if (!deferred.idempotencyKey.empty())
             {
-                auto it = m_mcpIdempotency.find(deferred.idempotencyKey);
-                if (it != m_mcpIdempotency.end() &&
+                auto it = Sub<McpJobState>().idempotency.find(deferred.idempotencyKey);
+                if (it != Sub<McpJobState>().idempotency.end() &&
                     m_scene->GetRegistry().valid(static_cast<entt::entity>(it->second)))
                 {
                     resp["ok"] = true;
@@ -941,8 +942,8 @@ void Application::RegisterMcpEntityMethods()
             // idempotency: 同 key で生成済みかつ有効ならそれを即返す。
             if (!deferred.idempotencyKey.empty())
             {
-                auto it = m_mcpIdempotency.find(deferred.idempotencyKey);
-                if (it != m_mcpIdempotency.end() &&
+                auto it = Sub<McpJobState>().idempotency.find(deferred.idempotencyKey);
+                if (it != Sub<McpJobState>().idempotency.end() &&
                     m_scene->GetRegistry().valid(static_cast<entt::entity>(it->second)))
                 {
                     // ★以前は「要求された」name / meshPath をそのまま返していた。
@@ -1681,11 +1682,11 @@ void Application::RegisterMcpEntityMethods()
                 {"protocolVersion", 4},
                 // ---- マニフェスト（TS サーバが「method 表が変わったか」を 1 往復で知るための加算キー）----
                 // manifestHash は表を組んだ時に 1 度だけ計算したもの（ここでは計算しない）。
-                {"manifestHash", m_mcpManifestHash},
+                {"manifestHash", Sub<McpJobState>().manifestHash},
                 {"manifestProtocol", 1},
                 {"engineVersion", kEngineVersion},
                 {"engineStartedAtMs", McpEngineStartedAtMs()},   // プロセス起動の epoch ms。再起動の検知に使う
-                {"methodCount", m_mcpMethods.size()},
+                {"methodCount", Sub<McpJobState>().methods.size()},
                 // ---- フリート（複数エンジン管理）用の加算キー ----
                 {"pid", static_cast<unsigned>(GetCurrentProcessId())},
                 {"instanceId", fleetGuard.InstanceId()},
@@ -2055,14 +2056,14 @@ void Application::RegisterMcpEntityMethods()
             if (pos.size() != 3) throw McpError(McpErr::InvalidParam, "position must be [x,y,z]",
                 "例: position:[0, 0, 5]（ワールド座標の 3 要素）");
             // ★idempotency のリプレイ判定（#20-4。ここが無かったので実バグだった）。
-            //   スポーン完了時に root id を m_mcpIdempotency へ記録してはいたが、
+            //   スポーン完了時に root id を Sub<McpJobState>().idempotency へ記録してはいたが、
             //   **再送されたときに参照する側が無く、同じ key で何度でも重複生成できた**。
             //   create_entity / spawn_model と同じ規律に揃える。
             if (!deferred.idempotencyKey.empty())
             {
                 auto& reg = m_scene->GetRegistry();
-                auto it = m_mcpIdempotency.find(deferred.idempotencyKey);
-                if (it != m_mcpIdempotency.end() &&
+                auto it = Sub<McpJobState>().idempotency.find(deferred.idempotencyKey);
+                if (it != Sub<McpJobState>().idempotency.end() &&
                     reg.valid(static_cast<entt::entity>(it->second)))
                 {
                     const auto root = static_cast<entt::entity>(it->second);

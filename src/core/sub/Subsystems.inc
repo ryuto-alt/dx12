@@ -20,6 +20,10 @@ SUBSYSTEM(Play, PlayState, "core/sub/PlayState.h")   // 段 1: PlaySession / Act
 #include "core/sub/McpIoState.h"
 #endif
 SUBSYSTEM(McpIo, McpIoState, "core/sub/McpIoState.h")   // 段 2a: MCP の入出口（ブリッジ / 遅延応答 / スクショ / 仮想入力の待ち）
+#ifdef UNO_SUBSYSTEM_INCLUDES
+#include "core/sub/McpJobState.h"
+#endif
+SUBSYSTEM(McpJob, McpJobState, "core/sub/McpJobState.h")   // 段 2b: MCP の仕事（Git ジョブ / 知覚 / Undo 追跡 / 冪等キー / ディスパッチ表）
 // ==== r4 end ====
 // ==== lane-A begin ====
 // ==== lane-A end ====

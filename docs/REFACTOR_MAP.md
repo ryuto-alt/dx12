@@ -179,3 +179,31 @@ GPU リソース / ディスクリプタを持つ State を段 2 以降で移す
 - 移さなかったもの(迷うもの): `m_detStepPrimed`(`m_mcp` 接頭辞なし。決定論ステップの粒子の状態)/ `m_benchReply`(bench の遅延応答。別系統)/ `m_lightingUnitsApplied` `m_offscreenWasActive` `m_linearCapture` `m_offscreenOutRT`(Q2 の描画側の状態・GPU リソース)/ `m_perceptionPass`(GPU。表 #10)/ `m_viewLock*`(エディタのカメラ追従)/ `m_virtualInput*`(仮想入力のモード。MCP の外でも使う)/ `m_sceneGeneration`(段 7 の McpContext が参照する)/ `m_mcpPerceive` ほか Git・Undo・冪等・ディスパッチ表(2b)。
 - インライン関数を .cpp へ: `OffscreenCaptureFrame()`(ApplicationOffscreenShot.cpp)/ `SetMcpPort()`(Application.cpp)。
 - Application.h から外した include: なし(2a の State が持つ型は McpDeferred / McpBridge だけで、McpDeferred.h は `m_benchReply` などがまだ値で持つ。McpBridge.h は元から前方宣言)。McpMeta.h / McpUndoTrack.h は 2b。
+
+## R4 段 2b: Mcp の仕事(McpJobState)
+
+`src/core/sub/McpJobState.h`(`SUBSYSTEM(McpJob, McpJobState, ...)`)。使う TU は `#include "core/sub/McpJobState.h"` だけを書いて `Sub<McpJobState>()` を呼ぶ。置換は計 125 件・17 ファイル(コメント・テスト文字列を含む)。
+
+- Application.h から外した include: `core/mcp/McpMeta.h` / `core/mcp/McpUndoTrack.h`(どちらも ApplicationInternal.h へ移した。Application.h を include するだけの TU は影響なし)。`McpHandler` は `core/mcp/McpHandler.h`(軽い)を Application.h が引く。
+- 外せなかった include: `core/mcp/McpDeferred.h`(`m_benchReply` / 各種 pending リクエストが値で持つ。依存ゼロの軽いヘッダ)。McpIoState.h が引く `core/mcp/McpBridge.h` は元から Application.h に無かった。
+
+## R4 段 2b: Mcp の仕事(McpJobState)
+
+`src/core/sub/McpJobState.h`(`SUBSYSTEM(McpJob, McpJobState, ...)`)。使う TU は `#include "core/sub/McpJobState.h"` だけを書いて `Sub<McpJobState>()` を呼ぶ。置換は計 125 件・17 ファイル(コメント・テスト文字列を含む)。
+
+| 旧(Application のメンバ) | 新 | 置換件数 |
+|---|---|---|
+| `m_mcpGitJob`(`Application::McpGitJob`)/ `m_mcpGitLast` / `m_mcpGitSeq` / `m_mcpGitCancel`(atomic) | `.gitJob` / `.gitLast` / `.gitSeq` / `.gitCancel` | 17 / 5 / 1 / 7 |
+| `m_mcpPerceive`(unique_ptr<McpPerceiveJob>) | `.perceive` | 32 |
+| `m_mcpUndoTrack` / `m_mcpUndoRequests`(`Application::McpUndoRequest`) | `.undoTrack` / `.undoRequests` | 2 / 13 |
+| `m_mcpIdempotency` | `.idempotency` | 13 |
+| `m_mcpMethods`(`Application::McpMethodEntry`)/ `m_mcpManifestHash` | `.methods` / `.manifestHash` | 31 / 4 |
+
+- 型の置き場所: `McpGitTask` / `McpGitFinish` / `McpGitJobSpec` / `McpGitJob` / `McpMethodEntry` / `McpUndoRequest` は `McpJobState.h` の名前空間直下へ。`McpHandler`(std::function)は `core/mcp/McpHandler.h` に切り出し、Application.h の `McpDefine` と McpMethodEntry が共有する。
+- Application.h に前方宣言: `struct McpMeta;` `class McpUndoTracker;` `struct McpGitJobSpec;`。`McpUndo()` の本体は Application.cpp へ。
+- ★gitCancel は std::atomic(コピー・ムーブ不可)。SubsystemSet は `new` で 1 回確保して動かさないので問題ない。
+- 破棄: Shutdown で明示 reset するものは無い(スレッドも GPU も持たない。perceive は CPU の状態だけ)。`m_sub` の位置(`m_gameClock` の直後)で壊れる。元は宣言位置が Application の後ろ寄りだったので `m_sub` の破棄まで長生きするが、破棄時に他を参照しない(McpMethodEntry の std::function は呼ばない)。
+- 迷って 2b に入れたもの: `m_mcpMethods` / `m_mcpManifestHash`(ディスパッチ表。Git ジョブ・Undo と同じく「method の仕事側」と判断)。
+- 移さなかったもの: `m_perceptionPass`(GPU)/ `kMcpTxIdleTimeoutSec` と `McpNowSec()`(定数と関数。値メンバではない)/ GUI 側の `m_gitCancel` ほか(GUI の Git 用。MCP とは別)。
+- Application.h から外した include: `core/mcp/McpMeta.h` / `core/mcp/McpUndoTrack.h`(ApplicationInternal.h へ移した)。`McpHandler` は `core/mcp/McpHandler.h`(軽い)を Application.h が引く。
+- 外せなかった include: `core/mcp/McpDeferred.h`(`m_benchReply` / 各種 pending リクエストが値で持つ。依存ゼロの軽いヘッダ)。

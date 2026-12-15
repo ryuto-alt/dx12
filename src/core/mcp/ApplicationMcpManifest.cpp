@@ -7,7 +7,7 @@
 //   ApplicationMcpManifestData.inc … 既存 174 method の meta を持つデータ表（生成物。一度きりの
 //                                   ブートストラップで、以後は直接編集してよい）。
 //   ApplyMcpManifest()             … 起動後の最初の MCP コマンドで表を組んだ直後に、表の内容を
-//                                   m_mcpMethods へ流し込む。表に無い method は paramSpec から自動導出
+//                                   Sub<McpJobState>().methods へ流し込む。表に無い method は paramSpec から自動導出
 //                                   （derived。ctest McpManifestTests は 0 件を要求する）。
 //   describe_mcp_manifest          … 全 method の meta を JSON で返す。TS サーバはこれを引いて
 //                                   エンジンを再ビルドしても TS を再起動せずに新 method を呼ぶ。
@@ -16,7 +16,8 @@
 //   データ表由来の引数は enforce=false（中央検査の対象外）＝既存クライアントを壊さない。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
-#include "core/sub/McpIoState.h"   // ApplicationMcpSafety.inc が stepFramesLeft を読む
+#include "core/sub/McpIoState.h"
+#include "core/sub/McpJobState.h"
 #include "ecs/components/Lights.h"
 #include "ecs/components/VirtualGeometry.h"
 #include "core/mcp/McpManifestBuild.h"
@@ -268,7 +269,7 @@ void Application::ApplyMcpManifest()
             Logger::Error("MCP manifest: duplicate row '{}' in the data table", rows[i].name);
 
     int fromTable = 0, direct = 0, derived = 0;
-    for (auto& [name, entry] : m_mcpMethods)
+    for (auto& [name, entry] : Sub<McpJobState>().methods)
     {
         if (entry.hasMeta) { ++direct; continue; }   // McpDefine(names, McpMeta, fn) で直接渡された
         const auto it = byName.find(name);
@@ -292,19 +293,19 @@ void Application::ApplyMcpManifest()
     // manifestHash: 全 method（名前順）の meta をキー順固定の JSON にして FNV-1a 64。
     // unordered_map の走査順に依存しないよう、名前をソートしてから連結する。
     std::vector<const std::string*> names;
-    names.reserve(m_mcpMethods.size());
-    for (const auto& kv : m_mcpMethods) names.push_back(&kv.first);
+    names.reserve(Sub<McpJobState>().methods.size());
+    for (const auto& kv : Sub<McpJobState>().methods) names.push_back(&kv.first);
     std::sort(names.begin(), names.end(), [](const std::string* a, const std::string* b) { return *a < *b; });
     uint64_t h = McpFnv1a64("mcp-manifest/1\n");
     for (const std::string* n : names)
     {
-        const McpMethodEntry& e = m_mcpMethods.at(*n);
+        const McpMethodEntry& e = Sub<McpJobState>().methods.at(*n);
         h = McpFnv1a64(McpMetaCanonical(*n, e.meta, e.paramSpec ? e.paramSpec : ""), h);
         h = McpFnv1a64("\n", h);
     }
-    m_mcpManifestHash = McpHex16(h);
+    Sub<McpJobState>().manifestHash = McpHex16(h);
     Logger::Info("MCP manifest: {} methods (table {} / direct {} / derived {}) hash={}",
-                 m_mcpMethods.size(), fromTable, direct, derived, m_mcpManifestHash);
+                 Sub<McpJobState>().methods.size(), fromTable, direct, derived, Sub<McpJobState>().manifestHash);
 }
 
 // ---------------------------------------------------------------------------
@@ -314,8 +315,8 @@ std::vector<std::string> Application::SuggestMcpMethodNames(const std::string& m
 {
     // 候補: 全 method 名 + 別名（dx12_ を外した名前 → 持ち主の method）。並びは名前順で決定的にする。
     std::vector<std::string> names;
-    names.reserve(m_mcpMethods.size());
-    for (const auto& kv : m_mcpMethods) names.push_back(kv.first);
+    names.reserve(Sub<McpJobState>().methods.size());
+    for (const auto& kv : Sub<McpJobState>().methods) names.push_back(kv.first);
     std::sort(names.begin(), names.end());
     std::vector<std::string> cands;
     std::unordered_map<std::string, std::string> owner;
@@ -326,7 +327,7 @@ std::vector<std::string> Application::SuggestMcpMethodNames(const std::string& m
     for (const auto& n : names)
     {
         add(n, n);
-        for (const auto& a : m_mcpMethods.at(n).meta.aliases)
+        for (const auto& a : Sub<McpJobState>().methods.at(n).meta.aliases)
             add(a.rfind("dx12_", 0) == 0 ? a.substr(5) : a, n);
     }
     // dx12_ 接頭辞つきで渡された場合は外した名前も同じ目で探す（TS のツール名を撃ってしまう間違い）
@@ -338,7 +339,7 @@ std::vector<std::string> Application::SuggestMcpMethodNames(const std::string& m
     {
         if (n != method && std::find(out.begin(), out.end(), n) == out.end()) out.push_back(n);
     };
-    if (queries.size() > 1 && m_mcpMethods.count(queries[1])) pushUnique(queries[1]);
+    if (queries.size() > 1 && Sub<McpJobState>().methods.count(queries[1])) pushUnique(queries[1]);
     for (const auto& q : queries)
         for (const auto& hit : McpSuggest(q, cands, 5))
             pushUnique(owner[hit]);
@@ -383,11 +384,11 @@ void Application::RegisterMcpManifestMethods()
             const bool        brief    = params.value("brief", false);
 
             std::vector<std::string> names;
-            names.reserve(m_mcpMethods.size());
-            for (const auto& kv : m_mcpMethods) names.push_back(kv.first);
+            names.reserve(Sub<McpJobState>().methods.size());
+            for (const auto& kv : Sub<McpJobState>().methods) names.push_back(kv.first);
             std::sort(names.begin(), names.end());
 
-            if (!only.empty() && m_mcpMethods.find(only) == m_mcpMethods.end())
+            if (!only.empty() && Sub<McpJobState>().methods.find(only) == Sub<McpJobState>().methods.end())
             {
                 McpError err(McpErr::UnknownMethod, "unknown method: " + only,
                              "method を省くと全 method を返す。名前は dx12_ 接頭辞なし（例 set_transform）");
@@ -403,7 +404,7 @@ void Application::RegisterMcpManifestMethods()
             json methods = json::array();
             for (const std::string& n : names)
             {
-                const McpMethodEntry& e = m_mcpMethods.at(n);
+                const McpMethodEntry& e = Sub<McpJobState>().methods.at(n);
                 ++categoryCount[e.meta.category];
                 if (!only.empty() && n != only) continue;
                 if (!category.empty() && e.meta.category != category) continue;
@@ -414,10 +415,10 @@ void Application::RegisterMcpManifestMethods()
 
             resp["ok"] = true;
             resp["result"] = {{"protocol", 1},
-                              {"manifestHash", m_mcpManifestHash},
+                              {"manifestHash", Sub<McpJobState>().manifestHash},
                               {"engineVersion", kEngineVersion},
                               {"count", methods.size()},
-                              {"total", m_mcpMethods.size()},
+                              {"total", Sub<McpJobState>().methods.size()},
                               {"categories", std::move(categories)},
                               {"methods", std::move(methods)}};
         });
@@ -712,7 +713,7 @@ void Application::RegisterMcpManifestMethods()
                 {
                     resp["ok"]     = true;
                     resp["result"] = {{"probe", true}, {"message", params.value("message", std::string("hello"))},
-                                      {"methodCount", m_mcpMethods.size()}};
+                                      {"methodCount", Sub<McpJobState>().methods.size()}};
                 });
         }
     }

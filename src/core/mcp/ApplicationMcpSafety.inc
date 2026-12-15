@@ -31,16 +31,16 @@
             {
                 const std::string target = params.value("method", std::string());
                 std::vector<std::string> guarded;
-                for (const auto& kv : m_mcpMethods)
+                for (const auto& kv : Sub<McpJobState>().methods)
                     if (kv.second.meta.effect == McpEffect::Guarded) guarded.push_back(kv.first);
                 std::sort(guarded.begin(), guarded.end());
-                const auto it = m_mcpMethods.find(target);
-                if (it == m_mcpMethods.end() || it->second.meta.effect != McpEffect::Guarded)
+                const auto it = Sub<McpJobState>().methods.find(target);
+                if (it == Sub<McpJobState>().methods.end() || it->second.meta.effect != McpEffect::Guarded)
                 {
                     McpError err(McpErr::InvalidParam, "guard_token: '" + target + "' is not a guarded method",
                                  "guarded な method 名を渡す(error_values 参照)", guarded);
                     err.name       = "E_INVALID_PARAM";
-                    err.cause      = it == m_mcpMethods.end() ? "この名前の method は無い" : "この method は guarded ではない(トークンは要らない)";
+                    err.cause      = it == Sub<McpJobState>().methods.end() ? "この名前の method は無い" : "この method は guarded ではない(トークンは要らない)";
                     err.didYouMean = McpSuggest(target, guarded, 3);
                     throw err;
                 }

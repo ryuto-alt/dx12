@@ -6,6 +6,7 @@
 #include "editor/UiWidgets.h"
 #include "editor/PropertyGrid.h"   // フェーズ 1b: ビルド設定窓を pg:: 2 カラムへ
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpJobState.h"
 #include "core/SplashScreen.h"   // 直接 include（ApplicationInternal.h 経由に頼らない。W05-01）
 #include "core/SplashHandoffTarget.h"   // 起動画面 → エディタの引き継ぎの目標（W2 BD-B5）
 #include "core/VirtualGuard.h"   // 仮想入力モード中は ShellExecute / ダイアログを実行しない
@@ -1601,7 +1602,7 @@ void Application::RenderVersionControlWindow()
                 if (ImGui::SmallButton("キャンセル"))
                 {
                     m_gitCancel.store(true);
-                    if (m_mcpGitJob.active && !m_mcpGitJob.waitingReload) m_mcpGitCancel.store(true);   // MCP のジョブが走っているなら、それも止める
+                    if (Sub<McpJobState>().gitJob.active && !Sub<McpJobState>().gitJob.waitingReload) Sub<McpJobState>().gitCancel.store(true);   // MCP のジョブが走っているなら、それも止める
                 }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("実行中の操作を中止します（途中までの転送は破棄されます）");
             }

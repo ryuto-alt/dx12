@@ -9,6 +9,7 @@
 //   ・★しきい値 0（無効）/ 条件を満たさない群 / 知覚・パストレーサーの要求フレームは従来の DrawItem 展開（絵は不変）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpJobState.h"
 #include "ecs/components/MeshRenderer.h"
 #include "ecs/components/Terrain.h"
 #include "ecs/components/Transform.h"
@@ -139,7 +140,7 @@ void Application::GpuInstBeginFrame(const DirectX::XMFLOAT3& camPos)
     S.camPos = camPos;
     ++S.frameCounter;
     // 知覚 / パストレーサーの要求フレームは、DrawItem を全部要る（ID パス / スナップショット）ので従来の展開にする。
-    S.forceCpuThisFrame = (m_mcpPerceive && m_mcpPerceive->phase == McpPerceiveJob::Phase::Pending) || (m_ptHost && m_ptHost->phase == PtHost::Phase::Requested);
+    S.forceCpuThisFrame = (Sub<McpJobState>().perceive && Sub<McpJobState>().perceive->phase == McpPerceiveJob::Phase::Pending) || (m_ptHost && m_ptHost->phase == PtHost::Phase::Requested);
     // 古い群の状態を掃除（30 フレーム使われなかったもの）。
     if ((S.frameCounter & 31u) == 0u && !S.groups.empty())
         for (auto it = S.groups.begin(); it != S.groups.end();)

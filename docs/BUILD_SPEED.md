@@ -162,3 +162,23 @@ Application TU 群は ApplicationInternal.h(約 200 include のハブ)経由で�
 - PlayState.h の 155 ステップは compile + link の合計(内訳は未分解)。PlayState.h を include する TU は Application 系 16 + SubsystemSet.cpp だけで、残りは Core ライブラリが変わったことによる再リンク(テスト exe を含む)と推測している。**段 2 以降で State を足すほど、State を触って再コンパイルされる範囲はその State の利用 TU に絞られる。**
 - bench の `Application` ケースが 2 回続けて「リンク(DX12Engine / GameRuntime の Bundling)の直後に ninja が止まる」失敗を出した(原因は未特定。同じ状態を手動で建てると成功。一過性)。この表の Application の値は手動で同じ手順(`CCACHE_DISABLE=1`、Application.h の末尾に kTouch、`build.ps1 -Tests -Jobs 4`)を走らせた結果。
 - `tools/bench/incremental_bench.ps1` に `-Case PlayState` を足した(今後の段も同じ形で State のヘッダを測れる)。
+
+### 12.2 段 2(Mcp 状態。McpIoState / McpJobState へ 29 メンバを移した後)
+
+| 段 | ケース | 秒 | ステップ(N) | メモ |
+|---|---|---|---|---|
+| 段 1 | Application.h に 1 行 | 361.6 | 218 | 前節 |
+| **段 2b 後** | Application.h に 1 行 | 415.5 | 217 | 同じ -Jobs 4 / CCACHE_DISABLE=1。Application TU 群が全部建て直る構造は変わらない(ステップ数は 1 差) |
+| **段 2b 後** | `core/sub/McpIoState.h` に 1 行 | 169.3 | 159 | 新規。McpIoState.h を include する 20 TU + SubsystemSet.cpp と、ヘッダを引くテスト等の再リンク |
+| **段 2b 後** | `core/sub/McpJobState.h` に 1 行 | 159.0 | 154 | 新規。McpJobState.h を include する 15 TU + SubsystemSet.cpp と、再リンク |
+
+- ステップ数は決定的。秒は他セッションの負荷でぶれる(段 1 の Application.h 361.6 秒より重く出たのは、このときサブ PC に W3 のビルドが同居していたため)。
+- McpIoState.h / McpJobState.h を触っても Application.h を触るより約 60 ステップ少ない(Application TU 群ではなく利用 TU だけが建て直る)。ただし Application 系 TU はほぼ全部が MCP の State を使うので、Application.h の 217 に対して 154〜159 と、まだ「全部」に近い。**Application 系の TU を MCP を使わない側から分ける(ApplicationInternal.h の縮小)まで、これ以上は下がらない**。
+- Application.h から McpMeta.h / McpUndoTrack.h の include を外したが、Application.h を include する TU が少ない側(エディタのパネルなど)には効いたが、Application 系 TU は ApplicationInternal.h 経由で同じ 2 本を引き直すので Application.h のステップ数は動かない。
+- 段 1 のとき 2 回落ちた bench の `Application` ケースの「リンク直後の停止」は、今回は 3 ケースとも再現しなかった(調べていない)。
+
+### 12.3 段 2 のテスト・ゴールデン
+
+- Release /W4 /WX の -Tests ビルド: 2a・2b とも成功、`#deps 0` は 0
+- ctest -All(サブ PC): 2a は 271 件中 3 件赤(SplashGameSelftest / UiTokenLintTests / LookdevCheckUnit。すべて既知)。2b は 4 件赤(上の 3 件 + LuaProfileTests。LuaProfileTests は単独で再実行すると 3 秒で通る＝負荷時の一過性)
+- golden_core(19 シーン): 基準 7a3b31ba(v3.4.0)でビルドした出力と 2b の出力で、PNG 38 枚の SHA-256 が完全一致(絵は変わっていない)。基準画像との比較は R3 と同じく解像度差で全件 SKIP

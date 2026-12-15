@@ -62,6 +62,7 @@
 #include "editor/LightMath.h"   // 新規シーンの太陽の既定（W05-22）
 #include "editor/LauncherScreen.h"   // プロジェクトランチャー
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/mcp/McpScenePath.h"
 #include "core/mcp/McpDlssWarn.h"
@@ -2589,10 +2590,10 @@ void Application::RecordPerceptionIds(ID3D12GraphicsCommandList* cmd, ID3D12Reso
                                       D3D12_CPU_DESCRIPTOR_HANDLE rtv, u32 vpX, u32 vpY, u32 vpW, u32 vpH,
                                       u32 frameIndex)
 {
-    if (!m_mcpPerceive || m_mcpPerceive->phase != McpPerceiveJob::Phase::Pending) return;
+    if (!Sub<McpJobState>().perceive || Sub<McpJobState>().perceive->phase != McpPerceiveJob::Phase::Pending) return;
     if (!cmd || !backBuffer || !m_perceptionPass || !m_scene || !m_camera) return;
     using namespace DirectX;
-    McpPerceiveJob& job = *m_mcpPerceive;
+    McpPerceiveJob& job = *Sub<McpJobState>().perceive;
     const auto t0 = std::chrono::high_resolution_clock::now();
 
     auto fail = [&](const std::string& why)
@@ -3226,7 +3227,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         // ★パスは消さない（同じ環境なら焼き直さない。別の環境は ResolveSkybox が焼き済みのセット / 焼き直しを選ぶ）。
         RequestSkyboxSync();
         ++m_sceneGeneration;   // 古い entity id を無効化(MCP の STALE_SCENE 検出用)
-        m_mcpIdempotency.clear();   // 別シーンの entity を idempotentReplay で誤返却しないようクリア
+        Sub<McpJobState>().idempotency.clear();   // 別シーンの entity を idempotentReplay で誤返却しないようクリア
         m_editorCtx->sceneLoadFailedPath.clear();   // 新しく作った＝開けなかったシーンの保存停止は解除
         Logger::Info("New scene created");
         // MCP new_scene の遅延応答（切り替え完了後の実際の結果）。人が始めた新規シーンでは、共用の Sub<McpIoState>().loadReply
@@ -4032,7 +4033,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
                                        {"entityIds", ids}, {"name", name},
                                        {"sceneGeneration", m_sceneGeneration}});
                     if (!req.mcp.idempotencyKey.empty())
-                        m_mcpIdempotency[req.mcp.idempotencyKey] = static_cast<u32>(mcpPrefabRoot);
+                        Sub<McpJobState>().idempotency[req.mcp.idempotencyKey] = static_cast<u32>(mcpPrefabRoot);
                 }
                 else if (mcpUiPrimary != entt::null && reg.valid(mcpUiPrimary))
                 {
@@ -4044,7 +4045,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
                                        {"entityIds", ids}, {"name", name},
                                        {"sceneGeneration", m_sceneGeneration}});
                     if (!req.mcp.idempotencyKey.empty())
-                        m_mcpIdempotency[req.mcp.idempotencyKey] = static_cast<u32>(mcpUiPrimary);
+                        Sub<McpJobState>().idempotency[req.mcp.idempotencyKey] = static_cast<u32>(mcpUiPrimary);
                 }
                 else if (spawnedEntity != entt::null && reg.valid(spawnedEntity))
                 {
@@ -4052,7 +4053,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
                         nlohmann::json{{"entityId", static_cast<u32>(spawnedEntity)},
                                        {"name", name}, {"sceneGeneration", m_sceneGeneration}});
                     if (!req.mcp.idempotencyKey.empty())
-                        m_mcpIdempotency[req.mcp.idempotencyKey] = static_cast<u32>(spawnedEntity);
+                        Sub<McpJobState>().idempotency[req.mcp.idempotencyKey] = static_cast<u32>(spawnedEntity);
                 }
                 else
                 {

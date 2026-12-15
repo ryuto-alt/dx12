@@ -116,6 +116,8 @@
 #include "animation/FootIK.h"
 #include "core/mcp/McpBridge.h"
 #include "core/mcp/McpPerceive.h"
+#include "core/mcp/McpMeta.h"        // McpDefine(meta) / McpMethodEntry（R4 段 2 で Application.h から外した）
+#include "core/mcp/McpUndoTrack.h"   // McpUndo().Track<T>()（同上）
 #include <nlohmann/json.hpp>
 #include <filesystem>
 #include <fstream>

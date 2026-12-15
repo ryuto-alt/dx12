@@ -14,6 +14,7 @@
 // ★要求が無いフレームでは何も走らない（最終画は 1 ビットも変わらない。tools/bench/golden.mjs）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
 #include "ecs/components/CameraComponent.h"
@@ -118,10 +119,10 @@ void Application::RegisterMcpPerceiveMethods()
               "height:int,includeTransparent:bool,path:string,settleFrames:int,targets:any,top:int,width:int",
               DX12E_MCP_HANDLER
         {
-            if (m_mcpPerceive)
+            if (Sub<McpJobState>().perceive)
                 throw McpError(McpErr::ModeConflict, "a perceive request is already in flight",
                                "前の dx12_perceive の応答を待ってから撃ち直す（1 本ずつしか受け付けない）");
-            if (Sub<McpIoState>().finalShot.reply.client != 0 || Sub<McpIoState>().finalShot.pending || ((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0)
+            if (Sub<McpIoState>().finalShot.reply.client != 0 || Sub<McpIoState>().finalShot.pending || ((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || Sub<McpJobState>().perceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0)
                 || Sub<McpIoState>().gameViewReply.client != 0 || Sub<McpIoState>().renderDebugFramesLeft > 0)
                 throw McpError(McpErr::ModeConflict, "a screenshot / render_debug is in flight",
                                "撮影系（screenshot / screenshot_final / render_debug）の応答を待ってから撃ち直す");
@@ -270,13 +271,13 @@ void Application::RegisterMcpPerceiveMethods()
             job->reply = deferred;
             job->t0    = std::chrono::steady_clock::now();
             job->phase = McpPerceiveJob::Phase::Settling;
-            m_mcpPerceive = std::move(job);
+            Sub<McpJobState>().perceive = std::move(job);
             ApplyPerceptionCamera();
 
             // ★決定論キャプチャと同じ仕組み（time / TAA ジッタ / フォグ・SSGI の位相を固定し、
             //   履歴を捨ててから固定フレーム数回す）。カメラを動かした直後の TAA の尾引きも消える。
             InvalidateTemporalHistory();
-            Sub<PlayState>().deterministicFramesLeft = m_mcpPerceive->settleFrames;
+            Sub<PlayState>().deterministicFramesLeft = Sub<McpJobState>().perceive->settleFrames;
             Sub<PlayState>().deterministicCapture    = true;
             isDeferred = true;
         });
@@ -284,8 +285,8 @@ void Application::RegisterMcpPerceiveMethods()
 
 void Application::ApplyPerceptionCamera()
 {
-    if (!m_mcpPerceive || !m_camera) return;
-    const McpPerceiveJob& j = *m_mcpPerceive;
+    if (!Sub<McpJobState>().perceive || !m_camera) return;
+    const McpPerceiveJob& j = *Sub<McpJobState>().perceive;
     switch (j.camMode)
     {
     case McpPerceiveJob::Cam::Explicit:
@@ -305,8 +306,8 @@ void Application::ApplyPerceptionCamera()
 
 void Application::ApplyPerceptionProjection(f32 aspect)
 {
-    if (!m_mcpPerceive || !m_camera || !m_scene) return;
-    const McpPerceiveJob& j = *m_mcpPerceive;
+    if (!Sub<McpJobState>().perceive || !m_camera || !m_scene) return;
+    const McpPerceiveJob& j = *Sub<McpJobState>().perceive;
     if (j.camMode == McpPerceiveJob::Cam::Explicit && j.fovDeg > 0.0f && !m_camera->IsOrthographic())
     {
         m_camera->SetPerspective(DirectX::XMConvertToRadians(j.fovDeg), aspect,
@@ -330,8 +331,8 @@ void Application::ApplyPerceptionProjection(f32 aspect)
 
 void Application::EndPerception()
 {
-    if (!m_mcpPerceive) return;
-    McpPerceiveJob& j = *m_mcpPerceive;
+    if (!Sub<McpJobState>().perceive) return;
+    McpPerceiveJob& j = *Sub<McpJobState>().perceive;
     if (j.saved && m_camera)
     {
         m_camera->SetPosition(j.savedPos);
@@ -346,13 +347,13 @@ void Application::EndPerception()
     // 応答を返しそこねたまま捨てない（クライアントが timeout まで待たされる）
     if (j.reply.client != 0)
         FailMcp(Sub<McpIoState>().bridge.get(), j.reply, McpErr::Internal, "perceive was aborted");
-    m_mcpPerceive.reset();
+    Sub<McpJobState>().perceive.reset();
 }
 
 void Application::FinishPerception()
 {
-    if (!m_mcpPerceive) return;
-    McpPerceiveJob& j = *m_mcpPerceive;
+    if (!Sub<McpJobState>().perceive) return;
+    McpPerceiveJob& j = *Sub<McpJobState>().perceive;
     ++j.frames;
     auto fail = [&](const std::string& why)
     {

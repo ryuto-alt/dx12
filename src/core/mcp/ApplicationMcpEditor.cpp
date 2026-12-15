@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
 #include "ecs/components/CameraComponent.h"
@@ -54,7 +55,7 @@ void Application::RegisterMcpEditorMethods()
         {
             const std::string only = params.value("method", std::string());
             json methods = json::object();
-            for (const auto& [name, entry] : m_mcpMethods)
+            for (const auto& [name, entry] : Sub<McpJobState>().methods)
             {
                 if (!only.empty() && name != only) continue;
                 json keys = json::array();
@@ -280,8 +281,8 @@ void Application::RegisterMcpEditorMethods()
                                    "scene = ポスト前のシーン RT（既定）/ final = ポスト後の最終画（screenshot_final と同じ）");
                 if (source == "final")
                 {
-                    const auto fin = m_mcpMethods.find("screenshot_final");
-                    if (fin == m_mcpMethods.end()) throw McpError(McpErr::Internal, "screenshot_final is not registered", "エンジンの MCP 表の初期化に失敗している。再起動する");
+                    const auto fin = Sub<McpJobState>().methods.find("screenshot_final");
+                    if (fin == Sub<McpJobState>().methods.end()) throw McpError(McpErr::Internal, "screenshot_final is not registered", "エンジンの MCP 表の初期化に失敗している。再起動する");
                     fin->second.fn(params, resp, "screenshot_final", deferred, isDeferred, busyPlaying);
                     return;
                 }
@@ -350,7 +351,7 @@ void Application::RegisterMcpEditorMethods()
             //   固定しただけでは TAA / フォグ / SSGI の履歴が撮影までのフレーム数ぶん育つので、絵が撮るたびにずれる。
             if (params.value("deterministic", false) || iblWait > 0 || AppAccess::FreezePinsRender(*this))
             {
-                if (((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0) || Sub<McpIoState>().finalShot.reply.client != 0)
+                if (((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || Sub<McpJobState>().perceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0) || Sub<McpIoState>().finalShot.reply.client != 0)
                     throw McpError(McpErr::ModeConflict,
                         "another deterministic screenshot is in flight; retry shortly",
                         "前の決定論スクショの応答を待ってから撮る（settleFrames ぶん、既定 8 フレームで返る）。"
@@ -398,7 +399,7 @@ void Application::RegisterMcpEditorMethods()
     //   1 フレーム描いてから撮るので遅延応答。
     McpDefine("screenshot_final", "crop:object,deterministic:bool,format:string,formats:any,gizmos:bool,height:int,maxEdge:any,path:string,quality:int,settleFrames:int,waitIblRebake:bool,width:int", DX12E_MCP_HANDLER
         {
-            if (Sub<McpIoState>().finalShot.reply.client != 0 || Sub<McpIoState>().finalShot.pending || ((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0))   // FU-E-24: freeze_time の固定は撮影中ではない
+            if (Sub<McpIoState>().finalShot.reply.client != 0 || Sub<McpIoState>().finalShot.pending || ((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || Sub<McpJobState>().perceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0))   // FU-E-24: freeze_time の固定は撮影中ではない
                 throw McpError(McpErr::ModeConflict,
                     "a final screenshot is already pending; retry shortly",
                     "前の screenshot_final の応答を待ってから撮る（通常 1〜9 フレームで返る）。"
@@ -470,7 +471,7 @@ void Application::RegisterMcpEditorMethods()
             //   dx12_imgui_screenshot と同じ経路（遅延応答）へ回す。返り値の形は上位互換（path/width/height + α）。
             if (vinput::Enabled() && !m_isGameMode && m_imguiManager)
             {
-                if (Sub<McpIoState>().finalShot.reply.client != 0 || Sub<McpIoState>().finalShot.pending || ((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0))
+                if (Sub<McpIoState>().finalShot.reply.client != 0 || Sub<McpIoState>().finalShot.pending || ((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || Sub<McpJobState>().perceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0))
                     throw McpError(McpErr::ModeConflict,
                         "a screenshot is already pending; retry shortly",
                         "前のスクショの応答を待ってから撮る（通常 1〜2 フレームで返る）");

@@ -22,6 +22,7 @@
 #include "ecs/components/Transform.h"
 #include "ecs/components/Trigger.h"
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/AtmosphereHost.h"       // kAtmosphereSkyPath（大気の環境の目印）
 #include "core/jobs/JobSystem.h"       // HDR / EXR の準備を job へ（IBL）
@@ -1976,7 +1977,7 @@ bool Application::EditorBuild(const std::string& fullPath, const std::string& re
         // ★パスは消さない（同じ環境なら焼き直さない。別の環境でも焼き済みのセットへ切り替えるだけ）。
         RequestSkyboxSync();
         ++m_sceneGeneration;   // 古い entity id を無効化(MCP の STALE_SCENE 検出用)
-        m_mcpIdempotency.clear();   // 別シーンの entity を idempotentReplay で誤返却しないようクリア
+        Sub<McpJobState>().idempotency.clear();   // 別シーンの entity を idempotentReplay で誤返却しないようクリア
         AppAccess::OnSceneEntitiesRebuilt(*this);   // RQ-B4: シーンの読み込みの完了（A3 の GuidIndex の作り直し）
         Logger::Info("Scene loaded: {}", fullPath);
 

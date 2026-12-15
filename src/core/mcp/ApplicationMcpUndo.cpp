@@ -24,6 +24,7 @@
 //   ・commit / rollback の応答が返る前に届いた書き込みは MODE_CONFLICT（内外どちらか決められない）
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "ecs/components/Transform.h"
 #include "core/mcp/McpSafety.h"   // M5: トランザクションとファイルジャーナルの紐付け
@@ -101,7 +102,7 @@ void Application::RegisterMcpUndoMethods()
                 throw McpError(McpErr::ModeConflict,
                     "transaction '" + m_editorCtx->mcpUndo.TxLabel() + "' is open",
                     "begin 以降を全部戻すなら transaction_rollback、残すなら transaction_commit してから undo");
-            m_mcpUndoRequests.push_back({McpUndoRequest::Kind::Undo, params.value("onlyAi", true), deferred});
+            Sub<McpJobState>().undoRequests.push_back({McpUndoRequest::Kind::Undo, params.value("onlyAi", true), deferred});
             isDeferred = true;
         });
 
@@ -114,7 +115,7 @@ void Application::RegisterMcpUndoMethods()
                 throw McpError(McpErr::ModeConflict,
                     "transaction '" + m_editorCtx->mcpUndo.TxLabel() + "' is open",
                     "transaction_commit か transaction_rollback で閉じてから redo");
-            m_mcpUndoRequests.push_back({McpUndoRequest::Kind::Redo, params.value("onlyAi", true), deferred});
+            Sub<McpJobState>().undoRequests.push_back({McpUndoRequest::Kind::Redo, params.value("onlyAi", true), deferred});
             isDeferred = true;
         });
 
@@ -151,7 +152,7 @@ void Application::RegisterMcpUndoMethods()
         {
             if (!m_editorCtx->mcpUndo.TxOpen())
                 throw McpError(McpErr::ModeConflict, "no open transaction", LastClosedHint(m_editorCtx->mcpUndo));
-            m_mcpUndoRequests.push_back({McpUndoRequest::Kind::Commit, true, deferred});
+            Sub<McpJobState>().undoRequests.push_back({McpUndoRequest::Kind::Commit, true, deferred});
             isDeferred = true;
         });
 
@@ -162,7 +163,7 @@ void Application::RegisterMcpUndoMethods()
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot roll back while Playing",
                     "dx12_stop してから（★Play 中に開いたままのトランザクションは Stop で閉じられるので、Play 前に閉じるのが正しい順）");
-            m_mcpUndoRequests.push_back({McpUndoRequest::Kind::Rollback, true, deferred});
+            Sub<McpJobState>().undoRequests.push_back({McpUndoRequest::Kind::Rollback, true, deferred});
             isDeferred = true;
         });
 
@@ -186,7 +187,7 @@ void Application::RegisterMcpUndoMethods()
                 r["humanEditsDuringTransaction"] = router.TxHumanPushes();
             }
             r["idleTimeoutSec"] = kMcpTxIdleTimeoutSec;
-            r["closePending"] = std::any_of(m_mcpUndoRequests.begin(), m_mcpUndoRequests.end(),
+            r["closePending"] = std::any_of(Sub<McpJobState>().undoRequests.begin(), Sub<McpJobState>().undoRequests.end(),
                 [](const McpUndoRequest& q) {
                     return q.kind == McpUndoRequest::Kind::Commit || q.kind == McpUndoRequest::Kind::Rollback;
                 });
@@ -250,9 +251,9 @@ void Application::ProcessMcpUndoRequests(ID3D12GraphicsCommandList* cmdList)
     if (router.TxOpen() && now - router.TxLastActivity() >= kMcpTxIdleTimeoutSec)
         McpUndoAutoClose("idle_timeout");
 
-    if (m_mcpUndoRequests.empty()) return;
-    auto reqs = std::move(m_mcpUndoRequests);
-    m_mcpUndoRequests.clear();
+    if (Sub<McpJobState>().undoRequests.empty()) return;
+    auto reqs = std::move(Sub<McpJobState>().undoRequests);
+    Sub<McpJobState>().undoRequests.clear();
 
     // Undo（削除の取り消し）はモデルの再読み込みを伴うので、今フレームの cmdList を渡しておく
     // （pendingUndo の処理と同じ手順）。

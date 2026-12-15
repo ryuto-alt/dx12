@@ -11,6 +11,7 @@
 // ===========================================================================
 #include "core/ApplicationInternal.h"
 #include "core/mcp/McpGitCommon.h"
+#include "core/sub/McpJobState.h"
 #include "editor/EditorContext.h"
 
 #include "project/CommitSuggest.h"
