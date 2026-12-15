@@ -349,6 +349,12 @@ try {
         $vr = Import-VcvarsEnv -VcPath $vc
         Write-Host ("[build] vcvars64: {0} ({1:n1}s)" -f $(if ($vr.Hit) { 'cache hit' } else { 'loaded and cached' }), $vr.Seconds)
     }
+    # ccache が PATH に無ければ %USERPROFILE%\tools\ccache を足す(ユーザー PATH 更新前に起動したシェル・ssh・タスクからでも
+    # configure と ninja の自動 re-configure が ccache を見つけられるように。cmake/UnoCcache.cmake も同じ場所を探す)
+    if (-not (Get-Command ccache -ErrorAction SilentlyContinue)) {
+        $ccDir = Join-Path $env:USERPROFILE 'tools\ccache'
+        if (Test-Path -LiteralPath (Join-Path $ccDir 'ccache.exe')) { $env:PATH = "$env:PATH;$ccDir" }
+    }
     if (-not $env:VCPKG_ROOT) { $env:VCPKG_ROOT = Join-Path $env:USERPROFILE 'vcpkg' }
     # vcpkg のバイナリキャッシュは全 worktree で共通の固定パス(ninja の自動 re-configure にも効く)
     if (-not $env:VCPKG_DEFAULT_BINARY_CACHE) { $env:VCPKG_DEFAULT_BINARY_CACHE = Join-Path $env:USERPROFILE 'dx12-vcpkg-cache' }
