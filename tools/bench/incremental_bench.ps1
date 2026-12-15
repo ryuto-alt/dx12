@@ -41,6 +41,8 @@ $files = @{
     ProjectState   = 'src/core/sub/ProjectState.h'  # R4 段 4a
     BuildState     = 'src/core/sub/BuildState.h'    # R4 段 4a
     GitState       = 'src/core/sub/GitState.h'      # R4 段 4b
+    McpRegisterList = 'src/core/mcp/McpRegisterList.inc'   # R4 段 7: 登録表に 1 行(.inc は X マクロの中で展開されるので、末尾にコメント行だけを足す)
+    McpNewGroup    = ''                                     # R4 段 7: 新しい MCP グループを 1 つ足す(ApplicationMcpBench.cpp + inc に 1 行 + CMake に 1 行。下で特別扱い)
     EditorContext  = 'src/editor/EditorContext.h'
     Scene          = 'src/scene/Scene.h'
     GraphicsDevice = 'src/graphics/GraphicsDevice.h'
@@ -71,10 +73,36 @@ $results += $base
 foreach ($c in $Case) {
     if (-not $files.ContainsKey($c)) { Write-Host "[bench] 不明なケース: $c"; continue }
     $f = $files[$c]
+    if ($c -eq 'McpNewGroup') {
+        # 新グループ: 中身の無い登録関数 + 表に 1 行 + CMake に 1 行(再 configure を含めて何本建て直るかを測る)
+        $benchCpp = Join-Path $root 'src/core/mcp/ApplicationMcpBench.cpp'
+        $inc      = Join-Path $root 'src/core/mcp/McpRegisterList.inc'
+        $cmake    = Join-Path $root 'src/core/CMakeLists.txt'
+        try {
+            [IO.File]::WriteAllText($benchCpp, "#include `"core/ApplicationInternal.h`"`n#include `"core/mcp/McpRegistrar.h`"`n`nnamespace dx12e`n{`nvoid McpRegistrar::RegisterBench(Application& /*app*/, McpContext& /*ctx*/) {}`n}`n")
+            [IO.File]::AppendAllText($inc, "MCP_REGISTER(Bench)`n")
+            $txt = [IO.File]::ReadAllText($cmake)
+            $anchor = '    mcp/ApplicationMcpPlaylog.cpp'
+            if (-not $txt.Contains($anchor)) { Write-Host '[bench] CMake の挿入位置が見つからない。スキップ'; continue }
+            [IO.File]::WriteAllText($cmake, $txt.Replace($anchor, "    mcp/ApplicationMcpBench.cpp`n" + $anchor))
+            $r = Invoke-Build $c
+            Write-Host ("[bench] {0}: {1}s steps={2} compiles={3} exit={4}" -f $c, $r.Sec, $r.Steps, $r.Compiles, $r.Exit)
+            if ($r.Exit -ne 0) { Write-Host $r.Tail }
+            $results += $r
+        } finally {
+            git checkout -- src/core/mcp/McpRegisterList.inc src/core/CMakeLists.txt
+            Remove-Item $benchCpp -Force -ErrorAction SilentlyContinue
+        }
+        Remove-Item Env:\CCACHE_DISABLE -ErrorAction SilentlyContinue
+        $null = Invoke-Build "restore-$c"
+        $env:CCACHE_DISABLE = '1'
+        continue
+    }
     $abs = Join-Path $root $f
     if (-not (Test-Path $abs)) { Write-Host "[bench] $f が無い。スキップ"; continue }
     try {
-        [IO.File]::AppendAllText($abs, "`nnamespace dx12e_bench { inline constexpr int kTouch = $(Get-Random -Maximum 99999); }`n")
+        if ($f -like '*.inc') { [IO.File]::AppendAllText($abs, "`n// bench $(Get-Random -Maximum 99999)`n") }
+        else { [IO.File]::AppendAllText($abs, "`nnamespace dx12e_bench { inline constexpr int kTouch = $(Get-Random -Maximum 99999); }`n") }
         $r = Invoke-Build $c
         Write-Host ("[bench] {0}: {1}s steps={2} compiles={3} exit={4}" -f $c, $r.Sec, $r.Steps, $r.Compiles, $r.Exit)
         if ($r.Exit -ne 0) { Write-Host $r.Tail }
