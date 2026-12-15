@@ -17,13 +17,14 @@
 //     new_scene / open_project も MODE_CONFLICT（Play/Stop とシーン読み込みは Undo 履歴を消すので、
 //     開いたまま進むと rollback できなくなる）
 //   ・人が Play / シーン切り替え / Ctrl+Z / Ctrl+Y をした、または最後の MCP 活動から
-//     kMcpTxIdleTimeoutSec（600 秒）放置された → **確定扱いで自動的に閉じる**
+//     Application::kMcpTxIdleTimeoutSec（600 秒）放置された → **確定扱いで自動的に閉じる**
 //     （変更は残し、1 エントリとして積む＝Undo 1 回で丸ごと戻せる）。黙って巻き戻すと
 //     画面に見えている作業（オートセーブで保存済みのこともある）を誰の指示もなく消すので、そちらにはしない。
 //     閉じた理由は transaction_status の lastClosed と、次の commit / rollback のエラーで分かる
 //   ・commit / rollback の応答が返る前に届いた書き込みは MODE_CONFLICT（内外どちらか決められない）
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "ecs/components/Transform.h"
@@ -82,7 +83,7 @@ std::string LastClosedHint(const McpUndoRouter& r)
 }
 } // namespace
 
-void Application::RegisterMcpUndoMethods()
+void McpRegistrar::RegisterUndo(Application& app, McpContext& ctx)
 {
     // ★onlyAi の既定は true。
     //   AI が undo を呼ぶのはほぼ「自分の直前の変更を取り消したい」とき。一番上が人の編集だった
@@ -93,41 +94,41 @@ void Application::RegisterMcpUndoMethods()
     //   「直前の set_transform を戻す」つもりの undo がその下の人の操作に当たっていた）。
     // ★実処理はフレーム境界（ProcessMcpUndoRequests）。生成・削除の遅延処理が先に積む物を
     //   含めて判定するためと、削除の取り消しがモデルの再読み込み（cmdList）を要するため。
-    McpDefine("undo", "onlyAi:bool", DX12E_MCP_HANDLER
+    app.McpDefine("undo", "onlyAi:bool", MCP_REG_HANDLER
         {
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot undo while Playing",
                     "dx12_stop してから呼ぶこと（★Stop で Play 中に積んだ Undo は消え、シーンは Play 開始時の状態へ戻る。Play 前の履歴は id が保てれば残る）");
-            if (m_editorCtx->mcpUndo.TxOpen())
+            if (app.m_editorCtx->mcpUndo.TxOpen())
                 throw McpError(McpErr::ModeConflict,
-                    "transaction '" + m_editorCtx->mcpUndo.TxLabel() + "' is open",
+                    "transaction '" + app.m_editorCtx->mcpUndo.TxLabel() + "' is open",
                     "begin 以降を全部戻すなら transaction_rollback、残すなら transaction_commit してから undo");
-            Sub<McpJobState>().undoRequests.push_back({McpUndoRequest::Kind::Undo, params.value("onlyAi", true), deferred});
+            app.Sub<McpJobState>().undoRequests.push_back({McpUndoRequest::Kind::Undo, params.value("onlyAi", true), deferred});
             isDeferred = true;
         });
 
-    McpDefine("redo", "onlyAi:bool", DX12E_MCP_HANDLER
+    app.McpDefine("redo", "onlyAi:bool", MCP_REG_HANDLER
         {
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot redo while Playing",
                     "dx12_stop してから呼ぶこと（★Stop で Play 中に積んだ Undo は消える。Play 前の履歴は id が保てれば残る）");
-            if (m_editorCtx->mcpUndo.TxOpen())
+            if (app.m_editorCtx->mcpUndo.TxOpen())
                 throw McpError(McpErr::ModeConflict,
-                    "transaction '" + m_editorCtx->mcpUndo.TxLabel() + "' is open",
+                    "transaction '" + app.m_editorCtx->mcpUndo.TxLabel() + "' is open",
                     "transaction_commit か transaction_rollback で閉じてから redo");
-            Sub<McpJobState>().undoRequests.push_back({McpUndoRequest::Kind::Redo, params.value("onlyAi", true), deferred});
+            app.Sub<McpJobState>().undoRequests.push_back({McpUndoRequest::Kind::Redo, params.value("onlyAi", true), deferred});
             isDeferred = true;
         });
 
-    McpDefine("transaction_begin", "label:string", DX12E_MCP_HANDLER
+    app.McpDefine("transaction_begin", "label:string", MCP_REG_HANDLER
         {
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot begin a transaction while Playing",
                     "dx12_stop してから begin すること（Play 中の変更は Stop で捨てられ、Undo 履歴も消える）");
-            auto& router = m_editorCtx->mcpUndo;
+            auto& router = app.m_editorCtx->mcpUndo;
             std::string label = params.value("label", std::string());
             if (label.empty()) label = "transaction";
-            if (router.Begin(label, McpNowSec()) == McpUndoRouter::TxStatus::AlreadyOpen)
+            if (router.Begin(label, app.McpNowSec()) == McpUndoRouter::TxStatus::AlreadyOpen)
                 throw McpError(McpErr::ModeConflict,
                     "transaction '" + router.TxLabel() + "' is already open (nesting is not allowed)",
                     "入れ子は不可。transaction_status で中身を確かめ、transaction_commit か "
@@ -139,8 +140,8 @@ void Application::RegisterMcpUndoMethods()
             resp["result"] = {
                 {"open", true}, {"label", label},
                 {"entryName", "AI: " + label},
-                {"undoDepth", m_editorCtx->undoSystem.UndoDepth()},
-                {"idleTimeoutSec", kMcpTxIdleTimeoutSec},
+                {"undoDepth", app.m_editorCtx->undoSystem.UndoDepth()},
+                {"idleTimeoutSec", Application::kMcpTxIdleTimeoutSec},
                 {"note", "以降の MCP の編集（生成・削除・複製・Transform・コンポーネント・親子・名前・"
                          "色/PBR/テクスチャ・Lua プロパティ・地形/スカルプト）は 1 エントリにまとまる。"
                          "transaction_commit で積む / transaction_rollback で begin 前へ戻す。"
@@ -148,29 +149,29 @@ void Application::RegisterMcpUndoMethods()
                          "Ctrl+Z で確定扱いに自動で閉じる"}};
         });
 
-    McpDefine("transaction_commit", "", DX12E_MCP_HANDLER
+    app.McpDefine("transaction_commit", "", MCP_REG_HANDLER
         {
-            if (!m_editorCtx->mcpUndo.TxOpen())
-                throw McpError(McpErr::ModeConflict, "no open transaction", LastClosedHint(m_editorCtx->mcpUndo));
-            Sub<McpJobState>().undoRequests.push_back({McpUndoRequest::Kind::Commit, true, deferred});
+            if (!app.m_editorCtx->mcpUndo.TxOpen())
+                throw McpError(McpErr::ModeConflict, "no open transaction", LastClosedHint(app.m_editorCtx->mcpUndo));
+            app.Sub<McpJobState>().undoRequests.push_back({McpUndoRequest::Kind::Commit, true, deferred});
             isDeferred = true;
         });
 
-    McpDefine("transaction_rollback", "", DX12E_MCP_HANDLER
+    app.McpDefine("transaction_rollback", "", MCP_REG_HANDLER
         {
-            if (!m_editorCtx->mcpUndo.TxOpen())
-                throw McpError(McpErr::ModeConflict, "no open transaction", LastClosedHint(m_editorCtx->mcpUndo));
+            if (!app.m_editorCtx->mcpUndo.TxOpen())
+                throw McpError(McpErr::ModeConflict, "no open transaction", LastClosedHint(app.m_editorCtx->mcpUndo));
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot roll back while Playing",
                     "dx12_stop してから（★Play 中に開いたままのトランザクションは Stop で閉じられるので、Play 前に閉じるのが正しい順）");
-            Sub<McpJobState>().undoRequests.push_back({McpUndoRequest::Kind::Rollback, true, deferred});
+            app.Sub<McpJobState>().undoRequests.push_back({McpUndoRequest::Kind::Rollback, true, deferred});
             isDeferred = true;
         });
 
-    McpDefine("transaction_status", "", DX12E_MCP_HANDLER
+    app.McpDefine("transaction_status", "", MCP_REG_HANDLER
         {
-            const auto& router = m_editorCtx->mcpUndo;
-            const double now = McpNowSec();
+            const auto& router = app.m_editorCtx->mcpUndo;
+            const double now = app.McpNowSec();
             json r;
             r["open"] = router.TxOpen();
             if (router.TxOpen())
@@ -183,11 +184,11 @@ void Application::RegisterMcpUndoMethods()
                 r["callNames"] = std::move(names);   // 多いときは先頭 64 件
                 r["ageSec"]  = now - router.TxOpenedAt();
                 r["idleSec"] = now - router.TxLastActivity();
-                r["autoCloseInSec"] = (std::max)(0.0, kMcpTxIdleTimeoutSec - (now - router.TxLastActivity()));
+                r["autoCloseInSec"] = (std::max)(0.0, Application::kMcpTxIdleTimeoutSec - (now - router.TxLastActivity()));
                 r["humanEditsDuringTransaction"] = router.TxHumanPushes();
             }
-            r["idleTimeoutSec"] = kMcpTxIdleTimeoutSec;
-            r["closePending"] = std::any_of(Sub<McpJobState>().undoRequests.begin(), Sub<McpJobState>().undoRequests.end(),
+            r["idleTimeoutSec"] = Application::kMcpTxIdleTimeoutSec;
+            r["closePending"] = std::any_of(app.Sub<McpJobState>().undoRequests.begin(), app.Sub<McpJobState>().undoRequests.end(),
                 [](const McpUndoRequest& q) {
                     return q.kind == McpUndoRequest::Kind::Commit || q.kind == McpUndoRequest::Kind::Rollback;
                 });
@@ -196,10 +197,10 @@ void Application::RegisterMcpUndoMethods()
                                    {"calls", lc->calls}, {"agoSec", now - lc->at}};
             else
                 r["lastClosed"] = nullptr;
-            r["top"] = UndoTopsJson(m_editorCtx->undoSystem);
-            r["undoDepth"] = m_editorCtx->undoSystem.UndoDepth();
-            r["redoDepth"] = m_editorCtx->undoSystem.RedoDepth();
-            r["mode"] = (m_engineMode == EngineMode::Playing) ? "Playing" : "Editor";
+            r["top"] = UndoTopsJson(app.m_editorCtx->undoSystem);
+            r["undoDepth"] = app.m_editorCtx->undoSystem.UndoDepth();
+            r["redoDepth"] = app.m_editorCtx->undoSystem.RedoDepth();
+            r["mode"] = (app.m_engineMode == Application::EngineMode::Playing) ? "Playing" : "Editor";
             resp["ok"] = true;
             resp["result"] = std::move(r);
         });
@@ -207,12 +208,12 @@ void Application::RegisterMcpUndoMethods()
     // ★ヘッドレス専用の検証口（人の編集を模す）。ギズモのドラッグと同じ TransformCommand を
     //   AI の印なしでスタックへ積む。「人の編集の後に AI の undo が人の編集を戻さない」を
     //   人のいない CI で確かめるためだけにある。人が使うエディタ（窓あり）には登録しない。
-    if (m_headless)
+    if (app.m_headless)
     {
-        McpDefine("debug_human_edit", "entity:int,name:string,position:any", DX12E_MCP_HANDLER
+        app.McpDefine("debug_human_edit", "entity:int,name:string,position:any", MCP_REG_HANDLER
             {
-                const auto e = ResolveMcpEntity(*m_scene, params);
-                auto& reg = m_scene->GetRegistry();
+                const auto e = ResolveMcpEntity(*app.m_scene, params);
+                auto& reg = app.m_scene->GetRegistry();
                 if (!reg.all_of<Transform>(e))
                     throw McpError(McpErr::NotFound, "entity has no Transform",
                                    "Transform を持つエンティティ（dx12_list_entities で見える物）を指定する");
@@ -222,20 +223,20 @@ void Application::RegisterMcpUndoMethods()
                 const Transform before = reg.get<Transform>(e);
                 reg.get<Transform>(e).position = {p[0], p[1], p[2]};
                 // 横取り（AI エントリ化）を通さずに直接積む＝人の操作として積まれる
-                m_editorCtx->undoSystem.PushUncaptured(
+                app.m_editorCtx->undoSystem.PushUncaptured(
                     std::make_unique<TransformCommand>(&reg, e, before, reg.get<Transform>(e)));
                 resp["ok"] = true;
                 resp["result"] = {{"entityId", static_cast<u32>(e)}, {"pushedAsHuman", true},
-                                  {"top", UndoTopsJson(m_editorCtx->undoSystem)}};
+                                  {"top", UndoTopsJson(app.m_editorCtx->undoSystem)}};
             });
         // 人の Ctrl+Z を模す（メニュー / ショートカットと同じ pendingUndo を立てるだけ）。
         // AI のトランザクションが開いていれば確定扱いで閉じてから戻る、を CI で確かめる用。
-        McpDefine("debug_human_undo", "", DX12E_MCP_HANDLER
+        app.McpDefine("debug_human_undo", "", MCP_REG_HANDLER
             {
-                m_editorCtx->pendingUndo = true;
+                app.m_editorCtx->pendingUndo = true;
                 resp["ok"] = true;
-                resp["result"] = {{"queued", true}, {"willUndo", m_editorCtx->undoSystem.PeekUndoName()
-                                      ? std::string(m_editorCtx->undoSystem.PeekUndoName()) : std::string()}};
+                resp["result"] = {{"queued", true}, {"willUndo", app.m_editorCtx->undoSystem.PeekUndoName()
+                                      ? std::string(app.m_editorCtx->undoSystem.PeekUndoName()) : std::string()}};
             });
     }
 }
@@ -248,7 +249,7 @@ void Application::ProcessMcpUndoRequests(ID3D12GraphicsCommandList* cmdList)
     const double now = McpNowSec();
 
     // 放置されたトランザクションは確定扱いで閉じる（McpUndoAutoClose と同じ文面でログ）
-    if (router.TxOpen() && now - router.TxLastActivity() >= kMcpTxIdleTimeoutSec)
+    if (router.TxOpen() && now - router.TxLastActivity() >= Application::kMcpTxIdleTimeoutSec)
         McpUndoAutoClose("idle_timeout");
 
     if (Sub<McpJobState>().undoRequests.empty()) return;

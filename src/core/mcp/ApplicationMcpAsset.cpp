@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/sub/McpIoState.h"
 #include "ecs/components/CameraComponent.h"
 #include "ecs/components/EditorMarkers.h"
@@ -26,16 +27,16 @@ using namespace appdetail;
 
 
 // ---- カメラ / 空間クエリ / アセット入出力 / ピッキング ----
-void Application::RegisterMcpAssetMethods()
+void McpRegistrar::RegisterAsset(Application& app, McpContext& ctx)
 {
     using json = nlohmann::json;
     namespace fs = std::filesystem;
 
-    McpDefine("get_editor_camera", "targetDistance:number", DX12E_MCP_HANDLER
+    app.McpDefine("get_editor_camera", "targetDistance:number", MCP_REG_HANDLER
         {
             // シーンビューを描いているカメラ(Editor=フライカメラ / Playing=ゲームカメラ)の状態。
-            const auto pos = m_camera->GetPosition();
-            const auto fwd = m_camera->GetForward();
+            const auto pos = app.m_camera->GetPosition();
+            const auto fwd = app.m_camera->GetForward();
             // ★target を返す（#20-5）。カメラは yaw/pitch しか持たないので target は
             //   `position + forward * targetDistance` で再構成する。
             //   これを dx12_set_editor_camera {position, target} へそのまま渡すと
@@ -48,34 +49,34 @@ void Application::RegisterMcpAssetMethods()
                 {"forward",  {fwd.x, fwd.y, fwd.z}},
                 {"target",   {pos.x + fwd.x * td, pos.y + fwd.y * td, pos.z + fwd.z * td}},
                 {"targetDistance", td},
-                {"yawDeg",   DirectX::XMConvertToDegrees(m_camera->GetYaw())},
-                {"pitchDeg", DirectX::XMConvertToDegrees(m_camera->GetPitch())},
-                {"fovYDeg",  DirectX::XMConvertToDegrees(m_camera->GetFovY())},
-                {"aspect",   m_camera->GetAspect()},
-                {"nearZ",    m_camera->GetNearZ()},
-                {"farZ",     m_camera->GetFarZ()},
-                {"orthographic", m_camera->IsOrthographic()},
-                {"overridden", Sub<McpIoState>().cameraOverride},
-                {"mode", m_engineMode == EngineMode::Playing ? "Playing" : "Editor"},
+                {"yawDeg",   DirectX::XMConvertToDegrees(app.m_camera->GetYaw())},
+                {"pitchDeg", DirectX::XMConvertToDegrees(app.m_camera->GetPitch())},
+                {"fovYDeg",  DirectX::XMConvertToDegrees(app.m_camera->GetFovY())},
+                {"aspect",   app.m_camera->GetAspect()},
+                {"nearZ",    app.m_camera->GetNearZ()},
+                {"farZ",     app.m_camera->GetFarZ()},
+                {"orthographic", app.m_camera->IsOrthographic()},
+                {"overridden", app.Sub<McpIoState>().cameraOverride},
+                {"mode", app.m_engineMode == Application::EngineMode::Playing ? "Playing" : "Editor"},
             };
         });
 
-    McpDefine("set_editor_camera", "pitchDeg:any,position:any,release:bool,target:any,yawDeg:any",
-              DX12E_MCP_HANDLER
+    app.McpDefine("set_editor_camera", "pitchDeg:any,position:any,release:bool,target:any,yawDeg:any",
+              MCP_REG_HANDLER
         {
             // シーンビューのカメラを任意視点へ(focus_camera より自由。俯瞰や引きの構図撮影用)。
             //
-            // ★Play 中も使える（#20-6）。Playing 中の m_camera はアクティブな CameraComponent と
+            // ★Play 中も使える（#20-6）。Playing 中の app.m_camera はアクティブな CameraComponent と
             //   毎フレーム同期されるので、そのままでは次のフレームで上書きされてしまう。
             //   そこで **MCP カメラ上書き** を立てて同期を止め、指定した視点を保持する。
             //   `release: true` で上書きを解除するとゲームカメラが再び主導権を持つ。
             //   Play/Stop の遷移でも自動的に解除される（撮影用の一時状態を持ち越さない）。
             if (params.value("release", false))
             {
-                Sub<McpIoState>().cameraOverride = false;
-                if (m_engineMode == EngineMode::Playing) SyncActiveCameraToGlobal();
-                const auto rpos = m_camera->GetPosition();
-                const auto rfwd = m_camera->GetForward();
+                app.Sub<McpIoState>().cameraOverride = false;
+                if (app.m_engineMode == Application::EngineMode::Playing) app.SyncActiveCameraToGlobal();
+                const auto rpos = app.m_camera->GetPosition();
+                const auto rfwd = app.m_camera->GetForward();
                 resp["ok"] = true;
                 resp["result"] = {{"released", true},
                                   {"overridden", false},
@@ -83,56 +84,56 @@ void Application::RegisterMcpAssetMethods()
                                   {"forward",  {rfwd.x, rfwd.y, rfwd.z}}};
                 return;
             }
-            if (m_engineMode == EngineMode::Playing)
-                Sub<McpIoState>().cameraOverride = true;   // ゲームカメラの毎フレーム同期を止める
-            DirectX::XMFLOAT3 pos = m_camera->GetPosition();
+            if (app.m_engineMode == Application::EngineMode::Playing)
+                app.Sub<McpIoState>().cameraOverride = true;   // ゲームカメラの毎フレーム同期を止める
+            DirectX::XMFLOAT3 pos = app.m_camera->GetPosition();
             if (params.contains("position"))
             {
                 const auto p = params["position"].get<std::vector<float>>();
                 if (p.size() != 3) throw McpError(McpErr::InvalidParam, "position must be [x,y,z]",
                     "例: position:[0, 1.7, -6]（ワールド座標の 3 要素。今の値は dx12_get_editor_camera で読める）");
                 pos = { p[0], p[1], p[2] };
-                m_camera->SetPosition(pos);
+                app.m_camera->SetPosition(pos);
             }
             if (params.contains("target"))
             {
                 const auto tp = params["target"].get<std::vector<float>>();
                 if (tp.size() != 3) throw McpError(McpErr::InvalidParam, "target must be [x,y,z]",
                     "例: target:[0, 1, 0]（注視点のワールド座標 3 要素）。角度で向けるなら target の代わりに yawDeg / pitchDeg");
-                m_camera->LookAt(pos, { tp[0], tp[1], tp[2] });   // yaw/pitch を逆算してくれる
+                app.m_camera->LookAt(pos, { tp[0], tp[1], tp[2] });   // yaw/pitch を逆算してくれる
             }
             else
             {
                 if (params.contains("yawDeg"))
-                    m_camera->SetYaw(DirectX::XMConvertToRadians(params["yawDeg"].get<float>()));
+                    app.m_camera->SetYaw(DirectX::XMConvertToRadians(params["yawDeg"].get<float>()));
                 if (params.contains("pitchDeg"))
                 {
                     const float pd = std::clamp(params["pitchDeg"].get<float>(), -89.0f, 89.0f);
-                    m_camera->SetPitch(DirectX::XMConvertToRadians(pd));
+                    app.m_camera->SetPitch(DirectX::XMConvertToRadians(pd));
                 }
             }
-            const auto npos = m_camera->GetPosition();
-            const auto nfwd = m_camera->GetForward();
+            const auto npos = app.m_camera->GetPosition();
+            const auto nfwd = app.m_camera->GetForward();
             resp["ok"] = true;
             resp["result"] = {
                 {"position", {npos.x, npos.y, npos.z}},
                 {"forward",  {nfwd.x, nfwd.y, nfwd.z}},
-                {"yawDeg",   DirectX::XMConvertToDegrees(m_camera->GetYaw())},
-                {"pitchDeg", DirectX::XMConvertToDegrees(m_camera->GetPitch())},
-                {"overridden", Sub<McpIoState>().cameraOverride},
-                {"mode", m_engineMode == EngineMode::Playing ? "Playing" : "Editor"},
-                {"note", Sub<McpIoState>().cameraOverride
+                {"yawDeg",   DirectX::XMConvertToDegrees(app.m_camera->GetYaw())},
+                {"pitchDeg", DirectX::XMConvertToDegrees(app.m_camera->GetPitch())},
+                {"overridden", app.Sub<McpIoState>().cameraOverride},
+                {"mode", app.m_engineMode == Application::EngineMode::Playing ? "Playing" : "Editor"},
+                {"note", app.Sub<McpIoState>().cameraOverride
                              ? "Play 中のゲームカメラ同期を止めて視点を固定した。"
                                "dx12_set_editor_camera {\"release\":true} で解除（Stop でも自動解除）"
                              : ""},
             };
         });
 
-    McpDefine("get_bounds", "entity:int,includeChildren:bool,name:string,perSubmesh:bool", DX12E_MCP_HANDLER
+    app.McpDefine("get_bounds", "entity:int,includeChildren:bool,name:string,perSubmesh:bool", MCP_REG_HANDLER
         {
             // ワールド AABB。AI が「どこに何を置くか」を数値で決めるための基礎情報。
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
             DirectX::XMFLOAT3 mn, mx;
             bool hasMesh = false;
             if (!McpWorldAabb(reg, e, mn, mx, hasMesh))
@@ -228,13 +229,13 @@ void Application::RegisterMcpAssetMethods()
             }
         });
 
-    McpDefine("look_at", "entity:int,name:string,target:any,targetEntity:any,targetName:any,upright:bool", DX12E_MCP_HANDLER
+    app.McpDefine("look_at", "entity:int,name:string,target:any,targetEntity:any,targetName:any,upright:bool", MCP_REG_HANDLER
         {
             // エンティティを目標(座標 or 別エンティティ)へ向ける。+Z が正面の想定(rotation Euler を書く)。
             // 注: rotation はローカル値なので、親が回転していると厳密なワールド向きからずれる。
             using namespace DirectX;
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
             if (!reg.all_of<Transform>(e)) throw McpError(McpErr::NotFound, "entity has no Transform",
                 "look_at で回す側は Transform が要る（UI 要素は不可）。dx12_list_entities で 3D のエンティティを選ぶ");
             XMFLOAT3 tgt;
@@ -253,7 +254,7 @@ void Application::RegisterMcpAssetMethods()
                 else throw McpError(McpErr::InvalidParam,
                     "need 'target' [x,y,z] or 'targetEntity'(id) / 'targetName'",
                     "target:[x,y,z] / targetEntity:<id> / targetName:\"名前\" のどれか 1 つを渡す");
-                const auto te = ResolveMcpEntity(*m_scene, tref);
+                const auto te = ResolveMcpEntity(*app.m_scene, tref);
                 if (te == e) throw McpError(McpErr::InvalidParam, "cannot look at itself",
                     "target* に自分以外を指定する。自分の向きを変えるだけなら dx12_set_transform の rotation");
                 XMFLOAT4X4 twf;
@@ -279,16 +280,16 @@ void Application::RegisterMcpAssetMethods()
                               {"target", {tgt.x, tgt.y, tgt.z}}};
         });
 
-    McpDefine("snap_to_ground", "entity:int,name:string,offset:number,precise:bool", DX12E_MCP_HANDLER
+    app.McpDefine("snap_to_ground", "entity:int,name:string,offset:number,precise:bool", MCP_REG_HANDLER
         {
             // Editor 中でも使える AABB ベースの接地。XZ が重なる他メッシュの天面のうち
             // 自分の天面以下で最も高いものに底面を合わせる。無ければ y=0 平面へ。
             // (Playing 中の物理レイキャストは dx12_raycast を使う)
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
             if (!reg.all_of<Transform>(e)) throw McpError(McpErr::NotFound, "entity has no Transform",
                 "snap_to_ground は Transform を持つエンティティにだけ使える。dx12_list_entities の entityId か name で指し直す");
-            McpUndo().Track<Transform>(e);
+            app.McpUndo().Track<Transform>(e);
             DirectX::XMFLOAT3 mn, mx;
             bool hasMesh = false;
             McpWorldAabb(reg, e, mn, mx, hasMesh);
@@ -321,7 +322,7 @@ void Application::RegisterMcpAssetMethods()
                 popt.includeNonMesh  = false;   // アイコン/スプライトは床にしない
                 popt.trianglePrecise = true;
                 popt.maxCandidates   = 256;
-                for (const ScenePickHit& h : RaycastSceneRay(reg, &GetDrawItems(), rayO, rayD, 0.0f, popt))
+                for (const ScenePickHit& h : RaycastSceneRay(reg, &app.GetDrawItems(), rayO, rayD, 0.0f, popt))
                 {
                     // 自分自身・子孫・祖先は床にしない（距離昇順なので最初の他人が直下の面）
                     if (h.entity == e || McpIsDescendantOf(reg, h.entity, e)
@@ -362,13 +363,13 @@ void Application::RegisterMcpAssetMethods()
                 resp["result"]["note"] = "no ground mesh found; snapped to y=0 plane";
         });
 
-    McpDefine("get_hierarchy", "limit:int,maxDepth:int,root:any,rootOffset:int", DX12E_MCP_HANDLER
+    app.McpDefine("get_hierarchy", "limit:int,maxDepth:int,root:any,rootOffset:int", MCP_REG_HANDLER
         {
             // シーン全体の親子ツリー。list_entities のフラット一覧と違い構造が分かる。
             // 10 万体のフラットなシーンで 4 MB になるので、ノード数の上限（limit・既定 20000・0 で無制限）で打ち切る。
             // 打ち切るとき: truncated:true / nextRootOffset（次の rootOffset）/ rootsTotal。
             //   root（id か名前）を渡すとその部分木だけ。maxDepth（既定 64）で切った節は childCount と collapsed:true を持つ。
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             std::unordered_map<entt::entity, std::vector<entt::entity>> children;
             std::vector<entt::entity> roots;
             size_t total = 0;
@@ -419,7 +420,7 @@ void Application::RegisterMcpAssetMethods()
                 const json& rj = params["root"];
                 if (rj.is_string())
                 {
-                    auto found = m_scene->FindEntity(rj.get<std::string>());
+                    auto found = app.m_scene->FindEntity(rj.get<std::string>());
                     if (found.IsValid()) r0 = found.GetHandle();
                 }
                 else if (rj.is_number_integer())
@@ -446,7 +447,7 @@ void Application::RegisterMcpAssetMethods()
             }
             resp["ok"] = true;
             resp["result"] = {{"roots", std::move(rootsJson)}, {"count", total},
-                              {"sceneGeneration", m_sceneGeneration}};
+                              {"sceneGeneration", app.m_sceneGeneration}};
             if (truncated)
             {
                 resp["result"]["truncated"] = true;
@@ -456,7 +457,7 @@ void Application::RegisterMcpAssetMethods()
             }
         });
 
-    McpDefine("import_asset", "destPath:string,overwrite:bool,sourcePath:string", DX12E_MCP_HANDLER
+    app.McpDefine("import_asset", "destPath:string,overwrite:bool,sourcePath:string", MCP_REG_HANDLER
         {
             // 外部ファイル/フォルダを assets へコピーする(唯一 assets 外を「読む」ツール。
             // 書き先は assets 限定)。/asset コマンド等で落とした素材の取り込みに使う。
@@ -523,7 +524,7 @@ void Application::RegisterMcpAssetMethods()
             }
         });
 
-    McpDefine("asset_info", "path:string", DX12E_MCP_HANDLER
+    app.McpDefine("asset_info", "path:string", MCP_REG_HANDLER
         {
             // アセットのメタ情報。モデルは Assimp、テクスチャは DirectXTex で GPU を使わず読む。
             const std::string rel = ValidateMcpAssetRelPath(params.value("path", std::string()));
@@ -582,7 +583,7 @@ void Application::RegisterMcpAssetMethods()
             resp["result"] = std::move(result);
         });
 
-    McpDefine("reload_assets", "force:bool,path:string", DX12E_MCP_HANDLER
+    app.McpDefine("reload_assets", "force:bool,path:string", MCP_REG_HANDLER
         {
             // ディスク上で書き換わったアセットだけをキャッシュごと読み直す。
             //
@@ -597,7 +598,7 @@ void Application::RegisterMcpAssetMethods()
             //
             // 実ロードは GPU アップロードを伴うので cmdList が有効なフレーム境界へ回す
             // (mcpProcCreates と同じ流儀)。応答は遅延。
-            if (!m_editorCtx) throw McpError(McpErr::Internal, "editor context not ready",
+            if (!app.m_editorCtx) throw McpError(McpErr::Internal, "editor context not ready",
                 "エディタの初期化が終わっていない。dx12_ping が応答してから呼び直す");
             McpPendingAssetReload req;
             req.force = params.value("force", false);
@@ -618,11 +619,11 @@ void Application::RegisterMcpAssetMethods()
                 req.relLabel = v;
             }
             req.mcp = deferred;
-            m_editorCtx->mcpAssetReloads.push_back(std::move(req));
+            app.m_editorCtx->mcpAssetReloads.push_back(std::move(req));
             isDeferred = true;
         });
 
-    McpDefine("read_texture", "maxSize:int,path:string", DX12E_MCP_HANDLER
+    app.McpDefine("read_texture", "maxSize:int,path:string", MCP_REG_HANDLER
         {
             // 任意対応形式(dds/tga 含む)のテクスチャを PNG に変換して絶対パスを返す。
             // Node 側が画像ブロックとして AI に見せる(dx12_view_texture)。
@@ -646,7 +647,7 @@ void Application::RegisterMcpAssetMethods()
                               {"sourcePath", rel}};
         });
 
-    McpDefine("move_asset", "from:string,overwrite:bool,to:string,updateFiles:bool", DX12E_MCP_HANDLER
+    app.McpDefine("move_asset", "from:string,overwrite:bool,to:string,updateFiles:bool", MCP_REG_HANDLER
         {
             // assets 内のファイル/フォルダの移動・リネーム。参照パスは自動更新しない。
             const std::string fromRel =
@@ -713,8 +714,8 @@ void Application::RegisterMcpAssetMethods()
             // （音が鳴らない / UI が真っ白 になるだけ）ので、放置すると気付けない。
             // ★書き換えるのは「いま開いているシーン」のメモリ上の値だけ。
             //   保存しないとディスクには載らないし、他のシーンや .prefab は直らない。
-            const int updated = SceneSerializer::RewriteAssetPathRefs(*m_scene, fromRel, toRel);
-            if (updated > 0 && m_editorCtx) m_editorCtx->undoSystem.MarkEdited();
+            const int updated = SceneSerializer::RewriteAssetPathRefs(*app.m_scene, fromRel, toRel);
+            if (updated > 0 && app.m_editorCtx) app.m_editorCtx->undoSystem.MarkEdited();
 
             // ディスク上の他ファイル（他シーン / .prefab / .dxmat / .animfsm /
             // .spranim / .terrainlayers / .uianim）も直す。アセット同士の参照も
@@ -725,7 +726,7 @@ void Application::RegisterMcpAssetMethods()
             if (params.value("updateFiles", true))
                 files = SceneSerializer::RewriteAssetPathRefsInFiles(
                     PathResolver::AssetsDir(), fromRel, toRel,
-                    m_editorCtx ? m_editorCtx->currentScenePath : std::string());
+                    app.m_editorCtx ? app.m_editorCtx->currentScenePath : std::string());
 
             // M5: 参照の書き換えで触った他のファイル（他シーン / .prefab など）は退避していない。ジャーナルは不完全と記録する。
             if (files.filesChanged > 0)
@@ -747,7 +748,7 @@ void Application::RegisterMcpAssetMethods()
                                   : "開いているシーンにこのアセットへの参照は無かった"}};
         });
 
-    McpDefine("delete_asset", "path:string,recursive:bool", DX12E_MCP_HANDLER
+    app.McpDefine("delete_asset", "path:string,recursive:bool", MCP_REG_HANDLER
         {
             // assets 内のファイル削除。ディレクトリは recursive:true 必須(誤爆防止)。
             const std::string rel = ValidateMcpAssetRelPath(params.value("path", std::string()));
@@ -758,7 +759,7 @@ void Application::RegisterMcpAssetMethods()
             // 消す前に「まだ誰が使っているか」を数える。消してから数えても手遅れなので順序が要点。
             // 削除は止めない（消したい理由がある場合を邪魔しない）が、黙って壊すのはやめる。
             std::vector<std::string> who;
-            const int refCount = SceneSerializer::CountAssetPathRefs(*m_scene, rel, &who);
+            const int refCount = SceneSerializer::CountAssetPathRefs(*app.m_scene, rel, &who);
             json refWho = json::array();
             for (const auto& w : who) refWho.push_back(w);
 
@@ -797,13 +798,13 @@ void Application::RegisterMcpAssetMethods()
     // ════════════════════════════════════════════════════════════
     //  精密ピッキング（三角形単位。エディタのクリック選択と同じ実装を共有）
     // ════════════════════════════════════════════════════════════
-    McpDefine("pick", "all:bool,includeIcons:bool,maxCandidates:int,maxHits:int,trianglePrecise:bool,"
-              "u:number,v:number,x:number,y:number", DX12E_MCP_HANDLER
+    app.McpDefine("pick", "all:bool,includeIcons:bool,maxCandidates:int,maxHits:int,trianglePrecise:bool,"
+              "u:number,v:number,x:number,y:number", MCP_REG_HANDLER
         {
-            if (!m_camera || !m_sceneRT) throw McpError(McpErr::Internal, "renderer not ready",
+            if (!app.m_camera || !app.m_sceneRT) throw McpError(McpErr::Internal, "renderer not ready",
                 "レンダラの準備前（起動直後 / ランチャー表示中）。dx12_ping でシーンが開いているのを確かめてから呼ぶ");
-            const f32 vw = static_cast<f32>(m_sceneRT->GetWidth());
-            const f32 vh = static_cast<f32>(m_sceneRT->GetHeight());
+            const f32 vw = static_cast<f32>(app.m_sceneRT->GetWidth());
+            const f32 vh = static_cast<f32>(app.m_sceneRT->GetHeight());
             if (!(vw > 1.0f && vh > 1.0f))
                 throw McpError(McpErr::Internal, "scene render target has no size",
                     "ビューポートの大きさが 0（ウィンドウ最小化中など）。ウィンドウを戻してから、または数フレーム後に呼び直す");
@@ -824,8 +825,8 @@ void Application::RegisterMcpAssetMethods()
                 throw McpError(McpErr::InvalidParam, "need x/y (pixels) or u/v (0..1)",
                     "画面中央なら {u:0.5, v:0.5}。ピクセル指定は dx12_screenshot / "
                     "dx12_project_world_to_screen と同じ左上原点の座標系（今は "
-                    + std::to_string(m_sceneRT->GetWidth()) + "x"
-                    + std::to_string(m_sceneRT->GetHeight()) + "）");
+                    + std::to_string(app.m_sceneRT->GetWidth()) + "x"
+                    + std::to_string(app.m_sceneRT->GetHeight()) + "）");
             }
 
             ScenePickOptions opt;
@@ -833,16 +834,16 @@ void Application::RegisterMcpAssetMethods()
             opt.trianglePrecise = params.value("trianglePrecise", true);
             opt.maxCandidates   = static_cast<u32>(McpIntParam(params, "maxCandidates", 64, 1, 4096));
 
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             const std::vector<ScenePickHit> hits = RaycastScene(
-                reg, &GetDrawItems(), *m_camera, 0.0f, 0.0f, vw, vh, sx, sy, opt);
+                reg, &app.GetDrawItems(), *app.m_camera, 0.0f, 0.0f, vw, vh, sx, sy, opt);
 
             json result = McpPickHitsJson(reg, hits, params.value("all", false),
                                           McpIntParam(params, "maxHits", 16, 1, 64));
             result["screen"]   = {{"x", sx}, {"y", sy}};
-            result["viewport"] = {{"width", m_sceneRT->GetWidth()}, {"height", m_sceneRT->GetHeight()}};
-            result["mode"]     = (m_engineMode == EngineMode::Playing) ? "Playing" : "Editor";
-            result["renderScale"] = m_renderScale;
+            result["viewport"] = {{"width", app.m_sceneRT->GetWidth()}, {"height", app.m_sceneRT->GetHeight()}};
+            result["mode"]     = (app.m_engineMode == Application::EngineMode::Playing) ? "Playing" : "Editor";
+            result["renderScale"] = app.m_renderScale;
             result["note"]     = "シーンビューを描いているカメラ基準(Playing 中はゲームカメラ)。"
                                  "座標系は dx12_screenshot / dx12_project_world_to_screen と同じ"
                                  "（= レンダー解像度。renderScale<1 なら表示ピクセルより小さい）。"
@@ -852,8 +853,8 @@ void Application::RegisterMcpAssetMethods()
             resp["result"] = std::move(result);
         });
 
-    McpDefine("raycast_precise", "all:bool,direction:vec3,maxCandidates:int,maxDistance:number,maxHits:int,origin:vec3,"
-              "trianglePrecise:bool", DX12E_MCP_HANDLER
+    app.McpDefine("raycast_precise", "all:bool,direction:vec3,maxCandidates:int,maxDistance:number,maxHits:int,origin:vec3,"
+              "trianglePrecise:bool", MCP_REG_HANDLER
         {
             const DirectX::XMFLOAT3 o = McpVec3Required(params, "origin");
             const DirectX::XMFLOAT3 d = McpVec3Required(params, "direction");
@@ -864,9 +865,9 @@ void Application::RegisterMcpAssetMethods()
             opt.trianglePrecise = params.value("trianglePrecise", true);
             opt.maxCandidates   = static_cast<u32>(McpIntParam(params, "maxCandidates", 256, 1, 4096));
 
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             const std::vector<ScenePickHit> hits =
-                RaycastSceneRay(reg, &GetDrawItems(), o, d, maxDist, opt);
+                RaycastSceneRay(reg, &app.GetDrawItems(), o, d, maxDist, opt);
 
             json result = McpPickHitsJson(reg, hits, params.value("all", false),
                                           McpIntParam(params, "maxHits", 16, 1, 64));

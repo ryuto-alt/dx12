@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "renderer/DdgiVolume.h"
 #include "core/AppAccess.h"
 #include "graphics/RenderBackendExt.h"
@@ -15,7 +16,7 @@ using namespace appdetail;
 
 
 // ---- 描画設定（ポスト / SSAO / SSR / SSGI / コンタクトシャドウ / TAA / フォグ） ----
-void Application::RegisterMcpRenderMethods()
+void McpRegistrar::RegisterRender(Application& app, McpContext& ctx)
 {
     using json = nlohmann::json;
     namespace fs = std::filesystem;
@@ -27,9 +28,9 @@ void Application::RegisterMcpRenderMethods()
     //   手書きの並びが 3 箇所（get / set / TS スキーマ）に散っていたせいで、
     //   エンジンに足したのに MCP から読めない・書けないフィールドが常に湧いていた。
     //   TS 側の取りこぼしは tools/mcp-server/schemaDrift.test.ts が X マクロと突き合わせて赤くする。
-    McpDefine("get_post_process", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_post_process", "", MCP_REG_HANDLER
         {
-            const auto& pp = m_scene->GetPostSettings();
+            const auto& pp = app.m_scene->GetPostSettings();
             json out = json::object();
 #define DX12E_MCP_PPGET_B(f) out[#f] = pp.f;
 #define DX12E_MCP_PPGET_F(f) out[#f] = pp.f;
@@ -49,10 +50,10 @@ void Application::RegisterMcpRenderMethods()
             resp["result"] = std::move(out);
         });
 
-    McpDefine("set_post_process", McpPostParamSpec(), DX12E_MCP_HANDLER
+    app.McpDefine("set_post_process", McpPostParamSpec(), MCP_REG_HANDLER
         {
-            McpUndo().TrackSceneValue(m_scene->GetPostSettings());   // Undo 用（apply_lighting_preset と揃える）
-            auto& pp = m_scene->GetPostSettings();
+            app.McpUndo().TrackSceneValue(app.m_scene->GetPostSettings());   // Undo 用（apply_lighting_preset と揃える）
+            auto& pp = app.m_scene->GetPostSettings();
             auto vec3In = [&params](const char* key, DirectX::XMFLOAT3& dst)
             {
                 if (!params.contains(key) || !params[key].is_array()) return;
@@ -77,20 +78,20 @@ void Application::RegisterMcpRenderMethods()
             resp["result"] = {{"applied", true}};
         });
 
-    McpDefine("get_ssao", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_ssao", "", MCP_REG_HANDLER
         {
-            const auto& s = m_scene->GetSSAOSettings();
+            const auto& s = app.m_scene->GetSSAOSettings();
             resp["ok"] = true;
             resp["result"] = {{"enabled", s.enabled}, {"radius", s.radius}, {"bias", s.bias},
                               {"intensity", s.intensity}, {"power", s.power},
                               {"sampleCount", s.sampleCount}, {"blur", s.blur},
                               {"multiBounce", s.multiBounce},
-                              {"active", s.enabled && ScreenSpaceViewSupported()}};
+                              {"active", s.enabled && app.ScreenSpaceViewSupported()}};
         });
 
-    McpDefine("set_ssao", McpSsaoParamSpec(), DX12E_MCP_HANDLER
+    app.McpDefine("set_ssao", McpSsaoParamSpec(), MCP_REG_HANDLER
         {
-            auto& s = m_scene->GetSSAOSettings();
+            auto& s = app.m_scene->GetSSAOSettings();
             s.enabled = params.value("enabled", s.enabled);
             s.radius = params.value("radius", s.radius);
             s.bias = params.value("bias", s.bias);
@@ -103,22 +104,22 @@ void Application::RegisterMcpRenderMethods()
             resp["result"] = {{"applied", true}};
         });
 
-    McpDefine("get_ssr", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_ssr", "", MCP_REG_HANDLER
         {
-            const auto& s = m_scene->GetSsrSettings();
+            const auto& s = app.m_scene->GetSsrSettings();
             resp["ok"] = true;
             resp["result"] = {{"enabled", s.enabled}, {"intensity", s.intensity},
                               {"maxDistance", s.maxDistance}, {"thickness", s.thickness},
                               {"maxSteps", s.maxSteps}, {"stride", s.stride},
                               {"roughnessCutoff", s.roughnessCutoff}, {"edgeFade", s.edgeFade},
                               {"bias", s.bias},
-                              {"active", s.enabled && ScreenSpaceViewSupported()}};
+                              {"active", s.enabled && app.ScreenSpaceViewSupported()}};
         });
 
-    McpDefine("set_ssr", "bias:any,edgeFade:any,enabled:any,intensity:any,maxDistance:any,maxSteps:any,"
-              "roughnessCutoff:any,stride:any,thickness:any", DX12E_MCP_HANDLER
+    app.McpDefine("set_ssr", "bias:any,edgeFade:any,enabled:any,intensity:any,maxDistance:any,maxSteps:any,"
+              "roughnessCutoff:any,stride:any,thickness:any", MCP_REG_HANDLER
         {
-            auto& s = m_scene->GetSsrSettings();
+            auto& s = app.m_scene->GetSsrSettings();
             s.enabled         = params.value("enabled",         s.enabled);
             s.intensity       = params.value("intensity",       s.intensity);
             s.maxDistance     = params.value("maxDistance",     s.maxDistance);
@@ -132,22 +133,22 @@ void Application::RegisterMcpRenderMethods()
             resp["result"] = {{"applied", true}};
         });
 
-    McpDefine("get_ssgi", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_ssgi", "", MCP_REG_HANDLER
         {
-            const auto& s = m_scene->GetSsgiSettings();
+            const auto& s = app.m_scene->GetSsgiSettings();
             resp["ok"] = true;
             resp["result"] = {{"enabled", s.enabled}, {"intensity", s.intensity},
                               {"radius", s.radius}, {"thickness", s.thickness},
                               {"rayCount", s.rayCount}, {"stepCount", s.stepCount},
                               {"clampValue", s.clampValue}, {"feedback", s.feedback},
                               {"iblFallback", s.iblFallback},
-                              {"active", s.enabled && ScreenSpaceViewSupported()}};
+                              {"active", s.enabled && app.ScreenSpaceViewSupported()}};
         });
 
-    McpDefine("set_ssgi", "clampValue:any,enabled:any,feedback:any,iblFallback:any,intensity:any,radius:any,"
-              "rayCount:any,stepCount:any,thickness:any", DX12E_MCP_HANDLER
+    app.McpDefine("set_ssgi", "clampValue:any,enabled:any,feedback:any,iblFallback:any,intensity:any,radius:any,"
+              "rayCount:any,stepCount:any,thickness:any", MCP_REG_HANDLER
         {
-            auto& s = m_scene->GetSsgiSettings();
+            auto& s = app.m_scene->GetSsgiSettings();
             s.enabled     = params.value("enabled",     s.enabled);
             s.intensity   = params.value("intensity",   s.intensity);
             s.radius      = params.value("radius",      s.radius);
@@ -161,9 +162,9 @@ void Application::RegisterMcpRenderMethods()
             resp["result"] = {{"applied", true}};
         });
 
-    McpDefine("get_contact_shadow", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_contact_shadow", "", MCP_REG_HANDLER
         {
-            const auto& c = m_scene->GetContactShadowSettings();
+            const auto& c = app.m_scene->GetContactShadowSettings();
             resp["ok"] = true;
             resp["result"] = {{"enabled", c.enabled}, {"rayLength", c.rayLength},
                               {"thickness", c.thickness}, {"bias", c.bias},
@@ -175,15 +176,15 @@ void Application::RegisterMcpRenderMethods()
                               {"bilinearThreshold", c.bilinearThreshold}, {"shadowContrast", c.shadowContrast},
                               {"ignoreEdgePixels", c.ignoreEdgePixels},
                               // ★RT サン影が ON だと t11 スロットを取られて無効になる
-                              {"active", (c.enabled || c.localLights) && ScreenSpaceViewSupported()
-                                         && (c.mode == 1 || !m_scene->GetRtSettings().shadowEnabled)}};
+                              {"active", (c.enabled || c.localLights) && app.ScreenSpaceViewSupported()
+                                         && (c.mode == 1 || !app.m_scene->GetRtSettings().shadowEnabled)}};
         });
 
-    McpDefine("set_contact_shadow", "bias:any,enabled:any,fadeDistance:any,intensity:any,localLights:any,localRayLength:any,"
+    app.McpDefine("set_contact_shadow", "bias:any,enabled:any,fadeDistance:any,intensity:any,localLights:any,localRayLength:any,"
               "maxDistance:any,rayLength:any,steps:any,thickness:any,mode:any,ssSamples:any,surfaceThickness:any,bilinearThreshold:any,shadowContrast:any,"
-              "ignoreEdgePixels:any", DX12E_MCP_HANDLER
+              "ignoreEdgePixels:any", MCP_REG_HANDLER
         {
-            auto& c = m_scene->GetContactShadowSettings();
+            auto& c = app.m_scene->GetContactShadowSettings();
             c.enabled      = params.value("enabled",      c.enabled);
             c.rayLength    = params.value("rayLength",    c.rayLength);
             c.thickness    = params.value("thickness",    c.thickness);
@@ -206,19 +207,19 @@ void Application::RegisterMcpRenderMethods()
         });
 
     // ---- 法線マップフィルタリング（分散 → ラフネス / 平均法線の復元）----
-    McpDefine("get_normal_filter", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_normal_filter", "", MCP_REG_HANDLER
         {
-            const auto& n = m_scene->GetNormalFilterSettings();
+            const auto& n = app.m_scene->GetNormalFilterSettings();
             resp["ok"] = true;
             resp["result"] = {{"enabled", n.enabled}, {"strength", n.strength},
                               {"varianceClamp", n.varianceClamp},
                               {"geometricBlend", n.geometricBlend}};
         });
 
-    McpDefine("set_normal_filter", "enabled:any,strength:any,varianceClamp:any,geometricBlend:any",
-              DX12E_MCP_HANDLER
+    app.McpDefine("set_normal_filter", "enabled:any,strength:any,varianceClamp:any,geometricBlend:any",
+              MCP_REG_HANDLER
         {
-            auto& n = m_scene->GetNormalFilterSettings();
+            auto& n = app.m_scene->GetNormalFilterSettings();
             n.enabled        = params.value("enabled",        n.enabled);
             n.strength       = params.value("strength",       n.strength);
             n.varianceClamp  = params.value("varianceClamp",  n.varianceClamp);
@@ -228,11 +229,11 @@ void Application::RegisterMcpRenderMethods()
         });
 
     // ---- 材質シェーディングのシーン設定（マルチスキャッタのエネルギー補償）----
-    McpDefine("get_shading", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_shading", "", MCP_REG_HANDLER
         {
-            const auto& sh = m_scene->GetShadingSettings();
+            const auto& sh = app.m_scene->GetShadingSettings();
             int applied = 1, v2Fwd = 0, v2Skin = 0, v2Terr = 0, v2Water = 0, v2Fol = 0, v2Vg = 0;
-            AppAccess::QueryShadingPsos(*this, applied, v2Fwd, v2Skin, v2Terr, v2Water, v2Fol, v2Vg);
+            AppAccess::QueryShadingPsos(app, applied, v2Fwd, v2Skin, v2Terr, v2Water, v2Fol, v2Vg);
             resp["ok"] = true;
             // shadingRevision = シーンの設定（1 = V1 / 2 = UNO_SHADING_V2）。appliedRevision = 今 PSO に反映済みの値（次のフレーム先頭で追いつく）。
             // v2PsoCount = V2 の .cso から作れたフォワード系 PSO の数（revision=1 のときは 0）。FU-E-25: 水・植生・VG（resolve）も足す。
@@ -247,9 +248,9 @@ void Application::RegisterMcpRenderMethods()
                                          {"water", v2Water}, {"foliage", v2Fol}, {"vg", v2Vg}}}};
         });
 
-    McpDefine("set_shading", "multiScatter:any,shadingRevision:any,microShadow:any,horizonOcclusion:any,gtso:any,microShadowK:any,horizonK:any", DX12E_MCP_HANDLER
+    app.McpDefine("set_shading", "multiScatter:any,shadingRevision:any,microShadow:any,horizonOcclusion:any,gtso:any,microShadowK:any,horizonK:any", MCP_REG_HANDLER
         {
-            auto& sh = m_scene->GetShadingSettings();
+            auto& sh = app.m_scene->GetShadingSettings();
             if (params.contains("multiScatter") && !params["multiScatter"].is_boolean())
                 throw McpError(McpErr::InvalidParam, "multiScatter は true / false",
                     "例: multiScatter:false（従来の補償なしに戻す）");
@@ -297,7 +298,7 @@ void Application::RegisterMcpRenderMethods()
                 }
                 strength[i] = static_cast<float>(d);
             }
-            McpUndo().TrackSceneValue(sh);   // W1-FU-E-27: Undo 1 回分（保存もされるようになったので、変更は未保存扱いにもなる）
+            app.McpUndo().TrackSceneValue(sh);   // W1-FU-E-27: Undo 1 回分（保存もされるようになったので、変更は未保存扱いにもなる）
             sh.microShadow = params.value("microShadow", sh.microShadow);
             sh.horizonOcclusion = params.value("horizonOcclusion", sh.horizonOcclusion);
             sh.gtso = params.value("gtso", sh.gtso);
@@ -319,25 +320,25 @@ void Application::RegisterMcpRenderMethods()
     //   MCP サーバのスキーマドリフトテストが落ちる。
     //   （合体形式のままだったせいで、この 2 組は docs/MCP.md に載っているのに
     //     MCP サーバへ 1 度も登録されず、**ドキュメントにある機能が呼べない**状態が続いていた）
-    McpDefine("get_render_scale", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_render_scale", "", MCP_REG_HANDLER
         {
             resp["ok"] = true;
-            resp["result"] = RenderScaleJson();
+            resp["result"] = app.RenderScaleJson();
         });
 
-    McpDefine("set_render_scale", "scale:number", DX12E_MCP_HANDLER
+    app.McpDefine("set_render_scale", "scale:number", MCP_REG_HANDLER
         {
             if (!params.contains("scale"))
                 throw McpError(McpErr::InvalidParam, "need scale (0.25..1.0)",
                     "例: scale:0.75（0.25..1.0。1.0 がネイティブ解像度、下げるほど軽い）");
-            SetRenderScale(static_cast<f32>(McpFloatParam(params, "scale", 1.0f, 0.25f, 1.0f)));
+            app.SetRenderScale(static_cast<f32>(McpFloatParam(params, "scale", 1.0f, 0.25f, 1.0f)));
             resp["ok"] = true;
-            resp["result"] = RenderScaleJson();
+            resp["result"] = app.RenderScaleJson();
         });
 
     // シーンの内部描画解像度を WxH に固定する（性能測定用。1920x1080 で測りたいときなど）。0,0 で解除。
     // render_scale とは別軸（固定中は render_scale もパネル矩形も無視）。settings.json には保存しない。
-    McpDefine("set_view_size", "width:int,height:int", DX12E_MCP_HANDLER
+    app.McpDefine("set_view_size", "width:int,height:int", MCP_REG_HANDLER
         {
             if (!params.contains("width") || !params.contains("height"))
                 throw McpError(McpErr::InvalidParam, "need width and height",
@@ -347,69 +348,69 @@ void Application::RegisterMcpRenderMethods()
             if ((w == 0) != (h == 0) || (w != 0 && (w < 16 || h < 16)) || static_cast<long long>(w) * h > 8192LL * 4096LL)
                 throw McpError(McpErr::InvalidParam, "width/height は両方 0（解除）か、各辺 16〜8192・総画素 8192x4096 まで",
                     "例: width:1920,height:1080");
-            SetViewSize(static_cast<u32>(w), static_cast<u32>(h));
+            app.SetViewSize(static_cast<u32>(w), static_cast<u32>(h));
             resp["ok"] = true;
-            resp["result"] = RenderScaleJson();
+            resp["result"] = app.RenderScaleJson();
         });
 
-    McpDefine("get_depth_prepass", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_depth_prepass", "", MCP_REG_HANDLER
         {
             resp["ok"] = true;
-            resp["result"] = DepthPrepassJson();
+            resp["result"] = app.DepthPrepassJson();
         });
 
-    McpDefine("set_depth_prepass", "enabled:bool", DX12E_MCP_HANDLER
+    app.McpDefine("set_depth_prepass", "enabled:bool", MCP_REG_HANDLER
         {
             if (!params.contains("enabled"))
                 throw McpError(McpErr::InvalidParam, "need enabled (bool)",
                     "例: enabled:true（深度プリパスを常に走らせる）/ false（必要なときだけ）");
-            m_forceDepthPrepass = params.value("enabled", false);
-            PersistSet("render_depth_prepass", m_forceDepthPrepass ? 1.0 : 0.0);
+            app.m_forceDepthPrepass = params.value("enabled", false);
+            app.PersistSet("render_depth_prepass", app.m_forceDepthPrepass ? 1.0 : 0.0);
             resp["ok"] = true;
-            resp["result"] = DepthPrepassJson();
+            resp["result"] = app.DepthPrepassJson();
         });
     // ---- Hi-Z オクルージョンカリング ----
     // ★get と set を分けてある。まとめて "get_x|set_x" にすると申告した引数が両方の
     //   ツールに付いてしまい、MCP サーバ側のドリフトテストが「get に enabled が無い」と落ちる。
-    McpDefine("get_occlusion", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_occlusion", "", MCP_REG_HANDLER
         {
             resp["ok"] = true;
-            resp["result"] = OcclusionStateJson();
+            resp["result"] = app.OcclusionStateJson();
         });
 
-    McpDefine("set_occlusion", "enabled:bool", DX12E_MCP_HANDLER
+    app.McpDefine("set_occlusion", "enabled:bool", MCP_REG_HANDLER
         {
             if (!params.contains("enabled"))
                 throw McpError(McpErr::InvalidParam, "need enabled (bool)",
                     "例: enabled:true。★TAA/SSAO/SSR/DXR が全部無効なシーンでは逆に遅くなる（dx12_get_occlusion で確かめる）");
-            m_occlusionCulling = params.value("enabled", false);
-            PersistSet("render_occlusion_culling", m_occlusionCulling ? 1.0 : 0.0);
+            app.m_occlusionCulling = params.value("enabled", false);
+            app.PersistSet("render_occlusion_culling", app.m_occlusionCulling ? 1.0 : 0.0);
             resp["ok"] = true;
-            resp["result"] = OcclusionStateJson();
+            resp["result"] = app.OcclusionStateJson();
         });
 
-    McpDefine("get_taa", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_taa", "", MCP_REG_HANDLER
         {
-            const auto& t = m_scene->GetTaaSettings();
+            const auto& t = app.m_scene->GetTaaSettings();
             resp["ok"] = true;
             resp["result"] = {{"enabled", t.enabled}, {"sampleCount", t.sampleCount},
                               {"feedbackMin", t.feedbackMin}, {"feedbackMax", t.feedbackMax},
                               {"varianceGamma", t.varianceGamma}, {"jitterScale", t.jitterScale},
                               {"debugVelocity", t.debugVelocity},
                               // TAA が ON でも実際に走らない条件を明示する（誤診断を防ぐ）
-                              {"active", t.enabled && m_taaPass && !m_camera->IsOrthographic()
-                                         && !(m_editorCtx && m_editorCtx->view2D)},
+                              {"active", t.enabled && app.m_taaPass && !app.m_camera->IsOrthographic()
+                                         && !(app.m_editorCtx && app.m_editorCtx->view2D)},
                               // ★以前は t.enabled をそのまま返していた。実際に FXAA が抑止されるのは
             //   TAA の resolve が走ったときだけ（正射影 / 2D / 速度プリパス無しでは走らない）。
             //   「2D の絵がぼやける」を調べに来た相手へ逆のことを答えていた。
-            {"fxaaSuppressed", t.enabled && m_taaPass && !m_camera->IsOrthographic()
-                               && !(m_editorCtx && m_editorCtx->view2D)}};
+            {"fxaaSuppressed", t.enabled && app.m_taaPass && !app.m_camera->IsOrthographic()
+                               && !(app.m_editorCtx && app.m_editorCtx->view2D)}};
         });
 
-    McpDefine("set_taa", "debugVelocity:any,enabled:any,feedbackMax:any,feedbackMin:any,jitterScale:any,"
-              "sampleCount:any,varianceGamma:any", DX12E_MCP_HANDLER
+    app.McpDefine("set_taa", "debugVelocity:any,enabled:any,feedbackMax:any,feedbackMin:any,jitterScale:any,"
+              "sampleCount:any,varianceGamma:any", MCP_REG_HANDLER
         {
-            auto& t = m_scene->GetTaaSettings();
+            auto& t = app.m_scene->GetTaaSettings();
             t.enabled       = params.value("enabled",       t.enabled);
             t.sampleCount   = params.value("sampleCount",   t.sampleCount);
             t.feedbackMin   = params.value("feedbackMin",   t.feedbackMin);
@@ -424,15 +425,15 @@ void Application::RegisterMcpRenderMethods()
     // ---- 時間方向アップスケーラ（off / taa / dlss）----
     // 実体は TaaSettings（enabled + upscaler + dlssQuality。シーンに保存）。get は「頼んだもの」と「実際に動いているもの」を
     // 分けて返す（DLSS が使えない環境では effective が taa に落ち、reason に理由が出る）。
-    McpDefine("get_upscaler", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_upscaler", "", MCP_REG_HANDLER
         {
             resp["ok"] = true;
-            resp["result"] = UpscalerJson();
+            resp["result"] = app.UpscalerJson();
         });
 
-    McpDefine("set_upscaler", "debugJitterSign:any,mode:string,quality:string", DX12E_MCP_HANDLER
+    app.McpDefine("set_upscaler", "debugJitterSign:any,mode:string,quality:string", MCP_REG_HANDLER
         {
-            auto& t = m_scene->GetTaaSettings();
+            auto& t = app.m_scene->GetTaaSettings();
             if (params.contains("mode"))
             {
                 const std::string m = params.value("mode", std::string());
@@ -451,19 +452,19 @@ void Application::RegisterMcpRenderMethods()
                                    "例: quality:'performance'（内部 50%）");
                 t.dlssQuality = static_cast<int>(dq);
             }
-            if (params.contains("debugJitterSign") && m_upscaler)
-                m_upscaler->SetDebugJitterSign(static_cast<float>(McpFloatParam(params, "debugJitterSign", 1.0f, -1.0f, 1.0f)));
+            if (params.contains("debugJitterSign") && app.m_upscaler)
+                app.m_upscaler->SetDebugJitterSign(static_cast<float>(McpFloatParam(params, "debugJitterSign", 1.0f, -1.0f, 1.0f)));
             // 内部解像度が変わる（DLSS の品質 / 空間スケールとの切替）。次フレームの先頭で即反映し、履歴は捨てる。
-            m_renderResFlush     = true;
-            InvalidateTemporalHistory(/*includeDdgi*/ false);
+            app.m_renderResFlush     = true;
+            app.InvalidateTemporalHistory(/*includeDdgi*/ false);
             resp["ok"] = true;
-            resp["result"] = UpscalerJson();
+            resp["result"] = app.UpscalerJson();
             resp["result"]["note"] = "反映は次のフレームから（renderResolution / effective は 1〜2 フレーム後に dx12_get_upscaler で確かめる）";
         });
 
-    McpDefine("get_volumetric_fog", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_volumetric_fog", "", MCP_REG_HANDLER
         {
-            const auto& f = m_scene->GetVolumetricFogSettings();
+            const auto& f = app.m_scene->GetVolumetricFogSettings();
             resp["ok"] = true;
             resp["result"] = {
                 {"enabled", f.enabled}, {"density", f.density},
@@ -480,29 +481,29 @@ void Application::RegisterMcpRenderMethods()
                 {"cloudShadow", f.cloudShadow}, {"varianceClip", f.varianceClip}, {"stbnJitter", f.stbnJitter},
                 {"godRaysAuto", f.godRaysAuto}, {"composeOrderV2", f.composeOrderV2}, {"dropletDiameterUm", f.dropletDiameterUm},
                 // ON でも実際に走らない条件を明示する（誤診断を防ぐ）
-                {"active", f.enabled && f.density > 0.0f && m_volumetricFogPass
-                           && !m_camera->IsOrthographic()
-                           && !(m_editorCtx && m_editorCtx->view2D)},
+                {"active", f.enabled && f.density > 0.0f && app.m_volumetricFogPass
+                           && !app.m_camera->IsOrthographic()
+                           && !(app.m_editorCtx && app.m_editorCtx->view2D)},
                 // 今動いている版と V2 の診断（3D テクスチャの VRAM / 読み書きの回数 = froxel 全体 1 回を 1 として数える）
-                {"v2", m_volumetricFogPass ? nlohmann::json{
-                    {"running", m_volumetricFogPass->V2Active()},
-                    {"slices", m_volumetricFogPass->GetV2Stats().slices},
-                    {"volumeBytes", m_volumetricFogPass->V2VolumeBytes()},
-                    {"texReadsPerFrame", m_volumetricFogPass->GetV2Stats().texReads},
-                    {"texWritesPerFrame", m_volumetricFogPass->GetV2Stats().texWrites},
-                    {"stbn", m_volumetricFogPass->GetV2Stats().stbn},
-                    {"varianceClip", m_volumetricFogPass->GetV2Stats().varianceClip},
-                    {"burstFramesLeft", m_volumetricFogPass->GetV2Stats().burstLeft},
-                    {"historyReset", m_volumetricFogPass->GetV2Stats().historyReset}} : nlohmann::json(nullptr)}};
+                {"v2", app.m_volumetricFogPass ? nlohmann::json{
+                    {"running", app.m_volumetricFogPass->V2Active()},
+                    {"slices", app.m_volumetricFogPass->GetV2Stats().slices},
+                    {"volumeBytes", app.m_volumetricFogPass->V2VolumeBytes()},
+                    {"texReadsPerFrame", app.m_volumetricFogPass->GetV2Stats().texReads},
+                    {"texWritesPerFrame", app.m_volumetricFogPass->GetV2Stats().texWrites},
+                    {"stbn", app.m_volumetricFogPass->GetV2Stats().stbn},
+                    {"varianceClip", app.m_volumetricFogPass->GetV2Stats().varianceClip},
+                    {"burstFramesLeft", app.m_volumetricFogPass->GetV2Stats().burstLeft},
+                    {"historyReset", app.m_volumetricFogPass->GetV2Stats().historyReset}} : nlohmann::json(nullptr)}};
         });
 
-    McpDefine("set_volumetric_fog", "albedo:any,ambient:any,anisotropy:any,debugMode:any,density:any,depthDistribution:any,"
+    app.McpDefine("set_volumetric_fog", "albedo:any,ambient:any,anisotropy:any,debugMode:any,density:any,depthDistribution:any,"
               "distance:any,enabled:any,extendBeyondRange:any,heightFalloff:any,heightRef:any,"
               "lightScattering:any,sunIntensity:any,temporal:any,temporalBlend:any,"
               "version:any,sliceCount:any,ambientMode:any,cloudShadow:any,varianceClip:any,stbnJitter:any,godRaysAuto:any,"
-              "composeOrderV2:any,dropletDiameterUm:any", DX12E_MCP_HANDLER
+              "composeOrderV2:any,dropletDiameterUm:any", MCP_REG_HANDLER
         {
-            auto& f = m_scene->GetVolumetricFogSettings();
+            auto& f = app.m_scene->GetVolumetricFogSettings();
             auto vec3 = [&](const char* key, DirectX::XMFLOAT3& dst)
             {
                 if (params.contains(key) && params[key].is_array() && params[key].size() >= 3)
@@ -542,13 +543,13 @@ void Application::RegisterMcpRenderMethods()
             resp["result"] = {{"applied", true}};
         });
 
-    McpDefine("get_shadow_pcss|set_shadow_pcss", "blockerSearchTexels:number,enabled:any,lightTanAngle:number,maxPenumbraTexels:number,"
+    app.McpDefine("get_shadow_pcss|set_shadow_pcss", "blockerSearchTexels:number,enabled:any,lightTanAngle:number,maxPenumbraTexels:number,"
               "temporalDither:any,epicDynamicCsm:any,pancaking:any,gatherPcss:any,cascadeDitherBlend:any,"
-              "receiverNormalOffsetBase:number,receiverNormalOffsetSlope:number,casterBiasScaleV2:number,gatherFilterTaps:any", DX12E_MCP_HANDLER
+              "receiverNormalOffsetBase:number,receiverNormalOffsetSlope:number,casterBiasScaleV2:number,gatherFilterTaps:any", MCP_REG_HANDLER
         {
             // get/set を 1 本のハンドラで捌く（"a|b" 登録）。束ねる義務はもう無い（C1061 は根治済み）が、
             // 返り値が同一なのでこの形の方が読みやすい。
-            auto& p = m_scene->GetShadowPcssSettings();
+            auto& p = app.m_scene->GetShadowPcssSettings();
             if (method == "set_shadow_pcss")
             {
                 // 検証で弾かれても設定を半端に書き換えないよう、コピーへ書いて最後に 1 回で反映する（W1-FU-E-27 の再検査）。
@@ -575,7 +576,7 @@ void Application::RegisterMcpRenderMethods()
                     np.casterBiasScaleV2 = McpFloatParam(params, "casterBiasScaleV2", np.casterBiasScaleV2, 0.05f, 1.0f);
                 if (params.contains("gatherFilterTaps"))
                     np.gatherFilterTaps = static_cast<u32>(McpIntParam(params, "gatherFilterTaps", static_cast<i32>(np.gatherFilterTaps), 8, 32));
-                McpUndo().TrackSceneValue(p);   // W1-FU-E-27: Undo 1 回分（検証を通ったあとだけ）
+                app.McpUndo().TrackSceneValue(p);   // W1-FU-E-27: Undo 1 回分（検証を通ったあとだけ）
                 p = np;
             }
             resp["ok"] = true;
@@ -585,7 +586,7 @@ void Application::RegisterMcpRenderMethods()
                               {"blockerSearchTexels", p.blockerSearchTexels},
                               {"temporalDither", p.temporalDither},
                               {"epicDynamicCsm", p.epicDynamicCsm},
-                              {"epicCsmApplied", m_backendExt && m_backendExt->epicCsm.active},   // D16 x3 の影マップへ切り替え済みか（PSO を作れないと false のまま）
+                              {"epicCsmApplied", app.m_backendExt && app.m_backendExt->epicCsm.active},   // D16 x3 の影マップへ切り替え済みか（PSO を作れないと false のまま）
                               {"pancaking", p.pancaking},
                               {"gatherPcss", p.gatherPcss},
                               {"cascadeDitherBlend", p.cascadeDitherBlend},
@@ -594,10 +595,10 @@ void Application::RegisterMcpRenderMethods()
                               {"casterBiasScaleV2", p.casterBiasScaleV2},
                               {"gatherFilterTaps", p.gatherFilterTaps},
                               // ON でも実際に走らない条件を明示する（誤診断を防ぐ）
-                              {"active", p.enabled && m_scene->GetShadowsEnabled()
-                                         && !m_camera->IsOrthographic()},
+                              {"active", p.enabled && app.m_scene->GetShadowsEnabled()
+                                         && !app.m_camera->IsOrthographic()},
                               {"temporalDitherActive", p.enabled && p.temporalDither
-                                         && m_scene->GetTaaSettings().enabled},
+                                         && app.m_scene->GetTaaSettings().enabled},
                               {"applied", method == "set_shadow_pcss"},
                               {"note", "OFF にすると従来の 3x3 PCF に戻る（絵はビット一致）。"
                                        "時間ディザは TAA 有効時のみ効く"}};
@@ -605,9 +606,9 @@ void Application::RegisterMcpRenderMethods()
 
     // W2-RQ-C21（MOD-SH-10）: CSM の静的キャッシュの欄の読み書き（値の解析だけ。ShadowPcssSettings に保存。中身（統計・動作）は C5 が入れる）。
     //   get_shadow_stats は無いので、ここは get_shadow_pcss の隣に置く。C5 はこのハンドラの結果へ stats を足す。
-    McpDefine("get_shadow_csm|set_shadow_csm", "staticCacheMode:any,staticCacheRes:any,receiverPlaneBias:any,staticCacheDebugFreeze:any", DX12E_MCP_HANDLER
+    app.McpDefine("get_shadow_csm|set_shadow_csm", "staticCacheMode:any,staticCacheRes:any,receiverPlaneBias:any,staticCacheDebugFreeze:any", MCP_REG_HANDLER
         {
-            auto& p = m_scene->GetShadowPcssSettings();
+            auto& p = app.m_scene->GetShadowPcssSettings();
             if (method == "set_shadow_csm")
             {
                 ShadowPcssSettings np = p;   // 検証で弾かれても半端に書き換えない
@@ -617,7 +618,7 @@ void Application::RegisterMcpRenderMethods()
                     np.staticCacheRes = static_cast<u16>(McpIntParam(params, "staticCacheRes", np.staticCacheRes, 256, 4096));
                 np.receiverPlaneBias      = params.value("receiverPlaneBias", np.receiverPlaneBias);
                 np.staticCacheDebugFreeze = params.value("staticCacheDebugFreeze", np.staticCacheDebugFreeze);
-                McpUndo().TrackSceneValue(p);
+                app.McpUndo().TrackSceneValue(p);
                 p = np;
             }
             resp["ok"] = true;
@@ -626,17 +627,17 @@ void Application::RegisterMcpRenderMethods()
                               {"receiverPlaneBias", p.receiverPlaneBias},
                               {"staticCacheDebugFreeze", p.staticCacheDebugFreeze},
                               {"applied", method == "set_shadow_csm"},
-                              {"stats", AppAccess::CsmStaticCacheStats(*this)}};   // W2-C5: モード切替は次のフレームの先頭で反映
+                              {"stats", AppAccess::CsmStaticCacheStats(app)}};   // W2-C5: モード切替は次のフレームの先頭で反映
         });
 
     // W2-C5（MOD-SH-10）: 静的層の統計（更新の回数・帯の画素数・無効化の理由・各カスケードの窓）。
-    McpDefine("get_shadow_stats", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_shadow_stats", "", MCP_REG_HANDLER
         {
             resp["ok"] = true;
-            resp["result"] = AppAccess::CsmStaticCacheStats(*this);
+            resp["result"] = AppAccess::CsmStaticCacheStats(app);
         });
 
-    McpDefine("get_dxr|set_dxr", "aoCombineWithSsao:any,aoDenoise:any,aoDenoiseRadius:number,"
+    app.McpDefine("get_dxr|set_dxr", "aoCombineWithSsao:any,aoDenoise:any,aoDenoiseRadius:number,"
               "ddgiEnabled:any,ddgiSpacing:number,ddgiRayLength:number,ddgiHysteresis:number,"
               "ddgiIntensity:number,ddgiProbeCountX:any,ddgiProbeCountY:any,ddgiProbeCountZ:any,"
               "ddgiOriginX:number,ddgiOriginY:number,ddgiOriginZ:number,ddgiNormalBias:number,"
@@ -645,15 +646,15 @@ void Application::RegisterMcpRenderMethods()
               "aoRayCount:any,forceBuildTlas:any,maxInstances:any,shadowEnabled:any,"
               "shadowIntensity:number,shadowMaxDistance:number,shadowNormalBias:number,"
               "shadowSunAngle:number,shadowDenoise:any,shadowDenoiseV2:any,reflectionsEnabled:any,reflectionMaxRoughness:number,"
-              "reflectionMaxDistance:number,reflectionHalfRes:any,reflectionIntensity:number", DX12E_MCP_HANDLER
+              "reflectionMaxDistance:number,reflectionHalfRes:any,reflectionIntensity:number", MCP_REG_HANDLER
         {
             // get/set を 1 本のハンドラで捌く（"a|b" 登録）。
             //   RT サン影は既存のコンタクトシャドウ枠(t11)、RT-AO は既存の SSAO 枠(t8) へ書く。
             //   ルートシグネチャは 1 DWORD も増えない。
-            auto& r = m_scene->GetRtSettings();
+            auto& r = app.m_scene->GetRtSettings();
             if (method == "set_dxr")
             {
-                if (!m_dxrEnabled)
+                if (!app.m_dxrEnabled)
                     throw McpError(McpErr::InvalidParam,
                         "this GPU does not support inline raytracing",
                         "DXR Tier 1.1 かつ Shader Model 6.5 が必要（RTX 20 系 / RX 6000 系以降）。"
@@ -661,7 +662,7 @@ void Application::RegisterMcpRenderMethods()
                 // DDGI の 1 カスケードのプローブ数（X*Y*Z）は DdgiVolume::kMaxProbes まで。超えると DDGI のリソースが確保できず
                 // 黙って壊れた絵になる（22→32 で実際に起きた）ので、何も書き換える前に断る。
                 {
-                    const DdgiSettings& cur = m_scene->GetDdgiSettings();
+                    const DdgiSettings& cur = app.m_scene->GetDdgiSettings();
                     const int nx = std::clamp(params.value("ddgiProbeCountX", cur.probeCountX), 1, 32);
                     const int ny = std::clamp(params.value("ddgiProbeCountY", cur.probeCountY), 1, 32);
                     const int nz = std::clamp(params.value("ddgiProbeCountZ", cur.probeCountZ), 1, 32);
@@ -719,7 +720,7 @@ void Application::RegisterMcpRenderMethods()
                     r.reflectionIntensity = McpFloatParam(params, "reflectionIntensity", r.reflectionIntensity, 0.0f, 1.0f);
 
                 // DDGI（計画09 Step 6）。RT 設定と同じハンドラで捌く（TLAS が前提なので）。
-                DdgiSettings& g = m_scene->GetDdgiSettings();
+                DdgiSettings& g = app.m_scene->GetDdgiSettings();
                 const DdgiSettings before = g;
                 g.enabled     = params.value("ddgiEnabled", g.enabled);
                 g.spacing     = std::clamp(params.value("ddgiSpacing", g.spacing), 0.1f, 100.0f);
@@ -749,17 +750,17 @@ void Application::RegisterMcpRenderMethods()
                     || g.rayLength != before.rayLength
                     || g.followCamera != before.followCamera || g.spacing1 != before.spacing1
                     || g.cascadeCount != before.cascadeCount;
-                if (m_ddgi && ((!before.enabled && g.enabled) || gridMoved))
-                    m_ddgi->InvalidateHistory();
+                if (app.m_ddgi && ((!before.enabled && g.enabled) || gridMoved))
+                    app.m_ddgi->InvalidateHistory();
             }
-            const DdgiSettings& dg = m_scene->GetDdgiSettings();
-            const auto* gd = m_graphicsDevice.get();
+            const DdgiSettings& dg = app.m_scene->GetDdgiSettings();
+            const auto* gd = app.m_graphicsDevice.get();
             const int tier = gd ? static_cast<int>(gd->GetRaytracingTier()) : 0;
             const int sm   = gd ? static_cast<int>(gd->GetHighestShaderModel()) : 0;
             json stats = json::object();
-            if (m_rtScene)
+            if (app.m_rtScene)
             {
-                const auto& s = m_rtScene->GetStats();
+                const auto& s = app.m_rtScene->GetStats();
                 stats = {{"instances", s.instances}, {"blasCount", s.blasCount},
                          {"blasBytes", s.blasBytes}, {"blasTriangles", s.blasTriangles},
                          {"tlasBytes", s.tlasBytes}, {"scratchBytes", s.scratchBytes},
@@ -788,41 +789,41 @@ void Application::RegisterMcpRenderMethods()
                          {"geoInfoWithTexture", s.geoInfoWithTexture},
                          {"geoInfoWithTint", s.geoInfoWithTint},
                          {"geoInfoWithEmissive", s.geoInfoWithEmissive},
-                         {"bindlessSupported", m_graphicsDevice
-                              && m_graphicsDevice->SupportsDynamicResources()},
-                         {"bindlessReady", m_rtScreenPass && m_rtScreenPass->SupportsBindlessHit()},
+                         {"bindlessSupported", app.m_graphicsDevice
+                              && app.m_graphicsDevice->SupportsDynamicResources()},
+                         {"bindlessReady", app.m_rtScreenPass && app.m_rtScreenPass->SupportsBindlessHit()},
                          // DDGI（計画09 Step 6）
-                         {"ddgiReady", m_ddgi && m_ddgi->IsReady()},
-                         {"ddgiEnabled", m_scene && m_scene->GetDdgiSettings().enabled},
+                         {"ddgiReady", app.m_ddgi && app.m_ddgi->IsReady()},
+                         {"ddgiEnabled", app.m_scene && app.m_scene->GetDdgiSettings().enabled},
                          // ★ON でも絵に効いていない条件を名指しする（段階1）。
                          //   false なら TLAS 未構築 / intensity 0 / アトラス未確保のどれか。
-                         {"ddgiActive", m_ddgiActiveThisFrame},
-                         {"ddgiProbes", m_ddgi ? m_ddgi->GetStats().probes : 0u},
-                         {"ddgiRaysCast", m_ddgi ? m_ddgi->GetStats().raysCast : 0u},
-                         {"ddgiBytes", m_ddgi ? m_ddgi->GetStats().bytes : 0ull},
+                         {"ddgiActive", app.m_ddgiActiveThisFrame},
+                         {"ddgiProbes", app.m_ddgi ? app.m_ddgi->GetStats().probes : 0u},
+                         {"ddgiRaysCast", app.m_ddgi ? app.m_ddgi->GetStats().raysCast : 0u},
+                         {"ddgiBytes", app.m_ddgi ? app.m_ddgi->GetStats().bytes : 0ull},
                          // GI S4: カスケード / 更新の間引き / ライトグリッド
-                         {"ddgiCascades", m_ddgi ? m_ddgi->GetStats().cascades : 1u},
-                         {"ddgiUpdatedProbes", m_ddgi ? m_ddgi->GetStats().updatedProbes : 0u},
-                         {"ddgiResetProbes", m_ddgi ? m_ddgi->GetStats().resetProbes : 0u},
-                         {"ddgiBudgetProbes", m_ddgi ? m_ddgi->GetStats().budgetProbes : 0u},
-                         {"ddgiCostUsPerProbe", m_ddgi ? m_ddgi->GetStats().costUsPerProbe : 0.0f},
-                         {"ddgiLightGridCells", m_ddgi ? m_ddgi->GetStats().lightGridCells : 0u},
-                         {"ddgiHysteresisNear", m_ddgi ? m_ddgi->GetStats().hysteresis0 : 0.0f},
-                         {"ddgiHysteresisFar", m_ddgi ? m_ddgi->GetStats().hysteresis1 : 0.0f},
+                         {"ddgiCascades", app.m_ddgi ? app.m_ddgi->GetStats().cascades : 1u},
+                         {"ddgiUpdatedProbes", app.m_ddgi ? app.m_ddgi->GetStats().updatedProbes : 0u},
+                         {"ddgiResetProbes", app.m_ddgi ? app.m_ddgi->GetStats().resetProbes : 0u},
+                         {"ddgiBudgetProbes", app.m_ddgi ? app.m_ddgi->GetStats().budgetProbes : 0u},
+                         {"ddgiCostUsPerProbe", app.m_ddgi ? app.m_ddgi->GetStats().costUsPerProbe : 0.0f},
+                         {"ddgiLightGridCells", app.m_ddgi ? app.m_ddgi->GetStats().lightGridCells : 0u},
+                         {"ddgiHysteresisNear", app.m_ddgi ? app.m_ddgi->GetStats().hysteresis0 : 0.0f},
+                         {"ddgiHysteresisFar", app.m_ddgi ? app.m_ddgi->GetStats().hysteresis1 : 0.0f},
                          {"bytesPerTriangle", s.blasTriangles
                               ? static_cast<double>(s.blasBytes) / static_cast<double>(s.blasTriangles) : 0.0}};
-                if (m_ddgi)
+                if (app.m_ddgi)
                 {
                     // 窓の置き場所（カメラ追従）。地面レイのヒット点 [x,y,z,ヒット 1/0] と、窓の中心のカメラからのずらし(m)。
-                    const auto& ds = m_ddgi->GetStats();
+                    const auto& ds = app.m_ddgi->GetStats();
                     stats["ddgiGroundDown"] = {ds.groundDown.x, ds.groundDown.y, ds.groundDown.z, ds.groundDown.w};
                     stats["ddgiGroundView"] = {ds.groundView.x, ds.groundView.y, ds.groundView.z, ds.groundView.w};
                     stats["ddgiAnchorOffsetNear"] = {ds.anchorOffset0.x, ds.anchorOffset0.y, ds.anchorOffset0.z};
                     stats["ddgiAnchorOffsetFar"]  = {ds.anchorOffset1.x, ds.anchorOffset1.y, ds.anchorOffset1.z};
                 }
-                if (m_skinningCompute)
+                if (app.m_skinningCompute)
                 {
-                    const auto& sc = m_skinningCompute->GetStats();
+                    const auto& sc = app.m_skinningCompute->GetStats();
                     stats["skinDispatched"] = sc.meshes;
                     stats["skinSkipped"]    = sc.skipped;   // ポーズ不変で省いた数
                     stats["skinVertices"]   = sc.vertices;
@@ -830,7 +831,7 @@ void Application::RegisterMcpRenderMethods()
                 }
             }
             resp["ok"] = true;
-            resp["result"] = {{"supported", m_dxrEnabled},
+            resp["result"] = {{"supported", app.m_dxrEnabled},
                               {"raytracingTier", tier == 0 ? std::string("none")
                                    : std::to_string(tier / 10) + "." + std::to_string(tier % 10)},
                               {"highestShaderModel", std::to_string(sm >> 4) + "." + std::to_string(sm & 0xF)},
@@ -875,8 +876,8 @@ void Application::RegisterMcpRenderMethods()
                               {"ddgiOriginY", dg.originY},
                               {"ddgiOriginZ", dg.originZ},
                               // ON でも実際に走らない条件を明示する（誤診断を防ぐ）
-                              {"shadowActive", m_rtShadowActiveThisFrame},
-                              {"tlasReady", m_rtScene && m_rtScene->IsReady()},
+                              {"shadowActive", app.m_rtShadowActiveThisFrame},
+                              {"tlasReady", app.m_rtScene && app.m_rtScene->IsReady()},
                               {"stats", stats},
                               {"applied", method == "set_dxr"},
                               {"note", "RT 影は t11(コンタクトシャドウ枠)、RT-AO は t8(SSAO枠)へ書く。"

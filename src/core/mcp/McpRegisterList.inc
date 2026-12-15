@@ -2,24 +2,22 @@
 //   新しいグループの足し方: ここへ 1 行 `MCP_REGISTER(Name)` + `core/mcp/ApplicationMcpName.cpp`
 //   （`void McpRegistrar::RegisterName(Application& app, McpContext& ctx)` を定義）+ core/CMakeLists.txt。Application.h は触らない。
 //   ★並び順 = 登録順。同じ method 名の重複は Logger::Error になるので順序を入れ替えない。
-//   移行中だけ `MCP_REGISTER_MEMBER(Name)` がある: まだ Application のメンバ `RegisterMcpNameMethods()` のグループ。
-//   全部移したらこのマクロごと消す。
-//   展開する側が MCP_REGISTER / MCP_REGISTER_MEMBER を #define してから #include する（#undef は展開側が行う）。
+//   展開する側が MCP_REGISTER を #define してから #include する（#undef は展開側が行う）。
 //   各レーンは自分のブロックの中にだけ足す。
 // ==== r4 begin ====
-MCP_REGISTER_MEMBER(Entity)
-MCP_REGISTER_MEMBER(Editor)
-MCP_REGISTER_MEMBER(Render)
-MCP_REGISTER_MEMBER(Tooling)
-MCP_REGISTER_MEMBER(Asset)
+MCP_REGISTER(Entity)
+MCP_REGISTER(Editor)
+MCP_REGISTER(Render)
+MCP_REGISTER(Tooling)
+MCP_REGISTER(Asset)
 MCP_REGISTER(Terrain)
 MCP_REGISTER(Lighting)
 MCP_REGISTER(Nav)
-MCP_REGISTER_MEMBER(Git)
-MCP_REGISTER_MEMBER(GitOps)             // Git / GitHub の追加（M-1: ステージ・履歴・差分・退避・保存点・LFS・gh_*）
+MCP_REGISTER(Git)
+MCP_REGISTER(GitOps)             // Git / GitHub の追加（M-1: ステージ・履歴・差分・退避・保存点・LFS・gh_*）
 MCP_REGISTER(Validate)
-MCP_REGISTER_MEMBER(Perceive)
-MCP_REGISTER_MEMBER(Undo)
+MCP_REGISTER(Perceive)
+MCP_REGISTER(Undo)
 MCP_REGISTER(Audio)
 MCP_REGISTER(Ai)
 MCP_REGISTER(PathTracer)
@@ -28,15 +26,15 @@ MCP_REGISTER(Water)              // 水面 W1: water_apply_preset
 MCP_REGISTER(Foliage)            // 植生 F1
 MCP_REGISTER(InstanceGroup)      // instance_group
 MCP_REGISTER(SceneBackup)               // scene_backups（list / restore / settings）
-MCP_REGISTER_MEMBER(ImGui)              // 仮想入力モード
+MCP_REGISTER(ImGui)              // 仮想入力モード
 MCP_REGISTER(Sequence)                  // シーケンサー(.dxseq)
 MCP_REGISTER(MatGraph)           // マテリアルグラフ(G2b)
 MCP_REGISTER(Hardware)           // 物理ハードウェア
-MCP_REGISTER_MEMBER(EditorUi)           // M7: editor_command_list / run / editor_state ほか
-MCP_REGISTER_MEMBER(LaneA)              // W05-01b: レーンごとの登録口
-MCP_REGISTER_MEMBER(LaneB)
-MCP_REGISTER_MEMBER(LaneC)
-MCP_REGISTER_MEMBER(LaneD)
+MCP_REGISTER(EditorUi)           // M7: editor_command_list / run / editor_state ほか
+MCP_REGISTER(LaneA)              // W05-01b: レーンごとの登録口
+MCP_REGISTER(LaneB)
+MCP_REGISTER(LaneC)
+MCP_REGISTER(LaneD)
 MCP_REGISTER(Playlog)                   // [dbg-recorder] playlog_current / bookmark / list / set_status
 MCP_REGISTER(Manifest)           // describe_mcp_manifest（meta を直接渡す最初の method）
 // ==== r4 end ====

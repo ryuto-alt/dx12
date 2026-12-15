@@ -163,7 +163,15 @@ int main()
         }
         ss << ifs.rdbuf() << "\n";
     }
-    const std::string src = ss.str();
+    std::string src = ss.str();
+    // R4 段 7: 登録関数は McpRegistrar へ移った（`app.McpDefine(` / `MCP_REG_HANDLER`）。移行前の表記へ揃えてから走査する。
+    auto replaceAll = [&src](const std::string& from, const std::string& to)
+    {
+        for (size_t pos = 0; (pos = src.find(from, pos)) != std::string::npos; pos += to.size())
+            src.replace(pos, from.size(), to);
+    };
+    replaceAll("\n    app.McpDefine(\"", "\n    McpDefine(\"");
+    replaceAll("MCP_REG_HANDLER", "DX12E_MCP_HANDLER");
 
     std::printf("MCP ディスパッチ表: 申告キー表 ⊇ ハンドラ本文が読むキー\n");
 

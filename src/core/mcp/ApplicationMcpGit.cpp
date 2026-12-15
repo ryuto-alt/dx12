@@ -16,6 +16,7 @@
 //   ・追加の method は ApplicationMcpGitOps.cpp。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/sub/GitState.h"
 #include "core/sub/ProjectState.h"
 #include "core/sub/McpJobState.h"
@@ -357,17 +358,17 @@ void Application::ServiceMcpGitJob()
 }
 
 // ---- Git / GitHub ----
-void Application::RegisterMcpGitMethods()
+void McpRegistrar::RegisterGit(Application& app, McpContext& ctx)
 {
     using json = nlohmann::json;
     using namespace mcpdata;
 
-    McpDefine("git_status", "", DX12E_MCP_HANDLER
+    app.McpDefine("git_status", "", MCP_REG_HANDLER
         {
             // 今のブランチ / リモート / 変更ファイル / マージ中かどうかを 1 回で返す。
             // ★何かする前にこれを読めば、「未コミットの変更があるのに merge を撃つ」
             //   のような失敗する操作を事前に避けられる。
-            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+            const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
 
             // Git 窓が開いていて GitStatusService が最新を保っているときは、そのスナップショットをそのまま返す
             // （git を起動しない＝Git 窓の表示と食い違わない）。無いとき・窓が閉じて古くなりうるときは 1 回だけ取る。
@@ -377,10 +378,10 @@ void Application::RegisterMcpGitMethods()
             LfsInfo                     lfs;
             std::string                 remoteUrl;
             bool                        fromService = false;
-            if (Sub<GitState>().gitWinSeen)
+            if (app.Sub<GitState>().gitWinSeen)
             {
                 GitSnapshot svcSnap;
-                if (Sub<GitState>().gitSvc.PeekSnapshot(svcSnap) && svcSnap.isRepo && svcSnap.full && svcSnap.statusError.empty())
+                if (app.Sub<GitState>().gitSvc.PeekSnapshot(svcSnap) && svcSnap.isRepo && svcSnap.full && svcSnap.statusError.empty())
                 {
                     snapData = svcSnap.status; rs = svcSnap.repoState; lfs = svcSnap.lfs; remoteUrl = svcSnap.remoteUrl;
                     fromService = true;
@@ -439,14 +440,14 @@ void Application::RegisterMcpGitMethods()
                 // 退避（stash）と保存点（checkpoint）の件数。中身は git_stash_list / git_checkpoint_list
                 {"stashCount",      gitops::StashList(root).size()},
                 {"checkpointCount", gitcheckpoint::List(root, "", 0).size()},
-                {"opRunning",       Sub<GitState>().gitOpRunning || Sub<McpJobState>().gitJob.active},
+                {"opRunning",       app.Sub<GitState>().gitOpRunning || app.Sub<McpJobState>().gitJob.active},
             };
         });
 
-    McpDefine("git_branches", "", DX12E_MCP_HANDLER
+    app.McpDefine("git_branches", "", MCP_REG_HANDLER
         {
             // ローカルブランチ一覧と、今いるブランチ。
-            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+            const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
             const std::string cur  = GitIntegration::CurrentBranch(root);
 
             // local=true: ローカルにある / remoteOnly=true: リモート（origin）にしか無い（merge には origin/名前 が使われる）
@@ -459,16 +460,16 @@ void Application::RegisterMcpGitMethods()
             resp["result"] = {{"current", cur}, {"branches", list}};
         });
 
-    McpDefine("git_checkout", "background:bool,create:bool,dryRun:bool,name:string", DX12E_MCP_HANDLER
+    app.McpDefine("git_checkout", "background:bool,create:bool,dryRun:bool,name:string", MCP_REG_HANDLER
         {
             // ブランチを切り替える。create=true なら新規作成して切り替える。
             // ★エディタで開いているシーンのファイルが切り替えで消える/変わることがある。完了時に sceneReloaded / changedFiles で分かる。
-            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+            const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
             const std::string name = params.value("name", std::string());
             RequireBranchName(name);
             const bool create = params.value("create", false);
             const bool dry    = params.value("dryRun", false);
-            const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), Sub<ProjectState>().projectInfo.rootDir);
+            const std::string sceneRel = SceneRelOf(app.m_editorCtx ? app.m_editorCtx->currentScenePath : std::string(), app.Sub<ProjectState>().projectInfo.rootDir);
 
             McpGitJobSpec s;
             s.method     = method;
@@ -489,15 +490,15 @@ void Application::RegisterMcpGitMethods()
                 d["created"] = create;
                 return r;
             };
-            McpGitStart(s, params, resp, deferred, isDeferred);
+            app.McpGitStart(s, params, resp, deferred, isDeferred);
         });
 
-    McpDefine("git_merge", "background:bool,dryRun:bool,name:string,noFastForward:bool", DX12E_MCP_HANDLER
+    app.McpDefine("git_merge", "background:bool,dryRun:bool,name:string,noFastForward:bool", MCP_REG_HANDLER
         {
             // name を「今いるブランチ」へ取り込む（エディタの Git 窓のマージと同じ）。
             // ★コンフリクトしたら succeeded=false・mergeInProgress=true・conflicts[] で返る（エラーにはしない）。
             //   その状態のまま作業ツリーは止まっているので、直す → git_commit で完了、または git_merge_abort で取り消す。
-            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+            const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
             const std::string name = params.value("name", std::string());
             const std::string cur  = GitIntegration::CurrentBranch(root);
             if (name.empty())
@@ -506,7 +507,7 @@ void Application::RegisterMcpGitMethods()
                 throw McpError(McpErr::InvalidParam, "cannot merge a branch into itself: " + name, "git_branches で取り込み元の候補を確認すること");
             const bool noff = params.value("noFastForward", true);
             const bool dry  = params.value("dryRun", false);
-            const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), Sub<ProjectState>().projectInfo.rootDir);
+            const std::string sceneRel = SceneRelOf(app.m_editorCtx ? app.m_editorCtx->currentScenePath : std::string(), app.Sub<ProjectState>().projectInfo.rootDir);
 
             McpGitJobSpec s;
             s.method     = method;
@@ -543,14 +544,14 @@ void Application::RegisterMcpGitMethods()
                                             {{"tool", "git_merge_abort"}, {"args", json::object()}, {"why", "解決をやめて始める前へ戻す"}}});
                 return r;
             };
-            McpGitStart(s, params, resp, deferred, isDeferred);
+            app.McpGitStart(s, params, resp, deferred, isDeferred);
         });
 
-    McpDefine("git_merge_abort", "", DX12E_MCP_HANDLER
+    app.McpDefine("git_merge_abort", "", MCP_REG_HANDLER
         {
             // 進行中のマージを取り消して、始める前の作業ツリーへ戻す。
-            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
-            McpGitStart(McpGitJobSpec{method, "MCP: マージを中止", true, false,
+            const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
+            app.McpGitStart(McpGitJobSpec{method, "MCP: マージを中止", true, false,
                 [root](json& d, const GitRunOptions& opt) -> GitResult
                 {
                     if (!GitIntegration::IsMergeInProgress(root))
@@ -561,18 +562,18 @@ void Application::RegisterMcpGitMethods()
                 }, nullptr}, params, resp, deferred, isDeferred);
         });
 
-    McpDefine("git_commit", "background:bool,dryRun:bool,message:string,stagedOnly:bool", DX12E_MCP_HANDLER
+    app.McpDefine("git_commit", "background:bool,dryRun:bool,message:string,stagedOnly:bool", MCP_REG_HANDLER
         {
             // 変更をコミットする。既定は全部ステージして（git add -A）コミット。stagedOnly:true ならステージ済みのものだけ。
             // ★マージのコンフリクトを解消した後の「マージを終わらせるコミット」もこれ。
-            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+            const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
             const std::string msg  = params.value("message", std::string());
             const bool stagedOnly  = params.value("stagedOnly", false);
             const bool dry         = params.value("dryRun", false);
             if (msg.empty() && !dry)
                 throw McpError(McpErr::InvalidParam, "commit message must not be empty",
                     "message に 1 行目が要約のコミットメッセージを渡す（例: \"feat: 2 面の敵配置を調整\"）。git_commit_suggest で案を作れる");
-            const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), Sub<ProjectState>().projectInfo.rootDir);
+            const std::string sceneRel = SceneRelOf(app.m_editorCtx ? app.m_editorCtx->currentScenePath : std::string(), app.Sub<ProjectState>().projectInfo.rootDir);
 
             McpGitJobSpec s;
             s.method     = method;
@@ -619,14 +620,14 @@ void Application::RegisterMcpGitMethods()
                 }
                 return cr;
             };
-            McpGitStart(s, params, resp, deferred, isDeferred);
+            app.McpGitStart(s, params, resp, deferred, isDeferred);
         });
 
-    McpDefine("git_push", "background:bool", DX12E_MCP_HANDLER
+    app.McpDefine("git_push", "background:bool", MCP_REG_HANDLER
         {
             // 今のブランチをリモートへ送る（origin と今のブランチ名を明示して -u で送る。remote.*.push の設定に任せない＝refs/uno を送らない）。
             // ★これは【外向き】の操作。押した内容は他人から見える場所へ出る。force push は無い。
-            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+            const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
             McpGitJobSpec s;
             s.method  = method;
             s.label   = "MCP: プッシュ";
@@ -659,15 +660,15 @@ void Application::RegisterMcpGitMethods()
                 if (!leak.empty()) d["warning"] = leak;
                 return pr;
             };
-            McpGitStart(s, params, resp, deferred, isDeferred);
+            app.McpGitStart(s, params, resp, deferred, isDeferred);
         });
 
-    McpDefine("git_pull", "background:bool,dryRun:bool", DX12E_MCP_HANDLER
+    app.McpDefine("git_pull", "background:bool,dryRun:bool", MCP_REG_HANDLER
         {
             // リモートの変更を取り込む。コンフリクトしたら merge と同じ形（conflicts[] と mergeInProgress:true）で返る。
-            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+            const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
             const bool dry = params.value("dryRun", false);
-            const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), Sub<ProjectState>().projectInfo.rootDir);
+            const std::string sceneRel = SceneRelOf(app.m_editorCtx ? app.m_editorCtx->currentScenePath : std::string(), app.Sub<ProjectState>().projectInfo.rootDir);
             McpGitJobSpec s;
             s.method     = method;
             s.label      = "MCP: プル";
@@ -692,13 +693,13 @@ void Application::RegisterMcpGitMethods()
                                             {{"tool", "git_merge_abort"}, {"args", json::object()}, {"why", "取り込みをやめて始める前へ戻す"}}});
                 return r;
             };
-            McpGitStart(s, params, resp, deferred, isDeferred);
+            app.McpGitStart(s, params, resp, deferred, isDeferred);
         });
 
-    McpDefine("git_fetch", "background:bool", DX12E_MCP_HANDLER
+    app.McpDefine("git_fetch", "background:bool", MCP_REG_HANDLER
         {
             // リモートの最新を取ってくるだけ（作業ツリーは変えない）。
-            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+            const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
             McpGitJobSpec s;
             s.method  = method;
             s.label   = "MCP: フェッチ";
@@ -713,7 +714,7 @@ void Application::RegisterMcpGitMethods()
                 }
                 return r;
             };
-            McpGitStart(s, params, resp, deferred, isDeferred);
+            app.McpGitStart(s, params, resp, deferred, isDeferred);
         });
 
     // ---- 進み具合・キャンセル（読み取り / ランタイム）----
@@ -722,17 +723,17 @@ void Application::RegisterMcpGitMethods()
                          "git op status 進捗 progress 実行中 background バックグラウンド 結果", McpEffect::Read, 60000, false, false,
                          {P("opId", "string", false, nullptr, nullptr, nullptr, nullptr, "知りたい操作の id（background の応答の opId）。省略は実行中 / 直近の操作")});
         m.next = {{"git_op_cancel", "実行中の操作を止める"}};
-        McpDefine("git_op_status", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_op_status", McpMeta(m), MCP_REG_HANDLER
             {
-                const McpGitJob& j = Sub<McpJobState>().gitJob;
+                const McpGitJob& j = app.Sub<McpJobState>().gitJob;
                 const std::string want = params.value("opId", std::string());
                 std::string progress;
-                { std::lock_guard<std::mutex> lk(Sub<GitState>().gitProgMutex); progress = Sub<GitState>().gitProgress; }
-                json r = {{"running", Sub<GitState>().gitOpRunning || j.active},
-                          {"guiOperation", Sub<GitState>().gitOpRunning && !j.active},
-                          {"label", Sub<GitState>().gitOpRunning ? Sub<GitState>().gitOpLabel : std::string()},
+                { std::lock_guard<std::mutex> lk(app.Sub<GitState>().gitProgMutex); progress = app.Sub<GitState>().gitProgress; }
+                json r = {{"running", app.Sub<GitState>().gitOpRunning || j.active},
+                          {"guiOperation", app.Sub<GitState>().gitOpRunning && !j.active},
+                          {"label", app.Sub<GitState>().gitOpRunning ? app.Sub<GitState>().gitOpLabel : std::string()},
                           {"progress", progress},
-                          {"cancellable", Sub<GitState>().gitOpCancellable}};
+                          {"cancellable", app.Sub<GitState>().gitOpCancellable}};
                 if (j.active)
                 {
                     r["opId"]       = j.opId;
@@ -740,8 +741,8 @@ void Application::RegisterMcpGitMethods()
                     r["elapsedSec"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - j.startedAt).count();
                     r["waitingForSceneReload"] = j.waitingReload;
                 }
-                if (!Sub<McpJobState>().gitLast.is_null() && (want.empty() || Sub<McpJobState>().gitLast.value("opId", std::string()) == want))
-                    r["last"] = Sub<McpJobState>().gitLast;
+                if (!app.Sub<McpJobState>().gitLast.is_null() && (want.empty() || app.Sub<McpJobState>().gitLast.value("opId", std::string()) == want))
+                    r["last"] = app.Sub<McpJobState>().gitLast;
                 else if (!want.empty() && !(j.active && j.opId == want))
                 {
                     McpError e(McpErr::NotFound, "no such git operation: " + want, "opId は background:true の応答に入っている。直近の 1 件しか覚えていない");
@@ -755,26 +756,26 @@ void Application::RegisterMcpGitMethods()
         McpMeta c = GitM("git_op_cancel", "実行中の MCP の Git / GitHub 操作を止める（push / pull / fetch などネットワーク操作。止めた操作は E_CANCELLED で終わる）。止めた後は git_status で状態を確かめる。",
                          "git cancel キャンセル 中止 止める abort", McpEffect::Runtime, 60000, false, false,
                          {P("opId", "string", false, nullptr, nullptr, nullptr, nullptr, "止める操作の id。省略は実行中の操作")});
-        McpDefine("git_op_cancel", McpMeta(c), DX12E_MCP_HANDLER
+        app.McpDefine("git_op_cancel", McpMeta(c), MCP_REG_HANDLER
             {
                 const std::string want = params.value("opId", std::string());
-                if (!Sub<McpJobState>().gitJob.active || (!want.empty() && want != Sub<McpJobState>().gitJob.opId))
+                if (!app.Sub<McpJobState>().gitJob.active || (!want.empty() && want != app.Sub<McpJobState>().gitJob.opId))
                 {
                     McpError e(McpErr::NotFound, "no running MCP git operation", "git_op_status で実行中の操作を確かめる");
                     e.name = "E_NOT_FOUND";
                     throw e;
                 }
                 // 作業スレッドが動いている間だけ取り消しを立てる。完了済みでシーンの読み直し待ちなら「すでに終了」
-                if (Sub<McpJobState>().gitJob.waitingReload || !Sub<GitState>().gitOpRunning)
+                if (app.Sub<McpJobState>().gitJob.waitingReload || !app.Sub<GitState>().gitOpRunning)
                 {
                     resp["ok"] = true;
-                    resp["result"] = {{"cancelRequested", false}, {"alreadyFinished", true}, {"opId", Sub<McpJobState>().gitJob.opId}, {"method", Sub<McpJobState>().gitJob.method},
+                    resp["result"] = {{"cancelRequested", false}, {"alreadyFinished", true}, {"opId", app.Sub<McpJobState>().gitJob.opId}, {"method", app.Sub<McpJobState>().gitJob.method},
                                       {"note", "操作はすでに終わっている（結果は git_op_status か元の呼び出しの応答）"}};
                     return;
                 }
-                Sub<McpJobState>().gitCancel.store(true);
+                app.Sub<McpJobState>().gitCancel.store(true);
                 resp["ok"] = true;
-                resp["result"] = {{"cancelRequested", true}, {"opId", Sub<McpJobState>().gitJob.opId}, {"method", Sub<McpJobState>().gitJob.method},
+                resp["result"] = {{"cancelRequested", true}, {"opId", app.Sub<McpJobState>().gitJob.opId}, {"method", app.Sub<McpJobState>().gitJob.method},
                                   {"note", "止まるまで少しかかる。結果は git_op_status か元の呼び出しの応答（E_CANCELLED）で分かる"}};
             });
     }

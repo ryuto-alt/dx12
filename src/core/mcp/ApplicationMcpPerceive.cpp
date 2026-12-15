@@ -14,6 +14,7 @@
 // ★要求が無いフレームでは何も走らない（最終画は 1 ビットも変わらない。tools/bench/golden.mjs）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
@@ -104,7 +105,7 @@ std::filesystem::path PerceivePngPath(const std::string& rel)
 }
 } // namespace
 
-void Application::RegisterMcpPerceiveMethods()
+void McpRegistrar::RegisterPerceive(Application& app, McpContext& ctx)
 {
     // 入力:
     //   camera   … 省略 or "editor" = 今のシーンビューのカメラ / "game" = アクティブなゲームカメラ /
@@ -115,23 +116,23 @@ void Application::RegisterMcpPerceiveMethods()
     //   settleFrames … 決定論モードで落ち着かせるフレーム数（既定 8）
     //   path     … 最終画を PNG で保存する先（省略 = 保存しない）
     //   includeTransparent … 半透明を「手前の面」として数えるか（既定 true。false で深度プリパスと同じく除外）
-    McpDefine("perceive", "camera:any,camera.fovDeg:number,camera.position:vec3,camera.target:vec3,"
+    app.McpDefine("perceive", "camera:any,camera.fovDeg:number,camera.position:vec3,camera.target:vec3,"
               "height:int,includeTransparent:bool,path:string,settleFrames:int,targets:any,top:int,width:int",
-              DX12E_MCP_HANDLER
+              MCP_REG_HANDLER
         {
-            if (Sub<McpJobState>().perceive)
+            if (app.Sub<McpJobState>().perceive)
                 throw McpError(McpErr::ModeConflict, "a perceive request is already in flight",
                                "前の dx12_perceive の応答を待ってから撃ち直す（1 本ずつしか受け付けない）");
-            if (Sub<McpIoState>().finalShot.reply.client != 0 || Sub<McpIoState>().finalShot.pending || ((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || Sub<McpJobState>().perceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0)
-                || Sub<McpIoState>().gameViewReply.client != 0 || Sub<McpIoState>().renderDebugFramesLeft > 0)
+            if (app.Sub<McpIoState>().finalShot.reply.client != 0 || app.Sub<McpIoState>().finalShot.pending || ((app.Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(app)) || app.Sub<McpJobState>().perceive != nullptr || app.Sub<PlayState>().deterministicFramesLeft > 0)
+                || app.Sub<McpIoState>().gameViewReply.client != 0 || app.Sub<McpIoState>().renderDebugFramesLeft > 0)
                 throw McpError(McpErr::ModeConflict, "a screenshot / render_debug is in flight",
                                "撮影系（screenshot / screenshot_final / render_debug）の応答を待ってから撃ち直す");
-            if (m_showLauncher || m_loading || !m_scene || !m_camera)
+            if (app.m_showLauncher || app.m_loading || !app.m_scene || !app.m_camera)
                 throw McpError(McpErr::ModeConflict, "no scene is open",
                                "dx12_open_project / dx12_open_scene でシーンを開いてから撃つ");
 
             auto job = std::make_unique<McpPerceiveJob>();
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
 
             // ---- カメラ ----
             if (params.contains("camera") && !params["camera"].is_null())
@@ -202,7 +203,7 @@ void Application::RegisterMcpPerceiveMethods()
                                    "対象は 16 件まで。親エンティティの名前を渡せば子孫をまとめて 1 件として数える");
                 for (const auto& nm : names)
                 {
-                    auto ent = m_scene->FindEntity(nm);
+                    auto ent = app.m_scene->FindEntity(nm);
                     if (!ent.IsValid())
                         throw McpError(McpErr::NotFound, "no entity named '" + nm + "'",
                                        "dx12_find_entity / dx12_list_entities で正しい名前を確かめる");
@@ -223,7 +224,7 @@ void Application::RegisterMcpPerceiveMethods()
             if (wReq > 0 && hReq > 0)
             {
                 u32 vx = 0, vy = 0, vw = 1, vh = 1;
-                GetDisplayViewport(vx, vy, vw, vh);
+                app.GetDisplayViewport(vx, vy, vw, vh);
                 const double a = static_cast<double>(wReq) / hReq, b = static_cast<double>(vw) / vh;
                 if (std::fabs(a / b - 1.0) > 0.02)
                     throw McpError(McpErr::InvalidParam, "width/height aspect differs from the view",
@@ -238,13 +239,13 @@ void Application::RegisterMcpPerceiveMethods()
             if (!job->path.empty()) (void)PerceivePngPath(job->path);   // 先に検証だけ（.. を弾く）
 
             // ---- GPU 側（最初の要求で作る。要求が無いセッションでは何も作らない）----
-            if (!m_perceptionPass)
+            if (!app.m_perceptionPass)
             {
                 try
                 {
                     auto pass = std::make_unique<PerceptionPass>();
-                    pass->Initialize(*m_graphicsDevice, PathResolver::ShaderDirW());
-                    m_perceptionPass = std::move(pass);
+                    pass->Initialize(*app.m_graphicsDevice, PathResolver::ShaderDirW());
+                    app.m_perceptionPass = std::move(pass);
                 }
                 catch (const std::exception& e)
                 {
@@ -258,27 +259,27 @@ void Application::RegisterMcpPerceiveMethods()
             if (job->camMode != McpPerceiveJob::Cam::Current)
             {
                 job->saved       = true;
-                job->savedPos    = m_camera->GetPosition();
-                job->savedYaw    = m_camera->GetYaw();
-                job->savedPitch  = m_camera->GetPitch();
-                job->savedFov    = m_camera->GetFovY();
-                job->savedAspect = m_camera->GetAspect();
-                job->savedNear   = m_camera->GetNearZ();
-                job->savedFar    = m_camera->GetFarZ();
-                job->savedOrtho  = m_camera->IsOrthographic();
-                job->savedOrthoH = m_camera->GetOrthoHeight();
+                job->savedPos    = app.m_camera->GetPosition();
+                job->savedYaw    = app.m_camera->GetYaw();
+                job->savedPitch  = app.m_camera->GetPitch();
+                job->savedFov    = app.m_camera->GetFovY();
+                job->savedAspect = app.m_camera->GetAspect();
+                job->savedNear   = app.m_camera->GetNearZ();
+                job->savedFar    = app.m_camera->GetFarZ();
+                job->savedOrtho  = app.m_camera->IsOrthographic();
+                job->savedOrthoH = app.m_camera->GetOrthoHeight();
             }
             job->reply = deferred;
             job->t0    = std::chrono::steady_clock::now();
             job->phase = McpPerceiveJob::Phase::Settling;
-            Sub<McpJobState>().perceive = std::move(job);
-            ApplyPerceptionCamera();
+            app.Sub<McpJobState>().perceive = std::move(job);
+            app.ApplyPerceptionCamera();
 
             // ★決定論キャプチャと同じ仕組み（time / TAA ジッタ / フォグ・SSGI の位相を固定し、
             //   履歴を捨ててから固定フレーム数回す）。カメラを動かした直後の TAA の尾引きも消える。
-            InvalidateTemporalHistory();
-            Sub<PlayState>().deterministicFramesLeft = Sub<McpJobState>().perceive->settleFrames;
-            Sub<PlayState>().deterministicCapture    = true;
+            app.InvalidateTemporalHistory();
+            app.Sub<PlayState>().deterministicFramesLeft = app.Sub<McpJobState>().perceive->settleFrames;
+            app.Sub<PlayState>().deterministicCapture    = true;
             isDeferred = true;
         });
 }

@@ -276,23 +276,31 @@ GPU リソース / ディスクリプタを持つ State を段 2 以降で移す
 新しい MCP method のグループを足すときに **Application.h を触らない**ための形。
 **新しいグループの足し方**: ① `core/mcp/McpRegisterList.inc` へ `MCP_REGISTER(Name)` を 1 行 ② `core/mcp/ApplicationMcpName.cpp` に `void McpRegistrar::RegisterName(Application& app, McpContext& ctx)` を書く(`core/CMakeLists.txt` へ 1 行)。Application.h は触らない。
 
-- `core/mcp/McpRegisterList.inc` … X-macro の登録表。**並び順 = 登録順**(入れ替えない)。移行中だけ `MCP_REGISTER_MEMBER(Name)`(まだ Application のメンバ `RegisterMcpNameMethods()` のグループ)が混ざる。全部移したらこのマクロごと消す。
+- `core/mcp/McpRegisterList.inc` … X-macro の登録表。**並び順 = 登録順**(入れ替えない)。
 - `core/mcp/McpRegistrar.h` … `struct McpRegistrar`(Application の friend。Application.h にあるのは `friend struct McpRegistrar;` の 1 行だけ)。表から `static void RegisterName(Application&, McpContext&)` を宣言する。include するのは MCP の TU だけ。ハンドラ用に `MCP_REG_HANDLER`(`[&app, ctx]` キャプチャ。旧 `DX12E_MCP_HANDLER` の `[this]` 版)も定義する。
 - `core/mcp/McpContext.h/.cpp` … 共通の面への入口。**Application 参照 1 本だけの軽い値型**で、アクセサ(`scene()` / `editorCtx()` / `camera()` / `engineMode()` / `sceneGeneration()` / `mcpBridge()`)は呼ばれた時点の値を返す(`m_scene` などはシーンを開き直すと差し替わるのでスナップショットを持たない)。ハンドラのラムダは `ctx` を**値でキャプチャ**する(寿命は Application と同じ。`[&ctx]` は登録関数のスタックが消えるので禁止)。本体は McpContext.cpp が McpRegistrar 経由で private を読む。
 - `Application::EnsureMcpMethodTable()` は表を展開して順に呼ぶだけ(ApplicationMcp.cpp)。
 
-移行のしかた(1 ファイル): `void Application::RegisterMcpXxxMethods()` → `void McpRegistrar::RegisterXxx(Application& app, McpContext& ctx)`、`McpDefine(` → `app.McpDefine(`、`DX12E_MCP_HANDLER` → `MCP_REG_HANDLER`、ハンドラの `m_foo` → `app.m_foo`、`Foo()` → `app.Foo()`、`EngineMode::` → `Application::EngineMode::`(`ctx.engineMode()` でもよい)、`*this` → `app`、`[this]` → `[&app, ctx]`。`#include "core/mcp/McpRegistrar.h"` を足す。Application.h の `RegisterMcpXxxMethods()` 宣言を消し、表の `MCP_REGISTER_MEMBER` を `MCP_REGISTER` へ。
+移行のしかた(1 ファイル): `void Application::RegisterMcpXxxMethods()` → `void McpRegistrar::RegisterXxx(Application& app, McpContext& ctx)`、`McpDefine(` → `app.McpDefine(`、`DX12E_MCP_HANDLER` → `MCP_REG_HANDLER`、ハンドラの `m_foo` → `app.m_foo`、`Foo()` → `app.Foo()`、`EngineMode::` → `Application::EngineMode::`(`ctx.engineMode()` でもよい)、`*this` → `app`、`[this]` → `[&app, ctx]`。`#include "core/mcp/McpRegistrar.h"` を足す。Application.h の `RegisterMcpXxxMethods()` 宣言を消す。
 
 ### 段 7a
 - 移行済み: Audio / Ai / SceneBackup / Sequence / Playlog。
-- 未移行: Entity / Editor / Render / Tooling / Asset / Terrain / Lighting / Nav / Git / GitOps / Validate / Perceive / Undo / PathTracer / ReflectionProbe / Water / Foliage / InstanceGroup / ImGui / MatGraph / Hardware / EditorUi / LaneA〜D / Manifest。
+- 未移行: (なし。段 7c で全部移した)
 
 ### 段 7b
 - 移行済み(追加): Terrain / Foliage / Water / ReflectionProbe / InstanceGroup / Nav / Lighting / Validate / Hardware / PathTracer / MatGraph / Manifest(`ApplicationMcpSafety.inc` も同じ書き換え)。
-- 未移行: Entity / Editor / Render / Tooling / Asset / Git / GitOps / Perceive / Undo / ImGui / EditorUi / LaneA〜D(段 7c)。
+- 未移行: (なし)
 - ハマりどころ(コンパイルエラー → 直し方):
   - `'McpUndo': 識別子が見つかりませんでした` / `FoliageStatsJson` / `EnsurePathTracerHost` など → `app.McpUndo()` のようにメンバ関数へ `app.` を付ける。
   - `LayoutIssue` / `HwReadPending` / `HwFlashRequest` / `EngineMode::` など Application の入れ子の型 → `Application::` を付ける。
   - Hardware / Validate / Manifest は同じ .cpp に Application のメンバ関数(`Application::InitHardware` など)も定義している。書き換えるのは `McpRegistrar::RegisterXxx` の本体だけ(それより前のメンバ関数の `m_` や `HwToolchainRef()` に `app.` を付けない)。
   - `[this]` のキャプチャ → `[&app, ctx]`。`[=, this]` → `[=, &app]`。局所ヘルパのラムダ(`[this, resolveLayer]` など)も同様。`DX12E_MCP_HANDLER` のようなローカルマクロ(`FOLIAGE_HANDLER` / `SEQ_HANDLER`)の `[this, ...]` も書き換える。
   - `LNK1235: CoreApp.lib` が出たら `build\release\src\core\CoreApp.lib` を消して同じコマンドを再実行する。
+
+### 段 7c
+- 移行済み(追加): Entity / Editor / Render / Tooling / Asset / Git / GitOps / Perceive / Undo / ImGui / EditorUi / LaneA / LaneB / LaneC / LaneD。
+- 全グループ移行済み(移行用の `MCP_REGISTER_MEMBER` は削除した)。LaneA〜D は `ApplicationMcpLane{A,B,C,D}.cpp` の `McpRegistrar::RegisterLaneX`(同じ .cpp に AppAccess の定義が同居する)。
+- 追加のハマりどころ:
+  - Register 関数が .cpp の途中にあり、その前後に Application のメンバ関数(`McpGitStart` / `ServiceMcpGitJob` / `ApplyPerceptionCamera` など)がある。置換するのは `McpRegistrar::RegisterXxx` の本体(次の行頭 `}` まで)だけ。
+  - ハンドラの中の `McpGitStart(` / `McpNowSec()` / `UpscalerJson()` など → `app.` を付ける。Application の入れ子の static / 型(`kPerfHistory` / `kMcpTxIdleTimeoutSec` / `PerfFrame`)は `Application::` を付ける。
+  - ハンドラの中に `ctx` という名前のローカル変数があると C4458(ハンドラが `ctx` をキャプチャするので隠蔽警告 → /WX でエラー)。EditorUi はそれで `[&app]` だけにして、登録関数の引数名を `/*ctx*/` にした(ctx を使わないグループはそうしてよい)。

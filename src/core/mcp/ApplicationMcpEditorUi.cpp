@@ -15,6 +15,7 @@
 // ★モーダル / ダイアログ / パレットが開いている間の run は E_MODAL_OPEN（キー操作が効かないのと同じ規則）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/sub/McpIoState.h"
 #include "ecs/components/EntityRefs.h"
 #include "ecs/components/GridPlane.h"
@@ -36,9 +37,9 @@
 #include <map>
 #include <set>
 
-// DX12E_MCP_HANDLER は [this] だけ捕まえる。このファイルのハンドラは登録関数の中のラムダ（requireEditor / makeRunEnv）も使うので捕まえ直す版。
+// DX12E_MCP_HANDLER は [&app] だけ捕まえる。このファイルのハンドラは登録関数の中のラムダ（requireEditor / makeRunEnv）も使うので捕まえ直す版。
 #define EDITORUI_HANDLER                                                     \
-    [this, requireEditor, makeRunEnv]([[maybe_unused]] const nlohmann::json& params, \
+    [&app, requireEditor, makeRunEnv]([[maybe_unused]] const nlohmann::json& params, \
            [[maybe_unused]] nlohmann::json&       resp,                      \
            [[maybe_unused]] const std::string&    method,                    \
            [[maybe_unused]] McpDeferred&          deferred,                  \
@@ -134,12 +135,12 @@ json ArgsSchemaJson(const mc::Traits& t)
 // 登録
 // （McpDefine の第 2 引数は McpMeta(m) と書く: tests/mcp_manifest_test.cpp は "McpMeta" で始まる引数を「meta を直接渡す多重定義」と数える）
 // ---------------------------------------------------------------------------
-void Application::RegisterMcpEditorUiMethods()
+void McpRegistrar::RegisterEditorUi(Application& app, McpContext& /*ctx*/)
 {
     // ---- 共通の部品（this を掴むラムダ。Waits の Service 側からも使う）----
-    auto requireEditor = [this]()
+    auto requireEditor = [&app]()
     {
-        if (m_isGameMode || !m_editorCtx || !m_scene || !ImGui::GetCurrentContext())
+        if (app.m_isGameMode || !app.m_editorCtx || !app.m_scene || !ImGui::GetCurrentContext())
         {
             McpError err(McpErr::ModeConflict, "editor UI is not available",
                          "エディタとして起動していること（配布ゲーム / ランチャー画面 / ImGui 未初期化では使えない）。dx12_ping が通ってから呼ぶ");
@@ -149,29 +150,29 @@ void Application::RegisterMcpEditorUiMethods()
             throw err;
         }
     };
-    auto makeRunEnv = [this]()
+    auto makeRunEnv = [&app]()
     {
         mc::RunEnv env;
         env.virtualInput = vinput::Enabled();
-        env.aiTxOpen = m_editorCtx && m_editorCtx->mcpUndo.TxOpen();
+        env.aiTxOpen = app.m_editorCtx && app.m_editorCtx->mcpUndo.TxOpen();
         return env;
     };
-    auto cmdEnv = [this]() { return cmd::Env{m_scene.get(), PathResolver::AssetsDir()}; };
-    auto entityCount = [this]() -> size_t
+    auto cmdEnv = [&app]() { return cmd::Env{app.m_scene.get(), PathResolver::AssetsDir()}; };
+    auto entityCount = [&app]() -> size_t
     {
-        return m_scene ? m_scene->GetRegistry().view<NameTag>().size() : 0;
+        return app.m_scene ? app.m_scene->GetRegistry().view<NameTag>().size() : 0;
     };
 
-    SnapFn() = [this, entityCount]() -> Snap
+    SnapFn() = [&app, entityCount]() -> Snap
     {
         Snap s;
-        if (!m_editorCtx) return s;
-        const EditorContext& c = *m_editorCtx;
-        s.mode = m_engineMode == EngineMode::Playing ? "playing" : "editor";
+        if (!app.m_editorCtx) return s;
+        const EditorContext& c = *app.m_editorCtx;
+        s.mode = app.m_engineMode == Application::EngineMode::Playing ? "playing" : "editor";
         s.paused = c.paused;
-        if (m_scene)
+        if (app.m_scene)
             for (entt::entity e : c.selectedEntities)
-                if (m_scene->GetRegistry().valid(e)) s.selection.push_back(static_cast<uint32_t>(e));
+                if (app.m_scene->GetRegistry().valid(e)) s.selection.push_back(static_cast<uint32_t>(e));
         s.entities = entityCount();
         s.dirty = c.IsSceneDirty();
         for (const tools::Desc& d : tools::kAll)
@@ -179,22 +180,22 @@ void Application::RegisterMcpEditorUiMethods()
         for (const auto& m : edstate::CollectModals(c)) s.modalIds.insert(m.id);
         return s;
     };
-    FrameFn() = [this]() -> uint64_t { return m_perfTotalFrames; };
-    QuietFn() = [this]() -> bool
+    FrameFn() = [&app]() -> uint64_t { return app.m_perfTotalFrames; };
+    QuietFn() = [&app]() -> bool
     {
-        if (!m_editorCtx) return true;
-        const EditorContext& c = *m_editorCtx;
+        if (!app.m_editorCtx) return true;
+        const EditorContext& c = *app.m_editorCtx;
         return c.pendingSpawns.empty() && c.pendingDuplications.empty() && c.pendingPastes.empty()
             && c.pendingDeletions.empty() && c.mcpDeletions.empty() && c.mcpDuplications.empty()
             && !c.pendingUndo && !c.pendingRedo && !c.pendingSaveScene && c.pendingPlayRequest == 0
-            && !m_modeChangeRequested && !c.resetLayout && c.pendingWorkspace.empty()
+            && !app.m_modeChangeRequested && !c.resetLayout && c.pendingWorkspace.empty()
             && c.pendingBookmarkJump == 0 && c.pendingBookmarkSet == 0 && !c.pendingGroupSelection
             && !c.pendingFocusSelection && c.pendingLoadPath.empty() && !c.pendingCloseProject
             && c.paletteRequest == 0 && !c.whatsNewRequest && !c.pendingToggleFullscreen && !c.bottomDockMaximizeToggle
             && !c.layoutSaveWindowRequest && !c.layoutSlotsWindowRequest && c.pendingLayoutSaveName.empty()
             && c.pendingLayoutRestore.empty() && c.pendingToolSlots.empty();
     };
-    EffectsFn() = [this](const Snap& b, const Snap& a, uint32_t toastSeq0) -> json
+    EffectsFn() = [&app](const Snap& b, const Snap& a, uint32_t toastSeq0) -> json
     {
         json fx = json::object();
         json opened = json::array(), closed = json::array();
@@ -215,24 +216,24 @@ void Application::RegisterMcpEditorUiMethods()
         fx["entityCount"] = {{"before", b.entities}, {"after", a.entities},
                              {"delta", static_cast<long long>(a.entities) - static_cast<long long>(b.entities)}};
         fx["dirty"] = {{"before", b.dirty}, {"after", a.dirty}};
-        if (m_editorCtx)
+        if (app.m_editorCtx)
         {
-            const UndoSystem& u = m_editorCtx->undoSystem;
+            const UndoSystem& u = app.m_editorCtx->undoSystem;
             json uj = {{"canUndo", u.CanUndo()}, {"canRedo", u.CanRedo()}};
             if (const char* n = u.PeekUndoName()) uj["nextUndo"] = n;
             fx["undo"] = std::move(uj);
         }
         json modals = json::array();
-        if (m_editorCtx)
-            for (const auto& m : edstate::CollectModals(*m_editorCtx))
+        if (app.m_editorCtx)
+            for (const auto& m : edstate::CollectModals(*app.m_editorCtx))
                 if (!b.modalIds.count(m.id)) modals.push_back({{"kind", m.kind}, {"id", m.id}, {"title", m.title}});
         fx["modalsOpened"] = std::move(modals);
 
         // 増えたエンティティ（create.* / 複製 / 貼り付け）。NameTag の pool は挿入順なので、増えた分は末尾の N 個
         //（生成だけが起きた区間の話。削除が混ざる操作では推定しない）。
-        if (a.entities > b.entities && m_scene)
+        if (a.entities > b.entities && app.m_scene)
         {
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             auto& pool = reg.storage<NameTag>();
             const size_t n = (std::min<size_t>)({a.entities - b.entities, static_cast<size_t>(10), pool.size()});
             json created = json::array();
@@ -273,11 +274,11 @@ void Application::RegisterMcpEditorUiMethods()
         m.examples   = {{"{\"query\":\"ポスト\"}", "ポストプロセスの窓を探す"},
                         {"{\"kind\":\"window\",\"detail\":true}", "開閉できる全ツール窓と開閉状態"},
                         {"{\"id\":\"create.box\"}", "1 件の引数仕様まで"}};
-        McpDefine("editor_command_list", McpMeta(m), EDITORUI_HANDLER
+        app.McpDefine("editor_command_list", McpMeta(m), EDITORUI_HANDLER
             {
                 requireEditor();
                 const mc::RunEnv renv = makeRunEnv();
-                std::vector<mc::Row> all = mc::BuildRows(*m_editorCtx, renv);
+                std::vector<mc::Row> all = mc::BuildRows(*app.m_editorCtx, renv);
                 const size_t total = all.size();
 
                 mc::ListFilter f;
@@ -309,11 +310,11 @@ void Application::RegisterMcpEditorUiMethods()
                 json categories = json::array();
                 for (const auto& [id, n] : cats) categories.push_back({{"id", id}, {"count", n}});
 
-                const bool modal = edstate::IsBlocking(*m_editorCtx);
+                const bool modal = edstate::IsBlocking(*app.m_editorCtx);
                 resp["ok"] = true;
                 resp["result"] = {{"total", total}, {"count", commands.size()}, {"categories", std::move(categories)},
-                                  {"context", {{"playing", m_engineMode == EngineMode::Playing}, {"paused", m_editorCtx->paused},
-                                               {"virtualInput", renv.virtualInput}, {"background", IsBackground()}, {"modalOpen", modal}}},
+                                  {"context", {{"playing", app.m_engineMode == Application::EngineMode::Playing}, {"paused", app.m_editorCtx->paused},
+                                               {"virtualInput", renv.virtualInput}, {"background", app.IsBackground()}, {"modalOpen", modal}}},
                                   {"commands", std::move(commands)}};
             });
     }
@@ -322,10 +323,10 @@ void Application::RegisterMcpEditorUiMethods()
     // editor_command_run / editor_command_run_guarded
     // =======================================================================
     // 実行の本体（2 つの method が共有）。guardedRoute=true は confirm_token ゲートを通ってきた口。
-    auto runCommand = [this, requireEditor, makeRunEnv, cmdEnv](const json& params, json& resp, McpDeferred& deferred, bool& isDeferred, bool guardedRoute)
+    auto runCommand = [&app, requireEditor, makeRunEnv, cmdEnv](const json& params, json& resp, McpDeferred& deferred, bool& isDeferred, bool guardedRoute)
     {
         requireEditor();
-        EditorContext& ctx = *m_editorCtx;
+        EditorContext& ctx = *app.m_editorCtx;
         const std::string id = params.value("id", std::string());
         const mc::RunEnv renv = makeRunEnv();
         const std::vector<mc::Row> all = mc::BuildRows(ctx, renv);
@@ -409,7 +410,7 @@ void Application::RegisterMcpEditorUiMethods()
                          "理由を解消してから実行する。editor_state で状況を確かめる");
             err.name = "E_MODE_CONFLICT";
             err.cause = why;
-            err.details = {{"id", id}, {"reason", why}, {"playing", m_engineMode == EngineMode::Playing}};
+            err.details = {{"id", id}, {"reason", why}, {"playing", app.m_engineMode == Application::EngineMode::Playing}};
             if (row.traits.needsSelection)
                 err.fix.push_back(MakeMcpFix("editor_select", json{{"names", json::array({"<entity name>"})}}, "対象のエンティティを選ぶ"));
             if (why.find("Play") != std::string::npos)
@@ -457,7 +458,7 @@ void Application::RegisterMcpEditorUiMethods()
     };
 
     // dryRun のプレビュー（実行せず、何が起こるか）。ディスパッチャの PreviewTable から呼ばれる。
-    auto previewCommand = [this, makeRunEnv](const json& p) -> json
+    auto previewCommand = [&app, makeRunEnv](const json& p) -> json
     {
         json out = {{"summary", ""}, {"willFail", false}, {"targets", json::array()}, {"count", 0}, {"destructive", false},
                     {"undoable", ""}, {"files", json::array()}, {"notes", json::array()}, {"enabled", false}, {"guarded", false}};
@@ -466,9 +467,9 @@ void Application::RegisterMcpEditorUiMethods()
             out["willFail"] = true; out["reason"] = why; out["summary"] = "実行すると失敗する: " + why;
             out["undoable"] = "変更なし(失敗する)";
         };
-        if (m_isGameMode || !m_editorCtx || !m_scene || !ImGui::GetCurrentContext()) { fail("エディタ UI が無い"); return out; }
+        if (app.m_isGameMode || !app.m_editorCtx || !app.m_scene || !ImGui::GetCurrentContext()) { fail("エディタ UI が無い"); return out; }
         const std::string id = p.value("id", std::string());
-        const std::vector<mc::Row> all = mc::BuildRows(*m_editorCtx, makeRunEnv());
+        const std::vector<mc::Row> all = mc::BuildRows(*app.m_editorCtx, makeRunEnv());
         const auto it = std::find_if(all.begin(), all.end(), [&](const mc::Row& r) { return r.id == id; });
         if (it == all.end()) { fail("表に無いコマンド '" + id + "'"); out["didYouMean"] = mc::SuggestIds(all, id); return out; }
         const mc::Row& r = *it;
@@ -478,20 +479,20 @@ void Application::RegisterMcpEditorUiMethods()
         out["guarded"] = r.traits.guarded;
         out["command"] = {{"id", r.id}, {"label", r.label}, {"kind", r.kind}, {"effect", r.traits.effect}};
         if (!r.blockedNow.empty()) { fail(r.blockedNow); return out; }
-        if (edstate::IsBlocking(*m_editorCtx)) { fail("モーダル / ダイアログが開いている（E_MODAL_OPEN）"); return out; }
+        if (edstate::IsBlocking(*app.m_editorCtx)) { fail("モーダル / ダイアログが開いている（E_MODAL_OPEN）"); return out; }
         if (!r.enabled) { fail(r.disabledReason); return out; }
         out["summary"] = r.help;
-        if (r.traits.needsSelection && m_scene)
+        if (r.traits.needsSelection && app.m_scene)
         {
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             json targets = json::array();
-            for (entt::entity e : m_editorCtx->selectedEntities)
+            for (entt::entity e : app.m_editorCtx->selectedEntities)
             {
                 if (!reg.valid(e)) continue;
                 if (targets.size() < 20)
                     targets.push_back({{"kind", "entity"}, {"id", static_cast<uint32_t>(e)}, {"name", reg.all_of<NameTag>(e) ? reg.get<NameTag>(e).name : std::string()}});
             }
-            out["count"] = m_editorCtx->selectedEntities.size();
+            out["count"] = app.m_editorCtx->selectedEntities.size();
             out["targets"] = std::move(targets);
         }
         if (id == "edit.delete") { out["destructive"] = true; out["notes"].push_back("選択中のエンティティ（と子）が消える。edit.undo で戻せる"); }
@@ -524,7 +525,7 @@ void Application::RegisterMcpEditorUiMethods()
         m.examples   = {{"{\"id\":\"window.postProcess\"}", "Post Process 窓を開く"},
                         {"{\"id\":\"create.box\",\"args\":{\"position\":[0,0.5,0],\"name\":\"Crate\"}}", "Box を作る"},
                         {"{\"id\":\"edit.undo\"}", "元に戻す"}};
-        McpDefine("editor_command_run", McpMeta(m), [runCommand](const json& params, json& resp, const std::string&, McpDeferred& deferred, bool& isDeferred, bool)
+        app.McpDefine("editor_command_run", McpMeta(m), [runCommand](const json& params, json& resp, const std::string&, McpDeferred& deferred, bool& isDeferred, bool)
             { runCommand(params, resp, deferred, isDeferred, /*guardedRoute=*/false); });
     }
     {
@@ -543,7 +544,7 @@ void Application::RegisterMcpEditorUiMethods()
                         P("args", "object", false, nullptr, nullptr, nullptr, nullptr, "コマンドごとの引数（editor_command_run と同じ）")};
         m.next       = {{"editor_state", "結果（エンティティ数・dirty・モーダル）を確かめる"}};
         m.examples   = {{"{\"id\":\"edit.delete\"}", "選択中のエンティティを削除する（edit.undo で戻せる）"}};
-        McpDefine("editor_command_run_guarded", McpMeta(m), [runCommand](const json& params, json& resp, const std::string&, McpDeferred& deferred, bool& isDeferred, bool)
+        app.McpDefine("editor_command_run_guarded", McpMeta(m), [runCommand](const json& params, json& resp, const std::string&, McpDeferred& deferred, bool& isDeferred, bool)
             { runCommand(params, resp, deferred, isDeferred, /*guardedRoute=*/true); });
     }
     // dryRun プレビュー表へ（run / run_guarded とも同じ関数）
@@ -588,22 +589,22 @@ void Application::RegisterMcpEditorUiMethods()
         m.examples   = {{"{\"scope\":\"modal\"}", "モーダルが開いていないか（コマンド実行の前に）"},
                         {"{\"scope\":\"windows\"}", "開いているツール窓とドックのタブ"},
                         {"{}", "全部"}};
-        McpDefine("editor_state", McpMeta(m), EDITORUI_HANDLER
+        app.McpDefine("editor_state", McpMeta(m), EDITORUI_HANDLER
             {
                 requireEditor();
                 const std::string scope = params.value("scope", std::string("all"));
                 const size_t limit = static_cast<size_t>(std::clamp(params.value("limit", 20), 1, 50));
                 const bool all = scope == "all";
-                EditorContext& ctx = *m_editorCtx;
-                json r = {{"scope", scope}, {"frame", m_perfTotalFrames}};
+                EditorContext& ctx = *app.m_editorCtx;
+                json r = {{"scope", scope}, {"frame", app.m_perfTotalFrames}};
 
-                if (all || scope == "selection") r["selection"] = edstate::SelectionJson(ctx, m_scene->GetRegistry());
+                if (all || scope == "selection") r["selection"] = edstate::SelectionJson(ctx, app.m_scene->GetRegistry());
                 if (all || scope == "windows")
                 {
                     r["windows"] = edstate::WindowsJson(ctx);
                 }
                 if (all || scope == "layout")
-                    r["layout"] = edstate::LayoutJson(ctx, m_imguiManager ? m_imguiManager->GetUiScale() : 1.0f);
+                    r["layout"] = edstate::LayoutJson(ctx, app.m_imguiManager ? app.m_imguiManager->GetUiScale() : 1.0f);
                 if (all || scope == "modal") r["modal"] = edstate::ModalJson(ctx);
                 if (all || scope == "mode")
                 {
@@ -613,24 +614,24 @@ void Application::RegisterMcpEditorUiMethods()
                                      {"gizmo", {{"mode", ctx.gizmoMode == GizmoMode::Translate ? "translate" : ctx.gizmoMode == GizmoMode::Rotate ? "rotate" : "scale"},
                                                 {"space", ctx.gizmoLocalSpace ? "local" : "world"}}},
                                      {"fill", ctx.viewportFill}, {"workspace", ctx.currentWorkspace}};
-                    if (m_camera)
+                    if (app.m_camera)
                     {
-                        const auto p = m_camera->GetPosition();
-                        const auto f = m_camera->GetForward();
-                        viewport["camera"] = {{"position", {p.x, p.y, p.z}}, {"forward", {f.x, f.y, f.z}}, {"fovY", m_camera->GetFovY()}};
+                        const auto p = app.m_camera->GetPosition();
+                        const auto f = app.m_camera->GetForward();
+                        viewport["camera"] = {{"position", {p.x, p.y, p.z}}, {"forward", {f.x, f.y, f.z}}, {"fovY", app.m_camera->GetFovY()}};
                     }
                     // scene.path = assets 相対 / projectPath = プロジェクト相対（絶対パスは漏らさない）。
-                    json sceneJ = {{"dirty", ctx.IsSceneDirty()}, {"generation", m_sceneGeneration},
-                                   {"entityCount", m_scene->GetRegistry().view<NameTag>().size()}};
+                    json sceneJ = {{"dirty", ctx.IsSceneDirty()}, {"generation", app.m_sceneGeneration},
+                                   {"entityCount", app.m_scene->GetRegistry().view<NameTag>().size()}};
                     mcpscene::AddTo(sceneJ, mcpscene::Resolve(ctx.currentScenePath, PathResolver::AssetsDir(), PathResolver::BaseDir()));
                     json tx = {{"open", ctx.mcpUndo.TxOpen()}};
                     if (ctx.mcpUndo.TxOpen()) tx["label"] = ctx.mcpUndo.TxLabel();
-                    r["mode"] = {{"engineMode", m_engineMode == EngineMode::Playing ? "playing" : "editor"},
-                                 {"playing", m_engineMode == EngineMode::Playing}, {"paused", ctx.paused},
-                                 {"headless", m_headless},
-                                 {"background", {{"mode", BackgroundModeName(m_bgOptions.mode)}, {"toolWindow", m_bgOptions.toolWindow}}},
+                    r["mode"] = {{"engineMode", app.m_engineMode == Application::EngineMode::Playing ? "playing" : "editor"},
+                                 {"playing", app.m_engineMode == Application::EngineMode::Playing}, {"paused", ctx.paused},
+                                 {"headless", app.m_headless},
+                                 {"background", {{"mode", BackgroundModeName(app.m_bgOptions.mode)}, {"toolWindow", app.m_bgOptions.toolWindow}}},
                                  {"virtualInput", vinput::Enabled()},
-                                 {"dpiScale", m_imguiManager ? m_imguiManager->GetUiScale() : 1.0f},
+                                 {"dpiScale", app.m_imguiManager ? app.m_imguiManager->GetUiScale() : 1.0f},
                                  {"scene", std::move(sceneJ)},
                                  {"aiTransaction", std::move(tx)},
                                  {"viewport", std::move(viewport)}};
@@ -639,17 +640,17 @@ void Application::RegisterMcpEditorUiMethods()
                 if (all || scope == "toasts") r["toasts"] = edstate::ToastsJson(limit);
                 if (all || scope == "perf")
                 {
-                    const u32 have = static_cast<u32>((std::min<u64>)(m_perfTotalFrames, kPerfHistory));
+                    const u32 have = static_cast<u32>((std::min<u64>)(app.m_perfTotalFrames, Application::kPerfHistory));
                     const u32 n = (std::min)(have, 30u);
                     double frameMs = 0, workMs = 0, draws = 0;
                     u32 counted = 0;
                     for (u32 i = 0; i < n; ++i)
                     {
-                        const PerfFrame& f = m_perfHistory[static_cast<size_t>((m_perfTotalFrames - 1 - i) % kPerfHistory)];
+                        const Application::PerfFrame& f = app.m_perfHistory[static_cast<size_t>((app.m_perfTotalFrames - 1 - i) % Application::kPerfHistory)];
                         if (f.frameMs <= 0.0f) continue;
                         frameMs += f.frameMs; workMs += f.workMs; draws += f.draws; ++counted;
                     }
-                    json p = {{"samples", counted}, {"entityCount", m_scene->GetRegistry().view<NameTag>().size()}};
+                    json p = {{"samples", counted}, {"entityCount", app.m_scene->GetRegistry().view<NameTag>().size()}};
                     if (counted > 0)
                     {
                         p["frameMs"] = frameMs / counted;
@@ -682,17 +683,17 @@ void Application::RegisterMcpEditorUiMethods()
         m.next       = {{"editor_state", "閉じたか確かめる（scope:\"modal\"）"},
                         {"imgui_find", "判断が要るダイアログ（未保存の確認など）はボタンを探して imgui_pointer で押す"}};
         m.examples   = {{"{\"action\":\"dismiss\"}", "新規シーンのダイアログをキャンセルして閉じる"}};
-        McpDefine("editor_modal", McpMeta(m), EDITORUI_HANDLER
+        app.McpDefine("editor_modal", McpMeta(m), EDITORUI_HANDLER
             {
                 requireEditor();
                 const std::string action = params.value("action", std::string("get"));
                 if (action == "get")
                 {
                     resp["ok"] = true;
-                    resp["result"] = edstate::ModalJson(*m_editorCtx);
+                    resp["result"] = edstate::ModalJson(*app.m_editorCtx);
                     return;
                 }
-                const edstate::DismissResult d = edstate::DismissTopModal(*m_editorCtx);
+                const edstate::DismissResult d = edstate::DismissTopModal(*app.m_editorCtx);
                 if (!d.ok)
                 {
                     McpError err(McpErr::ModeConflict, "editor_modal: " + d.reason,
@@ -706,7 +707,7 @@ void Application::RegisterMcpEditorUiMethods()
                 }
                 resp["ok"] = true;
                 resp["result"] = {{"dismissed", true}, {"id", d.id}, {"title", d.title},
-                                  {"modal", edstate::ModalJson(*m_editorCtx)},
+                                  {"modal", edstate::ModalJson(*app.m_editorCtx)},
                                   {"note", "ImGui のポップアップを閉じた。まだ開いているモーダルがあれば modal に出る（もう一度 dismiss）"}};
             });
     }
@@ -729,7 +730,7 @@ void Application::RegisterMcpEditorUiMethods()
                         P("seconds", "number", false, nullptr, "0.5", "30", nullptr, "表示秒数（省略は種別ごとの既定: 3 秒 / error 6 秒）")};
         m.next       = {{"editor_state", "scope:\"toasts\" で出たトーストを読み返す"}};
         m.examples   = {{"{\"message\":\"部屋の生成が終わりました\",\"level\":\"success\"}", "完了を人に知らせる"}};
-        McpDefine("editor_notify", McpMeta(m), EDITORUI_HANDLER
+        app.McpDefine("editor_notify", McpMeta(m), EDITORUI_HANDLER
             {
                 requireEditor();
                 const std::string message = params.value("message", std::string());
@@ -783,11 +784,11 @@ void Application::RegisterMcpEditorUiMethods()
         m.examples   = {{"{\"names\":[\"Crate\",\"Lamp\"]}", "2 体を選ぶ"},
                         {"{\"query\":\"Wall*\",\"mode\":\"add\"}", "Wall で始まる名前を追加選択"},
                         {"{\"mode\":\"clear\"}", "全解除"}};
-        McpDefine("editor_select", McpMeta(m), EDITORUI_HANDLER
+        app.McpDefine("editor_select", McpMeta(m), EDITORUI_HANDLER
             {
                 requireEditor();
-                EditorContext& ctx = *m_editorCtx;
-                auto& reg = m_scene->GetRegistry();
+                EditorContext& ctx = *app.m_editorCtx;
+                auto& reg = app.m_scene->GetRegistry();
                 const std::string mode = params.value("mode", std::string("set"));
                 const size_t limit = static_cast<size_t>(std::clamp(params.value("limit", 200), 1, 2000));
 
@@ -818,7 +819,7 @@ void Application::RegisterMcpEditorUiMethods()
                     for (const json& v : params["names"])
                     {
                         if (!v.is_string()) { notFound.push_back(v); continue; }
-                        auto ent = m_scene->FindEntity(v.get<std::string>());
+                        auto ent = app.m_scene->FindEntity(v.get<std::string>());
                         if (ent.IsValid()) push(ent.GetHandle());
                         else { notFound.push_back(v); missNames.push_back(v.get<std::string>()); }
                     }
@@ -851,7 +852,7 @@ void Application::RegisterMcpEditorUiMethods()
                 {
                     anySpecifier = true;
                     size_t hits = 0;
-                    for (entt::entity e : m_scene->QueryByTag(params["tag"].get<std::string>()))
+                    for (entt::entity e : app.m_scene->QueryByTag(params["tag"].get<std::string>()))
                     {
                         if (hits >= limit) { truncated = true; break; }
                         ++hits;
@@ -870,7 +871,7 @@ void Application::RegisterMcpEditorUiMethods()
                     err.name = "E_NOT_FOUND_ENTITY";
                     err.cause = "指定に合うエンティティが 1 つも無い";
                     err.details = {{"notFound", notFound}};
-                    if (!missNames.empty()) err.didYouMean = McpSuggestEntityNames(*m_scene, missNames.front());
+                    if (!missNames.empty()) err.didYouMean = McpSuggestEntityNames(*app.m_scene, missNames.front());
                     err.fix.push_back(MakeMcpFix("list_entities", json::object(), "実在のエンティティ名 / id を確かめる"));
                     throw err;
                 }

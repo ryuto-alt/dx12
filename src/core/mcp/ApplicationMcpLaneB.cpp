@@ -10,6 +10,7 @@
 #include <iterator>
 
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/sub/BuildState.h"
 #include "ecs/components/NameTag.h"
 #include "ecs/components/Transform.h"
@@ -239,12 +240,12 @@ bool AppAccess::VfxPlace(Application& app, const std::string& presetOrAsset, con
     return true;
 }
 
-void Application::RegisterMcpLaneBMethods()
+void McpRegistrar::RegisterLaneB(Application& app, McpContext& ctx)
 {
     using namespace appdetail;
-    AppAccess::VfxBindHost(*this);
+    AppAccess::VfxBindHost(app);
 
-    McpDefine("vfx_place", "asset:string,name:string,parent:any,parentName:any,position:any,preset:string", DX12E_MCP_HANDLER
+    app.McpDefine("vfx_place", "asset:string,name:string,parent:any,parentName:any,position:any,preset:string", MCP_REG_HANDLER
         {
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot place VFX while Playing; call dx12_stop first",
@@ -269,7 +270,7 @@ void Application::RegisterMcpLaneBMethods()
                 p = { pj[0].get<float>(), pj[1].get<float>(), pj[2].get<float>() };
             }
             entt::entity parent = entt::null;
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             if (params.contains("parent") && params.contains("parentName"))
                 throw McpError(McpErr::InvalidParam, "parent と parentName は同時に指定できない", "どちらか 1 つだけ渡す（entityId か名前）");
             if (params.contains("parent"))
@@ -291,7 +292,7 @@ void Application::RegisterMcpLaneBMethods()
                     throw McpError(McpErr::NotFound, "parentName not found: " + pn, "parentName は既存の名前と完全一致が要る");
             }
             entt::entity e = entt::null; std::string asset, err;
-            if (!AppAccess::VfxPlace(*this, target, DirectX::XMFLOAT3{p[0], p[1], p[2]}, parent, params.value("name", std::string()), e, asset, err))
+            if (!AppAccess::VfxPlace(app, target, DirectX::XMFLOAT3{p[0], p[1], p[2]}, parent, params.value("name", std::string()), e, asset, err))
                 throw McpError(McpErr::InvalidParam, err, "preset 名か assets 相対の .uvfx のパスを確かめる。中身の検査は読み込み時のエラーに場所つきで出る");
             resp["ok"] = true;
             resp["result"] = { {"entityId", static_cast<u32>(e)}, {"name", reg.get<NameTag>(e).name}, {"asset", asset},
@@ -299,7 +300,7 @@ void Application::RegisterMcpLaneBMethods()
                                {"note", "置いた。粒子は次のフレームから出る。決定論で撮るなら dx12_vfx_seek（t を指定）してから決定論スクリーンショット"} };
         });
 
-    McpDefine("vfx_seek", "entity:any,name:string,resume:bool,t:number", DX12E_MCP_HANDLER
+    app.McpDefine("vfx_seek", "entity:any,name:string,resume:bool,t:number", MCP_REG_HANDLER
         {
             if (!params.contains("t") || !params["t"].is_number())
                 throw McpError(McpErr::InvalidParam, "t（秒）が要る", "例: t:2.0（エフェクトの 2 秒目の状態へ決定論で移る）");
@@ -309,10 +310,10 @@ void Application::RegisterMcpLaneBMethods()
             vfx::SeekRequest r;
             r.t = t;
             r.resume = params.value("resume", false);
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             if (params.contains("entity") || params.contains("name"))
             {
-                r.entity = ResolveMcpEntity(*m_scene, params);
+                r.entity = ResolveMcpEntity(*app.m_scene, params);
                 if (!reg.all_of<VfxComponent>(r.entity))
                     throw McpError(McpErr::NotFound, "そのエンティティに VfxComponent が無い", "dx12_vfx_place で置いたエンティティの entityId を渡す");
             }
@@ -330,14 +331,14 @@ void Application::RegisterMcpLaneBMethods()
         });
 
     // W2-D1: 粒子の位置・速度・flags の読み戻し（読み取りだけ）。seek のたびに自動で記録され、数フレーム後に読める。
-    McpDefine("vfx_probe", "entity:any,name:string,emitter:int,maxCount:int", DX12E_MCP_HANDLER
+    app.McpDefine("vfx_probe", "entity:any,name:string,emitter:int,maxCount:int", MCP_REG_HANDLER
         {
             vfx::Runtime& rt = vfx::Runtime::Get();
             const int maxCount = params.value("maxCount", 4096);
             if (maxCount < 1 || maxCount > static_cast<int>(vfx::kProbeMaxParticles))
                 throw McpError(McpErr::InvalidParam, "maxCount は 1〜" + std::to_string(vfx::kProbeMaxParticles), "既定は 4096");
             entt::entity want = entt::null;
-            if (params.contains("entity") || params.contains("name")) want = ResolveMcpEntity(*m_scene, params);
+            if (params.contains("entity") || params.contains("name")) want = ResolveMcpEntity(*app.m_scene, params);
             const int wantEmitter = params.contains("emitter") ? params["emitter"].get<int>() : -1;
             const vfx::ProbeSnapshot& snap = rt.GetProbe();
             const vfx::Stats& st = rt.GetStats();
@@ -380,30 +381,30 @@ void Application::RegisterMcpLaneBMethods()
                                {"flagBits", {{"resting", 1}, {"collided", 2}}}, {"instances", out} };
         });
 
-    McpDefine("vfx_stats", "", DX12E_MCP_HANDLER
+    app.McpDefine("vfx_stats", "", MCP_REG_HANDLER
         {
             resp["ok"] = true;
             resp["result"] = VfxStatsJson();
         });
 
     // ---- W2-BD-B2: TAA v2 / リアクティブマスク ----
-    McpDefine("get_taa_v2", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_taa_v2", "", MCP_REG_HANDLER
         {
             resp["ok"] = true;
-            resp["result"] = TaaV2Json(m_scene->GetTaaSettings().v2);
+            resp["result"] = TaaV2Json(app.m_scene->GetTaaSettings().v2);
         });
 
-    McpDefine("set_taa_v2", "disoccRelDepth:any,disocclusionMode:any,mipBiasOffset:any,quality:any,rcasEnabled:any,rcasSharpness:any,"
+    app.McpDefine("set_taa_v2", "disoccRelDepth:any,disocclusionMode:any,mipBiasOffset:any,quality:any,rcasEnabled:any,rcasSharpness:any,"
               "reactiveEnabled:any,reactiveMax:any,reactiveScale:any,reactiveThreshold:any,stableFrames:any,stableGammaMin:any,"
-              "taauScale:any,velFeedbackPx:any,vfxCoverage:any", DX12E_MCP_HANDLER
+              "taauScale:any,velFeedbackPx:any,vfxCoverage:any", MCP_REG_HANDLER
         {
             if (params.contains("vfxCoverage"))   // W2-D3: VFX の被覆の opt-in（セッション限り。Undo の対象外）
             {
                 if (!params["vfxCoverage"].is_boolean()) throw McpError(McpErr::InvalidParam, "vfxCoverage must be a bool", "true か false を渡す");
                 vfx::Runtime::Get().SetReactiveCoverage(params["vfxCoverage"].get<bool>());
             }
-            McpUndo().TrackSceneValue(m_scene->GetTaaSettings());   // Undo 1 件（McpUndoTrack の汎用経路）
-            TaaV2 v = m_scene->GetTaaSettings().v2;
+            app.McpUndo().TrackSceneValue(app.m_scene->GetTaaSettings());   // Undo 1 件（McpUndoTrack の汎用経路）
+            TaaV2 v = app.m_scene->GetTaaSettings().v2;
             auto boolParam = [&](const char* k, bool& dst)
             {
                 if (!params.contains(k)) return;
@@ -424,36 +425,36 @@ void Application::RegisterMcpLaneBMethods()
             v.mipBiasOffset     = McpFloatParam(params, "mipBiasOffset",     v.mipBiasOffset,     -2.0f, 1.0f);
             v.taauScale         = McpFloatParam(params, "taauScale",         v.taauScale,         0.33f, 1.0f);
             v.rcasSharpness     = McpFloatParam(params, "rcasSharpness",     v.rcasSharpness,     0.0f, 2.0f);
-            const bool qualityChanged = v.quality != m_scene->GetTaaSettings().v2.quality;
-            m_scene->GetTaaSettings().v2 = v;
-            if (qualityChanged) InvalidateTemporalHistory(/*includeDdgi*/ false);   // v1 <-> v2 で履歴の中身が違う
+            const bool qualityChanged = v.quality != app.m_scene->GetTaaSettings().v2.quality;
+            app.m_scene->GetTaaSettings().v2 = v;
+            if (qualityChanged) app.InvalidateTemporalHistory(/*includeDdgi*/ false);   // v1 <-> v2 で履歴の中身が違う
             resp["ok"] = true;
             resp["result"] = TaaV2Json(v);
             resp["result"]["note"] = "quality=1 の v2 は TAA が有効（dx12_set_taa enabled:true）で、速度プリパスが走るフレームから効く。反映は次のフレームから";
         });
 
-    McpDefine("get_reactive_stats", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_reactive_stats", "", MCP_REG_HANDLER
         {
             const ReactiveStats st = ReactiveMaskFeature::Stats();
-            const TaaV2& v = m_scene->GetTaaSettings().v2;
+            const TaaV2& v = app.m_scene->GetTaaSettings().v2;
             resp["ok"] = true;
             resp["result"] = { {"quality", v.quality}, {"reactiveEnabled", v.reactiveEnabled},
                                {"recordedFrames", st.recordedFrames}, {"copyRecorded", st.copyRecorded},
                                {"width", st.width}, {"height", st.height}, {"vramBytes", st.vramBytes},
                                {"coverageDrawn", st.coverageDrawn},
-                               {"v2HistoryActive", m_taaPass ? m_taaPass->V2Active() : false},
-                               {"v2HistoryVramBytes", m_taaPass ? m_taaPass->V2VramBytes() : u64(0)},
-                               {"particleDrawCount", AppAccess::ParticleDrawCount(*this)} };
+                               {"v2HistoryActive", app.m_taaPass ? app.m_taaPass->V2Active() : false},
+                               {"v2HistoryVramBytes", app.m_taaPass ? app.m_taaPass->V2VramBytes() : u64(0)},
+                               {"particleDrawCount", AppAccess::ParticleDrawCount(app)} };
         });
 
     // ---- W2-BD-B7: TAAU ----
-    McpDefine("get_taau_stats", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_taau_stats", "", MCP_REG_HANDLER
         {
             resp["ok"] = true;
-            resp["result"] = AppAccess::TaauStats(*this);
+            resp["result"] = AppAccess::TaauStats(app);
         });
 
-    AppAccess::BsRegisterMcp(*this);   // W2-BD-B4: get/set_startup_sound_mode（定義は lane-B:bs ブロック）
+    AppAccess::BsRegisterMcp(app);   // W2-BD-B4: get/set_startup_sound_mode（定義は lane-B:bs ブロック）
 }
 
 // ---- W2-BD-B7: TAAU の口（ApplicationRender.cpp / ApplicationPipeline.cpp / ApplicationMcpLaneC.cpp の TaauWanted が呼ぶ）----

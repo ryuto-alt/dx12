@@ -10,6 +10,7 @@
 //   guarded（confirm_token が要る）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/sub/ProjectState.h"
 #include "core/mcp/McpGitCommon.h"
 #include "core/sub/McpJobState.h"
@@ -385,7 +386,7 @@ json CheckpointJson(const gitcheckpoint::Info& c)
 } // namespace
 
 // ---- 追加の Git / GitHub method ----
-void Application::RegisterMcpGitOpsMethods()
+void McpRegistrar::RegisterGitOps(Application& app, McpContext& ctx)
 {
     // ===================================================================
     // 履歴・差分・提案（読み取り）
@@ -396,9 +397,9 @@ void Application::RegisterMcpGitOpsMethods()
                          {PI("limit", "返す件数（既定 30）", "1", "200", "30"), PI("skip", "先頭から読み飛ばす件数（続きを読むとき）", "0", "100000", "0"),
                           PS("path", "このファイルの履歴だけ（プロジェクトからの相対パス）")});
         m.next = {{"git_diff", "コミットの中身を見る（rev に hash）"}, {"git_revert", "コミットを打ち消す"}};
-        McpDefine("git_log", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_log", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const int limit = std::clamp(params.value("limit", 30), 1, 200);
                 const int skip  = std::max(0, params.value("skip", 0));
                 const std::string path = params.value("path", std::string());
@@ -426,9 +427,9 @@ void Application::RegisterMcpGitOpsMethods()
                          {PS("path", "このファイルの差分（プロジェクトからの相対パス）。省略で一覧"), PS("rev", "コミット id。そのコミットが入れた差（親との差）"),
                           PB("staged", "true: ステージ済みの差（git diff --cached）"), PI("maxLines", "テキスト差分の最大行数（既定 200）", "10", "2000", "200")});
         m.next = {{"git_commit_suggest", "差分からコミットメッセージの案を作る"}};
-        McpDefine("git_diff", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_diff", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::string path = NormRel(params.value("path", std::string()));
                 const std::string rev  = params.value("rev", std::string());
                 const bool staged      = params.value("staged", false);
@@ -507,16 +508,16 @@ void Application::RegisterMcpGitOpsMethods()
                     d["truncated"] = trunc;
                     return r.ok() ? Done() : r;
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("git_commit_suggest", "今の変更（シーンは中身まで読む）から、コミットメッセージの案を作る: {message}。そのまま git_commit に渡すか、直して使う。",
                          "git commit message suggest コミットメッセージ 提案 案 要約", McpEffect::Read, 700000, true, false, {});
         m.next = {{"git_commit", "案を message に渡す（先に dryRun:true で確かめられる）"}};
-        McpDefine("git_commit_suggest", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_commit_suggest", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 McpGitJobSpec s;
                 s.method = method;
                 s.label  = "MCP: コミットメッセージの案";
@@ -525,16 +526,16 @@ void Application::RegisterMcpGitOpsMethods()
                     d["message"] = commitsuggest::Suggest(root, opt.cancel);
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("git_conflict_forecast", "リモートの変更と自分の変更が重なっていて競合しそうなファイルを、取り込む前に予報する: {available, remoteRef, files[{path,level,detail}], summary}。通信はしない（最後の git_fetch までの状態で見る）。",
                          "git conflict forecast 競合 予報 予測 衝突", McpEffect::Read, 700000, true, false, {});
         m.next = {{"git_fetch", "最新を取ってから見直す"}, {"git_pull", "取り込む（先に dryRun:true）"}};
-        McpDefine("git_conflict_forecast", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_conflict_forecast", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 McpGitJobSpec s;
                 s.method = method;
                 s.label  = "MCP: 競合の予報";
@@ -554,7 +555,7 @@ void Application::RegisterMcpGitOpsMethods()
                     d["summary"]   = conflictforecast::SummaryText(f);
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
 
@@ -566,9 +567,9 @@ void Application::RegisterMcpGitOpsMethods()
                          "git stage add ステージ 追加 index", McpEffect::WriteFile, 700000, true, false,
                          {PA("paths", "ステージするパス（プロジェクトからの相対。文字列か配列）。省略で全部")});
         m.next = {{"git_commit", "stagedOnly:true でステージ済みだけコミット"}};
-        McpDefine("git_stage", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_stage", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::vector<std::string> paths = RelPaths(params, "paths");
                 McpGitJobSpec s;
                 s.method = method;
@@ -585,16 +586,16 @@ void Application::RegisterMcpGitOpsMethods()
                     d["staged"] = targets.size();
                     return gitops::Stage(root, targets, opt);
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("git_unstage", "ステージを外す（git restore --staged。作業ツリーの中身は変えない）。paths 省略で全部。",
                          "git unstage reset ステージ解除 外す", McpEffect::WriteFile, 700000, true, false,
                          {PA("paths", "外すパス（プロジェクトからの相対。文字列か配列）。省略で全部")});
-        McpDefine("git_unstage", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_unstage", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::vector<std::string> paths = RelPaths(params, "paths");
                 McpGitJobSpec s;
                 s.method = method;
@@ -611,7 +612,7 @@ void Application::RegisterMcpGitOpsMethods()
                     d["unstaged"] = targets.size();
                     return gitops::Unstage(root, targets, opt);
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
@@ -620,14 +621,14 @@ void Application::RegisterMcpGitOpsMethods()
                          {PA("paths", "破棄するパス（プロジェクトからの相対。文字列か配列）。省略で全部"), PB("includeUntracked", "true: 未追跡（新規）ファイルも消す"),
                           PB("allowLarge", "true: 退避が 1GB を超えても続ける"), kDry(), kBg()});
         m.next = {{"git_checkpoint_list", "破棄前に保存点から戻すこともできる"}};
-        McpDefine("git_discard", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_discard", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::vector<std::string> paths = RelPaths(params, "paths");
                 const bool untracked = params.value("includeUntracked", false);
                 const bool allowLarge = params.value("allowLarge", false);
                 const bool dry = params.value("dryRun", false);
-                const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), Sub<ProjectState>().projectInfo.rootDir);
+                const std::string sceneRel = SceneRelOf(app.m_editorCtx ? app.m_editorCtx->currentScenePath : std::string(), app.Sub<ProjectState>().projectInfo.rootDir);
                 McpGitJobSpec s;
                 s.method     = method;
                 s.label      = "MCP: 変更の破棄";
@@ -665,7 +666,7 @@ void Application::RegisterMcpGitOpsMethods()
                                      {MakeMcpFix("git_discard", json{{"allowLarge", true}}, "大きい退避を承知で破棄する（確認トークンが要る）")});
                     return r;
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
 
@@ -675,9 +676,9 @@ void Application::RegisterMcpGitOpsMethods()
     {
         McpMeta m = GitM("git_stash_list", "一時退避（stash）の一覧を返す: {stashes[{sha,ref,message,time,createdByEngine}]}。sha で git_stash_apply / git_stash_drop に渡す。",
                          "git stash list 退避 一覧 スタッシュ", McpEffect::Read, 60000, false, false, {});
-        McpDefine("git_stash_list", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_stash_list", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 json arr = json::array();
                 for (const auto& st : gitops::StashList(root)) arr.push_back(StashJson(st));
                 resp["ok"] = true;
@@ -689,9 +690,9 @@ void Application::RegisterMcpGitOpsMethods()
                          "git stash push 退避 一時保存 スタッシュ 保存", McpEffect::WriteFile, 700000, true, false,
                          {kBg()});
         m.next = {{"git_stash_apply", "退避した変更を戻す（sha は git_stash_list）"}};
-        McpDefine("git_stash_push", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_stash_push", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 McpGitJobSpec s;
                 s.method     = method;
                 s.label      = "MCP: 変更の退避";
@@ -704,21 +705,21 @@ void Application::RegisterMcpGitOpsMethods()
                     d["message"] = msg;
                     return r;
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("git_stash_apply", "退避した変更を作業ツリーへ戻す。成功したらその退避を消す（dropAfter:false で残せる）。競合すると退避は残る。",
                          "git stash apply pop 退避を戻す スタッシュ 復元", McpEffect::Guarded, 700000, true, true,
                          {PS("sha", "退避の sha（git_stash_list）", true), PB("dropAfter", "成功したら退避を消す（既定 true）"), kDry(), kBg()});
-        McpDefine("git_stash_apply", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_stash_apply", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::string sha = RequireStr(params, "sha");
                 RequireSha(sha);
                 const bool dropAfter = params.value("dropAfter", true);
                 const bool dry = params.value("dryRun", false);
-                const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), Sub<ProjectState>().projectInfo.rootDir);
+                const std::string sceneRel = SceneRelOf(app.m_editorCtx ? app.m_editorCtx->currentScenePath : std::string(), app.Sub<ProjectState>().projectInfo.rootDir);
                 McpGitJobSpec s;
                 s.method     = method;
                 s.label      = "MCP: 退避を戻す";
@@ -733,16 +734,16 @@ void Application::RegisterMcpGitOpsMethods()
                     d["sha"] = sha;
                     return gitops::StashApply(root, sha, dropAfter, opt);
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("git_stash_drop", "退避を 1 件消す（戻せなくなる）。sha は git_stash_list。",
                          "git stash drop 退避を消す スタッシュ 削除", McpEffect::Guarded, 700000, true, false,
                          {PS("sha", "消す退避の sha", true)});
-        McpDefine("git_stash_drop", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_stash_drop", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::string sha = RequireStr(params, "sha");
                 RequireSha(sha);
                 McpGitJobSpec s;
@@ -753,7 +754,7 @@ void Application::RegisterMcpGitOpsMethods()
                     d["sha"] = sha;
                     return gitops::StashDrop(root, sha);
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
 
@@ -764,13 +765,13 @@ void Application::RegisterMcpGitOpsMethods()
         McpMeta m = GitM("git_revert", "コミットを打ち消す新しいコミットを作る（git revert。履歴は書き換えない）。sha は git_log の hash。競合したら途中で止めず、取り消しを中止して元の状態へ戻す。",
                          "git revert 打ち消す 取り消し コミットを戻す", McpEffect::Guarded, 700000, true, true,
                          {PS("sha", "打ち消すコミットの id", true), kDry(), kBg()});
-        McpDefine("git_revert", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_revert", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::string sha = RequireStr(params, "sha");
                 RequireSha(sha);
                 const bool dry = params.value("dryRun", false);
-                const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), Sub<ProjectState>().projectInfo.rootDir);
+                const std::string sceneRel = SceneRelOf(app.m_editorCtx ? app.m_editorCtx->currentScenePath : std::string(), app.Sub<ProjectState>().projectInfo.rootDir);
                 McpGitJobSpec s;
                 s.method     = method;
                 s.label      = "MCP: コミットを打ち消す";
@@ -793,16 +794,16 @@ void Application::RegisterMcpGitOpsMethods()
                     d["mergeInProgress"] = GitIntegration::GetRepoState(root) == GitRepoState::Reverting;
                     return r;
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("git_restore_file", "ファイルを指定コミットの中身へ戻す（作業ツリーとステージだけ変える。コミットはしない）。戻す前の中身は退避される。",
                          "git restore file ファイルを戻す 過去の版 チェックアウト 古い版", McpEffect::Guarded, 700000, true, true,
                          {PS("sha", "戻したい版のコミット id（git_log）", true), PS("path", "戻すファイル（プロジェクトからの相対）", true), kDry()});
-        McpDefine("git_restore_file", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_restore_file", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::string sha = RequireStr(params, "sha");
                 const std::string path = NormRel(RequireStr(params, "path"));
                 RequireSha(sha);
@@ -810,7 +811,7 @@ void Application::RegisterMcpGitOpsMethods()
                     throw McpError(McpErr::InvalidParam, "not a single project-relative file path: " + path,
                                    "戻せるのは 1 つのファイルだけ。空・\".\"・末尾が \"/\" のフォルダ・* ? [ を含む指定は断る（フォルダごと戻したいときは 1 ファイルずつ）");
                 const bool dry = params.value("dryRun", false);
-                const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), Sub<ProjectState>().projectInfo.rootDir);
+                const std::string sceneRel = SceneRelOf(app.m_editorCtx ? app.m_editorCtx->currentScenePath : std::string(), app.Sub<ProjectState>().projectInfo.rootDir);
                 McpGitJobSpec s;
                 s.method     = method;
                 s.label      = "MCP: ファイルを過去の版へ";
@@ -833,7 +834,7 @@ void Application::RegisterMcpGitOpsMethods()
                     d["sha"] = sha;
                     return gitops::RestoreFileAt(root, sha, path, opt);
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
@@ -841,9 +842,9 @@ void Application::RegisterMcpGitOpsMethods()
                          "git branch create ブランチ作成 新しいブランチ", McpEffect::WriteFile, 700000, true, false,
                          {PS("name", "新しいブランチ名", true), PS("from", "作成元（コミット id かブランチ名）。省略で HEAD")});
         m.next = {{"git_checkout", "作ったブランチへ切り替える"}};
-        McpDefine("git_branch_create", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_branch_create", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::string name = RequireStr(params, "name");
                 if (!GitIntegration::IsValidBranchName(name))
                     throw McpError(McpErr::InvalidParam, "invalid branch name: " + name, "空白や ~ ^ : ? * [ \\ .. は使えない");
@@ -859,16 +860,16 @@ void Application::RegisterMcpGitOpsMethods()
                     if (!gitparse::IsSafeGitArgument(from)) { GitResult f; f.exitCode = kGitExitLaunchFailed; f.output = f.err = "作成元の指定が正しくありません"; return f; }
                     return GitIntegration::RunGitArgs(root, {"branch", name, from}, opt);
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("git_branch_delete", "ブランチを消す。今いるブランチは消せない。マージされていないブランチは force:true が要る（コミットが孤立する）。",
                          "git branch delete ブランチ削除 消す", McpEffect::Guarded, 700000, true, false,
                          {PS("name", "消すブランチ名", true), PB("force", "true: マージされていなくても消す（git branch -D）")});
-        McpDefine("git_branch_delete", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_branch_delete", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::string name = RequireStr(params, "name");
                 if (!GitIntegration::IsValidBranchName(name))
                     throw McpError(McpErr::InvalidParam, "invalid branch name: " + name, "git_branches で名前を確かめる");
@@ -888,7 +889,7 @@ void Application::RegisterMcpGitOpsMethods()
                     d["branch"] = name;
                     return GitIntegration::DeleteBranch(root, name, force);
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
 
@@ -899,9 +900,9 @@ void Application::RegisterMcpGitOpsMethods()
         McpMeta m = GitM("git_scene_conflicts", "マージ・pull で競合したシーンを、項目ごとに読む: {scenes[{scene, conflicts[{index,type,entity,component,field,base,ours,theirs}]}]}。解決は git_scene_resolve。",
                          "git scene conflicts シーン競合 マージ競合 コンフリクト", McpEffect::Read, 700000, true, false, {});
         m.next = {{"git_scene_resolve", "項目ごとに ours / theirs を選んで解決する"}};
-        McpDefine("git_scene_conflicts", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_scene_conflicts", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 McpGitJobSpec s;
                 s.method = method;
                 s.label  = "MCP: シーンの競合を読む";
@@ -926,7 +927,7 @@ void Application::RegisterMcpGitOpsMethods()
                     d["conflictedFiles"] = GitIntegration::ConflictedFiles(root);
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
@@ -935,9 +936,9 @@ void Application::RegisterMcpGitOpsMethods()
                          {PS("scene", "競合しているシーン（git_scene_conflicts の scene）", true), PE("all", "ours|theirs", nullptr, "全項目をこちらの版に"),
                           PA("choices", "項目ごとの選択（\"ours\"/\"theirs\" の配列）")});
         m.next = {{"git_commit", "全部解決したらマージを完了する"}};
-        McpDefine("git_scene_resolve", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_scene_resolve", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::string scene = NormRel(RequireStr(params, "scene"));
                 const std::string all = params.value("all", std::string());
                 std::vector<std::string> choices = StrList(params, "choices");
@@ -975,7 +976,7 @@ void Application::RegisterMcpGitOpsMethods()
                                  {MakeMcpFix("git_scene_conflicts", json::object(), "競合中のシーンの一覧")});
                     return Done(false);
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
 
@@ -987,9 +988,9 @@ void Application::RegisterMcpGitOpsMethods()
                          "git checkpoint list 保存点 一覧 セーブポイント バックアップ", McpEffect::Read, 60000, false, false,
                          {PI("limit", "返す件数（既定 20）", "1", "200", "20"), PS("branch", "このブランチの保存点（既定は今のブランチ）"), PS("ref", "この保存点と今の作業ツリーの差も返す")});
         m.next = {{"git_checkpoint_restore", "保存点へ戻す（先に dryRun:true）"}};
-        McpDefine("git_checkpoint_list", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_checkpoint_list", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const int limit = std::clamp(params.value("limit", 20), 1, 200);
                 const std::string ref = params.value("ref", std::string());
                 const auto list = gitcheckpoint::List(root, params.value("branch", std::string()), ref.empty() ? limit : 0);
@@ -1019,9 +1020,9 @@ void Application::RegisterMcpGitOpsMethods()
                          "git checkpoint create 保存点 作成 セーブ 保険", McpEffect::WriteFile, 700000, true, false,
                          {PS("reason", "保存の理由（履歴に残る。既定 \"MCP: 手動の保存点\"）")});
         m.next = {{"git_checkpoint_restore", "後で戻す"}};
-        McpDefine("git_checkpoint_create", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_checkpoint_create", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 std::string reason = params.value("reason", std::string());
                 if (reason.empty()) reason = "MCP: 手動の保存点";
                 McpGitJobSpec s;
@@ -1042,20 +1043,20 @@ void Application::RegisterMcpGitOpsMethods()
                     if (!r.ok) return Done(false, r.error.empty() ? "checkpoint failed" : r.error);
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("git_checkpoint_restore", "保存点の内容へ作業ツリーを戻す（paths で一部のファイルだけも可）。戻す直前の状態も保存点として残る＝戻した操作を取り消せる。",
                          "git checkpoint restore 保存点 復元 戻す ロールバック", McpEffect::Guarded, 700000, true, true,
                          {PS("ref", "保存点の ref か commit（git_checkpoint_list）", true), PA("paths", "一部だけ戻すパス（プロジェクトからの相対。文字列か配列）"), kDry(), kBg()});
-        McpDefine("git_checkpoint_restore", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_checkpoint_restore", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::string ref = RequireStr(params, "ref");
                 const std::vector<std::string> paths = RelPaths(params, "paths");
                 const bool dry = params.value("dryRun", false);
-                const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), Sub<ProjectState>().projectInfo.rootDir);
+                const std::string sceneRel = SceneRelOf(app.m_editorCtx ? app.m_editorCtx->currentScenePath : std::string(), app.Sub<ProjectState>().projectInfo.rootDir);
                 McpGitJobSpec s;
                 s.method     = method;
                 s.label      = "MCP: 保存点へ戻す";
@@ -1093,7 +1094,7 @@ void Application::RegisterMcpGitOpsMethods()
                     d["commit"] = commit;
                     return gitcheckpoint::Restore(root, commit, paths, opt);
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
 
@@ -1104,9 +1105,9 @@ void Application::RegisterMcpGitOpsMethods()
         McpMeta m = GitM("git_lfs_status", "Git LFS の状態: {installed, repoUsesLfs, hooksInstalled, trackedPatterns[]}。大きいファイル（E_LARGE_FILE）の対処の前に読む。",
                          "git lfs status large file 大きいファイル", McpEffect::Read, 60000, false, false, {});
         m.next = {{"git_lfs_track", "LFS で管理するパターンを足す"}};
-        McpDefine("git_lfs_status", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_lfs_status", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const LfsInfo l = GitIntegration::GetLfsInfo(root);
                 resp["ok"] = true;
                 resp["result"] = {{"installed", l.installed}, {"repoUsesLfs", l.repoUsesLfs}, {"hooksInstalled", l.hooksInstalled}, {"trackedPatterns", l.trackedPatterns}};
@@ -1116,9 +1117,9 @@ void Application::RegisterMcpGitOpsMethods()
         McpMeta m = GitM("git_lfs_track", "Git LFS を有効にして、パターンを LFS 管理にする（.gitattributes へ追記。履歴は書き換えない）。patterns 省略で既定の対象（画像・モデル・音声など）。renormalize:true で今あるファイルも LFS へ載せ替える。",
                          "git lfs track 大きいファイル LFS 管理 gitattributes E_LARGE_FILE", McpEffect::WriteFile, 700000, true, false,
                          {PA("patterns", "パターン（\"*.png\" など。文字列か配列）。省略で既定"), PB("renormalize", "true: 既にあるファイルも LFS へ載せ替える")});
-        McpDefine("git_lfs_track", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_lfs_track", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 std::vector<std::string> patterns = StrList(params, "patterns");
                 const bool renorm = params.value("renormalize", false);
                 // .gitattributes は 1 行 1 パターン。改行・制御文字・空白・引用符を含むパターンは、別の属性を紛れ込ませられるので断る
@@ -1139,16 +1140,16 @@ void Application::RegisterMcpGitOpsMethods()
                     GitIntegration::InvalidateLfsCache();
                     return r;
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("git_lfs_locks", "LFS のファイルロックの一覧: {available, reason, locks[{path,owner,lockedAt,mine}]}。ロックを使っていないリポジトリは available:false。",
                          "git lfs locks ロック 排他 ファイルロック 誰が編集", McpEffect::Read, 700000, true, false, {});
         m.next = {{"git_lfs_lock", "自分でロックする"}};
-        McpDefine("git_lfs_locks", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_lfs_locks", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 McpGitJobSpec s;
                 s.method = method;
                 s.label  = "MCP: ロックの一覧";
@@ -1164,16 +1165,16 @@ void Application::RegisterMcpGitOpsMethods()
                     d["verified"] = r.verified;
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("git_lfs_lock", "ファイルを LFS ロックする（他の人が同時に編集しないための予約）。他の人が持っているロックは取れない（E_LOCKED）。",
                          "git lfs lock ロックする 予約 排他", McpEffect::WriteFile, 700000, true, false,
                          {PS("path", "ロックするファイル（プロジェクトからの相対）", true)});
-        McpDefine("git_lfs_lock", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_lfs_lock", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::string path = NormRel(RequireStr(params, "path"));
                 if (!SafeRel(path)) throw McpError(McpErr::InvalidParam, "not a project-relative path: " + path, "相対パスで渡す");
                 McpGitJobSpec s;
@@ -1181,16 +1182,16 @@ void Application::RegisterMcpGitOpsMethods()
                 s.label   = "MCP: ファイルをロック";
                 s.network = true;
                 s.task = [root, path](json& d, const GitRunOptions& opt) -> GitResult { d["path"] = path; return gitlocks::Lock(root, path, opt.cancel); };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("git_lfs_unlock", "LFS ロックを解除する。自分のロックだけ。他の人のロックを外す force:true は、持ち主に断ってから（人に確認する）。",
                          "git lfs unlock ロック解除 解放", McpEffect::Guarded, 700000, true, false,
                          {PS("path", "解除するファイル（プロジェクトからの相対）", true), PB("force", "true: 他の人のロックも外す（持ち主の作業を壊しうる）")});
-        McpDefine("git_lfs_unlock", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("git_lfs_unlock", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::string path = NormRel(RequireStr(params, "path"));
                 if (!SafeRel(path)) throw McpError(McpErr::InvalidParam, "not a project-relative path: " + path, "相対パスで渡す");
                 const bool force = params.value("force", false);
@@ -1199,7 +1200,7 @@ void Application::RegisterMcpGitOpsMethods()
                 s.label   = "MCP: ロック解除";
                 s.network = true;
                 s.task = [root, path, force](json& d, const GitRunOptions& opt) -> GitResult { d["path"] = path; d["force"] = force; return gitlocks::Unlock(root, path, force, opt.cancel); };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
 
@@ -1209,9 +1210,9 @@ void Application::RegisterMcpGitOpsMethods()
     {
         McpMeta m = GitM("gh_account", "GitHub CLI のログイン状態とこのリポジトリの情報: {loggedIn, accounts[{host,login,active}], repo{nameWithOwner,defaultBranch,visibility,url}}。未ログインは loggedIn:false（ログインは人が Git 窓で行う）。",
                          "gh account github ログイン 状態 リポジトリ情報 auth", McpEffect::Read, 120000, true, false, {});
-        McpDefine("gh_account", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("gh_account", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 McpGitJobSpec s;
                 s.method  = method;
                 s.label   = "MCP: GitHub アカウント";
@@ -1238,7 +1239,7 @@ void Application::RegisterMcpGitOpsMethods()
                         d["note"] = "未ログイン。人が Git 窓の「GitHub にログイン」を押す（AI はトークンを扱わない）";
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
@@ -1247,9 +1248,9 @@ void Application::RegisterMcpGitOpsMethods()
                          {PE("filter", "mine|review|all", "\"all\"", "mine: 自分が作った / review: レビュー依頼されている / all: すべて"),
                           PE("state", "open|closed|merged|all", "\"open\"", "状態"), PI("limit", "最大件数", "1", "100", "30")});
         m.next = {{"gh_pr_view", "1 件の詳細（変更ファイル・CI・レビュー）"}};
-        McpDefine("gh_pr_list", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("gh_pr_list", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::string f = params.value("filter", std::string("all"));
                 const std::string st = params.value("state", std::string("open"));
                 const int limit = std::clamp(params.value("limit", 30), 1, 100);
@@ -1267,7 +1268,7 @@ void Application::RegisterMcpGitOpsMethods()
                     d["prs"] = arr;
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
@@ -1275,9 +1276,9 @@ void Application::RegisterMcpGitOpsMethods()
                          "gh pr view プルリクエスト 詳細 レビュー CI チェック", McpEffect::Read, 120000, true, false,
                          {PI("number", "PR 番号（gh_pr_list）", "1", "999999", nullptr, true)});
         m.next = {{"gh_pr_checkout", "手元へ持ってくる"}, {"gh_pr_merge", "マージする（承認が要る）"}};
-        McpDefine("gh_pr_view", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("gh_pr_view", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const int number = RequireNumber(params, "number");
                 McpGitJobSpec s;
                 s.method  = method;
@@ -1290,7 +1291,7 @@ void Application::RegisterMcpGitOpsMethods()
                     d["pr"] = PrJson(r.value, true);
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
@@ -1299,9 +1300,9 @@ void Application::RegisterMcpGitOpsMethods()
                          {PS("title", "PR の題（省略で案）"), PS("body", "本文（省略で案）"), PS("base", "取り込み先ブランチ（省略で既定ブランチ）"), PB("draft", "true: ドラフトで作る"),
                           PA("reviewers", "レビュワーの GitHub ユーザー名（文字列かカンマ区切り / 配列）"), kDry(), kBg()});
         m.next = {{"gh_pr_view", "作った PR を確かめる"}};
-        McpDefine("gh_pr_create", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("gh_pr_create", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 ghclient::PrCreateArgs a;
                 a.title = params.value("title", std::string());
                 a.body  = params.value("body", std::string());
@@ -1343,19 +1344,19 @@ void Application::RegisterMcpGitOpsMethods()
                     d["title"] = a.title;
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("gh_pr_checkout", "プルリクエストのブランチを手元へ持ってきて切り替える（gh pr checkout。作業ツリーが変わる）。dryRun:true で変わるファイルを確かめられる。",
                          "gh pr checkout プルリクエスト チェックアウト 手元 試す", McpEffect::Guarded, 180000, true, true,
                          {PI("number", "PR 番号", "1", "999999", nullptr, true), kDry(), kBg()});
-        McpDefine("gh_pr_checkout", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("gh_pr_checkout", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const int number = RequireNumber(params, "number");
                 const bool dry = params.value("dryRun", false);
-                const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), Sub<ProjectState>().projectInfo.rootDir);
+                const std::string sceneRel = SceneRelOf(app.m_editorCtx ? app.m_editorCtx->currentScenePath : std::string(), app.Sub<ProjectState>().projectInfo.rootDir);
                 McpGitJobSpec s;
                 s.method     = method;
                 s.label      = "MCP: PR をチェックアウト";
@@ -1378,16 +1379,16 @@ void Application::RegisterMcpGitOpsMethods()
                     d["branch"] = GitIntegration::CurrentBranch(root);
                     return r;
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("gh_pr_merge", "プルリクエストをマージする（外向き・取り消せない）。CI が通っているか gh_pr_view で確かめてから。リモートのブランチは消さない。",
                          "gh pr merge プルリクエスト マージ 取り込む", McpEffect::Guarded, 180000, true, false,
                          {PI("number", "PR 番号", "1", "999999", nullptr, true), PE("method", "merge|squash|rebase", "\"merge\"", "マージの方法")});
-        McpDefine("gh_pr_merge", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("gh_pr_merge", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const int number = RequireNumber(params, "number");
                 const std::string mm = params.value("method", std::string("merge"));
                 McpGitJobSpec s;
@@ -1403,16 +1404,16 @@ void Application::RegisterMcpGitOpsMethods()
                     d["detail"] = Clip(r.value, 500);
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("gh_pr_comment", "プルリクエストへコメントを書く（公開される）。",
                          "gh pr comment コメント プルリクエスト 返信", McpEffect::Guarded, 180000, true, false,
                          {PI("number", "PR 番号", "1", "999999", nullptr, true), PS("body", "コメント本文", true)});
-        McpDefine("gh_pr_comment", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("gh_pr_comment", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const int number = RequireNumber(params, "number");
                 const std::string body = RequireStr(params, "body");
                 McpGitJobSpec s;
@@ -1426,16 +1427,16 @@ void Application::RegisterMcpGitOpsMethods()
                     d["url"] = r.value;
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("gh_issue_list", "Issue の一覧: {issues[{number,title,author,state,labels,assignees,commentCount,url}]}。",
                          "gh issue list イシュー 課題 一覧 バグ報告", McpEffect::Read, 120000, true, false,
                          {PE("filter", "open|mine|closed|all", "\"open\"", "open: 開いている / mine: 自分に割り当て / closed / all"), PS("label", "このラベルだけ"), PI("limit", "最大件数", "1", "100", "30")});
-        McpDefine("gh_issue_list", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("gh_issue_list", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::string f = params.value("filter", std::string("open"));
                 const std::string label = params.value("label", std::string());
                 const int limit = std::clamp(params.value("limit", 30), 1, 100);
@@ -1453,16 +1454,16 @@ void Application::RegisterMcpGitOpsMethods()
                     d["issues"] = arr;
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("gh_issue_create", "GitHub の Issue を作る（公開される。外向きの操作で取り消せない）。",
                          "gh issue create イシュー 作成 課題 バグ報告 起票", McpEffect::Guarded, 180000, true, false,
                          {PS("title", "題", true), PS("body", "本文"), PA("labels", "ラベル（文字列かカンマ区切り / 配列）")});
-        McpDefine("gh_issue_create", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("gh_issue_create", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::string title = RequireStr(params, "title");
                 const std::string body = params.value("body", std::string());
                 std::string labels;
@@ -1478,16 +1479,16 @@ void Application::RegisterMcpGitOpsMethods()
                     d["url"] = r.value;
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("gh_issue_comment", "Issue へコメントを書く（公開される）。",
                          "gh issue comment イシュー コメント 返信", McpEffect::Guarded, 180000, true, false,
                          {PI("number", "Issue 番号", "1", "999999", nullptr, true), PS("body", "コメント本文", true)});
-        McpDefine("gh_issue_comment", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("gh_issue_comment", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const int number = RequireNumber(params, "number");
                 const std::string body = RequireStr(params, "body");
                 McpGitJobSpec s;
@@ -1501,16 +1502,16 @@ void Application::RegisterMcpGitOpsMethods()
                     d["url"] = r.value;
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("gh_issue_close", "Issue を閉じる（comment を付けられる）。",
                          "gh issue close イシュー 閉じる クローズ 完了", McpEffect::Guarded, 180000, true, false,
                          {PI("number", "Issue 番号", "1", "999999", nullptr, true), PS("comment", "閉じるときのコメント")});
-        McpDefine("gh_issue_close", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("gh_issue_close", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const int number = RequireNumber(params, "number");
                 const std::string comment = params.value("comment", std::string());
                 McpGitJobSpec s;
@@ -1525,7 +1526,7 @@ void Application::RegisterMcpGitOpsMethods()
                     d["closed"] = true;
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
@@ -1533,9 +1534,9 @@ void Application::RegisterMcpGitOpsMethods()
                          "gh run list actions CI ワークフロー 実行 ビルド結果", McpEffect::Read, 120000, true, false,
                          {PS("branch", "このブランチだけ"), PI("limit", "最大件数", "1", "100", "20")});
         m.next = {{"gh_run_log", "失敗したジョブのログの末尾"}};
-        McpDefine("gh_run_list", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("gh_run_list", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::string branch = params.value("branch", std::string());
                 const int limit = std::clamp(params.value("limit", 20), 1, 100);
                 McpGitJobSpec s;
@@ -1551,16 +1552,16 @@ void Application::RegisterMcpGitOpsMethods()
                     d["runs"] = arr;
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("gh_run_log", "実行のジョブ一覧と、失敗したジョブのログの末尾: {jobs[{name,status,conclusion}], logTail}。",
                          "gh run log actions ログ 失敗 CI 原因 エラー", McpEffect::Read, 120000, true, false,
                          {PI("runId", "run id（gh_run_list の runId）", "1", "9223372036854775807", nullptr, true), PI("lines", "ログの末尾の行数（既定 120）", "10", "500", "120")});
-        McpDefine("gh_run_log", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("gh_run_log", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::int64_t runId = params.value("runId", static_cast<std::int64_t>(0));
                 if (runId <= 0) { McpError e(McpErr::InvalidParam, "missing or invalid 'runId'", "gh_run_list の runId を渡す"); e.name = "E_MISSING_PARAM"; throw e; }
                 const int lines = std::clamp(params.value("lines", 120), 10, 500);
@@ -1580,16 +1581,16 @@ void Application::RegisterMcpGitOpsMethods()
                     else d["logNote"] = log.error;
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("gh_run_rerun", "Actions の実行をやり直す（failedOnly:true で失敗したジョブだけ）。GitHub 側で新しい実行が始まる。",
                          "gh run rerun actions やり直し 再実行 CI", McpEffect::Guarded, 180000, true, false,
                          {PI("runId", "run id", "1", "9223372036854775807", nullptr, true), PB("failedOnly", "true: 失敗したジョブだけ")});
-        McpDefine("gh_run_rerun", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("gh_run_rerun", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const std::int64_t runId = params.value("runId", static_cast<std::int64_t>(0));
                 if (runId <= 0) { McpError e(McpErr::InvalidParam, "missing or invalid 'runId'", "gh_run_list の runId を渡す"); e.name = "E_MISSING_PARAM"; throw e; }
                 const bool failedOnly = params.value("failedOnly", false);
@@ -1605,16 +1606,16 @@ void Application::RegisterMcpGitOpsMethods()
                     d["rerun"] = true;
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
         McpMeta m = GitM("gh_release_list", "リリースの一覧: {releases[{tag,name,isDraft,isPrerelease,isLatest,publishedAt,url}]}。",
                          "gh release list リリース 一覧 バージョン 配布", McpEffect::Read, 120000, true, false,
                          {PI("limit", "最大件数", "1", "100", "20")});
-        McpDefine("gh_release_list", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("gh_release_list", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 const int limit = std::clamp(params.value("limit", 20), 1, 100);
                 McpGitJobSpec s;
                 s.method  = method;
@@ -1629,7 +1630,7 @@ void Application::RegisterMcpGitOpsMethods()
                     d["releases"] = arr;
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
     {
@@ -1638,9 +1639,9 @@ void Application::RegisterMcpGitOpsMethods()
                          {PS("tag", "タグ名（例 v1.2.0）", true), PS("title", "リリースの題（省略でタグ名）"), PS("notes", "リリースノート（省略で GitHub の自動生成）"),
                           PS("target", "対象のコミット（省略で今の HEAD）"), PB("draft", "true: 下書き（公開しない）"), PB("prerelease", "true: プレリリース"),
                           PS("assetDir", "zip にして添付するフォルダの絶対パス（プロジェクトの中か、ビルドの出力先の中だけ）。結果の assets に対象・ファイル数・合計サイズが載る"), kDry(), kBg()});
-        McpDefine("gh_release_create", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("gh_release_create", McpMeta(m), MCP_REG_HANDLER
             {
-                const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
+                const std::string root = RequireRepoRoot(app.Sub<ProjectState>().projectInfo.rootDir);
                 ghclient::ReleaseCreateArgs a;
                 a.tag        = RequireStr(params, "tag");
                 a.title      = params.value("title", a.tag);
@@ -1651,7 +1652,7 @@ void Application::RegisterMcpGitOpsMethods()
                 std::string assetDir = params.value("assetDir", std::string());
                 // 添付できるのはプロジェクトの中か、ビルドの出力先の中だけ（任意の場所は断る）
                 if (!assetDir.empty())
-                    assetDir = RequireReleaseAssetDir(assetDir, Sub<ProjectState>().projectInfo.rootDir, m_editorCtx ? m_editorCtx->buildConfig.outputDir : std::string());
+                    assetDir = RequireReleaseAssetDir(assetDir, app.Sub<ProjectState>().projectInfo.rootDir, app.m_editorCtx ? app.m_editorCtx->buildConfig.outputDir : std::string());
                 const bool dry = params.value("dryRun", false);
                 McpGitJobSpec s;
                 s.method  = method;
@@ -1725,7 +1726,7 @@ void Application::RegisterMcpGitOpsMethods()
                     d["draft"] = a.draft;
                     return Done();
                 };
-                McpGitStart(s, params, resp, deferred, isDeferred);
+                app.McpGitStart(s, params, resp, deferred, isDeferred);
             });
     }
 }

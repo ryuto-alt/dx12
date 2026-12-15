@@ -93,15 +93,13 @@ void Application::EnsureMcpMethodTable()
 {
     if (!Sub<McpJobState>().methods.empty()) return;
     Sub<McpJobState>().methods.reserve(192);
-    // 登録順は core/mcp/McpRegisterList.inc の並び（R4 段 7）。移行済みは McpRegistrar、未移行は Application のメンバ。
+    // 登録順は core/mcp/McpRegisterList.inc の並び（R4 段 7）。
     {
         McpContext ctx(*this);
         (void)ctx;
 #define MCP_REGISTER(Name) McpRegistrar::Register##Name(*this, ctx);
-#define MCP_REGISTER_MEMBER(Name) Register##Mcp##Name##Methods();
 #include "core/mcp/McpRegisterList.inc"
 #undef MCP_REGISTER
-#undef MCP_REGISTER_MEMBER
     }
     ApplyMcpManifest();            // 全 method へ meta を流し込み、manifestHash を 1 度だけ計算する
 

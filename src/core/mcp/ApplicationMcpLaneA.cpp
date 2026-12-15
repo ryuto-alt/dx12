@@ -4,6 +4,7 @@
 // Application.h は変えない（W7 まで凍結）。private に触れる処理は core/AppAccess.h のレーン A のブロック。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/sub/McpIoState.h"
 #include "core/AppAccess.h"
 #include "core/AutosaveGuard.h"
@@ -34,13 +35,13 @@
 
 namespace dx12e
 {
-void Application::RegisterMcpLaneAMethods()
+void McpRegistrar::RegisterLaneA(Application& app, McpContext& ctx)
 {
     using namespace appdetail;
     // W05-04: デバイスの機能（caps）。読み取り専用。値は GraphicsDevice が作成時に 1 回だけ判定したもの。
-    McpDefine("get_device_caps", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_device_caps", "", MCP_REG_HANDLER
         {
-            const DeviceCaps* caps = m_graphicsDevice ? m_graphicsDevice->GetCaps() : nullptr;
+            const DeviceCaps* caps = app.m_graphicsDevice ? app.m_graphicsDevice->GetCaps() : nullptr;
             if (!caps) throw McpError(McpErr::Internal, "device caps not available", "GraphicsDevice が初期化される前。起動直後なら少し待って呼び直す");
             nlohmann::json c = nlohmann::json::object();
             for (const DeviceCapsField& f : DeviceCapsFields(*caps))
@@ -80,7 +81,7 @@ void Application::RegisterMcpLaneAMethods()
                         P("crop", "object", false, nullptr, nullptr, nullptr, nullptr, "{x,y,w,h}。元画像に対する 0〜1 の比。")};
         m.next       = {{"screenshot_final", "撮ってそのまま小さく返すなら format:\"jpeg\", maxEdge:\"std\" を直接付ける"}};
         m.examples   = {{"{\"in\":\".dx12/shots/sheet.png\",\"out\":\".dx12/shots/sheet.jpg\",\"format\":\"jpeg\",\"maxEdge\":\"std\"}", "1568x868 のシートを JPEG にする"}};
-        McpDefine("image_encode", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("image_encode", McpMeta(m), MCP_REG_HANDLER
             {
                 namespace fs = std::filesystem;
                 const std::string in  = params.value("in", std::string());
@@ -115,13 +116,13 @@ void Application::RegisterMcpLaneAMethods()
                     throw McpError(McpErr::InvalidParam, "in not found: " + in, "in は存在する PNG のパス");
                 opts.in  = PathToUtf8(inP);
                 opts.out = PathToUtf8(outP);
-                AppAccess::QueueImageEncode(*this, deferred, opts);
+                AppAccess::QueueImageEncode(app, deferred, opts);
                 isDeferred = true;
             });
     }
 
     // W2-A5: 床グリッドの機能（EditorGridFeature）が読む Application を結ぶ（登録は 1 回きり。Application は 1 つ）。
-    AppAccess::EditorGridBind(*this);
+    AppAccess::EditorGridBind(app);
 
     // W2-A5: ビューポートの表示設定。グリッド（後段のオーバーレイ）の ON / OFF・スナップ連動・濃さと、選択のトンボ。
     {
@@ -133,11 +134,11 @@ void Application::RegisterMcpLaneAMethods()
         g.target   = "viewport_prefs";
         g.effect   = McpEffect::Read;
         g.idempotent = true;
-        McpDefine("get_viewport_prefs", McpMeta(g), DX12E_MCP_HANDLER
+        app.McpDefine("get_viewport_prefs", McpMeta(g), MCP_REG_HANDLER
             {
-                if (!m_editorCtx) throw McpError(McpErr::Internal, "editor context not available", "エディタモードで呼ぶ");
+                if (!app.m_editorCtx) throw McpError(McpErr::Internal, "editor context not available", "エディタモードで呼ぶ");
                 resp["ok"]   = true;
-                resp["prefs"] = edstate::ViewportPrefsJson(*m_editorCtx);
+                resp["prefs"] = edstate::ViewportPrefsJson(*app.m_editorCtx);
                 resp["prefs"]["grid"]["legacy"] = AppAccess::EditorGridLegacy();
             });
 
@@ -152,9 +153,9 @@ void Application::RegisterMcpLaneAMethods()
                       P("selectionMarks", "bool", false, nullptr, nullptr, nullptr, nullptr, "選択のトンボの表示。")};
         s.next     = {{"get_viewport_prefs", "今の値を確かめる"}};
         s.examples = {{"{\"grid\":{\"enabled\":true,\"snapLinked\":true,\"opacity\":0.8}}", "グリッドを少し薄くする"}};
-        McpDefine("set_viewport_prefs", McpMeta(s), DX12E_MCP_HANDLER
+        app.McpDefine("set_viewport_prefs", McpMeta(s), MCP_REG_HANDLER
             {
-                if (!m_editorCtx) throw McpError(McpErr::Internal, "editor context not available", "エディタモードで呼ぶ");
+                if (!app.m_editorCtx) throw McpError(McpErr::Internal, "editor context not available", "エディタモードで呼ぶ");
                 std::string err;
                 if (params.contains("grid") && params["grid"].is_object() && params["grid"].contains("legacy")
                     && !params["grid"]["legacy"].is_boolean())
@@ -162,14 +163,14 @@ void Application::RegisterMcpLaneAMethods()
                 if (params.contains("grid") && params["grid"].is_object() && params["grid"].contains("maskOnly")
                     && !params["grid"]["maskOnly"].is_boolean())
                     throw McpError(McpErr::InvalidParam, "grid.maskOnly must be boolean", "grid.maskOnly は true / false");
-                if (!edstate::ApplyViewportPrefs(*m_editorCtx, params, err))
+                if (!edstate::ApplyViewportPrefs(*app.m_editorCtx, params, err))
                     throw McpError(McpErr::InvalidParam, err, "grid {enabled, snapLinked, opacity 0..1} / selectionMarks bool");
                 if (params.contains("grid") && params["grid"].is_object() && params["grid"].contains("legacy"))
                     AppAccess::EditorGridSetLegacy(params["grid"]["legacy"].get<bool>());
                 if (params.contains("grid") && params["grid"].is_object() && params["grid"].contains("maskOnly"))
                     AppAccess::EditorGridSetMaskOnly(params["grid"]["maskOnly"].get<bool>());
                 resp["ok"]   = true;
-                resp["prefs"] = edstate::ViewportPrefsJson(*m_editorCtx);
+                resp["prefs"] = edstate::ViewportPrefsJson(*app.m_editorCtx);
                 resp["prefs"]["grid"]["legacy"] = AppAccess::EditorGridLegacy();
                 resp["prefs"]["grid"]["maskOnly"] = AppAccess::EditorGridMaskOnly();
             });

@@ -4,12 +4,13 @@
 // Application の private に触れる処理は core/AppAccess.h のレーン D のブロックへ宣言する。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/AppAccess.h"
 #include "core/mcp/McpManifestBuild.h"
 
 namespace dx12e
 {
-void Application::RegisterMcpLaneDMethods()
+void McpRegistrar::RegisterLaneD(Application& app, McpContext& ctx)
 {
     using mcpdata::P;
     // 段 0（docs/SCENE_LOAD_UNOPAK_DESIGN.md §9）: シーン切替の計測。meta を直接渡す多重定義＝データ表（ManifestData.inc）は触らない。
@@ -33,10 +34,10 @@ void Application::RegisterMcpLaneDMethods()
                     P("timeoutSec", "int", false, nullptr, "5", "900", "120", "1 回の切替の打ち切り秒")};
     m.next       = {{"scene_switch_profile", "op:status で state が done になるまで待ってから op:result"}};
     m.examples   = {{"{\"op\":\"start\",\"scene\":\"scenes/main.json\",\"runs\":3}", "Play 中に main へ 3 往復して計測"}};
-    McpDefine("scene_switch_profile", McpMeta(m), DX12E_MCP_HANDLER
+    app.McpDefine("scene_switch_profile", McpMeta(m), MCP_REG_HANDLER
         {
             resp["ok"] = true;
-            resp["result"] = AppAccess::SceneSwitchMcp(*this, params);
+            resp["result"] = AppAccess::SceneSwitchMcp(app, params);
         });
 
     // D4: Lua デバッガ（docs/LUA_DEBUGGER.md）。ブレークポイント・止まった位置の確認・ステップ。実体は core/ApplicationLuaDebug.cpp。
@@ -67,10 +68,10 @@ void Application::RegisterMcpLaneDMethods()
     dm.next      = {{"lua_debug", "op:status で stopped:true を確認 → stack / locals → step_over / continue"}};
     dm.examples  = {{"{\"op\":\"set_breakpoint\",\"file\":\"components/Door.lua\",\"line\":12}", "Door.lua の 12 行目にブレークポイント"},
                     {"{\"op\":\"locals\"}", "止まっている位置のローカル"}};
-    McpDefine("lua_debug", McpMeta(dm), DX12E_MCP_HANDLER
+    app.McpDefine("lua_debug", McpMeta(dm), MCP_REG_HANDLER
         {
             resp["ok"] = true;
-            resp["result"] = AppAccess::LuaDebugMcp(*this, params);
+            resp["result"] = AppAccess::LuaDebugMcp(app, params);
         });
 }
 } // namespace dx12e

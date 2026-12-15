@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "ecs/components/AnimatorController.h"
 #include "ecs/components/FootIK.h"
 #include "ecs/components/MeshRenderer.h"
@@ -22,7 +23,7 @@ using namespace appdetail;
 
 
 // ---- ビルド検証 / Lua / テクスチャ / アニメーション / マルチプレイ ----
-void Application::RegisterMcpToolingMethods()
+void McpRegistrar::RegisterTooling(Application& app, McpContext& ctx)
 {
     using json = nlohmann::json;
     namespace fs = std::filesystem;
@@ -30,16 +31,16 @@ void Application::RegisterMcpToolingMethods()
     // ════════════════════════════════════════════════════════════
     //  ビルド/検証パイプライン連携
     // ════════════════════════════════════════════════════════════
-    McpDefine("validate_scene", "path:string", DX12E_MCP_HANDLER
+    app.McpDefine("validate_scene", "path:string", MCP_REG_HANDLER
         {
             std::string rel = params.value("path", std::string());
             fs::path scenePath;
             if (rel.empty())
             {
-                if (m_editorCtx->currentScenePath.empty())
+                if (app.m_editorCtx->currentScenePath.empty())
                     throw McpError(McpErr::InvalidParam, "no scene currently open and 'path' not given",
                         "path に検証するシーン（例: scenes/main.json）を渡すか、先に dx12_open_scene で開く");
-                scenePath = m_editorCtx->currentScenePath;
+                scenePath = app.m_editorCtx->currentScenePath;
             }
             else
             {
@@ -79,35 +80,35 @@ void Application::RegisterMcpToolingMethods()
     // ゲームのビルドは裏ジョブ（ApplicationBuild.cpp）。既定は開始して即応答し、進捗は get_build_status、
     // 止めるのは cancel_build。wait:true だけは従来どおり完了まで同期（エディタは固まる。大きなプロジェクトでは
     // MCP のタイムアウトを超えるので使わないこと）。
-    McpDefine("build_game", "wait:bool", DX12E_MCP_HANDLER
+    app.McpDefine("build_game", "wait:bool", MCP_REG_HANDLER
         {
             const bool wait = params.value("wait", false);
             json result;
             if (wait)
             {
-                const bool ok = BuildGame();
+                const bool ok = app.BuildGame();
                 result = {{"success", ok}};
-                if (m_editorCtx)
+                if (app.m_editorCtx)
                 {
-                    result["outputDir"] = m_editorCtx->lastBuildDir.empty()
-                        ? (m_editorCtx->buildConfig.outputDir.empty()
-                               ? (PathResolver::BaseDir() + "build/game") : m_editorCtx->buildConfig.outputDir)
-                        : m_editorCtx->lastBuildDir;
-                    if (!ok) { result["error"] = m_editorCtx->buildErrorMsg; m_editorCtx->buildErrorMsg.clear(); }
+                    result["outputDir"] = app.m_editorCtx->lastBuildDir.empty()
+                        ? (app.m_editorCtx->buildConfig.outputDir.empty()
+                               ? (PathResolver::BaseDir() + "build/game") : app.m_editorCtx->buildConfig.outputDir)
+                        : app.m_editorCtx->lastBuildDir;
+                    if (!ok) { result["error"] = app.m_editorCtx->buildErrorMsg; app.m_editorCtx->buildErrorMsg.clear(); }
                 }
             }
             else
             {
                 std::string err;
-                const bool started = StartBuildGame(/*fromUi=*/false, err);
-                result = BuildStatusJson();
+                const bool started = app.StartBuildGame(/*fromUi=*/false, err);
+                result = app.BuildStatusJson();
                 result["started"] = started;
                 if (started)
                     result["next"] = "get_build_status で進捗を読む(state: running → succeeded|failed|cancelled)。止めるのは cancel_build。";
                 else
                 {
                     result["error"] = err;
-                    if (IsBuildRunning()) result["next"] = "既に実行中。get_build_status で進捗を読むか cancel_build で止める。";
+                    if (app.IsBuildRunning()) result["next"] = "既に実行中。get_build_status で進捗を読むか cancel_build で止める。";
                 }
             }
             resp["ok"] = true;
@@ -115,7 +116,7 @@ void Application::RegisterMcpToolingMethods()
         });
 
     // ---- unopak_inspect / build_verify_output（読み取りだけ。純ロジックは vfs/PakInspect.*）-------------
-    McpDefine("unopak_inspect", "path:string,sniff:bool,verify:bool,exe:string", DX12E_MCP_HANDLER
+    app.McpDefine("unopak_inspect", "path:string,sniff:bool,verify:bool,exe:string", MCP_REG_HANDLER
         {
             const std::string path = params.value("path", std::string());
             if (path.empty())
@@ -130,7 +131,7 @@ void Application::RegisterMcpToolingMethods()
             resp["result"] = vfs::ToJson(vfs::InspectPak(p.string(), params.value("exe", std::string()), opt));
         });
 
-    McpDefine("build_verify_output", "dir:string,verifyBlobs:bool", DX12E_MCP_HANDLER
+    app.McpDefine("build_verify_output", "dir:string,verifyBlobs:bool", MCP_REG_HANDLER
         {
             const std::string dir = params.value("dir", std::string());
             if (dir.empty())
@@ -140,7 +141,7 @@ void Application::RegisterMcpToolingMethods()
         });
 
     // ---- loading_screen_get / set / preview（assets/loading.json。検証は loading/LoadingConfig.*）---------
-    McpDefine("loading_screen_get", "", DX12E_MCP_HANDLER
+    app.McpDefine("loading_screen_get", "", MCP_REG_HANDLER
         {
             const fs::path p = fs::path(PathResolver::AssetsDir()) / "loading.json";
             std::error_code ec;
@@ -166,7 +167,7 @@ void Application::RegisterMcpToolingMethods()
             resp["result"] = std::move(r);
         });
 
-    McpDefine("loading_screen_set", "config:object,validateOnly:bool", DX12E_MCP_HANDLER
+    app.McpDefine("loading_screen_set", "config:object,validateOnly:bool", MCP_REG_HANDLER
         {
             if (!params.contains("config") || !params["config"].is_object())
                 throw McpError(McpErr::InvalidParam, "missing 'config'（loading.json の中身のオブジェクト）",
@@ -206,8 +207,8 @@ void Application::RegisterMcpToolingMethods()
             resp["result"] = std::move(r);
         });
 
-    McpDefine("loading_screen_preview", "style:string,durationMs:int,intervalMs:int,width:int,height:int,config:object",
-        DX12E_MCP_HANDLER
+    app.McpDefine("loading_screen_preview", "style:string,durationMs:int,intervalMs:int,width:int,height:int,config:object",
+        MCP_REG_HANDLER
         {
             loading::LoadingConfig cfg;
             if (params.contains("config") && params["config"].is_object())
@@ -282,11 +283,11 @@ void Application::RegisterMcpToolingMethods()
         m.timeoutMs  = 10000;
         m.idempotent = true;
         m.next       = {{"cancel_build", "実行中のビルドを止める"}};
-        McpDefine("get_build_status", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("get_build_status", McpMeta(m), MCP_REG_HANDLER
             {
-                PollBuildGame();   // 終わっていれば後始末（スレッドの回収・通知）
+                app.PollBuildGame();   // 終わっていれば後始末（スレッドの回収・通知）
                 resp["ok"] = true;
-                resp["result"] = BuildStatusJson();
+                resp["result"] = app.BuildStatusJson();
             });
     }
     {
@@ -300,10 +301,10 @@ void Application::RegisterMcpToolingMethods()
         m.timeoutMs  = 10000;
         m.idempotent = true;
         m.next       = {{"get_build_status", "止まったか確かめる"}};
-        McpDefine("cancel_build", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("cancel_build", McpMeta(m), MCP_REG_HANDLER
             {
                 resp["ok"] = true;
-                resp["result"] = {{"requested", CancelBuildGame()}};
+                resp["result"] = {{"requested", app.CancelBuildGame()}};
             });
     }
 
@@ -312,13 +313,13 @@ void Application::RegisterMcpToolingMethods()
     //  scene/physics/camera/audio 等の既存グローバルバインディングがそのまま使える。
     //  print() は Logger へ差し替え済みなので log() と同じく dx12_get_log で見える。
     // ════════════════════════════════════════════════════════════
-    McpDefine("eval_lua", "code:string", DX12E_MCP_HANDLER
+    app.McpDefine("eval_lua", "code:string", MCP_REG_HANDLER
         {
             const std::string code = params.value("code", std::string());
             if (code.empty()) throw McpError(McpErr::InvalidParam, "missing 'code'",
                 "code に実行する Lua を渡す（例: code:\"return 1 + 1\"）。return した値が result に入る");
             std::string resultStr, err;
-            const bool ok = m_scriptEngine->EvalLua(code, resultStr, err);
+            const bool ok = app.m_scriptEngine->EvalLua(code, resultStr, err);
             if (!ok) throw McpError(McpErr::Internal, "Lua error: " + err,
                 "エラー文の行番号を見て直す。使える API は dx12_describe_lua_api で引ける");
             resp["ok"] = true;
@@ -328,10 +329,10 @@ void Application::RegisterMcpToolingMethods()
     // ════════════════════════════════════════════════════════════
     //  マテリアルテクスチャ上書き(Inspector の D&D 割当と同じ経路)
     // ════════════════════════════════════════════════════════════
-    McpDefine("set_texture", "entity:int,name:string,path:string,slot:string,submesh:int", DX12E_MCP_HANDLER
+    app.McpDefine("set_texture", "entity:int,name:string,path:string,slot:string,submesh:int", MCP_REG_HANDLER
         {
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
             if (!reg.all_of<MeshRenderer>(e))
                 throw McpError(McpErr::InvalidParam, "entity has no meshRenderer",
                     "set_texture はメッシュ（モデル / プリミティブ）にだけ効く。スプライトは set_component の sprite2d.texturePath");
@@ -348,7 +349,7 @@ void Application::RegisterMcpToolingMethods()
                     throw McpError(McpErr::NotFound, "texture not found: " + rel,
                         "dx12_list_assets で textures/ 以下の実在と綴りを確かめる。外部のファイルなら dx12_import_asset");
             }
-            McpUndo().Track<MeshRenderer>(e);
+            app.McpUndo().Track<MeshRenderer>(e);
             auto& mr = reg.get<MeshRenderer>(e);
             // Material は同一モデルの全インスタンスで共有されるため直接触らず、
             // インスタンス単位の override に書く(描画側 EnsureMaterialOverrideSrv が合成)。
@@ -368,11 +369,11 @@ void Application::RegisterMcpToolingMethods()
     // ════════════════════════════════════════════════════════════
     //  スケルタルアニメーション制御(Lua playAnim/playAnimByName と同じ経路)
     // ════════════════════════════════════════════════════════════
-    McpDefine("play_anim", "blend:number,clip:int,clipName:any,entity:int,layer:int,loop:any,name:string,"
-              "speed:any,state:any", DX12E_MCP_HANDLER
+    app.McpDefine("play_anim", "blend:number,clip:int,clipName:any,entity:int,layer:int,loop:any,name:string,"
+              "speed:any,state:any", MCP_REG_HANDLER
         {
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
             if (!reg.all_of<SkeletalAnimation>(e))
                 throw McpError(McpErr::InvalidParam, "entity has no skeletalAnimation",
                     "スキンメッシュ（ボーン入りのモデル）にだけ使える。dx12_get_anim_state でアニメを持つか確かめる");
@@ -433,10 +434,10 @@ void Application::RegisterMcpToolingMethods()
             }
         });
 
-    McpDefine("get_anim_state", "entity:int,name:string", DX12E_MCP_HANDLER
+    app.McpDefine("get_anim_state", "entity:int,name:string", MCP_REG_HANDLER
         {
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
             json result;
             result["hasSkeletalAnimation"] = reg.all_of<SkeletalAnimation>(e);
             json clips = json::array();
@@ -542,7 +543,7 @@ void Application::RegisterMcpToolingMethods()
             resp["result"] = std::move(result);
         });
 
-    McpDefine("set_anim_param", "entity:int,name:string,param:string,trigger:bool,value:any", DX12E_MCP_HANDLER
+    app.McpDefine("set_anim_param", "entity:int,name:string,param:string,trigger:bool,value:any", MCP_REG_HANDLER
         {
             // ★このメソッドだけ 'name' が二重の意味を持っていた（エンティティ名 / FSM パラメータ名）。
             //   ResolveMcpEntity は params["name"] を最優先でエンティティ名として引くので、
@@ -551,12 +552,12 @@ void Application::RegisterMcpToolingMethods()
             //     エンティティ解決は「entity(id) が有効ならそれを使い、無ければ従来どおり
             //     ResolveMcpEntity（= name をエンティティ名として引く）」。
             //     こうすると {entity, name} も {name, param} も {entity, param} も全部通る。
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             entt::entity e = entt::null;
             {
                 const auto idParam = static_cast<entt::entity>(params.value("entity", 0xFFFFFFFFu));
                 if (params.contains("entity") && reg.valid(idParam)) e = idParam;
-                else                                                e = ResolveMcpEntity(*m_scene, params);
+                else                                                e = ResolveMcpEntity(*app.m_scene, params);
             }
             if (!reg.all_of<AnimatorController>(e))
                 throw McpError(McpErr::InvalidParam, "entity has no animatorController",
@@ -605,7 +606,7 @@ void Application::RegisterMcpToolingMethods()
             resp["result"] = std::move(out);
         });
 
-    McpDefine("describe_anim_graph", "entity:int,name:string,path:any", DX12E_MCP_HANDLER
+    app.McpDefine("describe_anim_graph", "entity:int,name:string,path:any", MCP_REG_HANDLER
         {
             // entity 指定ならロード済みのグラフを、path 指定なら .animfsm を直接読んで返す。
             AnimGraphAsset asset;
@@ -623,8 +624,8 @@ void Application::RegisterMcpToolingMethods()
             }
             else
             {
-                const auto e = ResolveMcpEntity(*m_scene, params);
-                auto& reg = m_scene->GetRegistry();
+                const auto e = ResolveMcpEntity(*app.m_scene, params);
+                auto& reg = app.m_scene->GetRegistry();
                 if (!reg.all_of<AnimatorController>(e))
                     throw McpError(McpErr::InvalidParam, "entity has no animatorController",
                         "このエンティティにはグラフが無い。path に .animfsm を渡して中身だけ見るか、animatorController を付ける");
@@ -646,48 +647,48 @@ void Application::RegisterMcpToolingMethods()
     // ════════════════════════════════════════════════════════════
     //  マルチプレイヤー(フェーズ⑨のローカルテストループを AI から回す)
     // ════════════════════════════════════════════════════════════
-    McpDefine("net_status", "", DX12E_MCP_HANDLER
+    app.McpDefine("net_status", "", MCP_REG_HANDLER
         {
             json result;
-            result["available"] = (m_networkSystem != nullptr);
-            if (m_networkSystem)
+            result["available"] = (app.m_networkSystem != nullptr);
+            if (app.m_networkSystem)
             {
-                const char* role = m_networkSystem->IsServer() ? "Host"
-                                 : m_networkSystem->IsClient() ? "Client" : "Offline";
+                const char* role = app.m_networkSystem->IsServer() ? "Host"
+                                 : app.m_networkSystem->IsClient() ? "Client" : "Offline";
                 result["role"] = role;
-                result["isConnected"] = m_networkSystem->IsConnected();
-                result["localClientId"] = m_networkSystem->LocalClientId();
-                result["tick"] = m_networkSystem->CurrentTick();
-                result["syncedEntityCount"] = m_networkSystem->SyncedEntityCount(m_scene->GetRegistry());
+                result["isConnected"] = app.m_networkSystem->IsConnected();
+                result["localClientId"] = app.m_networkSystem->LocalClientId();
+                result["tick"] = app.m_networkSystem->CurrentTick();
+                result["syncedEntityCount"] = app.m_networkSystem->SyncedEntityCount(app.m_scene->GetRegistry());
                 json players = json::array();
-                for (const auto& p : m_networkSystem->Players())
+                for (const auto& p : app.m_networkSystem->Players())
                     players.push_back({{"id", p.id}, {"rttMs", p.rttMs},
                                        {"bytesSent", p.bytesSent}, {"bytesReceived", p.bytesReceived}});
                 result["players"] = std::move(players);
-                const auto& cfg = m_networkSystem->Config();
+                const auto& cfg = app.m_networkSystem->Config();
                 result["config"] = {{"tickRate", cfg.tickRate}, {"snapshotRate", cfg.snapshotRate},
                                     {"maxPlayers", cfg.maxPlayers}, {"defaultPort", cfg.defaultPort}};
             }
-            const char* testRole = m_editorCtx->netTestRole == NetTestRole::Host ? "host"
-                                 : m_editorCtx->netTestRole == NetTestRole::Client ? "client" : "offline";
+            const char* testRole = app.m_editorCtx->netTestRole == NetTestRole::Host ? "host"
+                                 : app.m_editorCtx->netTestRole == NetTestRole::Client ? "client" : "offline";
             result["testRole"] = testRole;
-            result["testJoinAddress"] = m_editorCtx->netTestJoinAddress;
+            result["testJoinAddress"] = app.m_editorCtx->netTestJoinAddress;
             resp["ok"] = true;
             resp["result"] = std::move(result);
         });
 
-    McpDefine("net_setup", "address:any,port:int,role:string", DX12E_MCP_HANDLER
+    app.McpDefine("net_setup", "address:any,port:int,role:string", MCP_REG_HANDLER
         {
             // ツールバーの Play ロールドロップダウンと同じ状態を書く。次の play で
             // EnterPlayMode が Host/Join を自動実行する(直接 Host/Join は EnterPlayMode の
             // イベント順序保証を壊すのでやらない)。
             const std::string role = params.value("role", std::string());
-            if (role == "host")         m_editorCtx->netTestRole = NetTestRole::Host;
-            else if (role == "client")  m_editorCtx->netTestRole = NetTestRole::Client;
-            else if (role == "offline") m_editorCtx->netTestRole = NetTestRole::Offline;
+            if (role == "host")         app.m_editorCtx->netTestRole = NetTestRole::Host;
+            else if (role == "client")  app.m_editorCtx->netTestRole = NetTestRole::Client;
+            else if (role == "offline") app.m_editorCtx->netTestRole = NetTestRole::Offline;
             else throw McpError(McpErr::InvalidParam, "role must be host|client|offline",
                 "role は host / client / offline のどれか（自分がサーバなら host）");
-            if (params.contains("address")) m_editorCtx->netTestJoinAddress = params["address"].get<std::string>();
+            if (params.contains("address")) app.m_editorCtx->netTestJoinAddress = params["address"].get<std::string>();
             // ★port は指定されたときだけ更新する。以前は既定 0 を無条件に代入していたので、
             //   role だけ変える呼び出し（port 省略）で**前回設定した port が黙って消えて**いた。
             if (params.contains("port"))
@@ -696,21 +697,21 @@ void Application::RegisterMcpToolingMethods()
                 if (port < 0 || port > 65535)
                     throw McpError(McpErr::InvalidParam, "port must be 0..65535",
                         "port は 0..65535（0 は既定のポート）。例: port:7777");
-                m_editorCtx->netTestJoinPort = static_cast<u16>(port);
+                app.m_editorCtx->netTestJoinPort = static_cast<u16>(port);
             }
             resp["ok"] = true;
-            resp["result"] = {{"testRole", role}, {"address", m_editorCtx->netTestJoinAddress},
-                              {"port", m_editorCtx->netTestJoinPort}};
+            resp["result"] = {{"testRole", role}, {"address", app.m_editorCtx->netTestJoinAddress},
+                              {"port", app.m_editorCtx->netTestJoinPort}};
         });
 
-    McpDefine("net_launch_test_client", "", DX12E_MCP_HANDLER
+    app.McpDefine("net_launch_test_client", "", MCP_REG_HANDLER
         {
-            if (!m_networkSystem || !m_networkSystem->IsServer())
+            if (!app.m_networkSystem || !app.m_networkSystem->IsServer())
                 throw McpError(McpErr::ModeConflict,
                     "not hosting (dx12_net_setup role=host → dx12_play してからテストクライアントを起動する)",
                     "先に dx12_net_setup role:\"host\" → dx12_play でホストを立ててから呼ぶ");
             // ツールバーの「テストクライアント起動」ボタンと同じ: フレーム境界で CreateProcess。
-            m_editorCtx->netTestLaunchClientRequested = true;
+            app.m_editorCtx->netTestLaunchClientRequested = true;
             resp["ok"] = true;
             resp["result"] = {{"requested", true},
                               {"note", "second engine process launches at next frame boundary and auto-joins 127.0.0.1"}};

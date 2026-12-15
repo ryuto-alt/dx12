@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "ecs/components/EditorMarkers.h"
@@ -82,12 +83,12 @@ entt::entity resolveFlexible(entt::registry& reg, const nlohmann::json& v, const
 
 
 // ---- エンティティ / コンポーネント / シーン入出力 ----
-void Application::RegisterMcpEntityMethods()
+void McpRegistrar::RegisterEntity(Application& app, McpContext& ctx)
 {
     using json = nlohmann::json;
     namespace fs = std::filesystem;
 
-    McpDefine("list_entities", "component_type:string,limit:int,name_prefix:string,offset:int,verbose:bool", DX12E_MCP_HANDLER
+    app.McpDefine("list_entities", "component_type:string,limit:int,name_prefix:string,offset:int,verbose:bool", MCP_REG_HANDLER
         {
             const bool verbose = params.value("verbose", false);
             const std::string namePrefix = params.value("name_prefix", std::string());
@@ -99,7 +100,7 @@ void Application::RegisterMcpEntityMethods()
             const size_t offset      = static_cast<size_t>((std::max)(0LL, params.value("offset", 0LL)));
             const size_t limit       = limitIn < 0 ? kDefaultLimit : (limitIn == 0 ? (std::numeric_limits<size_t>::max)() : static_cast<size_t>(limitIn));
             json arr = json::array();
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             auto view = reg.view<const NameTag>();
             size_t matched = 0;
             for (auto e : view)
@@ -128,7 +129,7 @@ void Application::RegisterMcpEntityMethods()
             }
             resp["ok"] = true;
             resp["result"] = {{"entities", arr}, {"count", arr.size()},
-                              {"sceneGeneration", m_sceneGeneration},
+                              {"sceneGeneration", app.m_sceneGeneration},
                               {"total", matched}, {"offset", offset}};
             if (offset + arr.size() < matched)
             {
@@ -138,7 +139,7 @@ void Application::RegisterMcpEntityMethods()
             }
         });
 
-    McpDefine("create_lua_component", "code:string,name:string", DX12E_MCP_HANDLER
+    app.McpDefine("create_lua_component", "code:string,name:string", MCP_REG_HANDLER
         {
             const std::string name = params.value("name", std::string());
             const std::string code = params.value("code", std::string());
@@ -148,7 +149,7 @@ void Application::RegisterMcpEntityMethods()
                 throw std::runtime_error("invalid component name");
             // 構文チェック(コンパイルのみ・実行しない)。不正なら書かずに AI へエラーを返す。
             std::string serr;
-            if (!m_scriptEngine->CheckLuaSyntax(code, serr))
+            if (!app.m_scriptEngine->CheckLuaSyntax(code, serr))
                 throw std::runtime_error("Lua syntax error: " + serr);
 
             const std::string rel = "components/" + name + ".lua";
@@ -161,7 +162,7 @@ void Application::RegisterMcpEntityMethods()
             resp["result"] = {{"path", rel}};
         });
 
-    McpDefine("list_shader_templates", "", DX12E_MCP_HANDLER
+    app.McpDefine("list_shader_templates", "", MCP_REG_HANDLER
         {
             // 同梱テンプレート(shaders-src/templates/*.hlsl)の一覧。
             // create_shader の template 引数にここの name を渡すと、その中身から作れる。
@@ -176,7 +177,7 @@ void Application::RegisterMcpEntityMethods()
                                        "code を同時に渡した場合は code が優先される。"}};
         });
 
-    McpDefine("describe_shader_contract", "kind:string", DX12E_MCP_HANDLER
+    app.McpDefine("describe_shader_contract", "kind:string", MCP_REG_HANDLER
         {
             // カスタムシェーダーが使える定数/テクスチャ/入出力の一覧を返す。
             // ★これが無いと、AI は cbuffer のオフセットを推測で書くことになる。
@@ -187,7 +188,7 @@ void Application::RegisterMcpEntityMethods()
             resp["result"] = shadertemplates::DescribeContract(kind);
         });
 
-    McpDefine("create_shader", "code:string,name:string,template:string", DX12E_MCP_HANDLER
+    app.McpDefine("create_shader", "code:string,name:string,template:string", MCP_REG_HANDLER
         {
             // カスタムシェーダー(MeshRenderer::shaderPath 割当用)を assets/shaders/ に作成/上書きする。
             // Lua と違い、書く前の静的検証ができない(DXC はファイルからしかコンパイルできない)ため、
@@ -229,10 +230,10 @@ void Application::RegisterMcpEntityMethods()
 
             bool compiled = false;
             std::string error;
-            if (m_shaderManager)
+            if (app.m_shaderManager)
             {
-                compiled = m_shaderManager->CompileCustomShader(rel);
-                if (!compiled) error = m_shaderManager->GetCustomShaderError(rel);
+                compiled = app.m_shaderManager->CompileCustomShader(rel);
+                if (!compiled) error = app.m_shaderManager->GetCustomShaderError(rel);
             }
             resp["ok"] = true;
             resp["result"] = {{"path", rel}, {"compiled", compiled}};
@@ -245,7 +246,7 @@ void Application::RegisterMcpEntityMethods()
             if (!issue.empty()) resp["result"]["issue"] = issue;
         });
 
-    McpDefine("read_shader", "path:string", DX12E_MCP_HANDLER
+    app.McpDefine("read_shader", "path:string", MCP_REG_HANDLER
         {
             const std::string rel = params.value("path", std::string());
             if (rel.empty()) throw McpError(McpErr::InvalidParam, "missing 'path'",
@@ -265,20 +266,20 @@ void Application::RegisterMcpEntityMethods()
 
             resp["ok"] = true;
             resp["result"] = {{"path", rel}, {"code", oss.str()},
-                               {"compiled", m_shaderManager && m_shaderManager->HasValidCustomShader(rel)}};
+                               {"compiled", app.m_shaderManager && app.m_shaderManager->HasValidCustomShader(rel)}};
             const std::string issue = shaderdiag::GetIssue(rel);
             if (!issue.empty()) resp["result"]["issue"] = issue;
         });
 
-    McpDefine("set_mesh_shader", "alphaBlend:bool,entity:int,name:string,shaderPath:string", DX12E_MCP_HANDLER
+    app.McpDefine("set_mesh_shader", "alphaBlend:bool,entity:int,name:string,shaderPath:string", MCP_REG_HANDLER
         {
             // MeshRenderer::shaderPath の割当/解除。Inspector の「Shader」コンボと同じ操作を MCP から。
             // modelPath と違いメッシュ再ロードを伴わない(PSO 選択が変わるだけ)ので即時反映して安全。
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
             if (!reg.all_of<MeshRenderer>(e)) throw McpError(McpErr::NotFound, "entity has no MeshRenderer",
                 "set_mesh_shader はメッシュ（モデル / プリミティブ）にだけ効く。スプライトなら dx12_set_sprite_shader");
-            McpUndo().Track<MeshRenderer>(e);   // Undo 用（書き換える前に申告）
+            app.McpUndo().Track<MeshRenderer>(e);   // Undo 用（書き換える前に申告）
             auto& mr = reg.get<MeshRenderer>(e);
 
             std::string rel = params.value("shaderPath", std::string());
@@ -307,11 +308,11 @@ void Application::RegisterMcpEntityMethods()
                                {"skinnedFallbackWarning", reg.all_of<SkeletalAnimation>(e) && !mr.shaderPath.empty()}};
         });
 
-    McpDefine("list_particle_layers", "entity:int,name:string", DX12E_MCP_HANDLER
+    app.McpDefine("list_particle_layers", "entity:int,name:string", MCP_REG_HANDLER
         {
             // 放出器のレイヤー一覧。Trigger の PlayEffect/StopEffect に渡す名前もここで分かる。
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
             if (!reg.all_of<ParticleEmitter>(e))
                 throw McpError(McpErr::NotFound, "entity has no ParticleEmitter",
                     "パーティクルの放出器が付いていない。dx12_create_entity type:\"particle_emitter\" で作るか、dx12_vfx_apply で付ける");
@@ -334,17 +335,17 @@ void Application::RegisterMcpEntityMethods()
                               {"count", static_cast<int>(em.layers.size())}};
         });
 
-    McpDefine("add_particle_layer", "entity:int,layerName:string,name:string", DX12E_MCP_HANDLER
+    app.McpDefine("add_particle_layer", "entity:int,layerName:string,name:string", MCP_REG_HANDLER
         {
             // レイヤーを 1 枚足す。中身は set_component の layer 指定で書く。
             // ★これが無いと MCP からは 1 枚目しか触れない（set_component は既存レイヤーしか
             //   対象にできないため）。「炎に煙を重ねる」が AI からできるようにするための入口。
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
             if (!reg.all_of<ParticleEmitter>(e))
                 throw McpError(McpErr::NotFound, "entity has no ParticleEmitter",
                     "放出器が無い。dx12_create_entity type:\"particle_emitter\" で作ってからレイヤーを足す");
-            McpUndo().Track<ParticleEmitter>(e);
+            app.McpUndo().Track<ParticleEmitter>(e);
             auto& em = reg.get<ParticleEmitter>(e);
             if (em.layers.size() >= 16)
                 throw McpError(McpErr::InvalidParam, "レイヤーが多すぎます（上限 16 枚）",
@@ -360,14 +361,14 @@ void Application::RegisterMcpEntityMethods()
                               {"count", static_cast<int>(em.layers.size())}};
         });
 
-    McpDefine("remove_particle_layer", "entity:int,layer:any,name:string", DX12E_MCP_HANDLER
+    app.McpDefine("remove_particle_layer", "entity:int,layer:any,name:string", MCP_REG_HANDLER
         {
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
             if (!reg.all_of<ParticleEmitter>(e))
                 throw McpError(McpErr::NotFound, "entity has no ParticleEmitter",
                     "放出器が無い。レイヤーの一覧は dx12_list_particle_layers（放出器の付いたエンティティで呼ぶ）");
-            McpUndo().Track<ParticleEmitter>(e);
+            app.McpUndo().Track<ParticleEmitter>(e);
             auto& em = reg.get<ParticleEmitter>(e);
             // 最後の 1 枚は消せない（0 枚 = 付いているのに何も出ない状態を作らない）。
             // 丸ごと消したいときは remove_component で ParticleEmitter を外すこと。
@@ -393,8 +394,8 @@ void Application::RegisterMcpEntityMethods()
                               {"count", static_cast<int>(em.layers.size())}};
         });
 
-    McpDefine("set_mesh_shader_params", "effect:number,entity:int,name:string,params:any,paramsB:any",
-              DX12E_MCP_HANDLER
+    app.McpDefine("set_mesh_shader_params", "effect:number,entity:int,name:string,params:any,paramsB:any",
+              MCP_REG_HANDLER
         {
             // カスタムシェーダーの自由枠（b0 の effectValue / shaderParamsB / shaderParams）を書く。
             //
@@ -405,12 +406,12 @@ void Application::RegisterMcpEntityMethods()
             //   意味付けは各シェーダーのヘッダコメントにある（read_shader で読める）。
             //
             // ルート定数なので毎フレーム呼んでも安価。頂点バッファの作り直しは起きない。
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
             if (!reg.all_of<MeshRenderer>(e))
                 throw McpError(McpErr::NotFound, "entity has no MeshRenderer",
                     "set_mesh_shader_params はメッシュにだけ効く。先に dx12_set_mesh_shader でカスタムシェーダを割り当てる");
-            McpUndo().Track<MeshRenderer>(e);
+            app.McpUndo().Track<MeshRenderer>(e);
             auto& mr = reg.get<MeshRenderer>(e);
 
             if (params.contains("effect"))
@@ -446,15 +447,15 @@ void Application::RegisterMcpEntityMethods()
                     "（値は保存されますが既定シェーダーは読みません）。set_mesh_shader を先に呼ぶこと";
         });
 
-    McpDefine("set_sprite_shader", "alphaBlend:bool,entity:int,name:string,shaderPath:string", DX12E_MCP_HANDLER
+    app.McpDefine("set_sprite_shader", "alphaBlend:bool,entity:int,name:string,shaderPath:string", MCP_REG_HANDLER
         {
             // Sprite2D::shaderPath の割当/解除。set_mesh_shader と同型だが、対象はworld-spaceスプライトのみ
             // (ルートシグネチャ/頂点フォーマットがメッシュ用と異なる別キャッシュ。docs/AUTHORING.md参照)。
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
             if (!reg.all_of<Sprite2D>(e)) throw McpError(McpErr::NotFound, "entity has no Sprite2D",
                 "set_sprite_shader は Sprite2D 付きにだけ効く。メッシュなら dx12_set_mesh_shader");
-            McpUndo().Track<Sprite2D>(e);
+            app.McpUndo().Track<Sprite2D>(e);
             auto& sp = reg.get<Sprite2D>(e);
 
             std::string rel = params.value("shaderPath", std::string());
@@ -483,7 +484,7 @@ void Application::RegisterMcpEntityMethods()
                                {"worldSpaceWarning", !sp.worldSpace && !sp.shaderPath.empty()}};
         });
 
-    McpDefine("attach_lua_component", "entity:int,name:string,script:string", DX12E_MCP_HANDLER
+    app.McpDefine("attach_lua_component", "entity:int,name:string,script:string", MCP_REG_HANDLER
         {
             const std::string script = params.value("script", std::string());
             if (script.empty()) throw std::runtime_error("missing 'script'");
@@ -492,16 +493,16 @@ void Application::RegisterMcpEntityMethods()
             if (script.front() == '/' || script.find('\\') != std::string::npos ||
                 script.find(':') != std::string::npos || script.find("..") != std::string::npos)
                 throw std::runtime_error("invalid script path (assets 相対のみ)");
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            McpUndo().Track<LuaScript>(e);   // 付いていなければ「無し」を覚える（Undo で外れる）
-            m_scriptEngine->AttachScriptToEntity(e, script);
-            m_scriptEngine->ReloadScript(e);
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            app.McpUndo().Track<LuaScript>(e);   // 付いていなければ「無し」を覚える（Undo で外れる）
+            app.m_scriptEngine->AttachScriptToEntity(e, script);
+            app.m_scriptEngine->ReloadScript(e);
             resp["ok"] = true;
         });
 
-    McpDefine("create_entity",
+    app.McpDefine("create_entity",
               "name:string,parent:any,parentName:any,position:any,size:float,subdivisions:int,type:string",
-              DX12E_MCP_HANDLER
+              MCP_REG_HANDLER
         {
             // 生成はメッシュ構築に cmdList が要るためフレーム境界で遅延処理。本物の entityId は
             // 生成後に SendToClient で返す(遅延同期)。Play 中は spawn キューが drain されないため拒否。
@@ -547,7 +548,7 @@ void Application::RegisterMcpEntityMethods()
             if (type != "ui_canvas"
                 && (params.contains("parent") || params.contains("parentName")))
             {
-                auto& reg = m_scene->GetRegistry();
+                auto& reg = app.m_scene->GetRegistry();
                 if (params.contains("parent"))
                 {
                     const auto pe = static_cast<entt::entity>(params["parent"].get<u32>());
@@ -566,7 +567,7 @@ void Application::RegisterMcpEntityMethods()
                             "parentName は既存の名前と完全一致が要る。dx12_find_entity で確かめるか、UI なら先に type:\"ui_canvas\" を作る");
                         err.name       = "E_NOT_FOUND_ENTITY";
                         err.cause      = "parentName に一致する名前のエンティティが無い";
-                        err.didYouMean = McpSuggestEntityNames(*m_scene, pname);
+                        err.didYouMean = McpSuggestEntityNames(*app.m_scene, pname);
                         err.fix.push_back(MakeMcpFix("list_entities",
                             json{{"name_prefix", McpEncodeUtf8(McpDecodeUtf8(pname).substr(0, 3))}},
                             "先頭が同じ名前の一覧で正しい名前を確かめる"));
@@ -596,13 +597,13 @@ void Application::RegisterMcpEntityMethods()
             // idempotency: 同 key で既に生成済みかつ有効ならそれを即返す(再試行の重複生成防止)。
             if (!deferred.idempotencyKey.empty())
             {
-                auto it = Sub<McpJobState>().idempotency.find(deferred.idempotencyKey);
-                if (it != Sub<McpJobState>().idempotency.end() &&
-                    m_scene->GetRegistry().valid(static_cast<entt::entity>(it->second)))
+                auto it = app.Sub<McpJobState>().idempotency.find(deferred.idempotencyKey);
+                if (it != app.Sub<McpJobState>().idempotency.end() &&
+                    app.m_scene->GetRegistry().valid(static_cast<entt::entity>(it->second)))
                 {
                     resp["ok"] = true;
                     resp["result"] = {{"entityId", it->second}, {"name", name},
-                                      {"sceneGeneration", m_sceneGeneration}, {"idempotentReplay", true}};
+                                      {"sceneGeneration", app.m_sceneGeneration}, {"idempotentReplay", true}};
                 }
             }
             if (!resp.contains("result"))
@@ -617,31 +618,31 @@ void Application::RegisterMcpEntityMethods()
                 // 上げないと 4 頂点の板のままで波が出ない（describe_shader_contract の gotchas 参照）。
                 sreq.planeSubdivisions = (std::max)(1u, params.value("subdivisions", 1u));
                 sreq.planeSize         = params.value("size", 0.0f);
-                m_editorCtx->pendingSpawns.push_back(std::move(sreq));
+                app.m_editorCtx->pendingSpawns.push_back(std::move(sreq));
                 isDeferred = true;
             }
         });
 
-    McpDefine("delete_entity", "entity:int,name:string", DX12E_MCP_HANDLER
+    app.McpDefine("delete_entity", "entity:int,name:string", MCP_REG_HANDLER
         {
             // 削除ドレイン(Render)は Editor モード限定。Play 中に積むと drain されず未応答ハングするため弾く。
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot delete while Playing; call dx12_stop first",
                     "dx12_stop で Editor へ戻してから消す（Play 中の削除は Stop で元に戻る）");
-            const auto e = ResolveMcpEntity(*m_scene, params);
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
             // 子ごと削除+Undo はフレーム境界で処理し、deletedCount を遅延応答で返す。
-            m_editorCtx->mcpDeletions.push_back(McpPendingDelete{ e, deferred });
+            app.m_editorCtx->mcpDeletions.push_back(McpPendingDelete{ e, deferred });
             isDeferred = true;
         });
 
-    McpDefine("set_transform", "entity:int,name:string,position:any,quaternion:any,rotation:any,scale:any", DX12E_MCP_HANDLER
+    app.McpDefine("set_transform", "entity:int,name:string,position:any,quaternion:any,rotation:any,scale:any", MCP_REG_HANDLER
         {
-            const auto e = ResolveMcpEntity(*m_scene, params);   // 無効 id は "invalid entity id" を投げる
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);   // 無効 id は "invalid entity id" を投げる
+            auto& reg = app.m_scene->GetRegistry();
             if (!reg.all_of<Transform>(e))
                 throw McpError(McpErr::NotFound, "entity has no Transform",
                     "Transform を持たないエンティティ。dx12_get_entity で componentTypes を確かめる");
-            McpUndo().Track<Transform>(e);
+            app.McpUndo().Track<Transform>(e);
             auto& t = reg.get<Transform>(e);
             if (params.contains("position"))
             {
@@ -681,12 +682,12 @@ void Application::RegisterMcpEntityMethods()
             resp["result"] = {{"entityId", static_cast<u32>(e)}};
         });
 
-    McpDefine("get_entity", "entity:int,name:string", DX12E_MCP_HANDLER
+    app.McpDefine("get_entity", "entity:int,name:string", MCP_REG_HANDLER
         {
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
             // 既存シリアライザを流用(リフレクション的に全コンポーネントを JSON 化)。
-            std::string js = SceneSerializer::SerializeEntity(*m_scene, e, PathResolver::AssetsDir());
+            std::string js = SceneSerializer::SerializeEntity(*app.m_scene, e, PathResolver::AssetsDir());
             json result = json::parse(js);
             result["entityId"] = static_cast<u32>(e);
             json types = McpComponentTypesOf(reg, e);
@@ -696,7 +697,7 @@ void Application::RegisterMcpEntityMethods()
             for (auto& k : types) if (LuaReadableComponent(k.get<std::string>())) luaReadable.push_back(k);
             result["luaReadable"] = std::move(luaReadable);
             result["componentTypes"] = std::move(types);
-            result["sceneGeneration"] = m_sceneGeneration;
+            result["sceneGeneration"] = app.m_sceneGeneration;
 
             // ★モデルに焼き込まれたマテリアルのテクスチャ有無をサブメッシュ単位で出す。
             //   SerializeEntity は「シーン JSON に書くべきもの」＝エンティティ側の
@@ -710,8 +711,8 @@ void Application::RegisterMcpEntityMethods()
                 // 拡張シェーディングの「基の値」: .dxmat 割当のサブメッシュはその .dxmat、それ以外はモデルの Material
                 auto baseShadingOf = [&](u32 mi, const Material* mat) -> ShadingExt
                 {
-                    if (mr->HasMaterialAsset(mi) && m_materialAssetManager)
-                        if (const auto* ent = m_materialAssetManager->FindLoaded(mr->MaterialAssetOf(mi)); ent && ent->valid)
+                    if (mr->HasMaterialAsset(mi) && app.m_materialAssetManager)
+                        if (const auto* ent = app.m_materialAssetManager->FindLoaded(mr->MaterialAssetOf(mi)); ent && ent->valid)
                             return ent->data.shading;
                     return mat ? mat->shading : ShadingExt{};
                 };
@@ -744,22 +745,22 @@ void Application::RegisterMcpEntityMethods()
             resp["result"] = std::move(result);
         });
 
-    McpDefine("save_scene", "path:string", DX12E_MCP_HANDLER
+    app.McpDefine("save_scene", "path:string", MCP_REG_HANDLER
         {
             std::string rel = params.value("path", std::string());
             std::string full;
             if (rel.empty())
             {
                 std::string why, errName;
-                if (McpSceneSaveBlocked(why, errName))
+                if (app.McpSceneSaveBlocked(why, errName))
                 {
                     McpError e(McpErr::ModeConflict, why, "人が確認を選ぶか Git の操作が終わってから撃ち直す。外で変わったシーンは open_scene で読み直す");
                     e.name = errName;
                     throw e;
                 }
-                if (m_editorCtx->currentScenePath.empty())
+                if (app.m_editorCtx->currentScenePath.empty())
                     throw std::runtime_error("no current scene; specify 'path'");
-                full = m_editorCtx->currentScenePath;          // 既存は絶対パス
+                full = app.m_editorCtx->currentScenePath;          // 既存は絶対パス
             }
             else
             {
@@ -772,11 +773,11 @@ void Application::RegisterMcpEntityMethods()
             mcpsafety::JournalBackup(fs::path(full));   // M5
             // ★分割保存のセルファイル（foo.parts/）は退避しない: 1 回の保存で数百ファイル・数十 MB の複製になり、
             //   10 万体で保存が数秒伸びるため（変わるのは変えたセルだけで、git の差分で戻せる）。
-            if (!SceneSerializer::Save(*m_scene, full, PathResolver::AssetsDir()))
+            if (!SceneSerializer::Save(*app.m_scene, full, PathResolver::AssetsDir()))
                 throw std::runtime_error("save failed");
             // path 省略＝現在シーンへの保存のときだけ未保存フラグを落とす
             // （別名保存は「今開いているシーン」が保存されたわけではない）
-            if (rel.empty() && m_editorCtx) MarkSceneClean();
+            if (rel.empty() && app.m_editorCtx) app.MarkSceneClean();
             resp["ok"] = true;
             resp["result"] = json::object();
             mcpscene::AddTo(resp["result"], mcpscene::Resolve(full, PathResolver::AssetsDir(), PathResolver::BaseDir()));   // path（assets 相対）/ projectPath
@@ -788,11 +789,11 @@ void Application::RegisterMcpEntityMethods()
                                                {"maxFileBytes", sr.maxFileBytes}, {"totalBytes", sr.totalBytes}};
             // 保存のたびに配置検査の要約を返す。「置いて保存して終わり」を許さないための仕掛け
             // （Editor 中だけ。Playing 中の位置を測っても物理が動かした後の値で意味が無い）。
-            if (m_engineMode != EngineMode::Playing)
-                resp["result"]["layout"] = McpLayoutSummary();
+            if (app.m_engineMode != Application::EngineMode::Playing)
+                resp["result"]["layout"] = app.McpLayoutSummary();
         });
 
-    McpDefine("open_scene", "path:string", DX12E_MCP_HANDLER
+    app.McpDefine("open_scene", "path:string", MCP_REG_HANDLER
         {
             std::string rel = params.value("path", std::string());
             if (rel.empty()) throw McpError(McpErr::InvalidParam, "missing 'path'",
@@ -806,13 +807,13 @@ void Application::RegisterMcpEntityMethods()
                 throw McpError(McpErr::ModeConflict, "cannot open scene while Playing; call dx12_stop first",
                     "先に dx12_stop で Editor へ戻してから開く");
             // 単一スロット: 既に未処理の open_scene があれば 2件目を弾く(上書きで1件目が宙吊りになるのを防ぐ)。
-            // ★m_sceneLoadJob も見ること。pendingLoadPath は「段階ロードのジョブを作った時点で」
+            // ★app.m_sceneLoadJob も見ること。pendingLoadPath は「段階ロードのジョブを作った時点で」
             //   空になるので、ジョブ進行中はここが素通りしていた。その状態で open_scene を受けると、
             //   進行中だったジョブの FinishSceneLoad が【こちらの】遅延応答を消費してしまい、
             //   要求したシーンがまだ読まれていないのに ok が返る（実際に踏んだ: 別シーンの
             //   完了で 9 秒後に ok が返り、要求したシーンのロードはその後に始まっていた）。
-            if (m_loading || Sub<McpIoState>().loadReply.client != 0 || !m_editorCtx->pendingLoadPath.empty() || m_sceneLoadJob
-                || m_editorCtx->pendingNewScene)
+            if (app.m_loading || app.Sub<McpIoState>().loadReply.client != 0 || !app.m_editorCtx->pendingLoadPath.empty() || app.m_sceneLoadJob
+                || app.m_editorCtx->pendingNewScene)
                 throw McpError(McpErr::ModeConflict, "a scene load is already in progress; retry after it completes",
                     "読み込み中のシーンが終わるまで待つ。dx12_ping の sceneLoading が false になったら呼び直す");
             const std::string full = PathResolver::AssetsDir() + rel;
@@ -820,14 +821,14 @@ void Application::RegisterMcpEntityMethods()
                 "dx12_list_scenes で実在するシーンのパスを確かめる。新しく作るなら dx12_new_scene",
                 rel, "scenes", {".json"}, "E_NOT_FOUND_SCENE", "list_scenes", json::object());
             // 遅延ロード: フレーム境界の機構が pendingLoadPath を消費し SceneSerializer::Load を行う。
-            // 完了後に Sub<McpIoState>().loadReply 経由で sceneName/entityCount/sceneGeneration を返す(遅延同期)。
-            m_editorCtx->pendingLoadPath    = full;
-            m_editorCtx->pendingLoadSkipConfirm = true;   // 未保存モーダルを出さない（AI は押せない）
-            Sub<McpIoState>().loadReply = deferred;
+            // 完了後に app.Sub<McpIoState>().loadReply 経由で sceneName/entityCount/sceneGeneration を返す(遅延同期)。
+            app.m_editorCtx->pendingLoadPath    = full;
+            app.m_editorCtx->pendingLoadSkipConfirm = true;   // 未保存モーダルを出さない（AI は押せない）
+            app.Sub<McpIoState>().loadReply = deferred;
             isDeferred = true;
         });
 
-    McpDefine("open_project", "path:string", DX12E_MCP_HANDLER
+    app.McpDefine("open_project", "path:string", MCP_REG_HANDLER
         {
             // プロジェクトを開く(ランチャーのクリックと同等)。path はプロジェクトルート絶対パス。
             // BeginProjectLoad は数フレームかけて非同期にロードする(スプラッシュ表示→シーン差替)ので、
@@ -835,15 +836,15 @@ void Application::RegisterMcpEntityMethods()
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot open project while Playing; call dx12_stop first",
                     "先に dx12_stop で Editor へ戻してから開く");
-            if (m_loading)
+            if (app.m_loading)
                 throw McpError(McpErr::ModeConflict, "a project load is already in progress; retry after it completes",
                     "プロジェクトの読み込みが終わるまで待つ（dx12_ping が currentScene を返すようになったら終わり）");
-            if (Sub<McpIoState>().loadReply.client != 0 || !m_editorCtx->pendingLoadPath.empty() || m_sceneLoadJob)
+            if (app.Sub<McpIoState>().loadReply.client != 0 || !app.m_editorCtx->pendingLoadPath.empty() || app.m_sceneLoadJob)
                 throw McpError(McpErr::ModeConflict, "a scene load is already in progress; retry after it completes",
                     "読み込み中のシーンが終わるまで待つ。dx12_ping の currentScene が変わったら呼び直す");
             // 人が Project 窓などから切り替え・閉じる操作の確認を待っている間は、割り込んで別のプロジェクトを開かない
             // （確認の答えで、開いた後のプロジェクトのシーンを保存・破棄してしまう / 人の確認が宙に浮くのを防ぐ）。
-            if (HumanDiscardRequestPending())
+            if (app.HumanDiscardRequestPending())
                 throw McpError(McpErr::ModeConflict, "a human is answering an unsaved-changes / project-switch prompt; retry after it is closed",
                     "人が未保存の確認（または別のプロジェクトへの切り替え）に答えている最中。閉じたら呼び直す（dx12_ping の sceneDirty を見る）");
             const std::string root = params.value("path", std::string());
@@ -856,13 +857,13 @@ void Application::RegisterMcpEntityMethods()
             if (!ProjectManager::ProjectFromFolder(root, info))
                 throw McpError(McpErr::NotFound, "not a project folder: " + root,
                     ".dx12proj があるフォルダを渡す（assets フォルダではなくその 1 つ上）");
-            BeginProjectLoad(info, /*isNew=*/false);
+            app.BeginProjectLoad(info, /*isNew=*/false);
             resp["ok"] = true;
             resp["result"] = {{"name", info.name}, {"rootDir", info.rootDir},
                               {"defaultScene", info.defaultScene}, {"loading", true}};
         });
 
-    McpDefine("list_scenes", "", DX12E_MCP_HANDLER
+    app.McpDefine("list_scenes", "", MCP_REG_HANDLER
         {
             json arr = json::array();
             const std::string root = PathResolver::AssetsDir();      // 末尾 '/'
@@ -882,7 +883,7 @@ void Application::RegisterMcpEntityMethods()
             resp["result"] = std::move(arr);
         });
 
-    McpDefine("list_assets", "type:string", DX12E_MCP_HANDLER
+    app.McpDefine("list_assets", "type:string", MCP_REG_HANDLER
         {
             const std::string filter = params.value("type", std::string());
             json arr = json::array();
@@ -917,7 +918,7 @@ void Application::RegisterMcpEntityMethods()
             resp["result"] = std::move(arr);
         });
 
-    McpDefine("spawn_model", "name:string,path:string,position:any", DX12E_MCP_HANDLER
+    app.McpDefine("spawn_model", "name:string,path:string,position:any", MCP_REG_HANDLER
         {
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot spawn while Playing; call dx12_stop first",
@@ -942,9 +943,9 @@ void Application::RegisterMcpEntityMethods()
             // idempotency: 同 key で生成済みかつ有効ならそれを即返す。
             if (!deferred.idempotencyKey.empty())
             {
-                auto it = Sub<McpJobState>().idempotency.find(deferred.idempotencyKey);
-                if (it != Sub<McpJobState>().idempotency.end() &&
-                    m_scene->GetRegistry().valid(static_cast<entt::entity>(it->second)))
+                auto it = app.Sub<McpJobState>().idempotency.find(deferred.idempotencyKey);
+                if (it != app.Sub<McpJobState>().idempotency.end() &&
+                    app.m_scene->GetRegistry().valid(static_cast<entt::entity>(it->second)))
                 {
                     // ★以前は「要求された」name / meshPath をそのまま返していた。
                     //   キーは idempotency_key だけなので、同じキーで別の path / position を
@@ -953,14 +954,14 @@ void Application::RegisterMcpEntityMethods()
                     //   実体は 1 個、というのが検知できなかった。
                     //   実体の値（uniquify 済みの NameTag と実際の modelPath）を返す。
                     const entt::entity replayed = static_cast<entt::entity>(it->second);
-                    auto& rreg = m_scene->GetRegistry();
+                    auto& rreg = app.m_scene->GetRegistry();
                     const std::string actualName = rreg.all_of<NameTag>(replayed)
                                                  ? rreg.get<NameTag>(replayed).name : std::string{};
                     const std::string actualPath = rreg.all_of<MeshRenderer>(replayed)
                                                  ? rreg.get<MeshRenderer>(replayed).modelPath : std::string{};
                     resp["ok"] = true;
                     resp["result"] = {{"entityId", it->second}, {"name", actualName},
-                                      {"meshPath", actualPath}, {"sceneGeneration", m_sceneGeneration},
+                                      {"meshPath", actualPath}, {"sceneGeneration", app.m_sceneGeneration},
                                       {"idempotentReplay", true}};
                     if (actualPath != path)
                         resp["result"]["note"] =
@@ -978,16 +979,16 @@ void Application::RegisterMcpEntityMethods()
                 sreq.position  = { pos[0], pos[1], pos[2] };
                 sreq.name      = name;
                 sreq.mcp       = deferred;
-                m_editorCtx->pendingSpawns.push_back(std::move(sreq));
+                app.m_editorCtx->pendingSpawns.push_back(std::move(sreq));
                 isDeferred = true;
             }
         });
 
-    McpDefine("set_component", "component:string,data:any,entity:int,layer:any,name:string,values:any",
-              DX12E_MCP_HANDLER
+    app.McpDefine("set_component", "component:string,data:any,entity:int,layer:any,name:string,values:any",
+              MCP_REG_HANDLER
         {
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
             const std::string comp = params.value("component", std::string());
             if (comp.empty()) throw McpError(McpErr::InvalidParam, "missing 'component'",
                 "component に jsonKey を渡す（例: \"pointLight\" / \"rigidBody\"）。一覧は dx12_describe_components");
@@ -1040,7 +1041,7 @@ void Application::RegisterMcpEntityMethods()
                     throw err;
                 }
             }
-            McpUndo().TrackByJsonKey(e, comp);   // 未知のキーは下で UNKNOWN_COMPONENT になる
+            app.McpUndo().TrackByJsonKey(e, comp);   // 未知のキーは下で UNKNOWN_COMPONENT になる
             if (comp == "transform")
             {
                 // コア不変: 専用処理(set_transform 相当)
@@ -1133,15 +1134,15 @@ void Application::RegisterMcpEntityMethods()
             resp["result"] = {{"entityId", static_cast<u32>(e)}, {"component", comp}};
         });
 
-    McpDefine("remove_component", "component:string,entity:int,name:string", DX12E_MCP_HANDLER
+    app.McpDefine("remove_component", "component:string,entity:int,name:string", MCP_REG_HANDLER
         {
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
             const std::string comp = params.value("component", std::string());
             if (comp == "transform" || comp == "name")
                 throw McpError(McpErr::InvalidParam, "cannot remove core component (transform/name)",
                     "transform と name は外せない。エンティティごと消すなら dx12_delete_entity、名前を変えるなら dx12_rename_entity");
-            McpUndo().TrackByJsonKey(e, comp);
+            app.McpUndo().TrackByJsonKey(e, comp);
             if (!RemoveRegisteredComponent(reg, e, comp))
                 throw McpError(McpErr::UnknownComponent,
                     "unknown/unsupported component: " + comp + " (call dx12_describe_components)",
@@ -1155,23 +1156,23 @@ void Application::RegisterMcpEntityMethods()
     //   「タイトルから始めて 1 面をクリアする」のような検証が、UI に触れないので成立しない。
     //   実マウスと同じ経路へ流し込むので、覆われているボタンは**押せないのが正しく再現される**
     //   （名前で onClick を直接呼ぶ実装にすると、そこが嘘になってテストの意味が無くなる）。
-    McpDefine("ui_click", "name:string,entity:int,x:number,y:number,move:bool", DX12E_MCP_HANDLER
+    app.McpDefine("ui_click", "name:string,entity:int,x:number,y:number,move:bool", MCP_REG_HANDLER
         {
-            if (!m_uiSystem) throw McpError(McpErr::InvalidParam, "UI システムが無い",
+            if (!app.m_uiSystem) throw McpError(McpErr::InvalidParam, "UI システムが無い",
                 "ゲーム内 UI の初期化前。dx12_ping が応答し、シーンが開いてから呼ぶ");
-            if (Sub<McpIoState>().stepReply.client != 0)
+            if (app.Sub<McpIoState>().stepReply.client != 0)
                 throw McpError(McpErr::ModeConflict, "a step is already pending; retry shortly",
                     "前の ui_click / step_frames の応答（2〜3 フレーム）を待ってから押す");
 
-            const float uiVw = (m_renderW > 0) ? static_cast<float>(m_renderW) : 1920.0f;
-            const float uiVh = (m_renderH > 0) ? static_cast<float>(m_renderH) : 1080.0f;
+            const float uiVw = (app.m_renderW > 0) ? static_cast<float>(app.m_renderW) : 1920.0f;
+            const float uiVh = (app.m_renderH > 0) ? static_cast<float>(app.m_renderH) : 1080.0f;
 
             float lx = 0.0f, ly = 0.0f;
             std::string targetName;
             if (params.contains("name") || params.contains("entity"))
             {
-                auto& reg = m_scene->GetRegistry();
-                const auto e = ResolveMcpEntity(*m_scene, params);
+                auto& reg = app.m_scene->GetRegistry();
+                const auto e = ResolveMcpEntity(*app.m_scene, params);
                 std::vector<UiResolvedRect> rects;
                 UISystem::ResolveRects(reg, 0.0f, 0.0f, uiVw, uiVh, rects);
                 const UiResolvedRect* rr = nullptr;
@@ -1198,36 +1199,36 @@ void Application::RegisterMcpEntityMethods()
             }
 
             const bool moveOnly = params.value("move", false);
-            if (moveOnly) m_uiSystem->InjectPointerMove(lx, ly);
-            else          m_uiSystem->InjectPointerClick(lx, ly);
+            if (moveOnly) app.m_uiSystem->InjectPointerMove(lx, ly);
+            else          app.m_uiSystem->InjectPointerClick(lx, ly);
 
             // 押す→離す→イベント配送で 3 フレーム見る（step_frames と同じ遅延応答に相乗り）。
-            Sub<McpIoState>().stepExtra = {
+            app.Sub<McpIoState>().stepExtra = {
                 {"target", targetName},
                 {"viewportLocal", {{"x", lx}, {"y", ly}}},
                 {"viewport", {{"width", uiVw}, {"height", uiVh}}},
                 {"moveOnly", moveOnly},
                 {"note", "実マウスと同じ経路へ流したので、前面に別の要素が被っていれば"
                          "押せないのが正しい挙動。結果は dx12_ui_tree / ゲーム側の状態で確かめること"}};
-            Sub<McpIoState>().stepFramesLeft = moveOnly ? 2 : 3;
-            Sub<McpIoState>().stepFramesRequested = Sub<McpIoState>().stepFramesLeft;
-            Sub<McpIoState>().stepReply = deferred;
+            app.Sub<McpIoState>().stepFramesLeft = moveOnly ? 2 : 3;
+            app.Sub<McpIoState>().stepFramesRequested = app.Sub<McpIoState>().stepFramesLeft;
+            app.Sub<McpIoState>().stepReply = deferred;
             isDeferred = true;
         });
 
-    McpDefine("ui_tree", "", DX12E_MCP_HANDLER
+    app.McpDefine("ui_tree", "", MCP_REG_HANDLER
         {
             // ゲーム内 UI ツリーを丸ごと JSON で返す（AI が UI 構造を「見る」ための読み取り API）。
             // 座標はキャンバス空間 px（= uiRect で指定する単位。ビューポート非依存）。
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
 
             std::vector<UiResolvedRect> rects;
             // ★以前は 1920x1080 決め打ちだった。scaleMode=ConstantPixel のキャンバスでは
             //   キャンバス矩形＝ビューポートそのものなので、右下に寄せた要素の resolvedRect が
             //   実際のゲーム画面と食い違い、dx12_ui_audit の画面外/重なり判定もその誤差を継ぐ。
             //   実際に描いている解像度で解決する（未初期化のときだけ 1920x1080 へ倒す）。
-            const float uiVw = (m_renderW > 0) ? static_cast<float>(m_renderW) : 1920.0f;
-            const float uiVh = (m_renderH > 0) ? static_cast<float>(m_renderH) : 1080.0f;
+            const float uiVw = (app.m_renderW > 0) ? static_cast<float>(app.m_renderW) : 1920.0f;
+            const float uiVh = (app.m_renderH > 0) ? static_cast<float>(app.m_renderH) : 1080.0f;
             UISystem::ResolveRects(reg, 0.0f, 0.0f, uiVw, uiVh, rects);
             auto findRect = [&rects](entt::entity e) -> const UiResolvedRect* {
                 for (const auto& rr : rects) if (rr.e == e) return &rr;
@@ -1371,7 +1372,7 @@ void Application::RegisterMcpEntityMethods()
                                        "resolvedRect = [x, y, w, h] from canvas top-left"}};
         });
 
-    McpDefine("describe_components", "component:string", DX12E_MCP_HANDLER
+    app.McpDefine("describe_components", "component:string", MCP_REG_HANDLER
         {
             const std::string only = params.value("component", std::string());
             json all = McpComponentSchema();
@@ -1393,7 +1394,7 @@ void Application::RegisterMcpEntityMethods()
             }
         });
 
-    McpDefine("describe_lua_api", "", DX12E_MCP_HANDLER
+    app.McpDefine("describe_lua_api", "", MCP_REG_HANDLER
         {
             // Lua スクリプトから使えるバインディング一覧(静的)。MCP のコンポーネントと
             // Lua から読める API のズレ(entity.boxCollider は nil 等)を AI に伝えるため。
@@ -1401,10 +1402,10 @@ void Application::RegisterMcpEntityMethods()
             resp["result"] = McpLuaApi();
         });
 
-    McpDefine("set_parent", "entity:int,name:string,parent:any", DX12E_MCP_HANDLER
+    app.McpDefine("set_parent", "entity:int,name:string,parent:any", MCP_REG_HANDLER
         {
-            auto& reg = m_scene->GetRegistry();
-            const auto child = ResolveMcpEntity(*m_scene, params);   // entity か name で子を指定
+            auto& reg = app.m_scene->GetRegistry();
+            const auto child = ResolveMcpEntity(*app.m_scene, params);   // entity か name で子を指定
             const u32 pid = params.value("parent", 0xFFFFFFFFu);
             entt::entity parent = entt::null;
             if (pid != 0xFFFFFFFFu)
@@ -1422,18 +1423,18 @@ void Application::RegisterMcpEntityMethods()
                 }
                 if (depth >= 4096) throw std::runtime_error("parent chain broken (cycle)");
             }
-            McpUndo().Track<Transform>(child);
+            app.McpUndo().Track<Transform>(child);
             auto& t = reg.get_or_emplace<Transform>(child);
             t.parent = parent;   // 階層は Transform.parent が駆動。SerializeEntity に自動反映。
             resp["ok"] = true;
         });
 
-    McpDefine("group_entities", "color:any,entities:any,folder:string,name:string,names:any,parent:any", DX12E_MCP_HANDLER
+    app.McpDefine("group_entities", "color:any,entities:any,folder:string,name:string,names:any,parent:any", MCP_REG_HANDLER
         {
             // 複数エンティティをまとめる。
             //   folder 指定あり: 整理用のフォルダ（Folder）を作る。ヒエラルキーの Ctrl+G と同じ。★1 回の Undo。★ワールド位置は保つ。
             //   folder 指定なし: 従来どおり空の親(グループ)。親は原点・無回転・スケール1で作るので、子のワールド行列は変わらない＝見た目は動かない。
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
 
             // entities(id / guid / 名前の配列) と names(名前配列) の両方を受ける
             std::vector<entt::entity> targets;
@@ -1470,7 +1471,7 @@ void Application::RegisterMcpEntityMethods()
             if (params.contains("folder") && params["folder"].is_string())
             {
                 // ---- フォルダを作る（HierarchyPanel の Ctrl+G と同じ関数 hier::CreateFolder）----
-                if (!m_editorCtx) throw McpError(McpErr::ModeConflict, "editor context unavailable",
+                if (!app.m_editorCtx) throw McpError(McpErr::ModeConflict, "editor context unavailable",
                     "フォルダの作成は Undo を積むため、エディタ起動中にだけ使える");
                 std::string base = params["folder"].get<std::string>();
                 if (base.empty()) base = "Folder";
@@ -1498,10 +1499,10 @@ void Application::RegisterMcpEntityMethods()
                     }
                 }
                 const size_t before = reg.storage<EditorFolder>().size();
-                const entt::entity folder = hier::CreateFolder(reg, *m_editorCtx, targets, fname.c_str(), parentOverride, color);
+                const entt::entity folder = hier::CreateFolder(reg, *app.m_editorCtx, targets, fname.c_str(), parentOverride, color);
                 if (folder == entt::null || reg.storage<EditorFolder>().size() == before)
                     throw std::runtime_error("folder was not created");
-                m_editorCtx->Select(folder);
+                app.m_editorCtx->Select(folder);
                 size_t moved = 0;
                 for (auto [e2, t2] : reg.view<Transform>().each()) if (t2.parent == folder) ++moved;
                 const auto* gd = reg.try_get<EntityGuid>(folder);
@@ -1512,7 +1513,7 @@ void Application::RegisterMcpEntityMethods()
                     {"guid", gd ? FormatEntityGuidHex(gd->value) : std::string()},
                     {"name", fname},
                     {"count", moved},
-                    {"sceneGeneration", m_sceneGeneration},
+                    {"sceneGeneration", app.m_sceneGeneration},
                 };
                 Logger::Info("MCP group_entities: フォルダ '{}' に {} 件をまとめました", fname, moved);
                 return;
@@ -1566,11 +1567,11 @@ void Application::RegisterMcpEntityMethods()
                 reg.get<Transform>(m.first).parent = group;
 
             // エディタの Ctrl+G と同じく Undo 可能にする(AI がまとめた整理を取り消せる)
-            if (m_editorCtx)
+            if (app.m_editorCtx)
             {
-                m_editorCtx->undoSystem.PushCommand(std::make_unique<GroupCommand>(
+                app.m_editorCtx->undoSystem.PushCommand(std::make_unique<GroupCommand>(
                     &reg, gname, group, sameParent ? commonParent : entt::null, members));
-                m_editorCtx->Select(group);
+                app.m_editorCtx->Select(group);
             }
 
             resp["ok"] = true;
@@ -1578,37 +1579,37 @@ void Application::RegisterMcpEntityMethods()
                 {"groupId", static_cast<u32>(group)},
                 {"name", gname},
                 {"count", members.size()},
-                {"sceneGeneration", m_sceneGeneration},
+                {"sceneGeneration", app.m_sceneGeneration},
             };
             Logger::Info("MCP group_entities: '{}' に {} 件をまとめました", gname, members.size());
         });
 
-    McpDefine("ungroup_folder", "folder:any", DX12E_MCP_HANDLER
+    app.McpDefine("ungroup_folder", "folder:any", MCP_REG_HANDLER
         {
             // フォルダを解除する（1 段）。中身はフォルダの親（無ければルート）へ出る。ワールド位置は保つ。1 回の Undo。
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             if (!params.contains("folder")) throw std::runtime_error("missing 'folder'");
             const entt::entity f = resolveFlexible(reg, params["folder"], "folder");
             if (!eflags::Self<EditorFolder>(reg, f)) throw McpError(McpErr::InvalidParam, "entity is not a folder",
                 "folder には dx12_group_entities の folder で作ったフォルダ（list_entities の isFolder:true）を渡す");
-            if (!m_editorCtx) throw McpError(McpErr::ModeConflict, "editor context unavailable",
+            if (!app.m_editorCtx) throw McpError(McpErr::ModeConflict, "editor context unavailable",
                 "フォルダの解除は Undo を積むため、エディタ起動中にだけ使える");
             const std::string fname = reg.all_of<NameTag>(f) ? reg.get<NameTag>(f).name : std::string();
-            const std::vector<entt::entity> moved = hier::UngroupFolders(reg, *m_editorCtx, {f});
+            const std::vector<entt::entity> moved = hier::UngroupFolders(reg, *app.m_editorCtx, {f});
             resp["ok"] = true;
             resp["result"] = nlohmann::json{
                 {"name", fname},
                 {"count", moved.size()},
-                {"sceneGeneration", m_sceneGeneration},
+                {"sceneGeneration", app.m_sceneGeneration},
             };
             Logger::Info("MCP ungroup_folder: '{}' を解除（中身 {} 件）", fname, moved.size());
         });
 
-    McpDefine("rename_entity", "entity:any,name:string", DX12E_MCP_HANDLER
+    app.McpDefine("rename_entity", "entity:any,name:string", MCP_REG_HANDLER
         {
             // ここの "name" は新しい名前。エンティティ指定は entity(id) のみ(name 引きは曖昧なので不可)。
             const auto e = static_cast<entt::entity>(params.value("entity", 0xFFFFFFFFu));
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             if (!reg.valid(e)) throw McpError(McpErr::NotFound, "invalid entity id",
                 "entity に今のシーンの entityId を渡す（rename_entity は name を新しい名前に使うので id 指定のみ。dx12_find_entity で id を引く）");
             if (!reg.all_of<NameTag>(e)) throw McpError(McpErr::NotFound, "entity has no NameTag",
@@ -1624,48 +1625,48 @@ void Application::RegisterMcpEntityMethods()
             int n = 2;            // 重複時は連番付与(MakeUniqueName 相当をインライン)
             while (taken(name)) name = base + "_" + std::to_string(n++);
             const std::string oldName = reg.get<NameTag>(e).name;
-            McpUndo().Track<NameTag>(e);
+            app.McpUndo().Track<NameTag>(e);
             reg.get<NameTag>(e).name = name;
             // 名前で結ばれた参照（Lua の entity プロパティ / Trigger の filter・target）を
             // 追従させる。これが無いとリネームした瞬間に無言で切れる。
             RewriteEntityNameRefs(reg, oldName, name);
             // 参照の書き換えは他のエンティティに及ぶので、エディタのリネームと同じコマンドで戻す
             // （ここで積んだ物は MCP の呼び出しとして横取りされ、NameTag の値と 1 エントリにまとまる）
-            if (oldName != name && m_editorCtx && m_engineMode == EngineMode::Editor)
-                m_editorCtx->undoSystem.PushCommand(std::make_unique<RenameRefsCommand>(&reg, oldName, name));
+            if (oldName != name && app.m_editorCtx && app.m_engineMode == Application::EngineMode::Editor)
+                app.m_editorCtx->undoSystem.PushCommand(std::make_unique<RenameRefsCommand>(&reg, oldName, name));
             resp["ok"] = true;
             resp["result"] = {{"name", name}, {"previousName", oldName}};
         });
 
-    McpDefine("ping", "", DX12E_MCP_HANDLER
+    app.McpDefine("ping", "", MCP_REG_HANDLER
         {
-            const int entityCount = static_cast<int>(m_scene->GetRegistry().view<NameTag>().size());   // 単一型の view は size() が正確（全走査しない）
+            const int entityCount = static_cast<int>(app.m_scene->GetRegistry().view<NameTag>().size());   // 単一型の view は size() が正確（全走査しない）
             // フリート運用の観測値（加算キー）。VRAM は「このプロセス」の使用量と OS の予算。取れなければ -1。
             double vramUsedMB = -1.0, vramBudgetMB = -1.0;
-            if (m_graphicsDevice)
+            if (app.m_graphicsDevice)
             {
                 double u = 0.0, b = 0.0;
-                if (fleet::QueryVideoMemoryMB(m_graphicsDevice->GetDevice(), u, b)) { vramUsedMB = u; vramBudgetMB = b; }
+                if (fleet::QueryVideoMemoryMB(app.m_graphicsDevice->GetDevice(), u, b)) { vramUsedMB = u; vramBudgetMB = b; }
             }
             const auto& fleetGuard = fleet::Instance();
             resp["ok"] = true;
             resp["result"] = {
                 {"pong", true},
-                {"mode", m_engineMode == EngineMode::Playing ? "Playing" : "Editor"},
+                {"mode", app.m_engineMode == Application::EngineMode::Playing ? "Playing" : "Editor"},
                 {"entityCount", entityCount},
-                {"sceneGeneration", m_sceneGeneration},
-                {"sceneDirty", m_editorCtx->IsSceneDirty()},   // 未保存の変更があるか
+                {"sceneGeneration", app.m_sceneGeneration},
+                {"sceneDirty", app.m_editorCtx->IsSceneDirty()},   // 未保存の変更があるか
                 // シーン/プロジェクトの読み込み中か。true の間は open_scene / new_scene / open_project が
                 // E_MODE_CONFLICT で断られる。起動直後の操作はこれが false になってから。
-                {"sceneLoading", m_loading || m_sceneLoadJob != nullptr || Sub<McpIoState>().loadReply.client != 0
-                                 || !m_editorCtx->pendingLoadPath.empty() || m_editorCtx->pendingNewScene},
-                {"projectLoading", m_loading},
+                {"sceneLoading", app.m_loading || app.m_sceneLoadJob != nullptr || app.Sub<McpIoState>().loadReply.client != 0
+                                 || !app.m_editorCtx->pendingLoadPath.empty() || app.m_editorCtx->pendingNewScene},
+                {"projectLoading", app.m_loading},
                 // MCP セッション中は編集の 2 秒後に自動で本保存されるので、sceneDirty は
                 // 一瞬しか true にならない。未保存の確認モーダルも出ない（＝ここで止まらない）。
-                {"aiAutoSave", m_editorCtx->aiSessionEver},
+                {"aiAutoSave", app.m_editorCtx->aiSessionEver},
                 // 決定論ステップが時間を止めているか（true なら次の step_frames まで進まない）
-                {"paused", m_editorCtx->paused},
-                {"savePending", m_editorCtx->mcpSaveCountdown >= 0.0f},
+                {"paused", app.m_editorCtx->paused},
+                {"savePending", app.m_editorCtx->mcpSaveCountdown >= 0.0f},
                 // ★TS 側はこれまで「エンジンログに混ざる絶対パス」から assets ディレクトリを
                 //   推定していた（#20-3）。ここで正確に返すので推定は不要。
                 {"assetsDir", PathResolver::AssetsDir()},
@@ -1675,18 +1676,18 @@ void Application::RegisterMcpEntityMethods()
                 {"cwd", std::filesystem::current_path().string()},
                 // 仮想入力モード（AI が OS のカーソル/フォーカスを奪わず UI を操作する）と --background の状態。
                 {"virtualInput", vinput::Enabled()},
-                {"background", BackgroundModeName(m_bgOptions.mode)},
+                {"background", BackgroundModeName(app.m_bgOptions.mode)},
                 // 表示倍率（1.0 = 100%）。エディタの UI 倍率 = OS の倍率（--dpi-scale があればそれ）。
                 // imgui_pointer 等の座標は【物理クライアント px】（論理 px ではない）。論理 = 物理 ÷ dpiScale。
-                {"dpiScale", m_imguiManager ? m_imguiManager->GetUiScale() : 1.0f},
+                {"dpiScale", app.m_imguiManager ? app.m_imguiManager->GetUiScale() : 1.0f},
                 {"protocolVersion", 4},
                 // ---- マニフェスト（TS サーバが「method 表が変わったか」を 1 往復で知るための加算キー）----
                 // manifestHash は表を組んだ時に 1 度だけ計算したもの（ここでは計算しない）。
-                {"manifestHash", Sub<McpJobState>().manifestHash},
+                {"manifestHash", app.Sub<McpJobState>().manifestHash},
                 {"manifestProtocol", 1},
                 {"engineVersion", kEngineVersion},
                 {"engineStartedAtMs", McpEngineStartedAtMs()},   // プロセス起動の epoch ms。再起動の検知に使う
-                {"methodCount", Sub<McpJobState>().methods.size()},
+                {"methodCount", app.Sub<McpJobState>().methods.size()},
                 // ---- フリート（複数エンジン管理）用の加算キー ----
                 {"pid", static_cast<unsigned>(GetCurrentProcessId())},
                 {"instanceId", fleetGuard.InstanceId()},
@@ -1700,16 +1701,16 @@ void Application::RegisterMcpEntityMethods()
             };
             // 現在のシーン。currentScene = assets 相対（open_scene に渡せる形。assets の外なら null）、
             // currentSceneProjectPath = プロジェクトルート相対（未保存の自動退避は ".dx12/untitled/..."）。
-            mcpscene::AddTo(resp["result"], mcpscene::Resolve(m_editorCtx->currentScenePath, PathResolver::AssetsDir(), PathResolver::BaseDir()),
+            mcpscene::AddTo(resp["result"], mcpscene::Resolve(app.m_editorCtx->currentScenePath, PathResolver::AssetsDir(), PathResolver::BaseDir()),
                             "currentScene", "currentSceneProjectPath");
         });
 
-    McpDefine("find_entity", "name:string", DX12E_MCP_HANDLER
+    app.McpDefine("find_entity", "name:string", MCP_REG_HANDLER
         {
             const std::string name = params.value("name", std::string());
             if (name.empty()) throw McpError(McpErr::InvalidParam, "missing 'name'",
                 "name に探す名前（完全一致）を渡す。前方一致で探すなら dx12_list_entities の name_prefix");
-            auto ent = m_scene->FindEntity(name);
+            auto ent = app.m_scene->FindEntity(name);
             resp["ok"] = true;
             if (ent.IsValid())
                 resp["result"] = {{"entityId", static_cast<u32>(ent.GetHandle())}, {"name", name}};
@@ -1717,19 +1718,19 @@ void Application::RegisterMcpEntityMethods()
                 resp["result"] = nullptr;
         });
 
-    McpDefine("query_entities", "box:any,limit:int,offset:int,tag:string", DX12E_MCP_HANDLER
+    app.McpDefine("query_entities", "box:any,limit:int,offset:int,tag:string", MCP_REG_HANDLER
         {
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             const std::string tag = params.value("tag", std::string());
             std::vector<entt::entity> hits;
             if (params.contains("box") && params["box"].is_array() && params["box"].size() == 4)
             {
                 auto b = params["box"].get<std::vector<float>>();
-                hits = m_scene->QueryInBox(b[0], b[1], b[2], b[3], tag);  // minX,minZ,maxX,maxZ
+                hits = app.m_scene->QueryInBox(b[0], b[1], b[2], b[3], tag);  // minX,minZ,maxX,maxZ
             }
             else if (!tag.empty())
             {
-                hits = m_scene->QueryByTag(tag);
+                hits = app.m_scene->QueryByTag(tag);
             }
             else
             {
@@ -1760,18 +1761,18 @@ void Application::RegisterMcpEntityMethods()
             }
         });
 
-    McpDefine("select_entity", "entity:int,name:string", DX12E_MCP_HANDLER
+    app.McpDefine("select_entity", "entity:int,name:string", MCP_REG_HANDLER
         {
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            m_editorCtx->Select(e);
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            app.m_editorCtx->Select(e);
             resp["ok"] = true;
             resp["result"] = {{"selected", static_cast<u32>(e)}};
         });
 
-    McpDefine("focus_camera", "entity:int,name:string", DX12E_MCP_HANDLER
+    app.McpDefine("focus_camera", "entity:int,name:string", MCP_REG_HANDLER
         {
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
             if (!reg.all_of<Transform>(e))
                 throw McpError(McpErr::NotFound, "entity has no Transform",
                     "Transform を持たないエンティティには寄れない。dx12_list_entities で 3D の物を選ぶ");
@@ -1809,25 +1810,25 @@ void Application::RegisterMcpEntityMethods()
                     if (ext > 0.0f) dist = std::clamp(ext * 1.2f, 2.0f, 2000.0f);
                 }
             }
-            auto fwd = m_camera->GetForward();
+            auto fwd = app.m_camera->GetForward();
             DirectX::XMFLOAT3 camPos{ wpos.x - fwd.x * dist, wpos.y - fwd.y * dist, wpos.z - fwd.z * dist };
-            m_camera->SetPosition(camPos);
+            app.m_camera->SetPosition(camPos);
             resp["ok"] = true;
             resp["result"] = {{"cameraPos", {camPos.x, camPos.y, camPos.z}},
                               {"target", {wpos.x, wpos.y, wpos.z}}, {"distance", dist}};
         });
 
-    McpDefine("set_pbr", "alphaCutoff:any,alphaMode:string,anisotropy:any,anisotropyRotation:any,anisotropyRotationDeg:any,"
+    app.McpDefine("set_pbr", "alphaCutoff:any,alphaMode:string,anisotropy:any,anisotropyRotation:any,anisotropyRotationDeg:any,"
               "aoStrength:any,clearCoat:any,clearCoatRoughness:any,emissiveColor:any,emissiveIntensity:any,"
               "entity:int,ior:any,metallic:any,name:string,opacity:any,roughness:any,sheenColor:any,sheenRoughness:any,"
-              "specularColor:any,specularFactor:any,uvScaleU:any,uvScaleV:any", DX12E_MCP_HANDLER
+              "specularColor:any,specularFactor:any,uvScaleU:any,uvScaleV:any", MCP_REG_HANDLER
         {
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            auto& reg = m_scene->GetRegistry();
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
             if (!reg.all_of<MeshRenderer>(e))
                 throw McpError(McpErr::NotFound, "entity has no MeshRenderer",
                     "set_pbr はメッシュ（モデル / プリミティブ）にだけ効く。ライトは set_component の pointLight / spotLight / directionalLight（太陽は dx12_set_sun）、UI は uiImage");
-            McpUndo().Track<MeshRenderer>(e);
+            app.McpUndo().Track<MeshRenderer>(e);
             auto& mr = reg.get<MeshRenderer>(e);
             if (params.contains("metallic"))  mr.overrideMetallic  = params["metallic"].get<float>();
             if (params.contains("roughness")) mr.overrideRoughness = params["roughness"].get<float>();
@@ -1961,9 +1962,9 @@ void Application::RegisterMcpEntityMethods()
             //   他の書き込み経路（Inspector / EditorLayer / シーン読み込み / Lua）は全部
             //   ApplyUVScale を呼んでいて、ここだけ抜けていた＝ ok と新しい値が返るのに
             //   ジオメトリは無変化、保存して開き直すと初めて効く、という形になっていた。
-            if (uvChanged && m_scene && m_scene->GetDevice())
+            if (uvChanged && app.m_scene && app.m_scene->GetDevice())
                 for (auto* mesh : mr.meshes)
-                    if (mesh) mesh->ApplyUVScale(*m_scene->GetDevice(), mr.uvScaleU, mr.uvScaleV);
+                    if (mesh) mesh->ApplyUVScale(*app.m_scene->GetDevice(), mr.uvScaleU, mr.uvScaleV);
             resp["ok"] = true;
             const char* modeNames[3] = {"opaque", "mask", "blend"};
             resp["result"] = {{"entityId", static_cast<u32>(e)},
@@ -1982,19 +1983,19 @@ void Application::RegisterMcpEntityMethods()
                                                  mr.overrideEmissiveColor.z}}};
         });
 
-    McpDefine("duplicate_entity", "entity:int,name:string", DX12E_MCP_HANDLER
+    app.McpDefine("duplicate_entity", "entity:int,name:string", MCP_REG_HANDLER
         {
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot duplicate while Playing; call dx12_stop first",
                     "dx12_stop で Editor へ戻してから複製する（Play 中の複製は Stop で消える）");
-            const auto e = ResolveMcpEntity(*m_scene, params);
-            m_editorCtx->mcpDuplications.push_back(McpPendingDelete{ e, deferred });  // .entity=複製元
+            const auto e = ResolveMcpEntity(*app.m_scene, params);
+            app.m_editorCtx->mcpDuplications.push_back(McpPendingDelete{ e, deferred });  // .entity=複製元
             isDeferred = true;
         });
 
     // undo / redo は mcp/ApplicationMcpUndo.cpp（トランザクションと一緒に置いてある）。
 
-    McpDefine("new_scene", "savePath:string,profile:string", DX12E_MCP_HANDLER
+    app.McpDefine("new_scene", "savePath:string,profile:string", MCP_REG_HANDLER
         {
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot create a new scene while Playing",
@@ -2002,8 +2003,8 @@ void Application::RegisterMcpEntityMethods()
             // ★読み込み中の new_scene は受け付けない（open_scene と同じ流儀で明示エラー）。
             //   起動直後に受けると、読み込み途中のシーンや後から消化される pendingLoadPath と競合し、
             //   空シーンへの編集が既存シーンに自動保存される事故が実際に起きた。黙って成功を返さない。
-            if (m_loading || m_sceneLoadJob || Sub<McpIoState>().loadReply.client != 0 || !m_editorCtx->pendingLoadPath.empty()
-                || m_editorCtx->pendingNewScene)
+            if (app.m_loading || app.m_sceneLoadJob || app.Sub<McpIoState>().loadReply.client != 0 || !app.m_editorCtx->pendingLoadPath.empty()
+                || app.m_editorCtx->pendingNewScene)
                 throw McpError(McpErr::ModeConflict, "a scene/project load is in progress; new_scene was not applied",
                     "読み込み中は新規シーンを作れない（既存シーンへ上書きされる恐れ）。dx12_ping の sceneLoading が false になってから呼び直す");
             // W1-C8: profile = "epic"（既定。品質プリセット Epic の構成 + 物理大気 + UE Filmic + 自動露出。DXR / DLSS が無ければ縮退）
@@ -2023,18 +2024,18 @@ void Application::RegisterMcpEntityMethods()
                     rel.find(':') != std::string::npos || rel.find("..") != std::string::npos)
                     throw McpError(McpErr::InvalidParam, "invalid savePath (assets 相対のみ)",
                         "savePath は assets 相対（例: scenes/level2.json）。省略すると未保存の新規シーンになる");
-                m_editorCtx->pendingNewScenePath = PathResolver::AssetsDir() + rel;
+                app.m_editorCtx->pendingNewScenePath = PathResolver::AssetsDir() + rel;
             }
             SetNextNewSceneProfile(profile);   // 次の新規シーン 1 回だけ（フレーム境界で ApplyNewSceneProfile が消費する）
-            m_editorCtx->pendingNewScene        = true;   // フレーム境界で空シーン生成 + sceneGeneration++
-            m_editorCtx->pendingNewSceneSkipConfirm = true;   // 未保存モーダルを出さない（AI は押せない）
+            app.m_editorCtx->pendingNewScene        = true;   // フレーム境界で空シーン生成 + sceneGeneration++
+            app.m_editorCtx->pendingNewSceneSkipConfirm = true;   // 未保存モーダルを出さない（AI は押せない）
             // 切り替えが終わってから本当の結果（sceneName / path / entityCount / sceneGeneration）を返す。
-            // open_scene と同じ遅延応答の枠（Sub<McpIoState>().loadReply）を使う（R1-13）。
-            Sub<McpIoState>().loadReply = deferred;
+            // open_scene と同じ遅延応答の枠（app.Sub<McpIoState>().loadReply）を使う（R1-13）。
+            app.Sub<McpIoState>().loadReply = deferred;
             isDeferred = true;
         });
 
-    McpDefine("spawn_prefab", "name:string,path:string,position:any", DX12E_MCP_HANDLER
+    app.McpDefine("spawn_prefab", "name:string,path:string,position:any", MCP_REG_HANDLER
         {
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot spawn while Playing; call dx12_stop first",
@@ -2056,14 +2057,14 @@ void Application::RegisterMcpEntityMethods()
             if (pos.size() != 3) throw McpError(McpErr::InvalidParam, "position must be [x,y,z]",
                 "例: position:[0, 0, 5]（ワールド座標の 3 要素）");
             // ★idempotency のリプレイ判定（#20-4。ここが無かったので実バグだった）。
-            //   スポーン完了時に root id を Sub<McpJobState>().idempotency へ記録してはいたが、
+            //   スポーン完了時に root id を app.Sub<McpJobState>().idempotency へ記録してはいたが、
             //   **再送されたときに参照する側が無く、同じ key で何度でも重複生成できた**。
             //   create_entity / spawn_model と同じ規律に揃える。
             if (!deferred.idempotencyKey.empty())
             {
-                auto& reg = m_scene->GetRegistry();
-                auto it = Sub<McpJobState>().idempotency.find(deferred.idempotencyKey);
-                if (it != Sub<McpJobState>().idempotency.end() &&
+                auto& reg = app.m_scene->GetRegistry();
+                auto it = app.Sub<McpJobState>().idempotency.find(deferred.idempotencyKey);
+                if (it != app.Sub<McpJobState>().idempotency.end() &&
                     reg.valid(static_cast<entt::entity>(it->second)))
                 {
                     const auto root = static_cast<entt::entity>(it->second);
@@ -2076,7 +2077,7 @@ void Application::RegisterMcpEntityMethods()
                                       {"entityIds", ids},
                                       {"name", reg.all_of<NameTag>(root) ? reg.get<NameTag>(root).name
                                                                          : std::string()},
-                                      {"sceneGeneration", m_sceneGeneration}, {"idempotentReplay", true}};
+                                      {"sceneGeneration", app.m_sceneGeneration}, {"idempotentReplay", true}};
                     return;
                 }
             }
@@ -2085,7 +2086,7 @@ void Application::RegisterMcpEntityMethods()
             sreq.position  = { pos[0], pos[1], pos[2] };
             sreq.name      = params.value("name", std::string());
             sreq.mcp       = deferred;
-            m_editorCtx->pendingSpawns.push_back(std::move(sreq));
+            app.m_editorCtx->pendingSpawns.push_back(std::move(sreq));
             isDeferred = true;
         });
 }

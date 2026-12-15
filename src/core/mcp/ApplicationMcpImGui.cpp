@@ -20,6 +20,7 @@
 //   imgui_screenshot {path}                             ImGui 込みの最終画面
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
@@ -159,29 +160,29 @@ void Application::McpRequireVirtualInput() const
                        "--background）。OFF のまま入力を積むと人の実入力と混ざるので受け付けない");
 }
 
-void Application::RegisterMcpImGuiMethods()
+void McpRegistrar::RegisterImGui(Application& app, McpContext& ctx)
 {
 
     // ---- モード切替 / 状態 ----
-    McpDefine("imgui_virtual_input", "enable:bool", DX12E_MCP_HANDLER
+    app.McpDefine("imgui_virtual_input", "enable:bool", MCP_REG_HANDLER
         {
             if (params.contains("enable"))
             {
                 if (!params["enable"].is_boolean())
                     throw McpError(McpErr::InvalidParam, "enable must be a boolean",
                                    "true で仮想入力モード ON、false で OFF。省略すると現在の状態だけ返す");
-                if (m_isGameMode)
+                if (app.m_isGameMode)
                     throw McpError(McpErr::ModeConflict, "editor only",
                                    "配布ゲームには仮想入力モードは無い");
                 const bool want = params["enable"].get<bool>();
                 const bool was  = vinput::Enabled();
-                ApplyVirtualInputMode(want);
+                app.ApplyVirtualInputMode(want);
                 // 実行中に MCP が ON にした物だけ「MCP が切れたら自動で OFF」の対象にする。
-                if (!was && want) { m_virtualInputRuntime = true; m_virtualInputOrphanSec = 0.0f; }
-                if (!want) m_virtualInputRuntime = false;
+                if (!was && want) { app.m_virtualInputRuntime = true; app.m_virtualInputOrphanSec = 0.0f; }
+                if (!want) app.m_virtualInputRuntime = false;
             }
             resp["ok"] = true;
-            resp["result"] = McpVirtualInputState();
+            resp["result"] = app.McpVirtualInputState();
             resp["result"]["note"] =
                 "ON の間は実マウス/実キーボードが ImGui に届かず、OS のカーソル/フォーカスにも触れない。"
                 "操作は dx12_imgui_pointer / dx12_imgui_key、狙う場所は dx12_imgui_find、"
@@ -190,11 +191,11 @@ void Application::RegisterMcpImGuiMethods()
         });
 
     // ---- ポインタ ----
-    McpDefine("imgui_pointer",
+    app.McpDefine("imgui_pointer",
               "action:string,x:number,y:number,button:string,toX:number,toY:number,steps:int,dx:number,dy:number",
-              DX12E_MCP_HANDLER
+              MCP_REG_HANDLER
         {
-            McpRequireVirtualInput();
+            app.McpRequireVirtualInput();
             static const std::vector<std::string> kActions =
                 {"move", "down", "up", "click", "double_click", "drag", "wheel"};
             const int a = McpEnumParam(params, "action", kActions, -1,
@@ -298,14 +299,14 @@ void Application::RegisterMcpImGuiMethods()
             w.targetPump = target;
             w.settle    = 2;
             w.info      = std::move(info);
-            Sub<McpIoState>().vinputWaits.push_back(std::move(w));
+            app.Sub<McpIoState>().vinputWaits.push_back(std::move(w));
             isDeferred = true;
         });
 
     // ---- キー ----
-    McpDefine("imgui_key", "key:string,text:string,hold:int", DX12E_MCP_HANDLER
+    app.McpDefine("imgui_key", "key:string,text:string,hold:int", MCP_REG_HANDLER
         {
-            McpRequireVirtualInput();
+            app.McpRequireVirtualInput();
             const std::string keyText = params.value("key", std::string());
             const std::string text    = params.value("text", std::string());
             if (keyText.empty() && text.empty())
@@ -346,14 +347,14 @@ void Application::RegisterMcpImGuiMethods()
             w.targetPump = target;
             w.settle     = 2;
             w.info       = std::move(info);
-            Sub<McpIoState>().vinputWaits.push_back(std::move(w));
+            app.Sub<McpIoState>().vinputWaits.push_back(std::move(w));
             isDeferred = true;
         });
 
     // ---- 探す ----
-    McpDefine("imgui_find", "label:string,contains:bool", DX12E_MCP_HANDLER
+    app.McpDefine("imgui_find", "label:string,contains:bool", MCP_REG_HANDLER
         {
-            if (m_isGameMode || !ImGui::GetCurrentContext())
+            if (app.m_isGameMode || !ImGui::GetCurrentContext())
                 throw McpError(McpErr::ModeConflict, "editor UI is not available",
                                "エディタとして起動していること");
             const std::string label = params.value("label", std::string());
@@ -437,22 +438,22 @@ void Application::RegisterMcpImGuiMethods()
         });
 
     // ---- スクショ（ImGui 込み）----
-    McpDefine("imgui_screenshot", "hideCursor:bool,path:string", DX12E_MCP_HANDLER
+    app.McpDefine("imgui_screenshot", "hideCursor:bool,path:string", MCP_REG_HANDLER
         {
-            if (m_isGameMode || !m_imguiManager)
+            if (app.m_isGameMode || !app.m_imguiManager)
                 throw McpError(McpErr::ModeConflict, "editor UI is not available", "エディタとして起動していること");
-            if (Sub<McpIoState>().finalShot.reply.client != 0 || Sub<McpIoState>().finalShot.pending || ((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || Sub<McpJobState>().perceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0))
+            if (app.Sub<McpIoState>().finalShot.reply.client != 0 || app.Sub<McpIoState>().finalShot.pending || ((app.Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(app)) || app.Sub<McpJobState>().perceive != nullptr || app.Sub<PlayState>().deterministicFramesLeft > 0))
                 throw McpError(McpErr::ModeConflict,
                     "a screenshot is already pending; retry shortly",
                     "前の imgui_screenshot / screenshot_final の応答を待ってから撮る（通常 1〜2 フレームで返る）");
-            Sub<McpIoState>().finalShot = {};
+            app.Sub<McpIoState>().finalShot = {};
             // hideCursor:true = 仮想カーソル（矢印・波紋）を絵に写さない（UI ゴールデン用）。
             // 次に描くフレームの EndFrame から効き、この 1 枚を撮り終えると元に戻る（省略 = 写す）。
             vinput_gui::SetCursorHidden(params.value("hideCursor", false));
-            Sub<McpIoState>().finalShot.path      = params.value("path", std::string());
-            Sub<McpIoState>().finalShot.reply     = deferred;
-            Sub<McpIoState>().finalShot.withImGui = true;
-            Sub<McpIoState>().finalShot.pending   = true;   // 次に描くフレームの ImGui 描画後・Present 直前でコピーされる
+            app.Sub<McpIoState>().finalShot.path      = params.value("path", std::string());
+            app.Sub<McpIoState>().finalShot.reply     = deferred;
+            app.Sub<McpIoState>().finalShot.withImGui = true;
+            app.Sub<McpIoState>().finalShot.pending   = true;   // 次に描くフレームの ImGui 描画後・Present 直前でコピーされる
             isDeferred = true;
         });
 }

@@ -12,10 +12,8 @@ namespace dx12e
 struct McpRegistrar
 {
 #define MCP_REGISTER(Name) static void Register##Name(Application& app, McpContext& ctx);
-#define MCP_REGISTER_MEMBER(Name)
 #include "core/mcp/McpRegisterList.inc"
 #undef MCP_REGISTER
-#undef MCP_REGISTER_MEMBER
 
     // McpContext のアクセサ本体（McpContext.cpp が使う。Application の private を読む）
     static Scene*                  SceneOf(Application& a);

@@ -4,6 +4,7 @@
 // Application の private に触れる処理は core/AppAccess.h のレーン C のブロックへ宣言する。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/sub/GpuInstState.h"
 #include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
@@ -143,29 +144,29 @@ void AppAccess::FreezeTick(Application& app)
     FreezeApply(app, false, false);
 }
 
-void Application::RegisterMcpLaneCMethods()
+void McpRegistrar::RegisterLaneC(Application& app, McpContext& ctx)
 {
     using namespace appdetail;
     // W1-C7: 品質プリセット。set は計画をシーンの設定へ書く（Undo は呼び出し 1 回分）。get は今の構成と縮退を返す。
-    McpDefine("get_quality_preset", "", DX12E_MCP_HANDLER
+    app.McpDefine("get_quality_preset", "", MCP_REG_HANDLER
         {
             resp["ok"]     = true;
-            resp["result"] = QualityPresetJson(GetQualityPreset(*this));
-            resp["result"]["plan"] = QualityPlanJson(CurrentQualityPlan(*this), QualityMatchesScene(*this));
+            resp["result"] = QualityPresetJson(GetQualityPreset(app));
+            resp["result"]["plan"] = QualityPlanJson(CurrentQualityPlan(app), QualityMatchesScene(app));
         });
-    McpDefine("set_quality_preset", "preset:string", DX12E_MCP_HANDLER
+    app.McpDefine("set_quality_preset", "preset:string", MCP_REG_HANDLER
         {
             const std::string name = params.value("preset", std::string());
             QualityPresetId id{};
             if (!ParseQualityPreset(name.c_str(), id))
                 throw McpError(McpErr::InvalidParam, "preset は low | medium | high | epic | cinematic",
                                "例: preset:'epic'");
-            if (!SetQualityPreset(*this, id, /*recordUndo*/ true))
+            if (!SetQualityPreset(app, id, /*recordUndo*/ true))
                 throw McpError(McpErr::Internal, "品質プリセットを設定できなかった", "もう一度試す");
             resp["ok"]     = true;
             resp["result"] = QualityPresetJson(id);
             resp["result"]["applied"] = true;
-            resp["result"]["plan"]    = QualityPlanJson(CurrentQualityPlan(*this), QualityMatchesScene(*this));
+            resp["result"]["plan"]    = QualityPlanJson(CurrentQualityPlan(app), QualityMatchesScene(app));
             resp["result"]["note"]    = "シーンの設定へ反映した（Undo 1 回分）。アップスケーラ・解像度は次のフレームから";
         });
 
@@ -178,13 +179,13 @@ void Application::RegisterMcpLaneCMethods()
     //     frozen:false（renderPinned:false）で知らせる。frame_step は毎回張り直す。
     static const auto freezeInfo = [](Application& app) {
         nlohmann::json j = nlohmann::json::object();
-        const bool simHeld = app.m_editorCtx && app.m_editorCtx->paused && app.m_engineMode == EngineMode::Playing
+        const bool simHeld = app.m_editorCtx && app.m_editorCtx->paused && app.m_engineMode == Application::EngineMode::Playing
                              && !app.m_isGameMode;
         j["frozen"]       = g_freeze.frozen;
         j["renderPinned"] = app.Sub<PlayState>().deterministicCapture && g_freeze.WantPin();
         j["pinRender"]    = g_freeze.pinRender;
         j["simHeld"]      = simHeld;
-        j["mode"]         = app.m_engineMode == EngineMode::Playing ? "Playing" : "Editor";
+        j["mode"]         = app.m_engineMode == Application::EngineMode::Playing ? "Playing" : "Editor";
         return j;
     };
     // 凍結する（張り直す）。実行中の撮影と衝突させない。
@@ -196,61 +197,61 @@ void Application::RegisterMcpLaneCMethods()
         g_freeze.pinRender = pinRender;
         AppAccess::FreezeApply(app, /*restartHistory*/ true, /*releasedNow*/ false);
     };
-    McpDefine("freeze_time", "frozen:bool,pinRender:bool", DX12E_MCP_HANDLER
+    app.McpDefine("freeze_time", "frozen:bool,pinRender:bool", MCP_REG_HANDLER
         {
             g_lastConnected = std::chrono::steady_clock::now();   // 最後の呼び出しからリースを数える（接続を毎回切る fleet でも保つ）
             // 引数なしは状態の読み取り。frozen:true で止める（既定）/ false で解除。
             if (!params.contains("frozen") && !params.contains("pinRender"))
             {
                 resp["ok"]     = true;
-                resp["result"] = freezeInfo(*this);
+                resp["result"] = freezeInfo(app);
                 return;
             }
-            if (Sub<McpIoState>().stepReply.client != 0)
+            if (app.Sub<McpIoState>().stepReply.client != 0)
                 throw McpError(McpErr::ModeConflict, "step_frames / frame_step の応答待ちの間は凍結を変えられない",
                                "応答を待ってから呼ぶ");
             const bool freeze = params.value("frozen", true);
             if (freeze)
             {
-                engageFreeze(*this, params.value("pinRender", true));
+                engageFreeze(app, params.value("pinRender", true));
             }
             else
             {
-                if (Sub<McpIoState>().finalShot.reply.client != 0 || Sub<McpJobState>().perceive != nullptr)
+                if (app.Sub<McpIoState>().finalShot.reply.client != 0 || app.Sub<McpJobState>().perceive != nullptr)
                     throw McpError(McpErr::ModeConflict, "撮影の最中は凍結を解除できない", "撮影の応答を待ってから呼ぶ");
                 g_freeze.frozen = false;
-                AppAccess::FreezeApply(*this, /*restartHistory*/ false, /*releasedNow*/ true);   // 固定と paused を戻す
+                AppAccess::FreezeApply(app, /*restartHistory*/ false, /*releasedNow*/ true);   // 固定と paused を戻す
             }
             resp["ok"]     = true;
-            resp["result"] = freezeInfo(*this);
+            resp["result"] = freezeInfo(app);
             resp["result"]["note"] = freeze
                 ? "止めた。frame_step で 1 フレームずつ進める（描画を固定している間の撮影は常に決定論経路）。解除は frozen:false"
                 : "解除した。時間は実時間で流れる";
         });
-    McpDefine("frame_step", "frames:int,dt:number,pinRender:bool", DX12E_MCP_HANDLER
+    app.McpDefine("frame_step", "frames:int,dt:number,pinRender:bool", MCP_REG_HANDLER
         {
             g_lastConnected = std::chrono::steady_clock::now();
-            if (Sub<McpIoState>().stepReply.client != 0)
+            if (app.Sub<McpIoState>().stepReply.client != 0)
                 throw McpError(McpErr::ModeConflict, "a step is already pending; retry shortly",
                                "前の step_frames / frame_step の応答を待ってから呼ぶ");
             const FrameStepRequest req = ParseFrameStepRequest(params.value("frames", 1), params.contains("dt"),
                                                                params.value("dt", 1.0 / 60.0));
             if (!req.ok) throw McpError(McpErr::InvalidParam, req.error, "dt は 1/60 = 0.016667 が既定");
             // 凍結していない / 解除されていたら張り直す（途中で screenshot_final が決定論キャプチャを解いた場合など）。
-            engageFreeze(*this, params.value("pinRender", g_freeze.frozen ? g_freeze.pinRender : true));
+            engageFreeze(app, params.value("pinRender", g_freeze.frozen ? g_freeze.pinRender : true));
             // ここから N フレームだけ進める（step_frames の deterministic + hold と同じ機構。終わると Application が止め直す）。
-            if (m_editorCtx) m_editorCtx->paused = false;
-            Sub<McpIoState>().stepHold = true;
-            m_gameClock.SetFixedDelta(req.dt);
-            Sub<McpIoState>().stepFixedDt         = true;
-            Sub<McpIoState>().stepFramesLeft      = req.frames;
-            Sub<McpIoState>().stepFramesRequested = req.frames;
-            Sub<McpIoState>().stepExtra           = { {"frozen", true}, {"renderPinned", Sub<PlayState>().deterministicCapture && g_freeze.WantPin()},
+            if (app.m_editorCtx) app.m_editorCtx->paused = false;
+            app.Sub<McpIoState>().stepHold = true;
+            app.m_gameClock.SetFixedDelta(req.dt);
+            app.Sub<McpIoState>().stepFixedDt         = true;
+            app.Sub<McpIoState>().stepFramesLeft      = req.frames;
+            app.Sub<McpIoState>().stepFramesRequested = req.frames;
+            app.Sub<McpIoState>().stepExtra           = { {"frozen", true}, {"renderPinned", app.Sub<PlayState>().deterministicCapture && g_freeze.WantPin()},
                                          {"api", "frame_step"},
                                          {"note", g_freeze.pinRender
                                              ? "描画の時間は固定（Editor では絵は変わらない）。dt が効くのは Play 中のシミュだけ"
                                              : "描画の時間は固定していない"} };
-            Sub<McpIoState>().stepReply = deferred;
+            app.Sub<McpIoState>().stepReply = deferred;
             isDeferred     = true;
         });
 }

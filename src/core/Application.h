@@ -505,7 +505,8 @@ private:
     //   118 本並んでいて、MSVC の C1061（ブロックの入れ子が深すぎます）上限に張り付いていた。
     //   表引きにしたので **method を何本足しても入れ子は 1 段も深くならない**。
     //   新しい method は src/core/mcp/ApplicationMcp*.cpp（テーマ別に分割済み）の
-    //   Register***McpMethods() のどれかへ 1 本足すだけ。
+    //   McpRegistrar::RegisterXxx()（core/mcp/McpRegistrar.h。グループは core/mcp/McpRegisterList.inc の 1 行）のどれかへ
+    //   1 本足すだけ。ハンドラの定型は MCP_REG_HANDLER（旧 DX12E_MCP_HANDLER の `[this]` 版）。
     //
     // ハンドラの引数名は旧 else-if チェーンのローカル変数と同じにしてある
     //   （params / resp / method / deferred / isDeferred / busyPlaying）。
@@ -519,21 +520,12 @@ private:
     void ApplyMcpManifest();              // 既存 method へ meta を流し込み、ハッシュを 1 度だけ計算する
     // method 名の打ち間違いに近い候補（編集距離 + 別名 + 前方/部分一致。最大 5 件）。
     std::vector<std::string> SuggestMcpMethodNames(const std::string& method) const;
-    void RegisterMcpEntityMethods();      // エンティティ / コンポーネント / シーン入出力
-    void RegisterMcpEditorMethods();      // エディタ操作（設定 / Play / 入力 / スクショ / 計測）
-    void RegisterMcpRenderMethods();      // 描画設定（ポスト / SSAO / SSR / SSGI / TAA / フォグ / PCSS / DXR）
-    void RegisterMcpToolingMethods();     // ビルド検証 / Lua / テクスチャ / アニメ / マルチプレイ
-    void RegisterMcpAssetMethods();       // カメラ / 空間クエリ / アセット入出力 / ピッキング
     // dx12_reload_assets の実処理（フレーム境界で 1 度だけ呼ぶ。cmdList が要る）。
     void ProcessMcpAssetReloads(ID3D12GraphicsCommandList* cmdList);
     // 仮想ジオメトリの自動 cook（resource/VgAutoCook）: cook が終わったモデルのキャッシュを作り直し、MeshRenderer を張り替える
     void ProcessVgAutoSwaps(ID3D12GraphicsCommandList* cmdList);
     // ModelKey（ResourceManager::NormalizeModelKey）→ 新しい CachedModel で、今シーンの MeshRenderer を張り替える（張り替えた数）
     int RebindModelEntities(const std::unordered_map<std::string, const CachedModel*>& byKey);
-    void RegisterMcpGitMethods();         // Git / GitHub（状態 / ブランチ / マージ / コミット / プッシュ）
-    void RegisterMcpPerceiveMethods();    // 知覚層（dx12_perceive: プレイヤーの目から見た事実を数値で）
-    void RegisterMcpUndoMethods();        // Undo / Redo / トランザクション（mcp/ApplicationMcpUndo.cpp）
-    void RegisterMcpImGuiMethods();       // 仮想入力モード（imgui_virtual_input / pointer / key / find / screenshot）
     // 仮想入力モードの切り替え（メインスレッド）。フラグ・ImGui・InputSystem を一括で整える。
     void ApplyVirtualInputMode(bool on);
     nlohmann::json McpVirtualInputState() const;   // モード / ポインタ / キュー / ウィンドウ状態（OS の値は読むだけ）
@@ -547,11 +539,6 @@ private:
     void McpUndoAutoClose(const char* reason);
     // ハンドラが「書き換える前に触るコンポーネントを申告する」口。McpUndo().Track<T>(e)。
     McpUndoTracker& McpUndo();   // 定義は Application.cpp（McpJobState.h の完全型が要る）
-    void RegisterMcpLaneAMethods();       // mcp/ApplicationMcpLaneA.cpp（L1 / A）
-    void RegisterMcpLaneBMethods();       // mcp/ApplicationMcpLaneB.cpp（L2 / BD）
-    void RegisterMcpLaneCMethods();       // mcp/ApplicationMcpLaneC.cpp（L3 / C）
-    void RegisterMcpLaneDMethods();       // mcp/ApplicationMcpLaneD.cpp（予備）
-    void RegisterMcpEditorUiMethods();    // M7: エディタ操作の全面公開（editor_command_list / run / editor_state / editor_notify / editor_select。mcp/ApplicationMcpEditorUi.cpp）
     void ServiceMcpEditorUi();            // M7: editor_command_run の遅延応答（毎フレーム。ServiceMcpVirtualInput と同じ位置から呼ぶ）
 
     // ---- 配置検査（dx12_validate_layout / play・save の要約）----------------
@@ -1210,7 +1197,6 @@ private:
     void McpGitStart(const McpGitJobSpec& spec, const nlohmann::json& params, nlohmann::json& resp,
                      McpDeferred& deferred, bool& isDeferred);
     void ServiceMcpGitJob();            // 毎フレーム（UpdateGitOp の直後）: 完了したジョブの応答を送る
-    void RegisterMcpGitOpsMethods();    // 追加の git_* / gh_*（mcp/ApplicationMcpGitOps.cpp）
     void AdoptGitSnapshot(const GitSnapshot& s);   // ワーカーが作ったスナップショットを UI 用メンバへ写す
     GitRunOptions GitNetOptions();                 // 進捗行とキャンセルを繋いだネットワーク操作の設定
     // ---- Git 段階 2 の画面側（ApplicationGitUi.cpp）----
