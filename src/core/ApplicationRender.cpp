@@ -62,6 +62,7 @@
 #include "editor/LightMath.h"   // 新規シーンの太陽の既定（W05-22）
 #include "editor/LauncherScreen.h"   // プロジェクトランチャー
 #include "core/ApplicationInternal.h"
+#include "core/sub/ProjectState.h"
 #include "core/sub/GpuInstState.h"
 #include "core/sub/VgState.h"
 #include "core/sub/McpJobState.h"
@@ -4397,7 +4398,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
 
     // Project 窓から選んだ別プロジェクトへの切り替え。未保存のシーンは捨てる前に必ず確認する
     // （BeginProjectLoad は今のシーンを破棄して読み込み画面へ移る）。モーダル表示中は次フレームへ持ち越す。
-    if (m_pendingProjectSwitch.active)
+    if (Sub<ProjectState>().pendingProjectSwitch.active)
     {
         // 確認を待つ間に状況が変わることがある（MCP が読み込みを始めた・Play が始まった・ビルドが始まった）。
         // BeginProjectLoad は今のシーンを破棄して読み込み画面へ移るので、確認に答えさせる前にも、実行の直前にも
@@ -4412,7 +4413,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         const char* abortWhy = launcher::SwitchAbortReason(swState);
         if (abortWhy)
         {
-            m_pendingProjectSwitch = {};
+            Sub<ProjectState>().pendingProjectSwitch = {};
             // この切り替えのために開いていた確認モーダルがあれば閉じる（ほかの要求が使っているときは触らない）。
             if (m_editorCtx->showUnsavedConfirm && !m_editorCtx->pendingCloseProject && m_editorCtx->pendingLoadPath.empty())
             {
@@ -4429,14 +4430,14 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
             // ツール窓の未保存の編集も確認に含める。
             if (ConfirmDiscardScene(cancelled, /*includeTools=*/true))
             {
-                const PendingProjectSwitch sw = std::move(m_pendingProjectSwitch);
-                m_pendingProjectSwitch = {};
+                const PendingProjectSwitch sw = std::move(Sub<ProjectState>().pendingProjectSwitch);
+                Sub<ProjectState>().pendingProjectSwitch = {};
                 ResetToolDocsForProjectChange(/*discardContent=*/true);   // 答えが出た。前のプロジェクトのパスを残さない
                 BeginProjectLoad(sw.info, sw.isNew);
             }
             else if (cancelled)
             {
-                m_pendingProjectSwitch = {};
+                Sub<ProjectState>().pendingProjectSwitch = {};
             }
         }
     }

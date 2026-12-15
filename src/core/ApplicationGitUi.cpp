@@ -12,6 +12,7 @@
 #include "core/Application.h"
 #include "ecs/components/EntityRefs.h"
 #include "core/ApplicationInternal.h"
+#include "core/sub/ProjectState.h"
 #include "core/AtomicFile.h"
 #include "core/VirtualGuard.h"
 #include "editor/EditorContext.h"
@@ -357,7 +358,7 @@ void Application::RebuildGitUiEntries()
     gitops::MarkMap marks = gitops::BuildMarks(u.entries);
     ctx.gitFileMarks = std::make_shared<const std::unordered_map<std::string, char>>(std::move(marks.files));
     ctx.gitDirMarks  = std::make_shared<const std::unordered_map<std::string, char>>(std::move(marks.dirs));
-    std::string root = m_projectInfo.rootDir;
+    std::string root = Sub<ProjectState>().projectInfo.rootDir;
     for (char& c : root) if (c == '\\') c = '/';
     while (!root.empty() && root.back() == '/') root.pop_back();
     ctx.gitMarkRoot = root;
@@ -367,7 +368,7 @@ void Application::UpdateGitUi()
 {
     if (!m_gitUi) m_gitUi = std::make_shared<GitUiState>();
     GitUiState& u = *m_gitUi;
-    const std::string& root = m_projectInfo.rootDir;
+    const std::string& root = Sub<ProjectState>().projectInfo.rootDir;
 
     if (u.root != root)
     {
@@ -477,7 +478,7 @@ void Application::RenderGitUiWindows()
     EditorContext& ctx = *m_editorCtx;
     // 閉じている窓も呼ぶ（差分窓は閉じたときに計算結果と画像を手放す）
     gitui::Host host;
-    host.root = m_projectInfo.rootDir;
+    host.root = Sub<ProjectState>().projectInfo.rootDir;
     host.busy = m_gitOpRunning || GitHubPanel::WriteBusy();   // GitHub への書き込み中も、破棄・退避・取り消しなどのボタンを塞ぐ（RunGitAsync も断る）
     host.currentBranch = m_gitBranchCache;
     host.webUrl = gitparse::ToWebUrl(m_gitRemoteCache);

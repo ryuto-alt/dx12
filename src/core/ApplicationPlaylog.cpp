@@ -7,6 +7,7 @@
 //   PlaylogShotHook / ShotPump  … スクショ（バックバッファの矩形を専用の readback へコピー → フェンス完了で取り出す）
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/ProjectState.h"
 #include "core/AppAccess.h"
 #include "core/LogLocation.h"
 #include "core/PlayDebugNote.h"
@@ -108,8 +109,8 @@ void AppAccess::PlaylogBegin(Application& a)
 
     bi.engineVersion = kEngineVersion;
     bi.scene = a.m_currentSceneRel;
-    bi.project = a.m_projectInfo.name;
-    bi.projectRoot = a.m_projectInfo.rootDir;
+    bi.project = a.Sub<ProjectState>().projectInfo.name;
+    bi.projectRoot = a.Sub<ProjectState>().projectInfo.rootDir;
     if (a.m_isGameMode)
     {
         bi.mode = "game-dev";
@@ -128,7 +129,7 @@ void AppAccess::PlaylogBegin(Application& a)
     else
     {
         bi.mode = "editor";
-        if (a.m_projectInfo.rootDir.empty())
+        if (a.Sub<ProjectState>().projectInfo.rootDir.empty())
         {
             // プロジェクトを開いていない（組み込みパス）。ユーザー領域へ置く。
             wchar_t* lad = nullptr;
@@ -141,7 +142,7 @@ void AppAccess::PlaylogBegin(Application& a)
         }
         else
         {
-            bi.baseDir = mcpimg::PathFromUtf8(a.m_projectInfo.rootDir) / L".uno" / L"playlogs";
+            bi.baseDir = mcpimg::PathFromUtf8(a.Sub<ProjectState>().projectInfo.rootDir) / L".uno" / L"playlogs";
         }
     }
     bi.gpu = a.m_graphicsDevice ? GpuNameOf(a.m_graphicsDevice->GetDevice()) : std::string();
@@ -150,12 +151,12 @@ void AppAccess::PlaylogBegin(Application& a)
 
     // 初回だけ: .gitignore に .uno/ が無ければ追記を提案する（勝手に書き換えない）。
     static bool s_gitignoreChecked = false;
-    if (!s_gitignoreChecked && !a.m_isGameMode && !a.m_projectInfo.rootDir.empty())
+    if (!s_gitignoreChecked && !a.m_isGameMode && !a.Sub<ProjectState>().projectInfo.rootDir.empty())
     {
         s_gitignoreChecked = true;
         std::error_code ec;
-        const auto gi = mcpimg::PathFromUtf8(a.m_projectInfo.rootDir) / L".gitignore";
-        if (std::filesystem::exists(mcpimg::PathFromUtf8(a.m_projectInfo.rootDir) / L".git", ec))
+        const auto gi = mcpimg::PathFromUtf8(a.Sub<ProjectState>().projectInfo.rootDir) / L".gitignore";
+        if (std::filesystem::exists(mcpimg::PathFromUtf8(a.Sub<ProjectState>().projectInfo.rootDir) / L".git", ec))
         {
             std::ifstream f(gi, std::ios::binary);
             const std::string t((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -474,8 +475,8 @@ std::filesystem::path AppAccess::PlaylogBaseDir(Application& a)
 {
     auto cur = playlog::Recorder().CurrentSessionDir();
     if (!cur.empty()) return cur.parent_path();
-    if (a.m_isGameMode || a.m_projectInfo.rootDir.empty()) return {};
-    return mcpimg::PathFromUtf8(a.m_projectInfo.rootDir) / L".uno" / L"playlogs";
+    if (a.m_isGameMode || a.Sub<ProjectState>().projectInfo.rootDir.empty()) return {};
+    return mcpimg::PathFromUtf8(a.Sub<ProjectState>().projectInfo.rootDir) / L".uno" / L"playlogs";
 }
 
 } // namespace dx12e

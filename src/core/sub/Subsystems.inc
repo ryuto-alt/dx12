@@ -32,6 +32,14 @@ SUBSYSTEM(Vg, VgState, "core/sub/VgState.h")   // 段 3: 仮想ジオメトリ�
 #include "core/sub/GpuInstState.h"
 #endif
 SUBSYSTEM(GpuInst, GpuInstState, "core/sub/GpuInstState.h")   // 段 3: GPU 駆動のインスタンス群（旧 m_gpuInst）
+#ifdef UNO_SUBSYSTEM_INCLUDES
+#include "core/sub/ProjectState.h"
+#endif
+SUBSYSTEM(Project, ProjectState, "core/sub/ProjectState.h")   // 段 4a: 開いているプロジェクト / 更新内容 / 切り替え先
+#ifdef UNO_SUBSYSTEM_INCLUDES
+#include "core/sub/BuildState.h"
+#endif
+SUBSYSTEM(Build, BuildState, "core/sub/BuildState.h")   // 段 4a: ゲームビルドの裏ジョブ
 // ==== r4 end ====
 // ==== lane-A begin ====
 // ==== lane-A end ====

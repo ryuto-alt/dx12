@@ -8,6 +8,7 @@
 // 同期版 BuildGame()（CLI --build / UI テスト）も同じ RunBuildPipeline を呼ぶ＝経路は 1 本。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/BuildState.h"
 #include "ecs/components/MeshRenderer.h"
 #include "core/BuildJob.h"
 #include "editor/EditorSfxControl.h"   // W2-BD-B6b: build.ok
@@ -1500,7 +1501,7 @@ bool Application::PrepareBuildInput(BuildInput& in, std::string& err)
 
 bool Application::IsBuildRunning() const
 {
-    return m_buildJob && m_buildJob->progress.state.load() == BuildProgress::Running;
+    return Sub<BuildState>().buildJob && Sub<BuildState>().buildJob->progress.state.load() == BuildProgress::Running;
 }
 
 bool Application::StartBuildGame(bool fromUi, std::string& errOut)
@@ -1528,15 +1529,15 @@ bool Application::StartBuildGame(bool fromUi, std::string& errOut)
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         RunBuildJob(job->input, job->progress);
     });
-    m_buildJob = std::move(job);
-    Logger::Info("ゲームのビルドを裏で開始しました: {}", m_buildJob->input.outputDir.string());
+    Sub<BuildState>().buildJob = std::move(job);
+    Logger::Info("ゲームのビルドを裏で開始しました: {}", Sub<BuildState>().buildJob->input.outputDir.string());
     return true;
 }
 
 void Application::PollBuildGame()
 {
-    if (!m_buildJob) return;
-    BuildProgress& p = m_buildJob->progress;
+    if (!Sub<BuildState>().buildJob) return;
+    BuildProgress& p = Sub<BuildState>().buildJob->progress;
     const int st = p.state.load();
     if (st == BuildProgress::Running)
     {
@@ -1554,7 +1555,7 @@ void Application::PollBuildGame()
     if (st == BuildProgress::Idle) return;
     if (p.notified.exchange(true)) return;   // 通知は 1 回だけ
 
-    if (m_buildJob->worker.joinable()) m_buildJob->worker.join();
+    if (Sub<BuildState>().buildJob->worker.joinable()) Sub<BuildState>().buildJob->worker.join();
     if (!m_editorCtx) return;
     m_editorCtx->buildRunning = false;
 
@@ -1563,7 +1564,7 @@ void Application::PollBuildGame()
         m_editorCtx->buildCompleteFlash = 3.0f;
         if (!m_isGameMode) ui::sfx::Play(ui::sfx::Cue::BuildOk);   // W2-BD-B6b
         m_editorCtx->Notify(ui::ToastKind::Success, "ゲームをビルドしました: " + m_editorCtx->lastBuildDir);
-        if (m_buildJob->input.fromUi && m_buildJob->input.openFolderAfter && !m_editorCtx->lastBuildDir.empty())
+        if (Sub<BuildState>().buildJob->input.fromUi && Sub<BuildState>().buildJob->input.openFolderAfter && !m_editorCtx->lastBuildDir.empty())
             dx12e::guard::ShellExecuteGuarded(nullptr, "open", m_editorCtx->lastBuildDir.c_str(),
                                               nullptr, nullptr, SW_SHOWNORMAL);
     }
@@ -1587,18 +1588,18 @@ void Application::PollBuildGame()
 bool Application::CancelBuildGame()
 {
     if (!IsBuildRunning()) return false;
-    m_buildJob->progress.cancelRequested = true;
+    Sub<BuildState>().buildJob->progress.cancelRequested = true;
     Logger::Info("ゲームのビルドのキャンセルを要求しました");
     return true;
 }
 
 void Application::JoinBuildJob()
 {
-    if (!m_buildJob) return;
-    if (m_buildJob->worker.joinable())
+    if (!Sub<BuildState>().buildJob) return;
+    if (Sub<BuildState>().buildJob->worker.joinable())
     {
-        m_buildJob->progress.cancelRequested = true;   // 終了時など。走っていれば止めてから回収
-        m_buildJob->worker.join();
+        Sub<BuildState>().buildJob->progress.cancelRequested = true;   // 終了時など。走っていれば止めてから回収
+        Sub<BuildState>().buildJob->worker.join();
     }
     if (m_editorCtx) m_editorCtx->buildRunning = false;
 }
@@ -1606,12 +1607,12 @@ void Application::JoinBuildJob()
 nlohmann::json Application::BuildStatusJson() const
 {
     nlohmann::json j;
-    if (!m_buildJob)
+    if (!Sub<BuildState>().buildJob)
     {
         j["state"] = "idle";
         return j;
     }
-    const BuildProgress& p = m_buildJob->progress;
+    const BuildProgress& p = Sub<BuildState>().buildJob->progress;
     const int st = p.state.load();
     static const char* kNames[] = {"idle", "running", "succeeded", "failed", "cancelled"};
     j["state"] = kNames[std::clamp(st, 0, 4)];

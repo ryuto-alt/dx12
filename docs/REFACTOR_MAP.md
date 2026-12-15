@@ -228,3 +228,19 @@ GPU リソース / ディスクリプタを持つ State を段 2 以降で移す
 - 破棄: 表 #9 の `ShutdownVirtualGeometry()`(vg->Shutdown + reset / hiZ Shutdown + reset / prevWorld clear)と `ShutdownGpuInst()`(frame / pick / groups / cmdSig / culler の解放)は**元の位置のまま**(中身は `Sub<>()` 経由に読み替えただけ)。
   残りの CPU だけのメンバ(shadowInst ほか)と `GpuInstState::overlayItems` は `m_sub` の破棄(`m_gameClock` の直後)まで生きる。overlayItems は DrawItem の値(共有の GPU リソースを所有しない)で、元も Shutdown では空にしていなかった。
 - 後続レーンへ: VG に状態を足すなら `VgState.h`、GPU 駆動インスタンスなら `GpuInstState.h` へ(Application.h は変わらない)。
+
+## R4 段 4a: Project / Build(ProjectState / BuildState)
+
+`src/core/sub/ProjectState.h` / `src/core/sub/BuildState.h`(`SUBSYSTEM(Project, ProjectState, ...)` / `SUBSYSTEM(Build, BuildState, ...)`)。段 4 の名前の付け方は**旧メンバから `m_` だけを外す**(段 1〜3 は接頭辞も外したが、`m_git*` は `gitChecked` / `gitOutput` のように接頭辞を残さないと `output` / `cancel` / `thread` で意味が分からなくなるため、段 4 は全部そろえた)。
+使う TU は `#include "core/sub/ProjectState.h"` / `"core/sub/BuildState.h"` を書いて `Sub<ProjectState>()` / `Sub<BuildState>()` を呼ぶ。置換は計 172 件・10 ファイル(ApplicationBuild / GitUi / Playlog / Project / Render / Scene / Application、mcp の Git / GitOps / LaneB)。
+
+| 旧(Application のメンバ) | 新 | 置換件数 |
+|---|---|---|
+| `m_projectInfo`(ProjectInfo) | `Sub<ProjectState>().projectInfo` | 115 |
+| `m_showWhatsNew` / `m_whatsNewOpened` / `m_whatsNewFrom` / `m_whatsNewManual` / `m_whatsNewForced` / `m_whatsNewForceReq` / `m_whatsNewForceFrom` | `.showWhatsNew` / `.whatsNewOpened` ほか同名 | 6 / 3 / 4 / 4 / 3 / 1 / 1 |
+| `m_loadInfo`(ProjectInfo) / `m_pendingProjectSwitch`(`Application::PendingProjectSwitch`) | `.loadInfo` / `.pendingProjectSwitch`(`PendingProjectSwitch` は ProjectState.h の名前空間直下へ) | 6 / 8 |
+| `m_buildJob`(shared_ptr<BuildJob>) | `Sub<BuildState>().buildJob` | 21 |
+
+- Application.h から外した include: `project/Project.h`(`struct ProjectInfo;` を前方宣言。`LoadProject` / `BeginProjectLoad` / `Initialize` は参照・ポインタで受けるだけ)。`SetWhatsNewForce()` の本体はインラインでなくなり ApplicationProject.cpp へ(戻り値・引数の型は同じ)。
+- 移さなかったもの(迷うもの): 非同期プロジェクトロードの `m_loadThread` / `m_loadThreadDone` / `m_loading` / `m_loadStatus` ほか(Loading の節。ワーカーは `copy` した ProjectInfo を使い、`m_loadInfo` は読み込み前に積むだけ)/ `m_showLauncher` / `m_thumb*`(ランチャーのサムネイル。Project の外観寄りだが GPU 読み戻しと絡む)/ `m_recentAssets` / `m_recentCommands`(エディタの検索履歴で、最近のプロジェクトではない。最近のプロジェクト一覧は `ProjectManager` が持つので Application に無い)。
+- 破棄: BuildJob のワーカーは `JoinBuildJob()`(Shutdown の表 #3。cancelRequested を立てて join)が元の位置で止める。`ProjectState` / `BuildState` は GPU もスレッドも持たない(BuildJob は shared_ptr の中)ので Shutdown の追加処理は無い。`m_sub` は `m_gameClock` の直後で壊れ、元の `m_buildJob`(宣言が後ろ)より先に壊れるが、Shutdown が必ず先に join して `buildJob` は壊れた時点で既に停止済み(実行中ジョブが無いまま残るだけ)。

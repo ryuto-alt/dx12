@@ -36,6 +36,11 @@ $files = @{
     PlayState      = 'src/core/sub/PlayState.h'   # R4 段 1: サブシステムの State を触ったとき(それを include する TU だけが再コンパイルされるはず)
     McpIoState     = 'src/core/sub/McpIoState.h'    # R4 段 2a
     McpJobState    = 'src/core/sub/McpJobState.h'   # R4 段 2b（段 2a のコミットには無いので、2a の時点では測れない）
+    VgState        = 'src/core/sub/VgState.h'       # R4 段 3
+    GpuInstState   = 'src/core/sub/GpuInstState.h'  # R4 段 3
+    ProjectState   = 'src/core/sub/ProjectState.h'  # R4 段 4a
+    BuildState     = 'src/core/sub/BuildState.h'    # R4 段 4a
+    GitState       = 'src/core/sub/GitState.h'      # R4 段 4b
     EditorContext  = 'src/editor/EditorContext.h'
     Scene          = 'src/scene/Scene.h'
     GraphicsDevice = 'src/graphics/GraphicsDevice.h'
@@ -51,7 +56,9 @@ function Invoke-Build([string]$Label) {
     $code = $LASTEXITCODE
     $n = 0
     foreach ($m in [regex]::Matches($out, '\[(\d+)/(\d+)\]')) { $n = [Math]::Max($n, [int]$m.Groups[1].Value) }
-    [pscustomobject]@{ Label = $Label; Sec = [math]::Round($sw.Elapsed.TotalSeconds, 1); Steps = $n; Exit = $code; Tail = ($out -split "`n" | Select-Object -Last 6) -join "`n" }
+    # コンパイルされた .obj の数（ninja の "Building CXX object" 行。リンクやその他のステップとは別に数える。Core を変えると約 140 本のリンクが走るので、R4 の効果はこちらで見る）
+    $cc = ([regex]::Matches($out, 'Building CXX object')).Count
+    [pscustomobject]@{ Label = $Label; Sec = [math]::Round($sw.Elapsed.TotalSeconds, 1); Steps = $n; Compiles = $cc; Exit = $code; Tail = ($out -split "`n" | Select-Object -Last 6) -join "`n" }
 }
 
 $results = @()
@@ -69,7 +76,7 @@ foreach ($c in $Case) {
     try {
         [IO.File]::AppendAllText($abs, "`nnamespace dx12e_bench { inline constexpr int kTouch = $(Get-Random -Maximum 99999); }`n")
         $r = Invoke-Build $c
-        Write-Host ("[bench] {0}: {1}s steps={2} exit={3}" -f $c, $r.Sec, $r.Steps, $r.Exit)
+        Write-Host ("[bench] {0}: {1}s steps={2} compiles={3} exit={4}" -f $c, $r.Sec, $r.Steps, $r.Compiles, $r.Exit)
         if ($r.Exit -ne 0) { Write-Host $r.Tail }
         $results += $r
     } finally {
@@ -81,5 +88,5 @@ foreach ($c in $Case) {
     $env:CCACHE_DISABLE = '1'
 }
 
-$results | Select-Object Label, Sec, Steps, Exit | Format-Table -AutoSize | Out-String | Write-Host
-if ($OutJson) { $results | Select-Object Label, Sec, Steps, Exit | ConvertTo-Json | Set-Content -Encoding utf8 $OutJson }
+$results | Select-Object Label, Sec, Steps, Compiles, Exit | Format-Table -AutoSize | Out-String | Write-Host
+if ($OutJson) { $results | Select-Object Label, Sec, Steps, Compiles, Exit | ConvertTo-Json | Set-Content -Encoding utf8 $OutJson }

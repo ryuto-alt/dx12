@@ -6,6 +6,8 @@
 #include "editor/UiWidgets.h"
 #include "editor/PropertyGrid.h"   // フェーズ 1b: ビルド設定窓を pg:: 2 カラムへ
 #include "core/ApplicationInternal.h"
+#include "core/sub/BuildState.h"
+#include "core/sub/ProjectState.h"
 #include "core/sub/GpuInstState.h"
 #include "core/sub/McpJobState.h"
 #include "core/SplashScreen.h"   // 直接 include（ApplicationInternal.h 経由に頼らない。W05-01）
@@ -109,7 +111,7 @@ void Application::BeginProjectLoad(const ProjectInfo& info, bool isNew)
     // ここへ来るその他（MCP の open_project・ランチャー）では編集を消さず、パスだけ外す。
     ResetToolDocsForProjectChange(/*discardContent=*/false);
 
-    m_loadInfo            = info;
+    Sub<ProjectState>().loadInfo            = info;
     m_loadIsNew           = isNew;
     m_loading             = true;
     m_showLauncher        = false;
@@ -200,7 +202,7 @@ void Application::UpdateProjectLoad(f32 dt)
 
         m_loadStatus = "シーンを読み込み中...";
         SplashScreen::SetStage(splash::Stage::ProjectScene);
-        LoadProject(m_loadInfo);
+        LoadProject(Sub<ProjectState>().loadInfo);
         m_loadProjectStarted  = true;
         m_loadSceneWaitFrames = 2;  // pending* が Render で消化されるまで猶予
         return;
@@ -328,7 +330,7 @@ void Application::UpdateProjectLoad(f32 dt)
 // ===== ランチャーのサムネイル =====
 void Application::RequestProjectThumbnail(bool force)
 {
-    if (m_isGameMode || m_projectInfo.rootDir.empty()) return;
+    if (m_isGameMode || Sub<ProjectState>().projectInfo.rootDir.empty()) return;
     m_thumbRequested = true;
     m_thumbForce = m_thumbForce || force;
 }
@@ -337,7 +339,7 @@ void Application::UpdateProjectThumbnail(f32 dt)
 {
     ServiceGhScreenshot();   // GitHub 窓の「不具合を報告」（フレーム境界で撮る）
     if (m_isGameMode || m_loading || !m_sceneRT) { m_thumbRequested = false; return; }
-    const std::string root = m_projectInfo.rootDir;
+    const std::string root = Sub<ProjectState>().projectInfo.rootDir;
     if (root.empty()) { m_thumbRequested = false; return; }
     const std::string thumbPath = launcher::ThumbnailPath(root);
 
@@ -459,7 +461,7 @@ bool Application::RunGitAsync(const std::string& label, std::function<GitResult(
     // 結果を m_gitPending* に書いてから done を立てる＝メインは done 観測後にだけ読む。
     // 段階 4-B: 作業ツリーを書き換える操作（プル・チェックアウト・マージ・破棄・リセット・stash・PR のチェックアウトなど）の
     // 直前に、今の状態を保存点にする（ユーザーのブランチ・インデックス・作業ツリーには触れない。変更が無ければ何もしない）。
-    const std::string ckptRoot = treeChange ? m_projectInfo.rootDir : std::string();
+    const std::string ckptRoot = treeChange ? Sub<ProjectState>().projectInfo.rootDir : std::string();
     m_gitThread = std::thread([this, task = std::move(task), ckptRoot, label]() {
         CrashHandler::PrepareThread();
         if (!ckptRoot.empty())
@@ -742,7 +744,7 @@ bool Application::ConfirmSceneNotChangedOnDisk()
 void Application::UpdateGitSceneSync(f32 dt)
 {
     if (!m_editorCtx || !m_scene || m_isGameMode || m_showLauncher || m_loading || m_sceneLoadJob) return;
-    if (m_engineMode != EngineMode::Editor || m_projectInfo.rootDir.empty()) return;
+    if (m_engineMode != EngineMode::Editor || Sub<ProjectState>().projectInfo.rootDir.empty()) return;
     if (m_sceneChangeModal) return;
     if (!m_editorCtx->pendingLoadPath.empty() || m_editorCtx->pendingNewScene) return;
     // Git の操作が走っている間は何も確かめない（途中経過のファイルを見て誤判定しない）。
@@ -796,7 +798,7 @@ void Application::UpdateGitSceneSync(f32 dt)
         if (dirty) return;   // 未保存の編集があるなら黙って消さない（保存し直せばファイルが戻る）
         // シーンのファイルが無くなった（別のブランチに無いなど）→ プロジェクトの既定シーン。無ければ新しいシーン。
         namespace fs = std::filesystem;
-        const std::string rel  = m_projectInfo.defaultScene.empty() ? "scenes/default.json" : m_projectInfo.defaultScene;
+        const std::string rel  = Sub<ProjectState>().projectInfo.defaultScene.empty() ? "scenes/default.json" : Sub<ProjectState>().projectInfo.defaultScene;
         const std::string full = PathResolver::AssetsDir() + rel;
         std::error_code ec;
         if (fs::exists(full, ec) && full != cur)
@@ -871,9 +873,9 @@ void Application::UpdateGitOp()
         m_gitAutoFetch = PersistGet("git_auto_fetch", 1.0) != 0.0;
         m_gitSvc.SetAutoFetch(m_gitAutoFetch, 300);
     }
-    if (m_gitSvcRoot != m_projectInfo.rootDir)
+    if (m_gitSvcRoot != Sub<ProjectState>().projectInfo.rootDir)
     {
-        m_gitSvcRoot = m_projectInfo.rootDir;
+        m_gitSvcRoot = Sub<ProjectState>().projectInfo.rootDir;
         m_gitSvc.SetRoot(m_gitSvcRoot);
         m_gitHasSnap = false;                  // 前のプロジェクトの状態は見せない（次のスナップショットが来るまで「確認中」）
         m_gitRepoCache = false;
@@ -882,7 +884,7 @@ void Application::UpdateGitOp()
     }
     // 段階 2: ステータスバーとアセットの印が常に最新であるよう、プロジェクトを開いている間は常に動かす
     //（ReadDirectoryChangesW + 300ms まとめ待ち。窓が閉じていても git を毎フレーム起動はしない）
-    m_gitSvc.SetActive(!m_projectInfo.rootDir.empty());
+    m_gitSvc.SetActive(!Sub<ProjectState>().projectInfo.rootDir.empty());
     // 自動フェッチ（ネットワークに出る）は、Git 変更 / GitHub / Git チームのどれかの窓が見えている間だけ。
     // バッテリー駆動・最小化・Play 中は止める。LFS ロックの取得（GitTeamPanel::NoteVisible）も同じ 3 窓で動かす。
     {
@@ -966,7 +968,7 @@ void Application::UpdateGitOp()
                 m_editorCtx->Notify(ui::ToastKind::Warn, "保存点を作れませんでした（時間切れ）。保存点なしで「" + m_gitOpLabel + "」を続けました");
             // 時間切れ・キャンセル・失敗の後に index.lock が残っていれば案内を出す（成功したら消す）
             if (!m_gitPendingOk && m_gitOpTreeChangeRunning)
-                m_gitIndexLock = GitIntegration::IndexLockPath(m_projectInfo.rootDir);
+                m_gitIndexLock = GitIntegration::IndexLockPath(Sub<ProjectState>().projectInfo.rootDir);
             else if (m_gitPendingOk)
                 m_gitIndexLock.clear();
             if (m_gitOpTreeChangeRunning) { m_sceneCheckPending = true; ++m_ghTreeGen; }   // 取り込んだ変更でシーンが変わったかを確かめる／GitHub 窓へ「作業ツリーが変わった」を知らせる
@@ -1015,16 +1017,22 @@ void Application::RenderLoadingOverlay()
     dl->AddText(ImVec2(c.x - ts.x * 0.5f, c.y + r + ui::Px(24.0f)),
                 IM_COL32(235, 235, 235, 255), msg);
 
-    if (!m_loadInfo.name.empty())
+    if (!Sub<ProjectState>().loadInfo.name.empty())
     {
-        ImVec2 ns = ImGui::CalcTextSize(m_loadInfo.name.c_str());
+        ImVec2 ns = ImGui::CalcTextSize(Sub<ProjectState>().loadInfo.name.c_str());
         dl->AddText(ImVec2(c.x - ns.x * 0.5f, c.y + r + ui::Px(48.0f)),
-                    ImGui::GetColorU32(ImGuiCol_TextDisabled), m_loadInfo.name.c_str());
+                    ImGui::GetColorU32(ImGuiCol_TextDisabled), Sub<ProjectState>().loadInfo.name.c_str());
     }
 
     ImGui::End();
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
+}
+
+void Application::SetWhatsNewForce(const std::string& from)
+{
+    Sub<ProjectState>().whatsNewForceReq = true;
+    Sub<ProjectState>().whatsNewForceFrom = from;
 }
 
 void Application::RenderWhatsNewPopup()
@@ -1033,23 +1041,23 @@ void Application::RenderWhatsNewPopup()
     if (m_editorCtx && m_editorCtx->whatsNewRequest)
     {
         m_editorCtx->whatsNewRequest = false;
-        if (!m_showWhatsNew)
+        if (!Sub<ProjectState>().showWhatsNew)
         {
-            m_showWhatsNew = true;
-            m_whatsNewOpened = false;
-            m_whatsNewManual = true;
-            m_whatsNewFrom.clear();
+            Sub<ProjectState>().showWhatsNew = true;
+            Sub<ProjectState>().whatsNewOpened = false;
+            Sub<ProjectState>().whatsNewManual = true;
+            Sub<ProjectState>().whatsNewFrom.clear();
         }
     }
-    if (!m_showWhatsNew) return;
+    if (!Sub<ProjectState>().showWhatsNew) return;
 
     static whatsnew::State s_state;
     const char* kId = "更新内容###whatsnew";
-    if (!m_whatsNewOpened)
+    if (!Sub<ProjectState>().whatsNewOpened)
     {
-        whatsnew::Setup(s_state, m_whatsNewFrom, kEngineVersion, m_whatsNewManual);
+        whatsnew::Setup(s_state, Sub<ProjectState>().whatsNewFrom, kEngineVersion, Sub<ProjectState>().whatsNewManual);
         ImGui::OpenPopup(kId);
-        m_whatsNewOpened = true;
+        Sub<ProjectState>().whatsNewOpened = true;
     }
 
     // マルチビューポート有効なので、明示しないとこのモーダルが独立OSウィンドウ化し、
@@ -1084,9 +1092,9 @@ void Application::RenderWhatsNewPopup()
         {
             // この版は表示済みとして記録 → 次回以降は版が変わるまで出さない。
             // 手動表示・--show-whats-new（検証）では書かない（自動化の fleet が共有ファイルを書き換えないため）。
-            if (!m_whatsNewManual && !m_whatsNewForced) WriteShownVersion(kEngineVersion);
-            m_showWhatsNew = false;
-            m_whatsNewManual = false;
+            if (!Sub<ProjectState>().whatsNewManual && !Sub<ProjectState>().whatsNewForced) WriteShownVersion(kEngineVersion);
+            Sub<ProjectState>().showWhatsNew = false;
+            Sub<ProjectState>().whatsNewManual = false;
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
@@ -1096,7 +1104,7 @@ void Application::RenderWhatsNewPopup()
 void Application::LoadProject(const ProjectInfo& info)
 {
     namespace fs = std::filesystem;
-    m_projectInfo = info;
+    Sub<ProjectState>().projectInfo = info;
 
     // settings.json はプロジェクトごとなので読み直す
     m_persistLoaded = false;
@@ -1323,12 +1331,12 @@ void Application::SaveCurrentProject()
     }
 
     // .dx12proj を保存（プロジェクトを開いている場合のみ）
-    if (!m_projectInfo.rootDir.empty())
+    if (!Sub<ProjectState>().projectInfo.rootDir.empty())
     {
         // 起動シーン（defaultScene）は書き換えない。変えるのは Project 窓の「このシーンを起動シーンにする」だけ。
-        m_projectInfo.lastOpenedScene = m_currentSceneRel;
-        std::string projPath = (fs::path(m_projectInfo.rootDir) / (m_projectInfo.name + ".dx12proj")).string();
-        Project::Save(m_projectInfo, projPath);
+        Sub<ProjectState>().projectInfo.lastOpenedScene = m_currentSceneRel;
+        std::string projPath = (fs::path(Sub<ProjectState>().projectInfo.rootDir) / (Sub<ProjectState>().projectInfo.name + ".dx12proj")).string();
+        Project::Save(Sub<ProjectState>().projectInfo, projPath);
     }
     m_editorCtx->buildCompleteFlash = 2.0f;
     m_editorCtx->Notify(ui::ToastKind::Success, "プロジェクトを保存しました");
@@ -1339,14 +1347,14 @@ void Application::RenderProjectWindow()
 {
     ImGui::Begin("Project");
 
-    if (m_projectInfo.rootDir.empty())
+    if (Sub<ProjectState>().projectInfo.rootDir.empty())
     {
         ImGui::TextDisabled("(組み込みデフォルトプロジェクト)");
     }
     else
     {
-        ImGui::Text("名前: %s", m_projectInfo.name.c_str());
-        ImGui::TextWrapped("場所: %s", m_projectInfo.rootDir.c_str());
+        ImGui::Text("名前: %s", Sub<ProjectState>().projectInfo.name.c_str());
+        ImGui::TextWrapped("場所: %s", Sub<ProjectState>().projectInfo.rootDir.c_str());
         ImGui::TextWrapped("シーン: %s", m_currentSceneRel.c_str());
     }
     ImGui::Separator();
@@ -1358,19 +1366,19 @@ void Application::RenderProjectWindow()
     if (ImGui::Button("プロジェクトを保存", ImVec2(-1, ui::Px(30.0f))))
         SaveCurrentProject();
 
-    if (!m_projectInfo.rootDir.empty())
+    if (!Sub<ProjectState>().projectInfo.rootDir.empty())
     {
-        const bool isStart = !m_currentSceneRel.empty() && m_currentSceneRel == m_projectInfo.defaultScene;
+        const bool isStart = !m_currentSceneRel.empty() && m_currentSceneRel == Sub<ProjectState>().projectInfo.defaultScene;
         const bool canSet  = m_engineMode == EngineMode::Editor && !m_currentSceneRel.empty() && !isStart
                           && !m_editorCtx->currentScenePath.empty();
-        ImGui::TextDisabled("起動シーン: %s", m_projectInfo.defaultScene.c_str());
+        ImGui::TextDisabled("起動シーン: %s", Sub<ProjectState>().projectInfo.defaultScene.c_str());
         ImGui::BeginDisabled(!canSet);
         if (ImGui::Button("このシーンを起動シーンにする", ImVec2(-1, 0)))
         {
-            m_projectInfo.defaultScene = m_currentSceneRel;
+            Sub<ProjectState>().projectInfo.defaultScene = m_currentSceneRel;
             const std::string projPath =
-                (std::filesystem::path(m_projectInfo.rootDir) / (m_projectInfo.name + ".dx12proj")).string();
-            if (Project::Save(m_projectInfo, projPath))
+                (std::filesystem::path(Sub<ProjectState>().projectInfo.rootDir) / (Sub<ProjectState>().projectInfo.name + ".dx12proj")).string();
+            if (Project::Save(Sub<ProjectState>().projectInfo, projPath))
                 m_editorCtx->Notify(ui::ToastKind::Success, "起動シーンを変更しました");
             else
                 m_editorCtx->Notify(ui::ToastKind::Error, "起動シーンを保存できませんでした");
@@ -1417,7 +1425,7 @@ void Application::RenderProjectWindow()
             {
                 created.templateId    = "empty";
                 created.engineVersion = kEngineVersion;
-                m_pendingProjectSwitch = {true, true, created};
+                Sub<ProjectState>().pendingProjectSwitch = {true, true, created};
                 m_editorCtx->pendingDiscard = {EditorContext::DiscardReason::Launcher, EditOrigin::Human, vinput::Enabled()};
             }
         }
@@ -1429,7 +1437,7 @@ void Application::RenderProjectWindow()
         if (canStartSwitch() && ProjectManager::OpenProjectDialog(opened, m_window->GetHwnd()))
         {
             // 未保存のシーンがあれば、切り替える前に確認する（フレーム境界で ConfirmDiscardScene を通す）。
-            m_pendingProjectSwitch = {true, false, opened};
+            Sub<ProjectState>().pendingProjectSwitch = {true, false, opened};
             m_editorCtx->pendingDiscard = {EditorContext::DiscardReason::Launcher, EditOrigin::Human, vinput::Enabled()};
         }
     }
@@ -1472,9 +1480,9 @@ void Application::RenderGitHubWindow()
 {
     if (!m_editorCtx) return;
     GitHubHost host;
-    host.root          = m_projectInfo.rootDir;
+    host.root          = Sub<ProjectState>().projectInfo.rootDir;
     host.engineVersion = kEngineVersion;
-    host.projectName   = m_projectInfo.name;
+    host.projectName   = Sub<ProjectState>().projectInfo.name;
     host.gitBusy       = m_gitOpRunning;
     host.treeGeneration = m_ghTreeGen;
     {
@@ -1528,7 +1536,7 @@ void Application::RenderGitTeamWindow()
 {
     if (!m_editorCtx) return;
     GitTeamHost host;
-    host.root             = m_showLauncher ? std::string() : m_projectInfo.rootDir;
+    host.root             = m_showLauncher ? std::string() : Sub<ProjectState>().projectInfo.rootDir;
     host.currentScenePath = m_editorCtx->currentScenePath;
     host.gitBusy          = m_gitOpRunning;
     host.playing          = m_engineMode != EngineMode::Editor;
@@ -1625,7 +1633,7 @@ void Application::RenderVersionControlWindow()
                 ImGui::TextColored(th::Bad, "✗ %s 失敗 (下の出力ログを確認してください)", m_gitOpLabel.c_str());
                 // プッシュの失敗は原因別に次の一手を出す
                 using gitparse::PushErrorKind;
-                const std::string rootCopy = m_projectInfo.rootDir;
+                const std::string rootCopy = Sub<ProjectState>().projectInfo.rootDir;
                 switch (m_gitLastPushError)
                 {
                 case PushErrorKind::NonFastForward:
@@ -1696,7 +1704,7 @@ void Application::RenderVersionControlWindow()
         ImGui::Spacing();
         if (ImGui::Button("削除する"))
         {
-            if (GitIntegration::RemoveIndexLock(m_projectInfo.rootDir))
+            if (GitIntegration::RemoveIndexLock(Sub<ProjectState>().projectInfo.rootDir))
             {
                 m_gitIndexLock.clear();
                 m_gitSvc.RequestRefresh(true);
@@ -1724,13 +1732,13 @@ void Application::RenderVersionControlWindow()
         }
     };
 
-    if (m_projectInfo.rootDir.empty())
+    if (Sub<ProjectState>().projectInfo.rootDir.empty())
     {
         ImGui::TextWrapped("プロジェクトを開く/作成すると Git を使えます。");
         ImGui::End();
         return;
     }
-    m_gitSvc.SetRoot(m_projectInfo.rootDir);
+    m_gitSvc.SetRoot(Sub<ProjectState>().projectInfo.rootDir);
     if (!m_gitHasSnap)
     {
         // ワーカーの最初の取得を待っている（git の有無の確認も含めて、メインスレッドでは調べない）
@@ -1756,13 +1764,13 @@ void Application::RenderVersionControlWindow()
         return;
     }
 
-    const std::string& root = m_projectInfo.rootDir;
+    const std::string& root = Sub<ProjectState>().projectInfo.rootDir;
     const bool busy = m_gitOpRunning;
 
     // 新規リポジトリ名の初期値（未入力なら一度だけプロジェクト名で埋める。以降は編集を尊重）
-    if (m_gitNewRepoNameBuf[0] == '\0' && !m_projectInfo.name.empty())
+    if (m_gitNewRepoNameBuf[0] == '\0' && !Sub<ProjectState>().projectInfo.name.empty())
         strncpy_s(m_gitNewRepoNameBuf.data(), m_gitNewRepoNameBuf.size(),
-                  m_projectInfo.name.c_str(), _TRUNCATE);
+                  Sub<ProjectState>().projectInfo.name.c_str(), _TRUNCATE);
 
     // ---- 変更一覧の自動追従 ----
     // 取得（プロセス起動）は専用ワーカー（m_gitSvc）が担当し、結果は UpdateGitOp が m_git* へ写している。
@@ -1814,7 +1822,7 @@ void Application::RenderVersionControlWindow()
                                  const std::string& repoName)
     {
         if (!SaveSceneForGit()) return;   // Play 中は止める。シーンだけ保存し、起動シーンの設定は書き換えない
-        std::string n = repoName.empty() ? m_projectInfo.name : repoName, m = commitMsg;
+        std::string n = repoName.empty() ? Sub<ProjectState>().projectInfo.name : repoName, m = commitMsg;
         const bool useLfs = m_gitUseLfsNew && m_gitLfsInstalled;
         const GitRunOptions net = GitNetOptions();
         RunGitAsync(isPrivate ? "リポジトリ作成(private)" : "リポジトリ作成(public)",
@@ -2342,7 +2350,7 @@ void Application::RenderVersionControlWindow()
         ImGui::GetWindowDrawList()->AddText(
             ImVec2(msgPos.x + ui::Px(6.0f), msgPos.y + ImGui::GetStyle().FramePadding.y),
             ImGui::GetColorU32(ImGuiCol_TextDisabled), "メッセージを入力してください <必須>");
-    GitTeamPanel::DrawSuggestButton(*m_editorCtx, m_projectInfo.rootDir, m_gitCommitMsgBuf.data(), m_gitCommitMsgBuf.size(),
+    GitTeamPanel::DrawSuggestButton(*m_editorCtx, Sub<ProjectState>().projectInfo.rootDir, m_gitCommitMsgBuf.data(), m_gitCommitMsgBuf.size(),
                                     !m_gitOpRunning && !m_gitChanges.empty());   // 4-C: 変更から規則でメッセージの案を作る（空のときだけ）
 
     // ---- コミット スプリットボタン（既定=コミット、▼=コミット&プッシュ）----
@@ -2845,9 +2853,9 @@ void Application::RenderBuildSettingsWindow()
 
     // ===== ビルド実行 =====
     // ビルドは裏ジョブ（エディタは操作できるまま）。走っている間は進捗とキャンセルを出す。
-    if (m_editorCtx->buildRunning && m_buildJob)
+    if (m_editorCtx->buildRunning && Sub<BuildState>().buildJob)
     {
-        const BuildProgress& bp = m_buildJob->progress;
+        const BuildProgress& bp = Sub<BuildState>().buildJob->progress;
         const int stage = bp.stage.load();
         ImGui::TextUnformatted("ビルド中...");
         ImGui::SameLine();
@@ -2917,7 +2925,7 @@ void Application::RenderBuildSettingsWindow()
         before.height != cfg.height || before.startScene != cfg.startScene ||
         before.outputDir != cfg.outputDir ||
         before.openFolderAfterBuild != cfg.openFolderAfterBuild)
-        SaveProjectBuildConfig(*m_editorCtx, m_loadInfo.rootDir);
+        SaveProjectBuildConfig(*m_editorCtx, Sub<ProjectState>().loadInfo.rootDir);
 
     ImGui::End();
 }

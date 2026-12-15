@@ -16,6 +16,7 @@
 //   ・追加の method は ApplicationMcpGitOps.cpp。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/ProjectState.h"
 #include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/AppAccess.h"   // ProtectHumanEditsOrSave（人の未保存の編集を上書きせず退避する）
@@ -153,7 +154,7 @@ void Application::McpGitStart(const McpGitJobSpec& spec, const nlohmann::json& p
     if (tree) McpGitBeforeTreeChange();   // Play 中は拒否 / 未保存のシーンを保存 / GUI・別ジョブの排他
     else      McpGitRefuseWhileGuiBusy();
 
-    const std::string root = m_projectInfo.rootDir;
+    const std::string root = Sub<ProjectState>().projectInfo.rootDir;
     // MCP のジョブは専用の取り消しフラグ（Sub<McpJobState>().gitCancel）を見る。GUI の操作（m_gitCancel）とは分ける
     // （git_op_cancel が Git 窓の操作まで止めないため）。Git 窓の「キャンセル」はジョブ中なら両方を立てる。
     Sub<McpJobState>().gitCancel.store(false);
@@ -365,7 +366,7 @@ void Application::RegisterMcpGitMethods()
             // 今のブランチ / リモート / 変更ファイル / マージ中かどうかを 1 回で返す。
             // ★何かする前にこれを読めば、「未コミットの変更があるのに merge を撃つ」
             //   のような失敗する操作を事前に避けられる。
-            const std::string root = RequireRepoRoot(m_projectInfo.rootDir);
+            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
 
             // Git 窓が開いていて GitStatusService が最新を保っているときは、そのスナップショットをそのまま返す
             // （git を起動しない＝Git 窓の表示と食い違わない）。無いとき・窓が閉じて古くなりうるときは 1 回だけ取る。
@@ -444,7 +445,7 @@ void Application::RegisterMcpGitMethods()
     McpDefine("git_branches", "", DX12E_MCP_HANDLER
         {
             // ローカルブランチ一覧と、今いるブランチ。
-            const std::string root = RequireRepoRoot(m_projectInfo.rootDir);
+            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
             const std::string cur  = GitIntegration::CurrentBranch(root);
 
             // local=true: ローカルにある / remoteOnly=true: リモート（origin）にしか無い（merge には origin/名前 が使われる）
@@ -461,12 +462,12 @@ void Application::RegisterMcpGitMethods()
         {
             // ブランチを切り替える。create=true なら新規作成して切り替える。
             // ★エディタで開いているシーンのファイルが切り替えで消える/変わることがある。完了時に sceneReloaded / changedFiles で分かる。
-            const std::string root = RequireRepoRoot(m_projectInfo.rootDir);
+            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
             const std::string name = params.value("name", std::string());
             RequireBranchName(name);
             const bool create = params.value("create", false);
             const bool dry    = params.value("dryRun", false);
-            const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), m_projectInfo.rootDir);
+            const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), Sub<ProjectState>().projectInfo.rootDir);
 
             McpGitJobSpec s;
             s.method     = method;
@@ -495,7 +496,7 @@ void Application::RegisterMcpGitMethods()
             // name を「今いるブランチ」へ取り込む（エディタの Git 窓のマージと同じ）。
             // ★コンフリクトしたら succeeded=false・mergeInProgress=true・conflicts[] で返る（エラーにはしない）。
             //   その状態のまま作業ツリーは止まっているので、直す → git_commit で完了、または git_merge_abort で取り消す。
-            const std::string root = RequireRepoRoot(m_projectInfo.rootDir);
+            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
             const std::string name = params.value("name", std::string());
             const std::string cur  = GitIntegration::CurrentBranch(root);
             if (name.empty())
@@ -504,7 +505,7 @@ void Application::RegisterMcpGitMethods()
                 throw McpError(McpErr::InvalidParam, "cannot merge a branch into itself: " + name, "git_branches で取り込み元の候補を確認すること");
             const bool noff = params.value("noFastForward", true);
             const bool dry  = params.value("dryRun", false);
-            const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), m_projectInfo.rootDir);
+            const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), Sub<ProjectState>().projectInfo.rootDir);
 
             McpGitJobSpec s;
             s.method     = method;
@@ -547,7 +548,7 @@ void Application::RegisterMcpGitMethods()
     McpDefine("git_merge_abort", "", DX12E_MCP_HANDLER
         {
             // 進行中のマージを取り消して、始める前の作業ツリーへ戻す。
-            const std::string root = RequireRepoRoot(m_projectInfo.rootDir);
+            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
             McpGitStart(McpGitJobSpec{method, "MCP: マージを中止", true, false,
                 [root](json& d, const GitRunOptions& opt) -> GitResult
                 {
@@ -563,14 +564,14 @@ void Application::RegisterMcpGitMethods()
         {
             // 変更をコミットする。既定は全部ステージして（git add -A）コミット。stagedOnly:true ならステージ済みのものだけ。
             // ★マージのコンフリクトを解消した後の「マージを終わらせるコミット」もこれ。
-            const std::string root = RequireRepoRoot(m_projectInfo.rootDir);
+            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
             const std::string msg  = params.value("message", std::string());
             const bool stagedOnly  = params.value("stagedOnly", false);
             const bool dry         = params.value("dryRun", false);
             if (msg.empty() && !dry)
                 throw McpError(McpErr::InvalidParam, "commit message must not be empty",
                     "message に 1 行目が要約のコミットメッセージを渡す（例: \"feat: 2 面の敵配置を調整\"）。git_commit_suggest で案を作れる");
-            const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), m_projectInfo.rootDir);
+            const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), Sub<ProjectState>().projectInfo.rootDir);
 
             McpGitJobSpec s;
             s.method     = method;
@@ -624,7 +625,7 @@ void Application::RegisterMcpGitMethods()
         {
             // 今のブランチをリモートへ送る（origin と今のブランチ名を明示して -u で送る。remote.*.push の設定に任せない＝refs/uno を送らない）。
             // ★これは【外向き】の操作。押した内容は他人から見える場所へ出る。force push は無い。
-            const std::string root = RequireRepoRoot(m_projectInfo.rootDir);
+            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
             McpGitJobSpec s;
             s.method  = method;
             s.label   = "MCP: プッシュ";
@@ -663,9 +664,9 @@ void Application::RegisterMcpGitMethods()
     McpDefine("git_pull", "background:bool,dryRun:bool", DX12E_MCP_HANDLER
         {
             // リモートの変更を取り込む。コンフリクトしたら merge と同じ形（conflicts[] と mergeInProgress:true）で返る。
-            const std::string root = RequireRepoRoot(m_projectInfo.rootDir);
+            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
             const bool dry = params.value("dryRun", false);
-            const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), m_projectInfo.rootDir);
+            const std::string sceneRel = SceneRelOf(m_editorCtx ? m_editorCtx->currentScenePath : std::string(), Sub<ProjectState>().projectInfo.rootDir);
             McpGitJobSpec s;
             s.method     = method;
             s.label      = "MCP: プル";
@@ -696,7 +697,7 @@ void Application::RegisterMcpGitMethods()
     McpDefine("git_fetch", "background:bool", DX12E_MCP_HANDLER
         {
             // リモートの最新を取ってくるだけ（作業ツリーは変えない）。
-            const std::string root = RequireRepoRoot(m_projectInfo.rootDir);
+            const std::string root = RequireRepoRoot(Sub<ProjectState>().projectInfo.rootDir);
             McpGitJobSpec s;
             s.method  = method;
             s.label   = "MCP: フェッチ";

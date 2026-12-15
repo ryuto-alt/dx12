@@ -22,6 +22,7 @@
 #include "ecs/components/Transform.h"
 #include "ecs/components/Trigger.h"
 #include "core/ApplicationInternal.h"
+#include "core/sub/ProjectState.h"
 #include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/AtmosphereHost.h"       // kAtmosphereSkyPath（大気の環境の目印）
@@ -2225,14 +2226,14 @@ void Application::LaunchNetTestClient()
                    : (m_networkSystem ? m_networkSystem->Config().defaultPort : u16(7777));
     std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --editor --net-client 127.0.0.1:"
                      + std::to_wstring(port);
-    if (!m_projectInfo.rootDir.empty())
+    if (!Sub<ProjectState>().projectInfo.rootDir.empty())
     {
         // rootDir は UTF-8。日本語パスでも化けないように wide へ変換してから渡す。
-        int n = MultiByteToWideChar(CP_UTF8, 0, m_projectInfo.rootDir.c_str(), -1, nullptr, 0);
+        int n = MultiByteToWideChar(CP_UTF8, 0, Sub<ProjectState>().projectInfo.rootDir.c_str(), -1, nullptr, 0);
         std::wstring wroot(n > 0 ? static_cast<size_t>(n) : 0, L'\0');
         if (n > 0)
         {
-            MultiByteToWideChar(CP_UTF8, 0, m_projectInfo.rootDir.c_str(), -1, wroot.data(), n);
+            MultiByteToWideChar(CP_UTF8, 0, Sub<ProjectState>().projectInfo.rootDir.c_str(), -1, wroot.data(), n);
             wroot.pop_back();
         }
         cmd += L" --project \"" + wroot + L"\"";

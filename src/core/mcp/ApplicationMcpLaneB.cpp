@@ -10,6 +10,7 @@
 #include <iterator>
 
 #include "core/ApplicationInternal.h"
+#include "core/sub/BuildState.h"
 #include "ecs/components/NameTag.h"
 #include "ecs/components/Transform.h"
 #include "core/AppAccess.h"
@@ -668,7 +669,7 @@ void AppAccess::BsMockBuildSucceeded(Application& app)
     auto job = std::make_shared<BuildJob>();   // worker は空（joinable でない）。input.fromUi=false なので成果物フォルダは開かない
     job->progress.Begin("");
     job->progress.Finish(BuildProgress::Succeeded);
-    app.m_buildJob = std::move(job);
+    app.Sub<BuildState>().buildJob = std::move(job);
 }
 // ==== lane-B:bs end ====
 } // namespace dx12e

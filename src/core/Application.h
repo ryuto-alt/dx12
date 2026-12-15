@@ -45,7 +45,6 @@
 #include "ecs/components/VirtualGeometry.h"
 #include "ecs/components/WaterBody.h"
 #include "renderer/ShadingExt.h"
-#include "project/Project.h"
 #include "project/GitStatusService.h"   // GitResult / GitSnapshot（git の状態取得は専用ワーカー）
 #include "editor/EditorIcons.h"
 #include "engine/core/EventBus.h"   // ヘッダオンリー、GPU 非依存。entt の後に置く
@@ -90,7 +89,8 @@ namespace dx12e
     class SSAOPass;
     class ContactShadowPass;
     class HiZPass;
-    struct GpuInstGroupRt;      // core/sub/GpuInstState.h（GPU 駆動のインスタンス群。R4 段 3）
+    struct ProjectInfo;         // project/Project.h（R4 段 4a。値メンバは core/sub/ProjectState.h）
+    struct GpuInstGroupRt;     // core/sub/GpuInstState.h（GPU 駆動のインスタンス群。R4 段 3）
     struct GpuInstFrameGroup;   // 同上
     class OcclusionCullPass;
     struct CachedModel;   // resource/ResourceManager.h（RebindModelEntities）
@@ -275,7 +275,7 @@ public:
     //                            仮想入力モードを含意する。
     void SetVirtualInput(bool on) { m_virtualInputRequested = on; }
     // --show-whats-new[=<前回の版>]: 「更新内容」画面を自動化モード（--background 等）でも出す検証用。from 空 = 直前のリリースから。
-    void SetWhatsNewForce(const std::string& from) { m_whatsNewForceReq = true; m_whatsNewForceFrom = from; }
+    void SetWhatsNewForce(const std::string& from);   // 本体は ApplicationProject.cpp（ProjectState の完全型が要る）
     void SetBackground(const BackgroundOptions& opt)
     {
         m_bgOptions = opt;
@@ -1284,7 +1284,7 @@ private:
     nlohmann::json BuildStatusJson() const;                  // MCP get_build_status
     void JoinBuildJob();                                     // Shutdown / 終了前に回収
     bool PrepareBuildInput(struct BuildInput& in, std::string& err);   // メインスレッドだけ（DXC・設定の取り込み）
-    std::shared_ptr<struct BuildJob>   m_buildJob;
+    // ★状態（旧 m_buildJob）は core/sub/BuildState.h（R4 段 4a）。`Sub<BuildState>()` で読む。
     // グローバル game.lua をロード（ScriptEngine 再初期化のたびに呼ぶ）。
     // ゲームモードは pak から読むのでディスク存在チェックを迂回する。
     // グローバル game.lua を（再）読み込む。
@@ -1467,17 +1467,10 @@ private:
     std::unique_ptr<ModelThumbnailRenderer> m_thumbRenderer;
     bool m_showLauncher = true;  // プロジェクトランチャー表示フラグ
 
-    // ---- 「更新内容」ポップアップ（版が変わった初回起動だけ表示）----
-    bool m_showWhatsNew   = false;  // この起動で出すべきか（Initialize で版マーカーと比較して決定）
-    bool m_whatsNewOpened = false;  // OpenPopup を1回だけ呼ぶためのラッチ
-    std::string m_whatsNewFrom;     // 前回表示した版（shown_version.txt。空 = 初回 / 手動表示）。→ 今の版までをまとめて見せる
-    bool m_whatsNewManual = false;  // コマンド「更新内容を表示」で開いた（全履歴・表示済みの記録は書かない）
-    bool m_whatsNewForced = false;  // --show-whats-new で開いた（記録は書かない）
-    bool m_whatsNewForceReq = false;
-    std::string m_whatsNewForceFrom;
+    // ★「更新内容」ポップアップの状態（旧 m_showWhatsNew / m_whatsNew*）と現在のプロジェクト（旧 m_projectInfo）は core/sub/ProjectState.h（R4 段 4a）。
+    //   `Sub<ProjectState>()` で読む。
 
     // ---- プロジェクト管理 / バージョン管理(Git) ----
-    ProjectInfo m_projectInfo;            // 現在開いているプロジェクト（rootDir 空 = 組み込みパス）
     bool        m_gitChecked   = false;   // git/gh の存在チェック済みか
     bool        m_gitAvailable = false;
     bool        m_ghAvailable  = false;
@@ -1601,17 +1594,7 @@ private:
     int                m_loadSceneWaitFrames = 0;
     f32                m_loadSpinTime      = 0.0f;
     std::string        m_loadStatus;
-    ProjectInfo        m_loadInfo;
-
-    // Project 窓の「新規プロジェクト...」「プロジェクトを開く...」で選んだ切り替え先。
-    // 未保存のシーンがあれば ConfirmDiscardScene を通してから BeginProjectLoad する（フレーム境界で消化）。
-    struct PendingProjectSwitch
-    {
-        bool        active = false;
-        bool        isNew  = false;
-        ProjectInfo info;
-    };
-    PendingProjectSwitch m_pendingProjectSwitch;
+    // ★読み込み元の ProjectInfo（旧 m_loadInfo）と Project 窓の切り替え先（旧 m_pendingProjectSwitch）は core/sub/ProjectState.h。
 
     // ---- 段階的シーンロード ----
     struct SceneLoadJob

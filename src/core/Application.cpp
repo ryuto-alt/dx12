@@ -4,6 +4,8 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/BuildState.h"
+#include "core/sub/ProjectState.h"
 #include "core/sub/GpuInstState.h"
 #include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
@@ -147,25 +149,25 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
     {
         const std::string shown = ReadShownVersion();
         const bool automation = m_headless || m_bgOptions.Active() || m_virtualInputRequested;
-        m_whatsNewFrom = shown;
-        m_whatsNewForced = false;
-        if (m_whatsNewForceReq && !gameMode)
+        Sub<ProjectState>().whatsNewFrom = shown;
+        Sub<ProjectState>().whatsNewForced = false;
+        if (Sub<ProjectState>().whatsNewForceReq && !gameMode)
         {
             // 前回の版が無指定なら「今の版の 1 つ前のリリース」から（直前の版からの更新を再現する）。
-            std::string from = m_whatsNewForceFrom;
+            std::string from = Sub<ProjectState>().whatsNewForceFrom;
             if (from.empty())
             {
                 const auto& all = relnotes::All();
                 for (const auto& r : all)
                     if (relnotes::CompareVersions(r.version, kEngineVersion) < 0) { from = r.version; break; }
             }
-            m_whatsNewFrom = from;
-            m_whatsNewForced = true;
-            m_showWhatsNew = true;
+            Sub<ProjectState>().whatsNewFrom = from;
+            Sub<ProjectState>().whatsNewForced = true;
+            Sub<ProjectState>().showWhatsNew = true;
         }
         else
         {
-            m_showWhatsNew = !gameMode && !automation && (shown != std::string(kEngineVersion));
+            Sub<ProjectState>().showWhatsNew = !gameMode && !automation && (shown != std::string(kEngineVersion));
         }
     }
     Logger::Info("Application initializing... (mode: {})", gameMode ? "game" : "editor");
@@ -1570,7 +1572,7 @@ void Application::Run()
             || Sub<McpIoState>().gameViewReply.client != 0 || Sub<McpIoState>().renderDebugFramesLeft > 0
             || m_benchFramesLeft > 0 || m_diagFrameStatsRequest
             || !Sub<McpIoState>().vinputWaits.empty()
-            || IsSceneLoadJobActive() || m_buildJob != nullptr
+            || IsSceneLoadJobActive() || Sub<BuildState>().buildJob != nullptr
             // 遅延応答・毎フレーム少しずつ進むジョブ（5 秒を超えても間引かない）
             || Sub<McpIoState>().finalShot.reply.client != 0 || Sub<McpIoState>().finalShot.pending   // screenshot_final / オフスクリーン撮影の収束待ち
             || Sub<McpJobState>().perceive != nullptr                                      // dx12_perceive
@@ -4028,7 +4030,7 @@ void Application::ResetToolDocsForProjectChange(bool discardContent)
 
 bool Application::HumanDiscardRequestPending() const
 {
-    if (m_pendingProjectSwitch.active) return true;
+    if (Sub<ProjectState>().pendingProjectSwitch.active) return true;
     if (!m_editorCtx) return false;
     return m_editorCtx->pendingCloseProject || m_editorCtx->showUnsavedConfirm || m_editorCtx->showAutosaveRecovery;
 }
