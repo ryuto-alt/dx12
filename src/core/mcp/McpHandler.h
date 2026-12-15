@@ -10,7 +10,7 @@
 namespace dx12e
 {
 // ハンドラの引数名は旧 else-if チェーンのローカル変数と同じ
-// （params / resp / method / deferred / isDeferred / busyPlaying）。DX12E_MCP_HANDLER が定型を包む。
+// （params / resp / method / deferred / isDeferred / busyPlaying）。MCP_REG_HANDLER（McpRegistrar.h）が定型を包む。
 using McpHandler = std::function<void(const nlohmann::json& params,
                                       nlohmann::json&       resp,
                                       const std::string&    method,

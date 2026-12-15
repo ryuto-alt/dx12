@@ -164,20 +164,13 @@ int main()
         ss << ifs.rdbuf() << "\n";
     }
     std::string src = ss.str();
-    // R4 段 7: 登録関数は McpRegistrar へ移った（`app.McpDefine(` / `MCP_REG_HANDLER`）。移行前の表記へ揃えてから走査する。
-    auto replaceAll = [&src](const std::string& from, const std::string& to)
-    {
-        for (size_t pos = 0; (pos = src.find(from, pos)) != std::string::npos; pos += to.size())
-            src.replace(pos, from.size(), to);
-    };
-    replaceAll("\n    app.McpDefine(\"", "\n    McpDefine(\"");
-    replaceAll("MCP_REG_HANDLER", "DX12E_MCP_HANDLER");
+    // R4 段 7: 登録関数は McpRegistrar（`app.McpDefine(` / `MCP_REG_HANDLER` と、グループ局所の `*_HANDLER` マクロ）。
 
     std::printf("MCP ディスパッチ表: 申告キー表 ⊇ ハンドラ本文が読むキー\n");
 
     int methodCount = 0;
     size_t at = 0;
-    const std::string kMark = "\n    McpDefine(\"";   // 登録行だけ（定義・コメント例は列が違う）
+    const std::string kMark = "\n    app.McpDefine(\"";   // 登録行だけ（定義・コメント例は列が違う）
     while ((at = src.find(kMark, at)) != std::string::npos)
     {
         size_t p = at + kMark.size() - 1;   // '"' の位置
@@ -189,8 +182,8 @@ int main()
         std::string spec;
         const bool literalSpec = (p < src.size() && src[p] == '"') && ReadStringLiteral(src, p, spec);
 
-        // 本文: DX12E_MCP_HANDLER の直後の '{' から対応する "\n        });" まで
-        const size_t hAt = src.find("DX12E_MCP_HANDLER", p);
+        // 本文: ハンドラマクロ（MCP_REG_HANDLER / FOLIAGE_HANDLER など）の直後の '{' から対応する "\n        });" まで
+        const size_t hAt = src.find("_HANDLER", p);
         if (hAt == std::string::npos) break;
         const size_t bodyBegin = src.find('{', hAt);
         const size_t bodyEnd   = src.find("\n        });", bodyBegin);

@@ -25,7 +25,7 @@ struct McpRegistrar
 };
 }
 
-// 登録関数の中のハンドラ（旧 DX12E_MCP_HANDLER。`[this]` の代わりに app は参照、ctx は値でキャプチャする）。
+// 登録関数の中のハンドラ（`[this]` の代わりに app は参照、ctx は値でキャプチャする）。
 // 使うには登録関数の引数名が `app` / `ctx` であること。
 #define MCP_REG_HANDLER                                                      \
     [&app, ctx]([[maybe_unused]] const nlohmann::json& params,               \

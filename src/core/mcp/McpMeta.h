@@ -13,7 +13,7 @@
 //   引き、エンジンを再ビルドしても TS を再起動せずに新しい method を呼べる。
 //
 // 使い方
-//   - 新しい method は McpDefine(names, McpMeta{...}, DX12E_MCP_HANDLER {...}) で登録する。
+//   - 新しい method は app.McpDefine(names, McpMeta{...}, MCP_REG_HANDLER {...}) で登録する。
 //     meta を直接渡した method は params の必須/型/列挙/範囲がディスパッチャで中央検査される。
 //   - 既存の McpDefine(names, "key:type,...", fn) は書き換えない。それらの meta は
 //     ApplicationMcpManifestData.inc（データ表）が起動時に流し込む。

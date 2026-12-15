@@ -182,7 +182,7 @@ Core にも載せたい method だけ `McpMeta.expose = "core"` を付けると�
 
 ### 0-6. エンジンに method を足す最短手順(再起動不要で AI が使う)
 
-1. `McpDefine("my_method", McpMeta{ .summary=…, .keywords=…, .category=…, .effect=McpEffect::WriteScene, .params={P(…)}, … }, DX12E_MCP_HANDLER { … });`(新規は meta を直接渡す。`source:"meta"` で必須/型/enum/範囲を**中央検証**する)
+1. `app.McpDefine("my_method", McpMeta{ .summary=…, .keywords=…, .category=…, .effect=McpEffect::WriteScene, .params={P(…)}, … }, MCP_REG_HANDLER { … });`(新規は meta を直接渡す。`source:"meta"` で必須/型/enum/範囲を**中央検証**する)
 2. `pwsh tools\build.ps1` → エンジンを(再)起動する。
 3. **何もしなくても** AI は `dx12_tool_search {query:"…"}` → `dx12_tool_describe {name:"my_method"}` → `dx12_call {name:"my_method", args:{…}}` で使える(MCP サーバ・Claude Code の再起動は不要。`ping.manifestHash` が変わるので次の呼び出しで取り込む)。
 4. Core にも載せたければ **1 行**: `McpMeta` に `.expose = "core"`(末尾のフィールド)。MCP サーバが再接続時にマニフェストを取り直し、`dx12_my_method` を `tools/list` に足して `notifications/tools/list_changed` を送る
@@ -1438,7 +1438,7 @@ dx12_play → (ゲームロジック動作) → dx12_stop
    （`Entity` / `Editor` / `Render` / `Tooling` / `Asset` / `Terrain` / `Lighting`。
    表の土台と共有ヘルパは `mcp/ApplicationMcp.cpp` と `core/ApplicationInternal.h`）
    ```cpp
-   McpDefine("名前", "キー:型,キー:型", DX12E_MCP_HANDLER
+   app.McpDefine("名前", "キー:型,キー:型", MCP_REG_HANDLER
        {
            // params / resp / method / deferred / isDeferred / busyPlaying がそのまま使える
            resp["ok"] = true;
@@ -1509,7 +1509,7 @@ TS サーバはこれを引いて、エンジンを再ビルドしても**再起
 - 既存 method（`McpDefine(names, "key:type,...", fn)`）は 1 行も書き換えない。meta は
   `src/core/mcp/ApplicationMcpManifestData.inc`（データ表。機械生成した一度きりのブートストラップで、**以後は直接編集してよい**）から
   `ApplyMcpManifest()` が起動後の最初の MCP コマンドで流し込む。表の引数は `enforce:false`（中央検査しない＝既存クライアントを壊さない）。
-- 新しい method は `McpDefine(names, McpMeta{...}, DX12E_MCP_HANDLER {...})` の多重定義で書く（`src/core/mcp/McpMeta.h`）。
+- 新しい method は `app.McpDefine(names, McpMeta{...}, MCP_REG_HANDLER {...})` の多重定義で書く（`src/core/mcp/McpMeta.h`）。
   `source:"meta"` で、`params` の必須 / 型 / 列挙 / 範囲がハンドラの前に中央検査される。
   `describe_mcp_manifest` 自身がその最初の例（`brief` に文字列を渡すと `E_BAD_TYPE`）。
 - ctest `McpManifestTests` が「McpDefine の全 method = データ表の全名」「全 meta が有効」「申告表と表の引数名が一致」を見張る。

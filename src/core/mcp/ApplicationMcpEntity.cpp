@@ -2,7 +2,7 @@
 // MCP: エンティティ / コンポーネント / シーン入出力
 // ---------------------------------------------------------------------------
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
-// method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
+// method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の MCP ディスパッチ表の節）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
 #include "core/mcp/McpRegistrar.h"

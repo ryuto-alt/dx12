@@ -70,7 +70,7 @@ foliage::ScatterParams ReadScatterParams(const json& params)
 }
 } // namespace
 
-// ハンドラは [&app, ctx] しか捕まえない DX12E_MCP_HANDLER と同じ形にしつつ、下のローカル補助ラムダ（値でコピーする）も持たせる。
+// ハンドラは [&app, ctx] しか捕まえない MCP_REG_HANDLER と同じ形にしつつ、下のローカル補助ラムダ（値でコピーする）も持たせる。
 #define FOLIAGE_HANDLER                                                                                           [&app, ctx, resolveLayer, applyModels, makeSurface, setDirtyAndFlush, layerInfo]                                   ([[maybe_unused]] const nlohmann::json& params, [[maybe_unused]] nlohmann::json& resp,                         [[maybe_unused]] const std::string& method, [[maybe_unused]] McpDeferred& deferred,                           [[maybe_unused]] bool& isDeferred, [[maybe_unused]] bool busyPlaying) -> void
 
 void McpRegistrar::RegisterFoliage(Application& app, McpContext& ctx)

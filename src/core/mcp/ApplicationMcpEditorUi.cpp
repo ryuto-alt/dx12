@@ -37,7 +37,7 @@
 #include <map>
 #include <set>
 
-// DX12E_MCP_HANDLER は [&app] だけ捕まえる。このファイルのハンドラは登録関数の中のラムダ（requireEditor / makeRunEnv）も使うので捕まえ直す版。
+// MCP_REG_HANDLER は [&app, ctx] だけ捕まえる。このファイルのハンドラは登録関数の中のラムダ（requireEditor / makeRunEnv）も使うので捕まえ直す版。
 #define EDITORUI_HANDLER                                                     \
     [&app, requireEditor, makeRunEnv]([[maybe_unused]] const nlohmann::json& params, \
            [[maybe_unused]] nlohmann::json&       resp,                      \

@@ -506,11 +506,11 @@ private:
     //   表引きにしたので **method を何本足しても入れ子は 1 段も深くならない**。
     //   新しい method は src/core/mcp/ApplicationMcp*.cpp（テーマ別に分割済み）の
     //   McpRegistrar::RegisterXxx()（core/mcp/McpRegistrar.h。グループは core/mcp/McpRegisterList.inc の 1 行）のどれかへ
-    //   1 本足すだけ。ハンドラの定型は MCP_REG_HANDLER（旧 DX12E_MCP_HANDLER の `[this]` 版）。
+    //   1 本足すだけ。ハンドラの定型は MCP_REG_HANDLER。
     //
     // ハンドラの引数名は旧 else-if チェーンのローカル変数と同じにしてある
     //   （params / resp / method / deferred / isDeferred / busyPlaying）。
-    //   おかげで 118 本の本文を 1 行も書き換えずに移設できた。DX12E_MCP_HANDLER が定型を包む。
+    //   おかげで 118 本の本文を 1 行も書き換えずに移設できた。MCP_REG_HANDLER が定型を包む。
     // 名前は "a" か "a|b"（get/set を 1 本のハンドラで捌く場合。本文が method を見て分ける）。
     void McpDefine(const char* names, const char* paramSpec, McpHandler fn);
     // meta を直接渡す版（新規 method はこちら）。params の必須/型/列挙/範囲がハンドラの前に検査される。

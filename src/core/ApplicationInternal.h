@@ -1147,9 +1147,10 @@ inline nlohmann::json McpComponentTypesOf(const entt::registry& reg, entt::entit
 //   HandleMcpRenderCommand() は役目を終えたので削除した。
 //
 // 新しい method の足し方（これだけ）:
-//   1. 下の Register***McpMethods() のどれかへ
-//        McpDefine("名前", "キー:型,...", DX12E_MCP_HANDLER { ... });
+//   1. core/mcp/ApplicationMcp*.cpp の McpRegistrar::RegisterXxx() のどれかへ
+//        app.McpDefine("名前", "キー:型,...", MCP_REG_HANDLER { ... });
 //      を 1 本足す（置く場所はテーマで選ぶ。順序に意味は無い＝表引きなので）。
+//      新しいグループは core/mcp/McpRegisterList.inc へ 1 行（作法は docs/REFACTOR_MAP.md 段 7）。
 //   2. 第 2 引数のキー表は `dx12_describe_mcp_params` がそのまま返す。
 //      **本文で読むキーと必ず一致させること**（tests/mcp_param_spec_test が機械的に見張る）。
 //   3. docs/MCP.md と tools/mcp-server/index.ts の zod スキーマにも同じキーを足す
@@ -1157,14 +1158,7 @@ inline nlohmann::json McpComponentTypesOf(const entt::registry& reg, entt::entit
 //
 // ★ハンドラの引数名は旧チェーンのローカル変数と同じ（params / resp / method /
 //   deferred / isDeferred / busyPlaying）。おかげで 118 本の本文を 1 行も書き換えずに移設できた。
-//   使わない引数があっても警告が出ないよう [[maybe_unused]] を付けてある。
-#define DX12E_MCP_HANDLER                                                    \
-    [this]([[maybe_unused]] const nlohmann::json& params,                    \
-           [[maybe_unused]] nlohmann::json&       resp,                      \
-           [[maybe_unused]] const std::string&    method,                    \
-           [[maybe_unused]] McpDeferred&          deferred,                  \
-           [[maybe_unused]] bool&                 isDeferred,                \
-           [[maybe_unused]] bool                  busyPlaying) -> void
+//   使わない引数があっても警告が出ないよう [[maybe_unused]] を付けてある（定型は core/mcp/McpRegistrar.h の MCP_REG_HANDLER）。
 
 // ポスト / SSAO のキー表は本文に書かず、**唯一の名前表**である X マクロから組み立てる
 // （計画03 Phase 3。`PostProcessSettings.h` のコメントが予告していたもの）。
