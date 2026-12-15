@@ -234,7 +234,8 @@ Core を変えると約 140 本のリンクが必ず走る(ステップ数の大
 | 段 2b(Mcp 状態) | 217 / 記録なし | McpIoState 159 / 記録なし、McpJobState 154 / 記録なし |
 | 段 4b(VG / GpuInst / Project / Build / Git) | 217 / 75 | GitState 143 / 5、VgState 143 / 5、GpuInstState 145 / 7 |
 | 段 7 後 | 218 / 76 | GitState 143 / 5 |
-| **段 5 後(Lighting。master v3.4.2 取り込み後。§12.10)** | **218 / 76** | **LightingState 146 / 8** |
+| 段 5 後(Lighting。master v3.4.2 取り込み後。§12.10) | 218 / 76 | LightingState 146 / 8 |
+| **段 6 後(Loading。§12.12)** | **218 / 76** | **LoadingState 151 / 13** |
 
 **条件が違う項目**
 
@@ -289,3 +290,24 @@ Core を変えると約 140 本のリンクが必ず走る(ステップ数の大
 - ctest -All -StrictRed: 280 件中 279 件合格。赤は SplashGameSelftest の 1 件だけ(既知)。UiTokenLintTests / LuaProfileTests は今回通った。DlssWiringCheck も通った(サブ PC は pwsh が PATH にあるため)。
 - MCP manifest: `describe_mcp_manifest` を `--background` のエンジンから取り直して 331 methods、`manifestHash` 91f4f68eccae1efd。リポジトリの `manifest.snapshot.json`(master の v3.4.2)と**一致**(改行以外の差なし)。
 - golden_core(19 シーン、PNG 38 枚): master v3.4.2(66eb1dbe)のビルドと段 5 のビルドの出力を SHA-256 で比べて **38/38 一致**(`mb_wheel.native.png` も今回は一致)。リポジトリ内の基準 PNG(960x540)とは、この環境の解像度(878x494)が違うため golden.mjs 自体は 19 件とも「ネイティブ解像度が基準と違う」で FAIL する。環境の差で、段 7 までと同じ。
+
+### 12.12 段 6(Loading を LoadingState へ移した後。2026-12-15、サブ PC、-Jobs 4、CCACHE_DISABLE=1)
+
+`LoadingState`(`core/sub/LoadingState.h`)へ移したのは `m_loadPipe`(シーン読み込みの状態機械 S0〜S6)、ロード演出(`m_loadingOverlay` `m_loadingConfig` `m_loadingOverlayRect` `m_loadOptStash`)、段階ロードのジョブ(`Application::SceneLoadJob` / `m_sceneLoadJob` / `m_loadingSceneRel`)、非同期先読み(`ScenePreloadJob` / `m_scenePreloadJob` / `m_pendingScenePreloadAsync` / `m_preloadedScenes` / `m_scenePreloadProgress` / `m_pendingScenePreloads`)。対応表は REFACTOR_MAP.md の R4 段 6。`incremental_bench.ps1` に `LoadingState` のケースを足した。
+
+| ケース | 秒 | ステップ(N) | コンパイル(.obj) | メモ |
+|---|---|---|---|---|
+| Application.h に 1 行 | 381.9 | 218 | **76** | 段 5 後(347.4 秒 / 218 / 76)と同じ。Application.h を include する TU の数は変わらない |
+| `core/sub/LoadingState.h` に 1 行 | 120.7 | 151 | **13** | LoadingState.h を include する 12 TU(Application / LazyFeatures / LoadingOverlay / LuaDebug / Playlog / Project / Render / Scene / SceneSwitchProfile / mcp の Mcp・McpEntity・McpLaneA)と SubsystemSet.cpp |
+
+- Application.h: 7a3b31ba(v3.4.0)の **2629 行・include 67 本** → 段 5 後 2285 行・58 本 → **段 6 後 2195 行・58 本**。段 6 で外した include は `core/loading/SceneLoadPipeline.h` と `core/loading/LoadingOverlay.h`(重い方の 2 本)。代わりに `core/SceneAssetRef.h`(`SceneAssetRef` を独立ヘッダへ出したもの。`PreparedScene` が値で持つ)と `core/loading/LoadingConfig.h`(標準ライブラリだけ。`loading::OptionMap` のため)を足したので、本数は 58 のまま。前方宣言 `loading::SceneLoadPipeline` / `LoadRequest` / `OverlayRect` を追加。
+- State のコンパイル数(13)が段 5 の 8 より多いのは、シーン読み込みの状態を見る箇所(`m_sceneLoadJob` の判定)が MCP・Render・Project・SceneSwitchProfile など 12 TU にあるため。Application.h の 76 本に対しては 1/6。
+- 旧インラインの `SceneBuilding()` ほか 6 関数は State の完全型が要るので `ApplicationScene.cpp` へ移した(中身は同じ)。
+- 段 6 の初回ビルド(-Tests)はコンパイルエラーなしで通った(LNK1235 も出ず)。
+
+### 12.13 段 6 のテスト・manifest・ゴールデン(サブ PC)
+
+- Release /W4 /WX の -Tests ビルド: 成功、`#deps 0` は 0。
+- ctest -All -StrictRed: 280 件中 278 件合格。赤は SplashGameSelftest(既知)と LuaProfileTests の 2 件。**LuaProfileTests は性能の比(「重い Lua は集計 ON でも +15% 以内」)が並走時に +27.8% へぶれたもので、単独で再実行すると合格**(コードの回帰ではない)。実質 279/280。
+- MCP manifest: `describe_mcp_manifest` を `--background` のエンジンから取り直して 331 methods、`manifestHash` 91f4f68eccae1efd。リポジトリの `manifest.snapshot.json` と**差なし**(`git diff` 空)。
+- golden_core(19 シーン、PNG 38 枚): 段 5 までの master(378031ef 相当のビルド)と段 6 のビルドの出力を SHA-256 で比べて **38/38 一致**。基準 PNG との比較は、この環境の解像度(878x494)が基準(960x540)と違うため golden.mjs 自体は 19 件とも FAIL(環境差。段 5 までと同じ)。
