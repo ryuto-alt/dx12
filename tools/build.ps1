@@ -435,7 +435,7 @@ try {
     [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
     $buildOut = [Collections.Generic.List[string]]::new()
     try {
-        & cmd /c "chcp 65001>nul && cmake $cmdArgs" 2>&1 | ForEach-Object { $buildOut.Add([string]$_); $_ }
+        & cmd /c "chcp 65001>nul && cmake $cmdArgs" 2>&1 | ForEach-Object { $s = [string]$_; $buildOut.Add($s); $s }
         $code = $LASTEXITCODE
         # LNK1235(COFF シンボル テーブルが壊れている): ライブラリ(CoreApp.lib など)の中身の構成が変わった最初のリンクで、
         # 開発リンク(/INCREMENTAL)の .ilk を引き継いだ増分リンクが出す。ライブラリは壊れていない(同じ入力でも .ilk が無ければ通る)。
@@ -444,7 +444,7 @@ try {
             $ilks = @(Get-ChildItem -Path $dirFull -Filter *.ilk -File -Recurse -ErrorAction SilentlyContinue)
             Write-Host "[build] LNK1235 を検出。増分リンクの .ilk $($ilks.Count) 件を消して 1 回だけ建て直す"
             $ilks | Remove-Item -Force -ErrorAction SilentlyContinue
-            & cmd /c "chcp 65001>nul && cmake $cmdArgs" 2>&1 | ForEach-Object { $buildOut.Add([string]$_); $_ }
+            & cmd /c "chcp 65001>nul && cmake $cmdArgs" 2>&1 | ForEach-Object { $s = [string]$_; $buildOut.Add($s); $s }
             $code = $LASTEXITCODE
         }
     } finally { [Console]::OutputEncoding = $oldOutEnc }
