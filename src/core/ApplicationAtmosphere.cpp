@@ -8,6 +8,7 @@
 // ===========================================================================
 #include "core/ApplicationInternal.h"
 #include "core/sub/PlayState.h"
+#include "renderer/IblSetCache.h"   // IblSetCache::MakeKey（Application.h から外した）
 #include "ecs/components/Lights.h"
 #include "ecs/components/Transform.h"
 #include "core/AppAccess.h"
