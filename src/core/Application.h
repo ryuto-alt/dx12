@@ -45,7 +45,6 @@
 #include "ecs/components/VirtualGeometry.h"
 #include "ecs/components/WaterBody.h"
 #include "renderer/ShadingExt.h"
-#include "project/GitStatusService.h"   // GitResult / GitSnapshot（git の状態取得は専用ワーカー）
 #include "editor/EditorIcons.h"
 #include "engine/core/EventBus.h"   // ヘッダオンリー、GPU 非依存。entt の後に置く
 #include "core/mcp/McpDeferred.h"   // MCP 遅延応答の相関情報（値メンバで持つので完全型が要る）
@@ -90,6 +89,10 @@ namespace dx12e
     class ContactShadowPass;
     class HiZPass;
     struct ProjectInfo;         // project/Project.h（R4 段 4a。値メンバは core/sub/ProjectState.h）
+    struct GitResult;           // project/GitIntegration.h（R4 段 4b。値メンバは core/sub/GitState.h）
+    struct GitRunOptions;       // 同上
+    struct GitSnapshot;         // project/GitStatusService.h
+    struct SceneDiskFile;       // core/sub/GitState.h
     struct GpuInstGroupRt;     // core/sub/GpuInstState.h（GPU 駆動のインスタンス群。R4 段 3）
     struct GpuInstFrameGroup;   // 同上
     class OcclusionCullPass;
@@ -1201,8 +1204,6 @@ private:
     void RenderGitTeamWindow();                // Git チーム窓（editor/panels/GitTeamPanel）への橋渡し
     void RenderGitHubWindow();               // GitHub 窓（editor/panels/GitHubPanel）への橋渡し
     void ServiceGhScreenshot();                // 「不具合を報告」: シーン画面をクリップボードへ（フレーム境界で実行）
-    bool m_ghShotRequested = false;
-    std::uint64_t m_ghTreeGen = 0;             // 作業ツリーを変える Git 操作が終わった回数（GitHub 窓が環境・一覧を取り直す合図）
     // タイトルバーの X（WM_CLOSE）横取りハンドラ。true=そのまま終了、false=横取りして呑み込んだ
     // （ランチャーに戻した/Playを止めた等）。Window::SetCloseHandler に渡す。
     bool HandleWindowCloseRequest();
@@ -1224,8 +1225,6 @@ private:
     void AdoptGitSnapshot(const GitSnapshot& s);   // ワーカーが作ったスナップショットを UI 用メンバへ写す
     GitRunOptions GitNetOptions();                 // 進捗行とキャンセルを繋いだネットワーク操作の設定
     // ---- Git 段階 2 の画面側（ApplicationGitUi.cpp）----
-    struct GitUiState;
-    std::shared_ptr<GitUiState> m_gitUi;
     void GitUiAdopt(const GitSnapshot& s);         // スナップショットから変更一覧・ステータスバー・アセットの印を作る
     void UpdateGitUi();                            // 毎フレーム: 補助ワーカー（退避の一覧・シーンのマージ設定）
     void RebuildGitUiEntries();                    // 変更一覧をプロジェクトからの相対へ直し、印・変更ツリーを作り直す
@@ -1238,7 +1237,6 @@ private:
     int  GitStagedCount() const;
     void CommitStagedOnly(const std::string& root);
     // ---- シーンのディスク上の変化の検知（1-E）----
-    struct SceneDiskFile { std::string path; std::uint64_t size = 0; std::int64_t mtime = 0; std::uint64_t hash = 0; bool exists = false; };
     // computeHash=false は stat（サイズ・更新時刻）だけ。毎秒の軽い確認用（ファイルを読まない）。
     std::vector<SceneDiskFile> SnapshotSceneDisk(const std::string& scenePath, const std::vector<SceneDiskFile>* reuse,
                                                  bool computeHash = true) const;
@@ -1251,7 +1249,7 @@ private:
     void UpdateGitSceneSync(f32 dt);  // 毎フレーム: 操作完了・外部変更を見て、読み直す / 確認を出す
     // 作業ツリーを書き換える Git の操作（チェックアウト・マージ・プル・コミット等）の実行中か。
     // 実行中はシーンの保存（Ctrl+S・自動保存・MCP の保存）と Play 開始を止める。
-    bool GitTreeOpBusy() const { return m_gitOpRunning && m_gitOpTreeChangeRunning; }
+    bool GitTreeOpBusy() const;   // 本体は ApplicationProject.cpp（GitState の完全型が要る）
     // 人の保存の直前の確認: ディスク上のシーンが外部で変わっていれば「シーンがディスク上で変わりました」を出して true（保存しない）。
     bool ConfirmSceneNotChangedOnDisk();
     // MCP からの保存・Git 操作を今は受けられないか。受けられないとき true を返し、理由と error_name を埋める。
@@ -1470,116 +1468,8 @@ private:
     // ★「更新内容」ポップアップの状態（旧 m_showWhatsNew / m_whatsNew*）と現在のプロジェクト（旧 m_projectInfo）は core/sub/ProjectState.h（R4 段 4a）。
     //   `Sub<ProjectState>()` で読む。
 
-    // ---- プロジェクト管理 / バージョン管理(Git) ----
-    bool        m_gitChecked   = false;   // git/gh の存在チェック済みか
-    bool        m_gitAvailable = false;
-    bool        m_ghAvailable  = false;
-    std::array<char, 512>  m_gitRemoteBuf{};    // リモート URL 入力
-    std::array<char, 256>  m_gitCommitMsgBuf{}; // コミットメッセージ入力
-    std::string m_gitOutput;              // 直近コマンドの出力ログ
-    bool        m_gitRepoCache = false;   // IsRepo の簡易キャッシュ
-    std::string m_gitBranchCache;         // ブランチ名キャッシュ
-    std::string m_gitRemoteCache;         // origin URL キャッシュ
-    bool        m_gitForceRefresh = false; // 操作直後に git 状態を再取得するワンショットフラグ
-
-    // GitHub ログイン状態（gh）
-    std::string m_ghUser;                 // gh ログインユーザー（空=未ログイン）
-    bool        m_ghUserChecked = false;  // ログイン状態を取得済みか（重いので一度だけ）
-
-    // GitHub に新規作成するリポジトリ名（初回はプロジェクト名で事前入力、編集可）
-    std::array<char, 100> m_gitNewRepoNameBuf{};
-
-    // ブランチ操作
-    std::vector<std::string> m_gitBranches;     // ローカル + リモート（origin）のブランチ名
-    std::vector<gitparse::GitBranchRef> m_gitBranchRefs;   // 同じ一覧。ローカルにあるか・リモートにしか無いかの区別つき
-    std::array<char, 128>    m_gitNewBranchBuf{}; // 新規ブランチ名入力
-    // ブランチの名前変更 / 削除（コンボの各行を右クリックすると出るメニューの受け皿）。
-    // ポップアップはコンボを閉じてから開く必要があるので、対象と要求を 1 フレーム持ち越す。
-    std::string              m_gitBranchOpTarget;    // 操作対象のブランチ名
-    std::array<char, 128>    m_gitRenameBranchBuf{}; // 新しい名前の入力
-    int                      m_gitBranchOpRequest = 0; // 0=なし 1=名前変更 2=削除 3=マージ
-    // マージのダイアログ用。取り込むコミット数は git を 1 回起動して取るので、
-    // 毎フレームではなくダイアログを開く瞬間だけ計算してここに置く（-1=不明）。
-    bool                     m_gitMergeNoFF = true;   // --no-ff（マージコミットを必ず残す）
-    int                      m_gitMergeCount = -1;    // 取り込まれるコミット数
-
-    // ---- 変更一覧の自動追従（ファイルを消したら即座にリストへ反映する）----
-    // ★以前は「窓を開いた瞬間」と「git 操作の直後」と「更新ボタン」でしか取り直さなかったので、
-    //   エディタの外でファイルを消しても一覧が古いままだった。
-    //   git status はプロセス起動なのでメインスレッドで毎フレーム回すとヒッチする。
-    //   専用のワーカーで一定間隔だけ回し、結果はフラグ越しにメインが取り込む。
-    // 今は専用ワーカー GitStatusService が担当する（ReadDirectoryChangesW + 300ms まとめ待ち、窓が見えている間だけ動く）。
-    // メインスレッドは出来上がったスナップショットを m_git* へ写すだけで、git のプロセスは起動しない。
-    GitStatusService         m_gitSvc;
-    // マージで取り込まれるコミット数の数え直し（git を起動するので別スレッド）。
-    // std::future（std::async）は再代入で前の完了を待ってしまうので、結果の置き場を共有して待たずに差し替える。
-    // 値は kMergeCountPending（計算中）/ -1（取得できなかった）/ 0 以上（件数）。数え直した後に届く古い結果は、別の置き場に書かれるので混ざらない。
-    std::shared_ptr<std::atomic<int>> m_gitMergeCountSlot;
-    std::string              m_gitSvcRoot;              // m_gitSvc に渡したルート（プロジェクトが変わったら状態を捨てる）
-    bool                     m_gitHasSnap     = false;   // スナップショットを 1 回でも受け取ったか
-    bool                     m_gitWinSeen     = false;   // 今フレーム、Git 窓が見えていたか（UpdateGitOp が次フレームで SetActive に渡す）
-    bool                     m_gitDetached    = false;
-    std::string              m_gitUpstream;
-    GitRepoState             m_gitRepoState   = GitRepoState::None;
-    bool                     m_gitLfsInstalled = false;  // git-lfs の有無
-    LfsInfo                  m_gitLfs;
-    bool                     m_gitAutoFetch   = true;    // 5 分ごとの自動フェッチ（設定 git_auto_fetch）
-    bool                     m_gitAutoFetchLoaded = false;
-    bool                     m_gitUseLfsNew   = true;    // 新規リポジトリで LFS を使う（git-lfs があるとき既定 ON）
-    std::string              m_gitStatusError;
-    // 進捗とキャンセル（ネットワーク操作）
-    std::atomic<bool>        m_gitCancel{false};
-    std::atomic<bool>        m_gitCkptTimedOut{false};   // 操作の直前の保存点が時間切れ（ワーカーが立て、完了時にトーストを出す）
-    std::mutex               m_gitProgMutex;
-    std::string              m_gitProgress;              // 直近の進捗行（ワーカーが書く）
-    // プッシュ失敗の分類（バナーの案内ボタンに使う）
-    gitparse::PushErrorKind  m_gitLastPushError = gitparse::PushErrorKind::None;
-    // 100MB 以上のファイルでコミットが止まったときの一覧
-    std::vector<GitLargeFile> m_gitLargeBlocked;
-    std::vector<GitLargeFile> m_gitLargeWarned;
-    bool                     m_gitLfsRenormalize = false;
-    // 1-E: ツリーを書き換える操作とシーンの同期
-    bool                     m_gitOpTreeChange = false;
-    bool                     m_gitOpTreeChangeRunning = false;
-    std::vector<GitLargeFile> m_gitPendingLarge;     // ワーカーが書く（done 後にメインが読む）
-    std::vector<GitLargeFile> m_gitPendingWarned;
-    int                      m_gitPendingExit = 0;
-    std::vector<SceneDiskFile> m_sceneDisk;          // 自分が知っているディスク上のシーンの版
-    bool                     m_sceneDiskValid = false;
-    std::string              m_sceneDiskPath;
-    float                    m_sceneStatTimer    = 0.0f;   // 外部変更の確認（stat のみ）を回す間隔のタイマ
-    float                    m_sceneGoneRecheck  = -1.0f;  // ファイルが見えなくなったときの再確認までの残り秒（負 = 待っていない）
-    bool                     m_sceneGonePending  = false;  // 「ファイルが無い」を 1 回見た（再確認で確定する）
-    bool                     m_sceneCheckPending = false;
-    // index.lock の案内（時間切れ・キャンセルの後に .git/index.lock が残っているとき）
-    std::string              m_gitIndexLock;               // 残っている index.lock のパス（空 = 無い）
-    bool                     m_gitIndexLockAsk   = false;  // 削除の確認ダイアログを開く要求
-    bool                     m_sceneChangeModal = false;   // 確認待ち（この間は MCP 自動保存を止める）
-
-    // upstream に対する未送信/未取得コミット数（VS の ↑/↓ 表示用。-1=upstream無し/未取得）
-    int         m_gitAhead  = -1;
-    int         m_gitBehind = -1;
-    std::array<char, 512> m_gitCloneBuf{};      // クローン元 URL 入力
-    std::vector<GitFileChange> m_gitChanges;    // 変更ファイル一覧（VS の「変更」ツリー用）
-
-    // マージコンフリクト（pull 等で発生）
-    bool                     m_gitMergeInProgress = false; // .git/MERGE_HEAD の有無
-    std::vector<std::string> m_gitConflicts;               // 未解消ファイルのパス一覧
-
-    // ---- 非同期 git 操作（メインスレッドを固めないためのワーカー） ----
-    enum class GitOpStatus { None, Running, Success, Failure };
-    std::thread        m_gitThread;
-    std::atomic<bool>  m_gitOpDone{false};       // ワーカー→メインの完了フラグ（happens-before バリア）
-    std::atomic<bool>  m_gitAbort{false};        // シャットダウン要求（ログインポーリングを早期中断）
-    bool               m_gitOpRunning = false;   // メインスレッドのみが触る UI ゲート
-    bool               m_gitPendingOk = false;   // ワーカーが書く: 成否
-    bool               m_gitOpIsLogin = false;   // ログインポーリング中か（完了で m_ghUser 更新）
-    bool               m_gitOpCancellable = false; // 実行中の操作が［キャンセル］できるネットワーク操作か
-    std::string        m_gitPendingOutput;       // ワーカーが書く: 出力（done 後にメインが読む）
-    GitOpStatus        m_gitOpStatus = GitOpStatus::None; // 直近操作の状態（バナー）
-    std::string        m_gitOpLabel;             // 直近操作名（"プッシュ" 等）
-    float              m_gitSpin = 0.0f;         // 実行中スピナーのアニメ時間
-    bool               m_gitInstallPending = false; // Git インストール中→完了後に m_gitChecked を再評価
+    // ★Git / GitHub の状態・ワーカー・シーンのディスク監視（旧 m_git* / m_gh* / m_sceneDisk* / m_sceneChangeModal ほか）は core/sub/GitState.h（R4 段 4b）。
+    //   `Sub<GitState>()` で読む。
 
     // ---- エディタUIアイコン（ImTextureID=ImU64。0=未読込。EditorContext::icons から参照される）----
     EditorUiIcons m_icons;

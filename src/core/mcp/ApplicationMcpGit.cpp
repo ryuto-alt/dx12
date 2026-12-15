@@ -9,13 +9,14 @@
 //
 // ★M-4（長い操作）の方式: GUI と同じ Git ワーカー（Application::RunGitAsync）で走らせ、完了時に遅延応答を送る。
 //   ・メインスレッドで git / gh を同期実行しない（プロセス起動はワーカー）。
-//   ・排他は GUI と共通（m_gitOpRunning / GitHubPanel::WriteBusy）＝同じ作業ツリーを二重に書き換えない。
+//   ・排他は GUI と共通（Sub<GitState>().gitOpRunning / GitHubPanel::WriteBusy）＝同じ作業ツリーを二重に書き換えない。
 //   ・作業ツリーを変える操作は RunGitAsync(treeChange=true) の経路＝保存点の自動作成・未保存シーンの保存・
 //     完了後のシーン読み直し（UpdateGitSceneSync）が GUI と同じ。
 //   ・background:true なら即 {started, opId} を返し、git_op_status で進捗と結果を読む。git_op_cancel で止められる。
 //   ・追加の method は ApplicationMcpGitOps.cpp。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/GitState.h"
 #include "core/sub/ProjectState.h"
 #include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
@@ -82,7 +83,7 @@ void RequireBranchName(const std::string& name)
 } // namespace
 
 // 作業ツリーを書き換える操作の前処理（1-E）。未保存のシーンをディスクへ出してから git に渡す。
-// 操作の後は m_sceneCheckPending を立て、次のフレームで「シーンがディスク上で変わったか」を確かめて読み直す。
+// 操作の後は Sub<GitState>().sceneCheckPending を立て、次のフレームで「シーンがディスク上で変わったか」を確かめて読み直す。
 void Application::McpGitBeforeTreeChange()
 {
     McpGitRefuseWhileGuiBusy();
@@ -95,7 +96,7 @@ void Application::McpGitBeforeTreeChange()
         throw e;
     }
     // シーン変更の確認モーダルが出ている間は、人の選択を待つ（ここで保存・操作を進めない）
-    if (m_sceneChangeModal)
+    if (Sub<GitState>().sceneChangeModal)
     {
         McpError e(McpErr::ModeConflict, "the scene-changed-on-disk dialog is open in the editor",
                    "エディタ側で人が「読み直す / 自分の版を残す」を選んでから撃ち直すこと");
@@ -134,7 +135,7 @@ void Application::McpGitRefuseWhileGuiBusy()
         e.fix.push_back(MakeMcpFix("git_op_status", nlohmann::json::object(), "実行中の操作の進み具合を読む"));
         throw e;
     }
-    if (!m_gitOpRunning && !GitHubPanel::WriteBusy()) return;   // GitHub 窓の書き込み中も同じ排他
+    if (!Sub<GitState>().gitOpRunning && !GitHubPanel::WriteBusy()) return;   // GitHub 窓の書き込み中も同じ排他
     McpError e(McpErr::ModeConflict, "a git operation is running in the editor (Git window)",
                "Git 窓の操作が終わってから撃ち直すこと（Git 窓の「キャンセル」で止めることもできる）");
     e.name  = "E_GIT_BUSY";
@@ -155,7 +156,7 @@ void Application::McpGitStart(const McpGitJobSpec& spec, const nlohmann::json& p
     else      McpGitRefuseWhileGuiBusy();
 
     const std::string root = Sub<ProjectState>().projectInfo.rootDir;
-    // MCP のジョブは専用の取り消しフラグ（Sub<McpJobState>().gitCancel）を見る。GUI の操作（m_gitCancel）とは分ける
+    // MCP のジョブは専用の取り消しフラグ（Sub<McpJobState>().gitCancel）を見る。GUI の操作（Sub<GitState>().gitCancel）とは分ける
     // （git_op_cancel が Git 窓の操作まで止めないため）。Git 窓の「キャンセル」はジョブ中なら両方を立てる。
     Sub<McpJobState>().gitCancel.store(false);
     GitRunOptions opt = spec.network ? GitNetOptions() : GitIntegration::TreeChangeOptions(&Sub<McpJobState>().gitCancel);
@@ -268,7 +269,7 @@ void Application::ServiceMcpGitJob()
 
     if (!j.waitingReload)
     {
-        if (m_gitOpRunning) return;   // ワーカーがまだ動いている（UpdateGitOp が回収したフレームで false になる）
+        if (Sub<GitState>().gitOpRunning) return;   // ワーカーがまだ動いている（UpdateGitOp が回収したフレームで false になる）
         json& d = *j.data;
         GitResult r;
         r.exitCode = d.value("_exit", -1);
@@ -337,7 +338,7 @@ void Application::ServiceMcpGitJob()
     ++j.waitFrames;
     const bool genChanged  = m_sceneGeneration != j.genBefore;
     const bool pendingLoad = m_editorCtx && (!m_editorCtx->pendingLoadPath.empty() || m_editorCtx->pendingNewScene);
-    if (m_sceneChangeModal)
+    if (Sub<GitState>().sceneChangeModal)
     {
         sendOk(std::move(j.pending), false, "シーンがディスク上で変わった確認がエディタに出ている。人が選ぶと読み直される");
     }
@@ -345,7 +346,7 @@ void Application::ServiceMcpGitJob()
     {
         sendOk(std::move(j.pending), true, nullptr);
     }
-    else if (!pendingLoad && !m_sceneCheckPending && j.waitFrames > 3)
+    else if (!pendingLoad && !Sub<GitState>().sceneCheckPending && j.waitFrames > 3)
     {
         sendOk(std::move(j.pending), false, nullptr);   // 開いているシーンのファイルは変わらなかった
     }
@@ -376,10 +377,10 @@ void Application::RegisterMcpGitMethods()
             LfsInfo                     lfs;
             std::string                 remoteUrl;
             bool                        fromService = false;
-            if (m_gitWinSeen)
+            if (Sub<GitState>().gitWinSeen)
             {
                 GitSnapshot svcSnap;
-                if (m_gitSvc.PeekSnapshot(svcSnap) && svcSnap.isRepo && svcSnap.full && svcSnap.statusError.empty())
+                if (Sub<GitState>().gitSvc.PeekSnapshot(svcSnap) && svcSnap.isRepo && svcSnap.full && svcSnap.statusError.empty())
                 {
                     snapData = svcSnap.status; rs = svcSnap.repoState; lfs = svcSnap.lfs; remoteUrl = svcSnap.remoteUrl;
                     fromService = true;
@@ -438,7 +439,7 @@ void Application::RegisterMcpGitMethods()
                 // 退避（stash）と保存点（checkpoint）の件数。中身は git_stash_list / git_checkpoint_list
                 {"stashCount",      gitops::StashList(root).size()},
                 {"checkpointCount", gitcheckpoint::List(root, "", 0).size()},
-                {"opRunning",       m_gitOpRunning || Sub<McpJobState>().gitJob.active},
+                {"opRunning",       Sub<GitState>().gitOpRunning || Sub<McpJobState>().gitJob.active},
             };
         });
 
@@ -726,12 +727,12 @@ void Application::RegisterMcpGitMethods()
                 const McpGitJob& j = Sub<McpJobState>().gitJob;
                 const std::string want = params.value("opId", std::string());
                 std::string progress;
-                { std::lock_guard<std::mutex> lk(m_gitProgMutex); progress = m_gitProgress; }
-                json r = {{"running", m_gitOpRunning || j.active},
-                          {"guiOperation", m_gitOpRunning && !j.active},
-                          {"label", m_gitOpRunning ? m_gitOpLabel : std::string()},
+                { std::lock_guard<std::mutex> lk(Sub<GitState>().gitProgMutex); progress = Sub<GitState>().gitProgress; }
+                json r = {{"running", Sub<GitState>().gitOpRunning || j.active},
+                          {"guiOperation", Sub<GitState>().gitOpRunning && !j.active},
+                          {"label", Sub<GitState>().gitOpRunning ? Sub<GitState>().gitOpLabel : std::string()},
                           {"progress", progress},
-                          {"cancellable", m_gitOpCancellable}};
+                          {"cancellable", Sub<GitState>().gitOpCancellable}};
                 if (j.active)
                 {
                     r["opId"]       = j.opId;
@@ -764,7 +765,7 @@ void Application::RegisterMcpGitMethods()
                     throw e;
                 }
                 // 作業スレッドが動いている間だけ取り消しを立てる。完了済みでシーンの読み直し待ちなら「すでに終了」
-                if (Sub<McpJobState>().gitJob.waitingReload || !m_gitOpRunning)
+                if (Sub<McpJobState>().gitJob.waitingReload || !Sub<GitState>().gitOpRunning)
                 {
                     resp["ok"] = true;
                     resp["result"] = {{"cancelRequested", false}, {"alreadyFinished", true}, {"opId", Sub<McpJobState>().gitJob.opId}, {"method", Sub<McpJobState>().gitJob.method},

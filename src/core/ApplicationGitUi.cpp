@@ -12,6 +12,7 @@
 #include "core/Application.h"
 #include "ecs/components/EntityRefs.h"
 #include "core/ApplicationInternal.h"
+#include "core/sub/GitState.h"
 #include "core/sub/ProjectState.h"
 #include "core/AtomicFile.h"
 #include "core/VirtualGuard.h"
@@ -223,7 +224,7 @@ bool StageCheck(const char* id, int state, bool disabled)
 
 } // namespace
 
-struct Application::GitUiState
+struct GitUiState   // 宣言は core/sub/GitState.h（R4 段 4b で Application の入れ子から名前空間直下へ）
 {
     std::vector<Entry> raw;            // スナップショットのまま（リポジトリのルートからの相対）
     std::vector<Entry> entries;        // プロジェクトからの相対へ直したもの
@@ -274,8 +275,8 @@ struct Application::GitUiState
 
 void Application::GitUiAdopt(const GitSnapshot& s)
 {
-    if (!m_gitUi) m_gitUi = std::make_shared<GitUiState>();
-    GitUiState& u = *m_gitUi;
+    if (!Sub<GitState>().gitUi) Sub<GitState>().gitUi = std::make_shared<GitUiState>();
+    GitUiState& u = *Sub<GitState>().gitUi;
     u.repo = s.isRepo;
     u.raw = s.isRepo ? s.status.entries : std::vector<Entry>{};
     if (s.revision != u.revision) { u.revision = s.revision; u.auxDirty = true; }
@@ -300,8 +301,8 @@ void Application::GitUiAdopt(const GitSnapshot& s)
 
 void Application::RebuildGitUiEntries()
 {
-    if (!m_gitUi) return;
-    GitUiState& u = *m_gitUi;
+    if (!Sub<GitState>().gitUi) return;
+    GitUiState& u = *Sub<GitState>().gitUi;
 
     // リポジトリのルートからの相対 → プロジェクトからの相対（プロジェクトの外の変更は、このプロジェクトの画面には出さない）
     u.entries.clear();
@@ -366,8 +367,8 @@ void Application::RebuildGitUiEntries()
 
 void Application::UpdateGitUi()
 {
-    if (!m_gitUi) m_gitUi = std::make_shared<GitUiState>();
-    GitUiState& u = *m_gitUi;
+    if (!Sub<GitState>().gitUi) Sub<GitState>().gitUi = std::make_shared<GitUiState>();
+    GitUiState& u = *Sub<GitState>().gitUi;
     const std::string& root = Sub<ProjectState>().projectInfo.rootDir;
 
     if (u.root != root)
@@ -411,14 +412,14 @@ void Application::UpdateGitUi()
     }
 
     // 操作が終わった（作業ツリーや退避が変わったかもしれない）
-    if (u.lastBusy && !m_gitOpRunning) u.auxDirty = true;
-    u.lastBusy = m_gitOpRunning;
+    if (u.lastBusy && !Sub<GitState>().gitOpRunning) u.auxDirty = true;
+    u.lastBusy = Sub<GitState>().gitOpRunning;
 
     // リポジトリになった（初期化・クローン）→ シーンのマージ設定を整える
     if (u.repo && !u.prevRepo) { u.ensureWanted = true; u.auxDirty = true; }
     u.prevRepo = u.repo;
 
-    if (u.repo && !root.empty() && !u.aux && u.auxDirty && !m_gitOpRunning)
+    if (u.repo && !root.empty() && !u.aux && u.auxDirty && !Sub<GitState>().gitOpRunning)
     {
         auto job = std::make_shared<AuxJob>();
         job->root = root;
@@ -453,19 +454,19 @@ void Application::UpdateGitUi()
 
 void Application::ShutdownGitUi()
 {
-    if (m_gitUi && m_gitUi->auxThread.joinable()) m_gitUi->auxThread.join();
+    if (Sub<GitState>().gitUi && Sub<GitState>().gitUi->auxThread.joinable()) Sub<GitState>().gitUi->auxThread.join();
     gitui::ShutdownGitPanels();
     ShutdownPlayLogPanel();
 }
 
 int Application::GitStagedCount() const
 {
-    return m_gitUi ? m_gitUi->stagedCount : 0;
+    return Sub<GitState>().gitUi ? Sub<GitState>().gitUi->stagedCount : 0;
 }
 
 void Application::CommitStagedOnly(const std::string& root)
 {
-    const std::string msg = m_gitCommitMsgBuf.data();
+    const std::string msg = Sub<GitState>().gitCommitMsgBuf.data();
     const GitRunOptions opt = GitNetOptions();
     RunGitAsync("コミット（選んだ変更）", [root, msg, opt]{ return gitops::CommitStaged(root, msg, opt); }, false, /*treeChange=*/true);
 }
@@ -479,10 +480,10 @@ void Application::RenderGitUiWindows()
     // 閉じている窓も呼ぶ（差分窓は閉じたときに計算結果と画像を手放す）
     gitui::Host host;
     host.root = Sub<ProjectState>().projectInfo.rootDir;
-    host.busy = m_gitOpRunning || GitHubPanel::WriteBusy();   // GitHub への書き込み中も、破棄・退避・取り消しなどのボタンを塞ぐ（RunGitAsync も断る）
-    host.currentBranch = m_gitBranchCache;
-    host.webUrl = gitparse::ToWebUrl(m_gitRemoteCache);
-    host.revision = m_gitUi ? m_gitUi->revision : 0;
+    host.busy = Sub<GitState>().gitOpRunning || GitHubPanel::WriteBusy();   // GitHub への書き込み中も、破棄・退避・取り消しなどのボタンを塞ぐ（RunGitAsync も断る）
+    host.currentBranch = Sub<GitState>().gitBranchCache;
+    host.webUrl = gitparse::ToWebUrl(Sub<GitState>().gitRemoteCache);
+    host.revision = Sub<GitState>().gitUi ? Sub<GitState>().gitUi->revision : 0;
     host.run = [this](const std::string& label, std::function<GitResult()> task, bool treeChange)
     {
         RunGitAsync(label, std::move(task), false, treeChange);
@@ -513,8 +514,8 @@ void Application::PumpGitUiImages(void* cmdList)
 
 void Application::RenderGitChangeTree(const std::string& root, bool busy)
 {
-    if (!m_gitUi) m_gitUi = std::make_shared<GitUiState>();
-    GitUiState& u = *m_gitUi;
+    if (!Sub<GitState>().gitUi) Sub<GitState>().gitUi = std::make_shared<GitUiState>();
+    GitUiState& u = *Sub<GitState>().gitUi;
     EditorContext& ctx = *m_editorCtx;
 
     if (u.entries.empty()) { ImGui::TextDisabled("変更なし（クリーン）"); return; }
@@ -727,8 +728,8 @@ void Application::RenderGitChangeTree(const std::string& root, bool busy)
 
 void Application::RenderGitStashSection(const std::string& root, bool busy)
 {
-    if (!m_gitUi) m_gitUi = std::make_shared<GitUiState>();
-    GitUiState& u = *m_gitUi;
+    if (!Sub<GitState>().gitUi) Sub<GitState>().gitUi = std::make_shared<GitUiState>();
+    GitUiState& u = *Sub<GitState>().gitUi;
 
     size_t unoCount = 0;
     for (const auto& s : u.stashes) if (s.uno) ++unoCount;
@@ -738,11 +739,11 @@ void Application::RenderGitStashSection(const std::string& root, bool busy)
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextDisabled("コミットしていない変更を一時的にしまいます。しまうと作業ツリーが元の状態になります。");
     ImGui::PopTextWrapPos();
-    const bool canPush = !m_gitChanges.empty() && !m_gitMergeInProgress;
+    const bool canPush = !Sub<GitState>().gitChanges.empty() && !Sub<GitState>().gitMergeInProgress;
     ImGui::BeginDisabled(busy || !canPush);
     if (ImGui::Button("今の変更を退避"))
     {
-        const std::string branch = m_gitBranchCache;
+        const std::string branch = Sub<GitState>().gitBranchCache;
         RunGitAsync("退避", [root, branch]{ return gitops::StashPush(root, branch); }, false, /*treeChange=*/true);
     }
     ImGui::EndDisabled();
@@ -764,7 +765,7 @@ void Application::RenderGitStashSection(const std::string& root, bool busy)
         ImGui::BeginDisabled(busy);
         if (ImGui::SmallButton("戻す"))
         {
-            if (!br.empty() && br != m_gitBranchCache)
+            if (!br.empty() && br != Sub<GitState>().gitBranchCache)
             {
                 // 別のブランチで作った退避: 確認してから戻す
                 u.applySha = s.sha; u.applyLabel = label; u.applyBranch = br; u.askApply = true;
@@ -811,7 +812,7 @@ void Application::RenderGitStashSection(const std::string& root, bool busy)
     if (ui::BeginModal("別のブランチの退避を戻しますか###gitApplyStash",ImGuiWindowFlags_AlwaysAutoResize))
     {
         ImGui::PushTextWrapPos(ui::Px(460.0f));
-        ImGui::Text("この退避は、ブランチ「%s」で作りました。今のブランチは「%s」です。", u.applyBranch.c_str(), m_gitBranchCache.c_str());
+        ImGui::Text("この退避は、ブランチ「%s」で作りました。今のブランチは「%s」です。", u.applyBranch.c_str(), Sub<GitState>().gitBranchCache.c_str());
         ImGui::TextDisabled("変更が合わないと、競合することがあります。競合したときは退避は消さずに残ります。");
         ImGui::PopTextWrapPos();
         ImGui::BeginDisabled(busy);
@@ -832,8 +833,8 @@ void Application::RenderGitStashSection(const std::string& root, bool busy)
 
 void Application::RenderGitSceneMergeSection(const std::string& root, bool busy)
 {
-    if (!m_gitUi) m_gitUi = std::make_shared<GitUiState>();
-    GitUiState& u = *m_gitUi;
+    if (!Sub<GitState>().gitUi) Sub<GitState>().gitUi = std::make_shared<GitUiState>();
+    GitUiState& u = *Sub<GitState>().gitUi;
     EditorContext& ctx = *m_editorCtx;
 
     if (!ui::CollapsingHeader("シーンのマージ###gitscenemerge", 0)) return;

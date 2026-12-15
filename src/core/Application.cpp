@@ -4,6 +4,7 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/GitState.h"
 #include "core/sub/BuildState.h"
 #include "core/sub/ProjectState.h"
 #include "core/sub/GpuInstState.h"
@@ -2483,12 +2484,12 @@ void Application::Shutdown()
 
     // 非同期 git スレッドの回収（join 前に破棄すると std::terminate）。
     // ログイン待ちポーリングは abort で即抜けさせ、git/gh の子プロセスは終わるまで待つ。
-    m_gitAbort.store(true);
-    m_gitCancel.store(true);   // 実行中のネットワーク操作（プッシュ・プル等）も止める
+    Sub<GitState>().gitAbort.store(true);
+    Sub<GitState>().gitCancel.store(true);   // 実行中のネットワーク操作（プッシュ・プル等）も止める
     Sub<McpJobState>().gitCancel.store(true);
-    if (m_gitThread.joinable())
-        m_gitThread.join();
-    m_gitSvc.Stop();   // 変更一覧の自動追従ワーカー
+    if (Sub<GitState>().gitThread.joinable())
+        Sub<GitState>().gitThread.join();
+    Sub<GitState>().gitSvc.Stop();   // 変更一覧の自動追従ワーカー
     GitHubPanel::Shutdown();   // GitHub 窓の裏スレッド（gh）を止めて回収する
     GitTeamPanel::Shutdown();  // Git チーム窓の裏スレッド（ロック・保存点・予報）を止めて回収する
 
@@ -3860,7 +3861,7 @@ void Application::UpdateMcpAutoSave(f32 dt)
     if (m_headless && !m_headlessAllowSave) return;
     if (m_isGameMode || m_showLauncher || m_loading || m_sceneLoadJob) return;
     // 1-E: シーンがディスク上で変わった確認の返事を待っている間は、本保存で上書きしない（本人が選ぶまで止める）
-    if (m_sceneChangeModal) return;
+    if (Sub<GitState>().sceneChangeModal) return;
     // Playing 中は書かない。Stop でスナップショットへ巻き戻る＝Play 中の状態は
     // 「保存されるべき編集」ではない（オートセーブ側と同じ判断）。
     if (m_engineMode != EngineMode::Editor) return;

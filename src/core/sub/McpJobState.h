@@ -91,7 +91,7 @@ struct McpJobState
     McpGitJob      gitJob;
     nlohmann::json gitLast;        // 直近に終わったジョブ {opId, method, ok, finishedAt, result|error}
     std::uint64_t  gitSeq = 0;
-    std::atomic<bool> gitCancel{false};   // MCP の Git ジョブ専用の取り消し（git_op_cancel。GUI の m_gitCancel とは分ける）
+    std::atomic<bool> gitCancel{false};   // MCP の Git ジョブ専用の取り消し（git_op_cancel。GUI の Sub<GitState>().gitCancel とは分ける）
 
     // dx12_perceive の状態（null = 受け付けていない）。GPU 側（PerceptionPass）は Application::m_perceptionPass。
     std::unique_ptr<McpPerceiveJob> perceive;

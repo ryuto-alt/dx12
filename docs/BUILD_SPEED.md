@@ -182,3 +182,26 @@ Application TU 群は ApplicationInternal.h(約 200 include のハブ)経由で�
 - Release /W4 /WX の -Tests ビルド: 2a・2b とも成功、`#deps 0` は 0
 - ctest -All(サブ PC): 2a は 271 件中 3 件赤(SplashGameSelftest / UiTokenLintTests / LookdevCheckUnit。すべて既知)。2b は 4 件赤(上の 3 件 + LuaProfileTests。LuaProfileTests は単独で再実行すると 3 秒で通る＝負荷時の一過性)
 - golden_core(19 シーン): 基準 7a3b31ba(v3.4.0)でビルドした出力と 2b の出力で、PNG 38 枚の SHA-256 が完全一致(絵は変わっていない)。基準画像との比較は R3 と同じく解像度差で全件 SKIP
+
+### 12.4 段 3・4(VG / GpuInst / Project / Build / Git を State へ移した後。2026-12-15、サブ PC、-Jobs 4、CCACHE_DISABLE=1)
+
+`tools/bench/incremental_bench.ps1` に「コンパイルされた .obj の数」(ninja の `Building CXX object` 行)の列 `Compiles` と、`VgState` / `GpuInstState` / `ProjectState` / `BuildState` / `GitState` のケースを足した。
+Core を変えると約 140 本のリンクが必ず走る(ステップ数の大半はこれ)ので、R4 の効果はコンパイル数で見る。
+
+| 段 | ケース | 秒 | ステップ(N) | コンパイル(.obj) | メモ |
+|---|---|---|---|---|---|
+| 段 0 / 1 / 2 | Application.h に 1 行 | 636.3 / 361.6 / 415.5 | 217 / 218 / 217 | (記録なし) | 前節までの値。当時は .obj の数を数えていなかった |
+| **段 4b 後**(段 3・4a・4b をすべて移した後) | Application.h に 1 行 | 399.6 | 217 | **75** | Application.h を include する Application 系の TU 群と SubsystemSet.cpp、エディタ側の TU(内訳は未分解) |
+| **段 4b 後** | `core/sub/GitState.h` に 1 行 | 80.2 | 143 | **5** | GitState.h を include する TU(ApplicationProject / GitUi / Application / mcp の Git と SubsystemSet.cpp) |
+| **段 4b 後** | `core/sub/VgState.h` に 1 行 | 83.0 | 143 | **5** | ApplicationVg / Render / Pipeline / mcp の Editor と SubsystemSet.cpp |
+| **段 4b 後** | `core/sub/GpuInstState.h` に 1 行 | 88.7 | 145 | **7** | ApplicationInstanceGpu / Render / Project / Application / mcp の LaneC・Validate と SubsystemSet.cpp |
+
+- State のヘッダを 1 行変えたときの再コンパイルは 5〜7 本(残り約 138 ステップはリンク)。Application.h を 1 行変えたときの 75 本より 1 桁少ない。足し口を State に寄せる狙いどおりに効いている。
+- ステップ数は決定的。秒は他セッション(W3 のビルド)との同居でぶれる。Application.h の秒は段 1 の 361.6 とほぼ同じで、**Application.h を触ると全 Application TU が建て直る構造は R4 では変わらない**(R4 の成果は「触らずに済む足し口を作ること」)。
+- 段 3・4 で Application.h から外した include: `renderer/vg/VgGpuTypes.h` / `core/ApplicationGpuInstance.h` / `project/Project.h` / `project/GitStatusService.h`(GitIntegration.h・GitParse.h・`<thread>` などを連れていたもの)。Application.h を include するだけの TU(エディタのパネルなど)は、これらを直接 include する必要が出た所だけ足した(ビルドで赤くならなかった)。
+- Core.lib の LNK1235(COFF シンボル テーブルが壊れている)が、段 3 と段 4a の初回ビルドで 1 回ずつ出た(GameRuntime / DX12Engine のリンク)。`Core.lib` を消して同じコマンドを再実行すると通った(段 4b は 1 回で通った)。原因は未調査(他セッションのビルドと同時に Core.lib を書いた可能性)。
+
+### 12.5 段 3・4 のテスト
+
+- Release /W4 /WX の -Tests ビルド: 3 コミットとも成功、`#deps 0` は 0
+- ctest -All -StrictRed(サブ PC): 3 コミットとも 280 件中 278 件合格。赤は UiTokenLintTests / SplashGameSelftest の 2 件だけ(既知)。LookdevCheckUnit は今回通った(npm ci 済み)。

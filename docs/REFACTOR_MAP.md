@@ -116,13 +116,13 @@
 |---|---|---|
 | 1 | PlaylogEnd / LuaDebugShutdown | |
 | 2 | `m_mcpBridge.reset()` | worker を join。最優先 |
-| 3 | ShutdownHardware / m_networkSystem Disconnect+reset / JoinBuildJob / CancelSceneLoad / ShutdownLoadingOverlay / m_assetPrewarmer.reset / m_loadThread.join / git スレッド join・m_gitSvc.Stop・GitHubPanel/GitTeamPanel::Shutdown | スレッド回収。GPU 前 |
+| 3 | ShutdownHardware / m_networkSystem Disconnect+reset / JoinBuildJob / CancelSceneLoad / ShutdownLoadingOverlay / m_assetPrewarmer.reset / m_loadThread.join / git スレッド join・m_gitSvc.Stop・GitHubPanel/GitTeamPanel::Shutdown | スレッド回収。GPU 前。**段 4 以降**: JoinBuildJob は `Sub<BuildState>().buildJob`、git スレッド / gitSvc / gitAbort は `Sub<GitState>()` 経由(位置と順序は同じ。m_loadThread は Application のまま) |
 | 4 | `m_commandQueue->WaitIdle()` → ShutdownGitUi | GPU 完了待ち |
 | 5 | `DeferredRelease::Disable()` + `FlushAll()` | 以後の reset は即時解放 |
 | 6 | m_uiTests → m_imguiManager | |
 | 7 | m_editorLayer → m_materialEditorPanel / m_materialLibraryPanel → MaterialGraphPanel::ShutdownGpu → m_graphMaterials → m_materialAssetManager → m_terrainSrvCache.clear / m_terrainLayerSets → SetSplitAdviceHook(nullptr) → m_editorCtx → m_physicsDebugRenderer | |
 | 8 | m_editorIconRenderer → m_sceneTransition → m_uiSystem → m_uiAnimRuntime → m_spriteRenderer → m_postProcess → m_bloomPass → m_autoExposure → m_godRaysPass → m_lensFlarePass → m_dofPass → m_motionBlurPass → m_localExposurePass → m_distortRT → m_screenShaderRT → m_screenShaderPass → m_gpuParticles → m_ssaoPass → m_hiZPass(Shutdown) → m_occlusionCull(Shutdown) | |
-| 9 | PathTracerShutdown → ShutdownVirtualGeometry → ShutdownFoliage → ShutdownGpuInst → ShutdownReflectionProbes → ShutdownWater | ディスクリプタ / 専用ヒープをヒープより前に返す |
+| 9 | PathTracerShutdown → ShutdownVirtualGeometry → ShutdownFoliage → ShutdownGpuInst → ShutdownReflectionProbes → ShutdownWater | ディスクリプタ / 専用ヒープをヒープより前に返す。**段 3 以降**: ShutdownVirtualGeometry は `Sub<VgState>()`(vg / hiZ / prevWorld)、ShutdownGpuInst は `Sub<GpuInstState>()`(frame / pick / groups / cmdSig / culler)を同じ位置・同じ順で解放 |
 | 10 | m_perceptionPass → m_contactShadowPass → m_upscaler(Shutdown) → m_taaPass → m_gbufferRT → m_screenSpaceGi → m_rtScreenPass → m_rtReflection → m_rtScene(Shutdown) → m_ssaoWhiteTex / m_ssBlackTex → 深度プリパス / velocity の PSO 5 本 | |
 | 11 | m_skyboxRenderer → AtmosphereShutdown → m_iblBaker(ReleaseSrvBlocks / FreeRebakeDescriptors / Reset) → m_envCubeSrvIndex の Free → m_envCubeTex → ReleaseIblEnvResources → `JobSystem::ShutdownGlobal()` → m_cameraPreviewLdrRT / m_cameraPreviewRT / m_sceneRT / m_offscreenRtvHeap | |
 | 12 | m_clusteredLighting(Shutdown) → m_volumetricFogPass(Shutdown) → m_decalSystem(Shutdown) → m_sceneFlow → m_physicsSystem(Shutdown) | |
@@ -244,3 +244,29 @@ GPU リソース / ディスクリプタを持つ State を段 2 以降で移す
 - Application.h から外した include: `project/Project.h`(`struct ProjectInfo;` を前方宣言。`LoadProject` / `BeginProjectLoad` / `Initialize` は参照・ポインタで受けるだけ)。`SetWhatsNewForce()` の本体はインラインでなくなり ApplicationProject.cpp へ(戻り値・引数の型は同じ)。
 - 移さなかったもの(迷うもの): 非同期プロジェクトロードの `m_loadThread` / `m_loadThreadDone` / `m_loading` / `m_loadStatus` ほか(Loading の節。ワーカーは `copy` した ProjectInfo を使い、`m_loadInfo` は読み込み前に積むだけ)/ `m_showLauncher` / `m_thumb*`(ランチャーのサムネイル。Project の外観寄りだが GPU 読み戻しと絡む)/ `m_recentAssets` / `m_recentCommands`(エディタの検索履歴で、最近のプロジェクトではない。最近のプロジェクト一覧は `ProjectManager` が持つので Application に無い)。
 - 破棄: BuildJob のワーカーは `JoinBuildJob()`(Shutdown の表 #3。cancelRequested を立てて join)が元の位置で止める。`ProjectState` / `BuildState` は GPU もスレッドも持たない(BuildJob は shared_ptr の中)ので Shutdown の追加処理は無い。`m_sub` は `m_gameClock` の直後で壊れ、元の `m_buildJob`(宣言が後ろ)より先に壊れるが、Shutdown が必ず先に join して `buildJob` は壊れた時点で既に停止済み(実行中ジョブが無いまま残るだけ)。
+
+## R4 段 4b: Git(GitState)
+
+`src/core/sub/GitState.h`(`SUBSYSTEM(Git, GitState, ...)`)。使う TU は `#include "core/sub/GitState.h"` を書いて `Sub<GitState>()` を呼ぶ。名前は旧メンバから `m_` だけを外した(`m_gitOpRunning` → `Sub<GitState>().gitOpRunning`、`m_ghUser` → `.ghUser`、`m_sceneDisk` → `.sceneDisk`)。
+置換は計 456 件・4 ファイル(ApplicationProject 395 / ApplicationGitUi 36 / mcp/ApplicationMcpGit 19 / Application 6)。Application の TU だけに絞った(`nav/` の `m_ghost*` など別クラスの同名接頭辞は触っていない)。
+
+| 旧(Application のメンバ) | 新 | 件数 |
+|---|---|---|
+| `m_gitOpRunning` / `m_gitOpTreeChangeRunning` / `m_gitOpTreeChange` / `m_gitOpLabel` / `m_gitOpStatus` / `m_gitOpDone` / `m_gitOpIsLogin` / `m_gitOpCancellable` | `.gitOpRunning` ほか同名 | 26 / 4 / 0 / 11 / 8 / 3 / 3 / 4 |
+| `m_gitThread` / `m_gitAbort` / `m_gitCancel`(atomic)/ `m_gitCkptTimedOut` / `m_gitProgMutex` / `m_gitProgress` / `m_gitPending*`(Ok / Output / Large / Warned / Exit) | `.gitThread` / `.gitAbort` / `.gitCancel` ほか同名 | 7 / 6 / 7 / 2 / 4 / 4 / 6・5・3・3・2 |
+| `m_gitSvc`(GitStatusService)/ `m_gitSvcRoot` / `m_gitHasSnap` / `m_gitWinSeen` / `m_gitMergeCountSlot` | `.gitSvc` ほか同名 | 18 / 3 / 3 / 6 / 5 |
+| `m_gitUi`(shared_ptr<GitUiState>。`Application::GitUiState` は名前空間直下へ) | `.gitUi` | 24 |
+| `m_gitBranch*` / `m_gitNewBranchBuf` / `m_gitRenameBranchBuf` / `m_gitMerge*` / `m_gitBranches` / `m_gitBranchRefs` ほか Git 窓の入力・キャッシュ(約 40 個) | 同名(`m_` を外す) | 残り |
+| `m_ghUser` / `m_ghUserChecked` / `m_ghAvailable` / `m_ghShotRequested` / `m_ghTreeGen` | `.ghUser` ほか同名 | 5 / 3 / 5 / 3 / 3 |
+| `m_sceneDisk` / `m_sceneDiskValid` / `m_sceneDiskPath` / `m_sceneStatTimer` / `m_sceneGone*` / `m_sceneCheckPending` / `m_sceneChangeModal`(1-E のシーン外部変更の検知) | `.sceneDisk` ほか同名 | 7 / 4 / 4 / 3 / 6・5 / 6 / 11 |
+
+全メンバの件数はコミットメッセージ。対応は機械的で、旧名の `m_` を外して `Sub<GitState>().` を付けるだけ。
+
+- 型の置き場所: `GitOpStatus`(旧 `Application::GitOpStatus`)/ `SceneDiskFile`(旧 `Application::SceneDiskFile`)/ `GitUiState`(旧 `Application::GitUiState`。定義は ApplicationGitUi.cpp のまま、宣言は GitState.h)は名前空間直下へ。
+- Application.h から外した include: `project/GitStatusService.h`(`GitResult` / `GitRunOptions` / `GitSnapshot` / `SceneDiskFile` を前方宣言。`RunGitAsync` / `GitNetOptions` / `AdoptGitSnapshot` / `GitUiAdopt` / `SnapshotSceneDisk` / `SceneChangedOnDisk` は参照・ポインタ・戻り値で宣言するだけ)。
+  `GitTreeOpBusy()` の本体はインラインでなくなり ApplicationProject.cpp へ(戻り値・引数は同じ。エディタ側の呼び出しは変わらない)。
+- 移さなかったもの(迷うもの): `m_loadThread` ほか非同期プロジェクトロード(Loading の節)/ `McpJobState::gitCancel`(MCP の Git ジョブ専用。GUI の `gitCancel` とは別。2b で移した)/ `ensureGit` 系のローカル変数 / `RenderGitChangeTree` などのメンバ関数(状態ではない)。
+- スレッドと破棄順(確認した):
+  - 止める順は Shutdown の表 #3 のまま。`gitAbort.store(true)` → `gitThread.join()` → `gitSvc.Stop()`(変更一覧の自動追従ワーカー)→ …→ #4 の WaitIdle のあと `ShutdownGitUi()`(`gitUi->auxThread` を join)。いずれも `Sub<GitState>()` 経由に読み替えただけで位置は動かしていない。
+  - `m_sub`(= GitState)が壊れるのは `~Application` のメンバ破棄の段(`m_gameClock` の直後の宣言位置)で、Shutdown(ctor 後に `m_isRunning` が立っていれば dtor が呼ぶ)の**後**。ワーカー(gitThread / gitSvc / gitUi の補助 / gitMergeCountSlot に書く使い捨てスレッド)は Shutdown までにすべて join 済みか、`gitMergeCountSlot` のように `shared_ptr` を値でキャプチャして Application を参照しない。よって「スレッドが生きたまま State が壊れる」ことは起きない。
+  - GitState の中の破棄順は旧 Application の宣言順どおり(宣言順の逆に壊れ、`gitThread` は書き込み先の `gitPending*` ・ `gitOpDone` より後ろに宣言してあるので先に壊れる)。`gitThread` が joinable のまま壊れると `std::terminate` になるのは旧と同じ(Shutdown が必ず join する)。

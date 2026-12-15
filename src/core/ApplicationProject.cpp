@@ -6,6 +6,7 @@
 #include "editor/UiWidgets.h"
 #include "editor/PropertyGrid.h"   // フェーズ 1b: ビルド設定窓を pg:: 2 カラムへ
 #include "core/ApplicationInternal.h"
+#include "core/sub/GitState.h"
 #include "core/sub/BuildState.h"
 #include "core/sub/ProjectState.h"
 #include "core/sub/GpuInstState.h"
@@ -429,7 +430,7 @@ bool Application::SaveSceneForGit()
 
 bool Application::RunGitAsync(const std::string& label, std::function<GitResult()> task, bool isLogin, bool treeChange)
 {
-    if (m_gitOpRunning) return false;                   // 同時実行は1本だけ（ボタンも無効化済み）
+    if (Sub<GitState>().gitOpRunning) return false;                   // 同時実行は1本だけ（ボタンも無効化済み）
     // GitHub 窓の書き込み（PR・リリースなど）が走っている間は、ブランチ切り替え・push・pull・コミットなどを走らせない
     if (GitHubPanel::WriteBusy())
     {
@@ -441,42 +442,42 @@ bool Application::RunGitAsync(const std::string& label, std::function<GitResult(
     //   こうしておけば「自分の編集」と「取り込んだ変更」がぶつからず、取り込んだ後は黙って読み直せる。
     if (treeChange && !SaveSceneForGit()) return false;
 
-    if (m_gitThread.joinable()) m_gitThread.join();     // 前回スレッドを回収してから再利用
+    if (Sub<GitState>().gitThread.joinable()) Sub<GitState>().gitThread.join();     // 前回スレッドを回収してから再利用
 
-    m_gitOpRunning = true;
-    m_gitOpIsLogin = isLogin;
-    m_gitOpLabel   = label;
-    m_gitOpStatus  = GitOpStatus::Running;
-    m_gitSpin      = 0.0f;
-    m_gitOpTreeChangeRunning = treeChange;
-    m_gitCancel.store(false);
-    { std::lock_guard<std::mutex> lk(m_gitProgMutex); m_gitProgress.clear(); }
-    m_gitLargeBlocked.clear();
-    m_gitLargeWarned.clear();
-    m_gitLastPushError = gitparse::PushErrorKind::None;
-    m_gitSvc.SetBusy(true);
-    m_gitOpDone.store(false);
+    Sub<GitState>().gitOpRunning = true;
+    Sub<GitState>().gitOpIsLogin = isLogin;
+    Sub<GitState>().gitOpLabel   = label;
+    Sub<GitState>().gitOpStatus  = GitOpStatus::Running;
+    Sub<GitState>().gitSpin      = 0.0f;
+    Sub<GitState>().gitOpTreeChangeRunning = treeChange;
+    Sub<GitState>().gitCancel.store(false);
+    { std::lock_guard<std::mutex> lk(Sub<GitState>().gitProgMutex); Sub<GitState>().gitProgress.clear(); }
+    Sub<GitState>().gitLargeBlocked.clear();
+    Sub<GitState>().gitLargeWarned.clear();
+    Sub<GitState>().gitLastPushError = gitparse::PushErrorKind::None;
+    Sub<GitState>().gitSvc.SetBusy(true);
+    Sub<GitState>().gitOpDone.store(false);
 
     // task はワーカー上で git/gh の子プロセスのみ叩く（ImGui/シーン/GPU には触れない）。
     // 結果を m_gitPending* に書いてから done を立てる＝メインは done 観測後にだけ読む。
     // 段階 4-B: 作業ツリーを書き換える操作（プル・チェックアウト・マージ・破棄・リセット・stash・PR のチェックアウトなど）の
     // 直前に、今の状態を保存点にする（ユーザーのブランチ・インデックス・作業ツリーには触れない。変更が無ければ何もしない）。
     const std::string ckptRoot = treeChange ? Sub<ProjectState>().projectInfo.rootDir : std::string();
-    m_gitThread = std::thread([this, task = std::move(task), ckptRoot, label]() {
+    Sub<GitState>().gitThread = std::thread([this, task = std::move(task), ckptRoot, label]() {
         CrashHandler::PrepareThread();
         if (!ckptRoot.empty())
         {
             // 時間の上限は 20 秒。キャンセルも効く。作れなかったら保存点なしで操作を続け、終わったときにトーストで知らせる。
-            const auto r = gitcheckpoint::CreateBeforeOperation(ckptRoot, label, &m_gitCancel, 20000);
-            if (r == gitcheckpoint::BeforeOpResult::TimedOut) m_gitCkptTimedOut.store(true);
+            const auto r = gitcheckpoint::CreateBeforeOperation(ckptRoot, label, &Sub<GitState>().gitCancel, 20000);
+            if (r == gitcheckpoint::BeforeOpResult::TimedOut) Sub<GitState>().gitCkptTimedOut.store(true);
         }
         GitResult r = task();
-        m_gitPendingOutput = std::move(r.output);
-        m_gitPendingOk     = r.ok();
-        m_gitPendingExit   = r.exitCode;
-        m_gitPendingLarge  = std::move(r.largeBlocked);
-        m_gitPendingWarned = std::move(r.largeWarned);
-        m_gitOpDone.store(true);                         // RELEASE: 結果を最後に公開
+        Sub<GitState>().gitPendingOutput = std::move(r.output);
+        Sub<GitState>().gitPendingOk     = r.ok();
+        Sub<GitState>().gitPendingExit   = r.exitCode;
+        Sub<GitState>().gitPendingLarge  = std::move(r.largeBlocked);
+        Sub<GitState>().gitPendingWarned = std::move(r.largeWarned);
+        Sub<GitState>().gitOpDone.store(true);                         // RELEASE: 結果を最後に公開
     });
     return true;
 }
@@ -484,8 +485,8 @@ bool Application::RunGitAsync(const std::string& label, std::function<GitResult(
 // ネットワーク操作（プッシュ・プル・フェッチ・クローン）の設定。時間制限なし・キャンセル可・進捗行をバナーへ流す。
 GitRunOptions Application::GitNetOptions()
 {
-    m_gitOpCancellable = true;
-    return GitIntegration::NetworkOptions(&m_gitCancel, [this](std::string_view chunk)
+    Sub<GitState>().gitOpCancellable = true;
+    return GitIntegration::NetworkOptions(&Sub<GitState>().gitCancel, [this](std::string_view chunk)
     {
         // git の進捗は "\r" で同じ行を上書きしてくる。最後の空でない行だけ残す。
         std::string last;
@@ -498,8 +499,8 @@ GitRunOptions Application::GitNetOptions()
             pos = e + 1;
         }
         if (last.empty()) return;
-        std::lock_guard<std::mutex> lk(m_gitProgMutex);
-        m_gitProgress = std::move(last);
+        std::lock_guard<std::mutex> lk(Sub<GitState>().gitProgMutex);
+        Sub<GitState>().gitProgress = std::move(last);
     });
 }
 
@@ -533,7 +534,12 @@ constexpr std::uint64_t kSceneHashLimitBytes = 64ull * 1024 * 1024;   // これ�
 constexpr int kMergeCountPending = (std::numeric_limits<int>::min)();  // マージの取り込み件数を数えている最中の印
 } // namespace
 
-std::vector<Application::SceneDiskFile> Application::SnapshotSceneDisk(const std::string& scenePath,
+bool Application::GitTreeOpBusy() const
+{
+    return Sub<GitState>().gitOpRunning && Sub<GitState>().gitOpTreeChangeRunning;
+}
+
+std::vector<SceneDiskFile> Application::SnapshotSceneDisk(const std::string& scenePath,
                                                                        const std::vector<SceneDiskFile>* reuse,
                                                                        bool computeHash) const
 {
@@ -583,12 +589,12 @@ std::vector<Application::SceneDiskFile> Application::SnapshotSceneDisk(const std
 
 void Application::RecordSceneDiskBaseline()
 {
-    if (!m_editorCtx || m_editorCtx->currentScenePath.empty()) { m_sceneDiskValid = false; return; }
-    m_sceneDiskPath  = m_editorCtx->currentScenePath;
-    m_sceneDisk      = SnapshotSceneDisk(m_sceneDiskPath, nullptr);
-    m_sceneDiskValid = true;
-    m_sceneGonePending = false;
-    m_sceneGoneRecheck = -1.0f;
+    if (!m_editorCtx || m_editorCtx->currentScenePath.empty()) { Sub<GitState>().sceneDiskValid = false; return; }
+    Sub<GitState>().sceneDiskPath  = m_editorCtx->currentScenePath;
+    Sub<GitState>().sceneDisk      = SnapshotSceneDisk(Sub<GitState>().sceneDiskPath, nullptr);
+    Sub<GitState>().sceneDiskValid = true;
+    Sub<GitState>().sceneGonePending = false;
+    Sub<GitState>().sceneGoneRecheck = -1.0f;
 }
 
 void Application::ReloadSceneFromDisk(bool backupOwn)
@@ -613,7 +619,7 @@ void Application::ReloadSceneFromDisk(bool backupOwn)
         if (!SceneSerializer::Save(*m_scene, backup, PathResolver::AssetsDir()))
         {
             m_editorCtx->Notify(ui::ToastKind::Error, "自分の版を退避できなかったため、読み直しを中止しました");
-            m_sceneChangeModal = false;
+            Sub<GitState>().sceneChangeModal = false;
             return;
         }
         note = "シーンを読み直しました。自分の版は " + backup + " に退避しました";
@@ -621,13 +627,13 @@ void Application::ReloadSceneFromDisk(bool backupOwn)
     }
     m_editorCtx->pendingLoadPath        = path;
     m_editorCtx->pendingLoadSkipConfirm = true;
-    m_sceneChangeModal = false;
+    Sub<GitState>().sceneChangeModal = false;
     m_editorCtx->Notify(ui::ToastKind::Info, note);
 }
 
 void Application::RenderSceneDiskChangeModal()
 {
-    if (!m_sceneChangeModal) return;
+    if (!Sub<GitState>().sceneChangeModal) return;
     const char* kName = "シーンがディスク上で変わりました###sceneDiskChanged";
     if (!ImGui::IsPopupOpen("###sceneDiskChanged")) ImGui::OpenPopup(kName);
     const ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -654,7 +660,7 @@ void Application::RenderSceneDiskChangeModal()
         {
             // 以後は今のディスクの版を「知っている版」にする（次に保存すると、自分の版でディスクを上書きする）
             RecordSceneDiskBaseline();
-            m_sceneChangeModal = false;
+            Sub<GitState>().sceneChangeModal = false;
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
@@ -665,7 +671,7 @@ bool Application::SceneChangedOnDisk(std::vector<SceneDiskFile>* outNow)
 {
     if (!m_editorCtx || m_editorCtx->currentScenePath.empty()) return false;
     const std::string cur = m_editorCtx->currentScenePath;
-    if (!m_sceneDiskValid || m_sceneDiskPath != cur) return false;   // 比べる相手が無い
+    if (!Sub<GitState>().sceneDiskValid || Sub<GitState>().sceneDiskPath != cur) return false;   // 比べる相手が無い
 
     // 1) stat（サイズ・更新時刻）だけで比べる。ファイルは読まない。
     const auto sameStat = [](const std::vector<SceneDiskFile>& a, const std::vector<SceneDiskFile>& b)
@@ -678,10 +684,10 @@ bool Application::SceneChangedOnDisk(std::vector<SceneDiskFile>* outNow)
         }
         return true;
     };
-    if (sameStat(m_sceneDisk, SnapshotSceneDisk(cur, nullptr, /*computeHash=*/false))) return false;
+    if (sameStat(Sub<GitState>().sceneDisk, SnapshotSceneDisk(cur, nullptr, /*computeHash=*/false))) return false;
 
     // 2) stat が違うときだけ中身のハッシュで確かめる。ハッシュがある側同士ならハッシュで、無ければサイズ+更新時刻で比べる。
-    std::vector<SceneDiskFile> now = SnapshotSceneDisk(cur, &m_sceneDisk);
+    std::vector<SceneDiskFile> now = SnapshotSceneDisk(cur, &Sub<GitState>().sceneDisk);
     const auto sameContent = [](const std::vector<SceneDiskFile>& a, const std::vector<SceneDiskFile>& b)
     {
         if (a.size() != b.size()) return false;
@@ -695,9 +701,9 @@ bool Application::SceneChangedOnDisk(std::vector<SceneDiskFile>* outNow)
         }
         return true;
     };
-    if (sameContent(m_sceneDisk, now))
+    if (sameContent(Sub<GitState>().sceneDisk, now))
     {
-        m_sceneDisk = std::move(now);   // 中身は同じで更新時刻だけ違う（touch など）。基準を直して、次から stat だけで済ませる
+        Sub<GitState>().sceneDisk = std::move(now);   // 中身は同じで更新時刻だけ違う（touch など）。基準を直して、次から stat だけで済ませる
         return false;
     }
     if (outNow) *outNow = std::move(now);
@@ -712,7 +718,7 @@ bool Application::McpSceneSaveBlocked(std::string& message, std::string& errorNa
         errorName = "E_GIT_BUSY";
         return true;
     }
-    if (m_sceneChangeModal)
+    if (Sub<GitState>().sceneChangeModal)
     {
         message = "シーンがディスク上で変わった確認が出ています。人の選択が終わるまで保存・Git 操作はできません";
         errorName = "E_SCENE_CONFLICT";
@@ -736,7 +742,7 @@ bool Application::ConfirmSceneNotChangedOnDisk()
     if (!SceneChangedOnDisk(&now)) return false;
     // ファイルが消えているだけなら、保存すればファイルが戻る。止めない。
     if (!now.empty() && !now[0].exists) return false;
-    m_sceneChangeModal = true;
+    Sub<GitState>().sceneChangeModal = true;
     m_editorCtx->Notify(ui::ToastKind::Warn, "シーンのファイルがエディタの外で変わっています。確認してから保存してください");
     return true;
 }
@@ -745,40 +751,40 @@ void Application::UpdateGitSceneSync(f32 dt)
 {
     if (!m_editorCtx || !m_scene || m_isGameMode || m_showLauncher || m_loading || m_sceneLoadJob) return;
     if (m_engineMode != EngineMode::Editor || Sub<ProjectState>().projectInfo.rootDir.empty()) return;
-    if (m_sceneChangeModal) return;
+    if (Sub<GitState>().sceneChangeModal) return;
     if (!m_editorCtx->pendingLoadPath.empty() || m_editorCtx->pendingNewScene) return;
     // Git の操作が走っている間は何も確かめない（途中経過のファイルを見て誤判定しない）。
-    // 終わったら（UpdateGitOp が m_sceneCheckPending を立てる）1 回だけ確かめる。
-    if (m_gitOpRunning) return;
+    // 終わったら（UpdateGitOp が Sub<GitState>().sceneCheckPending を立てる）1 回だけ確かめる。
+    if (Sub<GitState>().gitOpRunning) return;
 
     // Git 窓が開いていなくても動く。シーン本体と .parts を stat（サイズ・更新時刻）で見るだけの軽い確認を約 1 秒ごとに回す。
     // 中身のハッシュは、stat が変わったときだけ計算する（SceneChangedOnDisk）。
     bool check = false;
-    if (m_sceneCheckPending)
+    if (Sub<GitState>().sceneCheckPending)
     {
         check = true;                                           // 取り込む操作が終わった直後は、すぐ確かめる
     }
-    else if (m_sceneGoneRecheck >= 0.0f)
+    else if (Sub<GitState>().sceneGoneRecheck >= 0.0f)
     {
-        m_sceneGoneRecheck -= dt;                               // 「ファイルが無い」を見た後の再確認待ち
-        if (m_sceneGoneRecheck < 0.0f) check = true;
+        Sub<GitState>().sceneGoneRecheck -= dt;                               // 「ファイルが無い」を見た後の再確認待ち
+        if (Sub<GitState>().sceneGoneRecheck < 0.0f) check = true;
     }
     else
     {
-        m_sceneStatTimer -= dt;
-        if (m_sceneStatTimer <= 0.0f) { m_sceneStatTimer = 1.0f; check = true; }
+        Sub<GitState>().sceneStatTimer -= dt;
+        if (Sub<GitState>().sceneStatTimer <= 0.0f) { Sub<GitState>().sceneStatTimer = 1.0f; check = true; }
     }
     if (!check) return;
-    m_sceneCheckPending = false;
+    Sub<GitState>().sceneCheckPending = false;
 
     const std::string cur = m_editorCtx->currentScenePath;
     if (cur.empty()) return;
-    if (!m_sceneDiskValid || m_sceneDiskPath != cur) { RecordSceneDiskBaseline(); return; }   // 比べる相手が無い（別のシーンへ移った等）
+    if (!Sub<GitState>().sceneDiskValid || Sub<GitState>().sceneDiskPath != cur) { RecordSceneDiskBaseline(); return; }   // 比べる相手が無い（別のシーンへ移った等）
 
     std::vector<SceneDiskFile> now;
     if (!SceneChangedOnDisk(&now))
     {
-        m_sceneGonePending = false;   // 変わっていない（消えていたファイルが戻った場合を含む）
+        Sub<GitState>().sceneGonePending = false;   // 変わっていない（消えていたファイルが戻った場合を含む）
         return;
     }
 
@@ -787,14 +793,14 @@ void Application::UpdateGitSceneSync(f32 dt)
     if (gone)
     {
         // checkout の途中などで一瞬だけ消えて見えることがある。すぐ既定シーンへ切り替えず、500ms 後にもう一度確かめる。
-        if (!m_sceneGonePending)
+        if (!Sub<GitState>().sceneGonePending)
         {
-            m_sceneGonePending = true;
-            m_sceneGoneRecheck = 0.5f;
+            Sub<GitState>().sceneGonePending = true;
+            Sub<GitState>().sceneGoneRecheck = 0.5f;
             return;
         }
-        m_sceneGonePending = false;
-        m_sceneDisk = now;
+        Sub<GitState>().sceneGonePending = false;
+        Sub<GitState>().sceneDisk = now;
         if (dirty) return;   // 未保存の編集があるなら黙って消さない（保存し直せばファイルが戻る）
         // シーンのファイルが無くなった（別のブランチに無いなど）→ プロジェクトの既定シーン。無ければ新しいシーン。
         namespace fs = std::filesystem;
@@ -818,15 +824,15 @@ void Application::UpdateGitSceneSync(f32 dt)
         return;
     }
 
-    m_sceneGonePending = false;
+    Sub<GitState>().sceneGonePending = false;
     if (dirty)
     {
         // AI が繋がっているセッションではモーダルを出さない（AI は押せずに固まる）。自分の版を退避して読み直す（OnSceneLoadFailed と同じ流儀）。
         if (m_editorCtx->aiSessionEver) { ReloadSceneFromDisk(/*backupOwn=*/true); return; }
-        m_sceneChangeModal = true;   // 自分の編集と取り込んだ変更がぶつかる → 本人に選んでもらう
+        Sub<GitState>().sceneChangeModal = true;   // 自分の編集と取り込んだ変更がぶつかる → 本人に選んでもらう
         return;
     }
-    m_sceneDisk = now;
+    Sub<GitState>().sceneDisk = now;
     m_editorCtx->pendingLoadPath        = cur;
     m_editorCtx->pendingLoadSkipConfirm = true;
     m_editorCtx->Notify(ui::ToastKind::Info, "取り込んだ変更でシーンを読み直しました");
@@ -835,60 +841,60 @@ void Application::UpdateGitSceneSync(f32 dt)
 // ワーカーが作った Git の状態を、UI が読むメンバへ写す（メインスレッド。git は起動しない）
 void Application::AdoptGitSnapshot(const GitSnapshot& s)
 {
-    m_gitHasSnap      = true;
-    m_gitChecked      = s.envChecked;
-    m_gitAvailable    = s.gitAvailable;
-    m_ghAvailable     = s.ghAvailable;
-    m_gitLfsInstalled = s.lfsInstalled;
-    m_gitRepoCache    = s.isRepo;
-    m_gitStatusError  = s.statusError;
+    Sub<GitState>().gitHasSnap      = true;
+    Sub<GitState>().gitChecked      = s.envChecked;
+    Sub<GitState>().gitAvailable    = s.gitAvailable;
+    Sub<GitState>().ghAvailable     = s.ghAvailable;
+    Sub<GitState>().gitLfsInstalled = s.lfsInstalled;
+    Sub<GitState>().gitRepoCache    = s.isRepo;
+    Sub<GitState>().gitStatusError  = s.statusError;
     if (!s.isRepo)
     {
-        m_gitBranchCache.clear(); m_gitRemoteCache.clear(); m_gitBranches.clear(); m_gitBranchRefs.clear(); m_gitChanges.clear();
-        m_gitConflicts.clear(); m_gitMergeInProgress = false; m_gitAhead = m_gitBehind = -1;
-        m_gitRepoState = GitRepoState::None; m_gitLfs = LfsInfo{}; m_gitDetached = false; m_gitUpstream.clear();
+        Sub<GitState>().gitBranchCache.clear(); Sub<GitState>().gitRemoteCache.clear(); Sub<GitState>().gitBranches.clear(); Sub<GitState>().gitBranchRefs.clear(); Sub<GitState>().gitChanges.clear();
+        Sub<GitState>().gitConflicts.clear(); Sub<GitState>().gitMergeInProgress = false; Sub<GitState>().gitAhead = Sub<GitState>().gitBehind = -1;
+        Sub<GitState>().gitRepoState = GitRepoState::None; Sub<GitState>().gitLfs = LfsInfo{}; Sub<GitState>().gitDetached = false; Sub<GitState>().gitUpstream.clear();
         return;
     }
-    m_gitChanges         = s.changes;
-    m_gitConflicts       = s.conflicts;
-    m_gitBranchCache     = s.branch;
-    m_gitDetached        = s.detached;
-    m_gitUpstream        = s.upstream;
-    m_gitAhead           = s.ahead;
-    m_gitBehind          = s.behind;
-    m_gitRepoState       = s.repoState;
-    m_gitMergeInProgress = s.repoState == GitRepoState::Merging;
-    m_gitRemoteCache     = s.remoteUrl;
-    m_gitBranches        = s.branches;
-    m_gitBranchRefs      = s.branchRefs;
-    m_gitLfs             = s.lfs;
+    Sub<GitState>().gitChanges         = s.changes;
+    Sub<GitState>().gitConflicts       = s.conflicts;
+    Sub<GitState>().gitBranchCache     = s.branch;
+    Sub<GitState>().gitDetached        = s.detached;
+    Sub<GitState>().gitUpstream        = s.upstream;
+    Sub<GitState>().gitAhead           = s.ahead;
+    Sub<GitState>().gitBehind          = s.behind;
+    Sub<GitState>().gitRepoState       = s.repoState;
+    Sub<GitState>().gitMergeInProgress = s.repoState == GitRepoState::Merging;
+    Sub<GitState>().gitRemoteCache     = s.remoteUrl;
+    Sub<GitState>().gitBranches        = s.branches;
+    Sub<GitState>().gitBranchRefs      = s.branchRefs;
+    Sub<GitState>().gitLfs             = s.lfs;
 }
 
 void Application::UpdateGitOp()
 {
-    // Git 窓が見えているフレームだけワーカーを動かす（RenderVersionControlWindow が m_gitWinSeen を立てる）
-    if (!m_gitAutoFetchLoaded)
+    // Git 窓が見えているフレームだけワーカーを動かす（RenderVersionControlWindow が Sub<GitState>().gitWinSeen を立てる）
+    if (!Sub<GitState>().gitAutoFetchLoaded)
     {
-        m_gitAutoFetchLoaded = true;
-        m_gitAutoFetch = PersistGet("git_auto_fetch", 1.0) != 0.0;
-        m_gitSvc.SetAutoFetch(m_gitAutoFetch, 300);
+        Sub<GitState>().gitAutoFetchLoaded = true;
+        Sub<GitState>().gitAutoFetch = PersistGet("git_auto_fetch", 1.0) != 0.0;
+        Sub<GitState>().gitSvc.SetAutoFetch(Sub<GitState>().gitAutoFetch, 300);
     }
-    if (m_gitSvcRoot != Sub<ProjectState>().projectInfo.rootDir)
+    if (Sub<GitState>().gitSvcRoot != Sub<ProjectState>().projectInfo.rootDir)
     {
-        m_gitSvcRoot = Sub<ProjectState>().projectInfo.rootDir;
-        m_gitSvc.SetRoot(m_gitSvcRoot);
-        m_gitHasSnap = false;                  // 前のプロジェクトの状態は見せない（次のスナップショットが来るまで「確認中」）
-        m_gitRepoCache = false;
-        m_gitOutput.clear();
-        m_gitOpStatus = m_gitOpRunning ? m_gitOpStatus : GitOpStatus::None;
+        Sub<GitState>().gitSvcRoot = Sub<ProjectState>().projectInfo.rootDir;
+        Sub<GitState>().gitSvc.SetRoot(Sub<GitState>().gitSvcRoot);
+        Sub<GitState>().gitHasSnap = false;                  // 前のプロジェクトの状態は見せない（次のスナップショットが来るまで「確認中」）
+        Sub<GitState>().gitRepoCache = false;
+        Sub<GitState>().gitOutput.clear();
+        Sub<GitState>().gitOpStatus = Sub<GitState>().gitOpRunning ? Sub<GitState>().gitOpStatus : GitOpStatus::None;
     }
     // 段階 2: ステータスバーとアセットの印が常に最新であるよう、プロジェクトを開いている間は常に動かす
     //（ReadDirectoryChangesW + 300ms まとめ待ち。窓が閉じていても git を毎フレーム起動はしない）
-    m_gitSvc.SetActive(!Sub<ProjectState>().projectInfo.rootDir.empty());
+    Sub<GitState>().gitSvc.SetActive(!Sub<ProjectState>().projectInfo.rootDir.empty());
     // 自動フェッチ（ネットワークに出る）は、Git 変更 / GitHub / Git チームのどれかの窓が見えている間だけ。
     // バッテリー駆動・最小化・Play 中は止める。LFS ロックの取得（GitTeamPanel::NoteVisible）も同じ 3 窓で動かす。
     {
-        const bool anyGitWin = m_gitWinSeen
+        const bool anyGitWin = Sub<GitState>().gitWinSeen
             || (m_editorCtx && (m_editorCtx->showGitHub || m_editorCtx->showGitTeam));
         bool allowed = anyGitWin && m_engineMode == EngineMode::Editor;
         if (allowed && m_window && IsIconic(m_window->GetHwnd())) allowed = false;
@@ -897,12 +903,12 @@ void Application::UpdateGitOp()
             SYSTEM_POWER_STATUS sps{};
             if (GetSystemPowerStatus(&sps) && sps.ACLineStatus == 0) allowed = false;
         }
-        m_gitSvc.SetFetchAllowed(allowed);
+        Sub<GitState>().gitSvc.SetFetchAllowed(allowed);
     }
-    m_gitWinSeen = false;
+    Sub<GitState>().gitWinSeen = false;
 
     GitSnapshot snap;
-    if (m_gitSvc.TakeSnapshot(snap)) { AdoptGitSnapshot(snap); GitUiAdopt(snap); }
+    if (Sub<GitState>().gitSvc.TakeSnapshot(snap)) { AdoptGitSnapshot(snap); GitUiAdopt(snap); }
     UpdateGitUi();
 
     // ステータスバーの追加表示: 今のブランチの PR の CI（段階 3）と競合の予報（段階 4）。窓が調べ済みの分だけ（ここで git / gh は起動しない）
@@ -914,7 +920,7 @@ void Application::UpdateGitOp()
         if (!bar.text.empty())
         {
             std::string t; int lv = 0;
-            if (GitHubPanel::CiForBranch(m_gitBranchCache, t, lv))
+            if (GitHubPanel::CiForBranch(Sub<GitState>().gitBranchCache, t, lv))
             {
                 bar.extra = t; bar.extraLevel = lv;
             }
@@ -928,54 +934,54 @@ void Application::UpdateGitOp()
     }
 
     int fetched = 0;
-    if (m_gitSvc.TakeFetchNotice(fetched) && m_editorCtx)
+    if (Sub<GitState>().gitSvc.TakeFetchNotice(fetched) && m_editorCtx)
         m_editorCtx->Notify(ui::ToastKind::Info, "リモートに新しいコミットが " + std::to_string(fetched) + " 件あります（プルで取り込めます）");
 
-    if (m_gitOpRunning)
+    if (Sub<GitState>().gitOpRunning)
     {
-        m_gitSpin += m_gameClock.GetDeltaTime();
-        if (m_gitOpDone.load())                              // ACQUIRE: ワーカーが終わった
+        Sub<GitState>().gitSpin += m_gameClock.GetDeltaTime();
+        if (Sub<GitState>().gitOpDone.load())                              // ACQUIRE: ワーカーが終わった
         {
-            if (m_gitThread.joinable()) m_gitThread.join();
-            m_gitSvc.SetBusy(false);
-            m_gitOpCancellable = false;
+            if (Sub<GitState>().gitThread.joinable()) Sub<GitState>().gitThread.join();
+            Sub<GitState>().gitSvc.SetBusy(false);
+            Sub<GitState>().gitOpCancellable = false;
 
-            if (m_gitOpIsLogin)
+            if (Sub<GitState>().gitOpIsLogin)
             {
                 // ログイン/ユーザー確認: バナーは出さず GitHub 行(●/○)で表す。出力ログも汚さない。
-                m_ghUser        = m_gitPendingOutput;        // 空=未ログイン
-                m_ghUserChecked = true;
-                m_gitOpIsLogin  = false;
-                m_gitOpStatus   = GitOpStatus::None;
+                Sub<GitState>().ghUser        = Sub<GitState>().gitPendingOutput;        // 空=未ログイン
+                Sub<GitState>().ghUserChecked = true;
+                Sub<GitState>().gitOpIsLogin  = false;
+                Sub<GitState>().gitOpStatus   = GitOpStatus::None;
                 GitIntegration::InvalidateGitHubUserCache();
             }
             else
             {
-                m_gitOpStatus = m_gitPendingOk ? GitOpStatus::Success : GitOpStatus::Failure;
-                m_gitOutput   = m_gitPendingOutput.empty()
-                              ? (m_gitPendingOk ? "完了" : "失敗（出力なし）")
-                              : m_gitPendingOutput;
-                if (m_gitPendingExit == kGitExitLargeFile) m_gitLargeBlocked = std::move(m_gitPendingLarge);
-                m_gitLargeWarned = std::move(m_gitPendingWarned);   // 50MB 台の警告は、コミットが通ったときも見せる
-                if (!m_gitPendingOk && (m_gitOpLabel.find("プッシュ") != std::string::npos
-                                     || m_gitOpLabel.find("リポジトリ作成") != std::string::npos))
-                    m_gitLastPushError = gitparse::ClassifyPushError(m_gitPendingOutput);
+                Sub<GitState>().gitOpStatus = Sub<GitState>().gitPendingOk ? GitOpStatus::Success : GitOpStatus::Failure;
+                Sub<GitState>().gitOutput   = Sub<GitState>().gitPendingOutput.empty()
+                              ? (Sub<GitState>().gitPendingOk ? "完了" : "失敗（出力なし）")
+                              : Sub<GitState>().gitPendingOutput;
+                if (Sub<GitState>().gitPendingExit == kGitExitLargeFile) Sub<GitState>().gitLargeBlocked = std::move(Sub<GitState>().gitPendingLarge);
+                Sub<GitState>().gitLargeWarned = std::move(Sub<GitState>().gitPendingWarned);   // 50MB 台の警告は、コミットが通ったときも見せる
+                if (!Sub<GitState>().gitPendingOk && (Sub<GitState>().gitOpLabel.find("プッシュ") != std::string::npos
+                                     || Sub<GitState>().gitOpLabel.find("リポジトリ作成") != std::string::npos))
+                    Sub<GitState>().gitLastPushError = gitparse::ClassifyPushError(Sub<GitState>().gitPendingOutput);
             }
-            m_gitPendingLarge.clear();
-            m_gitPendingWarned.clear();
+            Sub<GitState>().gitPendingLarge.clear();
+            Sub<GitState>().gitPendingWarned.clear();
 
-            if (m_gitCkptTimedOut.exchange(false) && m_editorCtx)
-                m_editorCtx->Notify(ui::ToastKind::Warn, "保存点を作れませんでした（時間切れ）。保存点なしで「" + m_gitOpLabel + "」を続けました");
+            if (Sub<GitState>().gitCkptTimedOut.exchange(false) && m_editorCtx)
+                m_editorCtx->Notify(ui::ToastKind::Warn, "保存点を作れませんでした（時間切れ）。保存点なしで「" + Sub<GitState>().gitOpLabel + "」を続けました");
             // 時間切れ・キャンセル・失敗の後に index.lock が残っていれば案内を出す（成功したら消す）
-            if (!m_gitPendingOk && m_gitOpTreeChangeRunning)
-                m_gitIndexLock = GitIntegration::IndexLockPath(Sub<ProjectState>().projectInfo.rootDir);
-            else if (m_gitPendingOk)
-                m_gitIndexLock.clear();
-            if (m_gitOpTreeChangeRunning) { m_sceneCheckPending = true; ++m_ghTreeGen; }   // 取り込んだ変更でシーンが変わったかを確かめる／GitHub 窓へ「作業ツリーが変わった」を知らせる
-            m_gitOpTreeChangeRunning = false;
-            if (m_gitInstallPending) { m_gitInstallPending = false; m_gitSvc.InvalidateEnv(); }
-            m_gitSvc.RequestRefresh(true);                       // ブランチ/リモート/ahead-behind/LFS を取り直す
-            m_gitOpRunning = false;
+            if (!Sub<GitState>().gitPendingOk && Sub<GitState>().gitOpTreeChangeRunning)
+                Sub<GitState>().gitIndexLock = GitIntegration::IndexLockPath(Sub<ProjectState>().projectInfo.rootDir);
+            else if (Sub<GitState>().gitPendingOk)
+                Sub<GitState>().gitIndexLock.clear();
+            if (Sub<GitState>().gitOpTreeChangeRunning) { Sub<GitState>().sceneCheckPending = true; ++Sub<GitState>().ghTreeGen; }   // 取り込んだ変更でシーンが変わったかを確かめる／GitHub 窓へ「作業ツリーが変わった」を知らせる
+            Sub<GitState>().gitOpTreeChangeRunning = false;
+            if (Sub<GitState>().gitInstallPending) { Sub<GitState>().gitInstallPending = false; Sub<GitState>().gitSvc.InvalidateEnv(); }
+            Sub<GitState>().gitSvc.RequestRefresh(true);                       // ブランチ/リモート/ahead-behind/LFS を取り直す
+            Sub<GitState>().gitOpRunning = false;
         }
     }
 
@@ -1110,8 +1116,8 @@ void Application::LoadProject(const ProjectInfo& info)
     m_persistLoaded = false;
 
     // git 状態をプロジェクトごとに再評価
-    m_gitChecked   = false;
-    m_gitOutput.clear();
+    Sub<GitState>().gitChecked   = false;
+    Sub<GitState>().gitOutput.clear();
 
     // 「スキップ（デフォルト）」= 組み込みパスのまま。すでに既定シーンが読み込まれている。
     if (info.rootDir.empty())
@@ -1483,8 +1489,8 @@ void Application::RenderGitHubWindow()
     host.root          = Sub<ProjectState>().projectInfo.rootDir;
     host.engineVersion = kEngineVersion;
     host.projectName   = Sub<ProjectState>().projectInfo.name;
-    host.gitBusy       = m_gitOpRunning;
-    host.treeGeneration = m_ghTreeGen;
+    host.gitBusy       = Sub<GitState>().gitOpRunning;
+    host.treeGeneration = Sub<GitState>().ghTreeGen;
     {
         const std::string& sp = m_editorCtx->currentScenePath;
         const size_t cut = sp.find_last_of("/\\");
@@ -1526,7 +1532,7 @@ void Application::RenderGitHubWindow()
         const GitRunOptions opt = GitNetOptions();   // 時間制限なし・キャンセル可
         RunGitAsync(label, [task = std::move(task), opt]{ return task(opt); }, false, /*treeChange=*/true);
     };
-    host.captureScreenshotToClipboard = [this]{ m_ghShotRequested = true; };
+    host.captureScreenshotToClipboard = [this]{ Sub<GitState>().ghShotRequested = true; };
     if (m_editorCtx->showGitHub) GitTeamPanel::NoteVisible();   // GitHub 窓が見えている間はロック一覧も取る
     GitHubPanel::Render(*m_editorCtx, host);
 }
@@ -1538,10 +1544,10 @@ void Application::RenderGitTeamWindow()
     GitTeamHost host;
     host.root             = m_showLauncher ? std::string() : Sub<ProjectState>().projectInfo.rootDir;
     host.currentScenePath = m_editorCtx->currentScenePath;
-    host.gitBusy          = m_gitOpRunning;
+    host.gitBusy          = Sub<GitState>().gitOpRunning;
     host.playing          = m_engineMode != EngineMode::Editor;
-    host.canAutoCheckpoint = !m_showLauncher && !m_loading && m_engineMode == EngineMode::Editor && !m_gitOpRunning;
-    host.treeGeneration   = m_ghTreeGen;
+    host.canAutoCheckpoint = !m_showLauncher && !m_loading && m_engineMode == EngineMode::Editor && !Sub<GitState>().gitOpRunning;
+    host.treeGeneration   = Sub<GitState>().ghTreeGen;
     host.autoEnabled      = PersistGet("git_checkpoint_auto", 1.0) != 0.0;
     host.autoMinutes      = static_cast<int>(PersistGet("git_checkpoint_minutes", 10.0));
     host.setAuto = [this](bool enabled, int minutes)
@@ -1559,8 +1565,8 @@ void Application::RenderGitTeamWindow()
 
 void Application::ServiceGhScreenshot()
 {
-    if (!m_ghShotRequested) return;
-    m_ghShotRequested = false;
+    if (!Sub<GitState>().ghShotRequested) return;
+    Sub<GitState>().ghShotRequested = false;
     if (!m_editorCtx || !m_sceneRT) return;
     std::vector<u8> bgra;
     u32 w = 0, h = 0;
@@ -1580,14 +1586,14 @@ void Application::RenderVersionControlWindow()
 {
     // 非表示タブ/折りたたみ時は中身を一切実行しない。
     // 表示名は "Git 変更" だが ImGui ID は従来通り（### 以降）にしてドッキング配置を維持する。
-    // ★メインスレッドでは git を一切起動しない。状態は専用ワーカー（m_gitSvc）が作り、UpdateGitOp が m_git* へ写す。
-    //   窓が見えているフレームだけ m_gitWinSeen を立てる＝閉じた/畳んだ瞬間にワーカーは監視も取得も止める。
+    // ★メインスレッドでは git を一切起動しない。状態は専用ワーカー（Sub<GitState>().gitSvc）が作り、UpdateGitOp が m_git* へ写す。
+    //   窓が見えているフレームだけ Sub<GitState>().gitWinSeen を立てる＝閉じた/畳んだ瞬間にワーカーは監視も取得も止める。
     if (!ImGui::Begin("Git 変更###Version Control (Git)"))
     {
         ImGui::End();
         return;
     }
-    m_gitWinSeen = true;
+    Sub<GitState>().gitWinSeen = true;
     GitTeamPanel::NoteVisible();   // ロック一覧・競合の予報を裏で取る合図（見えている間だけ）
 
     namespace th = dx12e::theme;
@@ -1595,46 +1601,46 @@ void Application::RenderVersionControlWindow()
     // 実行中スピナー / 成功・失敗バナー。結果が出るまで残るので「押したのに反映されたか分からない」を無くす。
     auto statusBanner = [&]()
     {
-        if (m_gitOpStatus == GitOpStatus::Running)
+        if (Sub<GitState>().gitOpStatus == GitOpStatus::Running)
         {
             const char frames[] = { '|', '/', '-', '\\' };
-            char sp = frames[(int)(m_gitSpin * 10.0f) & 3];
+            char sp = frames[(int)(Sub<GitState>().gitSpin * 10.0f) & 3];
             ImGui::PushStyleColor(ImGuiCol_Text, th::Accent);
-            ImGui::Text("%c %s 実行中...", sp, m_gitOpLabel.c_str());
+            ImGui::Text("%c %s 実行中...", sp, Sub<GitState>().gitOpLabel.c_str());
             ImGui::PopStyleColor();
             // 進捗の最後の 1 行（"Receiving objects: 42% ..." など）とキャンセル（ネットワーク操作だけ）
             std::string prog;
-            { std::lock_guard<std::mutex> lk(m_gitProgMutex); prog = m_gitProgress; }
+            { std::lock_guard<std::mutex> lk(Sub<GitState>().gitProgMutex); prog = Sub<GitState>().gitProgress; }
             if (!prog.empty()) ImGui::TextDisabled("%s", prog.c_str());
-            if (m_gitOpCancellable)
+            if (Sub<GitState>().gitOpCancellable)
             {
                 if (ImGui::SmallButton("キャンセル"))
                 {
-                    m_gitCancel.store(true);
+                    Sub<GitState>().gitCancel.store(true);
                     if (Sub<McpJobState>().gitJob.active && !Sub<McpJobState>().gitJob.waitingReload) Sub<McpJobState>().gitCancel.store(true);   // MCP のジョブが走っているなら、それも止める
                 }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("実行中の操作を中止します（途中までの転送は破棄されます）");
             }
         }
-        else if (m_gitOpStatus == GitOpStatus::Success)
-            ImGui::TextColored(th::Good, "✓ %s 成功", m_gitOpLabel.c_str());
-        else if (m_gitOpStatus == GitOpStatus::Failure)
+        else if (Sub<GitState>().gitOpStatus == GitOpStatus::Success)
+            ImGui::TextColored(th::Good, "✓ %s 成功", Sub<GitState>().gitOpLabel.c_str());
+        else if (Sub<GitState>().gitOpStatus == GitOpStatus::Failure)
         {
             // pull 等がコンフリクトで止まっただけなら「失敗」ではなく専用の案内に倒す
             // （下のコンフリクト一覧セクションで解消操作ができる）。
-            if (m_gitMergeInProgress && !m_gitConflicts.empty())
-                ImGui::TextColored(th::Warn, "⚠ %s でコンフリクトが発生しました。下の一覧から解消してください", m_gitOpLabel.c_str());
-            else if (m_gitCancel.load() && m_gitOutput.find("キャンセル") != std::string::npos)
-                ImGui::TextColored(th::Warn, "● %s をキャンセルしました", m_gitOpLabel.c_str());
-            else if (!m_gitLargeBlocked.empty())
-                ImGui::TextColored(th::Warn, "● %s を中止しました（大きいファイル）。下の案内から対処してください", m_gitOpLabel.c_str());
+            if (Sub<GitState>().gitMergeInProgress && !Sub<GitState>().gitConflicts.empty())
+                ImGui::TextColored(th::Warn, "⚠ %s でコンフリクトが発生しました。下の一覧から解消してください", Sub<GitState>().gitOpLabel.c_str());
+            else if (Sub<GitState>().gitCancel.load() && Sub<GitState>().gitOutput.find("キャンセル") != std::string::npos)
+                ImGui::TextColored(th::Warn, "● %s をキャンセルしました", Sub<GitState>().gitOpLabel.c_str());
+            else if (!Sub<GitState>().gitLargeBlocked.empty())
+                ImGui::TextColored(th::Warn, "● %s を中止しました（大きいファイル）。下の案内から対処してください", Sub<GitState>().gitOpLabel.c_str());
             else
             {
-                ImGui::TextColored(th::Bad, "✗ %s 失敗 (下の出力ログを確認してください)", m_gitOpLabel.c_str());
+                ImGui::TextColored(th::Bad, "✗ %s 失敗 (下の出力ログを確認してください)", Sub<GitState>().gitOpLabel.c_str());
                 // プッシュの失敗は原因別に次の一手を出す
                 using gitparse::PushErrorKind;
                 const std::string rootCopy = Sub<ProjectState>().projectInfo.rootDir;
-                switch (m_gitLastPushError)
+                switch (Sub<GitState>().gitLastPushError)
                 {
                 case PushErrorKind::NonFastForward:
                     ImGui::TextWrapped("リモートに、手元にないコミットがあるためプッシュできません。先にプルして取り込んでください。");
@@ -1652,18 +1658,18 @@ void Application::RenderVersionControlWindow()
                     break;
                 case PushErrorKind::LargeFile:
                     ImGui::TextWrapped("GitHub は 100MB を超えるファイルを直接は受け付けません。大きいファイルは Git LFS で管理してください。");
-                    if (m_gitLfsInstalled)
+                    if (Sub<GitState>().gitLfsInstalled)
                         ImGui::TextDisabled("下の「大きいファイル（Git LFS）」から LFS を有効にできます。すでにコミット済みのファイルは、LFS に移し替えるか履歴から外す必要があります。");
                     else
                         ImGui::TextDisabled("先に Git LFS をインストールしてください（下の「大きいファイル（Git LFS）」）。");
                     break;
                 case PushErrorKind::Auth:
                     ImGui::TextWrapped("GitHub への認証に失敗しました。ログインし直してください。");
-                    if (m_ghAvailable && ImGui::Button("GitHub にログイン"))
+                    if (Sub<GitState>().ghAvailable && ImGui::Button("GitHub にログイン"))
                     {
-                        m_gitOutput = "別ウィンドウでブラウザ認証してください。完了したら自動で反映されます。";
+                        Sub<GitState>().gitOutput = "別ウィンドウでブラウザ認証してください。完了したら自動で反映されます。";
                         RunGitAsync("GitHubログイン待ち",
-                            [this]{ return GitIntegration::LoginAndWait(m_gitAbort); }, /*isLogin*/ true);
+                            [this]{ return GitIntegration::LoginAndWait(Sub<GitState>().gitAbort); }, /*isLogin*/ true);
                     }
                     break;
                 case PushErrorKind::NoUpstream:
@@ -1678,21 +1684,21 @@ void Application::RenderVersionControlWindow()
         }
 
         // 時間切れ・キャンセル・失敗の後に .git/index.lock が残っているときの案内（次の git 操作が必ず失敗するため）
-        if (!m_gitIndexLock.empty() && !m_gitOpRunning)
+        if (!Sub<GitState>().gitIndexLock.empty() && !Sub<GitState>().gitOpRunning)
         {
             ImGui::Spacing();
             ImGui::TextColored(th::Warn, "⚠ .git/index.lock が残っています。他の Git が動いていなければ、削除すると次の操作ができます。");
-            ImGui::TextDisabled("%s", m_gitIndexLock.c_str());
+            ImGui::TextDisabled("%s", Sub<GitState>().gitIndexLock.c_str());
             if (ImGui::SmallButton("index.lock を削除..."))
-                m_gitIndexLockAsk = true;
+                Sub<GitState>().gitIndexLockAsk = true;
         }
     };
 
     // index.lock の削除の確認（他の Git（コマンドラインや別のアプリ）が動いている最中に消すと、リポジトリが壊れうる）
-    if (m_gitIndexLockAsk)
+    if (Sub<GitState>().gitIndexLockAsk)
     {
         ImGui::OpenPopup("index.lock を削除しますか###gitIndexLock");
-        m_gitIndexLockAsk = false;
+        Sub<GitState>().gitIndexLockAsk = false;
     }
     if (ImGui::BeginPopupModal("index.lock を削除しますか###gitIndexLock", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
@@ -1700,14 +1706,14 @@ void Application::RenderVersionControlWindow()
         ImGui::TextUnformatted("前の Git の操作が途中で止まったときに、このファイルが残ることがあります。");
         ImGui::TextUnformatted("コマンドラインや別のアプリで Git を使っている最中なら、削除しないでください。");
         ImGui::PopTextWrapPos();
-        ImGui::TextDisabled("%s", m_gitIndexLock.c_str());
+        ImGui::TextDisabled("%s", Sub<GitState>().gitIndexLock.c_str());
         ImGui::Spacing();
         if (ImGui::Button("削除する"))
         {
             if (GitIntegration::RemoveIndexLock(Sub<ProjectState>().projectInfo.rootDir))
             {
-                m_gitIndexLock.clear();
-                m_gitSvc.RequestRefresh(true);
+                Sub<GitState>().gitIndexLock.clear();
+                Sub<GitState>().gitSvc.RequestRefresh(true);
                 if (m_editorCtx) m_editorCtx->Notify(ui::ToastKind::Success, "index.lock を削除しました");
             }
             else if (m_editorCtx)
@@ -1722,12 +1728,12 @@ void Application::RenderVersionControlWindow()
     // 出力ログ（既定は畳む。エラー時だけ開いて確認）
     auto outputLog = [&]()
     {
-        if (m_gitOutput.empty()) return;
+        if (Sub<GitState>().gitOutput.empty()) return;
         if (ui::CollapsingHeader("出力ログ"))
         {
             ImGui::BeginChild("##gitout", ImVec2(0, ui::Px(120.0f)), true,
                               ImGuiWindowFlags_HorizontalScrollbar);
-            ImGui::TextUnformatted(m_gitOutput.c_str());
+            ImGui::TextUnformatted(Sub<GitState>().gitOutput.c_str());
             ImGui::EndChild();
         }
     };
@@ -1738,24 +1744,24 @@ void Application::RenderVersionControlWindow()
         ImGui::End();
         return;
     }
-    m_gitSvc.SetRoot(Sub<ProjectState>().projectInfo.rootDir);
-    if (!m_gitHasSnap)
+    Sub<GitState>().gitSvc.SetRoot(Sub<ProjectState>().projectInfo.rootDir);
+    if (!Sub<GitState>().gitHasSnap)
     {
         // ワーカーの最初の取得を待っている（git の有無の確認も含めて、メインスレッドでは調べない）
         ImGui::TextDisabled("Git の状態を確認しています...");
         ImGui::End();
         return;
     }
-    if (!m_gitAvailable)
+    if (!Sub<GitState>().gitAvailable)
     {
         ImGui::TextColored(th::Bad, "✗ git が見つかりません。");
-        ImGui::BeginDisabled(m_gitOpRunning);
+        ImGui::BeginDisabled(Sub<GitState>().gitOpRunning);
         if (ImGui::Button("Git をインストール"))
         {
-            m_gitOutput = "Git をインストール中...（winget があれば自動、無ければブラウザでダウンロード"
+            Sub<GitState>().gitOutput = "Git をインストール中...（winget があれば自動、無ければブラウザでダウンロード"
                           "ページを開きます。別ウィンドウが出たら指示に従ってください）";
-            m_gitInstallPending = true;
-            RunGitAsync("Git インストール", [this]{ return GitIntegration::InstallGit(m_gitAbort); });
+            Sub<GitState>().gitInstallPending = true;
+            RunGitAsync("Git インストール", [this]{ return GitIntegration::InstallGit(Sub<GitState>().gitAbort); });
         }
         ImGui::EndDisabled();
         statusBanner();
@@ -1765,20 +1771,20 @@ void Application::RenderVersionControlWindow()
     }
 
     const std::string& root = Sub<ProjectState>().projectInfo.rootDir;
-    const bool busy = m_gitOpRunning;
+    const bool busy = Sub<GitState>().gitOpRunning;
 
     // 新規リポジトリ名の初期値（未入力なら一度だけプロジェクト名で埋める。以降は編集を尊重）
-    if (m_gitNewRepoNameBuf[0] == '\0' && !Sub<ProjectState>().projectInfo.name.empty())
-        strncpy_s(m_gitNewRepoNameBuf.data(), m_gitNewRepoNameBuf.size(),
+    if (Sub<GitState>().gitNewRepoNameBuf[0] == '\0' && !Sub<ProjectState>().projectInfo.name.empty())
+        strncpy_s(Sub<GitState>().gitNewRepoNameBuf.data(), Sub<GitState>().gitNewRepoNameBuf.size(),
                   Sub<ProjectState>().projectInfo.name.c_str(), _TRUNCATE);
 
     // ---- 変更一覧の自動追従 ----
-    // 取得（プロセス起動）は専用ワーカー（m_gitSvc）が担当し、結果は UpdateGitOp が m_git* へ写している。
+    // 取得（プロセス起動）は専用ワーカー（Sub<GitState>().gitSvc）が担当し、結果は UpdateGitOp が m_git* へ写している。
     // ここでは何も起動しない。「更新」ボタンと窓を開いた瞬間は、ワーカーへ取り直しを頼むだけ。
-    if (ImGui::IsWindowAppearing() || m_gitForceRefresh)
+    if (ImGui::IsWindowAppearing() || Sub<GitState>().gitForceRefresh)
     {
-        m_gitForceRefresh = false;
-        m_gitSvc.RequestRefresh(true);
+        Sub<GitState>().gitForceRefresh = false;
+        Sub<GitState>().gitSvc.RequestRefresh(true);
     }
 
     // ボタンの左に置く Lucide グリフ（旧: 色付きチップ PNG）。ラベルと同じ行の高さに揃える。
@@ -1788,16 +1794,16 @@ void Application::RenderVersionControlWindow()
     // 共通化（未初期化の空状態でも、初回からログイン導線を出すため）。
     auto renderGitHubAccountRow = [&]()
     {
-        if (!m_ghUserChecked && !busy)
+        if (!Sub<GitState>().ghUserChecked && !busy)
         {
-            m_ghUserChecked = true;
+            Sub<GitState>().ghUserChecked = true;
             RunGitAsync("GitHub確認", []{
                 GitResult r; r.output = GitIntegration::GitHubUser(); r.exitCode = 0; return r;
             }, /*isLogin*/ true);
         }
         ImGui::AlignTextToFramePadding();
-        if (!m_ghUser.empty())
-            ImGui::TextColored(th::Good, "● @%s", m_ghUser.c_str());
+        if (!Sub<GitState>().ghUser.empty())
+            ImGui::TextColored(th::Good, "● @%s", Sub<GitState>().ghUser.c_str());
         else
         {
             ImGui::TextColored(th::Warn, "○ 未ログイン");
@@ -1805,11 +1811,11 @@ void Application::RenderVersionControlWindow()
             ImGui::BeginDisabled(busy);
             if (ImGui::SmallButton("GitHub にログイン"))
             {
-                m_gitOutput = "別ウィンドウでブラウザ認証してください。完了したら自動で反映されます。";
+                Sub<GitState>().gitOutput = "別ウィンドウでブラウザ認証してください。完了したら自動で反映されます。";
                 // gh auth login --web の子プロセス終了をそのまま待つ＝ブラウザ承認した瞬間に
                 // 検知できる（ポーリングより速い。詳細は GitIntegration::LoginAndWait 参照）。
                 RunGitAsync("GitHubログイン待ち",
-                    [this]{ return GitIntegration::LoginAndWait(m_gitAbort); }, /*isLogin*/ true);
+                    [this]{ return GitIntegration::LoginAndWait(Sub<GitState>().gitAbort); }, /*isLogin*/ true);
             }
             ImGui::EndDisabled();
         }
@@ -1823,7 +1829,7 @@ void Application::RenderVersionControlWindow()
     {
         if (!SaveSceneForGit()) return;   // Play 中は止める。シーンだけ保存し、起動シーンの設定は書き換えない
         std::string n = repoName.empty() ? Sub<ProjectState>().projectInfo.name : repoName, m = commitMsg;
-        const bool useLfs = m_gitUseLfsNew && m_gitLfsInstalled;
+        const bool useLfs = Sub<GitState>().gitUseLfsNew && Sub<GitState>().gitLfsInstalled;
         const GitRunOptions net = GitNetOptions();
         RunGitAsync(isPrivate ? "リポジトリ作成(private)" : "リポジトリ作成(public)",
             [root, n, m, isPrivate, needInit, useLfs, net]{
@@ -1845,62 +1851,62 @@ void Application::RenderVersionControlWindow()
     // LFS を使うかの選択（git-lfs があるときだけ。無ければ winget での導入案内）
     auto lfsInitChoice = [&]()
     {
-        if (m_gitLfsInstalled)
+        if (Sub<GitState>().gitLfsInstalled)
         {
-            ui::Checkbox("大きいファイルを Git LFS で管理する（推奨）", &m_gitUseLfsNew);
+            ui::Checkbox("大きいファイルを Git LFS で管理する（推奨）", &Sub<GitState>().gitUseLfsNew);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("画像・音声・モデルなどを LFS に載せます。GitHub は 100MB を超えるファイルを直接は受け付けません");
         }
         else
         {
             ImGui::TextDisabled("Git LFS が入っていません（大きいファイルを扱うときに必要です）");
-            ImGui::BeginDisabled(m_gitOpRunning);
+            ImGui::BeginDisabled(Sub<GitState>().gitOpRunning);
             if (ImGui::SmallButton("Git LFS をインストール"))
             {
-                m_gitOutput = "Git LFS をインストール中...（winget の GitHub.GitLFS を使います）";
-                m_gitInstallPending = true;
-                RunGitAsync("Git LFS インストール", [this]{ return GitIntegration::InstallGitLfs(m_gitAbort); });
+                Sub<GitState>().gitOutput = "Git LFS をインストール中...（winget の GitHub.GitLFS を使います）";
+                Sub<GitState>().gitInstallPending = true;
+                RunGitAsync("Git LFS インストール", [this]{ return GitIntegration::InstallGitLfs(Sub<GitState>().gitAbort); });
             }
             ImGui::EndDisabled();
         }
     };
 
     // ================= リポジトリ未初期化 =================
-    if (!m_gitRepoCache)
+    if (!Sub<GitState>().gitRepoCache)
     {
         ImGui::TextWrapped("このプロジェクトはまだ Git リポジトリではありません。");
         ImGui::Spacing();
         statusBanner();
         ImGui::Spacing();
 
-        if (m_ghAvailable)
+        if (Sub<GitState>().ghAvailable)
         {
             renderGitHubAccountRow();
             ImGui::Spacing();
 
             ImGui::TextDisabled("リポジトリ名");
             ImGui::SetNextItemWidth(-FLT_MIN);
-            ui::InputText("##reponame", m_gitNewRepoNameBuf.data(), m_gitNewRepoNameBuf.size());
+            ui::InputText("##reponame", Sub<GitState>().gitNewRepoNameBuf.data(), Sub<GitState>().gitNewRepoNameBuf.size());
             lfsInitChoice();
 
-            ImGui::BeginDisabled(busy || m_ghUser.empty() || m_gitNewRepoNameBuf[0] == '\0');
+            ImGui::BeginDisabled(busy || Sub<GitState>().ghUser.empty() || Sub<GitState>().gitNewRepoNameBuf[0] == '\0');
             icon(ICON_GIT_BRANCH, 22);
             if (ImGui::Button("GitHub にリポジトリを作成 (Public)", ImVec2(-1, ui::Px(32.0f))))
                 createGitHubRepo(/*isPrivate=*/false, /*needInit=*/true, "Initial commit",
-                                  m_gitNewRepoNameBuf.data());
+                                  Sub<GitState>().gitNewRepoNameBuf.data());
             icon(ICON_GIT_BRANCH, 22);
             if (ImGui::Button("GitHub にリポジトリを作成 (Private)", ImVec2(-1, ui::Px(32.0f))))
                 createGitHubRepo(/*isPrivate=*/true, /*needInit=*/true, "Initial commit",
-                                  m_gitNewRepoNameBuf.data());
+                                  Sub<GitState>().gitNewRepoNameBuf.data());
             ImGui::EndDisabled();
-            if (m_ghUser.empty())
+            if (Sub<GitState>().ghUser.empty())
                 ImGui::TextDisabled("↑ 先に GitHub にログインしてください");
 
             ImGui::Spacing();
             ImGui::BeginDisabled(busy);
             if (ImGui::SmallButton("ローカルだけで管理する（GitHub には後で公開）"))
             {
-                const bool useLfs = m_gitUseLfsNew && m_gitLfsInstalled;
+                const bool useLfs = Sub<GitState>().gitUseLfsNew && Sub<GitState>().gitLfsInstalled;
                 RunGitAsync("初期化", [root, useLfs]{ return gitops::InitRepositoryWithSceneMerge(root, useLfs); });
             }
             ImGui::EndDisabled();
@@ -1912,7 +1918,7 @@ void Application::RenderVersionControlWindow()
             icon(ICON_GIT_BRANCH, 22);
             if (ImGui::Button("Git リポジトリを初期化", ImVec2(-1, ui::Px(32.0f))))
             {
-                const bool useLfs = m_gitUseLfsNew && m_gitLfsInstalled;
+                const bool useLfs = Sub<GitState>().gitUseLfsNew && Sub<GitState>().gitLfsInstalled;
                 RunGitAsync("初期化", [root, useLfs]{ return gitops::InitRepositoryWithSceneMerge(root, useLfs); });
             }
             ImGui::EndDisabled();
@@ -1921,11 +1927,11 @@ void Application::RenderVersionControlWindow()
         ImGui::SeparatorText("クローン");
         ImGui::SetNextItemWidth(-FLT_MIN);
         ui::InputTextWithHint("##cloneurl", "https://github.com/owner/repo.git",
-                                 m_gitCloneBuf.data(), m_gitCloneBuf.size());
-        ImGui::BeginDisabled(busy || m_gitCloneBuf[0] == '\0');
+                                 Sub<GitState>().gitCloneBuf.data(), Sub<GitState>().gitCloneBuf.size());
+        ImGui::BeginDisabled(busy || Sub<GitState>().gitCloneBuf[0] == '\0');
         if (ImGui::Button("このプロジェクトの隣にクローン", ImVec2(-1, 0)))
         {
-            std::string url    = m_gitCloneBuf.data();
+            std::string url    = Sub<GitState>().gitCloneBuf.data();
             std::string parent = std::filesystem::path(root).parent_path().string();
             const GitRunOptions net = GitNetOptions();
             RunGitAsync("クローン", [url, parent, net]{
@@ -1942,29 +1948,29 @@ void Application::RenderVersionControlWindow()
     }
 
     // ================= リポジトリあり（VS「Git 変更」風レイアウト）=================
-    const std::string& branch = m_gitBranchCache;
-    const std::string& remote = m_gitRemoteCache;
+    const std::string& branch = Sub<GitState>().gitBranchCache;
+    const std::string& remote = Sub<GitState>().gitRemoteCache;
     const float fh = ImGui::GetFrameHeight();
     const float sp = ImGui::GetStyle().ItemSpacing.x;
 
     // 取り込まれるコミット数の数え直し（git を起動するので別スレッド。結果はマージのダイアログが毎フレーム拾う）
     auto startMergeCount = [&](const std::string& target)
     {
-        m_gitMergeCount = -1;
+        Sub<GitState>().gitMergeCount = -1;
         // 待たずに差し替えられるよう、結果の置き場を共有して別スレッドへ渡す（古い数え直しの結果は古い置き場へ書かれ、混ざらない）
         auto slot = std::make_shared<std::atomic<int>>(kMergeCountPending);
-        m_gitMergeCountSlot = slot;
+        Sub<GitState>().gitMergeCountSlot = slot;
         std::thread([root, target, slot]{ slot->store(GitIntegration::CommitsToMerge(root, target)); }).detach();
     };
 
     // ---- 行1: ブランチ コンボ（全幅）。ドロップダウン内で新規ブランチも作れる ----
     {
         ImGui::BeginDisabled(busy);
-        const char* curBr = branch.empty() ? (m_gitDetached ? "(HEAD が特定のコミット)" : "(未コミット)") : branch.c_str();
+        const char* curBr = branch.empty() ? (Sub<GitState>().gitDetached ? "(HEAD が特定のコミット)" : "(未コミット)") : branch.c_str();
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (ui::BeginCombo("##branch", curBr))
         {
-            for (const auto& ref : m_gitBranchRefs)
+            for (const auto& ref : Sub<GitState>().gitBranchRefs)
             {
                 const std::string& b = ref.name;
                 const bool remoteOnly = !ref.local && ref.remote;   // ローカルには無く、リモート（origin）にしか無い
@@ -1987,9 +1993,9 @@ void Application::RenderVersionControlWindow()
                     ImGui::BeginDisabled(remoteOnly);   // リモートにしか無いブランチは、ローカルでは名前変更・削除できない
                     if (ImGui::MenuItem("名前を変更..."))
                     {
-                        m_gitBranchOpTarget  = b;
-                        m_gitBranchOpRequest = 1;
-                        strncpy_s(m_gitRenameBranchBuf.data(), m_gitRenameBranchBuf.size(),
+                        Sub<GitState>().gitBranchOpTarget  = b;
+                        Sub<GitState>().gitBranchOpRequest = 1;
+                        strncpy_s(Sub<GitState>().gitRenameBranchBuf.data(), Sub<GitState>().gitRenameBranchBuf.size(),
                                   b.c_str(), _TRUNCATE);
                         ImGui::CloseCurrentPopup();
                     }
@@ -1998,8 +2004,8 @@ void Application::RenderVersionControlWindow()
                     ImGui::BeginDisabled(b == branch);
                     if (ImGui::MenuItem("このブランチを取り込む（マージ）..."))
                     {
-                        m_gitBranchOpTarget  = b;
-                        m_gitBranchOpRequest = 3;
+                        Sub<GitState>().gitBranchOpTarget  = b;
+                        Sub<GitState>().gitBranchOpRequest = 3;
                         ImGui::CloseCurrentPopup();
                     }
                     ImGui::EndDisabled();
@@ -2007,8 +2013,8 @@ void Application::RenderVersionControlWindow()
                     ImGui::BeginDisabled(b == branch || remoteOnly);
                     if (ImGui::MenuItem("削除..."))
                     {
-                        m_gitBranchOpTarget  = b;
-                        m_gitBranchOpRequest = 2;
+                        Sub<GitState>().gitBranchOpTarget  = b;
+                        Sub<GitState>().gitBranchOpRequest = 2;
                         ImGui::CloseCurrentPopup();
                     }
                     ImGui::EndDisabled();
@@ -2022,14 +2028,14 @@ void Application::RenderVersionControlWindow()
             ImGui::TextDisabled("右クリックで名前変更 / 削除");
             ImGui::SetNextItemWidth(-FLT_MIN);
             if (ui::InputTextWithHint("##nb", "+ 新規ブランチ名 → Enter",
-                    m_gitNewBranchBuf.data(), m_gitNewBranchBuf.size(),
-                    ImGuiInputTextFlags_EnterReturnsTrue) && m_gitNewBranchBuf[0] != '\0')
+                    Sub<GitState>().gitNewBranchBuf.data(), Sub<GitState>().gitNewBranchBuf.size(),
+                    ImGuiInputTextFlags_EnterReturnsTrue) && Sub<GitState>().gitNewBranchBuf[0] != '\0')
             {
-                std::string nb = m_gitNewBranchBuf.data();
+                std::string nb = Sub<GitState>().gitNewBranchBuf.data();
                 const GitRunOptions opt = GitNetOptions();
                 RunGitAsync("ブランチ作成", [root, nb, opt]{ return GitIntegration::CreateBranch(root, nb, opt); },
                             false, /*treeChange=*/true);
-                m_gitNewBranchBuf.fill('\0');
+                Sub<GitState>().gitNewBranchBuf.fill('\0');
                 ImGui::CloseCurrentPopup();
             }
             ImGui::EndCombo();
@@ -2039,16 +2045,16 @@ void Application::RenderVersionControlWindow()
 
     // ---- ブランチの名前変更 / 削除（コンボの右クリックメニューから要求される）----
     // コンボが閉じたあとのこの位置で OpenPopup する（コンボの中からは開けない）。
-    if (m_gitBranchOpRequest == 1) { ImGui::OpenPopup("##branchRename"); m_gitBranchOpRequest = 0; }
-    if (m_gitBranchOpRequest == 2) { ImGui::OpenPopup("##branchDelete"); m_gitBranchOpRequest = 0; }
-    if (m_gitBranchOpRequest == 3)
+    if (Sub<GitState>().gitBranchOpRequest == 1) { ImGui::OpenPopup("##branchRename"); Sub<GitState>().gitBranchOpRequest = 0; }
+    if (Sub<GitState>().gitBranchOpRequest == 2) { ImGui::OpenPopup("##branchDelete"); Sub<GitState>().gitBranchOpRequest = 0; }
+    if (Sub<GitState>().gitBranchOpRequest == 3)
     {
         // ★取り込むコミット数はここで 1 回だけ数える。git のプロセス起動なのでメインスレッドでは数えず、別スレッドへ任せる。
         //   ツールバーから開いた場合は取り込み元が未選択なので、選ばれた時に数える。
-        m_gitMergeCount = -1;
-        if (!m_gitBranchOpTarget.empty()) startMergeCount(m_gitBranchOpTarget);
+        Sub<GitState>().gitMergeCount = -1;
+        if (!Sub<GitState>().gitBranchOpTarget.empty()) startMergeCount(Sub<GitState>().gitBranchOpTarget);
         ImGui::OpenPopup("##branchMerge");
-        m_gitBranchOpRequest = 0;
+        Sub<GitState>().gitBranchOpRequest = 0;
     }
 
     if (ImGui::BeginPopupModal("##branchMerge", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
@@ -2060,63 +2066,63 @@ void Application::RenderVersionControlWindow()
         ImGui::TextUnformatted("取り込み元");
         ImGui::SetNextItemWidth(ui::Px(320.0f));
         if (ui::BeginCombo("##mergesrc",
-                m_gitBranchOpTarget.empty() ? "(ブランチを選ぶ)" : m_gitBranchOpTarget.c_str()))
+                Sub<GitState>().gitBranchOpTarget.empty() ? "(ブランチを選ぶ)" : Sub<GitState>().gitBranchOpTarget.c_str()))
         {
-            for (const auto& ref : m_gitBranchRefs)
+            for (const auto& ref : Sub<GitState>().gitBranchRefs)
             {
                 const std::string& b = ref.name;
                 if (b == branch) continue;   // 自分自身は取り込めない
                 // リモートにしか無いブランチは origin/名前 を取り込む（GitIntegration::Merge / CommitsToMerge が解決する）
                 const std::string itemLabel = (!ref.local && ref.remote) ? b + "  （リモートのみ）" : b;
-                if (ImGui::Selectable(itemLabel.c_str(), b == m_gitBranchOpTarget))
+                if (ImGui::Selectable(itemLabel.c_str(), b == Sub<GitState>().gitBranchOpTarget))
                 {
-                    m_gitBranchOpTarget = b;
+                    Sub<GitState>().gitBranchOpTarget = b;
                     // ★選び直した時だけ数え直す（git のプロセス起動なので別スレッドで）。
                     startMergeCount(b);
                 }
             }
-            if (m_gitBranches.size() <= 1)
+            if (Sub<GitState>().gitBranches.size() <= 1)
                 ImGui::TextDisabled("(取り込めるブランチがありません)");
             ImGui::EndCombo();
         }
         ImGui::Spacing();
 
         // 数え終わっていれば結果を取り込む
-        const int slotValue = m_gitMergeCountSlot ? m_gitMergeCountSlot->load() : -1;
-        const bool counting = m_gitMergeCountSlot && slotValue == kMergeCountPending;
-        if (m_gitMergeCountSlot && !counting) m_gitMergeCount = slotValue;
+        const int slotValue = Sub<GitState>().gitMergeCountSlot ? Sub<GitState>().gitMergeCountSlot->load() : -1;
+        const bool counting = Sub<GitState>().gitMergeCountSlot && slotValue == kMergeCountPending;
+        if (Sub<GitState>().gitMergeCountSlot && !counting) Sub<GitState>().gitMergeCount = slotValue;
 
-        if (m_gitBranchOpTarget.empty())
+        if (Sub<GitState>().gitBranchOpTarget.empty())
             ImGui::TextDisabled("取り込み元を選ぶと、入るコミット数が出ます");
         else if (counting)
             ImGui::TextDisabled("取り込まれるコミット数を数えています...");
-        else if (m_gitMergeCount == 0)
+        else if (Sub<GitState>().gitMergeCount == 0)
             ImGui::TextColored(th::Good, "取り込むコミットはありません（すでに最新です）");
-        else if (m_gitMergeCount > 0)
-            ImGui::Text("取り込まれるコミット: %d 件", m_gitMergeCount);
+        else if (Sub<GitState>().gitMergeCount > 0)
+            ImGui::Text("取り込まれるコミット: %d 件", Sub<GitState>().gitMergeCount);
         else
             ImGui::TextDisabled("取り込まれるコミット数を取得できませんでした");
 
         // ★未コミットの変更が残っていると git は merge を拒否することがある。
         //   エラーを見せてから気づかせるより、押す前に言う。
-        if (!m_gitChanges.empty())
+        if (!Sub<GitState>().gitChanges.empty())
             ImGui::TextColored(th::Warn,
                 "⚠ 未コミットの変更が %zu 件あります。先にコミットするか退避してください",
-                m_gitChanges.size());
+                Sub<GitState>().gitChanges.size());
 
         ImGui::Spacing();
-        ui::Checkbox("マージコミットを必ず作る (--no-ff)", &m_gitMergeNoFF);
+        ui::Checkbox("マージコミットを必ず作る (--no-ff)", &Sub<GitState>().gitMergeNoFF);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("ON: どのブランチから取り込んだかが履歴に残ります（機能ブランチ向け）\n"
                               "OFF: 早送りできるときは履歴を一直線のままにします");
         ImGui::TextDisabled("コンフリクトしたら下に一覧が出るので、そこで解消してコミットしてください");
 
         ImGui::Spacing();
-        ImGui::BeginDisabled(busy || m_gitBranchOpTarget.empty());
+        ImGui::BeginDisabled(busy || Sub<GitState>().gitBranchOpTarget.empty());
         if (ImGui::Button("マージ", ui::Px(120.0f, 0.0f)))
         {
-            const std::string target = m_gitBranchOpTarget;
-            const bool        noff   = m_gitMergeNoFF;
+            const std::string target = Sub<GitState>().gitBranchOpTarget;
+            const bool        noff   = Sub<GitState>().gitMergeNoFF;
             const GitRunOptions opt = GitNetOptions();
             RunGitAsync("マージ",
                 [root, target, noff, opt]{ return GitIntegration::Merge(root, target, noff, opt); }, false, /*treeChange=*/true);
@@ -2130,15 +2136,15 @@ void Application::RenderVersionControlWindow()
 
     if (ImGui::BeginPopupModal("##branchRename", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
-        ImGui::Text("ブランチ名を変更: %s", m_gitBranchOpTarget.c_str());
+        ImGui::Text("ブランチ名を変更: %s", Sub<GitState>().gitBranchOpTarget.c_str());
         ImGui::SetNextItemWidth(ui::Px(320.0f));
-        const bool enter = ui::InputText("##newbrname", m_gitRenameBranchBuf.data(),
-                                            m_gitRenameBranchBuf.size(),
+        const bool enter = ui::InputText("##newbrname", Sub<GitState>().gitRenameBranchBuf.data(),
+                                            Sub<GitState>().gitRenameBranchBuf.size(),
                                             ImGuiInputTextFlags_EnterReturnsTrue);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere(-1);
 
-        const std::string newName = m_gitRenameBranchBuf.data();
-        const bool nameOk = GitIntegration::IsValidBranchName(newName) && newName != m_gitBranchOpTarget;
+        const std::string newName = Sub<GitState>().gitRenameBranchBuf.data();
+        const bool nameOk = GitIntegration::IsValidBranchName(newName) && newName != Sub<GitState>().gitBranchOpTarget;
         if (!newName.empty() && !GitIntegration::IsValidBranchName(newName))
             ImGui::TextColored(th::Bad, "ブランチ名に使えない文字が入っています");
         else
@@ -2147,7 +2153,7 @@ void Application::RenderVersionControlWindow()
         ImGui::BeginDisabled(busy || !nameOk);
         if (ImGui::Button("変更", ui::Px(120.0f, 0.0f)) || (enter && nameOk))
         {
-            const std::string oldName = m_gitBranchOpTarget;
+            const std::string oldName = Sub<GitState>().gitBranchOpTarget;
             const std::string nn      = newName;
             RunGitAsync("ブランチ名の変更",
                 [root, oldName, nn]{ return GitIntegration::RenameBranch(root, oldName, nn); });
@@ -2161,14 +2167,14 @@ void Application::RenderVersionControlWindow()
 
     if (ImGui::BeginPopupModal("##branchDelete", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
-        ImGui::Text("ブランチを削除: %s", m_gitBranchOpTarget.c_str());
+        ImGui::Text("ブランチを削除: %s", Sub<GitState>().gitBranchOpTarget.c_str());
         ImGui::TextWrapped("未マージのコミットがある場合、通常の削除は git が拒否します。"
                            "「強制削除」はそのコミットを捨てます（元に戻せません）。");
         ImGui::Spacing();
         ImGui::BeginDisabled(busy);
         if (ImGui::Button("削除", ui::Px(120.0f, 0.0f)))
         {
-            const std::string target = m_gitBranchOpTarget;
+            const std::string target = Sub<GitState>().gitBranchOpTarget;
             RunGitAsync("ブランチ削除",
                 [root, target]{ return GitIntegration::DeleteBranch(root, target, /*force=*/false); });
             ImGui::CloseCurrentPopup();
@@ -2177,7 +2183,7 @@ void Application::RenderVersionControlWindow()
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55f, 0.15f, 0.15f, 1.0f));
         if (ImGui::Button("強制削除", ui::Px(120.0f, 0.0f)))
         {
-            const std::string target = m_gitBranchOpTarget;
+            const std::string target = Sub<GitState>().gitBranchOpTarget;
             RunGitAsync("ブランチ強制削除",
                 [root, target]{ return GitIntegration::DeleteBranch(root, target, /*force=*/true); });
             ImGui::CloseCurrentPopup();
@@ -2190,7 +2196,7 @@ void Application::RenderVersionControlWindow()
     }
 
     // ---- 行2: GitHub アカウント ----
-    if (m_ghAvailable)
+    if (Sub<GitState>().ghAvailable)
         renderGitHubAccountRow();
 
     // ---- リポジトリ URL（リモートがある間は常時表示。クリックでブラウザを開く）----
@@ -2216,16 +2222,16 @@ void Application::RenderVersionControlWindow()
 
         if (iconBtn(ICON_REFRESH, "##girefresh", "更新",
                     "更新 — 変更とブランチ状態を取り直す"))
-            m_gitForceRefresh = true;
+            Sub<GitState>().gitForceRefresh = true;
 
         // マージはリモートが無くても使える（ローカルブランチ同士の取り込み）。
         ImGui::SameLine();
         if (iconBtn(ICON_GIT_MERGE, "##gimerge", "マージ",
                     "マージ — 他のブランチを今いるブランチへ取り込む"))
         {
-            m_gitBranchOpTarget.clear();   // 取り込み元はダイアログで選ばせる
-            m_gitMergeCount      = -1;
-            m_gitBranchOpRequest = 3;
+            Sub<GitState>().gitBranchOpTarget.clear();   // 取り込み元はダイアログで選ばせる
+            Sub<GitState>().gitMergeCount      = -1;
+            Sub<GitState>().gitBranchOpRequest = 3;
         }
 
         if (!remote.empty())
@@ -2253,8 +2259,8 @@ void Application::RenderVersionControlWindow()
             }
 
             // 未送信/未取得の件数。0 のときは出さない＝「何かある」ときだけ目に入る。
-            const int ahead = m_gitAhead < 0 ? 0 : m_gitAhead;
-            const int behind = m_gitBehind < 0 ? 0 : m_gitBehind;
+            const int ahead = Sub<GitState>().gitAhead < 0 ? 0 : Sub<GitState>().gitAhead;
+            const int behind = Sub<GitState>().gitBehind < 0 ? 0 : Sub<GitState>().gitBehind;
             if (ahead > 0 || behind > 0)
             {
                 ImGui::SameLine(0, sp * 2);
@@ -2281,12 +2287,12 @@ void Application::RenderVersionControlWindow()
     ImGui::Separator();
 
     // ---- コンフリクト一覧（pull/merge が競合で止まっている間だけ表示）----
-    if (!m_gitConflicts.empty())
+    if (!Sub<GitState>().gitConflicts.empty())
     {
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.35f, 0.12f, 0.12f, 0.35f));
         ImGui::BeginChild("##conflicts", ImVec2(0, 0), true, ImGuiWindowFlags_AlwaysAutoResize);
-        ImGui::TextColored(th::Bad, "⚠ コンフリクト %zu 件（解消してからコミットしてください）", m_gitConflicts.size());
-        for (const auto& path : m_gitConflicts)
+        ImGui::TextColored(th::Bad, "⚠ コンフリクト %zu 件（解消してからコミットしてください）", Sub<GitState>().gitConflicts.size());
+        for (const auto& path : Sub<GitState>().gitConflicts)
         {
             ImGui::PushID(path.c_str());
             ImGui::TextUnformatted(path.c_str());
@@ -2328,7 +2334,7 @@ void Application::RenderVersionControlWindow()
         ImGui::PopStyleColor();
         ImGui::Spacing();
     }
-    else if (m_gitMergeInProgress)
+    else if (Sub<GitState>().gitMergeInProgress)
     {
         ImGui::TextColored(th::Good, "✓ コンフリクトはすべて解消しました。下でコミットしてマージを完了してください。");
         ImGui::SameLine();
@@ -2344,20 +2350,20 @@ void Application::RenderVersionControlWindow()
 
     // ---- コミットメッセージ（複数行・空ならプレースホルダを重ね描き）----
     ImVec2 msgPos = ImGui::GetCursorScreenPos();
-    ImGui::InputTextMultiline("##commitmsg", m_gitCommitMsgBuf.data(), m_gitCommitMsgBuf.size(),
+    ImGui::InputTextMultiline("##commitmsg", Sub<GitState>().gitCommitMsgBuf.data(), Sub<GitState>().gitCommitMsgBuf.size(),
                               ImVec2(-FLT_MIN, fh * 2.2f));
-    if (m_gitCommitMsgBuf[0] == '\0')
+    if (Sub<GitState>().gitCommitMsgBuf[0] == '\0')
         ImGui::GetWindowDrawList()->AddText(
             ImVec2(msgPos.x + ui::Px(6.0f), msgPos.y + ImGui::GetStyle().FramePadding.y),
             ImGui::GetColorU32(ImGuiCol_TextDisabled), "メッセージを入力してください <必須>");
-    GitTeamPanel::DrawSuggestButton(*m_editorCtx, Sub<ProjectState>().projectInfo.rootDir, m_gitCommitMsgBuf.data(), m_gitCommitMsgBuf.size(),
-                                    !m_gitOpRunning && !m_gitChanges.empty());   // 4-C: 変更から規則でメッセージの案を作る（空のときだけ）
+    GitTeamPanel::DrawSuggestButton(*m_editorCtx, Sub<ProjectState>().projectInfo.rootDir, Sub<GitState>().gitCommitMsgBuf.data(), Sub<GitState>().gitCommitMsgBuf.size(),
+                                    !Sub<GitState>().gitOpRunning && !Sub<GitState>().gitChanges.empty());   // 4-C: 変更から規則でメッセージの案を作る（空のときだけ）
 
     // ---- コミット スプリットボタン（既定=コミット、▼=コミット&プッシュ）----
     auto doCommit = [&](bool alsoPush)
     {
         if (!SaveSceneForGit()) return;                  // シーン保存はメインスレッドで（Play 中は止める。起動シーンは書き換えない）
-        std::string msg = m_gitCommitMsgBuf.data();
+        std::string msg = Sub<GitState>().gitCommitMsgBuf.data();
         if (alsoPush)
         {
             const GitRunOptions net = GitNetOptions();
@@ -2382,7 +2388,7 @@ void Application::RenderVersionControlWindow()
     };
     // マージ解消後、選んだ側が HEAD と同一内容だと通常の変更差分は0件になる（それでもマージコミットとして
     // 成立する = git commit は成功する）ので、mid-merge のときは変更0件でもコミットボタンを塞がない。
-    const bool canCommit = (!m_gitChanges.empty() || m_gitMergeInProgress) && m_gitCommitMsgBuf[0] != '\0';
+    const bool canCommit = (!Sub<GitState>().gitChanges.empty() || Sub<GitState>().gitMergeInProgress) && Sub<GitState>().gitCommitMsgBuf[0] != '\0';
     ImGui::BeginDisabled(busy || !canCommit);
     icon(ICON_GIT_COMMIT, 18);
     if (ImGui::Button("すべてをコミット", ImVec2(ImGui::GetContentRegionAvail().x - fh - ui::Px(1.0f), 0)))
@@ -2405,33 +2411,33 @@ void Application::RenderVersionControlWindow()
     }
 
     // ---- リベース・チェリーピック・リバートの途中（このウィンドウからは完了できないので案内だけ）----
-    if (m_gitRepoState == GitRepoState::Rebasing || m_gitRepoState == GitRepoState::CherryPicking
-        || m_gitRepoState == GitRepoState::Reverting)
+    if (Sub<GitState>().gitRepoState == GitRepoState::Rebasing || Sub<GitState>().gitRepoState == GitRepoState::CherryPicking
+        || Sub<GitState>().gitRepoState == GitRepoState::Reverting)
     {
-        const char* what = m_gitRepoState == GitRepoState::Rebasing ? "リベース"
-                         : m_gitRepoState == GitRepoState::CherryPicking ? "チェリーピック" : "リバート";
+        const char* what = Sub<GitState>().gitRepoState == GitRepoState::Rebasing ? "リベース"
+                         : Sub<GitState>().gitRepoState == GitRepoState::CherryPicking ? "チェリーピック" : "リバート";
         ImGui::TextColored(th::Warn, "⚠ %s の途中です。コマンドラインで完了または中止してください", what);
     }
 
     // ---- 100MB 以上のファイルでコミットを止めたときの案内 ----
-    if (!m_gitLargeBlocked.empty())
+    if (!Sub<GitState>().gitLargeBlocked.empty())
     {
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.35f, 0.25f, 0.08f, 0.35f));
         ImGui::BeginChild("##largefiles", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
         ImGui::TextColored(th::Warn, "⚠ 100MB 以上のファイルがあるため、コミットを中止しました");
         ImGui::TextDisabled("GitHub は 100MB を超えるファイルを受け付けません。Git LFS で管理するか、Git の対象から外してください。");
-        if (m_gitLfsInstalled && m_gitLfs.repoUsesLfs && !m_gitLfs.hooksInstalled)
+        if (Sub<GitState>().gitLfsInstalled && Sub<GitState>().gitLfs.repoUsesLfs && !Sub<GitState>().gitLfs.hooksInstalled)
             ImGui::TextColored(th::Warn, "このリポジトリは LFS で管理する設定ですが、git の LFS が有効になっていません（git lfs install が必要です）。「LFS で管理」を押すと有効にします");
-        for (const auto& f : m_gitLargeBlocked)
+        for (const auto& f : Sub<GitState>().gitLargeBlocked)
             ImGui::BulletText("%s  (%.1f MB)", f.path.c_str(), static_cast<double>(f.size) / (1024.0 * 1024.0));
         ImGui::Spacing();
-        ImGui::BeginDisabled(busy || !m_gitLfsInstalled);
+        ImGui::BeginDisabled(busy || !Sub<GitState>().gitLfsInstalled);
         if (ImGui::Button("LFS で管理"))
         {
             // 画像・モデルなどは拡張子ごとの "*.ext"。.json / .prefab / .lua など文字のファイルと、拡張子が無いファイルは
             // 同じ拡張子の小さい設定ファイルを巻き込まないよう、そのパスだけ（空白などは .gitattributes の書式でエスケープ）
             std::vector<std::string> pats;
-            for (const auto& f : m_gitLargeBlocked)
+            for (const auto& f : Sub<GitState>().gitLargeBlocked)
             {
                 const std::string pat = gitparse::LfsPatternForFile(f.path);
                 if (std::find(pats.begin(), pats.end(), pat) == pats.end()) pats.push_back(pat);
@@ -2439,14 +2445,14 @@ void Application::RenderVersionControlWindow()
             RunGitAsync("LFS で管理", [root, pats]{ return GitIntegration::EnableLfs(root, pats, false); });
         }
         ImGui::EndDisabled();
-        if (!m_gitLfsInstalled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        if (!Sub<GitState>().gitLfsInstalled && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("Git LFS が入っていません。下の「大きいファイル（Git LFS）」からインストールできます");
         ImGui::SameLine();
         ImGui::BeginDisabled(busy);
         if (ImGui::Button(".gitignore に追加"))
         {
             std::vector<std::string> lines;
-            for (const auto& f : m_gitLargeBlocked) lines.push_back("/" + f.path);
+            for (const auto& f : Sub<GitState>().gitLargeBlocked) lines.push_back("/" + f.path);
             RunGitAsync(".gitignore に追加", [root, lines]{
                 GitResult r;
                 r.exitCode = GitIntegration::AppendGitignoreLines(root, lines) ? 0 : 1;
@@ -2459,18 +2465,18 @@ void Application::RenderVersionControlWindow()
         ImGui::PopStyleColor();
         ImGui::Spacing();
     }
-    else if (!m_gitLargeWarned.empty())
+    else if (!Sub<GitState>().gitLargeWarned.empty())
     {
-        ImGui::TextColored(th::Warn, "⚠ 50MB 以上のファイルがあります（%zu 件）。LFS での管理をおすすめします", m_gitLargeWarned.size());
+        ImGui::TextColored(th::Warn, "⚠ 50MB 以上のファイルがあります（%zu 件）。LFS での管理をおすすめします", Sub<GitState>().gitLargeWarned.size());
     }
 
     ImGui::Spacing();
 
     // ---- 変更 (N) ツリー ----
-    std::string changesHdr = "変更 (" + std::to_string(m_gitChanges.size()) + ")###changes";
+    std::string changesHdr = "変更 (" + std::to_string(Sub<GitState>().gitChanges.size()) + ")###changes";
     if (ui::CollapsingHeader(changesHdr.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
     {
-        if (m_gitChanges.empty())
+        if (Sub<GitState>().gitChanges.empty())
             ImGui::TextDisabled("変更なし（クリーン）");
         else
             RenderGitChangeTree(root, busy);   // 段階 2: ステージ・破棄・差分つきのツリー（ApplicationGitUi.cpp）
@@ -2486,28 +2492,28 @@ void Application::RenderVersionControlWindow()
         ImGui::TextDisabled("プッシュ先がまだありません。URL を設定するか、GitHub に新規作成してください。");
         ImGui::SetNextItemWidth(-ui::Px(70.0f));
         ui::InputTextWithHint("##remote", "https://github.com/owner/repo.git",
-                                 m_gitRemoteBuf.data(), m_gitRemoteBuf.size());
+                                 Sub<GitState>().gitRemoteBuf.data(), Sub<GitState>().gitRemoteBuf.size());
         ImGui::SameLine();
-        ImGui::BeginDisabled(busy || m_gitRemoteBuf[0] == '\0');
+        ImGui::BeginDisabled(busy || Sub<GitState>().gitRemoteBuf[0] == '\0');
         if (ImGui::Button("設定", ImVec2(-FLT_MIN, 0)))
         {
-            std::string url = m_gitRemoteBuf.data();
+            std::string url = Sub<GitState>().gitRemoteBuf.data();
             RunGitAsync("リモート設定", [root, url]{ return GitIntegration::AddRemote(root, url); });
         }
         ImGui::EndDisabled();
 
-        if (m_ghAvailable)
+        if (Sub<GitState>().ghAvailable)
         {
             ImGui::TextDisabled("リポジトリ名");
             ImGui::SetNextItemWidth(-FLT_MIN);
-            ui::InputText("##reponame2", m_gitNewRepoNameBuf.data(), m_gitNewRepoNameBuf.size());
+            ui::InputText("##reponame2", Sub<GitState>().gitNewRepoNameBuf.data(), Sub<GitState>().gitNewRepoNameBuf.size());
 
-            ImGui::BeginDisabled(busy || m_gitNewRepoNameBuf[0] == '\0');
-            std::string msg2 = m_gitCommitMsgBuf.data();
+            ImGui::BeginDisabled(busy || Sub<GitState>().gitNewRepoNameBuf[0] == '\0');
+            std::string msg2 = Sub<GitState>().gitCommitMsgBuf.data();
             if (ImGui::Button("GitHub に作成 (private) & push", ImVec2(-FLT_MIN, 0)))
-                createGitHubRepo(/*isPrivate=*/true, /*needInit=*/false, msg2, m_gitNewRepoNameBuf.data());
+                createGitHubRepo(/*isPrivate=*/true, /*needInit=*/false, msg2, Sub<GitState>().gitNewRepoNameBuf.data());
             if (ImGui::Button("GitHub に作成 (public) & push",  ImVec2(-FLT_MIN, 0)))
-                createGitHubRepo(/*isPrivate=*/false, /*needInit=*/false, msg2, m_gitNewRepoNameBuf.data());
+                createGitHubRepo(/*isPrivate=*/false, /*needInit=*/false, msg2, Sub<GitState>().gitNewRepoNameBuf.data());
             ImGui::EndDisabled();
         }
     }
@@ -2515,39 +2521,39 @@ void Application::RenderVersionControlWindow()
     // ---- 大きいファイル（Git LFS）----
     if (ui::CollapsingHeader("大きいファイル（Git LFS）"))
     {
-        if (!m_gitLfsInstalled)
+        if (!Sub<GitState>().gitLfsInstalled)
         {
             ImGui::TextWrapped("Git LFS が入っていません。画像・音声・モデルなどの大きいファイルを GitHub に置くには LFS が必要です。");
             ImGui::BeginDisabled(busy);
             if (ImGui::Button("Git LFS をインストール"))
             {
-                m_gitOutput = "Git LFS をインストール中...（winget の GitHub.GitLFS を使います。無ければダウンロードページを開きます）";
-                m_gitInstallPending = true;
-                RunGitAsync("Git LFS インストール", [this]{ return GitIntegration::InstallGitLfs(m_gitAbort); });
+                Sub<GitState>().gitOutput = "Git LFS をインストール中...（winget の GitHub.GitLFS を使います。無ければダウンロードページを開きます）";
+                Sub<GitState>().gitInstallPending = true;
+                RunGitAsync("Git LFS インストール", [this]{ return GitIntegration::InstallGitLfs(Sub<GitState>().gitAbort); });
             }
             ImGui::EndDisabled();
         }
         else
         {
-            if (m_gitLfs.repoUsesLfs && m_gitLfs.hooksInstalled)
-                ImGui::TextColored(th::Good, "✓ このリポジトリは LFS を使っています（%zu 種類）", m_gitLfs.trackedPatterns.size());
-            else if (m_gitLfs.repoUsesLfs)
+            if (Sub<GitState>().gitLfs.repoUsesLfs && Sub<GitState>().gitLfs.hooksInstalled)
+                ImGui::TextColored(th::Good, "✓ このリポジトリは LFS を使っています（%zu 種類）", Sub<GitState>().gitLfs.trackedPatterns.size());
+            else if (Sub<GitState>().gitLfs.repoUsesLfs)
                 ImGui::TextColored(th::Warn, "⚠ .gitattributes に LFS の設定がありますが、このコピーでは有効になっていません");
             else
                 ImGui::TextDisabled("まだ LFS を使っていません。");
-            if (!m_gitLfs.trackedPatterns.empty())
+            if (!Sub<GitState>().gitLfs.trackedPatterns.empty())
             {
                 std::string joined;
-                for (const auto& p : m_gitLfs.trackedPatterns) { if (!joined.empty()) joined += "  "; joined += p; }
+                for (const auto& p : Sub<GitState>().gitLfs.trackedPatterns) { if (!joined.empty()) joined += "  "; joined += p; }
                 ImGui::TextWrapped("%s", joined.c_str());
             }
-            ui::Checkbox("今あるファイルも LFS の形に直す（add --renormalize）", &m_gitLfsRenormalize);
+            ui::Checkbox("今あるファイルも LFS の形に直す（add --renormalize）", &Sub<GitState>().gitLfsRenormalize);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("すでにコミット済みの画像などを、次のコミットで LFS のポインタへ置き換えます。\n履歴は書き換えません（過去のコミットに残る分は小さくなりません）");
             ImGui::BeginDisabled(busy);
             if (ImGui::Button("大きいファイルを LFS で管理する", ImVec2(-FLT_MIN, 0)))
             {
-                const bool renorm = m_gitLfsRenormalize;
+                const bool renorm = Sub<GitState>().gitLfsRenormalize;
                 RunGitAsync("LFS を有効化", [root, renorm]{
                     return GitIntegration::EnableLfs(root, std::vector<std::string>{}, renorm);   // 空 = 既定の対象（画像・音声・モデルなど）
                 });
@@ -2559,10 +2565,10 @@ void Application::RenderVersionControlWindow()
     // ---- 自動フェッチ ----
     if (!remote.empty())
     {
-        if (ui::Checkbox("5 分ごとにリモートの更新を確認する", &m_gitAutoFetch))
+        if (ui::Checkbox("5 分ごとにリモートの更新を確認する", &Sub<GitState>().gitAutoFetch))
         {
-            PersistSet("git_auto_fetch", m_gitAutoFetch ? 1.0 : 0.0);
-            m_gitSvc.SetAutoFetch(m_gitAutoFetch, 300);
+            PersistSet("git_auto_fetch", Sub<GitState>().gitAutoFetch ? 1.0 : 0.0);
+            Sub<GitState>().gitSvc.SetAutoFetch(Sub<GitState>().gitAutoFetch, 300);
         }
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("リモートがあるとき、この窓を開いている間だけ、5 分ごとにフェッチ（取得のみ）します。\n新しいコミットがあればお知らせします");
