@@ -595,7 +595,7 @@ void ModulesAcceptBothCallStyles()
     const Probe probes[] = {
         { "nav", "ready()" },              { "ai", "brains()" },           { "hw", "list()" },
         { "actions", "get('nothing')" },   { "Sequence", "isPlaying('x')" },{ "save", "list()" },
-        { "post", "names()" },             { "ssao", "names()" },          { "taa.v2", "names()" },
+        { "post", "names()" },             { "ssao", "names()" },          { "taa.v2", "names()" }, { "physicalCamera", "names()" },
         { "fs", "exists('no/such/file.txt')" },
         { "task", "count()" },             { "time", "getEntityScale(123456)" },
         { "display", "getVSync()" },       { "display", "getFpsLimit()" }, { "net", "isConnected()" },

@@ -3267,3 +3267,31 @@ function TaaV2Api.names() end
 ---@field v2 TaaV2Api
 ---@type TaaApi
 taa = nil
+
+-- physicalCamera: 物理カメラ（PhysicalCameraComponent）をエンティティ名と文字列キーで読み書きする（`.` で呼ぶ。W3-B6）
+---@class PhysicalCameraApi
+local PhysicalCameraApi = {}
+
+---値を返す。エンティティが無い / コンポーネントが無い / キーが不明なら nil
+---@param entityName string
+---@param key string enabled / driveExposure / driveDof / driveMotionBlur / blades / sensorW / sensorH / focalMm / fStop / shutterS / iso / focusDist
+---@return number|boolean|nil
+function PhysicalCameraApi.get(entityName, key) end
+
+---値を書く（コンポーネントが無ければ付ける）。範囲外は範囲へ丸める。成功で true
+---@param entityName string
+---@param key string
+---@param value number|boolean
+---@return boolean
+function PhysicalCameraApi.set(entityName, key, value) end
+
+---fStop / shutterS / iso から出した EV100（コンポーネントが無ければ 0）
+---@param entityName string
+---@return number
+function PhysicalCameraApi.ev100(entityName) end
+
+---@return string[]
+function PhysicalCameraApi.names() end
+
+---@type PhysicalCameraApi
+physicalCamera = nil

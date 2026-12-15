@@ -29,7 +29,7 @@ inline void ApplyEditorFillToPost(PostProcessSettings& s, float fill)
 
     // 露出: (1 + fill) 倍。モード別に実際に効くフィールドを選ぶ。
     const float gain = 1.0f + fill;
-    if (s.exposureMode == 1 || s.exposureMode == 2)
+    if (s.exposureMode == 1 || s.exposureMode == 2 || s.exposureMode == 3)
     {
         // 手動 EV100 / 自動(物理): 露出補正[EV] に足す（手動・自動の両方に効く）
         s.evComp += std::log2(gain);

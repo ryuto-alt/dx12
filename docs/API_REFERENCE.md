@@ -1875,6 +1875,22 @@ DLSS の無い PC 向けの、エンジン内蔵の時間方向アップスケ�
 - VRAM（1080p・内部 1286x724）: 履歴 16.6MB x 2 + prevZ 4.1MB x 2 + RCAS の出力 16.6MB = 約 58MB。
 - 計測（1080p・内部 1286x724、RTX 5060、窓なし）: `Taa` 0.26ms + `Upscale`（RCAS）0.06ms。
 - 画質の比較: `node tools/bench/taau_eval.mjs`（参照 = 表示の 2 倍で 64 フレーム蓄積。要 `pip install flip-evaluator`）と `tools/bench/temporal_metrics.mjs --settings '{"upscaler":{"mode":"taau"}}'`。
+
+## カラーパイプライン（Combine-LUT）と物理カメラ（W3-B4 / B5 / B6）
+
+- **Combine-LUT**: 色の変換（ホワイトバランス → AP1 → ColorCorrect（全体 x シャドウ / ミッド / ハイライト）→ トーンマップ → 表示用の符号化）を 48^3 の 3D LUT（RGBA16F、約 864KB）へ焼き、ポストの uber パスは 1 回のサンプルで済ませる。
+  再生成は鍵（`CombineLutKey`）が変わったときだけ（露出は LUT の後ろ側ではなく前に掛けるので鍵に入らない）。入力は 22 段のログ形（シェーパー。`shaders/post/ColorShaper.hlsli`）。
+  `cgV2On` が OFF で `tonemapper < 6` のときは LUT を使わず従来の直接計算（既定の絵・保存・指紋は不変）。
+- **CPU 基準**: `src/renderer/ColorPipeline.h`（`EvalDisplay`）。`shaders/post/CombineLut.hlsl` と式が一対一（片方を直したら両方）。`tests/color_pipeline_test.cpp` と `tests/tonemap_gpu_test.cpp`（GPU 対 CPU の ΔE2000）が見張る。
+- **トーンマッパー ID**: 0 ACES / 1 AgX（簡易）/ 2 なし / 3 UE Filmic / 4 線形 / 5 PBR Neutral / **6 AgX 完全版**（`agxLook` 0 Base / 1 Punchy / 2 Golden）/ **7 Uno DRT**（`drtPeakNits`。独自の DRT。65^3 の表を `%LOCALAPPDATA%/UnoEngine/drtcache` に保存）。AgX の行列は `tools/color/agx_matrices.py` が出す。
+- **V2 のポスト欄**（既定値のとき保存もハッシュもしない）: `cgV2On` / `wbMode`（0 白の補正 / 1 色温度）/ `wbTempK`（既定 6500）/ `wbTint` / `cc*`（`ccGlobal*` `ccShadows*` `ccMidtones*` `ccHighlights*` の saturation / contrast / gamma / gain / offset）/ `ccShadowsMax` `ccHighlightsMin` `ccHighlightsMax` / `agxLook` / `drtPeakNits` / `dofSensorHeightMm`。
+- **物理カメラ**（`PhysicalCameraComponent`。付いていない / `enabled=false` は従来どおり）: `sensorW/H` [mm] / `focalMm` / `fStop` / `shutterS` / `iso` / `focusDist` / `drive*`。
+  露出モード 3（「カメラ」）のとき `EV100 = log2(N^2 / t) - log2(ISO / 100)` を手動露出（モード 1）へ渡す。被写界深度は F 値・焦点距離・センサ高・合焦距離を渡す（DoF の ON / OFF は人の設定）。モーションブラー強度 = シャッター秒 x fps。
+  描画の視野角は CameraComponent の `fovDegrees` のまま（連動しない。インスペクターの「画角を CameraComponent へ反映」で 1 回だけ書ける）。
+  | 入口 | 内容 |
+  |---|---|
+  | MCP `get_physical_camera` / `set_physical_camera` | `entity` か `name`。set は指定した項目だけ更新（コンポーネントが無ければ付ける）。戻りに `ev100` と `vfovDeg` |
+  | Lua `physicalCamera.get(name, key)` / `set(name, key, v)` / `ev100(name)` / `names()` | キー名は MCP と同じ |
 <!-- ==== lane-B end ==== -->
 
 <!-- ==== lane-C begin ==== -->

@@ -1174,6 +1174,8 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
         m_postProcess = std::make_unique<PostProcess>();
         m_postProcess->Initialize(*m_graphicsDevice, m_swapChain->GetFormat(), PathResolver::ShaderDirW(),
                                   FrameResources::kFrameCount);
+        m_postProcess->InitializeCombineLut(*m_graphicsDevice, m_srvHeap.get());   // W3-B4: Combine-LUT（32^3）
+        m_postProcess->SetGpuTimer(m_gpuTimer.get());
 
         // 物理ベースブルーム（シーンHDR → 半解像度 6 段のダウン/アップサンプルチェーン）
         m_bloomPass = std::make_unique<BloomPass>();

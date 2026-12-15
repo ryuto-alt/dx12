@@ -12,4 +12,7 @@ target_sources(Renderer PRIVATE
     vfx/VfxLowRes.cpp     # W2-D3: 半解像度の RT・深度の縮小・nearest-depth の合成
     ReactiveMaskFeature.cpp   # W2-BD-B2: TAA v2 / TAAU / DLSS のリアクティブマスク
     RcasFeature.cpp           # W2-BD-B7: TAAU の後の RCAS（AfterUpscale）
+    PhysicalCameraApply.cpp   # W3-B0 / B6: 物理カメラの描画用の写しへの反映
+    CombineLutPass.cpp        # W3-B4: Combine-LUT（32^3。ポストが所有）
+    UnoDrt.cpp                # W3-B5: Uno DRT（トーンマッパ 7。CPU の純関数）
 )

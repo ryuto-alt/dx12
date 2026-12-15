@@ -5,6 +5,8 @@
 #include "core/Assert.h"
 #include "core/Logger.h"
 #include "renderer/PhotometricMath.h"
+#include "renderer/CombineLutPass.h"
+#include "renderer/ColorPipeline.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -45,6 +47,7 @@ enum PostEffectBit : uint32_t
     PE_GODRAYS    = 1u << 28,
     PE_LENSFLARE  = 1u << 29,
     PE_DISTORT    = 1u << 30,
+    PE_COMBINE_LUT = 1u << 31,   // W3-B4: ToneMapGamma の代わりに Combine-LUT（t7）
 };
 
 // HLSL の cbuffer PostCB と一致させる（19 個の float4 = 76 DWORD、CBV 経由）。
@@ -154,7 +157,10 @@ void PostProcess::Initialize(GraphicsDevice& device, DXGI_FORMAT outFormat,
         D3D12_DESCRIPTOR_RANGE distRange = sceneRange;
         distRange.BaseShaderRegister = 6;   // t6
 
-        D3D12_ROOT_PARAMETER params[8]{};
+        D3D12_DESCRIPTOR_RANGE clutRange = sceneRange;
+        clutRange.BaseShaderRegister = 7;   // t7（W3-B4: Combine-LUT。Texture3D）
+
+        D3D12_ROOT_PARAMETER params[9]{};
         params[0].ParameterType                       = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         params[0].DescriptorTable.NumDescriptorRanges = 1;
         params[0].DescriptorTable.pDescriptorRanges   = &sceneRange;
@@ -193,6 +199,11 @@ void PostProcess::Initialize(GraphicsDevice& device, DXGI_FORMAT outFormat,
         params[7].DescriptorTable.pDescriptorRanges   = &distRange;
         params[7].ShaderVisibility                    = D3D12_SHADER_VISIBILITY_PIXEL;
 
+        params[8].ParameterType                       = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        params[8].DescriptorTable.NumDescriptorRanges = 1;
+        params[8].DescriptorTable.pDescriptorRanges   = &clutRange;
+        params[8].ShaderVisibility                    = D3D12_SHADER_VISIBILITY_PIXEL;
+
         D3D12_STATIC_SAMPLER_DESC samp{};
         samp.Filter           = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
         samp.AddressU         = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
@@ -202,7 +213,7 @@ void PostProcess::Initialize(GraphicsDevice& device, DXGI_FORMAT outFormat,
         samp.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
         D3D12_ROOT_SIGNATURE_DESC desc{};
-        desc.NumParameters     = 8;
+        desc.NumParameters     = 9;
         desc.pParameters       = params;
         desc.NumStaticSamplers = 1;
         desc.pStaticSamplers   = &samp;
@@ -228,8 +239,16 @@ void PostProcess::Initialize(GraphicsDevice& device, DXGI_FORMAT outFormat,
     Logger::Info("PostProcess initialized");
 }
 
+void PostProcess::InitializeCombineLut(GraphicsDevice& device, DescriptorHeap* srvHeap)
+{
+    auto pass = std::make_unique<CombineLutPass>();
+    if (pass->Initialize(device, srvHeap, m_shaderDir, m_frameCount))
+        m_combineLut = std::move(pass);
+}
+
 void PostProcess::RecreatePipelines(GraphicsDevice& device)
 {
+    if (m_combineLut) m_combineLut->RecreatePipelines(device);
     auto* dev = device.GetDevice();
     auto vs = ShaderCompiler::LoadFromFile(m_shaderDir + L"PostProcess_VS.cso");
     auto ps = ShaderCompiler::LoadFromFile(m_shaderDir + L"PostProcess_PS.cso");
@@ -386,11 +405,13 @@ void PostProcess::Apply(ID3D12GraphicsCommandList* cmd,
     // ---- Q2: 露出モード（0=従来のまま。1=手動 EV100 / 2=自動）----
     // ★1/2 は「露出はカメラの性質」なのでマスター(enabled)が OFF でも効かせる。従来の exposureOn / autoExposureOn は
     //   置き換える（二重に掛けない）。従来の exposure の乗算（exposureOn のとき）は美術用の上乗せとして残す。
-    if (s.exposureMode == 1 || s.exposureMode == 2)
+    //   3（W3-B6 カメラ）は通常 ApplyPhysicalCamera が描画用の写しの上で 1 へ書き換えてから来る。ここへ 3 のまま届くのは
+    //   カメラの無い経路（プレビューなど）なので、手動（s.ev100）と同じに扱う安全側の縮退。
+    if (s.exposureMode >= 1 && s.exposureMode <= 3)
     {
         mask &= ~(PE_EXPOSURE | PE_AUTOEXP);
         const float legacyGain = (s.enabled && s.exposureOn) ? s.exposure : 1.0f;
-        if (s.exposureMode == 1)
+        if (s.exposureMode == 1 || s.exposureMode == 3)
         {
             cb.exposure = legacyGain * photo::ManualExposureScale(s.ev100, s.evComp);
             mask |= PE_EXPOSURE;
@@ -402,6 +423,19 @@ void PostProcess::Apply(ID3D12GraphicsCommandList* cmd,
             if (legacyGain != 1.0f) mask |= PE_EXPOSURE;
         }
         cb.enableMask = static_cast<int>(mask);
+    }
+
+    // ---- W3-B4: Combine-LUT。必要なときだけ作り直し、SRV を t7 へ。LUT が使えない（未準備）なら従来の ToneMapGamma へ縮退 ----
+    // ★LUT の作り直し（compute + バリア）はここ（uber の描画コールの前）で記録する。cmd には srvHeap がバインド済み。
+    D3D12_GPU_DESCRIPTOR_HANDLE clutSrv{};
+    if (m_combineLut && color::WantsCombineLut(s))
+    {
+        clutSrv = m_combineLut->Update(cmd, m_gpuTimer, s, frameIndex);
+        if (clutSrv.ptr != 0)
+        {
+            mask |= PE_COMBINE_LUT;
+            cb.enableMask = static_cast<int>(mask);
+        }
     }
 
     // 同一フレーム内の複数 Apply（メイン + カメラプレビュー等）で CB スロットを分ける。
@@ -427,6 +461,8 @@ void PostProcess::Apply(ID3D12GraphicsCommandList* cmd,
     cmd->SetGraphicsRootDescriptorTable(5, in.godraysSrv);
     cmd->SetGraphicsRootDescriptorTable(6, in.flareSrv);
     cmd->SetGraphicsRootDescriptorTable(7, in.distortSrv);
+    // t7: LUT を使わないときは別の有効な SRV（種別が違っても E_COMBINE_LUT が無ければ読まれない）を詰める
+    cmd->SetGraphicsRootDescriptorTable(8, clutSrv.ptr != 0 ? clutSrv : in.distortSrv);
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cmd->IASetVertexBuffers(0, 0, nullptr);
     cmd->IASetIndexBuffer(nullptr);

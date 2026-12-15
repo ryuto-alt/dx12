@@ -1125,6 +1125,12 @@ nlohmann::json McpLuaApi()
         "taa.v2.names() -> table  (quality, reactiveEnabled, reactiveScale, reactiveThreshold, reactiveMax, disoccRelDepth, velFeedbackPx, stableGammaMin, stableFrames, mipBiasOffset ほか)",
         "quality=0 は従来の TAA（1 命令も変わらない）/ 1 = compute の TAA v2。TAA が有効（enabled）なときだけ効く",
     })));
+    objects.push_back(O("physicalCamera", "global ('.' で呼ぶ)。物理カメラ（PhysicalCameraComponent）をエンティティ名と文字列キーで読み書き。キーは MCP の set_physical_camera と同一", json::array({
+        "physicalCamera.get(entityName, key) -> number|bool|nil  /  physicalCamera.set(entityName, key, value) -> bool（コンポーネントが無ければ付ける。範囲外は丸める）",
+        "physicalCamera.ev100(entityName) -> number（EV100 = log2(N^2/t) - log2(ISO/100)。コンポーネントが無ければ 0）",
+        "physicalCamera.names() -> table  (enabled, driveExposure, driveDof, driveMotionBlur, blades, sensorW, sensorH, focalMm, fStop, shutterS, iso, focusDist ほか)",
+        "enabled=false（既定）は描画に影響しない。ポストの露出モードを 3（カメラ）にすると EV100 が露出になる",
+    })));
     objects.push_back(O("events", "global (Play 中のみ)", json::array({
         "events:on(name,fn) -> id", "events:off(id)", "events:emit(name,data?)", "events:clear()",
         "emit の data 値: number/string/bool に加え Entity・Vec3・浅いテーブル(コピー)。data.source / data.other に Entity を入れると受け手に source/other(数値 id)と sourceEntity/otherEntity(Entity)が届く。C++ 側の発火(engine.contact.* など)にも sourceEntity/otherEntity が付く",

@@ -33,6 +33,7 @@ static const Allow kStatementAllow[] = {
 
 // 規則 2 の許可（src/renderer 配下の直読み）
 static const Allow kRendererAllow[] = {
+    { "renderer/CombineLutPass.cpp", "Uno DRT の表のディスクキャッシュ（%LOCALAPPDATA%/UnoEngine/drtcache。ユーザーデータ側で、アセットではない）" },
     { "renderer/matgraph/ShaderCache.cpp", "ユーザーデータ側のシェーダーキャッシュ（LOCALAPPDATA）。アセットではない" },
     { "renderer/matgraph/GraphIO.cpp", "マテリアルグラフ .dxmg の読み込みはランタイムが ReadAsset で読む。ここはエディタのファイル入出力" },
     { "renderer/GraphMaterialSystem.cpp", "BakeForBuild（ビルド時にディスクを走査）。ゲームでは呼ばれない" },

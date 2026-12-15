@@ -4,4 +4,5 @@ target_sources(Scripting PRIVATE
     LuaBindingRegistry.cpp
     bind/Post.cpp
     bind/TaaV2.cpp
+    bind/PhysicalCamera.cpp   # W3-B6: physicalCamera.*
 )

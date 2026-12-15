@@ -162,10 +162,12 @@ u32 DofPass::Apply(CommandList& cmd, DescriptorHeap* srvHeap,
         // 画素へは 35mm 判のセンサ高 24mm で正規化する。
         //  ★これで「blurSize を何 px にするか」という解像度依存の値が絵作りから消え、
         //    残るのは F 値だけになる（blurSize は暴走防止の上限としてのみ効く）。
-        const float sensorH = 0.024f;                                   // m
+        // W3-B6: センサ高は dofSensorHeightMm（既定 24 = 従来の 0.024f と同じ値を使う＝ビット不変。物理カメラが ON のとき ApplyPhysicalCamera が書く）
+        const float sensorHMm = (s.dofSensorHeightMm > 0.0f) ? s.dofSensorHeightMm : 24.0f;
+        const float sensorH = (sensorHMm == 24.0f) ? 0.024f : sensorHMm * 0.001f;   // m
         const float fMm     = (s.dofFocalLength > 0.0f)
                             ? s.dofFocalLength
-                            : (0.5f * 24.0f) * (std::max)(proj22, 1e-3f);
+                            : (0.5f * sensorHMm) * (std::max)(proj22, 1e-3f);
         const float f       = (std::max)(fMm, 1.0f) * 0.001f;           // mm -> m
         // zf <= f は「レンズの焦点距離より近くに合焦」＝物理的に不可能。0 除算を避けて張り付かせる。
         const float denom   = (std::max)(focusDist - f, 1e-4f);

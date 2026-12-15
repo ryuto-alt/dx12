@@ -51,7 +51,7 @@ do
     end
   end
   local dotMods   = { 'hw', 'actions', 'time', 'Sequence', 'shader', 'nav', 'ai', 'fs', 'save', 'post', 'ssao', 'taa',
-                      'task', 'Lighting', 'FX', 'vfx', 'uifx', 'Anim', 'Flick' }
+                      'task', 'Lighting', 'FX', 'vfx', 'uifx', 'Anim', 'Flick', 'physicalCamera' }
   local colonMods = { 'display', 'ui', 'fx', 'events', 'net' }
   local seen = {}
   for _, n in ipairs(dotMods) do

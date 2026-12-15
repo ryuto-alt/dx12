@@ -15,6 +15,7 @@
 #include "editor/WindowIdMigrate.h"
 #include "editor/EditorTheme.h"
 #include "editor/PostPresets.h"
+#include "editor/post/ColorGradingV2Ui.h"
 #include "editor/PostPresetSwatch.h"
 #include "editor/AssetDrop.h"
 #include "core/PathResolver.h"
@@ -360,10 +361,20 @@ void Application::RenderPostProcessWindows()
     if (pg::Begin("##ppmaster"))
     {
         pg::Checkbox("有効（マスター）", &pp.enabled);
-        PgCombo("トーンマップ", &pp.tonemapper, "ACES\0AgX\0なし(ガンマのみ)\0UE Filmic\0線形(クリップのみ)\0Khronos PBR Neutral\0",
+        PgCombo("トーンマップ", &pp.tonemapper, "ACES\0AgX\0なし(ガンマのみ)\0UE Filmic\0線形(クリップのみ)\0Khronos PBR Neutral\0AgX 完全版\0Uno DRT\0",
                 "ACES: コントラスト強めの定番\nAgX: 高輝度・高彩度光源(ネオン/発光体)の色割れがない\nなし: ガンマのみ(デバッグ/2D向け)\n"
                 "UE Filmic: UE 5 の既定(ACES 系)。比較・校正用（sRGB 出力）\n線形: トーンマップ無し。1 でクリップするだけ（比較用）\n"
-                "Khronos PBR Neutral: 色相を保つ glTF 標準ビューア用");
+                "Khronos PBR Neutral: 色相を保つ glTF 標準ビューア用\n"
+                "AgX 完全版: 広色域の作業空間 + ルック（Base / Punchy / Golden）。Combine-LUT で適用\n"
+                "Uno DRT: 明度と色の座標でトーンと色域を整える Uno 独自の表示変換（ピーク輝度を指定）。Combine-LUT で適用");
+        if (pp.tonemapper == 6)
+        {
+            PgCombo("ルック", &pp.agxLook, "Base\0Punchy\0Golden\0", "ASC CDL のルック。Base = 変化なし");
+        }
+        if (pp.tonemapper == 7)
+        {
+            pg::SliderFloat("ピーク輝度 nit", &pp.drtPeakNits, 100.0f, 4000.0f, "%.0f", nullptr, "表示のピーク輝度。100 = SDR。表は変えたとき裏で作り直す");
+        }
         if (pp.tonemapper == 3)
         {
             pg::SliderFloat("Slope", &pp.filmSlope, 0.3f, 1.5f, "%.3f");
@@ -373,9 +384,15 @@ void Application::RenderPostProcessWindows()
             pg::SliderFloat("White Clip", &pp.filmWhiteClip, 0.0f, 1.0f, "%.3f");
         }
         // Q2: 露出モードとライティング単位。既定（従来 / 従来）では絵は変わらない。マスターが OFF でも 手動/自動 EV100 は効く。
-        PgCombo("露出モード", &pp.exposureMode, "従来(乗算 / 自動露出)\0手動 EV100\0自動(EV100 上下限)\0",
+        PgCombo("露出モード", &pp.exposureMode, "従来(乗算 / 自動露出)\0手動 EV100\0自動(EV100 上下限)\0カメラ(物理カメラ)\0",
                 "従来: 下の「露出」の乗算と「自動露出」\n手動 EV100: 係数 = 1/(1.2·2^(EV100−補正))。EV100=15（晴天）+ 補正 0 が露出 0 の基準\n"
-                "自動: ヒストグラムで平均輝度を 18% グレーへ。上下限は EV100 で指定");
+                "自動: ヒストグラムで平均輝度を 18% グレーへ。上下限は EV100 で指定\n"
+                "カメラ: アクティブなカメラの物理カメラ（F 値・シャッター・ISO）から EV100 を出す。カメラが無ければ下の EV100 で手動と同じ");
+        if (pp.exposureMode == 3)
+        {
+            pg::SliderFloat("EV100(カメラが無いとき)", &pp.ev100, -6.0f, 24.0f, "%.2f", nullptr, "物理カメラが無い / 無効のときの手動 EV100");
+            pg::SliderFloat("露出補正 EV", &pp.evComp, -6.0f, 6.0f, "%.2f");
+        }
         if (pp.exposureMode == 1)
         {
             pg::SliderFloat("EV100", &pp.ev100, -6.0f, 24.0f, "%.2f", nullptr, "1 上げるごとに 1 段暗くなる。晴天(太陽 10 万 lux)= 15、屋内の照明 = 5〜8 が目安");
@@ -398,6 +415,7 @@ void Application::RenderPostProcessWindows()
                 "シーン RT の 1.0 = 1 nit なので、露出モードを 手動 EV100 か 自動 にして表示へ変換する。切替は一瞬止まる");
         pg::End();
     }
+    ui::DrawColorGradingV2(pp);   // W3-B4（RB-6）: グレーディング V2（Combine-LUT）。B0 では空の実装
 
     // ---- 見た目プリセット（複数選んで重ねられる。サムネイル付き）----
     // ★以前は「文字のボタンを 1 個押すと丸ごと置き換わる」だけだったので、

@@ -1372,7 +1372,7 @@ void Application::RegisterShaderReloadHandlers()
     if (m_postProcess)
     {
         m_shaderManager->RegisterReloadHandler(
-            { L"PostProcess_VS.cso", L"PostProcess_PS.cso" },
+            { L"PostProcess_VS.cso", L"PostProcess_PS.cso", L"CombineLut_CS.cso" },
             [this]() { m_postProcess->RecreatePipelines(*m_graphicsDevice); });
     }
     if (m_ssaoPass)

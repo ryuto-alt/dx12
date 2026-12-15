@@ -165,7 +165,7 @@ const std::vector<ShaderSource>& BuildRegistry()
                 { L"PostProcess_VS.cso", L"FSTriVS", L"vs_6_0" },
                 { L"PostProcess_PS.cso", L"PostPS", L"ps_6_0" },
             },
-            { "post/FullscreenTri.hlsli", "post/Tonemap.hlsli" },
+            { "post/FullscreenTri.hlsli", "post/Tonemap.hlsli", "post/ColorShaper.hlsli" },
         },
         {
             "post/Bloom.hlsl",
