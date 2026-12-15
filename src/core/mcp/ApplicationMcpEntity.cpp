@@ -527,6 +527,9 @@ void McpRegistrar::RegisterEntity(Application& app, McpContext& ctx)
             else if (type == "light_directional") marker = "__directional_light__";
             else if (type == "light_point")       marker = "__point_light__";
             else if (type == "light_spot")        marker = "__spot_light__";
+            else if (type == "area_light" || type == "areaLight" || type == "rectLight") marker = "__area_light_rect__";   // W3-C4: 面光源（矩形）
+            else if (type == "area_light_disk")   marker = "__area_light_disk__";
+            else if (type == "area_light_tube")   marker = "__area_light_tube__";
             else if (type == "particle_emitter")  marker = "__particle_emitter__";
             else if (type == "trigger")           marker = "__trigger__";
             else if (type == "decal")             marker = "__decal__";
@@ -540,7 +543,8 @@ void McpRegistrar::RegisterEntity(Application& app, McpContext& ctx)
             else if (type == "ui_scrollview") marker = "__ui_scrollview__";
             else throw McpError(McpErr::InvalidParam,
                 "type must be one of: box, sphere, plane, empty, camera, light_directional, "
-                "light_point, light_spot, particle_emitter, trigger, decal, water, ui_canvas, ui_image, "
+                "light_point, light_spot, area_light (= areaLight / rectLight。矩形), area_light_disk, area_light_tube, "
+                "particle_emitter, trigger, decal, water, ui_canvas, ui_image, "
                 "ui_text, ui_button, ui_slider, ui_toggle, ui_scrollview",
                 "3D の箱なら type:\"box\"、何も描かない親なら type:\"empty\"。モデルは dx12_spawn_model、プレハブは dx12_spawn_prefab");
 

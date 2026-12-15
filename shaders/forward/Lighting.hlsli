@@ -579,6 +579,11 @@ float3 UnoShadePunctualCtx(float3 N, float3 V, float3 L, float3 radiance, UnoBrd
     return o * radiance;
 }
 
+#ifdef UNO_SHADING_V2
+// W3-C4 / LS-06: 面光源（type 2 rect / 3 disk / 4 tube）の LTC 評価。UnoBrdfCtx の後で include する（V1 の .cso には入らない）。
+#include "Ltc.hlsli"
+#endif
+
 // ピクセル座標 + view 空間深度 から、クラスタの線形 index を求める。
 // ★svPosXY は SV_Position.xy ＝ レンダーターゲット座標。シーンは m_sceneRT の
 //   サブ矩形に描かれる（エディタのビューポート）ので、タイル計算の前に必ず原点を引くこと。
@@ -641,6 +646,18 @@ float3 AccumulatePunctualLightsCtx(float3 N, float3 V, float3 worldPos, UnoBrdfC
         float  dist = length(d);
         if (dist >= L.range) continue;              // 減衰 0。影サンプルを丸ごと省く
         float3 Ldir = d / max(dist, 0.0001);
+
+#ifdef UNO_SHADING_V2
+        // W3-C4 / LS-06: 面光源（type 2 以上）は LTC で解析的に評価する。★スポットの分岐（type > 0.5）より前に置くこと
+        //   （逆だと面光源がスポットとして評価される）。影響半径の端は滑らかな窓（最後の 25%）で落とす。
+        if (L.type > 1.5)
+        {
+            const float tw  = saturate((1.0 - dist / L.range) * 4.0);
+            const float win = tw * tw * (3.0 - 2.0 * tw);
+            Lo += UnoShadeAreaLightV2(L, N, V, worldPos, bc) * win;
+            continue;
+        }
+#endif
 
 #ifdef UNO_PHYSICAL_LIGHTS
         // ★物理ライティング単位（Q2。-D UNO_PHYSICAL_LIGHTS=1 の別 .cso だけ。既定の .cso はこの #else 側のまま = DXIL 不変）。

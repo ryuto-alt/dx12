@@ -2666,6 +2666,7 @@ void Application::Shutdown()
     // DeferredRelease::Defer → D3D12MA::Allocation::ReleaseThis。デバイス消失で終了する経路も同じ）。
     // m_particleSystem は m_scriptEngine が生ポインタを持つので、スクリプトエンジンの破棄より後に置く。
     Sub<LightingState>().lightCookies.reset();
+    Sub<LightingState>().ltcTables.reset();   // W3-C4
     m_particleSystem.reset();
     m_linearCapture.reset();
     m_offscreenOutRT.reset();

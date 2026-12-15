@@ -1888,6 +1888,19 @@ if(TARGET Renderer)
 endif()
 
 # ==== lane-C begin ====
+# W3-C4 / LS-06: 面光源 AreaLight の詰め込み・保存・LTC の表の DDS（GPU 不要）。
+if(TARGET Scene AND TARGET Renderer)
+    add_executable(AreaLightTests area_light_test.cpp)
+    target_link_libraries(AreaLightTests PRIVATE Scene Renderer)
+    target_include_directories(AreaLightTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_compile_definitions(AreaLightTests PRIVATE DX12_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../assets/")
+    if(MSVC)
+        target_compile_options(AreaLightTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(AreaLightTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME AreaLightTests COMMAND AreaLightTests)
+    set_tests_properties(AreaLightTests PROPERTIES TIMEOUT 120)
+endif()
 # 新規シーンの太陽の既定（editor/LightMath.h の数式）。W05-22。
 if(TARGET Renderer)
     find_package(directxmath CONFIG REQUIRED)

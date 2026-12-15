@@ -187,3 +187,17 @@ TS 側（`tools/mcp-server`）は NB の担当。
 - Epic のとき `m_shadowDsvHandles[3]` は、解放済みの旧リソースを指したまま残る（今は誰も使わない）。`kNumCascades` で回すコードを足すときは、`epicCsm.active` のとき 3 本までにすること。
 - バイアスを下げてよい判定は「適用済み revision==2、フォワード（MASK 含む）・スキンド・地形・水・植生のどれも V1 へ縮退していない」こと。VG は V2 PSO が初回描画まで 0 のため判定に入らない。
 - 未確認（実機）: 植生と VG の Epic 経路。検証シーンに植生と VG を置き、`DX12_D3D_DEBUG=1` でエラー 0 件を夜間に確認すること。
+
+## 11. C4: LTC の面光源（W3-C4 / LS-06）
+
+面光源は新しいコンポーネント `AreaLight`（`src/ecs/components/AreaLight.h`。保存キー `areaLight`）。形は矩形（バーンドア付き）・円盤・チューブ。`Components.h` / `ClusteredLightCulling.h` / `ClusterCull.hlsl` は変えない。
+
+- **オプトイン**: AreaLight を置かないシーンは、ライト列も保存のバイト列も設定の指紋も従来と同じ。設定は `ShadingSettings` の旧 `_pad[3]` の中（`areaLightsMode`: 0 = LTC / 1 = 代表点、`maxLtcLights`: 0 = 既定 16）。0 が既定になる向きで持つので指紋が変わらない。保存は `settingsV2.shading`（既定と違う欄だけ）。
+- **詰め込み**: `renderer/AreaLightPacking.h` が唯一の口。type 2 rect / 3 disk / 4 tube。`LightGPU` の読み替え表は同ファイルの先頭。カリングは「半角 90° のスポット」として行う（`cosOuter = 0`、`sinOuter = 1`）。
+- **V1 のシーン**（`shadingRevision` が 1、または V2 の PSO が 1 本でも V1 へ縮退している間）と、V2 でも `maxLtcLights` を超えた灯・`areaLightsMode = 1`・表を読めないときは、中心のスポット（半角 89°）へ縮退して送る。`dx12_get_shading` の `areaLights` に数が出る（`v1Fallback` が AREA_LIGHT_V1_FALLBACK の相当）。
+- **LTC の表**: `assets/engine/ltc/ltc_ggx_v2.dds`（64x64 R16G16B16A16F x 2 枚の配列）。`tools/gen/ltc_fit.py` の自作フィット（Heitz et al. 2016 の手法の文章と式だけを参照。公開のコードと表は読んでいない。BRDF は `BrdfV2.hlsli` と同じ高さ相関 Smith の GGX）。`python tools/gen/ltc_fit.py` で再生成（約 40 秒）、`python -m pytest tools/gen/test_ltc_fit.py` で検証。クラスタのテーブルの t35 へ、V2 のシーンに AreaLight が現れた最初のフレームに作って書く（`LtcTables`）。
+- **シェーダ**: `shaders/forward/Ltc.hlsli`。多角形（矩形 4 頂点、円盤 12 角形、チューブは正対する細い矩形）を M^-1 で変換し、**地平線（z = 0）で厳密に切って**辺のベクトル形状係数の z 成分を足す。計画書の「球の LUT で引く近似（切らない）」は、M^-1 の変換後に地平線をまたぐ多角形で 10〜50% ずれたため採らなかった。鏡面 = (F0 A + F90 B) x 形状係数 x マルチスキャッタ補償、拡散 = albedo (1 - metallic) (1 - 鏡面アルベド) x Lambert の形状係数。`Lighting.hlsli` の灯のループで **スポットの分岐より前**（`L.type > 1.5`）。影響半径の端は最後の 25% の滑らかな窓。
+- **バーンドア**（rect）: 着目点から見える区間を軸ごとに詰める（`BarnClipAxis`。CPU の写しは `AreaLightPacking.h`）。
+- **他の読み手**: フォグ（V1 / V2 とも）と RT ヒット / DDGI は、type 2 以上を「中心の点光源 + 形状係数のクランプ min(π, 面積 cosθ / d²)」として扱う（影・コーン無し）。コンタクトシャドウは `contactChannel = -1` なので読まない。パストレーサーはライトを ECS の PointLight / SpotLight から直接作るので AreaLight は入らない（二重に数えない。発光三角形としての追加は未実装）。
+- **精度**（`tools/gen/test_ltc_fit.py`）: 矩形 76 配置 x roughness 10 段 x 視線角 9 段 x F0 2 値で、LTC の積分と GGX の力ずくの積分の差を「その (roughness, NoV, F0) の鏡面アルベド」で割った平均が 2% 以内。
+- **未実装 / 省略**（W4 以降）: `castShadows` のスポットの影（保存だけ）、`twoSided` の裏面（保存だけ）、EON のアルベド比、異方性・シーン・クリアコートの重ね、Inspector の節と Lua の bind、サイズのハンドル、PT の発光三角形、`scene_lint`（master に無い）。

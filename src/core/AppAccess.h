@@ -165,6 +165,9 @@ struct AppAccess
     // W2-C9: 今 PSO に反映済みの shadingRevision（1 / 2）。IBL のテーブルに LUT v2 入りのブロックを張るのは、V2 の PSO が実際に載っているときだけ
     //   （シーンを 2 へ切り替えた直後の 1 フレームは V1 の PSO のまま。そこへ LUT v2 を張ると V1 の式が別の並びの LUT を読んでしまう）。定義は ApplicationPipeline.cpp。
     static int AppliedShadingRevision();
+    // W3-C4: 面光源（type 2 以上）をクラスタのライト列へ送ってよいか。V2 の PSO がフォワード系すべてに載っているときだけ true
+    //   （V1 の PS が type 2 をスポットとして読むため。false の間は中心のスポットへ縮退して送る）。定義は ApplicationPipeline.cpp。
+    static bool AreaLightsV2Ready(const Application& app);
     // W2-C9: LUT v2 入りの IBL ブロックを張ってよいか（フラグ ShadingV2b.z の bit0/bit2 を立てるかも同じ判定）。V1 の PSO が 1 本でも同じテーブルで描かれうるなら false
     //   （V1 の式は LUT v2 を別の並び・別の UV で読むので壊れる）: V2 が適用済み + brdfV2 + LUT v2 が焼けている + 縮退した V2 PSO が無い（フォワード / スキンド / 地形）
     //   + 水・植生が V2 PSO を持つ + 全グラフ材質（Forward）の描ける版が V2。VG は自分の resolve PSO が V2 のとき（V2PsoCount）だけ呼び側で足す。定義は ApplicationPipeline.cpp。

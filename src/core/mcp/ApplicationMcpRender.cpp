@@ -8,6 +8,7 @@
 #include "core/mcp/McpRegistrar.h"
 #include "renderer/DdgiVolume.h"
 #include "core/AppAccess.h"
+#include "core/sub/LightingState.h"   // W3-C4: get_shading の areaLights
 #include "graphics/RenderBackendExt.h"
 
 namespace dx12e
@@ -245,7 +246,16 @@ void McpRegistrar::RegisterRender(Application& app, McpContext& ctx)
                               {"appliedRevision", applied},
                               {"v2PsoCount", v2Fwd + v2Skin + v2Terr + v2Water + v2Fol + v2Vg},
                               {"v2Pso", {{"forward", v2Fwd}, {"skinned", v2Skin}, {"terrain", v2Terr},
-                                         {"water", v2Water}, {"foliage", v2Fol}, {"vg", v2Vg}}}};
+                                         {"water", v2Water}, {"foliage", v2Fol}, {"vg", v2Vg}}},
+                              // W3-C4 / LS-06: 面光源。mode 0 = LTC / 1 = 代表点。maxLtcLights 0 = 既定 16。
+                              //   count = 収集した面光源、ltc = LTC で評価、repPoint = V2 で代表点へ縮退、v1Fallback = V1 のシーンで中心のスポットへ縮退（AREA_LIGHT_V1_FALLBACK 相当）。
+                              {"areaLights", {{"mode", static_cast<int>(sh.areaLightsMode)},
+                                              {"maxLtcLights", sh.maxLtcLights ? static_cast<int>(sh.maxLtcLights) : 16},
+                                              {"count", app.Sub<LightingState>().areaLightsTotal},
+                                              {"ltc", app.Sub<LightingState>().areaLightsLtc},
+                                              {"repPoint", app.Sub<LightingState>().areaLightsRepPoint},
+                                              {"v1Fallback", app.Sub<LightingState>().areaLightsV1Fallback},
+                                              {"ltcTableReady", app.Sub<LightingState>().ltcTableWritten}}}};
         });
 
     app.McpDefine("set_shading", "multiScatter:any,shadingRevision:any,microShadow:any,horizonOcclusion:any,gtso:any,microShadowK:any,horizonK:any", MCP_REG_HANDLER

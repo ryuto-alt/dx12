@@ -1276,6 +1276,13 @@ void AppAccess::UpdateShadingRevision(Application& app)
 
 int AppAccess::AppliedShadingRevision() { return s_shadingRevApplied; }
 
+bool AppAccess::AreaLightsV2Ready(const Application& app)
+{
+    if (!app.m_scene || app.m_scene->GetShadingSettings().shadingRevision != 2) return false;
+    if (s_shadingRevApplied != 2) return false;
+    return !(s_v2Degraded[0] || s_v2Degraded[1] || s_v2Degraded[2]);
+}
+
 bool AppAccess::LutV2Usable(const Application& app)
 {
     if (!app.m_scene || !app.m_iblReady || !app.m_iblBaker) return false;

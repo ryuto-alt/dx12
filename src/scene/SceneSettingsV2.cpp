@@ -95,6 +95,11 @@ const json& GroupIn(const json& settings, const char* group)
 float ClampF(float v, float lo, float hi, float def) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; }
 
 // ---- 範囲の丸め（読み込みの後。範囲は既定の値を含む）----
+void SanitizeShading(ShadingSettings& sh)
+{
+    sh.areaLightsMode = std::min<u8>(sh.areaLightsMode, 1);
+    sh.maxLtcLights   = std::min<u8>(sh.maxLtcLights, 64);   // 0 = 既定 16
+}
 void SanitizeShadowPcss(ShadowPcssSettings& pc)
 {
     pc.staticCacheMode = std::min<u8>(pc.staticCacheMode, 2);
@@ -166,7 +171,7 @@ void LoadSceneSettingsV2(Scene& scene, const json& root)
         UNO_SV2_LOAD(FIELDS, obj, kDef, GroupIn(all, NAME))                       \
         SANITIZE;                                                                 \
     }
-    UNO_SV2_LOAD_GROUP("shading",       UNO_SV2_SHADING,       ShadingSettings,       GetShadingSettings,       (void)obj)
+    UNO_SV2_LOAD_GROUP("shading",       UNO_SV2_SHADING,       ShadingSettings,       GetShadingSettings,       SanitizeShading(obj))
     UNO_SV2_LOAD_GROUP("shadowPcss",    UNO_SV2_SHADOWPCSS,    ShadowPcssSettings,    GetShadowPcssSettings,    SanitizeShadowPcss(obj))
     UNO_SV2_LOAD_GROUP("contactShadow", UNO_SV2_CONTACTSHADOW, ContactShadowSettings, GetContactShadowSettings, SanitizeContactShadow(obj))
     UNO_SV2_LOAD_GROUP("volumetricFog", UNO_SV2_VOLUMETRICFOG, VolumetricFogSettings, GetVolumetricFogSettings, SanitizeFog(obj))
