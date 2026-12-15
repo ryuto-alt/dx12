@@ -1057,8 +1057,8 @@ void Application::RenderWhatsNewPopup()
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowViewport(vp->ID);
     ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    const float wnW = (std::min)(ui::Px(900.0f), vp->WorkSize.x * 0.94f);
-    const float wnH = (std::min)(ui::Px(860.0f), vp->WorkSize.y * 0.88f);
+    const float wnW = (std::min)(ui::Px(980.0f), vp->WorkSize.x * 0.94f);
+    const float wnH = (std::min)(ui::Px(900.0f), vp->WorkSize.y * 0.88f);
     ImGui::SetNextWindowSize(ImVec2(wnW, wnH), ImGuiCond_Appearing);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::Px(8.0f));

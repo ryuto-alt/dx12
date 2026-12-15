@@ -94,12 +94,14 @@ ImVec4 KindTint(relnotes::Kind k)
 
 // 文字の大きさ（論理 px。描くときに P() を通す）。本文はエディタ標準（16）以上に揃える。
 // （このフォントは em が小さく、ImGui の既定 16 で描いても見かけは 12px 相当。そのぶん大きめに取る）
-constexpr float kPillPx = 14.0f;     // バッジ（種類・件数）・分野名
-constexpr float kPillH  = 26.0f;
-constexpr float kBodyPx = 18.0f;     // 本文・項目の題
-constexpr float kDescPx = 17.0f;     // 説明文
-constexpr float kMetaPx = 15.0f;     // 日付・件数・補足
-constexpr float kCardTitlePx = 19.0f;
+constexpr float kPillPx = 16.0f;     // バッジ（種類・件数）・分野名
+constexpr float kPillH  = 30.0f;
+constexpr float kBodyPx = 20.0f;     // 本文・項目の題
+constexpr float kDescPx = 19.0f;     // 説明文
+constexpr float kMetaPx = 17.0f;     // 日付・件数・補足・注記
+constexpr float kCardTitlePx = 21.0f;
+constexpr float kHeadingPx = 30.0f;  // 画面の見出し
+constexpr int   kMinCardChars = 28;  // 2 列のカード 1 枚が本文をこの字数ぶん取れないときは 1 列に落とす
 
 // 色つきの小さなラベル（角丸の薄い面 + 文字）。幅を返す。
 float Pill(ImDrawList* dl, ImVec2 pos, const char* label, const ImVec4& tint)
@@ -165,7 +167,7 @@ Action Draw(State& s)
     {
         int f[3];
         const bool upgraded = !s.manual && relnotes::ParseVersion(s.from, f) && relnotes::CompareVersions(s.from, s.to) < 0;
-        const float px = 28.0f;
+        const float px = kHeadingPx;
         float x = wp.x + pad;
         const float lineH = P(px) + P(4.0f);
         auto seg = [&](const char* t, const ImVec4& c) {
@@ -273,7 +275,8 @@ Action Draw(State& s)
                         size_t cut = t.size() - 1;
                         while (cut > 0 && (static_cast<unsigned char>(t[cut]) & 0xC0) == 0x80) --cut;   // UTF-8 の先頭バイトまで戻す
                         t.resize(cut);
-                        if (t.size() > 3 && TextW(FBody(), kDescPx, (t + "…").c_str()) <= availW) { t += "…"; break; }
+                        // 省略記号は ASCII の「...」で描く（このフォントに「…」の字が無く、何も出ずに切れて見えた）
+                        if (t.size() > 3 && TextW(FBody(), kDescPx, (t + "...").c_str()) <= availW) { t += "..."; break; }
                     }
                     cdl->AddText(FBody(), P(kDescPx), ImVec2(hx, a.y + (rh - P(kDescPx)) * 0.5f - P(0.5f)), U(th::TextMid), t.c_str());
                 }
@@ -284,24 +287,30 @@ Action Draw(State& s)
             {
                 // ---- 注目カード（2 列）----
                 const float gap = P(12.0f);
-                const float cw = (w - gap) * 0.5f;
+                const float cpadPre = P(16.0f);
+                // 幅が狭くて 2 列だとカード本文が kMinCardChars 字に満たないときは 1 列
+                std::string probe;
+                for (int k = 0; k < kMinCardChars; ++k) probe += "\xE3\x81\x82";   // あ
+                const bool twoCol = ((w - gap) * 0.5f - cpadPre * 2.0f) >= TextW(FBody(), kDescPx, probe.c_str());
+                const size_t cols = twoCol ? 2 : 1;
+                const float cw = twoCol ? (w - gap) * 0.5f : w;
                 const float cpad = P(16.0f);
                 const float iconD = P(40.0f);
                 const float textX = cpad + iconD + P(12.0f);
                 const float titleW = cw - textX - cpad;
                 const float bodyW = cw - cpad * 2.0f;
-                for (size_t i = 0; i < r.highlights.size(); i += 2)
+                for (size_t i = 0; i < r.highlights.size(); i += cols)
                 {
                     float rowH = 0.0f;
                     float hs[2] = { 0, 0 };
-                    for (size_t c = 0; c < 2 && i + c < r.highlights.size(); ++c)
+                    for (size_t c = 0; c < cols && i + c < r.highlights.size(); ++c)
                     {
                         const relnotes::Highlight& hl = r.highlights[i + c];
                         const float head = std::max(iconD, P(21.0f) + P(4.0f) + TextH(FBold(), kCardTitlePx, titleW, hl.title.c_str()));
                         hs[c] = cpad + head + P(10.0f) + TextH(FBody(), kDescPx, bodyW, hl.body.c_str()) + cpad;
                         rowH = std::max(rowH, hs[c]);
                     }
-                    for (size_t c = 0; c < 2 && i + c < r.highlights.size(); ++c)
+                    for (size_t c = 0; c < cols && i + c < r.highlights.size(); ++c)
                     {
                         const relnotes::Highlight& hl = r.highlights[i + c];
                         const ImVec2 a(x0 + static_cast<float>(c) * (cw + gap), y);
