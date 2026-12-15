@@ -430,8 +430,24 @@ try {
     $cmdArgs =($args2 | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }) -join ' '
     $oldCp = $null
     try { $oldCp = ((& cmd /c chcp 2>$null) -replace '\D', '') } catch {}
-    & cmd /c "chcp 65001>nul && cmake $cmdArgs"
-    $code = $LASTEXITCODE
+    # 出力は流しながら溜める(LNK1235 の自動復旧用)。cmd は chcp 65001 下なので、受け取る側も UTF-8 にして表示を壊さない。
+    $oldOutEnc = [Console]::OutputEncoding
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $buildOut = [Collections.Generic.List[string]]::new()
+    try {
+        & cmd /c "chcp 65001>nul && cmake $cmdArgs" 2>&1 | ForEach-Object { $buildOut.Add([string]$_); $_ }
+        $code = $LASTEXITCODE
+        # LNK1235(COFF シンボル テーブルが壊れている): ライブラリ(CoreApp.lib など)の中身の構成が変わった最初のリンクで、
+        # 開発リンク(/INCREMENTAL)の .ilk を引き継いだ増分リンクが出す。ライブラリは壊れていない(同じ入力でも .ilk が無ければ通る)。
+        # .ilk を消して 1 回だけ建て直す(docs/BUILD_SPEED.md §12.6)。
+        if ($code -ne 0 -and ($buildOut | Where-Object { $_ -match 'LNK1235' } | Select-Object -First 1)) {
+            $ilks = @(Get-ChildItem -Path $dirFull -Filter *.ilk -File -Recurse -ErrorAction SilentlyContinue)
+            Write-Host "[build] LNK1235 を検出。増分リンクの .ilk $($ilks.Count) 件を消して 1 回だけ建て直す"
+            $ilks | Remove-Item -Force -ErrorAction SilentlyContinue
+            & cmd /c "chcp 65001>nul && cmake $cmdArgs" 2>&1 | ForEach-Object { $buildOut.Add([string]$_); $_ }
+            $code = $LASTEXITCODE
+        }
+    } finally { [Console]::OutputEncoding = $oldOutEnc }
     if ($oldCp -match '^\d+$' -and $oldCp -ne '65001') { & cmd /c "chcp $oldCp>nul" }   # 呼び出し元のコンソール コードページを戻す
     Write-Host ("[build] {0} in {1:n1}s (exit {2})" -f ($(if ($code -eq 0) { 'OK' } else { 'FAILED' })), $bsw.Elapsed.TotalSeconds, $code)
     $ccAfter = Get-CcacheCounters
