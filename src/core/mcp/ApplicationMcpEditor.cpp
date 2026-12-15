@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
 #include "ecs/components/CameraComponent.h"
 #include "ecs/components/CharacterController.h"
@@ -190,12 +191,12 @@ void Application::RegisterMcpEditorMethods()
             {
                 resp["ok"] = true;
                 resp["result"] = {{"mode", "Playing"}, {"sceneGeneration", m_sceneGeneration}};
-                if (!m_mcpPlayLayout.is_null()) resp["result"]["layout"] = m_mcpPlayLayout;
+                if (!Sub<McpIoState>().playLayout.is_null()) resp["result"]["layout"] = Sub<McpIoState>().playLayout;
             }
             else
             {
                 // 単一スロット: 既にモード遷移待ちなら 2件目を弾く(上書きで1件目が宙吊りになるのを防ぐ)。
-                if (m_mcpModeReply.client != 0)
+                if (Sub<McpIoState>().modeReply.client != 0)
                     throw McpError(McpErr::ModeConflict, "a mode change is already pending; retry shortly",
                         "直前の play / stop の応答を待ってから呼ぶ。今の状態は dx12_get_mode で分かる");
                 // 作業ツリーを書き換える Git の操作（エディタの Git 窓）の最中は、シーンの読み直し・保存と競合するので始めない
@@ -204,13 +205,13 @@ void Application::RegisterMcpEditorMethods()
                         "Git の操作が終わってから撃ち直す（dx12_git_status で状態を確認できる）");
                 // ★配置検査は「Editor の今」でやること。Play に入ってから測ると物理が
                 //   落とした後・押し出した後の位置を見ることになり、埋まりも浮きも嘘になる。
-                //   結果は遅延応答へ持ち越す（m_mcpPlayLayout）。
-                m_mcpPlayLayout = McpLayoutSummary();
+                //   結果は遅延応答へ持ち越す（Sub<McpIoState>().playLayout）。
+                Sub<McpIoState>().playLayout = McpLayoutSummary();
                 // 実切替は EnterPlayMode(snapshot/script init/GPU) を伴うためフレーム境界で遅延。
                 // 遷移確定後に Run() のモード応答ブロックが本物のモード(or 失敗)を返す。
                 m_pendingMode = EngineMode::Playing;
                 m_modeChangeRequested = true;
-                m_mcpModeReply = deferred;
+                Sub<McpIoState>().modeReply = deferred;
                 isDeferred = true;
             }
         });
@@ -226,12 +227,12 @@ void Application::RegisterMcpEditorMethods()
             }
             else
             {
-                if (m_mcpModeReply.client != 0)
+                if (Sub<McpIoState>().modeReply.client != 0)
                     throw McpError(McpErr::ModeConflict, "a mode change is already pending; retry shortly",
                         "直前の play / stop の応答を待ってから呼ぶ。今の状態は dx12_get_mode で分かる");
                 m_pendingMode = EngineMode::Editor;
                 m_modeChangeRequested = true;     // 次フレームで EnterEditorMode()(snapshot 復元)
-                m_mcpModeReply = deferred;
+                Sub<McpIoState>().modeReply = deferred;
                 isDeferred = true;
             }
         });
@@ -349,20 +350,20 @@ void Application::RegisterMcpEditorMethods()
             //   固定しただけでは TAA / フォグ / SSGI の履歴が撮影までのフレーム数ぶん育つので、絵が撮るたびにずれる。
             if (params.value("deterministic", false) || iblWait > 0 || AppAccess::FreezePinsRender(*this))
             {
-                if (((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0) || m_mcpFinalShot.reply.client != 0)
+                if (((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0) || Sub<McpIoState>().finalShot.reply.client != 0)
                     throw McpError(McpErr::ModeConflict,
                         "another deterministic screenshot is in flight; retry shortly",
                         "前の決定論スクショの応答を待ってから撮る（settleFrames ぶん、既定 8 フレームで返る）。"
                         "waitIblRebake:true は IBL の焼き直しが未了のとき決定論経路に回るので、deterministic:false でも同じ衝突が起きる");
-                m_mcpFinalShot = {};
-                m_mcpFinalShot.path          = params.value("path", std::string());
-                m_mcpFinalShot.reply         = deferred;
-                m_mcpFinalShot.wantSceneRt   = true;
-                m_mcpFinalShot.deterministic = true;
+                Sub<McpIoState>().finalShot = {};
+                Sub<McpIoState>().finalShot.path          = params.value("path", std::string());
+                Sub<McpIoState>().finalShot.reply         = deferred;
+                Sub<McpIoState>().finalShot.wantSceneRt   = true;
+                Sub<McpIoState>().finalShot.deterministic = true;
                 mcpibl::Arm(params.value("waitIblRebake", false), iblWait);   // W1-FU-E-30
                 // gizmos:false = この 1 枚だけデバッグ描画を止める(既定 true = 従来どおり)。
-                // 撮り終われば m_mcpFinalShot ごと {} に戻るので後始末は不要。
-                m_mcpFinalShot.hideGizmos    = !params.value("gizmos", true);
+                // 撮り終われば Sub<McpIoState>().finalShot ごと {} に戻るので後始末は不要。
+                Sub<McpIoState>().finalShot.hideGizmos    = !params.value("gizmos", true);
                 // ★履歴を捨ててから固定フレーム数だけ回す（#31）。
                 //   位相を固定しただけでは「ピンポンの偶奇」と「撮る前に何フレーム回っていたか」で
                 //   結果がわずかに残るので（実測 240 フレーム回しても 1% 残った）、
@@ -397,7 +398,7 @@ void Application::RegisterMcpEditorMethods()
     //   1 フレーム描いてから撮るので遅延応答。
     McpDefine("screenshot_final", "crop:object,deterministic:bool,format:string,formats:any,gizmos:bool,height:int,maxEdge:any,path:string,quality:int,settleFrames:int,waitIblRebake:bool,width:int", DX12E_MCP_HANDLER
         {
-            if (m_mcpFinalShot.reply.client != 0 || m_mcpFinalShot.pending || ((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0))   // FU-E-24: freeze_time の固定は撮影中ではない
+            if (Sub<McpIoState>().finalShot.reply.client != 0 || Sub<McpIoState>().finalShot.pending || ((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0))   // FU-E-24: freeze_time の固定は撮影中ではない
                 throw McpError(McpErr::ModeConflict,
                     "a final screenshot is already pending; retry shortly",
                     "前の screenshot_final の応答を待ってから撮る（通常 1〜9 フレームで返る）。"
@@ -405,37 +406,37 @@ void Application::RegisterMcpEditorMethods()
             // W1-C9（BUG-17）: waitIblRebake:true なら IBL の焼き直しが終わるまで収束フレームを足す（待つ必要があるときだけ決定論経路へ）。
             const int iblWait = params.value("waitIblRebake", false) ? AppAccess::IblRebakeWaitFrames(*this) : 0;
             const bool det = params.value("deterministic", false) || iblWait > 0 || AppAccess::FreezePinsRender(*this);   // FU-E-24: 固定中は常に決定論
-            m_mcpFinalShot = {};
-            m_mcpFinalShot.path          = params.value("path", std::string());
-            m_mcpFinalShot.reply         = deferred;
-            m_mcpFinalShot.deterministic = det;
+            Sub<McpIoState>().finalShot = {};
+            Sub<McpIoState>().finalShot.path          = params.value("path", std::string());
+            Sub<McpIoState>().finalShot.reply         = deferred;
+            Sub<McpIoState>().finalShot.deterministic = det;
             mcpibl::Arm(params.value("waitIblRebake", false), iblWait);   // W1-FU-E-30
             // ★gizmos:false = この 1 枚だけエディタのデバッグ描画(アイコン / 選択枠 /
             //   カメラ視錐台の水色の線 / 物理・ナビのワイヤ / 床グリッド)を止めて撮る。
             //   既定 true は従来どおり。render_debug と同じで「必ず元へ戻す」が要るが、
-            //   状態を m_mcpFinalShot に載せてあるので撮影完了時の {} 代入で自動的に戻る
+            //   状態を Sub<McpIoState>().finalShot に載せてあるので撮影完了時の {} 代入で自動的に戻る
             //   ＝戻し忘れが構造的に起きない。
-            m_mcpFinalShot.hideGizmos    = !params.value("gizmos", true);
+            Sub<McpIoState>().finalShot.hideGizmos    = !params.value("gizmos", true);
             // ★Q2: 出力形式（png / pfm / exr。pfm・exr はポスト前の線形 float）と任意解像度（width/height。--size が既定）。
             //   何も指定しなければ従来どおり PNG のみ・ビューポート矩形（絵もビット一致）。
             {
                 std::string oerr;
                 if (!SetupFinalShotOptions(params, oerr))
                 {
-                    m_mcpFinalShot = {};
+                    Sub<McpIoState>().finalShot = {};
                     throw McpError(McpErr::InvalidParam, oerr,
                         "format は png|jpeg|pfm|exr（formats:[..] で複数）/ jpeg: quality 50..95 / maxEdge（png・jpeg のみ）は 16..16384 か \"std\"(1568) \"hi\"(2576) / crop は {x,y,w,h}（0..1）/ width と height は両方指定（1 辺 16〜8192・総画素 8192x4096 まで。"
                         "pfm/exr は 4096x4096 まで）/ 起動引数 --size WxH が既定");
                 }
             }
-            if (det && m_mcpFinalShot.offW > 0)
+            if (det && Sub<McpIoState>().finalShot.offW > 0)
             {
                 // オフスクリーン: 解像度の切替を待ってから収束フレームを数える（ServiceOffscreenShot が進める）。
-                m_mcpFinalShot.offSettle  = std::clamp(params.value("settleFrames", 8), 1, 240) + iblWait;
+                Sub<McpIoState>().finalShot.offSettle  = std::clamp(params.value("settleFrames", 8), 1, 240) + iblWait;
                 Sub<PlayState>().deterministicFramesLeft = 0;
                 Sub<PlayState>().deterministicCapture    = true;
             }
-            else if (!det && m_mcpFinalShot.offW > 0)
+            else if (!det && Sub<McpIoState>().finalShot.offW > 0)
             {
                 // 非決定論のオフスクリーン: pending は ServiceOffscreenShot が切替後に立てる。
             }
@@ -453,7 +454,7 @@ void Application::RegisterMcpEditorMethods()
             }
             else
             {
-                m_mcpFinalShot.pending = true;   // 次に描くフレームの ImGui 直前でコピーされる
+                Sub<McpIoState>().finalShot.pending = true;   // 次に描くフレームの ImGui 直前でコピーされる
             }
             isDeferred = true;
         });
@@ -469,14 +470,14 @@ void Application::RegisterMcpEditorMethods()
             //   dx12_imgui_screenshot と同じ経路（遅延応答）へ回す。返り値の形は上位互換（path/width/height + α）。
             if (vinput::Enabled() && !m_isGameMode && m_imguiManager)
             {
-                if (m_mcpFinalShot.reply.client != 0 || m_mcpFinalShot.pending || ((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0))
+                if (Sub<McpIoState>().finalShot.reply.client != 0 || Sub<McpIoState>().finalShot.pending || ((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0))
                     throw McpError(McpErr::ModeConflict,
                         "a screenshot is already pending; retry shortly",
                         "前のスクショの応答を待ってから撮る（通常 1〜2 フレームで返る）");
-                m_mcpFinalShot = {};
-                m_mcpFinalShot.reply     = deferred;
-                m_mcpFinalShot.withImGui = true;
-                m_mcpFinalShot.pending   = true;
+                Sub<McpIoState>().finalShot = {};
+                Sub<McpIoState>().finalShot.reply     = deferred;
+                Sub<McpIoState>().finalShot.withImGui = true;
+                Sub<McpIoState>().finalShot.pending   = true;
                 isDeferred = true;
                 return;
             }
@@ -755,7 +756,7 @@ void Application::RegisterMcpEditorMethods()
             //   (B) 既存のデバッグ表示トグルへの振り分け     … 既に実装済みのもの
             //       shadowCascade = shadowParams.w / lightComplexity,clusterGrid,decalCount =
             //       clusterExtra.z / fog* = FogParams.gMisc.z
-            if (m_mcpRenderDebugReply.client != 0)
+            if (Sub<McpIoState>().renderDebugReply.client != 0)
                 throw McpError(McpErr::ModeConflict, "a render_debug capture is already pending; retry shortly",
                     "前の render_debug の応答を待ってから呼ぶ（frames ぶん、既定 3 フレームで返る）");
             if (!m_scene) throw McpError(McpErr::Internal, "no scene",
@@ -813,7 +814,7 @@ void Application::RegisterMcpEditorMethods()
 
             // ---- 引数の検証は「状態を1バイトも変える前」に全部済ませる ----
             // ここを後回しにすると、m_renderDebugMode だけ立って
-            // m_mcpRenderDebugFramesLeft(=後始末の予約) が立たないまま例外で抜け、
+            // Sub<McpIoState>().renderDebugFramesLeft(=後始末の予約) が立たないまま例外で抜け、
             // デバッグ可視化が永久に固着する = シーンビューが真っ暗のまま戻らなくなる。
             // (Play/Stop でもシーン再読込でも直らない。Application のメンバなので)
             const f32 dbgGain       = static_cast<f32>(params.value("gain", 1.0));
@@ -955,9 +956,9 @@ void Application::RegisterMcpEditorMethods()
                 // 何も ON にしない（退避した値をそのまま書き戻して終わる）
             }
 
-            m_mcpRenderDebugFramesLeft = frames;   // 検証済み（上で clamp 済み）
-            m_mcpRenderDebugPath       = params.value("path", std::string());
-            m_mcpRenderDebugReply      = deferred;
+            Sub<McpIoState>().renderDebugFramesLeft = frames;   // 検証済み（上で clamp 済み）
+            Sub<McpIoState>().renderDebugPath       = params.value("path", std::string());
+            Sub<McpIoState>().renderDebugReply      = deferred;
             m_renderDebugWarnings      = warn.dump();
             isDeferred = true;
         });
@@ -995,7 +996,7 @@ void Application::RegisterMcpEditorMethods()
             int n = params.value("frames", params.value("n", 1));
             if (n < 1) n = 1;
             if (n > 600) n = 600;   // ~10s 上限(クライアント timeout 対策)
-            if (m_mcpStepReply.client != 0)
+            if (Sub<McpIoState>().stepReply.client != 0)
                 throw McpError(McpErr::ModeConflict, "a step is already pending; retry shortly",
                     "前の step_frames（または ui_click）の応答を待ってから呼ぶ");
 
@@ -1029,18 +1030,18 @@ void Application::RegisterMcpEditorMethods()
                     m_detStepPrimed = true;
                 }
                 if (m_editorCtx) m_editorCtx->paused = false;   // これから N フレーム進める
-                m_mcpStepHold = params.value("hold", true);
+                Sub<McpIoState>().stepHold = params.value("hold", true);
                 float dt = params.value("dt", 1.0f / 60.0f);
                 if (!(dt > 0.0f) || dt > GameClock::kMaxDeltaTime)
                     throw McpError(McpErr::InvalidParam,
                         "dt は 0 より大きく " + std::to_string(GameClock::kMaxDeltaTime) + " 以下",
                         "1/60 = 0.016667 を既定にしている。物理が 60Hz 固定ステップなので端数が出ない");
                 m_gameClock.SetFixedDelta(dt);
-                m_mcpStepFixedDt = true;
+                Sub<McpIoState>().stepFixedDt = true;
             }
-            m_mcpStepFramesLeft = n;
-            m_mcpStepFramesRequested = n;
-            m_mcpStepReply = deferred;
+            Sub<McpIoState>().stepFramesLeft = n;
+            Sub<McpIoState>().stepFramesRequested = n;
+            Sub<McpIoState>().stepReply = deferred;
             isDeferred = true;
         });
 
@@ -1291,11 +1292,11 @@ void Application::RegisterMcpEditorMethods()
                 throw McpError(McpErr::NotFound,
                     "no active CameraComponent (camera.isActive=true にするか dx12_screenshot を使う)",
                     "先にカメラを置く: dx12_create_entity type:\"camera\"。既にあるなら set_component component:\"camera\" data:{isActive:true}");
-            if (m_mcpGameViewReply.client != 0)
+            if (Sub<McpIoState>().gameViewReply.client != 0)
                 throw McpError(McpErr::ModeConflict, "a game-view screenshot is already pending; retry shortly",
                     "前の screenshot_game_view の応答を待ってから撮る（1 フレームで返る）");
-            m_mcpGameViewPath  = params.value("path", std::string());
-            m_mcpGameViewReply = deferred;   // フレーム境界で描画→撮影→応答(Run ループ側)
+            Sub<McpIoState>().gameViewPath  = params.value("path", std::string());
+            Sub<McpIoState>().gameViewReply = deferred;   // フレーム境界で描画→撮影→応答(Run ループ側)
             isDeferred = true;
         });
 

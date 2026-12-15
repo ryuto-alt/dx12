@@ -62,6 +62,7 @@
 #include "editor/LightMath.h"   // 新規シーンの太陽の既定（W05-22）
 #include "editor/LauncherScreen.h"   // プロジェクトランチャー
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "core/mcp/McpScenePath.h"
 #include "core/mcp/McpDlssWarn.h"
 #include "core/FrameStepLogic.h"   // AutoExposureDt（FU-L-2）
@@ -1041,7 +1042,7 @@ void Application::RecordPerfFrame()
                 rep["worstFrames"] = std::move(worst);
             }
             if (m_benchReply.client != 0)
-                CompleteMcp(m_mcpBridge.get(), m_benchReply, std::move(rep));
+                CompleteMcp(Sub<McpIoState>().bridge.get(), m_benchReply, std::move(rep));
             m_benchReply = {};
             m_benchSamples.clear();
             m_benchWorst.clear();
@@ -2596,7 +2597,7 @@ void Application::RecordPerceptionIds(ID3D12GraphicsCommandList* cmd, ID3D12Reso
 
     auto fail = [&](const std::string& why)
     {
-        FailMcp(m_mcpBridge.get(), job.reply, McpErr::Internal, "perceive: " + why);
+        FailMcp(Sub<McpIoState>().bridge.get(), job.reply, McpErr::Internal, "perceive: " + why);
         job.reply = {};
         EndPerception();
     };
@@ -3115,7 +3116,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
     // 未保存なら先に確認する（保存 / 破棄 / 取り消し）。取り消されたら要求ごと捨てる。
     // モーダル表示中は pending を残して次フレームへ持ち越す。
     bool newSceneAllowed = false;
-    // m_mcpLoadReply は open_scene と共用。この新規シーンが MCP の new_scene のときだけ応答を扱う
+    // Sub<McpIoState>().loadReply は open_scene と共用。この新規シーンが MCP の new_scene のときだけ応答を扱う
     // （MCP は必ず SkipConfirm を立てるので、確認モーダルのキャンセル経路に MCP の応答は来ない。人の Ctrl+N では触らない）。
     const bool mcpNewScene = m_editorCtx->pendingNewScene && m_editorCtx->pendingNewSceneSkipConfirm;
     if (m_editorCtx->pendingNewScene && m_engineMode == EngineMode::Editor)
@@ -3228,9 +3229,9 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         m_mcpIdempotency.clear();   // 別シーンの entity を idempotentReplay で誤返却しないようクリア
         m_editorCtx->sceneLoadFailedPath.clear();   // 新しく作った＝開けなかったシーンの保存停止は解除
         Logger::Info("New scene created");
-        // MCP new_scene の遅延応答（切り替え完了後の実際の結果）。人が始めた新規シーンでは、共用の m_mcpLoadReply
+        // MCP new_scene の遅延応答（切り替え完了後の実際の結果）。人が始めた新規シーンでは、共用の Sub<McpIoState>().loadReply
         // （open_scene のもの）に触らない。
-        if (mcpNewScene && m_mcpLoadReply.client != 0)
+        if (mcpNewScene && Sub<McpIoState>().loadReply.client != 0)
         {
             int entityCount = 0;
             for (auto e : m_scene->GetRegistry().view<NameTag>()) { (void)e; ++entityCount; }
@@ -3243,8 +3244,8 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
                                   {"profile", newSceneProfile},
                                   {"saved", starterSaved}};   // savePath を渡してファイルを作れたときだけ true
             mcpscene::AddTo(result, paths);
-            CompleteMcp(m_mcpBridge.get(), m_mcpLoadReply, std::move(result));
-            m_mcpLoadReply = {};
+            CompleteMcp(Sub<McpIoState>().bridge.get(), Sub<McpIoState>().loadReply, std::move(result));
+            Sub<McpIoState>().loadReply = {};
         }
     }
 
@@ -3304,13 +3305,13 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
             m_editorCtx->pendingLoadPath.clear();
             m_editorCtx->pendingLoadSkipConfirm = false;
             // 保険: 誰かが MCP の遅延応答を積んだままここへ来たら、必ず失敗を返して解放する。
-            // 応答を宙に浮かせると m_mcpLoadReply が残り、以後 open_scene が
+            // 応答を宙に浮かせると Sub<McpIoState>().loadReply が残り、以後 open_scene が
             // 「already in progress」で永久に失敗する（設計を間違えて一度踏んだ）。
-            if (m_mcpLoadReply.client != 0)
+            if (Sub<McpIoState>().loadReply.client != 0)
             {
-                FailMcp(m_mcpBridge.get(), m_mcpLoadReply, McpErr::ModeConflict,
+                FailMcp(Sub<McpIoState>().bridge.get(), Sub<McpIoState>().loadReply, McpErr::ModeConflict,
                         "scene load cancelled by the unsaved-changes prompt");
-                m_mcpLoadReply = {};
+                Sub<McpIoState>().loadReply = {};
             }
         }
     }
@@ -4025,7 +4026,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
                 {
                     nlohmann::json ids = nlohmann::json::array();
                     for (auto a : mcpPrefabAll) ids.push_back(static_cast<u32>(a));
-                    CompleteMcp(m_mcpBridge.get(), req.mcp,
+                    CompleteMcp(Sub<McpIoState>().bridge.get(), req.mcp,
                         nlohmann::json{{"entityId", static_cast<u32>(mcpPrefabRoot)},
                                        {"rootEntityId", static_cast<u32>(mcpPrefabRoot)},
                                        {"entityIds", ids}, {"name", name},
@@ -4038,7 +4039,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
                     // UI 要素: 本体 id + 一緒に生成された全 id(自動 Canvas / ラベル子)を返す
                     nlohmann::json ids = nlohmann::json::array();
                     for (auto a : mcpUiCreated) ids.push_back(static_cast<u32>(a));
-                    CompleteMcp(m_mcpBridge.get(), req.mcp,
+                    CompleteMcp(Sub<McpIoState>().bridge.get(), req.mcp,
                         nlohmann::json{{"entityId", static_cast<u32>(mcpUiPrimary)},
                                        {"entityIds", ids}, {"name", name},
                                        {"sceneGeneration", m_sceneGeneration}});
@@ -4047,7 +4048,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
                 }
                 else if (spawnedEntity != entt::null && reg.valid(spawnedEntity))
                 {
-                    CompleteMcp(m_mcpBridge.get(), req.mcp,
+                    CompleteMcp(Sub<McpIoState>().bridge.get(), req.mcp,
                         nlohmann::json{{"entityId", static_cast<u32>(spawnedEntity)},
                                        {"name", name}, {"sceneGeneration", m_sceneGeneration}});
                     if (!req.mcp.idempotencyKey.empty())
@@ -4055,7 +4056,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
                 }
                 else
                 {
-                    FailMcp(m_mcpBridge.get(), req.mcp, McpErr::Internal,
+                    FailMcp(Sub<McpIoState>().bridge.get(), req.mcp, McpErr::Internal,
                             "spawn failed (model load error? check dx12_get_log): " + req.modelPath);
                 }
             }
@@ -4183,11 +4184,11 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
                         r["note"] = "dx12_sculpt_brush で彫る。当てる場所は dx12_pick / "
                                     "dx12_raycast_precise が返す worldPos をそのまま position に渡すのが確実。";
                     }
-                    CompleteMcp(m_mcpBridge.get(), req.mcp, std::move(r));
+                    CompleteMcp(Sub<McpIoState>().bridge.get(), req.mcp, std::move(r));
                 }
                 else
                 {
-                    FailMcp(m_mcpBridge.get(), req.mcp, McpErr::Internal,
+                    FailMcp(Sub<McpIoState>().bridge.get(), req.mcp, McpErr::Internal,
                             err.empty() ? "failed to create the procedural mesh (dx12_get_log を確認してくれ)"
                                         : err);
                 }
@@ -4402,7 +4403,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         swState.editorMode      = m_engineMode == EngineMode::Editor;
         swState.loading         = m_loading;
         swState.sceneLoadJob    = static_cast<bool>(m_sceneLoadJob);
-        swState.mcpLoadReply    = m_mcpLoadReply.client != 0;
+        swState.mcpLoadReply    = Sub<McpIoState>().loadReply.client != 0;
         swState.pendingLoadPath = !m_editorCtx->pendingLoadPath.empty();
         swState.buildRunning    = IsBuildRunning();
         const char* abortWhy = launcher::SwitchAbortReason(swState);
@@ -4498,7 +4499,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
             if (!reg.valid(root))
             {
                 // 既に(先行サブツリー等で)削除済み。冪等に成功扱い(deletedCount=0)。
-                CompleteMcp(m_mcpBridge.get(), d.mcp,
+                CompleteMcp(Sub<McpIoState>().bridge.get(), d.mcp,
                     nlohmann::json{{"deletedEntityId", static_cast<u32>(root)},
                                    {"deletedCount", 0}, {"sceneGeneration", m_sceneGeneration}});
                 continue;
@@ -4534,7 +4535,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
             for (auto it = subtree.rbegin(); it != subtree.rend(); ++it)
                 if (reg.valid(*it)) m_scene->Remove(Entity(*it, &reg));
 
-            CompleteMcp(m_mcpBridge.get(), d.mcp,
+            CompleteMcp(Sub<McpIoState>().bridge.get(), d.mcp,
                 nlohmann::json{{"deletedEntityId", static_cast<u32>(root)},
                                {"deletedCount", deletedCount},
                                {"sceneGeneration", m_sceneGeneration}});
@@ -4562,21 +4563,21 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
                                                d.mcp.method, McpNowSec());
             if (!reg.valid(d.entity))
             {
-                FailMcp(m_mcpBridge.get(), d.mcp, McpErr::NotFound, "source entity no longer valid");
+                FailMcp(Sub<McpIoState>().bridge.get(), d.mcp, McpErr::NotFound, "source entity no longer valid");
                 continue;
             }
             std::vector<entt::entity> all;
             entt::entity copy = SceneSerializer::DuplicateSubtree(*m_scene, d.entity, PathResolver::AssetsDir(), &all);
             if (copy == entt::null)
             {
-                FailMcp(m_mcpBridge.get(), d.mcp, McpErr::Internal, "duplicate failed");
+                FailMcp(Sub<McpIoState>().bridge.get(), d.mcp, McpErr::Internal, "duplicate failed");
                 continue;
             }
             m_editorCtx->undoSystem.PushCommand(
                 std::make_unique<SpawnPrefabCommand>(m_scene.get(), PathResolver::AssetsDir(), std::move(all)));
             std::string nm = reg.all_of<NameTag>(copy) ? reg.get<NameTag>(copy).name : std::string();
             Logger::Info("Duplicated entity (MCP): {}", nm);
-            CompleteMcp(m_mcpBridge.get(), d.mcp,
+            CompleteMcp(Sub<McpIoState>().bridge.get(), d.mcp,
                 nlohmann::json{{"entityId", static_cast<u32>(copy)}, {"name", nm},
                                {"sceneGeneration", m_sceneGeneration}});
         }
@@ -4911,7 +4912,7 @@ void Application::PrepareFrame(RenderFrameContext& frame)
     // ここをレンダー側にすると renderScale の丸め誤差で絵が伸びる）。
     // ★Q2: オフスクリーン撮影のフレームだけ、アスペクトは撮影解像度のもの（表示矩形と無関係）。
     const f32 renderAspect = OffscreenCaptureFrame()
-        ? static_cast<f32>(m_mcpFinalShot.offW) / static_cast<f32>(m_mcpFinalShot.offH)
+        ? static_cast<f32>(Sub<McpIoState>().finalShot.offW) / static_cast<f32>(Sub<McpIoState>().finalShot.offH)
         : (m_viewSizeW > 0 && m_viewSizeH > 0)   // --view-size: 固定した描画解像度のアスペクト（パネルが違う比でも伸びない）
             ? static_cast<f32>(m_viewSizeW) / static_cast<f32>(m_viewSizeH)
             : static_cast<f32>(mainW) / static_cast<f32>(mainH);
@@ -4923,7 +4924,7 @@ void Application::PrepareFrame(RenderFrameContext& frame)
     //   戻していたので、ゲームカメラの位置から 45 度で撮っていた（fovDegrees が効かない）。
     //   2D ビュー中も同じ（正射＋XY 正対を当てると位置まで書き換わる）。撮った直後に
     //   Run ループが編集カメラを丸ごと復元するので、シーンビューの挙動は変わらない。
-    const bool gameViewShot = (m_mcpGameViewReply.client != 0) && m_engineMode != EngineMode::Playing;
+    const bool gameViewShot = (Sub<McpIoState>().gameViewReply.client != 0) && m_engineMode != EngineMode::Playing;
     if (!m_isGameMode && m_engineMode == EngineMode::Editor && !gameViewShot)
     {
         if (m_editorCtx->view2D)
@@ -5009,9 +5010,9 @@ void Application::PrepareFrame(RenderFrameContext& frame)
             if (!s_camWasBad)
             {
                 std::string lastMcp = "(なし)";
-                if (m_mcpBridge)
+                if (Sub<McpIoState>().bridge)
                 {
-                    const auto cmds = m_mcpBridge->RecentCommands();
+                    const auto cmds = Sub<McpIoState>().bridge->RecentCommands();
                     if (!cmds.empty()) lastMcp = cmds.back().method;
                 }
                 Logger::Error("カメラが非有限値になりました pos=({}, {}, {}) yaw={} pitch={} "
@@ -5561,7 +5562,7 @@ ViewDesc Application::MakeMainViewDesc(const RenderFrameContext& frame) const
     v.outputToBackBuffer = true;
     v.outX = frame.mainOutX;  v.outY = frame.mainOutY;  v.outW = frame.mainOutW;  v.outH = frame.mainOutH;
     if (OffscreenCaptureFrame())   // Q2: 出力はオフスクリーン RT の全面（RenderPostChain が出力先を差し替える）
-    { v.outX = 0; v.outY = 0; v.outW = m_mcpFinalShot.offW; v.outH = m_mcpFinalShot.offH; }
+    { v.outX = 0; v.outY = 0; v.outW = Sub<McpIoState>().finalShot.offW; v.outH = Sub<McpIoState>().finalShot.offH; }
     v.features   = kViewAllFeatures;
     v.primary    = true;
     v.isGameView = (m_isGameMode || m_engineMode == EngineMode::Playing);
@@ -7981,7 +7982,7 @@ void Application::RenderPostChain(const PostChainInputs& in, ID3D12Resource*& ou
         // ---- Q2: 線形 HDR スクリーンショット（screenshot_final {format:"pfm"|"exr"}）----
         // トーンマップ前・露出前のシーン色（TAA / DoF / モーションブラー後）を、撮影の要求があるフレームだけ読み出す。
         // 自動露出と同じ位置・同じ SRV（同じ読み取り状態）。要求が無ければ 1 命令も記録しない。
-        if (m_mcpFinalShot.pending && m_mcpFinalShot.WantLinear() && m_mcpFinalShot.reply.client != 0)
+        if (Sub<McpIoState>().finalShot.pending && Sub<McpIoState>().finalShot.WantLinear() && Sub<McpIoState>().finalShot.reply.client != 0)
             RecordLinearCapture(nativeCmdList, curSceneSrv, pW, pH);
 
         // ---- ローカル露出（UE5 Local Exposure 相当。露出測光の後・ブルームの前）----
@@ -9088,7 +9089,7 @@ void Application::RenderViewportOverlays(RenderFrameContext& frame)
     //   ここより後は ImGui のパネル / ギズモ / オーバーレイが乗るので、必ずこの位置で撮ること（§6 B5）。
     if (OffscreenCaptureFrame())   // Q2: 任意解像度のオフスクリーン RT（uber の出力）を読む
         CaptureFinalBackBufferRegion(nativeCmdList, m_offscreenOutRT->GetResource(), 0, 0,
-                                     m_mcpFinalShot.offW, m_mcpFinalShot.offH);
+                                     Sub<McpIoState>().finalShot.offW, Sub<McpIoState>().finalShot.offH);
     else
         CaptureFinalBackBufferRegion(nativeCmdList, backBuffer, vpLeft, vpTop, vpW, vpH);
     // ---- MCP dx12_perceive: 同じ位置の最終画 + エンティティ ID パス（要求があるフレームだけ）----
@@ -9555,8 +9556,8 @@ void Application::RenderImGuiFrame(RenderFrameContext& frame)
         RenderGitTeamWindow();  // 窓が閉じていても呼ぶ（自動の保存点・結果の通知のため。描画は開いているときだけ）
         RenderGitHubWindow();   // 窓が閉じていても呼ぶ（書き込みの結果の通知・プロジェクト切り替えの後始末のため。描画は開いているときだけ）
         RenderSceneDiskChangeModal();   // 1-E: Git の操作や外部ツールでシーンが書き換わったときの確認（窓が閉じていても出す）
-        if (m_editorCtx->showMcpBridge && m_mcpBridge)
-            McpBridgePanel::Render(*m_mcpBridge, *m_editorCtx);
+        if (m_editorCtx->showMcpBridge && Sub<McpIoState>().bridge)
+            McpBridgePanel::Render(*Sub<McpIoState>().bridge, *m_editorCtx);
         if (m_networkPanel && m_networkSystem)
         {
             if (m_editorCtx->showNetworkStatus)
@@ -9770,7 +9771,7 @@ void Application::SubmitFrame(RenderFrameContext& frame)
     // ---- MCP dx12_imgui_screenshot: ImGui（パネル / ギズモ / 仮想カーソル）まで描き終えた後の
     //   バックバッファ全面を撮る。Present の直前なので、窓が背面 / 画面外 / 最小化でも撮れる
     //   （PrintWindow を使わない）。pending が立っているフレームだけ 1 命令も増やさない範囲で動く。
-    if (m_mcpFinalShot.pending && m_mcpFinalShot.withImGui && !SceneBuilding())   // 覆いのフレームは撮らない（pending は残して、読み込み後の最初の絵で撮る）
+    if (Sub<McpIoState>().finalShot.pending && Sub<McpIoState>().finalShot.withImGui && !SceneBuilding())   // 覆いのフレームは撮らない（pending は残して、読み込み後の最初の絵で撮る）
     {
         const D3D12_RESOURCE_DESC bbd = backBuffer->GetDesc();
         CaptureFinalBackBufferRegion(nativeCmdList, backBuffer, 0, 0,

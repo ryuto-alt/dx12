@@ -16,6 +16,10 @@
 #include "core/sub/PlayState.h"
 #endif
 SUBSYSTEM(Play, PlayState, "core/sub/PlayState.h")   // 段 1: PlaySession / ActionMap / 決定論キャプチャ
+#ifdef UNO_SUBSYSTEM_INCLUDES
+#include "core/sub/McpIoState.h"
+#endif
+SUBSYSTEM(McpIo, McpIoState, "core/sub/McpIoState.h")   // 段 2a: MCP の入出口（ブリッジ / 遅延応答 / スクショ / 仮想入力の待ち）
 // ==== r4 end ====
 // ==== lane-A begin ====
 // ==== lane-A end ====

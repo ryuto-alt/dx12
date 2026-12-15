@@ -154,3 +154,28 @@ GPU リソース / ディスクリプタを持つ State を段 2 以降で移す
 - テスト: `tests/frame_throttle_test.cpp` はソースの文字列を検査していて、3 か所の期待値を新しい書き方へ直した(`Sub<PlayState>().deterministicFramesLeft > 0` など)。
 - 破棄順: `m_sub` は旧 `m_actionMap` / `m_playSession` の宣言位置のまま。PlayState は GPU リソースもディスクリプタも持たず、Shutdown の明示 reset は不要(上の表の #13 で `m_scriptEngine` が先に消え、`&actionMap` はその後のメンバ破棄まで有効)。PlayState の中の破棄は actionMap → session の順(旧は session → actionMap。どちらも他を参照しない純データ)。
 - 後続レーンへ: `m_actionMap` / `m_playSession` / `m_deterministicCapture` / `m_deterministicFramesLeft` を使う新しいコードは `Sub<PlayState>()` を使う。Play 関連の状態を足すなら `PlayState.h` へ(Application.h は変わらない)。
+
+## R4 段 2a: Mcp の入出口(McpIoState)
+
+`src/core/sub/McpIoState.h`(`Subsystems.inc` の `SUBSYSTEM(McpIo, McpIoState, ...)`)。使う TU は `#include "core/sub/McpIoState.h"` だけを書いて `Sub<McpIoState>()` を呼ぶ。2b(McpJobState)は次のコミット。
+**段 7 の `McpContext`(scene / editorCtx / camera / engineMode / sceneGeneration / mcpBridge)を邪魔しない形**にしてある: `m_sceneGeneration` は動かしていない。`bridge` の所有は McpIoState のまま(McpContext は生ポインタで借りる)。
+
+### McpIoState(入出口: ブリッジ / 遅延応答 / スクショ / 仮想入力の待ち)
+
+| 旧(Application のメンバ) | 新 | 置換件数(コメント・テスト文字列を含む。22 ファイル・計 364 件) |
+|---|---|---|
+| `m_mcpBridge`(unique_ptr<McpBridge>) | `Sub<McpIoState>().bridge` | 86 |
+| `m_mcpPortRequest` | `.portRequest` | 5 |
+| `m_mcpModeReply` / `m_mcpLoadReply` / `m_mcpStepReply` / `m_mcpGameViewReply` | `.modeReply` / `.loadReply` / `.stepReply` / `.gameViewReply` | 9 / 30 / 13 / 11 |
+| `m_mcpRenderDebugReply` / `FramesLeft` / `Path` | `.renderDebugReply` / `.renderDebugFramesLeft` / `.renderDebugPath` | 7 / 7 / 2 |
+| `m_mcpStepFramesLeft` / `StepExtra` / `StepFixedDt` / `StepHold` / `StepFramesRequested` | `.stepFramesLeft` ほか同名 | 13 / 6 / 6 / 5 / 4 |
+| `m_mcpGameViewPath` / `m_mcpPlayLayout` | `.gameViewPath` / `.playLayout` | 2 / 7 |
+| `m_mcpFinalShot`(`Application::McpFinalShot`) | `.finalShot`(`McpFinalShot` は `McpIoState.h` の名前空間直下へ) | 132 |
+| `m_mcpVInputWaits`(`Application::McpVInputWait`) | `.vinputWaits`(`McpVInputWait` も同ヘッダ) | 10 |
+| `m_mcpCameraOverride` | `.cameraOverride` | 9 |
+
+- 破棄: `Shutdown()` の表 #2 の位置(最優先)で `Sub<McpIoState>().bridge.reset()`(スレッドを join。元の `m_mcpBridge.reset()` と同じ行)。`m_sub` 自体は Shutdown で reset しない。bridge 以外は GPU 非依存の値(`finalShot.readback` だけ ComPtr だが、元も Application のメンバ破棄まで生きていた)。
+- 破棄順の変化: bridge は元は `m_scriptEngine` の直後の宣言位置だったが、Shutdown が必ず先に reset するので順序は変わらない。それ以外の値メンバは `m_sub`(`m_gameClock` の直後)の破棄まで長生きする(参照する先は無い)。
+- 移さなかったもの(迷うもの): `m_detStepPrimed`(`m_mcp` 接頭辞なし。決定論ステップの粒子の状態)/ `m_benchReply`(bench の遅延応答。別系統)/ `m_lightingUnitsApplied` `m_offscreenWasActive` `m_linearCapture` `m_offscreenOutRT`(Q2 の描画側の状態・GPU リソース)/ `m_perceptionPass`(GPU。表 #10)/ `m_viewLock*`(エディタのカメラ追従)/ `m_virtualInput*`(仮想入力のモード。MCP の外でも使う)/ `m_sceneGeneration`(段 7 の McpContext が参照する)/ `m_mcpPerceive` ほか Git・Undo・冪等・ディスパッチ表(2b)。
+- インライン関数を .cpp へ: `OffscreenCaptureFrame()`(ApplicationOffscreenShot.cpp)/ `SetMcpPort()`(Application.cpp)。
+- Application.h から外した include: なし(2a の State が持つ型は McpDeferred / McpBridge だけで、McpDeferred.h は `m_benchReply` などがまだ値で持つ。McpBridge.h は元から前方宣言)。McpMeta.h / McpUndoTrack.h は 2b。

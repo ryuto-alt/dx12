@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "ecs/components/EditorMarkers.h"
 #include "ecs/components/EntityGuid.h"
 #include "ecs/components/EntityRefs.h"
@@ -809,7 +810,7 @@ void Application::RegisterMcpEntityMethods()
             //   進行中だったジョブの FinishSceneLoad が【こちらの】遅延応答を消費してしまい、
             //   要求したシーンがまだ読まれていないのに ok が返る（実際に踏んだ: 別シーンの
             //   完了で 9 秒後に ok が返り、要求したシーンのロードはその後に始まっていた）。
-            if (m_loading || m_mcpLoadReply.client != 0 || !m_editorCtx->pendingLoadPath.empty() || m_sceneLoadJob
+            if (m_loading || Sub<McpIoState>().loadReply.client != 0 || !m_editorCtx->pendingLoadPath.empty() || m_sceneLoadJob
                 || m_editorCtx->pendingNewScene)
                 throw McpError(McpErr::ModeConflict, "a scene load is already in progress; retry after it completes",
                     "読み込み中のシーンが終わるまで待つ。dx12_ping の sceneLoading が false になったら呼び直す");
@@ -818,10 +819,10 @@ void Application::RegisterMcpEntityMethods()
                 "dx12_list_scenes で実在するシーンのパスを確かめる。新しく作るなら dx12_new_scene",
                 rel, "scenes", {".json"}, "E_NOT_FOUND_SCENE", "list_scenes", json::object());
             // 遅延ロード: フレーム境界の機構が pendingLoadPath を消費し SceneSerializer::Load を行う。
-            // 完了後に m_mcpLoadReply 経由で sceneName/entityCount/sceneGeneration を返す(遅延同期)。
+            // 完了後に Sub<McpIoState>().loadReply 経由で sceneName/entityCount/sceneGeneration を返す(遅延同期)。
             m_editorCtx->pendingLoadPath    = full;
             m_editorCtx->pendingLoadSkipConfirm = true;   // 未保存モーダルを出さない（AI は押せない）
-            m_mcpLoadReply = deferred;
+            Sub<McpIoState>().loadReply = deferred;
             isDeferred = true;
         });
 
@@ -836,7 +837,7 @@ void Application::RegisterMcpEntityMethods()
             if (m_loading)
                 throw McpError(McpErr::ModeConflict, "a project load is already in progress; retry after it completes",
                     "プロジェクトの読み込みが終わるまで待つ（dx12_ping が currentScene を返すようになったら終わり）");
-            if (m_mcpLoadReply.client != 0 || !m_editorCtx->pendingLoadPath.empty() || m_sceneLoadJob)
+            if (Sub<McpIoState>().loadReply.client != 0 || !m_editorCtx->pendingLoadPath.empty() || m_sceneLoadJob)
                 throw McpError(McpErr::ModeConflict, "a scene load is already in progress; retry after it completes",
                     "読み込み中のシーンが終わるまで待つ。dx12_ping の currentScene が変わったら呼び直す");
             // 人が Project 窓などから切り替え・閉じる操作の確認を待っている間は、割り込んで別のプロジェクトを開かない
@@ -1157,7 +1158,7 @@ void Application::RegisterMcpEntityMethods()
         {
             if (!m_uiSystem) throw McpError(McpErr::InvalidParam, "UI システムが無い",
                 "ゲーム内 UI の初期化前。dx12_ping が応答し、シーンが開いてから呼ぶ");
-            if (m_mcpStepReply.client != 0)
+            if (Sub<McpIoState>().stepReply.client != 0)
                 throw McpError(McpErr::ModeConflict, "a step is already pending; retry shortly",
                     "前の ui_click / step_frames の応答（2〜3 フレーム）を待ってから押す");
 
@@ -1200,16 +1201,16 @@ void Application::RegisterMcpEntityMethods()
             else          m_uiSystem->InjectPointerClick(lx, ly);
 
             // 押す→離す→イベント配送で 3 フレーム見る（step_frames と同じ遅延応答に相乗り）。
-            m_mcpStepExtra = {
+            Sub<McpIoState>().stepExtra = {
                 {"target", targetName},
                 {"viewportLocal", {{"x", lx}, {"y", ly}}},
                 {"viewport", {{"width", uiVw}, {"height", uiVh}}},
                 {"moveOnly", moveOnly},
                 {"note", "実マウスと同じ経路へ流したので、前面に別の要素が被っていれば"
                          "押せないのが正しい挙動。結果は dx12_ui_tree / ゲーム側の状態で確かめること"}};
-            m_mcpStepFramesLeft = moveOnly ? 2 : 3;
-            m_mcpStepFramesRequested = m_mcpStepFramesLeft;
-            m_mcpStepReply = deferred;
+            Sub<McpIoState>().stepFramesLeft = moveOnly ? 2 : 3;
+            Sub<McpIoState>().stepFramesRequested = Sub<McpIoState>().stepFramesLeft;
+            Sub<McpIoState>().stepReply = deferred;
             isDeferred = true;
         });
 
@@ -1655,7 +1656,7 @@ void Application::RegisterMcpEntityMethods()
                 {"sceneDirty", m_editorCtx->IsSceneDirty()},   // 未保存の変更があるか
                 // シーン/プロジェクトの読み込み中か。true の間は open_scene / new_scene / open_project が
                 // E_MODE_CONFLICT で断られる。起動直後の操作はこれが false になってから。
-                {"sceneLoading", m_loading || m_sceneLoadJob != nullptr || m_mcpLoadReply.client != 0
+                {"sceneLoading", m_loading || m_sceneLoadJob != nullptr || Sub<McpIoState>().loadReply.client != 0
                                  || !m_editorCtx->pendingLoadPath.empty() || m_editorCtx->pendingNewScene},
                 {"projectLoading", m_loading},
                 // MCP セッション中は編集の 2 秒後に自動で本保存されるので、sceneDirty は
@@ -2000,7 +2001,7 @@ void Application::RegisterMcpEntityMethods()
             // ★読み込み中の new_scene は受け付けない（open_scene と同じ流儀で明示エラー）。
             //   起動直後に受けると、読み込み途中のシーンや後から消化される pendingLoadPath と競合し、
             //   空シーンへの編集が既存シーンに自動保存される事故が実際に起きた。黙って成功を返さない。
-            if (m_loading || m_sceneLoadJob || m_mcpLoadReply.client != 0 || !m_editorCtx->pendingLoadPath.empty()
+            if (m_loading || m_sceneLoadJob || Sub<McpIoState>().loadReply.client != 0 || !m_editorCtx->pendingLoadPath.empty()
                 || m_editorCtx->pendingNewScene)
                 throw McpError(McpErr::ModeConflict, "a scene/project load is in progress; new_scene was not applied",
                     "読み込み中は新規シーンを作れない（既存シーンへ上書きされる恐れ）。dx12_ping の sceneLoading が false になってから呼び直す");
@@ -2027,8 +2028,8 @@ void Application::RegisterMcpEntityMethods()
             m_editorCtx->pendingNewScene        = true;   // フレーム境界で空シーン生成 + sceneGeneration++
             m_editorCtx->pendingNewSceneSkipConfirm = true;   // 未保存モーダルを出さない（AI は押せない）
             // 切り替えが終わってから本当の結果（sceneName / path / entityCount / sceneGeneration）を返す。
-            // open_scene と同じ遅延応答の枠（m_mcpLoadReply）を使う（R1-13）。
-            m_mcpLoadReply = deferred;
+            // open_scene と同じ遅延応答の枠（Sub<McpIoState>().loadReply）を使う（R1-13）。
+            Sub<McpIoState>().loadReply = deferred;
             isDeferred = true;
         });
 

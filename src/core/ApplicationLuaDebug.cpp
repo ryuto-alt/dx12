@@ -11,6 +11,7 @@
 #include "core/AppAccess.h"
 #include "core/Application.h"
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "core/mcp/McpManifestBuild.h"
 #include "editor/EditorContext.h"
 #include "core/playlog/PlayRecorder.h"
@@ -109,9 +110,9 @@ struct AppAccess::LuaDbgHost final : luadbg::IHost
             if (a.m_window->ShouldClose()) return false;
 
             // 読み取り系だけを処理する MCP ポーリング
-            if (a.m_mcpBridge)
+            if (a.Sub<McpIoState>().bridge)
             {
-                a.m_mcpBridge->Poll([&a](uint64_t client, const std::string& line) -> std::string
+                a.Sub<McpIoState>().bridge->Poll([&a](uint64_t client, const std::string& line) -> std::string
                 {
                     using json = nlohmann::json;
                     json req = json::parse(line, nullptr, /*allow_exceptions=*/false);
@@ -204,13 +205,13 @@ void AppAccess::LuaDebugShutdown(Application&)
 
 void AppAccess::LuaDebugFlushDeferred(Application& a)
 {
-    if (g_deferred.empty() || !a.m_mcpBridge) return;
+    if (g_deferred.empty() || !a.Sub<McpIoState>().bridge) return;
     std::vector<DeferredReq> todo;
     todo.swap(g_deferred);
     for (const DeferredReq& d : todo)
     {
         const std::string resp = a.HandleMcpCommand(d.client, d.line);
-        if (!resp.empty()) a.m_mcpBridge->SendToClient(d.client, resp);
+        if (!resp.empty()) a.Sub<McpIoState>().bridge->SendToClient(d.client, resp);
     }
 }
 

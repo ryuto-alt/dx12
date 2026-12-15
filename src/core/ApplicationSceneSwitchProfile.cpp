@@ -6,6 +6,7 @@
 // 既定では何もしない。Arm するのは環境変数 DX12E_SCENE_SWITCH_PROFILE=1 か MCP の op:"arm" / "start" だけ。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "core/AppAccess.h"
 #include "core/LoadProfile.h"
 #include "core/SceneSwitchProfile.h"
@@ -338,7 +339,7 @@ void AppAccess::SceneSwitchFrameBegin(Application& app)
     else
     {
         if (app.m_engineMode != Application::EngineMode::Editor) { DriverFail("not in editor mode (editor mode needs dx12_stop)"); return; }
-        if (app.m_loading || app.m_sceneLoadJob || app.m_mcpLoadReply.client != 0 || !app.m_editorCtx->pendingLoadPath.empty())
+        if (app.m_loading || app.m_sceneLoadJob || app.Sub<McpIoState>().loadReply.client != 0 || !app.m_editorCtx->pendingLoadPath.empty())
         { DriverFail("a scene load is already in progress"); return; }
         ss::BeginSwitch(rel, "editor");
         app.m_editorCtx->pendingLoadPath = PathResolver::AssetsDir() + rel;

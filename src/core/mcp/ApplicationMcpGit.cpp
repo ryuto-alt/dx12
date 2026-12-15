@@ -16,6 +16,7 @@
 //   ・追加の method は ApplicationMcpGitOps.cpp。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "core/AppAccess.h"   // ProtectHumanEditsOrSave（人の未保存の編集を上書きせず退避する）
 #include "core/mcp/McpGitCommon.h"
 #include "editor/EditorContext.h"
@@ -251,7 +252,7 @@ void Application::ServiceMcpGitJob()
             if (note) result["sceneNote"] = note;
         }
         m_mcpGitLast = {{"opId", j.opId}, {"method", j.method}, {"ok", true}, {"finishedAt", NowUnix()}, {"result", result}};
-        if (j.reply.client != 0) CompleteMcp(m_mcpBridge.get(), j.reply, std::move(result));
+        if (j.reply.client != 0) CompleteMcp(Sub<McpIoState>().bridge.get(), j.reply, std::move(result));
         j.active = false;
     };
     auto sendErr = [this, &j](const McpError& e)
@@ -259,7 +260,7 @@ void Application::ServiceMcpGitJob()
         json err = json::object();
         FillMcpErrorFields(err, e);
         m_mcpGitLast = {{"opId", j.opId}, {"method", j.method}, {"ok", false}, {"finishedAt", NowUnix()}, {"error", err}};
-        if (j.reply.client != 0) SendMcp(m_mcpBridge.get(), j.reply, err);
+        if (j.reply.client != 0) SendMcp(Sub<McpIoState>().bridge.get(), j.reply, err);
         j.active = false;
     };
 

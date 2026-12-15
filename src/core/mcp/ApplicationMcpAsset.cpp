@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "ecs/components/CameraComponent.h"
 #include "ecs/components/EditorMarkers.h"
 #include "ecs/components/MeshRenderer.h"
@@ -54,7 +55,7 @@ void Application::RegisterMcpAssetMethods()
                 {"nearZ",    m_camera->GetNearZ()},
                 {"farZ",     m_camera->GetFarZ()},
                 {"orthographic", m_camera->IsOrthographic()},
-                {"overridden", m_mcpCameraOverride},
+                {"overridden", Sub<McpIoState>().cameraOverride},
                 {"mode", m_engineMode == EngineMode::Playing ? "Playing" : "Editor"},
             };
         });
@@ -71,7 +72,7 @@ void Application::RegisterMcpAssetMethods()
             //   Play/Stop の遷移でも自動的に解除される（撮影用の一時状態を持ち越さない）。
             if (params.value("release", false))
             {
-                m_mcpCameraOverride = false;
+                Sub<McpIoState>().cameraOverride = false;
                 if (m_engineMode == EngineMode::Playing) SyncActiveCameraToGlobal();
                 const auto rpos = m_camera->GetPosition();
                 const auto rfwd = m_camera->GetForward();
@@ -83,7 +84,7 @@ void Application::RegisterMcpAssetMethods()
                 return;
             }
             if (m_engineMode == EngineMode::Playing)
-                m_mcpCameraOverride = true;   // ゲームカメラの毎フレーム同期を止める
+                Sub<McpIoState>().cameraOverride = true;   // ゲームカメラの毎フレーム同期を止める
             DirectX::XMFLOAT3 pos = m_camera->GetPosition();
             if (params.contains("position"))
             {
@@ -118,9 +119,9 @@ void Application::RegisterMcpAssetMethods()
                 {"forward",  {nfwd.x, nfwd.y, nfwd.z}},
                 {"yawDeg",   DirectX::XMConvertToDegrees(m_camera->GetYaw())},
                 {"pitchDeg", DirectX::XMConvertToDegrees(m_camera->GetPitch())},
-                {"overridden", m_mcpCameraOverride},
+                {"overridden", Sub<McpIoState>().cameraOverride},
                 {"mode", m_engineMode == EngineMode::Playing ? "Playing" : "Editor"},
-                {"note", m_mcpCameraOverride
+                {"note", Sub<McpIoState>().cameraOverride
                              ? "Play 中のゲームカメラ同期を止めて視点を固定した。"
                                "dx12_set_editor_camera {\"release\":true} で解除（Stop でも自動解除）"
                              : ""},
@@ -899,7 +900,7 @@ void Application::ProcessMcpAssetReloads(ID3D12GraphicsCommandList* cmdList)
     if (!cmdList || !m_resourceManager || !m_scene)
     {
         for (const auto& req : reqs)
-            FailMcp(m_mcpBridge.get(), req.mcp, McpErr::Internal, "renderer not ready");
+            FailMcp(Sub<McpIoState>().bridge.get(), req.mcp, McpErr::Internal, "renderer not ready");
         return;
     }
 
@@ -970,7 +971,7 @@ void Application::ProcessMcpAssetReloads(ID3D12GraphicsCommandList* cmdList)
         Logger::Info("アセット再読込: {} (テクスチャ{}件 / モデル{}件 / 張り替え{}体)",
                      req.relLabel, r.textures.size(), r.models.size(), reboundEntities);
 
-        CompleteMcp(m_mcpBridge.get(), req.mcp,
+        CompleteMcp(Sub<McpIoState>().bridge.get(), req.mcp,
             json{{"path", req.relLabel},
                  {"force", req.force},
                  {"reloaded", static_cast<u32>(total)},

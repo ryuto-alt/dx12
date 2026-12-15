@@ -15,6 +15,7 @@
 //   子プロセス（esptool など）ごと終わらせられるよう Job オブジェクトに入れる（エンジンが落ちても残さない）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
 #include "core/mcp/McpManifestBuild.h"
 #include "core/AtomicFile.h"
@@ -702,7 +703,7 @@ void Application::ReinitHardware(const hw::HwConfig& cfg)
     HwAppState& st = St(m_hwFlash);
     StopFlash(st);
     for (const HwReadPending& r : m_hwReads)
-        FailMcp(m_mcpBridge.get(), r.reply, McpErr::Cancelled, "ハードウェアの設定が作り直されたため hw_read を中断しました");
+        FailMcp(Sub<McpIoState>().bridge.get(), r.reply, McpErr::Cancelled, "ハードウェアの設定が作り直されたため hw_read を中断しました");
     m_hwReads.clear();
 
     // 設定に無い仮想デバイス（hw_simulate で作ったもの）は作り直しても残す
@@ -752,7 +753,7 @@ void Application::ServiceHardwareReads()
         if (stats.empty()) out["note"] = "サンプルが 1 つも無かった（入力チャンネルが無い / 値が流れていない / 途中で切断）";
         if (!info.connected) out["warning"] = "集計の途中で切断された";
         out["stats"] = {{"rttMs", info.stats.rttMs}, {"rxRateHz", info.stats.rxRateHz}, {"errors", info.stats.errors}};
-        CompleteMcp(m_mcpBridge.get(), r.reply, std::move(out));
+        CompleteMcp(Sub<McpIoState>().bridge.get(), r.reply, std::move(out));
         m_hwReads.erase(m_hwReads.begin() + static_cast<std::ptrdiff_t>(i));
     }
 }
@@ -762,7 +763,7 @@ void Application::ShutdownHardware()
     if (m_hwFlash) StopFlash(St(m_hwFlash));
     if (m_hwToolchain) m_hwToolchain->Shutdown();   // 導入中の arduino-cli / ダウンロードを止めて回収
     for (const HwReadPending& r : m_hwReads)
-        FailMcp(m_mcpBridge.get(), r.reply, McpErr::Cancelled, "エンジンの終了で hw_read を中断しました");
+        FailMcp(Sub<McpIoState>().bridge.get(), r.reply, McpErr::Cancelled, "エンジンの終了で hw_read を中断しました");
     m_hwReads.clear();
     if (m_hardware) m_hardware->Shutdown();   // 全出力を !safe してから閉じる
 }

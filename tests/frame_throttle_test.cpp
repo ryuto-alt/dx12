@@ -143,11 +143,11 @@ void TestWiring()
     // 待ち中に MCP を Poll する（要求を受けた瞬間に起きる）
     CHECK(app.find("pollMcp(); if (mcpActivity) break;") != std::string::npos);
     // 応答待ち・step_frames・仮想入力の待ち・ジョブを busy に数える
-    CHECK(app.find("m_mcpStepFramesLeft > 0 || m_mcpStepReply.client != 0") != std::string::npos);
-    CHECK(app.find("!m_mcpVInputWaits.empty()") != std::string::npos);
+    CHECK(app.find("Sub<McpIoState>().stepFramesLeft > 0 || Sub<McpIoState>().stepReply.client != 0") != std::string::npos);
+    CHECK(app.find("!Sub<McpIoState>().vinputWaits.empty()") != std::string::npos);
     CHECK(app.find("IsSceneLoadJobActive()") != std::string::npos);
     // 遅延応答・ジョブ（5 秒を超える要求でも間引かない）
-    CHECK(app.find("m_mcpFinalShot.reply.client != 0 || m_mcpFinalShot.pending") != std::string::npos);
+    CHECK(app.find("Sub<McpIoState>().finalShot.reply.client != 0 || Sub<McpIoState>().finalShot.pending") != std::string::npos);
     CHECK(app.find("m_mcpPerceive != nullptr") != std::string::npos);
     CHECK(app.find("!m_hwReads.empty()") != std::string::npos);
     CHECK(app.find("!m_mcpUndoRequests.empty()") != std::string::npos);

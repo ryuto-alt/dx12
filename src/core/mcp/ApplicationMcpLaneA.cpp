@@ -4,6 +4,7 @@
 // Application.h は変えない（W7 まで凍結）。private に触れる処理は core/AppAccess.h のレーン A のブロック。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "core/AppAccess.h"
 #include "core/AutosaveGuard.h"
 #include "core/SceneBackup.h"
@@ -667,12 +668,12 @@ void AppAccess::PumpImageEncode(Application& app)
         {
             mcpimg::MergeInfo(d.baseReply, d.outputs);
             if (d.baseReply.contains("out")) d.baseReply["path"] = d.baseReply["out"];
-            appdetail::CompleteMcp(app.m_mcpBridge.get(), d.reply, std::move(d.baseReply));
+            appdetail::CompleteMcp(app.Sub<McpIoState>().bridge.get(), d.reply, std::move(d.baseReply));
         }
         else
         {
             const int code = d.err.rfind("crop", 0) == 0 ? McpErr::InvalidParam : McpErr::Internal;
-            appdetail::FailMcp(app.m_mcpBridge.get(), d.reply, code, d.err.empty() ? "image encode failed" : d.err);
+            appdetail::FailMcp(app.Sub<McpIoState>().bridge.get(), d.reply, code, d.err.empty() ? "image encode failed" : d.err);
         }
     }
 }
@@ -720,7 +721,7 @@ bool AppAccess::EditorGridFrame(editorgrid::GridFrameInputs& f)
     f.maskOnly     = g_gridMaskOnly;
     f.minorSpacing = editorgrid::MinorSpacing(ctx.snapTranslate, gp.snapLinked);
     // 描かないフレーム: 設定 OFF / Play 中（ゲームの絵）/ screenshot_game_view / gizmos:false の撮影 / 2D ビュー
-    const bool gameViewShot = (app->m_mcpGameViewReply.client != 0);
+    const bool gameViewShot = (app->Sub<McpIoState>().gameViewReply.client != 0);
     if (!gp.enabled || app->m_engineMode != Application::EngineMode::Editor || gameViewShot || app->McpHidingGizmos() || ctx.view2D) return true;
     // 床の高さ（GridPlane の Transform。無ければ y = 0）。GridPlane が無効なら描かない。
     f.planeY = 0.0f;
@@ -761,7 +762,7 @@ bool AppAccess::EditorIconsFrame(editoricons::IconsFrameInputs& f)
     }
     const EditorContext& ctx = *app->m_editorCtx;
     const bool iconsWhilePaused = (app->m_engineMode == Application::EngineMode::Playing && ctx.paused);
-    const bool gameViewShot = (app->m_mcpGameViewReply.client != 0);
+    const bool gameViewShot = (app->Sub<McpIoState>().gameViewReply.client != 0);
     if (!(app->m_engineMode == Application::EngineMode::Editor || iconsWhilePaused) || gameViewShot
         || app->McpHidingGizmos() || !ctx.vpPrefs.showIcons)
     {

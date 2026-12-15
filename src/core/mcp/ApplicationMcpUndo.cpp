@@ -24,6 +24,7 @@
 //   ・commit / rollback の応答が返る前に届いた書き込みは MODE_CONFLICT（内外どちらか決められない）
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "ecs/components/Transform.h"
 #include "core/mcp/McpSafety.h"   // M5: トランザクションとファイルジャーナルの紐付け
 
@@ -276,7 +277,7 @@ void Application::ProcessMcpUndoRequests(ID3D12GraphicsCommandList* cmdList)
             const bool isUndo = (r.kind == Kind::Undo);
             if (!editor)
             {
-                FailMcp(m_mcpBridge.get(), r.reply, McpErr::ModeConflict,
+                FailMcp(Sub<McpIoState>().bridge.get(), r.reply, McpErr::ModeConflict,
                         std::string("cannot ") + (isUndo ? "undo" : "redo") + " while Playing",
                         "dx12_stop してから呼ぶこと（★Stop で Play 中に積んだ Undo は消える。Play 前の履歴は id が保てれば残る）");
                 break;
@@ -296,12 +297,12 @@ void Application::ProcessMcpUndoRequests(ID3D12GraphicsCommandList* cmdList)
                          {isUndo ? "willUndo" : "willRedo", name},
                          {"next", UndoTopsJson(undo)},
                          {"sceneGeneration", m_sceneGeneration}};
-                CompleteMcp(m_mcpBridge.get(), r.reply, std::move(res));
+                CompleteMcp(Sub<McpIoState>().bridge.get(), r.reply, std::move(res));
             }
             else if (st == McpUndoRouter::StepStatus::Empty)
             {
                 // 戻す物が無いのはエラーにしない（旧来どおり ok + undoable:false）
-                CompleteMcp(m_mcpBridge.get(), r.reply,
+                CompleteMcp(Sub<McpIoState>().bridge.get(), r.reply,
                     json{{isUndo ? "undone" : "redone", nullptr},
                          {isUndo ? "queuedUndo" : "queuedRedo", true},
                          {isUndo ? "undoable" : "redoable", false},
@@ -313,7 +314,7 @@ void Application::ProcessMcpUndoRequests(ID3D12GraphicsCommandList* cmdList)
             else if (st == McpUndoRouter::StepStatus::TopIsHuman)
             {
                 const char* top = isUndo ? undo.PeekUndoName() : undo.PeekRedoName();
-                FailMcp(m_mcpBridge.get(), r.reply, McpErr::ModeConflict,
+                FailMcp(Sub<McpIoState>().bridge.get(), r.reply, McpErr::ModeConflict,
                     std::string("the top of the ") + (isUndo ? "undo" : "redo") + " stack is a human edit ('" +
                         (top ? top : "?") + "'); refused because onlyAi is true",
                     std::string("人の操作は戻さない。AI の操作はその下にあるので、人の操作を飛ばしては戻せない"
@@ -322,7 +323,7 @@ void Application::ProcessMcpUndoRequests(ID3D12GraphicsCommandList* cmdList)
             }
             else   // TxOpen（受付後に開かれた）
             {
-                FailMcp(m_mcpBridge.get(), r.reply, McpErr::ModeConflict,
+                FailMcp(Sub<McpIoState>().bridge.get(), r.reply, McpErr::ModeConflict,
                     "a transaction was opened before this request was processed",
                     "transaction_commit か transaction_rollback で閉じてから呼ぶこと");
             }
@@ -333,7 +334,7 @@ void Application::ProcessMcpUndoRequests(ID3D12GraphicsCommandList* cmdList)
             McpUndoRouter::TxResult res;
             if (router.Commit(now, &res) != McpUndoRouter::TxStatus::Ok)
             {
-                FailMcp(m_mcpBridge.get(), r.reply, McpErr::ModeConflict,
+                FailMcp(Sub<McpIoState>().bridge.get(), r.reply, McpErr::ModeConflict,
                         "no open transaction (it was closed before commit was processed)", LastClosedHint(router));
                 break;
             }
@@ -349,14 +350,14 @@ void Application::ProcessMcpUndoRequests(ID3D12GraphicsCommandList* cmdList)
             else if (res.humanPushes > 0)
                 out["note"] = "開いている間に人の編集が挟まった。このエントリはその上に積まれたので、"
                               "undo 1 回でまずこのトランザクションが丸ごと戻る";
-            CompleteMcp(m_mcpBridge.get(), r.reply, std::move(out));
+            CompleteMcp(Sub<McpIoState>().bridge.get(), r.reply, std::move(out));
             break;
         }
         case Kind::Rollback:
         {
             if (!editor)
             {
-                FailMcp(m_mcpBridge.get(), r.reply, McpErr::ModeConflict, "cannot roll back while Playing",
+                FailMcp(Sub<McpIoState>().bridge.get(), r.reply, McpErr::ModeConflict, "cannot roll back while Playing",
                         "Stop すると Undo 履歴が消えるので rollback はもうできない。変更は Stop で Play 前へ戻る");
                 break;
             }
@@ -364,7 +365,7 @@ void Application::ProcessMcpUndoRequests(ID3D12GraphicsCommandList* cmdList)
             McpUndoRouter::TxResult res;
             if (router.Rollback(now, &res) != McpUndoRouter::TxStatus::Ok)
             {
-                FailMcp(m_mcpBridge.get(), r.reply, McpErr::ModeConflict,
+                FailMcp(Sub<McpIoState>().bridge.get(), r.reply, McpErr::ModeConflict,
                         "no open transaction (it was closed before rollback was processed)", LastClosedHint(router));
                 break;
             }
@@ -383,7 +384,7 @@ void Application::ProcessMcpUndoRequests(ID3D12GraphicsCommandList* cmdList)
             if (!journalId.empty())
                 rbOut["journal"] = {{"id", journalId}, {"restored", jres.restored}, {"unchanged", jres.unchanged},
                                     {"missing", jres.missing}, {"warnings", jres.warnings}, {"complete", jres.complete}};
-            CompleteMcp(m_mcpBridge.get(), r.reply, std::move(rbOut));
+            CompleteMcp(Sub<McpIoState>().bridge.get(), r.reply, std::move(rbOut));
             break;
         }
         }

@@ -4,6 +4,7 @@
 // Application の private に触れる処理は core/AppAccess.h のレーン C のブロックへ宣言する。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
 #include "core/AppAccess.h"
 #include "core/FrameStepLogic.h"
@@ -108,16 +109,16 @@ void AppAccess::FreezeApply(Application& app, bool restartHistory, bool released
 {
     if (!g_freeze.frozen && !g_freeze.ownsCapture && !releasedNow) return;   // 何も張っていない（通常はここで抜ける）
     const auto now = std::chrono::steady_clock::now();
-    const bool connected = !app.m_mcpBridge || app.m_mcpBridge->ClientCount() > 0;
+    const bool connected = !app.Sub<McpIoState>().bridge || app.Sub<McpIoState>().bridge->ClientCount() > 0;
     if (connected) g_lastConnected = now;
 
     FreezeView v;
     v.captureOn       = app.Sub<PlayState>().deterministicCapture;
-    v.shotInFlight    = app.m_mcpFinalShot.reply.client != 0 || app.m_mcpFinalShot.pending || app.m_mcpFinalShot.captured   // ★deterministic / wantSceneRt は撮影後も残る印なので見ない（reply.client が撮影中の印）
+    v.shotInFlight    = app.Sub<McpIoState>().finalShot.reply.client != 0 || app.Sub<McpIoState>().finalShot.pending || app.Sub<McpIoState>().finalShot.captured   // ★deterministic / wantSceneRt は撮影後も残る印なので見ない（reply.client が撮影中の印）
                         || app.m_mcpPerceive != nullptr || app.Sub<PlayState>().deterministicFramesLeft > 0;
     v.playing         = app.m_engineMode == Application::EngineMode::Playing && !app.m_isGameMode;
     v.paused          = app.m_editorCtx && app.m_editorCtx->paused;
-    v.stepping        = app.m_mcpStepFramesLeft > 0 || app.m_mcpStepReply.client != 0;
+    v.stepping        = app.Sub<McpIoState>().stepFramesLeft > 0 || app.Sub<McpIoState>().stepReply.client != 0;
     v.disconnectedSec = std::chrono::duration<double>(now - g_lastConnected).count();
 
     const FreezePlan p = PlanFreeze(g_freeze, v, restartHistory, releasedNow);
@@ -186,7 +187,7 @@ void Application::RegisterMcpLaneCMethods()
     };
     // 凍結する（張り直す）。実行中の撮影と衝突させない。
     static const auto engageFreeze = [](Application& app, bool pinRender) {
-        if (app.m_mcpFinalShot.reply.client != 0 || app.m_mcpPerceive != nullptr)
+        if (app.Sub<McpIoState>().finalShot.reply.client != 0 || app.m_mcpPerceive != nullptr)
             throw McpError(McpErr::ModeConflict, "撮影（screenshot_final / perceive）の最中は凍結を変えられない",
                            "撮影の応答を待ってから呼ぶ");
         g_freeze.frozen    = true;
@@ -203,7 +204,7 @@ void Application::RegisterMcpLaneCMethods()
                 resp["result"] = freezeInfo(*this);
                 return;
             }
-            if (m_mcpStepReply.client != 0)
+            if (Sub<McpIoState>().stepReply.client != 0)
                 throw McpError(McpErr::ModeConflict, "step_frames / frame_step の応答待ちの間は凍結を変えられない",
                                "応答を待ってから呼ぶ");
             const bool freeze = params.value("frozen", true);
@@ -213,7 +214,7 @@ void Application::RegisterMcpLaneCMethods()
             }
             else
             {
-                if (m_mcpFinalShot.reply.client != 0 || m_mcpPerceive != nullptr)
+                if (Sub<McpIoState>().finalShot.reply.client != 0 || m_mcpPerceive != nullptr)
                     throw McpError(McpErr::ModeConflict, "撮影の最中は凍結を解除できない", "撮影の応答を待ってから呼ぶ");
                 g_freeze.frozen = false;
                 AppAccess::FreezeApply(*this, /*restartHistory*/ false, /*releasedNow*/ true);   // 固定と paused を戻す
@@ -227,7 +228,7 @@ void Application::RegisterMcpLaneCMethods()
     McpDefine("frame_step", "frames:int,dt:number,pinRender:bool", DX12E_MCP_HANDLER
         {
             g_lastConnected = std::chrono::steady_clock::now();
-            if (m_mcpStepReply.client != 0)
+            if (Sub<McpIoState>().stepReply.client != 0)
                 throw McpError(McpErr::ModeConflict, "a step is already pending; retry shortly",
                                "前の step_frames / frame_step の応答を待ってから呼ぶ");
             const FrameStepRequest req = ParseFrameStepRequest(params.value("frames", 1), params.contains("dt"),
@@ -237,17 +238,17 @@ void Application::RegisterMcpLaneCMethods()
             engageFreeze(*this, params.value("pinRender", g_freeze.frozen ? g_freeze.pinRender : true));
             // ここから N フレームだけ進める（step_frames の deterministic + hold と同じ機構。終わると Application が止め直す）。
             if (m_editorCtx) m_editorCtx->paused = false;
-            m_mcpStepHold = true;
+            Sub<McpIoState>().stepHold = true;
             m_gameClock.SetFixedDelta(req.dt);
-            m_mcpStepFixedDt         = true;
-            m_mcpStepFramesLeft      = req.frames;
-            m_mcpStepFramesRequested = req.frames;
-            m_mcpStepExtra           = { {"frozen", true}, {"renderPinned", Sub<PlayState>().deterministicCapture && g_freeze.WantPin()},
+            Sub<McpIoState>().stepFixedDt         = true;
+            Sub<McpIoState>().stepFramesLeft      = req.frames;
+            Sub<McpIoState>().stepFramesRequested = req.frames;
+            Sub<McpIoState>().stepExtra           = { {"frozen", true}, {"renderPinned", Sub<PlayState>().deterministicCapture && g_freeze.WantPin()},
                                          {"api", "frame_step"},
                                          {"note", g_freeze.pinRender
                                              ? "描画の時間は固定（Editor では絵は変わらない）。dt が効くのは Play 中のシミュだけ"
                                              : "描画の時間は固定していない"} };
-            m_mcpStepReply = deferred;
+            Sub<McpIoState>().stepReply = deferred;
             isDeferred     = true;
         });
 }

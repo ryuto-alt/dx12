@@ -4,6 +4,7 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
 #include "ecs/components/AudioReverbZone.h"
 #include "ecs/components/AudioSource.h"
@@ -87,10 +88,12 @@ const PlaySession& Application::GetPlaySession() const
     return Sub<PlayState>().session;
 }
 
+void Application::SetMcpPort(int port) { Sub<McpIoState>().portRequest = port; }
+
 bool Application::McpHidingGizmos() const
 {
-    return (m_mcpFinalShot.hideGizmos
-            && (m_mcpFinalShot.pending || Sub<PlayState>().deterministicCapture))
+    return (Sub<McpIoState>().finalShot.hideGizmos
+            && (Sub<McpIoState>().finalShot.pending || Sub<PlayState>().deterministicCapture))
         || m_mcpPerceive != nullptr;   // dx12_perceive の間も止める（ID パスに無い線が最終画に乗らないように）
 }
 
@@ -1521,15 +1524,15 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
     // その port が死ぬ＝Node 側の自動検出が死にポートを掴みライブツールが切れる原因になる。
     if (!m_isGameMode && !buildMode)
     {
-        m_mcpBridge = std::make_unique<McpBridge>();
+        Sub<McpIoState>().bridge = std::make_unique<McpBridge>();
         // --mcp-port で明示指定されたらそこに固定し、dx12_mcp.port は書かない
         //（複数インスタンスを並べたときに互いの検出ファイルを奪い合わないため）。
-        const uint16_t base = (m_mcpPortRequest > 0)
-            ? static_cast<uint16_t>(m_mcpPortRequest) : static_cast<uint16_t>(8787);
-        m_mcpBridge->Start(base, m_mcpPortRequest <= 0);
-        if (m_mcpPortRequest > 0)
+        const uint16_t base = (Sub<McpIoState>().portRequest > 0)
+            ? static_cast<uint16_t>(Sub<McpIoState>().portRequest) : static_cast<uint16_t>(8787);
+        Sub<McpIoState>().bridge->Start(base, Sub<McpIoState>().portRequest <= 0);
+        if (Sub<McpIoState>().portRequest > 0)
             Logger::Info("MCP ポートを固定しました: {}（dx12_mcp.port は更新しない）",
-                         m_mcpBridge->Port());
+                         Sub<McpIoState>().bridge->Port());
     }
 }
 
@@ -1548,7 +1551,7 @@ void Application::Run()
     AppAccess::LuaDebugInit(*this);   // D4: Lua デバッガのホスト登録（配布ゲームでは何もしない）
     auto pollMcp = [this, &mcpActivity]() {
         AppAccess::LuaDebugFlushDeferred(*this);   // D4: Lua の停止中に保留した要求（play / stop など）を流す
-        m_mcpBridge->Poll([this, &mcpActivity](uint64_t client, const std::string& line) {
+        Sub<McpIoState>().bridge->Poll([this, &mcpActivity](uint64_t client, const std::string& line) {
             mcpActivity = true;
             return HandleMcpCommand(client, line);
         });
@@ -1558,19 +1561,19 @@ void Application::Run()
         return mcpActivity
             || m_engineMode == EngineMode::Playing
             || (m_sequencer && m_sequencer->AnyPlaying())
-            || m_mcpStepFramesLeft > 0 || m_mcpStepReply.client != 0
-            || m_mcpModeReply.client != 0 || m_mcpLoadReply.client != 0
-            || m_mcpGameViewReply.client != 0 || m_mcpRenderDebugFramesLeft > 0
+            || Sub<McpIoState>().stepFramesLeft > 0 || Sub<McpIoState>().stepReply.client != 0
+            || Sub<McpIoState>().modeReply.client != 0 || Sub<McpIoState>().loadReply.client != 0
+            || Sub<McpIoState>().gameViewReply.client != 0 || Sub<McpIoState>().renderDebugFramesLeft > 0
             || m_benchFramesLeft > 0 || m_diagFrameStatsRequest
-            || !m_mcpVInputWaits.empty()
+            || !Sub<McpIoState>().vinputWaits.empty()
             || IsSceneLoadJobActive() || m_buildJob != nullptr
             // 遅延応答・毎フレーム少しずつ進むジョブ（5 秒を超えても間引かない）
-            || m_mcpFinalShot.reply.client != 0 || m_mcpFinalShot.pending   // screenshot_final / オフスクリーン撮影の収束待ち
+            || Sub<McpIoState>().finalShot.reply.client != 0 || Sub<McpIoState>().finalShot.pending   // screenshot_final / オフスクリーン撮影の収束待ち
             || m_mcpPerceive != nullptr                                      // dx12_perceive
             || !m_hwReads.empty()                                            // hw_read（最長 10 秒）
             || !m_mcpUndoRequests.empty()                                    // undo / redo / commit / rollback
             || Sub<PlayState>().deterministicFramesLeft > 0                                 // 決定論撮影の収束フレーム
-            || m_benchReply.client != 0 || m_mcpRenderDebugReply.client != 0
+            || m_benchReply.client != 0 || Sub<McpIoState>().renderDebugReply.client != 0
             || m_loading || m_scenePreloadJob != nullptr                     // プロジェクト読み込み・シーン先読み
             || (m_thumbRenderer && m_thumbRenderer->GetPendingCount() > 0)   // サムネイル生成（1 フレーム 1 枚）
             || (m_ptHost && m_ptHost->Busy())                                // パストレーサの基準レンダ（1 フレーム 1 スライス）
@@ -1610,10 +1613,10 @@ void Application::Run()
         // AI(MCP)から溜まったコマンドをメインスレッドで処理(scene/scriptengine を安全に触れる)。
         // ★波括弧が無く、if が効いていたのは CpuScopeTimer の宣言 1 行だけだった。
         //   Poll は**無条件**に呼ばれるため、MCP ブリッジを起動しないゲームモード
-        //   （m_mcpBridge は null）では 1 フレーム目で null 参照して落ちる。
+        //   （Sub<McpIoState>().bridge は null）では 1 フレーム目で null 参照して落ちる。
         //   ＝**ビルドして配布したゲームが起動直後に必ずクラッシュする**状態だった
         //   （a1c73e7 の TU 分割で混入。GameRuntime を起動するテストが無く 3 日気づけなかった）。
-        if (m_mcpBridge)
+        if (Sub<McpIoState>().bridge)
         {
             CpuScopeTimer _tMcp(&m_cpuMs[CpuMcp]);
             DX12_PROFILE_ZONE_N("MCP/Poll");
@@ -1678,7 +1681,7 @@ void Application::Run()
             }
             else if (m_virtualInputRuntime)
             {
-                if (m_mcpBridge && m_mcpBridge->IsConnected()) m_virtualInputOrphanSec = 0.0f;
+                if (Sub<McpIoState>().bridge && Sub<McpIoState>().bridge->IsConnected()) m_virtualInputOrphanSec = 0.0f;
                 else m_virtualInputOrphanSec += m_gameClock.GetDeltaTime();
                 if (m_virtualInputOrphanSec > 5.0f)
                 {
@@ -1794,12 +1797,12 @@ void Application::Run()
             }
 
             // MCP play/stop の遅延応答（モード遷移が確定した直後に本物のモードを返す）。
-            if (m_mcpModeReply.client != 0)
+            if (Sub<McpIoState>().modeReply.client != 0)
             {
                 const bool wantPlaying = (m_pendingMode == EngineMode::Playing);
                 const bool nowPlaying  = (m_engineMode == EngineMode::Playing);
                 if (wantPlaying && !nowPlaying)
-                    FailMcp(m_mcpBridge.get(), m_mcpModeReply, McpErr::ModeConflict,
+                    FailMcp(Sub<McpIoState>().bridge.get(), Sub<McpIoState>().modeReply, McpErr::ModeConflict,
                             "play failed (no active camera? check dx12_get_log)");
                 else
                     // scriptErrors: Play は Lua が全滅していても ok を返してしまうので、
@@ -1813,11 +1816,11 @@ void Application::Run()
                     // 配置検査の要約（Play を撃った瞬間＝Editor の状態で測ったもの）。
                     // ★AI は返り値に出ていないことは見ない。だから「検査ツールを用意する」だけでは
                     //   効かず、Play の返り値へ混ぜて初めて埋まり/ちらつきが直るようになる。
-                    if (!m_mcpPlayLayout.is_null()) r["layout"] = m_mcpPlayLayout;
-                    m_mcpPlayLayout = nlohmann::json();
-                    CompleteMcp(m_mcpBridge.get(), m_mcpModeReply, std::move(r));
+                    if (!Sub<McpIoState>().playLayout.is_null()) r["layout"] = Sub<McpIoState>().playLayout;
+                    Sub<McpIoState>().playLayout = nlohmann::json();
+                    CompleteMcp(Sub<McpIoState>().bridge.get(), Sub<McpIoState>().modeReply, std::move(r));
                 }
-                m_mcpModeReply = {};
+                Sub<McpIoState>().modeReply = {};
             }
         }
 
@@ -1947,7 +1950,7 @@ void Application::Run()
             //   終わった直後に人が窓を閉じる」で未保存モーダルが復活する。
             if (m_editorCtx)
             {
-                const bool connected = m_mcpBridge && m_mcpBridge->IsConnected();
+                const bool connected = Sub<McpIoState>().bridge && Sub<McpIoState>().bridge->IsConnected();
                 m_editorCtx->aiSessionActive = connected;
                 if (connected) m_editorCtx->aiSessionEver = true;
             }
@@ -1997,7 +2000,7 @@ void Application::Run()
 
         // MCP screenshot_game_view: Editor 中は一時的にアクティブなゲームカメラへ切り替えて1フレーム描く。
         // Playing 中は m_camera が既にゲームカメラなので上書き不要(通常 screenshot と同じ絵)。
-        const bool gvShot     = (m_mcpGameViewReply.client != 0);
+        const bool gvShot     = (Sub<McpIoState>().gameViewReply.client != 0);
         const bool gvOverride = gvShot && (m_engineMode != EngineMode::Playing);
         DirectX::XMFLOAT3 gvPos{}; f32 gvYaw=0, gvPitch=0, gvFov=0, gvAsp=0, gvNear=0, gvFar=0, gvOrthoH=0;
         bool gvOrtho=false;
@@ -2175,12 +2178,12 @@ void Application::Run()
                 // dx12_perceive: 次フレームの Render が最終画のコピーと ID パスを同じコマンドリストへ積む
                 m_mcpPerceive->phase = McpPerceiveJob::Phase::Pending;
             }
-            else if (m_mcpFinalShot.wantSceneRt)
+            else if (Sub<McpIoState>().finalShot.wantSceneRt)
             {
                 std::string derr;
-                const std::string dpath = CaptureSceneScreenshot(derr, m_mcpFinalShot.path);
+                const std::string dpath = CaptureSceneScreenshot(derr, Sub<McpIoState>().finalShot.path);
                 if (dpath.empty())
-                    FailMcp(m_mcpBridge.get(), m_mcpFinalShot.reply, McpErr::Internal,
+                    FailMcp(Sub<McpIoState>().bridge.get(), Sub<McpIoState>().finalShot.reply, McpErr::Internal,
                             derr.empty() ? "screenshot failed" : derr);
                 else
                 {
@@ -2192,14 +2195,14 @@ void Application::Run()
                                        {"note", "決定論モード: time / TAA ジッタ / フォグ・SSGI の位相を固定し、"
                                                 "履歴を収束させてから撮った。ゲームのシミュレーションは止まらない"}};
                     mcpibl::Append(*this, shotReply);   // W1-FU-E-30: IBL 待ちの欄（状態は lane-C の McpIblShot.h）
-                    CompleteMcp(m_mcpBridge.get(), m_mcpFinalShot.reply, shotReply);
+                    CompleteMcp(Sub<McpIoState>().bridge.get(), Sub<McpIoState>().finalShot.reply, shotReply);
                 }
-                m_mcpFinalShot = {};
+                Sub<McpIoState>().finalShot = {};
                 Sub<PlayState>().deterministicCapture = false;
             }
             else
             {
-                m_mcpFinalShot.pending = true;   // 次フレームの Render がバックバッファをコピーする
+                Sub<McpIoState>().finalShot.pending = true;   // 次フレームの Render がバックバッファをコピーする
             }
         }
 
@@ -2213,12 +2216,12 @@ void Application::Run()
         if (gvShot)
         {
             std::string serr;
-            const std::string p = CaptureSceneScreenshot(serr, m_mcpGameViewPath);
+            const std::string p = CaptureSceneScreenshot(serr, Sub<McpIoState>().gameViewPath);
             if (p.empty())
-                FailMcp(m_mcpBridge.get(), m_mcpGameViewReply, McpErr::Internal,
+                FailMcp(Sub<McpIoState>().bridge.get(), Sub<McpIoState>().gameViewReply, McpErr::Internal,
                         serr.empty() ? "screenshot failed" : serr);
             else
-                CompleteMcp(m_mcpBridge.get(), m_mcpGameViewReply,
+                CompleteMcp(Sub<McpIoState>().bridge.get(), Sub<McpIoState>().gameViewReply,
                     nlohmann::json{{"path", p}, {"width", m_sceneRT->GetWidth()},
                                    {"height", m_sceneRT->GetHeight()},
                                    {"mode", m_engineMode == EngineMode::Playing ? "Playing" : "Editor"},
@@ -2227,7 +2230,7 @@ void Application::Run()
                                    {"orthographic", m_camera->IsOrthographic()},
                                    {"fovDeg", DirectX::XMConvertToDegrees(m_camera->GetFovY())},
                                    {"orthoHeight", m_camera->GetOrthoHeight()}});
-            m_mcpGameViewReply = {};
+            Sub<McpIoState>().gameViewReply = {};
             if (gvOverride)   // 編集カメラを完全に復元(位置/向き/投影)
             {
                 m_camera->SetPosition(gvPos); m_camera->SetYaw(gvYaw); m_camera->SetPitch(gvPitch);
@@ -2240,7 +2243,7 @@ void Application::Run()
         // 安全網: 「可視化モードは立っているのに後始末の予約が無い」= 誰かが途中で
         // 抜けた状態。放置するとシーンビューが真っ暗のまま永久に戻らないので、
         // 気付いた時点で素の描画へ復帰させる（原因はログに出して分かるようにする）。
-        if (m_renderDebugMode != 0 && m_mcpRenderDebugFramesLeft == 0)
+        if (m_renderDebugMode != 0 && Sub<McpIoState>().renderDebugFramesLeft == 0)
         {
             Logger::Warn("render_debug が後始末されないまま残っていたので解除しました（mode={}）",
                          m_renderDebugModeName);
@@ -2250,13 +2253,13 @@ void Application::Run()
             RestoreRenderDebugSettings();
         }
 
-        if (m_mcpRenderDebugFramesLeft > 0 && --m_mcpRenderDebugFramesLeft == 0
-            && m_mcpRenderDebugReply.client != 0)
+        if (Sub<McpIoState>().renderDebugFramesLeft > 0 && --Sub<McpIoState>().renderDebugFramesLeft == 0
+            && Sub<McpIoState>().renderDebugReply.client != 0)
         {
             std::string rerr;
             const std::string rpath = (m_renderDebugModeName == "off")
                                     ? std::string("(no capture)")
-                                    : CaptureSceneScreenshot(rerr, m_mcpRenderDebugPath);
+                                    : CaptureSceneScreenshot(rerr, Sub<McpIoState>().renderDebugPath);
 
             nlohmann::json warnJson = nlohmann::json::array();
             if (!m_renderDebugWarnings.empty())
@@ -2267,12 +2270,12 @@ void Application::Run()
 
             if (rpath.empty())
             {
-                FailMcp(m_mcpBridge.get(), m_mcpRenderDebugReply, McpErr::Internal,
+                FailMcp(Sub<McpIoState>().bridge.get(), Sub<McpIoState>().renderDebugReply, McpErr::Internal,
                         rerr.empty() ? "render_debug screenshot failed" : rerr);
             }
             else
             {
-                CompleteMcp(m_mcpBridge.get(), m_mcpRenderDebugReply,
+                CompleteMcp(Sub<McpIoState>().bridge.get(), Sub<McpIoState>().renderDebugReply,
                     nlohmann::json{{"path", rpath},
                                    {"mode", m_renderDebugModeName},
                                    {"width",  m_sceneRT ? m_sceneRT->GetWidth()  : 0u},
@@ -2281,7 +2284,7 @@ void Application::Run()
                                    {"warnings", warnJson},
                                    {"mode_engine", m_engineMode == EngineMode::Playing ? "Playing" : "Editor"}});
             }
-            m_mcpRenderDebugReply = {};
+            Sub<McpIoState>().renderDebugReply = {};
 
             // ---- 退避した設定を必ず戻す（デバッグ表示を残さない）----
             RestoreRenderDebugSettings();
@@ -2291,17 +2294,17 @@ void Application::Run()
         }
 
         // MCP step_frames: 1フレーム回り切ったらカウントダウン。0 になったら遅延応答を返す。
-        if (m_mcpStepFramesLeft > 0 && --m_mcpStepFramesLeft == 0 && m_mcpStepReply.client != 0)
+        if (Sub<McpIoState>().stepFramesLeft > 0 && --Sub<McpIoState>().stepFramesLeft == 0 && Sub<McpIoState>().stepReply.client != 0)
         {
             // ★固定 dt は必ずここで戻す。戻し忘れるとエディタが以後ずっと
             //   「実時間と無関係な速さ」で回り続ける（人が触ったときに一番分かりにくい壊れ方）。
-            const bool wasFixed = m_mcpStepFixedDt;
+            const bool wasFixed = Sub<McpIoState>().stepFixedDt;
             const f32  usedDt   = m_gameClock.FixedDelta();
-            if (m_mcpStepFixedDt) { m_gameClock.ClearFixedDelta(); m_mcpStepFixedDt = false; }
+            if (Sub<McpIoState>().stepFixedDt) { m_gameClock.ClearFixedDelta(); Sub<McpIoState>().stepFixedDt = false; }
             // 決定論ステップの既定は「進めたら止める」。次の step_frames が解除する。
             // ★止めっぱなしで MCP が切れても、Play/Stop の遷移で必ず false へ戻る
             //   （EnterPlayMode / ExitPlayMode が paused をリセットする既存の仕組み）。
-            if (wasFixed && m_mcpStepHold && m_editorCtx) m_editorCtx->paused = true;
+            if (wasFixed && Sub<McpIoState>().stepHold && m_editorCtx) m_editorCtx->paused = true;
             nlohmann::json r{{"stepped", true},
                              {"mode", m_engineMode == EngineMode::Playing ? "Playing" : "Editor"},
                              {"sceneGeneration", m_sceneGeneration}};
@@ -2309,19 +2312,19 @@ void Application::Run()
             {
                 r["deterministic"]  = true;
                 r["dt"]             = usedDt;
-                r["simulatedSec"]   = usedDt * static_cast<f32>(m_mcpStepFramesRequested);
-                r["held"]           = m_mcpStepHold;
-                if (m_mcpStepHold)
+                r["simulatedSec"]   = usedDt * static_cast<f32>(Sub<McpIoState>().stepFramesRequested);
+                r["held"]           = Sub<McpIoState>().stepHold;
+                if (Sub<McpIoState>().stepHold)
                     r["note"] = "時間を止めた（次の step_frames まで進まない）。"
                                 "hold:false で止めずに走らせ続けられる";
             }
             // 相乗りしているツール（ui_click 等）の結果を混ぜる。
-            if (m_mcpStepExtra.is_object())
-                for (auto it = m_mcpStepExtra.begin(); it != m_mcpStepExtra.end(); ++it)
+            if (Sub<McpIoState>().stepExtra.is_object())
+                for (auto it = Sub<McpIoState>().stepExtra.begin(); it != Sub<McpIoState>().stepExtra.end(); ++it)
                     r[it.key()] = it.value();
-            m_mcpStepExtra = nlohmann::json();
-            CompleteMcp(m_mcpBridge.get(), m_mcpStepReply, std::move(r));
-            m_mcpStepReply = {};
+            Sub<McpIoState>().stepExtra = nlohmann::json();
+            CompleteMcp(Sub<McpIoState>().bridge.get(), Sub<McpIoState>().stepReply, std::move(r));
+            Sub<McpIoState>().stepReply = {};
         }
 
         // フレームレートリミッター（VSync OFF時のCPU暴走を防止。上限はオプション画面から変更可能）
@@ -2378,7 +2381,7 @@ void Application::Run()
                     const DWORD slice = static_cast<DWORD>((std::clamp)(static_cast<long long>(leftMs), 1ll, 5ll));
                     MsgWaitForMultipleObjectsEx(0, nullptr, slice, QS_KEY | QS_MOUSEBUTTON, MWMO_INPUTAVAILABLE);
                     if (HIWORD(GetQueueStatus(QS_KEY | QS_MOUSEBUTTON)) != 0) break;
-                    if (m_mcpBridge) { pollMcp(); if (mcpActivity) break; }
+                    if (Sub<McpIoState>().bridge) { pollMcp(); if (mcpActivity) break; }
                     if (throttleBusy() || throttleWindowActive() != wasActive) break;
                 }
             }
@@ -2449,7 +2452,7 @@ void Application::Shutdown()
 
     // MCP ブリッジを最優先で停止(worker を join)。これより後で Logger/scene/scriptengine を
     // 破棄するので、ここで止めないと worker がそれらを破棄後に触って data race/UAF になる。
-    if (m_mcpBridge) m_mcpBridge.reset();
+    if (Sub<McpIoState>().bridge) Sub<McpIoState>().bridge.reset();
 
     // 物理ハードウェア: arduino-cli のフラッシュを止め、全出力を安全値へ戻して IO スレッドを止める
     // （Lua が動いている間に落とさないよう ScriptEngine より前）。
@@ -3076,7 +3079,7 @@ void Application::Update()
         // ★MCP が dx12_set_editor_camera で視点を固定している間は同期しない（#20-6）。
         //   Play 中の絵で look_compare / camera_path を回すための一時上書き。
         // ★シーケンサーのカット（FindActiveCameraEntity）があれば isActive よりカットのカメラを優先する。
-        if (!m_mcpCameraOverride)
+        if (!Sub<McpIoState>().cameraOverride)
         {
             const entt::entity activeCam = FindActiveCameraEntity();
             if (activeCam != entt::null)
@@ -3104,7 +3107,7 @@ void Application::Update()
     // ワンショット（looping=false）はエディタでも Play でも duration で止まる（BUG-12）。
     if (m_particleSystem && !paused && !edStepHeld)   // 一時停止中は放出も止める（止めないと同じ位置に溜まる）
     {
-        if (!m_mcpStepFixedDt) m_detStepPrimed = false;   // 実 dt で進んだ＝次の決定論ステップで再初期化が要る
+        if (!Sub<McpIoState>().stepFixedDt) m_detStepPrimed = false;   // 実 dt で進んだ＝次の決定論ステップで再初期化が要る
         auto& peReg = m_scene->GetRegistry();
         const bool pedPlaying = (m_engineMode == EngineMode::Playing);
         auto peView = peReg.view<ParticleEmitter, Transform>();

@@ -262,7 +262,7 @@ public:
     // MCP の待受ポートを固定する（0 = 既定の 8787 から順に探す）。
     // ★明示指定したときは dx12_mcp.port を書かない。複数インスタンスが同じファイルを
     //   奪い合って「どのエンジンに繋がるか分からない」状態になるのを防ぐため。
-    void SetMcpPort(int port) { m_mcpPortRequest = port; }
+    void SetMcpPort(int port);   // 定義は Application.cpp（McpIoState.h の完全型が要る）
     // 起動直後に開くシーン（assets 相対）。--project と併用する。
     void SetStartupScene(const std::string& rel) { m_startupScene = rel; }
 
@@ -559,15 +559,6 @@ private:
     void McpRequireVirtualInput() const;           // OFF なら「先に enable:true」を返して弾く
     // 毎フレーム（Render() の後）呼ぶ。仮想入力の遅延応答（キューが流れ切った後に返す）を処理する。
     void ServiceMcpVirtualInput();
-    // dx12_imgui_pointer / key の完了待ち。reply は targetPump フレーム目が流れ切って settle フレーム後に返す。
-    struct McpVInputWait
-    {
-        McpDeferred    reply;
-        uint64_t       targetPump = 0;   // vinput::Global().Pumped() がこの値以上で入力は全部適用済み
-        int            settle = 2;       // その後、ImGui が反応するまで待つフレーム数
-        nlohmann::json info;             // 応答に載せる（積んだ内容）
-    };
-    std::vector<McpVInputWait> m_mcpVInputWaits;
     // undo / redo / transaction_commit / transaction_rollback の実処理。フレーム境界で 1 度だけ呼ぶ
     // （削除の取り消しはモデルの再読み込みを伴うので cmdList が要る。生成・削除の遅延処理より後に置く）。
     void ProcessMcpUndoRequests(ID3D12GraphicsCommandList* cmdList);
@@ -608,13 +599,7 @@ private:
     };
     // fixMode: 0=検査のみ / 1=安全な修正だけ / 2=全部。tolerance は同一平面とみなす距離(m)。
     LayoutReport   RunLayoutValidation(int fixMode, float tolerance);
-    // dx12_play の遅延応答へ持ち越す配置検査の要約（Play を撃った瞬間＝Editor で測る）。
-    nlohmann::json m_mcpPlayLayout;
-    // dx12_step_frames(deterministic:true) が固定 dt を掛けているか（完了時に必ず戻す）。
-    bool m_mcpStepFixedDt = false;
-    bool m_mcpStepHold = true;           // 決定論ステップの後に時間を止めるか（既定 true）
     bool m_detStepPrimed = false;       // 決定論ステップで粒子を初期化済み（実 dt で進むと false。分割ステップの連続性）
-    int  m_mcpStepFramesRequested = 0;   // 応答に simulatedSec を載せるため
     // play / save_scene の返り値へ載せる要約（AI に必ず読ませるための仕掛け）。
     nlohmann::json McpLayoutSummary();
     // 直近フレームのシーン描画(m_sceneRT)を PNG に書き出す。成功=絶対パス / 失敗=空文字列+err。
@@ -622,49 +607,7 @@ private:
     // outPath が空なら従来どおり CWD の mcp_screenshot.png（後方互換）。
     std::string CaptureSceneScreenshot(std::string& err, const std::string& outPath = std::string());
 
-    // ---- screenshot_final（バックバッファ＝ポスト適用後の最終画を読む。§6 B5 の根治）------
-    // ReadbackSceneBgra はポスト前の m_sceneRT を読むので、グレーディング / ブルーム /
-    // ビネット / TAA 解決結果が一切写らない。ここはバックバッファのビューポート矩形を
-    // 「ImGui を描く前に」コピーするので、エディタのパネルは写らず絵だけが撮れる。
-    struct McpFinalShot
-    {
-        McpDeferred reply;              // client == 0 で非アクティブ
-        std::string path;               // 出力先（空なら CWD/mcp_screenshot_final.png）
-        bool        pending  = false;   // 次に描くフレームでコピーする
-        bool        captured = false;   // コピー済み → Run ループが PNG 化して応答する
-        bool        wantSceneRt = false;// true なら m_sceneRT を撮る（dx12_screenshot の決定論モード）
-        bool        deterministic = false;   // 応答に載せる印
-        // ★この 1 枚だけエディタのデバッグ描画（アイコン / 選択枠 / カメラ視錐台 /
-        //   物理・ナビのワイヤ / 床グリッド）を止めて撮る（dx12_screenshot_final gizmos:false）。
-        //   撮影が終われば m_mcpFinalShot ごと {} に戻るので後始末は要らない
-        //   ＝「次の 1 枚では必ず元通り」が構造で保証される（render_debug の作法と同じ）。
-        bool        hideGizmos = false;
-        // true なら ImGui を描き終えた後（Present 直前）のバックバッファ全面を撮る
-        // （dx12_imgui_screenshot。パネル / ギズモ / 仮想カーソルが写る。PrintWindow を使わない
-        //  ので窓が背面・画面外・最小化でも撮れる）。false は従来どおり ImGui を描く前のビューポート矩形。
-        bool        withImGui = false;
-        u32         w = 0, h = 0;       // 撮った矩形（ビューポート）
-        u32         rowPitch = 0;
-        u64         bytes    = 0;       // readback バッファの実サイズ（Map の read range に使う。
-                                        // pitch*h ではない＝最終行はパディングされないので超えると E_INVALIDARG）
-        u32         format   = 0;       // DXGI_FORMAT（RGBA/BGRA の入れ替え判定用）
-        Microsoft::WRL::ComPtr<ID3D12Resource> readback;
-        // ---- Q2（校正）: 出力形式と任意解像度のオフスクリーン出力 ----
-        // 既定（従来どおり）= PNG のみ・ビューポート矩形。撮影が終われば m_mcpFinalShot ごと {} に戻る
-        // ＝オフスクリーン解像度も自動で元へ戻る（戻し忘れが構造的に起きない）。
-        bool        wantPng = true;     // 表示色の 8bit PNG（従来の出力）
-        bool        wantPfm = false;    // ポスト前の線形 float（PFM）
-        bool        wantExr = false;    // 同（EXR。無圧縮 float32）
-        u32         offW = 0, offH = 0; // 0 でなければ、この解像度のオフスクリーンへ描いて出す（ビューポートに依存しない）
-        bool        offApplied = false; // シーン系 RT がその解像度へ切り替わった
-        u32         offFramesLeft = 0;  // 非決定論モードで切替後に回すフレーム数
-        int         offSettle = 8;      // 決定論モードの収束フレーム数
-        std::string offFormats;         // 応答用
-        bool        linearRecorded = false;   // 線形 float を記録できた（RenderPostChain が立てる）
-        std::string linearErr;                // 記録できなかった理由
-        bool OffscreenActive() const { return offW > 0 && reply.client != 0; }
-        bool WantLinear() const { return wantPfm || wantExr; }
-    };
+    // ---- screenshot_final（状態は core/sub/McpIoState.h の McpFinalShot / Sub<McpIoState>().finalShot）----
     // 今このフレームは「ギズモ抜きの 1 枚」を撮っている最中か。
     // 非決定論モード = pending が立っている今フレームで撮る。決定論モード = 収束させる
     // 数フレームのあいだ Sub<PlayState>().deterministicCapture が立っている（どちらもこの 1 発ぶん）。
@@ -1023,10 +966,7 @@ private:
     void ServiceOffscreenShot();         // オフスクリーン撮影の進行（解像度の切替待ち → 収束フレーム → 撮影要求）
     bool SetupFinalShotOptions(const nlohmann::json& params, std::string& err);   // screenshot_final の format / width / height を解釈
     // オフスクリーン撮影のフレームか（解像度の切替と出力先 RT の用意が済んでいる）。描画側の差し込み点が共通で見る。
-    bool OffscreenCaptureFrame() const
-    {
-        return m_mcpFinalShot.OffscreenActive() && m_mcpFinalShot.offApplied && m_offscreenOutRT != nullptr;
-    }
+    bool OffscreenCaptureFrame() const;   // 定義は ApplicationOffscreenShot.cpp（McpIoState.h の完全型が要る）
     bool RecordLinearCapture(ID3D12GraphicsCommandList* cmd, D3D12_GPU_DESCRIPTOR_HANDLE srcSrv, u32 w, u32 h);   // RenderPostChain から（要求のあるフレームだけ）
     void AbortOffscreenShot(const std::string& why);   // メモリ不足などで撮影を中止（応答はエラー。解像度は次フレームに元へ戻る）
     // シェーダーホットリロード用 PSO 再生成。初回(Initialize)と再生成(hot-reload)の両方から呼ぶ。
@@ -1863,7 +1803,6 @@ private:
     //   自動デストラクタの逆宣言順で AiSystem が先に消えると UAF になる）。
     std::unique_ptr<ai::AiSystem>      m_aiSystem;
     std::unique_ptr<ScriptEngine>      m_scriptEngine;
-    std::unique_ptr<McpBridge>         m_mcpBridge;   // エディタ専用 AI ブリッジ(TCP)。ゲームでは null。
     std::unique_ptr<VfxEditorPanel>    m_vfxEditorPanel;   // パーティクルエディタ（ツール窓）。ゲームでは null。
     // トランジション窓（シーン切り替え演出の選択 + 専用プレビュー）。ゲームでは null。
     std::unique_ptr<TransitionPreviewPanel> m_transitionPreviewPanel;
@@ -1874,19 +1813,6 @@ private:
     std::unique_ptr<MaterialLibraryPanel> m_materialLibraryPanel;  // Poly Havenマテリアルライブラリ(ツール窓)。ゲームでは null。
     // ---- MCP 状態（HandleMcpCommand とフレーム境界の遅延応答で共有）----
     int         m_sceneGeneration = 0;   // open_scene/new_scene のたびに +1。古い entity id 検出用。
-    McpDeferred m_mcpModeReply;          // play/stop の遅延応答（モード遷移後に送る）。client=0 で無効。
-    McpDeferred m_mcpLoadReply;          // open_scene の遅延応答（ロード完了後に送る）。client=0 で無効。
-    McpDeferred m_mcpStepReply;          // step_frames の遅延応答（N フレーム経過後に送る）。client=0 で無効。
-    int         m_mcpStepFramesLeft = 0; // step_frames で残り何フレーム回すか。0 で非アクティブ。
-    // step の遅延応答へ相乗りするツール（ui_click 等）が足したいフィールド。
-    // 「N フレーム回してから返す」という仕組みは同じなので、応答の中身だけ差し替える。
-    nlohmann::json m_mcpStepExtra;
-    McpDeferred m_mcpGameViewReply;      // screenshot_game_view の遅延応答（1フレーム描画後に送る）。client=0 で無効。
-    // ★撮影先の絶対パス（空ならエンジンの CWD へ書く）。ヘッドレス起動では CWD が
-    //   書けない場所（C:\Windows\System32 等）になることがあり、その場合 WIC が開けず
-    //   撮影ごと失敗する。呼び出し側が path を指定できるようにするための受け皿。
-    std::string m_mcpGameViewPath;
-    McpFinalShot m_mcpFinalShot;         // screenshot_final の状態（バックバッファ読み戻し）。
     // Q2: ライティング単位（0=従来 / 1=物理）のうち、今 PSO に反映済みの値。切替は UpdateLightingUnits が GPU 待ち 1 回で行う。
     int  m_lightingUnitsApplied = 0;
     bool m_offscreenWasActive   = false;          // 直前のフレームでオフスクリーン撮影中だった（終了時に即時で元の解像度へ戻す）
@@ -1895,9 +1821,6 @@ private:
     // dx12_perceive の状態（null = 受け付けていない）と GPU 側（最初の要求で作る）。
     std::unique_ptr<McpPerceiveJob> m_mcpPerceive;
     std::unique_ptr<PerceptionPass> m_perceptionPass;
-    // dx12_set_editor_camera が Play 中にカメラを固定している間 true（アクティブ CameraComponent の
-    // 毎フレーム同期を止める）。Play/Stop の遷移と {"release":true} で解除。
-    bool m_mcpCameraOverride = false;
     // 直近の Play 中の同期で、ビューをそのカメラの視点へ合わせた CameraComponent のエンティティと、そのとき書いた姿勢。
     // 一時停止中のシーンビューが「まだそのカメラの視点のまま」か（＝自分の枠を描かない）の判定に使う。
     entt::entity m_viewLockCamEntity = entt::null;
@@ -1956,7 +1879,6 @@ private:
     BackgroundOptions m_bgOptions;                 // --background（既定 None）
     bool        m_headless = false;         // --headless: 窓を出さずに MCP だけ開ける
     bool        m_headlessAllowSave = false;// --allow-autosave: ヘッドレスでも自動保存を許す
-    int         m_mcpPortRequest = 0;       // --mcp-port: 0 なら既定(8787 から探す)
     std::string m_startupScene;             // --scene: プロジェクトロード後に開く assets 相対パス
     bool        m_startupScenePending = false;
     std::string m_pendingNetClientProject;  // SetNetTestProject で受けたプロジェクトルート。同上。
@@ -2218,10 +2140,6 @@ private:
     f32  m_renderDebugExposure   = 1.0f;   // ssr/ssgi 表示の露出
     // readback（PNG 化）でトーンマップ/ガンマを掛けない。デバッグ色をそのまま出すため。
     bool m_renderDebugRawReadback = false;
-    // render_debug の遅延応答（N フレーム描いてからスクショを撮って返す）
-    McpDeferred m_mcpRenderDebugReply;
-    int         m_mcpRenderDebugFramesLeft = 0;
-    std::string m_mcpRenderDebugPath;    // render_debug の撮影先（同上。空で CWD）
     // 一時的に ON にした機能を元へ戻すためのスナップショット
     struct RenderDebugRestore
     {

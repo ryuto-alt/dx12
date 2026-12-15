@@ -22,6 +22,7 @@
 #include "ecs/components/Transform.h"
 #include "ecs/components/Trigger.h"
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "core/AtmosphereHost.h"       // kAtmosphereSkyPath（大気の環境の目印）
 #include "core/jobs/JobSystem.h"       // HDR / EXR の準備を job へ（IBL）
 #include "renderer/IBLBaker.h"
@@ -1928,10 +1929,10 @@ void Application::CancelSceneLoad(const char* why)
     }
     m_loadingSceneRel.clear();
     // 開いている MCP open_scene の遅延応答は、取り消しで永遠に返らなくなる。失敗として返して空にする。
-    if (m_mcpLoadReply.client != 0)
+    if (Sub<McpIoState>().loadReply.client != 0)
     {
-        FailMcp(m_mcpBridge.get(), m_mcpLoadReply, McpErr::ModeConflict, "scene load aborted");
-        m_mcpLoadReply = {};
+        FailMcp(Sub<McpIoState>().bridge.get(), Sub<McpIoState>().loadReply, McpErr::ModeConflict, "scene load aborted");
+        Sub<McpIoState>().loadReply = {};
     }
     if (m_resourceManager) m_resourceManager->CancelTexturePrepares();
     if (m_editorCtx)
@@ -2003,17 +2004,17 @@ bool Application::EditorBuild(const std::string& fullPath, const std::string& re
     }
 
     // MCP open_scene の遅延応答（成功）。
-    if (m_mcpLoadReply.client != 0)
+    if (Sub<McpIoState>().loadReply.client != 0)
     {
         auto& reg = m_scene->GetRegistry();
         int entityCount = 0;
         for (auto e : reg.view<NameTag>()) { (void)e; ++entityCount; }
-        CompleteMcp(m_mcpBridge.get(), m_mcpLoadReply,
+        CompleteMcp(Sub<McpIoState>().bridge.get(), Sub<McpIoState>().loadReply,
             nlohmann::json{{"sceneName", std::filesystem::path(fullPath).stem().string()},
                            {"path", rel},
                            {"entityCount", entityCount},
                            {"sceneGeneration", m_sceneGeneration}});
-        m_mcpLoadReply = {};
+        Sub<McpIoState>().loadReply = {};
     }
     return true;
 }
@@ -2028,12 +2029,12 @@ void Application::EditorLoadFailed(const std::string& fullPath, const std::strin
     OnSceneLoadFailed(failedFor);
 
     // MCP open_scene の遅延応答（失敗）。
-    if (m_mcpLoadReply.client != 0)
+    if (Sub<McpIoState>().loadReply.client != 0)
     {
-        FailMcp(m_mcpBridge.get(), m_mcpLoadReply, McpErr::Internal,
+        FailMcp(Sub<McpIoState>().bridge.get(), Sub<McpIoState>().loadReply, McpErr::Internal,
                 "scene load failed: " + fullPath + " (" + why + ")",
                 "壊れた・空のシーンです。空のシーンで上書きしないよう保存を止めました。dx12_call {name:\"scene_backups\", args:{op:\"list\"}} で以前の版を探し、op:\"restore\" で戻せます");
-        m_mcpLoadReply = {};
+        Sub<McpIoState>().loadReply = {};
     }
 }
 
@@ -2269,7 +2270,7 @@ void Application::EnterPlayMode()
     //   （保存フックでも戻るが、ここで明示的に閉じる = 設計書 §3.4 の復元点 (c)）
     if (m_sequencer) m_sequencer->EditorEnd();
     InvalidateTemporalHistory();   // Editor の絵を Play の履歴に持ち越さない
-    m_mcpCameraOverride = false;   // MCP の撮影用カメラ固定はモード遷移で必ず解除する
+    Sub<McpIoState>().cameraOverride = false;   // MCP の撮影用カメラ固定はモード遷移で必ず解除する
     m_viewLockCamEntity = entt::null;
     if (m_editorCtx) m_editorCtx->paused = false;   // 一時停止(F1)もモード遷移で必ず解除する
     if (m_editorCtx) { m_editorCtx->playTimeScale = 1.0f; m_editorCtx->playStepRequest = false; m_editorCtx->playSimFrames = 0; m_editorCtx->playSimSec = 0.0; }   // D5: 時間倍率もモード遷移で戻す
@@ -2601,7 +2602,7 @@ void Application::EnterEditorMode()
     if (!m_isGameMode && m_engineMode == EngineMode::Playing) ui::sfx::Play(ui::sfx::Cue::PlayStop);
 
     InvalidateTemporalHistory();   // Play の絵を Editor の履歴に持ち越さない
-    m_mcpCameraOverride = false;   // MCP の撮影用カメラ固定はモード遷移で必ず解除する
+    Sub<McpIoState>().cameraOverride = false;   // MCP の撮影用カメラ固定はモード遷移で必ず解除する
     m_viewLockCamEntity = entt::null;
     if (m_editorCtx) m_editorCtx->paused = false;   // 一時停止(F1)もモード遷移で必ず解除する
     if (m_editorCtx) { m_editorCtx->playTimeScale = 1.0f; m_editorCtx->playStepRequest = false; }   // D5

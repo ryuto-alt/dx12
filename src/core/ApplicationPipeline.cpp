@@ -4,6 +4,7 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
 #include "ecs/components/CameraComponent.h"
 #include "ecs/components/FoliageLayer.h"
@@ -950,17 +951,17 @@ void Application::UpdateRenderResolution()
     }
 
     // ★Q2: screenshot_final {width,height} / --size のオフスクリーン撮影中は、表示矩形と無関係にその解像度へ即時に切り替える。
-    //   終わったら（m_mcpFinalShot.reply の消去で OffscreenActive() が false）次のフレームで表示矩形 × renderScale へ即時に戻す。
+    //   終わったら（Sub<McpIoState>().finalShot.reply の消去で OffscreenActive() が false）次のフレームで表示矩形 × renderScale へ即時に戻す。
     //   DLSS のときは撮影解像度 = アップスケールの出力（内部解像度は品質モード）。
-    if (m_mcpFinalShot.OffscreenActive())
+    if (Sub<McpIoState>().finalShot.OffscreenActive())
     {
         m_offscreenWasActive = true;
-        u32 ow = m_mcpFinalShot.offW, oh = m_mcpFinalShot.offH, opw = ow, oph = oh;
-        if (DlssWanted() || AppAccess::TaauWanted(*this)) ComputeRenderSizes(m_mcpFinalShot.offW, m_mcpFinalShot.offH, ow, oh, opw, oph);
+        u32 ow = Sub<McpIoState>().finalShot.offW, oh = Sub<McpIoState>().finalShot.offH, opw = ow, oph = oh;
+        if (DlssWanted() || AppAccess::TaauWanted(*this)) ComputeRenderSizes(Sub<McpIoState>().finalShot.offW, Sub<McpIoState>().finalShot.offH, ow, oh, opw, oph);
         else if (m_renderScale < 1.0f)
         {
             // 撮影も実プレイと同じ内部解像度（撮影解像度 × render_scale）で描く。uber パスが撮影解像度の出力へ拡大する。
-            ComputeRenderSizes(m_mcpFinalShot.offW, m_mcpFinalShot.offH, ow, oh, opw, oph);
+            ComputeRenderSizes(Sub<McpIoState>().finalShot.offW, Sub<McpIoState>().finalShot.offH, ow, oh, opw, oph);
         }
         if (m_renderW != ow || m_renderH != oh || m_postW != opw || m_postH != oph)
         {
@@ -968,7 +969,7 @@ void Application::UpdateRenderResolution()
             catch (const std::exception& e)
             {
                 AbortOffscreenShot(std::string("render target allocation failed at ")
-                                   + std::to_string(m_mcpFinalShot.offW) + "x" + std::to_string(m_mcpFinalShot.offH)
+                                   + std::to_string(Sub<McpIoState>().finalShot.offW) + "x" + std::to_string(Sub<McpIoState>().finalShot.offH)
                                    + ": " + e.what());
             }
         }

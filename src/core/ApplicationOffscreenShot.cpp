@@ -6,6 +6,7 @@
 // 純ロジック（サイズの解釈・上限・VRAM の見積）は core/OffscreenShot.h（tests/offscreen_shot_test.cpp）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
 #include "core/OffscreenShot.h"
 #include "core/mcp/FleetGuard.h"
@@ -23,6 +24,12 @@ using namespace appdetail;
 // ライティング単位（0=従来 / 1=物理）。フォワード系のピクセルシェーダを *Phys_PS.cso へ差し替える。
 // Run ループの先頭（フレーム外）で呼ぶ。切替は GPU 待ちを 1 回挟む（頻繁に切り替える用途ではない）。
 // ---------------------------------------------------------------------------
+bool Application::OffscreenCaptureFrame() const
+{
+    const McpFinalShot& fs = Sub<McpIoState>().finalShot;
+    return fs.OffscreenActive() && fs.offApplied && m_offscreenOutRT != nullptr;
+}
+
 void Application::UpdateLightingUnits()
 {
     if (!m_scene || !m_commandQueue || !m_graphicsDevice || !m_rootSignature) return;
@@ -44,12 +51,12 @@ void Application::UpdateLightingUnits()
 }
 
 // ---------------------------------------------------------------------------
-// screenshot_final の format / formats / width / height を解釈して m_mcpFinalShot へ入れる（検証つき）。
+// screenshot_final の format / formats / width / height を解釈して Sub<McpIoState>().finalShot へ入れる（検証つき）。
 // 既定（何も指定しない）は従来どおり: PNG のみ・ビューポート矩形。--size があれば width/height の既定になる。
 // ---------------------------------------------------------------------------
 bool Application::SetupFinalShotOptions(const nlohmann::json& params, std::string& err)
 {
-    auto& fs = m_mcpFinalShot;
+    auto& fs = Sub<McpIoState>().finalShot;
 
     // ---- 出力形式 ----
     // W2-A13: "jpeg" を足した。jpeg は wantPng = true として扱う（McpFinalShot に欄を足さない。Application.h は凍結）。
@@ -113,11 +120,11 @@ bool Application::SetupFinalShotOptions(const nlohmann::json& params, std::strin
 //   ① 解像度の切替を待つ（UpdateRenderResolution が offW x offH へ即時に切り替える）
 //   ② 切り替わったら履歴を捨てて収束フレームを数え直す（決定論: 「同じ初期状態 + 同じフレーム数」）
 //   ③ 数え終えたら Render の中で撮る（pending）
-// 終了は m_mcpFinalShot.reply の消去で自動（OffscreenActive() が false → UpdateRenderResolution が元の解像度へ戻す）。
+// 終了は Sub<McpIoState>().finalShot.reply の消去で自動（OffscreenActive() が false → UpdateRenderResolution が元の解像度へ戻す）。
 // ---------------------------------------------------------------------------
 void Application::ServiceOffscreenShot()
 {
-    auto& fs = m_mcpFinalShot;
+    auto& fs = Sub<McpIoState>().finalShot;
     if (!m_offscreenWasActive && !fs.OffscreenActive()) return;
 
     // 終了後の後始末: 出力先 RT を最小へ縮める（大きな RT を持ち続けない）
@@ -184,9 +191,9 @@ void Application::ServiceOffscreenShot()
 void Application::AbortOffscreenShot(const std::string& why)
 {
     Logger::Warn("オフスクリーン撮影を中止しました: {}", why);
-    if (m_mcpFinalShot.reply.client != 0)
-        FailMcp(m_mcpBridge.get(), m_mcpFinalShot.reply, McpErr::Internal, why);
-    m_mcpFinalShot = {};
+    if (Sub<McpIoState>().finalShot.reply.client != 0)
+        FailMcp(Sub<McpIoState>().bridge.get(), Sub<McpIoState>().finalShot.reply, McpErr::Internal, why);
+    Sub<McpIoState>().finalShot = {};
     Sub<PlayState>().deterministicCapture    = false;
     Sub<PlayState>().deterministicFramesLeft = 0;
 }
@@ -197,7 +204,7 @@ void Application::AbortOffscreenShot(const std::string& why)
 // ---------------------------------------------------------------------------
 bool Application::RecordLinearCapture(ID3D12GraphicsCommandList* cmd, D3D12_GPU_DESCRIPTOR_HANDLE srcSrv, u32 w, u32 h)
 {
-    auto& fs = m_mcpFinalShot;
+    auto& fs = Sub<McpIoState>().finalShot;
     fs.linearRecorded = false;
     fs.linearErr.clear();
     try

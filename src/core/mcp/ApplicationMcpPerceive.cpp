@@ -14,6 +14,7 @@
 // ★要求が無いフレームでは何も走らない（最終画は 1 ビットも変わらない。tools/bench/golden.mjs）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
 #include "ecs/components/CameraComponent.h"
 #include "ecs/components/Lights.h"
@@ -120,8 +121,8 @@ void Application::RegisterMcpPerceiveMethods()
             if (m_mcpPerceive)
                 throw McpError(McpErr::ModeConflict, "a perceive request is already in flight",
                                "前の dx12_perceive の応答を待ってから撃ち直す（1 本ずつしか受け付けない）");
-            if (m_mcpFinalShot.reply.client != 0 || m_mcpFinalShot.pending || ((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0)
-                || m_mcpGameViewReply.client != 0 || m_mcpRenderDebugFramesLeft > 0)
+            if (Sub<McpIoState>().finalShot.reply.client != 0 || Sub<McpIoState>().finalShot.pending || ((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0)
+                || Sub<McpIoState>().gameViewReply.client != 0 || Sub<McpIoState>().renderDebugFramesLeft > 0)
                 throw McpError(McpErr::ModeConflict, "a screenshot / render_debug is in flight",
                                "撮影系（screenshot / screenshot_final / render_debug）の応答を待ってから撃ち直す");
             if (m_showLauncher || m_loading || !m_scene || !m_camera)
@@ -344,7 +345,7 @@ void Application::EndPerception()
     Sub<PlayState>().deterministicFramesLeft = 0;
     // 応答を返しそこねたまま捨てない（クライアントが timeout まで待たされる）
     if (j.reply.client != 0)
-        FailMcp(m_mcpBridge.get(), j.reply, McpErr::Internal, "perceive was aborted");
+        FailMcp(Sub<McpIoState>().bridge.get(), j.reply, McpErr::Internal, "perceive was aborted");
     m_mcpPerceive.reset();
 }
 
@@ -355,7 +356,7 @@ void Application::FinishPerception()
     ++j.frames;
     auto fail = [&](const std::string& why)
     {
-        FailMcp(m_mcpBridge.get(), j.reply, McpErr::Internal, "perceive: " + why);
+        FailMcp(Sub<McpIoState>().bridge.get(), j.reply, McpErr::Internal, "perceive: " + why);
         j.reply = {};
         EndPerception();
     };
@@ -541,7 +542,7 @@ void Application::FinishPerception()
                         "luma は表示色（ガンマ済み）の Rec.709 Y'、contrast=(luma+0.05)/(lumaRing+0.05)、"
                         "litFacing は影を無視した直接光のうちシェーディング法線の側に届く割合"},
     };
-    CompleteMcp(m_mcpBridge.get(), j.reply, std::move(result));
+    CompleteMcp(Sub<McpIoState>().bridge.get(), j.reply, std::move(result));
     j.reply = {};
     EndPerception();
 }

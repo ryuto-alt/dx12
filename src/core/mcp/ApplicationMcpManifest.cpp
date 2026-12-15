@@ -16,6 +16,7 @@
 //   データ表由来の引数は enforce=false（中央検査の対象外）＝既存クライアントを壊さない。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"   // ApplicationMcpSafety.inc が stepFramesLeft を読む
 #include "ecs/components/Lights.h"
 #include "ecs/components/VirtualGeometry.h"
 #include "core/mcp/McpManifestBuild.h"

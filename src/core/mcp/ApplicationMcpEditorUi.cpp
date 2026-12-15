@@ -15,6 +15,7 @@
 // ★モーダル / ダイアログ / パレットが開いている間の run は E_MODAL_OPEN（キー操作が効かないのと同じ規則）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "ecs/components/EntityRefs.h"
 #include "ecs/components/GridPlane.h"
 #include "ecs/components/NameTag.h"
@@ -931,7 +932,7 @@ void Application::ServiceMcpEditorUi()
             r["timedOut"] = true;
             r["note"] = "処理がまだ終わっていない（フレーム境界の要求が残っている）。editor_state で状況を確かめる";
         }
-        CompleteMcp(m_mcpBridge.get(), it->reply, std::move(r));
+        CompleteMcp(Sub<McpIoState>().bridge.get(), it->reply, std::move(r));
         it = waits.erase(it);
     }
 }

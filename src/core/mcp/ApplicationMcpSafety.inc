@@ -135,10 +135,10 @@
                     if (m_benchFramesLeft > 1) m_benchFramesLeft = 1;
                     cancelled.push_back("benchmark");
                 }
-                if ((target == "all" || target == "step_frames") && m_mcpStepFramesLeft > 0)
+                if ((target == "all" || target == "step_frames") && Sub<McpIoState>().stepFramesLeft > 0)
                 {
-                    left["step_frames"] = m_mcpStepFramesLeft;
-                    if (m_mcpStepFramesLeft > 1) m_mcpStepFramesLeft = 1;
+                    left["step_frames"] = Sub<McpIoState>().stepFramesLeft;
+                    if (Sub<McpIoState>().stepFramesLeft > 1) Sub<McpIoState>().stepFramesLeft = 1;
                     cancelled.push_back("step_frames");
                 }
                 resp["ok"]     = true;

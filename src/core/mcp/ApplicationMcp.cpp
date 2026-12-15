@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
 #include "ecs/components/NameTag.h"
 #include "core/mcp/McpImageEncode.h"
@@ -424,7 +425,7 @@ std::string Application::HandleMcpCommand(uint64_t client, const std::string& li
                     // ハンドラが弾く要求（引数の不備・読み込み中・現在のシーンでない復元）では退避しない（世代を無駄に作らない）
                     if (dr != DR::None)
                     {
-                        const bool busy = m_loading || m_sceneLoadJob || m_mcpLoadReply.client != 0 || !m_editorCtx->pendingLoadPath.empty()
+                        const bool busy = m_loading || m_sceneLoadJob || Sub<McpIoState>().loadReply.client != 0 || !m_editorCtx->pendingLoadPath.empty()
                                        || (method == "open_project" && HumanDiscardRequestPending());   // 人の確認の最中（ハンドラが弾く）
                         if (busy) dr = DR::None;
                         else if (method == "open_scene" || method == "open_project")
@@ -566,8 +567,8 @@ std::string Application::HandleMcpCommand(uint64_t client, const std::string& li
         else                            st.Abort(idemKey);
     }
     // パネル(MCP / AI Bridge)用にコマンド結果を記録（メインスレッドからのみ）。
-    if (m_mcpBridge)
-        m_mcpBridge->RecordCommand(method, resp.value("ok", false), resp.value("error", std::string()));
+    if (Sub<McpIoState>().bridge)
+        Sub<McpIoState>().bridge->RecordCommand(method, resp.value("ok", false), resp.value("error", std::string()));
 
     // 未保存フラグ: MCP でシーンを変えた分も拾う。
     // MCP ハンドラは 100 個以上あり、Undo を積むのは group_entities だけなので、
@@ -845,19 +846,19 @@ void Application::CaptureFinalBackBufferRegion(ID3D12GraphicsCommandList* cmd, I
 {
     // プレイ記録のスクショ（独立した経路。MCP の撮影とは別の readback）。ImGui の前だけ。
     if (!afterImGui) AppAccess::PlaylogShotHook(*this, cmd, backBuffer, vpX, vpY, vpW, vpH);
-    if (!m_mcpFinalShot.pending || !cmd || !backBuffer) return;
+    if (!Sub<McpIoState>().finalShot.pending || !cmd || !backBuffer) return;
     // ImGui の前（従来）と後（dx12_imgui_screenshot）のどちらで撮る要求かで、呼び出し位置を分ける。
-    if (m_mcpFinalShot.withImGui != afterImGui) return;
-    m_mcpFinalShot.pending  = false;
-    m_mcpFinalShot.captured = false;
+    if (Sub<McpIoState>().finalShot.withImGui != afterImGui) return;
+    Sub<McpIoState>().finalShot.pending  = false;
+    Sub<McpIoState>().finalShot.captured = false;
 
     // ★どの早期 return でも必ずここを通す。通さないと遅延応答が宙吊りになり、
     //   決定論モードの「時間を固定したまま」状態がエディタに残り続ける（＝時間が止まって見える）。
     auto bail = [&](const char* why)
     {
-        FailMcp(m_mcpBridge.get(), m_mcpFinalShot.reply, McpErr::Internal, why);
-        if (m_mcpFinalShot.withImGui) vinput_gui::SetCursorHidden(false);   // hideCursor は 1 枚限り（失敗でも戻す）
-        m_mcpFinalShot = {};
+        FailMcp(Sub<McpIoState>().bridge.get(), Sub<McpIoState>().finalShot.reply, McpErr::Internal, why);
+        if (Sub<McpIoState>().finalShot.withImGui) vinput_gui::SetCursorHidden(false);   // hideCursor は 1 枚限り（失敗でも戻す）
+        Sub<McpIoState>().finalShot = {};
         Sub<PlayState>().deterministicCapture = false;
     };
 
@@ -923,13 +924,13 @@ void Application::CaptureFinalBackBufferRegion(ID3D12GraphicsCommandList* cmd, I
 
     barrier(D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
 
-    m_mcpFinalShot.readback = readback;
-    m_mcpFinalShot.w        = vpW;
-    m_mcpFinalShot.h        = vpH;
-    m_mcpFinalShot.rowPitch = fp.Footprint.RowPitch;
-    m_mcpFinalShot.bytes    = totalBytes;
-    m_mcpFinalShot.format   = static_cast<u32>(bbDesc.Format);
-    m_mcpFinalShot.captured = true;
+    Sub<McpIoState>().finalShot.readback = readback;
+    Sub<McpIoState>().finalShot.w        = vpW;
+    Sub<McpIoState>().finalShot.h        = vpH;
+    Sub<McpIoState>().finalShot.rowPitch = fp.Footprint.RowPitch;
+    Sub<McpIoState>().finalShot.bytes    = totalBytes;
+    Sub<McpIoState>().finalShot.format   = static_cast<u32>(bbDesc.Format);
+    Sub<McpIoState>().finalShot.captured = true;
 }
 
 namespace
@@ -950,28 +951,28 @@ void Application::FinishFinalScreenshot()
     // 符号化ワーカーの出来上がり（screenshot_final / image_encode の遅延応答）をメインスレッドで返す。
     AppAccess::PumpImageEncode(*this);
 
-    if (m_mcpFinalShot.captured)
+    if (Sub<McpIoState>().finalShot.captured)
     {
-        m_mcpFinalShot.captured = false;
+        Sub<McpIoState>().finalShot.captured = false;
         // hideCursor はこの 1 枚だけに効かせる。撮影はもう終わっているので、以降のどの出口（読み戻し失敗・
         // パス不正・PNG 書き出し失敗・応答の取り消し）でも居座らないよう、入口で戻しておく。
-        if (m_mcpFinalShot.withImGui) vinput_gui::SetCursorHidden(false);
+        if (Sub<McpIoState>().finalShot.withImGui) vinput_gui::SetCursorHidden(false);
         // 撮り終わったら通常の時間へ戻す。ただし freeze_time で固定している最中なら固定へ戻す（FU-E-24）。
         Sub<PlayState>().deterministicCapture = AppAccess::FreezePinsRender(*this);
-        if (!m_mcpFinalShot.readback || m_mcpFinalShot.reply.client == 0)
+        if (!Sub<McpIoState>().finalShot.readback || Sub<McpIoState>().finalShot.reply.client == 0)
         {
-            m_mcpFinalShot.reply = {};
-            m_mcpFinalShot.readback.Reset();
+            Sub<McpIoState>().finalShot.reply = {};
+            Sub<McpIoState>().finalShot.readback.Reset();
             return;
         }
         // コピーは Present と同じコマンドリストに積んである。Render() の EndFrame が Signal 済みなので、
         // いまの最後のフェンス値がこのコピーを含む。全体の待ちはせず、その値に達するまで次のフレーム以降で見る。
-        // （待つあいだ m_mcpFinalShot.reply が立ったままなので、重なった撮影は従来どおり ModeConflict）
+        // （待つあいだ Sub<McpIoState>().finalShot.reply が立ったままなので、重なった撮影は従来どおり ModeConflict）
         g_finalShotFence.active = true;
         g_finalShotFence.value  = m_commandQueue->GetLastSignaledValue();
     }
     if (!g_finalShotFence.active) return;
-    if (!m_mcpFinalShot.readback || m_mcpFinalShot.reply.client == 0)   // 待っている間に撮影が中止された
+    if (!Sub<McpIoState>().finalShot.readback || Sub<McpIoState>().finalShot.reply.client == 0)   // 待っている間に撮影が中止された
     {
         g_finalShotFence.active = false;
         return;
@@ -979,28 +980,28 @@ void Application::FinishFinalScreenshot()
     if (m_commandQueue->GetCompletedValue() < g_finalShotFence.value) return;   // まだ GPU が終わっていない（待たない）
     g_finalShotFence.active = false;
 
-    const bool wasDeterministic = m_mcpFinalShot.deterministic;
-    const bool hidGizmos        = m_mcpFinalShot.hideGizmos;
-    McpDeferred reply = m_mcpFinalShot.reply;
-    m_mcpFinalShot.reply = {};
-    auto readback = m_mcpFinalShot.readback;
-    m_mcpFinalShot.readback.Reset();
+    const bool wasDeterministic = Sub<McpIoState>().finalShot.deterministic;
+    const bool hidGizmos        = Sub<McpIoState>().finalShot.hideGizmos;
+    McpDeferred reply = Sub<McpIoState>().finalShot.reply;
+    Sub<McpIoState>().finalShot.reply = {};
+    auto readback = Sub<McpIoState>().finalShot.readback;
+    Sub<McpIoState>().finalShot.readback.Reset();
     // W2-A13: jpeg / maxEdge / crop の要求（無ければ旧の呼び出し＝従来の PNG のみ）。取り残しを作らないよう必ずここで取る。
     mcpimg::ShotRequest sreq;
-    const bool hasReq = !m_mcpFinalShot.withImGui && mcpimg::TakeShotRequest(reply.client, reply.requestId, sreq);
+    const bool hasReq = !Sub<McpIoState>().finalShot.withImGui && mcpimg::TakeShotRequest(reply.client, reply.requestId, sreq);
 
-    const u32 w = m_mcpFinalShot.w, h = m_mcpFinalShot.h, pitch = m_mcpFinalShot.rowPitch;
+    const u32 w = Sub<McpIoState>().finalShot.w, h = Sub<McpIoState>().finalShot.h, pitch = Sub<McpIoState>().finalShot.rowPitch;
     // バックバッファは既に表示色（トーンマップ + ガンマ済み）。並びだけ BGRA へ揃える。
-    const bool bgraSrc = (m_mcpFinalShot.format == DXGI_FORMAT_B8G8R8A8_UNORM ||
-                          m_mcpFinalShot.format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB);
+    const bool bgraSrc = (Sub<McpIoState>().finalShot.format == DXGI_FORMAT_B8G8R8A8_UNORM ||
+                          Sub<McpIoState>().finalShot.format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB);
 
     void* mapped = nullptr;
     // ★read range は必ず GetCopyableFootprints の totalBytes。pitch*h を渡すと最終行の
     //   パディング分だけリソースを超えて E_INVALIDARG になる（実際に踏んだ）。
-    D3D12_RANGE rr{ 0, static_cast<SIZE_T>(m_mcpFinalShot.bytes) };
+    D3D12_RANGE rr{ 0, static_cast<SIZE_T>(Sub<McpIoState>().finalShot.bytes) };
     if (FAILED(readback->Map(0, &rr, &mapped)))
     {
-        FailMcp(m_mcpBridge.get(), reply, McpErr::Internal, "readback map failed");
+        FailMcp(Sub<McpIoState>().bridge.get(), reply, McpErr::Internal, "readback map failed");
         return;
     }
     std::vector<u8> bgra(static_cast<size_t>(w) * h * 4);
@@ -1025,7 +1026,7 @@ void Application::FinishFinalScreenshot()
     std::filesystem::path outPath;
     // ★Q2: path の拡張子は .png / .pfm / .exr のどれでも受け、形式ごとに同じ基準名で書く（例: a/b.png + pfm → a/b.pfm）。
     //   A13: .jpg / .jpeg も同じ（jpeg は a/b.jpg）。
-    std::string pathArg = m_mcpFinalShot.path;
+    std::string pathArg = Sub<McpIoState>().finalShot.path;
     {
         const std::filesystem::path pp(pathArg);
         std::string ext = pp.extension().string();
@@ -1033,19 +1034,19 @@ void Application::FinishFinalScreenshot()
         if (ext == ".pfm" || ext == ".exr" || ext == ".jpg" || ext == ".jpeg") pathArg = (pp.parent_path() / pp.stem()).string();
     }
     try { outPath = McpScreenshotPath(pathArg,
-        m_mcpFinalShot.withImGui ? "mcp_imgui_screenshot.png" : "mcp_screenshot_final.png"); }
+        Sub<McpIoState>().finalShot.withImGui ? "mcp_imgui_screenshot.png" : "mcp_screenshot_final.png"); }
     catch (const std::exception& e)
     {
-        FailMcp(m_mcpBridge.get(), reply, McpErr::InvalidParam, e.what());
+        FailMcp(Sub<McpIoState>().bridge.get(), reply, McpErr::InvalidParam, e.what());
         return;
     }
     // PNG を出すか。jpeg だけの要求は wantPng = true で来るが、PNG ファイルは作らない（sreq.fmt.png で区別）。
     const bool wantJpeg = hasReq && sreq.fmt.jpeg;
-    const bool q2Png    = m_mcpFinalShot.withImGui || (hasReq ? sreq.fmt.png : m_mcpFinalShot.wantPng);
+    const bool q2Png    = Sub<McpIoState>().finalShot.withImGui || (hasReq ? sreq.fmt.png : Sub<McpIoState>().finalShot.wantPng);
     const bool shaped   = hasReq && sreq.params.HasShaping();   // 切り出し・縮小つきの PNG は WIC で作る
     if (q2Png && !shaped && !WriteBgraPng(outPath.wstring(), bgra.data(), w, h, err))
     {
-        FailMcp(m_mcpBridge.get(), reply, McpErr::Internal, err.empty() ? "png write failed" : err);
+        FailMcp(Sub<McpIoState>().bridge.get(), reply, McpErr::Internal, err.empty() ? "png write failed" : err);
         return;
     }
     std::filesystem::path jpgPath = outPath;
@@ -1055,14 +1056,14 @@ void Application::FinishFinalScreenshot()
     nlohmann::json q2Linear = nullptr;
     std::string primaryPath = outPath.string();
     if (q2Png) q2Files["png"] = outPath.string();
-    if (!m_mcpFinalShot.withImGui && m_mcpFinalShot.WantLinear())
+    if (!Sub<McpIoState>().finalShot.withImGui && Sub<McpIoState>().finalShot.WantLinear())
     {
         std::vector<float> lin;
         u32 lw = 0, lh = 0;
-        std::string lerr = m_mcpFinalShot.linearErr;
-        if (!m_mcpFinalShot.linearRecorded || !m_linearCapture || !m_linearCapture->Fetch(lin, lw, lh, lerr))
+        std::string lerr = Sub<McpIoState>().finalShot.linearErr;
+        if (!Sub<McpIoState>().finalShot.linearRecorded || !m_linearCapture || !m_linearCapture->Fetch(lin, lw, lh, lerr))
         {
-            FailMcp(m_mcpBridge.get(), reply, McpErr::Internal,
+            FailMcp(Sub<McpIoState>().bridge.get(), reply, McpErr::Internal,
                     "linear HDR capture failed: " + (lerr.empty() ? std::string("not recorded (the main view's post chain did not run)") : lerr));
             return;
         }
@@ -1074,9 +1075,9 @@ void Application::FinishFinalScreenshot()
             if (ok) q2Files[exr ? "exr" : "pfm"] = p.string();
             return ok;
         };
-        if ((m_mcpFinalShot.wantPfm && !writeLin(".pfm", false)) || (m_mcpFinalShot.wantExr && !writeLin(".exr", true)))
+        if ((Sub<McpIoState>().finalShot.wantPfm && !writeLin(".pfm", false)) || (Sub<McpIoState>().finalShot.wantExr && !writeLin(".exr", true)))
         {
-            FailMcp(m_mcpBridge.get(), reply, McpErr::Internal, "linear HDR write failed (disk full or path not writable)");
+            FailMcp(Sub<McpIoState>().bridge.get(), reply, McpErr::Internal, "linear HDR write failed (disk full or path not writable)");
             return;
         }
         if (!q2Png) primaryPath = q2Files.contains("pfm") ? q2Files["pfm"].get<std::string>() : q2Files["exr"].get<std::string>();
@@ -1089,10 +1090,10 @@ void Application::FinishFinalScreenshot()
                     {"sameAsPathTracer", "same PFM/EXR writer as render_reference"}};
     }
     if (wantJpeg && !q2Png) primaryPath = jpgPath.string();   // jpeg が主な出力（png が無い）
-    if (m_mcpFinalShot.withImGui)
+    if (Sub<McpIoState>().finalShot.withImGui)
     {
         // dx12_imgui_screenshot: ImGui（パネル / ギズモ / 仮想カーソル）込みの最終画。
-        CompleteMcp(m_mcpBridge.get(), reply,
+        CompleteMcp(Sub<McpIoState>().bridge.get(), reply,
             nlohmann::json{{"path", outPath.string()},
                            {"width", w}, {"height", h},
                            {"source", "backbuffer+imgui"},
@@ -1107,9 +1108,9 @@ void Application::FinishFinalScreenshot()
     const PostProcessSettings& pp = m_scene->GetPostSettings();
     nlohmann::json finalReply{{"path", primaryPath},
                        {"files", q2Files}, {"linear", q2Linear},
-                       {"offscreen", m_mcpFinalShot.offW > 0},
+                       {"offscreen", Sub<McpIoState>().finalShot.offW > 0},
                        {"width", w}, {"height", h},
-                       {"source", m_mcpFinalShot.offW > 0 ? "offscreen" : "backbuffer"},
+                       {"source", Sub<McpIoState>().finalShot.offW > 0 ? "offscreen" : "backbuffer"},
                        {"postApplied", pp.enabled},
                        {"deterministic", wasDeterministic},
                        {"gizmos", !hidGizmos},
@@ -1134,7 +1135,7 @@ void Application::FinishFinalScreenshot()
         mcpimg::Submit(std::move(job));
         return;
     }
-    CompleteMcp(m_mcpBridge.get(), reply, finalReply);
+    CompleteMcp(Sub<McpIoState>().bridge.get(), reply, finalReply);
 }
 
 Application::DiagRenderInfo Application::GetDiagRenderInfo() const
@@ -1169,7 +1170,7 @@ Application::DiagRenderHealth Application::GetDiagRenderHealth() const
     u32 vx = 0, vy = 0;
     GetDisplayViewport(vx, vy, h.viewportW, h.viewportH);
     h.atLauncher       = m_showLauncher;
-    h.cameraOverridden = m_mcpCameraOverride;
+    h.cameraOverridden = Sub<McpIoState>().cameraOverride;
     if (m_camera)
     {
         const DirectX::XMFLOAT3 p = m_camera->GetPosition();
