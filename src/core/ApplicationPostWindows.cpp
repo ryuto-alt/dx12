@@ -15,6 +15,7 @@
 #include "editor/WindowIdMigrate.h"
 #include "editor/EditorTheme.h"
 #include "editor/PostPresets.h"
+#include "editor/post/ColorGradingV2Ui.h"
 #include "editor/PostPresetSwatch.h"
 #include "editor/AssetDrop.h"
 #include "core/PathResolver.h"
@@ -373,9 +374,15 @@ void Application::RenderPostProcessWindows()
             pg::SliderFloat("White Clip", &pp.filmWhiteClip, 0.0f, 1.0f, "%.3f");
         }
         // Q2: 露出モードとライティング単位。既定（従来 / 従来）では絵は変わらない。マスターが OFF でも 手動/自動 EV100 は効く。
-        PgCombo("露出モード", &pp.exposureMode, "従来(乗算 / 自動露出)\0手動 EV100\0自動(EV100 上下限)\0",
+        PgCombo("露出モード", &pp.exposureMode, "従来(乗算 / 自動露出)\0手動 EV100\0自動(EV100 上下限)\0カメラ(物理カメラ)\0",
                 "従来: 下の「露出」の乗算と「自動露出」\n手動 EV100: 係数 = 1/(1.2·2^(EV100−補正))。EV100=15（晴天）+ 補正 0 が露出 0 の基準\n"
-                "自動: ヒストグラムで平均輝度を 18% グレーへ。上下限は EV100 で指定");
+                "自動: ヒストグラムで平均輝度を 18% グレーへ。上下限は EV100 で指定\n"
+                "カメラ: アクティブなカメラの物理カメラ（F 値・シャッター・ISO）から EV100 を出す。カメラが無ければ下の EV100 で手動と同じ");
+        if (pp.exposureMode == 3)
+        {
+            pg::SliderFloat("EV100(カメラが無いとき)", &pp.ev100, -6.0f, 24.0f, "%.2f", nullptr, "物理カメラが無い / 無効のときの手動 EV100");
+            pg::SliderFloat("露出補正 EV", &pp.evComp, -6.0f, 6.0f, "%.2f");
+        }
         if (pp.exposureMode == 1)
         {
             pg::SliderFloat("EV100", &pp.ev100, -6.0f, 24.0f, "%.2f", nullptr, "1 上げるごとに 1 段暗くなる。晴天(太陽 10 万 lux)= 15、屋内の照明 = 5〜8 が目安");
@@ -398,6 +405,7 @@ void Application::RenderPostProcessWindows()
                 "シーン RT の 1.0 = 1 nit なので、露出モードを 手動 EV100 か 自動 にして表示へ変換する。切替は一瞬止まる");
         pg::End();
     }
+    ui::DrawColorGradingV2(pp);   // W3-B4（RB-6）: グレーディング V2（Combine-LUT）。B0 では空の実装
 
     // ---- 見た目プリセット（複数選んで重ねられる。サムネイル付き）----
     // ★以前は「文字のボタンを 1 個押すと丸ごと置き換わる」だけだったので、

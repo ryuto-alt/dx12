@@ -1433,6 +1433,18 @@ set_tests_properties(SplashDumpAvShape PROPERTIES TIMEOUT 300)
 # 早いスキップ後の絵が自然なロックの絵と一致する（DF-W1-R1B-10 / G19）。
 add_test(NAME SplashDumpSkipMatchesNatural COMMAND ${CMAKE_COMMAND} -DENGINE=$<TARGET_FILE:DX12Engine> -DOUT=${CMAKE_CURRENT_BINARY_DIR}/splash_dump_skip -P ${CMAKE_CURRENT_SOURCE_DIR}/splash_dump_skip_check.cmake)
 set_tests_properties(SplashDumpSkipMatchesNatural PROPERTIES TIMEOUT 300)
+# 物理カメラ（W3-B0 / B6）: PhysicalCameraComponent の保存の往復 / コンポーネントの無いシーンのバイト列が不変 / V2 のポスト欄の既定は保存もハッシュもしない / 式と ApplyPhysicalCamera。GPU 不要。
+if(TARGET Scene AND TARGET Renderer)
+    add_executable(PhysicalCameraTests physical_camera_test.cpp)
+    target_link_libraries(PhysicalCameraTests PRIVATE Scene Renderer)
+    target_include_directories(PhysicalCameraTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(PhysicalCameraTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(PhysicalCameraTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME PhysicalCameraTests COMMAND PhysicalCameraTests)
+    set_tests_properties(PhysicalCameraTests PROPERTIES TIMEOUT 120)
+endif()
 # ==== lane-B end ====
 
 # ==== lane-B:bs begin ====

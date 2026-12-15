@@ -199,6 +199,31 @@ struct PostProcessSettings
     // TPDF(三角分布)ノイズ ±0.5/255 のディザで 8bit 出力のバンディングを除去。
     // 既定 ON（見た目の副作用なし・空やビネットの縞が消える）
     bool  debandOn     = true;
+
+    // ===== W3 の V2 の欄（DX12E_POST_FIELDS_V2 に対応。既定値のまま = 保存も指紋も出ない。W3-B0）=====
+    // ── B4: Combine-LUT / ACEScg グレーディング / 色温度 ──
+    // cgV2On=true か tonemapper>=6 のとき、トーンマップとグレーディングを 32^3 の Combine-LUT 1 回の引きで済ませる。
+    bool  cgV2On   = false;
+    int   wbMode   = 0;        // 0=白の補正（White Balance。UE の既定）/ 1=色温度（Color Temperature）
+    float wbTempK  = 6500.0f;  // 6500K / wbTint=0 が恒等
+    float wbTint   = 0.0f;     // -1..1（正 = マゼンタ寄り）
+    // UE の ColorCorrect と同じ 5 つ × 4 領域。RGB の乗数（UE の Vector4 の W は UI が RGB に掛けて持つ）。
+    DirectX::XMFLOAT3 ccGlobalSaturation{1.0f, 1.0f, 1.0f}, ccGlobalContrast{1.0f, 1.0f, 1.0f}, ccGlobalGamma{1.0f, 1.0f, 1.0f},
+                      ccGlobalGain{1.0f, 1.0f, 1.0f}, ccGlobalOffset{0.0f, 0.0f, 0.0f};
+    DirectX::XMFLOAT3 ccShadowsSaturation{1.0f, 1.0f, 1.0f}, ccShadowsContrast{1.0f, 1.0f, 1.0f}, ccShadowsGamma{1.0f, 1.0f, 1.0f},
+                      ccShadowsGain{1.0f, 1.0f, 1.0f}, ccShadowsOffset{0.0f, 0.0f, 0.0f};
+    DirectX::XMFLOAT3 ccMidtonesSaturation{1.0f, 1.0f, 1.0f}, ccMidtonesContrast{1.0f, 1.0f, 1.0f}, ccMidtonesGamma{1.0f, 1.0f, 1.0f},
+                      ccMidtonesGain{1.0f, 1.0f, 1.0f}, ccMidtonesOffset{0.0f, 0.0f, 0.0f};
+    DirectX::XMFLOAT3 ccHighlightsSaturation{1.0f, 1.0f, 1.0f}, ccHighlightsContrast{1.0f, 1.0f, 1.0f}, ccHighlightsGamma{1.0f, 1.0f, 1.0f},
+                      ccHighlightsGain{1.0f, 1.0f, 1.0f}, ccHighlightsOffset{0.0f, 0.0f, 0.0f};
+    float ccShadowsMax    = 0.09f;   // 影の重みが 0 になる輝度（AP1 の輝度）
+    float ccHighlightsMin = 0.5f;    // ハイライトの重みが立ち上がる輝度
+    float ccHighlightsMax = 1.0f;
+    // ── B5: AgX 完全版（tonemapper=6）と Uno DRT（tonemapper=7）──
+    int   agxLook      = 0;      // 0=Base / 1=Punchy / 2=Golden（tonemapper=6 のとき）
+    float drtPeakNits  = 100.0f; // Uno DRT の表示ピーク輝度 [nit]（tonemapper=7 のとき）
+    // ── B6: 物理カメラのセンサの高さ [mm]（DoF の錯乱円の計算。0 以下は 24 として扱う）──
+    float dofSensorHeightMm = 24.0f;
 };
 
 // 「名前 → PostProcessSettings のフィールド」対応表（X マクロ）。
@@ -252,12 +277,19 @@ struct PostProcessSettings
     B(fxaaOn) B(debandOn)
 
 // W2 以降に増えるポストのフィールドは、すべてこちら（V2）に入れる（W05-15 / R-00b）。
-// 引数は DX12E_POST_FIELDS と同じ（B / F / I / V / S）。いまは空。
+// 引数は DX12E_POST_FIELDS と同じ（B / F / I / V / S）。W3-B0 で B4（Combine-LUT / グレーディング / Kelvin）・B5（AgX / DRT）・B6（センサの高さ）の欄を入れた。
 // ★V2 のフィールドは「値が既定と同じなら、シーン JSON にも SceneSettingsFingerprint にも出さない」
 //   （scene/PostV2Fields.h の UNO_POST_V2_SAVE / UNO_POST_V2_HASH が担当）。既存シーンのバイト列と指紋を変えないため。
 // 展開する場所（6 か所）: シーンの保存と読み込み / 指紋 / Lua（ScriptEngine の post）/ MCP（ApplicationInternal.h、
 //   ApplicationMcpRender.cpp）/ SequencerApply.cpp。
-#define DX12E_POST_FIELDS_V2(B, F, I, V, S)
+#define DX12E_POST_FIELDS_V2(B, F, I, V, S)                                       \
+    B(cgV2On) I(wbMode) F(wbTempK) F(wbTint)                                      \
+    V(ccGlobalSaturation) V(ccGlobalContrast) V(ccGlobalGamma) V(ccGlobalGain) V(ccGlobalOffset)             \
+    V(ccShadowsSaturation) V(ccShadowsContrast) V(ccShadowsGamma) V(ccShadowsGain) V(ccShadowsOffset)         \
+    V(ccMidtonesSaturation) V(ccMidtonesContrast) V(ccMidtonesGamma) V(ccMidtonesGain) V(ccMidtonesOffset)   \
+    V(ccHighlightsSaturation) V(ccHighlightsContrast) V(ccHighlightsGamma) V(ccHighlightsGain) V(ccHighlightsOffset) \
+    F(ccShadowsMax) F(ccHighlightsMin) F(ccHighlightsMax)                         \
+    I(agxLook) F(drtPeakNits) F(dofSensorHeightMm)
 
 // SSAOSettings 版（同じ流儀。実体は renderer/SSAOSettings.h）
 #define DX12E_SSAO_FIELDS(B, F, I)                                                \

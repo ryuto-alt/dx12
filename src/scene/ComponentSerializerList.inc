@@ -5,6 +5,7 @@
 // ==== lane-A end ====
 // ==== lane-B begin ====
 UNO_COMPONENT_SERIALIZER(RegisterVfxComponentSerializer)   // W1-BD4: UnoFX（"vfx"）
+UNO_COMPONENT_SERIALIZER(RegisterPhysicalCameraSerializer) // W3-B0: 物理カメラ（"physicalCamera"）
 // ==== lane-B end ====
 // ==== lane-C begin ====
 UNO_COMPONENT_SERIALIZER(RegisterSphereSubdivSerializer)   // W1-C13: 球の分割数（"sphereSubdiv"）
