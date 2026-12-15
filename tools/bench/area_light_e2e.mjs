@@ -57,7 +57,6 @@ try {
   c = await connect(port);
   const waitFor = async (pred, ms = 30000) => { const t0 = Date.now(); for (;;) { const v = await pred(); if (v) return v; if (Date.now() - t0 > ms) return null; await sleep(200); } };
   await waitFor(async () => (await c.call("ping")).currentScene);
-  await c.call("set_editor_camera", { position: [0, 3.4, 6.2], target: [0, 0.4, 1.0] });
   const shot = async (name) => {
     await c.call("step_frames", { frames: 30, deterministic: true }, 120000);
     const r = await c.call("screenshot_final", { deterministic: true, gizmos: false, settleFrames: 8, path: path.join(outDir, `${name}.png`) }, 120000);
@@ -70,44 +69,58 @@ try {
     await c.call("step_frames", { frames: 4, deterministic: true }, 60000);
   };
 
-  // 太陽を消す（面光源だけで照らす）
-  await c.call("set_component", { name: "Sun", component: "directionalLight", data: { intensity: 0.0 } });
+  // シーンは JSON で書いて開く（set_component は areaLight を知らないため）。太陽は消して面光源だけで照らす
+  const baseScene = JSON.parse(fs.readFileSync(path.join(project, "assets", "scenes", "pbr_spheres.json"), "utf8"));
+  for (const e of baseScene.entities) if (e.directionalLight) e.directionalLight.intensity = 0.0;
+  let sceneSeq = 0;
+  const openScene = async (area) => {
+    const sc = JSON.parse(JSON.stringify(baseScene));
+    if (area) sc.entities.push({ name: "Panel", areaLight: area, transform: { position: [0, 2.6, 1.1], rotation: [90, 0, 0], scale: [1, 1, 1] } });
+    const rel = `scenes/_al_${++sceneSeq}.json`;
+    fs.writeFileSync(path.join(project, "assets", rel), JSON.stringify(sc));
+    await c.call("open_scene", { path: rel }, 120000);
+    await waitFor(async () => !(await c.call("ping")).sceneLoading);
+    await c.call("set_editor_camera", { position: [0, 3.4, 6.2], target: [0, 0.4, 1.0] });
+  };
+  const L = (img) => meanLum(img, 0.1, 0.4, 0.9, 0.9);
+
+  await openScene(null);
   const dark = await shot("0_no_light_v1");
-  const darkMean = meanLum(dark, 0.1, 0.4, 0.9, 0.9);
+  const darkMean = L(dark);
 
   // ---- 1. V1 の縮退 ----
-  const made = await c.call("create_entity", { type: "area_light", name: "Panel", position: [0, 2.6, 1.1] });
-  await waitFor(async () => (await shading()).count === 1);
-  await c.call("set_component", { name: "Panel", component: "areaLight", data: { width: 4.0, height: 1.0, intensity: 30.0 } });
+  const rectD = { shape: "rect", width: 4.0, height: 1.0, intensity: 30.0 };
+  await openScene(rectD);
   const v1 = await shot("1_rect_v1_fallback");
   const a1 = await shading();
   check(a1.v1Fallback === 1 && a1.ltc === 0, `V1 のシーン: 中心のスポットへ縮退（${JSON.stringify(a1)}）`);
-  check(meanLum(v1, 0.1, 0.4, 0.9, 0.9) > darkMean + 3, "V1 の縮退でも床が明るくなる");
+  check(L(v1) > darkMean + 3, "V1 の縮退でも床が明るくなる");
 
   // ---- 2. V2 の LTC ----
   await setRev(2);
-  const darkV2 = await shot("2_no_light_v2_probe");   // 面光源ありの V2（確認用）
+  const v2 = await shot("2_rect_v2");
   const a2 = await shading();
   check(a2.ltc === 1 && a2.ltcTableReady === true, `V2 のシーン: LTC で評価（${JSON.stringify(a2)}）`);
-  check(meanLum(darkV2, 0.1, 0.4, 0.9, 0.9) > darkMean + 3, "V2 の LTC で床が明るくなる");
-  for (const [shape, data] of [["rect", { shape: "rect" }], ["disk", { shape: "disk", width: 2.0 }], ["tube", { shape: "tube", width: 4.0, height: 0.2 }]]) {
-    await c.call("set_component", { name: "Panel", component: "areaLight", data });
+  check(L(v2) > darkMean + 3, "V2 の LTC で床が明るくなる");
+  for (const [shape, data] of [["disk", { shape: "disk", width: 2.0, intensity: 30.0 }], ["tube", { shape: "tube", width: 4.0, height: 0.2, intensity: 30.0 }]]) {
+    await openScene(data);
+    await setRev(2);
     const img = await shot(`3_${shape}_v2`);
-    check(meanLum(img, 0.1, 0.4, 0.9, 0.9) > darkMean + 2, `V2 の ${shape} で床が明るくなる（${meanLum(img, 0.1, 0.4, 0.9, 0.9).toFixed(1)} > ${darkMean.toFixed(1)}）`);
+    check(L(img) > darkMean + 2, `V2 の ${shape} で床が明るくなる（${L(img).toFixed(1)} > ${darkMean.toFixed(1)}）`);
   }
-  // バーンドア: 絞ると狭い範囲だけ（床の平均輝度が下がる）
-  await c.call("set_component", { name: "Panel", component: "areaLight", data: { shape: "rect", width: 4.0, height: 1.0, barnDoorLength: 0.0 } });
+  // バーンドア: 絞ると床の平均輝度が下がる
+  await openScene({ ...rectD, barnDoorLength: 0.0 });
+  await setRev(2);
   const open = await shot("4_barn_open");
-  await c.call("set_component", { name: "Panel", component: "areaLight", data: { barnDoorLength: 1.5, barnDoorAngle: 10 } });
+  await openScene({ ...rectD, barnDoorLength: 1.5, barnDoorAngle: 10 });
+  await setRev(2);
   const closed = await shot("4_barn_closed");
-  check(meanLum(closed, 0.1, 0.4, 0.9, 0.9) < meanLum(open, 0.1, 0.4, 0.9, 0.9), "バーンドアを絞ると床の平均輝度が下がる");
+  check(L(closed) < L(open), `バーンドアを絞ると床の平均輝度が下がる（${L(open).toFixed(1)} -> ${L(closed).toFixed(1)}）`);
 
-  // ---- 3. 消すと元の絵（オプトイン）----
-  await setRev(1);
-  await c.call("delete_entity", { name: "Panel" });
-  await waitFor(async () => (await shading()).count === 0);
+  // ---- 3. 面光源の無いシーンは元の絵（オプトイン）----
+  await openScene(null);
   const back = await shot("5_removed_v1");
-  check(sameBits(dark, back), "面光源を消すと、置く前の絵と 1 ビットも違わない（V1）");
+  check(sameBits(dark, back), "面光源の無いシーンを開き直すと、最初の絵と 1 ビットも違わない");
 
   const ping = await c.call("ping");
   check(!!ping, "落ちない");
