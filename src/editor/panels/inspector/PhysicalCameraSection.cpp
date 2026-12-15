@@ -96,8 +96,8 @@ void DrawPhysicalCamera(InspectorSectionCtx& c)
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const float w = ImGui::GetContentRegionAvail().x, h = ui::PxF(6.0f);
-        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(60, 64, 72, 255), h * 0.5f);
-        dl->AddRectFilled(p, ImVec2(p.x + w * t, p.y + h), IM_COL32(120, 170, 230, 255), h * 0.5f);
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(ImGuiCol_FrameBg), h * 0.5f);
+        dl->AddRectFilled(p, ImVec2(p.x + w * t, p.y + h), ImGui::GetColorU32(ImGuiCol_SliderGrab), h * 0.5f);
         ImGui::Dummy(ImVec2(w, h + ui::PxF(4.0f)));
     }
     if (reg.all_of<CameraComponent>(e))
