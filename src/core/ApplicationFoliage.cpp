@@ -6,6 +6,7 @@
 //   FoliageActive() で先に弾くので、未使用シーンの描画コマンドは 1 命令も変わらない（決定論スクショ差分 0）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/PlayState.h"
 #include "renderer/foliage/FoliageMath.h"
 #include "ecs/components/FoliageLayer.h"
 #include "ecs/components/Transform.h"
@@ -80,7 +81,7 @@ void Application::FoliageBeginAndCull(ID3D12GraphicsCommandList* cmd, const View
     fi.reg = reg;
     fi.wind = &m_scene->GetWind();
     fi.time = m_foliageTimeCur;
-    fi.prevTime = m_deterministicCapture ? m_foliageTimeCur : m_foliageTimePrev;
+    fi.prevTime = Sub<PlayState>().deterministicCapture ? m_foliageTimeCur : m_foliageTimePrev;
     fi.physicalLightUnits = (m_lightingUnitsApplied == 1);
     fi.frameSlot = frameIndex % FrameResources::kFrameCount;
     fi.frameId = frameId;

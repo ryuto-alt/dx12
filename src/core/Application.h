@@ -55,9 +55,7 @@
 #include "core/mcp/McpMeta.h"       // MCP マニフェストのメタ情報（McpMethodEntry が値で持つ。依存ゼロ）
 #include "core/mcp/McpUndoTrack.h"  // MCP の編集の値スナップショット（値メンバで持つので完全型が要る）
 #include "core/CpuScope.h"          // CpuScope / CpuScopeTimer（エディタとも共有するので独立ヘッダ）
-#include "core/PlaySession.h"       // Play 1 回ぶんの記録（値メンバで持つので完全型が要る）
 #include "core/DebugDrawQueue.h"    // D5: Lua debug.* の線・文字の受け皿（値メンバで持つので完全型が要る）
-#include "engine/input/ActionMap.h"  // キーリバインド（値メンバで持つので完全型が要る）
 #include "hardware/HwConfig.h"       // ReinitHardware の引数（nlohmann を出さない軽いヘッダ）
 #include "renderer/DrawItem.h"      // 描画リストの要素（エディタのピッキングも読むので独立ヘッダ）
 #include "renderer/IblSetCache.h"   // IBL セットの LRU（値で持つ。D3D 非依存の軽量ヘッダ）
@@ -183,6 +181,7 @@ std::unique_ptr<SubsystemSet, SubsystemSetDeleter> MakeSubsystemSet();          
 #define SUBSYSTEM(Name, StateType, Header) struct StateType;
 #include "core/sub/Subsystems.inc"
 #undef SUBSYSTEM
+class PlaySession;   // GetPlaySession() の戻り値。完全型は core/PlaySession.h（R4 段 1 で Application.h の include を外した）
 
 // ★実装は 1 ファイルではない。18k 行のゴッドファイルだったのをテーマ別 TU へ分割してある
 //   （クラス定義はこのヘッダのまま・メンバ定義を移しただけ。全体像は ApplicationInternal.h）:
@@ -427,12 +426,13 @@ public:
     // ワールド行列と球（center/radius）を再計算せずに済ませる。
     // Grid / メッシュ無し / park済み(scale≈0) / Pfx* の除外もリスト構築時に済んでいる。
     const std::vector<DrawItem>& GetDrawItems() const { return m_drawItems; }
-    const PlaySession&           GetPlaySession() const { return m_playSession; }
+    const PlaySession&           GetPlaySession() const;   // 定義は Application.cpp（PlayState.h の完全型が要るので）
 
 private:
     // R4: サブシステムの状態への入り口（特殊化の宣言はクラスの後ろ、定義は core/sub/SubsystemSet.cpp）。
     //   private + friend（AppAccess / PtHost）。使う TU は core/sub/XxxState.h を include する。
-    template <class T> T& Sub() noexcept;
+    //   const メンバ関数からも使えるよう const（unique_ptr と同じく浅い const。他の unique_ptr メンバの指す先を const 関数から触るのと同じ扱い）。
+    template <class T> T& Sub() const noexcept;
 
     void Update();
     void Render();
@@ -667,13 +667,8 @@ private:
     };
     // 今このフレームは「ギズモ抜きの 1 枚」を撮っている最中か。
     // 非決定論モード = pending が立っている今フレームで撮る。決定論モード = 収束させる
-    // 数フレームのあいだ m_deterministicCapture が立っている（どちらもこの 1 発ぶん）。
-    bool McpHidingGizmos() const
-    {
-        return (m_mcpFinalShot.hideGizmos
-                && (m_mcpFinalShot.pending || m_deterministicCapture))
-            || m_mcpPerceive != nullptr;   // dx12_perceive の間も止める（ID パスに無い線が最終画に乗らないように）
-    }
+    // 数フレームのあいだ Sub<PlayState>().deterministicCapture が立っている（どちらもこの 1 発ぶん）。
+    bool McpHidingGizmos() const;   // 定義は Application.cpp（PlayState.h の完全型が要るので）。dx12_perceive の間も止める（ID パスに無い線が最終画に乗らないように）
 
     // Render() の ImGui フレーム直前で呼ぶ。pending が立っていなければ何もしない。
     // afterImGui=true は ImGui を描いた後の呼び出し（withImGui の撮影だけを拾う）。
@@ -1929,8 +1924,7 @@ private:
     // 位相が固定されれば履歴は不動点へ収束するので、N フレーム回してから撮れば再現する。
     // ★止めるのは「レンダラの時間依存」だけ。ゲームのシミュレーション（Play 中の移動 / 物理 /
     //   アニメーション）は止まらないので、厳密に比べたいときは dx12_stop してから撮ること。
-    bool m_deterministicCapture   = false;
-    int  m_deterministicFramesLeft = 0;
+    // ★フラグ本体と残りフレームは PlayState（R4 段 1）へ移した: Sub<PlayState>().deterministicCapture / .deterministicFramesLeft
     static constexpr f32 kDeterministicTime = 8.0f;   // 固定する totalTime（0 は「未初期化」と紛れるので避ける）
     std::unordered_map<std::string, uint32_t> m_mcpIdempotency;  // idempotency_key -> 生成済み entityId
     // ---- MCP の Undo（McpUndoRouter は EditorContext::mcpUndo。ここはエンジン側の部品）----
@@ -2480,10 +2474,7 @@ private:
     // R4: サブシステムの束。★宣言位置は旧 m_actionMap の位置のまま（メンバ破棄の順序を保つ。Shutdown では reset しない。
     //   GPU リソースを持つ State を足すときは Shutdown の元の位置で Sub<X>().foo.reset() する。docs/REFACTOR_MAP.md の R4 節）
     std::unique_ptr<SubsystemSet, SubsystemSetDeleter> m_sub;
-    ActionMap                          m_actionMap;   // キー割り当て（アプリ寿命）
-    // Play 1 回ぶんの記録（人間の操作 + ログ + カメラ/FPS サンプル）。
-    // Stop 後も次の Play まで残す＝遊び終えてから MCP で取りに来られる。
-    PlaySession                        m_playSession;
+    // （旧 m_actionMap / m_playSession は PlayState へ移した: Sub<PlayState>().actionMap / .session）
     bool                               m_isRunning = false;
     u32                                m_framesSinceStart = 0;
 
@@ -2604,7 +2595,7 @@ private:
 };
 
 // R4: Sub<StateType>() の明示的特殊化の宣言（定義は core/sub/SubsystemSet.cpp）。
-#define SUBSYSTEM(Name, StateType, Header) template <> StateType& Application::Sub<StateType>() noexcept;
+#define SUBSYSTEM(Name, StateType, Header) template <> StateType& Application::Sub<StateType>() const noexcept;
 #include "core/sub/Subsystems.inc"
 #undef SUBSYSTEM
 

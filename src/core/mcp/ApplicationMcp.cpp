@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/PlayState.h"
 #include "ecs/components/NameTag.h"
 #include "core/mcp/McpImageEncode.h"
 #include "core/AppAccess.h"
@@ -857,7 +858,7 @@ void Application::CaptureFinalBackBufferRegion(ID3D12GraphicsCommandList* cmd, I
         FailMcp(m_mcpBridge.get(), m_mcpFinalShot.reply, McpErr::Internal, why);
         if (m_mcpFinalShot.withImGui) vinput_gui::SetCursorHidden(false);   // hideCursor は 1 枚限り（失敗でも戻す）
         m_mcpFinalShot = {};
-        m_deterministicCapture = false;
+        Sub<PlayState>().deterministicCapture = false;
     };
 
     auto* dev = m_graphicsDevice ? m_graphicsDevice->GetDevice() : nullptr;
@@ -956,7 +957,7 @@ void Application::FinishFinalScreenshot()
         // パス不正・PNG 書き出し失敗・応答の取り消し）でも居座らないよう、入口で戻しておく。
         if (m_mcpFinalShot.withImGui) vinput_gui::SetCursorHidden(false);
         // 撮り終わったら通常の時間へ戻す。ただし freeze_time で固定している最中なら固定へ戻す（FU-E-24）。
-        m_deterministicCapture = AppAccess::FreezePinsRender(*this);
+        Sub<PlayState>().deterministicCapture = AppAccess::FreezePinsRender(*this);
         if (!m_mcpFinalShot.readback || m_mcpFinalShot.reply.client == 0)
         {
             m_mcpFinalShot.reply = {};

@@ -6,6 +6,7 @@
 // W1-BD4（UnoFX）: vfx_place / vfx_seek / vfx_stats と、アセットブラウザの .uvfx のダブルクリック（pendingVfxPlace）の消化。
 // ===========================================================================
 #include <fstream>
+#include "core/sub/PlayState.h"
 #include <iterator>
 
 #include "core/ApplicationInternal.h"
@@ -113,7 +114,7 @@ void AppAccess::VfxBindHost(Application& app)
     h.frameDt = [](void* u) -> float
     {
         Application* a = static_cast<Application*>(u);
-        if (a->m_deterministicCapture) return 0.0f;                      // 決定論キャプチャ中は進めない（#31）
+        if (a->Sub<PlayState>().deterministicCapture) return 0.0f;                      // 決定論キャプチャ中は進めない（#31）
         if (a->m_editorCtx && a->m_editorCtx->paused) return 0.0f;       // F1 の一時停止
         return a->m_gameClock.GetDeltaTime();
     };

@@ -15,6 +15,7 @@
 //   子プロセス（esptool など）ごと終わらせられるよう Job オブジェクトに入れる（エンジンが落ちても残さない）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/PlayState.h"
 #include "core/mcp/McpManifestBuild.h"
 #include "core/AtomicFile.h"
 #include "hardware/HwPortEnum.h"
@@ -722,12 +723,12 @@ void Application::ReinitHardware(const hw::HwConfig& cfg)
 void Application::ApplyHardwareActionBindings()
 {
     // 前のバインドを外してから付け直す（actions は Play のたびに lua が bind し直すが、擬似キーは Application が持つ）
-    m_actionMap.RemoveKeysFrom(kHwKeyBase);
+    Sub<PlayState>().actionMap.RemoveKeysFrom(kHwKeyBase);
     if (m_hardware)
     {
         const auto binds = m_hardware->GetActionBindings();
         for (size_t i = 0; i < binds.size(); ++i)
-            m_actionMap.Bind(binds[i].action, kHwKeyBase + static_cast<int>(i));
+            Sub<PlayState>().actionMap.Bind(binds[i].action, kHwKeyBase + static_cast<int>(i));
         if (!binds.empty()) Logger::Info("[hw] actions へハードのチャンネルを {} 件割り当てました", binds.size());
     }
     if (m_scriptEngine) m_scriptEngine->SetHardware(m_hardware.get());   // 擬似キー表を取り直す

@@ -11,6 +11,7 @@
 //   VG 対象外の判定（renderer/vg/VgEligibility.h）/ 決定論（stableOrder）。VG のディスクリプタはアプリの SRV ヒープへ一本化。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/PlayState.h"
 #include "ecs/components/MeshRenderer.h"
 #include "ecs/components/NameTag.h"
 #include "ecs/components/Transform.h"
@@ -849,7 +850,7 @@ void Application::RunVirtualGeometryCull(ID3D12GraphicsCommandList* cmd, const V
     d.settings.forceLod0 = st.forceLod0;
     d.settings.hzbExactSphere = st.hzbExactSphere;
     // P4: 決定論（可視リストの安定ソート）。決定論キャプチャ（screenshot_final deterministic）の間は自動で ON。
-    d.settings.stableOrder = st.stableOrder || m_deterministicCapture;
+    d.settings.stableOrder = st.stableOrder || Sub<PlayState>().deterministicCapture;
     // P4: G-Buffer の速度はジッタ無しの今 / 前フレームの VP（深度プリパスと同じ。履歴が無ければ今と同じ = 速度 0）
     std::memcpy(d.viewProjNJ, &view.viewProj, 64);
     std::memcpy(d.prevViewProjNJ, m_prevViewProjNJValid ? &m_prevViewProjNoJitter : &view.viewProj, 64);

@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/PlayState.h"
 #include "ecs/components/CameraComponent.h"
 #include "ecs/components/CharacterController.h"
 #include "ecs/components/DecalComponent.h"
@@ -348,7 +349,7 @@ void Application::RegisterMcpEditorMethods()
             //   固定しただけでは TAA / フォグ / SSGI の履歴が撮影までのフレーム数ぶん育つので、絵が撮るたびにずれる。
             if (params.value("deterministic", false) || iblWait > 0 || AppAccess::FreezePinsRender(*this))
             {
-                if (((m_deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || m_deterministicFramesLeft > 0) || m_mcpFinalShot.reply.client != 0)
+                if (((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0) || m_mcpFinalShot.reply.client != 0)
                     throw McpError(McpErr::ModeConflict,
                         "another deterministic screenshot is in flight; retry shortly",
                         "前の決定論スクショの応答を待ってから撮る（settleFrames ぶん、既定 8 フレームで返る）。"
@@ -367,8 +368,8 @@ void Application::RegisterMcpEditorMethods()
                 //   結果がわずかに残るので（実測 240 フレーム回しても 1% 残った）、
                 //   **同じ初期状態 + 同じフレーム数** にして完全に再現させる。
                 BeginDeterministicHistory();   // DF-W1-R1B-03: RT 影 / 反射 / DDGI の履歴も初期値へ
-                m_deterministicFramesLeft = std::clamp(params.value("settleFrames", 8), 1, 240) + iblWait;
-                m_deterministicCapture    = true;
+                Sub<PlayState>().deterministicFramesLeft = std::clamp(params.value("settleFrames", 8), 1, 240) + iblWait;
+                Sub<PlayState>().deterministicCapture    = true;
                 isDeferred = true;
                 return;
             }
@@ -396,7 +397,7 @@ void Application::RegisterMcpEditorMethods()
     //   1 フレーム描いてから撮るので遅延応答。
     McpDefine("screenshot_final", "crop:object,deterministic:bool,format:string,formats:any,gizmos:bool,height:int,maxEdge:any,path:string,quality:int,settleFrames:int,waitIblRebake:bool,width:int", DX12E_MCP_HANDLER
         {
-            if (m_mcpFinalShot.reply.client != 0 || m_mcpFinalShot.pending || ((m_deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || m_deterministicFramesLeft > 0))   // FU-E-24: freeze_time の固定は撮影中ではない
+            if (m_mcpFinalShot.reply.client != 0 || m_mcpFinalShot.pending || ((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0))   // FU-E-24: freeze_time の固定は撮影中ではない
                 throw McpError(McpErr::ModeConflict,
                     "a final screenshot is already pending; retry shortly",
                     "前の screenshot_final の応答を待ってから撮る（通常 1〜9 フレームで返る）。"
@@ -431,8 +432,8 @@ void Application::RegisterMcpEditorMethods()
             {
                 // オフスクリーン: 解像度の切替を待ってから収束フレームを数える（ServiceOffscreenShot が進める）。
                 m_mcpFinalShot.offSettle  = std::clamp(params.value("settleFrames", 8), 1, 240) + iblWait;
-                m_deterministicFramesLeft = 0;
-                m_deterministicCapture    = true;
+                Sub<PlayState>().deterministicFramesLeft = 0;
+                Sub<PlayState>().deterministicCapture    = true;
             }
             else if (!det && m_mcpFinalShot.offW > 0)
             {
@@ -447,8 +448,8 @@ void Application::RegisterMcpEditorMethods()
                 //   結果がわずかに残るので（実測 240 フレーム回しても 1% 残った）、
                 //   **同じ初期状態 + 同じフレーム数** にして完全に再現させる。
                 BeginDeterministicHistory();   // DF-W1-R1B-03: RT 影 / 反射 / DDGI の履歴も初期値へ
-                m_deterministicFramesLeft = std::clamp(params.value("settleFrames", 8), 1, 240) + iblWait;
-                m_deterministicCapture    = true;
+                Sub<PlayState>().deterministicFramesLeft = std::clamp(params.value("settleFrames", 8), 1, 240) + iblWait;
+                Sub<PlayState>().deterministicCapture    = true;
             }
             else
             {
@@ -468,7 +469,7 @@ void Application::RegisterMcpEditorMethods()
             //   dx12_imgui_screenshot と同じ経路（遅延応答）へ回す。返り値の形は上位互換（path/width/height + α）。
             if (vinput::Enabled() && !m_isGameMode && m_imguiManager)
             {
-                if (m_mcpFinalShot.reply.client != 0 || m_mcpFinalShot.pending || ((m_deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || m_deterministicFramesLeft > 0))
+                if (m_mcpFinalShot.reply.client != 0 || m_mcpFinalShot.pending || ((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0))
                     throw McpError(McpErr::ModeConflict,
                         "a screenshot is already pending; retry shortly",
                         "前のスクショの応答を待ってから撮る（通常 1〜2 フレームで返る）");
@@ -577,7 +578,7 @@ void Application::RegisterMcpEditorMethods()
             maxEvents  = std::clamp(maxEvents, 1, 8000);
             maxSamples = std::clamp(maxSamples, 1, 4000);
             resp["ok"] = true;
-            resp["result"] = m_playSession.ToJson(static_cast<size_t>(maxEvents),
+            resp["result"] = Sub<PlayState>().session.ToJson(static_cast<size_t>(maxEvents),
                                                   static_cast<size_t>(maxSamples));
         });
 

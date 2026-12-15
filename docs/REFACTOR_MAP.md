@@ -103,7 +103,7 @@
 | 入れ物 `struct SubsystemSet`(各 State を**値メンバ**で持つ。include するのは SubsystemSet.cpp だけ) | `src/core/sub/SubsystemSet.h` |
 | deleter / 確保 `MakeSubsystemSet()` / `Application::Sub<State>()` の特殊化の定義 | `src/core/sub/SubsystemSet.cpp` |
 
-- Application.h: `struct SubsystemSet` + `SubsystemSetDeleter` + `MakeSubsystemSet()` の宣言、`m_sub`(unique_ptr)、private の `template <class T> T& Sub() noexcept`、クラスの後ろで Subsystems.inc を展開した特殊化の宣言。State は前方宣言のみ。
+- Application.h: `struct SubsystemSet` + `SubsystemSetDeleter` + `MakeSubsystemSet()` の宣言、`m_sub`(unique_ptr)、private の `template <class T> T& Sub() const noexcept`(段 1 で const にした: const メンバ関数からも呼ぶため。unique_ptr と同じ浅い const)、クラスの後ろで Subsystems.inc を展開した特殊化の宣言。State は前方宣言のみ。
 - 使う側: `#include "core/sub/PlayState.h"` だけ書いて `Sub<PlayState>().session` のように呼ぶ。可視性は他のメンバと同じ(private。Application のメンバ関数 / `friend AppAccess` / `friend PtHost` から)。public に広げていない。
 - `#include` はマクロから出せないので、Subsystems.inc の 1 エントリは 4 行(`#ifdef UNO_SUBSYSTEM_INCLUDES` で include、続けて `SUBSYSTEM(...)`)。SubsystemSet.h が 1 回目に UNO_SUBSYSTEM_INCLUDES を立てて表を読んで State のヘッダを集め、2 回目にメンバを展開する。
 - 確保は ctor の初期化子(`m_sub(MakeSubsystemSet())`)。
@@ -131,8 +131,26 @@
 | 15 | m_resourceManager → m_shaderManager → m_srvHeap → m_camera → PSO / m_rootSignature / m_depthBuffer / m_dsvHeap / m_frameResources / m_swapChain / m_descriptorHeap / m_commandQueue / **m_graphicsDevice** / m_window | デバイス解放 |
 | 16 | `m_isRunning = false`、Updater::Shutdown、Logger::Shutdown | |
 
-Shutdown が触らず、`~Application` のメンバ破棄で壊れるもの(今回の対象に関係するもの): `m_gameClock` の次に宣言された `m_sub`(= 旧 `m_actionMap` / `m_playSession` の位置)、`m_actionMap`、`m_playSession`、`m_deterministicCapture` ほかの POD。破棄の逆順で、`m_features` / `m_backendExt`(末尾)が最初に壊れ、続いて他の値メンバ → `m_sub`(の前後の unique_ptr は Shutdown で既に null)。
+Shutdown が触らず、`~Application` のメンバ破棄で壊れるもの(今回の対象に関係するもの): `m_gameClock` の次に宣言された `m_sub`(= 旧 `m_actionMap` / `m_playSession` の位置)、`m_actionMap`、`m_playSession`、`m_deterministicCapture` ほかの POD。メンバ破棄は宣言の逆順なので、末尾の `m_features` / `m_backendExt` が最初に壊れ、`m_sub` は `m_gameClock` の直後の宣言位置で(それより後ろに宣言されたメンバがすべて壊れた後に)壊れる。Shutdown で reset 済みの unique_ptr はこの時点で既に null。
 
 **`m_sub` の扱い(決定)**: Shutdown では reset しない。宣言位置を旧 `m_actionMap` の位置(`m_gameClock` の直後)に置き、メンバ破棄の順序を元と同じに保つ。
 GPU リソース / ディスクリプタを持つ State を段 2 以降で移すときは、**その State が持つ個々のメンバを上の表の「元の位置」で `Sub<X>().foo.reset()`(または Shutdown 呼び出し)する**。State ごと reset するのは、全メンバが GPU 非依存と確かめたものだけ。
 (`m_scriptEngine`(#13)は `&m_actionMap` を持つが、保持するだけで破棄時に触らない。m_sub が先に消えても落ちない — 元も #13 の後、メンバ破棄まで m_actionMap は生きていた。今回も `m_sub` は Shutdown 後のメンバ破棄まで生きるので変わらない。)
+
+## R4 段 1: Play(PlayState)
+
+`src/core/sub/PlayState.h`(`Subsystems.inc` の `SUBSYSTEM(Play, PlayState, ...)`)。使う TU は `#include "core/sub/PlayState.h"` を書いて `Sub<PlayState>()` を呼ぶ。
+
+| 旧(Application のメンバ) | 新 | 置換件数(コード) |
+|---|---|---|
+| `m_playSession`(PlaySession) | `Sub<PlayState>().session` | 4 |
+| `m_actionMap`(ActionMap) | `Sub<PlayState>().actionMap` | 6 |
+| `m_deterministicCapture`(bool) | `Sub<PlayState>().deterministicCapture` | 42 |
+| `m_deterministicFramesLeft`(int) | `Sub<PlayState>().deterministicFramesLeft` | 16 |
+
+- 置換したのは `src/core` の 16 TU(Application / Scene / Foliage / Clouds / Vg / Atmosphere / Pipeline / OffscreenShot / Render / mcp の Mcp・Editor・ImGui・Hardware・Perceive・LaneB・LaneC)。`a->m_x` / `app.m_x` の形(AppAccess / ラムダ)もそのまま `a->Sub<PlayState>().x` / `app.Sub<PlayState>().x`(AppAccess は friend)。
+- 移さなかったもの(迷うもの): `m_pausedMouseCapture` / `m_prevPlayTimeScale` / `m_debugDraw`(DebugDrawQueue。別の節)/ `m_mcpStep*` / `m_mcpFinalShot.*`(MCP 状態の節)/ `kDeterministicTime`(static constexpr。値メンバではない)。
+- Application.h から外した include: `core/PlaySession.h` / `engine/input/ActionMap.h`。`GetPlaySession()` と `McpHidingGizmos()` の本体はインラインでなくなり Application.cpp へ(`PlayState` の完全型が要るため)。`class PlaySession;` を前方宣言。
+- テスト: `tests/frame_throttle_test.cpp` はソースの文字列を検査していて、3 か所の期待値を新しい書き方へ直した(`Sub<PlayState>().deterministicFramesLeft > 0` など)。
+- 破棄順: `m_sub` は旧 `m_actionMap` / `m_playSession` の宣言位置のまま。PlayState は GPU リソースもディスクリプタも持たず、Shutdown の明示 reset は不要(上の表の #13 で `m_scriptEngine` が先に消え、`&actionMap` はその後のメンバ破棄まで有効)。PlayState の中の破棄は actionMap → session の順(旧は session → actionMap。どちらも他を参照しない純データ)。
+- 後続レーンへ: `m_actionMap` / `m_playSession` / `m_deterministicCapture` / `m_deterministicFramesLeft` を使う新しいコードは `Sub<PlayState>()` を使う。Play 関連の状態を足すなら `PlayState.h` へ(Application.h は変わらない)。

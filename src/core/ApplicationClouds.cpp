@@ -9,6 +9,7 @@
 //   ・環境光 … 空キューブを作った直後（IBL の再ベイクの前）に、全 mip を sky*T + L に書き換える（AtmosphereCloudsToSkyCube）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/PlayState.h"
 #include "core/AtmosphereHost.h"
 #include "renderer/ViewDesc.h"
 #include "renderer/atmosphere/AtmospherePasses.h"
@@ -40,7 +41,7 @@ void Application::AtmosphereCloudWind(float outKm[3])
     if (h.cloudTimeFrame != m_framesSinceStart)
     {
         h.cloudTimeFrame = m_framesSinceStart;
-        if (m_deterministicCapture) h.cloudTime = 0.0;
+        if (Sub<PlayState>().deterministicCapture) h.cloudTime = 0.0;
         else h.cloudTime += std::min(static_cast<double>(m_gameClock.GetDeltaTime()), 0.25);
     }
     const float wind = cs.windSpeed * static_cast<float>(h.cloudTime) * 0.001f;   // km
@@ -77,7 +78,7 @@ void Application::AtmosphereDrawClouds(const ViewDesc& view, const RenderPassCon
     std::memcpy(fi.prevViewProjT, h.cloudPrevVP, sizeof(fi.prevViewProjT));
     fi.havePrev = h.cloudPrevValid;
     // 連続していない（前フレームに描いていない）/ 決定論撮影 → 履歴を捨てて 16 サブフレームを一括生成
-    fi.forceReset = m_deterministicCapture || (h.cloudLastFrame + 1 != m_framesSinceStart);
+    fi.forceReset = Sub<PlayState>().deterministicCapture || (h.cloudLastFrame + 1 != m_framesSinceStart);
     fi.settingsChanged = !(h.cloudLast == cs);
     h.cloudLast = cs;
     h.cloudLastFrame = m_framesSinceStart;

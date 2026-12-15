@@ -4,6 +4,7 @@
 // Application の private に触れる処理は core/AppAccess.h のレーン C のブロックへ宣言する。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/PlayState.h"
 #include "core/AppAccess.h"
 #include "core/FrameStepLogic.h"
 #include "core/QualityPresetApply.h"
@@ -95,7 +96,7 @@ std::chrono::steady_clock::time_point g_lastConnected{};   // 値初期化（動
 
 bool AppAccess::TimeFrozen(const Application& app)
 {
-    return g_freeze.WantPin() && app.m_deterministicCapture;
+    return g_freeze.WantPin() && app.Sub<PlayState>().deterministicCapture;
 }
 
 bool AppAccess::FreezePinsRender(const Application&)
@@ -111,9 +112,9 @@ void AppAccess::FreezeApply(Application& app, bool restartHistory, bool released
     if (connected) g_lastConnected = now;
 
     FreezeView v;
-    v.captureOn       = app.m_deterministicCapture;
+    v.captureOn       = app.Sub<PlayState>().deterministicCapture;
     v.shotInFlight    = app.m_mcpFinalShot.reply.client != 0 || app.m_mcpFinalShot.pending || app.m_mcpFinalShot.captured   // ★deterministic / wantSceneRt は撮影後も残る印なので見ない（reply.client が撮影中の印）
-                        || app.m_mcpPerceive != nullptr || app.m_deterministicFramesLeft > 0;
+                        || app.m_mcpPerceive != nullptr || app.Sub<PlayState>().deterministicFramesLeft > 0;
     v.playing         = app.m_engineMode == Application::EngineMode::Playing && !app.m_isGameMode;
     v.paused          = app.m_editorCtx && app.m_editorCtx->paused;
     v.stepping        = app.m_mcpStepFramesLeft > 0 || app.m_mcpStepReply.client != 0;
@@ -128,7 +129,7 @@ void AppAccess::FreezeApply(Application& app, bool restartHistory, bool released
     if (p.invalidateHistory) app.InvalidateTemporalHistory();   // 固定を張る前に履歴を捨て、固定ジッタで収束させ直す
     if (p.setCapture)
     {
-        app.m_deterministicCapture = p.captureValue;
+        app.Sub<PlayState>().deterministicCapture = p.captureValue;
         g_freeze.ownsCapture       = p.captureValue;
     }
     if (p.setPaused && app.m_editorCtx) app.m_editorCtx->paused = p.pausedValue;
@@ -177,7 +178,7 @@ void Application::RegisterMcpLaneCMethods()
         const bool simHeld = app.m_editorCtx && app.m_editorCtx->paused && app.m_engineMode == EngineMode::Playing
                              && !app.m_isGameMode;
         j["frozen"]       = g_freeze.frozen;
-        j["renderPinned"] = app.m_deterministicCapture && g_freeze.WantPin();
+        j["renderPinned"] = app.Sub<PlayState>().deterministicCapture && g_freeze.WantPin();
         j["pinRender"]    = g_freeze.pinRender;
         j["simHeld"]      = simHeld;
         j["mode"]         = app.m_engineMode == EngineMode::Playing ? "Playing" : "Editor";
@@ -241,7 +242,7 @@ void Application::RegisterMcpLaneCMethods()
             m_mcpStepFixedDt         = true;
             m_mcpStepFramesLeft      = req.frames;
             m_mcpStepFramesRequested = req.frames;
-            m_mcpStepExtra           = { {"frozen", true}, {"renderPinned", m_deterministicCapture && g_freeze.WantPin()},
+            m_mcpStepExtra           = { {"frozen", true}, {"renderPinned", Sub<PlayState>().deterministicCapture && g_freeze.WantPin()},
                                          {"api", "frame_step"},
                                          {"note", g_freeze.pinRender
                                              ? "描画の時間は固定（Editor では絵は変わらない）。dt が効くのは Play 中のシミュだけ"

@@ -14,7 +14,7 @@ std::unique_ptr<SubsystemSet, SubsystemSetDeleter> MakeSubsystemSet()
 }
 
 #define SUBSYSTEM(Name, StateType, Header) \
-    template <> StateType& Application::Sub<StateType>() noexcept { return m_sub->Name; }
+    template <> StateType& Application::Sub<StateType>() const noexcept { return m_sub->Name; }
 #include "core/sub/Subsystems.inc"
 #undef SUBSYSTEM
 } // namespace dx12e

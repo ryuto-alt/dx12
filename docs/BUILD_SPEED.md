@@ -149,3 +149,16 @@ Application TU 群は ApplicationInternal.h(約 200 include のハブ)経由で�
 
 - 段 0 はメンバを 1 個も動かしていないので、Application.h を 1 行変えたときの再コンパイル範囲は R3 から変わらない(+6 ステップ)。効果が出るのは段 1 以降(State を `core/sub/XxxState.h` へ移す)。
 - 段 0 の時点で `Application.h` を触ると、SubsystemSet.cpp(1 TU)が増えるだけ。
+
+### 12.1 段 1(Play。PlayState へ 4 メンバを移した後)
+
+| 段 | ケース | 秒 | ステップ(N) | メモ |
+|---|---|---|---|---|
+| 段 0(上の表) | Application.h に 1 行 | 636.3 | 217 | 基準 |
+| **段 1** | Application.h に 1 行 | 361.6 | 218 | 同じ -Jobs 4 / CCACHE_DISABLE=1。ステップ数はほぼ同じ(Application.h を触ると全 Application TU が建て直る構造は段 1 では変わらない。PlaySession.h / ActionMap.h を Application.h が引かなくなっただけ) |
+| **段 1** | `core/sub/PlayState.h` に 1 行 | 146.8 | 155 | 新規。段 0 には無いケース。PlayState.h を include する 16 TU + SubsystemSet.cpp と、PlaySession.h / ActionMap.h を使っていた他の TU(ScriptEngine 系のテスト等)ぶん |
+
+- 比べるのはステップ数。秒は他セッションのビルドとの同居でぶれる(段 0 が重く出たのはそのため)。段 1 の Application.h は他の負荷が低い時間帯だった。
+- PlayState.h の 155 ステップは compile + link の合計(内訳は未分解)。PlayState.h を include する TU は Application 系 16 + SubsystemSet.cpp だけで、残りは Core ライブラリが変わったことによる再リンク(テスト exe を含む)と推測している。**段 2 以降で State を足すほど、State を触って再コンパイルされる範囲はその State の利用 TU に絞られる。**
+- bench の `Application` ケースが 2 回続けて「リンク(DX12Engine / GameRuntime の Bundling)の直後に ninja が止まる」失敗を出した(原因は未特定。同じ状態を手動で建てると成功。一過性)。この表の Application の値は手動で同じ手順(`CCACHE_DISABLE=1`、Application.h の末尾に kTouch、`build.ps1 -Tests -Jobs 4`)を走らせた結果。
+- `tools/bench/incremental_bench.ps1` に `-Case PlayState` を足した(今後の段も同じ形で State のヘッダを測れる)。

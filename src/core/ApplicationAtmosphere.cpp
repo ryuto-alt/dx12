@@ -7,6 +7,7 @@
 //                     → 空(Sky-View LUT)→ 環境キューブ → IBL(irradiance / prefilter の増分再ベイク)→ DDGI の空項(IBL の irradiance キューブを読む)
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/PlayState.h"
 #include "ecs/components/Lights.h"
 #include "ecs/components/Transform.h"
 #include "core/AppAccess.h"
@@ -257,7 +258,7 @@ void Application::AtmosphereRecordFrame(const ViewDesc& view, u32 frameIndex, ID
         return;
 
     const f32 dtReal = m_gameClock.GetDeltaTime();
-    h.iblSinceStart += m_deterministicCapture ? 1.0e6 : static_cast<double>(dtReal);
+    h.iblSinceStart += Sub<PlayState>().deterministicCapture ? 1.0e6 : static_cast<double>(dtReal);
 
     if (!h.iblRunning)
     {
@@ -267,7 +268,7 @@ void Application::AtmosphereRecordFrame(const ViewDesc& view, u32 frameIndex, ID
         // きっかけの判定は IblRebakePolicy.h（W1-C9）。高度 0.5° 以上の変化は、ユーザーの閾値が緩くても必ず焼き直す。
         const uint64_t key = MakeIblKey(h.params, s, h.unitScale);
         IblRebakeInput in;
-        in.deterministic   = m_deterministicCapture;
+        in.deterministic   = Sub<PlayState>().deterministicCapture;
         in.keyChanged      = key != h.iblKey;
         in.sunAngleDeg     = angDeg;
         in.sunElevDeltaDeg = SunElevationDeg(h.sunDir) - SunElevationDeg(h.iblSunDir);

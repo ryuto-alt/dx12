@@ -4,6 +4,7 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/PlayState.h"
 #include "ecs/components/AudioReverbZone.h"
 #include "ecs/components/AudioSource.h"
 #include "ecs/components/Brain.h"
@@ -79,6 +80,19 @@ using namespace appdetail;
 
 
 Application::Application() : m_sub(MakeSubsystemSet()) {}   // R4: サブシステムの束（定義は core/sub/SubsystemSet.cpp）
+
+// R4 段 1: PlayState.h の完全型が要るのでヘッダから移した。
+const PlaySession& Application::GetPlaySession() const
+{
+    return Sub<PlayState>().session;
+}
+
+bool Application::McpHidingGizmos() const
+{
+    return (m_mcpFinalShot.hideGizmos
+            && (m_mcpFinalShot.pending || Sub<PlayState>().deterministicCapture))
+        || m_mcpPerceive != nullptr;   // dx12_perceive の間も止める（ID パスに無い線が最終画に乗らないように）
+}
 
 // ── TU 間のレイアウト整合（仕掛けの説明は Application.h の appdetail のところ）──
 // 各 TU の静的初期化から呼ばれる。初期化順は不定なので、関数ローカル static で受ける。
@@ -1555,7 +1569,7 @@ void Application::Run()
             || m_mcpPerceive != nullptr                                      // dx12_perceive
             || !m_hwReads.empty()                                            // hw_read（最長 10 秒）
             || !m_mcpUndoRequests.empty()                                    // undo / redo / commit / rollback
-            || m_deterministicFramesLeft > 0                                 // 決定論撮影の収束フレーム
+            || Sub<PlayState>().deterministicFramesLeft > 0                                 // 決定論撮影の収束フレーム
             || m_benchReply.client != 0 || m_mcpRenderDebugReply.client != 0
             || m_loading || m_scenePreloadJob != nullptr                     // プロジェクト読み込み・シーン先読み
             || (m_thumbRenderer && m_thumbRenderer->GetPendingCount() > 0)   // サムネイル生成（1 フレーム 1 枚）
@@ -2154,7 +2168,7 @@ void Application::Run()
         //   0 になった時点で撮る。sceneRT はここで直接読めるが、バックバッファは Render() の
         //   中でしかコピーできないので pending を立てて次フレームに撮らせる。
         // ★シーン読み込み中（覆いのフレーム）は収束フレームを数えない・撮らない（覆いの絵を撮ってしまうため）
-        if (!SceneBuilding() && m_deterministicCapture && m_deterministicFramesLeft > 0 && --m_deterministicFramesLeft == 0)
+        if (!SceneBuilding() && Sub<PlayState>().deterministicCapture && Sub<PlayState>().deterministicFramesLeft > 0 && --Sub<PlayState>().deterministicFramesLeft == 0)
         {
             if (m_mcpPerceive && m_mcpPerceive->phase == McpPerceiveJob::Phase::Settling)
             {
@@ -2181,7 +2195,7 @@ void Application::Run()
                     CompleteMcp(m_mcpBridge.get(), m_mcpFinalShot.reply, shotReply);
                 }
                 m_mcpFinalShot = {};
-                m_deterministicCapture = false;
+                Sub<PlayState>().deterministicCapture = false;
             }
             else
             {
@@ -3083,7 +3097,7 @@ void Application::Update()
 
     // 物理ベース大気 A1: 時刻 → 太陽の向き・色・強度（enabled=false なら遷移の後始末だけで何も起きない）。
     // 時間経過は Play 中だけ・決定論撮影では止める。平行光の書き込みは描画（PrepareFrame）より前に済ませる。
-    UpdateAtmosphereTime((simRunning && !m_deterministicCapture) ? dt : 0.0f);
+    UpdateAtmosphereTime((simRunning && !Sub<PlayState>().deterministicCapture) ? dt : 0.0f);
 
     // 配置パーティクル放出器（ParticleEmitter）を駆動。
     // ループはエディタで常時プレビュー（実 dt で放出/前進）し、Play では _active に従う。
@@ -3195,7 +3209,7 @@ void Application::Update()
     // ★決定論キャプチャ中は前進させない（#31。粒子が動くと 2 枚が一致しない）。
     if (m_particleSystem)
         { DX12_PROFILE_ZONE_N("Particles/Sim");
-          m_particleSystem->Update((m_deterministicCapture || paused || edStepHeld) ? 0.0f : dt); }
+          m_particleSystem->Update((Sub<PlayState>().deterministicCapture || paused || edStepHeld) ? 0.0f : dt); }
 
     // 物理更新（プレイモードのみ。一時停止中は止める）
     if (simRunning && m_physicsSystem->IsInitialized())
@@ -3310,7 +3324,7 @@ void Application::Update()
         // プレイセッション記録。物理・スクリプト・アニメが全部確定した後に取る。
         // 記録するだけで何も操作しない（遊ぶのは人間、読むのは AI）。
         if (m_inputSystem)
-            m_playSession.Update(m_gameClock.GetTotalTime(), *m_inputSystem,
+            Sub<PlayState>().session.Update(m_gameClock.GetTotalTime(), *m_inputSystem,
                                  m_camera.get(), m_gameClock.GetFPS());
         // プレイ記録（.uno/playlogs。別スレッドの書き出しキュー。記録中でなければ何もしない）
         AppAccess::PlaylogUpdate(*this);
@@ -3333,7 +3347,7 @@ std::string Application::ActionBindingsPath() const
 void Application::SaveActionBindings()
 {
     nlohmann::json root = nlohmann::json::object();
-    for (const auto& [action, list] : m_actionMap.Bindings())
+    for (const auto& [action, list] : Sub<PlayState>().actionMap.Bindings())
     {
         nlohmann::json arr = nlohmann::json::array();
         for (const auto& b : list)
@@ -3372,7 +3386,7 @@ void Application::LoadActionBindings()
     // ★Clear は「ファイルがあるか」より前。以前は exists の早期 return が先だったので、
     //   input_bindings.json を持たないプロジェクトを次に開くと、**前のプロジェクトの
     //   キー割り当てがそのまま生き残っていた**。
-    m_actionMap.Clear();
+    Sub<PlayState>().actionMap.Clear();
 
     nlohmann::json root;
     // 配布ゲーム: ビルドが pak へ入れたキー割り当ての既定（exe の隣へはコピーしなくなった。vfs::ReadShippedInputBindings）。
@@ -3438,7 +3452,7 @@ void Application::LoadActionBindings()
             DirectX::XMFLOAT3 c{1.0f, 0.0f, 0.0f};
             if (bj.contains("c") && bj["c"].is_array() && bj["c"].size() == 3)
                 c = { bj["c"][0].get<f32>(), bj["c"][1].get<f32>(), bj["c"][2].get<f32>() };
-            m_actionMap.Bind(it.key(), key, c);
+            Sub<PlayState>().actionMap.Bind(it.key(), key, c);
         }
     }
     Logger::Info("キー割り当てを読み込みました: {}", path);

@@ -4,6 +4,7 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/AssetRelPath.h"
+#include "core/sub/PlayState.h"
 #include "renderer/DdgiVolume.h"
 #include "terrain/SculptMesh.h"
 #include "ecs/components/CameraComponent.h"
@@ -4807,7 +4808,7 @@ void Application::PrepareFrame(RenderFrameContext& frame)
     //   カスタムシェーダの time が全部見ているので、ここ 1 箇所で止まる。
     //   TAA / フォグ / SSGI は位相カウンタを毎フレーム 0 へ戻して「常に同じジッタ」にする
     //   （＝時間蓄積は不動点へ収束する。数フレーム回してから撮ればビット再現する）。
-    if (m_deterministicCapture)
+    if (Sub<PlayState>().deterministicCapture)
     {
         totalTime = kDeterministicTime;
         if (m_taaPass)           m_taaPass->ResetJitter();
@@ -5757,7 +5758,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     {
         // 前方向 = ビュー行列（LH・行優先）の第 3 列。窓を地面寄りへ置く地面レイが使う。
         const XMFLOAT3 viewFwd{view.view._13, view.view._23, view.view._33};
-        m_ddgi->SetDeterministic(m_deterministicCapture);   // DF-W1-R1B-03: 撮影中は GPU 時間の実測で更新プローブ数を決めない
+        m_ddgi->SetDeterministic(Sub<PlayState>().deterministicCapture);   // DF-W1-R1B-03: 撮影中は GPU 時間の実測で更新プローブ数を決めない
         m_ddgi->PlanFrame(m_scene->GetDdgiSettings(), m_scene->GetGiSettings().mode == GiMode::New, viewPos, viewFwd,
                           m_gpuTimer ? m_gpuTimer->GetMs(GpuTimer::Ddgi) : 0.0f);
     }
@@ -6371,7 +6372,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             si.zFar     = viewFar;
             si.width    = rW;
             si.height   = rH;
-            si.frameSeq = (taaActive && !m_deterministicCapture) ? static_cast<u32>(m_perfTotalFrames & 0xFFFFull) : 0u;
+            si.frameSeq = (taaActive && !Sub<PlayState>().deterministicCapture) ? static_cast<u32>(m_perfTotalFrames & 0xFFFFull) : 0u;
             SsaoGeneratePass ssaoPass(si);
             ssaoPass.Execute(passCtx);
             aoSrv = ssaoPass.ResultSrv();
@@ -6435,7 +6436,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             rd.frameIndex  = frameIndex;
             // 時間ディザは TAA が有効なときだけ回す（無効時に回すとチラつくだけ。PCSS と同じ方針）。
             //   決定論キャプチャ中は 0 に固定（DF-W1-R1B-03: 影デノイザの時間ディザが 2 回の撮影でずれていた）。
-            rd.frameJitter = (taaActive && !m_deterministicCapture)
+            rd.frameJitter = (taaActive && !Sub<PlayState>().deterministicCapture)
                 ? std::fmod(static_cast<f32>(m_perfTotalFrames & 0xFFFFull) * 0.61803398875f, 1.0f)
                 : 0.0f;
             rd.debugRange  = m_renderDebugDepthRange;
@@ -6446,7 +6447,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             // ★TAA の有無に関係なく必ず回す連番。frameJitter（TAA 有効時のみ非0）とは別物で、
             //   これが止まっているとレイ方向が毎フレーム同じになり、デノイザが収束しない。
             //   決定論キャプチャ中は 0 に固定してビット再現させる。
-            rd.denoiseFrame = m_deterministicCapture
+            rd.denoiseFrame = Sub<PlayState>().deterministicCapture
                             ? 0u : static_cast<u32>(m_perfTotalFrames & 0xFFFFull);
             // GeometryInfo テーブル（Build() が毎フレーム詰め直す）。0 なら
             // ヒット点のバインドレス情報は使えない＝アルベド可視化は黒になる。
@@ -6637,7 +6638,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         // ★太陽の PCSS が OFF でも位相は回す: ローカルライトの柔らかい影（Lighting.hlsli の
         //   SamplePoint/SpotShadowSoft）が同じ .z で円盤を回して TAA に均させる（2026-11-06）。
         //   太陽側は .x = 0 なら .z を読まないので、ここを緩めても太陽の絵は変わらない。
-        if (pcss.temporalDither && taaActive && !viewOrtho && !m_deterministicCapture)
+        if (pcss.temporalDither && taaActive && !viewOrtho && !Sub<PlayState>().deterministicCapture)
             phase = std::fmod(static_cast<f32>(m_perfTotalFrames & 0xFFFFull) * 0.61803398875f, 1.0f);
         // W2-C9: 太陽に SunDisk（linkPenumbra）が付いていれば、半影の角度も同じ θs から作る（付いていない既存シーンの誇張した 0.05 は変えない）。
         f32 sunTan = pcss.lightTanAngle;
@@ -6867,7 +6868,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             dd.physicalUnits = (m_lightingUnitsApplied == 1);
             dd.unitScale     = dd.physicalUnits ? atmosphere::kClassicUnitScale : 1.0f;
             dd.ringIndex    = frameIndex;
-            dd.frameIndex   = m_deterministicCapture
+            dd.frameIndex   = Sub<PlayState>().deterministicCapture
                             ? 0u : static_cast<u32>(m_perfTotalFrames & 0xFFFFull);
         }
         if (ddgiRuns)
@@ -6933,7 +6934,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             rf.zNear       = viewNear;
             rf.vpLeft = 0; rf.vpTop = 0; rf.vpW = rW; rf.vpH = rH;
             rf.frameIndex  = frameIndex;
-            rf.seq         = m_deterministicCapture ? 0u : static_cast<u32>(m_perfTotalFrames & 0xFFFFull);
+            rf.seq         = Sub<PlayState>().deterministicCapture ? 0u : static_cast<u32>(m_perfTotalFrames & 0xFFFFull);
             rf.gbufferValid = true;
             if (rf.ssrSrv != DescriptorHeap::kInvalidIndex)
             {
@@ -7070,7 +7071,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             fv.csmSrvIndex       = m_shadowSrvIndex;
             fv.clusterSrvIndex   = m_clusteredLighting->GetSrvTableIndex(frameIndex);
             fv.punctualSrvIndex  = m_spotShadowSrvIndex;
-            fv.deterministic     = m_deterministicCapture;
+            fv.deterministic     = Sub<PlayState>().deterministicCapture;
             fv.skyIblIntensity   = fc.iblIntensity;   // DDGI の有無に関わらず空の SH（ambientMode 1 / 2）へ掛ける
             // 静的 CSM 層（C5。Epic の RT ON では RT が担当する静的な影はここにしか無い = AUD-03）
             if (m_backendExt && m_backendExt->csmCache)
@@ -7410,7 +7411,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         XMStoreFloat4x4(&pi.viewProjJittered, camVPJ);
         pi.time  = totalTime;
         // 決定論キャプチャ中は dt=0（#31。GPU 粒子が前進すると 2 枚が一致しない）。
-        pi.gpuDt = m_deterministicCapture ? 0.0f : m_gameClock.GetDeltaTime();
+        pi.gpuDt = Sub<PlayState>().deterministicCapture ? 0.0f : m_gameClock.GetDeltaTime();
 
         ParticlesPass pp(pi);
         pp.Execute(passCtx);
@@ -7965,7 +7966,7 @@ void Application::RenderPostChain(const PostChainInputs& in, ID3D12Resource*& ou
             // FU-L-2: 決定論キャプチャでは適応の時間刻みを実時間にしない（実時間だと撮るたびに露出がずれ、
             //   Epic の自動露出の絵が毎回違う）。即適応（dt 無限大）にして露出を「そのフレームの絵」だけで決める
             //   ＝履歴の収束と同じ不動点になり、ビット再現する。通常描画の適応は変えない。
-            const float exposureDt = AutoExposureDt(m_deterministicCapture, m_gameClock.GetDeltaTime());
+            const float exposureDt = AutoExposureDt(Sub<PlayState>().deterministicCapture, m_gameClock.GetDeltaTime());
             m_autoExposure->Generate(nativeCmdList, curSceneSrv, 0u, 0u, pW, pH,
                                      exposureDt, ppApplied);
             postGpuEnd(GpuTimer::AutoExposure);

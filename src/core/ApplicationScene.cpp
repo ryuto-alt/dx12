@@ -4,6 +4,7 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/SplitScreen.h"
+#include "core/sub/PlayState.h"
 #include "ecs/components/AudioSource.h"
 #include "ecs/components/Brain.h"
 #include "ecs/components/CameraComponent.h"
@@ -672,7 +673,7 @@ void Application::WireScriptCallbacks()
 
     // アクションマップ（キーリバインド）。Play/Stop で ScriptEngine は作り直されるが
     // 割り当ては設定なので Application 側で持ち続ける＝ここで借り直すだけ。
-    m_scriptEngine->SetActionMap(&m_actionMap);
+    m_scriptEngine->SetActionMap(&Sub<PlayState>().actionMap);
     m_scriptEngine->SetHardware(m_hardware.get());   // Lua の hw.* と actions の擬似キー表（Play のたびに ScriptEngine は作り直される）
     m_scriptEngine->SetActionSaveCallback([this]() { SaveActionBindings(); });
     // 画面分割（scene:setSplitScreen 等）。要求は m_split->req を共有し、矩形はゲーム矩形（GetDisplayViewport）。
@@ -2433,7 +2434,7 @@ void Application::EnterPlayMode()
     m_scriptEngine->OnPlayStart();
     // プレイセッション記録を開始（Play を押した時点で自動。開始用ツールは要らない）。
     // OnPlayStart の後＝ここまでに出た Lua のロードエラーもログ経由で記録に載る。
-    m_playSession.Start(m_gameClock.GetTotalTime());
+    Sub<PlayState>().session.Start(m_gameClock.GetTotalTime());
     AppAccess::PlaylogBegin(*this);   // プレイ記録（.uno/playlogs）。設定が OFF / 配布ゲームなら何もしない
     if (m_uiAnimRuntime) m_uiAnimRuntime->OnPlayStart(m_scene->GetRegistry());
     if (m_particleSystem) { m_particleSystem->Clear(); m_detStepPrimed = false; }  // Play 開始時に粒子をリセット
@@ -2649,7 +2650,7 @@ void Application::EnterEditorMode()
     if (m_engineMode == EngineMode::Playing)
         m_scriptEngine->OnPlayStop();
     // 記録を閉じる（中身は次の Play まで残す＝遊び終えてから MCP で取りに来られる）。
-    m_playSession.Stop(m_gameClock.GetTotalTime());
+    Sub<PlayState>().session.Stop(m_gameClock.GetTotalTime());
     AppAccess::PlaylogEnd(*this, "stop");   // プレイ記録を閉じる（台帳へ合流・保持の上限）
 
     // EventBus には Play 中に登録された Lua ハンドラのラムダが残っている。

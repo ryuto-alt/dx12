@@ -33,6 +33,7 @@ $files = @{
     ComponentsLeaf = 'src/ecs/components/UIButton.h'
     ComponentsUmbrella = 'src/ecs/Components.h'
     Application    = 'src/core/Application.h'
+    PlayState      = 'src/core/sub/PlayState.h'   # R4 段 1: サブシステムの State を触ったとき(それを include する TU だけが再コンパイルされるはず)
     EditorContext  = 'src/editor/EditorContext.h'
     Scene          = 'src/scene/Scene.h'
     GraphicsDevice = 'src/graphics/GraphicsDevice.h'

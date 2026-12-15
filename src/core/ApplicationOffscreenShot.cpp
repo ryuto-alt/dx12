@@ -6,6 +6,7 @@
 // 純ロジック（サイズの解釈・上限・VRAM の見積）は core/OffscreenShot.h（tests/offscreen_shot_test.cpp）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/PlayState.h"
 #include "core/OffscreenShot.h"
 #include "core/mcp/FleetGuard.h"
 #include "core/mcp/McpImageEncode.h"
@@ -165,8 +166,8 @@ void Application::ServiceOffscreenShot()
         if (fs.deterministic)
         {
             BeginDeterministicHistory();   // DF-W1-R1B-03
-            m_deterministicFramesLeft = fs.offSettle;
-            m_deterministicCapture    = true;
+            Sub<PlayState>().deterministicFramesLeft = fs.offSettle;
+            Sub<PlayState>().deterministicCapture    = true;
         }
         else
         {
@@ -186,8 +187,8 @@ void Application::AbortOffscreenShot(const std::string& why)
     if (m_mcpFinalShot.reply.client != 0)
         FailMcp(m_mcpBridge.get(), m_mcpFinalShot.reply, McpErr::Internal, why);
     m_mcpFinalShot = {};
-    m_deterministicCapture    = false;
-    m_deterministicFramesLeft = 0;
+    Sub<PlayState>().deterministicCapture    = false;
+    Sub<PlayState>().deterministicFramesLeft = 0;
 }
 
 // ---------------------------------------------------------------------------

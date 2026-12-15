@@ -14,6 +14,7 @@
 // ★要求が無いフレームでは何も走らない（最終画は 1 ビットも変わらない。tools/bench/golden.mjs）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/PlayState.h"
 #include "ecs/components/CameraComponent.h"
 #include "ecs/components/Lights.h"
 #include "ecs/components/NameTag.h"
@@ -119,7 +120,7 @@ void Application::RegisterMcpPerceiveMethods()
             if (m_mcpPerceive)
                 throw McpError(McpErr::ModeConflict, "a perceive request is already in flight",
                                "前の dx12_perceive の応答を待ってから撃ち直す（1 本ずつしか受け付けない）");
-            if (m_mcpFinalShot.reply.client != 0 || m_mcpFinalShot.pending || ((m_deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || m_deterministicFramesLeft > 0)
+            if (m_mcpFinalShot.reply.client != 0 || m_mcpFinalShot.pending || ((Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(*this)) || m_mcpPerceive != nullptr || Sub<PlayState>().deterministicFramesLeft > 0)
                 || m_mcpGameViewReply.client != 0 || m_mcpRenderDebugFramesLeft > 0)
                 throw McpError(McpErr::ModeConflict, "a screenshot / render_debug is in flight",
                                "撮影系（screenshot / screenshot_final / render_debug）の応答を待ってから撃ち直す");
@@ -274,8 +275,8 @@ void Application::RegisterMcpPerceiveMethods()
             // ★決定論キャプチャと同じ仕組み（time / TAA ジッタ / フォグ・SSGI の位相を固定し、
             //   履歴を捨ててから固定フレーム数回す）。カメラを動かした直後の TAA の尾引きも消える。
             InvalidateTemporalHistory();
-            m_deterministicFramesLeft = m_mcpPerceive->settleFrames;
-            m_deterministicCapture    = true;
+            Sub<PlayState>().deterministicFramesLeft = m_mcpPerceive->settleFrames;
+            Sub<PlayState>().deterministicCapture    = true;
             isDeferred = true;
         });
 }
@@ -339,8 +340,8 @@ void Application::EndPerception()
         else              m_camera->SetPerspective(j.savedFov, j.savedAspect, j.savedNear, j.savedFar);
     }
     // ★決定論モードは必ず戻す（戻し忘れると時間が止まったまま＝エディタが固まって見える）
-    m_deterministicCapture    = false;
-    m_deterministicFramesLeft = 0;
+    Sub<PlayState>().deterministicCapture    = false;
+    Sub<PlayState>().deterministicFramesLeft = 0;
     // 応答を返しそこねたまま捨てない（クライアントが timeout まで待たされる）
     if (j.reply.client != 0)
         FailMcp(m_mcpBridge.get(), j.reply, McpErr::Internal, "perceive was aborted");

@@ -12,6 +12,10 @@
 //   core/sub/SubsystemSet.h を使う側が include してはいけない（全 State が連鎖する）。include するのは SubsystemSet.cpp だけ。
 //   各レーンは自分のブロックの中にだけ足す（ブロックの外は書き換えない）。
 // ==== r4 begin ====
+#ifdef UNO_SUBSYSTEM_INCLUDES
+#include "core/sub/PlayState.h"
+#endif
+SUBSYSTEM(Play, PlayState, "core/sub/PlayState.h")   // 段 1: PlaySession / ActionMap / 決定論キャプチャ
 // ==== r4 end ====
 // ==== lane-A begin ====
 // ==== lane-A end ====

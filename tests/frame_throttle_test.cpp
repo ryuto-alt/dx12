@@ -151,7 +151,7 @@ void TestWiring()
     CHECK(app.find("m_mcpPerceive != nullptr") != std::string::npos);
     CHECK(app.find("!m_hwReads.empty()") != std::string::npos);
     CHECK(app.find("!m_mcpUndoRequests.empty()") != std::string::npos);
-    CHECK(app.find("m_deterministicFramesLeft > 0") != std::string::npos);
+    CHECK(app.find("Sub<PlayState>().deterministicFramesLeft > 0") != std::string::npos);
     CHECK(app.find("m_benchReply.client != 0") != std::string::npos);
     CHECK(app.find("m_loading || m_scenePreloadJob != nullptr") != std::string::npos);
     CHECK(app.find("m_thumbRenderer->GetPendingCount() > 0") != std::string::npos);
@@ -185,8 +185,8 @@ void TestDeterministicCaptureWiring()
     CHECK(count(shot, "BeginDeterministicHistory();") == 1);     // オフスクリーン撮影
     CHECK(pipe.find("InvalidateShadowHistory()") != std::string::npos);
     CHECK(pipe.find("m_ddgi->ResetForDeterministicCapture()") != std::string::npos);
-    CHECK(render.find("m_ddgi->SetDeterministic(m_deterministicCapture)") != std::string::npos);
-    CHECK(render.find("(taaActive && !m_deterministicCapture)") != std::string::npos);
+    CHECK(render.find("m_ddgi->SetDeterministic(Sub<PlayState>().deterministicCapture)") != std::string::npos);
+    CHECK(render.find("(taaActive && !Sub<PlayState>().deterministicCapture)") != std::string::npos);
     CHECK(ddgi.find("if (m_deterministic) m_budget = total;") != std::string::npos);
 #endif
 }
