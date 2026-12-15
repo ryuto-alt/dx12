@@ -26,9 +26,11 @@ if(NOT MSVC OR NOT UNO_CCACHE OR CMAKE_CXX_COMPILER_LAUNCHER)
     return()
 endif()
 
-find_program(UNO_CCACHE_EXE ccache)
+# PATH に加えて %USERPROFILE%/tools/ccache も探す。古いシェル・ssh・タスクスケジューラなど、ユーザー PATH の更新前に
+# 起動した環境から configure しても見つかるようにする(find_program は値が NOTFOUND のときは毎回探し直す)。
+find_program(UNO_CCACHE_EXE ccache HINTS "$ENV{USERPROFILE}/tools/ccache")
 if(NOT UNO_CCACHE_EXE)
-    message(STATUS "ccache: OFF (ccache が PATH に無い。-DUNO_CCACHE=OFF で警告を消せる)")
+    message(STATUS "ccache: OFF (ccache が PATH と %USERPROFILE%/tools/ccache に無い。-DUNO_CCACHE=OFF で警告を消せる)")
     return()
 endif()
 
