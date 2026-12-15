@@ -4,6 +4,7 @@
 #include "core/UpdateIntegrity.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <set>
 
@@ -204,13 +205,38 @@ bool WriteTextFile(const fs::path& path, const std::string& utf8, std::string& e
     return true;
 }
 
+std::string BuildWaitLine(unsigned long pid)
+{
+    // ★cmd.exe は \" をエスケープとして扱わず、" の数だけで引用の開閉を数える。findstr /C:"^\"...\"" のように書くと
+    //   引用の状態が反転し、後ろの ">nul || goto apply" が findstr の引数になって goto apply に進めない（実測）。
+    //   find は "" を 1 個の " として検索文字列に埋められ、引用符の数が偶数になるので、後ろの演算子が引用の外に出る。
+    //   CSV の ,"PID", に完全一致させる（メモリ使用量の数字に誤一致しないように）。
+    const std::string n = std::to_string(pid);
+    return "tasklist /FI \"PID eq " + n + "\" /NH /FO CSV 2>nul | find \",\"\"" + n + "\"\",\" >nul || goto apply";
+}
+
+std::string BuildApplyingMarkerText(const std::string& tag, long long unixSeconds)
+{
+    return "tag=" + tag + "\ntime=" + std::to_string(unixSeconds) + "\n";
+}
+
+bool IsApplyingMarkerFresh(const std::string& text, long long nowUnixSeconds, int maxAgeSec)
+{
+    const size_t pos = text.find("time=");
+    if (pos == std::string::npos) return false;
+    char* end = nullptr;
+    const long long t = std::strtoll(text.c_str() + pos + 5, &end, 10);
+    if (end == text.c_str() + pos + 5) return false;
+    const long long age = nowUnixSeconds - t;
+    return age >= -60 && age <= maxAgeSec;   // 時計が少し戻っていても新しい扱い。5 分より古ければ無視
+}
+
 std::string BuildBatch(const BatchParams& p)
 {
     std::string b;
     auto line = [&](const std::string& s) { b += s; b += "\r\n"; };
     const std::string dst = Win(p.installDir);
     const std::string res = Win(p.resultFile);
-    const std::string pidStr = std::to_string(p.pid);
 
     line("@echo off");
     line("chcp 65001 >nul");   // 以降の行（日本語・韓国語のパス）を UTF-8 として読む
@@ -219,7 +245,7 @@ std::string BuildBatch(const BatchParams& p)
     line("set tries=0");
     line(":wait");
     // 本体プロセスの終了を待つ（CSV 出力の ,"PID", に完全一致させる。メモリ使用量の数字に誤一致しないように）。
-    line("tasklist /FI \"PID eq " + pidStr + "\" /NH /FO CSV 2>nul | findstr /R /C:\"^\\\"[^\\\"]*\\\",\\\"" + pidStr + "\\\",\" >nul || goto apply");
+    line(BuildWaitLine(p.pid));
     line("set /a tries+=1");
     line("if %tries% geq " + std::to_string(p.waitPidTries) + " goto apply");
     line("ping -n 2 127.0.0.1 >nul");
@@ -301,6 +327,8 @@ std::string BuildBatch(const BatchParams& p)
     line(">>\"%RESULT%\" echo from_version=" + Cmd(p.fromVersion));
 
     line(":restart");
+    if (!p.applyingFile.empty())
+        line("del /f /q \"" + Win(p.applyingFile) + "\" >nul 2>&1");   // 成功・ロールバックのどちらでも、再起動の前に消す
     if (!p.restartExe.empty())
         line("start \"\" \"" + Win(p.restartExe) + "\"");
     line("rmdir /S /Q \"" + Win(p.tmpRoot) + "\" >nul 2>&1");
