@@ -1,6 +1,12 @@
 #include "scene/NavSceneGather.h"
 
-#include "ecs/Components.h"
+#include "ecs/components/GridPlane.h"
+#include "ecs/components/InstanceGroupComp.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/SkeletalAnimation.h"
+#include "ecs/components/Tag.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "ecs/InstanceGroup.h"   // インスタンス群: インスタンスごとに展開して集める
 #include "renderer/Mesh.h"
 // SkeletalAnimation は unique_ptr メンバを持つので、entt がストレージを実体化するとき

@@ -8,6 +8,7 @@
 // 同期版 BuildGame()（CLI --build / UI テスト）も同じ RunBuildPipeline を呼ぶ＝経路は 1 本。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/MeshRenderer.h"
 #include "core/BuildJob.h"
 #include "editor/EditorSfxControl.h"   // W2-BD-B6b: build.ok
 #include "core/SafeRemove.h"   // 再帰削除の最後の砦（ルート・ホームなどは消さない）

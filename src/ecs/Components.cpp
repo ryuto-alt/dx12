@@ -1,4 +1,14 @@
-#include "ecs/Components.h"
+#include "ecs/components/AnimatorController.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/NodeAnimationComp.h"
+#include "ecs/components/SkeletalAnimation.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
+#include <entt/entt.hpp>
 
 #include <algorithm>   // QuaternionToEulerDegrees の clamp
 #include <cmath>

@@ -4,7 +4,15 @@
 #include "editor/EditorTheme.h"
 #include "graphics/GraphicsDevice.h"
 #include "resource/ShaderCompiler.h"
-#include "ecs/Components.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/DecalComponent.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/ParticleEmitter.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
+#include <entt/entt.hpp>
 #include "renderer/Mesh.h"   // 選択 AABB ワイヤでローカル境界を読む
 #include "core/Logger.h"
 #include "core/Assert.h"

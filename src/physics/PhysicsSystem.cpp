@@ -1,7 +1,18 @@
 #include "physics/PhysicsSystem.h"
 #include "physics/ColliderShape.h"   // 当たり判定の実効サイズの唯一の規約
 #include "physics/PhysicsLogic.h"    // 補間・キャラと動的剛体の押し合いの規約（純粋関数。ctest で固定）
-#include "ecs/Components.h"
+#include "ecs/components/CharacterController.h"
+#include "ecs/components/Colliders.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/InstanceGroupComp.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/SculptMesh.h"
+#include "ecs/components/Terrain.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
+#include <entt/entt.hpp>
 #include "ecs/InstanceGroup.h"   // インスタンス群のコライダー
 #include "ecs/EditorFlags.h"   // EntityDisabled（無効なエンティティは剛体 / キャラを作らない）
 #include "scene/MissingModel.h"   // モデルが読めなかったエンティティ（ヘッダのみ。判定は作らない）
@@ -63,7 +74,6 @@
 #include <Jolt/Physics/Body/BodyFilter.h>     // Raycast: セルフヒット除外
 #pragma warning(pop)
 
-#include <entt/entt.hpp>
 #include <windows.h>   // SetThreadPriority（形状を先に組む裏のスレッド）
 
 using namespace DirectX;

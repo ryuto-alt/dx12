@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <vector>
 
-#include "ecs/Components.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/UICanvas.h"
+#include "ecs/components/UIRect.h"
+#include <entt/entt.hpp>
 
 namespace dx12e::uiedit
 {

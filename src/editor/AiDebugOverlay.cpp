@@ -7,7 +7,9 @@
 #include "editor/EditorTheme.h"
 #include "editor/UiTokens.h"
 #include "editor/LightMath.h"
-#include "ecs/Components.h"
+#include "ecs/components/Brain.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "renderer/Camera.h"
 #include "ai/AiSystem.h"
 

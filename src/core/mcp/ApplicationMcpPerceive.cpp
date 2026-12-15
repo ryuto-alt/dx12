@@ -14,6 +14,10 @@
 // ★要求が無いフレームでは何も走らない（最終画は 1 ビットも変わらない。tools/bench/golden.mjs）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
 #include "core/AppAccess.h"
 
 #include <cmath>

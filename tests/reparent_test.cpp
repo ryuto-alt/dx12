@@ -6,6 +6,7 @@
 //   ここでは「付け替えの前後でワールド行列が一致する」を、親が回転・拡大されている難しい場合まで含めて確かめる。
 //   ECS（entt + Transform）と DirectXMath だけで動く（GPU も ImGui も不要）。
 #include "editor/TransformMath.h"
+#include "ecs/components/Transform.h"
 
 #include <algorithm>
 #include <cmath>

@@ -6,6 +6,7 @@
 //  - game.lua の OnUpdate は 1 回エラーを出したら止まり、game.lua を作り直す（保存）と再開する
 
 #include "lua_game_fixture.h"
+#include "ecs/components/LuaScript.h"
 
 #include <cstdio>
 #include <string>

@@ -5,7 +5,10 @@
 #include <cstdio>
 #include <string>
 
-#include "ecs/Components.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
 #include "editor/ThemeGraphite.gen.h"

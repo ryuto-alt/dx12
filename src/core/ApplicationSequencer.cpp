@@ -5,6 +5,7 @@
 //   ここは「エンジンの各部へ結ぶ」糊だけ。設計: docs/SEQUENCER_DESIGN.md §3 / §7、仕様: docs/DXSEQ_FORMAT.md §18〜§20。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/CameraComponent.h"
 #include "core/SequencerHost.h"
 #include "core/AppAccess.h"
 

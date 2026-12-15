@@ -6,11 +6,11 @@
 #include <DirectXMath.h>
 
 #include "core/Types.h"
-#include "ecs/Components.h"
+#include "ecs/components/ParticleEmitter.h"
+#include <entt/entt.hpp>
 #include "editor/UndoCore.h"
 #include "editor/UndoSystem.h"
 
-#include <entt/entt.hpp>
 #include <memory>
 
 namespace dx12e

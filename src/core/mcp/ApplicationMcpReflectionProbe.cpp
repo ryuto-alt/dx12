@@ -5,6 +5,7 @@
 // 作成・個別パラメータは既存の経路（create_entity + add_component / set_component component:"reflectionProbe"）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/ReflectionProbe.h"
 #include "core/mcp/McpManifestBuild.h"
 
 namespace dx12e

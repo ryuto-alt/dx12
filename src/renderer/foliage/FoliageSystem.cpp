@@ -12,7 +12,10 @@
 #include <nlohmann/json.hpp>
 
 #include "core/Logger.h"
-#include "ecs/Components.h"
+#include "ecs/components/FoliageLayer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "graphics/DescriptorHeap.h"
 #include "graphics/GraphicsDevice.h"
 #include "graphics/PipelineState.h"

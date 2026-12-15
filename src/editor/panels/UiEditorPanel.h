@@ -8,7 +8,9 @@
 #include <imgui.h>
 
 #include "core/Types.h"
-#include "ecs/Components.h"
+#include "ecs/components/UICanvas.h"
+#include "ecs/components/UIImage.h"
+#include "ecs/components/UIRect.h"
 #include "ui/UISystem.h"   // UiResolvedRect（スマートガイドの吸着候補を保持する）
 
 struct ID3D12GraphicsCommandList;   // UIImage テクスチャの遅延ロード用

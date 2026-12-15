@@ -10,7 +10,24 @@
 #include <chrono>
 #include <unordered_set>
 #include "core/VirtualGuard.h"   // テスト中は ShellExecute / ダイアログを止める（guard::TestRunActive）
-#include "ecs/Components.h"
+#include "ecs/components/Colliders.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/NetworkIdentity.h"
+#include "ecs/components/ParticleEmitter.h"
+#include "ecs/components/PrefabLink.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/SculptMesh.h"
+#include "ecs/components/Tag.h"
+#include "ecs/components/Terrain.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
+#include "ecs/components/UIButton.h"
+#include <entt/entt.hpp>
 #include "editor/EditorContext.h"
 #include "editor/InspectorLogic.h"   // [I] insp::SplitList（最近使ったコンポーネントの確認）
 #include "editor/EditorPrefs.h"       // [I] 折りたたみ / 最近使ったの永続値

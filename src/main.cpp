@@ -1,4 +1,5 @@
 #include "core/Application.h"
+#include "ecs/components/Trigger.h"
 #include "core/DataDoc.h"   // クック済み（UNOB）の splash.json
 #include "core/CrashHandler.h"
 #include "core/playlog/PlayRecorder.h"   // --playlog（開発ビルドのゲームのプレイ記録）

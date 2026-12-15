@@ -9,7 +9,11 @@
 #include "editor/LightingPresets.h"
 #include "editor/PropertyGrid.h"
 #include "editor/UndoSystem.h"
-#include "ecs/Components.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "scene/Scene.h"
 #include "scene/SceneLookProfile.h"   // W1-C10: プリセットの空/IBL/露出補正/フォグ
 #include "scene/SceneSerializer.h"   // 分割保存の直近の保存の概要（LastSaveReport）

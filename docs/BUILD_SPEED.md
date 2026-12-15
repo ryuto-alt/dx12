@@ -57,6 +57,20 @@ pwsh -NoProfile -File tools\dev\Set-DefenderBuildExclusions.ps1 -List      # 表
 - `tools/ctest.ps1` の既定 = `-Changed`(変更に関係するテストだけ)+ gpu / ui / slow を除外。`-All`(全件 + slow)/ `-Slow` / `-R`(名前指定)/ `-Gpu` / `-Ui` / `-StrictRed` / `-N` / `-Plan` のどれかがあれば従来どおり。`DX12_CTEST_NO_CHANGED=1` で既定の -Changed をやめる。
 - 統合・ゲートは `-StrictRed` か `-Gpu -Ui`(slow を含む)または `-All`。
 
+## 8. worktree のプール(R1。2026-12-15)
+新しい worktree の初回ビルドは ccache が当たらず 10〜17 分(§1)。レーン外の作業(リファクタ・調査・レビュー・単発の修正)は固定パスの `dx12-wt\pool-<N>` を借り、ブランチだけ切り替えて build/ を使い回す(ninja の増分 + 同じパスの ccache 100% 命中)。
+`pwsh tools/worktree_pool.ps1 -Action Status|Acquire|Release|Init`。使用中の印・他セッションが使用中のスロットは取らない仕様は docs/PARALLEL_WORK.md §2.1。
+
+## 9. 再コンパイルの重さの順位表(R0。tools/bench/header_cost.mjs)
+`node tools/bench/header_cost.mjs --dir build/release --top 30 [--md] [--json out.json]`(vcvars 済みのシェルで。`ninja -t deps` と `.ninja_log` を読むだけで、ビルドは走らせない)。
+重さ = そのヘッダを(推移的に)含む TU 数 × その TU のコンパイル時間(`.ninja_log` の end - start)の合計 = 「そのヘッダを 1 行変えたとき、-j1 換算で再コンパイルに掛かる秒数」。
+他のビルドと並走した計測は時間が膨らむので、順位の比較用(絶対値ではない)。`#deps 0` の TU があれば警告する(その TU はヘッダ変更を拾わない)。
+
+## 10. 増分ビルドの計測(R0。tools/bench/incremental_bench.ps1)
+代表の 6 種(Components.h の 1 部品 / Application.h / EditorContext.h / Scene.h / GraphicsDevice.h / ScriptEngine.h)の末尾に `namespace dx12e_bench { inline constexpr int kTouch = <乱数>; }` を足し、`CCACHE_DISABLE=1` で `build.ps1 -Tests -Jobs 4` を測る(コメントだけの変更だと ccache が命中して測れない)。
+測り終えたら `git checkout` で戻し、測らずに建て直す(ccache 有効。直前の基準ビルドで保存済みの TU は命中する)。再コンパイルした TU 数は ninja の `[N/M]` の N。
+`pwsh tools/bench/incremental_bench.ps1 [-Case Components,Scene] [-Jobs 4] [-OutJson f.json]`。リファクタの前後は同じ時間帯・同じ -Jobs で比べる。
+
 ## 計測(2026-12-14。i7-14700F、-Tests 全ターゲット 1805 ステップ。どれも操作中に近い状態で実測)
 | 項目 | 前(.ninja_log の実測) | 後 |
 |---|---|---|
@@ -75,3 +89,51 @@ pwsh -NoProfile -File tools\dev\Set-DefenderBuildExclusions.ps1 -List      # 表
 - ccache の命中数は `tools/build.ps1` の `[build] ccache:` 行で見る。
 - 全件 ctest の NOT RUN は VfxBakePyTests / ParityHarnessPyTests(Python の依存が無い環境スキップ。従来どおり)。
 - 遅い上位 7 本の待ち: UpdateApplyTests(93 秒)は更新の適用バッチの「プロセス終了待ち + 再試行」そのものが検査対象(`ms >= 2500` を確かめる)で、固定待ちを削ると意味が変わるので触っていない。他(SplashMaterial / ForwardShade / MatGraphG2c / SplashAvPy)は sleep ではなく計算・GPU・Python 側の時間。
+
+## 11. ビルド高速化リファクタ R0〜R3 の結果(2026-12-15、refactor/build-speed)
+
+計測はサブ PC で、他セッションのビルドと同居した状態(-Jobs 4、CCACHE_DISABLE=1)。**壁時計はぶれる**ので、決定的な値(ステップ数・-j1 換算の秒)も併記する。
+
+### 11.1 再コンパイル順位表(上位。-j1 換算の秒。TU 1226 件)
+
+| ヘッダ | 前: TU 数 | 前: 秒 | 後: TU 数 | 後: 秒 |
+|---|---|---|---|---|
+| core/Types.h | 553 | 3989 | 553 | 3118 |
+| renderer/ShadingExt.h | 267 | 3387 | 237 | 2370 |
+| ecs/Components.h | 234 | 3248 | 90(傘。部品は個別行) | 1373 |
+| ecs/components/Transform.h(最多の部品) | - | - | 225 | 2278 |
+| ecs/components/Terrain.h | - | - | 200 | 2205 |
+| ecs/components/UIButton.h(少ない部品) | - | - | 106 | 1572 |
+| terrain/SculptMesh.h | 152 | 2805 | 66 | 1084 |
+| renderer/DdgiVolume.h | 149 | 2765 | 62 | 998 |
+| renderer/foliage/SceneWind.h | 149 | 2771 | 60 | 1028 |
+| renderer/HiZMath.h / FoliageMath.h | 157 / 153 | 2805 / 2780 | 87 / 83 | 1249 / 1224 |
+| scene/Scene.h | 147 | 2763 | 147 | 1918 |
+| editor/EditorContext.h | 135 | 2224 | 135 | 1510 |
+| graphics/GraphicsDevice.h | 140 | 1710 | 140 | 1270 |
+| core/Application.h | 70 | 1694 | 70 | 1133 |
+
+全 TU の合計コンパイル時間(-j1 換算)は 6123 秒から 5251 秒(測定時の負荷差を含む)。
+
+### 11.2 増分ビルド(ヘッダに 1 行足して -Tests をビルド)
+
+| ケース | 前: 秒 / ステップ | 後: 秒 / ステップ |
+|---|---|---|
+| Components(前は Components.h、後は部品 Terrain.h) | 1590.7 / 382 | 613.7 / 346 |
+| ComponentsHot(Transform.h。最多の部品) | - | 651.1 / 373 |
+| ComponentsLeaf(UIButton.h。少ない部品) | - | 470.0 / 251 |
+| Application.h | 402.6 / 211 | 355.7 / 211 |
+| EditorContext.h | 797.6 / 274 | 453.8 / 274 |
+| Scene.h | 673.4 / 289 | 549.8 / 289 |
+| GraphicsDevice.h | 882.9 / 268 | 363.8 / 268 |
+| ScriptEngine.h | 687.3 / 142 | 423.2 / 142 |
+
+注意: 前後で他セッションの負荷が違うため、秒の差の一部は負荷差。**ステップ数が決定的な指標**で、効果が出たのは Components(382 から 251〜373)だけ。
+Application / EditorContext / Scene / GraphicsDevice / ScriptEngine のステップ数が同じなのは R3 でそれらのヘッダ自体の被依存を減らしていないため(R3 は Scene.h が引いていた設定型を小ヘッダへ分離し、SculptMesh / DdgiVolume / SceneWind を引く TU を 150 前後から 60 前後へ減らした)。
+Application TU 群は ApplicationInternal.h(約 200 include のハブ)経由で傘ヘッダを引くため、部品を触っても再コンパイルされる。ここは R4(docs/REFACTOR_R4_DESIGN.md)の担当。
+
+### 11.3 テスト(R3 完了時、開始時点と比較)
+
+- Release /W4 /WX の -Tests ビルド: 成功、`#deps 0` は 0
+- ctest -All: 開始時 273 件中 271 通過(SplashGameSelftest と LookdevCheckUnit が赤)。R3 後は 272 通過(SplashGameSelftest のみ赤。LookdevCheckUnit は今回通った)。新規の赤なし
+- golden_core(19 シーン): 開始時も R3 後も解像度差で全件 FAIL(サブ PC のネイティブ 878x494 と基準 960x540)。出力 PNG 38 枚の SHA-256 は開始時と R3 後で完全一致(絵は変わっていない)

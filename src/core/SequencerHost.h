@@ -31,6 +31,8 @@
 #include <entt/entt.hpp>
 
 #include "core/SequenceLuaApi.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
 #include "core/SequencerApply.h"
 #include "engine/core/EventBus.h"
 #include "sequencer/SeqEval.h"

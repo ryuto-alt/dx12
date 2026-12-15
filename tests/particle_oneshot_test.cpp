@@ -3,6 +3,7 @@
 //  ・ループはエディタで常時プレビュー、Play では _active に従う（従来どおり）
 //  ・Application.cpp / InspectorPanel.cpp に配線が残っている
 #include "ecs/ParticleOneShot.h"
+#include "ecs/components/ParticleEmitter.h"
 
 #include <cstdio>
 #include <filesystem>

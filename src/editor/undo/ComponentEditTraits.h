@@ -12,6 +12,7 @@
 //   InspectorCommon.h と UiEditorPanel.cpp が include する。Transform の編集コマンドを新設する .cpp も include すること。
 
 #include "editor/UndoSystem.h"
+#include "ecs/components/Transform.h"
 
 namespace dx12e
 {

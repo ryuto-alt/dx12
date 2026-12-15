@@ -9,7 +9,9 @@
 #include "core/SceneBackup.h"
 #include "core/mcp/McpImageEncode.h"
 #include "core/mcp/McpManifestBuild.h"
-#include "ecs/Components.h"
+#include "ecs/components/GridPlane.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "editor/EditorStateMcp.h"
 #include "editor/viewport/GridFrame.h"
 #include "editor/viewport/IconsFrame.h"

@@ -1,9 +1,16 @@
 #include "scene/GiMigration.h"
+#include "renderer/DdgiVolume.h"
 
 #include <algorithm>
 #include <cmath>
 
-#include "ecs/Components.h"
+#include "ecs/components/GridPlane.h"
+#include "ecs/components/InstanceGroupComp.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "ecs/InstanceGroup.h"   // インスタンス群の箱
 #include "renderer/Mesh.h"
 #include "scene/Scene.h"

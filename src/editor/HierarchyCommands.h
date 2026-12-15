@@ -9,7 +9,9 @@
 
 #include <entt/entt.hpp>
 
-#include "ecs/Components.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
 #include "editor/UndoCore.h"
 #include "editor/undo/EntityRef.h"   // guid 参照（W2-A3。Stop で id が変わっても引ける）
 

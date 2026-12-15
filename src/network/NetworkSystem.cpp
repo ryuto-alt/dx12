@@ -6,7 +6,12 @@
 #include "network/NetBuffer.h"
 #include "core/AssetRelPath.h"
 #include "core/Logger.h"
-#include "ecs/Components.h"
+#include "ecs/components/CharacterController.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/NetworkIdentity.h"
+#include "ecs/components/NetworkTransform.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "physics/PhysicsSystem.h"   // 予測リコンシリエーションのリプレイ専用(フェーズ⑦b)
 
 #include <DirectXMath.h>

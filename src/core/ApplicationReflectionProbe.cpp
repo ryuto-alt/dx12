@@ -7,6 +7,9 @@
 // ★毎フレームは描かない: シーンの読み込み後（DDGI が落ち着くのを待つ）/ プローブが動いた後 / 明示操作だけ。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/ReflectionProbe.h"
+#include "ecs/components/Transform.h"
 #include "renderer/ViewDesc.h"
 
 #include "ecs/EditorFlags.h"

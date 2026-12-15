@@ -6,6 +6,8 @@
 //   WaterActive() / waterPass で先に弾くので、未使用シーンの描画コマンドは 1 命令も変わらない（決定論スクショ差分 0）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/WaterBody.h"
 #include "renderer/ShadingSettings.h"
 #include "renderer/ViewDesc.h"
 #include "renderer/water/WaterRenderer.h"

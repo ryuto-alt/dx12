@@ -1,6 +1,9 @@
 // インスペクターの節: NetworkIdentity, NetworkTransform（W2-A8a。InspectorPanel.cpp のラムダだった節の本体を、そのまま member 関数へ移したもの）。
 // 登録は InspectorSectionList.inc。状態（m_*Edit など）が InspectorPanel の member なので、節は InspectorPanel::Sec<名前> として定義する。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "ecs/components/NetworkIdentity.h"
+#include "ecs/components/NetworkTransform.h"
+#include "ecs/components/Transform.h"
 
 namespace dx12e
 {

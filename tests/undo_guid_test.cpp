@@ -8,7 +8,13 @@
 //        Undo / Redo の 1,000 回のランダム列（固定のシード）が壊れない。
 #include "scene/Scene.h"
 #include "scene/SceneSerializer.h"
-#include "ecs/Components.h"
+#include "ecs/components/ComponentCommon.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/LuaScript.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
+#include <entt/entt.hpp>
 #include "renderer/Mesh.h"
 #include "editor/UndoCore.h"
 #include "editor/UndoSystem.h"
@@ -18,7 +24,6 @@
 #include "editor/undo/ScriptPropertyUndo.h"
 #include "editor/undo/UndoSelectionBridge.h"
 
-#include <entt/entt.hpp>
 
 #include <algorithm>
 #include <chrono>

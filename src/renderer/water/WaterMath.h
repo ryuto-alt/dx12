@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-#include "ecs/Components.h"
+#include "ecs/components/WaterBody.h"
 
 namespace dx12e::water
 {

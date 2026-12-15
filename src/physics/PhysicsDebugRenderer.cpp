@@ -1,13 +1,17 @@
 #include "physics/PhysicsDebugRenderer.h"
 #include "graphics/GraphicsDevice.h"
 #include "resource/ShaderCompiler.h"
-#include "ecs/Components.h"
+#include "ecs/components/CharacterController.h"
+#include "ecs/components/Colliders.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/Trigger.h"
+#include <entt/entt.hpp>
 #include "physics/ColliderShape.h"   // 当たり判定の実効サイズの唯一の規約
 #include "core/Logger.h"
 #include "core/Assert.h"
 #include "core/DebugDrawQueue.h"   // D5: Lua debug.* の線
 
-#include <entt/entt.hpp>
 
 using namespace DirectX;
 

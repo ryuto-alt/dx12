@@ -6,6 +6,14 @@
 //   ・保存: JSON 往復 / バイナリスナップショット往復 / 単位でないフォルダ Transform は読み込み時に子へ焼き込む
 //   ・EffectiveParent（Lua / UI がフォルダを透過する窓口）
 #include "editor/HierarchyLogic.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/EntityRefs.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
 #include "editor/HierarchyGrouping.h"
 #include "editor/HierarchyActions.h"
 #include "editor/HierarchyCommands.h"

@@ -9,6 +9,16 @@
 #include <entt/entt.hpp>
 #include <DirectXMath.h>
 #include "core/Types.h"
+#include "ecs/components/Brain.h"
+#include "ecs/components/EntityGuid.h"
+#include "ecs/components/FoliageLayer.h"
+#include "ecs/components/InstanceGroupComp.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/SculptMesh.h"
+#include "ecs/components/Terrain.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/UICanvas.h"
+#include "ecs/components/UIRect.h"
 #include "core/mcp/McpDeferred.h"
 #include "editor/UndoSystem.h"
 #include "editor/ViewportLogic.h"   // vp::g_startupAspect（W1-A14）

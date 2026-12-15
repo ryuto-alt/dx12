@@ -12,7 +12,17 @@
 #include "editor/ThemeGraphite.gen.h"
 #include "editor/viewport/SelectionMarks.h"   // W2-A7
 #include "core/CpuScope.h"
-#include "ecs/Components.h"
+#include "ecs/components/CameraComponent.h"
+#include "ecs/components/EditorMarkers.h"
+#include "ecs/components/GridPlane.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/UICanvas.h"
+#include "ecs/components/UIRect.h"
+#include "ecs/components/UIText.h"
+#include <entt/entt.hpp>
 #include "ecs/EditorFlags.h"   // [H] ロック / 非表示（ビューポートで選択・ギズモの対象外）
 #include "renderer/Camera.h"
 #include "renderer/Mesh.h"

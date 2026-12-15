@@ -23,7 +23,7 @@
 #include <entt/entt.hpp>
 
 #include "core/Types.h"
-#include "ecs/Components.h"
+#include "ecs/components/WaterBody.h"
 #include "renderer/water/WaterMath.h"
 #include "renderer/water/WaterShared.h"
 

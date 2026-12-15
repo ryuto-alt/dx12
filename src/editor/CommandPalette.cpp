@@ -1,4 +1,7 @@
 #include "editor/CommandPalette.h"
+#include "ecs/components/GridPlane.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/Transform.h"
 #include "editor/UiTokens.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"

@@ -10,6 +10,7 @@
 // （git を呼ぶときの作業ディレクトリがプロジェクトなので、相対のパスはそのまま効く）。
 // ===========================================================================
 #include "core/Application.h"
+#include "ecs/components/EntityRefs.h"
 #include "core/ApplicationInternal.h"
 #include "core/AtomicFile.h"
 #include "core/VirtualGuard.h"

@@ -15,6 +15,16 @@
 // 物理（Jolt）を使わないので **Editor モードで動く**（Play しないと分からない、では手遅れ）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "ecs/components/CharacterController.h"
+#include "ecs/components/Colliders.h"
+#include "ecs/components/GridPlane.h"
+#include "ecs/components/InstanceGroupComp.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include "ecs/components/RigidBody.h"
+#include "ecs/components/Terrain.h"
+#include "ecs/components/Transform.h"
+#include "ecs/components/UIRect.h"
 
 #include <algorithm>
 #include <atomic>

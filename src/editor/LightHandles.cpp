@@ -6,7 +6,9 @@
 #include "editor/LightMath.h"
 #include "editor/ScenePick.h"     // ScreenRay
 #include "editor/UndoSystem.h"
-#include "ecs/Components.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/Transform.h"
+#include <entt/entt.hpp>
 #include "renderer/Camera.h"
 
 #pragma warning(push)

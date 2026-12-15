@@ -15,7 +15,7 @@
 
 #include <entt/entt.hpp>
 
-#include "ecs/Components.h"
+#include "ecs/components/LuaScript.h"
 #include "editor/UndoCore.h"
 
 namespace dx12e

@@ -19,7 +19,11 @@
 #include "editor/undo/GuidIndex.h"
 #include "editor/undo/UndoSelectionBridge.h"   // 削除の Undo が選択を戻す橋（W2-A3 / BUG-32）
 #include "gui/FloatingGuard.h"   // フローティング窓の収容領域
-#include "ecs/Components.h"
+#include "ecs/components/Brain.h"
+#include "ecs/components/GridPlane.h"
+#include "ecs/components/MeshRenderer.h"
+#include "ecs/components/NameTag.h"
+#include <entt/entt.hpp>
 #include "editor/panels/ToolbarPanel.h"
 #include "editor/panels/HierarchyPanel.h"
 #include "editor/panels/InspectorPanel.h"
