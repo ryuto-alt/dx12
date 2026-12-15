@@ -7,6 +7,7 @@
 // 重いもの（digest・window・shot・resolve など）はファイルを直接読む MCP サーバ側（tools/mcp-server）が持つ。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/AppAccess.h"
 #include "core/mcp/McpImageEncode.h"
 #include "core/mcp/McpManifestBuild.h"
@@ -26,7 +27,7 @@ json SessionJson(const playlog::SessionSummary& s)
 }
 } // namespace
 
-void Application::RegisterMcpPlaylogMethods()
+void McpRegistrar::RegisterPlaylog(Application& app, McpContext& ctx)
 {
     using mcpdata::P;
     namespace McpErr = appdetail::McpErr;
@@ -37,10 +38,10 @@ void Application::RegisterMcpPlaylogMethods()
     cur.keywords = "playlog current プレイ記録 記録中 セッション";
     cur.category = "play"; cur.group = "playlog"; cur.target = "current";
     cur.effect = McpEffect::Read; cur.timeoutMs = 5000; cur.idempotent = true;
-    McpDefine("playlog_current", McpMeta(cur), DX12E_MCP_HANDLER
+    app.McpDefine("playlog_current", McpMeta(cur), MCP_REG_HANDLER
         {
             auto& rec = playlog::Recorder();
-            const auto base = AppAccess::PlaylogBaseDir(*this);
+            const auto base = AppAccess::PlaylogBaseDir(app);
             json r = {{"recording", rec.IsRecording()},
                       {"baseDir", mcpimg::PathToUtf8(base)}};
             if (rec.IsRecording())
@@ -63,7 +64,7 @@ void Application::RegisterMcpPlaylogMethods()
     bm.effect = McpEffect::Runtime; bm.mode = "playing"; bm.timeoutMs = 5000;
     bm.params = {P("note", "string", false, nullptr, nullptr, nullptr, "\"\"", "しおりのメモ（短く）。空でもよい"),
                  P("by", "enum", false, "human|ai", nullptr, nullptr, "\"ai\"", "誰が打ったか。MCP からは既定 ai")};
-    McpDefine("playlog_bookmark", McpMeta(bm), DX12E_MCP_HANDLER
+    app.McpDefine("playlog_bookmark", McpMeta(bm), MCP_REG_HANDLER
         {
             auto& rec = playlog::Recorder();
             if (!rec.IsRecording())
@@ -82,9 +83,9 @@ void Application::RegisterMcpPlaylogMethods()
     ls.effect = McpEffect::Read; ls.timeoutMs = 10000; ls.idempotent = true;
     ls.params = {P("status", "enum", false, "new|reviewing|resolved|discarded", nullptr, nullptr, nullptr, "この status だけ"),
                  P("limit", "int", false, nullptr, "1", "500", "50", "返す件数の上限")};
-    McpDefine("playlog_list", McpMeta(ls), DX12E_MCP_HANDLER
+    app.McpDefine("playlog_list", McpMeta(ls), MCP_REG_HANDLER
         {
-            const auto base = AppAccess::PlaylogBaseDir(*this);
+            const auto base = AppAccess::PlaylogBaseDir(app);
             const std::string only = params.value("status", std::string());
             const int limit = (std::max)(1, (std::min)(500, params.value("limit", 50)));
             json arr = json::array();
@@ -109,9 +110,9 @@ void Application::RegisterMcpPlaylogMethods()
                  P("status", "enum", false, "new|reviewing|resolved|discarded", nullptr, nullptr, nullptr, "省くと変えない。resolved / discarded は生データを消す"),
                  P("note", "string", false, nullptr, nullptr, nullptr, nullptr, "メモ"),
                  P("pinned", "bool", false, nullptr, nullptr, nullptr, nullptr, "ピン留め（保持の上限で消えなくなる）")};
-    McpDefine("playlog_set_status", McpMeta(ss), DX12E_MCP_HANDLER
+    app.McpDefine("playlog_set_status", McpMeta(ss), MCP_REG_HANDLER
         {
-            const auto base = AppAccess::PlaylogBaseDir(*this);
+            const auto base = AppAccess::PlaylogBaseDir(app);
             if (base.empty()) throw McpError(McpErr::InvalidParam, "プレイ記録の置き場が分かりません", "プロジェクトを開いてください");
             const std::string id = params.value("sessionId", std::string());
             const std::string status = params.value("status", std::string());

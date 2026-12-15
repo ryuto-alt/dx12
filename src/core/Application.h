@@ -224,6 +224,7 @@ struct PreparedScene
 class Application
 {
     friend struct PtHost;  // パストレーサーのスナップショットが描画リスト / SRV / カメラを読む
+    friend struct McpRegistrar;   // MCP method グループの登録関数（core/mcp/McpRegistrar.h。R4 段 7）
     friend struct AppAccess;   // レーンごとの関数は core/AppAccess.h のレーンのブロックに static で宣言する
 public:
     Application();
@@ -551,16 +552,12 @@ private:
     void McpUndoAutoClose(const char* reason);
     // ハンドラが「書き換える前に触るコンポーネントを申告する」口。McpUndo().Track<T>(e)。
     McpUndoTracker& McpUndo();   // 定義は Application.cpp（McpJobState.h の完全型が要る）
-    void RegisterMcpAudioMethods();       // 音の観測（audio_state: バス・メーター・ボイス・リバーブ）
-    void RegisterMcpAiMethods();          // ゲーム AI の観測（brain_state: 黒板 / 知覚 / 得点の内訳 / 移動）
     void RegisterMcpPathTracerMethods();  // DXR パストレーサー（render_reference / _status / _cancel）
-    void RegisterMcpSequenceMethods();    // シーケンサー（sequence_list / load / save / get / eval / scrub / play / stop / apply_op）
     void RegisterMcpMatGraphMethods();    // マテリアルグラフ G2b（material_graph_get / edit / validate / compile / graphize / set_param）
     void RegisterMcpLaneAMethods();       // mcp/ApplicationMcpLaneA.cpp（L1 / A）
     void RegisterMcpLaneBMethods();       // mcp/ApplicationMcpLaneB.cpp（L2 / BD）
     void RegisterMcpLaneCMethods();       // mcp/ApplicationMcpLaneC.cpp（L3 / C）
     void RegisterMcpLaneDMethods();       // mcp/ApplicationMcpLaneD.cpp（予備）
-    void RegisterMcpPlaylogMethods();     // [dbg-recorder] mcp/ApplicationMcpPlaylog.cpp（playlog_current / bookmark / list / set_status）
     void RegisterMcpHardwareMethods();    // 物理ハードウェア（hw_list_ports / hw_status / hw_connect / hw_read / hw_write / hw_simulate / hw_calibrate / hw_flash ほか。mcp/ApplicationMcpHardware.cpp）
     void RegisterMcpEditorUiMethods();    // M7: エディタ操作の全面公開（editor_command_list / run / editor_state / editor_notify / editor_select。mcp/ApplicationMcpEditorUi.cpp）
     void ServiceMcpEditorUi();            // M7: editor_command_run の遅延応答（毎フレーム。ServiceMcpVirtualInput と同じ位置から呼ぶ）
@@ -1831,7 +1828,6 @@ private:
     nlohmann::json FoliageStatsJson() const;           // MCP foliage_stats / perf_stats の foliage ブロック
     void RegisterMcpFoliageMethods();                  // mcp/ApplicationMcpFoliage.cpp
     void RegisterMcpInstanceGroupMethods();            // mcp/ApplicationMcpInstanceGroup.cpp（instance_group）
-    void RegisterMcpSceneBackupMethods();              // mcp/ApplicationMcpSceneBackup.cpp（scene_backups: 世代の一覧・復元・設定）
 
     // ---- GPU 駆動のインスタンス群（設計 docs/SCENE_FORMAT_DESIGN.md §4.2 = 4-3）。実装は ApplicationInstanceGpu.cpp ----
     // ★しきい値（settings.json "instance_gpu_threshold"。0 = 無効）以上の不透明な群だけが GPU 経路に乗る。BuildDrawList は乗った群を DrawItem へ展開せず

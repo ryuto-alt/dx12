@@ -71,7 +71,8 @@ add_library(Core STATIC
     mcp/ApplicationMcpFoliage.cpp    # 植生 F1（foliage_scatter / foliage_paint / foliage_stats / set_wind ほか）
     mcp/ApplicationMcpImGui.cpp      # 仮想入力モード（AI が OS の入力を奪わずエディタ UI を操作: dx12_imgui_*）
     mcp/ApplicationMcpEditorUi.cpp   # M7: エディタ操作の全面公開（editor_command_list / run / editor_state / editor_notify / editor_select）
-    mcp/McpUndoTrack.cpp             # MCP の編集の値スナップショット（McpUndo().Track<T>）
+    mcp/McpContext.cpp               # R4 段 7: McpContext の本体（McpRegistrar 経由で Application の private を読む）
+    mcp/McpUndoTrack.cpp            # MCP の編集の値スナップショット（McpUndo().Track<T>）
     mcp/ApplicationMcpAudio.cpp      # 音の観測（audio_state）
     mcp/ApplicationMcpSequence.cpp   # シーケンサー(sequence_list / load / save / get / eval / scrub / play / stop / apply_op)
     mcp/ApplicationMcpMatGraph.cpp   # マテリアルグラフ G2b(material_graph_get / edit / validate / compile / status / graphize / set_param / apply / nodes)

@@ -10,6 +10,7 @@
 //   ・dryRun:true(dx12_call / dx12_sequence)は apply_op / save / scrub / play のプレビューを返す(何も変えない)。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "ecs/components/NameTag.h"
 #include "ecs/components/Transform.h"
 #include "core/SequencerHost.h"
@@ -24,8 +25,8 @@ namespace dx12e
 using namespace appdetail;
 using mcpdata::P;
 
-// DX12E_MCP_HANDLER と同じ引数で、ローカルのヘルパ(host / needDoc)も捕まえるハンドラ。
-#define SEQ_HANDLER                                                              [this, host, needDoc]([[maybe_unused]] const nlohmann::json& params,                               [[maybe_unused]] nlohmann::json&       resp,                                 [[maybe_unused]] const std::string&    method,                               [[maybe_unused]] McpDeferred&          deferred,                             [[maybe_unused]] bool&                 isDeferred,                           [[maybe_unused]] bool                  busyPlaying) -> void
+// MCP_REG_HANDLER と同じ引数で、ローカルのヘルパ(host / needDoc)も捕まえるハンドラ。
+#define SEQ_HANDLER                                                              [&app, ctx, host, needDoc]([[maybe_unused]] const nlohmann::json& params,                               [[maybe_unused]] nlohmann::json&       resp,                                 [[maybe_unused]] const std::string&    method,                               [[maybe_unused]] McpDeferred&          deferred,                             [[maybe_unused]] bool&                 isDeferred,                           [[maybe_unused]] bool                  busyPlaying) -> void
 
 namespace
 {
@@ -227,19 +228,19 @@ json ApplyStatsJson(const seqhost::ApplyOutput& o)
 }
 } // namespace
 
-void Application::RegisterMcpSequenceMethods()
+void McpRegistrar::RegisterSequence(Application& app, McpContext& ctx)
 {
     using json = nlohmann::json;
 
-    const auto host = [this]() -> seqhost::SequencerHost& {
-        if (!m_sequencer)
+    const auto host = [&app]() -> seqhost::SequencerHost& {
+        if (!app.m_sequencer)
             throw McpError(McpErr::Internal, "sequencer is not created", "エンジンの起動が終わっていない。dx12_ping が通るまで待ってから呼ぶこと");
-        m_sequencer->SetScene(m_scene.get());
-        return *m_sequencer;
+        app.m_sequencer->SetScene(app.m_scene.get());
+        return *app.m_sequencer;
     };
 
     // 文書を引く(未読なら読む)。無ければ NotFound + 近い名前
-    const auto needDoc = [this, host](const json& params, bool load) -> DocPtr {
+    const auto needDoc = [&app, ctx, host](const json& params, bool load) -> DocPtr {
         seqhost::SequencerHost& h = host();
         const std::string name = params.value("name", std::string());
         if (name.empty())
@@ -272,7 +273,7 @@ void Application::RegisterMcpSequenceMethods()
         m.timeoutMs = 8000;
         m.idempotent = true;
         m.next      = {{"sequence_load", "一覧の名前を読み込む"}, {"sequence_get", "中身を見る"}};
-        McpDefine("sequence_list", McpMeta(m), SEQ_HANDLER
+        app.McpDefine("sequence_list", McpMeta(m), SEQ_HANDLER
             {
                 seqhost::SequencerHost& h = host();
                 json arr = json::array();
@@ -316,7 +317,7 @@ void Application::RegisterMcpSequenceMethods()
                        P("reload", "bool", false, nullptr, nullptr, nullptr, "false", "true: 開いている文書を読み直す(未保存の編集は失う)")};
         m.next      = {{"sequence_apply_op", "トラック・キーを足す"}, {"sequence_scrub", "エディタで時刻を評価して確かめる"}};
         m.examples  = {{"{\"name\":\"Intro\",\"create\":true,\"fps\":30}", "空のシーケンス Intro を作る"}};
-        McpDefine("sequence_load", McpMeta(m), SEQ_HANDLER
+        app.McpDefine("sequence_load", McpMeta(m), SEQ_HANDLER
             {
                 seqhost::SequencerHost& h = host();
                 const std::string name = params.value("name", std::string());
@@ -345,7 +346,7 @@ void Application::RegisterMcpSequenceMethods()
                 seqhost::BoundSequence b;
                 if (h.DescribeBindings(d, b))
                 {
-                    r["bindingStatus"] = BindingStatusJson(d->seq, b, &m_scene->GetRegistry());
+                    r["bindingStatus"] = BindingStatusJson(d->seq, b, &app.m_scene->GetRegistry());
                     r["issues"] = IssuesJson(b);
                     r["unresolved"] = std::count_if(b.mask.begin(), b.mask.end(), [](std::uint8_t v) { return v == 0; });
                 }
@@ -365,7 +366,7 @@ void Application::RegisterMcpSequenceMethods()
         m.dryRun    = "preview";
         m.params    = {P("name", "string", true, nullptr, nullptr, nullptr, nullptr, "開いているシーケンス名"),
                        P("path", "string", false, nullptr, nullptr, nullptr, nullptr, "別名保存の名前(assets/sequences/<path>.dxseq)または assets 相対パス")};
-        McpDefine("sequence_save", McpMeta(m), SEQ_HANDLER
+        app.McpDefine("sequence_save", McpMeta(m), SEQ_HANDLER
             {
                 seqhost::SequencerHost& h = host();
                 DocPtr d = needDoc(params, /*load=*/false);
@@ -375,7 +376,7 @@ void Application::RegisterMcpSequenceMethods()
                 resp["ok"] = true;
                 resp["result"] = {{"saved", true}, {"name", d->name}, {"rel", d->rel}, {"bytes", d->savedText.size()}};
             });
-        mcpsafety::PreviewTable()["sequence_save"] = [this, host](const std::string& argsJson) -> std::string
+        mcpsafety::PreviewTable()["sequence_save"] = [&app, ctx, host](const std::string& argsJson) -> std::string
         {
             const json p = json::parse(argsJson, nullptr, false);
             seqhost::SequencerHost& h = host();
@@ -400,7 +401,7 @@ void Application::RegisterMcpSequenceMethods()
         m.params    = {P("name", "string", true, nullptr, nullptr, nullptr, nullptr, "シーケンス名(未読なら読む)"),
                        P("detail", "enum", false, "summary|full", nullptr, nullptr, "\"summary\"", "summary(既定)= 要約 / full = 全文")};
         m.next      = {{"sequence_eval", "ある時刻の値を(書かずに)読む"}};
-        McpDefine("sequence_get", McpMeta(m), SEQ_HANDLER
+        app.McpDefine("sequence_get", McpMeta(m), SEQ_HANDLER
             {
                 seqhost::SequencerHost& h = host();
                 DocPtr d = needDoc(params, /*load=*/true);
@@ -424,7 +425,7 @@ void Application::RegisterMcpSequenceMethods()
                 seqhost::BoundSequence b;
                 if (h.DescribeBindings(d, b))
                 {
-                    r["bindingStatus"] = BindingStatusJson(d->seq, b, &m_scene->GetRegistry());
+                    r["bindingStatus"] = BindingStatusJson(d->seq, b, &app.m_scene->GetRegistry());
                     r["issues"] = IssuesJson(b);
                 }
                 if (params.value("detail", std::string("summary")) == "full")
@@ -453,7 +454,7 @@ void Application::RegisterMcpSequenceMethods()
                        P("frame", "int", false, nullptr, nullptr, nullptr, nullptr, "時刻(フレーム番号。シーケンスの fps)")};
         m.next      = {{"sequence_scrub", "エディタ上で適用して screenshot_game_view で見る"}};
         m.examples  = {{"{\"name\":\"Intro\",\"t\":2.5}", "2.5 秒の状態を数値で読む"}};
-        McpDefine("sequence_eval", McpMeta(m), SEQ_HANDLER
+        app.McpDefine("sequence_eval", McpMeta(m), SEQ_HANDLER
             {
                 seqhost::SequencerHost& h = host();
                 DocPtr d = needDoc(params, /*load=*/true);
@@ -466,7 +467,7 @@ void Application::RegisterMcpSequenceMethods()
                 if (rep.sceneAvailable)
                 {
                     r["unresolved"] = std::count_if(rep.bound.mask.begin(), rep.bound.mask.end(), [](std::uint8_t v) { return v == 0; });
-                    r["bindingStatus"] = BindingStatusJson(d->seq, rep.bound, &m_scene->GetRegistry());
+                    r["bindingStatus"] = BindingStatusJson(d->seq, rep.bound, &app.m_scene->GetRegistry());
                 }
                 resp["ok"] = true;
                 resp["result"] = std::move(r);
@@ -490,10 +491,10 @@ void Application::RegisterMcpSequenceMethods()
                        P("end", "bool", false, nullptr, nullptr, nullptr, "false", "true: スクラブを終えて元の値へ戻す")};
         m.next      = {{"screenshot_game_view", "カットのカメラ視点で撮る"}, {"sequence_scrub", "end:true で元へ戻す"}};
         m.examples  = {{"{\"name\":\"Intro\",\"t\":2.5}", "2.5 秒に適用"}, {"{\"end\":true}", "元の値へ戻す"}};
-        McpDefine("sequence_scrub", McpMeta(m), SEQ_HANDLER
+        app.McpDefine("sequence_scrub", McpMeta(m), SEQ_HANDLER
             {
                 seqhost::SequencerHost& h = host();
-                if (m_engineMode == EngineMode::Playing)
+                if (ctx.engineMode() == Application::EngineMode::Playing)
                     ThrowSeq(McpErr::ModeConflict, "E_WRONG_MODE", "sequence_scrub works in Editor mode only", "dx12_stop で Editor に戻してから。Play 中に流すなら sequence_play",
                              "Play 中はシーンの値を戻せない(Stop でシーンごと復元される)ので、スクラブは Editor 限定");
                 if (params.value("end", false))
@@ -516,13 +517,13 @@ void Application::RegisterMcpSequenceMethods()
                 r["applied"] = ApplyStatsJson(h.LastOutput());
                 r["editor"] = {{"active", es.active}, {"preAnimated", es.preAnimated}, {"userDrift", es.userDrift}};
                 if (h.CutCameraEntity() != entt::null)
-                    r["cutCamera"] = EntityRefJson(m_scene->GetRegistry(), h.CutCameraEntity());
-                r["bindingStatus"] = BindingStatusJson(d->seq, rep.bound, &m_scene->GetRegistry());
+                    r["cutCamera"] = EntityRefJson(app.m_scene->GetRegistry(), h.CutCameraEntity());
+                r["bindingStatus"] = BindingStatusJson(d->seq, rep.bound, &app.m_scene->GetRegistry());
                 r["note"] = "エディタ上で適用済み。元へ戻すのは sequence_scrub {end:true} / Play / シーンの保存(自動)。見た目は screenshot_game_view";
                 resp["ok"] = true;
                 resp["result"] = std::move(r);
             });
-        mcpsafety::PreviewTable()["sequence_scrub"] = [this, host](const std::string& argsJson) -> std::string
+        mcpsafety::PreviewTable()["sequence_scrub"] = [&app, ctx, host](const std::string& argsJson) -> std::string
         {
             const json p = json::parse(argsJson, nullptr, false);
             seqhost::SequencerHost& h = host();
@@ -557,14 +558,14 @@ void Application::RegisterMcpSequenceMethods()
                        P("delay", "number", false, nullptr, nullptr, nullptr, "0", "開始までの待ち(秒)")};
         m.next      = {{"sequence_stop", "止める"}, {"step_frames", "決定論で 1 フレームずつ進めて撮る"}};
         m.examples  = {{"{\"name\":\"Intro\"}", "頭から再生"}, {"{\"name\":\"Intro\",\"loop\":\"loop\",\"rate\":0.5}", "半速でループ"}};
-        McpDefine("sequence_play", McpMeta(m), SEQ_HANDLER
+        app.McpDefine("sequence_play", McpMeta(m), SEQ_HANDLER
             {
                 seqhost::SequencerHost& h = host();
                 DocPtr d = needDoc(params, /*load=*/true);
                 const std::string loop = params.value("loop", std::string());
                 const double rate = params.value("rate", 1.0);
                 std::string err;
-                if (m_engineMode == EngineMode::Playing)
+                if (ctx.engineMode() == Application::EngineMode::Playing)
                 {
                     SequencePlayOptions o;
                     o.loop = loop.empty() ? -1 : (loop == "loop" ? 1 : loop == "pingpong" ? 2 : 0);
@@ -589,7 +590,7 @@ void Application::RegisterMcpSequenceMethods()
                 resp["result"] = {{"mode", "Editor"}, {"preview", true}, {"name", d->name},
                                   {"note", "エディタのプレビュー再生(イベントは発火しない・値は非破壊)。止めるのは sequence_stop。Play 中の再生は dx12_play してから sequence_play"}};
             });
-        mcpsafety::PreviewTable()["sequence_play"] = [this, host](const std::string& argsJson) -> std::string
+        mcpsafety::PreviewTable()["sequence_play"] = [&app, ctx, host](const std::string& argsJson) -> std::string
         {
             const json p = json::parse(argsJson, nullptr, false);
             seqhost::SequencerHost& h = host();
@@ -600,7 +601,7 @@ void Application::RegisterMcpSequenceMethods()
             if (!d) return json{{"error", "sequence '" + name + "': " + err}}.dump();
             seq::Tick a = 0, b = 0;
             seq::GetRange(d->seq, a, b);
-            return json{{"wouldPlay", d->name}, {"mode", m_engineMode == EngineMode::Playing ? "Playing" : "Editor(プレビュー)"},
+            return json{{"wouldPlay", d->name}, {"mode", ctx.engineMode() == Application::EngineMode::Playing ? "Playing" : "Editor(プレビュー)"},
                         {"durationSec", Round(seq::TicksToSeconds(b - a, d->seq.ticksPerSecond))}}.dump();
         };
     }
@@ -615,11 +616,11 @@ void Application::RegisterMcpSequenceMethods()
         m.timeoutMs = 8000;
         m.params    = {P("name", "string", false, nullptr, nullptr, nullptr, nullptr, "シーケンス名(省略 = 全部)"),
                        P("restore", "bool", false, nullptr, nullptr, nullptr, "true", "Editor のとき: 元の値へ戻す(false でプレビュー位置に留める)")};
-        McpDefine("sequence_stop", McpMeta(m), SEQ_HANDLER
+        app.McpDefine("sequence_stop", McpMeta(m), SEQ_HANDLER
             {
                 seqhost::SequencerHost& h = host();
                 const std::string name = params.value("name", std::string("*"));
-                if (m_engineMode == EngineMode::Playing)
+                if (ctx.engineMode() == Application::EngineMode::Playing)
                 {
                     const bool any = h.StopRuntime(name);
                     resp["ok"] = true;
@@ -653,7 +654,7 @@ void Application::RegisterMcpSequenceMethods()
             {"{\"name\":\"Intro\",\"ops\":[{\"op\":\"addBinding\",\"binding\":{\"id\":\"b_cam\",\"entity\":\"Camera\","
              "\"tracks\":[{\"id\":\"t_tr\",\"type\":\"transform\",\"channels\":{\"position.x\":{\"keys\":[[0,0,\"a\"],[30000,10,\"a\"]]}}}]}}]}", "Camera を対象にバインディングと位置トラックを足す(時刻はティック。6000/秒)"},
             {"{\"name\":\"Intro\",\"ops\":[{\"op\":\"addKey\",\"trackId\":\"t_tr\",\"channel\":\"position.x\",\"key\":{\"sec\":8,\"v\":4,\"ip\":\"e:outQuad\"}}]}", "キーを秒指定で足す"}};
-        McpDefine("sequence_apply_op", McpMeta(m), SEQ_HANDLER
+        app.McpDefine("sequence_apply_op", McpMeta(m), SEQ_HANDLER
             {
                 seqhost::SequencerHost& h = host();
                 DocPtr d = needDoc(params, /*load=*/true);
@@ -683,7 +684,7 @@ void Application::RegisterMcpSequenceMethods()
                 resp["ok"] = true;
                 resp["result"] = std::move(r);
             });
-        mcpsafety::PreviewTable()["sequence_apply_op"] = [this, host](const std::string& argsJson) -> std::string
+        mcpsafety::PreviewTable()["sequence_apply_op"] = [&app, ctx, host](const std::string& argsJson) -> std::string
         {
             const json p = json::parse(argsJson, nullptr, false);
             seqhost::SequencerHost& h = host();
@@ -717,11 +718,11 @@ void Application::RegisterMcpSequenceMethods()
                        P("startDelay", "number", false, nullptr, nullptr, nullptr, "0", "add: Play 開始からの待ち(秒)"),
                        P("clock", "enum", false, "real|game", nullptr, nullptr, "\"real\"", "add: 時計(既定 real = 実時間)"),
                        P("players", "array", false, nullptr, nullptr, nullptr, nullptr, "set: [{sequence, loop?, rate?, startDelay?, clock?}, …] で全置換")};
-        McpDefine("sequence_autoplay", McpMeta(m), SEQ_HANDLER
+        app.McpDefine("sequence_autoplay", McpMeta(m), SEQ_HANDLER
             {
                 host();
-                if (!m_scene) throw McpError(McpErr::Internal, "no scene", "プロジェクトを開いてから呼ぶ");
-                auto& list = m_scene->GetSequenceAutoPlay();
+                if (!app.m_scene) throw McpError(McpErr::Internal, "no scene", "プロジェクトを開いてから呼ぶ");
+                auto& list = app.m_scene->GetSequenceAutoPlay();
                 const std::string op = params.value("op", std::string("list"));
                 const auto fromJson = [](const json& o) {
                     SequenceAutoPlay sp;
@@ -756,7 +757,7 @@ void Application::RegisterMcpSequenceMethods()
                     changed = list.size() != before;
                 }
                 else if (op == "clear") { changed = !list.empty(); list.clear(); }
-                if (changed && m_editorCtx) m_editorCtx->undoSystem.MarkEdited();
+                if (changed && app.m_editorCtx) app.m_editorCtx->undoSystem.MarkEdited();
                 json arr = json::array();
                 for (const SequenceAutoPlay& sp : list)
                     arr.push_back({{"sequence", sp.sequence}, {"loop", sp.loop}, {"rate", sp.rate}, {"startDelay", sp.startDelay}, {"clock", sp.clockGame ? "game" : "real"}});

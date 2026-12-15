@@ -16,6 +16,7 @@
 // 即時応答（遅延なし）。Editor / Play どちらでも呼べる。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 
 namespace dx12e
 {
@@ -43,16 +44,16 @@ nlohmann::json ReverbParamsJson(const audio::ReverbParams& p)
 }
 } // namespace
 
-void Application::RegisterMcpAudioMethods()
+void McpRegistrar::RegisterAudio(Application& app, McpContext& ctx)
 {
     using json = nlohmann::json;
 
-    McpDefine("audio_state", "", DX12E_MCP_HANDLER
+    app.McpDefine("audio_state", "", MCP_REG_HANDLER
         {
-            if (!m_audioSystem)
+            if (!app.m_audioSystem)
                 throw McpError(McpErr::Internal, "audio system is not created",
                                "エンジンの起動が終わっていない。dx12_ping が通るまで待ってから呼ぶこと");
-            AudioSystem& a = *m_audioSystem;
+            AudioSystem& a = *app.m_audioSystem;
 
             json r;
             r["masterLocked"] = a.IsMasterLocked();   // --background / --headless ではマスターを 0 に固定（--audio で解除）

@@ -22,6 +22,7 @@
 #include "renderer/pt/PtImageIO.h"      // Q2: PFM / EXR の書き出し（パストレーサーの出力と同じ規約・同じ実装を共有）
 
 #include "core/mcp/McpReadOnly.h"
+#include "core/mcp/McpRegistrar.h"   // R4 段 7: MCP method グループの登録（McpRegisterList.inc を展開）
 
 #include <algorithm>
 #include <unordered_set>
@@ -92,38 +93,16 @@ void Application::EnsureMcpMethodTable()
 {
     if (!Sub<McpJobState>().methods.empty()) return;
     Sub<McpJobState>().methods.reserve(192);
-    RegisterMcpEntityMethods();
-    RegisterMcpEditorMethods();
-    RegisterMcpRenderMethods();
-    RegisterMcpToolingMethods();
-    RegisterMcpAssetMethods();
-    RegisterMcpTerrainMethods();
-    RegisterMcpLightingMethods();
-    RegisterMcpNavMethods();
-    RegisterMcpGitMethods();
-    RegisterMcpGitOpsMethods();     // Git / GitHub の追加（M-1: ステージ・履歴・差分・退避・保存点・LFS・gh_*）
-    RegisterMcpValidateMethods();
-    RegisterMcpPerceiveMethods();
-    RegisterMcpUndoMethods();
-    RegisterMcpAudioMethods();
-    RegisterMcpAiMethods();
-    RegisterMcpPathTracerMethods();
-    RegisterMcpReflectionProbeMethods();   // 反射プローブ: reflection_capture / reflection_probe_stats
-    RegisterMcpWaterMethods();      // 水面 W1: water_apply_preset
-    RegisterMcpFoliageMethods();    // 植生 F1: foliage_scatter / paint / clear / save / stats / get_wind / set_wind
-    RegisterMcpInstanceGroupMethods();   // インスタンス群: instance_group（convert / explode / info / add / remove / set）
-    RegisterMcpSceneBackupMethods();     // シーンの世代つきバックアップ: scene_backups（list / restore / settings）
-    RegisterMcpImGuiMethods();      // 仮想入力モード（AI が OS の入力を奪わずエディタ UI を操作）
-    RegisterMcpSequenceMethods();   // シーケンサー(.dxseq): sequence_list / load / save / get / eval / scrub / play / stop / apply_op / autoplay
-    RegisterMcpMatGraphMethods();   // マテリアルグラフ(G2b): material_graph_get / edit / validate / compile / status / graphize / set_param / apply / nodes
-    RegisterMcpHardwareMethods();   // 物理ハードウェア: hw_list_ports / hw_status / hw_connect / hw_read / hw_write / hw_simulate / hw_calibrate / hw_flash ほか
-    RegisterMcpEditorUiMethods();   // M7: editor_command_list / run / run_guarded / editor_state / editor_notify / editor_select
-    RegisterMcpLaneAMethods();      // W05-01b: レーンごとの登録口（mcp/ApplicationMcpLane{A,B,C,D}.cpp。中身は各レーン）
-    RegisterMcpLaneBMethods();
-    RegisterMcpLaneCMethods();
-    RegisterMcpLaneDMethods();
-    RegisterMcpPlaylogMethods();    // [dbg-recorder] playlog_current / bookmark / list / set_status
-    RegisterMcpManifestMethods();   // describe_mcp_manifest（meta を直接渡す最初の method）
+    // 登録順は core/mcp/McpRegisterList.inc の並び（R4 段 7）。移行済みは McpRegistrar、未移行は Application のメンバ。
+    {
+        McpContext ctx(*this);
+        (void)ctx;
+#define MCP_REGISTER(Name) McpRegistrar::Register##Name(*this, ctx);
+#define MCP_REGISTER_MEMBER(Name) Register##Mcp##Name##Methods();
+#include "core/mcp/McpRegisterList.inc"
+#undef MCP_REGISTER
+#undef MCP_REGISTER_MEMBER
+    }
     ApplyMcpManifest();            // 全 method へ meta を流し込み、manifestHash を 1 度だけ計算する
 
     // M5: 遅延応答（フレーム境界で返る method）の完了を冪等ストアへ伝える観測点。

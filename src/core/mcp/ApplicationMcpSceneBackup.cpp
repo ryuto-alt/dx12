@@ -7,6 +7,7 @@
 //     settings … 方針（有効 / 世代数 / 容量の上限 MB / 最短間隔 秒）の読み書き（プロジェクトの settings.json に保存）
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/SceneBackup.h"
 #include "core/mcp/McpManifestBuild.h"
 
@@ -44,7 +45,7 @@ json PolicyJson()
 }
 } // namespace
 
-void Application::RegisterMcpSceneBackupMethods()
+void McpRegistrar::RegisterSceneBackup(Application& app, McpContext& ctx)
 {
     McpMeta m;
     m.summary  = "シーンの世代つきバックアップ（<プロジェクト>/.dx12/backups/）の一覧・復元・設定。シーンを保存するたびに直前の版が世代として残る"
@@ -69,15 +70,15 @@ void Application::RegisterMcpSceneBackupMethods()
     m.examples = {{"{\"op\":\"list\"}", "いま開いているシーンの世代を見る"},
                   {"{\"op\":\"restore\",\"id\":\"main_20261002_101530\"}", "その版へ戻す"},
                   {"{\"op\":\"settings\",\"generations\":20}", "世代数を 20 にする"}};
-    McpDefine("scene_backups", McpMeta(m), DX12E_MCP_HANDLER
+    app.McpDefine("scene_backups", McpMeta(m), MCP_REG_HANDLER
         {
             const std::string op = params.value("op", std::string());
             const fs::path projectRoot = fs::path(PathResolver::BaseDir());
 
             auto resolveScene = [&]() -> fs::path {
                 std::string p = params.value("path", std::string());
-                if (p.empty()) p = m_editorCtx ? m_editorCtx->currentScenePath : std::string();
-                if (p.empty() && m_editorCtx) p = m_editorCtx->sceneBackupTarget;
+                if (p.empty()) p = app.m_editorCtx ? app.m_editorCtx->currentScenePath : std::string();
+                if (p.empty() && app.m_editorCtx) p = app.m_editorCtx->sceneBackupTarget;
                 if (p.empty())
                     throw McpError(McpErr::InvalidParam, "対象のシーンが分かりません", "path を渡してください（例: \"scenes/main.json\"）");
                 fs::path fp(p);
@@ -88,11 +89,11 @@ void Application::RegisterMcpSceneBackupMethods()
             if (op == "settings")
             {
                 bool changed = false;
-                if (params.contains("enabled") && params["enabled"].is_boolean()) { PersistSet("backup_enabled", params["enabled"].get<bool>() ? 1.0 : 0.0); changed = true; }
-                if (params.contains("generations")) { PersistSet("backup_generations", static_cast<double>(McpIntParam(params, "generations", 10, 1, 200))); changed = true; }
-                if (params.contains("maxMb")) { PersistSet("backup_max_mb", static_cast<double>(McpIntParam(params, "maxMb", 1024, 16, 1048576))); changed = true; }
-                if (params.contains("intervalSec")) { PersistSet("backup_interval_sec", static_cast<double>(McpIntParam(params, "intervalSec", 60, 0, 86400))); changed = true; }
-                if (changed) ApplyBackupPolicyFromSettings();
+                if (params.contains("enabled") && params["enabled"].is_boolean()) { app.PersistSet("backup_enabled", params["enabled"].get<bool>() ? 1.0 : 0.0); changed = true; }
+                if (params.contains("generations")) { app.PersistSet("backup_generations", static_cast<double>(McpIntParam(params, "generations", 10, 1, 200))); changed = true; }
+                if (params.contains("maxMb")) { app.PersistSet("backup_max_mb", static_cast<double>(McpIntParam(params, "maxMb", 1024, 16, 1048576))); changed = true; }
+                if (params.contains("intervalSec")) { app.PersistSet("backup_interval_sec", static_cast<double>(McpIntParam(params, "intervalSec", 60, 0, 86400))); changed = true; }
+                if (changed) app.ApplyBackupPolicyFromSettings();
                 resp["ok"] = true;
                 resp["result"] = {{"policy", PolicyJson()}, {"changed", changed},
                                   {"dir", scenebackup::BackupDir(projectRoot).string()}};
@@ -105,7 +106,7 @@ void Application::RegisterMcpSceneBackupMethods()
                 resp["ok"] = true;
                 resp["result"] = {{"scene", scene.string()}, {"dir", scenebackup::BackupDir(projectRoot).string()},
                                   {"policy", PolicyJson()}, {"count", arr.size()}, {"generations", std::move(arr)},
-                                  {"loadFailed", m_editorCtx && !m_editorCtx->sceneLoadFailedPath.empty()}};
+                                  {"loadFailed", app.m_editorCtx && !app.m_editorCtx->sceneLoadFailedPath.empty()}};
             }
             else if (op == "snapshot")
             {
@@ -122,7 +123,7 @@ void Application::RegisterMcpSceneBackupMethods()
                 if (id.empty()) throw McpError(McpErr::InvalidParam, "id が要ります", "op:\"list\" で id を確かめる");
                 const fs::path scene = resolveScene();
                 std::string err;
-                if (!RestoreSceneBackup(id, scene.string(), err))
+                if (!app.RestoreSceneBackup(id, scene.string(), err))
                     throw McpError(McpErr::InvalidParam, "戻せませんでした: " + err, "op:\"list\" で id を確かめる");
                 resp["ok"] = true;
                 resp["result"] = {{"restored", id}, {"scene", scene.string()},

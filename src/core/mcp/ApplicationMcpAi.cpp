@@ -7,6 +7,7 @@
 // Play 中（step_frames で止めている間も含む）にしか無い。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "ecs/components/Brain.h"
 #include "ecs/components/NameTag.h"
 
@@ -54,12 +55,12 @@ std::string NameOf(const entt::registry& reg, u32 id)
 }
 } // namespace
 
-void Application::RegisterMcpAiMethods()
+void McpRegistrar::RegisterAi(Application& app, McpContext& ctx)
 {
-    McpDefine("brain_state", "entity:int,name:string", DX12E_MCP_HANDLER
+    app.McpDefine("brain_state", "entity:int,name:string", MCP_REG_HANDLER
         {
-            ai::AiSystem* aiSys = m_aiSystem.get();
-            auto& reg = m_scene->GetRegistry();
+            ai::AiSystem* aiSys = app.m_aiSystem.get();
+            auto& reg = app.m_scene->GetRegistry();
             const bool one = params.contains("entity") || params.contains("name");
 
             // ---- 一覧（引数なし）----
@@ -85,7 +86,7 @@ void Application::RegisterMcpAiMethods()
                 return;
             }
 
-            const entt::entity e = ResolveMcpEntity(*m_scene, params);
+            const entt::entity e = ResolveMcpEntity(*app.m_scene, params);
             if (!reg.all_of<Brain>(e))
                 throw McpError(McpErr::NotFound, "entity has no Brain component",
                                "dx12_set_component で component=\"brain\" を付けるか、その Lua の OnStart で "
