@@ -90,9 +90,14 @@ bool        g_noteTight = false;
 
 std::string GetEnv(const char* name)
 {
-    char* buf = nullptr; size_t n = 0;
+    // ★GetEnvironmentVariableA で読む（_dupenv_s は起動時にコピーした CRT の環境で、SetEnvironmentVariable の差し替えに従わない）
     std::string r;
-    if (_dupenv_s(&buf, &n, name) == 0 && buf) { r = buf; free(buf); }
+    const DWORD need = GetEnvironmentVariableA(name, nullptr, 0);
+    if (need > 1)
+    {
+        r.assign(need, '\0');
+        r.resize(GetEnvironmentVariableA(name, r.data(), need));
+    }
     return r;
 }
 

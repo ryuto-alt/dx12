@@ -4,6 +4,8 @@
 #include "core/CrashReport.h"
 #include "core/SafeRemove.h"   // 再帰削除の最後の砦（ルート・ホームなどは消さない）
 
+#include <Windows.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -152,15 +154,19 @@ std::vector<std::string> TailLines(const fs::path& p, size_t n)
 
 fs::path CrashReport::DefaultRoot()
 {
-    auto env = [](const char* name) {
-        std::string v;
-        char* p = nullptr;
-        size_t n = 0;
-        if (_dupenv_s(&p, &n, name) == 0 && p) { v = p; free(p); }
+    // ★GetEnvironmentVariableW で読む（_dupenv_s は起動時にコピーした CRT の環境で、SetEnvironmentVariable の差し替えに従わない）
+    auto env = [](const wchar_t* name) {
+        std::wstring v;
+        const DWORD need = GetEnvironmentVariableW(name, nullptr, 0);
+        if (need > 1)
+        {
+            v.assign(need, L'\0');
+            v.resize(GetEnvironmentVariableW(name, v.data(), need));
+        }
         return v;
     };
-    if (const std::string d = env("DX12E_DATA_DIR"); !d.empty()) return fs::path(d) / "crash";
-    if (const std::string l = env("LOCALAPPDATA"); !l.empty()) return fs::path(l) / "UnoEngine" / "crash";
+    if (const std::wstring d = env(L"DX12E_DATA_DIR"); !d.empty()) return fs::path(d) / "crash";
+    if (const std::wstring l = env(L"LOCALAPPDATA"); !l.empty()) return fs::path(l) / "UnoEngine" / "crash";
     return fs::temp_directory_path() / "UnoEngine" / "crash";
 }
 
