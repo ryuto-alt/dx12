@@ -4,6 +4,7 @@
 // Application.h は変えない（W7 まで凍結）。private に触れる処理は core/AppAccess.h のレーン A のブロック。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/LoadingState.h"
 #include "core/mcp/McpRegistrar.h"
 #include "core/sub/McpIoState.h"
 #include "core/AppAccess.h"
@@ -506,7 +507,7 @@ void AppAccess::TrackSavePoint(Application& app, u64 freshSettings)
     st.lastSavedSeq = ctx->sceneSavedSeq;
     st.lastSavedSeqValid = true;
 
-    const bool quiet = !app.m_loading && !app.m_sceneLoadJob && app.m_engineMode == Application::EngineMode::Editor;
+    const bool quiet = !app.m_loading && !app.Sub<LoadingState>().sceneLoadJob && app.m_engineMode == Application::EngineMode::Editor;
     if (!quiet) { st.quietFrames = 0; return; }
     if (st.quietFrames < 1000000) ++st.quietFrames;
     if (st.needFingerprint)

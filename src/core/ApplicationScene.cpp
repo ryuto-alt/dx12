@@ -23,6 +23,7 @@
 #include "ecs/components/Transform.h"
 #include "ecs/components/Trigger.h"
 #include "core/ApplicationInternal.h"
+#include "core/sub/LoadingState.h"
 #include "core/sub/ProjectState.h"
 #include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
@@ -696,7 +697,7 @@ void Application::WireScriptCallbacks()
             if (m_sceneFlow)
             {
                 // 読み込み中（OnStart の中の nextScene）は、いま読み込んだシーンを起点にする（m_currentSceneRel は S6 で確定するため）
-                std::string n = m_sceneFlow->Next(m_loadingSceneRel.empty() ? m_currentSceneRel : m_loadingSceneRel);
+                std::string n = m_sceneFlow->Next(Sub<LoadingState>().loadingSceneRel.empty() ? m_currentSceneRel : Sub<LoadingState>().loadingSceneRel);
                 if (!n.empty()) m_editorCtx->pendingGameLoadPath = n;
             }
         });
@@ -710,16 +711,16 @@ void Application::WireScriptCallbacks()
         [this](const std::string& rel, int type, float dur) {
             if (!m_sceneTransition) return;
             // 優先順: Lua の表の transition > 明示の型（fadeToScene = 0 / transitionToScene）> loading.json の closeTransition > プロジェクトの既定
-            type = loading::ResolveCloseTransition(type, m_loadOptStash.HasFor(rel) ? m_loadOptStash.Peek().closeTransition : std::nullopt,
-                                                   m_loadingConfig.closeTransition, m_defaultTransitionType, kTransitionTypeCount);
-            dur = loading::ResolveCloseSeconds(dur, m_loadingConfig.closeMs, m_defaultTransitionDur);
+            type = loading::ResolveCloseTransition(type, Sub<LoadingState>().loadOptStash.HasFor(rel) ? Sub<LoadingState>().loadOptStash.Peek().closeTransition : std::nullopt,
+                                                   Sub<LoadingState>().loadingConfig.closeTransition, m_defaultTransitionType, kTransitionTypeCount);
+            dur = loading::ResolveCloseSeconds(dur, Sub<LoadingState>().loadingConfig.closeMs, m_defaultTransitionDur);
             m_transitionTargetScene = rel;
             m_sceneTransition->Start(static_cast<TransitionType>(type), dur);
         });
 
     // preloadScene: cmdList が要るのでフレーム境界まで遅延（pendingGameLoadPath と同じ流儀）
     m_scriptEngine->SetPreloadSceneCallback(
-        [this](const std::string& rel) { m_pendingScenePreloads.push_back(rel); });
+        [this](const std::string& rel) { Sub<LoadingState>().pendingScenePreloads.push_back(rel); });
 
     // preloadSceneAsync / scenePreloadProgress / scenePreloadCurrent:
     // 同期版と同じ「参照アセットを温める」だが、1 フレームに数 ms ずつしか進めない。
@@ -729,15 +730,15 @@ void Application::WireScriptCallbacks()
         spc.begin = [this](const std::string& rel) {
             // 毎フレーム呼ばれても壊れないように、同じシーンの二重要求は無視する。
             // （握り潰さないと進捗が毎フレーム 0 に戻り、帯が永久に動かない）
-            if (m_scenePreloadJob && m_scenePreloadJob->rel == rel) return;
-            if (m_pendingScenePreloadAsync == rel) return;
-            m_pendingScenePreloadAsync = rel;
+            if (Sub<LoadingState>().scenePreloadJob && Sub<LoadingState>().scenePreloadJob->rel == rel) return;
+            if (Sub<LoadingState>().pendingScenePreloadAsync == rel) return;
+            Sub<LoadingState>().pendingScenePreloadAsync = rel;
             // ★ジョブはフレーム境界で作る。ここで 0 にしておかないと、要求直後の
             //   scenePreloadProgress() が 1 を返して「もう読み終わった」に見える。
-            m_scenePreloadProgress = 0.0f;
+            Sub<LoadingState>().scenePreloadProgress = 0.0f;
         };
-        spc.progress = [this]() -> float { return m_scenePreloadProgress; };
-        spc.isPreloaded = [this](const std::string& rel) { return m_preloadedScenes.count(rel) != 0; };
+        spc.progress = [this]() -> float { return Sub<LoadingState>().scenePreloadProgress; };
+        spc.isPreloaded = [this](const std::string& rel) { return Sub<LoadingState>().preloadedScenes.count(rel) != 0; };
         spc.cancel = [this]() { CancelScenePreloadJob(); };
         spc.current  = [this]() -> std::string { return GetScenePreloadCurrent(); };
         m_scriptEngine->SetScenePreloadCallbacks(std::move(spc));
@@ -848,7 +849,7 @@ void Application::WireScriptCallbacks()
 
     // セーブの本体に「どのシーンで保存したか」を書くための問い合わせ口（save.write / save.list の scene）。
     // ★読み込み中（Lua の OnStart など S5 の間）は、いま読み込んだシーンを返す（m_currentSceneRel は S6 の入口で確定するため）。
-    save::SaveService::Get().SetSceneProvider([this]() { return m_loadingSceneRel.empty() ? m_currentSceneRel : m_loadingSceneRel; });
+    save::SaveService::Get().SetSceneProvider([this]() { return Sub<LoadingState>().loadingSceneRel.empty() ? m_currentSceneRel : Sub<LoadingState>().loadingSceneRel; });
 
     // C++ EventBus を ScriptEngine へ注入（events:on/emit/clear が薄いバインドになる）。
     m_scriptEngine->SetEventBus(&m_eventBus);
@@ -949,8 +950,8 @@ bool Application::RuntimeBuild(const std::string& full, const std::string& rel, 
         return false;
     }
     m_editorCtx->currentScenePath = full;
-    m_loadingSceneRel = rel;   // SaveService へ「いま読み込んだシーン」を見せる（m_currentSceneRel は S6 で確定）
-    m_loadPipe.AdvanceTo(loading::LoadState::S5_Finish);
+    Sub<LoadingState>().loadingSceneRel = rel;   // SaveService へ「いま読み込んだシーン」を見せる（m_currentSceneRel は S6 で確定）
+    Sub<LoadingState>().loadPipe.AdvanceTo(loading::LoadState::S5_Finish);
 
     // ★Lua state を捨てる前に、ネットワークが握っている RPC ハンドラを外す。
     //   ハンドラは Lua の関数を値で持っているので、lua_close 後まで残すと
@@ -1258,6 +1259,22 @@ void Application::DoScenePreload(const std::string& rel, ID3D12GraphicsCommandLi
     Logger::Info("preloadScene: {} (アセット{}件)", rel, refs.size());
 }
 
+// ===== シーン読み込みの状態への薄い窓口（R4 段 6。旧 Application.h のインライン。LoadingState.h の完全型が要るのでここで定義）=====
+bool Application::SceneBuilding() const { return Sub<LoadingState>().loadPipe.IsBuilding(); }
+// リサイズを保留しておくか（読み込み中は保留。ただし S4 のあとで保留中のリサイズを通すために覆いを 1 枚はさんでいる間は通す）
+bool Application::SceneLoadBlocksResize() const
+{
+    return Sub<LoadingState>().loadPipe.BlocksResize()
+        && !(Sub<LoadingState>().sceneLoadJob && Sub<LoadingState>().sceneLoadJob->resizeWindow);
+}
+bool Application::IsSceneLoadJobActive() const { return Sub<LoadingState>().sceneLoadJob != nullptr; }
+loading::SceneLoadPipeline& Application::SceneLoadPipelineRef() { return Sub<LoadingState>().loadPipe; }
+f32 Application::GetScenePreloadProgress() const { return Sub<LoadingState>().scenePreloadProgress; }
+std::string Application::GetScenePreloadCurrent() const
+{
+    return Sub<LoadingState>().scenePreloadJob ? Sub<LoadingState>().scenePreloadJob->current : std::string();
+}
+
 // ===== 非同期シーン先読み（Lua: preloadSceneAsync）=====
 // DoScenePreload と同じ仕事を【フレームに分けて】やる。1 フレームの持ち分は
 // kScenePreloadBudgetMs だけで、超えた分は次フレームへ回す＝その間ずっとゲームの
@@ -1273,18 +1290,18 @@ void Application::UpdateScenePreloadJob(ID3D12GraphicsCommandList* cmdList)
     if (!cmdList) return;
 
     // ---- 段0: 保留中の要求を拾ってジョブにする（同時に 1 本だけ）----
-    if (!m_scenePreloadJob)
+    if (!Sub<LoadingState>().scenePreloadJob)
     {
-        if (m_pendingScenePreloadAsync.empty()) return;
-        m_scenePreloadJob        = std::make_unique<ScenePreloadJob>();
-        m_scenePreloadJob->rel   = m_pendingScenePreloadAsync;
-        m_scenePreloadJob->start = std::chrono::steady_clock::now();
-        m_pendingScenePreloadAsync.clear();
-        m_scenePreloadProgress = 0.0f;
+        if (Sub<LoadingState>().pendingScenePreloadAsync.empty()) return;
+        Sub<LoadingState>().scenePreloadJob        = std::make_unique<ScenePreloadJob>();
+        Sub<LoadingState>().scenePreloadJob->rel   = Sub<LoadingState>().pendingScenePreloadAsync;
+        Sub<LoadingState>().scenePreloadJob->start = std::chrono::steady_clock::now();
+        Sub<LoadingState>().pendingScenePreloadAsync.clear();
+        Sub<LoadingState>().scenePreloadProgress = 0.0f;
         return;   // 走査すらしない。このフレームは呼び出し側に 1 枚描かせる
     }
 
-    ScenePreloadJob& job = *m_scenePreloadJob;
+    ScenePreloadJob& job = *Sub<LoadingState>().scenePreloadJob;
 
     // ---- 段1: 参照アセットの走査 ----
     if (job.needsScan)
@@ -1295,8 +1312,8 @@ void Application::UpdateScenePreloadJob(ID3D12GraphicsCommandList* cmdList)
         {
             Logger::Warn("preloadSceneAsync: シーンが見つからないか参照アセットがありません: {}",
                          job.rel);
-            m_scenePreloadJob.reset();
-            m_scenePreloadProgress = 1.0f;   // 待たせない（無いものは読み終わったのと同じ）
+            Sub<LoadingState>().scenePreloadJob.reset();
+            Sub<LoadingState>().scenePreloadProgress = 1.0f;   // 待たせない（無いものは読み終わったのと同じ）
             return;
         }
         Logger::Info("preloadSceneAsync 開始: {} (アセット{}件)", job.rel, job.assets.size());
@@ -1336,7 +1353,7 @@ void Application::UpdateScenePreloadJob(ID3D12GraphicsCommandList* cmdList)
         if (job.prewarmTotal > 0 && m_assetPrewarmer && m_assetPrewarmer->Running())
         {
             const size_t total = job.prewarmTotal + job.assets.size();
-            m_scenePreloadProgress =
+            Sub<LoadingState>().scenePreloadProgress =
                 static_cast<f32>(m_assetPrewarmer->Done()) / static_cast<f32>(total);
             job.current = m_assetPrewarmer->Current();
             return;   // 圧縮中は段3 へ進まない（同じファイルを両側から触らない）
@@ -1378,29 +1395,29 @@ void Application::UpdateScenePreloadJob(ID3D12GraphicsCommandList* cmdList)
     const size_t progTotal = job.prewarmTotal + job.texTotal + job.modelsTotal;
     const size_t texDone = job.texTotal > texPending ? job.texTotal - texPending : 0;
     if (progTotal > 0)
-        m_scenePreloadProgress =
+        Sub<LoadingState>().scenePreloadProgress =
             static_cast<f32>(job.prewarmTotal + texDone + job.modelsDone) / static_cast<f32>(progTotal);
 
     if (job.next < job.assets.size() || texPending > 0) return;   // 続きは次フレーム（この間も絵は動く）
-    m_preloadedScenes.insert(job.rel);
+    Sub<LoadingState>().preloadedScenes.insert(job.rel);
 
     const f64 sec = std::chrono::duration<f64>(
                         std::chrono::steady_clock::now() - job.start).count();
     // 行頭の "preloadSceneAsync" は ASCII の目印（ログを機械的に追う計測用）。
     Logger::Info("preloadSceneAsync done: {} (アセット{}件, {:.2f} 秒)",
                  job.rel, job.assets.size(), sec);
-    m_scenePreloadJob.reset();
-    m_scenePreloadProgress = 1.0f;
+    Sub<LoadingState>().scenePreloadJob.reset();
+    Sub<LoadingState>().scenePreloadProgress = 1.0f;
 }
 
 // シーン切替が始まったら先読みは用済み（切替側が同じアセットを読む）。
 // 残しておくと切替後も無駄に予算を食い、Play 停止後もジョブが生き残る。
 void Application::CancelScenePreloadJob()
 {
-    m_pendingScenePreloadAsync.clear();
-    if (!m_scenePreloadJob) return;
-    m_scenePreloadJob.reset();
-    m_scenePreloadProgress = 1.0f;
+    Sub<LoadingState>().pendingScenePreloadAsync.clear();
+    if (!Sub<LoadingState>().scenePreloadJob) return;
+    Sub<LoadingState>().scenePreloadJob.reset();
+    Sub<LoadingState>().scenePreloadProgress = 1.0f;
 }
 
 namespace
@@ -1581,7 +1598,7 @@ void Application::StartSceneLoad(const loading::LoadRequest& reqIn)
     const std::string fullPath = req.fullPath;
     const std::string rel      = req.scene;
     const bool runtime         = req.runtime;
-    if (m_sceneLoadJob || m_loadPipe.IsLoading()) return;   // 同時に1本だけ（呼ぶ側が保留へ振り分ける）
+    if (Sub<LoadingState>().sceneLoadJob || Sub<LoadingState>().loadPipe.IsLoading()) return;   // 同時に1本だけ（呼ぶ側が保留へ振り分ける）
 
     // ランタイムはシーンが pak 内＝ディスクに無いので vfs::Exists で確認する（旧 DoRuntimeSceneLoad の頭）。
     // 無ければ何も壊さずに戻る（旧: 構築区間の計測だけ開いて閉じる）。
@@ -1636,22 +1653,22 @@ void Application::StartSceneLoad(const loading::LoadRequest& reqIn)
     // ロード演出: ゲーム領域の矩形を渡し、Lua の表（loadScene(path, {…})）があれば次の 1 回だけ上書きする（OnBeginLoading より前）
     SyncLoadingOverlayViewport(true);
     ApplyStashedLoadOptions(req.scene);
-    if (!m_loadPipe.Request(req)) return;   // 通常は来ない（上で読み込み中を弾いている）。来たら保留に入っている
+    if (!Sub<LoadingState>().loadPipe.Request(req)) return;   // 通常は来ない（上で読み込み中を弾いている）。来たら保留に入っている
 
-    m_sceneLoadJob = std::make_unique<SceneLoadJob>();
-    m_sceneLoadJob->fullPath  = fullPath;
-    m_sceneLoadJob->rel       = rel;
-    m_sceneLoadJob->runtime   = runtime;
-    m_sceneLoadJob->assets    = std::move(refs);
-    m_sceneLoadJob->needsScan = false;
-    m_sceneLoadJob->staged    = staged;
-    m_sceneLoadJob->prepareFormat = prepared.format;
+    Sub<LoadingState>().sceneLoadJob = std::make_unique<SceneLoadJob>();
+    Sub<LoadingState>().sceneLoadJob->fullPath  = fullPath;
+    Sub<LoadingState>().sceneLoadJob->rel       = rel;
+    Sub<LoadingState>().sceneLoadJob->runtime   = runtime;
+    Sub<LoadingState>().sceneLoadJob->assets    = std::move(refs);
+    Sub<LoadingState>().sceneLoadJob->needsScan = false;
+    Sub<LoadingState>().sceneLoadJob->staged    = staged;
+    Sub<LoadingState>().sceneLoadJob->prepareFormat = prepared.format;
     if (staged)
     {
         if (bigFile)
-            Logger::Info("シーンを分割ロード: {} (大きいシーン {}KB, アセット{}件)", rel, prepared.bytes / 1024, m_sceneLoadJob->assets.size());
+            Logger::Info("シーンを分割ロード: {} (大きいシーン {}KB, アセット{}件)", rel, prepared.bytes / 1024, Sub<LoadingState>().sceneLoadJob->assets.size());
         else
-            Logger::Info("シーンを分割ロード: {} (アセット{}件)", rel, m_sceneLoadJob->assets.size());
+            Logger::Info("シーンを分割ロード: {} (アセット{}件)", rel, Sub<LoadingState>().sceneLoadJob->assets.size());
     }
 }
 
@@ -1661,7 +1678,7 @@ void Application::PumpSceneLoad(ID3D12GraphicsCommandList* cmdList)
     using LS = loading::LoadState;
     using loading::LoadStage;
 
-    if (m_loadPipe.IsLoading()) SyncLoadingOverlayViewport(false);   // 窓の移動・リサイズ・ゲームビューの変化に追従（変化したときだけ）
+    if (Sub<LoadingState>().loadPipe.IsLoading()) SyncLoadingOverlayViewport(false);   // 窓の移動・リサイズ・ゲームビューの変化に追従（変化したときだけ）
 
     // ---- (1) 受け箱 → 状態機械（ランタイムの切替の入口。Play 中だけ受け付ける）----
     if (m_editorCtx && !m_editorCtx->pendingGameLoadPath.empty())
@@ -1674,35 +1691,35 @@ void Application::PumpSceneLoad(ID3D12GraphicsCommandList* cmdList)
             r.scene    = std::move(rel);
             r.runtime  = true;
             r.fullPath = PathResolver::AssetsDir() + r.scene;
-            if (m_loadPipe.IsLoading()) m_loadPipe.Request(r);   // 読み込み中: 最後の 1 件だけ保留（§4.7）
+            if (Sub<LoadingState>().loadPipe.IsLoading()) Sub<LoadingState>().loadPipe.Request(r);   // 読み込み中: 最後の 1 件だけ保留（§4.7）
             else                        StartSceneLoad(r);
         }
         // Play 中でなければ無視（誤発火防止。従来と同じ）
     }
     // 終わった読み込みの後ろに保留があれば続けて行う（モードが変わっていたら捨てる）
-    if (!m_loadPipe.IsLoading() && m_loadPipe.HasPending())
+    if (!Sub<LoadingState>().loadPipe.IsLoading() && Sub<LoadingState>().loadPipe.HasPending())
     {
-        std::optional<loading::LoadRequest> p = m_loadPipe.TakePending();
+        std::optional<loading::LoadRequest> p = Sub<LoadingState>().loadPipe.TakePending();
         if (p && (p->runtime ? m_engineMode == EngineMode::Playing : m_engineMode == EngineMode::Editor))
             StartSceneLoad(*p);
     }
-    if (!m_loadPipe.IsLoading() || !m_sceneLoadJob || !cmdList) return;
+    if (!Sub<LoadingState>().loadPipe.IsLoading() || !Sub<LoadingState>().sceneLoadJob || !cmdList) return;
 
-    SceneLoadJob& job = *m_sceneLoadJob;
+    SceneLoadJob& job = *Sub<LoadingState>().sceneLoadJob;
     job.spin += m_gameClock.GetDeltaTime();
 
     // 例外はフレームのループへ漏らす（従来と同じ。ReportFrameError / 復帰の処理）が、状態機械は必ず片づけてから。
     auto abortLoad = [this]() { CancelSceneLoad("exception"); };   // 構築区間の計測もここで閉じる
 
-    loading::LoadProgressAggregator& prog = m_loadPipe.Progress();
+    loading::LoadProgressAggregator& prog = Sub<LoadingState>().loadPipe.Progress();
     bool pumpedCommits = false;   // このフレームで PumpTextureCommits を済ませたか（予算を二重に使わない）
 
     for (;;)   // 同じフレームで進められるだけ進める（軽いシーンは S1〜S5 を一度に通る）
     {
-        switch (m_loadPipe.State())
+        switch (Sub<LoadingState>().loadPipe.State())
         {
         case LS::S0_Accept:
-            m_loadPipe.AdvanceTo(LS::S1_Cover);
+            Sub<LoadingState>().loadPipe.AdvanceTo(LS::S1_Cover);
             continue;
 
         case LS::S1_Cover:
@@ -1718,7 +1735,7 @@ void Application::PumpSceneLoad(ID3D12GraphicsCommandList* cmdList)
                 // これをしないと、参照アセットが少ない（けどエンティティが多い）シーンで画面に何も出ないまま固まって見える。
                 if (job.staged) return;
             }
-            m_loadPipe.AdvanceTo(job.staged ? LS::S2_Prepare : LS::S4_Build);
+            Sub<LoadingState>().loadPipe.AdvanceTo(job.staged ? LS::S2_Prepare : LS::S4_Build);
             continue;
         }
 
@@ -1782,7 +1799,7 @@ void Application::PumpSceneLoad(ID3D12GraphicsCommandList* cmdList)
                             static_cast<uint32_t>(progTotal));
             }
             if (!modelsFinished) return;   // 続きは次フレーム（この間もUIは動く）
-            m_loadPipe.AdvanceTo(LS::S3_Register);
+            Sub<LoadingState>().loadPipe.AdvanceTo(LS::S3_Register);
             continue;
         }
 
@@ -1806,7 +1823,7 @@ void Application::PumpSceneLoad(ID3D12GraphicsCommandList* cmdList)
             }
             if (texPending > 0) return;   // 続きは次フレーム
             job.current.clear();
-            m_loadPipe.AdvanceTo(LS::S4_Build);
+            Sub<LoadingState>().loadPipe.AdvanceTo(LS::S4_Build);
             continue;
         }
 
@@ -1827,9 +1844,9 @@ void Application::PumpSceneLoad(ID3D12GraphicsCommandList* cmdList)
             if (!ok)
             {
                 // 読めなかった: シーンは空 / 旧シーンのまま。最初のフレームの通知は無く、そのまま終わる。
-                m_loadPipe.End(false);
-                m_sceneLoadJob.reset();
-                m_loadingSceneRel.clear();
+                Sub<LoadingState>().loadPipe.End(false);
+                Sub<LoadingState>().sceneLoadJob.reset();
+                Sub<LoadingState>().loadingSceneRel.clear();
                 if (m_editorCtx) m_editorCtx->sceneLoadProgress = -1.0f;
                 return;
             }
@@ -1841,8 +1858,8 @@ void Application::PumpSceneLoad(ID3D12GraphicsCommandList* cmdList)
                 return;   // 状態は S5 のまま（構築中扱い＝覆いのフレームを描く）
             }
             // ★m_currentSceneRel は S6 の入口で初めて確定する（ネットの SceneReady の判定が見ている。§4.3）。成功した読み込みだけ（autosave 復旧の "" もそのまま入れる）
-            m_currentSceneRel = m_loadingSceneRel;
-            m_loadPipe.AdvanceTo(LS::S6_Reveal);
+            m_currentSceneRel = Sub<LoadingState>().loadingSceneRel;
+            Sub<LoadingState>().loadPipe.AdvanceTo(LS::S6_Reveal);
             return;   // この後の描画（S6）が最初のフレーム。Present したら SceneLoadReveal が終わらせる
         }
 
@@ -1851,8 +1868,8 @@ void Application::PumpSceneLoad(ID3D12GraphicsCommandList* cmdList)
             // 構築は済んでいて、リサイズを通すために 1 フレーム待っていた（Run の頭でリサイズ済み）。S6 へ入る。
             if (!job.buildOk) return;
             job.resizeWindow = false;
-            m_currentSceneRel = m_loadingSceneRel;
-            m_loadPipe.AdvanceTo(LS::S6_Reveal);
+            m_currentSceneRel = Sub<LoadingState>().loadingSceneRel;
+            Sub<LoadingState>().loadPipe.AdvanceTo(LS::S6_Reveal);
             return;
         }
 
@@ -1866,7 +1883,7 @@ void Application::PumpSceneLoad(ID3D12GraphicsCommandList* cmdList)
 void Application::SceneLoadDestroyOld(ID3D12GraphicsCommandList* cmdList)
 {
     (void)cmdList;
-    const bool runtime = m_sceneLoadJob ? m_sceneLoadJob->runtime : true;
+    const bool runtime = Sub<LoadingState>().sceneLoadJob ? Sub<LoadingState>().sceneLoadJob->runtime : true;
 
     // TAA: 別のシーンの絵を履歴として持ち越さない（持ち越すと切替直後に前のシーンが半透明で残る）。
     InvalidateTemporalHistory();
@@ -1912,25 +1929,25 @@ void Application::SceneLoadDestroyOld(ID3D12GraphicsCommandList* cmdList)
 // S6: 最初のフレームを Present した直後（Render の最後）。表示側へ通知して、状態機械を終わらせる。
 void Application::SceneLoadReveal()
 {
-    if (m_loadPipe.State() != loading::LoadState::S6_Reveal) return;
-    m_loadPipe.NotifyFirstFramePresented();
-    m_loadPipe.End(true);
-    m_sceneLoadJob.reset();
-    m_loadingSceneRel.clear();
+    if (Sub<LoadingState>().loadPipe.State() != loading::LoadState::S6_Reveal) return;
+    Sub<LoadingState>().loadPipe.NotifyFirstFramePresented();
+    Sub<LoadingState>().loadPipe.End(true);
+    Sub<LoadingState>().sceneLoadJob.reset();
+    Sub<LoadingState>().loadingSceneRel.clear();
     if (m_editorCtx) m_editorCtx->sceneLoadProgress = -1.0f;
 }
 
 // 窓を閉じた / Play を止めた / 例外: 読み込みを捨てる（§4.7）。ジョブ・保留・待ちの Prepare を片づけ、表示側へ End(false) を通知する。
 void Application::CancelSceneLoad(const char* why)
 {
-    const bool was = m_loadPipe.IsLoading() || m_sceneLoadJob != nullptr || m_loadPipe.HasPending();
-    m_loadPipe.Cancel();
-    if (m_sceneLoadJob)
+    const bool was = Sub<LoadingState>().loadPipe.IsLoading() || Sub<LoadingState>().sceneLoadJob != nullptr || Sub<LoadingState>().loadPipe.HasPending();
+    Sub<LoadingState>().loadPipe.Cancel();
+    if (Sub<LoadingState>().sceneLoadJob)
     {
-        if (m_sceneLoadJob->buildScoped) sceneswitch::BuildEnd();
-        m_sceneLoadJob.reset();
+        if (Sub<LoadingState>().sceneLoadJob->buildScoped) sceneswitch::BuildEnd();
+        Sub<LoadingState>().sceneLoadJob.reset();
     }
-    m_loadingSceneRel.clear();
+    Sub<LoadingState>().loadingSceneRel.clear();
     // 開いている MCP open_scene の遅延応答は、取り消しで永遠に返らなくなる。失敗として返して空にする。
     if (Sub<McpIoState>().loadReply.client != 0)
     {
@@ -1947,7 +1964,7 @@ void Application::CancelSceneLoad(const char* why)
 }
 
 // S4〜S5（エディタでシーンを開く）。旧 FinishSceneLoad の後半（Load → 開いたあとの後始末 → MCP の遅延応答）。
-// ★m_currentSceneRel は S6 の入口で確定する（ここでは m_loadingSceneRel へ控える）。
+// ★m_currentSceneRel は S6 の入口で確定する（ここでは Sub<LoadingState>().loadingSceneRel へ控える）。
 bool Application::EditorBuild(const std::string& fullPath, const std::string& rel, ID3D12GraphicsCommandList* cmdList)
 {
     // S1 から S4 までの間にユーザーが触った選択・Undo もここで捨てる（旧: 同じ関数の中で Load の直前に捨てていた）
@@ -1956,7 +1973,7 @@ bool Application::EditorBuild(const std::string& fullPath, const std::string& re
 
     m_scene->Initialize(m_resourceManager.get(), m_graphicsDevice.get(), m_srvHeap.get(), cmdList);
     const bool loaded = SceneSerializer::Load(*m_scene, fullPath, PathResolver::AssetsDir());
-    m_loadPipe.AdvanceTo(loading::LoadState::S5_Finish);
+    Sub<LoadingState>().loadPipe.AdvanceTo(loading::LoadState::S5_Finish);
     if (loaded)
     {
         m_editorCtx->sceneLoadFailedPath.clear();   // 開けた＝保存を止める理由は無くなった
@@ -1965,7 +1982,7 @@ bool Application::EditorBuild(const std::string& fullPath, const std::string& re
         // ★オートセーブは消さない（この後 CheckAutosaveRecovery で復旧を聞くため）。
         MarkSceneClean(/*dropAutosave=*/false);
         m_editorCtx->currentScenePath = fullPath;
-        m_loadingSceneRel = rel;
+        Sub<LoadingState>().loadingSceneRel = rel;
         RecordSceneDiskBaseline();   // パスが決まってから、今ディスクにある版を覚える（上の MarkSceneClean は旧パスで覚えてしまう）
         ProjectManager::SaveLastOpenedScene(fullPath);
         m_editorCtx->Notify(ui::ToastKind::Info, "シーンを開きました: " + std::filesystem::path(fullPath).filename().string());
@@ -1988,7 +2005,7 @@ bool Application::EditorBuild(const std::string& fullPath, const std::string& re
             // オートセーブから復旧した。パスを本来のシーンへ戻す。
             // 戻さないと次の Ctrl+S が .autosave/scene.json を上書きしてしまう。
             m_editorCtx->currentScenePath = m_autosaveRestoreTarget;
-            m_loadingSceneRel             = ToAssetRel(m_autosaveRestoreTarget);
+            Sub<LoadingState>().loadingSceneRel             = ToAssetRel(m_autosaveRestoreTarget);
             m_autosaveRestoreTarget.clear();
             // 復旧した内容はディスクの本体と違う＝未保存。ここを落とすと
             // 「復旧したのに保存し忘れて閉じる」が無警告で通ってしまう。
@@ -2045,13 +2062,13 @@ void Application::EditorLoadFailed(const std::string& fullPath, const std::strin
 // それより前（構築中・準備中）なら取り消す（旧シーンは壊れている可能性があるが、ジョブとホールドは必ず解放する）。
 void Application::RecoverSceneLoadAfterException()
 {
-    if (!m_loadPipe.IsLoading() && !m_sceneLoadJob) return;
+    if (!Sub<LoadingState>().loadPipe.IsLoading() && !Sub<LoadingState>().sceneLoadJob) return;
     using LS = loading::LoadState;
-    if (m_loadPipe.State() == LS::S6_Reveal) { SceneLoadReveal(); return; }
-    if (m_loadPipe.State() == LS::S5_Finish && m_sceneLoadJob && m_sceneLoadJob->buildOk)
+    if (Sub<LoadingState>().loadPipe.State() == LS::S6_Reveal) { SceneLoadReveal(); return; }
+    if (Sub<LoadingState>().loadPipe.State() == LS::S5_Finish && Sub<LoadingState>().sceneLoadJob && Sub<LoadingState>().sceneLoadJob->buildOk)
     {
-        m_currentSceneRel = m_loadingSceneRel;
-        m_loadPipe.AdvanceTo(LS::S6_Reveal);
+        m_currentSceneRel = Sub<LoadingState>().loadingSceneRel;
+        Sub<LoadingState>().loadPipe.AdvanceTo(LS::S6_Reveal);
         SceneLoadReveal();
         return;
     }
@@ -2060,8 +2077,8 @@ void Application::RecoverSceneLoadAfterException()
 
 void Application::RenderSceneLoadingOverlay()
 {
-    if (!m_sceneLoadJob || !SceneBuilding()) return;   // 覆っている間（S1〜S5）だけ。S6 の最初のフレームは新しいシーンを見せる
-    const SceneLoadJob& job = *m_sceneLoadJob;
+    if (!Sub<LoadingState>().sceneLoadJob || !SceneBuilding()) return;   // 覆っている間（S1〜S5）だけ。S6 の最初のフレームは新しいシーンを見せる
+    const SceneLoadJob& job = *Sub<LoadingState>().sceneLoadJob;
 
     // ゲームは全画面、エディタは3Dビューポート矩形だけ覆う（パネルは操作できるまま）。
     ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -2691,7 +2708,7 @@ void Application::EnterEditorMode()
     //   直後のシーンを数フレーム後に丸ごと差し替える＝編集内容が無言で消える。
     //   UpdateSceneLoadJob はモードを見ずに毎フレーム進むので、ここで捨てる。
     //   状態機械ごと取り消す（保留の要求・待ちの Prepare も捨てる。m_currentSceneRel は下の Play 前の値への復元が確定させる）。
-    if (m_sceneLoadJob || m_loadPipe.IsLoading() || m_loadPipe.HasPending())
+    if (Sub<LoadingState>().sceneLoadJob || Sub<LoadingState>().loadPipe.IsLoading() || Sub<LoadingState>().loadPipe.HasPending())
         CancelSceneLoad("Stop: 進行中のランタイムシーン読み込みを破棄");
     // 非同期先読み（Lua の preloadSceneAsync）も同じ理由で捨てる。
     // 切替はしないので編集内容は壊さないが、Stop 後もエディタの裏で予算を食い続ける。

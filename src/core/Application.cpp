@@ -4,6 +4,7 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/LoadingState.h"
 #include "core/sub/LightingState.h"
 #include "core/sub/GitState.h"
 #include "core/sub/BuildState.h"
@@ -1582,7 +1583,7 @@ void Application::Run()
             || !Sub<McpJobState>().undoRequests.empty()                                    // undo / redo / commit / rollback
             || Sub<PlayState>().deterministicFramesLeft > 0                                 // 決定論撮影の収束フレーム
             || m_benchReply.client != 0 || Sub<McpIoState>().renderDebugReply.client != 0
-            || m_loading || m_scenePreloadJob != nullptr                     // プロジェクト読み込み・シーン先読み
+            || m_loading || Sub<LoadingState>().scenePreloadJob != nullptr                     // プロジェクト読み込み・シーン先読み
             || (m_thumbRenderer && m_thumbRenderer->GetPendingCount() > 0)   // サムネイル生成（1 フレーム 1 枚）
             || (m_ptHost && m_ptHost->Busy())                                // パストレーサの基準レンダ（1 フレーム 1 スライス）
             || HasPendingEditorRunWaits()                                    // editor_command_run の待ち（最長 6 秒・180 フレーム）
@@ -1770,7 +1771,7 @@ void Application::Run()
         //   通ってしまい、前のシーンを新しい assets 基準でスナップショットしていた。そのまま新しいシーンが
         //   Play 中に読み込まれ、Stop で前のシーン（モデルの解決に失敗した欠けた状態）と前の保存先が戻り、
         //   自動保存が前のプロジェクトのシーンを上書きしていた（2026-10-02 に実際に 8→6 体）。
-        const bool sceneLoadBusy = m_loading || m_sceneLoadJob
+        const bool sceneLoadBusy = m_loading || Sub<LoadingState>().sceneLoadJob
             || (m_editorCtx && !m_editorCtx->pendingLoadPath.empty());
         const bool holdPlay = m_modeChangeRequested && m_pendingMode == EngineMode::Playing
             && m_engineMode != EngineMode::Playing && sceneLoadBusy;
@@ -1926,7 +1927,7 @@ void Application::Run()
         // 開き始めて、まだ構築されていないシーンが見えてしまうのを防ぐ。
         if (m_sceneTransition)
         {
-            m_sceneTransition->SetHold(m_sceneLoadJob != nullptr);
+            m_sceneTransition->SetHold(Sub<LoadingState>().sceneLoadJob != nullptr);
             m_sceneTransition->Update(m_gameClock.GetDeltaTime());
         }
 
@@ -2084,13 +2085,13 @@ void Application::Run()
                     }();
                     static int bakeFrames = 0;
                     ++bakeFrames;
-                    const bool idle = !m_scenePreloadJob && m_pendingScenePreloadAsync.empty() && !m_sceneLoadJob;
+                    const bool idle = !Sub<LoadingState>().scenePreloadJob && Sub<LoadingState>().pendingScenePreloadAsync.empty() && !Sub<LoadingState>().sceneLoadJob;
                     if (bakeFrames % 60 == 0)   // 進み具合（固まったときに、どこで止まったかが分かる）
                         Logger::Info("TEXBAKE: frame {} idle={} queue={} preloadJob={} pending={}", bakeFrames, idle, queue.size(),
-                                     m_scenePreloadJob != nullptr, m_pendingScenePreloadAsync);
+                                     Sub<LoadingState>().scenePreloadJob != nullptr, Sub<LoadingState>().pendingScenePreloadAsync);
                     if (idle && !queue.empty() && bakeFrames >= 3)
                     {
-                        m_pendingScenePreloadAsync = queue.back();
+                        Sub<LoadingState>().pendingScenePreloadAsync = queue.back();
                         queue.pop_back();
                     }
                     else if (idle && queue.empty() && bakeFrames >= 120)   // 開始シーンの Lua が後から読むものも拾う
@@ -3481,7 +3482,7 @@ void Application::UpdateAutosave(f32 dt)
     // 触ってはいけない状況を全部弾く。
     // Playing 中は書かない: Stop でスナップショットへ巻き戻るので、Play 中の状態を
     // オートセーブすると「Stop したら消えるはずの変更」を復旧候補にしてしまう。
-    if (m_isGameMode || m_showLauncher || m_loading || m_sceneLoadJob) return;
+    if (m_isGameMode || m_showLauncher || m_loading || Sub<LoadingState>().sceneLoadJob) return;
     if (!m_editorCtx || !m_scene) return;
     if (m_engineMode != EngineMode::Editor) return;
     if (m_editorCtx->currentScenePath.empty()) return;   // 保存先未定のシーンは対象外
@@ -3860,7 +3861,7 @@ void Application::UpdateMcpAutoSave(f32 dt)
     // ★ヘッドレスは既定で読み取り専用。CI が「検証しただけ」でプロジェクトを書き換えないため。
     //   （navmesh_build のような検証手順自体が編集扱いになるので、ここで止めないと必ず書かれる）
     if (m_headless && !m_headlessAllowSave) return;
-    if (m_isGameMode || m_showLauncher || m_loading || m_sceneLoadJob) return;
+    if (m_isGameMode || m_showLauncher || m_loading || Sub<LoadingState>().sceneLoadJob) return;
     // 1-E: シーンがディスク上で変わった確認の返事を待っている間は、本保存で上書きしない（本人が選ぶまで止める）
     if (Sub<GitState>().sceneChangeModal) return;
     // Playing 中は書かない。Stop でスナップショットへ巻き戻る＝Play 中の状態は

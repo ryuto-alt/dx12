@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の MCP ディスパッチ表の節）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/LoadingState.h"
 #include "core/mcp/McpRegistrar.h"
 #include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
@@ -807,12 +808,12 @@ void McpRegistrar::RegisterEntity(Application& app, McpContext& ctx)
                 throw McpError(McpErr::ModeConflict, "cannot open scene while Playing; call dx12_stop first",
                     "先に dx12_stop で Editor へ戻してから開く");
             // 単一スロット: 既に未処理の open_scene があれば 2件目を弾く(上書きで1件目が宙吊りになるのを防ぐ)。
-            // ★app.m_sceneLoadJob も見ること。pendingLoadPath は「段階ロードのジョブを作った時点で」
+            // ★app.Sub<LoadingState>().sceneLoadJob も見ること。pendingLoadPath は「段階ロードのジョブを作った時点で」
             //   空になるので、ジョブ進行中はここが素通りしていた。その状態で open_scene を受けると、
             //   進行中だったジョブの FinishSceneLoad が【こちらの】遅延応答を消費してしまい、
             //   要求したシーンがまだ読まれていないのに ok が返る（実際に踏んだ: 別シーンの
             //   完了で 9 秒後に ok が返り、要求したシーンのロードはその後に始まっていた）。
-            if (app.m_loading || app.Sub<McpIoState>().loadReply.client != 0 || !app.m_editorCtx->pendingLoadPath.empty() || app.m_sceneLoadJob
+            if (app.m_loading || app.Sub<McpIoState>().loadReply.client != 0 || !app.m_editorCtx->pendingLoadPath.empty() || app.Sub<LoadingState>().sceneLoadJob
                 || app.m_editorCtx->pendingNewScene)
                 throw McpError(McpErr::ModeConflict, "a scene load is already in progress; retry after it completes",
                     "読み込み中のシーンが終わるまで待つ。dx12_ping の sceneLoading が false になったら呼び直す");
@@ -839,7 +840,7 @@ void McpRegistrar::RegisterEntity(Application& app, McpContext& ctx)
             if (app.m_loading)
                 throw McpError(McpErr::ModeConflict, "a project load is already in progress; retry after it completes",
                     "プロジェクトの読み込みが終わるまで待つ（dx12_ping が currentScene を返すようになったら終わり）");
-            if (app.Sub<McpIoState>().loadReply.client != 0 || !app.m_editorCtx->pendingLoadPath.empty() || app.m_sceneLoadJob)
+            if (app.Sub<McpIoState>().loadReply.client != 0 || !app.m_editorCtx->pendingLoadPath.empty() || app.Sub<LoadingState>().sceneLoadJob)
                 throw McpError(McpErr::ModeConflict, "a scene load is already in progress; retry after it completes",
                     "読み込み中のシーンが終わるまで待つ。dx12_ping の currentScene が変わったら呼び直す");
             // 人が Project 窓などから切り替え・閉じる操作の確認を待っている間は、割り込んで別のプロジェクトを開かない
@@ -1658,7 +1659,7 @@ void McpRegistrar::RegisterEntity(Application& app, McpContext& ctx)
                 {"sceneDirty", app.m_editorCtx->IsSceneDirty()},   // 未保存の変更があるか
                 // シーン/プロジェクトの読み込み中か。true の間は open_scene / new_scene / open_project が
                 // E_MODE_CONFLICT で断られる。起動直後の操作はこれが false になってから。
-                {"sceneLoading", app.m_loading || app.m_sceneLoadJob != nullptr || app.Sub<McpIoState>().loadReply.client != 0
+                {"sceneLoading", app.m_loading || app.Sub<LoadingState>().sceneLoadJob != nullptr || app.Sub<McpIoState>().loadReply.client != 0
                                  || !app.m_editorCtx->pendingLoadPath.empty() || app.m_editorCtx->pendingNewScene},
                 {"projectLoading", app.m_loading},
                 // MCP セッション中は編集の 2 秒後に自動で本保存されるので、sceneDirty は
@@ -2003,7 +2004,7 @@ void McpRegistrar::RegisterEntity(Application& app, McpContext& ctx)
             // ★読み込み中の new_scene は受け付けない（open_scene と同じ流儀で明示エラー）。
             //   起動直後に受けると、読み込み途中のシーンや後から消化される pendingLoadPath と競合し、
             //   空シーンへの編集が既存シーンに自動保存される事故が実際に起きた。黙って成功を返さない。
-            if (app.m_loading || app.m_sceneLoadJob || app.Sub<McpIoState>().loadReply.client != 0 || !app.m_editorCtx->pendingLoadPath.empty()
+            if (app.m_loading || app.Sub<LoadingState>().sceneLoadJob || app.Sub<McpIoState>().loadReply.client != 0 || !app.m_editorCtx->pendingLoadPath.empty()
                 || app.m_editorCtx->pendingNewScene)
                 throw McpError(McpErr::ModeConflict, "a scene/project load is in progress; new_scene was not applied",
                     "読み込み中は新規シーンを作れない（既存シーンへ上書きされる恐れ）。dx12_ping の sceneLoading が false になってから呼び直す");

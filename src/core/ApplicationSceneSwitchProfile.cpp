@@ -6,6 +6,7 @@
 // 既定では何もしない。Arm するのは環境変数 DX12E_SCENE_SWITCH_PROFILE=1 か MCP の op:"arm" / "start" だけ。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/LoadingState.h"
 #include "core/sub/McpIoState.h"
 #include "core/AppAccess.h"
 #include "core/LoadProfile.h"
@@ -270,7 +271,7 @@ void AppAccess::SceneSwitchFrameBegin(Application& app)
 
     // ---- 環境変数の自動切替（配布ゲーム用）: 起動が落ち着いたら始め、終わったら結果を書いて終了する ----
     if (!g_autoPlan.empty() && !g_autoStarted && ss::S().frameCounter >= 240 && g_drv.st == Driver::St::Idle && !ss::Recording()
-        && !app.m_loading && !app.m_sceneLoadJob && app.m_editorCtx && app.m_editorCtx->pendingGameLoadPath.empty())
+        && !app.m_loading && !app.Sub<LoadingState>().sceneLoadJob && app.m_editorCtx && app.m_editorCtx->pendingGameLoadPath.empty())
     {
         g_autoStarted = true;
         g_drv = Driver{};
@@ -332,14 +333,14 @@ void AppAccess::SceneSwitchFrameBegin(Application& app)
     if (g_drv.mode == "runtime")
     {
         if (app.m_engineMode != Application::EngineMode::Playing) { DriverFail("not playing (runtime mode needs dx12_play)"); return; }
-        if (app.m_sceneLoadJob || !app.m_editorCtx->pendingGameLoadPath.empty()) { DriverFail("a scene load is already in progress"); return; }
+        if (app.Sub<LoadingState>().sceneLoadJob || !app.m_editorCtx->pendingGameLoadPath.empty()) { DriverFail("a scene load is already in progress"); return; }
         ss::BeginSwitch(rel, "runtime");
         app.m_editorCtx->pendingGameLoadPath = rel;
     }
     else
     {
         if (app.m_engineMode != Application::EngineMode::Editor) { DriverFail("not in editor mode (editor mode needs dx12_stop)"); return; }
-        if (app.m_loading || app.m_sceneLoadJob || app.Sub<McpIoState>().loadReply.client != 0 || !app.m_editorCtx->pendingLoadPath.empty())
+        if (app.m_loading || app.Sub<LoadingState>().sceneLoadJob || app.Sub<McpIoState>().loadReply.client != 0 || !app.m_editorCtx->pendingLoadPath.empty())
         { DriverFail("a scene load is already in progress"); return; }
         ss::BeginSwitch(rel, "editor");
         app.m_editorCtx->pendingLoadPath = PathResolver::AssetsDir() + rel;

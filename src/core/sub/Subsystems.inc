@@ -48,6 +48,10 @@ SUBSYSTEM(Git, GitState, "core/sub/GitState.h")   // 段 4b: Git / GitHub の UI
 #include "core/sub/LightingState.h"
 #endif
 SUBSYSTEM(Lighting, LightingState, "core/sub/LightingState.h")   // 段 5: クラスタ / デカール / クッキー・IES / IBL セット LRU
+#ifdef UNO_SUBSYSTEM_INCLUDES
+#include "core/sub/LoadingState.h"
+#endif
+SUBSYSTEM(Loading, LoadingState, "core/sub/LoadingState.h")   // 段 6: シーン読み込み（状態機械 / ロード演出 / 段階ロードのジョブ / 非同期先読み）
 // ==== r4 end ====
 // ==== lane-A begin ====
 // ==== lane-A end ====

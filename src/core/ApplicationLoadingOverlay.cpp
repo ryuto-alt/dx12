@@ -3,6 +3,7 @@
 //   ・メインスレッドの仕事は「コマンドを積む」だけ。窓・D3D11・D2D は専用スレッドが持つ（メインのスワップチェーンには触れない）。
 //   ・--background / --headless: 窓は画面外（-20000）/ 窓なし（WARP）。
 #include "core/ApplicationInternal.h"
+#include "core/sub/LoadingState.h"
 #include "core/loading/LoadingConfig.h"
 #include "core/vfs/Vfs.h"
 #include "editor/EditorLayer.h"
@@ -42,11 +43,11 @@ loading::OverlayRect Application::ComputeLoadingOverlayRect() const
 void Application::SyncLoadingOverlayViewport(bool force)
 {
     const loading::OverlayRect r = ComputeLoadingOverlayRect();
-    if (!force && r.x == m_loadingOverlayRect.x && r.y == m_loadingOverlayRect.y
-        && r.w == m_loadingOverlayRect.w && r.h == m_loadingOverlayRect.h)
+    if (!force && r.x == Sub<LoadingState>().loadingOverlayRect.x && r.y == Sub<LoadingState>().loadingOverlayRect.y
+        && r.w == Sub<LoadingState>().loadingOverlayRect.w && r.h == Sub<LoadingState>().loadingOverlayRect.h)
         return;
-    m_loadingOverlayRect = r;
-    m_loadingOverlay.SetViewport(r);
+    Sub<LoadingState>().loadingOverlayRect = r;
+    Sub<LoadingState>().loadingOverlay.SetViewport(r);
 }
 
 void Application::ReloadLoadingConfig()
@@ -60,8 +61,8 @@ void Application::ReloadLoadingConfig()
         cfg = loading::LoadingConfig{};
     }
     for (const auto& w : warnings) Logger::Warn("loading.json: {}", w);
-    m_loadingConfig = cfg;
-    m_loadingOverlay.SetConfig(cfg);
+    Sub<LoadingState>().loadingConfig = cfg;
+    Sub<LoadingState>().loadingOverlay.SetConfig(cfg);
 }
 
 void Application::InitLoadingOverlay()
@@ -77,32 +78,32 @@ void Application::InitLoadingOverlay()
         cfg = loading::LoadingConfig{};
     }
     for (const auto& w : warnings) Logger::Warn("loading.json: {}", w);
-    m_loadingConfig = cfg;
+    Sub<LoadingState>().loadingConfig = cfg;
 
-    m_loadingOverlay.SetLog([](const std::string& s) { Logger::Info("{}", s); });
-    m_loadingOverlay.SetWaitForFirstPresent(true);   // 新シーンの最初のフレームを Present してから消す（SceneLoadReveal が通知）
-    m_loadingOverlayRect = ComputeLoadingOverlayRect();
-    m_loadingOverlay.Attach(m_loadPipe, hwnd, m_loadingOverlayRect, cfg);
+    Sub<LoadingState>().loadingOverlay.SetLog([](const std::string& s) { Logger::Info("{}", s); });
+    Sub<LoadingState>().loadingOverlay.SetWaitForFirstPresent(true);   // 新シーンの最初のフレームを Present してから消す（SceneLoadReveal が通知）
+    Sub<LoadingState>().loadingOverlayRect = ComputeLoadingOverlayRect();
+    Sub<LoadingState>().loadingOverlay.Attach(Sub<LoadingState>().loadPipe, hwnd, Sub<LoadingState>().loadingOverlayRect, cfg);
     Logger::Info("ロード画面を有効にしました（style={}, skipBelowMs={}）", loading::StyleName(cfg.style), cfg.skipBelowMs);
 }
 
 void Application::ShutdownLoadingOverlay()
 {
-    m_loadingOverlay.Detach();   // リスナーを外してスレッドを合流
+    Sub<LoadingState>().loadingOverlay.Detach();   // リスナーを外してスレッドを合流
 }
 
 // Lua の表（loadScene / fadeToScene / sceneTransition / transitionToScene の末尾）。次のロード 1 回だけ有効。
 void Application::StashLoadOptions(const std::string& rel, const loading::OptionMap& om)
 {
     std::vector<std::string> warn;
-    m_loadOptStash.Set(rel, loading::ParseLoadOptions(om, &warn));
+    Sub<LoadingState>().loadOptStash.Set(rel, loading::ParseLoadOptions(om, &warn));
     for (const auto& w : warn) Logger::Warn("loadScene のオプション: {}", w);
 }
 
 void Application::ApplyStashedLoadOptions(const std::string& rel)
 {
     // 切替先が違う要求（別の要求が先に来た）には使わない。使っても使わなくても 1 回で捨てる。
-    if (auto o = m_loadOptStash.Take(rel)) m_loadingOverlay.SetNextLoadOptions(*o);
+    if (auto o = Sub<LoadingState>().loadOptStash.Take(rel)) Sub<LoadingState>().loadingOverlay.SetNextLoadOptions(*o);
 }
 
 } // namespace dx12e

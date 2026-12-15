@@ -54,8 +54,10 @@
 #include "hardware/HwConfig.h"       // ReinitHardware の引数（nlohmann を出さない軽いヘッダ）
 #include "renderer/DrawItem.h"      // 描画リストの要素（エディタのピッキングも読むので独立ヘッダ）
 #include "renderer/LightBudget.h"             // 効かないライトの判定 / 上限超過警告の 1 回だけ制御
-#include "core/loading/SceneLoadPipeline.h"  // シーン読み込みの状態機械 S0〜S6（値メンバで持つので完全型が要る）
-#include "core/loading/LoadingOverlay.h"     // ロード演出（専用スレッドの重ね窓。値メンバ）
+#include "core/SceneAssetRef.h"              // SceneAssetRef（PreparedScene が値で持つ）
+#include "core/loading/LoadingConfig.h"      // loading::OptionMap（StashLoadOptions の引数。標準ライブラリだけの軽いヘッダ）
+// ★SceneLoadPipeline / LoadingOverlay / SceneLoadJob などの状態は core/sub/LoadingState.h（R4 段 6）。`Sub<LoadingState>()` で読む。
+namespace dx12e::loading { class SceneLoadPipeline; struct LoadRequest; struct OverlayRect; }
 
 // Forward declarations for graphics module
 namespace dx12e
@@ -194,16 +196,6 @@ class PlaySession;   // GetPlaySession() の戻り値。完全型は core/PlaySe
 //   分割の目的は「別々の機能を別々の担当が同時に触れること」。実装は該当テーマの
 //   ファイルへ足すこと。**このヘッダへメンバを足すと全 TU が再コンパイル対象になる**
 //   （build/release の ninja 依存 DB はヘッダ変更を取りこぼすので、その際は --clean-first）。
-// シーン先読みが温める 1 参照。テクスチャは (srgb, usage) までキーに入るので、
-// パスだけでは実ロード経路のキャッシュキーと一致せず、先読みが空振りする。
-struct SceneAssetRef
-{
-    std::string  path;                                  // assets 相対
-    bool         isTexture = true;                      // false = モデル
-    bool         srgb      = true;                      // 法線/ORM は false
-    TextureUsage usage     = TextureUsage::BaseColor;   // 圧縮形式が変わる
-};
-
 // シーンの「準備」の結果（実体化より前に、読めること・解釈できることを確かめた証）。形式に依らない
 // （JSON と クック済み .unoscene。先頭の magic で判別）。
 struct PreparedScene
@@ -1131,25 +1123,19 @@ private:
     void CancelSceneLoad(const char* why);                         // 窓を閉じた / Play を止めた: ジョブを捨てる
     void RecoverSceneLoadAfterException();                         // フレームで例外が出たとき、進行中の読み込みを終わらせる（S6 なら表示、それ以外は取り消し）
     void EditorLoadFailed(const std::string& fullPath, const std::string& rel, const std::string& why);   // エディタで開けなかったときの後始末（保存を止める・MCP へ失敗を返す）
-    bool SceneBuilding() const { return m_loadPipe.IsBuilding(); }
+    bool SceneBuilding() const;   // 定義は ApplicationScene.cpp（LoadingState.h の完全型が要るので）
     // リサイズを保留しておくか（読み込み中は保留。ただし S4 のあとで保留中のリサイズを通すために覆いを 1 枚はさんでいる間は通す）
-    bool SceneLoadBlocksResize() const { return m_loadPipe.BlocksResize() && !(m_sceneLoadJob && m_sceneLoadJob->resizeWindow); }
+    bool SceneLoadBlocksResize() const;   // 同上
     void RenderSceneLoadingOverlay();  // ロード中のオーバーレイ（進捗バー付き。ImGui の既存のものが可視のフォールバック）
     // 参照アセット1件をキャッシュへ載せる（先読み / 段階ロードの両方から使う）
     void WarmSceneAssetRef(const SceneAssetRef& ref, ID3D12GraphicsCommandList* cmdList);
-    bool IsSceneLoadJobActive() const { return m_sceneLoadJob != nullptr; }
+    bool IsSceneLoadJobActive() const;   // 定義は ApplicationScene.cpp
 public:
     // 表示側（LoadingOverlay 等）が ILoadListener を登録する口（BeginLoading / EndLoading / 段の変化 / 最初のフレームの Present）。
-    loading::SceneLoadPipeline& SceneLoadPipelineRef() { return m_loadPipe; }
+    loading::SceneLoadPipeline& SceneLoadPipelineRef();   // 定義は ApplicationScene.cpp
 private:
-    loading::SceneLoadPipeline m_loadPipe;
-
-    // ---- ロード演出（LoadingOverlay。専用スレッドの重ね窓。docs/LOADING_OVERLAY.md）。ApplicationLoadingOverlay.cpp ----
-    // m_loadPipe より後ろに宣言する（破棄はこちらが先。Shutdown でも明示的に Detach する）。
-    loading::LoadingOverlay m_loadingOverlay;
-    loading::LoadingConfig  m_loadingConfig;                  // assets/loading.json（無ければ既定 = gauge）
-    loading::OverlayRect    m_loadingOverlayRect{};           // 直近に渡した矩形（変化したときだけ SetViewport）
-    loading::LoadOptionStash m_loadOptStash;                  // Lua の表（loadScene(path, {…})）。次のロード 1 回だけ有効
+    // ★シーン読み込みの状態機械（旧 m_loadPipe）/ ロード演出（旧 m_loadingOverlay m_loadingConfig m_loadingOverlayRect m_loadOptStash）は
+    //   core/sub/LoadingState.h（R4 段 6）。`Sub<LoadingState>()` で読む。ロード演出の関数は ApplicationLoadingOverlay.cpp。
     void InitLoadingOverlay();            // 起動時 1 回（窓・パイプラインができたあと）。loading.json を読み、リスナー登録
     void ReloadLoadingConfig();           // プロジェクトを開き直したときなど（loading.json の読み直し）
     void ShutdownLoadingOverlay();        // 終了時（スレッドを合流）
@@ -1162,9 +1148,8 @@ private:
     // 進み具合を Lua から読めるので、ゲーム側のロード画面が実測で動かせる。
     void UpdateScenePreloadJob(ID3D12GraphicsCommandList* cmdList);
     void CancelScenePreloadJob();   // シーン切替が始まったら捨てる（読む意味が無くなるため）
-    f32  GetScenePreloadProgress() const { return m_scenePreloadProgress; }
-    std::string GetScenePreloadCurrent() const
-    { return m_scenePreloadJob ? m_scenePreloadJob->current : std::string(); }
+    f32  GetScenePreloadProgress() const;        // 定義は ApplicationScene.cpp
+    std::string GetScenePreloadCurrent() const;  // 同上
     // プロジェクト内の【全シーン】が参照するテクスチャを集め、BC 圧縮キャッシュ作りを
     // バックグラウンドで始める。シーンを開くたびに圧縮待ちを食らうのをやめるための仕込み。
     // エディタでプロジェクトを開き終わった直後に 1 回だけ呼ぶ。
@@ -1457,46 +1442,7 @@ private:
     std::string        m_loadStatus;
     // ★読み込み元の ProjectInfo（旧 m_loadInfo）と Project 窓の切り替え先（旧 m_pendingProjectSwitch）は core/sub/ProjectState.h。
 
-    // ---- 段階的シーンロード ----
-    struct SceneLoadJob
-    {
-        std::string              fullPath;    // シーンの絶対パス
-        std::string              rel;         // assets 相対パス
-        bool                     runtime = false;  // true=Play中の切替 / false=エディタで開く
-        std::vector<SceneAssetRef> assets;    // 先読み対象（パス + 色空間/用途）
-        size_t                   next  = 0;   // assets の消化位置
-        f32                      spin  = 0.0f;
-        int                      frames = 0;  // ジョブ開始から進めたフレーム数（0 = UI を出すだけ）
-        // 「今なにをしているか」を画面に出すための現在処理中アセット（assets 相対）。
-        // 総数と消化数だけだと、1 件に数秒かかる初回の BC 圧縮で固まったように見える。
-        std::string              current;
-        // 大きいシーンは「UI を出してから」参照アセットを走査する。
-        // ★以前は kSceneLoadBigFileBytes を超えると走査そのものを諦めていた（assets が空）。
-        //   その結果、いちばん重いシーンに限って進捗が %表示にならず、往復するだけのバーになり、
-        //   実測 55 秒のロード中ずっと「フリーズしたのか判別できない」状態だった。
-        //   走査は 1MB のシーンで数十 ms しかかからないので、UI を 1 枚出した後に回せば
-        //   「固まって見える」ことなく件数が得られる。
-        bool                     needsScan = false;
-        // 経過時間と残り時間の推定（%だけだと 1 件が重いときに進んでいるか分からない）。
-        std::chrono::steady_clock::time_point warmStart{};
-        bool                     warmStarted = false;
-        // テクスチャの Prepare ジョブを投げたか（設計書 §4.2。投げた後は Commit だけをメインで予算つきで進める）
-        bool                     prepStarted = false;
-        size_t                   texTotal = 0, modelsDone = 0, modelsTotal = 0;   // 進捗の分母 / 分子（モデルは同期ロード）
-        size_t                   texPending = 0;   // まだ Commit されていないテクスチャ（ResourceManager の待ち件数）
-        // ---- 状態機械（PumpSceneLoad）が使う ----
-        bool                     staged = false;       // 重いシーン: S2/S3 を数フレームに分ける（false = 同じ呼び出しで S4 まで通る）
-        bool                     destroyed = false;    // S1（旧シーンの破棄）を済ませたか
-        bool                     buildScoped = false;  // 計測の「構築区間」（sceneswitch::BuildBegin）を開いているか
-        bool                     buildOk = false;      // S4〜S5 が成功したか（成功したときだけ S6 の入口で m_currentSceneRel を確定する）
-        bool                     resizeWindow = false; // S4 のあと、保留中のリサイズを処理するために覆いのフレームを 1 枚はさんでいる間（Run がリサイズを通す）
-        std::string              prepareFormat;        // PrepareSceneData が読んだ形式（"json"）
-    };
-    // ★ロードの要求を受理してから End（最初のフレームの Present）までの間だけ非 null（旧: 重いシーンの段階ロード中だけ）。
-    //   「シーンの読み込みが進行中」の判定（MCP の busy / Play の保留 / トランジションの SetHold）はこの有無を見る。
-    std::unique_ptr<SceneLoadJob> m_sceneLoadJob;
-    // S4 で新シーンを読めたら立つ（S6 で m_currentSceneRel へ確定するまでの間、SaveService の「いまのシーン」の問い合わせにだけ使う）。
-    std::string m_loadingSceneRel;
+    // ★段階的シーンロードのジョブ（旧 Application::SceneLoadJob / m_sceneLoadJob）と m_loadingSceneRel は core/sub/LoadingState.h（R4 段 6）。
     // 参照アセットがこれ以上あるシーンは分割ロード＋ローディング UI に切り替える。
     // これ未満なら1フレームで終わるので従来どおり同期ロード（画面の一瞬のチラつきを避ける）。
     static constexpr size_t kSceneLoadAsyncThreshold = 8;
@@ -1511,46 +1457,11 @@ private:
     // 参照のテクスチャへ Prepare ジョブを投げる（既にキャッシュ済み / 準備中は何もしない）。戻り値 = テクスチャ参照の数
     size_t KickTexturePrepare(const std::vector<SceneAssetRef>& refs);
 
-    // ---- 非同期シーン先読み（Lua: preloadSceneAsync）----
-    // ★同期版 preloadScene は参照アセットを【1 フレームで全部】読む。重いシーンでは
-    //   十数秒メッセージポンプが止まり、ゲーム側のロード画面は 1 枚も更新されない
-    //   ＝「前の絵のまま固まった」＝Windows に「応答していません」と言われる。
-    //   こちらは SceneLoadJob と同じ「予算つきで少しずつ」の流儀で、シーンは切り替えずに
-    //   キャッシュだけ温める。読んでいる間もゲームの OnUpdate と描画が回り続ける。
-    struct ScenePreloadJob
-    {
-        std::string                rel;               // assets 相対のシーンパス
-        std::vector<SceneAssetRef> assets;            // 先読み対象（パス + 色空間/用途）
-        size_t                     next = 0;          // assets の消化位置
-        // 走査(CollectSceneAssetRefs)は 1.4MB のシーンで数十 ms 掛かる。要求されたフレームで
-        // 走らせるとゲーム側が「重い呼び出しの前に 1 枚描く」段取りを組めないので、
-        // UI が 1 枚出た次のフレームへ回す（SceneLoadJob の needsScan と同じ流儀）。
-        bool                       needsScan = true;
-        std::string                current;           // いま読んでいるファイル（表示用）
-        // ---- 段1: BC 圧縮だけ先にワーカーへ逃がす（キャッシュが冷たいとき用）----
-        // BC7 圧縮は 1 枚で数秒かかる。メインスレッドで踏むと予算を付けても【その 1 件】で
-        // 1 フレームが数秒になり、結局固まって見える。圧縮は AssetPrewarmer に任せ、
-        // 終わってから GPU アップロードだけメインで回す。
-        bool   prewarmStarted = false;
-        bool   prewarmDone    = false;
-        size_t prewarmTotal   = 0;   // ワーカーに渡した枚数（0 = 段1 なし）
-        // ---- 段3: テクスチャは Prepare（ワーカー）+ Commit（メイン・予算つき）、モデルは同期（SceneLoadJob と同じ分担）----
-        bool   prepStarted = false;
-        size_t texTotal = 0, modelsDone = 0, modelsTotal = 0;
-        std::chrono::steady_clock::time_point start{};
-    };
-    std::unique_ptr<ScenePreloadJob> m_scenePreloadJob;   // null = 先読みしていない
-    std::string m_pendingScenePreloadAsync;   // Lua preloadSceneAsync の保留分（同時に1本）
-    // 先読みが済んだシーン（Lua: isScenePreloaded）。★キャッシュ（テクスチャ・モデル）は追い出せない
-    // （SRV 添字が永続である前提＝ResourceManager のコメント）ので LRU の上限は付けない。シーン切替で消えるのは「済み」の印だけ。
-    std::unordered_set<std::string> m_preloadedScenes;
+    // ★非同期シーン先読み（Lua: preloadSceneAsync）の状態（旧 ScenePreloadJob / m_scenePreloadJob / m_pendingScenePreloadAsync / m_preloadedScenes /
+    //   m_scenePreloadProgress / m_pendingScenePreloads）は core/sub/LoadingState.h（R4 段 6）。
     // PSO の先作り（PsoPrewarmTick）の世代。エディタのシーンを開く（m_sceneGeneration と同時）/ ランタイムのシーン切替で増える。
     // ★m_sceneGeneration（MCP の STALE_SCENE 検出用）の意味は変えない。
     int m_psoPrewarmGeneration = 0;
-    // 0..1。ジョブが無いときは 1（「読むものが無い」も「読み終わった」も 1）。
-    // ★要求を受けた瞬間に 0 へ落とすこと。ジョブはフレーム境界で作るので、
-    //   そうしないと要求直後の 1 回だけ 1 が返り、ゲーム側が「もう終わった」と誤解する。
-    f32 m_scenePreloadProgress = 1.0f;
     // 1フレームで非同期先読みに使ってよい時間(ms)。SceneLoadJob より少し多めに取る。
     // ロード画面は絵が軽い（黒地に線が数本）ので、10ms 使っても 60fps を保てる。
     static constexpr f64 kScenePreloadBudgetMs = 10.0;
@@ -2102,7 +2013,6 @@ private:
     // シーントランジション（WP9）
     std::unique_ptr<SceneTransition> m_sceneTransition;
     std::string                      m_transitionTargetScene;  // 中間点でロードする assets 相対パス（空=ロード無し）
-    std::vector<std::string>         m_pendingScenePreloads;   // Lua preloadScene の保留分（cmdList のあるフレーム境界で処理）
 
     // プロジェクトの既定トランジション（エディタの「トランジション」窓で選ぶプリセット）。
     // settings.json の "scene_transition_type" / "scene_transition_dur" に保存され、

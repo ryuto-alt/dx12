@@ -153,7 +153,7 @@ void TestWiring()
     CHECK(app.find("!Sub<McpJobState>().undoRequests.empty()") != std::string::npos);
     CHECK(app.find("Sub<PlayState>().deterministicFramesLeft > 0") != std::string::npos);
     CHECK(app.find("m_benchReply.client != 0") != std::string::npos);
-    CHECK(app.find("m_loading || m_scenePreloadJob != nullptr") != std::string::npos);
+    CHECK(app.find("m_loading || Sub<LoadingState>().scenePreloadJob != nullptr") != std::string::npos);
     CHECK(app.find("m_thumbRenderer->GetPendingCount() > 0") != std::string::npos);
     CHECK(app.find("m_ptHost && m_ptHost->Busy()") != std::string::npos);
     // FU-E-15: editor_command_run の待ちと、未応答の遅延応答の数え上げ

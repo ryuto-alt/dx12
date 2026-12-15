@@ -6,6 +6,7 @@
 #include "editor/UiWidgets.h"
 #include "editor/PropertyGrid.h"   // フェーズ 1b: ビルド設定窓を pg:: 2 カラムへ
 #include "core/ApplicationInternal.h"
+#include "core/sub/LoadingState.h"
 #include "core/sub/GitState.h"
 #include "core/sub/BuildState.h"
 #include "core/sub/ProjectState.h"
@@ -212,9 +213,9 @@ void Application::UpdateProjectLoad(f32 dt)
     // フェーズ3: シーンロード（pending* と段階ロードのジョブ）が消化されたら次へ
     // ローディング画面とスプラッシュに「今どのアセットを読んでいるか」を出す。
     // 総数と件数だけだと、1 件に数秒かかる初回の BC 圧縮で固まったように見える。
-    if (m_sceneLoadJob)
+    if (Sub<LoadingState>().sceneLoadJob)
     {
-        const SceneLoadJob& job = *m_sceneLoadJob;
+        const SceneLoadJob& job = *Sub<LoadingState>().sceneLoadJob;
         char buf[320];
         if (!job.assets.empty())
         {
@@ -253,7 +254,7 @@ void Application::UpdateProjectLoad(f32 dt)
     }
 
     bool pendingScene = !m_editorCtx->pendingLoadPath.empty() || m_editorCtx->pendingNewScene
-                     || m_sceneLoadJob != nullptr;
+                     || Sub<LoadingState>().sceneLoadJob != nullptr;
     if (m_loadSceneWaitFrames > 0) --m_loadSceneWaitFrames;
     if (m_loadSceneWaitFrames == 0 && !pendingScene)
     {
@@ -749,7 +750,7 @@ bool Application::ConfirmSceneNotChangedOnDisk()
 
 void Application::UpdateGitSceneSync(f32 dt)
 {
-    if (!m_editorCtx || !m_scene || m_isGameMode || m_showLauncher || m_loading || m_sceneLoadJob) return;
+    if (!m_editorCtx || !m_scene || m_isGameMode || m_showLauncher || m_loading || Sub<LoadingState>().sceneLoadJob) return;
     if (m_engineMode != EngineMode::Editor || Sub<ProjectState>().projectInfo.rootDir.empty()) return;
     if (Sub<GitState>().sceneChangeModal) return;
     if (!m_editorCtx->pendingLoadPath.empty() || m_editorCtx->pendingNewScene) return;

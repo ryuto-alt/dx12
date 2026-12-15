@@ -11,6 +11,7 @@
 #include "core/AppAccess.h"
 #include "core/Application.h"
 #include "core/ApplicationInternal.h"
+#include "core/sub/LoadingState.h"
 #include "core/sub/McpIoState.h"
 #include "core/mcp/McpManifestBuild.h"
 #include "editor/EditorContext.h"
@@ -76,7 +77,7 @@ struct AppAccess::LuaDbgHost final : luadbg::IHost
     {
         Application& a = *app;
         if (a.m_isGameMode || !a.m_window || !a.m_editorCtx || !a.m_imguiManager) return false;
-        if (a.m_loading || a.m_sceneLoadJob || a.SceneBuilding() || a.m_modeChangeRequested) return false;
+        if (a.m_loading || a.Sub<LoadingState>().sceneLoadJob || a.SceneBuilding() || a.m_modeChangeRequested) return false;
         if (a.m_window->ShouldClose()) return false;
         if (stoppedActive) return false;   // 停止中の Render から呼ばれた Lua では止まらない
         return true;

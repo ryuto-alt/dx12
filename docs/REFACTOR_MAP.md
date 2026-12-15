@@ -286,6 +286,24 @@ GPU リソース / ディスクリプタを持つ State を段 2 以降で移す
 - Application のまま残したもの: `m_clusteredEnabled` `m_clusterDebugMode` `m_lightsDropped*` `m_warnSceneLights`(設定・診断のフラグ。型が軽い)、`m_contactLocal*`、`m_envCubeTex` / `m_envCubeSrvIndex`(アクティブなセットの環境キューブ)。
 - 破棄順は変えていない。`Shutdown()` の clusteredLighting → decalSystem → … → lightCookies の明示 reset と、`ReleaseIblEnvResources()` の位置は元のまま(参照先が `Sub<LightingState>()` に変わっただけ)。
 
+## R4 段 6: Loading(LoadingState)
+
+`src/core/sub/LoadingState.h`(`SUBSYSTEM(Loading, LoadingState, ...)`)。使う TU は `#include "core/sub/LoadingState.h"` を書いて `Sub<LoadingState>()`(MCP の AppAccess / 自由関数側は `app.Sub<LoadingState>()`)を呼ぶ。名前は旧メンバから `m_` だけを外した。
+
+| 旧(Application のメンバ) | 新 |
+|---|---|
+| `m_loadPipe`(SceneLoadPipeline の状態機械 S0〜S6) | `.loadPipe` |
+| `m_loadingOverlay` / `m_loadingConfig` / `m_loadingOverlayRect` / `m_loadOptStash`(ロード演出) | `.loadingOverlay` / `.loadingConfig` / `.loadingOverlayRect` / `.loadOptStash` |
+| `Application::SceneLoadJob` / `m_sceneLoadJob` / `m_loadingSceneRel` | `dx12e::SceneLoadJob`(名前空間直下の struct。LoadingState.h で定義) / `.sceneLoadJob` / `.loadingSceneRel` |
+| `Application::ScenePreloadJob` / `m_scenePreloadJob` / `m_pendingScenePreloadAsync` / `m_preloadedScenes` / `m_scenePreloadProgress` / `m_pendingScenePreloads` | `dx12e::ScenePreloadJob` / `.scenePreloadJob` / `.pendingScenePreloadAsync` / `.preloadedScenes` / `.scenePreloadProgress` / `.pendingScenePreloads` |
+| `SceneAssetRef`(Application.h の先頭に定義) | `core/SceneAssetRef.h`(独立ヘッダ。Application.h と LoadingState.h が include) |
+
+- Application.h から外した include: `core/loading/SceneLoadPipeline.h` / `core/loading/LoadingOverlay.h`(`loading::SceneLoadPipeline` / `LoadRequest` / `OverlayRect` は前方宣言。`loading::OptionMap` のため標準ライブラリだけの `core/loading/LoadingConfig.h` は残した)。
+- Application のままにしたもの: `m_sceneGeneration`(MCP の STALE_SCENE 検出。共通の面)、`m_psoPrewarmGeneration`、`kScene*` の定数(型が軽い)、`m_loading` / `m_loadThread*`(プロジェクトの非同期ロード。シーン読み込みではない)、`m_transitionTargetScene`(トランジション)。
+- 旧インラインだった `SceneBuilding()` / `SceneLoadBlocksResize()` / `IsSceneLoadJobActive()` / `SceneLoadPipelineRef()` / `GetScenePreloadProgress()` / `GetScenePreloadCurrent()` は、State の完全型が要るので `ApplicationScene.cpp` へ移した(中身は同じ)。
+- 初期化・破棄の順は変えていない。`ShutdownLoadingOverlay()`(`Detach` = リスナーを外してオーバーレイのスレッドを join)の呼び出し位置は元のまま。LoadingState の中の宣言順は旧 Application と同じ(`loadPipe` → `loadingOverlay` …)で、破棄は宣言の逆(オーバーレイが先)。`m_sub` が壊れるのは `~Application` のメンバ破棄の段で、Shutdown の**後**。オーバーレイのスレッドは Shutdown までに join 済みで、GPU リソース(D3D12)は持たない(専用の D2D / DComp。Application の GraphicsDevice とは無関係)ので、GPU リソースの解放順は変わらない。
+- `tests/frame_throttle_test.cpp` の「Application.cpp の中身の文字列」チェックを `Sub<LoadingState>().scenePreloadJob` の形に合わせた。
+
 ## R4 段 7: McpContext と MCP 登録の自由関数化
 
 新しい MCP method のグループを足すときに **Application.h を触らない**ための形。

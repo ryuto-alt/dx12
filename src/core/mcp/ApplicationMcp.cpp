@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の MCP ディスパッチ表の節）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/LoadingState.h"
 #include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
@@ -403,7 +404,7 @@ std::string Application::HandleMcpCommand(uint64_t client, const std::string& li
                     // ハンドラが弾く要求（引数の不備・読み込み中・現在のシーンでない復元）では退避しない（世代を無駄に作らない）
                     if (dr != DR::None)
                     {
-                        const bool busy = m_loading || m_sceneLoadJob || Sub<McpIoState>().loadReply.client != 0 || !m_editorCtx->pendingLoadPath.empty()
+                        const bool busy = m_loading || Sub<LoadingState>().sceneLoadJob || Sub<McpIoState>().loadReply.client != 0 || !m_editorCtx->pendingLoadPath.empty()
                                        || (method == "open_project" && HumanDiscardRequestPending());   // 人の確認の最中（ハンドラが弾く）
                         if (busy) dr = DR::None;
                         else if (method == "open_scene" || method == "open_project")

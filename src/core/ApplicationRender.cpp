@@ -63,6 +63,7 @@
 #include "editor/LightMath.h"   // 新規シーンの太陽の既定（W05-22）
 #include "editor/LauncherScreen.h"   // プロジェクトランチャー
 #include "core/ApplicationInternal.h"
+#include "core/sub/LoadingState.h"
 #include "core/sub/ProjectState.h"
 #include "core/sub/GpuInstState.h"
 #include "core/sub/VgState.h"
@@ -3301,7 +3302,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
     // 未保存なら先に確認する（別シーンを開くと今の変更は完全に消える）。
     bool loadAllowed = false;
     if (!m_editorCtx->pendingLoadPath.empty() && m_engineMode == EngineMode::Editor
-        && !m_sceneLoadJob)
+        && !Sub<LoadingState>().sceneLoadJob)
     {
         bool cancelled = false;
         loadAllowed = m_editorCtx->pendingLoadSkipConfirm || ConfirmDiscardScene(cancelled);
@@ -3336,18 +3337,18 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
 
     // Lua preloadScene: 次シーンが参照するテクスチャ/モデルをキャッシュへ先読み
     // (シーン切替はしない。トランジション中間点の同期ロードを軽くしてカクつきを消す)
-    if (!m_pendingScenePreloads.empty() && nativeCmdList)
+    if (!Sub<LoadingState>().pendingScenePreloads.empty() && nativeCmdList)
     {
-        for (const auto& rel : m_pendingScenePreloads)
+        for (const auto& rel : Sub<LoadingState>().pendingScenePreloads)
             DoScenePreload(rel, nativeCmdList);
-        m_pendingScenePreloads.clear();
+        Sub<LoadingState>().pendingScenePreloads.clear();
     }
 
     // Lua preloadSceneAsync: 上と同じ先読みを【1フレーム数msずつ】進める非同期版。
     // ★段階シーンロード中は回さない。同じフレームで両方が予算を使うと 1 フレームが
     //   倍の長さになり、ロード画面のコマ落ちとして出る（どちらも「固まらせない」ための
     //   仕組みなのに、重なると目的を潰し合う）。
-    if (!m_sceneLoadJob) UpdateScenePreloadJob(nativeCmdList);
+    if (!Sub<LoadingState>().sceneLoadJob) UpdateScenePreloadJob(nativeCmdList);
 
     // Play 中のシーン切替（Lua loadScene/nextScene、またはトランジション中間点）
     {
@@ -3365,7 +3366,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
     }
 
     // ジョブ外で Prepare だけ投げて使われなかった物（軽いシーンの先行 Prepare の余り）を予算つきで片づける。
-    if (!m_sceneLoadJob && m_resourceManager && m_resourceManager->PendingTexturePrepares() > 0 && nativeCmdList)
+    if (!Sub<LoadingState>().sceneLoadJob && m_resourceManager && m_resourceManager->PendingTexturePrepares() > 0 && nativeCmdList)
         m_resourceManager->PumpTextureCommits(nativeCmdList, kSceneCommitBudgetMs, kSceneCommitBytesPerFrame);
 
     // ネットワーク複製: サーバーが RequestSpawn した(またはクライアントが Spawn パケットを
@@ -4407,7 +4408,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
         launcher::SwitchState swState;
         swState.editorMode      = m_engineMode == EngineMode::Editor;
         swState.loading         = m_loading;
-        swState.sceneLoadJob    = static_cast<bool>(m_sceneLoadJob);
+        swState.sceneLoadJob    = static_cast<bool>(Sub<LoadingState>().sceneLoadJob);
         swState.mcpLoadReply    = Sub<McpIoState>().loadReply.client != 0;
         swState.pendingLoadPath = !m_editorCtx->pendingLoadPath.empty();
         swState.buildRunning    = IsBuildRunning();

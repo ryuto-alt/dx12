@@ -21,6 +21,7 @@
 //       プリセットの選択を変えることはない。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/LoadingState.h"
 #include "renderer/DdgiVolume.h"
 #include "ecs/components/SkeletalAnimation.h"
 #include "core/AppAccess.h"
@@ -306,7 +307,7 @@ struct AppAccess::LazyImpl
     {
         if (g.rtDone && g.skinTried && g.upscalerDone && g.ssgiDone) return;   // 全部決着（毎フレームの費用はこの 1 行）
         if (!a.m_graphicsDevice || !a.m_scene || !a.m_commandQueue) return;
-        if (a.m_showLauncher || a.m_loading || a.m_sceneLoadJob) return;   // シーンの読み込み中は設定が定まらない
+        if (a.m_showLauncher || a.m_loading || a.Sub<LoadingState>().sceneLoadJob) return;   // シーンの読み込み中は設定が定まらない
 
         // ---- 要るものを集める（どれも要らなければ GPU 待ちをしない） ----
         const bool needUpscaler = !g.upscalerDone && WantUpscaler(a);

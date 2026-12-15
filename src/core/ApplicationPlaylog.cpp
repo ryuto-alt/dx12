@@ -7,6 +7,7 @@
 //   PlaylogShotHook / ShotPump  … スクショ（バックバッファの矩形を専用の readback へコピー → フェンス完了で取り出す）
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/sub/LoadingState.h"
 #include "core/sub/ProjectState.h"
 #include "core/AppAccess.h"
 #include "core/LogLocation.h"
@@ -279,7 +280,7 @@ void AppAccess::PlaylogBegin(Application& a)
     if (!rec.Begin(bi)) return;
     a.m_eventBus.SetTap([](const EngineEvent& e) { playlog::Recorder().OnEngineEvent(e); });
     static bool s_listener = false;
-    if (!s_listener) { s_listener = true; a.m_loadPipe.AddListener(playlog::LoadListenerInstance()); }
+    if (!s_listener) { s_listener = true; a.Sub<LoadingState>().loadPipe.AddListener(playlog::LoadListenerInstance()); }
 }
 
 void AppAccess::PlaylogEnd(Application& a, const char* reason)

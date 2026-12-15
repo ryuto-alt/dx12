@@ -42,6 +42,7 @@ $files = @{
     BuildState     = 'src/core/sub/BuildState.h'    # R4 段 4a
     GitState       = 'src/core/sub/GitState.h'      # R4 段 4b
     LightingState  = 'src/core/sub/LightingState.h' # R4 段 5
+    LoadingState   = 'src/core/sub/LoadingState.h'  # R4 段 6
     McpRegisterList ='src/core/mcp/McpRegisterList.inc'   # R4 段 7: 登録表に 1 行(.inc は X マクロの中で展開されるので、末尾にコメント行だけを足す)
     McpNewGroup    = ''                                     # R4 段 7: 新しい MCP グループを 1 つ足す(ApplicationMcpBench.cpp + inc に 1 行 + CMake に 1 行。下で特別扱い)
     EditorContext  = 'src/editor/EditorContext.h'
