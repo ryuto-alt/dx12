@@ -7,6 +7,7 @@
 // ★undo: WaterBody を値で追跡する（McpUndo().TrackByJsonKey）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "ecs/components/NameTag.h"
 #include "ecs/components/Transform.h"
 #include "ecs/components/WaterBody.h"
@@ -18,7 +19,7 @@ namespace dx12e
 using namespace appdetail;
 using namespace mcpdata;   // P(...)
 
-void Application::RegisterMcpWaterMethods()
+void McpRegistrar::RegisterWater(Application& app, McpContext& ctx)
 {
     using nlohmann::json;
     McpMeta m;
@@ -40,11 +41,11 @@ void Application::RegisterMcpWaterMethods()
     m.examples = {{"{\"preset\":\"lake\",\"name\":\"Lake\",\"create\":true,\"position\":[0,1,0],\"size\":[120,80]}", "湖を作る"},
                   {"{\"preset\":\"ocean\",\"name\":\"Lake\"}", "既存の水面を海にする"}};
     m.next = {{"set_component", "component:\"waterBody\" で個別のパラメータを変える"}, {"perf_stats", "water ブロックで GPU 時間を見る"}};
-    McpDefine("water_apply_preset", McpMeta(m), DX12E_MCP_HANDLER
+    app.McpDefine("water_apply_preset", McpMeta(m), MCP_REG_HANDLER
         {
             const std::string preset = params.value("preset", std::string());
             if (preset.empty()) throw McpError(McpErr::InvalidParam, "preset が要ります", "lake / ocean / river / pool / swamp のどれか");
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             const bool create = params.value("create", false);
             entt::entity e = entt::null;
             bool created = false;
@@ -55,7 +56,7 @@ void Application::RegisterMcpWaterMethods()
             }
             else if (params.contains("name") && params["name"].is_string())
             {
-                const auto ent = m_scene->FindEntity(params["name"].get<std::string>());
+                const auto ent = app.m_scene->FindEntity(params["name"].get<std::string>());
                 if (ent.IsValid()) e = ent.GetHandle();
             }
             if (e == entt::null)
@@ -83,7 +84,7 @@ void Application::RegisterMcpWaterMethods()
                 reg.emplace<WaterBody>(e);
                 created = true;
             }
-            if (!created) McpUndo().TrackByJsonKey(e, "waterBody");
+            if (!created) app.McpUndo().TrackByJsonKey(e, "waterBody");
             auto& wb = reg.get<WaterBody>(e);
             if (!water::ApplyPreset(wb, preset))
                 throw McpError(McpErr::InvalidParam, "未知のプリセット: " + preset, "lake / ocean / river / pool / swamp（湖 / 海 / 川 / プール / 沼）");

@@ -15,6 +15,7 @@
 // 物理（Jolt）を使わないので **Editor モードで動く**（Play しないと分からない、では手遅れ）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/sub/GpuInstState.h"
 #include "ecs/components/CharacterController.h"
 #include "ecs/components/Colliders.h"
@@ -787,12 +788,12 @@ nlohmann::json Application::McpLayoutSummary()
     return j;
 }
 
-void Application::RegisterMcpValidateMethods()
+void McpRegistrar::RegisterValidate(Application& app, McpContext& ctx)
 {
-    McpDefine("validate_layout", "fix:string,limit:int,offset:int,tolerance:number", DX12E_MCP_HANDLER
+    app.McpDefine("validate_layout", "fix:string,limit:int,offset:int,tolerance:number", MCP_REG_HANDLER
         {
             // Editor 限定。Play 中は物理が物を動かしているので、そこで測った「浮き」は嘘になる。
-            if (m_engineMode == EngineMode::Playing)
+            if (ctx.engineMode() == Application::EngineMode::Playing)
                 throw McpError(McpErr::ModeConflict,
                     "cannot validate layout while Playing; call dx12_stop first",
                     "先に dx12_stop で Editor へ戻してくれ（Play 中は物理が動かした後の位置を測ってしまう）");
@@ -806,7 +807,7 @@ void Application::RegisterMcpValidateMethods()
                                 "有効値のどれかを指定してくれ", {"none", "safe", "all"});
 
             const float tol = params.value("tolerance", 0.001f);
-            LayoutReport rep = RunLayoutValidation(fixMode, tol);
+            Application::LayoutReport rep = app.RunLayoutValidation(fixMode, tol);
 
             // issues が万単位になる（Dead Mall で 9,800 件 = 5 MB）ので、返す件数を打ち切る。
             //   limit 省略 = 既定 1000 件（並びは従来のまま。error が先）・limit:0 で無制限・offset で続き。
@@ -817,9 +818,9 @@ void Application::RegisterMcpValidateMethods()
             const size_t limit  = limitIn < 0 ? kDefaultLimit : (limitIn == 0 ? (std::numeric_limits<size_t>::max)() : static_cast<size_t>(limitIn));
             nlohmann::json issues = nlohmann::json::array();
             nlohmann::json byKind = nlohmann::json::object();
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             size_t issueIndex = 0;
-            for (const LayoutIssue& is : rep.issues)
+            for (const Application::LayoutIssue& is : rep.issues)
             {
                 byKind[is.kind] = byKind.value(is.kind, 0) + 1;
                 const size_t myIndex = issueIndex++;
@@ -854,7 +855,7 @@ void Application::RegisterMcpValidateMethods()
                 {"total",    rep.issues.size()},
                 {"offset",   offset},
                 {"byKind",   std::move(byKind)},
-                {"sceneGeneration", m_sceneGeneration},
+                {"sceneGeneration", app.m_sceneGeneration},
             };
             if (offset + resp["result"]["issues"].size() < rep.issues.size())
             {

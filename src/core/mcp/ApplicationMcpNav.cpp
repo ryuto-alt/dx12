@@ -8,6 +8,7 @@
 // ＝AI が焼いた結果と人が焼いた結果が必ず一致する。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 
 namespace dx12e
 {
@@ -99,81 +100,81 @@ void ReadExtents(const nlohmann::json& params, const nav::NavBuildConfig& c, f32
 }
 } // namespace
 
-void Application::RegisterMcpNavMethods()
+void McpRegistrar::RegisterNav(Application& app, McpContext& ctx)
 {
     using json = nlohmann::json;
 
     // ════════════════════════════════════════════════════════════
     //  生成 / 設定
     // ════════════════════════════════════════════════════════════
-    McpDefine("navmesh_build",
+    app.McpDefine("navmesh_build",
               "agentHeight:number,agentMaxClimb:number,agentMaxSlope:number,agentRadius:number,"
               "boundsMax:vec3,boundsMin:vec3,cellHeight:number,cellSize:number,"
               "filterLedgeSpans:bool,filterLowHanging:bool,maxEdgeLen:number,"
               "maxSimplificationErr:number,maxVertsPerPoly:int,mergeRegionArea:number,"
               "minRegionArea:number,monotonePartition:bool,useBounds:bool",
-              DX12E_MCP_HANDLER
+              MCP_REG_HANDLER
         {
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot build navmesh while Playing",
                                "Play 中に焼いても Stop で巻き戻る。先に dx12_stop してから焼くこと");
 
-            const i32 touched = ApplyNavConfig(params, m_scene->GetNavConfig());
+            const i32 touched = ApplyNavConfig(params, app.m_scene->GetNavConfig());
 
             std::string log, err;
-            if (!NavMeshPanel::BuildForScene(*m_scene, log, err))
+            if (!NavMeshPanel::BuildForScene(*app.m_scene, log, err))
                 throw McpError(McpErr::InvalidParam, err.empty() ? "navmesh build failed" : err,
                                "ログ(stageLog)に各段階の件数が出る。0 になっている段階の直前の設定が原因",
                                log.empty() ? std::vector<std::string>{} : std::vector<std::string>{ log });
 
             resp["ok"]       = true;
             resp["settingsChanged"] = touched;
-            resp["stats"]    = NavStatsJson(m_scene->GetNavMesh());
-            resp["config"]   = NavConfigJson(m_scene->GetNavConfig());
+            resp["stats"]    = NavStatsJson(app.m_scene->GetNavMesh());
+            resp["config"]   = NavConfigJson(app.m_scene->GetNavConfig());
             resp["stageLog"] = log;
             resp["note"]     = "焼いた実体はシーンの隣の .nav。dx12_save_scene で書き出される";
         });
 
-    McpDefine("navmesh_settings",
+    app.McpDefine("navmesh_settings",
               "agentHeight:number,agentMaxClimb:number,agentMaxSlope:number,agentRadius:number,"
               "boundsMax:vec3,boundsMin:vec3,cellHeight:number,cellSize:number,"
               "filterLedgeSpans:bool,filterLowHanging:bool,maxEdgeLen:number,"
               "maxSimplificationErr:number,maxVertsPerPoly:int,mergeRegionArea:number,"
               "minRegionArea:number,monotonePartition:bool,useBounds:bool",
-              DX12E_MCP_HANDLER
+              MCP_REG_HANDLER
         {
-            const i32 touched = ApplyNavConfig(params, m_scene->GetNavConfig());
+            const i32 touched = ApplyNavConfig(params, app.m_scene->GetNavConfig());
             resp["applied"] = touched;
-            resp["config"]  = NavConfigJson(m_scene->GetNavConfig());
+            resp["config"]  = NavConfigJson(app.m_scene->GetNavConfig());
             resp["note"]    = touched > 0 ? "設定だけ変えた。反映するには dx12_navmesh_build"
                                           : "引数が無いので現在値を返しただけ";
         });
 
-    McpDefine("navmesh_info", "", DX12E_MCP_HANDLER
+    app.McpDefine("navmesh_info", "", MCP_REG_HANDLER
         {
-            resp["config"] = NavConfigJson(m_scene->GetNavConfig());
-            resp["stats"]  = NavStatsJson(m_scene->GetNavMesh());
-            resp["debugDraw"] = m_scene->GetNavDebugDraw();
+            resp["config"] = NavConfigJson(app.m_scene->GetNavConfig());
+            resp["stats"]  = NavStatsJson(app.m_scene->GetNavMesh());
+            resp["debugDraw"] = app.m_scene->GetNavDebugDraw();
             resp["note"] = "built=false なら未生成。dx12_navmesh_build で焼く";
         });
 
-    McpDefine("navmesh_clear", "", DX12E_MCP_HANDLER
+    app.McpDefine("navmesh_clear", "", MCP_REG_HANDLER
         {
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot clear navmesh while Playing",
                                "先に dx12_stop で Editor へ戻すこと");
-            const i32 before = m_scene->GetNavMesh().PolyCount();
-            m_scene->GetNavMesh().Clear();
+            const i32 before = app.m_scene->GetNavMesh().PolyCount();
+            app.m_scene->GetNavMesh().Clear();
             resp["cleared"] = before;
             resp["note"] = "シーンを保存すると隣の .nav も消える";
         });
 
-    McpDefine("navmesh_debug", "enabled:bool", DX12E_MCP_HANDLER
+    app.McpDefine("navmesh_debug", "enabled:bool", MCP_REG_HANDLER
         {
             auto it = params.find("enabled");
             if (it != params.end() && !it->is_null())
-                m_scene->SetNavDebugDraw(it->get<bool>());
-            resp["enabled"] = m_scene->GetNavDebugDraw();
+                app.m_scene->SetNavDebugDraw(it->get<bool>());
+            resp["enabled"] = app.m_scene->GetNavDebugDraw();
             resp["note"] = "シーンビューに歩行ポリゴンのワイヤを重ねる"
                            "（明るい線=壁 / 暗い線=ポリゴン同士のポータル）。保存はされない";
         });
@@ -181,10 +182,10 @@ void Application::RegisterMcpNavMethods()
     // ════════════════════════════════════════════════════════════
     //  クエリ
     // ════════════════════════════════════════════════════════════
-    McpDefine("navmesh_path", "from:vec3,searchHeight:number,searchRadius:number,to:vec3",
-              DX12E_MCP_HANDLER
+    app.McpDefine("navmesh_path", "from:vec3,searchHeight:number,searchRadius:number,to:vec3",
+              MCP_REG_HANDLER
         {
-            const nav::NavMesh& nm = m_scene->GetNavMesh();
+            const nav::NavMesh& nm = app.m_scene->GetNavMesh();
             if (nm.Empty())
                 throw McpError(McpErr::InvalidParam, "navmesh is not built",
                                "先に dx12_navmesh_build で焼くこと");
@@ -192,7 +193,7 @@ void Application::RegisterMcpNavMethods()
             const DirectX::XMFLOAT3 a = McpVec3Required(params, "from");
             const DirectX::XMFLOAT3 b = McpVec3Required(params, "to");
             f32 ext[3];
-            ReadExtents(params, m_scene->GetNavConfig(), ext);
+            ReadExtents(params, app.m_scene->GetNavConfig(), ext);
 
             const f32 from[3] = { a.x, a.y, a.z };
             const f32 to[3]   = { b.x, b.y, b.z };
@@ -229,15 +230,15 @@ void Application::RegisterMcpNavMethods()
                 : "目標へ到達できないので「一番近いところまで」を返した（段差/半径で分断されている）";
         });
 
-    McpDefine("navmesh_sample", "point:vec3,searchHeight:number,searchRadius:number", DX12E_MCP_HANDLER
+    app.McpDefine("navmesh_sample", "point:vec3,searchHeight:number,searchRadius:number", MCP_REG_HANDLER
         {
-            const nav::NavMesh& nm = m_scene->GetNavMesh();
+            const nav::NavMesh& nm = app.m_scene->GetNavMesh();
             if (nm.Empty())
                 throw McpError(McpErr::InvalidParam, "navmesh is not built",
                                "先に dx12_navmesh_build で焼くこと");
             const DirectX::XMFLOAT3 p = McpVec3Required(params, "point");
             f32 ext[3];
-            ReadExtents(params, m_scene->GetNavConfig(), ext);
+            ReadExtents(params, app.m_scene->GetNavConfig(), ext);
 
             const f32 pos[3] = { p.x, p.y, p.z };
             f32 out[3]{};
@@ -255,17 +256,17 @@ void Application::RegisterMcpNavMethods()
             resp["note"] = "位置をナビメッシュ上へ落とす（高さは坂道でもボクセル分解能で正確）";
         });
 
-    McpDefine("navmesh_raycast", "from:vec3,searchHeight:number,searchRadius:number,to:vec3",
-              DX12E_MCP_HANDLER
+    app.McpDefine("navmesh_raycast", "from:vec3,searchHeight:number,searchRadius:number,to:vec3",
+              MCP_REG_HANDLER
         {
-            const nav::NavMesh& nm = m_scene->GetNavMesh();
+            const nav::NavMesh& nm = app.m_scene->GetNavMesh();
             if (nm.Empty())
                 throw McpError(McpErr::InvalidParam, "navmesh is not built",
                                "先に dx12_navmesh_build で焼くこと");
             const DirectX::XMFLOAT3 a = McpVec3Required(params, "from");
             const DirectX::XMFLOAT3 b = McpVec3Required(params, "to");
             f32 ext[3];
-            ReadExtents(params, m_scene->GetNavConfig(), ext);
+            ReadExtents(params, app.m_scene->GetNavConfig(), ext);
 
             const f32 from[3] = { a.x, a.y, a.z };
             const f32 to[3]   = { b.x, b.y, b.z };

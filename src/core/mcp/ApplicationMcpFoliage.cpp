@@ -11,6 +11,7 @@
 // ★undo: FoliageLayer を値で追跡する（_set はコピーオンライトの shared_ptr なので、Undo は古い実体へポインタを戻すだけ）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "renderer/foliage/FoliageMath.h"
 #include "ecs/components/FoliageLayer.h"
 #include "ecs/components/NameTag.h"
@@ -69,17 +70,17 @@ foliage::ScatterParams ReadScatterParams(const json& params)
 }
 } // namespace
 
-// ハンドラは [this] しか捕まえない DX12E_MCP_HANDLER と同じ形にしつつ、下のローカル補助ラムダ（値でコピーする）も持たせる。
-#define FOLIAGE_HANDLER                                                                                           [this, resolveLayer, applyModels, makeSurface, setDirtyAndFlush, layerInfo]                                   ([[maybe_unused]] const nlohmann::json& params, [[maybe_unused]] nlohmann::json& resp,                         [[maybe_unused]] const std::string& method, [[maybe_unused]] McpDeferred& deferred,                           [[maybe_unused]] bool& isDeferred, [[maybe_unused]] bool busyPlaying) -> void
+// ハンドラは [&app, ctx] しか捕まえない DX12E_MCP_HANDLER と同じ形にしつつ、下のローカル補助ラムダ（値でコピーする）も持たせる。
+#define FOLIAGE_HANDLER                                                                                           [&app, ctx, resolveLayer, applyModels, makeSurface, setDirtyAndFlush, layerInfo]                                   ([[maybe_unused]] const nlohmann::json& params, [[maybe_unused]] nlohmann::json& resp,                         [[maybe_unused]] const std::string& method, [[maybe_unused]] McpDeferred& deferred,                           [[maybe_unused]] bool& isDeferred, [[maybe_unused]] bool busyPlaying) -> void
 
-void Application::RegisterMcpFoliageMethods()
+void McpRegistrar::RegisterFoliage(Application& app, McpContext& ctx)
 {
     // ------------------------------------------------------------------ 共通の部品（ハンドラから使う）
     // 対象のレイヤー（FoliageLayer を持つエンティティ）を引く。無ければ name 指定のときだけ作る（create=true）。
-    auto resolveLayer = [this](const json& params, bool create, bool& created) -> entt::entity
+    auto resolveLayer = [&app, ctx](const json& params, bool create, bool& created) -> entt::entity
     {
         created = false;
-        auto& reg = m_scene->GetRegistry();
+        auto& reg = app.m_scene->GetRegistry();
         const std::string name = params.value("name", std::string());
         entt::entity e = entt::null;
         if (params.contains("entity") && params["entity"].is_number())
@@ -91,7 +92,7 @@ void Application::RegisterMcpFoliageMethods()
         }
         else if (!name.empty())
         {
-            const auto ent = m_scene->FindEntity(name);
+            const auto ent = app.m_scene->FindEntity(name);
             if (ent.IsValid()) e = ent.GetHandle();
         }
         else
@@ -157,17 +158,17 @@ void Application::RegisterMcpFoliageMethods()
     };
 
     // 表面: terrain / flat / raycast を世界の関数にする（本体は editor/FoliageOps）。
-    auto makeSurface = [this](const json& params, entt::entity layerEntity, DirectX::XMFLOAT4& regionWorld, bool& regionGiven,
+    auto makeSurface = [&app, ctx](const json& params, entt::entity layerEntity, DirectX::XMFLOAT4& regionWorld, bool& regionGiven,
                               std::string& surfaceDesc) -> WorldSurface
     {
-        auto& reg = m_scene->GetRegistry();
+        auto& reg = app.m_scene->GetRegistry();
         foliage_ops::SurfaceRequest rq;
         rq.mode = params.value("surface", std::string("auto"));
         if (rq.mode != "auto" && rq.mode != "terrain" && rq.mode != "flat" && rq.mode != "raycast")
             throw McpError(McpErr::InvalidParam, "unknown surface: " + rq.mode, "auto / terrain / flat / raycast のどれか", {"auto", "terrain", "flat", "raycast"});
         if (params.contains("terrain") && params["terrain"].is_string())
         {
-            const auto ent = m_scene->FindEntity(params["terrain"].get<std::string>());
+            const auto ent = app.m_scene->FindEntity(params["terrain"].get<std::string>());
             if (!ent.IsValid() || !reg.all_of<Terrain>(ent.GetHandle()))
                 throw McpError(McpErr::NotFound, "terrain '" + params["terrain"].get<std::string>() + "' が見つかりません", "dx12_list_entities で地形の名前を確かめてください");
             rq.terrain = ent.GetHandle();
@@ -187,7 +188,7 @@ void Application::RegisterMcpFoliageMethods()
         }
         foliage_ops::BuiltSurface bs;
         std::string err;
-        if (!foliage_ops::BuildSurface(reg, &m_drawItems, layerEntity, rq, bs, err))
+        if (!foliage_ops::BuildSurface(reg, &app.m_drawItems, layerEntity, rq, bs, err))
             throw McpError(McpErr::InvalidParam, err, "surface / terrain / region を確かめてください");
         regionWorld = bs.region;
         regionGiven = bs.regionKnown;
@@ -195,9 +196,9 @@ void Application::RegisterMcpFoliageMethods()
         return bs.fn;
     };
 
-    auto setDirtyAndFlush = [this](entt::entity e)
+    auto setDirtyAndFlush = [&app, ctx](entt::entity e)
     {
-        auto& reg = m_scene->GetRegistry();
+        auto& reg = app.m_scene->GetRegistry();
         auto& l = reg.get<FoliageLayer>(e);
         const NameTag* nt = reg.try_get<NameTag>(e);
         std::string err;
@@ -271,13 +272,13 @@ void Application::RegisterMcpFoliageMethods()
         m.next = {{"foliage_stats", "個数・可視数・GPU 時間を読む"}, {"set_wind", "シーンの風を設定する"}, {"foliage_paint", "円ブラシで追加 / 削除"}};
         m.examples = {{"{\"name\":\"Grass\",\"model\":\"foliage/grass_lod0.glb;foliage/grass_lod1.glb\",\"density\":8,\"minSpacing\":0.15,\"seed\":7}", "地形全面に草"},
                       {"{\"name\":\"Trees\",\"model\":\"foliage/tree_lod0.glb;foliage/tree_lod1.glb;foliage/tree_lod2.glb\",\"density\":0.02,\"minSpacing\":4,\"maxSlopeDeg\":25,\"scaleMin\":0.8,\"scaleMax\":1.4}", "木立（緩斜面だけ）"}};
-        McpDefine("foliage_scatter", McpMeta(m), FOLIAGE_HANDLER
+        app.McpDefine("foliage_scatter", McpMeta(m), FOLIAGE_HANDLER
             {
                 if (busyPlaying) throw McpError(McpErr::ModeConflict, "Play 中は散布できません", "先に dx12_stop で Editor へ戻してください");
-                auto& reg = m_scene->GetRegistry();
+                auto& reg = app.m_scene->GetRegistry();
                 bool created = false;
                 const entt::entity e = resolveLayer(params, true, created);
-                McpUndo().TrackByJsonKey(e, "foliageLayer");
+                app.McpUndo().TrackByJsonKey(e, "foliageLayer");
                 FoliageLayer& layer = reg.get<FoliageLayer>(e);
                 applyModels(layer, params);
                 if (layer.variant0.empty())
@@ -341,13 +342,13 @@ void Application::RegisterMcpFoliageMethods()
             P("variantCount", "int", false, nullptr, "1", "4", "1", "add: 種別の数"),
         };
         m.next = {{"foliage_stats", "個数を確かめる"}};
-        McpDefine("foliage_paint", McpMeta(m), FOLIAGE_HANDLER
+        app.McpDefine("foliage_paint", McpMeta(m), FOLIAGE_HANDLER
             {
                 if (busyPlaying) throw McpError(McpErr::ModeConflict, "Play 中はブラシできません", "先に dx12_stop で Editor へ戻してください");
-                auto& reg = m_scene->GetRegistry();
+                auto& reg = app.m_scene->GetRegistry();
                 bool created = false;
                 const entt::entity e = resolveLayer(params, false, created);
-                McpUndo().TrackByJsonKey(e, "foliageLayer");
+                app.McpUndo().TrackByJsonKey(e, "foliageLayer");
                 FoliageLayer& layer = reg.get<FoliageLayer>(e);
                 foliage::EnsureLoaded(layer);
                 const std::string op = params.value("op", std::string());
@@ -401,17 +402,17 @@ void Application::RegisterMcpFoliageMethods()
         m.effect = McpEffect::WriteScene; m.mode = "editor"; m.timeoutMs = 20000; m.idempotent = true;
         m.aliases = {"dx12_foliage_clear"};
         m.params = {P("name", "string", false, nullptr, nullptr, nullptr, nullptr, "レイヤー名"), P("entity", "int", false, nullptr, nullptr, nullptr, nullptr, "entity id")};
-        McpDefine("foliage_clear", McpMeta(m), FOLIAGE_HANDLER
+        app.McpDefine("foliage_clear", McpMeta(m), FOLIAGE_HANDLER
             {
                 if (busyPlaying) throw McpError(McpErr::ModeConflict, "Play 中は消せません", "先に dx12_stop してください");
                 bool created = false;
                 const entt::entity e = resolveLayer(params, false, created);
-                McpUndo().TrackByJsonKey(e, "foliageLayer");
-                auto& layer = m_scene->GetRegistry().get<FoliageLayer>(e);
+                app.McpUndo().TrackByJsonKey(e, "foliageLayer");
+                auto& layer = app.m_scene->GetRegistry().get<FoliageLayer>(e);
                 foliage::ReplaceSet(layer, std::make_shared<foliage::FoliageInstanceSet>());
                 setDirtyAndFlush(e);
                 resp["ok"] = true;
-                resp["result"] = layerInfo(m_scene->GetRegistry(), e);
+                resp["result"] = layerInfo(app.m_scene->GetRegistry(), e);
             });
 
         McpMeta s;
@@ -421,15 +422,15 @@ void Application::RegisterMcpFoliageMethods()
         s.effect = McpEffect::WriteFile; s.mode = "any"; s.timeoutMs = 20000; s.idempotent = true;
         s.aliases = {"dx12_foliage_save"};
         s.params = {P("name", "string", false, nullptr, nullptr, nullptr, nullptr, "レイヤー名"), P("entity", "int", false, nullptr, nullptr, nullptr, nullptr, "entity id")};
-        McpDefine("foliage_save", McpMeta(s), FOLIAGE_HANDLER
+        app.McpDefine("foliage_save", McpMeta(s), FOLIAGE_HANDLER
             {
                 bool created = false;
                 const entt::entity e = resolveLayer(params, false, created);
-                auto& layer = m_scene->GetRegistry().get<FoliageLayer>(e);
+                auto& layer = app.m_scene->GetRegistry().get<FoliageLayer>(e);
                 if (!layer._set) throw McpError(McpErr::InvalidParam, "インスタンスがありません", "dx12_foliage_scatter で作ってください");
                 setDirtyAndFlush(e);
                 resp["ok"] = true;
-                resp["result"] = layerInfo(m_scene->GetRegistry(), e);
+                resp["result"] = layerInfo(app.m_scene->GetRegistry(), e);
             });
     }
 
@@ -443,10 +444,10 @@ void Application::RegisterMcpFoliageMethods()
         m.effect = McpEffect::Read; m.mode = "any"; m.timeoutMs = 8000; m.idempotent = true;
         m.aliases = {"dx12_foliage_stats"};
         m.examples = {{"{}", "現在の統計"}};
-        McpDefine("foliage_stats", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("foliage_stats", McpMeta(m), MCP_REG_HANDLER
             {
                 resp["ok"] = true;
-                resp["result"] = FoliageStatsJson();
+                resp["result"] = app.FoliageStatsJson();
             });
     }
 
@@ -458,9 +459,9 @@ void Application::RegisterMcpFoliageMethods()
         g.category = "render"; g.group = "render_setting"; g.target = "wind";
         g.effect = McpEffect::Read; g.mode = "any"; g.timeoutMs = 5000; g.idempotent = true;
         g.aliases = {"dx12_get_wind"};
-        McpDefine("get_wind", McpMeta(g), DX12E_MCP_HANDLER
+        app.McpDefine("get_wind", McpMeta(g), MCP_REG_HANDLER
             {
-                const auto& w = m_scene->GetWind();
+                const auto& w = app.m_scene->GetWind();
                 resp["ok"] = true;
                 resp["result"] = {{"enabled", w.enabled}, {"directionDeg", w.directionDeg}, {"speed", w.speed},
                                   {"gustStrength", w.gustStrength}, {"gustFrequency", w.gustFrequency},
@@ -484,9 +485,9 @@ void Application::RegisterMcpFoliageMethods()
             P("phaseOffset", "number", false, nullptr, "-1000000", "1000000", "0", "時間のオフセット（秒）"),
         };
         s.next = {{"foliage_stats", "描画への影響を確かめる"}};
-        McpDefine("set_wind", McpMeta(s), DX12E_MCP_HANDLER
+        app.McpDefine("set_wind", McpMeta(s), MCP_REG_HANDLER
             {
-                auto& w = m_scene->GetWind();
+                auto& w = app.m_scene->GetWind();
                 w.enabled = params.value("enabled", w.enabled);
                 w.directionDeg = McpFloatParam(params, "directionDeg", w.directionDeg, -100000.0f, 100000.0f);
                 w.speed = McpFloatParam(params, "speed", w.speed, 0.0f, 200.0f);

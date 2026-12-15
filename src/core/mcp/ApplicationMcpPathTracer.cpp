@@ -10,6 +10,7 @@
 // 設計・仕様・光の単位の対応は docs/PATH_TRACER.md。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/PathTracerHost.h"
 #include "core/mcp/McpManifestBuild.h"
 #include "renderer/pt/PtImageIO.h"
@@ -19,7 +20,7 @@ namespace dx12e
 using namespace appdetail;
 using namespace mcpdata;   // P(...)（core/mcp/McpManifestBuild.h）
 
-void Application::RegisterMcpPathTracerMethods()
+void McpRegistrar::RegisterPathTracer(Application& app, McpContext& ctx)
 {
     using json = nlohmann::json;
 
@@ -70,7 +71,7 @@ void Application::RegisterMcpPathTracerMethods()
                         {"render_reference_cancel", "実行中のレンダーを止める"}};
         m.examples   = {{"{\"spp\":1024,\"bounces\":8,\"size\":[1920,1080],\"output\":\"C:/tmp/ref/ps1\"}", "今のカメラで 1080p / 1024spp"},
                         {"{\"spp\":64,\"size\":[640,360],\"camera\":{\"position\":[0,2,-6],\"target\":[0,1,0],\"fovDeg\":45}}", "固定カメラで低解像度の下見"}};
-        McpDefine("render_reference", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("render_reference", McpMeta(m), MCP_REG_HANDLER
             {
                 PtRequest r;
                 r.spp     = static_cast<uint32_t>(McpIntParam(params, "spp", 256, 1, 1 << 20));
@@ -129,9 +130,9 @@ void Application::RegisterMcpPathTracerMethods()
                     r.focusDist = McpFloatParam(c, "focusDist", 10.0f, 0.01f, 1.0e5f);
                 }
 
-                PtHost& host = EnsurePathTracerHost();
+                PtHost& host = app.EnsurePathTracerHost();
                 std::string err;
-                if (!host.Request(*this, r, &err))
+                if (!host.Request(app, r, &err))
                 {
                     McpError e(host.Busy() ? McpErr::Busy : McpErr::Unsupported, err,
                                host.Busy() ? "render_reference_status で進捗を見るか render_reference_cancel で止める" : "GPU / カメラ / 引数を確認する");
@@ -171,10 +172,10 @@ void Application::RegisterMcpPathTracerMethods()
                           "true = 今までの累積を読み戻して <output>.preview.png(簡易トーンマップ)へ書く。GPU の完了待ちで数十 ms 止まる。実行中のみ")};
         m.next       = {{"render_reference_cancel", "止める"}, {"render_reference", "次のレンダーを開始する"}};
         m.examples   = {{"{}", "状態と進捗"}, {"{\"preview\":true}", "途中経過のプレビュー PNG も書く"}};
-        McpDefine("render_reference_status", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("render_reference_status", McpMeta(m), MCP_REG_HANDLER
             {
-                PtHost& host = EnsurePathTracerHost();
-                json st = host.Status(*this);
+                PtHost& host = app.EnsurePathTracerHost();
+                json st = host.Status(app);
                 if (params.value("preview", false))
                 {
                     uint32_t ps = 0; std::string pe;
@@ -201,14 +202,14 @@ void Application::RegisterMcpPathTracerMethods()
         m.params     = {P("save", "bool", false, nullptr, nullptr, nullptr, "false", "そこまでの結果を保存する(spp は目標未満)")};
         m.next       = {{"render_reference_status", "止まったことを確かめる"}};
         m.examples   = {{"{}", "捨てて中止"}, {"{\"save\":true}", "そこまでの結果を保存して中止"}};
-        McpDefine("render_reference_cancel", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("render_reference_cancel", McpMeta(m), MCP_REG_HANDLER
             {
-                PtHost& host = EnsurePathTracerHost();
+                PtHost& host = app.EnsurePathTracerHost();
                 const bool wasBusy = host.Busy();
                 host.Cancel(params.value("save", false));
                 json res = json::object();
                 res["cancelled"] = wasBusy;
-                res["state"] = host.Status(*this)["state"];
+                res["state"] = host.Status(app)["state"];
                 res["hint"] = wasBusy ? "次のフレームで止まる。render_reference_status で確認" : "実行中のジョブは無い";
                 resp["ok"] = true;
                 resp["result"] = std::move(res);

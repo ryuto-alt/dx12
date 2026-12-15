@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "ecs/components/Lights.h"
 #include "ecs/components/NameTag.h"
 #include "ecs/components/Transform.h"
@@ -17,7 +18,7 @@ using namespace appdetail;
 
 
 // ---- ライティング / 診断 ----
-void Application::RegisterMcpLightingMethods()
+void McpRegistrar::RegisterLighting(Application& app, McpContext& ctx)
 {
     using json = nlohmann::json;
     namespace fs = std::filesystem;
@@ -25,10 +26,10 @@ void Application::RegisterMcpLightingMethods()
     // ════════════════════════════════════════════════════════════
     //  ライティング
     // ════════════════════════════════════════════════════════════
-    McpDefine("list_lights", "cursor:int,limit:int", DX12E_MCP_HANDLER
+    app.McpDefine("list_lights", "cursor:int,limit:int", MCP_REG_HANDLER
         {
             using namespace DirectX;
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             const int limit  = McpIntParam(params, "limit", 50, 1, 200);
             const int cursor = McpIntParam(params, "cursor", 0, 0, 100000);
 
@@ -148,28 +149,28 @@ void Application::RegisterMcpLightingMethods()
                          "太陽の調整は dx12_set_sun、まとめて雰囲気を変えるなら dx12_apply_lighting_preset。"}};
         });
 
-    McpDefine("set_sun", "ambient:number,azimuth:number,color:vec3,elevation:number,intensity:number,"
-              "kelvin:number,timeOfDay:number", DX12E_MCP_HANDLER
+    app.McpDefine("set_sun", "ambient:number,azimuth:number,color:vec3,elevation:number,intensity:number,"
+              "kelvin:number,timeOfDay:number", MCP_REG_HANDLER
         {
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             // view.front() は空なら entt::null。break 付きの for だと MSVC が C4702 を出す。
             const entt::entity sun = reg.view<DirectionalLight>().front();
             if (sun == entt::null)
                 throw McpError(McpErr::NotFound, "no DirectionalLight (sun) in this scene",
                     "dx12_create_entity(type:\"light_directional\") で太陽を作ってから呼んでくれ");
-            McpUndo().Track<DirectionalLight>(sun);
+            app.McpUndo().Track<DirectionalLight>(sun);
             DirectionalLight& dl = reg.get<DirectionalLight>(sun);
 
             const bool byTime = params.contains("timeOfDay");
             f32 hour = -1.0f;
             // 物理ベース大気（atmosphere.enabled）のときは、従来の曲線ではなく大気の時刻系を動かす。OFF なら従来と完全に同じ。
-            const bool atmo = m_scene->GetAtmosphereSettings().enabled;
+            const bool atmo = app.m_scene->GetAtmosphereSettings().enabled;
             bool atmoTimeSet = false, atmoSunModeSwitched = false;
             if (byTime && atmo)
             {
                 hour = McpFloatParam(params, "timeOfDay", 12.0f, 0.0f, 24.0f);
-                McpUndo().TrackSceneValue(m_scene->GetAtmosphereSettings());
-                m_scene->GetAtmosphereSettings().timeOfDay = hour;
+                app.McpUndo().TrackSceneValue(app.m_scene->GetAtmosphereSettings());
+                app.m_scene->GetAtmosphereSettings().timeOfDay = hour;
                 atmoTimeSet = true;   // 向き・色・強度は大気（driveSun=true のとき）が次フレームで決める
             }
             else if (byTime)
@@ -185,8 +186,8 @@ void Application::RegisterMcpLightingMethods()
             if (atmo && (params.contains("azimuth") || params.contains("elevation")))
             {
                 // 方位・高度の直接指定 = 「太陽の向きを直接指定」モード（sunMode=1）へ切り替える。時刻からは決めなくなる。
-                McpUndo().TrackSceneValue(m_scene->GetAtmosphereSettings());
-                if (m_scene->GetAtmosphereSettings().sunMode != 1) { m_scene->GetAtmosphereSettings().sunMode = 1; atmoSunModeSwitched = true; }
+                app.McpUndo().TrackSceneValue(app.m_scene->GetAtmosphereSettings());
+                if (app.m_scene->GetAtmosphereSettings().sunMode != 1) { app.m_scene->GetAtmosphereSettings().sunMode = 1; atmoSunModeSwitched = true; }
             }
             if (params.contains("azimuth") || params.contains("elevation"))
             {
@@ -210,7 +211,7 @@ void Application::RegisterMcpLightingMethods()
             json atmoJson = nullptr;
             if (atmo)
             {
-                const AtmosphereSettings& as = m_scene->GetAtmosphereSettings();
+                const AtmosphereSettings& as = app.m_scene->GetAtmosphereSettings();
                 atmosphere::Vec3d sd;
                 if (as.sunMode == 1)
                 {
@@ -219,7 +220,7 @@ void Application::RegisterMcpLightingMethods()
                     sd = {f.x, f.y, f.z};
                 }
                 else sd = atmosphere::SunDirectionFromTime(as);
-                const double camAlt = m_camera ? std::max(0.0, static_cast<double>(m_camera->GetPosition().y - as.seaLevelY)) * 0.001 : 0.0;
+                const double camAlt = app.m_camera ? std::max(0.0, static_cast<double>(app.m_camera->GetPosition().y - as.seaLevelY)) * 0.001 : 0.0;
                 atmoJson = mcpatmo::SunJson(as, sd, camAlt);
                 atmoJson["timeOfDay"] = as.timeOfDay;
                 atmoJson["sunMode"] = as.sunMode;
@@ -246,9 +247,9 @@ void Application::RegisterMcpLightingMethods()
                       "azimuth/elevation は【太陽が見える方向】(方位 +Z=0°,+X=90° / 高度 0=地平線,90=真上)。"}};
         });
 
-    McpDefine("apply_lighting_preset", "preset:string", DX12E_MCP_HANDLER
+    app.McpDefine("apply_lighting_preset", "preset:string", MCP_REG_HANDLER
         {
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             std::vector<std::string> presetIds;
             for (int i = 0; i < kLightingPresetCount; ++i) presetIds.push_back(kLightingPresets[i].id);
             const int idx = McpEnumParam(params, "preset", presetIds, -1,
@@ -262,13 +263,13 @@ void Application::RegisterMcpLightingMethods()
             const entt::entity sun = reg.view<DirectionalLight>().front();
             json sunJson = nullptr;
             // 太陽・ポスト・空/IBL・フォグ・大気の時刻を 1 エントリで戻す（W1-C10。値の表は scene/SceneLookProfile.h）
-            McpUndo().TrackSceneValue(m_scene->GetPostSettings());
-            McpUndo().TrackSceneValue(m_scene->GetSkyboxSettings());
-            McpUndo().TrackSceneValue(m_scene->GetVolumetricFogSettings());
-            McpUndo().TrackSceneValue(m_scene->GetAtmosphereSettings());
+            app.McpUndo().TrackSceneValue(app.m_scene->GetPostSettings());
+            app.McpUndo().TrackSceneValue(app.m_scene->GetSkyboxSettings());
+            app.McpUndo().TrackSceneValue(app.m_scene->GetVolumetricFogSettings());
+            app.McpUndo().TrackSceneValue(app.m_scene->GetAtmosphereSettings());
             if (sun != entt::null)
             {
-                McpUndo().Track<DirectionalLight>(sun);
+                app.McpUndo().Track<DirectionalLight>(sun);
                 DirectionalLight& dl = reg.get<DirectionalLight>(sun);
                 dl = ApplyLightingPresetToSun(p, dl);
                 sunJson = {{"entityId", static_cast<u32>(sun)},
@@ -277,10 +278,10 @@ void Application::RegisterMcpLightingMethods()
                            {"intensity", dl.intensity}, {"ambient", dl.ambient}};
             }
             const SceneLookProfile& look = LightingPresetLook(p.id);
-            SceneLookPack pack = CaptureSceneLookPack(*m_scene);
+            SceneLookPack pack = CaptureSceneLookPack(*app.m_scene);
             pack.post = ApplyLightingPresetToPost(p, pack.post);
             pack = ApplySceneLook(look, pack);
-            RestoreSceneLookPack(*m_scene, pack);
+            RestoreSceneLookPack(*app.m_scene, pack);
             const PostProcessSettings& after = pack.post;
 
             resp["ok"] = true;
@@ -309,7 +310,7 @@ void Application::RegisterMcpLightingMethods()
     // ════════════════════════════════════════════════════════════
     //  エンジン診断（機械可読）
     // ════════════════════════════════════════════════════════════
-    McpDefine("diagnose", "only:any", DX12E_MCP_HANDLER
+    app.McpDefine("diagnose", "only:any", MCP_REG_HANDLER
         {
             const std::vector<std::string> allIds = DeepDiag::AllCheckIds();
             std::string only;
@@ -347,7 +348,7 @@ void Application::RegisterMcpLightingMethods()
                     only += w;
                 }
             }
-            json report = DeepDiag::RunAll(*this, only);
+            json report = DeepDiag::RunAll(app, only);
             report["checkIds"] = allIds;
             report["note"] = "summary.errors > 0 だけが失敗(注意/情報は失敗ではない)。"
                              "textures/models は assets 全走査で数十秒かかることがあるので、"

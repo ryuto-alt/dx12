@@ -15,6 +15,7 @@
 //   子プロセス（esptool など）ごと終わらせられるよう Job オブジェクトに入れる（エンジンが落ちても残さない）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
 #include "core/mcp/McpManifestBuild.h"
@@ -1157,7 +1158,7 @@ bool Application::StartHwFlash(const HwFlashRequest& rq, std::string& err, nlohm
 // MCP method
 // ===========================================================================
 
-void Application::RegisterMcpHardwareMethods()
+void McpRegistrar::RegisterHardware(Application& app, McpContext& ctx)
 {
     // ---- hw_list_ports ----
     {
@@ -1169,11 +1170,11 @@ void Application::RegisterMcpHardwareMethods()
         m.effect = McpEffect::Read; m.mode = "any"; m.timeoutMs = 10000; m.idempotent = true;
         m.next = {{"hw_config_set", "match に vid/pid を書いてデバイスを登録する"}, {"hw_connect", "ポートを指定して接続する"}};
         m.examples = {{"{}", "COM 一覧"}};
-        McpDefine("hw_list_ports", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("hw_list_ports", McpMeta(m), MCP_REG_HANDLER
             {
                 json ports = json::array();
                 std::vector<hw::HwDeviceInfo> devs;
-                if (m_hardware) devs = m_hardware->ListDevices();
+                if (app.m_hardware) devs = app.m_hardware->ListDevices();
                 for (const hw::HwPortInfo& p : hw::EnumerateComPorts())
                 {
                     json pj{{"port", p.portName}, {"friendlyName", p.friendlyName}, {"vid", p.vid}, {"pid", p.pid},
@@ -1200,15 +1201,15 @@ void Application::RegisterMcpHardwareMethods()
         m.params = {P("device", "string", false, nullptr, nullptr, nullptr, nullptr, "デバイス名。省略で全部")};
         m.next = {{"hw_read", "一定時間の min/max/平均を集計する"}, {"hw_monitor", "生の送受信ログを見る"}};
         m.examples = {{"{}", "全デバイスの状態"}, {"{\"device\":\"generic\"}", "1 台だけ"}};
-        McpDefine("hw_status", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("hw_status", McpMeta(m), MCP_REG_HANDLER
             {
-                if (!m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
+                if (!app.m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
                 const std::string only = StrParam(params, "device");
                 json devs = json::array();
-                if (!only.empty()) devs.push_back(DeviceJson(RequireDevice(*m_hardware, only)));
-                else for (const auto& d : m_hardware->ListDevices()) devs.push_back(DeviceJson(d));
+                if (!only.empty()) devs.push_back(DeviceJson(RequireDevice(*app.m_hardware, only)));
+                else for (const auto& d : app.m_hardware->ListDevices()) devs.push_back(DeviceJson(d));
                 resp["ok"] = true;
-                resp["result"] = {{"devices", devs}, {"count", devs.size()}, {"initialized", m_hardware->IsInitialized()}};
+                resp["result"] = {{"devices", devs}, {"count", devs.size()}, {"initialized", app.m_hardware->IsInitialized()}};
             });
     }
 
@@ -1224,30 +1225,30 @@ void Application::RegisterMcpHardwareMethods()
                     P("port", "string", false, nullptr, nullptr, nullptr, nullptr, "COM8 など。省略で match（hello / VID / PID）から探す")};
         m.next = {{"hw_status", "つながったか・チャンネルを確認する"}};
         m.examples = {{"{\"device\":\"generic\"}", "設定済みのデバイスを接続"}, {"{\"device\":\"radio\",\"port\":\"COM8\"}", "設定に無ければ足して接続"}};
-        McpDefine("hw_connect", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("hw_connect", McpMeta(m), MCP_REG_HANDLER
             {
-                if (!m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
+                if (!app.m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
                 const std::string dev = StrParam(params, "device");
                 const std::string port = StrParam(params, "port");
                 if (dev.empty()) throw McpError(McpErr::InvalidParam, "device が空です", "デバイス名を渡す");
                 bool added = false;
                 hw::HwDeviceInfo info;
-                if (!m_hardware->GetDeviceInfo(dev, info))
+                if (!app.m_hardware->GetDeviceInfo(dev, info))
                 {
-                    if (St(m_hwFlash).running)
+                    if (St(app.m_hwFlash).running)
                         throw McpError(McpErr::Busy, "hw_flash の実行中はデバイスを足せません", "hw_flash_status で終わるのを待つ");
-                    hw::HwConfig cfg = m_hardware->Config();
-                    cfg.arduinoCli = St(m_hwFlash).arduinoCli;
+                    hw::HwConfig cfg = app.m_hardware->Config();
+                    cfg.arduinoCli = St(app.m_hwFlash).arduinoCli;
                     hw::HwDeviceConfig dc;
                     dc.name = dev;
                     if (!port.empty()) dc.match.port = port;
                     else dc.match.hello = dev;
                     cfg.devices.push_back(std::move(dc));
-                    ReinitHardware(cfg);
+                    app.ReinitHardware(cfg);
                     added = true;
                 }
-                if (!m_hardware->Connect(dev, port))
-                    throw NoDevice(dev, *m_hardware);
+                if (!app.m_hardware->Connect(dev, port))
+                    throw NoDevice(dev, *app.m_hardware);
                 resp["ok"] = true;
                 resp["result"] = {{"device", dev}, {"requested", true}, {"addedToConfig", added}, {"persisted", false},
                                   {"note", "接続は非同期（Uno/ESP32 は起動待ちで 1〜3 秒）。hw_status で status が Ready になるのを確認する"
@@ -1261,13 +1262,13 @@ void Application::RegisterMcpHardwareMethods()
         d.effect = McpEffect::Runtime; d.mode = "any"; d.timeoutMs = 10000; d.idempotent = true;
         d.params = {P("device", "string", true, nullptr, nullptr, nullptr, nullptr, "デバイス名")};
         d.next = {{"hw_connect", "つなぎ直す"}};
-        McpDefine("hw_disconnect", McpMeta(d), DX12E_MCP_HANDLER
+        app.McpDefine("hw_disconnect", McpMeta(d), MCP_REG_HANDLER
             {
-                if (!m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
+                if (!app.m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
                 const std::string dev = StrParam(params, "device");
-                if (St(m_hwFlash).running)
+                if (St(app.m_hwFlash).running)
                     throw McpError(McpErr::Busy, "hw_flash の実行中は切断できません（書き込みのため既に放してあります）", "hw_flash_status で終わるのを待つ");
-                if (!m_hardware->Disconnect(dev)) throw NoDevice(dev, *m_hardware);
+                if (!app.m_hardware->Disconnect(dev)) throw NoDevice(dev, *app.m_hardware);
                 resp["ok"] = true;
                 resp["result"] = {{"device", dev}, {"requested", true}, {"note", "自動再接続はしない。つなぎ直すには hw_connect"}};
             });
@@ -1285,11 +1286,11 @@ void Application::RegisterMcpHardwareMethods()
                     P("durationMs", "int", false, nullptr, "100", "10000", "1000", "集計する時間（ミリ秒）")};
         m.next = {{"hw_calibrate", "範囲を校正して hardware.json へ保存する"}};
         m.examples = {{"{\"device\":\"generic\",\"durationMs\":1000}", "1 秒集計"}};
-        McpDefine("hw_read", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("hw_read", McpMeta(m), MCP_REG_HANDLER
             {
-                if (!m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
+                if (!app.m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
                 const std::string dev = StrParam(params, "device");
-                const hw::HwDeviceInfo info = RequireDevice(*m_hardware, dev);
+                const hw::HwDeviceInfo info = RequireDevice(*app.m_hardware, dev);
                 if (!info.connected)
                 {
                     McpError e(McpErr::ModeConflict, "デバイス '" + dev + "' は未接続です（" + hw::HwStatusName(info.status) + "）",
@@ -1298,16 +1299,16 @@ void Application::RegisterMcpHardwareMethods()
                     e.fix.push_back(MakeMcpFix("hw_connect", json{{"device", dev}}, "接続する"));
                     throw e;
                 }
-                for (const HwReadPending& r : m_hwReads)
+                for (const Application::HwReadPending& r : app.m_hwReads)
                     if (r.device == dev)
                         throw McpError(McpErr::Busy, "このデバイスは集計中です", "前の hw_read の応答を待ってから呼ぶ");
                 const int ms = std::clamp(params.value("durationMs", 1000), 100, 10000);
-                m_hardware->BeginSampling(dev);
-                HwReadPending p;
+                app.m_hardware->BeginSampling(dev);
+                Application::HwReadPending p;
                 p.reply = deferred;
                 p.device = dev;
                 p.endSec = SteadySec() + ms / 1000.0;
-                m_hwReads.push_back(std::move(p));
+                app.m_hwReads.push_back(std::move(p));
                 isDeferred = true;
             });
     }
@@ -1322,14 +1323,14 @@ void Application::RegisterMcpHardwareMethods()
         m.params = {P("device", "string", true, nullptr, nullptr, nullptr, nullptr, "デバイス名"),
                     P("lines", "int", false, nullptr, "1", "500", "50", "返す行数（末尾から）")};
         m.examples = {{"{\"device\":\"generic\",\"lines\":20}", "末尾 20 行"}};
-        McpDefine("hw_monitor", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("hw_monitor", McpMeta(m), MCP_REG_HANDLER
             {
-                if (!m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
+                if (!app.m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
                 const std::string dev = StrParam(params, "device");
-                const hw::HwDeviceInfo info = RequireDevice(*m_hardware, dev);
+                const hw::HwDeviceInfo info = RequireDevice(*app.m_hardware, dev);
                 const size_t n = static_cast<size_t>(std::clamp(params.value("lines", 50), 1, 500));
                 json lines = json::array();
-                for (const hw::HwLogEntry& e : m_hardware->GetLog(dev, n))
+                for (const hw::HwLogEntry& e : app.m_hardware->GetLog(dev, n))
                     lines.push_back({{"t", e.timeSec}, {"dir", e.outgoing ? "tx" : "rx"}, {"text", e.text}});
                 resp["ok"] = true;
                 resp["result"] = {{"device", dev}, {"status", hw::HwStatusName(info.status)}, {"lines", lines}};
@@ -1348,11 +1349,11 @@ void Application::RegisterMcpHardwareMethods()
                     P("values", "object", true, nullptr, nullptr, nullptr, nullptr, "{チャンネル名: 0..1 の値}。例 {\"led\":0.5}")};
         m.next = {{"hw_monitor", "tx に !led=0.5 が出たか確認する"}, {"hw_write_dangerous", "dangerous なチャンネルへ書くとき"}};
         m.examples = {{"{\"device\":\"generic\",\"values\":{\"led\":0.5}}", "LED を半分の明るさに"}};
-        McpDefine("hw_write", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("hw_write", McpMeta(m), MCP_REG_HANDLER
             {
-                if (!m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
+                if (!app.m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
                 resp["ok"] = true;
-                resp["result"] = DoWrite(*m_hardware, params, /*allowDangerous=*/false);
+                resp["result"] = DoWrite(*app.m_hardware, params, /*allowDangerous=*/false);
             });
 
         McpMeta g = m;
@@ -1362,11 +1363,11 @@ void Application::RegisterMcpHardwareMethods()
         g.effect = McpEffect::Guarded;
         g.next = {{"hw_write", "安全なチャンネルは hw_write"}, {"hw_status", "outValue と dangerous / maxValue を確認する"}};
         g.examples = {{"{\"device\":\"cooler\",\"values\":{\"heat\":0.3}}", "ペルチェを 30% で駆動"}};
-        McpDefine("hw_write_dangerous", McpMeta(g), DX12E_MCP_HANDLER
+        app.McpDefine("hw_write_dangerous", McpMeta(g), MCP_REG_HANDLER
             {
-                if (!m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
+                if (!app.m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
                 resp["ok"] = true;
-                resp["result"] = DoWrite(*m_hardware, params, /*allowDangerous=*/true);
+                resp["result"] = DoWrite(*app.m_hardware, params, /*allowDangerous=*/true);
             });
     }
 
@@ -1385,20 +1386,20 @@ void Application::RegisterMcpHardwareMethods()
         m.next = {{"lua_step", "hw.device(名前):get(\"ch\") で Lua から読めるか確かめる"}, {"hw_status", "チャンネルの値を見る"}};
         m.examples = {{"{\"device\":\"virt\",\"channels\":[{\"name\":\"dial\",\"dir\":\"in\",\"type\":\"int\",\"min\":0,\"max\":4095}],\"values\":{\"dial\":2048}}", "仮想デバイスを作って値を流す"},
                       {"{\"device\":\"generic\",\"clear\":true}", "流し込みを止める"}};
-        McpDefine("hw_simulate", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("hw_simulate", McpMeta(m), MCP_REG_HANDLER
             {
-                if (!m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
+                if (!app.m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
                 const std::string dev = StrParam(params, "device");
                 if (dev.empty()) throw McpError(McpErr::InvalidParam, "device が空です", "デバイス名を渡す");
                 bool created = false;
                 hw::HwDeviceInfo info;
-                const bool exists = m_hardware->GetDeviceInfo(dev, info);
+                const bool exists = app.m_hardware->GetDeviceInfo(dev, info);
                 const bool haveChannels = params.contains("channels") && params["channels"].is_array() && !params["channels"].empty();
                 // 無いデバイスは作る。設定にあるが実機がつながっていない（仮想でもない）デバイスも、channels があれば仮想ポートを割り当てる
                 //（hardware.json はそのまま・実機なしで Lua を確かめる用途）。つながっている実機は上書きしない。
                 if (!exists || (haveChannels && !info.isVirtual && !info.connected))
                 {
-                    if (!haveChannels) throw NoDevice(dev, *m_hardware);
+                    if (!haveChannels) throw NoDevice(dev, *app.m_hardware);
                     std::vector<hw::HwChannelDecl> decls;
                     for (const json& cj : params["channels"])
                     {
@@ -1406,10 +1407,10 @@ void Application::RegisterMcpHardwareMethods()
                             throw McpError(McpErr::InvalidParam, "channels の要素に name がありません", "[{name,dir,type,min,max}] の形で渡す");
                         decls.push_back(ParseChannelDecl(cj));
                     }
-                    if (!m_hardware->AddVirtualDevice(dev, decls))
+                    if (!app.m_hardware->AddVirtualDevice(dev, decls))
                         throw McpError(McpErr::InvalidParam, "仮想デバイス '" + dev + "' を作れませんでした", "同名の仮想デバイスが既にある");
                     created = true;
-                    m_hardware->Connect(dev);   // userDisabled を解いて仮想ポートへつなぐ
+                    app.m_hardware->Connect(dev);   // userDisabled を解いて仮想ポートへつなぐ
                 }
                 const bool clear = params.value("clear", false);
                 json done = json::object();
@@ -1418,14 +1419,14 @@ void Application::RegisterMcpHardwareMethods()
                 {
                     for (auto it = params["values"].begin(); it != params["values"].end(); ++it)
                     {
-                        if (clear) { m_hardware->ClearSimulation(dev, it.key()); done[it.key()] = nullptr; continue; }
+                        if (clear) { app.m_hardware->ClearSimulation(dev, it.key()); done[it.key()] = nullptr; continue; }
                         if (!it->is_number()) { failed.push_back({{"channel", it.key()}, {"reason", "数値ではない"}}); continue; }
-                        if (m_hardware->Simulate(dev, it.key(), it->get<double>())) done[it.key()] = it->get<double>();
+                        if (app.m_hardware->Simulate(dev, it.key(), it->get<double>())) done[it.key()] = it->get<double>();
                         else failed.push_back({{"channel", it.key()}, {"reason", "入力チャンネルとして宣言されていない（接続前は実機のチャンネルが未宣言）"}});
                     }
                 }
-                else if (clear) m_hardware->ClearSimulation(dev);
-                m_hardware->GetDeviceInfo(dev, info);
+                else if (clear) app.m_hardware->ClearSimulation(dev);
+                app.m_hardware->GetDeviceInfo(dev, info);
                 resp["ok"] = true;
                 resp["result"] = {{"device", dev}, {"created", created}, {"virtual", info.isVirtual}, {"status", hw::HwStatusName(info.status)},
                                   {"simulated", done}, {"failed", failed}, {"cleared", clear},
@@ -1446,17 +1447,17 @@ void Application::RegisterMcpHardwareMethods()
                     P("mode", "enum", true, "start|finish|cancel", nullptr, nullptr, nullptr, "start=追跡開始 / finish=確定して保存 / cancel=捨てる")};
         m.next = {{"hw_status", "channels の min/max が校正値になったか確認する"}};
         m.examples = {{"{\"device\":\"generic\",\"mode\":\"start\"}", "追跡を始める"}, {"{\"device\":\"generic\",\"mode\":\"finish\"}", "範囲を確定して保存"}};
-        McpDefine("hw_calibrate", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("hw_calibrate", McpMeta(m), MCP_REG_HANDLER
             {
-                if (!m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
+                if (!app.m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
                 const std::string dev = StrParam(params, "device");
                 const std::string mode = StrParam(params, "mode");
-                const hw::HwDeviceInfo info = RequireDevice(*m_hardware, dev);
+                const hw::HwDeviceInfo info = RequireDevice(*app.m_hardware, dev);
                 if (mode == "start")
                 {
                     if (!info.connected)
                         throw McpError(McpErr::ModeConflict, "デバイス '" + dev + "' は未接続です", "hw_connect してから校正を始める");
-                    m_hardware->BeginCalibration(dev);
+                    app.m_hardware->BeginCalibration(dev);
                     resp["ok"] = true;
                     resp["result"] = {{"device", dev}, {"calibrating", true},
                                       {"note", "センサー（ダイヤルなど）を端から端まで動かしてから mode:\"finish\" を呼ぶ"}};
@@ -1464,7 +1465,7 @@ void Application::RegisterMcpHardwareMethods()
                 }
                 if (!info.calibrating)
                     throw McpError(McpErr::ModeConflict, "校正は始まっていません", "先に mode:\"start\" を呼ぶ");
-                const auto ranges = m_hardware->EndCalibration(dev);
+                const auto ranges = app.m_hardware->EndCalibration(dev);
                 if (mode == "cancel")
                 {
                     resp["ok"] = true;
@@ -1476,7 +1477,7 @@ void Application::RegisterMcpHardwareMethods()
                 for (const auto& [ch, r] : ranges)
                 {
                     if (!(r.max > r.min)) { skipped.push_back({{"channel", ch}, {"reason", "値が動かなかった（min == max）"}}); continue; }
-                    m_hardware->SetChannelRange(dev, ch, r.min, r.max);
+                    app.m_hardware->SetChannelRange(dev, ch, r.min, r.max);
                     rj[ch] = {{"min", r.min}, {"max", r.max}};
                 }
                 if (rj.empty())
@@ -1484,13 +1485,13 @@ void Application::RegisterMcpHardwareMethods()
                                    "start の後にセンサーを実際に動かしてから finish する");
                 bool saved = false;
                 std::string path, note;
-                const hw::HwConfig cfg0 = m_hardware->Config();
-                if (m_isGameMode) note = "配布ゲームでは hardware.json を書けないので保存しなかった（メモリ上だけ反映）";
+                const hw::HwConfig cfg0 = app.m_hardware->Config();
+                if (app.m_isGameMode) note = "配布ゲームでは hardware.json を書けないので保存しなかった（メモリ上だけ反映）";
                 else if (!cfg0.FindDevice(dev)) note = "このデバイスは hardware.json に無い（仮想デバイスなど）ので保存しなかった。hw_config_set で登録する";
                 else
                 {
                     hw::HwConfig cfg = cfg0;
-                    cfg.arduinoCli = St(m_hwFlash).arduinoCli;
+                    cfg.arduinoCli = St(app.m_hwFlash).arduinoCli;
                     path = PathResolver::AssetsDir() + "hardware.json";
                     std::string err;
                     if (!hw::SaveHwConfigFile(atomicfile::PathFromUtf8(path), cfg, err))
@@ -1511,11 +1512,11 @@ void Application::RegisterMcpHardwareMethods()
         m.category = "hardware"; m.group = "hardware"; m.target = "config_get";
         m.effect = McpEffect::Read; m.mode = "any"; m.timeoutMs = 10000; m.idempotent = true;
         m.next = {{"hw_config_set", "書き換える"}};
-        McpDefine("hw_config_get", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("hw_config_get", McpMeta(m), MCP_REG_HANDLER
             {
-                if (!m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
-                hw::HwConfig cfg = m_hardware->Config();
-                cfg.arduinoCli = St(m_hwFlash).arduinoCli;
+                if (!app.m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
+                hw::HwConfig cfg = app.m_hardware->Config();
+                cfg.arduinoCli = St(app.m_hwFlash).arduinoCli;
                 std::string err;
                 bool found = false;
                 hw::HwConfig onDisk;
@@ -1535,12 +1536,12 @@ void Application::RegisterMcpHardwareMethods()
         s.next = {{"hw_status", "つながって Ready になったか確認する"}};
         s.examples = {{"{\"config\":{\"devices\":[{\"name\":\"generic\",\"match\":{\"vid\":\"1A86\",\"pid\":\"7523\",\"hello\":\"generic\"},"
                        "\"pins\":[{\"pin\":2,\"mode\":\"pwm\",\"name\":\"led\"}],\"actions\":{\"boot\":\"Jump\"}}]}}", "汎用スケッチの ESP32 を登録"}};
-        McpDefine("hw_config_set", McpMeta(s), DX12E_MCP_HANDLER
+        app.McpDefine("hw_config_set", McpMeta(s), MCP_REG_HANDLER
             {
-                if (!m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
-                if (m_isGameMode)
+                if (!app.m_hardware) throw McpError(McpErr::Internal, "ハードウェア層が未初期化", "プロジェクトを開いてから呼ぶ");
+                if (app.m_isGameMode)
                     throw McpError(McpErr::ModeConflict, "配布ゲームでは hardware.json を書き換えられません", "エディタで設定する");
-                if (St(m_hwFlash).running)
+                if (St(app.m_hwFlash).running)
                     throw McpError(McpErr::Busy, "hw_flash の実行中は設定を変えられません", "hw_flash_status で終わるのを待つ");
                 hw::HwConfig cfg;
                 std::string err;
@@ -1554,11 +1555,11 @@ void Application::RegisterMcpHardwareMethods()
                 const std::string path = PathResolver::AssetsDir() + "hardware.json";
                 if (!hw::SaveHwConfigFile(atomicfile::PathFromUtf8(path), cfg, err))
                     throw McpError(McpErr::FileIo, "hardware.json を保存できませんでした: " + err, "assets/ の書き込み権限と空き容量を確認する");
-                ReinitHardware(cfg);
+                app.ReinitHardware(cfg);
                 json names = json::array();
                 for (const auto& d : cfg.devices) names.push_back(d.name);
                 resp["ok"] = true;
-                resp["result"] = {{"path", path}, {"devices", names}, {"actions", m_hardware->GetActionBindings().size()},
+                resp["result"] = {{"path", path}, {"devices", names}, {"actions", app.m_hardware->GetActionBindings().size()},
                                   {"note", "接続は非同期。hw_status で Ready を確認する"}};
             });
     }
@@ -1579,9 +1580,9 @@ void Application::RegisterMcpHardwareMethods()
                     P("libraries", "any", false, nullptr, nullptr, nullptr, nullptr, "追加ライブラリのパス（文字列か配列）。既定は <repo>/hardware/firmware/UnoLink")};
         m.next = {{"hw_flash_status", "進み具合・ログ末尾・完了を見る"}};
         m.examples = {{"{\"sketch\":\"UnoLinkGeneric\",\"device\":\"generic\"}", "汎用スケッチを書き直す"}};
-        McpDefine("hw_flash", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("hw_flash", McpMeta(m), MCP_REG_HANDLER
             {
-                HwFlashRequest rq;
+                Application::HwFlashRequest rq;
                 rq.sketch = StrParam(params, "sketch");
                 rq.device = StrParam(params, "device");
                 rq.port = StrParam(params, "port");
@@ -1590,7 +1591,7 @@ void Application::RegisterMcpHardwareMethods()
                 else if (params.contains("libraries") && params["libraries"].is_array())
                     for (const json& l : params["libraries"]) if (l.is_string()) rq.libraries.push_back(l.get<std::string>());
                 json info;
-                StartHwFlashImpl(rq, &info);   // エラーは McpError のまま上へ（error_code は従来どおり）
+                app.StartHwFlashImpl(rq, &info);   // エラーは McpError のまま上へ（error_code は従来どおり）
                 resp["ok"] = true;
                 resp["result"] = std::move(info);
             });
@@ -1602,9 +1603,9 @@ void Application::RegisterMcpHardwareMethods()
         s.effect = McpEffect::Read; s.mode = "any"; s.timeoutMs = 10000; s.idempotent = true;
         s.params = {P("lines", "int", false, nullptr, "0", "200", "30", "返すログの末尾行数")};
         s.next = {{"hw_status", "done なら自動で再接続されて Ready になっているはず"}};
-        McpDefine("hw_flash_status", McpMeta(s), DX12E_MCP_HANDLER
+        app.McpDefine("hw_flash_status", McpMeta(s), MCP_REG_HANDLER
             {
-                HwAppState& st = St(m_hwFlash);
+                HwAppState& st = St(app.m_hwFlash);
                 const size_t n = static_cast<size_t>(std::clamp(params.value("lines", 30), 0, 200));
                 json r;
                 {
@@ -1620,10 +1621,10 @@ void Application::RegisterMcpHardwareMethods()
                     if (!st.error.empty()) r["error"] = SanitizeUtf8(st.error);
                     if (!st.command.empty()) r["command"] = st.command;
                 }
-                if (m_hardware && !r["device"].get<std::string>().empty())
+                if (app.m_hardware && !r["device"].get<std::string>().empty())
                 {
                     hw::HwDeviceInfo info;
-                    if (m_hardware->GetDeviceInfo(r["device"].get<std::string>(), info))
+                    if (app.m_hardware->GetDeviceInfo(r["device"].get<std::string>(), info))
                         r["deviceStatus"] = hw::HwStatusName(info.status);
                 }
                 resp["ok"] = true;
@@ -1646,15 +1647,15 @@ void Application::RegisterMcpHardwareMethods()
                     P("force", "bool", false, nullptr, nullptr, nullptr, "false", "install_samples: 「置いた」目印を無視して置く（コピー先が空でなければやはり上書きしない）")};
         m.next = {{"hw_flash", "道具箱が ready になったらスケッチを書き込む"}, {"hw_status", "デバイスの状態"}};
         m.examples = {{"{}", "道具箱とサンプルの状態"}, {"{\"action\":\"install_toolchain\"}", "arduino-cli とコアを入れ始める"}};
-        McpDefine("hw_setup", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("hw_setup", McpMeta(m), MCP_REG_HANDLER
             {
                 const std::string action = params.contains("action") ? StrParam(params, "action") : std::string("status");
-                HwAppState& st = St(m_hwFlash);
-                hw::HwToolchain& tc = HwToolchainRef();
+                HwAppState& st = St(app.m_hwFlash);
+                hw::HwToolchain& tc = app.HwToolchainRef();
                 json extra = json::object();
                 if (action == "install_toolchain")
                 {
-                    if (m_isGameMode)
+                    if (app.m_isGameMode)
                         throw McpError(McpErr::ModeConflict, "配布ゲームでは書き込み道具を入れられません", "エディタで行う");
                     const bool started = tc.Start(st.arduinoCli, params.value("forceDownload", false));
                     extra["started"] = started;
@@ -1662,9 +1663,9 @@ void Application::RegisterMcpHardwareMethods()
                 }
                 else if (action == "install_samples")
                 {
-                    if (m_isGameMode)
+                    if (app.m_isGameMode)
                         throw McpError(McpErr::ModeConflict, "配布ゲームではサンプルを置けません", "エディタで行う");
-                    extra["samplesResult"] = InstallBundledSamples(StrParam(params, "dest"), params.value("force", false), false);
+                    extra["samplesResult"] = app.InstallBundledSamples(StrParam(params, "dest"), params.value("force", false), false);
                 }
                 else if (action != "status")
                 {
@@ -1681,7 +1682,7 @@ void Application::RegisterMcpHardwareMethods()
                 if (!s.error.empty()) tcj["error"] = SanitizeUtf8(s.error);
                 json r = std::move(extra);
                 r["toolchain"] = std::move(tcj);
-                r["samples"] = HwSamplesStatus();
+                r["samples"] = app.HwSamplesStatus();
                 resp["ok"] = true;
                 resp["result"] = std::move(r);
             });

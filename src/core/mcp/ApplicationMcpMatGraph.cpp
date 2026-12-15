@@ -12,6 +12,7 @@
 //   ・エディタ UI（ノード編集）は別担当。ここは AI / スクリプト向けの入口だけ。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "ecs/components/MeshRenderer.h"
 #include "core/mcp/McpManifestBuild.h"
 #include "core/mcp/McpSafety.h"
@@ -477,7 +478,7 @@ bool WriteBytesAtomic(const fs::path& p, const std::string& bytes, std::string& 
 
 } // namespace
 
-void Application::RegisterMcpMatGraphMethods()
+void McpRegistrar::RegisterMatGraph(Application& app, McpContext& ctx)
 {
     // ------------------------------------------------------------------ material_graph_nodes
     {
@@ -492,7 +493,7 @@ void Application::RegisterMcpMatGraphMethods()
         m.params    = {P("query", "string", false, nullptr, nullptr, nullptr, nullptr, "表示名 / 型 / 検索語 / 説明の部分一致（例 texture, 乗算, fresnel）"),
                        P("detail", "enum", false, "summary|full", nullptr, nullptr, "\"summary\"", "summary = 型とカテゴリと説明 / full = ピンとプロパティも")};
         m.next      = {{"material_graph_edit", "add でノードを置く"}};
-        McpDefine("material_graph_nodes", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("material_graph_nodes", McpMeta(m), MCP_REG_HANDLER
             {
                 const std::string q = params.value("query", std::string());
                 const bool full = params.value("detail", std::string("summary")) == "full";
@@ -547,7 +548,7 @@ void Application::RegisterMcpMatGraphMethods()
                        P("hlsl", "bool", false, nullptr, nullptr, nullptr, "false", "true: 生成された HLSL の全文も返す"),
                        P("text", "bool", false, nullptr, nullptr, nullptr, "false", "true: 正準形の .dxmg テキストも返す")};
         m.next      = {{"material_graph_edit", "ops でグラフを編集する"}, {"material_graph_compile", "エンジンでのビルド状況"}};
-        McpDefine("material_graph_get", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("material_graph_get", McpMeta(m), MCP_REG_HANDLER
             {
                 const GraphRef ref = ResolveRef(params, "material_graph_get");
                 mg::MaterialGraph g;
@@ -582,7 +583,7 @@ void Application::RegisterMcpMatGraphMethods()
                     r["instance"] = {{"path", ref.dxmatRel}, {"name", ref.dxmat.name}, {"params", std::move(pj)},
                                      {"uvTiling", {ref.dxmat.uvTilingU, ref.dxmat.uvTilingV}}};
                     GraphMaterialSystem::InstanceStatus st;
-                    if (m_graphMaterials && m_graphMaterials->GetInstanceStatus(ref.dxmatRel, st)) r["engine"] = StatusJson(st);
+                    if (app.m_graphMaterials && app.m_graphMaterials->GetInstanceStatus(ref.dxmatRel, st)) r["engine"] = StatusJson(st);
                 }
                 resp["ok"] = true;
                 resp["result"] = std::move(r);
@@ -602,7 +603,7 @@ void Application::RegisterMcpMatGraphMethods()
         m.params    = {P("path", "assetPath", true, nullptr, nullptr, nullptr, nullptr, ".dxmg または .dxmat"),
                        P("hlsl", "bool", false, nullptr, nullptr, nullptr, "false", "true: 生成された HLSL の全文も返す")};
         m.next      = {{"material_graph_compile", "エンジンで DXC + PSO を作らせる"}};
-        McpDefine("material_graph_validate", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("material_graph_validate", McpMeta(m), MCP_REG_HANDLER
             {
                 const GraphRef ref = ResolveRef(params, "material_graph_validate");
                 mg::MaterialGraph g;
@@ -642,7 +643,7 @@ void Application::RegisterMcpMatGraphMethods()
         m.next      = {{"material_graph_compile", "エンジンでのビルド状況を見る"}, {"material_graph_validate", "診断を読む"}};
         m.examples  = {{"{\"path\":\"materials/_graphs/pbr_std_n1m1e0.dxmg\",\"ops\":[{\"op\":\"set\",\"id\":\"pRough\",\"prop\":\"default\",\"value\":0.4}]}", "ラフネスの既定値を 0.4 に（HLSL は変わらない = 再コンパイル無し）"}};
         // 実体は preview と共有する（apply=false なら何も書かない）
-        auto runEdit = [this](const json& params, bool apply) -> json
+        auto runEdit = [&app, ctx](const json& params, bool apply) -> json
         {
             const std::string rel = CheckRel(params, "path", "material_graph_edit");
             std::string graphRel = rel;
@@ -695,12 +696,12 @@ void Application::RegisterMcpMatGraphMethods()
                 if (!WriteBytesAtomic(AssetAbs(graphRel), newText, werr))
                     ThrowMg(McpErr::FileIo, "E_FILE_IO", "material_graph_edit: " + werr, "assets/ に書けるか確かめる（配布ゲーム(pak)では保存できない）", werr);
                 wrote = true;
-                if (m_graphMaterials) m_graphMaterials->NotifyGraphFileChanged(graphRel);
+                if (app.m_graphMaterials) app.m_graphMaterials->NotifyGraphFileChanged(graphRel);
             }
             r["wrote"] = wrote;
             return r;
         };
-        McpDefine("material_graph_edit", McpMeta(m), [this, runEdit](const json& params, json& resp, const std::string&, McpDeferred&, bool&, bool) -> void
+        app.McpDefine("material_graph_edit", McpMeta(m), [&app, ctx, runEdit](const json& params, json& resp, const std::string&, McpDeferred&, bool&, bool) -> void
             {
                 resp["ok"] = true;
                 resp["result"] = runEdit(params, /*apply=*/true);
@@ -728,9 +729,9 @@ void Application::RegisterMcpMatGraphMethods()
                        P("force", "bool", false, nullptr, nullptr, nullptr, "false", "true: ディスクキャッシュを使わず DXC からやり直す"),
                        P("rebuild", "bool", false, nullptr, nullptr, nullptr, "true", "false: 状況を読むだけ（material_graph_status と同じ）")};
         m.next      = {{"step_frames", "数フレーム進めるとビルドが進む（ワーカーで非同期）"}, {"material_graph_status", "状況だけ読む"}};
-        McpDefine("material_graph_compile", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("material_graph_compile", McpMeta(m), MCP_REG_HANDLER
             {
-                if (!m_graphMaterials || !m_graphMaterials->IsAvailable())
+                if (!app.m_graphMaterials || !app.m_graphMaterials->IsAvailable())
                     ThrowMg(McpErr::Unsupported, "E_UNSUPPORTED", "material_graph_compile: マテリアルグラフが使えません",
                             "バインドレス（SM 6.6 + Resource Binding Tier 3）非対応、または DX12_DISABLE_MAIN_BINDLESS=1。従来の材質（.dxmat の 4 枚）で描かれます");
                 const bool force = params.value("force", false);
@@ -743,16 +744,16 @@ void Application::RegisterMcpMatGraphMethods()
                 }
                 json arr = json::array();
                 bool any = false;
-                for (const auto& st : m_graphMaterials->ListInstances())
+                for (const auto& st : app.m_graphMaterials->ListInstances())
                 {
                     auto norm = [](std::string s) { for (char& c : s) { if (c == '\\') c = '/'; c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); } return s; };
                     if (!dxmatRel.empty() && norm(dxmatRel) != st.dxmat) continue;
                     if (!graphRel.empty() && norm(graphRel) != norm(st.graph)) continue;
                     any = true;
-                    if (rebuild) m_graphMaterials->Rebuild(st.dxmat, force);
+                    if (rebuild) app.m_graphMaterials->Rebuild(st.dxmat, force);
                     arr.push_back(StatusJson(st));
                 }
-                json r = {{"known", any}, {"rebuildRequested", any && rebuild}, {"instances", std::move(arr)}, {"counters", CountersJson(m_graphMaterials->GetCounters())}};
+                json r = {{"known", any}, {"rebuildRequested", any && rebuild}, {"instances", std::move(arr)}, {"counters", CountersJson(app.m_graphMaterials->GetCounters())}};
                 if (!any)
                     r["note"] = "この材質はまだ描画されていない（インスタンスが無い）。材質を割り当てたエンティティが視界に入ると、次のフレームにビルドが始まる（material_graph_apply → step_frames）";
                 if (any && rebuild)
@@ -773,18 +774,18 @@ void Application::RegisterMcpMatGraphMethods()
         m.idempotent = true;
         m.aliases   = {"dx12_material_graph_status"};
         m.params    = {P("path", "assetPath", false, nullptr, nullptr, nullptr, nullptr, "絞り込む .dxmat（省略で全部）")};
-        McpDefine("material_graph_status", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("material_graph_status", McpMeta(m), MCP_REG_HANDLER
             {
-                if (!m_graphMaterials)
+                if (!app.m_graphMaterials)
                     ThrowMg(McpErr::Internal, "E_INTERNAL", "material_graph_status: グラフ材質のランタイムが作られていない", "エンジンの起動が終わっていない");
                 std::string only;
                 if (params.contains("path")) only = CheckRel(params, "path", "material_graph_status");
                 for (char& c : only) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                 json arr = json::array();
-                for (const auto& st : m_graphMaterials->ListInstances())
+                for (const auto& st : app.m_graphMaterials->ListInstances())
                     if (only.empty() || st.dxmat == only) arr.push_back(StatusJson(st));
                 resp["ok"] = true;
-                resp["result"] = {{"available", m_graphMaterials->IsAvailable()}, {"instances", std::move(arr)}, {"counters", CountersJson(m_graphMaterials->GetCounters())}};
+                resp["result"] = {{"available", app.m_graphMaterials->IsAvailable()}, {"instances", std::move(arr)}, {"counters", CountersJson(app.m_graphMaterials->GetCounters())}};
             });
     }
 
@@ -817,11 +818,11 @@ void Application::RegisterMcpMatGraphMethods()
                        P("kind", "enum", false, "structure|value", nullptr, nullptr, "\"structure\"", "bench: structure = HLSL が変わる編集 / value = 値のみの変更"),
                        P("nodes", "int", false, nullptr, nullptr, nullptr, nullptr, "new(big): 目標ノード数（既定 200）")};
         m.next      = {{"step_frames", "数フレーム進めてから status で読む"}, {"imgui_screenshot", "窓全体の見た目（仮想入力で撮る）"}};
-        McpDefine("material_graph_panel", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("material_graph_panel", McpMeta(m), MCP_REG_HANDLER
             {
-                if (!m_editorCtx)
+                if (!app.m_editorCtx)
                     ThrowMg(McpErr::Unsupported, "E_UNSUPPORTED", "material_graph_panel: エディタの窓がありません（ゲームモード）", "エディタで開いたプロジェクトから使う");
-                const std::string out = MaterialGraphPanel::DebugCall(*m_editorCtx, params.dump());
+                const std::string out = MaterialGraphPanel::DebugCall(*app.m_editorCtx, params.dump());
                 json r = json::parse(out, nullptr, false);
                 if (r.is_discarded()) r = json{{"raw", out}};
                 resp["ok"] = r.value("ok", true);
@@ -843,7 +844,7 @@ void Application::RegisterMcpMatGraphMethods()
         m.aliases   = {"dx12_material_graph_graphize"};
         m.params    = {P("path", "assetPath", true, nullptr, nullptr, nullptr, nullptr, "変換する従来の .dxmat（assets 相対）")};
         m.next      = {{"material_graph_apply", "エンティティへ割り当てて見る"}, {"material_graph_get", "変換後のグラフを見る"}};
-        auto runGraphize = [this](const json& params, bool apply) -> json
+        auto runGraphize = [&app, ctx](const json& params, bool apply) -> json
         {
             const std::string rel = CheckRel(params, "path", "material_graph_graphize");
             if (!EndsWith(rel, ".dxmat"))
@@ -868,11 +869,11 @@ void Application::RegisterMcpMatGraphMethods()
                       {"wroteTemplate", fr.wroteTemplate}, {"wroteBackup", fr.wroteBackup}, {"wroteInstance", fr.wroteInstance},
                       {"backup", rel + ".bak"}};
             if (!apply) { r["instanceText"] = fr.conv.instanceText; r["wouldWrite"] = {rel, rel + ".bak", fr.conv.templateRel}; }
-            else if (m_materialAssetManager)
-                m_materialAssetManager->Invalidate(rel);   // 次の描画で新しい内容を読み直す
+            else if (app.m_materialAssetManager)
+                app.m_materialAssetManager->Invalidate(rel);   // 次の描画で新しい内容を読み直す
             return r;
         };
-        McpDefine("material_graph_graphize", McpMeta(m), [this, runGraphize](const json& params, json& resp, const std::string&, McpDeferred&, bool&, bool) -> void
+        app.McpDefine("material_graph_graphize", McpMeta(m), [&app, ctx, runGraphize](const json& params, json& resp, const std::string&, McpDeferred&, bool&, bool) -> void
             {
                 resp["ok"] = true;
                 resp["result"] = runGraphize(params, /*apply=*/true);
@@ -904,7 +905,7 @@ void Application::RegisterMcpMatGraphMethods()
                        P("save", "bool", false, nullptr, nullptr, nullptr, "true", "false: ファイルへ書かない（メモリ上の材質だけ。保存されない）")};
         m.next      = {{"material_graph_status", "step_frames の後に generation が増えていない（再コンパイル無し）ことを確かめる"}};
         m.examples  = {{"{\"path\":\"materials/rock.dxmat\",\"name\":\"Roughness\",\"value\":0.3}", "ラフネスだけ書き換える"}};
-        auto runSet = [this](const json& params, bool apply) -> json
+        auto runSet = [&app, ctx](const json& params, bool apply) -> json
         {
             const GraphRef ref = ResolveRef(params, "material_graph_set_param");
             const std::string name = params.value("name", std::string());
@@ -941,7 +942,7 @@ void Application::RegisterMcpMatGraphMethods()
             }
             json r = {{"path", ref.dxmatRel}, {"name", name}, {"removed", remove}, {"knownParameter", known}, {"warnings", warnings}};
             GraphMaterialSystem::InstanceStatus st;
-            const bool haveInst = m_graphMaterials && m_graphMaterials->GetInstanceStatus(ref.dxmatRel, st);
+            const bool haveInst = app.m_graphMaterials && app.m_graphMaterials->GetInstanceStatus(ref.dxmatRel, st);
             if (haveInst) r["before"] = {{"generation", st.generation}, {"valueUpdates", st.valueUpdates}};
             r["recompile"] = false;   // 値の更新は再コンパイルしない（G1 の保証）
             if (!apply) { r["wouldWrite"] = params.value("save", true); return r; }
@@ -957,17 +958,17 @@ void Application::RegisterMcpMatGraphMethods()
                     ThrowMg(McpErr::FileIo, "E_FILE_IO", "material_graph_set_param: " + werr, "assets/ に書けるか確かめる（配布ゲーム(pak)では保存できない）", werr);
             }
             bool live = false;
-            if (m_materialAssetManager)
+            if (app.m_materialAssetManager)
             {
                 // 読み込み済みならメモリ上の Entry を直接更新（loadSerial が進み、次のフレームでレコードだけ書き直す）。
                 // 未ロードなら次の GetOrLoad がファイルから読む（save:true のとき）。
-                live = m_materialAssetManager->SetGraphParam(ref.dxmatRel, name, gp, remove);
+                live = app.m_materialAssetManager->SetGraphParam(ref.dxmatRel, name, gp, remove);
             }
             r["live"] = live;
             r["saved"] = save;
             return r;
         };
-        McpDefine("material_graph_set_param", McpMeta(m), [this, runSet](const json& params, json& resp, const std::string&, McpDeferred&, bool&, bool) -> void
+        app.McpDefine("material_graph_set_param", McpMeta(m), [&app, ctx, runSet](const json& params, json& resp, const std::string&, McpDeferred&, bool&, bool) -> void
             {
                 resp["ok"] = true;
                 resp["result"] = runSet(params, /*apply=*/true);
@@ -995,10 +996,10 @@ void Application::RegisterMcpMatGraphMethods()
                        P("path", "string", true, nullptr, nullptr, nullptr, nullptr, "assets 相対の .dxmat。空文字で割り当て解除"),
                        P("submesh", "int", false, nullptr, "0", "64", "0", "サブメッシュ番号")};
         m.next      = {{"step_frames", "数フレーム進めるとグラフのビルドが始まる"}, {"material_graph_status", "ビルド状況"}};
-        McpDefine("material_graph_apply", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("material_graph_apply", McpMeta(m), MCP_REG_HANDLER
             {
-                const auto e = ResolveMcpEntity(*m_scene, params);
-                auto& reg = m_scene->GetRegistry();
+                const auto e = ResolveMcpEntity(*app.m_scene, params);
+                auto& reg = app.m_scene->GetRegistry();
                 if (!reg.all_of<MeshRenderer>(e))
                     throw McpError(McpErr::NotFound, "entity has no MeshRenderer", "材質はメッシュ（モデル / プリミティブ）にだけ割り当てられる");
                 std::string rel = params.value("path", std::string());
@@ -1012,7 +1013,7 @@ void Application::RegisterMcpMatGraphMethods()
                         ThrowMg(McpErr::NotFound, "E_NOT_FOUND", "material_graph_apply: 材質が無い: " + rel, "dx12_list_assets で確かめる");
                 }
                 const u32 sub = static_cast<u32>(params.value("submesh", 0));
-                McpUndo().Track<MeshRenderer>(e);
+                app.McpUndo().Track<MeshRenderer>(e);
                 auto& mr = reg.get<MeshRenderer>(e);
                 if (mr.materialAsset.size() <= sub) mr.materialAsset.resize(static_cast<size_t>(sub) + 1);
                 mr.materialAsset[sub] = rel;
@@ -1038,10 +1039,10 @@ void Application::RegisterMcpMatGraphMethods()
                        P("name", "string", false, nullptr, nullptr, nullptr, nullptr, "エンティティ名(完全一致)。"),
                        P("filter", "string", false, nullptr, nullptr, nullptr, nullptr, "材質名の部分一致(大文字小文字を区別しない)。空 = 全部")};
         m.next      = {{"mesh_material_remap", "材質名 → .dxmat の差し替え表を設定する"}};
-        McpDefine("mesh_material_list", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("mesh_material_list", McpMeta(m), MCP_REG_HANDLER
             {
-                const auto e = ResolveMcpEntity(*m_scene, params);
-                auto& reg = m_scene->GetRegistry();
+                const auto e = ResolveMcpEntity(*app.m_scene, params);
+                auto& reg = app.m_scene->GetRegistry();
                 if (!reg.all_of<MeshRenderer>(e))
                     throw McpError(McpErr::NotFound, "entity has no MeshRenderer", "メッシュ（モデル）を持つエンティティを指定する");
                 const auto& mr = reg.get<MeshRenderer>(e);
@@ -1097,10 +1098,10 @@ void Application::RegisterMcpMatGraphMethods()
                        P("unset", "array", false, nullptr, nullptr, nullptr, nullptr, "消したい材質名の配列"),
                        P("clear", "bool", false, nullptr, nullptr, nullptr, "false", "true で表を全部消す(set より先に処理)")};
         m.next      = {{"mesh_material_list", "差し替わった個数を確かめる"}, {"screenshot", "見た目を確かめる"}};
-        McpDefine("mesh_material_remap", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("mesh_material_remap", McpMeta(m), MCP_REG_HANDLER
             {
-                const auto e = ResolveMcpEntity(*m_scene, params);
-                auto& reg = m_scene->GetRegistry();
+                const auto e = ResolveMcpEntity(*app.m_scene, params);
+                auto& reg = app.m_scene->GetRegistry();
                 if (!reg.all_of<MeshRenderer>(e))
                     throw McpError(McpErr::NotFound, "entity has no MeshRenderer", "メッシュ（モデル）を持つエンティティを指定する");
                 // 先に全部検証してから書く(途中で失敗して半端な表を残さない)
@@ -1122,7 +1123,7 @@ void Application::RegisterMcpMatGraphMethods()
                         toSet[from] = rel;
                     }
                 }
-                McpUndo().Track<MeshRenderer>(e);
+                app.McpUndo().Track<MeshRenderer>(e);
                 auto& mr = reg.get<MeshRenderer>(e);
                 if (params.value("clear", false)) mr.materialRemap.clear();
                 if (params.contains("unset") && params["unset"].is_array())

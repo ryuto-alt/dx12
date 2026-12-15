@@ -517,7 +517,6 @@ private:
     void McpDefine(const char* names, McpMeta meta, McpHandler fn);
     void EnsureMcpMethodTable();          // 初回の MCP コマンドで 1 度だけ表を組む
     void ApplyMcpManifest();              // 既存 method へ meta を流し込み、ハッシュを 1 度だけ計算する
-    void RegisterMcpManifestMethods();    // describe_mcp_manifest（mcp/ApplicationMcpManifest.cpp）
     // method 名の打ち間違いに近い候補（編集距離 + 別名 + 前方/部分一致。最大 5 件）。
     std::vector<std::string> SuggestMcpMethodNames(const std::string& method) const;
     void RegisterMcpEntityMethods();      // エンティティ / コンポーネント / シーン入出力
@@ -531,11 +530,7 @@ private:
     void ProcessVgAutoSwaps(ID3D12GraphicsCommandList* cmdList);
     // ModelKey（ResourceManager::NormalizeModelKey）→ 新しい CachedModel で、今シーンの MeshRenderer を張り替える（張り替えた数）
     int RebindModelEntities(const std::unordered_map<std::string, const CachedModel*>& byKey);
-    void RegisterMcpTerrainMethods();     // 地形 / スカルプト
-    void RegisterMcpLightingMethods();    // ライティング / 診断
-    void RegisterMcpNavMethods();         // ナビメッシュ（生成 / 設定 / 経路 / レイ / 可視化）
     void RegisterMcpGitMethods();         // Git / GitHub（状態 / ブランチ / マージ / コミット / プッシュ）
-    void RegisterMcpValidateMethods();    // 配置検査（埋まり / ちらつき / 二重 / 当たり無し）
     void RegisterMcpPerceiveMethods();    // 知覚層（dx12_perceive: プレイヤーの目から見た事実を数値で）
     void RegisterMcpUndoMethods();        // Undo / Redo / トランザクション（mcp/ApplicationMcpUndo.cpp）
     void RegisterMcpImGuiMethods();       // 仮想入力モード（imgui_virtual_input / pointer / key / find / screenshot）
@@ -552,13 +547,10 @@ private:
     void McpUndoAutoClose(const char* reason);
     // ハンドラが「書き換える前に触るコンポーネントを申告する」口。McpUndo().Track<T>(e)。
     McpUndoTracker& McpUndo();   // 定義は Application.cpp（McpJobState.h の完全型が要る）
-    void RegisterMcpPathTracerMethods();  // DXR パストレーサー（render_reference / _status / _cancel）
-    void RegisterMcpMatGraphMethods();    // マテリアルグラフ G2b（material_graph_get / edit / validate / compile / graphize / set_param）
     void RegisterMcpLaneAMethods();       // mcp/ApplicationMcpLaneA.cpp（L1 / A）
     void RegisterMcpLaneBMethods();       // mcp/ApplicationMcpLaneB.cpp（L2 / BD）
     void RegisterMcpLaneCMethods();       // mcp/ApplicationMcpLaneC.cpp（L3 / C）
     void RegisterMcpLaneDMethods();       // mcp/ApplicationMcpLaneD.cpp（予備）
-    void RegisterMcpHardwareMethods();    // 物理ハードウェア（hw_list_ports / hw_status / hw_connect / hw_read / hw_write / hw_simulate / hw_calibrate / hw_flash ほか。mcp/ApplicationMcpHardware.cpp）
     void RegisterMcpEditorUiMethods();    // M7: エディタ操作の全面公開（editor_command_list / run / editor_state / editor_notify / editor_select。mcp/ApplicationMcpEditorUi.cpp）
     void ServiceMcpEditorUi();            // M7: editor_command_run の遅延応答（毎フレーム。ServiceMcpVirtualInput と同じ位置から呼ぶ）
 
@@ -1826,8 +1818,6 @@ private:
     void FoliageFillFrameConstants(DirectX::XMFLOAT4* reservedFirst2);   // PerFrame の _clusterReserved[0..1] へ風のフレーム値
     void ShutdownFoliage();
     nlohmann::json FoliageStatsJson() const;           // MCP foliage_stats / perf_stats の foliage ブロック
-    void RegisterMcpFoliageMethods();                  // mcp/ApplicationMcpFoliage.cpp
-    void RegisterMcpInstanceGroupMethods();            // mcp/ApplicationMcpInstanceGroup.cpp（instance_group）
 
     // ---- GPU 駆動のインスタンス群（設計 docs/SCENE_FORMAT_DESIGN.md §4.2 = 4-3）。実装は ApplicationInstanceGpu.cpp ----
     // ★しきい値（settings.json "instance_gpu_threshold"。0 = 無効）以上の不透明な群だけが GPU 経路に乗る。BuildDrawList は乗った群を DrawItem へ展開せず
@@ -1863,7 +1853,6 @@ private:
     bool WaterBeginFrame(ID3D12GraphicsCommandList* cmd, const ViewDesc& view, u32 frameIndex, f32 totalTime);
     void ShutdownWater();
     nlohmann::json WaterStatsJson() const;             // MCP water_stats / perf_stats の water ブロック
-    void RegisterMcpWaterMethods();                    // mcp/ApplicationMcpWater.cpp
 
     // ---- 反射プローブ（ReflectionProbe。UE の Reflection Capture 相当）。実装は ApplicationReflectionProbe.cpp / mcp/ApplicationMcpReflectionProbe.cpp ----
     // ★ReflectionProbe が 1 つも無いシーンでは、b1 の反射プローブ予約が 0 のまま ＝ フォワードは t33/t34 を 1 テクセルも読まない。
@@ -1877,7 +1866,6 @@ private:
     void CaptureReflectionProbe(RenderFrameContext& frame, u32 slot);
     int  RequestReflectionProbeCapture(entt::entity e);                 // null = 全部。戻り値 = 焼き待ちにした数
     nlohmann::json ReflectionProbeStatsJson() const;
-    void RegisterMcpReflectionProbeMethods();                           // mcp/ApplicationMcpReflectionProbe.cpp
 
     // ---- コンタクトシャドウ（同じ深度プリパスを使うスクリーン空間レイマーチ）----
     // 白ダミーは SSAO と共用（どちらも 1x1 R8_UNORM の 1.0）。

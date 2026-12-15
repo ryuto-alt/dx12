@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の DX12E_MCP_HANDLER 付近）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "terrain/SculptMesh.h"
 #include "ecs/components/MeshRenderer.h"
 #include "ecs/components/NameTag.h"
@@ -18,7 +19,7 @@ using namespace appdetail;
 
 
 // ---- 地形 / スカルプト ----
-void Application::RegisterMcpTerrainMethods()
+void McpRegistrar::RegisterTerrain(Application& app, McpContext& ctx)
 {
     using json = nlohmann::json;
     namespace fs = std::filesystem;
@@ -26,13 +27,13 @@ void Application::RegisterMcpTerrainMethods()
     // ════════════════════════════════════════════════════════════
     //  ハイトフィールド地形
     // ════════════════════════════════════════════════════════════
-    McpDefine("terrain_create", "color:vec3,maxHeight:number,name:string,position:vec3,resolution:int,uvScale:number,"
-              "worldSize:number", DX12E_MCP_HANDLER
+    app.McpDefine("terrain_create", "color:vec3,maxHeight:number,name:string,position:vec3,resolution:int,uvScale:number,"
+              "worldSize:number", MCP_REG_HANDLER
         {
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot create/modify terrain while Playing",
                                "先に dx12_stop で Editor へ戻してくれ");
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             std::string name = params.value("name", std::string("Terrain"));
             if (name.empty()) name = "Terrain";
 
@@ -83,7 +84,7 @@ void Application::RegisterMcpTerrainMethods()
                     {"entityId", static_cast<u32>(existing)}, {"name", name}, {"created", false},
                     {"resolution", t->resolution}, {"worldSize", t->worldSize},
                     {"maxHeight", t->maxHeight}, {"uvScale", t->uvScale},
-                    {"heightsReset", reshape}, {"sceneGeneration", m_sceneGeneration},
+                    {"heightsReset", reshape}, {"sceneGeneration", app.m_sceneGeneration},
                     {"note", reshape ? "解像度/サイズが変わったので高さ配列を作り直した(彫った内容は消えた)"
                                      : "同名の地形があったので設定だけ更新した(高さはそのまま)"}};
             }
@@ -99,20 +100,20 @@ void Application::RegisterMcpTerrainMethods()
                 pending.worldSize  = size;
                 pending.maxHeight  = maxH;
                 pending.mcp        = deferred;
-                m_editorCtx->mcpProcCreates.push_back(std::move(pending));
+                app.m_editorCtx->mcpProcCreates.push_back(std::move(pending));
                 isDeferred = true;
             }
         });
 
-    McpDefine("terrain_generate", "amplitude:number,baseHeight:number,edgeFalloff:number,entity:int,frequency:number,"
-              "name:string,octaves:int,preset:string,ridged:number,seed:int,valleyDepth:number", DX12E_MCP_HANDLER
+    app.McpDefine("terrain_generate", "amplitude:number,baseHeight:number,edgeFalloff:number,entity:int,frequency:number,"
+              "name:string,octaves:int,preset:string,ridged:number,seed:int,valleyDepth:number", MCP_REG_HANDLER
         {
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot modify terrain while Playing",
                                "先に dx12_stop で Editor へ戻してくれ");
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             const auto e = ResolveMcpComponentEntity<Terrain>(
-                *m_scene, params, "terrain", "先に dx12_terrain_create で地形を作ってくれ");
+                *app.m_scene, params, "terrain", "先に dx12_terrain_create で地形を作ってくれ");
             Terrain& t = reg.get<Terrain>(e);
             if (!t._hf || !t._hf->IsValid())
                 throw McpError(McpErr::Internal, "terrain has no valid height field",
@@ -138,7 +139,7 @@ void Application::RegisterMcpTerrainMethods()
             // ★Undo に積みながら書き換える。素で書き換えると Ctrl+Z が
             //   利用者自身の無関係な 1 手を巻き戻す（MarkDirty が .hf の自動保存まで走らせるので
             //   生成そのものは取り消せない）。MarkDirty もこの中で行う。
-            TerrainPanel::RunUndoableHeightEdit(reg, *m_editorCtx, e, "Terrain Generate",
+            TerrainPanel::RunUndoableHeightEdit(reg, *app.m_editorCtx, e, "Terrain Generate",
                 [&](HeightField& h) { GenerateTerrain(h, gp); });
 
             f32 hMin = 0.0f, hMax = 0.0f;
@@ -157,16 +158,16 @@ void Application::RegisterMcpTerrainMethods()
                          "メッシュ・コリジョン・.hf の保存は次のフレームで自動反映される。"}};
         });
 
-    McpDefine("terrain_sculpt", "brush:string,entity:int,falloff:number,flattenHeight:number,mirrorX:bool,mirrorZ:bool,"
+    app.McpDefine("terrain_sculpt", "brush:string,entity:int,falloff:number,flattenHeight:number,mirrorX:bool,mirrorZ:bool,"
               "name:string,noiseFrequency:number,noiseOctaves:int,noiseRidged:number,point:any,"
-              "points:any,radius:number,seed:int,strength:number,worldPos:any", DX12E_MCP_HANDLER
+              "points:any,radius:number,seed:int,strength:number,worldPos:any", MCP_REG_HANDLER
         {
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot modify terrain while Playing",
                                "先に dx12_stop で Editor へ戻してくれ");
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             const auto e = ResolveMcpComponentEntity<Terrain>(
-                *m_scene, params, "terrain", "先に dx12_terrain_create で地形を作ってくれ");
+                *app.m_scene, params, "terrain", "先に dx12_terrain_create で地形を作ってくれ");
             Terrain& t = reg.get<Terrain>(e);
             if (!t._hf || !t._hf->IsValid())
                 throw McpError(McpErr::Internal, "terrain has no valid height field",
@@ -229,7 +230,7 @@ void Application::RegisterMcpTerrainMethods()
                 bp.flattenTarget -= origin.y;   // 指定はワールド Y。地形ローカルの高さへ直す
 
             HeightField::Rect changed{};
-            TerrainPanel::RunUndoableHeightEdit(reg, *m_editorCtx, e, "Terrain Sculpt",
+            TerrainPanel::RunUndoableHeightEdit(reg, *app.m_editorCtx, e, "Terrain Sculpt",
                 [&](HeightField& h)
                 {
                     for (const DirectX::XMFLOAT2& p : pts)
@@ -251,10 +252,10 @@ void Application::RegisterMcpTerrainMethods()
                          "strength は raise/lower/noise = メートル、smooth/flatten = 寄せ具合(2 でほぼ完全)。"}};
         });
 
-    McpDefine("terrain_paint|terrain_autopaint", "dirtSlopeEnd:number,dirtSlopeStart:number,entity:int,falloff:number,layer:int,"
+    app.McpDefine("terrain_paint|terrain_autopaint", "dirtSlopeEnd:number,dirtSlopeStart:number,entity:int,falloff:number,layer:int,"
               "name:string,noiseStrength:number,point:any,points:any,radius:number,"
               "rockSlopeEnd:number,rockSlopeStart:number,snowHeightEnd:number,snowHeightStart:number,"
-              "strength:number,worldPos:any", DX12E_MCP_HANDLER
+              "strength:number,worldPos:any", MCP_REG_HANDLER
         {
             // 地形のテクスチャレイヤーを塗る（terrain_sculpt の写経）。
             //   terrain_paint     … 円ブラシで 1 レイヤーの重みを上げる（相対操作）
@@ -262,9 +263,9 @@ void Application::RegisterMcpTerrainMethods()
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot modify terrain while Playing",
                                "先に dx12_stop で Editor へ戻してくれ");
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             const auto e = ResolveMcpComponentEntity<Terrain>(
-                *m_scene, params, "terrain", "先に dx12_terrain_create で地形を作ってくれ");
+                *app.m_scene, params, "terrain", "先に dx12_terrain_create で地形を作ってくれ");
             Terrain& t = reg.get<Terrain>(e);
             if (!t._hf || !t._hf->IsValid())
                 throw McpError(McpErr::Internal, "terrain has no valid height field",
@@ -300,7 +301,7 @@ void Application::RegisterMcpTerrainMethods()
                     ap.snowHeightEnd    = McpFloatParam(params, "snowHeightEnd",  50.0f, -10000.0f, 10000.0f) - origin.y;
                 }
                 // ★Undo に積みながら塗る（高さ側と同じ理由）。_splatNeedsSave もこの中で立つ。
-                TerrainPanel::RunUndoableSplatEdit(reg, *m_editorCtx, e,
+                TerrainPanel::RunUndoableSplatEdit(reg, *app.m_editorCtx, e,
                     [&](TerrainSplatMap& m) { m.AutoPaintFromHeightField(*t._hf, ap); });
 
                 resp["ok"] = true;
@@ -342,7 +343,7 @@ void Application::RegisterMcpTerrainMethods()
                         "point:[x,z] か points:[[x,z],...] をワールド座標で渡す");
 
                 bool changed = false;
-                TerrainPanel::RunUndoableSplatEdit(reg, *m_editorCtx, e,
+                TerrainPanel::RunUndoableSplatEdit(reg, *app.m_editorCtx, e,
                     [&](TerrainSplatMap& m)
                     {
                         for (const DirectX::XMFLOAT2& p : pts)
@@ -362,11 +363,11 @@ void Application::RegisterMcpTerrainMethods()
             }
         });
 
-    McpDefine("terrain_set_layers", "autopaint:bool,distTiling:any,distTilingFarScale:number,distTilingStart:number,"
+    app.McpDefine("terrain_set_layers", "autopaint:bool,distTiling:any,distTilingFarScale:number,distTilingStart:number,"
               "entity:int,heightBlendDepth:number,layerSetPath:any,macro:any,macroScale:number,"
               "macroStrength:number,name:string,normalStrength:number,pom:any,pomFadeEnd:number,"
               "pomFadeStart:number,pomHeightScale:number,splatResolution:int,triplanar:any,"
-              "triplanarSharpness:number,uvScale:number", DX12E_MCP_HANDLER
+              "triplanarSharpness:number,uvScale:number", MCP_REG_HANDLER
         {
             // 地形へ .terrainlayers（4 層の PBR 素材）を割り当てる / 外す。
             // ★これが無かったので terrain_paint / autopaint は「シーン JSON を手書きして
@@ -374,9 +375,9 @@ void Application::RegisterMcpTerrainMethods()
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot modify terrain while Playing",
                                "先に dx12_stop で Editor へ戻してくれ");
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             const auto e = ResolveMcpComponentEntity<Terrain>(
-                *m_scene, params, "terrain", "先に dx12_terrain_create で地形を作ってくれ");
+                *app.m_scene, params, "terrain", "先に dx12_terrain_create で地形を作ってくれ");
             Terrain& t = reg.get<Terrain>(e);
             if (!t._hf || !t._hf->IsValid())
                 throw McpError(McpErr::Internal, "terrain has no valid height field",
@@ -476,7 +477,7 @@ void Application::RegisterMcpTerrainMethods()
                 {"splatCreated", splatCreated},
                 {"uvScale", t.uvScale},
                 {"terrainMatFlags", t.terrainMatFlags},
-                {"sceneGeneration", m_sceneGeneration},
+                {"sceneGeneration", app.m_sceneGeneration},
                 {"note", t.layerSetPath.empty()
                     ? "レイヤーセットを外した（従来の頂点色 / .dxmat 経路へ戻る）"
                     : "割当てた。スプラットは .splat へ自動保存される。"
@@ -484,13 +485,13 @@ void Application::RegisterMcpTerrainMethods()
                       "結果の確認は dx12_terrain_splat_info。"}};
         });
 
-    McpDefine("terrain_splat_info", "entity:int,gridSize:int,name:string,point:any,points:any", DX12E_MCP_HANDLER
+    app.McpDefine("terrain_splat_info", "entity:int,gridSize:int,name:string,point:any,points:any", MCP_REG_HANDLER
         {
             // スプラット（レイヤー重み）の要約を返す読み取り専用メソッド。
             // terrain_paint / autopaint の結果を「絵を見ずに」検証するために使う。
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             const auto e = ResolveMcpComponentEntity<Terrain>(
-                *m_scene, params, "terrain", "先に dx12_terrain_create で地形を作ってくれ");
+                *app.m_scene, params, "terrain", "先に dx12_terrain_create で地形を作ってくれ");
             Terrain& t = reg.get<Terrain>(e);
 
             json out;
@@ -608,14 +609,14 @@ void Application::RegisterMcpTerrainMethods()
             }
         });
 
-    McpDefine("terrain_erode", "entity:int,iterations:int,name:string,region:any,talusDeg:number", DX12E_MCP_HANDLER
+    app.McpDefine("terrain_erode", "entity:int,iterations:int,name:string,region:any,talusDeg:number", MCP_REG_HANDLER
         {
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot modify terrain while Playing",
                                "先に dx12_stop で Editor へ戻してくれ");
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             const auto e = ResolveMcpComponentEntity<Terrain>(
-                *m_scene, params, "terrain", "先に dx12_terrain_create で地形を作ってくれ");
+                *app.m_scene, params, "terrain", "先に dx12_terrain_create で地形を作ってくれ");
             Terrain& t = reg.get<Terrain>(e);
             if (!t._hf || !t._hf->IsValid())
                 throw McpError(McpErr::Internal, "terrain has no valid height field",
@@ -650,7 +651,7 @@ void Application::RegisterMcpTerrainMethods()
             }
 
             HeightField::Rect changed{};
-            TerrainPanel::RunUndoableHeightEdit(reg, *m_editorCtx, e, "Terrain Erode",
+            TerrainPanel::RunUndoableHeightEdit(reg, *app.m_editorCtx, e, "Terrain Erode",
                 [&](HeightField& h) { changed = ApplyThermalErosion(h, talusDeg, iterations, rect); });
 
             f32 hMin = 0.0f, hMax = 0.0f;
@@ -664,12 +665,12 @@ void Application::RegisterMcpTerrainMethods()
                          "重いので iterations は 16〜40 くらいから試すとよいです。"}};
         });
 
-    McpDefine("terrain_sample", "entity:int,name:string,points:any", DX12E_MCP_HANDLER
+    app.McpDefine("terrain_sample", "entity:int,name:string,points:any", MCP_REG_HANDLER
         {
             // 読み取り専用。木や建物を「地形の上」に置くための高さ/法線問い合わせ。
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             const auto e = ResolveMcpComponentEntity<Terrain>(
-                *m_scene, params, "terrain", "先に dx12_terrain_create で地形を作ってくれ");
+                *app.m_scene, params, "terrain", "先に dx12_terrain_create で地形を作ってくれ");
             const Terrain& t = reg.get<Terrain>(e);
             if (!t._hf || !t._hf->IsValid())
                 throw McpError(McpErr::Internal, "terrain has no valid height field",
@@ -727,13 +728,13 @@ void Application::RegisterMcpTerrainMethods()
     // ════════════════════════════════════════════════════════════
     //  頂点スカルプト（洞窟・アーチ・岩みたいな異形）
     // ════════════════════════════════════════════════════════════
-    McpDefine("sculpt_create", "collision:any,color:vec3,name:string,position:vec3,primitive:string,size:number,"
-              "subdivisions:int,uvScale:number", DX12E_MCP_HANDLER
+    app.McpDefine("sculpt_create", "collision:any,color:vec3,name:string,position:vec3,primitive:string,size:number,"
+              "subdivisions:int,uvScale:number", MCP_REG_HANDLER
         {
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot create a sculpt mesh while Playing",
                                "先に dx12_stop で Editor へ戻してくれ");
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             std::string name = params.value("name", std::string("Sculpt"));
             if (name.empty()) name = "Sculpt";
 
@@ -768,7 +769,7 @@ void Application::RegisterMcpTerrainMethods()
                 resp["result"] = {
                     {"entityId", static_cast<u32>(existing)}, {"name", name}, {"created", false},
                     {"vertexCount", sc->_data ? sc->_data->VertexCount() : size_t{0}},
-                    {"sceneGeneration", m_sceneGeneration},
+                    {"sceneGeneration", app.m_sceneGeneration},
                     {"note", "同名のスカルプトがあったので素体は作り直さず設定だけ更新した"
                              "(彫った形を消さないため)。別物が欲しいときは name を変えてくれ。"}};
             }
@@ -784,18 +785,18 @@ void Application::RegisterMcpTerrainMethods()
                 pending.subdivisions = static_cast<u32>(subdiv);
                 pending.size         = size;
                 pending.mcp          = deferred;
-                m_editorCtx->mcpProcCreates.push_back(std::move(pending));
+                app.m_editorCtx->mcpProcCreates.push_back(std::move(pending));
                 isDeferred = true;
             }
         });
 
-    McpDefine("sculpt_make_editable", "entity:int,name:string", DX12E_MCP_HANDLER
+    app.McpDefine("sculpt_make_editable", "entity:int,name:string", MCP_REG_HANDLER
         {
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot convert a model while Playing",
                                "先に dx12_stop で Editor へ戻してくれ");
-            auto& reg = m_scene->GetRegistry();
-            const auto src = ResolveMcpEntity(*m_scene, params);
+            auto& reg = app.m_scene->GetRegistry();
+            const auto src = ResolveMcpEntity(*app.m_scene, params);
             if (!reg.all_of<MeshRenderer>(src))
                 throw McpError(McpErr::InvalidParam, "entity has no MeshRenderer",
                                "彫れるのはメッシュを持つエンティティだけや");
@@ -814,7 +815,7 @@ void Application::RegisterMcpTerrainMethods()
                 resp["ok"] = true;
                 resp["result"] = {{"entityId", static_cast<u32>(ent)}, {"name", outName},
                                   {"created", false}, {"sourceEntityId", static_cast<u32>(src)},
-                                  {"sceneGeneration", m_sceneGeneration},
+                                  {"sceneGeneration", app.m_sceneGeneration},
                                   {"note", "同名の変換結果が既にあったのでそれを返した"}};
                 break;
             }
@@ -825,23 +826,23 @@ void Application::RegisterMcpTerrainMethods()
                 pending.name   = outName;
                 pending.source = src;
                 pending.mcp    = deferred;
-                m_editorCtx->mcpProcCreates.push_back(std::move(pending));
+                app.m_editorCtx->mcpProcCreates.push_back(std::move(pending));
                 isDeferred = true;
             }
         });
 
-    McpDefine("sculpt_brush", "brush:string,direction:vec3,entity:int,falloff:number,grabDelta:vec3,"
+    app.McpDefine("sculpt_brush", "brush:string,direction:vec3,entity:int,falloff:number,grabDelta:vec3,"
               "localPosition:vec3,name:string,noiseFrequency:number,noiseOctaves:int,"
               "noiseRidged:number,position:vec3,radius:number,seed:int,strength:number,"
-              "symmetryX:bool,symmetryY:bool,symmetryZ:bool", DX12E_MCP_HANDLER
+              "symmetryX:bool,symmetryY:bool,symmetryZ:bool", MCP_REG_HANDLER
         {
             if (busyPlaying)
                 throw McpError(McpErr::ModeConflict, "cannot sculpt while Playing",
                                "先に dx12_stop で Editor へ戻してくれ");
             using namespace DirectX;
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             const auto e = ResolveMcpComponentEntity<SculptMesh>(
-                *m_scene, params, "sculptMesh",
+                *app.m_scene, params, "sculptMesh",
                 "dx12_sculpt_create で素体を作るか、dx12_sculpt_make_editable でモデルを変換してくれ");
             SculptMesh& sc = reg.get<SculptMesh>(e);
             if (!sc._data || !sc._data->IsValid())
@@ -903,7 +904,7 @@ void Application::RegisterMcpTerrainMethods()
 
             size_t moved = 0;
             // ★Undo に積みながら彫る（地形側と同じ理由）。MarkDirty もこの中で行う。
-            SculptPanel::RunUndoableSculptEdit(reg, *m_editorCtx, e, "Sculpt Brush",
+            SculptPanel::RunUndoableSculptEdit(reg, *app.m_editorCtx, e, "Sculpt Brush",
                 [&](SculptMeshData& m) { moved = m.ApplyBrush(bp, center, 1.0f, false, nullptr); });
 
             XMFLOAT3 bmin{}, bmax{};

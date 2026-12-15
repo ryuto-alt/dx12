@@ -9,6 +9,7 @@
 // ★convert / explode はまとめて 1 つの Undo。Play 中は不可（Editor モードで）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "ecs/components/Colliders.h"
 #include "ecs/components/EntityGuid.h"
 #include "ecs/components/EntityRefs.h"
@@ -67,7 +68,7 @@ json TrsJson(const InstanceTRS& t)
 }
 } // namespace
 
-void Application::RegisterMcpInstanceGroupMethods()
+void McpRegistrar::RegisterInstanceGroup(Application& app, McpContext& ctx)
 {
     McpMeta m;
     m.summary  = "インスタンス群（同じモデル・同じ材質の静的配置 N 個を 1 エンティティにまとめる圧縮表現）の変換・展開・編集。"
@@ -98,14 +99,14 @@ void Application::RegisterMcpInstanceGroupMethods()
     m.examples = {{"{\"op\":\"convert\",\"preview\":true}", "まとめられる群を調べるだけ"},
                   {"{\"op\":\"convert\",\"minCount\":16}", "同じ条件が 16 個以上のものを自動でまとめる"},
                   {"{\"op\":\"explode\",\"name\":\"SM_Module07 \\u00d71070\"}", "個別エンティティへ戻す"}};
-    McpDefine("instance_group", McpMeta(m), DX12E_MCP_HANDLER
+    app.McpDefine("instance_group", McpMeta(m), MCP_REG_HANDLER
         {
             const std::string op = params.value("op", std::string());
-            auto& reg = m_scene->GetRegistry();
+            auto& reg = app.m_scene->GetRegistry();
             const std::string assetsDir = PathResolver::AssetsDir();
 
             auto resolveGroup = [&]() -> entt::entity {
-                const entt::entity e = ResolveMcpEntity(*m_scene, params);
+                const entt::entity e = ResolveMcpEntity(*app.m_scene, params);
                 if (!reg.all_of<InstanceGroup>(e))
                     throw McpError(McpErr::InvalidParam, "このエンティティはインスタンス群ではありません",
                                    "op:\"convert\" でまとめるか、InstanceGroup を持つエンティティを指定してください");
@@ -136,18 +137,18 @@ void Application::RegisterMcpInstanceGroupMethods()
                         if (t.is_number_integer()) one["entity"] = t.get<u32>();
                         else if (t.is_string()) one["name"] = t.get<std::string>();
                         else throw McpError(McpErr::InvalidParam, "targets の要素は entity id か名前", "数値（entity id）か文字列（名前）だけを入れる");
-                        opt.targets.push_back(ResolveMcpEntity(*m_scene, one));
+                        opt.targets.push_back(ResolveMcpEntity(*app.m_scene, one));
                     }
                     if (opt.targets.size() < 2) throw McpError(McpErr::InvalidParam, "targets は 2 つ以上", "1 つだけならまとめる意味がありません");
                 }
                 const auto t0 = std::chrono::steady_clock::now();
-                instgroup::ConvertResult r = instgroup::ConvertToGroups(*m_scene, assetsDir, opt);
+                instgroup::ConvertResult r = instgroup::ConvertToGroups(*app.m_scene, assetsDir, opt);
                 const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-                if (!opt.dryRun && !r.undo.empty() && m_editorCtx)
+                if (!opt.dryRun && !r.undo.empty() && app.m_editorCtx)
                 {
-                    m_editorCtx->undoSystem.PushCommand(std::make_unique<InstanceGroupCommand>(m_scene.get(), assetsDir, std::move(r.undo), /*exploded=*/false));
-                    m_editorCtx->selectedEntities.clear();
-                    if (!r.groups.empty() && r.groups.front().entity != entt::null) m_editorCtx->Select(r.groups.front().entity);
+                    app.m_editorCtx->undoSystem.PushCommand(std::make_unique<InstanceGroupCommand>(app.m_scene.get(), assetsDir, std::move(r.undo), /*exploded=*/false));
+                    app.m_editorCtx->selectedEntities.clear();
+                    if (!r.groups.empty() && r.groups.front().entity != entt::null) app.m_editorCtx->Select(r.groups.front().entity);
                 }
                 json groups = json::array();
                 for (size_t i = 0; i < r.groups.size() && i < 50; ++i)
@@ -179,16 +180,16 @@ void Application::RegisterMcpInstanceGroupMethods()
                 u32 created = 0;
                 for (entt::entity ge : targets)
                 {
-                    instgroup::ExplodeResult r = instgroup::ExplodeGroup(*m_scene, ge, assetsDir);
+                    instgroup::ExplodeResult r = instgroup::ExplodeGroup(*app.m_scene, ge, assetsDir);
                     if (!r.ok) throw McpError(McpErr::InvalidParam, r.error, "群のエンティティを dx12_list_entities で確かめる");
                     created += r.created;
                     recs.push_back(std::move(r.undo));
                 }
                 const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-                if (m_editorCtx && !recs.empty())
+                if (app.m_editorCtx && !recs.empty())
                 {
-                    m_editorCtx->undoSystem.PushCommand(std::make_unique<InstanceGroupCommand>(m_scene.get(), assetsDir, std::move(recs), /*exploded=*/true));
-                    m_editorCtx->selectedEntities.clear();
+                    app.m_editorCtx->undoSystem.PushCommand(std::make_unique<InstanceGroupCommand>(app.m_scene.get(), assetsDir, std::move(recs), /*exploded=*/true));
+                    app.m_editorCtx->selectedEntities.clear();
                 }
                 resp["ok"] = true;
                 resp["result"] = {{"groups", targets.size()}, {"created", created}, {"ms", ms}, {"note", "個別エンティティに戻しました（名前は「<モデル名>_0001」…、guid は新しい値）。Undo で群に戻せます"}};
@@ -206,10 +207,10 @@ void Application::RegisterMcpInstanceGroupMethods()
                     j["bounds"] = {{"min", {mn.x, mn.y, mn.z}}, {"max", {mx.x, mx.y, mx.z}}};
                 if (const auto* mr = reg.try_get<MeshRenderer>(e)) j["submeshes"] = static_cast<u32>(mr->meshes.size());
                 j["collider"] = reg.all_of<MeshCollider>(e) ? "meshCollider(static)" : "none";
-                if (m_editorCtx && !m_editorCtx->currentScenePath.empty())
+                if (app.m_editorCtx && !app.m_editorCtx->currentScenePath.empty())
                 {
                     if (const auto* gu = reg.try_get<EntityGuid>(e); gu && gu->value != 0)
-                        j["sidecar"] = instgroup::SidecarPathFor(m_editorCtx->currentScenePath, FormatEntityGuidHex(gu->value));
+                        j["sidecar"] = instgroup::SidecarPathFor(app.m_editorCtx->currentScenePath, FormatEntityGuidHex(gu->value));
                 }
                 const u32 off = static_cast<u32>(McpIntParam(params, "offset", 0, 0, 100000000));
                 const u32 lim = static_cast<u32>(McpIntParam(params, "limit", 10, 0, 1000));
@@ -229,7 +230,7 @@ void Application::RegisterMcpInstanceGroupMethods()
             {
                 if (busyPlaying) throw McpError(McpErr::ModeConflict, "Play 中は編集できません", "先に dx12_stop で Editor へ戻してください");
                 const entt::entity e = resolveGroup();
-                McpUndo().TrackByJsonKey(e, "instanceGroup");
+                app.McpUndo().TrackByJsonKey(e, "instanceGroup");
                 instgroup::InstanceEdit r;
                 if (op == "add")
                 {
@@ -247,7 +248,7 @@ void Application::RegisterMcpInstanceGroupMethods()
                         items.push_back(t);
                         ++k;
                     }
-                    r = instgroup::AddInstances(*m_scene, e, items);
+                    r = instgroup::AddInstances(*app.m_scene, e, items);
                 }
                 else if (op == "remove")
                 {
@@ -256,7 +257,7 @@ void Application::RegisterMcpInstanceGroupMethods()
                     std::vector<u32> idx;
                     for (const auto& v : params["indices"])
                         if (v.is_number_integer() && v.get<i64>() >= 0) idx.push_back(static_cast<u32>(v.get<i64>()));
-                    r = instgroup::RemoveInstances(*m_scene, e, idx);
+                    r = instgroup::RemoveInstances(*app.m_scene, e, idx);
                 }
                 else
                 {
@@ -265,7 +266,7 @@ void Application::RegisterMcpInstanceGroupMethods()
                     InstanceTRS t;
                     if (!ParseTrs(params["value"], t))
                         throw McpError(McpErr::InvalidParam, "value の形が不正です", "[px,py,pz,(rx,ry,rz,(sx,sy,sz))] か {position,rotation,scale}");
-                    r = instgroup::SetInstance(*m_scene, e, params["index"].get<u32>(), t);
+                    r = instgroup::SetInstance(*app.m_scene, e, params["index"].get<u32>(), t);
                 }
                 if (!r.ok) throw McpError(McpErr::InvalidParam, r.error, "index は 0 以上、個数未満。op:\"info\" で個数を確かめる");
                 resp["ok"] = true;

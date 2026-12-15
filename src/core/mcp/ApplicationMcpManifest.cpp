@@ -16,6 +16,7 @@
 //   データ表由来の引数は enforce=false（中央検査の対象外）＝既存クライアントを壊さない。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "core/sub/McpIoState.h"
 #include "core/sub/McpJobState.h"
 #include "ecs/components/Lights.h"
@@ -350,11 +351,11 @@ std::vector<std::string> Application::SuggestMcpMethodNames(const std::string& m
 // ---------------------------------------------------------------------------
 // describe_mcp_manifest — meta を直接渡す最初の method（source:"meta"・中央検査の実例）
 // ---------------------------------------------------------------------------
-void Application::RegisterMcpManifestMethods()
+void McpRegistrar::RegisterManifest(Application& app, McpContext& ctx)
 {
     using json = nlohmann::json;
 
-    McpDefine("describe_mcp_manifest", McpMeta{
+    app.McpDefine("describe_mcp_manifest", McpMeta{
         /*summary*/    "全 method のカテゴリ・副作用・引数・タイムアウトなどのメタ情報（マニフェスト）を返す。"
                        "manifestHash が変われば method 表が変わった合図",
         /*keywords*/   "manifest マニフェスト method 一覧 メタ 引数 スキーマ describe capabilities",
@@ -377,24 +378,24 @@ void Application::RegisterMcpManifestMethods()
         /*next*/       {{"ping", "manifestHash の変化を軽く検知する"}},
         /*examples*/   {{"{\"brief\":true}", "全 method の名前と要約だけ"},
                         {"{\"method\":\"set_transform\"}", "1 件の引数まで詳しく"}},
-    }, DX12E_MCP_HANDLER
+    }, MCP_REG_HANDLER
         {
             const std::string only     = params.value("method", std::string());
             const std::string category = params.value("category", std::string());
             const bool        brief    = params.value("brief", false);
 
             std::vector<std::string> names;
-            names.reserve(Sub<McpJobState>().methods.size());
-            for (const auto& kv : Sub<McpJobState>().methods) names.push_back(kv.first);
+            names.reserve(app.Sub<McpJobState>().methods.size());
+            for (const auto& kv : app.Sub<McpJobState>().methods) names.push_back(kv.first);
             std::sort(names.begin(), names.end());
 
-            if (!only.empty() && Sub<McpJobState>().methods.find(only) == Sub<McpJobState>().methods.end())
+            if (!only.empty() && app.Sub<McpJobState>().methods.find(only) == app.Sub<McpJobState>().methods.end())
             {
                 McpError err(McpErr::UnknownMethod, "unknown method: " + only,
                              "method を省くと全 method を返す。名前は dx12_ 接頭辞なし（例 set_transform）");
                 err.name       = "E_UNKNOWN_TOOL";
                 err.cause      = "この名前の method は無い";
-                err.didYouMean = SuggestMcpMethodNames(only);
+                err.didYouMean = app.SuggestMcpMethodNames(only);
                 err.fix.push_back(MakeMcpFix("describe_mcp_manifest", json{{"brief", true}},
                                              "全 method の名前・カテゴリ・要約を引いて正しい名前を探す"));
                 throw err;
@@ -404,7 +405,7 @@ void Application::RegisterMcpManifestMethods()
             json methods = json::array();
             for (const std::string& n : names)
             {
-                const McpMethodEntry& e = Sub<McpJobState>().methods.at(n);
+                const McpMethodEntry& e = app.Sub<McpJobState>().methods.at(n);
                 ++categoryCount[e.meta.category];
                 if (!only.empty() && n != only) continue;
                 if (!category.empty() && e.meta.category != category) continue;
@@ -415,10 +416,10 @@ void Application::RegisterMcpManifestMethods()
 
             resp["ok"] = true;
             resp["result"] = {{"protocol", 1},
-                              {"manifestHash", Sub<McpJobState>().manifestHash},
+                              {"manifestHash", app.Sub<McpJobState>().manifestHash},
                               {"engineVersion", kEngineVersion},
                               {"count", methods.size()},
-                              {"total", Sub<McpJobState>().methods.size()},
+                              {"total", app.Sub<McpJobState>().methods.size()},
                               {"categories", std::move(categories)},
                               {"methods", std::move(methods)}};
         });
@@ -444,10 +445,10 @@ void Application::RegisterMcpManifestMethods()
         vs.next       = {{"set_virtual_geometry", "ON/OFF・τ(lodPixelError)・HZB・コーン棄却を切り替える"},
                          {"perf_stats", "gpuPassMs.vgCull が VG カリングの GPU 時間"}};
         vs.examples   = {{"{}", "現在の統計（1〜2 フレーム遅れ）"}};
-        McpDefine("vg_stats", vs, DX12E_MCP_HANDLER
+        app.McpDefine("vg_stats", vs, MCP_REG_HANDLER
             {
                 resp["ok"] = true;
-                resp["result"] = VirtualGeometryStatsJson();
+                resp["result"] = app.VirtualGeometryStatsJson();
             });
 
         // 手動 cook: glb / gltf / fbx / obj → .vgeo（エンジンと同じ読み込み。assets/.modelcache/vg/）。読み込み済みのエンティティは
@@ -467,7 +468,7 @@ void Application::RegisterMcpManifestMethods()
                           P("force", "bool", false, nullptr, nullptr, nullptr, nullptr, "cook 済みでも作り直す（既定 false）")};
         vck.next       = {{"vg_stats", "autoCook.active / recent で進み具合と結果（秒・三角形数・.vgeo のパス）"}};
         vck.examples   = {{"{\"path\":\"models/rock.glb\"}", "rock.glb を裏で cook する"}};
-        McpDefine("vg_cook", vck, DX12E_MCP_HANDLER
+        app.McpDefine("vg_cook", vck, MCP_REG_HANDLER
             {
                 std::string path = params.value("path", std::string());
                 const bool force = params.value("force", false);
@@ -512,9 +513,9 @@ void Application::RegisterMcpManifestMethods()
                            P("shadowTriBudgetM", "number", false, nullptr, "0", "1000", nullptr, "影: カスケード 1 枚に VG で描く三角形の目安（百万。既定 4）。超えそうなら遠い物からプロキシへ回す。0 = 上限なし。シーンに保存")};
         vset.next       = {{"vg_stats", "結果の統計を読む"}};
         vset.examples   = {{"{\"enabled\":true,\"lodPixelError\":1.0}", "VG カリングを ON にして統計を出す"}};
-        McpDefine("set_virtual_geometry", vset, DX12E_MCP_HANDLER
+        app.McpDefine("set_virtual_geometry", vset, MCP_REG_HANDLER
             {
-                auto& s = m_scene->GetVirtualGeometrySettings();
+                auto& s = app.m_scene->GetVirtualGeometrySettings();
                 s.enabled       = params.value("enabled",       s.enabled);
                 s.lodPixelError = params.value("lodPixelError", s.lodPixelError);
                 s.hzbCulling    = params.value("hzbCulling",    s.hzbCulling);
@@ -534,7 +535,7 @@ void Application::RegisterMcpManifestMethods()
                 s.shadowLodTexels = std::clamp(params.value("shadowLodTexels", s.shadowLodTexels), 0.25f, 8.0f);
                 s.shadowTriBudgetM = std::clamp(params.value("shadowTriBudgetM", s.shadowTriBudgetM), 0.0f, 1000.0f);
                 resp["ok"] = true;
-                resp["result"] = VirtualGeometryStatsJson();
+                resp["result"] = app.VirtualGeometryStatsJson();
             });
     }
 
@@ -558,14 +559,14 @@ void Application::RegisterMcpManifestMethods()
         gget.next       = {{"set_gi_mode", "モードを切り替える"},
                            {"get_dxr", "new は DDGI ON（set_dxr ddgiEnabled）と TLAS が前提"}};
         gget.examples   = {{"{}", "現在のモード"}};
-        McpDefine("get_gi_mode", gget, DX12E_MCP_HANDLER
+        app.McpDefine("get_gi_mode", gget, MCP_REG_HANDLER
             {
-                const auto& g = m_scene->GetGiSettings();
+                const auto& g = app.m_scene->GetGiSettings();
                 resp["ok"] = true;
                 resp["result"] = {{"mode", g.mode == GiMode::New ? "new" : "legacy"},
-                                  {"debugStage", m_giDebugStage},
-                                  {"ddgiEnabled", m_scene->GetDdgiSettings().enabled},
-                                  {"ddgiActive", m_ddgiActiveThisFrame}};
+                                  {"debugStage", app.m_giDebugStage},
+                                  {"ddgiEnabled", app.m_scene->GetDdgiSettings().enabled},
+                                  {"ddgiActive", app.m_ddgiActiveThisFrame}};
             });
 
         McpMeta gset;
@@ -586,7 +587,7 @@ void Application::RegisterMcpManifestMethods()
                              "検証用ビット（保存しない）。bit0 = 旧の空の項 / bit1 = 再配置なし / bit2 = 全プローブ有効（分類なし）/ bit3 = 最寄りプローブの状態を色で表示（赤 = 無効 / 緑 = 有効 / 青 = オフセット）/ bit4 = ヒット点の点光源をライトグリッドでなく総当たり（S4 の数値比較）/ bit5-7 = フォワードの項を 1 つだけ出す（値 32×k。k: 1 直接光 / 2 拡散の環境光 / 3 鏡面の環境光 / 4 拡散の irradiance / 5 DDGI の irradiance / 6 IBL の irradiance / 7 (AO, DDGI conf, SSGI conf)。シーンの単位のまま）。S2 の段階ごとの数値と切り分けのため")};
         gset.next       = {{"get_gi_mode", "読み返す"}, {"set_dxr", "DDGI の ON と格子（ddgiEnabled / ddgiProbeCount* / ddgiOrigin* / ddgiSpacing）"}};
         gset.examples   = {{"{\"mode\":\"new\"}", "新しい GI へ"}, {"{\"mode\":\"legacy\"}", "従来へ戻す"}};
-        McpDefine("set_gi_mode", gset, DX12E_MCP_HANDLER
+        app.McpDefine("set_gi_mode", gset, MCP_REG_HANDLER
             {
                 const std::string mode = params.value("mode", std::string());
                 if (mode != "legacy" && mode != "new")
@@ -595,21 +596,21 @@ void Application::RegisterMcpManifestMethods()
                 if (params.contains("debugStage"))
                 {
                     const u32 st = static_cast<u32>(std::clamp(params.value("debugStage", 0), 0, 255));
-                    if (st != m_giDebugStage && m_ddgi) m_ddgi->InvalidateHistory();
-                    m_giDebugStage = st;
+                    if (st != app.m_giDebugStage && app.m_ddgi) app.m_ddgi->InvalidateHistory();
+                    app.m_giDebugStage = st;
                 }
-                auto& g = m_scene->GetGiSettings();
+                auto& g = app.m_scene->GetGiSettings();
                 const GiMode want = (mode == "new") ? GiMode::New : GiMode::Legacy;
                 if (g.mode != want)
                 {
-                    McpUndo().TrackSceneValue(g);
+                    app.McpUndo().TrackSceneValue(g);
                     g.mode = want;
                     // モードが変わるとプローブが持つ値の意味が変わる（空の項 / 可視率）。履歴は捨てる。
-                    if (m_ddgi) m_ddgi->InvalidateHistory();
+                    if (app.m_ddgi) app.m_ddgi->InvalidateHistory();
                 }
                 resp["ok"] = true;
-                resp["result"] = {{"mode", mode}, {"applied", true}, {"debugStage", m_giDebugStage},
-                                  {"ddgiEnabled", m_scene->GetDdgiSettings().enabled}};
+                resp["result"] = {{"mode", mode}, {"applied", true}, {"debugStage", app.m_giDebugStage},
+                                  {"ddgiEnabled", app.m_scene->GetDdgiSettings().enabled}};
             });
 
         // S5: 旧 ⇄ 新の「まとめて切り替え」。エディタの「新しい GI に切り替える / 旧に戻す」ボタン・新規シーンと同じ関数
@@ -638,41 +639,41 @@ void Application::RegisterMcpManifestMethods()
                            {"undo", "切り替えを 1 回で戻す"}};
         gmig.examples   = {{"{\"to\":\"new\"}", "新しい GI へ（格子は自動）"}, {"{\"to\":\"new\",\"autoFit\":false}", "手置きの格子を残して新へ"},
                            {"{\"to\":\"legacy\"}", "旧へ戻す"}};
-        McpDefine("migrate_gi", gmig, DX12E_MCP_HANDLER
+        app.McpDefine("migrate_gi", gmig, MCP_REG_HANDLER
             {
                 const std::string to = params.value("to", std::string());
                 if (to != "legacy" && to != "new")
                     throw McpError(McpErr::InvalidParam, "to must be \"legacy\" or \"new\"",
                                    "to は \"new\"（新しい GI へ）か \"legacy\"（旧へ戻す）");
                 // Undo: 触る値を書き換える前に全部申告する（呼び出し 1 回 = Undo 1 エントリ）
-                McpUndo().TrackSceneValue(m_scene->GetGiSettings());
-                McpUndo().TrackSceneValue(m_scene->GetDdgiSettings());
-                McpUndo().TrackSceneValue(m_scene->GetSsgiSettings());
-                McpUndo().TrackSceneValue(m_scene->GetRtSettings());
-                for (auto e : m_scene->GetRegistry().view<DirectionalLight>())
-                    McpUndo().Track<DirectionalLight>(e);
+                app.McpUndo().TrackSceneValue(app.m_scene->GetGiSettings());
+                app.McpUndo().TrackSceneValue(app.m_scene->GetDdgiSettings());
+                app.McpUndo().TrackSceneValue(app.m_scene->GetSsgiSettings());
+                app.McpUndo().TrackSceneValue(app.m_scene->GetRtSettings());
+                for (auto e : app.m_scene->GetRegistry().view<DirectionalLight>())
+                    app.McpUndo().Track<DirectionalLight>(e);
 
                 gi::Result r;
                 if (to == "new")
                 {
                     gi::Options o;
-                    o.dxrSupported = m_dxrEnabled && m_ddgi && m_ddgi->SupportsGiNew();
-                    o.whyNot = m_dxrEnabled ? "DDGI（新モード）を初期化できなかったため、旧のままです"
+                    o.dxrSupported = app.m_dxrEnabled && app.m_ddgi && app.m_ddgi->SupportsGiNew();
+                    o.whyNot = app.m_dxrEnabled ? "DDGI（新モード）を初期化できなかったため、旧のままです"
                                             : "この GPU はレイトレーシング（DXR 1.1）に対応していないため、旧のままです";
                     o.refitGrid = params.value("autoFit", true);
                     o.fitToScene = params.value("volume", std::string("follow")) == "scene";
-                    r = gi::ApplyNew(*m_scene, o);
+                    r = gi::ApplyNew(*app.m_scene, o);
                 }
                 else
                 {
-                    r = gi::ApplyLegacy(*m_scene);
+                    r = gi::ApplyLegacy(*app.m_scene);
                 }
-                if (r.applied && m_ddgi) m_ddgi->InvalidateHistory();
-                const auto& d = m_scene->GetDdgiSettings();
+                if (r.applied && app.m_ddgi) app.m_ddgi->InvalidateHistory();
+                const auto& d = app.m_scene->GetDdgiSettings();
                 resp["ok"] = true;
                 resp["result"] = {
                     {"to", to}, {"applied", r.applied}, {"reason", r.reason},
-                    {"mode", m_scene->GetGiSettings().mode == GiMode::New ? "new" : "legacy"},
+                    {"mode", app.m_scene->GetGiSettings().mode == GiMode::New ? "new" : "legacy"},
                     {"gridFitted", r.fitted}, {"gridFromGeometry", r.fromGeometry},
                     {"ambientChanged", r.ambientChanged},
                     {"ddgi", {{"enabled", d.enabled}, {"followCamera", d.followCamera}, {"spacing1", d.spacing1},
@@ -681,8 +682,8 @@ void Application::RegisterMcpManifestMethods()
                               {"spacing", d.spacing},
                               {"origin", {d.originX, d.originY, d.originZ}},
                               {"bounceIntensity", d.bounceIntensity}}},
-                    {"ssgiEnabled", m_scene->GetSsgiSettings().enabled},
-                    {"rtShadowEnabled", m_scene->GetRtSettings().shadowEnabled},
+                    {"ssgiEnabled", app.m_scene->GetSsgiSettings().enabled},
+                    {"rtShadowEnabled", app.m_scene->GetRtSettings().shadowEnabled},
                 };
             });
     }
@@ -709,11 +710,11 @@ void Application::RegisterMcpManifestMethods()
             pm.expose     = "core";
             pm.params     = {P("message", "string", false, nullptr, nullptr, nullptr, "\"hello\"", "そのまま返す文字列")};
             pm.examples   = {{"{\"message\":\"hi\"}", "疎通確認"}};
-            McpDefine("dev_probe", pm, DX12E_MCP_HANDLER
+            app.McpDefine("dev_probe", pm, MCP_REG_HANDLER
                 {
                     resp["ok"]     = true;
                     resp["result"] = {{"probe", true}, {"message", params.value("message", std::string("hello"))},
-                                      {"methodCount", Sub<McpJobState>().methods.size()}};
+                                      {"methodCount", app.Sub<McpJobState>().methods.size()}};
                 });
         }
     }

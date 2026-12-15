@@ -5,6 +5,7 @@
 // 作成・個別パラメータは既存の経路（create_entity + add_component / set_component component:"reflectionProbe"）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "core/mcp/McpRegistrar.h"
 #include "ecs/components/ReflectionProbe.h"
 #include "core/mcp/McpManifestBuild.h"
 
@@ -13,7 +14,7 @@ namespace dx12e
 using namespace appdetail;
 using namespace mcpdata;   // P(...)
 
-void Application::RegisterMcpReflectionProbeMethods()
+void McpRegistrar::RegisterReflectionProbe(Application& app, McpContext& ctx)
 {
     using nlohmann::json;
     {
@@ -31,11 +32,11 @@ void Application::RegisterMcpReflectionProbeMethods()
         };
         m.examples = {{"{}", "シーンの全プローブを焼き直す"}, {"{\"name\":\"LobbyProbe\"}", "1 個だけ焼き直す"}};
         m.next = {{"reflection_probe_stats", "焼き済みかどうか・最終キャプチャ時刻を見る"}};
-        McpDefine("reflection_capture", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("reflection_capture", McpMeta(m), MCP_REG_HANDLER
             {
-                if (!m_reflProbes || !m_reflProbes->IsReady())
+                if (!app.m_reflProbes || !app.m_reflProbes->IsReady())
                     throw McpError(McpErr::ModeConflict, "反射プローブが初期化されていません", "クラスタードライティングが使えない環境です");
-                auto& reg = m_scene->GetRegistry();
+                auto& reg = app.m_scene->GetRegistry();
                 entt::entity e = entt::null;
                 if (params.contains("entity") && params["entity"].is_number())
                 {
@@ -45,12 +46,12 @@ void Application::RegisterMcpReflectionProbeMethods()
                 }
                 else if (params.contains("name") && params["name"].is_string())
                 {
-                    const auto ent = m_scene->FindEntity(params["name"].get<std::string>());
+                    const auto ent = app.m_scene->FindEntity(params["name"].get<std::string>());
                     if (!ent.IsValid() || !reg.all_of<ReflectionProbe>(ent.GetHandle()))
                         throw McpError(McpErr::NotFound, "その名前の ReflectionProbe がありません", "reflection_probe_stats で一覧を取り直してください");
                     e = ent.GetHandle();
                 }
-                const int n = RequestReflectionProbeCapture(e);
+                const int n = app.RequestReflectionProbeCapture(e);
                 resp["ok"] = true;
                 resp["result"] = {{"queued", n}, {"note", "次のフレームで撮影されます。reflection_probe_stats で captured / ageSec を確認"}};
             });
@@ -65,10 +66,10 @@ void Application::RegisterMcpReflectionProbeMethods()
         m.aliases = {"dx12_reflection_probe_stats"};
         m.params = {};
         m.next = {{"reflection_capture", "焼き直す"}};
-        McpDefine("reflection_probe_stats", McpMeta(m), DX12E_MCP_HANDLER
+        app.McpDefine("reflection_probe_stats", McpMeta(m), MCP_REG_HANDLER
             {
                 resp["ok"] = true;
-                resp["result"] = ReflectionProbeStatsJson();
+                resp["result"] = app.ReflectionProbeStatsJson();
             });
     }
 }

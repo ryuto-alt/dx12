@@ -27,20 +27,20 @@
         m.params    = {P("method", "string", true, nullptr, nullptr, nullptr, nullptr, "トークンを使う guarded な method 名(例 eval_lua)")};
         m.next      = {{"eval_lua", "confirm_token に入れて実行する"}};
         m.examples  = {{"{\"method\":\"eval_lua\"}", "eval_lua 用のトークンを得る"}};
-        McpDefine("guard_token", m, DX12E_MCP_HANDLER
+        app.McpDefine("guard_token", m, MCP_REG_HANDLER
             {
                 const std::string target = params.value("method", std::string());
                 std::vector<std::string> guarded;
-                for (const auto& kv : Sub<McpJobState>().methods)
+                for (const auto& kv : app.Sub<McpJobState>().methods)
                     if (kv.second.meta.effect == McpEffect::Guarded) guarded.push_back(kv.first);
                 std::sort(guarded.begin(), guarded.end());
-                const auto it = Sub<McpJobState>().methods.find(target);
-                if (it == Sub<McpJobState>().methods.end() || it->second.meta.effect != McpEffect::Guarded)
+                const auto it = app.Sub<McpJobState>().methods.find(target);
+                if (it == app.Sub<McpJobState>().methods.end() || it->second.meta.effect != McpEffect::Guarded)
                 {
                     McpError err(McpErr::InvalidParam, "guard_token: '" + target + "' is not a guarded method",
                                  "guarded な method 名を渡す(error_values 参照)", guarded);
                     err.name       = "E_INVALID_PARAM";
-                    err.cause      = it == Sub<McpJobState>().methods.end() ? "この名前の method は無い" : "この method は guarded ではない(トークンは要らない)";
+                    err.cause      = it == app.Sub<McpJobState>().methods.end() ? "この名前の method は無い" : "この method は guarded ではない(トークンは要らない)";
                     err.didYouMean = McpSuggest(target, guarded, 3);
                     throw err;
                 }
@@ -62,7 +62,7 @@
         m.idempotent = true;
         m.params    = {P("limit", "int", false, nullptr, "1", "200", "20", "返す件数(既定 20)")};
         m.next      = {{"journal_restore", "エントリを書き戻す"}};
-        McpDefine("journal_list", m, DX12E_MCP_HANDLER
+        app.McpDefine("journal_list", m, MCP_REG_HANDLER
             {
                 const size_t limit = static_cast<size_t>((std::max)(1, (std::min)(200, params.value("limit", 20))));
                 auto& jr = mcpjournal::Instance();
@@ -90,7 +90,7 @@
         m.journal   = true;
         m.params    = {P("id", "string", true, nullptr, nullptr, nullptr, nullptr, "journal_list の id(例 000012-save_scene)")};
         m.next      = {{"open_scene", "シーンを戻した後は開き直す"}};
-        McpDefine("journal_restore", m, DX12E_MCP_HANDLER
+        app.McpDefine("journal_restore", m, MCP_REG_HANDLER
             {
                 const std::string id = params.value("id", std::string());
                 auto& jr = mcpjournal::Instance();
@@ -124,21 +124,21 @@
         m.timeoutMs = 5000;
         m.idempotent = true;
         m.params    = {P("target", "enum", false, "benchmark|step_frames|all", nullptr, nullptr, "\"all\"", "中断する対象(既定 all)")};
-        McpDefine("cancel", m, DX12E_MCP_HANDLER
+        app.McpDefine("cancel", m, MCP_REG_HANDLER
             {
                 const std::string target = params.value("target", std::string("all"));
                 json cancelled = json::array();
                 json left = json::object();
-                if ((target == "all" || target == "benchmark") && m_benchFramesLeft > 0)
+                if ((target == "all" || target == "benchmark") && app.m_benchFramesLeft > 0)
                 {
-                    left["benchmark"] = m_benchFramesLeft;
-                    if (m_benchFramesLeft > 1) m_benchFramesLeft = 1;
+                    left["benchmark"] = app.m_benchFramesLeft;
+                    if (app.m_benchFramesLeft > 1) app.m_benchFramesLeft = 1;
                     cancelled.push_back("benchmark");
                 }
-                if ((target == "all" || target == "step_frames") && Sub<McpIoState>().stepFramesLeft > 0)
+                if ((target == "all" || target == "step_frames") && app.Sub<McpIoState>().stepFramesLeft > 0)
                 {
-                    left["step_frames"] = Sub<McpIoState>().stepFramesLeft;
-                    if (Sub<McpIoState>().stepFramesLeft > 1) Sub<McpIoState>().stepFramesLeft = 1;
+                    left["step_frames"] = app.Sub<McpIoState>().stepFramesLeft;
+                    if (app.Sub<McpIoState>().stepFramesLeft > 1) app.Sub<McpIoState>().stepFramesLeft = 1;
                     cancelled.push_back("step_frames");
                 }
                 resp["ok"]     = true;
@@ -185,14 +185,14 @@
     static const char* const kUndoFile  = "ファイルを書く。Undo では戻らない(journal_restore で戻せる)";
     static const char* const kNoUndo    = "戻せない";
 
-    auto nameOf = [this](entt::entity e) -> std::string
+    auto nameOf = [&app, ctx](entt::entity e) -> std::string
     {
-        auto& reg = m_scene->GetRegistry();
+        auto& reg = app.m_scene->GetRegistry();
         return reg.all_of<NameTag>(e) ? reg.get<NameTag>(e).name : std::string();
     };
-    auto subtreeOf = [this](entt::entity root) -> std::vector<entt::entity>
+    auto subtreeOf = [&app, ctx](entt::entity root) -> std::vector<entt::entity>
     {
-        auto& reg = m_scene->GetRegistry();
+        auto& reg = app.m_scene->GetRegistry();
         std::vector<entt::entity> subtree{root};
         for (size_t i = 0; i < subtree.size(); ++i)
             for (auto [c, t] : reg.view<const Transform>().each())
@@ -200,9 +200,9 @@
         return subtree;
     };
     // entity か name で指されたエンティティ。無ければ McpError（addPreview が willFail にする）。
-    auto targetJson = [this, nameOf](const json& p, entt::entity& out) -> json
+    auto targetJson = [&app, ctx, nameOf](const json& p, entt::entity& out) -> json
     {
-        out = ResolveMcpEntity(*m_scene, p);
+        out = ResolveMcpEntity(*app.m_scene, p);
         return {{"kind", "entity"}, {"exists", true}, {"id", static_cast<u32>(out)}, {"name", nameOf(out)}};
     };
     auto fileJson = [](const fs::path& full, const std::string& shown, const char* action) -> json
@@ -223,14 +223,14 @@
         return {n, b};
     };
     auto vec3j = [](float x, float y, float z) { return json::array({x, y, z}); };
-    auto editorNote = [this](json& pv)
+    auto editorNote = [&app, ctx](json& pv)
     {
-        if (m_engineMode == EngineMode::Playing)
+        if (app.m_engineMode == Application::EngineMode::Playing)
             pv["notes"].push_back("いまは Play 中。この操作は Editor モードでのみ実行できる(dx12_stop が先)");
     };
 
     // ---- create_entity / spawn_model / spawn_prefab ----
-    addPreview("create_entity", [=, this](const json& p) -> json
+    addPreview("create_entity", [=, &app](const json& p) -> json
     {
         static const char* const kTypes[] = {"box", "sphere", "plane", "empty", "camera", "light_directional", "light_point",
             "light_spot", "particle_emitter", "trigger", "decal", "water", "ui_canvas", "ui_image", "ui_text", "ui_button", "ui_slider",
@@ -252,7 +252,7 @@
         editorNote(pv);
         return pv;
     });
-    auto modelPreview = [=, this](const json& p, bool prefab) -> json
+    auto modelPreview = [=, &app](const json& p, bool prefab) -> json
     {
         const std::string path = p.value("path", std::string());
         if (path.empty()) throw McpError(McpErr::InvalidParam, "missing 'path'", "assets 相対のパスを渡す");
@@ -276,7 +276,7 @@
     addPreview("spawn_prefab", [=](const json& p) { return modelPreview(p, true); });
 
     // ---- delete_entity / duplicate_entity ----
-    addPreview("delete_entity", [=, this](const json& p) -> json
+    addPreview("delete_entity", [=, &app](const json& p) -> json
     {
         entt::entity e{};
         json t = targetJson(p, e);
@@ -292,7 +292,7 @@
         editorNote(pv);
         return pv;
     });
-    addPreview("duplicate_entity", [=, this](const json& p) -> json
+    addPreview("duplicate_entity", [=, &app](const json& p) -> json
     {
         entt::entity e{};
         json t = targetJson(p, e);
@@ -305,11 +305,11 @@
     });
 
     // ---- set_transform / set_component / remove_component / set_parent / rename_entity ----
-    addPreview("set_transform", [=, this](const json& p) -> json
+    addPreview("set_transform", [=, &app](const json& p) -> json
     {
         entt::entity e{};
         json t = targetJson(p, e);
-        auto& reg = m_scene->GetRegistry();
+        auto& reg = app.m_scene->GetRegistry();
         if (!reg.all_of<Transform>(e)) throw McpError(McpErr::NotFound, "entity has no Transform", "Transform を持つエンティティを指す");
         const Transform& tr = reg.get<Transform>(e);
         json changes = json::array();
@@ -324,7 +324,7 @@
         pv["count"] = 1;
         return pv;
     });
-    addPreview("set_component", [=, this](const json& p) -> json
+    addPreview("set_component", [=, &app](const json& p) -> json
     {
         entt::entity e{};
         json t = targetJson(p, e);
@@ -333,7 +333,7 @@
         json data;
         if (p.contains("data")) data = p["data"]; else if (p.contains("values")) data = p["values"];
         if (!data.is_object() || data.empty()) throw McpError(McpErr::InvalidParam, "missing component fields: pass a non-empty 'data' object", "data に変えたいフィールドを渡す");
-        json cur = json::parse(SceneSerializer::SerializeEntity(*m_scene, e, PathResolver::AssetsDir()), nullptr, false);
+        json cur = json::parse(SceneSerializer::SerializeEntity(*app.m_scene, e, PathResolver::AssetsDir()), nullptr, false);
         const bool exists = comp == "transform" || (cur.is_object() && cur.contains(comp));
         json fields = json::array(), overwritten = json::array();
         for (auto it = data.begin(); it != data.end(); ++it)
@@ -352,13 +352,13 @@
         pv["count"] = 1;
         return pv;
     });
-    addPreview("remove_component", [=, this](const json& p) -> json
+    addPreview("remove_component", [=, &app](const json& p) -> json
     {
         entt::entity e{};
         json t = targetJson(p, e);
         const std::string comp = p.value("component", std::string());
         if (comp == "transform" || comp == "name") throw McpError(McpErr::InvalidParam, "cannot remove core component (transform/name)", "transform と name は外せない");
-        json cur = json::parse(SceneSerializer::SerializeEntity(*m_scene, e, PathResolver::AssetsDir()), nullptr, false);
+        json cur = json::parse(SceneSerializer::SerializeEntity(*app.m_scene, e, PathResolver::AssetsDir()), nullptr, false);
         const bool exists = cur.is_object() && cur.contains(comp);
         t["component"] = comp;
         t["componentExists"] = exists;
@@ -368,11 +368,11 @@
         if (!exists) pv["notes"].push_back("このコンポーネントは付いていない(実行しても変わらない、または UNKNOWN_COMPONENT)");
         return pv;
     });
-    addPreview("set_parent", [=, this](const json& p) -> json
+    addPreview("set_parent", [=, &app](const json& p) -> json
     {
         entt::entity child{};
         json t = targetJson(p, child);
-        auto& reg = m_scene->GetRegistry();
+        auto& reg = app.m_scene->GetRegistry();
         const u32 pid = p.value("parent", 0xFFFFFFFFu);
         json from = nullptr, to = nullptr;
         if (const auto* tr = reg.try_get<Transform>(child); tr && tr->parent != entt::null && reg.valid(tr->parent)) from = nameOf(tr->parent);
@@ -397,10 +397,10 @@
         pv["notes"].push_back("set_parent はワールド座標を保持しない(子はローカル座標として解釈される)");
         return pv;
     });
-    addPreview("rename_entity", [=, this](const json& p) -> json
+    addPreview("rename_entity", [=, &app](const json& p) -> json
     {
         const auto e = static_cast<entt::entity>(p.value("entity", 0xFFFFFFFFu));
-        auto& reg = m_scene->GetRegistry();
+        auto& reg = app.m_scene->GetRegistry();
         if (!reg.valid(e)) throw McpError(McpErr::NotFound, "invalid entity id", "entity に今のシーンの entityId を渡す");
         if (!reg.all_of<NameTag>(e)) throw McpError(McpErr::NotFound, "entity has no NameTag", "名前を持つエンティティを指す");
         const std::string base = p.value("name", std::string());
@@ -418,15 +418,15 @@
     });
 
     // ---- save_scene / open_scene ----
-    addPreview("save_scene", [=, this](const json& p) -> json
+    addPreview("save_scene", [=, &app](const json& p) -> json
     {
         const std::string rel = p.value("path", std::string());
         fs::path full;
         std::string shown;
         if (rel.empty())
         {
-            if (!m_editorCtx || m_editorCtx->currentScenePath.empty()) throw McpError(McpErr::InvalidParam, "no current scene; specify 'path'", "path を指定する");
-            full = fs::path(m_editorCtx->currentScenePath);
+            if (!app.m_editorCtx || app.m_editorCtx->currentScenePath.empty()) throw McpError(McpErr::InvalidParam, "no current scene; specify 'path'", "path を指定する");
+            full = fs::path(app.m_editorCtx->currentScenePath);
             shown = full.generic_string();
         }
         else
@@ -440,13 +440,13 @@
         const bool ex = fs::exists(full, ec);
         json pv = mk(ex ? "シーン " + shown + " を上書き保存する" : "シーン " + shown + " を新規に保存する", ex, kUndoFile);
         pv["files"].push_back(fileJson(full, shown, ex ? "overwrite" : "create"));
-        pv["targets"].push_back({{"kind", "scene"}, {"path", shown}, {"exists", ex}, {"entityCount", m_scene->GetRegistry().view<NameTag>().size()},
-                                 {"sceneDirty", m_editorCtx ? m_editorCtx->IsSceneDirty() : false}});
+        pv["targets"].push_back({{"kind", "scene"}, {"path", shown}, {"exists", ex}, {"entityCount", app.m_scene->GetRegistry().view<NameTag>().size()},
+                                 {"sceneDirty", app.m_editorCtx ? app.m_editorCtx->IsSceneDirty() : false}});
         pv["count"] = 1;
-        if (m_engineMode == EngineMode::Playing) pv["notes"].push_back("Play 中に保存すると欠けたシーンが書かれることがある(dx12_stop してから)");
+        if (app.m_engineMode == Application::EngineMode::Playing) pv["notes"].push_back("Play 中に保存すると欠けたシーンが書かれることがある(dx12_stop してから)");
         return pv;
     });
-    addPreview("open_scene", [=, this](const json& p) -> json
+    addPreview("open_scene", [=, &app](const json& p) -> json
     {
         const std::string rel = p.value("path", std::string());
         if (rel.empty()) throw McpError(McpErr::InvalidParam, "missing 'path'", "assets 相対のシーンを渡す");
@@ -454,26 +454,26 @@
         const fs::path full = fs::path(PathResolver::AssetsDir() + rel);
         std::error_code ec;
         const bool ex = fs::exists(full, ec);
-        const bool dirty = m_editorCtx ? m_editorCtx->IsSceneDirty() : false;
+        const bool dirty = app.m_editorCtx ? app.m_editorCtx->IsSceneDirty() : false;
         json pv = mk("シーン " + rel + " を開く(現在のシーンを閉じる)", dirty, "現在のシーンは閉じる。Undo 履歴も消える(未保存の変更は自動保存の範囲だけ残る)");
-        pv["targets"].push_back({{"kind", "scene"}, {"path", rel}, {"exists", ex}, {"currentScene", m_editorCtx ? m_editorCtx->currentScenePath : std::string()}, {"sceneDirty", dirty}});
+        pv["targets"].push_back({{"kind", "scene"}, {"path", rel}, {"exists", ex}, {"currentScene", app.m_editorCtx ? app.m_editorCtx->currentScenePath : std::string()}, {"sceneDirty", dirty}});
         pv["files"].push_back(fileJson(full, rel, "read"));
         pv["count"] = 1;
         if (!ex) { pv["willFail"] = true; pv["notes"].push_back("シーンが無い。実行すると E_NOT_FOUND_SCENE で失敗する"); }
         if (dirty) pv["notes"].push_back("未保存の変更がある(sceneDirty:true)。先に save_scene するか、意図した変更か確認する");
-        if (m_engineMode == EngineMode::Playing) pv["notes"].push_back("Play 中は開けない(dx12_stop が先)");
+        if (app.m_engineMode == Application::EngineMode::Playing) pv["notes"].push_back("Play 中は開けない(dx12_stop が先)");
         return pv;
     });
 
     // ---- create_lua_component / create_shader ----
-    addPreview("create_lua_component", [=, this](const json& p) -> json
+    addPreview("create_lua_component", [=, &app](const json& p) -> json
     {
         const std::string name = p.value("name", std::string());
         const std::string code = p.value("code", std::string());
         if (name.empty()) throw McpError(McpErr::InvalidParam, "missing 'name'", "name にコンポーネント名を渡す");
         if (name.find_first_of("/\\:*?\"<>|") != std::string::npos) throw McpError(McpErr::InvalidParam, "invalid component name", "ファイル名に使えない文字を除く");
         std::string serr;
-        const bool syntaxOk = m_scriptEngine->CheckLuaSyntax(code, serr);
+        const bool syntaxOk = app.m_scriptEngine->CheckLuaSyntax(code, serr);
         const std::string rel = "components/" + name + ".lua";
         const fs::path full = fs::path(PathResolver::AssetsDir()) / rel;
         std::error_code ec;
@@ -486,7 +486,7 @@
         if (!syntaxOk) { pv["willFail"] = true; pv["notes"].push_back("Lua の構文エラー: " + serr + "(実行すると書かずに失敗する)"); }
         return pv;
     });
-    addPreview("create_shader", [=, this](const json& p) -> json
+    addPreview("create_shader", [=, &app](const json& p) -> json
     {
         const std::string name = p.value("name", std::string());
         const std::string code = p.value("code", std::string());
@@ -507,7 +507,7 @@
     });
 
     // ---- move_asset / delete_asset / import_asset ----
-    addPreview("move_asset", [=, this](const json& p) -> json
+    addPreview("move_asset", [=, &app](const json& p) -> json
     {
         const std::string fromRel = ValidateMcpAssetRelPath(p.value("from", std::string()), "from");
         const std::string toRel = ValidateMcpAssetRelPath(p.value("to", std::string()), "to");
@@ -527,7 +527,7 @@
         if (p.value("updateFiles", true)) pv["notes"].push_back("参照を持つ他のシーン/プレハブ等のファイルも書き換わる(それらはジャーナルに退避されない。journal は complete:false になる)");
         return pv;
     });
-    addPreview("delete_asset", [=, this](const json& p) -> json
+    addPreview("delete_asset", [=, &app](const json& p) -> json
     {
         const std::string rel = ValidateMcpAssetRelPath(p.value("path", std::string()));
         const fs::path full = fs::path(PathResolver::AssetsDir()) / rel;
@@ -536,7 +536,7 @@
         const bool isDir = fs::is_directory(full, ec);
         const auto st = dirStats(full);
         std::vector<std::string> who;
-        const int refCount = SceneSerializer::CountAssetPathRefs(*m_scene, rel, &who);
+        const int refCount = SceneSerializer::CountAssetPathRefs(*app.m_scene, rel, &who);
         json pv = mk("アセット " + rel + (isDir ? " をフォルダごと削除する(" + std::to_string(st.first) + " ファイル)" : " を削除する"), true, kUndoFile);
         pv["files"].push_back(fileJson(full, rel, "delete"));
         pv["targets"].push_back({{"kind", "file"}, {"path", rel}, {"exists", true}, {"isDirectory", isDir}, {"files", st.first}, {"bytes", st.second},
@@ -547,7 +547,7 @@
         pv["notes"].push_back("guarded な操作。実行には確認トークン(guard_token)が要る。ジャーナルから journal_restore で復元できる");
         return pv;
     });
-    addPreview("import_asset", [=, this](const json& p) -> json
+    addPreview("import_asset", [=, &app](const json& p) -> json
     {
         const std::string src = p.value("sourcePath", std::string());
         if (src.empty()) throw McpError(McpErr::InvalidParam, "missing 'sourcePath'", "取り込む元の絶対パスを渡す");
