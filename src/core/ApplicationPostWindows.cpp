@@ -361,10 +361,20 @@ void Application::RenderPostProcessWindows()
     if (pg::Begin("##ppmaster"))
     {
         pg::Checkbox("有効（マスター）", &pp.enabled);
-        PgCombo("トーンマップ", &pp.tonemapper, "ACES\0AgX\0なし(ガンマのみ)\0UE Filmic\0線形(クリップのみ)\0Khronos PBR Neutral\0",
+        PgCombo("トーンマップ", &pp.tonemapper, "ACES\0AgX\0なし(ガンマのみ)\0UE Filmic\0線形(クリップのみ)\0Khronos PBR Neutral\0AgX 完全版\0Uno DRT\0",
                 "ACES: コントラスト強めの定番\nAgX: 高輝度・高彩度光源(ネオン/発光体)の色割れがない\nなし: ガンマのみ(デバッグ/2D向け)\n"
                 "UE Filmic: UE 5 の既定(ACES 系)。比較・校正用（sRGB 出力）\n線形: トーンマップ無し。1 でクリップするだけ（比較用）\n"
-                "Khronos PBR Neutral: 色相を保つ glTF 標準ビューア用");
+                "Khronos PBR Neutral: 色相を保つ glTF 標準ビューア用\n"
+                "AgX 完全版: 広色域の作業空間 + ルック（Base / Punchy / Golden）。Combine-LUT で適用\n"
+                "Uno DRT: 明度と色の座標でトーンと色域を整える Uno 独自の表示変換（ピーク輝度を指定）。Combine-LUT で適用");
+        if (pp.tonemapper == 6)
+        {
+            PgCombo("ルック", &pp.agxLook, "Base\0Punchy\0Golden\0", "ASC CDL のルック。Base = 変化なし");
+        }
+        if (pp.tonemapper == 7)
+        {
+            pg::SliderFloat("ピーク輝度 nit", &pp.drtPeakNits, 100.0f, 4000.0f, "%.0f", nullptr, "表示のピーク輝度。100 = SDR。表は変えたとき裏で作り直す");
+        }
         if (pp.tonemapper == 3)
         {
             pg::SliderFloat("Slope", &pp.filmSlope, 0.3f, 1.5f, "%.3f");

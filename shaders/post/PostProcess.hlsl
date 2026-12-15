@@ -3,6 +3,7 @@
 // 多くは godotshaders.com のスクリーンシェーダーを解析して移植したもの。
 
 #include "FullscreenTri.hlsli"
+#include "ColorShaper.hlsli"   // W3-B4: Combine-LUT の入力軸
 #include "Tonemap.hlsli"   // Q2: UE Filmic / 線形 / PBR Neutral（masks.w >= 3 のときだけ使う）
 
 static const float PI = 3.14159265;
@@ -39,6 +40,7 @@ static const float PI = 3.14159265;
 #define E_GODRAYS    (1u<<28)
 #define E_LENSFLARE  (1u<<29)
 #define E_DISTORT    (1u<<30)
+#define E_COMBINE_LUT (1u<<31)   // W3-B4: ToneMapGamma の代わりに Combine-LUT（t7）を引く（cgV2On || tonemapper >= 6 のときだけ立つ）
 
 cbuffer PostCB : register(b0)
 {
@@ -73,6 +75,7 @@ StructuredBuffer<float> gExposureBuf : register(t3);  // [0]=自動露出の倍�
 Texture2D    gGodrays : register(t4); // ゴッドレイ光条（シーンと同じ正規化UVレイアウト）
 Texture2D    gFlare   : register(t5); // レンズフレア（ビューポートローカル 0..1）
 Texture2D    gDistort : register(t6); // パーティクル歪みバッファ（RG=UVオフセット、シーンと同レイアウト）
+Texture3D<float4> gCombineLut : register(t7); // W3-B4: Combine-LUT（32^3 RGBA16F。表示の符号化まで焼き込み済み）。E_COMBINE_LUT のときだけ読む
 SamplerState gSamp  : register(s0);
 
 static float3 SampleScene(float2 uv) { return gScene.Sample(gSamp, uv).rgb; }
@@ -400,7 +403,10 @@ float4 PostPS(FSQuadVSOut i) : SV_TARGET
 
     // ===== トーンマップ（ACES）+ ガンマ =====
     // ここから先は表示基準(LDR, 0..1)の色として扱う
-    col = ToneMapGamma(col);
+    if (mask & E_COMBINE_LUT)
+        col = gCombineLut.SampleLevel(gSamp, UnoShaperToCoord(UnoLinearToShaper(col), (float)COMBINE_LUT_SIZE), 0).rgb;   // W3-B4: 露出後のリニア → 表示（符号化後）
+    else
+        col = ToneMapGamma(col);
 
     // ===== カラー ステージ（LDR） =====
 

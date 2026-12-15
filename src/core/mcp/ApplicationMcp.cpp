@@ -18,6 +18,7 @@
 #include "core/mcp/McpPendingReplies.h"   // FU-E-15: 未応答の遅延応答の数え上げ（A11 の間引きの busy 判定）
 #include "core/mcp/McpSafety.h"    // M5: guarded ゲート / 冪等ストア / dryRun プレビュー / ファイルジャーナル
 #include "renderer/PhotometricMath.h"   // Q2: 露出(EV100)とトーンマップの純関数（screenshot の CPU ミラーが共有）
+#include "renderer/ColorPipeline.h"     // W3-B4 / B5: Combine-LUT の CPU 基準（グレーディング V2 / AgX 完全版 / Uno DRT のスクショ）
 #include "core/mcp/McpIblShot.h"   // W1-FU-E-30
 #include "renderer/LinearCapturePass.h"  // Q2: 線形 HDR スクリーンショットの読み出し
 #include "renderer/pt/PtImageIO.h"      // Q2: PFM / EXR の書き出し（パストレーサーの出力と同じ規約・同じ実装を共有）
@@ -26,6 +27,7 @@
 #include "core/mcp/McpRegistrar.h"   // R4 段 7: MCP method グループの登録（McpRegisterList.inc を展開）
 
 #include <algorithm>
+#include <memory>
 #include <unordered_set>
 
 namespace dx12e
@@ -667,9 +669,16 @@ bool Application::ReadbackSceneBgra(std::vector<u8>& outBgra, u32& outW, u32& ou
 
     static const PostProcessSettings kDefaultPost{};
     const PostProcessSettings& pp = m_scene ? m_scene->GetPostSettings() : kDefaultPost;
-    const int   tonemapper = (pp.tonemapper >= 0 && pp.tonemapper < photo::kTmCount) ? pp.tonemapper : 0;
+    const int   tonemapper = (pp.tonemapper >= 0 && pp.tonemapper < color::kTmCountAll) ? pp.tonemapper : 0;
+    // W3-B4 / B5: Combine-LUT を使う設定（グレーディング V2 / AgX 完全版 / Uno DRT）は CPU の基準（ColorPipeline.h）で厳密に評価する
+    //   （GPU の LUT は 32^3 の補間なので ΔE2000 で平均 0.3 以下の差が出うる）。ID 7 は DRT の関数を 1 度だけ作る。
+    const bool lutMode = color::WantsCombineLut(pp);
+    const color::PipelineParams lutParams = color::MakePipelineParams(pp);
+    std::unique_ptr<drt::Drt> lutDrt;
+    if (lutMode && tonemapper == color::kTmUnoDrt) lutDrt = std::make_unique<drt::Drt>((std::max)(pp.drtPeakNits, 50.0f));
     // Q2: 露出モード 1（手動 EV100）は係数を掛ける。2（自動）は GPU の適応値なので CPU からは分からない（掛けない）。
-    const float exposure   = (pp.exposureMode == 1)
+    // 3（カメラ）は ApplyPhysicalCamera が描画用の写しで 1 へ書き換える。ここ（保存済みの設定）では手動の s.ev100 と同じに扱う。
+    const float exposure   = (pp.exposureMode == 1 || pp.exposureMode == 3)
         ? ((pp.enabled && pp.exposureOn ? pp.exposure : 1.0f) * photo::ManualExposureScale(pp.ev100, pp.evComp))
         : (pp.exposureOn ? pp.exposure : 1.0f);
     const photo::FilmParams film{pp.filmSlope, pp.filmToe, pp.filmShoulder, pp.filmBlackClip, pp.filmWhiteClip};
@@ -691,6 +700,12 @@ bool Application::ReadbackSceneBgra(std::vector<u8>& outBgra, u32& outW, u32& ou
     };
     auto toneMapGamma = [&](float rgb[3])
     {
+        if (lutMode)
+        {
+            const color::V3 o = color::EvalDisplay({ rgb[0], rgb[1], rgb[2] }, lutParams, lutDrt.get());
+            rgb[0] = static_cast<float>(o.x); rgb[1] = static_cast<float>(o.y); rgb[2] = static_cast<float>(o.z);
+            return;
+        }
         if (photo::IsNewToneMapper(tonemapper))   // Q2: UE Filmic / 線形 / PBR Neutral（PhotometricMath.h。GPU と同じ式）
         {
             const photo::Rgb o = photo::ToneMapNewDisplay(tonemapper, {rgb[0], rgb[1], rgb[2]}, film);

@@ -12,6 +12,9 @@ namespace dx12e
 {
 class GraphicsDevice;
 class ConstantBuffer;
+class DescriptorHeap;
+class CombineLutPass;
+class GpuTimer;
 
 // オフスクリーンのシーンテクスチャを入力に、フルスクリーン三角形で
 // ポストエフェクトを適用してバックバッファへ出力する最終(uber)パス。
@@ -63,6 +66,12 @@ public:
 
     bool IsReady() const { return m_pso != nullptr; }
 
+    // W3-B4: Combine-LUT（32^3）。Initialize の後に 1 回呼ぶ。呼ばなければ（または失敗したら）LUT を使う設定でも従来の ToneMapGamma に縮退する。
+    // LUT は Apply の中で必要なときだけ作り直される（呼び出し側の変更は要らない）。
+    void InitializeCombineLut(GraphicsDevice& device, DescriptorHeap* srvHeap);
+    void SetGpuTimer(GpuTimer* timer) { m_gpuTimer = timer; }   // ColorLut スコープ用（null 可）
+    CombineLutPass* GetCombineLut() { return m_combineLut.get(); }
+
 private:
     // 1 フレーム内で Apply が呼ばれる最大回数（メイン + カメラプレビュー + 予備）。
     static constexpr u32 kMaxAppliesPerFrame = 4;
@@ -75,6 +84,8 @@ private:
     u32 m_frameCount     = 3;
     u32 m_lastFrameIndex = 0xFFFFFFFFu;
     u32 m_applyIndex     = 0;
+    std::unique_ptr<CombineLutPass> m_combineLut;
+    GpuTimer* m_gpuTimer = nullptr;
 };
 
 } // namespace dx12e

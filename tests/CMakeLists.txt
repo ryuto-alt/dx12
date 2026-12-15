@@ -1445,6 +1445,18 @@ if(TARGET Scene AND TARGET Renderer)
     add_test(NAME PhysicalCameraTests COMMAND PhysicalCameraTests)
     set_tests_properties(PhysicalCameraTests PROPERTIES TIMEOUT 120)
 endif()
+# Combine-LUT の CPU 基準（W3-B4 / B5）: 白の補正 / 色温度・ColorCorrect・シェーパー・再生成の鍵・AgX 完全版・Uno DRT。GPU 不要。
+if(TARGET Renderer)
+    add_executable(ColorPipelineTests color_pipeline_test.cpp)
+    target_link_libraries(ColorPipelineTests PRIVATE Renderer)
+    target_include_directories(ColorPipelineTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(ColorPipelineTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(ColorPipelineTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME ColorPipelineTests COMMAND ColorPipelineTests)
+    set_tests_properties(ColorPipelineTests PROPERTIES TIMEOUT 180)
+endif()
 # ==== lane-B end ====
 
 # ==== lane-B:bs begin ====
@@ -3735,7 +3747,7 @@ endif()
 #   ハードウェア GPU を優先し、無ければ WARP。dxcompiler.dll / dxil.dll(exe の隣へ同梱)が無ければ SKIP。ラベル: gpu
 if(TARGET Graphics AND TARGET Microsoft::DirectXShaderCompiler)
     get_target_property(TONEMAP_DXC_INC Microsoft::DirectXShaderCompiler INTERFACE_INCLUDE_DIRECTORIES)
-    add_executable(TonemapGpuTests tonemap_gpu_test.cpp)
+    add_executable(TonemapGpuTests tonemap_gpu_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/renderer/UnoDrt.cpp)
     target_link_libraries(TonemapGpuTests PRIVATE Graphics)
     target_include_directories(TonemapGpuTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
     target_include_directories(TonemapGpuTests SYSTEM PRIVATE ${TONEMAP_DXC_INC})
