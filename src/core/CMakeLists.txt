@@ -10,7 +10,8 @@ endif()
 
 add_library(Core STATIC
     Version.cpp
-    SceneBackup.cpp                  # シーンの世代つきバックアップ（.dx12/backups/）。tests/scene_backup_test.cpp
+    sub/SubsystemSet.cpp             # R4: サブシステムの入れ物（Subsystems.inc を展開。SubsystemSet.h を include するのはこの 1 本だけ）
+    SceneBackup.cpp                 # シーンの世代つきバックアップ（.dx12/backups/）。tests/scene_backup_test.cpp
     AtomicFile.cpp                   # 原子的な書き込み（一時ファイル→flush→検証→置き換え）。ユーザーデータを書く全経路が使う。tests/atomic_file_test.cpp
     LuaDefsInstaller.cpp             # Lua の型定義（tools/lua-defs）を .dx12/lua-defs と .luarc.json へ配置。tests/lua_defs_install_test.cpp
     LuaDefsLocate.cpp                # エンジン側の tools/lua-defs の場所を探す（PathResolver 依存。テストには入れない）

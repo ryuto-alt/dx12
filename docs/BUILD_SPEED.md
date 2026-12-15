@@ -137,3 +137,15 @@ Application TU 群は ApplicationInternal.h(約 200 include のハブ)経由で�
 - Release /W4 /WX の -Tests ビルド: 成功、`#deps 0` は 0
 - ctest -All: 開始時 273 件中 271 通過(SplashGameSelftest と LookdevCheckUnit が赤)。R3 後は 272 通過(SplashGameSelftest のみ赤。LookdevCheckUnit は今回通った)。新規の赤なし
 - golden_core(19 シーン): 開始時も R3 後も解像度差で全件 FAIL(サブ PC のネイティブ 878x494 と基準 960x540)。出力 PNG 38 枚の SHA-256 は開始時と R3 後で完全一致(絵は変わっていない)
+
+## 12. R4(Application.h を薄くする)の計測(2026-12-15、サブ PC、-Jobs 4、CCACHE_DISABLE=1、`tools/bench/incremental_bench.ps1`)
+
+ケース = 「ヘッダの末尾に `namespace dx12e_bench { inline constexpr int kTouch = <乱数>; }` を足して `build.ps1 -Tests` を測る」(メンバを 1 個足したのと同じ再コンパイル範囲)。ステップ数 = ninja の `[N/M]` の N(決定的な指標)。秒は他セッションのビルドと同居していて**ぶれる**。
+
+| 段 | ケース | 秒 | ステップ(N) | メモ |
+|---|---|---|---|---|
+| R3 後(参考。§11.2) | Application.h に 1 行 | 355.7 | 211 | 負荷の違う別の時間帯 |
+| **段 0**(SubsystemSet の土台のみ。メンバは 1 個も移していない) | Application.h に 1 行 | 636.3 | 217 | 基準。+6 ステップは `core/sub/SubsystemSet.cpp` の分とリンク。秒は同居したビルドの分だけ重い |
+
+- 段 0 はメンバを 1 個も動かしていないので、Application.h を 1 行変えたときの再コンパイル範囲は R3 から変わらない(+6 ステップ)。効果が出るのは段 1 以降(State を `core/sub/XxxState.h` へ移す)。
+- 段 0 の時点で `Application.h` を触ると、SubsystemSet.cpp(1 TU)が増えるだけ。

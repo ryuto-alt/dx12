@@ -176,6 +176,14 @@ namespace dx12e
 class FeatureRegistry;   struct FeatureRegistryDeleter  { void operator()(FeatureRegistry*) const; };    // 定義は renderer/RenderStageHooks.cpp
 struct RenderBackendExt; struct RenderBackendExtDeleter { void operator()(RenderBackendExt*) const; };   // 定義は graphics/RenderBackendExt.cpp
 
+// R4: サブシステム（状態 struct の束）。定義は core/sub/SubsystemSet.h（SubsystemSet.cpp だけが include する）。
+//   使う TU は core/sub/XxxState.h だけを include して `Sub<XxxState>()` を呼ぶ。登録表は core/sub/Subsystems.inc
+struct SubsystemSet; struct SubsystemSetDeleter { void operator()(SubsystemSet*) const noexcept; };   // 定義は core/sub/SubsystemSet.cpp
+std::unique_ptr<SubsystemSet, SubsystemSetDeleter> MakeSubsystemSet();                                   // 同上
+#define SUBSYSTEM(Name, StateType, Header) struct StateType;
+#include "core/sub/Subsystems.inc"
+#undef SUBSYSTEM
+
 // ★実装は 1 ファイルではない。18k 行のゴッドファイルだったのをテーマ別 TU へ分割してある
 //   （クラス定義はこのヘッダのまま・メンバ定義を移しただけ。全体像は ApplicationInternal.h）:
 //     Application.cpp          ctor / Initialize / Run / Update / Shutdown
@@ -422,6 +430,10 @@ public:
     const PlaySession&           GetPlaySession() const { return m_playSession; }
 
 private:
+    // R4: サブシステムの状態への入り口（特殊化の宣言はクラスの後ろ、定義は core/sub/SubsystemSet.cpp）。
+    //   private + friend（AppAccess / PtHost）。使う TU は core/sub/XxxState.h を include する。
+    template <class T> T& Sub() noexcept;
+
     void Update();
     void Render();
 
@@ -2465,6 +2477,9 @@ private:
     // シーンフロー（WP6）
     std::unique_ptr<SceneFlow> m_sceneFlow;
     GameClock                          m_gameClock;
+    // R4: サブシステムの束。★宣言位置は旧 m_actionMap の位置のまま（メンバ破棄の順序を保つ。Shutdown では reset しない。
+    //   GPU リソースを持つ State を足すときは Shutdown の元の位置で Sub<X>().foo.reset() する。docs/REFACTOR_MAP.md の R4 節）
+    std::unique_ptr<SubsystemSet, SubsystemSetDeleter> m_sub;
     ActionMap                          m_actionMap;   // キー割り当て（アプリ寿命）
     // Play 1 回ぶんの記録（人間の操作 + ログ + カメラ/FPS サンプル）。
     // Stop 後も次の Play まで残す＝遊び終えてから MCP で取りに来られる。
@@ -2587,6 +2602,11 @@ private:
     std::unique_ptr<FeatureRegistry, FeatureRegistryDeleter>   m_features;     // α3 が作る
     std::unique_ptr<RenderBackendExt, RenderBackendExtDeleter> m_backendExt;   // F1〜F3（BarrierBatch、UploadRing、D3D12MA の予算、レンダーグラフ）の入口
 };
+
+// R4: Sub<StateType>() の明示的特殊化の宣言（定義は core/sub/SubsystemSet.cpp）。
+#define SUBSYSTEM(Name, StateType, Header) template <> StateType& Application::Sub<StateType>() noexcept;
+#include "core/sub/Subsystems.inc"
+#undef SUBSYSTEM
 
 // ══════════════════════════════════════════════════════════════════════════
 // TU 間のレイアウト整合を起動時に検査する

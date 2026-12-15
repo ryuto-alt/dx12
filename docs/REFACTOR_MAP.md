@@ -92,3 +92,47 @@
 - 並行レーンへ: `DdgiSettings` / `SculptPrimitive` / `SceneWind` に足す項目は、移動先のファイルへ。
 - 見送り: `EditorContext.h` の先頭の型(38〜171 行)・`GraphicsDevice.h`・`ApplicationInternal.h` は、分けても include する側を絞れる材料が無く(`ctx` を丸ごと使う TU がほとんど)、効果が測れないので触っていない。
   `ApplicationInternal.h` は全 Application TU が使う 200 本の include のハブで、R4(docs/REFACTOR_R4_DESIGN.md)で状態をサブシステムへ移さないと縮まない。
+
+## R4: Application の状態をサブシステムへ移す(段 0 = 土台)
+
+設計は `docs/REFACTOR_R4_DESIGN.md`。形は次の 3 つだけ(Application.h に足したのもこれだけ)。
+
+| 何 | どこ |
+|---|---|
+| 登録表(X マクロ。レーンは自分のブロックへ 4 行足す) | `src/core/sub/Subsystems.inc` |
+| 入れ物 `struct SubsystemSet`(各 State を**値メンバ**で持つ。include するのは SubsystemSet.cpp だけ) | `src/core/sub/SubsystemSet.h` |
+| deleter / 確保 `MakeSubsystemSet()` / `Application::Sub<State>()` の特殊化の定義 | `src/core/sub/SubsystemSet.cpp` |
+
+- Application.h: `struct SubsystemSet` + `SubsystemSetDeleter` + `MakeSubsystemSet()` の宣言、`m_sub`(unique_ptr)、private の `template <class T> T& Sub() noexcept`、クラスの後ろで Subsystems.inc を展開した特殊化の宣言。State は前方宣言のみ。
+- 使う側: `#include "core/sub/PlayState.h"` だけ書いて `Sub<PlayState>().session` のように呼ぶ。可視性は他のメンバと同じ(private。Application のメンバ関数 / `friend AppAccess` / `friend PtHost` から)。public に広げていない。
+- `#include` はマクロから出せないので、Subsystems.inc の 1 エントリは 4 行(`#ifdef UNO_SUBSYSTEM_INCLUDES` で include、続けて `SUBSYSTEM(...)`)。SubsystemSet.h が 1 回目に UNO_SUBSYSTEM_INCLUDES を立てて表を読んで State のヘッダを集め、2 回目にメンバを展開する。
+- 確保は ctor の初期化子(`m_sub(MakeSubsystemSet())`)。
+
+### 破棄順の表(段 0 時点。R4 でメンバを動かすときはこの表の「元の位置」で `Sub<X>().foo.reset()` する)
+
+`Application::~Application` は `m_isRunning` のとき `Shutdown()` を呼び、その後にメンバが**宣言の逆順**で破棄される。`Shutdown()` の明示 reset の順序(上から実行)は次の通り:
+
+| # | Shutdown() の中の処理 | 備考 |
+|---|---|---|
+| 1 | PlaylogEnd / LuaDebugShutdown | |
+| 2 | `m_mcpBridge.reset()` | worker を join。最優先 |
+| 3 | ShutdownHardware / m_networkSystem Disconnect+reset / JoinBuildJob / CancelSceneLoad / ShutdownLoadingOverlay / m_assetPrewarmer.reset / m_loadThread.join / git スレッド join・m_gitSvc.Stop・GitHubPanel/GitTeamPanel::Shutdown | スレッド回収。GPU 前 |
+| 4 | `m_commandQueue->WaitIdle()` → ShutdownGitUi | GPU 完了待ち |
+| 5 | `DeferredRelease::Disable()` + `FlushAll()` | 以後の reset は即時解放 |
+| 6 | m_uiTests → m_imguiManager | |
+| 7 | m_editorLayer → m_materialEditorPanel / m_materialLibraryPanel → MaterialGraphPanel::ShutdownGpu → m_graphMaterials → m_materialAssetManager → m_terrainSrvCache.clear / m_terrainLayerSets → SetSplitAdviceHook(nullptr) → m_editorCtx → m_physicsDebugRenderer | |
+| 8 | m_editorIconRenderer → m_sceneTransition → m_uiSystem → m_uiAnimRuntime → m_spriteRenderer → m_postProcess → m_bloomPass → m_autoExposure → m_godRaysPass → m_lensFlarePass → m_dofPass → m_motionBlurPass → m_localExposurePass → m_distortRT → m_screenShaderRT → m_screenShaderPass → m_gpuParticles → m_ssaoPass → m_hiZPass(Shutdown) → m_occlusionCull(Shutdown) | |
+| 9 | PathTracerShutdown → ShutdownVirtualGeometry → ShutdownFoliage → ShutdownGpuInst → ShutdownReflectionProbes → ShutdownWater | ディスクリプタ / 専用ヒープをヒープより前に返す |
+| 10 | m_perceptionPass → m_contactShadowPass → m_upscaler(Shutdown) → m_taaPass → m_gbufferRT → m_screenSpaceGi → m_rtScreenPass → m_rtReflection → m_rtScene(Shutdown) → m_ssaoWhiteTex / m_ssBlackTex → 深度プリパス / velocity の PSO 5 本 | |
+| 11 | m_skyboxRenderer → AtmosphereShutdown → m_iblBaker(ReleaseSrvBlocks / FreeRebakeDescriptors / Reset) → m_envCubeSrvIndex の Free → m_envCubeTex → ReleaseIblEnvResources → `JobSystem::ShutdownGlobal()` → m_cameraPreviewLdrRT / m_cameraPreviewRT / m_sceneRT / m_offscreenRtvHeap | |
+| 12 | m_clusteredLighting(Shutdown) → m_volumetricFogPass(Shutdown) → m_decalSystem(Shutdown) → m_sceneFlow → m_physicsSystem(Shutdown) | |
+| 13 | `m_window->SetInputSystem(nullptr)` → m_inputSystem → UITweenState 削除 → **m_scriptEngine** → ui::sfx::Shutdown → m_audioSystem | scriptEngine は生ポインタ `&m_actionMap` / `m_particleSystem` を持つ |
+| 14 | m_lightCookies → m_particleSystem → m_linearCapture → m_offscreenOutRT → m_renderDebugPass → m_thumbRenderer → m_ddgi → m_skinningCompute → m_gpuTimer → 影の PSO / m_shadowMap / m_shadowDsvHeap → grid / terrain / skinned の PSO → **m_scene** → m_commandList → m_perFrameCB / m_previewFrameCB → m_split → m_camRt | |
+| 15 | m_resourceManager → m_shaderManager → m_srvHeap → m_camera → PSO / m_rootSignature / m_depthBuffer / m_dsvHeap / m_frameResources / m_swapChain / m_descriptorHeap / m_commandQueue / **m_graphicsDevice** / m_window | デバイス解放 |
+| 16 | `m_isRunning = false`、Updater::Shutdown、Logger::Shutdown | |
+
+Shutdown が触らず、`~Application` のメンバ破棄で壊れるもの(今回の対象に関係するもの): `m_gameClock` の次に宣言された `m_sub`(= 旧 `m_actionMap` / `m_playSession` の位置)、`m_actionMap`、`m_playSession`、`m_deterministicCapture` ほかの POD。破棄の逆順で、`m_features` / `m_backendExt`(末尾)が最初に壊れ、続いて他の値メンバ → `m_sub`(の前後の unique_ptr は Shutdown で既に null)。
+
+**`m_sub` の扱い(決定)**: Shutdown では reset しない。宣言位置を旧 `m_actionMap` の位置(`m_gameClock` の直後)に置き、メンバ破棄の順序を元と同じに保つ。
+GPU リソース / ディスクリプタを持つ State を段 2 以降で移すときは、**その State が持つ個々のメンバを上の表の「元の位置」で `Sub<X>().foo.reset()`(または Shutdown 呼び出し)する**。State ごと reset するのは、全メンバが GPU 非依存と確かめたものだけ。
+(`m_scriptEngine`(#13)は `&m_actionMap` を持つが、保持するだけで破棄時に触らない。m_sub が先に消えても落ちない — 元も #13 の後、メンバ破棄まで m_actionMap は生きていた。今回も `m_sub` は Shutdown 後のメンバ破棄まで生きるので変わらない。)

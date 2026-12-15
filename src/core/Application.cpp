@@ -78,7 +78,7 @@ namespace dx12e
 using namespace appdetail;
 
 
-Application::Application() = default;
+Application::Application() : m_sub(MakeSubsystemSet()) {}   // R4: サブシステムの束（定義は core/sub/SubsystemSet.cpp）
 
 // ── TU 間のレイアウト整合（仕掛けの説明は Application.h の appdetail のところ）──
 // 各 TU の静的初期化から呼ばれる。初期化順は不定なので、関数ローカル static で受ける。

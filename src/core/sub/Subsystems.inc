@@ -1,0 +1,23 @@
+// サブシステム（Application の状態をまとめた struct）の登録表（R4。docs/REFACTOR_R4_DESIGN.md §3 / §5）。
+//   1 サブシステム = 次の 4 行（ブロックの中へ足す）:
+//     #ifdef UNO_SUBSYSTEM_INCLUDES
+//     #include "core/sub/NameState.h"
+//     #endif
+//     SUBSYSTEM(Name, StateType, "core/sub/NameState.h")
+//   Name      … SubsystemSet のメンバ名（core/sub/SubsystemSet.h）
+//   StateType … 状態 struct の名前（namespace dx12e。前方宣言と Sub<> の特殊化の宣言は Application.h が展開で出す）
+//   第 3 引数 … 状態 struct のヘッダ（読む人向けの記録。マクロは使わない。include は上の #ifdef 側が担当する:
+//               #include はマクロから出せないので、SubsystemSet.h が UNO_SUBSYSTEM_INCLUDES を立てて 1 回だけこの表を読む）
+//   使う側は "core/sub/NameState.h" だけを include して `Sub<StateType>()`（Application の private メンバ。AppAccess / friend 経由も可）を呼ぶ。
+//   core/sub/SubsystemSet.h を使う側が include してはいけない（全 State が連鎖する）。include するのは SubsystemSet.cpp だけ。
+//   各レーンは自分のブロックの中にだけ足す（ブロックの外は書き換えない）。
+// ==== r4 begin ====
+// ==== r4 end ====
+// ==== lane-A begin ====
+// ==== lane-A end ====
+// ==== lane-B begin ====
+// ==== lane-B end ====
+// ==== lane-C begin ====
+// ==== lane-C end ====
+// ==== lane-D begin ====
+// ==== lane-D end ====
