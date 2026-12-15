@@ -1,0 +1,38 @@
+{
+  "id": "b1",
+  "t": 12,
+  "scene": "main",
+  "note": "床が抜ける",
+  "by": "human",
+  "player": {
+    "name": "Player",
+    "position": [
+      3.6,
+      0.5,
+      0
+    ],
+    "rotation": [
+      0,
+      90,
+      0
+    ]
+  },
+  "camera": {
+    "position": [
+      3.6,
+      2,
+      -5
+    ],
+    "yaw": 0.3,
+    "pitch": -0.1
+  },
+  "selected": [],
+  "entities": [
+    {
+      "name": "Floor"
+    },
+    {
+      "name": "Door_01"
+    }
+  ]
+}

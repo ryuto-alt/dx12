@@ -1,0 +1,2 @@
+{"t":0.1,"f":1,"k":"scene_load","sev":"info","msg":"シーン main を読み込み","d":{"scene":"main","ms":300}}
+{"t":3,"f":90,"k":"crash","sev":"error","sig":"ffff000011112222","msg":"クラッシュしました","d":{"report":"crash.txt"}}

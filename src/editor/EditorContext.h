@@ -438,6 +438,18 @@ public:
     bool showNetworkStatus  = false;   // マルチプレイ状態モニタ窓（接続一覧/tick/帯域、フェーズ⑧）
     bool showNetworkSettings = false;  // マルチプレイ設定窓（snapshotRate/port等、assets/network.json、フェーズ⑨）
     bool showUndoHistory     = false;  // W2-A1: 履歴の窓（A4。ToolWindows の flag が指す。窓の中の状態＝検索・展開はパネルのクラスが持つ）
+    bool showPlayLog         = false;  // D3: プレイ記録の窓（panels/PlayLogPanel。ToolWindows の flag が指す）
+    // D3: Play 中の F8 / コマンド play.bookmark が立てる。PlayLogPanel のメモ入力ポップアップが消化する（確定でしおり。ゲームは入力中だけ止める）。
+    bool playlogNoteRequest  = false;
+    // D3: メモ入力のためにパネルが一時停止にしている間 true（プレイ記録の pause の理由を "note" にする。F1 の一時停止と区別する）
+    bool playlogNotePause    = false;
+    // D3: 「この位置からテストプレイ」。Play 開始（EnterPlayMode）でプレイヤー / カメラをこの位置へ置いて 1 回で消える。
+    struct PlayStartOverride
+    {
+        bool  pending = false;
+        bool  hasPlayer = false, hasCamera = false;
+        float player[3] = {}, camPos[3] = {}, camYaw = 0, camPitch = 0;
+    } playStartOverride;
     bool showGitDiff         = false;  // Git 段階 2: 差分窓（panels/GitDiffPanel）
     bool showLuaDebugger     = false;  // D4: Lua デバッガ窓（panels/LuaDebuggerPanel。止まると自動で開く）
     bool showGitHistory      = false;  // Git 段階 2: 履歴窓（panels/GitHistoryPanel）

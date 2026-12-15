@@ -185,6 +185,10 @@ std::vector<SessionSummary> ListSessions(const std::filesystem::path& baseDir);
 std::string SetSessionStatus(const std::filesystem::path& baseDir, const std::string& sessionId, const std::string& status,
                              const std::string* note, const bool* pinned, bool& deleted, const std::string& activeId);
 
+// 台帳 1 件の状態を書き換える（D3 パネルの「無視」など）。D1 の LedgerLock と同じ手順（ledger.lock → 読み直し → tmp → rename）。
+// status: "open" | "resolved" | "ignored"。戻り値 = 失敗の理由（成功は空）。
+std::string SetLedgerEntryStatus(const std::filesystem::path& baseDir, const std::string& sig, const std::string& status, const std::string& note);
+
 // 設定の読み取り（settings.json の数値キー。null / 空なら既定）。
 Settings SettingsFromValues(double enabled, double maxSessions, double maxMB, double shots);
 

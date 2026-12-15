@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "sessionId": "20261215-143012-main",
+  "engineVersion": "3.3.0",
+  "mode": "editor",
+  "project": "Fixture",
+  "projectCommit": null,
+  "scenes": [
+    "main",
+    "arena"
+  ],
+  "startedAt": "2026-12-15T05:30:12Z",
+  "endedAt": "2026-12-15T05:30:58Z",
+  "durationSec": 46,
+  "endReason": "stop",
+  "machine": {
+    "gpu": "x",
+    "cpu": "x",
+    "os": "x"
+  },
+  "status": "new",
+  "pinned": false,
+  "note": "",
+  "counts": {
+    "errors": 61,
+    "warnings": 3,
+    "hitches": 2,
+    "bookmarks": 2,
+    "anomalies": 1
+  }
+}

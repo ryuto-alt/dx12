@@ -2536,6 +2536,8 @@ void Application::EnterPlayMode()
         }
     }
 
+    AppAccess::PlaylogApplyStartOverride(*this);   // プレイ記録パネルの「この位置からテストプレイ」（無ければ何もしない）
+
     // 物理のタイムステップ蓄積をリセット
     m_physicsSystem->ResetAccumulator();
 

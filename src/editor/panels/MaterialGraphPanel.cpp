@@ -843,6 +843,11 @@ void Render(EditorContext& ctx)
         ctx.floatingToolWindowHoveredThisFrame = true;
     ctx.materialGraphKeyFocus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
+    // F8 = 次の診断へ。コマンド表の F8 は Play 中のしおり（play.bookmark）に譲ったので、窓にフォーカスがあり Play 中でないときだけここで拾う。
+    if (ctx.materialGraphKeyFocus && !ctx.isPlaying && !ImGui::GetIO().WantTextInput
+        && !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyShift && !ImGui::GetIO().KeyAlt && ImGui::IsKeyPressed(ImGuiKey_F8, false))
+        s.pending.push_back("matgraph.nextDiag");
+
     // ---- コマンド ----
     {
         std::vector<std::string> cmds;

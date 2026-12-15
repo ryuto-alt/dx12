@@ -1,0 +1,38 @@
+{
+  "id": "b2",
+  "t": 44,
+  "scene": "arena",
+  "note": "",
+  "by": "human",
+  "player": {
+    "name": "Player",
+    "position": [
+      13.2,
+      0.5,
+      0
+    ],
+    "rotation": [
+      0,
+      90,
+      0
+    ]
+  },
+  "camera": {
+    "position": [
+      13.2,
+      2,
+      -5
+    ],
+    "yaw": 0.3,
+    "pitch": -0.1
+  },
+  "selected": [],
+  "entities": [
+    {
+      "name": "Floor"
+    },
+    {
+      "name": "Door_01"
+    }
+  ]
+}

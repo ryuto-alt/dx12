@@ -263,6 +263,8 @@ struct AppAccess
     static void PlaylogShotHook(Application&, ID3D12GraphicsCommandList*, ID3D12Resource* backBuffer, u32 vpX, u32 vpY, u32 vpW, u32 vpH);
     static void PlaylogShotPump(Application&);
     static std::filesystem::path PlaylogBaseDir(Application&);
+    //   PlaylogApplyStartOverride … EnterPlayMode の物理登録の前。パネルの「この位置からテストプレイ」で、プレイヤー / カメラを置く（1 回で消える）
+    static void PlaylogApplyStartOverride(Application&);
     // ==== dbg-recorder end ====
 };
 } // namespace dx12e

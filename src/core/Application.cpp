@@ -2778,6 +2778,10 @@ void Application::Update()
         if (m_editorCtx->paused) Logger::Info("一時停止（シーンビューを操作できます。F1 で再開）");
         else                     Logger::Info("再開");
     }
+    // ===== Play 中の F8 = しおり（D3。F1 と同じく生入力で見る＝ゲームがマウスを掴んでいても効く）=====
+    // メモ入力ポップアップは PlayLogPanel が出し、確定で PlayRecorder::AddBookmark を呼ぶ。
+    if (!m_isGameMode && m_engineMode == EngineMode::Playing && m_inputSystem && m_inputSystem->IsKeyPressed(VK_F8))
+        m_editorCtx->playlogNoteRequest = true;
     // 一時停止中は「Playing だが時間は進めない」。ゲーム側の更新を全部止め、
     // カメラ操作はエディタ側（下の Editor 分岐）へ返す。
     const bool pausedRaw  = (!m_isGameMode && m_engineMode == EngineMode::Playing
@@ -2823,8 +2827,14 @@ void Application::Update()
             m_inputSystem->SetMouseCapture(true);
         m_prevPaused = pausedRaw;
         // プレイ記録: F1 の一時停止 / 再開（停止ぶんの時間はヒッチ判定から外れる）
-        if (pausedRaw) playlog::Recorder().NotePause("f1");
-        else           playlog::Recorder().NoteResume("f1");
+        // 理由: しおりのメモ入力が止めたなら "note"、それ以外は "f1"。再開は止めたときの理由で閉じる
+        static const char* s_pauseReason = "f1";
+        if (pausedRaw)
+        {
+            s_pauseReason = (m_editorCtx && m_editorCtx->playlogNotePause) ? "note" : "f1";
+            playlog::Recorder().NotePause(s_pauseReason);
+        }
+        else playlog::Recorder().NoteResume(s_pauseReason);
     }
 
     // ===== エディタのコマンド（ショートカット / メニュー / パレット）が立てた要求の消化 =====

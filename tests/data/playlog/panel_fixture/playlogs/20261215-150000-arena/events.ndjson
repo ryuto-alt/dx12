@@ -1,0 +1,3 @@
+{"t":0.2,"f":5,"k":"scene_load","sev":"info","msg":"シーン arena を読み込み","d":{"scene":"arena","ms":700}}
+{"t":6,"f":300,"k":"lua_error","sev":"error","sig":"9988776655443322","msg":"old error","d":{"script":"scripts/Old.lua","line":3,"entity":"X"}}
+{"t":9,"f":500,"k":"hitch","sev":"warn","msg":"ヒッチ 40.0 ms","d":{"frameMs":40,"medianMs":16.6}}

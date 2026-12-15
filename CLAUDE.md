@@ -381,6 +381,11 @@ MCP `dx12_set_occlusion`。実装は `src/renderer/HiZPass.{h,cpp}`（深度ピ�
   Play 中のエディタかつ「デバッグ描画」ON のときだけ。配布・OFF・Editor では何も溜めない＝ゴールデン不変。`core/DebugDrawQueue.h`）。
   **ウォッチ**（ツール > ウォッチ。Inspector の Transform・Lua プロパティを右クリック「ウォッチに追加」。直近 10 秒のグラフ・範囲外で一時停止）。
   **コンソールの Lua 実行欄**は ↑↓ で履歴（候補が出ているときは Ctrl+↑↓）
+- **F8**: Play 中のしおり（プレイ記録 D3）。小さなメモ入力が出て（入力中だけゲームの時間を止める）Enter で確定 / Esc でメモなし → `PlayRecorder::AddBookmark`。
+  F1 と同じく `Application::Update` が生入力で見るので、ゲームがマウスを掴んでいても効く。Play 中でないときの F8 はマテリアルグラフ窓の「次の診断へ」
+  （コマンド表の F8 は `play.bookmark`。`matgraph.nextDiag` は表のキーを空にして、窓にフォーカスがあり Play 中でないときだけ窓が自前で F8 を拾う）。
+  記録を見るのは「ツール > プレイ記録」（`src/editor/panels/PlayLogPanel.cpp`、純ロジックは `PlayLogModel.h`、テストは `PlaylogPanelTests`。fixture は `tests/data/playlog/panel_fixture/`）。
+  解決（記録を消す）は未解決の署名が残るセッションと、しおりのある new のセッションでは押せない。削除は `playlog::SetSessionStatus` を呼ぶだけ
 
 #### エディタ
 - **W / E / R**: ギズモモード切替（移動 / 回転 / スケール）

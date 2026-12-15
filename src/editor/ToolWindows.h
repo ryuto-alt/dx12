@@ -65,7 +65,11 @@ inline constexpr Desc kAll[] = {
     // ==== lane-A:av end ====
     // D5-3 ウォッチ（Play 中の値の一覧とグラフ・範囲外で一時停止）
     {"watch",          "ウォッチ",                 "ウォッチ###Watch",        ICON_EYE,       "制作ツール",   &EditorContext::showWatch,             DockSlot::RightTab, MenuHome::Tools, "watch ウォッチ 値 監視 グラフ debug デバッグ"},
-    {"skybox",         "Skybox / IBL",            "Skybox / IBL###Skybox / IBL", ICON_T_SUN,     "レンダリング", &EditorContext::showSkybox,            DockSlot::RightTab, MenuHome::View,  "空 環境光 sky ibl"},
+    // ==== dbg-panel begin ====
+    // D3 プレイ記録（ツール > プレイ記録）。Play の入力・エラー・ヒッチ・しおりを時系列で見る。
+    {"playLog",        "プレイ記録",               "プレイ記録###PlayLog",    ICON_HISTORY,   "接続・診断",   &EditorContext::showPlayLog,           DockSlot::Floating, MenuHome::Tools, "playlog play log record bookmark しおり プレイ記録 エラー ヒッチ タイムライン デバッグ"},
+    // ==== dbg-panel end ====
+    {"skybox",         "Skybox / IBL",             "Skybox / IBL###Skybox / IBL", ICON_T_SUN,     "レンダリング", &EditorContext::showSkybox,            DockSlot::RightTab, MenuHome::View,  "空 環境光 sky ibl"},
     {"ssao",           "SSAO",                     "SSAO###SSAO",             ICON_T_GRID,    "レンダリング", &EditorContext::showSSAO,              DockSlot::RightTab, MenuHome::View,  "ambient occlusion"},
     {"ssr",            "SSR / SSGI",               "SSR / SSGI###SSR / SSGI", ICON_T_MONITOR, "レンダリング", &EditorContext::showScreenSpaceGi,     DockSlot::RightTab, MenuHome::View,  "反射 reflection gi"},
     // ==== lane-B begin ====
