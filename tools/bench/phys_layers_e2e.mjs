@@ -60,7 +60,7 @@ try {
   };
   const body = async (name, motionType, layer) => {
     await c.call("set_component", { name, component: "rigidBody", data: { motionType } });
-    await c.call("set_component", { name, component: "boxCollider", data: {} });
+    await c.call("set_component", { name, component: "boxCollider", data: { halfExtents: [0.5, 0.5, 0.5] } });
     if (layer != null) await c.call("set_entity_layer", { name, layer });
   };
   await mk("Floor", [0, -0.5, 0], [40, 1, 40]);      await body("Floor", 0);
