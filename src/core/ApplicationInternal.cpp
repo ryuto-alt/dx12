@@ -659,6 +659,11 @@ nlohmann::json McpLuaApi()
         "OnStart(self)       — Play開始/アタッチ時に1回。第1引数は self(table)",
         "OnUpdate(self, dt)  — 毎フレーム。第1引数 self、第2引数 dt(秒)。コンポーネントは self が必須",
         "注: グローバル(シーン)スクリプトは OnUpdate(dt)(self 無し)。コンポーネントは OnUpdate(self, dt)",
+        "OnFixedUpdate(self, dt) — 任意。物理の固定ステップごと(Jolt を進める直前。1 フレームに 0〜8 回)。game.lua は OnFixedUpdate(dt)",
+        "OnLateUpdate(self, dt)  — 任意。全エンティティの OnUpdate の後(カメラ追従向き)。game.lua は OnLateUpdate(dt)",
+        "OnContactEnter/OnContactStay/OnContactExit(self, other, contact) — 任意。物理の非トリガー同士の接触(開始 / 触れている間は毎フレーム / 離れた)。"
+        "other は Entity、contact={point=Vec3, normal=Vec3(相手から自分へ), impulse=number(Enter だけ。接触時の衝撃の概算)}。トリガーは従来どおり events の engine.contact.*",
+        "※ 上の 5 つは定義したスクリプトにだけコストがかかる(読み込み時に持っているかを 1 回調べる)",
         "OnReload(self)      — 任意。状態を保つホットリロード(assets/scripting.json の \"hotReload\":\"preserve\"。新規プロジェクトの既定)で、"
         "保存した新しい版にあれば 1 回呼ばれる(OnStart は呼ばれない・self は引き継ぎ)。ある版へ差し替わるとき events:on/time.every/task は全解除されるので OnReload で張り直す。"
         "無い版は既存の購読・タイマーが古い版のまま残る(トップレベルが新しく作った分は取り消す)。"
@@ -847,6 +852,14 @@ nlohmann::json McpLuaApi()
         "setResolution(w,h) / getResolution() -> w,h  (2値を返す)",
         "getResolutions() -> { {w=,h=}, ... }  (選べる解像度の一覧。設定画面のドロップダウン用)",
         "★set 系は即適用＋ settings.json へ保存され、ゲーム起動時に自動で復元される",
+    })));
+    objects.push_back(O("game", "global ('.' で呼ぶ)。シーンをまたぐ状態とセーブスロット", json::array({
+        "game.state  — シーンを切り替えても残る Lua テーブル。Play 開始で空・Stop で捨てる。入れられるのは数値・文字列・真偽・入れ子のテーブル"
+        "（関数・Entity・循環参照は保存・シーン切替の時点で名指しのエラー）。loadState で別のテーブルに差し替わるので、`local s = game.state` を長く持たない",
+        "saveState(slot) -> ok:bool, err:string?  — game.state を settings.json と同じ場所の gamestate/<slot>.json へ保存（JSON・version 付き・一時ファイル→置き換え）",
+        "loadState(slot) -> ok:bool, err:string?  — 読んで game.state を差し替える。壊れたファイル・知らない版・無いスロットは false と理由",
+        "hasState(slot) -> bool / deleteState(slot) -> bool  — slot は英数字と _ - の 1〜64 文字",
+        "※ savePersist（数値 1 個を settings.json へ）はそのまま。入れ子のデータはこちら",
     })));
     objects.push_back(O("net", "global (':' で呼ぶ)。マルチプレイ", json::array({
         "host(port?) -> err:string  (\"\"=成功) / join(ip,port?) -> err:string / disconnect()",
@@ -1056,8 +1069,11 @@ nlohmann::json McpLuaApi()
         "time.after(sec, fn) -> id  — sec秒後に fn を1回実行(スケール済み時間で進む)",
         "time.every(sec, fn) -> id  — sec秒ごとに fn を繰り返し実行",
         "time.cancel(id)  — after/every の解除。タイマーは Play 開始でクリア",
-        "★actions.bind(name, key, x?, y?, z?)  — 抽象アクションにキーを割り当てる。x,y,z 省略で (1,0,0)＝ボタン用。移動なら方向ベクトルを渡す(例: actions.bind('move', KEY_W, 0,0,1))",
-        "actions.get(name) -> x,y,z  — 押されているキーの寄与を合算。actions.down(name) / actions.pressed(name) -> bool（押しっぱなし / このフレームで押した）",
+        "★actions.bind(name, binding, x?, y?, z?)  — 抽象アクションに割り当てる。binding はキー(KEY_*)・マウス(MOUSE_LEFT/RIGHT/MIDDLE)・パッドのボタン(PAD_A 等)・軸の方向(PAD_LX_POS か \"PAD_LX+\"、{\"PAD_LX+\",threshold=0.3})。数値でも文字列でも可、複数はリスト {KEY_SPACE, PAD_A}。x,y,z 省略で (1,0,0)＝ボタン用。移動なら方向ベクトルを渡す(例: actions.bind('move', KEY_W, 0,1,0))",
+        "actions.bindAxis(name, {neg=, pos=, axis=PAD_LX, deadzone=0.2}) / actions.axis(name) -> -1..1 / actions.vector(name) -> x,y  — 軸アクション。vector は bind の寄与(x,y)＋軸アクション 'name.x' / 'name.y' の合成で、長さは最大 1(斜めを丸める)",
+        "actions.glyph(name) -> string  — 今のデバイスに合ったボタン名('Space' / 'A' / 'LS Right')。actions.bindings(name) -> 名前のリスト / actions.rebind(name, index(1始まり), binding) / actions.saveUserBindings()  — ユーザー上書きを %APPDATA% へ保存",
+        "input:lastDevice() -> 'keyboard'|'gamepad'  — 最後に操作したデバイス。切り替わると OnInputDeviceChanged(dev) が呼ばれる(game.lua のグローバル / 各スクリプトは OnInputDeviceChanged(self, dev) / events の 'OnInputDeviceChanged')",
+        "actions.get(name) -> x,y,z  — 押されている割り当ての寄与を合算。actions.down(name) / actions.pressed(name) -> bool（押しっぱなし / このフレームで押した）",
         "actions.clear(name)/clearAll()/count(name)/save()  — 割り当ての解除と保存。save() でプロジェクト直下の input_bindings.json へ書き、次回そのプロジェクトを開いた時に自動復元される",
         "★キーを直接見る(keyDown('W'))のではなく actions を使うと、キーコンフィグを設定画面から差し替えられる。割り当ては Play/Stop をまたいで保持される",
         "★task.spawn(fn, ...) -> id  — fn をコルーチンとして開始。中で wait(sec)/waitFrames(n)/waitUntil(pred) が使える。演出やカットシーン、敵の行動シーケンスは time.after のネストではなくこちらで直線的に書く",
@@ -1169,6 +1185,8 @@ nlohmann::json McpLuaApi()
         "音量・映像設定などはこちら（saveNum と間違えると「設定が保存されない」になる）",
         "PAD_A/PAD_B/PAD_X/PAD_Y/PAD_LB/PAD_RB/PAD_BACK/PAD_START/PAD_LSTICK/PAD_RSTICK/"
         "PAD_DPAD_UP/PAD_DPAD_DOWN/PAD_DPAD_LEFT/PAD_DPAD_RIGHT  (input:isPadButton* に渡す)",
+        "actions 用の定数: MOUSE_LEFT/MOUSE_RIGHT/MOUSE_MIDDLE（マウスのボタン）、PAD_LX/PAD_LY/PAD_RX/PAD_RY/PAD_LT/PAD_RT（bindAxis の axis= に渡す軸の番号）、"
+        "PAD_LX_POS/PAD_LX_NEG/PAD_LY_POS/PAD_LY_NEG/PAD_RX_POS/PAD_RX_NEG/PAD_RY_POS/PAD_RY_NEG/PAD_LT_POS/PAD_RT_POS（actions.bind に渡す軸の方向。\"PAD_LX+\" の文字列でも同じ）",
         "loadScene(rel, opts?)  (opts = {loading=\"gauge|keyart|minimal|custom\", image=, transition=, tips=, caption=, minShow=}。"
         "ロード画面の上書き。この 1 回だけ有効。fadeToScene / sceneTransition / transitionToScene も末尾に同じ表を取れる)",
         "nextScene()", "quit()", "fadeToScene(rel,dur?,opts?)",

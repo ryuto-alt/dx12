@@ -171,6 +171,7 @@ bool InitializeLuaScriptInstance(sol::state& lua,
         }
     }
     ls.started = true;
+    ls.cbMask  = scriptcb::ComputeMask(env.get());   // OnFixedUpdate / OnLateUpdate / OnContact*（OnStart で定義されたものも含めて 1 回だけ調べる）
     return true;
 }
 
@@ -219,6 +220,12 @@ void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
     m_moduleUsers.clear(); m_moduleDeps.clear(); m_moduleMtimes.clear(); m_modulePending.clear(); m_scriptPending.clear();
     m_reloadErrors.clear();
     ReloadScriptingConfig();   // assets/scripting.json（hotReload / modulePaths）
+    if (m_lua)
+    {
+        // Shutdown を通らずに作り直す場合も game.state を引き継ぐ（Shutdown 済みなら m_lua は無い）
+        std::string gsErr;
+        if (!CaptureGameState(gsErr)) Logger::Error("{}（前に控えた game.state を残します）", gsErr);
+    }
     if (m_lua) luadbg::Debugger::Instance().DetachState(m_lua->lua_state());   // D4: デバッガは古い state から手を離す
     m_lua.reset();   // 古い state を先に捨てる（アロケーターの計数が古い state の解放で狂わないように）
     if (m_budgetOn) { scriptbudget::Uninstall(); m_budgetOn = false; }
@@ -325,8 +332,63 @@ void ScriptEngine::SetHardware(hw::HardwareSystem* hardware)
         m_hwKeys.emplace_back(b.device, b.channel);
 }
 
+namespace
+{
+int MouseIndex(int vk) { return vk == 1 ? 0 : vk == 2 ? 1 : vk == 4 ? 2 : -1; }
+bool MouseButtonNow(const InputSystem* in, int idx)
+{
+    if (!in) return false;
+    if (idx == 1) return in->IsRightMouseDown();
+    if (vinput::Enabled()) return false;   // 仮想入力モードでは実マウスを見ない
+    return (GetAsyncKeyState(idx == 0 ? VK_LBUTTON : VK_MBUTTON) & 0x8000) != 0;
+}
+} // namespace
+
+float ScriptEngine::ActionAxis(int axis) const { return m_input ? m_input->PadAxisValue(axis) : 0.0f; }
+float ScriptEngine::ActionAxisPrev(int axis) const { return m_input ? m_input->PadAxisPrev(axis) : 0.0f; }
+
+void ScriptEngine::PollActionInput()
+{
+    for (int i = 0; i < 3; ++i)
+    {
+        m_mouseDownPrev[i] = m_mouseDownNow[i];
+        m_mouseDownNow[i]  = MouseButtonNow(m_input, i);
+    }
+    m_deviceChangedThisFrame = m_input && m_input->DeviceChangedThisFrame();
+    if (!m_deviceChangedThisFrame) return;
+    const std::string dev = inputbind::DeviceName(m_input->LastDevice());
+    if (m_eventBus)
+    {
+        EngineEvent ev;
+        ev.name = "OnInputDeviceChanged";
+        ev.set("device", dev);
+        m_eventBus->Emit(ev);
+    }
+    sol::protected_function fn = (*m_lua)["OnInputDeviceChanged"];
+    if (!fn.valid()) return;
+    OwnerScope noOwner(m_currentOwner, entt::null);
+    scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath, "OnInputDeviceChanged");
+    auto r = fn(dev);
+    if (!r.valid())
+    {
+        sol::error err = r;
+        Logger::Error("Luaエラー（OnInputDeviceChanged）: {}", luasandbox::DescribeError(err.what()));
+    }
+}
+
 bool ScriptEngine::ActionKeyDown(int key) const
 {
+    if (inputbind::IsPadButtonKey(key)) return m_input && m_input->AnyPadButtonDown(inputbind::PadButtonMask(key));
+    if (inputbind::IsPadAxisKey(key))
+    {
+        const float s = inputbind::PadAxisPositive(key) ? 1.0f : -1.0f;
+        return ActionAxis(inputbind::PadAxisOf(key)) * s >= 0.5f;
+    }
+    if (key < 256)
+    {
+        const int mi = MouseIndex(key);
+        if (mi >= 0) return m_mouseDownNow[mi];
+    }
     if (key < kHwKeyBase) return m_input && m_input->IsKeyDown(key);   // IsKeyDown は 256 未満だけ受ける
     const size_t i = static_cast<size_t>(key - kHwKeyBase);
     return m_hardware && i < m_hwKeys.size() && m_hardware->Down(m_hwKeys[i].first, m_hwKeys[i].second);
@@ -334,6 +396,18 @@ bool ScriptEngine::ActionKeyDown(int key) const
 
 bool ScriptEngine::ActionKeyPressed(int key) const
 {
+    if (inputbind::IsPadButtonKey(key)) return m_input && m_input->AnyPadButtonPressed(inputbind::PadButtonMask(key));
+    if (inputbind::IsPadAxisKey(key))
+    {
+        const float s = inputbind::PadAxisPositive(key) ? 1.0f : -1.0f;
+        const int a = inputbind::PadAxisOf(key);
+        return ActionAxis(a) * s >= 0.5f && !(ActionAxisPrev(a) * s >= 0.5f);
+    }
+    if (key < 256)
+    {
+        const int mi = MouseIndex(key);
+        if (mi >= 0) return m_mouseDownNow[mi] && !m_mouseDownPrev[mi];
+    }
     if (key < kHwKeyBase) return m_input && m_input->IsKeyPressed(key);
     const size_t i = static_cast<size_t>(key - kHwKeyBase);
     return m_hardware && i < m_hwKeys.size() && m_hardware->Pressed(m_hwKeys[i].first, m_hwKeys[i].second);
@@ -409,6 +483,7 @@ void ScriptEngine::RegisterBindings()
     RegisterBindingsCore();
     RegisterBindingsScene();
     RegisterBindingsGame();
+    RegisterGameStateBindings();    // ScriptGameState.cpp（game.state / saveState …）
     RegisterBindingsFx();
     RegisterBindingsDebugDraw();    // D5: ScriptEngineBindDebugDraw.cpp
 
@@ -1798,6 +1873,8 @@ void ScriptEngine::CallOnUpdate(f32 dt)
         }
     }
 
+    PollActionInput();   // マウスボタンの前フレーム値と、最後に使ったデバイスの変化の通知（OnInputDeviceChanged）
+
     sol::protected_function fn = (*m_lua)["OnUpdate"];
     if (fn.valid())
     {
@@ -2366,6 +2443,7 @@ std::vector<std::string> ScriptEngine::GetCompletions(const std::string& line)
 void ScriptEngine::ClearBlackboard()
 {
     m_blackboard.clear();
+    ClearGameState();   // game.state も Play の開始で空にする
     // Play を押し直したら新しいプレイ＝プレイ時間も 0 から（save.playTime）。
     save::SaveService::Get().ResetSession();
 }
@@ -2522,6 +2600,9 @@ void ScriptEngine::BeginPlay()
     m_asyncErrors.clear();    // タスク / タイマー / イベントのエラー履歴も Play ごとに取り直す
     m_globalUpdateStopped = false;
     m_globalError.clear();
+    // 任意コールバック（OnFixedUpdate / OnLateUpdate / OnContact*）を持つスクリプトの記憶を捨てる（OnPlayStart で調べ直す）
+    m_cbAnyFixed = m_cbAnyLate = m_cbAnyStay = false;
+    if (m_physics) m_physics->SetScriptContactsEnabled(false, false);
 
     // time API リセット（経過時間/フレーム/スケール/Lua タイマー）
     m_timeElapsed = 0.0; m_timeUnscaled = 0.0;
@@ -2598,6 +2679,7 @@ void ScriptEngine::OnPlayStart()
         OwnerScope scope(m_currentOwner, e);   // OnStart で張る購読・タイマー・タスクはこのコンポーネントのもの
         InitializeLuaScriptInstance(*m_lua, reg, e, ls, m_assetsDir, m_lastError, &schema);
         StampOwnerEnv(e);   // 初期化中に張った分へ env を控える（LuaScript の差し替えの検出用）
+        if (reg.valid(e)) if (const auto* now = reg.try_get<LuaScript>(e)) NoteCallbackMask(now->cbMask);
     }
     FlushMessages();   // OnStart の中で entity:send されたメッセージ
     Logger::Info("ScriptEngine: OnPlayStart done");
@@ -2645,6 +2727,7 @@ void ScriptEngine::OnPlayStop()
     // 直後に途中の値が書かれて「止めた瞬間の絵が焼き付く」。
     m_shaderTweens.Clear();
     (void)reg;
+    ClearGameState();   // game.state は Stop で捨てる（エディタの状態を汚さない）
     DestroyAllScripts();   // 全コンポーネントの OnDestroy → 所有物の解除 → env / self を捨てる
     m_msgQueue.reset();    // 配信待ちのメッセージ / 生成待ちのプレハブは Play と一緒に捨てる（シーンは作り直される）
     m_instQueue.reset();
@@ -2679,6 +2762,9 @@ void ScriptEngine::UpdateAttachedScripts(f32 dt)
         for (auto e : view) targets.push_back(e);
     }
 
+    // 物理が溜めた接触（OnContactEnter / Stay / Exit）を、OnUpdate より前に配る
+    DispatchContacts();
+
     for (auto e : targets)
     {
         // 写した後に消えている可能性があるので、毎回引き直す（get より先に確認する）。
@@ -2698,7 +2784,11 @@ void ScriptEngine::UpdateAttachedScripts(f32 dt)
             const auto& schema = GetPropertySchema(ls.scriptPath);
             const bool initOk = InitializeLuaScriptInstance(*m_lua, reg, e, ls, m_assetsDir, m_lastError, &schema);
             // OnStart の中で scene:remove(self) されると ls は無効（reg 側で引き直す）
-            if (reg.valid(e) && reg.all_of<LuaScript>(e)) StampOwnerEnv(e);
+            if (reg.valid(e) && reg.all_of<LuaScript>(e))
+            {
+                StampOwnerEnv(e);
+                NoteCallbackMask(reg.get<LuaScript>(e).cbMask);
+            }
             if (!initOk) continue;
             if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) continue;
         }
@@ -2711,6 +2801,25 @@ void ScriptEngine::UpdateAttachedScripts(f32 dt)
         if (auto* tf = reg.try_get<Transform>(e))
             (*self)["transform"] = tf;
         (*self)["enabled"] = ls.enabled;
+
+        // 最後に使ったデバイスが変わったフレームだけ、持っているスクリプトに OnInputDeviceChanged(self, dev) を呼ぶ
+        if (m_deviceChangedThisFrame && m_input)
+        {
+            sol::object dObj = env->raw_get<sol::object>("OnInputDeviceChanged");
+            if (dObj.get_type() == sol::type::function)
+            {
+                sol::protected_function dfn = dObj;
+                scriptbudget::Guard dbudget(m_lua->lua_state(), &ls.scriptPath, "OnInputDeviceChanged");
+                auto dr = dfn(*self, std::string(inputbind::DeviceName(m_input->LastDevice())));
+                if (!dr.valid())
+                {
+                    sol::error err = dr;
+                    Logger::Error("Luaエラー（OnInputDeviceChanged, entity={}）: {}",
+                                  static_cast<u32>(e), luasandbox::DescribeError(err.what()));
+                }
+                if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) continue;
+            }
+        }
 
         // raw_get = フォールバック無し。globals の game.lua 製 OnUpdate を誤って拾わない
         sol::object fnObj = env->raw_get<sol::object>("OnUpdate");
@@ -2949,6 +3058,12 @@ void ScriptEngine::UpdateTriggers(f32 dt)
 
 void ScriptEngine::Shutdown()
 {
+    // シーン切替で Lua の state を作り直す前に、game.state を JSON で控える（次の Initialize が戻す）。入れられない値があれば名指しで報告
+    if (m_lua)
+    {
+        std::string gsErr;
+        if (!CaptureGameState(gsErr)) Logger::Error("{}（前に控えた game.state を残します）", gsErr);
+    }
     // registry へ繋いだ on_destroy を外す。lua_State を壊したあとに LuaScript が消えても、ここへは来ない
     //（OnDestroy は呼ばない: 終了処理では Lua を走らせない）。購読 id は EventBus::Clear で消える。
     DisconnectRegistrySignals();

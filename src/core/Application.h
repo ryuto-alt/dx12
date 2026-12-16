@@ -789,6 +789,10 @@ private:
     std::string ActionBindingsPath() const;
     void SaveActionBindings();
     void LoadActionBindings();
+    // ユーザーの上書き（%APPDATA%\UnoEngine\UserInput\<プロジェクト名>\user_bindings.json）。Lua の actions.saveUserBindings() が呼ぶ。
+    std::string UserBindingsPath() const;
+    void SaveUserActionBindings();
+    void ApplyUserActionBindings();   // LoadActionBindings の直後に呼ぶ
 
     // ── 物理ハードウェア（Arduino / ESP32。docs/HARDWARE.md。実装は mcp/ApplicationMcpHardware.cpp）──
     // assets/hardware.json を vfs 経由で読み（無ければ空設定）、HardwareSystem を Shutdown→Initialize する。

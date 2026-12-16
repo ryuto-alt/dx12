@@ -14,6 +14,7 @@
 #include "editor/panels/inspector/InspectorEditOps.h"
 #include "editor/WindowIdMigrate.h"
 #include "editor/panels/PhysicsLayersPanel.h"
+#include "editor/panels/InputActionsPanel.h"
 #include "core/PathResolver.h"
 
 namespace
@@ -1036,6 +1037,10 @@ void InspectorPanel::RenderEngineSettings(EditorContext& ctx,
     // --- 物理レイヤー（名前 32 個 + 衝突の表。assets/physics_layers.json）---
     if (IconHeader(nullptr, 0, "物理レイヤー"))
         editor::DrawPhysicsLayersEditor(PathResolver::AssetsDir());
+
+    // --- 入力アクション（アクションごとの割り当て。input_bindings.json）---
+    if (ctx.actionMap && IconHeader(nullptr, 0, "入力アクション"))
+        editor::DrawInputActionsEditor(*ctx.actionMap, ctx.saveActionBindings);
 
     // --- スクリプトエディタ（E-10 / D-9）---
     // コンソール・Inspector のエラーの file:line をクリックしたときに開く外部エディタ。

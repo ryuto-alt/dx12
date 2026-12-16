@@ -34,6 +34,7 @@ namespace dx12e
 {
 
 class Camera;
+class ActionMap;   // 入力アクション（engine/input/ActionMap.h）
 namespace ai { class AiSystem; }
 
 enum class GizmoMode { Translate, Rotate, Scale };
@@ -282,6 +283,9 @@ public:
     // 開いているシーン（メモリ上・未保存の分を含む）と、ディスク上の他ファイルの参照を新しいパスへ直す。
     // 戻り値は付け替えた参照の数（メモリ + ファイル）。未設定なら何もしない。
     std::function<int(const std::string& oldRel, const std::string& newRel)> rewriteAssetRefs;
+    // 入力アクション（Application が持つ ActionMap の借り物）と、変更したときの保存（input_bindings.json）。エンジン設定窓の「入力アクション」が使う
+    ActionMap* actionMap = nullptr;
+    std::function<void()> saveActionBindings;
 
     // ---- Application から借りている読み取り専用データ（Application::Initialize が設定）----
     // 今フレームの描画リスト。精密ピッキングのブロードフェーズ候補に使う（null なら

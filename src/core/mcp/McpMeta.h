@@ -76,7 +76,8 @@ inline bool McpParamTypeValid(const std::string& t)
 inline bool McpModeValid(const std::string& m) { return m == "any" || m == "editor" || m == "playing"; }
 // dryRun: "none"=非対応 / "native"=method 自身が dryRun 引数を持つ(TS 合成ツールなど) /
 //         "preview"=エンジンのディスパッチャが dryRun:true を受けて「何が起こるか」を実行せず返す(M5。McpSafety.h のプレビュー表)。
-inline bool McpDryRunValid(const std::string& d) { return d == "none" || d == "native" || d == "preview"; }
+//         "rollback"=エンジンのディスパッチャが dryRun:true を「トランザクションを開く→実行→前後の差分→ロールバック」で返す(V2。McpSceneDiff.h)。
+inline bool McpDryRunValid(const std::string& d) { return d == "none" || d == "native" || d == "preview" || d == "rollback"; }
 // expose: MCP サーバ(TS)が tools/list に直接載せるか。"" = 載せない(dx12_tool_search / dx12_call で使う)、"core" = Core に昇格
 // (TS 側は manifestHash の変化を検知して notifications/tools/list_changed を送り、再起動なしで tools/list に出す)。
 inline bool McpExposeValid(const std::string& e) { return e.empty() || e == "core"; }
@@ -451,6 +452,17 @@ inline const std::vector<std::string>& McpPreviewMethods()
         "move_asset", "delete_asset", "import_asset", "journal_restore"};
     return k;
 }
+// V2: ロールバック方式の dryRun に対応する method。Undo の値スナップショット（McpUndoTrack）で同期に戻せるものだけ
+//   （生成・削除・ファイル書き込み・遅延応答は戻せないので入れない。それらは preview 表か、非対応＝構造化エラー）。
+inline const std::vector<std::string>& McpRollbackMethods()
+{
+    static const std::vector<std::string> k = {
+        "set_transform", "set_component", "remove_component", "set_parent", "rename_entity",
+        "set_color", "set_pbr", "set_mesh_shader", "set_mesh_shader_params", "set_sprite_shader",
+        "set_lua_property", "attach_lua_component", "set_sun", "apply_lighting_preset",
+        "add_particle_layer", "remove_particle_layer"};
+    return k;
+}
 inline const std::vector<std::string>& McpJournalMethods()
 {
     static const std::vector<std::string> k = {
@@ -466,6 +478,7 @@ inline bool McpNameIn(const std::vector<std::string>& v, const std::string& n)
 inline void McpApplySafetyFlags(const std::string& name, McpMeta& m)
 {
     if (McpNameIn(McpPreviewMethods(), name) && m.effect != McpEffect::Read) m.dryRun = "preview";
+    else if (McpNameIn(McpRollbackMethods(), name) && m.effect != McpEffect::Read) m.dryRun = "rollback";
     if (McpNameIn(McpJournalMethods(), name)) m.journal = true;
 }
 

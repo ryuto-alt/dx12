@@ -14,6 +14,7 @@
 #include "core/sub/McpJobState.h"
 #include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
+#include "engine/input/ActionBindingsIO.h"   // input_bindings.json の読み書き（純関数）
 #include "ecs/components/AudioReverbZone.h"
 #include "ecs/components/AudioSource.h"
 #include "ecs/components/Brain.h"
@@ -197,6 +198,11 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
             auto* app = static_cast<Application*>(ctx);
             if (app->m_editorCtx) app->m_editorCtx->Notify(ui::ToastKind::Info, msg, 10.0f);
         }, this);
+    if (!gameMode)
+    {
+        m_editorCtx->actionMap = &Sub<PlayState>().actionMap;
+        m_editorCtx->saveActionBindings = [this]() { SaveActionBindings(); };
+    }
     // アセット改名・移動時の参照追従（アセットブラウザ。MCP の move_asset と同じ書き換え）
     if (!gameMode)
         m_editorCtx->rewriteAssetRefs = [this](const std::string& from, const std::string& to) -> int {
@@ -1464,6 +1470,7 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
         //   一度も通らない。結果「ゲーム内のオプションでキーを変えて保存はされるのに、
         //   次の起動で必ず既定へ戻る」状態だった。BaseDir はここで確定しているので読む。
         LoadActionBindings();
+        ApplyUserActionBindings();   // ゲームモードでは何もしない（input.bin が上書き）
         // 物理ハードウェア（assets/hardware.json は pak の中でも vfs で読める。無ければ空設定で起動）。
         // LoadActionBindings の後（actions の擬似キーを付け直すため）。
         InitHardware();
@@ -3088,6 +3095,7 @@ void Application::Update()
         m_debugDraw.Tick(dt);   // D5: debug.* の寿命（シミュレーション時間で減る。一時停止中は呼ばれない＝消えない）
         { DX12_PROFILE_ZONE_N("Lua/OnUpdate");   m_scriptEngine->CallOnUpdate(dt); }
         { DX12_PROFILE_ZONE_N("Lua/Components"); m_scriptEngine->UpdateAttachedScripts(dt); }
+        { DX12_PROFILE_ZONE_N("Lua/LateUpdate"); m_scriptEngine->CallLateUpdate(dt); }   // OnLateUpdate: 全 OnUpdate の後
         { DX12_PROFILE_ZONE_N("Lua/Triggers");   m_scriptEngine->UpdateTriggers(dt); }   // Trigger（イベント）評価
         // ゲーム AI（知覚 → 行動の選択 → Lua の行動 → 群衆の移動）。Lua の OnUpdate の後に回すので、
         // スクリプトがこのフレームに書いた黒板の値を同じフレームの判断で使える。
@@ -3379,21 +3387,9 @@ std::string Application::ActionBindingsPath() const
 
 void Application::SaveActionBindings()
 {
-    nlohmann::json root = nlohmann::json::object();
-    for (const auto& [action, list] : Sub<PlayState>().actionMap.Bindings())
-    {
-        nlohmann::json arr = nlohmann::json::array();
-        for (const auto& b : list)
-        {
-            // ★ハードウェアの擬似キー（kHwKeyBase 以上）は hardware.json の actions が正。ここへ書くと
-            //   次回の読み込みで「範囲外のキー」警告になり、そもそも割当番号が変わると別のチャンネルを指す。
-            if (b.key >= kHwKeyBase) continue;
-            arr.push_back({{"key", b.key},
-                           {"c", nlohmann::json::array({b.c.x, b.c.y, b.c.z})}});
-        }
-        if (arr.empty() && !list.empty()) continue;   // ハードウェアの割当しか無いアクションは書かない
-        root[action] = std::move(arr);
-    }
+    // ★ハードウェアの擬似キー（kHwKeyBase 以上）は hardware.json の actions が正なので書かない（ToJson が除く）。
+    //   軸アクション（"$axes"）は input_bindings.json にだけ入る（input.bin は軸としきい値を持たない）。
+    nlohmann::json root = actionio::ToJson(Sub<PlayState>().actionMap);
     if (m_isGameMode)
     {
         // 配布ゲーム: %LOCALAPPDATA%/<ゲーム名>/input.bin（バイナリ・原子的に書く。exe の隣へは書かない）
@@ -3465,30 +3461,62 @@ void Application::LoadActionBindings()
     }
     if (!root.is_object()) return;
 
-    for (auto it = root.begin(); it != root.end(); ++it)
-    {
-        if (!it.value().is_array()) continue;
-        for (const auto& bj : it.value())
-        {
-            if (!bj.is_object()) continue;
-            const int key = bj.value("key", -1);
-            if (key < 0 || key > 255)
-            {
-                // ★黙って捨てない。PAD_A(4096) 等を bind して save すると、書き出しは
-                //   成功するのに読み戻しでここに落ちて割り当てが消える＝「再起動したら
-                //   キー設定が戻った」になる。原因が分かる 1 行を残す。
-                Logger::Warn("キー割り当てを 1 件捨てました（VK の範囲外 key={}, action={}）。"
-                             "actions.bind に渡せるのは KEY_* だけです（PAD_* はゲームパッド用で "
-                             "actions では扱えません）", key, it.key());
-                continue;
-            }
-            DirectX::XMFLOAT3 c{1.0f, 0.0f, 0.0f};
-            if (bj.contains("c") && bj["c"].is_array() && bj["c"].size() == 3)
-                c = { bj["c"][0].get<f32>(), bj["c"][1].get<f32>(), bj["c"][2].get<f32>() };
-            Sub<PlayState>().actionMap.Bind(it.key(), key, c);
-        }
-    }
+    // ★黙って捨てない。読めなかった割り当ては理由つきで 1 行ずつ残す。
+    std::vector<std::string> warnings;
+    actionio::FromJson(Sub<PlayState>().actionMap, root, &warnings);
+    for (const std::string& w : warnings) Logger::Warn("キー割り当てを 1 件捨てました（{}）", w);
     Logger::Info("キー割り当てを読み込みました: {}", path);
+}
+
+// ユーザーの上書き（actions.saveUserBindings）の置き場: %APPDATA%\UnoEngine\UserInput\<プロジェクトのフォルダ名>\user_bindings.json
+std::string Application::UserBindingsPath() const
+{
+    char* appdata = nullptr; size_t len = 0;
+    if (_dupenv_s(&appdata, &len, "APPDATA") != 0 || !appdata) return {};
+    std::string base = appdata;
+    free(appdata);
+    std::filesystem::path proj = std::filesystem::path(PathResolver::Utf8ToWide(PathResolver::BaseDir())).lexically_normal();
+    std::filesystem::path leaf = proj.has_filename() ? proj.filename() : proj.parent_path().filename();
+    if (leaf.empty()) leaf = "project";
+    std::filesystem::path p = std::filesystem::path(PathResolver::Utf8ToWide(base)) / "UnoEngine" / "UserInput" / leaf / "user_bindings.json";
+    return save::PathToUtf8(p);
+}
+
+void Application::SaveUserActionBindings()
+{
+    if (m_isGameMode) { SaveActionBindings(); return; }   // 配布ゲームの input.bin が、もうユーザー側の保存
+    const std::string path = UserBindingsPath();
+    if (path.empty()) { Logger::Warn("ユーザーのキー割り当てを保存できませんでした（APPDATA が不明）"); return; }
+    std::error_code ec;
+    std::filesystem::create_directories(atomicfile::PathFromUtf8(path).parent_path(), ec);
+    const nlohmann::json root = actionio::ToJson(Sub<PlayState>().actionMap, /*includeAxes*/ false);
+    const atomicfile::Result wr = atomicfile::WriteJson(atomicfile::PathFromUtf8(path), root, 2);
+    if (!wr.ok) { Logger::Warn("ユーザーのキー割り当てを保存できませんでした: {} ({})", path, wr.error); return; }
+    Logger::Info("ユーザーのキー割り当てを保存しました: {}", path);
+}
+
+// プロジェクトの定義の上に、ユーザーの上書きを重ねる（上書きに含まれるアクションは丸ごと置き換える）。
+void Application::ApplyUserActionBindings()
+{
+    if (m_isGameMode) return;
+    const std::string path = UserBindingsPath();
+    std::error_code ec;
+    if (path.empty() || !std::filesystem::exists(atomicfile::PathFromUtf8(path), ec)) return;
+    nlohmann::json root;
+    try { std::ifstream ifs(atomicfile::PathFromUtf8(path), std::ios::binary); ifs >> root; }
+    catch (const std::exception& e) { Logger::Warn("ユーザーのキー割り当てを読めません（無視します）: {}", e.what()); return; }
+    if (!root.is_object()) return;
+    ActionMap tmp;
+    std::vector<std::string> warnings;
+    actionio::FromJson(tmp, root, &warnings);
+    for (const std::string& w : warnings) Logger::Warn("ユーザーのキー割り当てを 1 件捨てました（{}）", w);
+    auto& map = Sub<PlayState>().actionMap;
+    for (const auto& [action, list] : tmp.Bindings())
+    {
+        map.ClearBindings(action);
+        for (const auto& b : list) map.Bind(action, b.key, b.c, b.thr);
+    }
+    Logger::Info("ユーザーのキー割り当てを重ねました: {}", path);
 }
 
 std::string Application::AutosaveDir()

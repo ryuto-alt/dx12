@@ -46,6 +46,7 @@ static_assert(SOL_IS_ON(SOL_SAFE_FUNCTION_CALLS), "sol2 の安全チェックが
 #include "scripting/ScriptAudioBindings.h"
 #include "scripting/ScriptSaveBindings.h"
 #include "scripting/ScriptBudget.h"    // Lua の実行時間の上限
+#include "scripting/ScriptCallbacks.h" // OnFixedUpdate / OnLateUpdate / OnContact* を持つかのマスク
 #include "scripting/ScriptProfile.h"   // スクリプト別の処理時間（E-08）
 #include "scripting/ScriptErrorInfo.h" // エラー文から file / line / stack（E-10）
 #include "scripting/ScriptSandbox.h"   // io 等を使えなくする + 代わりの fs.*

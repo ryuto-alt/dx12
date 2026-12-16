@@ -457,6 +457,47 @@ void TestContactEvents()
     CHECK(w.enters >= 2);          // 降りてきて再接触
 }
 
+// ---- G: スクリプト用の接触（OnContactEnter / Stay / Exit）と OnFixedUpdate のフック ----
+void TestScriptContacts()
+{
+    Env w;
+    int fixedCalls = 0;
+    w.ps.SetFixedUpdateCallback([&](float) { ++fixedCalls; });
+    CHECK(w.ps.DrainScriptContacts().empty());
+    w.Floor();
+    w.ps.SetScriptContactsEnabled(true, /*stay=*/true);
+    const auto e = w.MakeBox({0, 1.0f, 0}, MotionType::Dynamic);
+
+    int enters = 0, stays = 0, exits = 0;
+    float impulse = 0.0f, ny = 0.0f;
+    const auto drain = [&] {
+        for (const auto& c : w.ps.DrainScriptContacts())
+        {
+            if (c.kind == PhysicsSystem::ScriptContact::Kind::Enter) { ++enters; impulse = c.impulse; ny = c.normal.y; }
+            else if (c.kind == PhysicsSystem::ScriptContact::Kind::Stay) ++stays;
+            else ++exits;
+        }
+    };
+    for (int i = 0; i < 300; ++i) { w.Run(1); drain(); }
+    CHECK(enters == 1);              // 着地で 1 回だけ
+    CHECK(stays > 100);              // 触れている間は毎フレーム（寝たあとも触れている）
+    CHECK(exits == 0);               // 寝ただけでは出ない
+    CHECK(impulse > 0.5f);           // 落下の勢いが入る
+    CHECK(std::fabs(ny) > 0.9f);     // 床と箱の接触の法線は縦
+    CHECK(fixedCalls >= 290 && fixedCalls <= 310);   // 固定ステップごとに 1 回（300 フレーム = 約 300 ステップ）
+
+    const int staysBefore = stays;
+    w.ps.ApplyImpulse(w.R(e).bodyId, {0, 20.0f, 0});   // 本当に離れる
+    for (int i = 0; i < 300; ++i) { w.Run(1); drain(); }
+    CHECK(exits == 1);               // 離れたら exit が 1 回
+    CHECK(enters == 2);              // 降りてきて再接触が 1 回
+    CHECK(stays > staysBefore);
+
+    w.ps.SetScriptContactsEnabled(false, false);
+    w.Run(10);
+    CHECK(w.ps.DrainScriptContacts().empty());
+}
+
 // ---- #15 / 時間の扱い ----
 void TestFrameTime()
 {
@@ -673,6 +714,7 @@ int main()
     TestCharacters();
     TestCoplanarKinematicFloor();
     TestContactEvents();
+    TestScriptContacts();
     TestFrameTime();
     TestEulerAndManualStep();
     TestTowerSettles();

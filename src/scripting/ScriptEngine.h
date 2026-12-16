@@ -144,6 +144,29 @@ public:
     void CallOnStart();
     void CallOnUpdate(f32 dt);
 
+    // ── ゲーム状態の永続化とライフサイクル（ScriptGameState.cpp。docs/SCRIPTING.md「game.state」）──
+    // OnFixedUpdate(dt): 物理の固定ステップごと・Jolt を進める直前（PhysicsSystem のコールバックから）。
+    // game.lua は OnFixedUpdate(dt)、コンポーネントは OnFixedUpdate(self, dt)。持っているスクリプトだけ呼ぶ。
+    void CallFixedUpdate(f32 dt);
+    // OnLateUpdate(dt): 全エンティティの OnUpdate（と Trigger の前）の後。形は OnUpdate と同じ。
+    void CallLateUpdate(f32 dt);
+    // 物理が溜めた接触（非トリガー同士）を OnContactEnter / Stay / Exit(self, other, contact) へ配る。
+    // UpdateAttachedScripts の頭で自動に呼ぶ（キューにためてメインスレッドで配る）。
+    void DispatchContacts();
+    // 1 件の接触を self のコンポーネントへ配る（kind: 0=Enter 1=Stay 2=Exit。normal は other → self の向き）。テスト用に公開。
+    void DeliverContact(int kind, entt::entity self, entt::entity other,
+                        const DirectX::XMFLOAT3& point, const DirectX::XMFLOAT3& normal, f32 impulse);
+    // game.state（シーンを切り替えても残る Lua テーブル）。保存先のフォルダ（UTF-8）を返す関数を Application が渡す。
+    using GameStateDirCb = std::function<std::string()>;
+    void SetGameStateDir(GameStateDirCb cb) { m_gameStateDirCb = std::move(cb); }
+    // game.state を JSON（luajson 形式）で取り出す。入れられない値があれば false と名指しのエラー。
+    bool GameStateJsonText(std::string& out, std::string& err);
+    // game.state を丸ごと差し替える（MCP の game_state set）。object 以外・壊れた JSON は false。
+    bool SetGameStateJsonText(const std::string& text, std::string& err);
+    std::vector<std::string> ListGameStateSlots();
+    // game.state を空にする（Play の開始・Stop で呼ぶ）。
+    void ClearGameState();
+
     // エンティティアタッチ版 API
     void AttachScriptToEntity(entt::entity e, const std::string& scriptPath);
     void DetachScriptFromEntity(entt::entity e);
@@ -327,6 +350,8 @@ public:
     void SetActionMap(ActionMap* am) { m_actionMap = am; }
     // actions.save() から呼ばれる。バインドの永続化は Application 側の仕事。
     void SetActionSaveCallback(VoidCb cb) { m_actionSaveCb = std::move(cb); }
+    // actions.saveUserBindings() から呼ばれる（%APPDATA% 側のユーザー上書きの保存）。
+    void SetActionSaveUserCallback(VoidCb cb) { m_actionSaveUserCb = std::move(cb); }
 
     // ── 物理ハードウェア（Arduino / ESP32。docs/HARDWARE.md）──
     // Application が所有する。null 許容（未設定なら hw.device は「未接続のデバイス」を返す）。
@@ -365,6 +390,18 @@ public:
     { m_persistSaveCb = std::move(s); m_persistLoadCb = std::move(l); }
 
 private:
+    // ── game.state / ライフサイクル（ScriptGameState.cpp）──
+    void RegisterGameStateBindings();   // Lua の game テーブル（state / saveState / loadState / hasState / deleteState）
+    bool CaptureGameState(std::string& err);   // Lua の game.state → m_gameStateText（入れられない値は名指しで失敗）
+    std::string GameStateDirPath() const;
+    void NoteCallbackMask(std::uint8_t mask);   // 任意コールバックを持つスクリプトが出たことを覚える（物理の接触キューを開ける）
+    void CallComponentCallback(std::uint8_t bit, const char* fname, f32 dt);
+    std::string  m_gameStateText;   // game.state の JSON。Lua の state を作り直しても（シーン切替）ここから戻す
+    GameStateDirCb m_gameStateDirCb;
+    bool m_cbAnyFixed = false;      // OnFixedUpdate / OnLateUpdate を持つコンポーネントが 1 つでもある（無ければ巡回しない）
+    bool m_cbAnyLate  = false;
+    bool m_cbAnyStay  = false;
+
     void RegisterBindings();
     // RegisterBindings の本体(並列コンパイルのため ScriptEngineBind*.cpp へ分けた。呼ぶ順序は元のまま)
     void RegisterBindingsCore();    // Vec3 / Transform / Light / Entity
@@ -387,6 +424,13 @@ private:
     // actions の述語: 実キーは InputSystem、擬似キー（kHwKeyBase 以上）はハードウェアへ回す
     bool ActionKeyDown(int key) const;
     bool ActionKeyPressed(int key) const;
+    float ActionAxis(int axis) const;       // パッドの軸の現在値（inputbind::PadAxis）
+    float ActionAxisPrev(int axis) const;   // 1 フレーム前
+    // 毎フレーム（CallOnUpdate の頭）: マウスボタンの前フレーム値を更新し、最後に使ったデバイスが変わっていれば通知する
+    void PollActionInput();
+    bool m_deviceChangedThisFrame = false;
+    bool m_mouseDownNow[3]  = {};   // 左 / 右 / 中
+    bool m_mouseDownPrev[3] = {};
     // 高レベルヘルパー(actor/keyDown/cameraFollow 等)をグローバルへ定義する
     // Lua prelude を実行する。全アタッチスクリプトから参照可能になる。
     void LoadPrelude();
@@ -535,6 +579,7 @@ private:
     VoidCb       m_nextSceneCb;
     VoidCb       m_quitCb;
     VoidCb       m_actionSaveCb;
+    VoidCb       m_actionSaveUserCb;
     TransitionCb m_transitionCb;
     LoadOptionsCb m_loadOptionsCb;
     UiTextCb    m_uiTextCb;

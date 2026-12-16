@@ -681,6 +681,7 @@ void Application::WireScriptCallbacks()
     m_scriptEngine->SetActionMap(&Sub<PlayState>().actionMap);
     m_scriptEngine->SetHardware(m_hardware.get());   // Lua の hw.* と actions の擬似キー表（Play のたびに ScriptEngine は作り直される）
     m_scriptEngine->SetActionSaveCallback([this]() { SaveActionBindings(); });
+    m_scriptEngine->SetActionSaveUserCallback([this]() { SaveUserActionBindings(); });
     // 画面分割（scene:setSplitScreen 等）。要求は m_split->req を共有し、矩形はゲーム矩形（GetDisplayViewport）。
     if (m_split)
         m_scriptEngine->SetSplitScreen(&m_split->req,
@@ -845,6 +846,17 @@ void Application::WireScriptCallbacks()
         m_scriptEngine->SetPersistCallbacks(
             [this](const std::string& key, double v) { PersistSet(key, v); },
             [this](const std::string& key, double def) { return PersistGet(key, def); });
+        // game.saveState のスロット置き場（savePersist の settings.json と同じ流儀: エディタは <プロジェクト>/、ゲームは exe の隣。gamestate/<スロット>.json）
+        m_scriptEngine->SetGameStateDir([this]() {
+            const auto dir = PersistPath().parent_path() / L"gamestate";
+            const auto u8  = dir.u8string();
+            return std::string(u8.begin(), u8.end());
+        });
+        // OnFixedUpdate: 物理の固定ステップごと・Jolt を進める直前
+        if (m_physicsSystem)
+            m_physicsSystem->SetFixedUpdateCallback([this](f32 fixedDt) {
+                if (m_scriptEngine && m_engineMode == EngineMode::Playing) m_scriptEngine->CallFixedUpdate(fixedDt);
+            });
     }
 
     // セーブの本体に「どのシーンで保存したか」を書くための問い合わせ口（save.write / save.list の scene）。

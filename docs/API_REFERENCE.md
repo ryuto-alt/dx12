@@ -46,13 +46,27 @@ end
 
 function OnUpdate(self, dt)       -- 毎フレーム（dt=秒）
 end
+
+-- 以下は任意。定義したスクリプトにだけコストがかかる（読み込み時に持っているかを 1 回調べる）
+function OnFixedUpdate(self, dt) end   -- 物理の固定ステップごと（Jolt を進める直前。1 フレームに 0〜8 回）。dt は固定
+function OnLateUpdate(self, dt) end    -- 全エンティティの OnUpdate の後（カメラ追従など）
+function OnContactEnter(self, other, contact) end  -- 物理の非トリガー同士の接触の開始
+function OnContactStay(self, other, contact) end   -- 触れている間、毎フレーム
+function OnContactExit(self, other, contact) end   -- 離れたとき
 ```
+
+接触コールバックの `other` は相手の `Entity`、`contact` は `{point=Vec3, normal=Vec3, impulse=number}`。
+`normal` は**相手から自分へ向く**（床に着地した箱の `normal` は上向き）。`impulse` は Enter だけで、接触時の相対速度の法線成分 × 換算質量の概算（ソルバー後の実インパルスではない。着地の強さの目安に使う）。
+Trigger（センサー）は対象外（従来どおり `events:on("engine.contact.enter", fn)`。このイベントにも `nx/ny/nz/impulse` が付く）。
+Jolt のスレッドで積んだ接触をキューにため、次フレームの `UpdateAttachedScripts` の頭（各 `OnUpdate` の前）でまとめて配る。
 
 `self` に常に入るキー: `entity` / `name` / `transform` / `enabled` ＋ `properties` 宣言値。
 スクリプト本体は `lua.globals()` をフォールバック環境とするため、**全グローバル（`scene` / `camera` / `input` / `audio` / `physics` / `events` / `ui` / `fx` / 各ヘルパー）にアクセスできる**。
 
 ### グローバルスクリプト（`game.lua`）
 プロジェクト全体の `game.lua` はトップレベルの `OnStart()` / `OnUpdate(dt)`（`self` 無し）を使う。コンポーネント方式では任意。
+
+`game.lua` でも `OnFixedUpdate(dt)` / `OnLateUpdate(dt)` が使える（`self` 無し）。`OnContact*` はコンポーネント専用。
 
 > `OnStart()` が呼ばれるのは**ゲームプレイが始まる瞬間**だけ:
 > Play 開始 / ランタイムのシーン切替（`loadScene`）/ 配布ゲームの起動。
@@ -941,6 +955,17 @@ Lighting.pulse(alarm, 0.8, 0.5, 4.0)
 | `saveNum(key, v)` | シーンをまたいで残る数値ストア（スコア受け渡し等） |
 | `loadNum(key, def?)` | 値を取得（無ければ def or 0） |
 
+### game — シーンをまたぐ状態とセーブスロット（`.` で呼ぶ）
+| API | 説明 |
+|---|---|
+| `game.state` | シーンを切り替えても残る Lua テーブル。Play 開始で空、Stop で捨てる。数値・文字列・真偽・入れ子のテーブルだけ入れられる（`Vec3` も可）。関数・Entity・循環参照は保存・シーン切替の時点で名指しのエラー（`game.state.a.b: function`） |
+| `game.saveState(slot)` → `ok, err` | `game.state` を `gamestate/<slot>.json` へ保存。JSON（`version` 付き）で、一時ファイルへ書いてから置き換えるので途中で落ちても壊れない |
+| `game.loadState(slot)` → `ok, err` | 読んで `game.state` を差し替える。壊れたファイル・知らない版・無いスロットは `false` と理由 |
+| `game.hasState(slot)` / `game.deleteState(slot)` | 有無 / 削除（→ bool） |
+
+スロット名は英数字と `_` `-` の 1〜64 文字。保存先は `settings.json` と同じ場所の `gamestate/`（エディタ: プロジェクト直下、配布ゲーム: exe の隣）。`savePersist`（数値 1 個）はそのまま残る。
+`loadState` は `game.state` を別のテーブルに差し替えるので、`local s = game.state` を長く持たず、使うたびに `game.state` を引く。MCP は `game_state`（get / set / list_slots）。
+
 > `log`/`logWarn`/`logError`/`print` の出力、および Lua の実行時エラー（load/OnStart/OnUpdate）は全てエディタの **コンソールパネル**（アセットブラウザ隣タブ）に集約される。重大度フィルタ（情報/警告/エラー、既定は警告+エラーのみ）・テキスト検索・同一メッセージ折りたたみ・自動スクロール・Play時クリア・新着エラーで自動前面化・行クリックで詳細ペインを備え、下部の入力欄から Lua を1行その場で実行できる（`scene`/`fx`/`camera` 等そのままアクセス可）。
 
 ### シーン遷移
@@ -1096,12 +1121,23 @@ transitionToScene("scenes/boss.json", "iris", 1.5)  -- 秒も指定する
 
 | 関数 | 説明 |
 |---|---|
-| `actions.bind(name, key [, x, y, z])` | `name` に `key`（`KEY_*`）を割り当てる。x/y/z は寄与ベクトル（移動なら方向、省略時 `(1,0,0)`） |
-| `actions.get(name)` | 押されているキーの寄与を合算して `x, y, z` を返す（移動ベクトル） |
-| `actions.down(name)` / `actions.pressed(name)` | いずれかのキーが押されているか / この フレームで押されたか |
-| `actions.clear(name)` / `actions.clearAll()` | 割り当てを消す |
-| `actions.count(name)` | その名前に割り当たっているキー数 |
-| `actions.save()` | 現在の割り当てを `input_bindings.json` へ保存（プレイヤーのリマップ結果を残す） |
+| `actions.bind(name, binding [, x, y, z])` | `name` に割り当てを足す。`binding` はキー（`KEY_*`）・マウス（`MOUSE_LEFT/RIGHT/MIDDLE`）・パッドのボタン（`PAD_A` など）・パッドの軸の方向（`PAD_LX_POS` / `"PAD_LX+"`）。数値でも文字列（`"KEY_SPACE"` `"PAD_DPAD_UP"` `"PAD_RT"`）でもよい。複数はリストで渡す: `actions.bind("jump", {KEY_SPACE, PAD_A})`。軸の方向のしきい値は `{"PAD_LX+", threshold=0.3}`（既定 0.5）。x/y/z は寄与ベクトル（移動なら方向、省略時 `(1,0,0)`。末尾の数値として渡す） |
+| `actions.bindAxis(name, {neg=, pos=, axis=, deadzone=})` | 軸アクション。`neg` / `pos` は押している間 -1 / +1 になる割り当て（1 つかリスト）、`axis` は `PAD_LX` `PAD_LY` `PAD_RX` `PAD_RY` `PAD_LT` `PAD_RT`、`deadzone` の既定は 0.2 |
+| `actions.axis(name)` | 軸アクションの値（-1..1）。キーとスティックのうち絶対値が大きい方 |
+| `actions.vector(name)` | `x, y`（長さは最大 1）。`bind` の寄与 `(x, y)` に、軸アクション `"<name>.x"` / `"<name>.y"` を足して合成する。斜めは長さ 1 に丸める |
+| `actions.get(name)` | 押されている割り当ての寄与を合算して `x, y, z` を返す（移動ベクトル） |
+| `actions.down(name)` / `actions.pressed(name)` | いずれかの割り当てが押されているか / このフレームで押されたか（軸の方向は、しきい値を越えた瞬間） |
+| `actions.glyph(name)` | 今のデバイスに合ったボタンの名前（`"Space"` / `"A"` / `"LS Right"` / `"Left Click"`）。画像ではなく名前だけ。なければ空文字 |
+| `actions.bindings(name)` | 割り当ての名前のリスト（`{"KEY_SPACE", "PAD_A"}`。順番は `rebind` の番号） |
+| `actions.rebind(name, index, binding)` | `index`（1 始まり）番目の割り当てを差し替える。成功で `true` |
+| `actions.clear(name)` / `actions.clearAll()` | 割り当てを消す（軸アクションも） |
+| `actions.count(name)` | その名前に割り当たっている数 |
+| `actions.save()` | 現在の割り当てを `input_bindings.json`（プロジェクト）へ保存 |
+| `actions.saveUserBindings()` | 現在の割り当てを `%APPDATA%\UnoEngine\UserInput\<プロジェクト名>\user_bindings.json`（ユーザーの上書き）へ保存。次回から、含まれるアクションだけプロジェクトの定義を置き換える。配布ゲームでは `actions.save()` と同じ（プレイヤーの `input.bin`） |
+| `input:lastDevice()` | 最後に操作したデバイス。`"keyboard"`（キーボード+マウス）か `"gamepad"` |
+
+デバイスが切り替わると `OnInputDeviceChanged(dev)` が呼ばれる（game.lua のグローバル関数 / 各スクリプトの `OnInputDeviceChanged(self, dev)` / イベント `events:on("OnInputDeviceChanged", ...)`。`dev` は上と同じ文字列）。
+同じフレームにキーとパッドの両方が入ったときは今のデバイスのまま。持っていないスクリプトには何も呼ばない。
 
 ```lua
 function OnStart()
@@ -1115,8 +1151,13 @@ function OnUpdate(dt)
 end
 ```
 
-> - **`actions.bind` に渡せるのは `KEY_*` だけ**。`PAD_*` はゲームパッド用の別系統で、渡すと
->   読み込み時に捨てられる（警告がログに出る）。パッドは `padDown("A")` 等を使う。
+> - `actions.bind` の割り当ては、キー / マウス / パッドのボタン / パッドの軸の方向を混ぜて渡せる。
+>   数値の `PAD_*`（`PAD_A` など）は「パッドのボタン」として読む。`PAD_DPAD_UP` `PAD_START` `PAD_BACK` `PAD_LSTICK` `PAD_RSTICK` `PAD_DPAD_DOWN/LEFT/RIGHT` は
+>   数値だとキーの番号と区別できないので、文字列（`"PAD_DPAD_UP"`）で渡す。読めない名前は Lua のエラーになる（名指しで出る）。
+> - 保存先の `input_bindings.json` は、従来の `key`（数値）に加えて `bind`（名前）としきい値、軸アクションの `"$axes"` を持つ。旧版は `"$axes"` を読み飛ばす。
+>   配布ゲームのプレイヤー保存（`input.bin`）は軸アクションとしきい値を持たない（軸は `bindAxis` でスクリプトが毎回定義する）。
+> - 複数の割り当てを 1 回で渡すときは、`{...}` のリストか文字列を並べる。`actions.bind("a", KEY_A, KEY_B)` のように数値を並べると、2 つ目以降は寄与ベクトルとして読まれる（従来どおり）。
+> - 実機のパッドが無い環境（サブPC など）では、パッドの値は常に 0。`lastDevice` も `"keyboard"` のまま。
 > - 同じ `(name, key)` を何度 bind しても**積み増さない**（寄与は上書き）。
 >   `bind` は Play / Stop / シーン切替のたびにスクリプトごと再実行されるので、
 >   積み増すと**2 回目の Play で移動速度が 2 倍**になってしまう。

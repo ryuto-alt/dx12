@@ -24,6 +24,32 @@
 // ==== lane-D end ====
 
 v.push_back(Release{
+    "3.7.0", "2026-12-16",
+    "入力の統一、ゲームの状態の保存、シーンの検査が加わりました（どれも使うと決めたときだけ効き、今のシーンの動きは変わりません）",
+    {
+        { "入力を 1 つの表でまとめて扱えます",
+          "キーボードとパッドを同じアクションに割り当て、軸の入力や、最後に使った機器の判定、画面に出すボタン表記まで 1 つの仕組みで扱えます。",
+          "actions.bind でキーとパッドを混ぜて割り当てられ、bindAxis / axis / vector で軸を扱えます。lastDevice と OnInputDeviceChanged で操作中の機器が分かり、glyph でボタンの表記を取れます。rebind と saveUserBindings で、利用者の割り当ての変更を保存できます。エンジン設定の「入力アクション」の表で確かめられ、MCP の input_actions にも対応しています。",
+          "editor" },
+        { "ゲームの状態を保存できます",
+          "game.state にセーブ用の値を置き、スロットに保存して読み込めます。",
+          "スクリプトに OnFixedUpdate・OnLateUpdate・OnContact が加わりました。ウォッチ窓の game.state タブで中身を見られ、MCP の game_state でも読み書きできます。",
+          "script" },
+        { "シーンの検査と、変更前の差分",
+          "シーンのおかしいところを、実行しなくても見つけられます。",
+          "MCP の verify_scene で、参照切れなどを静的に調べます。dryRun を rollback にすると、変えずにどこが変わるかの差分を確かめられます。",
+          "editor" },
+    },
+    {
+        { K::Feature, "入力の統一", "キーとパッドの混在割り当て、軸のアクション、最後に使った機器、ボタンの表記、割り当ての保存。入力アクションの表と MCP の input_actions" },
+        { K::Feature, "game.state とライフサイクル", "セーブスロット、OnFixedUpdate / OnLateUpdate / OnContact、ウォッチ窓の game.state タブ、MCP の game_state" },
+        { K::Feature, "verify_scene と dryRun の差分", "シーンの静的な検査と、dryRun の共通の差分表示" },
+        { K::Fix, "MetaFields の enum", "大きさが 1 バイトの enum を持つ部品で、項目の読み取りが落ちる不具合を直しました" },
+        { K::Improvement, "Uno Lab 用のトンネルを削除", "Uno Lab 用のリバース SSH トンネル（Start-UnoLabTunnel.ps1）を配布物から削除しました。インストール済みの PC からも、更新時に消えます" },
+    },
+});
+
+v.push_back(Release{
     "3.6.0", "2026-12-16",
     "物理のレイヤー、Play 中の変更を残す機能、参照元の表示が加わりました（どれも使うと決めたときだけ効き、今のシーンの動きは変わりません）",
     {

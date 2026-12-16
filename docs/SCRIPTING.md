@@ -140,6 +140,50 @@ padVibrate(0.6, 0.3, 0.2)                  -- 低周波0.6・高周波0.3の振�
 2台目以降は各関数の最後に `pad` 引数（0始まり）を渡す: `padDown("A", 1)`。`padConnected(pad?)` で接続確認。
 低レベルAPI（`input:isPadButtonDown` 等、`PAD_*` 定数）は下記§と API_REFERENCE.md の Gamepad セクション参照。
 
+### 入力アクション（キーボードとパッドを同じ名前で）
+`actions` にキー・マウス・パッドのボタン・スティックの方向を混ぜて割り当てると、ゲーム側は名前だけ見ればよい。
+プレイヤーの再割り当て（`actions.rebind` と `actions.saveUserBindings()`）もこの名前のまま効く。API の一覧は API_REFERENCE.md の「アクション」節。
+
+#### レシピ 1: キーボードとパッドの両対応の移動
+```lua
+function OnStart()
+  -- WASD と矢印キー（x が左右、y が前後）
+  actions.bind("move", KEY_D, 1, 0, 0)    actions.bind("move", KEY_A, -1, 0, 0)
+  actions.bind("move", KEY_W, 0, 1, 0)    actions.bind("move", KEY_S, 0, -1, 0)
+  -- 左スティック（斜めも自然に。デッドゾーンは 0.2）
+  actions.bindAxis("move.x", { axis = PAD_LX })
+  actions.bindAxis("move.y", { axis = PAD_LY })
+  -- ジャンプはスペース / A ボタン / 右クリック
+  actions.bind("jump", { KEY_SPACE, PAD_A, "MOUSE_RIGHT" })
+end
+
+function OnUpdate(dt)
+  local x, y = actions.vector("move")          -- 長さは最大 1（キーの斜めでも速くならない）
+  self.transform.position = self.transform.position + Vec3.new(x, 0, y) * 5.0 * dt
+  if actions.pressed("jump") then jump() end
+end
+```
+左右だけ欲しいなら `actions.bindAxis("steer", { neg = KEY_A, pos = KEY_D, axis = PAD_LX })` と書いて `actions.axis("steer")`（-1..1）で読む。
+
+#### レシピ 2: ボタン表示を切り替える
+```lua
+local prompt = ""
+
+local function refreshPrompt()
+  -- 今使っているデバイスの名前が返る（キーボードなら "Space"、パッドなら "A"）
+  prompt = "[" .. actions.glyph("jump") .. "] ジャンプ"
+end
+
+function OnStart() refreshPrompt() end
+-- 使うデバイスが変わった瞬間だけ呼ばれる（持っていなければコストはかからない）
+function OnInputDeviceChanged(dev) refreshPrompt() end
+
+function OnUpdate(dt)
+  ui:text(0.05, 0.9, prompt, 24, 1, 1, 1, 1)
+end
+```
+パッドを 1 度でも触れば `"gamepad"`、キーかマウスを動かせば `"keyboard"` に戻る。`input:lastDevice()` で今の値も読める。
+
 ### シーン遷移
 ```lua
 goToScene("scenes/clear.json", 0.7)  -- フェード付きで指定シーンへ（秒数省略可）
@@ -912,6 +956,60 @@ cam.transform.position = head + backDir * dist
 
 行列で外した組は物理でも素通りになる（例: 弾 `Projectile` と味方 `Player` を `layers` で外す）。
 静的同士は常に衝突しない。キャラ同士の押し合いは行列の対象外。`triggers` は予約で、いまは効果がない（Trigger 部品は物理体を持たない）。
+
+---
+
+## ゲームの状態と接触コールバック
+
+### レシピ 1: スコアとステージ進行をシーンをまたいで持つ
+`game.state` は `loadScene` で Lua が作り直されても残る（Play を始めると空、Stop で捨てる）。
+
+```lua
+-- game.lua
+function OnStart()
+  game.state.stage = game.state.stage or 1
+  game.state.score = game.state.score or 0
+end
+
+-- コンポーネント（コインなど）
+function OnContactEnter(self, other, contact)
+  if other.name == "Player" then
+    game.state.score = game.state.score + 10
+    scene:entityById(self.entity):destroy()
+  end
+end
+
+-- ゴールで次のステージへ。state はそのまま残る
+function OnStageClear()
+  game.state.stage = game.state.stage + 1
+  local ok, err = game.saveState("autosave")   -- ディスクへ。失敗は false, 理由
+  if not ok then logWarn("セーブに失敗: " .. err) end
+  loadScene("scenes/stage" .. game.state.stage .. ".json")
+end
+
+-- タイトルの「つづきから」
+if game.hasState("autosave") and game.loadState("autosave") then
+  loadScene("scenes/stage" .. game.state.stage .. ".json")
+end
+```
+
+入れられるのは数値・文字列・真偽・入れ子のテーブルだけ。関数や Entity を入れると、セーブとシーン切替の時点で `game.state.<場所>: function` のように場所つきのエラーになる（Entity は名前や GUID を文字列で持つ）。
+
+### レシピ 2: 着地の衝撃で音と粒を出す
+`OnContactEnter` の `contact.impulse` は接触の瞬間の強さの目安（箱の質量 × 近づく速さ。実際のインパルスではない）。`contact.normal` は相手から自分へ向くので、上向きなら床に着地している。
+
+```lua
+properties = { { name="hardLanding", type="float", default=20.0, min=0, max=500, label="音を出す衝撃" } }
+
+function OnContactEnter(self, other, contact)
+  if contact.normal.y < 0.7 then return end       -- 上から乗った接触だけ（壁は無視）
+  if contact.impulse < self.hardLanding then return end
+  audio:playSFX("sfx/land.wav", math.min(1.0, contact.impulse / 200))
+  fx:burst{ x=contact.point.x, y=contact.point.y, z=contact.point.z, count=12 }
+end
+```
+`OnContactStay` は触れている間は毎フレーム（使うスクリプトがあるときだけ物理側で積む）、`OnContactExit` は離れたときに 1 回。
+物理の更新を触るなら `OnFixedUpdate(self, dt)`（固定ステップごと。力を加えるのはここ）、カメラ追従は `OnLateUpdate(self, dt)`（全 `OnUpdate` の後）に書く。
 
 ---
 

@@ -517,6 +517,7 @@ MCP ツール名は `dx12_` 接頭辞付き。同期欄: **同期** = 即返り�
 | `dx12_overlap_sphere` | `{center:[x,y,z], radius:f, maxResults?:int}` | `{entities:[{entityId,name}], count}` ※Playing 中のみ。形状判定（上と同じ） |
 | `dx12_call {name:"physics_query"}`（エンジン method。専用ツールは無い） | `{op:"ray"\|"ray_all"\|"sphere"\|"capsule"\|"box"\|"overlap_box"\|"overlap_sphere", origin?, direction?, maxDistance?, radius?, p0?, p1?, center?, halfExtents?, rotation?(度), mask?(名前/番号の配列かビット列), ignore?(entity id か名前の配列), all?:bool, maxResults?:int}` | ray / キャスト: `{hit, entityId, name, point, normal, distance, fraction, layer, layerName}`、ray_all / `all:true`: `{hits:[…], count}`、overlap: `{entities:[…], count}` ※Playing 中のみ。mask 省略 = IgnoreRaycast 以外の全部。形状キャストは形状を direction へ動かして最初に当たる相手を返す |
 | `dx12_call {name:"physics_layers"}`（エンジン method） | `{op?:"get"\|"set"(既定 get), names?:{"<番号>":"名前"}, collide?:[[a,b,bool]], reset?:bool, dryRun?:bool}` | `{names[32], noCollide:[[a,b]], isDefault}`（set は + `{changed, dryRun}`）※`assets/physics_layers.json`。初期は Default / Player / Enemy / Projectile / Trigger / IgnoreRaycast・衝突は全部有効。set は保存まで行う（dryRun は保存しない） |
+| `dx12_call {name:"input_actions"}`（エンジン method） | `{op?:"list"\|"set"\|"remove"(既定 list), action?:string, bindings?:[名前\|{bind,threshold?,c?}], append?:bool, axis?:{neg,pos,axis,deadzone}, index?:int, dryRun?:bool}` | list: `{actions:{名前:[{index,bind,glyph,device,c,threshold?}]}, axes:{名前:{neg,pos,axis,deadzone}}}` / set・remove: `{action, changed, dryRun, before, after, file}`。割り当ての名前は `KEY_A` `KEY_SPACE` `MOUSE_LEFT` `PAD_A` `PAD_DPAD_UP` `PAD_LX+` `PAD_LX-` `PAD_RT` など。保存先は `input_bindings.json`（プロジェクト直下）。Undo は無い |
 | `dx12_call {name:"set_entity_layer"}`（エンジン method） | `{entity?, name?, layer:int\|string, dryRun?:bool}` | `{entityId, before, layer, layerName, changed}` ※RigidBody / CharacterController の layer。Undo 可。Play 中は登録済みの物理体へも反映 |
 | `dx12_get_physics_state` | `{entity?:int, name?:string}` | `{entityId, hasRigidBody, velocity:[x,y,z], hasCharacterController, isGrounded, world}` ※Playing 中のみ。entity / name を省くと物理世界の診断値 `{world:{bodies, activeBodies, maxBodies, maxBodyPairs, maxContactConstraints, updateErrorFlags, updateErrorSteps, failedBodies, droppedSteps, lastFrameSteps}}` だけを返す（`updateErrorFlags`: 1=接触キャッシュ 2=ボディ対 4=接触拘束の上限超過。超えた分の接触は無視される＝物が床を抜ける原因） |
 | `dx12_audio_state`（エンジン method `audio_state`） | `{}` | `{device{ready,status,channels,sampleRate}, listener{position}, limits{maxVoices,logicalCapacity,realVoices,virtualVoices,voiceChurnCount,voiceChurnMs}, buses:[{name,parent,volume,muted,lowpassHz,snapshotGain,snapshotLowpassHz,effectiveGain,chainGain,reverbSend,reverbReturn,voiceLimit,realVoices,virtualVoices,peakDb,rmsDb,peakNowDb,builtin}], voices:[{id,clip,bus,priority,volume,fade,pitch,audibility,gainDb,spatial,distance,distanceGain,occlusion,reverbSend,loop,virtual,virtualReason,bgm,paused,stream,positionSec,lengthSec,bufferedChunks?,underruns?,loopPointsSec?}], bgm{path,playing}, snapshot{current,target,progress,duration,defined}, reverb{available,defaultPreset,defaultWet,dominantZone,targetWet,currentWet,zones:[{name,preset,weight,wet,priority}],params{roomMb,roomHfMb,decayTime,decayHfRatio,reflectionsMb,reflectionsDelay,reverbMb,reverbDelay,diffusion,density}}, streams{count,memoryBytes,underruns,decodeMs,chunksDecoded,watchdogPumps,audioSecondsDecoded,decodeMsPerAudioSecond}}` ※**AI が音を観測する口**（即時・Editor/Play どちらでも）。数値だけを返す。dB は dBFS で **-120 = 無音**（-inf は JSON に載らないため）。メーターはバスの出力（フェーダー後）で、ピークは 0.5 秒保持→24dB/s 下降、RMS は 0.3 秒平滑（`peakNowDb` は直近 10ms）。`virtualReason`: `inaudible`（遠い / バスがミュートで -60dB 未満）/ `limit`（上限で待機）/ `stolen`（より大事な音に押し出された）/ `noDevice`（音声デバイス無し）。 |
@@ -1617,6 +1618,19 @@ TS サーバはこれを引いて、エンジンを再ビルドしても**再起
 | `move_asset` / `delete_asset` / `import_asset` | 件数・総バイト・移動先/取り込み先が既にあるか・(delete)まだ参照されているか・破壊性 |
 | `journal_restore` | 戻る / 消えるファイルの一覧・エントリが不完全か |
 
+#### 13-4b. dryRun の差分の形（V2。全 method 共通）
+`result` に `changes` / `created` / `deleted` が必ず付く（`preview` の有無にかかわらず同じ形）。
+```
+changes: [{entity, id, component, field, before, after}]   created: [{id?, name, type?}]   deleted: [{id, name}]
+```
+- **ロールバック方式**（マニフェストの `dryRun:"rollback"`。`McpRollbackMethods()`: `set_transform` / `set_component` / `remove_component` / `set_parent` / `rename_entity` / `set_color` / `set_pbr` / `set_mesh_shader(_params)` / `set_sprite_shader` / `set_lua_property` / `attach_lua_component` / `set_sun` / `apply_lighting_preset` / `add_particle_layer` / `remove_particle_layer`)。
+  Editor モードで、トランザクションが開いていないときは、ディスパッチャが共通の入口で「トランザクションを開く → 実際に実行 → 前後の部品の値を撮って差分 → ロールバック」を行う（個別実装なし）。
+  返り値 `{dryRun:true, executed:false, rolledBack:true, restored, method, effect, changes, created, deleted, wouldReturn}`。`restored:false` なら戻し切れていない項目がある（`warning`）。
+  差分は `metafield` で読める部品の項目（`Transform` の位置・回転・拡大、ライト、RigidBody など）と `Entity.name` / `Entity.parent`。トランザクション中は `E_MODE_CONFLICT`、Play 中は preview 表にあればそちら。
+- **preview 方式**（マニフェストの `dryRun:"preview"`）: 従来どおり `preview` を返し、`targets` から同じ形の `changes` / `created` / `deleted` を組み立てて添える（生成・削除・ファイル書き込みなどロールバックできないもの）。
+- **非対応**: `dryRun:"none"` の method に `dryRun:true` を送ると `E_UNSUPPORTED`（`details.dryRunSupported:false`）。対応表は `describe_mcp_manifest` の `dryRunSupported`。
+- `verify_scene`（read）: 作ったシーンの静的な検査。TS の `dx12_verify_scene` が数フレームの Lua エラー・到達性・見た目を足す（§0 参照）。
+
 ### 13-5. ファイル書き込みジャーナル(`<project>/.dx12/journal/`)
 - **何のため**: ファイルを書く操作は Undo の対象外で、トランザクションを rollback してもファイルは戻らなかった。書く直前に「上書き・削除・移動される(または新規作成される)ファイル」の元の内容を退避し、rollback / `journal_restore` で書き戻す。
 - **対象**(`meta.journal:true`): `save_scene` `create_lua_component` `create_shader` `move_asset` `delete_asset`(フォルダは配下を 1 ファイルずつ) `import_asset` `create_prefab` `journal_restore`。TS の `dx12_scene_write` は Node が書くので TS 側が同じ形式のエントリを書く。
@@ -1704,6 +1718,13 @@ Play 中に**人が** Inspector・ギズモなどで変えた値は、Stop で�
 MCP の Stop（`stop`）はモーダルを出さず、返り値の `playChanges: {changes, pending, kept}` に件数を入れて候補を残す。`play_changes {action:"list"|"apply"|"discard", indices?:[int], dryRun?:bool}` で見る・残す・捨てる（編集モード中のみ。次の Play で破棄）。
 対象は人の編集と、Inspector の右クリック「Stop 後も残す」「この部品の値を残す」で指定した値だけ（Lua や物理が動かした値は含まない）。Play 中に消えた / 作られたエンティティは理由つきで飛ばす。
 対応しない編集（残らない）: 部品の追加・削除、エンティティの生成・削除・名前・親子、MeshRenderer のテクスチャ / マテリアル、シーン設定（ライティング・ポスト）、地形 / スカルプト / 植生のブラシ、meta 未登録の部品（ParticleEmitter など）。
+
+### ゲームの状態（`game_state`）
+`game_state {op:"get"|"set"|"list_slots", path?:string, value?:any}`。`game.state`（シーンを切り替えても残る Lua テーブル。Play 開始で空・Stop で捨てる）を読み書きする。
+- `get` … `path`（`stage.score` のように `.` 区切り。配列は 0 始まり）の値を `{value}` で返す。省くと全体。普通のテーブルは素直な JSON、`Vec3` などは `{"$vec3":[x,y,z]}` のような 1 キーのオブジェクト。
+- `set` … `path` の場所へ `value` を入れる（途中のオブジェクトは作る）。`path` を省くと `value`（オブジェクト）で state ごと差し替え。関数・Entity は入らない。
+- `list_slots` … `game.saveState` で書いたスロット名（`gamestate/<スロット>.json`）。
+`get` / `set` は Play 中だけ（編集モードは `MODE_CONFLICT`）。`list_slots` はどのモードでも使える（保存先は Play の開始で決まる）。
 
 ### 参照元と未使用アセット（`find_asset_users` / `list_unused_assets`）
 アセットブラウザの右クリック「参照元を表示」とツール > 未使用アセットの MCP 版（読み取りだけ）。判定はクックの依存解析と同じ式（`scene/Cook.h` の `IsAssetPathString` / `CollectAssetPathStrings`）。

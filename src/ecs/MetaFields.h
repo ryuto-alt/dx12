@@ -17,6 +17,9 @@ namespace dx12e::metafield
 // meta の型 id（entt::resolve<T>().id()）から部品名へ。対応しない型は nullptr。
 const char* NameFromMetaId(entt::id_type id);
 
+// 読み書きできる部品名の全部（疑似部品 "MeshRenderer" / "LuaScript" を含む）。MCP の dryRun 差分（core/mcp/McpSceneDiff.h）が使う。
+std::vector<std::string> ComponentNames();
+
 bool Has(entt::registry& reg, entt::entity e, const std::string& comp);
 std::vector<std::string> Fields(entt::registry& reg, entt::entity e, const std::string& comp);
 bool Read(entt::registry& reg, entt::entity e, const std::string& comp, const std::string& field, nlohmann::json& out);

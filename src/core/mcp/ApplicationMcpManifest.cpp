@@ -217,7 +217,8 @@ nlohmann::json MetaToJson(const std::string& name, const McpMeta& m, bool derive
               {"timeoutMs", m.timeoutMs},
               {"idempotent", m.idempotent},
               {"deferred", m.deferred},
-              {"dryRun", m.dryRun}};
+              {"dryRun", m.dryRun},
+              {"dryRunSupported", m.dryRun != "none"}};   // V2: 対応表。false の method に dryRun:true を送ると E_UNSUPPORTED
     if (!m.group.empty())  j["group"]  = m.group;
     if (!m.target.empty()) j["target"] = m.target;
     j["aliases"] = m.aliases;
