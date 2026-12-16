@@ -103,7 +103,7 @@ struct G
 {
     std::mutex mu;                            // 文字列群・tracker・finishCb を保護
     std::wstring title, version, logoPath, soundDir, projectName, sceneName, status;
-    std::wstring statusPrefix;                // 更新直後の起動で、段階の文言の頭に付ける（SetStatusPrefix）
+    std::wstring statusPrefix;                // 更新直後の起動で、工程の下の小さい行に出す文言（SetStatusPrefix）
     bool projectMode = false;
     bool playSound = false;                   // この表示で起動音を鳴らす
     splash::SoundGate soundGate;              // 鳴らさない条件（Calibrate。デバイスを開く前に見る）
@@ -819,12 +819,13 @@ DWORD WINAPI SplashThread(LPVOID)
             gAudioExpected = false;
         }
         const bool audioLive = sp::AudioDrivesPicture(gAudioExpected, gAudioStarted, gClock);
-        std::wstring status;
+        std::wstring status, statusPrefix;
         double target = 0.0;
         int idx = 0, total = 0;
         {
             std::lock_guard<std::mutex> lk(g.mu);
             status = g.status;
+            statusPrefix = g.statusPrefix;
             target = g.tracker.Value(wall);
             idx = g.tracker.StepIndex();
             total = g.tracker.StepTotal();
@@ -1023,6 +1024,7 @@ DWORD WINAPI SplashThread(LPVOID)
         while (!status.empty() && (status.back() == L'.' || status.back() == L'\u2026')) status.pop_back();
         ginfo.stepTitle = lockedForMain ? L"校正完了" : status;
         if (lockedForMain) ginfo.stepDetail = L"すべての工程が完了しました";
+        else if (!statusPrefix.empty()) ginfo.stepDetail = statusPrefix;   // 更新直後の起動。表題の欄は数字と重なるので、下の小さい行に出す
         else if (total > 0) { wchar_t b[32]; std::swprintf(b, 32, L"手順 %d / %d", idx, total); ginfo.stepDetail = b; }
         else ginfo.stepDetail.clear();
         ginfo.progress = lockedForMain ? 1.0 : target;
@@ -1465,7 +1467,6 @@ void SplashScreen::SetStage(sp::Stage stage, const std::string& labelUtf8)
     std::string label = labelUtf8;
     if (label.empty() && g.gameMode.load()) label = sp::GameStageLabelUtf8(stage);   // 配布ゲームは「エディタ」を出さない文言
     g.status = sp::Utf8ToWide(label.empty() ? std::string(sp::StageLabelUtf8(stage)) : label);
-    if (!g.statusPrefix.empty()) g.status = g.statusPrefix + L" " + g.status;
     g.curStage.store(static_cast<int>(stage));
     g.manualStep = false;
     if (g.tracker.CurrentStageIndex() != before)

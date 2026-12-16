@@ -54,6 +54,7 @@ struct Options
     bool loadingMode = false;                // --splash-mode loading（ロード表示。ゲームモード + loadingMode。UI v2 で中央 1 列）
     bool gameMode = false;                   // --splash-mode game（配布ゲームの起動画面。--splash-project が題名、--splash-game-accent #RRGGBB）
     std::string gameAccent;
+    std::wstring statusPrefix;               // --splash-status-prefix <文言>（更新直後の起動の文言を確かめる。段階の文言の頭に付く）
     std::wstring projectName = L"Junction";
     std::string backdrop = "mid";
     double fps = 30.0;
@@ -138,6 +139,7 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o, bool& requested)
         else if (a == L"--dpi-scale") { if (next(v)) { float s = 1.0f; if (dpi::ParseScale(Narrow(v), s)) o.dpi = s; } }
         else if (a.rfind(L"--dpi-scale=", 0) == 0) { float s = 1.0f; if (dpi::ParseScale(Narrow(a.substr(12)), s)) o.dpi = s; }
         else if (a == L"--splash-mode") { if (next(v)) { o.projectMode = (v == L"project"); o.gameMode = (v == L"game" || v == L"loading"); o.loadingMode = (v == L"loading"); } }
+        else if (a == L"--splash-status-prefix") { if (next(v)) o.statusPrefix = v; }
         else if (a == L"--splash-game-accent") { if (next(v)) o.gameAccent = Narrow(v); }
         else if (a == L"--splash-project") { if (next(v)) o.projectName = v; }
         else if (a == L"--splash-backdrop") { if (next(v)) o.backdrop = Narrow(v); }
@@ -473,7 +475,7 @@ int RunGaugeDump(const Options& o)
         info.stepCur = std::max(0, lastStep);
         static const wchar_t* const kTitles[5] = { L"コアを初期化中", L"グラフィックスデバイスを初期化中", L"シェーダーとパイプラインを構築中", L"アセットを読み込み中", L"エディタUIを初期化中" };
         info.stepTitle = locked ? L"校正完了" : kTitles[std::min(info.stepCur, 4)];
-        info.stepDetail = locked ? L"すべての工程が完了しました" : (o.loadingMode ? L"シーンのデータを読み込んでいます" : L"8,536 / 12,480 件");
+        info.stepDetail = locked ? L"すべての工程が完了しました" : (!o.statusPrefix.empty() ? o.statusPrefix : o.loadingMode ? L"シーンのデータを読み込んでいます" : L"8,536 / 12,480 件");
         info.progress = locked ? 1.0 : dispProg;
         if (wi >= times.size() || std::fabs(t - times[wi]) > 1e-9) continue;
         ++wi;
@@ -1128,6 +1130,7 @@ bool RunSplashPreviewIfRequested(int argc, wchar_t** argv, int& exitCode)
         {
             tracker.Begin(events[evIdx].stage, t);
             status = sp::Utf8ToWide(sp::StageLabelUtf8(events[evIdx].stage));
+            if (!o.statusPrefix.empty()) status = o.statusPrefix + L" " + status;
             ++evIdx;
         }
         // 段階内の実報告のある段階（サムネイル / アセット / マテリアル）
