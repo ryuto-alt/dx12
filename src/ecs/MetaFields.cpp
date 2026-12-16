@@ -118,8 +118,18 @@ json ToJson(entt::meta_any v, bool& ok)
     if (t == entt::resolve<XMFLOAT4>()) { const auto& a = v.cast<const XMFLOAT4&>(); return json::array({ a.x, a.y, a.z, a.w }); }
     if (t.is_enum())
     {
-        entt::meta_any c = v.allow_cast<int>();
-        if (c) return c.cast<int>();
+        // ★allow_cast<int> は uint8_t 土台の enum（MotionType など）で落ちる（V2 の dryRun 差分が RigidBody を読んで発覚）。
+        //   実体の大きさで読む（enum は負にならない前提で 1 / 2 バイトは符号なし、4 バイトは符号あり）。
+        if (const void* p = v.base().data())
+        {
+            switch (t.size_of())
+            {
+            case 1: return static_cast<int>(*static_cast<const std::uint8_t*>(p));
+            case 2: return static_cast<int>(*static_cast<const std::uint16_t*>(p));
+            case 4: return *static_cast<const std::int32_t*>(p);
+            default: break;
+            }
+        }
     }
     ok = false;
     return json();
