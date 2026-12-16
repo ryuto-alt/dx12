@@ -158,6 +158,22 @@ static void TestPlan(const fs::path& base)
         CHECK(hasA);
         Put(fx.src / L"a.txt", "new-a-longer");
     }
+    // 内容が同じで触らないファイル（unchanged）: manifest（newFiles）には入るが、置き換え・退避・追加の対象にならない
+    {
+        fs::remove(fx.src / L"a.txt");   // srcDir から外した体（PruneUnchanged / 差分で最初から取らなかった）
+        const ua::Plan p4 = ua::MakePlan(fx.src, fx.install, { "a.txt" });
+        CHECK(p4.newFiles.size() == plan.newFiles.size());
+        bool inNew = false, inRep = false, inAdd = false;
+        for (const auto& f : p4.newFiles) if (f == "a.txt") inNew = true;
+        for (const auto& f : p4.replaced) if (f == "a.txt") inRep = true;
+        for (const auto& f : p4.added) if (f == "a.txt") inAdd = true;
+        CHECK(inNew && !inRep && !inAdd);
+        CHECK(p4.replaced.size() == plan.replaced.size() - 1);
+        CHECK(p4.backupBytes == plan.backupBytes - std::string("old-a").size());
+        const ua::Plan p5 = ua::MakePlan(fx.src, fx.install, { "../evil.txt", ".update_backup/x", "a.txt" });   // 危ないパスは無視
+        CHECK(p5.newFiles.size() == plan.newFiles.size());
+        Put(fx.src / L"a.txt", "new-a-longer");
+    }
     // 空き容量: 現実的でない量は断り、小さければ通る
     {
         ua::Plan huge = plan;

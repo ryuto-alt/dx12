@@ -68,7 +68,7 @@ std::string PathToUtf8(const fs::path& p)
     return std::string(u.begin(), u.end());
 }
 
-Plan MakePlan(const fs::path& srcDir, const fs::path& installDir)
+Plan MakePlan(const fs::path& srcDir, const fs::path& installDir, const std::vector<std::string>& unchanged)
 {
     Plan plan;
     std::error_code ec;
@@ -102,6 +102,16 @@ Plan MakePlan(const fs::path& srcDir, const fs::path& installDir)
                 seenDirs.insert(d);
             }
         }
+    }
+    // 内容が同じで触らないファイル: 新版の一覧（manifest）には入れるが、置き換え・退避の対象にはしない。
+    for (const std::string& u : unchanged)
+    {
+        const std::string rel = ui::NormalizeRelPath(u);
+        if (!ui::IsSafeRelPath(rel) || ui::IsUpdaterPrivatePath(rel)) continue;
+        if (!seen.insert(ui::LowerAscii(rel)).second) continue;
+        plan.newFiles.push_back(rel);
+        newTotal += Size(installDir / FromUtf8(rel));
+        oldTotal += Size(installDir / FromUtf8(rel));
     }
     std::sort(plan.newFiles.begin(), plan.newFiles.end());
     plan.addedDirs.assign(seenDirs.begin(), seenDirs.end());

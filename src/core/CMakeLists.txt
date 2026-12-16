@@ -117,6 +117,8 @@ add_library(Core STATIC
     Updater.cpp
     UpdateWindow.cpp                # 更新の案内・進捗窓（起動画面と同じ Direct2D。MessageBox を使わない）と --preview-update-ui
     UpdateApply.cpp                 # 更新の適用（置き換え計画・旧版の退避・上書き/巻き戻しバッチの生成）。tests/update_apply_test.cpp。純ロジックは UpdateIntegrity.h（tests/update_integrity_test.cpp）
+    UpdateFetch.cpp                 # 更新ファイルの取得（WinHTTP の Range・並列接続・再開・差分の取得）。純ロジックは UpdateDelta
+    UpdateDelta.cpp                 # 差分更新・分割ダウンロードの純ロジック（sha256 / ファイル一覧 / zip 中央ディレクトリ / Deflate / Range 分割 / 再開）。tests/update_delta_test.cpp
     UpdateLogic.cpp                 # 案内窓の純ロジック（GitHub 本文の整形 / この版を飛ばす / 速度と残り時間）
     ReleaseNotes.cpp                # 更新内容の唯一の正（データは ReleaseNotesData.inc。画面・ランチャー・GitHub 本文）
     Http.cpp

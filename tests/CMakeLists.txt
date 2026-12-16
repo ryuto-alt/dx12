@@ -236,6 +236,18 @@ else()
 endif()
 add_test(NAME UpdateIntegrityTests COMMAND UpdateIntegrityTests)
 
+# 差分更新・分割ダウンロードの純ロジック（core/UpdateDelta）: sha256 / ファイル一覧 / 差分の判定 / zip の中央ディレクトリと Deflate の展開 /
+#   Range の分割と結合 / 途中からの再開の記録。標準ライブラリだけ。
+add_executable(UpdateDeltaTests update_delta_test.cpp
+               ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/UpdateDelta.cpp)
+target_include_directories(UpdateDeltaTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(UpdateDeltaTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(UpdateDeltaTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME UpdateDeltaTests COMMAND UpdateDeltaTests)
+
 # 更新の適用の実機テスト（core/UpdateApply）。一時フォルダに偽のインストール先と新版を作り、本物の更新バッチを走らせる:
 #   成功 / コピー失敗（ファイルをロック）→ 退避から戻す / 日本語・韓国語・% & を含むパス / 本体終了待ち。本物のインストール先には触れない。
 add_executable(UpdateApplyTests update_apply_test.cpp

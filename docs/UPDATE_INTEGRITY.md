@@ -46,3 +46,27 @@
   `Logger::Shutdown()` の前に最大 2 秒待つ。
 - 確認が初期化より後に終わったときは、エディタが 0.5 秒おきに「Play 中でない・未保存の変更が無い・開いているポップアップが無い」
   を見て、窓で案内する（トーストでも知らせる）。「後で」を選べば以後は出さない。
+
+## 差分更新・分割ダウンロード（2026-12）
+
+更新の取得を速くするため、zip 全体を 1 本の通信で取る代わりに次の順で試す。どれかが使えなければ次へ縮退する（壊れたファイルから起動しない点は変わらない）。
+
+1. **差分更新**: リリースに `dx12-engine-vX.Y.Z.manifest.txt`（各ファイルの sha256・サイズ）があり、その sha256 が `SHA256SUMS`
+   （または `<名前>.sha256`）と合うときだけ使う。zip の目次（central directory）を Range で読み、手元と違うファイルだけを Range で取って
+   自前の Deflate 展開（`UpdateDelta.cpp`）で戻す。**ファイルごとに大きさ・CRC・sha256 を照合**してから展開先へ書く。同じファイルは触らない
+   （置き換え・退避・robocopy の対象から外れ、`.update_manifest.txt` にだけ入る）。取る量が zip の 7 割を超えるなら使わない。
+2. **分割ダウンロード**: zip 全体を 4MB ごとに分け、6 本の接続で Range 取得（`UpdateFetch.cpp`）。`%LOCALAPPDATA%\DX12Engine\update_cache\<tag>` に
+   `.part` と `.part.state` を残し、中断しても済んだ区画から再開する。成功したら消す。Range 非対応のサーバーなら従来の 1 本の取得へ。
+3. **従来の取得**（1 本・全体）。
+
+どの経路でも、置き換えの前に zip（または差分の各ファイル）を sha256 で照合する。環境変数 `DX12E_UPDATE_NO_DELTA=1` で差分更新だけ止められる。
+
+### リリース手順に足すもの
+`installer/build.ps1` が `dx12-engine-vX.Y.Z.manifest.txt` を作り、`SHA256SUMS` にも入れる（`installer/New-UpdateManifest.ps1`。zip の中の名前との
+食い違いは作る時点で止まる）。**`gh release create` に `.manifest.txt` と `.manifest.txt.sha256` も添付すること。** 無いリリースは次の更新が
+差分にならず、zip 全体を取る（動作は壊れない）。
+
+### 検証
+- 単体: `UpdateDeltaTests`（sha256・一覧・差分判定・Deflate・zip 目次・Range 分割・結合・再開）。
+- 端から端: `pwsh tools/update/update_fetch_e2e.ps1 -Exe <DX12Engine.exe> -Work <作業フォルダ>`（ローカルの Range 対応サーバー
+  `tools/update/range_http_server.py` で配る。窓なし。`DX12Engine.exe --update-fetch-test <zipUrl> <installDir> <stageDir> [--connections N] [--no-delta]` を使う）。

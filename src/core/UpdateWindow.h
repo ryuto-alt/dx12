@@ -29,7 +29,7 @@ constexpr int kMargin = 48;                       // 影の逃げ
 constexpr int kWindowW = kCardW + kMargin * 2;
 constexpr int kWindowH = kCardH + kMargin * 2;
 
-enum class Mode { Prompt, Downloading, Extracting, Applying, Error };
+enum class Mode { Prompt, Downloading, Verifying, Extracting, Applying, Error };
 
 enum class Choice { None, UpdateNow, Later, SkipVersion, Retry, StartAnyway };
 
@@ -51,6 +51,7 @@ struct Model
     // 進捗
     double fraction = -1.0;                       // 0..1。< 0 は不確定（回る弧）
     std::wstring detail;                          // 「12.3 / 45.6 MB ・ 3.2 MB/s ・ 残り約 10 秒」
+    std::wstring note;                            // 段階の説明の 1 行。空なら既定の文言（差分更新では「変わったファイルだけ…」）
     // 失敗
     std::wstring errTitle, errDetail;
     // 時計（秒。弧の回転・脈動）
@@ -111,6 +112,8 @@ public:
 
     // 進捗。どれもメッセージを処理して必要なら描き直す（呼び出し側が Pump を別に呼ぶ必要はない）。
     void SetDownloading(uint64_t done, uint64_t total, double bytesPerSec, double etaSec);
+    void SetVerifying();                         // 「確認中」（sha256 の照合・手元との比較）。回る弧
+    void SetDownloadNote(const std::string& noteUtf8);   // ダウンロード中の説明の 1 行（空で既定に戻す）
     void SetExtracting();
     void SetApplying();
     void Pump();                                 // 長い待ちの間に定期的に呼ぶ（展開の待受など）

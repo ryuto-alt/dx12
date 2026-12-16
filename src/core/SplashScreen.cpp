@@ -103,6 +103,7 @@ struct G
 {
     std::mutex mu;                            // 文字列群・tracker・finishCb を保護
     std::wstring title, version, logoPath, soundDir, projectName, sceneName, status;
+    std::wstring statusPrefix;                // 更新直後の起動で、段階の文言の頭に付ける（SetStatusPrefix）
     bool projectMode = false;
     bool playSound = false;                   // この表示で起動音を鳴らす
     splash::SoundGate soundGate;              // 鳴らさない条件（Calibrate。デバイスを開く前に見る）
@@ -1429,6 +1430,13 @@ void SplashScreen::SetStatus(const std::string& statusUtf8)
     // 再描画は 60fps のフレームループが拾うので通知不要。窓が未表示なら文字列だけ更新される。
 }
 
+void SplashScreen::SetStatusPrefix(const std::string& prefixUtf8)
+{
+    G& g = S();
+    std::lock_guard<std::mutex> lk(g.mu);
+    g.statusPrefix = sp::Utf8ToWide(prefixUtf8);
+}
+
 void SplashScreen::SetStage(sp::Stage stage, const std::string& labelUtf8)
 {
     if (sp::GameGateSetStage(stage)) return;   // 配布ゲームの起動スプラッシュ（キーアート / まだ出していない題名 + メーター）
@@ -1457,6 +1465,7 @@ void SplashScreen::SetStage(sp::Stage stage, const std::string& labelUtf8)
     std::string label = labelUtf8;
     if (label.empty() && g.gameMode.load()) label = sp::GameStageLabelUtf8(stage);   // 配布ゲームは「エディタ」を出さない文言
     g.status = sp::Utf8ToWide(label.empty() ? std::string(sp::StageLabelUtf8(stage)) : label);
+    if (!g.statusPrefix.empty()) g.status = g.statusPrefix + L" " + g.status;
     g.curStage.store(static_cast<int>(stage));
     g.manualStep = false;
     if (g.tracker.CurrentStageIndex() != before)

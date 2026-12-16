@@ -260,13 +260,23 @@ Copy-Item (Join-Path $here "README.txt") -Destination $stage -ErrorAction Silent
 $zip = Join-Path $outDir "dx12-engine-v$version.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -CompressionLevel Optimal
+
+# --- ファイル一覧（差分更新用）---
+# 自動更新（Updater.cpp / UpdateDelta.h）は、これがあれば「手元と違うファイルだけ」を zip から Range 要求で取る（nvngx_dlss.dll・gh.exe・dxcompiler.dll など
+# 版をまたいで変わらない大きなファイルを落とさない）。無いリリース・一覧が SHA256SUMS と合わないリリースは、従来どおり zip 全体を取る。
+# 形式: #uno-update-manifest 1 / zip-name / zip-size / zip-sha256 / file <sha256> <サイズ> <相対パス>（UTF-8・LF・BOM なし）。
+. (Join-Path $here "New-UpdateManifest.ps1")
+$manifestPath = Join-Path $outDir "dx12-engine-v$version.manifest.txt"
+$manifestCount = New-UpdateManifest -Stage $stage -Zip $zip -OutPath $manifestPath   # zip の名前との食い違いは中で検出して止める
+Write-Host "ファイル一覧: $manifestCount 個（$manifestPath）" -ForegroundColor Green
+
 Remove-Item -Recurse -Force $stage
 
 # --- SHA-256（リリースに添付する。自動更新が展開の前に照合する）---
 # 形式は sha256sum と同じ「<小文字 16 進 64 桁>  <ファイル名>」。<配布物名>.sha256 と、まとめた SHA256SUMS を作る。
 # 自動更新（Updater.cpp）は <zip名>.sha256 → SHA256SUMS の順に探す。無いリリースは警告して続けるが、将来は必須にできる。
 $sha256Files = @()
-$sha256Targets = @($zip)
+$sha256Targets = @($zip, $manifestPath)   # ファイル一覧も SHA256SUMS に入れる（Updater が一覧を信用する前にこれと照合する）
 $setupExe = Join-Path $outDir "DX12Engine-Setup-v$version.exe"
 if (Test-Path $setupExe) { $sha256Targets += $setupExe }
 $sumLines = @()
@@ -285,7 +295,9 @@ Write-Host ""
 Write-Host "=== 完了 ===" -ForegroundColor Green
 Write-Host "  zip: $zip"
 foreach ($s in $sha256Files) { Write-Host "  sha256: $s" }
-Write-Host "  リリース公開: gh release create v$version -R ryuto-alt/dx12 --target <branch> `"$zip`" `"$zip.sha256`" `"$sumsFile`""
+Write-Host "  ファイル一覧: $manifestPath"
+Write-Host "  リリース公開: gh release create v$version -R ryuto-alt/dx12 --target <branch> `"$zip`" `"$zip.sha256`" `"$manifestPath`" `"$manifestPath.sha256`" `"$sumsFile`""
+Write-Host "  ※ ファイル一覧（.manifest.txt）と .sha256 も必ず添付すること。無いと次の更新が差分にならず、zip 全体（約 140MB）を取ることになる。"
 Write-Host "  ※ <zip名>.sha256 も必ず添付すること（自動更新が展開の前に照合する。無いと警告つきで続行になる）。"
 Write-Host "  ※ MCP サーバは同梱しない。エディタのボタン(または --install-mcp)が dx12-mcp から取得して登録する。"
 Write-Host "  ※ zip はこのファイル名のままアップロードすること（#別名 で rename しない）。"
