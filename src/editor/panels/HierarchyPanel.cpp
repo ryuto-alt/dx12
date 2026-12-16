@@ -1559,7 +1559,7 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
     // ツリー矢印スペースは FontSize + FramePadding.x*2。詰めて（アイコン+名前を 1 つの行として）見せる。
     // UI v2: 行の高さ 32（詰め 26。縦の FramePadding で合わせる）。
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-                        ui::v2e::On() ? ImVec2(ui::Px(6.0f), (ui::Px(ui::v2e::v2::Metrics().rowH) - ImGui::GetFontSize()) * 0.5f) : ui::Px(4.0f, 3.5f));
+                        ui::v2e::On() ? ImVec2(ui::Px(6.0f), (ui::Px(ui::v2e::v2::Metrics().rowH - 8.0f) - ImGui::GetFontSize()) * 0.5f) : ui::Px(4.0f, 3.5f));   // TreeNode は FramePadding 指定だと項目の上下に約 8px 足す（実測）ので差し引く
     // 選択行はアクセント 30%（テーマの Header 色）。ホバーは Bg3。テーマ既定のままで良いので色は上書きしない。
 
     const float rowH = ImGui::GetFrameHeight();   // 描画される 1 行の高さ（行間を除く）
