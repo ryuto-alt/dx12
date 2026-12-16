@@ -596,11 +596,13 @@ void TestMotion()
 void TestIcons()
 {
     namespace ic = dx12e::ui::v2::icons;
-    CHECK(ic::Count() == 73);
+    CHECK(ic::Count() == 162);   // 自作アイコン v2 の small（icons_v2.json）
     std::set<std::string> names;
     for (int i = 0; i < ic::Count(); ++i) names.insert(ic::Name(i));
     CHECK(static_cast<int>(names.size()) == ic::Count());   // 名前は重複しない
     CHECK(ic::Find("cube") >= 0 && ic::Find("gauge") >= 0 && ic::Find("win-close") >= 0 && ic::Find("nope") == -1 && ic::Find(nullptr) == -1);
+    CHECK(ic::Find("ui.cube") == ic::Find("cube") && ic::Find("ui.cloud-download") >= 0);   // ID は "ui." つきでも引ける
+    CHECK(std::string(ic::LargeIconPath("comp.light_point", 48)) == "large/comp_light_point_48.png");
     CHECK(ic::NearestSize(18.0f) == 16 || ic::NearestSize(18.0f) == 20);
     CHECK(ic::NearestSize(100.0f) == 32 && ic::NearestSize(1.0f) == 16 && ic::NearestSize(24.0f) == 24);
 
@@ -627,7 +629,7 @@ void TestIcons()
     CHECKF(outOfRange == 0, "アトラスの範囲外: %d", outOfRange);
     CHECKF(overlaps == 0, "アトラスの重なり: %d", overlaps);
     CHECKF(empty == 0, "空・はみ出しのアイコン: %d", empty);
-    CHECK(ic::Bitmap(0, 18) == nullptr && ic::Bitmap(-1, 16) == nullptr && ic::Bitmap(73, 16) == nullptr);
+    CHECK(ic::Bitmap(0, 18) == nullptr && ic::Bitmap(-1, 16) == nullptr && ic::Bitmap(162, 16) == nullptr);
     CHECK(ic::RectFor(0, 18).w == 0 && ic::RectFor(99, 16).w == 0);
 }
 

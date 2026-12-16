@@ -1,6 +1,7 @@
 #include "gui/uiv2/UiV2Icons.h"
 
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -32,9 +33,21 @@ const char* Name(int index) { return (index >= 0 && index < kIconCount) ? kIconN
 int Find(const char* name)
 {
     if (!name) return -1;
+    // 自作アイコン（assets/editor/icons_v2/icons_v2.json）の ID は "ui.<名前>"。アトラスの名前は接頭辞なし。
+    if (name[0] == 'u' && name[1] == 'i' && name[2] == '.') name += 3;
     for (int i = 0; i < kIconCount; ++i)
         if (std::strcmp(kIconNames[i], name) == 0) return i;
     return -1;
+}
+
+const char* LargeIconPath(const char* id, int size)
+{
+    thread_local char buf[160];
+    if (!id) { buf[0] = 0; return buf; }
+    int n = std::snprintf(buf, sizeof(buf), "large/");
+    for (const char* p = id; *p && n < 140; ++p) buf[n++] = (*p == '.') ? '_' : *p;
+    std::snprintf(buf + n, sizeof(buf) - static_cast<size_t>(n), "_%d.png", size);
+    return buf;
 }
 
 int NearestSize(float px)

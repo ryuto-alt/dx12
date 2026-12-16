@@ -5,7 +5,8 @@
 出力: src/gui/uiv2/UiV2IconAtlas.gen.h（名前の表と、サイズごとの A8 のビットマップ）。
 ラスタライズ: Edge（ヘッドレス）で SVG をそのサイズに描き、輝度をアルファにする（既存の依存だけで足りる。nanosvg 等は入れない）。
 
-使い方: python tools/theme/gen_ui_v2_icons.py <aplus.js のパス> [出力ヘッダ]
+使い方: python tools/theme/gen_ui_v2_icons.py <icons_v2.json（自作アイコン v2 の small 162 個）または aplus.js のパス> [出力ヘッダ]
+現行の生成物は assets/editor/icons_v2/icons_v2.json から作る（R1 で aplus 73 個 → 自作 162 個に拡張）。
 一時ファイルはこのスクリプトが作った一時フォルダの中だけ。終わったら消す。
 """
 import json
@@ -25,7 +26,30 @@ EDGE_CANDIDATES = (
 )
 
 
+def load_icons_v2(json_path):
+    """自作アイコン v2（assets/editor/icons_v2/icons_v2.json）の small（20px 格子 SVG）を {名前: 中身} で返す。
+    名前は ID の "ui." を除いたもの（ファイル名の語幹）。"""
+    import re
+    base = os.path.dirname(json_path)
+    with open(json_path, encoding="utf-8") as f:
+        meta = json.load(f)
+    out = {}
+    for ic in meta["icons"]:
+        if ic.get("kind") != "small":
+            continue
+        with open(os.path.join(base, ic["file"]), encoding="utf-8") as f:
+            svg = f.read()
+        m = re.search(r"<svg[^>]*>(.*)</svg>", svg, re.S)
+        if not m:
+            raise SystemExit("svg が読めない: " + ic["file"])
+        name = ic["id"][3:] if ic["id"].startswith("ui.") else ic["id"]
+        out[name] = m.group(1).strip()
+    return out
+
+
 def load_icons(js_path):
+    if js_path.lower().endswith(".json"):
+        return load_icons_v2(js_path)
     node_code = (
         "const fs=require('fs');const t=fs.readFileSync(process.argv[1],'utf8');"
         "const a=t.indexOf('var ICONS = ')+'var ICONS = '.length;"

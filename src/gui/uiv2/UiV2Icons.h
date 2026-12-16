@@ -25,6 +25,12 @@ inline constexpr int kSizes[4] = {16, 20, 24, 32};
 
 // 名前 → 番号（無ければ -1）。
 int Find(const char* name);
+
+// 大アイコン（色つき PNG。ランチャー・アセット・設定・What's New 用で R2/R3 から使う）の口。
+// ID（例 "comp.light_point"）と大きさ（32/48/64/128）から assets/editor/icons_v2/ 内の相対パス
+// （例 "large/comp_light_point_48.png"）を返す。読み込み側はここへ assets/editor/icons_v2/ を前置する。
+// 返す文字列は呼び出しごとに上書きされる（スレッド局所）。
+const char* LargeIconPath(const char* id, int size);
 int Count();
 const char* Name(int index);
 // 一番近いサイズ（kSizes のどれか）。
