@@ -3079,6 +3079,7 @@ void Application::Update()
         m_debugDraw.Tick(dt);   // D5: debug.* の寿命（シミュレーション時間で減る。一時停止中は呼ばれない＝消えない）
         { DX12_PROFILE_ZONE_N("Lua/OnUpdate");   m_scriptEngine->CallOnUpdate(dt); }
         { DX12_PROFILE_ZONE_N("Lua/Components"); m_scriptEngine->UpdateAttachedScripts(dt); }
+        { DX12_PROFILE_ZONE_N("Lua/LateUpdate"); m_scriptEngine->CallLateUpdate(dt); }   // OnLateUpdate: 全 OnUpdate の後
         { DX12_PROFILE_ZONE_N("Lua/Triggers");   m_scriptEngine->UpdateTriggers(dt); }   // Trigger（イベント）評価
         // ゲーム AI（知覚 → 行動の選択 → Lua の行動 → 群衆の移動）。Lua の OnUpdate の後に回すので、
         // スクリプトがこのフレームに書いた黒板の値を同じフレームの判断で使える。

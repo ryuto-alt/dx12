@@ -172,6 +172,11 @@ public:
         float py = 0.0f;
         float pz = 0.0f;
         bool isEnter = true; // true=OnContactAdded, false=OnContactRemoved
+        // 法線（body1 → body2 の向き）と接触時の衝撃の概算（相対速度の法線成分 × 換算質量）。enter のときだけ入る。
+        float nx = 0.0f;
+        float ny = 0.0f;
+        float nz = 0.0f;
+        float impulse = 0.0f;
     };
 
     JPH::ValidateResult OnContactValidate(const JPH::Body& /*b1*/, const JPH::Body& /*b2*/,
@@ -186,19 +191,31 @@ public:
                         JPH::ContactSettings& /*settings*/) override
     {
         float px = 0.0f, py = 0.0f, pz = 0.0f;
+        float impulse = 0.0f;
         if (!manifold.mRelativeContactPointsOn1.empty())
         {
             JPH::RVec3 cp = manifold.GetWorldSpaceContactPointOn1(0);
             px = static_cast<float>(cp.GetX());
             py = static_cast<float>(cp.GetY());
             pz = static_cast<float>(cp.GetZ());
+            // 衝撃の概算。接触点での相対速度の「近づく向き」の成分 × 換算質量。ソルバー後の実際のインパルスではない。
+            const JPH::Vec3 n = manifold.mWorldSpaceNormal;
+            const JPH::Vec3 v1 = b1.GetPointVelocity(cp);
+            const JPH::Vec3 v2 = b2.GetPointVelocity(cp);
+            const float approach = (v1 - v2).Dot(n);   // body1 が body2 へ近づく速さ（n は 1 → 2）
+            const float inv1 = b1.IsDynamic() ? b1.GetMotionProperties()->GetInverseMass() : 0.0f;
+            const float inv2 = b2.IsDynamic() ? b2.GetMotionProperties()->GetInverseMass() : 0.0f;
+            const float invSum = inv1 + inv2;
+            if (approach > 0.0f && invSum > 1.0e-9f) impulse = approach / invSum;
         }
+        const JPH::Vec3 nrm = manifold.mWorldSpaceNormal;
         std::lock_guard<std::mutex> lk(m_mtx);
         m_pending.push_back({
             b1.GetID().GetIndexAndSequenceNumber(),
             b2.GetID().GetIndexAndSequenceNumber(),
             px, py, pz,
-            true });
+            true,
+            nrm.GetX(), nrm.GetY(), nrm.GetZ(), impulse });
     }
 
     void OnContactRemoved(const JPH::SubShapeIDPair& pair) override
@@ -365,6 +382,9 @@ struct PhysicsSystem::JoltImpl
     //   contactSuspended: 寝て接触が外れた対（起きて再び触れても enter を出さない / 本当に離れた時だけ exit）
     std::unordered_map<uint64_t, int> contactCount;
     std::unordered_set<uint64_t>      contactSuspended;
+    // 触れ続けている対（OnContactStay 用。enter を出した時に入れ、exit を出した時に外す）。値は最後の接触の情報。
+    struct StayInfo { uint32_t bodyId1 = 0, bodyId2 = 0; float px = 0, py = 0, pz = 0, nx = 0, ny = 0, nz = 0, impulse = 0; };
+    std::unordered_map<uint64_t, StayInfo> stayPairs;
 };
 
 // 一時メモリの固定領域。接触拘束バッファ（maxContactConstraints × 約 250 バイト）を毎ステップ確保するので、
@@ -478,6 +498,7 @@ void PhysicsSystem::Shutdown()
     if (!m_initialized) return;
 
     m_bodyToEntity.clear();
+    m_scriptContacts.clear();
     m_paused = false;
     // m_eventBus は外部所有（Application の安定メンバ）。EventBus 破棄より前に
     // 呼び出し側が SetEventBus(nullptr) して参照を切る責務を負う
@@ -560,6 +581,7 @@ void PhysicsSystem::Update(f32 dt, entt::registry& registry)
     int steppedCount = 0;
     while (m_accumulator >= kFixedTimeStep && steppedCount < kMaxStepsPerFrame)
     {
+        if (m_fixedUpdateCb) m_fixedUpdateCb(kFixedTimeStep);   // OnFixedUpdate（物理の前）
         CapturePrevBodyPoses();   // 描画補間の起点（動的剛体の「このステップを踏む前」の姿勢）
         StepJolt(kFixedTimeStep);
         StepCharacters(kFixedTimeStep, registry);   // 剛体ステップ後にキャラを進める
@@ -593,6 +615,7 @@ void PhysicsSystem::Update(f32 dt, entt::registry& registry)
 
     // ContactListener の pending をメインスレッドで EventBus へ流す。
     FlushPendingContacts();
+    QueueContactStays();   // OnContactStay（スクリプトが使うときだけ）
 }
 
 // Jolt を 1 ステップ進め、戻り値（EPhysicsUpdateError）を記録する。
@@ -725,6 +748,40 @@ void PhysicsSystem::FlushPendingContacts()
         // DirectX ヘッダに依存する側へ橋渡しする（Jolt コールバック側とは結合を切る）。
         const DirectX::XMFLOAT3 point{ c.px, c.py, c.pz };
 
+        // スクリプトの OnContactEnter / Exit 用（非トリガー同士だけ。センサーは Trigger 側の仕組みなので除く）。
+        // Stay の基になる「触れ続けている対」もここで更新する。
+        if (m_scriptContactsEnabled
+            && !bodyIf.IsSensor(JPH::BodyID(c.bodyId1)) && !bodyIf.IsSensor(JPH::BodyID(c.bodyId2)))
+        {
+            uint32_t lo = c.bodyId1, hi = c.bodyId2;
+            if (lo > hi) std::swap(lo, hi);
+            const uint64_t key = (static_cast<uint64_t>(lo) << 32) | hi;
+            ScriptContact sc;
+            sc.kind    = c.isEnter ? ScriptContact::Kind::Enter : ScriptContact::Kind::Exit;
+            sc.a       = it1->second;
+            sc.b       = it2->second;
+            sc.point   = point;
+            sc.normal  = { c.nx, c.ny, c.nz };
+            sc.impulse = c.impulse;
+            if (c.isEnter)
+            {
+                auto& si = m_impl->stayPairs[key];
+                si = { c.bodyId1, c.bodyId2, c.px, c.py, c.pz, c.nx, c.ny, c.nz, c.impulse };
+            }
+            else
+            {
+                // exit は座標を持たない。直前の接触の値を使う。
+                const auto sit = m_impl->stayPairs.find(key);
+                if (sit != m_impl->stayPairs.end())
+                {
+                    sc.point  = { sit->second.px, sit->second.py, sit->second.pz };
+                    sc.normal = { sit->second.nx, sit->second.ny, sit->second.nz };
+                    m_impl->stayPairs.erase(sit);
+                }
+            }
+            m_scriptContacts.push_back(sc);
+        }
+
         EngineEvent ev;
         ev.name   = c.isEnter ? "engine.contact.enter" : "engine.contact.exit";
         ev.source = it1->second;
@@ -732,7 +789,54 @@ void PhysicsSystem::FlushPendingContacts()
         ev.set("px", static_cast<double>(point.x));
         ev.set("py", static_cast<double>(point.y));
         ev.set("pz", static_cast<double>(point.z));
+        if (c.isEnter)
+        {
+            ev.set("nx", static_cast<double>(c.nx));
+            ev.set("ny", static_cast<double>(c.ny));
+            ev.set("nz", static_cast<double>(c.nz));
+            ev.set("impulse", static_cast<double>(c.impulse));
+        }
         m_eventBus->Post(std::move(ev));
+    }
+}
+
+void PhysicsSystem::SetScriptContactsEnabled(bool on, bool stay)
+{
+    m_scriptContactsEnabled = on;
+    m_scriptContactStay     = on && stay;
+    if (!on)
+    {
+        m_scriptContacts.clear();
+        if (m_impl) m_impl->stayPairs.clear();
+    }
+}
+
+std::vector<PhysicsSystem::ScriptContact> PhysicsSystem::DrainScriptContacts()
+{
+    std::vector<ScriptContact> out;
+    out.swap(m_scriptContacts);
+    return out;
+}
+
+// 触れ続けている対ごとに Stay を積む（1 フレームに 1 回。消えたボディの対は捨てる）。
+void PhysicsSystem::QueueContactStays()
+{
+    if (!m_scriptContactStay || !m_impl) return;
+    for (auto it = m_impl->stayPairs.begin(); it != m_impl->stayPairs.end();)
+    {
+        const auto& si = it->second;
+        const auto e1 = m_bodyToEntity.find(si.bodyId1);
+        const auto e2 = m_bodyToEntity.find(si.bodyId2);
+        if (e1 == m_bodyToEntity.end() || e2 == m_bodyToEntity.end()) { it = m_impl->stayPairs.erase(it); continue; }
+        ScriptContact sc;
+        sc.kind    = ScriptContact::Kind::Stay;
+        sc.a       = e1->second;
+        sc.b       = e2->second;
+        sc.point   = { si.px, si.py, si.pz };
+        sc.normal  = { si.nx, si.ny, si.nz };
+        sc.impulse = 0.0f;
+        m_scriptContacts.push_back(sc);
+        ++it;
     }
 }
 
@@ -3137,6 +3241,7 @@ void PhysicsSystem::Step(float dt, entt::registry& registry)
     RegisterPendingPhysicsBodies(registry);
     FollowStaticChanges(registry);
     SyncTransformsToPhysics(registry, dt);
+    if (m_fixedUpdateCb) m_fixedUpdateCb(dt);   // OnFixedUpdate（手動ステップでも 1 ステップにつき 1 回）
     CapturePrevBodyPoses();
     StepJolt(dt);
     StepCharacters(dt, registry);

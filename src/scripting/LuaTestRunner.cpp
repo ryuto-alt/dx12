@@ -320,6 +320,7 @@ public:
         {
             m_engine->CallOnUpdate(dt);
             m_engine->UpdateAttachedScripts(dt);
+            m_engine->CallLateUpdate(dt);
             m_engine->UpdateTriggers(dt);
             m_bus.Flush();
         }

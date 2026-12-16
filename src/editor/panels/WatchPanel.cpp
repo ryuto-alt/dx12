@@ -15,6 +15,8 @@
 #include <imgui.h>
 #pragma warning(pop)
 
+#include <nlohmann/json.hpp>
+
 #include <DirectXMath.h>
 #include <algorithm>
 #include <cmath>
@@ -151,6 +153,62 @@ void DrawGraph(const watch::Series& s, const watch::RangeCond& rc, ImVec2 size)
     dl->PopClipRect();
 }
 
+// game.state の木。値の種類で色を分けず、葉は「キー  値」の 1 行。0.25 秒ごとに取り直す（Lua → JSON の変換が毎フレームは重いので）。
+void DrawJsonNode(const nlohmann::json& j, const std::string& key)
+{
+    if (j.is_object() || j.is_array())
+    {
+        const std::string head = key + (j.is_array() ? "  [" + std::to_string(j.size()) + "]" : "  {" + std::to_string(j.size()) + "}");
+        if (ImGui::TreeNodeEx((head + "###" + key).c_str(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth))
+        {
+            if (j.is_array())
+            {
+                int i = 0;
+                for (const auto& v : j) DrawJsonNode(v, std::to_string(i++));
+            }
+            else
+            {
+                for (auto it = j.begin(); it != j.end(); ++it) DrawJsonNode(it.value(), it.key());
+            }
+            ImGui::TreePop();
+        }
+        return;
+    }
+    std::string text = j.is_string() ? "\"" + j.get<std::string>() + "\"" : j.dump();
+    if (text.size() > 120) text = text.substr(0, 117) + "...";
+    ImGui::TextUnformatted(key.c_str());
+    ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.4f);
+    ImGui::TextColored(th::TextDim, "%s", text.c_str());
+}
+
+void DrawGameStateTree(ScriptEngine* scriptEngine, bool playing)
+{
+    static nlohmann::json cached = nlohmann::json::object();
+    static std::string    cachedErr;
+    static double         lastAt = -1.0;
+    if (!playing || !scriptEngine)
+    {
+        ImGui::TextColored(th::TextFaint, "Play 中だけ表示します");
+        lastAt = -1.0;
+        return;
+    }
+    const double now = ImGui::GetTime();
+    if (lastAt < 0.0 || now - lastAt > 0.25)
+    {
+        lastAt = now;
+        std::string text;
+        cachedErr.clear();
+        if (scriptEngine->GameStateJsonText(text, cachedErr))
+        {
+            cached = nlohmann::json::parse(text, nullptr, false);
+            if (cached.is_discarded()) cached = nlohmann::json::object();
+        }
+    }
+    if (!cachedErr.empty()) ImGui::TextColored(th::Warn, "%s", cachedErr.c_str());
+    if (cached.empty()) { ImGui::TextColored(th::TextFaint, "game.state は空です"); return; }
+    for (auto it = cached.begin(); it != cached.end(); ++it) DrawJsonNode(it.value(), it.key());
+}
+
 } // namespace
 
 bool WatchAddComponentField(entt::registry& reg, EditorContext& ctx, entt::entity e, const std::string& path, std::string* err)
@@ -255,6 +313,10 @@ void RenderWatchPanel(entt::registry& reg, ScriptEngine* scriptEngine, EditorCon
     if (!ctx.showWatch) return;
     if (!ImGui::Begin("ウォッチ###Watch", &ctx.showWatch)) { ImGui::End(); return; }
 
+    if (!ImGui::BeginTabBar("##watchTabs")) { ImGui::End(); return; }
+
+    const auto drawValues = [&]()
+    {
     // ---- 追加（選択中のエンティティの部品の値）----
     {
         const bool canAdd = ctx.selectedEntity != entt::null && reg.valid(ctx.selectedEntity);
@@ -277,7 +339,6 @@ void RenderWatchPanel(entt::registry& reg, ScriptEngine* scriptEngine, EditorCon
     if (st.items.empty())
     {
         ImGui::TextColored(th::TextFaint, "ウォッチはまだありません");
-        ImGui::End();
         return;
     }
 
@@ -315,7 +376,20 @@ void RenderWatchPanel(entt::registry& reg, ScriptEngine* scriptEngine, EditorCon
     }
     if (removeId != 0)
         st.items.erase(std::remove_if(st.items.begin(), st.items.end(), [&](const Item& i) { return i.id == removeId; }), st.items.end());
+    };
 
+    if (ImGui::BeginTabItem("値###watchTabValues"))
+    {
+        drawValues();
+        ImGui::EndTabItem();
+    }
+    // ---- game.state の木（Play 中のスクリプトが持つシーンをまたぐ状態。読み取りだけ）----
+    if (ImGui::BeginTabItem("game.state###watchTabState"))
+    {
+        DrawGameStateTree(scriptEngine, ctx.isPlaying);
+        ImGui::EndTabItem();
+    }
+    ImGui::EndTabBar();
     ImGui::End();
 }
 
