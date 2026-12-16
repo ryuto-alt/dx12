@@ -1,6 +1,7 @@
 // インスペクターの節: FoliageLayer, InstanceGroup, GridPlane, Gimmick, Trigger（W2-A8a。InspectorPanel.cpp のラムダだった節の本体を、そのまま member 関数へ移したもの）。
 // 登録は InspectorSectionList.inc。状態（m_*Edit など）が InspectorPanel の member なので、節は InspectorPanel::Sec<名前> として定義する。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/UiWidgets.h"
 #include "renderer/foliage/FoliageMath.h"
 #include "ecs/components/Colliders.h"
 #include "ecs/components/EntityGuid.h"

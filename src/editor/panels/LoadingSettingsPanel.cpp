@@ -1,4 +1,5 @@
 #include "editor/panels/LoadingSettingsPanel.h"
+#include "editor/UiWidgets.h"
 
 #include <imgui.h>
 

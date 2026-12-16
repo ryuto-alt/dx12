@@ -1,4 +1,5 @@
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/UiWidgets.h"
 #include "ecs/components/AudioSource.h"
 #include "ecs/components/CameraComponent.h"
 #include "ecs/components/EditorMarkers.h"

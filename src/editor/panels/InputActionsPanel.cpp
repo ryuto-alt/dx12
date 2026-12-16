@@ -1,4 +1,5 @@
 #include "editor/panels/InputActionsPanel.h"
+#include "editor/UiWidgets.h"
 
 #include <imgui.h>
 

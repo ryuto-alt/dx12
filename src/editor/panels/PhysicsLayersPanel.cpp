@@ -1,4 +1,5 @@
 #include "editor/panels/PhysicsLayersPanel.h"
+#include "editor/UiWidgets.h"
 
 #include <imgui.h>
 
