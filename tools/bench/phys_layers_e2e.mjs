@@ -148,6 +148,11 @@ try {
   await sleep(600);
   const shot = await c.call("imgui_screenshot", { hideCursor: true, path: path.join(outDir, "physics-layers-settings.png") });
   check(!!shot, "imgui_screenshot");
+  // 下へスクロールして衝突行列を撮る
+  await c.call("imgui_pointer", { action: "wheel", x: 2150, y: 800, dy: -40 }).catch((e) => console.log("wheel:", e.message));
+  await sleep(600);
+  const shotM = await c.call("imgui_screenshot", { hideCursor: true, path: path.join(outDir, "physics-layers-matrix.png") });
+  check(!!shotM, "imgui_screenshot（衝突行列）");
   const shot2 = await c.call("screenshot_final", { path: path.join(outDir, "scene-view.png") });
   check(!!shot2, "screenshot_final");
 } finally {

@@ -99,7 +99,7 @@ void InspectorPanel::SecRigidBody(entt::registry& reg, EditorContext& ctx, Scene
                 changed |= pg::Float("反発 Bounce", &rb.restitution, 0.01f, 0.0f, 1.0f, "%.2f", &active);
                 {
                     int layer = rb.layer;
-                    if (editor::LayerCombo("レイヤー Layer", &layer))
+                    if (editor::LayerCombo("レイヤー", &layer))
                     {
                         rb.layer = static_cast<uint8_t>(layer);
                         changed = true;
@@ -142,7 +142,7 @@ void InspectorPanel::SecCharacterController(entt::registry& reg, EditorContext& 
                 changed |= pg::Float("重力スケール",       &cc.gravityScale, 0.05f, 0.0f, 5.0f,     "%.2f", &active);
                 {
                     int layer = cc.layer;
-                    if (editor::LayerCombo("レイヤー Layer", &layer))
+                    if (editor::LayerCombo("レイヤー", &layer))
                     {
                         cc.layer = static_cast<uint8_t>(layer);
                         changed = true;

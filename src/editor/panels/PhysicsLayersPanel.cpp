@@ -69,7 +69,7 @@ bool DrawPhysicsLayersEditor(const std::string& assetsDir)
         {
             ImGui::PushID(i);
             ImGui::TextColored(theme::TextDim, "%2d", i);
-            ImGui::SameLine(ui::Px(34.0f));
+            ImGui::SameLine(0.0f, ui::Px(8.0f));   // 木の字下げに左右されないよう、直前の字からの相対で置く
             ImGui::SetNextItemWidth(ui::Px(200.0f));
             char buf[64];
             std::snprintf(buf, sizeof(buf), "%s", lt.Name(i).c_str());
