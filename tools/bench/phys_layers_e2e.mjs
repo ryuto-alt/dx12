@@ -20,17 +20,21 @@ const buildDir = argOf("--exe", path.join(REPO_ROOT, "build", "release"));
 const outDir = argOf("--out", path.join(os.tmpdir(), "phys-layers-e2e"));
 fs.mkdirSync(outDir, { recursive: true });
 
+// --attach <port> --project <dir>: すでに起動してあるエンジンへつなぐ（画面のあるセッションでスケジュールタスクから起動した場合など）。
+const attachPort = Number(argOf("--attach", "0")) || 0;
 const srcProject = path.join(REPO_ROOT, "tests", "golden", "projects", "golden_core");
-const project = fs.mkdtempSync(path.join(os.tmpdir(), "physlayers-proj-"));
-fs.cpSync(srcProject, project, { recursive: true });
+const project = argOf("--project", "") || fs.mkdtempSync(path.join(os.tmpdir(), "physlayers-proj-"));
+if (!attachPort) fs.cpSync(srcProject, project, { recursive: true });
 
 let failures = 0, checks = 0;
 const log = [];
 const check = (cond, msg, extra) => { checks++; if (!cond) { failures++; console.log(`FAIL ${msg}`, extra ?? ""); } log.push({ ok: !!cond, msg, extra }); };
 const near = (a, b, tol) => Math.abs(a - b) <= tol;
 
-const inst = await launchInstance({ name: "physlayers-e2e", project, buildDir, mode: "background",
-  extraArgs: ["--scene", "scenes/load_defaults.json", "--size", "960x540"] });
+const inst = attachPort
+  ? { port: attachPort, kill() {} }
+  : await launchInstance({ name: "physlayers-e2e", project, buildDir, mode: "background",
+      extraArgs: ["--scene", "scenes/load_defaults.json", "--size", "960x540"] });
 try {
   const c = await connect(inst.port);
   await sleep(1500);
