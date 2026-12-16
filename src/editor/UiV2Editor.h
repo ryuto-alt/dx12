@@ -16,6 +16,7 @@
 #include "gui/uiv2/GraphiteTokensV2.h"
 #include "gui/uiv2/UiShapes.h"
 #include "gui/uiv2/UiV2Icons.h"
+#include "gui/uiv2/UiV2LargeIcons.h"
 #include "gui/uiv2/UiV2Motion.h"
 #include "gui/uiv2/UiV2Theme.h"
 

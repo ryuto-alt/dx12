@@ -8,7 +8,6 @@
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
 #include "editor/UiV2Editor.h"
-#include "editor/panels/SettingsWindowV2.h"
 #include "editor/UiMotion.h"    // アクティブツールの下線のスライド（kToolUnderline）
 #include "editor/EditorCommandTable.h"
 #include "gui/VirtualInputImGui.h"   // dx12_imgui_find 用アンカー
@@ -83,6 +82,16 @@ f32 ViewportToolbar::HeightPx(const EditorContext& ctx)
 
 namespace
 {
+// ドックに入っていない浮き窓（設定・ノードグラフなど）が操作中か。そのとき viewport の浮きパーツは最前面へ出ない（窓の上に被らないように）。
+bool FloatingToolWindowFocused()
+{
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    const ImGuiWindow* w = g.NavWindow ? g.NavWindow->RootWindow : nullptr;
+    if (!w || !w->WasActive) return false;
+    if (w->Flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_ChildMenu | ImGuiWindowFlags_NoNav)) return false;
+    return w->DockNode == nullptr && !w->DockIsActive;
+}
+
 // ---------------------------------------------------------------------------
 // UI v2: シーンビューの上に重ねる表示（定規・Play 中の黄の枠と「Play 中」の札）。入力は取らない（NoInputs）。
 //   定規 = 上辺と左辺の 22px の帯。目盛りは「カメラの注視点が地面（y=0）と交わる点」を原点にして、地面の X / Z を 1 / 5 / 10 m… 刻みで写したもの
@@ -103,7 +112,7 @@ void DrawViewportOverlayV2(const EditorContext& ctx, const Camera* camera, bool 
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBackground |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoInputs |
         ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-    if (!settingsv2::Showing()) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // シーンのパネルをクリックしても定規が隠れないように（設定窓の上には出ない）
+    if (!FloatingToolWindowFocused()) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // シーンのパネルをクリックしても定規が隠れないように（浮き窓の上には出ない）
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 mx(pos.x + size.x, pos.y + size.y);
 
@@ -1039,7 +1048,7 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_AlwaysAutoResize |
                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                 ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-            if (!anyPopup && !settingsv2::Showing()) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // シーンのパネルをクリックしても塊が隠れない
+            if (!anyPopup && !FloatingToolWindowFocused()) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // シーンのパネルをクリックしても塊が隠れない
         };
         auto endFloat = [&]()
         {

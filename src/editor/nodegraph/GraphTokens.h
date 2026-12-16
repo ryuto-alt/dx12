@@ -52,6 +52,16 @@ inline GraphTokens MakeGraphTokens()
     t.gridMinor    = UA(Lerp(bg1, theme::Text, 0.10f), 0.55f);
     t.gridMajor    = UA(Lerp(bg1, theme::Text, 0.20f), 0.80f);
     t.gridAxis     = UA(Lerp(bg1, theme::Text, 0.32f), 0.90f);
+    if (ui::v2::Active())
+    {
+        // UI v2（A+）: 地は VIEW の平らな黒（周辺を沈めない）。格子は細い 2 段（小 = 淡い / 大 = ヘアライン / 軸 = 強い線）。
+        const ImVec4 view = ui::v2::V4(ui::v2::tok::kView);
+        t.canvasBg     = U(view);
+        t.canvasBgEdge = U(view);
+        t.gridMinor    = UA(ui::v2::V4(ui::v2::tok::kLineHair), 0.45f);
+        t.gridMajor    = UA(ui::v2::V4(ui::v2::tok::kLineHair), 1.0f);
+        t.gridAxis     = UA(ui::v2::V4(ui::v2::tok::kLineStrong), 1.0f);
+    }
 
     t.nodeBody        = U(Lerp(bg2, bg1, 0.10f));
     t.nodeBodyHover   = U(Lerp(bg2, bg3, 0.55f));

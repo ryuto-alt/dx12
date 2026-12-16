@@ -5,6 +5,8 @@
 #include "core/AtomicFileJson.h"
 #include "editor/EditorContext.h"
 #include "editor/UiWidgets.h"
+#include "editor/UiV2Editor.h"
+#include <imgui_internal.h>
 #include "editor/nodegraph/GraphView.h"
 #include "editor/nodegraph/SandboxGraphModel.h"
 #include "editor/nodegraph/SandboxSamples.h"
@@ -157,6 +159,10 @@ static void RenderSandbox(EditorContext& ctx)
     s.pending.clear();
 
     // ---- ツールバー ----
+    // UI v2: 帯（S2・下辺にヘアライン）を内容の後ろへ敷く。内容を前面チャンネル、帯を背面チャンネルへ描く。
+    const bool v2bands = ui::v2e::On();
+    ImDrawListSplitter bandSplit;
+    if (v2bands) { bandSplit.Split(ImGui::GetWindowDrawList(), 2); bandSplit.SetCurrentChannel(ImGui::GetWindowDrawList(), 1); }
     ImGui::SetCursorPos(ImVec2(ui::Px(8.0f), ImGui::GetCursorPosY() + ui::Px(6.0f)));   // タイトルバーの下から（SetCursorPos は窓の左上基準）
     ImGui::BeginGroup();
     {
@@ -230,6 +236,17 @@ static void RenderSandbox(EditorContext& ctx)
         }
     }
     ImGui::EndGroup();
+    if (v2bands)
+    {
+        namespace v2e = ui::v2e;
+        ImDrawList* bdl = ImGui::GetWindowDrawList();
+        const ImVec2 wp = ImGui::GetWindowPos();
+        const float y0 = ImGui::GetItemRectMin().y - ui::Px(6.0f), y1 = ImGui::GetItemRectMax().y + ui::Px(6.0f);
+        bandSplit.SetCurrentChannel(bdl, 0);
+        bdl->AddRectFilled(ImVec2(wp.x, y0), ImVec2(wp.x + ImGui::GetWindowWidth(), y1), v2e::U(v2e::tok::kS2));
+        bdl->AddRectFilled(ImVec2(wp.x, y1 - 1.0f), ImVec2(wp.x + ImGui::GetWindowWidth(), y1), v2e::U(v2e::tok::kLineHair));
+        bandSplit.Merge(bdl);
+    }
 
     // ---- キャンバス ----
     // ImGui の ContentRegionAvail はウィンドウの余白・スクロール量に影響されるので、ウィンドウの下端から絶対位置で決める
@@ -249,6 +266,13 @@ static void RenderSandbox(EditorContext& ctx)
 
     // ---- ステータスバー ----
     {
+        if (ui::v2e::On())
+        {
+            namespace v2e = ui::v2e;
+            ImDrawList* sdl = ImGui::GetWindowDrawList();
+            sdl->AddRectFilled(ImVec2(winPos.x, winBottom - statusH), ImVec2(winPos.x + ImGui::GetWindowWidth(), winBottom), v2e::U(v2e::tok::kS2));
+            sdl->AddRectFilled(ImVec2(winPos.x, winBottom - statusH), ImVec2(winPos.x + ImGui::GetWindowWidth(), winBottom - statusH + 1.0f), v2e::U(v2e::tok::kLineHair));
+        }
         ImGui::SetCursorScreenPos(ImVec2(winPos.x + ui::Px(10.0f), winBottom - statusH + (statusH - ImGui::GetTextLineHeight()) * 0.5f));
         const ng::GraphViewStats& st = v.Stats();
         const ng::Selection& sel = v.GetSelection();
