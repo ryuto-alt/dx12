@@ -7,6 +7,7 @@
 //   paint    : 縁 1px の画素合わせ
 // 実行: ctest --output-on-failure -R UiV2
 
+#define _CRT_SECURE_NO_WARNINGS
 #include "gui/uiv2/GraphiteTokensV2.h"
 #include "gui/uiv2/UiShapeMath.h"
 #include "gui/uiv2/UiShapes.h"
