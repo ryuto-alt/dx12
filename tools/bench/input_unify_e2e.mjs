@@ -69,6 +69,11 @@ try {
   // 小さい手順に分ける（どこかで止まったら、その手順の名前が出る）
   for (const [step, code] of [
     ["bind(キー+寄与)", "actions.bind('move', KEY_D, 1, 0, 0); actions.bind('move', KEY_W, 0, 1, 0); return 'ok'"],
+    ["bind(文字列)", "actions.bind('f4', 'PAD_LT'); return 'ok'"],
+    ["bind(数値のパッド)", "actions.bind('f5', PAD_RB); return 'ok'"],
+    ["bind({文字列})", "actions.bind('f1', {'MOUSE_LEFT'}); return 'ok'"],
+    ["bind({数値})", "actions.bind('f2', {PAD_RB}); return 'ok'"],
+    ["bind({閾値つき})", "actions.bind('f3', {'PAD_LT', threshold = 0.4}); return 'ok'"],
     ["bind(リスト)", "actions.bind('fire', {'MOUSE_LEFT', PAD_RB, {'PAD_LT', threshold = 0.4}}); return 'ok'"],
     ["bindAxis", "actions.bindAxis('move.x', { axis = PAD_LX }); actions.bindAxis('move.y', { axis = PAD_LY }); return 'ok'"],
     ["bindings", "return table.concat(actions.bindings('jump'), ',')"],
