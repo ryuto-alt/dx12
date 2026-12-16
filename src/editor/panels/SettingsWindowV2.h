@@ -37,6 +37,9 @@ struct Binds
 // 窓を 1 枚描く（ctx.showEngineSettings が立っている間、毎フレーム）。窓名は従来と同じ "エンジン設定###エンジン設定"。
 void Draw(EditorContext& ctx, const Binds& b);
 
+// 設定窓を直近のフレームで描いたか。ビューポートの浮きパーツ（毎フレーム最前面へ出る）が、設定窓の上に被らないための判定。
+bool Showing();
+
 // 純ロジック（テスト用）: 検索語 q が label / desc / group のどれかに含まれるか（ASCII は大文字小文字を無視、空の q は常に true）。
 bool Matches(const char* q, const char* label, const char* desc, const char* group);
 

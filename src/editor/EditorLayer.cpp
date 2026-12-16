@@ -53,6 +53,7 @@
 #include "editor/panels/PlayLogPanel.h"
 #include "editor/panels/PlayKeepPanel.h"
 #include "editor/panels/AssetUsagePanel.h"
+#include "editor/panels/ProfilerPanel.h"
 
 #pragma warning(push)
 #pragma warning(disable: 4100 4189 4201 4244 4267 4996)
@@ -463,6 +464,8 @@ void EditorLayer::Render(bool isPlaying,
     RenderPlayKeepModal(*m_ctx, scene);
     // 参照元の窓 / 未使用アセットの窓（E2）
     RenderAssetUsagePanels(*m_ctx, scene);
+    // プロファイラ窓（UI v2 R3）
+    RenderProfilerPanel(*m_ctx);
 
     m_assetBrowser->Render(*m_ctx, clock->GetDeltaTime());
 

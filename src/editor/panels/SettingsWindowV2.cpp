@@ -56,6 +56,7 @@ struct Cat { std::string id, label, icon, group; };
 // ---- 窓の状態（1 窓だけ）----
 struct State
 {
+    int lastFrame = -10;
     int mode = 0;                 // 0 = エンジン / 1 = プロジェクト
     std::string cat[2] = {"graphics", "loading"};
     char query[96] = {};
@@ -466,12 +467,15 @@ bool Matches(const char* q, const char* label, const char* desc, const char* gro
     return IcontainsAscii(label ? label : "", n) || IcontainsAscii(desc ? desc : "", n) || IcontainsAscii(group ? group : "", n);
 }
 
+bool Showing() { return ImGui::GetFrameCount() - S().lastFrame <= 2; }
+
 void Draw(EditorContext& ctx, const Binds& b)
 {
     State& st = S();
+    st.lastFrame = ImGui::GetFrameCount();
     ImGuiViewport* vp = ImGui::GetMainViewport();
-    const float W = std::min(vp->Size.x - P(48.0f), P(1500.0f));
-    const float H = std::min(vp->Size.y - P(64.0f), P(780.0f));
+    const float W = std::min(vp->Size.x - P(96.0f), P(2100.0f));
+    const float H = std::min(vp->Size.y - P(64.0f), P(1170.0f));
     ImGui::SetNextWindowSize(ImVec2(W, H), ImGuiCond_Always);
     ImGui::SetNextWindowPos(ImVec2(vp->GetCenter().x, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));

@@ -231,7 +231,7 @@ void AssetBrowserPanel::LoadPrefs()
 {
     m_prefsLoaded = true;
     m_listView   = prefs::GetBool("asset.listView", false);
-    m_cellSize   = (std::max)(56.0f, (std::min)(192.0f, prefs::GetFloat("asset.cellSize", 96.0f)));
+    m_cellSize   = (std::max)(56.0f, (std::min)(192.0f, prefs::GetFloat("asset.cellSize", ui::v2e::On() ? 164.0f : 96.0f)));   // v2 は大きいタイル（見本は 1 枚 150px 超）
     m_treeWidth  = (std::max)(90.0f, (std::min)(420.0f, prefs::GetFloat("asset.treeWidth", 170.0f)));
     m_sortKey    = static_cast<abl::SortKey>((std::max)(0, (std::min)(abl::kSortKeyCount - 1, prefs::GetInt("asset.sortKey", 0))));
     m_sortAsc    = prefs::GetBool("asset.sortAsc", true);
@@ -1017,7 +1017,8 @@ void AssetBrowserPanel::DrawGrid(EditorContext& ctx)
     const float ts = (std::max)(ui::Px(16.0f), ui::Px((std::max)(m_cellSize - 24.0f, 0.0f)));   // サムネイルの 1 辺（m_cellSize は論理 px）
     const float gap = ui::Px(6.0f);
     const float cellW = ts + ui::Px(16.0f);
-    const float rowH = ts + ImGui::GetTextLineHeight() + ui::Px(18.0f);
+    // v2: 名前の下に「種別 … サイズ」の 2 行目が入る
+    const float rowH = ts + ImGui::GetTextLineHeight() * (ui::v2e::On() ? 2.0f : 1.0f) + ui::Px(ui::v2e::On() ? 26.0f : 18.0f);
     const int count = static_cast<int>(m_view.size());
     const abl::GridMetrics g = abl::ComputeGrid(count, ImGui::GetContentRegionAvail().x - ui::Px(4.0f), cellW);
     m_lastColumns = g.columns;
@@ -1140,6 +1141,30 @@ void AssetBrowserPanel::DrawGridCell(EditorContext& ctx, int viewIdx, float x, f
         const float maxW = cw - ui::Px(6.0f);
         const std::string name = text::EllipsizeEnd(e.name, maxW, ImGui::GetFont(), ImGui::GetFontSize(), true);
         const float nameW = ImGui::CalcTextSize(name.c_str()).x;
+        if (ui::v2e::On())
+        {
+            // UI v2: 名前は左寄せ（T1・太字）、2 行目に種別（T3）と右寄せのサイズ（T3・等幅）
+            namespace v2e = ui::v2e;
+            const float tx = thumbX + v2e::PF(2.0f);
+            const float tw = ts - v2e::PF(4.0f);
+            ui::PushBold();
+            const std::string n2 = text::EllipsizeEnd(e.name, tw, ImGui::GetFont(), ImGui::GetFontSize(), true);
+            dl->AddText(ImVec2(tx, nameY), v2e::U(v2e::tok::kT1), n2.c_str());
+            ui::PopBold();
+            const float y2 = nameY + ImGui::GetTextLineHeight() + ui::Px(2.0f);
+            dl->AddText(ImVec2(tx, y2), v2e::U(v2e::tok::kT3), isUp ? "" : abl::KindLabel(e.kind));
+            if (!isUp && !e.isDir)
+            {
+                const std::string sz = abl::FormatSize(e.size);
+                ui::PushMono();
+                const float sw = ImGui::CalcTextSize(sz.c_str()).x;
+                dl->AddText(ImVec2(tx + tw - sw, y2), v2e::U(v2e::tok::kT3), sz.c_str());
+                ui::PopMono();
+            }
+            if (!renaming) HandleItemInteraction(ctx, e, viewIdx, isUp);
+            ImGui::PopID();
+            return;
+        }
         // フォルダは白、ファイルは少し落として「入れ物」と「中身」を見分けやすくする
         dl->AddText(ImVec2(x + (cw - nameW) * 0.5f, nameY),
                     ImGui::GetColorU32(e.isDir || selected ? th::Text : th::TextMid), name.c_str());
@@ -1151,8 +1176,56 @@ void AssetBrowserPanel::DrawGridCell(EditorContext& ctx, int viewIdx, float x, f
 
 // ============================================================ リスト表示
 
+// UI v2 の列の位置（表の左端からの px。物理）。名前 / 種別 / サイズ（右寄せ）/ 更新日 / 場所。
+struct V2ListCols { float name, type, sizeRight, mod, place; };
+static V2ListCols V2Cols(float w)
+{
+    return {ui::Px(40.0f), w * 0.36f, w * 0.52f, w * 0.56f, w * 0.78f};
+}
+
 void AssetBrowserPanel::DrawListHeader()
 {
+    if (ui::v2e::On())
+    {
+        // UI v2: 見出しは T3（下線 1px）。名前 / 種別 / サイズ / 更新日 は並べ替え、場所は表示だけ。
+        namespace v2e = ui::v2e;
+        const float rowH = (std::max)(ImGui::GetFrameHeight(), ui::Px(34.0f));
+        const float w = ImGui::GetContentRegionAvail().x;
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + rowH), v2e::U(v2e::tok::kS1));
+        dl->AddRectFilled(ImVec2(p.x, p.y + rowH - 1.0f), ImVec2(p.x + w, p.y + rowH), v2e::U(v2e::tok::kLineHair));
+        const V2ListCols c = V2Cols(w);
+        struct Col { const char* label; float x0, x1; abl::SortKey key; bool sortable; bool right; };
+        const Col cols[] = {
+            {"名前", c.name, c.type, abl::SortKey::Name, true, false}, {"種別", c.type, c.sizeRight - ui::Px(70.0f), abl::SortKey::Type, true, false},
+            {"サイズ", c.sizeRight - ui::Px(70.0f), c.sizeRight, abl::SortKey::Size, true, true}, {"更新日", c.mod, c.place, abl::SortKey::Modified, true, false},
+            {"場所", c.place, w, abl::SortKey::Name, false, false},
+        };
+        for (int i = 0; i < 5; ++i)
+        {
+            const Col& cl = cols[i];
+            ImGui::SetCursorScreenPos(ImVec2(p.x + cl.x0, p.y));
+            ImGui::PushID(i);
+            if (ImGui::InvisibleButton("##col", ImVec2((std::max)(cl.x1 - cl.x0, 1.0f), rowH)) && cl.sortable)
+            {
+                if (m_sortKey == cl.key) m_sortAsc = !m_sortAsc; else { m_sortKey = cl.key; m_sortAsc = true; }
+                m_viewDirty = true;
+                SavePrefs();
+            }
+            const bool hov = ImGui::IsItemHovered();
+            ImGui::PopID();
+            const bool cur = cl.sortable && m_sortKey == cl.key;
+            const float tw = ImGui::CalcTextSize(cl.label).x;
+            const float tx = cl.right ? p.x + cl.x1 - tw - ui::Px(6.0f) : p.x + cl.x0 + ui::Px(4.0f);
+            dl->AddText(ImVec2(tx, p.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f), v2e::U(cur || hov ? v2e::tok::kT1 : v2e::tok::kT3), cl.label);
+            if (cur)
+                ui::DrawIconCentered(dl, m_sortAsc ? ICON_ARROW_UP : ICON_ARROW_DOWN, ImVec2(tx + tw + ui::Px(10.0f), p.y + rowH * 0.5f), v2e::U(v2e::tok::kT2), ui::Px(12.0f));
+        }
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + rowH));
+        ImGui::Dummy(ImVec2(1.0f, ui::Px(1.0f)));
+        return;
+    }
     // 列見出し（クリックで並び順を切り替える）。固定（スクロールしない）。
     const float rowH = ImGui::GetFrameHeight();
     const float w = ImGui::GetContentRegionAvail().x;
@@ -1202,7 +1275,8 @@ void AssetBrowserPanel::DrawListHeader()
 
 void AssetBrowserPanel::DrawListRows(EditorContext& ctx)
 {
-    const float rowH = (std::max)(ImGui::GetFrameHeight(), ui::Px(24.0f));
+    const bool v2on = ui::v2e::On();
+    const float rowH = (std::max)(ImGui::GetFrameHeight(), ui::Px(v2on ? 36.0f : 24.0f));
     const int count = static_cast<int>(m_view.size());
     m_lastColumns = 1;
 
@@ -1260,6 +1334,64 @@ void AssetBrowserPanel::DrawListRows(EditorContext& ctx)
                     ui::PopTableStyle();
                 }
                 dl->AddRectFilled(ImVec2(ir.Min.x, p.y), ImVec2(ir.Max.x, p.y + rowH), zebra);
+            }
+
+            if (v2on)
+            {
+                // UI v2: 大アイコン（画像は小サムネ）/ 名前 T1 / 種別 T3 / サイズ（右寄せ・等幅）/ 更新日 / 場所
+                namespace v2e = ui::v2e;
+                const V2ListCols c = V2Cols(w);
+                const float ic2 = rowH - ui::Px(10.0f);
+                const u64 hnd = e.isDir ? 0 : ThumbHandleFor(e);
+                const ImVec2 icC(p.x + ui::Px(20.0f), p.y + rowH * 0.5f);
+                if (hnd != 0)
+                    dl->AddImageRounded(static_cast<ImTextureID>(hnd), ImVec2(icC.x - ic2 * 0.5f, icC.y - ic2 * 0.5f), ImVec2(icC.x + ic2 * 0.5f, icC.y + ic2 * 0.5f),
+                                        ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, ui::PxF(4.0f));
+                else
+                {
+                    static const char* kIds2[] = {"asset.folder", "asset.model", "asset.texture", "asset.scene", "asset.lua", "asset.audio", "asset.prefab",
+                                                  "asset.shader", "asset.material", "asset.animation", "asset.texture", "asset.material", "asset.sequence",
+                                                  "asset.particle", "asset.unopak"};
+                    const int ki = static_cast<int>(e.kind);
+                    v2e::DrawLargeIcon(dl, (ki >= 0 && ki < 15) ? kIds2[ki] : "asset.unopak", isUp ? ICON_ARROW_UP : KindGlyph(e.kind), icC, ic2,
+                                       ImGui::GetColorU32(th::TextMid));
+                }
+                if (!isUp) DrawGitMark(dl, ctx.GitMarkOf(e.path.string(), e.isDir), ImVec2(icC.x + ic2 * 0.5f - ui::Px(2.0f), p.y + ui::Px(9.0f)));
+                const float ty = p.y + (rowH - ImGui::GetTextLineHeight()) * 0.5f;
+                if (renaming)
+                {
+                    ImGui::SetCursorScreenPos(ImVec2(p.x + c.name - ui::Px(2.0f), p.y + ui::Px(2.0f)));
+                    ImGui::SetNextItemWidth((std::max)(c.type - c.name - ui::Px(8.0f), ui::Px(80.0f)));
+                    DrawRenameField(ctx);
+                    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + rowH));
+                }
+                else
+                {
+                    dl->PushClipRect(ImVec2(p.x + c.name, p.y), ImVec2(p.x + c.type - ui::Px(8.0f), p.y + rowH), true);
+                    dl->AddText(ImVec2(p.x + c.name, ty), v2e::U(v2e::tok::kT1), e.name.c_str());
+                    dl->PopClipRect();
+                    if (!isUp)
+                    {
+                        dl->AddText(ImVec2(p.x + c.type, ty), v2e::U(v2e::tok::kT3), abl::KindLabel(e.kind));
+                        ui::PushMono();
+                        if (!e.isDir)
+                        {
+                            const std::string sz = abl::FormatSize(e.size);
+                            dl->AddText(ImVec2(p.x + c.sizeRight - ImGui::CalcTextSize(sz.c_str()).x - ui::Px(6.0f), ty), v2e::U(v2e::tok::kT2), sz.c_str());
+                        }
+                        dl->AddText(ImVec2(p.x + c.mod, ty), v2e::U(v2e::tok::kT3), FormatTicks(e.mtime).c_str());
+                        ui::PopMono();
+                        std::error_code ec;
+                        std::string rel = std::filesystem::relative(e.path.parent_path(), m_assetsRoot.parent_path(), ec).generic_string();
+                        if (ec || rel.empty()) rel = e.path.parent_path().filename().generic_string();
+                        dl->PushClipRect(ImVec2(p.x + c.place, p.y), ImVec2(p.x + w - ui::Px(8.0f), p.y + rowH), true);
+                        dl->AddText(ImVec2(p.x + c.place, ty), v2e::U(v2e::tok::kT3), rel.c_str());
+                        dl->PopClipRect();
+                    }
+                    HandleItemInteraction(ctx, e, i, isUp);
+                }
+                ImGui::PopID();
+                continue;
             }
 
             // アイコン or 小サムネイル

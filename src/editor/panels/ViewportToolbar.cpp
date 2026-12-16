@@ -8,7 +8,8 @@
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
 #include "editor/UiV2Editor.h"
-#include "editor/UiMotion.h"     // アクティブツールの下線のスライド（kToolUnderline）
+#include "editor/panels/SettingsWindowV2.h"
+#include "editor/UiMotion.h"    // アクティブツールの下線のスライド（kToolUnderline）
 #include "editor/EditorCommandTable.h"
 #include "gui/VirtualInputImGui.h"   // dx12_imgui_find 用アンカー
 #include "ecs/components/GridPlane.h"
@@ -102,7 +103,7 @@ void DrawViewportOverlayV2(const EditorContext& ctx, const Camera* camera, bool 
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBackground |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoInputs |
         ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-    ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // シーンのパネルをクリックしても定規が隠れないように
+    if (!settingsv2::Showing()) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // シーンのパネルをクリックしても定規が隠れないように（設定窓の上には出ない）
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 mx(pos.x + size.x, pos.y + size.y);
 
@@ -1038,7 +1039,7 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_AlwaysAutoResize |
                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                 ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-            if (!anyPopup) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // シーンのパネルをクリックしても塊が隠れない
+            if (!anyPopup && !settingsv2::Showing()) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // シーンのパネルをクリックしても塊が隠れない
         };
         auto endFloat = [&]()
         {

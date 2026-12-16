@@ -217,6 +217,7 @@ inline void SetLargeIconLoader(LargeIconLoader f) { LargeIconLoaderRef() = f; }
 inline void DrawLargeIcon(ImDrawList* dl, const char* id, const char* fallbackGlyph, ImVec2 center, float px, ImU32 tint)
 {
     if (!dl) return;
+    if (v2::icons::DrawLarge(dl, id, center, px)) return;   // R2 のローダ（画像はそのままの色で）
     if (LargeIconLoader ld = LargeIconLoaderRef())
     {
         int sz = 128;

@@ -240,6 +240,30 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
     //   cpuScopeMs … picking/gizmo の計測を perf_stats の cpuScopeMs に載せるため
     m_editorCtx->drawItems  = &m_drawItems;
     m_editorCtx->cpuScopeMs = m_cpuMs;
+    // プロファイラ窓へ perf リングを古い順に貸す（読むだけ。UI スレッド = 書き込みと同じスレッド）
+    m_editorCtx->perfHistory = [this](PerfViewFrame* out, u32 maxN, u64* firstNo) -> u32 {
+        const u64 total = m_perfTotalFrames;
+        const u32 have = static_cast<u32>(std::min<u64>(total, kPerfHistory));
+        const u32 n = std::min(have, maxN);
+        const u64 first = total - n;
+        if (firstNo) *firstNo = first;
+        for (u32 i = 0; i < n; ++i)
+        {
+            const PerfFrame& s = m_perfHistory[static_cast<size_t>((first + i) % kPerfHistory)];
+            PerfViewFrame& d = out[i];
+            d = PerfViewFrame{};
+            d.frameMs = s.frameMs; d.workMs = s.workMs; d.draws = s.draws;
+            d.gpuTotalMs = s.gpuMs[GpuTimer::Total];
+            d.gpu[PgShadow]   = s.gpuMs[GpuTimer::Shadows];
+            d.gpu[PgPrepass]  = s.gpuMs[GpuTimer::PrepassSSAO];
+            for (u32 k = GpuTimer::ClusterCull; k <= GpuTimer::HiZ; ++k) d.gpu[PgLighting] += s.gpuMs[k];
+            d.gpu[PgMain]     = s.gpuMs[GpuTimer::MainScene] + s.gpuMs[GpuTimer::Particles];
+            d.gpu[PgPost]     = s.gpuMs[GpuTimer::PostFX];
+            d.gpu[PgUi]       = s.gpuMs[GpuTimer::UI];
+            for (u32 k = 0; k < CpuScopeCount; ++k) d.cpuMs[k] = s.cpuMs[k];
+        }
+        return n;
+    };
 
     // ★仮想入力モード / --background は窓を作る【前】に立てる。窓の生成中に届く実入力メッセージも
     //   最初から遮断でき、起動の最初の 1 フレームからフォアグラウンドを取らない。
