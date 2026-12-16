@@ -1140,6 +1140,7 @@ dx12_stop()
 - `physics_query {op:"ray"|"ray_all"|"sphere"|"capsule"|"box"|"overlap_box"|"overlap_sphere", …, mask?:["Enemy","Default"], ignore?:[id|name], all?:bool}`
   … 球 / カプセル / 箱を direction へ動かして最初に当たる相手を返す。`mask` 省略 = IgnoreRaycast 以外の全部。返り値 `{hit, entityId, name, point, normal, distance, fraction, layer, layerName}`。Playing 中のみ意味がある。
 - `physics_layers {op:"get"|"set", names?:{"6":"Wall"}, collide?:[["Projectile","Player",false]], reset?, dryRun?}` … 名前 32 個と衝突行列（`assets/physics_layers.json`）。set は保存まで行う。
+- `input_actions {op:"list"|"set"|"remove", action?, bindings?:["KEY_SPACE","PAD_A",{bind:"PAD_RT",threshold:0.3}], append?, axis?:{neg:[..],pos:[..],axis:"PAD_LX",deadzone?}, index?, dryRun?}` … 入力アクション（割り当て・軸アクション）。set / remove は `input_bindings.json` へ保存まで行う。`dryRun:true` で前後（`before` / `after`）だけ返す。Undo は無い（`before` を返すので戻せる）。
 - `set_entity_layer {name|entity, layer:0..31|"Enemy", dryRun?}` … RigidBody / CharacterController の layer（Undo 可）。`get_physics_state` の `layer` で確かめる。
 - 行列で外した組は物理でも素通りになる。静的同士は常に衝突しない。`triggers` は予約で今は効果なし。
 

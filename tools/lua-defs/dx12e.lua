@@ -970,6 +970,10 @@ function Input:isPadButtonDown(pad, button) end
 ---@return boolean
 function Input:isPadButtonPressed(pad, button) end
 
+---最後に操作したデバイス。切り替わると OnInputDeviceChanged(dev) が呼ばれる
+---@return "keyboard"|"gamepad"
+function Input:lastDevice() end
+
 ---ゲームパッドボタンを離した瞬間だけ true
 ---@param pad integer 0..3
 ---@param button integer PAD_* 定数
@@ -2356,6 +2360,33 @@ PAD_B          = 0x2000
 PAD_X          = 0x4000
 PAD_Y          = 0x8000
 
+-- actions 用の定数（actions.bind / bindAxis に渡す）
+MOUSE_LEFT   = 1
+MOUSE_RIGHT  = 2
+MOUSE_MIDDLE = 4
+-- パッドの軸の番号（bindAxis の axis=）
+PAD_LX = 0
+PAD_LY = 1
+PAD_RX = 2
+PAD_RY = 3
+PAD_LT = 4
+PAD_RT = 5
+-- パッドの軸の方向（bind の割り当て。"PAD_LX+" の文字列でも同じ。LT / RT は *_POS だけ）
+PAD_LX_POS = 0x3001
+PAD_LX_NEG = 0x3000
+PAD_LY_POS = 0x3003
+PAD_LY_NEG = 0x3002
+PAD_RX_POS = 0x3005
+PAD_RX_NEG = 0x3004
+PAD_RY_POS = 0x3007
+PAD_RY_NEG = 0x3006
+PAD_LT_POS = 0x3009
+PAD_RT_POS = 0x300B
+
+---デバイスが切り替わったときの通知（game.lua のグローバル関数。各スクリプトは OnInputDeviceChanged(self, dev)）
+---@param dev "keyboard"|"gamepad"
+function OnInputDeviceChanged(dev) end
+
 -- ============================================================
 -- アタッチスクリプトの規約（properties / OnStart / OnUpdate / self）
 -- ============================================================
@@ -3006,7 +3037,8 @@ hw = nil
 
 -- ============================================================
 -- actions: キー割り当て（リマップ可能な入力。`.` で呼ぶ）
---   bind に渡せるのは KEY_* だけ（PAD_* は読み込み時に捨てられる）。
+--   bind に渡せるのは キー(KEY_*) / マウス(MOUSE_*) / パッドのボタン(PAD_A など) / 軸の方向(PAD_LX_POS か "PAD_LX+")。
+--   数値でも文字列でもよく、複数はリスト {KEY_SPACE, PAD_A} で渡す。軸アクションは bindAxis / axis / vector。
 --   同じ (name, key) を何度 bind しても積み増さない（寄与は上書き）。
 --   hardware.json の "actions" で割り当てた物理チャンネルも同じ名前で効く。
 -- ============================================================
@@ -3014,13 +3046,49 @@ hw = nil
 ---@class ActionsApi
 local ActionsApi = {}
 
----name に key を割り当てる
+---name に割り当てを足す（キー / マウス / パッドのボタン / パッドの軸の方向。複数はリスト）
 ---@param name string アクション名
----@param key integer KEY_*
----@param x? number 寄与ベクトル（移動なら方向。省略時 (1,0,0)＝ボタン用）
+---@param binding integer|string|table KEY_* / MOUSE_* / PAD_*（ボタン）/ PAD_LX_POS など、または "KEY_SPACE" "PAD_A" "PAD_LX+"、{"PAD_LX+", threshold=0.3}、{KEY_SPACE, PAD_A}
+---@param x? number 寄与ベクトル（移動なら方向。省略時 (1,0,0)＝ボタン用。末尾の数値として渡す）
 ---@param y? number 省略時 0
 ---@param z? number 省略時 0
-function ActionsApi.bind(name, key, x, y, z) end
+function ActionsApi.bind(name, binding, x, y, z) end
+
+---軸アクションを定義する。actions.axis(name) が -1..1 を返す
+---@param name string
+---@param def {neg?: integer|string|table, pos?: integer|string|table, axis?: integer|string, deadzone?: number}
+function ActionsApi.bindAxis(name, def) end
+
+---軸アクションの値（-1..1。キーとスティックのうち絶対値が大きい方）
+---@param name string
+---@return number
+function ActionsApi.axis(name) end
+
+---2D の入力。bind の寄与 (x, y) と軸アクション "<name>.x" / "<name>.y" の合成。長さは最大 1（斜めを丸める）
+---@param name string
+---@return number x
+---@return number y
+function ActionsApi.vector(name) end
+
+---今のデバイスに合ったボタン名（"Space" / "A" / "LS Right" / "Left Click"）。なければ空文字
+---@param name string
+---@return string
+function ActionsApi.glyph(name) end
+
+---割り当ての名前のリスト（{"KEY_SPACE", "PAD_A"}）。順番は rebind の番号
+---@param name string
+---@return string[]
+function ActionsApi.bindings(name) end
+
+---index（1 始まり）番目の割り当てを差し替える
+---@param name string
+---@param index integer
+---@param binding integer|string|table
+---@return boolean
+function ActionsApi.rebind(name, index, binding) end
+
+---いまの割り当てを %APPDATA% 側（ユーザーの上書き）へ保存する。配布ゲームでは save() と同じ
+function ActionsApi.saveUserBindings() end
 
 ---押されているキーの寄与を合算して返す（移動ベクトル）
 ---@param name string

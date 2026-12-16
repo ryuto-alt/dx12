@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "editor/EditorTheme.h"
+#include "editor/PropertyGrid.h"   // ui::Px
 #include "engine/input/ActionMap.h"
 
 namespace dx12e::editor
