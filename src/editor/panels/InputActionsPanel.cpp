@@ -35,7 +35,9 @@ bool DrawInputActionsEditor(ActionMap& map, const std::function<void()>& save)
 {
     bool changed = false;
     ImGui::PushID("input_actions");
-    ImGui::TextColored(theme::TextDim, "名前は KEY_SPACE / W / MOUSE_LEFT / PAD_A / PAD_LX+ / PAD_RT の形。保存先: input_bindings.json");
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextColored(theme::TextDim, "名前は KEY_SPACE / MOUSE_LEFT / PAD_A / PAD_LX+ の形。保存先: input_bindings.json");
+    ImGui::PopTextWrapPos();
 
     std::vector<std::string> names;
     for (const auto& kv : map.Bindings()) names.push_back(kv.first);
@@ -74,12 +76,13 @@ bool DrawInputActionsEditor(ActionMap& map, const std::function<void()>& save)
                     {
                         ImGui::SameLine(0.0f, ui::Px(8.0f));
                         float thr = b.thr;
-                        ImGui::SetNextItemWidth(ui::Px(90.0f));
-                        if (ImGui::SliderFloat("##thr", &thr, 0.05f, 0.95f, "しきい値 %.2f"))
+                        ImGui::SetNextItemWidth(ui::Px(70.0f));
+                        if (ImGui::SliderFloat("##thr", &thr, 0.05f, 0.95f, "%.2f"))
                         {
                             map.Rebind(action, i, b.key, thr);
                             changed = true;
                         }
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("しきい値（この値を越えると押した扱い）");
                     }
                     ImGui::SameLine(0.0f, ui::Px(8.0f));
                     if (ImGui::SmallButton("削除"))
