@@ -48,6 +48,7 @@ namespace v2e = ::dx12e::ui::v2e;
 namespace tok = ::dx12e::ui::v2e::tok;
 
 constexpr float kBudgetMs = 16.6f;
+constexpr float kOverMs = kBudgetMs * 1.1f;   // 予算を 1 割超えたら「超過」（VSync の揺れで毎フレームが橙にならないように）
 constexpr u32 kMaxFrames = 240;
 
 float P(float l) { return v2e::PF(l); }
@@ -101,12 +102,14 @@ void RenderProfilerPanel(EditorContext& ctx)
     ImGui::PopStyleVar();
     if (!open) { ImGui::End(); return; }
 
+    v2e::MarkFloatingTool();
     State& st = S();
     st.n = ctx.perfHistory ? ctx.perfHistory(st.frames, kMaxFrames, &st.firstNo) : 0;
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 o = ImGui::GetWindowPos();
-    const ImVec2 size = ImGui::GetWindowSize();
+    // タイトルバーの下から描く（余白 0 なのでカーソルの位置 = 内容の左上）
+    const ImVec2 o = ImGui::GetCursorScreenPos();
+    const ImVec2 size(ImGui::GetWindowSize().x, ImGui::GetWindowPos().y + ImGui::GetWindowSize().y - o.y);
     const float lineH = ImGui::GetTextLineHeight();
     dl->AddRectFilled(o, ImVec2(o.x + size.x, o.y + size.y), U(tok::kS1));
 
@@ -119,7 +122,7 @@ void RenderProfilerPanel(EditorContext& ctx)
 
     std::vector<float> ft(st.n);
     for (u32 i = 0; i < st.n; ++i) ft[i] = st.frames[i].frameMs;
-    const profiler::Stats stats = profiler::Compute(ft.data(), static_cast<int>(st.n), kBudgetMs);
+    const profiler::Stats stats = profiler::Compute(ft.data(), static_cast<int>(st.n), kOverMs);
 
     // ---- 選択フレーム ----
     const float padX = P(28.0f);
@@ -208,7 +211,7 @@ void RenderProfilerPanel(EditorContext& ctx)
         const float f = ft[i];
         if (f <= 0.0f) continue;
         const bool isSel = static_cast<int>(i) == sel;
-        const tok::Rgba c = isSel ? tok::kT1 : (f > kBudgetMs ? tok::kWarn : tok::kLineRing);
+        const tok::Rgba c = isSel ? tok::kT1 : (f > kOverMs ? tok::kWarn : tok::kLineRing);
         dl->AddRectFilled(ImVec2(x, yOf(f)), ImVec2(x + barW, chartTop + chartH), U(c));
     }
     {

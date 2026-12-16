@@ -112,7 +112,7 @@ void DrawViewportOverlayV2(const EditorContext& ctx, const Camera* camera, bool 
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBackground |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoInputs |
         ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-    if (!FloatingToolWindowFocused()) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // シーンのパネルをクリックしても定規が隠れないように（浮き窓の上には出ない）
+    if (!FloatingToolWindowFocused() && !ui::v2e::FloatingToolOpen()) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // シーンのパネルをクリックしても定規が隠れないように（浮き窓の上には出ない）
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 mx(pos.x + size.x, pos.y + size.y);
 
@@ -1048,7 +1048,7 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_AlwaysAutoResize |
                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                 ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-            if (!anyPopup && !FloatingToolWindowFocused()) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // シーンのパネルをクリックしても塊が隠れない
+            if (!anyPopup && !FloatingToolWindowFocused() && !v2e::FloatingToolOpen()) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // シーンのパネルをクリックしても塊が隠れない
         };
         auto endFloat = [&]()
         {

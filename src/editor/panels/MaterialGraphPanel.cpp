@@ -2,6 +2,7 @@
 
 #include "core/PathResolver.h"
 #include "editor/EditorCommandTable.h"
+#include "editor/UiV2Editor.h"
 #include "editor/EditorIcons.h"
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
@@ -841,6 +842,7 @@ void Render(EditorContext& ctx)
     }
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
         ctx.floatingToolWindowHoveredThisFrame = true;
+    if (!ImGui::IsWindowDocked()) ui::v2e::MarkFloatingTool();
     ctx.materialGraphKeyFocus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
     // F8 = 次の診断へ。コマンド表の F8 は Play 中のしおり（play.bookmark）に譲ったので、窓にフォーカスがあり Play 中でないときだけここで拾う。

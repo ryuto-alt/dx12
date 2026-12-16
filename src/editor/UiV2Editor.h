@@ -207,6 +207,12 @@ inline void PopClearFrame() { ImGui::PopStyleColor(4); }
 inline float Hover01(ImGuiID id, bool hovered) { return v2::motion::Animate(id, hovered ? 1.0f : 0.0f, tok::kMsHover); }
 inline float Press01(ImGuiID id, bool held) { return v2::motion::Animate(id + 1u, held ? 1.0f : 0.0f, tok::kMsPress); }
 
+// ドックに入っていない浮き窓（設定・プロファイラ・ノードグラフなど）を開いている間は、シーンの上の浮きパーツ（品質・スナップ・カメラ速度の塊と座標）を
+// 最前面へ出さない（窓に被らないように）。窓が毎フレーム MarkFloatingTool() を呼ぶ。2 フレーム呼ばれなければ閉じたとみなす。
+inline int& FloatingToolFrameRef() { static int f = -100; return f; }
+inline void MarkFloatingTool() { FloatingToolFrameRef() = ImGui::GetFrameCount(); }
+inline bool FloatingToolOpen() { return ImGui::GetFrameCount() - FloatingToolFrameRef() <= 2; }
+
 // ---- 大アイコン（色つき PNG。R3: アセットブラウザ・設定・部品追加メニュー）----
 // 画像の読み込みは R2（feature/ui-r2）の担当。R2 とマージしたら、ローダを SetLargeIconLoader で差すだけ。
 // 読み込みが無い・まだのときは fallbackGlyph の小アイコン（アトラス）で代わりに描く。

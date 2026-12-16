@@ -104,13 +104,14 @@ try {
   if (want("settings")) await session("settings", v2, async (c) => { await cmd(c, "window.engineSettings"); await sleep(2000); await shot(c, "settings"); });
   if (want("settings")) await session("settings-project", v2, async (c) => {
     await cmd(c, "window.engineSettings"); await sleep(1500);
-    await c.call("imgui_pointer", { action: "click", x: 442, y: 118 }); await sleep(1500);
+    await c.call("imgui_pointer", { action: "click", x: 400, y: 75 }); await sleep(1500);
     await shot(c, "settings-project");
   });
   if (want("profiler")) await session("profiler", v2, async (c) => { await cmd(c, "window.profiler"); await sleep(3500); await shot(c, "profiler"); });
   if (want("assets")) await session("assets", v2, async (c) => {
-    await sleep(1500); await click(c, "アセットブラウザ"); await sleep(1200); await shot(c, "assets-grid");
-    await click(c, "##ViewList"); await sleep(1000); await shot(c, "assets-list");
+    await sleep(1500);
+    await c.call("imgui_pointer", { action: "click", x: 587, y: 886 }); await sleep(1200); await shot(c, "assets-grid");
+    await c.call("imgui_pointer", { action: "click", x: 1836, y: 936 }); await sleep(1000); await shot(c, "assets-list");
   });
   if (want("palette")) await session("palette", v2, async (c) => {
     await cmd(c, "palette.commands"); await sleep(800);

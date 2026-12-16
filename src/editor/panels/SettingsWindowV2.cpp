@@ -507,6 +507,7 @@ void Draw(EditorContext& ctx, const Binds& b)
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(3);
     if (!open) { ImGui::End(); return; }
+    v2e::MarkFloatingTool();
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 o = ImGui::GetWindowPos();

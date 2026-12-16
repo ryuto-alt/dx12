@@ -149,6 +149,7 @@ static void RenderSandbox(EditorContext& ctx)
     }
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
         ctx.floatingToolWindowHoveredThisFrame = true;
+    ui::v2e::MarkFloatingTool();
 
     ng::GraphView& v = s.view;
     ng::GraphDocument& doc = s.doc;
