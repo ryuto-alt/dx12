@@ -265,33 +265,10 @@ Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -Compression
 # 自動更新（Updater.cpp / UpdateDelta.h）は、これがあれば「手元と違うファイルだけ」を zip から Range 要求で取る（nvngx_dlss.dll・gh.exe・dxcompiler.dll など
 # 版をまたいで変わらない大きなファイルを落とさない）。無いリリース・一覧が SHA256SUMS と合わないリリースは、従来どおり zip 全体を取る。
 # 形式: #uno-update-manifest 1 / zip-name / zip-size / zip-sha256 / file <sha256> <サイズ> <相対パス>（UTF-8・LF・BOM なし）。
+. (Join-Path $here "New-UpdateManifest.ps1")
 $manifestPath = Join-Path $outDir "dx12-engine-v$version.manifest.txt"
-$zipHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
-$stageRoot = (Resolve-Path -LiteralPath $stage).Path.TrimEnd('\')
-$mLines = New-Object System.Collections.Generic.List[string]
-$mLines.Add("#uno-update-manifest 1")
-$mLines.Add("zip-name $(Split-Path -Leaf $zip)")
-$mLines.Add("zip-size $((Get-Item -LiteralPath $zip).Length)")
-$mLines.Add("zip-sha256 $zipHash")
-$mFiles = Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object {
-  [pscustomobject]@{ Rel = $_.FullName.Substring($stageRoot.Length + 1).Replace('\', '/'); Size = $_.Length; Path = $_.FullName }
-} | Sort-Object { $_.Rel } -Culture ([cultureinfo]::InvariantCulture)
-foreach ($f in $mFiles) {
-  $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $f.Path).Hash.ToLowerInvariant()
-  $mLines.Add("file $h $($f.Size) $($f.Rel)")
-}
-[IO.File]::WriteAllText($manifestPath, (($mLines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
-# zip の中の名前と一覧の名前が食い違うと、差分更新が毎回「使えない」になる（静かに全体取得へ戻る）。ここで検出して止める。
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$zf = [IO.Compression.ZipFile]::OpenRead($zip)
-try {
-  $zipNames = New-Object System.Collections.Generic.HashSet[string]
-  foreach ($e in $zf.Entries) { if (-not $e.FullName.EndsWith('/') -and -not $e.FullName.EndsWith('\')) { [void]$zipNames.Add($e.FullName.Replace('\', '/')) } }
-} finally { $zf.Dispose() }
-$missing = @($mFiles | Where-Object { -not $zipNames.Contains($_.Rel) })
-if ($missing.Count -gt 0) { Write-Error ("ファイル一覧と zip の名前が合わない（差分更新が使えなくなる）: " + (($missing | Select-Object -First 5 | ForEach-Object { $_.Rel }) -join ', ')) }
-if ($zipNames.Count -ne $mFiles.Count) { Write-Error "ファイル一覧($($mFiles.Count))と zip のファイル数($($zipNames.Count))が違う" }
-Write-Host "ファイル一覧: $($mFiles.Count) 個（$manifestPath）" -ForegroundColor Green
+$manifestCount = New-UpdateManifest -Stage $stage -Zip $zip -OutPath $manifestPath   # zip の名前との食い違いは中で検出して止める
+Write-Host "ファイル一覧: $manifestCount 個（$manifestPath）" -ForegroundColor Green
 
 Remove-Item -Recurse -Force $stage
 
