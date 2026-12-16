@@ -1617,6 +1617,19 @@ TS サーバはこれを引いて、エンジンを再ビルドしても**再起
 | `move_asset` / `delete_asset` / `import_asset` | 件数・総バイト・移動先/取り込み先が既にあるか・(delete)まだ参照されているか・破壊性 |
 | `journal_restore` | 戻る / 消えるファイルの一覧・エントリが不完全か |
 
+#### 13-4b. dryRun の差分の形（V2。全 method 共通）
+`result` に `changes` / `created` / `deleted` が必ず付く（`preview` の有無にかかわらず同じ形）。
+```
+changes: [{entity, id, component, field, before, after}]   created: [{id?, name, type?}]   deleted: [{id, name}]
+```
+- **ロールバック方式**（マニフェストの `dryRun:"rollback"`。`McpRollbackMethods()`: `set_transform` / `set_component` / `remove_component` / `set_parent` / `rename_entity` / `set_color` / `set_pbr` / `set_mesh_shader(_params)` / `set_sprite_shader` / `set_lua_property` / `attach_lua_component` / `set_sun` / `apply_lighting_preset` / `add_particle_layer` / `remove_particle_layer`)。
+  Editor モードで、トランザクションが開いていないときは、ディスパッチャが共通の入口で「トランザクションを開く → 実際に実行 → 前後の部品の値を撮って差分 → ロールバック」を行う（個別実装なし）。
+  返り値 `{dryRun:true, executed:false, rolledBack:true, restored, method, effect, changes, created, deleted, wouldReturn}`。`restored:false` なら戻し切れていない項目がある（`warning`）。
+  差分は `metafield` で読める部品の項目（`Transform` の位置・回転・拡大、ライト、RigidBody など）と `Entity.name` / `Entity.parent`。トランザクション中は `E_MODE_CONFLICT`、Play 中は preview 表にあればそちら。
+- **preview 方式**（マニフェストの `dryRun:"preview"`）: 従来どおり `preview` を返し、`targets` から同じ形の `changes` / `created` / `deleted` を組み立てて添える（生成・削除・ファイル書き込みなどロールバックできないもの）。
+- **非対応**: `dryRun:"none"` の method に `dryRun:true` を送ると `E_UNSUPPORTED`（`details.dryRunSupported:false`）。対応表は `describe_mcp_manifest` の `dryRunSupported`。
+- `verify_scene`（read）: 作ったシーンの静的な検査。TS の `dx12_verify_scene` が数フレームの Lua エラー・到達性・見た目を足す（§0 参照）。
+
 ### 13-5. ファイル書き込みジャーナル(`<project>/.dx12/journal/`)
 - **何のため**: ファイルを書く操作は Undo の対象外で、トランザクションを rollback してもファイルは戻らなかった。書く直前に「上書き・削除・移動される(または新規作成される)ファイル」の元の内容を退避し、rollback / `journal_restore` で書き戻す。
 - **対象**(`meta.journal:true`): `save_scene` `create_lua_component` `create_shader` `move_asset` `delete_asset`(フォルダは配下を 1 ファイルずつ) `import_asset` `create_prefab` `journal_restore`。TS の `dx12_scene_write` は Node が書くので TS 側が同じ形式のエントリを書く。

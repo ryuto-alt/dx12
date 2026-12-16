@@ -16,6 +16,7 @@
 #include "core/mcp/FleetGuard.h"   // ping / manifest 以外の method を「活動」に数える（--idle-exit）
 #include "gui/VirtualInputImGui.h"   // imgui_screenshot の hideCursor を撮影後に戻す
 #include "core/mcp/McpPendingReplies.h"   // FU-E-15: 未応答の遅延応答の数え上げ（A11 の間引きの busy 判定）
+#include "core/mcp/McpSceneDiff.h"  // V2: dryRun の差分（{changes, created, deleted}）
 #include "core/mcp/McpSafety.h"    // M5: guarded ゲート / 冪等ストア / dryRun プレビュー / ファイルジャーナル
 #include "renderer/PhotometricMath.h"   // Q2: 露出(EV100)とトーンマップの純関数（screenshot の CPU ミラーが共有）
 #include "renderer/ColorPipeline.h"     // W3-B4 / B5: Combine-LUT の CPU 基準（グレーディング V2 / AgX 完全版 / Uno DRT のスクショ）
@@ -283,7 +284,18 @@ std::string Application::HandleMcpCommand(uint64_t client, const std::string& li
             const bool wantDryRun = dryIt != params.end() && dryIt->is_boolean() && dryIt->get<bool>();
             const bool nativeDry  = wantDryRun && nativeDryMethod;
             bool skipRun = false;
-            if (wantDryRun && !isReadMethod && !nativeDry)
+            // V2: ロールバック方式の dryRun（トランザクションを開く → 実行 → 前後の差分 → ロールバック）。
+            //   Editor で Undo を積めて、トランザクションが開いていない method だけ。それ以外は preview 表 / 非対応エラーへ。
+            bool dryRollback = false;
+            if (wantDryRun && !isReadMethod && !nativeDry && undoRec && McpNameIn(McpRollbackMethods(), method))
+            {
+                if (m_editorCtx->mcpUndo.TxOpen())
+                    throw McpError(McpErr::ModeConflict,
+                        "transaction '" + m_editorCtx->mcpUndo.TxLabel() + "' is open; dryRun cannot run inside a transaction",
+                        "transaction_commit / transaction_rollback で閉じてから dryRun:true を送る");
+                dryRollback = true;
+            }
+            if (wantDryRun && !isReadMethod && !nativeDry && !dryRollback)
             {
                 const auto& tbl = mcpsafety::PreviewTable();
                 const auto pit = tbl.find(method);
@@ -296,21 +308,24 @@ std::string Application::HandleMcpCommand(uint64_t client, const std::string& li
                                  supported);
                     err.name  = "E_UNSUPPORTED";
                     err.cause = "この method は dryRun のプレビューを持たない";
-                    err.details = {{"method", method}, {"effect", McpEffectName(mmeta.effect)}};
+                    err.details = {{"method", method}, {"effect", McpEffectName(mmeta.effect)}, {"dryRunSupported", false}};
                     throw err;
                 }
                 json preview = json::parse(pit->second(hp->dump()), nullptr, /*allow_exceptions=*/false);
                 if (preview.is_discarded()) preview = json::object();
+                json diff = mcpdiff::DiffFromPreview(method, preview);   // V2: 全 method 共通の形 {changes, created, deleted}
                 resp["ok"] = true;
                 resp["result"] = {{"dryRun", true}, {"executed", false}, {"method", method},
-                                  {"effect", McpEffectName(mmeta.effect)}, {"preview", std::move(preview)}};
+                                  {"effect", McpEffectName(mmeta.effect)}, {"preview", std::move(preview)},
+                                  {"changes", std::move(diff["changes"])}, {"created", std::move(diff["created"])},
+                                  {"deleted", std::move(diff["deleted"])}};
                 isDryRun = true;
                 skipRun = true;
                 undoEnded = true;   // 何も積んでいない
             }
             std::string idemNewKey;
             uint64_t    idemNewHash = 0;
-            if (!skipRun && !nativeDry && !isReadMethod && !deferred.idempotencyKey.empty()
+            if (!skipRun && !nativeDry && !dryRollback && !isReadMethod && !deferred.idempotencyKey.empty()
                 && method != "create_entity" && method != "spawn_model" && method != "spawn_prefab"   // 既存の Sub<McpJobState>().idempotency 実装を維持
                 && method != "guard_token" && method != "cancel")
             {
@@ -444,8 +459,40 @@ std::string Application::HandleMcpCommand(uint64_t client, const std::string& li
                     m_editorCtx->mcpUndo.BeginCall(method);
                     Sub<McpJobState>().undoTrack.Begin(m_scene.get(), PathResolver::AssetsDir());
                 }
-                it->second.fn(*hp, resp, method, deferred, isDeferred, busyPlaying);
+                mcpdiff::Snapshot dryBefore;
+                if (dryRollback)
+                {
+                    m_editorCtx->mcpUndo.Begin("dryRun:" + method, McpNowSec());   // 中身は Rollback で逆順に戻して捨てる（スタックに残さない）
+                    dryBefore = mcpdiff::Capture(m_scene->GetRegistry());
+                }
+                try
+                {
+                    it->second.fn(*hp, resp, method, deferred, isDeferred, busyPlaying);
+                }
+                catch (const std::exception&)   // McpError もここ（std::exception 派生）。外側の catch が応答にする
+                {
+                    if (dryRollback) { endUndo(); m_editorCtx->mcpUndo.Rollback(McpNowSec(), nullptr); }
+                    throw;
+                }
                 undoRecorded = endUndo();
+                if (dryRollback)
+                {
+                    const mcpdiff::Snapshot dryAfter = mcpdiff::Capture(m_scene->GetRegistry());
+                    json diff = mcpdiff::Diff(dryBefore, dryAfter);
+                    m_editorCtx->mcpUndo.Rollback(McpNowSec(), nullptr);
+                    const json left = mcpdiff::Diff(dryBefore, mcpdiff::Capture(m_scene->GetRegistry()));
+                    const bool restored = left["changes"].empty() && left["created"].empty() && left["deleted"].empty();
+                    json handlerResult = resp.contains("result") ? resp["result"] : json(nullptr);
+                    resp["ok"] = true;
+                    resp["result"] = {{"dryRun", true}, {"executed", false}, {"rolledBack", true}, {"restored", restored},
+                                      {"method", method}, {"effect", McpEffectName(mmeta.effect)},
+                                      {"changes", std::move(diff["changes"])}, {"created", std::move(diff["created"])},
+                                      {"deleted", std::move(diff["deleted"])}, {"wouldReturn", std::move(handlerResult)}};
+                    if (!restored)
+                        resp["result"]["warning"] = "ロールバック後に差が残った（Undo で追えない項目を変える method）。dx12_get_entity で確認すること";
+                    isDryRun = true;
+                    undoRecorded = false;
+                }
             }
 
             // ★ハンドラが resp["result"] を作らず、resp へ直接キーを書く流儀のものを救う。

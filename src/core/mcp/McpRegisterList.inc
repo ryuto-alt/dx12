@@ -40,6 +40,7 @@ MCP_REGISTER(Playlog)                   // [dbg-recorder] playlog_current / book
 MCP_REGISTER(PlayKeep)           // E1: play_changes（Play 中の変更を残す）
 MCP_REGISTER(AssetUsage)         // E2: find_asset_users / list_unused_assets
 MCP_REGISTER(GameState)          // G: game_state（game.state の get / set / list_slots）
+MCP_REGISTER(Verify)             // V1: verify_scene（静的な検査）
 MCP_REGISTER(Manifest)           // describe_mcp_manifest（meta を直接渡す最初の method）
 // ==== r4 end ====
 // ==== lane-A begin ====

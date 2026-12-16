@@ -14,6 +14,7 @@ inline bool IsMcpReadOnlyMethod(const std::string& method)
         "ping", "get_mode", "get_log", "get_entity", "get_hierarchy", "list_entities",
         "list_scenes", "list_assets", "list_lights", "query_entities", "find_entity",
         "find_asset_users", "list_unused_assets",   // E2: 参照元・未使用アセット（読み取りだけ）
+        "verify_scene",                              // V1: 静的な検査（何も変えない）
         "get_bounds", "get_editor_camera", "get_scene_settings", "get_post_process",
         "get_ssao", "get_ssr", "get_ssgi", "get_taa", "get_upscaler", "get_contact_shadow",
         "get_normal_filter", "get_shading", "get_vram_budget", "get_frame_latency", "set_frame_latency", "get_rt_stats", "get_viewport_prefs",

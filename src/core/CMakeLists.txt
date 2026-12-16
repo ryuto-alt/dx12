@@ -110,6 +110,7 @@ add_library(Core STATIC
     mcp/ApplicationMcpPlayKeep.cpp  # E1: play_changes（list / apply / discard）
     mcp/ApplicationMcpGameState.cpp # G: game_state（game.state の get / set / list_slots）
     mcp/ApplicationMcpAssetUsage.cpp  # E2: find_asset_users / list_unused_assets（判定は editor/AssetUsageLogic.h）
+    mcp/ApplicationMcpVerify.cpp    # V1: verify_scene（静的な検査。純ロジックは core/mcp/McpVerifyScene.h）
     mcp/ApplicationMcpPlaylog.cpp   # playlog_current / playlog_bookmark / playlog_list / playlog_set_status
     PathResolver.cpp
     Updater.cpp
