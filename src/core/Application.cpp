@@ -196,6 +196,11 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
             auto* app = static_cast<Application*>(ctx);
             if (app->m_editorCtx) app->m_editorCtx->Notify(ui::ToastKind::Info, msg, 10.0f);
         }, this);
+    if (!gameMode)
+    {
+        m_editorCtx->actionMap = &Sub<PlayState>().actionMap;
+        m_editorCtx->saveActionBindings = [this]() { SaveActionBindings(); };
+    }
     // アセット改名・移動時の参照追従（アセットブラウザ。MCP の move_asset と同じ書き換え）
     if (!gameMode)
         m_editorCtx->rewriteAssetRefs = [this](const std::string& from, const std::string& to) -> int {

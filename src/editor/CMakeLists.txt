@@ -88,6 +88,7 @@ target_sources(Editor PRIVATE
 target_sources(Editor PRIVATE
     panels/LoadingSettingsPanel.cpp
     panels/PhysicsLayersPanel.cpp
+    panels/InputActionsPanel.cpp
 )
 
 # エディタ共通の見た目部品（ui:: 名前空間。PropertyGrid.h の pg:: が内部で呼ぶ）。
