@@ -53,6 +53,14 @@ public:
     // 待ちきれなければ切り離す（通信中でもプロセスの終了は止めない）。何度呼んでもよい。
     static void Shutdown();
 
+    // 直前の起動で更新が成功し、いま新しい版で動いているなら、その版（"3.8.1"）。そうでなければ空。
+    // StartBackgroundCheck の後に読める（前回の結果ファイルをそこで読む）。スプラッシュの「vX.Y.Z に更新しました」と、起動後の通知に使う。
+    static std::string JustUpdatedVersion();
+
+    // 更新ファイルの取得だけを窓なしで通す検証入口（--update-fetch-test）。結果は <stageDir>.result.json。0 = 成功。
+    static int RunFetchTest(const std::wstring& zipUrl, const std::wstring& installDir, const std::wstring& stageDir,
+                            int connections, bool allowDelta);
+
     // 更新の流れの見本（--demo-update[=error]）。本物の案内窓で 案内 → ダウンロード → 展開 → 適用 を
     // 模擬的に動かすだけで、ネットワークにもファイルにも一切触れない。fail=true なら途中で失敗させて
     // 「もう一度 / このまま起動」も見せる。「今すぐ更新」で最後まで進んだら true（呼び出し側が更新内容の画面を出す）。

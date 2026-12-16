@@ -489,6 +489,29 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                 return 0;
             }
 
+            // --update-fetch-test <zipUrl> <installDir> <stageDir> [--connections N] [--no-delta]: 更新ファイルの取得だけを窓なしで通して終了する検証用入口。
+            // 差分（ファイル一覧があれば）→ 全体の並列取得 → 1 本 の順に実際の通信で取り、結果を <stageDir>.result.json へ書く。installDir は読むだけ。
+            // 窓・音・カーソルには一切触れない。ローカルの HTTP サーバー（Range 対応）や GitHub のリリース URL を指せる。終了コード 0=成功。
+            if (args.find("--update-fetch-test") != std::string::npos)
+            {
+                int argc = 0;
+                std::wstring url, inst, stage;
+                int conns = 6;
+                bool allowDelta = true;
+                if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc))
+                {
+                    for (int i = 1; i < argc; ++i)
+                    {
+                        if (wcscmp(argv[i], L"--update-fetch-test") == 0 && i + 3 < argc) { url = argv[i + 1]; inst = argv[i + 2]; stage = argv[i + 3]; i += 3; }
+                        else if (wcscmp(argv[i], L"--connections") == 0 && i + 1 < argc) conns = _wtoi(argv[++i]);
+                        else if (wcscmp(argv[i], L"--no-delta") == 0) allowDelta = false;
+                    }
+                    LocalFree(argv);
+                }
+                if (url.empty()) return 2;
+                return dx12e::Updater::RunFetchTest(url, inst, stage, conns, allowDelta);
+            }
+
             // --write-release-notes <file>: 今の版（kEngineVersion）の GitHub リリース本文（Markdown）を UTF-8 で書いて終了。
             // 更新内容は core/ReleaseNotesData.inc が唯一の正（画面・ランチャー・GitHub 本文が同じデータから出る）。
             // 終了コード: 0=成功 / 1=書き込み失敗 / 2=データ不整合（先頭の版が kEngineVersion と違う・必須項目の欠け）。
@@ -1083,6 +1106,12 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
             // 更新確認は別スレッドで始める（遅い回線でエディタの初期化を止めない）。結果は Application::Initialize の後に案内する。
             dx12e::Updater::StartBackgroundCheck();
             updaterStarted = true;
+            // 更新直後の起動: スプラッシュに「何をしているか」を出す（更新できたか分からない不安を減らす）。通知は起動後に Application が 1 回出す。
+            {
+                const std::string updated = dx12e::Updater::JustUpdatedVersion();
+                if (!updated.empty())
+                    dx12e::SplashScreen::SetStatusPrefix("v" + updated + " に更新しました。初回の準備中です。");
+            }
         }
 #endif
 

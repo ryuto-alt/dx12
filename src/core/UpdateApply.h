@@ -33,7 +33,11 @@ inline constexpr const char* kManifestName = ".update_manifest.txt";
 // 退避の置き場（インストール先の直下）
 inline constexpr const char* kBackupDirName = ".update_backup";
 
-Plan MakePlan(const std::filesystem::path& srcDir, const std::filesystem::path& installDir);
+// unchanged: 新版にも入っているが、インストール先と内容が同じなので srcDir から外した（または最初から落としていない）ファイルの相対パス。
+//   newFiles（新版の全ファイル = manifest の元）には入れるが、replaced / added / 退避には入れない（触らない）。
+//   差分更新（UpdateDelta.h）と、全体取得後の PruneUnchanged の結果を渡す。省略すれば従来どおり srcDir の全ファイルが対象。
+Plan MakePlan(const std::filesystem::path& srcDir, const std::filesystem::path& installDir,
+              const std::vector<std::string>& unchanged = {});
 
 // 展開した新版の中に、更新が自分で管理する場所（.update_backup/ と .update_manifest.txt）を指すファイルがあれば、その相対パス。
 // 空でなければ更新を拒否する（zip でこれらを上書き・汚染されないように）。

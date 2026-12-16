@@ -48,6 +48,10 @@ public:
     // 状態の 1 行だけを差し替える（UTF-8）。進捗は動かさない。
     static void SetStatus(const std::string& statusUtf8);
 
+    // 状態の 1 行の頭に付ける文言（UTF-8。例: 「v3.8.1 に更新しました。初回の準備中です。」）。更新直後の起動で、何をしているかを伝える。
+    // 空で解除。以後の SetStage の文言が「<prefix> <段階の文言>」になる。
+    static void SetStatusPrefix(const std::string& prefixUtf8);
+
     // 段階に入る。進捗は段階の先頭へ寄り、段階内は微進みする（SetStageProgress が来れば実測に切替）。
     // labelUtf8 が空なら既定の文言（SplashProgress.h の StageLabelUtf8）を出す。
     static void SetStage(splash::Stage stage, const std::string& labelUtf8 = std::string());

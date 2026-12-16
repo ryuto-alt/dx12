@@ -588,18 +588,19 @@ void Renderer::Impl::DrawProgress(const Model& m)
     else if (m.mode == Mode::Applying)
         Check(kRingCx, kRingCy, 46.0, Col(kAccentHi), 5.0);
     else
-        Txt(L"展開中", kRingCx - 70.0f, kRingCy - 12.0f, 140.0f, 20.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, Col(kTextMid), DWRITE_TEXT_ALIGNMENT_CENTER);
+        Txt(m.mode == Mode::Verifying ? L"確認中" : L"準備中", kRingCx - 70.0f, kRingCy - 12.0f, 140.0f, 20.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, Col(kTextMid), DWRITE_TEXT_ALIGNMENT_CENTER);
 
-    // ---- 右: 段階の説明
+    // ---- 右: 段階の説明（本文 15px・補助 14px 以上。薄くしない）
     const float rw = kCardW - kPad - kRightX;
-    const wchar_t* title = L"ダウンロード中";
-    const wchar_t* desc = L"新しいバージョンのファイルを取得しています。";
-    if (m.mode == Mode::Extracting) { title = L"展開中"; desc = L"ファイルを展開しています。しばらくお待ちください。"; }
+    std::wstring title = L"ダウンロード中";
+    std::wstring desc = m.note.empty() ? std::wstring(L"新しいバージョンのファイルを取得しています。") : m.note;
+    if (m.mode == Mode::Verifying)  { title = L"確認中"; desc = L"ダウンロードしたファイルが壊れていないか確かめています。"; }
+    if (m.mode == Mode::Extracting) { title = L"置き換えの準備中"; desc = L"更新するファイルを整えて、元に戻せるよう控えを取っています。"; }
     if (m.mode == Mode::Applying)   { title = L"適用して再起動します"; desc = L"まもなくエディタが閉じ、更新後に自動で起動します。"; }
-    Txt(title, kRightX, 130.0f, rw, 24.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, Col(kText));
-    Para(desc, kRightX, 166.0f, rw, 13.5f, DWRITE_FONT_WEIGHT_NORMAL, Col(kTextMid), 44.0f);
+    Txt(title, kRightX, 124.0f, rw, 24.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, Col(kText));
+    Para(desc, kRightX, 158.0f, rw, 15.0f, DWRITE_FONT_WEIGHT_NORMAL, Col(kTextMid), 48.0f);
     if (m.mode == Mode::Downloading)
-        Txt(m.detail, kRightX, 214.0f, rw, 13.0f, DWRITE_FONT_WEIGHT_NORMAL, Col(kTextDim), DWRITE_TEXT_ALIGNMENT_LEADING, true);
+        Txt(m.detail, kRightX, 214.0f, rw, 14.0f, DWRITE_FONT_WEIGHT_NORMAL, Col(kTextMid), DWRITE_TEXT_ALIGNMENT_LEADING, true);
 
     // 細いバー
     {
@@ -628,13 +629,13 @@ void Renderer::Impl::DrawProgress(const Model& m)
 
     // 段階の一覧
     {
-        static const wchar_t* kSteps[3] = { L"ダウンロード", L"展開", L"適用して再起動" };
-        const int cur = m.mode == Mode::Downloading ? 0 : (m.mode == Mode::Extracting ? 1 : 2);
-        for (int i = 0; i < 3; ++i)
+        static const wchar_t* kSteps[4] = { L"ダウンロード", L"確認", L"置き換えの準備", L"適用して再起動" };
+        const int cur = m.mode == Mode::Downloading ? 0 : (m.mode == Mode::Verifying ? 1 : (m.mode == Mode::Extracting ? 2 : 3));
+        for (int i = 0; i < 4; ++i)
         {
-            const float y = 288.0f + static_cast<float>(i) * 32.0f;
+            const float y = 280.0f + static_cast<float>(i) * 30.0f;
             const float cx = kRightX + 9.0f, cy = y + 11.0f;
-            const bool done = i < cur || (i == 2 && m.mode == Mode::Applying);
+            const bool done = i < cur || (i == 3 && m.mode == Mode::Applying);
             const bool now = i == cur && !done;
             if (done)
             {
@@ -654,8 +655,8 @@ void Renderer::Impl::DrawProgress(const Model& m)
                 solid->SetColor(Col(kBorderSt, 1.0));
                 dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 8.5f, 8.5f), solid.Get(), 1.4f);
             }
-            Txt(kSteps[i], kRightX + 28.0f, y + 1.0f, rw - 28.0f, 14.0f, now ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
-                Col(now ? kText : (done ? kTextMid : kTextFaint)));
+            Txt(kSteps[i], kRightX + 28.0f, y + 0.0f, rw - 28.0f, 15.0f, now ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+                Col(now ? kText : kTextMid));
         }
     }
 }
@@ -1022,6 +1023,23 @@ void UpdateWindow::SetDownloading(uint64_t done, uint64_t total, double bytesPer
     s.Poll();
 }
 
+void UpdateWindow::SetVerifying()
+{
+    Impl& s = *p_;
+    s.m.mode = Mode::Verifying;
+    s.targetFrac = -1.0;
+    s.m.detail.clear();
+    s.dirty = true;
+    s.Poll();
+}
+
+void UpdateWindow::SetDownloadNote(const std::string& noteUtf8)
+{
+    Impl& s = *p_;
+    s.m.note = splash::Utf8ToWide(noteUtf8);
+    s.dirty = true;
+}
+
 void UpdateWindow::SetExtracting()
 {
     Impl& s = *p_;
@@ -1170,6 +1188,7 @@ bool RunUpdateUiPreviewIfRequested(int argc, wchar_t** argv, int& exitCode)
         { "prompt_nobody",     Mode::Prompt,      0.0,  false, true,  false },
         { "downloading",       Mode::Downloading, 0.27, false, false, false },
         { "downloading_start", Mode::Downloading, -1.0, false, false, false },
+        { "verifying",         Mode::Verifying,   -1.0, false, false, false },
         { "extracting",        Mode::Extracting,  -1.0, false, false, false },
         { "applying",          Mode::Applying,    1.0,  false, false, false },
         { "error",             Mode::Error,       0.0,  false, false, true  },

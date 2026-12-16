@@ -9,12 +9,16 @@
 #include "core/SplashScreen.h"
 #include "core/UpdateApply.h"
 #include "core/UpdateIntegrity.h"
+#include "core/UpdateDelta.h"
+#include "core/UpdateFetch.h"
 
 #include <windows.h>
 #include <winhttp.h>
 #include <bcrypt.h>
 
 #include <atomic>
+#include <chrono>
+#include <cstdio>
 #include <mutex>
 #include <thread>
 #include <deque>
@@ -594,13 +598,14 @@ bool RequireSha256()
 //   上書きの前に、置き換わる旧ファイルを <install>\.update_backup\<旧版>\ へ退避してある（失敗したらここで中止）。
 //   robocopy が 8 以上で終われば、バッチが退避から戻して update_result.txt に rolled_back を書く。
 bool LaunchUpdaterBatch(const fs::path& srcDir, const fs::path& installDir, const fs::path& tmpRoot,
-                        const std::string& tag, std::string& err)
+                        const std::string& tag, const std::vector<std::string>& unchanged, std::string& err)
 {
     const DWORD pid = GetCurrentProcessId();
 
-    updateapply::Plan plan = updateapply::MakePlan(srcDir, installDir);
-    ULogInfo("Updater: plan: new={} replaced={} added={} obsolete={} (old manifest: {})",
-             plan.newFiles.size(), plan.replaced.size(), plan.added.size(), plan.obsolete.size(),
+    // unchanged: 手元と内容が同じで触らないファイル（srcDir には無い）。退避・上書きの対象にしない＝速く、ウイルス対策の再検査も増やさない。
+    updateapply::Plan plan = updateapply::MakePlan(srcDir, installDir, unchanged);
+    ULogInfo("Updater: plan: new={} replaced={} added={} unchanged(skipped)={} obsolete={} (old manifest: {})",
+             plan.newFiles.size(), plan.replaced.size(), plan.added.size(), unchanged.size(), plan.obsolete.size(),
              plan.hadOldManifest ? "yes" : "no — 新版で消えたファイルの削除は今回は行いません");
 
     // 退避と上書きに要る空き容量（退避する旧ファイル + 増える分 + 余裕）。足りなければ何も始めない。
@@ -665,6 +670,259 @@ bool LaunchUpdaterBatch(const fs::path& srcDir, const fs::path& installDir, cons
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// 新しい版の取得（差分 → zip 全体の並列取得 → 1 本の取得 の順に縮退）。PresentOffer と --update-fetch-test が使う。
+//   差分: リリースに <zip名から .zip を除いた名前>.manifest.txt（各ファイルの sha256・サイズ）があり、その sha256 が SHA256SUMS と合うとき、
+//         手元と違うファイルだけを zip から Range で取る。1 つでも合わなければ全体へ戻る。→ docs/UPDATE_INTEGRITY.md
+//   全体: Range 対応なら 4MB ずつ 6 本の接続で取り、途中からの再開に対応する。対応しなければ従来の 1 本。
+// ---------------------------------------------------------------------------
+struct AcquireCtx
+{
+    std::string tag;
+    std::string assetUrl;
+    fs::path    installDir;
+    fs::path    extractDir;     // 空であること。成功したらここが srcDir（差分）か、その下（全体）
+    fs::path    cacheDir;       // 途中からの再開と、取った zip の置き場（成功したら消す）
+    int         connections = 6;
+    bool        allowDelta = true;
+    std::function<void(uint64_t, uint64_t)>  onProgress;       // 受信量・総量。呼び出し側のスレッドから呼ぶ
+    std::function<void()>                    onDownloadStart;  // ダウンロードの段に入る（速度計をやり直す）
+    std::function<void(const std::string&)>  onNote;           // ダウンロードの説明の 1 行
+    std::function<void()>                    onVerifying;
+    std::function<void()>                    onExtracting;
+    std::function<void()>                    pump;
+};
+
+struct AcquireResult
+{
+    bool                     ok = false;
+    std::string              error;           // 利用者向けの理由（askRetry へ）
+    fs::path                 srcDir;
+    std::vector<std::string> unchanged;
+    bool                     usedDelta = false;
+    std::string              deltaFallbackReason;   // 差分を使えなかった理由（使ったなら空）
+    uint64_t                 networkBytes = 0;
+    uint64_t                 fullZipBytes = 0;
+    double                   seconds = 0.0;
+};
+
+bool DeltaDisabled()
+{
+    wchar_t b[8] = {};
+    return GetEnvironmentVariableW(L"DX12E_UPDATE_NO_DELTA", b, 8) > 0 && b[0] == L'1';
+}
+
+std::string FormatMB(uint64_t bytes)
+{
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+    return buf;
+}
+
+std::string ZipNameOf(const std::string& url)
+{
+    const size_t s = url.find_last_of('/');
+    return s == std::string::npos ? url : url.substr(s + 1);
+}
+
+// 差分で取る。使えない・失敗したら false と理由（extractDir は呼び出し側が片づける）。
+bool TryDeltaAcquire(AcquireCtx& c, const updatefetch::Remote& remote, const updatefetch::Options& fo, AcquireResult& R, std::string& why)
+{
+    namespace ud = updatedelta;
+    const std::string zipName = ZipNameOf(c.assetUrl);
+    if (zipName.size() < 5 || zipName.compare(zipName.size() - 4, 4, ".zip") != 0) { why = "zip の名前が規約外"; return false; }
+    const std::string manifestUrl = c.assetUrl.substr(0, c.assetUrl.size() - 4) + ".manifest.txt";
+
+    std::vector<char> body;
+    int status = 0;
+    const bool got = HttpsFetch(Widen(manifestUrl), &body, nullptr, nullptr, nullptr, nullptr, &status, 8u << 20);
+    if (!got || status != 200)
+    {
+        why = status == 404 ? "このリリースにはファイル一覧が付いていません（古いリリース）" : "ファイル一覧を取得できませんでした（status=" + std::to_string(status) + "）";
+        return false;
+    }
+    // 一覧自体を SHA256SUMS（または <名前>.sha256）と照合する。無い・合わないときは差分を使わない（全体は従来どおり）。
+    const uig::ShaLookup lookup = FetchExpectedSha256(manifestUrl);
+    if (lookup.status != uig::ShaFetch::Found) { why = "ファイル一覧の sha256 が公開されていません"; return false; }
+    if (uig::CompareDigest(lookup.hex, ud::Sha256Hex(body.data(), body.size())) != uig::DigestCheck::Match) { why = "ファイル一覧の sha256 が合いません"; return false; }
+
+    ud::Manifest m;
+    std::string perr;
+    if (!ud::ParseManifest(std::string(body.begin(), body.end()), m, perr)) { why = "ファイル一覧を読めません（" + perr + "）"; return false; }
+    if (m.zipName != zipName || m.zipSize != remote.size) { why = "ファイル一覧と zip の大きさが合いません"; return false; }
+    bool hasExe = false;
+    for (const auto& f : m.files) if (f.path == "DX12Engine.exe") hasExe = true;
+    if (!hasExe) { why = "ファイル一覧に DX12Engine.exe がありません"; return false; }
+
+    // 手元と比べる（大きさが違えばハッシュを取らない。同じ大きさだけ sha256 を取る）
+    if (c.onNote) c.onNote("手元のファイルと比べて、変わった所だけを取得します。");
+    if (c.pump) c.pump();
+    const ud::DiffResult diff = ud::DiffAgainstInstall(m, c.installDir);
+    if (c.pump) c.pump();
+
+    const updatefetch::DeltaPlan plan = updatefetch::PlanDelta(remote, diff.need);
+    if (!plan.ok) { why = "zip の構造を読めません（" + plan.err + "）"; return false; }
+    if (plan.fetchBytes * 10 > remote.size * 7) { why = "変わったファイルが多いので全体を取得します"; return false; }
+    ULogInfo("Updater: delta: {} files changed / {} same, fetch {} of {} (zip)", diff.need.size(), diff.same.size(),
+             FormatMB(plan.fetchBytes), FormatMB(remote.size));
+
+    if (c.onNote)
+        c.onNote("変わったファイルだけ（" + std::to_string(diff.need.size()) + " 個・" + FormatMB(plan.fetchBytes) + "）を取得しています。全体は " +
+                 FormatMB(remote.size) + " です。");
+    if (c.onDownloadStart) c.onDownloadStart();
+    const updatefetch::DeltaResult dr = updatefetch::FetchDeltaFiles(remote, plan, diff.need, c.extractDir, fo);
+    if (!dr.ok) { why = "差分の取得に失敗しました（" + dr.err + "）"; return false; }
+
+    // 最後の確認: 取ったファイルがそろっていて、大きさが一覧どおりか（中身は 1 つずつ sha256 で確認済み）
+    if (c.onVerifying) c.onVerifying();
+    std::error_code ec;
+    for (const ud::FileEntry& f : diff.need)
+    {
+        const fs::path p = c.extractDir / fs::path(std::u8string(f.path.begin(), f.path.end()));
+        if (!fs::is_regular_file(p, ec) || fs::file_size(p, ec) != f.size) { why = "取得したファイルがそろいません: " + f.path; return false; }
+    }
+    R.ok = true;
+    R.usedDelta = true;
+    R.srcDir = c.extractDir;
+    R.unchanged = diff.same;
+    R.networkBytes = dr.downloadedBytes;
+    R.fullZipBytes = remote.size;
+    return true;
+}
+
+AcquireResult AcquireNewVersion(AcquireCtx& c)
+{
+    AcquireResult R;
+    const auto t0 = std::chrono::steady_clock::now();
+    auto finish = [&](AcquireResult& r) -> AcquireResult& {
+        r.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        return r;
+    };
+    std::error_code ec;
+    fs::create_directories(c.extractDir, ec);
+    fs::create_directories(c.cacheDir, ec);
+
+    updatefetch::Options fo;
+    fo.connections = c.connections;
+    fo.log = [](const std::string& s) { ULogImpl(2, "Updater: " + s); };
+    fo.cancelled = [] { return g_stopping.load(); };
+    fo.progress = c.onProgress;
+
+    updatefetch::Remote remote;
+    const bool haveRemote = updatefetch::PrepareRemote(Widen(c.assetUrl), remote, fo) && remote.rangeOk && remote.size > 0;
+    if (!haveRemote) ULogInfo("Updater: Range 取得は使えません（status={}）。1 本の接続で取得します。", remote.status);
+
+    // 1) 差分
+    if (haveRemote && c.allowDelta && !DeltaDisabled())
+    {
+        std::string why;
+        if (TryDeltaAcquire(c, remote, fo, R, why))
+        {
+            ULogInfo("Updater: delta update ready: network {} (zip {})", FormatMB(R.networkBytes), FormatMB(R.fullZipBytes));
+            return finish(R);
+        }
+        R.deltaFallbackReason = why;
+        ULogInfo("Updater: 差分更新は使いません: {}", why);
+        saferm::RemoveAll(c.extractDir, ec);
+        fs::create_directories(c.extractDir, ec);
+    }
+    else R.deltaFallbackReason = haveRemote ? "差分更新は無効" : "Range 非対応";
+
+    // 2) zip 全体
+    const fs::path zip = c.cacheDir / "update.zip";
+    uint64_t received = 0, contentLength = 0;
+    if (c.onNote) c.onNote("新しいバージョンのファイルを取得しています。");
+    if (c.onDownloadStart) c.onDownloadStart();
+    bool downloaded = false;
+    if (haveRemote)
+    {
+        const std::string key = c.assetUrl + "|" + std::to_string(remote.size);
+        const updatefetch::DownloadResult dr = updatefetch::DownloadParallel(remote, zip, key, fo);
+        if (dr.ok) { downloaded = true; received = contentLength = remote.size; }
+        else if (!dr.rangeUnsupported)
+        {
+            R.error = dr.cancelled ? "中止しました。" :
+                "ダウンロードに失敗しました。ネットワークの接続を確認して、もう一度お試しください（取得済みの分は続きから再開します）。"
+                "プロキシやセキュリティソフトが GitHub への接続を止めている場合もあります。";
+            ULogWarn("Updater: parallel download failed: {}", dr.err);
+            return finish(R);
+        }
+    }
+    if (!downloaded)
+    {
+        std::wstring zipW = zip.wstring();
+        ULogInfo("Updater: downloading {} ...", c.assetUrl);
+        std::function<void(uint64_t, uint64_t)> prog = c.onProgress;
+        if (!HttpsFetch(Widen(c.assetUrl), nullptr, &zipW, &prog, &received, &contentLength) || !fs::exists(zip, ec))
+        {
+            R.error = "ダウンロードに失敗しました。ネットワークの接続を確認して、もう一度お試しください。"
+                      "プロキシやセキュリティソフトが GitHub への接続を止めている場合もあります。";
+            return finish(R);
+        }
+    }
+    R.networkBytes = received;
+    R.fullZipBytes = received;
+
+    // 整合性: 受信バイト数と Content-Length、リリースに <zip>.sha256 / SHA256SUMS があれば SHA-256 も照合する（展開の前）。
+    if (c.onVerifying) c.onVerifying();
+    {
+        const uig::LengthCheck lenCheck = uig::CheckContentLength(received, contentLength);
+        const uig::ShaLookup lookup = FetchExpectedSha256(c.assetUrl);
+        const std::string actual = lookup.status == uig::ShaFetch::Found ? Sha256OfFile(zip) : std::string();
+        const uig::DigestCheck digCheck = lookup.status == uig::ShaFetch::Found ? uig::CompareDigest(lookup.hex, actual)
+                                                                                : uig::DigestCheck::NotProvided;
+        uig::IntegrityPolicy pol;
+        pol.requireSha256 = RequireSha256();
+        const uig::IntegrityVerdict verdict = uig::DecideIntegrityFull(lenCheck, lookup.status, digCheck, pol);
+        ULogInfo("Updater: integrity: received={} content_length={} sha256={}", received, contentLength,
+                 lookup.status == uig::ShaFetch::Found ? (digCheck == uig::DigestCheck::Match ? "match" : "MISMATCH")
+                 : lookup.status == uig::ShaFetch::NotProvided ? "(none published)" : "(could not fetch)");
+        if (!verdict.proceed)
+        {
+            fs::remove(zip, ec);   // 壊れた zip を次の試行の続きにしない
+            R.error = verdict.reason;
+            return finish(R);
+        }
+        if (verdict.warn) ULogWarn("Updater: {}", verdict.reason);
+    }
+
+    // 展開（時間が読めないので回る弧）
+    if (c.onExtracting) c.onExtracting();
+    if (!ExtractZip(zip, c.extractDir, c.pump))
+    {
+        R.error = "ダウンロードしたファイルの展開に失敗しました。ディスクの空き容量を確認して、もう一度お試しください。";
+        fs::remove(zip, ec);
+        return finish(R);
+    }
+    fs::remove(zip, ec);   // 展開できたので zip は要らない
+    const fs::path srcDir = FindEngineDir(c.extractDir);
+    if (srcDir.empty())
+    {
+        R.error = "ダウンロードした更新の中に DX12Engine.exe が見つかりませんでした。しばらくしてから、もう一度お試しください。";
+        return finish(R);
+    }
+    // 手元と同じ内容のファイルは外す（上書き・退避・再検査をしない）
+    R.unchanged = updatedelta::PruneUnchanged(srcDir, c.installDir);
+    R.ok = true;
+    R.srcDir = srcDir;
+    return finish(R);
+}
+
+// 再開用の置き場（%LOCALAPPDATA%\DX12Engine\update_cache\<tag>）。ほかの版の置き場は消す。
+fs::path UpdateCacheDirFor(const std::string& tag)
+{
+    const fs::path st = UpdateStatePath();
+    if (st.empty()) return {};
+    const fs::path root = st.parent_path() / "update_cache";
+    std::error_code ec;
+    fs::create_directories(root, ec);
+    for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
+    {
+        if (it->path().filename().string() != tag) saferm::RemoveAll(it->path(), ec, root);
+    }
+    return root / tag;
+}
+
 // ---- 更新確認（ネットワーク）の結果。別スレッドが書き、メインスレッドが読む ----
 struct Offer
 {
@@ -688,6 +946,7 @@ struct BgData
 BgData& Bg() { static auto* d = new BgData(); return *d; }
 std::thread* g_worker = nullptr;            // 更新確認スレッド（Updater::Shutdown が join / detach する）
 std::atomic<bool> g_workerDone{ false };
+std::string g_updatedTo;                    // 前回の更新が成功し、いま新しい版で動いているなら、その版（StartBackgroundCheck が書く）
 
 // 更新確認（ネットワークだけ。窓は出さない）。新しい版があって案内するなら true。
 bool CheckForOffer(Offer& offer)
@@ -871,72 +1130,52 @@ bool PresentOffer(const Offer& offer)
     {
         saferm::RemoveAll(tmpRoot, ec);
         fs::create_directories(tmpRoot, ec);
-        const fs::path zip     = tmpRoot / "update.zip";
         const fs::path extract = tmpRoot / "extract";
         fs::create_directories(extract, ec);
 
-        // ダウンロード（速度と残り時間は直近 3 秒の受信量から見積もる）
-        std::wstring zipW = zip.wstring();
-        ULogInfo("Updater: downloading {} ...", assetUrl);
+        // 取得（差分 → 全体の並列 → 1 本）。速度と残り時間は直近 3 秒の受信量から見積もる。
         updatelogic::RateTracker rate(3.0);
         LARGE_INTEGER qf, q0;
         QueryPerformanceFrequency(&qf);
         QueryPerformanceCounter(&q0);
-        std::function<void(uint64_t, uint64_t)> onProgress =
-            [&](uint64_t done, uint64_t total)
-            {
-                LARGE_INTEGER q;
-                QueryPerformanceCounter(&q);
-                rate.Add(static_cast<double>(q.QuadPart - q0.QuadPart) / static_cast<double>(qf.QuadPart), done);
-                if (haveUi) win.SetDownloading(done, total, rate.BytesPerSec(), rate.EtaSeconds(done, total));
-            };
+        AcquireCtx ac;
+        ac.tag = tag;
+        ac.assetUrl = assetUrl;
+        ac.installDir = installDir;
+        ac.extractDir = extract;
+        ac.cacheDir = UpdateCacheDirFor(tag);
+        if (ac.cacheDir.empty()) ac.cacheDir = tmpRoot / "cache";
+        ac.onProgress = [&](uint64_t done, uint64_t total)
+        {
+            LARGE_INTEGER q;
+            QueryPerformanceCounter(&q);
+            rate.Add(static_cast<double>(q.QuadPart - q0.QuadPart) / static_cast<double>(qf.QuadPart), done);
+            if (haveUi) win.SetDownloading(done, total, rate.BytesPerSec(), rate.EtaSeconds(done, total));
+        };
+        ac.onDownloadStart = [&]
+        {
+            rate = updatelogic::RateTracker(3.0);
+            QueryPerformanceCounter(&q0);
+            if (haveUi) win.SetDownloading(0, 0, 0.0, -1.0);
+        };
+        ac.onNote = [&](const std::string& s) { if (haveUi) win.SetDownloadNote(s); };
+        ac.onVerifying = [&] { if (haveUi) win.SetVerifying(); };
+        ac.onExtracting = [&] { if (haveUi) win.SetExtracting(); };
+        ac.pump = [&] { if (haveUi) win.Pump(); };
         if (haveUi) win.SetDownloading(0, 0, 0.0, -1.0);
-        uint64_t received = 0, contentLength = 0;
-        if (!HttpsFetch(Widen(assetUrl), nullptr, &zipW, &onProgress, &received, &contentLength) || !fs::exists(zip, ec))
+        const AcquireResult got = AcquireNewVersion(ac);
+        if (!got.ok)
         {
-            if (askRetry("ダウンロードに失敗しました。ネットワークの接続を確認して、もう一度お試しください。"
-                         "プロキシやセキュリティソフトが GitHub への接続を止めている場合もあります。")) continue;
+            if (askRetry(got.error.empty() ? "更新ファイルを取得できませんでした。もう一度お試しください。" : got.error.c_str())) continue;
             win.Destroy();
             return false;
         }
-
-        // 整合性: 受信バイト数と Content-Length、リリースに <zip>.sha256 / SHA256SUMS があれば SHA-256 も照合する（展開の前）。
-        {
-            const uig::LengthCheck lenCheck = uig::CheckContentLength(received, contentLength);
-            const uig::ShaLookup lookup = FetchExpectedSha256(assetUrl);
-            const std::string actual = lookup.status == uig::ShaFetch::Found ? Sha256OfFile(zip) : std::string();
-            const uig::DigestCheck digCheck = lookup.status == uig::ShaFetch::Found ? uig::CompareDigest(lookup.hex, actual)
-                                                                                    : uig::DigestCheck::NotProvided;
-            uig::IntegrityPolicy pol;
-            pol.requireSha256 = RequireSha256();
-            const uig::IntegrityVerdict verdict = uig::DecideIntegrityFull(lenCheck, lookup.status, digCheck, pol);
-            ULogInfo("Updater: integrity: received={} content_length={} sha256={}", received, contentLength,
-                     lookup.status == uig::ShaFetch::Found ? (digCheck == uig::DigestCheck::Match ? "match" : "MISMATCH")
-                     : lookup.status == uig::ShaFetch::NotProvided ? "(none published)" : "(could not fetch)");
-            if (!verdict.proceed)
-            {
-                if (askRetry(verdict.reason.c_str())) continue;
-                win.Destroy();
-                return false;
-            }
-            if (verdict.warn) ULogWarn("Updater: {}", verdict.reason);
-        }
-
-        // 展開（時間が読めないので回る弧）
-        if (haveUi) win.SetExtracting();
-        if (!ExtractZip(zip, extract, [&] { if (haveUi) win.Pump(); }))
-        {
-            if (askRetry("ダウンロードしたファイルの展開に失敗しました。ディスクの空き容量を確認して、もう一度お試しください。")) continue;
-            win.Destroy();
-            return false;
-        }
-        const fs::path srcDir = FindEngineDir(extract);
-        if (srcDir.empty())
-        {
-            if (askRetry("ダウンロードした更新の中に DX12Engine.exe が見つかりませんでした。しばらくしてから、もう一度お試しください。")) continue;
-            win.Destroy();
-            return false;
-        }
+        ULogInfo("Updater: acquired via {}: network {} / zip {} in {:.1f}s", got.usedDelta ? "delta" : "full zip",
+                 FormatMB(got.networkBytes), FormatMB(got.fullZipBytes), got.seconds);
+        const fs::path srcDir = got.srcDir;
+        std::error_code rmEc;
+        saferm::RemoveAll(ac.cacheDir, rmEc);   // 取得できたので、再開用の途中のファイルは要らない
+        if (haveUi) win.SetExtracting();        // 置き換えの準備（旧版の退避・計画）
 
         // 更新が自分で管理する場所（.update_backup / .update_manifest.txt）を新版の zip が持っていたら拒否する
         // （上書きして退避や manifest を汚す・消すことを防ぐ）。
@@ -956,21 +1195,21 @@ bool PresentOffer(const Offer& offer)
         // 適用を試みる前にタグを記録 → もし更新後も版が上がらなければ、次回起動時に
         // 上の ReadLastUpdateTag ガードが働き、案内に「前回反映されなかった」旨が付く。
         WriteLastUpdateTag(tag);
-        if (haveUi)
-        {
-            win.SetApplying();
-            // 「適用して再起動します」を一瞬でも見せる（0.5 秒。窓は動き続ける）
-            const ULONGLONG until = GetTickCount64() + 500;
-            while (GetTickCount64() < until) { win.Pump(); Sleep(16); }
-        }
         std::string applyErr;
-        if (!LaunchUpdaterBatch(srcDir, installDir, tmpRoot, tag, applyErr))
+        if (!LaunchUpdaterBatch(srcDir, installDir, tmpRoot, tag, got.unchanged, applyErr))
         {
             const std::string msg = (applyErr.empty() ? std::string("更新を適用するプログラムを起動できませんでした。") : applyErr) +
                                     "もう一度お試しください。";
             if (askRetry(msg.c_str())) continue;
             win.Destroy();
             return false;
+        }
+        if (haveUi)
+        {
+            win.SetApplying();
+            // 「適用して再起動します」を一瞬でも見せる（0.5 秒。窓は動き続ける）
+            const ULONGLONG until = GetTickCount64() + 500;
+            while (GetTickCount64() < until) { win.Pump(); Sleep(16); }
         }
         break;
     }
@@ -1030,6 +1269,14 @@ void Updater::StartBackgroundCheck()
             ULogInfo("Updater: previous update result: status={} tag={} from={} copy_exit={}", static_cast<int>(r.status), r.tag, r.fromVersion, r.copyExit);
             // 前回が rollback_failed（戻す途中でも失敗）で、まだ同じ版なら、新しい更新を始めない（壊れた上へ重ねない）。
             // 結果ファイルは残す（版が変わるまで、起動のたびに知らせる）。
+            // 更新に成功して、いま新しい版で動いている（tag == 今の版）。スプラッシュの文言と起動後の通知（1 回）に使う。
+            if (r.status == uig::UpdateResult::Status::Ok && !r.tag.empty() && StripV(r.tag) == kEngineVersion)
+            {
+                g_updatedTo = kEngineVersion;
+                const std::string from = r.fromVersion.empty() ? std::string() : "v" + r.fromVersion + " から ";
+                std::lock_guard<std::mutex> lk(bg.mutex);
+                bg.notices.emplace_back(false, from + "v" + g_updatedTo + " に更新しました。更新内容は「ヘルプ > 更新内容を表示」から見られます。");
+            }
             const bool block = uig::ShouldBlockUpdate(r, kEngineVersion);
             if (!msg.empty())
             {
@@ -1091,6 +1338,43 @@ bool Updater::PresentOfferIfReady()
     }
     bg.state.store(kNoUpdate);
     return PresentOffer(offer);
+}
+
+std::string Updater::JustUpdatedVersion()
+{
+    return g_updatedTo;
+}
+
+int Updater::RunFetchTest(const std::wstring& zipUrl, const std::wstring& installDir, const std::wstring& stageDir,
+                          int connections, bool allowDelta)
+{
+    std::error_code ec;
+    const fs::path stage(stageDir);
+    saferm::RemoveAll(stage / "extract", ec, stage);
+    fs::create_directories(stage, ec);
+    AcquireCtx c;
+    c.tag = "fetchtest";
+    c.assetUrl = NarrowAscii(zipUrl);
+    c.installDir = fs::path(installDir);
+    c.extractDir = stage / "extract";
+    c.cacheDir = stage / "cache";
+    c.connections = connections > 0 ? connections : 1;
+    c.allowDelta = allowDelta;
+    const AcquireResult r = AcquireNewVersion(c);
+    nlohmann::json j;
+    j["ok"] = r.ok;
+    j["usedDelta"] = r.usedDelta;
+    j["error"] = r.error;
+    j["deltaFallbackReason"] = r.deltaFallbackReason;
+    j["networkBytes"] = r.networkBytes;
+    j["fullZipBytes"] = r.fullZipBytes;
+    j["seconds"] = r.seconds;
+    j["connections"] = c.connections;
+    j["unchangedFiles"] = r.unchanged.size();
+    j["srcDir"] = updateapply::PathToUtf8(r.srcDir);
+    std::ofstream f(fs::path(stageDir + L".result.json"), std::ios::binary | std::ios::trunc);
+    f << j.dump(2);
+    return r.ok ? 0 : 1;
 }
 
 bool Updater::OfferPending()
