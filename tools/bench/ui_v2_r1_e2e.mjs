@@ -62,10 +62,26 @@ async function session(mode, extra, body) {
   }
 }
 
+// --probe: 3D が黒いときの切り分け。render_health の診断と、ImGui 抜きの最終画面（screenshot_final）も撮る。
+const probe = args.includes("--probe");
+const probeShots = async (c, n) => {
+  if (!probe) return;
+  try {
+    const d = await c.call("diagnose", { only: "render_health,gamma" });
+    console.log("diagnose:", JSON.stringify(d).slice(0, 1500));
+  } catch (e) { console.log("diagnose:", e.message); }
+  try {
+    const p = path.join(shotsDir, `${n}-final.png`);
+    await c.call("screenshot_final", { path: p });
+    console.log("final:", p, fs.existsSync(p) ? fs.statSync(p).size : 0);
+  } catch (e) { console.log("screenshot_final:", e.message); }
+};
+
 const shot = async (c, n) => {
   const p = path.join(shotsDir, `${n}.png`);
   await c.call("imgui_screenshot", { path: p, hideCursor: true });
   check(fs.existsSync(p) && fs.statSync(p).size > 20000, `スクショ ${n}.png（${fs.existsSync(p) ? fs.statSync(p).size : 0} bytes）`);
+  await probeShots(c, n);
 };
 
 try {
