@@ -15,7 +15,10 @@
 #include "renderer/ShadingExt.h"
 #include "editor/UndoCore.h"
 #include "editor/UndoValueTraits.h"
+#include "editor/PlayEditSource.h"
 #include "editor/undo/EntityRef.h"
+#include <cstdio>
+#include <type_traits>
 
 namespace dx12e
 {
@@ -65,9 +68,13 @@ struct UndoComponentTraits
 };
 
 // ── Transform 変更コマンド ──
-class TransformCommand : public IUndoCommand
+class TransformCommand : public IUndoCommand, public IPlayEditSource
 {
 public:
+    void DescribePlayEdit(IPlayEditSink& sink) const override
+    {
+        sink.OnMeta(m_entity.guid, entt::meta_any{ m_before }, entt::meta_any{ m_after });
+    }
     TransformCommand(entt::registry* reg, entt::entity entity,
                      const Transform& before, const Transform& after)
         : m_reg(reg), m_entity(MakeRef(reg, entity)), m_before(before), m_after(after),
@@ -150,9 +157,18 @@ struct PbrOverrides
 };
 
 // ── PBR パラメータ変更コマンド（metallic / roughness / 透明の上書き）──
-class PBRCommand : public IUndoCommand
+class PBRCommand : public IUndoCommand, public IPlayEditSource
 {
 public:
+    void DescribePlayEdit(IPlayEditSink& sink) const override
+    {
+        auto num = [](float v) { char b[40]; std::snprintf(b, sizeof(b), "%.9g", static_cast<double>(v)); return std::string(b); };
+        if (m_before.metallic != m_after.metallic)   sink.OnField(m_entity.guid, "MeshRenderer", "metallic", num(m_before.metallic), num(m_after.metallic));
+        if (m_before.roughness != m_after.roughness) sink.OnField(m_entity.guid, "MeshRenderer", "roughness", num(m_before.roughness), num(m_after.roughness));
+        if (m_before.opacity != m_after.opacity)     sink.OnField(m_entity.guid, "MeshRenderer", "opacity", num(m_before.opacity), num(m_after.opacity));
+        if (m_before.emissiveIntensity != m_after.emissiveIntensity)
+            sink.OnField(m_entity.guid, "MeshRenderer", "emissiveIntensity", num(m_before.emissiveIntensity), num(m_after.emissiveIntensity));
+    }
     PBRCommand(entt::registry* reg, entt::entity entity,
                const PbrOverrides& before, const PbrOverrides& after)
         : m_reg(reg), m_entity(MakeRef(reg, entity)), m_before(before), m_after(after) {}
@@ -394,9 +410,15 @@ private:
 
 // ── 汎用コンポーネント編集コマンド（値のコピーで before/after を保持） ──
 template<typename T>
-class ComponentEditCommand : public IUndoCommand
+class ComponentEditCommand : public IUndoCommand, public IPlayEditSource
 {
 public:
+    // Play 中の変更を残す（E1）。値のコピーで持つ型だけ前後を教える（meta 未登録の型は観測側が無視する）。
+    void DescribePlayEdit(IPlayEditSink& sink) const override
+    {
+        if constexpr (std::is_same_v<typename UndoComponentTraits<T>::Stored, T> && std::is_copy_constructible_v<T>)
+            sink.OnMeta(m_entity.guid, entt::meta_any{ m_before }, entt::meta_any{ m_after });
+    }
     ComponentEditCommand(entt::registry* reg, entt::entity entity,
                          const T& before, const T& after, const char* name)
         : m_reg(reg), m_entity(MakeRef(reg, entity)),

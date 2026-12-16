@@ -50,6 +50,8 @@
 #include "editor/panels/WatchPanel.h"
 #include "editor/panels/LuaDebuggerPanel.h"
 #include "editor/panels/PlayLogPanel.h"
+#include "editor/panels/PlayKeepPanel.h"
+#include "editor/panels/AssetUsagePanel.h"
 
 #pragma warning(push)
 #pragma warning(disable: 4100 4189 4201 4244 4267 4996)
@@ -444,6 +446,10 @@ void EditorLayer::Render(bool isPlaying,
     RenderLuaDebuggerPanel(*m_ctx);
     // プレイ記録（D3。窓が閉じていても Play 中の F8 のメモ入力はここで出す）
     RenderPlayLogPanel(*m_ctx, scene);
+    // Play 中の変更を残す（E1）。Stop の後に Application が modalOpen を立てたときだけ出る
+    RenderPlayKeepModal(*m_ctx, scene);
+    // 参照元の窓 / 未使用アセットの窓（E2）
+    RenderAssetUsagePanels(*m_ctx, scene);
 
     m_assetBrowser->Render(*m_ctx, clock->GetDeltaTime());
 

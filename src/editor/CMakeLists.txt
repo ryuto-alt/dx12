@@ -53,6 +53,9 @@ target_sources(Editor PRIVATE
 
 # 選択中の Brain（ゲーム AI）のデバッグ表示。ImGui の背景ドローリストへ描くだけ。
 target_sources(Editor PRIVATE
+    PlayKeepWorld.cpp            # E1: Play 中の変更を残す（レジストリへの出入り・Undo の観測・確定の Undo）
+    panels/PlayKeepPanel.cpp     # E1: 「Play 中の変更を残しますか」モーダル
+    panels/AssetUsagePanel.cpp   # E2: 参照元の窓 / 未使用アセットの窓（判定は AssetUsageLogic.h）
     AiDebugOverlay.cpp
     DebugDrawOverlay.cpp
     panels/WatchPanel.cpp

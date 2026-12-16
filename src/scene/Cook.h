@@ -8,8 +8,12 @@
 // ここは GPU 不要・ビルドスクリプト（ApplicationBuild.cpp / レーン L2）から呼ばれる純粋な入口。
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
+
+#include <nlohmann/json.hpp>
 
 #include "core/DataDoc.h"
 
@@ -139,6 +143,14 @@ public:
 private:
     uint64_t a = 1469598103934665603ull, b = 0x9E3779B97F4A7C15ull;
 };
+
+// ---- アセット参照の判定（クックの依存解析・「参照元を表示」・「未使用アセット」が共有する唯一の式）----
+// 文字列がアセットのパスに見えるか（既知の拡張子で終わる）。
+bool IsAssetPathString(const std::string& s);
+// JSON の木の全文字列値から (パス, 入っていたキー名) を集める。配列の中は親のキーを引き継ぐ。
+void CollectAssetPathStrings(const nlohmann::json& v, std::set<std::pair<std::string, std::string>>& out);
+// 参照の比較用の正規形（小文字・区切りは /・先頭の "./" と "assets/" を落とす）。
+std::string NormalizeAssetRef(const std::string& s);
 
 } // namespace dx12e::cook
 

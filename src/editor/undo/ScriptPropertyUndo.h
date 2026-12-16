@@ -17,6 +17,7 @@
 
 #include "ecs/components/LuaScript.h"
 #include "editor/UndoCore.h"
+#include "editor/PlayEditSource.h"
 
 namespace dx12e
 {
@@ -32,9 +33,11 @@ struct ScriptPropertyChange
     ScriptProp newValue;
 };
 
-class ScriptPropertyUndo : public IUndoCommand
+class ScriptPropertyUndo : public IUndoCommand, public IPlayEditSource
 {
 public:
+    // Play 中の変更を残す（E1）: 疑似部品 "LuaScript" の 1 項目（項目名 = プロパティ名）。
+    void DescribePlayEdit(IPlayEditSink& sink) const override;
     ScriptPropertyUndo(entt::registry* reg, ScriptPropertyChange change)
         : m_reg(reg), m_change(std::move(change)) {}
 

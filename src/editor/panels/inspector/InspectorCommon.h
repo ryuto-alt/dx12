@@ -11,6 +11,7 @@
 #include "core/VirtualGuard.h"   // 仮想入力モード中は ShellExecute / ダイアログを実行しない
 #include "core/SplashScreen.h"   // 「起動音」設定（エンジン設定 > 設定）
 #include "editor/EditorContext.h"
+#include "ecs/MetaFields.h"          // E1: Play 中の変更を残す（部品名・項目名）
 #include "editor/PropertyGrid.h"
 #include "editor/InspectorLogic.h"   // Add Component の目録 / 検索 / 最近使った / タグ / Mixed（フェーズ 1b）
 #include "editor/EditorPrefs.h"      // 折りたたみ・最近使ったの永続化
@@ -372,6 +373,19 @@ bool ComponentRemoveMenu(entt::registry& reg, EditorContext& ctx,
 {
     if (g_ui.hiddenNow) return false;   // 検索で隠した見出しには何も重ねない
     SetPgContext<T>(reg, ctx, e);
+    // E1: Play 中だけ、行の右クリックに「Stop 後も残す」を出す（項目名はラベルから当てる）
+    const char* pkComp = ctx.isPlaying ? metafield::NameOf<T>() : nullptr;
+    const EntityGuid* pkGuid = pkComp ? reg.try_get<EntityGuid>(e) : nullptr;
+    if (pkComp && pkGuid)
+    {
+        pg::Pin().pin = [&ctx, pkComp, g = pkGuid->value](const std::string& label)
+        {
+            const std::string f = metafield::MatchFieldByLabel(pkComp, label);
+            if (f.empty()) { ctx.Notify(ui::ToastKind::Info, "この項目は単独では残せません。部品の見出しの右クリックから「この部品の値を残す」を使ってください"); return; }
+            ctx.playKeep.recorder.Pin(g, pkComp, f);
+            ctx.Notify(ui::ToastKind::Info, std::string(pkComp) + "." + f + " を Stop 後も残します");
+        };
+    }
     pg::SetPrefabComponent(name);   // Graphite: プレハブの上書きをこのコンポーネントの行へ当てる
     if (g_ui.curBlockKey && (g_ui.drawn.empty() || g_ui.drawn.back() != g_ui.curBlockKey))
         g_ui.drawn.push_back(g_ui.curBlockKey);
@@ -387,6 +401,15 @@ bool ComponentRemoveMenu(entt::registry& reg, EditorContext& ctx,
     ui::PushMenuStyle();
     if (ImGui::BeginPopup("##RemoveComponent"))
     {
+        if (pkComp && pkGuid)
+        {
+            if (ui::MenuItem(ICON_PIN, "この部品の値を残す"))
+            {
+                ctx.playKeep.recorder.Pin(pkGuid->value, pkComp);
+                ctx.Notify(ui::ToastKind::Info, std::string(name) + " の値を Stop 後も残します");
+            }
+            ImGui::Separator();
+        }
         if (ui::MenuItem(ICON_COPY, "コンポーネントをコピー"))
         {
             g_compClip.value = reg.get<T>(e);

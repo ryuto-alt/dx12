@@ -2,14 +2,17 @@ add_library(ECS STATIC
     Components.cpp
     ComponentMeta.cpp
     InstanceGroup.cpp
+    MetaFields.cpp        # 部品の項目を名前で読み書き（Play 中の変更を残す E1）
 )
 
 target_include_directories(ECS PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 find_package(EnTT CONFIG REQUIRED)
 find_package(directxmath CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
 
 target_link_libraries(ECS PUBLIC
+    nlohmann_json::nlohmann_json
     EnTT::EnTT
     Animation
     Microsoft::DirectXMath

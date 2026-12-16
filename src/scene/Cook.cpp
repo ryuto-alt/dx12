@@ -501,6 +501,18 @@ void CollectFeatures(const json& root, std::set<std::string>& f)
 }
 } // namespace
 
+bool IsAssetPathString(const std::string& s) { return LooksLikeAssetPath(s); }
+void CollectAssetPathStrings(const nlohmann::json& v, std::set<std::pair<std::string, std::string>>& out)
+{
+    CollectAssetStrings(v, std::string(), out);
+}
+std::string NormalizeAssetRef(const std::string& s)
+{
+    std::string p = Norm(s);
+    if (p.rfind("assets/", 0) == 0) p.erase(0, 7);
+    return p;
+}
+
 CookResult BuildUnoscene(const json& mergedRoot, bool hadParts, const std::string& assetsDir,
                          const std::string& dependencyHash, UnosInfo* info)
 {

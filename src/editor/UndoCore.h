@@ -58,6 +58,7 @@ public:
 
     const char* GetName() const override { return m_name; }
     u32 ChildCount() const override { return static_cast<u32>(m_commands.size()); }
+    const std::vector<std::unique_ptr<IUndoCommand>>& Children() const { return m_commands; }
 
 private:
     std::vector<std::unique_ptr<IUndoCommand>> m_commands;
@@ -112,6 +113,7 @@ public:
     void Redo() override { for (auto& cmd : m_commands) cmd->Redo(); }
     const char* GetName() const override { return m_name.c_str(); }
     u32  ChildCount() const override { return static_cast<u32>(m_commands.size()); }
+    const std::vector<std::unique_ptr<IUndoCommand>>& Children() const { return m_commands; }
 private:
     std::string m_name;
     std::vector<std::unique_ptr<IUndoCommand>> m_commands;
@@ -194,6 +196,8 @@ public:
     void PushCommand(std::unique_ptr<IUndoCommand> cmd)
     {
         if (!cmd) return;
+        // Play 中の変更を残す（E1）: 人の編集が積まれる瞬間を 1 か所で見る（積み口は 100 か所以上ある）。
+        if (m_observer && !m_capture && CurrentEditOrigin() == EditOrigin::Human) m_observer(m_observerCtx, *cmd);
         if (m_capture)
         {
             ++m_editSeq;      // 未保存判定は横取りでも進める（変更自体は起きている）
@@ -243,6 +247,11 @@ public:
     UndoSystem(const UndoSystem&) = delete;
     UndoSystem& operator=(const UndoSystem&) = delete;
     bool Capturing() const { return m_capture != nullptr; }
+
+    // 人の編集コマンドが積まれる直前に呼ぶ観測口（1 つだけ。nullptr で解除）。MCP の横取り中は呼ばない。
+    // 観測側はコマンドを動かさない・積まない（読むだけ）。
+    using PushObserverFn = void (*)(void* ctx, IUndoCommand& cmd);
+    void SetPushObserver(PushObserverFn fn, void* ctx) { m_observer = fn; m_observerCtx = ctx; }
 
     // ── 「シーンが変更されたか」の指標 ──
     // スタックの深さは指標に使えない: kMaxHistory を超えると先頭から捨てるし、
@@ -499,6 +508,8 @@ private:
     std::vector<u64> m_undoTs;     // 同じ並び: 積んだ時刻（UndoClockFn。Entries 用）
     std::vector<u64> m_redoTs;
     // BeginTransaction の区間
+    PushObserverFn m_observer = nullptr;
+    void*          m_observerCtx = nullptr;
     int         m_txDepth = 0;
     bool        m_txAi    = false;
     std::string m_txName;

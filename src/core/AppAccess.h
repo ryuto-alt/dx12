@@ -269,5 +269,22 @@ struct AppAccess
     //   PlaylogApplyStartOverride … EnterPlayMode の物理登録の前。パネルの「この位置からテストプレイ」で、プレイヤー / カメラを置く（1 回で消える）
     static void PlaylogApplyStartOverride(Application&);
     // ==== dbg-recorder end ====
+
+    // ==== play-keep begin ====
+    // Play 中の変更を残す（E1。定義は ApplicationPlayKeep.cpp。純ロジックは editor/PlayKeepCore.h）。
+    //   PlayKeepOnPlayStart     … EnterPlayMode のスナップショットの後。記録を空にして Undo の観測口を張る
+    //   PlayKeepBeforeRestore   … EnterEditorMode の復元の前（Play 中のとき）。生きているシーンから候補と Stop 直前の値を集める
+    //   PlayKeepAfterRestore    … EnterEditorMode の最後。復元後の値を before に入れ、設定（毎回聞く / 残す / 捨てる）に従う
+    //   PlayKeepApplyPending    … 残してある候補（keep のもの）を編集シーンへ 1 回の Undo で適用。書けた件数
+    //   PlayKeepDiscardPending  … 残してある候補を捨てる
+    //   PlayKeepStopSummary     … MCP stop の返り値に足す {changes, pending, applied}
+    static void PlayKeepObserve(Application&, IUndoCommand&);   // UndoSystem の観測口から（Play 中の人の編集だけ記録）
+    static void PlayKeepOnPlayStart(Application&);
+    static void PlayKeepBeforeRestore(Application&);
+    static void PlayKeepAfterRestore(Application&);
+    static size_t PlayKeepApplyPending(Application&);
+    static void PlayKeepDiscardPending(Application&);
+    static nlohmann::json PlayKeepStopSummary(Application&);
+    // ==== play-keep end ====
 };
 } // namespace dx12e

@@ -2352,6 +2352,7 @@ void Application::EnterPlayMode()
     }
     // RQ-B4: Play の開始。SaveToString が GUID を振り終えた後＝エンティティの集合が固まった所で通知する（A3 の GuidIndex の作り直し）。
     AppAccess::OnSceneEntitiesRebuilt(*this);
+    AppAccess::PlayKeepOnPlayStart(*this);   // E1: Play 中の人の編集の記録を空から始める
 
     // ★「isActive なカメラが無ければ先頭を有効化」はこのスナップショットより**後**に置く。
     //   前に置くと自動有効化が JSON に焼き付き、全カメラを非アクティブにしてあるシーンで
@@ -2622,6 +2623,7 @@ void Application::EnterEditorMode()
     if (!m_isGameMode && m_engineMode == EngineMode::Playing) ui::sfx::Play(ui::sfx::Cue::PlayStop);
 
     InvalidateTemporalHistory();   // Play の絵を Editor の履歴に持ち越さない
+    AppAccess::PlayKeepBeforeRestore(*this);   // E1: 復元の前に、Stop 直前の値で「残す候補」を集める
     Sub<McpIoState>().cameraOverride = false;   // MCP の撮影用カメラ固定はモード遷移で必ず解除する
     m_viewLockCamEntity = entt::null;
     if (m_editorCtx) m_editorCtx->paused = false;   // 一時停止(F1)もモード遷移で必ず解除する
@@ -2837,6 +2839,7 @@ void Application::EnterEditorMode()
 
     m_inputSystem->SetMouseCapture(false);
     m_engineMode = EngineMode::Editor;
+    AppAccess::PlayKeepAfterRestore(*this);   // E1: 復元後の値を before に入れ、設定に従って残す / 捨てる / 聞く
     Logger::Info("Entered EDITOR mode");
 }
 

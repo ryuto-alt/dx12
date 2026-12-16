@@ -1837,6 +1837,7 @@ void Application::Run()
                     //   効かず、Play の返り値へ混ぜて初めて埋まり/ちらつきが直るようになる。
                     if (!Sub<McpIoState>().playLayout.is_null()) r["layout"] = Sub<McpIoState>().playLayout;
                     Sub<McpIoState>().playLayout = nlohmann::json();
+                    if (!nowPlaying) r["playChanges"] = AppAccess::PlayKeepStopSummary(*this);   // E1: 残せる Play 中の変更の件数
                     CompleteMcp(Sub<McpIoState>().bridge.get(), Sub<McpIoState>().modeReply, std::move(r));
                 }
                 Sub<McpIoState>().modeReply = {};

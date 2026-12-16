@@ -2,6 +2,7 @@
 #include "ecs/components/EntityRefs.h"
 #include "ecs/components/LuaScript.h"
 #include "editor/undo/GuidIndex.h"   // 線形走査の FindEntityByGuid の代わり（W2-A3）
+#include <nlohmann/json.hpp>
 
 namespace dx12e
 {
@@ -16,6 +17,23 @@ bool ScriptPropValueEquals(const ScriptProp& a, const ScriptProp& b)
 
 namespace
 {
+// metafield.cpp の PropToJson と同じ表現（Scene だけをリンクするテストでも使えるようここに置く）。
+std::string PropJsonText(const ScriptProp& p)
+{
+    nlohmann::json j;
+    switch (p.type)
+    {
+    case ScriptPropType::Float:
+    case ScriptPropType::Int: j = p.num; break;
+    case ScriptPropType::Bool: j = p.b; break;
+    case ScriptPropType::String:
+    case ScriptPropType::Entity: j = p.str; break;
+    case ScriptPropType::Vec3:
+    case ScriptPropType::Color: j = nlohmann::json::array({ p.vec.x, p.vec.y, p.vec.z }); break;
+    }
+    return j.dump();
+}
+
 entt::entity Resolve(entt::registry& reg, const ScriptPropertyChange& c)
 {
     if (c.entityGuid != 0)
@@ -27,6 +45,13 @@ entt::entity Resolve(entt::registry& reg, const ScriptPropertyChange& c)
     return reg.valid(c.entityHandle) ? c.entityHandle : entt::null;
 }
 } // namespace
+
+void ScriptPropertyUndo::DescribePlayEdit(IPlayEditSink& sink) const
+{
+    if (m_change.entityGuid == 0) return;
+    sink.OnField(m_change.entityGuid, "LuaScript", m_change.propName,
+                 PropJsonText(m_change.oldValue), PropJsonText(m_change.newValue));
+}
 
 void ScriptPropertyUndo::Apply(const ScriptProp& v)
 {
