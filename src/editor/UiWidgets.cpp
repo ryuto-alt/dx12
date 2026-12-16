@@ -1172,6 +1172,7 @@ void ScaleRuler(ImDrawList* dl, ImVec2 mn, ImVec2 mx)
 {
     const th::Spec& sp = th::CurrentSpec();
     if (!sp.gg) return;
+    if (v2e::On()) return;   // A+: タイトルバーの目盛りは無い
     const th::gg::GgDeco& d = sp.gg->deco;
     std::vector<chrome::RulerTick> ticks;
     chrome::RulerTicks(mn.x, mx.x, th::Scale(), d.scaleMinorStep, d.scaleMajorStep, ticks);
