@@ -46,6 +46,8 @@ try {
   const num = (r) => Number(r?.value ?? r?.state ?? r);
 
   await lua("audio:setMasterVolume(0)");
+  await c.call("create_entity", { type: "camera", name: "Cam", position: [0, 3, -8] });
+  await c.call("set_component", { name: "Cam", component: "camera", data: { isActive: true } });
   await c.call("create_entity", { type: "box", name: "Floor", position: [0, -0.5, 0] });
   await c.call("set_transform", { name: "Floor", scale: [20, 1, 20] });
   await c.call("set_component", { name: "Floor", component: "rigidBody", data: { motionType: 0 } });
