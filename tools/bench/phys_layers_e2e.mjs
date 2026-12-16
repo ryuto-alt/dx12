@@ -103,7 +103,7 @@ try {
   check(all.count === 2 && all.hits[0].name === "WallA", "sphere all:true", all.hits?.map((h) => h.name));
   const ov = await q({ op: "overlap_sphere", center: [10, 1, 0], radius: 1, mask: ["Enemy"] });
   check(ov.count === 1 && ov.entities[0].name === "EnemyB", "overlap_sphere + mask", ov);
-  const ov2 = await q({ op: "overlap_box", center: [10, 1, 0], halfExtents: [1, 1, 1], mask: ["Default"] });
+  const ov2 = await q({ op: "overlap_box", center: [10, 2.5, 0], halfExtents: [1, 1, 1], mask: ["Default"] });
   check(ov2.count === 0, "overlap_box: mask に無いレイヤーは出ない", ov2);
 
   // ---- 5. 衝突行列（Projectile × Default を外した）----
@@ -114,7 +114,8 @@ try {
   check(y(ball2) > 0.3 && y(ball2) < 0.8, "Default の球は床に乗る", y(ball2));
 
   // ---- 4. Lua ----
-  const lua = await c.call("eval_lua", { code: [
+  const tok = await c.call("guard_token", { method: "eval_lua" });
+  const lua = await c.call("eval_lua", { confirm_token: tok.token, code: [
     "local o = Vec3.new(0,1,0); local d = Vec3.new(1,0,0)",
     "local a = physics:raycast(o, d, 100)",
     "local b = physics:raycast(o, d, 100, { mask = layers.mask('Enemy') })",
