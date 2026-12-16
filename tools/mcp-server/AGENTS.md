@@ -194,6 +194,19 @@ dx12_save_scene()
 
 ---
 
+## ★ 作ったら最後に `dx12_verify_scene`
+
+シーンを作り終えたら 1 回撃つ。参照切れ・Lua の読み込みと実行時エラー(30 フレーム回す)・物理(地面なし/初期の重なり/スケール 0)・カメラを
+pass / warn / fail + fix で返す。`summary.fixFirst` から直す。`player` + `goal` で到達性、`visual:true` で真っ黒・真っ白も見る。シーンは変えない(Play したら Stop で戻す)。
+
+```
+dx12_call {name:"dx12_verify_scene", args:{}}                       # → {summary:{ok, fail, warn, fixFirst}, checks:[{id, status, message, fix}], skipped[]}
+dx12_call {name:"dx12_verify_scene", args:{player:"Player", goal:"Goal", visual:true}}
+```
+
+書く前の確認は `dx12_call {dryRun:true}`。対応する書き込み method は `{changes:[{entity, component, field, before, after}], created:[], deleted:[]}` の同じ形で返る
+(`dryRun:"rollback"` の method は実際に実行して差分を撮り、ロールバックする。対応表はマニフェストの `dryRunSupported`。docs/MCP.md §13-4b)。
+
 ## ★ 作業の区切りで品質ゲートを回す — `dx12_quality_gate`
 
 部屋を組み終えた・UI を作った・ステージを直した、の区切りで **1 回だけ** 撃つ。検査を思い出して個別に撃つ必要は無い。

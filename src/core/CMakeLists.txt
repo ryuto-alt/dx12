@@ -109,6 +109,7 @@ add_library(Core STATIC
     ApplicationPlayKeep.cpp         # E1: Play 中の変更を残す（記録 / Stop 前後の候補 / 設定に従う）。純ロジックは editor/PlayKeepCore.h
     mcp/ApplicationMcpPlayKeep.cpp  # E1: play_changes（list / apply / discard）
     mcp/ApplicationMcpAssetUsage.cpp  # E2: find_asset_users / list_unused_assets（判定は editor/AssetUsageLogic.h）
+    mcp/ApplicationMcpVerify.cpp    # V1: verify_scene（静的な検査。純ロジックは core/mcp/McpVerifyScene.h）
     mcp/ApplicationMcpPlaylog.cpp   # playlog_current / playlog_bookmark / playlog_list / playlog_set_status
     PathResolver.cpp
     Updater.cpp

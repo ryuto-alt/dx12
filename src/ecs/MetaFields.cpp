@@ -216,6 +216,15 @@ const char* NameFromMetaId(entt::id_type id)
     return nullptr;
 }
 
+std::vector<std::string> ComponentNames()
+{
+    std::vector<std::string> out;
+    for (const Entry& e : Table()) out.emplace_back(e.name);
+    out.emplace_back("MeshRenderer");
+    out.emplace_back("LuaScript");
+    return out;
+}
+
 bool Has(entt::registry& reg, entt::entity e, const std::string& comp)
 {
     if (e == entt::null || !reg.valid(e)) return false;

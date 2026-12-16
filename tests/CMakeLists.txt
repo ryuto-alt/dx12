@@ -4087,6 +4087,19 @@ if(TARGET Scene AND TARGET ECS)
     set_tests_properties(PlayKeepTests PROPERTIES TIMEOUT 120)
 endif()
 
+# verify_scene の静的な検査と dryRun の差分（V1 / V2）: 参照切れ・Lua・物理・カメラの判定、前後の差分の形。GPU 不要。
+if(TARGET Scene AND TARGET ECS)
+    add_executable(McpVerifyTests mcp_verify_test.cpp)
+    target_link_libraries(McpVerifyTests PRIVATE Scene ECS)
+    target_include_directories(McpVerifyTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(McpVerifyTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(McpVerifyTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME McpVerifyTests COMMAND McpVerifyTests)
+    set_tests_properties(McpVerifyTests PROPERTIES TIMEOUT 120)
+endif()
+
 # 参照元と未使用アセット（E2）: 一時フォルダの小さなプロジェクトで参照元・未使用・Lua の可能性・モデル付属の判定を確かめる。GPU 不要。
 if(TARGET Scene)
     add_executable(AssetUsageTests asset_usage_test.cpp)
