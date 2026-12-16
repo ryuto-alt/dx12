@@ -630,7 +630,7 @@ void TestIcons()
     CHECKF(overlaps == 0, "アトラスの重なり: %d", overlaps);
     CHECKF(empty == 0, "空・はみ出しのアイコン: %d", empty);
     CHECK(ic::Bitmap(0, 18) == nullptr && ic::Bitmap(-1, 16) == nullptr && ic::Bitmap(162, 16) == nullptr);
-    CHECK(ic::RectFor(0, 18).w == 0 && ic::RectFor(99, 16).w == 0);
+    CHECK(ic::RectFor(0, 18).w == 0 && ic::RectFor(999, 16).w == 0);
 }
 
 } // namespace
