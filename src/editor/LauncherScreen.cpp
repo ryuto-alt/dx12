@@ -32,6 +32,7 @@
 #include <shellapi.h>
 #include <dxgi1_4.h>
 #include <pdh.h>
+#include <pdhmsg.h>
 #include <wrl/client.h>
 #pragma comment(lib, "pdh.lib")
 #pragma comment(lib, "dxgi.lib")
