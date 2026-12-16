@@ -1,8 +1,5 @@
 {
   "_comment": "既知の赤(統合担当が更新する)。ctest.ps1 / run_ui_tests.ps1 は、ここに載っていて期限内のテストだけが赤のとき、新しい赤とは数えない。各項目は {name, reason, lane, expires(YYYY-MM-DD)}。期限が切れたものは新しい赤として扱う。直ったテストは実行結果に『remove from known_red』と出るので消す。統合とゲートの全件確認は -StrictRed で無視して回す。",
-  "ctest": [
-    {"name": "SplashGameSelftest", "reason": "ssh のセッション 0 から直接実行すると窓・swapchain が作れず segfault。常駐ランナー(tools/subpc/sp.ps1 test)の対話セッションでは通る(2026-12-16 確認)。ssh 直接実行の赤は無視してよい", "lane": "agent-harness", "expires": "2027-01-15"},
-    {"name": "SplashGameSelftestGdi", "reason": "同上(GDI 縮退経路。ssh 直接実行でだけ segfault)", "lane": "agent-harness", "expires": "2027-01-15"}
-  ],
+  "ctest": [],
   "ui": []
 }
