@@ -1,0 +1,4120 @@
+{
+ "meta": {
+  "name": "Uno Engine icons v2",
+  "version": 1,
+  "generated": "2026-12-16",
+  "note": "large = 色つき PNG (32/48/64/128、Nano Banana 3 の生成画像を切り出し・背景抜き・縮小)。small = 20px 格子・線 1.5px・currentColor の SVG (aplus の 73 個 + 新規 89 個)。ID で引く。lucide = 置き換え元の Lucide 名。",
+  "counts": {
+   "large": 114,
+   "small": 162,
+   "small_new": 89
+  }
+ },
+ "icons": [
+  {
+   "id": "comp.mesh",
+   "ja": "メッシュ",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・ヒエラルキー行・インスペクター見出し",
+   "lucide": "box",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_mesh_128.png",
+    "large/comp_mesh_64.png",
+    "large/comp_mesh_48.png",
+    "large/comp_mesh_32.png"
+   ],
+   "source": "sheet-comp1-v1.png",
+   "small": "ui.cube"
+  },
+  {
+   "id": "comp.light_point",
+   "ja": "ポイントライト",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・ヒエラルキー",
+   "lucide": "lightbulb",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_light_point_128.png",
+    "large/comp_light_point_64.png",
+    "large/comp_light_point_48.png",
+    "large/comp_light_point_32.png"
+   ],
+   "source": "sheet-comp1-v1.png",
+   "small": "ui.light-point"
+  },
+  {
+   "id": "comp.light_directional",
+   "ja": "ディレクショナルライト",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・ヒエラルキー",
+   "lucide": "sun",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_light_directional_128.png",
+    "large/comp_light_directional_64.png",
+    "large/comp_light_directional_48.png",
+    "large/comp_light_directional_32.png"
+   ],
+   "source": "sheet-comp1-v1.png",
+   "small": "ui.light"
+  },
+  {
+   "id": "comp.camera",
+   "ja": "カメラ",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・ヒエラルキー",
+   "lucide": "video",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_camera_128.png",
+    "large/comp_camera_64.png",
+    "large/comp_camera_48.png",
+    "large/comp_camera_32.png"
+   ],
+   "source": "sheet-comp1-v1.png",
+   "small": "ui.camera"
+  },
+  {
+   "id": "comp.audio_source",
+   "ja": "オーディオソース",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・ヒエラルキー",
+   "lucide": "volume-2",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_audio_source_128.png",
+    "large/comp_audio_source_64.png",
+    "large/comp_audio_source_48.png",
+    "large/comp_audio_source_32.png"
+   ],
+   "source": "sheet-comp1-v1.png",
+   "small": "ui.audio"
+  },
+  {
+   "id": "comp.script",
+   "ja": "スクリプト",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・ヒエラルキー",
+   "lucide": "file-code",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_script_128.png",
+    "large/comp_script_64.png",
+    "large/comp_script_48.png",
+    "large/comp_script_32.png"
+   ],
+   "source": "sheet-comp1-v1.png",
+   "small": "ui.script"
+  },
+  {
+   "id": "comp.physics",
+   "ja": "物理ボディ",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・インスペクター",
+   "lucide": "atom",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_physics_128.png",
+    "large/comp_physics_64.png",
+    "large/comp_physics_48.png",
+    "large/comp_physics_32.png"
+   ],
+   "source": "sheet-comp1-v1.png",
+   "small": "ui.physics"
+  },
+  {
+   "id": "comp.collider",
+   "ja": "コライダー",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・インスペクター",
+   "lucide": "box-select",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_collider_128.png",
+    "large/comp_collider_64.png",
+    "large/comp_collider_48.png",
+    "large/comp_collider_32.png"
+   ],
+   "source": "sheet-comp1-v1.png",
+   "small": "ui.collider"
+  },
+  {
+   "id": "comp.ui",
+   "ja": "UI キャンバス",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・ヒエラルキー",
+   "lucide": "layout-dashboard",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_ui_128.png",
+    "large/comp_ui_64.png",
+    "large/comp_ui_48.png",
+    "large/comp_ui_32.png"
+   ],
+   "source": "sheet-comp1-v1.png",
+   "small": "ui.ui"
+  },
+  {
+   "id": "comp.empty",
+   "ja": "空のエンティティ",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "エンティティ追加・ヒエラルキー",
+   "lucide": "circle-dot",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_empty_128.png",
+    "large/comp_empty_64.png",
+    "large/comp_empty_48.png",
+    "large/comp_empty_32.png"
+   ],
+   "source": "sheet-comp1-v1.png",
+   "small": "ui.empty"
+  },
+  {
+   "id": "comp.group",
+   "ja": "グループ",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "ヒエラルキー",
+   "lucide": "folder-tree",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_group_128.png",
+    "large/comp_group_64.png",
+    "large/comp_group_48.png",
+    "large/comp_group_32.png"
+   ],
+   "source": "sheet-comp1-v1.png",
+   "small": "ui.tree"
+  },
+  {
+   "id": "comp.terrain",
+   "ja": "地形",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・ヒエラルキー",
+   "lucide": "mountain",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_terrain_128.png",
+    "large/comp_terrain_64.png",
+    "large/comp_terrain_48.png",
+    "large/comp_terrain_32.png"
+   ],
+   "source": "sheet-comp1-v1.png",
+   "small": "ui.terrain"
+  },
+  {
+   "id": "comp.particles",
+   "ja": "パーティクル",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・ヒエラルキー",
+   "lucide": "sparkles",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_particles_128.png",
+    "large/comp_particles_64.png",
+    "large/comp_particles_48.png",
+    "large/comp_particles_32.png"
+   ],
+   "source": "sheet-comp1-v1.png",
+   "small": "ui.particles"
+  },
+  {
+   "id": "comp.trigger",
+   "ja": "トリガー",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・ヒエラルキー",
+   "lucide": "zap",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_trigger_128.png",
+    "large/comp_trigger_64.png",
+    "large/comp_trigger_48.png",
+    "large/comp_trigger_32.png"
+   ],
+   "source": "sheet-comp1-v1.png",
+   "small": "ui.trigger"
+  },
+  {
+   "id": "comp.decal",
+   "ja": "デカール",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加",
+   "lucide": "stamp",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_decal_128.png",
+    "large/comp_decal_64.png",
+    "large/comp_decal_48.png",
+    "large/comp_decal_32.png"
+   ],
+   "source": "sheet-comp1-v1.png",
+   "small": "ui.decal"
+  },
+  {
+   "id": "comp.ai",
+   "ja": "AI",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・AI デバッグ",
+   "lucide": "brain",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_ai_128.png",
+    "large/comp_ai_64.png",
+    "large/comp_ai_48.png",
+    "large/comp_ai_32.png"
+   ],
+   "source": "sheet-comp1-v1.png",
+   "small": "ui.brain"
+  },
+  {
+   "id": "comp.animation",
+   "ja": "アニメーション",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・アニメーションパネル",
+   "lucide": "activity",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_animation_128.png",
+    "large/comp_animation_64.png",
+    "large/comp_animation_48.png",
+    "large/comp_animation_32.png"
+   ],
+   "source": "sheet-comp2-v1.png",
+   "small": "ui.wave"
+  },
+  {
+   "id": "comp.network",
+   "ja": "ネットワーク",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加",
+   "lucide": "wifi",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_network_128.png",
+    "large/comp_network_64.png",
+    "large/comp_network_48.png",
+    "large/comp_network_32.png"
+   ],
+   "source": "sheet-comp2-v1.png",
+   "small": "ui.network"
+  },
+  {
+   "id": "comp.transform",
+   "ja": "トランスフォーム",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "インスペクター見出し",
+   "lucide": "move-3d",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_transform_128.png",
+    "large/comp_transform_64.png",
+    "large/comp_transform_48.png",
+    "large/comp_transform_32.png"
+   ],
+   "source": "sheet-comp2-v1.png",
+   "small": "ui.move"
+  },
+  {
+   "id": "comp.material",
+   "ja": "マテリアル",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "インスペクター・マテリアルグラフ",
+   "lucide": "palette",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_material_128.png",
+    "large/comp_material_64.png",
+    "large/comp_material_48.png",
+    "large/comp_material_32.png"
+   ],
+   "source": "sheet-comp2-v1.png",
+   "small": "ui.palette"
+  },
+  {
+   "id": "comp.sprite",
+   "ja": "スプライト",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・2D",
+   "lucide": "image",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_sprite_128.png",
+    "large/comp_sprite_64.png",
+    "large/comp_sprite_48.png",
+    "large/comp_sprite_32.png"
+   ],
+   "source": "sheet-comp2-v1.png",
+   "small": "ui.image"
+  },
+  {
+   "id": "comp.character",
+   "ja": "キャラクター",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・キャラクターコントローラ",
+   "lucide": "footprints",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_character_128.png",
+    "large/comp_character_64.png",
+    "large/comp_character_48.png",
+    "large/comp_character_32.png"
+   ],
+   "source": "sheet-comp2-v1.png",
+   "small": "ui.character"
+  },
+  {
+   "id": "comp.text",
+   "ja": "テキスト",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "UI 部品の追加",
+   "lucide": "type",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_text_128.png",
+    "large/comp_text_64.png",
+    "large/comp_text_48.png",
+    "large/comp_text_32.png"
+   ],
+   "source": "sheet-comp2-v1.png",
+   "small": "ui.text"
+  },
+  {
+   "id": "comp.button",
+   "ja": "ボタン",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "UI 部品の追加",
+   "lucide": "mouse-pointer-click",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_button_128.png",
+    "large/comp_button_64.png",
+    "large/comp_button_48.png",
+    "large/comp_button_32.png"
+   ],
+   "source": "sheet-comp2-v1.png",
+   "small": "ui.button"
+  },
+  {
+   "id": "comp.post_process",
+   "ja": "ポストプロセス",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "ボリューム・インスペクター",
+   "lucide": "layers",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_post_process_128.png",
+    "large/comp_post_process_64.png",
+    "large/comp_post_process_48.png",
+    "large/comp_post_process_32.png"
+   ],
+   "source": "sheet-comp2-v1.png",
+   "small": "ui.layers"
+  },
+  {
+   "id": "comp.sequence",
+   "ja": "シーケンス",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・シーケンサー",
+   "lucide": "clapperboard",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_sequence_128.png",
+    "large/comp_sequence_64.png",
+    "large/comp_sequence_48.png",
+    "large/comp_sequence_32.png"
+   ],
+   "source": "sheet-comp2-v1.png",
+   "small": "ui.sequence"
+  },
+  {
+   "id": "comp.tilemap",
+   "ja": "タイルマップ",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・2D",
+   "lucide": "grid-3x3",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_tilemap_128.png",
+    "large/comp_tilemap_64.png",
+    "large/comp_tilemap_48.png",
+    "large/comp_tilemap_32.png"
+   ],
+   "source": "sheet-comp2-v1.png",
+   "small": "ui.tilemap"
+  },
+  {
+   "id": "comp.navmesh",
+   "ja": "ナビメッシュ",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加・AI",
+   "lucide": "navigation",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_navmesh_128.png",
+    "large/comp_navmesh_64.png",
+    "large/comp_navmesh_48.png",
+    "large/comp_navmesh_32.png"
+   ],
+   "source": "sheet-comp2-v1.png",
+   "small": "ui.navigation"
+  },
+  {
+   "id": "comp.prefab",
+   "ja": "プレハブ",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "ヒエラルキー・アセットブラウザ",
+   "lucide": "blocks",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_prefab_128.png",
+    "large/comp_prefab_64.png",
+    "large/comp_prefab_48.png",
+    "large/comp_prefab_32.png"
+   ],
+   "source": "sheet-comp2-v1.png",
+   "small": "ui.prefab"
+  },
+  {
+   "id": "comp.parameters",
+   "ja": "パラメーター",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "インスペクターの調整項目",
+   "lucide": "sliders-horizontal",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_parameters_128.png",
+    "large/comp_parameters_64.png",
+    "large/comp_parameters_48.png",
+    "large/comp_parameters_32.png"
+   ],
+   "source": "sheet-comp2-v1.png",
+   "small": "ui.sliders"
+  },
+  {
+   "id": "comp.spline",
+   "ja": "スプライン",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加",
+   "lucide": "spline",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_spline_128.png",
+    "large/comp_spline_64.png",
+    "large/comp_spline_48.png",
+    "large/comp_spline_32.png"
+   ],
+   "source": "sheet-comp2-v1.png",
+   "small": "ui.spline"
+  },
+  {
+   "id": "comp.display",
+   "ja": "ディスプレイ",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "ゲームビュー・出力設定",
+   "lucide": "monitor",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_display_128.png",
+    "large/comp_display_64.png",
+    "large/comp_display_48.png",
+    "large/comp_display_32.png"
+   ],
+   "source": "sheet-comp2-v1.png",
+   "small": "ui.monitor"
+  },
+  {
+   "id": "comp.shader",
+   "ja": "シェーダー",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "マテリアル・ポスト",
+   "lucide": "braces",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_shader_128.png",
+    "large/comp_shader_64.png",
+    "large/comp_shader_48.png",
+    "large/comp_shader_32.png"
+   ],
+   "source": "sheet-comp3-v1.png",
+   "small": "ui.braces"
+  },
+  {
+   "id": "comp.fog",
+   "ja": "フォグ",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "環境・ボリューム",
+   "lucide": "cloud-fog",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_fog_128.png",
+    "large/comp_fog_64.png",
+    "large/comp_fog_48.png",
+    "large/comp_fog_32.png"
+   ],
+   "source": "sheet-comp3-v1.png",
+   "small": "ui.fog"
+  },
+  {
+   "id": "comp.wind",
+   "ja": "風",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "環境・パーティクル",
+   "lucide": "wind",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_wind_128.png",
+    "large/comp_wind_64.png",
+    "large/comp_wind_48.png",
+    "large/comp_wind_32.png"
+   ],
+   "source": "sheet-comp3-v1.png",
+   "small": "ui.wind"
+  },
+  {
+   "id": "comp.trail",
+   "ja": "トレイル",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加",
+   "lucide": "route",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_trail_128.png",
+    "large/comp_trail_64.png",
+    "large/comp_trail_48.png",
+    "large/comp_trail_32.png"
+   ],
+   "source": "sheet-comp3-v1.png",
+   "small": "ui.route"
+  },
+  {
+   "id": "comp.skybox",
+   "ja": "スカイボックス",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "環境",
+   "lucide": "sunset",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_skybox_128.png",
+    "large/comp_skybox_64.png",
+    "large/comp_skybox_48.png",
+    "large/comp_skybox_32.png"
+   ],
+   "source": "sheet-comp3-v1.png",
+   "small": "ui.skybox"
+  },
+  {
+   "id": "comp.water",
+   "ja": "水",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "環境・部品の追加",
+   "lucide": "waves",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_water_128.png",
+    "large/comp_water_64.png",
+    "large/comp_water_48.png",
+    "large/comp_water_32.png"
+   ],
+   "source": "sheet-comp3-v1.png",
+   "small": "ui.water"
+  },
+  {
+   "id": "comp.joint",
+   "ja": "ジョイント",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "物理・部品の追加",
+   "lucide": "link",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_joint_128.png",
+    "large/comp_joint_64.png",
+    "large/comp_joint_48.png",
+    "large/comp_joint_32.png"
+   ],
+   "source": "sheet-comp3-v1.png",
+   "small": "ui.link"
+  },
+  {
+   "id": "comp.cloth",
+   "ja": "クロス",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "物理・部品の追加",
+   "lucide": "flag",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_cloth_128.png",
+    "large/comp_cloth_64.png",
+    "large/comp_cloth_48.png",
+    "large/comp_cloth_32.png"
+   ],
+   "source": "sheet-comp3-v1.png",
+   "small": "ui.cloth"
+  },
+  {
+   "id": "comp.vehicle",
+   "ja": "ビークル",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "物理・部品の追加",
+   "lucide": "car",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_vehicle_128.png",
+    "large/comp_vehicle_64.png",
+    "large/comp_vehicle_48.png",
+    "large/comp_vehicle_32.png"
+   ],
+   "source": "sheet-comp3-v1.png",
+   "small": "ui.vehicle"
+  },
+  {
+   "id": "comp.light_probe",
+   "ja": "ライトプローブ",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "ライティング",
+   "lucide": "circle-dot-dashed",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_light_probe_128.png",
+    "large/comp_light_probe_64.png",
+    "large/comp_light_probe_48.png",
+    "large/comp_light_probe_32.png"
+   ],
+   "source": "sheet-comp3-v1.png",
+   "small": "ui.light-probe"
+  },
+  {
+   "id": "comp.reflection_probe",
+   "ja": "リフレクションプローブ",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "ライティング",
+   "lucide": "circle",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_reflection_probe_128.png",
+    "large/comp_reflection_probe_64.png",
+    "large/comp_reflection_probe_48.png",
+    "large/comp_reflection_probe_32.png"
+   ],
+   "source": "sheet-comp3-v1.png",
+   "small": "ui.reflection-probe"
+  },
+  {
+   "id": "comp.nav_obstacle",
+   "ja": "ナビ障害物",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "AI",
+   "lucide": "octagon-minus",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_nav_obstacle_128.png",
+    "large/comp_nav_obstacle_64.png",
+    "large/comp_nav_obstacle_48.png",
+    "large/comp_nav_obstacle_32.png"
+   ],
+   "source": "sheet-comp3-v1.png",
+   "small": "ui.nav-obstacle"
+  },
+  {
+   "id": "comp.video_player",
+   "ja": "ビデオプレイヤー",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "部品の追加",
+   "lucide": "film",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_video_player_128.png",
+    "large/comp_video_player_64.png",
+    "large/comp_video_player_48.png",
+    "large/comp_video_player_32.png"
+   ],
+   "source": "sheet-comp3-v1.png",
+   "small": "ui.film"
+  },
+  {
+   "id": "asset.model",
+   "ja": "モデル",
+   "category": "アセットの種類",
+   "kind": "large",
+   "uses": "アセットブラウザ・種別フィルタ",
+   "lucide": "box",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/asset_model_128.png",
+    "large/asset_model_64.png",
+    "large/asset_model_48.png",
+    "large/asset_model_32.png"
+   ],
+   "source": "sheet-assets-v1.png",
+   "small": "ui.cube"
+  },
+  {
+   "id": "asset.texture",
+   "ja": "テクスチャ",
+   "category": "アセットの種類",
+   "kind": "large",
+   "uses": "アセットブラウザ・種別フィルタ",
+   "lucide": "image",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/asset_texture_128.png",
+    "large/asset_texture_64.png",
+    "large/asset_texture_48.png",
+    "large/asset_texture_32.png"
+   ],
+   "source": "sheet-assets-v1.png",
+   "small": "ui.image"
+  },
+  {
+   "id": "asset.material",
+   "ja": "マテリアル",
+   "category": "アセットの種類",
+   "kind": "large",
+   "uses": "アセットブラウザ・種別フィルタ",
+   "lucide": "palette",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/asset_material_128.png",
+    "large/asset_material_64.png",
+    "large/asset_material_48.png",
+    "large/asset_material_32.png"
+   ],
+   "source": "sheet-assets-v1.png",
+   "small": "ui.material"
+  },
+  {
+   "id": "asset.audio",
+   "ja": "オーディオ",
+   "category": "アセットの種類",
+   "kind": "large",
+   "uses": "アセットブラウザ・種別フィルタ",
+   "lucide": "music",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/asset_audio_128.png",
+    "large/asset_audio_64.png",
+    "large/asset_audio_48.png",
+    "large/asset_audio_32.png"
+   ],
+   "source": "sheet-assets-v1.png",
+   "small": "ui.music"
+  },
+  {
+   "id": "asset.lua",
+   "ja": "Lua スクリプト",
+   "category": "アセットの種類",
+   "kind": "large",
+   "uses": "アセットブラウザ・種別フィルタ",
+   "lucide": "file-code",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/asset_lua_128.png",
+    "large/asset_lua_64.png",
+    "large/asset_lua_48.png",
+    "large/asset_lua_32.png"
+   ],
+   "source": "sheet-assets-v1.png",
+   "small": "ui.script"
+  },
+  {
+   "id": "asset.scene",
+   "ja": "シーン",
+   "category": "アセットの種類",
+   "kind": "large",
+   "uses": "アセットブラウザ・シーン切替",
+   "lucide": "clapperboard",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/asset_scene_128.png",
+    "large/asset_scene_64.png",
+    "large/asset_scene_48.png",
+    "large/asset_scene_32.png"
+   ],
+   "source": "sheet-assets-v1.png",
+   "small": "ui.sequence"
+  },
+  {
+   "id": "asset.prefab",
+   "ja": "プレハブ",
+   "category": "アセットの種類",
+   "kind": "large",
+   "uses": "アセットブラウザ・種別フィルタ",
+   "lucide": "blocks",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/asset_prefab_128.png",
+    "large/asset_prefab_64.png",
+    "large/asset_prefab_48.png",
+    "large/asset_prefab_32.png"
+   ],
+   "source": "sheet-assets-v1.png",
+   "small": "ui.prefab"
+  },
+  {
+   "id": "asset.animation",
+   "ja": "アニメーション",
+   "category": "アセットの種類",
+   "kind": "large",
+   "uses": "アセットブラウザ",
+   "lucide": "film",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/asset_animation_128.png",
+    "large/asset_animation_64.png",
+    "large/asset_animation_48.png",
+    "large/asset_animation_32.png"
+   ],
+   "source": "sheet-assets-v1.png",
+   "small": "ui.film"
+  },
+  {
+   "id": "asset.shader",
+   "ja": "シェーダー",
+   "category": "アセットの種類",
+   "kind": "large",
+   "uses": "アセットブラウザ・種別フィルタ",
+   "lucide": "braces",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/asset_shader_128.png",
+    "large/asset_shader_64.png",
+    "large/asset_shader_48.png",
+    "large/asset_shader_32.png"
+   ],
+   "source": "sheet-assets-v1.png",
+   "small": "ui.braces"
+  },
+  {
+   "id": "asset.font",
+   "ja": "フォント",
+   "category": "アセットの種類",
+   "kind": "large",
+   "uses": "アセットブラウザ",
+   "lucide": "type",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/asset_font_128.png",
+    "large/asset_font_64.png",
+    "large/asset_font_48.png",
+    "large/asset_font_32.png"
+   ],
+   "source": "sheet-assets-v1.png"
+  },
+  {
+   "id": "asset.video",
+   "ja": "動画",
+   "category": "アセットの種類",
+   "kind": "large",
+   "uses": "アセットブラウザ",
+   "lucide": "film",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/asset_video_128.png",
+    "large/asset_video_64.png",
+    "large/asset_video_48.png",
+    "large/asset_video_32.png"
+   ],
+   "source": "sheet-assets-v1.png"
+  },
+  {
+   "id": "asset.table",
+   "ja": "データ表",
+   "category": "アセットの種類",
+   "kind": "large",
+   "uses": "アセットブラウザ",
+   "lucide": "table",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/asset_table_128.png",
+    "large/asset_table_64.png",
+    "large/asset_table_48.png",
+    "large/asset_table_32.png"
+   ],
+   "source": "sheet-assets-v1.png",
+   "small": "ui.table"
+  },
+  {
+   "id": "asset.folder",
+   "ja": "フォルダ",
+   "category": "アセットの種類",
+   "kind": "large",
+   "uses": "アセットブラウザ・フォルダ木",
+   "lucide": "folder",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/asset_folder_128.png",
+    "large/asset_folder_64.png",
+    "large/asset_folder_48.png",
+    "large/asset_folder_32.png"
+   ],
+   "source": "sheet-assets-v1.png",
+   "small": "ui.folder"
+  },
+  {
+   "id": "asset.sequence",
+   "ja": "シーケンス",
+   "category": "アセットの種類",
+   "kind": "large",
+   "uses": "アセットブラウザ（.dxseq）",
+   "lucide": "clapperboard",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/asset_sequence_128.png",
+    "large/asset_sequence_64.png",
+    "large/asset_sequence_48.png",
+    "large/asset_sequence_32.png"
+   ],
+   "source": "sheet-assets-v1.png",
+   "small": "ui.sequence"
+  },
+  {
+   "id": "asset.particle",
+   "ja": "パーティクル効果",
+   "category": "アセットの種類",
+   "kind": "large",
+   "uses": "アセットブラウザ",
+   "lucide": "sparkles",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/asset_particle_128.png",
+    "large/asset_particle_64.png",
+    "large/asset_particle_48.png",
+    "large/asset_particle_32.png"
+   ],
+   "source": "sheet-assets-v1.png",
+   "small": "ui.particles"
+  },
+  {
+   "id": "asset.unopak",
+   "ja": ".unopak パッケージ",
+   "category": "アセットの種類",
+   "kind": "large",
+   "uses": "アセットブラウザ・書き出し",
+   "lucide": "package",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/asset_unopak_128.png",
+    "large/asset_unopak_64.png",
+    "large/asset_unopak_48.png",
+    "large/asset_unopak_32.png"
+   ],
+   "source": "sheet-assets-v1.png",
+   "small": "ui.package"
+  },
+  {
+   "id": "launcher.new",
+   "ja": "新規プロジェクト",
+   "category": "ランチャー",
+   "kind": "large",
+   "uses": "ランチャー左の列・ボタン",
+   "lucide": "folder-plus",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/launcher_new_128.png",
+    "large/launcher_new_64.png",
+    "large/launcher_new_48.png",
+    "large/launcher_new_32.png"
+   ],
+   "source": "sheet-launcher-v1.png",
+   "small": "ui.folder-plus"
+  },
+  {
+   "id": "launcher.open",
+   "ja": "開く",
+   "category": "ランチャー",
+   "kind": "large",
+   "uses": "ランチャー左の列",
+   "lucide": "folder-open",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/launcher_open_128.png",
+    "large/launcher_open_64.png",
+    "large/launcher_open_48.png",
+    "large/launcher_open_32.png"
+   ],
+   "source": "sheet-launcher-v1.png",
+   "small": "ui.folder-open"
+  },
+  {
+   "id": "launcher.clone",
+   "ja": "Git からクローン",
+   "category": "ランチャー",
+   "kind": "large",
+   "uses": "ランチャー左の列",
+   "lucide": "git-fork",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/launcher_clone_128.png",
+    "large/launcher_clone_64.png",
+    "large/launcher_clone_48.png",
+    "large/launcher_clone_32.png"
+   ],
+   "source": "sheet-launcher-v1.png",
+   "small": "ui.clone"
+  },
+  {
+   "id": "launcher.news",
+   "ja": "ニュース",
+   "category": "ランチャー",
+   "kind": "large",
+   "uses": "ランチャー左の列",
+   "lucide": "newspaper",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/launcher_news_128.png",
+    "large/launcher_news_64.png",
+    "large/launcher_news_48.png",
+    "large/launcher_news_32.png"
+   ],
+   "source": "sheet-launcher-v1.png",
+   "small": "ui.news"
+  },
+  {
+   "id": "launcher.templates",
+   "ja": "テンプレート",
+   "category": "ランチャー",
+   "kind": "large",
+   "uses": "新規作成画面",
+   "lucide": "layout-template",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/launcher_templates_128.png",
+    "large/launcher_templates_64.png",
+    "large/launcher_templates_48.png",
+    "large/launcher_templates_32.png"
+   ],
+   "source": "sheet-launcher-v1.png",
+   "small": "ui.templates"
+  },
+  {
+   "id": "launcher.recent",
+   "ja": "最近",
+   "category": "ランチャー",
+   "kind": "large",
+   "uses": "ランチャー左の列",
+   "lucide": "history",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/launcher_recent_128.png",
+    "large/launcher_recent_64.png",
+    "large/launcher_recent_48.png",
+    "large/launcher_recent_32.png"
+   ],
+   "source": "sheet-launcher-v1.png",
+   "small": "ui.history"
+  },
+  {
+   "id": "launcher.learn",
+   "ja": "学ぶ",
+   "category": "ランチャー",
+   "kind": "large",
+   "uses": "ランチャー・ニュースと学習",
+   "lucide": "graduation-cap",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/launcher_learn_128.png",
+    "large/launcher_learn_64.png",
+    "large/launcher_learn_48.png",
+    "large/launcher_learn_32.png"
+   ],
+   "source": "sheet-launcher-v1.png",
+   "small": "ui.grad-cap"
+  },
+  {
+   "id": "launcher.docs",
+   "ja": "ドキュメント",
+   "category": "ランチャー",
+   "kind": "large",
+   "uses": "ランチャー・ヘルプ",
+   "lucide": "book-open",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/launcher_docs_128.png",
+    "large/launcher_docs_64.png",
+    "large/launcher_docs_48.png",
+    "large/launcher_docs_32.png"
+   ],
+   "source": "sheet-launcher-v1.png",
+   "small": "ui.book"
+  },
+  {
+   "id": "launcher.settings",
+   "ja": "設定",
+   "category": "ランチャー",
+   "kind": "large",
+   "uses": "ランチャー・エンジン設定",
+   "lucide": "settings",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/launcher_settings_128.png",
+    "large/launcher_settings_64.png",
+    "large/launcher_settings_48.png",
+    "large/launcher_settings_32.png"
+   ],
+   "source": "sheet-launcher-v1.png",
+   "small": "ui.settings"
+  },
+  {
+   "id": "launcher.account",
+   "ja": "アカウント",
+   "category": "ランチャー",
+   "kind": "large",
+   "uses": "ランチャー左下のログイン状態",
+   "lucide": "circle-user",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/launcher_account_128.png",
+    "large/launcher_account_64.png",
+    "large/launcher_account_48.png",
+    "large/launcher_account_32.png"
+   ],
+   "source": "sheet-launcher-v1.png",
+   "small": "ui.user"
+  },
+  {
+   "id": "launcher.repository",
+   "ja": "リポジトリ",
+   "category": "ランチャー",
+   "kind": "large",
+   "uses": "プロジェクト行・Git",
+   "lucide": "folder-git-2",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/launcher_repository_128.png",
+    "large/launcher_repository_64.png",
+    "large/launcher_repository_48.png",
+    "large/launcher_repository_32.png"
+   ],
+   "source": "sheet-launcher-v1.png",
+   "small": "ui.database"
+  },
+  {
+   "id": "launcher.plugins",
+   "ja": "プラグイン",
+   "category": "ランチャー",
+   "kind": "large",
+   "uses": "ランチャー・MCP 連携",
+   "lucide": "plug",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/launcher_plugins_128.png",
+    "large/launcher_plugins_64.png",
+    "large/launcher_plugins_48.png",
+    "large/launcher_plugins_32.png"
+   ],
+   "source": "sheet-launcher-v1.png",
+   "small": "ui.plug"
+  },
+  {
+   "id": "launcher.help",
+   "ja": "ヘルプ",
+   "category": "ランチャー",
+   "kind": "large",
+   "uses": "ランチャー・ヘルプ",
+   "lucide": "life-buoy",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/launcher_help_128.png",
+    "large/launcher_help_64.png",
+    "large/launcher_help_48.png",
+    "large/launcher_help_32.png"
+   ],
+   "source": "sheet-launcher-v1.png",
+   "small": "ui.lifebuoy"
+  },
+  {
+   "id": "launcher.update",
+   "ja": "更新をダウンロード",
+   "category": "ランチャー",
+   "kind": "large",
+   "uses": "ランチャー・バージョン通知",
+   "lucide": "cloud-download",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/launcher_update_128.png",
+    "large/launcher_update_64.png",
+    "large/launcher_update_48.png",
+    "large/launcher_update_32.png"
+   ],
+   "source": "sheet-launcher-v1.png",
+   "small": "ui.cloud-download"
+  },
+  {
+   "id": "launcher.tutorial",
+   "ja": "チュートリアル動画",
+   "category": "ランチャー",
+   "kind": "large",
+   "uses": "ランチャー・学習",
+   "lucide": "circle-play",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/launcher_tutorial_128.png",
+    "large/launcher_tutorial_64.png",
+    "large/launcher_tutorial_48.png",
+    "large/launcher_tutorial_32.png"
+   ],
+   "source": "sheet-launcher-v1.png",
+   "small": "ui.circle-play"
+  },
+  {
+   "id": "launcher.announce",
+   "ja": "お知らせ",
+   "category": "ランチャー",
+   "kind": "large",
+   "uses": "ランチャー・ニュース",
+   "lucide": "megaphone",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/launcher_announce_128.png",
+    "large/launcher_announce_64.png",
+    "large/launcher_announce_48.png",
+    "large/launcher_announce_32.png"
+   ],
+   "source": "sheet-launcher-v1.png",
+   "small": "ui.megaphone"
+  },
+  {
+   "id": "settings.general",
+   "ja": "全般",
+   "category": "設定のカテゴリ",
+   "kind": "large",
+   "uses": "エンジン設定・左の列",
+   "lucide": "sliders-horizontal",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/settings_general_128.png",
+    "large/settings_general_64.png",
+    "large/settings_general_48.png",
+    "large/settings_general_32.png"
+   ],
+   "source": "sheet-settings-v1.png",
+   "small": "ui.sliders"
+  },
+  {
+   "id": "settings.graphics",
+   "ja": "グラフィックス",
+   "category": "設定のカテゴリ",
+   "kind": "large",
+   "uses": "エンジン設定・左の列",
+   "lucide": "monitor",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/settings_graphics_128.png",
+    "large/settings_graphics_64.png",
+    "large/settings_graphics_48.png",
+    "large/settings_graphics_32.png"
+   ],
+   "source": "sheet-settings-v1.png",
+   "small": "ui.monitor"
+  },
+  {
+   "id": "settings.input",
+   "ja": "入力",
+   "category": "設定のカテゴリ",
+   "kind": "large",
+   "uses": "エンジン設定・左の列",
+   "lucide": "gamepad-2",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/settings_input_128.png",
+    "large/settings_input_64.png",
+    "large/settings_input_48.png",
+    "large/settings_input_32.png"
+   ],
+   "source": "sheet-settings-v1.png",
+   "small": "ui.gamepad"
+  },
+  {
+   "id": "settings.shortcuts",
+   "ja": "ショートカット",
+   "category": "設定のカテゴリ",
+   "kind": "large",
+   "uses": "エンジン設定・左の列",
+   "lucide": "keyboard",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/settings_shortcuts_128.png",
+    "large/settings_shortcuts_64.png",
+    "large/settings_shortcuts_48.png",
+    "large/settings_shortcuts_32.png"
+   ],
+   "source": "sheet-settings-v1.png",
+   "small": "ui.keyboard"
+  },
+  {
+   "id": "settings.audio",
+   "ja": "音",
+   "category": "設定のカテゴリ",
+   "kind": "large",
+   "uses": "エンジン設定・左の列",
+   "lucide": "volume-2",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/settings_audio_128.png",
+    "large/settings_audio_64.png",
+    "large/settings_audio_48.png",
+    "large/settings_audio_32.png"
+   ],
+   "source": "sheet-settings-v1.png",
+   "small": "ui.audio"
+  },
+  {
+   "id": "settings.editor",
+   "ja": "エディタ",
+   "category": "設定のカテゴリ",
+   "kind": "large",
+   "uses": "エンジン設定・左の列",
+   "lucide": "square-pen",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/settings_editor_128.png",
+    "large/settings_editor_64.png",
+    "large/settings_editor_48.png",
+    "large/settings_editor_32.png"
+   ],
+   "source": "sheet-settings-v1.png",
+   "small": "ui.rename"
+  },
+  {
+   "id": "settings.appearance",
+   "ja": "外観",
+   "category": "設定のカテゴリ",
+   "kind": "large",
+   "uses": "エンジン設定・左の列",
+   "lucide": "palette",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/settings_appearance_128.png",
+    "large/settings_appearance_64.png",
+    "large/settings_appearance_48.png",
+    "large/settings_appearance_32.png"
+   ],
+   "source": "sheet-settings-v1.png",
+   "small": "ui.palette"
+  },
+  {
+   "id": "settings.git",
+   "ja": "Git",
+   "category": "設定のカテゴリ",
+   "kind": "large",
+   "uses": "エンジン設定・左の列",
+   "lucide": "git-branch",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/settings_git_128.png",
+    "large/settings_git_64.png",
+    "large/settings_git_48.png",
+    "large/settings_git_32.png"
+   ],
+   "source": "sheet-settings-v1.png",
+   "small": "ui.git-branch"
+  },
+  {
+   "id": "settings.mcp",
+   "ja": "MCP 連携",
+   "category": "設定のカテゴリ",
+   "kind": "large",
+   "uses": "エンジン設定・左の列",
+   "lucide": "share-2",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/settings_mcp_128.png",
+    "large/settings_mcp_64.png",
+    "large/settings_mcp_48.png",
+    "large/settings_mcp_32.png"
+   ],
+   "source": "sheet-settings-v1.png",
+   "small": "ui.plug"
+  },
+  {
+   "id": "settings.lua",
+   "ja": "Lua",
+   "category": "設定のカテゴリ",
+   "kind": "large",
+   "uses": "エンジン設定・左の列",
+   "lucide": "moon",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/settings_lua_128.png",
+    "large/settings_lua_64.png",
+    "large/settings_lua_48.png",
+    "large/settings_lua_32.png"
+   ],
+   "source": "sheet-settings-v1.png"
+  },
+  {
+   "id": "settings.advanced",
+   "ja": "上級",
+   "category": "設定のカテゴリ",
+   "kind": "large",
+   "uses": "エンジン設定・左の列",
+   "lucide": "wrench",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/settings_advanced_128.png",
+    "large/settings_advanced_64.png",
+    "large/settings_advanced_48.png",
+    "large/settings_advanced_32.png"
+   ],
+   "source": "sheet-settings-v1.png",
+   "small": "ui.wrench"
+  },
+  {
+   "id": "settings.experimental",
+   "ja": "実験機能",
+   "category": "設定のカテゴリ",
+   "kind": "large",
+   "uses": "エンジン設定・左の列",
+   "lucide": "flask-conical",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/settings_experimental_128.png",
+    "large/settings_experimental_64.png",
+    "large/settings_experimental_48.png",
+    "large/settings_experimental_32.png"
+   ],
+   "source": "sheet-settings-v1.png"
+  },
+  {
+   "id": "settings.performance",
+   "ja": "パフォーマンス",
+   "category": "設定のカテゴリ",
+   "kind": "large",
+   "uses": "プロジェクト設定",
+   "lucide": "gauge",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/settings_performance_128.png",
+    "large/settings_performance_64.png",
+    "large/settings_performance_48.png",
+    "large/settings_performance_32.png"
+   ],
+   "source": "sheet-settings-v1.png",
+   "small": "ui.gauge"
+  },
+  {
+   "id": "settings.physics",
+   "ja": "物理",
+   "category": "設定のカテゴリ",
+   "kind": "large",
+   "uses": "プロジェクト設定",
+   "lucide": "atom",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/settings_physics_128.png",
+    "large/settings_physics_64.png",
+    "large/settings_physics_48.png",
+    "large/settings_physics_32.png"
+   ],
+   "source": "sheet-settings-v1.png",
+   "small": "ui.physics"
+  },
+  {
+   "id": "settings.project",
+   "ja": "プロジェクト",
+   "category": "設定のカテゴリ",
+   "kind": "large",
+   "uses": "プロジェクト設定",
+   "lucide": "folder-cog",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/settings_project_128.png",
+    "large/settings_project_64.png",
+    "large/settings_project_48.png",
+    "large/settings_project_32.png"
+   ],
+   "source": "sheet-settings-v1.png"
+  },
+  {
+   "id": "settings.language",
+   "ja": "言語",
+   "category": "設定のカテゴリ",
+   "kind": "large",
+   "uses": "エンジン設定・外観",
+   "lucide": "languages",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/settings_language_128.png",
+    "large/settings_language_64.png",
+    "large/settings_language_48.png",
+    "large/settings_language_32.png"
+   ],
+   "source": "sheet-settings-v1.png",
+   "small": "ui.globe"
+  },
+  {
+   "id": "empty.scene",
+   "ja": "空のシーン",
+   "category": "空の状態",
+   "kind": "large",
+   "uses": "ヒエラルキー・シーンビュー",
+   "lucide": "box",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/empty_scene_128.png",
+    "large/empty_scene_64.png",
+    "large/empty_scene_48.png",
+    "large/empty_scene_32.png"
+   ],
+   "source": "sheet-empty-v1.png"
+  },
+  {
+   "id": "empty.assets",
+   "ja": "アセットなし",
+   "category": "空の状態",
+   "kind": "large",
+   "uses": "アセットブラウザ",
+   "lucide": "folder-open",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/empty_assets_128.png",
+    "large/empty_assets_64.png",
+    "large/empty_assets_48.png",
+    "large/empty_assets_32.png"
+   ],
+   "source": "sheet-empty-v1.png"
+  },
+  {
+   "id": "empty.search",
+   "ja": "見つからない",
+   "category": "空の状態",
+   "kind": "large",
+   "uses": "検索・コマンドパレット",
+   "lucide": "search-x",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/empty_search_128.png",
+    "large/empty_search_64.png",
+    "large/empty_search_48.png",
+    "large/empty_search_32.png"
+   ],
+   "source": "sheet-empty-v1.png"
+  },
+  {
+   "id": "empty.console",
+   "ja": "ログなし",
+   "category": "空の状態",
+   "kind": "large",
+   "uses": "コンソール",
+   "lucide": "terminal",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/empty_console_128.png",
+    "large/empty_console_64.png",
+    "large/empty_console_48.png",
+    "large/empty_console_32.png"
+   ],
+   "source": "sheet-empty-v1.png"
+  },
+  {
+   "id": "empty.project",
+   "ja": "プロジェクトなし",
+   "category": "空の状態",
+   "kind": "large",
+   "uses": "ランチャー（最近が空）",
+   "lucide": "file-plus",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/empty_project_128.png",
+    "large/empty_project_64.png",
+    "large/empty_project_48.png",
+    "large/empty_project_32.png"
+   ],
+   "source": "sheet-empty-v1.png"
+  },
+  {
+   "id": "empty.offline",
+   "ja": "オフライン",
+   "category": "空の状態",
+   "kind": "large",
+   "uses": "ニュース・GitHub・MCP",
+   "lucide": "unplug",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/empty_offline_128.png",
+    "large/empty_offline_64.png",
+    "large/empty_offline_48.png",
+    "large/empty_offline_32.png"
+   ],
+   "source": "sheet-empty-v1.png"
+  },
+  {
+   "id": "empty.load_failed",
+   "ja": "読み込めない",
+   "category": "空の状態",
+   "kind": "large",
+   "uses": "アセット・シーン",
+   "lucide": "file-warning",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/empty_load_failed_128.png",
+    "large/empty_load_failed_64.png",
+    "large/empty_load_failed_48.png",
+    "large/empty_load_failed_32.png"
+   ],
+   "source": "sheet-empty-v1.png"
+  },
+  {
+   "id": "empty.loading",
+   "ja": "読み込み中",
+   "category": "空の状態",
+   "kind": "large",
+   "uses": "ロード演出・各パネル",
+   "lucide": "loader",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/empty_loading_128.png",
+    "large/empty_loading_64.png",
+    "large/empty_loading_48.png",
+    "large/empty_loading_32.png"
+   ],
+   "source": "sheet-empty-v1.png"
+  },
+  {
+   "id": "empty.done",
+   "ja": "完了",
+   "category": "空の状態",
+   "kind": "large",
+   "uses": "インポート・ビルド",
+   "lucide": "circle-check",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/empty_done_128.png",
+    "large/empty_done_64.png",
+    "large/empty_done_48.png",
+    "large/empty_done_32.png"
+   ],
+   "source": "sheet-empty-v1.png"
+  },
+  {
+   "id": "whatsnew.new_feature",
+   "ja": "新機能",
+   "category": "What's New",
+   "kind": "large",
+   "uses": "What's New の見出し",
+   "lucide": "sparkles",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/whatsnew_new_feature_128.png",
+    "large/whatsnew_new_feature_64.png",
+    "large/whatsnew_new_feature_48.png",
+    "large/whatsnew_new_feature_32.png"
+   ],
+   "source": "sheet-whatsnew-v1.png"
+  },
+  {
+   "id": "whatsnew.improvement",
+   "ja": "改善",
+   "category": "What's New",
+   "kind": "large",
+   "uses": "What's New の見出し",
+   "lucide": "trending-up",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/whatsnew_improvement_128.png",
+    "large/whatsnew_improvement_64.png",
+    "large/whatsnew_improvement_48.png",
+    "large/whatsnew_improvement_32.png"
+   ],
+   "source": "sheet-whatsnew-v1.png"
+  },
+  {
+   "id": "whatsnew.fix",
+   "ja": "修正",
+   "category": "What's New",
+   "kind": "large",
+   "uses": "What's New の見出し",
+   "lucide": "wrench",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/whatsnew_fix_128.png",
+    "large/whatsnew_fix_64.png",
+    "large/whatsnew_fix_48.png",
+    "large/whatsnew_fix_32.png"
+   ],
+   "source": "sheet-whatsnew-v1.png"
+  },
+  {
+   "id": "whatsnew.performance",
+   "ja": "パフォーマンス",
+   "category": "What's New",
+   "kind": "large",
+   "uses": "What's New の見出し",
+   "lucide": "gauge",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/whatsnew_performance_128.png",
+    "large/whatsnew_performance_64.png",
+    "large/whatsnew_performance_48.png",
+    "large/whatsnew_performance_32.png"
+   ],
+   "source": "sheet-whatsnew-v1.png"
+  },
+  {
+   "id": "whatsnew.editor",
+   "ja": "エディタ",
+   "category": "What's New",
+   "kind": "large",
+   "uses": "What's New の見出し",
+   "lucide": "mouse-pointer-2",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/whatsnew_editor_128.png",
+    "large/whatsnew_editor_64.png",
+    "large/whatsnew_editor_48.png",
+    "large/whatsnew_editor_32.png"
+   ],
+   "source": "sheet-whatsnew-v1.png"
+  },
+  {
+   "id": "whatsnew.scripting",
+   "ja": "スクリプト",
+   "category": "What's New",
+   "kind": "large",
+   "uses": "What's New の見出し",
+   "lucide": "code-xml",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/whatsnew_scripting_128.png",
+    "large/whatsnew_scripting_64.png",
+    "large/whatsnew_scripting_48.png",
+    "large/whatsnew_scripting_32.png"
+   ],
+   "source": "sheet-whatsnew-v1.png"
+  },
+  {
+   "id": "whatsnew.docs",
+   "ja": "ドキュメント",
+   "category": "What's New",
+   "kind": "large",
+   "uses": "What's New の見出し",
+   "lucide": "book-open",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/whatsnew_docs_128.png",
+    "large/whatsnew_docs_64.png",
+    "large/whatsnew_docs_48.png",
+    "large/whatsnew_docs_32.png"
+   ],
+   "source": "sheet-whatsnew-v1.png"
+  },
+  {
+   "id": "whatsnew.breaking",
+   "ja": "破壊的変更",
+   "category": "What's New",
+   "kind": "large",
+   "uses": "What's New の見出し",
+   "lucide": "triangle-alert",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/whatsnew_breaking_128.png",
+    "large/whatsnew_breaking_64.png",
+    "large/whatsnew_breaking_48.png",
+    "large/whatsnew_breaking_32.png"
+   ],
+   "source": "sheet-whatsnew-v1.png"
+  },
+  {
+   "id": "comp.reverb",
+   "ja": "リバーブ",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "環境・オーディオ",
+   "lucide": "waves",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_reverb_128.png",
+    "large/comp_reverb_64.png",
+    "large/comp_reverb_48.png",
+    "large/comp_reverb_32.png"
+   ],
+   "source": "sheet-fix1-v1.png",
+   "small": "ui.ripple"
+  },
+  {
+   "id": "whatsnew.graphics",
+   "ja": "グラフィックス",
+   "category": "What's New",
+   "kind": "large",
+   "uses": "What's New の見出し",
+   "lucide": "sun",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/whatsnew_graphics_128.png",
+    "large/whatsnew_graphics_64.png",
+    "large/whatsnew_graphics_48.png",
+    "large/whatsnew_graphics_32.png"
+   ],
+   "source": "sheet-fix1-v1.png"
+  },
+  {
+   "id": "comp.occlusion",
+   "ja": "オクルージョン",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "レンダリング",
+   "lucide": "eye-off",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_occlusion_128.png",
+    "large/comp_occlusion_64.png",
+    "large/comp_occlusion_48.png",
+    "large/comp_occlusion_32.png"
+   ],
+   "source": "sheet-fix1-v1.png",
+   "small": "ui.eye-off"
+  },
+  {
+   "id": "comp.lod",
+   "ja": "LOD",
+   "category": "部品の種類",
+   "kind": "large",
+   "uses": "メッシュ設定",
+   "lucide": "layers",
+   "sizes": [
+    128,
+    64,
+    48,
+    32
+   ],
+   "files": [
+    "large/comp_lod_128.png",
+    "large/comp_lod_64.png",
+    "large/comp_lod_48.png",
+    "large/comp_lod_32.png"
+   ],
+   "source": "sheet-fix1-v1.png",
+   "small": "ui.lod"
+  },
+  {
+   "id": "ui.cube",
+   "ja": "キューブ・メッシュ",
+   "category": "objects",
+   "kind": "small",
+   "uses": "3D・メッシュ・ビュー 3D",
+   "lucide": "box",
+   "file": "small/cube.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.light",
+   "ja": "ライト",
+   "category": "objects",
+   "kind": "small",
+   "uses": "ディレクショナルライト",
+   "lucide": "sun",
+   "file": "small/light.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.camera",
+   "ja": "カメラ",
+   "category": "objects",
+   "kind": "small",
+   "uses": "カメラ",
+   "lucide": "video",
+   "file": "small/camera.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.group",
+   "ja": "グループ",
+   "category": "objects",
+   "kind": "small",
+   "uses": "ウィンドウ一覧",
+   "lucide": "layout-grid",
+   "file": "small/group.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.audio",
+   "ja": "オーディオ",
+   "category": "objects",
+   "kind": "small",
+   "uses": "オーディオ",
+   "lucide": "volume-2",
+   "file": "small/audio.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.script",
+   "ja": "スクリプト",
+   "category": "objects",
+   "kind": "small",
+   "uses": "Lua スクリプト",
+   "lucide": "file-code",
+   "file": "small/script.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.particles",
+   "ja": "パーティクル",
+   "category": "objects",
+   "kind": "small",
+   "uses": "パーティクル",
+   "lucide": "sparkles",
+   "file": "small/particles.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.material",
+   "ja": "マテリアル",
+   "category": "objects",
+   "kind": "small",
+   "uses": "マテリアル",
+   "lucide": "circle",
+   "file": "small/material.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.image",
+   "ja": "画像",
+   "category": "objects",
+   "kind": "small",
+   "uses": "テクスチャ・スプライト",
+   "lucide": "image",
+   "file": "small/image.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.node",
+   "ja": "ノード",
+   "category": "objects",
+   "kind": "small",
+   "uses": "ノードグラフ",
+   "lucide": "workflow",
+   "file": "small/node.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.layers",
+   "ja": "レイヤー",
+   "category": "objects",
+   "kind": "small",
+   "uses": "ポストプロセス",
+   "lucide": "layers",
+   "file": "small/layers.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.tag",
+   "ja": "タグ",
+   "category": "objects",
+   "kind": "small",
+   "uses": "タグ",
+   "lucide": "tag",
+   "file": "small/tag.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.folder",
+   "ja": "フォルダ",
+   "category": "files",
+   "kind": "small",
+   "uses": "フォルダ",
+   "lucide": "folder",
+   "file": "small/folder.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.folder-open",
+   "ja": "フォルダを開く",
+   "category": "files",
+   "kind": "small",
+   "uses": "開く",
+   "lucide": "folder-open",
+   "file": "small/folder-open.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.file",
+   "ja": "ファイル",
+   "category": "files",
+   "kind": "small",
+   "uses": "ファイル",
+   "lucide": "file",
+   "file": "small/file.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.save",
+   "ja": "保存",
+   "category": "files",
+   "kind": "small",
+   "uses": "保存",
+   "lucide": "save",
+   "file": "small/save.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.download",
+   "ja": "ダウンロード",
+   "category": "files",
+   "kind": "small",
+   "uses": "インポート",
+   "lucide": "download",
+   "file": "small/download.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.upload",
+   "ja": "アップロード",
+   "category": "files",
+   "kind": "small",
+   "uses": "エクスポート・Push",
+   "lucide": "upload",
+   "file": "small/upload.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.copy",
+   "ja": "コピー",
+   "category": "files",
+   "kind": "small",
+   "uses": "コピー・複製",
+   "lucide": "copy",
+   "file": "small/copy.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.trash",
+   "ja": "削除",
+   "category": "files",
+   "kind": "small",
+   "uses": "削除",
+   "lucide": "trash-2",
+   "file": "small/trash.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.external",
+   "ja": "外部で開く",
+   "category": "files",
+   "kind": "small",
+   "uses": "外部リンク",
+   "lucide": "external-link",
+   "file": "small/external.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.search",
+   "ja": "検索",
+   "category": "ui",
+   "kind": "small",
+   "uses": "検索",
+   "lucide": "search",
+   "file": "small/search.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.plus",
+   "ja": "追加",
+   "category": "ui",
+   "kind": "small",
+   "uses": "追加",
+   "lucide": "plus",
+   "file": "small/plus.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.minus",
+   "ja": "削除（引く）",
+   "category": "ui",
+   "kind": "small",
+   "uses": "最小化",
+   "lucide": "minus",
+   "file": "small/minus.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.close",
+   "ja": "閉じる",
+   "category": "ui",
+   "kind": "small",
+   "uses": "閉じる",
+   "lucide": "x",
+   "file": "small/close.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.check",
+   "ja": "チェック",
+   "category": "ui",
+   "kind": "small",
+   "uses": "選択済み",
+   "lucide": "check",
+   "file": "small/check.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.chev-down",
+   "ja": "下向き山形",
+   "category": "ui",
+   "kind": "small",
+   "uses": "展開",
+   "lucide": "chevron-down",
+   "file": "small/chev-down.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.chev-up",
+   "ja": "上向き山形",
+   "category": "ui",
+   "kind": "small",
+   "uses": "折りたたみ",
+   "lucide": "chevron-up",
+   "file": "small/chev-up.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.chev-right",
+   "ja": "右向き山形",
+   "category": "ui",
+   "kind": "small",
+   "uses": "サブメニュー",
+   "lucide": "chevron-right",
+   "file": "small/chev-right.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.chev-left",
+   "ja": "左向き山形",
+   "category": "ui",
+   "kind": "small",
+   "uses": "戻る",
+   "lucide": "chevron-left",
+   "file": "small/chev-left.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.arrow-right",
+   "ja": "右矢印",
+   "category": "ui",
+   "kind": "small",
+   "uses": "次へ",
+   "lucide": "arrow-right",
+   "file": "small/arrow-right.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.more",
+   "ja": "その他",
+   "category": "ui",
+   "kind": "small",
+   "uses": "…メニュー",
+   "lucide": "ellipsis",
+   "file": "small/more.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.grip",
+   "ja": "つかみ",
+   "category": "ui",
+   "kind": "small",
+   "uses": "ドラッグハンドル",
+   "lucide": "grip-vertical",
+   "file": "small/grip.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.eye",
+   "ja": "表示",
+   "category": "ui",
+   "kind": "small",
+   "uses": "表示",
+   "lucide": "eye",
+   "file": "small/eye.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.eye-off",
+   "ja": "非表示",
+   "category": "ui",
+   "kind": "small",
+   "uses": "非表示",
+   "lucide": "eye-off",
+   "file": "small/eye-off.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.lock",
+   "ja": "ロック",
+   "category": "ui",
+   "kind": "small",
+   "uses": "ロック",
+   "lucide": "lock",
+   "file": "small/lock.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.unlock",
+   "ja": "ロック解除",
+   "category": "ui",
+   "kind": "small",
+   "uses": "ロック解除",
+   "lucide": "lock-open",
+   "file": "small/unlock.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.pin",
+   "ja": "ピン",
+   "category": "ui",
+   "kind": "small",
+   "uses": "ピン留め",
+   "lucide": "pin",
+   "file": "small/pin.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.sliders",
+   "ja": "調整",
+   "category": "ui",
+   "kind": "small",
+   "uses": "設定",
+   "lucide": "sliders-horizontal",
+   "file": "small/sliders.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.filter",
+   "ja": "フィルター",
+   "category": "ui",
+   "kind": "small",
+   "uses": "絞り込み",
+   "lucide": "filter",
+   "file": "small/filter.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.list",
+   "ja": "リスト",
+   "category": "ui",
+   "kind": "small",
+   "uses": "一覧",
+   "lucide": "list",
+   "file": "small/list.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.layout",
+   "ja": "レイアウト",
+   "category": "ui",
+   "kind": "small",
+   "uses": "ウィンドウレイアウト",
+   "lucide": "layout-template",
+   "file": "small/layout.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.home",
+   "ja": "ホーム",
+   "category": "ui",
+   "kind": "small",
+   "uses": "ホーム",
+   "lucide": "home",
+   "file": "small/home.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.book",
+   "ja": "本",
+   "category": "ui",
+   "kind": "small",
+   "uses": "ドキュメント",
+   "lucide": "book-open",
+   "file": "small/book.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.globe",
+   "ja": "ワールド",
+   "category": "ui",
+   "kind": "small",
+   "uses": "ワールド座標",
+   "lucide": "globe",
+   "file": "small/globe.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.plug",
+   "ja": "プラグ",
+   "category": "ui",
+   "kind": "small",
+   "uses": "MCP・プラグイン",
+   "lucide": "plug",
+   "file": "small/plug.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.play",
+   "ja": "再生",
+   "category": "transport",
+   "kind": "small",
+   "uses": "再生",
+   "lucide": "play",
+   "file": "small/play.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.pause",
+   "ja": "一時停止",
+   "category": "transport",
+   "kind": "small",
+   "uses": "一時停止",
+   "lucide": "pause",
+   "file": "small/pause.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.stop",
+   "ja": "停止",
+   "category": "transport",
+   "kind": "small",
+   "uses": "停止",
+   "lucide": "square",
+   "file": "small/stop.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.step",
+   "ja": "1 コマ進める",
+   "category": "transport",
+   "kind": "small",
+   "uses": "ステップ",
+   "lucide": "skip-forward",
+   "file": "small/step.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.undo",
+   "ja": "元に戻す",
+   "category": "edit",
+   "kind": "small",
+   "uses": "元に戻す",
+   "lucide": "undo-2",
+   "file": "small/undo.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.redo",
+   "ja": "やり直す",
+   "category": "edit",
+   "kind": "small",
+   "uses": "やり直す",
+   "lucide": "redo-2",
+   "file": "small/redo.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.refresh",
+   "ja": "更新",
+   "category": "edit",
+   "kind": "small",
+   "uses": "再読み込み",
+   "lucide": "refresh-cw",
+   "file": "small/refresh.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.move",
+   "ja": "移動",
+   "category": "edit",
+   "kind": "small",
+   "uses": "ギズモ",
+   "lucide": "move-3d",
+   "file": "small/move.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.rotate",
+   "ja": "回転",
+   "category": "edit",
+   "kind": "small",
+   "uses": "ギズモ",
+   "lucide": "rotate-3d",
+   "file": "small/rotate.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.scale",
+   "ja": "拡大縮小",
+   "category": "edit",
+   "kind": "small",
+   "uses": "ギズモ",
+   "lucide": "scale-3d",
+   "file": "small/scale.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.git-branch",
+   "ja": "ブランチ",
+   "category": "edit",
+   "kind": "small",
+   "uses": "Git",
+   "lucide": "git-branch",
+   "file": "small/git-branch.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.link",
+   "ja": "リンク",
+   "category": "edit",
+   "kind": "small",
+   "uses": "参照・リンク",
+   "lucide": "link",
+   "file": "small/link.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.bug",
+   "ja": "バグ",
+   "category": "diagnostics",
+   "kind": "small",
+   "uses": "デバッグ",
+   "lucide": "bug",
+   "file": "small/bug.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.terminal",
+   "ja": "ターミナル",
+   "category": "diagnostics",
+   "kind": "small",
+   "uses": "コンソール",
+   "lucide": "terminal",
+   "file": "small/terminal.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.info",
+   "ja": "情報",
+   "category": "diagnostics",
+   "kind": "small",
+   "uses": "情報",
+   "lucide": "info",
+   "file": "small/info.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.warning",
+   "ja": "警告",
+   "category": "diagnostics",
+   "kind": "small",
+   "uses": "警告",
+   "lucide": "triangle-alert",
+   "file": "small/warning.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.error",
+   "ja": "エラー",
+   "category": "diagnostics",
+   "kind": "small",
+   "uses": "エラー",
+   "lucide": "circle-alert",
+   "file": "small/error.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.clock",
+   "ja": "時計",
+   "category": "diagnostics",
+   "kind": "small",
+   "uses": "時刻",
+   "lucide": "clock",
+   "file": "small/clock.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.cpu",
+   "ja": "CPU",
+   "category": "diagnostics",
+   "kind": "small",
+   "uses": "プロファイラ",
+   "lucide": "cpu",
+   "file": "small/cpu.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.gpu",
+   "ja": "GPU",
+   "category": "diagnostics",
+   "kind": "small",
+   "uses": "プロファイラ",
+   "lucide": "gpu",
+   "file": "small/gpu.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.wave",
+   "ja": "波形",
+   "category": "diagnostics",
+   "kind": "small",
+   "uses": "アニメーション・プロファイラ",
+   "lucide": "activity",
+   "file": "small/wave.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.gauge",
+   "ja": "ゲージ",
+   "category": "diagnostics",
+   "kind": "small",
+   "uses": "パフォーマンス",
+   "lucide": "gauge",
+   "file": "small/gauge.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.win-min",
+   "ja": "最小化",
+   "category": "window",
+   "kind": "small",
+   "uses": "ウィンドウ",
+   "lucide": "minus",
+   "file": "small/win-min.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.win-max",
+   "ja": "最大化",
+   "category": "window",
+   "kind": "small",
+   "uses": "ウィンドウ",
+   "lucide": "square",
+   "file": "small/win-max.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.win-close",
+   "ja": "閉じる",
+   "category": "window",
+   "kind": "small",
+   "uses": "ウィンドウ",
+   "lucide": "x",
+   "file": "small/win-close.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.star",
+   "ja": "お気に入り",
+   "category": "window",
+   "kind": "small",
+   "uses": "お気に入り",
+   "lucide": "star",
+   "file": "small/star.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.bolt",
+   "ja": "トリガー・高速",
+   "category": "window",
+   "kind": "small",
+   "uses": "トリガー",
+   "lucide": "zap",
+   "file": "small/bolt.svg",
+   "origin": "aplus"
+  },
+  {
+   "id": "ui.paste",
+   "ja": "貼り付け",
+   "category": "edit",
+   "kind": "small",
+   "uses": "編集メニュー・右クリック",
+   "lucide": "clipboard-paste",
+   "file": "small/paste.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.cut",
+   "ja": "切り取り",
+   "category": "edit",
+   "kind": "small",
+   "uses": "編集メニュー・右クリック",
+   "lucide": "scissors",
+   "file": "small/cut.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.rename",
+   "ja": "名前を変更",
+   "category": "edit",
+   "kind": "small",
+   "uses": "右クリック・F2",
+   "lucide": "pencil",
+   "file": "small/rename.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.select-all",
+   "ja": "すべて選択",
+   "category": "edit",
+   "kind": "small",
+   "uses": "編集メニュー",
+   "lucide": "square-check-big",
+   "file": "small/select-all.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.reset",
+   "ja": "既定に戻す",
+   "category": "edit",
+   "kind": "small",
+   "uses": "設定・ビュー",
+   "lucide": "rotate-ccw",
+   "file": "small/reset.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.sort",
+   "ja": "並べ替え",
+   "category": "edit",
+   "kind": "small",
+   "uses": "アセットブラウザ・一覧",
+   "lucide": "arrow-up-down",
+   "file": "small/sort.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.fold-all",
+   "ja": "すべて折りたたむ",
+   "category": "edit",
+   "kind": "small",
+   "uses": "ヒエラルキー・インスペクター",
+   "lucide": "chevrons-down-up",
+   "file": "small/fold-all.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.unfold-all",
+   "ja": "すべて展開",
+   "category": "edit",
+   "kind": "small",
+   "uses": "ヒエラルキー・インスペクター",
+   "lucide": "chevrons-up-down",
+   "file": "small/unfold-all.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.arrow-up",
+   "ja": "上へ",
+   "category": "ui",
+   "kind": "small",
+   "uses": "並べ替え・上へ移動",
+   "lucide": "arrow-up",
+   "file": "small/arrow-up.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.arrow-down",
+   "ja": "下へ",
+   "category": "ui",
+   "kind": "small",
+   "uses": "並べ替え・下へ移動",
+   "lucide": "arrow-down",
+   "file": "small/arrow-down.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.plus-square",
+   "ja": "追加",
+   "category": "ui",
+   "kind": "small",
+   "uses": "ヒエラルキー・パネル見出し",
+   "lucide": "square-plus",
+   "file": "small/plus-square.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.fullscreen",
+   "ja": "全画面",
+   "category": "window",
+   "kind": "small",
+   "uses": "ビューの最大化",
+   "lucide": "maximize",
+   "file": "small/fullscreen.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.power",
+   "ja": "終了",
+   "category": "window",
+   "kind": "small",
+   "uses": "ファイルメニュー・終了",
+   "lucide": "power",
+   "file": "small/power.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.help",
+   "ja": "ヘルプ",
+   "category": "ui",
+   "kind": "small",
+   "uses": "ヘルプメニュー",
+   "lucide": "circle-help",
+   "file": "small/help.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.keyboard",
+   "ja": "キーボード",
+   "category": "ui",
+   "kind": "small",
+   "uses": "ショートカット",
+   "lucide": "keyboard",
+   "file": "small/keyboard.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.settings",
+   "ja": "設定",
+   "category": "ui",
+   "kind": "small",
+   "uses": "メニュー・ランチャー・ツールバー",
+   "lucide": "settings",
+   "file": "small/settings.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.wrench",
+   "ja": "ツール",
+   "category": "ui",
+   "kind": "small",
+   "uses": "上級・ツールメニュー",
+   "lucide": "wrench",
+   "file": "small/wrench.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.hammer",
+   "ja": "ビルド",
+   "category": "ui",
+   "kind": "small",
+   "uses": "ビルド・パッケージ",
+   "lucide": "hammer",
+   "file": "small/hammer.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.rocket",
+   "ja": "起動・公開",
+   "category": "ui",
+   "kind": "small",
+   "uses": "ランチャー・リリース",
+   "lucide": "rocket",
+   "file": "small/rocket.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.file-text",
+   "ja": "テキストファイル",
+   "category": "files",
+   "kind": "small",
+   "uses": "アセット・ログ",
+   "lucide": "file-text",
+   "file": "small/file-text.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.file-plus",
+   "ja": "新規ファイル",
+   "category": "files",
+   "kind": "small",
+   "uses": "新規作成",
+   "lucide": "file-plus",
+   "file": "small/file-plus.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.folder-plus",
+   "ja": "新規フォルダ",
+   "category": "files",
+   "kind": "small",
+   "uses": "アセットブラウザ・新規プロジェクト",
+   "lucide": "folder-plus",
+   "file": "small/folder-plus.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.music",
+   "ja": "音楽",
+   "category": "files",
+   "kind": "small",
+   "uses": "オーディオ",
+   "lucide": "music",
+   "file": "small/music.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.film",
+   "ja": "動画・フィルム",
+   "category": "files",
+   "kind": "small",
+   "uses": "動画・アニメーション",
+   "lucide": "film",
+   "file": "small/film.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.package",
+   "ja": "パッケージ",
+   "category": "files",
+   "kind": "small",
+   "uses": "書き出し・.unopak",
+   "lucide": "package",
+   "file": "small/package.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.table",
+   "ja": "表",
+   "category": "files",
+   "kind": "small",
+   "uses": "データ表",
+   "lucide": "table",
+   "file": "small/table.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.cloud",
+   "ja": "クラウド",
+   "category": "files",
+   "kind": "small",
+   "uses": "GitHub・同期",
+   "lucide": "cloud",
+   "file": "small/cloud.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.cloud-download",
+   "ja": "更新をダウンロード",
+   "category": "files",
+   "kind": "small",
+   "uses": "ランチャー・更新",
+   "lucide": "cloud-download",
+   "file": "small/cloud-download.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.light-point",
+   "ja": "ポイントライト",
+   "category": "components",
+   "kind": "small",
+   "uses": "部品",
+   "lucide": "lightbulb",
+   "file": "small/light-point.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.physics",
+   "ja": "物理ボディ",
+   "category": "components",
+   "kind": "small",
+   "uses": "部品",
+   "lucide": "atom",
+   "file": "small/physics.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.collider",
+   "ja": "コライダー",
+   "category": "components",
+   "kind": "small",
+   "uses": "部品",
+   "lucide": "box-select",
+   "file": "small/collider.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.ui",
+   "ja": "UI",
+   "category": "components",
+   "kind": "small",
+   "uses": "部品",
+   "lucide": "layout-dashboard",
+   "file": "small/ui.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.empty",
+   "ja": "空のエンティティ",
+   "category": "components",
+   "kind": "small",
+   "uses": "部品",
+   "lucide": "circle-dot",
+   "file": "small/empty.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.tree",
+   "ja": "階層",
+   "category": "components",
+   "kind": "small",
+   "uses": "ヒエラルキー",
+   "lucide": "folder-tree",
+   "file": "small/tree.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.terrain",
+   "ja": "地形",
+   "category": "components",
+   "kind": "small",
+   "uses": "部品",
+   "lucide": "mountain",
+   "file": "small/terrain.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.trigger",
+   "ja": "トリガー",
+   "category": "components",
+   "kind": "small",
+   "uses": "部品",
+   "lucide": "zap",
+   "file": "small/trigger.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.decal",
+   "ja": "デカール",
+   "category": "components",
+   "kind": "small",
+   "uses": "部品",
+   "lucide": "stamp",
+   "file": "small/decal.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.brain",
+   "ja": "AI",
+   "category": "components",
+   "kind": "small",
+   "uses": "部品",
+   "lucide": "brain",
+   "file": "small/brain.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.network",
+   "ja": "ネットワーク",
+   "category": "components",
+   "kind": "small",
+   "uses": "部品",
+   "lucide": "wifi",
+   "file": "small/network.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.palette",
+   "ja": "パレット",
+   "category": "components",
+   "kind": "small",
+   "uses": "マテリアル・外観",
+   "lucide": "palette",
+   "file": "small/palette.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.character",
+   "ja": "キャラクター",
+   "category": "components",
+   "kind": "small",
+   "uses": "部品",
+   "lucide": "footprints",
+   "file": "small/character.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.text",
+   "ja": "テキスト",
+   "category": "components",
+   "kind": "small",
+   "uses": "UI・フォント",
+   "lucide": "type",
+   "file": "small/text.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.button",
+   "ja": "ボタン",
+   "category": "components",
+   "kind": "small",
+   "uses": "UI 部品",
+   "lucide": "mouse-pointer-click",
+   "file": "small/button.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.sequence",
+   "ja": "シーケンス",
+   "category": "components",
+   "kind": "small",
+   "uses": ".dxseq",
+   "lucide": "clapperboard",
+   "file": "small/sequence.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.tilemap",
+   "ja": "タイルマップ",
+   "category": "components",
+   "kind": "small",
+   "uses": "2D",
+   "lucide": "grid-3x3",
+   "file": "small/tilemap.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.navigation",
+   "ja": "ナビゲーション",
+   "category": "components",
+   "kind": "small",
+   "uses": "ナビメッシュ",
+   "lucide": "navigation",
+   "file": "small/navigation.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.prefab",
+   "ja": "プレハブ",
+   "category": "components",
+   "kind": "small",
+   "uses": "ヒエラルキー・アセット",
+   "lucide": "blocks",
+   "file": "small/prefab.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.spline",
+   "ja": "スプライン",
+   "category": "components",
+   "kind": "small",
+   "uses": "部品",
+   "lucide": "spline",
+   "file": "small/spline.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.monitor",
+   "ja": "ディスプレイ",
+   "category": "components",
+   "kind": "small",
+   "uses": "ゲームビュー・グラフィックス",
+   "lucide": "monitor",
+   "file": "small/monitor.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.braces",
+   "ja": "シェーダー",
+   "category": "components",
+   "kind": "small",
+   "uses": "シェーダー・コード",
+   "lucide": "braces",
+   "file": "small/braces.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.fog",
+   "ja": "フォグ",
+   "category": "components",
+   "kind": "small",
+   "uses": "環境",
+   "lucide": "cloud-fog",
+   "file": "small/fog.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.wind",
+   "ja": "風",
+   "category": "components",
+   "kind": "small",
+   "uses": "環境",
+   "lucide": "wind",
+   "file": "small/wind.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.ripple",
+   "ja": "リバーブ",
+   "category": "components",
+   "kind": "small",
+   "uses": "環境・オーディオ",
+   "lucide": "waves",
+   "file": "small/ripple.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.route",
+   "ja": "トレイル",
+   "category": "components",
+   "kind": "small",
+   "uses": "部品",
+   "lucide": "route",
+   "file": "small/route.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.skybox",
+   "ja": "スカイボックス",
+   "category": "components",
+   "kind": "small",
+   "uses": "環境",
+   "lucide": "sunset",
+   "file": "small/skybox.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.water",
+   "ja": "水",
+   "category": "components",
+   "kind": "small",
+   "uses": "環境",
+   "lucide": "waves",
+   "file": "small/water.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.cloth",
+   "ja": "クロス",
+   "category": "components",
+   "kind": "small",
+   "uses": "物理",
+   "lucide": "flag",
+   "file": "small/cloth.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.vehicle",
+   "ja": "ビークル",
+   "category": "components",
+   "kind": "small",
+   "uses": "物理",
+   "lucide": "car",
+   "file": "small/vehicle.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.light-probe",
+   "ja": "ライトプローブ",
+   "category": "components",
+   "kind": "small",
+   "uses": "ライティング",
+   "lucide": "circle-dot-dashed",
+   "file": "small/light-probe.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.reflection-probe",
+   "ja": "リフレクションプローブ",
+   "category": "components",
+   "kind": "small",
+   "uses": "ライティング",
+   "lucide": "circle",
+   "file": "small/reflection-probe.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.nav-obstacle",
+   "ja": "ナビ障害物",
+   "category": "components",
+   "kind": "small",
+   "uses": "AI",
+   "lucide": "octagon-minus",
+   "file": "small/nav-obstacle.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.lod",
+   "ja": "LOD",
+   "category": "components",
+   "kind": "small",
+   "uses": "メッシュ",
+   "lucide": "layers",
+   "file": "small/lod.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.clone",
+   "ja": "クローン",
+   "category": "launcher",
+   "kind": "small",
+   "uses": "ランチャー",
+   "lucide": "git-fork",
+   "file": "small/clone.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.news",
+   "ja": "ニュース",
+   "category": "launcher",
+   "kind": "small",
+   "uses": "ランチャー",
+   "lucide": "newspaper",
+   "file": "small/news.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.templates",
+   "ja": "テンプレート",
+   "category": "launcher",
+   "kind": "small",
+   "uses": "新規作成",
+   "lucide": "layout-template",
+   "file": "small/templates.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.history",
+   "ja": "履歴",
+   "category": "launcher",
+   "kind": "small",
+   "uses": "最近",
+   "lucide": "history",
+   "file": "small/history.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.grad-cap",
+   "ja": "学習",
+   "category": "launcher",
+   "kind": "small",
+   "uses": "ランチャー",
+   "lucide": "graduation-cap",
+   "file": "small/grad-cap.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.user",
+   "ja": "アカウント",
+   "category": "launcher",
+   "kind": "small",
+   "uses": "ログイン状態",
+   "lucide": "circle-user",
+   "file": "small/user.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.database",
+   "ja": "リポジトリ",
+   "category": "launcher",
+   "kind": "small",
+   "uses": "Git",
+   "lucide": "database",
+   "file": "small/database.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.lifebuoy",
+   "ja": "サポート",
+   "category": "launcher",
+   "kind": "small",
+   "uses": "ヘルプ",
+   "lucide": "life-buoy",
+   "file": "small/lifebuoy.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.circle-play",
+   "ja": "再生",
+   "category": "launcher",
+   "kind": "small",
+   "uses": "チュートリアル",
+   "lucide": "circle-play",
+   "file": "small/circle-play.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.megaphone",
+   "ja": "お知らせ",
+   "category": "launcher",
+   "kind": "small",
+   "uses": "ニュース",
+   "lucide": "megaphone",
+   "file": "small/megaphone.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.git-commit",
+   "ja": "コミット",
+   "category": "git",
+   "kind": "small",
+   "uses": "Git",
+   "lucide": "git-commit",
+   "file": "small/git-commit.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.git-merge",
+   "ja": "マージ",
+   "category": "git",
+   "kind": "small",
+   "uses": "Git",
+   "lucide": "git-merge",
+   "file": "small/git-merge.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.git-pull",
+   "ja": "プルリクエスト",
+   "category": "git",
+   "kind": "small",
+   "uses": "Git",
+   "lucide": "git-pull-request",
+   "file": "small/git-pull.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.check-circle",
+   "ja": "成功",
+   "category": "diagnostics",
+   "kind": "small",
+   "uses": "ステータス",
+   "lucide": "circle-check",
+   "file": "small/check-circle.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.wand",
+   "ja": "魔法の杖",
+   "category": "ui",
+   "kind": "small",
+   "uses": "AI・自動",
+   "lucide": "wand-sparkles",
+   "file": "small/wand.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.log-in",
+   "ja": "ログイン",
+   "category": "ui",
+   "kind": "small",
+   "uses": "GitHub",
+   "lucide": "log-in",
+   "file": "small/log-in.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.gamepad",
+   "ja": "入力",
+   "category": "ui",
+   "kind": "small",
+   "uses": "設定",
+   "lucide": "gamepad-2",
+   "file": "small/gamepad.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.pointer",
+   "ja": "ポインター",
+   "category": "ui",
+   "kind": "small",
+   "uses": "ツール",
+   "lucide": "mouse-pointer-2",
+   "file": "small/pointer.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.crosshair",
+   "ja": "照準",
+   "category": "viewport",
+   "kind": "small",
+   "uses": "ビューポート",
+   "lucide": "crosshair",
+   "file": "small/crosshair.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.magnet",
+   "ja": "スナップ",
+   "category": "viewport",
+   "kind": "small",
+   "uses": "ビューポート",
+   "lucide": "magnet",
+   "file": "small/magnet.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.ruler",
+   "ja": "定規",
+   "category": "viewport",
+   "kind": "small",
+   "uses": "ビューポート",
+   "lucide": "ruler",
+   "file": "small/ruler.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.focus",
+   "ja": "選択へフォーカス",
+   "category": "viewport",
+   "kind": "small",
+   "uses": "ビューポート",
+   "lucide": "focus",
+   "file": "small/focus.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.bookmark",
+   "ja": "ブックマーク",
+   "category": "viewport",
+   "kind": "small",
+   "uses": "カメラ位置",
+   "lucide": "bookmark",
+   "file": "small/bookmark.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.axis3d",
+   "ja": "軸",
+   "category": "viewport",
+   "kind": "small",
+   "uses": "ギズモ",
+   "lucide": "axis-3d",
+   "file": "small/axis3d.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.rect",
+   "ja": "矩形",
+   "category": "viewport",
+   "kind": "small",
+   "uses": "2D ツール",
+   "lucide": "rectangle-horizontal",
+   "file": "small/rect.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.pin-off",
+   "ja": "ピン解除",
+   "category": "ui",
+   "kind": "small",
+   "uses": "ランチャー",
+   "lucide": "pin-off",
+   "file": "small/pin-off.svg",
+   "origin": "new"
+  },
+  {
+   "id": "ui.view2d",
+   "ja": "2D ビュー",
+   "category": "viewport",
+   "kind": "small",
+   "uses": "ビュー切替",
+   "lucide": "square-dashed",
+   "file": "small/view2d.svg",
+   "origin": "new"
+  }
+ ]
+}
