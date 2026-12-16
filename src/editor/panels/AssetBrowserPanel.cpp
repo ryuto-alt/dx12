@@ -12,6 +12,8 @@
 #include "editor/EditorPrefs.h"
 #include "editor/ModelThumbnailRenderer.h"
 #include "editor/panels/MaterialPreviewRenderer.h"
+#include "editor/panels/AssetUsagePanel.h"   // E2: 参照元の窓
+#include "gui/VirtualInputImGui.h"           // AnchorLastItem（dx12_imgui_find 用）
 #include "editor/panels/GitTeamPanel.h"   // LFS ロックの印とメニュー（段階 4-A）
 #include "resource/ResourceManager.h"
 #include "resource/MaterialAssetIO.h"
@@ -1549,6 +1551,9 @@ void AssetBrowserPanel::DrawItemMenu(EditorContext& ctx, const Entry& e)
         ImGui::SetClipboardText((rel.empty() ? e.path.string() : rel).c_str());
         ctx.Notify(ui::ToastKind::Info, "パスをコピーしました: " + (rel.empty() ? e.path.string() : rel));
     }
+    if (ui::MenuItem(ICON_SEARCH, "参照元を表示", nullptr, false, !multi && !e.isDir && !AssetRelPath(e.path).empty()))
+        OpenAssetRefs(ctx, AssetRelPath(e.path));   // E2: panels/AssetUsagePanel
+    vinput_gui::AnchorLastItem("menu", "assetbrowser.showRefs");   // dx12_imgui_find 用
     if (ui::MenuItem(ICON_EXTERNAL, "エクスプローラーで表示", nullptr, false, !multi))
         RevealInExplorer(e.path);
     if (!multi && !e.isDir) GitTeamPanel::DrawAssetLockMenu(ctx, e.path.string());   // 4-A: ロックして編集 / ロックを解除（LFS が使えるときだけ）

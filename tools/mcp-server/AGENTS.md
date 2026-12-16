@@ -2215,3 +2215,6 @@ AI が「作る側」のとき、テストや採点器を書き換えて通す�
 
 ## Play 中の変更を残す
 `stop` の返り値に `playChanges`（人が Play 中に変えた値の件数）が付く。残すなら `play_changes {action:"list"}` で確認 → `{action:"apply", indices?}`。要らなければ `{action:"discard"}`。Lua や物理が動かした値は対象外。次の Play で候補は破棄される。
+
+## 参照元と未使用アセット
+アセットを消す・改名する前は `find_asset_users {path}` で参照しているファイルとエンティティを確かめる。容量の整理は `list_unused_assets`（class が「未使用」だけが確実。「Lua から参照の可能性」「モデルの付属の可能性」は消さない）。どちらも読み取りだけで、削除はしない。

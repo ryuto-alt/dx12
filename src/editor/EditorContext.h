@@ -450,6 +450,20 @@ public:
     bool showNetworkSettings = false;  // マルチプレイ設定窓（snapshotRate/port等、assets/network.json、フェーズ⑨）
     bool showUndoHistory     = false;  // W2-A1: 履歴の窓（A4。ToolWindows の flag が指す。窓の中の状態＝検索・展開はパネルのクラスが持つ）
     bool showPlayLog         = false;  // D3: プレイ記録の窓（panels/PlayLogPanel。ToolWindows の flag が指す）
+    // E2: 未使用アセットの窓（ツール > 未使用アセット。panels/AssetUsagePanel）と、アセットブラウザ右クリック「参照元を表示」の窓。
+    bool showUnusedAssets    = false;
+    struct AssetUsageUi
+    {
+        bool        refsOpen = false;      // 参照元の窓
+        bool        refsDirty = false;     // 開き直し / 対象変更 → 次のフレームで索引を作り直す
+        std::string refsTarget;            // 調べるアセット（assets からの相対）
+        // 参照元の行を押した結果。シーンを開いてからエンティティを選ぶ（未保存の確認は pendingLoadPath の既存の流れ）。
+        std::string pendingSceneAbs;       // 開きたいシーン（絶対パス）。空 = 無し
+        std::string pendingGuid;           // 選びたいエンティティの guid（16 進）
+        std::string pendingName;           // guid が無いときの名前
+        bool        loadRequested = false; // pendingLoadPath へ渡し済み
+        int         pendingFrames = 0;     // 待ちの上限（確認で「キャンセル」されたときに捨てる）
+    } assetUsage;
     // D3: Play 中の F8 / コマンド play.bookmark が立てる。PlayLogPanel のメモ入力ポップアップが消化する（確定でしおり。ゲームは入力中だけ止める）。
     bool playlogNoteRequest  = false;
     // D3: メモ入力のためにパネルが一時停止にしている間 true（プレイ記録の pause の理由を "note" にする。F1 の一時停止と区別する）

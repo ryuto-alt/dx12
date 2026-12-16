@@ -98,6 +98,7 @@ add_library(Core STATIC
     ApplicationPlaylog.cpp          # プレイ記録の配線（Play 開始/終了・スナップショット・スクショの読み戻し）
     ApplicationPlayKeep.cpp         # E1: Play 中の変更を残す（記録 / Stop 前後の候補 / 設定に従う）。純ロジックは editor/PlayKeepCore.h
     mcp/ApplicationMcpPlayKeep.cpp  # E1: play_changes（list / apply / discard）
+    mcp/ApplicationMcpAssetUsage.cpp  # E2: find_asset_users / list_unused_assets（判定は editor/AssetUsageLogic.h）
     mcp/ApplicationMcpPlaylog.cpp   # playlog_current / playlog_bookmark / playlog_list / playlog_set_status
     PathResolver.cpp
     Updater.cpp

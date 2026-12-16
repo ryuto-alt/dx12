@@ -1701,3 +1701,9 @@ Play 中に**人が** Inspector・ギズモなどで変えた値は、Stop で�
 MCP の Stop（`stop`）はモーダルを出さず、返り値の `playChanges: {changes, pending, kept}` に件数を入れて候補を残す。`play_changes {action:"list"|"apply"|"discard", indices?:[int], dryRun?:bool}` で見る・残す・捨てる（編集モード中のみ。次の Play で破棄）。
 対象は人の編集と、Inspector の右クリック「Stop 後も残す」「この部品の値を残す」で指定した値だけ（Lua や物理が動かした値は含まない）。Play 中に消えた / 作られたエンティティは理由つきで飛ばす。
 対応しない編集（残らない）: 部品の追加・削除、エンティティの生成・削除・名前・親子、MeshRenderer のテクスチャ / マテリアル、シーン設定（ライティング・ポスト）、地形 / スカルプト / 植生のブラシ、meta 未登録の部品（ParticleEmitter など）。
+
+### 参照元と未使用アセット（`find_asset_users` / `list_unused_assets`）
+アセットブラウザの右クリック「参照元を表示」とツール > 未使用アセットの MCP 版（読み取りだけ）。判定はクックの依存解析と同じ式（`scene/Cook.h` の `IsAssetPathString` / `CollectAssetPathStrings`）。
+- `find_asset_users {path}` … `path` は assets からの相対。返り値 `{users:[{file, kind, entities?:[{name, guid}]}]}`（シーンはエンティティ名つき。削除・改名の前の影響確認に使う）。
+- `list_unused_assets {limit?:int=200, includeMaybe?:bool=true}` … どこからも参照されていないアセットを分類順・種類別・大きい順に返す。`class` は「未使用」「Lua から参照の可能性」（Lua の文字列リテラルに名前やフォルダ接頭辞が出る）「モデルの付属の可能性」（.fbx / .obj と同じフォルダのテクスチャ）。消すのはエディタの窓の「ごみ箱へ」（OS のごみ箱から戻せる）。
+- 限界: データに書かれた参照だけ。.fbx / .obj / .dae の中身が持つテクスチャ名と、Lua が組み立てるパスは拾えない。参照の連鎖は辿らない（未使用のマテリアルが使うテクスチャは「参照されている」）。
