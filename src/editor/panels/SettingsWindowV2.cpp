@@ -77,7 +77,18 @@ bool IcontainsAscii(const std::string& h, const std::string& n)
     return a.find(b) != std::string::npos;
 }
 
-std::string F(const char* fmt, float v) { char b[64]; std::snprintf(b, sizeof(b), fmt, static_cast<double>(v)); return b; }
+// "%.2f" / "%.1f deg" のような ImGui 用の書式から、小数の桁数と後ろの文字を取って表示用の文字列にする。
+std::string F(const char* fmt, float v)
+{
+    const std::string f = fmt ? fmt : "";
+    int prec = 3;
+    std::string suffix;
+    const size_t dot = f.find('.');
+    const size_t fpos = f.find('f', dot == std::string::npos ? 0 : dot);
+    if (dot != std::string::npos && dot + 1 < f.size() && std::isdigit(static_cast<unsigned char>(f[dot + 1]))) prec = f[dot + 1] - '0';
+    if (fpos != std::string::npos) suffix = f.substr(fpos + 1);
+    return std::format("{:.{}f}{}", static_cast<double>(v), prec, suffix);
+}
 
 // ---- 部品 ----
 bool Switch(const char* id, bool* v)
@@ -290,7 +301,14 @@ void BuildItems(EditorContext& ctx, const Binds& b, int mode, Items& out)
                 it.draw = [](float w) {
                     static char buf[512];
                     static bool init = false;
-                    if (!init) { std::snprintf(buf, sizeof(buf), "%s", scripteditor::GetCustomCommand().c_str()); init = true; }
+                    if (!init)
+                    {
+                        const std::string cur = scripteditor::GetCustomCommand();
+                        const size_t n = std::min(cur.size(), sizeof(buf) - 1);
+                        std::copy_n(cur.data(), n, buf);
+                        buf[n] = '\0';
+                        init = true;
+                    }
                     ImGui::SetNextItemWidth(w);
                     if (ui::InputText("##edcmd", buf, sizeof(buf))) { scripteditor::SetCustomCommand(buf); return true; }
                     return false;
