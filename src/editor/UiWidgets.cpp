@@ -1450,6 +1450,12 @@ void PaintChromeV2(ImGuiContext& g)
                 const bool sel = tb->SelectedTabId == tab.ID;
                 const char* name = tab.Window->Name;
                 const char* end = ImGui::FindRenderedTextEnd(name);
+                // ImGui が描いたラベルを面で覆ってから自前の文字を載せる（上線は帯の上端 ov の内側に残す）。
+                {
+                    const ImVec2 tmn(x0 + PxF(1.0f), tb->BarRect.Min.y + ov), tmx(x0 + tab.Width - PxF(1.0f), tb->BarRect.Max.y);
+                    const bool hovTab = ImGui::IsMouseHoveringRect(tmn, tmx, false) && !sel;
+                    hdl->AddRectFilled(tmn, tmx, v2e::U(sel ? v2e::tok::kS1 : (hovTab ? v2e::tok::kS3 : v2e::tok::kS2)));
+                }
                 const int no = v2e::TabNumberFor(name);
                 float x = x0 + PxF(18.0f);
                 if (no > 0)

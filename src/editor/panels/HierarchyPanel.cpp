@@ -1462,11 +1462,6 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
     } scopeMs(ctx.hierRenderMs);
 
     ImGui::Begin("ヒエラルキー");  // Hierarchy
-    // UI v2: 行の高さ 32（詰め 28）。行は FrameHeight で決まるので、縦の FramePadding で合わせる（OFF のときは何もしない）。
-    const bool v2Rows = ui::v2e::On();
-    if (v2Rows)
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-                            ImVec2(ImGui::GetStyle().FramePadding.x, (ui::Px(ui::v2e::v2::Metrics().rowH) - ImGui::GetFontSize()) * 0.5f));
 
     // 生成直後の名前入力要求（グループ化など）。作った親は開いた状態にして中身を見せる。
     if (ctx.requestRenameEntity != entt::null)
@@ -1560,7 +1555,9 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
         ImVec2(ImGui::GetStyle().ItemSpacing.x, ui::Px(1.0f)));
     // ツリー矢印スペースは FontSize + FramePadding.x*2。詰めて（アイコン+名前を 1 つの行として）見せる。
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ui::Px(4.0f, 3.5f));
+    // UI v2: 行の高さ 32（詰め 26。縦の FramePadding で合わせる）。
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                        ui::v2e::On() ? ImVec2(ui::Px(6.0f), (ui::Px(ui::v2e::v2::Metrics().rowH) - ImGui::GetFontSize()) * 0.5f) : ui::Px(4.0f, 3.5f));
     // 選択行はアクセント 30%（テーマの Header 色）。ホバーは Bg3。テーマ既定のままで良いので色は上書きしない。
 
     const float rowH = ImGui::GetFrameHeight();   // 描画される 1 行の高さ（行間を除く）
@@ -1755,7 +1752,6 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
 
     DrawBackgroundArea(reg, ctx);
 
-    if (v2Rows) ImGui::PopStyleVar();
     ImGui::End();
 }
 

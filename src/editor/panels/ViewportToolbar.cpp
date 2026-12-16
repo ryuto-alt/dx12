@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <vector>
 
 namespace dx12e
 {
@@ -163,11 +164,19 @@ void DrawViewportOverlayV2(const EditorContext& ctx, const Camera* camera, bool 
         ui::PushMono();
         const float baseX = std::floor(foc.x / step) * step, baseZ = std::floor(foc.z / step) * step;
         dl->PushClipRect(ImVec2(pos.x + rh, pos.y), ImVec2(mx.x, pos.y + rh), true);
+        std::vector<float> usedX, usedY;
+        auto crowded = [&](std::vector<float>& used, float v)
+        {
+            for (const float u : used) if (std::fabs(u - v) < v2e::PF(48.0f)) return true;
+            used.push_back(v);
+            return false;
+        };
         for (int k = -14; k <= 14; ++k)
         {
             ImVec2 sp;
             const float wx = baseX + static_cast<float>(k) * step;
             if (!project(wx, foc.z, sp) || sp.x < pos.x + rh || sp.x > mx.x) continue;
+            if (crowded(usedX, sp.x)) continue;   // 遠くで詰まった目盛りは間引く
             dl->AddLine(ImVec2(std::floor(sp.x) + 0.5f, pos.y + rh * 0.55f), ImVec2(std::floor(sp.x) + 0.5f, pos.y + rh), line);
             char nb[16];
             std::snprintf(nb, sizeof(nb), "%g", static_cast<double>(wx));
@@ -180,6 +189,7 @@ void DrawViewportOverlayV2(const EditorContext& ctx, const Camera* camera, bool 
             ImVec2 sp;
             const float wz = baseZ + static_cast<float>(k) * step;
             if (!project(foc.x, wz, sp) || sp.y < pos.y + rh || sp.y > mx.y) continue;
+            if (crowded(usedY, sp.y)) continue;
             dl->AddLine(ImVec2(pos.x + rh * 0.55f, std::floor(sp.y) + 0.5f), ImVec2(pos.x + rh, std::floor(sp.y) + 0.5f), line);
             char nb[16];
             std::snprintf(nb, sizeof(nb), "%g", static_cast<double>(wz));
@@ -493,6 +503,21 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
     ImGui::SetCursorPosY(topPad);
 
     // ---- Play 中: 帯は同じ高さのまま、操作は出さない（Editor ⇄ Play で 3D の矩形を揺らさない）----
+    if (isPlaying && ui::v2e::On())
+    {
+        // UI v2: 帯はタブ「03 ゲーム」だけ（黄の枠と「Play 中」の札は DrawViewportOverlayV2 が 3D の上に出す）。
+        const float ty = wp.y + std::floor((barH - ImGui::GetTextLineHeight()) * 0.5f + 0.5f);
+        ui::PushMono();
+        dl->AddText(ImVec2(wp.x + ui::Px(18.0f), ty), ui::v2e::U(ui::v2e::tok::kT3), "03");
+        ui::PopMono();
+        ui::PushBold();
+        dl->AddText(ImVec2(wp.x + ui::Px(46.0f), ty), ui::v2e::U(ui::v2e::tok::kT1), "ゲーム");
+        ui::PopBold();
+        ImGui::End();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(4);
+        return;
+    }
     if (isPlaying)
     {
         ImGui::SetCursorPosY(std::floor((barH - ImGui::GetTextLineHeight()) * 0.5f));
