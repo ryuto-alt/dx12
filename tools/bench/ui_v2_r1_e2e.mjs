@@ -87,6 +87,15 @@ const shot = async (c, n) => {
   await c.call("imgui_screenshot", { path: p, hideCursor: true });
   check(fs.existsSync(p) && fs.statSync(p).size > 20000, `スクショ ${n}.png（${fs.existsSync(p) ? fs.statSync(p).size : 0} bytes）`);
   await probeShots(c, n);
+  await noImguiErrors(c, n);
+};
+
+// ImGui の使い方の誤り（ImGuiManager の ErrorCallback がログへ「ImGui エラー: …」と 1 種類 1 回残す）が 1 件も無いこと。
+const noImguiErrors = async (c, n) => {
+  const r = await c.call("get_log", { lines: 4000 });
+  const lines = Array.isArray(r) ? r : (r.lines || r.log || []);
+  const bad = lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).filter((l) => l.includes("ImGui エラー"));
+  check(bad.length === 0, `ImGui エラーなし（${n}）${bad.length ? " : " + bad[0].slice(0, 300) : ""}`);
 };
 
 try {
@@ -108,6 +117,24 @@ try {
       await c.call("editor_select", { names: ["WatchBox"] }).catch(() => {});
       await sleep(1500);
       await shot(c, "dense");
+      await c.call("play", {});
+      await sleep(2500);
+      await shot(c, "dense-play");
+      await c.call("editor_command_run", { id: "play.stop" }).catch(() => {});
+      await sleep(800);
+      await c.call("editor_command_run", { id: "view.toggle2D" }).catch((e) => console.log("toggle2D:", e.message));
+      await sleep(1500);
+      await shot(c, "dense-2d");
+    });
+  }
+  if (!only || only === "off") {
+    await session("off", [], async (c) => {
+      await sleep(1000);
+      await shot(c, "off-edit");
+      await c.call("play", {});
+      await sleep(2500);
+      await shot(c, "off-play");
+      await c.call("editor_command_run", { id: "play.stop" }).catch(() => {});
     });
   }
 } catch (e) {
