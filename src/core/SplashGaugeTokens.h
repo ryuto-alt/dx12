@@ -114,6 +114,15 @@ struct GaugeLayout
     float WindowH() const { return geo.H * fit; }
 };
 
+// UI v2（A+）の文字盤の位置（見本 aplus/splash.png: 左寄せの 270° の文字盤）。引き継ぎ（飛行窓）の出発点も同じ値を読むので、
+// ui.v2 のときは geo を作った直後に必ず通す（SplashScreen / SplashPreview。OFF では呼ばない = 従来と同じ）。
+inline void ApplyGaugeV2Geo(GaugeGeo& g)
+{
+    g.dcx = 337.0f * g.k; g.dcy = 453.0f * g.k;
+    g.K = 0.88f * g.k;
+    g.rBezel = 265.0f * g.k;
+}
+
 inline GaugeLayout PickGaugeLayout(double workW, double workH)
 {
     GaugeLayout out;

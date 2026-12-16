@@ -51,6 +51,7 @@ struct Options
     std::filesystem::path dir;
     float dpi = 1.0f;
     bool projectMode = false;
+    bool loadingMode = false;                // --splash-mode loading（ロード表示。ゲームモード + loadingMode。UI v2 で中央 1 列）
     bool gameMode = false;                   // --splash-mode game（配布ゲームの起動画面。--splash-project が題名、--splash-game-accent #RRGGBB）
     std::string gameAccent;
     std::wstring projectName = L"Junction";
@@ -136,7 +137,7 @@ bool ParseArgs(int argc, wchar_t** argv, Options& o, bool& requested)
         else if (a == L"--splash-style") { if (next(v)) o.classic = (v == L"classic"); }
         else if (a == L"--dpi-scale") { if (next(v)) { float s = 1.0f; if (dpi::ParseScale(Narrow(v), s)) o.dpi = s; } }
         else if (a.rfind(L"--dpi-scale=", 0) == 0) { float s = 1.0f; if (dpi::ParseScale(Narrow(a.substr(12)), s)) o.dpi = s; }
-        else if (a == L"--splash-mode") { if (next(v)) { o.projectMode = (v == L"project"); o.gameMode = (v == L"game"); } }
+        else if (a == L"--splash-mode") { if (next(v)) { o.projectMode = (v == L"project"); o.gameMode = (v == L"game" || v == L"loading"); o.loadingMode = (v == L"loading"); } }
         else if (a == L"--splash-game-accent") { if (next(v)) o.gameAccent = Narrow(v); }
         else if (a == L"--splash-project") { if (next(v)) o.projectName = v; }
         else if (a == L"--splash-backdrop") { if (next(v)) o.backdrop = Narrow(v); }
@@ -222,6 +223,12 @@ sp::SplashInfo MakeDumpInfo(const Options& o)
     {
         // 配布ゲーム（W2-GR1）: 題名はゲームのもの、エディタの「前回」の行・シーン名は出さない
         info.gameMode = true;
+        if (o.loadingMode)
+        {
+            info.loadingMode = true;
+            info.drawingNo = L"UN-LD";
+            info.eyebrowText = L"UN-" + sp::Utf8ToWide(kEngineVersion) + L"  ·  SCENE 02";
+        }
         info.sceneName.clear();
         info.verLines.pop_back();
         sp::GameSplashConfig gc;
@@ -289,6 +296,7 @@ int RunGaugeDump(const Options& o)
     sp::GaugeLayout lay;
     lay.tier = o.tier == "M" ? sp::GaugeTier::M : (o.tier == "S" ? sp::GaugeTier::S : sp::GaugeTier::L);
     lay.geo = sp::MakeGaugeGeo(lay.tier);
+    if (sp::UiV2Requested()) sp::ApplyGaugeV2Geo(lay.geo);   // UI v2: 文字盤の位置（引き継ぎの出発点も同じ値）
     sp::GaugeSurface surf;
     sp::OffscreenPresenter offscreen(surf);   // --splash-dump は窓なし（読み戻しで受ける）
     if (!surf.Init(o.dpi, lay, o.warp))
@@ -465,7 +473,7 @@ int RunGaugeDump(const Options& o)
         info.stepCur = std::max(0, lastStep);
         static const wchar_t* const kTitles[5] = { L"コアを初期化中", L"グラフィックスデバイスを初期化中", L"シェーダーとパイプラインを構築中", L"アセットを読み込み中", L"エディタUIを初期化中" };
         info.stepTitle = locked ? L"校正完了" : kTitles[std::min(info.stepCur, 4)];
-        info.stepDetail = locked ? L"すべての工程が完了しました" : L"8,536 / 12,480 件";
+        info.stepDetail = locked ? L"すべての工程が完了しました" : (o.loadingMode ? L"シーンのデータを読み込んでいます" : L"8,536 / 12,480 件");
         info.progress = locked ? 1.0 : dispProg;
         if (wi >= times.size() || std::fabs(t - times[wi]) > 1e-9) continue;
         ++wi;

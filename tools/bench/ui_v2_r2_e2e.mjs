@@ -122,7 +122,7 @@ try {
     const out = path.join(shotsDir, "loading");
     fs.mkdirSync(out, { recursive: true });
     // ロード表示は起動画面と同じ GaugeRenderer（ゲームモード）で描くので、その窓なしダンプで撮る。
-    const r = spawnSync(exe, ["--splash-dump", out, "--splash-times", "1200", "--splash-mode", "game", "--splash-project", "Sunken Courtyard", "--dpi-scale", "1.5", "--ui-v2"], { encoding: "utf8" });
+    const r = spawnSync(exe, ["--splash-dump", out, "--splash-times", "700,1200", "--splash-mode", "loading", "--splash-project", "Sunken Courtyard", "--dpi-scale", "1.5", "--ui-v2"], { encoding: "utf8" });
     check(r.status === 0, `loading（ゲームモードのダンプ・v2）終了コード ${r.status}`);
   }
 } catch (e) {
