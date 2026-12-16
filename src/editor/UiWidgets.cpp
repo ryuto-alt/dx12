@@ -1399,7 +1399,9 @@ void PaintChromeV2(ImGuiContext& g)
         {
             const bool tip = (w->Flags & ImGuiWindowFlags_Tooltip) != 0;
             dl->PushClipRect(vpMin, vpMax, false);
-            v2e::paint::Elevated(dl, v2e::R(mn, mx), tip ? v2e::PF(6.0f) : g.Style.PopupRounding, v2e::tok::kE1, th::Scale());
+            const bool modal = (w->Flags & ImGuiWindowFlags_Modal) != 0;   // R3: モーダルは e3（深い影）+ 半径 10
+            v2e::paint::Elevated(dl, v2e::R(mn, mx), tip ? v2e::PF(6.0f) : (modal ? v2e::PF(v2e::tok::kRadiusFloating) : g.Style.PopupRounding),
+                                 modal ? v2e::tok::kE3 : v2e::tok::kE1, th::Scale());
             dl->PopClipRect();
             continue;
         }
