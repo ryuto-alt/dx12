@@ -31,9 +31,9 @@ try {
   const c = await connect(inst.port);
   await sleep(1500);
   const ia = (p) => c.call("input_actions", p);
-  const lua = async (code) => {
-    const tok = await c.call("guard_token", { method: "eval_lua" });
-    return (await c.call("eval_lua", { confirm_token: tok.token, code })).result;
+  const lua = async (code, timeoutMs = 60000) => {
+    const tok = await c.call("guard_token", { method: "eval_lua" }, timeoutMs);
+    return (await c.call("eval_lua", { confirm_token: tok.token, code }, timeoutMs)).result;
   };
 
   // ---- 1. MCP ----
@@ -66,11 +66,21 @@ try {
   await c.call("set_component", { name: "Cam", component: "camera", data: { isActive: true } });
   await c.call("play", {});
   await sleep(800);
+  // 小さい手順に分ける（どこかで止まったら、その手順の名前が出る）
+  for (const [step, code] of [
+    ["bind(キー+寄与)", "actions.bind('move', KEY_D, 1, 0, 0); actions.bind('move', KEY_W, 0, 1, 0); return 'ok'"],
+    ["bind(リスト)", "actions.bind('fire', {'MOUSE_LEFT', PAD_RB, {'PAD_LT', threshold = 0.4}}); return 'ok'"],
+    ["bindAxis", "actions.bindAxis('move.x', { axis = PAD_LX }); actions.bindAxis('move.y', { axis = PAD_LY }); return 'ok'"],
+    ["bindings", "return table.concat(actions.bindings('jump'), ',')"],
+    ["glyph", "return actions.glyph('jump')"],
+    ["lastDevice", "return input:lastDevice()"],
+  ]) {
+    const r = await lua(code, 20000).catch((e) => `ERR ${e.message}`);
+    log.push({ ok: !String(r).startsWith("ERR"), msg: `step ${step}`, extra: r });
+    console.log(`step ${step}: ${r}`);
+    if (String(r).startsWith("ERR")) throw new Error(`Lua の手順 ${step} で止まった`);
+  }
   const setup = await lua([
-    "actions.bind('move', KEY_D, 1, 0, 0); actions.bind('move', KEY_W, 0, 1, 0)",
-    "actions.bind('fire', {'MOUSE_LEFT', PAD_RB, {'PAD_LT', threshold = 0.4}})",
-    "actions.bindAxis('move.x', { axis = PAD_LX })",
-    "actions.bindAxis('move.y', { axis = PAD_LY })",
     "_G.jumpCount = 0; _G.maxLen = 0; _G.axisMax = 0",
     "OnUpdate = function(dt)",
     "  if actions.pressed('jump') then _G.jumpCount = _G.jumpCount + 1 end",
