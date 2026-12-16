@@ -192,6 +192,7 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
         {
             char buf[64];
             std::snprintf(buf, sizeof(buf), "%s %d", label, count > 999 ? 999 : count);
+            namespace v2e = ui::v2e;
             if (v2e::On())
             {
                 // A+: 件数チップ（種別の色の薄い面 + 色の文字。エラーだけ縁つき）。OFF は面なし・文字を沈める。

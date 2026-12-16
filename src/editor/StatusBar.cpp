@@ -35,6 +35,7 @@
 namespace dx12e::status
 {
 namespace th = dx12e::theme;
+namespace v2e = dx12e::ui::v2e;
 
 namespace
 {
