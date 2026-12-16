@@ -286,7 +286,7 @@ async function captureUi(s, args, project) {
   }
 }
 
-async function runUiScenes(list, args, baseline, results) {
+async function runUiScenes(list, args, baseline, results, gpuCtx = { gpuDir: null, writeDir: GOLDEN_DIR }) {
   fs.mkdirSync(UI_DIR, { recursive: true });
   const head = gitHead();
   for (const s of list) {
@@ -310,8 +310,10 @@ async function runUiScenes(list, args, baseline, results) {
         r.reasons.push(DETERMINISM_REASON);
       }
       const small = resampleArea(masked[0], s.width, s.height);
-      const refFile = path.join(UI_DIR, `${s.name}.png`);
+      const gpuUi = gpuCtx.gpuDir && fs.existsSync(path.join(gpuCtx.gpuDir, "ui", `${s.name}.png`)) ? path.join(gpuCtx.gpuDir, "ui", `${s.name}.png`) : null;
+      const refFile = args.update ? path.join(gpuCtx.writeDir, "ui", `${s.name}.png`) : (gpuUi ?? path.join(UI_DIR, `${s.name}.png`));
       if (args.update) {
+        fs.mkdirSync(path.dirname(refFile), { recursive: true });
         writePng(refFile, small);
         baseline.scenes[s.name] = {
           kind: "ui", nativeWidth: first.img.width, nativeHeight: first.img.height, nativeSha256: r.sha /* マスク後 */,
@@ -466,7 +468,7 @@ async function main() {
     console.log(`  (${path.basename(project)}: ${((Date.now() - t0) / 1000).toFixed(1)}s)`);
   }
 
-  if (uiScenes.length) await runUiScenes(uiScenes, args, baseline, results);
+  if (uiScenes.length) await runUiScenes(uiScenes, args, baseline, results, { gpuDir, writeDir });
 
   if (args.update) {
     // 今回撮り直した ID の baseline/<id>.json だけを書く（--only で絞れば、他の ID のファイルには触れない）

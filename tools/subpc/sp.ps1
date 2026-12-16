@@ -43,7 +43,7 @@ $remoteRoot = 'C:\Users\ryuto\.uno-runner'
 $lastJobFile = Join-Path $env:TEMP 'sp-last-job.txt'
 $sshOpts = @('-q', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'BatchMode=yes')
 
-$Rest = @($Rest | Where-Object { $_ -ne '--' })
+$Rest = @($Rest | Where-Object { $_ -and $_ -ne '--' })
 if ($Cmd -in @('wait', 'log', 'cancel') -and -not $Job -and $Rest.Count) { $Job = $Rest[0]; $Rest = @($Rest | Select-Object -Skip 1) }
 
 function Get-Version {
@@ -199,7 +199,9 @@ switch ($Cmd) {
     'pool-add' {
         $p = Resolve-Pool
         $n = [int]($p -replace '\D', '')
-        [void](Submit-Job 'pool-add' (Ps-Line "& 'tools\worktree_pool.ps1' -Action Init -Count $n") $false 'C:\Users\ryuto\dx12-wt\pool-1')
+        # Init は npm を入れない(-NoNpm)ので、golden.mjs / lookdev の pngjs 用に tools\mcp-server の npm ci もここで行う
+        $line = (Ps-Line "& 'tools\worktree_pool.ps1' -Action Init -Count $n") + " & cd /d C:\Users\ryuto\dx12-wt\$p\tools\mcp-server & call npm ci --no-audit --no-fund"
+        [void](Submit-Job 'pool-add' $line $false 'C:\Users\ryuto\dx12-wt\pool-1')
     }
     'pool-reset' {
         git -C $repo fetch origin 2>&1 | Out-Null
