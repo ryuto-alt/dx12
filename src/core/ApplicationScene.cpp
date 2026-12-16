@@ -681,6 +681,7 @@ void Application::WireScriptCallbacks()
     m_scriptEngine->SetActionMap(&Sub<PlayState>().actionMap);
     m_scriptEngine->SetHardware(m_hardware.get());   // Lua の hw.* と actions の擬似キー表（Play のたびに ScriptEngine は作り直される）
     m_scriptEngine->SetActionSaveCallback([this]() { SaveActionBindings(); });
+    m_scriptEngine->SetActionSaveUserCallback([this]() { SaveUserActionBindings(); });
     // 画面分割（scene:setSplitScreen 等）。要求は m_split->req を共有し、矩形はゲーム矩形（GetDisplayViewport）。
     if (m_split)
         m_scriptEngine->SetSplitScreen(&m_split->req,

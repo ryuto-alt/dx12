@@ -325,8 +325,63 @@ void ScriptEngine::SetHardware(hw::HardwareSystem* hardware)
         m_hwKeys.emplace_back(b.device, b.channel);
 }
 
+namespace
+{
+int MouseIndex(int vk) { return vk == 1 ? 0 : vk == 2 ? 1 : vk == 4 ? 2 : -1; }
+bool MouseButtonNow(const InputSystem* in, int idx)
+{
+    if (!in) return false;
+    if (idx == 1) return in->IsRightMouseDown();
+    if (vinput::Enabled()) return false;   // 仮想入力モードでは実マウスを見ない
+    return (GetAsyncKeyState(idx == 0 ? VK_LBUTTON : VK_MBUTTON) & 0x8000) != 0;
+}
+} // namespace
+
+float ScriptEngine::ActionAxis(int axis) const { return m_input ? m_input->PadAxisValue(axis) : 0.0f; }
+float ScriptEngine::ActionAxisPrev(int axis) const { return m_input ? m_input->PadAxisPrev(axis) : 0.0f; }
+
+void ScriptEngine::PollActionInput()
+{
+    for (int i = 0; i < 3; ++i)
+    {
+        m_mouseDownPrev[i] = m_mouseDownNow[i];
+        m_mouseDownNow[i]  = MouseButtonNow(m_input, i);
+    }
+    m_deviceChangedThisFrame = m_input && m_input->DeviceChangedThisFrame();
+    if (!m_deviceChangedThisFrame) return;
+    const std::string dev = inputbind::DeviceName(m_input->LastDevice());
+    if (m_eventBus)
+    {
+        EngineEvent ev;
+        ev.name = "OnInputDeviceChanged";
+        ev.set("device", dev);
+        m_eventBus->Emit(ev);
+    }
+    sol::protected_function fn = (*m_lua)["OnInputDeviceChanged"];
+    if (!fn.valid()) return;
+    OwnerScope noOwner(m_currentOwner, entt::null);
+    scriptbudget::Guard budget(m_lua->lua_state(), &m_globalScriptPath, "OnInputDeviceChanged");
+    auto r = fn(dev);
+    if (!r.valid())
+    {
+        sol::error err = r;
+        Logger::Error("Luaエラー（OnInputDeviceChanged）: {}", luasandbox::DescribeError(err.what()));
+    }
+}
+
 bool ScriptEngine::ActionKeyDown(int key) const
 {
+    if (inputbind::IsPadButtonKey(key)) return m_input && m_input->AnyPadButtonDown(inputbind::PadButtonMask(key));
+    if (inputbind::IsPadAxisKey(key))
+    {
+        const float s = inputbind::PadAxisPositive(key) ? 1.0f : -1.0f;
+        return ActionAxis(inputbind::PadAxisOf(key)) * s >= 0.5f;
+    }
+    if (key < 256)
+    {
+        const int mi = MouseIndex(key);
+        if (mi >= 0) return m_mouseDownNow[mi];
+    }
     if (key < kHwKeyBase) return m_input && m_input->IsKeyDown(key);   // IsKeyDown は 256 未満だけ受ける
     const size_t i = static_cast<size_t>(key - kHwKeyBase);
     return m_hardware && i < m_hwKeys.size() && m_hardware->Down(m_hwKeys[i].first, m_hwKeys[i].second);
@@ -334,6 +389,18 @@ bool ScriptEngine::ActionKeyDown(int key) const
 
 bool ScriptEngine::ActionKeyPressed(int key) const
 {
+    if (inputbind::IsPadButtonKey(key)) return m_input && m_input->AnyPadButtonPressed(inputbind::PadButtonMask(key));
+    if (inputbind::IsPadAxisKey(key))
+    {
+        const float s = inputbind::PadAxisPositive(key) ? 1.0f : -1.0f;
+        const int a = inputbind::PadAxisOf(key);
+        return ActionAxis(a) * s >= 0.5f && !(ActionAxisPrev(a) * s >= 0.5f);
+    }
+    if (key < 256)
+    {
+        const int mi = MouseIndex(key);
+        if (mi >= 0) return m_mouseDownNow[mi] && !m_mouseDownPrev[mi];
+    }
     if (key < kHwKeyBase) return m_input && m_input->IsKeyPressed(key);
     const size_t i = static_cast<size_t>(key - kHwKeyBase);
     return m_hardware && i < m_hwKeys.size() && m_hardware->Pressed(m_hwKeys[i].first, m_hwKeys[i].second);
@@ -1798,6 +1865,8 @@ void ScriptEngine::CallOnUpdate(f32 dt)
         }
     }
 
+    PollActionInput();   // マウスボタンの前フレーム値と、最後に使ったデバイスの変化の通知（OnInputDeviceChanged）
+
     sol::protected_function fn = (*m_lua)["OnUpdate"];
     if (fn.valid())
     {
@@ -2711,6 +2780,25 @@ void ScriptEngine::UpdateAttachedScripts(f32 dt)
         if (auto* tf = reg.try_get<Transform>(e))
             (*self)["transform"] = tf;
         (*self)["enabled"] = ls.enabled;
+
+        // 最後に使ったデバイスが変わったフレームだけ、持っているスクリプトに OnInputDeviceChanged(self, dev) を呼ぶ
+        if (m_deviceChangedThisFrame && m_input)
+        {
+            sol::object dObj = env->raw_get<sol::object>("OnInputDeviceChanged");
+            if (dObj.get_type() == sol::type::function)
+            {
+                sol::protected_function dfn = dObj;
+                scriptbudget::Guard dbudget(m_lua->lua_state(), &ls.scriptPath, "OnInputDeviceChanged");
+                auto dr = dfn(*self, std::string(inputbind::DeviceName(m_input->LastDevice())));
+                if (!dr.valid())
+                {
+                    sol::error err = dr;
+                    Logger::Error("Luaエラー（OnInputDeviceChanged, entity={}）: {}",
+                                  static_cast<u32>(e), luasandbox::DescribeError(err.what()));
+                }
+                if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) continue;
+            }
+        }
 
         // raw_get = フォールバック無し。globals の game.lua 製 OnUpdate を誤って拾わない
         sol::object fnObj = env->raw_get<sol::object>("OnUpdate");

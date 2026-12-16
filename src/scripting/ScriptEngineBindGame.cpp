@@ -6,6 +6,52 @@ namespace dx12e
 
 namespace
 {
+// actions の割り当て（binding）の読み取り。数値 / 文字列 / {x, threshold=} / それらのリスト（入れ子可）を out へ足す。
+bool ParseBindingOne(const sol::object& o, float thr, std::vector<ActionMap::Binding>& out, std::string& err)
+{
+    ActionMap::Binding b{};
+    b.c = DirectX::XMFLOAT3{1.0f, 0.0f, 0.0f};
+    b.thr = thr;
+    if (o.get_type() == sol::type::number)
+    {
+        const int v = static_cast<int>(o.as<double>());
+        const bool isMask = v == 0x100 || v == 0x200 || v == 0x1000 || v == 0x2000 || v == 0x4000 || v == 0x8000;
+        if (v >= 0 && v < 256) b.key = v;
+        else if (isMask) b.key = inputbind::PadButtonKey(v);   // PAD_LB / PAD_RB / PAD_A / PAD_B / PAD_X / PAD_Y（XINPUT のマスク値）
+        else if (inputbind::IsValidEncodedKey(v) || v >= kHwKeyBase) b.key = v;
+        else { err = "割り当てとして読めない数値です: " + std::to_string(v); return false; }
+    }
+    else if (o.get_type() == sol::type::string)
+    {
+        const auto k = inputbind::ParseBinding(o.as<std::string>());
+        if (!k) { err = "未知の割り当て名です: \"" + o.as<std::string>() + "\""; return false; }
+        b.key = *k;
+    }
+    else { err = "割り当ては数値か文字列で書いてください"; return false; }
+    out.push_back(b);
+    return true;
+}
+
+bool ParseBindingMany(const sol::object& o, std::vector<ActionMap::Binding>& out, std::string& err)
+{
+    if (o.get_type() != sol::type::table) return ParseBindingOne(o, 0.5f, out, err);
+    sol::table t = o.as<sol::table>();
+    auto has = [&t](const char* k) { return t[k].get_type() != sol::type::lua_nil; };
+    if (has("threshold") || has("key") || has("bind"))
+    {
+        sol::object first = has("key") ? sol::object(t["key"]) : has("bind") ? sol::object(t["bind"]) : sol::object(t[1]);
+        const float thr = has("threshold") ? t["threshold"].get<float>() : 0.5f;
+        return ParseBindingOne(first, thr, out, err);
+    }
+    const std::size_t n = t.size();
+    for (std::size_t i = 1; i <= n; ++i)
+    {
+        sol::object e = t[i];
+        if (!ParseBindingMany(e, out, err)) return false;
+    }
+    return true;
+}
+
 // Lua のテーブル → 中立の OptionMap（キー = 文字列のものだけ。値は 数値 / 文字列 / 文字列の配列。それ以外は捨てる）
 loading::OptionMap TableToOptionMap(const sol::table& t)
 {
@@ -63,6 +109,8 @@ void ScriptEngine::RegisterBindingsGame()
         "getPadRightTrigger", &InputSystem::GetPadRightTrigger,
         "setPadVibration",      &InputSystem::SetPadVibration,
         "setPadVibrationTimed", &InputSystem::SetPadVibrationTimed,
+        // 最後に操作したデバイス: "keyboard"（キーボード+マウス）/ "gamepad"。切り替わると OnInputDeviceChanged(dev) が呼ばれる
+        "lastDevice", [](InputSystem& in) { return std::string(inputbind::DeviceName(in.LastDevice())); },
         // --- ゲーム UI が入力を食ったか（自分の入力を止める判断用）---
         // ★HUD にボタンを 1 つ置くだけで、スティック移動がメニュー移動と二重に効き、
         //   ジャンプ(A/Space)が onClick も撃つ。エンジンは自動で抑止しない
@@ -83,33 +131,157 @@ void ScriptEngine::RegisterBindingsGame()
     {
         sol::table act = lua.create_named_table("actions");
 
-        // bind(name, key, [x, y, z])  x,y,z 省略時は (1,0,0)＝ボタン用
+        // ---- 割り当て（binding）の読み取り ----
+        // binding は次のどれか:
+        //   数値            KEY_* / MOUSE_* / PAD_*（ボタン）/ PAD_LX_POS などの軸の方向の定数
+        //   文字列          "KEY_SPACE" "W" "MOUSE_LEFT" "PAD_A" "PAD_DPAD_UP" "PAD_LX+" "PAD_LX-" "PAD_RT"
+        //   テーブル        {"PAD_LX+", threshold=0.3}（軸の方向のしきい値。既定 0.5）か、割り当てのリスト {KEY_SPACE, "PAD_A"}
+        // ★数値の PAD_*（XINPUT のマスク値）は actions では「パッドのボタン」として読む（以前は範囲外で捨てていた）。
+        using Binding = ActionMap::Binding;
+        // 本体は無名名前空間の ParseBindingMany（再帰するので自由関数）
+        auto parseMany = [](const sol::object& o, std::vector<Binding>& out, std::string& err) {
+            return ParseBindingMany(o, out, err);
+        };
+
+        // bind(name, binding, [x, y, z])  x,y,z 省略時は (1,0,0)＝ボタン用。
+        //   binding は上の形（数値・文字列・テーブル）。複数はリストで渡す: bind("jump", {KEY_SPACE, PAD_A, "MOUSE_RIGHT"})
+        //   旧来の bind(name, KEY_W, 0, 1)（末尾の数値 = 寄与ベクトル）はそのまま動く。
         act.set_function("bind",
-            [this](const std::string& name, int key, sol::optional<f32> x,
-                   sol::optional<f32> y, sol::optional<f32> z) {
+            [this, parseMany](sol::variadic_args va) {
                 if (!m_actionMap) return;
-                m_actionMap->Bind(name, key,
-                    DirectX::XMFLOAT3{ x.value_or(1.0f), y.value_or(0.0f), z.value_or(0.0f) });
+                if (va.size() < 2 || va[0].get_type() != sol::type::string)
+                    throw std::runtime_error("actions.bind(name, binding, [x, y, z]) の形で呼んでください");
+                const std::string name = va[0].get<std::string>();
+                // 末尾の数値（最大 3 個）は寄与ベクトル。ただし先頭の割り当て（va[1]）は数値でも割り当てとして読む。
+                std::size_t end = va.size();
+                float c[3] = {1.0f, 0.0f, 0.0f};
+                std::size_t nc = 0;
+                while (end > 2 && nc < 3 && va[end - 1].get_type() == sol::type::number) { --end; ++nc; }
+                for (std::size_t i = 0; i < nc; ++i) c[i] = va[end + i].get<float>();
+                if (nc > 0) { for (std::size_t i = nc; i < 3; ++i) c[i] = 0.0f; }
+                std::vector<Binding> list; std::string err;
+                for (std::size_t i = 1; i < end; ++i)
+                    if (!parseMany(sol::object(va[i]), list, err))
+                        throw std::runtime_error("actions.bind(\"" + name + "\"): " + err);
+                for (const Binding& b : list)
+                    m_actionMap->Bind(name, b.key, DirectX::XMFLOAT3{c[0], c[1], c[2]}, b.thr);
             });
+
+        // bindAxis(name, {neg=binding(s), pos=binding(s), axis=PAD_LX, deadzone=0.2})  → axis(name) が -1..1
+        act.set_function("bindAxis", [this, parseMany](const std::string& name, sol::table t) {
+            if (!m_actionMap) return;
+            ActionMap::AxisDef d;
+            std::string err;
+            for (const char* side : {"neg", "pos"})
+            {
+                sol::object o = t[side];
+                if (!o.valid() || o.get_type() == sol::type::lua_nil) continue;
+                if (!parseMany(o, std::string(side) == "neg" ? d.neg : d.pos, err))
+                    throw std::runtime_error("actions.bindAxis(\"" + name + "\", " + side + "): " + err);
+            }
+            sol::object ax = t["axis"];
+            if (ax.is<double>())
+            {
+                const int a = static_cast<int>(ax.as<double>());
+                if (a < 0 || a >= inputbind::kAxisCount)
+                    throw std::runtime_error("actions.bindAxis(\"" + name + "\"): axis は PAD_LX / PAD_LY / PAD_RX / PAD_RY / PAD_LT / PAD_RT を渡してください");
+                d.axis = a;
+            }
+            else if (ax.is<std::string>())
+            {
+                const auto k = inputbind::ParseBinding(ax.as<std::string>());
+                if (!k || !inputbind::IsPadAxisKey(*k))
+                    throw std::runtime_error("actions.bindAxis(\"" + name + "\"): 未知の軸 \"" + ax.as<std::string>() + "\"");
+                d.axis = inputbind::PadAxisOf(*k);
+            }
+            d.deadzone = t["deadzone"].get_or(0.2f);
+            m_actionMap->SetAxis(name, std::move(d));
+        });
+
+        // rebind(name, index, binding) … index は 1 始まり（actions.bindings(name) の順）。実行中の割り当て変更。
+        act.set_function("rebind", [this, parseMany](const std::string& name, int index, sol::object binding) {
+            if (!m_actionMap) return false;
+            std::vector<Binding> list; std::string err;
+            if (!parseMany(binding, list, err) || list.size() != 1)
+                throw std::runtime_error("actions.rebind(\"" + name + "\"): " + (err.empty() ? std::string("割り当ては 1 つだけ渡してください") : err));
+            return m_actionMap->Rebind(name, static_cast<std::size_t>(index > 0 ? index - 1 : 0xFFFFFF), list[0].key, list[0].thr);
+        });
+
+        // bindings(name) -> { "KEY_W", "PAD_LX+", ... }（割り当ての名前の一覧。設定画面の表示用）
+        act.set_function("bindings", [this](sol::this_state ts, const std::string& name) {
+            sol::state_view L(ts);
+            sol::table out = L.create_table();
+            if (!m_actionMap) return out;
+            const auto it = m_actionMap->Bindings().find(name);
+            if (it == m_actionMap->Bindings().end()) return out;
+            int i = 1;
+            for (const Binding& b : it->second)
+                out[i++] = b.key >= kHwKeyBase ? std::string("HW") : inputbind::FormatBinding(b.key);
+            return out;
+        });
 
         // get(name) -> x, y, z（押されているキーの寄与を合算）
         act.set_function("get", [this](const std::string& name) {
             if (!m_actionMap || !m_input) return std::make_tuple(0.0f, 0.0f, 0.0f);
             const auto v = m_actionMap->Evaluate(name,
-                [this](int k) { return ActionKeyDown(k); });
+                [this](int k) { return ActionKeyDown(k); },
+                [this](int a) { return ActionAxis(a); });
             return std::make_tuple(v.x, v.y, v.z);
         });
+
+        // axis(name) -> -1..1（bindAxis の軸。キーの neg/pos とスティックのうち絶対値が大きい方）
+        act.set_function("axis", [this](const std::string& name) {
+            if (!m_actionMap || !m_input) return 0.0f;
+            return m_actionMap->AxisValue(name,
+                [this](int k) { return ActionKeyDown(k); },
+                [this](int a) { return ActionAxis(a); });
+        });
+
+        // vector(name) -> x, y（長さは最大 1。割り当ての寄与 (x, y) と、軸アクション "<name>.x" / "<name>.y" の合成）
+        act.set_function("vector", [this](const std::string& name) {
+            if (!m_actionMap || !m_input) return std::make_tuple(0.0f, 0.0f);
+            const auto v = m_actionMap->Vector(name,
+                [this](int k) { return ActionKeyDown(k); },
+                [this](int a) { return ActionAxis(a); });
+            return std::make_tuple(v.x, v.y);
+        });
+
+        // glyph(name) -> 今のデバイスに合ったボタン名（"Space" / "A" / "LS Right" など。アイコンではなく名前だけ）
+        act.set_function("glyph", [this](const std::string& name) -> std::string {
+            if (!m_actionMap) return {};
+            const inputbind::Device dev = m_input ? m_input->LastDevice() : inputbind::Device::Keyboard;
+            std::vector<int> keys;
+            if (const auto it = m_actionMap->Bindings().find(name); it != m_actionMap->Bindings().end())
+                for (const Binding& b : it->second) keys.push_back(b.key);
+            if (const auto ax = m_actionMap->Axes().find(name); ax != m_actionMap->Axes().end())
+            {
+                for (const Binding& b : ax->second.pos) keys.push_back(b.key);
+                for (const Binding& b : ax->second.neg) keys.push_back(b.key);
+                if (ax->second.axis >= 0) keys.push_back(inputbind::PadAxisKey(ax->second.axis, true));
+            }
+            for (int k : keys)
+                if (const auto d = inputbind::DeviceOfKey(k); d && *d == dev) return inputbind::GlyphLabel(k);
+            for (int k : keys)   // 今のデバイスの割り当てが無ければ、どれか 1 つ
+                if (const auto d = inputbind::DeviceOfKey(k); d) return inputbind::GlyphLabel(k);
+            return {};
+        });
+
+        // saveUserBindings() … いまの割り当てを %APPDATA% 側（プロジェクト定義の上書き）へ保存する。
+        act.set_function("saveUserBindings", [this]() { if (m_actionSaveUserCb) m_actionSaveUserCb(); });
 
         // down(name) -> bool（いずれかのキーが押されている）
         act.set_function("down", [this](const std::string& name) {
             if (!m_actionMap || !m_input) return false;
-            return m_actionMap->Active(name, [this](int k) { return ActionKeyDown(k); });
+            return m_actionMap->Active(name, [this](int k) { return ActionKeyDown(k); },
+                                             [this](int a) { return ActionAxis(a); });
         });
 
-        // pressed(name) -> bool（このフレームで押された。連打の判定用）
+        // pressed(name) -> bool（このフレームで押された。連打の判定用。軸の方向割り当てはしきい値を越えた瞬間）
         act.set_function("pressed", [this](const std::string& name) {
             if (!m_actionMap || !m_input) return false;
-            return m_actionMap->Active(name, [this](int k) { return ActionKeyPressed(k); });
+            return m_actionMap->Active(name, [this](int k) { return ActionKeyPressed(k); },
+                                             [this](int a) { return ActionAxis(a); },
+                                             [this](int a) { return ActionAxisPrev(a); });
         });
 
         act.set_function("clear", [this](const std::string& name) {
@@ -221,6 +393,26 @@ void ScriptEngine::RegisterBindingsGame()
     lua["PAD_B"]          = static_cast<int>(XINPUT_GAMEPAD_B);
     lua["PAD_X"]          = static_cast<int>(XINPUT_GAMEPAD_X);
     lua["PAD_Y"]          = static_cast<int>(XINPUT_GAMEPAD_Y);
+
+    // --- actions 用の定数（actions.bind / bindAxis に渡す）---
+    // マウスのボタン（KEY_RBUTTON と同じ値）
+    lua["MOUSE_LEFT"]   = 1;
+    lua["MOUSE_RIGHT"]  = 2;
+    lua["MOUSE_MIDDLE"] = 4;
+    // パッドの軸の番号（bindAxis の axis=）
+    lua["PAD_LX"] = static_cast<int>(inputbind::kAxisLX);
+    lua["PAD_LY"] = static_cast<int>(inputbind::kAxisLY);
+    lua["PAD_RX"] = static_cast<int>(inputbind::kAxisRX);
+    lua["PAD_RY"] = static_cast<int>(inputbind::kAxisRY);
+    lua["PAD_LT"] = static_cast<int>(inputbind::kAxisLT);
+    lua["PAD_RT"] = static_cast<int>(inputbind::kAxisRT);
+    // パッドの軸の方向（bind の割り当て。"PAD_LX+" の文字列でも同じ）。LT / RT は *_POS だけ
+    lua["PAD_LX_POS"] = inputbind::PadAxisKey(inputbind::kAxisLX, true);  lua["PAD_LX_NEG"] = inputbind::PadAxisKey(inputbind::kAxisLX, false);
+    lua["PAD_LY_POS"] = inputbind::PadAxisKey(inputbind::kAxisLY, true);  lua["PAD_LY_NEG"] = inputbind::PadAxisKey(inputbind::kAxisLY, false);
+    lua["PAD_RX_POS"] = inputbind::PadAxisKey(inputbind::kAxisRX, true);  lua["PAD_RX_NEG"] = inputbind::PadAxisKey(inputbind::kAxisRX, false);
+    lua["PAD_RY_POS"] = inputbind::PadAxisKey(inputbind::kAxisRY, true);  lua["PAD_RY_NEG"] = inputbind::PadAxisKey(inputbind::kAxisRY, false);
+    lua["PAD_LT_POS"] = inputbind::PadAxisKey(inputbind::kAxisLT, true);
+    lua["PAD_RT_POS"] = inputbind::PadAxisKey(inputbind::kAxisRT, true);
 
     // --- ユーティリティ / デバッグログ（エディタのコンソールパネルに出る）---
     // 任意個・任意型の引数を tostring でつないで出す（Unity の Debug.Log 相当）。
