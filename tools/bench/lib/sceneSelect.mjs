@@ -3,7 +3,7 @@ import path from "node:path";
 import { findDefaultExe } from "./engine.mjs";
 
 export function parseArgs(argv) {
-  const a = { update: false, repeat: 1, only: null, exe: findDefaultExe(), strict: true, group: null, uiOnly: false, noUi: false, forceTheme: null };
+  const a = { update: false, repeat: 1, only: null, exe: findDefaultExe(), strict: true, group: null, uiOnly: false, noUi: false, forceTheme: null, gpuKey: "auto", gpuUpdate: false };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     if (k === "--update") a.update = true;
@@ -16,6 +16,8 @@ export function parseArgs(argv) {
     else if (k === "--ui-only") a.uiOnly = true;
     else if (k === "--no-ui") a.noUi = true;
     else if (k === "--force-theme") a.forceTheme = String(argv[++i]);
+    else if (k === "--gpu-key") a.gpuKey = String(argv[++i]);          // auto（既定。GPU 名から決める）/ none / 明示のキー
+    else if (k === "--gpu-update") a.gpuUpdate = true;                  // --update の書き込み先を tests/golden/gpu/<キー>/ にする
     else if (k === "--help" || k === "-h") { a.help = true; }
     else throw new Error(`不明な引数: ${k}`);
   }

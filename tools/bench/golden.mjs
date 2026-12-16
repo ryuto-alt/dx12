@@ -15,6 +15,8 @@
 //   node tools/bench/golden.mjs --group repeat  group:"repeat"（DDGI/DXR など決定論が崩れるシーン）だけ回す（通常実行には含めない）
 //   node tools/bench/golden.mjs --ui-only       kind:"ui"（エディタ UI の絵）だけ回す。--no-ui は逆に UI を回さない
 //   node tools/bench/golden.mjs --force-theme b UI を指定のテーマ案で撮る（基準は変えない＝差分を検出できるかの確認用）
+//   node tools/bench/golden.mjs --gpu-key auto|none|<キー>   GPU 別の基準（tests/golden/gpu/<キー>/）を使う（既定 auto = GPU 名から。環境変数 GOLDEN_GPU_KEY でも指定可）
+//   node tools/bench/golden.mjs --update --gpu-update       基準を tests/golden/gpu/<キー>/ へ撮る（この GPU 用の基準）
 //   node tools/bench/golden.mjs --exe <path>    別の exe を撮る（既定: 環境変数 DX12_ENGINE_EXE → build/dev → build/release の順で最初にあるもの）
 //
 // ★kind:"ui"（W0-3）: エディタ UI（ImGui 込みの最終画面）のゴールデン。基準は tests/golden/ui/*.png。
@@ -47,6 +49,7 @@ import { parseArgs, selectScenes } from "./lib/sceneSelect.mjs";
 import { loadGoldenEntries, loadBaseline, writeBaselineEntries } from "./lib/goldenStore.mjs";
 import { sha256, resampleArea, compareImages, judge, DEFAULT_TOLERANCE } from "./lib/imageDiff.mjs";
 import { acquireSlot } from "../lib/slotLock.mjs";
+import { resolveGpuKey, gpuDirFor, existingGpuDir, pickRefFile } from "./lib/gpuKey.mjs";
 
 export { sha256, resampleArea, compareImages, judge, DEFAULT_TOLERANCE };
 
@@ -55,6 +58,7 @@ const { PNG } = require(path.join(REPO_ROOT, "tools/mcp-server/node_modules/pngj
 
 const GOLDEN_DIR = path.join(REPO_ROOT, "tests", "golden");
 const OUT_DIR = path.join(REPO_ROOT, "build", "golden-out");
+const DEFAULT_VIEW_SIZE = "960x540";                              // 3D ゴールデンの撮影解像度（基準 PNG の native と同じ）。entries の viewSize で上書きできる
 const UI_DIR = path.join(GOLDEN_DIR, "ui");                       // UI ゴールデンの基準 PNG
 const UI_PROJECT_SRC = path.join(GOLDEN_DIR, "ui_project");       // UI 撮影用の最小プロジェクト（コピーして使う）
 
@@ -352,6 +356,15 @@ async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
 
   const baseline = loadBaseline(GOLDEN_DIR);
+  // GPU 別の基準（tests/golden/gpu/<キー>/）。あれば既定の基準より優先する。--update --gpu-update はそこへ書く。
+  // 別の GPU（例: RTX 3060）は 1 LSB 以上ずれ得るので、収まらないシーンだけ GPU 別の基準を持つ（docs/GOLDEN_TESTING.md）。
+  const gpu = resolveGpuKey(args.gpuKey);
+  const gpuDir = existingGpuDir(GOLDEN_DIR, gpu.key);
+  if (gpuDir) for (const [id, rec] of Object.entries(loadBaseline(gpuDir).scenes)) baseline.scenes[id] = rec;
+  if (args.gpuUpdate && !gpu.key) throw new Error("--gpu-update には GPU キーが要る（GPU 名が取れない。--gpu-key <キー> で明示する）");
+  const writeDir = args.gpuUpdate ? gpuDirFor(GOLDEN_DIR, gpu.key) : GOLDEN_DIR;
+  if (args.gpuUpdate) fs.mkdirSync(writeDir, { recursive: true });
+  console.log(`GPU: ${gpu.name ?? "(不明)"} / キー=${gpu.key ?? "(なし)"} / GPU 別の基準=${gpuDir ? path.relative(REPO_ROOT, gpuDir) : "なし(既定の基準を使う)"}`);
   const head = gitHead();
   console.log(`${args.update ? "基準を撮り直す" : "基準と比べる"}: ${scenes.length} シーン / exe=${path.relative(REPO_ROOT, args.exe)} / HEAD=${head}`);
 
@@ -374,8 +387,11 @@ async function main() {
     }
     const t0 = Date.now();
     // 3D ゴールデンの表示矩形は UI のレイアウトで決まる。基準（977x550）は旧テーマ・旧書体・16:9 で撮ったので、W1-A14 で既定を変えた後も同じ組で撮る。
+    // 解像度は機械に依らず固定する（--view-size = 内部の描画解像度 / --size = screenshot_final の撮影解像度）。
+    // 固定しないと表示矩形がウィンドウ（オフスクリーン）の大きさで決まり、機械ごとに 960x540 / 878x494 などになって基準と比べられない。
+    const viewSize = list[0].viewSize ?? DEFAULT_VIEW_SIZE;
     const eng = await launchEngine({ exe: args.exe, project, scene: list[0].scene ?? list[0].launchScene,
-      extraArgs: ["--theme-variant", "default", "--ui-font", "legacy", "--viewport-aspect", "16:9"] });
+      extraArgs: ["--theme-variant", "default", "--ui-font", "legacy", "--viewport-aspect", "16:9", "--view-size", viewSize, "--size", viewSize] });
     let conn;
     try {
       conn = await connect(eng.port);
@@ -420,7 +436,7 @@ async function main() {
           }
 
           const small = resampleArea(first.img, s.width, s.height);
-          const refFile = path.join(GOLDEN_DIR, `${s.name}.png`);
+          const refFile = args.update ? path.join(writeDir, `${s.name}.png`) : pickRefFile(GOLDEN_DIR, gpuDir, s.name);
           if (args.update) {
             writePng(refFile, small);
             baseline.scenes[s.name] = {
@@ -454,7 +470,7 @@ async function main() {
 
   if (args.update) {
     // 今回撮り直した ID の baseline/<id>.json だけを書く（--only で絞れば、他の ID のファイルには触れない）
-    writeBaselineEntries(GOLDEN_DIR, baseline, results.filter((r) => r.updated).map((r) => r.name));
+    writeBaselineEntries(writeDir, baseline, results.filter((r) => r.updated).map((r) => r.name));
   }
 
   console.log("");
