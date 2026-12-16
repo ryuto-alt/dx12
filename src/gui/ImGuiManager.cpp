@@ -35,6 +35,8 @@
 #pragma warning(disable: 4100 4189 4201 4244 4267 4996)
 #include <imgui.h>
 #include <imgui_internal.h>   // g.Windows（別ビューポートの警告に窓名を出す）
+#include <set>
+#include <string>
 #include <imgui_freetype.h>   // LightHinting（Plex の読み込み。W1-A14）
 #include <imgui_impl_win32.h>
 #include <imgui_impl_dx12.h>
@@ -673,6 +675,13 @@ void ImGuiManager::Initialize(
     theme::RegisterGraphite();   // 冪等。ThemeGraphite.cpp の静的初期化が既に登録済みのはずだが、TU を確実にリンクさせる
     ImGui::CreateContext();
     m_hwnd = hwnd;
+    // ImGui の使い方の誤り（SetCursorPos の後に項目が無い等）をログへ 1 種類につき 1 回だけ残す（画面の赤い表示と別に、get_log で拾える）。
+    ImGui::GetCurrentContext()->ErrorCallback = [](ImGuiContext*, void*, const char* msg)
+    {
+        static std::set<std::string> seen;
+        if (seen.size() < 64 && seen.insert(msg ? msg : "").second)
+            Logger::Warn("ImGui エラー: {}", msg ? msg : "");
+    };
 
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
