@@ -132,10 +132,22 @@ try {
   await sleep(500);
 
   // ---- 6. UI（エンジン設定窓の物理レイヤー）----
-  try {
-    await c.call("editor_command", { op: "run", id: "window.engineSettings" });
-  } catch { /* コマンド ID が違っても撮影は続ける */ }
+  // 1) WallA を選ぶ → Inspector の RigidBody にレイヤー欄が出る
+  await c.call("editor_select", { name: "EnemyB" }).catch((e) => console.log("editor_select:", e.message));
+  await sleep(600);
+  const shot1 = await c.call("imgui_screenshot", { hideCursor: true, path: path.join(outDir, "inspector-layer.png") });
+  check(!!shot1, "imgui_screenshot（Inspector のレイヤー欄）");
+  // 2) エンジン設定窓を開き、「物理レイヤー」節を開く
+  const run = await c.call("editor_command_run", { id: "window.engineSettings" }).catch((e) => ({ error: e.message }));
+  log.push({ ok: !run.error, msg: "editor_command_run window.engineSettings", extra: run });
   await sleep(800);
+  const found = await c.call("imgui_find", { label: "物理レイヤー", contains: true }).catch((e) => ({ error: e.message }));
+  log.push({ ok: true, msg: "imgui_find 物理レイヤー", extra: found });
+  const ctr = found?.center ?? found?.matches?.[0]?.center;
+  if (ctr) {
+    await c.call("imgui_pointer", { action: "click", x: ctr[0] ?? ctr.x, y: ctr[1] ?? ctr.y }).catch(() => {});
+    await sleep(600);
+  }
   const shot = await c.call("imgui_screenshot", { hideCursor: true, path: path.join(outDir, "physics-layers-settings.png") });
   check(!!shot, "imgui_screenshot");
   const shot2 = await c.call("screenshot_final", { path: path.join(outDir, "scene-view.png") });
