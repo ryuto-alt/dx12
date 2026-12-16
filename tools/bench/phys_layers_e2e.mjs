@@ -69,7 +69,10 @@ try {
   await mk("Ghost", [3, 1, 0], [0.5, 2, 4]);         await body("Ghost", 0, "IgnoreRaycast");
   await mk("Ball", [0, 6, 8], [1, 1, 1]);            await body("Ball", 2, "Projectile");
   await mk("Ball2", [3, 6, 8], [1, 1, 1]);           await body("Ball2", 2, 0);
-  const dryLayer = await c.call("set_entity_layer", { name: "WallA", layer: "Enemy", dryRun: true });
+  await c.call("create_entity", { type: "camera", name: "Cam", position: [0, 6, -14] });
+  await c.call("set_component", { name: "Cam", component: "camera", data: { isActive: true } });
+  await c.call("set_transform", { name: "Cam", rotation: [15, 0, 0] });
+  const dryLayer =await c.call("set_entity_layer", { name: "WallA", layer: "Enemy", dryRun: true });
   check(dryLayer.dryRun && dryLayer.before === 0 && dryLayer.layer === 2, "set_entity_layer dryRun", dryLayer);
   const st0 = await c.call("get_physics_state", { name: "EnemyB" });
   check(st0.layer === 2, "get_physics_state に layer", st0.layer);
