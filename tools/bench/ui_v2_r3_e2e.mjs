@@ -1,7 +1,7 @@
 // UI v2 R3（ノードグラフ・マテリアルグラフ・アセット・設定・パレット・メニュー・モーダル・トースト）の実機チェック。
-// 窓・カーソル・音は使わない（--background + MCP の仮想入力）。
-//   node tools/bench/ui_v2_r3_e2e.mjs [--exe <DX12Engine.exe のあるフォルダ>] [--shots <出力フォルダ>] [--size 2400x1350] [--only a,b]
-// 撮る面: nodegraph / matgraph / assets / settings / palette / menu / toast / modal。どれも --ui-v2。使い捨てのプロジェクト。
+// 窓・カーソル・音は使わない（--background + MCP の仮想入力）。面ごとに別のインスタンス（窓が重ならないように）。
+//   node tools/bench/ui_v2_r3_e2e.mjs [--exe <DX12Engine.exe のあるフォルダ>] [--shots <出力フォルダ>] [--size 2400x1350] [--only a,b] [--off]
+// 撮る面: nodegraph / matgraph / assets / settings / palette / menu / toast / modal（--ui-v2）。--off は v2 OFF で同じ面のうち 3 枚（変わらないことの目視用）。
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,7 +21,6 @@ const check = (cond, msg) => { if (!cond) { failures++; console.log(`FAIL ${msg}
 
 const project = fs.mkdtempSync(path.join(os.tmpdir(), "uiv2r3-proj-"));
 fs.mkdirSync(path.join(project, "assets", "scenes"), { recursive: true });
-fs.mkdirSync(path.join(project, "assets", "textures"), { recursive: true });
 fs.mkdirSync(path.join(project, "scripts"), { recursive: true });
 fs.writeFileSync(path.join(project, "UiV2R3.dx12proj"), JSON.stringify({
   assetsDir: "assets", defaultScene: "scenes/main.json", lastOpenedScene: "", name: "UiV2R3", scriptsDir: "scripts", version: "0.1.0",
@@ -38,7 +37,6 @@ fs.writeFileSync(path.join(project, "assets", "scenes", "main.json"), JSON.strin
   ],
 }, null, 2));
 
-let inst = null;
 const shot = async (c, n) => {
   const p = path.join(shotsDir, `${n}.png`);
   await c.call("imgui_screenshot", { path: p, hideCursor: true });
@@ -61,77 +59,57 @@ const click = async (c, label) => {
   return true;
 };
 
-try {
-  inst = await launchInstance({ name: "uiv2-r3", project, buildDir, mode: "background", extraArgs: ["--scene", "scenes/main.json", "--no-dred", "--size", size, "--ui-v2"] });
-  const c = await connect(inst.port);
-  const raw = c.call.bind(c);
-  c.call = async (m, p, t) => { const r = await raw(m, p, t); return r && typeof r.result === "object" && r.result !== null ? r.result : r; };
-  await c.call("ping", {});
-  { const { token } = await c.call("guard_token", { method: "eval_lua" }); await c.call("eval_lua", { code: "audio:setMasterVolume(0)", confirm_token: token }); }
-  await c.call("imgui_virtual_input", { enable: true }).catch(() => {});
-  await sleep(5000);
+async function session(name, extra, body) {
+  const inst = await launchInstance({ name: `uiv2-r3-${name}`, project, buildDir, mode: "background", extraArgs: ["--scene", "scenes/main.json", "--no-dred", "--size", size, ...extra] });
+  try {
+    const c = await connect(inst.port);
+    const raw = c.call.bind(c);
+    c.call = async (m, p, t) => { const r = await raw(m, p, t); return r && typeof r.result === "object" && r.result !== null ? r.result : r; };
+    await c.call("ping", {});
+    { const { token } = await c.call("guard_token", { method: "eval_lua" }); await c.call("eval_lua", { code: "audio:setMasterVolume(0)", confirm_token: token }); }
+    await c.call("imgui_virtual_input", { enable: true }).catch(() => {});
+    await sleep(4500);
+    await body(c);
+    await noImguiErrors(c, name);
+    c.close();
+  } catch (e) {
+    failures++;
+    console.log(`EXCEPTION (${name})`, e && e.stack ? e.stack : e);
+  } finally {
+    try { inst.kill(); } catch { /* 済 */ }
+  }
+}
 
-  if (want("nodegraph")) {
-    await cmd(c, "window.nodeGraphSandbox");
-    await sleep(2500);
-    await shot(c, "nodegraph");
-    await cmd(c, "window.nodeGraphSandbox");
-    await sleep(500);
-  }
-  if (want("settings")) {
-    await cmd(c, "window.engineSettings");
-    await sleep(2000);
-    await shot(c, "settings");
-    await cmd(c, "window.engineSettings");
-    await sleep(500);
-  }
-  if (want("assets")) {
-    await cmd(c, "window.assetBrowser");
-    await sleep(2500);
-    await shot(c, "assets");
-  }
-  if (want("palette")) {
-    await cmd(c, "palette.commands");
-    await sleep(800);
-    await c.call("imgui_key", { text: "再生" }).catch(() => {});
-    await sleep(800);
+const v2 = ["--ui-v2"];
+try {
+  if (want("nodegraph")) await session("nodegraph", v2, async (c) => { await cmd(c, "window.nodeGraphSandbox"); await sleep(2500); await shot(c, "nodegraph"); });
+  if (want("matgraph")) await session("matgraph", v2, async (c) => { await cmd(c, "window.materialGraph"); await sleep(1500); await cmd(c, "matgraph.sample"); await sleep(2500); await shot(c, "matgraph"); });
+  if (want("settings")) await session("settings", v2, async (c) => { await cmd(c, "window.engineSettings"); await sleep(2000); await shot(c, "settings"); });
+  if (want("assets")) await session("assets", v2, async (c) => { await sleep(1500); await shot(c, "assets"); });
+  if (want("palette")) await session("palette", v2, async (c) => {
+    await cmd(c, "palette.commands"); await sleep(800);
+    await c.call("imgui_key", { text: "再生" }).catch(() => {}); await sleep(800);
     await shot(c, "palette");
-    await c.call("imgui_key", { key: "Esc" }).catch(() => {});
-    await sleep(600);
-  }
-  if (want("menu")) {
-    if (await click(c, "編集")) {
-      await sleep(800);
-      await shot(c, "menu");
-      await c.call("imgui_key", { key: "Esc" }).catch(() => {});
-      await sleep(400);
-    }
-  }
-  if (want("toast")) {
-    await c.call("save_scene", {}).catch((e) => console.log("save_scene:", e.message));
-    await sleep(700);
+  });
+  if (want("menu")) await session("menu", v2, async (c) => {
+    if (await click(c, "編集")) { await sleep(800); await shot(c, "menu"); }
+  });
+  if (want("toast")) await session("toast", v2, async (c) => {
+    await c.call("editor_notify", { message: "MCP bridge に接続しました", level: "info", seconds: 30 });
+    await c.call("editor_notify", { message: "シーンを保存しました（scenes/main.json）", level: "success", seconds: 30 });
+    await c.call("editor_notify", { message: "ライトが上限に近づいています。合計 968 / 1024 灯", level: "warn", seconds: 30 });
+    await c.call("editor_notify", { message: "components/DbgTest.lua:6: attempt to perform arithmetic on a nil value", level: "error", seconds: 30 });
+    await sleep(900);
     await shot(c, "toast");
+  });
+  if (want("modal")) await session("modal", v2, async (c) => { await cmd(c, "file.new"); await sleep(1200); await shot(c, "modal"); });
+  if (args.includes("--off")) {
+    await session("off-nodegraph", [], async (c) => { await cmd(c, "window.nodeGraphSandbox"); await sleep(2500); await shot(c, "off-nodegraph"); });
   }
-  if (want("modal")) {
-    await cmd(c, "file.new");
-    await sleep(1200);
-    await shot(c, "modal");
-    await c.call("imgui_key", { key: "Esc" }).catch(() => {});
-  }
-  if (want("matgraph")) {
-    await cmd(c, "window.materialGraph");
-    await sleep(1500);
-    await cmd(c, "matgraph.sample");
-    await sleep(2500);
-    await shot(c, "matgraph");
-  }
-  await noImguiErrors(c, "all");
-  c.close();
 } catch (e) {
   failures++;
   console.log("EXCEPTION", e && e.stack ? e.stack : e);
 } finally {
-  try { inst && inst.kill(); } catch { /* 済 */ }
   try { fs.rmSync(project, { recursive: true, force: true }); } catch { /* 使用中 */ }
 }
 console.log(failures ? `FAILED (${failures})` : "PASSED");
