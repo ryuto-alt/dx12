@@ -1,6 +1,6 @@
 {
   "catch_all": 78,
-  "printf_family": 468,
+  "printf_family": 452,
   "raw_output": 25,
   "spdlog_direct": 26
 }

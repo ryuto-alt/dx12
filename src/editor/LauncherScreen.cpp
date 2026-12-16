@@ -1239,8 +1239,8 @@ void DrawNav(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float navW
             dl->AddRectFilled(lp, logoRect.Max, U(th::Bg3));
         const float ty = lp.y + (logoRect.GetHeight() - P(14.0f)) * 0.5f - P(1.0f);
         DText(FBold(), 14.0f, ImVec2(logoRect.Max.x + P(8.0f), ty), U(th::Text), kEngineName);
-        char ver[48];
-        std::snprintf(ver, sizeof(ver), "v%s", ui::DisplayEngineVersion());
+        const std::string verS = std::format("v{}", ui::DisplayEngineVersion());
+        const char* ver = verS.c_str();
         const float vw = TextW(FMono(), 11.5f, ver);
         DText(FMono(), 11.5f, ImVec2(b.x - vw - P(14.0f), ty + P(1.5f)), U(Faint()), ver);
         // 上端の帯の下の細い線
@@ -1258,8 +1258,8 @@ void DrawNav(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float navW
         else
             dl->AddRectFilled(lp, ImVec2(lp.x + logo, lp.y + logo), U(th::Bg2), logo * 0.22f);
         DText(FBold(), 20.0f, ImVec2(lp.x + logo + P(12.0f), lp.y + P(1.0f)), U(White()), kEngineName);
-        char ver[48];
-        std::snprintf(ver, sizeof(ver), "v%s", ui::DisplayEngineVersion());
+        const std::string verS = std::format("v{}", ui::DisplayEngineVersion());
+        const char* ver = verS.c_str();
         DText(FMono(), 12.5f, ImVec2(lp.x + logo + P(12.0f), lp.y + P(24.0f)), U(th::TextDim), ver);
     }
 
@@ -1398,8 +1398,8 @@ void DrawNav(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float navW
                 DText(FBody(), 13.0f, ImVec2(tx, p.y + P(10.0f)), U(th::Text), "ログイン待ち");
                 DText(FBody(), 11.5f, ImVec2(tx, p.y + P(30.0f)), U(Faint()), FitEnd(FBody(), 11.5f, "ブラウザで認証してください", tw).c_str());
                 const ui::GaugeSpinnerInfo lt = Spinner(ImGui::GetWindowDrawList(), ImVec2(p.x + bw - P(20.0f), p.y + h * 0.5f), 14.0f, ImGui::GetID("##ghLoginTick") ^ static_cast<ImGuiID>(s.loginGen * 0x9E3779B1u), s.loginStartSec);
-                char lel[32];
-                std::snprintf(lel, sizeof(lel), "%d s", static_cast<int>(lt.elapsedSec));
+                const std::string lelS = std::format("{} s", static_cast<int>(lt.elapsedSec));
+                const char* lel = lelS.c_str();
                 const float lw = TextW(FBody(), 11.5f, lel);
                 DText(FBody(), 11.5f, ImVec2(p.x + bw - P(34.0f) - lw, p.y + P(10.0f)), U(Faint()), lel);
             }
@@ -1449,13 +1449,12 @@ void DrawNav(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float navW
                                       v2e::UA(i < filled ? t2::kT2 : t2::kLineStrong, g_alpha));
                 }
             };
-            char v[48];
-            if (gp.gpuPct >= 0.0) std::snprintf(v, sizeof(v), "%d %%", static_cast<int>(std::lround(gp.gpuPct))); else std::snprintf(v, sizeof(v), "—");
-            meter(ty + P(30.0f), "GPU", gp.gpuPct >= 0.0 ? gp.gpuPct / 100.0 : -1.0, v);
+            std::string v = gp.gpuPct >= 0.0 ? std::format("{} %", static_cast<int>(std::lround(gp.gpuPct))) : std::string("—");
+            meter(ty + P(30.0f), "GPU", gp.gpuPct >= 0.0 ? gp.gpuPct / 100.0 : -1.0, v.c_str());
             if (gp.vramUsedGB >= 0.0 && gp.vramTotalGB > 0.0)
-                std::snprintf(v, sizeof(v), "%.1f / %.1f GB", gp.vramUsedGB, gp.vramTotalGB);
-            else std::snprintf(v, sizeof(v), "—");
-            meter(ty + P(72.0f), "VRAM", gp.vramTotalGB > 0.0 ? gp.vramUsedGB / gp.vramTotalGB : -1.0, v);
+                v = std::format("{:.1f} / {:.1f} GB", gp.vramUsedGB, gp.vramTotalGB);
+            else v = "—";
+            meter(ty + P(72.0f), "VRAM", gp.vramTotalGB > 0.0 ? gp.vramUsedGB / gp.vramTotalGB : -1.0, v.c_str());
         }
     }
 }
@@ -2006,9 +2005,7 @@ void DrawRecentDetailV2(State& s, RecentView& rv, const PanelRect& pr, ProjectIn
                 const std::time_t tt = std::chrono::system_clock::to_time_t(std::chrono::clock_cast<std::chrono::system_clock>(ft));
                 std::tm tmv{};
                 localtime_s(&tmv, &tt);
-                char tb2[32];
-                std::snprintf(tb2, sizeof(tb2), "  %02d:%02d 更新", tmv.tm_hour, tmv.tm_min);
-                thumbInfo += tb2;
+                thumbInfo += std::format("  {:02}:{:02} 更新", tmv.tm_hour, tmv.tm_min);
             }
         }
         rows.push_back({"パス", path, true, true});
@@ -2737,8 +2734,8 @@ void DrawStepsCard(ImVec2 p, float w, const char* title, const char* const* step
         const ImVec2 c(p.x + pad + P(11.0f), y + P(11.0f));
         dl->AddCircleFilled(c, P(11.0f), U(Hue(), 0.16f), 24);
         dl->AddCircle(c, P(11.0f), U(HueHi(), 0.5f), 24, 1.0f);
-        char num[8];
-        std::snprintf(num, sizeof(num), "%d", i + 1);
+        const std::string numS = std::to_string(i + 1);
+        const char* num = numS.c_str();
         dl->AddText(FBold(), PT(12.0f), ImVec2(c.x - TextW(FBold(), 12.0f, num) * 0.5f, c.y - P(7.0f)), U(HueHi()), num);
         dl->AddText(FBody(), PT(13.0f), ImVec2(p.x + pad + P(34.0f), y + P(3.0f)), U(th::TextDim), steps[i], nullptr, tw);
         y += rh;
@@ -3110,8 +3107,8 @@ void DrawNewsTab(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float 
             if (host.logo)
                 cdl->AddImageRounded(static_cast<ImTextureID>(host.logo), lp, ImVec2(lp.x + logo, lp.y + logo), ImVec2(0, 0), ImVec2(1, 1), U(White()), logo * 0.22f);
             DText(FBold(), 20.0f, ImVec2(lp.x + logo + P(16.0f), top + P(22.0f)), U(White()), kEngineName);
-            char ver[64];
-            std::snprintf(ver, sizeof(ver), "バージョン %s", ui::DisplayEngineVersion());
+            const std::string verS = std::format("バージョン {}", ui::DisplayEngineVersion());
+            const char* ver = verS.c_str();
             DText(FMono(), 13.5f, ImVec2(lp.x + logo + P(16.0f), top + P(50.0f)), U(th::TextDim), ver);
             const std::string stat = std::string("GitHub: ") + (s.ghUser.empty() ? "未ログイン" : ("@" + s.ghUser));
             DText(FBody(), 12.5f, ImVec2(lp.x + logo + P(16.0f), top + P(72.0f)), U(Faint()), stat.c_str());

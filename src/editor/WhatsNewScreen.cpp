@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cfloat>
 #include <cstdio>
+#include <format>
+#include <string>
 
 #include <imgui.h>
 
@@ -158,8 +160,8 @@ Action DrawV2(State& s)
     ui::DrawIconCentered(dl, ICON_CLOCK, ImVec2(wp.x + P(28.0f), wp.y + lhH * 0.5f), U(th::TextMid), P(17.0f));
     dl->AddText(FBold(), P(17.0f), ImVec2(wp.x + P(46.0f), wp.y + (lhH - P(17.0f)) * 0.5f - P(1.0f)), U(th::Text), "版の履歴");
     {
-        char cnt[24];
-        std::snprintf(cnt, sizeof(cnt), "%d 版", static_cast<int>(s.history.size()));
+        const std::string cntS = std::format("{} 版", s.history.size());
+        const char* cnt = cntS.c_str();
         dl->AddText(FMono(), P(14.0f), ImVec2(wp.x + leftW - P(20.0f) - TextW(FMono(), 14.0f, cnt), wp.y + (lhH - P(14.0f)) * 0.5f), U(th::TextDim), cnt);
     }
     dl->AddRectFilled(ImVec2(wp.x, wp.y + lhH), ImVec2(wp.x + leftW - th::HairPx(), wp.y + lhH + th::HairPx()), U(th::Border));
@@ -249,16 +251,16 @@ Action DrawV2(State& s)
             y += P(px) + P(14.0f);
             if (top)
             {
-                char line[512];
-                std::snprintf(line, sizeof(line), "%s   %s", top->date.c_str(), top->headline.c_str());
+                const std::string lineS = std::format("{}   {}", top->date, top->headline);
+                const char* line = lineS.c_str();
                 y += Wrapped(cdl, FBody(), 16.0f, ImVec2(x0, y), U(th::TextMid), line, w) + P(22.0f);
             }
         }
 
         if (top && !top->highlights.empty())
         {
-            char hd[32];
-            std::snprintf(hd, sizeof(hd), "%d", static_cast<int>(top->highlights.size()));
+            const std::string hdS = std::to_string(top->highlights.size());
+            const char* hd = hdS.c_str();
             cdl->AddText(FBold(), P(18.0f), ImVec2(x0, y), U(th::Text), "注目");
             cdl->AddText(FMono(), P(14.0f), ImVec2(x0 + TextW(FBold(), 18.0f, "注目") + P(10.0f), y + P(3.0f)), U(th::TextDim), hd);
             y += P(34.0f);
@@ -300,8 +302,8 @@ Action DrawV2(State& s)
 
         if (top && !top->items.empty())
         {
-            char hd[32];
-            std::snprintf(hd, sizeof(hd), "%d", static_cast<int>(top->items.size()));
+            const std::string hdS = std::to_string(top->items.size());
+            const char* hd = hdS.c_str();
             cdl->AddText(FBold(), P(18.0f), ImVec2(x0, y), U(th::Text), "そのほかの変更");
             cdl->AddText(FMono(), P(14.0f), ImVec2(x0 + TextW(FBold(), 18.0f, "そのほかの変更") + P(10.0f), y + P(3.0f)), U(th::TextDim), hd);
             y += P(32.0f);
@@ -437,14 +439,14 @@ Action Draw(State& s)
         hy += lineH + P(6.0f);
         if (top)
         {
-            char line[512];
-            std::snprintf(line, sizeof(line), "%s  ・  %s", top->date.c_str(), top->headline.c_str());
+            const std::string lineS = std::format("{}  ・  {}", top->date, top->headline);
+            const char* line = lineS.c_str();
             hy += Wrapped(dl, FBody(), kBodyPx, ImVec2(wp.x + pad, hy), U(th::TextMid), line, contentW) + P(4.0f);
         }
         if (!s.manual && s.releases.size() > 1)
         {
-            char note[160];
-            std::snprintf(note, sizeof(note), "間の %d つの版の更新内容をまとめて表示しています（版ごとに開閉できます）。", static_cast<int>(s.releases.size()));
+            const std::string noteS = std::format("間の {} つの版の更新内容をまとめて表示しています（版ごとに開閉できます）。", s.releases.size());
+            const char* note = noteS.c_str();
             hy += Wrapped(dl, FBody(), kMetaPx, ImVec2(wp.x + pad, hy), U(th::TextMid), note, contentW) + P(2.0f);
         }
         hy += P(14.0f);
@@ -499,8 +501,8 @@ Action Draw(State& s)
                 {
                     const int n = relnotes::CountKind(r, k);
                     if (n == 0) continue;
-                    char lab[48];
-                    std::snprintf(lab, sizeof(lab), "%s %d", relnotes::KindLabel(k), n);
+                    const std::string labS = std::format("{} {}", relnotes::KindLabel(k), n);
+                    const char* lab = labS.c_str();
                     const float pw = TextW(FBold(), kPillPx, lab) + P(18.0f);
                     rx -= pw;
                     Pill(cdl, ImVec2(rx, a.y + (rh - P(kPillH)) * 0.5f), lab, KindTint(k));
@@ -641,8 +643,8 @@ Action Draw(State& s)
                     y += P(10.0f);
                     const ImVec4 tint = KindTint(k);
                     const float pw = Pill(cdl, ImVec2(x0, y), relnotes::KindLabel(k), tint);
-                    char cnt[24];
-                    std::snprintf(cnt, sizeof(cnt), "%d 件", n);
+                    const std::string cntS = std::format("{} 件", n);
+                    const char* cnt = cntS.c_str();
                     cdl->AddText(FBody(), P(kMetaPx), ImVec2(x0 + pw + P(10.0f), y + (P(kPillH) - P(kMetaPx)) * 0.5f - P(0.5f)), U(th::TextMid), cnt);
                     y += P(kPillH) + P(10.0f);
                     const float tx = x0 + P(22.0f);
