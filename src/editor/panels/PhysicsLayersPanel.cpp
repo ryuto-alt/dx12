@@ -98,8 +98,12 @@ bool DrawPhysicsLayersEditor(const std::string& assetsDir)
         {
             ImGui::TextColored(theme::TextDim, "チェック = 衝突する。外すと、その 2 つのレイヤーは素通りする");
             const int n = static_cast<int>(shown.size());
-            const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX;
-            if (ImGui::BeginTable("matrix", n + 1, flags))
+            // 横が足りなければ横スクロール。高さは行数ぶんを明示する（ScrollX だけだと高さが 0 に潰れる）
+            const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit |
+                                          ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY;
+            const float rowH  = ImGui::GetFrameHeight() + ImGui::GetStyle().CellPadding.y * 2.0f;
+            const float tableH = rowH * static_cast<float>(n + 1) + ui::Px(14.0f);   // 見出し + n 行 + 横スクロールバー
+            if (ImGui::BeginTable("matrix", n + 1, flags, ImVec2(0.0f, tableH)))
             {
                 ImGui::TableSetupColumn("##row", ImGuiTableColumnFlags_WidthFixed, ui::Px(130.0f));
                 for (int c = 0; c < n; ++c)
