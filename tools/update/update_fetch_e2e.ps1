@@ -56,8 +56,9 @@ try {
     $stage = Join-Path $Work ("stage_" + $case.name)
     if (Test-Path -LiteralPath $stage) { [IO.Directory]::Delete($stage, $true) }
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    & $Exe --update-fetch-test $url $inst $stage @($case.args)
-    $code = $LASTEXITCODE
+    # GUI サブシステムの exe は & では待たないので Start-Process -Wait（窓は出ない CLI）
+    $p = Start-Process -FilePath $Exe -ArgumentList (@('--update-fetch-test', $url, $inst, $stage) + @($case.args)) -Wait -PassThru -WindowStyle Hidden
+    $code = $p.ExitCode
     $sw.Stop()
     $rj = "$stage.result.json"
     $r = if (Test-Path -LiteralPath $rj) { Get-Content -Raw -LiteralPath $rj | ConvertFrom-Json } else { $null }
