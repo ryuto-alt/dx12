@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <format>
 #include <string>
 #include <vector>
 
@@ -67,9 +68,7 @@ inline std::string Format(const json& v)
     if (v.is_number_integer()) return std::to_string(v.get<long long>());
     if (v.is_number())
     {
-        char buf[48];
-        std::snprintf(buf, sizeof(buf), "%.6g", v.get<double>());
-        return buf;
+        return std::format("{:.6g}", v.get<double>());
     }
     if (v.is_string()) return "\"" + v.get<std::string>() + "\"";
     if (v.is_array())
@@ -286,9 +285,8 @@ inline size_t CountSelected(const std::vector<Candidate>& cands)
 
 inline json ToJson(const Candidate& c)
 {
-    char gbuf[24];
-    std::snprintf(gbuf, sizeof(gbuf), "%016llx", static_cast<unsigned long long>(c.guid));   // 64bit は JSON の数値だと桁落ちするので 16 進の文字列
-    json j = { { "guid", std::string(gbuf) }, { "entity", c.entity }, { "component", c.comp }, { "field", c.field },
+    // 64bit は JSON の数値だと桁落ちするので 16 進の文字列
+    json j = { { "guid", std::format("{:016x}", static_cast<unsigned long long>(c.guid)) }, { "entity", c.entity }, { "component", c.comp }, { "field", c.field },
                { "before", c.before }, { "after", c.after }, { "human", c.human }, { "pinned", c.pinned },
                { "keep", c.keep } };
     if (!c.skip.empty()) j["skip"] = c.skip;

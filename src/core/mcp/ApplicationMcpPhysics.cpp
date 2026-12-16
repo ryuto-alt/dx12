@@ -6,6 +6,9 @@
 //   set_entity_layer  … エンティティの物理レイヤーを設定（RigidBody / CharacterController）。Undo 可・dryRun 対応
 // 型・Lua・ドキュメントの正は docs/SCRIPTING.md「物理のレイヤーとキャスト」。
 // ===========================================================================
+#include <charconv>
+#include <system_error>
+
 #include "core/ApplicationInternal.h"
 #include "core/mcp/McpRegistrar.h"
 #include "core/mcp/McpManifestBuild.h"
@@ -290,7 +293,12 @@ void McpRegistrar::RegisterPhysics(Application& app, McpContext& ctx)
                     for (auto it = params["names"].begin(); it != params["names"].end(); ++it)
                     {
                         int idx = -1;
-                        try { idx = std::stoi(it.key()); } catch (...) { idx = -1; }
+                        {
+                            const std::string& k = it.key();
+                            int parsed = -1;
+                            const auto r = std::from_chars(k.data(), k.data() + k.size(), parsed);
+                            if (r.ec == std::errc() && r.ptr == k.data() + k.size()) idx = parsed;
+                        }
                         if (!physlayers::ValidLayer(idx) || !it.value().is_string())
                             throw McpError(McpErr::InvalidParam, "names のキーは 0〜31 の番号、値は文字列: " + it.key(), "例: names:{\"6\":\"Wall\"}");
                         const std::string nm = it.value().get<std::string>();

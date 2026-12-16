@@ -2,7 +2,10 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <cstring>
+#include <string>
 #include <vector>
 
 #include "core/Logger.h"
@@ -41,9 +44,7 @@ bool LayerCombo(const char* label, int* layer)
     ptrs.assign(kLayerCount, nullptr);
     for (int i = 0; i < kLayerCount; ++i)
     {
-        char head[16];
-        std::snprintf(head, sizeof(head), "%d  ", i);
-        names[static_cast<size_t>(i)] = head + lt.DisplayName(i);
+        names[static_cast<size_t>(i)] = std::to_string(i) + "  " + lt.DisplayName(i);
     }
     for (int i = 0; i < kLayerCount; ++i) ptrs[static_cast<size_t>(i)] = names[static_cast<size_t>(i)].c_str();
     int v = *layer < 0 ? 0 : (*layer >= kLayerCount ? kLayerCount - 1 : *layer);
@@ -71,8 +72,11 @@ bool DrawPhysicsLayersEditor(const std::string& assetsDir)
             ImGui::TextColored(theme::TextDim, "%2d", i);
             ImGui::SameLine(0.0f, ui::Px(8.0f));   // 木の字下げに左右されないよう、直前の字からの相対で置く
             ImGui::SetNextItemWidth(ui::Px(200.0f));
-            char buf[64];
-            std::snprintf(buf, sizeof(buf), "%s", lt.Name(i).c_str());
+            char buf[64] = {};
+            {
+                const std::string cur = lt.Name(i);
+                std::memcpy(buf, cur.data(), std::min(cur.size(), sizeof(buf) - 1));
+            }
             if (ImGui::InputTextWithHint("##name", ("Layer " + std::to_string(i)).c_str(), buf, sizeof(buf)))
             {
                 lt.SetName(i, buf);
@@ -108,9 +112,8 @@ bool DrawPhysicsLayersEditor(const std::string& assetsDir)
                 ImGui::TableSetupColumn("##row", ImGuiTableColumnFlags_WidthFixed, ui::Px(130.0f));
                 for (int c = 0; c < n; ++c)
                 {
-                    char hd[8];
-                    std::snprintf(hd, sizeof(hd), "%d", shown[static_cast<size_t>(c)]);
-                    ImGui::TableSetupColumn(hd, ImGuiTableColumnFlags_WidthFixed, ui::Px(30.0f));
+                    const std::string hd = std::to_string(shown[static_cast<size_t>(c)]);
+                    ImGui::TableSetupColumn(hd.c_str(),ImGuiTableColumnFlags_WidthFixed, ui::Px(30.0f));
                 }
                 ImGui::TableHeadersRow();
                 for (int r = 0; r < n; ++r)

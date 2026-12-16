@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <format>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -405,12 +406,10 @@ inline std::vector<UnusedItem> FindUnused(const Index& idx)
 
 inline std::string FormatBytes(uint64_t n)
 {
-    char buf[48];
-    if (n >= 1024ull * 1024 * 1024) std::snprintf(buf, sizeof(buf), "%.2f GB", static_cast<double>(n) / (1024.0 * 1024 * 1024));
-    else if (n >= 1024ull * 1024) std::snprintf(buf, sizeof(buf), "%.1f MB", static_cast<double>(n) / (1024.0 * 1024));
-    else if (n >= 1024) std::snprintf(buf, sizeof(buf), "%.1f KB", static_cast<double>(n) / 1024.0);
-    else std::snprintf(buf, sizeof(buf), "%llu B", static_cast<unsigned long long>(n));
-    return buf;
+    if (n >= 1024ull * 1024 * 1024) return std::format("{:.2f} GB", static_cast<double>(n) / (1024.0 * 1024 * 1024));
+    if (n >= 1024ull * 1024) return std::format("{:.1f} MB", static_cast<double>(n) / (1024.0 * 1024));
+    if (n >= 1024) return std::format("{:.1f} KB", static_cast<double>(n) / 1024.0);
+    return std::to_string(n) + " B";
 }
 
 inline json ToJson(const Ref& r)

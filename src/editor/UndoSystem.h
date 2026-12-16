@@ -18,6 +18,7 @@
 #include "editor/PlayEditSource.h"
 #include "editor/undo/EntityRef.h"
 #include <cstdio>
+#include <format>
 #include <type_traits>
 
 namespace dx12e
@@ -162,7 +163,7 @@ class PBRCommand : public IUndoCommand, public IPlayEditSource
 public:
     void DescribePlayEdit(IPlayEditSink& sink) const override
     {
-        auto num = [](float v) { char b[40]; std::snprintf(b, sizeof(b), "%.9g", static_cast<double>(v)); return std::string(b); };
+        auto num = [](float v) { return std::format("{:.9g}", static_cast<double>(v)); };
         if (m_before.metallic != m_after.metallic)   sink.OnField(m_entity.guid, "MeshRenderer", "metallic", num(m_before.metallic), num(m_after.metallic));
         if (m_before.roughness != m_after.roughness) sink.OnField(m_entity.guid, "MeshRenderer", "roughness", num(m_before.roughness), num(m_after.roughness));
         if (m_before.opacity != m_after.opacity)     sink.OnField(m_entity.guid, "MeshRenderer", "opacity", num(m_before.opacity), num(m_after.opacity));
