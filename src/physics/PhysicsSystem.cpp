@@ -62,6 +62,8 @@
 #include <Jolt/Physics/EPhysicsUpdateError.h>   // Update の戻り値（上限超過）
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/Shape/SubShapeIDPair.h>
@@ -83,32 +85,25 @@ namespace dx12e
 
 // ========== Jolt Layer Definitions ==========
 
+// ObjectLayer = (ユーザーのレイヤー 0..31 << 1) | 動くか（physics/PhysicsLayers.h）。
+// 静的 = 偶数、動く（キネマティック / 動的 / キャラ）= 奇数。BroadPhaseLayer は静的 0 / 動く 1 の 2 つのまま。
 namespace Layers
 {
-    static constexpr JPH::ObjectLayer NON_MOVING = 0;
-    static constexpr JPH::ObjectLayer MOVING     = 1;
-    static constexpr JPH::ObjectLayer NUM_LAYERS = 2;
+    static constexpr JPH::ObjectLayer NON_MOVING = physlayers::EncodeObjectLayer(false, 0);   // レイヤー 0 の静的
+    static constexpr JPH::ObjectLayer MOVING     = physlayers::EncodeObjectLayer(true, 0);    // レイヤー 0 の動くもの
+    static constexpr JPH::ObjectLayer NUM_LAYERS = physlayers::kObjectLayerCount;
 }
 
 // BroadPhaseLayer mapping
 class BPLayerInterface final : public JPH::BroadPhaseLayerInterface
 {
 public:
-    BPLayerInterface()
-    {
-        m_objectToBroadPhase[Layers::NON_MOVING] = JPH::BroadPhaseLayer(0);
-        m_objectToBroadPhase[Layers::MOVING]     = JPH::BroadPhaseLayer(1);
-    }
-
     JPH::uint GetNumBroadPhaseLayers() const override { return 2; }
 
     JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer layer) const override
     {
-        return m_objectToBroadPhase[layer];
+        return JPH::BroadPhaseLayer(physlayers::IsMovingObjectLayer(layer) ? 1 : 0);
     }
-
-private:
-    JPH::BroadPhaseLayer m_objectToBroadPhase[Layers::NUM_LAYERS];
 };
 
 // Object vs BroadPhase filter
@@ -117,35 +112,40 @@ class ObjVsBPLayerFilter final : public JPH::ObjectVsBroadPhaseLayerFilter
 public:
     bool ShouldCollide(JPH::ObjectLayer obj, JPH::BroadPhaseLayer bp) const override
     {
-        switch (obj)
-        {
-        case Layers::NON_MOVING:
-            return bp == JPH::BroadPhaseLayer(1); // Static only collides with moving
-        case Layers::MOVING:
-            return true; // Moving collides with everything
-        default:
-            return false;
-        }
+        if (physlayers::IsMovingObjectLayer(obj)) return true;   // 動くものは全部と（レイヤーの行列は下のペアフィルタが見る）
+        return bp == JPH::BroadPhaseLayer(1);                    // 静的は動くものとだけ
     }
 };
 
-// Object layer pair filter
+// Object layer pair filter（プロジェクトの衝突行列を引く。既定は全部 true = 従来と同じ）
 class ObjLayerPairFilter final : public JPH::ObjectLayerPairFilter
 {
 public:
     bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override
     {
-        switch (a)
-        {
-        case Layers::NON_MOVING:
-            return b == Layers::MOVING;
-        case Layers::MOVING:
-            return true;
-        default:
-            return false;
-        }
+        return physlayers::Project().ShouldCollide(a, b);
     }
 };
+
+namespace
+{
+// クエリ用: 相手のユーザーレイヤーが mask に入っているものだけ通す。
+struct MaskObjectLayerFilter final : public JPH::ObjectLayerFilter
+{
+    uint32_t mask = physlayers::kAllMask;
+    explicit MaskObjectLayerFilter(uint32_t m) : mask(m) {}
+    bool ShouldCollide(JPH::ObjectLayer layer) const override
+    {
+        return ((mask >> physlayers::UserLayerOf(layer)) & 1u) != 0u;
+    }
+};
+
+// 「動くレイヤーなら全部」（静的の変更で近くの動くボディを起こす用。レイヤーの行列に左右されない）
+struct AnyMovingObjectLayerFilter final : public JPH::ObjectLayerFilter
+{
+    bool ShouldCollide(JPH::ObjectLayer layer) const override { return physlayers::IsMovingObjectLayer(layer); }
+};
+} // anonymous namespace
 
 // ========== ContactListener ==========
 //
@@ -318,6 +318,8 @@ struct PhysicsSystem::JoltImpl
     // メンバ宣言順では characters が physicsSystem の後ろ＝デストラクト時に先に破棄される
     // ので、CharacterVirtual が生きている PhysicsSystem を参照する破棄順は安全。
     std::unordered_map<entt::entity, JPH::Ref<JPH::CharacterVirtual>> characters;
+    // entity → キャラのレイヤー 0..31（クエリの mask 判定用。キャラはボディを持たないので Jolt から引けない）
+    std::unordered_map<entt::entity, uint8_t> charLayers;
     // キャラの「1 固定ステップ前」の位置。描画は current との間を accumulator の
     // 端数で補間する（→ SyncCharactersToTransforms）。ここに置いてあるのは
     // CharacterController のレイアウトを変えずに済ませるため。
@@ -1014,6 +1016,7 @@ uint64_t HashColliderComps(const PoolSet& p, entt::entity e, const RigidBody& rb
     HashF(h, rb.mass); HashF(h, rb.friction); HashF(h, rb.restitution);
     HashF(h, rb.linearDamping); HashF(h, rb.angularDamping);
     HashMix(h, (rb.useGravity ? 1u : 0u) | (rb.continuousCollision ? 2u : 0u));
+    if (rb.layer != 0) HashMix(h, 0x100u + rb.layer);   // レイヤー（0 は混ぜない = 既存の署名と同じ）
     if (const auto* c = PoolSet::Get(p.box, e))     { HashMix(h, 1); HashF3(h, c->halfExtents); HashF3(h, c->offset); }
     if (const auto* c = PoolSet::Get(p.sphere, e))  { HashMix(h, 2); HashF(h, c->radius); HashF3(h, c->offset); }
     if (const auto* c = PoolSet::Get(p.capsule, e)) { HashMix(h, 3); HashF(h, c->radius); HashF(h, c->halfHeight); HashF3(h, c->offset); }
@@ -1267,6 +1270,10 @@ void PhysicsSystem::SyncTransformsToPhysics(entt::registry& registry, f32 dt)
         if (rb.motionType != MotionType::Kinematic) continue;
 
         JPH::BodyID joltId(rb.bodyId);
+        {
+            const JPH::ObjectLayer want = physlayers::EncodeObjectLayer(true, rb.layer);
+            if (bodyInterface.GetObjectLayer(joltId) != want) bodyInterface.SetObjectLayer(joltId, want);
+        }
         // ★親子を解決したワールド値で送る（親なしなら従来と同一）
         const WorldTRS w = ResolveWorldTRS(registry, entity, transform);
         JPH::RVec3 pos(w.pos.x, w.pos.y, w.pos.z);
@@ -1350,6 +1357,12 @@ void PhysicsSystem::SyncPhysicsToTransformsAlpha(entt::registry& registry, f32 a
         if (rb.motionType != MotionType::Dynamic) continue;
 
         JPH::BodyID joltId(rb.bodyId);
+
+        // Inspector / Lua で RigidBody::layer を変えたら、Jolt 側のレイヤーへ追従させる（変わっていなければ読むだけ）。
+        {
+            const JPH::ObjectLayer want = physlayers::EncodeObjectLayer(true, rb.layer);
+            if (bodyInterface.GetObjectLayer(joltId) != want) bodyInterface.SetObjectLayer(joltId, want);
+        }
 
         auto prevIt = m_impl->prevBody.find(rb.bodyId);
         const bool active = bodyInterface.IsActive(joltId);
@@ -1503,7 +1516,7 @@ void PhysicsSystem::FollowStaticChanges(entt::registry& registry)
         box.ExpandBy(JPH::Vec3::sReplicate(0.1f));
         bodyInterface.ActivateBodiesInAABox(
             box, JPH::DefaultBroadPhaseLayerFilter(m_impl->objVsBpFilter, Layers::NON_MOVING),
-            JPH::DefaultObjectLayerFilter(m_impl->objLayerPairFilter, Layers::NON_MOVING));
+            AnyMovingObjectLayerFilter());   // レイヤーの行列に関係なく、近くの動くボディを起こす
     };
 
     auto& list = m_impl->trackList;
@@ -1760,7 +1773,8 @@ void PhysicsSystem::RegisterGroupBodies(entt::registry& registry, entt::entity e
             Logger::Error("インスタンス群 '{}' の複合形状を作れませんでした: {}", nm, res.GetError().c_str());
             continue;
         }
-        JPH::BodyCreationSettings bs(res.Get(), JPH::RVec3::sZero(), JPH::Quat::sIdentity(), JPH::EMotionType::Static, Layers::NON_MOVING);
+        JPH::BodyCreationSettings bs(res.Get(), JPH::RVec3::sZero(), JPH::Quat::sIdentity(), JPH::EMotionType::Static,
+                                     physlayers::EncodeObjectLayer(false, rb->layer));
         bs.mRestitution = collider::SafeRestitution(rb->restitution);
         bs.mFriction    = collider::SafeFriction(rb->friction);
         const JPH::BodyID id = bodyInterface.CreateAndAddBody(bs, JPH::EActivation::DontActivate);
@@ -1895,7 +1909,7 @@ void PhysicsSystem::RegisterBody(entt::registry& registry, entt::entity entity)
             JPH::RVec3(wtrs.pos.x, wtrs.pos.y, wtrs.pos.z),
             JPH::Quat::sIdentity(),          // 地形は回転させない（ハイトフィールドの前提）
             JPH::EMotionType::Static,
-            Layers::NON_MOVING);
+            physlayers::EncodeObjectLayer(false, rb->layer));
         terrainSettings.mFriction    = collider::SafeFriction(rb->friction);
         terrainSettings.mRestitution = collider::SafeRestitution(rb->restitution);
 
@@ -2147,16 +2161,16 @@ void PhysicsSystem::RegisterBody(entt::registry& registry, entt::entity entity)
     {
     case MotionType::Static:
         joltMotion = JPH::EMotionType::Static;
-        layer = Layers::NON_MOVING;
+        layer = physlayers::EncodeObjectLayer(false, rb->layer);
         break;
     case MotionType::Kinematic:
         joltMotion = JPH::EMotionType::Kinematic;
-        layer = Layers::MOVING;
+        layer = physlayers::EncodeObjectLayer(true, rb->layer);
         break;
     case MotionType::Dynamic:
     default:
         joltMotion = JPH::EMotionType::Dynamic;
-        layer = Layers::MOVING;
+        layer = physlayers::EncodeObjectLayer(true, rb->layer);
         break;
     }
 
@@ -2334,6 +2348,7 @@ void PhysicsSystem::RegisterCharacter(entt::registry& registry, entt::entity ent
     ch->SetCharacterVsCharacterCollision(&m_impl->charVsChar);
 
     m_impl->characters[entity] = ch;
+    m_impl->charLayers[entity] = cc->layer;
     cc->_registered  = true;
     cc->_verticalVel = 0.0f;
     cc->_grounded    = false;
@@ -2351,6 +2366,7 @@ void PhysicsSystem::UnregisterCharacter(entt::registry& registry, entt::entity e
     if (auto it = m_impl->characters.find(entity); it != m_impl->characters.end())
         m_impl->charVsChar.Remove(it->second.GetPtr());
     m_impl->characters.erase(entity);   // Ref 解放
+    m_impl->charLayers.erase(entity);
     m_impl->prevCharPos.erase(entity);
     if (auto* cc = registry.try_get<CharacterController>(entity)) cc->_registered = false;
 }
@@ -2387,9 +2403,11 @@ void PhysicsSystem::StepOneCharacter(entt::entity entity, f32 fixedDt, entt::reg
     const JPH::Vec3 baseGravity = m_impl->physicsSystem->GetGravity(); // (0,-14,0)
 
     JPH::CharacterVirtual::ExtendedUpdateSettings updateSettings; // 既定 + stepHeight 反映
-    // フィルタ: MOVING レイヤとして全衝突（既存 ObjLayerPairFilter と整合）
-    JPH::DefaultBroadPhaseLayerFilter bpFilter(m_impl->objVsBpFilter, Layers::MOVING);
-    JPH::DefaultObjectLayerFilter     objFilter(m_impl->objLayerPairFilter, Layers::MOVING);
+    // フィルタ: 「動く」+ このキャラのレイヤーとして衝突相手を決める（行列が既定なら従来どおり全衝突）
+    const JPH::ObjectLayer charLayer = physlayers::EncodeObjectLayer(true, cc->layer);
+    m_impl->charLayers[entity] = cc->layer;   // Inspector で変えた分をクエリの mask 判定へ反映
+    JPH::DefaultBroadPhaseLayerFilter bpFilter(m_impl->objVsBpFilter, charLayer);
+    JPH::DefaultObjectLayerFilter     objFilter(m_impl->objLayerPairFilter, charLayer);
 
     // 描画補間用に、このステップを踏む前の位置を控える
     if (recordPrev) m_impl->prevCharPos[entity] = ch->GetPosition();
@@ -2582,27 +2600,41 @@ namespace
 struct RayIgnoreFilter final : public JPH::BodyFilter
 {
     uint32_t ignoreBody = 0xFFFFFFFFu;
-    entt::entity ignoreEntity = entt::null;
+    const std::vector<entt::entity>* ignore = nullptr;
     const std::unordered_map<uint32_t, entt::entity>* map = nullptr;
 
     bool ShouldCollide(const JPH::BodyID& id) const override
     {
         const uint32_t v = id.GetIndexAndSequenceNumber();
         if (v == ignoreBody) return false;
-        if (ignoreEntity != entt::null && map != nullptr)
+        if (ignore != nullptr && !ignore->empty() && map != nullptr)
         {
             const auto it = map->find(v);
-            if (it != map->end() && it->second == ignoreEntity) return false;
+            if (it != map->end() && std::find(ignore->begin(), ignore->end(), it->second) != ignore->end()) return false;
         }
         return true;
     }
     bool ShouldCollideLocked(const JPH::Body&) const override { return true; }
 };
+
+bool IsIgnored(const std::vector<entt::entity>& ignore, entt::entity e)
+{
+    return e != entt::null && std::find(ignore.begin(), ignore.end(), e) != ignore.end();
+}
 } // anonymous namespace
 
 RaycastHit PhysicsSystem::Raycast(XMFLOAT3 origin, XMFLOAT3 direction,
                                     f32 maxDistance, uint32_t ignoreBody,
                                     entt::entity ignoreEntity, bool includeCharacters) const
+{
+    PhysicsQuery q;
+    q.ignoreBody = ignoreBody;
+    if (ignoreEntity != entt::null) q.ignore.push_back(ignoreEntity);
+    q.includeCharacters = includeCharacters;
+    return Raycast(origin, direction, maxDistance, q);
+}
+
+RaycastHit PhysicsSystem::Raycast(XMFLOAT3 origin, XMFLOAT3 direction, f32 maxDistance, const PhysicsQuery& q) const
 {
     RaycastHit result;
     if (!m_initialized) return result;
@@ -2619,13 +2651,14 @@ RaycastHit PhysicsSystem::Raycast(XMFLOAT3 origin, XMFLOAT3 direction,
 
     // セルフヒット除外（ボディ ID / エンティティ）。
     RayIgnoreFilter bodyFilter;
-    bodyFilter.ignoreBody   = ignoreBody;
-    bodyFilter.ignoreEntity = ignoreEntity;
-    bodyFilter.map          = &m_bodyToEntity;
+    bodyFilter.ignoreBody = q.ignoreBody;
+    bodyFilter.ignore     = &q.ignore;
+    bodyFilter.map        = &m_bodyToEntity;
+    const MaskObjectLayerFilter layerFilter(q.mask);
 
     JPH::RayCastResult hit;
     const bool bodyHit = m_impl->physicsSystem->GetNarrowPhaseQuery().CastRay(
-            ray, hit, {}, {}, bodyFilter);
+            ray, hit, {}, layerFilter, bodyFilter);
 
     // ★キャラ（CharacterVirtual）はブロードフェーズにボディを持たないので、上のレイには当たらない。
     //   カプセルとして別に判定する（当たったら RaycastHit::entity がキャラ）。始点がキャラのカプセルの中にある
@@ -2637,8 +2670,10 @@ RaycastHit PhysicsSystem::Raycast(XMFLOAT3 origin, XMFLOAT3 direction,
     if (bodyHit) charBest.mFraction = hit.mFraction;
     for (const auto& [ent, ch] : m_impl->characters)
     {
-        if (!includeCharacters) break;
-        if (ent == ignoreEntity) continue;
+        if (!q.includeCharacters) break;
+        if (IsIgnored(q.ignore, ent)) continue;
+        if (const auto li = m_impl->charLayers.find(ent);
+            li != m_impl->charLayers.end() && ((q.mask >> li->second) & 1u) == 0u) continue;
         const JPH::TransformedShape ts = ch->GetTransformedShape();
         JPH::AnyHitCollisionCollector<JPH::CollidePointCollector> inside;
         ts.CollidePoint(ray.mOrigin, inside);
@@ -2651,6 +2686,8 @@ RaycastHit PhysicsSystem::Raycast(XMFLOAT3 origin, XMFLOAT3 direction,
         const JPH::RVec3 hp = ray.GetPointOnRay(charBest.mFraction);
         result.hit      = true;
         result.distance = charBest.mFraction * maxDistance;
+        result.fraction = charBest.mFraction;
+        if (const auto li = m_impl->charLayers.find(charEntity); li != m_impl->charLayers.end()) result.layer = li->second;
         result.entity   = charEntity;
         result.point    = { static_cast<f32>(hp.GetX()), static_cast<f32>(hp.GetY()), static_cast<f32>(hp.GetZ()) };
         const JPH::Vec3 n = charShape.GetWorldSpaceSurfaceNormal(charBest.mSubShapeID2, hp);
@@ -2661,6 +2698,8 @@ RaycastHit PhysicsSystem::Raycast(XMFLOAT3 origin, XMFLOAT3 direction,
 
     result.hit      = true;
     result.distance = hit.mFraction * maxDistance;
+    result.fraction = hit.mFraction;
+    result.layer    = physlayers::UserLayerOf(m_impl->physicsSystem->GetBodyInterfaceNoLock().GetObjectLayer(hit.mBodyID));
     result.bodyId   = hit.mBodyID.GetIndexAndSequenceNumber();
     if (auto eit = m_bodyToEntity.find(result.bodyId); eit != m_bodyToEntity.end())
         result.entity = eit->second;
@@ -2709,7 +2748,7 @@ struct OverlapEntityCollector final : public JPH::CollideShapeCollector
     entt::entity* out = nullptr;
     size_t cap = 0;
     size_t count = 0;
-    entt::entity ignore = entt::null;
+    const std::vector<entt::entity>* ignore = nullptr;
     const std::unordered_map<uint32_t, entt::entity>* map = nullptr;
 
     void AddHit(const JPH::CollideShapeResult& r) override
@@ -2717,7 +2756,7 @@ struct OverlapEntityCollector final : public JPH::CollideShapeCollector
         const auto it = map->find(r.mBodyID2.GetIndexAndSequenceNumber());
         if (it == map->end()) return;
         const entt::entity e = it->second;
-        if (e == ignore) return;
+        if (ignore != nullptr && IsIgnored(*ignore, e)) return;
         for (size_t i = 0; i < count; ++i)
             if (out[i] == e) return;
         if (count < cap) out[count++] = e;
@@ -2728,8 +2767,9 @@ struct OverlapEntityCollector final : public JPH::CollideShapeCollector
 size_t OverlapShapeQuery(const JPH::PhysicsSystem& sys,
                          const std::unordered_map<uint32_t, entt::entity>& bodyMap,
                          const std::unordered_map<entt::entity, JPH::Ref<JPH::CharacterVirtual>>& chars,
+                         const std::unordered_map<entt::entity, uint8_t>& charLayers,
                          const JPH::Shape* shape, JPH::RVec3Arg center,
-                         entt::entity* out, size_t cap, entt::entity ignore)
+                         entt::entity* out, size_t cap, const PhysicsQuery& q)
 {
     JPH::CollideShapeSettings settings;
     settings.mBackFaceMode     = JPH::EBackFaceMode::CollideWithBackFaces;   // 一枚板のメッシュも裏から重なる
@@ -2737,16 +2777,19 @@ size_t OverlapShapeQuery(const JPH::PhysicsSystem& sys,
     settings.mMaxSeparationDistance = 0.0f;
 
     OverlapEntityCollector col;
-    col.out = out; col.cap = cap; col.ignore = ignore; col.map = &bodyMap;
+    col.out = out; col.cap = cap; col.ignore = &q.ignore; col.map = &bodyMap;
 
     const JPH::RMat44 com = JPH::RMat44::sTranslation(center);
-    sys.GetNarrowPhaseQuery().CollideShape(shape, JPH::Vec3::sOne(), com, settings, JPH::RVec3::sZero(), col);
+    const MaskObjectLayerFilter layerFilter(q.mask);
+    sys.GetNarrowPhaseQuery().CollideShape(shape, JPH::Vec3::sOne(), com, settings, JPH::RVec3::sZero(), col,
+                                           {}, layerFilter);
     size_t count = col.count;
 
     for (const auto& [ent, ch] : chars)
     {
-        if (count >= cap) break;
-        if (ent == ignore) continue;
+        if (count >= cap || !q.includeCharacters) break;
+        if (IsIgnored(q.ignore, ent)) continue;
+        if (const auto li = charLayers.find(ent); li != charLayers.end() && ((q.mask >> li->second) & 1u) == 0u) continue;
         bool dup = false;
         for (size_t i = 0; i < count; ++i) if (out[i] == ent) { dup = true; break; }
         if (dup) continue;
@@ -2763,13 +2806,9 @@ size_t PhysicsSystem::OverlapBox(const XMFLOAT3& center,
                                  entt::entity* out, size_t cap,
                                  entt::entity ignoreEntity) const
 {
-    if (!m_initialized || !m_impl || cap == 0 || !out) return 0;
-    if (m_bodyToEntity.empty() && m_impl->characters.empty()) return 0;
-
-    const XMFLOAT3 he = collider::EffectiveBoxHalfExtents(half, { 1.0f, 1.0f, 1.0f });
-    JPH::RefConst<JPH::Shape> shape = new JPH::BoxShape(JPH::Vec3(he.x, he.y, he.z), collider::BoxConvexRadius(he));
-    return OverlapShapeQuery(*m_impl->physicsSystem, m_bodyToEntity, m_impl->characters, shape.GetPtr(),
-                             JPH::RVec3(center.x, center.y, center.z), out, cap, ignoreEntity);
+    PhysicsQuery q;
+    if (ignoreEntity != entt::null) q.ignore.push_back(ignoreEntity);
+    return OverlapBox(center, half, out, cap, q);
 }
 
 size_t PhysicsSystem::OverlapSphere(const XMFLOAT3& center,
@@ -2777,12 +2816,294 @@ size_t PhysicsSystem::OverlapSphere(const XMFLOAT3& center,
                                     entt::entity* out, size_t cap,
                                     entt::entity ignoreEntity) const
 {
+    PhysicsQuery q;
+    if (ignoreEntity != entt::null) q.ignore.push_back(ignoreEntity);
+    return OverlapSphere(center, radius, out, cap, q);
+}
+
+size_t PhysicsSystem::OverlapBox(const XMFLOAT3& center,
+                                 const XMFLOAT3& half,
+                                 entt::entity* out, size_t cap,
+                                 const PhysicsQuery& q) const
+{
+    if (!m_initialized || !m_impl || cap == 0 || !out) return 0;
+    if (m_bodyToEntity.empty() && m_impl->characters.empty()) return 0;
+
+    const XMFLOAT3 he = collider::EffectiveBoxHalfExtents(half, { 1.0f, 1.0f, 1.0f });
+    JPH::RefConst<JPH::Shape> shape = new JPH::BoxShape(JPH::Vec3(he.x, he.y, he.z), collider::BoxConvexRadius(he));
+    return OverlapShapeQuery(*m_impl->physicsSystem, m_bodyToEntity, m_impl->characters, m_impl->charLayers, shape.GetPtr(),
+                             JPH::RVec3(center.x, center.y, center.z), out, cap, q);
+}
+
+size_t PhysicsSystem::OverlapSphere(const XMFLOAT3& center,
+                                    float radius,
+                                    entt::entity* out, size_t cap,
+                                    const PhysicsQuery& q) const
+{
     if (!m_initialized || !m_impl || cap == 0 || !out) return 0;
     if (m_bodyToEntity.empty() && m_impl->characters.empty()) return 0;
 
     JPH::RefConst<JPH::Shape> shape = new JPH::SphereShape(collider::SafeSize(radius));
-    return OverlapShapeQuery(*m_impl->physicsSystem, m_bodyToEntity, m_impl->characters, shape.GetPtr(),
-                             JPH::RVec3(center.x, center.y, center.z), out, cap, ignoreEntity);
+    return OverlapShapeQuery(*m_impl->physicsSystem, m_bodyToEntity, m_impl->characters, m_impl->charLayers, shape.GetPtr(),
+                             JPH::RVec3(center.x, center.y, center.z), out, cap, q);
+}
+
+// ========== レイヤー対応のクエリ（RaycastAll / ShapeCast）==========
+
+namespace
+{
+// ボディに当たったときの共通情報（entity / レイヤー / インスタンス群の番号）。
+void FillBodyInfo(RaycastHit& h, JPH::PhysicsSystem& sys,
+                  const std::unordered_map<uint32_t, entt::entity>& map,
+                  const JPH::BodyID& id, const JPH::SubShapeID& sub, bool wantNormalFromBody, const JPH::RVec3& point)
+{
+    h.bodyId = id.GetIndexAndSequenceNumber();
+    if (const auto it = map.find(h.bodyId); it != map.end()) h.entity = it->second;
+    h.layer = physlayers::UserLayerOf(sys.GetBodyInterfaceNoLock().GetObjectLayer(id));
+    const JPH::BodyLockRead lock(sys.GetBodyLockInterface(), id);
+    if (!lock.Succeeded()) return;
+    if (wantNormalFromBody)
+    {
+        const JPH::Vec3 n = lock.GetBody().GetWorldSpaceSurfaceNormal(sub, point);
+        if (n.LengthSq() > 1.0e-6f) h.normal = { n.GetX(), n.GetY(), n.GetZ() };
+    }
+    const JPH::Shape* shp = lock.GetBody().GetShape();
+    if (shp && shp->GetSubType() == JPH::EShapeSubType::StaticCompound)
+    {
+        const auto* cs = static_cast<const JPH::CompoundShape*>(shp);
+        JPH::SubShapeID rem;
+        const JPH::uint idx = cs->GetSubShapeIndexFromID(sub, rem);
+        if (idx < cs->GetNumSubShapes()) h.instanceIndex = cs->GetSubShape(idx).mUserData;
+    }
+}
+
+bool SameTarget(const RaycastHit& a, const RaycastHit& b)
+{
+    return a.entity != entt::null ? a.entity == b.entity : (b.entity == entt::null && a.bodyId == b.bodyId);
+}
+
+bool NormalizeDir(DirectX::XMFLOAT3 in, DirectX::XMFLOAT3& out)
+{
+    const XMVECTOR d = XMVector3Normalize(XMLoadFloat3(&in));
+    if (XMVectorGetX(XMVector3LengthSq(d)) < 0.5f) return false;
+    XMStoreFloat3(&out, d);
+    return true;
+}
+} // anonymous namespace
+
+std::vector<RaycastHit> PhysicsSystem::RaycastAll(XMFLOAT3 origin, XMFLOAT3 direction, f32 maxDistance,
+                                                  const PhysicsQuery& q, size_t cap) const
+{
+    std::vector<RaycastHit> out;
+    if (!m_initialized || !m_impl || cap == 0 || !(maxDistance > 0.0f)) return out;
+    XMFLOAT3 nd;
+    if (!NormalizeDir(direction, nd)) return out;
+
+    const JPH::RRayCast ray(JPH::RVec3(origin.x, origin.y, origin.z),
+                            JPH::Vec3(nd.x * maxDistance, nd.y * maxDistance, nd.z * maxDistance));
+    RayIgnoreFilter bodyFilter;
+    bodyFilter.ignoreBody = q.ignoreBody;
+    bodyFilter.ignore     = &q.ignore;
+    bodyFilter.map        = &m_bodyToEntity;
+    const MaskObjectLayerFilter layerFilter(q.mask);
+
+    JPH::RayCastSettings settings;
+    settings.mBackFaceModeTriangles = JPH::EBackFaceMode::CollideWithBackFaces;   // 単発の Raycast と同じ（裏からも当たる）
+    JPH::AllHitCollisionCollector<JPH::CastRayCollector> col;
+    m_impl->physicsSystem->GetNarrowPhaseQuery().CastRay(ray, settings, col, {}, layerFilter, bodyFilter);
+    col.Sort();
+
+    for (const JPH::RayCastResult& h : col.mHits)
+    {
+        RaycastHit r;
+        r.hit      = true;
+        r.fraction = h.mFraction;
+        r.distance = h.mFraction * maxDistance;
+        const JPH::RVec3 p = ray.GetPointOnRay(h.mFraction);
+        r.point    = { static_cast<f32>(p.GetX()), static_cast<f32>(p.GetY()), static_cast<f32>(p.GetZ()) };
+        r.normal   = { 0.0f, 1.0f, 0.0f };
+        FillBodyInfo(r, *m_impl->physicsSystem, m_bodyToEntity, h.mBodyID, h.mSubShapeID2, true, p);
+        out.push_back(r);
+    }
+
+    if (q.includeCharacters)
+    {
+        for (const auto& [ent, ch] : m_impl->characters)
+        {
+            if (IsIgnored(q.ignore, ent)) continue;
+            if (const auto li = m_impl->charLayers.find(ent);
+                li != m_impl->charLayers.end() && ((q.mask >> li->second) & 1u) == 0u) continue;
+            const JPH::TransformedShape ts = ch->GetTransformedShape();
+            JPH::AnyHitCollisionCollector<JPH::CollidePointCollector> inside;
+            ts.CollidePoint(ray.mOrigin, inside);
+            if (inside.HadHit()) continue;   // 始点が自分のカプセルの中（Raycast と同じ規約）
+            JPH::RayCastResult cb;
+            if (!ts.CastRay(ray, cb)) continue;
+            RaycastHit r;
+            r.hit      = true;
+            r.fraction = cb.mFraction;
+            r.distance = cb.mFraction * maxDistance;
+            const JPH::RVec3 p = ray.GetPointOnRay(cb.mFraction);
+            r.point    = { static_cast<f32>(p.GetX()), static_cast<f32>(p.GetY()), static_cast<f32>(p.GetZ()) };
+            const JPH::Vec3 n = ts.GetWorldSpaceSurfaceNormal(cb.mSubShapeID2, p);
+            r.normal   = n.LengthSq() > 1.0e-6f ? XMFLOAT3{ n.GetX(), n.GetY(), n.GetZ() } : XMFLOAT3{ 0.0f, 1.0f, 0.0f };
+            r.entity   = ent;
+            if (const auto li = m_impl->charLayers.find(ent); li != m_impl->charLayers.end()) r.layer = li->second;
+            out.push_back(r);
+        }
+    }
+
+    std::stable_sort(out.begin(), out.end(), [](const RaycastHit& a, const RaycastHit& b) { return a.fraction < b.fraction; });
+    if (out.size() > cap) out.resize(cap);
+    return out;
+}
+
+std::vector<RaycastHit> PhysicsSystem::ShapeCastAll(const CastShape& cs, XMFLOAT3 direction, f32 maxDistance,
+                                                    const PhysicsQuery& q, size_t cap) const
+{
+    std::vector<RaycastHit> out;
+    if (!m_initialized || !m_impl || cap == 0 || !(maxDistance > 0.0f)) return out;
+    XMFLOAT3 nd;
+    if (!NormalizeDir(direction, nd)) return out;
+
+    JPH::RefConst<JPH::Shape> shape;
+    JPH::Quat   rot = JPH::Quat::sIdentity();
+    JPH::RVec3  center(cs.a.x, cs.a.y, cs.a.z);
+    switch (cs.kind)
+    {
+    case CastShape::Kind::Box:
+    {
+        const XMFLOAT3 he = collider::EffectiveBoxHalfExtents(cs.b, { 1.0f, 1.0f, 1.0f });
+        shape = new JPH::BoxShape(JPH::Vec3(he.x, he.y, he.z), collider::BoxConvexRadius(he));
+        const JPH::Quat r(cs.rotation.x, cs.rotation.y, cs.rotation.z, cs.rotation.w);
+        rot = r.LengthSq() > 1.0e-8f ? r.Normalized() : JPH::Quat::sIdentity();
+        break;
+    }
+    case CastShape::Kind::Capsule:
+    {
+        const float radius = collider::SafeSize(cs.radius);
+        const JPH::Vec3 axis(cs.b.x - cs.a.x, cs.b.y - cs.a.y, cs.b.z - cs.a.z);
+        const float len = axis.Length();
+        center = JPH::RVec3((cs.a.x + cs.b.x) * 0.5f, (cs.a.y + cs.b.y) * 0.5f, (cs.a.z + cs.b.z) * 0.5f);
+        if (!(len > 1.0e-4f)) { shape = new JPH::SphereShape(radius); break; }   // 端が同じ点 = 球
+        shape = new JPH::CapsuleShape(len * 0.5f, radius);   // 円柱部の半分の高さ + 半径（Y 軸向き）
+        // Y 軸を axis へ回す（外積 + 1+dot の正規化。真逆だけ X 軸まわり 180 度）
+        const JPH::Vec3 n = axis / len;
+        const float d = n.GetY();
+        if (d > 0.99999f) rot = JPH::Quat::sIdentity();
+        else if (d < -0.99999f) rot = JPH::Quat(1.0f, 0.0f, 0.0f, 0.0f);
+        else
+        {
+            const JPH::Vec3 c = JPH::Vec3::sAxisY().Cross(n);
+            rot = JPH::Quat(c.GetX(), c.GetY(), c.GetZ(), 1.0f + d).Normalized();
+        }
+        break;
+    }
+    case CastShape::Kind::Sphere:
+    default:
+        shape = new JPH::SphereShape(collider::SafeSize(cs.radius));
+        break;
+    }
+
+    const JPH::RMat44 xform = JPH::RMat44::sRotationTranslation(rot, center);
+    const JPH::RShapeCast sc = JPH::RShapeCast::sFromWorldTransform(
+        shape.GetPtr(), JPH::Vec3::sOne(), xform, JPH::Vec3(nd.x * maxDistance, nd.y * maxDistance, nd.z * maxDistance));
+    const JPH::ShapeCastSettings settings;
+    const JPH::RVec3 base = center;
+
+    RayIgnoreFilter bodyFilter;
+    bodyFilter.ignoreBody = q.ignoreBody;
+    bodyFilter.ignore     = &q.ignore;
+    bodyFilter.map        = &m_bodyToEntity;
+    const MaskObjectLayerFilter layerFilter(q.mask);
+
+    auto push = [&](const JPH::ShapeCastResult& h, const JPH::BodyID& body, entt::entity charEnt)
+    {
+        RaycastHit r;
+        r.hit      = true;
+        r.fraction = h.mFraction;
+        r.distance = h.mFraction * maxDistance;
+        const JPH::RVec3 p = base + h.mContactPointOn2;
+        r.point    = { static_cast<f32>(p.GetX()), static_cast<f32>(p.GetY()), static_cast<f32>(p.GetZ()) };
+        // 押し出す向き（= 当たった面の外向き）。mPenetrationAxis は「相手を押し出す向き」なので符号を反転する。
+        const JPH::Vec3 ax = h.mPenetrationAxis;
+        const float axLen = ax.Length();
+        r.normal   = axLen > 1.0e-6f ? XMFLOAT3{ -ax.GetX() / axLen, -ax.GetY() / axLen, -ax.GetZ() / axLen }
+                                     : XMFLOAT3{ -nd.x, -nd.y, -nd.z };
+        if (charEnt != entt::null)
+        {
+            r.entity = charEnt;
+            if (const auto li = m_impl->charLayers.find(charEnt); li != m_impl->charLayers.end()) r.layer = li->second;
+        }
+        else
+        {
+            FillBodyInfo(r, *m_impl->physicsSystem, m_bodyToEntity, body, h.mSubShapeID2, false, p);
+        }
+        for (const RaycastHit& e : out)
+            if (SameTarget(e, r)) return;   // 同じ相手は最初（最も近い）の 1 回だけ
+        out.push_back(r);
+    };
+
+    JPH::AllHitCollisionCollector<JPH::CastShapeCollector> col;
+    m_impl->physicsSystem->GetNarrowPhaseQuery().CastShape(sc, settings, base, col, {}, layerFilter, bodyFilter);
+    col.Sort();
+    for (const JPH::ShapeCastResult& h : col.mHits) push(h, h.mBodyID2, entt::null);
+
+    if (q.includeCharacters)
+    {
+        for (const auto& [ent, ch] : m_impl->characters)
+        {
+            if (IsIgnored(q.ignore, ent)) continue;
+            if (const auto li = m_impl->charLayers.find(ent);
+                li != m_impl->charLayers.end() && ((q.mask >> li->second) & 1u) == 0u) continue;
+            JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> cc;
+            ch->GetTransformedShape().CastShape(sc, settings, base, cc);
+            if (cc.HadHit()) push(cc.mHit, JPH::BodyID(), ent);
+        }
+    }
+
+    std::stable_sort(out.begin(), out.end(), [](const RaycastHit& a, const RaycastHit& b) { return a.fraction < b.fraction; });
+    if (out.size() > cap) out.resize(cap);
+    return out;
+}
+
+RaycastHit PhysicsSystem::ShapeCast(const CastShape& shape, XMFLOAT3 direction, f32 maxDistance, const PhysicsQuery& q) const
+{
+    std::vector<RaycastHit> v = ShapeCastAll(shape, direction, maxDistance, q, 1);
+    return v.empty() ? RaycastHit{} : v.front();
+}
+
+bool PhysicsSystem::SetEntityLayer(entt::registry& registry, entt::entity entity, int layer)
+{
+    if (!registry.valid(entity)) return false;
+    const uint8_t l = static_cast<uint8_t>(physlayers::ClampLayer(layer));
+    bool any = false;
+    if (auto* rb = registry.try_get<RigidBody>(entity))
+    {
+        any = true;
+        rb->layer = l;
+        if (m_initialized && m_impl)
+        {
+            auto& bi = m_impl->physicsSystem->GetBodyInterface();
+            const JPH::ObjectLayer ol = physlayers::EncodeObjectLayer(rb->motionType != MotionType::Static, l);
+            if (const auto g = m_groupBodies.find(entity); g != m_groupBodies.end())
+            {
+                for (uint32_t id : g->second.bodyIds) bi.SetObjectLayer(JPH::BodyID(id), ol);
+            }
+            else if (rb->bodyId != kInvalidBodyId)
+            {
+                bi.SetObjectLayer(JPH::BodyID(rb->bodyId), ol);
+            }
+        }
+    }
+    if (auto* cc = registry.try_get<CharacterController>(entity))
+    {
+        any = true;
+        cc->layer = l;
+        if (m_impl)
+            if (const auto it = m_impl->charLayers.find(entity); it != m_impl->charLayers.end()) it->second = l;
+    }
+    return any;
 }
 
 entt::entity PhysicsSystem::EntityForBody(uint32_t bodyId) const

@@ -319,9 +319,13 @@ static std::vector<DefaultsProbe>& DefaultsProbes()
     return v;
 }
 
+// extraWrite / extraRead: 反射に載せない追加フィールド（既定値のときは書かない・無ければ読まない）。
+//   例: RigidBody::layer（0 は書かない = 既存シーンを読んで保存してバイト一致。v2 の既定値表も変えない）。
 template <typename T>
 static RuntimeComponentInfo MakeReflectedInfo(const char* typeName, const char* jsonKey,
-                                              bool replaceExisting)
+                                              bool replaceExisting,
+                                              void (*extraWrite)(const T&, Archive&) = nullptr,
+                                              void (*extraRead)(T&, Archive&) = nullptr)
 {
     const std::string key = jsonKey;
     DefaultsProbes().push_back({ key, [key]() -> json {
@@ -337,7 +341,7 @@ static RuntimeComponentInfo MakeReflectedInfo(const char* typeName, const char* 
     info.typeName = typeName;
     info.source   = ComponentSource::Core;
 
-    info.serialize = [key](const entt::registry& reg, entt::entity e, Archive& ej)
+    info.serialize = [key, extraWrite](const entt::registry& reg, entt::entity e, Archive& ej)
     {
         if (!reg.all_of<T>(e)) return;
         T comp = reg.get<T>(e);   // 値コピー（const 越しの meta get を避ける）
@@ -351,9 +355,10 @@ static RuntimeComponentInfo MakeReflectedInfo(const char* typeName, const char* 
             if (!MetaFieldToArchive(ej, name, data.get(handle)))
                 Logger::Warn("MetaSerialize: 未対応のフィールド型です（{}.{}）", key, name);
         }
+        if (extraWrite) extraWrite(comp, ej);
     };
 
-    info.deserialize = [key, replaceExisting](entt::registry& reg, entt::entity e, Archive& ej)
+    info.deserialize = [key, replaceExisting, extraRead](entt::registry& reg, entt::entity e, Archive& ej)
     {
         ObjectScope cj(ej, key.c_str());
         if (!cj) return;
@@ -368,6 +373,7 @@ static RuntimeComponentInfo MakeReflectedInfo(const char* typeName, const char* 
             if (!ArchiveToMetaField(ej, handle, data, name))
                 Logger::Warn("MetaDeserialize: フィールドをスキップしました（{}.{}）", key, name);
         }
+        if (extraRead) extraRead(comp, ej);
 
         if (replaceExisting)
             reg.emplace_or_replace<T>(e, std::move(comp));
@@ -399,12 +405,17 @@ static void RegisterCoreComponentSerializers()
     R.Register(MakeReflectedInfo<PointLight>("PointLight", "pointLight", false));
     R.Register(MakeReflectedInfo<DirectionalLight>("DirectionalLight", "directionalLight", false));
     R.Register(MakeReflectedInfo<SpotLight>("SpotLight", "spotLight", false));
-    R.Register(MakeReflectedInfo<RigidBody>("RigidBody", "rigidBody", true));
+    // layer（物理のレイヤー）は 0 のとき書かない（既存シーンのバイト一致）。範囲外の値は 0..31 へ丸める。
+    R.Register(MakeReflectedInfo<RigidBody>("RigidBody", "rigidBody", true,
+        [](const RigidBody& c, Archive& ar) { if (c.layer != 0) ar.PutU32("layer", c.layer); },
+        [](RigidBody& c, Archive& ar) { uint32_t v = 0; if (ar.GetU32("layer", v)) c.layer = static_cast<uint8_t>(v > 31u ? 31u : v); }));
     R.Register(MakeReflectedInfo<BoxCollider>("BoxCollider", "boxCollider", true));
     R.Register(MakeReflectedInfo<SphereCollider>("SphereCollider", "sphereCollider", true));
     R.Register(MakeReflectedInfo<CapsuleCollider>("CapsuleCollider", "capsuleCollider", true));
     R.Register(MakeReflectedInfo<MeshCollider>("MeshCollider", "meshCollider", true));
-    R.Register(MakeReflectedInfo<CharacterController>("CharacterController", "characterController", true));
+    R.Register(MakeReflectedInfo<CharacterController>("CharacterController", "characterController", true,
+        [](const CharacterController& c, Archive& ar) { if (c.layer != 0) ar.PutU32("layer", c.layer); },
+        [](CharacterController& c, Archive& ar) { uint32_t v = 0; if (ar.GetU32("layer", v)) c.layer = static_cast<uint8_t>(v > 31u ? 31u : v); }));
     R.Register(MakeReflectedInfo<Sprite2D>("Sprite2D", "sprite2d", true));
     R.Register(MakeReflectedInfo<TrailRenderer>("TrailRenderer", "trailRenderer", true));
     R.Register(MakeReflectedInfo<DecalComponent>("DecalComponent", "decal", true));
@@ -4244,6 +4255,7 @@ bool SceneSerializer::ApplyOverrides(Scene& scene, const std::string& filePath,
             rb.angularDamping = rj.value("angularDamping", 0.01f);
             rb.useGravity     = rj.value("useGravity", true);
             rb.continuousCollision = rj.value("continuousCollision", false);
+            rb.layer          = static_cast<uint8_t>((std::min)(31, (std::max)(0, rj.value("layer", 0))));
         }
     }
 

@@ -24,6 +24,8 @@ struct CharacterController
     f32  stepHeight    = 0.3f;   // 登れる段差の高さ（ExtendedUpdateSettings.mWalkStairsStepUp に反映）
     f32  jumpSpeed     = 6.0f;   // jump() 既定の初速（Lua から上書き可）
     f32  gravityScale  = 1.0f;   // このキャラに掛かる重力倍率（PhysicsSystemの重力×scale）
+    // 物理のレイヤー 0..31（既定 0）。RigidBody::layer と同じ（0 のときは保存しない。ComponentMeta 未登録）。
+    uint8_t layer = 0;
 
     // ---- ランタイム専有（非シリアライズ・複製時に必ず無効化）----
     DirectX::XMFLOAT3 _desiredVel = {0.0f, 0.0f, 0.0f}; // move() が積む目標水平速度(world XZ)

@@ -1322,6 +1322,8 @@ void McpRegistrar::RegisterEditor(Application& app, McpContext& ctx)
             if (hit.hit)
             {
                 result["distance"] = hit.distance;
+                result["fraction"] = hit.fraction;
+                if (hit.layer >= 0) result["layer"] = hit.layer;
                 result["point"]    = {hit.point.x, hit.point.y, hit.point.z};
                 result["normal"]   = {hit.normal.x, hit.normal.y, hit.normal.z};
                 if (hit.instanceIndex != 0xFFFFFFFFu) result["instanceIndex"] = hit.instanceIndex;   // インスタンス群のどのインスタンスか
@@ -1411,6 +1413,7 @@ void McpRegistrar::RegisterEditor(Application& app, McpContext& ctx)
             {
                 const auto& rb = reg.get<RigidBody>(e);
                 result["hasRigidBody"] = true;
+                result["layer"] = rb.layer;
                 if (rb.bodyId != kInvalidBodyId)
                 {
                     auto v = app.m_physicsSystem->GetLinearVelocity(rb.bodyId);
@@ -1421,6 +1424,7 @@ void McpRegistrar::RegisterEditor(Application& app, McpContext& ctx)
             {
                 result["hasCharacterController"] = true;
                 result["isGrounded"] = reg.get<CharacterController>(e)._grounded;
+                if (!result.contains("layer")) result["layer"] = reg.get<CharacterController>(e).layer;
             }
             result["world"] = physWorld();
             resp["ok"] = true;

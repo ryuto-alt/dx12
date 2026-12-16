@@ -189,6 +189,7 @@ nlohmann::json McpComponentSchema()
         F("restitution", "float", 0.4), F("friction", "float", 0.3),
         F("linearDamping", "float", 0.02), F("angularDamping", "float", 0.01), F("useGravity", "bool", true),
         F("continuousCollision", "bool (CCD。弾丸/投擲物など1フレームで自分の厚みより長く動く物だけ true。false は薄い壁をすり抜ける)", false),
+        F("layer", "int 0..31 (物理のレイヤー。名前と衝突行列は physics_layers。0 のときは保存しない。Undo 付きで変えるなら set_entity_layer)", 0),
     }), "★ここに書いた既定値は JSON で省略したときの意味（従来のシーン互換）。set_component / Add Component / Lua addRigidBody で【新しく作る】ときだけ "
         "friction 0.6・restitution 0.1・continuousCollision true が入る（積み重ねが落ち着き、薄い壁を抜けにくい）。既存の rigidBody の部分更新は変わらない。"
         "mass が 0 以下の動的剛体は mass 1 として扱う（Jolt が質量 0 で落ちるため）。"
@@ -206,6 +207,7 @@ nlohmann::json McpComponentSchema()
         F("radius", "float", 0.4), F("halfHeight", "float", 0.6), F("offset", "float3", json::array({0, 0, 0})),
         F("mass", "float", 70.0), F("maxSlopeDeg", "float", 50.0), F("stepHeight", "float", 0.3),
         F("jumpSpeed", "float", 6.0), F("gravityScale", "float", 1.0),
+        F("layer", "int 0..31 (物理のレイヤー。0 のときは保存しない)", 0),
     }), "mutually exclusive with rigidBody; do not add both."));
     comps.push_back(C("convexHullCollider", false, true, json::array({}),
         "auto-generated from mesh on load; not settable via MCP. Removable."));
@@ -882,6 +884,9 @@ nlohmann::json McpLuaApi()
         "setPosition(e,vec3)  ※DYNAMIC ボディ向け。KINEMATIC/STATIC は Transform 駆動なので entity.transform.position を直接書く",
         "raycast(origin,dir,maxDist,ignoreEntity?) -> RaycastHit  ※戻り値は h.hit / h.distance / h.point / h.normal / h.entity（() を付けない。h.entity は当たった相手の Entity、無ければ nil）。"
         "CharacterController のキャラもカプセルとして当たる（始点が自分のカプセルの中なら自分は無視）。ignoreEntity を渡すとそのエンティティの剛体 / キャラを無視",
+        "raycast / raycastAll / sphereCast / capsuleCast / boxCast / overlap* の最後の引数に opts={mask=名前の配列かビット列, ignore=Entity|{..}} を取る。mask 省略 = IgnoreRaycast 以外の全部。"
+        "raycastAll(origin,dir,maxDist,opts?) -> {RaycastHit..} 近い順。sphereCast(origin,radius,dir,maxDist,opts?) / capsuleCast(p0,p1,radius,dir,maxDist,opts?) / boxCast(center,half,rotDeg?,dir,maxDist,opts?) -> RaycastHit"
+        "（形状を dir へ動かして最初に当たる相手。opts.all=true で近い順の配列）。h.fraction / h.layer も読める。setLayer(e,layer) / getLayer(e)。グローバル layers: name(i) index(name) mask(...) except(...) all() collides(a,b) と定数 DEFAULT PLAYER ENEMY PROJECTILE TRIGGER IGNORE_RAYCAST",
         "overlapBox(center,half,maxN?,ignoreEntity?) -> {entity..}", "overlapSphere(center,radius,maxN?,ignoreEntity?) -> {entity..}  ※判定は相手の実形状（回した壁・メッシュの凹みも見る。AABB だけではない）。キャラも含む。同じ Entity は 1 回だけ。ignoreEntity は結果から除く",
         "setGravity(vec3)", "setPaused(b)", "step(dt)  ※pause 中の駒送り。Transform へも書き戻す（キネマティック・キャラも 1 ステップ進む）",
         "addCharacterController(e,radius,halfHeight)", "move(e,vx,vz)", "jump(e,amount?)", "isGrounded(e) -> bool",
@@ -1080,7 +1085,7 @@ nlohmann::json McpLuaApi()
     //   ここが () 付きで書いてあったせいで、ドキュメント通りに書くとエラーになっていた。
     objects.push_back(O("RaycastHit", "physics:raycast(...) の戻り値", json::array({
         "★プロパティで読む。h:hit() や h.hit() は実行時エラー（() を付けない）",
-        "hit -> bool", "distance -> float", "point -> Vec3", "normal -> Vec3",
+        "hit -> bool", "distance -> float", "point -> Vec3", "normal -> Vec3", "fraction -> float (0..1)", "layer -> int (0..31, 不明は -1)",
         "例: local h = physics:raycast(o, dir, 100); if h.hit then log(h.point.y) end",
         "bodyId は Lua に出していない（当たった相手の Entity は取れない）",
     })));

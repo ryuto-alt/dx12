@@ -9,16 +9,127 @@
 namespace dx12e
 {
 
+namespace
+{
+// Lua の mask 値（整数のビット列 / レイヤー名 / 名前か番号の配列）→ ビット列。未知の名前は警告して無視する。
+bool MaskFromLua(const sol::object& o, uint32_t& mask)
+{
+    const physlayers::LayerTable& lt = physlayers::Project();
+    auto one = [&](const sol::object& v, uint32_t& m) -> bool {
+        if (v.get_type() == sol::type::number)
+        {
+            const double d = v.as<double>();
+            // 整数ならビット列ではなくレイヤー番号としては扱わない（mask は常にビット列）。呼び出し側が配列の中身だけ番号で渡せる。
+            m |= static_cast<uint32_t>(static_cast<int64_t>(d) & 0xFFFFFFFFll);
+            return true;
+        }
+        if (v.get_type() == sol::type::string)
+        {
+            const std::string s = v.as<std::string>();
+            const int i = lt.FindOrIndex(s);
+            if (i < 0) { Logger::Warn("物理のレイヤー名 '{}' が見つかりません（mask では無視します）", s); return true; }
+            m |= physlayers::LayerBit(i);
+            return true;
+        }
+        return false;
+    };
+    if (o.get_type() == sol::type::table)
+    {
+        // 配列の中の数は「レイヤー番号」（{1, 2} = レイヤー 1 と 2）。名前も混ぜられる。
+        uint32_t m = 0;
+        const sol::table t = o.as<sol::table>();
+        for (size_t i = 1; i <= t.size(); ++i)
+        {
+            const sol::object v = t[i];
+            if (v.get_type() == sol::type::number)
+            {
+                const int layer = static_cast<int>(v.as<double>());
+                if (physlayers::ValidLayer(layer)) m |= physlayers::LayerBit(layer);
+            }
+            else if (!one(v, m)) return false;
+        }
+        mask = m;
+        return true;
+    }
+    uint32_t m = 0;
+    if (!one(o, m)) return false;
+    mask = m;
+    return true;
+}
+
+// opts テーブル / 除外するエンティティ → PhysicsQuery。nil は既定。
+// opts = { mask = <ビット列 | 名前 | 配列>, ignore = <Entity | {Entity,...}>, triggers = bool, all = bool }
+PhysicsQuery QueryFromLua(const sol::optional<sol::object>& arg, bool* wantAll = nullptr)
+{
+    PhysicsQuery q;
+    if (!arg) return q;
+    const sol::object& o = *arg;
+    if (o.is<Entity>()) { q.ignore.push_back(o.as<Entity>().GetHandle()); return q; }   // 旧い呼び方: 4 つ目 = 除外するエンティティ
+    if (o.get_type() != sol::type::table) return q;
+    const sol::table t = o.as<sol::table>();
+    if (const sol::object m = t["mask"]; m.valid() && m.get_type() != sol::type::lua_nil)
+    {
+        uint32_t mask = q.mask;
+        if (MaskFromLua(m, mask)) q.mask = mask;
+        else Logger::Warn("physics の opts.mask は数・名前・配列のどれかで指定してください");
+    }
+    if (const sol::object ig = t["ignore"]; ig.valid())
+    {
+        if (ig.is<Entity>()) q.ignore.push_back(ig.as<Entity>().GetHandle());
+        else if (ig.get_type() == sol::type::table)
+        {
+            const sol::table it = ig.as<sol::table>();
+            for (size_t i = 1; i <= it.size(); ++i)
+            {
+                const sol::object e = it[i];
+                if (e.is<Entity>()) q.ignore.push_back(e.as<Entity>().GetHandle());
+            }
+        }
+    }
+    if (const sol::object tr = t["triggers"]; tr.valid() && tr.get_type() == sol::type::boolean) q.triggers = tr.as<bool>();
+    if (wantAll)
+        if (const sol::object al = t["all"]; al.valid() && al.get_type() == sol::type::boolean) *wantAll = al.as<bool>();
+    return q;
+}
+
+DirectX::XMFLOAT4 QuatFromEulerDeg(const sol::optional<DirectX::XMFLOAT3>& e)
+{
+    DirectX::XMFLOAT4 q = { 0, 0, 0, 1 };
+    if (!e) return q;
+    DirectX::XMStoreFloat4(&q, DirectX::XMQuaternionRotationRollPitchYaw(
+        DirectX::XMConvertToRadians(e->x), DirectX::XMConvertToRadians(e->y), DirectX::XMConvertToRadians(e->z)));
+    return q;
+}
+
+// レイヤー指定（番号 / 名前）→ 番号。見つからなければ -1。
+int LayerFromLua(const sol::object& o)
+{
+    if (o.get_type() == sol::type::number) { const int i = static_cast<int>(o.as<double>()); return physlayers::ValidLayer(i) ? i : -1; }
+    if (o.get_type() == sol::type::string) return physlayers::Project().FindOrIndex(o.as<std::string>());
+    return -1;
+}
+} // anonymous namespace
+
 void ScriptEngine::RegisterPhysicsBindings()
 {
     using namespace DirectX;
     auto& lua = *m_lua;
 
+    // 当たり結果の配列（RaycastHit の並び）
+    auto hitsToTable = [this](const std::vector<RaycastHit>& v) -> sol::table {
+        sol::table t = m_lua->create_table();
+        for (size_t i = 0; i < v.size(); ++i) t[static_cast<int>(i) + 1] = v[i];
+        return t;
+    };
+
     // --- RaycastHit ---
     // entity: 当たった相手（剛体・インスタンス群・キャラ）。無ければ nil。
+    // fraction: 0..1（distance / maxDist）。layer: 当たった相手のレイヤー番号（不明は -1）。
     lua.new_usertype<RaycastHit>("RaycastHit",
         "hit",      &RaycastHit::hit,
         "distance", &RaycastHit::distance,
+        "fraction", &RaycastHit::fraction,
+        "layer",    &RaycastHit::layer,
         "point",    &RaycastHit::point,
         "normal",   &RaycastHit::normal,
         "entity",   sol::property([this](const RaycastHit& h) -> sol::object {
@@ -160,23 +271,70 @@ void ScriptEngine::RegisterPhysicsBindings()
         // raycast(origin, dir, maxDist, ignoreEntity=nil) -> RaycastHit（hit / distance / point / normal / entity）。
         // normal は本物の面法線。entity は当たった相手（キャラも含む。始点が自分のカプセルの中なら自分は無視される）。
         // ignoreEntity を渡すとそのエンティティの剛体 / キャラを無視する（自分の剛体の中心から撃つとき）。
+        // 4 つ目は ignoreEntity（従来）か opts = {mask=, ignore=entity|{...}, triggers=bool}。
+        // mask の既定は全レイヤーから IgnoreRaycast を除いたもの。hit.fraction / hit.layer も読める。
         "raycast", [](PhysicsSystem& ps, XMFLOAT3 origin, XMFLOAT3 dir,
-                       float maxDist, sol::optional<Entity> ignore) -> RaycastHit {
-            return ps.Raycast(origin, dir, maxDist, 0xFFFFFFFFu,
-                              ignore ? ignore->GetHandle() : entt::entity{ entt::null });
+                       float maxDist, sol::optional<sol::object> opts) -> RaycastHit {
+            return ps.Raycast(origin, dir, maxDist, QueryFromLua(opts));
+        },
+        // raycastAll(origin, dir, maxDist, opts) -> { RaycastHit, ... }（貫く全部を距離順。opts は raycast と同じ）
+        "raycastAll", [hitsToTable](PhysicsSystem& ps, XMFLOAT3 origin, XMFLOAT3 dir,
+                       float maxDist, sol::optional<sol::object> opts) -> sol::table {
+            return hitsToTable(ps.RaycastAll(origin, dir, maxDist, QueryFromLua(opts)));
+        },
+        // sphereCast(origin, radius, dir, maxDist, opts) -> RaycastHit（最初に当たる 1 件。opts.all=true なら距離順の配列）
+        // 球を dir へ maxDist だけ動かして当たる相手を調べる（太い弾・近接攻撃の判定・カメラの壁よけ）。
+        "sphereCast", [this, hitsToTable](PhysicsSystem& ps, XMFLOAT3 origin, float radius, XMFLOAT3 dir,
+                       float maxDist, sol::optional<sol::object> opts) -> sol::object {
+            bool all = false;
+            const PhysicsQuery q = QueryFromLua(opts, &all);
+            CastShape cs; cs.kind = CastShape::Kind::Sphere; cs.radius = radius; cs.a = origin;
+            sol::state_view sv(*m_lua);
+            if (all) return sol::make_object(sv, hitsToTable(ps.ShapeCastAll(cs, dir, maxDist, q)));
+            return sol::make_object(sv, ps.ShapeCast(cs, dir, maxDist, q));
+        },
+        // capsuleCast(p0, p1, radius, dir, maxDist, opts) -> RaycastHit | 配列（p0 / p1 = カプセルの両端の球の中心）
+        "capsuleCast", [this, hitsToTable](PhysicsSystem& ps, XMFLOAT3 p0, XMFLOAT3 p1, float radius, XMFLOAT3 dir,
+                       float maxDist, sol::optional<sol::object> opts) -> sol::object {
+            bool all = false;
+            const PhysicsQuery q = QueryFromLua(opts, &all);
+            CastShape cs; cs.kind = CastShape::Kind::Capsule; cs.radius = radius; cs.a = p0; cs.b = p1;
+            sol::state_view sv(*m_lua);
+            if (all) return sol::make_object(sv, hitsToTable(ps.ShapeCastAll(cs, dir, maxDist, q)));
+            return sol::make_object(sv, ps.ShapeCast(cs, dir, maxDist, q));
+        },
+        // boxCast(center, halfExtents, rotation, dir, maxDist, opts) -> RaycastHit | 配列（rotation = Transform.rotation と同じ度のオイラー。nil で無回転）
+        "boxCast", [this, hitsToTable](PhysicsSystem& ps, XMFLOAT3 center, XMFLOAT3 half, sol::optional<XMFLOAT3> rot,
+                       XMFLOAT3 dir, float maxDist, sol::optional<sol::object> opts) -> sol::object {
+            bool all = false;
+            const PhysicsQuery q = QueryFromLua(opts, &all);
+            CastShape cs; cs.kind = CastShape::Kind::Box; cs.a = center; cs.b = half; cs.rotation = QuatFromEulerDeg(rot);
+            sol::state_view sv(*m_lua);
+            if (all) return sol::make_object(sv, hitsToTable(ps.ShapeCastAll(cs, dir, maxDist, q)));
+            return sol::make_object(sv, ps.ShapeCast(cs, dir, maxDist, q));
+        },
+        // setLayer(entity, 層の番号 or 名前) / getLayer(entity) — 物理のレイヤー（RigidBody / CharacterController）
+        "setLayer", [this](PhysicsSystem& ps, Entity& e, sol::object layer) -> bool {
+            const int i = LayerFromLua(layer);
+            if (i < 0) { Logger::Warn("physics:setLayer: レイヤーが見つかりません"); return false; }
+            return ps.SetEntityLayer(m_scene->GetRegistry(), e.GetHandle(), i);
+        },
+        "getLayer", [](PhysicsSystem& /*ps*/, Entity& e) -> int {
+            if (e.HasComponent<RigidBody>()) return e.GetComponent<RigidBody>().layer;
+            if (e.HasComponent<CharacterController>()) return e.GetComponent<CharacterController>().layer;
+            return 0;
         },
 
-        // overlapBox(center, halfExtents, maxResults=32) -> { Entity, ... }
+        // overlapBox(center, halfExtents, maxResults=32, opts) -> { Entity, ... }
         // 判定は形状（回した壁・メッシュの凹みも見る。以前は AABB のみ）。キャラも含む。
-        // 4 つ目の ignoreEntity で、そのエンティティを結果から除く（自分自身を除きたいとき）。
+        // 4 つ目は ignoreEntity（自分自身を除きたいとき）か opts = {mask=, ignore=}。
         "overlapBox", [this](PhysicsSystem& ps, XMFLOAT3 center, XMFLOAT3 half,
-                             sol::optional<int> maxN, sol::optional<Entity> ignore) -> sol::table {
+                             sol::optional<int> maxN, sol::optional<sol::object> opts) -> sol::table {
             // 負値/0 を size_t にキャストすると SIZE_MAX になり vector 確保でクラッシュするのでクランプ。
             const int rawCap = maxN.value_or(32);
             const size_t cap = rawCap > 0 ? static_cast<size_t>(rawCap) : 32;
             std::vector<entt::entity> buf(cap);
-            size_t n = ps.OverlapBox(center, half, buf.data(), cap,
-                                     ignore ? ignore->GetHandle() : entt::entity{ entt::null });
+            size_t n = ps.OverlapBox(center, half, buf.data(), cap, QueryFromLua(opts));
             sol::table t = m_lua->create_table();
             auto& reg = m_scene->GetRegistry();
             for (size_t i = 0; i < n; ++i)
@@ -185,13 +343,12 @@ void ScriptEngine::RegisterPhysicsBindings()
         },
         // overlapSphere(center, radius, maxResults=32) -> { Entity, ... }
         "overlapSphere", [this](PhysicsSystem& ps, XMFLOAT3 center, float radius,
-                                sol::optional<int> maxN, sol::optional<Entity> ignore) -> sol::table {
+                                sol::optional<int> maxN, sol::optional<sol::object> opts) -> sol::table {
             // 負値/0 を size_t にキャストすると SIZE_MAX になり vector 確保でクラッシュするのでクランプ。
             const int rawCap = maxN.value_or(32);
             const size_t cap = rawCap > 0 ? static_cast<size_t>(rawCap) : 32;
             std::vector<entt::entity> buf(cap);
-            size_t n = ps.OverlapSphere(center, radius, buf.data(), cap,
-                                        ignore ? ignore->GetHandle() : entt::entity{ entt::null });
+            size_t n = ps.OverlapSphere(center, radius, buf.data(), cap, QueryFromLua(opts));
             sol::table t = m_lua->create_table();
             auto& reg = m_scene->GetRegistry();
             for (size_t i = 0; i < n; ++i)
@@ -267,6 +424,54 @@ void ScriptEngine::RegisterPhysicsBindings()
     );
 
     lua["physics"] = m_physics;
+
+    // --- layers（物理のレイヤー名とビット列の補助。assets/physics_layers.json が正）---
+    // layers.name(i) / layers.index(name) / layers.mask("Enemy","Default") / layers.except("Player") / layers.all() / layers.collides(a, b)
+    sol::table layersT = lua.create_table();
+    layersT["count"]          = physlayers::kLayerCount;
+    layersT["DEFAULT"]        = physlayers::kDefault;
+    layersT["PLAYER"]         = physlayers::kPlayer;
+    layersT["ENEMY"]          = physlayers::kEnemy;
+    layersT["PROJECTILE"]     = physlayers::kProjectile;
+    layersT["TRIGGER"]        = physlayers::kTrigger;
+    layersT["IGNORE_RAYCAST"] = physlayers::kIgnoreRaycast;
+    layersT.set_function("name", [](int i) -> std::string {
+        return physlayers::ValidLayer(i) ? physlayers::Project().Name(i) : std::string();
+    });
+    layersT.set_function("index", [](const std::string& name) -> sol::optional<int> {
+        const int i = physlayers::Project().FindOrIndex(name);
+        if (i < 0) return sol::nullopt;
+        return i;
+    });
+    // 名前（または番号）の並び → ビット列。未知の名前は警告して無視する（Unity の LayerMask.GetMask と同じ）。
+    auto maskOf = [](sol::variadic_args va) -> uint32_t {
+        uint32_t m = 0;
+        const physlayers::LayerTable& lt = physlayers::Project();
+        for (auto v : va)
+        {
+            const sol::object o = v;
+            if (o.get_type() == sol::type::number)
+            {
+                const int i = static_cast<int>(o.as<double>());
+                if (physlayers::ValidLayer(i)) m |= physlayers::LayerBit(i);
+            }
+            else if (o.get_type() == sol::type::string)
+            {
+                const std::string s = o.as<std::string>();
+                const int i = lt.FindOrIndex(s);
+                if (i < 0) Logger::Warn("layers.mask: レイヤー名 '{}' が見つかりません（無視します）", s);
+                else m |= physlayers::LayerBit(i);
+            }
+        }
+        return m;
+    };
+    layersT.set_function("mask", maskOf);
+    layersT.set_function("except", [maskOf](sol::variadic_args va) -> uint32_t { return physlayers::kAllMask & ~maskOf(va); });
+    layersT.set_function("all", []() -> uint32_t { return physlayers::kAllMask; });
+    layersT.set_function("collides", [](int a, int b) -> bool {
+        return physlayers::ValidLayer(a) && physlayers::ValidLayer(b) && physlayers::Project().Collides(a, b);
+    });
+    lua["layers"] = layersT;
 }
 
 } // namespace dx12e

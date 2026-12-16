@@ -3,10 +3,12 @@
 #include <memory>
 #include <cstdint>
 #include <unordered_map>
+#include <vector>
 #include <DirectXMath.h>
 #include <entt/entt.hpp>
 #include "core/Types.h"
 #include "engine/core/EventBus.h"   // EngineEvent / EventBus（接触イベントの配信先）
+#include "physics/PhysicsLayers.h"   // レイヤー（mask の既定・符号化）
 
 namespace dx12e
 {
@@ -24,6 +26,36 @@ struct RaycastHit
     // 当たった相手のエンティティ（剛体・群・キャラ）。なければ entt::null。
     // キャラ（CharacterVirtual）にはボディが無く bodyId では引けないので、結果に直接持たせる。
     entt::entity       entity   = entt::null;
+    // 当たった距離の割合（0..1。distance / maxDistance）。キャストでは「形状が動き出せた割合」。
+    f32                fraction = 0.0f;
+    // 当たった相手のレイヤー 0..31（不明なら -1）。
+    int                layer    = -1;
+};
+
+// 空間クエリ（レイ / キャスト / オーバーラップ）の共通オプション（Lua の opts = {mask=, ignore=, triggers=}）。
+struct PhysicsQuery
+{
+    // 当たる相手のレイヤーのビット列（bit i = レイヤー i）。既定 = 全レイヤーから IgnoreRaycast を除いたもの。
+    uint32_t mask = physlayers::kDefaultQueryMask;
+    // 除外するエンティティ（剛体 / インスタンス群 / キャラ）
+    std::vector<entt::entity> ignore;
+    // 除外するボディ ID（0xFFFFFFFF で無効）
+    uint32_t ignoreBody = 0xFFFFFFFFu;
+    // false なら従来どおりキャラ（CharacterVirtual）を無視する（足の IK・音の遮蔽・AI の視線など内部用途）
+    bool includeCharacters = true;
+    // 予約。いまの物理には「トリガー専用のボディ」が無い（Trigger 部品は物理体を持たず、重なり判定は Lua 側）ので効果は無い。
+    bool triggers = false;
+};
+
+// キャストする形状（ワールド座標）
+struct CastShape
+{
+    enum class Kind : uint8_t { Sphere, Capsule, Box };
+    Kind              kind   = Kind::Sphere;
+    f32               radius = 0.5f;              // Sphere / Capsule
+    DirectX::XMFLOAT3 a = {};                     // Sphere: 中心 / Capsule: 一方の端（球の中心）/ Box: 中心
+    DirectX::XMFLOAT3 b = {};                     // Capsule: もう一方の端 / Box: 半分の大きさ
+    DirectX::XMFLOAT4 rotation = {0, 0, 0, 1};    // Box の回転（クォータニオン x,y,z,w）
 };
 
 // 物理の診断値（MCP get_physics_state / perf_stats・診断・テスト用）。
@@ -143,6 +175,29 @@ public:
                        uint32_t ignoreBody = 0xFFFFFFFF,
                        entt::entity ignoreEntity = entt::null,
                        bool includeCharacters = true) const;
+
+    // ---- レイヤー対応のクエリ（mask は「当たる相手のレイヤー」）----
+    // レイ（最も近い 1 件）。上の Raycast と同じ判定で、PhysicsQuery（mask / 複数 ignore）を受ける。
+    RaycastHit Raycast(DirectX::XMFLOAT3 origin, DirectX::XMFLOAT3 direction, f32 maxDistance,
+                       const PhysicsQuery& q) const;
+    // レイが貫く全部（距離順）。キャラも含む（q.includeCharacters）。cap 件で打ち切る。
+    std::vector<RaycastHit> RaycastAll(DirectX::XMFLOAT3 origin, DirectX::XMFLOAT3 direction, f32 maxDistance,
+                                       const PhysicsQuery& q, size_t cap = 256) const;
+    // 形状キャスト（球 / カプセル / 箱を direction へ maxDistance だけ動かし、最初に当たる相手を返す）。
+    // 始点で既に重なっていれば fraction 0 で返る（normal は押し出す向き）。キャラはカプセルとして出る。
+    RaycastHit ShapeCast(const CastShape& shape, DirectX::XMFLOAT3 direction, f32 maxDistance,
+                         const PhysicsQuery& q) const;
+    // 当たった全部（距離順。同じ相手は 1 回だけ）。
+    std::vector<RaycastHit> ShapeCastAll(const CastShape& shape, DirectX::XMFLOAT3 direction, f32 maxDistance,
+                                         const PhysicsQuery& q, size_t cap = 256) const;
+    size_t OverlapBox(const DirectX::XMFLOAT3& center, const DirectX::XMFLOAT3& halfExtents,
+                      entt::entity* out, size_t cap, const PhysicsQuery& q) const;
+    size_t OverlapSphere(const DirectX::XMFLOAT3& center, float radius,
+                         entt::entity* out, size_t cap, const PhysicsQuery& q) const;
+
+    // エンティティのレイヤーを変える（RigidBody / CharacterController の layer を書き、登録済みの Jolt 側にも反映する）。
+    // 範囲外は 0..31 へ丸める。物理体を持たなければ false。
+    bool SetEntityLayer(entt::registry& registry, entt::entity entity, int layer);
 
     // --- 空間クエリ（Broadphase）---
     // out[0..cap) に entity を書き込み、実際に書いた数を返す。cap 超えは切り捨て。

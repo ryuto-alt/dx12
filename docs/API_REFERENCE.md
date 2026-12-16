@@ -369,6 +369,17 @@ BGM とストリームは上限に数えず、奪わず、仮想化しない。�
 | `:raycast(origin, dir, maxDist, ignoreEntity?)` | RaycastHit | レイキャスト。キャラ（CharacterController）もカプセルとして当たる。始点が自分のカプセルの中なら自分は無視される。`ignoreEntity` を渡すとそのエンティティの剛体 / キャラを無視する |
 | `:overlapBox(center, half, maxN?=32, ignoreEntity?)` | table | 重なっているエンティティ配列。判定は**相手の実形状**（回した壁・メッシュの凹みも見る。以前は AABB のみ）。キャラも含む。同じ Entity は 1 回だけ。`ignoreEntity` は結果から除く |
 | `:overlapSphere(center, radius, maxN?=32, ignoreEntity?)` | table | 同上（球） |
+| `:raycast(origin, dir, maxDist, opts?)` | RaycastHit | 4 つ目は Entity（従来どおり除外）か `opts = {mask=, ignore=Entity\|{...}, triggers=}`。`mask` は名前の配列 / ビット列。省略 = IgnoreRaycast 以外の全部。戻りに `fraction`（0..1）と `layer` が増えた |
+| `:raycastAll(origin, dir, maxDist, opts?)` | table | レイが貫く全部を近い順の配列で返す |
+| `:sphereCast(origin, radius, dir, maxDist, opts?)` | RaycastHit | 球を dir へ動かして最初に当たる相手（当たらなければ `hit=false`）。`opts.all=true` で全部の配列。`distance` は形状が動けた距離、`normal` は当たった面の向き |
+| `:capsuleCast(p0, p1, radius, dir, maxDist, opts?)` | RaycastHit | カプセル版（p0 / p1 は両端の球の中心） |
+| `:boxCast(center, half, rotation?, dir, maxDist, opts?)` | RaycastHit | 箱版（rotation は度のオイラー。nil = 無回転） |
+| `:overlapBox` / `:overlapSphere` の最後の引数 | table | Entity の代わりに `opts`（`mask` / `ignore`）も渡せる |
+| `:setLayer(e, layer)` / `:getLayer(e)` | bool / int | 物理レイヤー（0..31 か名前）。RigidBody / CharacterController の `layer` |
+
+`layers`（グローバル）: `layers.name(i)` / `layers.index(name)` / `layers.mask("Enemy","Default")` / `layers.except("Player")` / `layers.all()` / `layers.collides(a,b)` と定数 `DEFAULT PLAYER ENEMY PROJECTILE TRIGGER IGNORE_RAYCAST`。
+名前と衝突行列はプロジェクトの `assets/physics_layers.json`（エディタ: エンジン設定 > 物理レイヤー。MCP: `physics_layers`）。初期は Default / Player / Enemy / Projectile / Trigger / IgnoreRaycast で、衝突はすべて有効（従来と同じ）。
+静的同士は常に衝突しない。行列で外した組は物理でも素通りになる（キャラ同士の押し合いは行列の対象外）。`triggers` は予約で、いまは効果がない。
 | `:setPaused(b)` | — | 物理ステップ停止/再開 |
 | `:step(dt)` | — | 手動 1 ステップ（駒送り）。Transform へも書き戻す（キネマティックへの送り・キャラ 1 ステップも含む） |
 | `:setGravity(vec3)` | — | 重力ベクトル設定 |

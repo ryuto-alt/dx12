@@ -66,6 +66,14 @@ else()
 endif()
 add_test(NAME NetBufferTests COMMAND NetBufferTests)
 
+# 物理レイヤーの純ロジック（符号化・衝突行列・名前・mask）。ヘッダオンリー。
+add_executable(PhysicsLayersTests physics_layers_test.cpp)
+target_include_directories(PhysicsLayersTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+if(MSVC)
+    target_compile_options(PhysicsLayersTests PRIVATE /W4 /WX /permissive- /utf-8)
+endif()
+add_test(NAME PhysicsLayersTests COMMAND PhysicsLayersTests)
+
 # assets 相対パスの検査（core/AssetRelPath.h。MCP / ネットワーク / Lua fs 共通）
 add_executable(AssetRelPathTests asset_rel_path_test.cpp)
 target_include_directories(AssetRelPathTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
@@ -1031,6 +1039,16 @@ if(TARGET Physics)
         target_compile_definitions(PhysicsSystemTests PRIVATE ${DX12_COMPILE_DEFS})
     endif()
     add_test(NAME PhysicsSystemTests COMMAND PhysicsSystemTests)
+
+    # 物理のレイヤー・衝突行列・レイ/形状キャスト・mask / ignore（レーン P）。
+    add_executable(PhysicsQueryTests physics_query_test.cpp)
+    target_link_libraries(PhysicsQueryTests PRIVATE Physics)
+    target_include_directories(PhysicsQueryTests PRIVATE ${CMAKE_SOURCE_DIR}/include)
+    if(MSVC)
+        target_compile_options(PhysicsQueryTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(PhysicsQueryTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME PhysicsQueryTests COMMAND PhysicsQueryTests)
 endif()
 
 # インスタンス群（InstanceGroup。docs/SCENE_FORMAT_DESIGN.md §4.1 の 4-1）。サイドカーの往復・壊れた行・コピーオンライト・保存/読み込み。GPU 不要。

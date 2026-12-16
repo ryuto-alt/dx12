@@ -4,6 +4,7 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "physics/PhysicsLayersIo.h"
 #include "core/sub/LoadingState.h"
 #include "core/sub/LightingState.h"
 #include "core/sub/GitState.h"
@@ -450,6 +451,13 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
     // ゲーム AI（群衆 / Brain）。GPU 非依存。Play 開始・停止で中身だけ捨てる（ScriptEngine が Clear を呼ぶ）
     m_aiSystem = std::make_unique<ai::AiSystem>();
     if (m_editorCtx) m_editorCtx->aiSystem = m_aiSystem.get();   // 選択中の Brain のデバッグ表示
+
+    // 物理のレイヤー（assets/physics_layers.json。無ければ既定 = 全部衝突）
+    {
+        std::string layersErr;
+        if (!physlayers::LoadLayersFile(PathResolver::AssetsDir(), physlayers::Project(), &layersErr))
+            Logger::Warn("physics_layers.json を読めませんでした（既定のレイヤーで続けます）: {}", layersErr);
+    }
 
     // Network System（GPU非依存。Play/Stopで再構築しない＝m_eventBusはここで一度だけ注入）。
     // assets/network.json が無い(初回起動等)場合は既定値のまま続行する。
