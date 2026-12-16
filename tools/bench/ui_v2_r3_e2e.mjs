@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { launchInstance, connect, sleep, REPO_ROOT } from "./lib/engine.mjs";
 
 const args = process.argv.slice(2);
@@ -26,6 +27,22 @@ fs.writeFileSync(path.join(project, "UiV2R3.dx12proj"), JSON.stringify({
   assetsDir: "assets", defaultScene: "scenes/main.json", lastOpenedScene: "", name: "UiV2R3", scriptsDir: "scripts", version: "0.1.0",
 }, null, 2));
 fs.writeFileSync(path.join(project, "scripts", "Demo.lua"), "-- demo\n");
+// アセットブラウザに実物を並べる（画像はサムネ、他は大アイコン）。
+{
+  const crc = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return (b) => { let c = 0xffffffff; for (const x of b) c = t[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }; })();
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const cr = Buffer.alloc(4); cr.writeUInt32BE(crc(td)); return Buffer.concat([len, td, cr]); };
+  const png = (w, h, f) => { const raw = Buffer.alloc((w * 3 + 1) * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const [r, g, b] = f(x, y); const o = y * (w * 3 + 1) + 1 + x * 3; raw[o] = r; raw[o + 1] = g; raw[o + 2] = b; } const ih = Buffer.alloc(13); ih.writeUInt32BE(w, 0); ih.writeUInt32BE(h, 4); ih[8] = 8; ih[9] = 2; return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ih), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]); };
+  const tex = path.join(project, "assets", "textures"); fs.mkdirSync(tex, { recursive: true });
+  fs.writeFileSync(path.join(tex, "brick_albedo.png"), png(128, 128, (x, y) => [150 + ((x >> 4) + (y >> 3)) % 2 * 40, 70, 55]));
+  fs.writeFileSync(path.join(tex, "grass_albedo.png"), png(128, 128, (x, y) => [60, 120 + ((x * y) >> 6) % 50, 55]));
+  fs.writeFileSync(path.join(tex, "sky_gradient.png"), png(128, 128, (x, y) => [60 + y, 100 + y, 200]));
+  for (const n of ["Player.lua", "Enemy.lua", "Door.lua"]) fs.writeFileSync(path.join(project, "assets", n), "-- script\n");
+  fs.writeFileSync(path.join(project, "assets", "hero.fbx"), "x".repeat(2048));
+  fs.writeFileSync(path.join(project, "assets", "steel.mat"), "{}");
+  fs.writeFileSync(path.join(project, "assets", "bgm_town.wav"), "x".repeat(4096));
+  fs.writeFileSync(path.join(project, "assets", "ui.prefab"), "{}");
+  fs.mkdirSync(path.join(project, "assets", "models"), { recursive: true });
+}
 const tr = (p, s = [1, 1, 1]) => ({ position: p, rotation: [0, 0, 0], scale: s });
 fs.writeFileSync(path.join(project, "assets", "scenes", "main.json"), JSON.stringify({
   skybox: { iblIntensity: 1, skyboxIntensity: 1, drawSkybox: true },
@@ -85,7 +102,16 @@ try {
   if (want("nodegraph")) await session("nodegraph", v2, async (c) => { await cmd(c, "window.nodeGraphSandbox"); await sleep(2500); await shot(c, "nodegraph"); });
   if (want("matgraph")) await session("matgraph", v2, async (c) => { await cmd(c, "window.materialGraph"); await sleep(1500); await cmd(c, "matgraph.sample"); await sleep(2500); await shot(c, "matgraph"); });
   if (want("settings")) await session("settings", v2, async (c) => { await cmd(c, "window.engineSettings"); await sleep(2000); await shot(c, "settings"); });
-  if (want("assets")) await session("assets", v2, async (c) => { await sleep(1500); await shot(c, "assets"); });
+  if (want("settings")) await session("settings-project", v2, async (c) => {
+    await cmd(c, "window.engineSettings"); await sleep(1500);
+    await c.call("imgui_pointer", { action: "click", x: 790, y: 313 }); await sleep(1500);
+    await shot(c, "settings-project");
+  });
+  if (want("profiler")) await session("profiler", v2, async (c) => { await cmd(c, "window.profiler"); await sleep(3500); await shot(c, "profiler"); });
+  if (want("assets")) await session("assets", v2, async (c) => {
+    await sleep(1500); await shot(c, "assets-grid");
+    await click(c, "##ViewList"); await sleep(1000); await shot(c, "assets-list");
+  });
   if (want("palette")) await session("palette", v2, async (c) => {
     await cmd(c, "palette.commands"); await sleep(800);
     await c.call("imgui_key", { text: "再生" }).catch(() => {}); await sleep(800);
