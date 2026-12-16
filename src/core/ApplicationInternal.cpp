@@ -884,6 +884,9 @@ nlohmann::json McpLuaApi()
         "setPosition(e,vec3)  ※DYNAMIC ボディ向け。KINEMATIC/STATIC は Transform 駆動なので entity.transform.position を直接書く",
         "raycast(origin,dir,maxDist,ignoreEntity?) -> RaycastHit  ※戻り値は h.hit / h.distance / h.point / h.normal / h.entity（() を付けない。h.entity は当たった相手の Entity、無ければ nil）。"
         "CharacterController のキャラもカプセルとして当たる（始点が自分のカプセルの中なら自分は無視）。ignoreEntity を渡すとそのエンティティの剛体 / キャラを無視",
+        "raycast / raycastAll / sphereCast / capsuleCast / boxCast / overlap* の最後の引数に opts={mask=名前の配列かビット列, ignore=Entity|{..}} を取る。mask 省略 = IgnoreRaycast 以外の全部。"
+        "raycastAll(origin,dir,maxDist,opts?) -> {RaycastHit..} 近い順。sphereCast(origin,radius,dir,maxDist,opts?) / capsuleCast(p0,p1,radius,dir,maxDist,opts?) / boxCast(center,half,rotDeg?,dir,maxDist,opts?) -> RaycastHit"
+        "（形状を dir へ動かして最初に当たる相手。opts.all=true で近い順の配列）。h.fraction / h.layer も読める。setLayer(e,layer) / getLayer(e)。グローバル layers: name(i) index(name) mask(...) except(...) all() collides(a,b) と定数 DEFAULT PLAYER ENEMY PROJECTILE TRIGGER IGNORE_RAYCAST",
         "overlapBox(center,half,maxN?,ignoreEntity?) -> {entity..}", "overlapSphere(center,radius,maxN?,ignoreEntity?) -> {entity..}  ※判定は相手の実形状（回した壁・メッシュの凹みも見る。AABB だけではない）。キャラも含む。同じ Entity は 1 回だけ。ignoreEntity は結果から除く",
         "setGravity(vec3)", "setPaused(b)", "step(dt)  ※pause 中の駒送り。Transform へも書き戻す（キネマティック・キャラも 1 ステップ進む）",
         "addCharacterController(e,radius,halfHeight)", "move(e,vx,vz)", "jump(e,amount?)", "isGrounded(e) -> bool",
@@ -1082,7 +1085,7 @@ nlohmann::json McpLuaApi()
     //   ここが () 付きで書いてあったせいで、ドキュメント通りに書くとエラーになっていた。
     objects.push_back(O("RaycastHit", "physics:raycast(...) の戻り値", json::array({
         "★プロパティで読む。h:hit() や h.hit() は実行時エラー（() を付けない）",
-        "hit -> bool", "distance -> float", "point -> Vec3", "normal -> Vec3",
+        "hit -> bool", "distance -> float", "point -> Vec3", "normal -> Vec3", "fraction -> float (0..1)", "layer -> int (0..31, 不明は -1)",
         "例: local h = physics:raycast(o, dir, 100); if h.hit then log(h.point.y) end",
         "bodyId は Lua に出していない（当たった相手の Entity は取れない）",
     })));

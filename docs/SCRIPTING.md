@@ -869,6 +869,52 @@ setUiFocus(scene:findEntity("StartButton"))
 
 ---
 
+## 物理のレイヤーとキャスト
+
+`RigidBody` / `CharacterController` に `layer`（0..31）がある。名前と「どれとどれが衝突するか」の行列は
+プロジェクトで 1 つ（`assets/physics_layers.json`。エディタは エンジン設定 > 物理レイヤー、MCP は `physics_layers`）。
+初期は `Default / Player / Enemy / Projectile / Trigger / IgnoreRaycast` で、衝突はすべて有効。何も設定しなければ従来と同じ。
+
+クエリ（`raycast` / `raycastAll` / `sphereCast` / `capsuleCast` / `boxCast` / `overlapBox` / `overlapSphere`）は
+最後の引数に `opts = {mask=, ignore=}` を取る。`mask` を省略すると IgnoreRaycast 以外の全部。
+戻りは `{hit, entity, point, normal, distance, fraction, layer}`。
+
+### レシピ 1: 弾は敵にだけ当てる
+```lua
+local hit = physics:raycast(muzzle, dir, 100, { mask = { "Enemy" }, ignore = self.entity })
+if hit.hit then
+  log("敵に命中", hit.distance, hit.layer)
+end
+-- 壁も当てたいなら mask = layers.mask("Enemy", "Default")
+```
+
+### レシピ 2: 近接の振り（球を前へ動かす）
+```lua
+local pos = self.entity.transform.position
+local hit = physics:sphereCast(pos + Vec3.new(0, 1, 0), 0.4, forward, 1.5,
+                               { mask = layers.mask("Enemy"), ignore = self.entity })
+if hit.hit then
+  log("命中", hit.distance, hit.point.x, hit.point.y, hit.point.z)   -- ここで hit.entity にダメージを入れる
+end
+-- 範囲の全員: physics:sphereCast(..., { mask = ..., all = true }) で近い順の配列
+```
+
+### レシピ 3: カメラを壁にめり込ませない
+```lua
+-- プレイヤーの頭から後ろへ球を動かし、当たった手前で止める
+local head = target.transform.position + Vec3.new(0, 1.6, 0)
+local want = 4.0
+local hit = physics:sphereCast(head, 0.25, backDir, want,
+                               { mask = layers.except("Player", "IgnoreRaycast"), ignore = target })
+local dist = hit.hit and math.max(hit.distance, 0.3) or want
+cam.transform.position = head + backDir * dist
+```
+
+行列で外した組は物理でも素通りになる（例: 弾 `Projectile` と味方 `Player` を `layers` で外す）。
+静的同士は常に衝突しない。キャラ同士の押し合いは行列の対象外。`triggers` は予約で、いまは効果がない（Trigger 部品は物理体を持たない）。
+
+---
+
 ## 命名のおすすめ（プランナー / AI 共通）
 
 - プレイヤー = `Player`、ゴール = `Goal`、見下ろしカメラ = `GameCamera`、壁 = `Wall1`,`Wall2`,…

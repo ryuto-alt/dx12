@@ -1457,6 +1457,32 @@ display = nil
 ---@field point Vec3 衝突点
 ---@field normal Vec3 法線
 ---@field entity Entity? 当たった相手（剛体・インスタンス群・キャラ）。無ければ nil
+---@field fraction number 当たった距離の割合（0..1。distance / maxDist。キャストでは形状が動けた割合）
+---@field layer integer 当たった相手のレイヤー（0..31。不明なら -1）
+
+---クエリの共通オプション（raycast / raycastAll / 各キャスト / overlap の最後の引数）
+---@class PhysicsQueryOpts
+---@field mask? integer|string|(integer|string)[] 当たる相手のレイヤー。名前の配列 {"Enemy","Default"} / 名前 / ビット列。省略 = IgnoreRaycast 以外の全部（`layers.mask(...)` でも作れる）
+---@field ignore? Entity|Entity[] 除外するエンティティ（剛体・インスタンス群・キャラ）
+---@field triggers? boolean 予約（Trigger 部品は物理体を持たないので今は効果なし）
+---@field all? boolean sphereCast / capsuleCast / boxCast: 当たった全部を距離順の配列で返す
+
+---物理レイヤー（0..31 の名前つき。名前と衝突行列はプロジェクトの assets/physics_layers.json、エディタは「エンジン設定 > 物理レイヤー」）
+---@class LayersApi
+---@field count integer 32
+---@field DEFAULT integer 0
+---@field PLAYER integer 1
+---@field ENEMY integer 2
+---@field PROJECTILE integer 3
+---@field TRIGGER integer 4
+---@field IGNORE_RAYCAST integer 5
+---@field name fun(i: integer): string レイヤー i の名前（無ければ ""）
+---@field index fun(name: string): integer 名前から番号（無ければ -1。大文字小文字は区別しない・"Layer 7" も可）
+---@field mask fun(...: integer|string): integer 名前・番号の並びからビット列を作る（`layers.mask("Enemy","Default")`）
+---@field except fun(...: integer|string): integer 全レイヤーから指定を除いたビット列
+---@field all fun(): integer 全レイヤーのビット列
+---@field collides fun(a: integer|string, b: integer|string): boolean 2 つのレイヤーが衝突するか（衝突行列）
+layers = {}
 
 ---@class PhysicsSystem
 local PhysicsSystem = {}
@@ -1525,9 +1551,57 @@ function PhysicsSystem:setPosition(e, pos) end
 ---@param origin Vec3
 ---@param dir Vec3
 ---@param maxDist number
----@param ignoreEntity? Entity そのエンティティの剛体 / キャラを無視する
+---@param opts? Entity|PhysicsQueryOpts Entity なら従来どおりそのエンティティを無視。表なら {mask=, ignore=, triggers=}
 ---@return RaycastHit
-function PhysicsSystem:raycast(origin, dir, maxDist, ignoreEntity) end
+function PhysicsSystem:raycast(origin, dir, maxDist, opts) end
+
+---レイが貫く全部を距離順に返す（近い順）
+---@param origin Vec3
+---@param dir Vec3
+---@param maxDist number
+---@param opts? PhysicsQueryOpts
+---@return RaycastHit[]
+function PhysicsSystem:raycastAll(origin, dir, maxDist, opts) end
+
+---球を dir へ動かして最初に当たる相手を返す（当たらなければ hit=false。opts.all=true なら全部の配列）
+---@param origin Vec3 球の中心
+---@param radius number
+---@param dir Vec3
+---@param maxDist number
+---@param opts? PhysicsQueryOpts
+---@return RaycastHit|RaycastHit[]
+function PhysicsSystem:sphereCast(origin, radius, dir, maxDist, opts) end
+
+---カプセル（両端の球の中心 p0 / p1 + 半径）を dir へ動かして最初に当たる相手を返す
+---@param p0 Vec3
+---@param p1 Vec3
+---@param radius number
+---@param dir Vec3
+---@param maxDist number
+---@param opts? PhysicsQueryOpts
+---@return RaycastHit|RaycastHit[]
+function PhysicsSystem:capsuleCast(p0, p1, radius, dir, maxDist, opts) end
+
+---箱を dir へ動かして最初に当たる相手を返す
+---@param center Vec3
+---@param half Vec3 half extents
+---@param rotation Vec3? 回転（度のオイラー。nil = 無回転）
+---@param dir Vec3
+---@param maxDist number
+---@param opts? PhysicsQueryOpts
+---@return RaycastHit|RaycastHit[]
+function PhysicsSystem:boxCast(center, half, rotation, dir, maxDist, opts) end
+
+---エンティティの物理レイヤーを変える（RigidBody / CharacterController）。番号 0..31 か名前
+---@param e Entity
+---@param layer integer|string
+---@return boolean 物理体が無い・名前が無いときは false
+function PhysicsSystem:setLayer(e, layer) end
+
+---エンティティの物理レイヤー番号（物理体が無ければ 0）
+---@param e Entity
+---@return integer
+function PhysicsSystem:getLayer(e) end
 
 ---ボックスと重なっているエンティティを列挙（相手の実形状で判定。キャラも含む）
 ---@param center Vec3

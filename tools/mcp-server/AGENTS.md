@@ -1136,6 +1136,13 @@ dx12_key_up(key:"D")
 dx12_stop()
 ```
 
+**物理レイヤーと形状キャスト**（専用ツールは無く `dx12_call` で呼ぶエンジン method）:
+- `physics_query {op:"ray"|"ray_all"|"sphere"|"capsule"|"box"|"overlap_box"|"overlap_sphere", …, mask?:["Enemy","Default"], ignore?:[id|name], all?:bool}`
+  … 球 / カプセル / 箱を direction へ動かして最初に当たる相手を返す。`mask` 省略 = IgnoreRaycast 以外の全部。返り値 `{hit, entityId, name, point, normal, distance, fraction, layer, layerName}`。Playing 中のみ意味がある。
+- `physics_layers {op:"get"|"set", names?:{"6":"Wall"}, collide?:[["Projectile","Player",false]], reset?, dryRun?}` … 名前 32 個と衝突行列（`assets/physics_layers.json`）。set は保存まで行う。
+- `set_entity_layer {name|entity, layer:0..31|"Enemy", dryRun?}` … RigidBody / CharacterController の layer（Undo 可）。`get_physics_state` の `layer` で確かめる。
+- 行列で外した組は物理でも素通りになる。静的同士は常に衝突しない。`triggers` は予約で今は効果なし。
+
 `dx12_query_entities(box:...)` は Transform.position ベースの単純判定、
 `dx12_overlap_box`/`dx12_overlap_sphere` は実際のコライダー形状での物理判定。用途で使い分ける。
 

@@ -148,11 +148,22 @@ void McpRegistrar::RegisterPhysics(Application& app, McpContext& ctx)
                         throw McpError(McpErr::InvalidParam, "ignore は配列（entity id か名前）", "例: ignore:[\"Player\"]");
                     for (const auto& t : params["ignore"])
                     {
-                        json one = json::object();
-                        if (t.is_number_integer()) one["entity"] = t.get<u32>();
-                        else if (t.is_string()) one["name"] = t.get<std::string>();
+                        entt::entity found = entt::null;
+                        if (t.is_number_integer())
+                        {
+                            const entt::entity e = static_cast<entt::entity>(t.get<u32>());
+                            if (reg.valid(e)) found = e;
+                        }
+                        else if (t.is_string())
+                        {
+                            const std::string nm = t.get<std::string>();
+                            for (auto ne : reg.view<NameTag>())
+                                if (reg.get<NameTag>(ne).name == nm) { found = ne; break; }
+                        }
                         else throw McpError(McpErr::InvalidParam, "ignore の要素は entity id か名前", "数値か文字列だけを入れる");
-                        q.ignore.push_back(ResolveMcpEntity(*app.m_scene, one));
+                        if (found == entt::null)
+                            throw McpError(McpErr::InvalidParam, "ignore のエンティティが見つかりません: " + t.dump(), "dx12_list_entities で id か名前を確かめる");
+                        q.ignore.push_back(found);
                     }
                 }
                 q.triggers = params.value("triggers", false);
