@@ -566,7 +566,7 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
                     m_lastQuery.clear();   // 候補を再計算させる
                 }
             }
-            ImGui::TextColored(theme::TextFaint, "Tab:確定  ↑↓:選択  (%d件)", total);
+            ImGui::TextColored(ui::v2e::On() ? theme::TextDim : theme::TextFaint, "Tab:確定  ↑↓:選択  (%d件)", total);
             ImGui::End();
         }
         if (entered && m_luaInput[0] != '\0')

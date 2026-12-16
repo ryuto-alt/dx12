@@ -5,6 +5,7 @@
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
 #include "editor/UiV2Editor.h"
+#include "editor/UiType.h"
 #include "editor/UiWidgetsGg.h"      // BeginModal / ConfirmHeader（フォルダ削除の確認）
 #include "editor/FolderStyle.h"      // フォルダの色
 #include "editor/panels/GitTeamPanel.h"   // シーンのファイルの LFS ロック（段階 4-A）
@@ -577,7 +578,7 @@ void HierarchyPanel::DrawEntityNode(entt::registry& reg, EditorContext& ctx, ent
             const ImVec2 ts = ImGui::CalcTextSize(cntBuf);
             const float bx = rowMax.x - ts.x - ui::Px(6.0f);
             dl->AddText(ImVec2(bx, std::floor(cy - ts.y * 0.5f + 0.5f)),
-                        ImGui::GetColorU32(th::TextFaint), cntBuf);
+                        ImGui::GetColorU32(ui::v2e::On() ? th::TextDim : th::TextFaint), cntBuf);
             ui::PopMono();
             clipRight = bx - ui::Px(6.0f);
         }
@@ -995,10 +996,14 @@ void HierarchyPanel::DrawHeader(entt::registry& reg, EditorContext& ctx, size_t 
     // ---- 件数 + 全展開/全折りたたみ ----
     // オブジェクトが増えると縦に膨れて目的の行が探せなくなるので、
     // 「一発で全部畳む」と「名前で絞る」を常に手元に置く。
-    ImGui::PushStyleColor(ImGuiCol_Text, theme::TextFaint);
+    // UI v2: 補助でも本文サイズ（14px 以上）・色は t3（t4 は使わない）
+    const bool v2 = ui::v2e::On();
+    if (v2) ui::type::Push(ui::type::Role::Body);
+    ImGui::PushStyleColor(ImGuiCol_Text, v2 ? theme::TextDim : theme::TextFaint);
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%zu 個のオブジェクト", objCount);
     ImGui::PopStyleColor();
+    if (v2) ui::type::Pop();
 
     // 隠れている数 / ロック数（あるときだけ）
     const size_t nHidden = hier::CountSelf<EditorHidden>(reg);
@@ -1171,7 +1176,7 @@ void HierarchyPanel::DrawVirtualRow(entt::registry& reg, EditorContext& ctx, con
         dl->PushClipRect(ImVec2(rowMin.x, rowMin.y), ImVec2(rowMax.x - ui::Px(6.0f), rowMax.y), true);
         dl->AddText(ImVec2(nameX, lineY), ImGui::GetColorU32(th::Text), label.c_str());
         ui::PushMono();
-        dl->AddText(ImVec2(nameX + nameSz.x + ui::Px(6.0f), lineY), ImGui::GetColorU32(th::TextFaint), cntBuf);
+        dl->AddText(ImVec2(nameX + nameSz.x + ui::Px(6.0f), lineY), ImGui::GetColorU32(ui::v2e::On() ? th::TextDim : th::TextFaint), cntBuf);
         ui::PopMono();
         dl->PopClipRect();
     }
