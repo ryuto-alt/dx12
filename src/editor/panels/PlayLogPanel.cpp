@@ -442,7 +442,7 @@ void DrawHeader(State& s, EditorContext& ctx)
     }
 
     bool pinned = m->pinned;
-    if (ImGui::Button(pinned ? "ピンを外す" : "ピン留め"))
+    if (ui::v2::Button(pinned ? "ピンを外す" : "ピン留め"))
     {
         const bool np = !pinned;
         DoStatus(s, ctx, m->id, "", &np, nullptr);
@@ -450,12 +450,12 @@ void DrawHeader(State& s, EditorContext& ctx)
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(m->status == "reviewing" || active);
-    if (ImGui::Button("確認中にする")) { DoStatus(s, ctx, m->id, "reviewing", nullptr, nullptr); ImGui::EndDisabled(); return; }
+    if (ui::v2::Button("確認中にする")) { DoStatus(s, ctx, m->id, "reviewing", nullptr, nullptr); ImGui::EndDisabled(); return; }
     ImGui::EndDisabled();
     ImGui::SameLine();
     const std::string why = ResolveBlockReason(!s.cur.Loading(), m->pinned, active, m->status, m->bookmarks, s.groups);
     ImGui::BeginDisabled(!why.empty());
-    if (ImGui::Button("解決（記録を消す）"))
+    if (ui::v2::Button("解決（記録を消す）"))
     {
         s.pending = Pending::Resolve; s.openConfirm = true; s.confirmId = m->id;
         s.confirmBody = "このセッションの記録（スクショ・入力・イベント）を消します。エラーの署名は台帳に残り、再発すると検出されます。";
@@ -901,11 +901,11 @@ void DrawDetail(State& s, EditorContext& ctx, Scene* scene)
     if (e.k == "scene_load" && e.d.is_object()) ImGui::Text("読み込み %.0f ms", e.d.value("ms", 0.0));
 
     ImGui::Dummy(ImVec2(0, ui::Px(4.0f)));
-    if (e.k == "lua_error" && !e.script.empty() && ImGui::Button("エディタで開く")) OpenLuaLocation(ctx, e);
+    if (e.k == "lua_error" && !e.script.empty() && ui::v2::Button("エディタで開く")) OpenLuaLocation(ctx, e);
     if (!e.entity.empty())
     {
         if (e.k == "lua_error" && !e.script.empty()) ImGui::SameLine();
-        if (ImGui::Button("エンティティを選ぶ")) SelectEntityOf(ctx, scene, e);
+        if (ui::v2::Button("エンティティを選ぶ")) SelectEntityOf(ctx, scene, e);
     }
 
     if (e.k == "bookmark")

@@ -8,8 +8,10 @@ namespace dx12e::ui::v2
 namespace
 {
 bool g_dense = false;
-constexpr DensityMetrics kStandard{30.0f, 30.0f, 34.0f, 34.0f, 44.0f};
-constexpr DensityMetrics kDense{26.0f, 26.0f, 30.0f, 30.0f, 40.0f};
+// 見本（aplus/tokens.json の density）。標準: 行 32 / 部品 34 / 部品見出し 42 / タブ 42 / ツールバー 58 / タイトル 40 / ステータス 38。
+// 詰め: 行 26（見本は 28 だが指示で 26）/ 部品 30 / 見出し 36 / タブ 36 / ツールバー 50 / タイトル 40 / ステータス 34。
+constexpr DensityMetrics kStandard{32.0f, 34.0f, 42.0f, 42.0f, 58.0f, 40.0f, 38.0f};
+constexpr DensityMetrics kDense{26.0f, 30.0f, 36.0f, 36.0f, 50.0f, 40.0f, 34.0f};
 } // namespace
 
 bool Active() { return ShapeStore::Get().Enabled(); }
@@ -78,7 +80,7 @@ void PatchStyle(ImGuiStyle& s)
     c[ImGuiCol_WindowBg] = V4(tok::kS1);
     c[ImGuiCol_PopupBg] = V4(tok::kPopup);
     c[ImGuiCol_Border] = V4(tok::kLineHair);
-    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = c[ImGuiCol_TitleBgCollapsed] = V4(tok::kS0);
+    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = c[ImGuiCol_TitleBgCollapsed] = V4(tok::kS2);   // ドックのタブ帯の面（見本は S2）
     c[ImGuiCol_MenuBarBg] = V4(tok::kS0);
     c[ImGuiCol_FrameBg] = V4(tok::kWell);
     c[ImGuiCol_FrameBgHovered] = c[ImGuiCol_FrameBgActive] = V4(0x171716FF);
@@ -88,13 +90,13 @@ void PatchStyle(ImGuiStyle& s)
     c[ImGuiCol_Header] = V4(tok::kSel);
     c[ImGuiCol_HeaderHovered] = V4(tok::kS3);
     c[ImGuiCol_HeaderActive] = V4(tok::kSel);
-    c[ImGuiCol_Tab] = V4(tok::kS0);
-    c[ImGuiCol_TabHovered] = V4(tok::kS2);
+    c[ImGuiCol_Tab] = V4(tok::kS2);
+    c[ImGuiCol_TabHovered] = V4(tok::kS3);
     c[ImGuiCol_TabSelected] = V4(tok::kS1);
-    c[ImGuiCol_TabSelectedOverline] = V4(tok::kT1);
-    c[ImGuiCol_TabDimmed] = V4(tok::kS0);
+    c[ImGuiCol_TabSelectedOverline] = V4(tok::kT1);   // フォーカス中のドックの選択タブだけ上線
+    c[ImGuiCol_TabDimmed] = V4(tok::kS2);
     c[ImGuiCol_TabDimmedSelected] = V4(tok::kS1);
-    c[ImGuiCol_TabDimmedSelectedOverline] = V4(tok::kT4);
+    c[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(0, 0, 0, 0);
     c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
     c[ImGuiCol_ScrollbarGrab] = V4(tok::kS4);
     c[ImGuiCol_ScrollbarGrabHovered] = V4(tok::kLineRing);

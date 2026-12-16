@@ -12,6 +12,7 @@
 
 #include "editor/EditorIcons.h"
 #include "editor/EditorTheme.h"
+#include "editor/UiWidgets.h"
 #include "gui/uiv2/GraphiteTokensV2.h"
 #include "gui/uiv2/UiShapes.h"
 #include "gui/uiv2/UiV2Icons.h"
@@ -26,6 +27,23 @@ namespace tok = ::dx12e::ui::v2::tok;
 namespace paint = ::dx12e::ui::v2::paint;
 
 inline bool On() { return v2::Active(); }
+
+// ドックのタブの番号（見本の 01〜07）。窓名の先頭で引く。無ければ 0（番号なし）。
+inline int TabNumberFor(const char* windowName)
+{
+    struct E { const char* n; int no; };
+    static const E kTabs[] = {{"ヒエラルキー", 1}, {"シーン", 2}, {"ゲーム", 3}, {"アセットブラウザ", 4},
+                              {"コンソール", 5}, {"インスペクター", 6}, {"ウォッチ", 7}};
+    if (!windowName) return 0;
+    for (const E& e : kTabs)
+        if (std::strncmp(windowName, e.n, std::strlen(e.n)) == 0) return e.no;
+    return 0;
+}
+
+// 3D の中央ノード（シーンの絵が出る矩形。物理 px）。EditorLayer が毎フレーム更新する。
+// PaintChromeV2 が溝の色をここだけ避けて塗る（全面を塗ると 3D が黒く潰れる）。
+struct SceneRect { bool valid = false; ImVec2 mn{0, 0}, mx{0, 0}; };
+inline SceneRect& SceneRectRef() { static SceneRect r; return r; }
 inline float PF(float logical) { return ::dx12e::theme::PxF(logical); }
 inline paint::Rect R(ImVec2 mn, ImVec2 mx) { return paint::Rect{mn.x, mn.y, mx.x, mx.y}; }
 inline paint::Corners RC(float logicalRadius) { return paint::Corners::All(PF(logicalRadius)); }
@@ -89,6 +107,73 @@ inline bool DrawIconId(ImDrawList* dl, const char* id, ImVec2 center, ImU32 col,
     const int sz = v2::icons::NearestSize(px);
     atlas.Draw(dl, idx, sz, ImVec2(std::floor(center.x - 0.5f * static_cast<float>(sz) + 0.5f), std::floor(center.y - 0.5f * static_cast<float>(sz) + 0.5f)), col);
     return true;
+}
+
+// グリフ（アトラス → 無ければアイコンフォント）を中心に描く。
+inline void Glyph(ImDrawList* dl, const char* glyph, ImVec2 center, ImU32 col, float px)
+{
+    if (glyph && glyph[0] == '@') { DrawIconId(dl, glyph + 1, center, col, px); return; }   // "@step" = アトラスの ID 直指定
+    if (!DrawIcon(dl, glyph, center, col, px)) ::dx12e::ui::DrawIconCentered(dl, glyph, center, col, px);
+}
+
+// 色つきの面（角丸）+ 1px の縁。
+inline void Plate(ImDrawList* dl, ImVec2 mn, ImVec2 mx, float logicalRadius, tok::Rgba face, tok::Rgba ring, float alpha = 1.0f)
+{
+    paint::FillRRect(dl, R(mn, mx), RC(logicalRadius), UA(face, alpha));
+    if (ring != 0) paint::StrokeRRect(dl, R(mn, mx), RC(logicalRadius), 1.0f, paint::StrokeAlign::Inside, UA(ring, alpha));
+}
+
+// アイコンボタンの見た目。Ghost = 面なし（ホバーで S3）/ Selected = S3 + 縁（選択中のツール）/ Accent = 黄の面（Play 中の停止など。「今動いている」だけ）/
+// Cream = 明るい面 + 暗いアイコン（浮かぶツールの選択中）。
+enum class BtnStyle { Ghost, Selected, Accent, Cream };
+
+inline void ButtonFace(ImDrawList* dl, ImVec2 mn, ImVec2 mx, BtnStyle st, bool hovered, bool held, ImGuiID id, float logicalRadius = 6.0f)
+{
+    const float hv = Hover01(id, hovered);
+    switch (st)
+    {
+    case BtnStyle::Ghost:
+        if (held) Plate(dl, mn, mx, logicalRadius, tok::kS4, 0);
+        else if (hv > 0.004f) Plate(dl, mn, mx, logicalRadius, tok::kS3, 0, hv);
+        break;
+    case BtnStyle::Selected:
+        Plate(dl, mn, mx, logicalRadius, held ? tok::kS4 : Mix(tok::kS3, 0x393833FF, hv), tok::kRaisedRing);
+        break;
+    case BtnStyle::Accent:
+        Plate(dl, mn, mx, logicalRadius, held ? 0xC9A02FFF : Mix(tok::kAcc, tok::kAccHover, hv), 0);
+        break;
+    case BtnStyle::Cream:
+        Plate(dl, mn, mx, logicalRadius, held ? 0xCFC8BBFF : Mix(0xEDE6DBFF, 0xF7F2EAFF, hv), 0);
+        break;
+    }
+}
+inline ImU32 ButtonInk(BtnStyle st, bool hovered, bool enabled = true)
+{
+    tok::Rgba c = tok::kT3;
+    if (st == BtnStyle::Selected) c = tok::kT1;
+    else if (st == BtnStyle::Accent) c = tok::kOnAcc;
+    else if (st == BtnStyle::Cream) c = 0x1C1A17FF;
+    else if (hovered) c = tok::kT1;
+    return enabled ? U(c) : UA(c, 0.4f);
+}
+
+// 正方形のアイコンボタン（ツールバー・浮かぶツール用）。押されたら true。
+inline bool IconBtn(const char* id, const char* glyph, const char* tip, BtnStyle st, float logicalSize, bool enabled = true)
+{
+    const float sz = PF(logicalSize);
+    ImGui::PushID(id);
+    if (!enabled) ImGui::BeginDisabled();
+    const bool clicked = ImGui::InvisibleButton("##ib", ImVec2(sz, sz));
+    const bool hov = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+    const bool held = ImGui::IsItemActive();
+    const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (enabled) ButtonFace(dl, mn, mx, st, hov, held, ImGui::GetItemID());
+    Glyph(dl, glyph, ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f), ButtonInk(st, hov, enabled), PF(20.0f));
+    if (!enabled) ImGui::EndDisabled();
+    if (tip && *tip && hov) ImGui::SetTooltip("%s", tip);
+    ImGui::PopID();
+    return clicked && enabled;
 }
 
 // ---- 入力欄 ----

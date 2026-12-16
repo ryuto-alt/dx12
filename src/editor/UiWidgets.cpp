@@ -486,6 +486,21 @@ bool Chip(const char* id, const char* label, bool selected, float widthPx)
 // ---------------------------------------------------------------------------
 // ボタン
 // ---------------------------------------------------------------------------
+namespace v2
+{
+bool Button(const char* label, const ImVec2& size)
+{
+    if (!v2e::On()) return ImGui::Button(label, size);
+    const bool r = ImGui::Button(label, size);
+    const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    v2e::paint::RaisedFrame(dl, v2e::R(mn, mx), v2e::PF(6.0f), v2e::PF(1.0f));
+    if (ImGui::IsItemFocused() && !ImGui::IsItemActive() && ImGui::GetIO().NavVisible)
+        v2e::paint::StrokeRRect(dl, v2e::R(mn, mx), v2e::RC(6.0f), 2.0f, v2e::paint::StrokeAlign::Outside, v2e::U(v2e::tok::kFocus));
+    return r;
+}
+} // namespace v2
+
 bool PrimaryButton(const char* label, const ImVec2& size)
 {
     if (v2e::On())
@@ -1349,8 +1364,24 @@ namespace
 void PaintChromeV2(ImGuiContext& g)
 {
     ImGuiViewport* mvp = ImGui::GetMainViewport();
-    ImGui::GetBackgroundDrawList(mvp)->AddRectFilled(mvp->Pos, ImVec2(mvp->Pos.x + mvp->Size.x, mvp->Pos.y + mvp->Size.y), v2e::U(v2e::tok::kGroove));
     const ImVec2 vpMin = mvp->Pos, vpMax(mvp->Pos.x + mvp->Size.x, mvp->Pos.y + mvp->Size.y);
+    {
+        // 溝の色。★3D の中央ノード（シーンの絵が出る所）は塗らない（背景リストは 3D の上に重なるので、全面を塗ると 3D が真っ黒になる）。
+        ImDrawList* bg = ImGui::GetBackgroundDrawList(mvp);
+        const ImU32 groove = v2e::U(v2e::tok::kGroove);
+        const v2e::SceneRect& sr = v2e::SceneRectRef();
+        if (sr.valid && sr.mx.x > sr.mn.x && sr.mx.y > sr.mn.y)
+        {
+            const float x0 = std::max(vpMin.x, sr.mn.x), y0 = std::max(vpMin.y, sr.mn.y);
+            const float x1 = std::min(vpMax.x, sr.mx.x), y1 = std::min(vpMax.y, sr.mx.y);
+            bg->AddRectFilled(vpMin, ImVec2(vpMax.x, y0), groove);                  // 上
+            bg->AddRectFilled(ImVec2(vpMin.x, y1), vpMax, groove);                  // 下
+            bg->AddRectFilled(ImVec2(vpMin.x, y0), ImVec2(x0, y1), groove);         // 左
+            bg->AddRectFilled(ImVec2(x1, y0), ImVec2(vpMax.x, y1), groove);         // 右
+        }
+        else
+            bg->AddRectFilled(vpMin, vpMax, groove);
+    }
     for (ImGuiWindow* w : g.Windows)
     {
         if (!w->Active || w->Hidden || w->SkipItems || w->IsFallbackWindow) continue;
@@ -1387,6 +1418,53 @@ void PaintChromeV2(ImGuiContext& g)
             dl->PushClipRect(vpMin, vpMax, false);
             v2e::paint::Elevated(dl, v2e::R(mn, mx), w->WindowRounding, v2e::tok::kE2, th::Scale());
             dl->PopClipRect();
+        }
+    }
+
+    // ---- ドックのタブ: 番号（01〜07、等幅・弱い色）+ ラベル。メインのドック（##DockHost）だけ。----
+    // EditorLayer が DockSpace の間だけ文字色を透明にしてあるので、ImGui のラベルは見えない。ここで自前の文字を載せる。
+    // 選択中のタブの上線は ImGui が描く（フォーカス中のドックだけ。TabDimmedSelectedOverline は透明）。
+    {
+        std::vector<ImGuiTabBar*> done;
+        for (ImGuiWindow* w : g.Windows)
+        {
+            if (!w->Active || !w->DockIsActive || !w->DockNode || !w->DockNode->TabBar || !w->DockNode->HostWindow) continue;
+            ImGuiDockNode* node = w->DockNode;
+            ImGuiTabBar* tb = node->TabBar;
+            if (!StartsWith(node->HostWindow->Name, "##DockHost")) continue;
+            if (std::find(done.begin(), done.end(), tb) != done.end()) continue;
+            done.push_back(tb);
+            const bool nodeFocused = g.NavWindow && g.NavWindow->RootWindow && g.NavWindow->RootWindow->DockNode == node;
+            ImDrawList* hdl = node->HostWindow->DrawList;
+            hdl->PushClipRect(tb->BarRect.Min, tb->BarRect.Max, true);
+            const float ov = std::max(1.0f, g.Style.TabBarOverlineSize);
+            const float cy = std::floor((tb->BarRect.Min.y + ov + tb->BarRect.Max.y) * 0.5f + 0.5f);
+            for (int i = 0; i < tb->Tabs.Size; ++i)
+            {
+                const ImGuiTabItem& tab = tb->Tabs[i];
+                if (!tab.Window) continue;
+                const float x0 = tb->BarRect.Min.x + tab.Offset - tb->ScrollingAnim;
+                const bool sel = tb->SelectedTabId == tab.ID;
+                const char* name = tab.Window->Name;
+                const char* end = ImGui::FindRenderedTextEnd(name);
+                const int no = v2e::TabNumberFor(name);
+                float x = x0 + PxF(18.0f);
+                if (no > 0)
+                {
+                    char nb[8];
+                    std::snprintf(nb, sizeof(nb), "%02d", no);
+                    PushMono();
+                    const float nh = ImGui::GetTextLineHeight();
+                    hdl->AddText(ImVec2(x, std::floor(cy - nh * 0.5f + 0.5f)), v2e::U(sel ? v2e::tok::kT3 : v2e::tok::kT4), nb);
+                    PopMono();
+                    x += PxF(28.0f);
+                }
+                if (sel) PushBold();
+                hdl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(x, std::floor(cy - ImGui::GetTextLineHeight() * 0.5f + 0.5f)),
+                             v2e::U(sel ? (nodeFocused ? v2e::tok::kT1 : v2e::tok::kT2) : v2e::tok::kT3), name, end);
+                if (sel) PopBold();
+            }
+            hdl->PopClipRect();
         }
     }
 }

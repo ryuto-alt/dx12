@@ -425,14 +425,14 @@ void AnimationEditorPanel::DrawToolbar(entt::registry& reg, EditorContext& ctx,
 {
     const bool dirty = m_doc.DirtyThisFrame([this] { return Snapshot(); });
     // 「新規」「開く」は、未保存の変更があれば確認してから（共通部品 ToolDocSession）。
-    if (ImGui::Button("＋ 新規"))
+    if (ui::v2::Button("＋ 新規"))
         m_doc.RequestDiscardThen(dirty, [this, &reg] {
             if (m_snapshotValid) RestoreTargets(reg);
             NewAsset();
         });
     ImGui::SameLine();
 
-    if (ImGui::Button("開く ▾")) ImGui::OpenPopup("##AnimOpenPopup");
+    if (ui::v2::Button("開く ▾")) ImGui::OpenPopup("##AnimOpenPopup");
     if (ImGui::BeginPopup("##AnimOpenPopup"))
     {
         if (ImGui::MenuItem("一覧を更新")) RefreshAssetList(assetsDir);
@@ -457,10 +457,10 @@ void AnimationEditorPanel::DrawToolbar(entt::registry& reg, EditorContext& ctx,
     ImGui::SameLine();
     auto doSave  = [this, runtime](const std::string& path) { m_clip.name = m_nameBuf; return SaveAsset(path, runtime); };
     auto onSaved = [this, assetsDir](const std::string&) { RefreshAssetList(assetsDir); };
-    if (ImGui::Button("保存"))
+    if (ui::v2::Button("保存"))
         m_doc.RequestSave(ctx, assetsDir + "uianim/", m_nameBuf, /*saveAs=*/false, doSave, onSaved);
     ImGui::SameLine();
-    if (ImGui::Button("名前を付けて保存"))
+    if (ui::v2::Button("名前を付けて保存"))
         m_doc.RequestSave(ctx, assetsDir + "uianim/", m_nameBuf, /*saveAs=*/true, doSave, onSaved);
 
     ImGui::SameLine();
@@ -481,7 +481,7 @@ void AnimationEditorPanel::DrawToolbar(entt::registry& reg, EditorContext& ctx,
     ImGui::SameLine();
     const bool hasSel = ctx.selectedEntity != entt::null && reg.valid(ctx.selectedEntity);
     if (!hasSel) ImGui::BeginDisabled();
-    if (ImGui::Button("選択中を対象に"))
+    if (ui::v2::Button("選択中を対象に"))
     {
         if (m_snapshotValid) RestoreTargets(reg);
         m_root = ctx.selectedEntity;
@@ -490,7 +490,7 @@ void AnimationEditorPanel::DrawToolbar(entt::registry& reg, EditorContext& ctx,
     }
     if (!hasSel) ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("元に戻す"))
+    if (ui::v2::Button("元に戻す"))
     {
         // スクラブで書き換えた値をパネルを開いた時点へ戻す（保存済みシーンを壊さない保険）
         RestoreTargets(reg);
@@ -502,13 +502,13 @@ void AnimationEditorPanel::DrawToolbar(entt::registry& reg, EditorContext& ctx,
     ImGui::SameLine();
     ImGui::TextDisabled("|");
     ImGui::SameLine();
-    if (ImGui::Button(m_playing ? "⏸ 停止" : "▶ 再生"))
+    if (ui::v2::Button(m_playing ? "⏸ 停止" : "▶ 再生"))
     {
         m_playing = !m_playing;
         if (m_playing) m_recording = false;
     }
     ImGui::SameLine();
-    if (ImGui::Button("⏮ 先頭"))
+    if (ui::v2::Button("⏮ 先頭"))
     {
         m_time = 0.0f;
         m_playing = false;
@@ -523,7 +523,7 @@ void AnimationEditorPanel::DrawToolbar(entt::registry& reg, EditorContext& ctx,
     ImGui::SameLine();
     // 録画: 押している間、対象の値変更が自動でキーになる
     if (m_recording) ImGui::PushStyleColor(ImGuiCol_Button, ui::tok::V(ui::tok::K::RecordBtn));
-    if (ImGui::Button(m_recording ? "● 録画中" : "○ 録画"))
+    if (ui::v2::Button(m_recording ? "● 録画中" : "○ 録画"))
     {
         m_recording = !m_recording;
         if (m_recording) m_playing = false;
@@ -543,7 +543,7 @@ void AnimationEditorPanel::DrawTrackList(entt::registry& reg, EditorContext& ctx
 {
     ImGui::BeginChild("##AnimTracks", ImVec2(ui::Px(kTrackListW), 0.0f), true);
 
-    if (ImGui::Button("＋ トラック追加", ImVec2(-1.0f, 0.0f)))
+    if (ui::v2::Button("＋ トラック追加", ImVec2(-1.0f, 0.0f)))
         ImGui::OpenPopup("##AddTrackPopup");
     DrawAddTrackPopup(reg, ctx);
 

@@ -139,7 +139,7 @@ bool LoadingSettingsPanel::Draw()
     if (m_cfg.style == LoadingStyle::Custom)
         ImGui::TextDisabled("カスタムの画像・文字・ゲージ（キーフレーム）は assets/loading.json を直接編集します。");
 
-    if (ImGui::Button("プレビュー")) m_previewRequested = true;
+    if (ui::v2::Button("プレビュー")) m_previewRequested = true;
     if (!m_msg.empty()) { ImGui::SameLine(); ImGui::TextDisabled("%s", m_msg.c_str()); }
     ImGui::PopID();
 

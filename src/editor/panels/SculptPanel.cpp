@@ -646,7 +646,7 @@ void Render(Scene& scene, EditorContext& ctx, const std::string& assetsDir,
                                         static_cast<int>(SculptPrimitive::Count) - 1);
         s.newSubdivisions  = std::clamp(s.newSubdivisions, 1, 64);
 
-        if (ImGui::Button("＋ 素体を作成", ImVec2(-FLT_MIN, 0.0f)))
+        if (ui::v2::Button("＋ 素体を作成", ImVec2(-FLT_MIN, 0.0f)))
         {
             SculptMesh params;   // meshPath 空 = 素体から作る
             Entity created = scene.SpawnSculpt(
@@ -673,7 +673,7 @@ void Render(Scene& scene, EditorContext& ctx, const std::string& assetsDir,
                              && reg.all_of<MeshRenderer>(sel)
                              && !reg.all_of<SculptMesh>(sel);
         ImGui::BeginDisabled(!canConvert);
-        if (ImGui::Button("選択中のモデルを編集可能にする", ImVec2(-FLT_MIN, 0.0f)))
+        if (ui::v2::Button("選択中のモデルを編集可能にする", ImVec2(-FLT_MIN, 0.0f)))
         {
             auto data = std::make_shared<SculptMeshData>();
             if (MakeEditableFromEntity(reg, sel, *data))
@@ -802,7 +802,7 @@ void Render(Scene& scene, EditorContext& ctx, const std::string& assetsDir,
         if (visualChanged)   target->MarkVisualDirty();
         if (colliderToggled) target->_colliderDirty = true;
 
-        if (ImGui::Button("メッシュを保存 (.smsh)", ImVec2(-FLT_MIN, 0.0f)))
+        if (ui::v2::Button("メッシュを保存 (.smsh)", ImVec2(-FLT_MIN, 0.0f)))
         {
             target->_needsSave = false;
             SaveSculptAsset(reg, active, *target, assetsDir, /*logSuccess=*/true);

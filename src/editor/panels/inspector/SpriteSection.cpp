@@ -191,7 +191,7 @@ void InspectorPanel::SecSpriteAnimator(entt::registry& reg, EditorContext& ctx, 
             if (!reg.any_of<Sprite2D, UIImage>(ctx.selectedEntity))
                 ImGui::TextColored(ui::tok::V(ui::tok::K::TextWarnA),
                                    "Sprite2D か UIImage が無いと何も表示されません");
-            if (ImGui::Button("スプライトシートを開く"))
+            if (ui::v2::Button("スプライトシートを開く"))
             {
                 ctx.showSpriteSheetEditor = true;   // ↑と同じ理由でパスも渡す
                 if (!sa.sheetPath.empty())

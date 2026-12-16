@@ -653,10 +653,10 @@ void AssetBrowserPanel::DrawToolbar(EditorContext& ctx)
 {
     // ---- 作成 / インポート ----
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::PxF(3.0f));
-    if (ImGui::Button(ICON_PLUS " 作成")) ImGui::OpenPopup("##CreateMenu");
+    if (ui::v2::Button(ICON_PLUS " 作成")) ImGui::OpenPopup("##CreateMenu");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("このフォルダに新しいフォルダ / マテリアル / シーン / スクリプト / シェーダーを作る");
     ImGui::SameLine(0, ui::Px(4.0f));
-    if (ImGui::Button(ICON_UPLOAD " インポート")) OpenImportDialog(ctx);
+    if (ui::v2::Button(ICON_UPLOAD " インポート")) OpenImportDialog(ctx);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("ファイルを選んでこのフォルダへ取り込む（エクスプローラーからこの窓へドロップしても取り込めます）");
     ImGui::PopStyleVar();
 
@@ -2269,7 +2269,7 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
             }
         }
         ImGui::SameLine();
-        const bool deleteCancel = ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f));
+        const bool deleteCancel = ui::v2::Button("キャンセル", ui::Px(120.0f, 0.0f));
         ui::ConfirmSafeFocus();
         if (deleteCancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false))   // Esc で閉じる（フッターの案内どおり）
         {
@@ -2316,7 +2316,7 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
         {
             ImGui::SameLine();
             // 名前はユーザー入力（## を含みうる）なのでラベルに入れない。ID は固定にする。
-            if (ImGui::Button("拡張子を保つ###RenameKeepExt"))
+            if (ui::v2::Button("拡張子を保つ###RenameKeepExt"))
             {
                 const std::filesystem::path src = g_extChange.src;
                 BeginRelocate(ctx, {RelocateOp{src, src.parent_path() / g_extChange.keepName}}, /*isRename=*/true, /*checkRefs=*/!g_extChange.isNew);
@@ -2326,7 +2326,7 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
         }
         ImGui::SameLine();
         const bool escCancel = ImGui::IsKeyPressed(ImGuiKey_Escape);
-        const bool extCancelBtn = ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f));
+        const bool extCancelBtn = ui::v2::Button("キャンセル", ui::Px(120.0f, 0.0f));
         ui::ConfirmSafeFocus();
         if (extCancelBtn || escCancel)
         {
@@ -2368,7 +2368,7 @@ void AssetBrowserPanel::DrawModals(EditorContext& ctx)
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        const bool relocCancel = ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f));
+        const bool relocCancel = ui::v2::Button("キャンセル", ui::Px(120.0f, 0.0f));
         ui::ConfirmSafeFocus();
         if (relocCancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false))   // Esc で閉じる（フッターの案内どおり）
         {

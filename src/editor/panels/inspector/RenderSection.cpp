@@ -214,9 +214,9 @@ void InspectorPanel::SecReflectionProbe(entt::registry& reg, EditorContext& ctx,
                 else
                     ImGui::TextDisabled("未登録");
             }
-            if (ImGui::Button("再キャプチャ（このプローブ）")) ctx.reflProbeCaptureEntity = ctx.selectedEntity;
+            if (ui::v2::Button("再キャプチャ（このプローブ）")) ctx.reflProbeCaptureEntity = ctx.selectedEntity;
             ImGui::SameLine();
-            if (ImGui::Button("全部焼き直す")) ctx.reflProbeCaptureAll = true;
+            if (ui::v2::Button("全部焼き直す")) ctx.reflProbeCaptureAll = true;
             ImGui::TextDisabled("焼くのはシーン読み込み後と、このボタン / MCP reflection_capture のときだけ。自分自身は写りません");
             EndEdit(reg, ctx, ctx.selectedEntity, m_reflProbeEdit, changed, active, "Reflection Probe");
         }

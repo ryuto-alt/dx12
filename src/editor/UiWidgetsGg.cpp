@@ -525,9 +525,9 @@ ConfirmResult ConfirmModal(const char* id, const ConfirmDesc& d)
         ImGui::Spacing();
         const ImVec2 btn = Px(kLegacyConfirmBtnW, 0.0f);
         const char* confirmLabel = d.confirmLabel ? d.confirmLabel : "OK";
-        const bool confirm = d.destructive ? DangerButton(confirmLabel, btn) : ImGui::Button(confirmLabel, btn);
+        const bool confirm = d.destructive ? DangerButton(confirmLabel, btn) : ui::v2::Button(confirmLabel, btn);
         ImGui::SameLine();
-        const bool cancel = ImGui::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", btn) || ImGui::IsKeyPressed(ImGuiKey_Escape);
+        const bool cancel = ui::v2::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", btn) || ImGui::IsKeyPressed(ImGuiKey_Escape);
         if (confirm) res = ConfirmResult::Confirm;
         else if (cancel) res = ConfirmResult::Cancel;
         if (res != ConfirmResult::None) ImGui::CloseCurrentPopup();
@@ -563,7 +563,7 @@ ConfirmResult ConfirmModal(const char* id, const ConfirmDesc& d)
     const float btnW = Lx(g->layout.modalMinW) / 4.0f;   // 下の 2 つのボタンで幅の半分
     const float right = ImGui::GetContentRegionMax().x;
     ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right - btnW * 2.0f - ImGui::GetStyle().ItemSpacing.x));
-    const bool cancel = ImGui::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", ImVec2(btnW, 0.0f));   // キャンセル
+    const bool cancel = ui::v2::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", ImVec2(btnW, 0.0f));   // キャンセル
     if (d.destructive) ConfirmSafeFocus();
     ImGui::SameLine();
     const char* confirmLabel = d.confirmLabel ? d.confirmLabel : "OK";

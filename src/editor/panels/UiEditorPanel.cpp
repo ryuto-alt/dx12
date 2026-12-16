@@ -663,25 +663,25 @@ void UiEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const 
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("追加:");
     ImGui::SameLine();
-    if (ImGui::Button("+ Canvas")) spawnMarker("__ui_canvas__");
+    if (ui::v2::Button("+ Canvas")) spawnMarker("__ui_canvas__");
     ImGui::SetItemTooltip("UICanvas を追加（UI のルート。基準解像度を持つ）");
     ImGui::SameLine();
-    if (ImGui::Button("+ 画像")) spawnMarker("__ui_image__");
+    if (ui::v2::Button("+ 画像")) spawnMarker("__ui_image__");
     ImGui::SetItemTooltip("UIImage を追加（選択中の UI 要素の子として。無選択なら Canvas 直下）");
     ImGui::SameLine();
-    if (ImGui::Button("+ テキスト")) spawnMarker("__ui_text__");
+    if (ui::v2::Button("+ テキスト")) spawnMarker("__ui_text__");
     ImGui::SetItemTooltip("UIText を追加");
     ImGui::SameLine();
-    if (ImGui::Button("+ ボタン")) spawnMarker("__ui_button__");
+    if (ui::v2::Button("+ ボタン")) spawnMarker("__ui_button__");
     ImGui::SetItemTooltip("UIButton を追加（背景画像 + ラベル付き）");
     ImGui::SameLine();
-    if (ImGui::Button("+ スライダー")) spawnMarker("__ui_slider__");
+    if (ui::v2::Button("+ スライダー")) spawnMarker("__ui_slider__");
     ImGui::SetItemTooltip("UISlider を追加（音量調整等。値変更で onChangeEvent を emit）");
     ImGui::SameLine();
-    if (ImGui::Button("+ トグル")) spawnMarker("__ui_toggle__");
+    if (ui::v2::Button("+ トグル")) spawnMarker("__ui_toggle__");
     ImGui::SetItemTooltip("UIToggle を追加（チェックボックス + ラベル付き）");
     ImGui::SameLine();
-    if (ImGui::Button("+ スクロール")) spawnMarker("__ui_scrollview__");
+    if (ui::v2::Button("+ スクロール")) spawnMarker("__ui_scrollview__");
     ImGui::SetItemTooltip("UIScrollView を追加（子をクリップ + ホイールスクロール。\n"
                           "階層ツリーで子をぶら下げて使う）");
 
@@ -691,7 +691,7 @@ void UiEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const 
 
     // ---- 配置テンプレ（9 方位。アンカー + 位置を同時スナップ。Unity の Alt+プリセット相当）----
     ImGui::BeginDisabled(!selHasRectTb);
-    if (ImGui::Button("配置 \xe2\x96\xbe"))   // ▾
+    if (ui::v2::Button("配置 \xe2\x96\xbe"))   // ▾
         ImGui::OpenPopup("##UiEdPlacement");
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("選択中の UI 要素を親矩形の 9 方位へスナップ配置\n"
@@ -710,7 +710,7 @@ void UiEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const 
             {
                 if (rx > 0) ImGui::SameLine();
                 ImGui::PushID(ry * 3 + rx);
-                if (ImGui::Button(kPlaceLabels[ry][rx], ui::Px(30.0f, 30.0f))
+                if (ui::v2::Button(kPlaceLabels[ry][rx], ui::Px(30.0f, 30.0f))
                     && selHasRectTb)
                 {
                     const UIRect before = reg.get<UIRect>(ctx.selectedEntity);
@@ -734,7 +734,7 @@ void UiEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const 
         const bool multi = ctx.selectedEntities.size() >= 2;
         ImGui::SameLine();
         ImGui::BeginDisabled(!multi);
-        if (ImGui::Button("整列 \xe2\x96\xbe"))
+        if (ui::v2::Button("整列 \xe2\x96\xbe"))
             ImGui::OpenPopup("##UiEdAlign");
         ImGui::EndDisabled();
         ImGui::SetItemTooltip(multi
@@ -794,10 +794,10 @@ void UiEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const 
     }
 
     ImGui::SameLine(0.0f, ui::Px(14.0f));
-    if (ImGui::Button("Fit")) m_fitRequested = true;
+    if (ui::v2::Button("Fit")) m_fitRequested = true;
     ImGui::SetItemTooltip("画面全体が収まるようにズームを合わせる");
     ImGui::SameLine();
-    if (ImGui::Button("100%")) { m_zoom = 1.0f; m_pan = ImVec2(0.0f, 0.0f); }
+    if (ui::v2::Button("100%")) { m_zoom = 1.0f; m_pan = ImVec2(0.0f, 0.0f); }
     ImGui::SetItemTooltip("等倍表示（1 キャンバス px = 1 画面 px）");
     ImGui::SameLine();
     ui::Checkbox("グリッド", &m_showGrid);

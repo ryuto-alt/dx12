@@ -356,7 +356,7 @@ void DrawPropRow(State& s, ng::NodeId id, const mat::NodeDef& def, const mat::Pr
         active = ImGui::IsItemActive();
         Anchor("input", "mg:prop:" + pd.name);
         ImGui::SameLine(0.0f, ui::Px(4.0f));
-        if (ImGui::Button("...", ImVec2(btnW, 0.0f))) OpenTexturePicker(s, id, pd.name.c_str());
+        if (ui::v2::Button("...", ImVec2(btnW, 0.0f))) OpenTexturePicker(s, id, pd.name.c_str());
         ImGui::PopID();
         break;
     }
@@ -666,16 +666,16 @@ void DrawDetailsPane(State& s, EditorContext& ctx, ImVec2 size)
                 if (def && !def->isParameter)
                 {
                     if (!canPromote) ImGui::BeginDisabled();
-                    if (ImGui::Button("パラメータに昇格", ImVec2(0.0f, 0.0f))) s.pending.push_back("matgraph.promote");
+                    if (ui::v2::Button("パラメータに昇格", ImVec2(0.0f, 0.0f))) s.pending.push_back("matgraph.promote");
                     if (!canPromote) ImGui::EndDisabled();
                     Anchor("button", "mg:btn:promoteSel");
                     if (!canPromote && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !why.empty()) ImGui::SetTooltip("%s", why.c_str());
                     ImGui::SameLine();
                 }
-                if (ImGui::Button("複製")) s.pending.push_back("edit.duplicate");
+                if (ui::v2::Button("複製")) s.pending.push_back("edit.duplicate");
                 Anchor("button", "mg:btn:dupSel");
                 ImGui::SameLine();
-                if (ImGui::Button("削除")) s.pending.push_back("edit.delete");
+                if (ui::v2::Button("削除")) s.pending.push_back("edit.delete");
                 Anchor("button", "mg:btn:delSel");
                 ImGui::Dummy(ui::Px(0.0f, 4.0f));
                 const bool pinRows = HasPinRows(*n);
@@ -700,11 +700,11 @@ void DrawDetailsPane(State& s, EditorContext& ctx, ImVec2 size)
             ImGui::TextUnformatted("Ctrl+C / Ctrl+D で複製、Del で削除、C でコメントで囲みます。");
             ImGui::PopStyleColor();
             ImGui::Dummy(ui::Px(0.0f, 2.0f));
-            if (ImGui::Button("複製")) s.pending.push_back("edit.duplicate");
+            if (ui::v2::Button("複製")) s.pending.push_back("edit.duplicate");
             ImGui::SameLine();
-            if (ImGui::Button("コメントで囲む")) s.pending.push_back("graph.comment");
+            if (ui::v2::Button("コメントで囲む")) s.pending.push_back("graph.comment");
             ImGui::SameLine();
-            if (ImGui::Button("削除")) s.pending.push_back("edit.delete");
+            if (ui::v2::Button("削除")) s.pending.push_back("edit.delete");
             ImGui::Unindent(pad);
         }
     }
@@ -901,7 +901,7 @@ void DrawEditorDialogs(State& s)
         }
         Anchor("button", "mg:btn:customApply");
         ImGui::SameLine();
-        if (ImGui::Button("キャンセル", ui::Px(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        if (ui::v2::Button("キャンセル", ui::Px(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 
@@ -968,7 +968,7 @@ void DrawEditorDialogs(State& s)
             ImGui::PopStyleColor();
         }
         ImGui::EndChild();
-        if (ImGui::Button("閉じる", ui::Px(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        if (ui::v2::Button("閉じる", ui::Px(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     ImGui::PopStyleVar(2);

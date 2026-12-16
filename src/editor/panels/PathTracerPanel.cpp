@@ -73,11 +73,11 @@ void Render(EditorContext& ctx)
     const float w = ImGui::GetContentRegionAvail().x;
     if (!busy)
     {
-        if (ImGui::Button("レンダー開始", ImVec2(w, ui::Px(32)))) ui.requestStart = true;
+        if (ui::v2::Button("レンダー開始", ImVec2(w, ui::Px(32)))) ui.requestStart = true;
     }
     else
     {
-        if (ImGui::Button("キャンセル", ImVec2(w, ui::Px(32)))) ui.requestCancel = true;
+        if (ui::v2::Button("キャンセル", ImVec2(w, ui::Px(32)))) ui.requestCancel = true;
     }
 
     ImGui::Spacing();

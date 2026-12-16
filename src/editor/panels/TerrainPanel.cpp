@@ -738,7 +738,7 @@ void Render(Scene& scene, EditorContext& ctx, const std::string& assetsDir,
             pg::End();
         }
 
-        if (ImGui::Button("＋ 地形を作成", ImVec2(-FLT_MIN, 0.0f)))
+        if (ui::v2::Button("＋ 地形を作成", ImVec2(-FLT_MIN, 0.0f)))
         {
             Terrain params;
             params.resolution = static_cast<u32>(resPick);
@@ -866,13 +866,13 @@ void Render(Scene& scene, EditorContext& ctx, const std::string& assetsDir,
         }
         s.gen.seed = static_cast<u32>((std::max)(s.genSeed, 0));
 
-        if (ImGui::Button("この設定で生成（上書き）", ImVec2(-FLT_MIN, 0.0f)))
+        if (ui::v2::Button("この設定で生成（上書き）", ImVec2(-FLT_MIN, 0.0f)))
         {
             const TerrainGenParams gp = s.gen;
             RunWholeTerrainEdit(s, reg, ctx, active, "Terrain Generate",
                                 [&gp](HeightField& target) { GenerateTerrain(target, gp); });
         }
-        if (ImGui::Button("サイコロ（シードを変えて生成）", ImVec2(-FLT_MIN, 0.0f)))
+        if (ui::v2::Button("サイコロ（シードを変えて生成）", ImVec2(-FLT_MIN, 0.0f)))
         {
             const u32 next = static_cast<u32>(s.genSeed) * 1103515245u + 12345u;
             s.genSeed  = static_cast<int>(next & 0x7FFFFFFFu);
@@ -893,7 +893,7 @@ void Render(Scene& scene, EditorContext& ctx, const std::string& assetsDir,
             pg::SliderInt("反復回数", &s.erodeIterations, 1, 200);
             pg::End();
         }
-        if (ImGui::Button("浸食をかける", ImVec2(-FLT_MIN, 0.0f)))
+        if (ui::v2::Button("浸食をかける", ImVec2(-FLT_MIN, 0.0f)))
         {
             const f32 talus = s.erodeTalusDeg;
             const i32 iters = s.erodeIterations;
@@ -901,7 +901,7 @@ void Render(Scene& scene, EditorContext& ctx, const std::string& assetsDir,
                                 [talus, iters](HeightField& target)
                                 { ApplyThermalErosion(target, talus, iters, HeightField::Rect{}); });
         }
-        if (ImGui::Button("平らに戻す", ImVec2(-FLT_MIN, 0.0f)))
+        if (ui::v2::Button("平らに戻す", ImVec2(-FLT_MIN, 0.0f)))
         {
             RunWholeTerrainEdit(s, reg, ctx, active, "Terrain Flatten",
                                 [](HeightField& target)
@@ -929,7 +929,7 @@ void Render(Scene& scene, EditorContext& ctx, const std::string& assetsDir,
         // 見た目だけの再構築にする（スライダーをドラッグするたびに .hf を書かない）。
         if (visualChanged) tc->MarkVisualDirty();
 
-        if (ImGui::Button("ハイトマップを保存 (.hf)", ImVec2(-FLT_MIN, 0.0f)))
+        if (ui::v2::Button("ハイトマップを保存 (.hf)", ImVec2(-FLT_MIN, 0.0f)))
         {
             tc->_needsSave = false;
             SaveHeightmap(reg, active, *tc, assetsDir, /*logSuccess=*/true);
@@ -1029,14 +1029,14 @@ void Render(Scene& scene, EditorContext& ctx, const std::string& assetsDir,
                 pg::End();
             }
 
-            if (ImGui::Button("自動ペイント（傾斜と標高から）", ImVec2(-FLT_MIN, 0.0f)))
+            if (ui::v2::Button("自動ペイント（傾斜と標高から）", ImVec2(-FLT_MIN, 0.0f)))
             {
                 if (!tc->_splat) tc->_splat = std::make_shared<TerrainSplatMap>();
                 if (!tc->_splat->IsValid()) tc->_splat->Create(tc->splatResolution);
                 if (tc->_hf) tc->_splat->AutoPaintFromHeightField(*tc->_hf, TerrainAutoPaintParams{});
                 tc->_splatNeedsSave = true;
             }
-            if (ImGui::Button("スプラットを保存 (.splat)", ImVec2(-FLT_MIN, 0.0f)))
+            if (ui::v2::Button("スプラットを保存 (.splat)", ImVec2(-FLT_MIN, 0.0f)))
             {
                 tc->_splatNeedsSave = false;
                 SaveSplat(reg, active, *tc, assetsDir, /*logSuccess=*/true);

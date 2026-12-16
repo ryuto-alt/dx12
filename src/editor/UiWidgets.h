@@ -66,6 +66,14 @@ bool LabelDropdownButton(const char* id, const char* glyph, const char* label, c
 // widthPx <= 0 でラベル幅に合わせる。
 bool Chip(const char* id, const char* label, bool selected, float widthPx = 0.0f);
 
+// ---- UI v2（A+）のボタン ----
+// 素の ImGui::Button の置き換え先（src/editor の呼び出しはこちらを使う）。ui.v2 が OFF のときは ImGui::Button をそのまま呼ぶ（1 画素も変わらない）。
+// ON のときは同じ ImGui のボタン（面・ホバー・押下の色は A+ の ImGuiStyle）に、凸の縁と上辺ハイライト（形の層）とフォーカスの輪を足す。
+namespace v2
+{
+bool Button(const char* label, const ImVec2& size = ImVec2(0, 0));
+} // namespace v2
+
 // ---- ボタン ----
 bool PrimaryButton(const char* label, const ImVec2& size = ImVec2(0, 0));   // 主要アクション（アクセント塗り）
 bool DangerButton(const char* label, const ImVec2& size = ImVec2(0, 0));    // 危険（赤枠・赤文字）

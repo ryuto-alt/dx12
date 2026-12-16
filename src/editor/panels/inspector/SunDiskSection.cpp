@@ -27,7 +27,7 @@ void DrawSunDisk(InspectorSectionCtx& c)
     if (!reg.all_of<SunDisk>(e))
     {
         // 太陽（DirectionalLight）に SunDisk を付ける入口（無い間は従来の点光源の太陽）。Undo 対応（AddComponentCommand）。
-        if (ImGui::Button("SunDisk を付ける（太陽の円盤）"))
+        if (ui::v2::Button("SunDisk を付ける（太陽の円盤）"))
         {
             reg.emplace<SunDisk>(e);
             ctx.undoSystem.PushCommand(std::make_unique<AddComponentCommand<SunDisk>>(&reg, e, SunDisk{}, "SunDisk"));

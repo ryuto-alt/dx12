@@ -171,7 +171,7 @@ static void RenderSandbox(EditorContext& ctx)
         auto button = [&](const char* label, const char* anchor, const char* tip = nullptr) -> bool
         {
             place(ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f);
-            const bool r = ImGui::Button(label);
+            const bool r = ui::v2::Button(label);
             vinput_gui::AnchorLastItem("button", anchor);
             if (tip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
             return r;

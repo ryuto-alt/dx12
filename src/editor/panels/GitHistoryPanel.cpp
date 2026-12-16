@@ -330,7 +330,7 @@ void DrawList(EditorContext& ctx, State& s, const Host& host)
     {
         ImGui::Spacing();
         ImGui::BeginDisabled(s.logJob != nullptr);
-        if (ImGui::Button("さらに読む")) StartLog(s, static_cast<int>(s.commits.size()));
+        if (ui::v2::Button("さらに読む")) StartLog(s, static_cast<int>(s.commits.size()));
         ImGui::EndDisabled();
     }
 }
@@ -395,7 +395,7 @@ void DrawDialogs(EditorContext& ctx, State& s, const Host& host)
             const std::string name = s.branchBuf.data();
             const bool valid = gitparse::IsValidBranchName(name);
             ImGui::BeginDisabled(!valid || host.busy);
-            if (ImGui::Button("作って切り替える"))
+            if (ui::v2::Button("作って切り替える"))
             {
                 const std::string root = s.root, sha = c->hash;
                 if (host.run) host.run("ブランチ作成", [root, name, sha]{ return gitops::CreateBranchAt(root, name, sha); }, true);
@@ -403,7 +403,7 @@ void DrawDialogs(EditorContext& ctx, State& s, const Host& host)
             }
             ImGui::EndDisabled();
             ImGui::SameLine();
-            if (ImGui::Button("やめる")) ImGui::CloseCurrentPopup();
+            if (ui::v2::Button("やめる")) ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }
@@ -421,7 +421,7 @@ void DrawDialogs(EditorContext& ctx, State& s, const Host& host)
             ImGui::TextDisabled("履歴は書き換えません。作業ツリーが変わり、開いているシーンは読み直されます。競合したときは自動で元に戻します。");
             ImGui::PopTextWrapPos();
             ImGui::BeginDisabled(host.busy);
-            if (ImGui::Button("取り消す"))
+            if (ui::v2::Button("取り消す"))
             {
                 const std::string root = s.root, sha = c->hash;
                 const bool isMerge = c->parents.size() > 1;
@@ -430,7 +430,7 @@ void DrawDialogs(EditorContext& ctx, State& s, const Host& host)
             }
             ImGui::EndDisabled();
             ImGui::SameLine();
-            if (ImGui::Button("やめる")) ImGui::CloseCurrentPopup();
+            if (ui::v2::Button("やめる")) ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }
@@ -448,7 +448,7 @@ void DrawDialogs(EditorContext& ctx, State& s, const Host& host)
             ImGui::TextDisabled("コミットはしません。今の中身は .dx12/discarded に退避します。");
             ImGui::PopTextWrapPos();
             ImGui::BeginDisabled(host.busy);
-            if (ImGui::Button("戻す"))
+            if (ui::v2::Button("戻す"))
             {
                 const std::string root = s.root, sha = c->hash, file = s.dlgFile;
                 if (host.run) host.run("ファイルを戻す", [root, sha, file]{ return gitops::RestoreFileAt(root, sha, file); }, true);
@@ -456,7 +456,7 @@ void DrawDialogs(EditorContext& ctx, State& s, const Host& host)
             }
             ImGui::EndDisabled();
             ImGui::SameLine();
-            if (ImGui::Button("やめる")) ImGui::CloseCurrentPopup();
+            if (ui::v2::Button("やめる")) ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }

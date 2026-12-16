@@ -356,7 +356,7 @@ bool EnvBanner(const GitHubHost& host)
     {
         ImGui::TextColored(kWarnCol, "%s", GhErrorHint(GhErrorKind::NotInstalled));
         ImGui::TextDisabled("GitHub CLI をインストールしてください（winget install GitHub.cli）。");
-        if (ImGui::Button("ダウンロードページを開く")) OpenUrl("https://cli.github.com/");
+        if (ui::v2::Button("ダウンロードページを開く")) OpenUrl("https://cli.github.com/");
         return true;
     }
     if (!e.authOk)
@@ -609,7 +609,7 @@ void DrawPrTab(EditorContext& ctx, const GitHubHost& host)
     ImGui::SetNextItemWidth(ui::Px(110));
     if (ImGui::Combo("##prs", &s.prState, kS, 4)) { s.prList.dirty = true; s.prSel = 0; }
     ImGui::SameLine();
-    if (ImGui::Button("更新")) { s.prList.dirty = true; s.prDetail.dirty = true; }
+    if (ui::v2::Button("更新")) { s.prList.dirty = true; s.prDetail.dirty = true; }
     ImGui::SameLine();
     if (ui::PrimaryButton("プルリクエストを作成"))
     {
@@ -627,7 +627,7 @@ void DrawPrTab(EditorContext& ctx, const GitHubHost& host)
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button("ブラウザで開く##prweb") && !env.webUrl.empty()) OpenBrowser(ctx, env.webUrl + "/pulls");
+    if (ui::v2::Button("ブラウザで開く##prweb") && !env.webUrl.empty()) OpenBrowser(ctx, env.webUrl + "/pulls");
     if (s.prList.loaded && s.prList.res.ok && s.prList.Busy()) { ImGui::SameLine(); ImGui::TextDisabled("更新中..."); }
 
     // 作成フォーム
@@ -677,7 +677,7 @@ void DrawPrTab(EditorContext& ctx, const GitHubHost& host)
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::Button("閉じる##prc")) s.prCreateOpen = false;
+        if (ui::v2::Button("閉じる##prc")) s.prCreateOpen = false;
         ImGui::Separator();
     }
 
@@ -737,7 +737,7 @@ void DrawPrTab(EditorContext& ctx, const GitHubHost& host)
     const bool open = p.state == "OPEN";
     const bool canTree = open && !locked && static_cast<bool>(host.runTreeChange);
     ImGui::BeginDisabled(!canTree);
-    if (ImGui::Button("チェックアウト"))
+    if (ui::v2::Button("チェックアウト"))
     {
         // 先に未コミットの変更を確認する（あれば確認モーダル。なければそのままチェックアウト）
         s.checkoutNumber = p.number;
@@ -747,7 +747,7 @@ void DrawPrTab(EditorContext& ctx, const GitHubHost& host)
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("手元に取り込みます（シーンは保存・読み直しされます）");
     ImGui::SameLine();
     ImGui::BeginDisabled(!open || locked);
-    if (ImGui::Button("マージ...")) { s.openMerge = true; s.mergePr = p; }
+    if (ui::v2::Button("マージ...")) { s.openMerge = true; s.mergePr = p; }
     ImGui::EndDisabled();
     // マージ済み・クローズ済みの PR のブランチは、リモートからだけ消せる（手元のブランチには触れない）
     const bool sameRepoBranch = !p.isCrossRepository && !p.headRef.empty() && p.headRef != p.baseRef && p.headRef != env.repo.defaultBranch;
@@ -755,12 +755,12 @@ void DrawPrTab(EditorContext& ctx, const GitHubHost& host)
     {
         ImGui::SameLine();
         ImGui::BeginDisabled(locked);
-        if (ImGui::Button("リモートのブランチを削除..."))
+        if (ui::v2::Button("リモートのブランチを削除..."))
             OpenConfirm(s, ConfirmKind::DeleteRemote, "リモートのブランチ「" + p.headRef + "」を削除します（手元のブランチは消えません）。取り消せません。", p.headRef, p.number);
         ImGui::EndDisabled();
     }
     ImGui::SameLine();
-    if (ImGui::Button("ブラウザで開く##prd")) OpenBrowser(ctx, p.url);
+    if (ui::v2::Button("ブラウザで開く##prd")) OpenBrowser(ctx, p.url);
     if (open && p.isDraft) ImGui::TextDisabled("下書きです（マージ前にブラウザで「レビュー可能」にしてください）");
     if (open && p.mergeable == "CONFLICTING") ImGui::TextColored(kWarnCol, "競合があります");
     if (p.state == "MERGED" && env.branch == p.headRef)
@@ -816,7 +816,7 @@ void DrawPrTab(EditorContext& ctx, const GitHubHost& host)
     ImGui::Separator();
     InputStrMulti("##prcomment", s.prComment, ImVec2(-FLT_MIN, ui::Px(60)));
     ImGui::BeginDisabled(s.prComment.empty() || locked);
-    if (ImGui::Button("コメントする"))
+    if (ui::v2::Button("コメントする"))
     {
         const int n = p.number; const std::string body = s.prComment;
         StartOp("コメントを投稿", [root, repo, n, body](const std::atomic<bool>& c) {
@@ -857,11 +857,11 @@ void DrawIssueTab(EditorContext& ctx, const GitHubHost& host)
     if (InputStr("##islabel", s.isLabel, ImGuiInputTextFlags_EnterReturnsTrue)) { s.isList.dirty = true; }
     ImGui::SameLine(); ImGui::TextDisabled("ラベル");
     ImGui::SameLine();
-    if (ImGui::Button("更新##is")) { s.isList.dirty = true; s.isDetail.dirty = true; }
+    if (ui::v2::Button("更新##is")) { s.isList.dirty = true; s.isDetail.dirty = true; }
     ImGui::SameLine();
     if (ui::PrimaryButton("Issue を作成")) s.isCreateOpen = !s.isCreateOpen;
     ImGui::SameLine();
-    if (ImGui::Button("不具合を報告"))
+    if (ui::v2::Button("不具合を報告"))
     {
         // スクリーンショットをクリップボードへ → 環境情報入りの新規 Issue 画面をブラウザで開く（画像は人が貼る）
         if (host.captureScreenshotToClipboard) host.captureScreenshotToClipboard();
@@ -885,7 +885,7 @@ void DrawIssueTab(EditorContext& ctx, const GitHubHost& host)
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("画面をクリップボードへコピーして、環境情報入りの新規 Issue をブラウザで開きます。画像は貼り付けてください。");
     ImGui::SameLine();
-    if (ImGui::Button("ブラウザで開く##isweb") && !env.webUrl.empty()) OpenBrowser(ctx, env.webUrl + "/issues");
+    if (ui::v2::Button("ブラウザで開く##isweb") && !env.webUrl.empty()) OpenBrowser(ctx, env.webUrl + "/issues");
 
     if (s.isCreateOpen)
     {
@@ -906,7 +906,7 @@ void DrawIssueTab(EditorContext& ctx, const GitHubHost& host)
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::Button("閉じる##isc2")) s.isCreateOpen = false;
+        if (ui::v2::Button("閉じる##isc2")) s.isCreateOpen = false;
         ImGui::Separator();
     }
 
@@ -954,10 +954,10 @@ void DrawIssueTab(EditorContext& ctx, const GitHubHost& host)
     ImGui::BeginChild("##isdetail", ImVec2(0, 0), false);
     ImGui::Text("#%d  %s", is.number, is.title.c_str());
     ImGui::TextDisabled("%s  %s", is.state == "CLOSED" ? "閉じています" : "開いています", is.author.c_str());
-    if (ImGui::Button("ブラウザで開く##isd")) OpenBrowser(ctx, is.url);
+    if (ui::v2::Button("ブラウザで開く##isd")) OpenBrowser(ctx, is.url);
     ImGui::SameLine();
     ImGui::BeginDisabled(is.state == "CLOSED" || locked);
-    if (ImGui::Button("閉じる"))
+    if (ui::v2::Button("閉じる"))
     {
         const int n = is.number;
         StartOp("Issue を閉じる", [root, repo, n](const std::atomic<bool>& c) {
@@ -975,7 +975,7 @@ void DrawIssueTab(EditorContext& ctx, const GitHubHost& host)
     ImGui::Separator();
     InputStrMulti("##iscomment", s.isComment, ImVec2(-FLT_MIN, ui::Px(60)));
     ImGui::BeginDisabled(s.isComment.empty() || locked);
-    if (ImGui::Button("コメントする##is"))
+    if (ui::v2::Button("コメントする##is"))
     {
         const int n = is.number; const std::string body = s.isComment;
         StartOp("コメントを投稿", [root, repo, n, body](const std::atomic<bool>& c) {
@@ -1009,9 +1009,9 @@ void DrawActionsTab(EditorContext& ctx, const GitHubHost& host)
 
     if (ui::Checkbox("今のブランチだけ", &s.runThisBranch)) { s.runList.dirty = true; }
     ImGui::SameLine();
-    if (ImGui::Button("更新##run")) { s.runList.dirty = true; s.runJobs.dirty = true; }
+    if (ui::v2::Button("更新##run")) { s.runList.dirty = true; s.runJobs.dirty = true; }
     ImGui::SameLine();
-    if (ImGui::Button("ブラウザで開く##runweb") && !env.webUrl.empty()) OpenBrowser(ctx, env.webUrl + "/actions");
+    if (ui::v2::Button("ブラウザで開く##runweb") && !env.webUrl.empty()) OpenBrowser(ctx, env.webUrl + "/actions");
 
     FeedStatus("実行の一覧", s.runList.loaded, s.runList.Busy(), s.runList.res.ok, s.runList.res.error, s.runList.res.kind);
     const float listH = (std::max)(ui::Px(120), ImGui::GetContentRegionAvail().y * 0.42f);
@@ -1058,10 +1058,10 @@ void DrawActionsTab(EditorContext& ctx, const GitHubHost& host)
     if (sel)
     {
         ImGui::Text("%s  %s", sel->workflow.c_str(), sel->title.c_str());
-        if (ImGui::Button("ブラウザで開く##rund")) OpenBrowser(ctx, sel->url);
+        if (ui::v2::Button("ブラウザで開く##rund")) OpenBrowser(ctx, sel->url);
         ImGui::SameLine();
         ImGui::BeginDisabled(locked || sel->status != "completed");
-        if (ImGui::Button("失敗したジョブを再実行"))
+        if (ui::v2::Button("失敗したジョブを再実行"))
         {
             const std::int64_t id = sel->databaseId;
             StartOp("再実行", [root, repo, id](const std::atomic<bool>& c) {
@@ -1069,12 +1069,12 @@ void DrawActionsTab(EditorContext& ctx, const GitHubHost& host)
             });
         }
         ImGui::SameLine();
-        if (ImGui::Button("すべて再実行"))
+        if (ui::v2::Button("すべて再実行"))
             OpenConfirm(s, ConfirmKind::RerunAll, "この実行のすべてのジョブを再実行します（成功したジョブも含み、Actions の時間を使います）。", repo, sel->databaseId);
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::BeginDisabled(s.logTask.Busy() || sel->state != CheckState::Failure);
-        if (ImGui::Button("失敗ログを読む"))
+        if (ui::v2::Button("失敗ログを読む"))
         {
             const std::int64_t id = sel->databaseId;
             s.runLogFor = id;
@@ -1197,7 +1197,7 @@ void DrawReleaseTab(EditorContext& ctx, const GitHubHost& host)
     }
 
     ImGui::BeginDisabled(s.relCheck.Busy() || s.relFolder.empty() || !tagOk);
-    if (ImGui::Button("内容を確認"))
+    if (ui::v2::Button("内容を確認"))
     {
         const std::string folder = s.relFolder, tag = s.relTag;
         s.relCheck.Start([root, repo, folder, tag](const std::atomic<bool>& c) {
@@ -1331,7 +1331,7 @@ void DrawAccountTab(EditorContext& ctx, const GitHubHost& host)
     }
     TokenEnvWarning();
     ImGui::BeginDisabled(s.op.Busy());
-    if (ImGui::Button(e.accounts.empty() ? "ログイン" : "別のアカウントを追加")) StartLogin();
+    if (ui::v2::Button(e.accounts.empty() ? "ログイン" : "別のアカウントを追加")) StartLogin();
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::TextDisabled("別のコンソール窓が開きます。トークンはエンジンでは扱いません。");
@@ -1350,7 +1350,7 @@ void DrawAccountTab(EditorContext& ctx, const GitHubHost& host)
     ImGui::TextColored(e.repo.isPrivate ? kDim : kWarnCol, "%s", e.repo.isPrivate ? "非公開" : "公開");
     ImGui::TextDisabled("既定ブランチ: %s", e.repo.defaultBranch.c_str());
     if (!e.repo.description.empty()) ImGui::TextWrapped("%s", e.repo.description.c_str());
-    if (!e.webUrl.empty() && ImGui::Button("ブラウザで開く##acc")) OpenBrowser(ctx, e.webUrl);
+    if (!e.webUrl.empty() && ui::v2::Button("ブラウザで開く##acc")) OpenBrowser(ctx, e.webUrl);
 }
 
 // ---------------------------------------------------------------- モーダル
@@ -1406,7 +1406,7 @@ void DrawModals(EditorContext& ctx, const GitHubHost& host)
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::Button("やめる")) ImGui::CloseCurrentPopup();
+        if (ui::v2::Button("やめる")) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 
@@ -1443,7 +1443,7 @@ void DrawModals(EditorContext& ctx, const GitHubHost& host)
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::Button("やめる##conf")) { s.confirmKind = ConfirmKind::None; ImGui::CloseCurrentPopup(); }
+        if (ui::v2::Button("やめる##conf")) { s.confirmKind = ConfirmKind::None; ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
     }
 
@@ -1532,7 +1532,7 @@ void DrawModals(EditorContext& ctx, const GitHubHost& host)
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::Button("やめる##pub")) ImGui::CloseCurrentPopup();
+        if (ui::v2::Button("やめる##pub")) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     (void)ctx;

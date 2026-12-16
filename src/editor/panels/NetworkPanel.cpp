@@ -145,13 +145,13 @@ void NetworkPanel::RenderSettings(NetworkSystem& net, EditorContext& ctx, const 
         ImGui::TextColored(theme::Warn,
                            "接続中: 変更は保存しても現在のセッションには反映されません(次回接続から有効)。");
 
-    if (ImGui::Button("保存", ui::Px(120.0f, 0.0f)))
+    if (ui::v2::Button("保存", ui::Px(120.0f, 0.0f)))
     {
         net.SetConfig(m_staging);
         m_staging.Save(assetsDir + "network.json");
     }
     ImGui::SameLine();
-    if (ImGui::Button("既定値に戻す", ui::Px(120.0f, 0.0f)))
+    if (ui::v2::Button("既定値に戻す", ui::Px(120.0f, 0.0f)))
         m_staging = NetworkConfig{};
 
     ImGui::End();

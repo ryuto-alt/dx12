@@ -273,7 +273,7 @@ void DrawFileDialogs(State& s)
         }
         Anchor("button", "mg:btn:confirmDiscard");
         ImGui::SameLine();
-        const bool mgCancel = ImGui::Button("キャンセル", ui::Px(100.0f, 0.0f));
+        const bool mgCancel = ui::v2::Button("キャンセル", ui::Px(100.0f, 0.0f));
         ui::ConfirmSafeFocus();
         if (mgCancel || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         Anchor("button", "mg:btn:confirmCancel");
@@ -338,7 +338,7 @@ void DrawFileDialogs(State& s)
         }
         Anchor("button", "mg:btn:openOk");
         ImGui::SameLine();
-        if (ImGui::Button("キャンセル", ui::Px(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        if (ui::v2::Button("キャンセル", ui::Px(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 
@@ -392,7 +392,7 @@ void DrawFileDialogs(State& s)
         }
         Anchor("button", "mg:btn:saveOk");
         ImGui::SameLine();
-        if (ImGui::Button("キャンセル", ui::Px(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        if (ui::v2::Button("キャンセル", ui::Px(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     ImGui::PopStyleVar(2);

@@ -104,7 +104,7 @@ void McpBridgePanel::Render(McpBridge& bridge, EditorContext& ctx)
     if (snap.running)
     {
         ImGui::BeginDisabled();
-        ImGui::Button("導入中...", ImVec2(-FLT_MIN, 0));
+        ui::v2::Button("導入中...", ImVec2(-FLT_MIN, 0));
         ImGui::EndDisabled();
         ImGui::TextUnformatted(mcpinst::McpInstaller::StepLabel(snap.step));
         if (snap.progress > 0.0f && snap.progress < 1.0f)
@@ -113,7 +113,7 @@ void McpBridgePanel::Render(McpBridge& bridge, EditorContext& ctx)
     else
     {
         const char* label = serverFound ? "AI ツールへ再登録 / 更新する" : "ワンクリックで MCP をインストール";
-        if (ImGui::Button(label, ImVec2(-FLT_MIN, 0)))
+        if (ui::v2::Button(label, ImVec2(-FLT_MIN, 0)))
             installer.Start(MCP_SERVER_DIR);
         if (snap.step == mcpinst::McpInstaller::Step::Idle)
         {
@@ -158,7 +158,7 @@ void McpBridgePanel::Render(McpBridge& bridge, EditorContext& ctx)
         ImGui::InputTextMultiline("##mcp_json", js.data(), js.size() + 1,
                                   ImVec2(-FLT_MIN, ImGui::GetTextLineHeight() * 8.0f),
                                   ImGuiInputTextFlags_ReadOnly);
-        if (ImGui::Button(".mcp.json をコピー")) ImGui::SetClipboardText(js.c_str());
+        if (ui::v2::Button(".mcp.json をコピー")) ImGui::SetClipboardText(js.c_str());
     }
 
     ImGui::Separator();

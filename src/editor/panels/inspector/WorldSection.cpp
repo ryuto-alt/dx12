@@ -111,7 +111,7 @@ void InspectorPanel::SecInstanceGroup(entt::registry& reg, EditorContext& ctx, S
             ImGui::PopStyleColor();
             if (mr && (mr->uvScaleU != 1.0f || mr->uvScaleV != 1.0f))
                 WarnText("UV タイリングは頂点を書き換えるため、群（共有メッシュ）では使えません");
-            if (ImGui::Button("展開（個別エンティティへ戻す）"))
+            if (ui::v2::Button("展開（個別エンティティへ戻す）"))
                 ctx.pendingExplodeInstanceGroup = true;
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%u 個のエンティティに戻します（Undo できます）", n);
         }
@@ -305,7 +305,7 @@ void InspectorPanel::SecTrigger(entt::registry& reg, EditorContext& ctx, Scene*)
                 ImGui::PopID();
             }
             if (removeIdx >= 0) tr.actions.erase(tr.actions.begin() + removeIdx);
-            if (ImGui::Button("＋ アクション追加")) tr.actions.push_back(dx12e::TriggerAction{});
+            if (ui::v2::Button("＋ アクション追加")) tr.actions.push_back(dx12e::TriggerAction{});
             ImGui::TextDisabled("Play 中に評価。Target 空のアクションは Filter 対象に作用");
 
             // ★この節はウィジェットが多く changed を全部拾うと差分が大きいので、

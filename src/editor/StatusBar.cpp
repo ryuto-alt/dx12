@@ -128,6 +128,7 @@ void SetDevice(ID3D12Device* device) { if (device) g_device = device; }
 
 float GraphiteHeightPx()
 {
+    if (v2e::On()) return ui::Px(v2e::v2::Metrics().statusBarH);   // UI v2: 標準 38 / 詰め 34
     const th::Spec& sp = th::CurrentSpec();
     return ui::Px(static_cast<float>(sp.gg ? sp.gg->layout.statusBarH : 22));
 }
@@ -381,7 +382,7 @@ void RenderGraphite(const Input& in)
             ImGui::PushStyleColor(ImGuiCol_Text, th::TextDim);
             ImGui::PushStyleColor(ImGuiCol_Border, ImVec4());
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ui::Px(8.0f, 1.0f));
-            const bool clicked = ImGui::Button(lbl);
+            const bool clicked = ui::v2::Button(lbl);
             ImGui::PopStyleVar();
             ImGui::PopStyleColor(3);
             if (clicked) ImGui::OpenPopup("##CamQuickSettings");

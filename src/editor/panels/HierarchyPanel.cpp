@@ -1243,7 +1243,7 @@ void HierarchyPanel::DrawFolderDeleteModal(entt::registry& reg, EditorContext& c
 
     const ImVec2 btn = ui::Px(150.0f, 0.0f);
     bool close = false;
-    if (ImGui::Button("フォルダだけ削除", btn))
+    if (ui::v2::Button("フォルダだけ削除", btn))
     {
         const std::vector<entt::entity> moved = hier::UngroupFolders(reg, ctx, m_confirmFolders);
         ctx.ClearSelection();
@@ -1259,7 +1259,7 @@ void HierarchyPanel::DrawFolderDeleteModal(entt::registry& reg, EditorContext& c
         close = true;
     }
     ImGui::SameLine();
-    const bool cancel = ImGui::Button("キャンセル", btn) || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    const bool cancel = ui::v2::Button("キャンセル", btn) || ImGui::IsKeyPressed(ImGuiKey_Escape);
     ui::ConfirmSafeFocus();
     if (cancel) close = true;
     if (close)
@@ -1724,7 +1724,7 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
     ImGui::Separator();
 
     // Add entity menu（作成項目は editor/EditorCreateTable.h の表。空白の右クリックと共用）
-    if (ImGui::Button(ICON_PLUS " エンティティ追加"))
+    if (ui::v2::Button(ICON_PLUS " エンティティ追加"))
         ImGui::OpenPopup("AddEntityPopup");
 
     ui::PushMenuStyle();

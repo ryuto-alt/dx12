@@ -150,7 +150,7 @@ bool DrawPhysicsLayersEditor(const std::string& assetsDir)
         ImGui::TreePop();
     }
 
-    if (ImGui::Button("既定に戻す"))
+    if (ui::v2::Button("既定に戻す"))
     {
         lt.Reset();
         changed = true;

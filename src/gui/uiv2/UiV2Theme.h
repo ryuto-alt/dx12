@@ -22,6 +22,8 @@ struct DensityMetrics
     float headerH;    // インスペクターの部品見出し
     float tabH;       // ドックのタブ
     float toolbarH;   // ツールバーの 2 段目
+    float titleBarH;  // タイトルバー（メニュー行）
+    float statusBarH; // ステータスバー
 };
 
 bool Active();

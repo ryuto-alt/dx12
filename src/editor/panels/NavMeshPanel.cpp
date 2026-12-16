@@ -185,7 +185,7 @@ void RenderPathTest(Scene& scene, PanelState& st)
     pg::Float3("開始", st.testFrom, 0.1f);
     pg::Float3("目標", st.testTo, 0.1f);
     pg::Label("実行");
-    if (ImGui::Button("経路を計算", ImVec2(-FLT_MIN, 0)))
+    if (ui::v2::Button("経路を計算", ImVec2(-FLT_MIN, 0)))
     {
         st.testPoints = -1; st.testLength = 0.0f; st.testMsg.clear();
         if (scene.GetNavMesh().Empty())
@@ -240,14 +240,14 @@ void Render(Scene& scene, EditorContext& ctx)
 
     ImGui::Spacing();
     const float w = ImGui::GetContentRegionAvail().x;
-    if (ImGui::Button("ビルド", ImVec2(w * 0.48f, ui::Px(30))))
+    if (ui::v2::Button("ビルド", ImVec2(w * 0.48f, ui::Px(30))))
     {
         st.error.clear();
         if (!BuildForScene(scene, st.log, st.error))
             Logger::Warn("ナビメッシュのビルドに失敗: {}", st.error);
     }
     ImGui::SameLine();
-    if (ImGui::Button("クリア", ImVec2(-FLT_MIN, ui::Px(30))))
+    if (ui::v2::Button("クリア", ImVec2(-FLT_MIN, ui::Px(30))))
     {
         scene.GetNavMesh().Clear();
         st.log.clear(); st.error.clear(); st.testPoints = -1; st.testMsg.clear();

@@ -315,10 +315,10 @@ bool TransitionPreviewPanel::RenderWindow(EditorContext& ctx, int& defaultType, 
     ImGui::Spacing();
 
     // ================= 再生コントロール =================
-    if (ImGui::Button(m_playing ? "一時停止" : "▶ 再生", ImVec2(ui::Px(110.0f), 0.0f)))
+    if (ui::v2::Button(m_playing ? "一時停止" : "▶ 再生", ImVec2(ui::Px(110.0f), 0.0f)))
         m_playing = !m_playing;
     ImGui::SameLine();
-    if (ImGui::Button("最初から", ImVec2(ui::Px(110.0f), 0.0f)))
+    if (ui::v2::Button("最初から", ImVec2(ui::Px(110.0f), 0.0f)))
     {
         m_t       = 0.0f;
         m_playing = true;

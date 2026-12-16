@@ -169,7 +169,7 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
     if (m_viewDirty) RebuildView();
 
     // ============ ツールバー ============
-    if (ImGui::Button("クリア")) ClearLocal();
+    if (ui::v2::Button("クリア")) ClearLocal();
     ImGui::SameLine();
     ui::Checkbox("Play時クリア", &m_clearOnPlay);
     ImGui::SameLine();
@@ -206,7 +206,7 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, v2e::v2::V4(v2e::Mix(bg, 0xFFFFFFFF, 0.06f)));
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, v2e::v2::V4(v2e::Mix(bg, 0xFFFFFFFF, 0.10f)));
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, v2e::PF(4.0f));
-                if (ImGui::Button(buf)) { *on = !*on; m_viewDirty = true; }
+                if (ui::v2::Button(buf)) { *on = !*on; m_viewDirty = true; }
                 if (isErr && *on)
                     v2e::paint::StrokeRRect(ImGui::GetWindowDrawList(), v2e::R(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()), v2e::RC(4.0f), 1.0f,
                                             v2e::paint::StrokeAlign::Inside, v2e::U(tk::kBadEdge));
@@ -216,7 +216,7 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
             }
             ImGui::PushStyleColor(ImGuiCol_Text, *on ? col : theme::TextFaint);
             ImGui::PushStyleColor(ImGuiCol_Button, *on ? theme::GroupBg : theme::PanelBg);
-            if (ImGui::Button(buf)) { *on = !*on; m_viewDirty = true; }
+            if (ui::v2::Button(buf)) { *on = !*on; m_viewDirty = true; }
             ImGui::PopStyleColor(2);
         };
         // 右端から3個分を逆算して配置（入り切らない時は成り行きで続ける）

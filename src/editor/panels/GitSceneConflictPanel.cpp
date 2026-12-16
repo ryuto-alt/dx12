@@ -118,7 +118,7 @@ void RenderGitSceneConflictPanel(EditorContext& ctx, const Host& host)
             if (ImGui::SmallButton("すべて相手")) std::fill(fs.takeTheirs.begin(), fs.takeTheirs.end(), static_cast<char>(1));
             ImGui::SameLine(0, ui::Px(16.0f));
             ImGui::BeginDisabled(host.busy);
-            if (ImGui::Button("この内容で解決する"))
+            if (ui::v2::Button("この内容で解決する"))
             {
                 const std::string root = s.root;
                 const gitops::SceneConflictFile file = fs.file;

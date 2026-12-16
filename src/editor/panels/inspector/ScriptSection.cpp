@@ -158,7 +158,7 @@ void DrawLuaScriptSection(entt::registry& reg,
 
     if (!hasLua)
     {
-        if (ImGui::Button(ICON_PLUS " スクリプトを付ける", ImVec2(-1, 0)))
+        if (ui::v2::Button(ICON_PLUS " スクリプトを付ける", ImVec2(-1, 0)))
             ImGui::OpenPopup("PickScriptPopup");
         ImGui::TextDisabled("または AssetBrowser から .lua をドラッグ");
         if (ImGui::BeginPopup("PickScriptPopup"))
@@ -201,12 +201,12 @@ void DrawLuaScriptSection(entt::registry& reg,
         dx12e::pg::End();
     }
 
-    if (ImGui::Button("Reload##LuaScript"))
+    if (ui::v2::Button("Reload##LuaScript"))
     {
         if (scriptEngine) scriptEngine->ReloadScript(e);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Open in Editor##LuaScript"))
+    if (ui::v2::Button("Open in Editor##LuaScript"))
     {
         namespace fs = std::filesystem;
         fs::path abs = fs::path(assetsDir) / ls.scriptPath;
@@ -214,7 +214,7 @@ void DrawLuaScriptSection(entt::registry& reg,
                       nullptr, nullptr, SW_SHOWNORMAL);
     }
     ImGui::SameLine();
-    if (ImGui::Button("\xe5\xa4\x89\xe6\x9b\xb4##LuaScript"))  // 変更（別スクリプトへ差し替え）
+    if (ui::v2::Button("\xe5\xa4\x89\xe6\x9b\xb4##LuaScript"))  // 変更（別スクリプトへ差し替え）
         ImGui::OpenPopup("ChangeScriptPopup");
     if (ImGui::BeginPopup("ChangeScriptPopup"))
     {
@@ -224,7 +224,7 @@ void DrawLuaScriptSection(entt::registry& reg,
         ImGui::EndPopup();
     }
     ImGui::SameLine();
-    if (ImGui::Button("Detach##LuaScript"))
+    if (ui::v2::Button("Detach##LuaScript"))
     {
         // ★Undo を積んでいなかった。押すと LuaScript が公開プロパティごと消え、
         //   Ctrl+Z で戻らない（しかも代わりに 1 つ前の別操作が巻き戻る）。

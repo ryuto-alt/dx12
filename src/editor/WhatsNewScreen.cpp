@@ -420,7 +420,7 @@ Action Draw(State& s)
     ImGui::SetCursorScreenPos(ImVec2(wp.x + pad, fy + (footerH - btnH) * 0.5f));
     {
         const std::string label = std::string(ICON_EXTERNAL "  GitHub で全文を見る（") + GithubTag(s) + "）";
-        if (ImGui::Button(label.c_str(), ImVec2(0.0f, btnH))) act = Action::OpenGithub;
+        if (ui::v2::Button(label.c_str(), ImVec2(0.0f, btnH))) act = Action::OpenGithub;
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("既定のブラウザでリリースページを開きます");
     }
     ImGui::SetCursorScreenPos(ImVec2(wp.x + ws.x - pad - P(130.0f), fy + (footerH - btnH) * 0.5f));

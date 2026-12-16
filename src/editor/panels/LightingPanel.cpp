@@ -809,19 +809,19 @@ void RenderLightingPanel(Scene* scene,
             ImGui::Spacing();
             if (!dd.followCamera)
             {
-                if (ImGui::Button("カメラ追従に戻す##GiFollow", ImVec2(-1.0f, ui::Px(26.0f))))
+                if (ui::v2::Button("カメラ追従に戻す##GiFollow", ImVec2(-1.0f, ui::Px(26.0f))))
                     RunGiAction(scene, ctx, GiAction::FollowCamera);
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("プローブの格子をカメラの周りに置き、動くたびに間隔単位でずらします（近景と遠景の 2 段）。\n"
                                       "広いシーンでも範囲を気にしなくて済みます。");
             }
-            if (ImGui::Button(dd.followCamera ? "固定ボリュームにしてシーンに合わせる##GiRefit"
+            if (ui::v2::Button(dd.followCamera ? "固定ボリュームにしてシーンに合わせる##GiRefit"
                                               : "固定ボリュームをシーンに合わせ直す##GiRefit", ImVec2(-1.0f, ui::Px(26.0f))))
                 RunGiAction(scene, ctx, GiAction::RefitGrid);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("動かない物のバウンディングボックスを覆う固定の格子に置き直します（1 m 間隔・4096 個以内）。\n"
                                   "狭い 1 部屋だけのシーンで、カメラによらず光を一定にしたいときに使います。");
-            if (ImGui::Button("旧に戻す##GiToLegacy", ImVec2(-1.0f, ui::Px(26.0f))))
+            if (ui::v2::Button("旧に戻す##GiToLegacy", ImVec2(-1.0f, ui::Px(26.0f))))
                 RunGiAction(scene, ctx, GiAction::ToLegacy);
         }
         else
@@ -866,7 +866,7 @@ void RenderLightingPanel(Scene* scene,
             pg::Checkbox("背景を描く", &sky.drawSkybox, "OFF なら IBL だけ効かせて背景は塗りません");
             pg::End();
         }
-        if (ImGui::Button("環境マップを適用 / 再ベイク"))
+        if (ui::v2::Button("環境マップを適用 / 再ベイク"))
             ctx.pendingSkyboxRebake = true;
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("パスを変えた時だけ必要です（強度と背景 ON/OFF は即反映）");
@@ -1022,7 +1022,7 @@ void RenderLightingPanel(Scene* scene,
         {
             const LightingPreset& p = kLightingPresets[i];
             if (i % 3 != 0) ImGui::SameLine();
-            if (ImGui::Button(p.label, ImVec2(btnW, 0.0f)))
+            if (ui::v2::Button(p.label, ImVec2(btnW, 0.0f)))
             {
                 DirectionalLight sunBefore{};
                 const bool hasSun = (sun != entt::null);
@@ -1047,7 +1047,7 @@ void RenderLightingPanel(Scene* scene,
         }
 
         ImGui::Spacing();
-        if (ImGui::Button("3点ライトを置く", ImVec2(-FLT_MIN, 0.0f)))
+        if (ui::v2::Button("3点ライトを置く", ImVec2(-FLT_MIN, 0.0f)))
         {
             // 選択物（無ければ原点）を囲むキー / フィル / リムの 3 灯
             XMFLOAT3 pivot{0.0f, 0.0f, 0.0f};

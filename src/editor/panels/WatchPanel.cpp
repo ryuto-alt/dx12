@@ -324,7 +324,7 @@ void RenderWatchPanel(entt::registry& reg, ScriptEngine* scriptEngine, EditorCon
         ImGui::InputTextWithHint("##watchPath", "部品.フィールド（例: Transform.position.y）", st.addPath, sizeof(st.addPath));
         ImGui::SameLine();
         ImGui::BeginDisabled(!canAdd);
-        if (ImGui::Button("追加##watchAdd"))
+        if (ui::v2::Button("追加##watchAdd"))
         {
             std::string err;
             if (!WatchAddComponentField(reg, ctx, ctx.selectedEntity, st.addPath, &err))

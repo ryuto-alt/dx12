@@ -425,6 +425,7 @@ public:
     bool paused = false;
     // D5: Play 中の時間倍率（0.1〜4。core/TimeControlLogic.h）とコマ送りの要求。
     //   Application::Update が毎フレーム GameClock へ写す。Play の開始・終了で 1 / false へ戻す。
+    std::string gitBranch;           // UI v2: ツールバー右のブランチ表示（Application が Git の状態更新で書く。空 = 非表示）
     float playTimeScale   = 1.0f;
     bool  playStepRequest = false;   // 一時停止中に 1 フレーム進める（F6 / ツールバー「▶|」）。Application が消費して false へ戻す
     // D5: Lua debug.line / text … の表示（OFF なら何も溜めず何も描かない＝ゴールデン不変）。debugDraw は Application が毎フレーム張る（文字の描画用）。

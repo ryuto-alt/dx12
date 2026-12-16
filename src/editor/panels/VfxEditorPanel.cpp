@@ -565,9 +565,9 @@ void VfxEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const
     ImGui::BeginChild("##VfxAssetList", ImVec2(ui::Px(170.0f), 0.0f), true);
     ImGui::TextDisabled("VFX アセット");
     ImGui::Separator();
-    if (ImGui::Button("＋ 新規 New", ImVec2(-1.0f, 0.0f)))
+    if (ui::v2::Button("＋ 新規 New", ImVec2(-1.0f, 0.0f)))
         m_doc.RequestDiscardThen(dirty, [this] { NewAsset(); });   // 未保存の変更があれば確認してから
-    if (ImGui::Button("更新 Refresh", ImVec2(-1.0f, 0.0f))) RefreshAssetList(assetsDir);
+    if (ui::v2::Button("更新 Refresh", ImVec2(-1.0f, 0.0f))) RefreshAssetList(assetsDir);
     ImGui::Separator();
     for (auto& nm : m_assetNames)
     {
@@ -595,17 +595,17 @@ void VfxEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const
     // ファイル名の検証・上書き確認・失敗のトーストは共通部品（ToolDocSession）が行う。
     auto onSaved = [this, assetsDir](const std::string&) { RefreshAssetList(assetsDir); };
     auto doSave  = [this](const std::string& path) { return SaveAsset(path); };
-    if (ImGui::Button("保存 Save"))
+    if (ui::v2::Button("保存 Save"))
         m_doc.RequestSave(ctx, assetsDir + "vfx/", m_current.name, /*saveAs=*/false, doSave, onSaved);
 
     ImGui::SameLine();
-    if (ImGui::Button("名前を付けて保存 Save As"))
+    if (ui::v2::Button("名前を付けて保存 Save As"))
         m_doc.RequestSave(ctx, assetsDir + "vfx/", m_current.name, /*saveAs=*/true, doSave, onSaved);
 
     if (m_doc.HasPath())
     {
         ImGui::SameLine();
-        if (ImGui::Button("削除 Delete"))
+        if (ui::v2::Button("削除 Delete"))
         {
             // 確認 → ごみ箱 → 結果を見てから通知。成功したら新規の状態へ戻す。
             m_doc.RequestDelete(m_doc.Path(), [this, assetsDir] { RefreshAssetList(assetsDir); NewAsset(); });
@@ -679,7 +679,7 @@ void VfxEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const
     {
         ImGui::Dummy(ui::Px(256.0f, 256.0f));
     }
-    if (ImGui::Button("プレビューをクリア Clear", ImVec2(ui::Px(256.0f), 0.0f)))
+    if (ui::v2::Button("プレビューをクリア Clear", ImVec2(ui::Px(256.0f), 0.0f)))
         m_previewParticles.Clear();
     ImGui::TextDisabled("ドラッグ:回転 / ホイール:ズーム");
     ImGui::EndGroup();
@@ -769,17 +769,17 @@ void VfxEditorPanel::RenderWindow(entt::registry& reg, EditorContext& ctx, const
     const bool canApply = ctx.selectedEntity != entt::null && reg.valid(ctx.selectedEntity)
                         && reg.all_of<ParticleEmitter>(ctx.selectedEntity);
     if (!canApply) ImGui::BeginDisabled();
-    if (ImGui::Button("選択エンティティへ適用")) RequestApply(reg, ctx, /*asNewLayer=*/false);
+    if (ui::v2::Button("選択エンティティへ適用")) RequestApply(reg, ctx, /*asNewLayer=*/false);
     ImGui::SetItemTooltip("選択中の放出器の 1 枚目を、このアセットの内容で置き換えます");
     ImGui::SameLine();
-    if (ImGui::Button("レイヤーとして追加"))    ApplyToSelected(reg, ctx, /*asNewLayer=*/true);
+    if (ui::v2::Button("レイヤーとして追加"))    ApplyToSelected(reg, ctx, /*asNewLayer=*/true);
     ImGui::SetItemTooltip("既存のレイヤーを残したまま 1 枚足します。\n"
                           "炎の上に煙、その上に火の粉、のように重ねられます");
     if (!canApply) ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("新規エンティティとして配置")) SpawnEntity(reg, ctx, scene, assetsDir);
+    if (ui::v2::Button("新規エンティティとして配置")) SpawnEntity(reg, ctx, scene, assetsDir);
     ImGui::SameLine();
-    if (ImGui::Button("Luaコードをコピー"))
+    if (ui::v2::Button("Luaコードをコピー"))
     {
         ImGui::SetClipboardText(BuildLuaSnippet().c_str());
         m_statusMsg = "Luaコードをクリップボードにコピーしました";

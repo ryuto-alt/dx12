@@ -277,16 +277,16 @@ void RenderLuaDebuggerPanel(EditorContext& ctx)
     ImGui::BeginDisabled(!stopped);
     if (ui::PrimaryButton("続行  F9")) dbg.Continue();
     ImGui::SameLine();
-    if (ImGui::Button("ステップオーバー  F10")) dbg.StepOver();
+    if (ui::v2::Button("ステップオーバー  F10")) dbg.StepOver();
     ImGui::SameLine();
-    if (ImGui::Button("ステップイン  Ctrl+F10")) dbg.StepIn();
+    if (ui::v2::Button("ステップイン  Ctrl+F10")) dbg.StepIn();
     ImGui::SameLine();
-    if (ImGui::Button("ステップアウト  Shift+F10")) dbg.StepOut();
+    if (ui::v2::Button("ステップアウト  Shift+F10")) dbg.StepOut();
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(stopped);
-    if (dbg.IsPauseRequested()) { if (ImGui::Button("一時停止を取り消す")) dbg.CancelPause(); }
-    else if (ImGui::Button("次の行で止める")) dbg.Pause();
+    if (dbg.IsPauseRequested()) { if (ui::v2::Button("一時停止を取り消す")) dbg.CancelPause(); }
+    else if (ui::v2::Button("次の行で止める")) dbg.Pause();
     ImGui::EndDisabled();
 
     bool boe = dbg.BreakOnError();
@@ -336,7 +336,7 @@ void RenderLuaDebuggerPanel(EditorContext& ctx)
         st.scrollToCurrent = false;
     }
     ImGui::SameLine();
-    if (stopped && ImGui::Button("止まった位置へ")) { st.viewFile.clear(); st.scrollToCurrent = true; }
+    if (stopped && ui::v2::Button("止まった位置へ")) { st.viewFile.clear(); st.scrollToCurrent = true; }
 
     ImGui::Spacing();
 

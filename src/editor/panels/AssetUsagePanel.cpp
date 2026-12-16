@@ -211,7 +211,7 @@ void DrawUnusedWindow(EditorContext& ctx, State& s)
         s.unusedScanned = true;
         s.sel.clear();
     }
-    if (ImGui::Button("再スキャン"))
+    if (ui::v2::Button("再スキャン"))
     {
         Rebuild(s);
         s.unused = au::FindUnused(s.idx);
@@ -269,17 +269,17 @@ void DrawUnusedWindow(EditorContext& ctx, State& s)
 
     uint64_t selBytes = 0;
     for (const au::UnusedItem& it : s.unused) if (s.sel.count(it.rel)) selBytes += it.size;
-    if (ImGui::Button("確実な未使用をすべて選ぶ"))
+    if (ui::v2::Button("確実な未使用をすべて選ぶ"))
     {
         s.sel.clear();
         for (const au::UnusedItem& it : s.unused) if (it.cls == au::UnusedClass::Unused) s.sel.insert(it.rel);
     }
     ImGui::SameLine();
-    if (ImGui::Button("選択を外す")) s.sel.clear();
+    if (ui::v2::Button("選択を外す")) s.sel.clear();
     ImGui::SameLine();
     ImGui::BeginDisabled(s.sel.empty() || ctx.isPlaying);
     const std::string trashLabel = "ごみ箱へ（" + std::to_string(s.sel.size()) + " 個 / " + au::FormatBytes(selBytes) + "）";
-    if (ImGui::Button(trashLabel.c_str())) { s.confirmOpen = true; ImGui::OpenPopup("未使用アセットをごみ箱へ##UnusedTrash"); }
+    if (ui::v2::Button(trashLabel.c_str())) { s.confirmOpen = true; ImGui::OpenPopup("未使用アセットをごみ箱へ##UnusedTrash"); }
     vinput_gui::AnchorLastItem("button", "unusedassets.trash");   // dx12_imgui_find 用
     ImGui::EndDisabled();
 
@@ -290,7 +290,7 @@ void DrawUnusedWindow(EditorContext& ctx, State& s)
         ImGui::TextUnformatted("OS のごみ箱から元に戻せます。");
         ImGui::PopStyleColor();
         ImGui::Spacing();
-        if (ImGui::Button("ごみ箱へ", ui::Px(140.0f, 0.0f)))
+        if (ui::v2::Button("ごみ箱へ", ui::Px(140.0f, 0.0f)))
         {
             int ok = 0; std::string failed;
             for (const std::string& rel : std::set<std::string>(s.sel))
@@ -308,7 +308,7 @@ void DrawUnusedWindow(EditorContext& ctx, State& s)
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        if (ui::v2::Button("キャンセル", ui::Px(120.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
         {
             s.confirmOpen = false;
             ImGui::CloseCurrentPopup();

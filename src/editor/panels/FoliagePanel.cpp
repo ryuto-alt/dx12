@@ -308,7 +308,7 @@ void Render(Scene& scene, EditorContext& ctx, const std::string& assetsDir)
         if (layers.empty())
         {
             ImGui::TextDisabled("FoliageLayer がありません。");
-            if (ImGui::Button("＋ 植生レイヤーを作る"))
+            if (ui::v2::Button("＋ 植生レイヤーを作る"))
             {
                 entt::entity ne = reg.create();
                 reg.emplace<NameTag>(ne, NameTag{"Foliage"});
@@ -405,7 +405,7 @@ void Render(Scene& scene, EditorContext& ctx, const std::string& assetsDir)
             }
         }
         ImGui::SameLine();
-        if (ImGui::Button("全部消す") && haveLayer)
+        if (ui::v2::Button("全部消す") && haveLayer)
         {
             FoliageLayer& layer = reg.get<FoliageLayer>(s.activeLayer);
             const FoliageLayer before = layer;
@@ -417,7 +417,7 @@ void Render(Scene& scene, EditorContext& ctx, const std::string& assetsDir)
             std::snprintf(s.lastMessage, sizeof(s.lastMessage), "全部消しました");
         }
         ImGui::SameLine();
-        if (ImGui::Button("保存") && haveLayer)
+        if (ui::v2::Button("保存") && haveLayer)
         {
             const NameTag* nt = reg.try_get<NameTag>(s.activeLayer);
             std::string ferr;

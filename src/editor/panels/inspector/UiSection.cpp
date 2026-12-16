@@ -105,7 +105,7 @@ void InspectorPanel::SecUIRect(entt::registry& reg, EditorContext& ctx, Scene*)
                                 std::fabs(ur.anchorMax.x - kAxis[col][1]) < 1e-4f &&
                                 std::fabs(ur.anchorMin.y - kAxis[row][0]) < 1e-4f &&
                                 std::fabs(ur.anchorMax.y - kAxis[row][1]) < 1e-4f;
-                            if (ImGui::Button("##anchor", ImVec2(cell, cell)))
+                            if (ui::v2::Button("##anchor", ImVec2(cell, cell)))
                             {
                                 // 見た目の位置を維持: 新旧アンカー差 × 親サイズぶん offset を補正
                                 ur.offsetMin.x += pw * (ur.anchorMin.x - kAxis[col][0]);
@@ -168,7 +168,7 @@ void InspectorPanel::SecUIRect(entt::registry& reg, EditorContext& ctx, Scene*)
                         {
                             if (col) ImGui::SameLine(0.0f, ui::Px(3.0f));
                             ImGui::PushID(row * 3 + col);
-                            if (ImGui::Button(kPlaceLabels[row][col], ImVec2(cell, cell)))
+                            if (ui::v2::Button(kPlaceLabels[row][col], ImVec2(cell, cell)))
                             {
                                 if (uiedit::ApplyUiPlacement(reg, ctx.selectedEntity, col, row))
                                     changed = true;
@@ -885,7 +885,7 @@ void InspectorPanel::SecUIAnimPlayer(entt::registry& reg, EditorContext& ctx, Sc
                     "再生完了時に EventBus へ発火するイベント名（空=発火しない）");
                 pg::End();
             }
-            if (ImGui::Button("UIアニメーションを開く"))
+            if (ui::v2::Button("UIアニメーションを開く"))
             {
                 // ★フラグだけ立てると「前回開いていたクリップ」が出たままになる。
                 //   気づかず編集して保存すると**無関係な .uianim を上書きする**。

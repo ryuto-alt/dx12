@@ -29,7 +29,7 @@ void DrawPhysicalCamera(InspectorSectionCtx& c)
 
     if (!reg.all_of<PhysicalCameraComponent>(e))
     {
-        if (ImGui::Button("物理カメラを付ける"))
+        if (ui::v2::Button("物理カメラを付ける"))
         {
             reg.emplace<PhysicalCameraComponent>(e);
             ctx.undoSystem.PushCommand(std::make_unique<AddComponentCommand<PhysicalCameraComponent>>(&reg, e, PhysicalCameraComponent{}, "PhysicalCamera"));
