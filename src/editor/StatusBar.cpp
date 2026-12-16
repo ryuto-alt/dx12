@@ -6,6 +6,7 @@
 #include "editor/ThemeGraphite.gen.h"   // GgLayout / GgChrome の寸法と色だけ読む
 #include "editor/UiMotion.h"
 #include "editor/UiWidgets.h"
+#include "editor/UiV2Editor.h"
 #include "core/GameClock.h"
 #include "core/Version.h"
 #include "core/mcp/FleetGuard.h"        // QueryVideoMemoryMB
@@ -93,6 +94,7 @@ struct Seg
     const char* label = "";
     std::string value;
     int         cells = -1;       // ミニゲージの塗り数（-1 = ゲージ無し）
+    int         spark = 0;        // UI v2: スパークライン（1 = FPS / 2 = ms の履歴）
     int         level = 0;        // 0 通常 / 1 警告 / 2 危険
     int         priority = 0;     // 小さいほど先に落とす
     bool        button = false;   // カメラ速度のボタン
@@ -101,6 +103,24 @@ struct Seg
 };
 
 constexpr int kGaugeCells = 8;
+
+// UI v2: ステータスバーのスパークライン用の履歴（直近 約 4 秒。毎フレーム 1 点）。
+constexpr int kSparkN = 64;
+float g_fpsHist[kSparkN] = {};
+float g_msHist[kSparkN] = {};
+int   g_histHead = 0, g_histCount = 0;
+void PushHist(float fps, float ms)
+{
+    g_fpsHist[g_histHead] = fps; g_msHist[g_histHead] = ms;
+    g_histHead = (g_histHead + 1) % kSparkN;
+    if (g_histCount < kSparkN) ++g_histCount;
+}
+// 古い順に n 点（i = 0 が最古）。
+float HistAt(const float* h, int i)
+{
+    const int start = (g_histHead - g_histCount + kSparkN) % kSparkN;
+    return h[(start + i) % kSparkN];
+}
 } // namespace
 
 void SetDevice(ID3D12Device* device) { if (device) g_device = device; }
@@ -153,6 +173,9 @@ void RenderGraphite(const Input& in)
     auto& reg = in.scene->GetRegistry();
     const bool det = ui::clock::Deterministic();
     if (!det) RefreshProbe();
+    const bool v2 = v2e::On();
+    const int nCells = v2 ? v2e::tok::kCellsDefault : kGaugeCells;
+    if (v2 && !det && in.clock->GetFPS() > 0.0f) PushHist(in.clock->GetFPS(), 1000.0f / in.clock->GetFPS());
 
     const float H = GraphiteHeightPx();
     const ImGuiViewport* mainVp = ImGui::GetMainViewport();
@@ -188,7 +211,14 @@ void RenderGraphite(const Input& in)
     const chrome::RunState rs = !in.isPlaying ? chrome::RunState::Edit
                               : (ctx.paused ? chrome::RunState::Paused : chrome::RunState::Play);
     float x = wp.x + ui::Px(12.0f);
-    if (rs != chrome::RunState::Edit)
+    if (v2)
+    {
+        // A+: 状態の点（編集中 = 薄い点 / 再生中 = 黄 / 一時停止 = 橙）。左の棒は使わない。
+        const v2e::tok::Rgba dc = rs == chrome::RunState::Play ? v2e::tok::kAcc : rs == chrome::RunState::Paused ? v2e::tok::kWarn : v2e::tok::kT3;
+        v2e::paint::Circle(dl, x + ui::PxF(4.0f), wp.y + H * 0.5f, ui::PxF(3.5f), v2e::U(dc));
+        x += ui::Px(14.0f);
+    }
+    else if (rs != chrome::RunState::Edit)
     {
         // 予算 09: 状態表示の左 2px（一時停止は破線 4/2）。再生中だけ出る＝編集中の黄には数えない。
         const float y0 = wp.y + ui::Px(4.0f), y1 = wp.y + H - ui::Px(4.0f);
@@ -249,14 +279,16 @@ void RenderGraphite(const Input& in)
     {
         Seg s; s.label = "FPS"; s.priority = 8;
         s.value = det ? "—" : fmt("%.0f", fps);
-        s.cells = det ? 0 : chrome::GaugeCells(fps, 144.0f, kGaugeCells);
+        s.cells = det ? 0 : chrome::GaugeCells(fps, 144.0f, nCells);
+        s.spark = v2 ? 1 : 0;
         segs.push_back(s);
     }
     {
         const float ms = fps > 0.0f ? 1000.0f / fps : 0.0f;
         Seg s; s.label = "ms"; s.priority = 5;
         s.value = det ? "—" : fmt("%.1f", ms);
-        s.cells = det ? 0 : chrome::GaugeCells(ms, 33.3f, kGaugeCells);
+        s.cells = det ? 0 : chrome::GaugeCells(ms, 33.3f, nCells);
+        s.spark = v2 ? 2 : 0;
         s.level = det ? 0 : (ms > 33.3f ? 2 : (ms > 16.7f ? 1 : 0));
         segs.push_back(s);
     }
@@ -264,7 +296,7 @@ void RenderGraphite(const Input& in)
         Seg s; s.label = "VRAM"; s.priority = 6;
         const float r = det ? -1.0f : chrome::VramRatio(g_probe.vramUsedMB, g_probe.vramBudgetMB);
         s.value = r < 0.0f ? "—" : fmt("%.1f GB", g_probe.vramUsedMB / 1024.0);
-        s.cells = r < 0.0f ? 0 : chrome::GaugeCells(r, 1.0f, kGaugeCells);
+        s.cells = r < 0.0f ? 0 : chrome::GaugeCells(r, 1.0f, nCells);
         s.level = r < 0.0f ? 0 : chrome::VramLevel(r);
         segs.push_back(s);
     }
@@ -296,7 +328,8 @@ void RenderGraphite(const Input& in)
         segs.insert(segs.begin(), s);
     }
 
-    const float cellW = ui::Px(5.0f), cellH = ui::Px(6.0f);
+    const float cellW = ui::Px(v2 ? v2e::tok::kCellW + v2e::tok::kCellGap : 5.0f), cellH = ui::Px(v2 ? v2e::tok::kCellH : 6.0f);
+    const float sparkW = ui::Px(56.0f);
     const float gapIn = ui::Px(6.0f), gapSeg = ui::Px(20.0f);
     ui::PushMono();
     for (Seg& s : segs)
@@ -304,7 +337,8 @@ void RenderGraphite(const Input& in)
         float w = 0.0f;
         if (*s.label) w += ImGui::CalcTextSize(s.label).x + (s.value.empty() ? 0.0f : gapIn);
         w += ImGui::CalcTextSize(s.value.c_str()).x;
-        if (s.cells >= 0) w += gapIn + cellW * static_cast<float>(kGaugeCells);
+        if (s.cells >= 0) w += gapIn + cellW * static_cast<float>(nCells);
+        if (s.spark) w += gapIn + sparkW;
         if (s.button) w += ImGui::GetStyle().FramePadding.x * 2.0f;
         s.w = w;
     }
@@ -373,13 +407,58 @@ void RenderGraphite(const Input& in)
             {
                 cx += gapIn;
                 const float by = std::floor(wp.y + (H - cellH) * 0.5f);
-                const ImU32 off = ImGui::GetColorU32(gg.chrome.tickMajor);
-                const ImU32 fill = ImGui::GetColorU32(s.level == 2 ? th::BadText : (s.level == 1 ? th::WarnText : th::Text));
-                for (int c = 0; c < kGaugeCells; ++c)
+                if (v2)
                 {
-                    const float cx0 = std::floor(cx + cellW * static_cast<float>(c));
-                    dl->AddRectFilled(ImVec2(cx0, by), ImVec2(cx0 + (std::max)(1.0f, cellW - th::HairPx() - 1.0f), by + cellH), c < s.cells ? fill : off);
+                    // A+: 12 セルの分割バー（4px + 2px のすき間、高さ 10）。予算線（太い 1 本）。超過のセルは橙。
+                    const int limit = s.priority == 8 ? nCells : (s.priority == 5 ? nCells / 2 : (nCells * 5) / 6);
+                    const float cw = ui::PxF(v2e::tok::kCellW), cg = ui::PxF(v2e::tok::kCellGap), ch = cellH;
+                    const float by2 = std::floor(wp.y + (H - ch) * 0.5f);
+                    for (int c = 0; c < nCells; ++c)
+                    {
+                        v2e::tok::Rgba col = c < s.cells ? v2e::tok::kCellOn : v2e::tok::kCellOff;
+                        if (c < s.cells && s.label[0] == 'm' && c >= limit) col = v2e::tok::kWarn;
+                        if (c < s.cells && s.label[0] == 'V' && c >= limit) col = v2e::tok::kWarn;
+                        const float x0c = cx + (cw + cg) * static_cast<float>(c);
+                        v2e::paint::FillRRect(dl, v2e::paint::Rect{x0c, by2, x0c + cw, by2 + ch}, v2e::paint::Corners::All(ui::PxF(1.0f)), v2e::U(col));
+                    }
+                    if (s.label[0] != 'F')
+                    {
+                        const float lx = cx + (cw + cg) * static_cast<float>(limit) - cg * 0.5f - ui::PxF(1.0f);
+                        v2e::paint::FillRRect(dl, v2e::paint::Rect{lx, by2 - ui::PxF(3.0f), lx + ui::PxF(2.0f), by2 + ch + ui::PxF(3.0f)}, v2e::paint::Corners{}, v2e::U(v2e::tok::kT1));
+                    }
+                    cx += (cw + cg) * static_cast<float>(nCells);
                 }
+                else
+                {
+                    const ImU32 off = ImGui::GetColorU32(gg.chrome.tickMajor);
+                    const ImU32 fill = ImGui::GetColorU32(s.level == 2 ? th::BadText : (s.level == 1 ? th::WarnText : th::Text));
+                    for (int c = 0; c < kGaugeCells; ++c)
+                    {
+                        const float cx0 = std::floor(cx + cellW * static_cast<float>(c));
+                        dl->AddRectFilled(ImVec2(cx0, by), ImVec2(cx0 + (std::max)(1.0f, cellW - th::HairPx() - 1.0f), by + cellH), c < s.cells ? fill : off);
+                    }
+                }
+            }
+            if (s.spark && g_histCount > 1)
+            {
+                // A+: 直近の履歴の折れ線（1.5px・終点の点・予算線）。FPS は 60 / ms は 16.7 を予算線にする。
+                cx += gapIn;
+                const float* hist = s.spark == 1 ? g_fpsHist : g_msHist;
+                const float top = s.spark == 1 ? 144.0f : 33.3f, budget = s.spark == 1 ? 60.0f : 16.7f;
+                const float sy0 = wp.y + ui::Px(4.0f), sy1 = wp.y + H - ui::Px(4.0f);
+                auto Y = [&](float v) { return sy1 - (sy1 - sy0) * std::clamp(v / top, 0.0f, 1.0f); };
+                v2e::paint::HLine(dl, cx, cx + sparkW, Y(budget), v2e::U(v2e::tok::kT4));
+                float px = 0, py = 0;
+                const bool over = s.level >= 1;
+                for (int i = 0; i < g_histCount; ++i)
+                {
+                    const float sx = cx + sparkW * static_cast<float>(i) / static_cast<float>(kSparkN - 1);
+                    const float sy = Y(HistAt(hist, i));
+                    if (i > 0) v2e::paint::Line(dl, px, py, sx, sy, ui::PxF(1.5f), v2e::paint::Cap::Round, v2e::U(over ? v2e::tok::kWarn : v2e::tok::kT2));
+                    px = sx; py = sy;
+                }
+                v2e::paint::Circle(dl, px, py, ui::PxF(2.2f), v2e::U(over ? v2e::tok::kWarn : v2e::tok::kT1));
+                cx += sparkW;
             }
         }
         ui::PopMono();

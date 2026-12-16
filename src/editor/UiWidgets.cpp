@@ -279,10 +279,10 @@ void ToolButtonFace(ImDrawList* dl, ImVec2 mn, ImVec2 mx, bool active, bool hov,
         // A+: ゴースト / アイコンボタン。ホバー S3、押下・選択 S4（選択は 1px の縁つき）。拡大縮小はしない。
         const float hv = v2e::Hover01(id, hov);
         const float r = v2e::PF(6.0f);
-        const v2e::tok::Rgba face = (held || active) ? v2e::tok::kS4 : v2e::tok::kS3;
+        const v2e::tok::Rgba fcol = (held || active) ? v2e::tok::kS4 : v2e::tok::kS3;
         const float k = (active || held) ? 1.0f : hv;
         if (k > 0.004f)
-            v2e::paint::FillRRect(dl, v2e::R(mn, mx), v2e::paint::Corners::All(r), v2e::UA(face, k));
+            v2e::paint::FillRRect(dl, v2e::R(mn, mx), v2e::paint::Corners::All(r), v2e::UA(fcol, k));
         if (active) v2e::paint::StrokeRRect(dl, v2e::R(mn, mx), v2e::paint::Corners::All(r), 1.0f, v2e::paint::StrokeAlign::Inside, v2e::U(v2e::tok::kLineStrong));
         return;
     }
