@@ -46,13 +46,27 @@ end
 
 function OnUpdate(self, dt)       -- 毎フレーム（dt=秒）
 end
+
+-- 以下は任意。定義したスクリプトにだけコストがかかる（読み込み時に持っているかを 1 回調べる）
+function OnFixedUpdate(self, dt) end   -- 物理の固定ステップごと（Jolt を進める直前。1 フレームに 0〜8 回）。dt は固定
+function OnLateUpdate(self, dt) end    -- 全エンティティの OnUpdate の後（カメラ追従など）
+function OnContactEnter(self, other, contact) end  -- 物理の非トリガー同士の接触の開始
+function OnContactStay(self, other, contact) end   -- 触れている間、毎フレーム
+function OnContactExit(self, other, contact) end   -- 離れたとき
 ```
+
+接触コールバックの `other` は相手の `Entity`、`contact` は `{point=Vec3, normal=Vec3, impulse=number}`。
+`normal` は**相手から自分へ向く**（床に着地した箱の `normal` は上向き）。`impulse` は Enter だけで、接触時の相対速度の法線成分 × 換算質量の概算（ソルバー後の実インパルスではない。着地の強さの目安に使う）。
+Trigger（センサー）は対象外（従来どおり `events:on("engine.contact.enter", fn)`。このイベントにも `nx/ny/nz/impulse` が付く）。
+Jolt のスレッドで積んだ接触をキューにため、次フレームの `UpdateAttachedScripts` の頭（各 `OnUpdate` の前）でまとめて配る。
 
 `self` に常に入るキー: `entity` / `name` / `transform` / `enabled` ＋ `properties` 宣言値。
 スクリプト本体は `lua.globals()` をフォールバック環境とするため、**全グローバル（`scene` / `camera` / `input` / `audio` / `physics` / `events` / `ui` / `fx` / 各ヘルパー）にアクセスできる**。
 
 ### グローバルスクリプト（`game.lua`）
 プロジェクト全体の `game.lua` はトップレベルの `OnStart()` / `OnUpdate(dt)`（`self` 無し）を使う。コンポーネント方式では任意。
+
+`game.lua` でも `OnFixedUpdate(dt)` / `OnLateUpdate(dt)` が使える（`self` 無し）。`OnContact*` はコンポーネント専用。
 
 > `OnStart()` が呼ばれるのは**ゲームプレイが始まる瞬間**だけ:
 > Play 開始 / ランタイムのシーン切替（`loadScene`）/ 配布ゲームの起動。
@@ -940,6 +954,17 @@ Lighting.pulse(alarm, 0.8, 0.5, 4.0)
 | `print(...)` | `log` と同じ経路に出る（素の `print` はどこにも出ないため差し替え済み） |
 | `saveNum(key, v)` | シーンをまたいで残る数値ストア（スコア受け渡し等） |
 | `loadNum(key, def?)` | 値を取得（無ければ def or 0） |
+
+### game — シーンをまたぐ状態とセーブスロット（`.` で呼ぶ）
+| API | 説明 |
+|---|---|
+| `game.state` | シーンを切り替えても残る Lua テーブル。Play 開始で空、Stop で捨てる。数値・文字列・真偽・入れ子のテーブルだけ入れられる（`Vec3` も可）。関数・Entity・循環参照は保存・シーン切替の時点で名指しのエラー（`game.state.a.b: function`） |
+| `game.saveState(slot)` → `ok, err` | `game.state` を `gamestate/<slot>.json` へ保存。JSON（`version` 付き）で、一時ファイルへ書いてから置き換えるので途中で落ちても壊れない |
+| `game.loadState(slot)` → `ok, err` | 読んで `game.state` を差し替える。壊れたファイル・知らない版・無いスロットは `false` と理由 |
+| `game.hasState(slot)` / `game.deleteState(slot)` | 有無 / 削除（→ bool） |
+
+スロット名は英数字と `_` `-` の 1〜64 文字。保存先は `settings.json` と同じ場所の `gamestate/`（エディタ: プロジェクト直下、配布ゲーム: exe の隣）。`savePersist`（数値 1 個）はそのまま残る。
+`loadState` は `game.state` を別のテーブルに差し替えるので、`local s = game.state` を長く持たず、使うたびに `game.state` を引く。MCP は `game_state`（get / set / list_slots）。
 
 > `log`/`logWarn`/`logError`/`print` の出力、および Lua の実行時エラー（load/OnStart/OnUpdate）は全てエディタの **コンソールパネル**（アセットブラウザ隣タブ）に集約される。重大度フィルタ（情報/警告/エラー、既定は警告+エラーのみ）・テキスト検索・同一メッセージ折りたたみ・自動スクロール・Play時クリア・新着エラーで自動前面化・行クリックで詳細ペインを備え、下部の入力欄から Lua を1行その場で実行できる（`scene`/`fx`/`camera` 等そのままアクセス可）。
 

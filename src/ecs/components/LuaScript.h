@@ -51,6 +51,8 @@ struct LuaScript
     std::shared_ptr<void> env;    // sol::environment
     std::shared_ptr<void> self;   // sol::table
     bool started   = false;
+    // 任意コールバック（OnFixedUpdate / OnLateUpdate / OnContact*）を持つか（scriptcb::*。OnStart のあとに 1 回だけ調べる）
+    uint8_t cbMask = 0;
     bool loadError = false;
     std::string errorMessage;   // loadError=true のときの最後のエラー文字列（dx12_get_lua_component_state で返す）
 };

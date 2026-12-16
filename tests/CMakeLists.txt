@@ -1178,6 +1178,17 @@ if(TARGET Scripting)
     add_test(NAME LuaGameTests COMMAND LuaGameTests)
     set_tests_properties(LuaGameTests PROPERTIES TIMEOUT 120)
 
+    # レーン G: game.state / セーブスロット / OnFixedUpdate・OnLateUpdate・OnContact*（物理側は PhysicsSystemTests の TestScriptContacts）
+    add_executable(GameStateTests game_state_test.cpp)
+    target_link_libraries(GameStateTests PRIVATE Scripting)
+    target_include_directories(GameStateTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src ${LUA_INCLUDE_DIR})
+    if(MSVC)
+        target_compile_options(GameStateTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(GameStateTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME GameStateTests COMMAND GameStateTests)
+    set_tests_properties(GameStateTests PROPERTIES TIMEOUT 120)
+
     # L2a（実行時）: 状態を保つホットリロード / require / entity・event の型 / 親子・instantiate / mod.f と mod:f の両対応。
     add_executable(LuaRuntimeTests lua_runtime_test.cpp)
     target_link_libraries(LuaRuntimeTests PRIVATE Scripting)

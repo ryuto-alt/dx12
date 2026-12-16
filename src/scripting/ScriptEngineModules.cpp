@@ -20,6 +20,7 @@ static_assert(SOL_IS_ON(SOL_SAFE_FUNCTION_CALLS), "sol2 の安全チェックが
 
 #include "scripting/ScriptEngine.h"
 #include "scripting/ScriptBudget.h"
+#include "scripting/ScriptCallbacks.h"
 #include "scripting/ScriptRequire.h"
 #include "scripting/ScriptSandbox.h"
 
@@ -404,6 +405,8 @@ bool ScriptEngine::ReloadScriptPreserving(entt::entity e)
         }
     }
     cur->env       = newEnv;
+    cur->cbMask    = scriptcb::ComputeMask(newEnv.get());   // 新しい版が持つ OnFixedUpdate / OnLateUpdate / OnContact*
+    NoteCallbackMask(cur->cbMask);
     cur->loadError = false;
     cur->errorMessage.clear();
     m_reloadErrors.erase(path);

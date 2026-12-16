@@ -1447,6 +1447,49 @@ function DisplayApi:getRenderScale() end
 display = nil
 
 -- ============================================================
+-- game: シーンをまたぐ状態とセーブスロット。
+-- game.state は Play 開始で空・Stop で捨てる。数値・文字列・真偽・入れ子のテーブルだけ入れられる
+-- （関数・Entity・循環参照は、保存・シーン切替の時点で名指しのエラー）。
+-- 呼び方は `.`（`game.saveState("a")`。`:` ではない）。戻り値は (true) か (false, "理由")。
+-- 保存先は settings.json と同じ場所の gamestate/<スロット>.json（スロット名は英数字と _ - の 64 文字まで）。
+--
+-- 任意のコールバック（定義したスクリプトだけ呼ばれる）:
+--   function OnFixedUpdate(self, dt) end   -- 物理の固定ステップごと（Jolt を進める直前）。game.lua は OnFixedUpdate(dt)
+--   function OnLateUpdate(self, dt) end    -- 全エンティティの OnUpdate の後。game.lua は OnLateUpdate(dt)
+--   function OnContactEnter(self, other, contact) end  -- 非トリガー同士の接触の開始。other は Entity
+--   function OnContactStay(self, other, contact) end   -- 触れている間、毎フレーム
+--   function OnContactExit(self, other, contact) end   -- 離れたとき
+--   contact = { point = Vec3, normal = Vec3（相手から自分へ向く）, impulse = number（Enter だけ。接触時の衝撃の概算） }
+-- ============================================================
+
+---@class GameApi
+---@field state table  シーンを切り替えても残るテーブル
+local GameApi = {}
+
+---game.state をスロットへ保存する（一時ファイル→置き換え。壊れない）
+---@param slot string
+---@return boolean ok
+---@return string? err
+function GameApi.saveState(slot) end
+
+---スロットを読んで game.state を差し替える（古い `local s = game.state` は別のテーブルになる）
+---@param slot string
+---@return boolean ok
+---@return string? err
+function GameApi.loadState(slot) end
+
+---@param slot string
+---@return boolean
+function GameApi.hasState(slot) end
+
+---@param slot string
+---@return boolean deleted
+function GameApi.deleteState(slot) end
+
+---@type GameApi
+game = nil
+
+-- ============================================================
 -- physics: 当たり判定・剛体・キャラクターコントローラ
 -- ============================================================
 

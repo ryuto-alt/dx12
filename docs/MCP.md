@@ -1705,6 +1705,13 @@ MCP の Stop（`stop`）はモーダルを出さず、返り値の `playChanges:
 対象は人の編集と、Inspector の右クリック「Stop 後も残す」「この部品の値を残す」で指定した値だけ（Lua や物理が動かした値は含まない）。Play 中に消えた / 作られたエンティティは理由つきで飛ばす。
 対応しない編集（残らない）: 部品の追加・削除、エンティティの生成・削除・名前・親子、MeshRenderer のテクスチャ / マテリアル、シーン設定（ライティング・ポスト）、地形 / スカルプト / 植生のブラシ、meta 未登録の部品（ParticleEmitter など）。
 
+### ゲームの状態（`game_state`）
+`game_state {op:"get"|"set"|"list_slots", path?:string, value?:any}`。`game.state`（シーンを切り替えても残る Lua テーブル。Play 開始で空・Stop で捨てる）を読み書きする。
+- `get` … `path`（`stage.score` のように `.` 区切り。配列は 0 始まり）の値を `{value}` で返す。省くと全体。普通のテーブルは素直な JSON、`Vec3` などは `{"$vec3":[x,y,z]}` のような 1 キーのオブジェクト。
+- `set` … `path` の場所へ `value` を入れる（途中のオブジェクトは作る）。`path` を省くと `value`（オブジェクト）で state ごと差し替え。関数・Entity は入らない。
+- `list_slots` … `game.saveState` で書いたスロット名（`gamestate/<スロット>.json`）。
+`get` / `set` は Play 中だけ（編集モードは `MODE_CONFLICT`）。`list_slots` はどのモードでも使える（保存先は Play の開始で決まる）。
+
 ### 参照元と未使用アセット（`find_asset_users` / `list_unused_assets`）
 アセットブラウザの右クリック「参照元を表示」とツール > 未使用アセットの MCP 版（読み取りだけ）。判定はクックの依存解析と同じ式（`scene/Cook.h` の `IsAssetPathString` / `CollectAssetPathStrings`）。
 - `find_asset_users {path}` … `path` は assets からの相対。返り値 `{users:[{file, kind, entities?:[{name, guid}]}]}`（シーンはエンティティ名つき。削除・改名の前の影響確認に使う）。

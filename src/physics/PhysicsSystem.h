@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <functional>
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
@@ -224,6 +225,26 @@ public:
     // Null を渡すと以後のコールバック発火を停止する（PhysicsSystem は所有しない）。
     void SetEventBus(EventBus* bus) { m_eventBus = bus; }
 
+    // --- スクリプトの OnContactEnter / Stay / Exit・OnFixedUpdate 用（メインスレッドだけ）---
+    // 非トリガー（センサーでない）同士の接触。Jolt のスレッドで積んだものを FlushPendingContacts がメインスレッドで
+    // この列へ移し、ScriptEngine が毎フレーム Drain して配る。a が body1・b が body2、normal は a → b の向き。
+    struct ScriptContact
+    {
+        enum class Kind : uint8_t { Enter, Stay, Exit };
+        Kind              kind = Kind::Enter;
+        entt::entity      a = entt::null;
+        entt::entity      b = entt::null;
+        DirectX::XMFLOAT3 point  = {};
+        DirectX::XMFLOAT3 normal = {};
+        f32               impulse = 0.0f;   // Enter だけ。接触時の相対速度の法線成分 × 換算質量（概算）
+    };
+    // on=false で列と状態を捨てる。stay=true のときだけ Stay を積む（毎フレームの全接触を積むので、使うスクリプトがあるときだけ）。
+    void SetScriptContactsEnabled(bool on, bool stay);
+    bool ScriptContactsEnabled() const { return m_scriptContactsEnabled; }
+    std::vector<ScriptContact> DrainScriptContacts();
+    // 物理の固定ステップごと・Jolt を進める直前に呼ぶ（OnFixedUpdate）。空なら何もしない。
+    void SetFixedUpdateCallback(std::function<void(f32)> cb) { m_fixedUpdateCb = std::move(cb); }
+
     // --- 停止/ステップ（時間モデル用、Phase 4 の他機能と共用）---
     void SetPaused(bool paused) { m_paused = paused; }
     void Step(float dt);                  // 1固定ステップを即時実行（Jolt だけ。Transform へは書き戻さない旧形）
@@ -286,6 +307,11 @@ private:
 
     EventBus* m_eventBus = nullptr;   // 外部所有。PhysicsSystem は解放しない。
     bool      m_paused   = false;
+    bool      m_scriptContactsEnabled = false;
+    bool      m_scriptContactStay     = false;
+    std::vector<ScriptContact> m_scriptContacts;
+    std::function<void(f32)>   m_fixedUpdateCb;
+    void QueueContactStays();
 
     bool  m_initialized = false;
     f32   m_accumulator = 0.0f;

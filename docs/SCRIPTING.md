@@ -915,6 +915,60 @@ cam.transform.position = head + backDir * dist
 
 ---
 
+## ゲームの状態と接触コールバック
+
+### レシピ 1: スコアとステージ進行をシーンをまたいで持つ
+`game.state` は `loadScene` で Lua が作り直されても残る（Play を始めると空、Stop で捨てる）。
+
+```lua
+-- game.lua
+function OnStart()
+  game.state.stage = game.state.stage or 1
+  game.state.score = game.state.score or 0
+end
+
+-- コンポーネント（コインなど）
+function OnContactEnter(self, other, contact)
+  if other.name == "Player" then
+    game.state.score = game.state.score + 10
+    scene:entityById(self.entity):destroy()
+  end
+end
+
+-- ゴールで次のステージへ。state はそのまま残る
+function OnStageClear()
+  game.state.stage = game.state.stage + 1
+  local ok, err = game.saveState("autosave")   -- ディスクへ。失敗は false, 理由
+  if not ok then logWarn("セーブに失敗: " .. err) end
+  loadScene("scenes/stage" .. game.state.stage .. ".json")
+end
+
+-- タイトルの「つづきから」
+if game.hasState("autosave") and game.loadState("autosave") then
+  loadScene("scenes/stage" .. game.state.stage .. ".json")
+end
+```
+
+入れられるのは数値・文字列・真偽・入れ子のテーブルだけ。関数や Entity を入れると、セーブとシーン切替の時点で `game.state.<場所>: function` のように場所つきのエラーになる（Entity は名前や GUID を文字列で持つ）。
+
+### レシピ 2: 着地の衝撃で音と粒を出す
+`OnContactEnter` の `contact.impulse` は接触の瞬間の強さの目安（箱の質量 × 近づく速さ。実際のインパルスではない）。`contact.normal` は相手から自分へ向くので、上向きなら床に着地している。
+
+```lua
+properties = { { name="hardLanding", type="float", default=20.0, min=0, max=500, label="音を出す衝撃" } }
+
+function OnContactEnter(self, other, contact)
+  if contact.normal.y < 0.7 then return end       -- 上から乗った接触だけ（壁は無視）
+  if contact.impulse < self.hardLanding then return end
+  audio:playSFX("sfx/land.wav", math.min(1.0, contact.impulse / 200))
+  fx:burst{ x=contact.point.x, y=contact.point.y, z=contact.point.z, count=12 }
+end
+```
+`OnContactStay` は触れている間は毎フレーム（使うスクリプトがあるときだけ物理側で積む）、`OnContactExit` は離れたときに 1 回。
+物理の更新を触るなら `OnFixedUpdate(self, dt)`（固定ステップごと。力を加えるのはここ）、カメラ追従は `OnLateUpdate(self, dt)`（全 `OnUpdate` の後）に書く。
+
+---
+
 ## 命名のおすすめ（プランナー / AI 共通）
 
 - プレイヤー = `Player`、ゴール = `Goal`、見下ろしカメラ = `GameCamera`、壁 = `Wall1`,`Wall2`,…

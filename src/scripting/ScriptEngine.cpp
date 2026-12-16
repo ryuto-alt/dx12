@@ -171,6 +171,7 @@ bool InitializeLuaScriptInstance(sol::state& lua,
         }
     }
     ls.started = true;
+    ls.cbMask  = scriptcb::ComputeMask(env.get());   // OnFixedUpdate / OnLateUpdate / OnContact*（OnStart で定義されたものも含めて 1 回だけ調べる）
     return true;
 }
 
@@ -219,6 +220,12 @@ void ScriptEngine::Initialize(Scene* scene, InputSystem* input, Camera* camera,
     m_moduleUsers.clear(); m_moduleDeps.clear(); m_moduleMtimes.clear(); m_modulePending.clear(); m_scriptPending.clear();
     m_reloadErrors.clear();
     ReloadScriptingConfig();   // assets/scripting.json（hotReload / modulePaths）
+    if (m_lua)
+    {
+        // Shutdown を通らずに作り直す場合も game.state を引き継ぐ（Shutdown 済みなら m_lua は無い）
+        std::string gsErr;
+        if (!CaptureGameState(gsErr)) Logger::Error("{}（前に控えた game.state を残します）", gsErr);
+    }
     if (m_lua) luadbg::Debugger::Instance().DetachState(m_lua->lua_state());   // D4: デバッガは古い state から手を離す
     m_lua.reset();   // 古い state を先に捨てる（アロケーターの計数が古い state の解放で狂わないように）
     if (m_budgetOn) { scriptbudget::Uninstall(); m_budgetOn = false; }
@@ -409,6 +416,7 @@ void ScriptEngine::RegisterBindings()
     RegisterBindingsCore();
     RegisterBindingsScene();
     RegisterBindingsGame();
+    RegisterGameStateBindings();    // ScriptGameState.cpp（game.state / saveState …）
     RegisterBindingsFx();
     RegisterBindingsDebugDraw();    // D5: ScriptEngineBindDebugDraw.cpp
 
@@ -2366,6 +2374,7 @@ std::vector<std::string> ScriptEngine::GetCompletions(const std::string& line)
 void ScriptEngine::ClearBlackboard()
 {
     m_blackboard.clear();
+    ClearGameState();   // game.state も Play の開始で空にする
     // Play を押し直したら新しいプレイ＝プレイ時間も 0 から（save.playTime）。
     save::SaveService::Get().ResetSession();
 }
@@ -2522,6 +2531,9 @@ void ScriptEngine::BeginPlay()
     m_asyncErrors.clear();    // タスク / タイマー / イベントのエラー履歴も Play ごとに取り直す
     m_globalUpdateStopped = false;
     m_globalError.clear();
+    // 任意コールバック（OnFixedUpdate / OnLateUpdate / OnContact*）を持つスクリプトの記憶を捨てる（OnPlayStart で調べ直す）
+    m_cbAnyFixed = m_cbAnyLate = m_cbAnyStay = false;
+    if (m_physics) m_physics->SetScriptContactsEnabled(false, false);
 
     // time API リセット（経過時間/フレーム/スケール/Lua タイマー）
     m_timeElapsed = 0.0; m_timeUnscaled = 0.0;
@@ -2598,6 +2610,7 @@ void ScriptEngine::OnPlayStart()
         OwnerScope scope(m_currentOwner, e);   // OnStart で張る購読・タイマー・タスクはこのコンポーネントのもの
         InitializeLuaScriptInstance(*m_lua, reg, e, ls, m_assetsDir, m_lastError, &schema);
         StampOwnerEnv(e);   // 初期化中に張った分へ env を控える（LuaScript の差し替えの検出用）
+        if (reg.valid(e)) if (const auto* now = reg.try_get<LuaScript>(e)) NoteCallbackMask(now->cbMask);
     }
     FlushMessages();   // OnStart の中で entity:send されたメッセージ
     Logger::Info("ScriptEngine: OnPlayStart done");
@@ -2645,6 +2658,7 @@ void ScriptEngine::OnPlayStop()
     // 直後に途中の値が書かれて「止めた瞬間の絵が焼き付く」。
     m_shaderTweens.Clear();
     (void)reg;
+    ClearGameState();   // game.state は Stop で捨てる（エディタの状態を汚さない）
     DestroyAllScripts();   // 全コンポーネントの OnDestroy → 所有物の解除 → env / self を捨てる
     m_msgQueue.reset();    // 配信待ちのメッセージ / 生成待ちのプレハブは Play と一緒に捨てる（シーンは作り直される）
     m_instQueue.reset();
@@ -2679,6 +2693,9 @@ void ScriptEngine::UpdateAttachedScripts(f32 dt)
         for (auto e : view) targets.push_back(e);
     }
 
+    // 物理が溜めた接触（OnContactEnter / Stay / Exit）を、OnUpdate より前に配る
+    DispatchContacts();
+
     for (auto e : targets)
     {
         // 写した後に消えている可能性があるので、毎回引き直す（get より先に確認する）。
@@ -2698,7 +2715,11 @@ void ScriptEngine::UpdateAttachedScripts(f32 dt)
             const auto& schema = GetPropertySchema(ls.scriptPath);
             const bool initOk = InitializeLuaScriptInstance(*m_lua, reg, e, ls, m_assetsDir, m_lastError, &schema);
             // OnStart の中で scene:remove(self) されると ls は無効（reg 側で引き直す）
-            if (reg.valid(e) && reg.all_of<LuaScript>(e)) StampOwnerEnv(e);
+            if (reg.valid(e) && reg.all_of<LuaScript>(e))
+            {
+                StampOwnerEnv(e);
+                NoteCallbackMask(reg.get<LuaScript>(e).cbMask);
+            }
             if (!initOk) continue;
             if (!reg.valid(e) || !reg.all_of<LuaScript>(e)) continue;
         }
@@ -2949,6 +2970,12 @@ void ScriptEngine::UpdateTriggers(f32 dt)
 
 void ScriptEngine::Shutdown()
 {
+    // シーン切替で Lua の state を作り直す前に、game.state を JSON で控える（次の Initialize が戻す）。入れられない値があれば名指しで報告
+    if (m_lua)
+    {
+        std::string gsErr;
+        if (!CaptureGameState(gsErr)) Logger::Error("{}（前に控えた game.state を残します）", gsErr);
+    }
     // registry へ繋いだ on_destroy を外す。lua_State を壊したあとに LuaScript が消えても、ここへは来ない
     //（OnDestroy は呼ばない: 終了処理では Lua を走らせない）。購読 id は EventBus::Clear で消える。
     DisconnectRegistrySignals();
