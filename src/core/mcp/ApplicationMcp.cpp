@@ -469,7 +469,7 @@ std::string Application::HandleMcpCommand(uint64_t client, const std::string& li
                 {
                     it->second.fn(*hp, resp, method, deferred, isDeferred, busyPlaying);
                 }
-                catch (...)
+                catch (const std::exception&)   // McpError もここ（std::exception 派生）。外側の catch が応答にする
                 {
                     if (dryRollback) { endUndo(); m_editorCtx->mcpUndo.Rollback(McpNowSec(), nullptr); }
                     throw;
