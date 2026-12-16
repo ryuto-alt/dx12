@@ -125,7 +125,12 @@ bool DrawPhysicsLayersEditor(const std::string& assetsDir)
                         ImGui::TableSetColumnIndex(c + 1);
                         ImGui::PushID(a * 64 + b);
                         bool on = lt.Collides(a, b);
-                        if (ImGui::Checkbox("##c", &on))
+                        // チェックの ✓ は onAccent（アクセント塗り用）なので、入っているときはアクセントで塗って読めるようにする
+                        const bool wasOn = on;
+                        if (wasOn) ImGui::PushStyleColor(ImGuiCol_FrameBg, theme::Accent);
+                        const bool toggled = ImGui::Checkbox("##c", &on);
+                        if (wasOn) ImGui::PopStyleColor();
+                        if (toggled)
                         {
                             lt.SetCollides(a, b, on);
                             changed = true;
