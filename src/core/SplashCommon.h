@@ -43,6 +43,7 @@ bool UseGaugeStyle();
 // OFF のときの起動画面は 1 画素も変わらない。
 void SetUiV2Pref(bool on);
 bool ParseUiV2(std::wstring_view commandLine);
+bool ParseUiV1(std::wstring_view commandLine);   // 「--ui-v1」（旧い見た目。v2 より強い）
 bool UiV2Requested();
 // 絵の質（W2 BD-B8）: 「--splash-style rich|standard」（コマンドライン）> 環境変数 UNO_SPLASH_STYLE の rich|standard の順で決める純関数。
 // どちらも指定が無ければ false（out は変えない）。classic / gauge は質の指定ではないので無視する。

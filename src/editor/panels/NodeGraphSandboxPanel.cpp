@@ -191,36 +191,15 @@ static void RenderSandbox(EditorContext& ctx)
             return r;
         };
 
-        if (button("サンプル(約40)", "ng:btn:sample", "手組みのサンプルグラフ（コメント・リルート付き）を作り直す")) LoadSample(s);
-        if (button("500ノード/800ワイヤ", "ng:btn:stress", "性能測定用の合成グラフ")) LoadStress(s);
-        if (button("空にする", "ng:btn:clear")) { doc.Clear(); v.ClearNodeStates(); v.SetDocument(&doc); Say(s, "グラフを空にしました"); }
-        if (button("元に戻す", "ng:btn:undo", "Ctrl+Z")) v.Execute("edit.undo");
-        if (button("やり直す", "ng:btn:redo", "Ctrl+Y")) v.Execute("edit.redo");
-        if (button("全体表示", "ng:btn:frameAll", "Home")) v.Execute("graph.frameAll");
-        if (button("選択へ", "ng:btn:frameSel", "F")) v.Execute("edit.focus");
-        if (button("100%", "ng:btn:zoom100", "Ctrl+0")) v.Execute("graph.resetZoom");
-        if (button("コメントで囲む", "ng:btn:comment", "C")) v.Execute("graph.comment");
-        check("スナップ", &set.snap, "ng:chk:snap");
-        check("グリッド", &set.showGrid, "ng:chk:grid");
-        check("ミニマップ", &set.showMinimap, "ng:chk:minimap");
-        check("グロー", &set.glow, "ng:chk:glow");
-        check("アニメ", &set.animate, "ng:chk:animate");
-        {
-            place(ui::Px(150.0f));
-            static const char* kFlow[] = {"流れ: なし", "流れ: 強調のみ", "流れ: すべて"};
-            int f = static_cast<int>(set.flow);
-            ImGui::SetNextItemWidth(ui::Px(150.0f));
-            if (ui::Combo("##flow", &f, kFlow, 3)) set.flow = static_cast<ng::GraphViewSettings::Flow>(f);
-        }
-        if (check("診断表示のデモ", &s.errorDemo, "ng:chk:errors")) ApplyErrorDemo(s, s.errorDemo);
-        if (button("JSON 保存", "ng:btn:save", "ノード位置・コメント・ズーム・パンを JSON に保存（一時フォルダ）"))
+        auto doClear = [&] { doc.Clear(); v.ClearNodeStates(); v.SetDocument(&doc); Say(s, "グラフを空にしました"); };
+        auto doSave = [&]
         {
             const ng::ViewState vs = v.GetViewState();
             const auto wr = dx12e::atomicfile::WriteFile(std::filesystem::path(SavePath()), ng::SaveGraphJson(doc, &vs),
                                                          dx12e::atomicfile::JsonVerifier());
             Say(s, wr ? "保存しました: " + SavePath() : "保存に失敗しました: " + wr.error);
-        }
-        if (button("JSON 読込", "ng:btn:load"))
+        };
+        auto doLoad = [&]
         {
             std::ifstream f(SavePath(), std::ios::binary);
             std::stringstream ss;
@@ -234,6 +213,95 @@ static void RenderSandbox(EditorContext& ctx)
                 Say(s, "読み込みました" + (warn.empty() ? std::string() : " / " + warn));
             }
             else Say(s, "読み込めませんでした（先に「JSON 保存」してください）");
+        };
+
+        if (v2bands)
+        {
+            // UI v2（A+）: 見本 aplus/nodegraph.png の上部ツールバーの並び。アイコンの塊 3 つ（ファイル | 元に戻す・やり直す | 表示）。
+            //   ファイル = サンプル / 空にする / JSON 保存 / JSON 読込、表示 = 100% / 全体表示 / 選択へ / コメントで囲む。
+            // 下の 2 行目に、性能測定・スナップなどの設定を並べる。
+            namespace v2e = ui::v2e;
+            ImDrawList* tdl = ImGui::GetWindowDrawList();
+            const float btnL = 34.0f, padL = 4.0f, gapL = 8.0f;
+            const float pitch = v2e::PF(btnL + 2.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+            float cx = ImGui::GetCursorScreenPos().x;
+            const float cy = ImGui::GetCursorScreenPos().y;
+            auto plate = [&](float width) {
+                v2e::Plate(tdl, ImVec2(cx, cy), ImVec2(cx + width, cy + v2e::PF(btnL + padL * 2.0f)), 8.0f, v2e::tok::kS1, v2e::tok::kLineHair);
+                cx += v2e::PF(padL);
+            };
+            auto ibtn = [&](const char* id, const char* glyph, const char* tip, const char* anchor, bool en = true) -> bool {
+                ImGui::SetCursorScreenPos(ImVec2(cx, cy + v2e::PF(padL)));
+                const bool r = v2e::IconBtn(id, glyph, tip, v2e::BtnStyle::Ghost, btnL, en);
+                vinput_gui::AnchorLastItem("button", anchor);
+                cx += pitch;
+                return r;
+            };
+            auto endPlate = [&] { cx += v2e::PF(padL - 2.0f + gapL); };
+            plate(pitch * 4.0f + v2e::PF(padL * 2.0f - 2.0f));
+            if (ibtn("sample", ICON_FILE_PLUS, "サンプル（約40 ノード。手組みのコメント・リルート付き）を作り直す", "ng:btn:sample")) LoadSample(s);
+            if (ibtn("clear", ICON_TRASH, "空にする", "ng:btn:clear")) doClear();
+            if (ibtn("save", ICON_SAVE, "JSON 保存（ノード位置・コメント・ズーム・パンを一時フォルダへ）", "ng:btn:save")) doSave();
+            if (ibtn("load", ICON_FOLDER_OPEN, "JSON 読込", "ng:btn:load")) doLoad();
+            endPlate();
+            plate(pitch * 2.0f + v2e::PF(padL * 2.0f - 2.0f));
+            if (ibtn("undo", ICON_UNDO, "元に戻す  (Ctrl+Z)", "ng:btn:undo")) v.Execute("edit.undo");
+            if (ibtn("redo", ICON_REDO, "やり直す  (Ctrl+Y)", "ng:btn:redo")) v.Execute("edit.redo");
+            endPlate();
+            plate(v2e::PF(64.0f) + pitch * 3.0f + v2e::PF(padL * 2.0f - 2.0f));
+            {
+                ImGui::SetCursorScreenPos(ImVec2(cx, cy + v2e::PF(padL)));
+                if (ImGui::InvisibleButton("##zoom100", ImVec2(v2e::PF(64.0f), v2e::PF(btnL)))) v.Execute("graph.resetZoom");
+                vinput_gui::AnchorLastItem("button", "ng:btn:zoom100");
+                const bool hv = ImGui::IsItemHovered();
+                if (hv) ImGui::SetTooltip("ズームを 100%% に戻す  (Ctrl+0)");
+                char zb[16];
+                std::snprintf(zb, sizeof(zb), "%.0f%%", static_cast<double>(v.Stats().zoom) * 100.0);
+                const ImVec2 ts = ImGui::CalcTextSize(zb);
+                const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+                tdl->AddText(ImVec2(std::floor((mn.x + mx.x - ts.x) * 0.5f), std::floor((mn.y + mx.y - ts.y) * 0.5f)),
+                             v2e::U(hv ? v2e::tok::kT1 : v2e::tok::kT2), zb);
+                cx += v2e::PF(64.0f);
+            }
+            if (ibtn("frameAll", ICON_SCAN_EYE, "全体を表示  (Home)", "ng:btn:frameAll")) v.Execute("graph.frameAll");
+            if (ibtn("frameSel", ICON_FOCUS, "選択へ  (F)", "ng:btn:frameSel")) v.Execute("edit.focus");
+            if (ibtn("comment", ICON_VIEW_2D, "コメントで囲む  (C)", "ng:btn:comment")) v.Execute("graph.comment");
+            ImGui::PopStyleVar();
+            // 2 行目へ
+            ImGui::SetCursorScreenPos(ImVec2(ImGui::GetWindowPos().x + ui::Px(8.0f), cy + v2e::PF(btnL + padL * 2.0f + 8.0f)));
+            x = 0.0f;
+            button("500ノード/800ワイヤ", "ng:btn:stress", "性能測定用の合成グラフ");
+        }
+        else
+        {
+            if (button("サンプル(約40)", "ng:btn:sample", "手組みのサンプルグラフ（コメント・リルート付き）を作り直す")) LoadSample(s);
+            if (button("500ノード/800ワイヤ", "ng:btn:stress", "性能測定用の合成グラフ")) LoadStress(s);
+            if (button("空にする", "ng:btn:clear")) doClear();
+            if (button("元に戻す", "ng:btn:undo", "Ctrl+Z")) v.Execute("edit.undo");
+            if (button("やり直す", "ng:btn:redo", "Ctrl+Y")) v.Execute("edit.redo");
+            if (button("全体表示", "ng:btn:frameAll", "Home")) v.Execute("graph.frameAll");
+            if (button("選択へ", "ng:btn:frameSel", "F")) v.Execute("edit.focus");
+            if (button("100%", "ng:btn:zoom100", "Ctrl+0")) v.Execute("graph.resetZoom");
+            if (button("コメントで囲む", "ng:btn:comment", "C")) v.Execute("graph.comment");
+        }
+        check("スナップ", &set.snap, "ng:chk:snap");
+        check("グリッド", &set.showGrid, "ng:chk:grid");
+        check("ミニマップ", &set.showMinimap, "ng:chk:minimap");
+        check("グロー", &set.glow, "ng:chk:glow");
+        check("アニメ", &set.animate, "ng:chk:animate");
+        {
+            place(ui::Px(150.0f));
+            static const char* kFlow[] = {"流れ: なし", "流れ: 強調のみ", "流れ: すべて"};
+            int f = static_cast<int>(set.flow);
+            ImGui::SetNextItemWidth(ui::Px(150.0f));
+            if (ui::Combo("##flow", &f, kFlow, 3)) set.flow = static_cast<ng::GraphViewSettings::Flow>(f);
+        }
+        if (check("診断表示のデモ", &s.errorDemo, "ng:chk:errors")) ApplyErrorDemo(s, s.errorDemo);
+        if (!v2bands)
+        {
+            if (button("JSON 保存", "ng:btn:save", "ノード位置・コメント・ズーム・パンを JSON に保存（一時フォルダ）")) doSave();
+            if (button("JSON 読込", "ng:btn:load")) doLoad();
         }
     }
     ImGui::EndGroup();

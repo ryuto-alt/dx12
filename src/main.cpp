@@ -795,9 +795,14 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                         // UI ゴールデン（tests/golden/ui/）を同じ絵で撮るためのフラグ。通常の起動では使わない。
                         dx12e::ui::clock::SetDeterministic(true);
                     }
+                    else if (wcscmp(argv[i], L"--ui-v1") == 0)
+                    {
+                        // 旧い見た目（v3.8.0 から UI v2 が既定）。この起動だけ v2 を使わない。
+                        dx12e::ui::v2::Cli().v1 = true;
+                    }
                     else if (wcscmp(argv[i], L"--ui-v2") == 0)
                     {
-                        // UI v2（A+ の自前レンダラー）をこの起動だけ有効にする（設定 ui.v2 は既定 OFF）。
+                        // UI v2（A+ の自前レンダラー）をこの起動だけ有効にする（設定 ui.v2 は v3.8.0 から既定 ON）。
                         dx12e::ui::v2::Cli().force = true;
                     }
                     else if (wcscmp(argv[i], L"--ui-v2-dense") == 0)
@@ -918,7 +923,7 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
         if (!gameMode && !dx12e::theme::g_variantExplicit)
             dx12e::theme::SetVariant(dx12e::theme::StartupVariant(dx12e::prefs::GetString(dx12e::theme::kThemePrefKey)));
         // UI v2（R2）: 設定 ui.v2 が ON なら、起動画面とロード表示も A+ の見た目にする（OFF は従来のまま）。--ui-v2 系の引数は SplashCommon が自分で読む。
-        if (!gameMode) dx12e::splash::SetUiV2Pref(dx12e::prefs::GetBool("ui.v2", false));
+        if (!gameMode) dx12e::splash::SetUiV2Pref(dx12e::prefs::GetBool("ui.v2", true));
 #endif
 
 #ifdef DX12_GAME_RUNTIME

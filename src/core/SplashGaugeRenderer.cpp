@@ -1290,7 +1290,8 @@ bool GaugeRenderer::Impl::RenderV2(const GaugeFrame& f, const SplashInfo& info)
 
     // ---------------- 起動画面（見本 splash.png）----------------
     {
-        DialIn d{ g.dcx, g.dcy, g.rBezel, k, prog, g.labels, g.minor, true, g.K, true };
+        // v3.8.0: 文字盤の中央に U は出さない（右のロゴだけ。2 か所に出るという指摘）
+        DialIn d{ g.dcx, g.dcy, g.rBezel, k, prog, g.labels, g.minor, true, g.K, false };
         Dial(d);
     }
     const float colX = L::kColX * k, colW = L::kColW * k;

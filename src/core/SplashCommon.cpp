@@ -167,7 +167,7 @@ bool UseGaugeStyle()
     return ParseGaugeStyle(GetCommandLineW(), env);
 }
 
-namespace { bool g_uiV2Pref = false; }
+namespace { bool g_uiV2Pref = true; }   // v3.8.0〜: 既定は v2（--ui-v1 か設定 ui.v2=OFF で旧い見た目）
 void SetUiV2Pref(bool on) { g_uiV2Pref = on; }
 bool ParseUiV2(std::wstring_view commandLine)
 {
@@ -184,9 +184,25 @@ bool ParseUiV2(std::wstring_view commandLine)
     }
     return false;
 }
+bool ParseUiV1(std::wstring_view commandLine)
+{
+    const std::wstring_view key = L"--ui-v1";
+    size_t pos = 0;
+    while ((pos = commandLine.find(key, pos)) != std::wstring_view::npos)
+    {
+        const bool startOk = pos == 0 || commandLine[pos - 1] == L' ' || commandLine[pos - 1] == L'"';
+        const size_t e = pos + key.size();
+        const bool endOk = e >= commandLine.size() || commandLine[e] == L' ' || commandLine[e] == L'"';
+        if (startOk && endOk) return true;
+        pos = e;
+    }
+    return false;
+}
 bool UiV2Requested()
 {
-    return g_uiV2Pref || ParseUiV2(GetCommandLineW());
+    const std::wstring_view cmd = GetCommandLineW();
+    if (ParseUiV1(cmd)) return false;
+    return g_uiV2Pref || ParseUiV2(cmd);
 }
 
 bool ParseSplashStyleOverride(std::wstring_view cmd, std::wstring_view env, SplashStyle& out)

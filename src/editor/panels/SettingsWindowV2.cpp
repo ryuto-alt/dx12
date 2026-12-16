@@ -275,8 +275,8 @@ void BuildItems(EditorContext& ctx, const Binds& b, int mode, Items& out)
             }));
         }
         // ---- 外観 ----
-        out.push_back(ToggleItem("appearance", "表示", "新しい見た目（試験中）", "次回の起動から反映されます。既定は従来の見た目です。",
-                                 [] { return prefs::GetBool("ui.v2", false); }, [](bool v) { prefs::SetBool("ui.v2", v); }, false));
+        out.push_back(ToggleItem("appearance", "表示", "新しい見た目", "OFF にすると旧い見た目に戻せます（旧い見た目は 1 版だけ残します）。次回の起動から反映されます。",
+                                 [] { return prefs::GetBool("ui.v2", true); }, [](bool v) { prefs::SetBool("ui.v2", v); }, true));
         out.push_back(ToggleItem("appearance", "表示", "詰めた表示", "行と部品の高さだけを低くして、一度にたくさん出します。次回の起動から反映されます。",
                                  [] { return prefs::GetBool("ui.v2.dense", false); }, [](bool v) { prefs::SetBool("ui.v2.dense", v); }, false));
         out.push_back(ToggleItem("appearance", "動きと音", "起動音", "エディタの起動画面で鳴る効果音です。次回の起動から反映されます。",

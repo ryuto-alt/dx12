@@ -1320,8 +1320,8 @@ void DrawNav(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float navW
                 // UI v2（A+）: 「最近」の右に件数（等幅の小さな数字）
                 const std::string cntStr = std::format("{}", s.recents.size());
                 const char* cnt = cntStr.c_str();
-                const float cw = TextW(FMono(), 12.0f, cnt);
-                dl->AddText(FMono(), PT(12.0f), ImVec2(p.x + navW - padX * 2.0f - cw - P(10.0f), p.y + itemH * 0.5f - P(6.5f)), U(th::TextDim), cnt);
+                const float cw = TextW(FMono(), 14.0f, cnt);
+                dl->AddText(FMono(), PT(14.0f), ImVec2(p.x + navW - padX * 2.0f - cw - P(10.0f), p.y + itemH * 0.5f - P(7.5f)), U(th::TextMid), cnt);
             }
             if (clicked) SwitchTab(s, it.tab);
             continue;
@@ -2303,9 +2303,10 @@ void DrawRecentTab(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, floa
             if (GG())
             {
                 // Graphite: 件数は見出しの行の右端（検索欄の左）。Mono・dim
-                const float cw2 = TextW(FMono(), 12.0f, sub);
+                // v3.8.0: 14px 以上・TextMid（小さくて読めないという指摘）
+                const float cw2 = TextW(FMono(), 14.0f, sub);
                 const float swG = (std::min)(P(340.0f), (x1 - x0) * 0.5f);
-                DText(FMono(), 12.0f, ImVec2(x1 - swG - P(16.0f) - cw2, O.y + topH + P(24.0f) + P(8.0f)), U(th::TextDim), sub);
+                DText(FMono(), 14.0f, ImVec2(x1 - swG - P(16.0f) - cw2, O.y + topH + P(24.0f) + P(7.0f)), U(th::TextMid), sub);
             }
             else DText(FBody(), 14.0f, ImVec2(x0 + P(2.0f), O.y + topH + P(24.0f) + P(42.0f)), U(th::TextDim), sub);
         }

@@ -241,20 +241,28 @@ export function uiFontOf(s, theme) {
  * 起動引数（決定論・DPI・テーマ・書体）。★テーマと書体は常に明示する（W1-A14: 既定のテーマが Graphite になったので、
  * 何も付けないと「その人の設定 / 既定」に引きずられる）。旧の組 = --theme-variant default --ui-font legacy --viewport-aspect 16:9、新の組 = --theme-variant graphite --ui-font plex --viewport-aspect fit。
  */
-export function uiExtraArgs(s, forceTheme = null) {
+export function uiExtraArgs(s, forceTheme = null, v2 = false) {
   const theme = forceTheme ?? s.theme ?? "default";
   // ビューポートのアスペクトも明示する: 旧の組は従来どおり 16:9（黒帯あり）、新の組（graphite）は既定のフィット。
   const aspect = s.viewportAspect ?? (theme === "graphite" ? "fit" : "16:9");
-  return ["--ui-deterministic", "--dpi-scale", String(s.dpi ?? 1.0), "--theme-variant", theme, "--ui-font", uiFontOf(s, theme), "--viewport-aspect", aspect];
+  // v3.8.0: 既定の見た目は UI v2。既定の基準（RTX 5060 で撮った旧い見た目）と比べるときは --ui-v1 を付ける。
+  // GPU 別の基準（RTX 3060 Laptop など）は v2 で撮るので、付けない。
+  return ["--ui-deterministic", ...(v2 ? [] : ["--ui-v1"]), "--dpi-scale", String(s.dpi ?? 1.0), "--theme-variant", theme, "--ui-font", uiFontOf(s, theme), "--viewport-aspect", aspect];
+}
+
+/** この UI シーンを v2 で撮るか。GPU 別の基準がある（または GPU 別の基準を撮り直す）ときだけ v2、それ以外は旧い見た目（--ui-v1）。 */
+export function uiUsesV2(s, args, gpuCtx) {
+  if (args.update) return !!args.gpuUpdate;
+  return !!(gpuCtx?.gpuDir && fs.existsSync(path.join(gpuCtx.gpuDir, "ui", `${s.name}.png`)));
 }
 
 /** 1 つの UI シーンを撮る（起動 → 落ち着くまで回す → imgui_screenshot を repeat 回）。 */
 // 並行レーン（別 worktree）が同じインスタンスを奪い合わないよう、リポジトリのパスからインスタンス名を決める。
 const UI_INSTANCE_NAME = `golden-ui-${createHash("sha1").update(REPO_ROOT).digest("hex").slice(0, 8)}`;
 
-async function captureUi(s, args, project) {
+async function captureUi(s, args, project, v2 = false) {
   const buildDir = path.dirname(args.exe);
-  const eng = await launchInstance({ name: UI_INSTANCE_NAME, project, buildDir, extraArgs: uiExtraArgs(s, args.forceTheme) });
+  const eng = await launchInstance({ name: UI_INSTANCE_NAME, project, buildDir, extraArgs: uiExtraArgs(s, args.forceTheme, v2) });
   let conn;
   try {
     conn = await connect(eng.port);
@@ -295,7 +303,7 @@ async function runUiScenes(list, args, baseline, results, gpuCtx = { gpuDir: nul
     const t0 = Date.now();
     try {
       const project = prepareUiProject();
-      const shots = await captureUi(s, args, project);
+      const shots = await captureUi(s, args, project, uiUsesV2(s, args, gpuCtx));
       const first = shots[0];
       r.native = `${first.img.width}x${first.img.height}`;
       // ★マスク（3D ビューポート・FPS・トースト）を塗ってから比べる。ハッシュもマスク後の絵のもの。

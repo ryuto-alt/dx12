@@ -1116,7 +1116,8 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
         m_imguiManager->SetVirtualInput(true);
     // UI v2（A+ の自前レンダラー。R0 の土台）。設定 ui.v2（既定 OFF）か起動引数 --ui-v2 / --ui-v2-gallery のときだけ有効にする。
     // OFF なら形の層もアイコンのアトラスも作らない（既定の見た目・コストは変わらない）。
-    if (!gameMode && (ui::v2::Cli().force || prefs::GetBool("ui.v2", false)))
+    // v3.8.0〜: 既定は ON。--ui-v1 か設定 ui.v2=OFF で旧い見た目（1 版だけ残す）。
+    if (!gameMode && !ui::v2::Cli().v1 && (ui::v2::Cli().force || prefs::GetBool("ui.v2", true)))
     {
         ui::v2::SetDense(ui::v2::Cli().dense || prefs::GetBool("ui.v2.dense", false));
         m_imguiManager->EnableUiV2(PathResolver::ShaderDirW(), ui::v2::Cli().gallery);

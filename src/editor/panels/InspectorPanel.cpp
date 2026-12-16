@@ -1180,10 +1180,10 @@ void InspectorPanel::RenderEngineSettings(EditorContext& ctx,
         {
             pg::Checkbox("VSync", &useVsync);
 
-            // 新しい見た目（UI v2 / A+。試験中）。形の層を作るので次回の起動から反映される。
+            // 新しい見た目（UI v2 / A+。v3.8.0 から既定 ON）。OFF にすると旧い見た目（1 版だけ残す）。次回の起動から反映される。
             {
-                bool v2on = prefs::GetBool("ui.v2", false);
-                if (pg::Checkbox("新しい見た目（試験中）", &v2on, "次回の起動から反映される。既定は従来の見た目。"))
+                bool v2on = prefs::GetBool("ui.v2", true);
+                if (pg::Checkbox("新しい見た目", &v2on, "OFF にすると旧い見た目（1 版だけ残す）。次回の起動から反映される。"))
                     prefs::SetBool("ui.v2", v2on);
                 if (v2on)
                 {
