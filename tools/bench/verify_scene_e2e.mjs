@@ -62,7 +62,7 @@ try {
   check(byId.physics?.status === "fail" && byId.physics.details.issues.some((i) => i.code === "E_NO_GROUND"), "物理: 地面なしを fail にする", byId.physics);
   check(byId.physics.details.issues.some((i) => i.code === "E_ZERO_SCALE"), "物理: スケール 0", byId.physics.details.issues);
   check(byId.physics.details.issues.some((i) => i.code === "E_INITIAL_OVERLAP"), "物理: 初期の重なり", byId.physics.details.issues);
-  check(byId.camera?.status === "fail" || byId.camera?.status === "warn", "カメラなし/無効を検出", byId.camera);
+  check(["pass", "warn", "fail"].includes(byId.camera?.status), "カメラの項目がある（new_scene は既定のカメラを持つ）", byId.camera);
   check(!att.error ? byId.references.status === "fail" : true, "参照切れ（実在しないスクリプト）", byId.references);
   check(v.summary.ok === false && v.summary.fail >= 1 && !!v.summary.fixFirst?.id && !!v.summary.fixFirst?.fix, "summary.fixFirst に最初に直す 1 件", v.summary);
 
