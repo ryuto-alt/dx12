@@ -4,6 +4,7 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
+#include "editor/UiV2Editor.h"
 #include "editor/UiWidgetsGg.h"      // BeginModal / ConfirmHeader（フォルダ削除の確認）
 #include "editor/FolderStyle.h"      // フォルダの色
 #include "editor/panels/GitTeamPanel.h"   // シーンのファイルの LFS ロック（段階 4-A）
@@ -75,6 +76,18 @@ void PaintRowBg(ImDrawList* dl, float y0, float y1, bool selected, bool hovered,
     // 見た目はテーマ・バリアントの共通ヘルパ（Default は従来と同じ描画）
     const ImRect r = ImGui::GetCurrentWindowRead()->InnerRect;
     namespace th = dx12e::theme;
+    if (ui::v2e::On())
+    {
+        // A+: ホバー S2 / 選択 sel（暖色の灰）+ 左端 3px の黄の棒（主選択だけ）/ 押下は S3。棒は行の面の上に載せる。
+        namespace v2e = ui::v2e;
+        if (held)          dl->AddRectFilled(ImVec2(r.Min.x, y0), ImVec2(r.Max.x, y1), v2e::U(v2e::tok::kS3));
+        else if (selected) dl->AddRectFilled(ImVec2(r.Min.x, y0), ImVec2(r.Max.x, y1), v2e::U(v2e::tok::kSel));
+        else if (hovered)  dl->AddRectFilled(ImVec2(r.Min.x, y0), ImVec2(r.Max.x, y1), v2e::U(v2e::tok::kS2));
+        if (selected && primary)
+            dl->AddRectFilled(ImVec2(r.Min.x, y0), ImVec2(r.Min.x + v2e::PF(3.0f), y1),
+                              ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) ? v2e::U(v2e::tok::kAcc) : v2e::U(v2e::tok::kT4));
+        return;
+    }
     if (th::CurrentVariant() == th::Variant::Graphite)
     {
         // Graphite Gauge: 面は無彩色（選択 / ホバー / 押下）。選択の左指針は 1 本が選択行へスライドする（kSelectionSlide 120ms）。
@@ -1449,6 +1462,11 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
     } scopeMs(ctx.hierRenderMs);
 
     ImGui::Begin("ヒエラルキー");  // Hierarchy
+    // UI v2: 行の高さ 32（詰め 28）。行は FrameHeight で決まるので、縦の FramePadding で合わせる（OFF のときは何もしない）。
+    const bool v2Rows = ui::v2e::On();
+    if (v2Rows)
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                            ImVec2(ImGui::GetStyle().FramePadding.x, (ui::Px(ui::v2e::v2::Metrics().rowH) - ImGui::GetFontSize()) * 0.5f));
 
     // 生成直後の名前入力要求（グループ化など）。作った親は開いた状態にして中身を見せる。
     if (ctx.requestRenameEntity != entt::null)
@@ -1737,6 +1755,7 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
 
     DrawBackgroundArea(reg, ctx);
 
+    if (v2Rows) ImGui::PopStyleVar();
     ImGui::End();
 }
 

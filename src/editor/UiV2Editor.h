@@ -109,6 +109,8 @@ inline bool DrawIconId(ImDrawList* dl, const char* id, ImVec2 center, ImU32 col,
     return true;
 }
 
+inline float Hover01(ImGuiID id, bool hovered);   // 定義は下
+
 // グリフ（アトラス → 無ければアイコンフォント）を中心に描く。
 inline void Glyph(ImDrawList* dl, const char* glyph, ImVec2 center, ImU32 col, float px)
 {

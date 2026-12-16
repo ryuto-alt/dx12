@@ -920,7 +920,10 @@ bool SectionHeader(const char* label, const char* glyph, const ImVec4* tint, ImG
         if (hv > 0.004f) v2e::paint::FillRRect(dl, v2e::R(mn, mx), v2e::paint::Corners{}, v2e::UA(v2e::tok::kS2, hv));
         v2e::paint::HLine(dl, mn.x, mx.x, mn.y, v2e::U(v2e::tok::kLineHair));
         float x = mn.x + Px(8.0f);
-        v2e::DrawIconId(dl, open ? "chev-down" : "chev-right", ImVec2(x + Px(8.0f), cy), Col(th::TextDim), Px(16.0f));
+        // 開閉 160ms（kMsCollapse）: 矢印を右 → 下へクロスフェード。中身の高さは ImGui が即時に決めるので、アニメするのは矢印だけ。
+        const float ok = v2e::v2::motion::Animate(ImGui::GetItemID() ^ 0x5EC7u, open ? 1.0f : 0.0f, v2e::tok::kMsCollapse);
+        v2e::DrawIconId(dl, "chev-right", ImVec2(x + Px(8.0f), cy), ColA(th::TextDim, 1.0f - ok), Px(16.0f));
+        v2e::DrawIconId(dl, "chev-down", ImVec2(x + Px(8.0f), cy), ColA(th::TextDim, ok), Px(16.0f));
         x += Px(28.0f);
         if (glyph && *glyph)
         {

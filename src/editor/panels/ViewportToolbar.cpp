@@ -7,7 +7,8 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
-#include "editor/UiMotion.h"      // アクティブツールの下線のスライド（kToolUnderline）
+#include "editor/UiV2Editor.h"
+#include "editor/UiMotion.h"     // アクティブツールの下線のスライド（kToolUnderline）
 #include "editor/EditorCommandTable.h"
 #include "gui/VirtualInputImGui.h"   // dx12_imgui_find 用アンカー
 #include "ecs/components/GridPlane.h"
@@ -72,8 +73,134 @@ XMFLOAT3 WorldPosOf(entt::registry& reg, entt::entity e)
 
 f32 ViewportToolbar::HeightPx(const EditorContext& ctx)
 {
+    if (ui::v2e::On()) return ctx.vpPrefs.barVisible ? th::Px(ui::v2e::v2::Metrics().tabH) : 0.0f;   // UI v2: 帯 = タブ帯と同じ高さ（42 / 詰め 36）
     return ctx.vpPrefs.barVisible ? th::Px(kBarHeight) : 0.0f;
 }
+
+namespace
+{
+// ---------------------------------------------------------------------------
+// UI v2: シーンビューの上に重ねる表示（定規・Play 中の黄の枠と「Play 中」の札）。入力は取らない（NoInputs）。
+//   定規 = 上辺と左辺の 22px の帯。目盛りは「カメラの注視点が地面（y=0）と交わる点」を原点にして、地面の X / Z を 1 / 5 / 10 m… 刻みで写したもの
+//   （正確な測量ではなく、見ている範囲の大きさを知る目安。正射 / 2D でも同じ式で点を投影するだけ）。
+// ---------------------------------------------------------------------------
+void DrawViewportOverlayV2(const EditorContext& ctx, const Camera* camera, bool isPlaying)
+{
+    namespace v2e = ui::v2e;
+    if (ctx.viewportW < 8.0f || ctx.viewportH < 8.0f) return;
+    const ImVec2 pos(ctx.viewportX, ctx.viewportY), size(ctx.viewportW, ctx.viewportH);
+    ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+    ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::Begin("##ViewportHud", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBackground |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoInputs |
+        ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 mx(pos.x + size.x, pos.y + size.y);
+
+    if (isPlaying)
+    {
+        // 黄の外枠 2px + 札「Play 中」（左上）+ FPS の札（右上）。一時停止中は枠を弱い色に。
+        const bool paused = ctx.paused;
+        const float t = v2e::PF(2.0f);
+        const ImU32 fc = paused ? v2e::U(v2e::tok::kWarn) : v2e::U(v2e::tok::kAcc);
+        v2e::paint::StrokeRRect(dl, v2e::R(pos, mx), v2e::paint::Corners{}, t, v2e::paint::StrokeAlign::Inside, fc);
+        const char* tag = paused ? "一時停止" : "Play 中";
+        ui::PushBold();
+        const ImVec2 ts = ImGui::CalcTextSize(tag);
+        const float pad = v2e::PF(10.0f), h = v2e::PF(26.0f);
+        const ImVec2 tmn(pos.x + t, pos.y + t), tmx(pos.x + t + pad * 2.0f + ts.x, pos.y + t + h);
+        dl->AddRectFilled(tmn, tmx, fc, 0.0f);
+        dl->AddText(ImVec2(tmn.x + pad, std::floor((tmn.y + tmx.y - ts.y) * 0.5f + 0.5f)), v2e::U(v2e::tok::kOnAcc), tag);
+        ui::PopBold();
+        char fb[32];
+        std::snprintf(fb, sizeof(fb), "%.0f FPS  %.1f ms", static_cast<double>(ImGui::GetIO().Framerate),
+                      ImGui::GetIO().Framerate > 0.0f ? static_cast<double>(1000.0f / ImGui::GetIO().Framerate) : 0.0);
+        ui::PushMono();
+        const ImVec2 fs = ImGui::CalcTextSize(fb);
+        const ImVec2 fmn(mx.x - t - v2e::PF(12.0f) - fs.x - v2e::PF(12.0f), pos.y + t + v2e::PF(8.0f)), fmx(mx.x - t - v2e::PF(12.0f), fmn.y + v2e::PF(26.0f));
+        v2e::Plate(dl, fmn, fmx, 6.0f, v2e::tok::kS1, v2e::tok::kLineHair, 0.9f);
+        dl->AddText(ImVec2(fmn.x + v2e::PF(12.0f), std::floor((fmn.y + fmx.y - fs.y) * 0.5f + 0.5f)), v2e::U(v2e::tok::kT2), fb);
+        ui::PopMono();
+        ImGui::End();
+        ImGui::PopStyleVar(3);
+        return;
+    }
+
+    if (camera)
+    {
+        const float rh = v2e::PF(22.0f);
+        const ImU32 bg = v2e::UA(0x1F2328FF, 0.92f), line = v2e::U(0x3A424CFF), txt = v2e::U(0x9AA6B3FF);
+        dl->AddRectFilled(pos, ImVec2(mx.x, pos.y + rh), bg);
+        dl->AddRectFilled(pos, ImVec2(pos.x + rh, mx.y), bg);
+        dl->AddLine(ImVec2(pos.x, pos.y + rh), ImVec2(mx.x, pos.y + rh), line);
+        dl->AddLine(ImVec2(pos.x + rh, pos.y), ImVec2(pos.x + rh, mx.y), line);
+
+        const XMFLOAT3 cp = camera->GetPosition(), cf = camera->GetForward();
+        XMFLOAT3 foc;
+        if (cf.y < -0.02f) { const float d = -cp.y / cf.y; foc = XMFLOAT3(cp.x + cf.x * d, 0.0f, cp.z + cf.z * d); }
+        else foc = XMFLOAT3(cp.x + cf.x * 10.0f, 0.0f, cp.z + cf.z * 10.0f);
+        const float dist = std::max(1.0f, std::sqrt((foc.x - cp.x) * (foc.x - cp.x) + (cp.y) * (cp.y) + (foc.z - cp.z) * (foc.z - cp.z)));
+        // 1 画面に 6〜12 目盛り前後になる刻み（1 / 2 / 5 / 10 …）
+        const float raw = dist * 0.25f;
+        float step = 1.0f;
+        for (const float s : {1.0f, 2.0f, 5.0f, 10.0f, 20.0f, 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f}) { step = s; if (s >= raw) break; }
+        const XMMATRIX vp = camera->GetViewProjMatrix();
+        auto project = [&](float wx, float wz, ImVec2& out) -> bool
+        {
+            const XMVECTOR p = XMVectorSet(wx, 0.0f, wz, 1.0f);
+            const XMVECTOR c = XMVector4Transform(p, vp);
+            const float w = XMVectorGetW(c);
+            if (w <= 1e-4f) return false;
+            out.x = pos.x + (XMVectorGetX(c) / w * 0.5f + 0.5f) * size.x;
+            out.y = pos.y + (0.5f - XMVectorGetY(c) / w * 0.5f) * size.y;
+            return true;
+        };
+        ui::PushMono();
+        const float baseX = std::floor(foc.x / step) * step, baseZ = std::floor(foc.z / step) * step;
+        dl->PushClipRect(ImVec2(pos.x + rh, pos.y), ImVec2(mx.x, pos.y + rh), true);
+        for (int k = -14; k <= 14; ++k)
+        {
+            ImVec2 sp;
+            const float wx = baseX + static_cast<float>(k) * step;
+            if (!project(wx, foc.z, sp) || sp.x < pos.x + rh || sp.x > mx.x) continue;
+            dl->AddLine(ImVec2(std::floor(sp.x) + 0.5f, pos.y + rh * 0.55f), ImVec2(std::floor(sp.x) + 0.5f, pos.y + rh), line);
+            char nb[16];
+            std::snprintf(nb, sizeof(nb), "%g", static_cast<double>(wx));
+            dl->AddText(ImVec2(sp.x + v2e::PF(3.0f), pos.y + std::floor((rh * 0.5f - ImGui::GetTextLineHeight()) * 0.5f)), txt, nb);
+        }
+        dl->PopClipRect();
+        dl->PushClipRect(ImVec2(pos.x, pos.y + rh), ImVec2(pos.x + rh, mx.y), true);
+        for (int k = -14; k <= 14; ++k)
+        {
+            ImVec2 sp;
+            const float wz = baseZ + static_cast<float>(k) * step;
+            if (!project(foc.x, wz, sp) || sp.y < pos.y + rh || sp.y > mx.y) continue;
+            dl->AddLine(ImVec2(pos.x + rh * 0.55f, std::floor(sp.y) + 0.5f), ImVec2(pos.x + rh, std::floor(sp.y) + 0.5f), line);
+            char nb[16];
+            std::snprintf(nb, sizeof(nb), "%g", static_cast<double>(wz));
+            dl->AddText(ImVec2(pos.x + v2e::PF(2.0f), sp.y + v2e::PF(2.0f)), txt, nb);
+        }
+        dl->PopClipRect();
+        // 左上の角（定規の交点）
+        dl->AddRectFilled(pos, ImVec2(pos.x + rh, pos.y + rh), v2e::U(0x2A3037FF));
+        // 左下: カメラ位置の札
+        char cb[64];
+        std::snprintf(cb, sizeof(cb), "X %.1f   Y %.1f   Z %.1f", static_cast<double>(cp.x), static_cast<double>(cp.y), static_cast<double>(cp.z));
+        const ImVec2 cs = ImGui::CalcTextSize(cb);
+        const ImVec2 cmn(pos.x + rh + v2e::PF(12.0f), mx.y - v2e::PF(12.0f) - v2e::PF(26.0f)), cmx(cmn.x + cs.x + v2e::PF(24.0f), cmn.y + v2e::PF(26.0f));
+        v2e::Plate(dl, cmn, cmx, 6.0f, v2e::tok::kS1, v2e::tok::kLineHair, 0.9f);
+        dl->AddText(ImVec2(cmn.x + v2e::PF(12.0f), std::floor((cmn.y + cmx.y - cs.y) * 0.5f + 0.5f)), v2e::U(v2e::tok::kT2), cb);
+        ui::PopMono();
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(3);
+}
+} // namespace
 
 // ---------------------------------------------------------------------------
 // カメラ姿勢・ブックマーク
@@ -337,6 +464,7 @@ void ViewportToolbar::DrawViewCube(EditorContext& ctx, Camera* camera, Scene* sc
 void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, bool& physicsDebugDraw, bool isPlaying,
                              ImVec2 nodePos, f32 nodeW, f32 barH)
 {
+    if (ui::v2e::On()) DrawViewportOverlayV2(ctx, camera, isPlaying);
     if (!ctx.vpPrefs.barVisible || barH <= 0.0f || nodeW < 8.0f) return;
     LoadBookmarksIfNeeded();
 
@@ -402,6 +530,24 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
     ImGui::SetCursorPosX(ui::Px(8.0f));
 
     // ===== 変形（移動 / 回転 / 拡縮 / 空間）=====
+    // UI v2: 変形ツールは上のツールバー左の塊へ移した（見本の配置）。帯は「シーン」タブ + 表示系だけ。
+    if (ui::v2e::On())
+    {
+        // タブ「02 シーン」（選択中）。ゲームタブは別のドックの窓なのでここでは出さない。
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ui::PushBold();
+        const float tw = ImGui::CalcTextSize("シーン").x;
+        ui::PopBold();
+        ui::PushMono();
+        dl->AddText(ImVec2(p.x + ui::Px(6.0f), wp.y + std::floor((barH - ImGui::GetTextLineHeight()) * 0.5f + 0.5f)), ui::v2e::U(ui::v2e::tok::kT3), "02");
+        ui::PopMono();
+        ui::PushBold();
+        dl->AddText(ImVec2(p.x + ui::Px(34.0f), wp.y + std::floor((barH - ImGui::GetTextLineHeight()) * 0.5f + 0.5f)), ui::v2e::U(ui::v2e::tok::kT1), "シーン");
+        ui::PopBold();
+        ImGui::Dummy(ImVec2(ui::Px(34.0f) + tw + ui::Px(12.0f), btn));   // 次の部品が SameLine で続けられるよう、幅を持つ項目にする
+    }
+    else
+    {
     // Graphite: 3 ツールの下線は 1 本が選択中のボタンへスライドする（kToolUnderline 160ms。ToolbarPanel と同じ）。ボタンごとの下線は描かせない。
     const bool slideUnderline = th::CurrentVariant() == th::Variant::Graphite;
     ui::anim::SetToolUnderlineHosted(slideUnderline);
@@ -438,6 +584,7 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
                        ctx.gizmoLocalSpace ? "ローカル空間  (T で切替)" : "ワールド空間  (T で切替)", false, nullptr, btn))
         ctx.gizmoLocalSpace = !ctx.gizmoLocalSpace;
     vinput_gui::AnchorLastItem("button", "ビュー:空間");
+    }   // else（従来の変形ボタン）
 
     // ===== スナップ =====
     sep();

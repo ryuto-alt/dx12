@@ -448,10 +448,10 @@ static void RenderToolRowV2(bool isPlaying, EditorContext& ctx, bool& outModeCha
         const char* st = pausedNow ? "一時停止中" : isPlaying ? "再生中" : "編集中";
         const float dotR = PF(4.0f);
         dl->AddCircleFilled(ImVec2(x + dotR, midY), dotR, U(isPlaying ? (pausedNow ? tok::kWarn : tok::kAcc) : tok::kT4), 16);
-        PushBold();
+        ui::PushBold();
         dl->AddText(ImVec2(x + dotR * 2.0f + PF(8.0f), std::floor(midY - ImGui::GetTextLineHeight() * 0.5f + 0.5f)), U(tok::kT1), st);
         const float tw = ImGui::CalcTextSize(st).x;
-        PopBold();
+        ui::PopBold();
         x += dotR * 2.0f + PF(8.0f) + tw + PF(14.0f);
     }
     if (isPlaying)
