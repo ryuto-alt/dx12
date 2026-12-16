@@ -324,7 +324,8 @@ void RenderProfilerPanel(EditorContext& ctx)
         // ゲージ
         const float r = std::min(P(96.0f), std::max(P(40.0f), (lowBottom - y - P(24.0f)) * 0.5f));
         const ImVec2 c(x0 + r + P(8.0f), y + r + P(6.0f));
-        const float a0 = 0.75f * IM_PI, a1 = 2.25f * IM_PI;
+        constexpr float kPi = 3.14159265f;
+        const float a0 = 0.75f * kPi, a1 = 2.25f * kPi;
         dl->PathArcTo(c, r, a0, a1, 48);
         dl->PathStroke(U(tok::kS4), 0, P(7.0f));
         const float pct = std::clamp(stats.within, 0.0f, 1.0f);
