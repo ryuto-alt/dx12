@@ -1121,12 +1121,23 @@ transitionToScene("scenes/boss.json", "iris", 1.5)  -- 秒も指定する
 
 | 関数 | 説明 |
 |---|---|
-| `actions.bind(name, key [, x, y, z])` | `name` に `key`（`KEY_*`）を割り当てる。x/y/z は寄与ベクトル（移動なら方向、省略時 `(1,0,0)`） |
-| `actions.get(name)` | 押されているキーの寄与を合算して `x, y, z` を返す（移動ベクトル） |
-| `actions.down(name)` / `actions.pressed(name)` | いずれかのキーが押されているか / この フレームで押されたか |
-| `actions.clear(name)` / `actions.clearAll()` | 割り当てを消す |
-| `actions.count(name)` | その名前に割り当たっているキー数 |
-| `actions.save()` | 現在の割り当てを `input_bindings.json` へ保存（プレイヤーのリマップ結果を残す） |
+| `actions.bind(name, binding [, x, y, z])` | `name` に割り当てを足す。`binding` はキー（`KEY_*`）・マウス（`MOUSE_LEFT/RIGHT/MIDDLE`）・パッドのボタン（`PAD_A` など）・パッドの軸の方向（`PAD_LX_POS` / `"PAD_LX+"`）。数値でも文字列（`"KEY_SPACE"` `"PAD_DPAD_UP"` `"PAD_RT"`）でもよい。複数はリストで渡す: `actions.bind("jump", {KEY_SPACE, PAD_A})`。軸の方向のしきい値は `{"PAD_LX+", threshold=0.3}`（既定 0.5）。x/y/z は寄与ベクトル（移動なら方向、省略時 `(1,0,0)`。末尾の数値として渡す） |
+| `actions.bindAxis(name, {neg=, pos=, axis=, deadzone=})` | 軸アクション。`neg` / `pos` は押している間 -1 / +1 になる割り当て（1 つかリスト）、`axis` は `PAD_LX` `PAD_LY` `PAD_RX` `PAD_RY` `PAD_LT` `PAD_RT`、`deadzone` の既定は 0.2 |
+| `actions.axis(name)` | 軸アクションの値（-1..1）。キーとスティックのうち絶対値が大きい方 |
+| `actions.vector(name)` | `x, y`（長さは最大 1）。`bind` の寄与 `(x, y)` に、軸アクション `"<name>.x"` / `"<name>.y"` を足して合成する。斜めは長さ 1 に丸める |
+| `actions.get(name)` | 押されている割り当ての寄与を合算して `x, y, z` を返す（移動ベクトル） |
+| `actions.down(name)` / `actions.pressed(name)` | いずれかの割り当てが押されているか / このフレームで押されたか（軸の方向は、しきい値を越えた瞬間） |
+| `actions.glyph(name)` | 今のデバイスに合ったボタンの名前（`"Space"` / `"A"` / `"LS Right"` / `"Left Click"`）。画像ではなく名前だけ。なければ空文字 |
+| `actions.bindings(name)` | 割り当ての名前のリスト（`{"KEY_SPACE", "PAD_A"}`。順番は `rebind` の番号） |
+| `actions.rebind(name, index, binding)` | `index`（1 始まり）番目の割り当てを差し替える。成功で `true` |
+| `actions.clear(name)` / `actions.clearAll()` | 割り当てを消す（軸アクションも） |
+| `actions.count(name)` | その名前に割り当たっている数 |
+| `actions.save()` | 現在の割り当てを `input_bindings.json`（プロジェクト）へ保存 |
+| `actions.saveUserBindings()` | 現在の割り当てを `%APPDATA%\UnoEngine\UserInput\<プロジェクト名>\user_bindings.json`（ユーザーの上書き）へ保存。次回から、含まれるアクションだけプロジェクトの定義を置き換える。配布ゲームでは `actions.save()` と同じ（プレイヤーの `input.bin`） |
+| `input:lastDevice()` | 最後に操作したデバイス。`"keyboard"`（キーボード+マウス）か `"gamepad"` |
+
+デバイスが切り替わると `OnInputDeviceChanged(dev)` が呼ばれる（game.lua のグローバル関数 / 各スクリプトの `OnInputDeviceChanged(self, dev)` / イベント `events:on("OnInputDeviceChanged", ...)`。`dev` は上と同じ文字列）。
+同じフレームにキーとパッドの両方が入ったときは今のデバイスのまま。持っていないスクリプトには何も呼ばない。
 
 ```lua
 function OnStart()
@@ -1140,8 +1151,13 @@ function OnUpdate(dt)
 end
 ```
 
-> - **`actions.bind` に渡せるのは `KEY_*` だけ**。`PAD_*` はゲームパッド用の別系統で、渡すと
->   読み込み時に捨てられる（警告がログに出る）。パッドは `padDown("A")` 等を使う。
+> - `actions.bind` の割り当ては、キー / マウス / パッドのボタン / パッドの軸の方向を混ぜて渡せる。
+>   数値の `PAD_*`（`PAD_A` など）は「パッドのボタン」として読む。`PAD_DPAD_UP` `PAD_START` `PAD_BACK` `PAD_LSTICK` `PAD_RSTICK` `PAD_DPAD_DOWN/LEFT/RIGHT` は
+>   数値だとキーの番号と区別できないので、文字列（`"PAD_DPAD_UP"`）で渡す。読めない名前は Lua のエラーになる（名指しで出る）。
+> - 保存先の `input_bindings.json` は、従来の `key`（数値）に加えて `bind`（名前）としきい値、軸アクションの `"$axes"` を持つ。旧版は `"$axes"` を読み飛ばす。
+>   配布ゲームのプレイヤー保存（`input.bin`）は軸アクションとしきい値を持たない（軸は `bindAxis` でスクリプトが毎回定義する）。
+> - 複数の割り当てを 1 回で渡すときは、`{...}` のリストか文字列を並べる。`actions.bind("a", KEY_A, KEY_B)` のように数値を並べると、2 つ目以降は寄与ベクトルとして読まれる（従来どおり）。
+> - 実機のパッドが無い環境（サブPC など）では、パッドの値は常に 0。`lastDevice` も `"keyboard"` のまま。
 > - 同じ `(name, key)` を何度 bind しても**積み増さない**（寄与は上書き）。
 >   `bind` は Play / Stop / シーン切替のたびにスクリプトごと再実行されるので、
 >   積み増すと**2 回目の Play で移動速度が 2 倍**になってしまう。

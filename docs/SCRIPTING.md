@@ -140,6 +140,50 @@ padVibrate(0.6, 0.3, 0.2)                  -- 低周波0.6・高周波0.3の振�
 2台目以降は各関数の最後に `pad` 引数（0始まり）を渡す: `padDown("A", 1)`。`padConnected(pad?)` で接続確認。
 低レベルAPI（`input:isPadButtonDown` 等、`PAD_*` 定数）は下記§と API_REFERENCE.md の Gamepad セクション参照。
 
+### 入力アクション（キーボードとパッドを同じ名前で）
+`actions` にキー・マウス・パッドのボタン・スティックの方向を混ぜて割り当てると、ゲーム側は名前だけ見ればよい。
+プレイヤーの再割り当て（`actions.rebind` と `actions.saveUserBindings()`）もこの名前のまま効く。API の一覧は API_REFERENCE.md の「アクション」節。
+
+#### レシピ 1: キーボードとパッドの両対応の移動
+```lua
+function OnStart()
+  -- WASD と矢印キー（x が左右、y が前後）
+  actions.bind("move", KEY_D, 1, 0, 0)    actions.bind("move", KEY_A, -1, 0, 0)
+  actions.bind("move", KEY_W, 0, 1, 0)    actions.bind("move", KEY_S, 0, -1, 0)
+  -- 左スティック（斜めも自然に。デッドゾーンは 0.2）
+  actions.bindAxis("move.x", { axis = PAD_LX })
+  actions.bindAxis("move.y", { axis = PAD_LY })
+  -- ジャンプはスペース / A ボタン / 右クリック
+  actions.bind("jump", { KEY_SPACE, PAD_A, "MOUSE_RIGHT" })
+end
+
+function OnUpdate(dt)
+  local x, y = actions.vector("move")          -- 長さは最大 1（キーの斜めでも速くならない）
+  self.transform.position = self.transform.position + Vec3.new(x, 0, y) * 5.0 * dt
+  if actions.pressed("jump") then jump() end
+end
+```
+左右だけ欲しいなら `actions.bindAxis("steer", { neg = KEY_A, pos = KEY_D, axis = PAD_LX })` と書いて `actions.axis("steer")`（-1..1）で読む。
+
+#### レシピ 2: ボタン表示を切り替える
+```lua
+local prompt = ""
+
+local function refreshPrompt()
+  -- 今使っているデバイスの名前が返る（キーボードなら "Space"、パッドなら "A"）
+  prompt = "[" .. actions.glyph("jump") .. "] ジャンプ"
+end
+
+function OnStart() refreshPrompt() end
+-- 使うデバイスが変わった瞬間だけ呼ばれる（持っていなければコストはかからない）
+function OnInputDeviceChanged(dev) refreshPrompt() end
+
+function OnUpdate(dt)
+  ui:text(0.05, 0.9, prompt, 24, 1, 1, 1, 1)
+end
+```
+パッドを 1 度でも触れば `"gamepad"`、キーかマウスを動かせば `"keyboard"` に戻る。`input:lastDevice()` で今の値も読める。
+
 ### シーン遷移
 ```lua
 goToScene("scenes/clear.json", 0.7)  -- フェード付きで指定シーンへ（秒数省略可）

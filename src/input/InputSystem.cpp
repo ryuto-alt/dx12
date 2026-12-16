@@ -61,8 +61,30 @@ void InputSystem::Update(f32 dt)
 {
     // 前フレームのキー状態を保存
     std::memcpy(m_prevKeys, m_keys, sizeof(m_keys));
+    // 最後に使ったデバイスの判定用: 前回の Update 以降にマウスが動いたか（差分をリセットする前に見る）
+    const bool mouseMoved = (m_mouseDeltaX != 0.0f || m_mouseDeltaY != 0.0f);
 
     UpdateGamepads(dt);
+
+    // 軸の集約（接続中のパッドのうち絶対値が最大のもの）
+    for (int a = 0; a < 6; ++a) m_axisPrev[a] = m_axisCur[a];
+    bool padActive = false;
+    for (int a = 0; a < 6; ++a)
+    {
+        f32 best = 0.0f;
+        for (int p = 0; p < kMaxGamepads; ++p)
+        {
+            if (!m_pads[p].connected) continue;
+            const GamepadState& g = m_pads[p];
+            const f32 v = a == 0 ? g.leftStickX : a == 1 ? g.leftStickY : a == 2 ? g.rightStickX
+                        : a == 3 ? g.rightStickY : a == 4 ? g.leftTrigger : g.rightTrigger;
+            if (std::fabs(v) > std::fabs(best)) best = v;
+        }
+        m_axisCur[a] = best;
+        if (std::fabs(best) > 0.3f) padActive = true;
+    }
+    for (int p = 0; p < kMaxGamepads && !padActive; ++p)
+        if (m_pads[p].connected && (m_pads[p].buttons & ~m_pads[p].prevButtons) != 0) padActive = true;
 
     // 合成キー押下(MCP key_press)を prevKeys スナップショット後に適用。
     // 2→今フレームだけ押す(prev=false,cur=true なので IsKeyPressed が立つ)、1→次フレームで離す。
@@ -71,6 +93,12 @@ void InputSystem::Update(f32 dt)
         if (m_synthPress[vk] == 2)      { m_keys[vk] = true;  m_synthPress[vk] = 1; }
         else if (m_synthPress[vk] == 1) { m_keys[vk] = false; m_synthPress[vk] = 0; }
     }
+
+    // 最後に使ったデバイス（キー押下の立ち上がり / マウス移動 = キーボード、ボタン・スティック・トリガー = ゲームパッド）
+    bool keyActive = mouseMoved;
+    for (int vk = 0; vk < 256 && !keyActive; ++vk)
+        if (m_keys[vk] && !m_prevKeys[vk]) keyActive = true;
+    m_deviceChanged = m_lastDevice.Update(keyActive, padActive);
 
     // マウス差分リセット
     m_mouseDeltaX = 0.0f;
@@ -306,6 +334,18 @@ bool InputSystem::IsPadButtonDown(int pad, int button) const
 {
     if (!IsValidPad(pad)) return false;
     return (m_pads[pad].buttons & static_cast<WORD>(button)) != 0;
+}
+
+bool InputSystem::AnyPadButtonDown(int mask) const
+{
+    for (int p = 0; p < kMaxGamepads; ++p) if (IsPadButtonDown(p, mask)) return true;
+    return false;
+}
+
+bool InputSystem::AnyPadButtonPressed(int mask) const
+{
+    for (int p = 0; p < kMaxGamepads; ++p) if (IsPadButtonPressed(p, mask)) return true;
+    return false;
 }
 
 bool InputSystem::IsPadButtonPressed(int pad, int button) const

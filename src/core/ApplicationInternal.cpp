@@ -1069,8 +1069,11 @@ nlohmann::json McpLuaApi()
         "time.after(sec, fn) -> id  — sec秒後に fn を1回実行(スケール済み時間で進む)",
         "time.every(sec, fn) -> id  — sec秒ごとに fn を繰り返し実行",
         "time.cancel(id)  — after/every の解除。タイマーは Play 開始でクリア",
-        "★actions.bind(name, key, x?, y?, z?)  — 抽象アクションにキーを割り当てる。x,y,z 省略で (1,0,0)＝ボタン用。移動なら方向ベクトルを渡す(例: actions.bind('move', KEY_W, 0,0,1))",
-        "actions.get(name) -> x,y,z  — 押されているキーの寄与を合算。actions.down(name) / actions.pressed(name) -> bool（押しっぱなし / このフレームで押した）",
+        "★actions.bind(name, binding, x?, y?, z?)  — 抽象アクションに割り当てる。binding はキー(KEY_*)・マウス(MOUSE_LEFT/RIGHT/MIDDLE)・パッドのボタン(PAD_A 等)・軸の方向(PAD_LX_POS か \"PAD_LX+\"、{\"PAD_LX+\",threshold=0.3})。数値でも文字列でも可、複数はリスト {KEY_SPACE, PAD_A}。x,y,z 省略で (1,0,0)＝ボタン用。移動なら方向ベクトルを渡す(例: actions.bind('move', KEY_W, 0,1,0))",
+        "actions.bindAxis(name, {neg=, pos=, axis=PAD_LX, deadzone=0.2}) / actions.axis(name) -> -1..1 / actions.vector(name) -> x,y  — 軸アクション。vector は bind の寄与(x,y)＋軸アクション 'name.x' / 'name.y' の合成で、長さは最大 1(斜めを丸める)",
+        "actions.glyph(name) -> string  — 今のデバイスに合ったボタン名('Space' / 'A' / 'LS Right')。actions.bindings(name) -> 名前のリスト / actions.rebind(name, index(1始まり), binding) / actions.saveUserBindings()  — ユーザー上書きを %APPDATA% へ保存",
+        "input:lastDevice() -> 'keyboard'|'gamepad'  — 最後に操作したデバイス。切り替わると OnInputDeviceChanged(dev) が呼ばれる(game.lua のグローバル / 各スクリプトは OnInputDeviceChanged(self, dev) / events の 'OnInputDeviceChanged')",
+        "actions.get(name) -> x,y,z  — 押されている割り当ての寄与を合算。actions.down(name) / actions.pressed(name) -> bool（押しっぱなし / このフレームで押した）",
         "actions.clear(name)/clearAll()/count(name)/save()  — 割り当ての解除と保存。save() でプロジェクト直下の input_bindings.json へ書き、次回そのプロジェクトを開いた時に自動復元される",
         "★キーを直接見る(keyDown('W'))のではなく actions を使うと、キーコンフィグを設定画面から差し替えられる。割り当ては Play/Stop をまたいで保持される",
         "★task.spawn(fn, ...) -> id  — fn をコルーチンとして開始。中で wait(sec)/waitFrames(n)/waitUntil(pred) が使える。演出やカットシーン、敵の行動シーケンスは time.after のネストではなくこちらで直線的に書く",
@@ -1182,6 +1185,8 @@ nlohmann::json McpLuaApi()
         "音量・映像設定などはこちら（saveNum と間違えると「設定が保存されない」になる）",
         "PAD_A/PAD_B/PAD_X/PAD_Y/PAD_LB/PAD_RB/PAD_BACK/PAD_START/PAD_LSTICK/PAD_RSTICK/"
         "PAD_DPAD_UP/PAD_DPAD_DOWN/PAD_DPAD_LEFT/PAD_DPAD_RIGHT  (input:isPadButton* に渡す)",
+        "actions 用の定数: MOUSE_LEFT/MOUSE_RIGHT/MOUSE_MIDDLE（マウスのボタン）、PAD_LX/PAD_LY/PAD_RX/PAD_RY/PAD_LT/PAD_RT（bindAxis の axis= に渡す軸の番号）、"
+        "PAD_LX_POS/PAD_LX_NEG/PAD_LY_POS/PAD_LY_NEG/PAD_RX_POS/PAD_RX_NEG/PAD_RY_POS/PAD_RY_NEG/PAD_LT_POS/PAD_RT_POS（actions.bind に渡す軸の方向。\"PAD_LX+\" の文字列でも同じ）",
         "loadScene(rel, opts?)  (opts = {loading=\"gauge|keyart|minimal|custom\", image=, transition=, tips=, caption=, minShow=}。"
         "ロード画面の上書き。この 1 回だけ有効。fadeToScene / sceneTransition / transitionToScene も末尾に同じ表を取れる)",
         "nextScene()", "quit()", "fadeToScene(rel,dur?,opts?)",

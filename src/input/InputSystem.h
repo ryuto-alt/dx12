@@ -4,6 +4,7 @@
 #include <Xinput.h>
 #include "core/Types.h"
 #include "input/VirtualInput.h"
+#include "engine/input/InputBindingNames.h"
 
 namespace dx12e
 {
@@ -61,6 +62,16 @@ public:
     f32 GetPadRightStickY(int pad) const;
     f32 GetPadLeftTrigger(int pad) const;
     f32 GetPadRightTrigger(int pad) const;
+    // ── アクション用の集約（接続中の全パッドを見る）──
+    // 軸の現在値 / 1 フレーム前の値（inputbind::PadAxis の番号）。接続中のパッドのうち絶対値が最大のもの。
+    f32 PadAxisValue(int axis) const { return (axis >= 0 && axis < 6) ? m_axisCur[axis] : 0.0f; }
+    f32 PadAxisPrev(int axis) const  { return (axis >= 0 && axis < 6) ? m_axisPrev[axis] : 0.0f; }
+    bool AnyPadButtonDown(int mask) const;
+    bool AnyPadButtonPressed(int mask) const;
+    // 最後に操作したデバイス（キーボード+マウス / ゲームパッド）。Update() が毎フレーム判定する。
+    inputbind::Device LastDevice() const { return m_lastDevice.Current(); }
+    // このフレームの Update() で LastDevice が切り替わったか（切り替わったフレームだけ true）。
+    bool DeviceChangedThisFrame() const { return m_deviceChanged; }
     // 振動。motor は 0.0..1.0（left=低周波・強モーター、right=高周波・弱モーター）。
     void SetPadVibration(int pad, f32 leftMotor, f32 rightMotor);
     // seconds 秒後に自動で振動を止める（毎フレーム呼んでも良いワンショット/パルス向け）。
@@ -139,6 +150,12 @@ private:
     bool m_constraintApplied = false;
 
     GamepadState m_pads[kMaxGamepads];
+
+    // 軸（LX LY RX RY LT RT）の集約値。Update() 内の UpdateGamepads の後で更新する。
+    f32 m_axisCur[6] = {};
+    f32 m_axisPrev[6] = {};
+    inputbind::LastDeviceTracker m_lastDevice;
+    bool m_deviceChanged = false;
 };
 
 } // namespace dx12e

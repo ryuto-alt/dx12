@@ -350,6 +350,8 @@ public:
     void SetActionMap(ActionMap* am) { m_actionMap = am; }
     // actions.save() から呼ばれる。バインドの永続化は Application 側の仕事。
     void SetActionSaveCallback(VoidCb cb) { m_actionSaveCb = std::move(cb); }
+    // actions.saveUserBindings() から呼ばれる（%APPDATA% 側のユーザー上書きの保存）。
+    void SetActionSaveUserCallback(VoidCb cb) { m_actionSaveUserCb = std::move(cb); }
 
     // ── 物理ハードウェア（Arduino / ESP32。docs/HARDWARE.md）──
     // Application が所有する。null 許容（未設定なら hw.device は「未接続のデバイス」を返す）。
@@ -422,6 +424,13 @@ private:
     // actions の述語: 実キーは InputSystem、擬似キー（kHwKeyBase 以上）はハードウェアへ回す
     bool ActionKeyDown(int key) const;
     bool ActionKeyPressed(int key) const;
+    float ActionAxis(int axis) const;       // パッドの軸の現在値（inputbind::PadAxis）
+    float ActionAxisPrev(int axis) const;   // 1 フレーム前
+    // 毎フレーム（CallOnUpdate の頭）: マウスボタンの前フレーム値を更新し、最後に使ったデバイスが変わっていれば通知する
+    void PollActionInput();
+    bool m_deviceChangedThisFrame = false;
+    bool m_mouseDownNow[3]  = {};   // 左 / 右 / 中
+    bool m_mouseDownPrev[3] = {};
     // 高レベルヘルパー(actor/keyDown/cameraFollow 等)をグローバルへ定義する
     // Lua prelude を実行する。全アタッチスクリプトから参照可能になる。
     void LoadPrelude();
@@ -570,6 +579,7 @@ private:
     VoidCb       m_nextSceneCb;
     VoidCb       m_quitCb;
     VoidCb       m_actionSaveCb;
+    VoidCb       m_actionSaveUserCb;
     TransitionCb m_transitionCb;
     LoadOptionsCb m_loadOptionsCb;
     UiTextCb    m_uiTextCb;
