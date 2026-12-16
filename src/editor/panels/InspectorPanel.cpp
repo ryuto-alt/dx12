@@ -16,6 +16,8 @@
 #include "editor/WindowIdMigrate.h"
 #include "editor/panels/PhysicsLayersPanel.h"
 #include "editor/panels/InputActionsPanel.h"
+#include "editor/panels/SettingsWindowV2.h"
+#include "editor/UiV2Editor.h"
 #include "core/PathResolver.h"
 
 namespace
@@ -997,6 +999,24 @@ void InspectorPanel::RenderEngineSettings(EditorContext& ctx,
                                           bool& showCascadeDebug,
                                           GameClock* /*clock*/)  // ビルド節を移設して未使用に
 {
+    // UI v2: 3 カラムの設定窓（エンジン / プロジェクト）。OFF のときは下の従来の窓のまま
+    if (ui::v2e::On())
+    {
+        dx12e::settingsv2::Binds b;
+        b.camera = camera;
+        b.audio = audioSystem;
+        b.physics = physicsDebugRenderer;
+        b.physicsDebugDraw = &physicsDebugDraw;
+        b.useVsync = &useVsync;
+        b.shadowQualityIndex = &shadowQualityIndex;
+        b.shadowMapSize = &shadowMapSize;
+        b.shadowMapDirty = &shadowMapDirty;
+        b.cascadeSplitLambda = &cascadeSplitLambda;
+        b.cascadeBlendBand = &cascadeBlendBand;
+        b.showCascadeDebug = &showCascadeDebug;
+        dx12e::settingsv2::Draw(ctx, b);
+        return;
+    }
     // エンジン設定（旧名は ### 無しの "エンジン設定"。保存済みの位置・ドックを引き継ぐ）
     ui::MigrateLegacyWindowSettings("エンジン設定", "エンジン設定###エンジン設定");
     ImGui::Begin("エンジン設定###エンジン設定");
