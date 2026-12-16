@@ -7,6 +7,8 @@
 #include <utility>
 #include "core/Types.h"
 
+struct ImDrawData;
+
 namespace dx12e
 {
 
@@ -90,6 +92,9 @@ private:
     bool m_uiV2Ready = false;      // 形の層の PSO が作れた
     bool m_uiV2AtlasTried = false;
     bool m_uiV2Gallery = false;
+    void SanitizeDrawData(ImDrawData* dd);   // 描く前に 0 / 範囲外のテクスチャ ID を弾く（初回だけ警告）
+    bool m_sanitizeWarned = false;
+    unsigned long long m_sanitizeFixedTotal = 0;
     std::wstring m_uiV2ShaderDir;
     std::function<void(int, bool)> m_virtualKeySink;
     u32  m_logicalW = 0, m_logicalH = 0;

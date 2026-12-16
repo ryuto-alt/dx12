@@ -9,6 +9,7 @@ add_library(Gui STATIC
     # UI v2（A+ の自前レンダラー。R0 = 土台。既定 OFF）
     uiv2/UiShapes.cpp          # 形の層（ImDrawList のコールバックで SDF 図形のバッチを差し込む CPU 側）
     uiv2/UiV2Renderer.cpp      # 形の層の GPU 側（PSO・アップロード・GPU 計測）
+    uiv2/UiV2Guard.cpp         # 描く前に 0 / 範囲外のアドレス・ハンドルを弾く（純ロジック）
     uiv2/UiV2Motion.cpp        # ImGuiID ごとの補間ストア
     uiv2/UiV2Icons.cpp         # アイコンのアトラス（73 個 × 16/20/24/32）
     uiv2/UiV2LargeIcons.cpp    # R2: 大アイコン（色つき PNG）の読み込みと表示

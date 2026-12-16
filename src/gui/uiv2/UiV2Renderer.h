@@ -81,6 +81,8 @@ private:
     float  m_scale[2] = {1, 1};
     float  m_fbW = 0, m_fbH = 0;
     D3D12_GPU_VIRTUAL_ADDRESS m_va = 0;
+    u32    m_uploaded = 0;        // このフレームにアップロードした図形の数（バッチの範囲検査用）
+    bool   m_warnedGuard = false; // 守りの警告は 1 回だけ
     double m_recordAccum = 0.0;
 
     RendererStats m_stats;

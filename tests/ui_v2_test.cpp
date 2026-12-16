@@ -11,6 +11,7 @@
 #include "gui/uiv2/GraphiteTokensV2.h"
 #include "gui/uiv2/UiShapeMath.h"
 #include "gui/uiv2/UiShapes.h"
+#include "gui/uiv2/UiV2Guard.h"
 #include "gui/uiv2/UiV2Icons.h"
 #include "gui/uiv2/UiV2Motion.h"
 
@@ -633,10 +634,68 @@ void TestIcons()
     CHECK(ic::RectFor(0, 18).w == 0 && ic::RectFor(999, 16).w == 0);
 }
 
+// ---------------- guard（GPU に 0 / 範囲外を渡さない）----------------
+void TestGuard()
+{
+    namespace g = dx12e::ui::v2::guard;
+    CHECK(g::BatchInRange(0, 5, 5));
+    CHECK(g::BatchInRange(3, 2, 5));
+    CHECK(!g::BatchInRange(3, 3, 5));            // 範囲を超える
+    CHECK(!g::BatchInRange(5, 1, 5));            // 先頭が末尾
+    CHECK(!g::BatchInRange(0, 0, 5));            // 空
+    CHECK(!g::BatchInRange(0xFFFFFFFFu, 2, 5));  // 桁あふれ
+    CHECK(!g::BatchInRange(0, 1, 0));            // 何もアップロードしていない
+    CHECK(g::DescriptorInRange(1000, 1000, 32, 10));
+    CHECK(g::DescriptorInRange(1000 + 32 * 9, 1000, 32, 10));
+    CHECK(!g::DescriptorInRange(0, 1000, 32, 10));
+    CHECK(!g::DescriptorInRange(1000 + 32 * 10, 1000, 32, 10));   // 末尾の次
+    CHECK(!g::DescriptorInRange(1000 + 5, 1000, 32, 10));         // 刻みが合わない
+    CHECK(!g::DescriptorInRange(999, 1000, 32, 10));
+    CHECK(!g::DescriptorInRange(1000, 0, 32, 10) && !g::DescriptorInRange(1000, 1000, 0, 10) && !g::DescriptorInRange(1000, 1000, 32, 0));
+
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    io.Fonts->AddFontDefault();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(400, 300);
+    io.DeltaTime = 1.0f / 60.0f;
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(ImVec2(400, 300));
+    ImGui::Begin("t", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBackground);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddImage(static_cast<ImTextureID>(0), ImVec2(0, 0), ImVec2(10, 10));                          // 0
+    dl->AddImage(static_cast<ImTextureID>(1000 + 32 * 3), ImVec2(20, 0), ImVec2(30, 10));             // 有効
+    dl->AddImage(static_cast<ImTextureID>(1000 + 32 * 99), ImVec2(40, 0), ImVec2(50, 10));            // 範囲外
+    ImGui::End();
+    ImGui::Render();
+    for (ImTextureData* tex : ImGui::GetPlatformIO().Textures)
+        if (tex->Status == ImTextureStatus_WantCreate) { tex->SetTexID(static_cast<ImTextureID>(1000)); tex->SetStatus(ImTextureStatus_OK); }
+    const g::SanitizeResult r = g::SanitizeTextureIds(ImGui::GetDrawData(), 1000, 32, 10);
+    CHECKF(r.fixed == 2, "弾いた数 %u（期待 2）", r.fixed);
+    CHECK(r.firstBad == 0);
+    int zeroElem = 0, drawn = 0;
+    for (int n = 0; n < ImGui::GetDrawData()->CmdListsCount; ++n)
+        for (const ImDrawCmd& c : ImGui::GetDrawData()->CmdLists[n]->CmdBuffer)
+        {
+            if (c.UserCallback || c.TexRef._TexData) continue;
+            const uint64_t id = static_cast<uint64_t>(c.TexRef._TexID);
+            CHECK(g::DescriptorInRange(id, 1000, 32, 10));   // 弾いた後は全部ヒープの中
+            if (c.ElemCount == 0) ++zeroElem; else ++drawn;
+        }
+    CHECK(drawn >= 1);
+    const g::SanitizeResult r2 = g::SanitizeTextureIds(ImGui::GetDrawData(), 1000, 32, 10);
+    CHECK(r2.fixed == 0);   // 2 回目は何も弾かない
+    (void)zeroElem;
+    ImGui::DestroyContext(ctx);
+}
+
 } // namespace
 
 int main()
 {
+    TestGuard();
     TestTokens();
     TestSdf();
     TestBatches();

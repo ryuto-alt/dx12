@@ -10,6 +10,7 @@
 
 #include "core/Logger.h"
 #include "gui/uiv2/UiShapes.h"
+#include "gui/uiv2/UiV2Guard.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -174,8 +175,16 @@ void Renderer::BeginRender(ID3D12GraphicsCommandList* cmd, const ImDrawData* dd)
     if (shapes.empty()) { m_stats.cpuRecordMs = MsSince(t0); return; }
 
     const u64 slotBytes = static_cast<u64>(ShapeStore::kMaxShapes) * sizeof(Shape);
-    std::memcpy(m_ringMapped + m_slot * slotBytes, shapes.data(), shapes.size() * sizeof(Shape));
+    const u32 uploadN = static_cast<u32>(shapes.size() < ShapeStore::kMaxShapes ? shapes.size() : ShapeStore::kMaxShapes);
+    std::memcpy(m_ringMapped + m_slot * slotBytes, shapes.data(), static_cast<size_t>(uploadN) * sizeof(Shape));
     m_va = m_ring->GetGPUVirtualAddress() + m_slot * slotBytes;
+    m_uploaded = uploadN;
+    if (m_va == 0)   // GPU アドレス 0 のまま描くとページフォールトでデバイスが消える
+    {
+        if (!m_warnedGuard) { m_warnedGuard = true; Logger::Warn("UI v2: 図形バッファの GPU アドレスが 0。形の層をこのフレームは描かない"); }
+        m_cmd = nullptr;
+        return;
+    }
 
     m_dispPos[0] = dd->DisplayPos.x; m_dispPos[1] = dd->DisplayPos.y;
     m_scale[0] = dd->FramebufferScale.x; m_scale[1] = dd->FramebufferScale.y;
@@ -200,6 +209,16 @@ void Renderer::DrawBatch(u32 batchIndex, const ImVec4& clip)
     if (batchIndex >= batches.size()) return;
     const Batch& b = batches[batchIndex];
     if (b.count == 0) return;
+    if (m_va == 0 || !m_rs || !m_pso || !guard::BatchInRange(b.first, b.count, m_uploaded) || !(m_fbW > 0.0f) || !(m_fbH > 0.0f))
+    {
+        if (!m_warnedGuard)
+        {
+            m_warnedGuard = true;
+            Logger::Warn("UI v2: 形の層のバッチが範囲外か GPU アドレスが 0（batch {} first {} count {} / アップロード {} / va {}）。描かずに飛ばす",
+                         batchIndex, b.first, b.count, m_uploaded, static_cast<unsigned long long>(m_va));
+        }
+        return;
+    }
 
     const float cx0 = (clip.x - m_dispPos[0]) * m_scale[0];
     const float cy0 = (clip.y - m_dispPos[1]) * m_scale[1];

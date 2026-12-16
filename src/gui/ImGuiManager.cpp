@@ -23,6 +23,7 @@
 #include "gui/UiClock.h"
 #include "gui/uiv2/UiShapes.h"      // UI v2（R0。既定 OFF）
 #include "gui/uiv2/UiV2Renderer.h"
+#include "gui/uiv2/UiV2Guard.h"
 #include "gui/uiv2/UiV2Icons.h"
 #include "gui/uiv2/UiV2Motion.h"
 #include "gui/uiv2/UiV2Gallery.h"
@@ -1055,6 +1056,22 @@ void ImGuiManager::BeginFrame()
     }
 }
 
+void ImGuiManager::SanitizeDrawData(ImDrawData* dd)
+{
+    if (!dd || !m_srvHeap) return;
+    const auto r = ui::v2::guard::SanitizeTextureIds(dd, m_srvHeap->GetGpuHandle(0).ptr, m_srvHeap->GetDescriptorSize(), m_srvHeap->GetCapacity());
+    if (r.fixed > 0)
+    {
+        m_sanitizeFixedTotal += r.fixed;
+        if (!m_sanitizeWarned)
+        {
+            m_sanitizeWarned = true;
+            Logger::Warn("UI: 範囲外のテクスチャ ID を持つ描画コマンドを {} 個飛ばした（最初の ID = 0x{:x}。GPU のページフォールト防止。以後は警告しない）",
+                         r.fixed, static_cast<unsigned long long>(r.firstBad));
+        }
+    }
+}
+
 void ImGuiManager::EndFrame(ID3D12GraphicsCommandList* cmdList)
 {
     if (m_uiV2 && m_uiV2Ready)
@@ -1077,6 +1094,7 @@ void ImGuiManager::EndFrame(ID3D12GraphicsCommandList* cmdList)
         theme::g_paintChromeFn();   // テーマ・バリアントの窓外装飾（パネルの光の縁 / ポップアップの影 等。Default は何もしない）
     WarnSecondaryViewports();              // 別 OS 窓が 1 枚でも生えたらログに警告（実画面に窓が出ている合図）
     ImGui::Render();
+    SanitizeDrawData(ImGui::GetDrawData());   // 0 / 範囲外のテクスチャ ID は GPU のページフォールト（デバイス消失）になる。描く前に弾く
     const bool v2 = m_uiV2 && m_uiV2Ready;
     if (v2) ui::v2::Renderer::Get().BeginRender(cmdList, ImGui::GetDrawData());   // 図形をアップロードし、コールバックが描けるようにする
     ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), cmdList);
@@ -1093,6 +1111,11 @@ void ImGuiManager::RenderPlatformWindows()
     if (io.ConfigFlags & ImGuiConfigFlags_ViewportsEnable)
     {
         ImGui::UpdatePlatformWindows();
+        {
+            ImGuiPlatformIO& pio = ImGui::GetPlatformIO();
+            for (int i = 1; i < pio.Viewports.Size; ++i)   // 0 = メイン（EndFrame で済み）
+                if (pio.Viewports[i]->DrawData) SanitizeDrawData(pio.Viewports[i]->DrawData);
+        }
         ImGui::RenderPlatformWindowsDefault(nullptr, nullptr);
     }
 }
