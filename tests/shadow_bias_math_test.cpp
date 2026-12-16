@@ -40,6 +40,16 @@ std::string ReadFile(const std::string& rel)
     return out;
 }
 
+// ApplicationRender.cpp は関数単位で ApplicationRender*.cpp 系へ分割した（R5）。分割した全部を連結して返す
+std::string ReadRenderSources()
+{
+    std::string s = ReadFile("src/core/ApplicationRender.cpp");
+    for (const char* part : {"FrameCommands", "PrepareFrame", "DrawList", "ShadowPasses", "ScenePass", "PostChain",
+                             "FrameConstants", "ImGuiFrame", "ProbeCapture"})
+        s += ReadFile(std::string("src/core/Application") + part + ".cpp");
+    return s;
+}
+
 void Test_Layout()
 {
     CHECK_MSG(ec::CascadeCount(false) == 4 && ec::CascadeCount(true) == 3, "旧 = 4、Epic = 3 カスケード");
@@ -201,7 +211,7 @@ void Test_HighStatic()
     const std::string pipe = ReadFile("src/core/ApplicationPipeline.cpp");
     CHECK_MSG(pipe.find("epiccsm::CasterBiasScale(want, rev, pc.casterBiasScaleV2)") != std::string::npos
               && pipe.find("epiccsm::DynamicCsmWanted(pc.epicDynamicCsm, pc.staticCacheMode") != std::string::npos, "バイアスの倍率は V2 のシーンだけ。High の V1 は旧経路");
-    CHECK_MSG(ReadFile("src/core/ApplicationRender.cpp").find("&& !m_water && !m_scene->GetVolumetricFogSettings().enabled") != std::string::npos,
+    CHECK_MSG(ReadRenderSources().find("&& !m_water && !m_scene->GetVolumetricFogSettings().enabled") != std::string::npos,
               "水とフォグ（動的 CSM しか読まない）があるフレームは動的 CSM から静的な物を外さない");
 }
 
@@ -230,7 +240,7 @@ void Test_Wiring()
     CHECK_MSG(shade.find("(rb & 255u) * (4.0 / 255.0)") != std::string::npos && shade.find("((rb >> 8) & 255u) * (4.0 / 255.0)") != std::string::npos
               && shade.find("(rb >> 16) & 255u") != std::string::npos, "受光側の係数のアンパックが C++ の UnpackReceiver と同じ");
     // CPU: pancaking のカリングは影のカスケードだけ（旧経路・スポット・ポイント・プリパスは 6 面のまま）
-    const std::string render = ReadFile("src/core/ApplicationRender.cpp");
+    const std::string render = ReadRenderSources();
     CHECK_MSG(render.find("shadowPass && cascadeTexelWorld > 0.0f && m_backendExt && m_backendExt->epicCsm.active") != std::string::npos,
               "RenderDepthOnlyScene の near 面を外すのは Epic の CSM のカスケードだけ");
     CHECK_MSG(ReadFile("src/core/ApplicationVg.cpp").find("epiccsm::DropNearPlane(fp.p)") != std::string::npos, "VG の影の錐台からも near 面を外す");

@@ -22,7 +22,16 @@ add_library(Core STATIC
     Application.cpp                 # ctor / Initialize / Run / Update / Shutdown
     ApplicationInternal.cpp         # 複数 TU 共有ヘルパのうち本文が大きいもの
     ApplicationPipeline.cpp         # PSO 再生成 / レンダー解像度 / PSO・SRV キャッシュ
-    ApplicationRender.cpp           # Render() と描画の下請け
+    ApplicationRender.cpp           # Render() / RenderView() と、フレームの入口・出口（R5: 下の 9 本へ関数単位で逐語に分割した。ApplicationRenderInternal.h が共有）
+    ApplicationFrameCommands.cpp    # R5: フレーム境界のコマンド実行（ProcessFrameBoundaryCommands）
+    ApplicationPrepareFrame.cpp     # R5: フレームの準備（PrepareFrame）
+    ApplicationDrawList.cpp         # R5: 描画リストの構築（BuildDrawList）と遮蔽カリングの状態 JSON
+    ApplicationShadowPasses.cpp     # R5: 影と深度のパス（RenderDepthOnlyScene / ComputeCascades）
+    ApplicationScenePass.cpp        # R5: シーンの本パス（RenderSceneMeshes / DrawWorldSprites）
+    ApplicationPostChain.cpp        # R5: ポストチェーン（RenderPostChain）
+    ApplicationFrameConstants.cpp   # R5: フレーム定数・ライト・デカールの収集
+    ApplicationImGuiFrame.cpp       # R5: エディタ UI の描画（RenderImGuiFrame）
+    ApplicationProbeCapture.cpp     # R5: 反射プローブの撮影・カメラ RT・分割ビュー
     ApplicationPostWindows.cpp      # ポストプロセス / Skybox / SSAO / SSR / Fog の設定窓（pg:: 2 カラム。フェーズ 1b）
     ApplicationScene.cpp            # シーンロード / Play⇔Editor 遷移 / 永続化
     ApplicationLoadingOverlay.cpp   # ロード演出（LoadingOverlay）の配線（Attach / viewport / loading.json / Lua の表）

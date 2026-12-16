@@ -184,7 +184,7 @@ dx12/
 │   │   ├── ApplicationInternal.h/cpp  # 分割の全体像 + TU 共有ヘルパ(dx12e::appdetail)
 │   │   ├── Application.cpp     # ctor / Initialize / Run / Update / Shutdown
 │   │   ├── ApplicationPipeline.cpp  # PSO再生成、レンダー解像度、PSO/SRVキャッシュ
-│   │   ├── ApplicationRender.cpp    # Render() と描画の下請け
+│   │   ├── ApplicationRender.cpp    # Render() / RenderView() と入口・出口（描画の下請けは ApplicationDrawList / ScenePass / ShadowPasses / PostChain / FrameConstants / FrameCommands / PrepareFrame / ImGuiFrame / ProbeCapture.cpp へ分割。共有は ApplicationRenderInternal.h。docs/REFACTOR_MAP.md の R5）
 │   │   ├── ApplicationScene.cpp     # シーンロード、Play⇔Editor 遷移、永続化
 │   │   ├── ApplicationProject.cpp   # プロジェクト、バージョン管理、ゲームビルド
 │   │   ├── mcp/ApplicationMcp*.cpp  # MCP ディスパッチ表（テーマ別 8 ファイル）
