@@ -475,6 +475,7 @@ void HierarchyPanel::DrawEntityNode(entt::registry& reg, EditorContext& ctx, ent
                              | ImGuiTreeNodeFlags_NoTreePushOnOpen;
     if (!hasChildren) flags |= ImGuiTreeNodeFlags_Leaf;
     if (selected) flags |= ImGuiTreeNodeFlags_Selected;
+    if (ui::v2e::On()) flags |= ImGuiTreeNodeFlags_FramePadding;   // UI v2: 行の高さを縦の FramePadding で決める
     const bool wasOpen = hasChildren && m_openNodes.count(e) != 0;
 
     // 開閉状態の指定は「TreeNodeEx の直前」でないと効かない。SetNextItemOpen が積む
@@ -1116,6 +1117,7 @@ void HierarchyPanel::DrawVirtualRow(entt::registry& reg, EditorContext& ctx, con
     const bool wasOpen = m_openGroups.count(key) != 0;
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_NoTreePushOnOpen;
     if (allSel) flags |= ImGuiTreeNodeFlags_Selected;
+    if (ui::v2e::On()) flags |= ImGuiTreeNodeFlags_FramePadding;   // UI v2: 行の高さを縦の FramePadding で決める
 
     const float rowX = ImGui::GetCursorScreenPos().x;
     ImGui::SetNextItemOpen(wasOpen, ImGuiCond_Always);
