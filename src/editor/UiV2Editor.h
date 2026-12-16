@@ -206,4 +206,31 @@ inline void PopClearFrame() { ImGui::PopStyleColor(4); }
 inline float Hover01(ImGuiID id, bool hovered) { return v2::motion::Animate(id, hovered ? 1.0f : 0.0f, tok::kMsHover); }
 inline float Press01(ImGuiID id, bool held) { return v2::motion::Animate(id + 1u, held ? 1.0f : 0.0f, tok::kMsPress); }
 
+// ---- 大アイコン（色つき PNG。R3: アセットブラウザ・設定・部品追加メニュー）----
+// 画像の読み込みは R2（feature/ui-r2）の担当。R2 とマージしたら、ローダを SetLargeIconLoader で差すだけ。
+// 読み込みが無い・まだのときは fallbackGlyph の小アイコン（アトラス）で代わりに描く。
+using LargeIconLoader = unsigned long long (*)(const char* relPath);   // assets/editor/icons_v2/ からの相対パス → GPU ハンドル（0 = 未読込）
+inline LargeIconLoader& LargeIconLoaderRef() { static LargeIconLoader f = nullptr; return f; }
+inline void SetLargeIconLoader(LargeIconLoader f) { LargeIconLoaderRef() = f; }
+
+// 中心 center・一辺 px（物理）。id 例 "asset.model" / "comp.light_point"。
+inline void DrawLargeIcon(ImDrawList* dl, const char* id, const char* fallbackGlyph, ImVec2 center, float px, ImU32 tint)
+{
+    if (!dl) return;
+    if (LargeIconLoader ld = LargeIconLoaderRef())
+    {
+        int sz = 128;
+        static const int kLarge[4] = {32, 48, 64, 128};
+        for (int s : kLarge) { if (static_cast<float>(s) >= px) { sz = s; break; } }
+        const unsigned long long h = ld(v2::icons::LargeIconPath(id, sz));
+        if (h != 0)
+        {
+            const float hp = px * 0.5f;
+            dl->AddImage(static_cast<ImTextureID>(h), ImVec2(center.x - hp, center.y - hp), ImVec2(center.x + hp, center.y + hp));
+            return;
+        }
+    }
+    ::dx12e::ui::DrawIconCentered(dl, fallbackGlyph, center, tint, px);
+}
+
 } // namespace dx12e::ui::v2e

@@ -3,6 +3,7 @@
 #include "editor/RecycleBin.h"
 #include "editor/UiWidgets.h"
 #include "editor/UiWidgetsGg.h"
+#include "editor/UiV2Editor.h"
 #include "editor/TextFit.h"
 #include "editor/IconTable.h"
 #include "core/VirtualGuard.h"   // 仮想入力モード中は ShellExecute / ダイアログを実行しない
@@ -513,6 +514,45 @@ void AssetBrowserPanel::DrawThumbOrGlyph(ImDrawList* dl, const Entry& e, float x
     const ImVec4 typeColor = KindColor(e.kind);
     const float rounding = ui::PxF(3.0f);
     const u64 h = e.isDir ? 0 : ThumbHandleFor(e);
+
+    if (ui::v2e::On())
+    {
+        // UI v2（A+）: 面 S2（ホバー S3）+ 角丸 6 + 1px の縁。種別は大アイコン（無ければ小アイコン）。サムネイルは面の中に角丸で収める。
+        namespace v2e = ui::v2e;
+        const float rr = v2e::PF(6.0f);
+        const v2e::paint::Rect rect = v2e::R(mn, mx);
+        v2e::paint::FillRRect(dl, rect, v2e::paint::Corners::All(rr), v2e::U(hovered ? v2e::tok::kS3 : v2e::tok::kS2));
+        if (h != 0)
+        {
+            float iw = size, ih = size;
+            if (e.kind == Kind::Texture)
+            {
+                u32 tw = 0, tht = 0;
+                if (m_thumbs.SizeOf(e.path.string(), tw, tht) && tw > 0 && tht > 0)
+                {
+                    const float ar = static_cast<float>(tw) / static_cast<float>(tht);
+                    if (ar >= 1.0f) ih = size / ar; else iw = size * ar;
+                }
+            }
+            const ImVec2 imn(x + (size - iw) * 0.5f, y + (size - ih) * 0.5f);
+            dl->AddImageRounded(static_cast<ImTextureID>(h), imn, ImVec2(imn.x + iw, imn.y + ih), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE,
+                                (iw >= size - 1.0f && ih >= size - 1.0f) ? rr : 0.0f);
+        }
+        else
+        {
+            static const char* kIds[] = {"asset.folder", "asset.model", "asset.texture", "asset.scene", "asset.lua", "asset.audio", "asset.prefab",
+                                         "asset.shader", "asset.material", "asset.animation", "asset.texture", "asset.material", "asset.sequence",
+                                         "asset.particle", "asset.unopak"};
+            const bool isUp = (e.name == "..");
+            const int ki = static_cast<int>(e.kind);
+            const char* id = (ki >= 0 && ki < 15) ? kIds[ki] : "asset.unopak";
+            v2e::DrawLargeIcon(dl, id, isUp ? ICON_ARROW_UP : KindGlyph(e.kind), ImVec2(x + size * 0.5f, y + size * 0.5f),
+                               (std::max)(ui::Px(16.0f), size * 0.52f), ImGui::GetColorU32(th::TextMid));
+        }
+        v2e::paint::StrokeRRect(dl, rect, v2e::paint::Corners::All(rr), 1.0f, v2e::paint::StrokeAlign::Inside,
+                                v2e::U(hovered ? v2e::tok::kLineRing : v2e::tok::kLineHair));
+        return;
+    }
 
     if (h != 0)
     {
@@ -1064,7 +1104,12 @@ void AssetBrowserPanel::DrawGridCell(EditorContext& ctx, int viewIdx, float x, f
     }
 
     // 選択 / ホバーの面（セル全体）。光るのは選択・ドラッグ中だけ（1a の規則）。
-    if (selected)
+    if (ui::v2e::On())
+    {
+        // UI v2（A+）: 選択 = セル面 SEL（タイルが上に載る）。リングはタイルを描いた後に重ねる（下で）。
+        if (selected) ui::v2e::paint::FillRRect(dl, ui::v2e::R(mn, mx), ui::v2e::RC(8.0f), ui::v2e::U(ui::v2e::tok::kSel));
+    }
+    else if (selected)
     {
         dl->AddRectFilled(mn, mx, ImGui::GetColorU32(th::Selection), ui::PxF(4.0f));
         ui::deco::CardSelected(dl, mn, mx, ui::PxF(4.0f));
@@ -1074,6 +1119,9 @@ void AssetBrowserPanel::DrawGridCell(EditorContext& ctx, int viewIdx, float x, f
 
     const float thumbX = x + (cw - ts) * 0.5f;
     DrawThumbOrGlyph(dl, e, thumbX, y + ui::Px(4.0f), ts, hovered);
+    if (ui::v2e::On() && selected)
+        ui::v2e::paint::StrokeRRect(dl, ui::v2e::R(ImVec2(thumbX, y + ui::Px(4.0f)), ImVec2(thumbX + ts, y + ui::Px(4.0f) + ts)), ui::v2e::RC(6.0f),
+                                    ui::v2e::PF(2.0f), ui::v2e::paint::StrokeAlign::Inside, ui::v2e::U(ui::v2e::tok::kFocus));
     if (!isUp) DrawGitMark(dl, ctx.GitMarkOf(e.path.string(), e.isDir), ImVec2(thumbX + ts - ui::Px(6.0f), y + ui::Px(10.0f)));   // 右上: Git の印（M/A/? など）
     // 左上: ロックの印（自分 = 緑 / 他人 = 赤）。右上の Git の印と重ならないよう反対側に置く（4-A）
     if (!isUp && !e.isDir) GitTeamPanel::DrawLockBadge(e.path.string(), thumbX + ui::Px(2.0f), y + ui::Px(6.0f));
