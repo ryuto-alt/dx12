@@ -9,6 +9,7 @@
 #include "ecs/components/MeshRenderer.h"
 #include "ecs/components/Transform.h"
 #include <entt/entt.hpp>
+#include "graphics/DeferredRelease.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/GraphicsDevice.h"
 #include "renderer/Mesh.h"
@@ -239,18 +240,29 @@ void SelectionOutlinePass::EnsureMask(u32 w, u32 h)
     d.Flags            = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
     D3D12_CLEAR_VALUE cv{};
     cv.Format = kMaskFormat;
-    m_mask.Reset();
+    // ★作り直しは、まだ GPU が読んでいるかもしれない前フレームのコマンドを壊さないようにする。
+    //   旧マスクはフェンス完了まで遅延解放し、SRV も同じ番号を上書きせず新しい番号へ張る（旧番号は遅延返却）。
+    //   以前は即時 Reset + 同じ SRV の上書きで、ビューポートの大きさが変わった直後に前フレームの合成が解放済みのテクスチャを
+    //   読みうた（GPU ページフォールト → デバイス消失）。
+    DeferredRelease::DeferObject(m_mask);
     ThrowIfFailed(m_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d,
         D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &cv, IID_PPV_ARGS(&m_mask)));
     m_mask->SetName(L"SelectionOutlineMask");
     m_device->CreateRenderTargetView(m_mask.Get(), nullptr, m_rtvHeap->GetCPUDescriptorHandleForHeapStart());
 
+    const u32 newSrv = m_srvHeapOwner->AllocateIndex();
+    if (newSrv == DescriptorHeap::kInvalidIndex)
+        throw std::runtime_error("SelectionOutlinePass: SRV を確保できません");
     D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
     sv.Format                  = kMaskFormat;
     sv.ViewDimension           = D3D12_SRV_DIMENSION_TEXTURE2D;
     sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     sv.Texture2D.MipLevels     = 1;
-    m_device->CreateShaderResourceView(m_mask.Get(), &sv, m_srvHeapOwner->GetCpuHandle(m_srvIndex));
+    m_device->CreateShaderResourceView(m_mask.Get(), &sv, m_srvHeapOwner->GetCpuHandle(newSrv));
+    const u32 oldSrv = m_srvIndex;
+    m_srvIndex = newSrv;
+    m_srvGpu   = m_srvHeapOwner->GetGpuHandle(newSrv);
+    m_srvHeapOwner->Free(oldSrv);   // シェーダから見えるヒープは DescriptorHeap が遅延返却する
     m_maskW = w;
     m_maskH = h;
 }

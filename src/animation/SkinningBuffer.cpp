@@ -1,4 +1,5 @@
 #include "animation/SkinningBuffer.h"
+#include "graphics/DeferredRelease.h"
 #include "graphics/GraphicsDevice.h"
 #include "graphics/DescriptorHeap.h"
 #include "core/Assert.h"
@@ -12,8 +13,14 @@ namespace dx12e
 SkinningBuffer::~SkinningBuffer()
 {
     if (!m_srvHeap) return;
-    for (const PerFrame& f : m_frames)
+    // Play / Stop・シーン作り直しで破棄されるとき、前のフレームの GPU がまだこのボーン行列を読んでいるかもしれない。
+    // 資源はフェンス完了まで遅延解放（SRV 番号の Free は DescriptorHeap が遅延返却する）。
+    for (PerFrame& f : m_frames)
+    {
         if (f.srvIndex != 0xFFFFFFFFu) m_srvHeap->Free(f.srvIndex);
+        f.mappedPtr = nullptr;
+        DeferredRelease::DeferObject(f.resource);
+    }
 }
 
 void SkinningBuffer::Initialize(GraphicsDevice& device, DescriptorHeap& srvHeap,
