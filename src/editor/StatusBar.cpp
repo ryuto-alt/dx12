@@ -451,11 +451,11 @@ void RenderGraphite(const Input& in)
                 v2e::paint::HLine(dl, cx, cx + sparkW, Y(budget), v2e::U(v2e::tok::kT4));
                 float px = 0, py = 0;
                 const bool over = s.level >= 1;
-                for (int i = 0; i < g_histCount; ++i)
+                for (int hi = 0; hi < g_histCount; ++hi)
                 {
-                    const float sx = cx + sparkW * static_cast<float>(i) / static_cast<float>(kSparkN - 1);
-                    const float sy = Y(HistAt(hist, i));
-                    if (i > 0) v2e::paint::Line(dl, px, py, sx, sy, ui::PxF(1.5f), v2e::paint::Cap::Round, v2e::U(over ? v2e::tok::kWarn : v2e::tok::kT2));
+                    const float sx = cx + sparkW * static_cast<float>(hi) / static_cast<float>(kSparkN - 1);
+                    const float sy = Y(HistAt(hist, hi));
+                    if (hi > 0) v2e::paint::Line(dl, px, py, sx, sy, ui::PxF(1.5f), v2e::paint::Cap::Round, v2e::U(over ? v2e::tok::kWarn : v2e::tok::kT2));
                     px = sx; py = sy;
                 }
                 v2e::paint::Circle(dl, px, py, ui::PxF(2.2f), v2e::U(over ? v2e::tok::kWarn : v2e::tok::kT1));
