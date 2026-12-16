@@ -5,6 +5,8 @@
 // 共有の include / 入れ子型 / 補助関数は ApplicationRenderInternal.h。
 // ===========================================================================
 #include "core/ApplicationRenderInternal.h"
+#include "gui/uiv2/UiV2LargeIcons.h"
+#include "gui/uiv2/UiV2Theme.h"
 
 namespace dx12e
 {
@@ -28,6 +30,53 @@ void Application::RenderImGuiFrame(RenderFrameContext& frame)
     // ThisFrame を立てるため、読む側(HandleCameraNavigation 等)は前フレームの確定値を参照する。
     m_editorCtx->floatingToolWindowHovered = m_editorCtx->floatingToolWindowHoveredThisFrame;
     m_editorCtx->floatingToolWindowHoveredThisFrame = false;
+
+    // ★エンジン組み込みの assets/。プロジェクトを開くと PathResolver::AssetsDir() はそのプロジェクトの assets/ へ
+    //   切り替わるので、ランチャーへ「戻った」あとはそこにヒーロー画像などが無い。exe の位置から引き直して固定する
+    //   （配布 = exe 隣の assets/、開発 = build/release の 2 つ上のリポジトリ直下 assets/）。
+    static const std::string s_engineAssets = []() -> std::string
+    {
+        namespace fs = std::filesystem;
+        wchar_t exe[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        const fs::path dir = fs::path(exe).parent_path();
+        std::error_code ec;
+        for (const fs::path& c : { dir / "assets", dir / ".." / ".." / "assets", dir / ".." / "assets" })
+            if (fs::exists(c / "editor" / "icons" / "logo.png", ec))
+                return launcher::PathToUtf8(fs::weakly_canonical(c, ec)) + "/";
+        return PathResolver::AssetsDir();
+    }();
+    // 画像（PNG・絶対パス・UTF-8）を読んで GPU へ上げる。ランチャーのサムネイルと v2 の大アイコンが使う。
+    //   同じファイルは更新日時 + サイズをキーにキャッシュ。呼ばれるのは ImGui フレーム中（nativeCmdList が開いている間）。
+    auto loadImageFile = [this, nativeCmdList](const std::string& abs) -> LauncherImage
+    {
+        LauncherImage out;
+        if (!m_resourceManager || !m_srvHeap) return out;
+        namespace fs = std::filesystem;
+        const fs::path p = launcher::PathFromUtf8(abs);
+        std::error_code ec;
+        const auto sz = fs::file_size(p, ec);
+        if (ec || sz == 0 || sz > (64u << 20)) return out;
+        const auto mt = fs::last_write_time(p, ec);
+        std::ifstream f(p, std::ios::binary);
+        if (!f) return out;
+        std::vector<uint8_t> bytes(static_cast<size_t>(sz));
+        f.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        if (!f) return out;
+        const std::string key = "launcher:" + abs + "|" + std::to_string(sz) + "|"
+                              + std::to_string(static_cast<long long>(mt.time_since_epoch().count()));
+        Texture* t = m_resourceManager->GetOrLoadEmbeddedTexture(key, bytes.data(), bytes.size(), "png", nativeCmdList, /*srgb*/ true);
+        if (!t) return out;
+        out.id = m_srvHeap->GetGpuHandle(t->GetSrvIndex()).ptr;
+        out.w  = static_cast<int>(t->GetWidth());
+        out.h  = static_cast<int>(t->GetHeight());
+        return out;
+    };
+    // UI v2（R2）: 大アイコン（色つき PNG）の読み込み口。ui.v2 が OFF のときは何もしない。
+    if (ui::v2::Active())
+        ui::v2::icons::SetLargeLoader(
+            [loadImageFile](const std::string& abs) { const LauncherImage im = loadImageFile(abs); return ui::v2::icons::LargeTex{im.id, im.w, im.h}; },
+            s_engineAssets + "editor/icons_v2/");
 
     // 版が変わった初回起動だけ「更新内容」モーダルを最前面に出す（ランチャー/エディタの上）。
     RenderWhatsNewPopup();
@@ -98,46 +147,8 @@ void Application::RenderImGuiFrame(RenderFrameContext& frame)
         LauncherHost host;
         host.hwnd      = m_window->GetHwnd();
         host.logo      = m_icons.logo;
-        // ★エンジン組み込みの assets/。プロジェクトを開くと PathResolver::AssetsDir() はそのプロジェクトの assets/ へ
-        //   切り替わるので、ランチャーへ「戻った」あとはそこにヒーロー画像などが無い。exe の位置から引き直して固定する
-        //   （配布 = exe 隣の assets/、開発 = build/release の 2 つ上のリポジトリ直下 assets/）。
-        static const std::string s_engineAssets = []() -> std::string
-        {
-            namespace fs = std::filesystem;
-            wchar_t exe[MAX_PATH] = {};
-            GetModuleFileNameW(nullptr, exe, MAX_PATH);
-            const fs::path dir = fs::path(exe).parent_path();
-            std::error_code ec;
-            for (const fs::path& c : { dir / "assets", dir / ".." / ".." / "assets", dir / ".." / "assets" })
-                if (fs::exists(c / "editor" / "icons" / "logo.png", ec))
-                    return launcher::PathToUtf8(fs::weakly_canonical(c, ec)) + "/";
-            return PathResolver::AssetsDir();
-        }();
         host.assetsDir = s_engineAssets;
-        host.loadImage = [this, nativeCmdList](const std::string& abs) -> LauncherImage
-        {
-            LauncherImage out;
-            if (!m_resourceManager || !m_srvHeap) return out;
-            namespace fs = std::filesystem;
-            const fs::path p = launcher::PathFromUtf8(abs);
-            std::error_code ec;
-            const auto sz = fs::file_size(p, ec);
-            if (ec || sz == 0 || sz > (64u << 20)) return out;
-            const auto mt = fs::last_write_time(p, ec);
-            std::ifstream f(p, std::ios::binary);
-            if (!f) return out;
-            std::vector<uint8_t> bytes(static_cast<size_t>(sz));
-            f.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-            if (!f) return out;
-            const std::string key = "launcher:" + abs + "|" + std::to_string(sz) + "|"
-                                  + std::to_string(static_cast<long long>(mt.time_since_epoch().count()));
-            Texture* t = m_resourceManager->GetOrLoadEmbeddedTexture(key, bytes.data(), bytes.size(), "png", nativeCmdList, /*srgb*/ true);
-            if (!t) return out;
-            out.id = m_srvHeap->GetGpuHandle(t->GetSrvIndex()).ptr;
-            out.w  = static_cast<int>(t->GetWidth());
-            out.h  = static_cast<int>(t->GetHeight());
-            return out;
-        };
+        host.loadImage = loadImageFile;
 
         ProjectInfo selected;
         LauncherAction action = LauncherScreen::Render(selected, host);
