@@ -111,7 +111,7 @@ try {
   if (want("splash")) {
     const out = path.join(shotsDir, "splash");
     fs.mkdirSync(out, { recursive: true });
-    const r = spawnSync(exe, ["--splash-dump", out, "--splash-times", "300,1200,2400", "--ui-v2"], { encoding: "utf8" });
+    const r = spawnSync(exe, ["--splash-dump", out, "--splash-times", "300,1200,2400", "--dpi-scale", "1.5", "--ui-v2"], { encoding: "utf8" });
     check(r.status === 0, `splash-dump（v2）終了コード ${r.status}`);
     const off = path.join(shotsDir, "splash-off");
     fs.mkdirSync(off, { recursive: true });
@@ -121,8 +121,9 @@ try {
   if (want("loading")) {
     const out = path.join(shotsDir, "loading");
     fs.mkdirSync(out, { recursive: true });
-    const r = spawnSync(exe, ["--loading-dump", out, "--ui-v2"], { encoding: "utf8" });
-    check(r.status === 0, `loading-dump（v2）終了コード ${r.status}`);
+    // ロード表示は起動画面と同じ GaugeRenderer（ゲームモード）で描くので、その窓なしダンプで撮る。
+    const r = spawnSync(exe, ["--splash-dump", out, "--splash-times", "1200", "--splash-mode", "game", "--splash-project", "Sunken Courtyard", "--dpi-scale", "1.5", "--ui-v2"], { encoding: "utf8" });
+    check(r.status === 0, `loading（ゲームモードのダンプ・v2）終了コード ${r.status}`);
   }
 } catch (e) {
   failures++;
