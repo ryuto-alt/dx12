@@ -7,6 +7,7 @@
 
 #include "editor/EditorTheme.h"
 #include "editor/UiTokens.h"
+#include "gui/uiv2/UiV2Theme.h"
 #include "editor/nodegraph/GraphTypes.h"
 
 namespace dx12e::ng
@@ -99,6 +100,22 @@ inline GraphTokens MakeGraphTokens()
         theme::TextDim,       // 7 Wildcard
         theme::TypeCamera};   // 8 Int（マテリアルグラフの整数）
     for (int i = 0; i < kPinTypeSlots; ++i) t.pinType[i] = U(pinBase[i]);
+    if (ui::v2::Active())
+    {
+        // UI v2（A+）: 型ごとに色をはっきり分ける（見本の指摘: Vector2/Vector3、Vector2/Bool が見分けにくい）。形は DrawPinShape 側（v2）で別シルエット。
+        namespace tk = ui::v2::tok;
+        const tk::Rgba v2pin[kPinTypeSlots] = {
+            tk::kOk,          // Float  緑
+            0x6FD0E0FF,       // Vec2   シアン
+            tk::kWarn,        // Vec3   橙
+            tk::kAxisX,       // Vec4   ピンク
+            tk::kT1,          // Texture 白
+            0xB59CE8FF,       // Bool   紫（Vec2 の青と離す）
+            tk::kT3,          // Any    灰
+            tk::kT4,          // Wildcard 灰（形で区別）
+            0xE6CF6AFF};      // Int    黄土
+        for (int i = 0; i < kPinTypeSlots; ++i) t.pinType[i] = ui::v2::U32(v2pin[i]);
+    }
 
     // コメント色 6 種
     const ImVec4 cm[kCommentColors] = {theme::Accent, theme::TypeAudio, theme::TypePhysics, theme::TypeLight, theme::TypeScene, theme::TypeUi};

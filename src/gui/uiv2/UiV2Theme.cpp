@@ -115,6 +115,7 @@ void PatchStyle(ImGuiStyle& s)
     c[ImGuiCol_TableBorderStrong] = V4(tok::kLineStrong);
     c[ImGuiCol_TableBorderLight] = V4(tok::kLineHair);
     c[ImGuiCol_TableRowBgAlt] = V4(tok::kZebra);
+    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.58f);   // R3: モーダルの暗幕（見本 modal.png）
     c[ImGuiCol_NavCursor] = V4(tok::kFocus);
     c[ImGuiCol_DragDropTarget] = V4(tok::kFocus);
     c[ImGuiCol_TreeLines] = V4(tok::kLineStrong);

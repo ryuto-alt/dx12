@@ -3,6 +3,7 @@
 #include "ecs/components/NameTag.h"
 #include "ecs/components/Transform.h"
 #include "editor/UiTokens.h"
+#include "editor/UiV2Editor.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
 #include "editor/EntityGlyph.h"
@@ -506,7 +507,7 @@ void CommandPalette::Render(EditorContext& ctx, const cmd::Env& env, entt::regis
     ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + ui::Px(84.0f) + palDropPx), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
     ImGui::SetNextWindowSize(ImVec2(ui::Px(kWidth), 0.0f), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ui::Px(10.0f, 10.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::Px(6.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ui::Px(ui::v2e::On() ? 10.0f : 6.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, ui::Px(1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, palAlpha * ImGui::GetStyle().Alpha);   // 継承した Alpha に掛ける（置き換えない）
     ImGui::PushStyleColor(ImGuiCol_PopupBg, th::Bg2);
@@ -598,7 +599,15 @@ void CommandPalette::Render(EditorContext& ctx, const cmd::Env& env, entt::regis
 
                 const bool sel = (m_sel == i);
                 const ImVec2 p1(p0.x + w, p0.y + rowH);
-                if (sel)
+                if (sel && ui::v2e::On())
+                {
+                    // UI v2（A+）: 選択行 = 面 S3 + 左 3px の黄バー（黄は「選択」だけ）
+                    namespace v2e = ui::v2e;
+                    v2e::paint::FillRRect(dl, v2e::R(p0, p1), v2e::RC(6.0f), v2e::U(v2e::tok::kS3));
+                    v2e::paint::FillRRect(dl, v2e::paint::Rect{p0.x, p0.y + v2e::PF(6.0f), p0.x + v2e::PF(3.0f), p1.y - v2e::PF(6.0f)},
+                                          v2e::paint::Corners::All(v2e::PF(1.5f)), v2e::U(v2e::tok::kAcc));
+                }
+                else if (sel)
                 {
                     ui::deco::RowFace(dl, p0, p1, true, false, false);
                 }

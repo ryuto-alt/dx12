@@ -1044,7 +1044,9 @@ bool MenuItem(const char* icon, const char* label, const char* shortcut, bool* s
 void PushMenuStyle()
 {
     const ImGuiStyle& st = ImGui::GetStyle();
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(st.ItemSpacing.x, Px(9.0f)));
+    // UI v2（A+）: 行 32px（文字高 + 余白）、窓の内側 6px。
+    const float rowGap = v2e::On() ? std::max(Px(6.0f), Px(32.0f) - ImGui::GetTextLineHeight()) : Px(9.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(st.ItemSpacing.x, rowGap));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Px(6.0f), Px(6.0f)));
 }
 
