@@ -2,6 +2,7 @@
 
 #include "core/PathResolver.h"
 #include "editor/EditorCommandTable.h"
+#include "editor/UiV2Editor.h"
 #include "editor/EditorIcons.h"
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
@@ -273,7 +274,7 @@ void DrawFileDialogs(State& s)
         }
         Anchor("button", "mg:btn:confirmDiscard");
         ImGui::SameLine();
-        const bool mgCancel = ImGui::Button("キャンセル", ui::Px(100.0f, 0.0f));
+        const bool mgCancel = ui::v2::Button("キャンセル", ui::Px(100.0f, 0.0f));
         ui::ConfirmSafeFocus();
         if (mgCancel || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         Anchor("button", "mg:btn:confirmCancel");
@@ -338,7 +339,7 @@ void DrawFileDialogs(State& s)
         }
         Anchor("button", "mg:btn:openOk");
         ImGui::SameLine();
-        if (ImGui::Button("キャンセル", ui::Px(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        if (ui::v2::Button("キャンセル", ui::Px(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 
@@ -392,7 +393,7 @@ void DrawFileDialogs(State& s)
         }
         Anchor("button", "mg:btn:saveOk");
         ImGui::SameLine();
-        if (ImGui::Button("キャンセル", ui::Px(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        if (ui::v2::Button("キャンセル", ui::Px(100.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     ImGui::PopStyleVar(2);
@@ -841,6 +842,7 @@ void Render(EditorContext& ctx)
     }
     if (ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
         ctx.floatingToolWindowHoveredThisFrame = true;
+    if (!ImGui::IsWindowDocked()) ui::v2e::MarkFloatingTool();
     ctx.materialGraphKeyFocus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 
     // F8 = 次の診断へ。コマンド表の F8 は Play 中のしおり（play.bookmark）に譲ったので、窓にフォーカスがあり Play 中でないときだけここで拾う。

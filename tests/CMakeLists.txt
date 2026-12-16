@@ -4124,6 +4124,21 @@ if(TARGET Scene)
     set_tests_properties(AssetUsageTests PROPERTIES TIMEOUT 120)
 endif()
 
+# --- UI v2（A+ の自前レンダラー。R0）: トークンの一致・SDF・バッチの順序・補間・アイコンのアトラス。GPU 不要 ---
+if(TARGET Gui)
+    find_package(nlohmann_json CONFIG REQUIRED)
+    add_executable(UiV2Tests ui_v2_test.cpp)
+    target_link_libraries(UiV2Tests PRIVATE Gui nlohmann_json::nlohmann_json)
+    target_include_directories(UiV2Tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_compile_definitions(UiV2Tests PRIVATE UIV2_TOKENS_JSON="${DX12_REPO_ROOT}/assets/editor/theme/aplus/tokens.json")
+    if(MSVC)
+        target_compile_options(UiV2Tests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(UiV2Tests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME UiV2Tests COMMAND UiV2Tests)
+    set_tests_properties(UiV2Tests PROPERTIES TIMEOUT 120)
+endif()
+
 # 入力の統一（レーン I）: 割り当ての符号化 / 軸の合成 / デバイス判定 / 保存と読み込み。ヘッダオンリーの純ロジック。
 if(TARGET Renderer)
     find_package(directxmath CONFIG REQUIRED)

@@ -239,7 +239,7 @@ void ShaderIssueBox(const std::string& shaderRel, const char* contractId, const 
                                   ImVec2(-1.0f, h), ImGuiInputTextFlags_ReadOnly);
         ImGui::PopStyleColor();
 
-        if (ImGui::Button((std::string("全文をコピー##") + idSuffix).c_str()))
+        if (ui::v2::Button((std::string("全文をコピー##") + idSuffix).c_str()))
             ImGui::SetClipboardText(issue.c_str());
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("上の枠内はドラッグで部分選択 → Ctrl+C でもコピーできます");
@@ -249,7 +249,7 @@ void ShaderIssueBox(const std::string& shaderRel, const char* contractId, const 
     if (help.empty()) return;
 
     const std::string popupId = std::string("シェーダーの書式##") + idSuffix;
-    if (ImGui::Button((std::string("書式を見る##") + idSuffix).c_str()))
+    if (ui::v2::Button((std::string("書式を見る##") + idSuffix).c_str()))
         ImGui::OpenPopup(popupId.c_str());
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("このシェーダーで宣言してよいレジスタと約束事の一覧");
@@ -261,10 +261,10 @@ void ShaderIssueBox(const std::string& shaderRel, const char* contractId, const 
         ImGui::InputTextMultiline("##helpBody", const_cast<char*>(help.c_str()), help.size() + 1,
                                   ImVec2(-1.0f, -ImGui::GetFrameHeightWithSpacing()),
                                   ImGuiInputTextFlags_ReadOnly);
-        if (ImGui::Button("全文をコピー", dx12e::theme::Px(140.0f, 0.0f)))
+        if (ui::v2::Button("全文をコピー", dx12e::theme::Px(140.0f, 0.0f)))
             ImGui::SetClipboardText(help.c_str());
         ImGui::SameLine();
-        if (ImGui::Button("閉じる", dx12e::theme::Px(120.0f, 0.0f)))
+        if (ui::v2::Button("閉じる", dx12e::theme::Px(120.0f, 0.0f)))
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }

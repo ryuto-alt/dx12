@@ -157,7 +157,7 @@ void Render(EditorContext& ctx)
     }
     if (!hu.tcReady && !hu.tcRunning)
     {
-        if (ImGui::Button(hu.tcState == "failed" ? "やり直す" : "準備する")) hu.requestToolchainInstall = true;
+        if (ui::v2::Button(hu.tcState == "failed" ? "やり直す" : "準備する")) hu.requestToolchainInstall = true;
         ImGui::SameLine();
         ImGui::TextDisabled("arduino-cli と ESP32 / Arduino のコアを自動で入れます");
     }
@@ -280,7 +280,7 @@ void Render(EditorContext& ctx)
     ImGui::Spacing();
     const bool canFlash = hu.tcReady && !hu.flashRunning && !hu.selSketch.empty() && !hu.selPort.empty();
     ImGui::BeginDisabled(!canFlash);
-    if (ImGui::Button("ボードに書き込む", ImVec2(-FLT_MIN, ui::Px(40))))
+    if (ui::v2::Button("ボードに書き込む", ImVec2(-FLT_MIN, ui::Px(40))))
     {
         hu.reqSketch = "firmware/" + hu.selSketch;
         hu.reqDevice = hu.selDevice;

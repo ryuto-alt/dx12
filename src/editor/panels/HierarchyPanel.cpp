@@ -4,6 +4,7 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
+#include "editor/UiV2Editor.h"
 #include "editor/UiWidgetsGg.h"      // BeginModal / ConfirmHeader（フォルダ削除の確認）
 #include "editor/FolderStyle.h"      // フォルダの色
 #include "editor/panels/GitTeamPanel.h"   // シーンのファイルの LFS ロック（段階 4-A）
@@ -75,6 +76,18 @@ void PaintRowBg(ImDrawList* dl, float y0, float y1, bool selected, bool hovered,
     // 見た目はテーマ・バリアントの共通ヘルパ（Default は従来と同じ描画）
     const ImRect r = ImGui::GetCurrentWindowRead()->InnerRect;
     namespace th = dx12e::theme;
+    if (ui::v2e::On())
+    {
+        // A+: ホバー S2 / 選択 sel（暖色の灰）+ 左端 3px の黄の棒（主選択だけ）/ 押下は S3。棒は行の面の上に載せる。
+        namespace v2e = ui::v2e;
+        if (held)          dl->AddRectFilled(ImVec2(r.Min.x, y0), ImVec2(r.Max.x, y1), v2e::U(v2e::tok::kS3));
+        else if (selected) dl->AddRectFilled(ImVec2(r.Min.x, y0), ImVec2(r.Max.x, y1), v2e::U(v2e::tok::kSel));
+        else if (hovered)  dl->AddRectFilled(ImVec2(r.Min.x, y0), ImVec2(r.Max.x, y1), v2e::U(v2e::tok::kS2));
+        if (selected && primary)
+            dl->AddRectFilled(ImVec2(r.Min.x, y0), ImVec2(r.Min.x + v2e::PF(3.0f), y1),
+                              ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) ? v2e::U(v2e::tok::kAcc) : v2e::U(v2e::tok::kT4));
+        return;
+    }
     if (th::CurrentVariant() == th::Variant::Graphite)
     {
         // Graphite Gauge: 面は無彩色（選択 / ホバー / 押下）。選択の左指針は 1 本が選択行へスライドする（kSelectionSlide 120ms）。
@@ -462,6 +475,7 @@ void HierarchyPanel::DrawEntityNode(entt::registry& reg, EditorContext& ctx, ent
                              | ImGuiTreeNodeFlags_NoTreePushOnOpen;
     if (!hasChildren) flags |= ImGuiTreeNodeFlags_Leaf;
     if (selected) flags |= ImGuiTreeNodeFlags_Selected;
+    if (ui::v2e::On()) flags |= ImGuiTreeNodeFlags_FramePadding;   // UI v2: 行の高さを縦の FramePadding で決める
     const bool wasOpen = hasChildren && m_openNodes.count(e) != 0;
 
     // 開閉状態の指定は「TreeNodeEx の直前」でないと効かない。SetNextItemOpen が積む
@@ -1103,6 +1117,7 @@ void HierarchyPanel::DrawVirtualRow(entt::registry& reg, EditorContext& ctx, con
     const bool wasOpen = m_openGroups.count(key) != 0;
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_NoTreePushOnOpen;
     if (allSel) flags |= ImGuiTreeNodeFlags_Selected;
+    if (ui::v2e::On()) flags |= ImGuiTreeNodeFlags_FramePadding;   // UI v2: 行の高さを縦の FramePadding で決める
 
     const float rowX = ImGui::GetCursorScreenPos().x;
     ImGui::SetNextItemOpen(wasOpen, ImGuiCond_Always);
@@ -1243,7 +1258,7 @@ void HierarchyPanel::DrawFolderDeleteModal(entt::registry& reg, EditorContext& c
 
     const ImVec2 btn = ui::Px(150.0f, 0.0f);
     bool close = false;
-    if (ImGui::Button("フォルダだけ削除", btn))
+    if (ui::v2::Button("フォルダだけ削除", btn))
     {
         const std::vector<entt::entity> moved = hier::UngroupFolders(reg, ctx, m_confirmFolders);
         ctx.ClearSelection();
@@ -1259,7 +1274,7 @@ void HierarchyPanel::DrawFolderDeleteModal(entt::registry& reg, EditorContext& c
         close = true;
     }
     ImGui::SameLine();
-    const bool cancel = ImGui::Button("キャンセル", btn) || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    const bool cancel = ui::v2::Button("キャンセル", btn) || ImGui::IsKeyPressed(ImGuiKey_Escape);
     ui::ConfirmSafeFocus();
     if (cancel) close = true;
     if (close)
@@ -1542,7 +1557,9 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
         ImVec2(ImGui::GetStyle().ItemSpacing.x, ui::Px(1.0f)));
     // ツリー矢印スペースは FontSize + FramePadding.x*2。詰めて（アイコン+名前を 1 つの行として）見せる。
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ui::Px(4.0f, 3.5f));
+    // UI v2: 行の高さ 32（詰め 26。縦の FramePadding で合わせる）。
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                        ui::v2e::On() ? ImVec2(ui::Px(6.0f), (ui::Px(ui::v2e::v2::Metrics().rowH - 8.0f) - ImGui::GetFontSize()) * 0.5f) : ui::Px(4.0f, 3.5f));   // TreeNode は FramePadding 指定だと項目の上下に約 8px 足す（実測）ので差し引く
     // 選択行はアクセント 30%（テーマの Header 色）。ホバーは Bg3。テーマ既定のままで良いので色は上書きしない。
 
     const float rowH = ImGui::GetFrameHeight();   // 描画される 1 行の高さ（行間を除く）
@@ -1724,7 +1741,7 @@ void HierarchyPanel::Render(entt::registry& reg, EditorContext& ctx)
     ImGui::Separator();
 
     // Add entity menu（作成項目は editor/EditorCreateTable.h の表。空白の右クリックと共用）
-    if (ImGui::Button(ICON_PLUS " エンティティ追加"))
+    if (ui::v2::Button(ICON_PLUS " エンティティ追加"))
         ImGui::OpenPopup("AddEntityPopup");
 
     ui::PushMenuStyle();

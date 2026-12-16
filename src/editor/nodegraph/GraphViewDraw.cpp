@@ -5,6 +5,7 @@
 #include "editor/UiTokens.h"
 
 #include "editor/UiWidgets.h"
+#include "editor/UiV2Editor.h"
 #include "editor/nodegraph/GraphTextQuant.h"
 
 #include <algorithm>
@@ -160,6 +161,37 @@ void GraphView::DrawPinShape(ImDrawList* dl, ImVec2 c, float r, PinShape shape, 
         if (filled) dl->AddCircleFilled(c, r, cc, seg);
         else { dl->AddCircleFilled(c, r, ci, seg); dl->AddCircle(c, r - th * 0.5f, cc, seg, th); }
     };
+    if (ui::v2::Active() && (shape == PinShape::CircleLine1 || shape == PinShape::CircleLine2 || shape == PinShape::Square))
+    {
+        // UI v2（A+）: 型ごとに別のシルエット。Vector2 = 横長のカプセル / Vector3 = 六角形 / Bool = 半円の D 字（Vector2 と形でも色でも離す）。
+        if (shape == PinShape::CircleLine1)
+        {
+            const ImVec2 a(c.x - r * 1.35f, c.y - r * 0.8f), b(c.x + r * 1.35f, c.y + r * 0.8f);
+            dl->AddRectFilled(a, b, filled ? cc : ci, r * 0.8f);
+            if (!filled) dl->AddRect(ImVec2(a.x + th * 0.5f, a.y + th * 0.5f), ImVec2(b.x - th * 0.5f, b.y - th * 0.5f), cc, r * 0.8f, 0, th);
+        }
+        else if (shape == PinShape::CircleLine2)
+        {
+            dl->AddNgonFilled(c, r * 1.2f, filled ? cc : ci, 6);
+            if (!filled) dl->AddNgon(c, r * 1.2f - th * 0.5f, cc, 6, th);
+        }
+        else
+        {
+            const float h = r * 0.95f;
+            ImVec2 p[16];
+            int n = 0;
+            p[n++] = ImVec2(c.x - h, c.y - h);
+            for (int i = 0; i <= 10; ++i)
+            {
+                const float a = -1.5707963f + 3.1415926f * static_cast<float>(i) / 10.0f;
+                p[n++] = ImVec2(c.x + std::cos(a) * h, c.y + std::sin(a) * h);
+            }
+            p[n++] = ImVec2(c.x - h, c.y + h);
+            if (filled) dl->AddConvexPolyFilled(p, n, cc);
+            else { dl->AddConvexPolyFilled(p, n, ci); dl->AddPolyline(p, n, cc, ImDrawFlags_Closed, th); }
+        }
+        return;
+    }
     switch (shape)
     {
     case PinShape::Circle: ring(); break;
@@ -697,7 +729,18 @@ void GraphView::DrawNodes(ImDrawList* dl)
         }
 
         // ---- 影・グロー ----
-        if (zoom >= 0.5f)
+        const bool v2n = ui::v2e::On();
+        if (v2n)
+        {
+            if (zoom >= 0.5f)
+            {
+                namespace pt = ui::v2e::paint;
+                const pt::Rect rr{mn.x, mn.y, mx.x, mx.y};
+                const float k = (0.55f + 0.45f * lf) * dim;
+                pt::Shadow(dl, rr, pt::Corners::All(R), 0.0f, (4.0f + 6.0f * lf) * scale, 12.0f * scale, 0.0f, AlphaMul(ui::tok::U(ui::tok::K::Black, 255), 0.55f * k));
+            }
+        }
+        else if (zoom >= 0.5f)
         {
             const float off = (2.5f + 5.0f * lf) * scale;
             dl->AddRectFilled(ImVec2(mn.x - scale, mn.y + off * 0.6f), ImVec2(mx.x + scale, mx.y + off), AlphaMul(m_tok.nodeShadow, (0.5f + 0.5f * lf) * dim), R + scale * 2.0f);
@@ -713,14 +756,30 @@ void GraphView::DrawNodes(ImDrawList* dl)
 
         // ---- 本体・ヘッダ ----
         const ImU32 body = AlphaMul(Mix(m_tok.nodeBody, m_tok.nodeBodyHover, hv * 0.55f), dim);
-        dl->AddRectFilled(mn, mx, body, R);
         const float hh = L.headerH * scale;
+        if (v2n)
+        {
+            // UI v2（A+）: 面 S2 + カテゴリ色を 22% 混ぜたヘッダ。角丸は SDF。
+            namespace pt = ui::v2e::paint;
+            namespace tk = ui::v2e::tok;
+            static const tk::Rgba kCat[kCategorySlots] = {0xD9B35AFF, 0xE98A93FF, 0x6FC2B5FF, 0x86AEEAFF, 0xB59CE8FF,
+                                                          0x9CCB8AFF, 0xEBA765FF, 0xB4AFA6FF, 0xA39E94FF, 0xD2CDC4FF};
+            const tk::Rgba faceC = ui::v2e::Mix(tk::kS2, tk::kS3, hv * 0.6f);
+            const tk::Rgba headC = ui::v2e::Mix(ui::v2e::Mix(tk::kS2, kCat[cs], 0.20f + hv * 0.05f + sv * 0.05f), tk::kS2, 0.0f);
+            pt::FillRRect(dl, pt::Rect{mn.x, mn.y, mx.x, mx.y}, pt::Corners::All(R), AlphaMul(ui::v2e::U(faceC), dim));
+            pt::FillRRect(dl, pt::Rect{mn.x, mn.y, mx.x, mn.y + hh}, pt::Corners{R, R, 0.0f, 0.0f}, AlphaMul(ui::v2e::U(headC), dim));
+            pt::HLine(dl, mn.x, mx.x, mn.y + hh, AlphaMul(ui::v2e::U(tk::kLineHair), dim));
+        }
+        else
+        {
+        dl->AddRectFilled(mn, mx, body, R);
         ImU32 head = Mix(catCol, catBright, hv * 0.22f + sv * 0.14f);
         head = AlphaMul(head, dim);
         dl->AddRectFilled(mn, ImVec2(mx.x, mn.y + hh), head, R, ImDrawFlags_RoundCornersTop);
         // ヘッダ上端の細いハイライトと下端の区切り
         dl->AddLine(ImVec2(mn.x + R, mn.y + b1 * 0.5f + 0.5f), ImVec2(mx.x - R, mn.y + b1 * 0.5f + 0.5f), AlphaMul(ui::tok::U(ui::tok::K::HiWhite, 34), dim), 1.0f);
         dl->AddLine(ImVec2(mn.x, mn.y + hh), ImVec2(mx.x, mn.y + hh), AlphaMul(ui::tok::U(ui::tok::K::Black, 70), dim), 1.0f);
+        }
         if (state == NodeState::Compiling)
         {
             // ゆっくり流れる光（ヘッダの中だけ）
@@ -738,6 +797,19 @@ void GraphView::DrawNodes(ImDrawList* dl)
         if (sv > 0.01f) { border = Mix(border, m_tok.accentHover, std::min(1.0f, sv)); bw = b1 * (1.0f + 0.7f * std::min(1.0f, sv)); }
         if (state == NodeState::Error) { border = m_tok.bad; bw = b1 * 1.6f; }
         else if (state == NodeState::Warning) { border = m_tok.warn; bw = b1 * 1.4f; }
+        if (v2n)
+        {
+            namespace pt = ui::v2e::paint;
+            namespace tk = ui::v2e::tok;
+            tk::Rgba bc = ui::v2e::Mix(tk::kLineStrong, tk::kLineRing, hv);
+            float bwv = 1.0f;
+            if (sv > 0.01f) { bc = ui::v2e::Mix(bc, tk::kFocus, std::min(1.0f, sv)); bwv = 1.0f + 1.0f * std::min(1.0f, sv); }
+            ImU32 bu = ui::v2e::U(bc);
+            if (state == NodeState::Error) { bu = ui::v2e::U(tk::kBad); bwv = 2.0f; }
+            else if (state == NodeState::Warning) { bu = ui::v2e::U(tk::kWarn); bwv = 1.5f; }
+            pt::StrokeRRect(dl, pt::Rect{mn.x, mn.y, mx.x, mx.y}, pt::Corners::All(R), std::max(1.0f, bwv * ui::PxF(1.0f)), pt::StrokeAlign::Inside, AlphaMul(bu, dim));
+        }
+        else
         dl->AddRect(mn, mx, AlphaMul(border, dim), R, 0, bw);
 
         // ---- タイトル ----

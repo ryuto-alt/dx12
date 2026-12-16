@@ -9,6 +9,7 @@
 #include <entt/entt.hpp>
 #include <DirectXMath.h>
 #include "core/Types.h"
+#include "core/PerfView.h"
 #include "ecs/components/Brain.h"
 #include "ecs/components/EntityGuid.h"
 #include "ecs/components/FoliageLayer.h"
@@ -294,6 +295,10 @@ public:
     // Application::m_cpuMs の先頭。CpuPicking / CpuGizmo をここへ加算すると
     // MCP の dx12_perf_stats の cpuScopeMs に出る。null なら計測しない。
     f32* cpuScopeMs = nullptr;
+    // プロファイラ窓用: 直近のフレームの計測値を古い順に最大 maxN 件 out へ写し、件数を返す（firstFrameNo = 先頭の通し番号。null 可）。
+    // Application が設定する。無ければ（ゲーム / ヘッドレス）窓は「計測なし」を出す。
+    std::function<u32(PerfViewFrame* out, u32 maxN, u64* firstFrameNo)> perfHistory;
+    bool showProfiler = false;   // プロファイラ窓（ToolWindows の flag が指す）
 
     // ---- リファレンスレンダー（DXR パストレーサー。ツール窓 PathTracerPanel ⇔ Application::PathTracerTick）----
     pt::UiState ptUi;
@@ -425,6 +430,7 @@ public:
     bool paused = false;
     // D5: Play 中の時間倍率（0.1〜4。core/TimeControlLogic.h）とコマ送りの要求。
     //   Application::Update が毎フレーム GameClock へ写す。Play の開始・終了で 1 / false へ戻す。
+    std::string gitBranch;           // UI v2: ツールバー右のブランチ表示（Application が Git の状態更新で書く。空 = 非表示）
     float playTimeScale   = 1.0f;
     bool  playStepRequest = false;   // 一時停止中に 1 フレーム進める（F6 / ツールバー「▶|」）。Application が消費して false へ戻す
     // D5: Lua debug.line / text … の表示（OFF なら何も溜めず何も描かない＝ゴールデン不変）。debugDraw は Application が毎フレーム張る（文字の描画用）。

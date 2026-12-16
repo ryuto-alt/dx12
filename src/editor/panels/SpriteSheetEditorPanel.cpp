@@ -211,10 +211,10 @@ void SpriteSheetEditorPanel::DrawToolbar(EditorContext& ctx, const std::string& 
 {
     const bool dirty = m_doc.DirtyThisFrame([this] { return Snapshot(); });
     // 「新規」「開く」は、未保存の変更があれば確認してから（共通部品 ToolDocSession）。
-    if (ImGui::Button("＋ 新規"))
+    if (ui::v2::Button("＋ 新規"))
         m_doc.RequestDiscardThen(dirty, [this] { NewAsset(); });
     ImGui::SameLine();
-    if (ImGui::Button("開く ▾")) ImGui::OpenPopup("##SprOpen");
+    if (ui::v2::Button("開く ▾")) ImGui::OpenPopup("##SprOpen");
     if (ImGui::BeginPopup("##SprOpen"))
     {
         if (ImGui::MenuItem("一覧を更新")) RefreshAssetList(assetsDir);
@@ -235,10 +235,10 @@ void SpriteSheetEditorPanel::DrawToolbar(EditorContext& ctx, const std::string& 
     ImGui::SameLine();
     auto doSave  = [this, runtime](const std::string& path) { return SaveAsset(path, runtime); };
     auto onSaved = [this, assetsDir](const std::string&) { RefreshAssetList(assetsDir); };
-    if (ImGui::Button("保存"))
+    if (ui::v2::Button("保存"))
         m_doc.RequestSave(ctx, assetsDir + "spriteanim/", m_nameBuf, /*saveAs=*/false, doSave, onSaved);
     ImGui::SameLine();
-    if (ImGui::Button("名前を付けて保存"))
+    if (ui::v2::Button("名前を付けて保存"))
         m_doc.RequestSave(ctx, assetsDir + "spriteanim/", m_nameBuf, /*saveAs=*/true, doSave, onSaved);
 
     ImGui::SameLine();
@@ -286,7 +286,7 @@ void SpriteSheetEditorPanel::DrawSeqList()
     ImGui::Separator();
     ImGui::SetNextItemWidth(-1.0f);
     ui::InputText("##NewSeqName", m_seqNameBuf, sizeof(m_seqNameBuf));
-    if (ImGui::Button("＋ 追加", ImVec2(-1.0f, 0.0f)) && m_seqNameBuf[0] != '\0')
+    if (ui::v2::Button("＋ 追加", ImVec2(-1.0f, 0.0f)) && m_seqNameBuf[0] != '\0')
     {
         SpriteAnimSeq s;
         s.name = m_seqNameBuf;
@@ -343,7 +343,7 @@ void SpriteSheetEditorPanel::DrawSheetGrid(const std::string& assetsDir, Resourc
     ImGui::SameLine();
     ui::Checkbox("番号", &m_showCellIndex);
     ImGui::SameLine();
-    if (ImGui::Button("行×列を推定") && texW > 0.0f && texH > 0.0f)
+    if (ui::v2::Button("行×列を推定") && texW > 0.0f && texH > 0.0f)
     {
         // 正方形セルを仮定して縦横比から推定する。等分割シートなら大抵これで当たる。
         // 外れた時に手で直せるよう、あくまで初期値の当てずっぽうという位置づけ。
@@ -543,7 +543,7 @@ void SpriteSheetEditorPanel::DrawSeqEditor(entt::registry& reg, EditorContext& c
     ImGui::Separator();
     ui::Checkbox("再生", &m_previewPlaying);
     ImGui::SameLine();
-    if (ImGui::Button("頭出し")) m_previewTime = 0.0f;
+    if (ui::v2::Button("頭出し")) m_previewTime = 0.0f;
     ImGui::SameLine();
     ImGui::Text("尺 %.2fs", SpriteSeqDuration(seq));
 
@@ -565,7 +565,7 @@ void SpriteSheetEditorPanel::DrawSeqEditor(entt::registry& reg, EditorContext& c
     ImGui::Separator();
     const bool hasSel = ctx.selectedEntity != entt::null && reg.valid(ctx.selectedEntity);
     if (!hasSel || !m_doc.HasPath()) ImGui::BeginDisabled();
-    if (ImGui::Button("選択中のエンティティに割り当て", ImVec2(-1.0f, 0.0f)))
+    if (ui::v2::Button("選択中のエンティティに割り当て", ImVec2(-1.0f, 0.0f)))
     {
         auto& sa = reg.get_or_emplace<SpriteAnimator>(ctx.selectedEntity);
         sa.sheetPath  = "spriteanim/" + fs::path(m_doc.Path()).filename().string();

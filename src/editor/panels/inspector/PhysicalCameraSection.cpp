@@ -2,6 +2,7 @@
 //   センサ・焦点距離・F 値・シャッター・ISO から EV100 を出し、ポストの「露出モード: カメラ」・被写界深度・モーションブラーを駆動する。
 //   付いていない / 無効なカメラは従来どおり（描画もシーンのバイト列も不変）。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/UiWidgets.h"
 #include "ecs/components/CameraComponent.h"
 #include "ecs/components/PhysicalCamera.h"
 #include "renderer/PhysicalCameraMath.h"
@@ -29,7 +30,7 @@ void DrawPhysicalCamera(InspectorSectionCtx& c)
 
     if (!reg.all_of<PhysicalCameraComponent>(e))
     {
-        if (ImGui::Button("物理カメラを付ける"))
+        if (ui::v2::Button("物理カメラを付ける"))
         {
             reg.emplace<PhysicalCameraComponent>(e);
             ctx.undoSystem.PushCommand(std::make_unique<AddComponentCommand<PhysicalCameraComponent>>(&reg, e, PhysicalCameraComponent{}, "PhysicalCamera"));

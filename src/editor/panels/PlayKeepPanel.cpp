@@ -86,11 +86,11 @@ void RenderPlayKeepModal(EditorContext& ctx, Scene* scene)
     const size_t sel = playkeep::CountSelected(pk.pending);
     const std::string keepLabel = "残す（" + std::to_string(sel) + " 件）";
     ImGui::BeginDisabled(sel == 0);
-    const bool keep = ImGui::Button(keepLabel.c_str(), ui::Px(160.0f, 0.0f));
+    const bool keep = ui::v2::Button(keepLabel.c_str(), ui::Px(160.0f, 0.0f));
     vinput_gui::AnchorLastItem("button", "playkeep.keep");   // dx12_imgui_find 用
     ImGui::EndDisabled();
     ImGui::SameLine();
-    const bool discard = ImGui::Button("捨てる", ui::Px(120.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    const bool discard = ui::v2::Button("捨てる", ui::Px(120.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape);
     vinput_gui::AnchorLastItem("button", "playkeep.discard");
 
     if (keep && scene)

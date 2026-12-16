@@ -1,6 +1,7 @@
 // インスペクターの節: Material（W2-A8a。InspectorPanel.cpp のラムダだった節の本体を、そのまま member 関数へ移したもの）。
 // 登録は InspectorSectionList.inc。状態（m_*Edit など）が InspectorPanel の member なので、節は InspectorPanel::Sec<名前> として定義する。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/UiWidgets.h"
 #include "ecs/components/MeshRenderer.h"
 #include "ecs/components/SkeletalAnimation.h"
 #include "ecs/components/Sprite2D.h"
@@ -299,7 +300,7 @@ void InspectorPanel::SecMaterial(entt::registry& reg, EditorContext& ctx, Scene*
                     }
                     else
                     {
-                        clicked = ImGui::Button(hasTex ? "..." : "(default)", ui::Px(kThumbSize * 3.0f, kThumbSize));
+                        clicked = ui::v2::Button(hasTex ? "..." : "(default)", ui::Px(kThumbSize * 3.0f, kThumbSize));
                     }
                     if (clicked)
                         ImGui::OpenPopup("TexturePicker");
@@ -430,7 +431,7 @@ void InspectorPanel::SecMaterial(entt::registry& reg, EditorContext& ctx, Scene*
                     }
                     else
                     {
-                        clicked = ImGui::Button(hasMat ? "..." : "(none)", ui::Px(kThumbSize * 3.0f, kThumbSize));
+                        clicked = ui::v2::Button(hasMat ? "..." : "(none)", ui::Px(kThumbSize * 3.0f, kThumbSize));
                     }
                     if (clicked)
                         ImGui::OpenPopup("MaterialPicker");
@@ -603,13 +604,13 @@ void InspectorPanel::SecMaterial(entt::registry& reg, EditorContext& ctx, Scene*
                 pg::End();
             }
             // U,V を連動させるボタン
-            if (ImGui::Button("U=V"))
+            if (ui::v2::Button("U=V"))
             {
                 mr.uvScaleV = mr.uvScaleU;
                 uvChanged = true;
             }
             ImGui::SameLine();
-            if (ImGui::Button("Reset 1x"))
+            if (ui::v2::Button("Reset 1x"))
             {
                 mr.uvScaleU = 1.0f;
                 mr.uvScaleV = 1.0f;

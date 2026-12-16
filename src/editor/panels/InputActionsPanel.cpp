@@ -1,4 +1,5 @@
 #include "editor/panels/InputActionsPanel.h"
+#include "editor/UiWidgets.h"
 
 #include <imgui.h>
 
@@ -99,7 +100,7 @@ bool DrawInputActionsEditor(ActionMap& map, const std::function<void()>& save)
             {
                 InputStr("##add", "追加する割り当て", g_addText, ui::Px(180.0f));
                 ImGui::SameLine(0.0f, ui::Px(8.0f));
-                if (ImGui::Button("追加"))
+                if (ui::v2::Button("追加"))
                 {
                     const auto k = inputbind::ParseBinding(g_addText);
                     if (k) { map.Bind(action, *k); g_addText.clear(); changed = true; g_error.clear(); }
@@ -134,7 +135,7 @@ bool DrawInputActionsEditor(ActionMap& map, const std::function<void()>& save)
     ImGui::Spacing();
     InputStr("##newname", "新しいアクション名", g_newAction, ui::Px(180.0f));
     ImGui::SameLine(0.0f, ui::Px(8.0f));
-    if (ImGui::Button("作る") && !g_newAction.empty())
+    if (ui::v2::Button("作る") && !g_newAction.empty())
     {
         if (map.HasAction(g_newAction)) g_error = "同じ名前があります: " + g_newAction;
         else { map.Bind(g_newAction, 0x20); g_newAction.clear(); changed = true; g_error.clear(); }   // 空のアクションは持てないので Space で作り、直してもらう

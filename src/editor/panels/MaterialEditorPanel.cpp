@@ -146,7 +146,7 @@ void MaterialEditorPanel::DrawTextureSlot(const std::string& assetsDir, const ch
     if (gpuHandle != 0)
         clicked = ImGui::ImageButton("##thumb", static_cast<ImTextureID>(gpuHandle), ImVec2(kThumbSize, kThumbSize));
     else
-        clicked = ImGui::Button(hasTex ? "..." : "(none)", ImVec2(kThumbSize * 2.5f, kThumbSize));
+        clicked = ui::v2::Button(hasTex ? "..." : "(none)", ImVec2(kThumbSize * 2.5f, kThumbSize));
     if (clicked)
         ImGui::OpenPopup("MatEditTexPicker");
 
@@ -370,7 +370,7 @@ void MaterialEditorPanel::RenderWindow(EditorContext& ctx, const std::string& as
             if (ImGui::GetContentRegionAvail().x >= st.ItemSpacing.x + w) ImGui::SameLine();
         }
         w = (std::min)(w, (std::max)(ImGui::GetContentRegionAvail().x, ui::Px(40.0f)));
-        return ImGui::Button(label, ImVec2(w, 0.0f));
+        return ui::v2::Button(label, ImVec2(w, 0.0f));
     };
     if (rowButton("\xe6\x96\xb0\xe8\xa6\x8f New", true)) NewAsset();  // 新規
     if (rowButton("\xe7\x94\xbb\xe5\x83\x8f\xe3\x81\x8b\xe3\x82\x89\xe4\xbd\x9c\xe6\x88\x90... Import Image", false))  // 画像から作成...
@@ -397,7 +397,7 @@ void MaterialEditorPanel::RenderWindow(EditorContext& ctx, const std::string& as
     {
         const char* shapeLabel = (m_previewShape == MaterialPreviewShape::Sphere)
             ? "\xe7\x90\x83\xe4\xbd\x93 Sphere" : "\xe5\xb9\xb3\xe9\x9d\xa2 Plane";  // 球体/平面
-        if (ImGui::Button(shapeLabel, ImVec2(ui::Px(140.0f), 0.0f)))
+        if (ui::v2::Button(shapeLabel, ImVec2(ui::Px(140.0f), 0.0f)))
             m_previewShape = (m_previewShape == MaterialPreviewShape::Sphere)
                 ? MaterialPreviewShape::Plane : MaterialPreviewShape::Sphere;
 
@@ -489,7 +489,7 @@ void MaterialEditorPanel::RenderWindow(EditorContext& ctx, const std::string& as
         ImGui::SetNextItemWidth(saveSameLine ? fieldW : (std::max)(ui::Px(40.0f), (std::min)(ui::Px(240.0f), rowW - labelW - st.ItemSpacing.x)));
         ui::InputText(nameLabel, m_nameBuf, sizeof(m_nameBuf));
         if (saveSameLine) ImGui::SameLine();
-        if (ImGui::Button(saveLabel))
+        if (ui::v2::Button(saveLabel))
         {
             if (SaveAsset(assetsDir))
             {

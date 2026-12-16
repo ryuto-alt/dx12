@@ -7,7 +7,8 @@
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
-#include "editor/UiMotion.h"      // アクティブツールの下線のスライド（kToolUnderline）
+#include "editor/UiV2Editor.h"
+#include "editor/UiMotion.h"    // アクティブツールの下線のスライド（kToolUnderline）
 #include "editor/EditorCommandTable.h"
 #include "gui/VirtualInputImGui.h"   // dx12_imgui_find 用アンカー
 #include "ecs/components/GridPlane.h"
@@ -22,11 +23,14 @@
 #pragma warning(pop)
 
 #include <algorithm>
+#include <format>
+#include <string>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <vector>
 
 namespace dx12e
 {
@@ -72,8 +76,173 @@ XMFLOAT3 WorldPosOf(entt::registry& reg, entt::entity e)
 
 f32 ViewportToolbar::HeightPx(const EditorContext& ctx)
 {
+    if (ui::v2e::On()) return ctx.vpPrefs.barVisible ? th::Px(ui::v2e::v2::Metrics().tabH) : 0.0f;   // UI v2: 帯 = タブ帯と同じ高さ（42 / 詰め 36）
     return ctx.vpPrefs.barVisible ? th::Px(kBarHeight) : 0.0f;
 }
+
+namespace
+{
+// ドックに入っていない浮き窓（設定・ノードグラフなど）が操作中か。そのとき viewport の浮きパーツは最前面へ出ない（窓の上に被らないように）。
+bool FloatingToolWindowFocused()
+{
+    ImGuiContext& g = *ImGui::GetCurrentContext();
+    const ImGuiWindow* w = g.NavWindow ? g.NavWindow->RootWindow : nullptr;
+    if (!w || !w->WasActive) return false;
+    if (w->Flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_ChildMenu | ImGuiWindowFlags_NoNav)) return false;
+    return w->DockNode == nullptr && !w->DockIsActive;
+}
+
+// ---------------------------------------------------------------------------
+// UI v2: シーンビューの上に重ねる表示（定規・Play 中の黄の枠と「Play 中」の札）。入力は取らない（NoInputs）。
+//   定規 = 上辺と左辺の 22px の帯。目盛りは「カメラの注視点が地面（y=0）と交わる点」を原点にして、地面の X / Z を 1 / 5 / 10 m… 刻みで写したもの
+//   （正確な測量ではなく、見ている範囲の大きさを知る目安。正射 / 2D でも同じ式で点を投影するだけ）。
+// ---------------------------------------------------------------------------
+void DrawViewportOverlayV2(const EditorContext& ctx, const Camera* camera, bool isPlaying)
+{
+    namespace v2e = ui::v2e;
+    if (ctx.viewportW < 8.0f || ctx.viewportH < 8.0f) return;
+    const ImVec2 pos(ctx.viewportX, ctx.viewportY), size(ctx.viewportW, ctx.viewportH);
+    ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+    ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::Begin("##ViewportHud", nullptr,
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoBackground |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoInputs |
+        ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    if (!FloatingToolWindowFocused() && !ui::v2e::FloatingToolOpen()) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // シーンのパネルをクリックしても定規が隠れないように（浮き窓の上には出ない）
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 mx(pos.x + size.x, pos.y + size.y);
+
+    if (isPlaying)
+    {
+        // 黄の外枠 2px + 札「Play 中」（左上）+ FPS の札（右上）。一時停止中は枠を弱い色に。
+        const bool paused = ctx.paused;
+        const float t = v2e::PF(2.0f);
+        const ImU32 fc = paused ? v2e::U(v2e::tok::kWarn) : v2e::U(v2e::tok::kAcc);
+        v2e::paint::StrokeRRect(dl, v2e::R(pos, mx), v2e::paint::Corners{}, t, v2e::paint::StrokeAlign::Inside, fc);
+        const char* tag = paused ? "一時停止" : "Play 中";
+        ui::PushBold();
+        const ImVec2 ts = ImGui::CalcTextSize(tag);
+        const float pad = v2e::PF(10.0f), h = v2e::PF(26.0f);
+        const ImVec2 tmn(pos.x + t, pos.y + t), tmx(pos.x + t + pad * 2.0f + ts.x, pos.y + t + h);
+        dl->AddRectFilled(tmn, tmx, fc, 0.0f);
+        dl->AddText(ImVec2(tmn.x + pad, std::floor((tmn.y + tmx.y - ts.y) * 0.5f + 0.5f)), v2e::U(v2e::tok::kOnAcc), tag);
+        ui::PopBold();
+        const std::string fbStr = std::format("{:.0f} FPS  {:.1f} ms", static_cast<double>(ImGui::GetIO().Framerate),
+                      ImGui::GetIO().Framerate > 0.0f ? static_cast<double>(1000.0f / ImGui::GetIO().Framerate) : 0.0);
+        const char* fb = fbStr.c_str();
+        ui::PushMono();
+        const ImVec2 fs = ImGui::CalcTextSize(fb);
+        const ImVec2 fmn(mx.x - t - v2e::PF(12.0f) - fs.x - v2e::PF(12.0f), pos.y + t + v2e::PF(8.0f)), fmx(mx.x - t - v2e::PF(12.0f), fmn.y + v2e::PF(26.0f));
+        v2e::Plate(dl, fmn, fmx, 6.0f, v2e::tok::kS1, v2e::tok::kLineHair, 0.9f);
+        dl->AddText(ImVec2(fmn.x + v2e::PF(12.0f), std::floor((fmn.y + fmx.y - fs.y) * 0.5f + 0.5f)), v2e::U(v2e::tok::kT2), fb);
+        ui::PopMono();
+        ImGui::End();
+        ImGui::PopStyleVar(3);
+        return;
+    }
+
+    if (camera)
+    {
+        const bool ortho = camera->IsOrthographic();
+        const float rh = ortho ? v2e::PF(22.0f) : 0.0f;   // 定規は平行投影（2D / 上・前・横）だけ。透視では出さない（目盛りが不等間隔になって壊れて見えるため）
+        const XMFLOAT3 cp = camera->GetPosition();
+        ui::PushMono();
+        if (ortho)
+        {
+            const ImU32 bg = v2e::UA(0x1F2328FF, 0.92f), line = v2e::U(0x3A424CFF), txt = v2e::U(0x9AA6B3FF);
+            dl->AddRectFilled(pos, ImVec2(mx.x, pos.y + rh), bg);
+            dl->AddRectFilled(pos, ImVec2(pos.x + rh, mx.y), bg);
+            dl->AddLine(ImVec2(pos.x, pos.y + rh), ImVec2(mx.x, pos.y + rh), line);
+            dl->AddLine(ImVec2(pos.x + rh, pos.y), ImVec2(pos.x + rh, mx.y), line);
+
+            // 平行投影では世界の長さ → 画面の長さが一様。カメラ位置とそこから各軸へ 1 進めた点を写して、
+            // 横方向・縦方向に最も効く世界軸（X / Y / Z）を選び、等間隔の目盛りを引く。
+            const XMMATRIX vp = camera->GetViewProjMatrix();
+            auto screenOf = [&](const XMFLOAT3& w, float& sx, float& sy)
+            {
+                const XMVECTOR c = XMVector4Transform(XMVectorSet(w.x, w.y, w.z, 1.0f), vp);
+                const float iw = XMVectorGetW(c) != 0.0f ? 1.0f / XMVectorGetW(c) : 1.0f;
+                sx = pos.x + (XMVectorGetX(c) * iw * 0.5f + 0.5f) * size.x;
+                sy = pos.y + (0.5f - XMVectorGetY(c) * iw * 0.5f) * size.y;
+            };
+            float ox, oy;
+            screenOf(cp, ox, oy);
+            float dxA[3], dyA[3];
+            for (int a = 0; a < 3; ++a)
+            {
+                XMFLOAT3 q = cp;
+                (&q.x)[a] += 1.0f;
+                float qx, qy;
+                screenOf(q, qx, qy);
+                dxA[a] = qx - ox;
+                dyA[a] = qy - oy;
+            }
+            int hAxis = 0;
+            for (int a = 1; a < 3; ++a) if (std::fabs(dxA[a]) > std::fabs(dxA[hAxis])) hAxis = a;
+            int vAxis = (hAxis == 0) ? 1 : 0;
+            for (int a = 0; a < 3; ++a) if (a != hAxis && std::fabs(dyA[a]) > std::fabs(dyA[vAxis])) vAxis = a;
+            // 1-2-5 の刻み。隣り合う目盛りが 72px 以上離れる最小のもの
+            auto niceStep = [&](float pxPerUnit)
+            {
+                const float want = v2e::PF(72.0f) / std::max(pxPerUnit, 1e-6f);
+                const float p10 = std::pow(10.0f, std::floor(std::log10(want)));
+                for (const float m : {1.0f, 2.0f, 5.0f, 10.0f}) if (m * p10 >= want) return m * p10;
+                return 10.0f * p10;
+            };
+            auto fmt = [](char* b, size_t n, float v) { *std::format_to_n(b, static_cast<std::ptrdiff_t>(n) - 1, "{:g}", static_cast<double>(std::fabs(v) < 1e-6f ? 0.0f : v)).out = '\0'; };
+
+            if (std::fabs(dxA[hAxis]) > 1e-4f)
+            {
+                const float ppu = std::fabs(dxA[hAxis]), step = niceStep(ppu), base = (&cp.x)[hAxis];
+                const float v0 = base + (pos.x + rh - ox) / dxA[hAxis], v1 = base + (mx.x - ox) / dxA[hAxis];
+                const float lo = std::min(v0, v1), hi = std::max(v0, v1);
+                dl->PushClipRect(ImVec2(pos.x + rh, pos.y), ImVec2(mx.x, pos.y + rh), true);
+                for (float v = std::ceil(lo / step) * step; v <= hi && hi - lo < step * 400.0f; v += step)
+                {
+                    const float sx = std::floor(ox + (v - base) * dxA[hAxis]) + 0.5f;
+                    dl->AddLine(ImVec2(sx, pos.y + rh * 0.55f), ImVec2(sx, pos.y + rh), line);
+                    char nb[16];
+                    fmt(nb, sizeof(nb), v);
+                    dl->AddText(ImVec2(sx + v2e::PF(3.0f), pos.y + std::floor((rh * 0.5f - ImGui::GetTextLineHeight()) * 0.5f)), txt, nb);
+                }
+                dl->PopClipRect();
+            }
+            if (std::fabs(dyA[vAxis]) > 1e-4f)
+            {
+                const float ppu = std::fabs(dyA[vAxis]), step = niceStep(ppu), base = (&cp.x)[vAxis];
+                const float v0 = base + (pos.y + rh - oy) / dyA[vAxis], v1 = base + (mx.y - oy) / dyA[vAxis];
+                const float lo = std::min(v0, v1), hi = std::max(v0, v1);
+                dl->PushClipRect(ImVec2(pos.x, pos.y + rh), ImVec2(pos.x + rh, mx.y), true);
+                for (float v = std::ceil(lo / step) * step; v <= hi && hi - lo < step * 400.0f; v += step)
+                {
+                    const float sy = std::floor(oy + (v - base) * dyA[vAxis]) + 0.5f;
+                    dl->AddLine(ImVec2(pos.x + rh * 0.55f, sy), ImVec2(pos.x + rh, sy), line);
+                    char nb[16];
+                    fmt(nb, sizeof(nb), v);
+                    dl->AddText(ImVec2(pos.x + v2e::PF(2.0f), sy + v2e::PF(2.0f)), txt, nb);
+                }
+                dl->PopClipRect();
+            }
+            // 左上の角（定規の交点）
+            dl->AddRectFilled(pos, ImVec2(pos.x + rh, pos.y + rh), v2e::U(0x2A3037FF));
+        }
+        // 左下: カメラ位置の札
+        const std::string cbStr = std::format("X {:.1f}   Y {:.1f}   Z {:.1f}", static_cast<double>(cp.x), static_cast<double>(cp.y), static_cast<double>(cp.z));
+        const char* cb = cbStr.c_str();
+        const ImVec2 cs = ImGui::CalcTextSize(cb);
+        const ImVec2 cmn(pos.x + rh + v2e::PF(12.0f), mx.y - v2e::PF(12.0f) - v2e::PF(26.0f)), cmx(cmn.x + cs.x + v2e::PF(24.0f), cmn.y + v2e::PF(26.0f));
+        v2e::Plate(dl, cmn, cmx, 6.0f, v2e::tok::kS1, v2e::tok::kLineHair, 0.9f);
+        dl->AddText(ImVec2(cmn.x + v2e::PF(12.0f), std::floor((cmn.y + cmx.y - cs.y) * 0.5f + 0.5f)), v2e::U(v2e::tok::kT2), cb);
+        ui::PopMono();
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(3);
+}
+} // namespace
 
 // ---------------------------------------------------------------------------
 // カメラ姿勢・ブックマーク
@@ -337,6 +506,7 @@ void ViewportToolbar::DrawViewCube(EditorContext& ctx, Camera* camera, Scene* sc
 void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, bool& physicsDebugDraw, bool isPlaying,
                              ImVec2 nodePos, f32 nodeW, f32 barH)
 {
+    if (ui::v2e::On()) DrawViewportOverlayV2(ctx, camera, isPlaying);
     if (!ctx.vpPrefs.barVisible || barH <= 0.0f || nodeW < 8.0f) return;
     LoadBookmarksIfNeeded();
 
@@ -365,6 +535,22 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
     ImGui::SetCursorPosY(topPad);
 
     // ---- Play 中: 帯は同じ高さのまま、操作は出さない（Editor ⇄ Play で 3D の矩形を揺らさない）----
+    if (isPlaying && ui::v2e::On())
+    {
+        // UI v2: 帯はタブ「03 ゲーム」だけ（黄の枠と「Play 中」の札は DrawViewportOverlayV2 が 3D の上に出す）。
+        const float ty = wp.y + std::floor((barH - ImGui::GetTextLineHeight()) * 0.5f + 0.5f);
+        ui::PushMono();
+        dl->AddText(ImVec2(wp.x + ui::Px(18.0f), ty), ui::v2e::U(ui::v2e::tok::kT3), "03");
+        ui::PopMono();
+        ui::PushBold();
+        dl->AddText(ImVec2(wp.x + ui::Px(46.0f), ty), ui::v2e::U(ui::v2e::tok::kT1), "ゲーム");
+        ui::PopBold();
+        ImGui::Dummy(ImVec2(ui::Px(46.0f) + ImGui::CalcTextSize("ゲーム").x, btn));   // SetCursorPosY の後に項目を置く（置かないと ImGui がエラーを出す）
+        ImGui::End();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(4);
+        return;
+    }
     if (isPlaying)
     {
         ImGui::SetCursorPosY(std::floor((barH - ImGui::GetTextLineHeight()) * 0.5f));
@@ -383,9 +569,12 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
     }
 
     const bool compact = (nodeW < th::Px(980.0f));   // 狭いときはラベルを畳んでアイコンだけに
-    auto sameLine = [&](float gap = 2.0f) { ImGui::SameLine(0.0f, ui::Px(gap)); ImGui::SetCursorPosY(topPad); };
+    // floatMode = UI v2 のシーン上に浮かぶ塊の中（SetCursorPos を使わず、区切り線も描かない。ポップオーバーは塊の端に揃えて開く）
+    bool floatMode = false, popRight = false, popAbove = false;
+    auto sameLine = [&](float gap = 2.0f) { ImGui::SameLine(0.0f, ui::Px(gap)); if (!floatMode) ImGui::SetCursorPosY(topPad); };
     auto sep = [&]()
     {
+        if (floatMode) { ImGui::SameLine(0.0f, ui::Px(8.0f)); return; }
         ImGui::SameLine(0.0f, ui::Px(7.0f));
         const ImVec2 p = ImGui::GetCursorScreenPos();
         dl->AddLine(ImVec2(p.x, wp.y + barH * 0.5f - ui::Px(9.0f)), ImVec2(p.x, wp.y + barH * 0.5f + ui::Px(9.0f)), U32(th::BorderStrong));
@@ -396,12 +585,32 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
     auto openUnder = [&](const char* popupId)
     {
         const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
-        ImGui::SetNextWindowPos(ImVec2(mn.x, mx.y + ui::Px(3.0f)), ImGuiCond_Always);
+        const float gap = ui::Px(3.0f);
+        ImGui::SetNextWindowPos(ImVec2(popRight ? mx.x : mn.x, popAbove ? mn.y - gap : mx.y + gap), ImGuiCond_Always,
+                                ImVec2(popRight ? 1.0f : 0.0f, popAbove ? 1.0f : 0.0f));
         (void)popupId;
     };
     ImGui::SetCursorPosX(ui::Px(8.0f));
 
     // ===== 変形（移動 / 回転 / 拡縮 / 空間）=====
+    // UI v2: 変形ツールは上のツールバー左の塊へ移した（見本の配置）。帯は「シーン」タブ + 表示系だけ。
+    if (ui::v2e::On())
+    {
+        // タブ「02 シーン」（選択中）。ゲームタブは別のドックの窓なのでここでは出さない。
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ui::PushBold();
+        const float tw = ImGui::CalcTextSize("シーン").x;
+        ui::PopBold();
+        ui::PushMono();
+        dl->AddText(ImVec2(p.x + ui::Px(6.0f), wp.y + std::floor((barH - ImGui::GetTextLineHeight()) * 0.5f + 0.5f)), ui::v2e::U(ui::v2e::tok::kT3), "02");
+        ui::PopMono();
+        ui::PushBold();
+        dl->AddText(ImVec2(p.x + ui::Px(34.0f), wp.y + std::floor((barH - ImGui::GetTextLineHeight()) * 0.5f + 0.5f)), ui::v2e::U(ui::v2e::tok::kT1), "シーン");
+        ui::PopBold();
+        ImGui::Dummy(ImVec2(ui::Px(34.0f) + tw + ui::Px(12.0f), btn));   // 次の部品が SameLine で続けられるよう、幅を持つ項目にする
+    }
+    else
+    {
     // Graphite: 3 ツールの下線は 1 本が選択中のボタンへスライドする（kToolUnderline 160ms。ToolbarPanel と同じ）。ボタンごとの下線は描かせない。
     const bool slideUnderline = th::CurrentVariant() == th::Variant::Graphite;
     ui::anim::SetToolUnderlineHosted(slideUnderline);
@@ -438,9 +647,10 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
                        ctx.gizmoLocalSpace ? "ローカル空間  (T で切替)" : "ワールド空間  (T で切替)", false, nullptr, btn))
         ctx.gizmoLocalSpace = !ctx.gizmoLocalSpace;
     vinput_gui::AnchorLastItem("button", "ビュー:空間");
+    }   // else（従来の変形ボタン）
 
     // ===== スナップ =====
-    sep();
+    auto blkSnap = [&]()
     {
         const int kind = ctx.gizmoMode == GizmoMode::Rotate ? 1 : ctx.gizmoMode == GizmoMode::Scale ? 2 : 0;
         const float cur = kind == 1 ? ctx.snapRotateDeg : kind == 2 ? ctx.snapScale : ctx.snapTranslate;
@@ -486,10 +696,10 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
             ImGui::EndPopup();
         }
         PopPopoverStyle();
-    }
+    };
 
     // ===== ビューモード =====
-    sameLine(4.0f);
+    auto blkViewMode = [&]()
     {
         const int vm = std::clamp(ctx.vpPrefs.viewMode, 0, kViewModeCount - 1);
         if (ui::LabelDropdownButton("vpViewMode", ICON_SCAN_EYE, compact ? nullptr : kViewModeLabels[vm],
@@ -526,10 +736,10 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
             ImGui::EndPopup();
         }
         PopPopoverStyle();
-    }
+    };
 
     // ===== 表示フラグ =====
-    sameLine(2.0f);
+    auto blkShow = [&]()
     {
         if (ui::LabelDropdownButton("vpShow", ICON_EYE, compact ? nullptr : "表示", "表示するもの（グリッド / ギズモ / アイコン / コリジョン…）", false, btn))
             ImGui::OpenPopup("##vpShowPop");
@@ -580,10 +790,10 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
             ImGui::EndPopup();
         }
         PopPopoverStyle();
-    }
+    };
 
     // ===== カメラ（速度・視野角）=====
-    sep();
+    auto blkCamera = [&]()
     {
         char val[32];
         std::snprintf(val, sizeof(val), "%.1f", static_cast<double>(camera ? camera->GetMoveSpeed() : 0.0f));
@@ -626,10 +836,10 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
             ImGui::EndPopup();
         }
         PopPopoverStyle();
-    }
+    };
 
     // ===== アスペクト =====
-    sameLine(2.0f);
+    auto blkAspect = [&]()
     {
         const int ai = std::clamp(ctx.vpPrefs.aspectIndex, 0, vp::kAspectCount - 1);
         if (ui::LabelDropdownButton("vpAspect", ICON_RATIO, nullptr, "ビューポートのアスペクト比（Play 中も同じ。既定「フィット」）", ai != vp::kAspectDefault, btn, vp::kAspects[ai].label))
@@ -650,10 +860,10 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
             ImGui::EndPopup();
         }
         PopPopoverStyle();
-    }
+    };
 
     // ===== ブックマーク =====
-    sameLine(2.0f);
+    auto blkBookmarks = [&]()
     {
         if (ui::LabelDropdownButton("vpBookmarks", ICON_BOOKMARK, nullptr, "カメラブックマーク（1〜9 で移動 / Ctrl+1〜9 で保存）", false, btn))
             ImGui::OpenPopup("##vpBookmarkPop");
@@ -705,12 +915,12 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
             ImGui::EndPopup();
         }
         PopPopoverStyle();
-    }
+    };
 
     // ===== 品質プリセット（W1-A8 RM-C3ui。Application が QualityPresetUi() を渡したときだけ）=====
-    if (const QualityPresetUiHook& qh = QualityPresetUi(); qh.Available())
+    auto blkQuality = [&]()
     {
-        sep();
+        const QualityPresetUiHook& qh = QualityPresetUi();
         const int cur = qh.get();
         const bool curOk = cur >= 0 && cur < static_cast<int>(QualityPresetId::Count);
         const QualityPreset* curP = curOk ? &GetPreset(static_cast<QualityPresetId>(cur)) : nullptr;
@@ -761,18 +971,45 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
             ImGui::EndPopup();
         }
         PopPopoverStyle();
+    };
+
+    // 従来の帯: 上の帯にすべて並べる。UI v2: 帯はタブだけで、下の浮かぶ塊（ImGui::End の後）に置く。
+    const bool qualityOn = QualityPresetUi().Available();
+    if (!ui::v2e::On())
+    {
+        sep();
+        blkSnap();
+        sameLine(4.0f); blkViewMode();
+        sameLine(2.0f); blkShow();
+        sep();          blkCamera();
+        sameLine(2.0f); blkAspect();
+        sameLine(2.0f); blkBookmarks();
+        if (qualityOn) { sep(); blkQuality(); }
     }
 
     // ===== 右端: 一時表示 + ビューキューブ =====
     const f32 cubeSize = barH - th::Px(6.0f);
     const bool showCube = ctx.vpPrefs.showViewCube && !ctx.view2D && camera != nullptr;
     const f32 cubeX = nodeW - cubeSize - th::Px(8.0f);
+    // UI v2: 右上の解像度の札（シーンの絵の大きさ。物理 px）。ビューキューブの左。
+    f32 resW = 0.0f;
+    if (ui::v2e::On() && !compact)
+    {
+        const std::string rbStr = std::format("{} \xC3\x97 {}", static_cast<int>(ctx.viewportW + 0.5f), static_cast<int>(ctx.viewportH + 0.5f));
+        const char* rb = rbStr.c_str();
+        ui::PushMono();
+        const ImVec2 rs = ImGui::CalcTextSize(rb);
+        const f32 rx = wp.x + (showCube ? cubeX : nodeW - th::Px(8.0f)) - rs.x - th::Px(14.0f);
+        dl->AddText(ImVec2(rx, wp.y + std::floor((barH - rs.y) * 0.5f + 0.5f)), ui::v2e::U(ui::v2e::tok::kT2), rb);
+        ui::PopMono();
+        resW = rs.x + th::Px(14.0f);
+    }
     if (ctx.vpHudTimer > 0.0f && !ctx.vpHudText.empty() && !compact)
     {
         const f32 a = std::clamp(ctx.vpHudTimer / 0.5f, 0.0f, 1.0f);   // 最後の 0.5 秒でフェード
         ui::PushMono();
         const ImVec2 ts = ImGui::CalcTextSize(ctx.vpHudText.c_str());
-        const f32 hx = wp.x + (showCube ? cubeX : nodeW - th::Px(8.0f)) - ts.x - th::Px(16.0f);
+        const f32 hx = wp.x + (showCube ? cubeX : nodeW - th::Px(8.0f)) - resW - ts.x - th::Px(16.0f);
         const ImVec2 p0(hx - th::Px(8.0f), wp.y + (barH - ts.y) * 0.5f - th::Px(3.0f));
         const ImVec2 p1(hx + ts.x + th::Px(8.0f), wp.y + (barH + ts.y) * 0.5f + th::Px(3.0f));
         dl->AddRectFilled(p0, p1, U32A(th::Bg3, a), th::Px(3.0f));
@@ -786,6 +1023,62 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
     ImGui::End();
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(4);
+
+    // ===== UI v2: シーンの上に浮かぶ塊（見本の配置）=====
+    //   左上 = 品質・ビューモード（シェーディング）・表示（グリッド など）・アスペクト・ブックマーク / 右上 = スナップ / 右下 = カメラ速度。
+    //   定規（平行投影のときだけ出る 22px の帯）にかぶらないよう、その内側から 12px あける。
+    if (ui::v2e::On() && ctx.viewportW > 160.0f && ctx.viewportH > 120.0f)
+    {
+        namespace v2e = ui::v2e;
+        const bool ortho = camera && camera->IsOrthographic();
+        const f32 rul = ortho ? v2e::PF(22.0f) : 0.0f, m = v2e::PF(12.0f);
+        const f32 vx = ctx.viewportX, vy = ctx.viewportY, vw = ctx.viewportW, vh = ctx.viewportH;
+        const bool anyPopup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        auto beginFloat = [&](const char* name, ImVec2 at, ImVec2 pivot)
+        {
+            ImGui::SetNextWindowPos(at, ImGuiCond_Always, pivot);
+            ImGui::SetNextWindowViewport(mainVp->ID);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ui::Px(4.0f, 4.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, v2e::PF(8.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ui::Px(2.0f, 0.0f));
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::ColorConvertU32ToFloat4(v2e::UA(v2e::tok::kS1, 0.92f)));
+            ImGui::PushStyleColor(ImGuiCol_Border, ImGui::ColorConvertU32ToFloat4(v2e::U(v2e::tok::kLineHair)));
+            ImGui::Begin(name, nullptr,
+                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_AlwaysAutoResize |
+                ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+            if (!anyPopup && !FloatingToolWindowFocused() && !v2e::FloatingToolOpen()) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // シーンのパネルをクリックしても塊が隠れない
+        };
+        auto endFloat = [&]()
+        {
+            ImGui::End();
+            ImGui::PopStyleColor(2);
+            ImGui::PopStyleVar(4);
+        };
+        floatMode = true;
+
+        // 左上
+        beginFloat("##ViewportFloatTL", ImVec2(vx + rul + m, vy + rul + m), ImVec2(0.0f, 0.0f));
+        if (qualityOn) { blkQuality(); sameLine(4.0f); }
+        blkViewMode();
+        sameLine(2.0f); blkShow();
+        sameLine(2.0f); blkAspect();
+        sameLine(2.0f); blkBookmarks();
+        endFloat();
+
+        // 右上（スナップ。ビューキューブは上の帯に残す）
+        popRight = true;
+        beginFloat("##ViewportFloatTR", ImVec2(vx + vw - m, vy + rul + m), ImVec2(1.0f, 0.0f));
+        blkSnap();
+        endFloat();
+
+        // 右下（カメラ速度。ポップオーバーは上へ開く）
+        popAbove = true;
+        beginFloat("##ViewportFloatBR", ImVec2(vx + vw - m, vy + vh - m), ImVec2(1.0f, 1.0f));
+        blkCamera();
+        endFloat();
+    }
 }
 
 } // namespace dx12e

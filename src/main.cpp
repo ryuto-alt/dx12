@@ -8,6 +8,7 @@
 #include "core/UpdateWindow.h"   // --preview-update-ui（更新案内窓を窓なしで PNG に描く検証入口）
 #include "core/ReleaseNotes.h"   // --write-release-notes（GitHub リリース本文を書き出す）
 #include "core/SplashScreen.h"
+#include "core/SplashCommon.h"   // UI v2（R2）: 設定 ui.v2 を起動画面へ渡す
 #include "core/SplashGame.h"     // 配布ゲームの起動画面（W2-GR1）
 #include "core/GameSplashGate.h" // 配布ゲームの起動スプラッシュ（遅いときだけ出す）
 #include "core/SplashPreview.h"
@@ -17,6 +18,7 @@
 #include "core/DpiScale.h"
 #include "gui/UiTestHarness.h"   // --ui-tests-skip（UI テストの除外指定）
 #include "gui/UiClock.h"         // --ui-deterministic（UI の時計を「フレーム番号 × 1/60」に固定）
+#include "gui/uiv2/UiV2Flags.h"  // --ui-v2 / --ui-v2-gallery（UI v2 の自前レンダラー。既定 OFF）
 #include "editor/EditorTheme.h"   // --theme-variant（エディタのアイデンティティ案。開発用）
 #include "editor/ThemeGraphite.h"   // theme::RegisterGraphite（--theme-variant graphite の Spec 登録）
 #include "editor/ViewportLogic.h"   // --viewport-aspect
@@ -793,6 +795,23 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                         // UI ゴールデン（tests/golden/ui/）を同じ絵で撮るためのフラグ。通常の起動では使わない。
                         dx12e::ui::clock::SetDeterministic(true);
                     }
+                    else if (wcscmp(argv[i], L"--ui-v2") == 0)
+                    {
+                        // UI v2（A+ の自前レンダラー）をこの起動だけ有効にする（設定 ui.v2 は既定 OFF）。
+                        dx12e::ui::v2::Cli().force = true;
+                    }
+                    else if (wcscmp(argv[i], L"--ui-v2-dense") == 0)
+                    {
+                        // UI v2 を有効にして、詰め密度（行 26 / 部品 26）にする。
+                        dx12e::ui::v2::Cli().force = true;
+                        dx12e::ui::v2::Cli().dense = true;
+                    }
+                    else if (wcscmp(argv[i], L"--ui-v2-gallery") == 0)
+                    {
+                        // 開発用: UI v2 を有効にして、ギャラリー窓（components.html と同じ並び）を開く。
+                        dx12e::ui::v2::Cli().force = true;
+                        dx12e::ui::v2::Cli().gallery = true;
+                    }
                     else if (wcscmp(argv[i], L"--theme-variant") == 0 || wcsncmp(argv[i], L"--theme-variant=", 16) == 0)
                     {
                         // 開発用: エディタの見た目のアイデンティティ案。a | b | c | graphite|g | default（既定 = 現行。指定なしなら 1px も変わらない）。
@@ -898,6 +917,8 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
         // ゲームモード（配布ゲーム相当）ではエディタのテーマを使わないので何もしない。
         if (!gameMode && !dx12e::theme::g_variantExplicit)
             dx12e::theme::SetVariant(dx12e::theme::StartupVariant(dx12e::prefs::GetString(dx12e::theme::kThemePrefKey)));
+        // UI v2（R2）: 設定 ui.v2 が ON なら、起動画面とロード表示も A+ の見た目にする（OFF は従来のまま）。--ui-v2 系の引数は SplashCommon が自分で読む。
+        if (!gameMode) dx12e::splash::SetUiV2Pref(dx12e::prefs::GetBool("ui.v2", false));
 #endif
 
 #ifdef DX12_GAME_RUNTIME

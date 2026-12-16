@@ -8,6 +8,7 @@
 #include "editor/EditorChrome.h"   // 計器のクロム（W1-A7）
 #include "editor/UiWidgets.h"
 #include "editor/UiWidgetsGg.h"
+#include "editor/UiV2Editor.h"
 #include "editor/UiMotion.h"      // アクティブツールの下線のスライド（kToolUnderline）
 #include "editor/EditorCommands.h"   // メニュー/ショートカットはコマンド表から描く
 #include "editor/ToolWindows.h"      // ツール窓レジストリ（表示 / ツール / 窓▾ の共通の表）
@@ -32,6 +33,8 @@
 #include "editor/panels/ShaderTemplates.h"
 
 #include <array>
+#include <format>
+#include <string>
 #include <commdlg.h>
 #include <ShlObj.h>
 #include <shellapi.h>
@@ -186,6 +189,305 @@ static void DrawLayoutItems(EditorContext& ctx, const cmd::Env& env)
     cmd::MenuItem(ctx, env, "layout.bottomMaximize");
 }
 
+// ===========================================================================
+// UI v2（A+）のツール行（見本 aplus/editor.png / editor-play.png の配置）。ui.v2 が ON のときだけ呼ぶ。
+//   左: 変形ツール（移動 / 回転 / 拡縮）の塊 | ワークスペース ▾ | 元に戻す / やり直す | 2D・UI・窓
+//   中央: 再生・一時停止・コマ送り | 速度 ▾ | 時間 の塊 → ネットワークのロール → 状態表示（● 編集中 / ● 再生中）
+//   右: ブランチ | 保存 | 設定
+// 操作の中身は従来のツール行と同じ（ctx / コマンド表を呼ぶだけ）。
+// ===========================================================================
+static void RenderToolRowV2(bool isPlaying, EditorContext& ctx, bool& outModeChangeRequested, bool& outPendingPlayMode,
+                            ScriptEngine* scriptEngine, const cmd::Env& cmdEnv, float rowTop)
+{
+    using namespace ui::v2e;
+    namespace th = dx12e::theme;
+    const ImGuiViewport* mainVp = ImGui::GetMainViewport();
+    const float W = mainVp->Size.x;
+    const float rowH = PF(v2::Metrics().toolbarH);
+    const float midY = rowTop + rowH * 0.5f;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float btn = v2::Dense() ? 32.0f : 36.0f;          // 論理 px
+    const float plateH = btn + 8.0f;
+    const float gap = 6.0f;
+    auto at = [&](float x, float logicalH) { ImGui::SetCursorScreenPos(ImVec2(std::floor(x), std::floor(midY - PF(logicalH) * 0.5f + 0.5f))); };
+    auto sepAt = [&](float x) { paint::VLine(dl, std::floor(x), midY - PF(12.0f), midY + PF(12.0f), U(tok::kLineStrong)); };
+
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+
+    // ---- 左: 変形ツールの塊 ----
+    float x = mainVp->Pos.x + PF(16.0f);
+    {
+        const float pw = PF(btn * 3.0f + 4.0f + 8.0f);
+        Plate(dl, ImVec2(x, midY - PF(plateH) * 0.5f), ImVec2(x + pw, midY + PF(plateH) * 0.5f), 8.0f, tok::kS1, tok::kLineHair);
+        float bx = x + PF(4.0f);
+        struct T { const char* id; const char* glyph; const char* tip; GizmoMode m; const char* anchor; };
+        const T ts[] = {{"gzMove", ICON_MOVE, "移動ギズモ  (W)", GizmoMode::Translate, "移動"},
+                        {"gzRot", ICON_ROTATE, "回転ギズモ  (E)", GizmoMode::Rotate, "回転"},
+                        {"gzScale", ICON_SCALE, "拡大縮小ギズモ  (R)", GizmoMode::Scale, "拡縮"}};
+        for (const T& t : ts)
+        {
+            at(bx, btn);
+            if (IconBtn(t.id, t.glyph, t.tip, ctx.gizmoMode == t.m ? BtnStyle::Selected : BtnStyle::Ghost, btn)) ctx.gizmoMode = t.m;
+            dx12e::vinput_gui::AnchorLastItem("button", t.anchor);
+            bx += PF(btn + 2.0f);
+        }
+        x += pw + PF(gap + 8.0f);
+    }
+    sepAt(x); x += PF(14.0f);
+
+    // ---- ワークスペース ▾ / 元に戻す / やり直す ----
+    {
+        const ws::Preset* curWs = ws::FindPreset(ctx.currentWorkspace);
+        at(x, 34.0f);
+        if (ui::LabelDropdownButton("workspace", ICON_WINDOWS, curWs ? curWs->title : "ワークスペース",
+                                    "ワークスペースの切替とレイアウトの保存 / 復元", false, PF(34.0f)))
+            ImGui::OpenPopup("##WorkspaceMenu");
+        dx12e::vinput_gui::AnchorLastItem("button", "ワークスペース");
+        const ImVec2 mn = ImGui::GetItemRectMin(), mxx = ImGui::GetItemRectMax();
+        x = mxx.x + PF(6.0f);
+        ui::PushMenuStyle();
+        ImGui::SetNextWindowPos(ImVec2(mn.x, mxx.y + PF(2.0f)), ImGuiCond_Appearing);
+        if (ImGui::BeginPopup("##WorkspaceMenu"))
+        {
+            ImGui::TextDisabled("ワークスペース");
+            DrawWorkspaceItems(ctx, cmdEnv);
+            ImGui::Separator();
+            DrawLayoutItems(ctx, cmdEnv);
+            ImGui::Separator();
+            cmd::MenuItem(ctx, cmdEnv, "view.resetLayout");
+            ImGui::EndPopup();
+        }
+        ui::PopMenuStyle();
+    }
+    at(x, btn);
+    if (IconBtn("undo", ICON_UNDO, "元に戻す  (Ctrl+Z)", BtnStyle::Ghost, btn, cmd::IsEnabled(ctx, "edit.undo"))) cmd::Execute(ctx, cmdEnv, "edit.undo");
+    x += PF(btn + 2.0f);
+    at(x, btn);
+    if (IconBtn("redo", ICON_REDO, "やり直す  (Ctrl+Y)", BtnStyle::Ghost, btn, cmd::IsEnabled(ctx, "edit.redo"))) cmd::Execute(ctx, cmdEnv, "edit.redo");
+    x += PF(btn + 2.0f);
+    sepAt(x + PF(6.0f)); x += PF(14.0f);
+
+    // ---- 2D / UI 編集 / 窓 ▾ ----
+    at(x, btn);
+    if (IconBtn("view2D", ctx.view2D ? ICON_VIEW_2D : ICON_VIEW_3D, ctx.view2D ? "2Dビュー（クリックで3D）" : "3Dビュー（クリックで2D）",
+                ctx.view2D ? BtnStyle::Selected : BtnStyle::Ghost, btn))
+        ctx.view2D = !ctx.view2D;
+    dx12e::vinput_gui::AnchorLastItem("button", ctx.view2D ? "2D" : "3D");
+    x += PF(btn + 2.0f);
+    at(x, btn);
+    if (IconBtn("uiEdit", ICON_UI_MODE, "UI編集モード（SceneViewでゲーム内UIをプレビュー・編集）", ctx.uiEditMode ? BtnStyle::Selected : BtnStyle::Ghost, btn))
+        ctx.uiEditMode = !ctx.uiEditMode;
+    dx12e::vinput_gui::AnchorLastItem("button", "UI");
+    x += PF(btn + 2.0f);
+    at(x, btn);
+    if (ui::IconDropdownButton("windows", ICON_WINDOWS, "ツール窓の表示/非表示", tools::AnyOpen(ctx), PF(btn)))
+        ImGui::OpenPopup("##ToolWindowsMenu");
+    dx12e::vinput_gui::AnchorLastItem("button", "窓");
+    const float leftEnd = ImGui::GetItemRectMax().x;
+    ui::PushMenuStyle();
+    if (ImGui::BeginPopup("##ToolWindowsMenu"))
+    {
+        DrawToolWindowItems(ctx, tools::MenuHome::View, /*allHomes=*/true);
+        ImGui::Separator();
+        cmd::MenuItem(ctx, cmdEnv, "view.closeTools");
+        cmd::MenuItem(ctx, cmdEnv, "view.resetLayout");
+        ImGui::EndPopup();
+    }
+    ui::PopMenuStyle();
+
+    // ---- 右: ブランチ / 保存 / 設定（右端から左へ）----
+    float rx = mainVp->Pos.x + W - PF(16.0f);
+    {
+        rx -= PF(btn);
+        at(rx, btn);
+        if (IconBtn("settings", ICON_SETTINGS, "エンジン設定", ctx.showEngineSettings ? BtnStyle::Selected : BtnStyle::Ghost, btn))
+            ctx.showEngineSettings = !ctx.showEngineSettings;
+        dx12e::vinput_gui::AnchorLastItem("button", "設定");
+        rx -= PF(btn + 2.0f);
+        at(rx, btn);
+        if (IconBtn("save", ICON_SAVE, "シーンを保存  (Ctrl+S)", BtnStyle::Ghost, btn)) cmd::Execute(ctx, cmdEnv, "file.save");
+        dx12e::vinput_gui::AnchorLastItem("button", "保存");
+        rx -= PF(8.0f);
+        if (!ctx.gitBranch.empty())
+        {
+            const float chipH = 34.0f;
+            const float tw = ImGui::CalcTextSize(ctx.gitBranch.c_str()).x;
+            const float cw = PF(12.0f + 20.0f + 8.0f + 12.0f) + tw;
+            const float cx0 = rx - cw;
+            const ImVec2 mn(cx0, std::floor(midY - PF(chipH) * 0.5f + 0.5f)), mxp(cx0 + cw, mn.y + PF(chipH));
+            Plate(dl, mn, mxp, 6.0f, tok::kS2, 0);
+            Glyph(dl, ICON_GIT_BRANCH, ImVec2(mn.x + PF(22.0f), (mn.y + mxp.y) * 0.5f), U(tok::kT2), PF(20.0f));
+            dl->AddText(ImVec2(mn.x + PF(12.0f + 20.0f + 8.0f), std::floor((mn.y + mxp.y) * 0.5f - ImGui::GetTextLineHeight() * 0.5f + 0.5f)),
+                        U(tok::kT2), ctx.gitBranch.c_str());
+            rx = cx0 - PF(8.0f);
+        }
+    }
+
+    // ---- 中央: 再生の塊 ----
+    static float s_playSec = 0.0f;
+    if (!isPlaying) s_playSec = 0.0f;
+    else if (!ctx.paused) s_playSec += ImGui::GetIO().DeltaTime * ctx.playTimeScale;
+
+    static const char* const kScaleLabels[] = {"0.1", "0.25", "0.5", "1.0", "2.0", "4.0"};
+    static_assert(sizeof(kScaleLabels) / sizeof(kScaleLabels[0]) == timectl::kScaleCount, "倍率の表示名と段数が合わない");
+    int scaleIdx = timectl::ScaleIndex(ctx.playTimeScale);
+    if (scaleIdx < 0) scaleIdx = 3;
+
+    const float speedW = 86.0f, timeW = 120.0f;
+    const float plateW = 4.0f + btn * 3.0f + 4.0f + 1.0f + 10.0f + speedW + 8.0f + timeW + 8.0f;
+    float px0 = std::floor(mainVp->Pos.x + W * 0.5f - PF(plateW) * 0.5f);
+    px0 = std::max(px0, leftEnd + PF(24.0f));
+    {
+        const ImVec2 pmn(px0, std::floor(midY - PF(plateH) * 0.5f + 0.5f)), pmx(px0 + PF(plateW), pmn.y + PF(plateH));
+        Plate(dl, pmn, pmx, 10.0f, tok::kS1, tok::kLineHair);
+        float bx = px0 + PF(4.0f);
+        at(bx, btn);
+        if (!isPlaying)
+        {
+            if (IconBtn("play", ICON_PLAY, "Play  再生（プレイモードへ）", BtnStyle::Ghost, btn))
+            {
+                outPendingPlayMode = true;
+                outModeChangeRequested = true;
+            }
+            dx12e::vinput_gui::AnchorLastItem("button", "再生");
+        }
+        else
+        {
+            if (IconBtn("stop", ICON_STOP, "Stop  停止（エディタへ戻る）", BtnStyle::Accent, btn))
+            {
+                outPendingPlayMode = false;
+                outModeChangeRequested = true;
+            }
+            dx12e::vinput_gui::AnchorLastItem("button", "停止");
+        }
+        bx += PF(btn + 2.0f);
+        at(bx, btn);
+        if (IconBtn("pause", ICON_PAUSE, ctx.paused ? "Resume  再開（F1）" : "Pause  一時停止（F1）\nPlay を続けたまま時間だけ止めて、シーンビューを自由に動かせます。",
+                    ctx.paused ? BtnStyle::Selected : BtnStyle::Ghost, btn, isPlaying))
+            ctx.paused = !ctx.paused;
+        dx12e::vinput_gui::AnchorLastItem("button", ctx.paused ? "再開" : "一時停止");
+        bx += PF(btn + 2.0f);
+        at(bx, btn);
+        if (IconBtn("step", "@step", "コマ送り（F6）\n一時停止中に 1 フレームだけ進めます。", BtnStyle::Ghost, btn, isPlaying && ctx.paused))
+            ctx.playStepRequest = true;
+        dx12e::vinput_gui::AnchorLastItem("button", "コマ送り");
+        bx += PF(btn + 4.0f);
+        sepAt(bx); bx += PF(10.0f);
+
+        // 速度（クリックで段を選ぶ）
+        at(bx, 34.0f);
+        ImGui::PushID("speed");
+        const bool sclick = ImGui::InvisibleButton("##sp", ImVec2(PF(speedW), PF(34.0f)));
+        const bool shov = ImGui::IsItemHovered();
+        const ImVec2 smn = ImGui::GetItemRectMin(), smx = ImGui::GetItemRectMax();
+        ButtonFace(dl, smn, smx, BtnStyle::Ghost, shov, ImGui::IsItemActive(), ImGui::GetItemID());
+        {
+            const char* sb = kScaleLabels[scaleIdx];
+            ui::PushMono();
+            const float th2 = ImGui::GetTextLineHeight();
+            const ImVec2 ts = ImGui::CalcTextSize(sb);
+            const float ty = std::floor((smn.y + smx.y) * 0.5f - th2 * 0.5f + 0.5f);
+            dl->AddText(ImVec2(smn.x + PF(8.0f), ty), U(tok::kT1), sb);
+            dl->AddText(ImVec2(smn.x + PF(8.0f) + ts.x + PF(2.0f), ty), U(tok::kT4), "x");
+            ui::PopMono();
+        }
+        Glyph(dl, ICON_CHEVRON_DOWN, ImVec2(smx.x - PF(14.0f), (smn.y + smx.y) * 0.5f), U(tok::kT3), PF(16.0f));
+        if (shov) ImGui::SetTooltip("時間倍率\nPlay 中の Lua・物理・アニメ・パーティクルの進む速さ。");
+        dx12e::vinput_gui::AnchorLastItem("combo", "時間倍率");
+        if (sclick) ImGui::OpenPopup("##PlaySpeedPop");
+        ui::PushMenuStyle();
+        ImGui::SetNextWindowPos(ImVec2(smn.x, smx.y + PF(2.0f)), ImGuiCond_Appearing);
+        if (ImGui::BeginPopup("##PlaySpeedPop"))
+        {
+            for (int i = 0; i < timectl::kScaleCount; ++i)
+            {
+                const std::string lb = std::format("{}x##sc{}", kScaleLabels[i], i);
+                if (ImGui::Selectable(lb.c_str(),i == scaleIdx, 0, ImVec2(PF(80.0f), 0.0f)))
+                    ctx.playTimeScale = timectl::kScales[i];
+            }
+            ImGui::EndPopup();
+        }
+        ui::PopMenuStyle();
+        ImGui::PopID();
+        bx += PF(speedW + 8.0f);
+
+        // 時間
+        {
+            const int ms = static_cast<int>(s_playSec * 1000.0f);
+            const std::string tbStr = std::format("{:02}:{:02}.{:03}", (ms / 60000) % 100, (ms / 1000) % 60, ms % 1000);
+            const char* tb = tbStr.c_str();
+            ui::PushMono();
+            dl->AddText(ImVec2(bx, std::floor(midY - ImGui::GetTextLineHeight() * 0.5f + 0.5f)), U(isPlaying ? tok::kT1 : tok::kT2), tb);
+            ui::PopMono();
+        }
+        x = pmx.x + PF(14.0f);
+    }
+
+    // ---- モード（ネットワークのロール）/ 状態表示 ----
+    {
+        ImGui::BeginDisabled(isPlaying);
+        const char* roleLabels[] = {"オフライン", "ホストとしてPlay", "クライアント参加"};
+        int roleIdx = static_cast<int>(ctx.netTestRole);
+        at(x, 34.0f);
+        ImGui::SetNextItemWidth(PF(190.0f));
+        if (ui::Combo("##net_test_role", &roleIdx, roleLabels, IM_ARRAYSIZE(roleLabels))) ctx.netTestRole = static_cast<NetTestRole>(roleIdx);
+        x = ImGui::GetItemRectMax().x + PF(10.0f);
+        if (ctx.netTestRole == NetTestRole::Client)
+        {
+            char ipBuf[64];
+            strncpy_s(ipBuf, ctx.netTestJoinAddress.c_str(), _TRUNCATE);
+            at(x, 34.0f);
+            ImGui::SetNextItemWidth(PF(130.0f));
+            if (ui::InputText("##net_test_ip", ipBuf, sizeof(ipBuf))) ctx.netTestJoinAddress = ipBuf;
+            x = ImGui::GetItemRectMax().x + PF(10.0f);
+        }
+        ImGui::EndDisabled();
+    }
+    {
+        const bool pausedNow = isPlaying && ctx.paused;
+        const char* st = pausedNow ? "一時停止中" : isPlaying ? "再生中" : "編集中";
+        const float dotR = PF(4.0f);
+        dl->AddCircleFilled(ImVec2(x + dotR, midY), dotR, U(isPlaying ? (pausedNow ? tok::kWarn : tok::kAcc) : tok::kT4), 16);
+        ui::PushBold();
+        dl->AddText(ImVec2(x + dotR * 2.0f + PF(8.0f), std::floor(midY - ImGui::GetTextLineHeight() * 0.5f + 0.5f)), U(tok::kT1), st);
+        const float tw = ImGui::CalcTextSize(st).x;
+        ui::PopBold();
+        x += dotR * 2.0f + PF(8.0f) + tw + PF(14.0f);
+    }
+    if (isPlaying)
+    {
+        at(x, btn);
+        if (IconBtn("dbgdraw", ICON_BUG, ctx.showDebugDraw ? "デバッグ描画 ON\nクリックで OFF" : "デバッグ描画 OFF\nクリックで ON",
+                    ctx.showDebugDraw ? BtnStyle::Selected : BtnStyle::Ghost, btn))
+            ctx.showDebugDraw = !ctx.showDebugDraw;
+        dx12e::vinput_gui::AnchorLastItem("button", "デバッグ描画");
+        x += PF(btn + 10.0f);
+        if (playlog::Recorder().IsRecording())
+        {
+            const char* rec = "記録中";
+            dl->AddCircleFilled(ImVec2(x + PF(4.0f), midY), PF(4.0f), U(tok::kBad), 12);
+            dl->AddText(ImVec2(x + PF(14.0f), std::floor(midY - ImGui::GetTextLineHeight() * 0.5f + 0.5f)), U(tok::kBadText), rec);
+            x += PF(14.0f) + ImGui::CalcTextSize(rec).x + PF(14.0f);
+        }
+        if (ctx.netTestRole == NetTestRole::Host)
+        {
+            const char* lbl = "テストクライアント起動";
+            const float bw = ImGui::CalcTextSize(lbl).x + PF(24.0f);
+            at(x, 34.0f);
+            if (ui::v2::Button(lbl, ImVec2(bw, PF(34.0f)))) ctx.netTestLaunchClientRequested = true;
+            x += bw + PF(10.0f);
+        }
+    }
+    if (scriptEngine && (!scriptEngine->GetLastError().empty() || scriptEngine->HasScriptErrors()))
+    {
+        const char* msg = "Lua エラー";
+        Glyph(dl, ICON_WARN, ImVec2(x + PF(8.0f), midY), U(tok::kBad), PF(18.0f));
+        dl->AddText(ImVec2(x + PF(22.0f), std::floor(midY - ImGui::GetTextLineHeight() * 0.5f + 0.5f)), U(tok::kBadText), msg);
+    }
+    (void)rx;
+    ImGui::PopStyleVar();
+}
+
 void ToolbarPanel::Render(bool isPlaying,
                           EditorContext& ctx,
                           bool& outModeChangeRequested,
@@ -234,7 +536,7 @@ void ToolbarPanel::Render(bool isPlaying,
     // メニューバー行はカスタムタイトルバーを兼ねるので縦paddingを増やして高くする(UE風の32px帯)。
     // Begin時点のFramePaddingでメニューバー高さが決まるためBeginより前にpushする。
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-        ImVec2(ui::Px(8.0f), (ui::Px(dx12e::theme::size::kTitleBarH) - ImGui::GetFontSize()) * 0.5f));
+        ImVec2(ui::Px(8.0f), (ui::Px(ui::v2e::On() ? ui::v2e::v2::Metrics().titleBarH : dx12e::theme::size::kTitleBarH) - ImGui::GetFontSize()) * 0.5f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, dx12e::theme::Bg1);   // ツール行はパネルと同じ面。タイトルバー(MenuBarBg)は最深の Bg0
     ImGui::Begin("##Toolbar", nullptr,
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
@@ -522,6 +824,13 @@ void ToolbarPanel::Render(bool isPlaying,
     // ===== ツール行（フラットなアイコンボタン + 縦区切り。UE5 風）=====
     // ボタンは 28x28 の正方形・ラベル無し（ホバーでツールチップ）。それより低い部品（コンボ・文字）は
     // 縦中央へ置く。配置はカーソルを明示指定する（SameLine は高さの違う部品の縦位置が揃わないため）。
+    if (ui::v2e::On())
+    {
+        // UI v2（A+）: 見本の配置のツール行。従来の行は else 側（OFF のときは 1 画素も変えない）。
+        RenderToolRowV2(isPlaying, ctx, outModeChangeRequested, outPendingPlayMode, scriptEngine, cmdEnv, ImGui::GetCursorScreenPos().y);
+    }
+    else
+    {
     namespace th = dx12e::theme;
     const float kBtn   = th::Px(th::size::kToolbarBtn);   // DPI: 論理 28 -> 物理 px
     const float rowTop = ImGui::GetCursorScreenPos().y;
@@ -686,7 +995,7 @@ void ToolbarPanel::Render(bool isPlaying,
             const float sw = ImGui::CalcTextSize(stepLbl).x + ImGui::GetStyle().FramePadding.x * 2.0f;
             put(sw + ui::Px(4.0f), frameH);
             ImGui::BeginDisabled(!ctx.paused);
-            if (ImGui::Button(stepLbl)) ctx.playStepRequest = true;
+            if (ui::v2::Button(stepLbl)) ctx.playStepRequest = true;
             ImGui::EndDisabled();
             dx12e::vinput_gui::AnchorLastItem("button", "コマ送り");
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
@@ -744,7 +1053,7 @@ void ToolbarPanel::Render(bool isPlaying,
         const char* lbl = "テストクライアント起動";
         const float bw = ImGui::CalcTextSize(lbl).x + ImGui::GetStyle().FramePadding.x * 2.0f;
         put(bw + ui::Px(6.0f), frameH);
-        if (ImGui::Button(lbl))
+        if (ui::v2::Button(lbl))
             ctx.netTestLaunchClientRequested = true;
         put(ui::Px(20.0f), frameH);
         ImGui::TextDisabled("%s", ICON_HELP);
@@ -803,6 +1112,7 @@ void ToolbarPanel::Render(bool isPlaying,
         ImGui::TextUnformatted(msg);
         ImGui::PopStyleColor();
     }
+    }   // else（従来のツール行）
 
     // 結果の通知はトースト（右下）へ。以前は「緑文字 1.5 秒（狭いツール行の右端）」「赤文字」
     // 「中央モーダル（OK を押すまで操作不能）」の 3 通りが混在していた。
@@ -886,7 +1196,7 @@ void ToolbarPanel::Render(bool isPlaying,
             }
             ImGui::EndChild();
             ImGui::Separator();
-            if (ImGui::Button("閉じる", ui::Px(120.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+            if (ui::v2::Button("閉じる", ui::Px(120.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
                 ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
@@ -903,7 +1213,7 @@ void ToolbarPanel::Render(bool isPlaying,
             ImGui::Separator();
             ImGui::TextUnformatted("https://github.com/ryuto-alt/dx12");
             ImGui::Spacing();
-            if (ImGui::Button("閉じる", ui::Px(120.0f, 0.0f)))
+            if (ui::v2::Button("閉じる", ui::Px(120.0f, 0.0f)))
                 ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
@@ -965,7 +1275,7 @@ void ToolbarPanel::Render(bool isPlaying,
         const char* btnLabel = ctx.newSceneDialogIsCreate
             ? "\xe4\xbd\x9c\xe6\x88\x90"    // 作成
             : "\xe4\xbf\x9d\xe5\xad\x98";   // 保存
-        if (ImGui::Button(btnLabel, ui::Px(120.0f, 0.0f)) || (enterPressed && nameValid))
+        if (ui::v2::Button(btnLabel, ui::Px(120.0f, 0.0f)) || (enterPressed && nameValid))
         {
             const std::string scenesDir = assetsDir + "scenes/";
             std::filesystem::create_directories(scenesDir);
@@ -1015,7 +1325,7 @@ void ToolbarPanel::Render(bool isPlaying,
         if (!nameValid) ImGui::EndDisabled();
 
         ImGui::SameLine();
-        if (ImGui::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", ui::Px(120.0f, 0.0f)))  // キャンセル
+        if (ui::v2::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", ui::Px(120.0f, 0.0f)))  // キャンセル
             ImGui::CloseCurrentPopup();
 
         ImGui::EndPopup();
@@ -1037,7 +1347,7 @@ void ToolbarPanel::Render(bool isPlaying,
             ImGui::TextDisabled("新しいシーンを作り、保存すると既存の内容が置き換わります。");
         ImGui::Separator();
         ui::ConfirmFooterHint();
-        if (ImGui::Button("上書き", ui::Px(120.0f, 0.0f)))
+        if (ui::v2::Button("上書き", ui::Px(120.0f, 0.0f)))
         {
             if (ctx.saveAsOverwrite.forNewScene)
             {
@@ -1055,7 +1365,7 @@ void ToolbarPanel::Render(bool isPlaying,
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        const bool overwriteCancel = ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f));
+        const bool overwriteCancel = ui::v2::Button("キャンセル", ui::Px(120.0f, 0.0f));
         ui::ConfirmSafeFocus();
         if (overwriteCancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false))   // Esc で閉じる（フッターの案内どおり）
         {
@@ -1091,7 +1401,7 @@ void ToolbarPanel::Render(bool isPlaying,
         bool nameValid = std::strlen(ctx.newScriptNameBuf) > 0;
 
         if (!nameValid) ImGui::BeginDisabled();
-        if (ImGui::Button("\xe4\xbd\x9c\xe6\x88\x90", ui::Px(120.0f, 0.0f)) || (enterPressed && nameValid))  // 作成
+        if (ui::v2::Button("\xe4\xbd\x9c\xe6\x88\x90", ui::Px(120.0f, 0.0f)) || (enterPressed && nameValid))  // 作成
         {
             // assets/scripts/ にテンプレート生成（プロジェクト内＝アセットブラウザに表示され、
             // scriptPath="scripts/<name>.lua" で添付できる。旧 assets/../scripts はブラウザ外だった）
@@ -1135,7 +1445,7 @@ void ToolbarPanel::Render(bool isPlaying,
         if (!nameValid) ImGui::EndDisabled();
 
         ImGui::SameLine();
-        if (ImGui::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", ui::Px(120.0f, 0.0f)))  // キャンセル
+        if (ui::v2::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", ui::Px(120.0f, 0.0f)))  // キャンセル
             ImGui::CloseCurrentPopup();
 
         ImGui::EndPopup();
@@ -1183,7 +1493,7 @@ void ToolbarPanel::Render(bool isPlaying,
         bool nameValid = std::strlen(ctx.newShaderNameBuf) > 0;
 
         if (!nameValid) ImGui::BeginDisabled();
-        if (ImGui::Button("\xe4\xbd\x9c\xe6\x88\x90", ui::Px(120.0f, 0.0f)) || (enterPressed && nameValid))  // 作成
+        if (ui::v2::Button("\xe4\xbd\x9c\xe6\x88\x90", ui::Px(120.0f, 0.0f)) || (enterPressed && nameValid))  // 作成
         {
             // assets/shaders/ にテンプレート生成（プロジェクト独自シェーダーの置き場。
             // ShaderManager がここを走査し、Registryに無いものはカスタムとしてホットリロード対象になる）。
@@ -1220,7 +1530,7 @@ void ToolbarPanel::Render(bool isPlaying,
         if (!nameValid) ImGui::EndDisabled();
 
         ImGui::SameLine();
-        if (ImGui::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", ui::Px(120.0f, 0.0f)))  // キャンセル
+        if (ui::v2::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", ui::Px(120.0f, 0.0f)))  // キャンセル
             ImGui::CloseCurrentPopup();
 
         ImGui::EndPopup();
@@ -1277,7 +1587,7 @@ void ToolbarPanel::Render(bool isPlaying,
         ui::ConfirmFooterHint();
 
         if (!canSave) ImGui::BeginDisabled();
-        if (ImGui::Button("\xe4\xbf\x9d\xe5\xad\x98\xe3\x81\x97\xe3\x81\xa6\xe7\xb6\x9a\xe8\xa1\x8c", ui::Px(132.0f, 0.0f)))  // 保存して続行
+        if (ui::v2::Button("\xe4\xbf\x9d\xe5\xad\x98\xe3\x81\x97\xe3\x81\xa6\xe7\xb6\x9a\xe8\xa1\x8c", ui::Px(132.0f, 0.0f)))  // 保存して続行
         {
             ctx.unsavedChoice = EditorContext::UnsavedChoice::Save;
             ImGui::CloseCurrentPopup();
@@ -1288,7 +1598,7 @@ void ToolbarPanel::Render(bool isPlaying,
         // 破棄は誤爆すると作業が消えるので赤くしておく（既定フォーカスも持たせない）
         ImGui::PushStyleColor(ImGuiCol_Button,        ui::tok::V(ui::tok::K::DiscardBtn));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::tok::V(ui::tok::K::DiscardBtnHover));
-        if (ImGui::Button("\xe4\xbf\x9d\xe5\xad\x98\xe3\x81\x9b\xe3\x81\x9a\xe7\xb6\x9a\xe8\xa1\x8c", ui::Px(132.0f, 0.0f)))  // 保存せず続行
+        if (ui::v2::Button("\xe4\xbf\x9d\xe5\xad\x98\xe3\x81\x9b\xe3\x81\x9a\xe7\xb6\x9a\xe8\xa1\x8c", ui::Px(132.0f, 0.0f)))  // 保存せず続行
         {
             ctx.unsavedChoice = EditorContext::UnsavedChoice::Discard;
             ImGui::CloseCurrentPopup();
@@ -1296,7 +1606,7 @@ void ToolbarPanel::Render(bool isPlaying,
         ImGui::PopStyleColor(2);
 
         ImGui::SameLine();
-        const bool unsavedCancel = ImGui::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", ui::Px(120.0f, 0.0f));  // キャンセル
+        const bool unsavedCancel = ui::v2::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", ui::Px(120.0f, 0.0f));  // キャンセル
         ui::ConfirmSafeFocus();
         if (unsavedCancel || ImGui::IsKeyPressed(ImGuiKey_Escape))
         {
@@ -1352,7 +1662,7 @@ void ToolbarPanel::Render(bool isPlaying,
                 ImGui::TextDisabled("%.1f MB%s%s%s", static_cast<double>(g.bytes) / (1024.0 * 1024.0),
                                     g.hasParts ? "  分割" : "", g.hasInst ? "  インスタンス群" : "", g.hasNav ? "  ナビ" : "");
                 ImGui::SameLine(ui::Px(500.0f));
-                if (ImGui::Button("この版に戻す", ui::Px(110.0f, 0.0f)))
+                if (ui::v2::Button("この版に戻す", ui::Px(110.0f, 0.0f)))
                 {
                     ctx.sceneBackupRestoreId = g.id;
                     ImGui::CloseCurrentPopup();
@@ -1364,7 +1674,7 @@ void ToolbarPanel::Render(bool isPlaying,
             ImGui::TextDisabled("戻す前の今の版も 1 世代として残します（戻した操作も取り消せます）。");
         }
         ImGui::Spacing();
-        if (ImGui::Button("バックアップのフォルダを開く", ui::Px(220.0f, 0.0f)))
+        if (ui::v2::Button("バックアップのフォルダを開く", ui::Px(220.0f, 0.0f)))
         {
             std::error_code ec;
             const auto dir = scenebackup::BackupDir(projectRoot);
@@ -1372,7 +1682,7 @@ void ToolbarPanel::Render(bool isPlaying,
             dx12e::guard::ShellExecuteGuarded(nullptr, "open", dir.string().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         }
         ImGui::SameLine();
-        if (ImGui::Button("閉じる", ui::Px(110.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+        if (ui::v2::Button("閉じる", ui::Px(110.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
         {
             ctx.showSceneBackups = false;
             ImGui::CloseCurrentPopup();
@@ -1408,13 +1718,13 @@ void ToolbarPanel::Render(bool isPlaying,
         ImGui::Separator();
         ImGui::Spacing();
 
-        if (ImGui::Button("\xe5\xbe\xa9\xe5\x85\x83\xe3\x81\x99\xe3\x82\x8b", ui::Px(140.0f, 0.0f)))  // 復元する
+        if (ui::v2::Button("\xe5\xbe\xa9\xe5\x85\x83\xe3\x81\x99\xe3\x82\x8b", ui::Px(140.0f, 0.0f)))  // 復元する
         {
             ctx.autosaveChoice = EditorContext::AutosaveChoice::Restore;
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("\xe7\xa0\xb4\xe6\xa3\x84\xe3\x81\x99\xe3\x82\x8b", ui::Px(140.0f, 0.0f)))  // 破棄する
+        if (ui::v2::Button("\xe7\xa0\xb4\xe6\xa3\x84\xe3\x81\x99\xe3\x82\x8b", ui::Px(140.0f, 0.0f)))  // 破棄する
         {
             ctx.autosaveChoice = EditorContext::AutosaveChoice::Discard;
             ImGui::CloseCurrentPopup();

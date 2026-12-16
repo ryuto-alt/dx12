@@ -1,4 +1,5 @@
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/UiWidgets.h"
 #include "ecs/components/AudioSource.h"
 #include "ecs/components/CameraComponent.h"
 #include "ecs/components/EditorMarkers.h"
@@ -15,6 +16,8 @@
 #include "editor/WindowIdMigrate.h"
 #include "editor/panels/PhysicsLayersPanel.h"
 #include "editor/panels/InputActionsPanel.h"
+#include "editor/panels/SettingsWindowV2.h"
+#include "editor/UiV2Editor.h"
 #include "core/PathResolver.h"
 
 namespace
@@ -329,7 +332,7 @@ void InspectorPanel::RenderAddComponent(entt::registry& reg, EditorContext& ctx)
         // Graphite: 下端のゴーストボタン「コンポーネントを追加  Ctrl T」（枠だけ・背景なし。ショートカットは右端に淡く）
         ImGui::PushStyleColor(ImGuiCol_Button, ui::tok::V(ui::tok::K::Clear));
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        addClicked = ImGui::Button("コンポーネントを追加###AddComponent", ImVec2(-1, 0));
+        addClicked = ui::v2::Button("コンポーネントを追加###AddComponent", ImVec2(-1, 0));
         ImGui::PopStyleColor(2);
         const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
         const char* hint = "Ctrl T";
@@ -343,7 +346,7 @@ void InspectorPanel::RenderAddComponent(entt::registry& reg, EditorContext& ctx)
             addClicked = true;
     }
     else
-        addClicked = ImGui::Button(ICON_PLUS " コンポーネント追加###AddComponent", ImVec2(-1, 0));
+        addClicked = ui::v2::Button(ICON_PLUS " コンポーネント追加###AddComponent", ImVec2(-1, 0));
     if (addClicked)
     {
         ImGui::OpenPopup("AddComponentPopup");
@@ -757,20 +760,20 @@ void InspectorPanel::RenderPrefabHeader(entt::registry& reg, EditorContext& ctx,
                            "Play 中はプレハブを編集できません（Stop してください）");
 
     if (!m_prefabDiffOk || ctx.isPlaying) ImGui::BeginDisabled();
-    if (ImGui::Button("適用 Apply"))
+    if (ui::v2::Button("適用 Apply"))
         ctx.pendingPrefabApply.push_back(e);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("このインスタンスの今の姿を元の .prefab へ書き戻し、同じプレハブの\n"
                           "他のインスタンスへも反映する。各インスタンスの手直し（置いた位置、\n"
                           "差し替えたマテリアル、手で足した子）はそのまま残る");
     ImGui::SameLine();
-    if (ImGui::Button("元に戻す Revert"))
+    if (ui::v2::Button("元に戻す Revert"))
         ctx.pendingPrefabRevert.push_back(e);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("元の .prefab の状態へ戻す（外側の親だけ維持。この操作は作り直しなので\n"
                           "エンティティ ID が変わる）");
     ImGui::SameLine();
-    if (ImGui::Button("他を強制リセット"))
+    if (ui::v2::Button("他を強制リセット"))
         ctx.pendingPrefabPropagate.push_back(e);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("同じ .prefab から作った他のインスタンスを、保存済みの .prefab の内容で\n"
@@ -778,7 +781,7 @@ void InspectorPanel::RenderPrefabHeader(entt::registry& reg, EditorContext& ctx,
                           ".prefab をエディタの外で直接編集したときの手動リセット用。\n"
                           "普通に直して配りたいだけなら「適用」を押せばよい（手直しが残る）");
     ImGui::SameLine();
-    if (ImGui::Button("リンクを外す"))
+    if (ui::v2::Button("リンクを外す"))
     {
         // ★Undo に積む。以前はその場で remove していたので、隣の「他を強制リセット」と
         //   押し間違えると Ctrl+Z でも戻せず、シーン JSON を手で直すしかなかった。
@@ -996,6 +999,24 @@ void InspectorPanel::RenderEngineSettings(EditorContext& ctx,
                                           bool& showCascadeDebug,
                                           GameClock* /*clock*/)  // ビルド節を移設して未使用に
 {
+    // UI v2: 3 カラムの設定窓（エンジン / プロジェクト）。OFF のときは下の従来の窓のまま
+    if (ui::v2e::On())
+    {
+        dx12e::settingsv2::Binds b;
+        b.camera = camera;
+        b.audio = audioSystem;
+        b.physics = physicsDebugRenderer;
+        b.physicsDebugDraw = &physicsDebugDraw;
+        b.useVsync = &useVsync;
+        b.shadowQualityIndex = &shadowQualityIndex;
+        b.shadowMapSize = &shadowMapSize;
+        b.shadowMapDirty = &shadowMapDirty;
+        b.cascadeSplitLambda = &cascadeSplitLambda;
+        b.cascadeBlendBand = &cascadeBlendBand;
+        b.showCascadeDebug = &showCascadeDebug;
+        dx12e::settingsv2::Draw(ctx, b);
+        return;
+    }
     // エンジン設定（旧名は ### 無しの "エンジン設定"。保存済みの位置・ドックを引き継ぐ）
     ui::MigrateLegacyWindowSettings("エンジン設定", "エンジン設定###エンジン設定");
     ImGui::Begin("エンジン設定###エンジン設定");
@@ -1132,11 +1153,11 @@ void InspectorPanel::RenderEngineSettings(EditorContext& ctx,
         {
             std::string fn = std::filesystem::path(bgm).filename().string();
             ImGui::PushID(bgm.c_str());
-            if (ImGui::Button("\xe2\x96\xb6")) audioSystem->PlayBGM(bgm);
+            if (ui::v2::Button("\xe2\x96\xb6")) audioSystem->PlayBGM(bgm);
             ImGui::SameLine(); ImGui::Text("%s", fn.c_str());
             ImGui::PopID();
         }
-        if (!bgmList.empty() && ImGui::Button("BGM \xe5\x81\x9c\xe6\xad\xa2"))
+        if (!bgmList.empty() && ui::v2::Button("BGM \xe5\x81\x9c\xe6\xad\xa2"))
             audioSystem->StopBGM();
 
         const auto& sfxList = audioSystem->GetSFXList();
@@ -1144,11 +1165,11 @@ void InspectorPanel::RenderEngineSettings(EditorContext& ctx,
         {
             std::string fn = std::filesystem::path(sfx).filename().string();
             ImGui::PushID(sfx.c_str());
-            if (ImGui::Button("\xe2\x96\xb6")) audioSystem->PlaySFX(sfx);
+            if (ui::v2::Button("\xe2\x96\xb6")) audioSystem->PlaySFX(sfx);
             ImGui::SameLine(); ImGui::Text("%s", fn.c_str());
             ImGui::PopID();
         }
-        if (!sfxList.empty() && ImGui::Button("SE \xe5\x85\xa8\xe5\x81\x9c\xe6\xad\xa2"))
+        if (!sfxList.empty() && ui::v2::Button("SE \xe5\x85\xa8\xe5\x81\x9c\xe6\xad\xa2"))
             audioSystem->StopAllSFX();
     }
 
@@ -1158,6 +1179,19 @@ void InspectorPanel::RenderEngineSettings(EditorContext& ctx,
         if (pg::Begin("EngineMisc"))
         {
             pg::Checkbox("VSync", &useVsync);
+
+            // 新しい見た目（UI v2 / A+。試験中）。形の層を作るので次回の起動から反映される。
+            {
+                bool v2on = prefs::GetBool("ui.v2", false);
+                if (pg::Checkbox("新しい見た目（試験中）", &v2on, "次回の起動から反映される。既定は従来の見た目。"))
+                    prefs::SetBool("ui.v2", v2on);
+                if (v2on)
+                {
+                    bool dense = prefs::GetBool("ui.v2.dense", false);
+                    if (pg::Checkbox("詰めた表示", &dense, "新しい見た目の行と部品を低くして、一度に多く表示する。次回の起動から反映される。"))
+                        prefs::SetBool("ui.v2.dense", dense);
+                }
+            }
 
             // 起動音（エディタ起動画面の効果音）。プロジェクトに依らない設定なので editor_state.json に保存する。
             // 読むのは表示中の一度だけ（ディスクを毎フレーム叩かない）。
@@ -1244,7 +1278,7 @@ void InspectorPanel::RenderEngineSettings(EditorContext& ctx,
                    "\xe3\x83\x93\xe3\x83\xab\xe3\x83\x89"))  // Build
     {
         // ビルドは専用の「ビルド設定」パネルで構成・開始シーン・出力先を決めてから実行する。
-        if (ImGui::Button("ビルド設定を開く"))
+        if (ui::v2::Button("ビルド設定を開く"))
             ctx.showBuildSettings = true;
     }
 

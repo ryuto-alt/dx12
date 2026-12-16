@@ -69,10 +69,28 @@ public:
     // 初回 NewFrame より前に呼ぶこと。新しい場所に無く、カレントディレクトリに旧 imgui.ini があれば一度だけ引き継ぐ。
     void SetIniPath(const std::string& utf8Path);
 
+    // ===== UI v2（A+ の自前レンダラー。R0 = 土台。既定 OFF）=====
+    // 有効にすると、ImDrawList のコールバックで差し込む SDF 図形の層（gui/uiv2/UiShapes.h の paint::）とアイコンのアトラスが使える。
+    // 呼ばなければ何も作らず、既定の見た目・コストは変わらない。Initialize の後、最初の BeginFrame の前に呼ぶ。
+    // shaderDir は UiShapes_VS/PS.cso のあるフォルダ。openGallery = ギャラリー窓（開発用）を開く。
+    void EnableUiV2(const std::wstring& shaderDir, bool openGallery);
+    bool UiV2Enabled() const { return m_uiV2; }
+
     static LRESULT WndProcHandler(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
 private:
     HWND m_hwnd = nullptr;
+    // UI v2 の状態（EnableUiV2 まで未使用）
+    GraphicsDevice* m_device = nullptr;
+    DescriptorHeap* m_srvHeap = nullptr;
+    ID3D12CommandQueue* m_queue = nullptr;
+    DXGI_FORMAT m_rtvFormat = DXGI_FORMAT_UNKNOWN;
+    u32  m_frameCount = 3;
+    bool m_uiV2 = false;
+    bool m_uiV2Ready = false;      // 形の層の PSO が作れた
+    bool m_uiV2AtlasTried = false;
+    bool m_uiV2Gallery = false;
+    std::wstring m_uiV2ShaderDir;
     std::function<void(int, bool)> m_virtualKeySink;
     u32  m_logicalW = 0, m_logicalH = 0;
     std::string m_iniPath;   // imgui.ini の絶対パス（IniFilename が指す。空 = ImGui の既定＝カレントディレクトリの imgui.ini）

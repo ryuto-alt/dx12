@@ -8,6 +8,8 @@ add_library(Editor STATIC
     panels/ToolbarPanel.cpp
     panels/HierarchyPanel.cpp
     panels/InspectorPanel.cpp
+    panels/SettingsWindowV2.cpp
+    panels/ProfilerPanel.cpp
     panels/SceneViewPanel.cpp
     panels/AssetBrowserPanel.cpp
     panels/ConsolePanel.cpp

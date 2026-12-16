@@ -916,7 +916,7 @@ bool ToggleButton(const char* label, bool active)
     {
         ImGui::PushStyleColor(ImGuiCol_Text, th::TextDim);
     }
-    const bool clicked = ImGui::Button(label);
+    const bool clicked = ui::v2::Button(label);
     ImGui::PopStyleColor(active ? 3 : 1);
     return clicked && !active;
 }

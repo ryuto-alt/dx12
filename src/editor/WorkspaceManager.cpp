@@ -673,7 +673,7 @@ void WorkspaceManager::DrawWindows(EditorContext& ctx)
             if (ui::PrimaryButton("保存")) doSave = true;
             ImGui::EndDisabled();
             ImGui::SameLine();
-            if (ImGui::Button("キャンセル")) m_saveWindowOpen = false;
+            if (ui::v2::Button("キャンセル")) m_saveWindowOpen = false;
         }
         ImGui::End();
         if (doSave && !ws::NormalizeLayoutName(m_saveNameBuf).empty())
@@ -721,7 +721,7 @@ void WorkspaceManager::DrawWindows(EditorContext& ctx)
                 ImGui::EndTable();
             }
             ImGui::Spacing();
-            if (ImGui::Button("すべて既定に戻す"))
+            if (ui::v2::Button("すべて既定に戻す"))
             {
                 for (const tools::Desc& d : tools::kAll)
                     if (IsMovable(d)) SetToolSlot(ctx, d, DefaultSlot(d));

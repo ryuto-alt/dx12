@@ -69,6 +69,8 @@ inline constexpr Desc kAll[] = {
     // D3 プレイ記録（ツール > プレイ記録）。Play の入力・エラー・ヒッチ・しおりを時系列で見る。
     {"playLog",        "プレイ記録",               "プレイ記録###PlayLog",    ICON_HISTORY,   "接続・診断",   &EditorContext::showPlayLog,           DockSlot::Floating, MenuHome::Tools, "playlog play log record bookmark しおり プレイ記録 エラー ヒッチ タイムライン デバッグ"},
     // ==== dbg-panel end ====
+    // UI v2 R3: プロファイラ（フレーム時間・GPU パス・CPU ブロック・予算ゲージ。panels/ProfilerPanel）
+    {"profiler",       "プロファイラ",             "プロファイラ###Profiler", ICON_GAUGE,     "接続・診断",   &EditorContext::showProfiler,          DockSlot::Floating, MenuHome::Tools, "profiler profile プロファイラ フレーム時間 fps gpu cpu 予算 重い 計測 パフォーマンス"},
     // E2 未使用アセット（どこからも参照されていないアセットを種類別・大きい順に。ごみ箱へ送れる）
     {"unusedAssets",   "未使用アセット",           "未使用アセット###UnusedAssets", ICON_TRASH, "制作ツール",   &EditorContext::showUnusedAssets,      DockSlot::Floating, MenuHome::Tools, "unused assets 未使用 アセット 参照 整理 ごみ箱 容量 掃除"},
     {"skybox",        "Skybox / IBL",             "Skybox / IBL###Skybox / IBL", ICON_T_SUN,     "レンダリング", &EditorContext::showSkybox,            DockSlot::RightTab, MenuHome::View,  "空 環境光 sky ibl"},

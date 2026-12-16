@@ -1,6 +1,7 @@
 // インスペクターの節: Transform（W2-A8a。InspectorPanel.cpp のラムダだった節の本体を、そのまま member 関数へ移したもの）。
 // 登録は InspectorSectionList.inc。状態（m_*Edit など）が InspectorPanel の member なので、節は InspectorPanel::Sec<名前> として定義する。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/UiWidgets.h"
 #include "editor/panels/WatchPanel.h"   // D5-3: ウォッチに追加
 #include "ecs/components/EditorMarkers.h"
 #include "ecs/components/Transform.h"
@@ -51,7 +52,7 @@ static void DrawFolderInspector(entt::registry& reg, EditorContext& ctx, entt::e
     };
     {
         ImGui::PushID("folderColor");
-        if (ImGui::Button(fo.color < 0 ? "なし *" : "なし")) setColor(-1);
+        if (ui::v2::Button(fo.color < 0 ? "なし *" : "なし")) setColor(-1);
         for (int i = 0; i < kFolderPaletteSize; ++i)
         {
             ImGui::SameLine(0.0f, ui::Px(4.0f));
@@ -92,7 +93,7 @@ static void DrawFolderInspector(entt::registry& reg, EditorContext& ctx, entt::e
         s_target = entt::null;
     }
 
-    if (ImGui::Button("フォルダを解除"))
+    if (ui::v2::Button("フォルダを解除"))
     {
         const std::vector<entt::entity> moved = hier::UngroupFolders(reg, ctx, {sel});
         ctx.ClearSelection();

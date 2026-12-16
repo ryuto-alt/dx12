@@ -80,6 +80,8 @@ namespace dx12e::prefetch { void SetModelCachedQuery(std::function<bool(const st
 #include "core/mcp/McpPendingReplies.h"   // FU-E-15: 未応答の遅延応答 / editor_command_run の待ち（間引きの busy 判定）
 #include "editor/FrameThrottle.h"   // W1-A11: 裏に回ったときのフレーム間引き（純ロジック）
 #include "editor/EditorPrefs.h"      // W1-A11: 「常にリアルタイム」の設定（perf.alwaysRealtime）
+#include "gui/uiv2/UiV2Flags.h"      // UI v2（R0。既定 OFF）: --ui-v2 / --ui-v2-gallery
+#include "gui/uiv2/UiV2Theme.h"      // UI v2（R1）: 密度
 #include "editor/EditorSfxControl.h"   // W2-BD-B6: UI 効果音（エディタ専用。ゲームモードでは Init しない＝editor バスも素材の読み込みも起きない）
 #include "core/mcp/McpIblShot.h"   // W1-FU-E-30: IBL 待ちの応答欄（呼び出し 1 か所のみ）
 #include "editor/panels/MaterialGraphPanel.h"   // マテリアルグラフ G2c: ライブプレビュー / サムネイルの GPU 側（InitializeGpu / ShutdownGpu）
@@ -238,6 +240,30 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
     //   cpuScopeMs … picking/gizmo の計測を perf_stats の cpuScopeMs に載せるため
     m_editorCtx->drawItems  = &m_drawItems;
     m_editorCtx->cpuScopeMs = m_cpuMs;
+    // プロファイラ窓へ perf リングを古い順に貸す（読むだけ。UI スレッド = 書き込みと同じスレッド）
+    m_editorCtx->perfHistory = [this](PerfViewFrame* out, u32 maxN, u64* firstNo) -> u32 {
+        const u64 total = m_perfTotalFrames;
+        const u32 have = static_cast<u32>(std::min<u64>(total, kPerfHistory));
+        const u32 n = std::min(have, maxN);
+        const u64 first = total - n;
+        if (firstNo) *firstNo = first;
+        for (u32 i = 0; i < n; ++i)
+        {
+            const PerfFrame& s = m_perfHistory[static_cast<size_t>((first + i) % kPerfHistory)];
+            PerfViewFrame& d = out[i];
+            d = PerfViewFrame{};
+            d.frameMs = s.frameMs; d.workMs = s.workMs; d.draws = s.draws;
+            d.gpuTotalMs = s.gpuMs[GpuTimer::Total];
+            d.gpu[PgShadow]   = s.gpuMs[GpuTimer::Shadows];
+            d.gpu[PgPrepass]  = s.gpuMs[GpuTimer::PrepassSSAO];
+            for (u32 k = GpuTimer::ClusterCull; k <= GpuTimer::HiZ; ++k) d.gpu[PgLighting] += s.gpuMs[k];
+            d.gpu[PgMain]     = s.gpuMs[GpuTimer::MainScene] + s.gpuMs[GpuTimer::Particles];
+            d.gpu[PgPost]     = s.gpuMs[GpuTimer::PostFX];
+            d.gpu[PgUi]       = s.gpuMs[GpuTimer::UI];
+            for (u32 k = 0; k < CpuScopeCount; ++k) d.cpuMs[k] = s.cpuMs[k];
+        }
+        return n;
+    };
 
     // ★仮想入力モード / --background は窓を作る【前】に立てる。窓の生成中に届く実入力メッセージも
     //   最初から遮断でき、起動の最初の 1 フレームからフォアグラウンドを取らない。
@@ -1088,6 +1114,13 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
         m_imguiManager->SetIniSavingDisabled(true);   // 画面外/最小化の位置を普段のレイアウトへ焼き付けない
     if (vinput::Enabled())
         m_imguiManager->SetVirtualInput(true);
+    // UI v2（A+ の自前レンダラー。R0 の土台）。設定 ui.v2（既定 OFF）か起動引数 --ui-v2 / --ui-v2-gallery のときだけ有効にする。
+    // OFF なら形の層もアイコンのアトラスも作らない（既定の見た目・コストは変わらない）。
+    if (!gameMode && (ui::v2::Cli().force || prefs::GetBool("ui.v2", false)))
+    {
+        ui::v2::SetDense(ui::v2::Cli().dense || prefs::GetBool("ui.v2.dense", false));
+        m_imguiManager->EnableUiV2(PathResolver::ShaderDirW(), ui::v2::Cli().gallery);
+    }
 
     // UI 自動テストエンジン。ImGui コンテキスト生成直後・初回 NewFrame より前に開始する。
     // エディタでは常時初期化して「ツール > エンジン診断」からいつでも検査を回せるようにする

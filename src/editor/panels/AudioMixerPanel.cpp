@@ -110,7 +110,7 @@ void RenderBusStrips(AudioSystem& a)
         // ミュート
         bool muted = b.muted;
         if (muted) ImGui::PushStyleColor(ImGuiCol_Button, ui::tok::V(ui::tok::K::MuteBtn));
-        if (ImGui::Button("M", ImVec2(stripW * 0.45f, 0))) a.SetBusMute(b.name, !muted);
+        if (ui::v2::Button("M", ImVec2(stripW * 0.45f, 0))) a.SetBusMute(b.name, !muted);
         if (muted) ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("ミュート");
 
@@ -148,7 +148,7 @@ void RenderSnapshots(AudioSystem& a)
     ImGui::SetNextItemWidth(ui::Px(90.0f));
     ui::DragFloat("秒", &s_sec, 0.05f, 0.0f, 10.0f, "%.2f");
     ImGui::SameLine();
-    if (ImGui::Button("切り替え") && !names.empty()) a.SetSnapshot(names[static_cast<size_t>(s_sel)], s_sec);
+    if (ui::v2::Button("切り替え") && !names.empty()) a.SetSnapshot(names[static_cast<size_t>(s_sel)], s_sec);
     ImGui::Text("現在: %s → %s", st.current.c_str(), st.target.c_str());
     ImGui::SameLine();
     ui::ProgressBar("##snapProgress", st.progress, ui::Px(120.0f, 0.0f));

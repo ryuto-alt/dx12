@@ -7,6 +7,7 @@
 #include <directx/d3d12.h>
 #include <wrl/client.h>
 #include "editor/StatusBar.h"      // Graphite のステータスバー（W1-A7）
+#include "editor/UiV2Editor.h"     // UI v2（R1）
 #include "editor/EditorCommands.h"   // ショートカット処理（コマンド表が唯一の正）
 #include "editor/CommandPalette.h"   // Ctrl+K / Ctrl+P
 #include "editor/ToolWindows.h"      // ツール窓レジストリ（既定のドック先・すべて閉じる）
@@ -52,6 +53,7 @@
 #include "editor/panels/PlayLogPanel.h"
 #include "editor/panels/PlayKeepPanel.h"
 #include "editor/panels/AssetUsagePanel.h"
+#include "editor/panels/ProfilerPanel.h"
 
 #pragma warning(push)
 #pragma warning(disable: 4100 4189 4201 4244 4267 4996)
@@ -201,6 +203,7 @@ void EditorLayer::Initialize(EditorContext* ctx,
 f32 EditorLayer::StatusBarHeight()
 {
     // Graphite は 22 論理 px（GgLayout::statusBarH）。旧テーマは従来の 28 のまま。
+    if (ui::v2e::On()) return status::GraphiteHeightPx();   // UI v2: 標準 38 / 詰め 34
     if (theme::CurrentVariant() == theme::Variant::Graphite) return status::GraphiteHeightPx();
     return theme::Px(kStatusBarHeight);
 }
@@ -288,6 +291,8 @@ void EditorLayer::Render(bool isPlaying,
         }
     }
     theme::g_paintChromeFn = &ui::deco::PaintChrome;   // テーマ・バリアントの窓外装飾（Gui は Editor に依存できないので口を渡す）
+    // UI v2: タイトルバー 40 + ツールバー 58（詰め 50）。OFF は従来の値のまま。
+    if (ui::v2e::On()) toolbarHeight = ui::v2e::v2::Metrics().titleBarH + ui::v2e::v2::Metrics().toolbarH;
     toolbarHeight = ui::Px(toolbarHeight);   // Application::kToolbarHeight は論理 px（100% 表示）。以降は物理 px
 
     auto& reg = scene->GetRegistry();
@@ -406,10 +411,19 @@ void EditorLayer::Render(bool isPlaying,
         // タブの文字だけ太字（Semibold 相当）にする。タブ帯はこの DockSpace 呼び出し中に描かれるので、
         // ここで Push/Pop するだけで全パネルのタブに効く（各パネルの中身は既定の本文フォントのまま）。
         ui::PushBold();
+        // UI v2: タブの高さ（42 / 詰め 36）と、番号（01〜）を入れる横幅。ImGui のラベルは透明にして、PaintChromeV2 が番号つきで描き直す。
+        const bool v2Tabs = ui::v2e::On();
+        if (v2Tabs)
+        {
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                                ImVec2(ui::Px(33.0f), (ui::Px(ui::v2e::v2::Metrics().tabH) - ImGui::GetFontSize()) * 0.5f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{});
+        }
         ImGui::DockSpace(dockspaceId, ImVec2(0, 0),
             ImGuiDockNodeFlags_PassthruCentralNode |
             ImGuiDockNodeFlags_NoDockingSplit |
             ImGuiDockNodeFlags_NoUndocking);
+        if (v2Tabs) { ImGui::PopStyleColor(); ImGui::PopStyleVar(); }
         ui::PopBold();
 
         ImGui::End();
@@ -450,6 +464,8 @@ void EditorLayer::Render(bool isPlaying,
     RenderPlayKeepModal(*m_ctx, scene);
     // 参照元の窓 / 未使用アセットの窓（E2）
     RenderAssetUsagePanels(*m_ctx, scene);
+    // プロファイラ窓（UI v2 R3）
+    RenderProfilerPanel(*m_ctx);
 
     m_assetBrowser->Render(*m_ctx, clock->GetDeltaTime());
 
@@ -484,6 +500,8 @@ void EditorLayer::Render(bool isPlaying,
         //   Play で黄の枠を足してもゲームの画素を覆わず、Editor ⇄ Play で 3D の矩形が揺れない。
         m_gutterPos  = nodePos;
         m_gutterSize = nodeSize;
+        if (ui::v2e::On())   // UI v2: 溝の背景色が 3D を覆わないよう、中央ノードを教える
+            ui::v2e::SceneRectRef() = ui::v2e::SceneRect{true, nodePos, ImVec2(nodePos.x + nodeSize.x, nodePos.y + nodeSize.y)};
         {
             const float g = (std::min)(std::floor(theme::PlayGutterPx() + 0.5f), (std::min)(nodeSize.x, nodeSize.y) * 0.25f);
             nodePos.x += g; nodePos.y += g;
@@ -949,7 +967,7 @@ void EditorLayer::RenderStatusBar(Scene* scene, Camera* camera, GameClock* clock
     ImGui::PushStyleColor(ImGuiCol_Text, theme::TextDim);
     ImGui::PushStyleColor(ImGuiCol_Border, ui::tok::V(ui::tok::K::Clear));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ui::Px(8.0f, 2.0f));
-    const bool camClicked = ImGui::Button(camLabel);
+    const bool camClicked = ui::v2::Button(camLabel);
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(3);
     if (camClicked)

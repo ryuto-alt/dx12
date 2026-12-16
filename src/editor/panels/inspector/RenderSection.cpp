@@ -1,6 +1,7 @@
 // インスペクターの節: MeshRenderer, VirtualGeometry, DecalComponent, ReflectionProbe（W2-A8a。InspectorPanel.cpp のラムダだった節の本体を、そのまま member 関数へ移したもの）。
 // 登録は InspectorSectionList.inc。状態（m_*Edit など）が InspectorPanel の member なので、節は InspectorPanel::Sec<名前> として定義する。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/UiWidgets.h"
 #include "ecs/components/DecalComponent.h"
 #include "ecs/components/MeshRenderer.h"
 #include "ecs/components/ReflectionProbe.h"
@@ -214,9 +215,9 @@ void InspectorPanel::SecReflectionProbe(entt::registry& reg, EditorContext& ctx,
                 else
                     ImGui::TextDisabled("未登録");
             }
-            if (ImGui::Button("再キャプチャ（このプローブ）")) ctx.reflProbeCaptureEntity = ctx.selectedEntity;
+            if (ui::v2::Button("再キャプチャ（このプローブ）")) ctx.reflProbeCaptureEntity = ctx.selectedEntity;
             ImGui::SameLine();
-            if (ImGui::Button("全部焼き直す")) ctx.reflProbeCaptureAll = true;
+            if (ui::v2::Button("全部焼き直す")) ctx.reflProbeCaptureAll = true;
             ImGui::TextDisabled("焼くのはシーン読み込み後と、このボタン / MCP reflection_capture のときだけ。自分自身は写りません");
             EndEdit(reg, ctx, ctx.selectedEntity, m_reflProbeEdit, changed, active, "Reflection Probe");
         }

@@ -351,13 +351,13 @@ void DrawLocksTab(EditorContext& ctx, const GitTeamHost& host)
     ImGui::Spacing();
     // 今のシーン / 任意のファイルをロック
     ImGui::BeginDisabled(host.currentScenePath.empty());
-    if (ImGui::Button("このシーンをロックして編集")) StartLock(ctx, host.currentScenePath);
+    if (ui::v2::Button("このシーンをロックして編集")) StartLock(ctx, host.currentScenePath);
     ImGui::EndDisabled();
     ImGui::SetNextItemWidth(ui::Px(280));
     ImGui::InputTextWithHint("##lockpath", "ロックするファイル（リポジトリからのパス）", s.lockPath, sizeof(s.lockPath));
     ImGui::SameLine();
     ImGui::BeginDisabled(s.lockPath[0] == '\0');
-    if (ImGui::Button("ロック")) { StartLock(ctx, s.lockPath); s.lockPath[0] = '\0'; }
+    if (ui::v2::Button("ロック")) { StartLock(ctx, s.lockPath); s.lockPath[0] = '\0'; }
     ImGui::EndDisabled();
     ImGui::Spacing();
 
@@ -410,7 +410,7 @@ void DrawCheckpointsTab(const GitTeamHost& host)
 {
     State& s = S();
     // 作成・自動保存の設定
-    if (ImGui::Button("今すぐ保存点を作る"))
+    if (ui::v2::Button("今すぐ保存点を作る"))
     {
         const std::string root = s.root;
         s.ops.Submit([root](const std::atomic<bool>& cancel) -> Runner::Done {
@@ -509,7 +509,7 @@ void DrawCheckpointsTab(const GitTeamHost& host)
     ImGui::BeginDisabled(host.gitBusy || host.playing || checked == 0);
     char btn[96];
     std::snprintf(btn, sizeof(btn), "選んだ %zu 件を戻す", checked);
-    if (ImGui::Button(btn))
+    if (ui::v2::Button(btn))
     {
         s.confirm = Confirm::Restore; s.confirmOpen = true;
         s.restoreCommit = sel.commit;
@@ -520,7 +520,7 @@ void DrawCheckpointsTab(const GitTeamHost& host)
     if (host.playing && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Play 中は戻せません。停止してから戻してください");
     ImGui::SameLine();
     ImGui::BeginDisabled(host.gitBusy || host.playing);
-    const bool restoreAll = ImGui::Button("保存点の時点のファイルをすべて戻す");
+    const bool restoreAll = ui::v2::Button("保存点の時点のファイルをすべて戻す");
     ImGui::EndDisabled();
     if (host.playing && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Play 中は戻せません。停止してから戻してください");
     if (restoreAll)
@@ -589,16 +589,16 @@ void DrawModals(EditorContext& ctx, const GitTeamHost& host)
         ImGui::TextWrapped("「%s」は %s さんがロックしています。強制的に解除すると、相手の編集中の作業とぶつかることがあります。解除しますか。",
                            s.confirmPath.c_str(), s.confirmOwner.empty() ? "他の人" : s.confirmOwner.c_str());
         ImGui::PopTextWrapPos();
-        if (ImGui::Button("強制解除する")) { StartUnlock(ctx, s.confirmPath, true); s.confirm = Confirm::None; ImGui::CloseCurrentPopup(); }
+        if (ui::v2::Button("強制解除する")) { StartUnlock(ctx, s.confirmPath, true); s.confirm = Confirm::None; ImGui::CloseCurrentPopup(); }
         ImGui::SameLine();
-        if (ImGui::Button("やめる")) { s.confirm = Confirm::None; ImGui::CloseCurrentPopup(); }
+        if (ui::v2::Button("やめる")) { s.confirm = Confirm::None; ImGui::CloseCurrentPopup(); }
     }
     else if (s.confirm == Confirm::Restore)
     {
         ImGui::PushTextWrapPos(ui::Px(420));
         ImGui::TextWrapped("%s を保存点の内容に戻します。今の状態は、戻す前にもう 1 つ保存点として残します。", s.restoreLabel.c_str());
         ImGui::PopTextWrapPos();
-        if (ImGui::Button("戻す"))
+        if (ui::v2::Button("戻す"))
         {
             if (host.runTreeChange)
             {
@@ -613,7 +613,7 @@ void DrawModals(EditorContext& ctx, const GitTeamHost& host)
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("やめる")) { s.confirm = Confirm::None; ImGui::CloseCurrentPopup(); }
+        if (ui::v2::Button("やめる")) { s.confirm = Confirm::None; ImGui::CloseCurrentPopup(); }
     }
     else ImGui::CloseCurrentPopup();
     ImGui::EndPopup();

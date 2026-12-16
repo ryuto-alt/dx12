@@ -1,5 +1,6 @@
 #include "editor/UiWidgets.h"
 #include "editor/UiTokens.h"
+#include "editor/UiV2Editor.h"
 #include "editor/panels/ConsolePanel.h"
 #include "editor/panels/LuaProfileView.h"
 #include "editor/ScriptEditorOpen.h"    // file:line クリックで外部エディタの該当行を開く（E-10）
@@ -168,7 +169,7 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
     if (m_viewDirty) RebuildView();
 
     // ============ ツールバー ============
-    if (ImGui::Button("クリア")) ClearLocal();
+    if (ui::v2::Button("クリア")) ClearLocal();
     ImGui::SameLine();
     ui::Checkbox("Play時クリア", &m_clearOnPlay);
     ImGui::SameLine();
@@ -191,9 +192,31 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
         {
             char buf[64];
             std::snprintf(buf, sizeof(buf), "%s %d", label, count > 999 ? 999 : count);
+            namespace v2e = ui::v2e;
+            if (v2e::On())
+            {
+                // A+: 件数チップ（種別の色の薄い面 + 色の文字。エラーだけ縁つき）。OFF は面なし・文字を沈める。
+                namespace tk = v2e::tok;
+                const bool isErr = std::strcmp(label, "エラー") == 0, isWarn = std::strcmp(label, "警告") == 0, isInfo = std::strcmp(label, "情報") == 0;
+                const tk::Rgba fg = !*on ? tk::kT4 : isErr ? tk::kBadText : isWarn ? tk::kWarn : isInfo ? tk::kInfo : tk::kT2;
+                const tk::Rgba bg = !*on ? tk::kS1 : isErr ? v2e::Mix(tk::kS1, 0xEC5480FF, 0.11f) : isWarn ? v2e::Mix(tk::kS1, 0xEBA765FF, 0.11f)
+                                  : isInfo ? v2e::Mix(tk::kS1, 0x8FB0D6FF, 0.10f) : tk::kS3;
+                ImGui::PushStyleColor(ImGuiCol_Text, v2e::v2::V4(fg));
+                ImGui::PushStyleColor(ImGuiCol_Button, v2e::v2::V4(bg));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, v2e::v2::V4(v2e::Mix(bg, 0xFFFFFFFF, 0.06f)));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, v2e::v2::V4(v2e::Mix(bg, 0xFFFFFFFF, 0.10f)));
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, v2e::PF(4.0f));
+                if (ui::v2::Button(buf)) { *on = !*on; m_viewDirty = true; }
+                if (isErr && *on)
+                    v2e::paint::StrokeRRect(ImGui::GetWindowDrawList(), v2e::R(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()), v2e::RC(4.0f), 1.0f,
+                                            v2e::paint::StrokeAlign::Inside, v2e::U(tk::kBadEdge));
+                ImGui::PopStyleVar();
+                ImGui::PopStyleColor(4);
+                return;
+            }
             ImGui::PushStyleColor(ImGuiCol_Text, *on ? col : theme::TextFaint);
             ImGui::PushStyleColor(ImGuiCol_Button, *on ? theme::GroupBg : theme::PanelBg);
-            if (ImGui::Button(buf)) { *on = !*on; m_viewDirty = true; }
+            if (ui::v2::Button(buf)) { *on = !*on; m_viewDirty = true; }
             ImGui::PopStyleColor(2);
         };
         // 右端から3個分を逆算して配置（入り切らない時は成り行きで続ける）

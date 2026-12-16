@@ -21,6 +21,12 @@
 #include "gui/VirtualInputImGui.h"
 #include "gui/FloatingGuard.h"
 #include "gui/UiClock.h"
+#include "gui/uiv2/UiShapes.h"      // UI v2（R0。既定 OFF）
+#include "gui/uiv2/UiV2Renderer.h"
+#include "gui/uiv2/UiV2Icons.h"
+#include "gui/uiv2/UiV2Motion.h"
+#include "gui/uiv2/UiV2Gallery.h"
+#include "gui/uiv2/UiV2Theme.h"
 #include "editor/UiMotion.h"   // ui::anim の Instant 入力（--background / 仮想入力。W1 A4）
 
 #include <filesystem>
@@ -29,6 +35,8 @@
 #pragma warning(disable: 4100 4189 4201 4244 4267 4996)
 #include <imgui.h>
 #include <imgui_internal.h>   // g.Windows（別ビューポートの警告に窓名を出す）
+#include <set>
+#include <string>
 #include <imgui_freetype.h>   // LightHinting（Plex の読み込み。W1-A14）
 #include <imgui_impl_win32.h>
 #include <imgui_impl_dx12.h>
@@ -667,6 +675,13 @@ void ImGuiManager::Initialize(
     theme::RegisterGraphite();   // 冪等。ThemeGraphite.cpp の静的初期化が既に登録済みのはずだが、TU を確実にリンクさせる
     ImGui::CreateContext();
     m_hwnd = hwnd;
+    // ImGui の使い方の誤り（SetCursorPos の後に項目が無い等）をログへ 1 種類につき 1 回だけ残す（画面の赤い表示と別に、get_log で拾える）。
+    ImGui::GetCurrentContext()->ErrorCallback = [](ImGuiContext*, void*, const char* msg)
+    {
+        static std::set<std::string> seen;
+        if (seen.size() < 64 && seen.insert(msg ? msg : "").second)
+            Logger::Warn("ImGui エラー: {}", msg ? msg : "");
+    };
 
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -854,7 +869,31 @@ void ImGuiManager::Initialize(
 
     ImGui_ImplDX12_Init(&initInfo);
 
+    m_device = &device;
+    m_srvHeap = &srvHeap;
+    m_queue = commandQueue;
+    m_rtvFormat = rtvFormat;
+    m_frameCount = frameCount;
+
     Logger::Info("ImGui initialized (SRV allocator: DescriptorHeap, deferred free)");
+}
+
+void ImGuiManager::EnableUiV2(const std::wstring& shaderDir, bool openGallery)
+{
+    if (m_uiV2 || !m_device || !m_srvHeap) return;
+    m_uiV2 = true;
+    m_uiV2Gallery = openGallery;
+    m_uiV2ShaderDir = shaderDir;
+    m_uiV2Ready = ui::v2::Renderer::Get().Init(m_device->GetDevice(), m_queue, m_rtvFormat, shaderDir, m_frameCount);
+    ui::v2::ShapeStore::Get().SetEnabled(m_uiV2Ready);
+    if (m_uiV2Ready && g_editorStyle && theme::BaseStyleValid())
+    {
+        // R1: エディタのトークンと基準スタイルを A+ へ（OFF の起動では通らない＝既定の見た目は不変）。
+        ui::v2::PatchTheme();
+        ui::v2::PatchStyle(theme::BaseStyle());
+        g_appliedScale = 0.0f;   // 次の ApplyUiScale で基準から作り直す
+    }
+    Logger::Info("UI v2: 有効（形の層 {}、ギャラリー {}）", m_uiV2Ready ? "OK" : "無効", openGallery ? "開く" : "閉じる");
 }
 
 void ImGuiManager::SetIniPath(const std::string& utf8Path)
@@ -994,6 +1033,11 @@ void ImGuiManager::BeginFrame()
     //   dt を 1/60 に固定する＝ImGui::GetTime() もキャレット点滅も「フレーム番号 × 1/60」で進む。
     //   キャレットは点滅させず常に表示、仮想カーソルは描かない。
     ui::clock::Advance();
+    if (m_uiV2)
+    {
+        ui::v2::ShapeStore::Get().Begin();   // 前のフレームの図形を捨てる（描画は済んでいる）
+        ui::v2::motion::Collect();
+    }
     if (ui::clock::Deterministic())
     {
         ImGuiIO& dio = ImGui::GetIO();
@@ -1013,6 +1057,18 @@ void ImGuiManager::BeginFrame()
 
 void ImGuiManager::EndFrame(ID3D12GraphicsCommandList* cmdList)
 {
+    if (m_uiV2 && m_uiV2Ready)
+    {
+        // アイコンのアトラスは最初のフレームに転送を積む（失敗しても 1 回だけ。アイコンが描かれないだけ）。
+        if (!m_uiV2AtlasTried)
+        {
+            m_uiV2AtlasTried = true;
+            if (!ui::v2::icons::Atlas::Get().Create(m_device->GetDevice(), cmdList, *m_srvHeap))
+                Logger::Warn("UI v2: アイコンのアトラスを作れなかった（アイコンは描かない）");
+        }
+        ui::v2::icons::Atlas::Get().Tick(ui::clock::FrameIndex(), m_frameCount);
+        if (m_uiV2Gallery) ui::v2::DrawGallery(&m_uiV2Gallery);
+    }
     if (vinput::Enabled())
         vinput_gui::DrawVirtualCursor();   // スクショに「AI が今どこを操作しているか」が映る
     if (g_editorStyle)
@@ -1021,7 +1077,10 @@ void ImGuiManager::EndFrame(ID3D12GraphicsCommandList* cmdList)
         theme::g_paintChromeFn();   // テーマ・バリアントの窓外装飾（パネルの光の縁 / ポップアップの影 等。Default は何もしない）
     WarnSecondaryViewports();              // 別 OS 窓が 1 枚でも生えたらログに警告（実画面に窓が出ている合図）
     ImGui::Render();
+    const bool v2 = m_uiV2 && m_uiV2Ready;
+    if (v2) ui::v2::Renderer::Get().BeginRender(cmdList, ImGui::GetDrawData());   // 図形をアップロードし、コールバックが描けるようにする
     ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), cmdList);
+    if (v2) ui::v2::Renderer::Get().EndRender();
 }
 
 void ImGuiManager::RenderPlatformWindows()
@@ -1040,6 +1099,12 @@ void ImGuiManager::RenderPlatformWindows()
 
 void ImGuiManager::Shutdown()
 {
+    if (m_uiV2)
+    {
+        ui::v2::icons::Atlas::Get().Shutdown();
+        ui::v2::Renderer::Get().Shutdown();
+        m_uiV2 = false;
+    }
     ImGui_ImplDX12_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();

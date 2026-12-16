@@ -2,6 +2,7 @@
 //   太陽（DirectionalLight）の見かけの大きさ。V2 のシェーディング（shadingRevision=2 かつ「太陽の円盤」）が鏡面のハイライトの形に使い、
 //   linkPenumbra なら PCSS の半影とパストレーサーの太陽の大きさも同じ角度から作る。付いていない太陽は従来どおり（ハイライトは点光源の形）。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/UiWidgets.h"
 #include "ecs/components/Lights.h"
 
 #include "ecs/components/SunDisk.h"
@@ -27,7 +28,7 @@ void DrawSunDisk(InspectorSectionCtx& c)
     if (!reg.all_of<SunDisk>(e))
     {
         // 太陽（DirectionalLight）に SunDisk を付ける入口（無い間は従来の点光源の太陽）。Undo 対応（AddComponentCommand）。
-        if (ImGui::Button("SunDisk を付ける（太陽の円盤）"))
+        if (ui::v2::Button("SunDisk を付ける（太陽の円盤）"))
         {
             reg.emplace<SunDisk>(e);
             ctx.undoSystem.PushCommand(std::make_unique<AddComponentCommand<SunDisk>>(&reg, e, SunDisk{}, "SunDisk"));

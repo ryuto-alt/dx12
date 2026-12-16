@@ -17,6 +17,7 @@
 #include <unordered_map>
 
 #include "core/SplashBrandGeometry.h"
+#include "core/SplashCommon.h"
 #include "core/SplashDiag.h"
 #include "core/SplashInfoText.h"
 #include "core/SplashFonts.h"
@@ -87,7 +88,8 @@ struct GaugeRenderer::Impl
     ComPtr<ID2D1GeometryGroup> hubGroup;
     ComPtr<ID2D1Bitmap1> layerBg, layerGrid, layerDial, layerUi;
     bool layersDirty = true;
-    std::uint64_t uiKey = 0;     // 静的な UI の層の作り直しの鍵
+    bool v2 = false;             // UI v2（A+）の見た目（方眼・トンボ・中心線なし、平らな地、黄の弧）。Init で UiV2Requested() を読む
+    std::uint64_t uiKey = 0;    // 静的な UI の層の作り直しの鍵
     GaugeColors pal = kGaugeColors;   // 今の色。既定はトークンのまま。配布ゲーム（SplashInfo::hasAccent）だけが accent を差し替える（W2-GR1）
 
     // 書体
@@ -177,6 +179,7 @@ static std::uint64_t HashStr(std::uint64_t h, const std::wstring& s)
 bool GaugeRenderer::Impl::Init(ID2D1DeviceContext* d, IDWriteFactory* w, float dpiScale)
 {
     dc = d; dw = w;
+    v2 = UiV2Requested();
     // 弧のジオメトリは作った factory に属するので、別の dc で Init し直したら捨てる
     for (auto& row : sweepGeo) for (auto& p : row) p.Reset();
     sweepCx = sweepCy = sweepR = sweepRIn = -1.f;
@@ -362,6 +365,11 @@ void GaugeRenderer::Impl::DrawBg()
 {
     const GaugeGeo& g = G();
     const GaugeColors& c = pal;
+    if (v2)
+    {
+        dc->Clear(Col(GaugeHex(0x121211u)));   // UI v2（A+）: 平らな S0。放射状の明かりは使わない
+        return;
+    }
     dc->Clear(Col(c.groove));
     auto radial = [&](D2D1_POINT_2F center, float rx, float ry, const D2D1_GRADIENT_STOP* st, UINT n, ComPtr<ID2D1RadialGradientBrush>& out) {
         ComPtr<ID2D1GradientStopCollection> gs;
@@ -383,7 +391,7 @@ void GaugeRenderer::Impl::DrawGrid()
     const GaugeGeo& g = G();
     const GaugeColors& c = pal;
     const float in = L::kFrameInset;
-    if (g.grid)
+    if (g.grid && !v2)   // UI v2（A+）: 方眼は敷かない
     {
         for (float x = in + L::kGridStep; x < g.W - in; x += L::kGridStep) Line(std::floor(x) + 0.5f, in, std::floor(x) + 0.5f, g.H - in, c.gridMinor, L::kGridOpacity, 1.f);
         for (float y = in + L::kGridStep; y < g.H - in; y += L::kGridStep) Line(in, std::floor(y) + 0.5f, g.W - in, std::floor(y) + 0.5f, c.gridMinor, L::kGridOpacity, 1.f);
@@ -413,7 +421,7 @@ void GaugeRenderer::Impl::DrawDialStatic()
     dc->FillGeometry(markU.Get(), solid.Get());
     dc->SetTransform(D2D1::Matrix3x2F::Scale(Sc(), Sc()));
     // 中心線（一点鎖線。L だけ）
-    if (g.labels)
+    if (g.labels && !v2)
     {
         const float R = g.rBezel;
         solid->SetColor(Col(c.t4, 0.6));
@@ -757,8 +765,9 @@ void GaugeRenderer::Impl::DrawDynamic(const GaugeFrame& f, const GaugeReveal& rv
                                                deg > 180.0 ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
                     s->EndFigure(D2D1_FIGURE_END_OPEN);
                     s->Close();
-                    solid->SetColor(Col(c.t3, 0.85 * ra2));
-                    dc->DrawGeometry(pg.Get(), solid.Get(), 1.5f);
+                    // UI v2（A+）: 進捗の弧は黄（見本の splash は弧・指針とも黄。ロゴの針は黄にしない）
+                    solid->SetColor(v2 ? Col(c.accent, 0.95 * ra2) : Col(c.t3, 0.85 * ra2));
+                    dc->DrawGeometry(pg.Get(), solid.Get(), v2 ? 2.0f : 1.5f);
                 }
             }
         }
@@ -835,7 +844,7 @@ void GaugeRenderer::Impl::DrawDynamic(const GaugeFrame& f, const GaugeReveal& rv
     dc->SetTransform(base);
 
     // 四隅のトンボ（黄 2DIP）と、辺の中点の細い印
-    if (f.tomboT > 0.f)
+    if (f.tomboT > 0.f && !v2)   // UI v2（A+）: 四隅のトンボと辺の印は出さない（枠は 1px の線だけ）
     {
         dc->SetTransform(D2D1::Matrix3x2F::Scale(Sc(), Sc()));   // 窓の四隅は視差で動かさない（窓の枠。標準では base と同じ）
         const float kk = std::max(g.k, 0.8f);
@@ -1089,6 +1098,7 @@ const std::string& GaugeRenderer::LastError() const { return p_->err; }
 unsigned GaugeRenderer::StaticBakeCount() const { return p_->bakes; }
 void GaugeRenderer::SetRich(bool rich)
 {
+    if (p_->v2) rich = false;   // UI v2（A+）: 質感の層は使わない（平らな面）
     if (p_->rich == rich) return;
     p_->rich = rich;
     if (!rich) p_->mat.Release();

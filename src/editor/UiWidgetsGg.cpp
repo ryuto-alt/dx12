@@ -6,6 +6,7 @@
 #include "editor/UiWidgetsGg.h"
 #include "editor/UiTokens.h"
 #include "editor/UiMotion.h"
+#include "editor/UiV2Editor.h"
 #include "editor/ThemeGraphite.gen.h"
 
 #pragma warning(push)
@@ -79,6 +80,21 @@ void AxisTag(ImDrawList* dl, ImVec2 mn, ImVec2 mx, int axis, bool drag)
 {
     const th::gg::GgSpec* g = Gg();
     if (!g || !dl) return;
+    if (v2e::On())
+    {
+        // A+: 左端に軸色の 3px の帯 + 軸名（軸色）。ドラッグ中は面に軸色を薄く。
+        const v2e::tok::Rgba ac = axis == 0 ? v2e::tok::kAxisX : axis == 1 ? v2e::tok::kAxisY : axis == 2 ? v2e::tok::kAxisZ : v2e::tok::kT3;
+        const float w = Lx(g->layout.axisTagW);
+        const float px = v2e::PF(1.0f);
+        if (drag) v2e::paint::FillRRect(dl, v2e::paint::Rect{mn.x + px, mn.y + px, mn.x + w, mx.y - px}, v2e::paint::Corners{v2e::PF(3.0f), 0, 0, v2e::PF(3.0f)}, v2e::UA(ac, 0.18f));
+        v2e::paint::FillRRect(dl, v2e::paint::Rect{mn.x + px, mn.y + px, mn.x + v2e::PF(3.0f) + px, mx.y - px},
+                              v2e::paint::Corners{v2e::PF(2.0f), 0, 0, v2e::PF(2.0f)}, v2e::U(ac));
+        static const char kN[4][2] = { "X", "Y", "Z", "W" };
+        const char* t = kN[axis < 0 ? 0 : (axis > 3 ? 3 : axis)];
+        const ImVec2 ts = ImGui::CalcTextSize(t);
+        dl->AddText(ImVec2(std::floor(mn.x + v2e::PF(3.0f) + (w - v2e::PF(3.0f) - ts.x) * 0.5f + 0.5f + v2e::PF(2.0f)), std::floor((mn.y + mx.y - ts.y) * 0.5f + 0.5f)), v2e::U(ac), t);
+        return;
+    }
     const ImVec4& c = axis == 0 ? g->axis.x : axis == 1 ? g->axis.y : axis == 2 ? g->axis.z : Pal().textDim;
     const float w = Lx(g->layout.axisTagW);
     const float bar = std::max(th::HairPx(), th::AccentPx());
@@ -433,12 +449,21 @@ bool BeginModal(const char* id, ImGuiWindowFlags flags, ModalKind kind)
     {
         const th::gg::GgLayout& L = g->layout;
         ImGuiViewport* vp = ImGui::GetMainViewport();
-        ImGui::SetNextWindowPos(ImVec2(vp->GetCenter().x, vp->Pos.y + Lx(L.modalTop)), ImGuiCond_Appearing, ImVec2(0.5f, 0.0f));
-        ImGui::SetNextWindowSizeConstraints(ImVec2(Lx(L.modalMinW), 0.0f), ImVec2(Lx(L.modalMaxW), FLT_MAX));
+        // UI v2（見本 modal.png）: 幅 560〜760、上から画面高の 16%、余白は左右 26・上下 22、角は 10。
+        const bool v2m = v2e::On();
+        const float topY = v2m ? vp->Pos.y + vp->Size.y * 0.16f : vp->Pos.y + Lx(L.modalTop);
+        ImGui::SetNextWindowPos(ImVec2(vp->GetCenter().x, topY), ImGuiCond_Appearing, ImVec2(0.5f, 0.0f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(v2m ? v2e::PF(560.0f) : Lx(L.modalMinW), 0.0f), ImVec2(v2m ? v2e::PF(760.0f) : Lx(L.modalMaxW), FLT_MAX));
         const float a = anim::Animate(ImGui::GetID("##uiModalIn"), open ? 1.0f : 0.0f, anim::dur::kPaletteIn);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, th::HairPx());
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * a);
         pushedVars = 2;
+        if (v2m)
+        {
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(v2e::PF(26.0f), v2e::PF(22.0f)));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, v2e::PF(v2e::tok::kRadiusFloating));
+            pushedVars += 2;
+        }
         ImGui::PushStyleColor(ImGuiCol_PopupBg, Pal().popupBg);
         ImGui::PushStyleColor(ImGuiCol_Border, Pal().borderStrong);
         pushedCols = 2;
@@ -462,6 +487,12 @@ void ConfirmHeader(const char* title, bool destructive)
     if (destructive) { ImGui::TextColored(ex.warnText, "\xe2\x96\xb3"); ImGui::SameLine(); }
     ImGui::TextUnformatted(title ? title : "");
     PopBold();
+    if (v2e::On())
+    {
+        // UI v2: 題の下に主尺は引かない（見本 modal.png）。余白だけ。
+        ImGui::Dummy(ImVec2(1.0f, v2e::PF(8.0f)));
+        return;
+    }
     // 題の下の主尺（gauge.tickMinor / tickMajor）
     const ImVec2 a = ImGui::GetCursorScreenPos();
     const float w = ImGui::GetContentRegionAvail().x;
@@ -509,9 +540,9 @@ ConfirmResult ConfirmModal(const char* id, const ConfirmDesc& d)
         ImGui::Spacing();
         const ImVec2 btn = Px(kLegacyConfirmBtnW, 0.0f);
         const char* confirmLabel = d.confirmLabel ? d.confirmLabel : "OK";
-        const bool confirm = d.destructive ? DangerButton(confirmLabel, btn) : ImGui::Button(confirmLabel, btn);
+        const bool confirm = d.destructive ? DangerButton(confirmLabel, btn) : ui::v2::Button(confirmLabel, btn);
         ImGui::SameLine();
-        const bool cancel = ImGui::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", btn) || ImGui::IsKeyPressed(ImGuiKey_Escape);
+        const bool cancel = ui::v2::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", btn) || ImGui::IsKeyPressed(ImGuiKey_Escape);
         if (confirm) res = ConfirmResult::Confirm;
         else if (cancel) res = ConfirmResult::Cancel;
         if (res != ConfirmResult::None) ImGui::CloseCurrentPopup();
@@ -519,6 +550,43 @@ ConfirmResult ConfirmModal(const char* id, const ConfirmDesc& d)
         return res;
     }
     if (!BeginModal(id, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) return res;
+
+    if (v2e::On())
+    {
+        // UI v2（見本 modal.png）: 題 → 本文（T2）→ 足もと（左に補足 T3、右に 副 → 主のボタン。幅 96・高 40）。区切り線・Esc の案内は無し。
+        ConfirmHeader(d.title, d.destructive);
+        if (d.body)
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, v2e::v2::V4(v2e::tok::kT2));
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+            ImGui::TextUnformatted(d.body);
+            ImGui::PopTextWrapPos();
+            ImGui::PopStyleColor();
+        }
+        ImGui::Dummy(ImVec2(1.0f, v2e::PF(14.0f)));
+        const float bw = v2e::PF(96.0f), bh = v2e::PF(40.0f);
+        const float rowY = ImGui::GetCursorPosY();
+        if (d.sideEffect)
+        {
+            ImGui::SetCursorPosY(rowY + (bh - ImGui::GetTextLineHeight()) * 0.5f);
+            ImGui::PushStyleColor(ImGuiCol_Text, v2e::v2::V4(v2e::tok::kT3));
+            ImGui::TextUnformatted(d.sideEffect);
+            ImGui::PopStyleColor();
+        }
+        const float right = ImGui::GetContentRegionMax().x;
+        ImGui::SetCursorPos(ImVec2(right - bw * 2.0f - ImGui::GetStyle().ItemSpacing.x, rowY));
+        const bool cancel2 = ui::v2::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", ImVec2(bw, bh));
+        if (d.destructive) ConfirmSafeFocus();
+        ImGui::SameLine();
+        const char* cl2 = d.confirmLabel ? d.confirmLabel : "OK";
+        const bool ok2 = d.destructive ? DangerButton(cl2, ImVec2(bw, bh)) : PrimaryButton(cl2, ImVec2(bw, bh));
+        if (!d.destructive) ImGui::SetItemDefaultFocus();
+        if (cancel2 || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) res = ConfirmResult::Cancel;
+        else if (ok2) res = ConfirmResult::Confirm;
+        if (res != ConfirmResult::None) ImGui::CloseCurrentPopup();
+        EndModal();
+        return res;
+    }
 
     ConfirmHeader(d.title, d.destructive);
     if (d.body)
@@ -547,7 +615,7 @@ ConfirmResult ConfirmModal(const char* id, const ConfirmDesc& d)
     const float btnW = Lx(g->layout.modalMinW) / 4.0f;   // 下の 2 つのボタンで幅の半分
     const float right = ImGui::GetContentRegionMax().x;
     ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right - btnW * 2.0f - ImGui::GetStyle().ItemSpacing.x));
-    const bool cancel = ImGui::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", ImVec2(btnW, 0.0f));   // キャンセル
+    const bool cancel = ui::v2::Button("\xe3\x82\xad\xe3\x83\xa3\xe3\x83\xb3\xe3\x82\xbb\xe3\x83\xab", ImVec2(btnW, 0.0f));   // キャンセル
     if (d.destructive) ConfirmSafeFocus();
     ImGui::SameLine();
     const char* confirmLabel = d.confirmLabel ? d.confirmLabel : "OK";

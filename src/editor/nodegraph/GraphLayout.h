@@ -63,6 +63,7 @@ public:
     void SetMeasure(TextMeasureFn m) { m_measure = std::move(m); Invalidate(); }
     void Invalidate() { m_cache.clear(); }
     const LayoutConfig& Config() const { return m_cfg; }
+    void SetConfig(const LayoutConfig& c) { m_cfg = c; Invalidate(); }   // UI v2: 文字 15px 以上の寸法へ
 
     const TypeLayout& For(const NodeTypeDesc& t);
     // n.desc が必須（モデルの FindNode が埋める）。

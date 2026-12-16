@@ -853,6 +853,7 @@ void Application::AdoptGitSnapshot(const GitSnapshot& s)
     Sub<GitState>().gitStatusError  = s.statusError;
     if (!s.isRepo)
     {
+        if (m_editorCtx) m_editorCtx->gitBranch.clear();
         Sub<GitState>().gitBranchCache.clear(); Sub<GitState>().gitRemoteCache.clear(); Sub<GitState>().gitBranches.clear(); Sub<GitState>().gitBranchRefs.clear(); Sub<GitState>().gitChanges.clear();
         Sub<GitState>().gitConflicts.clear(); Sub<GitState>().gitMergeInProgress = false; Sub<GitState>().gitAhead = Sub<GitState>().gitBehind = -1;
         Sub<GitState>().gitRepoState = GitRepoState::None; Sub<GitState>().gitLfs = LfsInfo{}; Sub<GitState>().gitDetached = false; Sub<GitState>().gitUpstream.clear();
@@ -861,6 +862,7 @@ void Application::AdoptGitSnapshot(const GitSnapshot& s)
     Sub<GitState>().gitChanges         = s.changes;
     Sub<GitState>().gitConflicts       = s.conflicts;
     Sub<GitState>().gitBranchCache     = s.branch;
+    if (m_editorCtx) m_editorCtx->gitBranch = s.branch;
     Sub<GitState>().gitDetached        = s.detached;
     Sub<GitState>().gitUpstream        = s.upstream;
     Sub<GitState>().gitAhead           = s.ahead;

@@ -2,6 +2,7 @@
 #include "editor/EditorTheme.h"
 #include "editor/EditorIcons.h"
 #include "editor/UiWidgets.h"
+#include "editor/UiV2Editor.h"
 #include "gui/VirtualInputImGui.h"   // dx12_imgui_find 用アンカー
 
 #pragma warning(push)
@@ -175,8 +176,32 @@ void RenderToasts(float dt, float bottomInset)
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 p0 = pos, p1(pos.x + kW, pos.y + h);
         // 面 + 枠 + 左の種別色バー
+        if (v2e::On())
+        {
+            // UI v2（A+）: e2 の影 + 面 S2 + 縁、左の種別バーと種別色の薄い帯、下端に残り時間の細線。
+            namespace tk = v2e::tok;
+            const tk::Rgba kc = t.kind == ToastKind::Success ? tk::kOk : t.kind == ToastKind::Warn ? tk::kWarn : t.kind == ToastKind::Error ? tk::kBad : tk::kInfo;
+            const v2e::paint::Rect rr = v2e::R(p0, p1);
+            const float rad = v2e::PF(8.0f);
+            v2e::paint::Elevated(dl, rr, rad, tk::kE1, theme::Scale());
+            v2e::paint::FillRRect(dl, rr, v2e::paint::Corners::All(rad), v2e::UA(hovered ? tk::kS3 : tk::kS2, alpha));
+            v2e::paint::FillRRect(dl, rr, v2e::paint::Corners::All(rad), v2e::UA(tk::WithAlpha(kc, 0x1C), alpha));
+            v2e::paint::StrokeRRect(dl, rr, v2e::paint::Corners::All(rad), 1.0f, v2e::paint::StrokeAlign::Inside, v2e::UA(tk::kEdgeE1, alpha));
+            v2e::paint::FillRRect(dl, v2e::paint::Rect{p0.x, p0.y, p0.x + kBar, p1.y},
+                                  v2e::paint::Corners{rad, 0.0f, 0.0f, rad}, v2e::UA(kc, alpha));
+            if (t.life > 0.0f && t.life < 1000.0f)
+            {
+                const float rem = (std::max)(0.0f, 1.0f - t.age / t.life);
+                const float lh = v2e::PF(2.0f);
+                v2e::paint::FillRRect(dl, v2e::paint::Rect{p0.x + kBar, p1.y - lh, p0.x + kBar + (kW - kBar) * rem, p1.y},
+                                      v2e::paint::Corners{}, v2e::UA(kc, alpha * 0.85f));
+            }
+        }
+        else
+        {
         ui::deco::FloatingCard(dl, p0, p1, kR, hovered ? theme::Bg3 : theme::Bg2, alpha);   // 影 + 面 + 縁（テーマ案ごとに変わる）
         dl->AddRectFilled(p0, ImVec2(p0.x + kBar, p1.y), Col(KindColor(t.kind), alpha), kR, ImDrawFlags_RoundCornersLeft);
+        }
 
         // アイコン + 本文（折り返し）
         ui::DrawIconCentered(dl, KindIcon(t.kind), ImVec2(p0.x + kBar + kPadX + kIconW * 0.5f - Px(4.0f), (p0.y + p1.y) * 0.5f),

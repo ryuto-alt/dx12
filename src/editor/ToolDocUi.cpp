@@ -133,7 +133,7 @@ void ToolDocSession::RenderModals(EditorContext& ctx)
         ImGui::Text("%s は既にあります。上書きしますか？", fileName.c_str());
         ImGui::Separator();
         ui::ConfirmFooterHint();
-        if (ImGui::Button("上書き", ui::Px(120.0f, 0.0f)))
+        if (ui::v2::Button("上書き", ui::Px(120.0f, 0.0f)))
         {
             const std::string target = m_pendingPath;
             close();
@@ -141,7 +141,7 @@ void ToolDocSession::RenderModals(EditorContext& ctx)
             break;
         }
         ImGui::SameLine();
-        const bool cancel = ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f));
+        const bool cancel = ui::v2::Button("キャンセル", ui::Px(120.0f, 0.0f));
         ui::ConfirmSafeFocus();
         if (cancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) close();   // ファイルには触れない
         break;
@@ -152,7 +152,7 @@ void ToolDocSession::RenderModals(EditorContext& ctx)
         ImGui::Text("保存していない変更があります。破棄して続けますか？");
         ImGui::Separator();
         ui::ConfirmFooterHint();
-        if (ImGui::Button("破棄して続ける", ui::Px(140.0f, 0.0f)))
+        if (ui::v2::Button("破棄して続ける", ui::Px(140.0f, 0.0f)))
         {
             auto next = std::move(m_proceed);
             close();
@@ -160,7 +160,7 @@ void ToolDocSession::RenderModals(EditorContext& ctx)
             break;
         }
         ImGui::SameLine();
-        const bool cancel = ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f));
+        const bool cancel = ui::v2::Button("キャンセル", ui::Px(120.0f, 0.0f));
         ui::ConfirmSafeFocus();
         if (cancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) close();
         break;
@@ -195,7 +195,7 @@ void ToolDocSession::RenderModals(EditorContext& ctx)
             ctx.Notify(ui::ToastKind::Error, "削除できませんでした: " + fileName);
         }
         ImGui::SameLine();
-        const bool cancel = ImGui::Button("キャンセル", ui::Px(120.0f, 0.0f));
+        const bool cancel = ui::v2::Button("キャンセル", ui::Px(120.0f, 0.0f));
         ui::ConfirmSafeFocus();
         if (cancel || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) close();
         break;
