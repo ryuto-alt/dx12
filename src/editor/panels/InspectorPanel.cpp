@@ -1159,6 +1159,17 @@ void InspectorPanel::RenderEngineSettings(EditorContext& ctx,
                     SplashScreen::SetStartupSoundSetting(s_startupSound);
             }
 
+            // Play 中の変更（E1）: Stop したときの扱い。既定は毎回聞く
+            {
+                int pol = playkeep::PolicyToInt(playkeep::PolicyFromInt(prefs::GetInt("play.keepPolicy", 0)));
+                const char* pols[] = { playkeep::PolicyLabel(playkeep::Policy::Ask), playkeep::PolicyLabel(playkeep::Policy::Keep),
+                                       playkeep::PolicyLabel(playkeep::Policy::Discard) };
+                if (pg::Combo("Play 中の変更", &pol, pols, IM_ARRAYSIZE(pols),
+                        "Inspector やギズモで Play 中に変えた値を、Stop したときにどうするか。"
+                        "毎回聞く / 常に残す / 常に捨てる。残した値は 1 回の Undo で戻せる"))
+                    prefs::SetInt("play.keepPolicy", pol);
+            }
+
             bool debugDraw = physicsDebugRenderer->IsEnabled();
             if (pg::Checkbox("当たり判定を表示", &debugDraw,
                     "コライダーとトリガーの形をワイヤーで重ねる。"

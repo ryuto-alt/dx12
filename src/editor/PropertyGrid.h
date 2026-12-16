@@ -58,6 +58,14 @@ struct WatchMenu
 };
 inline WatchMenu& Watch() { static WatchMenu w; return w; }
 
+// E1 Play 中の変更を残す: Play 中、部品の見出し（ComponentRemoveMenu）が設定すると、行の右クリックメニューに
+// 「Stop 後も残す」が出る。押すと pin(行のラベル) を呼ぶ（ラベルから項目名を当てるのは呼び出し側）。部品が変わるたび / ClearComponent で空になる。
+struct PinMenu
+{
+    std::function<void(const std::string&)> pin;
+};
+inline PinMenu& Pin() { static PinMenu p; return p; }
+
 namespace detail
 {
 inline void Track(bool* active)
@@ -315,6 +323,12 @@ inline bool RowFooter(const RowSpec& r, const Probe& whole)
             else if (ImGui::MenuItem("ウォッチに追加"))
                 wm.add(wm.path);
         }
+        if (const PinMenu& pm = Pin(); pm.pin && !s.lastLabel.empty())
+        {
+            ImGui::Separator();
+            if (ImGui::MenuItem("Stop 後も残す"))
+                pm.pin(s.lastLabel);
+        }
         ImGui::EndPopup();
     }
     ui::PopMenuStyle();
@@ -399,6 +413,7 @@ inline void ClearComponent()
 {
     detail::State& s = detail::S();
     s.base = nullptr; s.size = 0; s.def = nullptr; s.others.clear(); s.mixedOk = false; s.prefabCompFields.clear();
+    Pin().pin = nullptr;
 }
 // 選択がプレハブのインスタンスで元との差分があるとき true（InspectorPanel が毎フレーム、節を描く前後で設定 / 解除）。
 // ovr = ルート（entityIndex 0）の上書き (コンポーネント JSON キー, フィールド名)。active=false で解除。

@@ -1695,3 +1695,9 @@ push / pull / fetch / checkout / merge / commit / PR 作成 / リリース作成
 
 関連: `tools/mcp-server/AGENTS.md`(AI エージェント運用ガイド)、`tools/mcp-server/README.md`(サーバ構成)、
 `docs/AUTHORING.md`、`docs/SCRIPT_COMPONENTS.md`(Lua)。
+
+### Play 中の変更を残す（`play_changes`）
+Play 中に**人が** Inspector・ギズモなどで変えた値は、Stop で巻き戻る。エディタは Stop の後に「Play 中の変更を残しますか」を出し（エンジン設定「Play 中の変更」: 毎回聞く / 常に残す / 常に捨てる）、残したものを編集シーンへ **1 回の Undo** で書く。
+MCP の Stop（`stop`）はモーダルを出さず、返り値の `playChanges: {changes, pending, kept}` に件数を入れて候補を残す。`play_changes {action:"list"|"apply"|"discard", indices?:[int], dryRun?:bool}` で見る・残す・捨てる（編集モード中のみ。次の Play で破棄）。
+対象は人の編集と、Inspector の右クリック「Stop 後も残す」「この部品の値を残す」で指定した値だけ（Lua や物理が動かした値は含まない）。Play 中に消えた / 作られたエンティティは理由つきで飛ばす。
+対応しない編集（残らない）: 部品の追加・削除、エンティティの生成・削除・名前・親子、MeshRenderer のテクスチャ / マテリアル、シーン設定（ライティング・ポスト）、地形 / スカルプト / 植生のブラシ、meta 未登録の部品（ParticleEmitter など）。

@@ -21,6 +21,7 @@
 #include "ecs/components/UIRect.h"
 #include "core/mcp/McpDeferred.h"
 #include "editor/UndoSystem.h"
+#include "editor/PlayKeepCore.h"   // Play 中の変更を残す（E1）の状態
 #include "editor/ViewportLogic.h"   // vp::g_startupAspect（W1-A14）
 #include "editor/McpUndoRouter.h"   // MCP の編集を Undo に積む窓口 + トランザクション
 #include "editor/EditorIcons.h"
@@ -715,6 +716,9 @@ public:
         bool          virtualInput = false;
     };
     PendingDiscard pendingDiscard;
+
+    // ── Play 中の変更を残す（E1。純ロジックは editor/PlayKeepCore.h）──
+    playkeep::Session playKeep;
 
     // ── Play → Stop で Undo 履歴と選択を保つ（W05-11）──
     u64                   playUndoSeq = 0;      // Play 開始時の UndoSystem::PushSeq()

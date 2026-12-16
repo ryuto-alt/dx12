@@ -4022,3 +4022,17 @@ if(TARGET Scene)
     endif()
     add_test(NAME UnoMeshTests COMMAND UnoMeshTests)
 endif()
+
+# Play 中の変更を残す（E1）: 記録 → 候補 → 残す → 1 回の Undo、消えたエンティティ、Pin、実レジストリでの meta 読み書き。GPU 不要。
+if(TARGET Scene AND TARGET ECS)
+    add_executable(PlayKeepTests play_keep_test.cpp ../src/editor/PlayKeepWorld.cpp ../src/editor/UndoSystem.cpp
+        ../src/editor/undo/GuidIndex.cpp ../src/editor/undo/ScriptPropertyUndo.cpp)
+    target_link_libraries(PlayKeepTests PRIVATE Scene ECS)
+    target_include_directories(PlayKeepTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(PlayKeepTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(PlayKeepTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME PlayKeepTests COMMAND PlayKeepTests)
+    set_tests_properties(PlayKeepTests PROPERTIES TIMEOUT 120)
+endif()

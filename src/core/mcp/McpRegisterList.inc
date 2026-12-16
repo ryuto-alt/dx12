@@ -36,6 +36,7 @@ MCP_REGISTER(LaneB)
 MCP_REGISTER(LaneC)
 MCP_REGISTER(LaneD)
 MCP_REGISTER(Playlog)                   // [dbg-recorder] playlog_current / bookmark / list / set_status
+MCP_REGISTER(PlayKeep)           // E1: play_changes（Play 中の変更を残す）
 MCP_REGISTER(Manifest)           // describe_mcp_manifest（meta を直接渡す最初の method）
 // ==== r4 end ====
 // ==== lane-A begin ====

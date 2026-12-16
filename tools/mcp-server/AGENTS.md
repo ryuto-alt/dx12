@@ -2212,3 +2212,6 @@ AI が「作る側」のとき、テストや採点器を書き換えて通す�
 - `dx12_playlog_resolve {sigs, note, commit}` … 台帳で `resolved` にし、**そのエラーしか含まないセッションの生データを消す**(pinned・記録中・ほかの未解決エラーを含む・しおり付きは残す)。**消すので guarded**: 先に `dryRun:true` で何が消えるかを人に見せ、承認(`dx12_call {confirm:true}`)を得てから撃つ。`discard:false` なら台帳だけ更新(承認不要)。`status:"ignored"` で「直さない」。
 - `dx12_playlog_discard {sessionId}` … 1 セッションを消す(guarded・pinned は拒否・`dryRun` あり)。`dx12_playlog_bookmark {note}` … Play 中にしおりを打つ(by:"ai")。
 - 削除は `.uno/playlogs/` の中だけ。記録は人の遊びの証拠なので、**直していないのに `resolve` / `discard` しない**。
+
+## Play 中の変更を残す
+`stop` の返り値に `playChanges`（人が Play 中に変えた値の件数）が付く。残すなら `play_changes {action:"list"}` で確認 → `{action:"apply", indices?}`。要らなければ `{action:"discard"}`。Lua や物理が動かした値は対象外。次の Play で候補は破棄される。
