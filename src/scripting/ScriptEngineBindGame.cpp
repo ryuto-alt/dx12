@@ -36,17 +36,22 @@ bool ParseBindingMany(const sol::object& o, std::vector<ActionMap::Binding>& out
 {
     if (o.get_type() != sol::type::table) return ParseBindingOne(o, 0.5f, out, err);
     sol::table t = o.as<sol::table>();
-    auto has = [&t](const char* k) { return t[k].get_type() != sol::type::lua_nil; };
-    if (has("threshold") || has("key") || has("bind"))
+    // raw_get（メタテーブルを通さない）で読む
+    const sol::object kThr = t.raw_get<sol::object>("threshold");
+    const sol::object kKey = t.raw_get<sol::object>("key");
+    const sol::object kBind = t.raw_get<sol::object>("bind");
+    const bool hasThr = kThr.get_type() == sol::type::number;
+    if (hasThr || kKey.get_type() != sol::type::lua_nil || kBind.get_type() != sol::type::lua_nil)
     {
-        sol::object first = has("key") ? sol::object(t["key"]) : has("bind") ? sol::object(t["bind"]) : sol::object(t[1]);
-        const float thr = has("threshold") ? t["threshold"].get<float>() : 0.5f;
-        return ParseBindingOne(first, thr, out, err);
+        sol::object first = kKey.get_type() != sol::type::lua_nil ? kKey
+                          : kBind.get_type() != sol::type::lua_nil ? kBind
+                          : t.raw_get<sol::object>(1);
+        return ParseBindingOne(first, hasThr ? kThr.as<float>() : 0.5f, out, err);
     }
-    const std::size_t n = t.size();
-    for (std::size_t i = 1; i <= n; ++i)
+    for (int i = 1; i <= 64; ++i)   // 配列の要素（nil で終わり。上限 64）
     {
-        sol::object e = t[i];
+        sol::object e = t.raw_get<sol::object>(i);
+        if (e.get_type() == sol::type::lua_nil) break;
         if (!ParseBindingMany(e, out, err)) return false;
     }
     return true;
@@ -174,12 +179,12 @@ void ScriptEngine::RegisterBindingsGame()
             std::string err;
             for (const char* side : {"neg", "pos"})
             {
-                sol::object o = t[side];
+                sol::object o = t.raw_get<sol::object>(side);
                 if (!o.valid() || o.get_type() == sol::type::lua_nil) continue;
                 if (!parseMany(o, std::string(side) == "neg" ? d.neg : d.pos, err))
                     throw std::runtime_error("actions.bindAxis(\"" + name + "\", " + side + "): " + err);
             }
-            sol::object ax = t["axis"];
+            sol::object ax = t.raw_get<sol::object>("axis");
             if (ax.is<double>())
             {
                 const int a = static_cast<int>(ax.as<double>());
@@ -194,7 +199,10 @@ void ScriptEngine::RegisterBindingsGame()
                     throw std::runtime_error("actions.bindAxis(\"" + name + "\"): 未知の軸 \"" + ax.as<std::string>() + "\"");
                 d.axis = inputbind::PadAxisOf(*k);
             }
-            d.deadzone = t["deadzone"].get_or(0.2f);
+            {
+                const sol::object dz = t.raw_get<sol::object>("deadzone");
+                d.deadzone = dz.get_type() == sol::type::number ? dz.as<float>() : 0.2f;
+            }
             m_actionMap->SetAxis(name, std::move(d));
         });
 
