@@ -30,11 +30,18 @@
 #include <Windows.h>
 #include <ShlObj.h>
 #include <shellapi.h>
+#include <dxgi1_4.h>
+#include <pdh.h>
+#include <wrl/client.h>
+#pragma comment(lib, "pdh.lib")
+#pragma comment(lib, "dxgi.lib")
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <chrono>
+#include <ctime>
 #include <cfloat>
 #include <cmath>
 #include <cstring>
@@ -58,10 +65,95 @@ namespace fs = std::filesystem;
 namespace v2e = ::dx12e::ui::v2e;
 
 // ===========================================================================
+// UI v2（A+）: ナビ下の GPU / VRAM の計器の元データ（1 秒に 1 回だけ OS に問い合わせる。ui.v2 のときだけ呼ばれる）
+//   名前・VRAM = DXGI（最も VRAM の大きい実アダプタ）/ GPU 使用率 = PDH の GPU Engine(3D) の合計。取れなければ負。
+// ===========================================================================
+struct GpuProbe
+{
+    std::string name;
+    double vramUsedGB = -1.0, vramTotalGB = -1.0, gpuPct = -1.0;
+    double nextAt = -1e18, rebuildAt = -1e18;
+    bool dxgiTried = false;
+    PDH_HQUERY q = nullptr;
+    PDH_HCOUNTER c = nullptr;
+    Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter;
+    ~GpuProbe() { if (q) PdhCloseQuery(q); }
+
+    void Update(double now)
+    {
+        if (now < nextAt) return;
+        nextAt = now + 1.0;
+        if (!dxgiTried)
+        {
+            dxgiTried = true;
+            Microsoft::WRL::ComPtr<IDXGIFactory1> f;
+            if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&f))))
+            {
+                SIZE_T best = 0;
+                Microsoft::WRL::ComPtr<IDXGIAdapter1> a;
+                for (UINT i = 0; f->EnumAdapters1(i, &a) == S_OK; ++i, a.Reset())
+                {
+                    DXGI_ADAPTER_DESC1 d{};
+                    if (FAILED(a->GetDesc1(&d)) || (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) continue;
+                    if (d.DedicatedVideoMemory >= best)
+                    {
+                        best = d.DedicatedVideoMemory;
+                        vramTotalGB = static_cast<double>(d.DedicatedVideoMemory) / (1024.0 * 1024.0 * 1024.0);
+                        char u8[256] = {};
+                        WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, u8, sizeof(u8) - 1, nullptr, nullptr);
+                        name = u8;
+                        a.As(&adapter);
+                    }
+                }
+            }
+            if (name.rfind("NVIDIA GeForce ", 0) == 0) name = name.substr(15);
+            else if (name.rfind("NVIDIA ", 0) == 0) name = name.substr(7);
+        }
+        if (adapter)
+        {
+            DXGI_QUERY_VIDEO_MEMORY_INFO mi{};
+            if (SUCCEEDED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mi)))
+                vramUsedGB = static_cast<double>(mi.CurrentUsage) / (1024.0 * 1024.0 * 1024.0);
+        }
+        if (now >= rebuildAt)
+        {
+            rebuildAt = now + 15.0;   // インスタンス（プロセス）の増減を拾うため作り直す
+            if (q) { PdhCloseQuery(q); q = nullptr; c = nullptr; }
+            if (PdhOpenQueryW(nullptr, 0, &q) == ERROR_SUCCESS
+                && PdhAddEnglishCounterW(q, L"\\GPU Engine(*engtype_3D)\\Utilization Percentage", 0, &c) == ERROR_SUCCESS)
+                PdhCollectQueryData(q);
+            else { if (q) PdhCloseQuery(q); q = nullptr; c = nullptr; }
+            return;
+        }
+        if (q && c && PdhCollectQueryData(q) == ERROR_SUCCESS)
+        {
+            DWORD size = 0, count = 0;
+            if (PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &size, &count, nullptr) == PDH_MORE_DATA && size > 0)
+            {
+                std::vector<char> buf(size);
+                auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buf.data());
+                if (PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &size, &count, items) == ERROR_SUCCESS)
+                {
+                    double sum = 0.0;
+                    for (DWORD i = 0; i < count; ++i)
+                        if (items[i].FmtValue.CStatus == PDH_CSTATUS_VALID_DATA || items[i].FmtValue.CStatus == PDH_CSTATUS_NEW_DATA)
+                            sum += items[i].FmtValue.doubleValue;
+                    gpuPct = sum > 100.0 ? 100.0 : sum;
+                }
+            }
+        }
+    }
+};
+GpuProbe& Gpu() { static GpuProbe p; return p; }
+
+// ===========================================================================
 // 小道具
 // ===========================================================================
 inline float P(float v)  { return ui::Px(v); }
 inline float PF(float v) { return ui::PxF(v); }
+// UI v2（A+）: 文字の下限（論理 px。補助でも 14 以上）。OFF のときは素通し（1 画素も変えない）。
+inline float Fz(float px) { return v2e::On() ? (px < 14.0f ? 14.0f : px) : px; }
+inline float PT(float px) { return P(Fz(px)); }
 inline ImVec2 Add(ImVec2 a, ImVec2 b) { return ImVec2(a.x + b.x, a.y + b.y); }
 inline ImVec2 Sub(ImVec2 a, ImVec2 b) { return ImVec2(a.x - b.x, a.y - b.y); }
 inline float  Lerp(float a, float b, float t) { return a + (b - a) * t; }
@@ -123,13 +215,16 @@ ImFont* FMono() { return th::g_fonts.mono ? th::g_fonts.mono : FBody(); }
 
 float TextW(ImFont* f, float pxLogical, const char* s)
 {
-    return f->CalcTextSizeA(P(pxLogical), FLT_MAX, 0.0f, s).x;
+    return f->CalcTextSizeA(PT(pxLogical), FLT_MAX, 0.0f, s).x;
 }
 
 void DText(ImFont* f, float pxLogical, ImVec2 pos, ImU32 col, const char* s)
 {
-    ImGui::GetWindowDrawList()->AddText(f, P(pxLogical), pos, col, s);
+    ImGui::GetWindowDrawList()->AddText(f, PT(pxLogical), pos, col, s);
 }
+
+// UI v2（A+）: 補助の文字は t3（どの面でも AA 以上）。t4 は使わない。OFF は従来の TextFaint。
+inline const ImVec4& Faint() { return v2e::On() ? th::TextDim : th::TextFaint; }
 
 // 幅に収まる長さまで末尾を「…」で省略。
 std::string FitEnd(ImFont* f, float pxLogical, const std::string& s, float maxW)
@@ -489,13 +584,13 @@ float Chip(ImVec2 pos, const char* text, const ImVec4& tint, bool draw = true)
         // Graphite: 面 bg3 + 1px の縁 + 文字 textMid（色のチップにしない）
         dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), U(th::Bg3), Rd(0.0f));
         dl->AddRect(pos, ImVec2(pos.x + w, pos.y + h), U(th::Border), Rd(0.0f), 0, 1.0f);
-        dl->AddText(FBody(), P(12.5f), ImVec2(pos.x + P(10.0f), pos.y + (h - P(12.5f)) * 0.5f - P(0.5f)), U(th::TextMid), text);
+        dl->AddText(FBody(), PT(12.5f), ImVec2(pos.x + P(10.0f), pos.y + (h - P(12.5f)) * 0.5f - P(0.5f)), U(th::TextMid), text);
     }
     else if (draw)
     {
         dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), U(tint, 0.13f), h * 0.5f);
         dl->AddRect(ImVec2(pos.x + 0.5f, pos.y + 0.5f), ImVec2(pos.x + w - 0.5f, pos.y + h - 0.5f), U(tint, 0.34f), h * 0.5f, 0, 1.0f);
-        dl->AddText(FBody(), P(12.5f), ImVec2(pos.x + P(10.0f), pos.y + (h - P(12.5f)) * 0.5f - P(0.5f)), U(Mix(tint, White(), 0.55f)), text);
+        dl->AddText(FBody(), PT(12.5f), ImVec2(pos.x + P(10.0f), pos.y + (h - P(12.5f)) * 0.5f - P(0.5f)), U(Mix(tint, White(), 0.55f)), text);
     }
     return w;
 }
@@ -506,6 +601,7 @@ enum class BtnKind { Primary, Secondary, Ghost, Danger };
 bool Btn(State& s, const char* id, const char* icon, const char* label, ImVec2 p, ImVec2 sz, BtnKind kind,
          bool enabled = true, const char* tip = nullptr, float fontPx = 14.0f)
 {
+    fontPx = Fz(fontPx);
     ImGui::SetCursorScreenPos(p);
     const bool clicked = ImGui::InvisibleButton(id, sz) && enabled;
     const bool hov = ImGui::IsItemHovered();
@@ -562,7 +658,7 @@ bool Btn(State& s, const char* id, const char* icon, const char* label, ImVec2 p
     {
         dl->AddRectFilled(a, b, U(th::Bg3, 0.45f), r);
         dl->AddRect(a, b, U(White(), 0.05f), r);
-        textCol = th::TextFaint;
+        textCol = Faint();
     }
     else if (kind == BtnKind::Primary)
     {
@@ -670,7 +766,7 @@ float DrawIssues(ImVec2 p, float w, const L::Validation& v, bool showEmptyOk = f
         const float tw = w - P(26.0f);
         const ImVec2 ts = FBody()->CalcTextSizeA(P(13.0f), FLT_MAX, tw, is.message.c_str());
         Icon(ImVec2(p.x + P(8.0f), y + P(10.0f)), g, c, 15.0f);
-        dl->AddText(FBody(), P(13.0f), ImVec2(p.x + P(24.0f), y + P(2.5f)), U(Mix(c, White(), is.sev == L::Severity::Info ? 0.5f : 0.35f)),
+        dl->AddText(FBody(), PT(13.0f), ImVec2(p.x + P(24.0f), y + P(2.5f)), U(Mix(c, White(), is.sev == L::Severity::Info ? 0.5f : 0.35f)),
                     is.message.c_str(), nullptr, tw);
         y += (std::max)(P(22.0f), ts.y + P(8.0f));
     }
@@ -1006,6 +1102,16 @@ void DrawBackground(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz)
     {
         s.parallax = ImVec2(0, 0);
         dl->AddRectFilled(O, E, U(th::Bg0));
+        if (v2e::On())
+        {
+            // UI v2（A+）: タイトルバーの中央に「Uno Engine / ランチャー」（見本 launcher-recent）
+            const float py = 15.0f;
+            const float w1 = TextW(FBold(), py, "Uno Engine"), w2 = TextW(FBody(), py, "  /  "), w3 = TextW(FBody(), py, "ランチャー");
+            const float x0 = O.x + (Sz.x - (w1 + w2 + w3)) * 0.5f, ty = O.y + (P(40.0f) - P(py)) * 0.5f - P(1.0f);
+            dl->AddText(FBold(), PT(py), ImVec2(x0, ty), U(th::Text), "Uno Engine");
+            dl->AddText(FBody(), PT(py), ImVec2(x0 + w1, ty), U(th::TextDim), "  /  ");
+            dl->AddText(FBody(), PT(py), ImVec2(x0 + w1 + w2, ty), U(th::TextDim), "ランチャー");
+        }
         return;
     }
 
@@ -1133,7 +1239,7 @@ void DrawNav(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float navW
         char ver[48];
         std::snprintf(ver, sizeof(ver), "v%s", ui::DisplayEngineVersion());
         const float vw = TextW(FMono(), 11.5f, ver);
-        DText(FMono(), 11.5f, ImVec2(b.x - vw - P(14.0f), ty + P(1.5f)), U(th::TextFaint), ver);
+        DText(FMono(), 11.5f, ImVec2(b.x - vw - P(14.0f), ty + P(1.5f)), U(Faint()), ver);
         // 上端の帯の下の細い線
         dl->AddRectFilled(ImVec2(a.x, a.y + P(40.0f)), ImVec2(b.x - th::HairPx(), a.y + P(40.0f) + th::HairPx()), U(th::Border));
     }
@@ -1161,7 +1267,7 @@ void DrawNav(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float navW
         { kClone,  ICON_GIT_BRANCH,  "Git からクローン" },
         { kNews,   ICON_NEWSPAPER,   "ニュースと学習" },
     };
-    const float itemH = isGg ? P(36.0f) : P(46.0f), padX = isGg ? P(8.0f) : P(14.0f);
+    const float itemH = isGg ? P(v2e::On() ? 40.0f : 36.0f) : P(46.0f), padX = isGg ? P(8.0f) : P(14.0f);
     const float y0 = O.y + (isGg ? P(56.0f) : P(132.0f));
     const float gap = isGg ? P(2.0f) : P(4.0f);
 
@@ -1203,7 +1309,8 @@ void DrawNav(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float navW
             // Graphite: ホバー = bg3 の面だけ。選択の面と指針は上で描いた。番号は付けない
             if (!sel && h > 0.01f) dl->AddRectFilled(p, ImVec2(p.x + navW - padX * 2.0f, p.y + itemH), U(th::Bg3, h), Rd(0.0f));
             Icon(ImVec2(p.x + P(22.0f), p.y + itemH * 0.5f), it.icon, sel ? th::Text : Mix(th::TextDim, th::Text, h), 16.0f);
-            dl->AddText(sel ? FBold() : FBody(), P(14.0f), ImVec2(p.x + P(40.0f), p.y + itemH * 0.5f - P(8.0f)),
+            const float navPx = v2e::On() ? 15.5f : 14.0f;
+            dl->AddText(sel ? FBold() : FBody(), P(navPx), ImVec2(p.x + P(40.0f), p.y + itemH * 0.5f - P(navPx * 0.57f)),
                         U(sel ? th::Text : Mix(th::TextMid, th::Text, h)), it.label);
             if (v2e::On() && it.tab == kRecent && !s.recents.empty())
             {
@@ -1211,7 +1318,7 @@ void DrawNav(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float navW
                 char cnt[16];
                 std::snprintf(cnt, sizeof(cnt), "%d", static_cast<int>(s.recents.size()));
                 const float cw = TextW(FMono(), 12.0f, cnt);
-                dl->AddText(FMono(), P(12.0f), ImVec2(p.x + navW - padX * 2.0f - cw - P(10.0f), p.y + itemH * 0.5f - P(6.5f)), U(th::TextDim), cnt);
+                dl->AddText(FMono(), PT(12.0f), ImVec2(p.x + navW - padX * 2.0f - cw - P(10.0f), p.y + itemH * 0.5f - P(6.5f)), U(th::TextDim), cnt);
             }
             if (clicked) SwitchTab(s, it.tab);
             continue;
@@ -1281,17 +1388,17 @@ void DrawNav(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float navW
             if (s.envReady && !s.ghAvail)
             {
                 DText(FBody(), 13.0f, ImVec2(tx, p.y + P(10.0f)), U(th::Text), "GitHub");
-                DText(FBody(), 11.5f, ImVec2(tx, p.y + P(30.0f)), U(th::TextFaint), FitEnd(FBody(), 11.5f, "gh が見つかりません", tw).c_str());
+                DText(FBody(), 11.5f, ImVec2(tx, p.y + P(30.0f)), U(Faint()), FitEnd(FBody(), 11.5f, "gh が見つかりません", tw).c_str());
             }
             else if (running)
             {
                 DText(FBody(), 13.0f, ImVec2(tx, p.y + P(10.0f)), U(th::Text), "ログイン待ち");
-                DText(FBody(), 11.5f, ImVec2(tx, p.y + P(30.0f)), U(th::TextFaint), FitEnd(FBody(), 11.5f, "ブラウザで認証してください", tw).c_str());
+                DText(FBody(), 11.5f, ImVec2(tx, p.y + P(30.0f)), U(Faint()), FitEnd(FBody(), 11.5f, "ブラウザで認証してください", tw).c_str());
                 const ui::GaugeSpinnerInfo lt = Spinner(ImGui::GetWindowDrawList(), ImVec2(p.x + bw - P(20.0f), p.y + h * 0.5f), 14.0f, ImGui::GetID("##ghLoginTick") ^ static_cast<ImGuiID>(s.loginGen * 0x9E3779B1u), s.loginStartSec);
                 char lel[32];
                 std::snprintf(lel, sizeof(lel), "%d s", static_cast<int>(lt.elapsedSec));
                 const float lw = TextW(FBody(), 11.5f, lel);
-                DText(FBody(), 11.5f, ImVec2(p.x + bw - P(34.0f) - lw, p.y + P(10.0f)), U(th::TextFaint), lel);
+                DText(FBody(), 11.5f, ImVec2(p.x + bw - P(34.0f) - lw, p.y + P(10.0f)), U(Faint()), lel);
             }
             else if (loggedIn)
             {
@@ -1303,11 +1410,49 @@ void DrawNav(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float navW
             else
             {
                 DText(FBody(), 13.0f, ImVec2(tx, p.y + P(10.0f)), U(th::Text), "GitHub");
-                DText(FBody(), 11.5f, ImVec2(tx, p.y + P(30.0f)), U(th::TextFaint), "未ログイン");
+                DText(FBody(), 11.5f, ImVec2(tx, p.y + P(30.0f)), U(Faint()), "未ログイン");
                 if (s.ghAvail && Btn(s, "##login", nullptr, "ログイン", ImVec2(p.x + bw - P(70.0f), p.y + (h - P(28.0f)) * 0.5f), ImVec2(P(62.0f), P(28.0f)),
                                      BtnKind::Secondary, true, "ブラウザで GitHub にログインします（gh auth login）", 12.5f))
                     StartLogin(s);
             }
+        }
+
+        // UI v2（A+）: GPU / VRAM の分割バーの計器（見本 launcher-recent の左下）
+        if (v2e::On())
+        {
+            namespace t2 = ::dx12e::ui::v2::tok;
+            GpuProbe& gp = Gpu();
+            gp.Update(ui::clock::Now());
+            const float mh = P(112.0f);
+            y -= mh + P(8.0f);
+            const float mx = bx + P(10.0f), mw = bw - P(20.0f);
+            float ty = y;
+            dl->AddRectFilled(ImVec2(bx, y - P(8.0f)), ImVec2(bx + bw, y - P(8.0f) + th::HairPx()), U(th::Border));
+            Icon(ImVec2(mx + P(8.0f), ty + P(11.0f)), ICON_CPU, th::TextDim, 15.0f);
+            const std::string gname = FitEnd(FBody(), 14.0f, gp.name.empty() ? std::string("GPU") : ("DX12 " + gp.name), mw - P(26.0f));
+            DText(FBody(), 14.0f, ImVec2(mx + P(26.0f), ty + P(2.0f)), U(th::TextMid), gname.c_str());
+            auto meter = [&](float my, const char* label, double frac, const std::string& value)
+            {
+                DText(FBody(), 14.0f, ImVec2(mx, my), U(th::TextDim), label);
+                const float vw = TextW(FMono(), 14.0f, value.c_str());
+                DText(FMono(), 14.0f, ImVec2(mx + mw - vw, my), U(th::Text), value.c_str());
+                const int cells = 26;
+                const float by = my + P(24.0f), cw = mw / cells, chh = P(5.0f);
+                const int filled = frac < 0.0 ? 0 : static_cast<int>(std::lround((std::min)(frac, 1.0) * cells));
+                for (int i = 0; i < cells; ++i)
+                {
+                    const float cx0 = mx + i * cw;
+                    dl->AddRectFilled(ImVec2(cx0, by), ImVec2(cx0 + cw - P(2.0f), by + chh),
+                                      v2e::UA(i < filled ? t2::kT2 : t2::kLineStrong, g_alpha));
+                }
+            };
+            char v[48];
+            if (gp.gpuPct >= 0.0) std::snprintf(v, sizeof(v), "%d %%", static_cast<int>(std::lround(gp.gpuPct))); else std::snprintf(v, sizeof(v), "—");
+            meter(ty + P(30.0f), "GPU", gp.gpuPct >= 0.0 ? gp.gpuPct / 100.0 : -1.0, v);
+            if (gp.vramUsedGB >= 0.0 && gp.vramTotalGB > 0.0)
+                std::snprintf(v, sizeof(v), "%.1f / %.1f GB", gp.vramUsedGB, gp.vramTotalGB);
+            else std::snprintf(v, sizeof(v), "—");
+            meter(ty + P(72.0f), "VRAM", gp.vramTotalGB > 0.0 ? gp.vramUsedGB / gp.vramTotalGB : -1.0, v);
         }
     }
 }
@@ -1447,7 +1592,7 @@ CardResult DrawProjectCard(State& s, const LauncherHost& host, RecentView& rv, c
         std::string ini = rv.rec.name.empty() ? "?" : rv.rec.name.substr(0, L::Utf8PrefixBytes(rv.rec.name, 1));
         for (char& ch : ini) if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
         const float iw = FBold()->CalcTextSizeA(P(46.0f), FLT_MAX, 0, ini.c_str()).x;
-        dl->AddText(FBold(), P(46.0f), ImVec2((ta.x + tb.x) * 0.5f - iw * 0.5f, (ta.y + tb.y) * 0.5f - P(25.0f)), U(White(), 0.55f * rev), ini.c_str());
+        dl->AddText(FBold(), PT(46.0f), ImVec2((ta.x + tb.x) * 0.5f - iw * 0.5f, (ta.y + tb.y) * 0.5f - P(25.0f)), U(White(), 0.55f * rev), ini.c_str());
     }
     // サムネイルの下端を少し暗くして、境目を柔らかく
     dl->AddRectFilledMultiColor(ImVec2(ta.x, tb.y - P(34.0f)), tb, U(th::Bg1, 0.0f), U(th::Bg1, 0.0f), U(th::Bg1, 0.55f * rev), U(th::Bg1, 0.55f * rev));
@@ -1477,22 +1622,22 @@ CardResult DrawProjectCard(State& s, const LauncherHost& host, RecentView& rv, c
         rv.fitPath = FitPath(FMono(), 12.0f, rv.rec.path, tw);
     }
     const float ty = tb.y + P(11.0f);
-    dl->AddText(FBold(), P(16.0f), ImVec2(a.x + pad, ty), U(rv.exists ? th::Text : th::TextDim, rev), rv.fitName.c_str());
+    dl->AddText(FBold(), PT(16.0f), ImVec2(a.x + pad, ty), U(rv.exists ? th::Text : th::TextDim, rev), rv.fitName.c_str());
     if (rv.rec.pinned) Icon(ImVec2(b.x - pad - P(6.0f), ty + P(9.0f)), ICON_PIN, HueHi(), 15.0f, rev);
 
     std::string meta;
     if (!rv.exists)
     {
         Icon(ImVec2(a.x + pad + P(7.0f), ty + P(32.0f)), ICON_WARN, th::Warn, 14.0f, rev);
-        dl->AddText(FBody(), P(12.5f), ImVec2(a.x + pad + P(20.0f), ty + P(25.0f)), U(th::Warn, rev), "フォルダが見つかりません");
+        dl->AddText(FBody(), PT(12.5f), ImVec2(a.x + pad + P(20.0f), ty + P(25.0f)), U(th::Warn, rev), "フォルダが見つかりません");
     }
     else
     {
-        Icon(ImVec2(a.x + pad + P(6.0f), ty + P(32.0f)), ICON_CLOCK, th::TextFaint, 13.0f, rev);
+        Icon(ImVec2(a.x + pad + P(6.0f), ty + P(32.0f)), ICON_CLOCK, Faint(), 13.0f, rev);
         const std::string rel = rv.rec.lastOpened > 0 ? L::FormatRelativeTime(ProjectManager::NowEpoch(), rv.rec.lastOpened, 9 * 3600) : std::string("記録なし");
-        dl->AddText(FBody(), P(12.5f), ImVec2(a.x + pad + P(18.0f), ty + P(25.0f)), U(th::TextDim, rev), rel.c_str());
+        dl->AddText(FBody(), PT(12.5f), ImVec2(a.x + pad + P(18.0f), ty + P(25.0f)), U(th::TextDim, rev), rel.c_str());
     }
-    dl->AddText(FMono(), P(12.0f), ImVec2(a.x + pad, ty + P(46.0f)), U(th::TextFaint, rev), rv.fitPath.c_str());
+    dl->AddText(FMono(), PT(12.0f), ImVec2(a.x + pad, ty + P(46.0f)), U(Faint(), rev), rv.fitPath.c_str());
 
     // ピン（サムネイル右上。ホバー中 / ピン済みのとき表示）
     const float pinA = Clamp((rv.rec.pinned ? 1.0f : 0.0f) + h, 0.0f, 1.0f) * rev;
@@ -1579,14 +1724,69 @@ CardResult DrawProjectCardGg(State& s, const LauncherHost& host, RecentView& rv,
     {
         // サムネイルが無い: bg2 の面 + 頭文字（色相でごまかさない）
         dl->AddRectFilled(ta, tb, U(th::Bg2, rev));
+        if (v2e::On() && !rv.exists)
+        {
+            // UI v2（A+）: 見つからないプロジェクト = 暗い面 + 警告の大アイコン + 2 行（見本 launcher-recent の OldPrototype）
+            dl->AddRectFilled(ta, tb, U(th::Bg0, rev));
+            const ImVec2 c((ta.x + tb.x) * 0.5f, ta.y + (tb.y - ta.y) * 0.34f);
+            if (!::dx12e::ui::v2::icons::DrawLarge(dl, "empty.load_failed", c, P(56.0f)))
+                Icon(c, ICON_WARN, th::Warn, 36.0f, rev);
+            const char* m1 = "フォルダが見つかりません";
+            const char* m2 = "移動・削除された可能性があります";
+            dl->AddText(FBold(), PT(15.0f), ImVec2(c.x - TextW(FBold(), 15.0f, m1) * 0.5f, c.y + P(40.0f)), U(th::Warn, rev), m1);
+            dl->AddText(FBody(), PT(14.0f), ImVec2(c.x - TextW(FBody(), 14.0f, m2) * 0.5f, c.y + P(64.0f)), U(th::TextDim, rev), m2);
+        }
+        else
+        {
         std::string ini = rv.rec.name.empty() ? "?" : rv.rec.name.substr(0, L::Utf8PrefixBytes(rv.rec.name, 1));
         for (char& ch : ini) if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
         const float iw = FBold()->CalcTextSizeA(P(40.0f), FLT_MAX, 0, ini.c_str()).x;
-        dl->AddText(FBold(), P(40.0f), ImVec2((ta.x + tb.x) * 0.5f - iw * 0.5f, (ta.y + tb.y) * 0.5f - P(22.0f)), U(th::TextFaint, rev), ini.c_str());
+        dl->AddText(FBold(), PT(40.0f), ImVec2((ta.x + tb.x) * 0.5f - iw * 0.5f, (ta.y + tb.y) * 0.5f - P(22.0f)), U(Faint(), rev), ini.c_str());
+        }
     }
     dl->AddRectFilled(ImVec2(ta.x, tb.y - th::HairPx()), ImVec2(tb.x, tb.y), U(th::Border, rev));
 
     // ---- 表題欄 ----
+    if (v2e::On())
+    {
+        // UI v2（A+）: 名前 16 太字 / 版・パス 14 等幅 / 下段 14（最終オープン）。補助でも 14px 以上・色は t1〜t3
+        namespace t2 = ::dx12e::ui::v2::tok;
+        const float padV = P(14.0f), twV = g.w - padV * 2.0f;
+        const std::string figV = launchergg::FigNo(rv.createdVersion);
+        const float figWV = figV.empty() ? 0.0f : TextW(FMono(), 14.0f, figV.c_str());
+        if (rv.fitW != twV)
+        {
+            rv.fitW = twV;
+            rv.fitName = FitEnd(FBold(), 16.0f, rv.rec.name, twV - figWV - P(10.0f) - (rv.rec.pinned ? P(20.0f) : 0.0f));
+            rv.fitPath = FitPath(FMono(), 14.0f, rv.rec.path, twV);
+        }
+        const float tyV = tb.y + P(11.0f);
+        dl->AddText(FBold(), P(16.0f), ImVec2(a.x + padV, tyV), U(rv.exists ? th::Text : th::TextMid, rev), rv.fitName.c_str());
+        if (!figV.empty())
+        {
+            dl->AddText(FMono(), P(14.0f), ImVec2(b.x - padV - figWV, tyV + P(2.0f)), U(th::TextDim, rev), figV.c_str());
+            s.audit.figNos.push_back(figV);
+        }
+        dl->AddText(FMono(), P(14.0f), ImVec2(a.x + padV, tyV + P(28.0f)), U(th::TextDim, rev), rv.fitPath.c_str());
+        const float lyV = tyV + P(54.0f);
+        dl->AddRectFilled(ImVec2(a.x + padV, lyV), ImVec2(b.x - padV, lyV + th::HairPx()), U(th::Border, rev));
+        const std::string relV = rv.rec.lastOpened > 0 ? L::FormatRelativeTime(ProjectManager::NowEpoch(), rv.rec.lastOpened, 9 * 3600) : std::string("記録なし");
+        const float midV = lyV + P(19.0f);
+        if (rv.exists)
+        {
+            Icon(ImVec2(a.x + padV + P(8.0f), midV), ICON_CLOCK, th::TextDim, 15.0f, rev);
+            dl->AddText(FBody(), P(14.0f), ImVec2(a.x + padV + P(24.0f), midV - P(8.0f)), U(th::TextDim, rev), "最終オープン");
+            dl->AddText(FMono(), P(14.0f), ImVec2(b.x - padV - TextW(FMono(), 14.0f, relV.c_str()), midV - P(8.0f)), U(th::TextMid, rev), relV.c_str());
+        }
+        else
+        {
+            Icon(ImVec2(a.x + padV + P(8.0f), midV), ICON_WARN, th::Warn, 15.0f, rev);
+            dl->AddText(FBody(), P(14.0f), ImVec2(a.x + padV + P(24.0f), midV - P(8.0f)), U(th::Warn, rev), "開けません");
+            dl->AddText(FMono(), P(14.0f), ImVec2(b.x - padV - TextW(FMono(), 14.0f, relV.c_str()), midV - P(8.0f)), U(th::TextDim, rev), relV.c_str());
+        }
+    }
+    else
+    {
     const float pad = P(12.0f);
     const float tw = g.w - pad * 2.0f;
     const std::string fig = launchergg::FigNo(rv.createdVersion);
@@ -1598,19 +1798,19 @@ CardResult DrawProjectCardGg(State& s, const LauncherHost& host, RecentView& rv,
         rv.fitPath = FitPath(FMono(), 11.5f, rv.rec.path, tw);
     }
     const float ty = tb.y + P(9.0f);
-    dl->AddText(FBold(), P(14.5f), ImVec2(a.x + pad, ty), U(rv.exists ? th::Text : th::TextDim, rev), rv.fitName.c_str());
+    dl->AddText(FBold(), PT(14.5f), ImVec2(a.x + pad, ty), U(rv.exists ? th::Text : th::TextDim, rev), rv.fitName.c_str());
     if (!fig.empty())
     {
-        dl->AddText(FMono(), P(11.5f), ImVec2(b.x - pad - figW + P(10.0f), ty + P(2.0f)), U(th::TextDim, rev), fig.c_str());
+        dl->AddText(FMono(), PT(11.5f), ImVec2(b.x - pad - figW + P(10.0f), ty + P(2.0f)), U(th::TextDim, rev), fig.c_str());
         s.audit.figNos.push_back(fig);
     }
-    dl->AddText(FMono(), P(11.5f), ImVec2(a.x + pad, ty + P(23.0f)), U(th::TextFaint, rev), rv.fitPath.c_str());
+    dl->AddText(FMono(), PT(11.5f), ImVec2(a.x + pad, ty + P(23.0f)), U(Faint(), rev), rv.fitPath.c_str());
     const float ly = ty + P(44.0f);
     dl->AddRectFilled(ImVec2(a.x + pad, ly), ImVec2(b.x - pad, ly + th::HairPx()), U(th::Border, rev));
     if (!rv.exists)
     {
         Icon(ImVec2(a.x + pad + P(6.0f), ly + P(15.0f)), ICON_WARN, th::Warn, 13.0f, rev);
-        dl->AddText(FBody(), P(12.0f), ImVec2(a.x + pad + P(20.0f), ly + P(8.0f)), U(th::Warn, rev), "フォルダが見つかりません");
+        dl->AddText(FBody(), PT(12.0f), ImVec2(a.x + pad + P(20.0f), ly + P(8.0f)), U(th::Warn, rev), "フォルダが見つかりません");
     }
     else
     {
@@ -1618,11 +1818,12 @@ CardResult DrawProjectCardGg(State& s, const LauncherHost& host, RecentView& rv,
         const std::string created = launchergg::CreatedWith(rv.createdVersion);
         if (!created.empty())
         {
-            dl->AddText(FBody(), P(12.0f), ImVec2(a.x + pad, ly + P(8.0f)), U(th::TextDim, rev), created.c_str());
+            dl->AddText(FBody(), PT(12.0f), ImVec2(a.x + pad, ly + P(8.0f)), U(th::TextDim, rev), created.c_str());
             s.audit.createdTexts.push_back(created);
         }
         const std::string rel = rv.rec.lastOpened > 0 ? L::FormatRelativeTime(ProjectManager::NowEpoch(), rv.rec.lastOpened, 9 * 3600) : std::string("記録なし");
-        dl->AddText(FBody(), P(12.0f), ImVec2(b.x - pad - TextW(FBody(), 12.0f, rel.c_str()), ly + P(8.0f)), U(th::TextDim, rev), rel.c_str());
+        dl->AddText(FBody(), PT(12.0f), ImVec2(b.x - pad - TextW(FBody(), 12.0f, rel.c_str()), ly + P(8.0f)), U(th::TextDim, rev), rel.c_str());
+    }
     }
 
     // 枠（通常 border / 選択・ホバーは borderStrong）
@@ -1686,10 +1887,10 @@ bool DrawNewTile(State& s, const CardGeo& g, float reveal)
             Icon(c, ICON_PLUS, th::Text, 24.0f, reveal);
         const char* t = "新規プロジェクト";
         const float tw = TextW(FBold(), 15.0f, t);
-        dl->AddText(FBold(), P(15.0f), ImVec2(c.x - tw * 0.5f, c.y + ip * 0.5f + P(14.0f)), U(Mix(th::TextMid, th::Text, h), reveal), t);
+        dl->AddText(FBold(), PT(15.0f), ImVec2(c.x - tw * 0.5f, c.y + ip * 0.5f + P(14.0f)), U(Mix(th::TextMid, th::Text, h), reveal), t);
         const char* t2s = "テンプレートから作る";
         const float tw2 = TextW(FBody(), 12.5f, t2s);
-        dl->AddText(FBody(), P(12.5f), ImVec2(c.x - tw2 * 0.5f, c.y + ip * 0.5f + P(36.0f)), U(th::TextFaint, reveal), t2s);
+        dl->AddText(FBody(), PT(12.5f), ImVec2(c.x - tw2 * 0.5f, c.y + ip * 0.5f + P(36.0f)), U(Faint(), reveal), t2s);
         return clicked;
     }
     const float r = Rd(11.0f);
@@ -1703,10 +1904,10 @@ bool DrawNewTile(State& s, const CardGeo& g, float reveal)
     Icon(c, ICON_PLUS, Mix(HueHi(), White(), h), 24.0f, reveal);
     const char* t = "新規プロジェクト";
     const float tw = TextW(FBold(), 15.0f, t);
-    dl->AddText(FBold(), P(15.0f), ImVec2(c.x - tw * 0.5f, c.y + d * 0.5f + P(14.0f)), U(Mix(th::TextMid, White(), h), reveal), t);
+    dl->AddText(FBold(), PT(15.0f), ImVec2(c.x - tw * 0.5f, c.y + d * 0.5f + P(14.0f)), U(Mix(th::TextMid, White(), h), reveal), t);
     const char* t2 = "テンプレートから作る";
     const float tw2 = TextW(FBody(), 12.5f, t2);
-    dl->AddText(FBody(), P(12.5f), ImVec2(c.x - tw2 * 0.5f, c.y + d * 0.5f + P(36.0f)), U(th::TextFaint, reveal), t2);
+    dl->AddText(FBody(), PT(12.5f), ImVec2(c.x - tw2 * 0.5f, c.y + d * 0.5f + P(36.0f)), U(Faint(), reveal), t2);
     return clicked;
 }
 
@@ -1724,16 +1925,194 @@ void DrawEmptyState(State& s, ImVec2 a, ImVec2 b, bool searching, const std::str
     }
     const std::string title = searching ? ("「" + query + "」に一致するプロジェクトはありません") : std::string("まだプロジェクトがありません");
     const float tw = TextW(FBold(), 20.0f, title.c_str());
-    dl->AddText(FBold(), P(20.0f), ImVec2(c.x - tw * 0.5f, c.y + P(68.0f)), U(th::Text), title.c_str());
+    dl->AddText(FBold(), PT(20.0f), ImVec2(c.x - tw * 0.5f, c.y + P(68.0f)), U(th::Text), title.c_str());
     const char* sub = searching ? "名前やパスの一部で検索できます。検索欄の ✕ で戻せます。" : "最初のプロジェクトを作るか、既存のプロジェクトを開きましょう。";
     const float sw = TextW(FBody(), 14.0f, sub);
-    dl->AddText(FBody(), P(14.0f), ImVec2(c.x - sw * 0.5f, c.y + P(100.0f)), U(th::TextDim), sub);
+    dl->AddText(FBody(), PT(14.0f), ImVec2(c.x - sw * 0.5f, c.y + P(100.0f)), U(th::TextDim), sub);
     if (!searching)
     {
         const float bw = P(190.0f), bh = P(42.0f), gap = P(12.0f);
         const float x0 = c.x - bw - gap * 0.5f, y0 = c.y + P(140.0f);
         if (Btn(s, "##e_new", ICON_PLUS, "新規プロジェクト", ImVec2(x0, y0), ImVec2(bw, bh), BtnKind::Primary)) SwitchTab(s, kNew);
         if (Btn(s, "##e_open", ICON_FOLDER_OPEN, "プロジェクトを開く", ImVec2(x0 + bw + gap, y0), ImVec2(bw, bh), BtnKind::Secondary)) SwitchTab(s, kOpen);
+    }
+}
+
+// UI v2（A+）: 右の詳細（最近）。サムネイル → 名前と版 → 「プロジェクトの情報」の表 → 操作 → キーのヒント（見本 launcher-recent）。
+// 文字は本文 15 / 補助 14 以上、色は t1〜t3。パスは長ければ中ほどを省略して 1 行。
+void DrawRecentDetailV2(State& s, RecentView& rv, const PanelRect& pr, ProjectInfo& out, LauncherAction& action)
+{
+    namespace t2 = ::dx12e::ui::v2::tok;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float pad = P(20.0f);
+    const float w = pr.b.x - pr.a.x - pad * 2.0f;
+    ImVec2 p(pr.a.x + pad, pr.a.y + P(20.0f));
+    if (!s.meta.loaded || s.meta.key != rv.key) LoadMeta(s, rv);
+
+    // サムネイル（16:9。角丸なし・1px の縁）
+    const float thH = w * 9.0f / 16.0f;
+    const ImVec2 ta = p, tb(p.x + w, p.y + thH);
+    if (rv.img.id) ImageCover(dl, rv.img, ta, tb, 0.0f, 0, 1.0f, U(White(), rv.exists ? 1.0f : 0.35f));
+    else
+    {
+        dl->AddRectFilled(ta, tb, U(th::Bg0));
+        const ImVec2 c((ta.x + tb.x) * 0.5f, (ta.y + tb.y) * 0.5f);
+        if (!::dx12e::ui::v2::icons::DrawLarge(dl, rv.exists ? "empty.project" : "empty.load_failed", c, P(64.0f)))
+            Icon(c, rv.exists ? ICON_FOLDER_OPEN : ICON_WARN, th::TextDim, 36.0f);
+    }
+    v2e::paint::StrokeRRect(dl, v2e::R(ta, tb), v2e::RC(0.0f), v2e::PF(1.0f), v2e::paint::StrokeAlign::Inside, v2e::U(t2::kLineStrong));
+    p.y += thH + P(16.0f);
+
+    // 名前 + 版
+    {
+        const std::string fig = launchergg::FigNo(s.meta.engineVersion.empty() ? rv.createdVersion : s.meta.engineVersion);
+        float figW = 0.0f;
+        if (!fig.empty())
+        {
+            figW = TextW(FMono(), 14.0f, fig.c_str()) + P(16.0f);
+            const ImVec2 ca(p.x + w - figW, p.y + P(6.0f)), cb(p.x + w, p.y + P(30.0f));
+            v2e::paint::StrokeRRect(dl, v2e::R(ca, cb), v2e::RC(3.0f), v2e::PF(1.0f), v2e::paint::StrokeAlign::Inside, v2e::U(t2::kLineStrong));
+            dl->AddText(FMono(), P(14.0f), ImVec2(ca.x + P(8.0f), ca.y + P(3.0f)), U(th::TextMid), fig.c_str());
+        }
+        const std::string nm = FitEnd(FBold(), 24.0f, rv.rec.name, w - figW - P(12.0f));
+        dl->AddText(FBold(), P(24.0f), ImVec2(p.x, p.y), U(th::Text), nm.c_str());
+    }
+    p.y += P(46.0f);
+    dl->AddRectFilled(ImVec2(pr.a.x, p.y - P(8.0f)), ImVec2(pr.b.x, p.y - P(8.0f) + th::HairPx()), U(th::Border));
+    p.y += P(8.0f);
+    dl->AddText(FBody(), P(14.0f), p, U(th::TextDim), "プロジェクトの情報");
+    p.y += P(26.0f);
+
+    // 表
+    struct Row { const char* k; std::string v; bool mono; bool pathRow; };
+    std::vector<Row> rows;
+    {
+        const std::string path = rv.rec.path;
+        const std::string opened = rv.rec.lastOpened > 0
+            ? (L::FormatDate(rv.rec.lastOpened, 9 * 3600) + "  (" + L::FormatRelativeTime(ProjectManager::NowEpoch(), rv.rec.lastOpened, 9 * 3600) + ")")
+            : std::string("記録なし");
+        const std::string created = launchergg::CreatedWith(s.meta.engineVersion);
+        std::string thumbInfo = "—";
+        if (rv.hasThumb && rv.img.id)
+        {
+            thumbInfo = std::to_string(rv.img.w) + "×" + std::to_string(rv.img.h);
+            std::error_code ec;
+            const auto ft = fs::last_write_time(fs::u8path(rv.thumbPath), ec);
+            if (!ec)
+            {
+                const std::time_t tt = std::chrono::system_clock::to_time_t(std::chrono::clock_cast<std::chrono::system_clock>(ft));
+                std::tm tmv{};
+                localtime_s(&tmv, &tt);
+                char tb2[32];
+                std::snprintf(tb2, sizeof(tb2), "  %02d:%02d 更新", tmv.tm_hour, tmv.tm_min);
+                thumbInfo += tb2;
+            }
+        }
+        rows.push_back({"パス", path, true, true});
+        rows.push_back({"最終オープン", opened, false, false});
+        if (rv.exists)
+        {
+            rows.push_back({"エンジン版", created.empty() ? std::string("—") : created, false, false});
+            rows.push_back({"開始シーン", s.meta.defaultScene.empty() ? std::string("—") : s.meta.defaultScene, true, false});
+            rows.push_back({"プロジェクト", s.meta.projectFile.empty() ? std::string("—") : s.meta.projectFile, true, false});
+            rows.push_back({"サムネイル", thumbInfo, false, false});
+        }
+    }
+    const float rowH = P(40.0f), labW = P(104.0f);
+    const ImVec2 tA = p, tB(p.x + w, p.y + rowH * static_cast<float>(rows.size()));
+    dl->AddRectFilled(tA, tB, U(th::Bg0));
+    v2e::paint::StrokeRRect(dl, v2e::R(tA, tB), v2e::RC(0.0f), v2e::PF(1.0f), v2e::paint::StrokeAlign::Inside, v2e::U(t2::kLineHair));
+    for (size_t i = 0; i < rows.size(); ++i)
+    {
+        const float ry = p.y + rowH * static_cast<float>(i);
+        if (i > 0) dl->AddRectFilled(ImVec2(tA.x, ry), ImVec2(tB.x, ry + th::HairPx()), U(th::Border));
+        dl->AddText(FBody(), P(14.0f), ImVec2(tA.x + P(14.0f), ry + P(11.0f)), U(th::TextDim), rows[i].k);
+        ImFont* vf = rows[i].mono ? FMono() : FBody();
+        const float vw = w - labW - P(28.0f) - (rows[i].pathRow ? P(60.0f) : 0.0f);
+        const std::string t = rows[i].pathRow ? FitPath(vf, 14.5f, rows[i].v, vw) : FitEnd(vf, 14.5f, rows[i].v, vw);
+        dl->AddText(vf, P(14.5f), ImVec2(tA.x + P(14.0f) + labW, ry + P(10.0f)), U(th::Text), t.c_str());
+        if (rows[i].pathRow)
+        {
+            if (IconBtn(s, "##copy", ICON_COPY, ImVec2(tB.x - P(46.0f), ry + rowH * 0.5f), P(28.0f), HueHi(), false, "パスをコピー"))
+            {
+                ImGui::SetClipboardText(rv.rec.path.c_str());
+                s.flashText = "パスをコピーしました"; s.flashUntil = s.time + 1.6;
+            }
+            if (IconBtn(s, "##explorer", ICON_EXTERNAL, ImVec2(tB.x - P(18.0f), ry + rowH * 0.5f), P(28.0f), HueHi(), false, "エクスプローラーで表示"))
+                ShowInExplorer(rv.rec.path, true);
+        }
+    }
+    p.y = tB.y + P(10.0f);
+    if (!rv.exists)
+    {
+        Icon(ImVec2(p.x + P(10.0f), p.y + P(12.0f)), ICON_WARN, th::Warn, 17.0f);
+        dl->AddText(FBody(), P(14.5f), ImVec2(p.x + P(28.0f), p.y + P(3.0f)), U(th::Warn), "フォルダが見つかりません");
+    }
+
+    // ---- 下から: キーのヒント / 注記 / ピン留めと削除 / 開く ----
+    const float hintRow = P(30.0f);
+    const float hintsTop = pr.b.y - P(14.0f) - hintRow * 3.0f;
+    dl->AddRectFilled(ImVec2(pr.a.x, hintsTop - P(8.0f)), ImVec2(pr.b.x, hintsTop - P(8.0f) + th::HairPx()), U(th::Border));
+    {
+        auto chip = [&](float right, float y, const char* t) -> float
+        {
+            const float cw = TextW(FMono(), 14.0f, t) + P(14.0f);
+            const ImVec2 ca(right - cw, y + P(1.0f)), cb(right, y + P(25.0f));
+            dl->AddRectFilled(ca, cb, U(th::Bg3), Rd(3.0f));
+            v2e::paint::StrokeRRect(dl, v2e::R(ca, cb), v2e::RC(3.0f), v2e::PF(1.0f), v2e::paint::StrokeAlign::Inside, v2e::U(t2::kLineStrong));
+            dl->AddText(FMono(), P(14.0f), ImVec2(ca.x + P(7.0f), ca.y + P(3.0f)), U(th::TextMid), t);
+            return cw;
+        };
+        struct Hint { const char* label; const char* keys[2]; };
+        static const Hint hints[3] = { {"開く", {"ダブルクリック", "Enter"}}, {"検索", {"Ctrl", "F"}}, {"メニュー", {"右クリック", nullptr}} };
+        for (int i = 0; i < 3; ++i)
+        {
+            const float hy = hintsTop + hintRow * static_cast<float>(i);
+            dl->AddText(FBody(), P(14.0f), ImVec2(p.x, hy + P(5.0f)), U(th::TextDim), hints[i].label);
+            float right = p.x + w;
+            for (int k = 1; k >= 0; --k)
+                if (hints[i].keys[k]) right -= chip(right, hy, hints[i].keys[k]) + P(6.0f);
+        }
+    }
+    const bool confirming = (s.confirmRemoveKey == rv.key);
+    float y = hintsTop - P(8.0f) - P(10.0f) - P(22.0f);
+    if (!confirming)
+        dl->AddText(FBody(), P(14.0f), ImVec2(pr.a.x + (pr.b.x - pr.a.x - TextW(FBody(), 14.0f, "一覧から外します。フォルダやファイルは消えません。")) * 0.5f, y),
+                    U(th::TextDim), "一覧から外します。フォルダやファイルは消えません。");
+    else
+        dl->AddText(FBody(), P(14.0f), ImVec2(p.x, y), U(th::TextMid), "一覧から外します。フォルダは消えません。");
+    const float bh2 = P(42.0f);
+    y -= P(10.0f) + bh2;
+    const float bw2 = (w - P(10.0f)) * 0.5f;
+    if (!confirming)
+    {
+        if (Btn(s, "##pinbtn", rv.rec.pinned ? ICON_PIN_OFF : ICON_PIN, rv.rec.pinned ? "ピン留めを外す" : "ピン留め", ImVec2(p.x, y), ImVec2(bw2, bh2), BtnKind::Secondary, true, nullptr, 14.5f))
+        {
+            ProjectManager::SetRecentPinned(rv.rec.path, !rv.rec.pinned);
+            s.recentsDirty = true;
+        }
+        if (Btn(s, "##rm", ICON_TRASH, "一覧から削除", ImVec2(p.x + bw2 + P(10.0f), y), ImVec2(bw2, bh2), BtnKind::Danger, true,
+                "一覧から外します（フォルダやファイルは消えません）", 14.5f))
+            s.confirmRemoveKey = rv.key;
+    }
+    else
+    {
+        if (Btn(s, "##rm_ok", ICON_TRASH, "外す", ImVec2(p.x, y), ImVec2(bw2, bh2), BtnKind::Danger, true, nullptr, 14.5f))
+        {
+            ProjectManager::RemoveFromRecents(rv.rec.path);
+            s.confirmRemoveKey.clear();
+            s.selKey.clear();
+            s.recentsDirty = true;
+        }
+        if (Btn(s, "##rm_cancel", nullptr, "やめる", ImVec2(p.x + bw2 + P(10.0f), y), ImVec2(bw2, bh2), BtnKind::Secondary, true, nullptr, 14.5f))
+            s.confirmRemoveKey.clear();
+    }
+    y -= P(10.0f) + P(48.0f);
+    s.audit.primaryLabel = "開く  Enter";
+    if (Btn(s, "##open", nullptr, "開く   Enter", ImVec2(p.x, y), ImVec2(w, P(48.0f)), BtnKind::Primary, rv.exists,
+            rv.exists ? nullptr : "フォルダが見つからないので開けません", 16.0f))
+    {
+        if (OpenRecent(rv, out)) action = LauncherAction::OpenExisting;
     }
 }
 
@@ -1749,12 +2128,13 @@ void DrawRecentDetail(State& s, const LauncherHost& host, const PanelRect& pr, P
     if (!rv)
     {
         const ImVec2 c((pr.a.x + pr.b.x) * 0.5f, pr.a.y + (pr.b.y - pr.a.y) * 0.38f);
-        Icon(c, ICON_FOLDER_OPEN, th::TextFaint, 40.0f);
+        Icon(c, ICON_FOLDER_OPEN, Faint(), 40.0f);
         const char* t = "プロジェクトを選ぶと詳細が出ます";
-        dl->AddText(FBody(), P(14.0f), ImVec2(c.x - TextW(FBody(), 14.0f, t) * 0.5f, c.y + P(40.0f)), U(th::TextDim), t);
+        dl->AddText(FBody(), PT(14.0f), ImVec2(c.x - TextW(FBody(), 14.0f, t) * 0.5f, c.y + P(40.0f)), U(th::TextDim), t);
         return;
     }
     if (!s.meta.loaded || s.meta.key != rv->key) LoadMeta(s, *rv);
+    if (v2e::On()) { DrawRecentDetailV2(s, *rv, pr, out, action); return; }
 
     // サムネイル（16:9）
     const float th_ = w * 9.0f / 16.0f;
@@ -1780,7 +2160,7 @@ void DrawRecentDetail(State& s, const LauncherHost& host, const PanelRect& pr, P
         std::string ini = rv->rec.name.empty() ? "?" : rv->rec.name.substr(0, L::Utf8PrefixBytes(rv->rec.name, 1));
         for (char& ch : ini) if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
         const float iw = FBold()->CalcTextSizeA(P(56.0f), FLT_MAX, 0, ini.c_str()).x;
-        dl->AddText(FBold(), P(56.0f), ImVec2((ta.x + tb.x) * 0.5f - iw * 0.5f, (ta.y + tb.y) * 0.5f - P(30.0f)), U(White(), 0.55f), ini.c_str());
+        dl->AddText(FBold(), PT(56.0f), ImVec2((ta.x + tb.x) * 0.5f - iw * 0.5f, (ta.y + tb.y) * 0.5f - P(30.0f)), U(White(), 0.55f), ini.c_str());
     }
     dl->AddRect(ta, tb, U(White(), 0.10f), r);
     p.y += th_ + P(20.0f);
@@ -1788,7 +2168,7 @@ void DrawRecentDetail(State& s, const LauncherHost& host, const PanelRect& pr, P
     // 名前
     {
         const std::string nm = FitEnd(FBold(), 22.0f, rv->rec.name, w - (rv->rec.pinned ? P(28.0f) : 0.0f));
-        dl->AddText(FBold(), P(22.0f), p, U(White()), nm.c_str());
+        dl->AddText(FBold(), PT(22.0f), p, U(White()), nm.c_str());
         if (rv->rec.pinned) Icon(ImVec2(p.x + w - P(8.0f), p.y + P(13.0f)), ICON_PIN, HueHi(), 17.0f);
     }
     p.y += P(34.0f);
@@ -1796,7 +2176,7 @@ void DrawRecentDetail(State& s, const LauncherHost& host, const PanelRect& pr, P
     // パス（折り返さず中央省略）+ 操作
     {
         const std::string path = FitPath(FMono(), 12.5f, rv->rec.path, w - P(66.0f));
-        dl->AddText(FMono(), P(12.5f), ImVec2(p.x, p.y + P(5.0f)), U(th::TextDim), path.c_str());
+        dl->AddText(FMono(), PT(12.5f), ImVec2(p.x, p.y + P(5.0f)), U(th::TextDim), path.c_str());
         if (IconBtn(s, "##copy", ICON_COPY, ImVec2(p.x + w - P(48.0f), p.y + P(13.0f)), P(26.0f), HueHi(), false, "パスをコピー"))
         {
             ImGui::SetClipboardText(rv->rec.path.c_str());
@@ -1812,9 +2192,9 @@ void DrawRecentDetail(State& s, const LauncherHost& host, const PanelRect& pr, P
     // 情報行
     auto row = [&](const char* k, const std::string& v, const ImVec4* col = nullptr)
     {
-        dl->AddText(FBody(), P(13.0f), p, U(th::TextDim), k);
+        dl->AddText(FBody(), PT(13.0f), p, U(th::TextDim), k);
         const std::string t = FitEnd(FBody(), 13.0f, v, w - P(110.0f));
-        dl->AddText(FBody(), P(13.0f), ImVec2(p.x + P(110.0f), p.y), U(col ? *col : th::Text), t.c_str());
+        dl->AddText(FBody(), PT(13.0f), ImVec2(p.x + P(110.0f), p.y), U(col ? *col : th::Text), t.c_str());
         p.y += P(26.0f);
     };
     if (!rv->exists)
@@ -1822,8 +2202,8 @@ void DrawRecentDetail(State& s, const LauncherHost& host, const PanelRect& pr, P
         dl->AddRectFilled(p, ImVec2(p.x + w, p.y + P(56.0f)), U(th::Warn, 0.10f), P(8.0f));
         dl->AddRect(p, ImVec2(p.x + w, p.y + P(56.0f)), U(th::Warn, 0.40f), P(8.0f));
         Icon(ImVec2(p.x + P(20.0f), p.y + P(28.0f)), ICON_WARN, th::Warn, 20.0f);
-        dl->AddText(FBody(), P(13.0f), ImVec2(p.x + P(40.0f), p.y + P(9.0f)), U(th::Warn), "フォルダが見つかりません");
-        dl->AddText(FBody(), P(12.0f), ImVec2(p.x + P(40.0f), p.y + P(30.0f)), U(th::TextDim), "移動・削除された可能性があります");
+        dl->AddText(FBody(), PT(13.0f), ImVec2(p.x + P(40.0f), p.y + P(9.0f)), U(th::Warn), "フォルダが見つかりません");
+        dl->AddText(FBody(), PT(12.0f), ImVec2(p.x + P(40.0f), p.y + P(30.0f)), U(th::TextDim), "移動・削除された可能性があります");
         p.y += P(68.0f);
     }
     const std::string opened = rv->rec.lastOpened > 0
@@ -1851,8 +2231,8 @@ void DrawRecentDetail(State& s, const LauncherHost& host, const PanelRect& pr, P
             const char* hints[3][2] = { { ICON_PLAY, "ダブルクリック / Enter で開く" }, { ICON_SEARCH, "Ctrl+F で検索" }, { ICON_ELLIPSIS, "右クリックでメニュー" } };
             for (int i = 0; i < 3; ++i)
             {
-                Icon(ImVec2(p.x + P(8.0f), hy + i * P(26.0f) + P(9.0f)), hints[i][0], th::TextFaint, 14.0f);
-                dl->AddText(FBody(), P(12.5f), ImVec2(p.x + P(24.0f), hy + i * P(26.0f) + P(2.0f)), U(th::TextFaint), hints[i][1]);
+                Icon(ImVec2(p.x + P(8.0f), hy + i * P(26.0f) + P(9.0f)), hints[i][0], Faint(), 14.0f);
+                dl->AddText(FBody(), PT(12.5f), ImVec2(p.x + P(24.0f), hy + i * P(26.0f) + P(2.0f)), U(Faint()), hints[i][1]);
             }
         }
     }
@@ -1887,7 +2267,7 @@ void DrawRecentDetail(State& s, const LauncherHost& host, const PanelRect& pr, P
         // インライン確認（モーダルを出さない）
         const ImVec2 a(pr.a.x + pad, y - P(6.0f)), b(pr.a.x + pad + w, y + P(38.0f));
         dl->AddRectFilled(ImVec2(a.x, a.y - P(28.0f)), b, U(th::Bad, 0.07f), P(8.0f));
-        dl->AddText(FBody(), P(12.5f), ImVec2(a.x + P(10.0f), a.y - P(20.0f)), U(th::TextMid), "一覧から外します。フォルダは消えません。");
+        dl->AddText(FBody(), PT(12.5f), ImVec2(a.x + P(10.0f), a.y - P(20.0f)), U(th::TextMid), "一覧から外します。フォルダは消えません。");
         const float bw = (w - P(10.0f)) * 0.5f;
         if (Btn(s, "##rm_ok", ICON_TRASH, "外す", ImVec2(a.x, y), ImVec2(bw, P(38.0f)), BtnKind::Danger, true, nullptr, 13.5f))
         {
@@ -1958,7 +2338,7 @@ void DrawRecentTab(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, floa
     float cw = (availW - gap * (cols - 1)) / cols;
     if (cw > P(380.0f)) cw = P(380.0f);
     const float thumbH = cw * 9.0f / 16.0f;
-    const float ch = thumbH + (GG() ? P(88.0f) : P(82.0f));
+    const float ch = thumbH + (v2e::On() ? P(100.0f) : (GG() ? P(88.0f) : P(82.0f)));
 
     ImGui::SetCursorScreenPos(gridA);
     ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, P(8.0f));
@@ -2080,11 +2460,11 @@ bool DrawTemplateCard(State& s, const LauncherHost& host, const L::TemplateDef& 
         Icon(c, ICON_CHECK, White(), 14.0f, sel * reveal);
     }
     const float pad = P(14.0f);
-    dl->AddText(FBold(), P(17.0f), ImVec2(a.x + pad, tb.y + P(11.0f)), U(White(), reveal), d.name);
+    dl->AddText(FBold(), PT(17.0f), ImVec2(a.x + pad, tb.y + P(11.0f)), U(White(), reveal), d.name);
     const float nw = TextW(FBold(), 17.0f, d.name);
-    dl->AddText(FBody(), P(12.5f), ImVec2(a.x + pad + nw + P(10.0f), tb.y + P(14.0f)), U(Mix(acc, White(), 0.5f), reveal), d.subtitle);
+    dl->AddText(FBody(), PT(12.5f), ImVec2(a.x + pad + nw + P(10.0f), tb.y + P(14.0f)), U(Mix(acc, White(), 0.5f), reveal), d.subtitle);
     const std::string tag = FitEnd(FBody(), 12.5f, d.tagline, g.w - pad * 2.0f);
-    dl->AddText(FBody(), P(12.5f), ImVec2(a.x + pad, tb.y + P(36.0f)), U(th::TextDim, reveal), tag.c_str());
+    dl->AddText(FBody(), PT(12.5f), ImVec2(a.x + pad, tb.y + P(36.0f)), U(th::TextDim, reveal), tag.c_str());
     (void)idx;
     return clicked;
 }
@@ -2210,7 +2590,7 @@ void DrawNewTab(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float c
             ImGui::BeginDisabled(!s.gitAvail);
             ui::Checkbox("Git リポジトリを初期化する（.gitignore つき）", &s.gitInit);
             ImGui::EndDisabled();
-            if (!s.gitAvail) DText(FBody(), 12.0f, ImVec2(cx + P(24.0f), fy + P(58.0f)), U(th::TextFaint), "git が見つからないため使えません");
+            if (!s.gitAvail) DText(FBody(), 12.0f, ImVec2(cx + P(24.0f), fy + P(58.0f)), U(Faint()), "git が見つからないため使えません");
         }
         fy += P(92.0f);
 
@@ -2246,7 +2626,7 @@ void DrawNewTab(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float c
             const char* why = s.val.HasError() ? "作成できない項目があります。上の赤い表示を直してください。"
                               : (s.val.HasWarn() ? "警告があります。内容を確認のうえ、そのまま作成もできます。" : "作成すると、そのままエディタで開きます。");
             const ImVec4 wc = s.val.HasError() ? th::Bad : (s.val.HasWarn() ? th::Warn : th::TextDim);
-            cdl->AddText(FBody(), P(13.0f), ImVec2(fx + pad, fy + (bh - P(13.0f)) * 0.5f), U(wc), FitEnd(FBody(), 13.0f, why, hintW).c_str());
+            cdl->AddText(FBody(), PT(13.0f), ImVec2(fx + pad, fy + (bh - P(13.0f)) * 0.5f), U(wc), FitEnd(FBody(), 13.0f, why, hintW).c_str());
         }
         fy += bh + pad;
 
@@ -2277,7 +2657,7 @@ void DrawNewDetail(State& s, const LauncherHost& host, const PanelRect& pr)
     const float w = pr.b.x - pr.a.x - pad * 2.0f;
     ImVec2 p(pr.a.x + pad, pr.a.y + P(26.0f));
 
-    DText(FBody(), 12.5f, p, U(th::TextFaint), "選択中のテンプレート");
+    DText(FBody(), 12.5f, p, U(Faint()), "選択中のテンプレート");
     p.y += P(24.0f);
 
     // 大きなプレビュー（テンプレ切替で入れ替わるとき、うっすらクロスフェード）
@@ -2301,7 +2681,7 @@ void DrawNewDetail(State& s, const LauncherHost& host, const PanelRect& pr)
     // 説明（折り返し）
     {
         const ImVec2 ts = FBody()->CalcTextSizeA(P(13.5f), FLT_MAX, w, d.description);
-        dl->AddText(FBody(), P(13.5f), p, U(th::TextMid), d.description, nullptr, w);
+        dl->AddText(FBody(), PT(13.5f), p, U(th::TextMid), d.description, nullptr, w);
         p.y += ts.y + P(18.0f);
     }
 
@@ -2327,7 +2707,7 @@ void DrawNewDetail(State& s, const LauncherHost& host, const PanelRect& pr)
     {
         Icon(ImVec2(p.x + P(7.0f), p.y + P(9.0f)), ICON_CHECK, th::Good, 14.0f);
         const ImVec2 ts = FBody()->CalcTextSizeA(P(13.0f), FLT_MAX, w - P(24.0f), inc);
-        dl->AddText(FBody(), P(13.0f), ImVec2(p.x + P(24.0f), p.y + P(2.0f)), U(th::TextMid), inc, nullptr, w - P(24.0f));
+        dl->AddText(FBody(), PT(13.0f), ImVec2(p.x + P(24.0f), p.y + P(2.0f)), U(th::TextMid), inc, nullptr, w - P(24.0f));
         p.y += (std::max)(P(24.0f), ts.y + P(8.0f));
     }
 }
@@ -2345,7 +2725,7 @@ void DrawStepsCard(ImVec2 p, float w, const char* title, const char* const* step
     h += pad * 0.5f;
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), U(th::Bg1, 0.62f), Rd(14.0f));
     dl->AddRect(p, ImVec2(p.x + w, p.y + h), U(White(), 0.07f), Rd(14.0f));
-    dl->AddText(FBold(), P(14.5f), ImVec2(p.x + pad, y), U(th::TextMid), title);
+    dl->AddText(FBold(), PT(14.5f), ImVec2(p.x + pad, y), U(th::TextMid), title);
     y += P(32.0f);
     for (int i = 0; i < n; ++i)
     {
@@ -2355,8 +2735,8 @@ void DrawStepsCard(ImVec2 p, float w, const char* title, const char* const* step
         dl->AddCircle(c, P(11.0f), U(HueHi(), 0.5f), 24, 1.0f);
         char num[8];
         std::snprintf(num, sizeof(num), "%d", i + 1);
-        dl->AddText(FBold(), P(12.0f), ImVec2(c.x - TextW(FBold(), 12.0f, num) * 0.5f, c.y - P(7.0f)), U(HueHi()), num);
-        dl->AddText(FBody(), P(13.0f), ImVec2(p.x + pad + P(34.0f), y + P(3.0f)), U(th::TextDim), steps[i], nullptr, tw);
+        dl->AddText(FBold(), PT(12.0f), ImVec2(c.x - TextW(FBold(), 12.0f, num) * 0.5f, c.y - P(7.0f)), U(HueHi()), num);
+        dl->AddText(FBody(), PT(13.0f), ImVec2(p.x + pad + P(34.0f), y + P(3.0f)), U(th::TextDim), steps[i], nullptr, tw);
         y += rh;
     }
 }
@@ -2417,8 +2797,8 @@ void DrawOpenTab(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float 
         dl->AddRectFilled(ImVec2(fx + pad, y), ImVec2(fx + fw - pad, y + P(66.0f)), U(th::Good, 0.08f), P(10.0f));
         dl->AddRect(ImVec2(fx + pad, y), ImVec2(fx + fw - pad, y + P(66.0f)), U(th::Good, 0.35f), P(10.0f));
         Icon(ImVec2(fx + pad + P(28.0f), y + P(33.0f)), ICON_OK, th::Good, 24.0f);
-        dl->AddText(FBold(), P(16.0f), ImVec2(fx + pad + P(56.0f), y + P(11.0f)), U(White()), FitEnd(FBold(), 16.0f, s.openInfo.name, fw - pad * 2.0f - P(80.0f)).c_str());
-        dl->AddText(FMono(), P(12.0f), ImVec2(fx + pad + P(56.0f), y + P(37.0f)), U(th::TextDim), FitPath(FMono(), 12.0f, s.openInfo.rootDir, fw - pad * 2.0f - P(80.0f)).c_str());
+        dl->AddText(FBold(), PT(16.0f), ImVec2(fx + pad + P(56.0f), y + P(11.0f)), U(White()), FitEnd(FBold(), 16.0f, s.openInfo.name, fw - pad * 2.0f - P(80.0f)).c_str());
+        dl->AddText(FMono(), PT(12.0f), ImVec2(fx + pad + P(56.0f), y + P(37.0f)), U(th::TextDim), FitPath(FMono(), 12.0f, s.openInfo.rootDir, fw - pad * 2.0f - P(80.0f)).c_str());
         y += P(78.0f);
     }
     else
@@ -2457,7 +2837,7 @@ void DrawOpenTab(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float 
     {
         Icon(ImVec2(fx + P(7.0f), y + P(9.0f)), ICON_SPARKLES, HueHi(), 14.0f, 0.9f);
         const ImVec2 ts = FBody()->CalcTextSizeA(P(13.0f), FLT_MAX, fw - P(28.0f), t);
-        dl->AddText(FBody(), P(13.0f), ImVec2(fx + P(24.0f), y + P(2.0f)), U(th::TextDim), t, nullptr, fw - P(28.0f));
+        dl->AddText(FBody(), PT(13.0f), ImVec2(fx + P(24.0f), y + P(2.0f)), U(th::TextDim), t, nullptr, fw - P(28.0f));
         y += (std::max)(P(24.0f), ts.y + P(8.0f));
     }
     {
@@ -2679,7 +3059,7 @@ void DrawNewsTab(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float 
                 if (b.kind == K::Headline)
                 {
                     const ImVec2 ts = FBold()->CalcTextSizeA(P(22.0f), FLT_MAX, tw, b.text.c_str());
-                    cdl->AddText(FBold(), P(22.0f), ImVec2(lx + pad, ly), U(White()), b.text.c_str(), nullptr, tw);
+                    cdl->AddText(FBold(), PT(22.0f), ImVec2(lx + pad, ly), U(White()), b.text.c_str(), nullptr, tw);
                     ly += ts.y + P(16.0f);
                 }
                 else if (b.kind == K::Section)
@@ -2687,20 +3067,20 @@ void DrawNewsTab(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float 
                     ly += P(10.0f);
                     const ImVec2 ts = FBold()->CalcTextSizeA(P(15.0f), FLT_MAX, tw - P(14.0f), b.text.c_str());
                     cdl->AddRectFilled(ImVec2(lx + pad, ly + P(2.0f)), ImVec2(lx + pad + P(3.0f), ly + ts.y), U(Hue()), P(1.5f));
-                    cdl->AddText(FBold(), P(15.0f), ImVec2(lx + pad + P(12.0f), ly), U(th::Text), b.text.c_str(), nullptr, tw - P(14.0f));
+                    cdl->AddText(FBold(), PT(15.0f), ImVec2(lx + pad + P(12.0f), ly), U(th::Text), b.text.c_str(), nullptr, tw - P(14.0f));
                     ly += ts.y + P(8.0f);
                 }
                 else if (b.kind == K::Bullet)
                 {
                     const ImVec2 ts = FBody()->CalcTextSizeA(P(13.5f), FLT_MAX, tw - P(30.0f), b.text.c_str());
                     cdl->AddCircleFilled(ImVec2(lx + pad + P(16.0f), ly + P(8.5f)), P(2.2f), U(HueHi()), 10);
-                    cdl->AddText(FBody(), P(13.5f), ImVec2(lx + pad + P(28.0f), ly), U(th::TextMid), b.text.c_str(), nullptr, tw - P(30.0f));
+                    cdl->AddText(FBody(), PT(13.5f), ImVec2(lx + pad + P(28.0f), ly), U(th::TextMid), b.text.c_str(), nullptr, tw - P(30.0f));
                     ly += ts.y + P(7.0f);
                 }
                 else
                 {
                     const ImVec2 ts = FBody()->CalcTextSizeA(P(13.5f), FLT_MAX, tw - P(14.0f), b.text.c_str());
-                    cdl->AddText(FBody(), P(13.5f), ImVec2(lx + pad + P(12.0f), ly), U(th::TextMid), b.text.c_str(), nullptr, tw - P(14.0f));
+                    cdl->AddText(FBody(), PT(13.5f), ImVec2(lx + pad + P(12.0f), ly), U(th::TextMid), b.text.c_str(), nullptr, tw - P(14.0f));
                     ly += ts.y + P(9.0f);
                 }
             }
@@ -2730,7 +3110,7 @@ void DrawNewsTab(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float 
             std::snprintf(ver, sizeof(ver), "バージョン %s", ui::DisplayEngineVersion());
             DText(FMono(), 13.5f, ImVec2(lp.x + logo + P(16.0f), top + P(50.0f)), U(th::TextDim), ver);
             const std::string stat = std::string("GitHub: ") + (s.ghUser.empty() ? "未ログイン" : ("@" + s.ghUser));
-            DText(FBody(), 12.5f, ImVec2(lp.x + logo + P(16.0f), top + P(72.0f)), U(th::TextFaint), stat.c_str());
+            DText(FBody(), 12.5f, ImVec2(lp.x + logo + P(16.0f), top + P(72.0f)), U(Faint()), stat.c_str());
             ry += h + P(18.0f);
         }
         DText(FBold(), 14.0f, ImVec2(rx + P(2.0f), ry), U(th::TextMid), "学習とリンク");
@@ -2777,10 +3157,10 @@ void DrawNewsTab(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float 
             cdl->AddCircleFilled(ic, P(18.0f), U(Hue(), (0.12f + 0.16f * h) * rev), 28);
             Icon(ic, L_.icon, Mix(HueHi(), White(), h), 18.0f, rev);
             }
-            cdl->AddText(FBold(), P(14.5f), ImVec2(a.x + P(62.0f), a.y + P(13.0f)), U(th::Text, rev), L_.title);
-            cdl->AddText(FBody(), P(12.5f), ImVec2(a.x + P(62.0f), a.y + P(36.0f)), U(th::TextDim, rev),
+            cdl->AddText(FBold(), PT(14.5f), ImVec2(a.x + P(62.0f), a.y + P(13.0f)), U(th::Text, rev), L_.title);
+            cdl->AddText(FBody(), PT(12.5f), ImVec2(a.x + P(62.0f), a.y + P(36.0f)), U(th::TextDim, rev),
                          FitEnd(FBody(), 12.5f, L_.sub, rightW - P(62.0f) - P(40.0f)).c_str());
-            Icon(ImVec2(b.x - P(22.0f), ic.y), L_.url ? ICON_EXTERNAL : ICON_ARROW_RIGHT, Mix(th::TextFaint, HueHi(), h), 16.0f, rev);
+            Icon(ImVec2(b.x - P(22.0f), ic.y), L_.url ? ICON_EXTERNAL : ICON_ARROW_RIGHT, Mix(Faint(), HueHi(), h), 16.0f, rev);
             if (clicked)
             {
                 if (L_.url) OpenUrl(L_.url);
@@ -2910,7 +3290,7 @@ LauncherAction LauncherScreen::Render(ProjectInfo& outInfo, const LauncherHost& 
         dl->AddRectFilled(p, ImVec2(p.x + tw, p.y + P(38.0f)), U(th::Bg2, 0.96f * a), P(19.0f));
         dl->AddRect(p, ImVec2(p.x + tw, p.y + P(38.0f)), U(HueHi(), 0.5f * a), P(19.0f));
         Icon(ImVec2(p.x + P(20.0f), p.y + P(19.0f)), ICON_CHECK, th::Good, 15.0f, a);
-        dl->AddText(FBody(), P(13.5f), ImVec2(p.x + P(34.0f), p.y + P(11.0f)), U(th::Text, a), s.flashText.c_str());
+        dl->AddText(FBody(), PT(13.5f), ImVec2(p.x + P(34.0f), p.y + P(11.0f)), U(th::Text, a), s.flashText.c_str());
     }
 
     ImGui::End();

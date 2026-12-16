@@ -358,6 +358,7 @@ private:
             m_gaugeReady = true;
             m_info = sp::SplashInfo{};
             m_info.gameMode = true;
+            m_info.loadingMode = true;   // UI v2 では中央 1 列の文字盤の並び（v2 OFF の描き方は見ない）
             m_info.projectName = L"";
             m_info.drawingNo = L"UN-LD";
             m_info.hasAccent = m_cfg.hasAccent;

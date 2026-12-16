@@ -24,7 +24,9 @@ struct State
     bool manual = false;                           // true なら全履歴（手動表示）
     std::vector<const relnotes::Release*> releases;   // 新しい順
     std::vector<char> expanded;                    // 版ごとの開閉
-    double enterClockSec = -1.0;                   // 注目カードの入場の時計の起点（Setup で -1 に戻し、最初の Draw で今に置く。W2-A11）
+    std::vector<const relnotes::Release*> history;  // UI v2: 左の版の一覧（全履歴・新しい順。最初の Draw で作る）
+    int selected = 0;                              // UI v2: 一覧で選んだ版の添字
+    double enterClockSec = -1.0;                 // 注目カードの入場の時計の起点（Setup で -1 に戻し、最初の Draw で今に置く。W2-A11）
 };
 
 // W2-A11: 注目カードの入場（Graphite のみ。popupIn = 器ごとのフェード + 2px、i 番目を stagger の間隔でずらす。Reduce Motion は即時）の記録。
@@ -41,6 +43,9 @@ EnterDebug DebugEnter();
 
 // 表示する版の並びを決める。manual=true は to 以下の全履歴（先頭だけ開く）、false は from→to の間（先頭だけ開く）。
 void Setup(State& s, const std::string& from, const std::string& to, bool manual);
+
+// UI v2（A+）の左右 2 ペインの並びで描くか（ui.v2 が ON のとき true。呼び出し側は窓を広めにする）。
+bool UseV2Layout();
 
 enum class Action { None, Close, OpenGithub };
 

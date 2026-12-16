@@ -107,6 +107,7 @@ struct SplashInfo
     std::wstring eyebrowText;                     // 眉書き（既定: ゲームは「起動中」）
     std::wstring headText;                        // 左上の見出し（既定: 「起動シーケンス」。プロジェクト作成中は従来の文言）
     std::wstring statusWorking, statusDone;       // 表題欄の「状態」の値（既定: 「校正中」「校正済」）
+    bool loadingMode = false;                     // ロード表示（UI v2 では中央 1 列の文字盤の並びで描く。ロード画面が true にする）
 };
 
 struct ISplashRenderer

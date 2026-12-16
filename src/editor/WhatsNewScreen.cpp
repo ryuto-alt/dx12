@@ -131,6 +131,229 @@ float Pill(ImDrawList* dl, ImVec2 pos, const char* label, const ImVec4& tint)
 
 std::string GithubTag(const State& s) { return "v" + s.to; }
 
+// ===========================================================================
+// UI v2（A+）の What's New: 左に版の一覧（新しい順・選択）/ 右に選んだ版の内容（注目カード + そのほかの変更）。見本 aplus/whatsnew.png。
+// 文字は本文 16 / 補助 14 以上、色は t1〜t3。
+// ===========================================================================
+Action DrawV2(State& s)
+{
+    namespace t2 = ::dx12e::ui::v2::tok;
+    Action act = Action::None;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 wp = ImGui::GetWindowPos();
+    const ImVec2 ws = ImGui::GetWindowSize();
+    const float footerH = P(72.0f), leftW = P(320.0f);
+    const float bodyH = ws.y - footerH;
+    if (s.history.empty()) s.history = relnotes::History(relnotes::All(), s.to);
+    if (s.selected < 0 || s.selected >= static_cast<int>(s.history.size())) s.selected = 0;
+    auto inRange = [&](const relnotes::Release* r) {
+        for (const relnotes::Release* q : s.releases) if (q == r) return true;
+        return false;
+    };
+
+    // ---- 左: 版の一覧 ----
+    dl->AddRectFilled(wp, ImVec2(wp.x + leftW, wp.y + bodyH), v2e::U(t2::kS0));
+    dl->AddRectFilled(ImVec2(wp.x + leftW - th::HairPx(), wp.y), ImVec2(wp.x + leftW, wp.y + bodyH), U(th::Border));
+    const float lhH = P(56.0f);
+    ui::DrawIconCentered(dl, ICON_CLOCK, ImVec2(wp.x + P(28.0f), wp.y + lhH * 0.5f), U(th::TextMid), P(17.0f));
+    dl->AddText(FBold(), P(17.0f), ImVec2(wp.x + P(46.0f), wp.y + (lhH - P(17.0f)) * 0.5f - P(1.0f)), U(th::Text), "版の履歴");
+    {
+        char cnt[24];
+        std::snprintf(cnt, sizeof(cnt), "%d 版", static_cast<int>(s.history.size()));
+        dl->AddText(FMono(), P(14.0f), ImVec2(wp.x + leftW - P(20.0f) - TextW(FMono(), 14.0f, cnt), wp.y + (lhH - P(14.0f)) * 0.5f), U(th::TextDim), cnt);
+    }
+    dl->AddRectFilled(ImVec2(wp.x, wp.y + lhH), ImVec2(wp.x + leftW - th::HairPx(), wp.y + lhH + th::HairPx()), U(th::Border));
+    ImGui::SetCursorScreenPos(ImVec2(wp.x, wp.y + lhH + th::HairPx()));
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, P(8.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4());
+    if (ImGui::BeginChild("##wn_list", ImVec2(leftW - th::HairPx(), bodyH - lhH - th::HairPx()), ImGuiChildFlags_None, ImGuiWindowFlags_NoNavInputs))
+    {
+        ImDrawList* cdl = ImGui::GetWindowDrawList();
+        const ImVec2 b0 = ImGui::GetCursorScreenPos();
+        const float rowH = P(88.0f), rw = leftW - th::HairPx() - P(8.0f);
+        for (size_t i = 0; i < s.history.size(); ++i)
+        {
+            const relnotes::Release& r = *s.history[i];
+            const ImVec2 a(b0.x, b0.y + rowH * static_cast<float>(i)), b(a.x + rw, a.y + rowH);
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::SetCursorScreenPos(a);
+            const bool clicked = ImGui::InvisibleButton("##row", ImVec2(rw, rowH));
+            const bool hov = ImGui::IsItemHovered();
+            if (clicked) s.selected = static_cast<int>(i);
+            const bool sel = s.selected == static_cast<int>(i);
+            if (sel) cdl->AddRectFilled(a, b, v2e::U(t2::kSel));
+            else if (hov) cdl->AddRectFilled(a, b, v2e::U(t2::kS2));
+            if (sel) cdl->AddRectFilled(a, ImVec2(a.x + P(3.0f), b.y), v2e::U(t2::kAcc));
+            const std::string v = "v" + r.version;
+            cdl->AddText(FMono(), P(16.0f), ImVec2(a.x + P(20.0f), a.y + P(12.0f)), U(th::Text), v.c_str());
+            const float vw = TextW(FMono(), 16.0f, v.c_str());
+            cdl->AddText(FMono(), P(14.0f), ImVec2(a.x + P(20.0f) + vw + P(12.0f), a.y + P(14.0f)), U(th::TextDim), r.date.c_str());
+            if (inRange(&r))
+            {
+                const char* tag = "今回";
+                const float tw = TextW(FBody(), 14.0f, tag) + P(14.0f);
+                const ImVec2 ca(b.x - P(14.0f) - tw, a.y + P(10.0f)), cb(b.x - P(14.0f), a.y + P(34.0f));
+                v2e::paint::StrokeRRect(cdl, v2e::R(ca, cb), v2e::RC(3.0f), v2e::PF(1.0f), v2e::paint::StrokeAlign::Inside, v2e::U(t2::kLineRing));
+                cdl->AddText(FBody(), P(14.0f), ImVec2(ca.x + P(7.0f), ca.y + P(3.0f)), U(th::TextMid), tag);
+            }
+            cdl->PushClipRect(ImVec2(a.x, a.y + P(40.0f)), ImVec2(b.x - P(10.0f), b.y - P(4.0f)), true);
+            cdl->AddText(FBody(), P(14.5f), ImVec2(a.x + P(20.0f), a.y + P(42.0f)), U(sel ? th::Text : th::TextMid), r.headline.c_str(), nullptr, rw - P(34.0f));
+            cdl->PopClipRect();
+            cdl->AddRectFilled(ImVec2(a.x + P(20.0f), b.y - th::HairPx()), ImVec2(b.x, b.y), U(th::Border, 0.7f));
+            ImGui::PopID();
+        }
+        ImGui::SetCursorScreenPos(b0);
+        ImGui::Dummy(ImVec2(rw, rowH * static_cast<float>(s.history.size())));
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+
+    // ---- 右: 選んだ版 ----
+    const relnotes::Release* top = s.history.empty() ? nullptr : s.history[static_cast<size_t>(s.selected)];
+    ImGui::SetCursorScreenPos(ImVec2(wp.x + leftW, wp.y));
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, P(8.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4());
+    if (ImGui::BeginChild("##wn_body", ImVec2(ws.x - leftW, bodyH), ImGuiChildFlags_None, ImGuiWindowFlags_NoNavInputs))
+    {
+        ImDrawList* cdl = ImGui::GetWindowDrawList();
+        const ImVec2 base0 = ImGui::GetCursorScreenPos();
+        const float x0 = base0.x + P(32.0f);
+        const float w = ws.x - leftW - P(32.0f) * 2.0f - P(8.0f);
+        float y = base0.y + P(26.0f);
+
+        // 見出し
+        {
+            int f[3];
+            const bool upgraded = !s.manual && relnotes::ParseVersion(s.from, f) && relnotes::CompareVersions(s.from, s.to) < 0;
+            const float px = 28.0f;
+            float x = x0;
+            auto seg = [&](const char* t, const ImVec4& c) { cdl->AddText(FBold(), P(px), ImVec2(x, y), U(c), t); x += TextW(FBold(), px, t); };
+            const std::string vTo = "v" + s.to;
+            if (upgraded)
+            {
+                seg(("v" + s.from).c_str(), th::TextDim);
+                x += P(12.0f);
+                ui::DrawIconCentered(cdl, ICON_ARROW_RIGHT, ImVec2(x + P(11.0f), y + P(px) * 0.5f + P(1.0f)), U(th::TextDim), P(22.0f));
+                x += P(36.0f);
+                seg(vTo.c_str(), th::Text);
+                x += P(10.0f);
+                seg("に更新しました", th::Text);
+            }
+            else
+            {
+                seg(vTo.c_str(), th::Text);
+                x += P(10.0f);
+                seg("の更新内容", th::Text);
+            }
+            y += P(px) + P(14.0f);
+            if (top)
+            {
+                char line[512];
+                std::snprintf(line, sizeof(line), "%s   %s", top->date.c_str(), top->headline.c_str());
+                y += Wrapped(cdl, FBody(), 16.0f, ImVec2(x0, y), U(th::TextMid), line, w) + P(22.0f);
+            }
+        }
+
+        if (top && !top->highlights.empty())
+        {
+            char hd[32];
+            std::snprintf(hd, sizeof(hd), "%d", static_cast<int>(top->highlights.size()));
+            cdl->AddText(FBold(), P(18.0f), ImVec2(x0, y), U(th::Text), "注目");
+            cdl->AddText(FMono(), P(14.0f), ImVec2(x0 + TextW(FBold(), 18.0f, "注目") + P(10.0f), y + P(3.0f)), U(th::TextDim), hd);
+            y += P(34.0f);
+            const float gap = P(16.0f), cw = (w - gap) * 0.5f, cpad = P(20.0f), iconBox = P(56.0f);
+            const float textX = cpad + iconBox + P(16.0f), titleW = cw - textX - cpad, bodyW = titleW;
+            for (size_t i = 0; i < top->highlights.size(); i += 2)
+            {
+                float rowH = 0.0f;
+                for (size_t c = 0; c < 2 && i + c < top->highlights.size(); ++c)
+                {
+                    const relnotes::Highlight& hl = top->highlights[i + c];
+                    float hh = cpad + TextH(FBold(), 20.0f, titleW, hl.title.c_str()) + P(8.0f) + TextH(FBody(), 16.0f, bodyW, hl.body.c_str());
+                    if (!hl.detail.empty()) hh += P(10.0f) + TextH(FBody(), 14.5f, bodyW, hl.detail.c_str());
+                    hh += cpad;
+                    rowH = std::max(rowH, std::max(hh, cpad * 2.0f + iconBox));
+                }
+                for (size_t c = 0; c < 2 && i + c < top->highlights.size(); ++c)
+                {
+                    const relnotes::Highlight& hl = top->highlights[i + c];
+                    const ImVec2 a(x0 + static_cast<float>(c) * (cw + gap), y), b(a.x + cw, y + rowH);
+                    cdl->AddRectFilled(a, b, v2e::U(t2::kS1), v2e::PF(6.0f));
+                    v2e::paint::StrokeRRect(cdl, v2e::R(a, b), v2e::RC(6.0f), v2e::PF(1.0f), v2e::paint::StrokeAlign::Inside, v2e::U(t2::kLineStrong));
+                    const ImVec2 ia(a.x + cpad, a.y + cpad), ib(ia.x + iconBox, ia.y + iconBox);
+                    cdl->AddRectFilled(ia, ib, v2e::U(t2::kS0), v2e::PF(6.0f));
+                    v2e::paint::StrokeRRect(cdl, v2e::R(ia, ib), v2e::RC(6.0f), v2e::PF(1.0f), v2e::paint::StrokeAlign::Inside, v2e::U(t2::kLineHair));
+                    const ImVec2 ic((ia.x + ib.x) * 0.5f, (ia.y + ib.y) * 0.5f);
+                    if (!ui::v2::icons::DrawLarge(cdl, LargeAreaIcon(hl.area), ic, P(40.0f)))
+                        ui::DrawIconCentered(cdl, AreaIcon(hl.area), ic, U(th::TextMid), P(24.0f));
+                    float ty = a.y + cpad - P(1.0f);
+                    ty += Wrapped(cdl, FBold(), 20.0f, ImVec2(a.x + textX, ty), U(th::Text), hl.title.c_str(), titleW) + P(8.0f);
+                    ty += Wrapped(cdl, FBody(), 16.0f, ImVec2(a.x + textX, ty), U(th::TextMid), hl.body.c_str(), bodyW);
+                    if (!hl.detail.empty())
+                        Wrapped(cdl, FBody(), 14.5f, ImVec2(a.x + textX, ty + P(10.0f)), U(th::TextDim), hl.detail.c_str(), bodyW);
+                }
+                y += rowH + gap;
+            }
+            y += P(14.0f);
+        }
+
+        if (top && !top->items.empty())
+        {
+            char hd[32];
+            std::snprintf(hd, sizeof(hd), "%d", static_cast<int>(top->items.size()));
+            cdl->AddText(FBold(), P(18.0f), ImVec2(x0, y), U(th::Text), "そのほかの変更");
+            cdl->AddText(FMono(), P(14.0f), ImVec2(x0 + TextW(FBold(), 18.0f, "そのほかの変更") + P(10.0f), y + P(3.0f)), U(th::TextDim), hd);
+            y += P(32.0f);
+            cdl->AddRectFilled(ImVec2(x0, y), ImVec2(x0 + w, y + th::HairPx()), U(th::Border));
+            const float pillCol = P(92.0f), titleCol = P(300.0f), pad = P(14.0f);
+            const float bodyCol = std::max(P(120.0f), w - pillCol - titleCol - pad);
+            const relnotes::Kind kinds[] = { relnotes::Kind::Feature, relnotes::Kind::Improvement, relnotes::Kind::Fix };
+            for (relnotes::Kind k : kinds)
+            {
+                for (const relnotes::Item& it : top->items)
+                {
+                    if (it.kind != k) continue;
+                    const float h1 = TextH(FBold(), 16.5f, titleCol - P(16.0f), it.title.c_str());
+                    const float h2 = it.body.empty() ? 0.0f : TextH(FBody(), 16.0f, bodyCol, it.body.c_str());
+                    const float rh = std::max(P(30.0f), std::max(h1, h2)) + pad * 2.0f;
+                    Pill(cdl, ImVec2(x0 + P(4.0f), y + pad - P(2.0f)), relnotes::KindLabel(k), KindTint(k));
+                    Wrapped(cdl, FBold(), 16.5f, ImVec2(x0 + pillCol + P(4.0f), y + pad), U(th::Text), it.title.c_str(), titleCol - P(16.0f));
+                    if (!it.body.empty()) Wrapped(cdl, FBody(), 16.0f, ImVec2(x0 + pillCol + titleCol, y + pad), U(th::TextMid), it.body.c_str(), bodyCol);
+                    y += rh;
+                    cdl->AddRectFilled(ImVec2(x0, y), ImVec2(x0 + w, y + th::HairPx()), U(th::Border));
+                }
+            }
+        }
+        y += P(30.0f);
+        ImGui::SetCursorScreenPos(base0);
+        ImGui::Dummy(ImVec2(ws.x - leftW - P(2.0f), (y - base0.y)));
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+
+    // ---- フッタ ----
+    const float fy = wp.y + ws.y - footerH;
+    dl->AddRectFilled(ImVec2(wp.x, fy), ImVec2(wp.x + ws.x, fy + th::HairPx()), U(th::Border));
+    const float btnH = P(42.0f), pad = P(24.0f);
+    ImGui::SetCursorScreenPos(ImVec2(wp.x + pad, fy + (footerH - btnH) * 0.5f));
+    float noteX = wp.x + pad;
+    {
+        const std::string label = std::string(ICON_EXTERNAL "  GitHub で全文を見る（") + GithubTag(s) + "）";
+        if (ui::v2::Button(label.c_str(), ImVec2(0.0f, btnH))) act = Action::OpenGithub;
+        noteX += ImGui::GetItemRectSize().x + P(16.0f);
+    }
+    dl->AddText(FBody(), P(14.5f), ImVec2(noteX, fy + (footerH - P(14.5f)) * 0.5f), U(th::TextDim), "既定のブラウザでリリースページを開きます");
+    ImGui::SetCursorScreenPos(ImVec2(wp.x + ws.x - pad - P(140.0f), fy + (footerH - btnH) * 0.5f));
+    if (ui::PrimaryButton("閉じる", ImVec2(P(140.0f), btnH))) act = Action::Close;
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        act = Action::Close;
+    return act;
+}
+
+
+
 } // namespace
 
 void Setup(State& s, const std::string& from, const std::string& to, bool manual)
@@ -141,6 +364,8 @@ void Setup(State& s, const std::string& from, const std::string& to, bool manual
     s.releases = manual ? relnotes::History(relnotes::All(), to) : relnotes::Range(relnotes::All(), from, to);
     s.expanded.assign(s.releases.size(), 0);
     if (!s.expanded.empty()) s.expanded[0] = 1;      // 新しい版だけ開く
+    s.history.clear();
+    s.selected = 0;
     s.enterClockSec = -1.0;                          // 次の Draw で入場の時計を今に置く（開くたびにカードが入り直す）
 }
 
@@ -154,8 +379,11 @@ std::string TitleText(const State& s)
     return "v" + s.to + " の更新内容";
 }
 
+bool UseV2Layout() { return v2e::On(); }
+
 Action Draw(State& s)
 {
+    if (v2e::On()) return DrawV2(s);
     Action act = Action::None;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 wp = ImGui::GetWindowPos();

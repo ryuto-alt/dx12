@@ -53,6 +53,7 @@ struct TextSpec
     float size;        // DIP
     float lineH;       // 行の高さ DIP
     float trackEm;     // 字間（em）
+    bool bold = false; // UI v2 のみ。太め（SemiBold）。OFF の経路は false のまま
 };
 
 // 点（brand::Pt）の配列から閉じた多角形の図形を足す
@@ -111,7 +112,8 @@ struct GaugeRenderer::Impl
     bool BuildGeometries();
     void LoadFont(const std::wstring& file);
     void ResetFonts() { formats.clear(); layouts.clear(); }
-    IDWriteTextFormat* Format(float size, float lineH);
+    IDWriteTextFormat* Format(float size, float lineH, bool bold = false);
+    bool RenderV2(const GaugeFrame& f, const SplashInfo& info);   // UI v2（A+）の描き方（見本 aplus/splash.png・loading.png）
     IDWriteTextLayout* Layout(const std::wstring& s, const TextSpec& ts, float maxW, DWRITE_TEXT_ALIGNMENT al);
     float TextW(const std::wstring& s, const TextSpec& ts);
     float Baseline(const std::wstring& s, const TextSpec& ts);
@@ -252,18 +254,20 @@ void GaugeRenderer::Impl::LoadFont(const std::wstring& file)
     family = kFontFamilyCustom;
 }
 
-IDWriteTextFormat* GaugeRenderer::Impl::Format(float size, float lineH)
+IDWriteTextFormat* GaugeRenderer::Impl::Format(float size, float lineH, bool bold)
 {
     wchar_t key[48];
-    swprintf(key, 48, L"%.3f|%.3f", size, lineH);
+    swprintf(key, 48, L"%.3f|%.3f|%d", size, lineH, bold ? 1 : 0);
     auto it = formats.find(key);
     if (it != formats.end()) return it->second.Get();
     ComPtr<IDWriteTextFormat> f;
-    // 太さは Light だけ（収録しているのが Light 1 本。太字を頼むと擬似ボールドが掛かるので頼まない）
-    if (FAILED(dw->CreateTextFormat(family.c_str(), collection.Get(), DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_STYLE_NORMAL,
+    // 太さは Light だけ（収録しているのが Light 1 本。太字を頼むと擬似ボールドが掛かるので頼まない）。
+    // UI v2（A+）は薄い字を嫌うので、和文のフォールバック（システム書体）が Regular / SemiBold で出るよう頼む。
+    const DWRITE_FONT_WEIGHT wt = v2 ? (bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_REGULAR) : DWRITE_FONT_WEIGHT_LIGHT;
+    if (FAILED(dw->CreateTextFormat(family.c_str(), collection.Get(), wt, DWRITE_FONT_STYLE_NORMAL,
                                     DWRITE_FONT_STRETCH_NORMAL, size, L"ja-jp", &f)))
     {
-        if (FAILED(dw->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_STYLE_NORMAL,
+        if (FAILED(dw->CreateTextFormat(L"Segoe UI", nullptr, wt, DWRITE_FONT_STYLE_NORMAL,
                                         DWRITE_FONT_STRETCH_NORMAL, size, L"ja-jp", &f)))
             return nullptr;
     }
@@ -278,12 +282,12 @@ IDWriteTextFormat* GaugeRenderer::Impl::Format(float size, float lineH)
 IDWriteTextLayout* GaugeRenderer::Impl::Layout(const std::wstring& s, const TextSpec& ts, float maxW, DWRITE_TEXT_ALIGNMENT al)
 {
     wchar_t head[96];
-    swprintf(head, 96, L"%.3f|%.3f|%.3f|%.1f|%d|", ts.size, ts.lineH, ts.trackEm, maxW, static_cast<int>(al));
+    swprintf(head, 96, L"%.3f|%.3f|%.3f|%.1f|%d|%d|", ts.size, ts.lineH, ts.trackEm, maxW, static_cast<int>(al), ts.bold ? 1 : 0);
     const std::wstring key = std::wstring(head) + s;
     auto it = layouts.find(key);
     if (it != layouts.end()) return it->second.Get();
     if (layouts.size() > 512) layouts.clear();
-    IDWriteTextFormat* fmt = Format(ts.size, ts.lineH);
+    IDWriteTextFormat* fmt = Format(ts.size, ts.lineH, ts.bold);
     if (!fmt) return nullptr;
     ComPtr<IDWriteTextLayout> l;
     if (FAILED(dw->CreateTextLayout(s.c_str(), static_cast<UINT32>(s.size()), fmt, maxW, ts.lineH * 2.0f, &l))) return nullptr;
@@ -986,6 +990,7 @@ bool GaugeRenderer::Impl::Render(const GaugeFrame& f, const SplashInfo& info)
     if (info.hasAccent) pal.accent =GaugeHex(info.accentRgb);   // 配布ゲームのアクセント色（読みやすさは SplashGame.h が検査済み）
     if (rich && materialDir.empty() && !info.fontFile.empty())   // <assets>/editor/splash/fonts/x.ttf の隣の material/
         materialDir = (std::filesystem::path(info.fontFile).parent_path().parent_path() / L"material").wstring();
+    if (v2) return RenderV2(f, info);   // UI v2（A+）: 別の描き方（OFF の経路は下をそのまま通る）
     if (NeedBake(info))
     {
         if (!BakeAll(info)) return false;
@@ -1058,6 +1063,398 @@ bool GaugeRenderer::Impl::Render(const GaugeFrame& f, const SplashInfo& info)
     dc->SetTransform(scaleXf);
     DrawLayer(layerUi.Get(), rv.ui);
     DrawUiDynamic(f, rv, info);
+    const HRESULT hr = dc->EndDraw();
+    if (FAILED(hr)) { err = "EndDraw"; return false; }
+    return true;
+}
+
+// ===========================================================================
+// UI v2（A+）の起動画面 / ロード表示（見本 aplus/splash.png・loading.png）。
+//   ・270° の文字盤（000 が左下、100 が右下。目盛りの帯・数字・進捗の弧・黄の針は 1 本だけ・真上の校正三角）
+//   ・右に眉書き・ロゴ + ワードマーク・大きな % の数字・目盛りの進捗帯・工程の 5 本の帯・下の情報欄
+//   ・文字は 14 以上（補助）/ 15 以上（本文）。色は tokens の t1〜t3 だけ
+//   ・動きは今までの GaugeFrame（出現・ロック・引き継ぎ）に従う。針と弧は実進捗（info.progress）で動く
+// 静的な層のキャッシュは使わず、毎フレーム全部描く（図形は数百個）。ui.v2 が OFF のときはここを通らない。
+// ===========================================================================
+bool GaugeRenderer::Impl::RenderV2(const GaugeFrame& f, const SplashInfo& info)
+{
+    const GaugeGeo& g = G();
+    const float k = g.k;
+    const GaugeRgba kS0 = GaugeHex(0x121211), kS1 = GaugeHex(0x1B1A19), kT1 = GaugeHex(0xEDE9E1), kT2 = GaugeHex(0xD2CDC4), kT3 = GaugeHex(0xB4AFA6);
+    const GaugeRgba kHair = GaugeHex(0x2A2926), kStrong = GaugeHex(0x3D3B37), kRing = GaugeHex(0x4A4843);
+    const GaugeRgba acc = pal.accent;
+    const GaugeReveal rv = EvaluateReveal(f);
+    ComPtr<ID2D1Factory> fac;
+    dc->GetFactory(&fac);
+
+    // 文字: 補助でも 14 以上。大きい字は k で縮めるが、14 を割らない
+    auto Tv = [&](float size, float trackEm = 0.f, float lineMul = 1.35f, bool bold = false) {
+        const float s = std::max(size * k, std::min(size, 14.f));
+        return TextSpec{ s, s * lineMul, trackEm, bold };
+    };
+    auto TextC = [&](const std::wstring& s, const TextSpec& ts, float x, float cy, const GaugeRgba& c, double a,
+                     float maxW = 2000.f, DWRITE_TEXT_ALIGNMENT al = DWRITE_TEXT_ALIGNMENT_LEADING) {
+        Text(s, ts, x, cy - ts.lineH * 0.5f, c, a, maxW, al);   // 行の中央を cy に置く
+    };
+    auto Arc = [&](float cx, float cy, float r, double a0, double a1, const GaugeRgba& c, double al, float w) {
+        if (a1 - a0 < 0.05 || al <= 0.0) return;
+        ComPtr<ID2D1PathGeometry> pg;
+        if (FAILED(fac->CreatePathGeometry(&pg))) return;
+        ComPtr<ID2D1GeometrySink> sk;
+        if (FAILED(pg->Open(&sk))) return;
+        float sx, sy, ex, ey;
+        Polar(cx, cy, a0, r, sx, sy);
+        Polar(cx, cy, a1, r, ex, ey);
+        sk->BeginFigure(D2D1::Point2F(sx, sy), D2D1_FIGURE_BEGIN_HOLLOW);
+        sk->AddArc(D2D1::ArcSegment(D2D1::Point2F(ex, ey), D2D1::SizeF(r, r), 0.f, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                                    (a1 - a0) > 180.0 ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
+        sk->EndFigure(D2D1_FIGURE_END_OPEN);
+        sk->Close();
+        solid->SetColor(Col(c, al));
+        dc->DrawGeometry(pg.Get(), solid.Get(), w);
+    };
+    auto Circle = [&](float cx, float cy, float r, const GaugeRgba& c, double al, float w) {
+        solid->SetColor(Col(c, al));
+        dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), solid.Get(), w);
+    };
+    auto Disc = [&](float cx, float cy, float r, const GaugeRgba& c, double al) {
+        solid->SetColor(Col(c, al));
+        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), solid.Get());
+    };
+    auto FillRect = [&](float x0, float y0, float x1, float y1, const GaugeRgba& c, double al) {
+        solid->SetColor(Col(c, al));
+        dc->FillRectangle(D2D1::RectF(x0, y0, x1, y1), solid.Get());
+    };
+    auto Mark = [&](float hubX, float hubY, float K, const GaugeRgba& c, double al) {
+        solid->SetColor(Col(c, al));
+        dc->SetTransform(D2D1::Matrix3x2F::Translation(-brand::kHubCenter.x, -brand::kHubCenter.y) * D2D1::Matrix3x2F::Scale(K, K) *
+                         D2D1::Matrix3x2F::Translation(hubX, hubY) * D2D1::Matrix3x2F::Scale(Sc(), Sc()));
+        dc->FillGeometry(markU.Get(), solid.Get());
+        dc->SetTransform(D2D1::Matrix3x2F::Scale(Sc(), Sc()));
+    };
+
+    // 270° の文字盤。angle(frac) = -135 + 270 * frac（0 = 真上、時計回り）。
+    struct DialIn { float cx, cy, R, u; double frac; bool labels, minor; bool needle; float markK; bool showMark; };
+    auto Dial = [&](const DialIn& d) {
+        const double ra0 = handoff::RingAlpha(f.handoffT, 0), ra1 = handoff::RingAlpha(f.handoffT, 1);
+        const double ra2 = handoff::RingAlpha(f.handoffT, 2), ra3 = handoff::RingAlpha(f.handoffT, 3);
+        const float u = d.u;
+        const double dial = rv.dial;
+        auto ang = [](double fr) { return -135.0 + 270.0 * fr; };
+        Circle(d.cx, d.cy, d.R, kRing, dial * ra0, 1.5f);
+        // 目盛りの帯（101 本。000〜100）
+        const float rOut = d.R - 8.f * u;
+        for (std::uint32_t i = 0; i <= 100; ++i)
+        {
+            if (i > rv.litTicks) break;
+            const bool major = i % 10 == 0, mid = i % 5 == 0;
+            if (!d.minor && !mid) continue;
+            const float ln = (major ? 24.f : (mid ? 15.f : 8.f)) * u;
+            float x0, y0, x1, y1;
+            Polar(d.cx, d.cy, ang(i / 100.0), rOut, x0, y0);
+            Polar(d.cx, d.cy, ang(i / 100.0), rOut - ln, x1, y1);
+            Line(x0, y0, x1, y1, major ? kT2 : (mid ? kT3 : kRing), (major ? 1.0 : (mid ? 0.8 : 0.9)) * dial * ra0, major ? 2.f : 1.f);
+        }
+        // 数字（000〜100 を 10 刻み。14 以上）
+        if (d.labels)
+        {
+            const TextSpec ts = Tv(14.f, 0.f, 1.2f);
+            for (int i = 0; i <= 10; ++i)
+            {
+                float x, y;
+                Polar(d.cx, d.cy, ang(i / 10.0), d.R - 44.f * u, x, y);
+                wchar_t buf[8];
+                swprintf(buf, 8, L"%03d", i * 10);
+                Text(buf, ts, x - TextW(buf, ts) * 0.5f, y - ts.lineH * 0.5f, i % 5 == 0 ? kT2 : kT3, rv.labels * ra1);
+            }
+        }
+        // 弧の軌道と進捗
+        const float rArc = d.R - 70.f * u;
+        Arc(d.cx, d.cy, rArc, ang(0.0), ang(1.0), kStrong, dial * ra2, 1.5f);
+        const double fr = std::max(0.0, std::min(d.frac, 1.0));
+        if (f.needleShown && fr > 0.0) Arc(d.cx, d.cy, rArc, ang(0.0), ang(fr), acc, 0.95 * ra2, 2.5f);
+        // 中央の円盤とロゴ
+        Disc(d.cx, d.cy, 87.f * u, kS1, dial);
+        Circle(d.cx, d.cy, 87.f * u, kHair, dial, 1.f);
+        Circle(d.cx, d.cy, 80.f * u, kHair, dial * 0.7, 1.f);
+        if (d.showMark && f.handoffPhase < 1) Mark(d.cx, d.cy, d.markK, kT1, dial);
+        // 黄の針は 1 本だけ（円盤の縁から目盛りの手前まで）
+        if (d.needle && f.needleShown && ra3 > 0.0)
+        {
+            float x0, y0, x1, y1;
+            Polar(d.cx, d.cy, ang(fr), 87.f * u, x0, y0);
+            Polar(d.cx, d.cy, ang(fr), d.R - 5.f * u, x1, y1);
+            Line(x0, y0, x1, y1, acc, ra3, 1.6f);
+        }
+        // 校正三角（真上の外側。ロックで面になる）
+        if (rv.litTicks >= 100 && ra0 > 0.0)
+        {
+            ComPtr<ID2D1PathGeometry> pg;
+            if (SUCCEEDED(fac->CreatePathGeometry(&pg)))
+            {
+                ComPtr<ID2D1GeometrySink> s;
+                if (SUCCEEDED(pg->Open(&s)))
+                {
+                    s->BeginFigure(D2D1::Point2F(d.cx - 7.f * u, d.cy - d.R - 15.f * u), D2D1_FIGURE_BEGIN_FILLED);
+                    s->AddLine(D2D1::Point2F(d.cx + 7.f * u, d.cy - d.R - 15.f * u));
+                    s->AddLine(D2D1::Point2F(d.cx, d.cy - d.R - 3.f * u));
+                    s->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    s->Close();
+                    solid->SetColor(Col(acc, ra0));
+                    if (f.locked) dc->FillGeometry(pg.Get(), solid.Get());
+                    else dc->DrawGeometry(pg.Get(), solid.Get(), 1.5f, roundJoin.Get());
+                }
+            }
+        }
+    };
+
+    // 目盛りの進捗帯（100 本。点灯 = 黄、残り = 灰。今の位置だけ長い）
+    auto TickBar = [&](float x0, float x1, float yBottom, float u, double prog, double al) {
+        const float step = (x1 - x0) / 100.f;
+        const int cur = static_cast<int>(std::floor(std::max(0.0, std::min(prog, 1.0)) * 100.0));
+        for (int i = 0; i <= 100; ++i)
+        {
+            const bool major = i % 10 == 0;
+            const float h = (major ? 20.f : 13.f) * u;
+            const bool lit = i <= cur && prog > 0.0;
+            const float x = x0 + i * step;
+            if (i == cur && prog > 0.0) Line(x, yBottom - 27.f * u, x, yBottom, acc, al, 2.f);
+            else Line(x, yBottom - h, x, yBottom, lit ? acc : kRing, (lit ? 0.9 : 0.8) * al, major ? 1.5f : 1.f);
+        }
+    };
+
+    dc->BeginDraw();
+    dc->SetTransform(D2D1::Matrix3x2F::Scale(Sc(), Sc()));
+    dc->Clear(Col(kS0));
+    GaugeWindowPixels(layout, dpi, pxW, pxH);
+    const double ui = rv.ui;
+    const double prog = std::max(0.0, std::min(info.progress, 1.0));
+    const int n = static_cast<int>(info.steps.size());
+    const int cur = std::max(0, std::min(info.stepCur, std::max(0, n - 1)));
+
+    // 枠（1px の線だけ。トンボ・方眼は無し）
+    {
+        const float in = 24.f * k;
+        solid->SetColor(Col(kHair, std::max(rv.grid, 0.f)));
+        dc->DrawRectangle(D2D1::RectF(in + 0.5f, in + 0.5f, g.W - in - 0.5f, g.H - in - 0.5f), solid.Get(), 1.f);
+    }
+
+    if (info.loadingMode)
+    {
+        // ---------------- ロード表示: 中央 1 列（見本 loading.png）----------------
+        const float W = g.W, H = g.H, u = H / 900.f, cx = W * 0.5f;
+        const float R = 125.f * u;
+        const float dcy = H * 0.37f;
+        // 眉書き（両側に線）
+        if (!info.eyebrowText.empty())
+        {
+            const TextSpec ts = Tv(14.f, 0.22f, 1.3f);
+            const float tw = TextW(info.eyebrowText, ts);
+            const float ey = dcy - R - 52.f * u;
+            TextC(info.eyebrowText, ts, cx - tw * 0.5f, ey, kT3, ui);
+            Line(cx - tw * 0.5f - 18.f - 40.f * u, ey, cx - tw * 0.5f - 18.f, ey, kRing, ui, 1.f);
+            Line(cx + tw * 0.5f + 18.f, ey, cx + tw * 0.5f + 18.f + 40.f * u, ey, kRing, ui, 1.f);
+        }
+        DialIn d{ cx, dcy, R, 0.47f * u, prog, false, true, true, 0.f, false };
+        // 小さな文字盤: 数字は 14 では混むので出さず、目盛りと弧と針（黄 1 本）+ 中央の黄の点
+        Dial(d);
+        Disc(cx, dcy, 87.f * d.u, kS1, 0.0);
+        Disc(cx, dcy, 6.f, acc, rv.dial);
+        // 大きな % と文言
+        const TextSpec big{ std::max(70.f * u, 40.f), std::max(70.f * u, 40.f), -0.02f };
+        wchar_t pc[16];
+        swprintf(pc, 16, L"%d", static_cast<int>(std::lround(prog * 100.0)));
+        const std::wstring num = pc;
+        const TextSpec pctTs{ 26.f * std::max(u, 0.6f), 26.f * std::max(u, 0.6f), 0.f };
+        const float nw = TextW(num, big), pw = TextW(L"%", pctTs);
+        const float ny = dcy + R + 22.f * u;
+        Text(num, big, cx - (nw + pw + 6.f) * 0.5f, ny, kT1, ui);
+        Text(L"%", pctTs, cx - (nw + pw + 6.f) * 0.5f + nw + 6.f, ny + Baseline(num, big) - Baseline(L"%", pctTs), kT3, ui);
+        const float ty = ny + big.lineH + 10.f * u;
+        TextC(info.stepTitle, Tv(20.f, 0.f, 1.4f, true), cx - 300.f * u, ty + 12.f, kT1, ui, 600.f * u, DWRITE_TEXT_ALIGNMENT_CENTER);
+        const float barW = 426.f * u;
+        TickBar(cx - barW * 0.5f, cx + barW * 0.5f, ty + 62.f * u, u, prog, ui);
+        if (!info.stepDetail.empty())
+        {
+            const float hy = ty + 100.f * u;
+            Line(cx - 270.f * u, hy - 18.f * u, cx + 270.f * u, hy - 18.f * u, kHair, ui, 1.f);
+            const TextSpec lab = Tv(14.f, 0.04f, 1.4f), body = Tv(15.f, 0.f, 1.4f);
+            TextC(L"ヒント", lab, cx - 270.f * u, hy + 6.f, kT3, ui);
+            TextC(info.stepDetail, body, cx - 270.f * u + TextW(L"ヒント", lab) + 16.f, hy + 6.f, kT2, ui, 540.f * u - 90.f);
+        }
+        dc->SetTransform(D2D1::Matrix3x2F::Identity());
+        const HRESULT hrl = dc->EndDraw();
+        if (FAILED(hrl)) { err = "EndDraw"; return false; }
+        return true;
+    }
+
+    // ---------------- 起動画面（見本 splash.png）----------------
+    {
+        DialIn d{ g.dcx, g.dcy, g.rBezel, k, prog, g.labels, g.minor, true, g.K, true };
+        Dial(d);
+    }
+    const float colX = L::kColX * k, colW = L::kColW * k;
+    // 上端の左: UNO ENGINE – 起動シーケンス 04 / 05
+    {
+        const TextSpec brandTs = Tv(14.f, 0.28f, 1.3f, true), head = Tv(14.f, 0.04f, 1.3f), mono = Tv(14.f, 0.08f, 1.3f);
+        const float y = 52.f * k;
+        TextC(L"UNO ENGINE", brandTs, 52.f, y, kT1, ui);
+        float x = 52.f + TextW(L"UNO ENGINE", brandTs) + 14.f;
+        std::wstring hd = info.projectMode ? (info.isNew ? L"新しいプロジェクトを作成" : L"プロジェクトを開く") : L"起動シーケンス";
+        if (!info.headText.empty()) hd = info.headText;
+        TextC(L"–", head, x, y, kT3, ui);
+        x += TextW(L"–", head) + 10.f;
+        TextC(hd, head, x, y, kT2, ui);
+        x += TextW(hd, head) + 10.f;
+        wchar_t seq[24];
+        swprintf(seq, 24, L"%02d / %02d", cur + 1, std::max(n, 1));
+        TextC(seq, mono, x, y, kT1, ui);
+        // 上端の右: CALIBRATION 校正中
+        const std::wstring& done = info.statusDone.empty() ? kStatusDone : info.statusDone;
+        const std::wstring& work = info.statusWorking.empty() ? kStatusWorking : info.statusWorking;
+        const std::wstring st = f.seated ? done : work;
+        const TextSpec cal = Tv(14.f, 0.28f, 1.3f), stTs = Tv(15.f, 0.f, 1.3f, true);
+        const float right = g.W - 52.f;
+        const float sw = TextW(st, stTs), cw = TextW(L"CALIBRATION", cal);
+        TextC(st, stTs, right - sw, y, kT1, ui);
+        TextC(L"CALIBRATION", cal, right - sw - 14.f - cw, y, kT3, ui);
+        Line(right - sw - 14.f - cw - 14.f, y - 9.f, right - sw - 14.f - cw - 14.f, y + 9.f, kRing, ui, 1.f);
+    }
+    // 眉書き（線 + 説明）
+    {
+        const float y = 251.f * k;
+        Line(colX, y, colX + 28.f, y, kRing, ui, 1.f);
+        std::wstring eb = info.projectMode ? (info.isNew ? L"新規プロジェクト" : L"プロジェクト") : L"PRECISION REAL-TIME ENGINE";
+        if (info.gameMode) eb = L"起動中";
+        if (!info.eyebrowText.empty()) eb = info.eyebrowText;
+        TextC(eb, Tv(14.f, 0.3f, 1.3f), colX + 42.f, y, kT3, ui);
+    }
+    // ロゴ + ワードマーク / プロジェクト名
+    if (!info.projectMode && !info.gameMode)
+    {
+        const float K1 = 1.16f * k;
+        Mark(colX + 59.5f * k, 367.f * k, K1, kT1, ui * (f.handoffPhase >= 1 ? 0.0 : 1.0));
+        const float cap = 52.f * k;
+        solid->SetColor(Col(kT1, ui));
+        dc->SetTransform(D2D1::Matrix3x2F::Scale(cap / 100.f, cap / 100.f) * D2D1::Matrix3x2F::Translation(colX + 135.f * k, 350.f * k) *
+                         D2D1::Matrix3x2F::Scale(Sc(), Sc()));
+        dc->FillGeometry(wordmark.Get(), solid.Get());
+        dc->SetTransform(D2D1::Matrix3x2F::Scale(Sc(), Sc()));
+        TextC(L"精度で、世界をつくる。", Tv(18.f, 0.34f, 1.4f), colX, 460.f * k, kT2, ui);
+    }
+    else
+    {
+        TextC(info.projectName, Tv(38.f, 0.f, 1.3f, true), colX, 350.f * k, kT1, ui, colW);
+        if (!info.sceneName.empty()) TextC(L"シーン  " + info.sceneName, Tv(15.f, 0.04f, 1.4f), colX, 460.f * k, kT2, ui, colW);
+    }
+    // 実進捗の大きな数字
+    {
+        const TextSpec big{ 92.f * k, 92.f * k, -0.02f }, smallTs{ 28.f * k, 28.f * k, 0.f };
+        const std::wstring num = GaugePercentText(info.progress);
+        const float top = 639.f * k - Baseline(num, big);
+        Text(num, big, colX, top, kT1, ui);
+        const float w = TextW(num, big);
+        Text(L"%", smallTs, colX + w + 8.f, 639.f * k - Baseline(L"%", smallTs), kT3, ui);
+        TextC(info.stepTitle, Tv(20.f, 0.f, 1.4f, true), colX, 595.f * k, kT1, ui, colW, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        TextC(info.stepDetail, Tv(14.5f, 0.02f, 1.4f), colX, 622.f * k, kT3, ui, colW, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        TickBar(colX, colX + colW, 699.f * k, k, prog, ui);
+    }
+    // 工程の帯
+    if (n > 0)
+    {
+        const float y = 724.f * k;
+        if (g.stepBands)
+        {
+            const float gap = 8.f;
+            const float cw = (colW - gap * (n - 1)) / static_cast<float>(n);
+            for (int i = 0; i < n; ++i)
+            {
+                const float x = colX + i * (cw + gap);
+                const SplashStepCell& s = info.steps[static_cast<size_t>(i)];
+                const bool done = i < cur, now = i == cur;
+                if (now) FillRect(x, y, x + cw, y + 2.f, acc, ui);
+                else Line(x, y + 0.5f, x + cw, y + 0.5f, done ? kRing : kStrong, ui, 1.f);
+                const TextSpec nt = Tv(14.f, 0.f, 1.3f), nm = Tv(16.f, 0.f, 1.4f, true);
+                TextC(s.no, nt, x, y + 17.f, now ? kT1 : kT3, ui);
+                if (done && s.sec >= 0.0)
+                {
+                    wchar_t t[16];
+                    swprintf(t, 16, L"%.2f s", s.sec);
+                    TextC(t, nt, x, y + 17.f, kT3, ui, cw, DWRITE_TEXT_ALIGNMENT_TRAILING);
+                }
+                TextC(s.name, nm, x, y + 41.f, now ? kT1 : (done ? kT2 : kT3), ui, cw);
+            }
+        }
+        else
+        {
+            const SplashStepCell& s = info.steps[static_cast<size_t>(cur)];
+            wchar_t t[24];
+            swprintf(t, 24, L"%02d / %02d", cur + 1, n);
+            FillRect(colX, y, colX + colW, y + 2.f, acc, ui);
+            const TextSpec nt = Tv(14.f, 0.f, 1.3f), nm = Tv(16.f, 0.f, 1.4f, true);
+            TextC(t, nt, colX, y + 18.f, kT1, ui);
+            TextC(s.name, nm, colX + TextW(t, nt) + 12.f, y + 18.f, kT1, ui);
+        }
+    }
+    // 左下の版情報
+    {
+        const TextSpec ts = Tv(14.5f, 0.02f, 1.0f);
+        const float lh = std::max(20.5f * k, 20.f);
+        const int nl = std::min<int>(g.verLines, static_cast<int>(info.verLines.size()) + 1);
+        const float y0 = g.H - 97.f * k;
+        for (int i = 0; i < nl; ++i)
+        {
+            const float y = y0 + i * lh;
+            if (i == 0)
+            {
+                TextC(info.version, Tv(14.5f, 0.02f, 1.3f, true), 52.f, y, kT1, ui);
+                const float w = TextW(info.version + L"  ", Tv(14.5f, 0.02f, 1.3f, true));
+                if (!info.verLines.empty()) TextC(info.verLines[0], ts, 52.f + w, y, kT2, ui);
+            }
+            else if (static_cast<size_t>(i) < info.verLines.size()) TextC(info.verLines[static_cast<size_t>(i)], ts, 52.f, y, kT2, ui);
+        }
+    }
+    // 右下の表題欄
+    if (g.titleBlock)
+    {
+        struct Cell { std::wstring label, value; bool full; };
+        std::vector<Cell> cells;
+        cells.push_back({ L"図番", info.drawingNo, false });
+        cells.push_back({ L"尺度", L"1 : 1", true });
+        cells.push_back({ L"公差", L"±0.01", true });
+        wchar_t seq[24];
+        swprintf(seq, 24, L"%02d / %02d", cur + 1, std::max(n, 1));
+        if (!info.projectName.empty()) cells.push_back({ L"プロジェクト", info.projectName, false });
+        else cells.push_back({ L"工程", seq, false });
+        const std::wstring& done = info.statusDone.empty() ? kStatusDone : info.statusDone;
+        const std::wstring& work = info.statusWorking.empty() ? kStatusWorking : info.statusWorking;
+        cells.push_back({ L"状態", f.seated ? done : work, false });
+        const TextSpec lab = Tv(14.f, 0.f, 1.3f), val = Tv(15.f, 0.f, 1.3f);
+        std::vector<float> cw;
+        float total = 0.f;
+        for (const Cell& c : cells)
+        {
+            if (c.full && !g.titleBlockFull) { cw.push_back(0.f); continue; }
+            cw.push_back(std::max(TextW(c.label, lab), TextW(c.value, val)) + 28.f);
+            total += cw.back();
+        }
+        const float h = 47.f * k + (k < 1.f ? 6.f : 0.f);
+        const float x0 = g.W - 52.f - total, y0 = g.H - 43.f - h;
+        FillRect(x0, y0, x0 + total, y0 + h, kS1, ui);
+        solid->SetColor(Col(kStrong, ui));
+        dc->DrawRectangle(D2D1::RectF(x0 + 0.5f, y0 + 0.5f, x0 + total - 0.5f, y0 + h - 0.5f), solid.Get(), 1.f);
+        float x = x0;
+        for (size_t i = 0; i < cells.size(); ++i)
+        {
+            if (cw[i] <= 0.f) continue;
+            if (x > x0 + 1.f) Line(std::floor(x) + 0.5f, y0 + 1.f, std::floor(x) + 0.5f, y0 + h - 1.f, kHair, ui, 1.f);
+            TextC(cells[i].label, lab, x + 14.f, y0 + h * 0.30f, kT3, ui);
+            const bool pin = i == 0;
+            TextC(cells[i].value, val, x + 14.f, y0 + h * 0.72f, kT1, ui * (pin ? f.pinT : 1.0));
+            x += cw[i];
+        }
+    }
+    dc->SetTransform(D2D1::Matrix3x2F::Identity());
     const HRESULT hr = dc->EndDraw();
     if (FAILED(hr)) { err = "EndDraw"; return false; }
     return true;

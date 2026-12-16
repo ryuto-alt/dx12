@@ -289,6 +289,7 @@ int RunGaugeDump(const Options& o)
     sp::GaugeLayout lay;
     lay.tier = o.tier == "M" ? sp::GaugeTier::M : (o.tier == "S" ? sp::GaugeTier::S : sp::GaugeTier::L);
     lay.geo = sp::MakeGaugeGeo(lay.tier);
+    if (sp::UiV2Requested()) sp::ApplyGaugeV2Geo(lay.geo);   // UI v2: 文字盤の位置（引き継ぎの出発点も同じ値）
     sp::GaugeSurface surf;
     sp::OffscreenPresenter offscreen(surf);   // --splash-dump は窓なし（読み戻しで受ける）
     if (!surf.Init(o.dpi, lay, o.warp))

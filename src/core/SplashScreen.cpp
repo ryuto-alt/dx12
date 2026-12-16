@@ -430,6 +430,7 @@ DWORD WINAPI SplashThread(LPVOID)
         if (GetMonitorInfoW(mon, &mi)) work = mi.rcWork;
         scale = sp::MonitorDpiScale(mon);   // 段階 L/M/S と窓の物理サイズは、そのモニターの倍率で決める（混在 DPI）
         gLayout = sp::PickGaugeLayout((work.right - work.left) / scale, (work.bottom - work.top) / scale);
+        if (sp::UiV2Requested()) sp::ApplyGaugeV2Geo(gLayout.geo);   // UI v2: 文字盤の位置（引き継ぎの出発点も同じ値）
         sp::GaugeWindowPixels(gLayout, scale, winW, winH);
         posX = work.left + ((work.right - work.left) - winW) / 2;
         posY = work.top + ((work.bottom - work.top) - winH) / 2;
