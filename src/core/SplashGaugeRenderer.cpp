@@ -1303,8 +1303,8 @@ bool GaugeRenderer::Impl::RenderV2(const GaugeFrame& f, const SplashInfo& info)
         float x = 52.f + TextW(L"UNO ENGINE", brandTs) + 14.f;
         std::wstring hd = info.projectMode ? (info.isNew ? L"新しいプロジェクトを作成" : L"プロジェクトを開く") : L"起動シーケンス";
         if (!info.headText.empty()) hd = info.headText;
-        TextC(L"–", head, x, y, kT3, ui);
-        x += TextW(L"–", head) + 10.f;
+        TextC(L"—", head, x, y, kT3, ui);   // 起動画面の書体（splash_subset）にある字（en dash は無い）
+        x += TextW(L"—", head) + 10.f;
         TextC(hd, head, x, y, kT2, ui);
         x += TextW(hd, head) + 10.f;
         wchar_t seq[24];

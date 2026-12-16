@@ -538,6 +538,7 @@ int main(int argc, char** argv)
 {
     if (argc < 2) { std::printf("usage: SplashMaterialTests <repo-root> [--update-golden] [--dump <dir>] [--gpu-timing]\n"); return 2; }
     const fs::path root = argv[1];
+    sp::SetUiV2Pref(false);   // v3.8.0: UI v2 が既定。このテストは従来の（標準・ゴールデンの）見た目を見る
     bool update = false;
     fs::path dump;
     bool gpuTiming = false;

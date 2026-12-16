@@ -903,6 +903,7 @@ int main(int argc, char** argv)
 {
     if (argc < 2) { std::printf("usage: SplashGaugeRendererTests <repo-root> [--update-golden]\n"); return 2; }
     const fs::path root = argv[1];
+    sp::SetUiV2Pref(false);   // v3.8.0: UI v2 が既定。このテストは従来の（標準・ゴールデンの）見た目を見る
     const bool update = argc >= 3 && std::strcmp(argv[2], "--update-golden") == 0;
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     Test_Pure(root);
