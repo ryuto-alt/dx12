@@ -26,6 +26,7 @@
 #include "gui/uiv2/UiV2Icons.h"
 #include "gui/uiv2/UiV2Motion.h"
 #include "gui/uiv2/UiV2Gallery.h"
+#include "gui/uiv2/UiV2Theme.h"
 #include "editor/UiMotion.h"   // ui::anim の Instant 入力（--background / 仮想入力。W1 A4）
 
 #include <filesystem>
@@ -876,6 +877,13 @@ void ImGuiManager::EnableUiV2(const std::wstring& shaderDir, bool openGallery)
     m_uiV2ShaderDir = shaderDir;
     m_uiV2Ready = ui::v2::Renderer::Get().Init(m_device->GetDevice(), m_queue, m_rtvFormat, shaderDir, m_frameCount);
     ui::v2::ShapeStore::Get().SetEnabled(m_uiV2Ready);
+    if (m_uiV2Ready && g_editorStyle && theme::BaseStyleValid())
+    {
+        // R1: エディタのトークンと基準スタイルを A+ へ（OFF の起動では通らない＝既定の見た目は不変）。
+        ui::v2::PatchTheme();
+        ui::v2::PatchStyle(theme::BaseStyle());
+        g_appliedScale = 0.0f;   // 次の ApplyUiScale で基準から作り直す
+    }
     Logger::Info("UI v2: 有効（形の層 {}、ギャラリー {}）", m_uiV2Ready ? "OK" : "無効", openGallery ? "開く" : "閉じる");
 }
 

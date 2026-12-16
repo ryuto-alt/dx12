@@ -799,6 +799,12 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                         // UI v2（A+ の自前レンダラー）をこの起動だけ有効にする（設定 ui.v2 は既定 OFF）。
                         dx12e::ui::v2::Cli().force = true;
                     }
+                    else if (wcscmp(argv[i], L"--ui-v2-dense") == 0)
+                    {
+                        // UI v2 を有効にして、詰め密度（行 26 / 部品 26）にする。
+                        dx12e::ui::v2::Cli().force = true;
+                        dx12e::ui::v2::Cli().dense = true;
+                    }
                     else if (wcscmp(argv[i], L"--ui-v2-gallery") == 0)
                     {
                         // 開発用: UI v2 を有効にして、ギャラリー窓（components.html と同じ並び）を開く。

@@ -6,6 +6,7 @@
 #include "editor/UiWidgetsGg.h"
 #include "editor/UiTokens.h"
 #include "editor/UiMotion.h"
+#include "editor/UiV2Editor.h"
 #include "editor/ThemeGraphite.gen.h"
 
 #pragma warning(push)
@@ -79,6 +80,21 @@ void AxisTag(ImDrawList* dl, ImVec2 mn, ImVec2 mx, int axis, bool drag)
 {
     const th::gg::GgSpec* g = Gg();
     if (!g || !dl) return;
+    if (v2e::On())
+    {
+        // A+: 左端に軸色の 3px の帯 + 軸名（軸色）。ドラッグ中は面に軸色を薄く。
+        const v2e::tok::Rgba ac = axis == 0 ? v2e::tok::kAxisX : axis == 1 ? v2e::tok::kAxisY : axis == 2 ? v2e::tok::kAxisZ : v2e::tok::kT3;
+        const float w = Lx(g->layout.axisTagW);
+        const float px = v2e::PF(1.0f);
+        if (drag) v2e::paint::FillRRect(dl, v2e::paint::Rect{mn.x + px, mn.y + px, mn.x + w, mx.y - px}, v2e::paint::Corners{v2e::PF(3.0f), 0, 0, v2e::PF(3.0f)}, v2e::UA(ac, 0.18f));
+        v2e::paint::FillRRect(dl, v2e::paint::Rect{mn.x + px, mn.y + px, mn.x + v2e::PF(3.0f) + px, mx.y - px},
+                              v2e::paint::Corners{v2e::PF(2.0f), 0, 0, v2e::PF(2.0f)}, v2e::U(ac));
+        static const char kN[4][2] = { "X", "Y", "Z", "W" };
+        const char* t = kN[axis < 0 ? 0 : (axis > 3 ? 3 : axis)];
+        const ImVec2 ts = ImGui::CalcTextSize(t);
+        dl->AddText(ImVec2(std::floor(mn.x + v2e::PF(3.0f) + (w - v2e::PF(3.0f) - ts.x) * 0.5f + 0.5f + v2e::PF(2.0f)), std::floor((mn.y + mx.y - ts.y) * 0.5f + 0.5f)), v2e::U(ac), t);
+        return;
+    }
     const ImVec4& c = axis == 0 ? g->axis.x : axis == 1 ? g->axis.y : axis == 2 ? g->axis.z : Pal().textDim;
     const float w = Lx(g->layout.axisTagW);
     const float bar = std::max(th::HairPx(), th::AccentPx());

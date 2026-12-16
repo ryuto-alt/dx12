@@ -12,6 +12,7 @@ add_library(Gui STATIC
     uiv2/UiV2Motion.cpp        # ImGuiID ごとの補間ストア
     uiv2/UiV2Icons.cpp         # アイコンのアトラス（73 個 × 16/20/24/32）
     uiv2/UiV2Gallery.cpp       # ギャラリー窓（開発用）
+    uiv2/UiV2Theme.cpp         # R1: エディタのテーマ上書き（トークン・基準スタイル・密度）
 )
 
 # ImGuizmo はサードパーティコードなので警告抑制。

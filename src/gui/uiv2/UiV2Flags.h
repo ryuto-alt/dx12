@@ -11,6 +11,7 @@ struct CliFlags
 {
     bool force = false;
     bool gallery = false;
+    bool dense = false;   // --ui-v2-dense: 詰め密度（設定 ui.v2.dense と同じ。R1）
 };
 
 inline CliFlags& Cli()

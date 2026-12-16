@@ -1154,6 +1154,19 @@ void InspectorPanel::RenderEngineSettings(EditorContext& ctx,
         {
             pg::Checkbox("VSync", &useVsync);
 
+            // 新しい見た目（UI v2 / A+。試験中）。形の層を作るので次回の起動から反映される。
+            {
+                bool v2on = prefs::GetBool("ui.v2", false);
+                if (pg::Checkbox("新しい見た目（試験中）", &v2on, "次回の起動から反映される。既定は従来の見た目。"))
+                    prefs::SetBool("ui.v2", v2on);
+                if (v2on)
+                {
+                    bool dense = prefs::GetBool("ui.v2.dense", false);
+                    if (pg::Checkbox("詰めた表示", &dense, "新しい見た目の行と部品を低くして、一度に多く表示する。次回の起動から反映される。"))
+                        prefs::SetBool("ui.v2.dense", dense);
+                }
+            }
+
             // 起動音（エディタ起動画面の効果音）。プロジェクトに依らない設定なので editor_state.json に保存する。
             // 読むのは表示中の一度だけ（ディスクを毎フレーム叩かない）。
             {

@@ -1,6 +1,7 @@
 #include "editor/UiWidgets.h"
 #include "editor/UiTokens.h"
 #include "editor/UiMotion.h"
+#include "editor/UiV2Editor.h"          // UI v2（R1）。ui.v2 OFF のときは v2e::On() が false で、どの分岐も通らない
 #include "editor/EditorChromeLogic.h"
 #include "editor/ThemeGraphite.gen.h"   // GgLayout の寸法（progressH 等）だけ読む
 
@@ -131,6 +132,26 @@ struct FillSlider
         const bool act = ImGui::IsItemActive();
         const float r  = ImGui::GetStyle().FrameRounding;
 
+        if (v2e::On())
+        {
+            // A+: スライダー型は凹みの中を値の位置まで S4 で塗る（黄は使わない）。値の文字は上のチャンネル。
+            sp.SetCurrentChannel(dl, 0);
+            v2e::Well(dl, mn, mx);
+            const float tt = std::min(1.0f, std::max(0.0f, t));
+            const float px1 = v2e::PF(1.0f);
+            const float fxx = (mn.x + px1) + ((mx.x - px1) - (mn.x + px1)) * tt;
+            if (fxx - (mn.x + px1) >= px1)
+            {
+                const float rr = v2e::PF(3.0f);
+                v2e::paint::FillRRect(dl, v2e::paint::Rect{mn.x + px1, mn.y + px1, fxx, mx.y - px1},
+                                      v2e::paint::Corners{rr, tt >= 0.999f ? rr : 0.0f, tt >= 0.999f ? rr : 0.0f, rr}, v2e::U(act ? 0x45433EFF : v2e::tok::kS4));
+            }
+            sp.Merge(dl);
+            v2e::WellOverlay(dl, mn, mx, hov, act);
+            if (hov || act) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            return;
+        }
+
         sp.SetCurrentChannel(dl, 0);
         // 溝（入力欄と同じ凹み）
         dl->AddRectFilled(mn, mx, Col(act ? th::InputBgActive : hov ? th::InputBgHover : th::InputBg), r);
@@ -220,6 +241,7 @@ void DrawIconCentered(ImDrawList* dl, const char* glyph, ImVec2 center, ImU32 co
 {
     ImFont* font = ImGui::GetFont();
     if (px <= 0.0f) px = ImGui::GetFontSize();
+    if (v2e::DrawIcon(dl, glyph, center, col, px)) return;   // UI v2: A+ のアトラス（グリフ → ID の表）
     ImVec2 pos;
     bool placed = false;
     if (font)
@@ -252,6 +274,18 @@ namespace
 //   B = ガラスの丸い面（上が明るい）+ 光の縁 / C = 面を塗らず、下辺のシグナルラインだけ（ホバーは平たい Bg3）
 void ToolButtonFace(ImDrawList* dl, ImVec2 mn, ImVec2 mx, bool active, bool hov, bool held, const ImVec4& face, ImGuiID id)
 {
+    if (v2e::On())
+    {
+        // A+: ゴースト / アイコンボタン。ホバー S3、押下・選択 S4（選択は 1px の縁つき）。拡大縮小はしない。
+        const float hv = v2e::Hover01(id, hov);
+        const float r = v2e::PF(6.0f);
+        const v2e::tok::Rgba face = (held || active) ? v2e::tok::kS4 : v2e::tok::kS3;
+        const float k = (active || held) ? 1.0f : hv;
+        if (k > 0.004f)
+            v2e::paint::FillRRect(dl, v2e::R(mn, mx), v2e::paint::Corners::All(r), v2e::UA(face, k));
+        if (active) v2e::paint::StrokeRRect(dl, v2e::R(mn, mx), v2e::paint::Corners::All(r), 1.0f, v2e::paint::StrokeAlign::Inside, v2e::U(v2e::tok::kLineStrong));
+        return;
+    }
     const th::Deco& d = th::CurrentDeco();
     const th::Variant v = th::CurrentVariant();
     const float h = deco::Ease(id, 0, hov ? 1.0f : 0.0f);
@@ -329,7 +363,7 @@ bool IconButton(const char* id, const char* glyph, const char* tooltip, bool act
 
     ToolButtonFace(dl, mn, mx, active, hov, held, face, bid);
 
-    ImVec4 ic = tint ? *tint : (active ? (activeFace ? *activeFace : th::AccentHover) : hov ? th::Text : th::TextDim);
+    ImVec4 ic = tint ? *tint : (active ? (activeFace ? *activeFace : (v2e::On() ? th::Text : th::AccentHover)) : hov ? th::Text : th::TextDim);
     if (tint && !active && !hov) ic = th::Mul(*tint, 0.88f);
     DrawIconCentered(dl, glyph, ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f), Col(ic),
                      iconPx > 0.0f ? iconPx : Px(th::size::kIconPx + 2.0f));
@@ -353,7 +387,7 @@ bool IconDropdownButton(const char* id, const char* glyph, const char* tooltip, 
     const ImVec2 mx = ImGui::GetItemRectMax();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ToolButtonFace(dl, mn, mx, active, hov, held, th::Accent, bid);
-    const ImVec4& ic = active ? th::AccentHover : (hov ? th::Text : th::TextDim);
+    const ImVec4& ic = active ? (v2e::On() ? th::Text : th::AccentHover) : (hov ? th::Text : th::TextDim);
     const float cy = (mn.y + mx.y) * 0.5f;
     DrawIconCentered(dl, glyph, ImVec2(mn.x + sizePx * 0.5f, cy), Col(ic), Px(th::size::kIconPx + 2.0f));
     DrawIconCentered(dl, ICON_CHEVRON_DOWN, ImVec2(mx.x - Px(9.0f), cy), Col(ic), Px(13.0f));
@@ -384,7 +418,7 @@ bool LabelDropdownButton(const char* id, const char* glyph, const char* label, c
     const ImVec2 mx = ImGui::GetItemRectMax();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ToolButtonFace(dl, mn, mx, active, hov, held, th::Accent, bid);
-    const ImVec4& ic = active ? th::AccentHover : (hov ? th::Text : th::TextDim);
+    const ImVec4& ic = active ? (v2e::On() ? th::Text : th::AccentHover) : (hov ? th::Text : th::TextDim);
     const float cy = (mn.y + mx.y) * 0.5f;
     float x = mn.x + pad;
     DrawIconCentered(dl, glyph, ImVec2(x + iconW * 0.5f - Px(3.0f), cy), Col(ic), Px(th::size::kIconPx + 1.0f));
@@ -399,7 +433,7 @@ bool LabelDropdownButton(const char* id, const char* glyph, const char* label, c
     {
         x += Px(6.0f);
         PushMono();
-        dl->AddText(ImVec2(x, std::floor(cy - ImGui::GetTextLineHeight() * 0.5f + 0.5f)), Col(active ? th::AccentHover : th::TextDim), value);
+        dl->AddText(ImVec2(x, std::floor(cy - ImGui::GetTextLineHeight() * 0.5f + 0.5f)), Col(active ? (v2e::On() ? th::Text : th::AccentHover) : th::TextDim), value);
         PopMono();
     }
     DrawIconCentered(dl, ICON_CHEVRON_DOWN, ImVec2(mx.x - Px(9.5f), cy), Col(ic), Px(13.0f));
@@ -421,6 +455,17 @@ bool Chip(const char* id, const char* label, bool selected, float widthPx)
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float hv = deco::Ease(ImGui::GetItemID(), 0, hov ? 1.0f : 0.0f);
     const float r = Px(3.0f);
+    if (v2e::On())
+    {
+        const v2e::tok::Rgba face = selected ? v2e::tok::kS4 : (held ? v2e::tok::kS4 : v2e::Mix(v2e::tok::kS3, 0x393833FF, hv));
+        v2e::paint::FillRRect(dl, v2e::R(mn, mx), v2e::RC(4.0f), v2e::U(face));
+        if (selected) v2e::paint::StrokeRRect(dl, v2e::R(mn, mx), v2e::RC(4.0f), 1.0f, v2e::paint::StrokeAlign::Inside, v2e::U(v2e::tok::kLineStrong));
+        const ImVec2 ts2 = ImGui::CalcTextSize(label);
+        dl->AddText(ImVec2(std::floor((mn.x + mx.x - ts2.x) * 0.5f + 0.5f), std::floor((mn.y + mx.y - ts2.y) * 0.5f + 0.5f)),
+                    Col(selected || hov ? th::Text : th::TextDim), label);
+        ImGui::PopID();
+        return clicked;
+    }
     if (selected)
     {
         dl->AddRectFilled(mn, mx, Col(th::WithAlpha(th::Accent, held ? 0.34f : 0.24f)), r);
@@ -443,6 +488,18 @@ bool Chip(const char* id, const char* label, bool selected, float widthPx)
 // ---------------------------------------------------------------------------
 bool PrimaryButton(const char* label, const ImVec2& size)
 {
+    if (v2e::On())
+    {
+        // A+: 主ボタン = 明るい面（primary）+ 暗い文字。凸の縁と上辺ハイライトは形の層。
+        ImGui::PushStyleColor(ImGuiCol_Button,        v2e::v2::V4(v2e::tok::kPrimary));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, v2e::v2::V4(v2e::tok::kPrimaryHover));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,  v2e::v2::V4(v2e::tok::kPrimaryActive));
+        ImGui::PushStyleColor(ImGuiCol_Text,          v2e::v2::V4(v2e::tok::kPrimaryFg));
+        const bool r = ImGui::Button(label, size);
+        ImGui::PopStyleColor(4);
+        v2e::paint::RaisedFrame(ImGui::GetWindowDrawList(), v2e::R(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()), v2e::PF(6.0f), v2e::PF(1.0f));
+        return r;
+    }
     // Graphite: 黄で塗らない（GG §1.4。黄の予算）。面 primaryBtn + 1px 縁 primaryBtnEdge + 文字 t1
     const th::gg::GgChrome* gc = th::CurrentSpec().gg ? &th::CurrentSpec().gg->chrome : nullptr;
     ImGui::PushStyleColor(ImGuiCol_Button,        gc ? gc->primaryBtn       : th::Accent);
@@ -473,6 +530,14 @@ bool PrimaryButton(const char* label, const ImVec2& size)
 
 bool DangerButton(const char* label, const ImVec2& size)
 {
+    if (v2e::On())
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, v2e::v2::V4(v2e::tok::kBadText));
+        const bool r = ImGui::Button(label, size);
+        ImGui::PopStyleColor();
+        v2e::paint::RaisedFrame(ImGui::GetWindowDrawList(), v2e::R(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()), v2e::PF(6.0f), v2e::PF(1.0f));
+        return r;
+    }
     ImGui::PushStyleColor(ImGuiCol_Button,        th::WithAlpha(th::Bad, 0.10f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, th::WithAlpha(th::Bad, 0.22f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive,  th::WithAlpha(th::Bad, 0.34f));
@@ -492,9 +557,43 @@ void OutlineLastItem()
                 ImGui::IsItemHovered(), ImGui::IsItemActive(), ImGui::GetStyle().FrameRounding);
 }
 
+// UI v2: 入力欄の凹み（面 + 縁 + 内側の影）を ImGui のウィジェットの前に敷き、ImGui 側の枠は消す。後から hover / 編集中の縁を重ねる。
+struct V2Field
+{
+    ImDrawList* dl = nullptr;
+    FrameRect   fr;
+    bool        on = false;
+    void Begin()
+    {
+        on = v2e::On();
+        if (!on) return;
+        fr = FrameRect::Peek();
+        dl = ImGui::GetWindowDrawList();
+        v2e::Well(dl, fr.mn, fr.mx);
+        v2e::PushClearFrame();
+    }
+    // ウィジェット直後（「直前の項目」が入力欄のとき）に呼ぶ。
+    void End(bool editing = false)
+    {
+        if (!on) return;
+        v2e::PopClearFrame();
+        v2e::WellOverlay(dl, fr.mn, fr.mx, ImGui::IsItemHovered(), ImGui::IsItemActive() || editing);
+    }
+};
+
 bool DragFloat(const char* id, float* v, float speed, float mn, float mx, const char* fmt,
                ImGuiSliderFlags flags)
 {
+    if (v2e::On())
+    {
+        V2Field f; f.Begin();
+        PushMono();
+        const bool ch = ImGui::DragFloat(id, v, speed, mn, mx, fmt, flags);
+        PopMono();
+        f.End();
+        if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        return ch;
+    }
     const FrameRect fr = FrameRect::Peek();
     PushMono();
     const bool ch = ImGui::DragFloat(id, v, speed, mn, mx, fmt, flags);
@@ -506,6 +605,16 @@ bool DragFloat(const char* id, float* v, float speed, float mn, float mx, const 
 
 bool DragInt(const char* id, int* v, float speed, int mn, int mx, const char* fmt, ImGuiSliderFlags flags)
 {
+    if (v2e::On())
+    {
+        V2Field f; f.Begin();
+        PushMono();
+        const bool ch = ImGui::DragInt(id, v, speed, mn, mx, fmt, flags);
+        PopMono();
+        f.End();
+        if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        return ch;
+    }
     const FrameRect fr = FrameRect::Peek();
     PushMono();
     const bool ch = ImGui::DragInt(id, v, speed, mn, mx, fmt, flags);
@@ -542,7 +651,7 @@ bool Checkbox(const char* label, bool* v)
     const ImGuiStyle& st = ImGui::GetStyle();
     const char* labelEnd = ImGui::FindRenderedTextEnd(label);
     const bool hasLabel = labelEnd > label;
-    const float box    = Px(th::size::kCheckBox);
+    const float box    = Px(v2e::On() ? 18.0f : th::size::kCheckBox);
     const float frameH = ImGui::GetFrameHeight();
     const ImVec2 labelSz = hasLabel ? ImGui::CalcTextSize(label, labelEnd, true) : ImVec2(0, 0);
     const ImVec2 total(box + (hasLabel ? st.ItemInnerSpacing.x + Px(2.0f) + labelSz.x : 0.0f), frameH);
@@ -558,6 +667,29 @@ bool Checkbox(const char* label, bool* v)
     const ImVec2 b0(p.x, p.y + (frameH - box) * 0.5f);
     const ImVec2 b1(b0.x + box, b0.y + box);
     const float r = Px(2.0f);
+    if (v2e::On())
+    {
+        const v2e::paint::Rect br = v2e::R(b0, b1);
+        if (*v)
+        {
+            v2e::paint::FillRRect(dl, br, v2e::RC(4.0f), v2e::U(held ? v2e::tok::kPrimaryActive : hov ? v2e::tok::kPrimaryHover : 0xE6E2DAFF));
+            v2e::DrawIconId(dl, "check", ImVec2((b0.x + b1.x) * 0.5f, (b0.y + b1.y) * 0.5f), v2e::U(v2e::tok::kPrimaryFg), Px(16.0f));
+        }
+        else
+            v2e::paint::StrokeRRect(dl, br, v2e::RC(4.0f), v2e::PF(1.5f), v2e::paint::StrokeAlign::Inside, v2e::U(hov ? 0xB4AFA6FF : 0x8A867CFF));
+        if (focused)
+        {
+            const float g = v2e::PF(2.0f), t = v2e::PF(2.0f);
+            v2e::paint::StrokeRRect(dl, v2e::paint::Rect{br.x0 - g - t, br.y0 - g - t, br.x1 + g + t, br.y1 + g + t},
+                                    v2e::paint::Corners::All(v2e::PF(4.0f) + g + t), t, v2e::paint::StrokeAlign::Inside, v2e::U(v2e::tok::kFocus));
+        }
+        if (hasLabel)
+        {
+            const float ty = p.y + (frameH - ImGui::GetTextLineHeight()) * 0.5f;
+            dl->AddText(ImVec2(b1.x + st.ItemInnerSpacing.x + Px(2.0f), std::floor(ty + 0.5f)), Col(th::Text), label, labelEnd);
+        }
+        return pressed;
+    }
     if (*v)
     {
         // Graphite: 黄で塗らない。bg4 の面 + controlEdge の縁 + t1 の ✓（GG §4 チェック）
@@ -620,7 +752,10 @@ bool BeginCombo(const char* id, const char* preview, ImGuiComboFlags flags)
 
     // 枠・背景は ImGui に描かせ、プレビュー文字と右の chevron は自前で描く（標準の矢印ボタンは巨大な三角のため）
     const ImGuiID comboId = ImGui::GetID(id);   // 開くと「直前の項目」がポップアップ側へ変わるので、遷移状態のキーは先に取る
+    const bool v2 = v2e::On();
+    if (v2) { v2e::Well(dl, p, ImVec2(p.x + w, p.y + h)); v2e::PushClearFrame(); }
     const bool open = ImGui::BeginCombo(id, "", flags | ImGuiComboFlags_NoArrowButton);
+    if (v2) v2e::PopClearFrame();
     const bool hov = !open && ImGui::IsItemHovered();
 
     const float chevW = Px(24.0f);
@@ -630,8 +765,9 @@ bool BeginCombo(const char* id, const char* preview, ImGuiComboFlags flags)
                     ImVec2(p.x + st.FramePadding.x, p.y + st.FramePadding.y), Col(th::Text),
                     preview, nullptr, 0.0f, &clip);
     DrawIconCentered(dl, ICON_CHEVRON_DOWN, ImVec2(p.x + w - Px(13.0f), p.y + h * 0.5f),
-                     Col(open || hov ? th::Text : th::TextDim), Px(14.0f));
-    OutlineRect(p, ImVec2(p.x + w, p.y + h), hov, open, st.FrameRounding, comboId);
+                     Col(open || hov ? th::Text : th::TextDim), Px(v2 ? 16.0f : 14.0f));
+    if (v2) v2e::WellOverlay(dl, p, ImVec2(p.x + w, p.y + h), hov, open);
+    else OutlineRect(p, ImVec2(p.x + w, p.y + h), hov, open, st.FrameRounding, comboId);
     return open;
 }
 
@@ -666,6 +802,13 @@ bool Combo(const char* id, int* idx, const char* itemsSeparatedByZeros, int popu
 
 bool InputText(const char* id, char* buf, size_t size, ImGuiInputTextFlags flags)
 {
+    if (v2e::On())
+    {
+        V2Field f; f.Begin();
+        const bool ch = ImGui::InputText(id, buf, size, flags);
+        f.End();
+        return ch;
+    }
     const FrameRect fr = FrameRect::Peek();
     const bool ch = ImGui::InputText(id, buf, size, flags);
     OutlineRect(fr.mn, fr.mx, ImGui::IsItemHovered(), ImGui::IsItemActive(), ImGui::GetStyle().FrameRounding);
@@ -674,6 +817,13 @@ bool InputText(const char* id, char* buf, size_t size, ImGuiInputTextFlags flags
 
 bool InputTextWithHint(const char* id, const char* hint, char* buf, size_t size, ImGuiInputTextFlags flags)
 {
+    if (v2e::On())
+    {
+        V2Field f; f.Begin();
+        const bool ch = ImGui::InputTextWithHint(id, hint, buf, size, flags);
+        f.End();
+        return ch;
+    }
     const FrameRect fr = FrameRect::Peek();
     const bool ch = ImGui::InputTextWithHint(id, hint, buf, size, flags);
     OutlineRect(fr.mn, fr.mx, ImGui::IsItemHovered(), ImGui::IsItemActive(), ImGui::GetStyle().FrameRounding);
@@ -696,7 +846,8 @@ bool ColorEdit4(const char* id, float* col, ImGuiColorEditFlags flags)
 
 bool SearchField(const char* id, char* buf, size_t size, const char* hint)
 {
-    const float padX = Px(26.0f);
+    const float padX = Px(v2e::On() ? 34.0f : 26.0f);
+    V2Field v2f; v2f.Begin();
     const FrameRect fr = FrameRect::Peek();
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padX, ImGui::GetStyle().FramePadding.y));
     const bool ch = ImGui::InputTextWithHint(id, hint, buf, size);
@@ -705,7 +856,8 @@ bool SearchField(const char* id, char* buf, size_t size, const char* hint)
     const ImVec2 mx = fr.mx;
     const bool hov = ImGui::IsItemHovered();
     const bool act = ImGui::IsItemActive();
-    OutlineRect(mn, mx, hov, act, ImGui::GetStyle().FrameRounding);
+    if (v2f.on) v2f.End();
+    else OutlineRect(mn, mx, hov, act, ImGui::GetStyle().FrameRounding);
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float cy = (mn.y + mx.y) * 0.5f;
@@ -732,6 +884,40 @@ bool SearchField(const char* id, char* buf, size_t size, const char* hint)
 // ---------------------------------------------------------------------------
 bool SectionHeader(const char* label, const char* glyph, const ImVec4* tint, ImGuiTreeNodeFlags flags)
 {
+    if (v2e::On())
+    {
+        // A+: 部品見出し。面は塗らず（パネルの面のまま）、上辺に 1px の線、左に開閉の矢印、太字のラベル。ホバーで S2。
+        const float hh = Px(v2e::v2::Metrics().headerH);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(Px(8.0f), (hh - ImGui::GetFontSize()) * 0.5f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+        const ImVec4 clear(0, 0, 0, 0);
+        ImGui::PushStyleColor(ImGuiCol_Header, clear);
+        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, clear);
+        ImGui::PushStyleColor(ImGuiCol_HeaderActive, clear);
+        ImGui::PushStyleColor(ImGuiCol_Text, clear);
+        const bool open = ImGui::CollapsingHeader(label, flags | ImGuiTreeNodeFlags_AllowOverlap);
+        ImGui::PopStyleColor(4);
+        ImGui::PopStyleVar(2);
+        const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+        const float cy = (mn.y + mx.y) * 0.5f;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float hv = v2e::Hover01(ImGui::GetItemID(), ImGui::IsItemHovered());
+        if (hv > 0.004f) v2e::paint::FillRRect(dl, v2e::R(mn, mx), v2e::paint::Corners{}, v2e::UA(v2e::tok::kS2, hv));
+        v2e::paint::HLine(dl, mn.x, mx.x, mn.y, v2e::U(v2e::tok::kLineHair));
+        float x = mn.x + Px(8.0f);
+        v2e::DrawIconId(dl, open ? "chev-down" : "chev-right", ImVec2(x + Px(8.0f), cy), Col(th::TextDim), Px(16.0f));
+        x += Px(28.0f);
+        if (glyph && *glyph)
+        {
+            DrawIconCentered(dl, glyph, ImVec2(x + Px(8.0f), cy), Col(th::TextMid), Px(16.0f));
+            x += Px(26.0f);
+        }
+        PushBold();
+        const char* end = ImGui::FindRenderedTextEnd(label);
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(x, std::floor(cy - ImGui::GetTextLineHeight() * 0.5f + 0.5f)), Col(th::Text), label, end);
+        PopBold();
+        return open;
+    }
     const float h = Px(th::size::kHeaderH);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(Px(8.0f), (h - ImGui::GetFontSize()) * 0.5f));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);   // 帯は面で見せる（枠線なし）
@@ -792,7 +978,7 @@ bool SectionHeader(const char* label, const char* glyph, const ImVec4* tint, ImG
 bool CollapsingHeader(const char* label, ImGuiTreeNodeFlags flags)
 {
     // 旧テーマは素の ImGui のまま（見た目を変えない。O2 が承認したのはグリッドの差分だけ）。Graphite だけ GG の見出しにする
-    if (!th::CurrentSpec().gg) return ImGui::CollapsingHeader(label, flags);
+    if (!th::CurrentSpec().gg && !v2e::On()) return ImGui::CollapsingHeader(label, flags);
     return SectionHeader(label, nullptr, nullptr, flags);
 }
 
@@ -1156,11 +1342,61 @@ void FloatingCard(ImDrawList* dl, ImVec2 mn, ImVec2 mx, float rounding, const Im
         dl->AddRect(mn, mx, colAlpha(th::BorderStrong, alpha), r, 0, Px(1.0f));
 }
 
+namespace
+{
+// UI v2（A+）: 窓の外側から足す装飾。ドックの溝（groove）・浮くものの影（e1 / e2）・パネル上辺の 1px のハイライト。
+void PaintChromeV2(ImGuiContext& g)
+{
+    ImGuiViewport* mvp = ImGui::GetMainViewport();
+    ImGui::GetBackgroundDrawList(mvp)->AddRectFilled(mvp->Pos, ImVec2(mvp->Pos.x + mvp->Size.x, mvp->Pos.y + mvp->Size.y), v2e::U(v2e::tok::kGroove));
+    const ImVec2 vpMin = mvp->Pos, vpMax(mvp->Pos.x + mvp->Size.x, mvp->Pos.y + mvp->Size.y);
+    for (ImGuiWindow* w : g.Windows)
+    {
+        if (!w->Active || w->Hidden || w->SkipItems || w->IsFallbackWindow) continue;
+        if ((w->Flags & ImGuiWindowFlags_ChildWindow) && !w->DockIsActive) continue;
+        if (w->Viewport != mvp) continue;
+        ImDrawList* dl = w->DrawList;
+        if (!dl) continue;
+        const ImVec2 mn = w->Pos, mx(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y);
+        if (w->Flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip))
+        {
+            const bool tip = (w->Flags & ImGuiWindowFlags_Tooltip) != 0;
+            dl->PushClipRect(vpMin, vpMax, false);
+            v2e::paint::Elevated(dl, v2e::R(mn, mx), tip ? v2e::PF(6.0f) : g.Style.PopupRounding, v2e::tok::kE1, th::Scale());
+            dl->PopClipRect();
+            continue;
+        }
+        if (StartsWith(w->Name, "##StatusBar"))
+        {
+            v2e::paint::HLine(dl, mn.x, mx.x, mn.y, v2e::U(v2e::tok::kLineHair));
+            continue;
+        }
+        if (StartsWith(w->Name, "##")) continue;
+        if (w->Flags & ImGuiWindowFlags_NoBackground) continue;
+        if (w->Size.x >= mvp->Size.x * 0.95f && w->Size.y >= mvp->Size.y * 0.90f) continue;
+        if (w->DockIsActive)
+        {
+            // パネル上辺の 1px の明るい縁（タブ帯の下）
+            dl->PushClipRect(mn, mx, false);
+            v2e::paint::HLine(dl, mn.x, mx.x, mn.y, v2e::U(v2e::tok::kLineHi2));
+            dl->PopClipRect();
+        }
+        else
+        {
+            dl->PushClipRect(vpMin, vpMax, false);
+            v2e::paint::Elevated(dl, v2e::R(mn, mx), w->WindowRounding, v2e::tok::kE2, th::Scale());
+            dl->PopClipRect();
+        }
+    }
+}
+} // namespace
+
 void PaintChrome()
 {
     ImGuiContext* gp = ImGui::GetCurrentContext();
     if (!gp) return;
     ImGuiContext& g = *gp;
+    if (v2e::On()) { PaintChromeV2(g); return; }
     const th::Deco& d = th::CurrentDeco();
     const th::Variant v = th::CurrentVariant();
     const float rounding = g.Style.WindowRounding;
