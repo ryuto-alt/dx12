@@ -1,6 +1,7 @@
 add_library(Physics STATIC
     PhysicsSystem.cpp
     PhysicsDebugRenderer.cpp
+    PhysicsLayersIo.cpp
 )
 
 target_include_directories(Physics PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)

@@ -189,6 +189,7 @@ nlohmann::json McpComponentSchema()
         F("restitution", "float", 0.4), F("friction", "float", 0.3),
         F("linearDamping", "float", 0.02), F("angularDamping", "float", 0.01), F("useGravity", "bool", true),
         F("continuousCollision", "bool (CCD。弾丸/投擲物など1フレームで自分の厚みより長く動く物だけ true。false は薄い壁をすり抜ける)", false),
+        F("layer", "int 0..31 (物理のレイヤー。名前と衝突行列は physics_layers。0 のときは保存しない。Undo 付きで変えるなら set_entity_layer)", 0),
     }), "★ここに書いた既定値は JSON で省略したときの意味（従来のシーン互換）。set_component / Add Component / Lua addRigidBody で【新しく作る】ときだけ "
         "friction 0.6・restitution 0.1・continuousCollision true が入る（積み重ねが落ち着き、薄い壁を抜けにくい）。既存の rigidBody の部分更新は変わらない。"
         "mass が 0 以下の動的剛体は mass 1 として扱う（Jolt が質量 0 で落ちるため）。"
@@ -206,6 +207,7 @@ nlohmann::json McpComponentSchema()
         F("radius", "float", 0.4), F("halfHeight", "float", 0.6), F("offset", "float3", json::array({0, 0, 0})),
         F("mass", "float", 70.0), F("maxSlopeDeg", "float", 50.0), F("stepHeight", "float", 0.3),
         F("jumpSpeed", "float", 6.0), F("gravityScale", "float", 1.0),
+        F("layer", "int 0..31 (物理のレイヤー。0 のときは保存しない)", 0),
     }), "mutually exclusive with rigidBody; do not add both."));
     comps.push_back(C("convexHullCollider", false, true, json::array({}),
         "auto-generated from mesh on load; not settable via MCP. Removable."));

@@ -684,6 +684,34 @@ static void Test_RigidBody()
         });
 }
 
+// 物理のレイヤー（RigidBody / CharacterController の layer）: 往復で残る・0 のときは JSON に書かない（既存シーンのバイト一致）。
+static void Test_PhysicsLayerField()
+{
+    Case<RigidBody>(
+        [](entt::registry& r, entt::entity e) { RigidBody rb; rb.layer = 3; r.emplace<RigidBody>(e, rb); },
+        [](const RigidBody& rb) { CHECK(rb.layer == 3); });
+    Case<CharacterController>(
+        [](entt::registry& r, entt::entity e) { CharacterController cc; cc.layer = 7; r.emplace<CharacterController>(e, cc); },
+        [](const CharacterController& cc) { CHECK(cc.layer == 7); });
+
+    // 0 は書かない / 0 以外は書く
+    Scene s;
+    auto& reg = s.GetRegistry();
+    for (int layer : {0, 5})
+    {
+        const entt::entity e = reg.create();
+        reg.emplace<NameTag>(e, NameTag{"L"});
+        reg.emplace<Transform>(e);
+        RigidBody rb; rb.layer = static_cast<uint8_t>(layer);
+        reg.emplace<RigidBody>(e, rb);
+        CharacterController cc; cc.layer = static_cast<uint8_t>(layer);
+        reg.emplace<CharacterController>(e, cc);
+        const auto j = nlohmann::json::parse(SceneSerializer::SerializeEntity(s, e, ""));
+        CHECK(j.contains("rigidBody") && j["rigidBody"].contains("layer") == (layer != 0));
+        CHECK(j.contains("characterController") && j["characterController"].contains("layer") == (layer != 0));
+    }
+}
+
 static void Test_NetworkIdentity()
 {
     Case<NetworkIdentity>(
@@ -2476,6 +2504,7 @@ int main()
     Test_ParticleEmitterLayers();
     Test_Trigger();
     Test_RigidBody();
+    Test_PhysicsLayerField();
     Test_MissingModelIsKept();
     Test_MaterialRemap();
     Test_NetworkIdentity();

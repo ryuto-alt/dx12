@@ -13,6 +13,8 @@
 #include "editor/UiTokens.h"
 #include "editor/panels/inspector/InspectorEditOps.h"
 #include "editor/WindowIdMigrate.h"
+#include "editor/panels/PhysicsLayersPanel.h"
+#include "core/PathResolver.h"
 
 namespace
 {
@@ -1030,6 +1032,10 @@ void InspectorPanel::RenderEngineSettings(EditorContext& ctx,
             pg::End();
         }
     }
+
+    // --- 物理レイヤー（名前 32 個 + 衝突の表。assets/physics_layers.json）---
+    if (IconHeader(nullptr, 0, "物理レイヤー"))
+        editor::DrawPhysicsLayersEditor(PathResolver::AssetsDir());
 
     // --- スクリプトエディタ（E-10 / D-9）---
     // コンソール・Inspector のエラーの file:line をクリックしたときに開く外部エディタ。

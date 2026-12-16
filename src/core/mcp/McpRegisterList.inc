@@ -25,6 +25,7 @@ MCP_REGISTER(ReflectionProbe)    // 反射プローブ: reflection_capture / ref
 MCP_REGISTER(Water)              // 水面 W1: water_apply_preset
 MCP_REGISTER(Foliage)            // 植生 F1
 MCP_REGISTER(InstanceGroup)      // instance_group
+MCP_REGISTER(Physics)            // physics_query / physics_layers / set_entity_layer（レーン P）
 MCP_REGISTER(SceneBackup)               // scene_backups（list / restore / settings）
 MCP_REGISTER(ImGui)              // 仮想入力モード
 MCP_REGISTER(Sequence)                  // シーケンサー(.dxseq)

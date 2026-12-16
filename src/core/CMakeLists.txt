@@ -68,6 +68,7 @@ add_library(Core STATIC
     mcp/ApplicationMcpLaneC.cpp
     mcp/ApplicationMcpLaneD.cpp
     mcp/ApplicationMcpInstanceGroup.cpp   # インスタンス群（instance_group）
+    mcp/ApplicationMcpPhysics.cpp         # 物理のレイヤーと空間クエリ（physics_query / physics_layers / set_entity_layer）
     mcp/ApplicationMcpFoliage.cpp    # 植生 F1（foliage_scatter / foliage_paint / foliage_stats / set_wind ほか）
     mcp/ApplicationMcpImGui.cpp      # 仮想入力モード（AI が OS の入力を奪わずエディタ UI を操作: dx12_imgui_*）
     mcp/ApplicationMcpEditorUi.cpp   # M7: エディタ操作の全面公開（editor_command_list / run / editor_state / editor_notify / editor_select）

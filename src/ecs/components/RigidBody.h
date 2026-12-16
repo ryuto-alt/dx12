@@ -32,6 +32,11 @@ struct RigidBody
     // 薄い壁をすり抜ける。true にすると LinearCast（移動線分で判定）になる。
     // 常時 true にはしない: LinearCast は明確にコストが高く、普通の箱や瓦礫には不要。
     bool       continuousCollision = false;
+    // 物理のレイヤー 0..31（既定 0 = "Default"）。どのレイヤーと衝突するかはプロジェクトの衝突行列
+    // （physics/PhysicsLayers.h・assets/physics_layers.json）で決まる。
+    // ★ComponentMeta には登録しない: 0 のときは JSON に書かない（既存シーンを読んで保存してバイト一致にするため。
+    //   読み書きは SceneSerializer.cpp の RigidBody 登録だけが行う）。
+    uint8_t    layer = 0;
 
     // PhysicsSystem が管理（ユーザーは触らない）
     uint32_t   bodyId = kInvalidBodyId;

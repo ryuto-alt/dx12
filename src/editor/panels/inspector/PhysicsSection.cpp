@@ -1,6 +1,7 @@
 // インスペクターの節: RigidBody, CharacterController（W2-A8a。InspectorPanel.cpp のラムダだった節の本体を、そのまま member 関数へ移したもの）。
 // 登録は InspectorSectionList.inc。状態（m_*Edit など）が InspectorPanel の member なので、節は InspectorPanel::Sec<名前> として定義する。
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "editor/panels/PhysicsLayersPanel.h"
 #include "ecs/components/AudioSource.h"
 #include "ecs/components/CharacterController.h"
 #include "ecs/components/Colliders.h"
@@ -96,6 +97,14 @@ void InspectorPanel::SecRigidBody(entt::registry& reg, EditorContext& ctx, Scene
                 changed |= pg::Float("質量 Mass", &rb.mass, 0.5f, 0.001f, 10000.0f, "%.1f", &active);
                 changed |= pg::Float("摩擦 Friction", &rb.friction, 0.01f, 0.0f, 2.0f, "%.2f", &active);
                 changed |= pg::Float("反発 Bounce", &rb.restitution, 0.01f, 0.0f, 1.0f, "%.2f", &active);
+                {
+                    int layer = rb.layer;
+                    if (editor::LayerCombo("レイヤー Layer", &layer))
+                    {
+                        rb.layer = static_cast<uint8_t>(layer);
+                        changed = true;
+                    }
+                }
                 changed |= pg::Checkbox("重力 Gravity", &rb.useGravity);
                 changed |= pg::Checkbox("すり抜け防止 CCD", &rb.continuousCollision);
                 if (ImGui::IsItemHovered())
@@ -131,6 +140,14 @@ void InspectorPanel::SecCharacterController(entt::registry& reg, EditorContext& 
                 changed |= pg::Float("段差高さ Step",      &cc.stepHeight,   0.01f, 0.0f, 2.0f,     "%.2f", &active);
                 changed |= pg::Float("ジャンプ速度",       &cc.jumpSpeed,    0.1f,  0.0f, 50.0f,    "%.1f", &active);
                 changed |= pg::Float("重力スケール",       &cc.gravityScale, 0.05f, 0.0f, 5.0f,     "%.2f", &active);
+                {
+                    int layer = cc.layer;
+                    if (editor::LayerCombo("レイヤー Layer", &layer))
+                    {
+                        cc.layer = static_cast<uint8_t>(layer);
+                        changed = true;
+                    }
+                }
                 pg::End();
             }
             EndEdit(reg, ctx, ctx.selectedEntity, m_ccEdit, changed, active, "Character Controller");

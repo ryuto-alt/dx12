@@ -6,6 +6,7 @@
 #include "editor/UiWidgets.h"
 #include "editor/PropertyGrid.h"   // フェーズ 1b: ビルド設定窓を pg:: 2 カラムへ
 #include "core/ApplicationInternal.h"
+#include "physics/PhysicsLayersIo.h"
 #include "core/sub/LoadingState.h"
 #include "core/sub/GitState.h"
 #include "core/sub/BuildState.h"
@@ -1236,6 +1237,11 @@ void Application::LoadProject(const ProjectInfo& info)
     // 2) パス依存サブシステムを更新
     m_audioSystem->SetAssetsDir(PathResolver::AssetsDir());
     m_scriptEngine->SetAssetsDir(PathResolver::AssetsDir());
+    {
+        std::string layersErr;   // プロジェクトの物理レイヤー（無ければ既定）
+        if (!physlayers::LoadLayersFile(PathResolver::AssetsDir(), physlayers::Project(), &layersErr))
+            Logger::Warn("physics_layers.json を読めませんでした（既定のレイヤーで続けます）: {}", layersErr);
+    }
     if (m_networkSystem)
     {
         // 起動時はエンジン側 assets の network.json を読んでいるので、
