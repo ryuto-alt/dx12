@@ -45,7 +45,7 @@ try {
   check(Object.keys(L.actions).length === start, "dryRun は変更しない");
   const set = await ia({ op: "set", action: "jump", bindings: ["KEY_SPACE", "PAD_A", { bind: "PAD_RT", threshold: 0.3 }] });
   check(set.changed && !set.dryRun && set.after.actions.jump[1].bind === "PAD_A" && set.after.actions.jump[1].glyph === "A", "set は変更して返す", set.after);
-  check(set.after.actions.jump[2].threshold === 0.3 && set.after.actions.jump[2].device === "gamepad", "軸の方向のしきい値とデバイス");
+  check(near(set.after.actions.jump[2].threshold, 0.3, 1e-4) && set.after.actions.jump[2].device === "gamepad", "軸の方向のしきい値とデバイス", set.after.actions.jump[2]);
   const saved = path.join(project, "input_bindings.json");
   check(fs.existsSync(saved) && JSON.parse(fs.readFileSync(saved, "utf8")).jump.length === 3, "input_bindings.json へ保存される");
   await ia({ op: "set", action: "steer", axis: { neg: ["KEY_A"], pos: ["KEY_D"], axis: "PAD_LX", deadzone: 0.25 } });
@@ -62,6 +62,8 @@ try {
   check(gone != null, "remove action ごと");
 
   // ---- 2. Lua ----
+  await c.call("create_entity", { type: "camera", name: "Cam", position: [0, 3, -8] });
+  await c.call("set_component", { name: "Cam", component: "camera", data: { isActive: true } });
   await c.call("play", {});
   await sleep(800);
   const setup = await lua([
