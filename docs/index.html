@@ -1061,6 +1061,7 @@ properties = {
             <tbody>
               <tr><td><code>physics:raycast(origin, dir, maxDist[, ignoreEntity])</code></td><td>レイ判定 → <code>RaycastHit{ hit, distance, point, normal, entity }</code>。キャラ（CharacterController）にも当たる。<code>entity</code> は当たった相手</td></tr>
               <tr><td><code>physics:overlapBox(center, half[, n[, ignoreEntity]])</code></td><td>重なっている <code>Entity</code> 配列（相手の実形状で判定・キャラ含む）。<code>overlapSphere(center, r[, n[, ignoreEntity]])</code> も</td></tr>
+              <tr><td><code>physics:raycastAll / sphereCast / capsuleCast / boxCast(…, opts)</code></td><td>レイの全貫通（近い順）と形状キャスト。<code>opts = { mask = {"Enemy"}, ignore = e }</code>。<code>layers.mask(...)</code> / <code>physics:setLayer(e, "Enemy")</code>。詳細は SCRIPTING.md「物理のレイヤーとキャスト」</td></tr>
               <tr><td><code>physics:addRigidBody(e, type, mass)</code></td><td><code>type</code> = <code>MOTION_STATIC / MOTION_KINEMATIC / MOTION_DYNAMIC</code></td></tr>
               <tr><td><code>physics:addBoxCollider(e, hx,hy,hz)</code></td><td><code>addSphereCollider(e, r)</code> / <code>addCapsuleCollider(e, r, halfH)</code> / <code>autoCollider(e)</code></td></tr>
               <tr><td><code>physics:applyImpulse(e, vec)</code></td><td><code>applyForce</code> / <code>setVelocity</code> / <code>getVelocity</code> / <code>setPosition</code></td></tr>
