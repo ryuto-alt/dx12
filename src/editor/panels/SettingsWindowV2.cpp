@@ -361,6 +361,7 @@ void BuildItems(EditorContext& ctx, const Binds& b, int mode, Items& out)
         // ---- プロジェクト設定 ----
         out.push_back(BlockItem("loading", "ロード画面", [&st](float) {
             if (!st.loadingLoaded) { st.loading.Load(PathResolver::AssetsDir()); st.loadingLoaded = true; }
+            ImGui::SetNextItemOpen(true, ImGuiCond_Appearing);   // 項目が見えている窓なので、折りたたみは最初から開く
             st.loading.Draw();
         }));
         shadowItems("pgraphics");

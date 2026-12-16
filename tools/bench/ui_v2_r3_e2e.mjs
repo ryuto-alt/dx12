@@ -32,7 +32,7 @@ fs.writeFileSync(path.join(project, "scripts", "Demo.lua"), "-- demo\n");
   const crc = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return (b) => { let c = 0xffffffff; for (const x of b) c = t[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }; })();
   const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const cr = Buffer.alloc(4); cr.writeUInt32BE(crc(td)); return Buffer.concat([len, td, cr]); };
   const png = (w, h, f) => { const raw = Buffer.alloc((w * 3 + 1) * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const [r, g, b] = f(x, y); const o = y * (w * 3 + 1) + 1 + x * 3; raw[o] = r; raw[o + 1] = g; raw[o + 2] = b; } const ih = Buffer.alloc(13); ih.writeUInt32BE(w, 0); ih.writeUInt32BE(h, 4); ih[8] = 8; ih[9] = 2; return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ih), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]); };
-  const tex = path.join(project, "assets", "textures"); fs.mkdirSync(tex, { recursive: true });
+  const tex = path.join(project, "assets"); fs.mkdirSync(path.join(tex, "textures"), { recursive: true });
   fs.writeFileSync(path.join(tex, "brick_albedo.png"), png(128, 128, (x, y) => [150 + ((x >> 4) + (y >> 3)) % 2 * 40, 70, 55]));
   fs.writeFileSync(path.join(tex, "grass_albedo.png"), png(128, 128, (x, y) => [60, 120 + ((x * y) >> 6) % 50, 55]));
   fs.writeFileSync(path.join(tex, "sky_gradient.png"), png(128, 128, (x, y) => [60 + y, 100 + y, 200]));
@@ -111,7 +111,7 @@ try {
   if (want("assets")) await session("assets", v2, async (c) => {
     await sleep(1500);
     await c.call("imgui_pointer", { action: "click", x: 587, y: 886 }); await sleep(1200); await shot(c, "assets-grid");
-    await c.call("imgui_pointer", { action: "click", x: 1836, y: 936 }); await sleep(1000); await shot(c, "assets-list");
+    await c.call("imgui_pointer", { action: "click", x: 1750, y: 929 }); await sleep(1000); await shot(c, "assets-list");
   });
   if (want("palette")) await session("palette", v2, async (c) => {
     await cmd(c, "palette.commands"); await sleep(800);
