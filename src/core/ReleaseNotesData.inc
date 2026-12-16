@@ -24,6 +24,32 @@
 // ==== lane-D end ====
 
 v.push_back(Release{
+    "3.6.0", "2026-12-16",
+    "物理のレイヤー、Play 中の変更を残す機能、参照元の表示が加わりました（どれも使うと決めたときだけ効き、今のシーンの動きは変わりません）",
+    {
+        { "物理のレイヤーと、形状での当たり判定",
+          "32 のレイヤーに名前を付け、どのレイヤー同士が当たるかを表で決められます。",
+          "RigidBody と CharacterController にレイヤーを設定できます。Lua では raycastAll・sphereCast・capsuleCast・boxCast が使え、mask と ignore で対象を絞れます。エンジン設定の「物理レイヤー」で名前と衝突の表を編集します。何も決めなければ、今までと同じように全部が当たります。",
+          "physics" },
+        { "Play 中の変更を残せます",
+          "Play 中に直した値を、Stop のあとで選んで元のシーンへ反映できます。",
+          "Stop のあとに、変わったものの一覧が出ます。残すものを選んで適用します。設定の play.keepPolicy で、毎回聞くか、いつも残すか、いつも捨てるかを選べます。MCP の play_changes でも読めます。",
+          "editor" },
+        { "参照元の表示と、使われていないアセット",
+          "アセットがどこで使われているかを調べ、どこからも使われていないアセットを一覧できます。",
+          "アセットの参照元パネルで、使っているシーンやプレハブ、マテリアルを確かめられます。MCP の find_asset_users / list_unused_assets にも対応しています。",
+          "editor" },
+    },
+    {
+        { K::Feature, "物理レイヤー", "32 のレイヤーと衝突の表。RigidBody と CharacterController のレイヤー、エンジン設定の「物理レイヤー」。MCP の physics_layers / set_entity_layer" },
+        { K::Feature, "形状キャスト", "Lua の raycastAll・sphereCast・capsuleCast・boxCast と opts（mask・ignore・triggers）。MCP の physics_query" },
+        { K::Feature, "Play 中の変更を残す", "Stop 後に残す変更を選べます。play.keepPolicy、MCP の play_changes" },
+        { K::Feature, "参照元と未使用アセット", "アセットの参照元パネル。MCP の find_asset_users / list_unused_assets" },
+        { K::Improvement, "内部の整理とテストの強化", "描画の処理を複数のファイルに分け、すべての部品の保存と読み込みを確かめるテストと、エラー処理の基準を足しました。使い方は変わりません" },
+    },
+});
+
+v.push_back(Release{
     "3.5.0", "2026-12-16",
     "色づくり・物理カメラ・面光源が加わりました（どれも使うと決めたときだけ効き、今のシーンの見た目は変わりません）",
     {
