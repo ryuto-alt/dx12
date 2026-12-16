@@ -23,6 +23,8 @@
 #pragma warning(pop)
 
 #include <algorithm>
+#include <format>
+#include <string>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -119,9 +121,9 @@ void DrawViewportOverlayV2(const EditorContext& ctx, const Camera* camera, bool 
         dl->AddRectFilled(tmn, tmx, fc, 0.0f);
         dl->AddText(ImVec2(tmn.x + pad, std::floor((tmn.y + tmx.y - ts.y) * 0.5f + 0.5f)), v2e::U(v2e::tok::kOnAcc), tag);
         ui::PopBold();
-        char fb[32];
-        std::snprintf(fb, sizeof(fb), "%.0f FPS  %.1f ms", static_cast<double>(ImGui::GetIO().Framerate),
+        const std::string fbStr = std::format("{:.0f} FPS  {:.1f} ms", static_cast<double>(ImGui::GetIO().Framerate),
                       ImGui::GetIO().Framerate > 0.0f ? static_cast<double>(1000.0f / ImGui::GetIO().Framerate) : 0.0);
+        const char* fb = fbStr.c_str();
         ui::PushMono();
         const ImVec2 fs = ImGui::CalcTextSize(fb);
         const ImVec2 fmn(mx.x - t - v2e::PF(12.0f) - fs.x - v2e::PF(12.0f), pos.y + t + v2e::PF(8.0f)), fmx(mx.x - t - v2e::PF(12.0f), fmn.y + v2e::PF(26.0f));
@@ -181,7 +183,7 @@ void DrawViewportOverlayV2(const EditorContext& ctx, const Camera* camera, bool 
                 for (const float m : {1.0f, 2.0f, 5.0f, 10.0f}) if (m * p10 >= want) return m * p10;
                 return 10.0f * p10;
             };
-            auto fmt = [](char* b, size_t n, float v) { std::snprintf(b, n, "%g", static_cast<double>(std::fabs(v) < 1e-6f ? 0.0f : v)); };
+            auto fmt = [](char* b, size_t n, float v) { *std::format_to_n(b, static_cast<std::ptrdiff_t>(n) - 1, "{:g}", static_cast<double>(std::fabs(v) < 1e-6f ? 0.0f : v)).out = '\0'; };
 
             if (std::fabs(dxA[hAxis]) > 1e-4f)
             {
@@ -219,8 +221,8 @@ void DrawViewportOverlayV2(const EditorContext& ctx, const Camera* camera, bool 
             dl->AddRectFilled(pos, ImVec2(pos.x + rh, pos.y + rh), v2e::U(0x2A3037FF));
         }
         // 左下: カメラ位置の札
-        char cb[64];
-        std::snprintf(cb, sizeof(cb), "X %.1f   Y %.1f   Z %.1f", static_cast<double>(cp.x), static_cast<double>(cp.y), static_cast<double>(cp.z));
+        const std::string cbStr = std::format("X {:.1f}   Y {:.1f}   Z {:.1f}", static_cast<double>(cp.x), static_cast<double>(cp.y), static_cast<double>(cp.z));
+        const char* cb = cbStr.c_str();
         const ImVec2 cs = ImGui::CalcTextSize(cb);
         const ImVec2 cmn(pos.x + rh + v2e::PF(12.0f), mx.y - v2e::PF(12.0f) - v2e::PF(26.0f)), cmx(cmn.x + cs.x + v2e::PF(24.0f), cmn.y + v2e::PF(26.0f));
         v2e::Plate(dl, cmn, cmx, 6.0f, v2e::tok::kS1, v2e::tok::kLineHair, 0.9f);
@@ -983,8 +985,8 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
     f32 resW = 0.0f;
     if (ui::v2e::On() && !compact)
     {
-        char rb[32];
-        std::snprintf(rb, sizeof(rb), "%d \xC3\x97 %d", static_cast<int>(ctx.viewportW + 0.5f), static_cast<int>(ctx.viewportH + 0.5f));
+        const std::string rbStr = std::format("{} \xC3\x97 {}", static_cast<int>(ctx.viewportW + 0.5f), static_cast<int>(ctx.viewportH + 0.5f));
+        const char* rb = rbStr.c_str();
         ui::PushMono();
         const ImVec2 rs = ImGui::CalcTextSize(rb);
         const f32 rx = wp.x + (showCube ? cubeX : nodeW - th::Px(8.0f)) - rs.x - th::Px(14.0f);

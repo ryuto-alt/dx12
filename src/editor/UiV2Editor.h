@@ -194,7 +194,7 @@ inline void WellOverlay(ImDrawList* dl, ImVec2 mn, ImVec2 mx, bool hovered, bool
 // ImGui の枠（面・縁）を消す。PopClear で戻す（色 4 つ）。
 inline void PushClearFrame()
 {
-    const ImVec4 clear(0, 0, 0, 0);
+    const ImVec4 clear{};
     ImGui::PushStyleColor(ImGuiCol_FrameBg, clear);
     ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, clear);
     ImGui::PushStyleColor(ImGuiCol_FrameBgActive, clear);

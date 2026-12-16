@@ -1,7 +1,10 @@
 #include "gui/uiv2/UiV2Icons.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <format>
+#include <string>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -44,9 +47,11 @@ const char* LargeIconPath(const char* id, int size)
 {
     thread_local char buf[160];
     if (!id) { buf[0] = 0; return buf; }
-    int n = std::snprintf(buf, sizeof(buf), "large/");
-    for (const char* p = id; *p && n < 140; ++p) buf[n++] = (*p == '.') ? '_' : *p;
-    std::snprintf(buf + n, sizeof(buf) - static_cast<size_t>(n), "_%d.png", size);
+    std::string s = "large/";
+    for (const char* p = id; *p && s.size() < 140; ++p) s.push_back((*p == '.') ? '_' : *p);
+    s += std::format("_{}.png", size);
+    s.copy(buf, sizeof(buf) - 1);
+    buf[std::min(s.size(), sizeof(buf) - 1)] = 0;
     return buf;
 }
 

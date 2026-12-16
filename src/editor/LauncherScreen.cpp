@@ -27,6 +27,8 @@
 #include "core/CrashHandler.h"
 
 #include <imgui_internal.h>   // ImRect（LogoRectScreen / NavLogoRect。W2-A1）
+#include <format>
+#include <string>
 #include <Windows.h>
 #include <ShlObj.h>
 #include <shellapi.h>
@@ -1208,8 +1210,8 @@ void DrawNav(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float navW
             if (v2e::On() && it.tab == kRecent && !s.recents.empty())
             {
                 // UI v2（A+）: 「最近」の右に件数（等幅の小さな数字）
-                char cnt[16];
-                std::snprintf(cnt, sizeof(cnt), "%d", static_cast<int>(s.recents.size()));
+                const std::string cntStr = std::format("{}", s.recents.size());
+                const char* cnt = cntStr.c_str();
                 const float cw = TextW(FMono(), 12.0f, cnt);
                 dl->AddText(FMono(), P(12.0f), ImVec2(p.x + navW - padX * 2.0f - cw - P(10.0f), p.y + itemH * 0.5f - P(6.5f)), U(th::TextDim), cnt);
             }

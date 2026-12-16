@@ -3,6 +3,8 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <format>
+#include <string>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -607,12 +609,10 @@ void DrawGallery(bool* open)
         e.o.y += P(8);   // GetCursorScreenPos はスクロール済みの位置
         // ヘッダ（計測）
         const RendererStats& st = Renderer::Get().Stats();
-        char buf[200];
-        if (st.gpuMs >= 0.0)
-            std::snprintf(buf, sizeof(buf), "図形 %u / バッチ %u / GPU %.3f ms / CPU(記録) %.3f ms / CPU(ギャラリー) %.3f ms", st.shapes, st.batches, st.gpuMs, st.cpuRecordMs, g_cpuMs);
-        else
-            std::snprintf(buf, sizeof(buf), "図形 %u / バッチ %u / CPU(記録) %.3f ms / CPU(ギャラリー) %.3f ms", st.shapes, st.batches, st.cpuRecordMs, g_cpuMs);
-        e.dl->AddText(ImVec2(e.o.x + P(16), e.o.y + P(0)), U(tok::kT3), buf);
+        const std::string buf = (st.gpuMs >= 0.0)
+            ? std::format("図形 {} / バッチ {} / GPU {:.3f} ms / CPU(記録) {:.3f} ms / CPU(ギャラリー) {:.3f} ms", st.shapes, st.batches, st.gpuMs, st.cpuRecordMs, g_cpuMs)
+            : std::format("図形 {} / バッチ {} / CPU(記録) {:.3f} ms / CPU(ギャラリー) {:.3f} ms", st.shapes, st.batches, st.cpuRecordMs, g_cpuMs);
+        e.dl->AddText(ImVec2(e.o.x + P(16), e.o.y + P(0)), U(tok::kT3), buf.c_str());
         Env body = e;
         body.o.y += P(26);
         for (int c = 0; c < 4; ++c)

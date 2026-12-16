@@ -84,6 +84,10 @@ inline constexpr Rgba kEdgeE3 = 0x4A4843FF;   // e3 の縁
 inline constexpr Rgba kRaisedRing = 0x3F3D38FF;   // ボタンの凸の縁
 inline constexpr Rgba kWellRing   = 0x2C2B28FF;   // 入力欄の凹みの縁
 
+// ---- 透明・暗幕（R3: 直書きの ImVec4(0,0,0,..) を置き換える）----
+inline constexpr Rgba kClear = 0x00000000;
+inline constexpr Rgba kScrim = 0x00000094;   // モーダルの暗幕（黒 58%。見本 modal.png）
+
 // ---- 半径（px、論理）----
 inline constexpr float kRadiusXs = 3.0f;
 inline constexpr float kRadiusS = 4.0f;

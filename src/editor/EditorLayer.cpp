@@ -416,7 +416,7 @@ void EditorLayer::Render(bool isPlaying,
         {
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
                                 ImVec2(ui::Px(33.0f), (ui::Px(ui::v2e::v2::Metrics().tabH) - ImGui::GetFontSize()) * 0.5f));
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{});
         }
         ImGui::DockSpace(dockspaceId, ImVec2(0, 0),
             ImGuiDockNodeFlags_PassthruCentralNode |

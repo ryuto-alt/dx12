@@ -33,6 +33,8 @@
 #include "editor/panels/ShaderTemplates.h"
 
 #include <array>
+#include <format>
+#include <string>
 #include <commdlg.h>
 #include <ShlObj.h>
 #include <shellapi.h>
@@ -380,8 +382,7 @@ static void RenderToolRowV2(bool isPlaying, EditorContext& ctx, bool& outModeCha
         const ImVec2 smn = ImGui::GetItemRectMin(), smx = ImGui::GetItemRectMax();
         ButtonFace(dl, smn, smx, BtnStyle::Ghost, shov, ImGui::IsItemActive(), ImGui::GetItemID());
         {
-            char sb[16];
-            std::snprintf(sb, sizeof(sb), "%s", kScaleLabels[scaleIdx]);
+            const char* sb = kScaleLabels[scaleIdx];
             ui::PushMono();
             const float th2 = ImGui::GetTextLineHeight();
             const ImVec2 ts = ImGui::CalcTextSize(sb);
@@ -400,9 +401,8 @@ static void RenderToolRowV2(bool isPlaying, EditorContext& ctx, bool& outModeCha
         {
             for (int i = 0; i < timectl::kScaleCount; ++i)
             {
-                char lb[24];
-                std::snprintf(lb, sizeof(lb), "%sx##sc%d", kScaleLabels[i], i);
-                if (ImGui::Selectable(lb, i == scaleIdx, 0, ImVec2(PF(80.0f), 0.0f)))
+                const std::string lb = std::format("{}x##sc{}", kScaleLabels[i], i);
+                if (ImGui::Selectable(lb.c_str(),i == scaleIdx, 0, ImVec2(PF(80.0f), 0.0f)))
                     ctx.playTimeScale = timectl::kScales[i];
             }
             ImGui::EndPopup();
@@ -413,9 +413,9 @@ static void RenderToolRowV2(bool isPlaying, EditorContext& ctx, bool& outModeCha
 
         // 時間
         {
-            char tb[24];
             const int ms = static_cast<int>(s_playSec * 1000.0f);
-            std::snprintf(tb, sizeof(tb), "%02d:%02d.%03d", (ms / 60000) % 100, (ms / 1000) % 60, ms % 1000);
+            const std::string tbStr = std::format("{:02}:{:02}.{:03}", (ms / 60000) % 100, (ms / 1000) % 60, ms % 1000);
+            const char* tb = tbStr.c_str();
             ui::PushMono();
             dl->AddText(ImVec2(bx, std::floor(midY - ImGui::GetTextLineHeight() * 0.5f + 0.5f)), U(isPlaying ? tok::kT1 : tok::kT2), tb);
             ui::PopMono();

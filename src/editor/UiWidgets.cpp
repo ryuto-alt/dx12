@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
+#include <string>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -905,7 +907,7 @@ bool SectionHeader(const char* label, const char* glyph, const ImVec4* tint, ImG
         const float hh = Px(v2e::v2::Metrics().headerH);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(Px(8.0f), (hh - ImGui::GetFontSize()) * 0.5f));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-        const ImVec4 clear(0, 0, 0, 0);
+        const ImVec4 clear{};
         ImGui::PushStyleColor(ImGuiCol_Header, clear);
         ImGui::PushStyleColor(ImGuiCol_HeaderHovered, clear);
         ImGui::PushStyleColor(ImGuiCol_HeaderActive, clear);
@@ -1464,8 +1466,8 @@ void PaintChromeV2(ImGuiContext& g)
                 float x = x0 + PxF(18.0f);
                 if (no > 0)
                 {
-                    char nb[8];
-                    std::snprintf(nb, sizeof(nb), "%02d", no);
+                    const std::string nbStr = std::format("{:02}", no);
+                    const char* nb = nbStr.c_str();
                     PushMono();
                     const float nh = ImGui::GetTextLineHeight();
                     hdl->AddText(ImVec2(x, std::floor(cy - nh * 0.5f + 0.5f)), v2e::U(sel ? v2e::tok::kT3 : v2e::tok::kT4), nb);

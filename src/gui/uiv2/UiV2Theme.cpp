@@ -97,8 +97,8 @@ void PatchStyle(ImGuiStyle& s)
     c[ImGuiCol_TabSelectedOverline] = V4(tok::kT1);   // フォーカス中のドックの選択タブだけ上線
     c[ImGuiCol_TabDimmed] = V4(tok::kS2);
     c[ImGuiCol_TabDimmedSelected] = V4(tok::kS1);
-    c[ImGuiCol_TabDimmedSelectedOverline] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_TabDimmedSelectedOverline] = V4(tok::kClear);
+    c[ImGuiCol_ScrollbarBg] = V4(tok::kClear);
     c[ImGuiCol_ScrollbarGrab] = V4(tok::kS4);
     c[ImGuiCol_ScrollbarGrabHovered] = V4(tok::kLineRing);
     c[ImGuiCol_ScrollbarGrabActive] = V4(tok::kT4);
@@ -116,7 +116,7 @@ void PatchStyle(ImGuiStyle& s)
     c[ImGuiCol_TableBorderStrong] = V4(tok::kLineStrong);
     c[ImGuiCol_TableBorderLight] = V4(tok::kLineHair);
     c[ImGuiCol_TableRowBgAlt] = V4(tok::kZebra);
-    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.58f);   // R3: モーダルの暗幕（見本 modal.png）
+    c[ImGuiCol_ModalWindowDimBg] = V4(tok::kScrim);   // R3: モーダルの暗幕（見本 modal.png）
     c[ImGuiCol_NavCursor] = V4(tok::kFocus);
     c[ImGuiCol_DragDropTarget] = V4(tok::kFocus);
     c[ImGuiCol_TreeLines] = V4(tok::kLineStrong);
