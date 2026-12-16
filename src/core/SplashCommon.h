@@ -39,6 +39,11 @@ float MonitorDpiScale(void* hmonitor);
 bool ParseGaugeStyle(std::wstring_view commandLine, std::wstring_view envValue);
 // 実プロセスの値で上を呼ぶ。
 bool UseGaugeStyle();
+// UI v2（A+）の見た目で描くか（R2）。コマンドラインに --ui-v2 系の引数がある、または設定 ui.v2 が ON（main が SetUiV2Pref で渡す）のとき true。
+// OFF のときの起動画面は 1 画素も変わらない。
+void SetUiV2Pref(bool on);
+bool ParseUiV2(std::wstring_view commandLine);
+bool UiV2Requested();
 // 絵の質（W2 BD-B8）: 「--splash-style rich|standard」（コマンドライン）> 環境変数 UNO_SPLASH_STYLE の rich|standard の順で決める純関数。
 // どちらも指定が無ければ false（out は変えない）。classic / gauge は質の指定ではないので無視する。
 bool ParseSplashStyleOverride(std::wstring_view commandLine, std::wstring_view envValue, SplashStyle& out);

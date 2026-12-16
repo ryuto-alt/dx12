@@ -8,6 +8,7 @@
 #include "core/UpdateWindow.h"   // --preview-update-ui（更新案内窓を窓なしで PNG に描く検証入口）
 #include "core/ReleaseNotes.h"   // --write-release-notes（GitHub リリース本文を書き出す）
 #include "core/SplashScreen.h"
+#include "core/SplashCommon.h"   // UI v2（R2）: 設定 ui.v2 を起動画面へ渡す
 #include "core/SplashGame.h"     // 配布ゲームの起動画面（W2-GR1）
 #include "core/GameSplashGate.h" // 配布ゲームの起動スプラッシュ（遅いときだけ出す）
 #include "core/SplashPreview.h"
@@ -916,6 +917,8 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
         // ゲームモード（配布ゲーム相当）ではエディタのテーマを使わないので何もしない。
         if (!gameMode && !dx12e::theme::g_variantExplicit)
             dx12e::theme::SetVariant(dx12e::theme::StartupVariant(dx12e::prefs::GetString(dx12e::theme::kThemePrefKey)));
+        // UI v2（R2）: 設定 ui.v2 が ON なら、起動画面とロード表示も A+ の見た目にする（OFF は従来のまま）。--ui-v2 系の引数は SplashCommon が自分で読む。
+        if (!gameMode) dx12e::splash::SetUiV2Pref(dx12e::prefs::GetBool("ui.v2", false));
 #endif
 
 #ifdef DX12_GAME_RUNTIME

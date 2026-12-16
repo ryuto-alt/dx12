@@ -15,6 +15,8 @@
 #include "editor/LauncherGg.h"          // W2-A11: 図番・マークの矩形・未読・トンボ・サムネイルの条件（純ロジック）
 #include "editor/ThemeGraphite.gen.h"   // W2-A11: Graphite の面・縁・予算の寸法（th::CurrentSpec().gg）
 #include "editor/UiMotion.h"            // W2-A11: Reduce Motion
+#include "editor/UiV2Editor.h"          // UI v2（R2）。ui.v2 OFF のときは v2e::On() が false で、どの分岐も通らない
+#include "gui/uiv2/UiV2LargeIcons.h"
 #include "project/GitIntegration.h"
 #include "project/LauncherLogic.h"
 #include "project/LauncherMotion.h"
@@ -53,6 +55,7 @@ namespace
 namespace th = theme;
 namespace L  = launcher;
 namespace fs = std::filesystem;
+namespace v2e = ::dx12e::ui::v2e;
 
 // ===========================================================================
 // 小道具
@@ -524,6 +527,14 @@ bool Btn(State& s, const char* id, const char* icon, const char* label, ImVec2 p
             dl->AddRectFilled(a, b, U(th::Bg2), rr);
             dl->AddRect(a, b, U(th::Border), rr, 0, one);
             textCol = g->chrome.textDisabled;
+        }
+        else if (kind == BtnKind::Primary && v2e::On())
+        {
+            // UI v2（A+）: 主ボタンはクリーム色の面 + 暗い文字（見本 launcher-recent の「開く」）
+            namespace t2 = ::dx12e::ui::v2::tok;
+            const t2::Rgba face = held ? t2::kPrimaryActive : v2e::Mix(t2::kPrimary, t2::kPrimaryHover, h);
+            dl->AddRectFilled(a, b, v2e::UA(face, g_alpha), v2e::PF(6.0f));
+            textCol = ::dx12e::ui::v2::V4(t2::kPrimaryFg);
         }
         else if (kind == BtnKind::Primary)
         {
@@ -1194,6 +1205,14 @@ void DrawNav(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float navW
             Icon(ImVec2(p.x + P(22.0f), p.y + itemH * 0.5f), it.icon, sel ? th::Text : Mix(th::TextDim, th::Text, h), 16.0f);
             dl->AddText(sel ? FBold() : FBody(), P(14.0f), ImVec2(p.x + P(40.0f), p.y + itemH * 0.5f - P(8.0f)),
                         U(sel ? th::Text : Mix(th::TextMid, th::Text, h)), it.label);
+            if (v2e::On() && it.tab == kRecent && !s.recents.empty())
+            {
+                // UI v2（A+）: 「最近」の右に件数（等幅の小さな数字）
+                char cnt[16];
+                std::snprintf(cnt, sizeof(cnt), "%d", static_cast<int>(s.recents.size()));
+                const float cw = TextW(FMono(), 12.0f, cnt);
+                dl->AddText(FMono(), P(12.0f), ImVec2(p.x + navW - padX * 2.0f - cw - P(10.0f), p.y + itemH * 0.5f - P(6.5f)), U(th::TextDim), cnt);
+            }
             if (clicked) SwitchTab(s, it.tab);
             continue;
         }
@@ -1607,11 +1626,26 @@ CardResult DrawProjectCardGg(State& s, const LauncherHost& host, RecentView& rv,
     }
 
     // 枠（通常 border / 選択・ホバーは borderStrong）
-    dl->AddRect(a, b, U(selected || h > 0.5f ? th::BorderStrong : th::Border, rev), rr, 0, th::HairPx());
-    if (selected)
+    if (v2e::On())
     {
-        ++s.audit.selectedCards;
-        s.audit.selectedTrimMarks += DrawTileTrim(dl, a, b, rev);
+        // UI v2（A+）: 選択 = クリーム色の 2px の輪、ホバー = 1px の強い線。トンボは出さない。
+        namespace t2 = ::dx12e::ui::v2::tok;
+        if (selected)
+        {
+            ++s.audit.selectedCards;
+            v2e::paint::StrokeRRect(dl, v2e::R(a, b), v2e::RC(0.0f), v2e::PF(2.0f), v2e::paint::StrokeAlign::Inside, v2e::UA(t2::kT1, rev));
+        }
+        else
+            v2e::paint::StrokeRRect(dl, v2e::R(a, b), v2e::RC(0.0f), v2e::PF(1.0f), v2e::paint::StrokeAlign::Inside, v2e::UA(h > 0.5f ? t2::kLineRing : t2::kLineStrong, rev));
+    }
+    else
+    {
+        dl->AddRect(a, b, U(selected || h > 0.5f ? th::BorderStrong : th::Border, rev), rr, 0, th::HairPx());
+        if (selected)
+        {
+            ++s.audit.selectedCards;
+            s.audit.selectedTrimMarks += DrawTileTrim(dl, a, b, rev);
+        }
     }
 
     // ピン（サムネイル右上。ホバー中 / ピン済みのとき）
@@ -1639,6 +1673,25 @@ bool DrawNewTile(State& s, const CardGeo& g, float reveal)
     if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     const float h = Ease(s, ImGui::GetItemID(), hov ? 1.0f : 0.0f, 0.07f);
     ImGui::PopID();
+    if (v2e::On())
+    {
+        // UI v2（A+）: 暗い面 + 実線の縁 + 自作の大アイコン（launcher.new）。光らせない。
+        namespace t2 = ::dx12e::ui::v2::tok;
+        dl->AddRectFilled(a, b, v2e::UA(v2e::Mix(t2::kS0, t2::kS1, h), reveal));
+        v2e::paint::StrokeRRect(dl, v2e::R(a, b), v2e::RC(0.0f), v2e::PF(1.0f), v2e::paint::StrokeAlign::Inside,
+                                v2e::UA(h > 0.5f ? t2::kLineRing : t2::kLineStrong, reveal));
+        const ImVec2 c((a.x + b.x) * 0.5f, a.y + (b.y - a.y) * 0.40f);
+        const float ip = P(64.0f);
+        if (!::dx12e::ui::v2::icons::DrawLarge(dl, "launcher.new", c, ip, v2e::UA(t2::kT1, reveal)))
+            Icon(c, ICON_PLUS, th::Text, 24.0f, reveal);
+        const char* t = "新規プロジェクト";
+        const float tw = TextW(FBold(), 15.0f, t);
+        dl->AddText(FBold(), P(15.0f), ImVec2(c.x - tw * 0.5f, c.y + ip * 0.5f + P(14.0f)), U(Mix(th::TextMid, th::Text, h), reveal), t);
+        const char* t2s = "テンプレートから作る";
+        const float tw2 = TextW(FBody(), 12.5f, t2s);
+        dl->AddText(FBody(), P(12.5f), ImVec2(c.x - tw2 * 0.5f, c.y + ip * 0.5f + P(36.0f)), U(th::TextFaint, reveal), t2s);
+        return clicked;
+    }
     const float r = Rd(11.0f);
     GlowRect(dl, a, b, r, Hue(), 0.5f * h * reveal, P(14.0f));
     dl->AddRectFilled(a, b, U(Mix(th::Bg1, Hue(), 0.06f * h), 0.45f * reveal), r);
@@ -1662,10 +1715,13 @@ void DrawEmptyState(State& s, ImVec2 a, ImVec2 b, bool searching, const std::str
     (void)action;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 c((a.x + b.x) * 0.5f, a.y + (b.y - a.y) * 0.36f);
-    GlowCircle(dl, c, P(150.0f), Hue(), 0.55f);
-    dl->AddCircleFilled(c, P(44.0f), U(th::Bg2, 0.9f), 40);
-    dl->AddCircle(c, P(44.0f), U(HueHi(), 0.45f), 40, 1.0f);
-    Icon(c, searching ? ICON_SEARCH : ICON_FOLDER_PLUS, HueHi(), 34.0f);
+    if (!(v2e::On() && ::dx12e::ui::v2::icons::DrawLarge(dl, searching ? "empty.search" : "empty.project", c, P(96.0f))))
+    {
+        GlowCircle(dl, c, P(150.0f), Hue(), 0.55f);
+        dl->AddCircleFilled(c, P(44.0f), U(th::Bg2, 0.9f), 40);
+        dl->AddCircle(c, P(44.0f), U(HueHi(), 0.45f), 40, 1.0f);
+        Icon(c, searching ? ICON_SEARCH : ICON_FOLDER_PLUS, HueHi(), 34.0f);
+    }
     const std::string title = searching ? ("「" + query + "」に一致するプロジェクトはありません") : std::string("まだプロジェクトがありません");
     const float tw = TextW(FBold(), 20.0f, title.c_str());
     dl->AddText(FBold(), P(20.0f), ImVec2(c.x - tw * 0.5f, c.y + P(68.0f)), U(th::Text), title.c_str());
@@ -2012,7 +2068,10 @@ bool DrawTemplateCard(State& s, const LauncherHost& host, const L::TemplateDef& 
     // 選択: Graphite は sel の枠 + トンボ 9px（予算 06）。旧テーマは丸いチェック
     if (GG())
     {
-        if (selected) DrawTileTrim(dl, a, b, reveal);
+        if (selected && v2e::On())
+            v2e::paint::StrokeRRect(dl, v2e::R(a, b), v2e::RC(0.0f), v2e::PF(2.0f), v2e::paint::StrokeAlign::Inside,
+                                    v2e::UA(::dx12e::ui::v2::tok::kT1, reveal));
+        else if (selected) DrawTileTrim(dl, a, b, reveal);
     }
     else if (sel > 0.02f)
     {
@@ -2698,12 +2757,26 @@ void DrawNewsTab(State& s, const LauncherHost& host, ImVec2 O, ImVec2 Sz, float 
             const float h = Ease(s, ImGui::GetItemID(), hov ? 1.0f : 0.0f, 0.07f);
             ImGui::PopID();
             const float rev = s.anim ? L::RevealAmount(s.tabT, li + 2, 0.05f, 0.35f) : 1.0f;
+            const ImVec2 ic(a.x + P(32.0f), a.y + lh * 0.5f);
+            if (v2e::On())
+            {
+                // UI v2（A+）: 平らな面 + 1px の縁 + 自作の大アイコン（launcher.*）。光らせない。
+                namespace t2 = ::dx12e::ui::v2::tok;
+                cdl->AddRectFilled(a, b, v2e::UA(v2e::Mix(t2::kS1, t2::kS2, h), rev), v2e::PF(6.0f));
+                v2e::paint::StrokeRRect(cdl, v2e::R(a, b), v2e::RC(6.0f), v2e::PF(1.0f), v2e::paint::StrokeAlign::Inside,
+                                        v2e::UA(h > 0.5f ? t2::kLineRing : t2::kLineStrong, rev));
+                static const char* const kIds[] = {"launcher.docs", "launcher.learn", "launcher.announce", "launcher.templates", "launcher.repository", "launcher.news"};
+                if (!::dx12e::ui::v2::icons::DrawLarge(cdl, kIds[li % 6], ic, P(36.0f), v2e::UA(t2::kT1, rev)))
+                    Icon(ic, L_.icon, Mix(th::TextMid, White(), h), 18.0f, rev);
+            }
+            else
+            {
             GlowRect(cdl, a, b, P(12.0f), Hue(), 0.5f * h * rev, P(12.0f));
             cdl->AddRectFilled(a, b, U(Mix(th::Bg1, th::Bg2, h), 0.86f * rev), P(12.0f));
             cdl->AddRect(a, b, U(Mix(White(), HueHi(), h), (0.08f + 0.6f * h) * rev), P(12.0f));
-            const ImVec2 ic(a.x + P(32.0f), a.y + lh * 0.5f);
             cdl->AddCircleFilled(ic, P(18.0f), U(Hue(), (0.12f + 0.16f * h) * rev), 28);
             Icon(ic, L_.icon, Mix(HueHi(), White(), h), 18.0f, rev);
+            }
             cdl->AddText(FBold(), P(14.5f), ImVec2(a.x + P(62.0f), a.y + P(13.0f)), U(th::Text, rev), L_.title);
             cdl->AddText(FBody(), P(12.5f), ImVec2(a.x + P(62.0f), a.y + P(36.0f)), U(th::TextDim, rev),
                          FitEnd(FBody(), 12.5f, L_.sub, rightW - P(62.0f) - P(40.0f)).c_str());

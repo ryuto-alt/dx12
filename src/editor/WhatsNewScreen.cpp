@@ -13,13 +13,27 @@
 #include "editor/ThemeGraphite.gen.h"
 #include "editor/UiMotion.h"
 #include "editor/UiWidgets.h"
+#include "editor/UiV2Editor.h"
 #include "gui/UiClock.h"
+#include "gui/uiv2/UiV2LargeIcons.h"
 
 namespace dx12e::whatsnew
 {
 namespace
 {
 namespace th = dx12e::theme;
+namespace v2e = ::dx12e::ui::v2e;
+
+// UI v2（R2）: 注目カードの分野 → 自作の大アイコン ID（assets/editor/icons_v2/icons_v2.json の whatsnew.*）。
+const char* LargeAreaIcon(const std::string& a)
+{
+    if (a == "lighting" || a == "render" || a == "world") return "whatsnew.graphics";
+    if (a == "editor")  return "whatsnew.editor";
+    if (a == "script")  return "whatsnew.scripting";
+    if (a == "perf" || a == "physics") return "whatsnew.performance";
+    if (a == "docs")    return "whatsnew.docs";
+    return "whatsnew.new_feature";
+}
 
 // Graphite Gauge（GG §6.2 / §5）のとき true。旧テーマの描画は従来のまま。
 inline bool GG() { return th::CurrentVariant() == th::Variant::Graphite; }
@@ -326,13 +340,33 @@ Action Draw(State& s)
                         const float h = ui::deco::Ease(ImGui::GetItemID(), 0, hov ? 1.0f : 0.0f);
                         const ImVec4 tint = AreaTint(hl.area);
                         const int vtx0 = cdl->VtxBuffer.Size;   // このカードの頂点の始まり（入場の +2px 用）
+                        if (v2e::On())
+                        {
+                            // UI v2（A+）: 面 S1→S2 + 1px の線（分野の色は縁に使わない）
+                            namespace t2 = ::dx12e::ui::v2::tok;
+                            cdl->AddRectFilled(a, b, v2e::UA(v2e::Mix(t2::kS1, t2::kS2, h), 1.0f), v2e::PF(6.0f));
+                            v2e::paint::StrokeRRect(cdl, v2e::R(a, b), v2e::RC(6.0f), v2e::PF(1.0f), v2e::paint::StrokeAlign::Inside,
+                                                    v2e::UA(h > 0.5f ? t2::kLineRing : t2::kLineStrong, 1.0f));
+                        }
+                        else
+                        {
                         cdl->AddRectFilled(a, b, U(Mix(th::Bg2, th::Bg3, h * 0.7f)), Rd(8.0f));
                         cdl->AddRect(a, b, U(Mix(th::Border, tint, 0.25f + 0.45f * h)), Rd(8.0f), 0, 1.0f);
+                        }
                         // アイコン（分野の色のうすい円）
                         const ImVec2 ic(a.x + cpad + iconD * 0.5f, a.y + cpad + iconD * 0.5f);
+                        if (v2e::On())
+                        {
+                            // UI v2（A+）: 自作の大アイコン（whatsnew.*）。色の円は敷かない
+                            if (!ui::v2::icons::DrawLarge(cdl, LargeAreaIcon(hl.area), ic, iconD))
+                                ui::DrawIconCentered(cdl, AreaIcon(hl.area), ic, U(th::TextMid), P(20.0f));
+                        }
+                        else
+                        {
                         cdl->AddCircleFilled(ic, iconD * 0.5f, U(tint, 0.16f), 32);
                         cdl->AddCircle(ic, iconD * 0.5f, U(tint, 0.38f), 32, 1.0f);
                         ui::DrawIconCentered(cdl, AreaIcon(hl.area), ic, U(Mix(tint, th::Text, 0.25f)), P(20.0f));
+                        }
                         // 分野名 + 題
                         cdl->AddText(FBody(), P(kPillPx), ImVec2(a.x + textX, a.y + cpad - P(1.0f)), U(Mix(tint, th::Text, 0.45f)), relnotes::AreaLabel(hl.area));
                         const float th_ = Wrapped(cdl, FBold(), kCardTitlePx, ImVec2(a.x + textX, a.y + cpad + P(21.0f)), U(th::Text), hl.title.c_str(), titleW);

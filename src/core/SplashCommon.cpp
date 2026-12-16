@@ -167,6 +167,28 @@ bool UseGaugeStyle()
     return ParseGaugeStyle(GetCommandLineW(), env);
 }
 
+namespace { bool g_uiV2Pref = false; }
+void SetUiV2Pref(bool on) { g_uiV2Pref = on; }
+bool ParseUiV2(std::wstring_view commandLine)
+{
+    // 「--ui-v2」「--ui-v2-dense」「--ui-v2-gallery」のどれでも v2。引数の先頭が「--ui-v2」の語だけを見る（他の語の一部は拾わない）。
+    size_t pos = 0;
+    const std::wstring_view key = L"--ui-v2";
+    while ((pos = commandLine.find(key, pos)) != std::wstring_view::npos)
+    {
+        const bool startOk = pos == 0 || commandLine[pos - 1] == L' ' || commandLine[pos - 1] == L'"';
+        const size_t e = pos + key.size();
+        const bool endOk = e >= commandLine.size() || commandLine[e] == L' ' || commandLine[e] == L'"' || commandLine[e] == L'-';
+        if (startOk && endOk) return true;
+        pos = e;
+    }
+    return false;
+}
+bool UiV2Requested()
+{
+    return g_uiV2Pref || ParseUiV2(GetCommandLineW());
+}
+
 bool ParseSplashStyleOverride(std::wstring_view cmd, std::wstring_view env, SplashStyle& out)
 {
     auto lower = [](std::wstring_view v) {
