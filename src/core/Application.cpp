@@ -79,6 +79,7 @@ namespace dx12e::prefetch { void SetModelCachedQuery(std::function<bool(const st
 #include "core/mcp/McpPendingReplies.h"   // FU-E-15: 未応答の遅延応答 / editor_command_run の待ち（間引きの busy 判定）
 #include "editor/FrameThrottle.h"   // W1-A11: 裏に回ったときのフレーム間引き（純ロジック）
 #include "editor/EditorPrefs.h"      // W1-A11: 「常にリアルタイム」の設定（perf.alwaysRealtime）
+#include "gui/uiv2/UiV2Flags.h"      // UI v2（R0。既定 OFF）: --ui-v2 / --ui-v2-gallery
 #include "editor/EditorSfxControl.h"   // W2-BD-B6: UI 効果音（エディタ専用。ゲームモードでは Init しない＝editor バスも素材の読み込みも起きない）
 #include "core/mcp/McpIblShot.h"   // W1-FU-E-30: IBL 待ちの応答欄（呼び出し 1 か所のみ）
 #include "editor/panels/MaterialGraphPanel.h"   // マテリアルグラフ G2c: ライブプレビュー / サムネイルの GPU 側（InitializeGpu / ShutdownGpu）
@@ -1082,6 +1083,10 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
         m_imguiManager->SetIniSavingDisabled(true);   // 画面外/最小化の位置を普段のレイアウトへ焼き付けない
     if (vinput::Enabled())
         m_imguiManager->SetVirtualInput(true);
+    // UI v2（A+ の自前レンダラー。R0 の土台）。設定 ui.v2（既定 OFF）か起動引数 --ui-v2 / --ui-v2-gallery のときだけ有効にする。
+    // OFF なら形の層もアイコンのアトラスも作らない（既定の見た目・コストは変わらない）。
+    if (!gameMode && (ui::v2::Cli().force || prefs::GetBool("ui.v2", false)))
+        m_imguiManager->EnableUiV2(PathResolver::ShaderDirW(), ui::v2::Cli().gallery);
 
     // UI 自動テストエンジン。ImGui コンテキスト生成直後・初回 NewFrame より前に開始する。
     // エディタでは常時初期化して「ツール > エンジン診断」からいつでも検査を回せるようにする

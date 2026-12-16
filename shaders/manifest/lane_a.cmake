@@ -1,6 +1,9 @@
 # レーン A のシェーダ登録（ルート CMakeLists.txt の DXC 区画から include される。W05-16 で配線）。
 # 自分のブロックの中にだけ足す（ブロックの外は書き換えない）。
 # ==== lane-A:shaders begin ====
+# UI v2（R0）: 形の層。ImDrawList のコールバックから SDF 図形のバッチを描く（src/gui/uiv2/UiV2Renderer.cpp）。
+uno_shader(NAME UiShapes_VS FILE editor/UiShapes.hlsl ENTRY VSMain PROFILE vs_6_0 NEW)
+uno_shader(NAME UiShapes_PS FILE editor/UiShapes.hlsl ENTRY PSMain PROFILE ps_6_0 NEW)
 # ==== lane-A:shaders end ====
 
 # ==== lane-A:av begin ====

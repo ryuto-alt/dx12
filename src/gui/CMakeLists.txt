@@ -6,6 +6,12 @@ add_library(Gui STATIC
     ImGuizmo.cpp
     UiTestHarness.cpp
     DeepDiagnostics.cpp
+    # UI v2（A+ の自前レンダラー。R0 = 土台。既定 OFF）
+    uiv2/UiShapes.cpp          # 形の層（ImDrawList のコールバックで SDF 図形のバッチを差し込む CPU 側）
+    uiv2/UiV2Renderer.cpp      # 形の層の GPU 側（PSO・アップロード・GPU 計測）
+    uiv2/UiV2Motion.cpp        # ImGuiID ごとの補間ストア
+    uiv2/UiV2Icons.cpp         # アイコンのアトラス（73 個 × 16/20/24/32）
+    uiv2/UiV2Gallery.cpp       # ギャラリー窓（開発用）
 )
 
 # ImGuizmo はサードパーティコードなので警告抑制。

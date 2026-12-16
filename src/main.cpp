@@ -17,6 +17,7 @@
 #include "core/DpiScale.h"
 #include "gui/UiTestHarness.h"   // --ui-tests-skip（UI テストの除外指定）
 #include "gui/UiClock.h"         // --ui-deterministic（UI の時計を「フレーム番号 × 1/60」に固定）
+#include "gui/uiv2/UiV2Flags.h"  // --ui-v2 / --ui-v2-gallery（UI v2 の自前レンダラー。既定 OFF）
 #include "editor/EditorTheme.h"   // --theme-variant（エディタのアイデンティティ案。開発用）
 #include "editor/ThemeGraphite.h"   // theme::RegisterGraphite（--theme-variant graphite の Spec 登録）
 #include "editor/ViewportLogic.h"   // --viewport-aspect
@@ -792,6 +793,17 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                         // 検証用: UI の時計を実時間から切り離す（dt=1/60 固定・キャレット点滅なし・仮想カーソル非表示）。
                         // UI ゴールデン（tests/golden/ui/）を同じ絵で撮るためのフラグ。通常の起動では使わない。
                         dx12e::ui::clock::SetDeterministic(true);
+                    }
+                    else if (wcscmp(argv[i], L"--ui-v2") == 0)
+                    {
+                        // UI v2（A+ の自前レンダラー）をこの起動だけ有効にする（設定 ui.v2 は既定 OFF）。
+                        dx12e::ui::v2::Cli().force = true;
+                    }
+                    else if (wcscmp(argv[i], L"--ui-v2-gallery") == 0)
+                    {
+                        // 開発用: UI v2 を有効にして、ギャラリー窓（components.html と同じ並び）を開く。
+                        dx12e::ui::v2::Cli().force = true;
+                        dx12e::ui::v2::Cli().gallery = true;
                     }
                     else if (wcscmp(argv[i], L"--theme-variant") == 0 || wcsncmp(argv[i], L"--theme-variant=", 16) == 0)
                     {
