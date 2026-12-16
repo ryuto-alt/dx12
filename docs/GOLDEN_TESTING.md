@@ -27,6 +27,23 @@ run_golden.bat --group repeat --repeat 2             # DDGI/DXR の別枠（core
 - 出力は `build/golden-out/`（撮った絵・`*.diff.png`。違う画素は赤）。
 - 純関数（縮小・差分・判定・プロジェクト解決）だけなら GPU 不要: `node --test tools/bench/golden.test.mjs`。
 
+## 解像度の固定と GPU 別の基準（2026-12-16）
+
+- 3D ゴールデンは撮影時に `--view-size 960x540 --size 960x540` を渡す（`golden.mjs` の `DEFAULT_VIEW_SIZE`。entries の `viewSize` で上書き可）。
+  以前は表示矩形が（オフスクリーンの）ウィンドウの大きさで決まり、メイン機（RTX 5060）は 960x540、サブPCは 878x494 になって基準と比べられなかった。
+  固定後は機械に依らず native が 960x540 になり、旧版を建て直して A/B する必要は無い。
+- **別の GPU でも既定の基準と比べる**: RTX 3060 Laptop（サブPC）で v3.6.0 の 3D 19 シーンを撮ると、5060 で撮った既定の基準に対して差画素 0.000%・平均差 0.001〜0.005 で全部合格した（許容差の内）。3D には GPU 別の基準は要らない。
+- **UI ゴールデンは GPU（とラスタライザ）の差で 0.18〜0.25% ずれる**（許容 0.1% 超）。そのため `tests/golden/gpu/<GPU キー>/` に GPU 別の基準を置ける:
+  ```
+  tests/golden/gpu/nvidia-geforce-rtx-3060-laptop-gpu/ui/<id>.png        基準 PNG（3D は <id>.png をここへ直置き）
+  tests/golden/gpu/nvidia-geforce-rtx-3060-laptop-gpu/baseline/<id>.json 記録
+  ```
+  - GPU キー = GPU 名（`nvidia-smi`、無ければ WMI）を小文字・ハイフンにしたもの。環境変数 `GOLDEN_GPU_KEY` か `--gpu-key <キー>` で指定、`--gpu-key none` で使わない（既定 `auto`）。
+  - フォルダがあれば、その中にある ID だけ既定の基準より優先する。無い ID は既定の基準で比べる。実行の先頭に `GPU: … キー=… GPU 別の基準=…` を出す。
+  - 撮り直し: その GPU の機械で `node tools/bench/golden.mjs --update --gpu-update [--ui-only|--only a,b]`（書き込み先が `gpu/<キー>/` になる。既定の基準は触らない）。
+  - 今ある GPU 別の基準: RTX 3060 Laptop の UI 21 件（v3.6.0 で撮影）。
+- サブPCでは `pwsh tools/subpc/sp.ps1 golden -Pool pool-N`（`docs/AGENT_HARNESS.md`）。3D + UI の 40 シーンで約 4 分。
+
 ## 判定
 
 1. `bitExact` … ネイティブ解像度の SHA-256 が基準と同じ（参考情報）。
