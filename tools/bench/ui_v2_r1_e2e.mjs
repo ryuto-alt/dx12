@@ -71,6 +71,11 @@ const probeShots = async (c, n) => {
     console.log("diagnose:", JSON.stringify(d).slice(0, 1500));
   } catch (e) { console.log("diagnose:", e.message); }
   try {
+    await c.call("step_frames", { frames: 3 }, 60000);
+    const p2 = path.join(shotsDir, `${n}-step.png`);
+    await c.call("imgui_screenshot", { path: p2, hideCursor: true });
+  } catch (e) { console.log("step_frames:", e.message); }
+  try {
     const p = path.join(shotsDir, `${n}-final.png`);
     await c.call("screenshot_final", { path: p });
     console.log("final:", p, fs.existsSync(p) ? fs.statSync(p).size : 0);
