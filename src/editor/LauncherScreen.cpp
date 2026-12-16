@@ -55,6 +55,7 @@ namespace
 namespace th = theme;
 namespace L  = launcher;
 namespace fs = std::filesystem;
+namespace v2e = ::dx12e::ui::v2e;
 
 // ===========================================================================
 // 小道具
