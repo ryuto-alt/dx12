@@ -1998,7 +1998,7 @@ void DrawRecentDetailV2(State& s, RecentView& rv, const PanelRect& pr, ProjectIn
         {
             thumbInfo = std::to_string(rv.img.w) + "×" + std::to_string(rv.img.h);
             std::error_code ec;
-            const auto ft = fs::last_write_time(fs::u8path(rv.thumbPath), ec);
+            const auto ft = fs::last_write_time(fs::path(std::u8string(rv.thumbPath.begin(), rv.thumbPath.end())), ec);
             if (!ec)
             {
                 const std::time_t tt = std::chrono::system_clock::to_time_t(std::chrono::clock_cast<std::chrono::system_clock>(ft));
