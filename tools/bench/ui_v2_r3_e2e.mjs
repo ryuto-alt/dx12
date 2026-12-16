@@ -78,15 +78,6 @@ try {
     await cmd(c, "window.nodeGraphSandbox");
     await sleep(500);
   }
-  if (want("matgraph")) {
-    await cmd(c, "window.materialGraph");
-    await sleep(1500);
-    await cmd(c, "matgraph.sample");
-    await sleep(2500);
-    await shot(c, "matgraph");
-    await cmd(c, "window.materialGraph");
-    await sleep(500);
-  }
   if (want("settings")) {
     await cmd(c, "window.engineSettings");
     await sleep(2000);
@@ -117,7 +108,7 @@ try {
     }
   }
   if (want("toast")) {
-    await cmd(c, "file.save");
+    await c.call("save_scene", {}).catch((e) => console.log("save_scene:", e.message));
     await sleep(700);
     await shot(c, "toast");
   }
@@ -126,6 +117,13 @@ try {
     await sleep(1200);
     await shot(c, "modal");
     await c.call("imgui_key", { key: "Esc" }).catch(() => {});
+  }
+  if (want("matgraph")) {
+    await cmd(c, "window.materialGraph");
+    await sleep(1500);
+    await cmd(c, "matgraph.sample");
+    await sleep(2500);
+    await shot(c, "matgraph");
   }
   await noImguiErrors(c, "all");
   c.close();
