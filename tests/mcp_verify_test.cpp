@@ -4,6 +4,7 @@
 #include "core/mcp/McpMeta.h"
 #include "ecs/components/CameraComponent.h"
 #include "ecs/components/Colliders.h"
+#include "ecs/components/Lights.h"
 #include "ecs/components/LuaScript.h"
 #include "ecs/components/MeshRenderer.h"
 #include "ecs/components/NameTag.h"
@@ -197,6 +198,29 @@ int main()
         reg.destroy(a);
         const json d2 = mcpdiff::Diff(s1, mcpdiff::Capture(reg));
         CHECK(d2["deleted"].size() == 1 && d2["deleted"][0]["name"] == "A");
+    }
+    // ---- 部品ごとに Capture が落ちないこと（metafield で読めない型の項目は飛ばす）----
+    {
+        auto one = [&](const char* label, auto emplaceFn)
+        {
+            entt::registry reg;
+            const auto e = Make(reg, label);
+            emplaceFn(reg, e);
+            std::printf("capture %s\n", label);
+            std::fflush(stdout);
+            const auto s = mcpdiff::Capture(reg);
+            CHECK(s.size() == 1);
+        };
+        one("RigidBody", [](entt::registry& r, entt::entity e) { r.emplace<RigidBody>(e); });
+        one("BoxCollider", [](entt::registry& r, entt::entity e) { r.emplace<BoxCollider>(e); });
+        one("SphereCollider", [](entt::registry& r, entt::entity e) { r.emplace<SphereCollider>(e); });
+        one("CapsuleCollider", [](entt::registry& r, entt::entity e) { r.emplace<CapsuleCollider>(e); });
+        one("CameraComponent", [](entt::registry& r, entt::entity e) { r.emplace<CameraComponent>(e); });
+        one("DirectionalLight", [](entt::registry& r, entt::entity e) { r.emplace<DirectionalLight>(e); });
+        one("PointLight", [](entt::registry& r, entt::entity e) { r.emplace<PointLight>(e); });
+        one("SpotLight", [](entt::registry& r, entt::entity e) { r.emplace<SpotLight>(e); });
+        one("MeshRenderer", [](entt::registry& r, entt::entity e) { r.emplace<MeshRenderer>(e); });
+        one("LuaScript", [](entt::registry& r, entt::entity e) { r.emplace<LuaScript>(e); });
     }
     // ---- preview 表からの差分の形 ----
     {
