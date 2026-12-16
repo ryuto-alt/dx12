@@ -88,7 +88,7 @@ try {
         await shot(c, "launcher-recent");
       }
       if (want("new")) {
-        await click(c, 75, 220);    // ナビの「新規」
+        await click(c, 130, 168);   // ナビの「新規プロジェクト」（物理 px。--dpi-scale 1.5・2880x1620）
         await sleep(1500);
         await shot(c, "launcher-new");
       }
