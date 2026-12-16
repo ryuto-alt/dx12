@@ -5,6 +5,7 @@
 #include "core/CpuScope.h"
 #include "editor/EditorCommandTable.h"
 #include "editor/UiWidgets.h"
+#include "gui/uiv2/UiV2Theme.h"
 #include "editor/nodegraph/GraphTextQuant.h"
 
 #include <algorithm>
@@ -82,6 +83,15 @@ void GraphView::SetDocument(GraphDocument* doc)
     m_mode = Mode::Idle;
     if (m_doc)
     {
+        if (ui::v2::Active())
+        {
+            // UI v2（A+）: 文字は本文 15px 以上（ピン名・値 15 / タイトル 16）。行・ヘッダ・値欄を文字に合わせて広げる。
+            LayoutConfig v2c = m_doc->Layout().Config();
+            v2c.textUnits = 15.0f; v2c.titleUnits = 16.0f;
+            v2c.headerH = 34.0f; v2c.rowH = 28.0f; v2c.slotH = 22.0f; v2c.labelH = 26.0f;
+            v2c.padX = 14.0f; v2c.minW = 168.0f; v2c.pinR = 6.0f;
+            m_doc->Layout().SetConfig(v2c);
+        }
         m_doc->Layout().SetMeasure([this](const std::string& s, bool title)
         {
             ImFont* f = title ? FontBold() : FontBody();

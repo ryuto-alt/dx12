@@ -74,7 +74,8 @@ void PatchStyle(ImGuiStyle& s)
     // ---- 色 ----
     ImVec4* c = s.Colors;
     c[ImGuiCol_Text] = V4(tok::kT1);
-    c[ImGuiCol_TextDisabled] = V4(tok::kTDis);
+    // R3: メニューのショートカット表示・無効項目も読める濃さに（kTDis は popup 面で 4.5:1 に届かない）。無効は T4（5.4:1 以上）で、T1 との差で示す。
+    c[ImGuiCol_TextDisabled] = V4(tok::kT4);
     c[ImGuiCol_TextSelectedBg] = V4(tok::WithAlpha(tok::kInfo, 0x55));
     c[ImGuiCol_TextLink] = V4(tok::kInfo);
     c[ImGuiCol_WindowBg] = V4(tok::kS1);
