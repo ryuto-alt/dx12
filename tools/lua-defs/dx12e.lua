@@ -2383,9 +2383,7 @@ PAD_RY_NEG = 0x3006
 PAD_LT_POS = 0x3009
 PAD_RT_POS = 0x300B
 
----デバイスが切り替わったときの通知（game.lua のグローバル関数。各スクリプトは OnInputDeviceChanged(self, dev)）
----@param dev "keyboard"|"gamepad"
-function OnInputDeviceChanged(dev) end
+-- デバイスが切り替わると OnInputDeviceChanged(dev) が呼ばれる（game.lua のグローバル関数。各スクリプトは OnInputDeviceChanged(self, dev)。dev は "keyboard" か "gamepad"）
 
 -- ============================================================
 -- アタッチスクリプトの規約（properties / OnStart / OnUpdate / self）

@@ -3,7 +3,7 @@
 #include <imgui.h>
 
 #include <algorithm>
-#include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -23,7 +23,7 @@ std::string g_error;
 bool InputStr(const char* id, const char* hint, std::string& s, float width)
 {
     char buf[96] = {};
-    std::snprintf(buf, sizeof(buf), "%s", s.c_str());
+    std::memcpy(buf, s.data(), std::min(s.size(), sizeof(buf) - 1));
     ImGui::SetNextItemWidth(width);
     const bool entered = ImGui::InputTextWithHint(id, hint, buf, sizeof(buf), ImGuiInputTextFlags_EnterReturnsTrue);
     s = buf;

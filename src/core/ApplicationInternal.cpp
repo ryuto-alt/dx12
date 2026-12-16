@@ -1172,6 +1172,8 @@ nlohmann::json McpLuaApi()
         "音量・映像設定などはこちら（saveNum と間違えると「設定が保存されない」になる）",
         "PAD_A/PAD_B/PAD_X/PAD_Y/PAD_LB/PAD_RB/PAD_BACK/PAD_START/PAD_LSTICK/PAD_RSTICK/"
         "PAD_DPAD_UP/PAD_DPAD_DOWN/PAD_DPAD_LEFT/PAD_DPAD_RIGHT  (input:isPadButton* に渡す)",
+        "actions 用の定数: MOUSE_LEFT/MOUSE_RIGHT/MOUSE_MIDDLE（マウスのボタン）、PAD_LX/PAD_LY/PAD_RX/PAD_RY/PAD_LT/PAD_RT（bindAxis の axis= に渡す軸の番号）、"
+        "PAD_LX_POS/PAD_LX_NEG/PAD_LY_POS/PAD_LY_NEG/PAD_RX_POS/PAD_RX_NEG/PAD_RY_POS/PAD_RY_NEG/PAD_LT_POS/PAD_RT_POS（actions.bind に渡す軸の方向。\"PAD_LX+\" の文字列でも同じ）",
         "loadScene(rel, opts?)  (opts = {loading=\"gauge|keyart|minimal|custom\", image=, transition=, tips=, caption=, minShow=}。"
         "ロード画面の上書き。この 1 回だけ有効。fadeToScene / sceneTransition / transitionToScene も末尾に同じ表を取れる)",
         "nextScene()", "quit()", "fadeToScene(rel,dur?,opts?)",
