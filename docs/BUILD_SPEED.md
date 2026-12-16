@@ -311,3 +311,15 @@ Core を変えると約 140 本のリンクが必ず走る(ステップ数の大
 - ctest -All -StrictRed: 280 件中 278 件合格。赤は SplashGameSelftest(既知)と LuaProfileTests の 2 件。**LuaProfileTests は性能の比(「重い Lua は集計 ON でも +15% 以内」)が並走時に +27.8% へぶれたもので、単独で再実行すると合格**(コードの回帰ではない)。実質 279/280。
 - MCP manifest: `describe_mcp_manifest` を `--background` のエンジンから取り直して 331 methods、`manifestHash` 91f4f68eccae1efd。リポジトリの `manifest.snapshot.json` と**差なし**(`git diff` 空)。
 - golden_core(19 シーン、PNG 38 枚): 段 5 までの master(378031ef 相当のビルド)と段 6 のビルドの出力を SHA-256 で比べて **38/38 一致**。基準 PNG との比較は、この環境の解像度(878x494)が基準(960x540)と違うため golden.mjs 自体は 19 件とも FAIL(環境差。段 5 までと同じ)。
+
+## 13. R5(ApplicationRender.cpp を 10 本に分割)の計測(2026-12-16、サブ PC、-Jobs 4、CCACHE_DISABLE=1、`-Target DX12Engine`)
+
+`docs/REFACTOR_MAP.md` の R5 を参照。関数を逐語で動かしただけ(`tools/refactor/verify_render_split.py` で確認)。
+
+| 触るファイル | 分割前 | 分割後 |
+|---|---|---|
+| ApplicationRender.cpp(10,133 行の 1 本)→ ApplicationScenePass.cpp(1,017 行) | 53.0 s | 30.1 s |
+
+- 分割前は ApplicationRender.cpp を touch した増分(リンクまで含む)。分割後は ApplicationScenePass.cpp を touch した増分。
+- 分割後の ApplicationRender.cpp 自体も 3,051 行に減った。描画の下請けのどれかを直すと、その 1 本(600〜1,700 行)だけが再コンパイルされる。
+- `#deps 0` は 0 件。ApplicationRenderInternal.h を変えると 10 本全部が再コンパイルされる(共有の include と入れ子型を持つため)。

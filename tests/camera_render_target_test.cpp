@@ -165,7 +165,11 @@ int main()
         CHECK(pipe.find("m_camRtWriting") != std::string::npos);                 // 自己参照を黒にする
         CHECK(pipe.find("DXGI_FORMAT_R8G8B8A8_UNORM_SRGB") != std::string::npos);
         CHECK(pipe.find("rtVersion") != std::string::npos);                      // 構成が変わったら張り直す
-        const std::string render = ReadSrc("src/core/ApplicationRender.cpp");
+        // ApplicationRender.cpp は関数単位で ApplicationRender*.cpp 系へ分割した（R5）。分割した全部を連結して探す
+        std::string render = ReadSrc("src/core/ApplicationRender.cpp");
+        for (const char* part : {"FrameCommands", "PrepareFrame", "DrawList", "ShadowPasses", "ScenePass", "PostChain",
+                                 "FrameConstants", "ImGuiFrame", "ProbeCapture"})
+            render += ReadSrc((std::string("src/core/Application") + part + ".cpp").c_str());
         CHECK(render.find("RenderCameraRenderTargets(frame)") != std::string::npos);
         CHECK(render.find("v.primary    = false") != std::string::npos);
         const std::string app = ReadSrc("src/core/Application.cpp");

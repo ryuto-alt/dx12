@@ -177,8 +177,12 @@ void TestDeterministicCaptureWiring()
     const std::string editor = ReadAll(root / "core" / "mcp" / "ApplicationMcpEditor.cpp");
     const std::string shot   = ReadAll(root / "core" / "ApplicationOffscreenShot.cpp");
     const std::string pipe   = ReadAll(root / "core" / "ApplicationPipeline.cpp");
-    const std::string render = ReadAll(root / "core" / "ApplicationRender.cpp");
-    const std::string ddgi   = ReadAll(root / "renderer" / "DdgiVolume.cpp");
+    // ApplicationRender.cpp は関数単位で ApplicationRender*.cpp 系へ分割した（R5）。分割した全部を連結して探す
+    std::string render = ReadAll(root / "core" / "ApplicationRender.cpp");
+    for (const char* part : {"FrameCommands", "PrepareFrame", "DrawList", "ShadowPasses", "ScenePass", "PostChain",
+                             "FrameConstants", "ImGuiFrame", "ProbeCapture"})
+        render += ReadAll(root / "core" / (std::string("Application") + part + ".cpp"));
+    const std::string ddgi  = ReadAll(root / "renderer" / "DdgiVolume.cpp");
     CHECK(!editor.empty() && !shot.empty() && !pipe.empty() && !render.empty() && !ddgi.empty());
     auto count = [](const std::string& h, const std::string& n) { size_t c = 0, p = 0; while ((p = h.find(n, p)) != std::string::npos) { ++c; p += n.size(); } return c; };
     CHECK(count(editor, "BeginDeterministicHistory();") == 2);   // screenshot_final の決定論 2 経路

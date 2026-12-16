@@ -31,6 +31,24 @@ inline void ThrowIfFailed(HRESULT hr)
 
 } // namespace dx12e
 
+// UNO_CHECK: 内部の不変条件（docs/ERROR_HANDLING.md）。DX_ASSERT と違い Release でも効く。
+//   破れたら Logger へ記録し、Debug ではその場で止まる。Release では std::logic_error を投げる
+//   （利用者の操作の失敗には使わない。それは結果型とトースト）。
+#define UNO_CHECK(condition, message)                                                          \
+    do {                                                                                       \
+        if (!(condition))                                                                      \
+        {                                                                                      \
+            dx12e::Logger::Error("内部の不変条件が破れました: {} ({}:{})", message, __FILE__, __LINE__); \
+            UNO_CHECK_FAIL_(message);                                                          \
+        }                                                                                      \
+    } while (false)
+
+#ifdef _DEBUG
+#define UNO_CHECK_FAIL_(message) __debugbreak()
+#else
+#define UNO_CHECK_FAIL_(message) throw std::logic_error(std::string("UNO_CHECK: ") + (message))
+#endif
+
 #ifdef _DEBUG
 #define DX_ASSERT(condition, message)                           \
     do {                                                        \

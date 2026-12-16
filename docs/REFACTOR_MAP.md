@@ -337,3 +337,50 @@ GPU リソース / ディスクリプタを持つ State を段 2 以降で移す
   - Register 関数が .cpp の途中にあり、その前後に Application のメンバ関数(`McpGitStart` / `ServiceMcpGitJob` / `ApplyPerceptionCamera` など)がある。置換するのは `McpRegistrar::RegisterXxx` の本体(次の行頭 `}` まで)だけ。
   - ハンドラの中の `McpGitStart(` / `McpNowSec()` / `UpscalerJson()` など → `app.` を付ける。Application の入れ子の static / 型(`kPerfHistory` / `kMcpTxIdleTimeoutSec` / `PerfFrame`)は `Application::` を付ける。
   - ハンドラの中に `ctx` という名前のローカル変数があると C4458(ハンドラが `ctx` をキャプチャするので隠蔽警告 → /WX でエラー)。EditorUi はそれで `[&app]` だけにして、登録関数の引数名を `/*ctx*/` にした(ctx を使わないグループはそうしてよい)。
+
+## R5: ApplicationRender.cpp(10,133 行)→ ApplicationRender*.cpp 系 10 本 + 共有ヘッダ
+
+`src/core/ApplicationRender.cpp`(v3.5.0 c1892780、10,133 行・関数 28 本)を、**関数単位で逐語に**別の .cpp へ移した。Application.h は 1 文字も変えていない(メンバ関数の宣言はそのまま、定義の置き場所だけが変わる)。
+挙動・画質は変わらない(関数の中身は 1 行も触っていない)。
+
+- 逐語であることは `python tools/refactor/verify_render_split.py` で機械的に確かめる(元は `git show c1892780:src/core/ApplicationRender.cpp`)。
+  確かめるのは 3 つ: ① 元の非空行が、移動先のどこかに 1 回だけ入っている ② 各移動先ファイルの非空行の連結が「足した行 + 元の行範囲」と一致する ③ 全体の非空行の多重集合が一致する。
+  元に無い行は、スクリプトの SPEC に書いた「ファイル先頭のコメントと include」「namespace の開き閉じ」だけ。元の行を変えたのは `ComputeMeshUvScaleOffset` に `inline` を付けた 1 行(共有ヘッダへ移したため)。
+- 複数の TU が使うものは `core/ApplicationRenderInternal.h` に置いた: 旧ファイル先頭の include の一式 / Application の入れ子型 `FrameConstants` `RenderFrameContext` `PostChainInputs` / `RtHashMix` `RtHashMixBytes` `ComputeMeshUvScaleOffset`(`dx12e::appdetail`)。
+  分割後の各 .cpp は、先頭でこのヘッダだけを include する(include の一式を変えると全部が再コンパイルされる。部品ごとの絞り込みは今後)。
+- 1 本の TU だけが使う補助関数は、使う側へ一緒に移した: `HashBonesFnv1a` → ApplicationPrepareFrame.cpp / `MakeNewSceneSun` と `NewSceneSun` → ApplicationFrameCommands.cpp / `AcquireStageReadOnlyDsv` と `s_editorIconsFeature` → ApplicationRender.cpp(RenderViewportOverlays が `s_editorIconsFeature` を読むので、Render() と同じ TU に残した) / `kReflProbeMaxCapturesPerFrame` → ApplicationProbeCapture.cpp。
+- CMake は `src/core/CMakeLists.txt` の `Core` に 9 本を足しただけ。
+- 元のファイルの中身を文字列で探すテスト(`camera_render_target_test` / `frame_throttle_test` / `shadow_bias_math_test`)は、分割した全部を連結して探すようにした。
+
+| 元の行範囲(ApplicationRender.cpp) | 移動先 | 中身 |
+|---|---|---|
+| 1〜5, 132〜137, 191〜222 | ApplicationRender.cpp | 先頭コメント / `namespace dx12e` / `AcquireStageReadOnlyDsv` |
+| 6〜105 | ApplicationRenderInternal.h | include の一式 |
+| 108〜129 | ApplicationFrameCommands.cpp | `NewSceneSun` / `MakeNewSceneSun` |
+| 138〜158 | ApplicationPrepareFrame.cpp | `HashBonesFnv1a` |
+| 160〜190 | ApplicationRenderInternal.h | `RtHashMix` / `RtHashMixBytes` / `ComputeMeshUvScaleOffset`(inline) |
+| 224〜924 | ApplicationDrawList.cpp | `BuildDrawList` / `OcclusionReportJson` / `OcclusionStateJson` |
+| 925〜1061 | ApplicationRender.cpp | `RecordPerfFrame` |
+| 1062〜2065 | ApplicationScenePass.cpp | `RenderSceneMeshes` / `DrawWorldSprites` |
+| 2066〜2584 | ApplicationShadowPasses.cpp | `RenderDepthOnlyScene` |
+| 2585〜2760 | ApplicationRender.cpp | `RecordPerceptionIds`(知覚層の ID パス) |
+| 2761〜2872 | ApplicationShadowPasses.cpp | `ComputeCascades` |
+| 2873〜2880 | ApplicationRender.cpp | 「Render() の分割」の説明 |
+| 2881〜2958 | ApplicationRenderInternal.h | `Application::FrameConstants` / `RenderFrameContext` / `PostChainInputs` |
+| 2960〜3112 | ApplicationRender.cpp | `s_editorIconsFeature` / `Render` / `RenderCoverFrame` / `BeginRenderFrame` |
+| 3113〜4818 | ApplicationFrameCommands.cpp | `ProcessFrameBoundaryCommands` |
+| 4819〜5562 | ApplicationPrepareFrame.cpp | `PrepareFrame` |
+| 5563〜7664 | ApplicationRender.cpp | `MakeMainViewDesc` / `RenderView` |
+| 7665〜8248 | ApplicationPostChain.cpp | `RenderPostChain` |
+| 8249〜8818 | ApplicationFrameConstants.cpp | `FillSceneFrameConstants` / `CollectLightsAndDecals` / `SyncLightCookies` / `BuildContactLocalLights` |
+| 8819〜8883 | ApplicationProbeCapture.cpp | `RenderSplitViews`(分割ビュー) |
+| 8884〜9226 | ApplicationRender.cpp | `RenderViewportOverlays` |
+| 9227〜9856 | ApplicationImGuiFrame.cpp | `RenderImGuiFrame` |
+| 9857〜9938 | ApplicationRender.cpp | `SubmitFrame` |
+| 9939〜10131 | ApplicationProbeCapture.cpp | `RenderReflectionProbeCaptures` / `CaptureReflectionProbe` / `RenderCameraRenderTargets` |
+| 10133 | ApplicationRender.cpp | `} // namespace dx12e`(ほかの TU は同じ行を自分で閉じる) |
+
+分割後の行数(コメントと include を含む): ApplicationRender.cpp 3,051 / FrameCommands 1,742 / ScenePass 1,017 / PrepareFrame 784 / DrawList 714 / ShadowPasses 644 / ImGuiFrame 643 / PostChain 597 / FrameConstants 583 / ProbeCapture 272 / Internal.h 231。
+`RenderView`(2,067 行)の細分は今回はしていない。
+
+新しい描画コードは、関係するテーマのファイルへ足す(`Render` の入口や `RenderView` に積み増さない)。共有する型・補助関数が要るときは ApplicationRenderInternal.h に置く(Application.h は触らない)。

@@ -346,7 +346,39 @@ if(TARGET Scene)
     endif()
 
     add_test(NAME SerializeRoundtripTests COMMAND SerializeRoundtripTests)
+
+    # 全部品のラウンドトリップ（安全網 R1）。宣言した部品が保存の実装に出てくるか / 反射された全フィールドが保存されるか /
+    # 手書き経路と .inc の部品の往復 / リポジトリのシーンを「読んで保存」してバイト一致するか。GPU 不要。
+    add_executable(ComponentCoverageTests component_coverage_test.cpp)
+    target_link_libraries(ComponentCoverageTests PRIVATE Scene)
+    target_include_directories(ComponentCoverageTests PRIVATE ${CMAKE_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(ComponentCoverageTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(ComponentCoverageTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    file(GLOB COVERAGE_SCENE_DIRS LIST_DIRECTORIES true
+         "${CMAKE_CURRENT_SOURCE_DIR}/golden/projects/*/assets/scenes"
+         "${CMAKE_CURRENT_SOURCE_DIR}/golden/projects/showcase/*/assets/scenes"
+         "${CMAKE_CURRENT_SOURCE_DIR}/golden/scenes"
+         "${CMAKE_CURRENT_SOURCE_DIR}/golden/ui_project/assets/scenes"
+         "${CMAKE_SOURCE_DIR}/hardware/lab/*/assets/scenes")
+    add_test(NAME ComponentCoverageTests
+             COMMAND ComponentCoverageTests ${CMAKE_SOURCE_DIR} ${COVERAGE_SCENE_DIRS})
+    set_tests_properties(ComponentCoverageTests PROPERTIES TIMEOUT 300)
 endif()
+
+# エラー処理のラチェット（docs/ERROR_HANDLING.md）。src/ の catch(...) / printf 系 / 生の出力 / spdlog 直書きが基準値より増えたら落とす。
+add_executable(ErrorRatchetTests error_ratchet_test.cpp)
+find_package(nlohmann_json CONFIG REQUIRED)
+target_link_libraries(ErrorRatchetTests PRIVATE nlohmann_json::nlohmann_json)
+if(MSVC)
+    target_compile_options(ErrorRatchetTests PRIVATE /W4 /WX /permissive- /utf-8)
+else()
+    target_compile_options(ErrorRatchetTests PRIVATE -Wall -Wextra -Werror)
+endif()
+add_test(NAME ErrorRatchetTests
+         COMMAND ErrorRatchetTests ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/data/error_ratchet_baseline.json)
+set_tests_properties(ErrorRatchetTests PROPERTIES TIMEOUT 120)
 
 # ==== lane-A begin ====
 # --- 検査（lint）の登録（EXEC_W05_W1 W05-01）---
