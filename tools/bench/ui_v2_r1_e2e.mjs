@@ -128,7 +128,7 @@ try {
     });
   }
   if (!only || only === "off") {
-    await session("off", [], async (c) => {
+    await session("off", ["--ui-v1"], async (c) => {
       await sleep(1000);
       await shot(c, "off-edit");
       await c.call("play", {});

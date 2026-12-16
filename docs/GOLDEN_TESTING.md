@@ -44,6 +44,19 @@ run_golden.bat --group repeat --repeat 2             # DDGI/DXR の別枠（core
   - 今ある GPU 別の基準: RTX 3060 Laptop の UI 21 件（v3.6.0 で撮影）。
 - サブPCでは `pwsh tools/subpc/sp.ps1 golden -Pool pool-N`（`docs/AGENT_HARNESS.md`）。3D + UI の 40 シーンで約 4 分。
 
+## UI v2 が既定になったあとの UI ゴールデン（v3.8.0〜）
+
+v3.8.0 で UI v2（新しい見た目）が既定になった。UI ゴールデンは次の分担にしている。
+
+- **既定の基準（`tests/golden/ui/`、RTX 5060 で撮影）は旧い見た目のまま。** `golden.mjs` は GPU 別の基準が無い UI シーンを `--ui-v1` で撮って、この基準と比べる。
+  既存の基準をそのまま使えるので、メイン機でビルドし直して撮り直す必要が無い（旧い見た目が 1 版だけ残っている間は、これで旧い見た目の回帰を見張る）。
+- **v2 の UI は GPU 別の基準で見張る。** `tests/golden/gpu/nvidia-geforce-rtx-3060-laptop-gpu/ui/`（サブPC）は v2 で撮り直した。
+  `golden.mjs` は、その ID の PNG が GPU 別の基準にある UI シーンだけ `--ui-v1` を付けずに（= v2 で）撮る（`uiUsesV2`）。
+  撮り直しは、サブPCで `node tools/bench/golden.mjs --ui-only --update --gpu-update`（v2 で撮り、書き込み先は `gpu/<キー>/`。既定の基準は触らない）。
+- 既定の基準を v2 で撮り直すのは、RTX 5060 のメイン機でビルドできるときにやる（今回は撮っていない）。撮り直したら `uiUsesV2` の条件を外して全シーン v2 に揃える。
+- 3D のゴールデンは UI v2 に影響されない（`core_*` などは UI を写さない）。v3.8.0 でも 1 回回して不変を確かめた。
+- 旧い見た目で何かを確かめたいときは、起動引数 `--ui-v1`（設定 ui.v2=OFF と同じ。引数が強い）。
+
 ## 判定
 
 1. `bitExact` … ネイティブ解像度の SHA-256 が基準と同じ（参考情報）。

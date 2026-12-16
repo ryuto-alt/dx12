@@ -98,7 +98,7 @@ function grepLog(instDir, pattern) {
 }
 
 try {
-  await run("off", []);
+  await run("off", ["--ui-v1"]);
   await run("v2", ["--ui-v2"]);
   const g = await run("gallery", ["--ui-v2-gallery"]);
   const lines = grepLog(g.dir, /UI v2/);

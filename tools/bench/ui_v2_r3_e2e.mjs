@@ -131,7 +131,7 @@ try {
   });
   if (want("modal")) await session("modal", v2, async (c) => { await cmd(c, "file.new"); await sleep(1200); await shot(c, "modal"); });
   if (args.includes("--off")) {
-    await session("off-nodegraph", [], async (c) => { await cmd(c, "window.nodeGraphSandbox"); await sleep(2500); await shot(c, "off-nodegraph"); });
+    await session("off-nodegraph", ["--ui-v1"], async (c) => { await cmd(c, "window.nodeGraphSandbox"); await sleep(2500); await shot(c, "off-nodegraph"); });
   }
 } catch (e) {
   failures++;

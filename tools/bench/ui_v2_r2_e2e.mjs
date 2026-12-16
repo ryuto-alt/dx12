@@ -101,7 +101,7 @@ try {
     });
   }
   if (want("off")) {
-    await session("uiv2r2-off", [], async (c) => {
+    await session("uiv2r2-off", ["--ui-v1"], async (c) => {
       await sleep(800);
       await shot(c, "off-launcher");
     });
@@ -115,7 +115,7 @@ try {
     check(r.status === 0, `splash-dump（v2）終了コード ${r.status}`);
     const off = path.join(shotsDir, "splash-off");
     fs.mkdirSync(off, { recursive: true });
-    const r2 = spawnSync(exe, ["--splash-dump", off, "--splash-times", "1200"], { encoding: "utf8" });
+    const r2 = spawnSync(exe, ["--splash-dump", off, "--splash-times", "1200", "--ui-v1"], { encoding: "utf8" });
     check(r2.status === 0, `splash-dump（OFF）終了コード ${r2.status}`);
   }
   if (want("loading")) {

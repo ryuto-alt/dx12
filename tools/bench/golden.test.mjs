@@ -253,3 +253,20 @@ test("captureScene: deterministicWarmup が真のときだけ温めの step_fram
   assert.deepEqual(await run({ deterministicWarmup: true }), { frames: 5, deterministic: true, reset_particles: true });
   assert.deepEqual(await run({}), { frames: 5 });
 });
+
+test("UI ゴールデン: 既定の基準は --ui-v1、GPU 別の基準があるときだけ v2（v3.8.0）", async () => {
+  const { uiExtraArgs, uiUsesV2 } = await import("./golden.mjs");
+  const s = { name: "ui_dpi100_default", dpi: 1.0, theme: "default" };
+  assert.ok(uiExtraArgs(s, null, false).includes("--ui-v1"));
+  assert.ok(!uiExtraArgs(s, null, true).includes("--ui-v1"));
+  assert.equal(uiUsesV2(s, { update: false }, { gpuDir: null }), false);
+  assert.equal(uiUsesV2(s, { update: true, gpuUpdate: false }, { gpuDir: null }), false);
+  assert.equal(uiUsesV2(s, { update: true, gpuUpdate: true }, { gpuDir: null }), true);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gpuui-"));
+  try {
+    fs.mkdirSync(path.join(tmp, "ui"), { recursive: true });
+    assert.equal(uiUsesV2(s, { update: false }, { gpuDir: tmp }), false);
+    fs.writeFileSync(path.join(tmp, "ui", `${s.name}.png`), "x");
+    assert.equal(uiUsesV2(s, { update: false }, { gpuDir: tmp }), true);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
