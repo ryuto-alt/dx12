@@ -1,0 +1,15 @@
+{
+  "kind": "ui",
+  "nativeWidth": 1920,
+  "nativeHeight": 1080,
+  "nativeSha256": "60c52173d43d12a209678121be0c30ff1081ddb8117f6dfa99bc929c3ac8d238",
+  "compareSha256": "54397fdb9ed4d0153b37a36bcd656201f8a556d6b683975c68e4763cffe49eb0",
+  "width": 640,
+  "height": 360,
+  "dpi": 1,
+  "theme": "b",
+  "uiFont": "legacy",
+  "commit": "42868c72",
+  "capturedAt": "2026-12-16T06:23:30.551Z",
+  "deterministicInSession": true
+}
