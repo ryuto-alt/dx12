@@ -98,6 +98,11 @@ try {
     await sleep(800);
     await shot(c, "v1-wide");
   });
+  // ビルドしたゲーム相当（--game）: 窓を 16:9 でない大きさ（1800x700）にしても、絵は 16:9 のまま帯が出る
+  await session("game", ["--game", "--bg-size", "1800x700"], async (c) => {
+    await c.call("imgui_virtual_input", { enable: true }).catch(() => {});
+    await shot(c, "game-wide-window");
+  });
 } catch (e) {
   failures++;
   console.log("エラー:", e && e.stack || e);

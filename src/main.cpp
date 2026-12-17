@@ -34,6 +34,7 @@
 
 #include <Windows.h>
 #include <shellapi.h>   // CommandLineToArgvW（--net-client / --project の解析用）
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <stdexcept>   // ビルド健全性チェックの std::runtime_error
@@ -801,6 +802,18 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                             bgOpt.mode = dx12e::BackgroundMode::Offscreen;   // 不明な値でも「静かに」は守る
                             bgOpt.toolWindow = true;
                         }
+                    }
+                    else if (wcscmp(argv[i], L"--bg-size") == 0 && i + 1 < argc)
+                    {
+                        // 検証用: --background の窓（論理解像度）の大きさ。例: --bg-size 1400x900。16:9 でない窓でのゲームの帯の確認に使う。
+                        const std::string value = toUtf8(argv[++i]);
+                        unsigned bw = 0, bh = 0;
+                        if (std::sscanf(value.c_str(), "%ux%u", &bw, &bh) == 2 && bw >= 64 && bh >= 64 && bw <= 8192 && bh <= 8192)
+                        {
+                            dx12e::g_backgroundClientWOverride = bw;
+                            dx12e::g_backgroundClientHOverride = bh;
+                        }
+                        else OutputDebugStringA(("--bg-size の値が不正です（例 1400x900）: " + value + "\n").c_str());
                     }
                     else if (wcscmp(argv[i], L"--dpi-scale") == 0 || wcsncmp(argv[i], L"--dpi-scale=", 12) == 0)
                     {

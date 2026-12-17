@@ -101,8 +101,8 @@ void Window::Initialize(HINSTANCE hInstance, int /*nCmdShow*/,
     {
         // --background: 論理解像度（1920x1080）× 倍率 で作る（画面外 / 最小化でも 0x0 や作業領域への縮小をしない）。
         //   倍率は --dpi-scale（あれば）/ 無ければ OS の倍率。既定 100% では従来どおり 1920x1080 の物理 px。
-        width  = ScaleLogical(kBackgroundClientWidth);
-        height = ScaleLogical(kBackgroundClientHeight);
+        width  = ScaleLogical(BackgroundClientWidth());
+        height = ScaleLogical(BackgroundClientHeight());
         startMaximized = false;
     }
     m_width = width;
@@ -242,8 +242,8 @@ void Window::Initialize(HINSTANCE hInstance, int /*nCmdShow*/,
             m_dpi = real;
             if (bg)
             {
-                m_width  = ScaleLogical(kBackgroundClientWidth);
-                height   = ScaleLogical(kBackgroundClientHeight);
+                m_width  = ScaleLogical(BackgroundClientWidth());
+                height   = ScaleLogical(BackgroundClientHeight());
                 m_height = height;
             }
             RECT r2 = { 0, 0, static_cast<LONG>(m_width), static_cast<LONG>(m_height) };
@@ -368,8 +368,8 @@ void Window::EnableCustomTitleBar()
         //   m_width/m_height を「キャプションを外した後の（縦に伸びた）クライアント」に書き換えるため、
         //   それと比べると「合っている」と誤判定して縮めず、クライアントが 1920x1111 のまま残っていた。
         ApplyBackgroundClientSize();
-        m_width  = ScaleLogical(kBackgroundClientWidth);
-        m_height = ScaleLogical(kBackgroundClientHeight);
+        m_width  = ScaleLogical(BackgroundClientWidth());
+        m_height = ScaleLogical(BackgroundClientHeight());
         m_resized = false;
     }
     Logger::Info("カスタムタイトルバー有効化");
@@ -379,8 +379,8 @@ void Window::EnableCustomTitleBar()
 void Window::ApplyBackgroundClientSize()
 {
     if (!m_hwnd || !m_bg.Active() || IsIconic(m_hwnd)) return;
-    const LONG w = static_cast<LONG>(ScaleLogical(kBackgroundClientWidth));
-    const LONG h = static_cast<LONG>(ScaleLogical(kBackgroundClientHeight));
+    const LONG w = static_cast<LONG>(ScaleLogical(BackgroundClientWidth()));
+    const LONG h = static_cast<LONG>(ScaleLogical(BackgroundClientHeight()));
     RECT cr{}, wr{};
     if (!GetClientRect(m_hwnd, &cr) || !GetWindowRect(m_hwnd, &wr)) return;
     if (cr.right == w && cr.bottom == h) return;

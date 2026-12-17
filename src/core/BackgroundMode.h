@@ -92,4 +92,11 @@ inline const char* BackgroundModeName(BackgroundMode m)
 constexpr unsigned kBackgroundClientWidth  = 1920;
 constexpr unsigned kBackgroundClientHeight = 1080;
 
+// 検証用: --background の論理解像度を上書きする（--bg-size WxH。0 = 既定の 1920x1080）。
+// 16:9 でない窓でのゲームの帯の確認に使う（実窓を出さずに非 16:9 の窓を作る）。
+inline unsigned g_backgroundClientWOverride = 0;
+inline unsigned g_backgroundClientHOverride = 0;
+inline unsigned BackgroundClientWidth()  { return g_backgroundClientWOverride  ? g_backgroundClientWOverride  : kBackgroundClientWidth; }
+inline unsigned BackgroundClientHeight() { return g_backgroundClientHOverride ? g_backgroundClientHOverride : kBackgroundClientHeight; }
+
 } // namespace dx12e
