@@ -812,7 +812,7 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                             dx12e::g_backgroundClientWOverride = bw;
                             dx12e::g_backgroundClientHOverride = bh;
                         }
-                        else OutputDebugStringA(("--bg-size の値が不正です（例 1400x900）: " + value + "\n").c_str());
+                        // 不正な値は無視する（既定の 1920x1080 のまま）
                     }
                     else if (wcscmp(argv[i], L"--dpi-scale") == 0 || wcsncmp(argv[i], L"--dpi-scale=", 12) == 0)
                     {
