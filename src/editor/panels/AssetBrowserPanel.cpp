@@ -691,12 +691,42 @@ void AssetBrowserPanel::Render(EditorContext& ctx, f32 dt)
 
 void AssetBrowserPanel::DrawToolbar(EditorContext& ctx)
 {
+    // ---- 幅の計算（狭いときは 2 行に折り返す。どの幅でも重ならない）----
+    //   1 行: [作成][インポート] 検索 [種別] …… [並び順][グリッド][リスト] サイズ
+    //   2 行: 1 行目 = [作成][インポート][種別] / 2 行目 = 検索 [並び順][グリッド][リスト] サイズ
+    //   2 行でも入らないとき: 1 行目のラベルをアイコンだけにし、2 行目はサイズを畳んで並び順もアイコンだけにする。
+    const float availAll = ImGui::GetContentRegionAvail().x;
+    const float iconBtn = ui::Px(24.0f);
+    char sortLabel[64];
+    std::snprintf(sortLabel, sizeof(sortLabel), "%s", abl::SortKeyLabel(m_sortKey));
+    char kindLbl[32];
+    int kindActive = 0;
+    {
+        for (int i = 0; i < abl::kChipCount; ++i)
+            if (m_kindMask & abl::KindBit(abl::kChipKinds[i])) ++kindActive;
+        if (kindActive > 0) std::snprintf(kindLbl, sizeof(kindLbl), "種別 %d", kindActive); else std::snprintf(kindLbl, sizeof(kindLbl), "種別");
+    }
+    const float gap4 = ui::Px(4.0f), gap6 = ui::Px(6.0f), gap10 = ui::Px(10.0f);
+    const float createW = ui::ButtonWidth(ICON_PLUS " 作成"), importW = ui::ButtonWidth(ICON_UPLOAD " インポート");
+    const float kindW = ui::LabelDropdownButtonWidth(kindLbl);
+    const float sortW = ui::LabelDropdownButtonWidth(sortLabel), sortIconW = ui::LabelDropdownButtonWidth(nullptr);
+    const float sliderFull = ui::Px(96.0f);
+    const float searchMin = ui::Px(90.0f);
+    const float rightFull = sortW + gap4 + iconBtn + ui::Px(2.0f) + iconBtn + gap4 + sliderFull;
+    const float oneRowNeed = createW + gap4 + importW + gap10 + searchMin + gap6 + kindW + gap10 + rightFull;
+    const bool oneRow = availAll >= oneRowNeed;
+    const bool row1Icons = !oneRow && (createW + gap4 + importW + gap6 + kindW > availAll);
+    const bool dropSlider = !oneRow && (availAll < rightFull + gap6 + searchMin);
+    const bool sortIcon = dropSlider && (availAll < (sortIconW + gap4 + iconBtn * 2.0f + ui::Px(2.0f)) + gap6 + searchMin);
+    const float sliderW = dropSlider ? 0.0f : sliderFull;
+    const float rightW = (sortIcon ? sortIconW : sortW) + gap4 + iconBtn + ui::Px(2.0f) + iconBtn + (dropSlider ? 0.0f : gap4 + sliderW);
+
     // ---- 作成 / インポート ----
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ui::PxF(3.0f));
-    if (ui::v2::Button(ICON_PLUS " 作成")) ImGui::OpenPopup("##CreateMenu");
+    if (ui::v2::Button(row1Icons ? ICON_PLUS : ICON_PLUS " 作成")) ImGui::OpenPopup("##CreateMenu");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("このフォルダに新しいフォルダ / マテリアル / シーン / スクリプト / シェーダーを作る");
-    ImGui::SameLine(0, ui::Px(4.0f));
-    if (ui::v2::Button(ICON_UPLOAD " インポート")) OpenImportDialog(ctx);
+    ImGui::SameLine(0, gap4);
+    if (ui::v2::Button(row1Icons ? ICON_UPLOAD : ICON_UPLOAD " インポート")) OpenImportDialog(ctx);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("ファイルを選んでこのフォルダへ取り込む（エクスプローラーからこの窓へドロップしても取り込めます）");
     ImGui::PopStyleVar();
 
@@ -708,31 +738,31 @@ void AssetBrowserPanel::DrawToolbar(EditorContext& ctx)
     }
     ui::PopMenuStyle();
 
-    // ---- 右側のまとまり（並び順 / 表示切替 / サイズ）の幅を先に求め、検索欄は残りを使う ----
-    const float sliderW = ui::Px(96.0f);
-    const float iconBtn = ui::Px(24.0f);
-    char sortLabel[64];
-    std::snprintf(sortLabel, sizeof(sortLabel), "%s", abl::SortKeyLabel(m_sortKey));
-    const float sortW = ImGui::CalcTextSize(sortLabel).x + ui::Px(58.0f);
-    const float kindW = ui::Px(96.0f);
-    const float rightW = sortW + iconBtn * 2.0f + sliderW + ui::Px(4.0f) * 3.0f + ui::Px(8.0f);
-
-    ImGui::SameLine(0, ui::Px(10.0f));
-    const float availW = ImGui::GetContentRegionAvail().x;
-    ImGui::SetNextItemWidth((std::max)(ui::Px(90.0f), (std::min)(ui::Px(260.0f), availW - rightW - kindW - ui::Px(20.0f))));
-    if (ui::SearchField("##Search", m_searchBuf, sizeof(m_searchBuf), "検索（このフォルダ以下）"))
-        m_searchDebounce = 0.0f;   // 入力のたびにデバウンスを延ばす（RequestScan は Render 側）
-
-    // ---- 種別フィルタ（複数トグル）----
-    ImGui::SameLine(0, ui::Px(6.0f));
+    // 1 行: 検索 → 種別 の順。2 行: 種別 → 次の行で検索（検索は残りの幅を使う）。
+    auto drawSearch = [&](float width)
     {
-        int active = 0;
-        for (int i = 0; i < abl::kChipCount; ++i)
-            if (m_kindMask & abl::KindBit(abl::kChipKinds[i])) ++active;
-        char lbl[32];
-        if (active > 0) std::snprintf(lbl, sizeof(lbl), "種別 %d", active); else std::snprintf(lbl, sizeof(lbl), "種別");
-        if (ui::LabelDropdownButton("##KindFilter", ICON_FILTER, lbl, "種別で絞り込む（複数選べます）", active > 0, 0.0f, nullptr))
+        ImGui::SetNextItemWidth(width);
+        if (ui::SearchField("##Search", m_searchBuf, sizeof(m_searchBuf), "検索（このフォルダ以下）"))
+            m_searchDebounce = 0.0f;   // 入力のたびにデバウンスを延ばす（RequestScan は Render 側）
+    };
+    auto drawKind = [&]()
+    {
+        if (ui::LabelDropdownButton("##KindFilter", ICON_FILTER, row1Icons ? nullptr : kindLbl, "種別で絞り込む（複数選べます）", kindActive > 0, 0.0f, nullptr))
             ImGui::OpenPopup("##KindPopup");
+    };
+    if (oneRow)
+    {
+        ImGui::SameLine(0, gap10);
+        const float used = createW + gap4 + importW + gap10 + gap6 + kindW + gap10 + rightFull;
+        drawSearch((std::max)(searchMin, (std::min)(ui::Px(260.0f), availAll - used)));
+        ImGui::SameLine(0, gap6);
+        drawKind();
+    }
+    else
+    {
+        ImGui::SameLine(0, gap6);
+        drawKind();
+        // 2 行目の左端から（SameLine しない）。
     }
     ui::PushMenuStyle();
     if (ImGui::BeginPopup("##KindPopup"))
@@ -767,10 +797,17 @@ void AssetBrowserPanel::DrawToolbar(EditorContext& ctx)
     ui::PopMenuStyle();
 
     // ---- 右寄せ: 並び順 / グリッド・リスト / サイズ ----
-    ImGui::SameLine(ImGui::GetContentRegionMax().x - rightW + ImGui::GetStyle().WindowPadding.x * 0.0f);
+    if (oneRow)
+        ImGui::SameLine(ImGui::GetContentRegionMax().x - rightW);
+    else
+    {
+        // 2 行目: 検索欄が残りの幅を使い、右のまとまりは続けて置く（画面の幅いっぱいまで）
+        drawSearch((std::max)(ui::Px(60.0f), ImGui::GetContentRegionAvail().x - rightW - gap6));
+        ImGui::SameLine(0, gap6);
+    }
     {
         const char* dirGlyph = m_sortAsc ? ICON_ARROW_UP : ICON_ARROW_DOWN;
-        if (ui::LabelDropdownButton("##SortBtn", dirGlyph, sortLabel, "並び順（フォルダは常に先頭）", false, 0.0f, nullptr))
+        if (ui::LabelDropdownButton("##SortBtn", dirGlyph, sortIcon ? nullptr : sortLabel, "並び順（フォルダは常に先頭）", false, 0.0f, nullptr))
             ImGui::OpenPopup("##SortPopup");
     }
     ui::PushMenuStyle();
@@ -795,13 +832,16 @@ void AssetBrowserPanel::DrawToolbar(EditorContext& ctx)
     if (ui::IconButton("##ViewList", ICON_LIST, "リスト表示", m_listView, nullptr, iconBtn, ui::Px(15.0f)))
     { m_listView = true; SavePrefs(); }
 
-    // サイズはグリッド専用（リスト表示では薄くして触れなくする。項目自体は残す＝配置がずれない）
-    ImGui::SameLine(0, ui::Px(4.0f));
-    ImGui::SetNextItemWidth(sliderW);
-    ImGui::BeginDisabled(m_listView);
-    ui::SliderFloat("##Size", &m_cellSize, 56.0f, 192.0f, "%.0f px");
-    if (ImGui::IsItemDeactivatedAfterEdit()) SavePrefs();
-    ImGui::EndDisabled();
+    // サイズはグリッド専用（リスト表示では薄くして触れなくする。項目自体は残す＝配置がずれない）。極端に狭いときは出さない。
+    if (!dropSlider)
+    {
+        ImGui::SameLine(0, ui::Px(4.0f));
+        ImGui::SetNextItemWidth(sliderW);
+        ImGui::BeginDisabled(m_listView);
+        ui::SliderFloat("##Size", &m_cellSize, 56.0f, 192.0f, "%.0f px");
+        if (ImGui::IsItemDeactivatedAfterEdit()) SavePrefs();
+        ImGui::EndDisabled();
+    }
 }
 
 // ============================================================ フォルダツリー

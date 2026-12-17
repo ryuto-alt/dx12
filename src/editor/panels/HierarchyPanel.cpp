@@ -974,7 +974,7 @@ void HierarchyPanel::DrawTypeChips(EditorContext& ctx)
         const hier::TypeInfo& ti = hier::kTypes[i];
         const ChipStyle cs = ChipFor(i);
         const bool on = (ctx.hierTypeFilter & ti.bit) != 0;
-        if (i > 0) ImGui::SameLine(0.0f, ui::Px(2.0f));
+        if (i > 0) ui::SameLineWrap(btn, ui::Px(2.0f));   // 狭いときは次の行へ折り返す
         char id[32];
         snprintf(id, sizeof(id), "type_%s", ti.key);
         char tip[64];
@@ -984,7 +984,7 @@ void HierarchyPanel::DrawTypeChips(EditorContext& ctx)
     }
     if (ctx.hierTypeFilter != 0)
     {
-        ImGui::SameLine(0.0f, ui::Px(6.0f));
+        ui::SameLineWrap(btn, ui::Px(6.0f));
         if (ui::IconButton("type_clear", ICON_CLOSE, "型の絞り込みを解除", false, nullptr, btn, ui::Px(13.0f)))
             ctx.hierTypeFilter = 0;
     }
@@ -1031,7 +1031,9 @@ void HierarchyPanel::DrawHeader(entt::registry& reg, EditorContext& ctx, size_t 
 
     // 右端に ⋯（表示の設定）/ 折りたたむ / 展開のアイコンボタン
     const float btn = ui::Px(22.0f);   // DPI
-    ImGui::SameLine(ImGui::GetContentRegionMax().x - btn * 3.0f - ui::Px(4.0f));
+    // 右端寄せ。ただし左の件数・バッジより左へは食い込まない（狭いときは件数の直後から続ける）。
+    ImGui::SameLine(std::max(ImGui::GetContentRegionMax().x - btn * 3.0f - ui::Px(4.0f),
+                             ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ui::Px(8.0f)));
     if (ui::IconButton("hierOptions", ICON_ELLIPSIS, "表示の設定（連番名の自動グループ）", false, nullptr, btn, ui::Px(15.0f)))
         ImGui::OpenPopup("##HierOptions");
     ui::PushMenuStyle();

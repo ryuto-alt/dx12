@@ -571,6 +571,12 @@ public:
     f32 viewportY = 0.0f;
     f32 viewportW = 0.0f;
     f32 viewportH = 0.0f;
+    // シーンビューのパネル全体（帯を含む。ツールバーの帯の下〜ガターの内側）。viewport* は、この中の 16:9 の絵。
+    // オーバーレイ（ツールバー・座標・カメラ速度）の基準はこちら。0 のときは viewport* を使う。
+    f32 panelX = 0.0f;
+    f32 panelY = 0.0f;
+    f32 panelW = 0.0f;
+    f32 panelH = 0.0f;
 
     // 描画統計（前フレーム。Application::BuildDrawList が書く。ビューポートHUD表示用）。
     // statDraws = 全シーンパス(影/プリパス/メイン/プレビュー)の DrawIndexedInstanced 発行数、

@@ -137,6 +137,21 @@ void TestFitTarget()
     CHECK(!ScreenToViewport(tall, 300.0f, 10.0f, vx, vy) && !ScreenToViewport(tall, 300.0f, 990.0f, vx, vy), "上下の帯は無効");
     CHECK(ScreenToViewport(tall, 300.0f, 500.0f, vx, vy), "縦長の中央は有効");
     CHECK(!ScreenToViewport(inner, std::nanf(""), 100.0f, vx, vy), "NaN は無効");
+
+    // オーバーレイの配置（v3.8.3）: 帯に収まるか / 狭いときの畳み・2 行目
+    CHECK(FitsInBand(40.0f, 38.0f) && !FitsInBand(39.0f, 38.0f) && !FitsInBand(0.0f, 38.0f), "帯に置けるのは塊の高さ + 2px 以上");
+    const TopRowLayout wide = ChooseTopRow(1000.0f, 560.0f, 330.0f, 90.0f, 8.0f);
+    CHECK(!wide.compact && !wide.stackRight, "広いときはそのまま");
+    const TopRowLayout mid = ChooseTopRow(450.0f, 560.0f, 330.0f, 90.0f, 8.0f);
+    CHECK(mid.compact && !mid.stackRight, "狭いときはラベルを畳む");
+    const TopRowLayout narrow = ChooseTopRow(300.0f, 560.0f, 330.0f, 90.0f, 8.0f);
+    CHECK(narrow.compact && narrow.stackRight, "畳んでも入らなければ右の塊を 2 行目へ");
+    for (float w = 100.0f; w < 1400.0f; w += 7.0f)
+    {
+        const TopRowLayout l = ChooseTopRow(w, 560.0f, 330.0f, 90.0f, 8.0f);
+        const float left = l.compact ? 330.0f : 560.0f;
+        CHECK(l.stackRight || left + 8.0f + 90.0f <= w, "同じ行に置くなら必ず重ならない");
+    }
 }
 
 void TestViewCubeAngles()

@@ -399,8 +399,7 @@ bool IconDropdownButton(const char* id, const char* glyph, const char* tooltip, 
     return clicked;
 }
 
-bool LabelDropdownButton(const char* id, const char* glyph, const char* label, const char* tooltip, bool active,
-                         float sizePx, const char* value)
+float LabelDropdownButtonWidth(const char* label, const char* value, float sizePx)
 {
     if (sizePx <= 0.0f) sizePx = Px(th::size::kToolbarBtn);
     const bool hasLabel = label && *label;
@@ -410,7 +409,41 @@ bool LabelDropdownButton(const char* id, const char* glyph, const char* label, c
     float valueW = 0.0f;
     if (hasValue) { PushMono(); valueW = ImGui::CalcTextSize(value).x; PopMono(); }
     const float iconW = sizePx * 0.5f + Px(6.0f);
-    const float w = pad + iconW + (hasLabel ? Px(4.0f) + textW : 0.0f) + (hasValue ? Px(6.0f) + valueW : 0.0f) + Px(3.0f) + Px(13.0f) + Px(3.0f);
+    return pad + iconW + (hasLabel ? Px(4.0f) + textW : 0.0f) + (hasValue ? Px(6.0f) + valueW : 0.0f) + Px(3.0f) + Px(13.0f) + Px(3.0f);
+}
+
+void SameLineWrap(float nextW, float gapPx)
+{
+    const float gap = gapPx >= 0.0f ? gapPx : ImGui::GetStyle().ItemSpacing.x;
+    const ImVec2 last = ImGui::GetItemRectMax();
+    const float rightEdge = ImGui::GetWindowPos().x + ImGui::GetContentRegionMax().x;
+    if (last.x + gap + nextW <= rightEdge + 0.5f) ImGui::SameLine(0.0f, gap);
+    // 収まらないときは何もしない（次の項目が次の行の左端に出る）
+}
+
+float ButtonWidth(const char* label)
+{
+    return ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+}
+
+float CheckboxWidth(const char* label)
+{
+    const char* labelEnd = ImGui::FindRenderedTextEnd(label);
+    const float box = Px(v2e::On() ? 18.0f : th::size::kCheckBox);
+    const float tw = labelEnd > label ? ImGui::CalcTextSize(label, labelEnd, true).x : 0.0f;
+    return box + (labelEnd > label ? ImGui::GetStyle().ItemInnerSpacing.x + Px(2.0f) + tw : 0.0f);
+}
+
+bool LabelDropdownButton(const char* id, const char* glyph, const char* label, const char* tooltip, bool active,
+                         float sizePx, const char* value)
+{
+    if (sizePx <= 0.0f) sizePx = Px(th::size::kToolbarBtn);
+    const bool hasLabel = label && *label;
+    const bool hasValue = value && *value;
+    const float pad = Px(8.0f);
+    float textW = hasLabel ? ImGui::CalcTextSize(label).x : 0.0f;
+    const float iconW = sizePx * 0.5f + Px(6.0f);
+    const float w = LabelDropdownButtonWidth(label, value, sizePx);
     ImGui::PushID(id);
     const bool clicked = ImGui::InvisibleButton("##ldb", ImVec2(w, sizePx));
     const bool hov  = ImGui::IsItemHovered();

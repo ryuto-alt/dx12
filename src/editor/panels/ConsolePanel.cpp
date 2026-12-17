@@ -169,20 +169,21 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
     if (m_viewDirty) RebuildView();
 
     // ============ ツールバー ============
+    // 狭いときは項目ごとに次の行へ折り返す（ui::SameLineWrap。どの幅でも重ならない）
     if (ui::v2::Button("クリア")) ClearLocal();
-    ImGui::SameLine();
+    ui::SameLineWrap(ui::CheckboxWidth("Play時クリア"));
     ui::Checkbox("Play時クリア", &m_clearOnPlay);
-    ImGui::SameLine();
+    ui::SameLineWrap(ui::CheckboxWidth("折りたたみ"));
     if (ui::Checkbox("折りたたみ", &m_collapse)) m_viewDirty = true;
-    ImGui::SameLine();
+    ui::SameLineWrap(ui::CheckboxWidth("自動スクロール"));
     ui::Checkbox("自動スクロール", &m_autoScroll);
-    ImGui::SameLine();
+    ui::SameLineWrap(ui::CheckboxWidth("エラーで前面"));
     ui::Checkbox("エラーで前面", &m_focusOnError);
-    ImGui::SameLine();
+    ui::SameLineWrap(ui::CheckboxWidth("Lua 時間"));
     ui::Checkbox("Lua 時間", &m_showLuaProfile);
 
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ui::Px(200.0f));
+    ui::SameLineWrap(ui::Px(120.0f));
+    ImGui::SetNextItemWidth((std::min)(ui::Px(200.0f), (std::max)(ImGui::GetContentRegionAvail().x, ui::Px(60.0f))));
     if (ui::SearchField("##consolefilter", m_filter, sizeof(m_filter), "ログを検索"))
         m_viewDirty = true;
 
@@ -220,10 +221,17 @@ void ConsolePanel::Render(ScriptEngine* scriptEngine, bool isPlaying, EditorCont
             ImGui::PopStyleColor(2);
         };
         // 右端から3個分を逆算して配置（入り切らない時は成り行きで続ける）
-        const float w1 = ui::Px(78.0f);
-        ImGui::SameLine();
-        const float rightStart = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x
-                               - (w1 * 4.0f + ui::Px(12.0f));
+        // 4 個のまとまりの幅（実際のボタン幅）。今の行に入らなければ次の行の左端から、入るときは右端に寄せる。
+        auto sevW = [&](const char* label, int count)
+        {
+            char b[64];
+            std::snprintf(b, sizeof(b), "%s %d", label, count > 999 ? 999 : count);
+            return ui::ButtonWidth(b);
+        };
+        const float groupW = sevW("詳細", m_cntDebug) + sevW("情報", m_cntInfo) + sevW("警告", m_cntWarn) + sevW("エラー", m_cntError)
+                           + ImGui::GetStyle().ItemSpacing.x * 3.0f;
+        ui::SameLineWrap(groupW);
+        const float rightStart = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - groupW;
         if (rightStart > ImGui::GetCursorPosX())
             ImGui::SetCursorPosX(rightStart);
         sevToggle("詳細",   m_cntDebug, &m_showDetail, theme::TextDim);

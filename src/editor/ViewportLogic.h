@@ -147,6 +147,28 @@ inline bool ScreenToViewport(const Rect& inner, float sx, float sy, float& outX,
 }
 
 // ---------------------------------------------------------------------------
+// シーンビューのオーバーレイ配置（v3.8.3）。基準は「帯を含むパネルの矩形」。ピッキングの基準は 16:9 の絵（ScreenToViewport）のまま。
+// ---------------------------------------------------------------------------
+// 高さ h の塊を、高さ band の帯の中に（上下 1px 以上あけて）置けるか。
+inline bool FitsInBand(float band, float h) { return band >= h + 2.0f; }
+
+struct TopRowLayout
+{
+    bool compact = false;      // 左の塊のラベルを畳んでアイコン + 値だけにする
+    bool stackRight = false;   // 畳んでも左右が入らない → 右の塊を 2 行目へ落とす
+};
+// 幅 availW の行に、左の塊（ラベルあり leftFull / 畳み leftCompact）と右の塊 right を gap あけて並べる選び方。
+// どの場合も 2 つが重ならない（stackRight のときは別の行）。
+inline TopRowLayout ChooseTopRow(float availW, float leftFull, float leftCompact, float right, float gap)
+{
+    TopRowLayout r;
+    if (leftFull + gap + right <= availW) return r;
+    r.compact = true;
+    if (leftCompact + gap + right > availW) r.stackRight = true;
+    return r;
+}
+
+// ---------------------------------------------------------------------------
 // カメラ姿勢・補間
 // ---------------------------------------------------------------------------
 struct CameraPose

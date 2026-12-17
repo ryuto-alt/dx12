@@ -62,6 +62,13 @@ bool IconDropdownButton(const char* id, const char* glyph, const char* tooltip =
 // active = 面 + 下辺のネオンライン。value を渡すと等幅の値（"0.25 m" 等）をラベルの右に淡く添える。
 bool LabelDropdownButton(const char* id, const char* glyph, const char* label, const char* tooltip = nullptr,
                          bool active = false, float sizePx = 0.0f, const char* value = nullptr);
+// LabelDropdownButton が取る幅（同じ式。ツールバーの折り返し・畳みの計算用）。
+float LabelDropdownButtonWidth(const char* label, const char* value = nullptr, float sizePx = 0.0f);
+// ツールバーの折り返し: 直前の項目の右に、幅 nextW の次の項目が窓の中に収まるなら SameLine、収まらなければ次の行へ（何もしない）。
+// gapPx < 0 は ItemSpacing.x。幅は ButtonWidth / CheckboxWidth / LabelDropdownButtonWidth などで求める。
+void SameLineWrap(float nextW, float gapPx = -1.0f);
+float ButtonWidth(const char* label);     // ui::v2::Button / ImGui::Button の既定の幅
+float CheckboxWidth(const char* label);   // ui::Checkbox の幅
 // 選択 / 非選択の小さなチップ（スナップ量のプリセット等）。押されたら true。selected = アクセントの面 + 縁。
 // widthPx <= 0 でラベル幅に合わせる。
 bool Chip(const char* id, const char* label, bool selected, float widthPx = 0.0f);

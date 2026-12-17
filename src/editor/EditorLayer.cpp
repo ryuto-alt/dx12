@@ -533,6 +533,10 @@ void EditorLayer::Render(bool isPlaying,
         m_ctx->viewportY = m_viewportPos.y;
         m_ctx->viewportW = m_viewportSize.x;
         m_ctx->viewportH = m_viewportSize.y;
+        m_ctx->panelX = nodePos.x;
+        m_ctx->panelY = nodePos.y + barH;
+        m_ctx->panelW = nodeSize.x;
+        m_ctx->panelH = (std::max)(nodeSize.y - barH, 1.0f);
 
         // ★帯（レターボックス / ピラーボックス）: 中央ノード全体から 16:9 の矩形を除いた 4 辺を、トークンの背景色で塗る
         //   （UI v2 = 溝の色 / v1 = ウィンドウ背景色）。背景リストは 3D の上に重なるので、3D の矩形そのものは塗らない。

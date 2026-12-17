@@ -101,9 +101,12 @@ void DrawViewportOverlayV2(const EditorContext& ctx, const Camera* camera, bool 
 {
     namespace v2e = ui::v2e;
     if (ctx.viewportW < 8.0f || ctx.viewportH < 8.0f) return;
-    const ImVec2 pos(ctx.viewportX, ctx.viewportY), size(ctx.viewportW, ctx.viewportH);
-    ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
-    ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+    const ImVec2 pos(ctx.viewportX, ctx.viewportY), size(ctx.viewportW, ctx.viewportH);   // 16:9 の絵（定規・Play の枠はこの矩形）
+    // 窓はパネル全体（帯を含む）。座標の札を帯の中へ置けるようにする。
+    const bool havePanel = ctx.panelW > 0.0f && ctx.panelH > 0.0f;
+    const ImVec2 ppos = havePanel ? ImVec2(ctx.panelX, ctx.panelY) : pos, psize = havePanel ? ImVec2(ctx.panelW, ctx.panelH) : size;
+    ImGui::SetNextWindowPos(ppos, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(psize, ImGuiCond_Always);
     ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
@@ -234,9 +237,19 @@ void DrawViewportOverlayV2(const EditorContext& ctx, const Camera* camera, bool 
         const std::string cbStr = std::format("X {:.1f}   Y {:.1f}   Z {:.1f}", static_cast<double>(cp.x), static_cast<double>(cp.y), static_cast<double>(cp.z));
         const char* cb = cbStr.c_str();
         const ImVec2 cs = ImGui::CalcTextSize(cb);
-        const ImVec2 cmn(pos.x + rh + v2e::PF(12.0f), mx.y - v2e::PF(12.0f) - v2e::PF(26.0f)), cmx(cmn.x + cs.x + v2e::PF(24.0f), cmn.y + v2e::PF(26.0f));
-        v2e::Plate(dl, cmn, cmx, 6.0f, v2e::tok::kS1, v2e::tok::kLineHair, 0.9f);
-        dl->AddText(ImVec2(cmn.x + v2e::PF(12.0f), std::floor((cmn.y + cmx.y - cs.y) * 0.5f + 0.5f)), v2e::U(v2e::tok::kT2), cb);
+        // 帯が十分あれば帯の中（絵を隠さない）。無ければ絵の左下。パネルが狭くてカメラ速度の塊と並べないときは出さない。
+        const float plateH = v2e::PF(26.0f), plateW = cs.x + v2e::PF(24.0f);
+        const float botBand = (ppos.y + psize.y) - (pos.y + size.y);
+        const bool inBand = vp::FitsInBand(botBand, plateH);
+        const float cx0 = inBand ? ppos.x + v2e::PF(12.0f) : pos.x + rh + v2e::PF(12.0f);
+        const float cy0 = inBand ? (pos.y + size.y) + std::floor((botBand - plateH) * 0.5f) : mx.y - v2e::PF(12.0f) - plateH;
+        const bool roomy = psize.x >= plateW + v2e::PF(12.0f) * 3.0f + v2e::PF(150.0f);
+        const ImVec2 cmn(cx0, cy0), cmx(cmn.x + plateW, cmn.y + plateH);
+        if (roomy)
+        {
+            v2e::Plate(dl, cmn, cmx, 6.0f, v2e::tok::kS1, v2e::tok::kLineHair, 0.9f);
+            dl->AddText(ImVec2(cmn.x + v2e::PF(12.0f), std::floor((cmn.y + cmx.y - cs.y) * 0.5f + 0.5f)), v2e::U(v2e::tok::kT2), cb);
+        }
         ui::PopMono();
     }
     ImGui::End();
@@ -568,7 +581,7 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
         return;
     }
 
-    const bool compact = (nodeW < th::Px(980.0f));   // 狭いときはラベルを畳んでアイコンだけに
+    bool compact = (nodeW < th::Px(980.0f));   // 狭いときはラベルを畳んでアイコンだけに（UI v2 の浮かぶ塊は下で幅から選び直す）
     // floatMode = UI v2 のシーン上に浮かぶ塊の中（SetCursorPos を使わず、区切り線も描かない。ポップオーバーは塊の端に揃えて開く）
     bool floatMode = false, popRight = false, popAbove = false;
     auto sameLine = [&](float gap = 2.0f) { ImGui::SameLine(0.0f, ui::Px(gap)); if (!floatMode) ImGui::SetCursorPosY(topPad); };
@@ -1028,12 +1041,18 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
     // ===== UI v2: シーンの上に浮かぶ塊（見本の配置）=====
     //   左上 = 品質・ビューモード（シェーディング）・表示（グリッド など）・アスペクト・ブックマーク / 右上 = スナップ / 右下 = カメラ速度。
     //   定規（平行投影のときだけ出る 22px の帯）にかぶらないよう、その内側から 12px あける。
+    //   v3.8.3: 基準は帯を含むパネル全体。上下の帯が塊の高さ以上あれば帯の中へ置いて絵を隠さない。狭いときはラベルを畳み、それでも入らなければ右の塊を 2 行目へ。
     if (ui::v2e::On() && ctx.viewportW > 160.0f && ctx.viewportH > 120.0f)
     {
         namespace v2e = ui::v2e;
         const bool ortho = camera && camera->IsOrthographic();
         const f32 rul = ortho ? v2e::PF(22.0f) : 0.0f, m = v2e::PF(12.0f);
-        const f32 vx = ctx.viewportX, vy = ctx.viewportY, vw = ctx.viewportW, vh = ctx.viewportH;
+        const f32 vx = ctx.viewportX, vy = ctx.viewportY, vw = ctx.viewportW, vh = ctx.viewportH;   // 16:9 の絵
+        const bool havePanel = ctx.panelW > 0.0f && ctx.panelH > 0.0f;
+        const f32 px = havePanel ? ctx.panelX : vx, py = havePanel ? ctx.panelY : vy;
+        const f32 pw = havePanel ? ctx.panelW : vw, ph = havePanel ? ctx.panelH : vh;
+        const f32 topBand = vy - py, botBand = (py + ph) - (vy + vh);
+        const f32 tbH = btn + ui::Px(8.0f) + 2.0f;   // 浮かぶ塊の高さ（ボタン + 上下の余白 + 枠）
         const bool anyPopup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
         auto beginFloat = [&](const char* name, ImVec2 at, ImVec2 pivot)
         {
@@ -1059,8 +1078,45 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
         };
         floatMode = true;
 
-        // 左上
-        beginFloat("##ViewportFloatTL", ImVec2(vx + rul + m, vy + rul + m), ImVec2(0.0f, 0.0f));
+        // ---- 幅の計算（LabelDropdownButton と同じ式）。左の塊 = ラベルあり / 畳み、右の塊 = スナップ ----
+        const f32 boxPad = ui::Px(4.0f) * 2.0f + 2.0f;   // 塊の窓の余白 + 枠
+        std::string qVal;
+        if (qualityOn)
+        {
+            const QualityPresetUiHook& qh = QualityPresetUi();
+            const int cur = qh.get();
+            qVal = (cur >= 0 && cur < static_cast<int>(QualityPresetId::Count)) ? GetPreset(static_cast<QualityPresetId>(cur)).label : "-";
+        }
+        const int vmI = std::clamp(ctx.vpPrefs.viewMode, 0, kViewModeCount - 1);
+        const int aspI = std::clamp(ctx.vpPrefs.aspectIndex, 0, vp::kAspectCount - 1);
+        auto widthTL = [&](bool cmp)
+        {
+            f32 w = boxPad + ui::Px(qualityOn ? 4.0f + 2.0f * 3.0f : 2.0f * 3.0f);
+            if (qualityOn) w += ui::LabelDropdownButtonWidth(cmp ? nullptr : "品質", qVal.c_str(), btn);
+            w += ui::LabelDropdownButtonWidth(cmp ? nullptr : kViewModeLabels[vmI], nullptr, btn);
+            w += ui::LabelDropdownButtonWidth(cmp ? nullptr : "表示", nullptr, btn);
+            w += ui::LabelDropdownButtonWidth(nullptr, vp::kAspects[aspI].label, btn);
+            w += ui::LabelDropdownButtonWidth(nullptr, nullptr, btn);
+            return w;
+        };
+        const int snapKind = ctx.gizmoMode == GizmoMode::Rotate ? 1 : ctx.gizmoMode == GizmoMode::Scale ? 2 : 0;
+        const std::string snapVal = vp::FormatSnap(snapKind, snapKind == 1 ? ctx.snapRotateDeg : snapKind == 2 ? ctx.snapScale : ctx.snapTranslate);
+        const f32 widthTR = boxPad + ui::LabelDropdownButtonWidth(nullptr, snapVal.c_str(), btn);
+        const vp::TopRowLayout lay = vp::ChooseTopRow(pw - 2.0f * m, widthTL(false), widthTL(true), widthTR, v2e::PF(8.0f));
+        compact = lay.compact;
+
+        // ---- 縦の置き場所: 帯が塊の高さ以上あれば帯の中、無ければ絵の上端 / 下端（定規の内側）----
+        const bool topInBand = vp::FitsInBand(topBand, tbH);
+        const bool botInBand = vp::FitsInBand(botBand, tbH);
+        const f32 xL = px + m + ((!topInBand && vx - px < rul) ? rul : 0.0f);
+        const f32 xR = px + pw - m;
+        const f32 yTop = topInBand ? py + std::floor((topBand - tbH) * 0.5f) : vy + rul + m;
+        const f32 gapV = ui::Px(4.0f);
+        const bool row2InBand = topInBand && topBand >= tbH * 2.0f + gapV + 2.0f;
+        const f32 yRow2 = row2InBand ? yTop + tbH + gapV : (topInBand ? vy + rul + m : yTop + tbH + gapV);
+
+        // 左上（品質・ビューモード・表示・アスペクト・ブックマーク）
+        beginFloat("##ViewportFloatTL", ImVec2(xL, yTop), ImVec2(0.0f, 0.0f));
         if (qualityOn) { blkQuality(); sameLine(4.0f); }
         blkViewMode();
         sameLine(2.0f); blkShow();
@@ -1068,15 +1124,16 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
         sameLine(2.0f); blkBookmarks();
         endFloat();
 
-        // 右上（スナップ。ビューキューブは上の帯に残す）
+        // 右上（スナップ。ビューキューブは上の帯に残す。左と並べられないときは 2 行目）
         popRight = true;
-        beginFloat("##ViewportFloatTR", ImVec2(vx + vw - m, vy + rul + m), ImVec2(1.0f, 0.0f));
+        beginFloat("##ViewportFloatTR", ImVec2(xR, lay.stackRight ? yRow2 : yTop), ImVec2(1.0f, 0.0f));
         blkSnap();
         endFloat();
 
         // 右下（カメラ速度。ポップオーバーは上へ開く）
         popAbove = true;
-        beginFloat("##ViewportFloatBR", ImVec2(vx + vw - m, vy + vh - m), ImVec2(1.0f, 1.0f));
+        const f32 yBot = botInBand ? (vy + vh) + std::floor((botBand + tbH) * 0.5f) : vy + vh - m;
+        beginFloat("##ViewportFloatBR", ImVec2(xR, yBot), ImVec2(1.0f, 1.0f));
         blkCamera();
         endFloat();
     }
