@@ -95,8 +95,11 @@ try {
   });
   // ビルドしたゲーム相当（--game）: 窓を 16:9 でない大きさ（1800x700）にしても、絵は 16:9 のまま帯が出る
   await session("game", ["--game", "--bg-size", "1800x700"], async (c) => {
-    await c.call("imgui_virtual_input", { enable: true }).catch(() => {});
-    await shot(c, "game-wide-window");
+    // ゲームモードにエディタ UI は無いので screenshot_final（ImGui の前のバックバッファ。帯と 16:9 の絵が写る）で撮る
+    await sleep(2000);
+    const p = path.join(shotsDir, "game-wide-window.png");
+    await c.call("screenshot_final", { path: p });
+    check(fs.existsSync(p) && fs.statSync(p).size > 5000, "スクショ game-wide-window.png");
   });
 } catch (e) {
   failures++;
