@@ -42,7 +42,7 @@ fs.writeFileSync(path.join(project, "assets", "scenes", "main.json"), JSON.strin
 }, null, 2));
 
 async function session(mode, extra, body) {
-  const inst = await launchInstance({ name: `vpaspect-${mode}`, project, buildDir, mode: "background", extraArgs: ["--scene", "scenes/main.json", "--no-dred", "--size", size, ...extra] });
+  const inst = await launchInstance({ name: `vpaspect-${mode}`, project, buildDir, mode: "background", extraArgs: ["--scene", "scenes/main.json", "--no-dred", ...(extra.includes("--game") ? [] : ["--size", size]), ...extra] });
   const c = await connect(inst.port);
   const raw = c.call.bind(c);
   c.call = async (m, p, t) => { const r = await raw(m, p, t); return r && typeof r.result === "object" && r.result !== null ? r.result : r; };
