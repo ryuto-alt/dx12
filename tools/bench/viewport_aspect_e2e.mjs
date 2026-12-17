@@ -74,28 +74,23 @@ try {
   await session("v2", ["--ui-v2"], async (c) => {
     await c.call("imgui_virtual_input", { enable: true });
     await shot(c, "default");
-    await c.call("editor_command_run", { id: "layout.bottomMaximize" });
-    await sleep(800);
+    // 横長: 3D とアセットブラウザの間の横のスプリッタを上へ引く（既定の配置の座標。2400x1350 のスクショ基準）
+    await c.call("imgui_pointer", { action: "drag", x: 1180, y: 855, toX: 1180, toY: 520, steps: 30 });
+    await sleep(500);
     await shot(c, "wide");
-    await c.call("editor_command_run", { id: "layout.bottomMaximize" });
-    await sleep(800);
-    // 縦長: 左右のスプリッタを内側へ寄せる
-    const h = await winRect(c, "Hierarchy");
-    const i = await winRect(c, "Inspector");
-    console.log("Hierarchy", JSON.stringify(h), "Inspector", JSON.stringify(i));
-    if (h && i) {
-      const y = h.y + h.h * 0.5;
-      await c.call("imgui_pointer", { action: "drag", x: h.x + h.w + 2, y, toX: h.x + h.w + 760, steps: 30 });
-      await sleep(300);
-      await c.call("imgui_pointer", { action: "drag", x: i.x - 2, y, toX: i.x - 760, steps: 30 });
-      await sleep(300);
-    }
+    await c.call("imgui_pointer", { action: "drag", x: 1180, y: 520, toX: 1180, toY: 855, steps: 30 });
+    await sleep(500);
+    // 縦長: 左右のスプリッタを内側へ寄せる（ヒエラルキー | 3D の境 x≈433、3D | インスペクターの境 x≈1926）
+    await c.call("imgui_pointer", { action: "drag", x: 433, y: 500, toX: 1050, toY: 500, steps: 30 });
+    await sleep(500);
+    await c.call("imgui_pointer", { action: "drag", x: 1926, y: 500, toX: 1500, toY: 500, steps: 30 });
+    await sleep(500);
     await shot(c, "tall");
   });
   await session("v1", ["--ui-v1"], async (c) => {
     await c.call("imgui_virtual_input", { enable: true });
-    await c.call("editor_command_run", { id: "layout.bottomMaximize" });
-    await sleep(800);
+    await c.call("imgui_pointer", { action: "drag", x: 1180, y: 855, toX: 1180, toY: 520, steps: 30 });
+    await sleep(500);
     await shot(c, "v1-wide");
   });
   // ビルドしたゲーム相当（--game）: 窓を 16:9 でない大きさ（1800x700）にしても、絵は 16:9 のまま帯が出る

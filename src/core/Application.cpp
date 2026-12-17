@@ -1582,7 +1582,9 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
     // ヘッドレス --build でも起動しない: 起動中エディタが 8787 を握っている状態で build が
     // 走ると 8788 に bind→WritePortFile が %TEMP%/dx12_mcp.port を 8788 で上書きし、build 終了で
     // その port が死ぬ＝Node 側の自動検出が死にポートを掴みライブツールが切れる原因になる。
-    if (!m_isGameMode && !buildMode)
+    // ★検証の例外: 開発用 exe の `--game --mcp-port N` だけは、ゲームモードでも繋ぐ（非 16:9 の窓でのゲームの絵を撮るため）。
+    //   portRequest は SetMcpPort でしか入らず、封印ランタイム（GameRuntime）の main.cpp はそれを呼ばない＝配布ゲームでは常に 0。
+    if ((!m_isGameMode || Sub<McpIoState>().portRequest > 0) && !buildMode)
     {
         Sub<McpIoState>().bridge = std::make_unique<McpBridge>();
         // --mcp-port で明示指定されたらそこに固定し、dx12_mcp.port は書かない
