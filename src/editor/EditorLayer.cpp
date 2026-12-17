@@ -515,9 +515,8 @@ void EditorLayer::Render(bool isPlaying,
         const float barH = (std::min)(ViewportToolbar::HeightPx(*m_ctx), nodeSize.y * 0.5f);
         m_viewportBar->Update(*m_ctx, camera, scene, isPlaying, ImGui::GetIO().DeltaTime);
 
-        // アスペクト: 既定は「フィット」（W1-A14。中央ノードいっぱい。16:9 などを選ぶと、収まる最大の矩形を中央寄せで余白は帯）。
-        // エディタ中は帯のメニューで 16:10 / 21:9 / 4:3 / 1:1 / 縦 / フィット を選べる。Play 中も同じ選択に従う（既定「フィット」= 左右に黒帯を出さず、エディタと同じ矩形いっぱい）。
-        //   ゲーム側が固定のアスペクトを指定する仕組みは無いので、固定したいときは帯のメニューで 16:9 を選ぶ。
+        // アスペクト: 既定は目標比 16:9（v3.8.2。vp::kTargetAspect）。パネルがどんな大きさでも、収まる最大の 16:9 を中央に置き、余りは上下か左右の帯。
+        // 帯のメニューで 16:10 / 21:9 / 4:3 / 1:1 / 縦 を選べる（意図して比を変えるときだけ）。Play 中も同じ選択に従う。
         const int aspIdx = std::clamp(m_ctx->vpPrefs.aspectIndex, 0, vp::kAspectCount - 1);
         const float aspect = vp::kAspects[aspIdx].ratio;
         const vp::Rect fit = vp::FitAspect(nodePos.x, nodePos.y + barH, nodeSize.x, nodeSize.y - barH, aspect);
@@ -534,6 +533,25 @@ void EditorLayer::Render(bool isPlaying,
         m_ctx->viewportY = m_viewportPos.y;
         m_ctx->viewportW = m_viewportSize.x;
         m_ctx->viewportH = m_viewportSize.y;
+
+        // ★帯（レターボックス / ピラーボックス）: 中央ノード全体から 16:9 の矩形を除いた 4 辺を、トークンの背景色で塗る
+        //   （UI v2 = 溝の色 / v1 = ウィンドウ背景色）。背景リストは 3D の上に重なるので、3D の矩形そのものは塗らない。
+        //   再生枠（ガター）はこの後に同じリストへ描くので、枠が帯の上に出る。
+        {
+            ImDrawList* bg = ImGui::GetBackgroundDrawList(ImGui::GetMainViewport());
+            const ImU32 bandCol = ui::v2e::On() ? ui::v2e::U(ui::v2e::tok::kGroove)
+                                                : ImGui::GetColorU32(ImGuiCol_WindowBg, 1.0f);
+            const float nx0 = nodePos.x, ny0 = nodePos.y + barH;   // ガターの内側（ツールバーの帯の下）
+            const float nx1 = nodePos.x + nodeSize.x, ny1 = nodePos.y + nodeSize.y;
+            const float ix0 = fit.x, iy0 = fit.y, ix1 = fit.x + fit.w, iy1 = fit.y + fit.h;
+            if (ny1 > ny0 && nx1 > nx0)
+            {
+                bg->AddRectFilled(ImVec2(nx0, ny0), ImVec2(nx1, iy0), bandCol);    // 上
+                bg->AddRectFilled(ImVec2(nx0, iy1), ImVec2(nx1, ny1), bandCol);    // 下
+                bg->AddRectFilled(ImVec2(nx0, iy0), ImVec2(ix0, iy1), bandCol);    // 左
+                bg->AddRectFilled(ImVec2(ix1, iy0), ImVec2(nx1, iy1), bandCol);    // 右
+            }
+        }
     }
 
     // ===== レイアウトの後処理（分割比の吸い上げ / 下部ドックの最大化 / 整列 / 永続化）と、レイアウト管理の窓 =====

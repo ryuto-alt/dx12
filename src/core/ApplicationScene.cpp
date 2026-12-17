@@ -32,6 +32,7 @@
 #include "renderer/IBLBaker.h"
 #include "resource/TextureLoader.h"
 #include <chrono>
+#include "editor/ViewportLogic.h"      // vp::kTargetAspect（画面比 16:9 の出どころ）
 #include "editor/EditorSfxControl.h"   // W2-BD-B6b: play.start / play.stop（エディタの Play / Stop だけ）
 #include "core/AppAccess.h"           // RQ-B4: OnSceneEntitiesRebuilt（GuidIndex の作り直しの通知）
 #include "core/SceneSwitchProfile.h"  // 段 0: シーン切替の計測
@@ -928,8 +929,9 @@ void Application::SyncActiveCameraToGlobal()
     {
         // 位置・向きは親階層込みのワールド変換で同期（親にアタッチしたカメラの追従）。
         ApplyCameraTransformToGlobal(e);
-        const f32 camAspect =
-            static_cast<f32>(m_window->GetWidth()) / static_cast<f32>(m_window->GetHeight());
+        u32 dvx = 0, dvy = 0, dvw = 1, dvh = 1;
+        GetDisplayViewport(dvx, dvy, dvw, dvh);   // 表示矩形の比（既定 16:9。ゲームは窓の比に関係なく 16:9）
+        const f32 camAspect = static_cast<f32>(dvw) / static_cast<f32>(dvh);
         if (cam.projection == CameraProjection::Orthographic)
             m_camera->SetOrthographic(2.0f * cam.orthoSize, camAspect, cam.nearClip, cam.farClip);
         else
@@ -2845,9 +2847,7 @@ void Application::EnterEditorMode()
     ++m_sceneGeneration;
 
     // Play 中に CameraComponent の FOV を採用してた可能性があるためエディタ用に戻す
-    m_camera->SetPerspective(DirectX::XM_PIDIV4,
-        static_cast<f32>(m_window->GetWidth()) / static_cast<f32>(m_window->GetHeight()),
-        0.1f, 1000.0f);
+    m_camera->SetPerspective(DirectX::XM_PIDIV4, vp::kTargetAspect, 0.1f, 1000.0f);   // 目標比（毎フレームの PrepareFrame が表示矩形の比で上書きする）
 
     m_inputSystem->SetMouseCapture(false);
     m_engineMode = EngineMode::Editor;

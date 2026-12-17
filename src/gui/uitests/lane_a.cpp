@@ -1837,7 +1837,7 @@ void T_PlayFrameGutterFill(ImGuiTestContext* ctx)
     const float ex = ed->viewportX, ey = ed->viewportY, ew = ed->viewportW, eh = ed->viewportH;
     LogStep(ctx, "編集中の 3D 矩形 %.0f,%.0f %.0fx%.0f / 黄の頂点 %d", ex, ey, ew, eh, editFrameVerts);
     IM_CHECK_EQ(editFrameVerts, 0);
-    IM_CHECK(ed->vpPrefs.aspectIndex == vp::kAspectFit);
+    IM_CHECK(ed->vpPrefs.aspectIndex == vp::kAspectDefault);
 
     app->RequestMode(Application::EngineMode::Playing);
     IM_CHECK(V301WaitMode(ctx, app, Application::EngineMode::Playing));
@@ -1854,8 +1854,8 @@ void T_PlayFrameGutterFill(ImGuiTestContext* ctx)
     IM_CHECK_LT(std::fabs(ed->viewportY - ey), 1.0f);
     IM_CHECK_LT(std::fabs(ed->viewportW - ew), 1.0f);
     IM_CHECK_LT(std::fabs(ed->viewportH - eh), 1.0f);
-    // 黒帯なし: 16:9 に絞られていない（中央ノードは 16:9 より横長）→ 帯の幅いっぱい
-    IM_CHECK_GT(std::fabs(ed->viewportW / ed->viewportH - 16.0f / 9.0f), 0.02f);
+    // v3.8.2: Play 中も 16:9 を保つ（余りは帯）
+    IM_CHECK_LT(std::fabs(ed->viewportW / ed->viewportH - 16.0f / 9.0f), 0.02f);
 
     app->RequestMode(Application::EngineMode::Editor);
     IM_CHECK(V301WaitMode(ctx, app, Application::EngineMode::Editor));

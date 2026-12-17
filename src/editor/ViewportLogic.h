@@ -88,9 +88,15 @@ inline constexpr AspectPreset kAspects[] = {
     { "フィット",    0.0f },
 };
 inline constexpr int kAspectCount = static_cast<int>(sizeof(kAspects) / sizeof(kAspects[0]));
-inline constexpr int kAspectPlay    = 0;   // 旧 Play 中の固定比（16:9）。v3.0.1 から未使用（Play もエディタの選択に従う）
-inline constexpr int kAspectFit     = 6;   // 「フィット」（領域いっぱい）
-inline constexpr int kAspectDefault = kAspectFit;   // エディタの既定（W1-A14。16:9 の黒帯をやめて、ウィンドウに合わせる）
+inline constexpr int kAspectPlay    = 0;   // 16:9（目標の画面比。kTargetAspect と同じ）
+inline constexpr int kAspectFit     = 6;   // 「フィット」（領域いっぱい）。v3.8.2 から帯のメニューには出さない（--viewport-aspect fit だけ残す）
+inline constexpr int kAspectDefault = kAspectPlay;   // エディタの既定（v3.8.2: どんな大きさでも 16:9 を保つ。余りは帯）
+
+// ★画面比の出どころ（v3.8.2）: 目標の画面比と基準解像度はここだけ。エディタのシーンビュー / Game ビュー・
+//   ビルドしたゲーム（Application::GetDisplayViewport）・カメラの投影・UI の基準解像度は、すべてこの値から決める。
+inline constexpr float kTargetRefW   = 1920.0f;
+inline constexpr float kTargetRefH   = 1080.0f;
+inline constexpr float kTargetAspect = kTargetRefW / kTargetRefH;   // 16:9
 // 起動時の番号。--viewport-aspect <ラベル> で上書きする（3D ゴールデンの撮影は 16:9 に固定して、表示矩形を従来と同じにする）。
 inline int g_startupAspect = kAspectDefault;
 // "16:9" / "fit" / "フィット" など（ラベルと一致、または fit）。解釈できなければ false（out は変えない）。
@@ -122,6 +128,22 @@ inline Rect FitAspect(float x, float y, float w, float h, float aspect)
     r.x = x + (w - r.w) * 0.5f;
     r.y = y + (h - r.h) * 0.5f;
     return r;
+}
+
+// 領域に収まる最大の「目標比（16:9）」の矩形（中央寄せ）。余りは上下か左右の帯。
+inline Rect FitTarget(float x, float y, float w, float h)
+{
+    return FitAspect(x, y, w, h, kTargetAspect);
+}
+
+// 画面座標 (sx,sy) → 内側の矩形 inner 基準の座標。帯の上（矩形の外）は false（何も選ばない・out は変えない）。
+inline bool ScreenToViewport(const Rect& inner, float sx, float sy, float& outX, float& outY)
+{
+    if (!std::isfinite(sx) || !std::isfinite(sy)) return false;
+    if (sx < inner.x || sy < inner.y || sx >= inner.x + inner.w || sy >= inner.y + inner.h) return false;
+    outX = sx - inner.x;
+    outY = sy - inner.y;
+    return true;
 }
 
 // ---------------------------------------------------------------------------

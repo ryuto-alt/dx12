@@ -87,13 +87,56 @@ void TestAspect()
     // 退化した領域でも 0 除算・負サイズを作らない
     r = FitAspect(0, 0, 0, 0, 16.0f / 9.0f);
     CHECK(r.w >= 1.0f && r.h >= 1.0f && std::isfinite(r.w) && std::isfinite(r.h), "0 領域");
-    // Play 中は 16:9 固定、エディタの既定は「フィット」（W1-A14。ratio 0 = 領域いっぱい）
+    // v3.8.2: 既定は目標比 16:9（kTargetAspect）。フィット（ratio 0）は既定ではない
     CHECK(Near(kAspects[kAspectPlay].ratio, 16.0f / 9.0f), "Play = 16:9");
-    CHECK(kAspects[kAspectDefault].ratio == 0.0f && kAspectDefault == kAspectFit, "既定 = フィット");
+    CHECK(Near(kTargetAspect, 16.0f / 9.0f) && Near(kTargetRefW / kTargetRefH, kTargetAspect), "目標比 = 16:9 / 1920x1080");
+    CHECK(kAspectDefault == kAspectPlay && Near(kAspects[kAspectDefault].ratio, kTargetAspect) && kAspectDefault != kAspectFit, "既定 = 16:9");
     // 番号と表示名の一意性
     for (int i = 0; i < kAspectCount; ++i)
         for (int j = i + 1; j < kAspectCount; ++j)
             CHECK(std::string(kAspects[i].label) != kAspects[j].label, "ラベル重複");
+}
+
+void TestFitTarget()
+{
+    // 横長（2400x700）→ 高さ基準・左右に帯。16:9 を厳密に保つ
+    Rect r = FitTarget(0, 0, 2400, 700);
+    CHECK(Near(r.h, 700.0f) && Near(r.w, 700.0f * 16.0f / 9.0f, 0.01f), "横長: %f x %f", static_cast<double>(r.w), static_cast<double>(r.h));
+    CHECK(Near(r.x, (2400.0f - r.w) * 0.5f, 0.01f) && Near(r.y, 0.0f), "横長の中央寄せ");
+    // 縦長（600x1000）→ 幅基準・上下に帯
+    r = FitTarget(10, 20, 600, 1000);
+    CHECK(Near(r.w, 600.0f) && Near(r.h, 337.5f, 0.01f), "縦長");
+    CHECK(Near(r.x, 10.0f) && Near(r.y, 20.0f + (1000.0f - 337.5f) * 0.5f, 0.01f), "縦長の中央寄せ");
+    // ちょうど 16:9 → 領域そのもの（帯なし）
+    r = FitTarget(5, 6, 1920, 1080);
+    CHECK(Near(r.x, 5) && Near(r.y, 6) && Near(r.w, 1920) && Near(r.h, 1080), "ちょうど");
+    // 0 や極小の領域でも 1px 以上・有限
+    for (float s : { 0.0f, 0.3f, 1.0f, 2.0f })
+    {
+        r = FitTarget(0, 0, s, s);
+        CHECK(r.w >= 1.0f && r.h >= 1.0f && std::isfinite(r.w) && std::isfinite(r.h), "極小 %f", static_cast<double>(s));
+        r = FitTarget(0, 0, s, 700);
+        CHECK(r.w >= 1.0f && r.h >= 1.0f, "極小の幅 %f", static_cast<double>(s));
+    }
+    // DPI: 物理 px で 1.5 倍の領域でも比は 16:9
+    for (float dpi : { 1.0f, 1.25f, 1.5f, 2.0f })
+    {
+        r = FitTarget(0, 0, 1337.0f * dpi, 611.0f * dpi);
+        CHECK(Near(r.w / r.h, kTargetAspect, 1e-3f), "DPI %f の比", static_cast<double>(dpi));
+    }
+    // 画面座標 → ビューポート座標。帯の上（矩形の外）は無効
+    const Rect inner = FitTarget(100, 50, 2400, 700);
+    float vx = -1, vy = -1;
+    CHECK(ScreenToViewport(inner, inner.x + 10.0f, inner.y + 20.0f, vx, vy) && Near(vx, 10.0f) && Near(vy, 20.0f), "内側は変換できる");
+    CHECK(ScreenToViewport(inner, inner.x, inner.y, vx, vy) && Near(vx, 0.0f), "左上の角は内側");
+    vx = vy = -7.0f;
+    CHECK(!ScreenToViewport(inner, 100.0f + 3.0f, 50.0f + 100.0f, vx, vy) && vx == -7.0f && vy == -7.0f, "左の帯は無効（出力を変えない）");
+    CHECK(!ScreenToViewport(inner, inner.x + inner.w + 5.0f, 100.0f, vx, vy), "右の帯は無効");
+    CHECK(!ScreenToViewport(inner, inner.x + inner.w, 100.0f, vx, vy), "右端は外（半開区間）");
+    const Rect tall = FitTarget(0, 0, 600, 1000);
+    CHECK(!ScreenToViewport(tall, 300.0f, 10.0f, vx, vy) && !ScreenToViewport(tall, 300.0f, 990.0f, vx, vy), "上下の帯は無効");
+    CHECK(ScreenToViewport(tall, 300.0f, 500.0f, vx, vy), "縦長の中央は有効");
+    CHECK(!ScreenToViewport(inner, std::nanf(""), 100.0f, vx, vy), "NaN は無効");
 }
 
 void TestViewCubeAngles()
@@ -376,6 +419,7 @@ int main()
 {
     TestSnap();
     TestAspect();
+    TestFitTarget();
     TestViewCubeAngles();
     TestViewCubeProjection();
     TestViewCubeHit();

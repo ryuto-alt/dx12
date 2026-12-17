@@ -19,6 +19,8 @@
 #include "core/LoadProfile.h"   // 段 0: シーン切替の計測（PSO の事前生成 / 作り直し）
 #include "core/SplitScreen.h"
 #include "core/AppAccess.h"
+#include "editor/ViewportLogic.h"   // vp::FitTarget（画面比 16:9 の出どころ）
+#include <cmath>
 #include "renderer/ShadingSettings.h"
 #include "renderer/GraphMaterialSystem.h"
 #include "renderer/EpicCsm.h"
@@ -669,9 +671,15 @@ void Application::GetDisplayViewport(u32& x, u32& y, u32& w, u32& h) const
     // 中央の 16:9 ビューポート矩形に描く（パネル下に潜り込ませない）。
     if (m_isGameMode || !m_editorLayer)
     {
-        x = 0; y = 0;
-        w = m_window ? m_window->GetWidth()  : 1u;
-        h = m_window ? m_window->GetHeight() : 1u;
+        // v3.8.2: 窓・モニターが 16:9 でなくても、ゲーム画面は目標比（16:9）を保つ。余りは上下か左右の黒い帯。
+        //   エディタの Game ビューと同じ計算（vp::FitTarget）なので、見え方・UI のレイアウト・マウスの当たり判定が一致する。
+        const float ww = m_window ? static_cast<float>(m_window->GetWidth())  : 1.0f;
+        const float wh = m_window ? static_cast<float>(m_window->GetHeight()) : 1.0f;
+        const vp::Rect fit = vp::FitTarget(0.0f, 0.0f, ww, wh);
+        x = static_cast<u32>(std::floor(fit.x + 0.5f));
+        y = static_cast<u32>(std::floor(fit.y + 0.5f));
+        w = static_cast<u32>(std::floor(fit.w + 0.5f));
+        h = static_cast<u32>(std::floor(fit.h + 0.5f));
     }
     else
     {

@@ -842,7 +842,7 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
     auto blkAspect = [&]()
     {
         const int ai = std::clamp(ctx.vpPrefs.aspectIndex, 0, vp::kAspectCount - 1);
-        if (ui::LabelDropdownButton("vpAspect", ICON_RATIO, nullptr, "ビューポートのアスペクト比（Play 中も同じ。既定「フィット」）", ai != vp::kAspectDefault, btn, vp::kAspects[ai].label))
+        if (ui::LabelDropdownButton("vpAspect", ICON_RATIO, nullptr, "ビューポートのアスペクト比（Play 中も同じ。既定 16:9。余りは帯）", ai != vp::kAspectDefault, btn, vp::kAspects[ai].label))
             ImGui::OpenPopup("##vpAspectPop");
         vinput_gui::AnchorLastItem("button", "ビュー:アスペクト");
         openUnder("##vpAspectPop");
@@ -851,6 +851,7 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
         {
             for (int i = 0; i < vp::kAspectCount; ++i)
             {
+                if (i == vp::kAspectFit) continue;   // 「フィット」は出さない（どんな大きさでも目標比 16:9 を保つ）
                 if (ImGui::Selectable(vp::kAspects[i].label, ai == i, 0, ImVec2(ui::Px(120.0f), 0)))
                 {
                     ctx.vpPrefs.aspectIndex = i;

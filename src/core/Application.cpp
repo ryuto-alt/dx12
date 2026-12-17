@@ -3102,8 +3102,9 @@ void Application::Update()
         // 単体ゲーム=全画面、エディタ Play=中央 16:9 矩形（前フレームの値で1フレーム遅延だが無視できる）。
         if (m_isGameMode)
         {
-            m_scriptEngine->SetScreenSize(static_cast<int>(m_window->GetWidth()),
-                                          static_cast<int>(m_window->GetHeight()));
+            u32 gx = 0, gy = 0, gw = 0, gh = 0;
+            GetDisplayViewport(gx, gy, gw, gh);   // 16:9 の矩形（窓が 16:9 でないときは帯を除いた大きさ）
+            m_scriptEngine->SetScreenSize(static_cast<int>(gw), static_cast<int>(gh));
         }
         else
         {

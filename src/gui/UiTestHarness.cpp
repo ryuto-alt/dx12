@@ -508,9 +508,9 @@ void T_ViewportBar(ImGuiTestContext* ctx)
     IM_CHECK_NO_RET(ed->viewportY >= bar->Pos.y + bar->Size.y - 1.0f);
     IM_CHECK_NO_RET(ed->viewportW > 100.0f && ed->viewportH > 100.0f);
     auto ratioIs = [&](float want) { return std::fabs(ed->viewportW / ed->viewportH - want) < 0.02f; };
-    // 既定は「フィット」（W1-A14。16:9 の黒帯をやめて、帯の下の領域いっぱい）
-    IM_CHECK_NO_RET(ed->vpPrefs.aspectIndex == vp::kAspectFit);
-    IM_CHECK_NO_RET(ed->viewportW >= bar->Size.x * 0.5f);
+    // 既定は 16:9（v3.8.2。どんな大きさでも 16:9 を保ち、余りは帯）
+    IM_CHECK_NO_RET(ed->vpPrefs.aspectIndex == vp::kAspectDefault);
+    IM_CHECK_NO_RET(ratioIs(vp::kTargetAspect));
 
     // アスペクト: 帯のメニューから選ぶ（ポップオーバーの中の項目も実際に押す）
     Step(ctx, "アスペクトを 4:3 へ（帯 > アスペクト）");
@@ -534,7 +534,7 @@ void T_ViewportBar(ImGuiTestContext* ctx)
     }
     ed->vpPrefs.aspectIndex = vp::kAspectDefault;
     ctx->Yield(4);
-    IM_CHECK_NO_RET(ed->viewportW >= bar->Size.x * 0.5f);   // 既定 = フィット
+    IM_CHECK_NO_RET(ratioIs(vp::kTargetAspect));   // 既定 = 16:9
 
     // 帯を隠せば従来と同じ矩形（＝帯の高さぶん 3D が広がる。決定論スクショの基準）
     Step(ctx, "帯を隠す / 戻す");
