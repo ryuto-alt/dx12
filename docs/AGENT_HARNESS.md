@@ -62,10 +62,26 @@ pwsh tools/subpc/sp.ps1 wait
   ジョブの PATH の先頭にも置くので、node の `spawnSync("pwsh")` も通る。
 - Defender の除外（`dx12-wt\*\build` と ccache の置き場）は `tools/dev/Set-DefenderBuildExclusions.ps1` で設定済み（サブPC）。
 
+## 終了コード 75 = サブPCが使えない（貸し出し中・人が使用中）
+
+**`sp.ps1` が終了コード 75 を返したら、サブPCは使えない。このPCでビルド・テストをしない（build/ を作らない・ssh を直接叩かない・LENT やタスクに触らない）。作業を止めて、その旨を報告する。**
+コミット済みのところまでを push し、「サブPCが貸し出し中 / 使用中のため、ビルド・テスト未実施」と書く。
+
+- 貸し出し中: サブPCの `C:\Users\ryuto\.uno-runner\LENT` がある間、`sync / build / test / golden / e2e / run / pool-reset / pool-add / wait / log ...` は全部すぐ断る（「サブPCは貸し出し中です」）。
+  人は `sp.ps1 lend-on`（LENT を置き、UnoRunner を停止・無効化）/ `lend-off`（LENT を消し、有効化・起動）/ `lend-status` で切り替える。エージェントは触らない。
+- 使用中の自動判定（貸し出しでなくても常に効く）: ランナーが 5 秒ごとに、①対話セッションの最後の入力が 10 分以内 ②前面が全画面のアプリ（ゲーム・動画）③別のユーザーが Windows にログオン中（explorer.exe の所有者）を見る。
+  どれかなら、待ちのジョブを取らず待ち行列に残す（`sp.ps1 build` は「サブPC使用中のため待機中」を表示して job id を返す）。`wait` は待ちの上限（既定 30 分。`wait -MaxWait 分`）を超えると
+  ジョブを取り下げて「使用中のためビルドできません」・終了コード 75 で終わる。
+- ジョブが走っている途中で人が使い始めたら、ランナーがビルドのプロセス（ninja / cl / link / ctest / DX12Engine / ccache / dxc / node）を一時停止し（NtSuspendProcess）、無入力が 10 分続いたら再開する。
+  ビルドのプロセスは常に BelowNormal で動く。`wait` は「ビルドを一時停止中」と出す。
+- しきい値は `C:\Users\ryuto\.uno-runner\busy.json`（`idleMinutes` 既定 10 / `fullscreen` / `otherUsers` / `maxWaitMinutes`）。判定の実体は `tools/subpc/busy.ps1`、テストは `pwsh tests/subpc_guard_test.ps1`（ssh はモック）。
+- サブPCへスクリプトだけ配る（ジョブも起動もしない）: `sp.ps1 deploy-scripts`。
+
 ## 困ったとき
 
 | 症状 | 対処 |
 |---|---|
+| 終了コード 75 / 「サブPCは貸し出し中です」「使用中のためビルドできません」 | 上の節。作業を止めて報告する。このPCでビルドしない |
 | `ランナー: DOWN` / ジョブが `queued` のまま | `pool-status` を呼ぶと自動で起動し直す。サブPCに対話ログオンが無いと起動できない（持ち出し・ログオフ） |
 | ssh が 3 回続けて繋がらない | サブPCが持ち出されている。ここまでをコミット・push して報告して終了する |
 | `DIRTY: pool-N に未コミットの変更` | 他の人の作業。消さずに別の pool を使う |
@@ -75,5 +91,5 @@ pwsh tools/subpc/sp.ps1 wait
 ## 仕組み（直すとき）
 
 - `tools/subpc/sp.ps1`（このPC）→ ssh → `sub.ps1`（サブPC。submit / wait / log / sync / pool-status）→ ジョブフォルダ `C:\Users\ryuto\.uno-runner\jobs\<id>\`（job.json / state.json / log.txt / job.cmd）← `runner.ps1`（常駐、Windows PowerShell 5.1）。
-- `sub.ps1` / `runner.ps1` は UTF-8 の BOM 付きで保存する（Windows PowerShell 5.1 が日本語を ANSI と読むため。BOM を外すと構文エラーになる）。
+- `sub.ps1` / `runner.ps1` / `busy.ps1` は UTF-8 の BOM 付きで保存する（Windows PowerShell 5.1 が日本語を ANSI と読むため。BOM を外すと構文エラーになる）。
 - バージョンはファイルのハッシュで照合する。違えば `sp.ps1` が scp で配り直す。

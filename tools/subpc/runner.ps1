@@ -20,6 +20,8 @@ $mutex = New-Object System.Threading.Mutex($false, 'Global\UnoRunner')
 if (-not $mutex.WaitOne(0)) { exit 0 }   # 既に動いている
 
 $utf8 = New-Object System.Text.UTF8Encoding($false)
+. (Join-Path $PSScriptRoot 'busy.ps1')   # 使用中の判定・プロセス木の一時停止
+$lentFile = Join-Path $Root 'LENT'       # 貸し出し中の印(sp.ps1 lend-on が置く)。ある間はジョブを取らない
 function Write-Text([string]$path, [string]$text) {
     $tmp = "$path.tmp"
     [IO.File]::WriteAllText($tmp, $text, $utf8)
@@ -55,7 +57,7 @@ foreach ($d in (Get-ChildItem $jobsDir -Directory -ErrorAction SilentlyContinue)
     if ($st -and $st.state -eq 'running') {
         $job = Read-Json (Join-Path $d.FullName 'job.json')
         if ($st.pid -and (Test-Alive $st.pid)) {
-            $running[$d.Name] = @{ proc = (Get-Process -Id $st.pid); dir = $d.FullName; gpu = [bool]$job.gpu; adopted = $true; started = $st.started }
+            $running[$d.Name] = @{ proc = (Get-Process -Id $st.pid); dir = $d.FullName; gpu = [bool]$job.gpu; adopted = $true; started = $st.started; frozen = @{} }
         } else {
             Set-State $d.FullName @{ state = 'done'; started = $st.started; finished = (Now); exit = -1; pid = $st.pid; note = 'ランナーが落ちている間に終わった(終了コード不明)' }
         }
@@ -89,6 +91,7 @@ function Start-Job-Process($dir, $job) {
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
         $proc = [System.Diagnostics.Process]::Start($psi)
+        try { $proc.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch { }   # 子は継承する。人の作業を邪魔しない
     } finally {
         foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k], 'Process') }
     }
@@ -108,9 +111,37 @@ function Remove-OldJobs {
     }
 }
 
+$busyCfg = Get-BusyConfig $Root
+$busy = [pscustomobject]@{ Busy = $false; Reason = '' }
+$lastBusyCheck = [DateTime]::MinValue
+$lastPrio = [DateTime]::MinValue
+
+# 使用中の判定を 5 秒ごとに更新し、sub.ps1 が読む busy-status.json に書く(待機中の表示用)
+function Update-Busy {
+    $script:busyCfg = Get-BusyConfig $Root
+    $lent = Test-Path -LiteralPath $lentFile
+    try { $script:busy = Get-BusyState $script:busyCfg } catch { $script:busy = [pscustomobject]@{ Busy = $false; Reason = ''; IdleSec = -1 } }
+    $o = [ordered]@{ at = (Get-Date).ToUniversalTime().ToString('o'); busy = [bool]$script:busy.Busy; reason = [string]$script:busy.Reason; lent = $lent; idleSec = $script:busy.IdleSec }
+    try { Write-Text (Join-Path $Root 'busy-status.json') ($o | ConvertTo-Json -Compress) } catch { }
+}
+
+try {
 while ($true) {
     if (((Get-Date) - $lastPrune).TotalMinutes -ge 60) { $lastPrune = Get-Date; Remove-OldJobs }
     try { [IO.File]::WriteAllText((Join-Path $Root 'heartbeat.txt'), (Get-Date).ToUniversalTime().ToString('o'), $utf8) } catch { }
+    if (((Get-Date) - $lastBusyCheck).TotalSeconds -ge 5) { $lastBusyCheck = Get-Date; Update-Busy }
+
+    # 人が使っている間は、走っているジョブの計算プロセスを止める。無入力が しきい値 続いたら再開する(Busy が false に戻った時)。
+    foreach ($id in @($running.Keys)) {
+        $r = $running[$id]
+        if (-not $r.frozen) { $r.frozen = @{} }
+        try {
+            if ($busy.Busy -and -not $r.proc.HasExited) { Suspend-JobTree $r.proc.Id $r.frozen; $r.paused = $true }
+            elseif (-not $busy.Busy -and $r.frozen.Count) { Resume-JobTree $r.frozen; $r.paused = $false }
+            elseif (((Get-Date) - $lastPrio).TotalSeconds -ge 30 -and -not $r.proc.HasExited) { Set-TreeLowPriority $r.proc.Id }
+        } catch { }
+    }
+    if (((Get-Date) - $lastPrio).TotalSeconds -ge 30) { $lastPrio = Get-Date }
 
     # 終わったジョブの回収・キャンセル
     foreach ($id in @($running.Keys)) {
@@ -120,6 +151,7 @@ while ($true) {
         }
         $r.proc.Refresh()
         if ($r.proc.HasExited) {
+            if ($r.frozen) { Resume-JobTree $r.frozen }
             $code = -1
             if (-not $r.adopted) { try { $code = $r.proc.ExitCode } catch { } }
             else {
@@ -143,6 +175,8 @@ while ($true) {
         if ($st -and $st.state -ne 'queued') { continue }
         $queued += $d
     }
+    # 貸し出し中(LENT)・人が使っている間は、待ちのジョブを取らない(待ち行列に残す)
+    if ((Test-Path -LiteralPath $lentFile) -or $busy.Busy) { $queued = @() }
     foreach ($d in $queued) {
         $job = Read-Json (Join-Path $d.FullName 'job.json')
         if (-not $job) { continue }
@@ -156,11 +190,15 @@ while ($true) {
             $proc = Start-Job-Process $d.FullName $job
             $started = Now
             Set-State $d.FullName @{ state = 'running'; started = $started; pid = $proc.Id }
-            $running[$d.Name] = @{ proc = $proc; dir = $d.FullName; gpu = [bool]$job.gpu; adopted = $false; started = $started }
+            $running[$d.Name] = @{ proc = $proc; dir = $d.FullName; gpu = [bool]$job.gpu; adopted = $false; started = $started; frozen = @{} }
         } catch {
             Write-Text (Join-Path $d.FullName 'log.txt') ("ランナー: 起動に失敗: " + $_.Exception.Message)
             Set-State $d.FullName @{ state = 'done'; started = (Now); finished = (Now); exit = -2; note = '起動に失敗' }
         }
     }
     Start-Sleep -Milliseconds 1000
+}
+} finally {
+    # ランナーが終わるときに止めたままのプロセスを残さない
+    foreach ($id in @($running.Keys)) { if ($running[$id].frozen) { Resume-JobTree $running[$id].frozen } }
 }

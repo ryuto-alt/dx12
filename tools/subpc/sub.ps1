@@ -20,9 +20,26 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 function Get-OwnVersion {
     $h1 = (Get-FileHash -LiteralPath (Join-Path $Root 'runner.ps1') -Algorithm SHA1).Hash
     $h2 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA1).Hash
-    return $h1 + $h2
+    $h3 = (Get-FileHash -LiteralPath (Join-Path $Root 'busy.ps1') -Algorithm SHA1).Hash
+    return $h1 + $h2 + $h3
+}
+$lentFile = Join-Path $Root 'LENT'
+# 貸し出し中(LENT)は、ジョブを出す・ランナーを動かす系を断る(終了コード 75)。読み取り系(list/status/log/pool-status)は通す。
+if ((Test-Path -LiteralPath $lentFile) -and $Action -in 'submit', 'sync', 'ensure', 'install-task', 'restart-runner') {
+    Write-Output 'サブPCは貸し出し中です(sp.ps1 lend-off で戻す)'; exit 75
 }
 if ($Action -ne 'install-task' -and $Ver -and ((Get-OwnVersion) -ne $Ver)) { Write-Output 'STALE'; exit 90 }
+
+# ランナーが書く busy-status.json(5 秒ごと)。15 秒より古ければ ランナーが落ちているので $null
+function Get-BusyStatus {
+    $o = Read-Json (Join-Path $Root 'busy-status.json')
+    if (-not $o) { return $null }
+    try {
+        $t = if ($o.at -is [DateTime]) { $o.at } else { [DateTime]::Parse([string]$o.at, $null, [Globalization.DateTimeStyles]::RoundtripKind) }   # pwsh 7 は ISO 文字列を DateTime にする
+        if (((Get-Date).ToUniversalTime() - $t.ToUniversalTime()).TotalSeconds -gt 30) { return $null }
+    } catch { return $null }
+    return $o
+}
 
 function Read-Json([string]$path) { try { Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null } }
 
@@ -40,6 +57,7 @@ function Test-RunnerAlive {
 
 function Ensure-Runner {
     if (Test-RunnerAlive) { return $true }
+    if (Test-Path -LiteralPath $lentFile) { Write-Output 'サブPCは貸し出し中です(sp.ps1 lend-off で戻す)'; return $false }
     $task = Get-ScheduledTask -TaskName 'UnoRunner' -ErrorAction SilentlyContinue
     if (-not $task) { Write-Output 'ランナーのタスクが無い。sp.ps1 runner-install を 1 回実行する'; return $false }
     Start-ScheduledTask -TaskName 'UnoRunner'
@@ -117,6 +135,8 @@ switch ($Action) {
         [IO.File]::WriteAllText((Join-Path $dir 'job.json'), ($job | ConvertTo-Json -Compress -Depth 5), $utf8)
         if (-not (Ensure-Runner)) { exit 1 }
         Write-Output "JOB $id"
+        $bs = Get-BusyStatus
+        if ($bs -and $bs.busy) { Write-Output ("BUSY サブPC使用中のため待機中: " + $bs.reason) }
     }
 
     'status' {
@@ -144,13 +164,29 @@ switch ($Action) {
 
     'wait' {
         $id = $A[0]; $limit = 170; if ($A.Count -gt 1) { $limit = [Math]::Min(170, [int]$A[1]) }
+        $maxWaitMin = 30; if ($A.Count -gt 2) { $maxWaitMin = [double]$A[2] }
         $dir = JobDir $id
         if (-not (Test-Path -LiteralPath $dir)) { Write-Output "ジョブが無い: $id"; exit 2 }
         $sw = [Diagnostics.Stopwatch]::StartNew()
         $lastProg = ''
+        $busyNote = ''
         while ($true) {
             $st = Read-Json (Join-Path $dir 'state.json')
             if ($st -and $st.state -eq 'done') { break }
+            # 待ち行列のまま(貸し出し・使用中で取られない)。上限を超えたらジョブを取り下げて 75 で終わる。
+            if ($st -and $st.state -eq 'queued') {
+                $lent = Test-Path -LiteralPath $lentFile
+                $bs = Get-BusyStatus
+                if ($lent -or ($bs -and $bs.busy)) {
+                    $busyNote = if ($lent) { 'サブPCは貸し出し中です' } else { 'サブPC使用中のため待機中: ' + $bs.reason }
+                    $waited = ((Get-Date) - (Get-Item -LiteralPath (Join-Path $dir 'job.json')).CreationTime).TotalMinutes
+                    if ($lent -or $waited -ge $maxWaitMin) {
+                        New-Item -ItemType File -Force -Path (Join-Path $dir 'cancel') | Out-Null
+                        Write-Output ('使用中のためビルドできません(' + $busyNote + ' / 待ち {0:N0} 分)。このPCでビルドせず、作業を止めて報告する' -f $waited)
+                        exit 75
+                    }
+                } else { $busyNote = '' }
+            }
             if ($sw.Elapsed.TotalSeconds -ge $limit) { break }
             if (-not (Test-RunnerAlive)) { [void](Ensure-Runner) }
             Start-Sleep -Milliseconds 1500
@@ -167,6 +203,8 @@ switch ($Action) {
         $state = if ($st) { $st.state } else { '?' }
         $prog = Get-Progress $log
         Write-Output ("まだ {0} state={1} {2}" -f $id, $state, $prog)
+        if ($busyNote) { Write-Output $busyNote }
+        elseif ($state -eq 'running') { $bs = Get-BusyStatus; if ($bs -and $bs.busy) { Write-Output ('サブPC使用中のためビルドを一時停止中: ' + $bs.reason) } }
         if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 4 -Encoding UTF8 | ForEach-Object { Write-Output ('  ' + $_) } }
         exit 3
     }
