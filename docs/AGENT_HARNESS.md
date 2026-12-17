@@ -93,3 +93,61 @@ pwsh tools/subpc/sp.ps1 wait
 - `tools/subpc/sp.ps1`（このPC）→ ssh → `sub.ps1`（サブPC。submit / wait / log / sync / pool-status）→ ジョブフォルダ `C:\Users\ryuto\.uno-runner\jobs\<id>\`（job.json / state.json / log.txt / job.cmd）← `runner.ps1`（常駐、Windows PowerShell 5.1）。
 - `sub.ps1` / `runner.ps1` / `busy.ps1` は UTF-8 の BOM 付きで保存する（Windows PowerShell 5.1 が日本語を ANSI と読むため。BOM を外すと構文エラーになる）。
 - バージョンはファイルのハッシュで照合する。違えば `sp.ps1` が scp で配り直す。
+
+## メインPCの夜間ランナー（`-Host main`）
+
+サブPCが使えないとき、ビルド・テスト・実機確認は**このPC（メインPC）で毎晩 02:00〜08:00 に回す**。昼は C++ をビルドしない・ctest もエンジンの起動もしない。
+同じ仕組み（`sp.ps1` → `sub.ps1` → ジョブフォルダ ← `runner.ps1`）を、ssh なしでこのPCに向けただけ。`-Host main`（または環境変数 `DX12_RUNNER_HOST=main`）を付けると切り替わる。付けなければ従来どおりサブPC。
+
+### 昼にエージェントがジョブを出す手順
+
+```
+pwsh tools/subpc/sp.ps1 -Host main sync  -Pool pool-2        # 今の worktree のブランチを pool へ(bundle 無し。未コミットがあれば止まる)
+pwsh tools/subpc/sp.ps1 -Host main build -Pool pool-2 -Target DX12Engine,FooTests
+pwsh tools/subpc/sp.ps1 -Host main test  -Pool pool-2 -Changed   # build の後ろに流れる(同じ pool は古い順に 1 本ずつ)
+pwsh tools/subpc/sp.ps1 -Host main wait                            # 昼は終了コード 4 ですぐ返る(下)。呼び直さない
+```
+- ジョブは `queued` のまま夜を待つ。**終了コード 4 =「夜間待ち（次は 02:00 開始）」**。昼じゅう `wait` し続けない。作業はコミット・push して終わり、結果は翌朝の報告
+  （`C:\Users\ryuto\.uno-runner-main\night-reports\YYYY-MM-DD.md`）か、次の `wait` / `log <job>` で見る。夜の時間帯の中なら `wait` は従来どおり最大 170 秒待つ（0 = 成功 / 1 = 失敗 / 3 = まだ）。
+- pool は **このPCの `C:\Users\ryuto\dx12-wt\pool-1` / `pool-2`**。`sync` は本体リポジトリのブランチをその pool に checkout するだけ。他の worktree が同じブランチを使っていれば `pool-sync/<ブランチ>` を切る。
+  pool-1 は夜の定例が使う（origin/master に合わせてビルドする）。昼のジョブは pool-2 を使う。**pool の `build/`、`dx12\build`、ccache は消さない。**
+- 昼にサブPC向けの `sp.ps1`（`-Host` なし）で ssh は叩かない（サブPCは貸し出し中なら触らない）。
+
+### 夜の時間帯と使用中の判定
+
+- `C:\Users\ryuto\.uno-runner-main\night.json`: `window`（`start` 02:00 / `end` 08:00 / `graceEnd` 08:30）、`routine`（項目ごとの on/off）、`briefs`、`toast`、`keepReportDays`（14）。
+- 時間帯の中でも、`busy.ps1` の判定（最後の入力から 10 分以内・全画面・別ユーザー）で使用中なら、新しいジョブを取らず、走っているジョブは一時停止（NtSuspendProcess）し、無入力 10 分で再開する。優先度は BelowNormal。
+- 08:00 を過ぎたら新しいジョブは取らない。走っているジョブは 08:30 まで続け、過ぎたら止めて `queued` に戻す（ビルドの中間物は消さない。次の夜に増分で続く）。
+- テスト用の上書き: `sp.ps1 night-override -Minutes 10 -GraceMinutes 3`（今から 10 分を夜にする）/ `night-override off`。環境変数 `UNO_NIGHT_WINDOW="2026-12-17T10:00:00,2026-12-17T10:10:00[,猶予の終わり]"` でも同じ。
+
+### 毎晩の定例（02:00 に自動でキューに入る。昼に出されたジョブが先、定例はその後）
+
+a. `origin` を fetch して pool-1 を `origin/master` に合わせ、テスト込みでビルド（増分）/ b. 全体の ctest（`ctest.ps1 -All`。known_red は既存の扱い。a が失敗したら飛ばす）/ c. ゴールデン（`golden.mjs --no-ui`）/ d. ビルド時間の解析
+（pool-1 の `build/release/.ninja_log` から、時間のかかった翻訳単位の上位 20 件と合計。前の晩との比較つき。vcperf は使わない）。`night.json` の `routine` で項目ごとに off にできる。今夜分を今キューに入れるのは `sp.ps1 night-routine`。
+
+### 夜間ブリーフ（夜に Claude に直させる）
+
+昼のセッションが `C:\Users\ryuto\.uno-runner-main\night-briefs\pending\<名前>.md` を置く。夜の時間帯のはじめにランナーが `claude -p` を起動して処理する（同時 2 本まで・1 本 最大 90 分・08:00 以降は新しく始めない）。
+`ANTHROPIC_API_KEY` が環境にあれば起動しない。`usage-latest.json` の週間使用率が 95% 以上でも起動しない（updatedAt が 6 時間より古ければ当てにしない）。
+ランナーが pool（既定 pool-2。定例が済むまで pool-1 は取らない）に対象ブランチを checkout してから Claude を起動する。Claude は pool の中で直接編集・コミットし、ビルド・テストは `sp.ps1 -Host main` で出す。
+終わったら `done\` か `failed\` に移り、末尾に結果（状態・所要・コミット・最後のジョブ・Claude の最後の出力）が付く。master への merge・push はしない（ブランチの push は可）。
+
+```markdown
+---
+branch: feature/foo        # 必須。対象ブランチ(ローカルにあること)
+pool: pool-2               # 省略可
+---
+# やること
+- (具体的に。ファイル名・症状・再現手順)
+
+## 受け入れ条件
+- `FooTests` が通る(関連テストまで。全体は定例が回す)
+- コミットメッセージに理由を書く
+```
+
+### 朝の報告・タスク
+
+- 時間帯が終わると `night-reports\YYYY-MM-DD.md`（流したジョブと結果・失敗したテスト名・コンパイルエラーの先頭・定例・ビルド時間の上位・夜間ブリーフ・C ドライブの空き）を書き、Windows のトーストを 1 回出す。14 日より古い報告は消える。
+- タスク `UnoNightRunner`（ログオン時 + 毎日 01:55・対話セッション・窓なし・WakeToRun）。`sp.ps1 night-install`（配布と登録。スクリプトを直したら再実行）/ `night-uninstall` / `night-status`。
+- 置き場は `C:\Users\ryuto\.uno-runner-main\`（サブPC用の `.uno-runner` とは別）。単体テスト: `pwsh tests/night_runner_test.ps1`（`-Integration` で一時フォルダの常駐ランナーを動かす。`-Brief` で `claude -p` のダミー 1 回）。
+- 実装: `tools/subpc/night.ps1`（時間帯・定例・報告・ブリーフの関数）/ `runner.ps1 -Mode main` / `sub.ps1`（`UNO_RUNNER_HOST=main`）。BOM 付き UTF-8 で保存する。

@@ -11,7 +11,8 @@ param(
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$A
 )
 $ErrorActionPreference = 'Continue'   # Windows PowerShell 5.1 は git の stderr(進捗)を Stop で例外にするので Continue。成否は $LASTEXITCODE で見る
-$Root = Join-Path $env:USERPROFILE '.uno-runner'
+$IsMain = ($env:UNO_RUNNER_HOST -eq 'main')   # メインPCの夜間ランナー(sp.ps1 -Host main)。サブPC側では未設定
+$Root = if ($env:UNO_RUNNER_ROOT) { $env:UNO_RUNNER_ROOT } elseif ($IsMain) { Join-Path $env:USERPROFILE '.uno-runner-main' } else { Join-Path $env:USERPROFILE '.uno-runner' }
 $jobsDir = Join-Path $Root 'jobs'
 $wtRoot = Join-Path $env:USERPROFILE 'dx12-wt'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -21,8 +22,10 @@ function Get-OwnVersion {
     $h1 = (Get-FileHash -LiteralPath (Join-Path $Root 'runner.ps1') -Algorithm SHA1).Hash
     $h2 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA1).Hash
     $h3 = (Get-FileHash -LiteralPath (Join-Path $Root 'busy.ps1') -Algorithm SHA1).Hash
+    if ($IsMain) { return $h1 + $h2 + $h3 + (Get-FileHash -LiteralPath (Join-Path $Root 'night.ps1') -Algorithm SHA1).Hash }
     return $h1 + $h2 + $h3
 }
+if ($IsMain -and (Test-Path -LiteralPath (Join-Path $Root 'night.ps1'))) { . (Join-Path $Root 'night.ps1') }
 $lentFile = Join-Path $Root 'LENT'
 # 貸し出し中(LENT)は、ジョブを出す・ランナーを動かす系を断る(終了コード 75)。読み取り系(list/status/log/pool-status)は通す。
 if ((Test-Path -LiteralPath $lentFile) -and $Action -in 'submit', 'sync', 'ensure', 'install-task', 'restart-runner') {
@@ -58,6 +61,15 @@ function Test-RunnerAlive {
 function Ensure-Runner {
     if (Test-RunnerAlive) { return $true }
     if (Test-Path -LiteralPath $lentFile) { Write-Output 'サブPCは貸し出し中です(sp.ps1 lend-off で戻す)'; return $false }
+    if ($IsMain) {
+        if ($Root -ne $script:NightDefaultRoot -or $env:UNO_RUNNER_NO_TASK) { Write-Output 'ランナーが動いていない(テスト用の置き場なのでタスクは起動しない)'; return $false }
+        $task = Get-ScheduledTask -TaskName 'UnoNightRunner' -ErrorAction SilentlyContinue
+        if (-not $task) { Write-Output 'ランナーのタスクが無い。sp.ps1 night-install を 1 回実行する'; return $false }
+        Start-ScheduledTask -TaskName 'UnoNightRunner'
+        for ($i = 0; $i -lt 20; $i++) { Start-Sleep -Milliseconds 750; if (Test-RunnerAlive) { return $true } }
+        Write-Output 'ランナーを起動できない(ログオンのセッションが無いかもしれない)'
+        return $false
+    }
     $task = Get-ScheduledTask -TaskName 'UnoRunner' -ErrorAction SilentlyContinue
     if (-not $task) { Write-Output 'ランナーのタスクが無い。sp.ps1 runner-install を 1 回実行する'; return $false }
     Start-ScheduledTask -TaskName 'UnoRunner'
@@ -135,6 +147,10 @@ switch ($Action) {
         [IO.File]::WriteAllText((Join-Path $dir 'job.json'), ($job | ConvertTo-Json -Compress -Depth 5), $utf8)
         if (-not (Ensure-Runner)) { exit 1 }
         Write-Output "JOB $id"
+        if ($IsMain) {
+            $ph = Get-NightPhase (Get-NightConfig $Root) $Root
+            if ($ph.Phase -ne 'open') { Write-Output ('BUSY ' + (Get-NightWaitMessage $ph) + '。queued のまま夜まで待つ') }
+        }
         $bs = Get-BusyStatus
         if ($bs -and $bs.busy) { Write-Output ("BUSY サブPC使用中のため待機中: " + $bs.reason) }
     }
@@ -174,6 +190,15 @@ switch ($Action) {
             $st = Read-Json (Join-Path $dir 'state.json')
             if ($st -and $st.state -eq 'done') { break }
             # 待ち行列のまま(貸し出し・使用中で取られない)。上限を超えたらジョブを取り下げて 75 で終わる。
+            if ($IsMain -and $st -and $st.state -eq 'queued') {
+                # 夜の時間帯の外(昼)は、待たずに終了コード 4 で返す(エージェントが昼じゅう待ち続けないように)
+                $ph = Get-NightPhase (Get-NightConfig $Root) $Root
+                if ($ph.Phase -ne 'open') {
+                    Write-Output ('{0}: {1}' -f (Get-NightWaitMessage $ph), $id)
+                    Write-Output '昼はビルド・テストを回さない。ジョブは queued のまま夜の時間帯に流れる。結果は朝(night-reports)か、夜に wait / log で見る'
+                    exit 4
+                }
+            }
             if ($st -and $st.state -eq 'queued') {
                 $lent = Test-Path -LiteralPath $lentFile
                 $bs = Get-BusyStatus
@@ -248,6 +273,14 @@ switch ($Action) {
             if ($bundle -eq 'none') { Write-Output 'NEED_BUNDLE'; exit 4 }
             $out = & git -C $p fetch $bundle 'refs/uno/sync' 2>&1
             if ($LASTEXITCODE -ne 0) { Write-Output ($out -join "`n"); Write-Output 'NEED_FULL_BUNDLE'; exit 4 }
+        }
+        if ($IsMain) {
+            # 本体リポジトリと object を共有する worktree。他の worktree が同じブランチを使っていれば pool-sync/<branch> を切る
+            $sw = Switch-PoolBranch $p $branch $sha
+            if (-not $sw.Ok) { Write-Output ('sync に失敗: ' + $sw.Note); exit 1 }
+            if ($sw.Note) { Write-Output $sw.Note }
+            Write-Output ("SYNC {0}: {1} @ {2}" -f $pool, $sw.Branch, $sha.Substring(0, 8))
+            exit 0
         }
         $out = & git -C $p checkout -B $branch $sha 2>&1
         if ($LASTEXITCODE -ne 0) { Write-Output ($out -join "`n"); exit 1 }
