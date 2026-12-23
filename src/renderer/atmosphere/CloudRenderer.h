@@ -145,7 +145,7 @@ private:
         m_maskSrv = m_srvBlock + 10;
     }};
     u32 m_maskSrv = 0xFFFFFFFFu;                    // 影マスクの SRV（通常は m_srvBlock + 10、動的解像度ではレベルごと）
-    ID3D12Resource* m_cubeUavFor = nullptr;        // 空キューブの mip UAV を作った対象(変わったら作り直す)
+    Microsoft::WRL::ComPtr<ID3D12Resource> m_cubeUavFor;        // 空キューブの mip UAV を作った対象(変わったら作り直す)
     Tex m_traceC, m_traceD;
     Tex m_histC[2], m_histD[2];
     u32 m_w = 0, m_h = 0, m_cw = 0, m_ch = 0;
