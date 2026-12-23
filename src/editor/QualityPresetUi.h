@@ -13,6 +13,14 @@
 namespace dx12e
 {
 
+// 「自動」の表示用（段の名前と、選んだ理由）。
+struct QualityAutoUi
+{
+    bool        on = false;
+    std::string tier;
+    std::string reason;
+};
+
 struct QualityPresetUiHook
 {
     // 今のプリセット（QualityPresetId の整数値。範囲外は -1）。
@@ -21,6 +29,10 @@ struct QualityPresetUiHook
     std::function<bool(int)> set;
     // 今の caps（DXR / DLSS）で縮退している行の説明（"行名: 説明" 形式。無ければ空）。
     std::function<std::vector<std::string>()> degrades;
+
+    // 「自動」を選ぶ（Undo 1 回分）と、今の PC で選ばれる段。未設定なら「自動」の行を出さない。
+    std::function<bool()> setAuto;
+    std::function<QualityAutoUi()> autoInfo;
 
     bool Available() const { return static_cast<bool>(get) && static_cast<bool>(set); }
 };

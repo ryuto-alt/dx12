@@ -1,6 +1,7 @@
 #include "graphics/RenderTarget.h"
 #include "graphics/GraphicsDevice.h"
 #include "graphics/DescriptorHeap.h"
+#include "graphics/DeferredRelease.h"
 #include "graphics/CommandList.h"
 #include "core/Assert.h"
 #include "graphics/DredReport.h"

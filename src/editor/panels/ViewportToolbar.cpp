@@ -939,24 +939,39 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
         const bool curOk = cur >= 0 && cur < static_cast<int>(QualityPresetId::Count);
         const QualityPreset* curP = curOk ? &GetPreset(static_cast<QualityPresetId>(cur)) : nullptr;
         const std::vector<std::string> degraded = qh.degrades ? qh.degrades() : std::vector<std::string>{};
+        const QualityAutoUi autoUi = qh.autoInfo ? qh.autoInfo() : QualityAutoUi{};
         // 縮退中の「品質」はボタンを active にして気づけるようにする（本文は下のポップオーバー）。
         if (ui::LabelDropdownButton("vpQuality", ICON_GAUGE, compact ? nullptr : "品質",
-                                    "品質プリセット: Low 〜 Cinematic（選ぶと設定がまとめて変わる。Ctrl+Z で 1 回で戻る）",
-                                    !degraded.empty(), btn, curP ? curP->label : "-"))
+                                    "品質プリセット: 自動 / Low 〜 Cinematic（選ぶと設定がまとめて変わる。Ctrl+Z で 1 回で戻る）",
+                                    !degraded.empty(), btn, autoUi.on ? "自動" : curP ? curP->label : "-"))
             ImGui::OpenPopup("##vpQualityPop");
         vinput_gui::AnchorLastItem("button", "ビュー:品質");
         openUnder("##vpQualityPop");
         PushPopoverStyle();
         if (ImGui::BeginPopup("##vpQualityPop"))
         {
+            if (qh.setAuto)
+            {
+                if (ImGui::Selectable("自動##qpauto", autoUi.on, 0, ImVec2(ui::Px(200.0f), 0)))
+                {
+                    if (!autoUi.on) qh.setAuto();
+                    ImGui::CloseCurrentPopup();
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", autoUi.reason.c_str());
+                ImGui::SameLine(ui::Px(92.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, th::TextFaint);
+                ImGui::TextUnformatted(autoUi.tier.c_str());
+                ImGui::PopStyleColor();
+                ImGui::Separator();
+            }
             for (int i = 0; i < static_cast<int>(QualityPresetId::Count); ++i)
             {
                 const QualityPreset& p = GetPreset(static_cast<QualityPresetId>(i));
                 char lb[48];
                 std::snprintf(lb, sizeof(lb), "%s##qp%d", p.label, i);
-                if (ImGui::Selectable(lb, i == cur, 0, ImVec2(ui::Px(200.0f), 0)))
+                if (ImGui::Selectable(lb, i == cur && !autoUi.on, 0, ImVec2(ui::Px(200.0f), 0)))
                 {
-                    if (i != cur) qh.set(i);
+                    if (i != cur || autoUi.on) qh.set(i);
                     ImGui::CloseCurrentPopup();
                 }
                 // 右に目標の出力（予算の行があるプリセットだけ。数値は生成表から）
@@ -1086,6 +1101,7 @@ void ViewportToolbar::Render(EditorContext& ctx, Camera* camera, Scene* scene, b
             const QualityPresetUiHook& qh = QualityPresetUi();
             const int cur = qh.get();
             qVal = (cur >= 0 && cur < static_cast<int>(QualityPresetId::Count)) ? GetPreset(static_cast<QualityPresetId>(cur)).label : "-";
+            if (qh.autoInfo && qh.autoInfo().on) qVal = "自動";
         }
         const int vmI = std::clamp(ctx.vpPrefs.viewMode, 0, kViewModeCount - 1);
         const int aspI = std::clamp(ctx.vpPrefs.aspectIndex, 0, vp::kAspectCount - 1);

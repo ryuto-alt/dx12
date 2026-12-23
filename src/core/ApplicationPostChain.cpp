@@ -5,6 +5,7 @@
 // 共有の include / 入れ子型 / 補助関数は ApplicationRenderInternal.h。
 // ===========================================================================
 #include "core/ApplicationRenderInternal.h"
+#include "renderer/QualityLimits.h"
 
 namespace dx12e
 {
@@ -266,7 +267,7 @@ void Application::RenderPostChain(const PostChainInputs& in, ID3D12Resource*& ou
                 m_prevViewProjNJValid ? XMLoadFloat4x4(&m_prevViewProjNoJitter) : camVP));
             df.jitterNdc = m_taaJitterNdc;
             df.frameMs   = (std::max)(0.1f, m_gameClock.GetDeltaTime() * 1000.0f);
-            df.quality   = AppAccess::DrsDlssQuality(upscale::ClampQuality(taaCfg.dlssQuality));
+            df.quality   = AppAccess::DrsDlssQuality(upscale::ClampQuality(qualitytuning::DlssQuality(taaCfg.dlssQuality)));
             df.waitIdle  = [this]() { m_commandQueue->WaitIdle(); };
             const u32 o = m_upscaler->EvaluateDlss(*m_commandList, df);
             // NGX は自前のヒープ / ルートシグネチャ / PSO を張るので、後段のために張り直す。

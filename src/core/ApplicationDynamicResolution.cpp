@@ -20,6 +20,7 @@
 #include "graphics/ResolutionLevels.h"
 #include "renderer/DynamicResolution.h"
 #include "renderer/HiZPass.h"
+#include "renderer/QualityLimits.h"
 #include "renderer/TaauMath.h"
 
 #include <array>
@@ -50,6 +51,7 @@ struct AppAccess::DrsImpl
         int             forced = -1;      // 検証用: 制御せずこの段階へ固定
         u32             outW = 0, outH = 0;
         bool            dlss = false;
+        upscale::DlssQuality dlssQuality{};   // 開始したときの品質（受け取れる内部解像度の範囲が品質で変わる）
         const void*     passes[6]{};      // 後から作られた機能（遅延初期化）を見つける
         LeveledTexture  depth;
         u32             baseDepthSrv = 0xFFFFFFFFu;
@@ -189,11 +191,12 @@ struct AppAccess::DrsImpl
         a.ApplyRenderResolution(maxW, maxH, outW, outH);
 
         s.dlss = a.DlssWanted();
+        s.dlssQuality = WantedQuality(a);
         s.levels.clear();
         s.dims.clear();
         u32 nW = 0, nH = 0, xW = 0, xH = 0;
         const bool range = s.dlss && a.m_upscaler->DlssRenderRange(outW, outH,
-            Quality(upscale::ClampQuality(a.m_scene->GetTaaSettings().dlssQuality)), nW, nH, xW, xH);
+            s.dlssQuality, nW, nH, xW, xH);
         for (const float sc : drs::MakeLevels(s.params))
         {
             const u32 w = drs::ScaledDim(outW, sc), h = drs::ScaledDim(outH, sc);
@@ -253,6 +256,12 @@ struct AppAccess::DrsImpl
         return q == upscale::DlssQuality::Dlaa ? upscale::DlssQuality::Quality : q;
     }
 
+    // シーンの品質に「自動」の段の調整を掛けた後の値（描画側の df.quality と同じ）
+    static upscale::DlssQuality WantedQuality(const Application& a)
+    {
+        return Quality(upscale::ClampQuality(qualitytuning::DlssQuality(a.m_scene->GetTaaSettings().dlssQuality)));
+    }
+
     // UpdateRenderResolution の先頭（フレーム外）。true = 内部解像度はこちらで決めた（従来の経路を通らない）
     static bool Update(Application& a, u32 dispW, u32 dispH)
     {
@@ -271,6 +280,7 @@ struct AppAccess::DrsImpl
             s.restart = false;
             if (why.empty() && (outW != s.outW || outH != s.outH)) why = "出力の大きさが変わった";
             if (why.empty() && a.DlssWanted() != s.dlss)           why = "アップスケーラが変わった";
+            if (why.empty() && s.dlss && WantedQuality(a) != s.dlssQuality) why = "DLSS の品質が変わった";
             if (why.empty() && !std::equal(std::begin(now), std::end(now), std::begin(s.passes))) why = "描画機能が増えた";
             if (!why.empty())
             {

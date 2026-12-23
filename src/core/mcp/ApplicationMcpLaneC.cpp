@@ -92,6 +92,32 @@ nlohmann::json QualityPlanJson(const QualityPlan& p, bool matchesScene)
     return j;
 }
 
+// 「自動」の状態（段・理由・掛けている調整）。選んでいなくても、選んだらどの段になるかを返す。
+//   自動のとき preset は "auto"、basePreset が段の土台（perf_gate などが読んだ値をそのまま set へ戻せるように）。
+void AddQualityAutoJson(nlohmann::json& j, const Application& app)
+{
+    const bool on = IsQualityAuto(app);
+    const QualityAutoDecision d = CurrentQualityAuto(app);
+    const QualityAutoTier& t = GetQualityAutoTiers()[d.tier];
+    j["basePreset"] = j["preset"];
+    if (on) { j["preset"] = "auto"; j["label"] = "自動"; }
+    const QualityTuning q = t.tune, none;
+    nlohmann::json tune = nlohmann::json::object();
+    if (q.rtReflectMaxRoughness != none.rtReflectMaxRoughness) tune["rtReflectMaxRoughness"] = q.rtReflectMaxRoughness;
+    if (q.rtReflectHalfRes)                                    tune["rtReflectHalfRes"]      = true;
+    if (q.ddgiBudgetMs != none.ddgiBudgetMs)                   tune["ddgiBudgetMs"]          = q.ddgiBudgetMs;
+    if (q.fogSlices != none.fogSlices)                         tune["fogSlices"]             = q.fogSlices;
+    if (q.cloudSteps != none.cloudSteps)                       tune["cloudSteps"]            = q.cloudSteps;
+    if (q.dlssQuality != none.dlssQuality)                     tune["dlssQuality"]           = upscale::QualityName(upscale::ClampQuality(q.dlssQuality));
+    if (q.rtReflectFullRes)                                    tune["rtReflectFullRes"]      = true;
+    if (q.ddgiBudgetMinMs != none.ddgiBudgetMinMs)             tune["ddgiBudgetMinMs"]       = q.ddgiBudgetMinMs;
+    if (q.fogSlicesMin != none.fogSlicesMin)                   tune["fogSlicesMin"]          = q.fogSlicesMin;
+    if (q.cloudStepsMin != none.cloudStepsMin)                 tune["cloudStepsMin"]         = q.cloudStepsMin;
+    if (q.dlssQualityMin != none.dlssQualityMin)               tune["dlssQualityMin"]        = upscale::QualityName(upscale::ClampQuality(q.dlssQualityMin));
+    j["auto"] = { {"enabled", on}, {"tier", t.id}, {"label", t.label}, {"basePreset", GetPreset(t.base).mcpName}, {"reason", d.reason},
+                  {"score", std::round(d.score * 10.0f) / 10.0f}, {"knownGpu", d.known}, {"laptop", d.laptop}, {"tune", tune} };
+}
+
 // FU-E-24: freeze_time が立てた状態の記録（Application.h は凍結なので、この TU に持つ。エンジンは 1 つ）。
 // 状態の持ち主はここ 1 か所（FrameStepLogic.h の FreezeModel）。m_deterministicCapture / paused は
 // FreezeApply が毎フレームこの約束に合わせる（撮影の中断・Play/Stop・MCP 切断の後始末もここへ集約）。
@@ -148,24 +174,28 @@ void AppAccess::FreezeTick(Application& app)
 void McpRegistrar::RegisterLaneC(Application& app, McpContext& ctx)
 {
     using namespace appdetail;
+    AppAccess::RegisterCfMcp(app);   // get_vram_budget / get_rt_stats / get・set_frame_latency（定義は下の lane-C:cf。呼び出しが抜けていて unknown method になっていた）
     // W1-C7: 品質プリセット。set は計画をシーンの設定へ書く（Undo は呼び出し 1 回分）。get は今の構成と縮退を返す。
     app.McpDefine("get_quality_preset", "", MCP_REG_HANDLER
         {
             resp["ok"]     = true;
             resp["result"] = QualityPresetJson(GetQualityPreset(app));
+            AddQualityAutoJson(resp["result"], app);
             resp["result"]["plan"] = QualityPlanJson(CurrentQualityPlan(app), QualityMatchesScene(app));
         });
     app.McpDefine("set_quality_preset", "preset:string", MCP_REG_HANDLER
         {
             const std::string name = params.value("preset", std::string());
             QualityPresetId id{};
-            if (!ParseQualityPreset(name.c_str(), id))
-                throw McpError(McpErr::InvalidParam, "preset は low | medium | high | epic | cinematic",
+            const bool wantAuto = name == "auto";
+            if (!wantAuto && !ParseQualityPreset(name.c_str(), id))
+                throw McpError(McpErr::InvalidParam, "preset は auto | low | medium | high | epic | cinematic",
                                "例: preset:'epic'");
-            if (!SetQualityPreset(app, id, /*recordUndo*/ true))
+            if (!(wantAuto ? SetQualityAuto(app, /*recordUndo*/ true) : SetQualityPreset(app, id, /*recordUndo*/ true)))
                 throw McpError(McpErr::Internal, "品質プリセットを設定できなかった", "もう一度試す");
             resp["ok"]     = true;
-            resp["result"] = QualityPresetJson(id);
+            resp["result"] = QualityPresetJson(GetQualityPreset(app));
+            AddQualityAutoJson(resp["result"], app);
             resp["result"]["applied"] = true;
             resp["result"]["plan"]    = QualityPlanJson(CurrentQualityPlan(app), QualityMatchesScene(app));
             resp["result"]["note"]    = "シーンの設定へ反映した（Undo 1 回分）。アップスケーラ・解像度は次のフレームから";

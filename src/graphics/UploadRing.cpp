@@ -192,6 +192,9 @@ void UploadRing::ReclaimLocked()
     m_dedicated.erase(std::remove_if(m_dedicated.begin(), m_dedicated.end(),
                                      [&](const Dedicated& d) { return d.fence != 0 && d.fence <= completed; }),
                       m_dedicated.end());
+    m_buffers.erase(std::remove_if(m_buffers.begin(), m_buffers.end(),
+                                   [&](const PendingBarrier& b) { return b.fence != 0 && b.fence <= completed; }),
+                    m_buffers.end());
 }
 
 bool UploadRing::BeginBatchLocked()
@@ -231,6 +234,7 @@ u64 UploadRing::FlushLocked()
     m_alloc.Seal(v);
     for (auto& d : m_dedicated) if (d.fence == 0) d.fence = v;
     for (auto& b : m_barriers) if (b.fence == 0) b.fence = v;
+    for (auto& b : m_buffers) if (b.fence == 0) b.fence = v;
     m_lastSubmitted.store(v, std::memory_order_release);
     m_openHasData.store(false, std::memory_order_release);
     ++m_stats.copySubmits;
@@ -251,40 +255,25 @@ u64 UploadRing::Flush()
     return FlushLocked();
 }
 
-bool UploadRing::UploadTexture(ID3D12Resource* dst, const D3D12_RESOURCE_DESC& desc, const D3D12_SUBRESOURCE_DATA* subs,
-                               u32 count)
+bool UploadRing::StageLocked(u64 total, u64 align, ID3D12Resource*& src, u8*& cpu, u64& base)
 {
-    if (!dst || !subs || count == 0 || m_asyncDisabled) return false;
-    std::lock_guard<std::mutex> lk(m_mutex);
-    if (!EnsureRing()) return false;
-
-    std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> fps(count);
-    std::vector<UINT> rows(count);
-    std::vector<UINT64> rowSize(count);
-    UINT64 total = 0;
-    m_device->GetCopyableFootprints(&desc, 0, count, 0, fps.data(), rows.data(), rowSize.data(), &total);
-    if (total == 0) return false;
-
-    // 配置: リング（512 揃え = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT）。空きが無ければ出して返却を見直し、それでも無ければ専用の staging。
+    // 配置: リング。空きが無ければ出して返却を見直し、それでも無ければ専用の staging。
     ReclaimLocked();
     u64 ringOff = 0;
     bool inRing = false;
     if (total <= kRingBytes)
     {
-        inRing = m_alloc.Allocate(total, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT, ringOff);
+        inRing = m_alloc.Allocate(total, align, ringOff);
         if (!inRing)
         {
             FlushLocked();
             ReclaimLocked();
-            inRing = m_alloc.Allocate(total, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT, ringOff);
+            inRing = m_alloc.Allocate(total, align, ringOff);
         }
     }
-    ID3D12Resource* srcRes = nullptr;
-    u8* cpu = nullptr;
-    u64 base = 0;
     if (inRing)
     {
-        srcRes = m_ring.Get();
+        src = m_ring.Get();
         cpu = m_ringMapped;
         base = ringOff;
     }
@@ -307,11 +296,55 @@ bool UploadRing::UploadTexture(ID3D12Resource* dst, const D3D12_RESOURCE_DESC& d
         D3D12_RANGE none{0, 0};
         void* mapped = nullptr;
         if (FAILED(d.res->Map(0, &none, &mapped))) return false;
-        srcRes = d.res.Get();
+        src = d.res.Get();
         cpu = static_cast<u8*>(mapped);
         m_dedicated.push_back(std::move(d));
         ++m_stats.dedicatedStaging;
     }
+    return true;
+}
+
+bool UploadRing::UploadBuffer(ID3D12Resource* dst, const void* data, u64 bytes)
+{
+    if (!dst || !data || bytes == 0 || m_asyncDisabled) return false;
+    std::lock_guard<std::mutex> lk(m_mutex);
+    if (!EnsureRing()) return false;
+    ID3D12Resource* src = nullptr;
+    u8* cpu = nullptr;
+    u64 base = 0;
+    if (!StageLocked(bytes, 16, src, cpu, base) || !BeginBatchLocked()) return false;
+    std::memcpy(cpu + base, data, static_cast<size_t>(bytes));
+    m_open->list->CopyBufferRegion(dst, 0, src, base, bytes);
+    PendingBarrier pb;
+    pb.res = dst;
+    m_buffers.push_back(std::move(pb));
+    m_openHasData.store(true, std::memory_order_release);
+    m_openBytes += bytes;
+    ++m_stats.asyncBuffers;
+    m_stats.asyncBytes += bytes;
+    m_stats.ringPeakBytes = std::max<u64>(m_stats.ringPeakBytes, m_alloc.Used());
+    if (m_openBytes >= kFlushBytes) FlushLocked();
+    return true;
+}
+
+bool UploadRing::UploadTexture(ID3D12Resource* dst, const D3D12_RESOURCE_DESC& desc, const D3D12_SUBRESOURCE_DATA* subs,
+                               u32 count)
+{
+    if (!dst || !subs || count == 0 || m_asyncDisabled) return false;
+    std::lock_guard<std::mutex> lk(m_mutex);
+    if (!EnsureRing()) return false;
+
+    std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> fps(count);
+    std::vector<UINT> rows(count);
+    std::vector<UINT64> rowSize(count);
+    UINT64 total = 0;
+    m_device->GetCopyableFootprints(&desc, 0, count, 0, fps.data(), rows.data(), rowSize.data(), &total);
+    if (total == 0) return false;
+
+    ID3D12Resource* srcRes = nullptr;
+    u8* cpu = nullptr;
+    u64 base = 0;
+    if (!StageLocked(total, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT, srcRes, cpu, base)) return false;
     if (!BeginBatchLocked()) return false;   // ここへ来るのは Copy リストを作れないとき（まれ）。割り当て済みの区画は次の Seal で返る
 
     // 行コピー（Texture::Initialize の同期の経路と同じ）

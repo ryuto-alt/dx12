@@ -1455,6 +1455,26 @@ void T_ViewportQualityPreset(ImGuiTestContext* ctx)
         IM_CHECK_EQ(ed->undoSystem.UndoDepth(), depth1 + 1);
     }
 
+    LogStep(ctx, "自動を選ぶ → 段と理由が出る → Undo 1 回で Epic へ戻る");
+    if (qh.setAuto && qh.autoInfo)
+    {
+        IM_CHECK(!qh.autoInfo().on);
+        ctx->SetRef("//##ViewportBar");
+        ctx->ItemClick("vpQuality/##ldb");
+        ctx->Yield(3);
+        ctx->SetRef("//$FOCUSED");
+        ctx->ItemClick("自動##qpauto");
+        ctx->Yield(4);
+        const QualityAutoUi a = qh.autoInfo();
+        IM_CHECK(a.on && !a.tier.empty() && !a.reason.empty());
+        ctx->LogInfo("自動 = %s: %s", a.tier.c_str(), a.reason.c_str());
+        IM_CHECK_EQ(ed->undoSystem.UndoDepth(), depth1 + 2);
+        ed->undoSystem.Undo();
+        ctx->Yield(4);
+        IM_CHECK(!qh.autoInfo().on);
+        IM_CHECK_EQ(qh.get(), kEpic);
+    }
+
     LogStep(ctx, "Undo 1 回で Low に戻る");
     ed->undoSystem.Undo();
     ctx->Yield(4);

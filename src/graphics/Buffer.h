@@ -26,6 +26,7 @@ protected:
         u32 sizeInBytes,
         D3D12_RESOURCE_STATES initialState,
         D3D12_HEAP_TYPE heapType);
+    bool CreateInVram(GraphicsDevice& device, const void* data, u32 sizeInBytes);
 
     u32 m_sizeInBytes = 0;
 };
@@ -38,8 +39,8 @@ class VertexBuffer : public Buffer
 public:
     // cmd を渡すと DEFAULT ヒープ(VRAM)本体 + UPLOAD ステージングで作り、cmd にコピーを積む
     // （大型メッシュは毎フレームの PCIe 読み出しが消えて桁違いに速い）。ステージングは
-    // FinishUpload()（DeferredRelease 連動）で解放する。cmd=nullptr は従来どおり UPLOAD 直
-    // （動的/小型バッファ・コマンドリストが無い場面用）。
+    // FinishUpload()（DeferredRelease 連動）で解放する。cmd=nullptr は、UploadContext の中なら VRAM + Copy キューの転送、
+    // 外なら従来どおり UPLOAD 直（動的/小型バッファ用）。
     void Initialize(GraphicsDevice& device, const void* data, u32 sizeInBytes, u32 strideInBytes,
                     ID3D12GraphicsCommandList* cmd = nullptr);
     void FinishUpload();
