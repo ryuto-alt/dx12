@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { readPng } from "./golden.mjs";
 import { launchInstance, connect, sleep, REPO_ROOT } from "./lib/engine.mjs";
 
 const args = process.argv.slice(2);
@@ -224,6 +225,26 @@ try {
     }
     await set({ drsForceScale: 0, drs: false });
     await waitActive(false);
+  }
+  // 決定論キャプチャは DRS が ON でも OFF と同じ絵（DRS は撮影の間だけ止まる）。揺れの大きさは OFF 同士で見る。
+  if (!debugLayer) {
+    await c.call("set_upscaler", { mode: "taa" });
+    await LIGHT(); await sleep(1000);
+    const snap = async (n) => {
+      const p = path.join(inst.dir, `drs_det_${n}.png`);
+      await c.call("screenshot_final", { path: p, deterministic: true });
+      const png = readPng(p);
+      fs.rmSync(p, { force: true });
+      return png;
+    };
+    const o1 = await snap("off1"), o2 = await snap("off2");
+    await set({ drs: true, drsForceScale: 0.5 }); await waitActive(true); await sleep(500);
+    const on = await snap("on");
+    await set({ drs: false, drsForceScale: 0 }); await waitActive(false);
+    const df = (x, y) => { if (x.width !== y.width || x.height !== y.height) return { n: -1, max: 255 }; let n = 0, max = 0; for (let i = 0; i < x.data.length; i++) { const v = Math.abs(x.data[i] - y.data[i]); if (v) { n++; if (v > max) max = v; } } return { n, max }; };
+    const oo = df(o1, o2), of = df(o2, on);
+    console.log(`決定論: OFF どうしの差 ${oo.n} 値（最大 ${oo.max}）/ OFF と ON の差 ${of.n} 値（最大 ${of.max}）`);
+    check(oo.n === 0 ? of.n === 0 : of.n >= 0 && of.n <= oo.n * 2 && of.max <= oo.max * 2, oo.n === 0 ? "決定論キャプチャは ON でも OFF とビット一致" : "決定論キャプチャの ON と OFF の差が OFF どうしの揺れの範囲（この場面は OFF どうしでもビット一致しない）");
   }
   await c.call("ping");
 } catch (e) {
