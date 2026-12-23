@@ -82,6 +82,7 @@ inline void ApplyQualityPlanToScene(const QualityPlan& p, Scene& s)
     if (p.rtShadow) r.shadowDenoiseV2 = true;   // RT 影は必ず V2。V1 はジッタ付きの深度をジッタなしで復元するので、遠くの床に黒い帯が出入りする
     r.reflectionsEnabled = p.rtReflect;
     r.reflectionHalfRes = p.rtReflectHalfRes;
+    if (p.rtReflect) r.reflectionDenoiseV2 = true;   // V1 は DLSS / TAA をかけると金属に画素の格子の網目が残る
     r.aoEnabled         = false;   // RT-AO はどのプリセットでも使わない（AO は SSAO）
 }
 
@@ -103,6 +104,7 @@ inline bool QualityPlanMatchesScene(const QualityPlan& p, const Scene& s)
         && s.GetSSAOSettings().enabled == p.ssao && s.GetSsrSettings().enabled == p.ssr
         && gi.enabled == p.ssgi && s.GetDdgiSettings().enabled == p.ddgi
         && r.shadowEnabled == p.rtShadow && (!p.rtShadow || r.shadowDenoiseV2) && r.reflectionsEnabled == p.rtReflect
+        && (!p.rtReflect || r.reflectionDenoiseV2)
         && r.reflectionHalfRes == p.rtReflectHalfRes && !r.aoEnabled;
 }
 
