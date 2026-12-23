@@ -15,6 +15,7 @@
 //   --features f,…    既定は全部（一覧は --list）
 //   --rounds N        往復の数（既定 2）   --frames N  1 回の計測フレーム（30..240、既定 90）  --settle N  切り替え後に捨てるフレーム（既定 30）
 //   --output WxH      既定 1920x1080      --json <path>   --exe <path>
+//   --extra <json>    リポジトリの外のシーンを足す（形は HEAVY_SCENES の上のコメント）。組み込みの重いシーン: heavy_crowd5000 / heavy_forest
 //   --allow-busy      他のプロセスが GPU を 5% 以上使っていても測る（既定は測らずに終了コード 4。同じ GPU の相手を TDR で巻き込まないため）
 //   --uncap           FPS 上限を外して測る（既定は上限つき。GPU を 100% に張り付けない）
 //   --dred            DRED を有効にする（GPU が落ちたとき、どのパスで止まったかが crash の JSON に残る。計測値は少し重くなる）
@@ -30,6 +31,7 @@ import { execFile } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { REPO_ROOT, findDefaultExe, resolveProject, launchEngine, connect, sleep } from "./lib/engine.mjs";
 import { loadGoldenEntries } from "./lib/goldenStore.mjs";
+import { buildProject } from "../showcase/lib/c9_project.mjs";
 
 export const DEFAULT_SCENES = ["sc1_yard", "sc1_yard+weather", "core_new_scene_epic"];
 const r2 = (v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
@@ -57,6 +59,10 @@ export const FEATURES = {
   cloudSteps32:    { kind: "tune", clouds: { steps: 32 }, when: (s) => s.clouds?.enabled },
   shadingV1:       { kind: "tune", get: "get_shading", set: "set_shading", patch: { shadingRevision: 1 }, when: (s) => s.shading?.shadingRevision === 2 },
   dlssBalanced:    { kind: "tune", quality: "balanced", when: (s, m) => m === "dlss" },
+  ddgiBudget200:   { kind: "up",   ...dxr({ ddgiBudgetMs: 2 }), when: (s) => s.dxr?.ddgiEnabled },
+  fogSlices128:    { kind: "up",   get: "get_volumetric_fog", set: "set_volumetric_fog", patch: { sliceCount: 128 }, when: (s) => s.fog?.enabled && s.fog?.version === 2 && s.fog?.sliceCount < 128 },
+  cloudSteps96:    { kind: "up",   clouds: { steps: 96 }, when: (s) => s.clouds?.enabled },
+  dlssDlaa:        { kind: "up",   quality: "dlaa", when: (s, m) => m === "dlss" },
   dlssPerformance: { kind: "tune", quality: "performance", when: (s, m) => m === "dlss" },
 };
 
@@ -67,6 +73,36 @@ export const median = (a) => {
   const m = v.length >> 1;
   return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
 };
+
+// 重いシーン（ゴールデンには無い、この道具だけのもの）。--extra <json> でリポジトリの外のシーンも足せる:
+//   [{ "id": "...", "project": "絶対パス", "scene": "scenes/x.json", "camera": { "position": [..], "target": [..] } }]
+export const HEAVY_SCENES = [
+  // インスタンス 5000 体 + 影なしの点光源 64 灯。校正の庭の地面と空をそのまま使う
+  { id: "heavy_crowd5000", project: "tests/golden/projects/showcase/sc1_yard", scene: "scenes/heavy_crowd5000.json", from: "scenes/sc1_yard.json", crowd: { count: 5000, lights: 64 },
+    camera: { position: [-34, 9, -34], target: [0, 0, 0] } },
+  // 地形 + 木を約 2000 本（LOD 2 段）+ 仮想ジオメトリの岩
+  { id: "heavy_forest", project: "c9", scene: "scenes/lookdev_three_paths.json", camera: { position: [6, 2.2, -14], target: [2, 1.8, 6] },
+    prepare: [["terrain_generate", { name: "PathTerrain", amplitude: 0.35, frequency: 0.05, octaves: 5, seed: 11 }],
+              ["foliage_scatter", { name: "PathTrees", model: "models/lookdev_tree_lod0.glb;models/lookdev_tree_lod1.glb", surface: "terrain", terrain: "PathTerrain",
+                region: [-30, -30, 30, 30], density: 0.6, minSpacing: 1.1, scaleMin: 0.8, scaleMax: 1.3, seed: 5, maxCount: 2000, windEnabled: false }]] },
+];
+
+/** シーンの JSON へ、格子に並べた物体と点光源を足す（種つき。毎回同じ並び）。 */
+export function addCrowd(scene, { count, lights }) {
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const side = Math.ceil(Math.sqrt(count)), step = 60 / side, out = structuredClone(scene);
+  const kinds = ["box", "sphere"];
+  for (let i = 0; i < count; i++) {
+    const h = 0.25 + rnd() * 0.5, x = -30 + (i % side + 0.5) * step, z = -30 + (Math.floor(i / side) + 0.5) * step;
+    out.entities.push({ name: `Crowd_${i}`, primitive: kinds[i % 2], color: [0.3 + rnd() * 0.6, 0.3 + rnd() * 0.6, 0.3 + rnd() * 0.6],
+      material: { metallic: rnd() < 0.3 ? 1 : 0, roughness: 0.15 + rnd() * 0.7 }, transform: { position: [r2(x), r2(h / 2), r2(z)], scale: [0.3, r2(h), 0.3] } });
+  }
+  for (let i = 0; i < lights; i++)
+    out.entities.push({ name: `CrowdLight_${i}`, pointLight: { color: [0.5 + rnd() * 0.5, 0.5 + rnd() * 0.5, 0.5 + rnd() * 0.5], intensity: 8, range: 9, castShadows: false },
+      transform: { position: [r2(-28 + rnd() * 56), 1.6, r2(-28 + rnd() * 56)] } });
+  return out;
+}
 
 /** 基準を 2 つおきに挟んだ順番。返り値は {base:true} か {id}。先頭と末尾は必ず基準。 */
 export function buildSchedule(ids, every = 2) {
@@ -104,7 +140,7 @@ export function savings(seq) {
 
 export function parseArgs(argv) {
   const o = { scenes: DEFAULT_SCENES, modes: ["dlss"], what: ["presets", "features"], presets: ["high", "epic"], base: "epic", features: Object.keys(FEATURES),
-              rounds: 2, frames: 90, settle: 30, output: [1920, 1080], json: null, exe: null, list: false, allowBusy: false, uncap: false, uncapSettle: false, dred: false };
+              rounds: 2, frames: 90, settle: 30, output: [1920, 1080], json: null, exe: null, extra: null, list: false, allowBusy: false, uncap: false, uncapSettle: false, dred: false };
   const lists = new Set(["scenes", "modes", "what", "presets", "features"]), ints = new Set(["rounds", "frames", "settle"]);
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, "");
@@ -208,9 +244,11 @@ async function sample(c, o) {
   await c.call("benchmark", { frames: Math.max(30, o.settle), uncap: o.uncapSettle }, 300_000);   // 切り替え直後の作り直し・履歴の収束を捨てる（FPS 上限つき = GPU を詰めない）
   const b = await c.call("benchmark", { frames: o.frames, uncap: o.uncap }, 300_000);
   const p = await c.call("perf_stats", { window: o.frames });
-  const v = await tryCall(c, "get_vram_budget");
+  let v = null;
+  try { v = await c.call("get_vram_budget"); if (!v?.local?.dxgi) console.log(`    get_vram_budget の返り値が想定と違う: ${JSON.stringify(v).slice(0, 300)}`); }
+  catch (e) { if (/エンジンが終了した/.test(e.message)) throw e; console.log(`    ${e.message}`); }
   const d = v?.local?.dxgi;   // 落ちても残るように、測るたびに 1 行出す
-  console.log(`    ${new Date().toISOString().slice(11, 23)}Z gpu ${r2(p.gpuFrameMs.p50)}ms p95 ${r2(p.gpuFrameMs.p95)}ms frame ${r2(b.frameMs?.p50 ?? null)}ms VRAM ${d ? `${Math.round(d.usageBytes / 1048576)} / 予算 ${Math.round((d.budgetBytes ?? 0) / 1048576)}MB` : "?"}`);
+  console.log(`    ${new Date().toISOString().slice(11, 23)}Z gpu ${r2(p.gpuFrameMs.p50)}ms p95 ${r2(p.gpuFrameMs.p95)}ms frame ${r2(b.frameMs?.avg ?? null)}ms VRAM ${d ? `${Math.round(d.usageBytes / 1048576)} / 予算 ${Math.round((d.budgetBytes ?? 0) / 1048576)}MB` : "?"}`);
   return { gpuMs: p.gpuFrameMs.p50, p95Ms: p.gpuFrameMs.p95, frameP95Ms: b.frameMs?.p95 ?? null, leaf: b.gpuLeafMs, vramMB: v?.local?.dxgi ? v.local.dxgi.usageBytes / 1048576 : null,
            render: b.renderResolution, output: b.upscaler?.outputResolution, upscaler: b.upscaler?.effective, vram: v };
 }
@@ -304,7 +342,10 @@ async function main() {
   const o = parseArgs(process.argv.slice(2));
   if (o.list) { for (const [k, v] of Object.entries(FEATURES)) console.log(k.padEnd(18), v.kind); return; }
   const all = new Map(loadGoldenEntries(path.join(REPO_ROOT, "tests", "golden")).scenes.map((s) => [s.name, s]));
+  const extra = o.extra ? JSON.parse(fs.readFileSync(o.extra, "utf8")) : [];
   const scenes = o.scenes.map((id) => {
+    const own = [...HEAVY_SCENES, ...extra].find((s) => s.id === id);
+    if (own) return { name: id, weather: false, ...own };
     const weather = id.endsWith("+weather"), s = all.get(id.replace(/\+weather$/, ""));
     if (!s) throw new Error(`ゴールデンに無いシーン: ${id}`);
     return { ...s, id, weather };
@@ -323,13 +364,24 @@ async function main() {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gfx-ladder-"));
     let eng = null, c = null;
     try {
-      fs.cpSync(resolveProject(proj), path.join(tmp, "proj"), { recursive: true });
+      if (proj === "c9") buildProject(path.join(tmp, "proj"), { only: ["lookdev_three_paths"] });
+      else {
+        const root = resolveProject(proj);
+        if (!root) throw new Error(`プロジェクトが無い: ${proj}`);
+        const skip = new Set(["build", ".git", "docs", "art"].map((d) => path.join(root, d)));   // 実行に要らない大きいフォルダ
+        fs.cpSync(root, path.join(tmp, "proj"), { recursive: true, filter: (f) => !skip.has(f) });
+      }
+      for (const s of list) if (s.crowd) {
+        const dir = path.join(tmp, "proj", "assets");
+        fs.writeFileSync(path.join(dir, s.scene), JSON.stringify(addCrowd(JSON.parse(fs.readFileSync(path.join(dir, s.from), "utf8")), s.crowd)));
+      }
       eng = await launchEngine({ exe, project: path.join(tmp, "proj"), scene: list[0].scene ?? list[0].launchScene, name: `gfx-ladder-${process.pid}`, extraArgs: [o.dred ? "--dred" : "--no-dred"] });
       let pid = null;
       try { pid = Number(fs.readFileSync(path.join(eng.dir, "engine.pid"), "utf8")); } catch { /* 無ければ除外しない */ }
       c = await connectAlive(eng, pid);
       for (const s of list) {
         await openScene(c, s);
+        for (const [m, a] of s.prepare ?? []) await c.call(m, a, 300_000);
         await c.call("set_view_size", { width: o.output[0], height: o.output[1] });
         await c.call("set_editor_camera", { position: s.camera.position, target: s.camera.target });
         if (s.weather) {

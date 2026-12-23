@@ -1,7 +1,7 @@
 // gfx_ladder.mjs の純ロジック（順番・補間・差・引数・表）。エンジンは起動しない。 node --test tools/bench/gfx_ladder.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FEATURES, baseAt, buildSchedule, formatResult, median, parseArgs, savings } from "./gfx_ladder.mjs";
+import { FEATURES, HEAVY_SCENES, addCrowd, baseAt, buildSchedule, formatResult, median, parseArgs, savings } from "./gfx_ladder.mjs";
 
 test("順番: 先頭と末尾は基準、機能は 2 つまで続く", () => {
   for (const n of [1, 2, 3, 6, 7]) {
@@ -38,4 +38,15 @@ test("他のプロセスが GPU を使っていたら表に出る", () => {
 
 test("機能の定義は戻せる形", () => {
   for (const [id, f] of Object.entries(FEATURES)) assert.ok(f.quality || f.clouds || (f.get && f.set && f.patch), id);
+});
+
+test("重いシーン: 物体と灯りの数が指定どおりで、毎回同じ・元は変えない", () => {
+  const base = { entities: [{ name: "Ground" }] };
+  const a = addCrowd(base, { count: 5000, lights: 64 }), b = addCrowd(base, { count: 5000, lights: 64 });
+  assert.equal(base.entities.length, 1);
+  assert.equal(a.entities.length, 5065);
+  assert.deepEqual(a, b);
+  assert.equal(new Set(a.entities.map((e) => e.name)).size, 5065);
+  assert.ok(a.entities.slice(1).every((e) => e.transform.position.every(Number.isFinite)));
+  assert.equal(new Set(HEAVY_SCENES.map((s) => s.id)).size, HEAVY_SCENES.length);
 });
