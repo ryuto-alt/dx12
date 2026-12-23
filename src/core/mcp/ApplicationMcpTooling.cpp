@@ -5,6 +5,7 @@
 // method の足し方は本ファイル内 McpDefine の並びに倣う（作法は ApplicationInternal.h の MCP ディスパッチ表の節）。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "scene/DefaultPrimitiveLook.h"
 #include "core/mcp/McpRegistrar.h"
 #include "ecs/components/AnimatorController.h"
 #include "ecs/components/FootIK.h"
@@ -361,6 +362,7 @@ void McpRegistrar::RegisterTooling(Application& app, McpContext& ctx)
             else if (slot == "emissive")       MeshRenderer::SetOverride(mr.overrideEmissiveTexture, submesh, rel);
             else throw McpError(McpErr::InvalidParam, "slot must be albedo|normal|metalRoughness|emissive",
                 "slot は albedo / normal / metalRoughness / emissive のどれか（色の画像なら albedo）");
+            ReleaseDefaultPrimitiveTint(mr);
             resp["ok"] = true;
             resp["result"] = {{"entityId", static_cast<u32>(e)}, {"slot", slot},
                               {"submesh", submesh}, {"path", rel}};

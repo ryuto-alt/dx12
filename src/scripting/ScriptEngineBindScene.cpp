@@ -1,5 +1,6 @@
 // ScriptEngine::RegisterBindingsScene — ScriptEngine.cpp から移した Lua バインドの一部(中身は元のまま)。共有物は ScriptEngineBindCommon.h。
 #include "scripting/ScriptEngineBindCommon.h"
+#include "scene/DefaultPrimitiveLook.h"
 #include "ecs/components/CameraRenderTarget.h"
 #include "ecs/components/Gimmick.h"
 #include "ecs/components/Lights.h"
@@ -115,12 +116,14 @@ void ScriptEngine::RegisterBindingsScene()
             if (submesh && std::isfinite(*submesh) && *submesh >= 0.0)
             {
                 MeshRenderer::SetOverride(*dst, static_cast<u32>((std::min)(*submesh, 255.0)), path);
+                ReleaseDefaultPrimitiveTint(mr);
                 return true;
             }
             const size_t n = (std::max<size_t>)(1, mr.meshes.size());
             for (size_t i = 0; i < n; ++i)
                 if (MeshRenderer::SafeGetOverride(*dst, static_cast<u32>(i)) != path)
                     MeshRenderer::SetOverride(*dst, static_cast<u32>(i), path);
+            ReleaseDefaultPrimitiveTint(mr);
             return true;
         },
         // 上書きしているテクスチャのパス（無ければ ""）。submesh 省略 = 0。

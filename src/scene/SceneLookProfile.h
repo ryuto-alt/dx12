@@ -171,11 +171,29 @@ inline bool ParseNewSceneProfile(const char* name, NewSceneProfile& out)
     return false;
 }
 
-// Epic のルックの露出補正[EV]（ヒストグラム測光の 18% グレーへの補正。太陽が斜めの昼で白飛びしない値）。
-inline constexpr f32 kEpicLookEvComp        = 0.0f;
-// UE のヒストグラム測光の既定（暗部と極端な明部を測光から外す）。
-inline constexpr f32 kEpicLookAeLowPercent  = 0.80f;
-inline constexpr f32 kEpicLookAeHighPercent = 0.983f;
+// ---- Epic のルックの値（差し替えるときはここだけ）----
+// 表示変換。3 = UE Filmic / 6 = AgX 完全版（agxLook 1 = Punchy）。
+inline constexpr int kEpicLookTonemapper    = 3;
+inline constexpr int kEpicLookAgxLook       = 1;      // tonemapper=6 のときだけ効く
+// ライティング単位。0 = 従来 / 1 = 物理（lux / cd / nit）。
+inline constexpr int kEpicLookLightingUnits = 0;
+// 露出補正[EV]（ヒストグラム測光の 18% グレーへの補正）。
+inline constexpr f32 kEpicLookEvComp        = 0.7f;
+// ヒストグラム測光の範囲。UE 5 の既定と同じ 10% / 90%
+//   （https://dev.epicgames.com/documentation/en-us/unreal-engine/auto-exposure-in-unreal-engine 。80 / 98.3 は UE4 の旧既定で、
+//    +2.47EV の補正と組で使う値だった。補正なしで使うと画面の明るい 2 割が 18% グレーになり、全体が沈む）。
+inline constexpr f32 kEpicLookAeLowPercent  = 0.10f;
+inline constexpr f32 kEpicLookAeHighPercent = 0.90f;
+// 雲を ON にしたときの雲量（既定の 0.5 は全天が厚い曇りになる。雲そのものは OFF のまま）。
+inline constexpr f32 kEpicLookCloudCoverage = 0.35f;
+// エアロゾル（ミー散乱・吸収）の倍率。大気の既定は光学的厚さが約 0.005 で、よく晴れた日の実際の空（0.05〜0.1 程度）より
+//   ずっと澄んでいる。空の光が青に寄りすぎて影が濃紺になり、地平線も霞まないので、新規シーンだけ 8 倍（約 0.043）にする。
+inline constexpr f32 kEpicLookAerosol       = 8.0f;
+// 地表の薄い霞[1/km]。遠くの地面を地平線の空の色へ溶かす（体積フォグを使わないので毎フレームの負荷はほぼ無い）。
+inline constexpr f32 kEpicLookGroundHaze    = 1.5f;
+
+// RT 影と併用するときの、画面空間影の表面の厚み（深度に対する比）。
+inline constexpr f32 kEpicLookContactThickness = 0.001f;
 
 // Epic のルックを Scene へ書く（GPU 不要。計画 = BuildQualityPlan(Epic, caps)）。
 //   giNewApplied: 新規シーン直後に gi::ApplyNew が通ったか（DDGI が実際に使える）。使えなければ DDGI は OFF のまま SSGI を使う。
@@ -194,9 +212,22 @@ inline void ApplyEpicSceneLook(Scene& s, const QualityPlan& plan, bool giNewAppl
     a.sunMode  = 1;      // 太陽ライトの向きを使う（時刻で動かさない）
     a.driveSun = true;   // 太陽の色と強さは大気の透過率から
     a.driveIBL = true;   // 空 = 環境光の元
+    a.groundSkyLight  = true;   // 地平線の下の地面にも空の光（床の端と地平線をつなげる）
+    a.groundHaze      = kEpicLookGroundHaze;
+    {
+        const AtmosphereSettings earth;   // 既定からの倍率（2 回当てても増えない）
+        for (int i = 0; i < 3; ++i)
+        {
+            a.mieScattering[i] = earth.mieScattering[i] * kEpicLookAerosol;
+            a.mieAbsorption[i] = earth.mieAbsorption[i] * kEpicLookAerosol;
+        }
+    }
+    a.clouds.coverage = kEpicLookCloudCoverage;
 
     PostProcessSettings& p = s.GetPostSettings();
-    p.tonemapper    = 3;   // UE Filmic
+    p.tonemapper    = kEpicLookTonemapper;
+    p.agxLook       = kEpicLookAgxLook;
+    p.lightingUnits = kEpicLookLightingUnits;
     p.exposureMode  = 2;   // 自動（ヒストグラム測光）。物理大気は昼が明るく、手動 EV 1.0 のままでは白飛びする（R-05）
     p.evComp        = kEpicLookEvComp;
     p.aeLowPercent  = kEpicLookAeLowPercent;
@@ -211,6 +242,8 @@ inline void ApplyEpicSceneLook(Scene& s, const QualityPlan& plan, bool giNewAppl
         if (sun != entt::null && !reg.all_of<SunDisk>(sun)) reg.emplace<SunDisk>(sun);
     }
     s.GetContactShadowSettings().mode = 1;                // LS-03（波面方式の画面空間影）
+    // 既定 0.005 は奥行きの 8% を遮蔽とみなすので、箱の輪郭の外まで影が出る（影の角の欠け）。RT 影があれば細部だけ見ればよい
+    s.GetContactShadowSettings().surfaceThickness = plan.rtShadow ? kEpicLookContactThickness : ContactShadowSettings{}.surfaceThickness;
     VolumetricFogSettings& vf = s.GetVolumetricFogSettings();
     vf.version         = 2;                                // LS-05（体積光 v2）
     vf.ambientMode     = 2;                                // 空 + DDGI
@@ -231,7 +264,7 @@ inline void ApplySceneProfile(Scene& s, NewSceneProfile profile, const QualityPl
 inline bool SceneHasEpicLook(const Scene& s)
 {
     const PostProcessSettings& p = s.GetPostSettings();
-    return s.GetAtmosphereSettings().enabled && p.tonemapper == 3 && p.exposureMode == 2
+    return s.GetAtmosphereSettings().enabled && p.tonemapper == kEpicLookTonemapper && p.exposureMode == 2
         && s.GetShadingSettings().shadingRevision == 2;
 }
 
