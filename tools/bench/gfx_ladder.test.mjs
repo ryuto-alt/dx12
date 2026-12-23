@@ -47,6 +47,9 @@ test("重いシーン: 物体と灯りの数が指定どおりで、毎回同じ
   assert.equal(a.entities.length, 5065);
   assert.deepEqual(a, b);
   assert.equal(new Set(a.entities.map((e) => e.name)).size, 5065);
+  for (const kind of ["boxes", "props", "skinned"]) assert.equal(addCrowd(base, { count: 100, lights: 4, kind }).entities.length, 105);
+  const props = addCrowd(base, { count: 5000, lights: 0, kind: "props" }).entities.slice(1);
+  assert.equal(new Set(props.map((e) => e.meshRenderer.modelPath + JSON.stringify(e.material))).size, 40);   // 使い回し = 40 組
   assert.ok(a.entities.slice(1).every((e) => e.transform.position.every(Number.isFinite)));
   assert.equal(new Set(HEAVY_SCENES.map((s) => s.id)).size, HEAVY_SCENES.length);
 });

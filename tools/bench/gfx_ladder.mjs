@@ -33,6 +33,7 @@ import { pathToFileURL } from "node:url";
 import { REPO_ROOT, findDefaultExe, resolveProject, launchEngine, connect, sleep } from "./lib/engine.mjs";
 import { loadGoldenEntries } from "./lib/goldenStore.mjs";
 import { buildProject } from "../showcase/lib/c9_project.mjs";
+import { rockMesh, writeGlb } from "../showcase/lib/glb.mjs";
 
 export const DEFAULT_SCENES = ["sc1_yard", "sc1_yard+weather", "core_new_scene_epic"];
 const r2 = (v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
@@ -63,6 +64,7 @@ export const FEATURES = {
   ddgiBudget200:   { kind: "up",   ...dxr({ ddgiBudgetMs: 2 }), when: (s) => s.dxr?.ddgiEnabled },
   fogSlices128:    { kind: "up",   get: "get_volumetric_fog", set: "set_volumetric_fog", patch: { sliceCount: 128 }, when: (s) => s.fog?.enabled && s.fog?.version === 2 && s.fog?.sliceCount < 128 },
   cloudSteps96:    { kind: "up",   clouds: { steps: 96 }, when: (s) => s.clouds?.enabled },
+  occlusion:       { kind: "tune", get: "get_occlusion", set: "set_occlusion", patch: { enabled: true }, when: (s) => s.occlusion && !s.occlusion.enabled },
   dlssDlaa:        { kind: "up",   quality: "dlaa", when: (s, m) => m === "dlss" },
   dlssPerformance: { kind: "tune", quality: "performance", when: (s, m) => m === "dlss" },
 };
@@ -78,9 +80,17 @@ export const median = (a) => {
 // 重いシーン（ゴールデンには無い、この道具だけのもの）。--extra <json> でリポジトリの外のシーンも足せる:
 //   [{ "id": "...", "project": "絶対パス", "scene": "scenes/x.json", "camera": { "position": [..], "target": [..] }, "inPlace": true（使い捨ての写しなら。省略可） }]
 export const HEAVY_SCENES = [
-  // インスタンス 5000 体 + 影なしの点光源 64 灯。校正の庭の地面と空をそのまま使う
+  // 物体 5000 体 + 影なしの点光源 64 灯。校正の庭の地面と空をそのまま使う。
+  //   crowd5000 = プリミティブ（1 体ごとに別メッシュ・別材質＝1 体 1 ドローの最悪の形）/ boxes = 同じドロー数で三角形だけ少ない（ドロー数と頂点の切り分け用）/
+  //   props = 実際のゲームに近い形（モデル 5 種 x 材質 8 種を使い回す＝自動インスタンシングと LOD が効く。三角形は 1 体 約 1500）/ skinned = スキンメッシュ 100 体
   { id: "heavy_crowd5000", project: "tests/golden/projects/showcase/sc1_yard", scene: "scenes/heavy_crowd5000.json", from: "scenes/sc1_yard.json", crowd: { count: 5000, lights: 64 },
     camera: { position: [-34, 9, -34], target: [0, 0, 0] } },
+  { id: "heavy_boxes5000", project: "tests/golden/projects/showcase/sc1_yard", scene: "scenes/heavy_boxes5000.json", from: "scenes/sc1_yard.json", crowd: { count: 5000, lights: 64, kind: "boxes" },
+    camera: { position: [-34, 9, -34], target: [0, 0, 0] } },
+  { id: "heavy_props5000", project: "tests/golden/projects/showcase/sc1_yard", scene: "scenes/heavy_props5000.json", from: "scenes/sc1_yard.json", crowd: { count: 5000, lights: 64, kind: "props" },
+    camera: { position: [-34, 9, -34], target: [0, 0, 0] } },
+  { id: "heavy_skinned100", project: "tests/golden/projects/showcase/sc1_yard", scene: "scenes/heavy_skinned100.json", from: "scenes/sc1_yard.json", crowd: { count: 100, lights: 16, kind: "skinned" },
+    camera: { position: [-14, 3.5, -14], target: [0, 0.5, 0] } },
   // 地形 + 木を約 2000 本（LOD 2 段）+ 仮想ジオメトリの岩
   { id: "heavy_forest", project: "c9", scene: "scenes/lookdev_three_paths.json", camera: { position: [6, 2.2, -14], target: [2, 1.8, 6] },
     prepare: [["terrain_generate", { name: "PathTerrain", amplitude: 0.35, frequency: 0.05, octaves: 5, seed: 11 }],
@@ -89,14 +99,20 @@ export const HEAVY_SCENES = [
 ];
 
 /** シーンの JSON へ、格子に並べた物体と点光源を足す（種つき。毎回同じ並び）。 */
-export function addCrowd(scene, { count, lights }) {
+export function addCrowd(scene, { count, lights, kind = "primitives" }) {
   let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const side = Math.ceil(Math.sqrt(count)), step = 60 / side, out = structuredClone(scene);
+  const side = Math.ceil(Math.sqrt(count)), half = kind === "skinned" ? 10 : 30, step = (half * 2) / side, out = structuredClone(scene);
   const kinds = ["box", "sphere"];
   for (let i = 0; i < count; i++) {
-    const h = 0.25 + rnd() * 0.5, x = -30 + (i % side + 0.5) * step, z = -30 + (Math.floor(i / side) + 0.5) * step;
-    out.entities.push({ name: `Crowd_${i}`, primitive: kinds[i % 2], color: [0.3 + rnd() * 0.6, 0.3 + rnd() * 0.6, 0.3 + rnd() * 0.6],
+    const h = 0.25 + rnd() * 0.5, x = -half + (i % side + 0.5) * step, z = -half + (Math.floor(i / side) + 0.5) * step;
+    if (kind === "props" || kind === "skinned") {
+      const m = i % 8, s = kind === "skinned" ? 1 : r2(h * 0.4);
+      out.entities.push({ name: `Crowd_${i}`, meshRenderer: { modelPath: kind === "skinned" ? "models/mannequin.glb" : `models/crowd_${i % 5}.glb` },
+        material: { metallic: m & 1, roughness: r2(0.2 + (m >> 1) * 0.2) }, transform: { position: [r2(x), kind === "skinned" ? 0 : r2(h * 0.4), r2(z)], rotation: [0, Math.round(rnd() * 360), 0], scale: [s, s, s] } });
+      continue;
+    }
+    out.entities.push({ name: `Crowd_${i}`, primitive: kind === "boxes" ? "box" : kinds[i % 2], color: [0.3 + rnd() * 0.6, 0.3 + rnd() * 0.6, 0.3 + rnd() * 0.6],
       material: { metallic: rnd() < 0.3 ? 1 : 0, roughness: 0.15 + rnd() * 0.7 }, transform: { position: [r2(x), r2(h / 2), r2(z)], scale: [0.3, r2(h), 0.3] } });
   }
   for (let i = 0; i < lights; i++)
@@ -219,7 +235,7 @@ const tryCall = async (c, m, a = {}) => { try { return await c.call(m, a, 60_000
 async function readState(c) {
   const sc = await tryCall(c, "get_scene_settings");
   return { dxr: await tryCall(c, "get_dxr"), ssao: await tryCall(c, "get_ssao"), ssr: await tryCall(c, "get_ssr"), ssgi: await tryCall(c, "get_ssgi"),
-           contact: await tryCall(c, "get_contact_shadow"), pcss: await tryCall(c, "get_shadow_pcss"), fog: await tryCall(c, "get_volumetric_fog"),
+           contact: await tryCall(c, "get_contact_shadow"), occlusion: await tryCall(c, "get_occlusion"), pcss: await tryCall(c, "get_shadow_pcss"), fog: await tryCall(c, "get_volumetric_fog"),
            shading: await tryCall(c, "get_shading"), clouds: sc?.atmosphere?.enabled ? sc.atmosphere.clouds : null, upscaler: await tryCall(c, "get_upscaler") };
 }
 async function applyFeature(c, f) {
@@ -249,8 +265,8 @@ async function sample(c, o) {
   try { v = await c.call("get_vram_budget"); if (!v?.local?.dxgi) console.log(`    get_vram_budget の返り値が想定と違う: ${JSON.stringify(v).slice(0, 300)}`); }
   catch (e) { if (/エンジンが終了した/.test(e.message)) throw e; console.log(`    ${e.message}`); }
   const d = v?.local?.dxgi;   // 落ちても残るように、測るたびに 1 行出す
-  console.log(`    ${new Date().toISOString().slice(11, 23)}Z gpu ${r2(p.gpuFrameMs.p50)}ms p95 ${r2(p.gpuFrameMs.p95)}ms frame ${r2(b.frameMs?.avg ?? null)}ms VRAM ${d ? `${Math.round(d.usageBytes / 1048576)} / 予算 ${Math.round((d.budgetBytes ?? 0) / 1048576)}MB` : "?"}`);
-  return { gpuMs: p.gpuFrameMs.p50, p95Ms: p.gpuFrameMs.p95, frameP95Ms: b.frameMs?.p95 ?? null, leaf: b.gpuLeafMs, vramMB: v?.local?.dxgi ? v.local.dxgi.usageBytes / 1048576 : null,
+  console.log(`    ${new Date().toISOString().slice(11, 23)}Z gpu ${r2(p.gpuFrameMs.p50)}ms p95 ${r2(p.gpuFrameMs.p95)}ms frame ${r2(b.frameMs?.avg ?? null)}ms VRAM ${d ? `${Math.round(d.usageBytes / 1048576)} / 予算 ${Math.round((d.budgetBytes ?? 0) / 1048576)}MB` : "?"} draws ${b.drawCalls} tris ${b.triangles} culled ${b.culled}`);
+  return { draws: b.drawCalls, tris: b.triangles, gpuMs: p.gpuFrameMs.p50, p95Ms: p.gpuFrameMs.p95, frameP95Ms: b.frameMs?.p95 ?? null, leaf: b.gpuLeafMs, vramMB: v?.local?.dxgi ? v.local.dxgi.usageBytes / 1048576 : null,
            render: b.renderResolution, output: b.upscaler?.outputResolution, upscaler: b.upscaler?.effective, vram: v };
 }
 /** --shots: 同じ条件の決定論の 1 枚を撮る（絵の比較用。測り終わってから、設定が入っている間に呼ぶ）。 */
@@ -284,7 +300,7 @@ async function measure(c, scene, mode, o, ownPid) {
     }
     for (const [p, l] of Object.entries(acc))
       res.presets[p] = { gpuP50Ms: r2(median(l.map((x) => x.gpuMs))), gpuP95Ms: r2(median(l.map((x) => x.p95Ms))), frameP95Ms: r2(median(l.map((x) => x.frameP95Ms))), p95Runs: l.map((x) => r2(x.p95Ms)),
-                         vramMB: Math.round(median(l.map((x) => x.vramMB)) ?? 0), render: l.at(-1).render, upscaler: l.at(-1).upscaler, passes: mergeLeaf(l.map((x) => x.leaf)), ...(info[p] ?? {}) };
+                         draws: l.at(-1).draws, tris: l.at(-1).tris, vramMB: Math.round(median(l.map((x) => x.vramMB)) ?? 0), render: l.at(-1).render, upscaler: l.at(-1).upscaler, passes: mergeLeaf(l.map((x) => x.leaf)), ...(info[p] ?? {}) };
   }
   if (o.what.includes("features")) {
     mark(`基準 ${o.base} へ`);
@@ -386,6 +402,8 @@ async function main() {
       }
       for (const s of list) if (s.crowd) {
         const assets = path.join(dir, "assets");
+        if (s.crowd.kind === "props") for (let i = 0; i < 5; i++)
+          fs.writeFileSync(path.join(assets, "models", `crowd_${i}.glb`), writeGlb(rockMesh({ lat: 24, lon: 32, seed: 11 + i }), { baseColor: [0.4 + i * 0.1, 0.5, 0.7 - i * 0.1, 1], roughness: 0.6, name: `crowd_${i}` }));
         fs.writeFileSync(path.join(assets, s.scene), JSON.stringify(addCrowd(JSON.parse(fs.readFileSync(path.join(assets, s.from), "utf8")), s.crowd)));
       }
       eng = await launchEngine({ exe, project: dir, scene: list[0].scene ?? list[0].launchScene, name: `gfx-ladder-${process.pid}`, extraArgs: [o.dred ? "--dred" : "--no-dred"] });
