@@ -304,7 +304,7 @@ export async function sample(c, o) {
   catch (e) { if (/エンジンが終了した/.test(e.message)) throw e; console.log(`    ${e.message}`); }
   const d = v?.local?.dxgi;   // 落ちても残るように、測るたびに 1 行出す
   console.log(`    ${new Date().toISOString().slice(11, 23)}Z gpu ${r2(p.gpuFrameMs.p50)}ms p95 ${r2(p.gpuFrameMs.p95)}ms frame ${r2(b.frameMs?.avg ?? null)}ms VRAM ${d ? `${Math.round(d.usageBytes / 1048576)} / 予算 ${Math.round((d.budgetBytes ?? 0) / 1048576)}MB` : "?"} draws ${b.drawCalls} tris ${b.triangles} culled ${b.culled}`);
-  return { draws: b.drawCalls, tris: b.triangles, gpuMs: p.gpuFrameMs.p50, p95Ms: p.gpuFrameMs.p95, frameP95Ms: b.frameMs?.p95 ?? null, leaf: b.gpuLeafMs, vramMB: v?.local?.dxgi ? v.local.dxgi.usageBytes / 1048576 : null,
+  return { draws: b.drawCalls, tris: b.triangles, gpuMs: p.gpuFrameMs.p50, p95Ms: p.gpuFrameMs.p95, p99Ms: p.gpuFrameMs.p99 ?? null, quality: b.upscaler?.effectiveQuality ?? null, frameP95Ms: b.frameMs?.p95 ?? null, leaf: b.gpuLeafMs, vramMB: v?.local?.dxgi ? v.local.dxgi.usageBytes / 1048576 : null,
            render: b.renderResolution, output: b.upscaler?.outputResolution, upscaler: b.upscaler?.effective, vram: v };
 }
 /** --shots: 同じ条件の決定論の 1 枚を撮る（絵の比較用。測り終わってから、設定が入っている間に呼ぶ）。 */
@@ -358,7 +358,7 @@ async function measure(c, scene, mode, o, ownPid) {
       if (r === 0) await shot(c, o, scene, mode, p);
     }
     for (const [p, l] of Object.entries(acc))
-      res.presets[p] = { gpuP50Ms: r2(median(l.map((x) => x.gpuMs))), gpuP95Ms: r2(median(l.map((x) => x.p95Ms))), frameP95Ms: r2(median(l.map((x) => x.frameP95Ms))), p95Runs: l.map((x) => r2(x.p95Ms)),
+      res.presets[p] = { gpuP50Ms: r2(median(l.map((x) => x.gpuMs))), gpuP95Ms: r2(median(l.map((x) => x.p95Ms))), gpuP99Ms: r2(median(l.map((x) => x.p99Ms))), quality: l.at(-1).quality, frameP95Ms: r2(median(l.map((x) => x.frameP95Ms))), p95Runs: l.map((x) => r2(x.p95Ms)),
                          draws: l.at(-1).draws, tris: l.at(-1).tris, vramMB: Math.round(median(l.map((x) => x.vramMB)) ?? 0), render: l.at(-1).render, upscaler: l.at(-1).upscaler, passes: mergeLeaf(l.map((x) => x.leaf)), ...(info[p] ?? {}) };
   }
   if (o.what.includes("features")) {
