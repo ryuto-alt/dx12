@@ -1155,9 +1155,9 @@
     "integratedScore": 10,
     "tiers": [
       {"id": "ultra", "label": "Ultra", "base": "cinematic_1080p30", "minScore": 180, "minVramGb": 11, "needsDxr": true, "tune": {}},
-      {"id": "epic_plus", "label": "Epic+", "base": "epic_1080p60", "minScore": 95, "minVramGb": 7, "needsDxr": true, "tune": {"rtReflectFullRes": true, "ddgiBudgetMinMs": 2, "fogSlicesMin": 128, "cloudStepsMin": 96}},
-      {"id": "epic", "label": "Epic", "base": "epic_1080p60", "minScore": 50, "minVramGb": 5, "needsDxr": true, "tune": {}},
-      {"id": "epic_light", "label": "Epic Lite", "base": "epic_1080p60", "minScore": 36, "minVramGb": 3.5, "needsDxr": true, "tune": {"ddgiBudgetMs": 0.5, "cloudSteps": 32, "dlssQuality": "balanced"}},
+      {"id": "epic_plus", "label": "Epic+", "base": "epic_1080p60", "minScore": 95, "minVramGb": 7, "needsDxr": true, "tune": {"rtReflectFullRes": true, "ddgiBudgetMinMs": 2}},
+      {"id": "epic", "label": "Epic", "base": "epic_1080p60", "minScore": 50, "minVramGb": 5, "needsDxr": true, "tune": {"rtReflectFullRes": true}},
+      {"id": "epic_light", "label": "Epic Lite", "base": "epic_1080p60", "minScore": 36, "minVramGb": 3.5, "needsDxr": true, "tune": {"ddgiBudgetMs": 0.5, "dlssQuality": "balanced"}},
       {"id": "high", "label": "High", "base": "high_1080p60", "minScore": 25, "minVramGb": 3, "needsDxr": false, "tune": {}},
       {"id": "medium", "label": "Medium", "base": "medium", "minScore": 14, "minVramGb": 0, "needsDxr": false, "tune": {}},
       {"id": "low", "label": "Low", "base": "low", "minScore": 0, "minVramGb": 0, "needsDxr": false, "tune": {}}
