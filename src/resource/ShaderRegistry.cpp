@@ -516,7 +516,7 @@ const std::vector<ShaderSource>& BuildRegistry()
             // RT 反射のデノイザ V2（V1 のファイルを取り込んで使う）
             "raytracing/RtReflectionV2.hlsl",
             {
-                { L"RtReflTraceV2_PS.cso",     L"TracePS",       L"ps_6_6" },
+                { L"RtReflTraceV2_PS.cso",     L"TraceV2PS",     L"ps_6_6" },
                 { L"RtReflPreBlurV2_PS.cso",   L"PreBlurV2PS",   L"ps_6_6" },
                 { L"RtReflTemporalV2_PS.cso",  L"TemporalV2PS",  L"ps_6_6" },
                 { L"RtReflCompositeV2_PS.cso", L"CompositeV2PS", L"ps_6_6" },

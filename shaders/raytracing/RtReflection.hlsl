@@ -139,6 +139,11 @@ float2 RrStbn(int2 px, uint2 salt)
     const uint2 p = (uint2(px) + salt + (gI3.y >> 5) * uint2(19u, 47u)) & 63u;
     return stbn.Load(int4(int2(p), int(gI3.y & 31u), 0)) * (255.0 / 256.0) + 0.5 / 256.0;
 }
+
+// SSR をどこまで信じるか。SSR は鏡の向き 1 本だけで、半解像度・フレームで変わらない乱数なので、
+// 粗い面では画素の格子の網目になる。ほぼ鏡の面だけ SSR を優先し、粗い面は RT に任せる。
+float RrSsrTrust(float rough) { return 1.0 - smoothstep(0.08, 0.2, rough); }
+static bool sRrMiss = false;   // レイが何にも当たらなかった
 #endif
 
 void RrBasis(float3 N, out float3 T, out float3 B)
@@ -188,7 +193,11 @@ float4 TracePS(FSQuadVSOut i) : SV_TARGET
 
     // SSR が十分に当たっている画素は撃たない（SSR → RT の順の over 合成。ここを撃っても使われない）
     Texture2D<float4> ssrT = ResourceDescriptorHeap[gSsrSrv];
+#ifdef RR_V2
+    if (saturate(ssrT.Load(int3(fp, 0)).a) * RrSsrTrust(rough) >= gSsrSkip) return 0.0;
+#else
     if (saturate(ssrT.Load(int3(fp, 0)).a) >= gSsrSkip) return 0.0;
+#endif
 
     const float3 P = RrWorldFromDepth(fpc, d);
     const float3 N = RrOctDecode(gb.xy);
@@ -232,6 +241,9 @@ float4 TracePS(FSQuadVSOut i) : SV_TARGET
         // ミス = 空。フォワードと同じ空の prefiltered キューブ（ラフネスのミップ）を返す。
         // ★ここで返さないと、開いた天井・窓から見える空が「DDGI の埋め（ぼやけた部屋の平均色）」になって鏡に空が映らない。
         //   空の可視率が低い室内の鏡で破綻しないよう、キューブが無い（屋内で IBL 無し）ときだけ conf 0（＝段 4）。
+#ifdef RR_V2
+        sRrMiss = true;
+#endif
         if (gSkySrv == 0xFFFFFFFFu) return 0.0;
         TextureCube<float4> sky = ResourceDescriptorHeap[gSkySrv];
         float3 skyRad = sky.SampleLevel(gLinearClamp, R, rough * gSkyMaxMip).rgb * gSkyMul;

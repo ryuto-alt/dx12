@@ -53,7 +53,7 @@ uno_shader(NAME SsilvbUpsample_CS  FILE screenspace/SSILVB.hlsl ENTRY CSUpsample
 uno_shader(NAME RtShadowTraceV2_PS   FILE raytracing/RtShadow.hlsl        ENTRY PSMain PROFILE ps_6_6 DEFINES RT_SHADOW_RG=1 RT_SHADOW_V2=1)
 uno_shader(NAME RtShadowSpatialV2_PS FILE raytracing/RtShadowSpatial.hlsl ENTRY PSMain PROFILE ps_6_6 DEFINES RT_SHADOW_V2=1)
 # RT 反射のデノイザ V2（RtSettings::reflectionDenoiseV2。ジッタ付きの復元 + STBN）。V1 の .cso は変えない。
-uno_shader(NAME RtReflTraceV2_PS     FILE raytracing/RtReflectionV2.hlsl ENTRY TracePS       PROFILE ps_6_6 NEW)
+uno_shader(NAME RtReflTraceV2_PS     FILE raytracing/RtReflectionV2.hlsl ENTRY TraceV2PS     PROFILE ps_6_6 NEW)
 uno_shader(NAME RtReflPreBlurV2_PS   FILE raytracing/RtReflectionV2.hlsl ENTRY PreBlurV2PS   PROFILE ps_6_6 NEW)
 uno_shader(NAME RtReflTemporalV2_PS  FILE raytracing/RtReflectionV2.hlsl ENTRY TemporalV2PS  PROFILE ps_6_6 NEW)
 uno_shader(NAME RtReflCompositeV2_PS FILE raytracing/RtReflectionV2.hlsl ENTRY CompositeV2PS PROFILE ps_6_6 NEW)

@@ -3,10 +3,11 @@
 // V1（RtReflection.hlsl）との違い:
 //   ・位置の復元をジッタ付きの行列で行う（深度と G-Buffer はジッタ付き。C++ が gInvViewProj / gInvProj に入れる）。
 //     V1 は最大 0.5 画素ずれた位置からレイを撃つ。
-//   ・履歴の再投影で、前のフレームとのジッタの差を引く。V1 の履歴は画素の格子に貼り付いたままなので、
-//     DLSS / TAA にはどのフレームも同じ標本に見えて、画素の格子が網目になって残る。
+//   ・履歴の再投影で、前のフレームとのジッタの差を引く。V1 は引かないので、履歴が画素の格子に貼り付く。
 //   ・乱数は IGN ではなく STBN（空間・時間ともに高周波。空間フィルタで消えやすい）。
 //   ・トレース → 前ぼかし → 時間蓄積 → 合成（後ぼかし）の順。蓄積の前にぼかすので、近傍の箱も履歴も落ち着く。
+//   ・SSR はトレースの段で混ぜ、RT と一緒に平滑化する。粗い面では RT を優先し、レイが外れた所だけ SSR で埋める
+//     （V1 は SSR を最後に重ねるので、SSR の半解像度の格子が、金属の網目になって残る。SSR を切ると網目は消える）。
 //   ・ほぼ鏡の面（ノイズが無い）は履歴を使わない。残像が出ず、DLSS / TAA がそのまま解像する。
 #define RR_V2 1
 #include "RtReflection.hlsl"
@@ -64,6 +65,20 @@ float4 RrDisc8(Texture2D<float4> srcT, int2 hp, float4 sum, RrCenter c, float ra
     return sum / wsum;
 }
 
+// ① トレース + SSR の合成（事前乗算）
+float4 TraceV2PS(FSQuadVSOut i) : SV_TARGET
+{
+    const int2 fp = int2(i.pos.xy) * gScale;
+    const float4 rt = TracePS(i);
+    if (gGBufValid < 0.5 || !RrInsideViewport(float2(fp) + 0.5)) return rt;
+    Texture2D<float4> gbT  = ResourceDescriptorHeap[gGBufSrv];
+    Texture2D<float4> ssrT = ResourceDescriptorHeap[gSsrSrv];
+    const float4 ssr = ssrT.Load(int3(fp, 0));
+    // レイが外れたのに SSR が当たっている = TLAS に居ない物（粒子など）。SSR をそのまま使う
+    const float a = saturate(ssr.a) * (sRrMiss ? 1.0 : RrSsrTrust(gbT.Load(int3(fp, 0)).z));
+    return float4(ssr.rgb * a, a) + (1.0 - a) * rt;
+}
+
 // ② 前ぼかし（トレース解像度）。入力 = トレース
 float4 PreBlurV2PS(FSQuadVSOut i) : SV_TARGET
 {
@@ -76,7 +91,7 @@ float4 PreBlurV2PS(FSQuadVSOut i) : SV_TARGET
     const float d = depthT.Load(int3(fp, 0));
     if (d >= 1.0) return cur;
     const RrCenter c = RrLoadCenter(fp, d, gbT.Load(int3(fp, 0)));
-    const float radius = RrRadiusV2(c.rough, 2.0);
+    const float radius = RrRadiusV2(c.rough, 3.0);
     if (radius < 0.5 || c.rough > gRoughMax) return cur;
     return RrDisc8(srcT, hp, cur, c, radius, RrStbn(hp, uint2(11u, 37u)).x, int2(gHalfSize));
 }
@@ -92,7 +107,9 @@ float4 TemporalV2PS(FSQuadVSOut i) : SV_TARGET
     Texture2D<float4> gbT = ResourceDescriptorHeap[gGBufSrv];
     const float rough  = gbT.Load(int3(fp, 0)).z;
     const float settle = smoothstep(0.03, 0.12, rough);   // 0 = ほぼ鏡
-    if (settle <= 0.0) return cur;
+    Texture2D<float4> ssrT = ResourceDescriptorHeap[gSsrSrv];
+    const float ssrA = saturate(ssrT.Load(int3(fp, 0)).a);   // SSR はほぼ鏡でも格子が出るので、少しだけ溜める
+    if (settle <= 0.0 && ssrA <= 0.0) return cur;
 
     Texture2D<float2> velT = ResourceDescriptorHeap[gVelSrv];
     const float2 vel = velT.Load(int3(fp, 0));
@@ -101,16 +118,21 @@ float4 TemporalV2PS(FSQuadVSOut i) : SV_TARGET
     const float2 puv = uv - vel - gJitterUv + gPrevJitterUv;
     if (any(puv < 0.0) || any(puv > 1.0)) return cur;
 
+    // 近傍の箱。粗い面では 3 画素おきに広く見る（小さい光源はまれにしか当たらず、狭い箱だと
+    // 1 本も当たらないフレームで履歴が暗い側へ切り捨てられ、まだらが残る）
+    const int   stride = rough > 0.12 ? 3 : 1;
+    const float moving = saturate(length(vel * gFullSize) * 0.5);
     float4 m1 = 0.0, m2 = 0.0;
     [unroll] for (int y = -2; y <= 2; ++y)
     [unroll] for (int x = -2; x <= 2; ++x)
     {
-        const float4 c = curT.Load(int3(clamp(hp + int2(x, y), int2(0, 0), int2(gHalfSize) - 1), 0));
+        const float4 c = curT.Load(int3(clamp(hp + int2(x, y) * stride, int2(0, 0), int2(gHalfSize) - 1), 0));
         m1 += c; m2 += c * c;
     }
     m1 /= 25.0; m2 /= 25.0;
     const float4 sigma = sqrt(max(m2 - m1 * m1, 0.0));
-    const float4 lo = m1 - 1.5 * sigma, hi = m1 + 1.5 * sigma;
+    const float  gamma = lerp(2.5, 1.25, moving);
+    const float4 lo = m1 - gamma * sigma, hi = m1 + gamma * sigma;
 
     Texture2D<float4> histT = ResourceDescriptorHeap[gHistSrv];
     // 履歴の画素の中心 = 担当するフル解像度の画素の中心（ハーフでは左上の画素なので 0.5 画素ずれる）
@@ -120,9 +142,8 @@ float4 TemporalV2PS(FSQuadVSOut i) : SV_TARGET
 
     // 箱から外れた履歴（映っている物が動いた）と、画面の動きがある画素は、今のフレームを強める
     const float  off    = length(hraw.rgb - hist.rgb) / max(length(sigma.rgb) + 0.05 * length(m1.rgb), 1e-5);
-    const float  moving = saturate(length(vel * gFullSize) * 0.5);
-    float alpha = lerp(1.0, 0.06, settle);
-    alpha = max(alpha, lerp(0.0, 0.12, moving));
+    float alpha = lerp(lerp(1.0, 0.25, ssrA), 0.06, settle);
+    alpha = max(alpha, moving * lerp(0.3, 0.12, smoothstep(0.1, 0.35, rough)));
     alpha = max(alpha, 0.35 * saturate(off * 0.5));
     return lerp(hist, cur, alpha);
 }
@@ -160,12 +181,9 @@ float4 CompositeV2PS(FSQuadVSOut i) : SV_TARGET
         }
         rt = sum / wsum;
     }
-    const float radius = RrRadiusV2(c.rough, 1.6);
+    const float radius = RrRadiusV2(c.rough, 2.0);
     if (radius >= 0.5) rt = RrDisc8(filtT, px / gScale, rt, c, radius, RrStbn(px, uint2(29u, 5u)).y, int2(gHalfSize));
 
-    const float a = saturate(rt.a);
-    if (a <= 1e-4) return ssr;
-    const float as = saturate(ssr.a);
-    const float oa = as + (1.0 - as) * a;
-    return float4((ssr.rgb * as + (1.0 - as) * rt.rgb) / max(oa, 1e-4), oa);
+    const float a = saturate(rt.a);   // SSR はもう入っている（TraceV2PS）
+    return (a <= 1e-4) ? float4(0.0, 0.0, 0.0, 0.0) : float4(rt.rgb / a, a);
 }
