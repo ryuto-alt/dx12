@@ -1,0 +1,190 @@
+// 動的解像度（DRS）の実機チェックと計測。
+//   node tools/bench/drs_e2e.mjs [--exe <DX12Engine.exe の入ったフォルダ>] [--port N] [--modes taau,dlss] [--target ms]
+//                                [--shots] [--debug-layer] [--quick]
+//
+// 同じプロセスの中で測って差を見る（ほかのエンジンが GPU を使っていても比べられるように）:
+//   1. 段階ごとの GPU 時間（倍率を固定）
+//   2. OFF → ON → OFF → ON の交互で GPU p95
+//   3. 重い設定へ急に切り替え: 下げ始めるまでのフレーム数、落ち着いた後の p95、軽くした後に上限へ戻るか
+//   4. 切り替えのフレームと、切り替えの無いフレームの差（CPU / GPU）
+//   5. DLSS の機能の作成回数（倍率の変更で増えない）と RT のヒープの大きさ
+//   --shots:       固定した倍率・切り替え直後の最終画像を <インスタンス>/drs_shots へ書く（切り替え直後の差も数える）
+//   --debug-layer: D3D12 デバッグレイヤーの ERROR を数える（計測値は使わない）
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { spawnSync } from "node:child_process";
+import { launchInstance, connect, sleep, REPO_ROOT } from "./lib/engine.mjs";
+
+const args = process.argv.slice(2);
+const argOf = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
+const buildDir = argOf("--exe", path.join(REPO_ROOT, "build", "release"));
+const port = Number(argOf("--port", "8897"));
+const modes = argOf("--modes", "taau,dlss").split(",");
+const debugLayer = args.includes("--debug-layer"), quick = args.includes("--quick") || debugLayer, shots = args.includes("--shots");
+if (debugLayer) process.env.DX12_D3D_DEBUG = "1";
+
+const project = fs.mkdtempSync(path.join(os.tmpdir(), "drs-e2e-proj-"));
+fs.cpSync(path.join(REPO_ROOT, "tests", "golden", "projects", "showcase", "sc1_yard"), project, { recursive: true });
+
+let failures = 0;
+const check = (ok, msg) => { if (!ok) failures++; console.log(`${ok ? "ok  " : "FAIL"} ${msg}`); };
+const sorted = (a) => [...a].sort((x, y) => x - y);
+const pct = (a, p) => { const s = sorted(a); return s.length ? s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)] : NaN; };
+const med = (a) => pct(a, 0.5);
+const f2 = (v) => Number(v).toFixed(2);
+
+const inst = await launchInstance({ name: "drs-e2e", project, port, buildDir, mode: "background", extraArgs: ["--scene", "scenes/sc1_yard.json", "--no-dred"] });
+let c;
+try {
+  c = await connect(port);
+  for (let i = 0; i < 400; i++) { const p = await c.call("ping"); if (p.currentScene && !p.sceneLoading) break; await sleep(300); }
+  await c.call("set_editor_camera", { position: [3.5, 1.5, -4.5], target: [0, 1.0, 0] });
+  await c.call("set_view_size", { width: 1920, height: 1080 });
+  await sleep(3000);
+
+  const drs = async (n = 0) => (await c.call("get_render_scale", { drsHistory: n })).drs;
+  const set = (p) => c.call("set_render_scale", p);
+  const LIGHT = async () => { await c.call("set_ssgi", { enabled: false }); await c.call("set_ssr", { enabled: false }); };
+  const HEAVY = async () => { await c.call("set_ssgi", { enabled: true, rayCount: 8, stepCount: 24 }); await c.call("set_ssr", { enabled: true, maxSteps: 128 }); };
+  // N フレームぶんの履歴（[frame, gpuMs, scale, intervalMs, fenceWaitMs, switchCpuMs, switched]）を新しく集める
+  const collect = async (frames) => {
+    const start = (await drs(1)).history?.at(-1)?.[0] ?? 0;
+    for (let i = 0; i < 600; i++) {
+      const h = (await drs(512)).history.filter((r) => r[0] > start);
+      if (h.length >= Math.min(frames, 480)) return h;
+      await sleep(100);
+    }
+    throw new Error("履歴が増えない（描画が止まっている?）");
+  };
+  const waitActive = async (want) => { for (let i = 0; i < 200; i++) { const d = await drs(); if (d.active === want) return d; await sleep(100); } throw new Error(`active=${want} にならない: ${JSON.stringify(await drs())}`); };
+  const N = quick ? 60 : 240;
+
+  for (const mode of modes) {
+    console.log(`\n==== ${mode} ====`);
+    await set({ drs: false });
+    await c.call("set_upscaler", mode === "dlss" ? { mode: "dlss", quality: "quality" } : { mode: "taa" });
+    await sleep(1500);
+    if (mode === "dlss") {
+      const u = await c.call("get_upscaler");
+      if (!u.dlss?.available) { console.log(`DLSS は使えない: ${u.dlss?.reason}`); continue; }
+      for (let i = 0; i < 300 && (await c.call("get_upscaler")).effective !== "dlss"; i++) await sleep(200);
+    }
+    await HEAVY(); await sleep(1500); await LIGHT();   // 遅延確保を済ませる
+    await set({ drs: true, drsForceScale: 1.0, drsMinScale: 0.5, drsMaxScale: 1.0 });
+    let d = await waitActive(true);
+    await sleep(mode === "dlss" ? 6000 : 1500);
+    d = await drs();
+    check(d.resolve === mode, `解決は ${mode}（${d.resolve}）`);
+    console.log(`段階 ${d.levels.map((v) => v.toFixed(2)).join(" ")} / RT ヒープ ${(d.rtHeapBytes / 1048576).toFixed(0)} MB / 準備 ${f2(d.warmupMs)} ms`);
+    const creates0 = d.dlssCreates;
+
+    // 1. 倍率を固定
+    const at = async (s) => { await set({ drsForceScale: s }); await sleep(300); const h = await collect(quick ? 30 : 90); return pct(h.map((r) => r[1]), 0.95); };
+    const lightMax = await at(1.0), lightMin = await at(0.5);
+    await HEAVY(); await sleep(500);
+    const heavyMax = await at(1.0), heavyMin = await at(0.5);
+    await LIGHT();
+    console.log(`GPU p95 (ms): 軽い ${f2(lightMax)} (x1.0) / ${f2(lightMin)} (x0.5)、重い ${f2(heavyMax)} (x1.0) / ${f2(heavyMin)} (x0.5)`);
+    // 目標: 既定の 15.5 で試せないとき（軽くても超える / 重くても収まる / 下限でも収まらない）は、この PC で試せる値にする
+    let target = Number(argOf("--target", "15.5"));
+    const usable = (t) => lightMax < t * 0.9 && heavyMax > t * 1.05 && heavyMin < t * 0.92;
+    if (!usable(target)) target = Math.max(lightMax * 1.15, heavyMin * 1.12);
+    console.log(`目標 ${f2(target)} ms（この場面で試せる: ${usable(target)}）`);
+    await set({ drsForceScale: 0, drsTargetMs: target });
+
+    // 2. OFF / ON の交互（重い設定）
+    await HEAVY();
+    for (const on of [false, true, false, true]) {
+      await set({ drs: on });
+      if (on) { await waitActive(true); await sleep(2500); }
+      else await waitActive(false);
+      await sleep(700);
+      const gpu = [];
+      if (on) gpu.push(...(await collect(N)).map((r) => r[1]));
+      else for (let i = 0; i < (quick ? 20 : 80); i++) { gpu.push((await drs()).gpuMs); await sleep(20); }
+      const dd = await drs();
+      console.log(`${on ? "ON " : "OFF"} GPU 中央 ${f2(med(gpu))} / p95 ${f2(pct(gpu, 0.95))} ms、倍率 ${dd.scale.toFixed(2)}`);
+      if (on && !debugLayer) check(pct(gpu, 0.95) <= target * 1.02, `ON の p95 が目標以内（${f2(pct(gpu, 0.95))} <= ${f2(target)}）`);
+    }
+
+    // 3. 軽い → 重い → 軽い
+    await LIGHT();
+    for (let i = 0; i < 100 && (await drs()).scale < 0.999; i++) await sleep(100);
+    const before = await drs(1);
+    check(before.scale > 0.999, `軽いと上限に居る（${before.scale}）`);
+    await HEAVY();
+    await sleep(quick ? 1500 : 4000);
+    let h = (await drs(512)).history.filter((r) => r[0] > before.history.at(-1)[0]);
+    const over = h.findIndex((r, i) => r[1] > target && h[i + 1]?.[1] > target);
+    const down = h.findIndex((r) => r[2] < 0.999);
+    console.log(`超過が始まってから下げるまで ${down - over} フレーム`);
+    if (!debugLayer) check(over >= 0 && down >= 0 && down - over <= 10, "10 フレーム以内に下げ始める");
+    const settled = h.slice(Math.max(0, down) + 60).map((r) => r[1]);
+    if (!debugLayer) check(pct(settled, 0.95) <= target * 1.02, `下げた 60 フレーム後からの p95 ${f2(pct(settled, 0.95))} <= ${f2(target)}`);
+    console.log(`倍率の動き: ${h.filter((r) => r[6]).map((r) => r[2].toFixed(2)).join(" → ")}`);
+    await LIGHT();
+    const t0 = Date.now();
+    while (Date.now() - t0 < 15000 && (await drs()).scale < 0.999) await sleep(50);
+    check((await drs()).scale > 0.999, `軽くすると上限へ戻る（${Date.now() - t0} ms）`);
+
+    // 4. 切り替えのヒッチ: 隣り合う段階を行き来する
+    const swGpu = [], swCpu = [], sets = [];
+    for (let k = 0; k < (quick ? 4 : 12); k++) {
+      const s = k % 2 ? 0.8 : 0.75;
+      await set({ drsForceScale: s }); await sleep(quick ? 300 : 600);
+      h = (await drs(60)).history;
+      const i = h.findIndex((r) => r[6]);
+      if (i < 3 || i + 12 > h.length) continue;
+      const cpu = (r) => Math.max(0, r[3] - r[4]);   // フェンス待ちを除いたフレームの時間
+      const calm = [...h.slice(0, i), ...h.slice(i + 6)];
+      swGpu.push(h[i][1] - med(h.slice(i + 2, i + 12).map((r) => r[1])));
+      swCpu.push(h[i][5]);
+      sets.push(Math.max(cpu(h[i]), cpu(h[i + 1])) - med(calm.map(cpu)));
+    }
+    console.log(`切り替え ${swGpu.length} 回: GPU の差 中央 ${f2(med(swGpu))} / 最大 ${f2(Math.max(...swGpu))} ms、CPU の差し替え 最大 ${f2(Math.max(...swCpu))} ms、フレームの CPU の差 中央 ${f2(med(sets))} / 最大 ${f2(Math.max(...sets))} ms`);
+    if (!debugLayer) check(med(swGpu) <= 2 && med(sets) <= 2 && Math.max(...swCpu) <= 2, "切り替えの差が 2 ms 以内（GPU / CPU の中央値、差し替えの最大値）");
+    d = await drs();
+    check(d.dlssCreates === creates0 + (mode === "dlss" ? 2 : 0), `DLSS の機能は倍率の変更で作り直さない（作成 ${creates0} → ${d.dlssCreates}。ON にし直した 2 回ぶんだけ増える）`);
+    console.log(`切り替え計 ${d.switches} 回 / 準備 ${d.warmups} 回`);
+
+    if (shots) {
+      const dir = path.join(inst.dir, "drs_shots"); fs.mkdirSync(dir, { recursive: true });
+      const shot = async (n) => { const p = path.join(dir, `${mode}_${n}.png`); await c.call("screenshot_final", { path: p }); return p; };
+      await HEAVY();
+      const files = {};
+      for (const s of [1.0, 0.75, 0.5]) { await set({ drsForceScale: s }); await sleep(1500); files[s] = await shot(`x${s}`); }
+      await set({ drsForceScale: 0.8 }); await sleep(1500);
+      const a0 = await shot("before"), a1 = await shot("still");
+      await set({ drsForceScale: 0.75 });
+      const b0 = await shot("switch0"), b1 = await shot("switch1");
+      const PNG = createRequire(import.meta.url)(path.join(path.dirname(spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: REPO_ROOT, encoding: "utf8" }).stdout.trim()), "tools", "mcp-server", "node_modules", "pngjs")).PNG;
+      const rd = (p) => PNG.sync.read(fs.readFileSync(p));
+      const diff = (p, q) => { const x = rd(p), y = rd(q); if (x.width !== y.width) return NaN; let s = 0; for (let i = 0; i < x.data.length; i++) s += Math.abs(x.data[i] - y.data[i]); return s / x.data.length; };
+      console.log(`平均差（0..255）: 静止どうし ${f2(diff(a0, a1))} / 切り替え直後 ${f2(diff(a1, b0))} / その次 ${f2(diff(b0, b1))}`);
+      console.log(`画像: ${dir}`);
+      await LIGHT();
+    }
+    await set({ drsForceScale: 0, drs: false });
+    await waitActive(false);
+  }
+  await c.call("ping");
+  if (debugLayer) {
+    const log = fs.readFileSync(path.join(inst.dir, "dx12_engine.log"), "utf8").split(/\r?\n/);
+    const errs = log.filter((l) => /\[D3D12 id=\d+\]/.test(l) && /\[(error|critical)\]/i.test(l));
+    const kinds = {};
+    for (const l of errs) { const k = /\[D3D12 id=\d+\].{0,220}/.exec(l)[0]; const id = k.slice(0, 16); (kinds[id] ??= { n: 0, k }).n++; }
+    for (const v of Object.values(kinds)) console.log(`  ${v.n} 件 ${v.k}`);
+    check(errs.length === 0, `D3D12 デバッグレイヤーの ERROR が 0 件（${errs.length}）`);
+  }
+  const bad = fs.readFileSync(path.join(inst.dir, "dx12_engine.log"), "utf8").split(/\r?\n/).filter((l) => /動的解像度|DEVICE_REMOVED|DLSS: 評価に失敗/.test(l));
+  bad.slice(0, 20).forEach((l) => console.log("log " + l.slice(0, 260)));
+} finally {
+  if (c) c.close();
+  inst.kill();
+  await sleep(800);
+  fs.rmSync(project, { recursive: true, force: true });
+}
+console.log(failures ? `\n${failures} 件失敗` : "\n全て OK");
+process.exit(failures ? 1 : 0);

@@ -219,7 +219,7 @@ void LeveledTexture::Reset()
     {
         g.stats.heapBytes -= m_heapSize;
         --g.stats.heaps;
-        DeferredRelease::DeferObject(m_heap);
+        DeferredRelease::DeferObject(m_heap);   // m_heap は空になる
     }
     m_heapSize = 0;
 }

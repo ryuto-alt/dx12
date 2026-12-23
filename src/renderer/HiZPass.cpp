@@ -3,6 +3,7 @@
 #include "graphics/GraphicsDevice.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/ResolutionLevels.h"
+#include "graphics/DeferredRelease.h"
 #include "resource/ShaderCompiler.h"
 #include "core/Assert.h"
 #include "core/Logger.h"
@@ -122,6 +123,7 @@ void HiZPass::Resize(GraphicsDevice& device, u32 width, u32 height)
         m_levels.reset();
         m_block = 0xFFFFFFFFu; m_blockSize = 0; m_srvIndex = 0xFFFFFFFFu;
     }
+    if (m_hzb && reslevel::InScope()) DeferredRelease::Defer(std::move(m_hzb), nullptr);   // 動的解像度は GPU を待たずに替える
     m_hzb.Reset();
     CreatePyramid(device);
 }

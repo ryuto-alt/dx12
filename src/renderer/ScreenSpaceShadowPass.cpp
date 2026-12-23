@@ -5,6 +5,7 @@
 #include "graphics/GraphicsDevice.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/ResolutionLevels.h"
+#include "graphics/DeferredRelease.h"
 #include "graphics/Buffer.h"
 #include "graphics/FrameResources.h"
 #include "resource/ShaderCompiler.h"
@@ -161,6 +162,11 @@ void ScreenSpaceShadowPass::ReleaseTargets()
     }
     else if (m_srvHeap && m_block != 0xFFFFFFFFu) m_srvHeap->FreeBlock(m_block, 10);
     m_block = 0xFFFFFFFFu;
+    if (reslevel::InScope())   // 動的解像度は GPU を待たずに替える: 飛行中のフレームがまだ読んでいる
+    {
+        for (auto& m : m_mask) if (m) DeferredRelease::Defer(std::move(m), nullptr);
+        if (m_packed) DeferredRelease::Defer(std::move(m_packed), nullptr);
+    }
     for (auto& m : m_mask) m.Reset();
     m_packed.Reset();
     m_resourcesOk = false;
