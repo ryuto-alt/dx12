@@ -277,7 +277,7 @@ void AtmosphereRenderer::Shutdown()
     m_trans.res.Reset(); m_ms.res.Reset(); m_sky.res.Reset(); m_apL.res.Reset(); m_apT.res.Reset();
     m_cubeTex.res.Reset(); m_cube.Reset();
     m_psoT.Reset(); m_psoMs.Reset(); m_psoSv.Reset(); m_psoAp.Reset(); m_psoCube.Reset(); m_psoCubeMip.Reset();
-    m_psoSky.Reset(); m_psoApComp.Reset();
+    m_psoSky.Reset(); m_psoApComp.Reset(); m_psoSvV2.Reset(); m_psoApCompV2.Reset();
     m_rs.Reset();
     m_qheap.Reset(); m_qreadback.Reset();
     m_srvHeap = nullptr;
@@ -298,6 +298,7 @@ void AtmosphereRenderer::RecreatePipelines(GraphicsDevice& device)
     makeCS(L"AtmosphereT_CS.cso",    m_psoT);
     makeCS(L"AtmosphereMs_CS.cso",   m_psoMs);
     makeCS(L"AtmosphereSv_CS.cso",   m_psoSv);
+    makeCS(L"AtmosphereSvV2_CS.cso", m_psoSvV2);
     makeCS(L"AtmosphereAp_CS.cso",   m_psoAp);
     makeCS(L"AtmosphereCube_CS.cso", m_psoCube);
     makeCS(L"AtmosphereCubeMip_CS.cso", m_psoCubeMip);
@@ -338,6 +339,7 @@ void AtmosphereRenderer::RecreatePipelines(GraphicsDevice& device)
     };
     makeGfx(L"AtmosphereSky_PS.cso", false, DXGI_FORMAT_D32_FLOAT, m_psoSky);
     makeGfx(L"AtmosphereAp_PS.cso",  true,  DXGI_FORMAT_UNKNOWN,   m_psoApComp);
+    makeGfx(L"AtmosphereApV2_PS.cso", true, DXGI_FORMAT_UNKNOWN,  m_psoApCompV2);
 }
 
 void AtmosphereRenderer::Transition(ID3D12GraphicsCommandList* cmd, Tex* const* texes, u32 n, D3D12_RESOURCE_STATES next)
@@ -440,6 +442,7 @@ void AtmosphereRenderer::Update(ID3D12GraphicsCommandList* cmd, u32 frameIndex, 
     std::memcpy(m_paramsMapped, &g, sizeof(g));
 
     const u64 media = HashMediumParams(g);
+    m_groundHaze = g.groundHaze > 0.0f;
     const bool doTMs = forceAll || !m_haveLut || media != m_mediaHash;
     SvKey key;
     key.camAlt = g.camAlt;
@@ -485,7 +488,7 @@ void AtmosphereRenderer::Update(ID3D12GraphicsCommandList* cmd, u32 frameIndex, 
         TimerBegin(cmd, frameIndex, ScopeSkyView);
         Tex* t[1] = {&m_sky};
         Transition(cmd, t, 1, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        cmd->SetPipelineState(m_psoSv.Get());
+        cmd->SetPipelineState(((g.flags & kFlagGroundSky) || g.groundHaze > 0.0f) ? m_psoSvV2.Get() : m_psoSv.Get());
         cmd->Dispatch((kSkyViewW + 7) / 8, (kSkyViewH + 7) / 8, 1);
         Transition(cmd, t, 1, kSrvState);
         TimerEnd(cmd, frameIndex, ScopeSkyView);
@@ -558,7 +561,7 @@ void AtmosphereRenderer::DrawAerialPerspective(ID3D12GraphicsCommandList* cmd, u
     if (!m_ready) return;
     TimerBegin(cmd, frameIndex, ScopeApComposite);
     SetCommon(cmd, frameIndex, false, depthSrvGpu);
-    cmd->SetPipelineState(m_psoApComp.Get());
+    cmd->SetPipelineState(m_groundHaze ? m_psoApCompV2.Get() : m_psoApComp.Get());
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cmd->IASetVertexBuffers(0, 0, nullptr);
     cmd->IASetIndexBuffer(nullptr);

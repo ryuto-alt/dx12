@@ -58,12 +58,41 @@ float3 ClipAABB(float3 aabbMin, float3 aabbMax, float3 q)
     return (maUnit > 1.0) ? (pClip + vClip / maUnit) : q;
 }
 
-// 線形深度（ビュー空間の z）。invViewProj を (ndc, depth, 1) に掛けた w は 1/z になる。
+// 線形深度（ビュー空間の z）。(ndc, depth, 1) に invViewProj を掛けた w は 1/z になる（行列は転置済みで届くので mul(行, M)）。
 float LinearZ(float2 uv, float depth)
 {
     float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    float  w = dot(invViewProj[3], float4(ndc, depth, 1.0));
+    float  w = mul(float4(ndc, depth, 1.0), invViewProj).w;
     return 1.0 / max(abs(w), 1e-6);
+}
+
+// 遮蔽解除の判定（CPU 参照は TaauMath.h の IsDisoccluded）。gPrevZ は履歴と同じ解像度（sizeInv.xy）。
+//   床を浅い角度で見ると、地平線の近くでは上下 1 画素で深度が 3% 以上変わる。1 点や 2x2 の最小値と比べると、静止中も履歴を捨てる。
+//   内部 0.67 倍の疎なサンプルでは、細い形状が 1 画素に当たるかがジッタごとに変わるので、前フレームの深度が 1 画素ぶん揺れる。
+//   期待の深度を、履歴の位置の 3x3 の [最小, 最大] の範囲と比べる。
+//   ・範囲より奥（expected > max）= 手前の物が退いて奥が見えた（本当の遮蔽解除）→ 履歴を捨てる。
+//   ・範囲より手前（expected < min）= 手前に新しい面が現れた。動く画素（速度あり）だけ捨てる。静止した画素では、細い線が
+//     この位相で初めて当たっただけなので捨てない（捨てると線が毎フレーム点線になる）。
+bool IsDisoccluded(float2 uv, float depth, float2 histUv, float velPx)
+{
+    const int2 size = int2(sizeInv.xy);
+    const int2 hp = clamp(int2(histUv * sizeInv.xy), int2(0, 0), size - 1);
+    float zmin = 1e30, zmax = 0.0;
+    [unroll] for (int hy = -1; hy <= 1; ++hy)
+    {
+        [unroll] for (int hx = -1; hx <= 1; ++hx)
+        {
+            const float z = gPrevZ.Load(int3(clamp(hp + int2(hx, hy), int2(0, 0), size - 1), 0));
+            zmin = min(zmin, z); zmax = max(zmax, z);
+        }
+    }
+    const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    float4 world = mul(float4(ndc, depth, 1.0), invViewProj);
+    world /= (abs(world.w) > 1e-6 ? world.w : 1e-6);
+    const float expectedZ = mul(world, prevViewProj).w;
+    const bool revealed = expectedZ > zmax * (1.0 + fb.w);
+    const bool nearer   = expectedZ < zmin * (1.0 - fb.w);
+    return revealed || (nearer && velPx >= 0.02);
 }
 
 // Jimenez の 5 タップ Catmull-Rom（角の 4 タップを省く）。rgb + 安定度（a はバイリニアで足す）。
@@ -152,9 +181,9 @@ void CSResolve(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint gi : 
     if (sky)
     {
         float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-        float4 world = mul(invViewProj, float4(ndc, depth, 1.0));
+        float4 world = mul(float4(ndc, depth, 1.0), invViewProj);
         world /= (abs(world.w) > 1e-6 ? world.w : 1e-6);
-        float4 pc = mul(prevViewProj, world);
+        float4 pc = mul(world, prevViewProj);
         float2 prevNd = pc.xy / max(abs(pc.w), 1e-6);
         float2 prevUv = float2(prevNd.x * 0.5 + 0.5, 0.5 - prevNd.y * 0.5);
         vel = uv - prevUv;
@@ -167,19 +196,9 @@ void CSResolve(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint gi : 
     const float2 histUv = uv - vel;
     bool histOk = jitterFlags.z > 0.5 && all(histUv > 0.0) && all(histUv < 1.0);
 
-    // ---- 遮蔽解除（gather 方式）----
+    // ---- 遮蔽解除 ----
     const float linZ = LinearZ(uv, depth);
-    bool disocc = false;
-    if (histOk && !sky)
-    {
-        float4 pz = gPrevZ.GatherRed(gPoint, histUv);
-        float prevZ = min(min(pz.x, pz.y), min(pz.z, pz.w));
-        float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-        float4 world = mul(invViewProj, float4(ndc, depth, 1.0));
-        world /= (abs(world.w) > 1e-6 ? world.w : 1e-6);
-        float expectedZ = mul(prevViewProj, world).w;
-        disocc = abs(expectedZ - prevZ) / max(expectedZ, 1e-6) > fb.w;
-    }
+    const bool disocc = histOk && !sky && IsDisoccluded(uv, depth, histUv, velPx);
 
     // ---- 履歴 ----
     float4 h = SampleHistory5(histUv);
@@ -286,9 +305,9 @@ void CSResolve(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint gi : 
     if (sky)
     {
         float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-        float4 world = mul(invViewProj, float4(ndc, depth, 1.0));
+        float4 world = mul(float4(ndc, depth, 1.0), invViewProj);
         world /= (abs(world.w) > 1e-6 ? world.w : 1e-6);
-        float4 pc = mul(prevViewProj, world);
+        float4 pc = mul(world, prevViewProj);
         float2 prevNd = pc.xy / max(abs(pc.w), 1e-6);
         float2 prevUv = float2(prevNd.x * 0.5 + 0.5, 0.5 - prevNd.y * 0.5);
         vel = uv - prevUv;
@@ -302,36 +321,8 @@ void CSResolve(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID, uint gi : 
     bool histOk = jitterFlags.z > 0.5 && all(histUv > 0.0) && all(histUv < 1.0);
 
     // ---- 遮蔽解除（prevZ は表示解像度）----
-    //   内部 0.67 倍の疎なサンプルでは、細い形状が 1 画素に当たるかがジッタごとに変わるので、前フレームの深度が 1 画素ぶん揺れる。
-    //   期待の深度を、履歴の位置の 3x3 の [最小, 最大] の範囲と比べる。
-    //   ・範囲より奥（expected > max）= 手前の物が退いて奥が見えた（本当の遮蔽解除）→ 履歴を捨てる。
-    //   ・範囲より手前（expected < min）= 手前に新しい面が現れた。動く画素（速度あり）だけ捨てる。静止した画素では、細い線が
-    //     この位相で初めて当たっただけなので捨てない（捨てると線が毎フレーム点線になる）。
     const float linZ = LinearZ(uv, depth);
-    bool disocc = false;
-    float zmin = 1e30, zmax = 0.0;
-    if (histOk)
-    {
-        const int2 hp = clamp(int2(histUv * sizeInv.xy), int2(0, 0), outSize - 1);
-        [unroll] for (int hy = -1; hy <= 1; ++hy)
-        {
-            [unroll] for (int hx = -1; hx <= 1; ++hx)
-            {
-                const float z = gPrevZ.Load(int3(clamp(hp + int2(hx, hy), int2(0, 0), outSize - 1), 0));
-                zmin = min(zmin, z); zmax = max(zmax, z);
-            }
-        }
-    }
-    if (histOk && !sky)
-    {
-        float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-        float4 world = mul(invViewProj, float4(ndc, depth, 1.0));
-        world /= (abs(world.w) > 1e-6 ? world.w : 1e-6);
-        float expectedZ = mul(prevViewProj, world).w;
-        const bool revealed = expectedZ > zmax * (1.0 + fb.w);
-        const bool nearer   = expectedZ < zmin * (1.0 - fb.w);
-        disocc = revealed || (nearer && velPx >= 0.02);
-    }
+    const bool disocc = histOk && !sky && IsDisoccluded(uv, depth, histUv, velPx);
 
     // ---- 履歴（表示解像度）----
     float4 h = SampleHistory5(histUv);

@@ -53,6 +53,12 @@ ApOut PSAp(VSOut i)
     float3 P = w.xyz / w.w;
     float distKm = length(P - gCamPos) * 0.001;
     if (distKm <= gApStartKm) return o;
+#ifdef AT_GROUND_V2
+    // 地表の霞(gGroundHaze)。空の LUT の地面と同じ式・同じ色(同じ LUT の地平線の空)。
+    const float3 hazeDir = (P - gCamPos) / max(distKm * 1000.0, 1e-4);
+    const float  hazeT   = AtGroundHazeT(hazeDir.y, distKm);
+    const float3 hazeL   = AtSampleSkyView(AtHorizonDir(hazeDir)) * gLightE * gSkyScale * (1.0 - hazeT);
+#endif
 
     float3 L1, T1, L0, T0;
     AtSampleAp(i.uv, distKm, L1, T1);
@@ -63,5 +69,9 @@ ApOut PSAp(VSOut i)
     float3 Tp = saturate(T1 * invT0);
     o.c0 = float4(Lp * gLightE * gApStrength, 0.0);
     o.c1 = float4(lerp(float3(1, 1, 1), Tp, gApStrength), 1.0);
+#ifdef AT_GROUND_V2
+    o.c0.rgb = o.c0.rgb * hazeT + hazeL;
+    o.c1.rgb *= hazeT;
+#endif
     return o;
 }

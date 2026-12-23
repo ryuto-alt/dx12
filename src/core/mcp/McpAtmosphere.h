@@ -41,7 +41,7 @@ inline json ToJson(const AtmosphereSettings& a)
         {"mieScattering", Rgb3(a.mieScattering)}, {"mieAbsorption", Rgb3(a.mieAbsorption)},
         {"mieScaleHeightKm", a.mieScaleHeightKm}, {"mieG", a.mieG},
         {"ozoneAbsorption", Rgb3(a.ozoneAbsorption)}, {"ozoneCenterKm", a.ozoneCenterKm}, {"ozoneWidthKm", a.ozoneWidthKm},
-        {"groundAlbedo", Rgb3(a.groundAlbedo)}, {"sunAngularRadius", a.sunAngularRadius},
+        {"groundAlbedo", Rgb3(a.groundAlbedo)}, {"groundSkyLight", a.groundSkyLight}, {"groundHaze", a.groundHaze}, {"sunAngularRadius", a.sunAngularRadius},
         {"sunIlluminance", a.sunIlluminance}, {"sunTint", Rgb3(a.sunTint)},
         {"moonIlluminance", a.moonIlluminance}, {"moonTint", Rgb3(a.moonTint)},
         {"multiScatteringFactor", a.multiScatteringFactor}, {"seaLevelY", a.seaLevelY},
@@ -60,7 +60,7 @@ inline const std::vector<std::string>& Keys()
         "preset", "enabled", "timeOfDay", "timeSpeed", "latitudeDeg", "dayOfYear", "northYawDeg", "sunMode", "driveSun", "driveIBL",
         "drawStars", "drawMoon", "planetRadiusKm", "atmosphereHeightKm", "rayleighScattering", "rayleighScaleHeightKm",
         "mieScattering", "mieAbsorption", "mieScaleHeightKm", "mieG", "ozoneAbsorption", "ozoneCenterKm", "ozoneWidthKm",
-        "groundAlbedo", "sunAngularRadius", "sunIlluminance", "sunTint", "moonIlluminance", "moonTint",
+        "groundAlbedo", "groundSkyLight", "groundHaze", "sunAngularRadius", "sunIlluminance", "sunTint", "moonIlluminance", "moonTint",
         "multiScatteringFactor", "seaLevelY", "nightSkyNits", "skyLuminanceScale", "aerialPerspective", "apStartDepth",
         "apMaxDistanceKm", "apStrength", "iblRebakeThresholdDeg", "iblRebakeMaxHz", "clouds"};
     return k;
@@ -189,6 +189,8 @@ inline bool Apply(AtmosphereSettings& a, const json& j, std::string& err)
     num("ozoneCenterKm", a.ozoneCenterKm, 0.0f, 1000.0f);
     num("ozoneWidthKm", a.ozoneWidthKm, 0.0f, 500.0f);
     rgb("groundAlbedo", a.groundAlbedo);
+    flag("groundSkyLight", a.groundSkyLight);
+    num("groundHaze", a.groundHaze, 0.0f, 20.0f);
     num("sunAngularRadius", a.sunAngularRadius, 0.0005f, 0.2f);
     num("sunIlluminance", a.sunIlluminance, 0.0f, 1.0e7f);
     rgb("sunTint", a.sunTint);

@@ -12,6 +12,7 @@
 //   ・エディタ UI（ノード編集）は別担当。ここは AI / スクリプト向けの入口だけ。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "scene/DefaultPrimitiveLook.h"
 #include "core/mcp/McpRegistrar.h"
 #include "ecs/components/MeshRenderer.h"
 #include "core/mcp/McpManifestBuild.h"
@@ -1017,6 +1018,7 @@ void McpRegistrar::RegisterMatGraph(Application& app, McpContext& ctx)
                 auto& mr = reg.get<MeshRenderer>(e);
                 if (mr.materialAsset.size() <= sub) mr.materialAsset.resize(static_cast<size_t>(sub) + 1);
                 mr.materialAsset[sub] = rel;
+                ReleaseDefaultPrimitiveTint(mr);
                 bool anySet = false;
                 for (const auto& s : mr.materialAsset) anySet = anySet || !s.empty();
                 if (!anySet) mr.materialAsset.clear();

@@ -37,11 +37,12 @@ int main()
     TaaV2 th = v; th.reactiveThreshold = 0.5f;
     CHECK(ReactiveFromDiff(0.3f, 1.0f, th) == 0.0f);
 
-    // 遮蔽解除: 相対 3% が境界
-    CHECK(!IsDisoccluded(10.0f, 10.2f, 0.03f));   // 2%
-    CHECK(IsDisoccluded(10.0f, 10.4f, 0.03f));    // 4%
-    CHECK(IsDisoccluded(10.0f, 9.0f, 0.03f));
-    CHECK(!IsDisoccluded(10.0f, 10.0f, 0.03f));
+    // 遮蔽解除: 3x3 の範囲から 3% を超えて外れたら捨てる
+    CHECK(!IsDisoccluded(10.2f, 10.0f, 10.0f, 0.03f, 0.0f));   // 奥へ 2%
+    CHECK(IsDisoccluded(10.4f, 10.0f, 10.0f, 0.03f, 0.0f));    // 奥へ 4% は静止でも捨てる
+    CHECK(IsDisoccluded(9.0f, 10.0f, 10.0f, 0.03f, 1.0f));     // 手前に現れた面は、動いているときだけ捨てる
+    CHECK(!IsDisoccluded(9.0f, 10.0f, 10.0f, 0.03f, 0.0f));
+    CHECK(!IsDisoccluded(10.0f, 8.0f, 12.0f, 0.03f, 1.0f));    // 浅い角度の床（隣の画素で深度が大きく変わる）は捨てない
 
     // 安定度: 一致で +1/N（上限 1）、不一致で半分
     CHECK(Near(NextStability(0.0f, 1.0f, 1.01f, 16.0f), 1.0f / 16.0f));

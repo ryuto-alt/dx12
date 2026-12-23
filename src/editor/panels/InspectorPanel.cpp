@@ -1,4 +1,5 @@
 #include "editor/panels/inspector/InspectorCommon.h"
+#include "scene/DefaultPrimitiveLook.h"
 #include "editor/UiWidgets.h"
 #include "ecs/components/AudioSource.h"
 #include "ecs/components/CameraComponent.h"
@@ -682,6 +683,7 @@ void InspectorPanel::Render(entt::registry& reg,
                         const u32 n = mr->meshes.empty() ? 1u : static_cast<u32>(mr->meshes.size());
                         for (u32 smi = 0; smi < n; ++smi)
                             MeshRenderer::SetOverride(mr->overrideAlbedoTexture, smi, rel);
+                        ReleaseDefaultPrimitiveTint(*mr);
                         ctx.undoSystem.PushCommand(std::make_unique<ComponentEditCommand<MeshRenderer>>(
                             &reg, ent, before, *mr, "Material Texture"));
                     }

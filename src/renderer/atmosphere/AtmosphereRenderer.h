@@ -112,6 +112,9 @@ private:
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rs;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoT, m_psoMs, m_psoSv, m_psoAp, m_psoCube, m_psoCubeMip;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoSky, m_psoApComp;
+    // 地面の新しい式（groundSkyLight / groundHaze を使うシーンだけ）。従来の PSO は別のまま残す
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoSvV2, m_psoApCompV2;
+    bool m_groundHaze = false;   // 直近の Update の設定（AP の合成の PSO を選ぶ）
 
     Tex m_trans, m_ms, m_sky, m_apL, m_apT, m_cubeTex;
     Microsoft::WRL::ComPtr<ID3D12Resource> m_cube;   // = m_cubeTex.res(公開用)

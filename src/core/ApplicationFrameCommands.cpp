@@ -5,6 +5,7 @@
 // 共有の include / 入れ子型 / 補助関数は ApplicationRenderInternal.h。
 // ===========================================================================
 #include "core/ApplicationRenderInternal.h"
+#include "scene/DefaultPrimitiveLook.h"
 
 namespace
 {
@@ -81,8 +82,14 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
                             m_srvHeap.get(), nativeCmdList);
         // ---- 再生に必要な最低限のデフォルト配置 ----
         m_scene->SpawnPlane("Grid", {0, 0, 0}, kEditorGridSize, true);   // エディタ用グリッド
-        m_scene->SpawnPlane("Ground", {0, 0, 0}, 20.0f, false); // 実体のある床
-        m_scene->SpawnBox("Cube", {0, 0.5f, 0}, {0, 0, 0}, {1, 1, 1}); // サンプルオブジェクト
+        const bool epicLook = NextNewSceneIsEpic();   // classic は従来の床と箱のまま
+        Entity ground = m_scene->SpawnPlane("Ground", {0, 0, 0}, epicLook ? kNewSceneGroundSize : 20.0f, false); // 実体のある床
+        Entity cube = m_scene->SpawnBox("Cube", {0, 0.5f, 0}, {0, 0, 0}, {1, 1, 1}); // サンプルオブジェクト
+        if (epicLook)
+        {
+            ApplyPrimitiveLook(ground.GetComponent<MeshRenderer>(), kNewSceneGroundLook);
+            ApplyPrimitiveLook(cube.GetComponent<MeshRenderer>());
+        }
         {
             auto& reg = m_scene->GetRegistry();
             // 平行光源
@@ -932,6 +939,11 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
                 }
             }
 
+            // 箱・球・板は既定の材質（中間の灰色）にする。下の SpawnEntityCommand が写し取るので Undo / Redo は作成と一体。
+            if (spawnedEntity != entt::null
+                && (req.modelPath == "__primitive_box__" || req.modelPath == "__primitive_sphere__" || req.modelPath == "__primitive_plane__"))
+                ApplyPrimitiveLook(m_scene->GetRegistry().get<MeshRenderer>(spawnedEntity));
+
             // MCP create_entity の parent / parentName（3D の種別）。UI 要素は上の分岐で親を解決済み。
             // set_parent と同じく、position は親からの相対（ローカル）として扱う。
             if (spawnedEntity != entt::null && req.mcp.client != 0 && req.parent != entt::null
@@ -1708,6 +1720,7 @@ void Application::ProcessFrameBoundaryCommands(ID3D12GraphicsCommandList* native
                     MeshRenderer::SetOverride(mr.overrideEmissiveTexture, req.submeshIndex, rel);
                     break;
             }
+            ReleaseDefaultPrimitiveTint(mr);
             m_editorCtx->undoSystem.PushCommand(std::make_unique<ComponentEditCommand<MeshRenderer>>(
                 &reg, req.entity, before, mr, "Material Texture"));
 

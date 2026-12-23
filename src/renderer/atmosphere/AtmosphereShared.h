@@ -20,7 +20,7 @@ inline constexpr uint32_t kMultiScatW = 32, kMultiScatH = 32;
 inline constexpr uint32_t kSkyViewW = 384, kSkyViewH = 128;
 inline constexpr uint32_t kApW = 32, kApH = 32, kApD = 32;
 
-inline constexpr uint32_t kFlagStars = 1u, kFlagMoon = 2u, kFlagAp = 4u, kFlagLightIsMoon = 8u;
+inline constexpr uint32_t kFlagStars = 1u, kFlagMoon = 2u, kFlagAp = 4u, kFlagLightIsMoon = 8u, kFlagGroundSky = 16u;
 
 struct AtmosphereGpuParams
 {
@@ -38,7 +38,7 @@ struct AtmosphereGpuParams
     float poleAxis[3];     float starAngle;
     float nightSky[3];     float apStrength;
     float camPos[3];       uint32_t flags;
-    float moonDir[3];      float pad0;
+    float moonDir[3];      float groundHaze;   // [1/km]。0 = なし
     float invViewProj[16];    // ジッタなし・HLSL の mul(v, M) 用に転置済み
     float invViewProjJ[16];   // ジッタあり
 };
@@ -59,6 +59,8 @@ inline uint64_t HashMediumParams(const AtmosphereGpuParams& p)
     mix(p.groundAlbedo, sizeof(float) * 4);
     mix(&p.bottomR, sizeof(float) * 2);
     mix(&p.msFactor, sizeof(float));
+    if (p.flags & kFlagGroundSky) mix(&kFlagGroundSky, sizeof(uint32_t));   // Sky-View の地面の項が変わる。OFF のときは何も足さない(従来と同じ鍵)
+    if (p.groundHaze > 0.0f) mix(&p.groundHaze, sizeof(float));   // 同上
     return h;
 }
 
@@ -108,9 +110,10 @@ inline void FillGpuParams(AtmosphereGpuParams& g, const AtmosphereSettings& s, c
     // 夜空の下限: 青みを付けて(星明かり + 大気光)
     setv3(g.nightSky, s.nightSkyNits * 0.55 * unitScale, s.nightSkyNits * 0.75 * unitScale, s.nightSkyNits * 1.0 * unitScale);
     g.apStrength = s.apStrength;
+    g.groundHaze = s.aerialPerspective ? std::max(s.groundHaze, 0.0f) : 0.0f;
     g.camPos[0] = camPosWorld[0]; g.camPos[1] = camPosWorld[1]; g.camPos[2] = camPosWorld[2];
     g.flags = (s.drawStars ? kFlagStars : 0u) | (s.drawMoon ? kFlagMoon : 0u) | (s.aerialPerspective ? kFlagAp : 0u)
-            | (light.isMoon ? kFlagLightIsMoon : 0u);
+            | (light.isMoon ? kFlagLightIsMoon : 0u) | (s.groundSkyLight ? kFlagGroundSky : 0u);
     setv3(g.moonDir, -sunDir.x, -sunDir.y, -sunDir.z);   // 月は太陽の反対側(従来の夜の月と同じ流儀)
 }
 

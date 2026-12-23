@@ -68,7 +68,16 @@ SHADOW_OUT_T PSMain(FSQuadVSOut i) : SV_TARGET
     // ★アクネ対策はワールド空間の実距離オフセットだけ（CSM の depthBias とは別物）。
     //   深度バイアスと違い「影が浮く（peter-panning）」が原理的に起きない。
     //   グレージング角ほど大きく押し出す（1/NdotL は真横で爆発するので線形項で頭打ち）。
+#if defined(RT_SHADOW_RG) && defined(RT_SHADOW_V2)
+    // 深度から戻した位置の誤差(深度の 2 目盛りぶんの距離)。近くでは 0 に近く、距離の 2 乗で増える。
+    //   ・遠くの床: 誤差が法線オフセットを超えると床が自分に当たり、数百 m 先が帯状に影になる → オフセットに足す。
+    //   ・床に接した物の下端: 位置が床のわずかに下へ落ちると床に当たり、根元に点が並ぶ → レイの始まりを少し先へ送る。
+    const float  posErr = length(RtWorldFromDepth(px, asfloat(asuint(d) - 2u)) - P);
+    const float  offset = gNormalBias * (1.0 + 3.0 * (1.0 - NdotL)) + 2.0 * posErr;
+    const float  tStart = 0.01 + 8.0 * posErr;
+#else
     const float  offset = gNormalBias * (1.0 + 3.0 * (1.0 - NdotL));
+#endif
     const float3 origin = P + N * offset;
 
 #if defined(RT_SHADOW_RG) && defined(RT_SHADOW_V2)
@@ -89,7 +98,7 @@ SHADOW_OUT_T PSMain(FSQuadVSOut i) : SV_TARGET
     const float tMax = (gMaxDistance > 0.0) ? gMaxDistance : RT_TMAX;
 #if defined(RT_SHADOW_RG) && defined(RT_SHADOW_V2)
     float hitT;
-    const float visT = RtTraceOcclusionT(origin, dir, 0.0, tMax, hitT);   // 遮蔽なしは hitT = 0（番兵）
+    const float visT = RtTraceOcclusionT(origin, dir, tStart, tMax, hitT);   // 遮蔽なしは hitT = 0（番兵）
     return float2(saturate(1.0 - (1.0 - visT) * saturate(gIntensity)), hitT);
 #else
     const float vis  = RtTraceOcclusion(origin, dir, 0.0, tMax);

@@ -7,6 +7,7 @@
 #include "renderer/Mesh.h"   // Scene のデストラクタが Mesh の完全型を要る
 #include "scene/Scene.h"
 #include "scene/SceneLookProfile.h"
+#include "scene/DefaultPrimitiveLook.h"
 
 #include <cmath>
 #include <cstdio>
@@ -215,9 +216,14 @@ int main()
             // 物理大気は ON、太陽の向きはライトのまま（W05-22 の方位 220° / 高度 38° を保つ）、色と強さは大気から
             const AtmosphereSettings& a = scene.GetAtmosphereSettings();
             CHECK(a.enabled && a.sunMode == 1 && a.driveSun && a.driveIBL);
+            CHECK(a.mieScattering[1] == AtmosphereSettings{}.mieScattering[1] * kEpicLookAerosol && a.mieAbsorption[2] == AtmosphereSettings{}.mieAbsorption[2] * kEpicLookAerosol);
+            CHECK(a.groundHaze == kEpicLookGroundHaze && a.aerialPerspective);
+            CHECK(a.groundSkyLight && !a.clouds.enabled && a.clouds.coverage == kEpicLookCloudCoverage);
             // 表示変換は UE Filmic、露出はヒストグラムの自動露出（手動 EV 1.0 のままでは昼が白飛びする）
             const PostProcessSettings& p = scene.GetPostSettings();
-            CHECK(p.tonemapper == 3 && p.exposureMode == 2);
+            CHECK(p.tonemapper == kEpicLookTonemapper && p.exposureMode == 2 && p.lightingUnits == kEpicLookLightingUnits);
+            // 派手な加工は入れない
+            CHECK(!p.bloomOn && !p.vignetteOn && !p.saturationOn && !p.contrastOn);
             CHECK(p.aeLowPercent > 0.0f && p.aeHighPercent < 1.0f && p.aeLowPercent < p.aeHighPercent);
             // V2 のシェーディングと Epic の太陽影
             CHECK(scene.GetShadingSettings().shadingRevision == 2);
@@ -236,6 +242,7 @@ int main()
             CHECK(scene.GetTaaSettings().upscaler == static_cast<int>(c.dlss ? upscale::Kind::Dlss : upscale::Kind::Taa));
             // W2-C1b（RQ-C19）: 新規シーン（Epic）の V2 の既定の切り替え（EXEC §2.17）。DLSS のときは TAA v2 は対象外。
             CHECK(scene.GetContactShadowSettings().mode == 1);
+            CHECK(scene.GetContactShadowSettings().surfaceThickness == (c.dxr ? kEpicLookContactThickness : ContactShadowSettings{}.surfaceThickness));
             CHECK(scene.GetVolumetricFogSettings().version == 2 && scene.GetVolumetricFogSettings().ambientMode == 2
                   && scene.GetVolumetricFogSettings().particleFogMode == 1);
             CHECK(scene.GetRtSettings().shadowDenoiseV2);
@@ -264,6 +271,41 @@ int main()
                   && a.GetPostSettings().evComp == b.GetPostSettings().evComp
                   && a.GetSsgiSettings().enabled == b.GetSsgiSettings().enabled);
         }
+    }
+
+    // =====================================================================
+    // 新しく作る箱・球・板の既定の材質（scene/DefaultPrimitiveLook.h）
+    // =====================================================================
+    {
+        MeshRenderer mr;
+        CHECK(!mr.hasColorTint && mr.overrideRoughness < 0.0f);   // MeshRenderer（= Scene::Spawn* / 読み込み）の既定は従来のまま
+        ApplyPrimitiveLook(mr);
+        CHECK(mr.hasColorTint && mr.colorTint.x == kDefaultPrimitiveLook.albedo && mr.colorTint.w == 1.0f
+              && mr.overrideRoughness == kDefaultPrimitiveLook.roughness && mr.overrideMetallic < 0.0f);
+        // 何も貼っていなければ灰色のまま。色テクスチャを貼ったら外れる（粗さは残る）
+        ReleaseDefaultPrimitiveTint(mr);
+        CHECK(mr.hasColorTint);
+        MeshRenderer::SetOverride(mr.overrideNormalTexture, 0, "textures/n.png");
+        ReleaseDefaultPrimitiveTint(mr);
+        CHECK(mr.hasColorTint);
+        MeshRenderer::SetOverride(mr.overrideAlbedoTexture, 0, "textures/a.png");
+        ReleaseDefaultPrimitiveTint(mr);
+        CHECK(!mr.hasColorTint && mr.colorTint.x == 1.0f && mr.overrideRoughness == kDefaultPrimitiveLook.roughness);
+        // 自分で決めた色は、テクスチャを貼っても残る
+        MeshRenderer red;
+        ApplyPrimitiveLook(red);
+        red.colorTint = {0.8f, 0.1f, 0.1f, 1.0f};
+        MeshRenderer::SetOverride(red.overrideAlbedoTexture, 0, "textures/a.png");
+        ReleaseDefaultPrimitiveTint(red);
+        CHECK(red.hasColorTint && red.colorTint.x == 0.8f);
+        // 発光弾（共有メッシュ）には当てない
+        MeshRenderer pfx;
+        pfx.instanced = true;
+        ApplyPrimitiveLook(pfx);
+        CHECK(!pfx.hasColorTint && pfx.overrideRoughness < 0.0f);
+        // 床の反射率は大気の地表と同じ（床の端が見えない条件）
+        CHECK(kNewSceneGroundLook.albedo == AtmosphereSettings{}.groundAlbedo[0]);
+        CHECK(!AtmosphereSettings{}.groundSkyLight && AtmosphereSettings{}.groundHaze == 0.0f);   // 既存シーンの既定は従来
     }
 
     std::printf("scene_look_profile_test: %d checks, %d failures\n", g_checks, g_failures);

@@ -161,6 +161,8 @@ void SetNextNewSceneProfile(const std::string& name)
     g_nextNewSceneProfile = ParseNewSceneProfile(name.c_str(), p) ? p : NewSceneProfile::Epic;
 }
 
+bool NextNewSceneIsEpic() { return g_nextNewSceneProfile == NewSceneProfile::Epic; }
+
 std::string ApplyNewSceneProfile(Application& app, bool giNewApplied)
 {
     const NewSceneProfile prof = g_nextNewSceneProfile;

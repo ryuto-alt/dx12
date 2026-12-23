@@ -79,6 +79,8 @@ struct AtmosphereSettings
     float ozoneCenterKm       = 25.0f;                                 // オゾン層の中心高度(2 層のテント。幅 = 中心の値の 1 倍)
     float ozoneWidthKm        = 15.0f;                                 // 中心から片側の幅(0 でオゾン無し)
     float groundAlbedo[3]     = {0.3f, 0.3f, 0.3f};                    // 地表アルベド(地平線下の色・多重散乱の地面反射)
+    bool  groundSkyLight      = false;                                 // 地平線の下の地面に空の光(環境光)も足す。false = 太陽の直接光だけ(従来)。新規シーンのルックが ON にする
+    float groundHaze          = 0.0f;                                  // 地表の薄い霞の濃さ [1/km](高さ 70m で 1/e)。遠くの地面が地平線の空の色へ溶ける。0 = なし(従来)。AP の合成と一緒に掛かる
     float sunAngularRadius    = 0.004675f;                             // 太陽の視半径 [rad](約 0.268°)
     float sunIlluminance      = 128000.0f;                             // 大気上端の太陽照度 [lux]
     float sunTint[3]          = {1.0f, 1.0f, 1.0f};                    // 太陽色の補正(白 = 上端では無彩色)
@@ -119,7 +121,7 @@ inline bool AtmosphereSettings::operator==(const AtmosphereSettings& o) const
         && eq3(mieScattering, o.mieScattering) && eq3(mieAbsorption, o.mieAbsorption)
         && mieScaleHeightKm == o.mieScaleHeightKm && mieG == o.mieG
         && eq3(ozoneAbsorption, o.ozoneAbsorption) && ozoneCenterKm == o.ozoneCenterKm && ozoneWidthKm == o.ozoneWidthKm
-        && eq3(groundAlbedo, o.groundAlbedo) && sunAngularRadius == o.sunAngularRadius
+        && eq3(groundAlbedo, o.groundAlbedo) && groundSkyLight == o.groundSkyLight && groundHaze == o.groundHaze && sunAngularRadius == o.sunAngularRadius
         && sunIlluminance == o.sunIlluminance && eq3(sunTint, o.sunTint)
         && moonIlluminance == o.moonIlluminance && eq3(moonTint, o.moonTint)
         && multiScatteringFactor == o.multiScatteringFactor && seaLevelY == o.seaLevelY

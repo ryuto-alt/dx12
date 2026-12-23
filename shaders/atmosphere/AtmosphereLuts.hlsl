@@ -8,6 +8,14 @@
 #include "AtmosphereCommon.hlsli"
 #include "../ibl/IBLCommon.hlsli"
 #include "AtmosphereSkyRadiance.hlsli"
+// ★AT_GROUND_V2=1(AtmosphereSvV2_CS / AtmosphereApV2_PS): 地平線の下の地面の新しい式(空の光・床と同じ BRDF・地表の霞)。
+//   groundSkyLight か groundHaze を使うシーンだけがこの .cso を選ぶ。従来の .cso の命令列は変わらない。
+#ifdef AT_GROUND_V2
+// 地表の反射をシーンの床(BRDF v2)と同じ式にする(純関数だけを使う)。
+#define UNO_SHADING_V2 1
+#define UNO_BRDFV2_MATH_ONLY 1
+#include "../forward/BrdfV2.hlsli"
+#endif
 
 RWTexture2D<float4>        gOutT    : register(u0);
 RWTexture2D<float4>        gOutMs   : register(u1);
@@ -98,6 +106,45 @@ void MultiScatteringCS(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
 }
 
 // ---------------------------------------------------------------------------
+#ifdef AT_GROUND_V2
+// 地表の点 P が空から受ける水平面の放射照度(光源の照度 1 あたり)。AT_FLAG_GROUND_SKY のときだけ使う。
+// 位相を等方にすると放射輝度は方位でほとんど変わらないので、天頂角だけの求積で足りる(エネルギーは保たれる)。
+//   E = 2π ∫ L(μ) μ dμ。u = μ^2 と置くと E = π ∫ L(sqrt(u)) du(中点則 6 点)
+float3 AtGroundSkyIrradiance(float3 P, float3 lightDir)
+{
+    const float3 up = normalize(P);
+    const float3 side = normalize(cross(up, float3(0.0, 0.0, 1.0)));
+    float3 sum = 0;
+    [loop]
+    for (uint k = 0u; k < 6u; ++k)
+    {
+        const float mu = sqrt((float(k) + 0.5) / 6.0);
+        const float3 d = side * sqrt(1.0 - mu * mu) + up * mu;
+        sum += AtIntegrate(P + up * 1e-3, d, lightDir, 16.0, false, true, false, 9.0e6, false, false, 0.0).L;
+    }
+    return sum * (AT_PI / 6.0);
+}
+
+// 地表の BRDF(新規シーンの床と同じ、誘電体 F0 = 0.04・粗さ 0.9。DefaultPrimitiveLook.h の kNewSceneGroundLook)。
+static const float AT_GROUND_ROUGH = 0.9;
+float AtGroundLayerAlbedo(float mu)
+{
+    const float A = UnoV2AnalyticA(mu, AT_GROUND_ROUGH), B = UnoV2AnalyticB(mu, AT_GROUND_ROUGH);
+    return UnoV2LayerAlbedo(0.04, 1.0, A, B, A + B).x;
+}
+float3 AtGroundBrdf(float3 N, float3 V, float3 L, float NoV, float NoL, out float EFo)
+{
+    EFo = AtGroundLayerAlbedo(NoV);
+    const float3 H = normalize(V + L);
+    const float3 F = 0.04 + 0.96 * pow(saturate(1.0 - dot(V, H)), 5.0);
+    // 平均アルベドは mu = 2/3 の値で代用する(F0 = 0.04 では 0.05 前後で、差は 1% に満たない)
+    const float kD = UnoV2SymKd(EFo, AtGroundLayerAlbedo(NoL), AtGroundLayerAlbedo(2.0 / 3.0)).x;
+    return kD * UnoV2EonDiffuse(gGroundAlbedo, AT_GROUND_ROUGH, NoV, NoL, dot(L, V))
+         + UnoV2Specular(max(NoV, 1e-3), max(NoL, 1e-3), saturate(dot(N, H)), F, AT_GROUND_ROUGH * AT_GROUND_ROUGH, 1.0, UNO_BRDF2_CORRELATED);
+}
+#endif // AT_GROUND_V2
+
+// ---------------------------------------------------------------------------
 [numthreads(8, 8, 1)]
 void SkyViewCS(uint3 id : SV_DispatchThreadID)
 {
@@ -114,6 +161,35 @@ void SkyViewCS(uint3 id : SV_DispatchThreadID)
                              viewZenithSin * sqrt(saturate(1.0 - lightViewCos * lightViewCos)));
 
     AtScatterResult r = AtIntegrate(worldPos, worldDir, sunDir, 64.0, true, true, true, 9.0e6, false, false, 0.0);
+#ifdef AT_GROUND_V2
+    if ((gFlags & AT_FLAG_GROUND_SKY) != 0u)
+    {
+        // 地面は太陽の直接光に加えて空の光も受ける。これが無いと地平線の下だけ黄色く暗くなり、シーンの床とつながらない。
+        const float tGround = AtRaySphereNearest(worldPos, worldDir, gBottomR);
+        if (tGround > 0.0)
+        {
+            const float3 P = worldPos + tGround * worldDir;
+            const float3 up = normalize(P);
+            // 太陽の直接光は AtIntegrate がランバートで足している。床の材質(粗い面の EON の拡散 + 鏡面)との差をここで足す。
+            // 差を入れないと、床の端の明るさが太陽の向きでずれて段差に見える。
+            const float NoV = saturate(-dot(up, worldDir)), NoL = saturate(dot(up, sunDir));
+            const float3 E = AtTransmittanceToLight(P, sunDir) * NoL;
+            float EFo;
+            const float3 f = AtGroundBrdf(up, -worldDir, sunDir, NoV, NoL, EFo);
+            const float3 sky = AtGroundSkyIrradiance(P, sunDir) / AT_PI * (gGroundAlbedo * (1.0 - EFo) + EFo);
+            r.L = max(r.L + r.transmittance * (E * (f - gGroundAlbedo / AT_PI) + sky), 0.0);
+        }
+    }
+    if (gGroundHaze > 0.0)
+    {
+        const float tG = AtRaySphereNearest(worldPos, worldDir, gBottomR);
+        if (tG > 0.0)
+        {
+            const float3 horizon = AtIntegrate(worldPos, AtHorizonDir(worldDir), sunDir, 32.0, false, true, true, 9.0e6, false, false, 0.0).L;
+            r.L = lerp(horizon, r.L, AtGroundHazeT(worldDir.y, tG));
+        }
+    }
+#endif
     gOutSv[id.xy] = float4(r.L, 1.0);
 }
 

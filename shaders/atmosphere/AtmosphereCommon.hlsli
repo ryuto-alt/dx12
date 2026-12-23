@@ -28,6 +28,7 @@
 #define AT_FLAG_MOON     2u
 #define AT_FLAG_AP       4u
 #define AT_FLAG_LIGHT_IS_MOON 8u
+#define AT_FLAG_GROUND_SKY 16u
 
 // ---------------------------------------------------------------------------
 //  パラメータと LUT の置き場(2 通り)
@@ -51,7 +52,7 @@ static float3 gMoonTopE;     static float gMoonAngRad;
 static float3 gPoleAxis;     static float gStarAngle;
 static float3 gNightSky;     static float gApStrength;
 static float3 gCamPos;       static uint  gFlags;
-static float3 gMoonDir;      static float gPad0;
+static float3 gMoonDir;      static float gGroundHaze;
 static float4x4 gInvViewProj;
 static float4x4 gInvViewProjJ;
 
@@ -70,7 +71,7 @@ void AtLoadParams()
     gSunDir = r8.xyz; gApMaxKm = r8.w;   gSunTopE = r9.xyz; gApStartKm = r9.w;
     gMoonTopE = r10.xyz; gMoonAngRad = r10.w;   gPoleAxis = r11.xyz; gStarAngle = r11.w;
     gNightSky = r12.xyz; gApStrength = r12.w;   gCamPos = r13.xyz; gFlags = asuint(r13.w);
-    gMoonDir = r14.xyz; gPad0 = r14.w;
+    gMoonDir = r14.xyz; gGroundHaze = r14.w;
     gInvViewProj = float4x4(asfloat(b.Load4(240)), asfloat(b.Load4(256)), asfloat(b.Load4(272)), asfloat(b.Load4(288)));
     gInvViewProjJ = float4x4(asfloat(b.Load4(304)), asfloat(b.Load4(320)), asfloat(b.Load4(336)), asfloat(b.Load4(352)));
 }
@@ -96,7 +97,7 @@ cbuffer AtmosphereCB : register(b0)
     float3 gPoleAxis;     float gStarAngle;      // 天の北極の向き(ワールド)/ 星空の回転角
     float3 gNightSky;     float gApStrength;     // 夜空の下限輝度 RGB(シーン単位)/ AP の濃さ
     float3 gCamPos;       uint  gFlags;          // カメラのワールド位置[m]
-    float3 gMoonDir;      float gPad0;           // 月へ向かう向き(ワールド)
+    float3 gMoonDir;      float gGroundHaze;     // 月へ向かう向き(ワールド)/ 地表の霞の濃さ [1/km]
     float4x4 gInvViewProj;    // ジッタなし・行ベクトル mul 用に転置済み(AP LUT のレイ方向)
     float4x4 gInvViewProjJ;   // ジッタあり(スカイ / AP 合成の画素レイ・深度復元)
 };
@@ -438,6 +439,25 @@ float2 AtSkyViewParamsToUv(bool intersectGround, float viewZenithCos, float ligh
 }
 
 // ワールド方向 dir(単位)の空の放射輝度(照度 1 あたり)を Sky-View LUT から引く。カメラは (0, R + gCamAlt, 0)。
+// 地表の薄い霞(gGroundHaze > 0 のときだけ)。カメラから dirY(向きの y)の方向へ distKm 進んだときの透過率。
+//   濃さは高さ 70m で 1/e。色は地平線の空(AtHorizonDir の向き)を使う。
+//   空の LUT の地面と AP の合成が同じ関数を使うので、床の端と地平線がつながる。
+//   遠景の霞の開始距離(gApStartKm。既定 100m)より手前には掛けない(暗い屋内の壁に、外の地平線の明るさの霞が乗るのを防ぐ)。
+float AtGroundHazeT(float dirY, float distKm)
+{
+    const float H = 0.07;
+    const float len = distKm - gApStartKm;
+    if (len <= 0.0) return 1.0;
+    const float x = clamp(dirY * len / H, -60.0, 60.0);
+    const float avg = (abs(x) < 1e-3) ? 1.0 : (1.0 - exp(-x)) / x;
+    return exp(-gGroundHaze * exp(-max(gCamAlt + dirY * gApStartKm, 0.0) / H) * len * avg);
+}
+float3 AtHorizonDir(float3 dir)   // 同じ方位の、地平線の 1 度上
+{
+    const float2 h = dir.xz / max(length(dir.xz), 1e-5);
+    return float3(h.x * 0.99985, 0.01745, h.y * 0.99985);
+}
+
 float3 AtSampleSkyView(float3 dir)
 {
     float h = gCamAlt;

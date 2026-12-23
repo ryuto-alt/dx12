@@ -1,4 +1,5 @@
 #include "editor/EditorLayer.h"
+#include "scene/DefaultPrimitiveLook.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorTheme.h"
 #include "editor/UiWidgets.h"
@@ -683,6 +684,7 @@ void EditorLayer::Render(bool isPlaying,
                         std::string rel = (abs.rfind(base, 0) == 0) ? abs.substr(base.size()) : abs;
 
                         MeshRenderer::SetOverride(mr.materialAsset, pick.submeshIndex, rel);
+                        ReleaseDefaultPrimitiveTint(mr);
 
                         // UVタイリングが既定値(1.0)のままなら .dxmat の値を初期値としてコピー
                         // ★ここは頂点バッファへ焼く（ApplyUVScale）ので、値を戻すだけの
