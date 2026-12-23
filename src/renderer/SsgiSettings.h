@@ -22,6 +22,16 @@ struct SsgiSettings
     float feedback    = 0.92f;  // 時間蓄積の履歴比率(0.8..0.98)。0.98 超は TAA と二重残像
     bool  iblFallback = true;   // レイがミスしたら irradiance キューブを積む（★カメラ回転で明るさが変動しないために必須）
     bool  temporalFix = false;  // W2-C1: C12 の時間蓄積の修正（読むのは C12。既定 false = 従来）
+
+    // ---- W3-C5 / LS-07: SSILVB（可視性ビットマスク。renderer/ScreenSpaceLightingPass.h）----
+    // 0 = 従来（GTAO と SSGI の 2 本）。1 = SSILVB が AO・近距離の照り返し・ベント法線を 1 本で出し、GTAO と SSGI を止める。
+    //   効くのは V2 のシーン（shadingRevision=2）で ssao.enabled か ssgi.enabled のどちらかが立っているときだけ。それ以外は従来の経路へ戻る。
+    //   intensity / radius / clampValue / feedback は SSILVB も読む。rayCount / stepCount / thickness / iblFallback は読まない。
+    int   algorithm      = 0;
+    int   sliceCount     = 2;      // 1 画素あたりのスライス（画面上の向き）の数 (1..4)
+    int   sliceSteps     = 12;     // 1 スライスのサンプル数（左右の合計。4..32）
+    float thicknessNear  = 0.3f;   // 遮蔽物の厚み(m) = clamp(thicknessNear + thicknessScale * 視深度, 0.1, 0.8)
+    float thicknessScale = 0.01f;
 };
 
 } // namespace dx12e

@@ -30,6 +30,7 @@ inline constexpr std::uint32_t kFlagGtso        = 1u << 2;
 inline constexpr std::uint32_t kFlagCsmReceiver  = 1u << 3;   // W1-C6: Epic の動的 CSM の受光側の法線オフセット（V2 の中だけ）
 inline constexpr std::uint32_t kFlagGatherPcss    = 1u << 4;   // W1-C6: Gather ベースの PCSS（動的 CSM の分だけ）
 inline constexpr std::uint32_t kFlagCascadeDither  = 1u << 5;   // W1-C6: カスケード境界のブレンドを IGN のディザで片方だけサンプルする（TAA / DLSS に平均させる）
+inline constexpr std::uint32_t kFlagBentNormalAo   = 1u << 6;   // W3-C5: t8 = SSILVB（可視率 / ベント法線 / 円錐）、t17 = 足す照り返し。ビューごとに WithBentNormalAo で書く
 inline constexpr std::uint32_t kFlagMask        = 0xFFu;   // シェーダは下位 8 ビットだけ読む（上は将来の機能のために空ける）
 
 inline constexpr float kMaxStrength = 2.0f;   // microShadowK / horizonK の上限（0 = 効果なし相当、1 = 標準）
@@ -65,6 +66,13 @@ inline std::uint32_t PackFlags(const ShadingSettings& s, const ShadowPcssSetting
         if (p.cascadeDitherBlend) f |= kFlagCascadeDither;
     }
     return f;
+}
+
+// W3-C5: SSILVB が t8 / t17 を作ったビューだけ立てる。PackFlags は設定から決まる分だけなので、ビューを描く直前に RenderView がこの関数で付け外しする
+//   （副ビューは主ビューの値を写すため、落とす側も要る）。V2 でない（x = 0 の可能性がある）シーンでは SSILVB 自体が走らない。
+inline std::uint32_t WithBentNormalAo(std::uint32_t flags, bool on)
+{
+    return on ? (flags | kFlagBentNormalAo) : (flags & ~kFlagBentNormalAo);
 }
 
 // _clusterReserved[2] の x / y / z（w は触らない）。

@@ -9,6 +9,7 @@
 #include "core/Types.h"
 #include "renderer/SsrSettings.h"
 #include "renderer/SsgiSettings.h"
+#include "renderer/ScreenSpaceLightingPass.h"
 
 namespace dx12e
 {
@@ -59,7 +60,11 @@ public:
     bool HasHistory() const { return m_colorValid; }
 
     // 履歴を捨てる（リサイズ / シーンロード / Play↔Editor 遷移 / ビューポート矩形変更）。
-    void InvalidateHistory() { m_colorValid = false; m_ssgiHistValid = false; }
+    void InvalidateHistory() { m_colorValid = false; m_ssgiHistValid = false; m_lighting.InvalidateHistory(); }
+
+    // SSILVB（SsgiSettings::algorithm == 1）。寿命・リサイズ・履歴の破棄が同じなのでここで持つ（使うまで GPU の物は作らない）。
+    ScreenSpaceLightingPass&       Lighting()       { return m_lighting; }
+    const ScreenSpaceLightingPass& Lighting() const { return m_lighting; }
 
     // ポストチェーンの直前に呼ぶ。このフレームの HDR シーンカラーを退避し、ハーフ版も作る。
     // sceneRT は COPY_SOURCE へ遷移されるので、呼び出し側は続けて必要な状態へ戻すこと。
@@ -142,6 +147,7 @@ private:
     bool m_colorValid    = false;   // 前フレームカラーが有効か
     bool m_ssgiHistValid = false;   // SSGI の時間蓄積履歴が有効か
     std::wstring m_shaderDir;
+    ScreenSpaceLightingPass m_lighting;
 };
 
 } // namespace dx12e

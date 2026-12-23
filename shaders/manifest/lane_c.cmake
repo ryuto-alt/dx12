@@ -37,6 +37,13 @@ uno_shader(NAME FogScatterV2_CS    FILE fog/FogScatter.hlsl  ENTRY CSScatter   P
 uno_shader(NAME FogTemporalV2_CS   FILE fog/FogIntegrate.hlsl ENTRY CSTemporal  PROFILE cs_6_6 DEFINES UNO_FOG_V2=1 NEW)
 uno_shader(NAME FogIntegrateV2_CS  FILE fog/FogIntegrate.hlsl ENTRY CSIntegrate PROFILE cs_6_6 DEFINES UNO_FOG_V2=1 NEW)
 uno_shader(NAME FogSkyShV2_CS      FILE fog/FogSkySh.hlsl    ENTRY CSSkySh     PROFILE cs_6_6 DEFINES UNO_FOG_V2=1 NEW)
+# SSILVB（W3-C5 LS-07。ssgi.algorithm=1 のときだけ使う。専用 RS・cs_6_6 = バインドレス。ShaderRegistry.cpp と同期）
+uno_shader(NAME SsilvbCapture_CS   FILE screenspace/SSILVB.hlsl ENTRY CSCapture  PROFILE cs_6_6 NEW)
+uno_shader(NAME SsilvbPrep_CS      FILE screenspace/SSILVB.hlsl ENTRY CSPrep     PROFILE cs_6_6 NEW)
+uno_shader(NAME SsilvbTrace_CS     FILE screenspace/SSILVB.hlsl ENTRY CSTrace    PROFILE cs_6_6 NEW)
+uno_shader(NAME SsilvbTemporal_CS  FILE screenspace/SSILVB.hlsl ENTRY CSTemporal PROFILE cs_6_6 NEW)
+uno_shader(NAME SsilvbSpatial_CS   FILE screenspace/SSILVB.hlsl ENTRY CSSpatial  PROFILE cs_6_6 NEW)
+uno_shader(NAME SsilvbUpsample_CS  FILE screenspace/SSILVB.hlsl ENTRY CSUpsample PROFILE cs_6_6 NEW)
 # ==== lane-C:shaders end ====
 
 # ==== lane-C:cf begin ====

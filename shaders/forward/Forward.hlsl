@@ -36,7 +36,11 @@ SamplerState g_iblSampler     : register(s2);  // LINEAR CLAMP（mip有, irradia
 SamplerState g_brdfSampler    : register(s3);  // LINEAR CLAMP（mipなし, LUT 用）
 
 // SSAO（スクリーン空間 AO。フル解像度・同一ビューポート前提でピクセル直読み）
+#ifdef UNO_SHADING_V2
+Texture2D<float4> g_ssao       : register(t8);   // W3-C5: R = 可視率 / GB = ベント法線 / A = 円錐の cos（SSILVB。GTAO のときは R だけ）
+#else
 Texture2D<float> g_ssao        : register(t8);
+#endif
 SamplerState     g_ssaoSampler : register(s4);  // POINT CLAMP（未使用だが RootSig 整合のため宣言）
 
 // コンタクトシャドウ（深度バッファのスクリーン空間レイマーチ。1=遮蔽なし）。

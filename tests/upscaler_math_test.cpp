@@ -44,6 +44,12 @@ int main()
     Check(JitterPhaseCount(0, 1920) == 8,     "0 除算しない");
 
     // (B) ミップバイアス
+    {
+        const float p0[3] = {1, 2, 3}, f0[3] = {0, 0, 1}, p1[3] = {1, 2, 12.9f}, p2[3] = {1, 2, 13.1f};
+        const float f30[3] = {0.5f, 0, 0.8660254f}, f45[3] = {0.7071068f, 0, 0.7071068f};
+        Check(!IsCameraCut(p0, f0, p1, f30), "9.9m と 30 度はカットではない");
+        Check(IsCameraCut(p0, f0, p2, f0) && IsCameraCut(p0, f0, p0, f45), "10m 超 / 40 度超はカット");
+    }
     Check(feq(TextureMipBias(1920, 1920), -1.0f), "DLAA は -1.0");
     Check(feq(TextureMipBias(1280, 1920), -1.585f, 1e-3f), "Quality(1.5x) は -1.585");
     Check(feq(TextureMipBias(1114, 1920), -1.786f, 2e-3f), "Balanced は -1.786");

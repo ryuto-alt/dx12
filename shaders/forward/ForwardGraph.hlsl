@@ -36,7 +36,11 @@ Texture2D    g_brdfLUT        : register(t7);
 SamplerState g_iblSampler     : register(s2);  // LINEAR CLAMP（mip 有）
 SamplerState g_brdfSampler    : register(s3);  // LINEAR CLAMP（mip なし）
 
+#ifdef UNO_SHADING_V2
+Texture2D<float4> g_ssao       : register(t8);   // W3-C5: R = 可視率 / GB = ベント法線 / A = 円錐の cos（SSILVB。GTAO のときは R だけ）
+#else
 Texture2D<float> g_ssao        : register(t8);
+#endif
 SamplerState     g_ssaoSampler : register(s4);  // POINT CLAMP
 
 // g_contactShadow(t11) は Lighting.hlsli で宣言（RGBA8: R=太陽 / GBA=ローカル光 3 灯）

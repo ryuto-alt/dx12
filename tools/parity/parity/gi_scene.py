@@ -135,7 +135,7 @@ def to_engine_scene(scene: GiScene) -> dict:
         "version": 1, "shadows": True, "entities": ents,
         "ssao": {"enabled": False}, "contactShadow": {"enabled": False}, "ssr": {"enabled": False},
         "ssgi": {"enabled": False}, "taa": {"enabled": False},
-        "raytracing": {"shadowEnabled": False, "aoEnabled": False,
+        "raytracing": {"shadowEnabled": False, "aoEnabled": False, "reflectionHalfRes": bool(scene.data.get("reflectionHalfRes", False)),   # 実行中に切り替えないよう最初から入れる
                        "ddgi": {"enabled": False, **ddgi_grid(scene.data["ddgi"]), "rayLength": 30.0, "hysteresis": 0.97,
                                 "intensity": 1.0, "normalBias": 0.02, "bounceIntensity": 0.0}},
         "skybox": {"drawSkybox": True, "envMapPath": "__procedural_sky__", "iblIntensity": 1.0, "skyboxIntensity": 1.0},

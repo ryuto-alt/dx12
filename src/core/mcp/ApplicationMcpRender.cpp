@@ -143,11 +143,16 @@ void McpRegistrar::RegisterRender(Application& app, McpContext& ctx)
                               {"rayCount", s.rayCount}, {"stepCount", s.stepCount},
                               {"clampValue", s.clampValue}, {"feedback", s.feedback},
                               {"iblFallback", s.iblFallback},
-                              {"active", s.enabled && app.ScreenSpaceViewSupported()}};
+                              {"algorithm", s.algorithm}, {"sliceCount", s.sliceCount}, {"sliceSteps", s.sliceSteps},
+                              {"thicknessNear", s.thicknessNear}, {"thicknessScale", s.thicknessScale},
+                              {"active", s.enabled && app.ScreenSpaceViewSupported()},
+                              // 今フレーム SSILVB で描いたか（algorithm=1 でも V2 でない / 正射なら false = 従来の経路）と、作った画像の VRAM
+                              {"ssilvbActive", app.m_screenSpaceGi && app.m_screenSpaceGi->Lighting().RanLastFrame()},
+                              {"ssilvbVramMB", app.m_screenSpaceGi ? static_cast<double>(app.m_screenSpaceGi->Lighting().VramBytes()) / 1048576.0 : 0.0}};
         });
 
-    app.McpDefine("set_ssgi", "clampValue:any,enabled:any,feedback:any,iblFallback:any,intensity:any,radius:any,"
-              "rayCount:any,stepCount:any,thickness:any", MCP_REG_HANDLER
+    app.McpDefine("set_ssgi", "algorithm:any,clampValue:any,enabled:any,feedback:any,iblFallback:any,intensity:any,radius:any,"
+              "rayCount:any,sliceCount:any,sliceSteps:any,stepCount:any,thickness:any,thicknessNear:any,thicknessScale:any", MCP_REG_HANDLER
         {
             auto& s = app.m_scene->GetSsgiSettings();
             s.enabled     = params.value("enabled",     s.enabled);
@@ -159,6 +164,11 @@ void McpRegistrar::RegisterRender(Application& app, McpContext& ctx)
             s.clampValue  = params.value("clampValue",  s.clampValue);
             s.feedback    = params.value("feedback",    s.feedback);
             s.iblFallback = params.value("iblFallback", s.iblFallback);
+            s.algorithm      = McpIntParam(params, "algorithm", s.algorithm, 0, 1);
+            s.sliceCount     = McpIntParam(params, "sliceCount", s.sliceCount, 1, 4);
+            s.sliceSteps     = McpIntParam(params, "sliceSteps", s.sliceSteps, 4, 32);
+            s.thicknessNear  = McpFloatParam(params, "thicknessNear", s.thicknessNear, 0.0f, 2.0f);
+            s.thicknessScale = McpFloatParam(params, "thicknessScale", s.thicknessScale, 0.0f, 0.2f);
             resp["ok"] = true;
             resp["result"] = {{"applied", true}};
         });

@@ -1296,8 +1296,21 @@ bool AppAccess::AreaLightsV2Ready(const Application& app)
 bool AppAccess::LutV2Usable(const Application& app)
 {
     if (!app.m_scene || !app.m_iblReady || !app.m_iblBaker) return false;
-    if (s_shadingRevApplied != 2) return false;
     if (!shadingv2::UsesLutV2(app.m_scene->GetShadingSettings(), app.m_iblBaker->IsBrdfLutV2Ready())) return false;
+    return AllScenePsosV2(app);
+}
+
+bool AppAccess::SsilvbWanted(const Application& app)
+{
+    if (!app.m_scene || app.m_scene->GetSsgiSettings().algorithm != 1) return false;
+    if (app.m_scene->GetShadingSettings().shadingRevision != 2) return false;
+    if (!app.m_scene->GetSSAOSettings().enabled && !app.m_scene->GetSsgiSettings().enabled) return false;
+    return AllScenePsosV2(app);
+}
+
+bool AppAccess::AllScenePsosV2(const Application& app)
+{
+    if (s_shadingRevApplied != 2) return false;
     // V2 を要求したのに V1 の PS へ縮退した PSO が 1 本でもあれば、全体を V1 の LUT に戻す（V2 の PS もフラグが落ちて V1 の読み方をする）
     if (s_v2Degraded[0] || s_v2Degraded[1] || s_v2Degraded[2]) return false;
     if (app.m_water && app.m_water->IsReady() && app.m_water->V2PsoCount() <= 0) return false;
@@ -1421,7 +1434,9 @@ void Application::RegisterShaderReloadHandlers()
         m_shaderManager->RegisterReloadHandler(
             { L"ScreenSpace_VS.cso", L"SsrTrace_PS.cso", L"SsrUpsample_PS.cso",
               L"SsgiTrace_PS.cso", L"SsgiTemporal_PS.cso", L"SsgiUpsample_PS.cso",
-              L"ColorDownsample_PS.cso" },
+              L"ColorDownsample_PS.cso",
+              L"SsilvbCapture_CS.cso", L"SsilvbPrep_CS.cso", L"SsilvbTrace_CS.cso",
+              L"SsilvbTemporal_CS.cso", L"SsilvbSpatial_CS.cso", L"SsilvbUpsample_CS.cso" },
             [this]() { m_screenSpaceGi->RecreatePipelines(*m_graphicsDevice); });
     }
     if (m_rtScreenPass)

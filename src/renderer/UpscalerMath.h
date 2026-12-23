@@ -114,4 +114,14 @@ inline JitterPx NdcJitterToPixels(float jxNdc, float jyNdc, u32 renderW, u32 ren
     return { jxNdc * 0.5f * static_cast<float>(renderW), -jyNdc * 0.5f * static_cast<float>(renderH) };
 }
 
+// カメラのカット（1 フレームで 10 m を超える移動 / 40 度を超える向きの変化）。画面空間の履歴を捨てる合図。
+// ★判定はここ 1 か所だけ（DLSS の UpscalerPass::ObserveCamera と SSILVB が使う）。fwd は正規化済み。
+inline bool IsCameraCut(const float prevPos[3], const float prevFwd[3], const float pos[3], const float fwd[3])
+{
+    const float dx = pos[0] - prevPos[0], dy = pos[1] - prevPos[1], dz = pos[2] - prevPos[2];
+    const float moved = dx * dx + dy * dy + dz * dz;
+    const float cosA  = fwd[0] * prevFwd[0] + fwd[1] * prevFwd[1] + fwd[2] * prevFwd[2];
+    return moved > 10.0f * 10.0f || cosA < 0.766f;   // 10 m / cos(40°)
+}
+
 } // namespace dx12e::upscale

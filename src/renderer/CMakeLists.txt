@@ -22,6 +22,7 @@ add_library(Renderer STATIC
     DlssBackend.cpp           # NVIDIA DLSS（NGX）。UNO_ENABLE_DLSS が無いビルドでは「使えない」を返すだけ
     RenderDebugPass.cpp
     ScreenSpaceGiPass.cpp
+    ScreenSpaceLightingPass.cpp    # W3-C5: SSILVB（可視性ビットマスク。AO + 近距離の間接光 + ベント法線）
     AccelerationStructure.cpp
     RaytracingScene.cpp
     RtScreenPass.cpp

@@ -525,6 +525,17 @@ const std::vector<ShaderSource>& BuildRegistry()
             { "fog/FogCommon.hlsli" },
         },
         {
+            // SSILVB（W3-C5。lane_c.cmake と同期）。
+            "screenspace/SSILVB.hlsl",
+            { { L"SsilvbCapture_CS.cso",  L"CSCapture",  L"cs_6_6" },
+              { L"SsilvbPrep_CS.cso",     L"CSPrep",     L"cs_6_6" },
+              { L"SsilvbTrace_CS.cso",    L"CSTrace",    L"cs_6_6" },
+              { L"SsilvbTemporal_CS.cso", L"CSTemporal", L"cs_6_6" },
+              { L"SsilvbSpatial_CS.cso",  L"CSSpatial",  L"cs_6_6" },
+              { L"SsilvbUpsample_CS.cso", L"CSUpsample", L"cs_6_6" } },
+            { "screenspace/ScreenSpaceCommon.hlsli" },
+        },
+        {
             // 散乱ライティング + 時間再投影 compute。ClusterCommon.hlsli はクラスタライトの散乱で使う。
             "fog/FogScatter.hlsl",
             { { L"FogScatter_CS.cso", L"CSScatter", L"cs_6_0" },

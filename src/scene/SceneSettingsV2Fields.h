@@ -56,9 +56,14 @@
     F(dropletDiameterUm)
 #define UNO_SV2_VOLUMETRICFOG(B, F, I, V, S) UNO_SV2_VOLUMETRICFOG_LANE_C(B, F, I, V, S)
 
-// ---- ssgi（C12）----
+// ---- ssgi（C12 / SSILVB = W3-C5）----
 #define UNO_SV2_SSGI_LANE_C(B, F, I, V, S) \
-    B(temporalFix)
+    B(temporalFix)                          \
+    I(algorithm)                            \
+    I(sliceCount)                           \
+    I(sliceSteps)                           \
+    F(thicknessNear)                        \
+    F(thicknessScale)
 #define UNO_SV2_SSGI(B, F, I, V, S) UNO_SV2_SSGI_LANE_C(B, F, I, V, S)
 
 // ---- rt（CF7）----

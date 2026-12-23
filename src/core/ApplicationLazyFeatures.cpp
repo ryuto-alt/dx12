@@ -123,7 +123,8 @@ struct AppAccess::LazyImpl
     {
         const Scene* s = a.m_scene.get();
         if (!s) return false;
-        return s->GetSsrSettings().enabled || s->GetSsgiSettings().enabled;
+        return s->GetSsrSettings().enabled || s->GetSsgiSettings().enabled
+            || (s->GetSsgiSettings().algorithm == 1 && s->GetSSAOSettings().enabled);   // SSILVB は ScreenSpaceGiPass が持つ
     }
 
     // ---- 作る本体（元の Initialize の中身をそのまま移した） ----
