@@ -174,6 +174,7 @@ void AppAccess::FreezeTick(Application& app)
 void McpRegistrar::RegisterLaneC(Application& app, McpContext& ctx)
 {
     using namespace appdetail;
+    AppAccess::RegisterCfMcp(app);   // get_vram_budget / get_rt_stats / get・set_frame_latency（定義は下の lane-C:cf。呼び出しが抜けていて unknown method になっていた）
     // W1-C7: 品質プリセット。set は計画をシーンの設定へ書く（Undo は呼び出し 1 回分）。get は今の構成と縮退を返す。
     app.McpDefine("get_quality_preset", "", MCP_REG_HANDLER
         {
