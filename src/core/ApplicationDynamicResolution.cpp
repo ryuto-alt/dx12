@@ -199,7 +199,7 @@ struct AppAccess::DrsImpl
         a.ApplyRenderResolution(maxW, maxH, outW, outH);
 
         s.dlss = a.DlssWanted();
-        s.dlssQuality = WantedQuality(a);
+        s.dlssQuality = WantedQuality(a, outW, outH);
         s.levels.clear();
         s.dims.clear();
         u32 nW = 0, nH = 0, xW = 0, xH = 0;
@@ -265,9 +265,9 @@ struct AppAccess::DrsImpl
     }
 
     // シーンの品質に「自動」の段の調整を掛けた後の値（描画側の df.quality と同じ）
-    static upscale::DlssQuality WantedQuality(const Application& a)
+    static upscale::DlssQuality WantedQuality(const Application& a, u32 outW, u32 outH)
     {
-        return Quality(upscale::ClampQuality(qualitytuning::DlssQuality(a.m_scene->GetTaaSettings().dlssQuality)));
+        return Quality(upscale::ClampQuality(qualitytuning::DlssQuality(a.m_scene->GetTaaSettings().dlssQuality, outW, outH)));
     }
 
     // 動的解像度を使わないときに UpdateRenderResolution が選ぶ内部解像度（同じ純関数 PlanRenderSizes で出す）。
@@ -320,7 +320,7 @@ struct AppAccess::DrsImpl
             s.restart = false;
             if (why.empty() && (outW != s.outW || outH != s.outH)) why = "出力の大きさが変わった";
             if (why.empty() && a.DlssWanted() != s.dlss)           why = "アップスケーラが変わった";
-            if (why.empty() && s.dlss && WantedQuality(a) != s.dlssQuality) why = "DLSS の品質が変わった";
+            if (why.empty() && s.dlss && WantedQuality(a, outW, outH) != s.dlssQuality) why = "DLSS の品質が変わった";
             if (why.empty() && s.params.maxScale <= 0.0f)
             {
                 u32 w = 0, h = 0;
