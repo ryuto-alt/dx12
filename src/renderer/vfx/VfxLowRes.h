@@ -83,6 +83,8 @@ private:
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoReduce, m_psoDepthWrite, m_psoComposite, m_psoCoverage;
     Microsoft::WRL::ComPtr<ID3D12Resource> m_color, m_minmax, m_depth;
     LeveledTexture m_levels[3];   // 動的解像度の間だけ（color / minmax / depth）
+    void ReleaseLevels();         // 段階の組を手放し、元の記述子の番号へ戻す
+    reslevel::EndHook m_drsEnd{[this] { ReleaseLevels(); }};
     D3D12_RESOURCE_STATES m_colorState = D3D12_RESOURCE_STATE_COMMON, m_minmaxState = D3D12_RESOURCE_STATE_COMMON, m_depthState = D3D12_RESOURCE_STATE_COMMON;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> m_rtvHeap, m_dsvHeap;
     D3D12_CPU_DESCRIPTOR_HANDLE m_rtv{}, m_dsv{}, m_dsvRo{};

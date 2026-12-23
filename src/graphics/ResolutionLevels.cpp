@@ -29,6 +29,7 @@ struct Global
     int  scope   = 0;
     u32  maxW = 0, maxH = 0, curW = 0, curH = 0;
     std::vector<Activation> pending;
+    std::vector<reslevel::EndHook*> hooks;
     reslevel::Stats stats;
 };
 Global& G() { static Global g; return g; }
@@ -56,8 +57,17 @@ void Begin(u32 maxW, u32 maxH)
     g.maxW = maxW; g.maxH = maxH;
     g.curW = maxW; g.curH = maxH;
 }
-void End() { G().active = false; G().warming = false; }
-void Shutdown() { End(); G().dead = true; G().pending.clear(); }
+void End()
+{
+    Global& g = G();
+    const bool was = g.active;
+    g.active = false; g.warming = false;
+    if (was && !g.dead)
+        for (EndHook* h : g.hooks) h->fn();
+}
+EndHook::EndHook(std::function<void()> f) : fn(std::move(f)) { G().hooks.push_back(this); }
+EndHook::~EndHook() { auto& v = G().hooks; v.erase(std::remove(v.begin(), v.end(), this), v.end()); }
+void Shutdown() { G().active = false; G().warming = false; G().dead = true; G().pending.clear(); }
 bool Active() { return G().active; }
 void SetWarming(bool on) { G().warming = on; }
 bool KeepHistory() { return G().active && !G().warming; }

@@ -137,6 +137,13 @@ private:
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> m_rtvHeap;   // 影マスクの RTV(1 本)
     u32 m_maskW = 0, m_maskH = 0;
     std::unique_ptr<LeveledTexture> m_maskLevels;   // 動的解像度の間だけ: 影マスクをレベルごとに同じヒープへ置く
+    reslevel::EndHook m_drsEnd{[this]               // 動的解像度の終わり: 雲を切った後でも残さない（次の RecordShadow が作り直す）
+    {
+        if (!m_maskLevels) return;
+        m_mask.res.Reset(); m_maskLevels.reset();
+        m_maskW = m_maskH = 0;
+        m_maskSrv = m_srvBlock + 10;
+    }};
     u32 m_maskSrv = 0xFFFFFFFFu;                    // 影マスクの SRV（通常は m_srvBlock + 10、動的解像度ではレベルごと）
     ID3D12Resource* m_cubeUavFor = nullptr;        // 空キューブの mip UAV を作った対象(変わったら作り直す)
     Tex m_traceC, m_traceD;

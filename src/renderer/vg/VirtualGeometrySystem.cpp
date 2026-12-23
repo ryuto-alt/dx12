@@ -495,6 +495,13 @@ static void VisTransition(BarrierBatch& bb, ID3D12Resource* vis, D3D12_RESOURCE_
     bb.Texture(vis, all, b.layout, a.layout, b.sync, b.access, a.sync, a.access);
 }
 
+void VirtualGeometrySystem::ReleaseVisLevels()
+{
+    for (auto& l : m_visLevels)
+        if (l.res != m_vis) m_fixedVram -= static_cast<uint64_t>(l.w) * l.h * 4;
+    m_visLevels.clear();
+}
+
 // 可視性バッファ（R32_UINT）とオーバードロー画像を用意する。寸法が変わったら作り直す（古い物は GPU の使用が終わるまで保持）。
 bool VirtualGeometrySystem::EnsureVisBuffers(uint32_t w, uint32_t h, bool overdraw)
 {
@@ -519,12 +526,6 @@ bool VirtualGeometrySystem::EnsureVisBuffers(uint32_t w, uint32_t h, bool overdr
         out->SetName(name);
         return true;
     };
-    if (!reslevel::Active() && !m_visLevels.empty())   // 動的解像度をやめた: 使っていない段階を手放す
-    {
-        for (auto& l : m_visLevels)
-            if (l.res != m_vis) { m_fixedVram -= static_cast<uint64_t>(l.w) * l.h * 4; m_retired.push_back({l.res, nullptr, m_frameCounter}); }
-        m_visLevels.clear();
-    }
     // 動的解像度: 可視性バッファは段階ごとに 1 枚ずつ持つ（1 画素 4 バイト。Enhanced Barriers の layout で追跡しているので同じヒープへは重ねない）
     bool visCached = false;
     if (needVis && reslevel::Active())

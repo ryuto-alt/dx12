@@ -163,6 +163,15 @@ bool LowRes::Create(ID3D12Device* dev, DescriptorHeap* heap)
     return true;
 }
 
+void LowRes::ReleaseLevels()
+{
+    if (m_levels[0].Empty()) return;
+    for (LeveledTexture& l : m_levels) l.Reset();
+    m_color.Reset(); m_minmax.Reset(); m_depth.Reset();
+    m_colorSrv = m_baseSrv[0]; m_minmaxSrv = m_baseSrv[1]; m_minmaxUav = m_baseSrv[2];
+    m_ready = false; m_hasFrame = false;
+}
+
 bool LowRes::Resize(ID3D12Device* dev, DescriptorHeap* heap, u32 fullW, u32 fullH)
 {
     if (!m_created && !Create(dev, heap)) return false;
@@ -173,11 +182,7 @@ bool LowRes::Resize(ID3D12Device* dev, DescriptorHeap* heap, u32 fullW, u32 full
     const u32 w = lowres::HalfDim(fullW), h = lowres::HalfDim(fullH);
     ComPtr<ID3D12Resource>* const old[] = { &m_color, &m_minmax, &m_depth };
     if (!m_levels[0].Empty() && !leveled)   // 動的解像度をやめた: 元の番号と従来の確保へ戻る
-    {
-        for (LeveledTexture& l : m_levels) l.Reset();
-        for (ComPtr<ID3D12Resource>* r : old) r->Reset();
-        m_colorSrv = m_baseSrv[0]; m_minmaxSrv = m_baseSrv[1]; m_minmaxUav = m_baseSrv[2];
-    }
+        ReleaseLevels();
     if (m_levels[0].Empty())
     {
         for (ComPtr<ID3D12Resource>* r : old)

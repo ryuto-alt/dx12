@@ -17,6 +17,7 @@
 #include <directx/d3d12.h>
 #include <wrl/client.h>
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -61,6 +62,17 @@ void Flush(ID3D12GraphicsCommandList* cmd);
 
 // 履歴の RT を、書く直前に今の大きさへ差し替える。差し替えたら true（状態は初期状態へ戻る）。Active でなければ何もしない。
 bool SyncForWrite(ID3D12GraphicsCommandList* cmd, GraphicsDevice& device, RenderTarget& rt, u32 w, u32 h);
+
+// End()（GPU アイドル）で呼ばれる後始末。毎フレーム走るとは限らないパス（反応マスク・半解像度の粒子・水面・雲の影・VG）は、
+// 動的解像度が終わった後に自分の Ensure が呼ばれないと段階の組を持ち続けるので、ここで手放す。寿命は持ち主と同じ。
+struct EndHook
+{
+    explicit EndHook(std::function<void()> f);
+    ~EndHook();
+    EndHook(const EndHook&) = delete;
+    EndHook& operator=(const EndHook&) = delete;
+    std::function<void()> fn;
+};
 
 struct Stats { u64 heapBytes = 0; u32 heaps = 0; u32 textures = 0; u64 switches = 0; u64 created = 0; };
 Stats GetStats();

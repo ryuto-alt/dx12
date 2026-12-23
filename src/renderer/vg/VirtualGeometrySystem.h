@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "core/IndexAllocator.h"
+#include "graphics/ResolutionLevels.h"
 #include "renderer/vg/VgGpuTypes.h"
 #include "renderer/ShadingExt.h"
 
@@ -490,6 +491,8 @@ private:
     uint32_t m_visW = 0, m_visH = 0;
     struct VisLevel { Microsoft::WRL::ComPtr<ID3D12Resource> res; uint32_t w = 0, h = 0; D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON; };
     std::vector<VisLevel> m_visLevels;   // 動的解像度の間だけ: 段階ごとの可視性バッファ
+    void ReleaseVisLevels();             // 使っていない段階を手放す（動的解像度の終わり = GPU アイドルでだけ呼ぶ）
+    reslevel::EndHook m_drsEnd{[this] { ReleaseVisLevels(); }};
     D3D12_RESOURCE_STATES m_visState = D3D12_RESOURCE_STATE_COMMON;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> m_rtvHeap, m_clearHeap;     // 非シェーダ可視: vis の RTV / UAV クリア用の CPU 側 UAV
     struct Retired { Microsoft::WRL::ComPtr<ID3D12Resource> a, b; uint64_t frame = 0; };

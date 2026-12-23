@@ -160,9 +160,7 @@ private:
         }
         else if (!m_preLevels.Empty())   // 動的解像度をやめた: 段階の組を手放して従来の確保へ戻る
         {
-            m_preLevels.Reset(); m_maskLevels.Reset();
-            m_pre = Tex{}; m_mask = Tex{};
-            m_sceneRes = nullptr;
+            ReleaseLevels();
         }
         if (!m_pre.res || m_w != w || m_h != h)
         {
@@ -218,6 +216,15 @@ private:
             m_sceneRes = ctx.sceneColor;
         }
         return m_pre.srv != DescriptorHeap::kInvalidIndex && m_sceneSrvCur != DescriptorHeap::kInvalidIndex && m_mask.srv != DescriptorHeap::kInvalidIndex;
+    }
+
+    void ReleaseLevels()
+    {
+        if (m_preLevels.Empty()) return;
+        m_preLevels.Reset(); m_maskLevels.Reset();
+        m_pre = Tex{}; m_mask = Tex{};
+        m_sceneRes = nullptr;
+        m_copyDone = false; m_maskReady = false;
     }
 
     // 動的解像度: pre / mask を今の段階の大きさへ替える（GPU を待たない。記述子は段階ごと）
@@ -389,6 +396,7 @@ private:
     u32 m_sceneSrvCur = DescriptorHeap::kInvalidIndex;   // 今使う番号（通常は m_sceneSrv、動的解像度の間は m_sceneRing の中）
     u32 m_sceneRing = DescriptorHeap::kInvalidIndex, m_sceneRingPos = 0;
     LeveledTexture m_preLevels, m_maskLevels;            // 動的解像度の間だけ
+    reslevel::EndHook m_drsEnd{[this] { ReleaseLevels(); }};
     ID3D12Resource* m_sceneRes = nullptr;
     u32 m_w = 0, m_h = 0;
     bool m_copyDone = false;

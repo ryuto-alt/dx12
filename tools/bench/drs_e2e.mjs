@@ -29,6 +29,9 @@ if (debugLayer) process.env.DX12_D3D_DEBUG = "1";
 
 const project = fs.mkdtempSync(path.join(os.tmpdir(), "drs-e2e-proj-"));
 fs.cpSync(path.join(REPO_ROOT, "tests", "golden", "projects", "showcase", "sc1_yard"), project, { recursive: true });
+// 決定論の比較に使うゴールデンの場面も同じプロジェクトへ足す（元からあるファイルは変えない）
+for (const g of ["golden_core", "post_image"])
+  fs.cpSync(path.join(REPO_ROOT, "tests", "golden", "projects", g, "assets"), path.join(project, "assets"), { recursive: true, force: false });
 const SCENES = fs.existsSync(path.join(project, "assets", "scenes")) ? path.join("assets", "scenes") : "scenes";
 if (parts.includes("heavy")) {
   // heavy 用: 校正の庭に、1 体 1 ドローの箱と球を 5000 体、影なしの点光源を 64 灯（種つき。毎回同じ並び）
@@ -115,26 +118,36 @@ try {
   const rowsOf = () => [...all.values()].sort((x, y) => x[0] - y[0]);
   // 垂直同期と FPS の上限を切ったまま fn を回す（benchmark の計測中だけ外れ、終わると戻る）
   const c2 = await connect(port);
+  //   履歴は 512 フレームぶん残っているので、上限を切る前の行と、終わった後の行を必ず捨てる（混ざると揺れが何倍にも見える）。
+  //   戻り値 = この区間の行（フレーム順）。benchmark は 1 回 3600 フレームまで。
   const uncapped = async (frames, fn) => {
     let done = false;
+    all.clear();
     const b = c2.call("benchmark", { frames, uncap: true }, 120_000).then((r) => { done = true; return r; }, (e) => { done = true; console.log(`benchmark: ${e.message}`); return null; });
-    await sleep(150); await pull(); all.clear();
+    await sleep(500);
+    const first = await pull();
     while (!done) await fn();
     await b;
+    return rowsOf().filter((r) => r[0] > first && r[0] < first + frames - 400);
   };
-  const CPU = 7, GPU = 1, GAP = 3;   // 列: CPU の実働（待ちを除く） / GPU / フレーム間隔（上限なしのとき）
+  const CPU = 7, GPU = 1, GAP = 3, SW = 6;   // 列: CPU の実働（待ちを除く） / GPU / フレーム間隔（上限なしのとき）
   // 前後 3 フレーム（計 7）の最大 - 全体の中央値
   const win = (rows, i, col, m) => Math.max(...rows.slice(Math.max(0, i - 3), i + 4).map((r) => r[col])) - m;
   const stat = (v) => `中央 ${f2(med(v))} / p95 ${f2(pct(v, 0.95))} / 最大 ${f2(Math.max(...v))}`;
 
+  // 片側の正確確率（Fisher）: 切り替えあり a/n が、なし b/m より多いことが偶然で起きる確率
+  const lf = [0]; const lfact = (k) => { while (lf.length <= k) lf.push(lf.at(-1) + Math.log(lf.length)); return lf[k]; };
+  const lC = (n, k) => lfact(n) - lfact(k) - lfact(n - k);
+  const fisher = (a, n, b, m) => { let p = 0; for (let k = a; k <= Math.min(n, a + b); k++) if (a + b - k <= m) p += Math.exp(lC(n, k) + lC(m, a + b - k) - lC(n + m, a + b)); return Math.min(1, p); };
+
   if (parts.includes("never")) {
     console.log("\n==== never（DRS を一度も ON にしていない） ====");
     await c.call("set_upscaler", { mode: "taa" });
-    await uncapped(3000, async () => { await pull(); await sleep(250); });
-    const rows = rowsOf(), idx = rows.map((_, i) => i).filter((i) => i % 7 === 3);
+    await sleep(12000);   // 起動直後の読み込み・PSO 作成が落ち着いてから
+    const rows = await uncapped(3600, async () => { await pull(); await sleep(250); }), idx = rows.map((_, i) => i).filter((i) => i % 7 === 3);
     for (const [n, col] of [["CPU の実働", CPU], ["GPU", GPU], ["フレーム間隔", GAP]]) {
       const m = med(rows.map((r) => r[col]));
-      console.log(`  ${n}: 中央 ${f2(m)} ms、7 フレーム区間の最大との差 ${stat(idx.map((i) => win(rows, i, col, m)))} ms、+10 ms 超のフレーム ${rows.filter((r) => r[col] - m > 10).length}/${rows.length}`);
+      console.log(`  ${n}: 中央 ${f2(m)} ms、7 フレーム区間の最大との差 ${stat(idx.map((i) => win(rows, i, col, m)))} ms、+10 ms 超のフレーム ${rows.filter((r) => r[col] - m > 10).length}/${rows.length}、+30 ms 超 ${rows.filter((r) => r[col] - m > 30).length}`);
     }
     check((await drs()).warmups === 0, "この区間では DRS を一度も始めていない");
   }
@@ -146,28 +159,43 @@ try {
   } } : null;
   const df = (x, y) => { let n = 0, max = 0; for (let i = 0; i < x.data.length; i++) { const v = Math.abs(x.data[i] - y.data[i]); if (v) { n++; if (v > max) max = v; } } return { n, max }; };
   if (det) {
-    await c.call("set_upscaler", { mode: "taa" }); await LIGHT(); await sleep(800);
-    for (const g of [true, false]) {
-      await c.call("set_dxr", { ddgiEnabled: g }); await sleep(800);
-      const t = g ? "ddgi" : "noddgi";
-      for (const k of ["never1", "never2"]) await det.snap(`${t}_${k}`);
-    }
-    for (const g of [true, false]) {
-      await c.call("set_dxr", { ddgiEnabled: g }); await sleep(800);
-      const t = g ? "ddgi" : "noddgi";
-      await set({ drs: true, drsForceScale: 0.5 }); await waitActive(true); await sleep(500);
-      await det.snap(`${t}_on`);
+    // ゴールデンと同じ手順（固定 dt で温めてから決定論で撮る）。庭は歩く人物と実時間の粒子で OFF どうしでも揺れるので、判定には使わず参考に出す。
+    // 3 周とも場面を開き直す: 一度も ON にしていない OFF を 2 回 → ON（x0.5）→ OFF へ戻した後
+    const list = [["csm_shadows", [0, 2.5, -4], [0, 1.5, 20]], ["post_stack", [0, 2, -6], [0, 1, 1]], ["pbr_spheres", [0, 4.5, -6], [0, 0.4, 1.1]],
+                  ["taa_torture", [0, 1.6, -5], [0, 1.1, 1]], ["sc1_yard", [3.5, 1.5, -4.5], [0, 1.0, 0]]];
+    const open = async (n, pos, target) => {
+      const g = (await c.call("ping")).sceneGeneration;
+      await c.call("open_scene", { path: `scenes/${n}.json` }, 300_000);
+      for (let i = 0; i < 400; i++) { const p = await c.call("ping"); if (!p.sceneLoading && p.sceneGeneration > g) break; await sleep(100); }
+      await c.call("set_taa", { enabled: true }); await c.call("set_upscaler", { mode: "taa" });
+      await c.call("set_editor_camera", { position: pos, target }); await sleep(500);
+    };
+    const snap = async (k) => {
+      await c.call("step_frames", { frames: 60, deterministic: true, reset_particles: true }, 120_000);
+      await det.snap(k);
+    };
+    for (const k of ["never1", "never2"]) for (const [n, p, t] of list) { await open(n, p, t); await snap(`${n}_${k}`); }
+    check((await drs()).warmups === 0, "ここまで DRS を一度も始めていない");
+    let exact = 0;
+    for (const [n, p, t] of list) {
+      await open(n, p, t);
+      await set({ drs: true, drsForceScale: 0.5 }); const w = await waitActive(true); await sleep(500);
+      await snap(`${n}_on`);
+      check((await drs()).warmups >= w.warmups && w.scale < 0.51, `${n}: 撮る前は x0.5 で動いていた（${w.scale}）`);
       await set({ drs: false, drsForceScale: 0 }); await waitActive(false); await sleep(500);
-      check((await drs()).rtHeapBytes === 0, "OFF へ戻すと段階の RT が残らない");
-      await det.snap(`${t}_back`);
-      const S = det.shots, ref = S[`${t}_never1`];
-      const self = df(ref, S[`${t}_never2`]), on = df(ref, S[`${t}_on`]), back = df(ref, S[`${t}_back`]);
+      const left = (await drs()).rtHeapBytes; check(left === 0, `${n}: OFF へ戻すと段階の RT が残らない（${left}）`);
+      await snap(`${n}_back`);
+      const S = det.shots, ref = S[`${n}_never1`];
+      const self = df(ref, S[`${n}_never2`]), on = df(ref, S[`${n}_on`]), back = df(ref, S[`${n}_back`]);
       const f = (d) => `${d.n} 値（最大 ${d.max}）`;
-      console.log(`決定論（DDGI ${g ? "あり" : "なし"}）: OFF どうし ${f(self)} / ON ${f(on)} / OFF へ戻した後 ${f(back)}`);
-      const ok = (d) => (self.n === 0 ? d.n === 0 : d.n <= self.n * 1.5);
-      check(ok(on) && ok(back), self.n === 0 ? "ON でも、OFF へ戻した後でも、一度も ON にしていない OFF とビット一致" : "ON と OFF の差が OFF どうしの揺れの範囲（OFF どうしでも一致しない）");
+      console.log(`決定論 ${n}: OFF どうし ${f(self)} / ON ${f(on)} / OFF へ戻した後 ${f(back)}`);
+      if (self.n === 0) { exact++; check(on.n === 0 && back.n === 0, `${n}: 一度も ON にしていない OFF とビット一致`); }
+      else console.log(`     ${n}: OFF どうしでも一致しないので判定しない`);
     }
-    await c.call("set_dxr", { ddgiEnabled: true });
+    check(exact >= 3, `OFF どうしがビット一致する場面が 3 つ以上（${exact}）`);
+    await open("sc1_yard", [3.5, 1.5, -4.5], [0, 1.0, 0]);
+    await c.call("step_frames", { frames: 1, deterministic: true, hold: false }, 60_000);   // 時間を止めたままにしない
+    await sleep(3000);
   }
 
   if (parts.includes("line") && !debugLayer) {
@@ -276,14 +304,18 @@ try {
     //    垂直同期と上限を切り、切り替えの前後 3 フレームと、同じ長さの切り替えなしの区間を比べる。
     let cur = 0.8, same = 0;
     await set({ drsForceScale: cur }); await sleep(800);
-    await uncapped(quick ? 600 : 3000, async () => {
-      if (same++ % 2) cur = cur === 0.8 ? 0.75 : 0.8;   // 1 回おきに倍率を変える。間の回は同じ値を送るだけ
-      await set({ drsForceScale: cur });
-      await sleep(200); await pull();
-    });
-    const rows = rowsOf(), sw = rows.map((r, i) => (r[6] ? i : -1)).filter((i) => i >= 3 && i + 4 <= rows.length);
-    const far = (i) => sw.every((j) => Math.abs(i - j) > 10);
-    const calm = rows.map((_, i) => i).filter((i) => i >= 3 && i + 4 <= rows.length && i % 7 === 3 && far(i));
+    const runs = [];
+    for (let k = 0; k < (quick ? 1 : 6) && runs.reduce((n, r) => n + r.filter((x) => x[SW]).length, 0) < (quick ? 10 : 220); k++)
+      runs.push(await uncapped(quick ? 900 : 3600, async () => {
+        if (same++ % 2) cur = cur === 0.8 ? 0.75 : 0.8;   // 1 回おきに倍率を変える。間の回は同じ値を送るだけ
+        await set({ drsForceScale: cur });
+        await sleep(70); await pull();
+      }));
+    // 区間の端をまたがないよう、前後 3 フレームが続き番号の所だけを使う
+    const rows = runs.flat(), whole = (i) => i >= 3 && i + 4 <= rows.length && rows[i + 3][0] - rows[i - 3][0] === 6;
+    const sw = rows.map((r, i) => (r[SW] ? i : -1)).filter((i) => i >= 0 && whole(i));
+    const far = (i) => sw.every((j) => Math.abs(i - j) > 6);
+    const calm = rows.map((_, i) => i).filter((i) => whole(i) && i % 7 === 3 && far(i));
     console.log(`切り替え ${sw.length} 回 / ${rows.length} フレーム（上限なし、同じ長さの切り替えなしの区間 ${calm.length} 個）`);
     console.log(`  差し替えの CPU ${stat(sw.map((i) => rows[i][5]))} ms`);
     let hitch = true;
@@ -295,9 +327,15 @@ try {
       const rel = [-3, -2, -1, 0, 1, 2, 3].map((o) => `${o}:${f2(med(sw.map((i) => rows[i + o][col] - m)))}`).join(" ");
       console.log(`    切り替えからのフレームごとの中央値の差 ${rel}`);
     }
-    const slow = rows.map((r, i) => ({ v: r[CPU] - med(rows.map((q) => q[CPU])), i })).filter((x) => x.v > 10);
-    console.log(`  CPU +10 ms 超のフレーム ${slow.length} 個（切り替えからの距離 ${slow.map((x) => sw.map((j) => x.i - j).sort((p, q) => Math.abs(p) - Math.abs(q))[0]).join(", ") || "-"}）`);
-    if (!debugLayer) { check(sw.length >= 10, `切り替えを十分に拾えた（${sw.length}）`); check(hitch, "切り替えの前後と、切り替えなしの区間の差が 2 ms 以内（CPU の実働・GPU、中央値と p95）"); }
+    for (const [n, col] of [["CPU の実働", CPU], ["GPU", GPU], ["フレーム間隔", GAP]]) {
+      const m = med(rows.map((r) => r[col])), hit = (idx) => idx.filter((i) => win(rows, i, col, m) > 10).length;
+      const a = hit(sw), b = hit(calm), p = fisher(a, sw.length, b, calm.length);
+      const at0 = sw.filter((i) => rows[i][col] - m > 10).length, other = rows.filter((r) => !r[SW] && r[col] - m > 10).length;
+      const p0 = fisher(at0, sw.length, other, rows.length - sw.length);
+      console.log(`  +10 ms 超（${n}）: 7 フレームの区間に含む割合 切り替え ${a}/${sw.length}、なし ${b}/${calm.length}（偶然の確率 ${f2(p)}）。切り替えのフレームそのもの ${at0}/${sw.length}、ほかのフレーム ${other}/${rows.length - sw.length}（${p0.toFixed(3)}）`);
+      if (col !== GAP && !debugLayer) check(p >= 0.0125 && p0 >= 0.0125, `${n} の +10 ms 超が切り替えで増えた証拠は無い（判定 4 回ぶんで 0.05 / 4）`);
+    }
+    if (!debugLayer) { check(sw.length >= (quick ? 10 : 200), `切り替えを十分に拾えた（${sw.length}）`); check(hitch, "切り替えの前後と、切り替えなしの区間の差が 2 ms 以内（CPU の実働・GPU、中央値と p95）"); }
     d = await drs();
     check(d.dlssCreates === base.dlssCreates && d.switches > base.switches, `倍率を ${d.switches - base.switches} 回変えても DLSS の機能を作り直さない（作成 ${base.dlssCreates} → ${d.dlssCreates}）`);
     console.log(`切り替え計 ${d.switches} 回 / 準備 ${d.warmups} 回`);

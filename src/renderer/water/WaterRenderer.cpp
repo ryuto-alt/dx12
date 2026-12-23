@@ -114,6 +114,13 @@ struct WaterRenderer::Impl
     bool CreateStatic(ID3D12GraphicsCommandList* cmd);
     bool EnsureCopies(ID3D12GraphicsCommandList* cmd, u32 w, u32 h);
     LeveledTexture colorLevels, depthLevels;   // 動的解像度の間だけ
+    void ReleaseLevels()
+    {
+        if (colorLevels.Empty()) return;
+        colorLevels.Reset(); depthLevels.Reset();
+        colorCopy.Reset(); depthCopy.Reset();
+    }
+    reslevel::EndHook drsEnd{[this] { ReleaseLevels(); }};
     void WriteDescriptors(u32 slot);
     Microsoft::WRL::ComPtr<ID3D12Resource> UploadBuffer(u64 bytes);
     Microsoft::WRL::ComPtr<ID3D12Resource> DefaultBuffer(ID3D12GraphicsCommandList* cmd, const void* src, u64 bytes,
@@ -421,8 +428,7 @@ bool WaterRenderer::Impl::EnsureCopies(ID3D12GraphicsCommandList* cmd, u32 w, u3
     }
     else if (!leveled)   // 動的解像度をやめた（段階の組は GPU が使い終えてから解放される）
     {
-        colorLevels.Reset(); depthLevels.Reset();
-        colorCopy.Reset(); depthCopy.Reset();
+        ReleaseLevels();
     }
     D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC rd{};
