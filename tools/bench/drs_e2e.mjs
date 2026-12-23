@@ -32,7 +32,7 @@ fs.cpSync(path.join(REPO_ROOT, "tests", "golden", "projects", "showcase", "sc1_y
 const maxSec = Number(argOf("--max-sec", "600"));
 setTimeout(() => { console.log(`時間切れ（${maxSec} 秒）で中断`); report(); process.exit(3); }, maxSec * 1000).unref();
 
-let failures = 0;
+let failures = 0, layerOn = false;
 const check = (ok, msg) => { if (!ok) failures++; console.log(`${ok ? "ok  " : "FAIL"} ${msg}`); };
 const sorted = (a) => [...a].sort((x, y) => x - y);
 const pct = (a, p) => { const s = sorted(a); return s.length ? s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)] : NaN; };
@@ -46,13 +46,14 @@ function report() {
   let log = [];
   try { log = fs.readFileSync(path.join(inst.dir, "dx12_engine.log"), "utf8").split(/\r?\n/); } catch { console.log("ログが読めない"); return; }
   if (debugLayer) {
-    check(log.some((l) => l.includes("D3D12 InfoQueue: メッセージをエンジンログへ")), "デバッグレイヤーが有効（無効だと ERROR 0 件に意味が無い）");
+    layerOn = log.some((l) => l.includes("D3D12 Debug Layer enabled")) && log.some((l) => l.includes("D3D12 InfoQueue: メッセージをエンジンログへ"));
+    if (!layerOn) console.log("未確認 D3D12 デバッグレイヤーが有効にならなかった（グラフィックス ツールが無い?）。D3D エラーの有無は判断できない");
     const msgs = log.filter((l) => /\[D3D12 id=\d+\]/.test(l));
     const errs = msgs.filter((l) => /\[(error|critical)\]/i.test(l));
     const kinds = {};
     for (const l of msgs) { const id = /\[D3D12 id=\d+\]/.exec(l)[0]; (kinds[id] ??= { n: 0, l }).n++; }
     for (const v of Object.values(kinds)) console.log(`  ${v.n} 件 ${v.l.slice(0, 420)}`);
-    check(errs.length === 0, `D3D12 デバッグレイヤーの ERROR が 0 件（${errs.length}）`);
+    if (layerOn) check(errs.length === 0, `D3D12 デバッグレイヤーの ERROR が 0 件（${errs.length}）`);
   }
   log.filter((l) => /動的解像度|DEVICE_REMOVED|device removed|DLSS: 評価に失敗|\[critical\]/i.test(l)).slice(0, 24).forEach((l) => console.log("log " + l.slice(0, 260)));
 }
@@ -97,7 +98,6 @@ try {
     d = await drs();
     check(d.resolve === mode, `解決は ${mode}（${d.resolve}）`);
     console.log(`段階 ${d.levels.map((v) => v.toFixed(2)).join(" ")} / RT ヒープ ${(d.rtHeapBytes / 1048576).toFixed(0)} MB / 準備 ${f2(d.warmupMs)} ms`);
-    const creates0 = d.dlssCreates;
 
     // 1. 倍率を固定
     const at = async (s) => { await set({ drsForceScale: s }); await sleep(300); const h = await collect(quick ? 30 : 90); return pct(h.map((r) => r[1]), 0.95); };
@@ -129,6 +129,7 @@ try {
     }
 
     // 3. 軽い → 重い → 軽い
+    const base = await drs();   // ここから先は ON のまま。倍率だけが変わる
     await LIGHT();
     for (let i = 0; i < 100 && (await drs()).scale < 0.999; i++) await sleep(100);
     const before = await drs(1);
@@ -149,7 +150,7 @@ try {
     check((await drs()).scale > 0.999, `軽くすると上限へ戻る（${Date.now() - t0} ms）`);
 
     // 4. 切り替えのヒッチ: 隣り合う段階を行き来する
-    const swGpu = [], swCpu = [], sets = [];
+    const swGpu = [], swCpu = [], sets = [], calmMax = [];
     for (let k = 0; k < (quick ? 4 : 12); k++) {
       const s = k % 2 ? 0.8 : 0.75;
       await set({ drsForceScale: s }); await sleep(quick ? 300 : 600);
@@ -160,12 +161,14 @@ try {
       const calm = [...h.slice(0, i), ...h.slice(i + 6)];
       swGpu.push(h[i][1] - med(h.slice(i + 2, i + 12).map((r) => r[1])));
       swCpu.push(h[i][5]);
+      calmMax.push(Math.max(...calm.map(cpu)) - med(calm.map(cpu)));   // 切り替えと無関係な揺れ（ほかの処理の割り込み）の大きさ
       sets.push(Math.max(cpu(h[i]), cpu(h[i + 1])) - med(calm.map(cpu)));
+      if (sets.at(-1) > 2 || swGpu.at(-1) > 1.5) console.log(`  大きい切り替え ${s}: ${h.slice(i - 2, i + 5).map((r) => `[gpu ${f2(r[1])} 間隔 ${f2(r[3])} 待ち ${f2(r[4])}${r[6] ? " *" : ""}]`).join(" ")}`);
     }
-    console.log(`切り替え ${swGpu.length} 回: GPU の差 中央 ${f2(med(swGpu))} / 最大 ${f2(Math.max(...swGpu))} ms、CPU の差し替え 最大 ${f2(Math.max(...swCpu))} ms、フレームの CPU の差 中央 ${f2(med(sets))} / 最大 ${f2(Math.max(...sets))} ms`);
+    console.log(`切り替え ${swGpu.length} 回: GPU の差 中央 ${f2(med(swGpu))} / 最大 ${f2(Math.max(...swGpu))} ms、CPU の差し替え 最大 ${f2(Math.max(...swCpu))} ms、フレームの CPU の差 中央 ${f2(med(sets))} / 最大 ${f2(Math.max(...sets))} ms（切り替えの無いフレームの最大 ${f2(Math.max(...calmMax))} ms）`);
     if (!debugLayer) check(med(swGpu) <= 2 && med(sets) <= 2 && Math.max(...swCpu) <= 2, "切り替えの差が 2 ms 以内（GPU / CPU の中央値、差し替えの最大値）");
     d = await drs();
-    check(d.dlssCreates === creates0 + (mode === "dlss" ? 2 : 0), `DLSS の機能は倍率の変更で作り直さない（作成 ${creates0} → ${d.dlssCreates}。ON にし直した 2 回ぶんだけ増える）`);
+    check(d.dlssCreates === base.dlssCreates && d.switches > base.switches, `倍率を ${d.switches - base.switches} 回変えても DLSS の機能を作り直さない（作成 ${base.dlssCreates} → ${d.dlssCreates}）`);
     console.log(`切り替え計 ${d.switches} 回 / 準備 ${d.warmups} 回`);
 
     if (shots) {
@@ -199,5 +202,6 @@ try {
   await sleep(800);
   fs.rmSync(project, { recursive: true, force: true });
 }
-console.log(failures ? `\n${failures} 件失敗` : "\n全て OK");
-process.exit(failures ? 1 : 0);
+const unverified = debugLayer && !layerOn;
+console.log(failures ? `\n${failures} 件失敗` : unverified ? "\n未確認あり（デバッグレイヤーが無効）" : "\n全て OK");
+process.exit(failures ? 1 : unverified ? 4 : 0);   // 4 = 動いたが D3D エラーは未確認
