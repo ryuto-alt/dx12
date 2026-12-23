@@ -29,9 +29,10 @@ if (debugLayer) process.env.DX12_D3D_DEBUG = "1";
 
 const project = fs.mkdtempSync(path.join(os.tmpdir(), "drs-e2e-proj-"));
 fs.cpSync(path.join(REPO_ROOT, "tests", "golden", "projects", "showcase", "sc1_yard"), project, { recursive: true });
-{
+const SCENES = fs.existsSync(path.join(project, "assets", "scenes")) ? path.join("assets", "scenes") : "scenes";
+if (parts.includes("heavy")) {
   // heavy 用: 校正の庭に、1 体 1 ドローの箱と球を 5000 体、影なしの点光源を 64 灯（種つき。毎回同じ並び）
-  const sc = JSON.parse(fs.readFileSync(path.join(project, "scenes", "sc1_yard.json"), "utf8"));
+  const sc = JSON.parse(fs.readFileSync(path.join(project, SCENES, "sc1_yard.json"), "utf8"));
   let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < 5000; i++) {
     const h = 0.25 + rnd() * 0.5;
@@ -40,7 +41,7 @@ fs.cpSync(path.join(REPO_ROOT, "tests", "golden", "projects", "showcase", "sc1_y
   }
   for (let i = 0; i < 64; i++)
     sc.entities.push({ name: `CrowdLight_${i}`, pointLight: { color: [0.5 + rnd() * 0.5, 0.5 + rnd() * 0.5, 0.5 + rnd() * 0.5], intensity: 8, range: 9, castShadows: false }, transform: { position: [-28 + rnd() * 56, 1.6, -28 + rnd() * 56] } });
-  fs.writeFileSync(path.join(project, "scenes", "drs_heavy.json"), JSON.stringify(sc));
+  fs.writeFileSync(path.join(project, SCENES, "drs_heavy.json"), JSON.stringify(sc));
 }
 
 // GPU の枠を超えない: --max-sec を過ぎたら途中でも止める（launchInstance の exit ハンドラが自分のエンジンだけを落とす）
