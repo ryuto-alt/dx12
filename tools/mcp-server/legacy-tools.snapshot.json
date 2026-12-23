@@ -1,7 +1,7 @@
 {
  "_doc": "旧 220 ツールの tools/list を固定したスナップショット(scripts/gen_legacy_snapshot.mjs で生成/--check で検査)。sha256 は M0 時点の tools/list の 1 ツール分の JSON.stringify(legacy モードと完全一致)。semSha256 は outputSchema と M3 が足した destructiveHint を外した『意味的な同一性』のハッシュ(full / core 面の旧ツールはこちらで比較)。outputSchemaBytes は M3 で削った outputSchema の JSON バイト数。",
  "count": 220,
- "totalBytes": 446054,
+ "totalBytes": 446277,
  "outputSchemaBytesTotal": 61509,
  "tools": [
   {
@@ -1760,8 +1760,8 @@
   },
   {
    "name": "dx12_get_dxr",
-   "sha256": "4de3531dc1de5c6686974867b1bae88fd195a4759b59f0e70a1fa127ccb83022",
-   "semSha256": "76f4d6eccde82d12958ffbcfd6d7e64d64846027f1c6979f0d9df71c8df3267b",
+   "sha256": "94ef67b42cde97f1b95bcbeffc8298002a66abbb12ee02ad7626e73bd3005efd",
+   "semSha256": "f00749e3dc24f61b8051ffc75d1468d4ea8494e4a2a88105fdf59c410ffbaec5",
    "outputSchemaBytes": 303,
    "argKeys": [],
    "annotations": {
@@ -1772,8 +1772,8 @@
   },
   {
    "name": "dx12_set_dxr",
-   "sha256": "2b6b965a442de626969ee0f394df6e2120b7aaae579274a97e0a1dcd2c1285d9",
-   "semSha256": "bc00b10674718d8af8be1f63bec77806df8b9356aba09aab82f7ccfc8a7f20bc",
+   "sha256": "b038f5461b4b24ac29343a97bfe3ef65b43cb4da18669bf0d73f74d803cee19c",
+   "semSha256": "947eff168aefabe655bdba81eb2a811226889bd9b72dd0f5f55947973df20452",
    "outputSchemaBytes": 303,
    "argKeys": [
     "shadowEnabled",
@@ -1814,6 +1814,7 @@
     "reflectionMaxRoughness",
     "reflectionMaxDistance",
     "reflectionHalfRes",
+    "reflectionDenoiseV2",
     "reflectionIntensity"
    ],
    "annotations": {
