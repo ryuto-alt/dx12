@@ -785,6 +785,7 @@ dx12_stop
 ### 品質プリセット（W1-C1）
 - `get_quality_preset` … 現在のプリセット（low / medium / high / epic / cinematic）と予算（目標 fps・出力解像度・p95/p99・VFX の放出倍率と最大粒子数）。
 - `set_quality_preset {preset}` … プリセットを選ぶ。値の正は `budgets/quality_presets.json`（生成表）。C1 の時点では選択の記録だけで、絵への反映と Undo は C7 で入る。 返り値に `applied:false` と `note` が付く（C7 までは何も反映しない）。プリセット名は C++ 側では大文字小文字を区別しない（TS ツールセットは manifest の enum が小文字なので小文字で渡すこと）。
+- `set_quality_preset {preset:"auto"}` … この PC の GPU（名前・VRAM・DXR / DLSS の可否）から段を決める。段は「土台のプリセット + 実行時の調整」で、調整は使っている機能の値だけを上限・引き上げで変え、シーンファイルには書かない。`get_quality_preset` の `auto` に段・理由・調整が出る（選んでいなくても、選んだらどうなるかを返す）。自動のとき `preset` は `"auto"`、`basePreset` が段の土台。段と GPU の表の正は `budgets/quality_presets.json` の `auto`。
 <!-- ==== lane-C end ==== -->
 <!-- ==== lane-D begin ==== -->
 <!-- ==== lane-D end ==== -->
