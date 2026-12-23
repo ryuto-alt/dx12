@@ -389,6 +389,7 @@ struct AppAccess::DrsImpl
         n.maxScale = num("drsMaxScale", n.maxScale);
         n = drs::Sanitize(n);
         const bool levels = n.minScale != s.params.minScale || n.maxScale != s.params.maxScale;
+        const drs::Params old = s.params;
         s.params = n;
         if (s.active) s.ctl.SetTarget(n.targetMs);
         if (s.active && levels) s.restart = true;   // MCP はフレームの途中で来ることがある。作り直しは次の Update（フレーム外）で
@@ -405,10 +406,11 @@ struct AppAccess::DrsImpl
                     if (std::fabs(lv[i] - f) < std::fabs(lv[static_cast<size_t>(s.forced)] - f)) s.forced = static_cast<int>(i);
             }
         }
-        a.PersistSet("drs_enabled", n.enabled ? 1.0 : 0.0);
-        a.PersistSet("drs_target_ms", n.targetMs);
-        a.PersistSet("drs_min_scale", n.minScale);
-        a.PersistSet("drs_max_scale", n.maxScale);
+        // 保存は同期のファイル書き込みなので、変わった欄だけ（倍率の固定だけの呼び出しでは書かない）
+        if (n.enabled  != old.enabled)  a.PersistSet("drs_enabled", n.enabled ? 1.0 : 0.0);
+        if (n.targetMs != old.targetMs) a.PersistSet("drs_target_ms", n.targetMs);
+        if (n.minScale != old.minScale) a.PersistSet("drs_min_scale", n.minScale);
+        if (n.maxScale != old.maxScale) a.PersistSet("drs_max_scale", n.maxScale);
     }
 
     static void Shutdown()

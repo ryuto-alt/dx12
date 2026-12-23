@@ -115,6 +115,7 @@ try {
 
     // 2. OFF / ON の交互（重い設定）
     await HEAVY();
+    const vram = { on: [], off: [] };
     for (const on of [false, true, false, true]) {
       await set({ drs: on });
       if (on) { await waitActive(true); await sleep(2500); }
@@ -124,9 +125,16 @@ try {
       if (on) gpu.push(...(await collect(N)).map((r) => r[1]));
       else for (let i = 0; i < (quick ? 20 : 80); i++) { gpu.push((await drs()).gpuMs); await sleep(20); }
       const dd = await drs();
+      const ps = await c.call("perf_stats", { window: N });
+      const lv = (await c.call("get_vram_budget")).local.dxgi.usageBytes / 1048576;
+      vram[on ? "on" : "off"].push(lv);
+      if (!on) check(dd.rtHeapBytes === 0, `OFF では段階の RT を持たない（${dd.rtHeapBytes} バイト）`);
+      console.log(`    フレーム時間 ${JSON.stringify(ps.frameMs ?? ps.frame ?? null)} / VRAM ${lv.toFixed(0)} MB（段階の RT ${(dd.rtHeapBytes / 1048576).toFixed(0)} MB）`);
       console.log(`${on ? "ON " : "OFF"} GPU 中央 ${f2(med(gpu))} / p95 ${f2(pct(gpu, 0.95))} ms、倍率 ${dd.scale.toFixed(2)}`);
       if (on && !debugLayer) check(pct(gpu, 0.95) <= target * 1.02, `ON の p95 が目標以内（${f2(pct(gpu, 0.95))} <= ${f2(target)}）`);
     }
+
+    console.log(`VRAM の差（ON - OFF）: ${(med(vram.on) - med(vram.off)).toFixed(0)} MB`);
 
     // 3. 軽い → 重い → 軽い
     const base = await drs();   // ここから先は ON のまま。倍率だけが変わる
@@ -149,24 +157,44 @@ try {
     while (Date.now() - t0 < 15000 && (await drs()).scale < 0.999) await sleep(50);
     check((await drs()).scale > 0.999, `軽くすると上限へ戻る（${Date.now() - t0} ms）`);
 
-    // 4. 切り替えのヒッチ: 隣り合う段階を行き来する
-    const swGpu = [], swCpu = [], sets = [], calmMax = [];
-    for (let k = 0; k < (quick ? 4 : 12); k++) {
-      const s = k % 2 ? 0.8 : 0.75;
-      await set({ drsForceScale: s }); await sleep(quick ? 300 : 600);
-      h = (await drs(60)).history;
-      const i = h.findIndex((r) => r[6]);
-      if (i < 3 || i + 12 > h.length) continue;
-      const cpu = (r) => Math.max(0, r[3] - r[4]);   // フェンス待ちを除いたフレームの時間
-      const calm = [...h.slice(0, i), ...h.slice(i + 6)];
-      swGpu.push(h[i][1] - med(h.slice(i + 2, i + 12).map((r) => r[1])));
-      swCpu.push(h[i][5]);
-      calmMax.push(Math.max(...calm.map(cpu)) - med(calm.map(cpu)));   // 切り替えと無関係な揺れ（ほかの処理の割り込み）の大きさ
-      sets.push(Math.max(cpu(h[i]), cpu(h[i + 1])) - med(calm.map(cpu)));
-      if (sets.at(-1) > 2 || swGpu.at(-1) > 1.5) console.log(`  大きい切り替え ${s}: ${h.slice(i - 2, i + 5).map((r) => `[gpu ${f2(r[1])} 間隔 ${f2(r[3])} 待ち ${f2(r[4])}${r[6] ? " *" : ""}]`).join(" ")}`);
+    // 4. 切り替えのヒッチ。同じ命令を「倍率が変わる / 変わらない」で交互に送り、命令そのものや外の割り込みと切り分ける。
+    //    フレームの CPU 時間 = 間隔 - フェンス待ち。切り替えの影響はそのフレームか次のフレームに出る。
+    const cpu = (r) => Math.max(0, r[3] - r[4]);
+    const all = new Map(), cmds = [];
+    const pull = async () => { const hh = (await drs(512)).history; for (const r of hh) all.set(r[0], r); return hh.at(-1)[0]; };
+    await set({ drsForceScale: 0.8 }); await sleep(800); all.clear();
+    let cur = 0.8;
+    for (let k = 0; k < (quick ? 8 : 48); k++) {
+      const change = k % 2 === 1;
+      if (change) cur = cur === 0.8 ? 0.75 : 0.8;
+      const f = await pull();
+      await set({ drsForceScale: cur });
+      cmds.push({ change, f });
+      await sleep(250);
     }
-    console.log(`切り替え ${swGpu.length} 回: GPU の差 中央 ${f2(med(swGpu))} / 最大 ${f2(Math.max(...swGpu))} ms、CPU の差し替え 最大 ${f2(Math.max(...swCpu))} ms、フレームの CPU の差 中央 ${f2(med(sets))} / 最大 ${f2(Math.max(...sets))} ms（切り替えの無いフレームの最大 ${f2(Math.max(...calmMax))} ms）`);
-    if (!debugLayer) check(med(swGpu) <= 2 && med(sets) <= 2 && Math.max(...swCpu) <= 2, "切り替えの差が 2 ms 以内（GPU / CPU の中央値、差し替えの最大値）");
+    await sleep(200); await pull();
+    const rows = [...all.values()].sort((x, y) => x[0] - y[0]);
+    const idx = new Map(rows.map((r, i) => [r[0], i]));
+    const base2 = med(rows.map(cpu)), sw = rows.map((r, i) => (r[6] ? i : -1)).filter((i) => i > 2 && i + 12 < rows.length);
+    const near = new Set(sw.flatMap((i) => [i, i + 1]));
+    const swGpu = sw.map((i) => rows[i][1] - med(rows.slice(i + 2, i + 12).map((r) => r[1])));
+    const swCpu = sw.map((i) => rows[i][5]);
+    const dSw = sw.map((i) => Math.max(cpu(rows[i]), cpu(rows[i + 1])) - base2);
+    const dSame = cmds.filter((x) => !x.change && idx.has(x.f)).map((x) => { const i = idx.get(x.f); return Math.max(...rows.slice(i + 1, i + 9).map(cpu)) - base2; });
+    const calmD = rows.filter((_, i) => !near.has(i)).map((r) => cpu(r) - base2);
+    const big = (v) => v.filter((x) => x > 2).length;
+    console.log(`切り替え ${sw.length} 回 / 全 ${rows.length} フレーム（CPU の基準 ${f2(base2)} ms）`);
+    console.log(`  GPU の差          中央 ${f2(med(swGpu))} / p95 ${f2(pct(swGpu, 0.95))} / 最大 ${f2(Math.max(...swGpu))} ms`);
+    console.log(`  差し替えの CPU    中央 ${f2(med(swCpu))} / 最大 ${f2(Math.max(...swCpu))} ms`);
+    console.log(`  CPU の差 切り替え 中央 ${f2(med(dSw))} / p95 ${f2(pct(dSw, 0.95))} / 最大 ${f2(Math.max(...dSw))} ms、2 ms 超 ${big(dSw)}/${dSw.length}`);
+    console.log(`  CPU の差 同じ命令で倍率は不変 中央 ${f2(med(dSame))} / 最大 ${f2(Math.max(...dSame))} ms、2 ms 超 ${big(dSame)}/${dSame.length}`);
+    console.log(`  CPU の差 それ以外のフレーム p95 ${f2(pct(calmD, 0.95))} / 最大 ${f2(Math.max(...calmD))} ms、2 ms 超 ${big(calmD)}/${calmD.length}`);
+    const worst = rows.map((r, i) => ({ i, v: cpu(r) - base2 })).sort((x, y) => y.v - x.v).slice(0, 5);
+    console.log("  重い順（切り替えからの距離）: " + worst.map((w) => `+${f2(w.v)} ms（${sw.length ? sw.map((j) => w.i - j).sort((x, y) => Math.abs(x) - Math.abs(y))[0] : "-"}）`).join(" "));
+    if (!debugLayer) {
+      check(sw.length >= cmds.length / 2 - 3, `切り替えを十分に拾えた（${sw.length}）`);
+      check(pct(swGpu, 0.95) <= 2 && pct(dSw, 0.95) <= 2 && Math.max(...swCpu) <= 2, "切り替えの差が 2 ms 以内（GPU / CPU の p95、差し替えの最大値）");
+    }
     d = await drs();
     check(d.dlssCreates === base.dlssCreates && d.switches > base.switches, `倍率を ${d.switches - base.switches} 回変えても DLSS の機能を作り直さない（作成 ${base.dlssCreates} → ${d.dlssCreates}）`);
     console.log(`切り替え計 ${d.switches} 回 / 準備 ${d.warmups} 回`);
