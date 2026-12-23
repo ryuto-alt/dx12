@@ -6,7 +6,7 @@ namespace dx12e
 const char* const    kEngineName  = "Uno Engine";
 const wchar_t* const kEngineNameW = L"Uno Engine";
 
-const char* const kEngineVersion = "3.9.0";
+const char* const kEngineVersion = "3.9.1";
 
 const char* const kUpdateRepoOwner = "ryuto-alt";
 const char* const kUpdateRepoName  = "dx12";
