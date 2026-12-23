@@ -1,5 +1,6 @@
 // GPU 停止の再現: 2026-12-23 13:36 に止まった手順（5000 体で 自動 → 撮影 → Epic → 撮影 → Epic）を DRED つきで繰り返す。
-//   node tools/bench/gpu_hang_repro.mjs --out <フォルダ> [--sec 300] [--exe <path>] [--mode same|resize] [--fresh 3]
+//   node tools/bench/gpu_hang_repro.mjs --out <フォルダ> [--sec 300] [--exe <path>] [--mode same|resize] [--fresh 3] [--no-dred]
+//   --no-dred … DRED なしで流す（DRED は GPU のタイミングを変える。止まっても、どのパスかは残らない）
 //   --fresh … same で、起動し直して同じ手順を繰り返す回数の上限（残り 60 秒を切ったら打ち切る）
 //   same（既定） … 13:36 と同じ手順 / resize … 出力の大きさを切り替え続けて、DLSS の作成と解放を何度も重ねる（作成中もフレームは回る）
 // 結果は <フォルダ>/result.json（止まったか・DLSS の作成の回数・2 スレッドが同時に NGX を呼んだ回数）。
@@ -13,7 +14,7 @@ import { findDefaultExe, resolveProject, launchEngine, sleep } from "./lib/engin
 import { HEAVY_SCENES, addCrowd, connectAlive, openScene, whyBusy } from "./gfx_ladder.mjs";
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
-const out = path.resolve(arg("out", "gpu_hang")), limitMs = Number(arg("sec", 300)) * 1000, mode = arg("mode", "same"), freshMax = Number(arg("fresh", 3));
+const out = path.resolve(arg("out", "gpu_hang")), limitMs = Number(arg("sec", 300)) * 1000, mode = arg("mode", "same"), freshMax = Number(arg("fresh", 3)), dred = !process.argv.includes("--no-dred");
 const say = (s) => { const l = `${new Date().toISOString().slice(11, 23)}Z ${s}`; console.log(l); fs.appendFileSync(path.join(out, "steps.log"), l + "\n"); };
 /** この時刻より後の nvlddmkm のイベント（GPU の停止・復帰）。読めなければ null。 */
 const gpuEvents = (since) => new Promise((res) => execFile("powershell", ["-NoProfile", "-Command",
@@ -39,7 +40,7 @@ async function session(fresh) {
   for (let i = 0; i < 5 && (why = await whyBusy()); i++) await sleep(1500);
   if (why) { say(`途中で終わる: ${why}`); code = 4; return false; }
   try {
-    last = "起動"; eng = await launchEngine({ exe: arg("exe", findDefaultExe()), project: dir, scene: s.scene, name: `gpu-hang-${process.pid}`, extraArgs: ["--dred"] });
+    last = "起動"; eng = await launchEngine({ exe: arg("exe", findDefaultExe()), project: dir, scene: s.scene, name: `gpu-hang-${process.pid}`, extraArgs: [dred ? "--dred" : "--no-dred"] });
     launches++;
     const began = Date.now();
     c = await connectAlive(eng, Number(fs.readFileSync(path.join(eng.dir, "engine.pid"), "utf8")));
@@ -84,7 +85,7 @@ async function session(fresh) {
       say(`★止まった: ${last} / ${e.message} / nvlddmkm ${n ?? "不明"} 件`);
       // GPU の復帰とレポートの書き出しに数分かかることがある。先にエンジンを止めると DRED が残らない
       let report = null;
-      for (const w = Date.now(); Date.now() - w < 330_000 && !report; await sleep(2000)) report = /デバイス消失のレポートを書きました: (.+)/.exec(logOf())?.[1]?.trim() ?? null;
+      for (const w = Date.now(); Date.now() - w < (dred ? 330_000 : 60_000) && !report; await sleep(2000)) report = /デバイス消失のレポートを書きました: (.+)/.exec(logOf())?.[1]?.trim() ?? null;
       say(report ? `DRED: ${report}` : "DRED のレポートは出なかった");
       if (report) fs.copyFileSync(report, path.join(out, "dred.json"));
     }
@@ -105,5 +106,5 @@ try {
   say(ok ? `止まらなかった: ${Math.round((Date.now() - t0) / 1000)} 秒、起動 ${launches} 回、切り替え ${switches} 回、大きさの切り替え ${resizes} 回、${JSON.stringify(dlss)}` : code === 3 ? "停止したので終わる" : `起動 ${launches} 回、切り替え ${switches} 回で打ち切り`);
 } catch (e) { say(`道具の失敗: ${last} / ${e.stack ?? e}`); code = 1; }
 finally { for (let i = 0; i < 10; i++) { try { fs.rmSync(tmp, { recursive: true, force: true }); break; } catch { await sleep(500); } } }
-fs.writeFileSync(path.join(out, "result.json"), JSON.stringify({ mode, code, stopped: code === 3, last, seconds: Math.round((Date.now() - t0) / 1000), launches, switches, resizes, dlss }, null, 1));
+fs.writeFileSync(path.join(out, "result.json"), JSON.stringify({ mode, dred, code, stopped: code === 3, last, seconds: Math.round((Date.now() - t0) / 1000), launches, switches, resizes, dlss }, null, 1));
 process.exit(code);
