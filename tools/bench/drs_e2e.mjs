@@ -30,7 +30,7 @@ fs.cpSync(path.join(REPO_ROOT, "tests", "golden", "projects", "showcase", "sc1_y
 
 // GPU の枠を超えない: --max-sec を過ぎたら途中でも止める（launchInstance の exit ハンドラが自分のエンジンだけを落とす）
 const maxSec = Number(argOf("--max-sec", "600"));
-setTimeout(() => { console.log(`時間切れ（${maxSec} 秒）で中断`); process.exit(3); }, maxSec * 1000).unref();
+setTimeout(() => { console.log(`時間切れ（${maxSec} 秒）で中断`); report(); process.exit(3); }, maxSec * 1000).unref();
 
 let failures = 0;
 const check = (ok, msg) => { if (!ok) failures++; console.log(`${ok ? "ok  " : "FAIL"} ${msg}`); };
@@ -41,6 +41,21 @@ const f2 = (v) => Number(v).toFixed(2);
 
 const inst = await launchInstance({ name: "drs-e2e", project, port, buildDir, mode: "background", extraArgs: ["--scene", "scenes/sc1_yard.json", "--no-dred"] });
 let c;
+// ログのまとめ。途中で落ちても時間切れでも必ず出す
+function report() {
+  let log = [];
+  try { log = fs.readFileSync(path.join(inst.dir, "dx12_engine.log"), "utf8").split(/\r?\n/); } catch { console.log("ログが読めない"); return; }
+  if (debugLayer) {
+    check(log.some((l) => l.includes("D3D12 InfoQueue: メッセージをエンジンログへ")), "デバッグレイヤーが有効（無効だと ERROR 0 件に意味が無い）");
+    const msgs = log.filter((l) => /\[D3D12 id=\d+\]/.test(l));
+    const errs = msgs.filter((l) => /\[(error|critical)\]/i.test(l));
+    const kinds = {};
+    for (const l of msgs) { const id = /\[D3D12 id=\d+\]/.exec(l)[0]; (kinds[id] ??= { n: 0, l }).n++; }
+    for (const v of Object.values(kinds)) console.log(`  ${v.n} 件 ${v.l.slice(0, 420)}`);
+    check(errs.length === 0, `D3D12 デバッグレイヤーの ERROR が 0 件（${errs.length}）`);
+  }
+  log.filter((l) => /動的解像度|DEVICE_REMOVED|device removed|DLSS: 評価に失敗|\[critical\]/i.test(l)).slice(0, 24).forEach((l) => console.log("log " + l.slice(0, 260)));
+}
 try {
   c = await connect(port);
   for (let i = 0; i < 400; i++) { const p = await c.call("ping"); if (p.currentScene && !p.sceneLoading) break; await sleep(300); }
@@ -174,17 +189,11 @@ try {
     await waitActive(false);
   }
   await c.call("ping");
-  if (debugLayer) {
-    const log = fs.readFileSync(path.join(inst.dir, "dx12_engine.log"), "utf8").split(/\r?\n/);
-    const errs = log.filter((l) => /\[D3D12 id=\d+\]/.test(l) && /\[(error|critical)\]/i.test(l));
-    const kinds = {};
-    for (const l of errs) { const k = /\[D3D12 id=\d+\].{0,220}/.exec(l)[0]; const id = k.slice(0, 16); (kinds[id] ??= { n: 0, k }).n++; }
-    for (const v of Object.values(kinds)) console.log(`  ${v.n} 件 ${v.k}`);
-    check(errs.length === 0, `D3D12 デバッグレイヤーの ERROR が 0 件（${errs.length}）`);
-  }
-  const bad = fs.readFileSync(path.join(inst.dir, "dx12_engine.log"), "utf8").split(/\r?\n/).filter((l) => /動的解像度|DEVICE_REMOVED|DLSS: 評価に失敗/.test(l));
-  bad.slice(0, 20).forEach((l) => console.log("log " + l.slice(0, 260)));
+} catch (e) {
+  failures++;
+  console.log(`FAIL 例外: ${e.stack ?? e}`);
 } finally {
+  report();
   if (c) c.close();
   inst.kill();
   await sleep(800);
