@@ -1,5 +1,6 @@
 // GPU 停止の再現: 2026-12-23 13:36 に止まった手順（5000 体で 自動 → 撮影 → Epic → 撮影 → Epic）を DRED つきで繰り返す。
-//   node tools/bench/gpu_hang_repro.mjs --out <フォルダ> [--sec 300] [--exe <path>] [--mode same|resize]
+//   node tools/bench/gpu_hang_repro.mjs --out <フォルダ> [--sec 300] [--exe <path>] [--mode same|resize] [--fresh 3]
+//   --fresh … same で、起動し直して同じ手順を繰り返す回数の上限（残り 60 秒を切ったら打ち切る）
 //   same（既定） … 13:36 と同じ手順 / resize … 出力の大きさを切り替え続けて、DLSS の作成と解放を何度も重ねる（作成中もフレームは回る）
 // 結果は <フォルダ>/result.json（止まったか・DLSS の作成の回数・2 スレッドが同時に NGX を呼んだ回数）。
 // 止まったら、そこで終わる。DRED の JSON・エンジンのログ・最後の手順を --out に残し、終了コード 3。止まらなければ 0、道具の失敗は 1、GPU 使用中は 4。
@@ -12,7 +13,7 @@ import { findDefaultExe, resolveProject, launchEngine, sleep } from "./lib/engin
 import { HEAVY_SCENES, addCrowd, connectAlive, gpuOthers, openScene } from "./gfx_ladder.mjs";
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
-const out = path.resolve(arg("out", "gpu_hang")), limitMs = Number(arg("sec", 300)) * 1000, mode = arg("mode", "same");
+const out = path.resolve(arg("out", "gpu_hang")), limitMs = Number(arg("sec", 300)) * 1000, mode = arg("mode", "same"), freshMax = Number(arg("fresh", 3));
 const say = (s) => { const l = `${new Date().toISOString().slice(11, 23)}Z ${s}`; console.log(l); fs.appendFileSync(path.join(out, "steps.log"), l + "\n"); };
 /** この時刻より後の nvlddmkm のイベント（GPU の停止・復帰）。読めなければ null。 */
 const gpuEvents = (since) => new Promise((res) => execFile("powershell", ["-NoProfile", "-Command",
@@ -93,9 +94,9 @@ try {
   fs.cpSync(resolveProject(s.project), dir, { recursive: true });
   const assets = path.join(dir, "assets");
   fs.writeFileSync(path.join(assets, s.scene), JSON.stringify(addCrowd(JSON.parse(fs.readFileSync(path.join(assets, s.from), "utf8")), s.crowd)));
-  // 前半: 起動し直して同じ手順（3 回）。後半: 同じプロセスで続ける
+  // 前半: 起動し直して同じ手順（--fresh 回まで）。後半: 同じプロセスで続ける
   let ok = true;
-  for (let i = 0; ok && mode === "same" && i < 3 && left() > 60_000; i++) ok = await session(true);
+  for (let i = 0; ok && mode === "same" && i < freshMax && left() > 60_000; i++) ok = await session(true);
   if (ok && left() > 30_000) ok = await session(false);
   say(ok ? `止まらなかった: ${Math.round((Date.now() - t0) / 1000)} 秒、起動 ${launches} 回、切り替え ${switches} 回、大きさの切り替え ${resizes} 回、${JSON.stringify(dlss)}` : "停止したので終わる");
 } catch (e) { say(`道具の失敗: ${last} / ${e.stack ?? e}`); code = 1; }
