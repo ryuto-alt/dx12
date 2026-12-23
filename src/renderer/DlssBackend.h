@@ -69,11 +69,13 @@ public:
     //   戻り値 true  … 今の (render, out, quality) の機能が出来ている（Evaluate してよい）
     //   戻り値 false … 作成中（初回呼び出しで開始）または失敗。失敗すると Available() が false になる。
     // 食い違う機能が残っているときは false を返すだけ。呼び出し側が GPU アイドルで ReleaseFeature() してから呼び直す。
-    bool PrepareFeatureAsync(ID3D12CommandQueue* queue, u32 renderW, u32 renderH, u32 outW, u32 outH, upscale::DlssQuality q);
+    // allowStart = false: 新しい作成を始めない（解像度がすぐ変わると分かっているフレーム用。出来ている機能は使い、作成中の回収もする）。
+    bool PrepareFeatureAsync(ID3D12CommandQueue* queue, u32 renderW, u32 renderH, u32 outW, u32 outH, upscale::DlssQuality q, bool allowStart = true);
     bool FeatureBuilding() const;
     u64  FeatureVramBytes() const { return m_vramBytes; }
     u32  EvalErrors() const { return m_evalErrors; }
-    u32  FeatureCreates() const { return m_creates; }   // 機能を作った回数（動的解像度で増えないことの確認用）
+    u32  FeatureCreates() const;   // 機能の作成を始めた回数（非同期と、Evaluate の中で作る分。動的解像度の切り替えでは増えない）
+    u32  NgxOverlaps() const;      // 2 つのスレッドが同時に NGX を呼んだ回数（NGX はスレッドセーフでない。0 が正しい）
 
 private:
     struct Impl;
@@ -83,7 +85,6 @@ private:
     std::string m_version;
     u64         m_vramBytes = 0;
     u32         m_evalErrors = 0;
-    u32         m_creates = 0;
 };
 
 } // namespace dx12e

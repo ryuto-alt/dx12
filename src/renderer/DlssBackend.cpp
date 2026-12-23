@@ -9,8 +9,12 @@
 #include <atomic>
 #include <chrono>
 #include <iterator>
+#include <map>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <utility>
 #include <wrl/client.h>
 
 #if defined(UNO_ENABLE_DLSS)
@@ -90,8 +94,36 @@ struct DlssBackend::Impl
     std::string          buildErr;
     u32 bRenderW = 0, bRenderH = 0, bOutW = 0, bOutH = 0;
     upscale::DlssQuality bQuality = upscale::DlssQuality::Quality;
-    void JoinWorker() { if (worker.joinable()) worker.join(); }
+    void JoinWorker() { if (worker.joinable()) worker.join(); }   // ★NgxScope を持ったまま呼ばない（ワーカーが取れずに固まる）
+
+    // NGX の API はスレッドセーフではなく、排他は呼ぶ側の責任（DLSS Programming Guide 5.2.4）。作成のワーカーとメインスレッドが
+    // 重ならないよう、NGX を呼ぶ所は必ず NgxScope の中に置く。GPU のフェンス待ちと JoinWorker の間は持たない。
+    std::mutex           ngxMutex;
+    std::atomic<int>     ngxInside{0};
+    std::atomic<u32>     ngxOverlaps{0};         // 2 つのスレッドが同時に NGX の中にいた回数（0 が正しい）
+    u32                  creates = 0;            // 作成を始めた回数。Evaluate の中で作る分も数える（メインだけが触る）
+    std::map<std::tuple<u32, u32, upscale::DlssQuality>, std::pair<u32, u32>> renderSizes;   // RenderSize の成功した結果（メインだけが触る）
 };
+
+namespace
+{
+template <class ImplT>
+class NgxScope
+{
+public:
+    explicit NgxScope(ImplT& m) : m_impl(m), m_lock(m.ngxMutex)
+    {
+        if (m_impl.ngxInside.fetch_add(1) > 0) ++m_impl.ngxOverlaps;
+    }
+    ~NgxScope() { --m_impl.ngxInside; }
+    NgxScope(const NgxScope&) = delete;
+    NgxScope& operator=(const NgxScope&) = delete;
+
+private:
+    ImplT&                       m_impl;
+    std::unique_lock<std::mutex> m_lock;
+};
+} // namespace
 
 DlssBackend::DlssBackend() : m_impl(std::make_unique<Impl>()) {}
 DlssBackend::~DlssBackend() { Shutdown(); }
@@ -106,6 +138,7 @@ bool DlssBackend::Initialize(ID3D12Device* device, const std::wstring& dataDir)
     Impl& m = *m_impl;
     m.device = device;
     m.exeDir = ExeDir();
+    m.renderSizes.clear();
 
     std::error_code ec;
     std::filesystem::create_directories(dataDir, ec);
@@ -118,46 +151,50 @@ bool DlssBackend::Initialize(ID3D12Device* device, const std::wstring& dataDir)
     info.LoggingInfo.MinimumLoggingLevel      = NVSDK_NGX_LOGGING_LEVEL_ON;
     info.LoggingInfo.DisableOtherLoggingSinks = true;   // NGX 既定のファイル / デバッガ出力を止め、エンジンのログへ寄せる
 
-    NVSDK_NGX_Result r = NVSDK_NGX_D3D12_Init_with_ProjectID(
-        kNgxProjectId, NVSDK_NGX_ENGINE_TYPE_CUSTOM, kNgxEngineVersion,
-        dataDir.c_str(), device, &info, NVSDK_NGX_Version_API);
-    if (NVSDK_NGX_FAILED(r))
+    // 能力を調べる間だけ NGX を占有する。失敗の後始末（Shutdown）は、占有を放してから呼ぶ
+    const auto probe = [&]() -> bool
     {
-        // 非 NVIDIA GPU / ドライバが NGX を持たない場合はここで落ちる（FeatureNotSupported / PlatformError 等）
-        m_reason = "NGX の初期化に失敗: " + NarrowResult(r) + "（NVIDIA 以外の GPU か、ドライバが古い）";
-        return false;
-    }
-    m.ngxInit = true;
+        NgxScope ngx(m);
+        NVSDK_NGX_Result r = NVSDK_NGX_D3D12_Init_with_ProjectID(
+            kNgxProjectId, NVSDK_NGX_ENGINE_TYPE_CUSTOM, kNgxEngineVersion,
+            dataDir.c_str(), device, &info, NVSDK_NGX_Version_API);
+        if (NVSDK_NGX_FAILED(r))
+        {
+            // 非 NVIDIA GPU / ドライバが NGX を持たない場合はここで落ちる（FeatureNotSupported / PlatformError 等）
+            m_reason = "NGX の初期化に失敗: " + NarrowResult(r) + "（NVIDIA 以外の GPU か、ドライバが古い）";
+            return false;
+        }
+        m.ngxInit = true;
 
-    r = NVSDK_NGX_D3D12_GetCapabilityParameters(&m.params);
-    if (NVSDK_NGX_FAILED(r) || !m.params)
-    {
-        m_reason = "NGX の能力パラメータが取れない: " + NarrowResult(r);
-        Shutdown();
-        return false;
-    }
+        r = NVSDK_NGX_D3D12_GetCapabilityParameters(&m.params);
+        if (NVSDK_NGX_FAILED(r) || !m.params)
+        {
+            m_reason = "NGX の能力パラメータが取れない: " + NarrowResult(r);
+            return false;
+        }
 
-    int needsDriver = 0;
-    unsigned minMajor = 0, minMinor = 0;
-    if (NVSDK_NGX_SUCCEED(NVSDK_NGX_Parameter_GetI(m.params, NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver, &needsDriver))
-        && needsDriver)
-    {
-        NVSDK_NGX_Parameter_GetUI(m.params, NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMajor, &minMajor);
-        NVSDK_NGX_Parameter_GetUI(m.params, NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMinor, &minMinor);
-        m_reason = "ドライバが古い（DLSS には " + std::to_string(minMajor) + "." + std::to_string(minMinor) + " 以上が要る）";
-        Shutdown();
-        return false;
-    }
-    int avail = 0;
-    NVSDK_NGX_Parameter_GetI(m.params, NVSDK_NGX_Parameter_SuperSampling_Available, &avail);
-    if (!avail)
-    {
-        int initRes = 0;
-        NVSDK_NGX_Parameter_GetI(m.params, NVSDK_NGX_Parameter_SuperSampling_FeatureInitResult, &initRes);
-        m_reason = "この GPU / ドライバでは DLSS SR が使えない（FeatureInitResult=" + NarrowResult(static_cast<NVSDK_NGX_Result>(initRes)) + "）";
-        Shutdown();
-        return false;
-    }
+        int needsDriver = 0;
+        unsigned minMajor = 0, minMinor = 0;
+        if (NVSDK_NGX_SUCCEED(NVSDK_NGX_Parameter_GetI(m.params, NVSDK_NGX_Parameter_SuperSampling_NeedsUpdatedDriver, &needsDriver))
+            && needsDriver)
+        {
+            NVSDK_NGX_Parameter_GetUI(m.params, NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMajor, &minMajor);
+            NVSDK_NGX_Parameter_GetUI(m.params, NVSDK_NGX_Parameter_SuperSampling_MinDriverVersionMinor, &minMinor);
+            m_reason = "ドライバが古い（DLSS には " + std::to_string(minMajor) + "." + std::to_string(minMinor) + " 以上が要る）";
+            return false;
+        }
+        int avail = 0;
+        NVSDK_NGX_Parameter_GetI(m.params, NVSDK_NGX_Parameter_SuperSampling_Available, &avail);
+        if (!avail)
+        {
+            int initRes = 0;
+            NVSDK_NGX_Parameter_GetI(m.params, NVSDK_NGX_Parameter_SuperSampling_FeatureInitResult, &initRes);
+            m_reason = "この GPU / ドライバでは DLSS SR が使えない（FeatureInitResult=" + NarrowResult(static_cast<NVSDK_NGX_Result>(initRes)) + "）";
+            return false;
+        }
+        return true;
+    };
+    if (!probe()) { Shutdown(); return false; }
 
     m_available = true;
     m_version   = "NGX " + std::to_string(NVSDK_NGX_Version_API);
@@ -170,6 +207,8 @@ void DlssBackend::Shutdown()
     if (!m_impl) return;
     Impl& m = *m_impl;
     ReleaseFeature();
+    m.renderSizes.clear();
+    NgxScope ngx(m);
     if (m.params) { NVSDK_NGX_D3D12_DestroyParameters(m.params); m.params = nullptr; }
     if (m.ngxInit && m.device) { NVSDK_NGX_D3D12_Shutdown1(m.device); }
     m.ngxInit = false;
@@ -181,18 +220,29 @@ bool DlssBackend::RenderSize(u32 outW, u32 outH, upscale::DlssQuality q, u32& rw
     upscale::NominalRenderSize(outW, outH, q, rw, rh);
     if (!m_available || !m_impl->params) return false;
     if (q == upscale::DlssQuality::Dlaa) { rw = outW; rh = outH; return true; }
+    // 毎フレーム聞かれるので結果を覚える（作成中もメインスレッドが NGX の占有を待たない）。失敗は覚えない。
+    const auto key = std::make_tuple(outW, outH, q);
+    if (const auto it = m_impl->renderSizes.find(key); it != m_impl->renderSizes.end())
+    {
+        rw = it->second.first; rh = it->second.second;
+        return true;
+    }
+    NgxScope ngx(*m_impl);
     unsigned ow = 0, oh = 0, maxW = 0, maxH = 0, minW = 0, minH = 0;
     float sharp = 0.0f;
     const NVSDK_NGX_Result r = NGX_DLSS_GET_OPTIMAL_SETTINGS(m_impl->params, outW, outH, ToNgx(q),
                                                             &ow, &oh, &maxW, &maxH, &minW, &minH, &sharp);
     if (NVSDK_NGX_FAILED(r) || ow == 0 || oh == 0) return false;
     rw = ow; rh = oh;
+    if (m_impl->renderSizes.size() >= 64) m_impl->renderSizes.clear();   // 窓の大きさを変え続けても増え続けない
+    m_impl->renderSizes[key] = {rw, rh};
     return true;
 }
 
 bool DlssBackend::RenderRange(u32 outW, u32 outH, upscale::DlssQuality q, u32& minW, u32& minH, u32& maxW, u32& maxH)
 {
     if (!m_available || !m_impl->params) return false;
+    NgxScope ngx(*m_impl);   // 動的解像度の開始（メイン）と、作成のワーカーは重なり得る
     unsigned ow = 0, oh = 0, xW = 0, xH = 0, nW = 0, nH = 0;
     float sharp = 0.0f;
     const NVSDK_NGX_Result r = NGX_DLSS_GET_OPTIMAL_SETTINGS(m_impl->params, outW, outH, ToNgx(q), &ow, &oh, &xW, &xH, &nW, &nH, &sharp);
@@ -214,6 +264,7 @@ void DlssBackend::ReleaseFeature()
     Impl& m = *m_impl;
     // 作成中のワーカーは待ってから捨てる（出来た機能が宙に浮かないように）
     m.JoinWorker();
+    NgxScope ngx(m);
     if (m.newFeature) { NVSDK_NGX_D3D12_ReleaseFeature(m.newFeature); m.newFeature = nullptr; }
     m.build.store(0);
     if (m.feature) { NVSDK_NGX_D3D12_ReleaseFeature(m.feature); m.feature = nullptr; }
@@ -226,8 +277,11 @@ bool DlssBackend::FeatureBuilding() const
     return m_impl && m_impl->build.load() == 1;
 }
 
+u32 DlssBackend::FeatureCreates() const { return m_impl ? m_impl->creates : 0u; }
+u32 DlssBackend::NgxOverlaps() const { return m_impl ? m_impl->ngxOverlaps.load() : 0u; }
+
 bool DlssBackend::PrepareFeatureAsync(ID3D12CommandQueue* queue, u32 renderW, u32 renderH, u32 outW, u32 outH,
-                                      upscale::DlssQuality q)
+                                      upscale::DlssQuality q, bool allowStart)
 {
     if (!m_available || !queue || !m_impl->device) return false;
     Impl& m = *m_impl;
@@ -240,10 +294,10 @@ bool DlssBackend::PrepareFeatureAsync(ID3D12CommandQueue* queue, u32 renderW, u3
         if (st == 2)
         {
             m.feature = m.newFeature; m.newFeature = nullptr;
-            ++m_creates;
             m.fRenderW = m.bRenderW; m.fRenderH = m.bRenderH; m.fOutW = m.bOutW; m.fOutH = m.bOutH; m.fQuality = m.bQuality;
             m_vramBytes = m.newVram;
             {   // 作成に使った一時パラメータの統計は 0 になるので、能力パラメータ側から読み直す（ログ / get_upscaler 用）
+                NgxScope ngx(m);
                 unsigned long long vram = 0;
                 if (m.params && NVSDK_NGX_SUCCEED(NGX_DLSS_GET_STATS(m.params, &vram)) && vram) m_vramBytes = vram;
             }
@@ -263,8 +317,9 @@ bool DlssBackend::PrepareFeatureAsync(ID3D12CommandQueue* queue, u32 renderW, u3
     }
     if (!m_available) return false;
     if (m.feature) return !FeatureMismatch(renderW, renderH, outW, outH, q);
-    if (m.build.load() == 1) return false;
+    if (m.build.load() == 1 || !allowStart) return false;
 
+    ++m.creates;
     m.bRenderW = renderW; m.bRenderH = renderH; m.bOutW = outW; m.bOutH = outH; m.bQuality = q;
     m.build.store(1);
     Logger::Info("DLSS: 機能の作成を別スレッドで開始（{}x{} → {}x{}、{}）。出来るまで TAA で描く", renderW, renderH, outW, outH,
@@ -284,22 +339,25 @@ bool DlssBackend::PrepareFeatureAsync(ID3D12CommandQueue* queue, u32 renderW, u3
             if (FAILED(m.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc)))) { err = "コマンドアロケータを作れない"; break; }
             if (FAILED(m.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc.Get(), nullptr, IID_PPV_ARGS(&list)))) { err = "コマンドリストを作れない"; break; }
             if (FAILED(m.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) { err = "フェンスを作れない"; break; }
-            NVSDK_NGX_Result r = NVSDK_NGX_D3D12_AllocateParameters(&p);
-            if (NVSDK_NGX_FAILED(r) || !p) { err = "NGX パラメータを確保できない: " + NarrowResult(r); break; }
-            NVSDK_NGX_DLSS_Create_Params cp{};
-            cp.Feature.InWidth            = renderW;
-            cp.Feature.InHeight           = renderH;
-            cp.Feature.InTargetWidth      = outW;
-            cp.Feature.InTargetHeight     = outH;
-            cp.Feature.InPerfQualityValue = ToNgx(q);
-            cp.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR
-                                    | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes
-                                    | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
-            cp.InEnableOutputSubrects = false;
-            r = NGX_D3D12_CREATE_DLSS_EXT(list.Get(), 1, 1, &h, p, &cp);
-            if (NVSDK_NGX_FAILED(r) || !h) { h = nullptr; err = NarrowResult(r); break; }
-            unsigned long long vram = 0;
-            if (NVSDK_NGX_SUCCEED(NGX_DLSS_GET_STATS(p, &vram))) m.newVram = vram;
+            {
+                NgxScope ngx(m);
+                NVSDK_NGX_Result r = NVSDK_NGX_D3D12_AllocateParameters(&p);
+                if (NVSDK_NGX_FAILED(r) || !p) { err = "NGX パラメータを確保できない: " + NarrowResult(r); break; }
+                NVSDK_NGX_DLSS_Create_Params cp{};
+                cp.Feature.InWidth            = renderW;
+                cp.Feature.InHeight           = renderH;
+                cp.Feature.InTargetWidth      = outW;
+                cp.Feature.InTargetHeight     = outH;
+                cp.Feature.InPerfQualityValue = ToNgx(q);
+                cp.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR
+                                        | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes
+                                        | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
+                cp.InEnableOutputSubrects = false;
+                r = NGX_D3D12_CREATE_DLSS_EXT(list.Get(), 1, 1, &h, p, &cp);
+                if (NVSDK_NGX_FAILED(r) || !h) { h = nullptr; err = NarrowResult(r); break; }
+                unsigned long long vram = 0;
+                if (NVSDK_NGX_SUCCEED(NGX_DLSS_GET_STATS(p, &vram))) m.newVram = vram;
+            }   // ここから先（投入と GPU の待ち）は NGX を占有しない
             if (FAILED(list->Close())) { err = "コマンドリストを閉じられない"; break; }
             ID3D12CommandList* lists[] = { list.Get() };
             queue->ExecuteCommandLists(1, lists);
@@ -315,8 +373,11 @@ bool DlssBackend::PrepareFeatureAsync(ID3D12CommandQueue* queue, u32 renderW, u3
             CloseHandle(ev);
             ok = true;
         } while (false);
-        if (p) NVSDK_NGX_D3D12_DestroyParameters(p);
-        if (!ok && h) { NVSDK_NGX_D3D12_ReleaseFeature(h); h = nullptr; }
+        {
+            NgxScope ngx(m);
+            if (p) NVSDK_NGX_D3D12_DestroyParameters(p);
+            if (!ok && h) { NVSDK_NGX_D3D12_ReleaseFeature(h); h = nullptr; }
+        }
         m.newFeature = ok ? h : nullptr;
         m.buildErr   = err;
         m.newMs      = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -333,6 +394,7 @@ bool DlssBackend::Evaluate(ID3D12GraphicsCommandList* cmd, const Eval& e)
     if (m.feature && FeatureMismatch(e.featW, e.featH, e.outW, e.outH, e.quality))
         return false;   // 呼び出し側が GPU アイドルで ReleaseFeature() してから作り直す
 
+    NgxScope ngx(m);
     if (!m.feature)
     {
         NVSDK_NGX_DLSS_Create_Params cp{};
@@ -347,6 +409,7 @@ bool DlssBackend::Evaluate(ID3D12GraphicsCommandList* cmd, const Eval& e)
                                 | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes
                                 | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
         cp.InEnableOutputSubrects = false;
+        ++m.creates;
         const NVSDK_NGX_Result r = NGX_D3D12_CREATE_DLSS_EXT(cmd, 1, 1, &m.feature, m.params, &cp);
         if (NVSDK_NGX_FAILED(r) || !m.feature)
         {
@@ -356,7 +419,6 @@ bool DlssBackend::Evaluate(ID3D12GraphicsCommandList* cmd, const Eval& e)
                          e.outW, e.outH, upscale::QualityName(e.quality));
             return false;
         }
-        ++m_creates;
         m.fRenderW = e.featW; m.fRenderH = e.featH; m.fOutW = e.outW; m.fOutH = e.outH; m.fQuality = e.quality;
         unsigned long long vram = 0;
         if (NVSDK_NGX_SUCCEED(NGX_DLSS_GET_STATS(m.params, &vram))) m_vramBytes = vram;
@@ -406,7 +468,9 @@ bool DlssBackend::RenderSize(u32 outW, u32 outH, upscale::DlssQuality q, u32& rw
 }
 bool DlssBackend::RenderRange(u32, u32, upscale::DlssQuality, u32&, u32&, u32&, u32&) { return false; }
 bool DlssBackend::Evaluate(ID3D12GraphicsCommandList*, const Eval&) { return false; }
-bool DlssBackend::PrepareFeatureAsync(ID3D12CommandQueue*, u32, u32, u32, u32, upscale::DlssQuality) { return false; }
+bool DlssBackend::PrepareFeatureAsync(ID3D12CommandQueue*, u32, u32, u32, u32, upscale::DlssQuality, bool) { return false; }
+u32 DlssBackend::FeatureCreates() const { return 0; }
+u32 DlssBackend::NgxOverlaps() const { return 0; }
 bool DlssBackend::FeatureBuilding() const { return false; }
 bool DlssBackend::FeatureMismatch(u32, u32, u32, u32, upscale::DlssQuality) const { return false; }
 void DlssBackend::ReleaseFeature() {}

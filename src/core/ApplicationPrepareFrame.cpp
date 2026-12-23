@@ -364,11 +364,16 @@ void Application::PrepareFrame(RenderFrameContext& frame)
         bool dlssBuilding = false;
         if (m_dlssThisFrame && m_upscaler && m_commandQueue)
         {
+            // 解像度の切り替えが控えている間（決定論の撮影の直後など、数フレーム）は作成を始めない。すぐ捨てる機能を作るだけで、絵は同じ TAA。
+            // （オフスクリーン撮影の間は UpdateRenderResolution がこれらを更新しないので見ない）
+            const bool resizePending = !Sub<McpIoState>().finalShot.OffscreenActive()
+                                    && (m_renderResFlush || m_renderResizeSettle > 0
+                                        || m_pendingRenderW != m_renderW || m_pendingRenderH != m_renderH);
             const bool ready = m_upscaler->PrepareDlssFeature(m_commandQueue->GetQueue(),
-                AppAccess::DrsDlssQuality(upscale::ClampQuality(qualitytuning::DlssQuality(taaCfg.dlssQuality))), [this]() { m_commandQueue->WaitIdle(); });
+                AppAccess::DrsDlssQuality(upscale::ClampQuality(qualitytuning::DlssQuality(taaCfg.dlssQuality))), [this]() { m_commandQueue->WaitIdle(); }, !resizePending);
             if (!ready)
             {
-                dlssBuilding = m_upscaler->DlssFeatureBuilding();
+                dlssBuilding = m_upscaler->DlssFeatureBuilding() || resizePending;
                 m_dlssThisFrame = false;
                 if (!m_upscaler->DlssAvailable()) why = m_upscaler->DlssReason();   // 作成に失敗した（以後は TAA 固定）
             }

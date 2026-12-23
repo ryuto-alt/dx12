@@ -185,7 +185,7 @@ void UpscalerPass::ObserveCamera(const XMFLOAT3& pos, const XMFLOAT3& fwd)
     m_prevCamValid = true;
 }
 
-bool UpscalerPass::PrepareDlssFeature(ID3D12CommandQueue* queue, upscale::DlssQuality q, const std::function<void()>& waitIdle)
+bool UpscalerPass::PrepareDlssFeature(ID3D12CommandQueue* queue, upscale::DlssQuality q, const std::function<void()>& waitIdle, bool allowStart)
 {
     if (!m_dlss.Available() || m_renderW == 0 || m_outW == 0) return false;
     if (m_dlss.FeatureMismatch(FeatW(), FeatH(), m_outW, m_outH, q))
@@ -195,7 +195,7 @@ bool UpscalerPass::PrepareDlssFeature(ID3D12CommandQueue* queue, upscale::DlssQu
         m_reset = true;
     }
     const bool wasBuilding = m_dlss.FeatureBuilding();
-    const bool ready = m_dlss.PrepareFeatureAsync(queue, FeatW(), FeatH(), m_outW, m_outH, q);
+    const bool ready = m_dlss.PrepareFeatureAsync(queue, FeatW(), FeatH(), m_outW, m_outH, q, allowStart);
     if (ready && wasBuilding) m_reset = true;   // 作成中は TAA で描いていた＝DLSS の履歴は空
     return ready;
 }

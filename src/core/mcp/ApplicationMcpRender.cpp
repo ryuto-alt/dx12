@@ -977,6 +977,8 @@ nlohmann::json Application::UpscalerJson()
         d["evalCount"]     = m_upscaler->EvalCount();
         d["lastEvalOk"]    = m_upscaler->LastEvalOk();
         d["evalErrors"]    = m_upscaler->Dlss().EvalErrors();
+        d["featureCreates"] = m_upscaler->Dlss().FeatureCreates();   // 機能の作成を始めた回数
+        d["ngxOverlaps"]    = m_upscaler->Dlss().NgxOverlaps();      // 2 スレッドが同時に NGX を呼んだ回数（0 が正しい）
         d["jitterSign"]    = m_upscaler->DebugJitterSign();
         d["cameraCuts"]    = m_upscaler->CutCount();   // カメラカットとして履歴を捨てた回数
     }
