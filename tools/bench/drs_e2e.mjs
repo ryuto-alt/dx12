@@ -243,7 +243,7 @@ try {
     await LIGHT();
   }
 
-  for (const mode of parts.includes("cap") ? ["taa", "taau", "dlss"] : []) {
+  for (const mode of parts.includes("cap") ? (args.includes("--modes") ? modes : ["taa", "taau", "dlss"]) : []) {
     console.log(`\n==== cap / ${mode} ====`);
     await set({ drs: false, scale: 1.0, drsMinScale: 0.5, drsMaxScale: 0, drsForceScale: 0, drsTargetMs: 100 }); await waitActive(false);
     await c.call("set_upscaler", mode === "dlss" ? { mode, quality: "quality" } : { mode });
@@ -263,12 +263,29 @@ try {
     console.log(`GPU 中央 / p95: OFF ${f2(med(res.off))} / ${f2(off)} ms、ON（同じ解像度のまま）${f2(med(res.on))} / ${f2(on)} ms、差 ${f2(med(res.on) - med(res.off))} / ${f2(on - off)} ms`);
     check(d.maxScaleAuto === true, "上限は自動");
     check(dims[true].width <= dims[false].width && dims[true].height <= dims[false].height, "目標に余裕があっても、ON が OFF より細かく描かない");
-    check(med(res.on) <= med(res.off) * 1.03 + 0.05, "ON が OFF より重くならない（中央値の差 3% + 0.05 ms 以内）");
-    // 目標を OFF の中央値の 9 割にすると、下げて収まる
-    const target = Math.max(2, med(res.off) * 0.9);
-    await set({ drsTargetMs: target }); await sleep(2500);
-    const low = (await collect(120)).map((r) => r[1]), dl = await drs();
-    check(dl.scale < d.scale - 0.01 && pct(low, 0.95) <= target * 1.02, `重いときだけ下がって目標に収まる（x${d.scale.toFixed(2)} → x${dl.scale.toFixed(2)}、p95 ${f2(pct(low, 0.95))} <= ${f2(target)}）`);
+    // TAA 等倍は ON の間だけ TAAU で解くので、同じ解像度でも少し重い（2026-12-23 実測 +0.34 ms。docs/MCP.md に記載）。それより増えていないかだけを見る
+    const allow = mode === "taa" ? 0.5 : med(res.off) * 0.03 + 0.05;
+    check(med(res.on) - med(res.off) <= allow, `ON が OFF より重くならない（中央値の差 ${f2(med(res.on) - med(res.off))} <= ${f2(allow)} ms${mode === "taa" ? "。既知の差" : ""}）`);
+    // 上限（最大と最小の段階）の GPU 時間を、垂直同期ありと、上限なしの両方で測る。余裕があると GPU がクロックを下げ、時間が伸びて見え得るため
+    const clock = () => String(spawnSync("nvidia-smi", ["--query-gpu=clocks.gr,pstate,utilization.gpu", "--format=csv,noheader"], { encoding: "utf8", windowsHide: true }).stdout).trim();
+    const free = async () => { let ck = ""; const rows = await uncapped(1200, async () => { await pull(); ck = clock() || ck; await sleep(200); }); return { v: rows.map((r) => r[1]), scale: rows.at(-1)?.[2], ck }; };
+    const at = {};
+    for (const [k, v] of [["top", 1.0], ["low", 0.5]]) {
+      await set({ drsForceScale: v }); await sleep(2500);
+      const ckCap = clock(), cap = (await collect(90)).map((r) => r[1]), f = await free();
+      at[k] = f;
+      console.log(`x${f.scale?.toFixed(2)} 固定: 垂直同期あり 中央 ${f2(med(cap))} / p95 ${f2(pct(cap, 0.95))} ms [${ckCap}]、上限なし 中央 ${f2(med(f.v))} / p95 ${f2(pct(f.v, 0.95))} ms [${f.ck}]`);
+    }
+    // 目標は、下限なら収まり、上限なら超える値（上限なしの実測の間）。自動に任せて、下がって収まるか
+    const lo = pct(at.low.v, 0.95), hi = med(at.top.v), target = Math.max(2, lo + (hi - lo) * 0.5);
+    if (hi < lo * 1.08) console.log(`     判定しない: 上限と下限の GPU 時間の差が小さく、この場面では試せない（${f2(hi)} / ${f2(lo)} ms）`);
+    else {
+      await set({ drsForceScale: 0, drsTargetMs: target });
+      await free();   // 落ち着くまで
+      const r = await free();
+      check(r.scale < d.scale - 0.01 && pct(r.v, 0.95) <= target * 1.02, `重いときだけ下がって目標に収まる（上限なし、x${d.scale.toFixed(2)} → x${r.scale.toFixed(2)}、p95 ${f2(pct(r.v, 0.95))} <= ${f2(target)}）`);
+    }
+    await set({ drsForceScale: 0 });
     await set({ drs: false, drsTargetMs: 15.5 }); await waitActive(false); await LIGHT();
   }
 
