@@ -226,6 +226,11 @@ void Application::Initialize(HINSTANCE hInstance, int nCmdShow, bool gameMode,
             if (id < 0 || id >= static_cast<int>(QualityPresetId::Count)) return false;
             return SetQualityPreset(*this, static_cast<QualityPresetId>(id), /*recordUndo*/ true);
         };
+        qh.setAuto = [this]() { return SetQualityAuto(*this, /*recordUndo*/ true); };
+        qh.autoInfo = [this]() {
+            const QualityAutoDecision d = CurrentQualityAuto(*this);
+            return QualityAutoUi{ IsQualityAuto(*this), GetQualityAutoTiers()[d.tier].label, d.reason };
+        };
         qh.degrades = [this]() {
             std::vector<std::string> out;
             const QualityPlan plan = CurrentQualityPlan(*this);
@@ -1960,6 +1965,7 @@ void Application::Run()
 
         // 表示矩形 × renderScale へシーン系 RT を追従させる（#16）。
         // ★必ず Render() より前・フレーム外で呼ぶこと（内部で WaitIdle する）。
+        AppAccess::QualityAutoTick(*this);   // 「自動」の品質の調整（変わったら次の行が解像度を決め直す）。自動でなければ何もしない
         UpdateRenderResolution();
         EnsureSplitResources();   // 画面分割の区画 2..N（フレーム外・WaitIdle 込み）
         SyncCameraRenderTargets();   // カメラのレンダーターゲット rt:<name>（フレーム外。必要なときだけ WaitIdle）

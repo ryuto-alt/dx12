@@ -1989,16 +1989,16 @@ void FillGeneratedManifestRows(ManifestRows& o)
         })});
     // ==== lane-B:bs end ====
     // ==== lane-C begin ====
-    o.push_back({"get_quality_preset", M("現在の品質プリセット(low/medium/high/epic/cinematic)と、その予算(目標 fps・出力解像度・p95/p99・VFX の放出倍率と最大粒子数)を返す。plan(今の DXR / DLSS で入る構成と縮退)と、シーンが選択中のプリセットと一致しているか(matchesScene)も返す。読み取り専用。",
-        "get quality preset 品質プリセット epic high cinematic 予算",
+    o.push_back({"get_quality_preset", M("現在の品質プリセット(low/medium/high/epic/cinematic)と、その予算(目標 fps・出力解像度・p95/p99・VFX の放出倍率と最大粒子数)を返す。plan(今の DXR / DLSS で入る構成と縮退)と、シーンが選択中のプリセットと一致しているか(matchesScene)も返す。auto は「自動」が選ぶ段・理由・調整(自動のとき preset は auto、basePreset が段の土台)。読み取り専用。",
+        "get quality preset 品質プリセット 自動 auto epic high cinematic 予算",
         "render", "render_setting", "quality_preset", McpEffect::Read, "any", 8000, true, false,
         "none", "", {
         })});
-    o.push_back({"set_quality_preset", M("品質プリセットを選ぶ(low/medium/high/epic/cinematic)。値の正は生成表(budgets/quality_presets.json)。影・GI・反射・アップスケーラ・VFX の倍率へ実際に反映する(DXR / DLSS が無ければ縮退し、結果の degrades に出る)。Editor では Undo 1 回分。",
-        "set quality preset 品質プリセット epic high cinematic 切替",
+    o.push_back({"set_quality_preset", M("品質プリセットを選ぶ(auto/low/medium/high/epic/cinematic)。auto はこの PC の GPU から段を決め、段ごとの調整を実行時に掛ける(シーンには書かない)。値の正は生成表(budgets/quality_presets.json)。影・GI・反射・アップスケーラ・VFX の倍率へ実際に反映する(DXR / DLSS が無ければ縮退し、結果の degrades に出る)。Editor では Undo 1 回分。",
+        "set quality preset 品質プリセット 自動 auto epic high cinematic 切替",
         "render", "render_setting", "quality_preset", McpEffect::WriteSetting, "any", 10000, true, false,
         "none", "", {
-            P("preset", "enum", true, "low|medium|high|epic|cinematic", nullptr, nullptr, nullptr, "品質プリセット名。"),
+            P("preset", "enum", true, "auto|low|medium|high|epic|cinematic", nullptr, nullptr, nullptr, "品質プリセット名。"),
         })});
     o.push_back({"freeze_time", M("時間を止める / 解除 / 状態を読む（引数なし）。Play 中のシミュと、描画の時間依存（決定論キャプチャと同じ固定）を止める。止めている間の撮影は常に決定論経路なので同じ状態ならビット一致。最後の freeze_time / frame_step から 60 秒（接続も無い場合）で自動解除。pinRender 中は VFX・大気の時間も進まない。Play/Stop・シーン切替では止め直す。",
         "freeze time 時間停止 凍結 フリーズ 静止 決定論",

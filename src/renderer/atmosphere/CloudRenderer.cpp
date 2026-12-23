@@ -1,4 +1,5 @@
 #include "renderer/atmosphere/CloudRenderer.h"
+#include "renderer/QualityLimits.h"
 
 #include <algorithm>
 #include <cstring>
@@ -446,7 +447,7 @@ void CloudRenderer::Record(ID3D12GraphicsCommandList* cmd, u32 frameIndex, Graph
         cb.scale = s.scale;
         cb.maxDistKm = kMaxDistKm;
         cb.histBlend = histBlend;
-        cb.steps = static_cast<u32>(std::clamp(s.steps, 16, 128));
+        cb.steps = static_cast<u32>(std::clamp(qualitytuning::CloudSteps(s.steps), 16, 128));
         cb.frame = reset ? sub : m_frameCounter;
         cb.flags = (reset ? kFlagBurst : 0u) | ((reset && sub == 0) ? kFlagReset : 0u);
         const u32 slot = slotBase + sub;
@@ -512,7 +513,7 @@ void FillCloudShape(CloudRenderer::Cb& cb, const CloudSettings& s, const float w
     cb.scale = s.scale;
     cb.maxDistKm = CloudRenderer::kMaxDistKm;
     cb.histBlend = 0.04f;
-    cb.steps = static_cast<u32>(std::clamp(s.steps, 16, 128));
+    cb.steps = static_cast<u32>(std::clamp(qualitytuning::CloudSteps(s.steps), 16, 128));
 }
 } // namespace
 

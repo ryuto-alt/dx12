@@ -138,6 +138,7 @@ void GraphicsDevice::Initialize(Window& /*window*/, const GraphicsDeviceOptions&
         adapterName.pop_back();
         Logger::Info("GPU selected: {}", adapterName);
         m_gpuName = adapterName;
+        m_dedicatedVramBytes = adapterDesc.DedicatedVideoMemory;
         // 表示用のドライバ版（起動条件を満たさないときのメッセージに添える）。取れなければ空。
         LARGE_INTEGER umd{};
         if (SUCCEEDED(m_adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd)))
@@ -343,6 +344,8 @@ void GraphicsDevice::QueryCapabilities()
     // --- 全ての問い合わせは DeviceCaps（唯一の正）で 1 回だけ行う。以下の getter 用メンバはその写し ---
     m_caps = std::make_unique<DeviceCaps>(QueryDeviceCaps(m_device.Get()));
     DeviceCaps& caps = *m_caps;
+    D3D12_FEATURE_DATA_ARCHITECTURE arch{};
+    m_integratedGpu = SUCCEEDED(m_device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &arch, sizeof(arch))) && arch.UMA;
 
     // --- ① レイトレーシング Tier の実値 ---
     // DXR 非対応 GPU のシミュレーション（環境変数 DX12_DISABLE_DXR=1）。

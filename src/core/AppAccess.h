@@ -12,6 +12,7 @@
 namespace dx12e
 {
 enum class QualityPresetId : u8;   // renderer/QualityPreset.h
+struct GpuFacts;                  // renderer/QualityAuto.h
 struct QualityScenePack;          // core/QualityPresetScene.h
 class TaaPass;                    // renderer/TaaPass.h（W2-BD-B2）
 struct McpDeferred;               // core/mcp/McpDeferred.h（W2-A1: QueueImageEncode の引数。使う TU が include する）
@@ -143,7 +144,7 @@ struct AppAccess
     // ==== lane-C begin ====
     // W1-C1: 品質プリセット（定義は core/QualityPresetApply.cpp。自由関数の窓口は core/QualityPresetApply.h）。
     //   QualityPresetId は renderer/QualityPreset.h（使う TU が include する。ここは前方宣言で重くしない）。
-    static bool SetQualityPreset(Application&, QualityPresetId, bool recordUndo);
+    static bool SetQualityPreset(Application&, QualityPresetId, bool recordUndo, bool autoOn = false);   // autoOn = 「自動」が選んだ（id は段の土台）
     static QualityPresetId GetQualityPreset(const Application&);
     // W1-C7: 品質プリセットの本体（定義は QualityPresetApply.cpp）。caps（DXR / DLSS）の問い合わせ、現在のシーンが選択中のプリセットと
     //   一致しているか、Undo / Redo の復元。
@@ -151,7 +152,11 @@ struct AppAccess
     static void QueryQualityCaps(const Application&, bool& dxr, bool& dlss);
     static bool QualityMatchesScene(const Application&);
     static void ReloadQualityPresetFromSettings(Application&);
-    static void RestoreQualityState(Application&, const QualityScenePack&, u8 id, f32 renderScale);
+    static void RestoreQualityState(Application&, const QualityScenePack&, u8 id, f32 renderScale, bool autoOn);
+    // 「自動」の品質: 選ばれているか / この PC の GPU の情報 / 毎フレームの調整の反映（Run ループ、フレーム外）。
+    static bool IsQualityAuto(const Application&);
+    static GpuFacts QueryGpuFacts(const Application&);
+    static void QualityAutoTick(Application&);
     // W1-C3: shadingRevision（1 / 2）を PSO とグラフ材質へ反映する（定義は ApplicationPipeline.cpp。Run ループの先頭 = フレーム外で呼ぶ）。
     static void UpdateShadingRevision(Application&);
     // W1-C6: Epic の動的 CSM（2048 D16 x3 + pancaking）の切り替え。UpdateShadingRevision の先頭から呼ぶ（フレーム外。定義は ApplicationPipeline.cpp）。

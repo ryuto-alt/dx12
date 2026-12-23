@@ -5,6 +5,7 @@
 // 共有の include / 入れ子型 / 補助関数は ApplicationRenderInternal.h。
 // ===========================================================================
 #include "core/ApplicationRenderInternal.h"
+#include "renderer/QualityLimits.h"
 
 namespace dx12e
 {
@@ -364,7 +365,7 @@ void Application::PrepareFrame(RenderFrameContext& frame)
         if (m_dlssThisFrame && m_upscaler && m_commandQueue)
         {
             const bool ready = m_upscaler->PrepareDlssFeature(m_commandQueue->GetQueue(),
-                upscale::ClampQuality(taaCfg.dlssQuality), [this]() { m_commandQueue->WaitIdle(); });
+                upscale::ClampQuality(qualitytuning::DlssQuality(taaCfg.dlssQuality)), [this]() { m_commandQueue->WaitIdle(); });
             if (!ready)
             {
                 dlssBuilding = m_upscaler->DlssFeatureBuilding();

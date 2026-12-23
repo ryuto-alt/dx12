@@ -75,6 +75,24 @@ const GATES = ["gate", "gateAfterW2BD", "record"];
 const VFX_EXT_KEYS = ["halfRes", "sortMax", "collision"];   // W2 RQ-M7（任意。書くなら 3 つ揃える）
 const COLUMNS = ["dlss", "taau", "taaNative"];
 const REQUIRED_PRESETS = ["epic_1080p60", "high_1080p60", "cinematic_1080p30"];
+// 「自動」の段が掛ける調整（上限と引き上げ）の種類（auto.tiers[].tune のキー）。C++ 側の受け口は renderer/QualityLimits.h の QualityTuning の同名の欄。
+//   新しい機能の欄を足すとき: ここ + QualityTuning の 1 行 + 読む側の 1 行。値の形: num = 範囲つきの数 / int / bool / DLSS の品質名
+export const TUNE_KEYS = {
+  rtReflectMaxRoughness: { type: "num", min: 0.05, max: 1 },
+  rtReflectHalfRes: { type: "bool" },
+  ddgiBudgetMs: { type: "num", min: 0.05, max: 10 },
+  fogSlices: { type: "int", min: 8, max: 128 },
+  cloudSteps: { type: "int", min: 16, max: 128 },
+  dlssQuality: { type: "dlss" },        // これより高い品質にしない
+  // ここから引き上げ
+  rtReflectFullRes: { type: "bool" },
+  ddgiBudgetMinMs: { type: "num", min: 0.05, max: 10 },
+  fogSlicesMin: { type: "int", min: 8, max: 128 },
+  cloudStepsMin: { type: "int", min: 16, max: 128 },
+  dlssQualityMin: { type: "dlss" },     // 最低でもこの品質にする
+};
+const DLSS_NAMES = ["dlaa", "quality", "balanced", "performance"];   // 並びは renderer/UpscalerMath.h の DlssQuality の値
+const PRESETLESS = ["low", "medium"];   // 予算の行を持たないプリセット（base に書ける）
 const PRESET_ID_RE = /^[a-z][a-z0-9_]*$/;
 const ROW_ID_RE = /^[A-Za-z][A-Za-z0-9_]*$/;
 
@@ -87,6 +105,53 @@ const lowerFirst = (s) => s[0].toLowerCase() + s.slice(1);
 const rowLeaves = (r) => (Array.isArray(r.leaves) && r.leaves.length ? r.leaves : [lowerFirst(r.id)]);
 
 // ---- 検証 ----
+function validateAuto(a, presets, e) {
+  const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+  if (!a || typeof a !== "object" || Array.isArray(a)) { e("auto はオブジェクト"); return; }
+  for (const k of ["laptopFactor", "noDlssFactor"]) if (!isNum(a[k]) || a[k] <= 0 || a[k] > 1) e(`auto.${k} は (0,1]`);
+  if (!isNum(a.integratedScore) || a.integratedScore < 0) e("auto.integratedScore は 0 以上の数");
+  const list = (k) => { if (!Array.isArray(a[k]) || !a[k].length) { e(`auto.${k} は空でない配列`); return []; } return a[k]; };
+  const tiers = list("tiers"), ids = new Set();
+  let prev = Infinity;
+  for (const [i, t] of tiers.entries()) {
+    const w = `auto.tiers[${i}]`;
+    if (!t || typeof t.id !== "string" || !PRESET_ID_RE.test(t.id)) { e(`${w}: id が不正`); continue; }
+    if (ids.has(t.id)) e(`${w}: id ${t.id} が重複`);
+    ids.add(t.id);
+    if (typeof t.label !== "string" || !t.label) e(`${w}: label が必要`);
+    if (!presets[t.base] && !PRESETLESS.includes(t.base)) e(`${w}: base ${t.base} というプリセットが無い`);
+    if (!isNum(t.minScore) || t.minScore < 0 || t.minScore >= prev) e(`${w}: minScore は重い段から順に小さくする`);
+    prev = t.minScore;
+    if (!isNum(t.minVramGb) || t.minVramGb < 0) e(`${w}: minVramGb は 0 以上の数`);
+    if (typeof t.needsDxr !== "boolean") e(`${w}: needsDxr は true / false`);
+    if (!t.tune || typeof t.tune !== "object") { e(`${w}: tune はオブジェクト（上限なしなら {}）`); continue; }
+    for (const [k, v] of Object.entries(t.tune)) {
+      const d = TUNE_KEYS[k];
+      if (!d) { e(`${w}.tune.${k}: 知らないキー（${Object.keys(TUNE_KEYS).join(" / ")}）`); continue; }
+      const ok = d.type === "bool" ? typeof v === "boolean" : d.type === "dlss" ? DLSS_NAMES.includes(v)
+        : isNum(v) && v >= d.min && v <= d.max && (d.type !== "int" || Number.isInteger(v));
+      if (!ok) e(`${w}.tune.${k}: 値が不正（${JSON.stringify(v)}）`);
+    }
+  }
+  const last = tiers.at(-1);
+  if (last && (last.minScore !== 0 || last.minVramGb !== 0 || last.needsDxr)) e("auto.tiers の最後の段は、どの GPU でも選べること（minScore 0 / minVramGb 0 / needsDxr false）");
+  let pv = Infinity;
+  const est = list("estimate");
+  for (const [i, x] of est.entries()) {
+    if (!isNum(x?.minVramGb) || x.minVramGb >= pv || !isNum(x?.score) || x.score < 0) e(`auto.estimate[${i}]: VRAM の多い順に { minVramGb, score }`);
+    pv = x?.minVramGb;
+  }
+  if (est.length && est.at(-1)?.minVramGb !== 0) e("auto.estimate の最後は minVramGb 0");
+  const names = new Set();
+  for (const [i, g] of list("gpus").entries()) {
+    const w = `auto.gpus[${i}]`;
+    if (typeof g?.match !== "string" || !/^[a-z0-9]+( [a-z0-9]+)*$/.test(g.match)) { e(`${w}: match は小文字の英数字と 1 つずつの空白`); continue; }
+    if (names.has(g.match)) e(`${w}: ${g.match} が重複`);
+    names.add(g.match);
+    for (const k of ["score", "laptop", "rt"]) if ((k === "score" || g[k] !== undefined) && (!isNum(g[k]) || g[k] <= 0)) e(`${w}(${g.match}): ${k} は正の数`);
+  }
+}
+
 export function validate(input) {
   const errs = [];
   const e = (m) => errs.push(m);
@@ -215,6 +280,7 @@ export function validate(input) {
       }
     }
   }
+  if (input.auto !== undefined) validateAuto(input.auto, presets, e);
   return errs;
 }
 
@@ -343,6 +409,19 @@ export function buildInc(input) {
           L.push(`UNO_QP_VFX_EXT(${cident(pid)}, ${p.vfx.halfRes ? 1 : 0}, ${p.vfx.sortMax}, ${p.vfx.collision ? 1 : 0})`);
     });
   }
+  if (input.auto) {
+    const a = input.auto;
+    L.push("// ---- 「自動」の段（auto）。読むのは renderer/QualityAuto.h ----");
+    L.push("//   UNO_QT_PARAM(name, value)   UNO_QT_TIER(id, label, base, minScore, minVramGb, needsDxr)   重い段から順。base はプリセットの識別子か low / medium");
+    L.push("//   UNO_QT_TUNE(tier, key, value)   その段の調整（書いた項目だけ）   UNO_QT_EST(minVramGb, score)   名前を知らない GPU の見積もり");
+    L.push("//   UNO_QT_GPU(match, score, laptop, rt)   laptop / rt が 0 なら未指定（laptopFactor を掛ける / score と同じ）");
+    ifdef("UNO_QT_PARAM", () => { for (const k of ["laptopFactor", "noDlssFactor", "integratedScore"]) L.push(`UNO_QT_PARAM(${k}, ${num(a[k])})`); });
+    ifdef("UNO_QT_TIER", () => { for (const t of a.tiers) L.push(`UNO_QT_TIER(${t.id}, ${cstr(t.label)}, ${t.base}, ${num(t.minScore)}, ${num(t.minVramGb)}, ${t.needsDxr ? 1 : 0})`); });
+    const val = (k, v) => ({ bool: () => (v ? "true" : "false"), int: () => String(v), dlss: () => String(DLSS_NAMES.indexOf(v)), num: () => num(v) })[TUNE_KEYS[k].type]();
+    ifdef("UNO_QT_TUNE", () => { for (const t of a.tiers) for (const [k, v] of Object.entries(t.tune)) L.push(`UNO_QT_TUNE(${t.id}, ${k}, ${val(k, v)})`); });
+    ifdef("UNO_QT_EST", () => { for (const x of a.estimate) L.push(`UNO_QT_EST(${num(x.minVramGb)}, ${num(x.score)})`); });
+    ifdef("UNO_QT_GPU", () => { for (const g of a.gpus) L.push(`UNO_QT_GPU(${cstr(g.match)}, ${num(g.score)}, ${num(g.laptop ?? 0)}, ${num(g.rt ?? 0)})`); });
+  }
   return L.join("\n") + "\n";
 }
 
@@ -443,6 +522,16 @@ export function exampleInput() {
       high_1080p60: preset("High", 60, 15.5, 16.6, { capGb: 5.0, marginGb: 0.6, precheckGb: 6.5 }),
       cinematic_1080p30: preset("Cinematic", 30, 31.0, 33.3, { capGb: null, marginGb: 0.6, precheckGb: 6.5 }),
     },
+    auto: {
+      laptopFactor: 0.75, noDlssFactor: 0.7, integratedScore: 10,
+      tiers: [
+        { id: "epic", label: "Epic", base: "epic_1080p60", minScore: 95, minVramGb: 7, needsDxr: true, tune: {} },
+        { id: "epic_light", label: "Epic（軽量）", base: "epic_1080p60", minScore: 45, minVramGb: 5, needsDxr: true, tune: { rtReflectHalfRes: true, fogSlices: 64, dlssQuality: "balanced" } },
+        { id: "low", label: "Low", base: "low", minScore: 0, minVramGb: 0, needsDxr: false, tune: {} },
+      ],
+      estimate: [{ minVramGb: 7, score: 75 }, { minVramGb: 0, score: 15 }],
+      gpus: [{ match: "rtx 5060", score: 100 }, { match: "rtx 3060", score: 68, laptop: 55 }],
+    },
   };
 }
 
@@ -525,6 +614,17 @@ function selfTest() {
   t("vfx.sortMax の型違いを検出", has(mut((p) => { p.vfx.sortMax = 0.5; }), "vfx.sortMax"));
   t("editor.overlayGpuMs 欠落を検出", has(mut((p) => { delete p.editor.overlayGpuMs; }), "editor.overlayGpuMs"));
   t("editor.overlayLeaves の型違いを検出", has(mut((p) => { p.editor.overlayLeaves = []; }), "editor.overlayLeaves"));
+  // 「自動」の段
+  t("auto が無くても通る", (() => { const c = structuredClone(ex); delete c.auto; return validate(c).length === 0 && !/UNO_QT_/.test(generate(c).get("inc")); })());
+  t("inc に auto の段・上限・GPU", /UNO_QT_TIER\(epic_light, "Epic（軽量）", epic_1080p60, 45\.0, 5\.0, 1\)/.test(inc) && /UNO_QT_TUNE\(epic_light, rtReflectHalfRes, true\)/.test(inc)
+    && /UNO_QT_TUNE\(epic_light, fogSlices, 64\)/.test(inc) && /UNO_QT_TUNE\(epic_light, dlssQuality, 2\)/.test(inc) && /UNO_QT_GPU\("rtx 3060", 68\.0, 55\.0, 0\.0\)/.test(inc));
+  const am = (fn) => mut((_, c) => fn(c.auto));
+  t("auto: 知らない上限のキーを検出", has(am((a) => { a.tiers[1].tune.nope = 1; }), "知らないキー"));
+  t("auto: 上限の値の範囲外を検出", has(am((a) => { a.tiers[1].tune.fogSlices = 300; }), "値が不正"));
+  t("auto: 段の順の乱れを検出", has(am((a) => { a.tiers[1].minScore = 200; }), "重い段から順"));
+  t("auto: 最後の段が誰でも選べない表を検出", has(am((a) => { a.tiers.pop(); }), "どの GPU でも"));
+  t("auto: base の打ち間違いを検出", has(am((a) => { a.tiers[0].base = "epik"; }), "というプリセットが無い"));
+  t("auto: GPU の重複を検出", has(am((a) => { a.gpus.push(a.gpus[0]); }), "が重複"));
   const lv = new Set(["depthPrepass", "hiZ", "clusterCull", "vgCull", "raytracing", "mainScene", "ddgi", "upscale", "editorOverlay"]);
   t("葉検査（全部ある）", checkLeaves(ex, lv).length === 0);
   t("親のスコープを指す行は赤", checkLeaves(ex, lv, new Set(["mainScene"])).some((m) => m.includes("親のスコープ") && m.includes("mainScene")));

@@ -5,6 +5,7 @@
 // ===========================================================================
 
 #include "core/ApplicationRenderInternal.h"
+#include "renderer/QualityLimits.h"
 
 namespace dx12e
 {
@@ -747,7 +748,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         // 前方向 = ビュー行列（LH・行優先）の第 3 列。窓を地面寄りへ置く地面レイが使う。
         const XMFLOAT3 viewFwd{view.view._13, view.view._23, view.view._33};
         m_ddgi->SetDeterministic(Sub<PlayState>().deterministicCapture);   // DF-W1-R1B-03: 撮影中は GPU 時間の実測で更新プローブ数を決めない
-        m_ddgi->PlanFrame(m_scene->GetDdgiSettings(), m_scene->GetGiSettings().mode == GiMode::New, viewPos, viewFwd,
+        m_ddgi->PlanFrame(qualitytuning::Ddgi(m_scene->GetDdgiSettings()), m_scene->GetGiSettings().mode == GiMode::New, viewPos, viewFwd,
                           m_gpuTimer ? m_gpuTimer->GetMs(GpuTimer::Ddgi) : 0.0f);
     }
 
@@ -1928,7 +1929,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             {
                 depthState.Require(*m_commandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 gpuBegin(GpuTimer::RtReflection);
-                const u32 out = m_rtReflection->Run(nativeCmdList, rf, m_scene->GetRtSettings());
+                const u32 out = m_rtReflection->Run(nativeCmdList, rf, qualitytuning::Rt(m_scene->GetRtSettings()));
                 gpuEnd(GpuTimer::RtReflection);
                 depthState.Require(*m_commandList, D3D12_RESOURCE_STATE_DEPTH_WRITE);
                 if (out != DescriptorHeap::kInvalidIndex) ssrSrv = out;
@@ -2055,7 +2056,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         // ---- W2-C7 LS-05a: version=2 の入力（V1 は下を 1 つも読まない。version=1 のときはここを通らない）----
         if (fogCfg.version == 2)
         {
-            fv.sliceCount        = static_cast<u32>(std::clamp(fogCfg.sliceCount, 8, 128));
+            fv.sliceCount        = static_cast<u32>(std::clamp(qualitytuning::FogSlices(fogCfg.sliceCount), 8, 128));
             fv.csmSrvIndex       = m_shadowSrvIndex;
             fv.clusterSrvIndex   = Sub<LightingState>().clusteredLighting->GetSrvTableIndex(frameIndex);
             fv.punctualSrvIndex  = m_spotShadowSrvIndex;

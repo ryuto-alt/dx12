@@ -41,6 +41,10 @@ public:
     ID3D12Device5*      GetDevice()      const { return m_device.Get(); }
     // F1 以降（Enhanced Barriers など）が使う新しいインターフェース。取れなければ nullptr。
     ID3D12Device10*     GetDevice10()    const { return m_device10.Get(); }
+    // 「自動」の品質（renderer/QualityAuto.h）が段を決める材料。
+    const std::string&  GetGpuName()            const { return m_gpuName; }
+    u64                 GetDedicatedVramBytes() const { return m_dedicatedVramBytes; }
+    bool                IsIntegratedGpu()       const { return m_integratedGpu; }   // メモリを CPU と共有する（UMA）
     // W05-04 で中身が入る（DeviceCaps.h を include した TU だけが型を使える）。
     const DeviceCaps*   GetCaps()        const { return m_caps.get(); }
     const GraphicsDeviceOptions& GetOptions() const { return m_options; }
@@ -104,6 +108,8 @@ private:
     D3D12MA::Allocator*                    m_allocator = nullptr;
     std::string                            m_gpuName;     // UTF-8（起動条件のメッセージ用）
     std::string                            m_gpuDriver;   // 表示用ドライバ版
+    u64                                    m_dedicatedVramBytes = 0;
+    bool                                   m_integratedGpu = false;
     D3D_FEATURE_LEVEL                      m_featureLevel = D3D_FEATURE_LEVEL_11_0;
     bool                                   m_dxrSupported = false;
     D3D12_RAYTRACING_TIER                  m_raytracingTier = D3D12_RAYTRACING_TIER_NOT_SUPPORTED;

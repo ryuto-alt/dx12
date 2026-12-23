@@ -7,6 +7,7 @@
 #include "core/QualityPresetApply.h"
 #include "core/AppAccess.h"
 #include "core/Logger.h"
+#include "graphics/GraphicsDevice.h"
 #include "core/QualityPresetScene.h"
 #include "scene/SceneLookProfile.h"
 #include "renderer/UpscalerPass.h"
@@ -22,16 +23,17 @@ class QualityPresetCommand final : public IUndoCommand
 {
 public:
     QualityPresetCommand(Application* app, QualityScenePack before, QualityScenePack after,
-                         u8 idBefore, u8 idAfter, f32 scaleBefore, f32 scaleAfter)
-        : m_app(app), m_b(before), m_a(after), m_idB(idBefore), m_idA(idAfter), m_sB(scaleBefore), m_sA(scaleAfter) {}
-    void Undo() override { AppAccess::RestoreQualityState(*m_app, m_b, m_idB, m_sB); }
-    void Redo() override { AppAccess::RestoreQualityState(*m_app, m_a, m_idA, m_sA); }
+                         u8 idBefore, u8 idAfter, f32 scaleBefore, f32 scaleAfter, bool autoBefore, bool autoAfter)
+        : m_app(app), m_b(before), m_a(after), m_idB(idBefore), m_idA(idAfter), m_sB(scaleBefore), m_sA(scaleAfter), m_autoB(autoBefore), m_autoA(autoAfter) {}
+    void Undo() override { AppAccess::RestoreQualityState(*m_app, m_b, m_idB, m_sB, m_autoB); }
+    void Redo() override { AppAccess::RestoreQualityState(*m_app, m_a, m_idA, m_sA, m_autoA); }
     const char* GetName() const override { return "品質プリセット"; }
 private:
     Application* m_app;
     QualityScenePack m_b, m_a;
     u8 m_idB, m_idA;
     f32 m_sB, m_sA;
+    bool m_autoB, m_autoA;
 };
 } // namespace
 
@@ -46,16 +48,17 @@ void AppAccess::ReloadQualityPresetFromSettings(Application& app)
     (void)app.PersistGet("quality_preset", 0.0);   // 互換のために残す。取得は毎回 PersistGet を引くので読み直しは不要
 }
 
-void AppAccess::RestoreQualityState(Application& app, const QualityScenePack& k, u8 id, f32 scale)
+void AppAccess::RestoreQualityState(Application& app, const QualityScenePack& k, u8 id, f32 scale, bool autoOn)
 {
     if (app.m_scene) RestoreQualityScenePack(*app.m_scene, k);
     app.PersistSet("quality_preset", static_cast<double>(id));
+    if (autoOn != IsQualityAuto(app)) app.PersistSet("quality_auto", autoOn ? 1.0 : 0.0);
     app.SetRenderScale(scale);
     app.m_renderResFlush = true;
     app.InvalidateTemporalHistory(/*includeDdgi*/ false);
 }
 
-bool AppAccess::SetQualityPreset(Application& app, QualityPresetId id, bool recordUndo)
+bool AppAccess::SetQualityPreset(Application& app, QualityPresetId id, bool recordUndo, bool autoOn)
 {
     if (static_cast<size_t>(id) >= static_cast<size_t>(QualityPresetId::Count)) return false;
     if (!app.m_scene) return false;
@@ -66,10 +69,12 @@ bool AppAccess::SetQualityPreset(Application& app, QualityPresetId id, bool reco
     const QualityScenePack before = CaptureQualityScenePack(*app.m_scene);
     const u8  idBefore    = static_cast<u8>(GetQualityPreset(app));
     const f32 scaleBefore = app.m_renderScale;
+    const bool autoBefore = IsQualityAuto(app);
 
     ApplyQualityPlanToScene(plan, *app.m_scene);
     if (plan.setRenderScale) app.SetRenderScale(plan.renderScale);
     app.PersistSet("quality_preset", static_cast<double>(static_cast<u8>(id)));
+    if (autoOn != autoBefore) app.PersistSet("quality_auto", autoOn ? 1.0 : 0.0);
     app.m_renderResFlush = true;
     app.InvalidateTemporalHistory(/*includeDdgi*/ false);   // アップスケーラ・GI・影の構成が変わる。履歴を捨てて収束し直す
     for (u8 i = 0; i < plan.degradeCount; ++i)
@@ -79,7 +84,7 @@ bool AppAccess::SetQualityPreset(Application& app, QualityPresetId id, bool reco
     if (recordUndo && app.m_editorCtx && app.m_engineMode == Application::EngineMode::Editor && !app.m_isGameMode)
     {
         app.m_editorCtx->undoSystem.PushCommand(std::make_unique<QualityPresetCommand>(
-            &app, before, CaptureQualityScenePack(*app.m_scene), idBefore, static_cast<u8>(id), scaleBefore, app.m_renderScale));
+            &app, before, CaptureQualityScenePack(*app.m_scene), idBefore, static_cast<u8>(id), scaleBefore, app.m_renderScale, autoBefore, autoOn));
     }
     return true;
 }
@@ -89,6 +94,33 @@ QualityPresetId AppAccess::GetQualityPreset(const Application& app)
     // PersistGet は非 const だが、論理的には読むだけ（未読み込みなら現在のプロジェクトの settings.json を読む）。
     const int v = static_cast<int>(const_cast<Application&>(app).PersistGet("quality_preset", static_cast<double>(static_cast<int>(QualityPresetId::High))));
     return (v >= 0 && v < static_cast<int>(QualityPresetId::Count)) ? static_cast<QualityPresetId>(v) : QualityPresetId::High;
+}
+
+bool AppAccess::IsQualityAuto(const Application& app)
+{
+    return const_cast<Application&>(app).PersistGet("quality_auto", 0.0) != 0.0;
+}
+
+GpuFacts AppAccess::QueryGpuFacts(const Application& app)
+{
+    GpuFacts g;
+    QueryQualityCaps(app, g.dxr, g.dlss);
+    if (const GraphicsDevice* dev = app.m_graphicsDevice.get())
+    {
+        g.name = dev->GetGpuName();
+        g.dedicatedVramBytes = dev->GetDedicatedVramBytes();
+        g.integrated = dev->IsIntegratedGpu();
+    }
+    return g;
+}
+
+void AppAccess::QualityAutoTick(Application& app)
+{
+    QualityTuning want;   // 既定 = 調整なし
+    if (IsQualityAuto(app)) want = GetQualityAutoTiers()[CurrentQualityAuto(app).tier].tune;
+    if (want == ActiveQualityTuning()) return;
+    ActiveQualityTuning() = want;
+    app.m_renderResFlush = true;   // DLSS の品質が変わると内部解像度が変わる
 }
 
 bool AppAccess::QualityMatchesScene(const Application& app)
@@ -143,6 +175,32 @@ std::string ApplyNewSceneProfile(Application& app, bool giNewApplied)
 bool SetQualityPreset(Application& app, QualityPresetId id, bool recordUndo)
 {
     return AppAccess::SetQualityPreset(app, id, recordUndo);
+}
+
+bool SetQualityAuto(Application& app, bool recordUndo)
+{
+    const QualityAutoDecision d = CurrentQualityAuto(app);
+    const QualityAutoTier& t = GetQualityAutoTiers()[d.tier];
+    if (!AppAccess::SetQualityPreset(app, t.base, recordUndo, /*autoOn*/ true)) return false;
+    Logger::Info("品質: 自動 → {}（{}）", t.id, d.reason);
+    return true;
+}
+
+bool IsQualityAuto(const Application& app)
+{
+    return AppAccess::IsQualityAuto(app);
+}
+
+QualityAutoDecision CurrentQualityAuto(const Application& app)
+{
+    // GPU は起動中に変わらない。変わるのは DXR / DLSS の可否だけなので、その 2 つが同じなら前の結果を返す（毎フレーム呼ばれる）。
+    static QualityAutoDecision cached;
+    static int key = -1;
+    bool dxr = false, dlss = false;
+    AppAccess::QueryQualityCaps(app, dxr, dlss);
+    const int k = (dxr ? 1 : 0) | (dlss ? 2 : 0);
+    if (k != key) { cached = DecideQualityAuto(AppAccess::QueryGpuFacts(app)); key = k; }
+    return cached;
 }
 
 QualityPresetId GetQualityPreset(const Application& app)

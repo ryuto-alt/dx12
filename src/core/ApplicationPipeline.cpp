@@ -4,6 +4,7 @@
 // Application.cpp から機械分割した実装 TU。分割の全体像は ApplicationInternal.h。
 // ===========================================================================
 #include "core/ApplicationInternal.h"
+#include "renderer/QualityLimits.h"
 #include "core/sub/LightingState.h"
 #include "core/sub/VgState.h"
 #include "core/sub/McpIoState.h"
@@ -925,7 +926,7 @@ void Application::ComputeRenderSizes(u32 dw, u32 dh, u32& rw, u32& rh, u32& pw, 
     {
         in.kind = upscale::Kind::Dlss;
         m_upscaler->DlssRenderSize((std::max)(16u, (std::max)(dw, 1u)), (std::max)(16u, (std::max)(dh, 1u)),
-                                   upscale::ClampQuality(m_scene->GetTaaSettings().dlssQuality), in.dlssRenderW, in.dlssRenderH);
+                                   upscale::ClampQuality(qualitytuning::DlssQuality(m_scene->GetTaaSettings().dlssQuality)), in.dlssRenderW, in.dlssRenderH);
     }
     else if (AppAccess::TaauWanted(*this))
     {
