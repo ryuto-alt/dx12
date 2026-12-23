@@ -73,7 +73,24 @@ void ScreenSpaceLightingPass::Initialize(GraphicsDevice& device, DescriptorHeap*
 void ScreenSpaceLightingPass::Resize(u32 width, u32 height)
 {
     if (width == 0 || height == 0) return;
-    if (width == m_width && height == m_height) return;
+    if (reslevel::InScope())
+    {
+        m_width = width; m_height = height;
+        m_halfW = (m_width + 1u) / 2u; m_halfH = (m_height + 1u) / 2u;
+        if (m_used)
+        {
+            if (!m_leveled) { ReleaseTargets(); m_leveled = true; }   // 開始: 従来の確保を手放す
+            bool ok = m_halfW >= 16u && m_halfH >= 16u;
+            const bool keep = m_targetsOk && reslevel::KeepHistory();
+            for (u32 i = 0; i < TexCount && ok; ++i)
+                if (!(keep && IsHistory(i))) ok = UseLevel(i);
+            if (ok) m_targetsOk = true;
+            else { ReleaseTargets(); InvalidateHistory(); }
+        }
+        if (!reslevel::KeepHistory()) InvalidateHistory();
+        return;
+    }
+    if (width == m_width && height == m_height && !m_leveled) return;
     m_width = width; m_height = height;
     ReleaseTargets();
     InvalidateHistory();
@@ -195,31 +212,21 @@ void ScreenSpaceLightingPass::ReleaseTargets()
 {
     if (m_srvHeap && m_block != kInvalid) m_srvHeap->FreeBlock(m_block, kDescriptors);
     m_block = kInvalid;
-    for (auto& t : m_tex)
+    for (u32 i = 0; i < TexCount; ++i)
     {
         // 前のフレームがまだ使っているかもしれない（GPU を待たずに Resize が来る）
-        if (t.res) DeferredRelease::Defer(std::move(t.res), nullptr);
-        t = Tex{};
+        if (m_leveled) { m_levels[i].Reset(); m_tex[i].res.Reset(); }   // 段階の組が遅延解放する（記述子も）
+        else if (m_tex[i].res) DeferredRelease::Defer(std::move(m_tex[i].res), nullptr);
+        m_tex[i] = Tex{};
     }
+    m_leveled = false;
     m_targetsOk = false;
     m_ran = false;
     m_vram = 0;
 }
 
-bool ScreenSpaceLightingPass::CreateTargets()
+D3D12_RESOURCE_DESC ScreenSpaceLightingPass::TexDesc(u32 id, const wchar_t*& name) const
 {
-    if (m_targetsOk) return true;
-    m_halfW = (m_width + 1u) / 2u;
-    m_halfH = (m_height + 1u) / 2u;
-    if (m_halfW < 16u || m_halfH < 16u) return false;   // ミップ 4 段を持てない大きさ（最小化の途中など）
-    m_block = m_srvHeap->AllocateBlock(kDescriptors);
-    if (m_block == DescriptorHeap::kInvalidIndex)
-    {
-        Logger::Error("SSILVB: ディスクリプタブロックの確保に失敗した");
-        m_block = kInvalid;
-        return false;
-    }
-    auto* dev = m_device->GetDevice();
     struct Def { DXGI_FORMAT fmt; bool full; u32 mips; const wchar_t* name; };
     static const Def kDefs[TexCount] = {
         {DXGI_FORMAT_R11G11B10_FLOAT,    false, 1,     L"SsilvbPrevColor"},
@@ -236,36 +243,92 @@ bool ScreenSpaceLightingPass::CreateTargets()
         {DXGI_FORMAT_R8G8B8A8_UNORM,     true,  1,     L"SsilvbAo"},
         {DXGI_FORMAT_R16G16B16A16_FLOAT, true,  1,     L"SsilvbGi"},
     };
+    const Def& f = kDefs[id];
+    name = f.name;
+    D3D12_RESOURCE_DESC d{};
+    d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    d.Width = f.full ? m_width : m_halfW; d.Height = f.full ? m_height : m_halfH;
+    d.DepthOrArraySize = 1; d.MipLevels = static_cast<u16>(f.mips); d.Format = f.fmt; d.SampleDesc = {1, 0};
+    d.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN; d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    return d;
+}
+
+void ScreenSpaceLightingPass::WriteViews(u32 id)
+{
+    auto* dev = m_device->GetDevice();
+    const Tex& t = m_tex[id];
+    const D3D12_RESOURCE_DESC d = t.res->GetDesc();
+    D3D12_SHADER_RESOURCE_VIEW_DESC s{};
+    s.Format = d.Format; s.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    s.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING; s.Texture2D.MipLevels = d.MipLevels;
+    dev->CreateShaderResourceView(t.res.Get(), &s, m_srvHeap->GetCpuHandle(t.srv));
+    for (u32 m = 0; m < d.MipLevels; ++m)
+    {
+        D3D12_UNORDERED_ACCESS_VIEW_DESC u{};
+        u.Format = d.Format; u.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D; u.Texture2D.MipSlice = m;
+        dev->CreateUnorderedAccessView(t.res.Get(), nullptr, &u, m_srvHeap->GetCpuHandle(t.uav + m));
+    }
+}
+
+bool ScreenSpaceLightingPass::UseLevel(u32 id)
+{
+    const wchar_t* name = nullptr;
+    const D3D12_RESOURCE_DESC d = TexDesc(id, name);
+    Tex& t = m_tex[id];
+    if (t.res && t.w == d.Width && t.h == d.Height) return true;
+    auto* dev = m_device->GetDevice();
+    const bool first = m_levels[id].Empty();
+    bool created = false;
+    LeveledTexture::Entry* e = m_levels[id].Use(dev, d, nullptr, kWrite, t.state, m_srvHeap, 1u + d.MipLevels, created);
+    if (!e) return false;
+    t.res = e->res; t.state = kWrite;
+    t.srv = e->desc; t.uav = e->desc + 1u;
+    t.w = static_cast<u32>(d.Width); t.h = d.Height;
+    if (created) { t.res->SetName(name); WriteViews(id); }
+    if (first) m_vram += dev->GetResourceAllocationInfo(0, 1, &d).SizeInBytes;
+    return true;
+}
+
+bool ScreenSpaceLightingPass::CreateTargets()
+{
+    if (m_targetsOk) return true;
+    m_halfW = (m_width + 1u) / 2u;
+    m_halfH = (m_height + 1u) / 2u;
+    if (m_halfW < 16u || m_halfH < 16u) return false;   // ミップ 4 段を持てない大きさ（最小化の途中など）
+    if (reslevel::Active())   // 動的解像度の途中で使い始めた。ほかの段階は、InUse が変わったのを見て準備し直される
+    {
+        m_leveled = true;
+        for (u32 i = 0; i < TexCount; ++i)
+            if (!UseLevel(i)) { ReleaseTargets(); return false; }
+        m_targetsOk = true;
+        return true;
+    }
+    m_block = m_srvHeap->AllocateBlock(kDescriptors);
+    if (m_block == DescriptorHeap::kInvalidIndex)
+    {
+        Logger::Error("SSILVB: ディスクリプタブロックの確保に失敗した");
+        m_block = kInvalid;
+        return false;
+    }
+    auto* dev = m_device->GetDevice();
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
     u32 nextUav = TexCount;   // 0..12 = SRV、その後ろに UAV
     m_vram = 0;
     for (u32 i = 0; i < TexCount; ++i)
     {
-        const Def& f = kDefs[i];
-        D3D12_RESOURCE_DESC d{};
-        d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-        d.Width = f.full ? m_width : m_halfW; d.Height = f.full ? m_height : m_halfH;
-        d.DepthOrArraySize = 1; d.MipLevels = static_cast<u16>(f.mips); d.Format = f.fmt; d.SampleDesc = {1, 0};
-        d.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN; d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        const wchar_t* name = nullptr;
+        const D3D12_RESOURCE_DESC d = TexDesc(i, name);
         Tex& t = m_tex[i];
         ThrowIfFailed(dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, kWrite, nullptr, IID_PPV_ARGS(&t.res)));
-        t.res->SetName(f.name);
+        t.res->SetName(name);
         t.state = kWrite;
+        t.w = static_cast<u32>(d.Width); t.h = d.Height;
         m_vram += dev->GetResourceAllocationInfo(0, 1, &d).SizeInBytes;
-        t.srv = i;
-        D3D12_SHADER_RESOURCE_VIEW_DESC s{};
-        s.Format = f.fmt; s.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-        s.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING; s.Texture2D.MipLevels = f.mips;
-        dev->CreateShaderResourceView(t.res.Get(), &s, m_srvHeap->GetCpuHandle(m_block + t.srv));
-        t.uav = nextUav;
-        for (u32 m = 0; m < f.mips; ++m)
-        {
-            D3D12_UNORDERED_ACCESS_VIEW_DESC u{};
-            u.Format = f.fmt; u.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D; u.Texture2D.MipSlice = m;
-            dev->CreateUnorderedAccessView(t.res.Get(), nullptr, &u, m_srvHeap->GetCpuHandle(m_block + nextUav));
-            ++nextUav;
-        }
+        t.srv = m_block + i;
+        t.uav = m_block + nextUav;
+        nextUav += d.MipLevels;
+        WriteViews(i);
     }
     DX_ASSERT(nextUav == kDescriptors, "SSILVB: ディスクリプタの数が足りない");
     m_targetsOk = true;
@@ -276,11 +339,13 @@ bool ScreenSpaceLightingPass::CreateTargets()
 
 bool ScreenSpaceLightingPass::Prepare(ID3D12GraphicsCommandList* cmd)
 {
-    return m_srvHeap && cmd && CreatePipelines() && EnsureStbn(cmd) && CreateTargets();
+    if (!m_srvHeap || !cmd || !CreatePipelines() || !EnsureStbn(cmd) || !CreateTargets()) return false;
+    if (m_leveled) reslevel::Flush(cmd);
+    return true;
 }
 
-u32 ScreenSpaceLightingPass::Srv(u32 id) const { return m_block + m_tex[id].srv; }
-u32 ScreenSpaceLightingPass::Uav(u32 id, u32 mip) const { return m_block + m_tex[id].uav + mip; }
+u32 ScreenSpaceLightingPass::Srv(u32 id) const { return m_tex[id].srv; }
+u32 ScreenSpaceLightingPass::Uav(u32 id, u32 mip) const { return m_tex[id].uav + mip; }
 u32 ScreenSpaceLightingPass::AoSrv() const { return m_ran ? Srv(OutAo) : kInvalid; }
 u32 ScreenSpaceLightingPass::GiSrv() const { return m_ran ? Srv(OutGi) : kInvalid; }
 
@@ -367,6 +432,11 @@ bool ScreenSpaceLightingPass::Generate(ID3D12GraphicsCommandList* cmd, const Des
     m_cut = m_histValid && upscale::IsCameraCut(&m_prevEye.x, &m_prevFwd.x, &eye.x, &fwd.x);   // 判定は DLSS と同じ式
     m_write ^= 1u;
     const u32 w = m_write, r = w ^ 1u;
+    if (m_leveled)   // 書く側の履歴を今の大きさへ（読む側は前フレームの大きさのまま。シェーダは g_prevSize で引く）
+    {
+        if (!UseLevel(ViewZ0 + w) || !UseLevel(HistA0 + w) || !UseLevel(HistB0 + w)) { m_histValid = m_colorValid = false; return false; }
+        reslevel::Flush(cmd);
+    }
     Bind(cmd, FillConstants(d, 0));
     const u32 gx = (m_halfW + 7u) / 8u, gy = (m_halfH + 7u) / 8u;
 
@@ -396,7 +466,7 @@ bool ScreenSpaceLightingPass::Generate(ID3D12GraphicsCommandList* cmd, const Des
     m_histSize  = {static_cast<i32>(m_width), static_cast<i32>(m_height), static_cast<i32>(m_halfW), static_cast<i32>(m_halfH)};
     m_lastSerial = d.frameSerial;
     m_phase = (m_phase + 1u) & 0xFFFFu;
-    m_ran = true;
+    m_ran = m_used = true;
     return true;
 }
 
@@ -406,6 +476,11 @@ void ScreenSpaceLightingPass::Capture(CommandList& cmd, RenderTarget& sceneRT, c
     m_sceneSrv = sceneRT.GetSrvIndex();
     sceneRT.Transition(cmd, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     ID3D12GraphicsCommandList* c = cmd.GetNative();
+    if (m_leveled)
+    {
+        if (!UseLevel(PrevColor)) { m_colorValid = false; return; }
+        reslevel::Flush(c);
+    }
     To(c, {PrevColor}, kWrite);
     Bind(c, FillConstants(d, 1));
     c->SetPipelineState(m_pso[PsoCapture].Get());

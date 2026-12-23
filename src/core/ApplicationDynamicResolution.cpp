@@ -52,7 +52,7 @@ struct AppAccess::DrsImpl
         u32             outW = 0, outH = 0;
         bool            dlss = false;
         upscale::DlssQuality dlssQuality{};   // 開始したときの品質（受け取れる内部解像度の範囲が品質で変わる）
-        const void*     passes[6]{};      // 後から作られた機能（遅延初期化）を見つける
+        const void*     passes[7]{};      // 後から作られた機能（遅延初期化）を見つける
         LeveledTexture  depth;
         u32             baseDepthSrv = 0xFFFFFFFFu;
         u32             seenW = 0, seenH = 0;
@@ -102,10 +102,11 @@ struct AppAccess::DrsImpl
         return {};
     }
 
-    static void Passes(const Application& a, const void* (&p)[6])
+    static void Passes(const Application& a, const void* (&p)[7])
     {
         p[0] = a.m_upscaler.get(); p[1] = a.m_screenSpaceGi.get(); p[2] = a.m_rtScreenPass.get();
         p[3] = a.m_rtReflection.get(); p[4] = a.Sub<VgState>().hiZ.get(); p[5] = a.m_contactShadowPass.get();
+        p[6] = (a.m_screenSpaceGi && a.m_screenSpaceGi->Lighting().InUse()) ? &a.m_screenSpaceGi->Lighting() : nullptr;   // SSILVB は使い始めてから作る
     }
 
     // 主ビューの深度を今の段階の大きさへ
@@ -274,7 +275,7 @@ struct AppAccess::DrsImpl
         std::string why = Blocked(a);
         if (s.active)
         {
-            const void* now[6];
+            const void* now[7];
             Passes(a, now);
             if (why.empty() && s.restart) why = "上限 / 下限が変わった";
             s.restart = false;
@@ -393,6 +394,7 @@ struct AppAccess::DrsImpl
         j["warmupMs"] = s.warmupMs;
         j["rtHeapBytes"] = st.heapBytes;
         j["rtTextures"]  = st.textures;
+        j["rtCreated"]    = reslevel::GetStats().created;   // 段階のテクスチャを作った回数（準備が済んだ後の切り替えでは増えない）
         j["dlssCreates"] = a.m_upscaler ? a.m_upscaler->Dlss().FeatureCreates() : 0u;
         if (history > 0)
         {

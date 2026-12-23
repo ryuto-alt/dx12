@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "core/Types.h"
+#include "graphics/ResolutionLevels.h"
 #include "renderer/SsgiSettings.h"
 
 namespace dx12e
@@ -37,7 +38,8 @@ public:
     ScreenSpaceLightingPass& operator=(const ScreenSpaceLightingPass&) = delete;
 
     void Initialize(GraphicsDevice& device, DescriptorHeap* srvHeap, u32 width, u32 height, const std::wstring& shaderDir);
-    // GPU が止まっているときに呼ぶこと（ApplyRenderResolution の約束と同じ）。次に使うときに作り直す。
+    // 次に使うときに作り直す。動的解像度の適用中（reslevel::Scope の中）は GPU を待たない差し替えになる:
+    //   前フレームを読む 7 枚（色・視深度・履歴）は残し、書く直前（Generate / Capture）に今の大きさへ替える。残りはここで替える。
     void Resize(u32 width, u32 height);
     void RecreatePipelines();
     // 時間の履歴と前フレームの色を捨て、ノイズの位相も 0 へ戻す（決定論の撮影はここから数え始める）。
@@ -63,6 +65,7 @@ public:
     u32  AoSrv() const;
     u32  GiSrv() const;
     bool RanLastFrame() const { return m_ran; }
+    bool InUse() const { return m_used; }   // 一度でも走ったか。動的解像度は、変わったら段階を準備し直す（切り替えのフレームで確保を走らせない）
     void MarkIdle();          // 今フレームは使わない（履歴は続かない）
     u64  VramBytes() const { return m_vram; }
 
@@ -71,12 +74,17 @@ private:
     {
         Microsoft::WRL::ComPtr<ID3D12Resource> res;
         D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        u32 srv = 0, uav = 0;   // m_block からの相対番号（uav はミップの数だけ続く）
+        u32 srv = kInvalid, uav = kInvalid;   // シェーダ可視ヒープの番号（uav はミップの数だけ続く）
+        u32 w = 0, h = 0;
     };
     enum TexId : u32 { PrevColor = 0, ViewZ0, ViewZ1, ColorMips, Normal, TraceA, TraceB, HistA0, HistA1, HistB0, HistB1, OutAo, OutGi, TexCount };
 
     bool CreatePipelines();
     bool CreateTargets();
+    D3D12_RESOURCE_DESC TexDesc(u32 id, const wchar_t*& name) const;
+    void WriteViews(u32 id);
+    static bool IsHistory(u32 id) { return id <= ViewZ1 || (id >= HistA0 && id <= HistB1); }   // 前フレームを読む 7 枚
+    bool UseLevel(u32 id);      // 動的解像度: 今の大きさのテクスチャへ替える（同じなら何もしない）。使う前に reslevel::Flush
     bool EnsureStbn(ID3D12GraphicsCommandList* cmd);
     void ReleaseTargets();
     void To(ID3D12GraphicsCommandList* cmd, std::initializer_list<u32> ids, D3D12_RESOURCE_STATES next);
@@ -89,6 +97,15 @@ private:
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rs;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_pso[PsoCount];
     Tex m_tex[TexCount];
+    LeveledTexture m_levels[TexCount];   // 動的解像度の間だけ: 1 枚ごとに、段階の大きさのテクスチャを同じヒープへ置く
+    bool m_leveled = false, m_used = false;
+    reslevel::EndHook m_drsEnd{[this]
+    {
+        if (!m_leveled) return;
+        m_used = m_ran;          // 使わなくなっていたら、次の準備では作らない
+        ReleaseTargets();
+        InvalidateHistory();
+    }};
     std::unique_ptr<ConstantBuffer> m_cb;
     std::unique_ptr<Texture>        m_stbn;
     u32  m_stbnSrv = kInvalid;

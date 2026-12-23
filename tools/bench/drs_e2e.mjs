@@ -7,6 +7,7 @@
 //   det    決定論キャプチャ: 一度も ON にしていない OFF / ON / OFF へ戻した後 の絵が同じか（DDGI あり・なし）
 //   line   地平線の黒い線の出現率（OFF と、同じ内部解像度に固定した ON）
 //   core   段階ごとの GPU 時間、OFF → ON の交互、急な負荷への反応、切り替えのヒッチ、DLSS の作成回数、VRAM
+//   ssilvb SSILVB（ssgi.algorithm=1）を ON にして切り替える: 止まらない・確保が走らない・履歴が残る・OFF で RT が残らない
 //   heavy  5000 体 + 点光源 64 灯の場面で、目標を下げずに（既定 15.5 ms）急な負荷へ反応するか
 //   --shots:       OFF / 固定した倍率 / 切り替え直後（静止と、カメラを動かしながら）の最終画像を <インスタンス>/drs_shots へ書く
 //   --move:        --shots に加えて、カメラを動かしながらの切り替えも撮る
@@ -369,6 +370,48 @@ try {
     }
     await set({ drsForceScale: 0, drs: false });
     await waitActive(false);
+  }
+  if (parts.includes("ssilvb")) {
+    // 動く物の無い場面で、切り替えの直後の絵の変わり方を、切り替えなしのとき・従来の SSGI のときと比べる
+    const p = path.join(inst.dir, "drs_lvb.png"), dir = path.join(inst.dir, "drs_shots"); fs.mkdirSync(dir, { recursive: true });
+    const take = async (keep) => { await c.call("screenshot_final", { path: p }); const im = readPng(p); if (keep) fs.copyFileSync(p, path.join(dir, keep)); fs.rmSync(p, { force: true }); return im; };
+    const mean = (x, y) => { let s = 0; for (let i = 0; i < x.data.length; i++) s += Math.abs(x.data[i] - y.data[i]); return s / x.data.length; };
+    for (const mode of modes) {
+      console.log(`\n==== ssilvb / ${mode} ====`);
+      await set({ drs: false, drsForceScale: 0 }); await waitActive(false);
+      const g = (await c.call("ping")).sceneGeneration;
+      await c.call("open_scene", { path: "scenes/csm_shadows.json" }, 300_000);
+      for (let i = 0; i < 400; i++) { const q = await c.call("ping"); if (!q.sceneLoading && q.sceneGeneration > g) break; await sleep(100); }
+      await c.call("set_editor_camera", { position: [0, 2.5, -4], target: [0, 1.5, 20] });
+      await c.call("set_taa", { enabled: true });
+      await c.call("set_upscaler", mode === "dlss" ? { mode: "dlss", quality: "quality" } : { mode: "taa" });
+      await c.call("set_shading", { shadingRevision: 2 });
+      const flick = {};
+      for (const algorithm of [0, 1]) {
+        await c.call("set_ssgi", { enabled: true, algorithm });
+        // SSILVB は動的解像度の途中で使い始める（段階を準備し直す経路も通す）
+        await set({ drs: true, drsForceScale: 0.8 }); await waitActive(true); await sleep(mode === "dlss" ? 6000 : 3000); await waitActive(true);
+        if (algorithm) check((await c.call("get_ssgi")).ssilvbActive === true, "SSILVB で描いている");
+        const c0 = await drs();
+        for (let i = 0, s = 0.8; i < 60; i++) { s = s === 0.8 ? 0.5 : s === 0.5 ? 1.0 : 0.8; await set({ drsForceScale: s }); await sleep(60); }
+        const c1 = await drs();
+        check(c1.switches - c0.switches >= 50 && c1.rtCreated === c0.rtCreated && c1.warmups === c0.warmups,
+          `algorithm=${algorithm}: ${c1.switches - c0.switches} 回切り替えても確保が走らない（作った数 ${c0.rtCreated} → ${c1.rtCreated}、準備 ${c0.warmups} → ${c1.warmups}）`);
+        const still = [], sw = [];
+        for (let k = 0; k < 8; k++) {
+          await set({ drsForceScale: 0.8 }); await sleep(700);
+          const a = await take(k === 7 && `${mode}_lvb${algorithm}_a.png`), b = await take(k === 7 && `${mode}_lvb${algorithm}_b.png`);
+          await set({ drsForceScale: 0.75 });
+          const d0 = await take(k === 7 && `${mode}_lvb${algorithm}_sw0.png`);
+          still.push(mean(a, b)); sw.push(mean(b, d0));
+        }
+        flick[algorithm] = med(sw) - med(still);
+        console.log(`  algorithm=${algorithm}: 続けて撮った 2 枚の差 ${med(still).toFixed(3)}、切り替えをまたいだ 2 枚の差 ${med(sw).toFixed(3)}（0..255 の平均）`);
+      }
+      check(flick[1] <= flick[0] + 0.25, `切り替えで増える差が、従来の SSGI と同じ程度（SSILVB ${flick[1].toFixed(3)} / 従来 ${flick[0].toFixed(3)}。差 0.25 以内）`);
+      await set({ drs: false, drsForceScale: 0 }); await waitActive(false); await sleep(800);
+      const left = (await drs()).rtHeapBytes; check(left === 0, `SSILVB を使ったまま OFF へ戻しても段階の RT が残らない（${left}）`);
+    }
   }
   if (parts.includes("heavy") && !debugLayer) {
     const target = Number(argOf("--target", "15.5"));
