@@ -1,5 +1,6 @@
 // GPU 停止の再現: 2026-12-23 13:36 に止まった手順（5000 体で 自動 → 撮影 → Epic → 撮影 → Epic）を DRED つきで繰り返す。
-//   node tools/bench/gpu_hang_repro.mjs --out <フォルダ> [--sec 300] [--exe <path>] [--mode same|resize] [--fresh 3] [--no-dred]
+//   node tools/bench/gpu_hang_repro.mjs --out <フォルダ> [--sec 300] [--exe <path>] [--mode same|resize] [--fresh 3] [--no-dred] [--refl]
+//   --refl … 段の切り替えのたびに、RT 反射のハーフ / フルとデノイザ V1 / V2 の往復を混ぜる（画像の作り直しと解放が重なる所）
 //   --no-dred … DRED なしで流す（DRED は GPU のタイミングを変える。止まっても、どのパスかは残らない）
 //   --fresh … same で、起動し直して同じ手順を繰り返す回数の上限（残り 60 秒を切ったら打ち切る）
 //   same（既定） … 13:36 と同じ手順 / resize … 出力の大きさを切り替え続けて、DLSS の作成と解放を何度も重ねる（作成中もフレームは回る）
@@ -14,7 +15,7 @@ import { findDefaultExe, resolveProject, launchEngine, sleep } from "./lib/engin
 import { HEAVY_SCENES, addCrowd, connectAlive, openScene, whyBusy } from "./gfx_ladder.mjs";
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
-const out = path.resolve(arg("out", "gpu_hang")), limitMs = Number(arg("sec", 300)) * 1000, mode = arg("mode", "same"), freshMax = Number(arg("fresh", 3)), dred = !process.argv.includes("--no-dred");
+const out = path.resolve(arg("out", "gpu_hang")), limitMs = Number(arg("sec", 300)) * 1000, mode = arg("mode", "same"), freshMax = Number(arg("fresh", 3)), dred = !process.argv.includes("--no-dred"), refl = process.argv.includes("--refl");
 const say = (s) => { const l = `${new Date().toISOString().slice(11, 23)}Z ${s}`; console.log(l); fs.appendFileSync(path.join(out, "steps.log"), l + "\n"); };
 /** この時刻より後の nvlddmkm のイベント（GPU の停止・復帰）。読めなければ null。 */
 const gpuEvents = (since) => new Promise((res) => execFile("powershell", ["-NoProfile", "-Command",
@@ -28,7 +29,7 @@ if (busy) { console.error(`始めない: ${busy}`); process.exit(4); }
 const t0 = Date.now(), left = () => limitMs - (Date.now() - t0);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gpu-hang-")), dir = path.join(tmp, "proj");
 const s = HEAVY_SCENES.find((x) => x.id === "heavy_crowd5000");
-let code = 0, launches = 0, switches = 0, last = "", dlss = null, resizes = 0;
+let code = 0, launches = 0, switches = 0, last = "", dlss = null, resizes = 0, reflSwitches = 0;
 if (!["same", "resize"].includes(mode)) { console.error(`--mode ${mode} は無い（same | resize）`); process.exit(1); }
 const note = (u) => { dlss = { featureCreates: u.dlss?.featureCreates ?? null, ngxOverlaps: u.dlss?.ngxOverlaps ?? null, evalErrors: u.dlss?.evalErrors ?? null, effective: u.effective }; };
 /** 1 つのエンジンで untilMs まで回す。fresh = 起動直後の 自動 → Epic → Epic だけで終える（13:36 と同じ形）。 */
@@ -55,6 +56,20 @@ async function session(fresh) {
         await call("benchmark", { frames: 30, uncap: false }, 60_000);
         await call("benchmark", { frames: 90, uncap: false }, 60_000);
         await call("perf_stats", { window: 90 }); await call("get_vram_budget"); note(await call("get_upscaler"));
+        if (refl) {
+          const base = await call("get_dxr"), name = last;
+          if (!base.reflectionsEnabled || typeof base.reflectionDenoiseV2 !== "boolean") throw new Error("RT 反射が OFF か、デノイザ V2 の無い版");
+          const set = async (half, v2, wait) => {
+            last = `${name} の反射 ${half ? "ハーフ" : "フル"} / V${v2 ? 2 : 1}（通算 ${++reflSwitches} 回目）`;
+            await call("set_dxr", { reflectionHalfRes: half, reflectionDenoiseV2: v2 });
+            if (wait) await sleep(wait); else await call("benchmark", { frames: 30, uncap: false }, 60_000);
+            const d = await call("get_dxr");
+            if (d.reflectionHalfRes !== half || d.reflectionDenoiseV2 !== v2) throw new Error(`反射の設定が入っていない: ${JSON.stringify({ half: d.reflectionHalfRes, v2: d.reflectionDenoiseV2 })}`);
+          };
+          // 4 通りを、片方だけ / 両方いっしょに替える。間は 1〜数フレームの急な往復と、落ち着くまでの両方
+          for (const wait of [15, 40, 0]) for (const [h, v] of [[false, true], [false, false], [true, false], [true, true], [false, false], [true, true]]) await set(h, v, wait);
+          await set(base.reflectionHalfRes, base.reflectionDenoiseV2, 0); last = name;
+        }
         if (shoot) { last += " の後の撮影"; await call("screenshot_final", { deterministic: true, settleFrames: 64, gizmos: false, path: path.join(out, "last.png") }, 60_000); }
         const n = await gpuEvents(began);
         if (n) throw new Error(`nvlddmkm のイベントが ${n} 件`);
@@ -103,8 +118,8 @@ try {
   let ok = true;
   for (let i = 0; ok && mode === "same" && i < freshMax && left() > 60_000; i++) ok = await session(true);
   if (ok && left() > 30_000) ok = await session(false);
-  say(ok ? `止まらなかった: ${Math.round((Date.now() - t0) / 1000)} 秒、起動 ${launches} 回、切り替え ${switches} 回、大きさの切り替え ${resizes} 回、${JSON.stringify(dlss)}` : code === 3 ? "停止したので終わる" : `起動 ${launches} 回、切り替え ${switches} 回で打ち切り`);
+  say(ok ? `止まらなかった: ${Math.round((Date.now() - t0) / 1000)} 秒、起動 ${launches} 回、切り替え ${switches} 回、大きさの切り替え ${resizes} 回、反射の切り替え ${reflSwitches} 回、${JSON.stringify(dlss)}` : code === 3 ? "停止したので終わる" : `起動 ${launches} 回、切り替え ${switches} 回で打ち切り`);
 } catch (e) { say(`道具の失敗: ${last} / ${e.stack ?? e}`); code = 1; }
 finally { for (let i = 0; i < 10; i++) { try { fs.rmSync(tmp, { recursive: true, force: true }); break; } catch { await sleep(500); } } }
-fs.writeFileSync(path.join(out, "result.json"), JSON.stringify({ mode, dred, code, stopped: code === 3, last, seconds: Math.round((Date.now() - t0) / 1000), launches, switches, resizes, dlss }, null, 1));
+fs.writeFileSync(path.join(out, "result.json"), JSON.stringify({ mode, dred, code, stopped: code === 3, last, seconds: Math.round((Date.now() - t0) / 1000), launches, switches, resizes, reflSwitches, dlss }, null, 1));
 process.exit(code);
