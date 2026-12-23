@@ -42,8 +42,9 @@ struct LvbParamsCB
     u32   cfg[4];
     u32   in0[4], in1[4], in2[4], in3[4], in4[4];
     u32   out0[4], out1[4], out2[4], out3[4];
+    i32   prevSize[4];
 };
-static_assert(sizeof(LvbParamsCB) == 352, "layout mismatch with SSILVB.hlsl LvbParams");
+static_assert(sizeof(LvbParamsCB) == 368, "layout mismatch with SSILVB.hlsl LvbParams");
 
 // STBN vec2（tools/gen/blue_noise.py の出力。DX10 ヘッダ付き DDS の R8G8_UNORM 64x64x32）。失敗なら空。
 std::vector<u8> LoadStbn()
@@ -317,6 +318,7 @@ u32 ScreenSpaceLightingPass::FillConstants(const Desc& d, u32 slot)
     cb.depthLin[3] = std::max(s.intensity, 0.0f);
     cb.size[0] = static_cast<i32>(m_width);  cb.size[1] = static_cast<i32>(m_height);
     cb.size[2] = static_cast<i32>(m_halfW);  cb.size[3] = static_cast<i32>(m_halfH);
+    for (u32 i = 0; i < 4; ++i) cb.prevSize[i] = m_histValid ? m_histSize[i] : cb.size[i];
     cb.thick[0] = s.thicknessNear; cb.thick[1] = s.thicknessScale;
     cb.thick[2] = std::max(s.clampValue, 0.01f) * d.clampScale;
     cb.thick[3] = std::clamp(s.feedback, 0.0f, 0.98f);
@@ -391,6 +393,7 @@ bool ScreenSpaceLightingPass::Generate(ID3D12GraphicsCommandList* cmd, const Des
     m_prevEye   = eye;
     m_prevFwd   = fwd;
     m_histValid = true;
+    m_histSize  = {static_cast<i32>(m_width), static_cast<i32>(m_height), static_cast<i32>(m_halfW), static_cast<i32>(m_halfH)};
     m_lastSerial = d.frameSerial;
     m_phase = (m_phase + 1u) & 0xFFFFu;
     m_ran = true;

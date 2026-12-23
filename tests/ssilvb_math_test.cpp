@@ -107,6 +107,28 @@ void Test_Misc()
     CHECK_MSG(std::fabs(lv::TemporalAlpha(3.0f, 0.92f) - 0.25f) < 1e-6f && std::fabs(lv::TemporalAlpha(100.0f, 0.92f) - 0.08f) < 1e-6f, "若い履歴は単純平均");
 }
 
+void Test_PrevSize()
+{
+    for (int full : {1280, 1281, 857, 33})
+        for (int i = -3; i < full / 2 + 3; ++i)
+        {
+            const float q = static_cast<float>(i) + 0.37f;
+            CHECK_MSG(lv::PrevHalfPixel(q, full, full) == q, "同じ大きさなら 1 ビットも変わらない（%d, %d）", full, i);
+        }
+    // 1.0 → 0.67 倍とその逆、奇数を含む。画面の同じ位置（uv）を指し、行って戻ると元の番号になる
+    const int sizes[][2] = {{1280, 858}, {858, 1280}, {1280, 857}, {857, 1280}, {721, 483}, {483, 721}, {1281, 1280}};
+    for (const auto& s : sizes)
+        for (int i = 0; i < (s[0] + 1) / 2; ++i)
+        {
+            const float q = static_cast<float>(i) + 0.25f;
+            const float r = lv::PrevHalfPixel(q, s[0], s[1]);
+            const double uv0 = (2.0 * q + 0.5) / s[0], uv1 = (2.0 * r + 0.5) / s[1];
+            CHECK_MSG(std::fabs(uv0 - uv1) < 1e-6, "uv が同じ %d -> %d, %d", s[0], s[1], i);
+            CHECK_MSG(std::fabs(lv::PrevHalfPixel(r, s[1], s[0]) - q) < 1e-3f, "往復 %d -> %d, %d", s[0], s[1], i);
+            CHECK_MSG(r > -0.5f && r < static_cast<float>((s[1] + 1) / 2), "範囲の中 %d -> %d, %d", s[0], s[1], i);
+        }
+}
+
 void Test_Wiring()
 {
     namespace sv2 = dx12e::shadingv2;
@@ -117,6 +139,7 @@ void Test_Wiring()
     const std::string hlsl = ReadFile("shaders/screenspace/SSILVB.hlsl");
     CHECK_MSG(hlsl.find("clamp(g_thick.x + g_thick.y * z, 0.1, 0.8)") != std::string::npos, "厚みの式が HLSL と同じ");
     CHECK_MSG(hlsl.find("0.25 * (cosN + 2.0 * h * sinN - cos(2.0 * h - n))") != std::string::npos, "積分の式が HLSL と同じ");
+    CHECK_MSG(hlsl.find("q + (q + 0.25) * (float2(g_prevSize.xy - g_size.xy) / float2(g_size.xy))") != std::string::npos, "履歴の番号の式が HLSL と同じ");
     const std::string render = ReadFile("src/core/ApplicationRender.cpp");
     CHECK_MSG(render.find("&& viewSupportsScreenSpace && !useSsilvb") != std::string::npos, "SSILVB のフレームは GTAO を走らせない");
     CHECK_MSG(render.find("ssgiCfg.enabled && ssGiReady && !useSsilvb") != std::string::npos, "SSILVB のフレームは SSGI を走らせない");
@@ -128,6 +151,7 @@ int main()
     Test_Cdf();
     Test_Mask();
     Test_Misc();
+    Test_PrevSize();
     Test_Wiring();
     std::printf("ssilvb_math_test: %d 件中 %d 件 失敗\n", g_checks, g_fail);
     return g_fail == 0 ? 0 : 1;

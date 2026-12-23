@@ -38,6 +38,7 @@ cbuffer LvbParams : register(b0)
     uint4    g_out1;             // 再投影した色の UAV 0..3
     uint4    g_out2;             // トレース A, B, 履歴 A, B の UAV
     uint4    g_out3;             // 平滑後 A, B, 出力 AO, 出力 GI の UAV
+    int4     g_prevSize;         // 前フレームの履歴の大きさ（g_size と同じ並び）
 };
 SamplerState g_linear : register(s0);
 
@@ -139,7 +140,7 @@ void CSPrep(uint3 id : SV_DispatchThreadID, uint3 gid : SV_GroupThreadID, uint g
                 Texture2D<float3> prevCol = ResourceDescriptorHeap[g_in1.x];
                 // 前フレームで見えていた面か（見えていなければ色は「不明」= 0 のまま）
                 const float  want = mul(float4(LvbViewPos(float2(fp), z), 1.0), g_viewToPrevClip).w;
-                const float  have = prevZ.Load(int3(min(int2(puv * float2(g_size.zw)), g_size.zw - 1), 0));
+                const float  have = prevZ.Load(int3(min(int2(puv * float2(g_prevSize.zw)), g_prevSize.zw - 1), 0));
                 if (abs(have - want) < 0.05 * want + 0.05)
                     col = float4(prevCol.SampleLevel(g_linear, puv, 0.0), 1.0);
             }
@@ -193,6 +194,13 @@ float LvbEdgeChange(float2 p, float z, float2 q, float zq)
     return max(max(e.x, e.y), max(e.z, e.w));
 }
 
+// 今の大きさで数えたハーフの画素番号 q（連続値）→ 前フレームの大きさでの番号（SsilvbMath.h の PrevHalfPixel と同じ式）。
+// ハーフの画素 h はフルの画素 2h の中心にある: uv = (2q + 0.5) / 今のフル、番号 = (uv x 前のフル - 0.5) / 2。大きさが同じなら差が 0 なので q のまま（丸めも変わらない）。
+float2 LvbPrevPixel(float2 q)
+{
+    return q + (q + 0.25) * (float2(g_prevSize.xy - g_size.xy) / float2(g_size.xy));
+}
+
 // 前フレームの同じ面が履歴にあるか（最も近い 1 点だけの粗い判定。蓄積の本番の判定は CSTemporal）
 bool LvbHasHistory(int2 p, float z)
 {
@@ -200,8 +208,8 @@ bool LvbHasHistory(int2 p, float z)
     Texture2D<float2> velTex = ResourceDescriptorHeap[g_in0.z];
     Texture2D<float>  zPrev  = ResourceDescriptorHeap[g_in1.w];
     const float2 q = float2(p) - velTex[min(p * 2, g_size.xy - 1)] * float2(g_size.xy) * 0.5;
-    const int2   t = int2(floor(q + 0.5));
-    if (any(t < 0) || any(t >= g_size.zw)) return false;
+    const int2   t = int2(floor(LvbPrevPixel(q) + 0.5));
+    if (any(t < 0) || any(t >= g_prevSize.zw)) return false;
     const float want = mul(float4(LvbViewPos(float2(p * 2), z), 1.0), g_viewToPrevClip).w;
     return abs(zPrev.Load(int3(t, 0)) - want) < 0.1 * want && LvbEdgeChange(float2(p), z, q, want) < 0.2;
 }
@@ -365,8 +373,9 @@ void CSTemporal(uint3 id : SV_DispatchThreadID)
         const float  want = mul(float4(P, 1.0), g_viewToPrevClip).w;
         // ハーフの画素 p はフルの画素 2p の位置にある。前フレームの同じ格子の番号（連続値）へ
         const float2 q    = float2(p) - vel * float2(g_size.xy) * 0.5;
-        const int2   q0   = int2(floor(q));
-        const float2 fr   = q - float2(q0);
+        const float2 qp   = LvbPrevPixel(q);   // 履歴の画素番号。q は今の大きさのまま、画面の端との距離の比較に使う
+        const int2   q0   = int2(floor(qp));
+        const float2 fr   = qp - float2(q0);
         const float3 N    = normalize(nTex.Load(int3(p, 0)).xyz * 2.0 - 1.0);
         // 斜めから見た面は隣の画素との深度の差が大きいので、許す幅を広げる
         const float  tol  = 0.02 * want / max(-dot(N, normalize(P)), 0.15) + 0.01;
@@ -376,7 +385,7 @@ void CSTemporal(uint3 id : SV_DispatchThreadID)
         for (int k = 0; k < 4; ++k)
         {
             const int2 o = int2(k & 1, k >> 1), t = q0 + o;
-            if (any(t < 0) || any(t >= g_size.zw)) continue;
+            if (any(t < 0) || any(t >= g_prevSize.zw)) continue;
             const float2 bw = lerp(1.0 - fr, fr, float2(o));
             const float  w  = bw.x * bw.y * ((abs(zPrev.Load(int3(t, 0)) - want) < tol) ? 1.0 : 0.0);
             ha += w * hA.Load(int3(t, 0));

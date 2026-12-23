@@ -99,4 +99,11 @@ inline float TemporalAlpha(float historyFrames, float feedback)
 {
     return std::max(1.0f / (std::max(historyFrames, 0.0f) + 1.0f), 1.0f - std::clamp(feedback, 0.0f, 0.98f));
 }
+
+// 今の大きさで数えたハーフの画素番号 q（連続値）→ 前フレームの大きさでの番号。1 軸ぶん。full / prevFull はフル解像度の幅か高さ。
+// 大きさが同じなら q をそのまま返す（丸めも変わらない）。HLSL は LvbPrevPixel。
+inline float PrevHalfPixel(float q, int full, int prevFull)
+{
+    return q + (q + 0.25f) * (static_cast<float>(prevFull - full) / static_cast<float>(full));
+}
 } // namespace dx12e::ssilvb

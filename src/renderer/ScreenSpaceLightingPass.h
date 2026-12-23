@@ -9,6 +9,7 @@
 #include <directx/d3d12.h>
 #include <wrl/client.h>
 #include <DirectXMath.h>
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -100,6 +101,7 @@ private:
     u32  m_phase = 0;
     u64  m_lastSerial  = 0;       // 履歴を書いたフレーム
     u64  m_colorSerial = 0;       // 色を残したフレーム
+    std::array<i32, 4> m_histSize{};   // 履歴を書いたときの大きさ（フル w,h / ハーフ w,h）
     bool m_histValid = false, m_colorValid = false;
     bool m_psoFailed = false, m_stbnFailed = false, m_targetsOk = false, m_ran = false;
     u32  m_sceneSrv = kInvalid;
