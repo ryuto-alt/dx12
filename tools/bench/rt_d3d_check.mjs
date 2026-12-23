@@ -1,5 +1,6 @@
 // RT 反射・RT 影のデノイザ V1 / V2 とハーフ / フルの道を、Epic のプリセットで流し、D3D12 デバッグレイヤーの指摘を数える。
 //   node tools/bench/rt_d3d_check.mjs --out <フォルダ> [--exe <DX12Engine.exe>] [--frames 200]
+// 続けて SSILVB（ssgi.algorithm=1）と従来の GTAO / SSGI の切り替え・カメラの飛び・検査表示も流す（ssilvb_check --d3d-debug と同じ道。Python が要らない）。
 // 指摘が「0 件」でも、レイヤーが入っていない・RT が動いていないなら合格にしない（どの DLL が読まれたか、RT の GPU 時間も残す）。
 // 終了コード: 0 = 有効で ERROR 0 件 / 1 = ERROR あり・失敗 / 4 = 未確認（レイヤーが無効か、RT のパスが動いていない・ほかのエンジンが動いている）
 import fs from "node:fs";
@@ -36,6 +37,20 @@ try {
       steps.push({ scene: s.name, v2, half, frames, ran, ms });
       console.log(`${s.name} V${v2 ? 2 : 1} ${half ? "ハーフ" : "フル"} ${frames} フレーム: ${ran ? "動いた" : "動いていない"} ${JSON.stringify(ms)}`);
     }
+    await c.call("set_shading", { shadingRevision: 2 }, 60_000); await c.call("set_ssao", { enabled: true }, 60_000);
+    const lvb = (sliceCount, sliceSteps) => ({ enabled: false, algorithm: 1, sliceCount, sliceSteps });
+    for (const [name, a] of [["GTAO", { enabled: false, algorithm: 0 }], ["GTAO+SSGI", { enabled: true, algorithm: 0, intensity: 0.8 }], ["SSILVB 1x12", lvb(1, 12)], ["SSILVB 2x12", lvb(2, 12)], ["SSILVB 3x16", lvb(3, 16)], ["GTAO", { enabled: false, algorithm: 0 }], ["SSILVB 2x12", lvb(2, 12)]]) {
+      await c.call("set_ssgi", a, 60_000);
+      const g = (await c.call("benchmark", { frames, uncap: false }, 300_000)).gpuPassMs ?? {}, d = await c.call("get_ssgi");
+      const ran = d.algorithm === a.algorithm && !!d.ssilvbActive === (a.algorithm === 1) && g.ssLighting > 0;
+      if (a.algorithm === 1) for (const [p, t] of [[s.camera[1], s.camera[0]], s.camera]) {   // カットと同じ飛び
+        await c.call("set_editor_camera", { position: [p[0], p[1] + 1, p[2]], target: t }); await c.call("benchmark", { frames: 20, uncap: false }, 60_000);
+      }
+      steps.push({ scene: s.name, mode: name, frames, ran, ms: { ssLighting: g.ssLighting ?? 0, screenSpaceGi: g.screenSpaceGi ?? 0 } });
+      console.log(`${s.name} ${name}: ${ran ? "動いた" : "動いていない"} ${JSON.stringify(steps.at(-1).ms)}`);
+    }
+    await c.call("set_editor_camera", { position: s.camera[0], target: s.camera[1] });
+    for (const mode of ["ao", "ssgi"]) await c.call("render_debug", { mode, frames: 60, path: path.join(out, `dbg_${s.name}_${mode}.png`) }, 240_000);
   }
 } catch (e) { failed = String(e.stack ?? e); console.log(`FAIL ${failed}`); }
 finally {
@@ -50,9 +65,9 @@ const layer = { enabled: has("D3D12 Debug Layer enabled"), infoQueue: has("D3D12
 const kinds = {};
 for (const l of log) { const id = /\[D3D12 id=(\d+)\]/.exec(l)?.[1]; if (id) (kinds[id] ??= { count: 0, error: /\[(error|critical)\]/i.test(l), first: l.slice(0, 500) }).count++; }
 const errors = Object.values(kinds).filter((k) => k.error).reduce((n, k) => n + k.count, 0);
-const verified = layer.enabled && layer.infoQueue && steps.length === 8 && steps.every((s) => s.ran);
+const verified = layer.enabled && layer.infoQueue && steps.length === 22 && steps.every((s) => s.ran);
 fs.writeFileSync(path.join(out, "result.json"), JSON.stringify({ tool: "rt_d3d_check", failed, layer, verified, errors, kinds, steps }, null, 1));
 console.log(`デバッグレイヤー: ${layer.enabled && layer.infoQueue ? "有効" : "無効"}（${layer.dll ?? "DLL の記録なし"}）`);
 for (const [id, k] of Object.entries(kinds)) console.log(`  id=${id} ${k.count} 件 ${k.first}`);
-console.log(failed || errors ? `NG: ERROR ${errors} 件` : verified ? "OK: ERROR 0 件" : "未確認: レイヤーが無効か、RT のパスが動いていない");
+console.log(failed || errors ? `NG: ERROR ${errors} 件` : verified ? "OK: ERROR 0 件" : "未確認: レイヤーが無効か、動いていないパスがある");
 process.exit(failed || errors ? 1 : verified ? 0 : 4);
