@@ -16,7 +16,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readPng } from "./golden.mjs";
 import { launchInstance, connect, sleep, REPO_ROOT } from "./lib/engine.mjs";
 
@@ -263,19 +263,34 @@ try {
     console.log(`GPU 中央 / p95: OFF ${f2(med(res.off))} / ${f2(off)} ms、ON（同じ解像度のまま）${f2(med(res.on))} / ${f2(on)} ms、差 ${f2(med(res.on) - med(res.off))} / ${f2(on - off)} ms`);
     check(d.maxScaleAuto === true, "上限は自動");
     check(dims[true].width <= dims[false].width && dims[true].height <= dims[false].height, "目標に余裕があっても、ON が OFF より細かく描かない");
-    // TAA 等倍は ON の間だけ TAAU で解くので、同じ解像度でも少し重い（2026-12-23 実測 +0.34 ms。docs/MCP.md に記載）。それより増えていないかだけを見る
+    // TAA 等倍だけ許容を分ける: ON の間は TAAU で解くので、同じ解像度でも少し重い（2026-12-23 実測 +0.34 ms。docs/MCP.md に記載）。それより増えていないかだけを見る
     const allow = mode === "taa" ? 0.5 : med(res.off) * 0.03 + 0.05;
     check(med(res.on) - med(res.off) <= allow, `ON が OFF より重くならない（中央値の差 ${f2(med(res.on) - med(res.off))} <= ${f2(allow)} ms${mode === "taa" ? "。既知の差" : ""}）`);
-    // 上限（最大と最小の段階）の GPU 時間を、垂直同期ありと、上限なしの両方で測る。余裕があると GPU がクロックを下げ、時間が伸びて見え得るため
-    const clock = () => String(spawnSync("nvidia-smi", ["--query-gpu=clocks.gr,pstate,utilization.gpu", "--format=csv,noheader"], { encoding: "utf8", windowsHide: true }).stdout).trim();
-    const free = async () => { let ck = ""; const rows = await uncapped(1200, async () => { await pull(); ck = clock() || ck; await sleep(200); }); return { v: rows.map((r) => r[1]), scale: rows.at(-1)?.[2], ck }; };
+    // OFF / 最大の段階 / x0.5 の GPU 時間を、垂直同期ありと上限なしの両方で測り、その間のクロックを 0.2 秒ごとに並べる。
+    // 余裕があると GPU がクロックを下げ、同じ仕事でも時間が伸びて見え得るため
+    const withClock = async (fn) => {
+      const p = spawn("nvidia-smi", ["--query-gpu=clocks.sm,utilization.gpu,power.draw", "--format=csv,noheader,nounits", "--loop-ms=200"], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+      let out = ""; p.stdout.on("data", (x) => { out += x; }); p.on("error", () => {});
+      let v; try { v = await fn(); } finally { p.kill(); }
+      const m = out.split(/\r?\n/).map((l) => l.split(",").map(Number)).filter((r) => r.length === 3 && r.every(Number.isFinite));
+      const col = (i) => m.map((r) => r[i]);
+      return { ...v, ck: m.length ? `SM ${pct(col(0), 0.01)}〜${pct(col(0), 1)}（中央 ${med(col(0))}）MHz、使用率 ${med(col(1))}%、${med(col(2)).toFixed(0)} W、${m.length} 点` : "クロックが取れない" };
+    };
+    const free = () => withClock(async () => { const rows = await uncapped(1200, async () => { await pull(); await sleep(200); }); return { v: rows.map((r) => r[1]), scale: rows.at(-1)?.[2] }; });
+    const capped = (n) => withClock(async () => { const rows = await collect(n); return { v: rows.map((r) => r[1]), scale: rows.at(-1)[2], min: Math.min(...rows.map((r) => r[2])) }; });
     const at = {};
-    for (const [k, v] of [["top", 1.0], ["low", 0.5]]) {
-      await set({ drsForceScale: v }); await sleep(2500);
-      const ckCap = clock(), cap = (await collect(90)).map((r) => r[1]), f = await free();
-      at[k] = f;
-      console.log(`x${f.scale?.toFixed(2)} 固定: 垂直同期あり 中央 ${f2(med(cap))} / p95 ${f2(pct(cap, 0.95))} ms [${ckCap}]、上限なし 中央 ${f2(med(f.v))} / p95 ${f2(pct(f.v, 0.95))} ms [${f.ck}]`);
+    for (const [k, v] of [["off", null], ["top", 1.0], ["low", 0.5]]) {
+      if (v === null) { await set({ drs: false }); await waitActive(false); }
+      else { await set({ drs: true, drsForceScale: v }); await waitActive(true); }
+      await sleep(mode === "dlss" && k !== "low" ? 4000 : 2500);
+      const y = await capped(180), f = at[k] = await free();
+      console.log(`${v === null ? "OFF" : `x${f.scale.toFixed(2)} 固定`}\n    垂直同期あり 中央 ${f2(med(y.v))} / p95 ${f2(pct(y.v, 0.95))} ms、${y.ck}\n    上限なし     中央 ${f2(med(f.v))} / p95 ${f2(pct(f.v, 0.95))} ms、${f.ck}`);
     }
+    // 誤作動が無いか: 普通の目標・軽い場面・垂直同期ありで、クロックが下がって時間が伸びても段を下げない
+    await LIGHT(); await set({ drsForceScale: 0, drsTargetMs: 15.5 }); await sleep(4000);
+    const idle = await capped(480);
+    check(idle.min > d.scale - 0.01, `目標 15.5 ms・軽い場面で段が下がらない（最小 x${idle.min.toFixed(2)}、GPU 中央 ${f2(med(idle.v))} / 最大 ${f2(Math.max(...idle.v))} ms、${idle.ck}）`);
+    await HEAVY(); await sleep(1000);
     // 目標は、下限なら収まり、上限なら超える値（上限なしの実測の間）。自動に任せて、下がって収まるか
     const lo = pct(at.low.v, 0.95), hi = med(at.top.v), target = Math.max(2, lo + (hi - lo) * 0.5);
     if (hi < lo * 1.08) console.log(`     判定しない: 上限と下限の GPU 時間の差が小さく、この場面では試せない（${f2(hi)} / ${f2(lo)} ms）`);
@@ -285,8 +300,7 @@ try {
       const r = await free();
       check(r.scale < d.scale - 0.01 && pct(r.v, 0.95) <= target * 1.02, `重いときだけ下がって目標に収まる（上限なし、x${d.scale.toFixed(2)} → x${r.scale.toFixed(2)}、p95 ${f2(pct(r.v, 0.95))} <= ${f2(target)}）`);
     }
-    await set({ drsForceScale: 0 });
-    await set({ drs: false, drsTargetMs: 15.5 }); await waitActive(false); await LIGHT();
+    await set({ drs: false, drsForceScale: 0, drsTargetMs: 15.5 }); await waitActive(false); await LIGHT();
   }
 
   for (const mode of parts.includes("core") ? modes : []) {
