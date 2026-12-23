@@ -104,13 +104,14 @@ export function savings(seq) {
 
 export function parseArgs(argv) {
   const o = { scenes: DEFAULT_SCENES, modes: ["dlss"], what: ["presets", "features"], presets: ["high", "epic"], base: "epic", features: Object.keys(FEATURES),
-              rounds: 2, frames: 90, settle: 30, output: [1920, 1080], json: null, exe: null, list: false, allowBusy: false, uncap: false, dred: false };
+              rounds: 2, frames: 90, settle: 30, output: [1920, 1080], json: null, exe: null, list: false, allowBusy: false, uncap: false, uncapSettle: false, dred: false };
   const lists = new Set(["scenes", "modes", "what", "presets", "features"]), ints = new Set(["rounds", "frames", "settle"]);
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, "");
     if (k === "list") { o.list = true; continue; }
     if (k === "allow-busy") { o.allowBusy = true; continue; }
     if (k === "uncap" || k === "dred") { o[k] = true; continue; }
+    if (k === "uncap-settle") { o.uncap = o.uncapSettle = true; continue; }   // 切り替え直後も上限なし（GPU 停止の切り分け用）
     if (!argv[i].startsWith("--") || !(k in o)) throw new Error(`知らない引数: ${argv[i]}`);
     const v = argv[++i];
     if (v === undefined) throw new Error(`--${k} の値が無い`);
@@ -204,10 +205,12 @@ async function setMode(c, mode) {
   if (mode === "native") { await c.call("set_upscaler", { mode: "taa" }); await c.call("set_render_scale", { scale: 1 }); }
 }
 async function sample(c, o) {
-  await c.call("benchmark", { frames: Math.max(30, o.settle), uncap: false }, 300_000);   // 切り替え直後の作り直し・履歴の収束を捨てる（FPS 上限つき = GPU を詰めない）
+  await c.call("benchmark", { frames: Math.max(30, o.settle), uncap: o.uncapSettle }, 300_000);   // 切り替え直後の作り直し・履歴の収束を捨てる（FPS 上限つき = GPU を詰めない）
   const b = await c.call("benchmark", { frames: o.frames, uncap: o.uncap }, 300_000);
   const p = await c.call("perf_stats", { window: o.frames });
   const v = await tryCall(c, "get_vram_budget");
+  const d = v?.local?.dxgi;   // 落ちても残るように、測るたびに 1 行出す
+  console.log(`    ${new Date().toISOString().slice(11, 23)}Z gpu ${r2(p.gpuFrameMs.p50)}ms p95 ${r2(p.gpuFrameMs.p95)}ms frame ${r2(b.frameMs?.p50 ?? null)}ms VRAM ${d ? `${Math.round(d.usageBytes / 1048576)} / 予算 ${Math.round((d.budgetBytes ?? 0) / 1048576)}MB` : "?"}`);
   return { gpuMs: p.gpuFrameMs.p50, p95Ms: p.gpuFrameMs.p95, frameP95Ms: b.frameMs?.p95 ?? null, leaf: b.gpuLeafMs, vramMB: v?.local?.dxgi ? v.local.dxgi.usageBytes / 1048576 : null,
            render: b.renderResolution, output: b.upscaler?.outputResolution, upscaler: b.upscaler?.effective, vram: v };
 }
