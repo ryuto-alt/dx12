@@ -336,7 +336,7 @@ reg(
 reg(
   "dx12_get_ssgi",
   "SSGI設定取得",
-  "現在のシーンの SSGI(スクリーン空間GI)設定を返す。{enabled, intensity, radius, thickness, rayCount, stepCount, clampValue, feedback, iblFallback, algorithm, sliceCount, sliceSteps, thicknessNear, thicknessScale, ssilvbActive}。★正射カメラ/2Dビューでは自動無効化される。",
+  "現在のシーンの SSGI(スクリーン空間GI)設定を返す。{enabled, intensity, radius, thickness, rayCount, stepCount, clampValue, feedback, iblFallback, algorithm, sliceCount, sliceSteps, thicknessNear, thicknessScale, lvbIntensity, ssilvbActive}。★正射カメラ/2Dビューでは自動無効化される。",
   {},
   { readOnlyHint: true },
   () => run(() => engine.call("get_ssgi", {})),
@@ -364,6 +364,7 @@ reg(
     sliceSteps: z.number().int().min(4).max(32).optional().describe("SSILVB の 1 スライスのサンプル数（左右の合計）"),
     thicknessNear: z.number().min(0).max(2).optional().describe("SSILVB の遮蔽物の厚み(m)。thicknessNear + thicknessScale * 視深度 を 0.1..0.8 に丸める"),
     thicknessScale: z.number().min(0).max(0.2).optional().describe("SSILVB の厚みの距離による増え方"),
+    lvbIntensity: z.number().min(0).max(4).optional().describe("SSILVB の照り返しの強さ。既定 1（等倍）。intensity は従来の SSGI 専用"),
   },
   { idempotentHint: true },
   (a) => run(() => applyAndVerify("set_ssgi", "get_ssgi", a)),

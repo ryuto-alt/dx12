@@ -26,12 +26,13 @@ struct SsgiSettings
     // ---- W3-C5 / LS-07: SSILVB（可視性ビットマスク。renderer/ScreenSpaceLightingPass.h）----
     // 0 = 従来（GTAO と SSGI の 2 本）。1 = SSILVB が AO・近距離の照り返し・ベント法線を 1 本で出し、GTAO と SSGI を止める。
     //   効くのは V2 のシーン（shadingRevision=2）で ssao.enabled か ssgi.enabled のどちらかが立っているときだけ。それ以外は従来の経路へ戻る。
-    //   intensity / radius / clampValue / feedback は SSILVB も読む。rayCount / stepCount / thickness / iblFallback は読まない。
+    //   radius / clampValue / feedback は SSILVB も読む。intensity（従来の SSGI 専用。SSILVB の強さは lvbIntensity）/ rayCount / stepCount / thickness / iblFallback は読まない。
     int   algorithm      = 0;
     int   sliceCount     = 2;      // 1 画素あたりのスライス（画面上の向き）の数 (1..4)
     int   sliceSteps     = 12;     // 1 スライスのサンプル数（左右の合計。4..32）
     float thicknessNear  = 0.3f;   // 遮蔽物の厚み(m) = clamp(thicknessNear + thicknessScale * 視深度, 0.1, 0.8)
     float thicknessScale = 0.01f;
+    float lvbIntensity   = 1.0f;   // 照り返しの強さ (0..4)。1 で、遮った分の遠方の光と入れ替わる（等倍）
 };
 
 } // namespace dx12e

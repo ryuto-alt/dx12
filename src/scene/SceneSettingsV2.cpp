@@ -131,6 +131,7 @@ void SanitizeSsgi(SsgiSettings& s)
     s.sliceSteps     = std::clamp(s.sliceSteps, 4, 32);
     s.thicknessNear  = ClampF(s.thicknessNear, 0.0f, 2.0f, d.thicknessNear);
     s.thicknessScale = ClampF(s.thicknessScale, 0.0f, 0.2f, d.thicknessScale);
+    s.lvbIntensity   = ClampF(s.lvbIntensity, 0.0f, 4.0f, d.lvbIntensity);
 }
 } // namespace
 

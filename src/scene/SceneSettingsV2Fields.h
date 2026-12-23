@@ -63,7 +63,8 @@
     I(sliceCount)                           \
     I(sliceSteps)                           \
     F(thicknessNear)                        \
-    F(thicknessScale)
+    F(thicknessScale)                       \
+    F(lvbIntensity)
 #define UNO_SV2_SSGI(B, F, I, V, S) UNO_SV2_SSGI_LANE_C(B, F, I, V, S)
 
 // ---- rt（CF7）----

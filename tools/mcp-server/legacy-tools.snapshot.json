@@ -1634,7 +1634,8 @@
     "sliceCount",
     "sliceSteps",
     "thicknessNear",
-    "thicknessScale"
+    "thicknessScale",
+    "lvbIntensity"
    ],
    "annotations": {
     "title": "SSGI設定変更",

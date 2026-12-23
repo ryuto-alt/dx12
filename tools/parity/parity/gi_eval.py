@@ -241,16 +241,16 @@ def _with_screen_ao(base_name: str, title: str, ssgi: dict) -> dict:
 CONFIGS["gi_new_gtao_v2"] = _with_screen_ao("gi_new_v2", "GTAO(ssao 既定)", {"algorithm": 0})
 CONFIGS["gi_new_gtao_ssgi_v2"] = _with_screen_ao("gi_new_v2", "GTAO + SSGI(既定)", {"enabled": True, "algorithm": 0})
 CONFIGS["gi_new_gtao_ssgi_v2"]["reset"] += [("set_ssgi", {"enabled": False})]
-CONFIGS["gi_new_ssilvb_v2"] = _with_screen_ao("gi_new_v2", "SSILVB(2 スライス x 12)", {"algorithm": 1, "sliceCount": 2, "sliceSteps": 12, "intensity": 1.0})
+CONFIGS["gi_new_ssilvb_v2"] = _with_screen_ao("gi_new_v2", "SSILVB(2 スライス x 12)", {"algorithm": 1, "sliceCount": 2, "sliceSteps": 12})
 
 
 # 半径と段の比較(半径が広いと、DDGI に平均で入っている色と画面から足す色が重なって色が濃くなる)
 for _r in (2.0, 3.0, 4.0, 5.0):
     CONFIGS[f"gi_new_ssilvb_r{int(_r)}_v2"] = _with_screen_ao("gi_new_v2", f"SSILVB(2x12・半径 {_r:g}m)", {
-        "algorithm": 1, "sliceCount": 2, "sliceSteps": 12, "intensity": 1.0, "radius": _r})
-CONFIGS["gi_new_ssilvb_3x16_v2"] = _with_screen_ao("gi_new_v2", "SSILVB(3x16)", {"algorithm": 1, "sliceCount": 3, "sliceSteps": 16, "intensity": 1.0})
+        "algorithm": 1, "sliceCount": 2, "sliceSteps": 12, "radius": _r})
+CONFIGS["gi_new_ssilvb_3x16_v2"] = _with_screen_ao("gi_new_v2", "SSILVB(3x16)", {"algorithm": 1, "sliceCount": 3, "sliceSteps": 16})
 # RT 反射も ON(解像度は起動時にシーンへ入れる。既定はフル、--reflection-half でハーフ。実行中には切り替えない)。ほかの構成は RT 反射 OFF なので、球や床に部屋が映らない
-CONFIGS["gi_new_ssilvb_rtr_v2"] = _with_screen_ao("gi_new_v2", "SSILVB(2x12) + RT 反射", {"algorithm": 1, "sliceCount": 2, "sliceSteps": 12, "intensity": 1.0})
+CONFIGS["gi_new_ssilvb_rtr_v2"] = _with_screen_ao("gi_new_v2", "SSILVB(2x12) + RT 反射", {"algorithm": 1, "sliceCount": 2, "sliceSteps": 12})
 CONFIGS["gi_new_gtao_rtr_v2"] = _with_screen_ao("gi_new_v2", "GTAO + RT 反射", {"algorithm": 0})
 for _cn in ("gi_new_ssilvb_rtr_v2", "gi_new_gtao_rtr_v2"):
     CONFIGS[_cn]["set"] += [("set_dxr", {"reflectionsEnabled": True})]
@@ -259,7 +259,7 @@ for _cn in ("gi_new_ssilvb_rtr", "gi_new_gtao_rtr"):   # 実際に使う条件(T
     CONFIGS[_cn + "_taa_v2"] = {**CONFIGS[_cn + "_v2"], "title": CONFIGS[_cn + "_v2"]["title"] + " + TAA",
                                 "set": CONFIGS[_cn + "_v2"]["set"] + [("set_taa", {"enabled": True})],
                                 "reset": CONFIGS[_cn + "_v2"]["reset"] + [("set_taa", {"enabled": False})]}
-CONFIGS["gi_new_ssilvb_1x12_v2"] = _with_screen_ao("gi_new_v2", "SSILVB(1x12)", {"algorithm": 1, "sliceCount": 1, "sliceSteps": 12, "intensity": 1.0})
+CONFIGS["gi_new_ssilvb_1x12_v2"] = _with_screen_ao("gi_new_v2", "SSILVB(1x12)", {"algorithm": 1, "sliceCount": 1, "sliceSteps": 12})
 # 同じ設定をもう 1 回撮る構成(<名前>_rep)。構成どうしの差が、DDGI などの撮り直しのばらつきより大きいかを見る
 for _cn in ("gi_new_gtao_v2", "gi_new_gtao_ssgi_v2", "gi_new_ssilvb_v2"):
     CONFIGS[_cn + "_rep"] = {**CONFIGS[_cn], "title": CONFIGS[_cn]["title"] + "(2 回目)"}
