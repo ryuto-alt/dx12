@@ -1,5 +1,6 @@
 #include "renderer/Mesh.h"
 #include "graphics/DescriptorHeap.h"
+#include "graphics/UploadRing.h"
 #include "core/Logger.h"
 #include "core/LoadProfile.h"
 #include "resource/ModelSceneCache.h"   // LOD のディスクキャッシュ
@@ -554,6 +555,7 @@ void Mesh::ApplyUVScale(GraphicsDevice& device, float scaleU, float scaleV)
         v.texCoord.y *= scaleV;
     }
 
+    UploadContext vram;   // コマンドリストを受け取らないので Copy キューで VRAM へ
     m_vertexBuffer.Initialize(device,
                               scaled.data(),
                               static_cast<u32>(scaled.size() * sizeof(Vertex)),
@@ -569,6 +571,7 @@ void Mesh::SetVertexColor(GraphicsDevice& device, float r, float g, float b, flo
     for (auto& v : m_verticesCache)
         v.color = { r, g, b, a };
 
+    UploadContext vram;
     m_vertexBuffer.Initialize(device,
                               m_verticesCache.data(),
                               static_cast<u32>(m_verticesCache.size() * sizeof(Vertex)),

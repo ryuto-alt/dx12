@@ -415,6 +415,56 @@ int main()
             c.q->WaitIdle();
         }
 
+        // 1b. 頂点 / インデックス: UploadContext の中でコマンドリスト無しなら VRAM に置き、待たずに送る。外なら従来どおり UPLOAD
+        {
+            std::vector<u32> data(3 * 4096);
+            for (u32 i = 0; i < data.size(); ++i) data[i] = i * 2654435761u;
+            const u32 bytes = static_cast<u32>(data.size() * 4);
+            auto heapOf = [](Buffer& b)
+            {
+                D3D12_HEAP_PROPERTIES hp{};
+                b.GetResource()->GetHeapProperties(&hp, nullptr);
+                return hp.Type;
+            };
+            auto same = [&](Buffer& b)
+            {
+                D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_READBACK;
+                D3D12_RESOURCE_DESC bd{};
+                bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = bytes; bd.Height = 1; bd.DepthOrArraySize = 1;
+                bd.MipLevels = 1; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+                ComPtr<ID3D12Resource> rb;
+                ComPtr<ID3D12CommandAllocator> al; ComPtr<ID3D12GraphicsCommandList> cl;
+                if (FAILED(dev.GetDevice()->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&rb)))) return false;
+                dev.GetDevice()->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&al));
+                dev.GetDevice()->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, al.Get(), nullptr, IID_PPV_ARGS(&cl));
+                cl->CopyBufferRegion(rb.Get(), 0, b.GetResource(), 0, bytes);   // 生成直後に、遷移を積まずに読む
+                cl->Close();
+                q.ExecuteCommandList(cl.Get());
+                q.WaitIdle();
+                void* p = nullptr;
+                D3D12_RANGE rr{0, bytes};
+                if (FAILED(rb->Map(0, &rr, &p))) return false;
+                const bool ok = std::memcmp(p, data.data(), bytes) == 0;
+                rb->Unmap(0, nullptr);
+                return ok;
+            };
+            VertexBuffer vb, vbOld;
+            IndexBuffer ib;
+            const u64 idleBefore = CommandQueue::WaitIdleCount();
+            const u64 countBefore = ring->Stats().asyncBuffers;
+            {
+                UploadContext ctx;
+                vb.Initialize(dev, data.data(), bytes, 12);
+                ib.Initialize(dev, data.data(), static_cast<u32>(data.size()));
+            }
+            vbOld.Initialize(dev, data.data(), bytes, 12);
+            CHECK(CommandQueue::WaitIdleCount() == idleBefore, "頂点の転送で WaitIdle が 0 回");
+            CHECK(ring->Stats().asyncBuffers == countBefore + 2, "頂点とインデックスの 2 本だけが積まれた");
+            CHECK(heapOf(vb) == D3D12_HEAP_TYPE_DEFAULT && heapOf(ib) == D3D12_HEAP_TYPE_DEFAULT, "UploadContext の中は VRAM");
+            CHECK(heapOf(vbOld) == D3D12_HEAP_TYPE_UPLOAD, "外は従来どおり UPLOAD");
+            CHECK(same(vb) && same(ib), "生成直後の Direct の実行から正しい中身が読める");
+        }
+
         // 2. UploadContext が無いときは従来の同期の経路（Ring を使わない）
         {
             Img a;

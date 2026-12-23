@@ -85,6 +85,18 @@ void Buffer::CreateBuffer(
     dred::NameBuffer(m_resource.Get(), L"Buffer", sizeInBytes);   // W05-05: ページフォルトの割り当て名
 }
 
+// UploadContext の中なら、DEFAULT ヒープ(VRAM)に作って中身を Copy キューで送る（GPU も CPU も待たない）。使えないときは何も作らず false。
+// UPLOAD のままだと、GPU が描くたびに PCIe 越しに読む（球 2500 体で 1 パス 約 75MB = RTX 3060 Laptop で 1 パス 約 10ms）。
+bool Buffer::CreateInVram(GraphicsDevice& device, const void* data, u32 sizeInBytes)
+{
+    UploadRing* ring = UploadContext::Ring();
+    if (!ring) return false;
+    CreateBuffer(device.GetAllocator(), sizeInBytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT);
+    if (ring->UploadBuffer(m_resource.Get(), data, sizeInBytes)) return true;
+    ReleaseResource();
+    return false;
+}
+
 // ===========================================================================
 // VertexBuffer
 // ===========================================================================
@@ -105,7 +117,7 @@ void VertexBuffer::Initialize(GraphicsDevice& device, const void* data, u32 size
         m_uploadBuffer = CreateStagingBuffer(device, sizeInBytes);
         RecordBufferUpload(cmd, m_resource.Get(), m_uploadBuffer.Get(), data, sizeInBytes);
     }
-    else
+    else if (!CreateInVram(device, data, sizeInBytes))
     {
         // UPLOAD ヒープに直接作成して map+memcpy（動的/小型・コマンドリストが無い場面用）。
         CreateBuffer(device.GetAllocator(), sizeInBytes,
@@ -182,7 +194,7 @@ void IndexBuffer::Initialize(GraphicsDevice& device, const u32* indices, u32 ind
         m_uploadBuffer = CreateStagingBuffer(device, sizeInBytes);
         RecordBufferUpload(cmd, m_resource.Get(), m_uploadBuffer.Get(), indices, sizeInBytes);
     }
-    else
+    else if (!CreateInVram(device, indices, sizeInBytes))
     {
         // UPLOAD ヒープに直接作成（動的/小型・コマンドリストが無い場面用）
         CreateBuffer(device.GetAllocator(), sizeInBytes,

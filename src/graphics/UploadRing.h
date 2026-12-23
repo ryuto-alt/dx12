@@ -65,6 +65,7 @@ private:
 struct UploadRingStats
 {
     u64 asyncTextures = 0;      // Copy キューで転送したテクスチャの数
+    u64 asyncBuffers = 0;       // 同・バッファ（頂点 / インデックス）の数
     u64 asyncBytes = 0;         // 同・バイト数（フットプリントの合計）
     u64 copySubmits = 0;        // Copy キューへの Execute の回数
     u64 directWaits = 0;        // Direct キューへ積んだ GPU 側の待ちの回数
@@ -102,6 +103,12 @@ public:
     // false のときは何も積んでいない（同期の経路へ落とす）。
     bool UploadTexture(ID3D12Resource* dst, const D3D12_RESOURCE_DESC& desc, const D3D12_SUBRESOURCE_DATA* subresources,
                        u32 subresourceCount);
+
+    // dst（DEFAULT ヒープのバッファ。COMMON で作成済み）へ bytes を写す命令を Copy キューのバッチへ積む。
+    // 遷移は要らない: バッファは Copy の Execute の終わりに COMMON へ戻り、Direct で読むときに暗黙で読み取り状態へ上がる。
+    // Direct は次の Execute の前に転送の完了を GPU 側で待つので、生成直後の描画と BLAS のビルドも転送後の中身を読む。
+    // false のときは何も積んでいない。
+    bool UploadBuffer(ID3D12Resource* dst, const void* data, u64 bytes);
 
     // 開いているバッチを Copy キューへ出す。出したフェンスの値（無ければ 0）。
     u64 Flush();
@@ -159,6 +166,8 @@ private:
     bool Init(GraphicsDevice& device);
     bool EnsureRing();
     void ReclaimLocked();
+    // staging を total バイト取る（リング。空かなければ専用の UPLOAD バッファ）。src + base へ書いてコピー元にする。
+    bool StageLocked(u64 total, u64 align, ID3D12Resource*& src, u8*& cpu, u64& base);
     u64  FlushLocked();
     bool BeginBatchLocked();
     void BarrierBatchLocked(CommandQueue& direct);
@@ -177,6 +186,7 @@ private:
     u64                                  m_openBytes = 0;
     std::vector<Dedicated>               m_dedicated;
     std::vector<PendingBarrier>          m_barriers;
+    std::vector<PendingBarrier>          m_buffers;    // 転送中のバッファ（コピーが終わるまで参照を持つ。遷移は積まない）
     std::vector<std::unique_ptr<DirectList>> m_directLists;
     Microsoft::WRL::ComPtr<ID3D12Fence>  m_directFence;
     u64                                  m_directValue = 0;

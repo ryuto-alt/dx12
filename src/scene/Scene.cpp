@@ -22,6 +22,7 @@
 #include "resource/ResourceManager.h"
 #include "resource/ModelLoader.h"
 #include "graphics/GraphicsDevice.h"
+#include "graphics/UploadRing.h"   // UploadContext（プリミティブの頂点を VRAM に置く）
 #include "graphics/DescriptorHeap.h"
 #include "graphics/FrameResources.h"
 #include "renderer/Mesh.h"
@@ -274,6 +275,7 @@ Entity Scene::SpawnPlane(const std::string& name,
     // ★分割数は「頂点を動かすシェーダー」に必須。既定の 1（＝4 頂点）では
     //   波・うねり・変位が一切出ない（頂点が無いので動かしようがない）。
     //   水/海のカスタムシェーダーを貼るなら 64 以上を目安にすること。
+    UploadContext vram;
     planeMesh->InitializeAsPlane(*m_device, size, (std::max)(1u, subdivisions));
     renderer.meshes.push_back(planeMesh.get());
     m_ownedMeshes.push_back(std::move(planeMesh));
@@ -305,6 +307,7 @@ Entity Scene::SpawnBox(const std::string& name,
     else
     {
         auto boxMesh = std::make_unique<Mesh>();
+        UploadContext vram;
         boxMesh->InitializeAsBox(*m_device);
         renderer.meshes.push_back(boxMesh.get());
         m_ownedMeshes.push_back(std::move(boxMesh));
@@ -334,6 +337,7 @@ Entity Scene::SpawnSphere(const std::string& name,
     else
     {
         auto sphereMesh = std::make_unique<Mesh>();
+        UploadContext vram;
         sphereMesh->InitializeAsSphere(*m_device, radius, (std::max)(3u, slices), (std::max)(2u, stacks));
         renderer.meshes.push_back(sphereMesh.get());
         m_ownedMeshes.push_back(std::move(sphereMesh));
@@ -477,6 +481,7 @@ Mesh* Scene::GetSharedGlowMesh(bool sphere, f32 radius)
     if (it != m_glowMeshCache.end()) return it->second;
 
     auto mesh = std::make_unique<Mesh>();
+    UploadContext vram;
     if (sphere) mesh->InitializeAsSphere(*m_device, radius);
     else        mesh->InitializeAsBox(*m_device);
     Mesh* ptr = mesh.get();
