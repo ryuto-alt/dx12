@@ -31,12 +31,13 @@ void UpscalePrepCS(uint3 id : SV_DispatchThreadID)
     float2 vel;
     if (depth >= 1.0 - 1e-6)
     {
-        // 空 / 未描画: カメラ運動だけで再投影する（TAA.hlsl / MotionBlur.hlsl と同じ式）。
+        // 空 / 未描画: カメラ運動だけで再投影する。
+        // 行列は転置済みで届くので mul(行, M)。逆順だと空に誤った動きが入る（w が負になるカメラの位置では、静止中も）。
         const float2 uv  = (float2(id.xy) + 0.5) / float2(size);
         const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-        float4 world = mul(invViewProj, float4(ndc, depth, 1.0));
+        float4 world = mul(float4(ndc, depth, 1.0), invViewProj);
         world /= (abs(world.w) > 1e-6 ? world.w : 1e-6);
-        const float4 pc     = mul(prevViewProj, world);
+        const float4 pc     = mul(world, prevViewProj);
         const float2 prevNd = pc.xy / max(abs(pc.w), 1e-6);
         const float2 prevUv = float2(prevNd.x * 0.5 + 0.5, 0.5 - prevNd.y * 0.5);
         vel = uv - prevUv;
