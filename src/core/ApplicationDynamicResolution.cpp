@@ -34,7 +34,7 @@ struct AppAccess::DrsImpl
     static constexpr u32 kSlots   = GpuTimer::kFrames;
     static constexpr u32 kHistory = 512;
 
-    struct FrameRec { u64 frame = 0; float gpuMs = 0, scale = 1, intervalMs = 0, fenceMs = 0, applyMs = 0; bool switched = false; };
+    struct FrameRec { u64 frame = 0; float gpuMs = 0, scale = 1, intervalMs = 0, fenceMs = 0, applyMs = 0, cpuMs = 0; bool switched = false; };
 
     struct State
     {
@@ -65,6 +65,7 @@ struct AppAccess::DrsImpl
         u64             switches = 0, warmups = 0;
         float           warmupMs = 0.0f;
         Clock::time_point lastFrame{};
+        int             lastSlot = -1;    // 直前のフレームの枠（CPU 時間はフレームが終わってから分かる）
     };
     static inline State s;
 
@@ -269,7 +270,17 @@ struct AppAccess::DrsImpl
             if (why.empty() && (outW != s.outW || outH != s.outH)) why = "出力の大きさが変わった";
             if (why.empty() && a.DlssWanted() != s.dlss)           why = "アップスケーラが変わった";
             if (why.empty() && !std::equal(std::begin(now), std::end(now), std::begin(s.passes))) why = "描画機能が増えた";
-            if (!why.empty()) { Deactivate(a, why); s.reason = why; return false; }
+            if (!why.empty())
+            {
+                Deactivate(a, why);
+                s.reason = why;
+                if (!a.Sub<PlayState>().deterministicCapture) return false;
+                // 決定論キャプチャの始まりで止まった: 履歴を初期化した後に RT を作り直すと、その分だけ蓄積がずれて OFF のときと違う絵になる。
+                // 従来の経路で作り直してから、もう一度同じ初期状態にする（まだ 1 フレームも描いていない。命令の処理はこの手前）。
+                a.UpdateRenderResolution();
+                a.BeginDeterministicHistory();
+                return true;
+            }
 
             const int want = (s.forced >= 0) ? (std::min)(s.forced, s.ctl.Top()) : s.ctl.Level();
             s.switchedNow = false;
@@ -309,8 +320,14 @@ struct AppAccess::DrsImpl
     static void FrameBegin(Application& a, ID3D12GraphicsCommandList* cmd, u32 slot)
     {
         reslevel::Flush(cmd);
-        if (!s.active && !s.params.enabled) return;
         slot %= kSlots;
+        if (s.lastSlot >= 0 && a.m_perfTotalFrames > 0)
+        {
+            // 直前のフレームの CPU の実働（フェンス待ちと Present = 垂直同期の待ちを除く）
+            const Application::PerfFrame& f = a.m_perfHistory[static_cast<size_t>((a.m_perfTotalFrames - 1) % Application::kPerfHistory)];
+            s.slotRec[s.lastSlot].cpuMs = (std::max)(0.0f, f.workMs - f.fenceWaitMs - f.presentMs);
+        }
+        s.lastSlot = static_cast<int>(slot);
         const auto now = Clock::now();
         const float interval = std::chrono::duration<float, std::milli>(now - s.lastFrame).count();
         s.lastFrame = now;
@@ -370,10 +387,10 @@ struct AppAccess::DrsImpl
             for (u64 i = s.histCount - n; i < s.histCount; ++i)
             {
                 const FrameRec& r = s.hist[static_cast<size_t>(i % kHistory)];
-                h.push_back({r.frame, r.gpuMs, r.scale, r.intervalMs, r.fenceMs, r.applyMs, r.switched ? 1 : 0});
+                h.push_back({r.frame, r.gpuMs, r.scale, r.intervalMs, r.fenceMs, r.applyMs, r.switched ? 1 : 0, r.cpuMs});
             }
             j["history"] = std::move(h);
-            j["historyColumns"] = {"frame", "gpuMs", "scale", "intervalMs", "fenceWaitMs", "switchCpuMs", "switched"};
+            j["historyColumns"] = {"frame", "gpuMs", "scale", "intervalMs", "fenceWaitMs", "switchCpuMs", "switched", "cpuMs"};
         }
         return j;
     }

@@ -113,7 +113,8 @@ void HiZPass::Resize(GraphicsDevice& device, u32 width, u32 height)
 {
     const u32 w = (width  > 0) ? width  : 1;
     const u32 h = (height > 0) ? height : 1;
-    if (w == m_width && h == m_height && m_hzb) return;
+    // 大きさが同じでも、動的解像度の開始 / 終了では置き場所（段階の組 / 単独の確保）を替える
+    if (w == m_width && h == m_height && m_hzb && (m_levels != nullptr) == reslevel::InScope()) return;
 
     m_width  = w;
     m_height = h;

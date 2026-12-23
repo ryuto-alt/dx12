@@ -232,7 +232,7 @@ void ScreenSpaceShadowPass::CreateTargets(GraphicsDevice& device)
 void ScreenSpaceShadowPass::Resize(GraphicsDevice& device, u32 width, u32 height)
 {
     if (width == 0 || height == 0) return;
-    if (width == m_width && height == m_height && m_resourcesOk) return;
+    if (width == m_width && height == m_height && m_resourcesOk && (m_levels[0] != nullptr) == reslevel::InScope()) return;   // 動的解像度の開始 / 終了では置き場所も替える
     m_width = width; m_height = height;
     ReleaseTargets();
     CreateTargets(device);

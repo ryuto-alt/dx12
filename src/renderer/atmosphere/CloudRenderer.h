@@ -87,7 +87,7 @@ public:
     // 2) 全画面の PS で深度からワールド位置を出して引き、prevMask(RT 影 / コンタクトシャドウ。無ければ 0)に掛けて R8 のマスクへ書く。
     // 戻り値は SRV ヒープ内のインデックス(フォワードの影マスク t11 へそのまま渡せる)。失敗時 kInvalidIndex。
     // マスクの大きさが変わるとき(NeedsMaskResize)は、呼び出し側が GPU を待ってから呼ぶこと。深度は PIXEL_SHADER_RESOURCE で渡す。
-    bool NeedsMaskResize(u32 w, u32 h) const { return w != m_maskW || h != m_maskH; }
+    bool NeedsMaskResize(u32 w, u32 h) const { return w != m_maskW || h != m_maskH || (m_maskLevels != nullptr) != reslevel::Active(); }   // 動的解像度の開始 / 終了では置き場所も替える
     u32 RecordShadow(ID3D12GraphicsCommandList* cmd, u32 frameIndex, GraphicsDevice& device, const CloudSettings& s, const float windOffsetKm[3],
                      D3D12_GPU_VIRTUAL_ADDRESS atmCb, D3D12_GPU_DESCRIPTOR_HANDLE atmSrv, D3D12_GPU_DESCRIPTOR_HANDLE depthSrv,
                      D3D12_GPU_DESCRIPTOR_HANDLE prevMaskSrv, u32 w, u32 h);
