@@ -1718,6 +1718,15 @@ if(TARGET Renderer)
     endif()
     add_test(NAME VelocityMathTests COMMAND VelocityMathTests)
 
+    # 動的解像度（DRS）の制御（GPU 時間 → 内部解像度の段階）。renderer/DynamicResolution.h はヘッダオンリー・GPU 非依存。
+    add_executable(DynamicResolutionTests dynamic_resolution_test.cpp)
+    target_include_directories(DynamicResolutionTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    if(MSVC)
+        target_compile_options(DynamicResolutionTests PRIVATE ${DX12_COMPILE_OPTIONS})
+        target_compile_definitions(DynamicResolutionTests PRIVATE ${DX12_COMPILE_DEFS})
+    endif()
+    add_test(NAME DynamicResolutionTests COMMAND DynamicResolutionTests)
+
     # 時間方向アップスケーラ（DLSS）の純関数（位相数・ミップバイアス・ジッタのピクセル変換・品質モード）。
     # renderer/UpscalerMath.h はヘッダオンリー・GPU 非依存。
     add_executable(UpscalerMathTests upscaler_math_test.cpp)

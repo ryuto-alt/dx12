@@ -362,6 +362,23 @@ float4 PSComposite(VSOut i) : SV_TARGET
     return float4(c.rgb, c.a);
 }
 
+// 動的解像度（DRS）用: 雲は一定の大きさで解き（内部解像度が変わっても履歴を作り直さない）、合成だけ今の内部解像度で UV から引く。
+// 判定は PSComposite と同じ。DRS が OFF のときは使わない。
+float4 PSCompositeScaled(VSOut i) : SV_TARGET
+{
+    float4 c = gHistC.SampleLevel(gLinClamp, i.uv, 0);
+    float d = gDepth.Load(int3(int2(i.pos.xy), 0));
+    if (d < 0.9999999)
+    {
+        float2 ndc = i.uv * float2(2.0, -2.0) + float2(-1.0, 1.0);
+        float4 w = mul(float4(ndc, d, 1.0), gInvViewProjJ);
+        float3 toP = w.xyz / w.w - gCamPos;
+        float t0, t1;
+        if (!CloudRange(float3(0, gBottomR + gCamAlt, 0), normalize(toP), t0, t1) || length(toP) * 0.001 < t0) return float4(0, 0, 0, 1);
+    }
+    return c;
+}
+
 // ===========================================================================
 //  雲の影（地面・建物に落ちる）
 //   ShadowMapCS   : 太陽に垂直な正射のグリッド（カメラ直下の海面高さの点が中心・半径 kShadowHalfKm）の各点から、太陽方向へ雲層を積分した透過率。

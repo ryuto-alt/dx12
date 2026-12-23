@@ -4,9 +4,14 @@
 #include "graphics/CommandList.h"
 #include "core/Assert.h"
 #include "graphics/DredReport.h"
+#include "graphics/ResolutionLevels.h"
+#include "graphics/DeferredRelease.h"
 
 namespace dx12e
 {
+RenderTarget::RenderTarget() = default;
+RenderTarget::~RenderTarget() = default;
+
 void RenderTarget::Initialize(GraphicsDevice& device,
                               DescriptorHeap* rtvHeap,
                               DescriptorHeap* srvHeap,
@@ -29,9 +34,57 @@ void RenderTarget::Resize(GraphicsDevice& device, u32 width, u32 height)
     if (width == 0 || height == 0) return;
     m_width  = width;
     m_height = height;
+    if (reslevel::InScope() && m_srvHeap && ResizeLeveled(device)) return;
     m_resource.Reset();
+    if (m_levels)   // 動的解像度をやめた: レベルの組を手放し、元の SRV の番号へ戻す
+    {
+        m_levels.reset();
+        m_srvIndex = m_baseSrvIndex;
+    }
     // RTV ハンドル / SRV インデックスは既存のものへ作り直す（再確保しない）
     CreateResourceAndViews(device, /*allocateViews*/false);
+}
+
+bool RenderTarget::ResizeLeveled(GraphicsDevice& device)
+{
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension        = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width            = m_width;
+    desc.Height           = m_height;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels        = 1;
+    desc.Format           = m_format;
+    desc.SampleDesc       = {1, 0};
+    desc.Flags            = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    D3D12_CLEAR_VALUE clear{};
+    clear.Format = m_format;
+    for (int i = 0; i < 4; ++i) clear.Color[i] = m_clear[i];
+
+    const bool first = !m_levels;
+    if (first) m_levels = std::make_unique<LeveledTexture>();
+    bool created = false;
+    LeveledTexture::Entry* e = m_levels->Use(device.GetDevice(), desc, &clear, m_initialState, m_state, m_srvHeap, 1, created);
+    if (!e)
+    {
+        if (!first) m_srvIndex = m_baseSrvIndex;
+        m_levels.reset();
+        return false;   // 呼び出し側が従来の確保へ落ちる
+    }
+    if (first)
+    {
+        m_baseSrvIndex = m_srvIndex;
+        if (m_resource) DeferredRelease::Defer(std::move(m_resource), nullptr);
+    }
+    m_resource = e->res;
+    m_srvIndex = e->desc;
+    m_state    = m_initialState;
+    if (created)
+    {
+        dred::NameTexture(m_resource.Get(), L"RenderTarget", m_width, m_height, 1, m_format);
+        WriteSrv(device, m_srvIndex);
+    }
+    WriteRtv(device);   // RTV は記録時に読まれるだけなので 1 本を書き直してよい
+    return true;
 }
 
 void RenderTarget::CreateResourceAndViews(GraphicsDevice& device, bool allocateViews)
@@ -71,19 +124,26 @@ void RenderTarget::CreateResourceAndViews(GraphicsDevice& device, bool allocateV
         m_srvIndex = m_srvHeap->AllocateIndex();
     }
 
-    // RTV
+    WriteRtv(device);
+    WriteSrv(device, m_srvIndex);
+}
+
+void RenderTarget::WriteRtv(GraphicsDevice& device)
+{
     D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
     rtvDesc.Format        = m_format;
     rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
-    dev->CreateRenderTargetView(m_resource.Get(), &rtvDesc, m_rtv);
+    device.GetDevice()->CreateRenderTargetView(m_resource.Get(), &rtvDesc, m_rtv);
+}
 
-    // SRV
+void RenderTarget::WriteSrv(GraphicsDevice& device, u32 index)
+{
     D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
     srvDesc.Format                  = m_format;
     srvDesc.ViewDimension           = D3D12_SRV_DIMENSION_TEXTURE2D;
     srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     srvDesc.Texture2D.MipLevels     = 1;
-    dev->CreateShaderResourceView(m_resource.Get(), &srvDesc, m_srvHeap->GetCpuHandle(m_srvIndex));
+    device.GetDevice()->CreateShaderResourceView(m_resource.Get(), &srvDesc, m_srvHeap->GetCpuHandle(index));
 }
 
 void RenderTarget::Transition(CommandList& cmd, D3D12_RESOURCE_STATES newState)

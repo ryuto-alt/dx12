@@ -2,10 +2,12 @@
 
 #include <directx/d3d12.h>
 #include <wrl/client.h>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "core/Types.h"
+#include "graphics/ResolutionLevels.h"   // unique_ptr<LeveledTexture>
 
 namespace dx12e
 {
@@ -62,6 +64,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoCopy;     // 深度 → mip0
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoReduce;   // mip N-1 → mip N
     Microsoft::WRL::ComPtr<ID3D12Resource>      m_hzb;
+    std::unique_ptr<LeveledTexture>             m_levels;      // 動的解像度の間だけ（graphics/ResolutionLevels.h）
 
     struct MipSize { u32 w, h; };
     std::vector<MipSize> m_mipSizes;

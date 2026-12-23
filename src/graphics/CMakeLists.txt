@@ -13,6 +13,7 @@ add_library(Graphics STATIC
     CommandList.cpp
     Texture.cpp
     RenderTarget.cpp
+    ResolutionLevels.cpp     # 動的解像度: 内部解像度の RT をレベルごとに同じヒープへ置いて入れ替える（既定 OFF）
     GpuTimer.cpp
 )
 

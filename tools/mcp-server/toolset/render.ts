@@ -257,10 +257,11 @@ reg(
   "内部解像度スケール(レンダー解像度と表示解像度の分離)を返す。"
   + "{scale, renderResolution{width,height}, displayResolution{width,height}, pending, note}。"
   + "★dx12_screenshot はレンダー解像度、dx12_screenshot_final は表示解像度で返る。"
-  + "dx12_pick / dx12_project_world_to_screen の座標系もレンダー解像度。",
-  {},
+  + "dx12_pick / dx12_project_world_to_screen の座標系もレンダー解像度。"
+  + "drs = 動的解像度の状態 {enabled, active, reason(動いていない理由), scale(今の倍率), gpuMs, targetMs, minScale, maxScale, switches, dlssCreates, ...}。",
+  { drsHistory: z.number().optional().describe("直近 N フレーム(最大 512)の動的解像度の計測も drs.history に返す。既定 0 = 返さない") },
   { readOnlyHint: true },
-  () => run(() => engine.call("get_render_scale", {})),
+  (a) => run(() => engine.call("get_render_scale", a)),
 );
 
 reg(
@@ -273,8 +274,17 @@ reg(
   + "★変更は**次のフレーム先頭**で反映される(内部で WaitIdle するのでフレーム外でしか作り直せない)ので、"
   + "直後の返り値の renderResolution はまだ 1 フレーム前の値であり得る(pending:true で分かる)。"
   + "★反映後は TAA / SSR / SSGI / ボリュメトリックフォグの**時間履歴が全部捨てられる**"
-  + "(座標系が変わるため。持ち越すとゴーストする)。",
-  { scale: z.number().describe("0.25..1.0。1.0 で等倍(既定)。0.7 くらいから効きが分かる") },
+  + "(座標系が変わるため。持ち越すとゴーストする)。"
+  + "drs:true で動的解像度(既定 OFF): GPU 時間が drsTargetMs に収まるように内部解像度を毎フレーム自動で上下させる。"
+  + "TAA が ON の透視カメラだけで動き、表示解像度へは DLSS(選んでいれば)か TAAU で解く。ON の間 scale は使われない。",
+  {
+    scale: z.number().optional().describe("0.25..1.0。1.0 で等倍(既定)。0.7 くらいから効きが分かる。drs 系だけを変えるときは省略"),
+    drs: z.boolean().optional().describe("動的解像度の ON/OFF(既定 OFF)。settings.json の drs_enabled に保存"),
+    drsTargetMs: z.number().optional().describe("GPU 1 フレームの目標 ms(2..100。既定 15.5)"),
+    drsMinScale: z.number().optional().describe("内部解像度の下限(1 辺の倍率 0.33..1.0。既定 0.5)"),
+    drsMaxScale: z.number().optional().describe("内部解像度の上限(1 辺の倍率 0.33..1.0。既定 1.0)"),
+    drsForceScale: z.number().optional().describe("検証用(保存しない): この倍率に一番近い段階へ固定。0 で解除"),
+  },
   { idempotentHint: true },
   (a) => run(() => engine.call("set_render_scale", a)),
 );

@@ -233,7 +233,7 @@ void Application::RenderPostChain(const PostChainInputs& in, ID3D12Resource*& ou
                 m_prevViewProjNJValid ? XMLoadFloat4x4(&m_prevViewProjNoJitter) : camVP));
             postGpuBegin(GpuTimer::Taa);
             const u32 o = m_taaPass->Resolve(*m_commandList, curSceneSrv, depthSrvGpu,
-                invVpT, prevVpT, rW, rH, taaCfg);
+                invVpT, prevVpT, rW, rH, AppAccess::DrsTaaSettings(taaCfg));   // 動的解像度の間は TAAU で解く（それ以外は写しのまま）
             if (o != DescriptorHeap::kInvalidIndex)
                 curSceneSrv = m_srvHeap->GetGpuHandle(o);
             // TaaPass は自前のルートシグネチャ/PSO を張るので、後段のために SRV ヒープを張り直す。
@@ -266,7 +266,7 @@ void Application::RenderPostChain(const PostChainInputs& in, ID3D12Resource*& ou
                 m_prevViewProjNJValid ? XMLoadFloat4x4(&m_prevViewProjNoJitter) : camVP));
             df.jitterNdc = m_taaJitterNdc;
             df.frameMs   = (std::max)(0.1f, m_gameClock.GetDeltaTime() * 1000.0f);
-            df.quality   = upscale::ClampQuality(taaCfg.dlssQuality);
+            df.quality   = AppAccess::DrsDlssQuality(upscale::ClampQuality(taaCfg.dlssQuality));
             df.waitIdle  = [this]() { m_commandQueue->WaitIdle(); };
             const u32 o = m_upscaler->EvaluateDlss(*m_commandList, df);
             // NGX は自前のヒープ / ルートシグネチャ / PSO を張るので、後段のために張り直す。

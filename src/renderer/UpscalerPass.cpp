@@ -101,6 +101,7 @@ void UpscalerPass::RecreatePipelines(GraphicsDevice& device)
 void UpscalerPass::Resize(u32 renderW, u32 renderH, u32 outW, u32 outH)
 {
     m_renderW = renderW; m_renderH = renderH; m_outW = outW; m_outH = outH;
+    m_featW = m_featH = 0;
     // ★呼び出し側（ApplyRenderResolution）が WaitIdle 済み。機能は寸法に紐づくので捨てて次の評価で作り直す。
     m_dlss.ReleaseFeature();
     if (m_resW != renderW || m_resH != renderH || m_resOutW != outW || m_resOutH != outH)
@@ -115,7 +116,8 @@ void UpscalerPass::Resize(u32 renderW, u32 renderH, u32 outW, u32 outH)
 bool UpscalerPass::EnsureResources()
 {
     if (!m_device || !m_srvHeap || m_renderW == 0 || m_outW == 0) return false;
-    if (m_mv && m_out && m_resW == m_renderW && m_resH == m_renderH && m_resOutW == m_outW && m_resOutH == m_outH)
+    const u32 mvW = FeatW(), mvH = FeatH();
+    if (m_mv && m_out && m_resW == mvW && m_resH == mvH && m_resOutW == m_outW && m_resOutH == m_outH)
         return true;
     auto* dev = m_device->GetDevice();
     D3D12_HEAP_PROPERTIES hp{};
@@ -137,7 +139,7 @@ bool UpscalerPass::EnsureResources()
             D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&out)));
         state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     };
-    make(m_renderW, m_renderH, kMvFormat, m_mv, m_mvState);
+    make(mvW, mvH, kMvFormat, m_mv, m_mvState);
     make(m_outW, m_outH, kOutFormat, m_out, m_outState);
     m_mv->SetName(L"Upscaler.MotionVectors");
     m_out->SetName(L"Upscaler.Output");
@@ -155,8 +157,8 @@ bool UpscalerPass::EnsureResources()
     srv.Texture2D.MipLevels     = 1;
     dev->CreateShaderResourceView(m_out.Get(), &srv, m_srvHeap->GetCpuHandle(m_outSrv));
 
-    m_resW = m_renderW; m_resH = m_renderH; m_resOutW = m_outW; m_resOutH = m_outH;
-    Logger::Info("Upscaler: 入出力を確保 MV {}x{} / 出力 {}x{}", m_renderW, m_renderH, m_outW, m_outH);
+    m_resW = mvW; m_resH = mvH; m_resOutW = m_outW; m_resOutH = m_outH;
+    Logger::Info("Upscaler: 入出力を確保 MV {}x{} / 出力 {}x{}", mvW, mvH, m_outW, m_outH);
     return true;
 }
 
@@ -189,14 +191,14 @@ void UpscalerPass::ObserveCamera(const XMFLOAT3& pos, const XMFLOAT3& fwd)
 bool UpscalerPass::PrepareDlssFeature(ID3D12CommandQueue* queue, upscale::DlssQuality q, const std::function<void()>& waitIdle)
 {
     if (!m_dlss.Available() || m_renderW == 0 || m_outW == 0) return false;
-    if (m_dlss.FeatureMismatch(m_renderW, m_renderH, m_outW, m_outH, q))
+    if (m_dlss.FeatureMismatch(FeatW(), FeatH(), m_outW, m_outH, q))
     {
         if (waitIdle) waitIdle();
         m_dlss.ReleaseFeature();
         m_reset = true;
     }
     const bool wasBuilding = m_dlss.FeatureBuilding();
-    const bool ready = m_dlss.PrepareFeatureAsync(queue, m_renderW, m_renderH, m_outW, m_outH, q);
+    const bool ready = m_dlss.PrepareFeatureAsync(queue, FeatW(), FeatH(), m_outW, m_outH, q);
     if (ready && wasBuilding) m_reset = true;   // 作成中は TAA で描いていた＝DLSS の履歴は空
     return ready;
 }
@@ -239,7 +241,7 @@ u32 UpscalerPass::EvaluateDlss(CommandList& cmd, const DlssFrame& f)
     }
 
     // ---- 2) 寸法 / 品質が変わっていたら機能を作り直す（使用中の機能は GPU アイドルでしか捨てられない）----
-    if (m_dlss.FeatureMismatch(m_renderW, m_renderH, m_outW, m_outH, f.quality))
+    if (m_dlss.FeatureMismatch(FeatW(), FeatH(), m_outW, m_outH, f.quality))
     {
         if (f.waitIdle) f.waitIdle();
         m_dlss.ReleaseFeature();
@@ -253,6 +255,7 @@ u32 UpscalerPass::EvaluateDlss(CommandList& cmd, const DlssFrame& f)
     e.depth   = f.depth;
     e.motion  = m_mv.Get();
     e.output  = m_out.Get();
+    e.featW = FeatW(); e.featH = FeatH();
     e.renderW = m_renderW; e.renderH = m_renderH; e.outW = m_outW; e.outH = m_outH;
     e.jitterX = jp.x * m_jitterSign;
     e.jitterY = jp.y * m_jitterSign;

@@ -543,7 +543,7 @@ bool AppAccess::TaauWanted(const Application& app)
 {
     if (!app.m_scene) return false;
     const TaaSettings& t = app.m_scene->GetTaaSettings();
-    if (!t.enabled || t.upscaler != static_cast<int>(upscale::Kind::Taau)) return false;   // 頼まれていない
+    if (!t.enabled || (t.upscaler != static_cast<int>(upscale::Kind::Taau) && !DrsResolvesByTaau())) return false;   // 頼まれていない（動的解像度の間は TAAU で解く）
     if (!TaauResolveCapable(app)) return false;
     if (!app.m_taaPass || !app.m_taaPass->IsReady() || !app.m_velocityPSO || !app.m_velocityPSOSkinned) return false;
     if ((app.m_editorCtx && app.m_editorCtx->view2D) || !app.m_camera || app.m_camera->IsOrthographic()) return false;

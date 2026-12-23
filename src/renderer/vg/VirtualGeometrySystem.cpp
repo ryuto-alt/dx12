@@ -5,6 +5,7 @@
 #include "core/vfs/Vfs.h"
 #include "graphics/BarrierBatch.h"
 #include "graphics/MeshPipelineState.h"
+#include "graphics/ResolutionLevels.h"
 #include "renderer/ShadingRevisionPick.h"
 #include "renderer/vg/VgeoFormat.h"
 #include "resource/ShaderCompiler.h"
@@ -518,14 +519,38 @@ bool VirtualGeometrySystem::EnsureVisBuffers(uint32_t w, uint32_t h, bool overdr
         out->SetName(name);
         return true;
     };
+    if (!reslevel::Active() && !m_visLevels.empty())   // 動的解像度をやめた: 使っていない段階を手放す
+    {
+        for (auto& l : m_visLevels)
+            if (l.res != m_vis) { m_fixedVram -= static_cast<uint64_t>(l.w) * l.h * 4; m_retired.push_back({l.res, nullptr, m_frameCounter}); }
+        m_visLevels.clear();
+    }
+    // 動的解像度: 可視性バッファは段階ごとに 1 枚ずつ持つ（1 画素 4 バイト。Enhanced Barriers の layout で追跡しているので同じヒープへは重ねない）
+    bool visCached = false;
+    if (needVis && reslevel::Active())
+    {
+        if (m_vis)
+        {
+            bool known = false;
+            for (auto& l : m_visLevels) if (l.res == m_vis) { l.state = m_visState; known = true; }
+            if (!known) m_visLevels.push_back({m_vis, m_visW, m_visH, m_visState});
+        }
+        if (m_overdraw) m_retired.push_back({nullptr, m_overdraw, m_frameCounter});
+        m_vis.Reset(); m_overdraw.Reset();
+        for (auto& l : m_visLevels) if (l.w == w && l.h == h) { m_vis = l.res; m_visState = l.state; visCached = true; }
+    }
     if (needVis)
     {
+        if (!visCached)
+        {
         if (m_vis) m_retired.push_back({m_vis, m_overdraw, m_frameCounter});
         else if (m_overdraw) m_retired.push_back({nullptr, m_overdraw, m_frameCounter});
         m_vis.Reset(); m_overdraw.Reset();
         if (!makeTex(m_vis, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON, L"VgVisibility"))
         { m_visW = m_visH = 0; return false; }
         m_visState = D3D12_RESOURCE_STATE_COMMON;   // W2-CF2: COMMON（= layout COMMON）で作り、最初のラスタで UAV へ（BarrierBatch のテクスチャ遷移）
+        m_fixedVram += static_cast<uint64_t>(w) * h * 4;
+        }
         m_visW = w; m_visH = h;
         D3D12_RENDER_TARGET_VIEW_DESC rv{};
         rv.Format = kVisFormat;
@@ -536,7 +561,6 @@ bool VirtualGeometrySystem::EnsureVisBuffers(uint32_t w, uint32_t h, bool overdr
         uv.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
         D3D12_CPU_DESCRIPTOR_HANDLE c0 = m_clearHeap->GetCPUDescriptorHandleForHeapStart();
         m_device->CreateUnorderedAccessView(m_vis.Get(), nullptr, &uv, c0);
-        m_fixedVram += static_cast<uint64_t>(w) * h * 4;
     }
     if (overdraw && !m_overdraw)
     {
@@ -719,6 +743,7 @@ void VirtualGeometrySystem::Shutdown()
     m_psoShadow.Reset(); m_shadowRes = false;
     m_psoRasterArgs.Reset(); m_psoCoverage.Reset(); m_psoDebug.Reset(); m_cmdSigMesh.Reset();
     for (auto& r : m_psoRaster) for (auto& p : r) p.Reset();
+    m_visLevels.clear();
     m_vis.Reset(); m_overdraw.Reset(); m_retired.clear(); m_rtvHeap.Reset(); m_clearHeap.Reset();
     m_visW = m_visH = 0; m_rasterOk = false;
     for (uint32_t f = 0; f < kMaxFrameSlots; ++f) { m_visValid[f] = false; m_rasterOn[f] = false; m_tsRaster[f] = false; m_tsGb[f] = false; m_tsRv[f] = false; }

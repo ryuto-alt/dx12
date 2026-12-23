@@ -330,20 +330,27 @@ void McpRegistrar::RegisterRender(Application& app, McpContext& ctx)
     //   MCP サーバのスキーマドリフトテストが落ちる。
     //   （合体形式のままだったせいで、この 2 組は docs/MCP.md に載っているのに
     //     MCP サーバへ 1 度も登録されず、**ドキュメントにある機能が呼べない**状態が続いていた）
-    app.McpDefine("get_render_scale", "", MCP_REG_HANDLER
+    //   drs（動的解像度）: get は状態、set は ON/OFF・目標・上下限。drsHistory = 直近 N フレームの計測も返す。
+    app.McpDefine("get_render_scale", "drsHistory:number", MCP_REG_HANDLER
         {
             resp["ok"] = true;
             resp["result"] = app.RenderScaleJson();
+            resp["result"]["drs"] = AppAccess::DrsJson(app, static_cast<int>(McpFloatParam(params, "drsHistory", 0.0f, 0.0f, 512.0f)));
         });
 
-    app.McpDefine("set_render_scale", "scale:number", MCP_REG_HANDLER
+    app.McpDefine("set_render_scale", "scale:number,drs:bool,drsTargetMs:number,drsMinScale:number,drsMaxScale:number,drsForceScale:number", MCP_REG_HANDLER
         {
-            if (!params.contains("scale"))
-                throw McpError(McpErr::InvalidParam, "need scale (0.25..1.0)",
-                    "例: scale:0.75（0.25..1.0。1.0 がネイティブ解像度、下げるほど軽い）");
-            app.SetRenderScale(static_cast<f32>(McpFloatParam(params, "scale", 1.0f, 0.25f, 1.0f)));
+            bool drs = false;
+            for (const char* k : {"drs", "drsTargetMs", "drsMinScale", "drsMaxScale", "drsForceScale"}) drs = drs || params.contains(k);
+            if (!params.contains("scale") && !drs)
+                throw McpError(McpErr::InvalidParam, "need scale (0.25..1.0) or drs*",
+                    "例: scale:0.75（0.25..1.0。1.0 がネイティブ解像度、下げるほど軽い）/ drs:true（動的解像度）");
+            if (params.contains("scale"))
+                app.SetRenderScale(static_cast<f32>(McpFloatParam(params, "scale", 1.0f, 0.25f, 1.0f)));
+            if (drs) AppAccess::DrsSet(app, params);
             resp["ok"] = true;
             resp["result"] = app.RenderScaleJson();
+            resp["result"]["drs"] = AppAccess::DrsJson(app, 0);
         });
 
     // シーンの内部描画解像度を WxH に固定する（性能測定用。1920x1080 で測りたいときなど）。0,0 で解除。
@@ -914,7 +921,7 @@ nlohmann::json Application::RenderScaleJson() const
         // アップスケーラ（DLSS）の出力解像度。DLSS でなければ renderResolution と同じ。
         {"outputResolution", {{"width", m_postW}, {"height", m_postH}}},
         {"upscaler", m_dlssThisFrame ? "dlss" : "none"},
-        {"pending", (m_renderW != 0) &&
+        {"pending", (m_renderW != 0) && !AppAccess::DrsActive() &&   // 動的解像度の間は内部解像度が動き続けるので「反映待ち」は無い
                     (m_dlssThisFrame
                          ? ((m_viewSizeW > 0 && m_viewSizeH > 0) ? (m_viewSizeW != m_postW || m_viewSizeH != m_postH)
                                                                  : (dvw != m_postW))

@@ -8,6 +8,8 @@
 // ===========================================================================
 #include "core/Application.h"
 #include "editor/EditorContext.h"
+#include "renderer/TaaSettings.h"
+#include "renderer/UpscalerMath.h"
 
 namespace dx12e
 {
@@ -138,6 +140,22 @@ struct AppAccess
     struct LazyImpl;   // 本体の入れ子クラス（定義は ApplicationLazyFeatures.cpp。friend の入れ子なので Application の private に触れる）
     static void LazyFeatureAtInit(Application&, LazyFeature);
     static void LazyFeaturesTick(Application&);
+    // 動的解像度（DRS。定義は core/ApplicationDynamicResolution.cpp）。既定 OFF で、OFF の間はどれも何もしない。
+    //   DrsUpdateResolution … UpdateRenderResolution の先頭（フレーム外）。true なら内部解像度を決めた（従来の経路を通らない）。
+    //   DrsFrameBegin       … GpuTimer::NewFrame の直後。計測を制御へ渡し、差し替えた RT を有効にする。
+    //   DrsTaaSettings      … DLSS を使わない間は TAAU で解く設定の写しを返す。DrsDlssQuality … DLAA を Quality に読み替える。
+    //   DrsSet / DrsJson    … MCP の set_render_scale / get_render_scale の drs の欄。
+    struct DrsImpl;
+    static void DrsLoad(Application&);
+    static bool DrsUpdateResolution(Application&, u32 dispW, u32 dispH);
+    static void DrsFrameBegin(Application&, ID3D12GraphicsCommandList* cmd, u32 slot);
+    static bool DrsActive();
+    static bool DrsResolvesByTaau();
+    static TaaSettings DrsTaaSettings(const TaaSettings&);
+    static upscale::DlssQuality DrsDlssQuality(upscale::DlssQuality);
+    static nlohmann::json DrsJson(const Application&, int history);
+    static void DrsSet(Application&, const nlohmann::json& params);
+    static void DrsShutdown();
     // ==== lane-B:bs end ====
 
     // ==== lane-C begin ====

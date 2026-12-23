@@ -2,6 +2,7 @@
 
 #include "graphics/GraphicsDevice.h"
 #include "graphics/DescriptorHeap.h"
+#include "graphics/ResolutionLevels.h"
 #include "resource/ShaderCompiler.h"
 #include "core/Assert.h"
 #include "core/Logger.h"
@@ -115,7 +116,12 @@ void HiZPass::Resize(GraphicsDevice& device, u32 width, u32 height)
 
     m_width  = w;
     m_height = h;
-    ReleaseDescriptors();
+    if (!m_levels) ReleaseDescriptors();
+    else if (!reslevel::InScope())   // 動的解像度をやめた: 記述子は m_levels が返す
+    {
+        m_levels.reset();
+        m_block = 0xFFFFFFFFu; m_blockSize = 0; m_srvIndex = 0xFFFFFFFFu;
+    }
     m_hzb.Reset();
     CreatePyramid(device);
 }
@@ -155,6 +161,22 @@ void HiZPass::CreatePyramid(GraphicsDevice& device)
     d.Layout           = D3D12_TEXTURE_LAYOUT_UNKNOWN;
     d.Flags            = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 
+    if (reslevel::InScope())
+    {
+        // 動的解像度: レベルごとのピラミッドを同じヒープに置き、記述子もレベルごとに持つ（前のフレームが読んでいる記述子を書き換えない）。
+        if (!m_levels) m_levels = std::make_unique<LeveledTexture>();
+        bool created = false;
+        LeveledTexture::Entry* e = m_levels->Use(dev, d, nullptr, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, m_state,
+                                                 m_srvHeap, mipCount + 2, created);
+        if (!e) ThrowIfFailed(E_OUTOFMEMORY);
+        m_hzb       = e->res;
+        m_state     = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        m_block     = e->desc;
+        m_blockSize = e->descCount;
+        m_srvIndex  = m_block + mipCount + 1;
+        if (!created) return;
+    }
+    else
     ThrowIfFailed(dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d,
         D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&m_hzb)));
     m_hzb->SetName(L"HiZPyramid");
@@ -163,8 +185,11 @@ void HiZPass::CreatePyramid(GraphicsDevice& device)
     // ディスクリプタ: [0]=mip0 の UAV(複製) / [1+m]=mip m の UAV / 末尾=全ミップ SRV。
     // ★複製を先頭に置くのは、ディスパッチ m のテーブル基点を block+m にするだけで
     //   u0=mip(m-1) / u1=mip m が揃うようにするため(m=0 は u1=mip0 が出力)。
-    m_blockSize = mipCount + 2;
-    m_block     = m_srvHeap->AllocateBlock(m_blockSize);
+    if (!m_levels)
+    {
+        m_blockSize = mipCount + 2;
+        m_block     = m_srvHeap->AllocateBlock(m_blockSize);
+    }
     if (m_block == DescriptorHeap::kInvalidIndex)
     {
         Logger::Error("HiZPass: ディスクリプタブロックの確保に失敗した（{} 本）", m_blockSize);
@@ -262,6 +287,7 @@ void HiZPass::Build(ID3D12GraphicsCommandList* cmd, D3D12_GPU_DESCRIPTOR_HANDLE 
 
 void HiZPass::Shutdown()
 {
+    if (m_levels) { m_levels.reset(); m_block = 0xFFFFFFFFu; m_blockSize = 0; m_srvIndex = 0xFFFFFFFFu; }
     ReleaseDescriptors();
     m_hzb.Reset();
     m_psoCopy.Reset();

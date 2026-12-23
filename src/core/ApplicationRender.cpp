@@ -503,6 +503,7 @@ void Application::BeginRenderFrame(RenderFrameContext& frame)
     // ※ PerfFrame::gpuMs は 24 本固定（Application.h は凍結）。全スコープぶんの履歴 / ベンチ集計は GpuTimer が持つ。
     m_gpuTimer->NewFrame(m_swapChain->GetCurrentBackBufferIndex());
     GpuMarker::Begin(nativeCmdList, m_gpuTimer.get(), GpuTimer::Total);
+    AppAccess::DrsFrameBegin(*this, nativeCmdList, m_swapChain->GetCurrentBackBufferIndex());   // 動的解像度（既定 OFF では何もしない）
     // オクルージョン統計も同じタイミングで回収する（このスロットの GPU 作業は
     // 上のフェンス待ちで完了済み。表示専用で描画には使わない）。
     if (m_occlusionCull)

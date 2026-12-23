@@ -42,6 +42,14 @@ public:
     // ApplyRenderResolution から（WaitIdle 済み）。DLSS の機能・履歴も捨てる。
     void Resize(u32 renderW, u32 renderH, u32 outW, u32 outH);
 
+    // ---- 動的解像度（core/ApplicationDynamicResolution.cpp）----
+    //   DLSS の機能と MV テクスチャは最大の内部解像度（featW x featH）で 1 回だけ作り、段階の切り替えでは評価に渡す寸法だけを変える
+    //   （NGX の動的解像度。範囲は DlssRenderRange）。Resize を呼ぶと解除される。
+    void SetDynamic(u32 featW, u32 featH) { m_featW = featW; m_featH = featH; }
+    void SetRenderSize(u32 renderW, u32 renderH) { m_renderW = renderW; m_renderH = renderH; }
+    bool DlssRenderRange(u32 outW, u32 outH, upscale::DlssQuality q, u32& minW, u32& minH, u32& maxW, u32& maxH)
+    { return m_dlss.RenderRange(outW, outH, q, minW, minH, maxW, maxH); }
+
     bool DlssAvailable() const { return m_dlss.Available(); }
     const std::string& DlssReason() const { return m_dlss.Reason(); }
     DlssBackend& Dlss() { return m_dlss; }
@@ -116,6 +124,9 @@ private:
     u32 m_resW = 0, m_resH = 0, m_resOutW = 0, m_resOutH = 0;   // 今ある m_mv / m_out の寸法
 
     u32  m_renderW = 0, m_renderH = 0, m_outW = 0, m_outH = 0;
+    u32  m_featW = 0, m_featH = 0;   // 動的解像度の間だけ非 0（機能と MV の寸法）
+    u32  FeatW() const { return m_featW ? m_featW : m_renderW; }
+    u32  FeatH() const { return m_featH ? m_featH : m_renderH; }
     u32  m_jitterIndex = 0;
     u32  m_phaseCount  = 8;
     bool m_reset       = true;

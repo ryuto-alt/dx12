@@ -318,9 +318,10 @@ void FillManifestChunk3(ManifestRows& o)
         "none", "dx12_get_post_process", {
         })});
     o.push_back({"get_render_scale", M("内部解像度スケール(レンダー解像度と表示解像度の分離)を返す。{scale, renderResolution{width,height}, displayResolution{width,height}, pending, note}。",
-        "get render scale 内部解像度スケール取得",
+        "get render scale 内部解像度スケール取得 動的解像度 drs dynamic resolution",
         "render", "render_setting", "render_scale", McpEffect::Read, "any", 10000, true, false,
         "none", "dx12_get_render_scale", {
+            P("drsHistory", "number", false, nullptr, nullptr, nullptr, nullptr, "直近 N フレーム(最大 512)の動的解像度の計測も drs.history に返す。既定 0 = 返さない"),
         })});
     o.push_back({"get_scene_settings", M("シーンのスカイボックス/IBL・物理大気の設定を返す。{skybox:{envMapPath,iblIntensity,skyboxIntensity,drawSkybox}, decalAtlasPath, atmosphere:{全項目}, atmosphereState:{太陽の高度/方位・IBL 再ベイク回数・GPU 時間}, note}。",
         "get scene settings シーン設定取得",
@@ -1333,10 +1334,15 @@ void FillManifestChunk11(ManifestRows& o)
             P("debandOn", "bool", false, nullptr, nullptr, nullptr, nullptr, "8bit 出力のバンディング除去(TPDF ディザ)。既定 ON。切ると空やビネットに縞が出る。"),
         })});
     o.push_back({"set_render_scale", M("3D シーン系の RT(sceneRT / 深度 / SSAO / コンタクトシャドウ / TAA 履歴・速度 / G-Buffer / SSR・SSGI / ブルーム / DoF / ゴッドレイ / 歪み)だけを scale 倍で確保し、最終パスで表示解像度へ引き伸ばす。",
-        "set render scale 内部解像度スケール変更",
+        "set render scale 内部解像度スケール変更 動的解像度 drs dynamic resolution",
         "render", "render_setting", "render_scale", McpEffect::WriteSetting, "any", 10000, true, false,
         "none", "dx12_set_render_scale", {
-            P("scale", "number", true, nullptr, nullptr, nullptr, nullptr, "0.25..1.0。1.0 で等倍(既定)。0.7 くらいから効きが分かる"),
+            P("scale", "number", false, nullptr, nullptr, nullptr, nullptr, "0.25..1.0。1.0 で等倍(既定)。0.7 くらいから効きが分かる。drs 系だけを変えるときは省略"),
+            P("drs", "bool", false, nullptr, nullptr, nullptr, nullptr, "動的解像度の ON/OFF(既定 OFF)。settings.json の drs_enabled に保存"),
+            P("drsTargetMs", "number", false, nullptr, nullptr, nullptr, nullptr, "GPU 1 フレームの目標 ms(2..100。既定 15.5)"),
+            P("drsMinScale", "number", false, nullptr, nullptr, nullptr, nullptr, "内部解像度の下限(1 辺の倍率 0.33..1.0。既定 0.5)"),
+            P("drsMaxScale", "number", false, nullptr, nullptr, nullptr, nullptr, "内部解像度の上限(1 辺の倍率 0.33..1.0。既定 1.0)"),
+            P("drsForceScale", "number", false, nullptr, nullptr, nullptr, nullptr, "検証用(保存しない): この倍率に一番近い段階へ固定。0 で解除"),
         })});
     o.push_back({"set_view_size", M("シーン(とゲームビュー)の内部描画解像度を width x height に固定する(性能測定用。1920x1080 で測る等)。パネル/ウィンドウの大きさと render_scale に依らない。表示はパネルへ縮小される。0,0 で解除。起動引数 --view-size WxH / dx12_engine_launch の viewSize でも指定できる。settings.json には保存しない。",
         "set view size 描画解像度固定 1920x1080 ベンチ",

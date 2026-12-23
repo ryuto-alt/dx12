@@ -30,6 +30,7 @@
 | `video_w`, `video_h` | px（0 = 指定なし） | `Application.cpp:290-291` | ゲームのみ | 同上 | プレイヤーの画面ごとに違う値＝既定としては 0 のまま出すのが安全 |
 | `video_fps` | fps 上限（既定 = コード側の値） | `Application.cpp:265` | ゲームのみ | オプション | |
 | `render_scale` | 0.x〜（既定 1.0） | `ApplicationProject.cpp`（LoadProject）、`Application.cpp:1288` | エディタ・ゲーム | 品質窓・MCP `set_render_scale` | 品質プリセットとは別軸 |
+| `drs_enabled`, `drs_target_ms`, `drs_min_scale`, `drs_max_scale` | 0/1（既定 0）、ms（15.5）、倍率（0.5 / 1.0） | `ApplicationDynamicResolution.cpp` | エディタ・ゲーム | MCP `set_render_scale` の drs 系 | 動的解像度。ON の間は `render_scale` を使わない |
 | `shadow_quality` | 0..3（1024/2048/4096/8192） | `Application.cpp:277` | ゲームのみ | 影の窓・新規プロジェクト・MCP | |
 | `shadow_csm_lambda` | 0..1 | `Application.cpp:281` | ゲームのみ | 影の窓 | |
 | `shadow_csm_band` | 0..5 | `Application.cpp:283` | ゲームのみ | 影の窓 | |

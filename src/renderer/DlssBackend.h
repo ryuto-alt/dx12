@@ -36,6 +36,9 @@ public:
     // NGX が推す内部解像度（品質モードごと）。取れなければ公称倍率で計算して false。
     bool RenderSize(u32 outW, u32 outH, upscale::DlssQuality q, u32& rw, u32& rh);
 
+    // 機能を作り直さずに渡せる内部解像度の範囲（動的解像度。NGX_DLSS_GET_OPTIMAL_SETTINGS の min / max）。取れなければ false。
+    bool RenderRange(u32 outW, u32 outH, upscale::DlssQuality q, u32& minW, u32& minH, u32& maxW, u32& maxH);
+
     struct Eval
     {
         ID3D12Resource* color  = nullptr;   // 内部解像度・リニア HDR（トーンマップ前）。NON_PIXEL_SHADER_RESOURCE を含む状態
@@ -43,6 +46,7 @@ public:
         ID3D12Resource* motion = nullptr;   // 内部解像度・RG16F（現UV - 前UV、ジッタなし）。同上
         ID3D12Resource* output = nullptr;   // 表示解像度・RGBA16F・UAV 状態
         u32   renderW = 0, renderH = 0, outW = 0, outH = 0;
+        u32   featW = 0, featH = 0;             // 機能を作った内部解像度（動的解像度でなければ renderW / renderH と同じ）
         float jitterX = 0.0f, jitterY = 0.0f;   // 内部解像度のピクセル
         float mvScaleX = 1.0f, mvScaleY = 1.0f;
         bool  reset   = false;
@@ -69,6 +73,7 @@ public:
     bool FeatureBuilding() const;
     u64  FeatureVramBytes() const { return m_vramBytes; }
     u32  EvalErrors() const { return m_evalErrors; }
+    u32  FeatureCreates() const { return m_creates; }   // 機能を作った回数（動的解像度で増えないことの確認用）
 
 private:
     struct Impl;
@@ -78,6 +83,7 @@ private:
     std::string m_version;
     u64         m_vramBytes = 0;
     u32         m_evalErrors = 0;
+    u32         m_creates = 0;
 };
 
 } // namespace dx12e

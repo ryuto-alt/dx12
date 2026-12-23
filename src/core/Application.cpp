@@ -2554,6 +2554,7 @@ void Application::Shutdown()
     {
         m_commandQueue->WaitIdle();
     }
+    AppAccess::DrsShutdown();   // 動的解像度の深度の組（以後、段階ごとの記述子はヒープへ返さない）
     // 差分・履歴・競合の窓と補助ワーカー（差分の画像のテクスチャは GPU が使い終わってから解放する）
     ShutdownGitUi();
 

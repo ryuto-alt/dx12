@@ -2,6 +2,7 @@
 #include "graphics/GraphicsDevice.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/RenderTarget.h"
+#include "graphics/ResolutionLevels.h"
 #include "graphics/Buffer.h"
 #include "graphics/CommandList.h"
 #include "graphics/FrameResources.h"
@@ -131,13 +132,19 @@ void ScreenSpaceGiPass::CreateTargets(GraphicsDevice& device)
             rt->Resize(device, w, h);
         }
     };
-    make(m_prevColor,     m_width, m_height);
-    make(m_prevColorHalf, m_halfW, m_halfH);
+    // 動的解像度で段階だけが変わるときは、前フレームを読む 4 枚（前フレームカラー・SSGI の履歴）を触らない。
+    // シェーダは UV で引くので旧い大きさのまま読め、書く直前に今の大きさへ替える（CaptureSceneColor / Generate の SyncForWrite）。
+    const bool keepHistory = m_prevColor && reslevel::KeepHistory();
+    if (!keepHistory)
+    {
+        make(m_prevColor,     m_width, m_height);
+        make(m_prevColorHalf, m_halfW, m_halfH);
+        make(m_ssgiHist[0],   m_halfW, m_halfH);
+        make(m_ssgiHist[1],   m_halfW, m_halfH);
+    }
     make(m_ssrTrace,      m_halfW, m_halfH);
     make(m_ssrOut,        m_width, m_height);
     make(m_ssgiTrace,     m_halfW, m_halfH);
-    make(m_ssgiHist[0],   m_halfW, m_halfH);
-    make(m_ssgiHist[1],   m_halfW, m_halfH);
     make(m_ssgiOut,       m_width, m_height);
 }
 
@@ -147,6 +154,7 @@ void ScreenSpaceGiPass::Initialize(GraphicsDevice& device, DescriptorHeap* rtvHe
 {
     m_rtvHeap = rtvHeap;
     m_srvHeap = srvHeap;
+    m_device  = &device;
     m_width   = (width  > 0) ? width  : 1;
     m_height  = (height > 0) ? height : 1;
     m_halfW   = (m_width  + 1) / 2;
@@ -214,12 +222,17 @@ void ScreenSpaceGiPass::Resize(GraphicsDevice& device, u32 width, u32 height)
     m_halfW  = (m_width  + 1) / 2;
     m_halfH  = (m_height + 1) / 2;
     CreateTargets(device);
-    InvalidateHistory();
+    if (!reslevel::KeepHistory()) InvalidateHistory();   // 動的解像度の段階の切り替えでは履歴を残す
 }
 
 void ScreenSpaceGiPass::CaptureSceneColor(CommandList& cmd, RenderTarget& sceneRT)
 {
     if (!m_prevColor || !m_psoDownsample) return;
+    if (m_device && sceneRT.GetWidth() == m_width && sceneRT.GetHeight() == m_height)   // 動的解像度: 書く直前に今の段階へ（OFF では何もしない）
+    {
+        reslevel::SyncForWrite(cmd.GetNative(), *m_device, *m_prevColor, m_width, m_height);
+        reslevel::SyncForWrite(cmd.GetNative(), *m_device, *m_prevColorHalf, m_halfW, m_halfH);
+    }
     // サイズ/形式が一致しないとコピーできない（リサイズ直後の 1 フレームなど）。
     if (sceneRT.GetWidth() != m_prevColor->GetWidth()
         || sceneRT.GetHeight() != m_prevColor->GetHeight()
@@ -367,6 +380,7 @@ void ScreenSpaceGiPass::Generate(CommandList& cmd, const GenerateDesc& d,
 
         const u32 write = m_histWrite;
         const u32 read  = 1u - m_histWrite;
+        if (m_device) reslevel::SyncForWrite(nat, *m_device, *m_ssgiHist[write], m_halfW, m_halfH);
         // t2 = 今フレームのトレース / t3 = 前フレームの履歴
         drawTo(m_ssgiHist[write].get(), m_psoSsgiTemporal.Get(),
                m_ssgiTrace.get(), m_ssgiHist[read].get());

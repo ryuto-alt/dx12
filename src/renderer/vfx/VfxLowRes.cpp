@@ -167,18 +167,42 @@ bool LowRes::Resize(ID3D12Device* dev, DescriptorHeap* heap, u32 fullW, u32 full
 {
     if (!m_created && !Create(dev, heap)) return false;
     if (!m_rs || !m_psoReduce || !m_rtvHeap || fullW == 0 || fullH == 0) return false;
-    if (m_ready && m_fullW == fullW && m_fullH == fullH) return true;
+    const bool leveled = reslevel::Active();
+    if (m_ready && m_fullW == fullW && m_fullH == fullH && leveled == !m_levels[0].Empty()) return true;
     m_ready = false;
     const u32 w = lowres::HalfDim(fullW), h = lowres::HalfDim(fullH);
     ComPtr<ID3D12Resource>* const old[] = { &m_color, &m_minmax, &m_depth };
-    for (ComPtr<ID3D12Resource>* r : old)
-        if (*r) DeferredRelease::Defer(std::move(*r), nullptr);
+    if (!m_levels[0].Empty() && !leveled)   // 動的解像度をやめた: 元の番号と従来の確保へ戻る
+    {
+        for (LeveledTexture& l : m_levels) l.Reset();
+        for (ComPtr<ID3D12Resource>* r : old) r->Reset();
+        m_colorSrv = m_baseSrv[0]; m_minmaxSrv = m_baseSrv[1]; m_minmaxUav = m_baseSrv[2];
+    }
+    if (m_levels[0].Empty())
+    {
+        for (ComPtr<ID3D12Resource>* r : old)
+            if (*r) DeferredRelease::Defer(std::move(*r), nullptr);
+        if (leveled) { m_baseSrv[0] = m_colorSrv; m_baseSrv[1] = m_minmaxSrv; m_baseSrv[2] = m_minmaxUav; }
+    }
+    bool created[3] = {true, true, true};
+    const D3D12_RESOURCE_STATES leaving[3] = { m_colorState, m_minmaxState, m_depthState };
+    u32 slot = 0;   // tex() を呼ぶ順（color / minmax / depth）
     const D3D12_HEAP_PROPERTIES hp = Heap(D3D12_HEAP_TYPE_DEFAULT);
     auto tex = [&](DXGI_FORMAT fmt, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES init, const D3D12_CLEAR_VALUE* cv, ComPtr<ID3D12Resource>& out) -> bool
     {
         D3D12_RESOURCE_DESC d{};
         d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; d.Width = w; d.Height = h; d.DepthOrArraySize = 1; d.MipLevels = 1;
         d.Format = fmt; d.SampleDesc = {1, 0}; d.Flags = flags;
+        if (leveled)
+        {
+            const u32 k = slot++;
+            LeveledTexture::Entry* e = m_levels[k].Use(dev, d, cv, init, leaving[k], heap, k == 0 ? 1u : k == 1 ? 2u : 0u, created[k]);
+            if (!e) return false;
+            out = e->res;
+            if (k == 0) m_colorSrv = e->desc;
+            if (k == 1) { m_minmaxSrv = e->desc; m_minmaxUav = e->desc + 1; }
+            return true;
+        }
         return SUCCEEDED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, init, cv, IID_PPV_ARGS(&out)));
     };
     D3D12_CLEAR_VALUE ccv{}; ccv.Format = kColorFormat; ccv.Color[3] = 1.0f;
@@ -205,11 +229,11 @@ bool LowRes::Resize(ID3D12Device* dev, DescriptorHeap* heap, u32 fullW, u32 full
         D3D12_SHADER_RESOURCE_VIEW_DESC sv{}; sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D; sv.Texture2D.MipLevels = 1;
         sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         sv.Format = kColorFormat;
-        dev->CreateShaderResourceView(m_color.Get(), &sv, heap->GetCpuHandle(m_colorSrv));
+        if (created[0]) dev->CreateShaderResourceView(m_color.Get(), &sv, heap->GetCpuHandle(m_colorSrv));
         sv.Format = DXGI_FORMAT_R16G16_FLOAT;
-        dev->CreateShaderResourceView(m_minmax.Get(), &sv, heap->GetCpuHandle(m_minmaxSrv));
+        if (created[1]) dev->CreateShaderResourceView(m_minmax.Get(), &sv, heap->GetCpuHandle(m_minmaxSrv));
         D3D12_UNORDERED_ACCESS_VIEW_DESC uv{}; uv.Format = DXGI_FORMAT_R16G16_FLOAT; uv.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-        dev->CreateUnorderedAccessView(m_minmax.Get(), nullptr, &uv, heap->GetCpuHandle(m_minmaxUav));
+        if (created[1]) dev->CreateUnorderedAccessView(m_minmax.Get(), nullptr, &uv, heap->GetCpuHandle(m_minmaxUav));
     }
     m_w = w; m_h = h; m_fullW = fullW; m_fullH = fullH;
     m_vram = 16 + u64(w) * h * (8 + 4 + 4);

@@ -3,6 +3,7 @@
 #include <directx/d3d12.h>
 #include <wrl/client.h>
 
+#include <memory>
 #include <utility>
 
 #include "core/Types.h"
@@ -12,6 +13,7 @@ namespace dx12e
 class GraphicsDevice;
 class DescriptorHeap;
 class CommandList;
+class LeveledTexture;
 
 // オフスクリーンのカラーレンダーターゲット。
 // 自前の RTV（rtvHeap から確保）と SRV（srvHeap から確保）を持ち、
@@ -19,6 +21,9 @@ class CommandList;
 class RenderTarget
 {
 public:
+    RenderTarget();
+    ~RenderTarget();
+
     void Initialize(GraphicsDevice& device,
                     DescriptorHeap* rtvHeap,
                     DescriptorHeap* srvHeap,
@@ -33,6 +38,10 @@ public:
 
     // ウィンドウリサイズ時にリソースを作り直す（RTV ハンドル / SRV インデックスは再利用）。
     void Resize(GraphicsDevice& device, u32 width, u32 height);
+
+    // 状態を自前で追跡しているパス（SSAO など、生のバリアで遷移する側）が、Resize の前に今の状態を伝える口。
+    // 動的解像度の差し替え（graphics/ResolutionLevels.h）が「置いていくテクスチャの状態」として覚える。
+    void NoteState(D3D12_RESOURCE_STATES s) { m_state = s; }
 
     // リソースだけ解放する（RTV / SRV のスロットは残す。再利用は Resize）。呼ぶ側は GPU が使い終えていること。
     void ReleaseResource() { m_resource.Reset(); }
@@ -54,6 +63,9 @@ public:
 
 private:
     void CreateResourceAndViews(GraphicsDevice& device, bool allocateViews);
+    bool ResizeLeveled(GraphicsDevice& device);   // 動的解像度: 同じヒープの別の大きさへ差し替える
+    void WriteSrv(GraphicsDevice& device, u32 index);
+    void WriteRtv(GraphicsDevice& device);
 
     Microsoft::WRL::ComPtr<ID3D12Resource> m_resource;
     DescriptorHeap*             m_rtvHeap  = nullptr;
@@ -66,6 +78,9 @@ private:
     float                       m_clear[4] = {0, 0, 0, 1};
     D3D12_RESOURCE_STATES       m_state    = D3D12_RESOURCE_STATE_RENDER_TARGET;
     D3D12_RESOURCE_STATES       m_initialState = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    // 動的解像度（ON の間だけ）。m_srvIndex はレベルごとの番号に替わるので、元の番号を覚えて OFF で戻す。
+    std::unique_ptr<LeveledTexture> m_levels;
+    u32                         m_baseSrvIndex = 0xFFFFFFFFu;
 };
 
 } // namespace dx12e

@@ -13,6 +13,7 @@
 #include "core/AtmosphereHost.h"
 #include "renderer/ViewDesc.h"
 #include "renderer/atmosphere/AtmospherePasses.h"
+#include "graphics/ResolutionLevels.h"
 
 namespace dx12e
 {
@@ -63,12 +64,16 @@ void Application::AtmosphereDrawClouds(const ViewDesc& view, const RenderPassCon
     }
     if (depthSrvIndex == DescriptorHeap::kInvalidIndex || !view.sceneColor) return;
     if (!AtmosphereCloudsEnsure()) return;
+    // 動的解像度の間は、雲を出力の 2/3 の一定の大きさで解く（段階が変わっても履歴を作り直さず、GPU も待たない）。合成だけ UV で引く。
+    const bool drs = reslevel::Active() && m_postW > 0 && m_postH > 0;
+    const u32 cloudW = drs ? (std::max)(16u, m_postW * 2 / 3) : view.width;
+    const u32 cloudH = drs ? (std::max)(16u, m_postH * 2 / 3) : view.height;
     // 解像度が変わるときは履歴・粗い RT を作り直すので、使用中でないことを保証する（まれ）
-    if (h.clouds.NeedsResize(view.width, view.height)) m_commandQueue->WaitIdle();
+    if (h.clouds.NeedsResize(cloudW, cloudH)) m_commandQueue->WaitIdle();
 
     CloudRenderer::FrameInfo fi{};
-    fi.width = view.width;
-    fi.height = view.height;
+    fi.width = cloudW;
+    fi.height = cloudH;
     AtmosphereCloudWind(fi.windOffsetKm);
     {
         XMFLOAT4X4 f;
@@ -97,6 +102,7 @@ void Application::AtmosphereDrawClouds(const ViewDesc& view, const RenderPassCon
     ci.depthSrv = m_srvHeap->GetGpuHandle(depthSrvIndex);
     ci.width = view.width;
     ci.height = view.height;
+    ci.scaled = (cloudW != view.width || cloudH != view.height);
     CloudCompositePass(ci).Execute(ctx);
     if (m_gpuTimer) m_gpuTimer->End(ctx.native, GpuTimer::Clouds);
 
@@ -121,7 +127,7 @@ u32 Application::AtmosphereCloudShadow(const ViewDesc& view, const RenderPassCon
     AtmoHost& h = *m_atmo;
     const CloudSettings& cs = m_scene->GetAtmosphereSettings().clouds;
     // 影マスクの大きさが変わるときは作り直すので、使用中でないことを保証する（まれ）
-    if (h.clouds.NeedsMaskResize(view.width, view.height)) m_commandQueue->WaitIdle();
+    if (!reslevel::Active() && h.clouds.NeedsMaskResize(view.width, view.height)) m_commandQueue->WaitIdle();
 
     float wind[3];
     AtmosphereCloudWind(wind);

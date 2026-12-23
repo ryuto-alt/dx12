@@ -3,6 +3,7 @@
 #include "graphics/GraphicsDevice.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/RenderTarget.h"
+#include "graphics/ResolutionLevels.h"
 #include "graphics/Buffer.h"
 #include "graphics/FrameResources.h"
 #include "graphics/GpuTimer.h"
@@ -328,6 +329,13 @@ void RtScreenPass::RecreatePipelines(GraphicsDevice& device)
     make(L"RtShadowTrace_PS.cso",    kShadowTraceFormat, m_psoShadowTrace);
     make(L"RtShadowTemporal_PS.cso", kShadowHistFormat,  m_psoShadowTemporal);
     make(L"RtShadowSpatial_PS.cso",  kMaskFormat,        m_psoShadowSpatial);
+    // 動的解像度: 段階が変わった直後に影の履歴を写す PSO（無ければ履歴を捨てて始め直すだけ）。
+    try { make(L"RtShadowHistResample_PS.cso", kShadowHistFormat, m_psoShadowHistResample); }
+    catch (const std::exception& e)
+    {
+        Logger::Warn("RT 影の履歴の写しの PSO を作れませんでした（解像度が変わるたびに履歴を捨てます）: {}", e.what());
+        m_psoShadowHistResample.Reset();
+    }
     // W2-CF7: V2 の .cso（無ければ V1 で描く。ビルドし忘れでも落とさない）。
     try
     {
@@ -361,10 +369,12 @@ void RtScreenPass::Resize(GraphicsDevice& device, u32 width, u32 height)
     m_height = height;
     for (u32 i = 0; i < PassCount; ++i)
     {
-        if (m_rt[i]) m_rt[i]->Resize(device, width, height);
+        // 動的解像度: 影の履歴は旧い大きさのまま残し、次の時間蓄積の前に今の大きさへ写す（GenerateShadowDenoised）
+        if (reslevel::KeepHistory() && (i == PassShadowHist0 || i == PassShadowHist1)) continue;
+        if (m_rt[i]) { m_rt[i]->NoteState(m_rtState[i]); m_rt[i]->Resize(device, width, height); }
         m_rtState[i] = D3D12_RESOURCE_STATE_RENDER_TARGET;
     }
-    m_shHistAny = false;   // 履歴は作り直し（中身は未定義）
+    if (!reslevel::KeepHistory()) m_shHistAny = false;   // 履歴は作り直し（中身は未定義）
 }
 
 bool RtScreenPass::EnsureShadowTargets(GraphicsDevice& device)
@@ -561,8 +571,33 @@ u32 RtScreenPass::GenerateShadowImpl(ID3D12GraphicsCommandList* cmd, const Gener
     if (lightAngle > 2e-3f)      histValid = false;
     else if (lightAngle > 2e-4f) maxN = 6.0f;
 
-    const PassIndex histRead  = (m_shHistWrite == 0) ? PassShadowHist1 : PassShadowHist0;
-    const PassIndex histWrite = (m_shHistWrite == 0) ? PassShadowHist0 : PassShadowHist1;
+    PassIndex histRead  = (m_shHistWrite == 0) ? PassShadowHist1 : PassShadowHist0;
+    PassIndex histWrite = (m_shHistWrite == 0) ? PassShadowHist0 : PassShadowHist1;
+    auto syncHist = [&](PassIndex p)   // 動的解像度の段階が変わった直後だけ、書く側を今の大きさへ替える
+    {
+        if (m_rt[p]->GetWidth() == m_width && m_rt[p]->GetHeight() == m_height) return;
+        m_rt[p]->NoteState(m_rtState[p]);
+        if (m_device && reslevel::SyncForWrite(cmd, *m_device, *m_rt[p], m_width, m_height)) m_rtState[p] = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    };
+    if (m_rt[histRead]->GetWidth() != m_width || m_rt[histRead]->GetHeight() != m_height)
+    {
+        // 時間蓄積は履歴を画素番号（Load）で読むので、旧い大きさの履歴を今の大きさへ写してから使う（最近傍。ビュー Z と n を混ぜない）。
+        syncHist(histWrite);
+        bool copied = false;
+        if (histValid && m_psoShadowHistResample)
+        {
+            TransitionRt(cmd, histRead, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            Extra rs{};
+            rs.pso     = m_psoShadowHistResample.Get();
+            rs.shTrace = traceGpu;
+            rs.shHist  = m_srvHeap->GetGpuHandle(m_rt[histRead]->GetSrvIndex());
+            copied = Run(cmd, d, s, histWrite, &rs) != DescriptorHeap::kInvalidIndex;
+        }
+        if (!copied) histValid = false;
+        std::swap(histRead, histWrite);
+        m_shHistWrite = 1u - m_shHistWrite;
+    }
+    syncHist(histWrite);
     TransitionRt(cmd, histRead, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 
     XMFLOAT4X4 pj{};

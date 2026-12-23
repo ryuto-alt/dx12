@@ -190,6 +190,17 @@ bool DlssBackend::RenderSize(u32 outW, u32 outH, upscale::DlssQuality q, u32& rw
     return true;
 }
 
+bool DlssBackend::RenderRange(u32 outW, u32 outH, upscale::DlssQuality q, u32& minW, u32& minH, u32& maxW, u32& maxH)
+{
+    if (!m_available || !m_impl->params) return false;
+    unsigned ow = 0, oh = 0, xW = 0, xH = 0, nW = 0, nH = 0;
+    float sharp = 0.0f;
+    const NVSDK_NGX_Result r = NGX_DLSS_GET_OPTIMAL_SETTINGS(m_impl->params, outW, outH, ToNgx(q), &ow, &oh, &xW, &xH, &nW, &nH, &sharp);
+    if (NVSDK_NGX_FAILED(r) || xW == 0 || xH == 0 || nW == 0 || nH == 0) return false;
+    minW = nW; minH = nH; maxW = xW; maxH = xH;
+    return true;
+}
+
 bool DlssBackend::FeatureMismatch(u32 renderW, u32 renderH, u32 outW, u32 outH, upscale::DlssQuality q) const
 {
     const Impl& m = *m_impl;
@@ -229,6 +240,7 @@ bool DlssBackend::PrepareFeatureAsync(ID3D12CommandQueue* queue, u32 renderW, u3
         if (st == 2)
         {
             m.feature = m.newFeature; m.newFeature = nullptr;
+            ++m_creates;
             m.fRenderW = m.bRenderW; m.fRenderH = m.bRenderH; m.fOutW = m.bOutW; m.fOutH = m.bOutH; m.fQuality = m.bQuality;
             m_vramBytes = m.newVram;
             {   // 作成に使った一時パラメータの統計は 0 になるので、能力パラメータ側から読み直す（ログ / get_upscaler 用）
@@ -318,14 +330,14 @@ bool DlssBackend::Evaluate(ID3D12GraphicsCommandList* cmd, const Eval& e)
     if (!m_available || !cmd || !e.color || !e.depth || !e.motion || !e.output) return false;
     Impl& m = *m_impl;
 
-    if (m.feature && FeatureMismatch(e.renderW, e.renderH, e.outW, e.outH, e.quality))
+    if (m.feature && FeatureMismatch(e.featW, e.featH, e.outW, e.outH, e.quality))
         return false;   // 呼び出し側が GPU アイドルで ReleaseFeature() してから作り直す
 
     if (!m.feature)
     {
         NVSDK_NGX_DLSS_Create_Params cp{};
-        cp.Feature.InWidth            = e.renderW;
-        cp.Feature.InHeight           = e.renderH;
+        cp.Feature.InWidth            = e.featW;
+        cp.Feature.InHeight           = e.featH;
         cp.Feature.InTargetWidth      = e.outW;
         cp.Feature.InTargetHeight     = e.outH;
         cp.Feature.InPerfQualityValue = ToNgx(e.quality);
@@ -344,7 +356,8 @@ bool DlssBackend::Evaluate(ID3D12GraphicsCommandList* cmd, const Eval& e)
                          e.outW, e.outH, upscale::QualityName(e.quality));
             return false;
         }
-        m.fRenderW = e.renderW; m.fRenderH = e.renderH; m.fOutW = e.outW; m.fOutH = e.outH; m.fQuality = e.quality;
+        ++m_creates;
+        m.fRenderW = e.featW; m.fRenderH = e.featH; m.fOutW = e.outW; m.fOutH = e.outH; m.fQuality = e.quality;
         unsigned long long vram = 0;
         if (NVSDK_NGX_SUCCEED(NGX_DLSS_GET_STATS(m.params, &vram))) m_vramBytes = vram;
         Logger::Info("DLSS: 機能を作成 {}x{} → {}x{}（{}、VRAM {:.1f} MB）", e.renderW, e.renderH, e.outW, e.outH,
@@ -391,6 +404,7 @@ bool DlssBackend::RenderSize(u32 outW, u32 outH, upscale::DlssQuality q, u32& rw
     upscale::NominalRenderSize(outW, outH, q, rw, rh);
     return false;
 }
+bool DlssBackend::RenderRange(u32, u32, upscale::DlssQuality, u32&, u32&, u32&, u32&) { return false; }
 bool DlssBackend::Evaluate(ID3D12GraphicsCommandList*, const Eval&) { return false; }
 bool DlssBackend::PrepareFeatureAsync(ID3D12CommandQueue*, u32, u32, u32, u32, upscale::DlssQuality) { return false; }
 bool DlssBackend::FeatureBuilding() const { return false; }

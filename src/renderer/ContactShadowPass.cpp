@@ -153,7 +153,7 @@ void ContactShadowPass::Resize(GraphicsDevice& device, u32 width, u32 height)
     if (width == 0 || height == 0) return;
     m_width  = width;
     m_height = height;
-    if (m_rt) m_rt->Resize(device, width, height);
+    if (m_rt) { m_rt->NoteState(m_rtState); m_rt->Resize(device, width, height); }   // NoteState: 動的解像度の差し替え用
     m_rtState = D3D12_RESOURCE_STATE_RENDER_TARGET;  // 再作成直後は RENDER_TARGET
     if (m_sss) m_sss->Resize(device, width, height);
 }

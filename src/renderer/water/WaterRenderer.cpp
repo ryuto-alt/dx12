@@ -12,6 +12,7 @@
 #include "graphics/GraphicsDevice.h"
 #include "graphics/PipelineState.h"
 #include "graphics/RenderTarget.h"
+#include "graphics/ResolutionLevels.h"
 #include "renderer/Frustum.h"
 #include "renderer/RenderPass.h"
 #include "renderer/ShadingRevisionPick.h"
@@ -111,7 +112,8 @@ struct WaterRenderer::Impl
     bool CreateRootSignature();
     bool BuildPsos();
     bool CreateStatic(ID3D12GraphicsCommandList* cmd);
-    bool EnsureCopies(u32 w, u32 h);
+    bool EnsureCopies(ID3D12GraphicsCommandList* cmd, u32 w, u32 h);
+    LeveledTexture colorLevels, depthLevels;   // 動的解像度の間だけ
     void WriteDescriptors(u32 slot);
     Microsoft::WRL::ComPtr<ID3D12Resource> UploadBuffer(u64 bytes);
     Microsoft::WRL::ComPtr<ID3D12Resource> DefaultBuffer(ID3D12GraphicsCommandList* cmd, const void* src, u64 bytes,
@@ -408,16 +410,39 @@ bool WaterRenderer::Impl::CreateStatic(ID3D12GraphicsCommandList* cmd)
     return true;
 }
 
-bool WaterRenderer::Impl::EnsureCopies(u32 w, u32 h)
+bool WaterRenderer::Impl::EnsureCopies(ID3D12GraphicsCommandList* cmd, u32 w, u32 h)
 {
-    if (colorCopy && depthCopy && copyW == w && copyH == h) return true;
-    Retire(std::move(colorCopy));
-    Retire(std::move(depthCopy));
+    const bool leveled = reslevel::Active();
+    if (colorCopy && depthCopy && copyW == w && copyH == h && leveled == !colorLevels.Empty()) return true;
+    if (colorLevels.Empty())
+    {
+        Retire(std::move(colorCopy));
+        Retire(std::move(depthCopy));
+    }
+    else if (!leveled)   // 動的解像度をやめた（段階の組は GPU が使い終えてから解放される）
+    {
+        colorLevels.Reset(); depthLevels.Reset();
+        colorCopy.Reset(); depthCopy.Reset();
+    }
     D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC rd{};
     rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     rd.Width = w; rd.Height = h; rd.DepthOrArraySize = 1; rd.MipLevels = 1; rd.SampleDesc = {1, 0};
     rd.Format = d.sceneColorFormat;
+    if (leveled)
+    {
+        // 動的解像度: GPU を待たずに段階の大きさへ替える。SRV は毎フレーム、そのフレームの枠だけを Draw が書く。
+        bool c0 = false, c1 = false;
+        LeveledTexture::Entry* c = colorLevels.Use(dev, rd, nullptr, D3D12_RESOURCE_STATE_COPY_DEST, colorState, nullptr, 0, c0);
+        rd.Format = DXGI_FORMAT_R32_TYPELESS;
+        LeveledTexture::Entry* z = c ? depthLevels.Use(dev, rd, nullptr, D3D12_RESOURCE_STATE_COPY_DEST, depthCopyState, nullptr, 0, c1) : nullptr;
+        if (!c || !z) return false;
+        reslevel::Flush(cmd);
+        colorCopy = c->res; depthCopy = z->res;
+        colorState = depthCopyState = D3D12_RESOURCE_STATE_COPY_DEST;
+        copyW = w; copyH = h;
+        return true;
+    }
     if (FAILED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&colorCopy))))
         return false;
     colorCopy->SetName(L"WaterSceneColorCopy");
@@ -606,7 +631,7 @@ u32 WaterRenderer::BeginFrame(const FrameIn& in)
 
     if (in.bodies.empty() || !in.cmd || in.width == 0 || in.height == 0) return 0;
     if (!I.staticReady && !I.CreateStatic(in.cmd)) { Logger::Warn("水: 静的リソースの作成に失敗"); return 0; }
-    if (!I.EnsureCopies(in.width, in.height)) { Logger::Warn("水: コピー用リソースの作成に失敗"); return 0; }
+    if (!I.EnsureCopies(in.cmd, in.width, in.height)) { Logger::Warn("水: コピー用リソースの作成に失敗"); return 0; }
     I.WriteDescriptors(I.frameSlot);   // データバッファ / ディテールの SRV（スロットごと。コピーのサイズが変わったときは全スロットを書き直し済み）
     m_stats.gpuBytes = I.staticBytes + static_cast<u64>(in.width) * in.height * (8 + 4);
 

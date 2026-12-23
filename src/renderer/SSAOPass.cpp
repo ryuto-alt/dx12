@@ -167,8 +167,8 @@ void SSAOPass::Resize(GraphicsDevice& device, u32 width, u32 height)
     if (width == 0 || height == 0) return;
     m_width  = width;
     m_height = height;
-    if (m_aoRT)   m_aoRT->Resize(device, width, height);
-    if (m_blurRT) m_blurRT->Resize(device, width, height);
+    if (m_aoRT)   { m_aoRT->NoteState(m_aoState);     m_aoRT->Resize(device, width, height); }     // NoteState: 動的解像度の差し替え用（OFF では使われない）
+    if (m_blurRT) { m_blurRT->NoteState(m_blurState); m_blurRT->Resize(device, width, height); }
     m_aoState   = D3D12_RESOURCE_STATE_RENDER_TARGET;  // 再作成直後は RENDER_TARGET
     m_blurState = D3D12_RESOURCE_STATE_RENDER_TARGET;
 }

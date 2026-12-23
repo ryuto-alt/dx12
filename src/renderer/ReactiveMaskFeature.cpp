@@ -10,6 +10,7 @@
 #include "graphics/DescriptorHeap.h"
 #include "graphics/DeferredRelease.h"
 #include "graphics/GpuTimer.h"
+#include "graphics/ResolutionLevels.h"
 #include "renderer/StagePriority.h"
 #include "renderer/TaaPass.h"
 #include "renderer/TaauMath.h"
@@ -150,6 +151,19 @@ private:
         if (!m_copyPso && !CreatePipelines(dev.Get())) return false;
 
         const u32 w = std::max(ctx.internalW, 1u), h = std::max(ctx.internalH, 1u);
+        if (reslevel::Active())
+        {
+            if (m_w != w || m_h != h || m_preLevels.Empty())
+            {
+                if (!UseLevel(ctx, dev.Get(), w, h)) return false;
+            }
+        }
+        else if (!m_preLevels.Empty())   // 動的解像度をやめた: 段階の組を手放して従来の確保へ戻る
+        {
+            m_preLevels.Reset(); m_maskLevels.Reset();
+            m_pre = Tex{}; m_mask = Tex{};
+            m_sceneRes = nullptr;
+        }
         if (!m_pre.res || m_w != w || m_h != h)
         {
             if (m_pre.res) DeferredRelease::Defer(std::move(m_pre.res), nullptr);
@@ -184,14 +198,74 @@ private:
         }
         if (m_sceneRes != ctx.sceneColor)
         {
-            if (m_sceneSrv == DescriptorHeap::kInvalidIndex) m_sceneSrv = ctx.descriptors->AllocateIndex();
+            if (reslevel::Active())
+            {
+                // 段階の切り替えのたびに scene のテクスチャが替わる。飛行中のフレームが読む記述子を書き換えないよう 4 本を順に使う。
+                if (m_sceneRing == DescriptorHeap::kInvalidIndex) m_sceneRing = ctx.descriptors->AllocateBlock(4);
+                if (m_sceneRing == DescriptorHeap::kInvalidIndex) return false;
+                m_sceneRingPos = (m_sceneRingPos + 1) % 4;
+                m_sceneSrvCur = m_sceneRing + m_sceneRingPos;
+            }
+            else
+            {
+                if (m_sceneSrv == DescriptorHeap::kInvalidIndex) m_sceneSrv = ctx.descriptors->AllocateIndex();
+                m_sceneSrvCur = m_sceneSrv;
+            }
             D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
             sv.Format = ctx.sceneColor->GetDesc().Format; sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
             sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING; sv.Texture2D.MipLevels = 1;
-            dev->CreateShaderResourceView(ctx.sceneColor, &sv, ctx.descriptors->GetCpuHandle(m_sceneSrv));
+            dev->CreateShaderResourceView(ctx.sceneColor, &sv, ctx.descriptors->GetCpuHandle(m_sceneSrvCur));
             m_sceneRes = ctx.sceneColor;
         }
-        return m_pre.srv != DescriptorHeap::kInvalidIndex && m_sceneSrv != DescriptorHeap::kInvalidIndex && m_mask.srv != DescriptorHeap::kInvalidIndex;
+        return m_pre.srv != DescriptorHeap::kInvalidIndex && m_sceneSrvCur != DescriptorHeap::kInvalidIndex && m_mask.srv != DescriptorHeap::kInvalidIndex;
+    }
+
+    // 動的解像度: pre / mask を今の段階の大きさへ替える（GPU を待たない。記述子は段階ごと）
+    bool UseLevel(StageCtx& ctx, ID3D12Device* dev, u32 w, u32 h)
+    {
+        if (m_preLevels.Empty())   // 初回: 従来の確保を手放す
+        {
+            for (Tex* t : { &m_pre, &m_mask })
+            {
+                if (t->res) DeferredRelease::Defer(std::move(t->res), nullptr);
+                if (t->srv != DescriptorHeap::kInvalidIndex) ctx.descriptors->Free(t->srv);
+                if (t->uav != DescriptorHeap::kInvalidIndex) ctx.descriptors->Free(t->uav);
+                *t = Tex{};
+            }
+        }
+        D3D12_RESOURCE_DESC d{};
+        d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        d.Width = w; d.Height = h; d.DepthOrArraySize = 1; d.MipLevels = 1; d.SampleDesc = {1, 0};
+        d.Format = DXGI_FORMAT_R11G11B10_FLOAT; d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        bool newPre = false, newMask = false;
+        LeveledTexture::Entry* p = m_preLevels.Use(dev, d, nullptr, D3D12_RESOURCE_STATE_COMMON, m_pre.state, ctx.descriptors, 2, newPre);
+        d.Format = DXGI_FORMAT_R8_UNORM; d.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        D3D12_CLEAR_VALUE cv{}; cv.Format = DXGI_FORMAT_R8_UNORM;
+        LeveledTexture::Entry* k = p ? m_maskLevels.Use(dev, d, &cv, D3D12_RESOURCE_STATE_COMMON, m_mask.state, ctx.descriptors, 1, newMask) : nullptr;
+        if (!p || !k) return false;
+        reslevel::Flush(ctx.cmd);
+        m_pre.res = p->res;  m_pre.state = D3D12_RESOURCE_STATE_COMMON;  m_pre.srv = p->desc; m_pre.uav = p->desc + 1;
+        m_mask.res = k->res; m_mask.state = D3D12_RESOURCE_STATE_COMMON; m_mask.srv = k->desc;
+        D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+        sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D; sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING; sv.Texture2D.MipLevels = 1;
+        if (newPre)
+        {
+            sv.Format = DXGI_FORMAT_R11G11B10_FLOAT;
+            dev->CreateShaderResourceView(m_pre.res.Get(), &sv, ctx.descriptors->GetCpuHandle(m_pre.srv));
+            D3D12_UNORDERED_ACCESS_VIEW_DESC uv{}; uv.Format = DXGI_FORMAT_R11G11B10_FLOAT; uv.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+            dev->CreateUnorderedAccessView(m_pre.res.Get(), nullptr, &uv, ctx.descriptors->GetCpuHandle(m_pre.uav));
+        }
+        if (newMask)
+        {
+            sv.Format = DXGI_FORMAT_R8_UNORM;
+            dev->CreateShaderResourceView(m_mask.res.Get(), &sv, ctx.descriptors->GetCpuHandle(m_mask.srv));
+        }
+        D3D12_RENDER_TARGET_VIEW_DESC rv{}; rv.Format = DXGI_FORMAT_R8_UNORM; rv.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+        dev->CreateRenderTargetView(m_mask.res.Get(), &rv, m_rtv);
+        m_maskGpu = ctx.descriptors->GetGpuHandle(m_mask.srv);
+        m_w = w; m_h = h;
+        m_sceneRes = nullptr;
+        return true;
     }
 
     bool CreatePipelines(ID3D12Device* dev)
@@ -261,7 +335,7 @@ private:
         DescriptorHeap* h = ctx.descriptors;
         ctx.cmd->SetComputeRootSignature(m_copyRS.Get());
         ctx.cmd->SetPipelineState(m_copyPso.Get());
-        ctx.cmd->SetComputeRootDescriptorTable(0, h->GetGpuHandle(m_sceneSrv));
+        ctx.cmd->SetComputeRootDescriptorTable(0, h->GetGpuHandle(m_sceneSrvCur));
         ctx.cmd->SetComputeRootDescriptorTable(1, h->GetGpuHandle(m_pre.uav));
         const u32 sz[4] = { m_w, m_h, 0, 0 };
         ctx.cmd->SetComputeRoot32BitConstants(2, 4, sz, 0);
@@ -286,7 +360,7 @@ private:
         ctx.cmd->RSSetScissorRects(1, &sc);
         ctx.cmd->SetGraphicsRootSignature(m_maskRS.Get());
         ctx.cmd->SetPipelineState(m_maskPso.Get());
-        ctx.cmd->SetGraphicsRootDescriptorTable(0, h->GetGpuHandle(m_sceneSrv));
+        ctx.cmd->SetGraphicsRootDescriptorTable(0, h->GetGpuHandle(m_sceneSrvCur));
         ctx.cmd->SetGraphicsRootDescriptorTable(1, h->GetGpuHandle(m_pre.srv));
         const bool dist = f.distortDrawn && f.distortSrv.ptr != 0;
         ctx.cmd->SetGraphicsRootDescriptorTable(2, dist ? f.distortSrv : h->GetGpuHandle(m_pre.srv));
@@ -312,6 +386,9 @@ private:
     Tex m_pre, m_mask;
     D3D12_GPU_DESCRIPTOR_HANDLE m_maskGpu{};
     u32 m_sceneSrv = DescriptorHeap::kInvalidIndex;
+    u32 m_sceneSrvCur = DescriptorHeap::kInvalidIndex;   // 今使う番号（通常は m_sceneSrv、動的解像度の間は m_sceneRing の中）
+    u32 m_sceneRing = DescriptorHeap::kInvalidIndex, m_sceneRingPos = 0;
+    LeveledTexture m_preLevels, m_maskLevels;            // 動的解像度の間だけ
     ID3D12Resource* m_sceneRes = nullptr;
     u32 m_w = 0, m_h = 0;
     bool m_copyDone = false;

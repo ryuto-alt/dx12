@@ -6,6 +6,7 @@
 #include "core/Assert.h"
 #include "core/Logger.h"
 #include "graphics/Buffer.h"
+#include "graphics/DeferredRelease.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/FrameResources.h"
 #include "graphics/GraphicsDevice.h"
@@ -254,7 +255,8 @@ void CloudRenderer::Shutdown()
     m_psoShadowMap.Reset(); m_psoShadowApply.Reset(); m_psoCubeCloud.Reset();
     m_traceC.res.Reset(); m_traceD.res.Reset();
     for (int i = 0; i < 2; ++i) { m_histC[i].res.Reset(); m_histD[i].res.Reset(); }
-    m_psoShape.Reset(); m_psoDetail.Reset(); m_psoWeather.Reset(); m_psoTrace.Reset(); m_psoResolve.Reset(); m_psoComposite.Reset();
+    m_psoShape.Reset(); m_psoDetail.Reset(); m_psoWeather.Reset(); m_psoTrace.Reset(); m_psoResolve.Reset(); m_psoComposite.Reset(); m_psoCompositeScaled.Reset();
+    m_maskLevels.reset();
     m_rs.Reset();
     m_srvHeap = nullptr;
     m_dev = nullptr;
@@ -309,6 +311,12 @@ void CloudRenderer::RecreatePipelines(GraphicsDevice& device)
     pso.DSVFormat = DXGI_FORMAT_UNKNOWN;
     pso.SampleDesc = {1, 0};
     ThrowIfFailed(dev->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_psoComposite)));
+    {
+        auto psScaled = ShaderCompiler::LoadFromFile(m_shaderDir + L"CloudCompositeScaled_PS.cso");
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC sc = pso;
+        sc.PS = {psScaled.GetData(), psScaled.GetSize()};
+        ThrowIfFailed(dev->CreateGraphicsPipelineState(&sc, IID_PPV_ARGS(&m_psoCompositeScaled)));
+    }
 
     // 雲の影の適用(影マスク R8 へ書く全画面 PS。ブレンドなし = 前段のマスクは PS が自分で読んで掛ける)
     auto psShadow = ShaderCompiler::LoadFromFile(m_shaderDir + L"CloudShadowApply_PS.cso");
@@ -482,12 +490,12 @@ void CloudRenderer::Record(ID3D12GraphicsCommandList* cmd, u32 frameIndex, Graph
 }
 
 void CloudRenderer::DrawComposite(ID3D12GraphicsCommandList* cmd, D3D12_GPU_VIRTUAL_ADDRESS atmCb, D3D12_GPU_DESCRIPTOR_HANDLE atmSrv,
-                                  D3D12_GPU_DESCRIPTOR_HANDLE depthSrv)
+                                  D3D12_GPU_DESCRIPTOR_HANDLE depthSrv, bool scaled)
 {
     if (!m_ready || !m_histValid) return;
     // CloudCB は合成で使う値(基準高度など)が要る。直近の Record のスロットをそのまま使う(行列以外は同じ)
     BindCommon(cmd, false, atmCb, atmSrv, m_cb->GetGpuAddress(m_lastSlot), 5 + m_cur * 2, 2, 6, depthSrv);
-    cmd->SetPipelineState(m_psoComposite.Get());
+    cmd->SetPipelineState(scaled ? m_psoCompositeScaled.Get() : m_psoComposite.Get());
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cmd->IASetVertexBuffers(0, 0, nullptr);
     cmd->IASetIndexBuffer(nullptr);
@@ -532,7 +540,7 @@ void CloudRenderer::WriteNullExtras()
         m_dev->CreateUnorderedAccessView(nullptr, nullptr, &u, m_srvHeap->GetCpuHandle(m_uavBlock + 11 + i));
 }
 
-bool CloudRenderer::CreateMask(u32 w, u32 h)
+bool CloudRenderer::CreateMask(ID3D12GraphicsCommandList* cmd, u32 w, u32 h)
 {
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -547,6 +555,33 @@ bool CloudRenderer::CreateMask(u32 w, u32 h)
     cv.Format = DXGI_FORMAT_R8_UNORM;
     cv.Color[0] = cv.Color[1] = cv.Color[2] = cv.Color[3] = 1.0f;
     Microsoft::WRL::ComPtr<ID3D12Resource> r;
+    if (reslevel::Active())
+    {
+        // 動的解像度: GPU を待たずに段階の大きさへ替える（記述子もレベルごと）
+        if (!m_maskLevels) m_maskLevels = std::make_unique<LeveledTexture>();
+        if (m_mask.res && !m_maskLevels->Current()) DeferredRelease::Defer(std::move(m_mask.res), nullptr);
+        bool created = false;
+        LeveledTexture::Entry* e = m_maskLevels->Use(m_dev, desc, &cv, kSrvState, m_mask.state, m_srvHeap, 1, created);
+        if (!e) return false;
+        reslevel::Flush(cmd);
+        m_mask.res = e->res;
+        m_mask.state = kSrvState;
+        m_maskW = w; m_maskH = h;
+        m_maskSrv = e->desc;
+        m_dev->CreateRenderTargetView(m_mask.res.Get(), nullptr, m_rtvHeap->GetCPUDescriptorHandleForHeapStart());
+        if (created)
+        {
+            m_mask.res->SetName(L"CloudShadowMask");
+            D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+            sv.Format = DXGI_FORMAT_R8_UNORM; sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            sv.Texture2D.MipLevels = 1;
+            m_dev->CreateShaderResourceView(m_mask.res.Get(), &sv, m_srvHeap->GetCpuHandle(m_maskSrv));
+        }
+        return true;
+    }
+    m_maskLevels.reset();
+    m_maskSrv = m_srvBlock + 10;
     if (FAILED(m_dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, kSrvState, &cv, IID_PPV_ARGS(&r)))) return false;
     r->SetName(L"CloudShadowMask");
     m_mask.res = r;
@@ -567,7 +602,7 @@ u32 CloudRenderer::RecordShadow(ID3D12GraphicsCommandList* cmd, u32 frameIndex, 
 {
     if (!m_ready || !m_psoShadowMap || !m_psoShadowApply || w == 0 || h == 0) return DescriptorHeap::kInvalidIndex;
     if (!m_noiseReady) GenerateNoise(cmd, frameIndex);
-    if (NeedsMaskResize(w, h) && !CreateMask(w, h)) return DescriptorHeap::kInvalidIndex;   // 呼び出し側が GPU を待ってある前提
+    if (NeedsMaskResize(w, h) && !CreateMask(cmd, w, h)) return DescriptorHeap::kInvalidIndex;   // 呼び出し側が GPU を待ってある前提
 
     Cb cb{};
     cb.resX = w; cb.resY = h;
@@ -605,7 +640,7 @@ u32 CloudRenderer::RecordShadow(ID3D12GraphicsCommandList* cmd, u32 frameIndex, 
     cmd->IASetIndexBuffer(nullptr);
     cmd->DrawInstanced(3, 1, 0, 0);
     Barrier(cmd, mk, 1, kSrvState);
-    return m_srvBlock + 10;
+    return m_maskSrv;
 }
 
 void CloudRenderer::RecordSkyCubeClouds(ID3D12GraphicsCommandList* cmd, u32 frameIndex, GraphicsDevice& /*device*/, const CloudSettings& s,

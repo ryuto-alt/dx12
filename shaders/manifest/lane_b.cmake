@@ -39,6 +39,9 @@ uno_shader(NAME VfxVelocity_PS FILE vfx/VfxVelocity.hlsl ENTRY PSMain PROFILE ps
 uno_shader(NAME VfxCoverage_PS FILE vfx/VfxSortedDraw.hlsl ENTRY PSMain PROFILE ps_6_6 DEFINES VFX_COVERAGE=1 NEW)
 # Combine-LUT（W3-B4 / B5）。32^3 の 3D LUT へ 白の補正 → グレーディング → トーンマップ → 符号化 を焼く
 uno_shader(NAME CombineLut_CS FILE post/CombineLut.hlsl ENTRY CSMain PROFILE cs_6_0 NEW)
+# 動的解像度（DRS）: 段階が変わった直後に RT 影の履歴を今の大きさへ写す / 固定の大きさで解いた雲を UV で合成する（どちらも DRS が ON の間だけ）
+uno_shader(NAME RtShadowHistResample_PS FILE raytracing/RtShadowHistResample.hlsl ENTRY PSMain PROFILE ps_6_6 NEW)
+uno_shader(NAME CloudCompositeScaled_PS FILE atmosphere/CloudMarch.hlsl ENTRY PSCompositeScaled PROFILE ps_6_0 NEW)
 # ==== lane-B:shaders end ====
 
 # ==== lane-B:bs begin ====

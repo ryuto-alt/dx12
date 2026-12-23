@@ -4,6 +4,7 @@
 #include "renderer/StagePriority.h"
 #include "graphics/GraphicsDevice.h"
 #include "graphics/DescriptorHeap.h"
+#include "graphics/ResolutionLevels.h"
 #include "graphics/Buffer.h"
 #include "graphics/FrameResources.h"
 #include "resource/ShaderCompiler.h"
@@ -154,7 +155,11 @@ void ScreenSpaceShadowPass::RecreatePipelines(GraphicsDevice& device)
 
 void ScreenSpaceShadowPass::ReleaseTargets()
 {
-    if (m_srvHeap && m_block != 0xFFFFFFFFu) m_srvHeap->FreeBlock(m_block, 10);
+    if (m_levels[0])
+    {
+        if (!reslevel::InScope()) for (auto& l : m_levels) l.reset();   // 動的解像度をやめた（記述子は m_levels[0] が返す）
+    }
+    else if (m_srvHeap && m_block != 0xFFFFFFFFu) m_srvHeap->FreeBlock(m_block, 10);
     m_block = 0xFFFFFFFFu;
     for (auto& m : m_mask) m.Reset();
     m_packed.Reset();
@@ -164,23 +169,38 @@ void ScreenSpaceShadowPass::ReleaseTargets()
 void ScreenSpaceShadowPass::CreateTargets(GraphicsDevice& device)
 {
     auto* dev = device.GetDevice();
-    m_block = m_srvHeap->AllocateBlock(10);
-    if (m_block == DescriptorHeap::kInvalidIndex)
+    const bool leveled = reslevel::InScope();
+    if (!leveled) m_block = m_srvHeap->AllocateBlock(10);
+    if (!leveled && m_block == DescriptorHeap::kInvalidIndex)
     {
         Logger::Error("ScreenSpaceShadowPass: ディスクリプタブロックの確保に失敗した");
         m_block = 0xFFFFFFFFu;
         return;
     }
     D3D12_HEAP_PROPERTIES heap{}; heap.Type = D3D12_HEAP_TYPE_DEFAULT;
-    auto makeTex = [&](DXGI_FORMAT fmt, const wchar_t* name, Microsoft::WRL::ComPtr<ID3D12Resource>& out)
+    // 戻り値 = 新しく作った（記述子を書く）。leveled では既にあるレベルへ差し替えるだけのことがある。
+    auto makeTex = [&](DXGI_FORMAT fmt, const wchar_t* name, Microsoft::WRL::ComPtr<ID3D12Resource>& out, u32 slot, D3D12_RESOURCE_STATES leaving) -> bool
     {
         D3D12_RESOURCE_DESC d{};
         d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; d.Width = m_width; d.Height = m_height;
         d.DepthOrArraySize = 1; d.MipLevels = 1; d.Format = fmt; d.SampleDesc = {1, 0};
         d.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN; d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        if (leveled)
+        {
+            if (!m_levels[slot]) m_levels[slot] = std::make_unique<LeveledTexture>();
+            bool created = false;
+            LeveledTexture::Entry* e = m_levels[slot]->Use(dev, d, nullptr, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, leaving,
+                                                           m_srvHeap, slot == 0 ? 10u : 0u, created);
+            if (!e) ThrowIfFailed(E_OUTOFMEMORY);
+            out = e->res;
+            if (slot == 0) m_block = e->desc;
+            if (created) out->SetName(name);
+            return created;
+        }
         ThrowIfFailed(dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d,
             D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&out)));
         out->SetName(name);
+        return true;
     };
     auto makeViews = [&](ID3D12Resource* r, DXGI_FORMAT fmt, u32 uavIdx, u32 srvIdx)
     {
@@ -193,12 +213,12 @@ void ScreenSpaceShadowPass::CreateTargets(GraphicsDevice& device)
     static const wchar_t* const kNames[kLights] = {L"ScreenShadowSun", L"ScreenShadowLocal0", L"ScreenShadowLocal1", L"ScreenShadowLocal2"};
     for (u32 i = 0; i < kLights; ++i)
     {
-        makeTex(kMaskFormat, kNames[i], m_mask[i]);
-        makeViews(m_mask[i].Get(), kMaskFormat, m_block + i, m_block + 4 + i);
+        if (makeTex(kMaskFormat, kNames[i], m_mask[i], i, m_maskState[i]))
+            makeViews(m_mask[i].Get(), kMaskFormat, m_block + i, m_block + 4 + i);
         m_maskState[i] = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     }
-    makeTex(kPackedFormat, L"ScreenShadowPacked", m_packed);
-    makeViews(m_packed.Get(), kPackedFormat, m_block + 8, m_block + 9);
+    if (makeTex(kPackedFormat, L"ScreenShadowPacked", m_packed, kLights, m_packedState))
+        makeViews(m_packed.Get(), kPackedFormat, m_block + 8, m_block + 9);
     m_packedState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     m_resourcesOk = true;
 }

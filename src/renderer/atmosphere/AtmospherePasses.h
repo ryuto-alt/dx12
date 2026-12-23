@@ -93,6 +93,7 @@ public:
         ID3D12Resource*             sceneColor = nullptr;
         D3D12_GPU_DESCRIPTOR_HANDLE depthSrv{};
         u32 width = 0, height = 0;
+        bool scaled = false;   // 雲の大きさ != 描く先の大きさ（動的解像度。UV で引く合成を使う）
     };
     explicit CloudCompositePass(const Inputs& in) : m_in(in) {}
     const char* Name() const override { return "CloudComposite"; }
@@ -108,7 +109,7 @@ public:
         ctx.native->OMSetRenderTargets(1, &m_in.sceneRtv, FALSE, nullptr);
         ctx.cmd->SetViewportAndScissor(m_in.width, m_in.height);
         ctx.cmd->SetDescriptorHeap(ctx.srvHeap->GetHeap());
-        m_in.clouds->DrawComposite(ctx.native, m_in.atmCb, m_in.atmSrv, m_in.depthSrv);
+        m_in.clouds->DrawComposite(ctx.native, m_in.atmCb, m_in.atmSrv, m_in.depthSrv, m_in.scaled);
     }
 
 private:

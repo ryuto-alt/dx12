@@ -23,6 +23,7 @@
 #include <string>
 
 #include "core/Types.h"
+#include "graphics/ResolutionLevels.h"
 #include "renderer/atmosphere/AtmosphereSettings.h"
 
 namespace dx12e
@@ -79,7 +80,7 @@ public:
                 D3D12_GPU_VIRTUAL_ADDRESS atmCb, D3D12_GPU_DESCRIPTOR_HANDLE atmSrv);
     // 合成。呼び出し側が RT・ビューポート・シザー・ディスクリプタヒープを張っておくこと。Record の後。
     void DrawComposite(ID3D12GraphicsCommandList* cmd, D3D12_GPU_VIRTUAL_ADDRESS atmCb, D3D12_GPU_DESCRIPTOR_HANDLE atmSrv,
-                       D3D12_GPU_DESCRIPTOR_HANDLE depthSrv);
+                       D3D12_GPU_DESCRIPTOR_HANDLE depthSrv, bool scaled = false);   // scaled: 雲の大きさ != 描く先の大きさ（UV で引く）
 
     // ---- 雲の影(地面・建物に落ちる)----
     // 1) 太陽に垂直な正射の影マップ(kShadowRes^2・R16F。太陽方向に雲層を積分した透過率)を compute で作り、
@@ -115,7 +116,7 @@ private:
     void BindCommon(ID3D12GraphicsCommandList* cmd, bool compute, D3D12_GPU_VIRTUAL_ADDRESS atmCb, D3D12_GPU_DESCRIPTOR_HANDLE atmSrv,
                     D3D12_GPU_VIRTUAL_ADDRESS cloudCb, u32 histSrvPair, u32 outUav, u32 volUav, D3D12_GPU_DESCRIPTOR_HANDLE depthSrv,
                     const D3D12_GPU_DESCRIPTOR_HANDLE* prevMask = nullptr, const D3D12_GPU_DESCRIPTOR_HANDLE* cubeUav = nullptr);
-    bool CreateMask(u32 w, u32 h);
+    bool CreateMask(ID3D12GraphicsCommandList* cmd, u32 w, u32 h);
     void WriteNullExtras();
     D3D12_GPU_DESCRIPTOR_HANDLE Srv(u32 i) const;
     D3D12_GPU_DESCRIPTOR_HANDLE Uav(u32 i) const;
@@ -128,12 +129,15 @@ private:
 
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rs;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoShape, m_psoDetail, m_psoWeather, m_psoTrace, m_psoResolve, m_psoComposite;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoCompositeScaled;   // 雲の大きさが内部解像度と違うとき（動的解像度）
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoShadowMap, m_psoShadowApply, m_psoCubeCloud;
 
     Tex m_shape, m_detail, m_weather;
     Tex m_shadowMap, m_mask, m_cubeCopy;          // 影マップ(R16F)/ 影マスク(R8・RTV)/ 空キューブの一時コピー
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> m_rtvHeap;   // 影マスクの RTV(1 本)
     u32 m_maskW = 0, m_maskH = 0;
+    std::unique_ptr<LeveledTexture> m_maskLevels;   // 動的解像度の間だけ: 影マスクをレベルごとに同じヒープへ置く
+    u32 m_maskSrv = 0xFFFFFFFFu;                    // 影マスクの SRV（通常は m_srvBlock + 10、動的解像度ではレベルごと）
     ID3D12Resource* m_cubeUavFor = nullptr;        // 空キューブの mip UAV を作った対象(変わったら作り直す)
     Tex m_traceC, m_traceD;
     Tex m_histC[2], m_histD[2];

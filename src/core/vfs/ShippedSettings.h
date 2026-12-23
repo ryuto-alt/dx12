@@ -25,7 +25,7 @@ inline constexpr const char* kShippedSettingsEntry = "__settings_defaults__";
 inline constexpr const char* kShippedInputEntry    = "__input_bindings_defaults__";
 
 inline constexpr const char* kShippedSettingKeys[] = {
-    "video_vsync", "video_fps", "render_scale",
+    "video_vsync", "video_fps", "render_scale", "drs_enabled", "drs_target_ms", "drs_min_scale", "drs_max_scale",
     "shadow_quality", "shadow_csm_lambda", "shadow_csm_band", "shadow_depth_bias",
     "texture_compression", "render_instancing", "instance_gpu_threshold", "render_clustered",
     "render_depth_prepass", "render_occlusion_culling",

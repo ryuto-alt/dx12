@@ -14,6 +14,7 @@
 #include <string>
 
 #include "core/Types.h"
+#include "graphics/ResolutionLevels.h"   // unique_ptr<LeveledTexture>
 #include "renderer/ContactShadowSettings.h"
 #include "renderer/ContactShadowPass.h"
 
@@ -78,6 +79,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoSweep, m_psoPack;
     Microsoft::WRL::ComPtr<ID3D12Resource>      m_mask[kLights];   // 灯ごとの R8
     Microsoft::WRL::ComPtr<ID3D12Resource>      m_packed;          // RGBA8
+    std::unique_ptr<LeveledTexture>             m_levels[kLights + 1];   // 動的解像度の間だけ（マスク 4 + 詰め）。記述子は [0] がまとめて持つ
     D3D12_RESOURCE_STATES m_maskState[kLights]{};
     D3D12_RESOURCE_STATES m_packedState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     std::unique_ptr<ConstantBuffer> m_lightCB;

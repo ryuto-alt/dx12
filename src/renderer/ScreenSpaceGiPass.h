@@ -112,6 +112,7 @@ public:
 private:
     void CreateRootSignature(GraphicsDevice& device);
     void CreateTargets(GraphicsDevice& device);
+    GraphicsDevice* m_device = nullptr;   // 動的解像度の履歴の差し替え用
 
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rootSig;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoDownsample;

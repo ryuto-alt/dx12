@@ -161,6 +161,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoShadowTrace;      // RG16F 出力のトレース
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoShadowTemporal;   // RGBA16F
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoShadowSpatial;    // R8
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoShadowHistResample;   // 動的解像度: 段階が変わった直後に影の履歴を今の大きさへ写す
     // W2-CF7: 影デノイザ V2（RtSettings::shadowDenoiseV2。hitT を渡すトレース + STBN）。
     // .cso が無い（ビルドし忘れ）/ STBN を読めないときは null / false のまま = V1 で描く。
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoShadowTraceV2;

@@ -10,6 +10,7 @@
 #include <wrl/client.h>
 
 #include "core/Types.h"
+#include "graphics/ResolutionLevels.h"
 
 namespace dx12e
 {
@@ -81,10 +82,12 @@ private:
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rs;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoReduce, m_psoDepthWrite, m_psoComposite, m_psoCoverage;
     Microsoft::WRL::ComPtr<ID3D12Resource> m_color, m_minmax, m_depth;
+    LeveledTexture m_levels[3];   // 動的解像度の間だけ（color / minmax / depth）
     D3D12_RESOURCE_STATES m_colorState = D3D12_RESOURCE_STATE_COMMON, m_minmaxState = D3D12_RESOURCE_STATE_COMMON, m_depthState = D3D12_RESOURCE_STATE_COMMON;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> m_rtvHeap, m_dsvHeap;
     D3D12_CPU_DESCRIPTOR_HANDLE m_rtv{}, m_dsv{}, m_dsvRo{};
     u32 m_colorSrv = 0xFFFFFFFFu, m_minmaxSrv = 0xFFFFFFFFu, m_minmaxUav = 0xFFFFFFFFu;
+    u32 m_baseSrv[3] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};   // 動的解像度の間、元の番号を覚えておく
     // 縁の画素のカウンタ（4B）と読み戻し（4 本のリング）
     Microsoft::WRL::ComPtr<ID3D12Resource> m_edge, m_edgeZero, m_edgeRb[4];
     D3D12_RESOURCE_STATES m_edgeState = D3D12_RESOURCE_STATE_COMMON;

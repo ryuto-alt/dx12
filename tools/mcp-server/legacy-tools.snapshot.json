@@ -1,7 +1,7 @@
 {
  "_doc": "旧 220 ツールの tools/list を固定したスナップショット(scripts/gen_legacy_snapshot.mjs で生成/--check で検査)。sha256 は M0 時点の tools/list の 1 ツール分の JSON.stringify(legacy モードと完全一致)。semSha256 は outputSchema と M3 が足した destructiveHint を外した『意味的な同一性』のハッシュ(full / core 面の旧ツールはこちらで比較)。outputSchemaBytes は M3 で削った outputSchema の JSON バイト数。",
  "count": 220,
- "totalBytes": 443081,
+ "totalBytes": 444312,
  "outputSchemaBytesTotal": 61509,
  "tools": [
   {
@@ -1519,10 +1519,12 @@
   },
   {
    "name": "dx12_get_render_scale",
-   "sha256": "eb67f3406ff5a5768bcfad6349cdd309f8df430321ec6a2d4a11bb57e9543d53",
-   "semSha256": "0a6688717ca7b847d75a06c98d6d558f527e847804430e955f2feb7b68373380",
+   "sha256": "217d08d5e38626fd3557d1401532d04f07ac2b19ec0ebf93a45a269aabec7023",
+   "semSha256": "4b685953c9804b80e22df5b20952618b09a06e4073ad7ef26d4c90b89ed66e24",
    "outputSchemaBytes": 303,
-   "argKeys": [],
+   "argKeys": [
+    "drsHistory"
+   ],
    "annotations": {
     "title": "内部解像度スケール取得",
     "openWorldHint": false,
@@ -1531,11 +1533,16 @@
   },
   {
    "name": "dx12_set_render_scale",
-   "sha256": "1893edf6194e2fd4aa30f248f592a57e01d6fec638e227eb3dd0d671c4c7530c",
-   "semSha256": "02b2df726d12072cd89bd725fd5daa22948207711b28ad40ab8d37f82983ccf4",
+   "sha256": "1a2bc10d6f644f669243c175ab6e0e670eaffd73b57d3eb0180418bd9cd2b492",
+   "semSha256": "2030baad6b090c7370f3210625f6298c9998d60e7ed5e701a8e24869ecafd428",
    "outputSchemaBytes": 303,
    "argKeys": [
-    "scale"
+    "scale",
+    "drs",
+    "drsTargetMs",
+    "drsMinScale",
+    "drsMaxScale",
+    "drsForceScale"
    ],
    "annotations": {
     "title": "内部解像度スケール変更",

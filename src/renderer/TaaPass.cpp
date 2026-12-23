@@ -5,6 +5,7 @@
 #include "graphics/GraphicsDevice.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/RenderTarget.h"
+#include "graphics/ResolutionLevels.h"
 #include "graphics/CommandList.h"
 #include "resource/ShaderCompiler.h"
 #include "core/Assert.h"
@@ -236,7 +237,9 @@ void TaaPass::Resize(GraphicsDevice& device, u32 width, u32 height)
     for (u32 i = 0; i < 2; ++i)
         if (m_history[i]) m_history[i]->Resize(device, width, height);
     m_historyValid = false;   // リサイズで履歴の座標系が変わる＝捨てる
-    ReleaseV2Textures();      // W2-BD-B2: v2 の履歴は次の ResolveV2 で作り直す
+    // 動的解像度の段階だけが変わったときは、TAAU の履歴（表示解像度・UV で引く）を残す。大きさが合わなければ EnsureV2Textures が作り直す。
+    if (!reslevel::KeepHistory())
+        ReleaseV2Textures();  // W2-BD-B2: v2 の履歴は次の ResolveV2 で作り直す
 }
 
 void TaaPass::Resize(GraphicsDevice& device, u32 renderW, u32 renderH, u32 outW, u32 outH)

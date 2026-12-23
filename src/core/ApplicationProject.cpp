@@ -1216,6 +1216,7 @@ void Application::LoadProject(const ProjectInfo& info)
         const f32 s = std::clamp(static_cast<f32>(PersistGet("render_scale", 1.0)), 0.25f, 1.0f);
         if (s != m_renderScale) { m_renderScale = s; m_renderResFlush = true; }
         Logger::Info("レンダー解像度スケール: {:.2f}", m_renderScale);
+        AppAccess::DrsLoad(*this);   // 動的解像度（drs_enabled ほか。既定 OFF）
     }
 
     // BC7/BC5 テクスチャ圧縮（settings.json "texture_compression"、既定 1）。

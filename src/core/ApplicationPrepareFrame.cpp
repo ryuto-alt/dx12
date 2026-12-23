@@ -364,7 +364,7 @@ void Application::PrepareFrame(RenderFrameContext& frame)
         if (m_dlssThisFrame && m_upscaler && m_commandQueue)
         {
             const bool ready = m_upscaler->PrepareDlssFeature(m_commandQueue->GetQueue(),
-                upscale::ClampQuality(taaCfg.dlssQuality), [this]() { m_commandQueue->WaitIdle(); });
+                AppAccess::DrsDlssQuality(upscale::ClampQuality(taaCfg.dlssQuality)), [this]() { m_commandQueue->WaitIdle(); });
             if (!ready)
             {
                 dlssBuilding = m_upscaler->DlssFeatureBuilding();

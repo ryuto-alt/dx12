@@ -1475,6 +1475,7 @@ bool VfxSystem::EnsureLowRes(StageCtx& ctx)
     if (FAILED(ctx.cmd->GetDevice(IID_PPV_ARGS(&dev)))) return false;
     const u64 before = m_lowRes.VramBytes();
     if (!m_lowRes.Resize(dev.Get(), ctx.descriptors, ctx.internalW, ctx.internalH)) return false;
+    reslevel::Flush(ctx.cmd);   // 動的解像度の段階が変わった直後だけ（ふだんは何もしない）
     m_vram += m_lowRes.VramBytes() - before;   // 作り直しのときは差分だけ
     return true;
 }

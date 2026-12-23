@@ -3,6 +3,7 @@
 #include "graphics/GraphicsDevice.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/RenderTarget.h"
+#include "graphics/ResolutionLevels.h"
 #include "graphics/Buffer.h"
 #include "graphics/FrameResources.h"
 #include "resource/ShaderCompiler.h"
@@ -138,6 +139,7 @@ bool RtReflectionPass::EnsureTargets(GraphicsDevice& device, bool half)
     const u32 tw = half ? (m_width + 1) / 2 : m_width;
     const u32 th = half ? (m_height + 1) / 2 : m_height;
     const float zero[4] = {0, 0, 0, 0};
+    const bool  keepHistory = reslevel::KeepHistory() && reslevel::InScope() && half == m_half;
     if (!m_rt[0])
     {
         for (u32 i = 0; i < 5; ++i)
@@ -157,11 +159,14 @@ bool RtReflectionPass::EnsureTargets(GraphicsDevice& device, bool half)
         for (u32 i = 0; i < 5; ++i)
         {
             const bool full = (i == 4);
+            // 動的解像度: 履歴（1 / 2）は UV で読むので、書く直前まで旧い大きさのまま残す（Run）
+            if (keepHistory && (i == 1 || i == 2)) continue;
+            m_rt[i]->NoteState(m_state[i]);
             m_rt[i]->Resize(device, full ? m_width : tw, full ? m_height : th);
             m_state[i] = D3D12_RESOURCE_STATE_RENDER_TARGET;
         }
         m_tw = tw; m_th = th; m_half = half;
-        m_histValid = false;
+        if (!keepHistory) m_histValid = false;
     }
     return true;
 }
@@ -171,7 +176,7 @@ void RtReflectionPass::Resize(GraphicsDevice& device, u32 width, u32 height)
     if (width == 0 || height == 0) return;
     m_width = width; m_height = height;
     if (m_rt[0]) EnsureTargets(device, m_half);
-    m_histValid = false;
+    if (!reslevel::KeepHistory()) m_histValid = false;
 }
 
 u64 RtReflectionPass::GetBytes() const
@@ -193,6 +198,11 @@ u32 RtReflectionPass::Run(ID3D12GraphicsCommandList* cmd, const Desc& d, const R
 
     const u32 histRead  = 1u + (1u - m_histWrite);   // rt[1] / rt[2]
     const u32 histWrite = 1u + m_histWrite;
+    if (m_rt[histWrite]->GetWidth() != m_tw || m_rt[histWrite]->GetHeight() != m_th)   // 動的解像度の段階が変わった直後だけ
+    {
+        m_rt[histWrite]->NoteState(m_state[histWrite]);
+        if (reslevel::SyncForWrite(cmd, *m_device, *m_rt[histWrite], m_tw, m_th)) m_state[histWrite] = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    }
     const u32 scale = m_half ? 2u : 1u;
     const XMMATRIX viewProj = d.view * d.proj;
 

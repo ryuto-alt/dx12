@@ -941,6 +941,7 @@ void Application::UpdateRenderResolution()
 {
     u32 dx = 0, dy = 0, dw = 0, dh = 0;
     GetMainViewRect(dx, dy, dw, dh);   // 画面分割中はメインカメラの区画（それ以外は表示矩形そのまま）
+    if (AppAccess::DrsUpdateResolution(*this, dw, dh)) return;   // 動的解像度（既定 OFF = false）
     // ★アスペクトは表示側の値を使い続ける（Render() の renderAspect）。ここは丸めるだけ。
     u32 want = 0, wantH = 0, postW = 0, postH = 0;
     ComputeRenderSizes(dw, dh, want, wantH, postW, postH);
