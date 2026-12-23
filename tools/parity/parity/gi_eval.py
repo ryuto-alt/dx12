@@ -229,6 +229,42 @@ for _bn in ("legacy", "ddgi_current", "gi_new"):
     CONFIGS[f"{_bn}_v2"] = _with_shading(_bn, 2)
 
 
+def _with_screen_ao(base_name: str, title: str, ssgi: dict) -> dict:
+    """V2 の構成 base_name に画面空間の AO(GTAO)か SSILVB(ssgi.algorithm=1)を足した構成を作る(W3-C5)。"""
+    base = CONFIGS[base_name]
+    return {**base, "title": f"{base['title']} + {title}",
+            "set": list(base["set"]) + [("set_ssao", {"enabled": True}), ("set_ssgi", {"enabled": False, **ssgi})],
+            "reset": list(base.get("reset", [])) + [("set_ssao", {"enabled": False}), ("set_ssgi", {"algorithm": 0, "radius": 6.0, "intensity": 0.8})]}   # 構成が変えた欄は既定へ戻す(次の構成へ漏らさない)
+
+
+# W3-C5 / LS-07: 従来の「GTAO + DDGI」と SSILVB の比較。どちらも V2 の PT と比べる。
+CONFIGS["gi_new_gtao_v2"] = _with_screen_ao("gi_new_v2", "GTAO(ssao 既定)", {"algorithm": 0})
+CONFIGS["gi_new_gtao_ssgi_v2"] = _with_screen_ao("gi_new_v2", "GTAO + SSGI(既定)", {"enabled": True, "algorithm": 0})
+CONFIGS["gi_new_gtao_ssgi_v2"]["reset"] += [("set_ssgi", {"enabled": False})]
+CONFIGS["gi_new_ssilvb_v2"] = _with_screen_ao("gi_new_v2", "SSILVB(2 スライス x 12)", {"algorithm": 1, "sliceCount": 2, "sliceSteps": 12, "intensity": 1.0})
+
+
+# 半径と段の比較(半径が広いと、DDGI に平均で入っている色と画面から足す色が重なって色が濃くなる)
+for _r in (2.0, 3.0, 4.0, 5.0):
+    CONFIGS[f"gi_new_ssilvb_r{int(_r)}_v2"] = _with_screen_ao("gi_new_v2", f"SSILVB(2x12・半径 {_r:g}m)", {
+        "algorithm": 1, "sliceCount": 2, "sliceSteps": 12, "intensity": 1.0, "radius": _r})
+CONFIGS["gi_new_ssilvb_3x16_v2"] = _with_screen_ao("gi_new_v2", "SSILVB(3x16)", {"algorithm": 1, "sliceCount": 3, "sliceSteps": 16, "intensity": 1.0})
+# RT 反射も ON(解像度は起動時にシーンへ入れる。既定はフル、--reflection-half でハーフ。実行中には切り替えない)。ほかの構成は RT 反射 OFF なので、球や床に部屋が映らない
+CONFIGS["gi_new_ssilvb_rtr_v2"] = _with_screen_ao("gi_new_v2", "SSILVB(2x12) + RT 反射", {"algorithm": 1, "sliceCount": 2, "sliceSteps": 12, "intensity": 1.0})
+CONFIGS["gi_new_gtao_rtr_v2"] = _with_screen_ao("gi_new_v2", "GTAO + RT 反射", {"algorithm": 0})
+for _cn in ("gi_new_ssilvb_rtr_v2", "gi_new_gtao_rtr_v2"):
+    CONFIGS[_cn]["set"] += [("set_dxr", {"reflectionsEnabled": True})]
+    CONFIGS[_cn]["reset"] += [("set_dxr", {"reflectionsEnabled": False})]
+for _cn in ("gi_new_ssilvb_rtr", "gi_new_gtao_rtr"):   # 実際に使う条件(TAA ON)での見た目。ほかの構成は TAA OFF
+    CONFIGS[_cn + "_taa_v2"] = {**CONFIGS[_cn + "_v2"], "title": CONFIGS[_cn + "_v2"]["title"] + " + TAA",
+                                "set": CONFIGS[_cn + "_v2"]["set"] + [("set_taa", {"enabled": True})],
+                                "reset": CONFIGS[_cn + "_v2"]["reset"] + [("set_taa", {"enabled": False})]}
+CONFIGS["gi_new_ssilvb_1x12_v2"] = _with_screen_ao("gi_new_v2", "SSILVB(1x12)", {"algorithm": 1, "sliceCount": 1, "sliceSteps": 12, "intensity": 1.0})
+# 同じ設定をもう 1 回撮る構成(<名前>_rep)。構成どうしの差が、DDGI などの撮り直しのばらつきより大きいかを見る
+for _cn in ("gi_new_gtao_v2", "gi_new_gtao_ssgi_v2", "gi_new_ssilvb_v2"):
+    CONFIGS[_cn + "_rep"] = {**CONFIGS[_cn], "title": CONFIGS[_cn]["title"] + "(2 回目)"}
+
+
 def config_revision(name: str) -> int:
     return int(CONFIGS[name].get("shadingRevision", 1))
 
@@ -341,12 +377,15 @@ def render_pt(cli: EngineClient, base: Path, size: tuple[int, int], spp: int, bo
             "meta": {k: last.get(k) for k in ("gpu", "scene") if k in last}}
 
 
-def capture_raster(cli: EngineClient, base: Path, size: tuple[int, int], mode: str, settle_frames: int, det_settle: int) -> str:
+def capture_raster(cli: EngineClient, base: Path, size: tuple[int, int], mode: str, settle_frames: int, det_settle: int,
+                   shot_settle: int | None = None) -> str:
     args = {"path": str(base), "format": "pfm", "width": size[0], "height": size[1], "gizmos": False}
     if mode == "det":
         args.update({"deterministic": True, "settleFrames": det_settle})
     else:
         step(cli, settle_frames)
+        if shot_settle:   # 撮影の解像度へ切り替えると画面空間の履歴(SSGI / SSILVB)が捨てられるので、溜め直すフレーム数
+            args["settleFrames"] = shot_settle
     r = cli.call("screenshot_final", args, timeout=240)
     f = base.with_suffix(".pfm")
     files = r.get("files") or {}
@@ -362,6 +401,8 @@ def capture_all(a, scenes: list[GS.GiScene], out: Path, log) -> dict:
     """エンジンを起動して全撮影を行い、manifest(撮影したファイルの表)を返す。
     GPU が TDR で落ちる(他のエージェントが同じ GPU を使っているとき等)ことがあるので、シーン単位で最大 2 回まで起動し直して撮り直す。"""
     proj = out / "_project"
+    for s in scenes:
+        s.data["reflectionHalfRes"] = bool(getattr(a, "reflection_half", False))
     rels = GS.write_project(scenes, proj)
     size = (a.width, a.height)
     manifest: dict = {"scenes": {}, "engine": {}, "retries": []}
@@ -407,7 +448,9 @@ def capture_all(a, scenes: list[GS.GiScene], out: Path, log) -> dict:
                 apply_config(client, BASELINE_CONFIG, s)
                 step(client, 30)
                 log(f"  カメラ {cam['name']}: PT {a.spp}spp / {a.bounces} bounces")
-                entry["pt"] = render_pt(client, cdir / "pt", size, a.spp, a.bounces, a.seed, a.frame_budget_ms, a.pt_timeout, log)
+                only_v2 = all(config_revision(c) == 2 for c in a.configs)   # V1 の構成が無ければ V1 の PT は撮らない(V2 の PT で代える)
+                if not only_v2:
+                    entry["pt"] = render_pt(client, cdir / "pt", size, a.spp, a.bounces, a.seed, a.frame_budget_ms, a.pt_timeout, log)
                 if any(config_revision(c) == 2 for c in a.configs) and client.has_method("set_shading"):
                     # V2 の構成の参照は V2 の PT(PT_BRDF_V2)で撮る。リビジョンの切替は次フレーム先頭なので温めてから撮り、終わったら V1 へ戻す
                     client.call("set_shading", {"shadingRevision": 2}, timeout=60)
@@ -418,6 +461,8 @@ def capture_all(a, scenes: list[GS.GiScene], out: Path, log) -> dict:
                     finally:
                         client.call("set_shading", {"shadingRevision": 1}, timeout=60)
                     step(client, 30)
+                    if only_v2:
+                        entry["pt"] = entry["pt_v2"]
             for cn in a.configs:
                 if not have_methods[cn]:
                     entry["configs"][cn] = {"skipped": f"エンジンに MCP method {config_requires(cn)} のどれかが無い(未実装)"}
@@ -425,7 +470,7 @@ def capture_all(a, scenes: list[GS.GiScene], out: Path, log) -> dict:
                     continue
                 apply_config(client, cn, s)
                 t0 = time.time()
-                f = capture_raster(client, cdir / f"raster_{cn}", size, a.capture_mode, a.settle, a.det_settle)
+                f = capture_raster(client, cdir / f"raster_{cn}", size, a.capture_mode, a.settle, a.det_settle, a.shot_settle)
                 entry["configs"][cn] = {"file": f, "elapsedSec": round(time.time() - t0, 1)}
                 reset_config(client, cn)
                 log(f"  構成 {cn}: ラスタ撮影 {time.time() - t0:.0f}s")
@@ -723,12 +768,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--capture-mode", choices=("free", "det"), default="free")
     ap.add_argument("--settle", type=int, default=600, help="free: 撮る前に回すフレーム数")
     ap.add_argument("--det-settle", type=int, default=240, help="det: settleFrames(最大 240)")
+    ap.add_argument("--shot-settle", type=int, default=None, help="free: 撮影の解像度に切り替えてから撮るまでのフレーム数(画面空間の時間蓄積がある構成は 64 以上)")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--attach", type=int, help="起動済みエンジンへ接続だけ(起動も停止もしない)")
     ap.add_argument("--build-dir", help="engine_instance.ps1 -BuildDir(exe + DLL + shaders のスナップショット。A/B 比較用)")
     ap.add_argument("--snapshot", help="engine_instance.ps1 -FromSnapshot <lane>/<sha>(ビルドしないレーンはこれで起動する。--build-dir とは同時に使えない)")
     ap.add_argument("--recess-region", default=RECESS_REGION, help=f"C9f_recess で見る GR-1 の領域(既定 {RECESS_REGION})")
     ap.add_argument("--no-flip", action="store_true")
+    ap.add_argument("--reflection-half", action="store_true", help="RT 反射をハーフ解像度で起動する(既定はフル)")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
     for s in (sys.stdout, sys.stderr):
