@@ -1,7 +1,7 @@
 {
  "_doc": "旧 220 ツールの tools/list を固定したスナップショット(scripts/gen_legacy_snapshot.mjs で生成/--check で検査)。sha256 は M0 時点の tools/list の 1 ツール分の JSON.stringify(legacy モードと完全一致)。semSha256 は outputSchema と M3 が足した destructiveHint を外した『意味的な同一性』のハッシュ(full / core 面の旧ツールはこちらで比較)。outputSchemaBytes は M3 で削った outputSchema の JSON バイト数。",
  "count": 220,
- "totalBytes": 445560,
+ "totalBytes": 445739,
  "outputSchemaBytesTotal": 61509,
  "tools": [
   {
@@ -1612,8 +1612,8 @@
   },
   {
    "name": "dx12_get_ssgi",
-   "sha256": "5a79e4808ee0b0084db6f3a7490e27bf150c4f25e77e6f65fca7009842e9a694",
-   "semSha256": "0ae22c0708ef84a3730de4a4d0fd71cabd9794432404e8805e26b8bfa0f5fdd1",
+   "sha256": "010b1a965c491d07eec5e2ab40a4f0fb2aaf3458b5b95e937c742cd007fd6766",
+   "semSha256": "a4d985ad05faf0600c8a9f126ecfd578ac5a0d12f9b95115ca3e5f521af499c8",
    "outputSchemaBytes": 303,
    "argKeys": [],
    "annotations": {
@@ -1624,8 +1624,8 @@
   },
   {
    "name": "dx12_set_ssgi",
-   "sha256": "309b6c480cd9148d8d0ba66d4ba541051e3f9ca59743126536a0265a026eb9ee",
-   "semSha256": "f12e37812c87db55a2c9ce60283980b981c560c461835ea2a7fc36eba857ba04",
+   "sha256": "12349a3e5d86d6c2b4d86db817ccc341ce99de52db558f02bcd98bffcd69f82d",
+   "semSha256": "d7891961b624533df4108ab4afa2a1b1f5e912fc4524f5630fbbf64e21f6bdd0",
    "outputSchemaBytes": 303,
    "argKeys": [
     "enabled",
