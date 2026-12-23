@@ -28,6 +28,13 @@ const parts = argOf("--parts", "never,det,line,core,heavy").split(",");
 const debugLayer = args.includes("--debug-layer"), quick = args.includes("--quick") || debugLayer, shots = args.includes("--shots");
 if (debugLayer) process.env.DX12_D3D_DEBUG = "1";
 
+// ほかのエンジンが動いていたら始めない（GPU の時間も、負荷で動く倍率も当てにならない）。--allow-busy で外す
+if (!args.includes("--allow-busy")) {
+  const t = spawnSync("tasklist", ["/fi", "imagename eq DX12Engine.exe", "/fo", "csv", "/nh"], { encoding: "utf8", windowsHide: true }).stdout ?? "";
+  const n = t.split("\n").filter((l) => /DX12Engine\.exe/i.test(l)).length;
+  if (n > 0) { console.error(`ほかの DX12Engine が ${n} 本動いているので始めない`); process.exit(4); }
+}
+
 const project = fs.mkdtempSync(path.join(os.tmpdir(), "drs-e2e-proj-"));
 fs.cpSync(path.join(REPO_ROOT, "tests", "golden", "projects", "showcase", "sc1_yard"), project, { recursive: true });
 // 決定論の比較に使うゴールデンの場面も同じプロジェクトへ足す（元からあるファイルは変えない）
@@ -349,6 +356,12 @@ try {
     if (!debugLayer) { check(sw.length >= (quick ? 10 : 200), `切り替えを十分に拾えた（${sw.length}）`); check(hitch, "切り替えの前後と、切り替えなしの区間の差が 2 ms 以内（CPU の実働・GPU、中央値と p95）"); }
     d = await drs();
     check(d.dlssCreates === base.dlssCreates && d.switches > base.switches, `倍率を ${d.switches - base.switches} 回変えても DLSS の機能を作り直さない（作成 ${base.dlssCreates} → ${d.dlssCreates}）`);
+    if (mode === "dlss") {
+      const u0 = await c.call("get_upscaler"); await sleep(500); const u1 = await c.call("get_upscaler");
+      const e0 = u0.dlss?.evalCount ?? u0.evalCount, e1 = u1.dlss?.evalCount ?? u1.evalCount, ov = u1.dlss?.ngxOverlaps ?? u1.ngxOverlaps;
+      check(e1 > e0, `DLSS の評価が進んでいる（${e0} → ${e1}）`);
+      check(ov === 0, `NGX を 2 つのスレッドから同時に呼んでいない（${ov} 回）`);
+    }
     console.log(`切り替え計 ${d.switches} 回 / 準備 ${d.warmups} 回`);
 
     if (shots) {
