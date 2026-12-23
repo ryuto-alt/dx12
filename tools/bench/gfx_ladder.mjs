@@ -292,9 +292,10 @@ async function sample(c, o) {
 async function shot(c, o, scene, mode, id) {   // scene = シーンの項
   if (!o.shots) return;
   fs.mkdirSync(o.shots, { recursive: true });
-  const r = await c.call("screenshot_final", { deterministic: true, gizmos: false, settleFrames: 64, path: path.resolve(o.shots, `${scene.id}.${mode}.${id}.png`) }, 300_000);
+  const how = scene.reference ? { settleFrames: 90 } : { deterministic: true, settleFrames: 64 };   // 正解と比べるときは DDGI を時間で収束させる（gi_eval.py の free と同じ）
+  const r = await c.call("screenshot_final", { ...how, gizmos: false, path: path.resolve(o.shots, `${scene.id}.${mode}.${id}.png`) }, 300_000);
   console.log(`    撮影 ${r.path}`);
-  if (scene.reference) await c.call("screenshot_final", { deterministic: true, gizmos: false, settleFrames: 64, format: "pfm", path: path.resolve(o.shots, `${scene.id}.${mode}.${id}`) }, 300_000);   // 正解との差は線形 HDR で比べる
+  if (scene.reference) await c.call("screenshot_final", { ...how, gizmos: false, format: "pfm", path: path.resolve(o.shots, `${scene.id}.${mode}.${id}`) }, 300_000);   // 正解との差は線形 HDR で比べる
 }
 /** 正解（パストレーサー）を 1 枚。線形 HDR の .pfm とプレビューの .png。 */
 async function reference(c, o, scene) {
