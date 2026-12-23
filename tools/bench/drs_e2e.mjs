@@ -9,6 +9,7 @@
 //   core   段階ごとの GPU 時間、OFF → ON の交互、急な負荷への反応、切り替えのヒッチ、DLSS の作成回数、VRAM
 //   heavy  5000 体 + 点光源 64 灯の場面で、目標を下げずに（既定 15.5 ms）急な負荷へ反応するか
 //   --shots:       OFF / 固定した倍率 / 切り替え直後（静止と、カメラを動かしながら）の最終画像を <インスタンス>/drs_shots へ書く
+//   --move:        --shots に加えて、カメラを動かしながらの切り替えも撮る
 //   --debug-layer: D3D12 デバッグレイヤーの ERROR を数える（計測値は使わない）
 import fs from "node:fs";
 import os from "node:os";
@@ -303,17 +304,19 @@ try {
     if (shots) {
       const dir = path.join(inst.dir, "drs_shots"); fs.mkdirSync(dir, { recursive: true });
       const shot = async (n) => { const p = path.join(dir, `${mode}_${n}.jpg`); await c.call("screenshot_final", { path: p, format: "jpeg", quality: 92 }); return p; };
+      // 1920x1080 の等倍。出力と同じ大きさなので DRS は止まらない（下で確かめる）
+      const full = async (n) => { const p = path.join(dir, `${mode}_${n}_1080p.jpg`), w0 = (await drs()).warmups; const r = await c.call("screenshot_final", { path: p, format: "jpeg", quality: 95, width: 1920, height: 1080 }); check((await drs()).warmups === w0, `1080p の撮影 ${n} で DRS が止まらない（${r.width}x${r.height}）`); };
       const cam = (t) => c.call("set_editor_camera", { position: [3.5 + t * 0.06, 1.5, -4.5], target: [t * 0.06, 1.0, 0] });
       await HEAVY();
-      await set({ drs: false }); await waitActive(false); await sleep(3000); await shot("off");
+      await set({ drs: false }); await waitActive(false); await sleep(3000); await full("off");
       await set({ drs: true }); await waitActive(true); await sleep(mode === "dlss" ? 5000 : 1500);
-      for (const v of [1.0, 0.75, 0.5]) { await set({ drsForceScale: v }); await sleep(1500); await shot(`x${v}`); }
+      for (const v of [1.0, 0.75, 0.5]) { await set({ drsForceScale: v }); await sleep(1500); await full(`x${v}`); }
       // 静止: 切り替えの直前・直後・その次
       await set({ drsForceScale: 0.8 }); await sleep(1500);
       await shot("still_a"); await shot("still_b");
       await set({ drsForceScale: 0.75 }); await shot("still_sw0"); await shot("still_sw1");
       // 動き: 同じ軌道を「切り替えなし」「途中で 1.0 → 0.6」の 2 回
-      for (const swm of [false, true]) {
+      for (const swm of args.includes("--move") ? [false, true] : []) {
         await set({ drsForceScale: 1.0 }); await cam(0); await sleep(1500);
         for (let t = 1; t <= 14; t++) {
           await cam(t);

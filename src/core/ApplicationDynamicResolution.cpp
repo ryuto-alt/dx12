@@ -87,7 +87,9 @@ struct AppAccess::DrsImpl
         if (!a.m_scene || !a.m_camera || !a.m_graphicsDevice || !a.m_commandQueue || !a.m_gpuTimer) return "準備中";
         if (a.m_showLauncher || a.m_loading || a.Sub<LoadingState>().sceneLoadJob) return "読み込み中";
         if (a.Sub<PlayState>().deterministicCapture) return "決定論キャプチャ中";
-        if (a.Sub<McpIoState>().finalShot.OffscreenActive()) return "オフスクリーン撮影中";
+        // オフスクリーン撮影は、出力と同じ大きさならそのまま動かし続ける（画面と同じ絵を撮れる。決定論は上で止めている）
+        const auto& fs = a.Sub<McpIoState>().finalShot;
+        if (fs.OffscreenActive() && !(s.active && fs.offW == s.outW && fs.offH == s.outH)) return "オフスクリーン撮影中";
         if (a.SplitScreenCount() >= 2) return "画面分割中";
         if (a.m_ptHost && a.m_ptHost->Busy()) return "パストレーサーの実行中";
         if ((a.m_editorCtx && a.m_editorCtx->view2D) || a.m_camera->IsOrthographic()) return "正射 / 2D ビュー";
@@ -281,6 +283,8 @@ struct AppAccess::DrsImpl
                 a.BeginDeterministicHistory();
                 return true;
             }
+
+            if (a.Sub<McpIoState>().finalShot.OffscreenActive()) a.m_offscreenWasActive = true;   // 撮影後の後始末（ServiceOffscreenShot）を通す
 
             const int want = (s.forced >= 0) ? (std::min)(s.forced, s.ctl.Top()) : s.ctl.Level();
             s.switchedNow = false;
