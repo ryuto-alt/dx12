@@ -454,7 +454,11 @@ bool BeginModal(const char* id, ImGuiWindowFlags flags, ModalKind kind)
         const float topY = v2m ? vp->Pos.y + vp->Size.y * 0.16f : vp->Pos.y + Lx(L.modalTop);
         ImGui::SetNextWindowPos(ImVec2(vp->GetCenter().x, topY), ImGuiCond_Appearing, ImVec2(0.5f, 0.0f));
         ImGui::SetNextWindowSizeConstraints(ImVec2(v2m ? v2e::PF(560.0f) : Lx(L.modalMinW), 0.0f), ImVec2(v2m ? v2e::PF(760.0f) : Lx(L.modalMaxW), FLT_MAX));
-        const float a = anim::Animate(ImGui::GetID("##uiModalIn"), open ? 1.0f : 0.0f, anim::dur::kPaletteIn);
+        // ★動きの状態はモーダルごとに持つ。共用すると、閉じているモーダルの呼び出しが毎フレーム 0 へ引き戻し、
+        //   開いたモーダルは不透明度 0 のまま（ImGui は窓ごと描かない）入力だけを止める。
+        // ★開いている間は 0 にしない。不透明度 0 の窓は ImGui が中身を飛ばすので、開いた最初のフレームの初期フォーカスが効かない。
+        const float in = anim::Animate(ImHashStr("##uiModalIn", 0, mid), open ? 1.0f : 0.0f, anim::dur::kPaletteIn);
+        const float a = std::max(in, 1.0f / 255.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, th::HairPx());
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * a);
         pushedVars = 2;
