@@ -8,13 +8,11 @@
 //   3. 重い設定へ急に切り替え: 下げ始めるまでのフレーム数、落ち着いた後の p95、軽くした後に上限へ戻るか
 //   4. 切り替えのフレームと、切り替えの無いフレームの差（CPU / GPU）
 //   5. DLSS の機能の作成回数（倍率の変更で増えない）と RT のヒープの大きさ
-//   --shots:       固定した倍率・切り替え直後の最終画像を <インスタンス>/drs_shots へ書く（切り替え直後の差も数える）
+//   --shots:       OFF / 固定した倍率 / 切り替え直後（静止と、カメラを動かしながら）の最終画像を <インスタンス>/drs_shots へ書く
 //   --debug-layer: D3D12 デバッグレイヤーの ERROR を数える（計測値は使わない）
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createRequire } from "node:module";
-import { spawnSync } from "node:child_process";
 import { launchInstance, connect, sleep, REPO_ROOT } from "./lib/engine.mjs";
 
 const args = process.argv.slice(2);
@@ -129,7 +127,7 @@ try {
       const lv = (await c.call("get_vram_budget")).local.dxgi.usageBytes / 1048576;
       vram[on ? "on" : "off"].push(lv);
       if (!on) check(dd.rtHeapBytes === 0, `OFF では段階の RT を持たない（${dd.rtHeapBytes} バイト）`);
-      console.log(`    フレーム時間 ${JSON.stringify(ps.frameMs ?? ps.frame ?? null)} / VRAM ${lv.toFixed(0)} MB（段階の RT ${(dd.rtHeapBytes / 1048576).toFixed(0)} MB）`);
+      console.log(`    フレーム時間 ${JSON.stringify(ps.frameTimeMs ?? ps.frameMs ?? ps.frame ?? Object.keys(ps))} / VRAM ${lv.toFixed(0)} MB（段階の RT ${(dd.rtHeapBytes / 1048576).toFixed(0)} MB）`);
       console.log(`${on ? "ON " : "OFF"} GPU 中央 ${f2(med(gpu))} / p95 ${f2(pct(gpu, 0.95))} ms、倍率 ${dd.scale.toFixed(2)}`);
       if (on && !debugLayer) check(pct(gpu, 0.95) <= target * 1.02, `ON の p95 が目標以内（${f2(pct(gpu, 0.95))} <= ${f2(target)}）`);
     }
@@ -201,18 +199,26 @@ try {
 
     if (shots) {
       const dir = path.join(inst.dir, "drs_shots"); fs.mkdirSync(dir, { recursive: true });
-      const shot = async (n) => { const p = path.join(dir, `${mode}_${n}.png`); await c.call("screenshot_final", { path: p }); return p; };
+      const shot = async (n) => { const p = path.join(dir, `${mode}_${n}.jpg`); await c.call("screenshot_final", { path: p, format: "jpeg", quality: 92 }); return p; };
+      const cam = (t) => c.call("set_editor_camera", { position: [3.5 + t * 0.06, 1.5, -4.5], target: [t * 0.06, 1.0, 0] });
       await HEAVY();
-      const files = {};
-      for (const s of [1.0, 0.75, 0.5]) { await set({ drsForceScale: s }); await sleep(1500); files[s] = await shot(`x${s}`); }
+      await set({ drs: false }); await waitActive(false); await sleep(3000); await shot("off");
+      await set({ drs: true }); await waitActive(true); await sleep(mode === "dlss" ? 5000 : 1500);
+      for (const v of [1.0, 0.75, 0.5]) { await set({ drsForceScale: v }); await sleep(1500); await shot(`x${v}`); }
+      // 静止: 切り替えの直前・直後・その次
       await set({ drsForceScale: 0.8 }); await sleep(1500);
-      const a0 = await shot("before"), a1 = await shot("still");
-      await set({ drsForceScale: 0.75 });
-      const b0 = await shot("switch0"), b1 = await shot("switch1");
-      const PNG = createRequire(import.meta.url)(path.join(path.dirname(spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: REPO_ROOT, encoding: "utf8" }).stdout.trim()), "tools", "mcp-server", "node_modules", "pngjs")).PNG;
-      const rd = (p) => PNG.sync.read(fs.readFileSync(p));
-      const diff = (p, q) => { const x = rd(p), y = rd(q); if (x.width !== y.width) return NaN; let s = 0; for (let i = 0; i < x.data.length; i++) s += Math.abs(x.data[i] - y.data[i]); return s / x.data.length; };
-      console.log(`平均差（0..255）: 静止どうし ${f2(diff(a0, a1))} / 切り替え直後 ${f2(diff(a1, b0))} / その次 ${f2(diff(b0, b1))}`);
+      await shot("still_a"); await shot("still_b");
+      await set({ drsForceScale: 0.75 }); await shot("still_sw0"); await shot("still_sw1");
+      // 動き: 同じ軌道を「切り替えなし」「途中で 1.0 → 0.6」の 2 回
+      for (const swm of [false, true]) {
+        await set({ drsForceScale: 1.0 }); await cam(0); await sleep(1500);
+        for (let t = 1; t <= 14; t++) {
+          await cam(t);
+          if (swm && t === 10) await set({ drsForceScale: 0.6 });
+          if (t >= 9 && t <= 12) await shot(`move_${swm ? "sw" : "no"}_${t}`); else await sleep(16);
+        }
+      }
+      await cam(0);
       console.log(`画像: ${dir}`);
       await LIGHT();
     }
