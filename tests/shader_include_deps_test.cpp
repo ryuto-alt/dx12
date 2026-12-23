@@ -156,7 +156,7 @@ std::vector<Entry> ParseRegistry(const std::string& src)
             continue;
         }
         // deps 行（.hlsli を並べた行）
-        if (trimmed.find(".hlsli\"") != std::string::npos)
+        if (trimmed.find(".hlsli\"") != std::string::npos || trimmed.find(".hlsl\"") != std::string::npos)   // .hlsl を取り込む .hlsl もある（RtReflectionV2）
         {
             std::size_t p = 0;
             while ((p = trimmed.find('"', p)) != std::string::npos)
@@ -164,7 +164,7 @@ std::vector<Entry> ParseRegistry(const std::string& src)
                 const std::size_t e = trimmed.find('"', p + 1);
                 if (e == std::string::npos) break;
                 const std::string tok = trimmed.substr(p + 1, e - p - 1);
-                if (tok.size() > 6 && tok.compare(tok.size() - 6, 6, ".hlsli") == 0)
+                if (tok.ends_with(".hlsli") || tok.ends_with(".hlsl"))
                     cur.deps.insert(Lower(tok));
                 p = e + 1;
             }
