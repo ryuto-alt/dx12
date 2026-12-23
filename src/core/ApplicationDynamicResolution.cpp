@@ -6,6 +6,8 @@
 //
 // 出力（ポスト後段）は常に表示解像度。内部解像度の絵は DLSS、使えない / 選んでいないときは TAAU で表示解像度へ解く
 // （どちらも履歴が表示解像度なので、内部解像度が変わっても残像も飛びも出ない）。
+// 上限の既定は「自動」= OFF のときに使う内部解像度（DLSS は品質モード、TAAU は taauScale、それ以外は render_scale）。
+// ON にしても OFF より細かくは描かず、重いときだけ下げる。上限を明示したときだけ、余った時間をその倍率まで画質に回す。
 // 既定 OFF。設定は settings.json（drs_enabled / drs_target_ms / drs_min_scale / drs_max_scale）で、シーンには書かない。
 // OFF・決定論キャプチャ・オフスクリーン撮影・画面分割・2D / 正射・TAA 無効のときは従来の経路（UpdateRenderResolution）がそのまま動く。
 // ===========================================================================
@@ -48,8 +50,9 @@ struct AppAccess::DrsImpl
         std::vector<float> levels;
         std::vector<std::pair<u32, u32>> dims;
         int             level = 0;        // 今の RT の段階
-        int             forced = -1;      // 検証用: 制御せずこの段階へ固定
+        float           forced = 0.0f;    // 検証用: 0 より大きければ、制御せずこの倍率に一番近い段階へ固定
         u32             outW = 0, outH = 0;
+        u32             offW = 0, offH = 0;   // OFF ならこの大きさで描く（上限が自動のときの上限）
         bool            dlss = false;
         upscale::DlssQuality dlssQuality{};   // 開始したときの品質（受け取れる内部解像度の範囲が品質で変わる）
         const void*     passes[7]{};      // 後から作られた機能（遅延初期化）を見つける
@@ -187,8 +190,12 @@ struct AppAccess::DrsImpl
         a.m_commandQueue->WaitIdle();   // ここだけ GPU を待つ（開始時の 1 回）
 
         // ポスト後段・アップスケーラを「出力 = 表示解像度」に合わせる（従来の経路。同じ大きさなら何もしない）
-        const float topScale = s.params.maxScale;
-        const u32 maxW = drs::ScaledDim(outW, topScale), maxH = drs::ScaledDim(outH, topScale);
+        const bool autoMax = s.params.maxScale <= 0.0f;
+        OffSize(a, outW, outH, s.offW, s.offH);
+        const drs::Params rp = drs::Resolve(s.params, static_cast<float>(s.offW) / static_cast<float>(outW));
+        const float topScale = rp.maxScale;
+        const u32 capW = autoMax ? s.offW : 0u, capH = autoMax ? s.offH : 0u;
+        const u32 maxW = drs::CappedDim(outW, topScale, capW), maxH = drs::CappedDim(outH, topScale, capH);
         a.ApplyRenderResolution(maxW, maxH, outW, outH);
 
         s.dlss = a.DlssWanted();
@@ -198,9 +205,9 @@ struct AppAccess::DrsImpl
         u32 nW = 0, nH = 0, xW = 0, xH = 0;
         const bool range = s.dlss && a.m_upscaler->DlssRenderRange(outW, outH,
             s.dlssQuality, nW, nH, xW, xH);
-        for (const float sc : drs::MakeLevels(s.params))
+        for (const float sc : drs::MakeLevels(rp))
         {
-            const u32 w = drs::ScaledDim(outW, sc), h = drs::ScaledDim(outH, sc);
+            const u32 w = drs::CappedDim(outW, sc, capW), h = drs::CappedDim(outH, sc, capH);
             if (range && (w < nW || h < nH || w > xW || h > xH)) continue;   // DLSS が機能を作り直さずに受け取れる範囲だけ
             s.levels.push_back(sc);
             s.dims.push_back({w, h});
@@ -263,6 +270,38 @@ struct AppAccess::DrsImpl
         return Quality(upscale::ClampQuality(qualitytuning::DlssQuality(a.m_scene->GetTaaSettings().dlssQuality)));
     }
 
+    // 動的解像度を使わないときに UpdateRenderResolution が選ぶ内部解像度（同じ純関数 PlanRenderSizes で出す）。
+    // シーンの設定をそのまま読む: 動いている間の TaauWanted / DrsDlssQuality は動的解像度の都合で変わるので使わない。
+    static void OffSize(const Application& a, u32 outW, u32 outH, u32& w, u32& h)
+    {
+        const TaaSettings& t = a.m_scene->GetTaaSettings();
+        upscale::RenderPlanIn in;
+        in.dispW = outW;
+        in.dispH = outH;
+        in.renderScale = a.m_renderScale;
+        if (a.DlssWanted())
+        {
+            in.kind = upscale::Kind::Dlss;
+            a.m_upscaler->DlssRenderSize(outW, outH, upscale::ClampQuality(qualitytuning::DlssQuality(t.dlssQuality)), in.dlssRenderW, in.dlssRenderH);
+        }
+        else if (t.upscaler == static_cast<int>(upscale::Kind::Taau))
+        {
+            in.kind = upscale::Kind::Taau;
+            in.taauScale = t.v2.taauScale;
+        }
+        const upscale::RenderPlanOut o = upscale::PlanRenderSizes(in);
+        w = (std::max)(16u, o.renderW);
+        h = (std::max)(16u, o.renderH);
+    }
+
+    static int NearestLevel(float scale)
+    {
+        int best = 0;
+        for (size_t i = 1; i < s.levels.size(); ++i)
+            if (std::fabs(s.levels[i] - scale) < std::fabs(s.levels[static_cast<size_t>(best)] - scale)) best = static_cast<int>(i);
+        return best;
+    }
+
     // UpdateRenderResolution の先頭（フレーム外）。true = 内部解像度はこちらで決めた（従来の経路を通らない）
     static bool Update(Application& a, u32 dispW, u32 dispH)
     {
@@ -282,6 +321,12 @@ struct AppAccess::DrsImpl
             if (why.empty() && (outW != s.outW || outH != s.outH)) why = "出力の大きさが変わった";
             if (why.empty() && a.DlssWanted() != s.dlss)           why = "アップスケーラが変わった";
             if (why.empty() && s.dlss && WantedQuality(a) != s.dlssQuality) why = "DLSS の品質が変わった";
+            if (why.empty() && s.params.maxScale <= 0.0f)
+            {
+                u32 w = 0, h = 0;
+                OffSize(a, outW, outH, w, h);
+                if (w != s.offW || h != s.offH) why = "OFF のときの内部解像度（自動の上限）が変わった";
+            }
             if (why.empty() && !std::equal(std::begin(now), std::end(now), std::begin(s.passes))) why = "描画機能が増えた";
             if (!why.empty())
             {
@@ -297,7 +342,7 @@ struct AppAccess::DrsImpl
 
             if (a.Sub<McpIoState>().finalShot.OffscreenActive()) a.m_offscreenWasActive = true;   // 撮影後の後始末（ServiceOffscreenShot）を通す
 
-            const int want = (s.forced >= 0) ? (std::min)(s.forced, s.ctl.Top()) : s.ctl.Level();
+            const int want = (s.forced > 0.0f) ? NearestLevel(s.forced) : s.ctl.Level();
             s.switchedNow = false;
             s.applyMs = 0.0f;
             if (want != s.level)
@@ -380,11 +425,19 @@ struct AppAccess::DrsImpl
         j["reason"]   = s.active ? std::string() : s.reason;
         j["targetMs"] = s.params.targetMs;
         j["minScale"] = s.params.minScale;
-        j["maxScale"] = s.params.maxScale;
+        float maxScale = s.params.maxScale;
+        if (maxScale <= 0.0f)
+        {
+            u32 w = s.offW, h = s.offH, out = s.outW;
+            if (!s.active) { w = h = out = 0; if (a.m_scene) { out = (std::max)(16u, a.m_postW); OffSize(a, out, (std::max)(16u, a.m_postH), w, h); } }
+            maxScale = out ? static_cast<float>(w) / static_cast<float>(out) : 1.0f;
+        }
+        j["maxScale"] = maxScale;                              // 実際の上限
+        j["maxScaleAuto"] = s.params.maxScale <= 0.0f;         // true = 自動（OFF のときの内部解像度まで）
         j["scale"]    = s.active ? s.levels[static_cast<size_t>(s.level)] : 1.0f;
         j["level"]    = s.active ? s.level : -1;
         j["levels"]   = s.active ? s.levels : std::vector<float>{};
-        j["forced"]   = s.forced >= 0;
+        j["forced"]   = s.forced > 0.0f;
         j["gpuMs"]    = a.m_gpuTimer ? a.m_gpuTimer->GetMs(GpuTimer::Total) : 0.0f;
         j["resolve"]  = !s.active ? "none" : (s.dlss ? "dlss" : "taau");
         j["lastChange"] = drs::ReasonName(s.ctl.LastReason());
@@ -430,14 +483,7 @@ struct AppAccess::DrsImpl
         if (p.contains("drsForceScale") && p["drsForceScale"].is_number())
         {
             const float f = p["drsForceScale"].get<float>();
-            s.forced = -1;
-            const std::vector<float> lv = s.levels.empty() ? drs::MakeLevels(s.params) : s.levels;
-            if (f > 0.0f)
-            {
-                s.forced = 0;
-                for (size_t i = 0; i < lv.size(); ++i)
-                    if (std::fabs(lv[i] - f) < std::fabs(lv[static_cast<size_t>(s.forced)] - f)) s.forced = static_cast<int>(i);
-            }
+            s.forced = (std::isfinite(f) && f > 0.0f) ? f : 0.0f;   // 段階は適用のときに選ぶ（上限・下限が同じ呼び出しで変わってもずれない）
         }
         // 保存は同期のファイル書き込みなので、変わった欄だけ（倍率の固定だけの呼び出しでは書かない）
         if (n.enabled  != old.enabled)  a.PersistSet("drs_enabled", n.enabled ? 1.0 : 0.0);
@@ -452,7 +498,7 @@ struct AppAccess::DrsImpl
         s.depth.Reset();
         s.active = false;
         s.loaded = false;
-        s.forced = -1;
+        s.forced = 0.0f;
     }
 };
 

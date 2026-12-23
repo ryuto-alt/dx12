@@ -7,6 +7,7 @@
 //   det    決定論キャプチャ: 一度も ON にしていない OFF / ON / OFF へ戻した後 の絵が同じか（DDGI あり・なし）
 //   line   地平線の黒い線の出現率（OFF と、同じ内部解像度に固定した ON）
 //   core   段階ごとの GPU 時間、OFF → ON の交互、急な負荷への反応、切り替えのヒッチ、DLSS の作成回数、VRAM
+//   cap    既定（上限が自動）の ON が、OFF の内部解像度を超えず、OFF より重くならず、重いときだけ下がるか（TAA / TAAU / DLSS Quality）
 //   ssilvb SSILVB（ssgi.algorithm=1）を ON にして切り替える: 止まらない・確保が走らない・履歴が残る・OFF で RT が残らない
 //   heavy  5000 体 + 点光源 64 灯の場面で、目標を下げずに（既定 15.5 ms）急な負荷へ反応するか
 //   --shots:       OFF / 固定した倍率 / 切り替え直後（静止と、カメラを動かしながら）の最終画像を <インスタンス>/drs_shots へ書く
@@ -242,6 +243,35 @@ try {
     await LIGHT();
   }
 
+  for (const mode of parts.includes("cap") ? ["taa", "taau", "dlss"] : []) {
+    console.log(`\n==== cap / ${mode} ====`);
+    await set({ drs: false, scale: 1.0, drsMinScale: 0.5, drsMaxScale: 0, drsForceScale: 0, drsTargetMs: 100 }); await waitActive(false);
+    await c.call("set_upscaler", mode === "dlss" ? { mode, quality: "quality" } : { mode });
+    if (mode === "dlss") for (let i = 0; i < 300 && (await c.call("get_upscaler")).effective !== "dlss"; i++) await sleep(200);
+    await HEAVY(); await sleep(2000);
+    const size = async () => (await c.call("get_render_scale")).renderResolution;
+    const gpuOff = async () => { const v = []; for (let i = 0; i < 80; i++) { v.push((await drs()).gpuMs); await sleep(20); } return v; };
+    const res = { off: [], on: [] }, dims = {};
+    for (const on of [false, true, false, true]) {
+      await set({ drs: on }); await waitActive(on); await sleep(mode === "dlss" ? 4000 : 1500);
+      if (mode === "dlss") for (let i = 0; i < 300 && (await c.call("get_upscaler")).effective !== "dlss"; i++) await sleep(200);
+      dims[on] = await size();
+      res[on ? "on" : "off"].push(...(on ? (await collect(120)).map((r) => r[1]) : await gpuOff()));
+    }
+    const d = await drs(), off = pct(res.off, 0.95), on = pct(res.on, 0.95);
+    console.log(`内部解像度 OFF ${dims[false].width}x${dims[false].height} / ON ${dims[true].width}x${dims[true].height}、段階 ${d.levels.length}（${d.levels.map((v) => v.toFixed(3)).join(" ")}）`);
+    console.log(`GPU 中央 / p95: OFF ${f2(med(res.off))} / ${f2(off)} ms、ON（同じ解像度のまま）${f2(med(res.on))} / ${f2(on)} ms、差 ${f2(med(res.on) - med(res.off))} / ${f2(on - off)} ms`);
+    check(d.maxScaleAuto === true, "上限は自動");
+    check(dims[true].width <= dims[false].width && dims[true].height <= dims[false].height, "目標に余裕があっても、ON が OFF より細かく描かない");
+    check(med(res.on) <= med(res.off) * 1.03 + 0.05, "ON が OFF より重くならない（中央値の差 3% + 0.05 ms 以内）");
+    // 目標を OFF の中央値の 9 割にすると、下げて収まる
+    const target = Math.max(2, med(res.off) * 0.9);
+    await set({ drsTargetMs: target }); await sleep(2500);
+    const low = (await collect(120)).map((r) => r[1]), dl = await drs();
+    check(dl.scale < d.scale - 0.01 && pct(low, 0.95) <= target * 1.02, `重いときだけ下がって目標に収まる（x${d.scale.toFixed(2)} → x${dl.scale.toFixed(2)}、p95 ${f2(pct(low, 0.95))} <= ${f2(target)}）`);
+    await set({ drs: false, drsTargetMs: 15.5 }); await waitActive(false); await LIGHT();
+  }
+
   for (const mode of parts.includes("core") ? modes : []) {
     console.log(`\n==== ${mode} ====`);
     await set({ drs: false });
@@ -413,7 +443,7 @@ try {
       for (const algorithm of [0, 1]) {
         await c.call("set_ssgi", { enabled: true, algorithm });
         // SSILVB は動的解像度の途中で使い始める（段階を準備し直す経路も通す）
-        await set({ drs: true, drsForceScale: 0.8 }); await waitActive(true); await sleep(mode === "dlss" ? 6000 : 3000); await waitActive(true);
+        await set({ drs: true, drsMaxScale: 1.0, drsForceScale: 0.8 }); await waitActive(true); await sleep(mode === "dlss" ? 6000 : 3000); await waitActive(true);
         if (algorithm) check((await c.call("get_ssgi")).ssilvbActive === true, "SSILVB で描いている");
         const c0 = await drs();
         for (let i = 0, s = 0.8; i < 60; i++) { s = s === 0.8 ? 0.5 : s === 0.5 ? 1.0 : 0.8; await set({ drsForceScale: s }); await sleep(60); }
@@ -452,7 +482,7 @@ try {
         await set({ drs: false }); await waitActive(false);
         await c.call("set_view_size", { width: sz[0], height: sz[1] });
         await look(true); await sleep(1500);
-        await set({ drs: true, drsForceScale: 1.0, drsTargetMs: target }); await waitActive(true); await sleep(mode === "dlss" ? 5000 : 1200);
+        await set({ drs: true, drsMaxScale: 1.0, drsForceScale: 1.0, drsTargetMs: target }); await waitActive(true); await sleep(mode === "dlss" ? 5000 : 1200);
         const g = async (s) => { await set({ drsForceScale: s }); await sleep(400); return pct((await collect(40)).map((r) => r[1]), 0.95); };
         hi = await g(1.0); lo = await g(0.5); await look(false); li = await g(1.0); await look(true);
         console.log(`  出力 ${sz.join("x")}: 重い ${f2(hi)}（x1.0）/ ${f2(lo)}（x0.5）、軽い ${f2(li)}（x1.0）`);

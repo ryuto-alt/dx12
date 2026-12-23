@@ -1,6 +1,7 @@
 // 動的解像度（DRS）の制御の単体テスト（renderer/DynamicResolution.h。GPU 不要）。
 // GPU の代わりに「画素に比例する部分 + 変わらない部分 + 揺れ」の模型を 3 フレーム遅れで読ませる。
 #include "renderer/DynamicResolution.h"
+#include "renderer/TaauMath.h"
 
 #include <cstdio>
 #include <random>
@@ -60,6 +61,44 @@ int main()
         Check(drs::Sanitize(p).targetMs == 15.5f, "NaN target falls back");
         Check(drs::ScaledDim(1920, 1.0f) == 1920 && drs::ScaledDim(1080, 0.5f) == 540 && drs::ScaledDim(1081, 0.75f) % 2 == 0, "dims are even");
         Check(!drs::Params{}.enabled, "default is OFF");
+    }
+    {   // 既定では OFF の倍率を超えない（上限 = OFF のときの内部解像度）。明示した上限だけが OFF より細かい段階を作る
+        using upscale::DlssQuality;
+        struct Case { const char* name; upscale::RenderPlanIn in; size_t levels; };
+        const unsigned sizes[][2] = { {1920, 1080}, {2560, 1440}, {3840, 2160}, {1366, 768}, {1043, 587}, {1281, 721} };
+        for (const auto& o : sizes)
+        {
+            auto dlss = [&](DlssQuality q) { upscale::RenderPlanIn in; in.kind = upscale::Kind::Dlss; upscale::NominalRenderSize(o[0], o[1], q, in.dlssRenderW, in.dlssRenderH); return in; };
+            auto taau = [](float s) { upscale::RenderPlanIn in; in.kind = upscale::Kind::Taau; in.taauScale = s; return in; };
+            auto taa  = [](float s) { upscale::RenderPlanIn in; in.renderScale = s; return in; };
+            const Case cases[] = { {"DLAA", dlss(DlssQuality::Dlaa), 11}, {"DLSS Quality", dlss(DlssQuality::Quality), 4}, {"DLSS Balanced", dlss(DlssQuality::Balanced), 3},
+                                   {"DLSS Performance", dlss(DlssQuality::Performance), 1}, {"TAAU 0.67", taau(0.67f), 4}, {"TAA 1.0", taa(1.0f), 11}, {"TAA 0.4", taa(0.4f), 1} };
+            for (Case c : cases)
+            {
+                c.in.dispW = o[0]; c.in.dispH = o[1];
+                const upscale::RenderPlanOut off = upscale::PlanRenderSizes(c.in);
+                const drs::Params p = drs::Resolve({}, static_cast<float>(off.renderW) / static_cast<float>(o[0]));
+                const auto lv = drs::MakeLevels(p);
+                bool within = true;
+                for (float s : lv)
+                    within = within && drs::CappedDim(o[0], s, off.renderW) <= off.renderW && drs::CappedDim(o[1], s, off.renderH) <= off.renderH;
+                if (!within) std::printf("%s %ux%u\n", c.name, o[0], o[1]);
+                Check(within, "default max never exceeds the OFF resolution");
+                Check(off.renderW - drs::CappedDim(o[0], lv.back(), off.renderW) <= 1u && off.renderH - drs::CappedDim(o[1], lv.back(), off.renderH) <= 1u, "default top level is the OFF resolution");
+                if (o[0] == 1920u)
+                {
+                    std::printf("%s: %zu levels (%.3f..%.3f)\n", c.name, lv.size(), lv.front(), lv.back());
+                    Check(lv.size() == c.levels, "number of levels left under the OFF resolution");
+                }
+            }
+        }
+        Check(drs::Params{}.maxScale == 0.0f && drs::Sanitize({}).maxScale == 0.0f, "default max is auto and survives Sanitize");
+        drs::Params e; e.maxScale = 1.0f;
+        Check(drs::Resolve(e, 0.67f).maxScale == 1.0f && drs::MakeLevels(drs::Resolve(e, 0.67f)).size() == 11, "explicit max is kept above the OFF scale");
+        e.maxScale = 0.0f; e.minScale = 0.9f;
+        Check(drs::Resolve(e, 0.67f).minScale <= 0.67f, "min never exceeds the auto max");
+        e.maxScale = -1.0f; Check(drs::Sanitize(e).maxScale == 0.0f, "negative max means auto");
+        Check(drs::Resolve({}, std::nanf("")).maxScale == 1.0f, "NaN OFF scale falls back");
     }
     {   // 軽い場面: 上限のまま動かない
         Sim s; s.Init(); s.Run(2000);

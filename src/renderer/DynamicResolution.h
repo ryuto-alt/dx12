@@ -22,7 +22,7 @@ struct Params
     bool  enabled  = false;   // ★既定 OFF
     float targetMs = 15.5f;   // GPU 1 フレームの目標（60fps の 16.67ms に CPU 側と計測の揺れの余裕を引いた値）
     float minScale = 0.5f;    // 出力に対する 1 辺の倍率の下限
-    float maxScale = 1.0f;    // 上限
+    float maxScale = 0.0f;    // 上限。0 = 自動（既定）: OFF のときに使う内部解像度まで = ON にしても OFF より細かくは描かない。明示すると、余った時間をそこまで画質に回す
     float step     = 0.05f;   // 段階の刻み
 };
 
@@ -31,16 +31,26 @@ inline Params Sanitize(Params p)
     auto fix = [](float v, float def, float lo, float hi) { return std::isfinite(v) ? std::clamp(v, lo, hi) : def; };
     p.targetMs = fix(p.targetMs, 15.5f, 2.0f, 100.0f);
     p.minScale = fix(p.minScale, 0.5f, 0.33f, 1.0f);
-    p.maxScale = fix(p.maxScale, 1.0f, 0.33f, 1.0f);
+    p.maxScale = (std::isfinite(p.maxScale) && p.maxScale > 0.0f) ? std::clamp(p.maxScale, 0.33f, 1.0f) : 0.0f;
     p.step     = fix(p.step, 0.05f, 0.02f, 0.25f);
-    if (p.minScale > p.maxScale) p.minScale = p.maxScale;
+    if (p.maxScale > 0.0f && p.minScale > p.maxScale) p.minScale = p.maxScale;
     return p;
 }
 
-// 段階の倍率（小さい順。必ず min と max を含む）
+// 自動の上限を実際の倍率にする。offScale = OFF のときの内部解像度 / 出力（DLSS は品質モード、TAAU は taauScale、それ以外は render_scale）
+inline Params Resolve(const Params& in, float offScale)
+{
+    Params p = Sanitize(in);
+    if (p.maxScale > 0.0f) return p;
+    p.maxScale = std::isfinite(offScale) ? std::clamp(offScale, 0.25f, 1.0f) : 1.0f;
+    p.minScale = std::min(p.minScale, p.maxScale);   // OFF がもともと下限より粗ければ、その 1 段だけ
+    return p;
+}
+
+// 段階の倍率（小さい順。必ず min と max を含む）。上限が自動のままなら 1.0 とみなす（先に Resolve で決める）
 inline std::vector<float> MakeLevels(const Params& in)
 {
-    const Params p = Sanitize(in);
+    const Params p = Resolve(in, 1.0f);
     std::vector<float> v;
     const int n = static_cast<int>(std::floor((p.maxScale - p.minScale) / p.step + 1e-3f));
     for (int i = n; i >= 0; --i) v.push_back(p.maxScale - p.step * static_cast<float>(i));
@@ -56,6 +66,12 @@ inline unsigned ScaledDim(unsigned out, float scale)
     if (scale >= 0.9999f) return std::max(out, 16u);
     const unsigned v = static_cast<unsigned>(std::lround(static_cast<double>(out) * scale * 0.5)) * 2u;
     return std::clamp(v, 16u, std::max(out, 16u));
+}
+// 偶数への丸めで cap（OFF の大きさ）を 1 画素超えないようにする。cap = 0 は制限なし
+inline unsigned CappedDim(unsigned out, float scale, unsigned cap)
+{
+    const unsigned v = ScaledDim(out, scale);
+    return (cap >= 16u && v > cap) ? std::max(cap & ~1u, 16u) : v;
 }
 
 enum class Reason : int { None = 0, FastDown, SlowDown, Up };

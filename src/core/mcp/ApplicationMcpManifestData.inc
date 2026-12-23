@@ -1341,7 +1341,7 @@ void FillManifestChunk11(ManifestRows& o)
             P("drs", "bool", false, nullptr, nullptr, nullptr, nullptr, "動的解像度の ON/OFF(既定 OFF)。settings.json の drs_enabled に保存"),
             P("drsTargetMs", "number", false, nullptr, nullptr, nullptr, nullptr, "GPU 1 フレームの目標 ms(2..100。既定 15.5)"),
             P("drsMinScale", "number", false, nullptr, nullptr, nullptr, nullptr, "内部解像度の下限(1 辺の倍率 0.33..1.0。既定 0.5)"),
-            P("drsMaxScale", "number", false, nullptr, nullptr, nullptr, nullptr, "内部解像度の上限(1 辺の倍率 0.33..1.0。既定 1.0)"),
+            P("drsMaxScale", "number", false, nullptr, nullptr, nullptr, nullptr, "内部解像度の上限(1 辺の倍率 0.33..1.0。0 = 自動(既定): OFF のときの内部解像度まで。明示すると余った時間をその倍率まで画質に回す)"),
             P("drsForceScale", "number", false, nullptr, nullptr, nullptr, nullptr, "検証用(保存しない): この倍率に一番近い段階へ固定。0 で解除"),
         })});
     o.push_back({"set_view_size", M("シーン(とゲームビュー)の内部描画解像度を width x height に固定する(性能測定用。1920x1080 で測る等)。パネル/ウィンドウの大きさと render_scale に依らない。表示はパネルへ縮小される。0,0 で解除。起動引数 --view-size WxH / dx12_engine_launch の viewSize でも指定できる。settings.json には保存しない。",
