@@ -116,8 +116,7 @@ void Flush(ID3D12GraphicsCommandList* cmd)
 bool SyncForWrite(ID3D12GraphicsCommandList* cmd, GraphicsDevice& device, RenderTarget& rt, u32 w, u32 h)
 {
     if (!KeepHistory() || (rt.GetWidth() == w && rt.GetHeight() == h)) return false;
-    Scope s;
-    rt.Resize(device, w, h);
+    if (!rt.ResizeDeferred(device, w, h)) return false;
     Flush(cmd);
     return true;
 }

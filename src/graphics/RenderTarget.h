@@ -37,7 +37,16 @@ public:
     void SetInitialState(D3D12_RESOURCE_STATES s) { m_initialState = s; }
 
     // ウィンドウリサイズ時にリソースを作り直す（RTV ハンドル / SRV インデックスは再利用）。
+    // ★古いリソースは即時に解放し、同じ SRV へ上書きする。呼ぶ側は WaitIdle 済み（フレーム外）であること。
+    //   例外: 動的解像度の適用中（reslevel::Scope の中）は、GPU を待たない差し替えになる。
     void Resize(GraphicsDevice& device, u32 width, u32 height);
+
+    // 描画の記録中でも呼べる作り直し（WaitIdle 不要）。古いリソースと SRV はフェンス完了まで残し、別の SRV に替わる
+    // ＝GetSrvIndex() の値が変わる。RTV は記録時に読まれるだけなので同じハンドルへ書き直す。
+    // 同じ大きさなら何もしない。SRV が足りなければ false（元のまま使える）。
+    // 動的解像度の間は段階の組（同じヒープ）の中で替えるので、使う前に reslevel::Flush(cmd) を呼ぶこと（ふだんは何もしない）。
+    bool ResizeDeferred(GraphicsDevice& device, u32 width, u32 height);
+    bool IsLeveled() const { return m_levels != nullptr; }
 
     // 状態を自前で追跡しているパス（SSAO など、生のバリアで遷移する側）が、Resize の前に今の状態を伝える口。
     // 動的解像度の差し替え（graphics/ResolutionLevels.h）が「置いていくテクスチャの状態」として覚える。
@@ -63,7 +72,8 @@ public:
 
 private:
     void CreateResourceAndViews(GraphicsDevice& device, bool allocateViews);
-    bool ResizeLeveled(GraphicsDevice& device);   // 動的解像度: 同じヒープの別の大きさへ差し替える
+    bool ResizeLeveled(GraphicsDevice& device, u32 width, u32 height);      // 動的解像度: 同じヒープの別の大きさへ差し替える
+    bool RecreateDeferred(GraphicsDevice& device, u32 width, u32 height);   // 新しい SRV で作り直し、古い方はフェンス完了まで残す
     void WriteSrv(GraphicsDevice& device, u32 index);
     void WriteRtv(GraphicsDevice& device);
 

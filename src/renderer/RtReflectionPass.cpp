@@ -134,7 +134,7 @@ void RtReflectionPass::RecreatePipelines(GraphicsDevice& device)
     make(L"RtReflComposite_PS.cso", m_psoComposite);
 }
 
-bool RtReflectionPass::EnsureTargets(GraphicsDevice& device, bool half)
+bool RtReflectionPass::EnsureTargets(GraphicsDevice& device, bool half, bool gpuIdle)
 {
     const u32 tw = half ? (m_width + 1) / 2 : m_width;
     const u32 th = half ? (m_height + 1) / 2 : m_height;
@@ -154,15 +154,20 @@ bool RtReflectionPass::EnsureTargets(GraphicsDevice& device, bool half)
         m_histValid = false;
         return true;
     }
-    if (tw != m_tw || th != m_th || m_rt[4]->GetWidth() != m_width || m_rt[4]->GetHeight() != m_height)
+    // 動的解像度の開始 / 終了では、同じ大きさでも置き場所（段階の組 / 単独の確保）を替える
+    const bool relocate = gpuIdle && m_rt[0]->IsLeveled() != reslevel::InScope();
+    if (relocate || tw != m_tw || th != m_th || m_rt[4]->GetWidth() != m_width || m_rt[4]->GetHeight() != m_height)
     {
         for (u32 i = 0; i < 5; ++i)
         {
-            const bool full = (i == 4);
             // 動的解像度: 履歴（1 / 2）は UV で読むので、書く直前まで旧い大きさのまま残す（Run）
             if (keepHistory && (i == 1 || i == 2)) continue;
+            const bool full = (i == 4);
+            const u32 w = full ? m_width : tw, h = full ? m_height : th;
+            if (m_rt[i]->GetWidth() == w && m_rt[i]->GetHeight() == h && !relocate) continue;
             m_rt[i]->NoteState(m_state[i]);
-            m_rt[i]->Resize(device, full ? m_width : tw, full ? m_height : th);
+            if (gpuIdle) m_rt[i]->Resize(device, w, h);
+            else if (!m_rt[i]->ResizeDeferred(device, w, h)) { m_tw = m_th = 0; return false; }   // SRV 不足: このフレームは RT 反射なし。大きさを未確定に戻し、次のフレームで残りを作る
             m_state[i] = D3D12_RESOURCE_STATE_RENDER_TARGET;
         }
         m_tw = tw; m_th = th; m_half = half;
@@ -175,7 +180,7 @@ void RtReflectionPass::Resize(GraphicsDevice& device, u32 width, u32 height)
 {
     if (width == 0 || height == 0) return;
     m_width = width; m_height = height;
-    if (m_rt[0]) EnsureTargets(device, m_half);
+    if (m_rt[0]) EnsureTargets(device, m_half, /*gpuIdle*/true);   // 動的解像度の間（reslevel::Scope の中）は、GPU を待たない差し替えになる
     if (!reslevel::KeepHistory()) m_histValid = false;
 }
 
@@ -191,16 +196,8 @@ u32 RtReflectionPass::Run(ID3D12GraphicsCommandList* cmd, const Desc& d, const R
         return DescriptorHeap::kInvalidIndex;
     if (d.depthSrv == kNoSrv || d.gbufferSrv == kNoSrv || d.velocitySrv == kNoSrv || d.ssrSrv == kNoSrv)
         return DescriptorHeap::kInvalidIndex;
-    if (reslevel::Active())
-    {
-        // 動的解像度の間のハーフ / フルの切り替えも、段階の差し替え（遅延解放・段階ごとの SRV）で行う。
-        // 記録中に普通の Resize を通すと、前のフレームが読んでいる SRV を上書きしてしまう。
-        bool ok = false;
-        { reslevel::Scope scope; ok = EnsureTargets(*m_device, s.reflectionHalfRes); }
-        reslevel::Flush(cmd);
-        if (!ok) return DescriptorHeap::kInvalidIndex;
-    }
-    else if (!EnsureTargets(*m_device, s.reflectionHalfRes)) return DescriptorHeap::kInvalidIndex;
+    if (!EnsureTargets(*m_device, s.reflectionHalfRes, /*gpuIdle*/false)) return DescriptorHeap::kInvalidIndex;
+    reslevel::Flush(cmd);   // 動的解像度の間のハーフ / フルの切り替えだけ（ふだんは何もしない）
 
     const u32 ring = d.frameIndex % FrameResources::kFrameCount;
     m_hitCB->Update(d.hitCb, kHitCbBytes, ring);

@@ -72,7 +72,8 @@ private:
     enum Pass : u32 { PTrace = 0, PTemporal, PSpatial, PComposite, PCount };
 
     void CreateRootSignature(GraphicsDevice& device);
-    bool EnsureTargets(GraphicsDevice& device, bool half);
+    // gpuIdle=true: 呼ぶ側が WaitIdle 済み（Resize）。false: 記録中（Run）＝前のフレームが読んでいるので遅延解放で作り直す。
+    bool EnsureTargets(GraphicsDevice& device, bool half, bool gpuIdle);
 
     GraphicsDevice* m_device = nullptr;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rootSig;

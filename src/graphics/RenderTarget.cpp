@@ -32,9 +32,13 @@ void RenderTarget::Initialize(GraphicsDevice& device,
 void RenderTarget::Resize(GraphicsDevice& device, u32 width, u32 height)
 {
     if (width == 0 || height == 0) return;
+    if (reslevel::InScope() && m_srvHeap)   // 動的解像度の適用中は GPU を待っていない
+    {
+        if (!ResizeLeveled(device, width, height) && !RecreateDeferred(device, width, height)) ThrowIfFailed(E_OUTOFMEMORY);
+        return;
+    }
     m_width  = width;
     m_height = height;
-    if (reslevel::InScope() && m_srvHeap && ResizeLeveled(device)) return;
     m_resource.Reset();
     if (m_levels)   // 動的解像度をやめた: レベルの組を手放し、元の SRV の番号へ戻す
     {
@@ -45,12 +49,34 @@ void RenderTarget::Resize(GraphicsDevice& device, u32 width, u32 height)
     CreateResourceAndViews(device, /*allocateViews*/false);
 }
 
-bool RenderTarget::ResizeLeveled(GraphicsDevice& device)
+bool RenderTarget::ResizeDeferred(GraphicsDevice& device, u32 width, u32 height)
+{
+    if (width == 0 || height == 0) return false;
+    if (m_resource && width == m_width && height == m_height) return true;
+    if (reslevel::Active() && ResizeLeveled(device, width, height)) return true;
+    return RecreateDeferred(device, width, height);
+}
+
+bool RenderTarget::RecreateDeferred(GraphicsDevice& device, u32 width, u32 height)
+{
+    const u32 newSrv = m_srvHeap->AllocateIndex();
+    if (newSrv == DescriptorHeap::kInvalidIndex) return false;
+    if (m_levels) { m_levels.reset(); m_srvIndex = m_baseSrvIndex; }   // 今の SRV は段階の組の持ち物（組が遅延解放する）
+    if (m_resource) DeferredRelease::Defer(std::move(m_resource), nullptr);
+    m_srvHeap->Free(m_srvIndex);   // シェーダ可視ヒープの Free はフェンス完了まで再利用されない
+    m_srvIndex = newSrv;
+    m_width  = width;
+    m_height = height;
+    CreateResourceAndViews(device, /*allocateViews*/false);
+    return true;
+}
+
+bool RenderTarget::ResizeLeveled(GraphicsDevice& device, u32 width, u32 height)
 {
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension        = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    desc.Width            = m_width;
-    desc.Height           = m_height;
+    desc.Width            = width;
+    desc.Height           = height;
     desc.DepthOrArraySize = 1;
     desc.MipLevels        = 1;
     desc.Format           = m_format;
@@ -68,13 +94,15 @@ bool RenderTarget::ResizeLeveled(GraphicsDevice& device)
     {
         if (!first) m_srvIndex = m_baseSrvIndex;
         m_levels.reset();
-        return false;   // 呼び出し側が従来の確保へ落ちる
+        return false;   // 呼び出し側が RecreateDeferred へ落ちる
     }
     if (first)
     {
         m_baseSrvIndex = m_srvIndex;
         if (m_resource) DeferredRelease::Defer(std::move(m_resource), nullptr);
     }
+    m_width    = width;
+    m_height   = height;
     m_resource = e->res;
     m_srvIndex = e->desc;
     m_state    = m_initialState;
