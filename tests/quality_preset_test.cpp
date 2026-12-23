@@ -206,6 +206,7 @@ int main()
                 CHECK(QualityPlanMatchesScene(p, scene));
                 CHECK(p.keepShadingRevision || scene.GetShadingSettings().shadingRevision == p.shadingRevision);
                 CHECK(scene.GetRtSettings().shadowEnabled == p.rtShadow && scene.GetDdgiSettings().enabled == p.ddgi);
+                CHECK(!p.rtShadow || scene.GetRtSettings().shadowDenoiseV2);   // RT 影を使うプリセットは V2（V1 は遠くの床に黒い帯が出入りする）
             }
         const QualityPlan epic = BuildQualityPlan(QualityPresetId::Epic, {true, true});
         ApplyQualityPlanToScene(epic, scene);
@@ -218,6 +219,15 @@ int main()
         CHECK(scene.GetShadingSettings().shadingRevision == 1 && !scene.GetRtSettings().shadowEnabled && !scene.GetTaaSettings().enabled);
         RestoreQualityScenePack(scene, after);
         CHECK(QualityPlanMatchesScene(epic, scene));
+        scene.GetRtSettings().shadowDenoiseV2 = false;   // V1 の RT 影のまま保存された既存シーンは「手で変更あり」になる
+        CHECK(!QualityPlanMatchesScene(epic, scene));
+        {
+            // RT 影を使わないプリセットは、V2 の選択に触らない
+            Scene s1;
+            s1.GetRtSettings().shadowDenoiseV2 = true;
+            ApplyQualityPlanToScene(BuildQualityPlan(QualityPresetId::High, {true, true}), s1);
+            CHECK(s1.GetRtSettings().shadowDenoiseV2);
+        }
         // プリセットが触らない欄（シーンの内容）は変えない
         Scene s2;
         s2.GetSSAOSettings().radius = 0.77f;

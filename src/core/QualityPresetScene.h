@@ -79,6 +79,7 @@ inline void ApplyQualityPlanToScene(const QualityPlan& p, Scene& s)
     s.GetVolumetricFogSettings().sliceCount = p.fogSlices;   // W2-C7: v2 のスライス数（version=1 は読まない）
     RtSettings& r = s.GetRtSettings();
     r.shadowEnabled     = p.rtShadow;
+    if (p.rtShadow) r.shadowDenoiseV2 = true;   // RT 影は必ず V2。V1 はジッタ付きの深度をジッタなしで復元するので、遠くの床に黒い帯が出入りする
     r.reflectionsEnabled = p.rtReflect;
     r.reflectionHalfRes = p.rtReflectHalfRes;
     r.aoEnabled         = false;   // RT-AO はどのプリセットでも使わない（AO は SSAO）
@@ -101,7 +102,7 @@ inline bool QualityPlanMatchesScene(const QualityPlan& p, const Scene& s)
         && s.GetContactShadowSettings().enabled == p.contactShadow
         && s.GetSSAOSettings().enabled == p.ssao && s.GetSsrSettings().enabled == p.ssr
         && gi.enabled == p.ssgi && s.GetDdgiSettings().enabled == p.ddgi
-        && r.shadowEnabled == p.rtShadow && r.reflectionsEnabled == p.rtReflect
+        && r.shadowEnabled == p.rtShadow && (!p.rtShadow || r.shadowDenoiseV2) && r.reflectionsEnabled == p.rtReflect
         && r.reflectionHalfRes == p.rtReflectHalfRes && !r.aoEnabled;
 }
 
