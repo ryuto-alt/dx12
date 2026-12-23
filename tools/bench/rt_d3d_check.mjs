@@ -19,7 +19,7 @@ fs.cpSync(path.join(REPO_ROOT, "tests", "golden", "projects", "showcase", "sc1_y
 const steps = [];
 let eng = null, c = null, failed = null, log = [];
 try {
-  eng = await launchEngine({ exe: arg("exe", findDefaultExe()), project: proj, scene: "scenes/sc1_yard.json", name: `rt-d3d-${process.pid}`, extraArgs: ["--no-dred"] });
+  eng = await launchEngine({ exe: arg("exe", findDefaultExe()), project: proj, scene: "scenes/sc1_yard.json", name: "rt-d3d-check", extraArgs: ["--no-dred"] });
   c = await connectAlive(eng, Number(fs.readFileSync(path.join(eng.dir, "engine.pid"), "utf8")));
   // 庭 = 実際の物の多い場面、新規シーン = Epic のプロファイルで始まる場面
   for (const s of [{ name: "sc1_yard", scene: "scenes/sc1_yard.json", camera: [[3.5, 1.5, -4.5], [0, 1, 0]] }, { name: "new_scene", newScene: true, camera: [[4, 3, -9], [0, 0.5, 0]] }]) {
@@ -31,7 +31,7 @@ try {
       const want = { shadowEnabled: true, shadowDenoise: true, shadowDenoiseV2: v2, reflectionsEnabled: true, reflectionDenoiseV2: v2, reflectionHalfRes: half };
       await c.call("set_dxr", want, 60_000);
       const g = (await c.call("benchmark", { frames, uncap: false }, 300_000)).gpuPassMs ?? {}, d = await c.call("get_dxr");
-      const ms = { rtReflection: g.rtReflection ?? 0, rtShadow: g.rtShadow ?? 0, rtShadowDenoise: g.rtShadowDenoise ?? 0 };
+      const ms = { rtReflection: g.rtReflection ?? 0, rtScreen: g.rtScreen ?? 0, rtShadowDenoise: g.rtShadowDenoise ?? 0 };
       const ran = Object.entries(want).every(([k, v]) => d[k] === v) && d.shadowActive && d.tlasReady && Object.values(ms).every((x) => x > 0);
       steps.push({ scene: s.name, v2, half, frames, ran, ms });
       console.log(`${s.name} V${v2 ? 2 : 1} ${half ? "ハーフ" : "フル"} ${frames} フレーム: ${ran ? "動いた" : "動いていない"} ${JSON.stringify(ms)}`);
