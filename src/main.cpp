@@ -17,6 +17,7 @@
 #include "core/LogLocation.h"
 #include "core/DpiScale.h"
 #include "gui/UiTestHarness.h"   // --ui-tests-skip（UI テストの除外指定）
+#include "editor/UiMotion.h"     // --ui-motion（背景起動でも UI の動きを使う）
 #include "gui/UiClock.h"         // --ui-deterministic（UI の時計を「フレーム番号 × 1/60」に固定）
 #include "gui/uiv2/UiV2Flags.h"  // --ui-v2 / --ui-v2-gallery（UI v2 の自前レンダラー。既定 OFF）
 #include "editor/EditorTheme.h"   // --theme-variant（エディタのアイデンティティ案。開発用）
@@ -829,6 +830,12 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ LPSTR lpCm
                         // 検証用: UI の時計を実時間から切り離す（dt=1/60 固定・キャレット点滅なし・仮想カーソル非表示）。
                         // UI ゴールデン（tests/golden/ui/）を同じ絵で撮るためのフラグ。通常の起動では使わない。
                         dx12e::ui::clock::SetDeterministic(true);
+                    }
+                    else if (wcscmp(argv[i], L"--ui-motion") == 0)
+                    {
+                        // 検証用: --background / 仮想入力でも UI の動き（開く・閉じるの補間）を使う。
+                        // 既定ではどちらも即時なので、人が普通に起動したときだけ出る不具合を再現するために要る。
+                        dx12e::ui::anim::SetMotionOverride(0);
                     }
                     else if (wcscmp(argv[i], L"--ui-v1") == 0)
                     {

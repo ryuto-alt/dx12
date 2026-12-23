@@ -1485,6 +1485,7 @@ Trigger の `PlayEffect` / `StopEffect` で発火・停止できる。
 | `--ui-tests-run-all [--project <dir>]` | 全 UI テストを走らせて終了。**`--project` は必須**。付けないと前回プロジェクトを復元せずランチャー画面で止まり、`exit 2` で「エディタが開いていない」と言って何も実行しない。終了コード 0=全通過 / 1=失敗あり / 2=起動条件不足。結果は `ui_test_results.xml` |
 | `--ui-tests-deep --project <dir>` | 超詳細診断（12 種）だけを走らせて終了。条件と終了コードは上と同じ |
 | `--ui-tests-speed=<0\|1\|2>` | 実行速度（0=Fast / 1=Normal / 2=Cinematic） |
+| `--ui-motion` | 検証用。`--background` / 仮想入力でも UI の動き（モーダルの開閉の補間など）を使う。既定ではどちらも即時なので、人が普通に起動したときだけ出る表示の不具合の再現に使う |
 
 ---
 
