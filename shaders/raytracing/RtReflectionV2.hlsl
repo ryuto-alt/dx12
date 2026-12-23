@@ -120,7 +120,8 @@ float4 TemporalV2PS(FSQuadVSOut i) : SV_TARGET
 
     // 近傍の箱。粗い面では 3 画素おきに広く見る（小さい光源はまれにしか当たらず、狭い箱だと
     // 1 本も当たらないフレームで履歴が暗い側へ切り捨てられ、まだらが残る）
-    const int   stride = rough > 0.12 ? 3 : 1;
+    const float wide   = smoothstep(0.25, 0.35, rough);
+    const int   stride = wide > 0.0 ? 3 : 1;
     const float moving = saturate(length(vel * gFullSize) * 0.5);
     float4 m1 = 0.0, m2 = 0.0;
     [unroll] for (int y = -2; y <= 2; ++y)
@@ -131,7 +132,7 @@ float4 TemporalV2PS(FSQuadVSOut i) : SV_TARGET
     }
     m1 /= 25.0; m2 /= 25.0;
     const float4 sigma = sqrt(max(m2 - m1 * m1, 0.0));
-    const float  gamma = lerp(2.5, 1.25, moving);
+    const float  gamma = lerp(lerp(2.0, 3.5, wide), 1.25, moving);
     const float4 lo = m1 - gamma * sigma, hi = m1 + gamma * sigma;
 
     Texture2D<float4> histT = ResourceDescriptorHeap[gHistSrv];
@@ -142,8 +143,8 @@ float4 TemporalV2PS(FSQuadVSOut i) : SV_TARGET
 
     // 箱から外れた履歴（映っている物が動いた）と、画面の動きがある画素は、今のフレームを強める
     const float  off    = length(hraw.rgb - hist.rgb) / max(length(sigma.rgb) + 0.05 * length(m1.rgb), 1e-5);
-    float alpha = lerp(lerp(1.0, 0.25, ssrA), 0.06, settle);
-    alpha = max(alpha, moving * lerp(0.3, 0.12, smoothstep(0.1, 0.35, rough)));
+    float alpha = lerp(lerp(1.0, 0.25, ssrA), lerp(0.06, 0.035, wide), settle);
+    alpha = max(alpha, moving * lerp(0.5, 0.12, smoothstep(0.15, 0.35, rough)));
     alpha = max(alpha, 0.35 * saturate(off * 0.5));
     return lerp(hist, cur, alpha);
 }
