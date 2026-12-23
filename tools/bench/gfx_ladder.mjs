@@ -91,12 +91,31 @@ export const HEAVY_SCENES = [
     camera: { position: [-34, 9, -34], target: [0, 0, 0] } },
   { id: "heavy_skinned100", project: "tests/golden/projects/showcase/sc1_yard", scene: "scenes/heavy_skinned100.json", from: "scenes/sc1_yard.json", crowd: { count: 100, lights: 16, kind: "skinned" },
     camera: { position: [-14, 3.5, -14], target: [0, 0.5, 0] } },
+  // 金属の球と床の映り込みを、パストレーサーの正解と比べる部屋（tools/parity の GR-1。設定は gi_eval.py の gi_new_v2 と同じ + RT 反射）。--shots で正解も撮る
+  { id: "reflect_gr1", project: "tests/golden/projects/showcase/sc1_yard", scene: "scenes/reflect_gr1.json", parity: "tools/parity/scenes/gi/gr1_small_window.json", reference: { spp: 512, bounces: 8, frameBudgetMs: 40 },
+    camera: { position: [3.3, 1.7, -2.7], target: [-2, 0.9, 1] },
+    after: [["set_sun", { azimuth: 270, elevation: 33, intensity: 3, ambient: 0, kelvin: 5600 }], ["set_ssao", { enabled: true }], ["set_ssgi", { enabled: false }], ["set_ssr", { enabled: false }], ["set_contact_shadow", { enabled: false }],
+            ["set_dxr", { shadowEnabled: true, shadowSunAngle: 0, aoEnabled: false, reflectionsEnabled: true, ddgiEnabled: true, ddgiFollowCamera: false, ddgiBounceIntensity: 1, ddgiIntensity: 1, ddgiHysteresis: 0.97, ddgiRayLength: 30, ddgiNormalBias: 0.02,
+              ddgiProbeCountX: 10, ddgiProbeCountY: 4, ddgiProbeCountZ: 8, ddgiSpacing: 0.8, ddgiOriginX: -3.6, ddgiOriginY: 0.4, ddgiOriginZ: -2.8 }],
+            ["set_gi_mode", { mode: "new", debugStage: 0 }], ["set_shading", { shadingRevision: 2 }]] },
   // 地形 + 木を約 2000 本（LOD 2 段）+ 仮想ジオメトリの岩
   { id: "heavy_forest", project: "c9", scene: "scenes/lookdev_three_paths.json", camera: { position: [6, 2.2, -14], target: [2, 1.8, 6] },
     prepare: [["terrain_generate", { name: "PathTerrain", amplitude: 0.35, frequency: 0.05, octaves: 5, seed: 11 }],
               ["foliage_scatter", { name: "PathTrees", model: "models/lookdev_tree_lod0.glb;models/lookdev_tree_lod1.glb", surface: "terrain", terrain: "PathTerrain",
                 region: [-30, -30, 30, 30], density: 0.6, minSpacing: 1.1, scaleMin: 0.8, scaleMax: 1.3, seed: 5, maxCount: 2000, windEnabled: false }]] },
 ];
+
+/** tools/parity の検証シーン（box / sphere / 平行光）をエンジンのシーン JSON へ。規則は parity/gi_scene.py の to_engine_scene と同じ。 */
+export function parityScene(spec) {
+  const lin = (h) => [1, 3, 5].map((i) => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return Math.round((v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4) * 1e4) / 1e4; });
+  const entities = spec.entities.map((e) => {
+    const t = { position: e.at ?? [0, 0, 0], rotation: e.rotation ?? [0, 0, 0] };
+    if (e.kind === "light") return { name: e.name, directionalLight: { color: [1, 1, 1], direction: [0, -1, 0], ...e.components.directionalLight }, transform: { ...t, scale: [1, 1, 1] } };
+    return { name: e.name, primitive: e.kind, color: lin(e.color ?? "#ffffff"), material: { metallic: e.material?.metallic ?? 0, roughness: e.material?.roughness ?? 0.5 },
+             transform: { ...t, scale: Array.isArray(e.size) ? e.size : [e.size, e.size, e.size] } };
+  });
+  return { version: 1, shadows: true, entities, skybox: { drawSkybox: true, envMapPath: "__procedural_sky__", iblIntensity: 1, skyboxIntensity: 1 }, postProcess: { enabled: false, debandOn: false } };
+}
 
 /** シーンの JSON へ、格子に並べた物体と点光源を足す（種つき。毎回同じ並び）。 */
 export function addCrowd(scene, { count, lights, kind = "primitives" }) {
@@ -270,11 +289,25 @@ async function sample(c, o) {
            render: b.renderResolution, output: b.upscaler?.outputResolution, upscaler: b.upscaler?.effective, vram: v };
 }
 /** --shots: 同じ条件の決定論の 1 枚を撮る（絵の比較用。測り終わってから、設定が入っている間に呼ぶ）。 */
-async function shot(c, o, scene, mode, id) {
+async function shot(c, o, scene, mode, id) {   // scene = シーンの項
   if (!o.shots) return;
   fs.mkdirSync(o.shots, { recursive: true });
-  const r = await c.call("screenshot_final", { deterministic: true, gizmos: false, settleFrames: 64, path: path.resolve(o.shots, `${scene}.${mode}.${id}.png`) }, 300_000);
+  const r = await c.call("screenshot_final", { deterministic: true, gizmos: false, settleFrames: 64, path: path.resolve(o.shots, `${scene.id}.${mode}.${id}.png`) }, 300_000);
   console.log(`    撮影 ${r.path}`);
+  if (scene.reference) await c.call("screenshot_final", { deterministic: true, gizmos: false, settleFrames: 64, format: "pfm", path: path.resolve(o.shots, `${scene.id}.${mode}.${id}`) }, 300_000);   // 正解との差は線形 HDR で比べる
+}
+/** 正解（パストレーサー）を 1 枚。線形 HDR の .pfm とプレビューの .png。 */
+async function reference(c, o, scene) {
+  if (!o.shots || !scene.reference) return;
+  fs.mkdirSync(o.shots, { recursive: true });
+  await c.call("render_reference", { ...scene.reference, size: o.output, seed: 1, formats: ["pfm", "png"], output: path.resolve(o.shots, `${scene.id}.reference`) }, 120_000);
+  for (const t0 = Date.now(); ;) {
+    const s = await c.call("render_reference_status", {}, 60_000);
+    if (s.state === "done") break;
+    if (s.state === "failed" || s.state === "cancelled" || Date.now() - t0 > 240_000) { await c.call("render_reference_cancel", {}).catch(() => {}); throw new Error(`正解の描画が終わらない: ${s.state} ${s.error ?? ""}`); }
+    await sleep(1000);
+  }
+  console.log(`    正解を撮影 ${scene.reference.spp} spp`);
 }
 const mark = (what) => console.log(`  > ${new Date().toISOString().slice(11, 23)}Z ${what}`);   // 手順の開始（GPU が落ちたとき、どの手順か分かるように）
 const mergeLeaf = (list) => {
@@ -287,7 +320,7 @@ async function measure(c, scene, mode, o, ownPid) {
   const res = { scene: scene.id, mode, presets: {}, features: {}, contention: [] };
   const note = async (at) => { const g = await gpuOthers(ownPid); const s = await smi(); res.contention.push({ at, others: g, smi: s }); };
   await note("start");
-  const usePreset = async (p) => { const r = await c.call("set_quality_preset", { preset: p }); await setMode(c, mode); return r; };
+  const usePreset = async (p) => { const r = await c.call("set_quality_preset", { preset: p }); for (const [m, a] of scene.after ?? []) await c.call(m, a, 60_000); await setMode(c, mode); return r; };
   if (o.what.includes("presets")) {
     const acc = Object.fromEntries(o.presets.map((p) => [p, []]));
     const info = {};
@@ -296,7 +329,7 @@ async function measure(c, scene, mode, o, ownPid) {
       const q = await usePreset(p);
       if (q.auto) info[p] = { tier: q.auto.tier, reason: q.auto.reason };
       acc[p].push(await sample(c, o));
-      if (r === 0) await shot(c, o, scene.id, mode, p);
+      if (r === 0) await shot(c, o, scene, mode, p);
     }
     for (const [p, l] of Object.entries(acc))
       res.presets[p] = { gpuP50Ms: r2(median(l.map((x) => x.gpuMs))), gpuP95Ms: r2(median(l.map((x) => x.p95Ms))), frameP95Ms: r2(median(l.map((x) => x.frameP95Ms))), p95Runs: l.map((x) => r2(x.p95Ms)),
@@ -309,6 +342,7 @@ async function measure(c, scene, mode, o, ownPid) {
     const st = await readState(c);
     const ids = o.features.filter((id) => FEATURES[id].when(st, mode));
     res.skipped = o.features.filter((id) => !ids.includes(id));
+    await reference(c, o, scene);
     const rounds = [], bases = [];
     for (let r = 0; r < o.rounds; r++) {
       const seq = [];
@@ -317,7 +351,7 @@ async function measure(c, scene, mode, o, ownPid) {
         mark(step.base ? "基準" : `機能 ${step.id}`);
         if (!step.base) undo = await applyFeature(c, FEATURES[step.id]);
         const m = await sample(c, o);
-        if (undo && r === 0 && FEATURES[step.id].kind !== "off") await shot(c, o, scene.id, mode, step.id);
+        if (r === 0 && (undo ? scene.reference || FEATURES[step.id].kind !== "off" : !seq.length)) await shot(c, o, scene, mode, step.id ?? "base");
         if (undo) { mark(`戻す ${step.id}`); await undo(); }
         seq.push({ ...step, ...m });
         if (step.base) bases.push(m);
@@ -400,6 +434,7 @@ async function main() {
         const skip = new Set(["build", ".git", "docs", "art"].map((d) => path.join(root, d)));   // 実行に要らない大きいフォルダ
         fs.cpSync(root, path.join(tmp, "proj"), { recursive: true, filter: (f) => !skip.has(f) });
       }
+      for (const s of list) if (s.parity) fs.writeFileSync(path.join(dir, "assets", s.scene), JSON.stringify(parityScene(JSON.parse(fs.readFileSync(path.join(REPO_ROOT, s.parity), "utf8")).spec)));
       for (const s of list) if (s.crowd) {
         const assets = path.join(dir, "assets");
         if (s.crowd.kind === "props") for (let i = 0; i < 5; i++)
