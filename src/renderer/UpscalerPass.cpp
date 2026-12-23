@@ -172,10 +172,7 @@ void UpscalerPass::ObserveCamera(const XMFLOAT3& pos, const XMFLOAT3& fwd)
 {
     if (m_prevCamValid)
     {
-        const float dx = pos.x - m_prevCamPos.x, dy = pos.y - m_prevCamPos.y, dz = pos.z - m_prevCamPos.z;
-        const float moved = dx * dx + dy * dy + dz * dz;
-        const float cosA  = fwd.x * m_prevCamFwd.x + fwd.y * m_prevCamFwd.y + fwd.z * m_prevCamFwd.z;
-        if (moved > 10.0f * 10.0f || cosA < 0.766f)   // 10 m / cos(40°)
+        if (upscale::IsCameraCut(&m_prevCamPos.x, &m_prevCamFwd.x, &pos.x, &fwd.x))
         {
             m_reset = true;
             ++m_cutCount;
