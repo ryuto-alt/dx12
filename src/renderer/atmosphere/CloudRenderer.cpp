@@ -7,6 +7,7 @@
 #include "core/Assert.h"
 #include "core/Logger.h"
 #include "graphics/Buffer.h"
+#include "graphics/DeferredRelease.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/FrameResources.h"
 #include "graphics/GraphicsDevice.h"
@@ -251,7 +252,7 @@ void CloudRenderer::Shutdown()
     m_cb.reset();
     m_shape.res.Reset(); m_detail.res.Reset(); m_weather.res.Reset();
     m_shadowMap.res.Reset(); m_mask.res.Reset(); m_cubeCopy.res.Reset(); m_rtvHeap.Reset();
-    m_maskW = m_maskH = 0; m_cubeUavFor = nullptr;
+    m_maskW = m_maskH = 0; m_cubeUavFor.Reset();
     m_psoShadowMap.Reset(); m_psoShadowApply.Reset(); m_psoCubeCloud.Reset();
     m_traceC.res.Reset(); m_traceD.res.Reset();
     for (int i = 0; i < 2; ++i) { m_histC[i].res.Reset(); m_histD[i].res.Reset(); }
@@ -619,13 +620,13 @@ void CloudRenderer::RecordSkyCubeClouds(ID3D12GraphicsCommandList* cmd, u32 fram
     const u32 mips = std::min<u32>(cd.MipLevels, 4u);
 
     // 一時コピー(読み用)。空キューブが作り直されたときだけ作る(通常は起動時に 1 回)
-    if (!m_cubeCopy.res || m_cubeUavFor != cube)
+    if (!m_cubeCopy.res || m_cubeUavFor.Get() != cube)   // 参照を持って比べる（生ポインタだと、解放後に同じアドレスへ来た別の物を「前と同じ」と誤る）
     {
         D3D12_HEAP_PROPERTIES heap{};
         heap.Type = D3D12_HEAP_TYPE_DEFAULT;
         D3D12_RESOURCE_DESC d = cd;
         d.Flags = D3D12_RESOURCE_FLAG_NONE;
-        m_cubeCopy.res.Reset();
+        if (m_cubeCopy.res) DeferredRelease::Defer(std::move(m_cubeCopy.res), nullptr);   // 前のフレームがまだ読んでいる
         ThrowIfFailed(m_dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                                      IID_PPV_ARGS(&m_cubeCopy.res)));
         m_cubeCopy.res->SetName(L"CloudSkyCubeCopy");

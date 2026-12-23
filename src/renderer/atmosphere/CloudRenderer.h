@@ -134,7 +134,7 @@ private:
     Tex m_shadowMap, m_mask, m_cubeCopy;          // 影マップ(R16F)/ 影マスク(R8・RTV)/ 空キューブの一時コピー
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> m_rtvHeap;   // 影マスクの RTV(1 本)
     u32 m_maskW = 0, m_maskH = 0;
-    ID3D12Resource* m_cubeUavFor = nullptr;        // 空キューブの mip UAV を作った対象(変わったら作り直す)
+    Microsoft::WRL::ComPtr<ID3D12Resource> m_cubeUavFor;        // 空キューブの mip UAV を作った対象(変わったら作り直す)
     Tex m_traceC, m_traceD;
     Tex m_histC[2], m_histD[2];
     u32 m_w = 0, m_h = 0, m_cw = 0, m_ch = 0;

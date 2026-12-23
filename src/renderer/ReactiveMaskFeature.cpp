@@ -180,9 +180,9 @@ private:
             D3D12_RENDER_TARGET_VIEW_DESC rv{}; rv.Format = DXGI_FORMAT_R8_UNORM; rv.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
             dev->CreateRenderTargetView(m_mask.res.Get(), &rv, m_rtv);
             m_maskGpu = ctx.descriptors->GetGpuHandle(m_mask.srv);
-            m_sceneRes = nullptr;   // 解像度が変わった = scene の SRV も作り直す
+            m_sceneRes.Reset();   // 解像度が変わった = scene の SRV も作り直す
         }
-        if (m_sceneRes != ctx.sceneColor)
+        if (m_sceneRes.Get() != ctx.sceneColor)
         {
             if (m_sceneSrv == DescriptorHeap::kInvalidIndex) m_sceneSrv = ctx.descriptors->AllocateIndex();
             D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
@@ -312,7 +312,9 @@ private:
     Tex m_pre, m_mask;
     D3D12_GPU_DESCRIPTOR_HANDLE m_maskGpu{};
     u32 m_sceneSrv = DescriptorHeap::kInvalidIndex;
-    ID3D12Resource* m_sceneRes = nullptr;
+    // SRV を張った相手。参照を持って比べる: 生ポインタだと、マスクの要らないフレームの間に scene が作り直され、新しい物が同じアドレスに
+    // 来たとき「前と同じ」と誤り、解放済みの物を指す SRV を GPU が読む（MMU Fault で GPU が止まる）。
+    ComPtr<ID3D12Resource> m_sceneRes;
     u32 m_w = 0, m_h = 0;
     bool m_copyDone = false;
     bool m_maskReady = false;
