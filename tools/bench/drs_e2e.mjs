@@ -104,6 +104,8 @@ try {
     throw new Error("履歴が増えない（描画が止まっている?）");
   };
   const waitActive = async (want) => { for (let i = 0; i < 200; i++) { const d = await drs(); if (d.active === want) return d; await sleep(100); } throw new Error(`active=${want} にならない: ${JSON.stringify(await drs())}`); };
+  // 倍率を固定し、その段階で実際に描き始めるまで待つ（始まった直後の 1 フレームは最大の段階で描く）
+  const waitScale = async (v) => { for (let i = 0; i < 100; i++) { const d = await drs(1); if (d.active && Math.abs(d.scale - v) < 0.011 && Math.abs((d.history?.at(-1)?.[2] ?? -1) - v) < 0.011) return d; await sleep(50); } throw new Error(`x${v} にならない: ${JSON.stringify(await drs())}`); };
   const N = quick ? 60 : 240;
   // 命令の後で初めて目標を超えたフレームから、倍率が下がったフレームまで（行はフレーム順。gpu と scale は同じフレームの値）
   const reaction = (h, target) => {
@@ -175,23 +177,31 @@ try {
       await c.call("step_frames", { frames: 60, deterministic: true, reset_particles: true }, 120_000);
       await det.snap(k);
     };
-    for (const k of ["never1", "never2"]) for (const [n, p, t] of list) { await open(n, p, t); await snap(`${n}_${k}`); }
+    // never1 / never2 = 開き直して撮る。again = never2 の後、開き直さずに DRS と同じ時間だけ動かしてもう一度撮る（back の対照。DRS は使わない）
+    for (const k of ["never1", "never2"]) for (const [n, p, t] of list) {
+      await open(n, p, t); await sleep(800); await snap(`${n}_${k}`);
+      if (k === "never2") { await sleep(800); await snap(`${n}_again`); }
+    }
     check((await drs()).warmups === 0, "ここまで DRS を一度も始めていない");
     let exact = 0;
     for (const [n, p, t] of list) {
       await open(n, p, t);
-      await set({ drs: true, drsForceScale: 0.5 }); const w = await waitActive(true); await sleep(500);
+      await set({ drs: true, drsForceScale: 0.5 }); await waitActive(true); const w = await waitScale(0.5); await sleep(300);
+      check((await drs()).scale < 0.51 && w.scale < 0.51, `${n}: 撮る前は x0.5 で動いていた（${w.scale}）`);
       await snap(`${n}_on`);
-      check((await drs()).warmups >= w.warmups && w.scale < 0.51, `${n}: 撮る前は x0.5 で動いていた（${w.scale}）`);
       await set({ drs: false, drsForceScale: 0 }); await waitActive(false); await sleep(500);
       const left = (await drs()).rtHeapBytes; check(left === 0, `${n}: OFF へ戻すと段階の RT が残らない（${left}）`);
       await snap(`${n}_back`);
-      const S = det.shots, ref = S[`${n}_never1`];
-      const self = df(ref, S[`${n}_never2`]), on = df(ref, S[`${n}_on`]), back = df(ref, S[`${n}_back`]);
-      const f = (d) => `${d.n} 値（最大 ${d.max}）`;
-      console.log(`決定論 ${n}: OFF どうし ${f(self)} / ON ${f(on)} / OFF へ戻した後 ${f(back)}`);
-      if (self.n === 0) { exact++; check(on.n === 0 && back.n === 0, `${n}: 一度も ON にしていない OFF とビット一致`); }
-      else console.log(`     ${n}: OFF どうしでも一致しないので判定しない`);
+      await open(n, p, t); await sleep(800); await snap(`${n}_reopen`);
+      const S = det.shots, ref = S[`${n}_never1`], f = (d) => `${d.n} 値（最大 ${d.max}）`;
+      const [self, again, on, back, reopen] = ["never2", "again", "on", "back", "reopen"].map((k) => df(ref, S[`${n}_${k}`]));
+      const ba = df(S[`${n}_again`], S[`${n}_back`]);
+      console.log(`決定論 ${n}（never1 との差）: OFF ${f(self)} / DRS なしで開き直さず 2 回目 ${f(again)} / ON ${f(on)} / OFF へ戻した後 ${f(back)}（2 回目との差 ${f(ba)}） / DRS の後に開き直した OFF ${f(reopen)}`);
+      if (self.n !== 0) { console.log(`     ${n}: OFF どうしでも一致しないので判定しない`); continue; }
+      exact++;
+      check(on.n === 0 && reopen.n === 0, `${n}: ON と、DRS の後に開き直した OFF が、一度も ON にしていない OFF とビット一致`);
+      if (again.n === 0) check(back.n === 0, `${n}: 開き直さずに OFF へ戻した後もビット一致`);
+      else console.log(`     ${n}: DRS を使わなくても、開き直さない 2 回目は一致しない。OFF へ戻した後の差は DRS のせいと言えない${ba.n === 0 ? "（2 回目とは一致）" : ""}`);
     }
     check(exact >= 3, `OFF どうしがビット一致する場面が 3 つ以上（${exact}）`);
     await open("sc1_yard", [3.5, 1.5, -4.5], [0, 1.0, 0]);
