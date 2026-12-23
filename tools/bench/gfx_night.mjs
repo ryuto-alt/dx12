@@ -1,4 +1,4 @@
-// 「自動」の段の重さを、この PC の GPU で測る 1 本（メインPC の夜間枠用。所要の目安 10 分前後、15 分で打ち切る）。
+// 「自動」の段の重さを、この PC の GPU で測る 1 本（メインPC の夜間枠用。所要の目安 10 分前後、15 分に収まらない回は始めない）。
 //   node tools/bench/gfx_night.mjs --out <フォルダ> [--game <MidnightLive のフォルダ>] [--exe <path>] [--other epic]
 // 「自動」のままと、段を --other に固定したとき（DX12E_QUALITY_TIER）を A B B A の順に測り、シーンごとに GPU の p50 / p95 / p99・VRAM・差を
 // <out>/gfx_night.json の 1 本にまとめる。RTX 5060 なら「自動」は epic_plus になり、epic との差が DLAA の重さになる。
@@ -21,7 +21,7 @@ fs.mkdirSync(out, { recursive: true });
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gfx-night-"));
 const scenes = ["sc1_yard", "sc1_yard+weather", "core_new_scene_epic", "heavy_crowd5000", "heavy_props5000"];
 const runs = [];
-let code = 0, stop = null;
+let code = 0, stop = null, longest = 0;
 try {
   const extra = [];
   if (game) {
@@ -31,14 +31,16 @@ try {
     extra.push("--extra", path.join(tmp, "extra.json")); scenes.push("game_indoor");
   }
   for (const [i, tier] of [null, other, other, null].entries()) {
-    if (left() < 60_000) { stop = "15 分を超えるので打ち切った"; break; }
+    if (left() < Math.max(60_000, longest * 1.1)) {   // 途中で殺すとエンジンが残るので、収まる見込みが無ければ次を始めない
+      stop = "15 分に収まらないので、残りを始めなかった"; break; }
     for (let k = 0; k < 10 && (await runningEngines())?.length && i; k++) await sleep(1500);   // 直前の自分のエンジンが消えるまで
     const json = path.join(tmp, `run${i}.json`), env = { ...process.env };
     delete env.DX12E_QUALITY_TIER;
     if (tier) env.DX12E_QUALITY_TIER = tier;
     console.log(`#### ${i + 1}/4 ${tier ? `段を ${tier} に固定` : "自動"} ${new Date().toISOString()}`);
-    const r = spawnSync(process.execPath, [LADDER, "--what", "presets", "--presets", "auto", "--rounds", "2", "--frames", "240", "--scenes", scenes.join(","), "--json", json, ...extra, ...(exe ? ["--exe", exe] : []),
-      ...(i < 2 ? ["--shots", path.join(out, tier ?? "auto"), "--live-shots"] : [])], { stdio: "inherit", env, timeout: left(), windowsHide: true });
+    const began = Date.now(), r = spawnSync(process.execPath, [LADDER, "--what", "presets", "--presets", "auto", "--rounds", "2", "--frames", "240", "--scenes", scenes.join(","), "--json", json, ...extra, ...(exe ? ["--exe", exe] : []),
+      ...(i < 2 ? ["--shots", path.join(out, tier ?? "auto"), "--live-shots"] : [])], { stdio: "inherit", env, windowsHide: true });
+    longest = Math.max(longest, Date.now() - began);
     if (r.status !== 0) { code = r.status ?? 1; stop = `${i + 1} 回目が終了コード ${r.status} で終わった`; break; }
     runs.push({ tier: tier ?? "auto", ...JSON.parse(fs.readFileSync(json, "utf8")) });
   }
