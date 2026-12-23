@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { readPng } from "./golden.mjs";
 import { launchInstance, connect, sleep, REPO_ROOT } from "./lib/engine.mjs";
 
@@ -63,6 +64,11 @@ try {
   await c.call("set_view_size", { width: 1920, height: 1080 });
   await sleep(3000);
 
+  // このプロセスの VRAM。命令が無いビルドでは GPU 全体の使用量で代える（交互に測って差だけを見る）
+  const vramMB = async () => {
+    try { return (await c.call("get_vram_budget")).local.dxgi.usageBytes / 1048576; }
+    catch { return Number(spawnSync("nvidia-smi", ["--query-gpu=memory.used", "--format=csv,noheader,nounits"], { encoding: "utf8", windowsHide: true }).stdout); }
+  };
   const drs = async (n = 0) => (await c.call("get_render_scale", { drsHistory: n })).drs;
   const set = (p) => c.call("set_render_scale", p);
   const LIGHT = async () => { await c.call("set_ssgi", { enabled: false }); await c.call("set_ssr", { enabled: false }); };
@@ -125,7 +131,7 @@ try {
       else for (let i = 0; i < (quick ? 20 : 80); i++) { gpu.push((await drs()).gpuMs); await sleep(20); }
       const dd = await drs();
       const ps = await c.call("perf_stats", { window: N });
-      const lv = (await c.call("get_vram_budget")).local.dxgi.usageBytes / 1048576;
+      const lv = await vramMB();
       vram[on ? "on" : "off"].push(lv);
       if (!on) check(dd.rtHeapBytes === 0, `OFF では段階の RT を持たない（${dd.rtHeapBytes} バイト）`);
       console.log(`    フレーム時間 ${JSON.stringify(ps.frameTimeMs ?? ps.frameMs ?? ps.frame ?? Object.keys(ps))} / VRAM ${lv.toFixed(0)} MB（段階の RT ${(dd.rtHeapBytes / 1048576).toFixed(0)} MB）`);
