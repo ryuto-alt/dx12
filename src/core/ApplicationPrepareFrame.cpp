@@ -369,11 +369,16 @@ void Application::PrepareFrame(RenderFrameContext& frame)
             const bool resizePending = !Sub<McpIoState>().finalShot.OffscreenActive()
                                     && (m_renderResFlush || m_renderResizeSettle > 0
                                         || m_pendingRenderW != m_renderW || m_pendingRenderH != m_renderH);
+            // 起動直後、ビューの大きさが決まる前の仮の大きさ（16x16）でも作成を始めない。NGX が InvalidParameter で失敗し、
+            // 1 回の失敗で DLSS が無効になるので、その起動の間ずっと TAA のままになる。
+            constexpr u32 kMinDlssSide = 128;
+            const bool tooSmall = (std::min)({m_renderW, m_renderH, m_postW, m_postH}) < kMinDlssSide;
+            const bool holdStart = resizePending || tooSmall;
             const bool ready = m_upscaler->PrepareDlssFeature(m_commandQueue->GetQueue(),
-                AppAccess::DrsDlssQuality(upscale::ClampQuality(qualitytuning::DlssQuality(taaCfg.dlssQuality, m_postW, m_postH))), [this]() { m_commandQueue->WaitIdle(); }, !resizePending);
+                AppAccess::DrsDlssQuality(upscale::ClampQuality(qualitytuning::DlssQuality(taaCfg.dlssQuality, m_postW, m_postH))), [this]() { m_commandQueue->WaitIdle(); }, !holdStart);
             if (!ready)
             {
-                dlssBuilding = m_upscaler->DlssFeatureBuilding() || resizePending;
+                dlssBuilding = m_upscaler->DlssFeatureBuilding() || holdStart;
                 m_dlssThisFrame = false;
                 if (!m_upscaler->DlssAvailable()) why = m_upscaler->DlssReason();   // 作成に失敗した（以後は TAA 固定）
             }
