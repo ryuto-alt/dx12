@@ -2,6 +2,7 @@
 #include "renderer/UpscalerMath.h"
 #include "graphics/Buffer.h"
 #include "graphics/CommandList.h"
+#include "graphics/DeferredRelease.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/FrameResources.h"
 #include "graphics/GraphicsDevice.h"
@@ -193,7 +194,12 @@ void ScreenSpaceLightingPass::ReleaseTargets()
 {
     if (m_srvHeap && m_block != kInvalid) m_srvHeap->FreeBlock(m_block, kDescriptors);
     m_block = kInvalid;
-    for (auto& t : m_tex) t = Tex{};
+    for (auto& t : m_tex)
+    {
+        // 前のフレームがまだ使っているかもしれない（GPU を待たずに Resize が来る）
+        if (t.res) DeferredRelease::Defer(std::move(t.res), nullptr);
+        t = Tex{};
+    }
     m_targetsOk = false;
     m_ran = false;
     m_vram = 0;
