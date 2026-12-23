@@ -154,7 +154,7 @@ inline const SceneLookProfile& LightingPresetLook(const char* presetId)
 // ===========================================================================
 // 新規シーンのルックのプロファイル（W1-C8 RM-C2 / BUG-04）。
 //   「ユーザーが目にするのは新規シーン・テンプレート・明示の移行だけ」: 既存シーンを開いたときには何も当てない。
-//   Epic = 品質プリセット Epic の構成（BuildQualityPlan。shadingRevision 2・LS-02a の太陽影・マイクロシャドウ・GTAO・SSR・
+//   Epic = 品質プリセット Epic の構成（BuildQualityPlan。shadingRevision 2・LS-02a の太陽影・マイクロシャドウ・SSILVB・SSR・
 //          RT 影 / RT 反射・DDGI。DXR / DLSS が無ければ縮退）＋ 物理大気 ＋ UE Filmic ＋ ヒストグラムの自動露出。
 //   Classic = 従来の新規シーン（何も足さない。ゴールデンの比較用・旧来の絵が欲しい人向け）。
 //   ★数値の正は予算表（QualityPresetTable.inc）と PostProcessSettings の既定。ここに書くのはルックの選択だけ。

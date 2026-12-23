@@ -71,7 +71,10 @@ inline void ApplyQualityPlanToScene(const QualityPlan& p, Scene& s)
     s.GetContactShadowSettings().enabled = p.contactShadow;
     s.GetSSAOSettings().enabled          = p.ssao;
     s.GetSsrSettings().enabled           = p.ssr;
-    s.GetSsgiSettings().enabled          = p.ssgi;
+    SsgiSettings& gi = s.GetSsgiSettings();
+    gi.enabled   = p.ssgi;
+    gi.algorithm = p.ssilvb ? 1 : 0;
+    if (p.ssilvb) { gi.sliceCount = p.lvbSlices; gi.sliceSteps = p.lvbSteps; }   // 品質の欄は 1 画素のサンプル数だけ。強さ・半径はシーンの値のまま
     s.GetDdgiSettings().enabled          = p.ddgi;
     s.GetVolumetricFogSettings().sliceCount = p.fogSlices;   // W2-C7: v2 のスライス数（version=1 は読まない）
     RtSettings& r = s.GetRtSettings();
@@ -84,6 +87,9 @@ inline void ApplyQualityPlanToScene(const QualityPlan& p, Scene& s)
 // 現在のシーンが計画と一致しているか（プリセットを選んだ後に手で変えたら false）。
 inline bool QualityPlanMatchesScene(const QualityPlan& p, const Scene& s)
 {
+    const SsgiSettings& gi = s.GetSsgiSettings();
+    if (gi.algorithm != (p.ssilvb ? 1 : 0)) return false;
+    if (p.ssilvb && (gi.sliceCount != p.lvbSlices || gi.sliceSteps != p.lvbSteps)) return false;
     const TaaSettings& t = s.GetTaaSettings();
     if (t.enabled != (p.upscaler != QualityUpscaler::Off)) return false;
     if (p.upscaler == QualityUpscaler::Taa  && t.upscaler != static_cast<int>(upscale::Kind::Taa)) return false;
@@ -94,7 +100,7 @@ inline bool QualityPlanMatchesScene(const QualityPlan& p, const Scene& s)
         && pc.enabled == p.pcss && pc.epicDynamicCsm == p.epicDynamicCsm && pc.staticCacheMode == p.staticCacheMode
         && s.GetContactShadowSettings().enabled == p.contactShadow
         && s.GetSSAOSettings().enabled == p.ssao && s.GetSsrSettings().enabled == p.ssr
-        && s.GetSsgiSettings().enabled == p.ssgi && s.GetDdgiSettings().enabled == p.ddgi
+        && gi.enabled == p.ssgi && s.GetDdgiSettings().enabled == p.ddgi
         && r.shadowEnabled == p.rtShadow && r.reflectionsEnabled == p.rtReflect
         && r.reflectionHalfRes == p.rtReflectHalfRes && !r.aoEnabled;
 }
