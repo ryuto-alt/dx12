@@ -6,6 +6,7 @@
 #include "editor/UiWidgets.h"
 #include "editor/PropertyGrid.h"   // フェーズ 1b: ビルド設定窓を pg:: 2 カラムへ
 #include "core/ApplicationInternal.h"
+#include "core/AppAccess.h"
 #include "physics/PhysicsLayersIo.h"
 #include "core/sub/LoadingState.h"
 #include "core/sub/GitState.h"
