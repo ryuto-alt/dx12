@@ -298,7 +298,9 @@ async function shot(c, o, scene, mode, id) {   // scene = シーンの項
   // DDGI も毎フレーム全部更新するので、DLSS の品質や DDGI の予算の差は出ない。（screenshot_final の settleFrames は決定論のときだけ効く）
   const live = o.liveShots || scene.reference;
   if (live) for (let i = 0; i < 5; i++) await c.call("benchmark", { frames: 120, uncap: false }, 300_000);
-  const how = live ? {} : { deterministic: true, settleFrames: 64 };
+  // 大きさを渡さないと、描画の解像度ではなくエディタのビューの矩形（--headless では 780x439）へ縮んだ絵になる
+  const size = { width: o.output[0], height: o.output[1] };
+  const how = { ...size, ...(live ? {} : { deterministic: true, settleFrames: 64 }) };
   const r = await c.call("screenshot_final", { ...how, gizmos: false, path: path.resolve(o.shots, `${scene.id}.${mode}.${id}.png`) }, 300_000);
   console.log(`    撮影 ${r.path}`);
   if (scene.reference) await c.call("screenshot_final", { ...how, gizmos: false, format: "pfm", path: path.resolve(o.shots, `${scene.id}.${mode}.${id}`) }, 300_000);   // 正解との差は線形 HDR で比べる
