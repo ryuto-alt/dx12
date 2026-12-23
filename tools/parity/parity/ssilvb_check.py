@@ -82,6 +82,7 @@ def main() -> int:
     if a.d3d_debug:
         a.no_perf = True
         os.environ["DX12_D3D_DEBUG"] = "1"
+    vw, vh = (int(x) for x in a.view.split("x"))
     out = Path(a.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     la = PwshLauncher(name="ssilvb", port=a.port, mode="headless", build_dir=a.build_dir)
@@ -137,7 +138,7 @@ def main() -> int:
         print("内部解像度", (ps.get("upscaler") or {}).get("renderResolution"), flush=True)
         for n in () if a.only_cut else ("gtao", "old_gtao_ssgi", "lvb_2x12", "lvb_3x16"):
             use(n)
-            cli.call("screenshot_final", {"path": str(out / n), "format": "png", "width": 1280, "height": 720, "gizmos": False, "settleFrames": 90}, timeout=240)
+            cli.call("screenshot_final", {"path": str(out / n), "format": "png", "width": vw, "height": vh, "gizmos": False, "settleFrames": 90}, timeout=240)
         for mode in () if a.only_cut else ("ao", "ssgi"):
             use("lvb_2x12")
             cli.call("render_debug", {"mode": mode, "frames": 60, "path": str(out / f"dbg_{mode}.png")}, timeout=240)
@@ -149,7 +150,7 @@ def main() -> int:
                 G.step(cli, 160)
                 fr = []
                 for k in range(a.flicker):
-                    cli.call("screenshot_final", {"path": str(out / f"fl_{n}_{k}"), "format": "png", "gizmos": False}, timeout=240)
+                    cli.call("screenshot_final", {"path": str(out / f"fl_{n}_{k}"), "format": "png", "width": vw, "height": vh, "gizmos": False}, timeout=240)
                     fr.append(np.asarray(Image.open(out / f"fl_{n}_{k}.png").convert("L")).astype(np.float32))
                 sd = np.std(np.stack(fr), axis=0)
                 step1 = np.mean([np.abs(x - y).mean() for x, y in zip(fr, fr[1:])])
@@ -167,10 +168,10 @@ def main() -> int:
                     G.step(cli, 60)
                     cli.call("set_editor_camera", {"position": c2["position"], "target": c2["target"]}, timeout=60)
                     path = str(out / f"{tag}_{f}.png")
-                    if mode == "final":      # 解像度を渡すと履歴が捨てられるので渡さない(ビューポートの大きさのまま次のフレームを撮る)
+                    if mode == "final":      # --view-size と同じ大きさなら解像度の切り替えが起きず、履歴も残る。渡さないとパネルの大きさ(780x439)へ縮んで保存される
                         if f > 1:
                             G.step(cli, f - 1)
-                        cli.call("screenshot_final", {"path": path[:-4], "format": "png", "gizmos": False}, timeout=240)
+                        cli.call("screenshot_final", {"path": path[:-4], "format": "png", "width": vw, "height": vh, "gizmos": False}, timeout=240)
                     else:
                         cli.call("render_debug", {"mode": mode, "frames": f, "path": path}, timeout=240)
                 if len(cuts) > 2:

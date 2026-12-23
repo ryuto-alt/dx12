@@ -261,8 +261,9 @@ for _cn in ("gi_new_ssilvb_rtr", "gi_new_gtao_rtr"):   # 実際に使う条件(T
                                 "reset": CONFIGS[_cn + "_v2"]["reset"] + [("set_taa", {"enabled": False})]}
 CONFIGS["gi_new_ssilvb_1x12_v2"] = _with_screen_ao("gi_new_v2", "SSILVB(1x12)", {"algorithm": 1, "sliceCount": 1, "sliceSteps": 12})
 # 同じ設定をもう 1 回撮る構成(<名前>_rep)。構成どうしの差が、DDGI などの撮り直しのばらつきより大きいかを見る
-for _cn in ("gi_new_gtao_v2", "gi_new_gtao_ssgi_v2", "gi_new_ssilvb_v2"):
+for _cn in ("gi_new_gtao_v2", "gi_new_gtao_ssgi_v2", "gi_new_ssilvb_v2", "gi_new_ssilvb_1x12_v2", "gi_new_ssilvb_rtr_taa_v2"):
     CONFIGS[_cn + "_rep"] = {**CONFIGS[_cn], "title": CONFIGS[_cn]["title"] + "(2 回目)"}
+    CONFIGS[_cn + "_rep2"] = {**CONFIGS[_cn], "title": CONFIGS[_cn]["title"] + "(3 回目)"}
 
 
 def config_revision(name: str) -> int:
