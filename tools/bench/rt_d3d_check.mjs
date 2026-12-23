@@ -1,0 +1,58 @@
+// RT 反射・RT 影のデノイザ V1 / V2 とハーフ / フルの道を、Epic のプリセットで流し、D3D12 デバッグレイヤーの指摘を数える。
+//   node tools/bench/rt_d3d_check.mjs --out <フォルダ> [--exe <DX12Engine.exe>] [--frames 200]
+// 指摘が「0 件」でも、レイヤーが入っていない・RT が動いていないなら合格にしない（どの DLL が読まれたか、RT の GPU 時間も残す）。
+// 終了コード: 0 = 有効で ERROR 0 件 / 1 = ERROR あり・失敗 / 4 = 未確認（レイヤーが無効か、RT のパスが動いていない・ほかのエンジンが動いている）
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { REPO_ROOT, findDefaultExe, launchEngine } from "./lib/engine.mjs";
+import { connectAlive, openScene, runningEngines } from "./gfx_ladder.mjs";
+
+const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
+const out = path.resolve(arg("out", "rt_d3d_check")), frames = Number(arg("frames", 200));
+fs.mkdirSync(out, { recursive: true });
+if ((await runningEngines())?.length) { console.error("ほかのエンジンが動いているので始めない"); process.exit(4); }
+process.env.DX12_D3D_DEBUG = "1";
+
+const proj = fs.mkdtempSync(path.join(os.tmpdir(), "rt-d3d-"));
+fs.cpSync(path.join(REPO_ROOT, "tests", "golden", "projects", "showcase", "sc1_yard"), proj, { recursive: true });
+const steps = [];
+let eng = null, c = null, failed = null, log = [];
+try {
+  eng = await launchEngine({ exe: arg("exe", findDefaultExe()), project: proj, scene: "scenes/sc1_yard.json", name: `rt-d3d-${process.pid}`, extraArgs: ["--no-dred"] });
+  c = await connectAlive(eng, Number(fs.readFileSync(path.join(eng.dir, "engine.pid"), "utf8")));
+  // 庭 = 実際の物の多い場面、新規シーン = Epic のプロファイルで始まる場面
+  for (const s of [{ name: "sc1_yard", scene: "scenes/sc1_yard.json", camera: [[3.5, 1.5, -4.5], [0, 1, 0]] }, { name: "new_scene", newScene: true, camera: [[4, 3, -9], [0, 0.5, 0]] }]) {
+    await openScene(c, s);
+    await c.call("set_view_size", { width: 1920, height: 1080 });
+    await c.call("set_editor_camera", { position: s.camera[0], target: s.camera[1] });
+    await c.call("set_quality_preset", { preset: "epic" }, 60_000);
+    for (const [v2, half] of [[true, true], [true, false], [false, true], [true, true]]) {   // 最後は V1 から V2 へ戻る切り替え
+      const want = { shadowEnabled: true, shadowDenoise: true, shadowDenoiseV2: v2, reflectionsEnabled: true, reflectionDenoiseV2: v2, reflectionHalfRes: half };
+      await c.call("set_dxr", want, 60_000);
+      const g = (await c.call("benchmark", { frames, uncap: false }, 300_000)).gpuPassMs ?? {}, d = await c.call("get_dxr");
+      const ms = { rtReflection: g.rtReflection ?? 0, rtShadow: g.rtShadow ?? 0, rtShadowDenoise: g.rtShadowDenoise ?? 0 };
+      const ran = Object.entries(want).every(([k, v]) => d[k] === v) && d.shadowActive && d.tlasReady && Object.values(ms).every((x) => x > 0);
+      steps.push({ scene: s.name, v2, half, frames, ran, ms });
+      console.log(`${s.name} V${v2 ? 2 : 1} ${half ? "ハーフ" : "フル"} ${frames} フレーム: ${ran ? "動いた" : "動いていない"} ${JSON.stringify(ms)}`);
+    }
+  }
+} catch (e) { failed = String(e.stack ?? e); console.log(`FAIL ${failed}`); }
+finally {
+  if (eng) {
+    try { log = fs.readFileSync(path.join(eng.dir, "dx12_engine.log"), "utf8").split(/\r?\n/); fs.writeFileSync(path.join(out, "engine.log"), log.join("\n")); } catch { console.log("ログが読めない"); }
+    c?.close(); eng.kill();
+  }
+  for (let i = 0; i < 10; i++) { try { fs.rmSync(proj, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 500)); } }
+}
+const has = (t) => log.some((l) => l.includes(t));
+const layer = { enabled: has("D3D12 Debug Layer enabled"), infoQueue: has("D3D12 InfoQueue: メッセージをエンジンログへ"), refused: has("D3D12GetDebugInterface が失敗"), dll: log.find((l) => l.includes("D3D12 SDKLayers:"))?.split("D3D12 SDKLayers:")[1].trim() ?? null };
+const kinds = {};
+for (const l of log) { const id = /\[D3D12 id=(\d+)\]/.exec(l)?.[1]; if (id) (kinds[id] ??= { count: 0, error: /\[(error|critical)\]/i.test(l), first: l.slice(0, 500) }).count++; }
+const errors = Object.values(kinds).filter((k) => k.error).reduce((n, k) => n + k.count, 0);
+const verified = layer.enabled && layer.infoQueue && steps.length === 8 && steps.every((s) => s.ran);
+fs.writeFileSync(path.join(out, "result.json"), JSON.stringify({ tool: "rt_d3d_check", failed, layer, verified, errors, kinds, steps }, null, 1));
+console.log(`デバッグレイヤー: ${layer.enabled && layer.infoQueue ? "有効" : "無効"}（${layer.dll ?? "DLL の記録なし"}）`);
+for (const [id, k] of Object.entries(kinds)) console.log(`  id=${id} ${k.count} 件 ${k.first}`);
+console.log(failed || errors ? `NG: ERROR ${errors} 件` : verified ? "OK: ERROR 0 件" : "未確認: レイヤーが無効か、RT のパスが動いていない");
+process.exit(failed || errors ? 1 : verified ? 0 : 4);

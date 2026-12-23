@@ -5,6 +5,7 @@
 // --game は読むだけ（一時フォルダへ写して開き、終わったら消す）。省けば 5 シーン。窓・音は出さない（--headless）。
 // ほかのエンジンが動いているか GPU が使われていれば測らない（終了コード 4）。
 // --uncap: FPS の上限を外して測る。上限つきだと、余裕がある場面で GPU のクロックが下がり、時間が長めに・差が小さめに出る（設定どうしの比較はこちらで）。
+// --dred: DRED を有効にする（5000 体の場面で GPU が止まったとき、どのパスかを残す。計測値は少し重くなる。A と B は同じ条件）。
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,7 +15,7 @@ import { sleep } from "./lib/engine.mjs";
 import { runningEngines } from "./gfx_ladder.mjs";
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
-const out = path.resolve(arg("out", "gfx_night")), game = arg("game", null), exe = arg("exe", null), other = arg("other", "epic"), uncap = process.argv.includes("--uncap");
+const out = path.resolve(arg("out", "gfx_night")), game = arg("game", null), exe = arg("exe", null), other = arg("other", "epic"), uncap = process.argv.includes("--uncap"), dred = process.argv.includes("--dred");
 const LIMIT_MS = 15 * 60_000, t0 = Date.now(), left = () => LIMIT_MS - (Date.now() - t0);
 const LADDER = fileURLToPath(new URL("./gfx_ladder.mjs", import.meta.url));
 const mean = (a) => { const v = a.filter(Number.isFinite); return v.length ? Math.round(v.reduce((s, x) => s + x, 0) / v.length * 100) / 100 : null; };
@@ -39,7 +40,7 @@ try {
     delete env.DX12E_QUALITY_TIER;
     if (tier) env.DX12E_QUALITY_TIER = tier;
     console.log(`#### ${i + 1}/4 ${tier ? `段を ${tier} に固定` : "自動"} ${new Date().toISOString()}`);
-    const began = Date.now(), r = spawnSync(process.execPath, [LADDER, "--what", "presets", "--presets", "auto", "--rounds", "2", "--frames", "240", ...(uncap ? ["--uncap"] : []), "--scenes", scenes.join(","), "--json", json, ...extra, ...(exe ? ["--exe", exe] : []),
+    const began = Date.now(), r = spawnSync(process.execPath, [LADDER, "--what", "presets", "--presets", "auto", "--rounds", "2", "--frames", "240", ...(uncap ? ["--uncap"] : []), ...(dred ? ["--dred"] : []), "--scenes", scenes.join(","), "--json", json, ...extra, ...(exe ? ["--exe", exe] : []),
       ...(i < 2 ? ["--shots", path.join(out, tier ?? "auto"), "--live-shots"] : [])], { stdio: "inherit", env, windowsHide: true });
     longest = Math.max(longest, Date.now() - began);
     if (r.status !== 0) { code = r.status ?? 1; stop = `${i + 1} 回目が終了コード ${r.status} で終わった`; break; }
@@ -61,6 +62,6 @@ for (const id of scenes) {
   if (a) console.log(id.padEnd(20), `自動[${a.tier} ${a.quality}] p50 ${a.gpuP50Ms} p95 ${a.gpuP95Ms} p99 ${a.gpuP99Ms} VRAM ${a.vramMB}`, b ? `/ ${other}[${b.quality}] p95 ${b.gpuP95Ms} / 差 p50 ${summary[id].diff.gpuP50Ms} p95 ${summary[id].diff.gpuP95Ms}` : "");
 }
 const file = path.join(out, "gfx_night.json");
-fs.writeFileSync(file, JSON.stringify({ tool: "gfx_night", uncap, when: new Date(t0).toISOString(), seconds: Math.round((Date.now() - t0) / 1000), complete: runs.length === 4, stop, gpu: runs[0]?.results?.[0]?.contention?.[0]?.smi ?? null, summary, runs }, null, 1));
+fs.writeFileSync(file, JSON.stringify({ tool: "gfx_night", uncap, dred, when: new Date(t0).toISOString(), seconds: Math.round((Date.now() - t0) / 1000), complete: runs.length === 4, stop, gpu: runs[0]?.results?.[0]?.contention?.[0]?.smi ?? null, summary, runs }, null, 1));
 console.log(`${stop ? `途中まで: ${stop}\n` : ""}JSON: ${file}`);
 process.exit(code);
