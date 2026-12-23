@@ -2,12 +2,12 @@
 //   node tools/bench/drs_e2e.mjs [--exe <DX12Engine.exe の入ったフォルダ>] [--port N] [--modes taau,dlss] [--target ms]
 //                                [--shots] [--debug-layer] [--quick]
 //
-// 同じプロセスの中で測って差を見る（ほかのエンジンが GPU を使っていても比べられるように）:
-//   1. 段階ごとの GPU 時間（倍率を固定）
-//   2. OFF → ON → OFF → ON の交互で GPU p95
-//   3. 重い設定へ急に切り替え: 下げ始めるまでのフレーム数、落ち着いた後の p95、軽くした後に上限へ戻るか
-//   4. 切り替えのフレームと、切り替えの無いフレームの差（CPU / GPU）
-//   5. DLSS の機能の作成回数（倍率の変更で増えない）と RT のヒープの大きさ
+// 同じプロセスの中で測って差を見る（ほかのエンジンが GPU を使っていても比べられるように）。--parts で選べる:
+//   never  DRS を一度も ON にしていない状態のフレーム時間の揺れ（ヒッチの対照）
+//   det    決定論キャプチャ: 一度も ON にしていない OFF / ON / OFF へ戻した後 の絵が同じか（DDGI あり・なし）
+//   line   地平線の黒い線の出現率（OFF と、同じ内部解像度に固定した ON）
+//   core   段階ごとの GPU 時間、OFF → ON の交互、急な負荷への反応、切り替えのヒッチ、DLSS の作成回数、VRAM
+//   heavy  5000 体 + 点光源 64 灯の場面で、目標を下げずに（既定 15.5 ms）急な負荷へ反応するか
 //   --shots:       OFF / 固定した倍率 / 切り替え直後（静止と、カメラを動かしながら）の最終画像を <インスタンス>/drs_shots へ書く
 //   --debug-layer: D3D12 デバッグレイヤーの ERROR を数える（計測値は使わない）
 import fs from "node:fs";
@@ -22,11 +22,25 @@ const argOf = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1]
 const buildDir = argOf("--exe", path.join(REPO_ROOT, "build", "release"));
 const port = Number(argOf("--port", "8897"));
 const modes = argOf("--modes", "taau,dlss").split(",");
+const parts = argOf("--parts", "never,det,line,core,heavy").split(",");
 const debugLayer = args.includes("--debug-layer"), quick = args.includes("--quick") || debugLayer, shots = args.includes("--shots");
 if (debugLayer) process.env.DX12_D3D_DEBUG = "1";
 
 const project = fs.mkdtempSync(path.join(os.tmpdir(), "drs-e2e-proj-"));
 fs.cpSync(path.join(REPO_ROOT, "tests", "golden", "projects", "showcase", "sc1_yard"), project, { recursive: true });
+{
+  // heavy 用: 校正の庭に、1 体 1 ドローの箱と球を 5000 体、影なしの点光源を 64 灯（種つき。毎回同じ並び）
+  const sc = JSON.parse(fs.readFileSync(path.join(project, "scenes", "sc1_yard.json"), "utf8"));
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 5000; i++) {
+    const h = 0.25 + rnd() * 0.5;
+    sc.entities.push({ name: `Crowd_${i}`, primitive: i % 2 ? "sphere" : "box", color: [0.3 + rnd() * 0.6, 0.3 + rnd() * 0.6, 0.3 + rnd() * 0.6], material: { metallic: rnd() < 0.3 ? 1 : 0, roughness: 0.15 + rnd() * 0.7 },
+      transform: { position: [-30 + (i % 71 + 0.5) * 0.85, h / 2, -30 + (Math.floor(i / 71) + 0.5) * 0.85], scale: [0.3, h, 0.3] } });
+  }
+  for (let i = 0; i < 64; i++)
+    sc.entities.push({ name: `CrowdLight_${i}`, pointLight: { color: [0.5 + rnd() * 0.5, 0.5 + rnd() * 0.5, 0.5 + rnd() * 0.5], intensity: 8, range: 9, castShadows: false }, transform: { position: [-28 + rnd() * 56, 1.6, -28 + rnd() * 56] } });
+  fs.writeFileSync(path.join(project, "scenes", "drs_heavy.json"), JSON.stringify(sc));
+}
 
 // GPU の枠を超えない: --max-sec を過ぎたら途中でも止める（launchInstance の exit ハンドラが自分のエンジンだけを落とす）
 const maxSec = Number(argOf("--max-sec", "600"));
@@ -85,8 +99,102 @@ try {
   };
   const waitActive = async (want) => { for (let i = 0; i < 200; i++) { const d = await drs(); if (d.active === want) return d; await sleep(100); } throw new Error(`active=${want} にならない: ${JSON.stringify(await drs())}`); };
   const N = quick ? 60 : 240;
+  // 命令の後で初めて目標を超えたフレームから、倍率が下がったフレームまで（行はフレーム順。gpu と scale は同じフレームの値）
+  const reaction = (h, target) => {
+    const over = h.findIndex((r) => r[1] > target);
+    if (over < 0) return { ok: false, down: -1, text: "目標を超えなかった（負荷が軽くて試せていない）" };
+    const from = h[over][2], down = h.findIndex((r, i) => i > over && r[2] < from - 1e-3);
+    if (down < 0) return { ok: false, down: -1, text: `超えた（${f2(h[over][1])} ms）が倍率が下がらなかった` };
+    const n = h[down][0] - h[over][0];
+    return { ok: n <= 10, down, text: `${n} フレームで下げた（超えたフレーム ${f2(h[over][1])} ms、x${from.toFixed(2)} → x${h[down][2].toFixed(2)}）` };
+  };
+  const all = new Map();   // フレーム番号 → 行
+  const pull = async () => { const hh = (await drs(512)).history ?? []; for (const r of hh) all.set(r[0], r); return hh.at(-1)?.[0] ?? 0; };
+  const rowsOf = () => [...all.values()].sort((x, y) => x[0] - y[0]);
+  // 垂直同期と FPS の上限を切ったまま fn を回す（benchmark の計測中だけ外れ、終わると戻る）
+  const c2 = await connect(port);
+  const uncapped = async (frames, fn) => {
+    let done = false;
+    const b = c2.call("benchmark", { frames, uncap: true }, 120_000).then((r) => { done = true; return r; }, (e) => { done = true; console.log(`benchmark: ${e.message}`); return null; });
+    await sleep(150); await pull(); all.clear();
+    while (!done) await fn();
+    await b;
+  };
+  const CPU = 7, GPU = 1, GAP = 3;   // 列: CPU の実働（待ちを除く） / GPU / フレーム間隔（上限なしのとき）
+  // 前後 3 フレーム（計 7）の最大 - 全体の中央値
+  const win = (rows, i, col, m) => Math.max(...rows.slice(Math.max(0, i - 3), i + 4).map((r) => r[col])) - m;
+  const stat = (v) => `中央 ${f2(med(v))} / p95 ${f2(pct(v, 0.95))} / 最大 ${f2(Math.max(...v))}`;
 
-  for (const mode of modes) {
+  if (parts.includes("never")) {
+    console.log("\n==== never（DRS を一度も ON にしていない） ====");
+    await c.call("set_upscaler", { mode: "taa" });
+    await uncapped(3000, async () => { await pull(); await sleep(250); });
+    const rows = rowsOf(), idx = rows.map((_, i) => i).filter((i) => i % 7 === 3);
+    for (const [n, col] of [["CPU の実働", CPU], ["GPU", GPU], ["フレーム間隔", GAP]]) {
+      const m = med(rows.map((r) => r[col]));
+      console.log(`  ${n}: 中央 ${f2(m)} ms、7 フレーム区間の最大との差 ${stat(idx.map((i) => win(rows, i, col, m)))} ms、+10 ms 超のフレーム ${rows.filter((r) => r[col] - m > 10).length}/${rows.length}`);
+    }
+    check((await drs()).warmups === 0, "この区間では DRS を一度も始めていない");
+  }
+
+  const det = parts.includes("det") && !debugLayer ? { shots: {}, snap: async (k) => {
+    const p = path.join(inst.dir, "drs_det.png");
+    await c.call("screenshot_final", { path: p, deterministic: true });
+    det.shots[k] = readPng(p); fs.rmSync(p, { force: true });
+  } } : null;
+  const df = (x, y) => { let n = 0, max = 0; for (let i = 0; i < x.data.length; i++) { const v = Math.abs(x.data[i] - y.data[i]); if (v) { n++; if (v > max) max = v; } } return { n, max }; };
+  if (det) {
+    await c.call("set_upscaler", { mode: "taa" }); await LIGHT(); await sleep(800);
+    for (const g of [true, false]) {
+      await c.call("set_dxr", { ddgiEnabled: g }); await sleep(800);
+      const t = g ? "ddgi" : "noddgi";
+      for (const k of ["never1", "never2"]) await det.snap(`${t}_${k}`);
+    }
+    for (const g of [true, false]) {
+      await c.call("set_dxr", { ddgiEnabled: g }); await sleep(800);
+      const t = g ? "ddgi" : "noddgi";
+      await set({ drs: true, drsForceScale: 0.5 }); await waitActive(true); await sleep(500);
+      await det.snap(`${t}_on`);
+      await set({ drs: false, drsForceScale: 0 }); await waitActive(false); await sleep(500);
+      check((await drs()).rtHeapBytes === 0, "OFF へ戻すと段階の RT が残らない");
+      await det.snap(`${t}_back`);
+      const S = det.shots, ref = S[`${t}_never1`];
+      const self = df(ref, S[`${t}_never2`]), on = df(ref, S[`${t}_on`]), back = df(ref, S[`${t}_back`]);
+      const f = (d) => `${d.n} 値（最大 ${d.max}）`;
+      console.log(`決定論（DDGI ${g ? "あり" : "なし"}）: OFF どうし ${f(self)} / ON ${f(on)} / OFF へ戻した後 ${f(back)}`);
+      const ok = (d) => (self.n === 0 ? d.n === 0 : d.n <= self.n * 1.5);
+      check(ok(on) && ok(back), self.n === 0 ? "ON でも、OFF へ戻した後でも、一度も ON にしていない OFF とビット一致" : "ON と OFF の差が OFF どうしの揺れの範囲（OFF どうしでも一致しない）");
+    }
+    await c.call("set_dxr", { ddgiEnabled: true });
+  }
+
+  if (parts.includes("line") && !debugLayer) {
+    // 空と地面の境目に出る黒い線。画面の 7 割の位置の縦 1 列で、境目の下の最小の明るさを見る
+    const dir = path.join(inst.dir, "line"); fs.mkdirSync(dir, { recursive: true });
+    await HEAVY();
+    const rate = async (label) => {
+      let dark = 0, thick = 0; const K = 24;
+      for (let k = 0; k < K; k++) {
+        const p = path.join(dir, "l.png");
+        await c.call("screenshot_final", { path: p });
+        const im = readPng(p), x = Math.floor(im.width * 0.7), lum = [];
+        for (let y = Math.floor(im.height * 0.36); y < Math.floor(im.height * 0.44); y++) { const o = (y * im.width + x) * 4; lum.push((im.data[o] + im.data[o + 1] + im.data[o + 2]) / 3); }
+        const n = lum.filter((v) => v < 30).length;
+        if (n) dark++;
+        thick = Math.max(thick, n);
+      }
+      console.log(`  ${label}: 黒い線 ${dark}/${K} 枚、最も太いとき ${thick} 画素`);
+    };
+    console.log("\n==== line（地平線の黒い線） ====");
+    await set({ drs: false, scale: 1.0 }); await sleep(1500); await rate("OFF x1.00");
+    await set({ scale: 0.6 }); await sleep(1500); await rate("OFF（render_scale）x0.60");
+    await set({ scale: 1.0, drs: true, drsForceScale: 1.0 }); await waitActive(true); await sleep(1500); await rate("ON x1.00");
+    await set({ drsForceScale: 0.6 }); await sleep(1500); await rate("ON x0.60");
+    await set({ drs: false, drsForceScale: 0 }); await waitActive(false);
+    await LIGHT();
+  }
+
+  for (const mode of parts.includes("core") ? modes : []) {
     console.log(`\n==== ${mode} ====`);
     await set({ drs: false });
     await c.call("set_upscaler", mode === "dlss" ? { mode: "dlss", quality: "quality" } : { mode: "taa" });
@@ -150,10 +258,10 @@ try {
     await HEAVY();
     await sleep(quick ? 1500 : 4000);
     let h = (await drs(512)).history.filter((r) => r[0] > before.history.at(-1)[0]);
-    const over = h.findIndex((r, i) => r[1] > target && h[i + 1]?.[1] > target);
-    const down = h.findIndex((r) => r[2] < 0.999);
-    console.log(`超過が始まってから下げるまで ${down - over} フレーム`);
-    if (!debugLayer) check(over >= 0 && down >= 0 && down - over <= 10, "10 フレーム以内に下げ始める");
+    const react = reaction(h, target);
+    console.log(`負荷を上げた後: ${react.text}`);
+    if (!debugLayer) check(react.ok, "目標を超えてから 10 フレーム以内に下げ始める");
+    const down = react.down;
     const settled = h.slice(Math.max(0, down) + 60).map((r) => r[1]);
     if (!debugLayer) check(pct(settled, 0.95) <= target * 1.02, `下げた 60 フレーム後からの p95 ${f2(pct(settled, 0.95))} <= ${f2(target)}`);
     console.log(`倍率の動き: ${h.filter((r) => r[6]).map((r) => r[2].toFixed(2)).join(" → ")}`);
@@ -163,43 +271,31 @@ try {
     check((await drs()).scale > 0.999, `軽くすると上限へ戻る（${Date.now() - t0} ms）`);
 
     // 4. 切り替えのヒッチ。同じ命令を「倍率が変わる / 変わらない」で交互に送り、命令そのものや外の割り込みと切り分ける。
-    //    フレームの CPU 時間 = 間隔 - フェンス待ち。切り替えの影響はそのフレームか次のフレームに出る。
-    const cpu = (r) => Math.max(0, r[3] - r[4]);
-    const all = new Map(), cmds = [];
-    const pull = async () => { const hh = (await drs(512)).history; for (const r of hh) all.set(r[0], r); return hh.at(-1)[0]; };
-    await set({ drsForceScale: 0.8 }); await sleep(800); all.clear();
-    let cur = 0.8;
-    for (let k = 0; k < (quick ? 8 : 48); k++) {
-      const change = k % 2 === 1;
-      if (change) cur = cur === 0.8 ? 0.75 : 0.8;
-      const f = await pull();
+    //    垂直同期と上限を切り、切り替えの前後 3 フレームと、同じ長さの切り替えなしの区間を比べる。
+    let cur = 0.8, same = 0;
+    await set({ drsForceScale: cur }); await sleep(800);
+    await uncapped(quick ? 600 : 3000, async () => {
+      if (same++ % 2) cur = cur === 0.8 ? 0.75 : 0.8;   // 1 回おきに倍率を変える。間の回は同じ値を送るだけ
       await set({ drsForceScale: cur });
-      cmds.push({ change, f });
-      await sleep(250);
+      await sleep(200); await pull();
+    });
+    const rows = rowsOf(), sw = rows.map((r, i) => (r[6] ? i : -1)).filter((i) => i >= 3 && i + 4 <= rows.length);
+    const far = (i) => sw.every((j) => Math.abs(i - j) > 10);
+    const calm = rows.map((_, i) => i).filter((i) => i >= 3 && i + 4 <= rows.length && i % 7 === 3 && far(i));
+    console.log(`切り替え ${sw.length} 回 / ${rows.length} フレーム（上限なし、同じ長さの切り替えなしの区間 ${calm.length} 個）`);
+    console.log(`  差し替えの CPU ${stat(sw.map((i) => rows[i][5]))} ms`);
+    let hitch = true;
+    for (const [n, col, judge] of [["CPU の実働", CPU, true], ["GPU", GPU, true], ["フレーム間隔", GAP, false]]) {
+      const m = med(rows.map((r) => r[col])), A = sw.map((i) => win(rows, i, col, m)), B = calm.map((i) => win(rows, i, col, m));
+      const dMed = med(A) - med(B), d95 = pct(A, 0.95) - pct(B, 0.95);
+      console.log(`  ${n}（前後 3 フレームの最大 - 中央値 ${f2(m)}）: 切り替え ${stat(A)} / なし ${stat(B)} → 差 中央 ${f2(dMed)} / p95 ${f2(d95)} ms`);
+      if (judge && !(dMed <= 2 && d95 <= 2)) hitch = false;
+      const rel = [-3, -2, -1, 0, 1, 2, 3].map((o) => `${o}:${f2(med(sw.map((i) => rows[i + o][col] - m)))}`).join(" ");
+      console.log(`    切り替えからのフレームごとの中央値の差 ${rel}`);
     }
-    await sleep(200); await pull();
-    const rows = [...all.values()].sort((x, y) => x[0] - y[0]);
-    const idx = new Map(rows.map((r, i) => [r[0], i]));
-    const base2 = med(rows.map(cpu)), sw = rows.map((r, i) => (r[6] ? i : -1)).filter((i) => i > 2 && i + 12 < rows.length);
-    const near = new Set(sw.flatMap((i) => [i, i + 1]));
-    const swGpu = sw.map((i) => rows[i][1] - med(rows.slice(i + 2, i + 12).map((r) => r[1])));
-    const swCpu = sw.map((i) => rows[i][5]);
-    const dSw = sw.map((i) => Math.max(cpu(rows[i]), cpu(rows[i + 1])) - base2);
-    const dSame = cmds.filter((x) => !x.change && idx.has(x.f)).map((x) => { const i = idx.get(x.f); return Math.max(...rows.slice(i + 1, i + 9).map(cpu)) - base2; });
-    const calmD = rows.filter((_, i) => !near.has(i)).map((r) => cpu(r) - base2);
-    const big = (v) => v.filter((x) => x > 2).length;
-    console.log(`切り替え ${sw.length} 回 / 全 ${rows.length} フレーム（CPU の基準 ${f2(base2)} ms）`);
-    console.log(`  GPU の差          中央 ${f2(med(swGpu))} / p95 ${f2(pct(swGpu, 0.95))} / 最大 ${f2(Math.max(...swGpu))} ms`);
-    console.log(`  差し替えの CPU    中央 ${f2(med(swCpu))} / 最大 ${f2(Math.max(...swCpu))} ms`);
-    console.log(`  CPU の差 切り替え 中央 ${f2(med(dSw))} / p95 ${f2(pct(dSw, 0.95))} / 最大 ${f2(Math.max(...dSw))} ms、2 ms 超 ${big(dSw)}/${dSw.length}`);
-    console.log(`  CPU の差 同じ命令で倍率は不変 中央 ${f2(med(dSame))} / 最大 ${f2(Math.max(...dSame))} ms、2 ms 超 ${big(dSame)}/${dSame.length}`);
-    console.log(`  CPU の差 それ以外のフレーム p95 ${f2(pct(calmD, 0.95))} / 最大 ${f2(Math.max(...calmD))} ms、2 ms 超 ${big(calmD)}/${calmD.length}`);
-    const worst = rows.map((r, i) => ({ i, v: cpu(r) - base2 })).sort((x, y) => y.v - x.v).slice(0, 5);
-    console.log("  重い順（切り替えからの距離）: " + worst.map((w) => `+${f2(w.v)} ms（${sw.length ? sw.map((j) => w.i - j).sort((x, y) => Math.abs(x) - Math.abs(y))[0] : "-"}）`).join(" "));
-    if (!debugLayer) {
-      check(sw.length >= cmds.length / 2 - 3, `切り替えを十分に拾えた（${sw.length}）`);
-      check(pct(swGpu, 0.95) <= 2 && pct(dSw, 0.95) <= 2 && Math.max(...swCpu) <= 2, "切り替えの差が 2 ms 以内（GPU / CPU の p95、差し替えの最大値）");
-    }
+    const slow = rows.map((r, i) => ({ v: r[CPU] - med(rows.map((q) => q[CPU])), i })).filter((x) => x.v > 10);
+    console.log(`  CPU +10 ms 超のフレーム ${slow.length} 個（切り替えからの距離 ${slow.map((x) => sw.map((j) => x.i - j).sort((p, q) => Math.abs(p) - Math.abs(q))[0]).join(", ") || "-"}）`);
+    if (!debugLayer) { check(sw.length >= 10, `切り替えを十分に拾えた（${sw.length}）`); check(hitch, "切り替えの前後と、切り替えなしの区間の差が 2 ms 以内（CPU の実働・GPU、中央値と p95）"); }
     d = await drs();
     check(d.dlssCreates === base.dlssCreates && d.switches > base.switches, `倍率を ${d.switches - base.switches} 回変えても DLSS の機能を作り直さない（作成 ${base.dlssCreates} → ${d.dlssCreates}）`);
     console.log(`切り替え計 ${d.switches} 回 / 準備 ${d.warmups} 回`);
@@ -232,26 +328,45 @@ try {
     await set({ drsForceScale: 0, drs: false });
     await waitActive(false);
   }
-  // 決定論キャプチャは DRS が ON でも OFF と同じ絵（DRS は撮影の間だけ止まる）。揺れの大きさは OFF 同士で見る。
-  if (!debugLayer) {
-    await c.call("set_upscaler", { mode: "taa" });
-    await LIGHT(); await sleep(1000);
-    const snap = async (n) => {
-      const p = path.join(inst.dir, `drs_det_${n}.png`);
-      await c.call("screenshot_final", { path: p, deterministic: true });
-      const png = readPng(p);
-      fs.rmSync(p, { force: true });
-      return png;
-    };
-    const o1 = await snap("off1"), o2 = await snap("off2");
-    await set({ drs: true, drsForceScale: 0.5 }); await waitActive(true); await sleep(500);
-    const on = await snap("on");
-    await set({ drs: false, drsForceScale: 0 }); await waitActive(false);
-    const df = (x, y) => { if (x.width !== y.width || x.height !== y.height) return { n: -1, max: 255 }; let n = 0, max = 0; for (let i = 0; i < x.data.length; i++) { const v = Math.abs(x.data[i] - y.data[i]); if (v) { n++; if (v > max) max = v; } } return { n, max }; };
-    const oo = df(o1, o2), of = df(o2, on);
-    console.log(`決定論: OFF どうしの差 ${oo.n} 値（最大 ${oo.max}）/ OFF と ON の差 ${of.n} 値（最大 ${of.max}）`);
-    check(oo.n === 0 ? of.n === 0 : of.n >= 0 && of.n <= oo.n * 2 && of.max <= oo.max * 2, oo.n === 0 ? "決定論キャプチャは ON でも OFF とビット一致" : "決定論キャプチャの ON と OFF の差が OFF どうしの揺れの範囲（この場面は OFF どうしでもビット一致しない）");
+  if (parts.includes("heavy") && !debugLayer) {
+    const target = Number(argOf("--target", "15.5"));
+    await c.call("open_scene", { path: "scenes/drs_heavy.json" }, 300_000);
+    for (let i = 0; i < 400; i++) { const p = await c.call("ping"); if (p.currentScene?.includes("drs_heavy") && !p.sceneLoading) break; await sleep(300); }
+    // 重い = 群衆を見る / 軽い = 空を見る（ゲームでカメラを振ったときと同じ急な変化）
+    const look = (heavy) => c.call("set_editor_camera", heavy ? { position: [-34, 9, -34], target: [0, 0, 0] } : { position: [-34, 9, -34], target: [-60, 40, -60] });
+    await HEAVY();
+    for (const mode of modes) {
+      console.log(`\n==== heavy / ${mode}（目標 ${target} ms） ====`);
+      await c.call("set_upscaler", mode === "dlss" ? { mode: "dlss", quality: "quality" } : { mode: "taa" });
+      let ok = false, hi = 0, lo = 0, li = 0, size = null;
+      for (const sz of [[1920, 1080], [2560, 1440], [3200, 1800], [3840, 2160]]) {
+        size = sz;
+        await set({ drs: false }); await waitActive(false);
+        await c.call("set_view_size", { width: sz[0], height: sz[1] });
+        await look(true); await sleep(1500);
+        await set({ drs: true, drsForceScale: 1.0, drsTargetMs: target }); await waitActive(true); await sleep(mode === "dlss" ? 5000 : 1200);
+        const g = async (s) => { await set({ drsForceScale: s }); await sleep(400); return pct((await collect(40)).map((r) => r[1]), 0.95); };
+        hi = await g(1.0); lo = await g(0.5); await look(false); li = await g(1.0); await look(true);
+        console.log(`  出力 ${sz.join("x")}: 重い ${f2(hi)}（x1.0）/ ${f2(lo)}（x0.5）、軽い ${f2(li)}（x1.0）`);
+        if (hi > target * 1.1) { ok = lo < target * 0.92 && li < target * 0.85; break; }
+      }
+      check(ok, `目標 ${target} ms を試せる場面（x1.0 で超え、下限で収まり、軽いと余裕がある）`);
+      if (!ok) continue;
+      await look(false); await set({ drsForceScale: 0 }); await sleep(3000);
+      for (let k = 0; k < 2; k++) {
+        const b = await drs(1); check(b.scale > 0.999, `軽いと上限（x${b.scale.toFixed(2)}）`);
+        await look(true); await sleep(5000);
+        const h = (await drs(512)).history.filter((r) => r[0] > b.history.at(-1)[0]), re = reaction(h, target);
+        const after = h.slice(Math.max(0, re.down) + 60).map((r) => r[1]);
+        console.log(`  ${re.text}、落ち着いた後の p95 ${f2(pct(after, 0.95))} ms、倍率 ${h.filter((r) => r[6]).map((r) => r[2].toFixed(2)).join(" → ")}`);
+        check(re.ok, "10 フレーム以内に下げ始める"); check(pct(after, 0.95) <= target, `p95 が目標以内（${f2(pct(after, 0.95))} <= ${target}）`);
+        await look(false); const t0 = Date.now(); while (Date.now() - t0 < 15000 && (await drs()).scale < 0.999) await sleep(50);
+        check((await drs()).scale > 0.999, `軽くすると上限へ戻る（${Date.now() - t0} ms）`);
+      }
+      await set({ drs: false }); await waitActive(false);
+    }
   }
+  c2.close();
   await c.call("ping");
 } catch (e) {
   failures++;
