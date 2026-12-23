@@ -1,5 +1,7 @@
 // GPU 停止の再現: 2026-12-23 13:36 に止まった手順（5000 体で 自動 → 撮影 → Epic → 撮影 → Epic）を DRED つきで繰り返す。
-//   node tools/bench/gpu_hang_repro.mjs --out <フォルダ> [--sec 300] [--exe <path>]
+//   node tools/bench/gpu_hang_repro.mjs --out <フォルダ> [--sec 300] [--exe <path>] [--mode same|resize]
+//   same（既定） … 13:36 と同じ手順 / resize … 出力の大きさを切り替え続けて、DLSS の作成と解放を何度も重ねる（作成中もフレームは回る）
+// 結果は <フォルダ>/result.json（止まったか・DLSS の作成の回数・2 スレッドが同時に NGX を呼んだ回数）。
 // 止まったら、そこで終わる。DRED の JSON・エンジンのログ・最後の手順を --out に残し、終了コード 3。止まらなければ 0、道具の失敗は 1、GPU 使用中は 4。
 // ★GPU が数分固まることがある。ほかの作業が GPU を使っていないときだけ流す。止めるのは自分が起動したエンジンだけ。
 import fs from "node:fs";
@@ -10,7 +12,7 @@ import { findDefaultExe, resolveProject, launchEngine, sleep } from "./lib/engin
 import { HEAVY_SCENES, addCrowd, connectAlive, gpuOthers, openScene } from "./gfx_ladder.mjs";
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
-const out = path.resolve(arg("out", "gpu_hang")), limitMs = Number(arg("sec", 300)) * 1000;
+const out = path.resolve(arg("out", "gpu_hang")), limitMs = Number(arg("sec", 300)) * 1000, mode = arg("mode", "same");
 const say = (s) => { const l = `${new Date().toISOString().slice(11, 23)}Z ${s}`; console.log(l); fs.appendFileSync(path.join(out, "steps.log"), l + "\n"); };
 /** この時刻より後の nvlddmkm のイベント（GPU の停止・復帰）。読めなければ null。 */
 const gpuEvents = (since) => new Promise((res) => execFile("powershell", ["-NoProfile", "-Command",
@@ -24,7 +26,9 @@ if ((busy?.totalPct ?? 0) >= 5) { console.error(`GPU を他が使っている: $
 const t0 = Date.now(), left = () => limitMs - (Date.now() - t0);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gpu-hang-")), dir = path.join(tmp, "proj");
 const s = HEAVY_SCENES.find((x) => x.id === "heavy_crowd5000");
-let code = 0, launches = 0, switches = 0, last = "";
+let code = 0, launches = 0, switches = 0, last = "", dlss = null, resizes = 0;
+if (!["same", "resize"].includes(mode)) { console.error(`--mode ${mode} は無い（same | resize）`); process.exit(1); }
+const note = (u) => { dlss = { featureCreates: u.dlss?.featureCreates ?? null, ngxOverlaps: u.dlss?.ngxOverlaps ?? null, evalErrors: u.dlss?.evalErrors ?? null, effective: u.effective }; };
 /** 1 つのエンジンで untilMs まで回す。fresh = 起動直後の 自動 → Epic → Epic だけで終える（13:36 と同じ形）。 */
 async function session(fresh) {
   let eng = null, c = null, stopped = false;
@@ -44,12 +48,28 @@ async function session(fresh) {
         await call("set_quality_preset", { preset }, 60_000);          // 最初の 1 回は PSO を作るので長い
         await call("benchmark", { frames: 30, uncap: false }, 60_000);
         await call("benchmark", { frames: 90, uncap: false }, 60_000);
-        await call("perf_stats", { window: 90 }); await call("get_vram_budget");
+        await call("perf_stats", { window: 90 }); await call("get_vram_budget"); note(await call("get_upscaler"));
         if (shoot) { last += " の後の撮影"; await call("screenshot_final", { deterministic: true, settleFrames: 64, gizmos: false, path: path.join(out, "last.png") }, 60_000); }
         const n = await gpuEvents(began);
         if (n) throw new Error(`nvlddmkm のイベントが ${n} 件`);
         if (n === null) say("（イベントログを読めなかった）");
       };
+      if (mode === "resize") {
+        await step("epic", false);
+        const sizes = [[1920, 1080], [1600, 900], [1280, 720], [1760, 990]], waits = [40, 90, 140, 220, 60, 400];   // 作成（40〜80 ms）の途中・直後・落ち着いてから
+        while (left() > 10_000) {
+          const [w, h] = sizes[++resizes % sizes.length];
+          last = `大きさの切り替え ${resizes} 回目（${w}x${h}）`;
+          await call("set_view_size", { width: w, height: h });
+          await sleep(waits[resizes % waits.length]);
+          if (resizes % 25) continue;
+          note(await call("get_upscaler"));
+          const n = await gpuEvents(began);
+          if (n) throw new Error(`nvlddmkm のイベントが ${n} 件`);
+          if (resizes % 100 === 0) say(`${last} ${JSON.stringify(dlss)}`);
+        }
+        return true;
+      }
       await step("auto", true); await step("epic", true); await step("epic", !fresh);
       while (!fresh && left() > 10_000) { await step("auto", true); await step("epic", true); await step("epic", true); }
     } catch (e) {
@@ -75,9 +95,10 @@ try {
   fs.writeFileSync(path.join(assets, s.scene), JSON.stringify(addCrowd(JSON.parse(fs.readFileSync(path.join(assets, s.from), "utf8")), s.crowd)));
   // 前半: 起動し直して同じ手順（3 回）。後半: 同じプロセスで続ける
   let ok = true;
-  for (let i = 0; ok && i < 3 && left() > 60_000; i++) ok = await session(true);
+  for (let i = 0; ok && mode === "same" && i < 3 && left() > 60_000; i++) ok = await session(true);
   if (ok && left() > 30_000) ok = await session(false);
-  say(ok ? `止まらなかった: ${Math.round((Date.now() - t0) / 1000)} 秒、起動 ${launches} 回、切り替え ${switches} 回` : "停止したので終わる");
+  say(ok ? `止まらなかった: ${Math.round((Date.now() - t0) / 1000)} 秒、起動 ${launches} 回、切り替え ${switches} 回、大きさの切り替え ${resizes} 回、${JSON.stringify(dlss)}` : "停止したので終わる");
 } catch (e) { say(`道具の失敗: ${last} / ${e.stack ?? e}`); code = 1; }
 finally { for (let i = 0; i < 10; i++) { try { fs.rmSync(tmp, { recursive: true, force: true }); break; } catch { await sleep(500); } } }
+fs.writeFileSync(path.join(out, "result.json"), JSON.stringify({ mode, code, stopped: code === 3, last, seconds: Math.round((Date.now() - t0) / 1000), launches, switches, resizes, dlss }, null, 1));
 process.exit(code);
