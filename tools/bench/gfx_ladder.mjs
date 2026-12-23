@@ -49,6 +49,7 @@ export const FEATURES = {
   rtReflectRough30:{ kind: "tune", ...dxr({ reflectionMaxRoughness: 0.3 }), when: (s) => s.dxr?.reflectionsEnabled },
   rtReflectFull:   { kind: "up",   ...dxr({ reflectionHalfRes: false }), when: (s) => s.dxr?.reflectionsEnabled },
   rtReflectHalf:   { kind: "tune", ...dxr({ reflectionHalfRes: true }), when: (s) => s.dxr?.reflectionsEnabled && s.dxr?.reflectionHalfRes === false },
+  rtReflectV1:     { kind: "tune", ...dxr({ reflectionDenoiseV2: false }), when: (s) => s.dxr?.reflectionsEnabled && s.dxr?.reflectionDenoiseV2 },
   ssgi:            { kind: "off",  get: "get_ssgi", set: "set_ssgi", patch: { enabled: false }, when: (s) => s.ssgi?.enabled },
   rtShadow:        { kind: "off",  ...dxr({ shadowEnabled: false }), when: (s) => s.dxr?.shadowEnabled },
   ddgi:            { kind: "off",  ...dxr({ ddgiEnabled: false }), when: (s) => s.dxr?.ddgiEnabled },
