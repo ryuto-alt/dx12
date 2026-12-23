@@ -230,7 +230,8 @@ export async function whyBusy() {
   if (eng === null) return "動いているエンジンを調べられない";
   if (eng.length) return `ほかのエンジンが動いている（PID ${eng.join(", ")}）`;
   const g = await gpuOthers(-1);
-  return (g?.totalPct ?? 0) >= 5 ? `他のプロセスが GPU を使っている（${g.procs.map((p) => `${p.name}(${p.pid}):${p.pct}%`).join(", ")}）` : null;
+  if (g === null) return "GPU の使用率を読めない";
+  return g.totalPct >= 5 ? `他のプロセスが GPU を使っている（${g.procs.map((p) => `${p.name}(${p.pid}):${p.pct}%`).join(", ")}）` : null;
 }
 async function smi() {
   const out = await run("nvidia-smi", ["--query-gpu=name,driver_version,memory.total,memory.used,clocks.sm,temperature.gpu,power.draw", "--format=csv,noheader,nounits"], 8000);

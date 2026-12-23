@@ -34,6 +34,10 @@ const note = (u) => { dlss = { featureCreates: u.dlss?.featureCreates ?? null, n
 async function session(fresh) {
   let eng = null, c = null, stopped = false;
   const logOf = () => { try { return fs.readFileSync(path.join(eng.dir, "dx12_engine.log"), "utf8"); } catch { return ""; } };
+  // 起動し直すたびに確かめる（途中でほかの人が使い始めていたら譲る）。直前の自分のエンジンが消えるまで少し待つ
+  let why = null;
+  for (let i = 0; i < 5 && (why = await whyBusy()); i++) await sleep(1500);
+  if (why) { say(`途中で終わる: ${why}`); code = 4; return false; }
   try {
     last = "起動"; eng = await launchEngine({ exe: arg("exe", findDefaultExe()), project: dir, scene: s.scene, name: `gpu-hang-${process.pid}`, extraArgs: ["--dred"] });
     launches++;
@@ -98,7 +102,7 @@ try {
   let ok = true;
   for (let i = 0; ok && mode === "same" && i < freshMax && left() > 60_000; i++) ok = await session(true);
   if (ok && left() > 30_000) ok = await session(false);
-  say(ok ? `止まらなかった: ${Math.round((Date.now() - t0) / 1000)} 秒、起動 ${launches} 回、切り替え ${switches} 回、大きさの切り替え ${resizes} 回、${JSON.stringify(dlss)}` : "停止したので終わる");
+  say(ok ? `止まらなかった: ${Math.round((Date.now() - t0) / 1000)} 秒、起動 ${launches} 回、切り替え ${switches} 回、大きさの切り替え ${resizes} 回、${JSON.stringify(dlss)}` : code === 3 ? "停止したので終わる" : `起動 ${launches} 回、切り替え ${switches} 回で打ち切り`);
 } catch (e) { say(`道具の失敗: ${last} / ${e.stack ?? e}`); code = 1; }
 finally { for (let i = 0; i < 10; i++) { try { fs.rmSync(tmp, { recursive: true, force: true }); break; } catch { await sleep(500); } } }
 fs.writeFileSync(path.join(out, "result.json"), JSON.stringify({ mode, code, stopped: code === 3, last, seconds: Math.round((Date.now() - t0) / 1000), launches, switches, resizes, dlss }, null, 1));
