@@ -24,10 +24,10 @@ const QualityCaps kCaps[] = { {true, true}, {true, false}, {false, true}, {false
 // 計画のシーン側の指紋（プリセットどうしが区別できること）。
 std::string Sig(const QualityPlan& p)
 {
-    char b[96];
-    std::snprintf(b, sizeof(b), "%d.%d|%d|%d%d%d|%d%d%d%d|%d%d%d", static_cast<int>(p.upscaler),
+    char b[128];
+    std::snprintf(b, sizeof(b), "%d.%d|%d|%d%d%d|%d%d%d%d|%dx%d|%d%d%d", static_cast<int>(p.upscaler),
                   p.upscaler == QualityUpscaler::Dlss ? p.dlssQuality : 0,
-                  p.shadingRevision, p.pcss, p.epicDynamicCsm, p.contactShadow, p.ssao, p.ssr, p.ssgi, p.ddgi,
+                  p.shadingRevision, p.pcss, p.epicDynamicCsm, p.contactShadow, p.ssao, p.ssr, p.ssgi, p.ddgi, p.lvbSlices, p.lvbSteps,
                   p.rtShadow, p.rtReflect, p.rtReflectHalfRes);
     return b;
 }
@@ -56,6 +56,25 @@ int main()
     {
         const QualityPlan e = BuildQualityPlan(QualityPresetId::Epic, {true, true});
         CHECK(e.shadingRevision == 2 && e.epicDynamicCsm && e.rtShadow && e.rtReflect && e.ddgi && !e.ssgi);
+        CHECK(e.ssilvb && e.ssao && !e.rtReflectHalfRes);   // AO と近くの照り返しは SSILVB、RT 反射はフル解像度
+        CHECK(BuildQualityPlan(QualityPresetId::Epic, {false, false}).ssilvb);   // DXR に依らない
+        CHECK(!BuildQualityPlan(QualityPresetId::High, {true, true}).ssilvb && !BuildQualityPlan(QualityPresetId::Medium, {true, true}).ssilvb);
+        {
+            Scene s;
+            s.GetSsgiSettings().radius = 3.0f; s.GetSsgiSettings().sliceSteps = 4;
+            const QualityScenePack before = CaptureQualityScenePack(s);
+            ApplyQualityPlanToScene(e, s);
+            CHECK(s.GetSsgiSettings().algorithm == 1 && s.GetSsgiSettings().sliceCount == e.lvbSlices && s.GetSsgiSettings().sliceSteps == e.lvbSteps);
+            CHECK(s.GetSsgiSettings().radius == 3.0f);   // シーンの内容（半径・強さ）は書き換えない
+            CHECK(QualityPlanMatchesScene(e, s));
+            s.GetSsgiSettings().algorithm = 0;
+            CHECK(!QualityPlanMatchesScene(e, s));
+            ApplyQualityPlanToScene(e, s);
+            ApplyQualityPlanToScene(BuildQualityPlan(QualityPresetId::High, {true, true}), s);
+            CHECK(s.GetSsgiSettings().algorithm == 0);   // Epic から下げたら従来の経路へ戻る
+            RestoreQualityScenePack(s, before);
+            CHECK(s.GetSsgiSettings().sliceSteps == 4);
+        }
         CHECK(e.upscaler == QualityUpscaler::Dlss);
         CHECK(e.dlssQuality == static_cast<u8>(upscale::DlssQuality::Quality));    // 表の renderScale（2/3）から決まる
         CHECK(e.column == QualityColumn::Dlss && qualityplan::IsGated(GetPreset(QualityPresetId::Epic), e.column));

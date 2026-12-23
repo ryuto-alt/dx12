@@ -1114,7 +1114,7 @@ UI 要素を「プレハブにする」と `assets/prefabs/ui/` へ保存され�
 ## 新規シーンのルック（Epic プロファイル / W1-C8）
 
 新規シーン（Ctrl+N・MCP `new_scene`）と 3D テンプレートは、既定で **Epic のルック**になる。
-品質プリセット Epic の構成（shadingRevision 2・Epic の太陽影・マイクロシャドウ・GTAO・SSR・DXR があれば RT 影 / RT 反射 / DDGI。DLSS が無ければ TAA）に、
+品質プリセット Epic の構成（shadingRevision 2・Epic の太陽影・マイクロシャドウ・SSILVB（AO と近くの照り返し）・SSR・DXR があれば RT 影 / RT 反射（フル解像度）/ DDGI。DLSS が無ければ TAA）に、
 物理大気（太陽の向きは Sun ライトのまま）・UE Filmic・ヒストグラムの自動露出を足したもの。DDGI が有効なら SSGI は OFF にする。
 DXR / DLSS が無い PC では縮退する（`get_quality_preset` の `plan.degrades`）。
 

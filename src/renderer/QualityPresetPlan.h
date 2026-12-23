@@ -10,6 +10,7 @@
 //   適用（Scene への書き込み）は core/QualityPresetScene.h。
 // ===========================================================================
 #include "renderer/QualityPreset.h"
+#include "renderer/SsilvbMath.h"           // SSILVB のサンプル数の定数
 #include "renderer/UpscalerMath.h"
 #include "renderer/VolumetricFogMath.h"   // W2-C7: スライス数の定数
 
@@ -60,10 +61,12 @@ struct QualityPlan
     u8   fogSlices       = 64;            // W2-C7: 体積光 v2 の froxel のスライス数（Epic / Cinematic 128、High 96、それ以下 64。version=1 は読まない）
     u8   staticCacheMode = 0;             // W2-C6: CSM の静的層（0 = 無し / 2 = High の 4096。shadingRevision=2 のシーンだけ効く: epiccsm::DynamicCsmWanted）
     // ---- スクリーン空間と GI ----
-    bool ssao = false;                    // GTAO / SSAO
+    bool ssao = false;                    // GTAO / SSAO（ssilvb のときは SSILVB が代わりに AO を作る）
     bool ssr  = false;
     bool ssgi = false;                    // DDGI が有効なら OFF（BUG-04: 縞とホタルを見せない）
     bool ddgi = false;
+    bool ssilvb = false;                  // SSILVB（ssgi.algorithm=1）: AO と近くの照り返しを 1 本で作り、GTAO / SSGI を止める。DDGI と併用できる（遮った分だけ差し替える）。V2 のシーンだけ効く
+    u8   lvbSlices = 0, lvbSteps = 0;     // SSILVB のサンプル数（ssilvb のときだけ意味がある）
     // ---- RT（caps.dxr が無ければ全部 false）----
     bool rtShadow        = false;
     bool rtReflect       = false;
@@ -158,10 +161,10 @@ inline QualityPlan BuildQualityPlan(QualityPresetId id, QualityCaps caps)
         p.rtShadow  = caps.dxr;
         p.rtReflect = caps.dxr;
         p.ddgi      = caps.dxr;
-        if (p.id == QualityPresetId::Cinematic)
-        {
-            p.rtReflectHalfRes = false;   // フル解像度の RT 反射（AO は SSAO のまま。RT-AO は仕様に無い）
-        }
+        p.ssilvb    = true;
+        p.lvbSlices = static_cast<u8>(p.id == QualityPresetId::Cinematic ? ssilvb::kSlicesCinematic : ssilvb::kSlicesEpic);
+        p.lvbSteps  = static_cast<u8>(p.id == QualityPresetId::Cinematic ? ssilvb::kStepsCinematic : ssilvb::kStepsEpic);
+        p.rtReflectHalfRes = false;   // フル解像度の RT 反射（半解像度は床の映り込みに筋が出て、静止中も揺れる）。RT-AO は仕様に無い
         break;
     case QualityPresetId::Count: break;
     }

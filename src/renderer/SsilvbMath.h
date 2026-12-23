@@ -17,6 +17,9 @@ namespace dx12e::ssilvb
 inline constexpr float kPi     = 3.14159265358979f;
 inline constexpr float kHalfPi = 1.57079632679490f;
 inline constexpr int   kSectors = 32;
+// 品質プリセットごとの 1 画素のサンプル数（スライス数 x 1 スライスのサンプル数）
+inline constexpr int   kSlicesEpic = 2,      kStepsEpic = 12;
+inline constexpr int   kSlicesCinematic = 3, kStepsCinematic = 16;
 
 // 遮蔽物の厚み（m）。視深度が大きいほど厚く見る（深度 1 画素の幅が広がるため）。0.1..0.8 に丸める。
 inline float Thickness(float nearT, float scale, float viewZ)

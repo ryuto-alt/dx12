@@ -73,6 +73,7 @@ nlohmann::json QualityPlanJson(const QualityPlan& p, bool matchesScene)
     j["shadows"]     = { {"pcss", p.pcss}, {"dynamicCsm", p.epicDynamicCsm}, {"rtSun", p.rtShadow}, {"contact", p.contactShadow} };
     if (p.staticCacheMode != 0) j["shadows"]["staticCacheMode"] = p.staticCacheMode;   // W2-C6: 0 のプリセットは従来の返り値のまま
     j["gi"]          = { {"ddgi", p.ddgi}, {"ssgi", p.ssgi}, {"ssao", p.ssao} };
+    if (p.ssilvb) j["gi"]["ssilvb"] = { {"sliceCount", p.lvbSlices}, {"sliceSteps", p.lvbSteps} };   // 使わないプリセットは従来の返り値のまま
     j["reflections"] = { {"ssr", p.ssr}, {"rt", p.rtReflect}, {"rtHalfRes", p.rtReflectHalfRes} };
     if (p.setRenderScale) j["renderScale"] = p.renderScale;
     const QualityPreset& pre = GetPreset(p.id);
