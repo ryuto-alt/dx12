@@ -281,8 +281,8 @@ int main()
         CHECK(!mr.hasColorTint && mr.overrideRoughness < 0.0f);   // MeshRenderer（= Scene::Spawn* / 読み込み）の既定は従来のまま
         ApplyPrimitiveLook(mr);
         CHECK(mr.hasColorTint && mr.colorTint.x == kDefaultPrimitiveLook.albedo && mr.colorTint.w == 1.0f
-              && mr.overrideRoughness == kDefaultPrimitiveLook.roughness && mr.overrideMetallic < 0.0f);
-        // 何も貼っていなければ灰色のまま。色テクスチャを貼ったら外れる（粗さは残る）
+              && mr.overrideRoughness < 0.0f && mr.overrideMetallic < 0.0f);   // 粗さは書かない（描画側の既定 0.5 のまま）
+        // 何も貼っていなければ灰色のまま。色テクスチャを貼ったら外れる
         ReleaseDefaultPrimitiveTint(mr);
         CHECK(mr.hasColorTint);
         MeshRenderer::SetOverride(mr.overrideNormalTexture, 0, "textures/n.png");
@@ -290,7 +290,7 @@ int main()
         CHECK(mr.hasColorTint);
         MeshRenderer::SetOverride(mr.overrideAlbedoTexture, 0, "textures/a.png");
         ReleaseDefaultPrimitiveTint(mr);
-        CHECK(!mr.hasColorTint && mr.colorTint.x == 1.0f && mr.overrideRoughness == kDefaultPrimitiveLook.roughness);
+        CHECK(!mr.hasColorTint && mr.colorTint.x == 1.0f && mr.overrideRoughness < 0.0f);
         // 自分で決めた色は、テクスチャを貼っても残る
         MeshRenderer red;
         ApplyPrimitiveLook(red);
@@ -298,6 +298,35 @@ int main()
         MeshRenderer::SetOverride(red.overrideAlbedoTexture, 0, "textures/a.png");
         ReleaseDefaultPrimitiveTint(red);
         CHECK(red.hasColorTint && red.colorTint.x == 0.8f);
+        // 床の粗さ 0.9: .dxmat を貼ったら上書きを外し、材質の粗さを使う
+        MeshRenderer floor;
+        ApplyPrimitiveLook(floor, kNewSceneGroundLook);
+        CHECK(floor.overrideRoughness == kNewSceneGroundLook.roughness);
+        MeshRenderer floorAlbedo = floor;
+        MeshRenderer::SetOverride(floorAlbedo.overrideAlbedoTexture, 0, "textures/a.png");
+        ReleaseDefaultPrimitiveTint(floorAlbedo);
+        CHECK(!floorAlbedo.hasColorTint && floorAlbedo.overrideRoughness == kNewSceneGroundLook.roughness);   // 色だけなら粗さは残る
+        MeshRenderer floorMat = floor;
+        MeshRenderer::SetOverride(floorMat.materialAsset, 0, "materials/rock.dxmat");
+        ReleaseDefaultPrimitiveTint(floorMat);
+        CHECK(!floorMat.hasColorTint && floorMat.overrideRoughness < 0.0f);
+        // metalRoughness テクスチャには係数として掛かるので、これも外す（灰色は残る）
+        MeshRenderer floorMr = floor;
+        MeshRenderer::SetOverride(floorMr.overrideMetalRoughnessTexture, 0, "textures/orm.png");
+        ReleaseDefaultPrimitiveTint(floorMr);
+        CHECK(floorMr.hasColorTint && floorMr.overrideRoughness < 0.0f);
+        // 色を自分で決めた後の .dxmat でも、粗さは外れる（色は残る）
+        MeshRenderer floorRed = floor;
+        floorRed.colorTint = {0.8f, 0.1f, 0.1f, 1.0f};
+        MeshRenderer::SetOverride(floorRed.materialAsset, 0, "materials/rock.dxmat");
+        ReleaseDefaultPrimitiveTint(floorRed);
+        CHECK(floorRed.hasColorTint && floorRed.colorTint.x == 0.8f && floorRed.overrideRoughness < 0.0f);
+        // 自分で決めた粗さは残る
+        MeshRenderer floorRough = floor;
+        floorRough.overrideRoughness = 0.3f;
+        MeshRenderer::SetOverride(floorRough.materialAsset, 0, "materials/rock.dxmat");
+        ReleaseDefaultPrimitiveTint(floorRough);
+        CHECK(floorRough.overrideRoughness == 0.3f);
         // 発光弾（共有メッシュ）には当てない
         MeshRenderer pfx;
         pfx.instanced = true;
