@@ -30,6 +30,10 @@ cbuffer ReflParams : register(b1)
     uint4    gI0;            // depth / gbuffer / velocity / ssr の SRV index
     uint4    gI1;            // trace / history / filtered / probeData の SRV index
     uint4    gI2;            // x = ライトグリッド UAV の index / y = トレース解像度の縮小率（1 / 2）/ z = 空の prefiltered キューブの SRV（無ければ 0xFFFFFFFF）/ w = そのミップ数 - 1
+#ifdef RR_V2
+    float4   gR6;            // xy = 今のジッタ(UV) / zw = 前のフレームのジッタ(UV)
+    uint4    gI3;            // x = STBN の SRV / y = 履歴を始めてからのフレーム数
+#endif
 };
 
 #define gCameraPos     gR0.xyz
@@ -60,6 +64,10 @@ cbuffer ReflParams : register(b1)
 #define gSkySrv        gI2.z
 #define gSkyMaxMip     ((float)gI2.w)
 #define gScale         ((int)gI2.y)   // トレース解像度の縮小率（2 = ハーフ / 1 = フル）
+#ifdef RR_V2
+#define gJitterUv      gR6.xy
+#define gPrevJitterUv  gR6.zw
+#endif
 
 RaytracingAccelerationStructure gTlas : register(t0);
 SamplerState gLinearClamp : register(s1);
@@ -122,6 +130,16 @@ float RrIgn(float2 px, float shift)
     const float3 magic = float3(0.06711056, 0.00583715, 52.9829189);
     return frac(magic.z * frac(dot(px + shift, magic.xy)));
 }
+
+#ifdef RR_V2
+// STBN vec2（64x64x32）。32 フレームで一巡するたびに読む場所をずらす。salt はパスごとのずれ。
+float2 RrStbn(int2 px, uint2 salt)
+{
+    Texture2DArray<float2> stbn = ResourceDescriptorHeap[gI3.x];
+    const uint2 p = (uint2(px) + salt + (gI3.y >> 5) * uint2(19u, 47u)) & 63u;
+    return stbn.Load(int4(int2(p), int(gI3.y & 31u), 0)) * (255.0 / 256.0) + 0.5 / 256.0;
+}
+#endif
 
 void RrBasis(float3 N, out float3 T, out float3 B)
 {
@@ -188,8 +206,12 @@ float4 TracePS(FSQuadVSOut i) : SV_TARGET
         float3 T, B;
         RrBasis(N, T, B);
         const float3 Ve = float3(dot(V, T), dot(V, B), dot(V, N));
+#ifdef RR_V2
+        const float2 u = RrStbn(hp, uint2(0u, 0u));
+#else
         const float  sh = gFrame * 5.588238;
         const float2 u = float2(RrIgn(float2(fp), sh), RrIgn(float2(fp.yx) + 47.0, sh * 1.7 + 3.0));
+#endif
         const float3 Hl = RrSampleVndf(Ve, rough * rough, u);
         const float3 H  = T * Hl.x + B * Hl.y + N * Hl.z;
         R = reflect(-V, H);

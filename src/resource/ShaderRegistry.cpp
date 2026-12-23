@@ -513,6 +513,18 @@ const std::vector<ShaderSource>& BuildRegistry()
               "ddgi/DdgiCommon.hlsli", "forward/ClusterCommon.hlsli" },
         },
         {
+            // RT 反射のデノイザ V2（V1 のファイルを取り込んで使う）
+            "raytracing/RtReflectionV2.hlsl",
+            {
+                { L"RtReflTraceV2_PS.cso",     L"TracePS",       L"ps_6_6" },
+                { L"RtReflPreBlurV2_PS.cso",   L"PreBlurV2PS",   L"ps_6_6" },
+                { L"RtReflTemporalV2_PS.cso",  L"TemporalV2PS",  L"ps_6_6" },
+                { L"RtReflCompositeV2_PS.cso", L"CompositeV2PS", L"ps_6_6" },
+            },
+            { "raytracing/RtReflection.hlsl", "post/FullscreenTri.hlsli", "raytracing/RtHitShade.hlsli", "raytracing/RtBindless.hlsli",
+              "ddgi/DdgiCommon.hlsli", "forward/ClusterCommon.hlsli" },
+        },
+        {
             // compute スキニング（計画09 Step 4）。スキンドの変形後頂点 → BLAS 用。
             "skinning/SkinCompute.hlsl",
             { { L"SkinCompute_CS.cso", L"CSMain", L"cs_6_0" } },

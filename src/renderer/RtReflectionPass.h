@@ -15,6 +15,7 @@ class GraphicsDevice;
 class DescriptorHeap;
 class RenderTarget;
 class ConstantBuffer;
+class Texture;
 
 // RT 反射（R2）。SSR の後段で、SSR の confidence が低い画素だけ RayQuery を撃ち、結果を SSR と同じ形式
 // （RGBA16F: rgb = 反射放射輝度 / a = confidence）で出す。フォワード PS は無改造で t16 の代わりにこれを読む。
@@ -31,6 +32,8 @@ class RtReflectionPass
 public:
     static constexpr DXGI_FORMAT kFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 
+    RtReflectionPass();
+    ~RtReflectionPass();
     void Initialize(GraphicsDevice& device, DescriptorHeap* rtvHeap, DescriptorHeap* srvHeap,
                     u32 width, u32 height, const std::wstring& shaderDir);
     void RecreatePipelines(GraphicsDevice& device);
@@ -52,7 +55,9 @@ public:
         float skyScale = 1.0f;          // 空の倍率（IBL なら iblIntensity、環境光スカラーなら 1）
         u32   skyPrefilteredSrv = 0xFFFFFFFFu;   // 空の prefiltered キューブ（フォワードの t6）。無ければ miss は conf 0
         u32   skyMaxMip = 4;
-        DirectX::XMMATRIX view{}, proj{};   // ★ジッタなし
+        DirectX::XMMATRIX view{}, proj{};   // ★ジッタなし（V1）
+        DirectX::XMMATRIX viewProjJittered{};   // V2: 深度プリパスと同じ行列
+        DirectX::XMFLOAT2 jitterNdc{0, 0};      // V2: 今のフレームのジッタ（NDC）
         DirectX::XMFLOAT3 cameraPos{0, 0, 0};
         float zNear = 0.1f;
         u32   vpLeft = 0, vpTop = 0, vpW = 0, vpH = 0;
@@ -78,6 +83,16 @@ private:
     GraphicsDevice* m_device = nullptr;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rootSig;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoTrace, m_psoTemporal, m_psoSpatial, m_psoComposite;
+
+    // デノイザ V2（RtSettings::reflectionDenoiseV2）。.cso か STBN が無ければ V1 で描く。
+    bool EnsureStbn(ID3D12GraphicsCommandList* cmd);
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoTraceV2, m_psoPreBlurV2, m_psoTemporalV2, m_psoCompositeV2;
+    std::unique_ptr<Texture> m_stbn;
+    u32  m_stbnSrv    = 0xFFFFFFFFu;
+    bool m_stbnFailed = false;
+    bool m_lastV2     = false;                  // 前のフレームが V2 か（切り替わったら履歴を捨てる）
+    u32  m_phase      = 0;                      // 履歴を始めてからのフレーム数（STBN のスライス。決定論の撮影でも進む）
+    DirectX::XMFLOAT2 m_prevJitterUv{0, 0};
 
     // 0 = トレース / 1,2 = 履歴 ping-pong / 3 = 空間フィルタ後 / 4 = 合成（フル解像度）
     std::unique_ptr<RenderTarget> m_rt[5];

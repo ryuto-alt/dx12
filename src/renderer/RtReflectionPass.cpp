@@ -1,10 +1,12 @@
 #include "renderer/RtReflectionPass.h"
+#include "renderer/StbnTexture.h"
 
 #include "graphics/GraphicsDevice.h"
 #include "graphics/DescriptorHeap.h"
 #include "graphics/RenderTarget.h"
 #include "graphics/ResolutionLevels.h"
 #include "graphics/Buffer.h"
+#include "graphics/Texture.h"
 #include "graphics/FrameResources.h"
 #include "resource/ShaderCompiler.h"
 #include "core/Assert.h"
@@ -26,12 +28,18 @@ struct ReflParamsCB
     XMFLOAT4X4 invProj;       // 転置済み
     XMFLOAT4   r[6];          // gR0..gR5
     u32        i[3][4];       // gI0..gI2
+    // ここから下は V2 の .cso だけが読む（V1 の cbuffer には無い）
+    XMFLOAT4   jitter;        // gR6
+    u32        v2[4];         // gI3
 };
-static_assert(sizeof(ReflParamsCB) == 128 + 96 + 48, "layout mismatch with RtReflection.hlsl");
+static_assert(sizeof(ReflParamsCB) == 128 + 96 + 48 + 32, "layout mismatch with RtReflection.hlsl");
 constexpr u32 kHitCbBytes = 176;   // DdgiVolume::kHitCbBytes
 constexpr u32 kNoSrv = 0xFFFFFFFFu;
 constexpr u32 kNone = 99u;         // draw() の「この入力は使わない」
 }
+
+RtReflectionPass::RtReflectionPass() = default;
+RtReflectionPass::~RtReflectionPass() = default;
 
 void RtReflectionPass::Initialize(GraphicsDevice& device, DescriptorHeap* rtvHeap, DescriptorHeap* srvHeap,
                                   u32 width, u32 height, const std::wstring& shaderDir)
@@ -132,6 +140,30 @@ void RtReflectionPass::RecreatePipelines(GraphicsDevice& device)
     make(L"RtReflTemporal_PS.cso",  m_psoTemporal);
     make(L"RtReflSpatial_PS.cso",   m_psoSpatial);
     make(L"RtReflComposite_PS.cso", m_psoComposite);
+    // デノイザ V2（無ければ V1 で描く。ビルドし忘れでも落とさない）
+    try
+    {
+        make(L"RtReflTraceV2_PS.cso",     m_psoTraceV2);
+        make(L"RtReflPreBlurV2_PS.cso",   m_psoPreBlurV2);
+        make(L"RtReflTemporalV2_PS.cso",  m_psoTemporalV2);
+        make(L"RtReflCompositeV2_PS.cso", m_psoCompositeV2);
+    }
+    catch (const std::exception& e)
+    {
+        Logger::Warn("RT 反射のデノイザ V2 の PSO を作れませんでした（V1 で描きます）: {}", e.what());
+        m_psoTraceV2.Reset();
+    }
+}
+
+bool RtReflectionPass::EnsureStbn(ID3D12GraphicsCommandList* cmd)
+{
+    if (m_stbn) return true;
+    if (m_stbnFailed) return false;
+    m_stbn = CreateStbnVec2(*m_device, *m_srvHeap, cmd, m_stbnSrv);
+    if (m_stbn) return true;
+    Logger::Warn("RT 反射: STBN（assets/engine/noise/stbn_vec2_64x64x32.dds）を読めません。デノイザ V2 は使わず V1 で描きます");
+    m_stbnFailed = true;
+    return false;
 }
 
 bool RtReflectionPass::EnsureTargets(GraphicsDevice& device, bool half, bool gpuIdle)
@@ -199,6 +231,10 @@ u32 RtReflectionPass::Run(ID3D12GraphicsCommandList* cmd, const Desc& d, const R
     if (!EnsureTargets(*m_device, s.reflectionHalfRes, /*gpuIdle*/false)) return DescriptorHeap::kInvalidIndex;
     reslevel::Flush(cmd);   // 動的解像度の間のハーフ / フルの切り替えだけ（ふだんは何もしない）
 
+    const bool useV2 = s.reflectionDenoiseV2 && m_psoTraceV2 && m_psoPreBlurV2 && m_psoTemporalV2 && m_psoCompositeV2 && EnsureStbn(cmd);
+    if (useV2 != m_lastV2) m_histValid = false;
+    m_lastV2 = useV2;
+
     const u32 ring = d.frameIndex % FrameResources::kFrameCount;
     m_hitCB->Update(d.hitCb, kHitCbBytes, ring);
 
@@ -210,7 +246,7 @@ u32 RtReflectionPass::Run(ID3D12GraphicsCommandList* cmd, const Desc& d, const R
         if (reslevel::SyncForWrite(cmd, *m_device, *m_rt[histWrite], m_tw, m_th)) m_state[histWrite] = D3D12_RESOURCE_STATE_RENDER_TARGET;
     }
     const u32 scale = m_half ? 2u : 1u;
-    const XMMATRIX viewProj = d.view * d.proj;
+    const XMMATRIX viewProj = useV2 ? d.viewProjJittered : d.view * d.proj;
 
     ReflParamsCB cb{};
     XMStoreFloat4x4(&cb.invViewProj, XMMatrixTranspose(XMMatrixInverse(nullptr, viewProj)));
@@ -227,6 +263,13 @@ u32 RtReflectionPass::Run(ID3D12GraphicsCommandList* cmd, const Desc& d, const R
     cb.i[1][3] = d.probeDataSrv;
     cb.i[2][0] = d.gridUav;  cb.i[2][1] = scale;
     cb.i[2][2] = d.skyPrefilteredSrv; cb.i[2][3] = d.skyMaxMip;
+
+    // 画面に写っている点は、ジッタの分だけずれている（NDC の y は下向きが負）
+    const XMFLOAT2 jitterUv{d.jitterNdc.x * 0.5f, d.jitterNdc.y * -0.5f};
+    m_phase = m_histValid ? m_phase + 1u : 0u;
+    cb.jitter = {jitterUv.x, jitterUv.y, m_prevJitterUv.x, m_prevJitterUv.y};
+    cb.v2[0] = m_stbnSrv; cb.v2[1] = m_phase;
+    m_prevJitterUv = jitterUv;
 
     if (m_srvHeap && m_srvHeap->GetHeap())
     {
@@ -280,10 +323,20 @@ u32 RtReflectionPass::Run(ID3D12GraphicsCommandList* cmd, const Desc& d, const R
 
     // 履歴の読み側は常に SRV にしておく（作りたては RENDER_TARGET）
     transition(histRead, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    draw(PTrace,     m_psoTrace.Get(),     0,         kNone, kNone,    kNone);
-    draw(PTemporal,  m_psoTemporal.Get(),  histWrite, 0,     histRead, kNone);
-    draw(PSpatial,   m_psoSpatial.Get(),   3,         0,     histWrite, kNone);
-    draw(PComposite, m_psoComposite.Get(), 4,         0,     kNone,    3);
+    if (useV2)
+    {
+        draw(PTrace,     m_psoTraceV2.Get(),     0,         kNone, kNone,    kNone);
+        draw(PSpatial,   m_psoPreBlurV2.Get(),   3,         0,     kNone,    kNone);
+        draw(PTemporal,  m_psoTemporalV2.Get(),  histWrite, 3,     histRead, kNone);
+        draw(PComposite, m_psoCompositeV2.Get(), 4,         kNone, kNone,    histWrite);
+    }
+    else
+    {
+        draw(PTrace,     m_psoTrace.Get(),     0,         kNone, kNone,    kNone);
+        draw(PTemporal,  m_psoTemporal.Get(),  histWrite, 0,     histRead, kNone);
+        draw(PSpatial,   m_psoSpatial.Get(),   3,         0,     histWrite, kNone);
+        draw(PComposite, m_psoComposite.Get(), 4,         0,     kNone,    3);
+    }
 
     m_histWrite = 1u - m_histWrite;
     m_histValid = true;

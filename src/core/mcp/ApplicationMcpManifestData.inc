@@ -1092,6 +1092,7 @@ void FillManifestChunk10(ManifestRows& o)
             P("reflectionMaxDistance", "number", false, nullptr, nullptr, nullptr, nullptr, "反射レイの最大距離(m)。1..100000 にクランプ。既定 100。越えたら空へ落とす。"),
             P("reflectionHalfRes", "bool", false, nullptr, nullptr, nullptr, nullptr, "ハーフ解像度でトレースするか(既定 true)。false でフル解像度(綺麗だが重い)。"),
             P("reflectionIntensity", "number", false, nullptr, nullptr, nullptr, nullptr, "RT 反射の合成の強さ。0..1 にクランプ。既定 1。"),
+            P("reflectionDenoiseV2", "bool", false, nullptr, nullptr, nullptr, nullptr, "RT 反射のデノイザ V2(ジッタ付きの復元と再投影 + STBN)。金属の網目と床の粒を減らす。既定 false(V1)。品質プリセットの Epic / Cinematic が true にする。"),
             P("ddgiEnabled", "bool", false, nullptr, nullptr, nullptr, nullptr, "DDGI を使うか(既定 false)。プローブ格子にレイを飛ばして八面体 irradiance アトラスを作り、フォワードの ambient に拡散間接項として【加算】する。"),
             P("ddgiSpacing", "number", false, nullptr, nullptr, nullptr, nullptr, "プローブ間隔(m)。0.1..100 にクランプ。既定 2。格子が動くと履歴は捨てられる。"),
             P("ddgiProbeCountX", "int", false, nullptr, nullptr, nullptr, nullptr, "プローブ数 X。1..32 にクランプ。既定 8。"),

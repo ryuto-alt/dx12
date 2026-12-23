@@ -1452,7 +1452,8 @@ void Application::RegisterShaderReloadHandlers()
         // RtHitShade.hlsli / DDGI 側を直したときは DdgiTrace_CS も一緒に再生成される（依存は CMake で張ってある）
         m_shaderManager->RegisterReloadHandler(
             { L"Rt_VS.cso", L"RtReflTrace_PS.cso", L"RtReflTemporal_PS.cso", L"RtReflSpatial_PS.cso",
-              L"RtReflComposite_PS.cso" },
+              L"RtReflComposite_PS.cso", L"RtReflTraceV2_PS.cso", L"RtReflPreBlurV2_PS.cso", L"RtReflTemporalV2_PS.cso",
+              L"RtReflCompositeV2_PS.cso" },
             [this]() { m_rtReflection->RecreatePipelines(*m_graphicsDevice); });
     }
     if (m_skinningCompute)

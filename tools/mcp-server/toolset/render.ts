@@ -541,7 +541,7 @@ reg(
   + "\n■ 設定: shadowEnabled, shadowSunAngle, shadowNormalBias, shadowMaxDistance, shadowIntensity, shadowDenoise, "
   + "aoEnabled, aoRadius, aoRayCount, aoIntensity, aoPower, aoCombineWithSsao, aoDenoise, aoDenoiseRadius, "
   + "maxInstances, forceBuildTlas。"
-  + "\n■ RT 反射: reflectionsEnabled, reflectionMaxRoughness, reflectionMaxDistance, reflectionHalfRes, reflectionIntensity。"
+  + "\n■ RT 反射: reflectionsEnabled, reflectionMaxRoughness, reflectionMaxDistance, reflectionHalfRes, reflectionIntensity, reflectionDenoiseV2。"
   + "反射パスの GPU 時間は dx12_benchmark の gpuPassMs.rtReflection。"
   + "\n■ DDGI: ddgiEnabled, ddgiSpacing, ddgiProbeCountX/Y/Z, ddgiOriginX/Y/Z, ddgiRayLength, "
   + "ddgiHysteresis, ddgiIntensity, ddgiNormalBias, ddgiBounceIntensity, ddgiFollowCamera, ddgiSpacing1, ddgiBudgetMs, ddgiCascadeCount。"
@@ -672,6 +672,8 @@ reg(
       "反射レイの最大距離(m)。1..100000 にクランプ。既定 100。越えたら空へ落とす。"),
     reflectionHalfRes: z.boolean().optional().describe(
       "ハーフ解像度でトレースするか(既定 true)。false でフル解像度(綺麗だが重い)。"),
+    reflectionDenoiseV2: z.boolean().optional().describe(
+      "RT 反射のデノイザ V2(ジッタ付きの復元と再投影 + STBN)を使うか。金属の網目と床の粒を減らす。既定 false。"),
     reflectionIntensity: z.number().optional().describe(
       "RT 反射の合成の強さ。0..1 にクランプ。既定 1。"),
   },

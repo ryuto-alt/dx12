@@ -52,6 +52,11 @@ uno_shader(NAME SsilvbUpsample_CS  FILE screenspace/SSILVB.hlsl ENTRY CSUpsample
 #   選ぶのは RtScreenPass.cpp（RtSettings::shadowDenoiseV2 かつ STBN を読めたとき）。ShaderRegistry.cpp と同期。
 uno_shader(NAME RtShadowTraceV2_PS   FILE raytracing/RtShadow.hlsl        ENTRY PSMain PROFILE ps_6_6 DEFINES RT_SHADOW_RG=1 RT_SHADOW_V2=1)
 uno_shader(NAME RtShadowSpatialV2_PS FILE raytracing/RtShadowSpatial.hlsl ENTRY PSMain PROFILE ps_6_6 DEFINES RT_SHADOW_V2=1)
+# RT 反射のデノイザ V2（RtSettings::reflectionDenoiseV2。ジッタ付きの復元 + STBN）。V1 の .cso は変えない。
+uno_shader(NAME RtReflTraceV2_PS     FILE raytracing/RtReflectionV2.hlsl ENTRY TracePS       PROFILE ps_6_6 NEW)
+uno_shader(NAME RtReflPreBlurV2_PS   FILE raytracing/RtReflectionV2.hlsl ENTRY PreBlurV2PS   PROFILE ps_6_6 NEW)
+uno_shader(NAME RtReflTemporalV2_PS  FILE raytracing/RtReflectionV2.hlsl ENTRY TemporalV2PS  PROFILE ps_6_6 NEW)
+uno_shader(NAME RtReflCompositeV2_PS FILE raytracing/RtReflectionV2.hlsl ENTRY CompositeV2PS PROFILE ps_6_6 NEW)
 # W2-C4: LS-03 波面方式の画面空間影（掃引と詰め。専用 RS、SM 6.6）
 uno_shader(NAME ScreenSpaceShadowSweep_CS FILE shadow/ScreenSpaceShadow.hlsl ENTRY CSSweep PROFILE cs_6_6 NEW)
 uno_shader(NAME ScreenSpaceShadowPack_CS  FILE shadow/ScreenSpaceShadow.hlsl ENTRY CSPack  PROFILE cs_6_6 NEW)

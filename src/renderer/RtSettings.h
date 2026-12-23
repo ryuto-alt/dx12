@@ -64,6 +64,9 @@ struct RtSettings
     // true = ハーフ解像度でトレース（既定）/ false = フル解像度（綺麗だが重い）。
     bool  reflectionHalfRes = true;
     float reflectionIntensity = 1.0f;   // 合成の強さ（confidence への乗算 0..1）
+    // デノイザ V2（ジッタ付きの復元と再投影 + STBN + 前ぼかし）。金属の網目と床の粒を消す。
+    // 既定 false = 従来の .cso のまま（絵は 1 ビットも変わらない）。
+    bool  reflectionDenoiseV2 = false;
 
     // --- 共通 ---------------------------------------------------------------
     // TLAS へ入れるインスタンスの上限。0 で既定（RaytracingScene::kMaxRtInstances）。

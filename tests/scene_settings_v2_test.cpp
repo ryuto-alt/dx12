@@ -104,11 +104,12 @@ int main()
         s.GetVolumetricFogSettings().version = 2;
         s.GetContactShadowSettings().mode = 1;
         s.GetRtSettings().shadowDenoiseV2 = true;
+        s.GetRtSettings().reflectionDenoiseV2 = true;
         s.GetSsgiSettings().temporalFix = true;
         s.GetShadowPcssSettings().staticCacheMode = 2;
         CHECK(SceneSerializer::LoadFromString(s, plainText, ""));
         CHECK(s.GetShadingSettings().brdfV2 && s.GetVolumetricFogSettings().version == 1 && s.GetContactShadowSettings().mode == 0);
-        CHECK(!s.GetRtSettings().shadowDenoiseV2 && !s.GetSsgiSettings().temporalFix && s.GetShadowPcssSettings().staticCacheMode == 0);
+        CHECK(!s.GetRtSettings().shadowDenoiseV2 && !s.GetRtSettings().reflectionDenoiseV2 && !s.GetSsgiSettings().temporalFix && s.GetShadowPcssSettings().staticCacheMode == 0);
         CHECK(Save(s) == plainText);
     }
 
@@ -125,6 +126,7 @@ int main()
         auto& cs = a.GetContactShadowSettings();
         cs.mode = 1; cs.ssSamples = 90; cs.shadowContrast = 6.0f; cs.ignoreEdgePixels = false;
         a.GetRtSettings().shadowDenoiseV2 = true;
+        a.GetRtSettings().reflectionDenoiseV2 = true;
         a.GetSsgiSettings().temporalFix = true;
         const std::string text = Save(a);
         Scene b;

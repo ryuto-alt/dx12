@@ -69,7 +69,8 @@
 
 // ---- rt（CF7）----
 #define UNO_SV2_RT_LANE_C(B, F, I, V, S) \
-    B(shadowDenoiseV2)
+    B(shadowDenoiseV2)                   \
+    B(reflectionDenoiseV2)
 #define UNO_SV2_RT(B, F, I, V, S) UNO_SV2_RT_LANE_C(B, F, I, V, S)
 
 // ---- taa（BD。TAA v2 の各欄。"taa.upscalerV2" の文字列だけは表に載らないので SceneSettingsV2.cpp の lane-B ブロックへ）----

@@ -676,7 +676,7 @@ void McpRegistrar::RegisterRender(Application& app, McpContext& ctx)
               "aoRayCount:any,forceBuildTlas:any,maxInstances:any,shadowEnabled:any,"
               "shadowIntensity:number,shadowMaxDistance:number,shadowNormalBias:number,"
               "shadowSunAngle:number,shadowDenoise:any,shadowDenoiseV2:any,reflectionsEnabled:any,reflectionMaxRoughness:number,"
-              "reflectionMaxDistance:number,reflectionHalfRes:any,reflectionIntensity:number", MCP_REG_HANDLER
+              "reflectionMaxDistance:number,reflectionHalfRes:any,reflectionIntensity:number,reflectionDenoiseV2:any", MCP_REG_HANDLER
         {
             // get/set を 1 本のハンドラで捌く（"a|b" 登録）。
             //   RT サン影は既存のコンタクトシャドウ枠(t11)、RT-AO は既存の SSAO 枠(t8) へ書く。
@@ -746,6 +746,7 @@ void McpRegistrar::RegisterRender(Application& app, McpContext& ctx)
                 if (params.contains("reflectionMaxDistance"))
                     r.reflectionMaxDistance = McpFloatParam(params, "reflectionMaxDistance", r.reflectionMaxDistance, 1.0f, 100000.0f);
                 r.reflectionHalfRes = params.value("reflectionHalfRes", r.reflectionHalfRes);
+                r.reflectionDenoiseV2 = params.value("reflectionDenoiseV2", r.reflectionDenoiseV2);
                 if (params.contains("reflectionIntensity"))
                     r.reflectionIntensity = McpFloatParam(params, "reflectionIntensity", r.reflectionIntensity, 0.0f, 1.0f);
 
@@ -887,6 +888,7 @@ void McpRegistrar::RegisterRender(Application& app, McpContext& ctx)
                               {"reflectionMaxDistance", r.reflectionMaxDistance},
                               {"reflectionHalfRes", r.reflectionHalfRes},
                               {"reflectionIntensity", r.reflectionIntensity},
+                              {"reflectionDenoiseV2", r.reflectionDenoiseV2},
                               // DDGI の設定値。set_dxr の読み返し照合(applyAndVerify)はここを見る。
                               {"ddgiEnabled", dg.enabled},
                               {"ddgiSpacing", dg.spacing},

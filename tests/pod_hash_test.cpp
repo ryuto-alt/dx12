@@ -132,7 +132,7 @@ int main()
               !vf.godRaysAuto && !vf.composeOrderV2 && vf.particleFogMode == 0 && vf.dropletDiameterUm == 20.0f, "VolumetricFog の新しい欄の既定");
         VolumetricFogSettings vf1; vf1.version = 2;
         CHECK(HashOf(vf) != HashOf(vf1), "フォグの version を変えたら指紋が変わる");
-        CHECK(!SsgiSettings{}.temporalFix && !RtSettings{}.shadowDenoiseV2, "ssgi.temporalFix / rt.shadowDenoiseV2 の既定は false");
+        CHECK(!SsgiSettings{}.temporalFix && !RtSettings{}.shadowDenoiseV2 && !RtSettings{}.reflectionDenoiseV2, "ssgi.temporalFix / rt の V2 の既定は false");
     }
 
     std::printf("pod_hash_test: %d checks, %d failures\n", g_checks, g_failures);

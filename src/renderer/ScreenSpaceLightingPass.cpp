@@ -1,4 +1,5 @@
 #include "renderer/ScreenSpaceLightingPass.h"
+#include "renderer/StbnTexture.h"
 #include "renderer/UpscalerMath.h"
 #include "graphics/Buffer.h"
 #include "graphics/CommandList.h"
@@ -12,7 +13,6 @@
 #include "resource/ShaderCompiler.h"
 #include "core/Assert.h"
 #include "core/Logger.h"
-#include "core/vfs/Vfs.h"
 
 #include <algorithm>
 #include <cstring>
@@ -45,19 +45,6 @@ struct LvbParamsCB
     i32   prevSize[4];
 };
 static_assert(sizeof(LvbParamsCB) == 368, "layout mismatch with SSILVB.hlsl LvbParams");
-
-// STBN vec2（tools/gen/blue_noise.py の出力。DX10 ヘッダ付き DDS の R8G8_UNORM 64x64x32）。失敗なら空。
-std::vector<u8> LoadStbn()
-{
-    std::vector<u8> all = vfs::ReadEngineAsset("engine/noise/stbn_vec2_64x64x32.dds");
-    constexpr size_t kHeader = 4 + 124 + 20, kBytes = 64u * 64u * 32u * 2u;
-    if (all.size() < kHeader + kBytes) return {};
-    auto rd = [&](size_t off) { u32 v; std::memcpy(&v, all.data() + off, 4); return v; };
-    if (rd(0) != 0x20534444u || rd(84) != 0x30315844u || rd(12) != 64u || rd(16) != 64u) return {};
-    if (rd(128) != static_cast<u32>(DXGI_FORMAT_R8G8_UNORM) || rd(140) != 32u) return {};
-    return std::vector<u8>(all.begin() + static_cast<std::ptrdiff_t>(kHeader),
-                           all.begin() + static_cast<std::ptrdiff_t>(kHeader + kBytes));
-}
 } // namespace
 
 ScreenSpaceLightingPass::ScreenSpaceLightingPass() = default;
@@ -176,36 +163,13 @@ bool ScreenSpaceLightingPass::EnsureStbn(ID3D12GraphicsCommandList* cmd)
 {
     if (m_stbn) return true;
     if (m_stbnFailed) return false;
-    const std::vector<u8> data = LoadStbn();
-    m_stbnSrv = data.empty() ? kInvalid : m_srvHeap->AllocateIndex();
-    if (data.empty() || m_stbnSrv == DescriptorHeap::kInvalidIndex)
+    m_stbn = CreateStbnVec2(*m_device, *m_srvHeap, cmd, m_stbnSrv);
+    if (!m_stbn)
     {
         Logger::Warn("SSILVB: STBN（assets/engine/noise/stbn_vec2_64x64x32.dds）を読めません。従来の SSAO / SSGI で描きます");
         m_stbnFailed = true;
         return false;
     }
-    D3D12_RESOURCE_DESC d{};
-    d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; d.Width = 64; d.Height = 64; d.DepthOrArraySize = 32; d.MipLevels = 1;
-    d.Format = DXGI_FORMAT_R8G8_UNORM; d.SampleDesc = {1, 0}; d.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-    std::vector<D3D12_SUBRESOURCE_DATA> sub(32);
-    for (u32 i = 0; i < 32; ++i)
-    {
-        sub[i].pData = data.data() + static_cast<size_t>(i) * 8192u;
-        sub[i].RowPitch = 128; sub[i].SlicePitch = 8192;
-    }
-    auto tex = std::make_unique<Texture>();
-    tex->Initialize(*m_device, cmd, d, sub.data(), 32);
-    tex->FinishUpload();
-    tex->CreateArraySRV(*m_device, m_srvHeap->GetCpuHandle(m_stbnSrv));
-    // Texture はピクセルシェーダ用の状態で終わる。compute から読むので広げておく（以後は遷移しない）。
-    D3D12_RESOURCE_BARRIER b{};
-    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    b.Transition.pResource = tex->GetResource();
-    b.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-    b.Transition.StateAfter = kRead;
-    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-    cmd->ResourceBarrier(1, &b);
-    m_stbn = std::move(tex);
     return true;
 }
 

@@ -1966,6 +1966,8 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             }
             rf.view        = camView;
             rf.proj        = camProj;   // ★ジッタなし
+            rf.viewProjJittered = camVPJ;   // 深度プリパスと同じ行列（デノイザ V2）
+            rf.jitterNdc   = jitterNdc;
             rf.cameraPos   = viewPos;
             rf.zNear       = viewNear;
             rf.vpLeft = 0; rf.vpTop = 0; rf.vpW = rW; rf.vpH = rH;

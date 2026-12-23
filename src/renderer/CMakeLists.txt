@@ -27,6 +27,7 @@ add_library(Renderer STATIC
     RaytracingScene.cpp
     RtScreenPass.cpp
     RtReflectionPass.cpp
+    StbnTexture.cpp                # 時空間ブルーノイズの読み込み（SSILVB / RT 反射のデノイザ V2）
     SkinningCompute.cpp
     DdgiVolume.cpp
     ClusteredLightCulling.cpp
