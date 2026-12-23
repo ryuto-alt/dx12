@@ -8,7 +8,7 @@
 #include "renderer/QualityLimits.h"
 #include "renderer/QualityPreset.h"
 
-#include <cstdio>
+#include <format>
 #include <string>
 #include <string_view>
 
@@ -211,16 +211,13 @@ inline QualityAutoDecision DecideQualityAuto(const GpuFacts& gpu)
     }
 
     // ---- 理由 ----
-    char b[256];
-    std::snprintf(b, sizeof(b), "%s、VRAM %.1fGB", gpu.name.empty() ? "不明な GPU" : gpu.name.c_str(), static_cast<double>(vramGb));
-    d.reason = b;
+    d.reason = std::format("{}、VRAM {:.1f}GB", gpu.name.empty() ? "不明な GPU" : gpu.name.c_str(), vramGb);
     if (d.laptop)      d.reason += "、ノート用";
     if (!d.known)      d.reason += gpu.integrated ? "、内蔵 GPU" : "、表に無い GPU なので VRAM から見積もり";
     if (!gpu.dlss)     d.reason += "、DLSS なし";
     if (dxrHeld)       d.reason += "、レイトレーシングが使えないので下げた";
     else if (vramHeld) d.reason += "、VRAM に合わせて下げた";
-    std::snprintf(b, sizeof(b), "。速さの目安 %.0f（RTX 5060 = 100）で %s", static_cast<double>(tiers[d.tier].needsDxr ? (std::min)(d.score, d.rtScore) : d.score), tiers[d.tier].label);
-    d.reason += b;
+    d.reason += std::format("。速さの目安 {:.0f}（RTX 5060 = 100）で {}", tiers[d.tier].needsDxr ? (std::min)(d.score, d.rtScore) : d.score, tiers[d.tier].label);
     return d;
 }
 
