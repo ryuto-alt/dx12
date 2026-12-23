@@ -1,12 +1,15 @@
 // 統合の最後に流す確認。互いに依存しない部分に分け、GPU を使わない ctest と、GPU を 1 本ずつ使う撮影を同時に流す。
-//   node tools/bench/final_gate.mjs [--parts ctest,golden,newscene] [--jobs 4] [--pwsh <pwsh.exe>] [--dry]
+//   node tools/bench/final_gate.mjs [--parts ctest,golden,newscene,repeat,negative] [--jobs 4] [--pwsh <pwsh.exe>] [--dry]
 //   サブPC: sp.ps1 e2e -Pool pool-3 'tools\bench\final_gate.mjs' -Line '--pwsh {PWSH}'
 //
 //   ctest     全体の ctest（gpu / ui ラベルは除く。同時 --jobs 本まで）。★先に全テストをビルドしておく
 //   golden    既存シーンのゴールデン（UI と group つきは除く）。基準と比べる
 //   newscene  core_new_scene_* の基準の候補を撮る。追跡しているファイルは変えず build/final-gate/candidates へ置く。
 //             採用するか（= 基準を置き換えるか）は人が絵を見て決める。合否には「撮れたか」だけを数える
-// golden と newscene は GPU を使うので順に、ctest はそれと同時に流す。各部分の出力は build/final-gate/<部分>.log。
+//   repeat    決定論が崩れ得る既存シーン（影のレイトレ・庭）。基準との差は参考で、合否には「撮れたか」だけを数える
+//   negative  わざと悪くした対照（基準画像が無い）。合否には「撮れたか」だけを数える
+//             どちらも原寸の絵 build/golden-out/<名前>.native.png を、変更前のエンジンの絵と直接比べるために撮る
+// golden 以降は GPU を使うので 1 本ずつ順に、ctest はそれと同時に流す。各部分の出力は build/final-gate/<部分>.log。
 // 終了コード: 0 = 全部合格 / 1 = どれか不合格 / 4 = ほかのエンジンが動いているので始めなかった
 import fs from "node:fs";
 import path from "node:path";
@@ -18,9 +21,9 @@ import { gpuDirFor } from "./lib/gpuKey.mjs";
 
 const args = process.argv.slice(2);
 const argOf = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
-const parts = argOf("--parts", "ctest,golden,newscene").split(",");
+const parts = argOf("--parts", "ctest,golden,newscene,repeat,negative").split(",");
 const jobs = Math.min(4, Math.max(1, Number(argOf("--jobs", "4")) || 4));
-const known = ["ctest", "golden", "newscene"];
+const known = ["ctest", "golden", "newscene", "repeat", "negative"];
 for (const p of parts) if (!known.includes(p)) throw new Error(`不明な部分: ${p}（${known.join(" / ")}）`);
 
 const OUT = path.join(REPO_ROOT, "build", "final-gate");
@@ -28,10 +31,13 @@ const GOLDEN = path.join("tools", "bench", "golden.mjs");
 const CAND_KEY = "final-gate-candidate";   // 候補の一時置き場（撮ったら OUT へ移す）
 const candDir = gpuDirFor(path.join(REPO_ROOT, "tests", "golden"), CAND_KEY);
 const NEW_SCENES = ["core_new_scene_epic", "core_new_scene_gi"];
+const REPEAT = ["core_rt_shadow_raster", "sc1_fire", "sc1_tower", "sc1_yard"];
 const CMD = {   // 既知の赤（tools/known_red.json）は ctest.ps1 の既定どおり、新しい赤とは別に数える
   ctest: [argOf("--pwsh", "pwsh"), ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join("tools", "ctest.ps1"), "-All", "-Jobs", String(jobs)]],
   golden: [process.execPath, [GOLDEN, "--no-ui"]],
   newscene: [process.execPath, [GOLDEN, "--group", "repeat", "--no-ui", "--only", NEW_SCENES.join(","), "--update", "--gpu-update", "--gpu-key", CAND_KEY]],
+  repeat: [process.execPath, [GOLDEN, "--group", "repeat", "--no-ui", "--only", REPEAT.join(",")]],
+  negative: [process.execPath, [GOLDEN, "--group", "negative", "--no-ui"]],
 };
 
 const entries = loadGoldenEntries(path.join(REPO_ROOT, "tests", "golden"));
@@ -41,9 +47,12 @@ const goldenNames = selectScenes(list, { hasRoot }).scenes.filter((s) => s.kind 
 const newNames = selectScenes(list, { hasRoot, group: "repeat", only: new Set(NEW_SCENES) }).scenes.map((s) => s.name);
 if (newNames.length !== NEW_SCENES.length) throw new Error(`新規シーンのゴールデンが足りない: ${newNames.join(", ")}`);
 
+const shotNames = { repeat: selectScenes(list, { hasRoot, group: "repeat", only: new Set(REPEAT) }).scenes.map((s) => s.name),
+                    negative: selectScenes(list, { hasRoot, group: "negative" }).scenes.map((s) => s.name) };
+
 if (args.includes("--dry")) {
   for (const p of parts) console.log(`${p}: ${CMD[p][0]} ${CMD[p][1].join(" ")}`);
-  console.log(`golden の対象 ${goldenNames.length} シーン: ${goldenNames.join(", ")}\nnewscene の対象: ${newNames.join(", ")}\n候補の置き場: ${candDir} → ${path.join(OUT, "candidates")}`);
+  console.log(`golden の対象 ${goldenNames.length} シーン: ${goldenNames.join(", ")}\nnewscene の対象: ${newNames.join(", ")}\nrepeat の対象: ${shotNames.repeat.join(", ")}\nnegative の対象: ${shotNames.negative.join(", ")}\n候補の置き場: ${candDir} → ${path.join(OUT, "candidates")}`);
   process.exit(0);
 }
 
@@ -83,6 +92,14 @@ async function gpuChain() {
     const missing = newNames.filter((n) => !fs.existsSync(path.join(to, `${n}.png`)));
     if (missing.length) { console.log(`[newscene] 撮れていない: ${missing.join(", ")}`); r.newscene ||= 1; }
     else console.log(`[newscene] 候補: ${to}`);
+  }
+  for (const p of ["repeat", "negative"]) {
+    if (!parts.includes(p)) continue;
+    const t0 = Date.now();
+    await run(p);
+    const missing = shotNames[p].filter((n) => { const f = path.join(REPO_ROOT, "build", "golden-out", `${n}.native.png`); return !fs.existsSync(f) || fs.statSync(f).mtimeMs < t0; });
+    console.log(missing.length ? `[${p}] 撮れていない: ${missing.join(", ")}` : `[${p}] ${shotNames[p].length} 枚とも撮れた（基準との差は参考）`);
+    r[p] = missing.length ? 1 : 0;
   }
   return r;
 }
