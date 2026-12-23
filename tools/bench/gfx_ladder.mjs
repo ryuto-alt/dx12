@@ -214,6 +214,7 @@ async function sample(c, o) {
   return { gpuMs: p.gpuFrameMs.p50, p95Ms: p.gpuFrameMs.p95, frameP95Ms: b.frameMs?.p95 ?? null, leaf: b.gpuLeafMs, vramMB: v?.local?.dxgi ? v.local.dxgi.usageBytes / 1048576 : null,
            render: b.renderResolution, output: b.upscaler?.outputResolution, upscaler: b.upscaler?.effective, vram: v };
 }
+const mark = (what) => console.log(`  > ${new Date().toISOString().slice(11, 23)}Z ${what}`);   // 手順の開始（GPU が落ちたとき、どの手順か分かるように）
 const mergeLeaf = (list) => {
   const out = {};
   for (const k of new Set(list.flatMap((l) => Object.keys(l)))) { const m = median(list.map((l) => l[k] ?? 0)); if (m >= 0.01) out[k] = r2(m); }
@@ -229,6 +230,7 @@ async function measure(c, scene, mode, o, ownPid) {
     const acc = Object.fromEntries(o.presets.map((p) => [p, []]));
     const info = {};
     for (let r = 0; r < o.rounds; r++) for (const p of (r % 2 ? [...o.presets].reverse() : o.presets)) {
+      mark(`プリセット ${p}（往復 ${r + 1}）`);
       const q = await usePreset(p);
       if (q.auto) info[p] = { tier: q.auto.tier, reason: q.auto.reason };
       acc[p].push(await sample(c, o));
@@ -238,8 +240,9 @@ async function measure(c, scene, mode, o, ownPid) {
                          vramMB: Math.round(median(l.map((x) => x.vramMB)) ?? 0), render: l.at(-1).render, upscaler: l.at(-1).upscaler, passes: mergeLeaf(l.map((x) => x.leaf)), ...(info[p] ?? {}) };
   }
   if (o.what.includes("features")) {
+    mark(`基準 ${o.base} へ`);
     await usePreset(o.base);
-    await c.call("benchmark", { frames: 60, uncap: false }, 300_000);
+    await c.call("benchmark", { frames: 60, uncap: o.uncapSettle }, 300_000);
     const st = await readState(c);
     const ids = o.features.filter((id) => FEATURES[id].when(st, mode));
     res.skipped = o.features.filter((id) => !ids.includes(id));
@@ -248,9 +251,10 @@ async function measure(c, scene, mode, o, ownPid) {
       const seq = [];
       for (const step of buildSchedule(r % 2 ? [...ids].reverse() : ids)) {
         let undo = null;
+        mark(step.base ? "基準" : `機能 ${step.id}`);
         if (!step.base) undo = await applyFeature(c, FEATURES[step.id]);
         const m = await sample(c, o);
-        if (undo) await undo();
+        if (undo) { mark(`戻す ${step.id}`); await undo(); }
         seq.push({ ...step, ...m });
         if (step.base) bases.push(m);
       }
