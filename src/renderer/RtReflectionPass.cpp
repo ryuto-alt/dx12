@@ -191,7 +191,16 @@ u32 RtReflectionPass::Run(ID3D12GraphicsCommandList* cmd, const Desc& d, const R
         return DescriptorHeap::kInvalidIndex;
     if (d.depthSrv == kNoSrv || d.gbufferSrv == kNoSrv || d.velocitySrv == kNoSrv || d.ssrSrv == kNoSrv)
         return DescriptorHeap::kInvalidIndex;
-    if (!EnsureTargets(*m_device, s.reflectionHalfRes)) return DescriptorHeap::kInvalidIndex;
+    if (reslevel::Active())
+    {
+        // 動的解像度の間のハーフ / フルの切り替えも、段階の差し替え（遅延解放・段階ごとの SRV）で行う。
+        // 記録中に普通の Resize を通すと、前のフレームが読んでいる SRV を上書きしてしまう。
+        bool ok = false;
+        { reslevel::Scope scope; ok = EnsureTargets(*m_device, s.reflectionHalfRes); }
+        reslevel::Flush(cmd);
+        if (!ok) return DescriptorHeap::kInvalidIndex;
+    }
+    else if (!EnsureTargets(*m_device, s.reflectionHalfRes)) return DescriptorHeap::kInvalidIndex;
 
     const u32 ring = d.frameIndex % FrameResources::kFrameCount;
     m_hitCB->Update(d.hitCb, kHitCbBytes, ring);

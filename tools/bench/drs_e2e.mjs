@@ -28,6 +28,10 @@ if (debugLayer) process.env.DX12_D3D_DEBUG = "1";
 const project = fs.mkdtempSync(path.join(os.tmpdir(), "drs-e2e-proj-"));
 fs.cpSync(path.join(REPO_ROOT, "tests", "golden", "projects", "showcase", "sc1_yard"), project, { recursive: true });
 
+// GPU の枠を超えない: --max-sec を過ぎたら途中でも止める（launchInstance の exit ハンドラが自分のエンジンだけを落とす）
+const maxSec = Number(argOf("--max-sec", "600"));
+setTimeout(() => { console.log(`時間切れ（${maxSec} 秒）で中断`); process.exit(3); }, maxSec * 1000).unref();
+
 let failures = 0;
 const check = (ok, msg) => { if (!ok) failures++; console.log(`${ok ? "ok  " : "FAIL"} ${msg}`); };
 const sorted = (a) => [...a].sort((x, y) => x - y);
