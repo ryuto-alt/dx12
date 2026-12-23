@@ -114,6 +114,7 @@ void AddQualityAutoJson(nlohmann::json& j, const Application& app)
     if (q.ddgiBudgetMinMs != none.ddgiBudgetMinMs)             tune["ddgiBudgetMinMs"]       = q.ddgiBudgetMinMs;
     if (q.fogSlicesMin != none.fogSlicesMin)                   tune["fogSlicesMin"]          = q.fogSlicesMin;
     if (q.cloudStepsMin != none.cloudStepsMin)                 tune["cloudStepsMin"]         = q.cloudStepsMin;
+    if (q.dlaaMaxPixels != none.dlaaMaxPixels)                 tune["dlaaMaxPixels"]         = q.dlaaMaxPixels;
     if (q.dlssQualityMin != none.dlssQualityMin)               tune["dlssQualityMin"]        = upscale::QualityName(upscale::ClampQuality(q.dlssQualityMin));
     j["auto"] = { {"enabled", on}, {"tier", t.id}, {"label", t.label}, {"basePreset", GetPreset(t.base).mcpName}, {"reason", d.reason},
                   {"score", std::round(d.score * 10.0f) / 10.0f}, {"knownGpu", d.known}, {"laptop", d.laptop}, {"tune", tune} };

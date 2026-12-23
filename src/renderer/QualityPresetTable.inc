@@ -531,7 +531,9 @@ UNO_QT_TIER(low, "Low", low, 0.0, 0.0, 0)
 #endif
 #ifdef UNO_QT_TUNE
 UNO_QT_TUNE(ultra, cloudStepsMin, 96)
+UNO_QT_TUNE(ultra, dlaaMaxPixels, 2304000)
 UNO_QT_TUNE(epic_plus, cloudStepsMin, 96)
+UNO_QT_TUNE(epic_plus, dlaaMaxPixels, 2304000)
 UNO_QT_TUNE(epic, cloudStepsMin, 96)
 UNO_QT_TUNE(epic_light, ddgiBudgetMs, 0.5)
 UNO_QT_TUNE(epic_light, dlssQuality, 2)

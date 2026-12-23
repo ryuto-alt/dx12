@@ -9,6 +9,7 @@
 //   ヘッダのみ・軽い（どのパスからも include してよい）。読み書きはメインスレッドだけ。
 // ===========================================================================
 #include <algorithm>
+#include <cstdint>
 #include <limits>
 
 namespace dx12e
@@ -30,6 +31,9 @@ struct QualityTuning
     int   cloudStepsMin         = 0;
     int   dlssQualityMin        = (std::numeric_limits<int>::max)();     // 最低でもこの品質にする（値が小さいほど高品質）
 
+    // ---- 出力の大きさで決める ----
+    int   dlaaMaxPixels         = 0;                                     // > 0 のとき、出力の画素数がこれ以下なら DLAA、超えたら Quality まで（Balanced 以下を選んでいれば触らない）
+
     bool operator==(const QualityTuning&) const = default;
 };
 
@@ -44,6 +48,14 @@ namespace qualitytuning
 inline int FogSlices(int v)   { const QualityTuning& q = ActiveQualityTuning(); return (std::min)((std::max)(v, q.fogSlicesMin), q.fogSlices); }
 inline int CloudSteps(int v)  { const QualityTuning& q = ActiveQualityTuning(); return (std::min)((std::max)(v, q.cloudStepsMin), q.cloudSteps); }
 inline int DlssQuality(int v) { const QualityTuning& q = ActiveQualityTuning(); return (std::max)((std::min)(v, q.dlssQualityMin), q.dlssQuality); }
+// DLSS の品質は必ずこちらで決める。out = アップスケールの出力。内部解像度（ComputeRenderSizes）と機能の作成・評価（m_postW / m_postH）が
+// 同じ出力を渡せば必ず同じ品質になる。食い違うと、機能の寸法が合わず毎フレーム作り直しになる。
+inline int DlssQuality(int v, std::uint32_t outW, std::uint32_t outH)
+{
+    const int maxPixels = ActiveQualityTuning().dlaaMaxPixels;
+    if (maxPixels > 0 && v <= 1) v = (static_cast<std::uint64_t>(outW) * outH <= static_cast<std::uint64_t>(maxPixels)) ? 0 : 1;
+    return DlssQuality(v);
+}
 
 // RtSettings / DdgiSettings（型を引き込まないためテンプレート）。
 template <class RtS> RtS Rt(RtS s)

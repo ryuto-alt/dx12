@@ -267,7 +267,7 @@ void Application::RenderPostChain(const PostChainInputs& in, ID3D12Resource*& ou
                 m_prevViewProjNJValid ? XMLoadFloat4x4(&m_prevViewProjNoJitter) : camVP));
             df.jitterNdc = m_taaJitterNdc;
             df.frameMs   = (std::max)(0.1f, m_gameClock.GetDeltaTime() * 1000.0f);
-            df.quality   = AppAccess::DrsDlssQuality(upscale::ClampQuality(qualitytuning::DlssQuality(taaCfg.dlssQuality)));
+            df.quality   = AppAccess::DrsDlssQuality(upscale::ClampQuality(qualitytuning::DlssQuality(taaCfg.dlssQuality, m_postW, m_postH)));
             df.waitIdle  = [this]() { m_commandQueue->WaitIdle(); };
             const u32 o = m_upscaler->EvaluateDlss(*m_commandList, df);
             // NGX は自前のヒープ / ルートシグネチャ / PSO を張るので、後段のために張り直す。

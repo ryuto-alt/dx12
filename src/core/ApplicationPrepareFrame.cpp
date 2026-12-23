@@ -370,7 +370,7 @@ void Application::PrepareFrame(RenderFrameContext& frame)
                                     && (m_renderResFlush || m_renderResizeSettle > 0
                                         || m_pendingRenderW != m_renderW || m_pendingRenderH != m_renderH);
             const bool ready = m_upscaler->PrepareDlssFeature(m_commandQueue->GetQueue(),
-                AppAccess::DrsDlssQuality(upscale::ClampQuality(qualitytuning::DlssQuality(taaCfg.dlssQuality))), [this]() { m_commandQueue->WaitIdle(); }, !resizePending);
+                AppAccess::DrsDlssQuality(upscale::ClampQuality(qualitytuning::DlssQuality(taaCfg.dlssQuality, m_postW, m_postH))), [this]() { m_commandQueue->WaitIdle(); }, !resizePending);
             if (!ready)
             {
                 dlssBuilding = m_upscaler->DlssFeatureBuilding() || resizePending;

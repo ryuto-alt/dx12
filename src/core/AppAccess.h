@@ -175,6 +175,7 @@ struct AppAccess
     static bool IsQualityAuto(const Application&);
     static GpuFacts QueryGpuFacts(const Application&);
     static void QualityAutoTick(Application&);
+    static void DlssQualityChosen(Application&);   // 人（UI / MCP）が DLSS の品質を選んだ。「自動」の DLAA の切り替えを止める（プリセットを選び直すと戻る）
     // W1-C3: shadingRevision（1 / 2）を PSO とグラフ材質へ反映する（定義は ApplicationPipeline.cpp。Run ループの先頭 = フレーム外で呼ぶ）。
     static void UpdateShadingRevision(Application&);
     // W1-C6: Epic の動的 CSM（2048 D16 x3 + pancaking）の切り替え。UpdateShadingRevision の先頭から呼ぶ（フレーム外。定義は ApplicationPipeline.cpp）。

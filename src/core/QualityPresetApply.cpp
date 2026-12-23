@@ -75,6 +75,7 @@ bool AppAccess::SetQualityPreset(Application& app, QualityPresetId id, bool reco
     if (plan.setRenderScale) app.SetRenderScale(plan.renderScale);
     app.PersistSet("quality_preset", static_cast<double>(static_cast<u8>(id)));
     if (autoOn != autoBefore) app.PersistSet("quality_auto", autoOn ? 1.0 : 0.0);
+    if (app.PersistGet("quality_auto_dlss_user", 0.0) != 0.0) app.PersistSet("quality_auto_dlss_user", 0.0);
     app.m_renderResFlush = true;
     app.InvalidateTemporalHistory(/*includeDdgi*/ false);   // アップスケーラ・GI・影の構成が変わる。履歴を捨てて収束し直す
     for (u8 i = 0; i < plan.degradeCount; ++i)
@@ -118,9 +119,15 @@ void AppAccess::QualityAutoTick(Application& app)
 {
     QualityTuning want;   // 既定 = 調整なし
     if (IsQualityAuto(app)) want = GetQualityAutoTiers()[CurrentQualityAuto(app).tier].tune;
+    if (want.dlaaMaxPixels > 0 && app.PersistGet("quality_auto_dlss_user", 0.0) != 0.0) want.dlaaMaxPixels = 0;
     if (want == ActiveQualityTuning()) return;
     ActiveQualityTuning() = want;
     app.m_renderResFlush = true;   // DLSS の品質が変わると内部解像度が変わる
+}
+
+void AppAccess::DlssQualityChosen(Application& app)
+{
+    if (IsQualityAuto(app) && app.PersistGet("quality_auto_dlss_user", 0.0) == 0.0) app.PersistSet("quality_auto_dlss_user", 1.0);
 }
 
 bool AppAccess::QualityMatchesScene(const Application& app)
@@ -201,7 +208,17 @@ QualityAutoDecision CurrentQualityAuto(const Application& app)
     bool dxr = false, dlss = false;
     AppAccess::QueryQualityCaps(app, dxr, dlss);
     const int k = (dxr ? 1 : 0) | (dlss ? 2 : 0);
-    if (k != key) { cached = DecideQualityAuto(AppAccess::QueryGpuFacts(app)); key = k; }
+    if (k != key)
+    {
+        cached = DecideQualityAuto(AppAccess::QueryGpuFacts(app));
+        key = k;
+        // 確認用: DX12E_QUALITY_TIER=epic_plus のように段を固定する（手元に無い GPU の段の絵と重さを見る）
+        char want[32]{};
+        const DWORD n = GetEnvironmentVariableA("DX12E_QUALITY_TIER", want, static_cast<DWORD>(sizeof(want)));
+        const auto& tiers = GetQualityAutoTiers();
+        for (size_t i = 0; n > 0 && n < sizeof(want) && i < tiers.size(); ++i)
+            if (std::string(tiers[i].id) == want) { cached.tier = i; cached.reason += "（DX12E_QUALITY_TIER で段を固定）"; }
+    }
     return cached;
 }
 

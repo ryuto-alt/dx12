@@ -1149,13 +1149,13 @@
     }
   },
   "auto": {
-    "_note": "「自動」の段の表（GPU → 段 → 実行時の調整）。score は 1080p での速さの目安で RTX 5060 = 100。★gpus と estimate の score は、公開されている一般的な性能比からの見積もりで、実測ではない。tune は 3060 Laptop・1080p の実測と目視で選んだ（雲 96 段: 縞が消えて +0.07 ms / Epic Lite の DDGI 0.5 ms: −0.57 ms、静止画で差なし / Balanced: −0.6〜−0.8 ms、輪郭がわずかに荒れる）。DLAA は輪郭がはっきり良くなるが、+2.7〜+3.9 ms・VRAM +250〜290 MB で、段が出力の解像度を見ないので 1440p 以上では重すぎるため入れていない。tune は使っている機能の値だけを変える: 上限（重さを抑える）と、…Min / …FullRes の引き上げ（余裕を画質へ回す）。シーンファイルには書かない。機能を足すときは tiers[].tune のキー + gen_budgets.mjs の TUNE_KEYS + renderer/QualityLimits.h の QualityTuning の欄 + 読む側の 1 行",
+    "_note": "「自動」の段の表（GPU → 段 → 実行時の調整）。score は 1080p での速さの目安で RTX 5060 = 100。★gpus と estimate の score は、公開されている一般的な性能比からの見積もりで、実測ではない。tune は 3060 Laptop・1080p の実測と目視で選んだ（雲 96 段: 縞が消えて +0.07 ms / Epic Lite の DDGI 0.5 ms: −0.57 ms、静止画で差なし / Balanced: −0.6〜−0.8 ms、輪郭がわずかに荒れる）。dlaaMaxPixels = 出力の画素数がこれ以下なら DLAA、超えたら Quality（2304000 = 1920x1200。DLAA は輪郭がはっきり良くなるが、1080p で +2.7〜+3.9 ms・VRAM +250〜290 MB）。DLSS の品質を自分で選んだら効かない。tune は使っている機能の値だけを変える: 上限（重さを抑える）と、…Min / …FullRes の引き上げ（余裕を画質へ回す）。シーンファイルには書かない。機能を足すときは tiers[].tune のキー + gen_budgets.mjs の TUNE_KEYS + renderer/QualityLimits.h の QualityTuning の欄 + 読む側の 1 行",
     "laptopFactor": 0.75,
     "noDlssFactor": 0.7,
     "integratedScore": 10,
     "tiers": [
-      {"id": "ultra", "label": "Ultra", "base": "cinematic_1080p30", "minScore": 180, "minVramGb": 11, "needsDxr": true, "tune": {"cloudStepsMin": 96}},
-      {"id": "epic_plus", "label": "Epic+", "base": "epic_1080p60", "minScore": 95, "minVramGb": 7, "needsDxr": true, "tune": {"cloudStepsMin": 96}},
+      {"id": "ultra", "label": "Ultra", "base": "cinematic_1080p30", "minScore": 180, "minVramGb": 11, "needsDxr": true, "tune": {"cloudStepsMin": 96, "dlaaMaxPixels": 2304000}},
+      {"id": "epic_plus", "label": "Epic+", "base": "epic_1080p60", "minScore": 95, "minVramGb": 7, "needsDxr": true, "tune": {"cloudStepsMin": 96, "dlaaMaxPixels": 2304000}},
       {"id": "epic", "label": "Epic", "base": "epic_1080p60", "minScore": 50, "minVramGb": 5, "needsDxr": true, "tune": {"cloudStepsMin": 96}},
       {"id": "epic_light", "label": "Epic Lite", "base": "epic_1080p60", "minScore": 36, "minVramGb": 3.5, "needsDxr": true, "tune": {"ddgiBudgetMs": 0.5, "dlssQuality": "balanced"}},
       {"id": "high", "label": "High", "base": "high_1080p60", "minScore": 25, "minVramGb": 3, "needsDxr": false, "tune": {}},

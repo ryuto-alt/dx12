@@ -926,7 +926,7 @@ void Application::ComputeRenderSizes(u32 dw, u32 dh, u32& rw, u32& rh, u32& pw, 
     {
         in.kind = upscale::Kind::Dlss;
         m_upscaler->DlssRenderSize((std::max)(16u, (std::max)(dw, 1u)), (std::max)(16u, (std::max)(dh, 1u)),
-                                   upscale::ClampQuality(qualitytuning::DlssQuality(m_scene->GetTaaSettings().dlssQuality)), in.dlssRenderW, in.dlssRenderH);
+                                   upscale::ClampQuality(qualitytuning::DlssQuality(m_scene->GetTaaSettings().dlssQuality, dw, dh)), in.dlssRenderW, in.dlssRenderH);
     }
     else if (AppAccess::TaauWanted(*this))
     {

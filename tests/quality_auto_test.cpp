@@ -115,6 +115,30 @@ int main()
     ActiveQualityTuning() = up;
     CHECK(FogSlices(64) == 128 && CloudSteps(48) == 96 && CloudSteps(128) == 128 && DlssQuality(1) == 0);
     CHECK(!Rt(FakeRt{0.6f, true}).reflectionHalfRes && Ddgi(FakeDdgi{1.0f}).budgetMs == 2.0f && Ddgi(FakeDdgi{3.0f}).budgetMs == 3.0f);
+
+    // ---- DLAA: 段 x 出力の大きさ。1920x1200 までは DLAA、それより大きければ Quality ----
+    {
+        struct Out { unsigned w, h; bool dlaa; };
+        const Out outs[] = { {1920, 1080, true}, {1920, 1200, true}, {1920, 1201, false}, {2560, 1440, false}, {3840, 2160, false} };
+        int seen = 0;
+        for (const QualityAutoTier& t : tiers)
+        {
+            const std::string id = t.id;
+            const bool plus = id == "epic_plus" || id == "ultra";
+            if (!plus && id != "epic") continue;
+            ++seen;
+            ActiveQualityTuning() = t.tune;
+            for (const Out& o : outs)
+            {
+                CHECK(DlssQuality(1, o.w, o.h) == (plus && o.dlaa ? 0 : 1));
+                if (plus) CHECK(DlssQuality(0, o.w, o.h) == (o.dlaa ? 0 : 1));   // シーンの値が DLAA でも、大きい出力では Quality
+                CHECK(DlssQuality(2, o.w, o.h) == 2 && DlssQuality(3, o.w, o.h) == 3);   // 軽い品質のシーンは引き上げない
+            }
+        }
+        CHECK(seen == 3);
+        ActiveQualityTuning() = QualityTuning{};
+        for (const Out& o : outs) for (const int v : { 0, 1, 2, 3 }) CHECK(DlssQuality(v, o.w, o.h) == v);   // 「自動」でなければ何も変えない
+    }
     ActiveQualityTuning() = QualityTuning{};
 
     std::printf("quality_auto: %d checks, %d failures\n", g_checks, g_failures);

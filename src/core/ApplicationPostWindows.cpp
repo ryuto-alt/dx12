@@ -18,6 +18,8 @@
 #include "editor/post/ColorGradingV2Ui.h"
 #include "editor/PostPresetSwatch.h"
 #include "editor/AssetDrop.h"
+#include "core/AppAccess.h"
+#include "renderer/QualityLimits.h"
 #include "core/PathResolver.h"
 
 #include <cctype>
@@ -284,9 +286,11 @@ void Application::RenderPostProcessWindows()
                  if (kind == 1)
                  {
                      int q = static_cast<int>(upscale::ClampQuality(taa.dlssQuality));
+                     if (ActiveQualityTuning().dlaaMaxPixels > 0) q = static_cast<int>(upscale::ClampQuality(qualitytuning::DlssQuality(q, m_postW, m_postH)));   // 「自動」が決めた品質を見せる
                      if (PgCombo("DLSS 品質", &q, "DLAA (100%)\0" "Quality (66.7%)\0" "Balanced (58%)\0" "Performance (50%)\0"))
                      {
                          taa.dlssQuality = q;
+                         AppAccess::DlssQualityChosen(*this);
                          resChanged = true;
                      }
                      if (m_upscaler && !m_upscaler->DlssAvailable())

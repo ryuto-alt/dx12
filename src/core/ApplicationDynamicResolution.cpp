@@ -282,7 +282,7 @@ struct AppAccess::DrsImpl
         if (a.DlssWanted())
         {
             in.kind = upscale::Kind::Dlss;
-            a.m_upscaler->DlssRenderSize(outW, outH, upscale::ClampQuality(qualitytuning::DlssQuality(t.dlssQuality)), in.dlssRenderW, in.dlssRenderH);
+            a.m_upscaler->DlssRenderSize(outW, outH, upscale::ClampQuality(qualitytuning::DlssQuality(t.dlssQuality, outW, outH)), in.dlssRenderW, in.dlssRenderH);
         }
         else if (t.upscaler == static_cast<int>(upscale::Kind::Taau))
         {

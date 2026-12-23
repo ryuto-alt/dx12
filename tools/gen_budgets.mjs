@@ -90,6 +90,7 @@ export const TUNE_KEYS = {
   fogSlicesMin: { type: "int", min: 8, max: 128 },
   cloudStepsMin: { type: "int", min: 16, max: 128 },
   dlssQualityMin: { type: "dlss" },     // 最低でもこの品質にする
+  dlaaMaxPixels: { type: "int", min: 256, max: 33177600 },   // 出力の画素数がこれ以下なら DLAA、超えたら Quality まで
 };
 const DLSS_NAMES = ["dlaa", "quality", "balanced", "performance"];   // 並びは renderer/UpscalerMath.h の DlssQuality の値
 const PRESETLESS = ["low", "medium"];   // 予算の行を持たないプリセット（base に書ける）

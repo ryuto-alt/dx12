@@ -10,6 +10,7 @@
 #include "core/AppAccess.h"
 #include "core/sub/LightingState.h"   // W3-C4: get_shading の areaLights
 #include "graphics/RenderBackendExt.h"
+#include "renderer/QualityLimits.h"
 
 namespace dx12e
 {
@@ -479,6 +480,7 @@ void McpRegistrar::RegisterRender(Application& app, McpContext& ctx)
                     throw McpError(McpErr::InvalidParam, "quality は dlaa | quality | balanced | performance",
                                    "例: quality:'performance'（内部 50%）");
                 t.dlssQuality = static_cast<int>(dq);
+                AppAccess::DlssQualityChosen(app);
             }
             if (params.contains("debugJitterSign") && app.m_upscaler)
                 app.m_upscaler->SetDebugJitterSign(static_cast<float>(McpFloatParam(params, "debugJitterSign", 1.0f, -1.0f, 1.0f)));
@@ -957,6 +959,8 @@ nlohmann::json Application::UpscalerJson()
     nlohmann::json j = {
         {"mode",      !enabled ? "off" : (askDlss ? "dlss" : (askTaau ? "taau" : "taa"))},
         {"quality",   upscale::QualityName(q)},
+        // 「自動」の段の調整と動的解像度を掛けた後の、実際の DLSS の品質
+        {"effectiveQuality", upscale::QualityName(AppAccess::DrsDlssQuality(upscale::ClampQuality(qualitytuning::DlssQuality(t ? t->dlssQuality : 1, m_postW, m_postH))))},
         // 実際に今フレーム解決しているもの（DLSS が使えない環境では taa に落ちる）
         {"effective", !enabled ? "off" : (m_dlssThisFrame ? "dlss" : (taauOn ? "taau" : "taa"))},
         {"renderResolution", {{"width", m_renderW}, {"height", m_renderH}}},
