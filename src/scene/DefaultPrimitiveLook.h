@@ -15,10 +15,10 @@ namespace dx12e
 struct PrimitiveLook
 {
     f32 albedo;      // 反射率（リニア）
-    f32 roughness;
+    f32 roughness;   // 0 未満 = 上書きしない（材質の値。材質の無いプリミティブは 0.5）
 };
 
-inline constexpr PrimitiveLook kDefaultPrimitiveLook{0.5f, 0.5f};    // 箱・球・板（F0 は材質の既定の 0.04）
+inline constexpr PrimitiveLook kDefaultPrimitiveLook{0.5f, -1.0f};   // 箱・球・板（粗さ 0.5 と F0 0.04 は描画側の既定のまま）
 inline constexpr PrimitiveLook kNewSceneGroundLook{0.3f, 0.9f};      // 新規シーンの床。反射率は大気の地表（groundAlbedo 0.3）と同じ = 地平線の下とつながる
 inline constexpr f32           kNewSceneGroundSize = 200.0f;         // 新規シーンの床の一辺[m]
 
@@ -28,22 +28,29 @@ inline void ApplyPrimitiveLook(MeshRenderer& mr, const PrimitiveLook& look = kDe
     mr.colorTint         = {look.albedo, look.albedo, look.albedo, 1.0f};
     mr.hasColorTint      = true;
     mr.instanceColor     = mr.colorTint;
-    mr.overrideRoughness = look.roughness;
+    if (look.roughness >= 0.0f) mr.overrideRoughness = look.roughness;
 }
 
-// 既定の灰色のまま色テクスチャか材質アセットを貼ったら、灰色を外す（貼った絵が半分の明るさにならないように）。
-// 自分で色を決めた物（既定と違う色）はそのまま。
+// 新しい物に付けた既定の見た目を、材質やテクスチャを割り当てたときに外す（割り当ての直後に呼ぶ）。
+//   灰色: 色テクスチャか .dxmat を貼ったら外す（貼った絵が半分の明るさにならないように）。自分で決めた色は残す。
+//   床の粗さ: .dxmat か metalRoughness テクスチャを貼ったら外す（上書きは材質の値より優先され、テクスチャには係数として掛かる）。
+//             色を自分で決めた後でも外す。既定と違う粗さは、自分で決めた値なので残す。
 inline void ReleaseDefaultPrimitiveTint(MeshRenderer& mr)
 {
+    const auto any = [](const auto& slots) { for (const auto& s : slots) if (!s.empty()) return true; return false; };
+    const bool material = any(mr.materialAsset);
+
+    if ((material || any(mr.overrideMetalRoughnessTexture)) && mr.overrideRoughness == kNewSceneGroundLook.roughness)
+        mr.overrideRoughness = -1.0f;
+
     const auto isGray = [&](f32 v) { return mr.colorTint.x == v && mr.colorTint.y == v && mr.colorTint.z == v; };
-    if (!mr.hasColorTint || !(isGray(kDefaultPrimitiveLook.albedo) || isGray(kNewSceneGroundLook.albedo))) return;
-    bool textured = false;
-    for (const auto& s : mr.overrideAlbedoTexture) textured = textured || !s.empty();
-    for (const auto& s : mr.materialAsset)         textured = textured || !s.empty();
-    if (!textured) return;
-    mr.colorTint     = {1.0f, 1.0f, 1.0f, 1.0f};
-    mr.hasColorTint  = false;
-    mr.instanceColor = mr.colorTint;
+    if ((material || any(mr.overrideAlbedoTexture)) && mr.hasColorTint
+        && (isGray(kDefaultPrimitiveLook.albedo) || isGray(kNewSceneGroundLook.albedo)))
+    {
+        mr.colorTint     = {1.0f, 1.0f, 1.0f, 1.0f};
+        mr.hasColorTint  = false;
+        mr.instanceColor = mr.colorTint;
+    }
 }
 
 } // namespace dx12e

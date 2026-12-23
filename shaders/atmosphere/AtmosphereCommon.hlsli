@@ -438,7 +438,6 @@ float2 AtSkyViewParamsToUv(bool intersectGround, float viewZenithCos, float ligh
     return float2(AtFromUnitToSubUv(uv.x, AT_SV_W), AtFromUnitToSubUv(uv.y, AT_SV_H));
 }
 
-// ワールド方向 dir(単位)の空の放射輝度(照度 1 あたり)を Sky-View LUT から引く。カメラは (0, R + gCamAlt, 0)。
 // 地表の薄い霞(gGroundHaze > 0 のときだけ)。カメラから dirY(向きの y)の方向へ distKm 進んだときの透過率。
 //   濃さは高さ 70m で 1/e。色は地平線の空(AtHorizonDir の向き)を使う。
 //   空の LUT の地面と AP の合成が同じ関数を使うので、床の端と地平線がつながる。
@@ -458,6 +457,7 @@ float3 AtHorizonDir(float3 dir)   // 同じ方位の、地平線の 1 度上
     return float3(h.x * 0.99985, 0.01745, h.y * 0.99985);
 }
 
+// ワールド方向 dir(単位)の空の放射輝度(照度 1 あたり)を Sky-View LUT から引く。カメラは (0, R + gCamAlt, 0)。
 float3 AtSampleSkyView(float3 dir)
 {
     float h = gCamAlt;
