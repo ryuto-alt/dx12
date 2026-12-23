@@ -415,7 +415,9 @@ struct AppAccess::DrsImpl
     {
         reslevel::Shutdown();
         s.depth.Reset();
-        s = State{};
+        s.active = false;
+        s.loaded = false;
+        s.forced = -1;
     }
 };
 
