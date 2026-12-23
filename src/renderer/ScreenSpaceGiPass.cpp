@@ -154,6 +154,7 @@ void ScreenSpaceGiPass::Initialize(GraphicsDevice& device, DescriptorHeap* rtvHe
 
     CreateRootSignature(device);
     m_shaderDir = shaderDir;
+    m_lighting.Initialize(device, srvHeap, m_width, m_height, shaderDir);
     RecreatePipelines(device);
     CreateTargets(device);
 
@@ -166,6 +167,7 @@ void ScreenSpaceGiPass::Initialize(GraphicsDevice& device, DescriptorHeap* rtvHe
 
 void ScreenSpaceGiPass::RecreatePipelines(GraphicsDevice& device)
 {
+    m_lighting.RecreatePipelines();
     auto vs = ShaderCompiler::LoadFromFile(m_shaderDir + L"ScreenSpace_VS.cso");
     if (vs.GetSize() == 0)
     {
@@ -214,6 +216,7 @@ void ScreenSpaceGiPass::Resize(GraphicsDevice& device, u32 width, u32 height)
     m_halfW  = (m_width  + 1) / 2;
     m_halfH  = (m_height + 1) / 2;
     CreateTargets(device);
+    m_lighting.Resize(m_width, m_height);
     InvalidateHistory();
 }
 

@@ -399,7 +399,23 @@ float3 UnoShadeLighting(UnoSurface s, float3 normalWS, UnoShadeInput si)
 #ifdef UNO_SHADE_LITE
     float ao = 1.0;
 #else
+#ifdef UNO_SHADING_V2
+    // V2: t8 は float4。SSILVB のフレーム（v2Lvb）は GB にベント法線（ワールド八面体）が入る。GTAO のときは R だけ（従来と同じ値）。
+    const bool   v2Lvb  = (aoEnabled > 0.5) && ((UnoV2Flags() & UNO_V2_FLAG_BENT_NORMAL_AO) != 0u);
+    const float4 v2T8   = (aoEnabled > 0.5) ? g_ssao.Load(int3(si.svPos, 0)) : float4(1.0, 0.5, 0.5, 0.0);
+    float ao = v2T8.r;
+    float3 v2Bent = N;
+    [branch] if (v2Lvb)
+    {
+        const float2 v2e = v2T8.gb * 2.0 - 1.0;
+        float3 v2b = float3(v2e, 1.0 - abs(v2e.x) - abs(v2e.y));
+        const float v2t = saturate(-v2b.z);
+        v2b.xy += float2(v2b.x >= 0.0 ? -v2t : v2t, v2b.y >= 0.0 ? -v2t : v2t);
+        v2Bent = normalize(v2b);
+    }
+#else
     float ao = (aoEnabled > 0.5) ? g_ssao.Load(int3(si.svPos, 0)) : 1.0;
+#endif
 #endif
     ao *= s.ao;   // マテリアル AO（既定 1.0 = 恒等。地形の岩の隙間 / グラフの AmbientOcclusion 出力）
 #ifdef UNO_SHADE_LITE
@@ -429,6 +445,14 @@ float3 UnoShadeLighting(UnoSurface s, float3 normalWS, UnoShadeInput si)
     float3 ssgiRgb = UNO_SHADE_SANITIZE(ssgi.rgb);
     float  ssrConf  = saturate(ssr.a);
     float  ssgiConf = saturate(ssgi.a);
+#ifdef UNO_SHADING_V2
+    // SSILVB: t17 は「置き換える放射照度」ではなく「足す照り返し」。下の lerp（置き換え）は使わず UnoV2ComposeIrradiance で組む。
+    const float v2Known = ssgiConf;
+    if (v2Lvb) ssgiConf = 0.0;
+    const float3 v2GiN = v2Lvb ? v2Bent : N;   // 遠方の光を引く向き
+#else
+    #define v2GiN N
+#endif
 
     // DDGI（world-space の拡散間接光）。OFF なら ddgiConf=0 で以降の lerp が全部恒等になる。
     //   ★GI モード New（giParams.x）: RTXGI 流の補間（再配置オフセット・無効プローブ・surface bias・crush）と
@@ -440,13 +464,13 @@ float3 UnoShadeLighting(UnoSurface s, float3 normalWS, UnoShadeInput si)
     gn.skyVisR = 1.0;
     [branch] if (giNew)
     {
-        gn = SampleDdgiNew(si.worldPos, N, V, reflect(-V, N));
+        gn = SampleDdgiNew(si.worldPos, v2GiN, V, reflect(-V, N));
         ddgiIrr  = UNO_SHADE_SANITIZE(gn.irrN);
         ddgiConf = gn.conf;
     }
     else
     {
-        ddgiIrr = UNO_SHADE_SANITIZE(SampleDdgi(si.worldPos, N, ddgiConf));
+        ddgiIrr = UNO_SHADE_SANITIZE(SampleDdgi(si.worldPos, v2GiN, ddgiConf));
     }
 #endif
 
@@ -480,6 +504,20 @@ float3 UnoShadeLighting(UnoSurface s, float3 normalWS, UnoShadeInput si)
         //   DDGI が envMap を置き換え、そのうえで SSGI が当てたピクセルは SSGI が勝つ。
         irradiance = lerp(irradiance, ddgiIrr, ddgiConf);
         irradiance = lerp(irradiance, ssgiRgb, ssgiConf);
+#ifdef UNO_SHADING_V2
+#ifndef UNO_SHADE_LITE
+        // SSILVB: 遠方の光（ベント法線の向き）は見えている分だけ、近くの遮蔽物の分は画面の色で足す。
+        //   Legacy は末尾で ambient 全体に iblIntensity を掛けるので、画面の色（既に掛かった後の光）は先に割っておく。
+        float3 v2NearL = 0.0;   // 遮蔽物の平均の放射輝度（鏡面の遮られた分に使う）
+        [branch] if (v2Lvb)
+        {
+            float3 v2Far = g_irradianceMap.SampleLevel(g_iblSampler, v2Bent, 0).rgb * (giNew ? iblIntensity : 1.0);
+            v2Far = lerp(v2Far, ddgiIrr, ddgiConf);
+            irradiance = UnoV2ComposeIrradiance(v2Far, ssgiRgb / (giNew ? 1.0 : max(iblIntensity, 1e-3)), v2T8.r, v2Known);
+            v2NearL = max(irradiance - v2Far * v2T8.r, 0.0) / max(1.0 - v2T8.r, 0.05);
+        }
+#endif
+#endif
         float3 diffuseIBL = irradiance * albedo;
 
         // 鏡面 IBL（split-sum: prefiltered * (F*scale + bias)）
@@ -536,6 +574,11 @@ float3 UnoShadeLighting(UnoSurface s, float3 normalWS, UnoShadeInput si)
         //   画面空間で積分した結果なので遮蔽は織り込み済み。そこへ AO を重ねると
         //   窪みが二重に暗くなる。
         float aoDiff = lerp(ao, 1.0, ssgiConf);
+#ifdef UNO_SHADING_V2
+#ifndef UNO_SHADE_LITE
+        if (v2Lvb) aoDiff = s.ao;   // 画面空間の遮蔽は上の放射照度に入っている。残りは材質 AO だけ
+#endif
+#endif
         float3 aoDiffV = float3(aoDiff, aoDiff, aoDiff);
 #ifndef UNO_SHADE_LITE
         if (aoMultiBounce) aoDiffV = UnoGtaoMultiBounce(aoDiff, albedo);
@@ -546,10 +589,21 @@ float3 UnoShadeLighting(UnoSurface s, float3 normalWS, UnoShadeInput si)
 #ifdef UNO_SHADING_V2
         // V2: GTSO（Lagarde の近似を置き換える）。ao は SSAO x 材質 AO。
         [branch] if ((v2Flags & UNO_V2_FLAG_GTSO) != 0u)
+#ifdef UNO_SHADE_LITE
             so = UnoV2Gtso(dot(N, R), ao, roughness);
+#else
+            so = UnoV2Gtso(dot(v2Bent, R), ao, v2Lvb ? max(roughness, 0.55) : roughness);   // SSILVB でなければ v2Bent = N（従来と同じ）
+            // ★下限 0.55: 可視の範囲を 1 つの円錐とみなす近似の誤差ぶん、縁をぼかす。滑らかな金属のローブのままだと 0/1 で切れ、球に縁のはっきりした暗い三日月が出る。
+#endif
 #endif
         float aoSpec = lerp(so, 1.0, ssrConf);
         float3 ambBase = kD * diffuseIBL * aoDiffV + specularIBL * aoSpec;
+#ifdef UNO_SHADING_V2
+#ifndef UNO_SHADE_LITE
+        // SSILVB: 反射の遮られた分は真っ黒ではなく、近くの遮蔽物の平均の色が映る（無いと金属の床側が黒く欠ける）。
+        if (v2Lvb) ambBase += (specF * envBRDF.x + envBRDF.y * bc.F90) * v2NearL * ((1.0 - aoSpec) * s.ao);
+#endif
+#endif
         [branch] if (extFlags != 0u)
         {
             // シーン: 下層を 1 - max3(C)·E(N·V) で減衰し、シーンの方向アルベド × 拡散の放射照度を足す
@@ -617,6 +671,17 @@ float3 UnoShadeLighting(UnoSurface s, float3 normalWS, UnoShadeInput si)
         ambient = lerp(ambient,
                        ssgiRgb * ambientDiffuse + ambientStrength * ambientSpecular * ao,
                        ssgiConf);
+#ifdef UNO_SHADING_V2
+#ifndef UNO_SHADE_LITE
+        [branch] if (v2Lvb)
+        {
+            const float3 v2Far = lerp(float3(ambientStrength, ambientStrength, ambientStrength), ddgiIrr, ddgiConf);
+            const float3 v2Mat = aoMultiBounce ? UnoGtaoMultiBounce(s.ao, albedo) : float3(s.ao, s.ao, s.ao);
+            ambient = UnoV2ComposeIrradiance(v2Far, ssgiRgb, v2T8.r, v2Known) * ambientDiffuse * v2Mat
+                    + ambientStrength * ambientSpecular * ao;
+        }
+#endif
+#endif
 #ifndef UNO_SHADE_LITE
         // ★反射プローブ（IBL 無しの屋内）: 固定 ambient の鏡面（F0 一色）をプローブの映り込みで置き換える。
         //   split-sum の LUT は IBL ブロックのものと同じ意味だが、ここでは解析近似（Karis 2014）で足りる。

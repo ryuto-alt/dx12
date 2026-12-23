@@ -123,6 +123,15 @@ void SanitizeFog(VolumetricFogSettings& vf)
     vf.particleFogMode   = std::min<u8>(vf.particleFogMode, 3);
     vf.dropletDiameterUm = ClampF(vf.dropletDiameterUm, 1.0f, 100.0f, d.dropletDiameterUm);
 }
+void SanitizeSsgi(SsgiSettings& s)
+{
+    const SsgiSettings d{};
+    s.algorithm      = std::clamp(s.algorithm, 0, 1);
+    s.sliceCount     = std::clamp(s.sliceCount, 1, 4);
+    s.sliceSteps     = std::clamp(s.sliceSteps, 4, 32);
+    s.thicknessNear  = ClampF(s.thicknessNear, 0.0f, 2.0f, d.thicknessNear);
+    s.thicknessScale = ClampF(s.thicknessScale, 0.0f, 0.2f, d.thicknessScale);
+}
 } // namespace
 
 void SaveSceneSettingsV2(const Scene& scene, json& root)
@@ -175,7 +184,7 @@ void LoadSceneSettingsV2(Scene& scene, const json& root)
     UNO_SV2_LOAD_GROUP("shadowPcss",    UNO_SV2_SHADOWPCSS,    ShadowPcssSettings,    GetShadowPcssSettings,    SanitizeShadowPcss(obj))
     UNO_SV2_LOAD_GROUP("contactShadow", UNO_SV2_CONTACTSHADOW, ContactShadowSettings, GetContactShadowSettings, SanitizeContactShadow(obj))
     UNO_SV2_LOAD_GROUP("volumetricFog", UNO_SV2_VOLUMETRICFOG, VolumetricFogSettings, GetVolumetricFogSettings, SanitizeFog(obj))
-    UNO_SV2_LOAD_GROUP("ssgi",          UNO_SV2_SSGI,          SsgiSettings,          GetSsgiSettings,          (void)obj)
+    UNO_SV2_LOAD_GROUP("ssgi",          UNO_SV2_SSGI,          SsgiSettings,          GetSsgiSettings,          SanitizeSsgi(obj))
     UNO_SV2_LOAD_GROUP("rt",            UNO_SV2_RT,            RtSettings,            GetRtSettings,            (void)obj)
     UNO_SV2_LOAD_GROUP("taa",           UNO_SV2_TAA,           TaaSettings,           GetTaaSettings,           (void)obj)
 #undef UNO_SV2_LOAD_GROUP

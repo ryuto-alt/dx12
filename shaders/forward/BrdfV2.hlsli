@@ -23,6 +23,7 @@ static const uint UNO_V2_FLAG_HORIZON_OCC  = 1u << 1;
 static const uint UNO_V2_FLAG_GTSO         = 1u << 2;
 static const uint UNO_V2_FLAG_CSM_RECEIVER = 1u << 3;   // W1-C6: Epic の動的 CSM の受光側の法線オフセット
 static const uint UNO_V2_FLAG_GATHER_PCSS  = 1u << 4;   // W1-C6: Gather ベースの PCSS（動的 CSM の分だけ）
+static const uint UNO_V2_FLAG_BENT_NORMAL_AO = 1u << 6;   // W3-C5: t8 / t17 を SSILVB が作った（ベント法線つきの AO と、足す照り返し）
 static const uint UNO_V2_FLAG_CASCADE_DITHER = 1u << 5;   // W1-C6: カスケード境界のブレンドを IGN のディザで片方だけサンプルする
 
 // ★-D UNO_BRDFV2_MATH_ONLY=1（IntegrateBRDFV2.hlsl の compute）は PerFrame の cbuffer が無いので、_clusterReserved を読む関数だけ除く。
@@ -78,6 +79,16 @@ float UnoV2Gtso(float NoR, float ao, float roughness)
     const float iv = UnoV2CapsIntersection(cosAv, cosAs, cosD);
     const float i0 = UnoV2CapsIntersection(0.0, cosAs, cosD);
     return (i0 > 1.0e-4) ? saturate(iv / i0) : 1.0;
+}
+
+// W3-C5 / LS-07: SSILVB の結果で環境光の拡散を組み立てる。
+//   farIrr  = 遠方の放射照度（DDGI / IBL）、nearIrr = 画面に見えている遮蔽物からの照り返し、vis = コサイン加重の可視率、
+//   known   = 遮蔽のうち色が分かった割合（vis + known + 不明 = 1）。
+//   ★不明な分（画面の外・裏を向いた面）は、遠方の光の UNO_V2_UNKNOWN_FILL 倍が返ってくるとみなす。0 だと隅が黒く沈み、1 だと接地の遮蔽が消える。
+static const float UNO_V2_UNKNOWN_FILL = 0.5;
+float3 UnoV2ComposeIrradiance(float3 farIrr, float3 nearIrr, float vis, float known)
+{
+    return farIrr * (vis + UNO_V2_UNKNOWN_FILL * saturate(1.0 - vis - known)) + nearIrr;
 }
 
 // ===========================================================================

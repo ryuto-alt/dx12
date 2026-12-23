@@ -400,14 +400,14 @@ void Application::PrepareFrame(RenderFrameContext& frame)
     //   プリパスのインスタンシング経路も無効化されて無駄に遅くなる。
     const bool ssGiWantsPrepass =
         m_screenSpaceGi && m_screenSpaceGi->IsReady() && taaViewOk
-        && (m_scene->GetSsrSettings().enabled || m_scene->GetSsgiSettings().enabled);
+        && (m_scene->GetSsrSettings().enabled || m_scene->GetSsgiSettings().enabled || AppAccess::SsilvbWanted(*this));
     // ★FU-E-23: RT 影デノイザ / RT-AO / RT 反射も速度プリパスを要求する（velocityPrepass の条件と揃えること。renderer/VelocityPolicy.h）。
     //   ここに入れないと前ワールド VB が無いまま速度パスが個別ドローへ落ち、フォワードの自動インスタンシングと Z がずれて大きな面が欠ける。
     PrepareFrameVelocityInputs velIn;
     velIn.taaActive = taaActive;
     velIn.ssGiWantsPrepass = ssGiWantsPrepass;
     velIn.ssrEnabled = m_scene->GetSsrSettings().enabled;
-    velIn.ssgiEnabled = m_scene->GetSsgiSettings().enabled;
+    velIn.ssgiEnabled = m_scene->GetSsgiSettings().enabled || AppAccess::SsilvbWanted(*this);   // SSILVB も同じ入力（速度 + G-Buffer）を使う
     velIn.rtSceneReady = m_rtScene != nullptr;
     velIn.taaPassExists = m_taaPass != nullptr;
     {

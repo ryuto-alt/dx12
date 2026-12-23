@@ -1134,7 +1134,14 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     // ★RT の画面パスの出力は主ビューの解像度で 1 枚ずつしか無いので、画面空間の機能が
     //   無いビュー（カメラプレビュー等）では走らせない（＝RT 影 / RT-AO の枠は白のまま）。
     const bool useRtShadow = screenSpaceOn && m_rtShadowActiveThisFrame && m_rtScene && m_rtScene->IsReady();
-    const bool useRtAo     = screenSpaceOn && rtAoActive && m_rtScene && m_rtScene->IsReady();
+    // W3-C5 / LS-07: SSILVB（ssgi.algorithm=1）。t8（AO）と t17（間接拡散）の両方を 1 本で作るので、走るフレームは SSAO・SSGI・RT-AO を止める。
+    //   用意できない（V2 でない / 正射 / 副ビュー / シェーダが読めない）ときは false = 従来の経路のまま。
+    const bool useSsilvb = primary && viewSupportsScreenSpace && m_screenSpaceGi && m_gbufferRT && m_taaPass && m_taaPass->GetVelocityRT()
+                         && m_velocityPSO && m_velocityPSOSkinned
+                         && rW == m_gbufferRT->GetWidth() && rH == m_gbufferRT->GetHeight()
+                         && AppAccess::SsilvbWanted(*this) && m_screenSpaceGi->Lighting().Prepare(nativeCmdList);
+    if (primary && m_screenSpaceGi && !useSsilvb) m_screenSpaceGi->Lighting().MarkIdle();
+    const bool useRtAo     = screenSpaceOn && rtAoActive && m_rtScene && m_rtScene->IsReady() && !useSsilvb;
     const bool useRtDebug  = screenSpaceOn && view.Has(kViewDebugDraw)
                            && m_rtScene && m_rtScene->IsReady() && m_rtScreenPass
                            && (m_renderDebugMode == static_cast<u32>(RenderDebugMode::RtHit)
@@ -1144,7 +1151,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     // ★RT-AO が走るフレームは SSAO を走らせない（どちらも同じ t8 枠へ書くので後勝ちになるだけ）。
     //   ただし aoCombineWithSsao のときは min 合成の相手として SSAO の結果が要るので走らせる。
     const bool useSSAO = ssaoCfg.enabled && m_ssaoPass && m_ssaoPass->IsReady()
-                       && viewSupportsScreenSpace
+                       && viewSupportsScreenSpace && !useSsilvb
                        && (!useRtAo || m_scene->GetRtSettings().aoCombineWithSsao);
     // ★RT 影が走るフレームはコンタクトシャドウを走らせない。どちらも同じ t11 枠へ書くので
     //   先に書いた方が捨てられるだけ（RT 影は接地の遮蔽も正しく拾うので上位互換）。
@@ -1162,7 +1169,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     const bool ssGiReady = m_screenSpaceGi && m_screenSpaceGi->IsReady()
                          && viewSupportsScreenSpace && m_iblBaker != nullptr;
     const bool useSsr    = ssrCfg.enabled  && ssGiReady;
-    const bool useSsgi   = ssgiCfg.enabled && ssGiReady;
+    const bool useSsgi   = ssgiCfg.enabled && ssGiReady && !useSsilvb;
     // RT 反射（R2）。SSR の後段（DDGI 更新のあと）で、t16 と同じ形式の SSR + RT 合成を作る。主ビューだけ。
     // G-Buffer・速度が要るので速度プリパスを要求する。TLAS が建っていない / DXR 非対応 / 正射 / 2D ビューでは走らない。
     const bool useRtRefl = primary && viewSupportsScreenSpace && ddgiTlasOk
@@ -1183,7 +1190,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     //   オクルージョンのためだけにプリパスが走って描画コールが増える＝損になる）。
     // 機能の速度プリパス要求（BeforeShadows / AfterShadows で RequestVelocityPrepass された）。TAA が無い / 2D ビューでは無視。
     const bool stageVelocityReq = wiring.velocityReq && m_taaPass && viewSupportsScreenSpace;
-    const bool prepassWithoutHiZ = useSSAO || useContactShadow || taaActive || useSsr || useSsgi || useRtRefl
+    const bool prepassWithoutHiZ = useSSAO || useContactShadow || taaActive || useSsr || useSsgi || useSsilvb || useRtRefl
                                  || useRtShadow || useRtAo || useRtDebug || useCloudShadow
                                  || (m_forceDepthPrepass && viewSupportsScreenSpace) || stageVelocityReq;
     // 仮想ジオメトリ P2（GPU カリング・統計のみ）。既定 OFF。HZB の入力に深度が要るのでプリパスを走らせる。
@@ -1207,7 +1214,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     // ★RT 影デノイザ（shadowDenoise）も速度（時間蓄積の再投影）と G-Buffer（空間フィルタの法線）を使う。
     const bool useRtShadowDenoise = useRtShadow && m_scene->GetRtSettings().shadowDenoise && m_taaPass;
     VelocityPrepassReasons velNow;   // 判定は renderer/VelocityPolicy.h（PrepareFrame の前ワールド追跡と同じ関数）
-    velNow.taa = taaActive; velNow.stage = stageVelocityReq; velNow.ssr = useSsr; velNow.ssgi = useSsgi;
+    velNow.taa = taaActive; velNow.stage = stageVelocityReq; velNow.ssr = useSsr; velNow.ssgi = useSsgi || useSsilvb;
     velNow.rtAo = useRtAo; velNow.rtReflections = useRtRefl; velNow.rtShadowDenoise = useRtShadowDenoise;
     const bool velocityPrepass = WantsVelocityPrepass(velNow)
                                && m_velocityPSO && m_velocityPSOSkinned;
@@ -1225,6 +1232,8 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     u32 ssrSrv  = DescriptorHeap::kInvalidIndex;   // 無効 = 黒ダミー（RenderSceneMeshes が差し替える）
     u32 ssgiSrv = DescriptorHeap::kInvalidIndex;
     u32 rtDebugSrv = DescriptorHeap::kInvalidIndex;   // render_debug の rt / rtDiff 用
+    ScreenSpaceLightingPass::Desc lvbDesc;             // SSILVB（下の生成と、不透明の直後の色の退避で同じ物を使う）
+    bool lvbRan = false;
 
     // ★RAII で囲まない: この関数の残り全部が生存範囲になり、後続の lights 等と
     //   二重計上になる（実際に踏んだ。lights+prepass の合計が workMs を超えた）。
@@ -1351,6 +1360,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         // --- SSAO 生成（depth SRV を読み AO→Blur）---
         if (useSSAO)
         {
+            gpuBegin(GpuTimer::SsLighting);
             SsaoGeneratePass::Inputs si{};
             si.ssao     = m_ssaoPass.get();
             si.settings = &ssaoCfg;
@@ -1363,6 +1373,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             si.frameSeq = (taaActive && !Sub<PlayState>().deterministicCapture) ? static_cast<u32>(m_perfTotalFrames & 0xFFFFull) : 0u;
             SsaoGeneratePass ssaoPass(si);
             ssaoPass.Execute(passCtx);
+            gpuEnd(GpuTimer::SsLighting);
             aoSrv = ssaoPass.ResultSrv();
             // 生成失敗（未準備）時は白ダミー(AO=1.0)へフォールバック。誤テクスチャの読み出しを防ぐ。
             if (aoSrv == DescriptorHeap::kInvalidIndex)
@@ -1482,6 +1493,34 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         // --- SSR / SSGI 生成（深度 + G-Buffer + 速度 + 前フレームカラーをレイマーチ）---
         // ★前フレームカラーが無いフレーム（初回 / シーン切替直後 / リサイズ直後）は
         //   ScreenSpaceGiPass::Generate が何もせず kInvalidIndex を返す＝黒ダミーへフォールバック。
+        if (useSsilvb && velocityPrepass)
+        {
+            // SSILVB: 深度・G-Buffer・速度を compute から読む。終わったら他のパスの約束（PIXEL_SHADER_RESOURCE）へ戻す。
+            gpuBegin(GpuTimer::SsLighting);
+            RenderTarget* const velRt = m_taaPass->GetVelocityRT();
+            depthState.Require(*m_commandList, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            m_gbufferRT->Transition(*m_commandList, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            velRt->Transition(*m_commandList, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            lvbDesc.settings    = &ssgiCfg;
+            lvbDesc.view        = view.view;
+            lvbDesc.proj        = view.proj;   // ジッタなし
+            lvbDesc.depthSrv    = depthSrvIndex;
+            lvbDesc.gbufferSrv  = m_gbufferRT->GetSrvIndex();
+            lvbDesc.velocitySrv = velRt->GetSrvIndex();
+            lvbDesc.frameIndex  = frameIndex;
+            lvbDesc.frameSerial = m_perfTotalFrames;
+            lvbDesc.clampScale  = (m_lightingUnitsApplied == 1) ? 1.0f / atmosphere::kClassicUnitScale : 1.0f;
+            if (m_screenSpaceGi->Lighting().Generate(nativeCmdList, lvbDesc))
+            {
+                aoSrv   = m_screenSpaceGi->Lighting().AoSrv();
+                ssgiSrv = m_screenSpaceGi->Lighting().GiSrv();
+                lvbRan  = true;
+            }
+            m_gbufferRT->Transition(*m_commandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            velRt->Transition(*m_commandList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            gpuEnd(GpuTimer::SsLighting);
+        }
+        if (!lvbRan || useSsr)   // SSILVB だけのフレームは SSR / SSGI のパスを通らない（計測の区間も出ない）
         {
             const bool runGi = (useSsr || useSsgi) && velocityPrepass && m_screenSpaceGi->HasHistory();
             ScreenSpaceGiPass::GenerateDesc gd;
@@ -1547,7 +1586,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             ScreenSpaceGiGeneratePass giPass(gi);
             giPass.Execute(passCtx);
             ssrSrv  = giPass.SsrSrv();
-            ssgiSrv = giPass.SsgiSrv();
+            if (!lvbRan) ssgiSrv = giPass.SsgiSrv();
         }
 
         // 深度プリパス群の出口: 追跡の外（Forward 以降の生のコード）は DEPTH_WRITE 前提。
@@ -1642,6 +1681,12 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     // AO: 実 AO テクスチャがバインドされている時だけシェーダで読む。SSAO 無効/正射/フォールバック時は
     // 白ダミー(1x1)で、Load は範囲外 0 を返して環境光を潰すため、シェーダ側で読まず ao=1 にする。
     fc.aoEnabled = (aoSrv != m_ssaoWhiteSrvIndex) ? 1.0f : 0.0f;
+    // SSILVB: t8 がベント法線つきの RGBA8、t17 が「足す照り返し」になったことを V2 のシェーダへ伝える。
+    //   ★副ビューは主ビューの fc を写しているので、SSILVB を持たないビューでは必ず落とす。
+    {
+        XMFLOAT4& v2slot = Pf(fc, PfSlot::ShadingV2);
+        v2slot.x = std::bit_cast<f32>(shadingv2::WithBentNormalAo(std::bit_cast<u32>(v2slot.x), lvbRan));
+    }
 
     // コンタクトシャドウも同じ規約（白ダミーが張られている時はシェーダ側で読まない）。
     fc.contactShadowEnabled = (csSrv != m_ssaoWhiteSrvIndex) ? 1.0f : 0.0f;
@@ -2235,13 +2280,32 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             }
             m_passBucket = &m_passOther;
         };
+        auto captureLvb = [&]()
+        {
+            if (!lvbRan) return;
+            m_screenSpaceGi->Lighting().Capture(*m_commandList, *sceneRT, lvbDesc);
+            sceneRT->Transition(*m_commandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        };
         // ===== 水面 W1: 不透明 → 水（専用パス）→ 半透明 =====
         // ★WaterBody が 1 つも無いシーンは waterPass=false ＝ 従来と同じ 1 回の Execute（コマンドは 1 命令も変わらない）。
         //   水があるときだけ Forward+ を 2 回に割り、間に水を挟む（水の専用ルートシグネチャは Record が張り、2 回目の Execute が全部張り直す）。
         const bool waterPass = primary && !viewOrtho && WaterActive() && WaterBeginFrame(nativeCmdList, view, frameIndex, totalTime);
         if (!waterPass)
         {
-            ForwardScenePass(std::move(fwd)).Execute(passCtx);
+            if (lvbRan)
+            {
+                // SSILVB の次フレームの光源は「不透明まで」の色。半透明・VFX を入れると、粒子や窓の色が壁を照らし続ける。
+                m_meshPhase = 1;
+                ForwardScenePass(fwd).Execute(passCtx);
+                captureLvb();
+                m_meshPhase = 2;
+                RenderPassContext ctxNoTimer = passCtx;   // GPU タイマーは 1 回目で計測済み（水のときと同じ）
+                ctxNoTimer.timer = nullptr;
+                ForwardScenePass(std::move(fwd)).Execute(ctxNoTimer);
+                m_meshPhase = 0;
+            }
+            else
+                ForwardScenePass(std::move(fwd)).Execute(passCtx);
             // 水が無いときは不透明と半透明が 1 つのパスなので、境の 2 つのステージは続けて呼ぶ。
             runStage(Stage::AfterForwardOpaque);
             runStage(Stage::BeforeTranslucent);
@@ -2251,6 +2315,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             m_meshPhase = 1;   // 不透明（+ 植生）
             ForwardScenePass(fwd).Execute(passCtx);
             m_meshPhase = 0;
+            captureLvb();
             runStage(Stage::AfterForwardOpaque);
             water::PassIn wp{};
             wp.cmd = nativeCmdList;

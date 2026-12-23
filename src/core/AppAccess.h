@@ -172,6 +172,9 @@ struct AppAccess
     //   （V1 の式は LUT v2 を別の並び・別の UV で読むので壊れる）: V2 が適用済み + brdfV2 + LUT v2 が焼けている + 縮退した V2 PSO が無い（フォワード / スキンド / 地形）
     //   + 水・植生が V2 PSO を持つ + 全グラフ材質（Forward）の描ける版が V2。VG は自分の resolve PSO が V2 のとき（V2PsoCount）だけ呼び側で足す。定義は ApplicationPipeline.cpp。
     static bool LutV2Usable(const Application&);
+    // W3-C5 / LS-07: SSILVB（ssgi.algorithm=1）で描いてよいか。V2 のシーンで、V1 の PS へ縮退した PSO が 1 本も無く、AO か SSGI が ON のとき。
+    static bool SsilvbWanted(const Application&);
+    static bool AllScenePsosV2(const Application&);   // LutV2Usable と共通の「V2 が全面に適用済み」の判定
     // W1-C9: 撮影が IBL の焼き直しを待つために足すフレーム数（0 = 待たない。定義は core/ApplicationAtmosphere.cpp）。
     static int IblRebakeWaitFrames(Application&);
     // FU-E-24: freeze_time で描画の時間依存を固定している最中か（screenshot_final が「決定論キャプチャ中」と取り違えないため。定義は mcp/ApplicationMcpLaneC.cpp）。

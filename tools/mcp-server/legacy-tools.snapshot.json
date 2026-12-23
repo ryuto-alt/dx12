@@ -1,7 +1,7 @@
 {
  "_doc": "旧 220 ツールの tools/list を固定したスナップショット(scripts/gen_legacy_snapshot.mjs で生成/--check で検査)。sha256 は M0 時点の tools/list の 1 ツール分の JSON.stringify(legacy モードと完全一致)。semSha256 は outputSchema と M3 が足した destructiveHint を外した『意味的な同一性』のハッシュ(full / core 面の旧ツールはこちらで比較)。outputSchemaBytes は M3 で削った outputSchema の JSON バイト数。",
  "count": 220,
- "totalBytes": 443081,
+ "totalBytes": 443960,
  "outputSchemaBytesTotal": 61509,
  "tools": [
   {
@@ -1605,8 +1605,8 @@
   },
   {
    "name": "dx12_get_ssgi",
-   "sha256": "bfea780dd8fb57aa5e4ff4ac56eb68d361e34eac2aade039d6796012529032eb",
-   "semSha256": "76ceb32554cbe77e9f9fd5b7853fcbedae8b75e575891ab3a267724e29176335",
+   "sha256": "5a79e4808ee0b0084db6f3a7490e27bf150c4f25e77e6f65fca7009842e9a694",
+   "semSha256": "0ae22c0708ef84a3730de4a4d0fd71cabd9794432404e8805e26b8bfa0f5fdd1",
    "outputSchemaBytes": 303,
    "argKeys": [],
    "annotations": {
@@ -1617,8 +1617,8 @@
   },
   {
    "name": "dx12_set_ssgi",
-   "sha256": "1cea4ae711d32535a3ed42f052f83817c5d5f2eb94d4708fce3fe4bb3cb98618",
-   "semSha256": "65a8196ba7cbed3533b16a65c16f6cdc53eb8e6baef937290ca18ab46f91ae13",
+   "sha256": "309b6c480cd9148d8d0ba66d4ba541051e3f9ca59743126536a0265a026eb9ee",
+   "semSha256": "f12e37812c87db55a2c9ce60283980b981c560c461835ea2a7fc36eba857ba04",
    "outputSchemaBytes": 303,
    "argKeys": [
     "enabled",
@@ -1629,7 +1629,12 @@
     "stepCount",
     "clampValue",
     "feedback",
-    "iblFallback"
+    "iblFallback",
+    "algorithm",
+    "sliceCount",
+    "sliceSteps",
+    "thicknessNear",
+    "thicknessScale"
    ],
    "annotations": {
     "title": "SSGI設定変更",

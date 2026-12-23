@@ -342,7 +342,7 @@ void FillManifestChunk3(ManifestRows& o)
         "render", "render_setting", "ssao", McpEffect::Read, "any", 10000, true, false,
         "none", "dx12_get_ssao", {
         })});
-    o.push_back({"get_ssgi", M("現在のシーンの SSGI(スクリーン空間GI)設定を返す。{enabled, intensity, radius, thickness, rayCount, stepCount, clampValue, feedback, iblFallback}。",
+    o.push_back({"get_ssgi", M("現在のシーンの SSGI(スクリーン空間GI)設定を返す。{enabled, intensity, radius, thickness, rayCount, stepCount, clampValue, feedback, iblFallback, algorithm, sliceCount, sliceSteps, thicknessNear, thicknessScale, ssilvbActive}。",
         "get ssgi SSGI設定取得",
         "render", "render_setting", "ssgi", McpEffect::Read, "any", 10000, true, false,
         "none", "dx12_get_ssgi", {
@@ -1412,6 +1412,11 @@ void FillManifestChunk11(ManifestRows& o)
             P("clampValue", "number", false, nullptr, nullptr, nullptr, nullptr, "積分結果の輝度クランプ(firefly/発散対策)"),
             P("feedback", "number", false, nullptr, nullptr, nullptr, nullptr, "時間蓄積の履歴比率 0.8..0.98"),
             P("iblFallback", "bool", false, nullptr, nullptr, nullptr, nullptr, "画面外へ抜けたレイに irradiance キューブを積む"),
+            P("algorithm", "int", false, nullptr, "0", "1", nullptr, "0 = 従来（GTAO と SSGI）/ 1 = SSILVB（可視性ビットマスク。AO と近距離の間接光を 1 パスで出し、GTAO と SSGI を止める。shadingRevision=2 のシーンだけ）"),
+            P("sliceCount", "int", false, nullptr, "1", "4", nullptr, "SSILVB のスライス数"),
+            P("sliceSteps", "int", false, nullptr, "4", "32", nullptr, "SSILVB の 1 スライスのサンプル数（左右の合計）"),
+            P("thicknessNear", "number", false, nullptr, "0", "2", nullptr, "SSILVB の遮蔽物の厚み(m)。thicknessNear + thicknessScale * 視深度 を 0.1..0.8 に丸める"),
+            P("thicknessScale", "number", false, nullptr, "0", "0.2", nullptr, "SSILVB の厚みの距離による増え方"),
         })});
 }
 
