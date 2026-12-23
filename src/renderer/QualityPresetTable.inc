@@ -530,9 +530,9 @@ UNO_QT_TIER(medium, "Medium", medium, 14.0, 0.0, 0)
 UNO_QT_TIER(low, "Low", low, 0.0, 0.0, 0)
 #endif
 #ifdef UNO_QT_TUNE
-UNO_QT_TUNE(epic_plus, rtReflectFullRes, true)
-UNO_QT_TUNE(epic_plus, ddgiBudgetMinMs, 2.0)
-UNO_QT_TUNE(epic, rtReflectFullRes, true)
+UNO_QT_TUNE(ultra, cloudStepsMin, 96)
+UNO_QT_TUNE(epic_plus, cloudStepsMin, 96)
+UNO_QT_TUNE(epic, cloudStepsMin, 96)
 UNO_QT_TUNE(epic_light, ddgiBudgetMs, 0.5)
 UNO_QT_TUNE(epic_light, dlssQuality, 2)
 #endif
