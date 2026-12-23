@@ -14,7 +14,10 @@
 //   --base p          機能の ON/OFF の基準（既定 epic）
 //   --features f,…    既定は全部（一覧は --list）
 //   --rounds N        往復の数（既定 2）   --frames N  1 回の計測フレーム（30..240、既定 90）  --settle N  切り替え後に捨てるフレーム（既定 30）
-//   --output WxH      既定 1920x1080      --json <path>   --exe <path>   --keep-open は無い（必ず止める）
+//   --output WxH      既定 1920x1080      --json <path>   --exe <path>
+//   --allow-busy      他のプロセスが GPU を 5% 以上使っていても測る（既定は測らずに終了コード 4。同じ GPU の相手を TDR で巻き込まないため）
+//   --uncap           FPS 上限を外して測る（既定は上限つき。GPU を 100% に張り付けない）
+//   --dred            DRED を有効にする（GPU が落ちたとき、どのパスで止まったかが crash の JSON に残る。計測値は少し重くなる）
 //
 // 測り方: 基準 → A → B → 基準 → C → D → 基準 … と並べ、A の差分は前後の基準を時刻で補間した値から取る
 //   （クロックや他プロセスの負荷がゆっくり動いても差に乗りにくい）。往復ごとの差の幅を ± で出す。
@@ -101,11 +104,13 @@ export function savings(seq) {
 
 export function parseArgs(argv) {
   const o = { scenes: DEFAULT_SCENES, modes: ["dlss"], what: ["presets", "features"], presets: ["high", "epic"], base: "epic", features: Object.keys(FEATURES),
-              rounds: 2, frames: 90, settle: 30, output: [1920, 1080], json: null, exe: null, list: false };
+              rounds: 2, frames: 90, settle: 30, output: [1920, 1080], json: null, exe: null, list: false, allowBusy: false, uncap: false, dred: false };
   const lists = new Set(["scenes", "modes", "what", "presets", "features"]), ints = new Set(["rounds", "frames", "settle"]);
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, "");
     if (k === "list") { o.list = true; continue; }
+    if (k === "allow-busy") { o.allowBusy = true; continue; }
+    if (k === "uncap" || k === "dred") { o[k] = true; continue; }
     if (!argv[i].startsWith("--") || !(k in o)) throw new Error(`知らない引数: ${argv[i]}`);
     const v = argv[++i];
     if (v === undefined) throw new Error(`--${k} の値が無い`);
@@ -162,7 +167,17 @@ async function openScene(c, s) {
   throw new Error(`シーンが開かない: ${s.name}`);
 }
 
-const tryCall = async (c, m, a = {}) => { try { return await c.call(m, a, 60_000); } catch { return null; } };
+/** connect の call に「エンジンが終わったら即失敗」を足す（素のままだと、落ちたあとも時間切れまで待つ）。 */
+async function connectAlive(eng, pid) {
+  const c = await connect(eng.port);
+  const alive = () => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+  return { close: () => c.close(), call: (m, a, t) => new Promise((res, rej) => {
+    const timer = setInterval(() => { if (pid && !alive()) { clearInterval(timer); rej(new Error(`エンジンが終了した（${m} の途中。ログ: ${path.join(eng.dir, "dx12_engine.log")}）`)); } }, 1000);
+    c.call(m, a, t).then(res, rej).finally(() => clearInterval(timer));
+  }) };
+}
+
+const tryCall = async (c, m, a = {}) => { try { return await c.call(m, a, 60_000); } catch (e) { if (/エンジンが終了した/.test(e.message)) throw e; return null; } };
 async function readState(c) {
   const sc = await tryCall(c, "get_scene_settings");
   return { dxr: await tryCall(c, "get_dxr"), ssao: await tryCall(c, "get_ssao"), ssr: await tryCall(c, "get_ssr"), ssgi: await tryCall(c, "get_ssgi"),
@@ -189,8 +204,8 @@ async function setMode(c, mode) {
   if (mode === "native") { await c.call("set_upscaler", { mode: "taa" }); await c.call("set_render_scale", { scale: 1 }); }
 }
 async function sample(c, o) {
-  await c.call("benchmark", { frames: Math.max(30, o.settle), uncap: true }, 300_000);   // 切り替え直後の作り直し・履歴の収束を捨てる
-  const b = await c.call("benchmark", { frames: o.frames, uncap: true }, 300_000);
+  await c.call("benchmark", { frames: Math.max(30, o.settle), uncap: false }, 300_000);   // 切り替え直後の作り直し・履歴の収束を捨てる（FPS 上限つき = GPU を詰めない）
+  const b = await c.call("benchmark", { frames: o.frames, uncap: o.uncap }, 300_000);
   const p = await c.call("perf_stats", { window: o.frames });
   const v = await tryCall(c, "get_vram_budget");
   return { gpuMs: p.gpuFrameMs.p50, p95Ms: p.gpuFrameMs.p95, frameP95Ms: b.frameMs?.p95 ?? null, leaf: b.gpuLeafMs, vramMB: v?.local?.dxgi ? v.local.dxgi.usageBytes / 1048576 : null,
@@ -221,7 +236,7 @@ async function measure(c, scene, mode, o, ownPid) {
   }
   if (o.what.includes("features")) {
     await usePreset(o.base);
-    await c.call("benchmark", { frames: 60, uncap: true }, 300_000);
+    await c.call("benchmark", { frames: 60, uncap: false }, 300_000);
     const st = await readState(c);
     const ids = o.features.filter((id) => FEATURES[id].when(st, mode));
     res.skipped = o.features.filter((id) => !ids.includes(id));
@@ -288,7 +303,12 @@ async function main() {
     return { ...s, id, weather };
   });
   const exe = o.exe ?? findDefaultExe();
-  const out = { tool: "gfx_ladder", when: new Date().toISOString(), output: o.output, rounds: o.rounds, frames: o.frames, settle: o.settle, results: [] };
+  const before = await gpuOthers(-1);
+  if ((before?.totalPct ?? 0) >= 5 && !o.allowBusy) {
+    console.error(`gfx_ladder: 他のプロセスが GPU を使っている（${before.procs.map((p) => `${p.name}(${p.pid}):${p.pct}%`).join(", ")}）。空くのを待つか、--allow-busy を付ける`);
+    process.exit(4);
+  }
+  const out = { tool: "gfx_ladder", when: new Date().toISOString(), output: o.output, rounds: o.rounds, frames: o.frames, settle: o.settle, uncap: o.uncap, dred: o.dred, results: [] };
   const t0 = Date.now();
   // プロジェクトが同じシーンは 1 つのプロセスで続けて測る。プロジェクトは一時フォルダへ写す（チェックアウトを汚さない）
   for (const proj of new Set(scenes.map((s) => s.project))) {
@@ -297,10 +317,10 @@ async function main() {
     let eng = null, c = null;
     try {
       fs.cpSync(resolveProject(proj), path.join(tmp, "proj"), { recursive: true });
-      eng = await launchEngine({ exe, project: path.join(tmp, "proj"), scene: list[0].scene ?? list[0].launchScene, name: `gfx-ladder-${process.pid}`, extraArgs: ["--no-dred"] });
+      eng = await launchEngine({ exe, project: path.join(tmp, "proj"), scene: list[0].scene ?? list[0].launchScene, name: `gfx-ladder-${process.pid}`, extraArgs: [o.dred ? "--dred" : "--no-dred"] });
       let pid = null;
       try { pid = Number(fs.readFileSync(path.join(eng.dir, "engine.pid"), "utf8")); } catch { /* 無ければ除外しない */ }
-      c = await connect(eng.port);
+      c = await connectAlive(eng, pid);
       for (const s of list) {
         await openScene(c, s);
         await c.call("set_view_size", { width: o.output[0], height: o.output[1] });
