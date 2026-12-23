@@ -51,6 +51,7 @@ uno_shader(NAME SsilvbUpsample_CS  FILE screenspace/SSILVB.hlsl ENTRY CSUpsample
 # --- W2-CF7: RT 影デノイザ V2（hitT を渡す + STBN）。V1 の .cso は 1 文字も変えない。
 #   選ぶのは RtScreenPass.cpp（RtSettings::shadowDenoiseV2 かつ STBN を読めたとき）。ShaderRegistry.cpp と同期。
 uno_shader(NAME RtShadowTraceV2_PS   FILE raytracing/RtShadow.hlsl        ENTRY PSMain PROFILE ps_6_6 DEFINES RT_SHADOW_RG=1 RT_SHADOW_V2=1)
+uno_shader(NAME RtShadowTemporalV2_PS FILE raytracing/RtShadowTemporal.hlsl ENTRY PSMain PROFILE ps_6_6 DEFINES RT_SHADOW_V2=1)
 uno_shader(NAME RtShadowSpatialV2_PS FILE raytracing/RtShadowSpatial.hlsl ENTRY PSMain PROFILE ps_6_6 DEFINES RT_SHADOW_V2=1)
 # RT 反射のデノイザ V2（RtSettings::reflectionDenoiseV2。ジッタ付きの復元 + STBN）。V1 の .cso は変えない。
 uno_shader(NAME RtReflTraceV2_PS     FILE raytracing/RtReflectionV2.hlsl ENTRY TraceV2PS     PROFILE ps_6_6 NEW)

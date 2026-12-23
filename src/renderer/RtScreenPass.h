@@ -167,6 +167,7 @@ private:
     // W2-CF7: 影デノイザ V2（RtSettings::shadowDenoiseV2。hitT を渡すトレース + STBN）。
     // .cso が無い（ビルドし忘れ）/ STBN を読めないときは null / false のまま = V1 で描く。
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoShadowTraceV2;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoShadowTemporalV2;   // 1 画素より細い影を破線にしない版
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoShadowSpatialV2;
     // STBN vec2（R8G8_UNORM Texture2DArray 64x64x32）。トレース / 空間フィルタの t8（速度のスロット）へ貼る。初回の V2 使用時に 1 度だけ作る。
     bool EnsureStbn(ID3D12GraphicsCommandList* cmd);

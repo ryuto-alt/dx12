@@ -340,12 +340,14 @@ void RtScreenPass::RecreatePipelines(GraphicsDevice& device)
     try
     {
         make(L"RtShadowTraceV2_PS.cso",   kShadowTraceFormat, m_psoShadowTraceV2);
+        make(L"RtShadowTemporalV2_PS.cso", kShadowHistFormat, m_psoShadowTemporalV2);
         make(L"RtShadowSpatialV2_PS.cso", kMaskFormat,        m_psoShadowSpatialV2);
     }
     catch (const std::exception& e)
     {
         Logger::Warn("RT 影デノイザ V2 の PSO を作れませんでした（V1 で描きます）: {}", e.what());
         m_psoShadowTraceV2.Reset();
+        m_psoShadowTemporalV2.Reset();
         m_psoShadowSpatialV2.Reset();
     }
     // ★アルベド可視化は Dynamic Resources が使えるときだけ作る。
@@ -550,7 +552,7 @@ u32 RtScreenPass::GenerateShadowImpl(ID3D12GraphicsCommandList* cmd, const Gener
         return Run(cmd, d, s, PassShadow);   // 従来経路（R8 へ直接トレース。ビット一致）
 
     // W2-CF7: V2（hitT を渡すトレース + STBN）。.cso か STBN が無ければ V1 のまま。
-    const bool useV2 = s.shadowDenoiseV2 && m_psoShadowTraceV2 && m_psoShadowSpatialV2 && EnsureStbn(cmd);
+    const bool useV2 = s.shadowDenoiseV2 && m_psoShadowTraceV2 && m_psoShadowTemporalV2 && m_psoShadowSpatialV2 && EnsureStbn(cmd);
     const D3D12_GPU_DESCRIPTOR_HANDLE stbnGpu = useV2 ? m_srvHeap->GetGpuHandle(m_stbnSrvIndex)
                                                       : D3D12_GPU_DESCRIPTOR_HANDLE{};
 
@@ -612,7 +614,7 @@ u32 RtScreenPass::GenerateShadowImpl(ID3D12GraphicsCommandList* cmd, const Gener
 
     // ---- ② 時間蓄積 ----
     Extra tp{};
-    tp.pso        = m_psoShadowTemporal.Get();
+    tp.pso        = useV2 ? m_psoShadowTemporalV2.Get() : m_psoShadowTemporal.Get();
     tp.shTrace    = traceGpu;
     tp.shHist     = m_srvHeap->GetGpuHandle(m_rt[histRead]->GetSrvIndex());
     tp.shVel      = d.velocitySrv;
