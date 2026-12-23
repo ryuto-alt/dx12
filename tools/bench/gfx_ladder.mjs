@@ -16,6 +16,7 @@
 //   --rounds N        往復の数（既定 2）   --frames N  1 回の計測フレーム（30..240、既定 90）  --settle N  切り替え後に捨てるフレーム（既定 30）
 //   --output WxH      既定 1920x1080      --json <path>   --exe <path>
 //   --extra <json>    リポジトリの外のシーンを足す（形は HEAVY_SCENES の上のコメント）。組み込みの重いシーン: heavy_crowd5000 / heavy_forest
+//   --shots <dir>     プリセットと、値を変える機能（tune / up）ごとに 1 枚撮る（決定論。絵の比較用）
 //   --allow-busy      他のプロセスが GPU を 5% 以上使っていても測る（既定は測らずに終了コード 4。同じ GPU の相手を TDR で巻き込まないため）
 //   --uncap           FPS 上限を外して測る（既定は上限つき。GPU を 100% に張り付けない）
 //   --dred            DRED を有効にする（GPU が落ちたとき、どのパスで止まったかが crash の JSON に残る。計測値は少し重くなる）
@@ -140,7 +141,7 @@ export function savings(seq) {
 
 export function parseArgs(argv) {
   const o = { scenes: DEFAULT_SCENES, modes: ["dlss"], what: ["presets", "features"], presets: ["high", "epic"], base: "epic", features: Object.keys(FEATURES),
-              rounds: 2, frames: 90, settle: 30, output: [1920, 1080], json: null, exe: null, extra: null, list: false, allowBusy: false, uncap: false, uncapSettle: false, dred: false };
+              rounds: 2, frames: 90, settle: 30, output: [1920, 1080], json: null, exe: null, extra: null, shots: null, list: false, allowBusy: false, uncap: false, uncapSettle: false, dred: false };
   const lists = new Set(["scenes", "modes", "what", "presets", "features"]), ints = new Set(["rounds", "frames", "settle"]);
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, "");
@@ -252,6 +253,13 @@ async function sample(c, o) {
   return { gpuMs: p.gpuFrameMs.p50, p95Ms: p.gpuFrameMs.p95, frameP95Ms: b.frameMs?.p95 ?? null, leaf: b.gpuLeafMs, vramMB: v?.local?.dxgi ? v.local.dxgi.usageBytes / 1048576 : null,
            render: b.renderResolution, output: b.upscaler?.outputResolution, upscaler: b.upscaler?.effective, vram: v };
 }
+/** --shots: 同じ条件の決定論の 1 枚を撮る（絵の比較用。測り終わってから、設定が入っている間に呼ぶ）。 */
+async function shot(c, o, scene, mode, id) {
+  if (!o.shots) return;
+  fs.mkdirSync(o.shots, { recursive: true });
+  const r = await c.call("screenshot_final", { deterministic: true, gizmos: false, settleFrames: 64, path: path.resolve(o.shots, `${scene}.${mode}.${id}.png`) }, 300_000);
+  console.log(`    撮影 ${r.path}`);
+}
 const mark = (what) => console.log(`  > ${new Date().toISOString().slice(11, 23)}Z ${what}`);   // 手順の開始（GPU が落ちたとき、どの手順か分かるように）
 const mergeLeaf = (list) => {
   const out = {};
@@ -272,6 +280,7 @@ async function measure(c, scene, mode, o, ownPid) {
       const q = await usePreset(p);
       if (q.auto) info[p] = { tier: q.auto.tier, reason: q.auto.reason };
       acc[p].push(await sample(c, o));
+      if (r === 0) await shot(c, o, scene.id, mode, p);
     }
     for (const [p, l] of Object.entries(acc))
       res.presets[p] = { gpuP50Ms: r2(median(l.map((x) => x.gpuMs))), gpuP95Ms: r2(median(l.map((x) => x.p95Ms))), frameP95Ms: r2(median(l.map((x) => x.frameP95Ms))), p95Runs: l.map((x) => r2(x.p95Ms)),
@@ -292,6 +301,7 @@ async function measure(c, scene, mode, o, ownPid) {
         mark(step.base ? "基準" : `機能 ${step.id}`);
         if (!step.base) undo = await applyFeature(c, FEATURES[step.id]);
         const m = await sample(c, o);
+        if (undo && r === 0 && FEATURES[step.id].kind !== "off") await shot(c, o, scene.id, mode, step.id);
         if (undo) { mark(`戻す ${step.id}`); await undo(); }
         seq.push({ ...step, ...m });
         if (step.base) bases.push(m);
