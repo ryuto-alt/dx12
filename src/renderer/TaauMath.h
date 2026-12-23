@@ -82,10 +82,11 @@ inline float ReactiveFromDiff(float maxAbsDiff, float maxPost, const TaaV2& v)
     return (std::min)(r, v.reactiveMax);
 }
 
-// 遮蔽解除の判定: 期待の線形深度と前フレームの線形深度の相対差。
-inline bool IsDisoccluded(float expectedZ, float prevZ, float relDepth)
+// 遮蔽解除の判定（TaaV2.hlsl の IsDisoccluded と同じ式）: 期待の線形深度を、履歴の位置の 3x3 の前フレーム線形深度の [最小, 最大] と比べる。
+// 奥へ外れた = 手前の物が退いた。手前へ外れた画素は、動いているとき（velPx >= 0.02）だけ捨てる。
+inline bool IsDisoccluded(float expectedZ, float zMin, float zMax, float relDepth, float velPx)
 {
-    return std::fabs(expectedZ - prevZ) / (std::max)(expectedZ, 1e-6f) > relDepth;
+    return expectedZ > zMax * (1.0f + relDepth) || (expectedZ < zMin * (1.0f - relDepth) && velPx >= 0.02f);
 }
 
 // 安定度の更新。履歴の輝度と現在の輝度が相対 kStabilityLumaRel 未満で一致すれば +1/stableFrames、違えば半分。
