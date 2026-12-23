@@ -41,6 +41,7 @@
 #include "editor/InspectorSectionRegistry.h"
 #include "editor/UiMotion.h"
 #include "gui/UiClock.h"
+#include "editor/UiV2Editor.h"
 #include "editor/UiWidgets.h"
 #include "editor/UiWidgetsGg.h"
 #include "editor/EditorChrome.h"
@@ -1430,7 +1431,9 @@ void T_ViewportQualityPreset(ImGuiTestContext* ctx)
     const size_t depth1 = ed->undoSystem.UndoDepth();
 
     LogStep(ctx, "帯の「品質」を開く → Epic を選ぶ");
-    ctx->SetRef("//##ViewportBar");
+    // UI v2（既定）では、品質のボタンは上の帯ではなく、シーンの上に浮かぶ左上の塊にある
+    const char* const kBar = ui::v2e::On() ? "//##ViewportFloatTL" : "//##ViewportBar";
+    ctx->SetRef(kBar);
     IM_CHECK(ctx->ItemInfo("vpQuality/##ldb", ImGuiTestOpFlags_NoError).ID != 0);
     ctx->ItemClick("vpQuality/##ldb");
     ctx->Yield(3);
@@ -1445,7 +1448,7 @@ void T_ViewportQualityPreset(ImGuiTestContext* ctx)
         const std::vector<std::string> deg = qh.degrades ? qh.degrades() : std::vector<std::string>{};
         for (const std::string& d : deg) IM_CHECK(!d.empty());
         ctx->LogInfo("縮退 %d 行", static_cast<int>(deg.size()));
-        ctx->SetRef("//##ViewportBar");
+        ctx->SetRef(kBar);
         ctx->ItemClick("vpQuality/##ldb");
         ctx->Yield(3);
         ctx->SetRef("//$FOCUSED");
@@ -1459,7 +1462,7 @@ void T_ViewportQualityPreset(ImGuiTestContext* ctx)
     if (qh.setAuto && qh.autoInfo)
     {
         IM_CHECK(!qh.autoInfo().on);
-        ctx->SetRef("//##ViewportBar");
+        ctx->SetRef(kBar);
         ctx->ItemClick("vpQuality/##ldb");
         ctx->Yield(3);
         ctx->SetRef("//$FOCUSED");
