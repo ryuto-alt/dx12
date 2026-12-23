@@ -87,6 +87,7 @@ void ScreenSpaceLightingPass::Resize(u32 width, u32 height)
             if (ok) m_targetsOk = true;
             else { ReleaseTargets(); InvalidateHistory(); }
         }
+        else if (m_targetsOk) { ReleaseTargets(); InvalidateHistory(); }   // 画像だけ作って一度も走っていない: 古い大きさのまま残さない（次の Prepare が作る）
         if (!reslevel::KeepHistory()) InvalidateHistory();
         return;
     }
