@@ -42,6 +42,7 @@ if (!repeat) {
   const fails = [], codes = {};
   if (logDir) fs.mkdirSync(logDir, { recursive: true });
   let ran = 0, skipped = 0;
+  try { const st = fs.statSync(cmd[0]); console.log(`[guard] ${path.resolve(cmd[0])} ${st.size} バイト、作成 ${st.mtime.toISOString()}`); } catch { /* PATH の道具なら無い */ }
   for (; ran < repeat; ran++) {
     const r = spawnSync(cmd[0], cmd.slice(1), { encoding: "utf8", windowsHide: true, timeout: 120_000, maxBuffer: 1 << 26 });
     const out = `${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? `\n${r.error.message}` : ""}`, c = r.status ?? "起動できない・時間切れ";
