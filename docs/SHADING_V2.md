@@ -211,6 +211,6 @@ TS 側（`tools/mcp-server`）は NB の担当。
 - **出力**: t8 = RGBA8（R 可視率 / GB ワールドのベント法線 / A 可視円錐の cos）、t17 = 照り返し（rgb）と「遮蔽のうち色が分かった割合」（a）。V2 の PS は `g_ssao` を `Texture2D<float4>` で宣言する。V1 は `float` のままで R を読む。
 - **フォワード**（V2 だけ。`UNO_V2_FLAG_BENT_NORMAL_AO` = bit 6、ビューごとに `shadingv2::WithBentNormalAo` で書く）: 拡散の放射照度 = 遠方（DDGI / IBL をベント法線の向きで引く）x（可視率 + `UNO_V2_UNKNOWN_FILL` x 不明な遮蔽）+ 照り返し。画面空間の遮蔽はここに入っているので、後段の拡散 AO は材質 AO だけ。GTSO の軸はベント法線。反射の遮られた分には遮蔽物の平均の色を入れる。GTSO の粗さは 0.55 を下限にする（円錐 1 つの近似では、滑らかな金属に縁の硬い影が出るため）。
 - **光源の色に入らない物**: 半透明・VFX・ポスト。フォワードを不透明と半透明の 2 回に分け、間で色を取る（水面があるときの分け方と同じ）。
-- **設定**: `sliceCount`（1..4）/ `sliceSteps`（左右の合計、4..32）/ `thicknessNear` / `thicknessScale`。`radius` / `intensity` / `clampValue` / `feedback` は SSGI と共用。`radius` は画面上の幅だけでなく実際の距離でも切る。保存は `settingsV2.ssgi`（既定と違う欄だけ）。
+- **設定**: `sliceCount`（1..4）/ `sliceSteps`（左右の合計、4..32）/ `thicknessNear` / `thicknessScale` / `lvbIntensity`（照り返しの強さ。既定 1.0 = 等倍）。`intensity` は従来の SSGI 専用。`radius` / `clampValue` / `feedback` は SSGI と共用。`radius` は画面上の幅だけでなく実際の距離でも切る。保存は `settingsV2.ssgi`（既定と違う欄だけ）。
 - **履歴**: カメラの瞬間移動は `upscale::IsCameraCut`（10m / 40 度）で切る。それより小さい飛びは、画面の 4 辺との距離が変わった画素と、今の値と食い違う画素の履歴を減らす。
 - **決定論の撮影**: ノイズの位相は履歴を捨てたときに 0 へ戻り、以後は 1 フレームずつ進む（TAA のように毎フレーム 0 へは戻さない）。撮影は必ず履歴の破棄から始まるので、同じ手順なら同じ絵になる。

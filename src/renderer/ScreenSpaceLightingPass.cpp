@@ -381,7 +381,7 @@ u32 ScreenSpaceLightingPass::FillConstants(const Desc& d, u32 slot)
     cb.proj[0] = d.proj._11; cb.proj[1] = d.proj._22; cb.proj[2] = d.proj._31; cb.proj[3] = d.proj._32;
     cb.depthLin[0] = d.proj._33; cb.depthLin[1] = d.proj._43;
     cb.depthLin[2] = std::clamp(s.radius, 0.05f, 100.0f);
-    cb.depthLin[3] = std::max(s.intensity, 0.0f);
+    cb.depthLin[3] = std::max(s.lvbIntensity, 0.0f);
     cb.size[0] = static_cast<i32>(m_width);  cb.size[1] = static_cast<i32>(m_height);
     cb.size[2] = static_cast<i32>(m_halfW);  cb.size[3] = static_cast<i32>(m_halfH);
     for (u32 i = 0; i < 4; ++i) cb.prevSize[i] = m_histValid ? m_histSize[i] : cb.size[i];

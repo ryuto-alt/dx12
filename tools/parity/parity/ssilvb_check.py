@@ -25,7 +25,7 @@ OLD = [("set_ssao", {"enabled": True}), ("set_ssgi", {"enabled": True, "algorith
 
 def new(slices: int, steps: int) -> list:
     return [("set_ssao", {"enabled": True}),
-            ("set_ssgi", {"enabled": False, "algorithm": 1, "sliceCount": slices, "sliceSteps": steps, "intensity": 1.0})]
+            ("set_ssgi", {"enabled": False, "algorithm": 1, "sliceCount": slices, "sliceSteps": steps})]
 
 
 GTAO = [("set_ssao", {"enabled": True}), ("set_ssgi", {"enabled": False, "algorithm": 0})]   # DDGI がある段の従来の構成

@@ -144,14 +144,14 @@ void McpRegistrar::RegisterRender(Application& app, McpContext& ctx)
                               {"clampValue", s.clampValue}, {"feedback", s.feedback},
                               {"iblFallback", s.iblFallback},
                               {"algorithm", s.algorithm}, {"sliceCount", s.sliceCount}, {"sliceSteps", s.sliceSteps},
-                              {"thicknessNear", s.thicknessNear}, {"thicknessScale", s.thicknessScale},
+                              {"thicknessNear", s.thicknessNear}, {"thicknessScale", s.thicknessScale}, {"lvbIntensity", s.lvbIntensity},
                               {"active", s.enabled && app.ScreenSpaceViewSupported()},
                               // 今フレーム SSILVB で描いたか（algorithm=1 でも V2 でない / 正射なら false = 従来の経路）と、作った画像の VRAM
                               {"ssilvbActive", app.m_screenSpaceGi && app.m_screenSpaceGi->Lighting().RanLastFrame()},
                               {"ssilvbVramMB", app.m_screenSpaceGi ? static_cast<double>(app.m_screenSpaceGi->Lighting().VramBytes()) / 1048576.0 : 0.0}};
         });
 
-    app.McpDefine("set_ssgi", "algorithm:any,clampValue:any,enabled:any,feedback:any,iblFallback:any,intensity:any,radius:any,"
+    app.McpDefine("set_ssgi", "algorithm:any,clampValue:any,enabled:any,feedback:any,iblFallback:any,intensity:any,lvbIntensity:any,radius:any,"
               "rayCount:any,sliceCount:any,sliceSteps:any,stepCount:any,thickness:any,thicknessNear:any,thicknessScale:any", MCP_REG_HANDLER
         {
             auto& s = app.m_scene->GetSsgiSettings();
@@ -169,6 +169,7 @@ void McpRegistrar::RegisterRender(Application& app, McpContext& ctx)
             s.sliceSteps     = McpIntParam(params, "sliceSteps", s.sliceSteps, 4, 32);
             s.thicknessNear  = McpFloatParam(params, "thicknessNear", s.thicknessNear, 0.0f, 2.0f);
             s.thicknessScale = McpFloatParam(params, "thicknessScale", s.thicknessScale, 0.0f, 0.2f);
+            s.lvbIntensity   = McpFloatParam(params, "lvbIntensity", s.lvbIntensity, 0.0f, 4.0f);
             resp["ok"] = true;
             resp["result"] = {{"applied", true}};
         });
