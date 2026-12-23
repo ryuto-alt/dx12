@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { findDefaultExe, resolveProject, launchEngine, sleep } from "./lib/engine.mjs";
-import { HEAVY_SCENES, addCrowd, connectAlive, gpuOthers, openScene } from "./gfx_ladder.mjs";
+import { HEAVY_SCENES, addCrowd, connectAlive, openScene, whyBusy } from "./gfx_ladder.mjs";
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
 const out = path.resolve(arg("out", "gpu_hang")), limitMs = Number(arg("sec", 300)) * 1000, mode = arg("mode", "same"), freshMax = Number(arg("fresh", 3));
@@ -21,8 +21,8 @@ const gpuEvents = (since) => new Promise((res) => execFile("powershell", ["-NoPr
   { encoding: "utf8", timeout: 20_000, windowsHide: true }, (e, o) => res(e || !/^\d+$/.test(String(o).trim()) ? null : Number(o))));
 
 fs.mkdirSync(out, { recursive: true });
-const busy = await gpuOthers(-1);
-if ((busy?.totalPct ?? 0) >= 5) { console.error(`GPU を他が使っている: ${JSON.stringify(busy.procs)}`); process.exit(4); }
+const busy = await whyBusy();
+if (busy) { console.error(`始めない: ${busy}`); process.exit(4); }
 
 const t0 = Date.now(), left = () => limitMs - (Date.now() - t0);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gpu-hang-")), dir = path.join(tmp, "proj");

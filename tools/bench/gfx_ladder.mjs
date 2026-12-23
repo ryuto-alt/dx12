@@ -18,7 +18,7 @@
 //   --extra <json>    リポジトリの外のシーンを足す（形は HEAVY_SCENES の上のコメント）。組み込みの重いシーン: heavy_crowd5000 / heavy_forest
 //   --shots <dir>     プリセットと、値を変える機能（tune / up）ごとに 1 枚撮る（決定論。絵の比較用）
 //   --live-shots      --shots を、決定論ではなく普段のフレームで撮る（DLSS の品質・DDGI の予算の差を見るとき。動く物は 1 枚ごとに変わる）
-//   --allow-busy      他のプロセスが GPU を 5% 以上使っていても測る（既定は測らずに終了コード 4。同じ GPU の相手を TDR で巻き込まないため）
+//   --allow-busy      ほかのエンジンが動いているか、他のプロセスが GPU を 5% 以上使っていても測る（既定は測らずに終了コード 4。同じ GPU の相手を TDR で巻き込まないため）
 //   --uncap           FPS 上限を外して測る（既定は上限つき。GPU を 100% に張り付けない）
 //   --dred            DRED を有効にする（GPU が落ちたとき、どのパスで止まったかが crash の JSON に残る。計測値は少し重くなる）
 //
@@ -217,6 +217,20 @@ export async function gpuOthers(ownPid) {
   for (const r of rows) if (r.p !== ownPid) { const e = by.get(r.p) ?? { pid: r.p, name: r.n ?? "?", pct: 0 }; e.pct += r.u; by.set(r.p, e); }
   const procs = [...by.values()].filter((e) => e.pct >= 2).sort((a, b) => b.pct - a.pct);
   return { totalPct: procs.reduce((s, e) => s + e.pct, 0), procs };
+}
+/** 自分以外が動かしているエンジンの PID。GPU 使用率は起動・読み込みの間 0 に見えるので、プロセスの有無で見る。調べられなければ null。 */
+export async function runningEngines() {
+  const out = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "'n=' + (@(Get-Process | ? { $_.ProcessName -eq 'DX12Engine' } | % { $_.Id }) -join ',')"]);
+  const m = /n=([\d,]*)/.exec(out ?? "");
+  return m ? m[1].split(",").filter(Boolean).map(Number) : null;
+}
+/** 計測を始めてよいか。だめなら理由の文字列（エンジンが動いている・調べられない・GPU を 5% 以上使われている）。 */
+export async function whyBusy() {
+  const eng = await runningEngines();
+  if (eng === null) return "動いているエンジンを調べられない";
+  if (eng.length) return `ほかのエンジンが動いている（PID ${eng.join(", ")}）`;
+  const g = await gpuOthers(-1);
+  return (g?.totalPct ?? 0) >= 5 ? `他のプロセスが GPU を使っている（${g.procs.map((p) => `${p.name}(${p.pid}):${p.pct}%`).join(", ")}）` : null;
 }
 async function smi() {
   const out = await run("nvidia-smi", ["--query-gpu=name,driver_version,memory.total,memory.used,clocks.sm,temperature.gpu,power.draw", "--format=csv,noheader,nounits"], 8000);
@@ -420,9 +434,9 @@ async function main() {
     return { ...s, id, weather };
   });
   const exe = o.exe ?? findDefaultExe();
-  const before = await gpuOthers(-1);
-  if ((before?.totalPct ?? 0) >= 5 && !o.allowBusy) {
-    console.error(`gfx_ladder: 他のプロセスが GPU を使っている（${before.procs.map((p) => `${p.name}(${p.pid}):${p.pct}%`).join(", ")}）。空くのを待つか、--allow-busy を付ける`);
+  const before = o.allowBusy ? null : await whyBusy();
+  if (before) {
+    console.error(`gfx_ladder: ${before}。空くのを待つか、--allow-busy を付ける`);
     process.exit(4);
   }
   const out = { tool: "gfx_ladder", when: new Date().toISOString(), output: o.output, rounds: o.rounds, frames: o.frames, settle: o.settle, uncap: o.uncap, dred: o.dred, results: [] };
