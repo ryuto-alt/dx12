@@ -1283,7 +1283,7 @@ static void JsonToRgb3(const json& j, const char* key, float* v)
 }
 static json SerializeAtmosphere(const AtmosphereSettings& a)
 {
-    return {
+    json j = {
         {"enabled", a.enabled}, {"timeOfDay", a.timeOfDay}, {"timeSpeed", a.timeSpeed},
         {"latitudeDeg", a.latitudeDeg}, {"dayOfYear", a.dayOfYear}, {"northYawDeg", a.northYawDeg},
         {"sunMode", a.sunMode}, {"driveSun", a.driveSun}, {"driveIBL", a.driveIBL},
@@ -1308,6 +1308,9 @@ static json SerializeAtmosphere(const AtmosphereSettings& a)
             {"scale", a.clouds.scale}, {"steps", a.clouds.steps},
             {"shadows", a.clouds.shadows}, {"shadowStrength", a.clouds.shadowStrength}}},
     };
+    if (a.groundSkyLight) j["groundSkyLight"] = true;   // 既定(false)は書かない = 既存シーンのバイト列は変わらない
+    if (a.groundHaze > 0.0f) j["groundHaze"] = a.groundHaze;   // 同上
+    return j;
 }
 
 // entAr != nullptr のとき（内部スナップショット §6.4）: エンティティは JSON を経由せず entAr の "entities" 配列へ直接書く。
@@ -2118,6 +2121,8 @@ static void LoadAtmosphereSettings(Scene& scene, const json& root)
         a.ozoneCenterKm = fin(j.value("ozoneCenterKm", a.ozoneCenterKm), 0.0f, 1000.0f, 25.0f);
         a.ozoneWidthKm  = fin(j.value("ozoneWidthKm", a.ozoneWidthKm), 0.0f, 500.0f, 15.0f);
         JsonToRgb3(j, "groundAlbedo", a.groundAlbedo);
+        a.groundSkyLight   = j.value("groundSkyLight", false);
+        a.groundHaze       = fin(j.value("groundHaze", 0.0f), 0.0f, 20.0f, 0.0f);
         a.sunAngularRadius = fin(j.value("sunAngularRadius", a.sunAngularRadius), 0.0005f, 0.2f, 0.004675f);
         a.sunIlluminance   = fin(j.value("sunIlluminance", a.sunIlluminance), 0.0f, 1.0e7f, 128000.0f);
         JsonToRgb3(j, "sunTint", a.sunTint);

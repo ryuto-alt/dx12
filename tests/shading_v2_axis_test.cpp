@@ -181,13 +181,17 @@ int main()
             const std::string src = ReadFile(rel);
             const bool includes = src.find("#include \"BrdfV2.hlsli\"") != std::string::npos || src.find("forward/BrdfV2.hlsli\"") != std::string::npos;
             // W2-C9: BRDF v2 の純関数（相関型 Smith / EON / 解析 E_F / VNDF）は PT と LUT v2 の積分も使う（-D UNO_BRDFV2_MATH_ONLY=1 で cbuffer を読む関数を除く）。
-            const bool allowedMath = (rel == "shaders/pt/PtCommon.hlsli" || rel == "shaders/ibl/IntegrateBRDFV2.hlsl");
+            const bool allowedMath = (rel == "shaders/pt/PtCommon.hlsli" || rel == "shaders/ibl/IntegrateBRDFV2.hlsl"
+                                   || rel == "shaders/atmosphere/AtmosphereLuts.hlsl");   // 地平線の下の地面を床と同じ BRDF にする（AT_GROUND_V2 の .cso だけ）
             if (rel == "shaders/forward/Lighting.hlsli")
                 Check(includes, "Lighting.hlsli が BrdfV2.hlsli を include していない（UnoV2* の本体は BrdfV2.hlsli）");
             else if (allowedMath)
+            {
                 Check(includes, rel + " が BrdfV2.hlsli を include していない（W2-C9 の純関数を使う）");
+                Check(src.find("#define UNO_BRDFV2_MATH_ONLY 1") != std::string::npos, rel + " が UNO_BRDFV2_MATH_ONLY を定義していない（許可は純関数だけ）");
+            }
             else
-                Check(!includes, rel + " が BrdfV2.hlsli を直接 include している（許可は Lighting.hlsli / PtCommon.hlsli / IntegrateBRDFV2.hlsl だけ）");
+                Check(!includes, rel + " が BrdfV2.hlsli を直接 include している（許可は Lighting.hlsli / PtCommon.hlsli / IntegrateBRDFV2.hlsl / AtmosphereLuts.hlsl だけ）");
         }
         // UnoV2* の本体は BrdfV2.hlsli にあり、Lighting.hlsli には残っていない
         const std::string lighting = ReadFile("shaders/forward/Lighting.hlsli");

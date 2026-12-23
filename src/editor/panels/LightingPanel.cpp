@@ -934,6 +934,10 @@ void RenderLightingPanel(Scene* scene,
                 pg::Color3("地表アルベド", at.groundAlbedo, ImGuiColorEditFlags_NoInputs);
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("地面の反射率。地平線の下の色と、空の多重散乱の地面反射に効きます");
+                pg::Checkbox("地面に空の光を足す", &at.groundSkyLight,
+                             "ON: 地平線の下の地面が、太陽の直接光に加えて空の光も受けます。床と地平線の色がつながります");
+                pg::SliderFloat("地表の霞 (1/km)", &at.groundHaze, 0.0f, 10.0f, "%.2f", nullptr,
+                                "地面の近くの薄い霞。遠くの地面が地平線の空の色へ溶けます（0 = なし。「遠景の霞」が ON のとき効きます）");
                 pg::Checkbox("遠景の霞 (AP)", &at.aerialPerspective,
                              "エアリアルパースペクティブ。遠くの物が大気で青白く霞みます（不透明な物の描画後に合成）");
                 pg::SliderFloat("霞の開始距離 (m)", &at.apStartDepth, 0.0f, 2000.0f, "%.0f", nullptr,

@@ -102,7 +102,7 @@ Run ループの先頭（フレーム外）→ EnsureSplitResources → AppAcces
 - 水・植生・VG の V2 結線、`shadingRevision` の保存、ShaderRegistry の V2 エントリ: 指摘は正しい。C3 では直さず、保存は FU-E-27（lane-C のサイドカー）、ShaderRegistry は FU-E-26 で対応した。
 - ホットリロード: rev=2 のとき警告を出す。FU-E-26 で ForwardV2 / ForwardPhysV2 / TerrainV2 は再コンパイル表に入った。警告は残りの ForwardMaskV2 / ForwardMaskPhysV2 / TerrainPhysV2 / 水・植生・VG の V2 を名指しする。
 - `s_v2PsoCount[2]` は地形の .cso が無い早期 return でも 0 に戻すようにした。
-- BrdfV2.hlsli を include してよいのは `Lighting.hlsli` だけ（W2-C3。ほかが include すると `ShadingV2AxisTests` が失敗する）。
+- BrdfV2.hlsli を include してよいのは `Lighting.hlsli` と、純関数だけを使う（`UNO_BRDFV2_MATH_ONLY`）`PtCommon.hlsli` / `IntegrateBRDFV2.hlsl` / `AtmosphereLuts.hlsl` だけ（W2-C3。ほかが include すると `ShadingV2AxisTests` が失敗する）。
 - C3 の残り確認（FU-E-28、2026-11）: `shadingRevision=2` で V2 の 3 機能（microShadow / horizonOcclusion / gtso）を全部 OFF にすると、golden_core の core_pbr_spheres / core_csm_shadows / core_transparency / core_post_stack は V1 とネイティブ解像度で画素 SHA-256 が一致（appliedRevision=2・v2PsoCount=16）。機能を ON にすると差が出る（意図どおり）。GPU の `GraphMaterialTests`（§9 の shadingRevision の節を含む）は合格。
 
 ## 9. C5: マイクロシャドウ・GTSO・地平線オクルージョン（W1-C5）
