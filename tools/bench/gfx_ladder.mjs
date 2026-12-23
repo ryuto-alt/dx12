@@ -76,7 +76,7 @@ export const median = (a) => {
 };
 
 // 重いシーン（ゴールデンには無い、この道具だけのもの）。--extra <json> でリポジトリの外のシーンも足せる:
-//   [{ "id": "...", "project": "絶対パス", "scene": "scenes/x.json", "camera": { "position": [..], "target": [..] } }]
+//   [{ "id": "...", "project": "絶対パス", "scene": "scenes/x.json", "camera": { "position": [..], "target": [..] }, "inPlace": true（使い捨ての写しなら。省略可） }]
 export const HEAVY_SCENES = [
   // インスタンス 5000 体 + 影なしの点光源 64 灯。校正の庭の地面と空をそのまま使う
   { id: "heavy_crowd5000", project: "tests/golden/projects/showcase/sc1_yard", scene: "scenes/heavy_crowd5000.json", from: "scenes/sc1_yard.json", crowd: { count: 5000, lights: 64 },
@@ -374,7 +374,10 @@ async function main() {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gfx-ladder-"));
     let eng = null, c = null;
     try {
-      if (proj === "c9") buildProject(path.join(tmp, "proj"), { only: ["lookdev_three_paths"] });
+      const inPlace = list.every((s) => s.inPlace);   // すでに使い捨ての写し（大きいプロジェクトを先に写しておくとき）。写さずに開く
+      const dir = inPlace ? path.resolve(proj) : path.join(tmp, "proj");
+      if (inPlace) { if (!fs.existsSync(dir)) throw new Error(`プロジェクトが無い: ${dir}`); }
+      else if (proj === "c9") buildProject(path.join(tmp, "proj"), { only: ["lookdev_three_paths"] });
       else {
         const root = resolveProject(proj);
         if (!root) throw new Error(`プロジェクトが無い: ${proj}`);
@@ -382,10 +385,10 @@ async function main() {
         fs.cpSync(root, path.join(tmp, "proj"), { recursive: true, filter: (f) => !skip.has(f) });
       }
       for (const s of list) if (s.crowd) {
-        const dir = path.join(tmp, "proj", "assets");
-        fs.writeFileSync(path.join(dir, s.scene), JSON.stringify(addCrowd(JSON.parse(fs.readFileSync(path.join(dir, s.from), "utf8")), s.crowd)));
+        const assets = path.join(dir, "assets");
+        fs.writeFileSync(path.join(assets, s.scene), JSON.stringify(addCrowd(JSON.parse(fs.readFileSync(path.join(assets, s.from), "utf8")), s.crowd)));
       }
-      eng = await launchEngine({ exe, project: path.join(tmp, "proj"), scene: list[0].scene ?? list[0].launchScene, name: `gfx-ladder-${process.pid}`, extraArgs: [o.dred ? "--dred" : "--no-dred"] });
+      eng = await launchEngine({ exe, project: dir, scene: list[0].scene ?? list[0].launchScene, name: `gfx-ladder-${process.pid}`, extraArgs: [o.dred ? "--dred" : "--no-dred"] });
       let pid = null;
       try { pid = Number(fs.readFileSync(path.join(eng.dir, "engine.pid"), "utf8")); } catch { /* 無ければ除外しない */ }
       c = await connectAlive(eng, pid);
