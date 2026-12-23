@@ -419,7 +419,10 @@ u32 RtScreenPass::Run(ID3D12GraphicsCommandList* cmd, const GenerateDesc& d, con
     // ★位置復元はジッタなしの行列。プリパスの深度はジッタ付き(camVPJ)で描かれているので理屈の上では
     //   最大 0.5px ずれるが、影の縁の時間揺れで A/B した結果（ジッタ付き逆行列での復元）は差が出なかった
     //   （2026-10-17 実測: 縁の揺れ 1.36→1.36 / 2.96→2.96。RtScreenPass.h 参照）ので採用していない。
-    const XMMATRIX viewProj = d.view * d.proj;
+    //   ただし遠くの床では 0.5px が高さの誤差になる（目の高さ 1.5m・666 行・500m 先で約 0.3m）。始点が床の下へ潜って
+    //   床自身に当たり、地平線の手前に黒い線がジッタごとに出入りする。影デノイザ V2 のトレースはジッタ付きで復元する。
+    const bool jitteredDepth = (pass == PassShadowTrace) && extra && extra->pso && extra->pso == m_psoShadowTraceV2.Get();
+    const XMMATRIX viewProj = jitteredDepth ? d.viewProjJittered : d.view * d.proj;
 
     RtParamsCB cb{};
     // HLSL は mul(row, M) なので転置して渡す（SSAO / ContactShadow と同じ運用）。

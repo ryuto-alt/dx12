@@ -1416,6 +1416,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             rd.tlas      = m_rtScene->GetTlasAddress();
             rd.view      = camView;
             rd.proj      = camProj;   // ★ジッタなし
+            rd.viewProjJittered = camVPJ;   // 深度プリパスと同じ行列（影デノイザ V2 のトレース用）
             rd.cameraPos = viewPos;
             rd.lightDir  = lightDirF3;
             rd.zNear     = viewNear;

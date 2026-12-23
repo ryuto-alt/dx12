@@ -80,6 +80,8 @@ public:
         D3D12_GPU_VIRTUAL_ADDRESS   tlas = 0;         // RaytracingScene::GetTlasAddress()
         DirectX::XMMATRIX view{};
         DirectX::XMMATRIX proj{};                     // ★ジッタなし
+        // 深度を描いたときの viewProj（ジッタ付き）。影デノイザ V2 のトレースだけが位置の復元に使う（V1 は従来どおり proj）。
+        DirectX::XMMATRIX viewProjJittered = DirectX::XMMatrixIdentity();
         DirectX::XMFLOAT3 cameraPos{0, 0, 0};
         DirectX::XMFLOAT3 lightDir{0, -1, 0};         // 太陽の進行方向（PerFrame と同じ）
         float zNear = 0.1f, zFar = 1000.0f;
