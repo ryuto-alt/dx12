@@ -1,6 +1,7 @@
 #include "graphics/RenderTarget.h"
 #include "graphics/GraphicsDevice.h"
 #include "graphics/DescriptorHeap.h"
+#include "graphics/DeferredRelease.h"
 #include "graphics/CommandList.h"
 #include "core/Assert.h"
 #include "graphics/DredReport.h"
@@ -32,6 +33,21 @@ void RenderTarget::Resize(GraphicsDevice& device, u32 width, u32 height)
     m_resource.Reset();
     // RTV ハンドル / SRV インデックスは既存のものへ作り直す（再確保しない）
     CreateResourceAndViews(device, /*allocateViews*/false);
+}
+
+bool RenderTarget::ResizeDeferred(GraphicsDevice& device, u32 width, u32 height)
+{
+    if (width == 0 || height == 0) return false;
+    if (m_resource && width == m_width && height == m_height) return true;
+    const u32 newSrv = m_srvHeap->AllocateIndex();
+    if (newSrv == DescriptorHeap::kInvalidIndex) return false;
+    if (m_resource) DeferredRelease::Defer(std::move(m_resource), nullptr);
+    m_srvHeap->Free(m_srvIndex);   // シェーダ可視ヒープの Free はフェンス完了まで再利用されない
+    m_srvIndex = newSrv;
+    m_width  = width;
+    m_height = height;
+    CreateResourceAndViews(device, /*allocateViews*/false);
+    return true;
 }
 
 void RenderTarget::CreateResourceAndViews(GraphicsDevice& device, bool allocateViews)

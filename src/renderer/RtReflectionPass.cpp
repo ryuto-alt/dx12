@@ -133,7 +133,7 @@ void RtReflectionPass::RecreatePipelines(GraphicsDevice& device)
     make(L"RtReflComposite_PS.cso", m_psoComposite);
 }
 
-bool RtReflectionPass::EnsureTargets(GraphicsDevice& device, bool half)
+bool RtReflectionPass::EnsureTargets(GraphicsDevice& device, bool half, bool gpuIdle)
 {
     const u32 tw = half ? (m_width + 1) / 2 : m_width;
     const u32 th = half ? (m_height + 1) / 2 : m_height;
@@ -157,7 +157,10 @@ bool RtReflectionPass::EnsureTargets(GraphicsDevice& device, bool half)
         for (u32 i = 0; i < 5; ++i)
         {
             const bool full = (i == 4);
-            m_rt[i]->Resize(device, full ? m_width : tw, full ? m_height : th);
+            const u32 w = full ? m_width : tw, h = full ? m_height : th;
+            if (m_rt[i]->GetWidth() == w && m_rt[i]->GetHeight() == h) continue;
+            if (gpuIdle) m_rt[i]->Resize(device, w, h);
+            else if (!m_rt[i]->ResizeDeferred(device, w, h)) { m_tw = m_th = 0; return false; }   // SRV 不足: このフレームは RT 反射なし。大きさを未確定に戻し、次のフレームで残りを作る
             m_state[i] = D3D12_RESOURCE_STATE_RENDER_TARGET;
         }
         m_tw = tw; m_th = th; m_half = half;
@@ -170,7 +173,7 @@ void RtReflectionPass::Resize(GraphicsDevice& device, u32 width, u32 height)
 {
     if (width == 0 || height == 0) return;
     m_width = width; m_height = height;
-    if (m_rt[0]) EnsureTargets(device, m_half);
+    if (m_rt[0]) EnsureTargets(device, m_half, /*gpuIdle*/true);
     m_histValid = false;
 }
 
@@ -186,7 +189,7 @@ u32 RtReflectionPass::Run(ID3D12GraphicsCommandList* cmd, const Desc& d, const R
         return DescriptorHeap::kInvalidIndex;
     if (d.depthSrv == kNoSrv || d.gbufferSrv == kNoSrv || d.velocitySrv == kNoSrv || d.ssrSrv == kNoSrv)
         return DescriptorHeap::kInvalidIndex;
-    if (!EnsureTargets(*m_device, s.reflectionHalfRes)) return DescriptorHeap::kInvalidIndex;
+    if (!EnsureTargets(*m_device, s.reflectionHalfRes, /*gpuIdle*/false)) return DescriptorHeap::kInvalidIndex;
 
     const u32 ring = d.frameIndex % FrameResources::kFrameCount;
     m_hitCB->Update(d.hitCb, kHitCbBytes, ring);

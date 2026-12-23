@@ -32,7 +32,13 @@ public:
     void SetInitialState(D3D12_RESOURCE_STATES s) { m_initialState = s; }
 
     // ウィンドウリサイズ時にリソースを作り直す（RTV ハンドル / SRV インデックスは再利用）。
+    // ★古いリソースは即時に解放し、同じ SRV へ上書きする。呼ぶ側は WaitIdle 済み（フレーム外）であること。
     void Resize(GraphicsDevice& device, u32 width, u32 height);
+
+    // 描画の記録中でも呼べる作り直し（WaitIdle 不要）。古いリソースと SRV はフェンス完了まで残し、新しい SRV を取る
+    // ＝GetSrvIndex() の値が変わる。RTV は記録時に読まれるだけなので同じハンドルへ書き直す。
+    // 同じ大きさなら何もしない。SRV が足りなければ false（元のまま使える）。
+    bool ResizeDeferred(GraphicsDevice& device, u32 width, u32 height);
 
     // リソースだけ解放する（RTV / SRV のスロットは残す。再利用は Resize）。呼ぶ側は GPU が使い終えていること。
     void ReleaseResource() { m_resource.Reset(); }
