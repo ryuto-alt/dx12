@@ -17,6 +17,7 @@
 //   --output WxH      既定 1920x1080      --json <path>   --exe <path>
 //   --extra <json>    リポジトリの外のシーンを足す（形は HEAVY_SCENES の上のコメント）。組み込みの重いシーン: heavy_crowd5000 / heavy_forest
 //   --shots <dir>     プリセットと、値を変える機能（tune / up）ごとに 1 枚撮る（決定論。絵の比較用）
+//   --live-shots      --shots を、決定論ではなく普段のフレームで撮る（DLSS の品質・DDGI の予算の差を見るとき。動く物は 1 枚ごとに変わる）
 //   --allow-busy      他のプロセスが GPU を 5% 以上使っていても測る（既定は測らずに終了コード 4。同じ GPU の相手を TDR で巻き込まないため）
 //   --uncap           FPS 上限を外して測る（既定は上限つき。GPU を 100% に張り付けない）
 //   --dred            DRED を有効にする（GPU が落ちたとき、どのパスで止まったかが crash の JSON に残る。計測値は少し重くなる）
@@ -176,12 +177,13 @@ export function savings(seq) {
 
 export function parseArgs(argv) {
   const o = { scenes: DEFAULT_SCENES, modes: ["dlss"], what: ["presets", "features"], presets: ["high", "epic"], base: "epic", features: Object.keys(FEATURES),
-              rounds: 2, frames: 90, settle: 30, output: [1920, 1080], json: null, exe: null, extra: null, shots: null, list: false, allowBusy: false, uncap: false, uncapSettle: false, dred: false };
+              rounds: 2, frames: 90, settle: 30, output: [1920, 1080], json: null, exe: null, extra: null, shots: null, list: false, allowBusy: false, uncap: false, uncapSettle: false, dred: false, liveShots: false };
   const lists = new Set(["scenes", "modes", "what", "presets", "features"]), ints = new Set(["rounds", "frames", "settle"]);
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, "");
     if (k === "list") { o.list = true; continue; }
     if (k === "allow-busy") { o.allowBusy = true; continue; }
+    if (k === "live-shots") { o.liveShots = true; continue; }
     if (k === "uncap" || k === "dred") { o[k] = true; continue; }
     if (k === "uncap-settle") { o.uncap = o.uncapSettle = true; continue; }   // 切り替え直後も上限なし（GPU 停止の切り分け用）
     if (!argv[i].startsWith("--") || !(k in o)) throw new Error(`知らない引数: ${argv[i]}`);
@@ -203,7 +205,7 @@ export function parseArgs(argv) {
 // ─── 他のプロセスの GPU 使用 ─────────────────────────────────────────────
 const run = (cmd, args, timeout = 20_000) => new Promise((res) => execFile(cmd, args, { encoding: "utf8", timeout, windowsHide: true }, (e, out) => res(e ? null : String(out))));
 /** 他プロセスの 3D / Compute の使用率（プロセス別）。ownPid は除く。取れなければ null。 */
-async function gpuOthers(ownPid) {
+export async function gpuOthers(ownPid) {
   const ps = "$n=@{}; Get-Process | % { $n[[int]$_.Id]=$_.ProcessName }; "
     + "Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine | ? { $_.UtilizationPercentage -gt 0 -and $_.Name -match 'engtype_(3D|Compute|Graphics)' } | "
     + "% { if ($_.Name -match 'pid_(\\d+)_') { [pscustomobject]@{ p=[int]$Matches[1]; n=$n[[int]$Matches[1]]; u=[int]$_.UtilizationPercentage } } } | ConvertTo-Json -Compress";
@@ -224,7 +226,7 @@ async function smi() {
 }
 
 // ─── エンジンの操作 ───────────────────────────────────────────────────────
-async function openScene(c, s) {
+export async function openScene(c, s) {
   let gen = -1;
   for (let i = 0; i < 600; i++) {
     const p = await c.call("ping");
@@ -241,7 +243,7 @@ async function openScene(c, s) {
 }
 
 /** connect の call に「エンジンが終わったら即失敗」を足す（素のままだと、落ちたあとも時間切れまで待つ）。 */
-async function connectAlive(eng, pid) {
+export async function connectAlive(eng, pid) {
   const c = await connect(eng.port);
   const alive = () => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
   return { close: () => c.close(), call: (m, a, t) => new Promise((res, rej) => {
@@ -257,7 +259,7 @@ async function readState(c) {
            contact: await tryCall(c, "get_contact_shadow"), occlusion: await tryCall(c, "get_occlusion"), pcss: await tryCall(c, "get_shadow_pcss"), fog: await tryCall(c, "get_volumetric_fog"),
            shading: await tryCall(c, "get_shading"), clouds: sc?.atmosphere?.enabled ? sc.atmosphere.clouds : null, upscaler: await tryCall(c, "get_upscaler") };
 }
-async function applyFeature(c, f) {
+export async function applyFeature(c, f) {
   if (f.quality) {
     const q = (await c.call("get_upscaler")).quality;
     await c.call("set_upscaler", { quality: f.quality });
@@ -273,10 +275,10 @@ async function applyFeature(c, f) {
   await c.call(f.set, f.patch);
   return () => c.call(f.set, back);
 }
-async function setMode(c, mode) {
+export async function setMode(c, mode) {
   if (mode === "native") { await c.call("set_upscaler", { mode: "taa" }); await c.call("set_render_scale", { scale: 1 }); }
 }
-async function sample(c, o) {
+export async function sample(c, o) {
   await c.call("benchmark", { frames: Math.max(30, o.settle), uncap: o.uncapSettle }, 300_000);   // 切り替え直後の作り直し・履歴の収束を捨てる（FPS 上限つき = GPU を詰めない）
   const b = await c.call("benchmark", { frames: o.frames, uncap: o.uncap }, 300_000);
   const p = await c.call("perf_stats", { window: o.frames });
@@ -292,7 +294,11 @@ async function sample(c, o) {
 async function shot(c, o, scene, mode, id) {   // scene = シーンの項
   if (!o.shots) return;
   fs.mkdirSync(o.shots, { recursive: true });
-  const how = scene.reference ? { settleFrames: 90 } : { deterministic: true, settleFrames: 64 };   // 正解と比べるときは DDGI を時間で収束させる（gi_eval.py の free と同じ）
+  // 正解と比べるとき・--live-shots は、普段のフレーム（DLSS のまま）を 600 フレーム回してから撮る。決定論の撮影は DLSS を使わず TAA で描き、
+  // DDGI も毎フレーム全部更新するので、DLSS の品質や DDGI の予算の差は出ない。（screenshot_final の settleFrames は決定論のときだけ効く）
+  const live = o.liveShots || scene.reference;
+  if (live) for (let i = 0; i < 5; i++) await c.call("benchmark", { frames: 120, uncap: false }, 300_000);
+  const how = live ? {} : { deterministic: true, settleFrames: 64 };
   const r = await c.call("screenshot_final", { ...how, gizmos: false, path: path.resolve(o.shots, `${scene.id}.${mode}.${id}.png`) }, 300_000);
   console.log(`    撮影 ${r.path}`);
   if (scene.reference) await c.call("screenshot_final", { ...how, gizmos: false, format: "pfm", path: path.resolve(o.shots, `${scene.id}.${mode}.${id}`) }, 300_000);   // 正解との差は線形 HDR で比べる
