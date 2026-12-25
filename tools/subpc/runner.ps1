@@ -383,9 +383,11 @@ if ($isMain) {
     }
 }
 
+# 終わったと確かめたジョブの名前。done は待ちに戻らないので、毎秒 state.json を読み直さない（1,151 件で CPU 1 コアの約 6 割を使い続け、ファンが鳴り続けた。2026-12-26）
+$doneJobs = @{}
 try {
 while ($true) {
-    if (((Get-Date) - $lastPrune).TotalMinutes -ge 60) { $lastPrune = Get-Date; Remove-OldJobs }
+    if (((Get-Date) - $lastPrune).TotalMinutes -ge 60) { $lastPrune = Get-Date; Remove-OldJobs; $doneJobs = @{} }
     try { [IO.File]::WriteAllText((Join-Path $Root 'heartbeat.txt'), (Get-Date).ToUniversalTime().ToString('o'), $utf8) } catch { }
     if (((Get-Date) - $lastBusyCheck).TotalSeconds -ge 5) { $lastBusyCheck = Get-Date; Update-Busy }
     if ($isMain) { try { Invoke-NightTick } catch { Write-Text (Join-Path $Root 'night-error.txt') ((Get-Date).ToString('s') + ' ' + $_.Exception.Message + "`n" + $_.ScriptStackTrace) } }
@@ -428,9 +430,10 @@ while ($true) {
     # 待ちのジョブを古い順に開始
     $queued = @()
     foreach ($d in (Get-ChildItem $jobsDir -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
-        if ($running.ContainsKey($d.Name)) { continue }
+        if ($doneJobs.ContainsKey($d.Name) -or $running.ContainsKey($d.Name)) { continue }
         if (-not (Test-Path -LiteralPath (Join-Path $d.FullName 'job.json'))) { continue }
         $st = Read-Json (Join-Path $d.FullName 'state.json')
+        if ($st -and $st.state -eq 'done') { $doneJobs[$d.Name] = $true }
         if ($st -and $st.state -ne 'queued') { continue }
         $queued += $d
     }
