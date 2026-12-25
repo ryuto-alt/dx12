@@ -51,6 +51,21 @@ export function loadBaseline(goldenDir) {
   return { scenes };
 }
 
+/**
+ * 基準の過不足を返す（空なら問題なし）。基準が要らないのは、ほかの検査が比べる相手として撮るだけの参照用
+ * （entries の "referenceOnly": true）だけ。印の無いシーンの基準の欠け、持ち主の無い基準、印と食い違う指定は全部挙げる。
+ */
+export function baselineProblems(scenes, baseline) {
+  const has = baseline.scenes, out = [];
+  for (const s of scenes) {
+    if (!s.referenceOnly) { if (!has[s.name]) out.push(`${s.name}: baseline/${s.name}.json が無い`); continue; }
+    if (has[s.name]) out.push(`${s.name}: referenceOnly なのに基準がある`);
+    if (!s.group) out.push(`${s.name}: referenceOnly には group が要る（無いと通常の実行に入り、基準が無くて必ず不合格になる）`);
+  }
+  for (const id of Object.keys(has)) if (!scenes.some((s) => s.name === id)) out.push(`${id}: 対応する entries が無い基準`);
+  return out;
+}
+
 /** 指定した ID の基準だけを書く（他の ID のファイルには触れない。内容が同じなら書き直さない）。 */
 export function writeBaselineEntries(goldenDir, baseline, ids) {
   const dir = path.join(goldenDir, "baseline");

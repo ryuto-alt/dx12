@@ -136,6 +136,10 @@ struct ClusterLight
     float             range = 0.0f;
     DirectX::XMFLOAT3 color{1.0f, 1.0f, 1.0f};
     float             intensity = 1.0f;
+    float             sourceRadius = 0.0f;   // 光源の大きさ m（0 = 点。V2 の球光の鏡面と物理単位の減衰が読む）
+    float             specular = 1.0f;       // 鏡面の強さ 0..1（1 = 普通の灯。下げると、つるつるの面に光の玉が映らない。V2 のシーンだけ。拡散は変わらない）
+    float             shadow = 0.0f;         // 影の濃さ 0..1（0 = 影なし）。空いている点光源の影の枠を、そのフレームだけ借りる。枠が無ければ影なしで光る
+    u32               shadowId = 0;          // 同じ光だと分かる番号（中身が変わらない間は、影マップを描き直さない）
 };
 
 // 画面空間の影（コンタクトシャドウ）の結果の差し込み口。AfterDepthPrepass で Provide すると、
@@ -268,6 +272,7 @@ struct StageCtx
     // uber はエディタのシーンビューの部分矩形へ描くので、出力を重ねる機能はこの矩形へ描くこと。副ビューでも outW / outH は主ビューの値のまま。
     u32                         vpLeft = 0, vpTop = 0, vpW = 0, vpH = 0;
 
+    u32                         skyIrradianceSrv = 0xFFFFFFFFu;   // 空の拡散光（IBL の irradiance キューブ）の番号（descriptors の中）。perFrameCpu->hasIBL が 0 のフレームは使わないこと
     DescriptorHeap*             descriptors = nullptr;     // シェーダ可視の CBV/SRV/UAV ヒープ（ctx 作成時点で張られている）
     GpuTimer*                   timer = nullptr;           // 主ビューだけ非 null
     ContactShadowWriter*        contactShadow = nullptr;

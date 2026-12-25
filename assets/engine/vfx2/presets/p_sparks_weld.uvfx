@@ -3,56 +3,135 @@
   "name": "p_sparks_weld",
   "duration": 0,
   "loop": true,
-  "budget": { "maxParticles": 4000, "epicMs": 0.15, "peakMs": 0.3, "vramMB": 0.4 },
-  "emitters": [
+  "budget": {
+    "maxParticles": 0,
+    "epicMs": 1.0,
+    "peakMs": 2.0,
+    "vramMB": 1
+  },
+  "emitters": [],
+  "layers": [
+    {
+      "name": "fume",
+      "shader": "Billow",
+      "grid": [1, 1],
+      "instances": 1,
+      "blend": "alpha",
+      "start": 0.0,
+      "duration": 0.0,
+      "offset": [0, 0.03, 0],
+      "intensity": 1.0,
+      "envelope": [[ 0, 1 ], [ 1, 1 ]],
+      "softDistance": 0.0,
+      "order": 0,
+      "resolution": "half",
+      "bounds": 1.4,
+      "colorB": [0.34, 0.36, 0.4, 1],
+      "colorC": [0.36, 0.36, 0.37, 1],
+      "params": {
+        "p0": [0.02, 0.13, 1.25, 0.55],
+        "p1": [3.0, 0.6, 0.7, 0.3],
+        "p2": [0.25, 0.22, 0.09, 4],
+        "p3": [0.05, 0.06, 0.3, 0]
+      }
+    },
     {
       "name": "streaks",
-      "maxParticles": 3000,
-      "spawn": { "rate": 1500 },
-      "init": [
-        { "module": "shape", "kind": "cone", "angle": 50, "radius": 0.02, "length": 0 },
-        { "module": "velocity", "mode": "direction", "direction": [0, 1, 0], "speed": [3.0, 9.0], "spread": 25 },
-        { "module": "lifetime", "range": [0.6, 1.2] },
-        { "module": "size", "start": [0.05, 0.09], "end": [0.02, 0.04] },
-        { "module": "color", "start": [1.0, 1.0, 1.0, 1.0], "end": [1.0, 1.0, 1.0, 0.0], "variation": 0.1 },
-        { "module": "rotation", "angle": [0, 0], "rate": [0, 0] }
-      ],
-      "update": [
-        { "module": "gravity", "value": [0, -9.8, 0] },
-        { "module": "drag", "coefficient": 0.3 },
-        { "module": "plane", "normal": [0, 1, 0], "d": 0.0 },
-        { "module": "collision", "restitution": 0.35, "friction": 0.5, "thickness": 0.25, "radiusScale": 1.0, "response": "bounce", "restSpeed": 0.4, "maxSteps": 2 }
-      ],
-      "render": {
-        "kind": "flipbook", "blend": "additive", "fade": "quad", "softDistance": 0.1, "softMode": "linear",
-        "sort": "none", "intensity": 1.0, "stretch": 1.6,
-        "velocity": { "write": true, "alphaMin": 0.5 },
-        "texture": "engine/vfx/weld_spark.dds",
-        "flipbook": { "cols": 2, "rows": 1, "frames": 1, "fps": 0, "channels": "fire", "anchor": "center",
-                      "tempMin": 2600, "tempMax": 5200, "emission": 9.0, "erodeStart": 0.9, "erodeWidth": 0.1 }
+      "shader": "HotSpark",
+      "grid": [8, 1],
+      "instances": 960,
+      "blend": "add",
+      "start": 0.0,
+      "duration": 0.0,
+      "offset": [0, 0.01, 0],
+      "intensity": 1.0,
+      "envelope": [[ 0, 1 ], [ 1, 1 ]],
+      "softDistance": 0.02,
+      "order": 3,
+      "resolution": "full",
+      "bounds": 5,
+      "colorA": [17, 6.0, 1.3, 1],
+      "colorB": [3.0, 0.42, 0.03, 1],
+      "colorC": [60, 48, 36, 1],
+      "params": {
+        "p0": [1.6, 6.5, 0.0012, 0.008],
+        "p1": [0.3, 0.9, 1.9, 1],
+        "p2": [9.8, 1.1, 0.024, 0.0],
+        "p3": [0.25, 1, 0, 56],
+        "p4": [4, 0.55, 0.4, 0.45],
+        "p5": [0, 0.25, 0, 0]
       }
     },
     {
       "name": "beads",
-      "maxParticles": 1000,
-      "spawn": { "rate": 80 },
-      "init": [
-        { "module": "shape", "kind": "cone", "angle": 40, "radius": 0.02, "length": 0 },
-        { "module": "velocity", "mode": "direction", "direction": [0, 1, 0], "speed": [1.5, 4.5], "spread": 25 },
-        { "module": "lifetime", "range": [0.8, 1.6] },
-        { "module": "size", "start": [0.02, 0.04], "end": [0.01, 0.02] },
-        { "module": "color", "start": [8.0, 3.2, 0.9, 1.0], "end": [2.0, 0.3, 0.0, 0.0], "variation": 0.1 }
-      ],
-      "update": [
-        { "module": "gravity", "value": [0, -9.8, 0] },
-        { "module": "drag", "coefficient": 0.2 },
-        { "module": "plane", "normal": [0, 1, 0], "d": 0.0 },
-        { "module": "collision", "restitution": 0.3, "friction": 0.6, "thickness": 0.25, "radiusScale": 1.0, "response": "bounce", "restSpeed": 0.3, "maxSteps": 2 }
-      ],
-      "render": {
-        "kind": "sprite", "blend": "additive", "fade": "quad", "softDistance": 0.1, "softMode": "linear",
-        "sort": "none", "intensity": 1.0,
-        "velocity": { "write": true, "alphaMin": 0.5 }
+      "shader": "HotSpark",
+      "grid": [1, 1],
+      "instances": 14,
+      "blend": "alpha",
+      "start": 0.0,
+      "duration": 0.0,
+      "offset": [0, 0.01, 0],
+      "intensity": 1.0,
+      "envelope": [[ 0, 1 ], [ 1, 1 ]],
+      "softDistance": 0.0,
+      "order": 2,
+      "resolution": "full",
+      "bounds": 3,
+      "colorA": [14, 4, 0.6, 1],
+      "colorB": [2, 0.3, 0.02, 1],
+      "colorC": [30, 16, 7, 1],
+      "params": {
+        "p0": [0.6, 2.0, 0.0035, 0.008],
+        "p1": [0.9, 1.6, 3.0, 1],
+        "p2": [9.8, 0.5, 0.012, 0.0],
+        "p3": [0, 1, 0, 60],
+        "p4": [1, 0.5, 0.3, 0.35],
+        "p5": [1, 0, 0, 0]
+      }
+    },
+    {
+      "name": "arc",
+      "shader": "WeldArc",
+      "grid": [1, 1],
+      "instances": 1,
+      "blend": "add",
+      "start": 0.0,
+      "duration": 0.0,
+      "offset": [0, 0.015, 0],
+      "intensity": 1.0,
+      "envelope": [[ 0, 1 ], [ 1, 1 ]],
+      "softDistance": 0.0,
+      "order": 4,
+      "resolution": "full",
+      "bounds": 0.8,
+      "colorA": [0.75, 0.9, 1.25, 1],
+      "colorB": [0.3, 0.52, 1.15, 1],
+      "params": {
+        "p0": [0.007, 0.42, 70, 0.25],
+        "p1": [9, 1.0, 0, 0]
+      }
+    }
+  ],
+  "lights": [
+    {
+      "offset": [0, 0.1, 0],
+      "color": [0.62, 0.78, 1.0],
+      "intensity": 9.0,
+      "range": 5.0,
+      "flicker": {
+        "amount": 0.22,
+        "speed": 16.0
+      },
+      "castShadow": true
+    },
+    {
+      "offset": [0, 0.25, 0],
+      "color": [1.0, 0.5, 0.18],
+      "intensity": 1.6,
+      "range": 2.5,
+      "flicker": {
+        "amount": 0.2,
+        "speed": 6.0
       }
     }
   ]

@@ -1,0 +1,17 @@
+{
+  "uvfx": 1,
+  "name": "p_tracer",
+  "duration": 0.3,
+  "loop": false,
+  "budget": {"maxParticles": 4, "epicMs": 0.05, "peakMs": 0.1, "vramMB": 0.01},
+  "emitters": [
+    {"name": "grit", "maxParticles": 4, "spawn": {"rate": 0, "bursts": [{"t": 0.0, "count": 2}]}, "init": [{"module": "shape", "kind": "point"}, {"module": "velocity", "mode": "direction", "direction": [0, 1, 0], "speed": [0.5, 1.0], "spread": 10}, {"module": "lifetime", "range": [0.25, 0.8]}, {"module": "size", "start": [0.001, 0.002], "end": [0.0007, 0.0014]}, {"module": "color", "start": [2.0, 0.4, 0.03, 1], "end": [2.0, 0.4, 0.03, 0], "variation": 0.3}], "update": [{"module": "gravity", "value": [0, -9.8, 0]}, {"module": "drag", "coefficient": 1.5}], "render": {"kind": "sprite", "blend": "additive", "fade": "quad", "softDistance": 0.02, "sort": "none", "intensity": 1.0, "stretch": 1.0}}
+  ],
+  "layers": [
+    {"name": "tracer", "shader": "BulletTracer", "grid": [16, 1], "instances": 1, "blend": "add", "start": 0.0, "duration": 0.28, "intensity": 1.0, "bounds": 62.0, "order": 0, "colorA": [7.0, 1.35, 0.1, 1], "colorB": [0, 0, 0, 1], "colorC": [26, 13, 4, 1], "params": {"p0": [260, 60, 0.0045, 0.016], "p1": [0.3, 0.12, 0, 0]}}
+  ],
+  "lights": [],
+  "events": [
+    {"t": 0.0, "name": "fire", "offset": [0, 0, 0], "radius": 0.3}
+  ]
+}

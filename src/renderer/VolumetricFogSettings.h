@@ -45,8 +45,10 @@ struct VolumetricFogSettings
     bool  godRaysAuto       = false;  // ゴッドレイを自動で足す
     bool  composeOrderV2    = false;  // 合成順 V2（C7）
     u8    particleFogMode   = 0;      // C10: 旧系の粒子のフォグ。0 = Off
-    u8    _pad[2]           = {};
+    bool  spatialFilter     = false;  // 散乱を隣の froxel とならし、合成を 2 次補間にする（V2 だけ読む。時間再投影を切った場面で、影の境目の階段と縞を消す）
+    u8    _pad[1]           = {};
     float dropletDiameterUm = 20.0f;  // C7: HG + Draine の位相関数の水滴径 [um]（V2 だけ読む）
+    float localLightRadius = 0.5f;    // 霧の中での点光源・スポットの最小の半径 [m]。大きくすると、光源のまわりの明るい玉が消えて広い光になる（V2 だけ読む。面の明るさは変わらない）
 };
 
 } // namespace dx12e

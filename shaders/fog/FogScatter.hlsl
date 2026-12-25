@@ -105,7 +105,7 @@ void CSScatter(uint3 tid : SV_DispatchThreadID)
             att *= att;
             if (gLightCounts.z > 0.5)
             {
-                const float srcR = max(Lt._pad, 0.5);
+                const float srcR = max(Lt._pad, gLightCounts.w);
                 const float d2   = max(dist * dist, srcR * srcR);
                 const float xr   = dist / max(Lt.range, 1.0e-4);
                 const float win  = saturate(1.0 - xr * xr * xr * xr);
@@ -139,7 +139,9 @@ void CSScatter(uint3 tid : SV_DispatchThreadID)
             {
                 if (Lt.shadowIndex >= 0.0) radiance *= FogV2SamplePointShadow((int)Lt.shadowIndex, -d, Lt.range);
             }
-            inscatter += radiance * FogV2Phase(dot(-V, Ldir));
+            // localLightRadius を広げたとき（0.5 m より大きい）は、広い光源として前方の鋭い山をならす。2.5 m 以上で等方。0.5 m 以下は従来と同じ
+            const float iso = saturate((gLightCounts.w - 0.5) * 0.5);
+            inscatter += radiance * lerp(FogV2Phase(dot(-V, Ldir)), 0.0795774715, iso);
         }
     }
 

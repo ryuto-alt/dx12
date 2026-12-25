@@ -1,0 +1,22 @@
+{
+  "uvfx": 1,
+  "name": "p_impact_metal",
+  "duration": 4.0,
+  "loop": false,
+  "budget": {"maxParticles": 14, "epicMs": 0.1, "peakMs": 0.2, "vramMB": 0.05},
+  "emitters": [
+    {"name": "grit", "maxParticles": 14, "spawn": {"rate": 0, "bursts": [{"t": 0.0, "count": 10}]}, "init": [{"module": "shape", "kind": "point"}, {"module": "velocity", "mode": "direction", "direction": [0, 1, 0], "speed": [1.0, 4.0], "spread": 70}, {"module": "lifetime", "range": [0.25, 0.8]}, {"module": "size", "start": [0.0012, 0.0024], "end": [0.0008, 0.0017]}, {"module": "color", "start": [7.0, 2.2, 0.35, 1], "end": [7.0, 2.2, 0.35, 0], "variation": 0.3}], "update": [{"module": "gravity", "value": [0, -9.8, 0]}, {"module": "drag", "coefficient": 1.5}], "render": {"kind": "sprite", "blend": "additive", "fade": "quad", "softDistance": 0.02, "sort": "none", "intensity": 1.0, "stretch": 3.0}}
+  ],
+  "layers": [
+    {"name": "mark", "shader": "HitMark", "grid": [1, 1], "instances": 1, "blend": "alpha", "start": 0.0, "duration": 4.0, "intensity": 1.0, "bounds": 0.8, "order": -10, "colorA": [0.62, 0.6, 0.57, 1], "colorB": [0.03, 0.028, 0.026, 1], "colorC": [9.0, 2.6, 0.35, 1], "params": {"p0": [1, 0.009, 0.024, 0.014], "p1": [0.04, 0.0, 0.3, 0], "p2": [3.2, 0, 0, 0]}},
+    {"name": "wisp", "shader": "HitPuff", "grid": [1, 1], "instances": 8, "blend": "alpha", "start": 0.0, "duration": 0.8, "intensity": 1.0, "bounds": 1.6, "order": 1, "softDistance": 0.06, "colorA": [0, 0, 0, 1], "colorB": [0.4, 0.39, 0.38, 1], "colorC": [1, 1, 1, 1], "params": {"p0": [30, 0.8, 4.0, 7.0], "p1": [0.02, 0.13, 0.4, 0.8], "p2": [0.28, 2, -0.6, 0.1], "p3": [2.2, 1.6, 0.0, 0.12], "p4": [0, 0, 0, 0]}},
+    {"name": "sparks", "shader": "HotSpark", "grid": [8, 1], "instances": 260, "blend": "add", "start": 0.0, "duration": 0.42, "intensity": 1.7, "bounds": 4.0, "order": 4, "colorA": [7.0, 2.2, 0.35, 1], "colorB": [3.0, 0.35, 0.03, 1], "colorC": [14, 10, 5, 1], "params": {"p0": [4, 26, 0.0014, 0.004], "p1": [0.08, 0.4, 0.004, 0], "p2": [9.8, 2.6, 0.022, -99], "p3": [0, 1, 0, 70], "p4": [4, 0.4, 0.35, 0.35], "p5": [0, 0, 0, 0]}},
+    {"name": "star", "shader": "ImpactBurst", "grid": [1, 1], "instances": 1, "blend": "alpha", "start": 0.0, "duration": 0.05, "intensity": 1.0, "bounds": 0.8, "order": 5, "offset": [0, 0.02, 0], "colorA": [7.0, 2.6, 0.6, 1], "colorB": [0, 0, 0, 1], "colorC": [16, 11, 6, 1], "params": {"p0": [0.22, 17, 60, 0.8], "p1": [0.017, 0.03, 0.25, 0.2], "p2": [1, 0.3, 0.3, 0]}}
+  ],
+  "lights": [
+    {"offset": [0, 0.12, 0], "color": [1.0, 0.7, 0.4], "intensity": 4.0, "range": 3.0, "start": 0.0, "duration": 0.06, "envelope": [[0, 1], [0.35, 0.5], [1, 0]]}
+  ],
+  "events": [
+    {"t": 0.0, "name": "hit", "offset": [0, 0, 0], "radius": 0.3}
+  ]
+}

@@ -426,6 +426,16 @@ try {
         return $h
     }
     $ccBefore = Get-CcacheCounters
+    # pdb は増分リンクのたびに太り、4GB に達するとリンクが LNK1140 で落ちる。3GB を超えていたら、リンクの前にその pdb だけをどける(docs/BUILD_SPEED.md §12.8)。
+    # 対象は同じ名前の exe / dll が隣にある物(= この木のリンクの成果物)だけ。何をリンクし直すかは事前に分からない(ninja の予行は glob の確認で止まる)ので、
+    # いったん .pdb.fat へ名前を変え、ビルドのあとで、新しい pdb ができていれば消し、できていなければ(リンクしていない)元に戻す。
+    $fatPdbs = @(Get-ChildItem -Path $dirFull -Include *.pdb, *.pdb.fat -File -Recurse -Depth 3 -ErrorAction SilentlyContinue | Where-Object {
+        $_.FullName -notmatch '\\(vcpkg_installed|_deps|CMakeFiles)\\' -and ($_.Extension -eq '.fat' -or $_.Length -gt 3GB) } | ForEach-Object {
+        $pdb = $_.FullName -replace '\.fat$', ''
+        if ((Test-Path -LiteralPath ([IO.Path]::ChangeExtension($pdb, '.exe'))) -or (Test-Path -LiteralPath ([IO.Path]::ChangeExtension($pdb, '.dll')))) {
+            try { if ($_.Extension -ne '.fat') { Move-Item -LiteralPath $pdb -Destination "$pdb.fat" -Force -ErrorAction Stop }; $pdb }      # .fat は前のビルドが途中で切れた残り
+            catch { Write-Host "[build] WARNING: $($_.TargetObject) が 3GB を超えているが、どけられない: $($_.Exception.Message)" }
+        } } | Select-Object -Unique)
     $bsw = [Diagnostics.Stopwatch]::StartNew()
     $cmdArgs =($args2 | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }) -join ' '
     $oldCp = $null
@@ -447,7 +457,16 @@ try {
             & cmd /c "chcp 65001>nul && cmake $cmdArgs" 2>&1 | ForEach-Object { $s = [string]$_; $buildOut.Add($s); $s }
             $code = $LASTEXITCODE
         }
-    } finally { [Console]::OutputEncoding = $oldOutEnc }
+    } finally {
+        [Console]::OutputEncoding = $oldOutEnc
+        foreach ($pdb in $fatPdbs) {
+            $gb = (Get-Item -LiteralPath "$pdb.fat" -ErrorAction SilentlyContinue).Length / 1GB
+            if (Test-Path -LiteralPath $pdb) {
+                Remove-Item -LiteralPath "$pdb.fat" -Force -ErrorAction SilentlyContinue
+                Write-Host ("[build] {0} が {1:n1}GB (上限 4GB) だったので、消して作り直した" -f (Split-Path -Leaf $pdb), $gb)
+            } else { Move-Item -LiteralPath "$pdb.fat" -Destination $pdb -Force -ErrorAction SilentlyContinue }
+        }
+    }
     if ($oldCp -match '^\d+$' -and $oldCp -ne '65001') { & cmd /c "chcp $oldCp>nul" }   # 呼び出し元のコンソール コードページを戻す
     Write-Host ("[build] {0} in {1:n1}s (exit {2})" -f ($(if ($code -eq 0) { 'OK' } else { 'FAILED' })), $bsw.Elapsed.TotalSeconds, $code)
     $ccAfter = Get-CcacheCounters

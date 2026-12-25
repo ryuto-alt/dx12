@@ -1931,11 +1931,14 @@ static void LoadTaaSettings(Scene& scene, const json& root)
         if (tj.contains("upscaler") && tj["upscaler"].is_string())
             ta.upscaler = (tj["upscaler"].get<std::string>() == "dlss") ? static_cast<int>(upscale::Kind::Dlss)
                                                                        : static_cast<int>(upscale::Kind::Taa);
-        if (tj.contains("dlssQuality") && tj["dlssQuality"].is_string())
+        if (tj.contains("dlssQuality"))
         {
             upscale::DlssQuality q{};
-            if (upscale::ParseQuality(tj["dlssQuality"].get<std::string>().c_str(), q))
+            if (tj["dlssQuality"].is_string() && upscale::ParseQuality(tj["dlssQuality"].get<std::string>().c_str(), q))
                 ta.dlssQuality = static_cast<int>(q);
+            else   // 手書きの数値や綴り違いを黙って捨てると「設定が効かない」に見える
+                Logger::Warn("taa.dlssQuality の値 {} は読めないので {} を使います（文字列で書いてください）",
+                             tj["dlssQuality"].dump(), upscale::QualityName(upscale::ClampQuality(ta.dlssQuality)));
         }
     }
     scene.GetTaaSettings() = ta;   // debugVelocity は常に既定 OFF（保存対象外）

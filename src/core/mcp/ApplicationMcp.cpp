@@ -27,6 +27,7 @@
 #include "core/mcp/McpReadOnly.h"
 #include "core/mcp/McpRegistrar.h"   // R4 段 7: MCP method グループの登録（McpRegisterList.inc を展開）
 
+#include <fstream>
 #include <algorithm>
 #include <memory>
 #include <unordered_set>
@@ -1067,12 +1068,24 @@ void Application::FinishFinalScreenshot()
     std::filesystem::path outPath;
     // ★Q2: path の拡張子は .png / .pfm / .exr のどれでも受け、形式ごとに同じ基準名で書く（例: a/b.png + pfm → a/b.pfm）。
     //   A13: .jpg / .jpeg も同じ（jpeg は a/b.jpg）。
+    //   .bgra は無圧縮（ヘッダ無し、w*h*4 バイト、上の行から）。連番の録画で PNG の圧縮を待たないためのもの。形式を何も指定しない要求だけに効く。
+    if (const auto& fs = Sub<McpIoState>().finalShot; fs.accum.samples > 0 && !fs.accumErr.empty())   // 平均できていない絵を、できた物として返さない
+    {
+        FailMcp(Sub<McpIoState>().bridge.get(), reply, McpErr::Internal, "accumulate: " + fs.accumErr);
+        return;
+    }
     std::string pathArg = Sub<McpIoState>().finalShot.path;
+    bool rawBgra = false;
     {
         const std::filesystem::path pp(pathArg);
         std::string ext = pp.extension().string();
         for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (ext == ".pfm" || ext == ".exr" || ext == ".jpg" || ext == ".jpeg") pathArg = (pp.parent_path() / pp.stem()).string();
+        if (ext == ".bgra" && !hasReq && !Sub<McpIoState>().finalShot.withImGui && !Sub<McpIoState>().finalShot.WantLinear())
+        {
+            rawBgra = true;
+            pathArg = (pp.parent_path() / pp.stem()).string();
+        }
     }
     try { outPath = McpScreenshotPath(pathArg,
         Sub<McpIoState>().finalShot.withImGui ? "mcp_imgui_screenshot.png" : "mcp_screenshot_final.png"); }
@@ -1083,6 +1096,21 @@ void Application::FinishFinalScreenshot()
     }
     // PNG を出すか。jpeg だけの要求は wantPng = true で来るが、PNG ファイルは作らない（sreq.fmt.png で区別）。
     const bool wantJpeg = hasReq && sreq.fmt.jpeg;
+    if (rawBgra)
+    {
+        outPath.replace_extension(".bgra");
+        std::ofstream f(outPath, std::ios::binary);
+        f.write(reinterpret_cast<const char*>(bgra.data()), static_cast<std::streamsize>(bgra.size()));
+        f.close();
+        if (!f)
+        {
+            FailMcp(Sub<McpIoState>().bridge.get(), reply, McpErr::Internal, "raw write failed (disk full or path not writable)");
+            return;
+        }
+        CompleteMcp(Sub<McpIoState>().bridge.get(), reply,
+            nlohmann::json{{"path", outPath.string()}, {"width", w}, {"height", h}, {"format", "bgra8"}, {"source", "backbuffer"}});
+        return;
+    }
     const bool q2Png    = Sub<McpIoState>().finalShot.withImGui || (hasReq ? sreq.fmt.png : Sub<McpIoState>().finalShot.wantPng);
     const bool shaped   = hasReq && sreq.params.HasShaping();   // 切り出し・縮小つきの PNG は WIC で作る
     if (q2Png && !shaped && !WriteBgraPng(outPath.wstring(), bgra.data(), w, h, err))
@@ -1160,6 +1188,8 @@ void Application::FinishFinalScreenshot()
                        {"note", "ポスト適用後のバックバッファ。ImGui を描く前に撮るので"
                                 "エディタのパネル/ギズモは写らない。dx12_screenshot（ポスト前の "
                                 "m_sceneRT）とは別物なので、見た目の判断はこちらを使う"}};
+    if (const auto& fs = Sub<McpIoState>().finalShot; fs.accum.samples > 0)
+        finalReply["accumulate"] = {{"samples", fs.accum.samples}, {"ms", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fs.accumStart).count()}};
     mcpibl::Append(*this, finalReply);   // W1-FU-E-30: IBL 待ちの欄（状態は lane-C の McpIblShot.h）
     if (wantJpeg || shaped)
     {

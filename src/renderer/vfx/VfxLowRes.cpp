@@ -23,7 +23,7 @@ struct LowResCB
     float d0[4];   // projA, projB, ortho, coverageScale
     u32   i0[4];   // 全解像度の深度 SRV, 半解像度の色 SRV, 最小 / 最大の SRV, 最小 / 最大の UAV
     float dims[4]; // 全 W, 全 H, 半 W, 半 H
-    u32   i1[4];   // x = 縁を数える
+    u32   i1[4];   // x = 縁を数える, y = smoothFar（float のビット）
 };
 static_assert(sizeof(LowResCB) == 16 * 4, "LowResCB は 16 DWORD");
 
@@ -41,6 +41,7 @@ bool MakeBuffer(ID3D12Device* dev, D3D12_HEAP_TYPE type, u64 size, D3D12_RESOURC
 
 LowRes::~LowRes()
 {
+    PsoQueue::Get().Wait(m_job);
     for (int i = 0; i < 4; ++i)
         if (m_edgeRbMapped[i] && m_edgeRb[i]) m_edgeRb[i]->Unmap(0, nullptr);
     ComPtr<ID3D12Resource>* const owned[] = { &m_color, &m_minmax, &m_depth, &m_edge, &m_edgeZero, &m_edgeRb[0], &m_edgeRb[1], &m_edgeRb[2], &m_edgeRb[3] };
@@ -67,67 +68,9 @@ bool LowRes::Create(ID3D12Device* dev, DescriptorHeap* heap)
         d.Flags = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED
                 | D3D12_ROOT_SIGNATURE_FLAG_DENY_HULL_SHADER_ROOT_ACCESS | D3D12_ROOT_SIGNATURE_FLAG_DENY_DOMAIN_SHADER_ROOT_ACCESS
                 | D3D12_ROOT_SIGNATURE_FLAG_DENY_GEOMETRY_SHADER_ROOT_ACCESS;
-        ComPtr<ID3DBlob> blob, err;
-        if (FAILED(D3D12SerializeRootSignature(&d, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err))) return false;
-        if (FAILED(dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&m_rs)))) return false;
+        if (!MakeRootSignature(dev, d, m_rs)) return false;
     }
-    const std::wstring dir = PathResolver::ShaderDirW();
-    auto csb = ShaderCompiler::LoadFromFile(dir + L"VfxLowResDepth_CS.cso");
-    auto vsb = ShaderCompiler::LoadFromFile(dir + L"VfxLowResFs_VS.cso");
-    auto dwb = ShaderCompiler::LoadFromFile(dir + L"VfxLowResDepthWrite_PS.cso");
-    auto cpb = ShaderCompiler::LoadFromFile(dir + L"VfxLowResComposite_PS.cso");
-    auto cvb = ShaderCompiler::LoadFromFile(dir + L"VfxLowResCoverage_PS.cso");
-    if (csb.GetSize() == 0 || vsb.GetSize() == 0 || dwb.GetSize() == 0 || cpb.GetSize() == 0 || cvb.GetSize() == 0)
-    {
-        Logger::Warn("UnoFX: 半解像度の合成のシェーダを読めない（Shaders を先にビルド）。全解像度で描く");
-        return false;
-    }
-    {
-        D3D12_COMPUTE_PIPELINE_STATE_DESC c{};
-        c.pRootSignature = m_rs.Get(); c.CS = { csb.GetData(), csb.GetSize() };
-        if (FAILED(dev->CreateComputePipelineState(&c, IID_PPV_ARGS(&m_psoReduce)))) return false;
-    }
-    D3D12_GRAPHICS_PIPELINE_STATE_DESC g{};
-    g.pRootSignature = m_rs.Get();
-    g.VS = { vsb.GetData(), vsb.GetSize() };
-    g.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-    g.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID; g.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; g.RasterizerState.DepthClipEnable = TRUE;
-    g.SampleMask = UINT_MAX; g.SampleDesc = {1, 0};
-    // 半解像度の D32 を最大の深度で書く（RT なし。深度は常に書く）
-    {
-        D3D12_GRAPHICS_PIPELINE_STATE_DESC d = g;
-        d.PS = { dwb.GetData(), dwb.GetSize() };
-        d.NumRenderTargets = 0;
-        d.DSVFormat = kDepthFormat;
-        d.DepthStencilState.DepthEnable = TRUE;
-        d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
-        d.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-        if (FAILED(dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&m_psoDepthWrite)))) return false;
-    }
-    // 合成: scene * T + C（出力 = (C, T)。SrcBlend ONE / DestBlend SRC_ALPHA）。シーンの α は変えない
-    {
-        D3D12_GRAPHICS_PIPELINE_STATE_DESC d = g;
-        d.PS = { cpb.GetData(), cpb.GetSize() };
-        d.NumRenderTargets = 1; d.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT;
-        auto& rt = d.BlendState.RenderTarget[0];
-        rt.BlendEnable = TRUE;
-        rt.SrcBlend = D3D12_BLEND_ONE; rt.DestBlend = D3D12_BLEND_SRC_ALPHA; rt.BlendOp = D3D12_BLEND_OP_ADD;
-        rt.SrcBlendAlpha = D3D12_BLEND_ZERO; rt.DestBlendAlpha = D3D12_BLEND_ONE; rt.BlendOpAlpha = D3D12_BLEND_OP_ADD;
-        rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-        if (FAILED(dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&m_psoComposite)))) return false;
-    }
-    // 反応マスクへの被覆: R8、MAX のブレンド
-    {
-        D3D12_GRAPHICS_PIPELINE_STATE_DESC d = g;
-        d.PS = { cvb.GetData(), cvb.GetSize() };
-        d.NumRenderTargets = 1; d.RTVFormats[0] = DXGI_FORMAT_R8_UNORM;
-        auto& rt = d.BlendState.RenderTarget[0];
-        rt.BlendEnable = TRUE;
-        rt.SrcBlend = D3D12_BLEND_ONE; rt.DestBlend = D3D12_BLEND_ONE; rt.BlendOp = D3D12_BLEND_OP_MAX;
-        rt.SrcBlendAlpha = D3D12_BLEND_ONE; rt.DestBlendAlpha = D3D12_BLEND_ONE; rt.BlendOpAlpha = D3D12_BLEND_OP_MAX;
-        rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-        if (FAILED(dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&m_psoCoverage)))) return false;
-    }
+    m_job = PsoQueue::Get().Submit([this, dev = ComPtr<ID3D12Device>(dev)] { CreatePsos(dev.Get()); }, true);
     // 記述子（RTV 1、DSV 2 = 書き込み / 読み取り専用）
     {
         D3D12_DESCRIPTOR_HEAP_DESC rh{}; rh.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV; rh.NumDescriptors = 1;
@@ -163,6 +106,93 @@ bool LowRes::Create(ID3D12Device* dev, DescriptorHeap* heap)
     return true;
 }
 
+void LowRes::CreatePsos(ID3D12Device* dev)   // 裏のスレッド
+{
+    const std::wstring dir = PathResolver::ShaderDirW();
+    auto csb = ShaderCompiler::LoadFromFile(dir + L"VfxLowResDepth_CS.cso");
+    auto vsb = ShaderCompiler::LoadFromFile(dir + L"VfxLowResFs_VS.cso");
+    auto dwb = ShaderCompiler::LoadFromFile(dir + L"VfxLowResDepthWrite_PS.cso");
+    auto cpb = ShaderCompiler::LoadFromFile(dir + L"VfxLowResComposite_PS.cso");
+    auto cvb = ShaderCompiler::LoadFromFile(dir + L"VfxLowResCoverage_PS.cso");
+    if (csb.GetSize() == 0 || vsb.GetSize() == 0 || dwb.GetSize() == 0 || cpb.GetSize() == 0 || cvb.GetSize() == 0)
+    {
+        Logger::Warn("UnoFX: 半解像度の合成のシェーダを読めない（Shaders を先にビルド）。全解像度で描く");
+        return;
+    }
+    {
+        D3D12_COMPUTE_PIPELINE_STATE_DESC c{};
+        c.pRootSignature = m_rs.Get(); c.CS = { csb.GetData(), csb.GetSize() };
+        m_psoReduce = MakePso(dev, c, "VfxLowRes");
+    }
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC g{};
+    g.pRootSignature = m_rs.Get();
+    g.VS = { vsb.GetData(), vsb.GetSize() };
+    g.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    g.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID; g.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; g.RasterizerState.DepthClipEnable = TRUE;
+    g.SampleMask = UINT_MAX; g.SampleDesc = {1, 0};
+    // 半解像度の D32 を最大の深度で書く（RT なし。深度は常に書く）
+    {
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC d = g;
+        d.PS = { dwb.GetData(), dwb.GetSize() };
+        d.NumRenderTargets = 0;
+        d.DSVFormat = kDepthFormat;
+        d.DepthStencilState.DepthEnable = TRUE;
+        d.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        d.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+        m_psoDepthWrite = MakePso(dev, d, "VfxLowRes");
+    }
+    // 合成: scene * T + C（出力 = (C, T)。SrcBlend ONE / DestBlend SRC_ALPHA）。シーンの α は変えない
+    {
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC d = g;
+        d.PS = { cpb.GetData(), cpb.GetSize() };
+        d.NumRenderTargets = 1; d.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        auto& rt = d.BlendState.RenderTarget[0];
+        rt.BlendEnable = TRUE;
+        rt.SrcBlend = D3D12_BLEND_ONE; rt.DestBlend = D3D12_BLEND_SRC_ALPHA; rt.BlendOp = D3D12_BLEND_OP_ADD;
+        rt.SrcBlendAlpha = D3D12_BLEND_ZERO; rt.DestBlendAlpha = D3D12_BLEND_ONE; rt.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+        rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        m_psoComposite = MakePso(dev, d, "VfxLowRes");
+    }
+    // 反応マスクへの被覆: R8、MAX のブレンド
+    {
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC d = g;
+        d.PS = { cvb.GetData(), cvb.GetSize() };
+        d.NumRenderTargets = 1; d.RTVFormats[0] = DXGI_FORMAT_R8_UNORM;
+        auto& rt = d.BlendState.RenderTarget[0];
+        rt.BlendEnable = TRUE;
+        rt.SrcBlend = D3D12_BLEND_ONE; rt.DestBlend = D3D12_BLEND_ONE; rt.BlendOp = D3D12_BLEND_OP_MAX;
+        rt.SrcBlendAlpha = D3D12_BLEND_ONE; rt.DestBlendAlpha = D3D12_BLEND_ONE; rt.BlendOpAlpha = D3D12_BLEND_OP_MAX;
+        rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        m_psoCoverage = MakePso(dev, d, "VfxLowRes");
+    }
+    // refine の、縁の画素を選ぶ版と、そこを飛ばす合成
+    {
+        const auto mk = ShaderCompiler::LoadFromFile(dir + L"VfxLowResMask_PS.cso"),
+                   cp = ShaderCompiler::LoadFromFile(dir + L"VfxLowResComposite_PS.cso");
+        g = {};
+        g.pRootSignature = m_rs.Get();
+        g.VS = { vsb.GetData(), vsb.GetSize() }; g.PS = { mk.GetData(), mk.GetSize() };
+        g.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        g.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID; g.RasterizerState.CullMode = D3D12_CULL_MODE_NONE; g.RasterizerState.DepthClipEnable = TRUE;
+        g.SampleMask = UINT_MAX; g.SampleDesc = {1, 0};
+        g.DSVFormat = kDepthFormat;
+        g.DepthStencilState.DepthEnable = TRUE;
+        g.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        g.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+        m_psoMask = MakePso(dev, g, "VfxLowRes");
+        g.PS = { cp.GetData(), cp.GetSize() };
+        g.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        g.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER;
+        g.NumRenderTargets = 1; g.RTVFormats[0] = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        auto& rt = g.BlendState.RenderTarget[0];
+        rt.BlendEnable = TRUE;
+        rt.SrcBlend = D3D12_BLEND_ONE; rt.DestBlend = D3D12_BLEND_SRC_ALPHA; rt.BlendOp = D3D12_BLEND_OP_ADD;
+        rt.SrcBlendAlpha = D3D12_BLEND_ZERO; rt.DestBlendAlpha = D3D12_BLEND_ONE; rt.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+        rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        m_psoCompositeMasked = MakePso(dev, g, "VfxLowRes");
+    }
+}
+
 void LowRes::ReleaseLevels()
 {
     if (m_levels[0].Empty()) return;
@@ -172,10 +202,12 @@ void LowRes::ReleaseLevels()
     m_ready = false; m_hasFrame = false;
 }
 
-bool LowRes::Resize(ID3D12Device* dev, DescriptorHeap* heap, u32 fullW, u32 fullH)
+bool LowRes::Resize(ID3D12Device* dev, DescriptorHeap* heap, u32 fullW, u32 fullH, bool wait)
 {
-    if (!m_created && !Create(dev, heap)) return false;
-    if (!m_rs || !m_psoReduce || !m_rtvHeap || fullW == 0 || fullH == 0) return false;
+    if (!m_created) Create(dev, heap);
+    if (wait) PsoQueue::Get().Wait(m_job);
+    if (!m_job || !m_job->Done()) return false;
+    if (!m_edgeRbMapped[3] || !m_psoDepthWrite || !m_psoComposite || !m_psoCoverage || !m_psoReduce || !m_rtvHeap || fullW == 0 || fullH == 0) return false;
     const bool leveled = reslevel::Active();
     if (m_ready && m_fullW == fullW && m_fullH == fullH && leveled == !m_levels[0].Empty()) return true;
     m_ready = false;
@@ -266,6 +298,8 @@ void LowRes::SetCommon(ID3D12GraphicsCommandList* cmd, DescriptorHeap* heap, con
     cb.i0[0] = p.fullDepthSrv; cb.i0[1] = m_colorSrv; cb.i0[2] = m_minmaxSrv; cb.i0[3] = m_minmaxUav;
     cb.dims[0] = float(p.fullW); cb.dims[1] = float(p.fullH); cb.dims[2] = float(m_w); cb.dims[3] = float(m_h);
     cb.i1[0] = p.countEdges ? 1u : 0u;
+    std::memcpy(&cb.i1[1], &p.smoothFar, sizeof(float));
+    std::memcpy(&cb.i1[2], &p.refine, sizeof(float));
     const D3D12_VIEWPORT vp{0.0f, 0.0f, float(w), float(h), 0.0f, 1.0f};
     const D3D12_RECT sc{0, 0, LONG(w), LONG(h)};
     cmd->RSSetViewports(1, &vp);
@@ -321,6 +355,52 @@ void LowRes::EndHalf(ID3D12GraphicsCommandList* cmd)
     m_hasFrame = true;
 }
 
+bool LowRes::MarkEdges(ID3D12GraphicsCommandList* cmd, DescriptorHeap* heap, const Params& p)
+{
+    if (!m_ready || m_maskFailed || p.refine <= 0.0f) return false;
+    ComPtr<ID3D12Device> dev;
+    if (FAILED(cmd->GetDevice(IID_PPV_ARGS(&dev)))) return false;
+    if (!m_maskHeap)
+    {
+        m_maskFailed = true;
+        if (!m_psoMask || !m_psoCompositeMasked) return false;
+        D3D12_DESCRIPTOR_HEAP_DESC dh{}; dh.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV; dh.NumDescriptors = 1;
+        if (FAILED(dev->CreateDescriptorHeap(&dh, IID_PPV_ARGS(&m_maskHeap)))) return false;
+        m_maskDsv = m_maskHeap->GetCPUDescriptorHandleForHeapStart();
+        m_maskFailed = false;
+    }
+    if (p.fullW > m_maskW || p.fullH > m_maskH)   // 大きい方へだけ作り直す（動的解像度で毎フレーム作らない）
+    {
+        const u32 w = std::max(p.fullW, m_maskW), h = std::max(p.fullH, m_maskH);
+        const D3D12_HEAP_PROPERTIES hp = Heap(D3D12_HEAP_TYPE_DEFAULT);
+        D3D12_RESOURCE_DESC d{};
+        d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; d.Width = w; d.Height = h; d.DepthOrArraySize = 1; d.MipLevels = 1;
+        d.Format = kDepthFormat; d.SampleDesc = {1, 0}; d.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
+        D3D12_CLEAR_VALUE cv{}; cv.Format = kDepthFormat;   // 0 で消す
+        if (m_mask) DeferredRelease::DeferObject(m_mask);
+        if (FAILED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_DEPTH_WRITE, &cv, IID_PPV_ARGS(&m_mask))))
+        {
+            m_maskFailed = true; m_maskBytes = 0;
+            Logger::Warn("UnoFX: 縁の描き直しのマスク {}x{} を作れない。半解像度のまま合成する", w, h);
+            return false;
+        }
+        m_mask->SetName(L"UnoFX edge mask");
+        dev->CreateDepthStencilView(m_mask.Get(), nullptr, m_maskDsv);
+        m_maskW = w; m_maskH = h; m_maskBytes = u64(w) * h * 4;
+    }
+    const D3D12_RECT rc{0, 0, LONG(p.fullW), LONG(p.fullH)};
+    cmd->ClearDepthStencilView(m_maskDsv, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 1, &rc);
+    ID3D12DescriptorHeap* heaps[] = { heap->GetHeap() };
+    cmd->SetDescriptorHeaps(1, heaps);
+    cmd->OMSetRenderTargets(0, nullptr, FALSE, &m_maskDsv);
+    cmd->SetGraphicsRootSignature(m_rs.Get());
+    cmd->SetPipelineState(m_psoMask.Get());
+    Transition(cmd, m_edge.Get(), m_edgeState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    SetCommon(cmd, heap, p, p.fullW, p.fullH);
+    cmd->DrawInstanced(3, 1, 0, 0);
+    return true;
+}
+
 void LowRes::Composite(ID3D12GraphicsCommandList* cmd, DescriptorHeap* heap, D3D12_CPU_DESCRIPTOR_HANDLE sceneRtv, const Params& p)
 {
     if (!m_ready) return;
@@ -333,11 +413,17 @@ void LowRes::Composite(ID3D12GraphicsCommandList* cmd, DescriptorHeap* heap, D3D
         cmd->CopyBufferRegion(m_edge.Get(), 0, m_edgeZero.Get(), 0, 4);
         Transition(cmd, m_edge.Get(), m_edgeState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     }
-    cmd->OMSetRenderTargets(1, &sceneRtv, FALSE, nullptr);
+    const bool masked = p.refine > 0.0f && m_psoCompositeMasked && m_mask;
+    cmd->OMSetRenderTargets(1, &sceneRtv, FALSE, masked ? &m_maskDsv : nullptr);
     cmd->SetGraphicsRootSignature(m_rs.Get());
-    cmd->SetPipelineState(m_psoComposite.Get());
+    cmd->SetPipelineState(masked ? m_psoCompositeMasked.Get() : m_psoComposite.Get());
     Params q = p;
     SetCommon(cmd, heap, q, p.fullW, p.fullH);
+    if (masked)   // 三角形の深度を 0.5 にして、GREATER = 選ばれていない（0 の）画素だけに描く
+    {
+        const D3D12_VIEWPORT vp{0.0f, 0.0f, float(p.fullW), float(p.fullH), 0.5f, 0.5f};
+        cmd->RSSetViewports(1, &vp);
+    }
     if (!count)
     {
         // カウンタの UAV は使わないが、ルートの UAV には有効なアドレスが要る（読み書きしない）

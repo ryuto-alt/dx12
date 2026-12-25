@@ -7,7 +7,7 @@ import path from "node:path";
 import { sha256, resampleArea, compareImages, judge, DEFAULT_TOLERANCE } from "./lib/imageDiff.mjs";
 import { resolveProject, REPO_ROOT } from "./lib/engine.mjs";
 import os from "node:os";
-import { loadGoldenEntries, loadBaseline, writeBaselineEntries } from "./lib/goldenStore.mjs";
+import { loadGoldenEntries, loadBaseline, writeBaselineEntries, baselineProblems } from "./lib/goldenStore.mjs";
 
 const solid = (w, h, r, g, b) => {
   const data = Buffer.alloc(w * h * 4);
@@ -174,8 +174,16 @@ test("リポジトリの entries と baseline: ID が重複せず、基準 PNG �
   const cfg = loadGoldenEntries(dir).scenes;
   const bl = loadBaseline(dir).scenes;
   assert.equal(new Set(cfg.map((s) => s.name)).size, cfg.length);
-  for (const s of cfg) assert.ok(bl[s.name], `baseline/${s.name}.json`);
-  assert.deepEqual(Object.keys(bl).filter((k) => !cfg.some((s) => s.name === k)), []);
+  assert.deepEqual(baselineProblems(cfg, { scenes: bl }), []);
+});
+test("baselineProblems: 基準の欠けを許すのは referenceOnly の印があるシーンだけ", () => {
+  const f = (scenes, ids) => baselineProblems(scenes, { scenes: Object.fromEntries(ids.map((k) => [k, {}])) }).map((x) => x.split(":")[0]);
+  assert.deepEqual(f([{ name: "a" }, { name: "r", group: "negative", referenceOnly: true }], ["a"]), []);
+  assert.deepEqual(f([{ name: "a" }], []), ["a"]);
+  assert.deepEqual(f([{ name: "n", group: "negative" }], []), ["n"]);                      // group だけでは許さない
+  assert.deepEqual(f([{ name: "r", group: "negative", referenceOnly: true }], ["r"]), ["r"]);
+  assert.deepEqual(f([{ name: "r", referenceOnly: true }], []), ["r"]);
+  assert.deepEqual(f([{ name: "a" }], ["a", "zombie"]), ["zombie"]);
 });
 test("既定の許容差: imageDiff が持ち、golden.mjs も visual_regression も同じ値を使う(写しを持たない)", async () => {
   assert.deepEqual({ ...DEFAULT_TOLERANCE }, { pixelThreshold: 12, maxDiffRatio: 0.001, maxMeanAbs: 0.25 });

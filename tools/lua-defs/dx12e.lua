@@ -2040,8 +2040,69 @@ ui = nil
 ---@field life? number 寿命秒（既定 0.06。毎フレーム呼べば連続ビーム）
 ---@field kind? "energy"|"electric"|"lightning"|"fire"|integer ビーム種別（既定 "energy"）
 
+---fx:spawn の当たり（.uvfx の events）
+---@class FxHit
+---@field name string 当たりの名前（例 "hit"）
+---@field x number ワールド座標
+---@field y number
+---@field z number
+---@field radius number 当たりの半径 m（scale を掛けた後）
+---@field entity? Entity 出したエフェクトのエンティティ
+
+---@class FxSpawnParams
+---@field asset string プリセット名（例 "p_slash_arcane"）か assets 相対の .uvfx
+---@field x? number
+---@field y? number
+---@field z? number
+---@field yaw? number 度。エフェクトの前は +Z
+---@field pitch? number 度
+---@field roll? number 度
+---@field scale? number 既定 1
+---@field timeScale? number 再生速度（既定 1。当たりの時刻も一緒に変わる）
+---@field life? number 消すまでの秒（省略 = エフェクトの長さ + 粒子が消えるまで。ループするものは消えない）
+---@field lights? boolean 周りを照らすか（既定 true）
+---@field screen? boolean 画面の揺れ・閃光などを効かせるか（既定 true）
+---@field seed? integer 形の種（省略 = 出すたびに変わる）
+---@field name? string エンティティ名
+---@field onEvent? fun(hit: FxHit) 当たりの時刻に 1 回ずつ呼ばれる
+
 ---@class Fx
 local Fx = {}
+
+---.uvfx のエフェクト（斬撃・魔法陣・爆発など）を 1 回再生して、終わったら消す。Play 中だけ
+---```lua
+---fx:spawn{ asset="p_slash_arcane", x=p.x, y=p.y, z=p.z, yaw=90,
+---          onEvent=function(hit) log(hit.name, hit.radius) end }
+---```
+---@param params FxSpawnParams
+---@return Entity? 出したエンティティ（名前違いなどは nil と警告ログ）
+function Fx:spawn(params) end
+
+---使う前に、エフェクトを裏で用意しておく（止まらない）。終わったかは fx:isReady() で見る
+---```lua
+---fx:preload{ "p_slash_arcane", "fx/boss.uvfx" }
+---```
+---@param names string[] プリセット名か assets 相対の .uvfx
+---@return integer 受け付けた数
+function Fx:preload(names) end
+
+---頼んだ用意が全部終わっていれば true
+---@return boolean
+function Fx:isReady() end
+
+---再生中の .uvfx の速さを変える（1 = ふつう、0 = 止める）
+---@param entity Entity
+---@param speed number
+---@return boolean Vfx を持たなければ false
+function Fx:setTimeScale(entity, speed) end
+
+---.uvfx の画面の反応（揺れ・閃光・暗転・放射ぼけ・色ずれ）の全体の強さ。Play の開始で 1 に戻る
+---@param amount number 0..1
+function Fx:setScreenAmount(amount) end
+
+---画面の反応の全体の強さ（0..1）
+---@return number
+function Fx:getScreenAmount() end
 
 ---パーティクルを飛散放出
 ---```lua

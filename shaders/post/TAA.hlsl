@@ -120,9 +120,11 @@ float4 TaaResolvePS(FSQuadVSOut i) : SV_TARGET
         // スカイボックス/未描画領域: 速度パスで描かれていないのでカメラ運動から復元する
         // （MotionBlur.hlsl と同じ深度再投影。空も TAA でアンチエイリアスされる）。
         float2 ndc   = float2(luv.x * 2.0 - 1.0, 1.0 - luv.y * 2.0);
-        float4 world = mul(invViewProj, float4(ndc, depth, 1.0));
+        // ★行列は転置済みで届くので、正しいのは mul(行, M)（TaaV2.hlsl / UpscalePrep.hlsl / MotionBlur.hlsl と同じ）。逆順だと
+        //   静止したカメラでも画面の反対側の履歴を読み、星・細い雲・空に重なったエフェクトの線が、にじみ・段・数珠になる。
+        float4 world = mul(float4(ndc, depth, 1.0), invViewProj);
         world /= (abs(world.w) > 1e-6 ? world.w : 1e-6);
-        float4 pc     = mul(prevViewProj, world);
+        float4 pc     = mul(world, prevViewProj);
         float2 prevNd = pc.xy / max(abs(pc.w), 1e-6);
         float2 prevUv = float2(prevNd.x * 0.5 + 0.5, 0.5 - prevNd.y * 0.5);
         vel = luv - prevUv;

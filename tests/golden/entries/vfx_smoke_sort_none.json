@@ -18,5 +18,6 @@
     ]
   },
   "note": "W2-D2: vfx_smoke_sort と同じ配置で sort:\"none\"（検査が効いていることの確認用）。ゴールデンではない（group:negative は通常の実行に含めず、基準も置かない）。tests/golden/projects/golden_core/vfx_sort_check.mjs が撮って vfx_smoke_sort と FLIP で比べる。",
-  "group": "negative"
+  "group": "negative",
+  "referenceOnly": true
 }

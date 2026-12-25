@@ -256,4 +256,116 @@ inline float SimplifyGeomError(const float* pos, size_t nv, const uint32_t* inId
     return std::sqrt(worst);
 }
 
+// ── 陰影の誤差（cooker 1.2）──
+//   なぜ要るか（2026-12-25）: 厚さ 6 mm の板ガラスを簡略化すると、表・裏・側面の頂点が 1 枚の三角形に混ざる。形のずれは 6 mm（遠目には 1 px 未満）
+//     なので幾何誤差だけだと合格になり、法線がねじれた三角形が日陰の面にくさび形の明るい切れ端として見えていた（影の方式には依らない）。
+//   測り方: 出力の面の各点について「同じ向きの法線（約 37 度以内）を持つ入力の面」までの距離を測る。逆に、入力の三角形と同じ向きの面が出力に残っているかも測る。
+//     見つからない / 遠いときは、間違った陰影が見える大きさ = その三角形の大きさ（sqrt(2 * 面積)）で頭打ちにする。
+//     なめらかな面や細かい凹凸は、近くに同じ向きの面が必ずあるので、ほとんど増えない。
+inline constexpr float kShadeCos = 0.8f;
+
+// 点 p に最も近い三角形上の点の重心座標 w（a, b, c）と距離の二乗。細長い三角形（薄い板の側面）で桁落ちするので double で計算する
+inline float PointTriBary(const float* p, const float* a, const float* b, const float* c, float w[3])
+{
+    double ab[3], ac[3], ap[3], bp[3], cp[3];
+    for (int k = 0; k < 3; ++k)
+    {
+        const double pk = p[k], ak = a[k], bk = b[k], ck = c[k];
+        ab[k] = bk - ak; ac[k] = ck - ak; ap[k] = pk - ak; bp[k] = pk - bk; cp[k] = pk - ck;
+    }
+    auto dot = [](const double* x, const double* y) { return x[0] * y[0] + x[1] * y[1] + x[2] * y[2]; };
+    const double d1 = dot(ab, ap), d2 = dot(ac, ap), d3 = dot(ab, bp), d4 = dot(ac, bp), d5 = dot(ab, cp), d6 = dot(ac, cp);
+    const double vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4, s = va + vb + vc;
+    double v = 0.0, u = 0.0;   // b, c の重み
+    if (d1 <= 0.0 && d2 <= 0.0) {}
+    else if (d3 >= 0.0 && d4 <= d3) v = 1.0;
+    else if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) v = d1 > d3 ? d1 / (d1 - d3) : 0.0;
+    else if (d6 >= 0.0 && d5 <= d6) u = 1.0;
+    else if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) u = d2 > d6 ? d2 / (d2 - d6) : 0.0;
+    else if (va <= 0.0 && d4 >= d3 && d5 >= d6) { const double den = (d4 - d3) + (d5 - d6); u = den > 0.0 ? (d4 - d3) / den : 0.0; v = 1.0 - u; }
+    else if (s > 0.0) { v = vb / s; u = vc / s; }
+    w[0] = static_cast<float>(1.0 - v - u); w[1] = static_cast<float>(v); w[2] = static_cast<float>(u);
+    double d = 0.0;
+    for (int k = 0; k < 3; ++k) { const double r = ap[k] - v * ab[k] - u * ac[k]; d += r * r; }
+    return static_cast<float>(d);
+}
+
+// 点 p から「法線 n（正規化済み）と向きが合う面」までの距離の二乗。cap2 より遠ければ cap2。stopBelow2 以下が見つかったら打ち切る。nrm は floatStride 個おき。
+inline float NearestSameFacing2(const TriGrid& g, const float* nrm, size_t stride, const float* p, const float* n, float cap2, float stopBelow2)
+{
+    int b[3], maxR = 0;
+    for (int k = 0; k < 3; ++k) { b[k] = g.Clampi(g.Coord(p[k], k), k); maxR = std::max(maxR, std::max(b[k], g.n[k] - 1 - b[k])); }
+    float best = cap2;
+    for (int r = 0; r <= maxR; ++r)
+    {
+        for (int z = std::max(b[2] - r, 0); z <= std::min(b[2] + r, g.n[2] - 1); ++z)
+            for (int y = std::max(b[1] - r, 0); y <= std::min(b[1] + r, g.n[1] - 1); ++y)
+            {
+                const bool shell = (z == b[2] - r || z == b[2] + r || y == b[1] - r || y == b[1] + r);
+                for (int x = std::max(b[0] - r, 0); x <= std::min(b[0] + r, g.n[0] - 1); ++x)
+                {
+                    if (!shell && x != b[0] - r && x != b[0] + r) continue;
+                    const size_t ci = (static_cast<size_t>(z) * g.n[1] + y) * g.n[0] + x;
+                    for (uint32_t s = g.start[ci]; s < g.start[ci + 1]; ++s)
+                    {
+                        const uint32_t* t = g.idx + static_cast<size_t>(g.items[s]) * 3;
+                        float w[3];
+                        const float d = PointTriBary(p, g.pos + static_cast<size_t>(t[0]) * 3, g.pos + static_cast<size_t>(t[1]) * 3, g.pos + static_cast<size_t>(t[2]) * 3, w);
+                        if (!(d < best)) continue;
+                        float m[3] = {0.0f, 0.0f, 0.0f};
+                        for (int v = 0; v < 3; ++v)
+                            for (int k = 0; k < 3; ++k) m[k] += w[v] * nrm[static_cast<size_t>(t[v]) * stride + k];
+                        const float len2 = m[0] * m[0] + m[1] * m[1] + m[2] * m[2], c = m[0] * n[0] + m[1] * n[1] + m[2] * n[2];
+                        if (!(c > 0.0f) || c * c < kShadeCos * kShadeCos * len2) continue;
+                        best = d;
+                        if (best <= stopBelow2) return best;
+                    }
+                }
+            }
+        const float bound = static_cast<float>(r) * g.minCell;
+        if (best <= bound * bound) break;
+    }
+    return best;
+}
+
+// 簡略化 1 回ぶんの陰影の誤差（メートル）。nrm = 頂点法線（nrmStride 個の float おき。先頭 3 つが法線）。
+inline float SimplifyShadeError(const float* pos, const float* nrm, size_t nrmStride, size_t nv, const uint32_t* inIdx, size_t inCount, const uint32_t* outIdx, size_t outCount)
+{
+    if (inCount < 3 || outCount < 3 || nv == 0) return 0.0f;
+    float lo[3] = {3.4e38f, 3.4e38f, 3.4e38f}, hi[3] = {-3.4e38f, -3.4e38f, -3.4e38f};
+    for (size_t v = 0; v < nv; ++v)
+        for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], pos[v * 3 + k]); hi[k] = std::max(hi[k], pos[v * 3 + k]); }
+    float worst = 0.0f;   // 二乗
+    static constexpr float kW[4][3] = {{1.0f / 3, 1.0f / 3, 1.0f / 3}, {0.5f, 0.5f, 0.0f}, {0.0f, 0.5f, 0.5f}, {0.5f, 0.0f, 0.5f}};
+    auto pass = [&](const uint32_t* from, size_t nFrom, const uint32_t* to, size_t nTo, int samples)
+    {
+        TriGrid g;
+        g.Build(pos, to, nTo, lo, hi);
+        for (size_t t = 0; t < nFrom; ++t)
+        {
+            const float* P[3]; const float* N[3];
+            for (int v = 0; v < 3; ++v) { P[v] = pos + static_cast<size_t>(from[t * 3 + v]) * 3; N[v] = nrm + static_cast<size_t>(from[t * 3 + v]) * nrmStride; }
+            const float e1[3] = {P[1][0] - P[0][0], P[1][1] - P[0][1], P[1][2] - P[0][2]}, e2[3] = {P[2][0] - P[0][0], P[2][1] - P[0][1], P[2][2] - P[0][2]};
+            const float cx = e1[1] * e2[2] - e1[2] * e2[1], cy = e1[2] * e2[0] - e1[0] * e2[2], cz = e1[0] * e2[1] - e1[1] * e2[0];
+            const float cap2 = std::sqrt(cx * cx + cy * cy + cz * cz);   // (sqrt(2 * 面積))^2
+            for (int s = 0; s < samples && cap2 > worst; ++s)
+            {
+                float p[3], n[3];
+                for (int k = 0; k < 3; ++k)
+                {
+                    p[k] = kW[s][0] * P[0][k] + kW[s][1] * P[1][k] + kW[s][2] * P[2][k];
+                    n[k] = kW[s][0] * N[0][k] + kW[s][1] * N[1][k] + kW[s][2] * N[2][k];
+                }
+                const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                if (!(len > 0.05f)) { worst = std::max(worst, cap2); break; }   // 向きが打ち消し合っている
+                for (float& k : n) k /= len;
+                worst = std::max(worst, NearestSameFacing2(g, nrm, nrmStride, p, n, cap2, worst));
+            }
+        }
+    };
+    pass(outIdx, outCount / 3, inIdx, inCount / 3, 4);
+    pass(inIdx, inCount / 3, outIdx, outCount / 3, 1);
+    return std::sqrt(worst);
+}
+
 } // namespace dx12e::vg::cook::geomerr

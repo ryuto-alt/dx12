@@ -18,6 +18,7 @@
 #define FOGV2_FLAG_DDGI      16u   // ambientMode=2 で DDGI を読める
 #define FOGV2_FLAG_STATICCSM 32u   // 静的 CSM 層（C5）を読める
 #define FOGV2_FLAG_SKYSH     64u   // 空の SH L1 を読める
+#define FOGV2_FLAG_SPATIAL   128u  // 隣の froxel とならす（spatialFilter）
 
 cbuffer FogV2Params : register(b1)
 {

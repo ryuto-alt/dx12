@@ -122,6 +122,7 @@ void SanitizeFog(VolumetricFogSettings& vf)
     vf.ambientMode       = std::clamp(vf.ambientMode, 0, 2);
     vf.particleFogMode   = std::min<u8>(vf.particleFogMode, 3);
     vf.dropletDiameterUm = ClampF(vf.dropletDiameterUm, 1.0f, 100.0f, d.dropletDiameterUm);
+    vf.localLightRadius  = ClampF(vf.localLightRadius, 0.05f, 20.0f, d.localLightRadius);
 }
 void SanitizeSsgi(SsgiSettings& s)
 {

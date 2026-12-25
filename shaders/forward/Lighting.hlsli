@@ -710,6 +710,12 @@ float3 AccumulatePunctualLightsCtx(float3 N, float3 V, float3 worldPos, UnoBrdfC
             radiance *= UnoV2MicroShadow(dot(N, Ldir), bc.v2Ao, bc.v2MicroK);
         [branch] if (bc.v2GeoK > 0.0)
             radiance *= UnoV2GeoTerminator(dot(bc.v2Ng, Ldir), bc.v2GeoK);
+        // UnoFX の光: 点光源の sinOuter = 鏡面を弱める量（ClusterLight::specular = 1 - これ。ほかの点光源は 0 なのでここへ来ない）。拡散は変えない
+        [branch] if (L.type < 0.5 && L.sinOuter > 0.0 && bc.v2Brdf != 0u)
+        {
+            Lo += UnoShadePunctualCtxV2(N, V, Ldir, Ldir, 1.0 - L.sinOuter, radiance, bc);
+            continue;
+        }
         // W2-C9: 球光（sourceRadius = L._pad）。鏡面の向きを反射ベクトルに最も近い球上の点へ、alpha' = saturate(alpha + r/(3d))、(alpha/alpha')^2 で正規化。拡散は点光源のまま。
         [branch] if ((bc.v2Brdf & UNO_BRDF2_SPHERE) != 0u && L._pad > 0.0)
         {

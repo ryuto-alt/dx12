@@ -951,6 +951,9 @@ void Application::DrawWorldSprites(ID3D12GraphicsCommandList* cmd, DirectX::XMMA
     if (!m_spriteRenderer || !m_scene) return;
 
     auto& sreg = m_scene->GetRegistry();
+    // 非表示 / 無効は描画リスト（BuildDrawList）と同じ条件: 目のアイコンは編集モードだけ、「有効」は Play でも。親の印も効く。
+    const bool hideActive     = m_engineMode == EngineMode::Editor && !m_isGameMode && eflags::AnyOf<EditorHidden>(sreg);
+    const bool disabledActive = eflags::AnyOf<EntityDisabled>(sreg);
     m_spriteRenderer->BeginWorldFrame();
     for (auto [e, sp] : sreg.view<const Sprite2D>().each())
     {
@@ -966,6 +969,8 @@ void Application::DrawWorldSprites(ID3D12GraphicsCommandList* cmd, DirectX::XMMA
                              "（スクリーン空間では既定シェーダーで描画）: {}", sp.shaderPath);
         }
         if (!sp.worldSpace || sp.texturePath.empty()) continue;
+        if (hideActive && eflags::IsHidden(sreg, e)) continue;
+        if (disabledActive && eflags::IsDisabled(sreg, e)) continue;
         if (!sreg.all_of<Transform>(e)) continue;
         const std::string absPath = PathResolver::AssetsDir() + sp.texturePath;
         std::wstring wpath = PathResolver::Utf8ToWide(absPath);

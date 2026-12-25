@@ -1,0 +1,24 @@
+{
+  "uvfx": 1,
+  "name": "p_impact_concrete",
+  "duration": 4.0,
+  "loop": false,
+  "budget": {"maxParticles": 94, "epicMs": 0.1, "peakMs": 0.2, "vramMB": 0.05},
+  "emitters": [
+    {"name": "grit", "maxParticles": 94, "spawn": {"rate": 0, "bursts": [{"t": 0.0, "count": 90}]}, "init": [{"module": "shape", "kind": "point"}, {"module": "velocity", "mode": "direction", "direction": [0, 1, 0], "speed": [1.5, 11.0], "spread": 60}, {"module": "lifetime", "range": [0.25, 0.8]}, {"module": "size", "start": [0.0008, 0.0034], "end": [0.0006, 0.0024]}, {"module": "color", "start": [0.3, 0.293, 0.28, 1], "end": [0.3, 0.293, 0.28, 1], "variation": 0.3}], "update": [{"module": "gravity", "value": [0, -9.8, 0]}, {"module": "drag", "coefficient": 1.5}], "render": {"kind": "sprite", "blend": "alpha", "fade": "none", "softDistance": 0.02, "sort": "auto", "intensity": 1.0, "stretch": 5.0}}
+  ],
+  "layers": [
+    {"name": "mark", "shader": "HitMark", "grid": [1, 1], "instances": 1, "blend": "alpha", "start": 0.0, "duration": 4.0, "intensity": 1.0, "bounds": 0.8, "order": -10, "colorA": [0.56, 0.545, 0.52, 1], "colorB": [0.05, 0.047, 0.044, 1], "colorC": [0, 0, 0, 1], "params": {"p0": [0, 0.011, 0.042, 0.022], "p1": [0.15, 0.55, 0, 0.13], "p2": [3.2, 0, 0, 0]}},
+    {"name": "chips", "shader": "HitChip", "grid": [6, 4], "instances": 48, "blend": "solid", "start": 0.0, "duration": 1.6, "intensity": 1.0, "bounds": 3.5, "order": 0, "colorA": [0.52, 0.5, 0.47, 1], "colorB": [0.3, 0.29, 0.275, 1], "colorC": [0, 0, 0, 1], "params": {"p0": [1.2, 8.0, 62, 0.9], "p1": [0.003, 0.024, 0.8, 1.5], "p2": [0, 1.25, 0.35, 0.0035]}},
+    {"name": "jets", "shader": "HitPuff", "grid": [1, 1], "instances": 220, "blend": "alpha", "start": 0.0, "duration": 0.62, "intensity": 1.0, "bounds": 1.6, "order": 3, "softDistance": 0.06, "colorA": [0, 0, 0, 1], "colorB": [0.345, 0.338, 0.325, 1], "colorC": [1, 1, 1, 1], "params": {"p0": [46, 0.8, 14.0, 11.0], "p1": [0.012, 0.074, 0.2, 0.62], "p2": [0.6, 11, 1.2, 0.0], "p3": [3.0, 5.0, 0.12, 0.0], "p4": [0, 0, 0, 0]}},
+    {"name": "ring", "shader": "HitPuff", "grid": [1, 1], "instances": 26, "blend": "alpha", "start": 0.0, "duration": 0.7, "intensity": 1.0, "bounds": 1.6, "order": 2, "softDistance": 0.06, "colorA": [0, 0, 0, 1], "colorB": [0.345, 0.338, 0.325, 1], "colorC": [1, 1, 1, 1], "params": {"p0": [40, 1.5, 7.0, 9.0], "p1": [0.03, 0.13, 0.3, 0.7], "p2": [0.55, 6, 0.6, 1.0], "p3": [2.2, 2.0, 0.25, 0.05], "p4": [0, 0, 0, 0]}},
+    {"name": "haze", "shader": "HitPuff", "grid": [1, 1], "instances": 24, "blend": "alpha", "start": 0.0, "duration": 1.5, "intensity": 1.0, "bounds": 1.6, "order": 1, "softDistance": 0.06, "colorA": [0, 0, 0, 1], "colorB": [0.345, 0.338, 0.325, 1], "colorC": [1, 1, 1, 1], "params": {"p0": [46, 0.4, 5.0, 6.0], "p1": [0.045, 0.23, 0.7, 1.5], "p2": [0.34, 7, 0.12, 0.2], "p3": [1.5, 1.2, 0.0, 0.16], "p4": [0, 0, 0, 0]}},
+    {"name": "sparks", "shader": "HotSpark", "grid": [8, 1], "instances": 6, "blend": "add", "start": 0.0, "duration": 0.16, "intensity": 0.7, "bounds": 4.0, "order": 4, "colorA": [7.0, 2.2, 0.35, 1], "colorB": [3.0, 0.35, 0.03, 1], "colorC": [14, 10, 5, 1], "params": {"p0": [4, 14, 0.0016, 0.004], "p1": [0.04, 0.14, 0.004, 0], "p2": [9.8, 2.6, 0.012, -99], "p3": [0, 1, 0, 60], "p4": [1, 0.4, 0.35, 0.35], "p5": [0, 0, 0, 0]}}
+  ],
+  "lights": [
+    {"offset": [0, 0.12, 0], "color": [1.0, 0.66, 0.36], "intensity": 1.2, "range": 1.6, "start": 0.0, "duration": 0.035, "envelope": [[0, 1], [0.35, 0.5], [1, 0]]}
+  ],
+  "events": [
+    {"t": 0.0, "name": "hit", "offset": [0, 0, 0], "radius": 0.3}
+  ]
+}

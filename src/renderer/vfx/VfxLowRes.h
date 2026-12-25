@@ -10,6 +10,7 @@
 #include <wrl/client.h>
 
 #include "core/Types.h"
+#include "renderer/vfx/VfxPsoQueue.h"
 #include "graphics/ResolutionLevels.h"
 
 namespace dx12e
@@ -36,16 +37,20 @@ public:
         u32   fullW = 0, fullH = 0;         // 全解像度（内部解像度）
         u32   fullDepthSrv = 0;             // 全解像度の NDC 深度の SRV（共有ヒープの番号）
         bool  countEdges = false;           // 合成で縁の画素を数える
+        float refine = 0.0f;                // > 0: 縁の画素を MarkEdges で選び、合成はそこを飛ばす（後から原寸で描く）。値 = 縁とみなす変化の大きさ
+        float smoothFar = 0.0f;             // > 0: 深度の近さで重みを付けて混ぜる（layers）。値 = 描いた物の一番奥の線形深度。そこより奥の面は同じ深さとみなす
     };
 
     // パイプラインと資源を作る（最初の半解像度の描画の前に 1 回。失敗したら false で、以後 Ready() は false のまま）
     bool Create(ID3D12Device* dev, DescriptorHeap* heap);
     // 全解像度が変わったら作り直す。false = 作れない（呼ぶ側は全解像度で描く）
-    bool Resize(ID3D12Device* dev, DescriptorHeap* heap, u32 fullW, u32 fullH);
+    //   PSO は裏で作る。wait = false なら、出来るまで false を返し、その間は Pending() が true
+    bool Resize(ID3D12Device* dev, DescriptorHeap* heap, u32 fullW, u32 fullH, bool wait);
     bool Ready() const { return m_ready; }
+    bool Pending() const { return m_job && !m_job->Done(); }
     u32  Width() const { return m_w; }
     u32  Height() const { return m_h; }
-    u64  VramBytes() const { return m_vram; }
+    u64  VramBytes() const { return m_vram + m_maskBytes; }
 
     // ---- 1 フレームの流れ（VfxDraw の機能の中。全解像度の深度は SRV を含む状態であること）----
     // 深度の縮小: 最小 / 最大の線形深度（CS）と、最大の NDC 深度の半解像度の D32（PS）
@@ -53,6 +58,10 @@ public:
     // 半解像度の組の描画を始める（RT をクリアして張る。D32 は読み取り専用）。この後、呼び出し側が自前のルートシグネチャ / PSO で描く
     void BeginHalf(ID3D12GraphicsCommandList* cmd);
     void EndHalf(ID3D12GraphicsCommandList* cmd);
+    // 原寸で描き直す縁の画素を選ぶ（EndHalf の後、Composite の前）。false = 使えない（呼ぶ側は refine を 0 にして、全部を合成する）
+    //   描き直しは、MaskDsv() を張り、ビューポートの深度を 0.5〜1、比較を LESS_EQUAL にすると、選んだ画素だけになる
+    bool MarkEdges(ID3D12GraphicsCommandList* cmd, DescriptorHeap* heap, const Params& p);
+    D3D12_CPU_DESCRIPTOR_HANDLE MaskDsv() const { return m_maskDsv; }
     // 半解像度の RT をシーンへ合成する（scene * T + C）
     void Composite(ID3D12GraphicsCommandList* cmd, DescriptorHeap* heap, D3D12_CPU_DESCRIPTOR_HANDLE sceneRtv, const Params& p);
     // 半解像度の組の 1 - T を、合成と同じ方法でアップサンプルして反応マスク（R8）へ MAX で足す（PI-03 の被覆の口）
@@ -76,11 +85,20 @@ private:
     void Transition(ID3D12GraphicsCommandList* cmd, ID3D12Resource* r, D3D12_RESOURCE_STATES& cur, D3D12_RESOURCE_STATES to);
     void SetCommon(ID3D12GraphicsCommandList* cmd, DescriptorHeap* heap, const Params& p, u32 w, u32 h);
 
+    void CreatePsos(ID3D12Device* dev);
+    PsoQueue::Handle m_job;
     bool m_ready = false, m_created = false, m_hasFrame = false;
     u32  m_w = 0, m_h = 0, m_fullW = 0, m_fullH = 0;
     u64  m_vram = 0;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rs;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoReduce, m_psoDepthWrite, m_psoComposite, m_psoCoverage;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoMask, m_psoCompositeMasked;   // refine のときだけ作る
+    Microsoft::WRL::ComPtr<ID3D12Resource> m_mask;
+    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> m_maskHeap;
+    D3D12_CPU_DESCRIPTOR_HANDLE m_maskDsv{};
+    u32  m_maskW = 0, m_maskH = 0;
+    u64  m_maskBytes = 0;
+    bool m_maskFailed = false;
     Microsoft::WRL::ComPtr<ID3D12Resource> m_color, m_minmax, m_depth;
     LeveledTexture m_levels[3];   // 動的解像度の間だけ（color / minmax / depth）
     void ReleaseLevels();         // 段階の組を手放し、元の記述子の番号へ戻す

@@ -14,7 +14,7 @@ static int g_failures = 0, g_checks = 0;
 int main()
 {
     // ---- 数と上限 ----
-    CHECK(GpuTimer::Count == 52);
+    CHECK(GpuTimer::Count == 53);
     CHECK(GpuTimer::kMaxScopes == 64);
     CHECK(GpuTimer::Count <= 64);
 
@@ -72,6 +72,8 @@ int main()
     CHECK(GpuTimer::IsLeaf(GpuTimer::Upscale));
     CHECK(GpuTimer::IsLeaf(GpuTimer::VfxSim));
     CHECK(GpuTimer::IsLeaf(GpuTimer::GameHud));
+    CHECK(GpuTimer::IsLeaf(GpuTimer::VgResolve));
+    CHECK(GpuTimer::Info(GpuTimer::VgResolve).parent == GpuTimer::Total);   // MainScene の区間の外（手前）で描く
     CHECK(!GpuTimer::IsLeaf(GpuTimer::Count));
 
     // ---- 別名の解決（大文字小文字を無視）----

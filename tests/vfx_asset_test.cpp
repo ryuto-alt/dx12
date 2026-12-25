@@ -170,6 +170,8 @@ int main(int argc, char** argv)
     // 未知のキーは警告（読み込める）
     const ParseResult w2 = ParseUvfx("{\"uvfx\":1,\"zzz\":1,\"emitters\":[{\"update\":[{\"module\":\"drag\",\"foo\":1}]}]}");
     CHECK(w2.ok && w2.warnings.size() == 2);
+    const ParseResult wb = ParseUvfx("{\"uvfx\":1,\"budget\":{\"epicMs\":3.0},\"emitters\":[{}]}");   // 説明用の項目。警告しない
+    CHECK(wb.ok && wb.warnings.empty());
 
     // 同梱のアセットが読める（引数でパスを渡されたとき）
     for (int i = 1; i < argc; ++i)

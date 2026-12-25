@@ -1,0 +1,113 @@
+{
+  "uvfx": 1,
+  "name": "p_fire_wall",
+  "duration": 3.2,
+  "loop": true,
+  "budget": {"maxParticles": 110, "epicMs": 3.0, "peakMs": 5.0, "vramMB": 40},
+  "emitters": [
+    {
+      "name": "sparks",
+      "maxParticles": 80,
+      "spawn": {"rate": 46},
+      "init": [
+        {"module": "shape", "kind": "box", "size": [1.9, 0.5, 0.14]},
+        {"module": "velocity", "mode": "direction", "direction": [0.18, 1, 0.05], "speed": [1.5, 7.5], "spread": 42},
+        {"module": "lifetime", "range": [0.4, 1.7]},
+        {"module": "size", "start": [0.003, 0.012], "end": [0.002, 0.005]},
+        {"module": "color", "start": [11, 3.6, 0.6, 1], "end": [1.6, 0.16, 0.01, 1], "variation": 0.75}
+      ],
+      "update": [
+        {"module": "gravity", "value": [0, 0.8, 0]},
+        {"module": "drag", "coefficient": 0.9},
+        {"module": "curlNoise", "strength": 11.0, "scale": 1.4, "speed": 1.1}
+      ],
+      "render": {"kind": "sprite", "blend": "additive", "fade": "quad", "softDistance": 0.05, "sort": "none", "intensity": 1.0, "stretch": 10.0}
+    },
+    {
+      "name": "embers",
+      "maxParticles": 30,
+      "spawn": {"rate": 12},
+      "init": [
+        {"module": "shape", "kind": "box", "size": [1.9, 0.5, 0.14]},
+        {"module": "velocity", "mode": "direction", "direction": [0.18, 1, 0.05], "speed": [0.8, 3.0], "spread": 34},
+        {"module": "lifetime", "range": [1.2, 2.5]},
+        {"module": "size", "start": [0.008, 0.024], "end": [0.003, 0.008]},
+        {"module": "color", "start": [5.0, 1.3, 0.16, 1], "end": [0.9, 0.07, 0.004, 1], "variation": 0.75}
+      ],
+      "update": [
+        {"module": "gravity", "value": [0, 0.8, 0]},
+        {"module": "drag", "coefficient": 1.3},
+        {"module": "curlNoise", "strength": 7.0, "scale": 1.4, "speed": 1.1}
+      ],
+      "render": {"kind": "sprite", "blend": "additive", "fade": "quad", "softDistance": 0.05, "sort": "none", "intensity": 1.0, "stretch": 2.5}
+    }
+  ],
+  "layers": [
+    {
+      "name": "ground",
+      "shader": "GroundMark",
+      "grid": [1, 1],
+      "instances": 1,
+      "blend": "alpha",
+      "start": 0.0,
+      "duration": 0.0,
+      "offset": [0, 0, 0],
+      "intensity": 1.0,
+      "envelope": [[0, 1], [1, 1]],
+      "softDistance": 0.0,
+      "order": -10,
+      "resolution": "half",
+      "bounds": 5.0,
+      "colorA": [2.6, 0.42, 0.025, 1],
+      "colorB": [0.1, 0.08, 0.06, 1],
+      "colorC": [0.014, 0.012, 0.011, 1],
+      "params": {"p0": [2.2, 0.6, 0.88, 0.4], "p1": [1.6, 0.8, 0, 0], "p2": [0.8, 2.8, 0.5, 0.9], "p3": [0.3, 2.5, 0.4, 0]}
+    },
+    {
+      "name": "heat",
+      "shader": "HeatHaze",
+      "grid": [1, 1],
+      "instances": 1,
+      "blend": "distort",
+      "start": 0.0,
+      "duration": 0.0,
+      "offset": [0.3, 0.2, 0],
+      "intensity": 1.0,
+      "envelope": [[0, 1], [1, 1]],
+      "softDistance": 0.3,
+      "order": -1,
+      "resolution": "full",
+      "bounds": 5.0,
+      "params": {"p0": [5.2, 6.4, 0.018, 2.0], "p1": [0.3, 0, 0, 0]}
+    },
+    {
+      "name": "flames",
+      "shader": "FireWall",
+      "volume": "engine/vfx2/volumes/fire_wall.uvol",
+      "grid": [1, 1],
+      "instances": 1,
+      "blend": "alpha",
+      "start": 0.0,
+      "duration": 0.0,
+      "offset": [0, 0, 0],
+      "intensity": 1.0,
+      "envelope": [[0, 1], [1, 1]],
+      "softDistance": 0.0,
+      "order": 1,
+      "resolution": "half",
+      "refine": 0.9,
+      "bounds": 5.5,
+      "light": {"res": 96, "sigma": 14, "edge": [0.03, 0.25], "fire": [0.2, 0.9], "rise": 0.4, "shadow": 0.5},
+      "colorA": [1, 1, 1, 1],
+      "colorB": [0.055, 0.05, 0.047, 1],
+      "params": {"p0": [1.9, 0.16, 1.7, 0.11], "p1": [0.24, 0.86, 1.25, 3.4], "p2": [0.3, 2.5, 3.9, 4.7], "p3": [0.17, 0.26, 0.28, 0.4]}
+    }
+  ],
+  "lights": [
+    {"offset": [-0.5, 0.75, 0], "color": [1.0, 0.45, 0.15], "intensity": 12.0, "range": 9.0, "start": 0.0, "duration": 3.2, "rise": 0.36, "envelope": [[0.000, 1.24], [0.067, 1.12], [0.133, 0.98], [0.200, 1.11], [0.267, 1.11], [0.333, 1.00], [0.400, 0.88], [0.467, 0.96], [0.533, 0.87], [0.600, 0.82], [0.667, 0.72], [0.733, 0.81], [0.800, 0.99], [0.867, 1.04], [0.933, 1.11], [1.000, 1.24]], "flicker": {"amount": 0.22, "speed": 5.0}, "castShadow": true},
+    {"offset": [1.1, 0.7, 0], "color": [1.0, 0.45, 0.15], "intensity": 6.0, "range": 9.0, "start": 0.0, "duration": 3.2, "rise": 0.75, "envelope": [[0.000, 1.08], [0.067, 0.94], [0.133, 0.90], [0.200, 0.99], [0.267, 1.21], [0.333, 1.23], [0.400, 1.13], [0.467, 0.87], [0.533, 0.72], [0.600, 0.80], [0.667, 0.92], [0.733, 0.89], [0.800, 1.02], [0.867, 1.17], [0.933, 1.05], [1.000, 1.08]], "flicker": {"amount": 0.25, "speed": 4.1}}
+  ],
+  "events": [
+    {"t": 0.4, "name": "burn", "offset": [0, 0.5, 0], "radius": 2.0}
+  ]
+}

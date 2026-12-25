@@ -11,6 +11,7 @@
 #include "core/OffscreenShot.h"
 #include "core/mcp/FleetGuard.h"
 #include "core/mcp/McpImageEncode.h"
+#include "renderer/FrameAccumPass.h"
 #include "renderer/LinearCapturePass.h"
 
 #include <algorithm>
@@ -75,6 +76,29 @@ bool Application::SetupFinalShotOptions(const nlohmann::json& params, std::strin
             if (n.second) { if (!fs.offFormats.empty()) fs.offFormats += ","; fs.offFormats += n.first; }
     }
 
+    // ---- 時間をかけて描く撮影 ----
+    if (params.contains("accumulate"))
+    {
+        const nlohmann::json& a = params["accumulate"];
+        if (!a.is_object()) { err = "accumulate must be an object {samples, shutter, fps, stride, steps, full, light}"; return false; }
+        for (const auto& kv : a.items())
+            if (kv.key() == "full" ? !kv.value().is_boolean() : !kv.value().is_number() ||
+                (kv.key() != "samples" && kv.key() != "shutter" && kv.key() != "fps" && kv.key() != "stride" && kv.key() != "steps" && kv.key() != "light"))
+            { err = "accumulate." + kv.key() + ": unknown key or wrong type (samples, shutter, fps, stride, steps, light = number / full = bool)"; return false; }
+        vfx::ShotQuality q;
+        const double n = a.value("samples", 16.0);
+        q.shutter = a.value("shutter", q.shutter); q.fps = a.value("fps", q.fps); q.stride = a.value("stride", q.stride);
+        q.steps = a.value("steps", q.steps); q.full = a.value("full", q.full); q.light = a.value("light", q.light);
+        const auto in = [](double v, double lo, double hi) { return v >= lo && v <= hi; };   // NaN も落ちる
+        if (!in(n, 1, vfx::kMaxShotSamples) || !in(q.shutter, 0, 1) || !in(q.fps, 1, 1000) || !in(q.stride, 0.05, 4) || !in(q.steps, 0.25, 16) || !(q.light == 0.0f || in(q.light, 0.25, 4)))
+        {
+            err = "accumulate: samples 1..256 / shutter 0..1 / fps 1..1000 / stride 0.05..4 / steps 0.25..16 / light 0 or 0.25..4";
+            return false;
+        }
+        q.samples = static_cast<u32>(n);
+        fs.accum = q;
+    }
+
     // ---- 解像度 ----
     uint32_t w = 0, h = 0;
     if (params.contains("width"))  w = static_cast<uint32_t>((std::max)(0, params.value("width", 0)));
@@ -125,6 +149,7 @@ bool Application::SetupFinalShotOptions(const nlohmann::json& params, std::strin
 void Application::ServiceOffscreenShot()
 {
     auto& fs = Sub<McpIoState>().finalShot;
+    if (!fs.AccumWanted()) Sub<McpIoState>().frameAccum.reset();   // 平均の置き場は、使い終わったら GPU の完了後に返る（DeferredRelease）
     if (!m_offscreenWasActive && !fs.OffscreenActive()) return;
 
     // 終了後の後始末: 出力先 RT を最小へ縮める（大きな RT を持ち続けない）
@@ -144,7 +169,7 @@ void Application::ServiceOffscreenShot()
         //   render_scale < 1（DLSS でない）のときは UpdateRenderResolution が 撮影解像度 × render_scale へ切り替えるので、期待値も同じ式で出す。
         {
             u32 ow = fs.offW, oh = fs.offH, opw = fs.offW, oph = fs.offH;
-            if (DlssWanted() || m_renderScale < 1.0f) ComputeRenderSizes(fs.offW, fs.offH, ow, oh, opw, oph);
+            if (DlssWanted() || (m_renderScale < 1.0f && fs.accum.samples == 0)) ComputeRenderSizes(fs.offW, fs.offH, ow, oh, opw, oph);
             if (m_postW != opw || m_postH != oph) return;   // まだ切り替わっていない
         }
 

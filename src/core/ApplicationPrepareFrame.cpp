@@ -6,6 +6,8 @@
 // ===========================================================================
 #include "core/ApplicationRenderInternal.h"
 #include "renderer/QualityLimits.h"
+#include "renderer/TaaJitter.h"
+#include "renderer/vfx/VfxRuntime.h"
 
 namespace dx12e
 {
@@ -64,6 +66,11 @@ void Application::PrepareFrame(RenderFrameContext& frame)
         if (m_volumetricFogPass) m_volumetricFogPass->ResetTemporalPhase();
         if (m_screenSpaceGi)     m_screenSpaceGi->ResetTemporalPhase();
     }
+
+    // 時間をかけて描く撮影（accumulate）の k 枚目の値。平均の最中でなければ、何もしない値になる
+    const McpFinalShot& accumShot = Sub<McpIoState>().finalShot;
+    const bool shotAccum = accumShot.Accumulating();
+    vfx::Runtime::Get().SetShot(shotAccum ? vfx::MakeShotSample(accumShot.accum, static_cast<u32>(accumShot.accumIndex)) : vfx::ShotSample{});
 
     // ===== フット IK（接地補正）=====
     // 物理ステップが終わった後・スキニングバッファのアップロード前に走らせる
@@ -453,13 +460,18 @@ void Application::PrepareFrame(RenderFrameContext& frame)
         AppAccess::TaauWanted(*this) ? upscale::JitterPhaseCount(rW, (m_postW > 0) ? m_postW : rW)   // W2-RQ-C9: TAAU は DLSS と同じ位相数（8 × (出力/内部)²）
                                      : static_cast<u32>(taaCfg.sampleCount), rW, rH, taaCfg.jitterScale);
     else                  m_taaJitterNdc = {0.0f, 0.0f};
+    if (shotAccum && taaViewOk)   // 画素の中を samples 個の位置で埋める（平均すると、そのまま縁の階段が消える）
+    {
+        const TaaJitterNdc j = ComputeTaaJitterNdc(static_cast<u32>(accumShot.accumIndex), rW, rH, 1.0f);
+        m_taaJitterNdc = accumShot.accum.samples > 1 ? XMFLOAT2{j.x, j.y} : XMFLOAT2{0.0f, 0.0f};
+    }
     const XMFLOAT2 jitterNdc = m_taaJitterNdc;
 
     // ラスタライズ用（ジッタあり）と、計算用（ジッタなし）を明確に分ける。
     //   camVPJ … 深度プリパス/フォワード/パーティクル/スプライト＝実際に画を出すもの全部
     //   camVP  … 再投影・深度線形化・太陽投影・カスケード分割・ピッキング＝ジッタ厳禁のもの
     const XMMATRIX camVP  = m_camera->GetViewProjMatrix();
-    const XMMATRIX camVPJ = taaActive
+    const XMMATRIX camVPJ = (taaActive || shotAccum)
         ? XMMatrixMultiply(m_camera->GetViewMatrix(),
               XMMatrixMultiply(m_camera->GetProjectionMatrix(),
                                XMMatrixTranslation(jitterNdc.x, jitterNdc.y, 0.0f)))

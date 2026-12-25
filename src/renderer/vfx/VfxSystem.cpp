@@ -1,3 +1,4 @@
+#include "graphics/PsoCache.h"
 #include "renderer/vfx/VfxSystem.h"
 
 #include <algorithm>
@@ -11,6 +12,9 @@
 #include "core/Logger.h"
 #include "core/PathResolver.h"
 #include "core/vfs/Vfs.h"
+#include "ecs/EditorFlags.h"
+#include "ecs/components/Lights.h"
+#include "ecs/components/NameTag.h"
 #include "ecs/components/Transform.h"
 #include <entt/entt.hpp>
 #include "ecs/components/VfxComponent.h"
@@ -18,11 +22,14 @@
 #include "graphics/DeferredRelease.h"
 #include "graphics/GpuMarker.h"
 #include "graphics/GpuTimer.h"
+#include "renderer/LightBudget.h"
 #include "renderer/ViewDesc.h"
 #include "renderer/vfx/VfxCurl.h"
 #include "renderer/vfx/VfxFlipbook.h"
+#include "renderer/vfx/VfxLightShadow.h"
 #include "renderer/FrameConstants.h"
 #include "renderer/vfx/VfxRuntime.h"
+#include "renderer/vfx/VfxScreenMath.h"
 #include "renderer/vfx/VfxSort.h"
 #include "resource/ShaderCompiler.h"
 
@@ -123,6 +130,7 @@ VfxSystem::VfxSystem() { g_activeSystem = this; }
 VfxSystem::~VfxSystem()
 {
     if (g_activeSystem == this) g_activeSystem = nullptr;
+    PsoQueue::Get().Stop();   // 裏の仕事は、このオブジェクトの中へ書く
     if (m_opsMapped && m_opsUpload) m_opsUpload->Unmap(0, nullptr);
     if (m_simViewMapped && m_simViewUpload) m_simViewUpload->Unmap(0, nullptr);
     if (m_sortInstMapped && m_sortInstUpload) m_sortInstUpload->Unmap(0, nullptr);
@@ -161,9 +169,7 @@ bool VfxSystem::CreatePipelines(ID3D12Device* dev)
         D3D12_ROOT_SIGNATURE_DESC d{};
         d.NumParameters = 5; d.pParameters = p; d.NumStaticSamplers = 1; d.pStaticSamplers = &s;
         d.Flags = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
-        ComPtr<ID3DBlob> blob, err;
-        if (FAILED(D3D12SerializeRootSignature(&d, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err))) return false;
-        if (FAILED(dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&m_simRS)))) return false;
+        if (!MakeRootSignature(dev, d, m_simRS)) return false;
     }
     {
         D3D12_ROOT_PARAMETER p[3]{};
@@ -187,9 +193,7 @@ bool VfxSystem::CreatePipelines(ID3D12Device* dev)
                 | D3D12_ROOT_SIGNATURE_FLAG_DENY_HULL_SHADER_ROOT_ACCESS
                 | D3D12_ROOT_SIGNATURE_FLAG_DENY_DOMAIN_SHADER_ROOT_ACCESS
                 | D3D12_ROOT_SIGNATURE_FLAG_DENY_GEOMETRY_SHADER_ROOT_ACCESS;
-        ComPtr<ID3DBlob> blob, err;
-        if (FAILED(D3D12SerializeRootSignature(&d, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err))) return false;
-        if (FAILED(dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&m_drawRS)))) return false;
+        if (!MakeRootSignature(dev, d, m_drawRS)) return false;
     }
     const std::wstring dir = PathResolver::ShaderDirW();
     auto cs = [&](const wchar_t* name, ComPtr<ID3D12PipelineState>& out) -> bool
@@ -200,7 +204,7 @@ bool VfxSystem::CreatePipelines(ID3D12Device* dev)
         D3D12_COMPUTE_PIPELINE_STATE_DESC pso{};
         pso.pRootSignature = m_simRS.Get();
         pso.CS = { bc.GetData(), bc.GetSize() };
-        return SUCCEEDED(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&out)));
+        return (out = MakePso(dev, pso, "VfxSim")) != nullptr;
     };
     if (!cs(L"VfxEmit_CS.cso", m_psoEmit) || !cs(L"VfxSim_CS.cso", m_psoSim) ||
         !cs(L"VfxClear_CS.cso", m_psoClear) || !cs(L"VfxStatClear_CS.cso", m_psoStatClear)) return false;
@@ -226,14 +230,14 @@ bool VfxSystem::CreatePipelines(ID3D12Device* dev)
     g.NumRenderTargets = 1;
     g.RTVFormats[0] = kSceneColorFmt;
     g.SampleDesc = {1, 0};
-    if (FAILED(dev->CreateGraphicsPipelineState(&g, IID_PPV_ARGS(&m_psoDraw)))) return false;
+    if (!(m_psoDraw = MakePso(dev, g, "VfxDraw"))) return false;
     // フリップブック（BD7）。無くても UnoFX は動く（flipbook はスプライトへ縮退する）
     auto fvs = ShaderCompiler::LoadFromFile(dir + L"VfxSpriteDraw_VS.cso");
     auto fps = ShaderCompiler::LoadFromFile(dir + L"VfxSpriteDraw_PS.cso");
     if (fvs.GetSize() == 0 || fps.GetSize() == 0) { Logger::Warn("UnoFX: フリップブックの描画シェーダを読めない（Shaders を先にビルド）。flipbook はスプライトで描く"); return true; }
     g.VS = { fvs.GetData(), fvs.GetSize() };
     g.PS = { fps.GetData(), fps.GetSize() };
-    if (FAILED(dev->CreateGraphicsPipelineState(&g, IID_PPV_ARGS(&m_psoFlip)))) Logger::Warn("UnoFX: フリップブックの PSO を作れない。flipbook はスプライトで描く");
+    if (!(m_psoFlip = MakePso(dev, g, "VfxFlip"))) Logger::Warn("UnoFX: フリップブックの PSO を作れない。flipbook はスプライトで描く");
     return true;
 }
 
@@ -357,14 +361,21 @@ bool VfxSystem::EnsureGpu(StageCtx& ctx, bool wait)
     }
     if (!m_gpuBase)
     {
-        if (!CreatePipelines(dev.Get()) || !CreateBuffers(dev.Get(), ctx))
+        if (!m_pipeJob)
+        {
+            m_pipeJob = PsoQueue::Get().Submit([this, dev] { m_pipeOk = CreatePipelines(dev.Get()); }, true);
+            m_sortJob = PsoQueue::Get().Submit([this, dev] { m_sortOk = CreateSortResources(dev.Get()); }, true);
+            // 64^3 のカール場の生成（約 240 万回のノイズ評価）も別スレッドへ。出来るまで今フレームは見送る
+            m_curlFuture = std::async(std::launch::async, [] { return GenerateCurlFieldHalf(); });
+        }
+        if (wait) { PsoQueue::Get().Wait(m_pipeJob); PsoQueue::Get().Wait(m_sortJob); }
+        if (!m_pipeJob->Done() || !m_sortJob->Done()) return false;
+        if (!m_pipeOk || !CreateBuffers(dev.Get(), ctx))
         {
             FailGpu("UnoFX: GPU リソース / パイプラインを作れなかった（ログとシェーダの .cso を確認）");
             return false;
         }
-        // 64^3 のカール場の生成（約 240 万回のノイズ評価）は別スレッドへ。出来るまで今フレームは見送る
-        m_curlFuture = std::async(std::launch::async, [] { return GenerateCurlFieldHalf(); });
-        m_sortAvail = CreateSortResources(dev.Get());
+        m_sortAvail = m_sortOk;
         if (!m_sortAvail) Logger::Warn("UnoFX: ソート用のシェーダ / バッファを作れない（Shaders を先にビルド）。alpha の粒子はソートなしで描く");
         m_gpuBase = true;
     }
@@ -462,7 +473,7 @@ const VfxSystem::FlipTex* VfxSystem::FindFlipTex(const std::string& path) const
 }
 
 // FlipCB（24 DWORD。VfxSpriteDraw.hlsl の b1）を組む。テクスチャが足りなければ false。
-bool VfxSystem::BindFlipbook(const RenderDesc& r, u32 out[24], const StageCtx& ctx) const
+bool VfxSystem::BindFlipbook(const RenderDesc& r, bool lit, u32 out[24], const StageCtx& ctx) const
 {
     if (!m_psoFlip || r.kind != RenderKind::Flipbook) return false;
     const FlipTex* t0 = FindFlipTex(r.texture);
@@ -501,7 +512,8 @@ bool VfxSystem::BindFlipbook(const RenderDesc& r, u32 out[24], const StageCtx& c
     out[0] = t0->srv; out[1] = t1 ? t1->srv : kNone; out[2] = tm ? tm->srv : kNone;
     out[3] = channel | (r.AnchorBottom() ? 16u : 0u);
     out[4] = r.flipCols; out[5] = r.flipRows; out[6] = frames;
-    std::memcpy(out + 7, &r.flipRootFade, sizeof(float));
+    const float rootFade = lit && r.flipRootFadeLit >= 0.0f ? r.flipRootFadeLit : r.flipRootFade;
+    std::memcpy(out + 7, &rootFade, sizeof(float));
     std::memcpy(out + 8, f, sizeof(f));
     return true;
 }
@@ -531,6 +543,8 @@ VfxSystem::AssetEntry* VfxSystem::GetAsset(const std::string& path)
     ParseResult pr = ParseUvfx(std::string(bytes.begin(), bytes.end()));
     if (!pr.ok) { e.error = path + ": " + pr.error; Logger::Warn("UnoFX: {}", e.error); return nullptr; }
     for (const std::string& w : pr.warnings) Logger::Warn("UnoFX: {}: {}", path, w);
+    if (std::string serr; !m_layers.LoadShaders(pr.asset, serr)) { e.error = path + ": " + serr; Logger::Warn("UnoFX: {}", e.error); return nullptr; }
+    e.psoReady = false;
     // 命令列をアップロード用バッファへ追記する（追記のみ。使用中のフレームが読む領域は書き換えない）
     std::vector<CompiledEmitter> compiled;
     u32 need = 0;
@@ -908,7 +922,16 @@ void VfxSystem::PublishStats(ID3D12GraphicsCommandList* cmd)
         st.poolUsed += in.cap;
     }
     st.instances = static_cast<u32>(m_instances.size());
+    st.layersDrawn = m_statLayersDrawn;
+    st.layersActive = CountActiveLayers();
+    st.volumeQuality = m_layers.VolumeQuality();
+    st.psoPending = PsoQueue::Get().Pending(); st.layersWaiting = m_layers.Waiting();
+    st.layersHalf = m_statLayersDrawn > 0 && m_layers.HalfActive();
+    st.vramBytes += m_gpuReady ? m_layers.VramBytes() : 0;
+    for (const auto& kv : m_fx)
+        st.fx.push_back(FxStat{ kv.first, kv.second.time, kv.second.paused, kv.second.finished });
     for (const auto& kv : m_assets) if (!kv.second.ok && !kv.second.error.empty()) st.lastError = kv.second.error;
+    if (const std::string ve = m_layers.VolumeError(); !ve.empty()) st.lastError = ve;
     if (!m_gpuError.empty()) st.lastError = m_gpuError;
     Runtime::Get().PublishStats(std::move(st));
 }
@@ -918,18 +941,273 @@ bool VfxSystem::WantsUpdate() const
     Runtime& rt = Runtime::Get();
     if (!rt.HasHost()) return false;
     if (m_gpuFailed) return false;   // 失敗は統計に出し済み（Active が配線されれば、以後このステージを空回りしない。今は Update が EnsureGpu で即戻る）
-    if (!m_instances.empty() || rt.HasSeeks()) return true;
+    if (!m_instances.empty() || !m_fx.empty() || rt.HasSeeks() || rt.HasPreload() || !m_preload.empty()) return true;
     const Host& host = rt.GetHost();
     entt::registry* reg = host.registry(host.user);
     return reg && !reg->view<VfxComponent>().empty();
 }
 
-bool VfxSystem::WantsDraw() const { return m_gpuReady && !m_instances.empty(); }
+bool VfxSystem::WantsDraw() const { return m_gpuReady && (!m_instances.empty() || !m_fx.empty()); }
+
+VfxSystem::FxInstance& VfxSystem::TouchFx(entt::entity e, const std::string& path, const VfxAsset& a, u32 seed, bool autoplay, const std::string& name, const DirectX::XMMATRIX& world)
+{
+    const auto [it, added] = m_fx.try_emplace(static_cast<u32>(entt::to_integral(e)));
+    FxInstance& fx = it->second;
+    if (added || fx.assetPath != path || fx.seed != seed)   // 粒子の FindOrCreate と同じ条件で作り直す
+    {
+        fx = FxInstance{};
+        fx.assetPath = path; fx.seed = seed; fx.paused = !autoplay;
+        DirectX::XMFLOAT3 p;
+        DirectX::XMStoreFloat3(&p, world.r[3]);
+        const float pos[3] = { p.x, p.y, p.z };
+        fx.lookSeed = LookSeed(seed, name, pos);
+    }
+    fx.touched = true;
+    fx.finished = !a.loop && a.duration > 0.0f && fx.time >= a.duration;
+    DirectX::XMStoreFloat4x4(&fx.world, world);
+    return fx;
+}
+
+std::vector<ClusterLight> VfxSystem::ActiveLights(const FxInstance& fx, const VfxAsset& a, u32 shadowBase)
+{
+    std::vector<ClusterLight> out;
+    if (!fx.lit || fx.finished) return out;
+    const DirectX::XMMATRIX w = DirectX::XMLoadFloat4x4(&fx.world);
+    const float scale = std::cbrt(std::fabs(DirectX::XMVectorGetX(DirectX::XMMatrixDeterminant(w))));
+    for (size_t i = 0; i < a.lights.size(); ++i)
+    {
+        const LightDesc& l = a.lights[i];
+        const LayerTime t = ResolveLayerTime(fx.time, a.loop, a.duration, l.start, l.duration);
+        if (!t.active) continue;
+        ClusterLight c;
+        c.intensity = l.intensity * SampleEnvelope(l.envelope, t.t01) * Flicker(l.flickerAmount, l.flickerSpeed, fx.time, fx.lookSeed + static_cast<u32>(i)) * LightRise(l.rise, fx.time - l.start);
+        if (c.intensity <= 1.0e-4f) continue;
+        DirectX::XMStoreFloat3(&c.position, DirectX::XMVector3Transform(DirectX::XMVectorSet(l.offset[0], l.offset[1], l.offset[2], 1.0f), w));
+        c.range = l.range * scale;
+        c.sourceRadius = l.radius * scale;
+        c.specular = l.specular;
+        c.color = { l.color[0], l.color[1], l.color[2] };
+        if (l.castShadow) { c.shadow = 1.0f; c.shadowId = shadowBase + static_cast<u32>(i); }
+        out.push_back(c);
+    }
+    return out;
+}
+
+void VfxSystem::AppendLights(StageCtx& ctx) const
+{
+    if (!ctx.AppendClusterLights || !ctx.view) return;
+    std::vector<ClusterLight> all;
+    for (const auto& kv : m_fx)
+    {
+        const FxInstance& fx = kv.second;
+        const auto ai = m_assets.find(fx.assetPath);
+        if (ai == m_assets.end() || !ai->second.ok) continue;
+        const std::vector<ClusterLight> lights = ActiveLights(fx, ai->second.asset, kv.first * kMaxLightsPerAsset + 1u);
+        all.insert(all.end(), lights.begin(), lights.end());
+    }
+    if (all.empty()) return;
+    // 影を持てるのは、明るい順に数個だけ
+    std::vector<ShadowCandidate> cand;
+    for (size_t i = 0; i < all.size(); ++i)
+    {
+        ClusterLight& c = all[i];
+        if (c.shadow <= 0.0f) continue;
+        c.shadow = 0.0f;
+        const float dx = c.position.x - ctx.view->position.x, dy = c.position.y - ctx.view->position.y, dz = c.position.z - ctx.view->position.z;
+        cand.push_back({ ShadowScore(c.intensity * (std::max)({ c.color.x, c.color.y, c.color.z }), c.range, std::sqrt(dx * dx + dy * dy + dz * dz)), c.shadowId, i, 0.0f });
+    }
+    PickShadowLights(cand);
+    for (const ShadowCandidate& s : cand) all[s.light].shadow = s.strength;
+    ctx.AppendClusterLights(ctx.self, all.data(), static_cast<u32>(all.size()));
+}
+
+std::vector<AroundLight> VfxSystem::CollectAround() const
+{
+    std::vector<AroundLight> out;
+    for (const auto& kv : m_fx)
+    {
+        const auto ai = m_assets.find(kv.second.assetPath);
+        if (ai == m_assets.end() || !ai->second.ok) continue;
+        for (const ClusterLight& c : ActiveLights(kv.second, ai->second.asset))
+        {
+            AroundLight l;
+            l.pos[0] = c.position.x; l.pos[1] = c.position.y; l.pos[2] = c.position.z; l.range = c.range;
+            l.col[0] = c.color.x * c.intensity; l.col[1] = c.color.y * c.intensity; l.col[2] = c.color.z * c.intensity;
+            l.owner = kv.first;
+            out.push_back(l);
+        }
+    }
+    const Host& host = Runtime::Get().GetHost();
+    entt::registry* reg = host.registry ? host.registry(host.user) : nullptr;
+    if (!reg) return out;
+    const auto add = [&](entt::entity e, const Transform& tf, const DirectX::XMFLOAT3& color, float intensity, float range) -> AroundLight*   // CollectLightsAndDecals と同じ条件
+    {
+        if (eflags::IsDisabled(*reg, e) || !lightbudget::IsLightEffective(color.x, color.y, color.z, intensity, range)) return nullptr;
+        const DirectX::XMMATRIX w = tf.parent != entt::null ? ComputeWorldMatrix(*reg, e) : tf.GetWorldMatrix();
+        AroundLight& l = out.emplace_back();
+        DirectX::XMFLOAT3 p;
+        DirectX::XMStoreFloat3(&p, w.r[3]);
+        l.pos[0] = p.x; l.pos[1] = p.y; l.pos[2] = p.z; l.range = range;
+        l.col[0] = color.x * intensity; l.col[1] = color.y * intensity; l.col[2] = color.z * intensity;
+        return &l;
+    };
+    for (auto [e, pl, tf] : reg->view<const PointLight, const Transform>().each()) add(e, tf, pl.color, pl.intensity, pl.range);
+    for (auto [e, sl, tf] : reg->view<const SpotLight, const Transform>().each())
+        if (AroundLight* l = add(e, tf, sl.color, sl.intensity, sl.range))
+        {
+            DirectX::XMFLOAT3 d;
+            DirectX::XMStoreFloat3(&d, DirectX::XMVector3Normalize(DirectX::XMLoadFloat3(&sl.direction)));
+            l->dir[0] = d.x; l->dir[1] = d.y; l->dir[2] = d.z;
+            l->cosInner = std::cos(DirectX::XMConvertToRadians(sl.innerConeDeg));
+            l->cosOuter = std::cos(DirectX::XMConvertToRadians((std::max)(sl.outerConeDeg, sl.innerConeDeg)));
+        }
+    return out;
+}
+
+ScreenState VfxSystem::EvaluateScreen(const ViewDesc& v) const
+{
+    using namespace DirectX;
+    ScreenState out;
+    const float amount = Runtime::Get().ScreenAmount();
+    for (const auto& kv : m_fx)
+    {
+        const FxInstance& fx = kv.second;
+        const auto ai = m_assets.find(fx.assetPath);
+        if (!fx.screen || fx.finished || ai == m_assets.end() || !ai->second.ok) continue;
+        const VfxAsset& a = ai->second.asset;
+        const XMMATRIX w = XMLoadFloat4x4(&fx.world);
+        const float scale = std::cbrt(std::fabs(XMVectorGetX(XMMatrixDeterminant(w))));
+        for (size_t i = 0; i < a.screen.size(); ++i)
+        {
+            const ScreenDesc& d = a.screen[i];
+            const LayerTime t = ResolveLayerTime(fx.time, a.loop, a.duration, d.t, d.duration);
+            if (!t.active) continue;
+            const XMVECTOR p = XMVector3Transform(XMVectorSet(d.offset[0], d.offset[1], d.offset[2], 1.0f), w);
+            const float dist = XMVectorGetX(XMVector3Length(p - XMLoadFloat3(&v.position)));
+            XMFLOAT4 c;
+            XMStoreFloat4(&c, XMVector4Transform(XMVectorSetW(p, 1.0f), XMLoadFloat4x4(&v.viewProj)));
+            const bool front = c.w > 0.01f;
+            const float center[2] = { front ? c.x / c.w * 0.5f + 0.5f : 0.5f, front ? 0.5f - c.y / c.w * 0.5f : 0.5f };
+            AddScreen(out, d, t, ScreenFalloff(dist, d.radius * scale), center, front, fx.lookSeed + static_cast<u32>(i) * 7919u, amount);
+        }
+    }
+    return out;
+}
+
+bool VfxSystem::WantsScreen() const { return Runtime::Get().Screen().Visible(); }
+
+void VfxSystem::DrawScreen(StageCtx& ctx) { m_screenPass.Draw(ctx, Runtime::Get().Screen()); }
+
+u32 VfxSystem::CountActiveLayers() const
+{
+    u32 n = 0;
+    for (const auto& kv : m_fx)
+    {
+        const FxInstance& fx = kv.second;
+        const auto ai = m_assets.find(fx.assetPath);
+        if (fx.finished || ai == m_assets.end() || !ai->second.ok) continue;
+        const VfxAsset& a = ai->second.asset;
+        for (const LayerDesc& l : a.layers)
+            if (ResolveLayerTime(fx.time, a.loop, a.duration, l.start, l.duration).active) ++n;
+    }
+    return n;
+}
+
+std::vector<LayerItem> VfxSystem::CollectLayers(const ViewDesc& v) const
+{
+    using namespace DirectX;
+    std::vector<LayerItem> items;
+    for (const auto& kv : m_fx)
+    {
+        const FxInstance& fx = kv.second;
+        const auto ai = m_assets.find(fx.assetPath);
+        if (fx.finished || ai == m_assets.end() || !ai->second.ok) continue;
+        const VfxAsset& a = ai->second.asset;
+        if (a.layers.empty()) continue;
+        std::vector<ClusterLight> own = ActiveLights(fx, a);
+        const auto power = [](const ClusterLight& c) { return c.intensity * (std::max)({ c.color.x, c.color.y, c.color.z }); };
+        std::stable_sort(own.begin(), own.end(), [&](const ClusterLight& x, const ClusterLight& y) { return power(x) > power(y); });
+        for (size_t i = 0; i < a.layers.size(); ++i)
+        {
+            const LayerDesc& l = a.layers[i];
+            LayerItem it;
+            for (size_t k = 0; k < own.size() && k < l.ownLights; ++k)
+            {
+                const ClusterLight& c = own[k];
+                it.ownPos[k][0] = c.position.x; it.ownPos[k][1] = c.position.y; it.ownPos[k][2] = c.position.z; it.ownPos[k][3] = c.range;
+                it.ownCol[k][0] = c.color.x * c.intensity; it.ownCol[k][1] = c.color.y * c.intensity; it.ownCol[k][2] = c.color.z * c.intensity;
+            }
+            it.time = ResolveLayerTime(fx.time, a.loop, a.duration, l.start, l.duration);
+            if (!it.time.active) continue;
+            it.envelope = SampleEnvelope(l.envelope, it.time.t01);
+            if (l.intensity * it.envelope <= 0.0f && (l.blend == LayerBlend::Add || l.blend == LayerBlend::Distort)) continue;   // 加算とゆがみは、0 なら見えない
+            it.desc = &l;
+            it.mirror = a.mirrorStrength; it.mirrorHeight = a.mirrorHeight;
+            it.key = (u64(kv.first) << 8) | static_cast<u32>(i & 0xFFu);
+            it.fxTime = static_cast<float>(fx.time);
+            it.seed01 = Hash01(fx.lookSeed, static_cast<u32>(i), 0xF1u);
+            // Transform と同じ規約（拡大 → 回転（度。x = pitch, y = yaw, z = roll）→ 移動）
+            const XMMATRIX local = XMMatrixScaling(l.scale[0], l.scale[1], l.scale[2])
+                                 * XMMatrixRotationRollPitchYaw(XMConvertToRadians(l.rotate[0]), XMConvertToRadians(l.rotate[1]), XMConvertToRadians(l.rotate[2]))
+                                 * XMMatrixTranslation(l.offset[0], l.offset[1], l.offset[2]);
+            const XMMATRIX w = local * XMLoadFloat4x4(&fx.world);
+            if (std::fabs(XMVectorGetX(XMMatrixDeterminant(w))) < 1.0e-12f) continue;   // つぶれた行列（エンティティの拡大率 0）
+            XMStoreFloat4x4(&it.world, w);
+            items.push_back(it);
+        }
+    }
+    if (!items.empty()) LayerRenderer::CullAndSort(items, v);
+    return items;
+}
+
+void VfxSystem::Preload(StageCtx& ctx)
+{
+    Runtime& rt = Runtime::Get();
+    if (rt.HasPreload())
+    {
+        if (m_preload.empty()) { m_preloadStart = std::chrono::steady_clock::now(); m_preloadCount = 0; }
+        for (PreloadRequest& r : rt.TakePreload())
+        {
+            const auto had = std::find_if(m_preload.begin(), m_preload.end(), [&](const PreloadRequest& p) { return p.asset == r.asset; });
+            if (had == m_preload.end()) { m_preload.push_back(std::move(r)); ++m_preloadCount; }
+            else had->volumes = had->volumes || r.volumes;
+        }
+    }
+    if (m_preload.empty()) { rt.SetPreloadBusy(false); return; }
+    if (m_gpuFailed) { m_preload.clear(); rt.SetPreloadBusy(false); return; }
+    if (!EnsureGpu(ctx, false)) return;
+    ComPtr<ID3D12Device> dev;
+    ctx.cmd->GetDevice(IID_PPV_ARGS(&dev));
+    m_assetGen = rt.AssetGeneration();
+    // .uvfx と .cso を読むのは主スレッドなので、1 コマに 3ms まで。PSO と立体は裏で進む
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool noise = m_layers.EnsureReady(ctx, false) || m_layers.Failed();
+    m_lowRes.Create(dev.Get(), ctx.descriptors);
+    const bool low = m_layers.PrepareLow(dev.Get(), ctx.descriptors) && !m_lowRes.Pending();
+    std::erase_if(m_preload, [&](const PreloadRequest& r)
+    {
+        const auto known = m_assets.find(r.asset);
+        const bool read = known != m_assets.end() && known->second.gen == m_assetGen;
+        if (!read && std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(3)) return false;
+        const AssetEntry* a = GetAsset(r.asset);
+        if (!a) return true;   // 読めない（警告は出し済み）
+        if (!a->asset.screen.empty()) m_screenPass.Prepare(dev.Get(), DXGI_FORMAT_R8G8B8A8_UNORM);
+        const bool volumes = !r.volumes || m_layers.PrepareVolumes(ctx, a->asset, m_assetGen, false);
+        return m_layers.PreparePsos(ctx.cmd, a->asset, false) && volumes && low && (noise || a->asset.layers.empty());
+    });
+    if (m_preload.empty())
+    {
+        PsoQueue::Get().Submit([] { if (PsoCache* c = PsoCache::Active()) c->SerializeIfDirty(); });   // 途中で落ちても、次の起動で当たるように
+        Logger::Info("UnoFX: エフェクト {} 種を先に用意した（{:.2f} 秒）", m_preloadCount, std::chrono::duration<double>(std::chrono::steady_clock::now() - m_preloadStart).count());
+    }
+    rt.SetPreloadBusy(!m_preload.empty());
+}
 
 void VfxSystem::Update(StageCtx& ctx)
 {
     Runtime& rt = Runtime::Get();
     m_cov.valid = false;   // W2-D3: 被覆の記録は、同じフレームの Draw が作ったものだけ使う
+    rt.SetScreen(ScreenState{});
     if (!rt.HasHost()) return;
     const Host& host = rt.GetHost();
     // 保留中の配置: アプリの毎フレームの更新（VfxTick）が消化する。結線されていない間だけ、ここで消化する（従来の道）
@@ -937,20 +1215,27 @@ void VfxSystem::Update(StageCtx& ctx)
     entt::registry* reg = host.registry(host.user);
     if (!reg) return;
 
+    const float dtHost = host.frameDt ? host.frameDt(host.user) : 0.0f;
+    // 決定論の経路（seek 待ち / dt = 0 のキャプチャ / 撮影の最中）では、カール場や PSO の生成を待ってでも今フレームで始める
+    const ShotSample& shot = rt.Shot();
+    const bool waitAsync = shot.active || rt.HasSeeks() || dtHost <= 0.0f || (host.mustWait && host.mustWait(host.user));
+    rt.SetWaitGpu(waitAsync);
+
     auto view = reg->view<VfxComponent, Transform>();
     const bool any = view.begin() != view.end();
-    if (!any && m_instances.empty())   // 何も無い: コマンドは 1 つも記録しない
+    Preload(ctx);
+    if (!any && m_instances.empty() && m_fx.empty())   // 何も無い: コマンドは 1 つも記録しない
     {
         Stats s; s.gpuReady = m_gpuReady; s.gpuFailed = m_gpuFailed; s.lastError = m_gpuError;
         s.poolCapacity = m_gpuReady ? kPoolCapacity : 0; s.vramBytes = m_gpuReady ? m_vram : 0;
         rt.PublishStats(std::move(s));
         rt.TakeSeeks();
+        if (!m_preload.empty()) m_layers.BeginFrame();   // 先読みの立体は、1 コマに少しずつ写す
         return;
     }
 
-    const float dtHost = host.frameDt ? host.frameDt(host.user) : 0.0f;
-    // 決定論の経路（seek 待ち / dt = 0 のキャプチャ）では、カール場の生成を待ってでも今フレームで始める
-    if (!EnsureGpu(ctx, rt.HasSeeks() || dtHost <= 0.0f)) return;
+    if (!EnsureGpu(ctx, waitAsync)) return;
+    m_layers.BeginFrame();
     std::vector<SeekRequest> seeks = rt.TakeSeeks();
     m_assetGen = rt.AssetGeneration();
 
@@ -960,12 +1245,14 @@ void VfxSystem::Update(StageCtx& ctx)
         QualityEx qx;   // W2-D3: vfx.halfRes（無ければ半解像度にしない）
         if (host.qualityEx) host.qualityEx(host.user, qx);
         m_halfRes = qx.halfRes;
+        m_physicalLights = qx.physicalLights;
         m_lastDt = dtHost;
     }
 
     m_computeBound = false;
     bool anySeek = false;
     for (auto& kv : m_instances) kv.second.touched = false;
+    for (auto& kv : m_fx) kv.second.touched = false;
 
     {
         GpuScope scope(ctx.cmd, ctx.timer, GpuTimer::VfxSim);
@@ -981,6 +1268,45 @@ void VfxSystem::Update(StageCtx& ctx)
             const DirectX::XMMATRIX world = ComputeWorldMatrix(*reg, e);
             float rows[12]; MatrixRows(world, rows);
             const float curPos[3] = { rows[3], rows[7], rows[11] };
+            const SeekRequest* sk = nullptr;
+            for (const SeekRequest& s : seeks)
+                if (s.entity == entt::null || s.entity == e) sk = &s;
+            // 時間をかけて描く撮影: 撮り始めの時刻のまわりへ、枚数ごとに巻き戻して描き直す。終わったら元の時刻へ戻す
+            SeekRequest shotSeek;
+            const u32 eid = static_cast<u32>(entt::to_integral(e));
+            if (shot.active || m_shotBase.count(eid))
+            {
+                auto b = m_shotBase.find(eid);
+                if (b == m_shotBase.end())
+                {
+                    ShotBase base;
+                    if (const auto f = m_fx.find(eid); f != m_fx.end()) base = { f->second.time, f->second.paused };
+                    else for (const auto& kv : m_instances) if (kv.second.entity == e) { base = { kv.second.clk.time, kv.second.paused }; break; }
+                    if (sk) base = { sk->t, !sk->resume };
+                    b = m_shotBase.emplace(eid, base).first;
+                }
+                shotSeek.entity = e; shotSeek.t = b->second.t + (shot.active ? shot.time : 0.0);
+                shotSeek.resume = !shot.active && !b->second.paused;
+                sk = &shotSeek;
+                if (!shot.active) m_shotBase.erase(b);
+            }
+
+            if (a->asset.HasExtras())
+            {
+                // 3D ノイズと焼いた立体が出来るまでは、このエフェクト全体（粒子も）を始めない。時刻がずれないように
+                const bool volumesReady = m_layers.PrepareVolumes(ctx, a->asset, m_assetGen, waitAsync);
+                if (!a->asset.layers.empty() && !m_layers.EnsureReady(ctx, waitAsync) && !m_layers.Failed()) continue;
+                if (!a->psoReady) a->psoReady = m_layers.PreparePsos(ctx.cmd, a->asset, waitAsync) && volumesReady;
+                if (!volumesReady) continue;
+                const NameTag* tag = reg->try_get<NameTag>(e);
+                FxInstance& fx = TouchFx(e, comp.asset, a->asset, comp.seed, comp.autoplay, tag ? tag->name : std::string(), world);
+                fx.lit = comp.lights;
+                fx.screen = comp.screen;
+                if (sk) { fx.time = std::max(0.0, sk->t); fx.paused = !sk->resume; }
+                else if (!fx.paused && !fx.finished && dtHost > 0.0f)
+                    fx.time += std::min(double(dtHost) * std::max(0.0f, comp.timeScale), double(kMaxLiveDt));
+                fx.finished = !a->asset.loop && a->asset.duration > 0.0f && fx.time >= a->asset.duration;
+            }
 
             for (u32 ei = 0; ei < a->asset.emitters.size(); ++ei)
             {
@@ -992,12 +1318,9 @@ void VfxSystem::Update(StageCtx& ctx)
                 if (!in) continue;
                 budgetLeft -= cap;
                 in->touched = true;
+                in->lit = comp.lights;
                 const AssetEntry::Em& aem = a->em[ei];
                 PrepareFlipbook(ctx, em.render);
-
-                const SeekRequest* sk = nullptr;
-                for (const SeekRequest& s : seeks)
-                    if (s.entity == entt::null || s.entity == e) sk = &s;
 
                 Work w; w.in = in;
                 if (in->fresh) { w.clear = true; in->fresh = false; }   // 確保の直後: 再利用した範囲に残る前の粒子を消す
@@ -1053,6 +1376,10 @@ void VfxSystem::Update(StageCtx& ctx)
         if (!it->second.touched) { Release(it->second); it = m_instances.erase(it); }
         else ++it;
     }
+    std::erase_if(m_fx, [](const auto& kv) { return !kv.second.touched; });
+    if (!shot.active) m_shotBase.clear();
+    AppendLights(ctx);
+    if (ctx.view) rt.SetScreen(EvaluateScreen(*ctx.view));
     ++m_frame;
     PublishStats(ctx.cmd);
 }
@@ -1069,7 +1396,7 @@ bool VfxSystem::CreateSortResources(ID3D12Device* dev)
         D3D12_COMPUTE_PIPELINE_STATE_DESC pso{};
         pso.pRootSignature = m_sortRS.Get();
         pso.CS = { bc.GetData(), bc.GetSize() };
-        if (FAILED(dev->CreateComputePipelineState(&pso, IID_PPV_ARGS(&m_psoSort[i])))) return false;
+        if (!(m_psoSort[i] = MakePso(dev, pso, "VfxSort"))) return false;
     }
     {
         // 描画: t0 = プール、t1 = ソート済みのキー、t2 = インスタンスの表（root SRV）、b0 = 全件共通の ViewCB、b1 = 先頭の共通の欄（root CBV。VS だけ）。s0 = 線形クランプ
@@ -1095,9 +1422,7 @@ bool VfxSystem::CreateSortResources(ID3D12Device* dev)
                 | D3D12_ROOT_SIGNATURE_FLAG_DENY_HULL_SHADER_ROOT_ACCESS
                 | D3D12_ROOT_SIGNATURE_FLAG_DENY_DOMAIN_SHADER_ROOT_ACCESS
                 | D3D12_ROOT_SIGNATURE_FLAG_DENY_GEOMETRY_SHADER_ROOT_ACCESS;
-        ComPtr<ID3DBlob> blob, err;
-        if (FAILED(D3D12SerializeRootSignature(&d, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err))) return false;
-        if (FAILED(dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&m_sortedDrawRS)))) return false;
+        if (!MakeRootSignature(dev, d, m_sortedDrawRS)) return false;
     }
     auto vs = ShaderCompiler::LoadFromFile(dir + L"VfxSortedDraw_VS.cso");
     auto ps = ShaderCompiler::LoadFromFile(dir + L"VfxSortedDraw_PS.cso");
@@ -1120,13 +1445,13 @@ bool VfxSystem::CreateSortResources(ID3D12Device* dev)
     g.NumRenderTargets = 1;
     g.RTVFormats[0] = kSceneColorFmt;
     g.SampleDesc = {1, 0};
-    if (FAILED(dev->CreateGraphicsPipelineState(&g, IID_PPV_ARGS(&m_psoSorted)))) return false;
+    if (!(m_psoSorted = MakePso(dev, g, "VfxSorted"))) return false;
     // 読み取り専用の DSV でテストする版（LESS_EQUAL・書き込みなし）。隠れた四角形をハードウェアで捨てる
     g.DepthStencilState.DepthEnable = TRUE;
     g.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
     g.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
     g.DSVFormat = DXGI_FORMAT_D32_FLOAT;
-    if (FAILED(dev->CreateGraphicsPipelineState(&g, IID_PPV_ARGS(&m_psoSortedDepth)))) return false;
+    if (!(m_psoSortedDepth = MakePso(dev, g, "VfxSorted"))) return false;
 
     // ---- W2-D3: 半解像度の RT（RGBA16F）へ描く版。色は ONE / INV_SRC_ALPHA、α（透過率）は ZERO / INV_SRC_ALPHA。
     //   (0,0,0,1) からのブレンドで、RGB = 前乗算の色、A = 透過率の積が残る。深度は半解像度の D32（最大の深度）を読み取り専用で LESS_EQUAL。
@@ -1137,7 +1462,7 @@ bool VfxSystem::CreateSortResources(ID3D12Device* dev)
         h.DSVFormat = LowRes::kDepthFormat;
         h.BlendState.RenderTarget[0].SrcBlendAlpha = D3D12_BLEND_ZERO;
         h.BlendState.RenderTarget[0].DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
-        if (FAILED(dev->CreateGraphicsPipelineState(&h, IID_PPV_ARGS(&m_psoSortedHalf)))) { m_psoSortedHalf.Reset(); Logger::Warn("UnoFX: 半解像度の描画の PSO を作れない。全解像度で描く"); }
+        if (!(m_psoSortedHalf = MakePso(dev, h, "VfxSorted"))) { Logger::Warn("UnoFX: 半解像度の描画の PSO を作れない。全解像度で描く"); }
         // 速度（R16G16_FLOAT。ブレンドなし。VfxVelocity_VS / PS。深度は読み取り専用の DSV）
         auto vvs = ShaderCompiler::LoadFromFile(dir + L"VfxVelocity_VS.cso");
         auto vps = ShaderCompiler::LoadFromFile(dir + L"VfxVelocity_PS.cso");
@@ -1147,7 +1472,7 @@ bool VfxSystem::CreateSortResources(ID3D12Device* dev)
             v.VS = { vvs.GetData(), vvs.GetSize() }; v.PS = { vps.GetData(), vps.GetSize() };
             v.RTVFormats[0] = DXGI_FORMAT_R16G16_FLOAT;   // TaaPass::kVelocityFormat
             v.BlendState.RenderTarget[0].BlendEnable = FALSE;
-            if (FAILED(dev->CreateGraphicsPipelineState(&v, IID_PPV_ARGS(&m_psoVelocity)))) m_psoVelocity.Reset();
+            m_psoVelocity = MakePso(dev, v, "VfxVelocity");
         }
         // 反応マスクの被覆（R8_UNORM。MAX のブレンド。深度は PS が読んで手動で比べる = 読み取り専用 DSV の無い後段のステージから呼ぶため）
         auto cps = ShaderCompiler::LoadFromFile(dir + L"VfxCoverage_PS.cso");
@@ -1161,7 +1486,7 @@ bool VfxSystem::CreateSortResources(ID3D12Device* dev)
             auto& rt2 = c.BlendState.RenderTarget[0];
             rt2.SrcBlend = D3D12_BLEND_ONE; rt2.DestBlend = D3D12_BLEND_ONE; rt2.BlendOp = D3D12_BLEND_OP_MAX;
             rt2.SrcBlendAlpha = D3D12_BLEND_ONE; rt2.DestBlendAlpha = D3D12_BLEND_ONE; rt2.BlendOpAlpha = D3D12_BLEND_OP_MAX;
-            if (FAILED(dev->CreateGraphicsPipelineState(&c, IID_PPV_ARGS(&m_psoCoverage)))) m_psoCoverage.Reset();
+            m_psoCoverage = MakePso(dev, c, "VfxCoverage");
         }
     }
 
@@ -1347,7 +1672,7 @@ void VfxSystem::DrawSorted(StageCtx& ctx, bool hasDepth, u32 depthIdx)
         cb.params2[2] = r.nearFadeStart; cb.params2[3] = r.nearFadeLen;
         // uP.z: bit0 alpha, bit1 正射, bit2..3 softMode, bit4 フリップブック（ソート済みの描画だけ）。uP.w: bit0 実深度あり, 上位 16bit = softContrast（half）
         u32 flipCb[24] = {};
-        const bool flipbook = BindFlipbook(r, flipCb, ctx);
+        const bool flipbook = BindFlipbook(r, in.lit, flipCb, ctx);
         if (r.kind == RenderKind::Flipbook && !flipbook && m_flipWarned.insert(in.assetPath + "|" + r.texture).second)
             Logger::Warn("UnoFX: flipbook のテクスチャ / シェーダが無いので、スプライトで描く（{}）", in.assetPath);
         cb.uP[2] = (r.blend == Blend::Alpha ? 1u : 0u) | (v.orthographic ? 2u : 0u) | (static_cast<u32>(r.softMode) << 2) | (flipbook ? 16u : 0u);
@@ -1356,7 +1681,7 @@ void VfxSystem::DrawSorted(StageCtx& ctx, bool hasDepth, u32 depthIdx)
             // uP.z bit5 = 半解像度の組、bit6 = 速度を書く組（全解像度のものだけ）。camUp.w = velocity.alphaMin
             lowres::HalfResInput hi;
             hi.resolution = r.resolution; hi.alphaBlend = r.blend == Blend::Alpha; hi.endSize = ai->second.em[in.emitter].endSize;
-            hi.qualityHalfRes = m_halfRes; hi.haveDepth = hasDepth; hi.lowResAvailable = true;
+            hi.qualityHalfRes = m_halfRes && !(Runtime::Get().Shot().active && Runtime::Get().Shot().full); hi.haveDepth = hasDepth; hi.lowResAvailable = true;
             const bool wantHalf = lowres::ResolveHalfRes(hi);
             const bool half = wantHalf && lowOk;
             if (wantHalf && !lowOk) wantedHalfButNo = true;
@@ -1387,7 +1712,7 @@ void VfxSystem::DrawSorted(StageCtx& ctx, bool hasDepth, u32 depthIdx)
         m_prevViewProj = v.viewProj;
         m_havePrevViewProj = true;
     }
-    if (wantedHalfButNo && !m_lowResWarned)
+    if (wantedHalfButNo && !m_lowResWarned && !m_lowRes.Pending())
     {
         m_lowResWarned = true;
         Logger::Warn("UnoFX: 半解像度の RT / PSO を用意できない（または深度が無いビュー）ので、全解像度で描く");
@@ -1474,7 +1799,7 @@ bool VfxSystem::EnsureLowRes(StageCtx& ctx)
     ComPtr<ID3D12Device> dev;
     if (FAILED(ctx.cmd->GetDevice(IID_PPV_ARGS(&dev)))) return false;
     const u64 before = m_lowRes.VramBytes();
-    if (!m_lowRes.Resize(dev.Get(), ctx.descriptors, ctx.internalW, ctx.internalH)) return false;
+    if (!m_lowRes.Resize(dev.Get(), ctx.descriptors, ctx.internalW, ctx.internalH, Runtime::Get().WaitGpu())) return false;
     reslevel::Flush(ctx.cmd);   // 動的解像度の段階が変わった直後だけ（ふだんは何もしない）
     m_vram += m_lowRes.VramBytes() - before;   // 作り直しのときは差分だけ
     return true;
@@ -1541,15 +1866,47 @@ bool VfxSystem::DrawCoverage(StageCtx& ctx, D3D12_CPU_DESCRIPTOR_HANDLE r8Rtv, f
 
 void VfxSystem::Draw(StageCtx& ctx)
 {
-    if (!m_gpuReady || m_instances.empty() || !ctx.view || ctx.sceneRtv.ptr == 0 || !ctx.cmd || !ctx.descriptors) return;
+    if (ctx.primary) m_statLayersDrawn = 0;
+    if (!m_gpuReady || (m_instances.empty() && m_fx.empty()) || !ctx.view || ctx.sceneRtv.ptr == 0 || !ctx.cmd || !ctx.descriptors) return;
     // 粒子を描かないビュー（反射プローブの撮影面など）には出さない。従来の粒子経路（kViewParticles）と同じ判定
     if (!ctx.view->Has(kViewParticles)) return;
     bool anyDraw = false;
     for (const auto& kv : m_instances) if (!kv.second.finished && kv.second.clk.spawned > 0) { anyDraw = true; break; }
-    if (!anyDraw) return;
+    const std::vector<LayerItem> layers = m_fx.empty() ? std::vector<LayerItem>{} : CollectLayers(*ctx.view);
+    if (!anyDraw && layers.empty() && !(ctx.primary && !m_fx.empty())) return;
 
+    if (!layers.empty())
+    {
+        const bool lit = std::any_of(layers.begin(), layers.end(), [](const LayerItem& i) { return i.desc->light.res > 0; });
+        m_layers.BuildLight(ctx, layers, lit ? CollectAround() : std::vector<AroundLight>{}, m_physicalLights);
+    }
+    GpuScope scope(ctx.cmd, ctx.timer, GpuTimer::VfxDraw);
+    // 濡れた床への映り込み（floorMirror を書いた .uvfx があるときだけ。エフェクト本体より先に、床へ足す）
+    if (ctx.primary)
+    {
+        float h = 0.0f;
+        bool any = false;
+        for (const auto& kv : m_fx)
+            if (const auto ai = m_assets.find(kv.second.assetPath); !kv.second.finished && ai != m_assets.end() && ai->second.ok && ai->second.asset.mirrorStrength > 0.0f)
+            { any = true; h = ai->second.asset.mirrorHeight; }
+        if (any)
+        {
+            const ViewDesc mv = LayerRenderer::MirrorView(*ctx.view, h);
+            std::vector<LayerItem> mir = CollectLayers(mv);
+            std::erase_if(mir, [&](const LayerItem& it) { return it.mirror <= 0.0f || it.mirrorHeight != h; });
+            m_layers.DrawMirror(ctx, mv, mir);
+        }
+    }
+    // 不透明 → 奥のレイヤー → 粒子 → 手前のレイヤー（order >= kLayerOrderFront）
+    u32 drawn = layers.empty() ? 0 : m_layers.Draw(ctx, layers, false);
+    if (anyDraw) DrawParticles(ctx);
+    if (!layers.empty()) drawn += m_layers.Draw(ctx, layers, true);
+    if (ctx.primary) m_statLayersDrawn = drawn;
+}
+
+void VfxSystem::DrawParticles(StageCtx& ctx)
+{
     ID3D12GraphicsCommandList* cmd = ctx.cmd;
-    GpuScope scope(cmd, ctx.timer, GpuTimer::VfxDraw);
     Transition(cmd, m_pool.Get(), m_poolState, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     m_poolState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 
@@ -1610,7 +1967,7 @@ void VfxSystem::Draw(StageCtx& ctx)
         cb.uP[2] = (r.blend == Blend::Alpha ? 1u : 0u) | (v.orthographic ? 2u : 0u) | (static_cast<u32>(r.softMode) << 2);
         cb.uP[3] = (hasDepth ? 1u : 0u) | (static_cast<u32>(DirectX::PackedVector::XMConvertFloatToHalf(r.softContrast)) << 16);
         u32 flipCb[24];
-        const bool flipbook = BindFlipbook(r, flipCb, ctx);
+        const bool flipbook = BindFlipbook(r, in.lit, flipCb, ctx);
         if (r.kind == RenderKind::Flipbook && !flipbook && m_flipWarned.insert(in.assetPath + "|" + r.texture).second)
         {
             Logger::Warn("UnoFX: flipbook のテクスチャ / シェーダが無いので、スプライトで描く（{}）", in.assetPath);

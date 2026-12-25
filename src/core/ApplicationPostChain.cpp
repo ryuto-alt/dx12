@@ -5,6 +5,7 @@
 // 共有の include / 入れ子型 / 補助関数は ApplicationRenderInternal.h。
 // ===========================================================================
 #include "core/ApplicationRenderInternal.h"
+#include "renderer/FrameAccumPass.h"
 #include "renderer/QualityLimits.h"
 
 namespace dx12e
@@ -283,6 +284,16 @@ void Application::RenderPostChain(const PostChainInputs& in, ID3D12Resource*& ou
         }
         // 時間方向の解決（TAA / DLSS）が終わった位置（解決が無効でも呼ぶ）。
         postStage(Stage::AfterUpscale, curSceneSrv, nullptr, needDepthSrv, depthSrvGpu);
+        if (auto& shot = Sub<McpIoState>().finalShot; shot.Accumulating() && !shot.captured)   // 時間をかけて描く撮影: ここまでの線形の色を平均し、後段は平均した絵を受け取る
+        {
+            auto& pass = Sub<McpIoState>().frameAccum;
+            if (!pass) pass = std::make_shared<FrameAccumPass>();
+            const u32 src = static_cast<u32>((curSceneSrv.ptr - m_srvHeap->GetGpuHandle(0).ptr) / m_srvHeap->GetDescriptorSize());
+            const u32 o = pass->Add(*m_graphicsDevice, nativeCmdList, *m_srvHeap, PathResolver::ShaderDirW(), src, pW, pH, static_cast<u32>(shot.accumIndex), shot.accumErr);
+            m_commandList->SetDescriptorHeap(m_srvHeap->GetHeap());
+            if (o != DescriptorHeap::kInvalidIndex) curSceneSrv = m_srvHeap->GetGpuHandle(o);
+            ppApplied.fxaaOn = false;
+        }
         const f32 postW = static_cast<f32>(pW), postH = static_cast<f32>(pH);
 
         if (wantDepthPost && ppApplied.dofOn && m_dofPass)

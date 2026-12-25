@@ -4,7 +4,7 @@
 ; ビルド: pwsh installer\build.ps1（cmake\agility.lock.json の版を /DAgilityVersion で渡す。ISCC を直接呼ぶときは /DAgilityVersion=<SDK 版> も要る。/DMyAppVersion=0.5.1 で版を上書き可）
 
 #ifndef MyAppVersion
-  #define MyAppVersion "3.9.1"
+  #define MyAppVersion "3.10.0"
 #endif
 #define MyAppName "Uno Engine"
 #define MyAppPublisher "ryuto-alt"
@@ -74,6 +74,9 @@ Source: "{#RepoRoot}\third_party\agility\{#AgilityVersion}\LICENSE.txt"; DestDir
 Source: "{#RepoRoot}\third_party\licenses\IBM-Plex-OFL.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#RepoRoot}\third_party\licenses\Noto-OFL.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#RepoRoot}\third_party\licenses\PlemolJP-OFL.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+; VFX のシェーダー（shaders/vfx/fx）が参考にした作品の MIT ライセンス文
+Source: "{#RepoRoot}\third_party\licenses\GLSL-Studies-MIT.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "{#RepoRoot}\third_party\licenses\Nightglass-Afterstrike-MIT.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 ; UI 書体のサブセット（IBM Plex / PlemolJP / Noto Sans JP。W1-A14）。ImGuiManager が exe 隣の assets\editor\fonts\ui\ から読む。
 Source: "{#RepoRoot}\third_party\fonts\ibm-plex\subset\*.ttf"; DestDir: "{app}\assets\editor\fonts\ui"; Flags: ignoreversion
 Source: "{#RepoRoot}\third_party\fonts\plemoljp\subset\*.ttf"; DestDir: "{app}\assets\editor\fonts\ui"; Flags: ignoreversion

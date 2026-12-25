@@ -938,6 +938,7 @@ void FillManifestChunk9(ManifestRows& o)
         "screenshot final 最終画スクリーンショット(ポスト後)",
         "capture", "", "", McpEffect::Read, "any", 60000, true, true,
         "none", "dx12_screenshot_final", {
+            P("accumulate", "object", false, nullptr, nullptr, nullptr, nullptr, "時間をかけて描く(映像用。deterministic:true と同じ扱い)。{samples:16(1..256 枚を平均), shutter:0.5(0..1。0 でぶれなし), fps:60, stride:0.5(立体の歩幅), steps:2(歩数の上限), full:true(half も原寸), light:1(光の格子の細かさ)}。TAA / DLSS は使わない。ぶれるのはエフェクトだけ。詳細は docs/VFX_LAYERS.md"),
             P("path", "string", false, nullptr, nullptr, nullptr, nullptr, "出力先の PNG パス(エンジンの CWD からの相対 or 絶対)。拡張子 .png は自動補完、親フォルダは自動生成、'..' は拒否。★省略すると毎回【同じ既定ファイル】を上書きする。"),
             P("deterministic", "bool", false, nullptr, nullptr, nullptr, nullptr, "true でピクセル完全再現モード。既定 false。time を固定(deband ディザ/グレイン/wave/glitch/パーティクルが止まる)し、…"),
             P("settleFrames", "int", false, nullptr, nullptr, nullptr, nullptr, "deterministic:true のとき履歴を捨ててから回すフレーム数(1..240)。既定 8。増やすと TAA / SSGI の収束が進む(決定性そのものは 8 で得られる)。"),
@@ -1880,6 +1881,12 @@ void FillGeneratedManifestRows(ManifestRows& o)
             P("name", "string", false, nullptr, nullptr, nullptr, nullptr, "エンティティ名(完全一致)。"),
             P("emitter", "int", false, nullptr, "0", "7", nullptr, "エミッターの番号。省略で全部。"),
             P("maxCount", "int", false, nullptr, "1", "16384", "4096", "返す粒子の最大数(インスタンスごと)。数え上げ(alive / collided / resting)は全粒子ぶん。"),
+        })});
+    o.push_back({"vfx_list", M("使える UnoFX(.uvfx)のエフェクトの一覧。名前・長さ・ループか・レイヤーの色・光・当たりの時刻と位置と半径と、シェーダーごとの params(p0〜p7)と色の意味を 1 回で返す。読み取り専用。置く・Lua から出す前に読む。",
+        "vfx list 一覧 プリセット 斬撃 魔法陣 爆発 光線 当たり 長さ 色 params 意味",
+        "vfx", "", "", McpEffect::Read, "any", 10000, true, false,
+        "none", "", {
+            P("name", "string", false, nullptr, nullptr, nullptr, nullptr, "名前(例 p_campfire)か assets 相対パス。渡すとその 1 つだけを、params の値まで返す。省略で全部。"),
         })});
     o.push_back({"vfx_stats", M("UnoFX の状態(プールの使用量・インスタンスごとの放出数と生存数(数フレーム遅れ)・時刻・停止中か・VRAM・GPU 初期化の失敗(gpuFailed / lastError))を返す。読み取り専用。",
         "vfx stats 粒子数 生存数 VRAM 状態",

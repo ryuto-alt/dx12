@@ -17,6 +17,5 @@
       0
     ]
   },
-  "note": "W2-D3: 煙の壁（alpha の sprite 400 個、静止）と、深度の段差を作る柱 / 箱。 resolution:half（半解像度の組。nearest-depth の合成）。全解像度の参照（vfx_lowres_full）との FLIP 平均 0.05 以下と縁のハロー 0 は vfx_lowres_check.mjs が確かめる。基準画像は統合役が撮る（それまで group:negative）。",
-  "group": "negative"
+  "note": "W2-D3: 煙の壁（alpha の sprite 400 個、静止）と、深度の段差を作る柱 / 箱。 resolution:half（半解像度の組。nearest-depth の合成）。全解像度の参照（vfx_lowres_full）との FLIP 平均 0.05 以下と縁のハロー 0 は vfx_lowres_check.mjs が確かめる。"
 }

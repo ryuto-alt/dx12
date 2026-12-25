@@ -819,14 +819,16 @@ void SimplifyGroup(const DagCtx& cx, const u32* members, u32 nMembers, bool fina
     }
     out.products = std::move(products);
     out.meshoptErr = simErr;
-    if (opt.errorMetric == 1)
+    if (opt.errorMetric >= 1)
     {
         // 幾何誤差（m）: 入力の面 ⇄ 出力の面の距離（CookGeomError.h）。属性の重みに依らない。
         //   グループが丸ごと消えた（nOut == 0 → 最大面積の 1 三角形を残した）ときも同じ測り方で、残した三角形からの距離になる。
         const auto tg = std::chrono::steady_clock::now();
         out.geomErr = (nOut != sc.lidx.size()) ? geomerr::SimplifyGeomError(sc.lpos.data(), nv, sc.lidx.data(), sc.lidx.size(), sc.outIdx.data(), nOut) : 0.0f;
-        out.msGeom = MsSince(tg);
         simErr = out.geomErr;
+        if (opt.errorMetric >= 2 && nOut != sc.lidx.size())
+            simErr = std::max(simErr, geomerr::SimplifyShadeError(sc.lpos.data(), sc.lattr.data(), 5, nv, sc.lidx.data(), sc.lidx.size(), sc.outIdx.data(), nOut));
+        out.msGeom = MsSince(tg);
     }
     out.simErr = simErr;
     out.trisIn = trisIn;

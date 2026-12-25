@@ -1,0 +1,25 @@
+{
+  "uvfx": 1,
+  "name": "p_molten_sparks",
+  "duration": 0,
+  "loop": true,
+  "budget": {"maxParticles": 22, "epicMs": 0.9, "peakMs": 1.2, "vramMB": 0.5},
+  "emitters": [
+    {"name": "fume", "maxParticles": 22, "spawn": {"rate": 4}, "init": [{"module": "shape", "kind": "disc", "radius": 0.25}, {"module": "velocity", "mode": "direction", "direction": [0, 1, 0], "speed": [0.5, 1.0], "spread": 22}, {"module": "lifetime", "range": [3.0, 4.4]}, {"module": "size", "start": [0.5, 0.75], "end": [1.5, 2.1]}, {"module": "color", "start": [0.72, 0.48, 0.32, 0.6], "end": [0.7, 0.7, 0.7, 0], "variation": 0.1}, {"module": "rotation", "angle": [0, 0], "rate": [0, 0]}], "update": [{"module": "drag", "coefficient": 0.5}, {"module": "curlNoise", "strength": 0.6, "scale": 0.7, "speed": 0.25}], "render": {"kind": "flipbook", "blend": "alpha", "fade": "inout", "softDistance": 0.4, "softMode": "contrast", "sort": "auto", "intensity": 1.0, "resolution": "half", "texture": "engine/vfx/smoke_6way_rlu.dds", "flipbook": {"cols": 6, "rows": 6, "frames": 36, "fps": 12, "channels": "smoke6way", "dbf": "engine/vfx/smoke_6way_dbf.dds", "mv": "engine/vfx/smoke_mv.dds", "mvRange": 0.5, "anchor": "bottom", "erodeStart": 0.3, "erodeWidth": 0.3, "rootFade": 0.3}}}
+  ],
+  "layers": [
+    {"name": "pool", "shader": "MoltenPuddle", "grid": [96, 24], "instances": 1, "blend": "alpha", "start": 0.0, "duration": 0, "intensity": 1.0, "bounds": 2.0, "order": 0, "colorA": [3.0, 0.8, 0.055, 1], "colorB": [1.15, 0.1, 0.004, 1], "colorC": [6.0, 3.5, 1.15, 1], "params": {"p0": [0.46, 1.8, 0.2, 0.06], "p1": [0.08, 0.42, 3.4, 0]}},
+    {"name": "steam", "shader": "RingDust", "grid": [1, 1], "instances": 44, "blend": "alpha", "start": 0.0, "duration": 0, "intensity": 1.0, "bounds": 2.5, "order": 1, "softDistance": 0.15, "colorA": [3.0, 0.8, 0.055, 1], "colorB": [0.42, 0.42, 0.43, 1], "colorC": [1, 1, 1, 1], "params": {"p0": [0.24, 0.9, 0.05, 0.05], "p1": [0, 1.2, 2.6, 1], "p2": [0.05, 0.2, 2.6, 0.85], "p3": [0.22, 0.12, 2.0, 0.0], "p4": [0, 0, 0, 0], "p5": [35, 1, 0, 0]}},
+    {"name": "liquid", "shader": "MoltenLiquid", "grid": [1, 1], "instances": 2, "blend": "alpha", "start": 0.0, "duration": 0, "intensity": 1.0, "bounds": 3.4, "order": 3, "colorA": [3.0, 0.8, 0.055, 1], "colorB": [1.15, 0.1, 0.004, 1], "colorC": [6.0, 3.5, 1.15, 1], "params": {"p0": [2.9, 0.050, 0.038, 0.42], "p1": [1.2, 0.02, 0.08, 0.034], "p2": [0.40, 0.30, 1.95, 0.22], "p3": [0.35, 1.0, 0, 0]}},
+    {"name": "beads", "shader": "HotSpark", "grid": [1, 1], "instances": 26, "blend": "alpha", "start": 0.0, "duration": 0, "intensity": 1.0, "bounds": 2.5, "order": 5, "colorA": [3.0, 0.8, 0.055, 1], "colorB": [1.15, 0.1, 0.004, 1], "colorC": [6.0, 3.5, 1.15, 1], "params": {"p0": [1.3, 3.7, 0.0075, 0.16], "p1": [0.9, 1.7, 2.7, 1], "p2": [9.8, 0.3, 0.014, 0.012], "p3": [0, 1, 0, 42], "p4": [1, 0, 0, 0.38], "p5": [1, 0.85, 0.7, 0]}},
+    {"name": "sparks", "shader": "HotSpark", "grid": [10, 1], "instances": 600, "blend": "add", "start": 0.0, "duration": 0, "intensity": 1.0, "bounds": 3.5, "order": 6, "colorA": [8.0, 2.3, 0.3, 1], "colorB": [2.6, 0.24, 0.012, 1], "colorC": [14, 8.5, 3.5, 1], "params": {"p0": [1.8, 7.6, 0.0034, 0.05], "p1": [0.5, 1.45, 2.4, 1], "p2": [9.8, 0.5, 0.05, 0.006], "p3": [0, 1, 0, 62], "p4": [6, 0.45, 0.4, 0.45], "p5": [0, 0.6, 0, 0]}},
+    {"name": "haze", "shader": "HeatHaze", "grid": [1, 1], "instances": 1, "blend": "distort", "start": 0.0, "duration": 0, "intensity": 1.0, "bounds": 2.5, "order": 7, "colorA": [3.0, 0.8, 0.055, 1], "colorB": [1.15, 0.1, 0.004, 1], "colorC": [6.0, 3.5, 1.15, 1], "params": {"p0": [1.5, 1.9, 0.012, 1.1], "p1": [0.3, 0, 0, 0]}}
+  ],
+  "lights": [
+    {"offset": [0, 0.45, 0], "color": [1.0, 0.56, 0.2], "intensity": 5.5, "range": 6.0, "start": 0.0, "duration": 0, "envelope": [[0, 1], [1, 1]], "flicker": {"amount": 0.16, "speed": 6.0}, "castShadow": true},
+    {"offset": [0.12, 1.5, 0], "color": [1.0, 0.66, 0.3], "intensity": 1.6, "range": 4.0, "start": 0.0, "duration": 0, "envelope": [[0, 1], [1, 1]], "flicker": {"amount": 0.08, "speed": 7.0}}
+  ],
+  "events": [
+    {"t": 0.0, "name": "burn", "offset": [0, 0.1, 0], "radius": 0.6}
+  ]
+}

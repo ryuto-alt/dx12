@@ -5,9 +5,14 @@
 //
 // W1-BD4（UnoFX）: vfx_place / vfx_seek / vfx_stats と、アセットブラウザの .uvfx のダブルクリック（pendingVfxPlace）の消化。
 // ===========================================================================
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
 #include <fstream>
+#include "core/sub/McpIoState.h"
 #include "core/sub/PlayState.h"
 #include <iterator>
+#include <set>
 
 #include "core/ApplicationInternal.h"
 #include "core/mcp/McpRegistrar.h"
@@ -15,6 +20,8 @@
 #include "ecs/components/NameTag.h"
 #include "ecs/components/Transform.h"
 #include "core/AppAccess.h"
+#include "core/AtomicFile.h"   // PathFromUtf8
+#include "core/PathResolver.h"
 #include "core/BuildJob.h"   // W2-BD-B6b: BsMockBuildSucceeded
 #include "core/QualityPresetApply.h"
 #include "core/SplashControl.h"
@@ -22,7 +29,9 @@
 #include "editor/EditorSfxControl.h"   // W2-BD-B6
 #include "core/SplashSequencer.h"
 #include "core/vfs/Vfs.h"
+#include "ecs/components/LuaScript.h"
 #include "ecs/components/VfxComponent.h"
+#include "graphics/PsoCache.h"
 #include "ecs/components/PhysicalCamera.h"   // W3-B6
 #include "renderer/PhysicalCameraMath.h"      // W3-B6
 #include "editor/UndoSystem.h"
@@ -35,37 +44,132 @@
 #include "graphics/DescriptorHeap.h"
 #include "graphics/RenderTarget.h"
 #include "renderer/vfx/VfxAsset.h"
+#include "renderer/vfx/VfxAssetPath.h"
 #include "renderer/vfx/VfxRuntime.h"
 
 namespace dx12e
 {
 namespace
 {
-// プロジェクトの assets に無ければ、開発時はエンジン同梱の assets（ASSETS_DIR）から読む（LightCookieSystem と同じ方針）。
+// プロジェクトの assets に無ければ、エンジン同梱の assets（開発 = ソースツリー、インストール版 = exe の隣）から読む。
 std::vector<u8> ReadVfxAssetBytes(const std::string& rel)
 {
-    std::vector<u8> b = vfs::ReadAsset(rel);
-    if (b.empty() && !vfs::InGameMode() && rel.find("..") == std::string::npos)
-    {
-        std::ifstream in(std::string(ASSETS_DIR) + rel, std::ios::binary);
-        if (in.is_open()) b.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    }
-    return b;
+    return rel.find("..") == std::string::npos ? vfs::ReadEngineAsset(rel) : vfs::ReadAsset(rel);
 }
-bool VfxAssetExists(const std::string& rel) { return !ReadVfxAssetBytes(rel).empty(); }
-
-// preset 名 → assets 相対パス。パス（'/' か ".uvfx" を含む）はそのまま。
 std::string ResolveVfxAsset(const std::string& presetOrAsset)
 {
-    if (presetOrAsset.empty()) return {};
-    if (presetOrAsset.find('/') != std::string::npos || presetOrAsset.find(".uvfx") != std::string::npos)
-        return presetOrAsset;
-    for (const char* dir : { "engine/vfx2/presets/", "engine/vfx_core/", "vfx/" })
+    return vfx::ResolveAssetPath(presetOrAsset, ReadVfxAssetBytes);
+}
+
+// ---- vfx_list ----
+// シェーダーの先頭のコメント（格子・p0〜p7・色の意味）。ソース（開発 = shaders/、インストール版 = shaders-src/）から読むので、表を別に持たない。
+std::vector<std::string> VfxShaderDoc(const std::string& shader)
+{
+    std::vector<std::string> out;
+    std::ifstream in(std::filesystem::path(PathResolver::ShaderSourceDirW()) / "vfx" / "fx" / ("Fx" + shader + ".hlsl"), std::ios::binary);
+    for (std::string line; std::getline(in, line);)
     {
-        const std::string p = std::string(dir) + presetOrAsset + ".uvfx";
-        if (VfxAssetExists(p)) return p;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.rfind("//", 0) != 0) break;
+        if (line.find("http") != std::string::npos) continue;   // 出典の行は要らない
+        const size_t b = line.find_first_not_of("/ ");
+        if (b != std::string::npos) out.push_back(line.substr(b));
     }
-    return {};
+    return out;
+}
+
+// 使える .uvfx の assets 相対パス（エンジン同梱 → プロジェクトの順。名前順）
+std::vector<std::string> ListVfxAssets()
+{
+    namespace fs = std::filesystem;
+    std::vector<std::string> out;
+    const auto scan = [&](const std::string& root, const char* sub)
+    {
+        std::error_code ec;
+        const fs::path base = atomicfile::PathFromUtf8(root);
+        std::vector<std::string> found;
+        for (fs::recursive_directory_iterator it(base / sub, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
+        {
+            if (it.depth() > 8) it.disable_recursion_pending();
+            std::error_code fec;
+            if (!it->is_regular_file(fec) || it->path().extension() != ".uvfx") continue;
+            const std::u8string rel = it->path().lexically_relative(base).generic_u8string();
+            found.emplace_back(rel.begin(), rel.end());
+        }
+        std::sort(found.begin(), found.end());
+        for (std::string& f : found) if (std::find(out.begin(), out.end(), f) == out.end()) out.push_back(std::move(f));
+    };
+    scan(PathResolver::EngineAssetsDir(), "engine");
+    scan(PathResolver::AssetsDir(), "");
+    return out;
+}
+
+nlohmann::json VfxNums(const float* v, int n)   // 桁を詰めた配列（float の誤差の桁を出さない）
+{
+    nlohmann::json a = nlohmann::json::array();
+    for (int i = 0; i < n; ++i) a.push_back(std::round(static_cast<double>(v[i]) * 1000.0) / 1000.0);
+    return a;
+}
+double VfxNum(float v) { return std::round(static_cast<double>(v) * 1000.0) / 1000.0; }
+
+nlohmann::json VfxAssetJson(const vfx::VfxAsset& a, bool full)
+{
+    nlohmann::json j = { {"duration", VfxNum(a.duration)}, {"loop", a.loop} };
+    if (!a.emitters.empty())
+    {
+        nlohmann::json e = nlohmann::json::array();
+        for (const vfx::EmitterDesc& em : a.emitters) e.push_back(em.name);
+        j["particles"] = std::move(e);
+    }
+    for (const vfx::LayerDesc& l : a.layers)
+    {
+        static const char* const kBlend[] = { "add", "alpha", "solid", "distort" };
+        nlohmann::json o = { {"name", l.name}, {"shader", l.shader}, {"start", VfxNum(l.start)}, {"duration", VfxNum(l.duration)},
+                             {"colorA", VfxNums(l.colorA, 3)}, {"colorB", VfxNums(l.colorB, 3)}, {"colorC", VfxNums(l.colorC, 3)} };
+        if (full)
+        {
+            o["blend"] = kBlend[static_cast<int>(l.blend)];
+            o["intensity"] = VfxNum(l.intensity);
+            if (!l.volume.empty()) o["volume"] = l.volume;
+            o["offset"] = VfxNums(l.offset, 3); o["rotate"] = VfxNums(l.rotate, 3); o["scale"] = VfxNums(l.scale, 3);
+            nlohmann::json p = nlohmann::json::object();
+            for (int i = 0; i < 8; ++i)
+                if (l.params[i][0] != 0.0f || l.params[i][1] != 0.0f || l.params[i][2] != 0.0f || l.params[i][3] != 0.0f)
+                    p["p" + std::to_string(i)] = VfxNums(l.params[i], 4);
+            o["params"] = std::move(p);
+        }
+        j["layers"].push_back(std::move(o));
+    }
+    for (const vfx::LightDesc& l : a.lights)
+        j["lights"].push_back({ {"color", VfxNums(l.color, 3)}, {"intensity", VfxNum(l.intensity)}, {"range", VfxNum(l.range)}, {"radius", VfxNum(l.radius)}, {"specular", VfxNum(l.specular)}, {"start", VfxNum(l.start)}, {"duration", VfxNum(l.duration)}, {"castShadow", l.castShadow} });
+    for (const vfx::EventDesc& e : a.events)
+        j["hits"].push_back({ {"t", VfxNum(e.t)}, {"name", e.name}, {"offset", VfxNums(e.offset, 3)}, {"radius", VfxNum(e.radius)} });
+    for (const vfx::ScreenDesc& s : a.screen)
+    {
+        static const char* const kTypes[] = { "shake", "flash", "radialBlur", "chroma", "darken", "timeScale" };
+        j["screen"].push_back({ {"type", kTypes[static_cast<int>(s.type)]}, {"t", VfxNum(s.t)}, {"duration", VfxNum(s.duration)}, {"amount", VfxNum(s.amount)}, {"radius", VfxNum(s.radius)} });
+    }
+    return j;
+}
+
+nlohmann::json VfxListJson(const std::string& only)
+{
+    nlohmann::json list = nlohmann::json::array(), shaders = nlohmann::json::object();
+    for (const std::string& path : ListVfxAssets())
+    {
+        const std::string name = vfx::AssetStem(path);
+        if (!only.empty() && only != name && only != path) continue;
+        const std::vector<u8> bytes = ReadVfxAssetBytes(path);
+        const vfx::ParseResult pr = vfx::ParseUvfx(std::string(bytes.begin(), bytes.end()));
+        nlohmann::json j = pr.ok ? VfxAssetJson(pr.asset, !only.empty()) : nlohmann::json{ {"error", pr.error} };
+        j["name"] = name;
+        j["asset"] = path;
+        if (pr.ok)
+            for (const vfx::LayerDesc& l : pr.asset.layers)
+                if (!shaders.contains(l.shader)) shaders[l.shader] = VfxShaderDoc(l.shader);
+        list.push_back(std::move(j));
+    }
+    return { {"presets", std::move(list)}, {"shaders", std::move(shaders)} };
 }
 
 nlohmann::json VfxStatsJson()
@@ -92,6 +196,18 @@ nlohmann::json VfxStatsJson()
     for (const vfx::InstanceStat& s : st.list)
         j["list"].push_back({ {"entity", s.entity}, {"emitter", s.emitter}, {"cap", s.cap}, {"spawned", s.spawned},
                               {"alive", s.alive}, {"time", s.time}, {"paused", s.paused}, {"finished", s.finished} });
+    if (!st.fx.empty())   // layers / lights / events を持つエフェクトがあるときだけ
+    {
+        j["layersDrawn"] = st.layersDrawn;
+        j["layersActive"] = st.layersActive;
+        j["layersWaiting"] = st.layersWaiting;
+        j["psoPending"] = st.psoPending;
+        j["preloading"] = vfx::Runtime::Get().PreloadBusy();
+        j["volumeQuality"] = st.volumeQuality;
+        j["layersHalf"] = st.layersHalf;
+        j["fx"] = nlohmann::json::array();
+        for (const vfx::FxStat& s : st.fx) j["fx"].push_back({ {"entity", s.entity}, {"time", s.time}, {"paused", s.paused}, {"finished", s.finished} });
+    }
     return j;
 }
 
@@ -134,6 +250,7 @@ void AppAccess::VfxBindHost(Application& app)
         Application* a = static_cast<Application*>(u);
         const QualityPresetId id = GetQualityPreset(*a);
         out.halfRes = false;
+        out.physicalLights = a->m_scene && a->m_scene->GetPostSettings().lightingUnits == 1;
         // QualityPresetTable.inc の UNO_QP_VFX_EXT（preset, halfRes, sortMax, collision）。vfx に書いたプリセットだけ true になりうる（Low / Medium は行が無い = false）
 #define UNO_QP_VFX_EXT(preset, halfRes_, sortMax_, collision_) \
         if (id == qualitydetail::IdFromKey(#preset)) out.halfRes = (halfRes_) != 0;
@@ -141,6 +258,12 @@ void AppAccess::VfxBindHost(Application& app)
 #undef UNO_QP_VFX_EXT
     };
     h.readAsset = [](void*, const std::string& rel) { return ReadVfxAssetBytes(rel); };
+    h.mustWait = [](void* u)
+    {
+        Application* a = static_cast<Application*>(u);
+        const McpIoState& io = a->Sub<McpIoState>();
+        return a->Sub<PlayState>().deterministicCapture || io.stepFixedDt || io.finalShot.pending || io.finalShot.reply.client != 0 || io.finalShot.Accumulating();
+    };
     h.pollPending = [](void* u)
     {
         Application* a = static_cast<Application*>(u);
@@ -173,12 +296,44 @@ void AppAccess::VfxBindHost(Application& app)
     vfx::Runtime::Get().SetHost(h);
 }
 
+// 場面が使うエフェクトの PSO を、裏で先に作り始める。場面が変わったときと Play を始めたときに 1 回。
+//   見るもの: 置いてある .uvfx、スクリプト（LuaScript と game.lua）の文に書いてある名前、スクリプトの文字列プロパティ
+void AppAccess::VfxPreloadScene(Application& app)
+{
+    static int s_key = -1;
+    const int key = (app.m_sceneGeneration + app.m_psoPrewarmGeneration) * 2 + (app.m_engineMode == Application::EngineMode::Playing ? 1 : 0);
+    if (key == s_key || !app.m_scene || app.SceneBuilding()) return;
+    s_key = key;
+    if (const PsoCache* c = PsoCache::Active(); c && !c->PrewarmAllowed()) return;   // --no-pso-cache / --no-pso-prewarm
+    std::set<std::string> names, scripts;
+    const entt::registry& reg = app.m_scene->GetRegistry();
+    for (const auto [e, v] : reg.view<const VfxComponent>().each()) if (!v.asset.empty()) names.insert(v.asset);
+    for (const auto [e, s] : reg.view<const LuaScript>().each())
+    {
+        if (!s.enabled || s.scriptPath.empty()) continue;
+        scripts.insert(s.scriptPath);
+        for (const ScriptProp& p : s.props) if (p.type == ScriptPropType::String && p.str.ends_with(".uvfx")) names.insert(p.str);
+    }
+    const auto scan = [&](const std::vector<u8>& b) { for (std::string& n : vfx::ScriptEffects(std::string(b.begin(), b.end()))) names.insert(std::move(n)); };
+    for (const std::string& s : scripts) scan(vfs::ReadAsset(s));
+    if (vfs::InGameMode()) scan(vfs::ReadAsset("scripts/game.lua"));
+    else
+    {
+        std::ifstream in(std::filesystem::path(PathResolver::Utf8ToWide(PathResolver::ScriptsDir() + "game.lua")), std::ios::binary);
+        scan(std::vector<u8>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()));
+    }
+    for (const std::string& n : names)
+        if (const std::string path = n.find("..") == std::string::npos ? ResolveVfxAsset(n) : std::string(); !path.empty())
+            vfx::Runtime::Get().RequestPreload({ path, false });
+}
+
 void AppAccess::VfxTick(Application& app)
 {
     vfx::Runtime& rt = vfx::Runtime::Get();
     ReactiveBindHost(app);                 // W2-BD-B2: リアクティブマスクの問い合わせ口（初回だけ結線）
     if (!rt.HasHost()) VfxBindHost(app);   // 起動時の結線（MCP の初回コマンドを待たない）
     rt.SetTickDriven(true);
+    VfxPreloadScene(app);
     // 保留中の配置は、フレームの更新（コマンド記録の外）で消化する
     if (rt.GetHost().pollPending) rt.GetHost().pollPending(rt.GetHost().user);
 }
@@ -202,11 +357,7 @@ bool AppAccess::VfxPlace(Application& app, const std::string& presetOrAsset, con
     if (parent != entt::null && !reg.valid(parent)) { err = "parent のエンティティが無い"; return false; }
 
     std::string stem = nameIn;
-    if (stem.empty())
-    {
-        stem = asset.substr(asset.find_last_of('/') == std::string::npos ? 0 : asset.find_last_of('/') + 1);
-        if (stem.size() > 5 && stem.compare(stem.size() - 5, 5, ".uvfx") == 0) stem.resize(stem.size() - 5);
-    }
+    if (stem.empty()) stem = vfx::AssetStem(asset);
     auto exists = [&](const std::string& q)
     {
         for (auto [e, tag] : reg.view<const NameTag>().each()) if (tag.name == q) return true;
@@ -230,6 +381,8 @@ bool AppAccess::VfxPlace(Application& app, const std::string& presetOrAsset, con
     VfxComponent vc;
     vc.asset = asset;
     vc.seed = (static_cast<u32>(entt::to_integral(e)) + 1u) * 0x85EBCA6Bu;   // 同じ preset を並べても粒子が揃わないよう、エンティティごとに固定（保存される）
+    vc.screen = true;   // 画面の反応も同じ
+    vc.lights = true;   // 新しく置くものは周りを照らす（古いシーンはキーが無いので OFF のまま）
     reg.emplace<VfxComponent>(e, std::move(vc));
 
     // Undo: 生成 1 件（MCP の呼び出し中は「AI: vfx_place」の 1 エントリへ取り込まれる）
@@ -381,6 +534,18 @@ void McpRegistrar::RegisterLaneB(Application& app, McpContext& ctx)
             resp["result"] = { {"ready", true}, {"settled", snap.computeSerial == st.computeSerial},
                                {"columns", {"x","y","z","vx","vy","vz","age","life","flags","id"}},
                                {"flagBits", {{"resting", 1}, {"collided", 2}}}, {"instances", out} };
+        });
+
+    app.McpDefine("vfx_list", "name:string", MCP_REG_HANDLER
+        {
+            const std::string only = params.contains("name") && params["name"].is_string() ? params["name"].get<std::string>() : std::string();
+            nlohmann::json r = VfxListJson(only);
+            if (!only.empty() && r["presets"].empty())
+                throw McpError(McpErr::NotFound, "その名前の .uvfx が無い: " + only, "name を省いて dx12_vfx_list を呼ぶと、使える名前が全部出る");
+            r["note"] = "置く: dx12_vfx_place{preset:name}。Lua で 1 回再生: fx:spawn{asset=name, x=, y=, z=, yaw=, onEvent=function(hit) end}（hit = 当たりの名前・位置・半径）。"
+                        "duration は秒（0 = 終わりなし）、hits は当たりの時刻と、エフェクトの中での位置。shaders は params（p0〜p7）と色の意味。name を渡すと、そのエフェクトの params の値も返す";
+            resp["ok"] = true;
+            resp["result"] = std::move(r);
         });
 
     app.McpDefine("vfx_stats", "", MCP_REG_HANDLER
@@ -539,7 +704,8 @@ void AppAccess::ReactiveBindHost(Application& app)
         f.taau = AppAccess::TaauWanted(*a);
         f.v2 = t.v2;
         f.taa = a->m_taaPass.get();
-        f.particlesAlive = AppAccess::ParticleDrawCount(*a) > 0;
+        // layers だけのエフェクト（斬撃・閃光）も粒子と同じ段階で描かれるので、マスクの対象に入れる。layers が無ければ従来と同じ
+        f.particlesAlive = AppAccess::ParticleDrawCount(*a) > 0 || vfx::Runtime::Get().GetStats().layersActive > 0;
         f.distortDrawn = AppAccess::DistortionSrv(*a, f.distortSrv);
         return true;
     };

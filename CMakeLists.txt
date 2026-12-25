@@ -361,6 +361,16 @@ foreach(DX12_OFL_TARGET DX12Engine GameRuntime)
             "$<TARGET_FILE_DIR:${DX12_OFL_TARGET}>/licenses"
         COMMENT "Bundling font OFL licenses next to ${DX12_OFL_TARGET}.exe")
 endforeach()
+# VFX のシェーダー（shaders/vfx/fx）が参考にした作品の MIT ライセンス文。exe の隣の licenses/ へ置く。
+# インストーラ・更新用 zip（installer/）と、ゲームの配布（ApplicationBuild.cpp。exe の隣から写す）にも入れる。
+foreach(UNO_VFX_LIC_TARGET DX12Engine GameRuntime)
+    add_custom_command(TARGET ${UNO_VFX_LIC_TARGET} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/third_party/licenses/GLSL-Studies-MIT.txt"
+            "${CMAKE_CURRENT_SOURCE_DIR}/third_party/licenses/Nightglass-Afterstrike-MIT.txt"
+            "$<TARGET_FILE_DIR:${UNO_VFX_LIC_TARGET}>/licenses"
+        COMMENT "Bundling VFX MIT licenses next to ${UNO_VFX_LIC_TARGET}.exe")
+endforeach()
 # TracyClient.dll（Tracy 有効ビルドのみ）。dxil.dll / meshoptimizer.dll と同じ理由で明示コピー。
 if(DX12_ENABLE_TRACY)
     foreach(DX12_TRACY_TARGET DX12Engine GameRuntime)
@@ -408,6 +418,10 @@ if(DXC_EXECUTABLE)
     include(${CMAKE_SOURCE_DIR}/shaders/manifest/lane_b.cmake)
     include(${CMAKE_SOURCE_DIR}/shaders/manifest/lane_c.cmake)
     include(${CMAKE_SOURCE_DIR}/shaders/manifest/lane_d.cmake)
+    # UnoFX のレイヤー（shaders/vfx/fx/Fx*.hlsl。docs/VFX_LAYERS.md）
+    include(${CMAKE_SOURCE_DIR}/shaders/manifest/vfx_core.cmake)
+    include(${CMAKE_SOURCE_DIR}/shaders/manifest/vfx_magic.cmake)
+    include(${CMAKE_SOURCE_DIR}/shaders/manifest/vfx_real.cmake)
 
     get_property(SHADER_OUTPUTS GLOBAL PROPERTY UNO_SHADER_OUTPUTS)
     add_custom_target(Shaders ALL DEPENDS ${SHADER_OUTPUTS})

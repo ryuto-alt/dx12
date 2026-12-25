@@ -1,0 +1,20 @@
+{
+  "uvfx": 1,
+  "name": "p_glass_shatter",
+  "duration": 3.6,
+  "loop": false,
+  "budget": {"maxParticles": 0, "epicMs": 0.4, "peakMs": 0.8, "vramMB": 0.05},
+  "emitters": [],
+  "layers": [
+    {"name": "lens", "shader": "GlassBreakLens", "grid": [11, 1], "instances": 192, "blend": "distort", "start": 0.0, "duration": 1.6, "intensity": 1.0, "bounds": 2.2, "order": 0, "softDistance": 0.003, "colorA": [0.75, 0.85, 0.9, 1], "colorB": [0.02, 0.03, 0.03, 1], "colorC": [0.8, 0.95, 0.92, 1], "params": {"p0": [0.98, 0.68, 0.006, 0.8], "p1": [0.03, 0.17, 2.6, 0.10], "p2": [0.22, 5.0, 0.02, 3.4]}},
+    {"name": "panes", "shader": "GlassBreak", "grid": [11, 1], "instances": 192, "blend": "alpha", "start": 0.0, "duration": 3.6, "intensity": 1.0, "bounds": 2.2, "order": 2, "softDistance": 0.003, "colorA": [0.75, 0.85, 0.9, 1], "colorB": [0.02, 0.03, 0.03, 1], "colorC": [0.8, 0.95, 0.92, 1], "params": {"p0": [0.98, 0.68, 0.006, 0.8], "p1": [0.03, 0.17, 2.6, 0.10], "p2": [0.22, 5.0, 0.02, 3.4]}},
+    {"name": "chips", "offset": [0.03, 0, 0.17], "shader": "HitChip", "grid": [6, 4], "instances": 90, "blend": "alpha", "start": 0.0, "duration": 1.6, "intensity": 1.0, "bounds": 3.5, "order": 3, "colorA": [0.2, 0.27, 0.27, 1], "colorB": [0.16, 0.22, 0.22, 1], "colorC": [1.0, 1.0, 1.0, 1], "params": {"p0": [1.0, 7.0, 60, 0.8], "p1": [0.006, 0.046, 0.8, 1.5], "p2": [2, 1.25, 0.25, 0.006]}},
+    {"name": "jets", "offset": [0.03, 0, 0.17], "shader": "HitPuff", "grid": [1, 1], "instances": 120, "blend": "alpha", "start": 0.0, "duration": 0.2, "intensity": 1.0, "bounds": 1.6, "order": 3, "softDistance": 0.06, "colorA": [0, 0, 0, 1], "colorB": [0.48, 0.52, 0.54, 1], "colorC": [1, 1, 1, 1], "params": {"p0": [16, 0.8, 14.0, 11.0], "p1": [0.007, 0.028, 0.06, 0.2], "p2": [0.22, 9, 1.0, 0.1], "p3": [3.8, 2.8, 0.4, 0.0], "p4": [0, 0, 0, 0]}},
+    {"name": "haze", "offset": [0.03, 0, 0.17], "shader": "HitPuff", "grid": [1, 1], "instances": 30, "blend": "alpha", "start": 0.0, "duration": 0.9, "intensity": 1.0, "bounds": 1.6, "order": 1, "softDistance": 0.06, "colorA": [0, 0, 0, 1], "colorB": [0.58, 0.62, 0.64, 1], "colorC": [1, 1, 1, 1], "params": {"p0": [50, 0.3, 4.6, 6.0], "p1": [0.02, 0.09, 0.3, 0.9], "p2": [0.06, 9, 0.3, 0.1], "p3": [3.0, 1.2, 0.0, 0.1], "p4": [0, 0, 0, 0]}}
+  ],
+  "lights": [],
+  "events": [
+    {"t": 0.0, "name": "hit", "offset": [0, 0, 0], "radius": 0.3},
+    {"t": 0.42, "name": "floor", "offset": [0, 0, 0], "radius": 1.0}
+  ]
+}

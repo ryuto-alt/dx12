@@ -649,7 +649,7 @@ struct FogV2ParamsCB
 static_assert(sizeof(FogV2ParamsCB) == 576, "FogV2ParamsCB must match shaders/fog/FogV2.hlsli");
 
 constexpr u32 kV2FlagStbn = 1u, kV2FlagVarClip = 2u, kV2FlagCloud = 4u, kV2FlagAtmos = 8u, kV2FlagDdgi = 16u,
-              kV2FlagStaticCsm = 32u, kV2FlagSkySh = 64u;
+              kV2FlagStaticCsm = 32u, kV2FlagSkySh = 64u, kV2FlagSpatial = 128u;
 constexpr u32 kNone = VolumetricFogPass::ViewParams::kNoIndex;
 
 // STBN（tools/gen/blue_noise.py の出力。DX10 ヘッダ付き DDS の R8_UNORM Texture2DArray 64x64x32）を読む。失敗なら空。
@@ -938,14 +938,14 @@ void VolumetricFogPass::BuildVolumesV2(ID3D12GraphicsCommandList* cmd, GraphicsD
     cb.clusterParams = v.clusterParams;
     cb.clusterGrid   = v.clusterGrid;
     if (!s.lightScattering) cb.clusterGrid.w = 0.0f;
-    cb.lightCounts = {static_cast<float>(v.numLights), static_cast<float>(v.maxPerCluster), v.physicalUnits ? 1.0f : 0.0f, 0.0f};
+    cb.lightCounts = {static_cast<float>(v.numLights), static_cast<float>(v.maxPerCluster), v.physicalUnits ? 1.0f : 0.0f, s.localLightRadius};
     for (u32 i = 0; i < 4; ++i)
     {
         if (v.spotShadowMatrixTransposed) cb.spotShadowMatrix[i] = v.spotShadowMatrixTransposed[i];
         else                              XMStoreFloat4x4(&cb.spotShadowMatrix[i], XMMatrixIdentity());
     }
     cb.rect     = {static_cast<float>(v.vpLeft), static_cast<float>(v.vpTop), static_cast<float>(v.vpW), static_cast<float>(v.vpH)};
-    cb.depthLin = {v.nearZ, v.farZ, 0.0f, 0.0f};
+    cb.depthLin = {v.nearZ, v.farZ, s.spatialFilter ? 1.0f : 0.0f, 0.0f};
     // 大気が ON のとき extendBeyondRange は自動で切る（遠景は AP に任せる。二重に霞まない）
     if (s.extendBeyondRange && !v.atmosphereOn)
     {
@@ -1007,6 +1007,7 @@ void VolumetricFogPass::BuildVolumesV2(ID3D12GraphicsCommandList* cmd, GraphicsD
     if (ddgiOn) flags |= kV2FlagDdgi;
     if (staticOn) flags |= kV2FlagStaticCsm;
     if (skyShOn) flags |= kV2FlagSkySh;
+    if (s.spatialFilter) flags |= kV2FlagSpatial;
     c2.dims[0] = Z; c2.dims[1] = static_cast<u32>(frame & 0xFFFFFFFFu); c2.dims[2] = flags;
     c2.dims[3] = static_cast<u32>((std::min)((std::max)(s.ambientMode, 0), 2));
     const fogmath::MiePhaseParams ph = fogmath::MiePhaseFromDiameter(s.dropletDiameterUm);

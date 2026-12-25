@@ -27,6 +27,7 @@ namespace sol { class state; }
 namespace dx12e
 {
 namespace luasandbox { struct MemoryLimit; class RequireHost; }
+struct ScriptVfxApi;      // scripting/ScriptVfxApi.h（fx:spawn の Lua 向け実装）
 struct ScriptEntityApi;   // scripting/ScriptEntityApi.h（entityById / getScript / send / 親子 / instantiate の Lua 向け実装）
 
 class ScriptUdpSocket;   // scripting/ScriptUdp.h（net.udpOpen）
@@ -487,6 +488,7 @@ private:
     void StampOwnerEnv(entt::entity e);
 
     friend struct ScriptEntityApi;
+    friend struct ScriptVfxApi;
 
     // ── スクリプト設定・require・メッセージ（ScriptEngineModules.cpp / ScriptEngineEntityApi.cpp）──
     ScriptingConfig m_scriptCfg;   // assets/scripting.json（ReloadScriptingConfig）
@@ -507,6 +509,8 @@ private:
     std::size_t m_luaMemoryLimitMB = 512;
     bool m_budgetOn = false;   // scriptbudget::Install 済み（Uninstall と対）
     std::unique_ptr<sol::state> m_lua;
+    // ★m_lua より後（Lua の関数を持つので lua_State より先に壊す）。Play の間だけある
+    std::shared_ptr<void> m_vfxShots;    // fx:spawn の再生中の一覧（実体は ScriptVfxApi.cpp）
     // ★m_lua より後に宣言する（lua_State より先に壊す。キャッシュの値は lua_State の中にある）
     std::unique_ptr<luasandbox::RequireHost> m_require;
     void CloseAllUdpSockets();   // net.udpOpen で開いた全ソケットを閉じる（Play 停止 / Shutdown）

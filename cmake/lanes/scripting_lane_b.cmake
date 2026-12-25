@@ -5,4 +5,5 @@ target_sources(Scripting PRIVATE
     bind/Post.cpp
     bind/TaaV2.cpp
     bind/PhysicalCamera.cpp   # W3-B6: physicalCamera.*
+    ScriptVfxApi.cpp          # UnoFX: fx:spawn（1 回再生と当たり）
 )

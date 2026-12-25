@@ -1363,8 +1363,47 @@ void TestGeomError()
         CHECK(!st2.perLevel.empty() && st2.perLevel.back().maxLodErr > rootErr);
         // 鍵: 旧の挙動の正準文字列は cooker 1.0 と同じ（errmetric が付かない）、既定は付く
         CHECK(old.CanonicalString().find("errmetric") == std::string::npos);
-        CHECK(co.CanonicalString().find("errmetric=1;erraccum=1") != std::string::npos);
+        CHECK(co.CanonicalString().find("errmetric=2;erraccum=1") != std::string::npos);
     }
+}
+
+// 陰影の誤差（cooker 1.2）: 薄い板の表裏・側面が 1 枚の三角形に混ざったら、板の厚みではなく三角形の大きさを返す。なめらかな面では増えない。
+void TestShadeError()
+{
+    std::printf("[shadeerr] orientation-aware LOD error\n");
+    using geomerr::SimplifyGeomError;
+    using geomerr::SimplifyShadeError;
+    const float t = 0.006f;   // 1 m 角・厚さ 6 mm の板（表 4 頂点・裏 4 頂点・側面 z- の 4 頂点）
+    const std::vector<float> P = {t, 0, 0, t, 1, 0, t, 1, 1, t, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, t, 0, 0, t, 1, 0, 0, 1, 0, 0, 0, 0};
+    std::vector<float> N;
+    for (int v = 0; v < 12; ++v) { N.push_back(v < 4 ? 1.0f : v < 8 ? -1.0f : 0.0f); N.push_back(0.0f); N.push_back(v < 8 ? 0.0f : -1.0f); }
+    const std::vector<uint32_t> in = {0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 8, 10, 9, 8, 11, 10};
+    auto shade = [&](const std::vector<uint32_t>& o) { return SimplifyShadeError(P.data(), N.data(), 3, 12, in.data(), in.size(), o.data(), o.size()); };
+    auto geom = [&](const std::vector<uint32_t>& o) { return SimplifyGeomError(P.data(), 12, in.data(), in.size(), o.data(), o.size()); };
+    std::printf("  same input: %g m\n", static_cast<double>(shade(in)));
+    CHECK(shade(in) < 1e-5f);   // 丸めだけ
+    const std::vector<uint32_t> noSide = {0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6};      // 側面だけ消える: 側面の三角形の大きさ（約 8 cm）まで
+    const std::vector<uint32_t> oneFace = {0, 1, 2, 0, 2, 3};                       // 裏が丸ごと消える
+    const std::vector<uint32_t> twisted = {8, 9, 2, 8, 2, 3, 4, 6, 5, 4, 7, 6};     // 表の三角形が側面の法線の頂点を使う
+    const std::vector<uint32_t> mixed = {4, 1, 2, 4, 2, 3, 4, 6, 5, 4, 7, 6};       // 表の三角形が裏の頂点を使う
+    CHECK(geom(oneFace) < 0.0061f && geom(twisted) < 0.0061f && geom(mixed) < 0.0061f);   // 形のずれだけでは見つからない
+    CHECK(shade(noSide) < 0.09f);
+    CHECK(shade(oneFace) > 0.9f && shade(twisted) > 0.3f && shade(mixed) > 0.3f);
+    // なめらかな球の cook: 陰影の誤差を足しても、LOD の誤差はほとんど変わらない
+    f64 err[2] = {};
+    for (u32 m = 1; m <= 2; ++m)
+    {
+        CookOptions co = TestOpts();
+        co.errorMetric = m;
+        co.collectStats = true;
+        CookStats st;
+        VgeoContent c;
+        CHECK(CookOk(Bench("sphere", 60000), co, c, &st, "shade-sphere"));
+        CHECK(st.perLevel.size() > 4);
+        if (st.perLevel.size() > 4) err[m - 1] = st.perLevel[3].meanLodErr;
+    }
+    std::printf("  sphere 60k level 3 mean lodErr: geom %.6f shade %.6f\n", err[0], err[1]);
+    CHECK(err[1] >= err[0] * 0.99 && err[1] < err[0] * 4.0 + 1e-4);
 }
 
 } // namespace
@@ -1383,6 +1422,7 @@ int main()
     TestInvalid();
     TestStubCompat();
     TestGeomError();
+    TestShadeError();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

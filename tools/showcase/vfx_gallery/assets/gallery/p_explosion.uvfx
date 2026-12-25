@@ -1,0 +1,800 @@
+{
+ "uvfx": 1,
+ "name": "p_explosion",
+ "duration": 5.6,
+ "loop": true,
+ "emitters": [
+  {
+   "name": "sparks",
+   "maxParticles": 220,
+   "spawn": {
+    "rate": 0,
+    "bursts": [
+     {
+      "t": 0.02,
+      "count": 200
+     }
+    ]
+   },
+   "init": [
+    {
+     "module": "shape",
+     "kind": "sphere",
+     "radius": 0.3
+    },
+    {
+     "module": "velocity",
+     "mode": "direction",
+     "direction": [
+      0,
+      1,
+      0
+     ],
+     "speed": [
+      5,
+      17
+     ],
+     "spread": 72
+    },
+    {
+     "module": "lifetime",
+     "range": [
+      0.6,
+      2.0
+     ]
+    },
+    {
+     "module": "size",
+     "start": [
+      0.02,
+      0.045
+     ],
+     "end": [
+      0.008,
+      0.014
+     ]
+    },
+    {
+     "module": "color",
+     "start": [
+      8,
+      2.7,
+      0.5,
+      1
+     ],
+     "end": [
+      2.0,
+      0.22,
+      0.01,
+      1
+     ],
+     "variation": 0.25
+    }
+   ],
+   "update": [
+    {
+     "module": "gravity",
+     "value": [
+      0,
+      -9.8,
+      0
+     ]
+    },
+    {
+     "module": "drag",
+     "coefficient": 0.9
+    },
+    {
+     "module": "curlNoise",
+     "strength": 3.0,
+     "scale": 0.8,
+     "speed": 0.6
+    }
+   ],
+   "render": {
+    "kind": "sprite",
+    "blend": "additive",
+    "fade": "quad",
+    "softDistance": 0.05,
+    "sort": "none",
+    "intensity": 1.0,
+    "stretch": 9.0
+   }
+  },
+  {
+   "name": "embers",
+   "maxParticles": 90,
+   "spawn": {
+    "rate": 0,
+    "bursts": [
+     {
+      "t": 0.25,
+      "count": 50
+     },
+     {
+      "t": 0.7,
+      "count": 35
+     }
+    ]
+   },
+   "init": [
+    {
+     "module": "shape",
+     "kind": "sphere",
+     "radius": 1.0
+    },
+    {
+     "module": "velocity",
+     "mode": "direction",
+     "direction": [
+      0,
+      1,
+      0
+     ],
+     "speed": [
+      1.0,
+      3.5
+     ],
+     "spread": 50
+    },
+    {
+     "module": "lifetime",
+     "range": [
+      1.2,
+      2.8
+     ]
+    },
+    {
+     "module": "size",
+     "start": [
+      0.025,
+      0.045
+     ],
+     "end": [
+      0.01,
+      0.02
+     ]
+    },
+    {
+     "module": "color",
+     "start": [
+      10,
+      3.2,
+      0.6,
+      1
+     ],
+     "end": [
+      1.6,
+      0.16,
+      0.01,
+      1
+     ],
+     "variation": 0.2
+    }
+   ],
+   "update": [
+    {
+     "module": "gravity",
+     "value": [
+      0,
+      -1.2,
+      0
+     ]
+    },
+    {
+     "module": "drag",
+     "coefficient": 0.8
+    },
+    {
+     "module": "curlNoise",
+     "strength": 3.5,
+     "scale": 0.9,
+     "speed": 0.5
+    }
+   ],
+   "render": {
+    "kind": "sprite",
+    "blend": "additive",
+    "fade": "quad",
+    "softDistance": 0.05,
+    "sort": "none",
+    "intensity": 1.0,
+    "stretch": 1.2
+   }
+  },
+  {
+   "name": "ground_dust",
+   "maxParticles": 30,
+   "spawn": {
+    "rate": 0,
+    "bursts": [
+     {
+      "t": 0.03,
+      "count": 26
+     }
+    ]
+   },
+   "init": [
+    {
+     "module": "shape",
+     "kind": "disc",
+     "radius": 0.9
+    },
+    {
+     "module": "velocity",
+     "mode": "radial",
+     "direction": [
+      0,
+      1,
+      0
+     ],
+     "speed": [
+      4.5,
+      7.5
+     ],
+     "spread": 8
+    },
+    {
+     "module": "lifetime",
+     "range": [
+      1.6,
+      3.0
+     ]
+    },
+    {
+     "module": "size",
+     "start": [
+      0.7,
+      1.1
+     ],
+     "end": [
+      2.2,
+      3.2
+     ]
+    },
+    {
+     "module": "color",
+     "start": [
+      0.4,
+      0.35,
+      0.29,
+      0.55
+     ],
+     "end": [
+      0.36,
+      0.32,
+      0.27,
+      0
+     ],
+     "variation": 0.1
+    },
+    {
+     "module": "rotation",
+     "angle": [
+      0,
+      0
+     ],
+     "rate": [
+      0,
+      0
+     ]
+    }
+   ],
+   "update": [
+    {
+     "module": "drag",
+     "coefficient": 2.6
+    },
+    {
+     "module": "curlNoise",
+     "strength": 0.5,
+     "scale": 0.6,
+     "speed": 0.2
+    }
+   ],
+   "render": {
+    "kind": "flipbook",
+    "blend": "alpha",
+    "fade": "inout",
+    "softDistance": 0.6,
+    "softMode": "contrast",
+    "sort": "auto",
+    "intensity": 1.0,
+    "resolution": "half",
+    "texture": "engine/vfx/dust_puff_6way_rlu.dds",
+    "flipbook": {
+     "cols": 8,
+     "rows": 4,
+     "frames": 32,
+     "fps": 12,
+     "channels": "smoke6way",
+     "dbf": "engine/vfx/dust_puff_6way_dbf.dds",
+     "mv": "engine/vfx/dust_puff_mv.dds",
+     "mvRange": 0.5,
+     "anchor": "bottom",
+     "erodeStart": 0.35,
+     "erodeWidth": 0.3,
+     "rootFade": 0.2
+    }
+   }
+  }
+ ],
+ "layers": [
+  {
+   "name": "ground",
+   "shader": "GroundMark",
+   "grid": [
+    1,
+    1
+   ],
+   "instances": 1,
+   "blend": "alpha",
+   "start": 0.0,
+   "duration": 4.4,
+   "offset": [
+    0,
+    0,
+    0
+   ],
+   "intensity": 1.0,
+   "envelope": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "softDistance": 0.0,
+   "order": -10,
+   "resolution": "full",
+   "bounds": 9.0,
+   "colorA": [
+    2.6,
+    0.36,
+    0.02,
+    1
+   ],
+   "colorB": [
+    0.13,
+    0.105,
+    0.08,
+    1
+   ],
+   "colorC": [
+    0.014,
+    0.012,
+    0.011,
+    1
+   ],
+   "params": {
+    "p0": [
+     2.3,
+     2.3,
+     0.88,
+     0.35
+    ],
+    "p1": [
+     0.25,
+     1.2,
+     1.6,
+     0.35
+    ],
+    "p2": [
+     0.8,
+     3.2,
+     0.7,
+     2.2
+    ],
+    "p3": [
+     0.62,
+     1.2,
+     0,
+     2.6
+    ],
+    "p4": [
+     3.6,
+     0,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "name": "flash",
+   "shader": "BlastFlash",
+   "grid": [
+    1,
+    1
+   ],
+   "instances": 1,
+   "blend": "add",
+   "start": 0.0,
+   "duration": 0.14,
+   "offset": [
+    0,
+    0.7,
+    0
+   ],
+   "intensity": 1.0,
+   "envelope": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "softDistance": 1.2,
+   "order": 101,
+   "resolution": "full",
+   "bounds": 6.0,
+   "colorA": [
+    5.0,
+    3.2,
+    1.6,
+    1
+   ],
+   "colorB": [
+    2.6,
+    1.15,
+    0.4,
+    1
+   ],
+   "params": {
+    "p0": [
+     5.0,
+     0.85,
+     0.1,
+     0
+    ]
+   }
+  },
+  {
+   "name": "dome",
+   "shader": "BlastDome",
+   "grid": [
+    48,
+    16
+   ],
+   "instances": 1,
+   "blend": "alpha",
+   "start": 0.02,
+   "duration": 0.32,
+   "offset": [
+    0,
+    0,
+    0
+   ],
+   "intensity": 1.0,
+   "envelope": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "softDistance": 0.6,
+   "order": 3,
+   "resolution": "full",
+   "bounds": 6.0,
+   "colorA": [
+    0.85,
+    0.87,
+    0.9,
+    1
+   ],
+   "params": {
+    "p0": [
+     5.5,
+     0.72,
+     0.42,
+     0
+    ]
+   }
+  },
+  {
+   "name": "ring",
+   "shader": "ShockRing",
+   "grid": [
+    96,
+    6
+   ],
+   "instances": 1,
+   "blend": "add",
+   "start": 0.0,
+   "duration": 0.42,
+   "offset": [
+    0,
+    0,
+    0
+   ],
+   "intensity": 0.13,
+   "envelope": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     0
+    ]
+   ],
+   "softDistance": 0.2,
+   "order": 0,
+   "resolution": "full",
+   "bounds": 6.0,
+   "colorA": [
+    1.0,
+    0.55,
+    0.25,
+    1
+   ],
+   "colorB": [
+    0.5,
+    0.32,
+    0.18,
+    1
+   ],
+   "params": {
+    "p0": [
+     5.0,
+     1.9,
+     0.12,
+     0
+    ]
+   }
+  },
+  {
+   "name": "fireball",
+   "shader": "Fireball",
+   "grid": [
+    1,
+    1
+   ],
+   "instances": 1,
+   "blend": "alpha",
+   "start": 0.0,
+   "duration": 4.4,
+   "offset": [
+    0,
+    0,
+    0
+   ],
+   "intensity": 0.95,
+   "envelope": [
+    [
+     0,
+     3.0
+    ],
+    [
+     0.03,
+     1.6
+    ],
+    [
+     0.1,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "softDistance": 0.0,
+   "order": 1,
+   "resolution": "half",
+   "bounds": 6.5,
+   "colorA": [
+    1.0,
+    1.0,
+    1.0,
+    1
+   ],
+   "colorB": [
+    0.36,
+    0.315,
+    0.27,
+    1
+   ],
+   "colorC": [
+    0.34,
+    0.29,
+    0.23,
+    1
+   ],
+   "params": {
+    "p0": [
+     1.6,
+     24.0,
+     0.42,
+     1.0
+    ],
+    "p1": [
+     1.0,
+     0.7,
+     2.3,
+     2.0
+    ]
+   }
+  },
+  {
+   "name": "debris",
+   "shader": "Debris",
+   "grid": [
+    7,
+    5
+   ],
+   "instances": 34,
+   "blend": "solid",
+   "start": 0.0,
+   "duration": 4.0,
+   "offset": [
+    0,
+    0,
+    0
+   ],
+   "intensity": 1.0,
+   "envelope": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "softDistance": 0.0,
+   "order": 0,
+   "resolution": "full",
+   "bounds": 10.0,
+   "colorA": [
+    0.075,
+    0.066,
+    0.058,
+    1
+   ],
+   "colorB": [
+    5.0,
+    1.1,
+    0.12,
+    1
+   ],
+   "params": {
+    "p0": [
+     6.5,
+     4.0,
+     10.5,
+     9.8
+    ],
+    "p1": [
+     0.04,
+     0.22,
+     0.4,
+     1.0
+    ],
+    "p2": [
+     0.78,
+     2.2,
+     0,
+     0
+    ]
+   }
+  }
+ ],
+ "lights": [
+  {
+   "offset": [
+    0,
+    1.2,
+    0
+   ],
+   "color": [
+    1.0,
+    0.62,
+    0.3
+   ],
+   "intensity": 48.0,
+   "range": 16.0,
+   "start": 0.0,
+   "duration": 0.45,
+   "envelope": [
+    [
+     0,
+     1
+    ],
+    [
+     0.12,
+     0.8
+    ],
+    [
+     0.45,
+     0.25
+    ],
+    [
+     1,
+     0
+    ]
+   ],
+   "flicker": {
+    "amount": 0.0,
+    "speed": 0.0
+   }
+  },
+  {
+   "offset": [
+    0,
+    2.4,
+    0
+   ],
+   "color": [
+    1.0,
+    0.36,
+    0.1
+   ],
+   "intensity": 16.0,
+   "range": 11.0,
+   "start": 0.05,
+   "duration": 3.0,
+   "envelope": [
+    [
+     0,
+     0
+    ],
+    [
+     0.05,
+     1
+    ],
+    [
+     0.25,
+     0.6
+    ],
+    [
+     0.5,
+     0.3
+    ],
+    [
+     0.8,
+     0.12
+    ],
+    [
+     1,
+     0
+    ]
+   ],
+   "flicker": {
+    "amount": 0.3,
+    "speed": 11.0
+   }
+  }
+ ],
+ "events": [
+  {
+   "t": 0.0,
+   "name": "hit",
+   "offset": [
+    0,
+    0.5,
+    0
+   ],
+   "radius": 4.5
+  },
+  {
+   "t": 0.18,
+   "name": "burn",
+   "offset": [
+    0,
+    1.6,
+    0
+   ],
+   "radius": 2.6
+  }
+ ]
+}

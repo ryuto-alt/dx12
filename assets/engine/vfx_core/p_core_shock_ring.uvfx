@@ -1,0 +1,23 @@
+{
+  "uvfx": 1,
+  "name": "p_core_shock_ring",
+  "duration": 1.0,
+  "loop": false,
+  "layers": [
+    {
+      "name": "ring", "shader": "ShockRing", "grid": [96, 6], "blend": "add",
+      "start": 0.0, "duration": 0.9,
+      "intensity": 5.0, "envelope": [[0, 0], [0.05, 1], [0.7, 0.8], [1, 0]],
+      "softDistance": 0.2, "bounds": 4.0,
+      "colorA": [0.25, 0.6, 1.6, 1], "colorB": [1.0, 0.85, 0.6, 1],
+      "params": { "p0": [2.6, 0.9, 0.35, 0] }
+    }
+  ],
+  "lights": [
+    {
+      "offset": [0, 0.7, 0], "color": [0.35, 0.65, 1.0], "intensity": 9.0, "range": 7.0,
+      "start": 0.0, "duration": 0.7, "envelope": [[0, 0], [0.08, 1], [1, 0]]
+    }
+  ],
+  "events": [ { "t": 0.05, "name": "hit", "offset": [0, 0.2, 0], "radius": 2.6 } ]
+}

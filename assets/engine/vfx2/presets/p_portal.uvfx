@@ -1,0 +1,40 @@
+{
+  "uvfx": 1,
+  "name": "p_portal",
+  "duration": 0,
+  "loop": true,
+  "budget": {"maxParticles": 160, "epicMs": 1.4, "peakMs": 2.0, "vramMB": 0.06},
+  "emitters": [
+    {"name": "dust", "maxParticles": 160, "spawn": {"rate": 45, "startDelay": 0.6}, "init": [{"module": "shape", "kind": "box", "size": [1.3, 0.1, 0.6]}, {"module": "velocity", "mode": "direction", "direction": [0, 1, 0], "speed": [0.1, 0.5], "spread": 180}, {"module": "lifetime", "range": [1.0, 2.0]}, {"module": "size", "start": [0.005, 0.011], "end": [0.0015, 0.0034]}, {"module": "color", "start": [7.0, 2.4, 0.4, 1.0], "end": [2.0, 0.3, 0.02, 0.0], "variation": 0.15}], "update": [{"module": "gravity", "value": [0, 0.35, 0]}, {"module": "drag", "coefficient": 0.8}, {"module": "curlNoise", "strength": 0.6, "scale": 0.8, "speed": 0.4}], "render": {"kind": "sprite", "blend": "additive", "fade": "quad", "softDistance": 0.1, "sort": "none", "intensity": 1.0, "stretch": 0.0}}
+  ],
+  "layers": [
+    {"name": "floor", "shader": "RiftFloor", "grid": [1, 1], "instances": 1, "blend": "alpha", "start": 0.0, "duration": 0, "intensity": 1.0, "bounds": 5.0, "order": 0, "offset": [0, 1.8, 0], "colorA": [0.1, 0.85, 1.15, 1], "colorB": [0.01, 0.009, 0.01, 1], "colorC": [1.9, 0.52, 0.07, 1], "params": {"p0": [1.22, 1.76, 0.78, 1.36], "p1": [0.24, 0.085, 0, 0], "p2": [-1.8, 3.6, 0.55, 0.75]}},
+    {"name": "pebbles", "shader": "Pebbles", "grid": [7, 5], "instances": 80, "blend": "solid", "start": 0.0, "duration": 0, "intensity": 1.0, "bounds": 5.0, "order": 0, "offset": [0, 1.8, 0], "colorA": [0.13, 0.125, 0.12, 1], "colorB": [0.32, 0.31, 0.3, 1], "colorC": [0, 0, 0, 1], "params": {"p0": [1, 2.6, 1.0, -1.8], "p1": [0.03, 0.15, 1.6, 0], "p2": [1.5, 3.0, 110, 0.5], "p3": [0, 0.1, 0, 5], "p4": [2.15, 2.5, 0, 0]}},
+    {"name": "pebble_shadow", "shader": "PebbleShadow", "grid": [1, 1], "instances": 80, "blend": "alpha", "start": 0.0, "duration": 0, "intensity": 1.0, "bounds": 5.0, "order": 1, "offset": [0, 1.8, 0], "colorA": [0, 0, 0, 0.7], "colorB": [0.32, 0.31, 0.3, 1], "colorC": [0, 0, 0, 1], "params": {"p0": [1, 2.6, 1.0, -1.8], "p1": [0.03, 0.15, 1.6, 0], "p2": [1.5, 3.0, 110, 0.5], "p3": [0, 0.1, 0, 5], "p4": [2.15, 2.5, 0, 0]}},
+    {"name": "dust", "shader": "RingDust", "grid": [1, 1], "instances": 110, "blend": "alpha", "start": 0.68, "duration": 0, "intensity": 1.0, "bounds": 5.0, "order": 1, "offset": [0, 1.8, 0], "softDistance": 0.2, "colorA": [0.1, 0.85, 1.15, 1], "colorB": [0.27, 0.28, 0.3, 1], "colorC": [1, 1, 1, 1], "params": {"p0": [2.7, 0.75, -1.8, 0.0], "p1": [0, 1.5, 2.6, 1], "p2": [0.2, 0.46, 0.42, 0.12], "p3": [0.34, 0.13, 1.0, 0], "p4": [0, -0.2, 0, 1.0], "p5": [95, 1, 0, 0]}},
+    {"name": "rip_dust", "shader": "RingDust", "grid": [1, 1], "instances": 70, "blend": "alpha", "start": 0.78, "duration": 1.6, "intensity": 1.0, "bounds": 5.0, "order": 1, "offset": [0, 1.8, 0], "softDistance": 0.25, "colorA": [1.9, 0.52, 0.07, 1], "colorB": [0.3, 0.29, 0.29, 1], "colorC": [1, 1, 1, 1], "params": {"p0": [0.7, 0.5, -1.8, 2.2], "p1": [0.08, 0.6, 1.5, 0], "p2": [0.14, 0.65, 0.42, 0.22], "p3": [0.42, 0.14, 0.8, 0.15], "p5": [0, 0.6, 0, 0]}},
+    {"name": "warp", "shader": "RiftWarp", "grid": [1, 1], "instances": 1, "blend": "distort", "start": 0.0, "duration": 0, "intensity": 1.0, "bounds": 5.0, "order": 2, "offset": [0, 1.8, 0], "softDistance": 0.1, "colorA": [0.1, 0.85, 1.15, 1], "colorB": [0.01, 0.022, 0.075, 1], "colorC": [1.9, 0.52, 0.07, 1], "params": {"p0": [1.22, 1.76, 0.78, 1.36], "p1": [0.24, 0.085, 0, 0], "p2": [0.07, 0.75, 1.0, 0.1]}},
+    {"name": "gate", "shader": "RiftGate", "grid": [1, 1], "instances": 1, "blend": "alpha", "start": 0.0, "duration": 0, "intensity": 1.0, "bounds": 4.0, "order": 3, "offset": [0, 1.8, 0], "softDistance": 0.05, "colorA": [0.1, 0.85, 1.15, 1], "colorB": [0.01, 0.022, 0.075, 1], "colorC": [1.9, 0.52, 0.07, 1], "params": {"p0": [1.22, 1.76, 0.78, 1.36], "p1": [0.24, 0.085, 0, 0], "p2": [-1.62, 0.085, -0.055, 0.19], "p3": [0.62, 0.7, 0, 0]}},
+    {"name": "inhale", "shader": "RiftMote", "grid": [8, 1], "instances": 55, "blend": "add", "start": 0.83, "duration": 0, "intensity": 1.1, "bounds": 5.0, "order": 4, "offset": [0, 1.8, 0], "softDistance": 0.1, "colorA": [0.25, 1.1, 1.5, 1], "colorB": [0.5, 1.6, 1.9, 1], "colorC": [0.9, 1.3, 1.5, 1], "params": {"p0": [0, 0.0055, 0.16, 0.83], "p1": [1.4, 2.6, 70, 0.8], "p2": [1.22, 1.76, 1.1, 0]}},
+    {"name": "rim_embers", "shader": "RiftMote", "grid": [8, 1], "instances": 70, "blend": "add", "start": 0.78, "duration": 0, "intensity": 1.7, "bounds": 5.0, "order": 5, "offset": [0, 1.8, 0], "colorA": [2.4, 0.75, 0.1, 1], "colorB": [0.9, 0.08, 0.01, 1], "colorC": [2.0, 1.3, 0.6, 1], "params": {"p0": [1, 0.006, 0.055, 0.78], "p1": [0.6, 1.5, 0, 0.4], "p2": [1.22, 1.76, 0, 0.7]}},
+    {"name": "rim_sparks", "shader": "RiftSpark", "grid": [6, 1], "instances": 1000, "blend": "add", "start": 0.0, "duration": 0, "intensity": 1.6, "bounds": 7.0, "order": 6, "offset": [0, 1.8, 0], "colorA": [6.5, 1.75, 0.16, 1], "colorB": [2.0, 0.16, 0.008, 1], "colorC": [16, 8.5, 2.6, 1], "params": {"p0": [1.22, 1.76, 0.78, 1.36], "p1": [0.24, 0.085, 0, 0], "p2": [2.2, 10.5, 0.0040, 0.045], "p3": [0.25, 1.4, 5.5, 1.6], "p4": [-1.8, 0.7, 0.35, 0.8], "p5": [0.56, 2.6, 5, 0.42]}},
+    {"name": "rip", "shader": "Fling", "grid": [1, 1], "instances": 240, "blend": "alpha", "start": 0.78, "duration": 1.2, "intensity": 1.6, "bounds": 6.0, "order": 6, "offset": [0, 1.8, 0], "colorA": [2.0, 0.6, 0.09, 1], "colorB": [0.8, 0.06, 0.01, 1], "colorC": [2.2, 1.7, 1.1, 1], "params": {"p0": [0, 2, 13, 0.0065], "p1": [0.2, 0.9, 0.05, 7.0], "p2": [2.6, 0.045, 0.6, -1.8], "p3": [0, 0.1, -1, 88], "p5": [0, 1, 0.55, 0]}},
+    {"name": "rip_flash", "shader": "ImpactBurst", "grid": [1, 1], "instances": 1, "blend": "alpha", "start": 0.775, "duration": 0.2, "intensity": 1.4, "bounds": 5.0, "order": 7, "offset": [0, 1.8, 0], "colorA": [1.9, 0.52, 0.07, 1], "colorB": [0.02, 0.012, 0.03, 1], "colorC": [2.2, 1.9, 1.5, 1], "params": {"p0": [2.4, 30, 90, 0.75], "p1": [0.034, 0.05, 0.3, 0.25], "p2": [1, 0.35, 0.4, 0]}}
+  ],
+  "lights": [
+    {"offset": [0, 1.7, -0.9], "color": [0.16, 0.72, 1.0], "intensity": 3.2, "range": 7.5, "start": 0.775, "duration": 0, "castShadow": true, "flicker": {"amount": 0.18, "speed": 3.0}, "envelope": [[0, 1], [1, 1]]},
+    {"offset": [0, 1.6, 0.7], "color": [1.0, 0.45, 0.14], "intensity": 2.6, "range": 6.0, "start": 0.77, "duration": 0, "flicker": {"amount": 0.35, "speed": 7.0}, "envelope": [[0, 1], [1, 1]]},
+    {"offset": [0, 1.8, -0.3], "color": [1.0, 0.55, 0.22], "intensity": 9.0, "range": 9.0, "start": 0.775, "duration": 0.45, "envelope": [[0, 1], [0.1, 1], [1, 0]], "castShadow": true},
+    {"offset": [0, 1.6, 0.3], "color": [1.0, 0.45, 0.14], "intensity": 2.6, "range": 6.0, "start": 0.0, "duration": 0.78, "flicker": {"amount": 0.25, "speed": 7.0}, "envelope": [[0, 0], [0.15, 0.25], [0.5, 0.8], [0.8, 1.0], [1, 1]]}
+  ],
+  "screen": [
+    {"type": "darken", "t": 0.66, "duration": 0.12, "amount": 0.5, "radius": 14, "envelope": [[0, 0], [0.5, 1], [1, 1]]},
+    {"type": "flash", "t": 0.78, "duration": 0.08, "amount": 0.1, "color": [1.0, 0.7, 0.4], "radius": 14},
+    {"type": "shake", "t": 0.78, "duration": 0.9, "amount": 0.7, "radius": 16},
+    {"type": "radialBlur", "t": 0.78, "duration": 0.12, "amount": 0.12, "radius": 12}
+  ],
+  "events": [
+    {"t": 0.78, "name": "rip", "offset": [0, 1.8, 0], "radius": 1.2},
+    {"t": 1.38, "name": "open", "offset": [0, 1.8, 0], "radius": 1.2}
+  ]
+}

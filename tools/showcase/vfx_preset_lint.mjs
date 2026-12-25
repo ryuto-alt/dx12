@@ -20,7 +20,7 @@ const errors = [];
 export function lintPreset(name, a, assetsRoot) {
   const e = (m) => errors.push(`${name}: ${m}`);
   if (a.uvfx !== 1) e("uvfx: 1 が要る");
-  if (!Array.isArray(a.emitters) || a.emitters.length === 0) { e("emitters が要る"); return; }
+  if (!Array.isArray(a.emitters) || (a.emitters.length === 0 && !(a.layers?.length > 0))) { e("emitters か layers が要る"); return; }   // 粒の無い、レイヤーだけのエフェクトもある（発煙筒など）
   const b = a.budget;
   if (!b || !["maxParticles", "epicMs", "peakMs", "vramMB"].every((k) => typeof b[k] === "number")) e("budget{maxParticles,epicMs,peakMs,vramMB} が要る");
   let sum = 0;

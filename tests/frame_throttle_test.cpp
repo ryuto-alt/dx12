@@ -190,7 +190,9 @@ void TestDeterministicCaptureWiring()
     CHECK(pipe.find("InvalidateShadowHistory()") != std::string::npos);
     CHECK(pipe.find("m_ddgi->ResetForDeterministicCapture()") != std::string::npos);
     CHECK(render.find("m_ddgi->SetDeterministic(Sub<PlayState>().deterministicCapture)") != std::string::npos);
-    CHECK(render.find("(taaActive && !Sub<PlayState>().deterministicCapture)") != std::string::npos);
+    // 乱数のコマ番号は、決定論の撮影では必ず 0（時間をかけて描く書き出しだけ、重ねる枚数の番号を使う）
+    CHECK(render.find(": Sub<PlayState>().deterministicCapture ? 0u : static_cast<u32>(m_perfTotalFrames & 0xFFFFull);") != std::string::npos);
+    CHECK(render.find("si.frameSeq = (taaActive || accumNoise) ? noiseSeq : 0u;") != std::string::npos);
     CHECK(ddgi.find("if (m_deterministic) m_budget = total;") != std::string::npos);
 #endif
 }

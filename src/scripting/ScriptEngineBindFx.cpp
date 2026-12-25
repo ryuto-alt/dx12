@@ -1,8 +1,10 @@
 // ScriptEngine::RegisterBindingsFx — ScriptEngine.cpp から移した Lua バインドの一部(中身は元のまま)。共有物は ScriptEngineBindCommon.h。
 #include "scripting/ScriptEngineBindCommon.h"
+#include "scripting/ScriptVfxApi.h"
 #include "ecs/components/MeshRenderer.h"
 #include "ecs/components/ParticleEmitter.h"
 #include "ecs/components/Trigger.h"
+#include "renderer/vfx/VfxRuntime.h"
 
 namespace dx12e
 {
@@ -256,6 +258,20 @@ void ScriptEngine::RegisterBindingsFx()
                                             sol::optional<std::string> layer) {
             return emitterOp(target, layer, false, "fx:stop");
         });
+        // .uvfx を 1 回再生して、終わったら消す。当たりの時刻（events）に onEvent(ev) を呼ぶ。Play 中だけ（ScriptVfxApi.cpp）
+        fx.set_function("spawn", [this](sol::object, sol::object opts, sol::this_state ts) -> sol::object {
+            return ScriptVfxApi::Spawn(*this, ts, opts);
+        });
+        // 再生中の .uvfx の速さを変える（当たりの瞬間だけ遅くする、など）。Vfx を持たなければ false
+        fx.set_function("setTimeScale", [this](sol::object, const Entity& e, float s) -> bool {
+            return ScriptVfxApi::SetTimeScale(*this, e, s);
+        });
+        // 使う前に用意しておく（PSO と焼いた立体を裏で作る。止まらない）。受け付けた数を返す。isReady = 全部終わったか
+        fx.set_function("preload", [](sol::object, sol::object list) { return ScriptVfxApi::Preload(list); });
+        fx.set_function("isReady", [](sol::object) { return !vfx::Runtime::Get().PreloadBusy(); });
+        // 画面の反応（揺れ・閃光など）の全体の強さ 0..1。酔いやすい人のための設定用。Play を始めるたびに 1 へ戻る
+        fx.set_function("setScreenAmount", [](sol::object, float amount) { vfx::Runtime::Get().SetScreenAmount(amount); });
+        fx.set_function("getScreenAmount", [](sol::object) { return vfx::Runtime::Get().ScreenAmount(); });
         // 名前が分からないと play/stop を書けないので、レイヤー名を引く口も出す。
         fx.set_function("layers", [this, resolveEmitterTarget](sol::object, sol::object target,
                                                                sol::this_state ts) -> sol::table {

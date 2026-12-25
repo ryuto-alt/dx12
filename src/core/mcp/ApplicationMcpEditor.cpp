@@ -399,7 +399,7 @@ void McpRegistrar::RegisterEditor(Application& app, McpContext& ctx)
     // ★§6 B5 の根治。バックバッファ（ポスト適用後の最終画）のビューポート矩形を撮る。
     //   ImGui を描く前にコピーするのでエディタのパネルは写らない＝ゲームと同じ絵になる。
     //   1 フレーム描いてから撮るので遅延応答。
-    app.McpDefine("screenshot_final", "crop:object,deterministic:bool,format:string,formats:any,gizmos:bool,height:int,maxEdge:any,path:string,quality:int,settleFrames:int,waitIblRebake:bool,width:int", MCP_REG_HANDLER
+    app.McpDefine("screenshot_final", "accumulate:object,crop:object,deterministic:bool,format:string,formats:any,gizmos:bool,height:int,maxEdge:any,path:string,quality:int,settleFrames:int,waitIblRebake:bool,width:int", MCP_REG_HANDLER
         {
             if (app.Sub<McpIoState>().finalShot.reply.client != 0 || app.Sub<McpIoState>().finalShot.pending || ((app.Sub<PlayState>().deterministicCapture && !AppAccess::TimeFrozen(app)) || app.Sub<McpJobState>().perceive != nullptr || app.Sub<PlayState>().deterministicFramesLeft > 0))   // FU-E-24: freeze_time の固定は撮影中ではない
                 throw McpError(McpErr::ModeConflict,
@@ -408,7 +408,7 @@ void McpRegistrar::RegisterEditor(Application& app, McpContext& ctx)
                     "waitIblRebake:true は IBL の焼き直しが未了のとき決定論経路に回るので、deterministic:false でも同じ衝突が起きる");
             // W1-C9（BUG-17）: waitIblRebake:true なら IBL の焼き直しが終わるまで収束フレームを足す（待つ必要があるときだけ決定論経路へ）。
             const int iblWait = params.value("waitIblRebake", false) ? AppAccess::IblRebakeWaitFrames(app) : 0;
-            const bool det = params.value("deterministic", false) || iblWait > 0 || AppAccess::FreezePinsRender(app);   // FU-E-24: 固定中は常に決定論
+            const bool det = params.value("deterministic", false) || params.contains("accumulate") || iblWait > 0 || AppAccess::FreezePinsRender(app);   // FU-E-24: 固定中は常に決定論
             app.Sub<McpIoState>().finalShot = {};
             app.Sub<McpIoState>().finalShot.path          = params.value("path", std::string());
             app.Sub<McpIoState>().finalShot.reply         = deferred;

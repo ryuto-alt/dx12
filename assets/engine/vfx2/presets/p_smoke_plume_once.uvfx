@@ -1,0 +1,130 @@
+{
+  "uvfx": 1,
+  "name": "p_smoke_plume_once",
+  "duration": 9.6,
+  "loop": false,
+  "budget": {
+    "maxParticles": 0,
+    "epicMs": 3.0,
+    "peakMs": 5.0,
+    "vramMB": 40
+  },
+  "emitters": [],
+  "layers": [
+    {
+      "name": "ground",
+      "shader": "GroundMark",
+      "grid": [1, 1],
+      "instances": 1,
+      "blend": "alpha",
+      "start": 0.0,
+      "duration": 0.0,
+      "offset": [0, 0, 0],
+      "intensity": 1.0,
+      "envelope": [
+        [0, 0],
+        [0.08, 1],
+        [0.92, 1],
+        [1, 0]
+      ],
+      "softDistance": 0.0,
+      "order": -10,
+      "resolution": "full",
+      "bounds": 6.0,
+      "colorA": [1, 0.3, 0.02, 1],
+      "colorB": [0.1, 0.08, 0.06, 1],
+      "colorC": [0.03, 0.028, 0.026, 1],
+      "params": {
+        "p0": [0.2, 0.2, 0.35, 0.35],
+        "p1": [0.5, 0, 0, 0],
+        "p2": [0.05, 3.4, 0.12, 1.1],
+        "p3": [0.5, 1.6, 1.4, 0]
+      }
+    },
+    {
+      "name": "plume",
+      "shader": "SmokePlume",
+      "volume": "engine/vfx2/volumes/smoke_plume.uvol",
+      "grid": [1, 1],
+      "instances": 1,
+      "blend": "alpha",
+      "start": 0.0,
+      "duration": 0.0,
+      "offset": [0, 0, 0],
+      "intensity": 1.0,
+      "envelope": [
+        [0, 1],
+        [1, 1]
+      ],
+      "softDistance": 0.0,
+      "order": 1,
+      "resolution": "half",
+      "refine": 1.2,
+      "light": {"res": 96, "sigma": 24, "edge": [0.03, 0.36], "fire": [2, 3], "rise": 1.2, "fade": 2.8, "shadow": 0.6, "stop": [2.6, 8]},
+      "bounds": 6.0,
+      "colorB": [0.37, 0.185, 0.43, 1],
+      "colorC": [0.66, 0.7, 0.92, 1],
+      "params": {
+        "p0": [60.0, 0.24, 0.75, 0.08],
+        "p1": [2.6, 0.62, 0.054, 1.4],
+        "p2": [1.6, 0.3, 7, 8.0],
+        "p3": [0.16, 0.028, 0.17, 0.75]
+      }
+    },
+    {
+      "name": "nozzle",
+      "shader": "SmokeNozzle",
+      "grid": [1, 1],
+      "instances": 1,
+      "blend": "alpha",
+      "start": 0.0,
+      "duration": 0.0,
+      "offset": [0, 0, 0],
+      "intensity": 1.0,
+      "envelope": [
+        [0, 1],
+        [1, 1]
+      ],
+      "softDistance": 0.0,
+      "order": 2,
+      "resolution": "half",
+      "bounds": 1.0,
+      "colorA": [9.0, 4.6, 2.0, 1],
+      "colorB": [0.37, 0.185, 0.43, 1],
+      "params": {
+        "p0": [60, 5.0, 3.6, 0.1],
+        "p1": [0.15, 5, 0, 0],
+        "p3": [0.16, 0.028, 0.17, 0.75]
+      }
+    }
+  ],
+  "lights": [
+    {
+      "offset": [0, 0.34, 0],
+      "color": [1.0, 0.42, 0.16],
+      "intensity": 4.5,
+      "range": 4.0,
+      "start": 0.0,
+      "duration": 0.0,
+      "envelope": [
+        [0, 0],
+        [0.01, 1],
+        [0.663, 1],
+        [0.729, 0],
+        [1, 0]
+      ],
+      "flicker": {
+        "amount": 0.35,
+        "speed": 11.0
+      }
+    }
+  ],
+  "events": [
+    {
+      "t": 2.0,
+      "name": "screen",
+      "offset": [0.9, 1.6, 0],
+      "radius": 1.6
+    }
+  ]
+}

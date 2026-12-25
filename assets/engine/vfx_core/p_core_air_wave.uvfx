@@ -1,0 +1,55 @@
+{
+  "uvfx": 1,
+  "name": "p_core_air_wave",
+  "duration": 1.0,
+  "loop": false,
+  "layers": [
+    {
+      "name": "wave",
+      "shader": "AirWave",
+      "grid": [
+        64,
+        32
+      ],
+      "blend": "distort",
+      "start": 0,
+      "duration": 0.6,
+      "bounds": 5,
+      "params": {
+        "p0": [
+          4.5,
+          0.3,
+          0.35,
+          0.4
+        ],
+        "p1": [
+          0.15,
+          1
+        ]
+      }
+    }
+  ],
+  "screen": [
+    {
+      "type": "shake",
+      "t": 0,
+      "duration": 0.45,
+      "amount": 1.0,
+      "radius": 25
+    },
+    {
+      "type": "radialBlur",
+      "t": 0,
+      "duration": 0.25,
+      "amount": 0.35,
+      "radius": 15
+    }
+  ],
+  "events": [
+    {
+      "t": 0,
+      "name": "hit",
+      "radius": 2.5
+    }
+  ]
+}

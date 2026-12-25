@@ -13,6 +13,7 @@
 #include "scene/SceneSerializer.h"
 #include "editor/HierarchyActions.h"   // 非表示 / ロック / フォルダ（ヒエラルキー。Undo つき）
 #include "core/LuaDefsInstaller.h"     // ツール > Lua の型定義を配置
+#include "core/AtomicFile.h"           // PathFromUtf8
 #include "core/PathResolver.h"
 #include "scripting/debugger/LuaDebugger.h"   // debug.* コマンド（D4。止まっている Lua の続行・ステップ）
 
@@ -25,7 +26,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
 #include <filesystem>
+#include <string>
 #include <vector>
 
 namespace dx12e::cmd
@@ -546,6 +549,33 @@ void SpawnItem(EditorContext& ctx, const CreateItem& item)
     ctx.pendingSpawns.push_back(std::move(req));
 }
 
+// エンジン同梱の .uvfx（炎・斬撃・爆発など）を名前で選んで置く。アセットブラウザはプロジェクトの assets しか出さないので、ここが入口になる。
+//   一覧はサブメニューを開いたときに読む（ファイルを足せば出る）。置くのは pendingVfxPlace（.uvfx のダブルクリックと同じ道。Undo 1 件）。
+static void DrawVfxPresetMenu(EditorContext& ctx)
+{
+    static std::vector<std::string> s_names;
+    static bool s_wasOpen = false;
+    ImGui::Separator();
+    const bool open = ImGui::BeginMenu("VFX（炎・斬撃・爆発など）");
+    if (open)
+    {
+        static const char* const kDir = "engine/vfx2/presets/";
+        if (!s_wasOpen)
+        {
+            s_names.clear();
+            std::error_code ec;
+            for (std::filesystem::directory_iterator it(atomicfile::PathFromUtf8(PathResolver::EngineAssetsDir() + kDir), ec), end; !ec && it != end; it.increment(ec))
+                if (it->path().extension() == ".uvfx") s_names.push_back(it->path().stem().string());
+            std::sort(s_names.begin(), s_names.end());
+        }
+        for (const std::string& n : s_names)
+            if (ImGui::MenuItem(n.c_str())) ctx.pendingVfxPlace = kDir + n + ".uvfx";
+        if (s_names.empty()) ImGui::TextDisabled("（見つかりません）");
+        ImGui::EndMenu();
+    }
+    s_wasOpen = open;
+}
+
 void DrawCreateMenu(EditorContext& ctx)
 {
     const char* prevGroup = nullptr;
@@ -576,6 +606,7 @@ void DrawCreateMenu(EditorContext& ctx)
             SpawnItem(ctx, it);
     }
     closeSub();
+    DrawVfxPresetMenu(ctx);
 }
 
 } // namespace dx12e::cmd

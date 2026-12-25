@@ -69,6 +69,7 @@ const S::ScopeInfo kScopeInfo[] = {
     { "uber",            S::PostFX,        nullptr },
     { "editorOverlay",   S::UI,            nullptr },
     { "gameHud",         S::UI,            nullptr },
+    { "vgResolve",       S::Total,         nullptr },
 };
 static_assert(sizeof(kScopeInfo) / sizeof(kScopeInfo[0]) == GpuTimer::Count,
               "kScopeInfo の行数が GpuTimer::Count と合わない（スコープを足したら表にも足すこと）");
@@ -197,7 +198,7 @@ GpuTimer::FrameCheck GpuTimer::CheckFrame(const u64* beginTs, const u64* endTs, 
 
 const char* GpuTimer::Name(u32 s)
 {
-    // 52 本すべてを case に並べる（tools/mcp-server/schemaDrift.test.ts が case 句の戻り値の文字列を読んで
+    // 53 本すべてを case に並べる（tools/mcp-server/schemaDrift.test.ts が case 句の戻り値の文字列を読んで
     // dx12_perf_stats の説明と照合する）。kScopeInfo の name との一致は GpuTimerScopeTests が検査する。
     switch (s)
     {
@@ -253,6 +254,7 @@ const char* GpuTimer::Name(u32 s)
     case Uber:         return "uber";
     case EditorOverlay: return "editorOverlay";
     case GameHud:      return "gameHud";
+    case VgResolve:    return "vgResolve";
     default:          return (s < Count) ? kScopeInfo[s].name : "?";
     }
 }

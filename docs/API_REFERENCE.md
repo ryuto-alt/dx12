@@ -1228,6 +1228,42 @@ for _, name in ipairs(fx:layers("Torch")) do log(name) end   -- レイヤー名�
 レイヤー名が違う場合は `false` を返して**警告をログに出す**（黙って何も起きない、にはならない）。
 Trigger の `PlayEffect` / `StopEffect` とまったく同じ操作なので、人が配線した結果と一致する。
 
+#### 1 回再生と当たり（`fx:spawn`）
+
+`.uvfx`（斬撃・魔法陣・爆発など）を「この位置・向き・大きさで 1 回」出し、終わったら自動で消す。**Play 中だけ**使える。
+
+```lua
+fx:spawn{ asset = "p_slash_arcane", x = p.x, y = p.y, z = p.z, yaw = self.yaw,
+          onEvent = function(hit)              -- 当たりの時刻に 1 回ずつ
+            for _, e in ipairs(scene:findAll("Enemy")) do
+              local q = e.transform.position
+              local dx, dy, dz = q.x - hit.x, q.y - hit.y, q.z - hit.z
+              if dx*dx + dy*dy + dz*dz < hit.radius * hit.radius then e:send("Damage", 10) end
+            end
+          end }
+```
+
+| キー | 既定 | 説明 |
+|---|---|---|
+| `asset` | 必須 | プリセット名（`p_slash_arcane`）か assets 相対の `.uvfx` |
+| `x, y, z` / `yaw, pitch, roll` / `scale` | 0 / 0（度）/ 1 | 置き方。エフェクトの前は +Z |
+| `timeScale` | 1 | 再生速度。当たりの時刻も一緒に変わる |
+| `onEvent` | 無し | `hit = { name, x, y, z, radius, entity }`。位置はワールド、`radius` は大きさを掛けた後 |
+| `life` | 自動 | 消すまでの秒。既定は、エフェクトの長さ + 粒子が消えるまで。ループするもの（炎など）は `life` を書くか `e:destroy()` で消す |
+| `lights` / `seed` / `name` | true / 自動 / `fx_名前` | 周りを照らすか / 形の種 / エンティティ名 |
+| `screen` | true | 画面の揺れ・閃光・スローなど（`.uvfx` の `screen[]`）を効かせるか |
+
+- 戻り値は `Entity`（`setParent` で手や剣に付ける、`destroy()` で途中で止める）。名前違いや 256 個を超えたときは `nil` と警告ログ。
+- 途中で消すと、残りの当たりは来ない。コンポーネントから出したものは、そのコンポーネントが消えると `onEvent` だけ呼ばれなくなる（絵は最後まで出る）。
+- `fx:setTimeScale(entity, 速さ)` は、再生中の `.uvfx` の速さを変える（1 = ふつう、0 = 止める。当たりの瞬間だけ遅くする、など）。`Vfx` を持たなければ `false`。
+- 初めて出すエフェクトは、シェーダーの準備を裏で行い、終わったレイヤーから描く（ゲームは止まらない）。場面に置いた `.uvfx` と、スクリプトに `"...uvfx"` か `asset = "名前"` と書いてあるものは、場面を読み込んだときに自動で準備を始める。
+- `fx:preload{ "p_slash_arcane", "fx/boss.uvfx" }` は、名前を組み立てて出すものや、大きな煙・炎（焼いた立体）を、使う前に用意しておく。受け付けた数を返す。`fx:isReady()` が `true` になれば全部終わっている（読み込み画面や暗転の間に待つ）。
+- `fx:setScreenAmount(0..1)` は画面の反応（揺れ・閃光・暗転・放射ぼけ・色ずれ）の全体の強さ。設定画面の「画面の揺れ」に使う。Play の開始で 1 に戻る。`fx:getScreenAmount()` で読む。`screen[]` の `timeScale`（当たりの瞬間のスロー）には掛からない。
+- 時計は絵と同じ実時間。`time.setScale` は掛からない（遅くするなら `timeScale`）。一時停止では止まる。
+- シーンに置いてあるエフェクトの当たりは届かない（`fx:spawn` で出したものだけ）。
+- 途中で速さを変えるには `fx:setTimeScale(entity, s)`（0 = 止める。エフェクトを持たなければ `false`）。
+- 使える名前・長さ・当たりの時刻は MCP の `dx12_vfx_list` か `docs/VFX_LAYERS.md`。
+
 **burst / ring のテーブルキー**:
 `x,y,z`（位置）/ `count`（個数）/ `dx,dy,dz`（方向）/ `spread`（拡散）/ `speed,speedVar` / `size,sizeEnd` / `life,lifeVar` /
 `r,g,b`（開始色）/ `rEnd,gEnd,bEnd`（終了色）/ `rMid,gMid,bMid`（中間色）/ `intensity`（HDR・>1 でブルーム）/

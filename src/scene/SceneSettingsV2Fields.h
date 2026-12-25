@@ -53,7 +53,9 @@
     B(godRaysAuto)                                   \
     B(composeOrderV2)                                \
     I(particleFogMode)                               \
-    F(dropletDiameterUm)
+    F(dropletDiameterUm)                             \
+    F(localLightRadius)                              \
+    B(spatialFilter)
 #define UNO_SV2_VOLUMETRICFOG(B, F, I, V, S) UNO_SV2_VOLUMETRICFOG_LANE_C(B, F, I, V, S)
 
 // ---- ssgi（C12 / SSILVB = W3-C5）----

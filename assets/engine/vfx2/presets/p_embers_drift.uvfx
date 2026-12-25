@@ -3,28 +3,56 @@
   "name": "p_embers_drift",
   "duration": 0,
   "loop": true,
-  "emitters": [
+  "budget": {
+    "maxParticles": 0,
+    "epicMs": 0.3,
+    "peakMs": 0.6,
+    "vramMB": 1
+  },
+  "emitters": [],
+  "layers": [
     {
-      "name": "embers",
-      "maxParticles": 96,
-      "spawn": { "rate": 12 },
-      "init": [
-        { "module": "shape", "kind": "box", "size": [2.5, 0.2, 2.5] },
-        { "module": "velocity", "mode": "direction", "direction": [0, 1, 0], "speed": [0.25, 0.6], "spread": 35 },
-        { "module": "lifetime", "range": [5.0, 8.0] },
-        { "module": "size", "start": [0.09, 0.14], "end": [0.07, 0.1] },
-        { "module": "color", "start": [1.0, 1.0, 1.0, 1.0], "end": [1.0, 1.0, 1.0, 1.0], "variation": 0.0 },
-        { "module": "rotation", "angle": [0, 0], "rate": [0, 0] }
-      ],
-      "update": [
-        { "module": "drag", "coefficient": 0.6 },
-        { "module": "curlNoise", "strength": 0.7, "scale": 0.6, "speed": 0.2 }
-      ],
-      "render": {
-        "kind": "flipbook", "blend": "additive", "fade": "inout", "softDistance": 0.2, "intensity": 1.0,
-        "texture": "engine/vfx/embers.dds",
-        "flipbook": { "cols": 4, "rows": 4, "frames": 16, "fps": 0, "channels": "fire", "anchor": "center",
-                      "tempMin": 900, "tempMax": 1800, "emission": 12.0, "erodeStart": 0.7, "erodeWidth": 0.2 }
+      "name": "near",
+      "shader": "Ember",
+      "grid": [6, 1],
+      "instances": 190,
+      "blend": "add",
+      "start": 0.0,
+      "duration": 0.0,
+      "offset": [0, 0, 0],
+      "intensity": 3.6,
+      "envelope": [[ 0, 1 ], [ 1, 1 ]],
+      "softDistance": 0.05,
+      "order": 3,
+      "resolution": "full",
+      "bounds": 6,
+      "params": {
+        "p0": [1.25, 0.2, 1.25, 0.0048],
+        "p1": [0.25, 1.1, 3.5, 7.0],
+        "p2": [0.3, 1.9, 0.18, 0.01],
+        "p3": [1680, 980, 5.0, 0]
+      }
+    },
+    {
+      "name": "flakes",
+      "shader": "Ember",
+      "grid": [6, 1],
+      "instances": 16,
+      "blend": "add",
+      "start": 0.0,
+      "duration": 0.0,
+      "offset": [0, 0, 0],
+      "intensity": 1.0,
+      "envelope": [[ 0, 1 ], [ 1, 1 ]],
+      "softDistance": 0.05,
+      "order": 3,
+      "resolution": "full",
+      "bounds": 6,
+      "params": {
+        "p0": [1.25, 0.2, 1.25, 0.0085],
+        "p1": [0.18, 0.6, 4.5, 8.0],
+        "p2": [0.42, 1.5, 0.18, 0.008],
+        "p3": [1480, 960, 4.2, 0]
       }
     }
   ]

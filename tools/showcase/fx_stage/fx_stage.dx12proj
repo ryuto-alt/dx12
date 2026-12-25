@@ -1,0 +1,8 @@
+{
+  "assetsDir": "assets",
+  "defaultScene": "scenes/night_stage.json",
+  "lastOpenedScene": "",
+  "name": "fx_stage",
+  "scriptsDir": "scripts",
+  "version": "0.1.0"
+}

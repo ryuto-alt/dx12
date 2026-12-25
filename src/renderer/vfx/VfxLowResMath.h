@@ -75,6 +75,25 @@ inline DepthPick PickNearestDepth(float zFull, const float zLow[4])
     return p;
 }
 
+// ---- layers の合成の重み（VfxLowRes.hlsl の SmoothWeights と同じ式）----
+// 深度の近い半解像度のテクセルほど重くした 3x3。1 列おきのテクセルの重みの合計が必ず 1/2 ずつになるので、2x2 画素で受け持つレイマーチのずらし（FxRealVolume.hlsli）を完全に打ち消す。描いた物より奥（zFar 超）の面は、どれも同じ絵になるので同じ深さとみなす
+// （地平線に近い床のように、隣の画素との深度の差が大きい面で、1 テクセル選びの格子模様が出ない）。fx, fy = 真ん中（一番近い）テクセルの中心からの距離（-0.5..0.5）
+// tMax = 9 テクセルの透過率の最大。どれも奥が透けていなければ、奥の物の深さは色に関係ないので見ない（炎に隠れた柱の縁が、線になって見えない）
+inline float DepthMatters(float tMax) { return std::clamp((tMax - 0.02f) * 8.0f, 0.0f, 1.0f); }
+inline void SmoothWeights(float zFull, const float zLow[9], float zFar, float fx, float fy, float w[9], float tMax = 1.0f)
+{
+    const float zf = std::min(zFull, zFar), tol = std::max(zf * kDepthEdgeRatio, 1e-4f);
+    const float bx[3] = { 0.25f - 0.5f * fx, 0.5f, 0.25f + 0.5f * fx }, by[3] = { 0.25f - 0.5f * fy, 0.5f, 0.25f + 0.5f * fy };
+    float sum = 0.0f;
+    for (int i = 0; i < 9; ++i)
+    {
+        const float d = (std::min(zLow[i], zFar) - zf) / tol, d2 = d * d * DepthMatters(tMax);
+        w[i] = bx[i % 3] * by[i / 3] / (1.0f + d2 * d2);
+        sum += w[i];
+    }
+    for (int i = 0; i < 9; ++i) w[i] /= sum;
+}
+
 // ---- 合成 ----
 struct Premul { float r = 0, g = 0, b = 0, t = 1; };   // 前乗算の色と透過率
 // 半解像度の RT への 1 層の描画（ONE / INV_SRC_ALPHA、α は ZERO / INV_SRC_ALPHA）。srcRgb は前乗算の色、srcA は不透明度（additive は 0）

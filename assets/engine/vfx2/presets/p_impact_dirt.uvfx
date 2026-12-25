@@ -1,0 +1,169 @@
+{
+  "uvfx": 1,
+  "name": "p_impact_dirt",
+  "duration": 3.2,
+  "loop": false,
+  "budget": {"maxParticles": 24, "epicMs": 1.5, "peakMs": 2.0, "vramMB": 24},
+  "emitters": [
+    {
+      "name": "hot",
+      "maxParticles": 24,
+      "spawn": {"rate": 0, "bursts": [{"t": 0.0, "count": 9}]},
+      "init": [
+        {"module": "shape", "kind": "point"},
+        {"module": "velocity", "mode": "direction", "direction": [0, 1, 0], "speed": [4.0, 11.0], "spread": 58},
+        {"module": "lifetime", "range": [0.08, 0.24]},
+        {"module": "size", "start": [0.008, 0.015], "end": [0.004, 0.007]},
+        {"module": "color", "start": [7, 2.2, 0.35, 1], "end": [2.5, 0.3, 0.02, 1], "variation": 0.2}
+      ],
+      "update": [
+        {"module": "gravity", "value": [0, -9.8, 0]},
+        {"module": "drag", "coefficient": 1.2}
+      ],
+      "render": {"kind": "sprite", "blend": "additive", "fade": "quad", "softDistance": 0.05, "sort": "none", "intensity": 1.0, "stretch": 5.0}
+    }
+  ],
+  "layers": [
+    {
+      "name": "ground",
+      "shader": "GroundMark",
+      "grid": [1, 1],
+      "instances": 1,
+      "blend": "alpha",
+      "start": 0.0,
+      "duration": 3.2,
+      "offset": [0, 0, 0],
+      "intensity": 1.0,
+      "envelope": [[0, 1], [1, 1]],
+      "softDistance": 0.0,
+      "order": -10,
+      "resolution": "full",
+      "bounds": 4.0,
+      "colorA": [2.6, 0.42, 0.025, 1],
+      "colorB": [0.24, 0.205, 0.165, 1],
+      "colorC": [0.03, 0.024, 0.018, 1],
+      "params": {"p0": [0.75, 0.75, 0.72, 0.4], "p1": [0.12, 0.0, 0.4, 0.9], "p2": [0.2, 1.7, 0.3, 0.9], "p3": [0.5, 0.25, 0, 0.35], "p4": [2.5, 1.9, 0.9, 0]}
+    },
+    {
+      "name": "clods",
+      "shader": "Debris",
+      "grid": [7, 5],
+      "instances": 34,
+      "blend": "solid",
+      "start": 0.0,
+      "duration": 2.6,
+      "offset": [0, 0, 0],
+      "intensity": 1.0,
+      "envelope": [[0, 1], [1, 1]],
+      "softDistance": 0.0,
+      "order": 0,
+      "resolution": "full",
+      "bounds": 5.0,
+      "colorA": [0.27, 0.235, 0.19, 1],
+      "colorB": [0, 0, 0, 1],
+      "params": {"p0": [3.2, 2.4, 7.2, 9.8], "p1": [0.012, 0.085, 0.08, 0.0], "p2": [0.72, 1.0, 7.0, 0]}
+    },
+    {
+      "name": "clod_shade",
+      "shader": "DebrisShade",
+      "grid": [1, 1],
+      "instances": 34,
+      "blend": "alpha",
+      "start": 0.0,
+      "duration": 2.6,
+      "offset": [0, 0, 0],
+      "intensity": 1.0,
+      "envelope": [[0, 1], [1, 1]],
+      "softDistance": 0.0,
+      "order": -5,
+      "resolution": "full",
+      "bounds": 5.0,
+      "params": {"p0": [3.2, 2.4, 7.2, 9.8], "p1": [0.012, 0.085, 0.08, 0.0], "p2": [0.72, 1.0, 7.0, 0], "p3": [0.8, 1.7, 0, 0]}
+    },
+    {
+      "name": "dust",
+      "shader": "BlastCine",
+      "volume": "engine/vfx2/volumes/blast_dirt.uvol",
+      "light": {"res": 64, "sigma": 24, "edge": [0.025, 0.40], "fire": [0.25, 1.05], "margin": 0, "fade": 0.4, "shadow": 0.7},
+      "grid": [1, 1],
+      "instances": 1,
+      "blend": "alpha",
+      "start": 0.0,
+      "duration": 3.2,
+      "offset": [0, 0, 0],
+      "intensity": 1.0,
+      "envelope": [[0, 1], [1, 1]],
+      "softDistance": 0.0,
+      "order": 1,
+      "resolution": "half",
+      "refine": 0.9,
+      "bounds": 4.0,
+      "colorA": [1, 1, 1, 1],
+      "colorB": [0.20, 0.155, 0.11, 1],
+      "colorC": [0.235, 0.175, 0.12, 1],
+      "params": {"p0": [0.025, 0.36, 0.25, 0.4], "p1": [0.3, 1.1, 0.0, 0.0], "p2": [1.3, 1.0, -0.4, 0.01]}
+    },
+    {
+      "name": "spikes",
+      "shader": "DustSpike",
+      "grid": [20, 2],
+      "instances": 30,
+      "blend": "alpha",
+      "start": 0.0,
+      "offset": [0, 0, 0],
+      "intensity": 1.0,
+      "envelope": [[0, 1], [1, 1]],
+      "duration": 0.34,
+      "softDistance": 0.05,
+      "order": 2,
+      "resolution": "full",
+      "bounds": 3.0,
+      "colorB": [0.30, 0.245, 0.185, 1],
+      "params": {"p0": [2.1, 0.03, 24, 6.0], "p1": [0.35, 1.0, 0.1, 0.55], "p2": [3.0, 0.15, 0, 0]}
+    },
+    {
+      "name": "grit",
+      "shader": "Grit",
+      "grid": [1, 1],
+      "instances": 240,
+      "blend": "alpha",
+      "start": 0.0,
+      "offset": [0, 0, 0],
+      "intensity": 1.0,
+      "envelope": [[0, 1], [1, 1]],
+      "duration": 2.8,
+      "softDistance": 0.02,
+      "order": 3,
+      "resolution": "full",
+      "bounds": 5.0,
+      "colorB": [0.085, 0.072, 0.056, 1],
+      "params": {"p0": [2.0, 13.0, 0.6, 9.8], "p1": [0.010, 0.0028, 0.009, 0.16], "p2": [46, 0, 0, 0]}
+    },
+    {
+      "name": "air",
+      "shader": "AirWave",
+      "grid": [48, 24],
+      "instances": 1,
+      "blend": "distort",
+      "start": 0.0,
+      "offset": [0, 0, 0],
+      "intensity": 1.0,
+      "envelope": [[0, 1], [1, 1]],
+      "duration": 0.14,
+      "softDistance": 0.1,
+      "order": 6,
+      "resolution": "full",
+      "bounds": 2.5,
+      "params": {"p0": [2.0, 0.2, 0.012, 0.18], "p1": [0, 1, 0, 0]}
+    }
+  ],
+  "lights": [
+    {"offset": [0, 0.25, 0], "color": [1.0, 0.62, 0.3], "intensity": 9.0, "range": 5.0, "start": 0.0, "duration": 0.34, "envelope": [[0, 1], [0.12, 0.5], [0.45, 0.22], [1, 0]], "flicker": {"amount": 0.0, "speed": 0.0}}
+  ],
+  "events": [
+    {"t": 0.0, "name": "hit", "offset": [0, 0.1, 0], "radius": 0.9}
+  ],
+  "screen": [
+    {"type": "shake", "t": 0.0, "duration": 0.22, "amount": 0.3, "radius": 10}
+  ]
+}

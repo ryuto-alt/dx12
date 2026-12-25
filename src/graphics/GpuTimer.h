@@ -71,6 +71,7 @@ public:
         Uber,          // uber ポスト（PostFX の内数）
         EditorOverlay, // エディタのオーバーレイ（UI の内数）
         GameHud,       // ゲーム HUD（UI の内数）
+        VgResolve,     // 仮想ジオメトリ: 可視性バッファの画素を材質とライティングで塗る（MainScene の手前。VG の物が無ければ 0）
         Count
     };
     static constexpr u32 kMaxScopes = 64;   // 64 ビットの書込みマスク（1ull << s）に収まる上限

@@ -14,10 +14,10 @@ class VfxFeature final : public IRenderFeature
 public:
     const char* Name() const override { return "UnoFX"; }
     // W2-D3: BeforeShadows では velocity.write のエミッタがあるときだけ速度プリパスを要求する（コマンドは記録しない）
-    StageMask   Stages() const override { return StageBit(Stage::BeforeShadows) | StageBit(Stage::AfterDepthPrepass) | StageBit(Stage::AfterTranslucent); }
+    StageMask   Stages() const override { return StageBit(Stage::BeforeShadows) | StageBit(Stage::AfterDepthPrepass) | StageBit(Stage::AfterTranslucent) | StageBit(Stage::PostPostUber); }
     i32         Priority(Stage s) const override
     {
-        if (s == Stage::BeforeShadows) return stage_priority::kDefault_Vfx.lo;
+        if (s == Stage::BeforeShadows || s == Stage::PostPostUber) return stage_priority::kDefault_Vfx.lo;
         return s == Stage::AfterDepthPrepass ? stage_priority::kAfterDepthPrepass_VfxSim.lo
                                              : stage_priority::kAfterTranslucent_Vfx.lo;
     }
@@ -25,6 +25,7 @@ public:
     {
         if (s == Stage::BeforeShadows) m_sys.RequestVelocity(ctx);
         else if (s == Stage::AfterDepthPrepass) { if (ctx.primary) m_sys.Update(ctx); }
+        else if (s == Stage::PostPostUber) m_sys.DrawScreen(ctx);
         else m_sys.Draw(ctx);
     }
     u64 VramBytes() const override { return m_sys.VramBytes(); }
@@ -32,6 +33,7 @@ public:
     bool Active(Stage s) const override
     {
         if (s == Stage::BeforeShadows) return m_sys.WantsVelocity();
+        if (s == Stage::PostPostUber) return m_sys.WantsScreen();
         return s == Stage::AfterDepthPrepass ? m_sys.WantsUpdate() : m_sys.WantsDraw();
     }
 

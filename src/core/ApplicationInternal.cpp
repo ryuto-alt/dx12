@@ -1121,6 +1121,14 @@ nlohmann::json McpLuaApi()
         "layerName 省略で全レイヤー。ワンショット(looping=false)を好きな瞬間に出すのはこれ",
         "fx:stop(target, layerName?) -> bool   放出を止める(既に出ている粒は寿命で消える)",
         "fx:layers(target) -> {名前, ...}      レイヤー名の一覧(名前が空なら \"Layer 1\" 等)",
+        "─── .uvfx のエフェクトを 1 回再生して、終わったら消す(Play 中だけ) ───",
+        "fx:spawn{ asset, x,y,z, yaw,pitch,roll, scale, timeScale, life, lights, screen, seed, name, onEvent=function(hit) end } -> Entity|nil   "
+        "asset = プリセット名か assets 相対の .uvfx。名前・長さ・当たりは MCP の vfx_list",
+        "onEvent の hit = { name, x,y,z(ワールド), radius, entity }。当たりの時刻に 1 回ずつ呼ばれる",
+        "例: fx:spawn{ asset=\"p_slash_arcane\", x=p.x, y=p.y, z=p.z, yaw=r.y, onEvent=function(h) hurt(h.x, h.y, h.z, h.radius) end }",
+        "fx:setTimeScale(entity, 速さ) -> bool   再生中の .uvfx の速さを変える(1 = ふつう、0 = 止める)。Vfx を持たなければ false",
+        "fx:preload{ \"p_a\", \"p_b\" } -> 受け付けた数   使う前に裏で用意しておく(止まらない)。fx:isReady() -> bool が true になれば、初めて出しても遅れて見えない",
+        "fx:setScreenAmount(0..1) / fx:getScreenAmount()  .uvfx の画面の反応(揺れ・閃光・暗転・放射ぼけ・色ずれ)の全体の強さ。酔いやすい人の設定に使う。Play の開始で 1 に戻る",
         "★fx:burst はその場で撒く別経路。Inspector で組んだ多層エフェクトを鳴らすなら fx:play",
     })));
     objects.push_back(O("shader", "global ('.' で呼ぶ)。カスタムシェーダーの自由枠", json::array({

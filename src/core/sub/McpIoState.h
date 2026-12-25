@@ -12,17 +12,22 @@
 #include "core/mcp/McpBridge.h"      // unique_ptr<McpBridge> のデストラクタに完全型が要る（軽量ヘッダ）
 #include "core/mcp/McpDeferred.h"
 
+#include <chrono>
 #include <nlohmann/json.hpp>
 #include <wrl/client.h>
 #include <directx/d3d12.h>
 
 #include <cstdint>
+#include "renderer/vfx/VfxCapture.h"
+
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace dx12e
 {
+class FrameAccumPass;   // renderer/FrameAccumPass.h
+
 // dx12_imgui_pointer / key の完了待ち。reply は targetPump フレーム目が流れ切って settle フレーム後に返す。
 struct McpVInputWait
 {
@@ -38,6 +43,11 @@ struct McpVInputWait
 // 「ImGui を描く前に」コピーするので、エディタのパネルは写らず絵だけが撮れる。
 struct McpFinalShot
 {
+    // 時間をかけて描く撮影（accumulate）。index = 今描いている枚数（0 始まり、-1 = 平均の最中でない）
+    vfx::ShotQuality accum;
+    int              accumIndex = -1;
+    std::chrono::steady_clock::time_point accumStart;   // 1 枚目を描き始めた時刻（応答の ms）
+    std::string      accumErr;
     McpDeferred reply;              // client == 0 で非アクティブ
     std::string path;               // 出力先（空なら CWD/mcp_screenshot_final.png）
     bool        pending  = false;   // 次に描くフレームでコピーする
@@ -74,6 +84,8 @@ struct McpFinalShot
     std::string linearErr;                // 記録できなかった理由
     bool OffscreenActive() const { return offW > 0 && reply.client != 0; }
     bool WantLinear() const { return wantPfm || wantExr; }
+    bool AccumWanted() const { return accum.samples > 0 && reply.client != 0; }   // 時間をかけて描く撮影を受け付けてから、返すまで
+    bool Accumulating() const { return AccumWanted() && accumIndex >= 0; }          // 平均の最中
 };
 
 struct McpIoState
@@ -105,6 +117,7 @@ struct McpIoState
     bool stepHold = true;                // 決定論ステップの後に時間を止めるか（既定 true）
     int  stepFramesRequested = 0;        // 応答に simulatedSec を載せるため
 
+    std::shared_ptr<FrameAccumPass> frameAccum;   // accumulate の平均。使ったときだけ作り、撮影の後に捨てる
     McpFinalShot finalShot;              // screenshot_final の状態（バックバッファ読み戻し）。
     std::vector<McpVInputWait> vinputWaits;   // dx12_imgui_pointer / key の完了待ち
     // dx12_set_editor_camera が Play 中にカメラを固定している間 true（アクティブ CameraComponent の

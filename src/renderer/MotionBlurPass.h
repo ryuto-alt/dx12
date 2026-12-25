@@ -33,7 +33,7 @@ public:
 
     void Resize(GraphicsDevice& device, u32 width, u32 height);
 
-    // invViewProj / prevViewProj は転置済み（HLSL mul(M, v) 規約）で渡すこと。
+    // invViewProj / prevViewProj は転置済み（HLSL では mul(行ベクトル, M)）で渡すこと。
     // 戻り値 = ブラー済みフル解像度シーン(複合読取状態)の SRV index。未準備は kInvalidIndex。
     u32 Apply(CommandList& cmd, DescriptorHeap* srvHeap,
               D3D12_GPU_DESCRIPTOR_HANDLE sceneSrvGpu,

@@ -353,7 +353,7 @@ void CheckHandWritten()
 
     // ComponentSerializerList.inc の部品
     CheckHand<VfxComponent>("VfxComponent", [](entt::registry& r, entt::entity e) {
-        VfxComponent v; v.asset = "vfx/a.uvfx"; v.autoplay = false; v.timeScale = 2.0f; v.seed = 9; r.emplace<VfxComponent>(e, v); });
+        VfxComponent v; v.asset = "vfx/a.uvfx"; v.autoplay = false; v.timeScale = 2.0f; v.seed = 9; v.lights = true; v.screen = true; r.emplace<VfxComponent>(e, v); });
     CheckHand<PhysicalCameraComponent>("PhysicalCameraComponent", [](entt::registry& r, entt::entity e) {
         PhysicalCameraComponent p; p.enabled = true; p.focalMm = 85.0f; p.fStop = 2.0f; p.iso = 400.0f; r.emplace<PhysicalCameraComponent>(e, p); });
     CheckHand<SphereSubdiv>("SphereSubdiv", [](entt::registry& r, entt::entity e) {

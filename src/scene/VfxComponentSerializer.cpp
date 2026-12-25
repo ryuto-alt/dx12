@@ -19,6 +19,8 @@ void VfxSave(const entt::registry& r, entt::entity e, Archive& out)
     if (!v.autoplay)         out.PutBool("autoplay", false);
     if (v.timeScale != 1.0f) out.PutF32("timeScale", v.timeScale);
     if (v.seed != 0)         out.PutU32("seed", v.seed);
+    if (v.lights)            out.PutBool("lights", true);
+    if (v.screen)            out.PutBool("screen", true);
 }
 
 void VfxLoad(entt::registry& r, entt::entity e, Archive& in)
@@ -28,6 +30,8 @@ void VfxLoad(entt::registry& r, entt::entity e, Archive& in)
     in.GetBool("autoplay", v.autoplay);
     in.GetF32("timeScale", v.timeScale);
     in.GetU32("seed", v.seed);
+    in.GetBool("lights", v.lights);
+    in.GetBool("screen", v.screen);
     r.emplace_or_replace<VfxComponent>(e, std::move(v));
 }
 

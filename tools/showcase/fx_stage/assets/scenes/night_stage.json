@@ -1,0 +1,179 @@
+{
+  "skybox": {
+    "iblIntensity": 0.12,
+    "skyboxIntensity": 0.05,
+    "drawSkybox": true
+  },
+  "shadows": true,
+  "shading": {
+    "shadingRevision": 2
+  },
+  "ssr": {
+    "enabled": true,
+    "roughnessCutoff": 0.6,
+    "maxDistance": 30.0,
+    "maxSteps": 48
+  },
+  "taa": {
+    "enabled": true
+  },
+  "postProcess": {
+    "enabled": true,
+    "tonemapper": 3,
+    "bloomOn": true,
+    "bloom": 0.35,
+    "bloomThreshold": 1.0,
+    "debandOn": true
+  },
+  "entities": [
+    {
+      "name": "Moon",
+      "directionalLight": {
+        "direction": [
+          -0.4,
+          -1,
+          0.5
+        ],
+        "color": [
+          0.55,
+          0.66,
+          1.0
+        ],
+        "intensity": 0.22,
+        "ambient": 0
+      },
+      "transform": {
+        "position": [
+          0,
+          12,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "Floor",
+      "primitive": "plane",
+      "primitiveSize": 40,
+      "color": [
+        0.13,
+        0.13,
+        0.14
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.3
+      },
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "Pillar",
+      "primitive": "box",
+      "color": [
+        0.34,
+        0.32,
+        0.3
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.75
+      },
+      "transform": {
+        "position": [
+          1.9,
+          1.6,
+          1.7
+        ],
+        "rotation": [
+          0,
+          18,
+          0
+        ],
+        "scale": [
+          0.55,
+          3.2,
+          0.55
+        ]
+      }
+    },
+    {
+      "name": "PillarBase",
+      "primitive": "box",
+      "color": [
+        0.3,
+        0.28,
+        0.27
+      ],
+      "material": {
+        "metallic": 0,
+        "roughness": 0.8
+      },
+      "transform": {
+        "position": [
+          1.9,
+          0.15,
+          1.7
+        ],
+        "rotation": [
+          0,
+          18,
+          0
+        ],
+        "scale": [
+          0.95,
+          0.3,
+          0.95
+        ]
+      }
+    },
+    {
+      "name": "Camera",
+      "camera": {
+        "fovDegrees": 60.0,
+        "isActive": true
+      },
+      "transform": {
+        "position": [
+          0,
+          1.7,
+          -5.2
+        ],
+        "rotation": [
+          7.66,
+          0,
+          0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      }
+    }
+  ]
+}

@@ -318,6 +318,16 @@ bool Pipeline::CopyRuntime(const fs::path& dest, bool honorCancel)
         }
     }
 
+    // VFX のシェーダー（shaders/vfx/fx の .cso）が参考にした作品の MIT ライセンス文。.cso を全部入れるので必ず添える（cmake が exe の隣の licenses/ へ置く）。
+    for (const char* name : { "GLSL-Studies-MIT.txt", "Nightglass-Afterstrike-MIT.txt" })
+    {
+        std::error_code lec;
+        fs::create_directories(dest / "licenses", lec);
+        lec.clear();
+        fs::copy_file(in.exeDir / "licenses" / name, dest / "licenses" / name, fs::copy_options::overwrite_existing, lec);
+        if (lec) return Fail(std::string("VFX のライセンス文をコピーできません: licenses/") + name + "（" + lec.message() + "）");
+    }
+
     // ★D3D12 Agility のランタイム（<exe>/D3D12/D3D12Core.dll）。D3D12SDKPath が exe の隣の D3D12/ を指すので、
     //   配布物にも同じ場所へ置く。無いまま配ると in-box が古い PC で起動できないので、黙って飛ばさず止める。
     //   d3d12SDKLayers.dll（デバッグレイヤー）は配らない。

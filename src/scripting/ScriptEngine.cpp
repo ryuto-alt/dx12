@@ -1,4 +1,5 @@
 #include "scripting/ScriptEngineBindCommon.h"
+#include "scripting/ScriptVfxApi.h"
 #include "scripting/debugger/LuaDebugger.h"   // D4: Lua デバッガ（エラーで止まる / ブレークポイント）
 #include "scripting/debugger/LuaDebuggerStore.h"
 #include "ecs/components/AudioSource.h"
@@ -1873,6 +1874,8 @@ void ScriptEngine::CallOnUpdate(f32 dt)
         }
     }
 
+    ScriptVfxApi::Tick(*this, dt);   // fx:spawn の当たりと片づけ（絵と同じく time.setScale は掛けない）
+
     PollActionInput();   // マウスボタンの前フレーム値と、最後に使ったデバイスの変化の通知（OnInputDeviceChanged）
 
     sol::protected_function fn = (*m_lua)["OnUpdate"];
@@ -2570,6 +2573,7 @@ void ScriptEngine::CallOnDestroy(entt::entity e)
 void ScriptEngine::ReleaseOwned(entt::entity e)
 {
     if (!m_lua || !m_scene) return;   // Shutdown 済み（lua_State が無い）
+    ScriptVfxApi::ReleaseOwner(*this, e);
 
     // 1) 購読
     const std::uint32_t ownerId = static_cast<std::uint32_t>(entt::to_integral(e));
@@ -2593,6 +2597,7 @@ void ScriptEngine::BeginPlay()
 {
     m_msgQueue.reset();    // 前の Play の entity:send / scene:instantiate の持ち越しを捨てる
     m_instQueue.reset();
+    ScriptVfxApi::Begin(*this);
     m_ownedSubs.clear();
     m_currentOwner = entt::null;
     m_ownerUsed    = false;
@@ -2728,6 +2733,7 @@ void ScriptEngine::OnPlayStop()
     m_shaderTweens.Clear();
     (void)reg;
     ClearGameState();   // game.state は Stop で捨てる（エディタの状態を汚さない）
+    ScriptVfxApi::End(*this);
     DestroyAllScripts();   // 全コンポーネントの OnDestroy → 所有物の解除 → env / self を捨てる
     m_msgQueue.reset();    // 配信待ちのメッセージ / 生成待ちのプレハブは Play と一緒に捨てる（シーンは作り直される）
     m_instQueue.reset();
@@ -3116,6 +3122,7 @@ void ScriptEngine::Shutdown()
     if (m_aiSystem) m_aiSystem->Clear();
     ClearAiLua();
     CloseAllUdpSockets();   // Lua の GC を待たず閉じる
+    ScriptVfxApi::End(*this);
     m_require.reset();      // require のキャッシュは lua_State の中。state より先に壊す
     m_msgQueue.reset();
     m_instQueue.reset();

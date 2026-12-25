@@ -54,7 +54,8 @@ const halo = (half, full) => {
 const golden = (extra) => spawnSync(process.execPath, [path.join(repo, "tools", "bench", "golden.mjs"), ...extra], { cwd: repo, encoding: "utf8", timeout: 540_000 });
 
 const outDir = path.join(repo, "build", "golden-out");
-golden(["--group", "negative", "--only", "vfx_lowres,vfx_lowres_full"]);   // 基準が無いので不合格で返るが、画像は出る
+golden(["--only", "vfx_lowres"]);
+golden(["--group", "negative", "--only", "vfx_lowres_full"]);   // 参照用で基準が無いので不合格で返るが、画像は出る
 const half = path.join(outDir, "vfx_lowres.png"), full = path.join(outDir, "vfx_lowres_full.png");
 if (!fs.existsSync(half) || !fs.existsSync(full)) { console.log("FAIL vfx_lowres_check: 画像が出ていない（golden.mjs の出力を確認）"); process.exit(1); }
 let ok = true;

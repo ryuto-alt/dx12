@@ -111,6 +111,7 @@ struct AppAccess
     //   VfxTick     … ★毎フレーム 1 回、Editor / ゲームの更新（コマンド記録の外）から呼んでほしい（依頼: Application.cpp の持ち主へ）。
     //                 初回に VfxBindHost を呼び（MCP を使わない起動でも VFX が出る）、保留中の配置（pendingVfxPlace）を Editor モードだけで消化する。
     static void VfxTick(Application&);
+    static void VfxPreloadScene(Application&);   // 場面が使うエフェクトの PSO を裏で先に作る（VfxTick が呼ぶ）
     // W2-BD-B2（定義は mcp/ApplicationMcpLaneB.cpp）:
     //   TaaPassOf         … TaaPass（無ければ nullptr）。
     //   ParticleDrawCount … 旧系の粒子の生きている数 + UnoFX の生きている粒子数（0 ならリアクティブのコストは 0）。

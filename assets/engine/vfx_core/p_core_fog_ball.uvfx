@@ -1,0 +1,14 @@
+{
+  "uvfx": 1,
+  "name": "p_core_fog_ball",
+  "duration": 0,
+  "loop": true,
+  "layers": [
+    {
+      "name": "fog", "shader": "FogBall", "grid": [1, 1], "blend": "alpha", "resolution": "half",
+      "offset": [0, 1.3, 0], "intensity": 3.0, "bounds": 1.5,
+      "colorA": [1.6, 1.7, 1.9, 1], "colorB": [2.0, 0.75, 0.22, 1],
+      "params": { "p0": [1.4, 2.2, 0.35, 0.35] }
+    }
+  ]
+}

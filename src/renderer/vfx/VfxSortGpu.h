@@ -10,6 +10,7 @@
 #include <wrl/client.h>
 
 #include "core/Types.h"
+#include "renderer/vfx/VfxPsoQueue.h"
 #include "renderer/vfx/VfxSort.h"
 
 namespace dx12e::vfx
@@ -47,9 +48,7 @@ inline bool CreateSortRootSignature(ID3D12Device* dev, Microsoft::WRL::ComPtr<ID
     p[kSortRootView].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; p[kSortRootView].Descriptor.ShaderRegister = 1;
     D3D12_ROOT_SIGNATURE_DESC d{};
     d.NumParameters = 6; d.pParameters = p;
-    Microsoft::WRL::ComPtr<ID3DBlob> blob, err;
-    if (FAILED(D3D12SerializeRootSignature(&d, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err))) return false;
-    return SUCCEEDED(dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&out)));
+    return MakeRootSignature(dev, d, out);
 }
 
 // 並べ替えの本体（Local -> Global / MergeLocal ...）を記録する。ルートシグネチャ・キー / メタの UAV は呼び出し側が先に束ねておくこと。

@@ -56,6 +56,37 @@ void TestNearestDepth()
         const DepthPick p = PickNearestDepth(10.0f, zOut);
         CHECK(!p.bilinear && p.index != 0);
     }
+    // layers の重み（3x3）: 同じ深さ、または描いた物より奥なら、位置だけで決まる
+    {
+        float w[9];
+        const float flat[9] = { 10, 10, 10, 10, 10, 10, 10, 10, 10 }, back[9] = { 30, 50, 60000, 90, 31, 44, 70, 80, 33 };
+        for (const float fx : { -0.25f, 0.25f, 0.1f })
+            for (const float fy : { -0.25f, 0.25f })
+                for (const float* z : { flat, back })
+                {
+                    SmoothWeights(40.0f, z, 9.0f, fx, fy, w);
+                    float cx = 0.0f, cy = 0.0f, phase[4] = {};
+                    for (int i = 0; i < 9; ++i) { cx += w[i] * float(i % 3 - 1); cy += w[i] * float(i / 3 - 1); phase[((i % 3) & 1) + 2 * ((i / 3) & 1)] += w[i]; }
+                    CHECK(std::fabs(cx - fx) < 1e-5f && std::fabs(cy - fy) < 1e-5f);   // 絵がずれない
+                    for (const float p : phase) CHECK(std::fabs(p - 0.25f) < 1e-5f);   // 2x2 の 4 つのずらしが同じ重み = 網目が残らない
+                }
+        // 手前の柱の画素は柱のテクセルだけ、奥の画素は奥のテクセルだけ
+        const float step[9] = { 2, 20, 20, 2, 20, 20, 2, 20, 20 };
+        SmoothWeights(2.0f, step, 1e6f, -0.25f, 0.25f, w);
+        CHECK(w[0] + w[3] + w[6] > 0.999f);
+        SmoothWeights(20.0f, step, 1e6f, -0.25f, 0.25f, w);
+        CHECK(w[0] + w[3] + w[6] < 0.001f);
+        // 9 テクセルとも奥が透けていなければ、深さを見ない（炎に隠れた柱の縁が線にならない）。1 つでも透けていれば今までどおり
+        SmoothWeights(20.0f, step, 1e6f, -0.25f, 0.25f, w, 0.0f);
+        CHECK(std::fabs(w[0] + w[3] + w[6] - 0.375f) < 1e-5f);
+        SmoothWeights(20.0f, step, 1e6f, -0.25f, 0.25f, w, 1.0f);
+        CHECK(w[0] + w[3] + w[6] < 0.001f);
+        // どのテクセルとも離れていても合計は 1
+        SmoothWeights(7.0f, step, 1e6f, 0.25f, 0.25f, w);
+        float sum = 0.0f;
+        for (const float x : w) sum += x;
+        CHECK(std::fabs(sum - 1.0f) < 1e-5f);
+    }
     // 線形深度
     {
         const float A = 1.0001f, B = -0.10001f;   // near 0.1 / far 1000 の標準 Z の概形

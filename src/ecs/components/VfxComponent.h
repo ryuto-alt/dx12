@@ -19,6 +19,9 @@ struct VfxComponent
     bool        autoplay  = true; // false なら t=0 で止めて置く（vfx_seek の resume で動かす）
     float       timeScale = 1.0f; // 再生速度の倍率（0 以下は止まる）
     u32         seed      = 0;    // 乱数のシード（同じ seed と同じ時刻なら同じ絵になる）
+    bool        lights    = false; // .uvfx の lights で周りを照らす（炎の根元のなじませ rootFadeLit もこれで入る）。
+                                   //   保存にキーが無い古いシーンは false = 絵を変えない。新しく置くもの（vfx_place・ダブルクリック・fx:spawn）は true
+    bool        screen    = false; // .uvfx の screen（画面の揺れ・閃光など）を効かせる。保存にキーが無ければ false。新しく置くものは true
 };
 
 } // namespace dx12e

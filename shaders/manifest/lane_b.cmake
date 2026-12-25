@@ -14,6 +14,7 @@ uno_shader(NAME VfxSpriteDraw_VS FILE vfx/VfxSpriteDraw.hlsl ENTRY VSMain PROFIL
 uno_shader(NAME VfxSpriteDraw_PS FILE vfx/VfxSpriteDraw.hlsl ENTRY PSMain PROFILE ps_6_6 NEW)
 uno_shader(NAME VfxFlipbookProbe_CS FILE vfx/VfxFlipbookProbe.hlsl ENTRY CSProbe PROFILE cs_6_6 NEW)
 # TAA v2 とリアクティブマスク（W2-BD-B2）。TAA.hlsl（V1）は変えない。
+uno_shader(NAME FrameAccum_CS     FILE post/FrameAccum.hlsl    ENTRY CSMain    PROFILE cs_6_6 NEW)   # 時間をかけて描く撮影（screenshot_final の accumulate）
 uno_shader(NAME TaaV2_CS          FILE post/TaaV2.hlsl         ENTRY CSResolve PROFILE cs_6_6 NEW)
 uno_shader(NAME ReactiveCopy_CS   FILE post/ReactiveCopy.hlsl  ENTRY CSCopy    PROFILE cs_6_6 NEW)
 uno_shader(NAME ReactiveMask_PS   FILE post/ReactiveMask.hlsl  ENTRY PSMain    PROFILE ps_6_6 NEW)
@@ -33,6 +34,7 @@ uno_shader(NAME VfxLowResDepth_CS      FILE vfx/VfxLowRes.hlsl ENTRY CSDepthMinM
 uno_shader(NAME VfxLowResFs_VS         FILE vfx/VfxLowRes.hlsl ENTRY FSTriVS       PROFILE vs_6_6 NEW)
 uno_shader(NAME VfxLowResDepthWrite_PS FILE vfx/VfxLowRes.hlsl ENTRY PSDepthWrite  PROFILE ps_6_6 NEW)
 uno_shader(NAME VfxLowResComposite_PS  FILE vfx/VfxLowRes.hlsl ENTRY PSComposite   PROFILE ps_6_6 NEW)
+uno_shader(NAME VfxLowResMask_PS       FILE vfx/VfxLowRes.hlsl ENTRY PSEdgeMask    PROFILE ps_6_6 NEW)   # 縁だけ原寸で描き直す画素（.uvfx の refine）
 uno_shader(NAME VfxLowResCoverage_PS   FILE vfx/VfxLowRes.hlsl ENTRY PSCoverageUpsample PROFILE ps_6_6 NEW)
 uno_shader(NAME VfxVelocity_VS FILE vfx/VfxVelocity.hlsl ENTRY VSMain PROFILE vs_6_6 NEW)
 uno_shader(NAME VfxVelocity_PS FILE vfx/VfxVelocity.hlsl ENTRY PSMain PROFILE ps_6_6 NEW)

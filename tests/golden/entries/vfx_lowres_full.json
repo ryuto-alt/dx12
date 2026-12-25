@@ -18,5 +18,6 @@
     ]
   },
   "note": "W2-D3: 煙の壁（alpha の sprite 400 個、静止）と、深度の段差を作る柱 / 箱。 resolution:full（全解像度の参照。ゴールデンではない。vfx_lowres_check.mjs が vfx_lowres と比べる）。",
-  "group": "negative"
+  "group": "negative",
+  "referenceOnly": true
 }

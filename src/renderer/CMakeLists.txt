@@ -10,6 +10,7 @@ add_library(Renderer STATIC
     BloomPass.cpp
     AutoExposurePass.cpp
     LinearCapturePass.cpp     # Q2: 線形 HDR スクリーンショットの読み出し（要求のあるフレームだけ走る compute）
+    FrameAccumPass.cpp        # 時間をかけて描く撮影: 線形の色の平均
     GodRaysPass.cpp
     LensFlarePass.cpp
     DofPass.cpp

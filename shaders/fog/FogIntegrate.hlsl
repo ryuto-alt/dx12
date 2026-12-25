@@ -57,7 +57,19 @@ void CSTemporal(uint3 tid : SV_DispatchThreadID, uint3 gtid : SV_GroupThreadID, 
         if (inside)
         {
             const uint li = (gtid.y + 1u) * 10u + (gtid.x + 1u);
-            const float4 cur = gsTile[sc][li];
+            float4 cur = gsTile[sc][li];
+            if ((gV2Dims.z & FOGV2_FLAG_SPATIAL) != 0u)       // 1-2-1 の 3x3x3。画面の端は中心の値で埋める
+            {
+                float4 acc = 0.0;
+                [unroll] for (uint p = 0; p < 3u; ++p)
+                {
+                    const uint s = (p == 0u) ? sp : ((p == 1u) ? sc : sn);
+                    [unroll] for (int dy = -1; dy <= 1; ++dy)
+                    [unroll] for (int dx = -1; dx <= 1; ++dx)
+                        acc += gsTile[s][(int(gtid.y) + 1 + dy) * 10 + (int(gtid.x) + 1 + dx)] * float((p == 1u ? 2 : 1) * (dx == 0 ? 2 : 1) * (dy == 0 ? 2 : 1));
+                }
+                cur = acc * (1.0 / 64.0);
+            }
             float4 res = cur;
             if (useHist)
             {

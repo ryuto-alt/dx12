@@ -1,0 +1,26 @@
+{
+  "uvfx": 1,
+  "name": "p_core_heat_haze",
+  "duration": 0,
+  "loop": true,
+  "layers": [
+    {
+      "name": "haze",
+      "shader": "HeatHaze",
+      "grid": [
+        1,
+        1
+      ],
+      "blend": "distort",
+      "bounds": 4,
+      "params": {
+        "p0": [
+          2.6,
+          3.4,
+          0.1,
+          1.0
+        ]
+      }
+    }
+  ]
+}

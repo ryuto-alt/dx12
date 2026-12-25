@@ -1413,6 +1413,9 @@ private:
     //   dynamic = 範囲にスキンド / ノードアニメ / 前フレームから動いた物がある（毎フレーム描く）。
     struct PointShadowCacheSlot { entt::entity e = entt::null; u64 key = 0; bool valid = false; };
     PointShadowCacheSlot               m_pointShadowCache[kMaxShadowPoint]{};
+    // エフェクトの光（ClusterLight::shadow）が借りている空き枠。シーンの灯が枠を使い始めたら、ほかの空きへ移る
+    struct FxShadowSlot { u32 id = 0; i32 slot = -1; u64 key = 0; };
+    FxShadowSlot                       m_fxShadow[2]{};
     u32                                m_pointShadowRenderedFaces = 0;   // 統計: 直近フレームで描いた面数（perf_stats 用）
     // エディタレイアウト
     static constexpr f32 kLeftPanelWidth  = 280.0f;

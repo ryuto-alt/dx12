@@ -50,7 +50,7 @@ int Usage()
         "options: --threads N --normal-priority --mem-limit-gb G --group-method M --group-size G --reduction R --target-fill F --normal-weight W --uv-weight W\n"
         "         --lock-borders --no-dedupe --lod0 classic|flex|spatial --vcache --max-verts V --max-tris T --cone-weight W --proxy-tris N --nonvg-tris N --no-proxy\n"
         "         --pin-pages N --label NAME --no-validate --json FILE --levels --curve --flip-winding --scale S\n"
-        "         --error-metric geom|meshopt (LOD error: geometric m [default] / meshopt result_error [cooker 1.0])  --error-accum max|sum\n");
+        "         --error-metric shade|geom|meshopt (LOD error: geometric + shading m [default] / geometric only [cooker 1.1] / meshopt result_error [cooker 1.0])  --error-accum max|sum\n");
     return 1;
 }
 
@@ -355,7 +355,7 @@ int main(int argc, char** argv)
         else if (s == "--lock-borders") a.co.lockOpenBorders = true;
         else if (s == "--regularize") a.co.regularize = true;
         else if (s == "--permissive" && (v = next())) a.co.permissive = static_cast<u32>(std::strtoul(v, nullptr, 10));
-        else if (s == "--error-metric" && (v = next())) a.co.errorMetric = std::string(v) == "meshopt" ? 0u : 1u;   // meshopt | geom
+        else if (s == "--error-metric" && (v = next())) a.co.errorMetric = std::string(v) == "meshopt" ? 0u : std::string(v) == "geom" ? 1u : 2u;   // meshopt | geom | shade
         else if (s == "--error-accum" && (v = next())) a.co.errorAccum = std::string(v) == "sum" ? 0u : 1u;       // sum | max
         else if (s == "--no-dedupe") a.co.dedupe = false;
         else if (s == "--lod0" && (v = next()))

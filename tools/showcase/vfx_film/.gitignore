@@ -1,0 +1,6 @@
+# 取ってきた素材と、生成スクリプトが作る物（作り直せる）
+assets/
+scripts/
+__pycache__/
+*.dx12proj
+settings.json

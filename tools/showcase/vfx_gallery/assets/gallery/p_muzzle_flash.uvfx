@@ -1,0 +1,390 @@
+{
+ "uvfx": 1,
+ "name": "p_muzzle_flash",
+ "duration": 1.4,
+ "loop": true,
+ "emitters": [
+  {
+   "name": "sparks",
+   "maxParticles": 16,
+   "spawn": {
+    "rate": 0,
+    "bursts": [
+     {
+      "t": 0.0,
+      "count": 13
+     }
+    ]
+   },
+   "init": [
+    {
+     "module": "shape",
+     "kind": "point"
+    },
+    {
+     "module": "velocity",
+     "mode": "direction",
+     "direction": [
+      0,
+      0,
+      1
+     ],
+     "speed": [
+      7,
+      20
+     ],
+     "spread": 17
+    },
+    {
+     "module": "lifetime",
+     "range": [
+      0.06,
+      0.24
+     ]
+    },
+    {
+     "module": "size",
+     "start": [
+      0.006,
+      0.011
+     ],
+     "end": [
+      0.003,
+      0.005
+     ]
+    },
+    {
+     "module": "color",
+     "start": [
+      16,
+      6.5,
+      1.5,
+      1
+     ],
+     "end": [
+      5,
+      0.8,
+      0.05,
+      1
+     ],
+     "variation": 0.2
+    }
+   ],
+   "update": [
+    {
+     "module": "gravity",
+     "value": [
+      0,
+      -9.8,
+      0
+     ]
+    },
+    {
+     "module": "drag",
+     "coefficient": 3.0
+    }
+   ],
+   "render": {
+    "kind": "sprite",
+    "blend": "additive",
+    "fade": "quad",
+    "softDistance": 0.05,
+    "sort": "none",
+    "intensity": 1.0,
+    "stretch": 9.0
+   }
+  },
+  {
+   "name": "smoke",
+   "maxParticles": 12,
+   "spawn": {
+    "rate": 0,
+    "bursts": [
+     {
+      "t": 0.06,
+      "count": 6
+     },
+     {
+      "t": 0.09,
+      "count": 4
+     }
+    ]
+   },
+   "init": [
+    {
+     "module": "shape",
+     "kind": "sphere",
+     "radius": 0.03
+    },
+    {
+     "module": "velocity",
+     "mode": "direction",
+     "direction": [
+      0,
+      0.12,
+      1
+     ],
+     "speed": [
+      0.8,
+      7.0
+     ],
+     "spread": 14
+    },
+    {
+     "module": "lifetime",
+     "range": [
+      0.4,
+      0.8
+     ]
+    },
+    {
+     "module": "size",
+     "start": [
+      0.22,
+      0.34
+     ],
+     "end": [
+      0.62,
+      0.95
+     ]
+    },
+    {
+     "module": "color",
+     "start": [
+      0.66,
+      0.65,
+      0.64,
+      1.0
+     ],
+     "end": [
+      0.55,
+      0.55,
+      0.55,
+      0
+     ],
+     "variation": 0.1
+    },
+    {
+     "module": "rotation",
+     "angle": [
+      -12,
+      12
+     ],
+     "rate": [
+      -8,
+      8
+     ]
+    }
+   ],
+   "update": [
+    {
+     "module": "drag",
+     "coefficient": 5.0
+    },
+    {
+     "module": "gravity",
+     "value": [
+      0,
+      0.5,
+      0
+     ]
+    },
+    {
+     "module": "curlNoise",
+     "strength": 0.6,
+     "scale": 2.0,
+     "speed": 0.4
+    }
+   ],
+   "render": {
+    "kind": "flipbook",
+    "blend": "alpha",
+    "fade": "inout",
+    "softDistance": 0.15,
+    "softMode": "contrast",
+    "sort": "auto",
+    "intensity": 1.0,
+    "resolution": "half",
+    "texture": "engine/vfx/dust_puff_6way_rlu.dds",
+    "flipbook": {
+     "cols": 8,
+     "rows": 4,
+     "frames": 32,
+     "fps": 12,
+     "channels": "smoke6way",
+     "dbf": "engine/vfx/dust_puff_6way_dbf.dds",
+     "mv": "engine/vfx/dust_puff_mv.dds",
+     "mvRange": 0.5,
+     "anchor": "bottom",
+     "erodeStart": 0.35,
+     "erodeWidth": 0.3,
+     "rootFade": 0.2
+    }
+   }
+  }
+ ],
+ "layers": [
+  {
+   "name": "flash",
+   "shader": "BlastFlash",
+   "grid": [
+    1,
+    1
+   ],
+   "instances": 1,
+   "blend": "add",
+   "start": 0.0,
+   "duration": 0.06,
+   "offset": [
+    0,
+    0,
+    0.06
+   ],
+   "intensity": 1.0,
+   "envelope": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "softDistance": 0.2,
+   "order": 2,
+   "resolution": "full",
+   "bounds": 0.8,
+   "colorA": [
+    3.0,
+    2.2,
+    1.2,
+    1
+   ],
+   "colorB": [
+    1.0,
+    0.45,
+    0.16,
+    1
+   ],
+   "params": {
+    "p0": [
+     0.36,
+     0.8,
+     0.07,
+     0
+    ]
+   }
+  },
+  {
+   "name": "fire",
+   "shader": "MuzzleFire",
+   "grid": [
+    1,
+    1
+   ],
+   "instances": 1,
+   "blend": "alpha",
+   "start": 0.0,
+   "duration": 0.15,
+   "offset": [
+    0,
+    0,
+    0
+   ],
+   "intensity": 1.5,
+   "envelope": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "softDistance": 0.0,
+   "order": 1,
+   "resolution": "half",
+   "bounds": 1.2,
+   "colorA": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "colorB": [
+    0.5,
+    0.48,
+    0.46,
+    1
+   ],
+   "params": {
+    "p0": [
+     0.74,
+     0.15,
+     1.0,
+     0.34
+    ],
+    "p1": [
+     0.75,
+     0.7,
+     3.0,
+     0.05
+    ]
+   }
+  }
+ ],
+ "lights": [
+  {
+   "offset": [
+    0,
+    0,
+    0.3
+   ],
+   "color": [
+    1.0,
+    0.68,
+    0.36
+   ],
+   "intensity": 9.0,
+   "range": 7.0,
+   "start": 0.0,
+   "duration": 0.14,
+   "envelope": [
+    [
+     0,
+     1
+    ],
+    [
+     0.35,
+     0.75
+    ],
+    [
+     0.7,
+     0.2
+    ],
+    [
+     1,
+     0
+    ]
+   ],
+   "flicker": {
+    "amount": 0.0,
+    "speed": 0.0
+   }
+  }
+ ],
+ "events": [
+  {
+   "t": 0.0,
+   "name": "fire",
+   "offset": [
+    0,
+    0,
+    0
+   ],
+   "radius": 0.3
+  }
+ ]
+}

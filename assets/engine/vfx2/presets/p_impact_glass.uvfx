@@ -1,0 +1,20 @@
+{
+  "uvfx": 1,
+  "name": "p_impact_glass",
+  "duration": 4.0,
+  "loop": false,
+  "budget": {"maxParticles": 34, "epicMs": 0.1, "peakMs": 0.2, "vramMB": 0.05},
+  "emitters": [
+    {"name": "grit", "maxParticles": 34, "spawn": {"rate": 0, "bursts": [{"t": 0.0, "count": 30}]}, "init": [{"module": "shape", "kind": "point"}, {"module": "velocity", "mode": "direction", "direction": [0, 1, 0], "speed": [1.5, 7.0], "spread": 60}, {"module": "lifetime", "range": [0.25, 0.8]}, {"module": "size", "start": [0.0015, 0.004], "end": [0.001, 0.0028]}, {"module": "color", "start": [0.62, 0.68, 0.7, 1], "end": [0.62, 0.68, 0.7, 1], "variation": 0.3}], "update": [{"module": "gravity", "value": [0, -9.8, 0]}, {"module": "drag", "coefficient": 1.5}], "render": {"kind": "sprite", "blend": "alpha", "fade": "none", "softDistance": 0.02, "sort": "auto", "intensity": 1.0, "stretch": 5.0}}
+  ],
+  "layers": [
+    {"name": "mark", "shader": "HitMark", "grid": [1, 1], "instances": 1, "blend": "alpha", "start": 0.0, "duration": 4.0, "intensity": 1.0, "bounds": 0.8, "order": -10, "colorA": [0.8, 0.86, 0.88, 1], "colorB": [0.05, 0.06, 0.06, 1], "colorC": [0.8, 0.95, 1.0, 1], "params": {"p0": [3, 0.008, 0.035, 0.0], "p1": [0.05, 0.0, 0, 0.24], "p2": [3.2, 0, 0, 0]}},
+    {"name": "chips", "shader": "HitChip", "grid": [6, 4], "instances": 46, "blend": "alpha", "start": 0.0, "duration": 1.6, "intensity": 1.0, "bounds": 3.5, "order": 0, "colorA": [0.2, 0.27, 0.27, 1], "colorB": [0.16, 0.22, 0.22, 1], "colorC": [1.0, 1.0, 1.0, 1], "params": {"p0": [1.0, 7.0, 60, 0.8], "p1": [0.006, 0.046, 0.8, 1.5], "p2": [2, 1.25, 0.25, 0.006]}},
+    {"name": "jets", "shader": "HitPuff", "grid": [1, 1], "instances": 120, "blend": "alpha", "start": 0.0, "duration": 0.2, "intensity": 1.0, "bounds": 1.6, "order": 3, "softDistance": 0.06, "colorA": [0, 0, 0, 1], "colorB": [0.48, 0.52, 0.54, 1], "colorC": [1, 1, 1, 1], "params": {"p0": [16, 0.8, 14.0, 11.0], "p1": [0.007, 0.028, 0.06, 0.2], "p2": [0.22, 9, 1.0, 0.1], "p3": [3.8, 2.8, 0.4, 0.0], "p4": [0, 0, 0, 0]}},
+    {"name": "haze", "shader": "HitPuff", "grid": [1, 1], "instances": 30, "blend": "alpha", "start": 0.0, "duration": 0.9, "intensity": 1.0, "bounds": 1.6, "order": 1, "softDistance": 0.06, "colorA": [0, 0, 0, 1], "colorB": [0.58, 0.62, 0.64, 1], "colorC": [1, 1, 1, 1], "params": {"p0": [50, 0.3, 4.6, 6.0], "p1": [0.02, 0.09, 0.3, 0.9], "p2": [0.06, 9, 0.3, 0.1], "p3": [3.0, 1.2, 0.0, 0.1], "p4": [0, 0, 0, 0]}}
+  ],
+  "lights": [],
+  "events": [
+    {"t": 0.0, "name": "hit", "offset": [0, 0, 0], "radius": 0.3}
+  ]
+}

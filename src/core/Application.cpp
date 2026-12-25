@@ -33,7 +33,9 @@
 #include "ecs/components/Transform.h"
 #include "ecs/components/Trigger.h"
 #include "ecs/components/UICanvas.h"
+#include "renderer/vfx/VfxPsoQueue.h"
 #include "renderer/FrameConstants.h"
+#include "renderer/vfx/VfxRuntime.h"
 #include "core/TimeControlLogic.h"   // D5: 時間倍率・コマ送り
 #include "core/playlog/PlayRecorder.h"
 #include "core/PlayDebugNote.h"      // D5: プレイ記録（D1）へ時間倍率・コマ送りを出す口
@@ -2271,8 +2273,15 @@ void Application::Run()
             }
             else
             {
-                Sub<McpIoState>().finalShot.pending = true;   // 次フレームの Render がバックバッファをコピーする
+                auto& fs = Sub<McpIoState>().finalShot;
+                if (fs.accum.samples > 0) { fs.accumIndex = 0; fs.accumStart = std::chrono::steady_clock::now(); }    // 時間をかけて描く撮影: 次のフレームから samples 枚を平均する
+                if (fs.accum.samples <= 1) fs.pending = true;   // 次フレームの Render がバックバッファをコピーする
             }
+        }
+        else if (auto& fs = Sub<McpIoState>().finalShot; !SceneBuilding() && fs.Accumulating() && !fs.pending)
+        {
+            if (fs.captured) fs.accumIndex = -1;   // 撮り終えた。読み戻しを待つ間に、もう一度撮り始めない（使用中のバッファを上書きしてしまう）
+            else if (static_cast<u32>(++fs.accumIndex) + 1u >= fs.accum.samples) fs.pending = true;   // 次が最後の 1 枚。平均した絵を撮る
         }
 
         // screenshot_final: Render() 内でバックバッファをコピー済みなら PNG 化して遅延応答を返す。
@@ -2560,6 +2569,7 @@ void Application::Shutdown()
     {
         m_commandQueue->WaitIdle();
     }
+    vfx::PsoQueue::Get().Stop();   // 裏で作っている PSO（PsoCache とデバイスより先に止める）
     AppAccess::DrsShutdown();   // 動的解像度の深度の組（以後、段階ごとの記述子はヒープへ返さない）
     // 差分・履歴・競合の窓と補助ワーカー（差分の画像のテクスチャは GPU が使い終わってから解放する）
     ShutdownGitUi();
@@ -2917,6 +2927,8 @@ void Application::Update()
     // Play 中のシミュレーション dt へだけ倍率を掛ける（Editor の dt・UI アニメ・FPS には掛けない）。
     if (m_engineMode == EngineMode::Playing && (!pausedRaw || stepNow))   // 一時停止中のエディタカメラ操作は実 dt のまま
         dt = timectl::SimDt(dt, m_gameClock.TimeScale(), m_gameClock.HasFixedDelta(), stepNow);
+    // エフェクトの画面の反応 timeScale（当たりの瞬間のスロー）。絵の時計は遅くしないので、長さは .uvfx に書いた秒のまま。コマ送りの 1 コマは変えない
+    if (m_engineMode == EngineMode::Playing && !pausedRaw) dt *= vfx::Runtime::Get().ScreenTimeScale();
     if (m_scriptEngine) m_scriptEngine->SetClockTimeScale(m_gameClock.TimeScale());
     // D5: Lua debug.* は エディタの Play 中かつ表示 ON のときだけ受け付ける（配布ゲーム・Editor・OFF では何も溜めない）。
     m_debugDraw.SetEnabled(!m_isGameMode && m_engineMode == EngineMode::Playing && m_editorCtx && m_editorCtx->showDebugDraw);

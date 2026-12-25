@@ -1,0 +1,3201 @@
+{
+ "version": 2,
+ "atmosphere": {
+  "aerialPerspective": true,
+  "apMaxDistanceKm": 64.0,
+  "apStartDepth": 100.0,
+  "apStrength": 1.0,
+  "atmosphereHeightKm": 100.0,
+  "clouds": {
+   "baseAltitudeKm": 1.5,
+   "cloudType": 0.5,
+   "coverage": 0.35,
+   "density": 1.0,
+   "detailStrength": 0.5,
+   "enabled": false,
+   "scale": 1.0,
+   "shadowStrength": 1.0,
+   "shadows": true,
+   "steps": 48,
+   "thicknessKm": 3.0,
+   "windDirDeg": 0.0,
+   "windSpeed": 8.0
+  },
+  "dayOfYear": 81,
+  "drawMoon": true,
+  "drawStars": true,
+  "driveIBL": true,
+  "driveSun": true,
+  "enabled": true,
+  "groundAlbedo": [
+   0.3,
+   0.3,
+   0.3
+  ],
+  "groundHaze": 1.5,
+  "groundSkyLight": true,
+  "iblRebakeMaxHz": 2.0,
+  "iblRebakeThresholdDeg": 0.25,
+  "latitudeDeg": 35.0,
+  "mieAbsorption": [
+   0.003552,
+   0.003552,
+   0.003552
+  ],
+  "mieG": 0.8,
+  "mieScaleHeightKm": 1.2,
+  "mieScattering": [
+   0.031968,
+   0.031968,
+   0.031968
+  ],
+  "moonIlluminance": 20000.0,
+  "moonTint": [
+   0.62,
+   0.78,
+   1.0
+  ],
+  "multiScatteringFactor": 1.0,
+  "nightSkyNits": 0.0015,
+  "northYawDeg": 0.0,
+  "ozoneAbsorption": [
+   0.00065,
+   0.001881,
+   8.5e-05
+  ],
+  "ozoneCenterKm": 25.0,
+  "ozoneWidthKm": 15.0,
+  "planetRadiusKm": 6360.0,
+  "rayleighScaleHeightKm": 8.0,
+  "rayleighScattering": [
+   0.005802,
+   0.013558,
+   0.0331
+  ],
+  "seaLevelY": 0.0,
+  "skyLuminanceScale": 1.0,
+  "sunAngularRadius": 0.004675,
+  "sunIlluminance": 128000.0,
+  "sunMode": 0,
+  "sunTint": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "timeOfDay": 1.0,
+  "timeSpeed": 0.0
+ },
+ "contactShadow": {
+  "bias": 0.02,
+  "enabled": true,
+  "fadeDistance": 10.0,
+  "intensity": 1.0,
+  "maxDistance": 50.0,
+  "rayLength": 0.25,
+  "steps": 16,
+  "thickness": 0.2
+ },
+ "gi": {
+  "mode": "new"
+ },
+ "navmesh": {
+  "agentHeight": 1.8,
+  "agentMaxClimb": 0.45,
+  "agentMaxSlope": 45.0,
+  "agentRadius": 0.35,
+  "boundsMax": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "boundsMin": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "cellHeight": 0.12,
+  "cellSize": 0.2,
+  "filterLedgeSpans": true,
+  "filterLowHanging": true,
+  "maxEdgeLen": 12.0,
+  "maxSimplificationErr": 1.3,
+  "maxVertsPerPoly": 6,
+  "mergeRegionArea": 20.0,
+  "minRegionArea": 2.0,
+  "monotonePartition": false,
+  "useBounds": false
+ },
+ "normalFilter": {
+  "enabled": true,
+  "geometricBlend": 2.0,
+  "strength": 2.0,
+  "varianceClamp": 0.25
+ },
+ "postProcess": {
+  "aeEvComp": 0.0,
+  "aeHighPercent": 0.9,
+  "aeLogMax": 4.0,
+  "aeLogMin": -8.0,
+  "aeLowPercent": 0.1,
+  "aeMaxEv100": 20.0,
+  "aeMinEv100": -10.0,
+  "aeSpeed": 2.0,
+  "aeSpeedDown": 0.0,
+  "aeSpeedUp": 0.0,
+  "agxLook": 1,
+  "autoExposureOn": false,
+  "bloom": 0.35,
+  "bloomKnee": 0.5,
+  "bloomOn": true,
+  "bloomRadius": 0.65,
+  "bloomThreshold": 1.1,
+  "brightness": 0.0,
+  "brightnessOn": false,
+  "chromaMode": 0,
+  "chromatic": 0.5,
+  "chromaticOn": false,
+  "contrast": 1.0,
+  "contrastOn": false,
+  "debandOn": true,
+  "ditherLevels": 4,
+  "ditherOn": false,
+  "dofAperture": 2.8,
+  "dofBlurSize": 12.0,
+  "dofFocalLength": 0.0,
+  "dofFocusDist": 8.0,
+  "dofFocusName": "",
+  "dofFocusRange": 5.0,
+  "dofOn": false,
+  "enabled": true,
+  "ev100": 15.0,
+  "evComp": -2.6,
+  "exposure": 1.0,
+  "exposureMode": 2,
+  "exposureOn": false,
+  "filmBlackClip": 0.0,
+  "filmShoulder": 0.26,
+  "filmSlope": 0.88,
+  "filmToe": 0.55,
+  "filmWhiteClip": 0.04,
+  "fxaaOn": false,
+  "glitch": 0.3,
+  "glitchBlocks": 24.0,
+  "glitchColor": 0.5,
+  "glitchOn": false,
+  "glitchSpeed": 12.0,
+  "godraysOn": false,
+  "grDecay": 0.96,
+  "grDensity": 0.9,
+  "grIntensity": 0.6,
+  "grain": 0.3,
+  "grainColored": false,
+  "grainOn": false,
+  "grainSize": 1.0,
+  "grayscale": 1.0,
+  "grayscaleOn": false,
+  "hueOn": false,
+  "hueShift": 0.0,
+  "invert": 1.0,
+  "invertOn": false,
+  "leBlurredLumBlend": 0.6,
+  "leDetailStrength": 1.0,
+  "leHighlightContrast": 1.0,
+  "leMiddleGreyBias": 0.0,
+  "leShadowContrast": 1.0,
+  "lens": 0.3,
+  "lensChroma": 0.0,
+  "lensCircular": true,
+  "lensEdge": 1,
+  "lensK2": 0.0,
+  "lensMode": 0,
+  "lensOn": false,
+  "lensZoom": 1.0,
+  "lensflareOn": false,
+  "lfChroma": 0.01,
+  "lfDispersal": 0.35,
+  "lfGhosts": 4,
+  "lfHalo": 0.45,
+  "lfIntensity": 0.5,
+  "lightingUnits": 0,
+  "localExposureOn": false,
+  "lutAmount": 1.0,
+  "lutOn": false,
+  "lutPath": "",
+  "mbSamples": 10,
+  "mbStrength": 0.5,
+  "motionBlurOn": false,
+  "outline": 1.0,
+  "outlineBg": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "outlineColor": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "outlineOn": false,
+  "outlineOnly": false,
+  "outlineThickness": 1.0,
+  "outlineThreshold": 0.02,
+  "pixelSize": 8.0,
+  "pixelizeOn": false,
+  "posterize": 6,
+  "posterizeOn": false,
+  "radial": 0.3,
+  "radialCenterX": 0.5,
+  "radialCenterY": 0.5,
+  "radialOn": false,
+  "radialSamples": 8,
+  "saturation": 0.85,
+  "saturationOn": true,
+  "scanCount": 240.0,
+  "scanCurve": 0.18,
+  "scanline": 0.5,
+  "scanlineOn": false,
+  "sepia": 1.0,
+  "sepiaOn": false,
+  "sharpen": 0.5,
+  "sharpenOn": false,
+  "tint": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "tintOn": false,
+  "tonemapper": 3,
+  "vignette": 0.5,
+  "vignetteColor": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "vignetteOn": true,
+  "vignetteRadius": 0.75,
+  "vignetteRoundness": 1.0,
+  "vignetteSoftness": 0.45,
+  "warmth": 0.0,
+  "warmthOn": false,
+  "waveAmp": 0.01,
+  "waveFreq": 12.0,
+  "waveOn": false,
+  "waveSpeed": 2.0
+ },
+ "raytracing": {
+  "aoCombineWithSsao": false,
+  "aoDenoise": true,
+  "aoDenoiseRadius": 8.0,
+  "aoEnabled": false,
+  "aoIntensity": 1.0,
+  "aoPower": 1.5,
+  "aoRadius": 1.0,
+  "aoRayCount": 2,
+  "ddgi": {
+   "bounceIntensity": 1.0,
+   "enabled": true,
+   "followCamera": true,
+   "hysteresis": 0.97,
+   "intensity": 1.0,
+   "normalBias": 0.02,
+   "originX": -8.0,
+   "originY": 0.5,
+   "originZ": -8.0,
+   "probeCountX": 22,
+   "probeCountY": 8,
+   "probeCountZ": 22,
+   "rayLength": 30.0,
+   "spacing": 0.8
+  },
+  "maxInstances": 0,
+  "reflectionHalfRes": false,
+  "reflectionIntensity": 1.0,
+  "reflectionMaxDistance": 100.0,
+  "reflectionMaxRoughness": 0.6,
+  "reflectionsEnabled": true,
+  "shadowDenoise": true,
+  "shadowEnabled": true,
+  "shadowIntensity": 1.0,
+  "shadowMaxDistance": 0.0,
+  "shadowNormalBias": 0.02,
+  "shadowSunAngle": 0.53
+ },
+ "settingsV2": {
+  "contactShadow": {
+   "mode": 1,
+   "surfaceThickness": 0.001
+  },
+  "rt": {
+   "reflectionDenoiseV2": true,
+   "shadowDenoiseV2": true
+  },
+  "ssgi": {
+   "algorithm": 1
+  },
+  "volumetricFog": {
+   "ambientMode": 2,
+   "particleFogMode": 1,
+   "sliceCount": 128,
+   "version": 2
+  }
+ },
+ "shading": {
+  "shadingRevision": 2
+ },
+ "shadowPcss": {
+  "blockerSearchTexels": 16.0,
+  "enabled": true,
+  "epicDynamicCsm": true,
+  "lightTanAngle": 0.05,
+  "maxPenumbraTexels": 16.0,
+  "temporalDither": true
+ },
+ "shadows": true,
+ "skybox": {
+  "drawSkybox": true,
+  "envMapPath": "__procedural_sky__",
+  "iblIntensity": 0.5,
+  "skyboxIntensity": 0.25
+ },
+ "ssao": {
+  "bias": 0.025,
+  "blur": true,
+  "enabled": true,
+  "intensity": 1.0,
+  "multiBounce": false,
+  "power": 1.5,
+  "radius": 0.5,
+  "sampleCount": 16
+ },
+ "ssgi": {
+  "clampValue": 4.0,
+  "enabled": false,
+  "feedback": 0.92,
+  "iblFallback": true,
+  "intensity": 0.8,
+  "radius": 6.0,
+  "rayCount": 2,
+  "stepCount": 12,
+  "thickness": 0.5
+ },
+ "ssr": {
+  "bias": 0.05,
+  "edgeFade": 0.15,
+  "enabled": true,
+  "intensity": 1.0,
+  "maxDistance": 50.0,
+  "maxSteps": 48,
+  "roughnessCutoff": 0.6,
+  "stride": 2.0,
+  "thickness": 0.5
+ },
+ "taa": {
+  "enabled": true,
+  "feedbackMax": 0.97,
+  "feedbackMin": 0.88,
+  "jitterScale": 1.0,
+  "sampleCount": 8,
+  "upscaler": "dlss",
+  "varianceGamma": 1.0
+ },
+ "volumetricFog": {
+  "albedo": [
+   0.62,
+   0.72,
+   1.0
+  ],
+  "ambient": [
+   0.03,
+   0.04,
+   0.07
+  ],
+  "anisotropy": 0.25,
+  "density": 0.012,
+  "depthDistribution": 2.0,
+  "distance": 150.0,
+  "enabled": false,
+  "extendBeyondRange": true,
+  "heightFalloff": 0.12,
+  "heightRef": 0.0,
+  "lightScattering": true,
+  "sunIntensity": 1.0,
+  "temporal": true,
+  "temporalBlend": 0.08
+ },
+ "entities": [
+  {
+   "name": "名札",
+   "folder": {},
+   "transform": {
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "rotation": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "siblingOrder": 1
+  },
+  {
+   "name": "名札 青い斬撃",
+   "sprite2d": {
+    "texturePath": "gallery/labels/p_slash_arcane.png",
+    "size": [
+     3.2,
+     0.72
+    ],
+    "billboard": true,
+    "worldSpace": true,
+    "layer": 10,
+    "color": [
+     3.0,
+     3.0,
+     3.0,
+     1.0
+    ]
+   },
+   "transform": {
+    "position": [
+     -10.4531,
+     0.42,
+     3.2149
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 0,
+   "siblingOrder": 2
+  },
+  {
+   "name": "名札 赤い三連斬り",
+   "sprite2d": {
+    "texturePath": "gallery/labels/p_slash_crimson.png",
+    "size": [
+     3.2,
+     0.72
+    ],
+    "billboard": true,
+    "worldSpace": true,
+    "layer": 10,
+    "color": [
+     3.0,
+     3.0,
+     3.0,
+     1.0
+    ]
+   },
+   "transform": {
+    "position": [
+     -8.4167,
+     0.42,
+     -0.1112
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 0,
+   "siblingOrder": 3
+  },
+  {
+   "name": "名札 六角シールド",
+   "sprite2d": {
+    "texturePath": "gallery/labels/p_shield_hex.png",
+    "size": [
+     3.2,
+     0.72
+    ],
+    "billboard": true,
+    "worldSpace": true,
+    "layer": 10,
+    "color": [
+     3.0,
+     3.0,
+     3.0,
+     1.0
+    ]
+   },
+   "transform": {
+    "position": [
+     -6.1715,
+     0.42,
+     -3.7785
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 0,
+   "siblingOrder": 4
+  },
+  {
+   "name": "名札 銃口の炎",
+   "sprite2d": {
+    "texturePath": "gallery/labels/p_muzzle_flash.png",
+    "size": [
+     3.2,
+     0.72
+    ],
+    "billboard": true,
+    "worldSpace": true,
+    "layer": 10,
+    "color": [
+     3.0,
+     3.0,
+     3.0,
+     1.0
+    ]
+   },
+   "transform": {
+    "position": [
+     -3.9262,
+     0.42,
+     -7.4457
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 0,
+   "siblingOrder": 5
+  },
+  {
+   "name": "名札 着弾の土煙",
+   "sprite2d": {
+    "texturePath": "gallery/labels/p_impact_dirt.png",
+    "size": [
+     3.2,
+     0.72
+    ],
+    "billboard": true,
+    "worldSpace": true,
+    "layer": 10,
+    "color": [
+     3.0,
+     3.0,
+     3.0,
+     1.0
+    ]
+   },
+   "transform": {
+    "position": [
+     -1.8376,
+     0.42,
+     -10.8571
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 0,
+   "siblingOrder": 6
+  },
+  {
+   "name": "名札 氷のとげ",
+   "sprite2d": {
+    "texturePath": "gallery/labels/p_ice_nova.png",
+    "size": [
+     3.5200000000000005,
+     0.792
+    ],
+    "billboard": true,
+    "worldSpace": true,
+    "layer": 10,
+    "color": [
+     3.0,
+     3.0,
+     3.0,
+     1.0
+    ]
+   },
+   "transform": {
+    "position": [
+     -7.3951,
+     0.462,
+     8.3703
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 0,
+   "siblingOrder": 7
+  },
+  {
+   "name": "名札 渦の門",
+   "sprite2d": {
+    "texturePath": "gallery/labels/p_portal.png",
+    "size": [
+     3.84,
+     0.864
+    ],
+    "billboard": true,
+    "worldSpace": true,
+    "layer": 10,
+    "color": [
+     3.0,
+     3.0,
+     3.0,
+     1.0
+    ]
+   },
+   "transform": {
+    "position": [
+     -2.1439,
+     0.504,
+     4.1983
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 0,
+   "siblingOrder": 8
+  },
+  {
+   "name": "名札 召喚の魔法陣",
+   "sprite2d": {
+    "texturePath": "gallery/labels/p_summon_circle.png",
+    "size": [
+     3.2,
+     0.72
+    ],
+    "billboard": true,
+    "worldSpace": true,
+    "layer": 10,
+    "color": [
+     3.0,
+     3.0,
+     3.0,
+     1.0
+    ]
+   },
+   "transform": {
+    "position": [
+     0.5173,
+     0.42,
+     -3.7872
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 0,
+   "siblingOrder": 9
+  },
+  {
+   "name": "名札 溶けた金属",
+   "sprite2d": {
+    "texturePath": "gallery/labels/p_molten_sparks.png",
+    "size": [
+     3.5200000000000005,
+     0.792
+    ],
+    "billboard": true,
+    "worldSpace": true,
+    "layer": 10,
+    "color": [
+     3.0,
+     3.0,
+     3.0,
+     1.0
+    ]
+   },
+   "transform": {
+    "position": [
+     3.9705,
+     0.462,
+     -6.3631
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 0,
+   "siblingOrder": 10
+  },
+  {
+   "name": "名札 連なる稲妻",
+   "sprite2d": {
+    "texturePath": "gallery/labels/p_lightning_chain.png",
+    "size": [
+     3.84,
+     0.864
+    ],
+    "billboard": true,
+    "worldSpace": true,
+    "layer": 10,
+    "color": [
+     3.0,
+     3.0,
+     3.0,
+     1.0
+    ]
+   },
+   "transform": {
+    "position": [
+     5.6466,
+     0.504,
+     -9.6753
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 0,
+   "siblingOrder": 11
+  },
+  {
+   "name": "名札 魔法の光線",
+   "sprite2d": {
+    "texturePath": "gallery/labels/p_beam_arcane.png",
+    "size": [
+     4.800000000000001,
+     1.08
+    ],
+    "billboard": true,
+    "worldSpace": true,
+    "layer": 10,
+    "color": [
+     3.0,
+     3.0,
+     3.0,
+     1.0
+    ]
+   },
+   "transform": {
+    "position": [
+     2.1412,
+     0.63,
+     15.9677
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 0,
+   "siblingOrder": 12
+  },
+  {
+   "name": "名札 爆発",
+   "sprite2d": {
+    "texturePath": "gallery/labels/p_explosion.png",
+    "size": [
+     4.800000000000001,
+     1.08
+    ],
+    "billboard": true,
+    "worldSpace": true,
+    "layer": 10,
+    "color": [
+     3.0,
+     3.0,
+     3.0,
+     1.0
+    ]
+   },
+   "transform": {
+    "position": [
+     8.3966,
+     0.63,
+     1.1542
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 0,
+   "siblingOrder": 13
+  },
+  {
+   "name": "名札 燃える壁",
+   "sprite2d": {
+    "texturePath": "gallery/labels/p_fire_wall.png",
+    "size": [
+     4.800000000000001,
+     1.08
+    ],
+    "billboard": true,
+    "worldSpace": true,
+    "layer": 10,
+    "color": [
+     3.0,
+     3.0,
+     3.0,
+     1.0
+    ]
+   },
+   "transform": {
+    "position": [
+     13.773,
+     0.63,
+     -5.5207
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 0,
+   "siblingOrder": 14
+  },
+  {
+   "name": "名札 発煙筒",
+   "sprite2d": {
+    "texturePath": "gallery/labels/p_smoke_plume.png",
+    "size": [
+     4.800000000000001,
+     1.08
+    ],
+    "billboard": true,
+    "worldSpace": true,
+    "layer": 10,
+    "color": [
+     3.0,
+     3.0,
+     3.0,
+     1.0
+    ]
+   },
+   "transform": {
+    "position": [
+     17.3185,
+     0.63,
+     -10.737
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 0,
+   "siblingOrder": 15
+  },
+  {
+   "name": "青い斬撃",
+   "vfx": {
+    "asset": "gallery/p_slash_arcane.uvfx",
+    "seed": 1,
+    "lights": true
+   },
+   "transform": {
+    "position": [
+     -8.321,
+     1.1,
+     4.5203
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "siblingOrder": 16
+  },
+  {
+   "name": "赤い三連斬り",
+   "vfx": {
+    "asset": "gallery/p_slash_crimson.uvfx",
+    "seed": 1,
+    "lights": true
+   },
+   "transform": {
+    "position": [
+     -6.2846,
+     1.1,
+     1.1942
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "siblingOrder": 17
+  },
+  {
+   "name": "六角シールド",
+   "vfx": {
+    "asset": "gallery/p_shield_hex.uvfx",
+    "seed": 1,
+    "lights": true
+   },
+   "transform": {
+    "position": [
+     -4.0394,
+     1.15,
+     -2.4731
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "siblingOrder": 18
+  },
+  {
+   "name": "銃口の炎",
+   "vfx": {
+    "asset": "gallery/p_muzzle_flash.uvfx",
+    "seed": 1,
+    "lights": true
+   },
+   "transform": {
+    "position": [
+     -1.7941,
+     1.15,
+     -6.1403
+    ],
+    "rotation": [
+     0,
+     148.5232,
+     0
+    ],
+    "scale": [
+     2.4,
+     2.4,
+     2.4
+    ]
+   },
+   "siblingOrder": 19
+  },
+  {
+   "name": "着弾の土煙",
+   "vfx": {
+    "asset": "gallery/p_impact_dirt.uvfx",
+    "seed": 1,
+    "lights": true
+   },
+   "transform": {
+    "position": [
+     0.2945,
+     0,
+     -9.5517
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "siblingOrder": 20
+  },
+  {
+   "name": "氷のとげ",
+   "vfx": {
+    "asset": "gallery/p_ice_nova.uvfx",
+    "seed": 1,
+    "lights": true
+   },
+   "transform": {
+    "position": [
+     -3.8131,
+     0,
+     10.5634
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "siblingOrder": 21
+  },
+  {
+   "name": "渦の門",
+   "vfx": {
+    "asset": "engine/vfx2/presets/p_portal.uvfx",
+    "seed": 1,
+    "lights": true
+   },
+   "transform": {
+    "position": [
+     -0.6802,
+     0,
+     5.4463
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "siblingOrder": 22
+  },
+  {
+   "name": "召喚の魔法陣",
+   "vfx": {
+    "asset": "gallery/p_summon_circle.uvfx",
+    "seed": 1,
+    "lights": true
+   },
+   "transform": {
+    "position": [
+     1.5042,
+     0,
+     0.9209
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "siblingOrder": 23
+  },
+  {
+   "name": "溶けた金属",
+   "vfx": {
+    "asset": "engine/vfx2/presets/p_molten_sparks.uvfx",
+    "seed": 1,
+    "lights": true
+   },
+   "transform": {
+    "position": [
+     4.5327,
+     0,
+     -4.0256
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "siblingOrder": 24
+  },
+  {
+   "name": "連なる稲妻",
+   "vfx": {
+    "asset": "gallery/p_lightning_chain.uvfx",
+    "seed": 1,
+    "lights": true
+   },
+   "transform": {
+    "position": [
+     6.898,
+     1.2,
+     -9.6127
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "siblingOrder": 25
+  },
+  {
+   "name": "魔法の光線",
+   "vfx": {
+    "asset": "gallery/p_beam_arcane.uvfx",
+    "seed": 1,
+    "lights": true
+   },
+   "transform": {
+    "position": [
+     0.3728,
+     1.3,
+     21.9202
+    ],
+    "rotation": [
+     0,
+     148.5232,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "siblingOrder": 26
+  },
+  {
+   "name": "爆発",
+   "vfx": {
+    "asset": "gallery/p_explosion.uvfx",
+    "seed": 1,
+    "lights": true
+   },
+   "transform": {
+    "position": [
+     11.808,
+     0,
+     3.2428
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "siblingOrder": 27
+  },
+  {
+   "name": "燃える壁",
+   "vfx": {
+    "asset": "engine/vfx2/presets/p_fire_wall.uvfx",
+    "seed": 1,
+    "lights": true
+   },
+   "transform": {
+    "position": [
+     16.4117,
+     0,
+     -3.319
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "siblingOrder": 28
+  },
+  {
+   "name": "発煙筒",
+   "vfx": {
+    "asset": "engine/vfx2/presets/p_smoke_plume.uvfx",
+    "seed": 1,
+    "lights": true
+   },
+   "transform": {
+    "position": [
+     19.2226,
+     0,
+     -8.8677
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   "siblingOrder": 29
+  },
+  {
+   "name": "背景",
+   "folder": {},
+   "transform": {
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "rotation": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "siblingOrder": 30
+  },
+  {
+   "name": "Floor",
+   "primitive": "plane",
+   "primitiveSize": 160,
+   "color": [
+    0.8,
+    0.82,
+    0.86
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.42
+   },
+   "materialTextureOverrides": [
+    {
+     "albedo": "gallery/paving.png",
+     "normal": "gallery/paving_n.png"
+    }
+   ],
+   "uvTiling": {
+    "u": 0.25,
+    "v": 0.25
+   },
+   "transform": {
+    "position": [
+     -4.0394,
+     0,
+     -2.4731
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 31
+  },
+  {
+   "name": "BackWall",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     16.4291,
+     1.6,
+     10.0586
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     50,
+     3.2,
+     0.8
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 32
+  },
+  {
+   "name": "BackWallTop",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     16.4291,
+     3.3,
+     10.0586
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     50.6,
+     0.25,
+     1.2
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 33
+  },
+  {
+   "name": "Lamp1Pillar",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     3.3317,
+     1.7,
+     26.6631
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.5,
+     3.4,
+     0.5
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 34
+  },
+  {
+   "name": "Lamp1Base",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     3.3317,
+     0.2,
+     26.6631
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.95,
+     0.4,
+     0.95
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 35
+  },
+  {
+   "name": "Lamp1Lamp",
+   "primitive": "box",
+   "color": [
+    1.0,
+    0.72,
+    0.4
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.6,
+    "emissiveColor": [
+     1.0,
+     0.72,
+     0.4
+    ],
+    "emissiveIntensity": 6.0
+   },
+   "transform": {
+    "position": [
+     3.3317,
+     3.62,
+     26.6631
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.34,
+     0.44,
+     0.34
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 36
+  },
+  {
+   "name": "Lamp1Light",
+   "pointLight": {
+    "color": [
+     1.0,
+     0.66,
+     0.36
+    ],
+    "intensity": 3.0,
+    "range": 9.0,
+    "castShadows": false
+   },
+   "transform": {
+    "position": [
+     3.3317,
+     3.62,
+     26.6631
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 37
+  },
+  {
+   "name": "Lamp2Pillar",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     13.5137,
+     1.7,
+     10.0325
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.5,
+     3.4,
+     0.5
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 38
+  },
+  {
+   "name": "Lamp2Base",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     13.5137,
+     0.2,
+     10.0325
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.95,
+     0.4,
+     0.95
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 39
+  },
+  {
+   "name": "Lamp2Lamp",
+   "primitive": "box",
+   "color": [
+    1.0,
+    0.72,
+    0.4
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.6,
+    "emissiveColor": [
+     1.0,
+     0.72,
+     0.4
+    ],
+    "emissiveIntensity": 6.0
+   },
+   "transform": {
+    "position": [
+     13.5137,
+     3.62,
+     10.0325
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.34,
+     0.44,
+     0.34
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 40
+  },
+  {
+   "name": "Lamp2Light",
+   "pointLight": {
+    "color": [
+     1.0,
+     0.66,
+     0.36
+    ],
+    "intensity": 3.0,
+    "range": 9.0,
+    "castShadows": false
+   },
+   "transform": {
+    "position": [
+     13.5137,
+     3.62,
+     10.0325
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 41
+  },
+  {
+   "name": "Lamp3Pillar",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     18.4742,
+     1.7,
+     1.9304
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.5,
+     3.4,
+     0.5
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 42
+  },
+  {
+   "name": "Lamp3Base",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     18.4742,
+     0.2,
+     1.9304
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.95,
+     0.4,
+     0.95
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 43
+  },
+  {
+   "name": "Lamp3Lamp",
+   "primitive": "box",
+   "color": [
+    1.0,
+    0.72,
+    0.4
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.6,
+    "emissiveColor": [
+     1.0,
+     0.72,
+     0.4
+    ],
+    "emissiveIntensity": 6.0
+   },
+   "transform": {
+    "position": [
+     18.4742,
+     3.62,
+     1.9304
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.34,
+     0.44,
+     0.34
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 44
+  },
+  {
+   "name": "Lamp3Light",
+   "pointLight": {
+    "color": [
+     1.0,
+     0.66,
+     0.36
+    ],
+    "intensity": 3.0,
+    "range": 9.0,
+    "castShadows": false
+   },
+   "transform": {
+    "position": [
+     18.4742,
+     3.62,
+     1.9304
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 45
+  },
+  {
+   "name": "Lamp4Pillar",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     25.2622,
+     1.7,
+     -9.1566
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.5,
+     3.4,
+     0.5
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 46
+  },
+  {
+   "name": "Lamp4Base",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     25.2622,
+     0.2,
+     -9.1566
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.95,
+     0.4,
+     0.95
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 47
+  },
+  {
+   "name": "Lamp4Lamp",
+   "primitive": "box",
+   "color": [
+    1.0,
+    0.72,
+    0.4
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.6,
+    "emissiveColor": [
+     1.0,
+     0.72,
+     0.4
+    ],
+    "emissiveIntensity": 6.0
+   },
+   "transform": {
+    "position": [
+     25.2622,
+     3.62,
+     -9.1566
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.34,
+     0.44,
+     0.34
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 48
+  },
+  {
+   "name": "Lamp4Light",
+   "pointLight": {
+    "color": [
+     1.0,
+     0.66,
+     0.36
+    ],
+    "intensity": 3.0,
+    "range": 9.0,
+    "castShadows": false
+   },
+   "transform": {
+    "position": [
+     25.2622,
+     3.62,
+     -9.1566
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 49
+  },
+  {
+   "name": "Lamp5Pillar",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     -10.427,
+     1.7,
+     11.7904
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.5,
+     3.4,
+     0.5
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 50
+  },
+  {
+   "name": "Lamp5Base",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     -10.427,
+     0.2,
+     11.7904
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.95,
+     0.4,
+     0.95
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 51
+  },
+  {
+   "name": "Lamp5Lamp",
+   "primitive": "box",
+   "color": [
+    1.0,
+    0.72,
+    0.4
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.6,
+    "emissiveColor": [
+     1.0,
+     0.72,
+     0.4
+    ],
+    "emissiveIntensity": 6.0
+   },
+   "transform": {
+    "position": [
+     -10.427,
+     3.62,
+     11.7904
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.34,
+     0.44,
+     0.34
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 52
+  },
+  {
+   "name": "Lamp5Light",
+   "pointLight": {
+    "color": [
+     1.0,
+     0.66,
+     0.36
+    ],
+    "intensity": 3.0,
+    "range": 9.0,
+    "castShadows": false
+   },
+   "transform": {
+    "position": [
+     -10.427,
+     3.62,
+     11.7904
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 53
+  },
+  {
+   "name": "Lamp6Pillar",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     5.7597,
+     1.7,
+     -14.648
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.5,
+     3.4,
+     0.5
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 54
+  },
+  {
+   "name": "Lamp6Base",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     5.7597,
+     0.2,
+     -14.648
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.95,
+     0.4,
+     0.95
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 55
+  },
+  {
+   "name": "Lamp6Lamp",
+   "primitive": "box",
+   "color": [
+    1.0,
+    0.72,
+    0.4
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.6,
+    "emissiveColor": [
+     1.0,
+     0.72,
+     0.4
+    ],
+    "emissiveIntensity": 6.0
+   },
+   "transform": {
+    "position": [
+     5.7597,
+     3.62,
+     -14.648
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.34,
+     0.44,
+     0.34
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 56
+  },
+  {
+   "name": "Lamp6Light",
+   "pointLight": {
+    "color": [
+     1.0,
+     0.66,
+     0.36
+    ],
+    "intensity": 3.0,
+    "range": 9.0,
+    "castShadows": false
+   },
+   "transform": {
+    "position": [
+     5.7597,
+     3.62,
+     -14.648
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 57
+  },
+  {
+   "name": "GunBarrel0",
+   "primitive": "box",
+   "color": [
+    0.09,
+    0.09,
+    0.095
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     -2.1335,
+     1.15,
+     -5.586
+    ],
+    "rotation": [
+     0,
+     148.5232,
+     0
+    ],
+    "scale": [
+     0.16420739046914162,
+     0.043999237667428526,
+     1.3
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 58
+  },
+  {
+   "name": "GunBarrel1",
+   "primitive": "box",
+   "color": [
+    0.09,
+    0.09,
+    0.095
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     -2.1335,
+     1.15,
+     -5.586
+    ],
+    "rotation": [
+     0,
+     148.5232,
+     30
+    ],
+    "scale": [
+     0.16420739046914162,
+     0.043999237667428526,
+     1.3
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 59
+  },
+  {
+   "name": "GunBarrel2",
+   "primitive": "box",
+   "color": [
+    0.09,
+    0.09,
+    0.095
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     -2.1335,
+     1.15,
+     -5.586
+    ],
+    "rotation": [
+     0,
+     148.5232,
+     60
+    ],
+    "scale": [
+     0.16420739046914162,
+     0.043999237667428526,
+     1.3
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 60
+  },
+  {
+   "name": "GunBarrel3",
+   "primitive": "box",
+   "color": [
+    0.09,
+    0.09,
+    0.095
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     -2.1335,
+     1.15,
+     -5.586
+    ],
+    "rotation": [
+     0,
+     148.5232,
+     90
+    ],
+    "scale": [
+     0.16420739046914162,
+     0.043999237667428526,
+     1.3
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 61
+  },
+  {
+   "name": "GunBarrel4",
+   "primitive": "box",
+   "color": [
+    0.09,
+    0.09,
+    0.095
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     -2.1335,
+     1.15,
+     -5.586
+    ],
+    "rotation": [
+     0,
+     148.5232,
+     120
+    ],
+    "scale": [
+     0.16420739046914162,
+     0.043999237667428526,
+     1.3
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 62
+  },
+  {
+   "name": "GunBarrel5",
+   "primitive": "box",
+   "color": [
+    0.09,
+    0.09,
+    0.095
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     -2.1335,
+     1.15,
+     -5.586
+    ],
+    "rotation": [
+     0,
+     148.5232,
+     150
+    ],
+    "scale": [
+     0.16420739046914162,
+     0.043999237667428526,
+     1.3
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 63
+  },
+  {
+   "name": "GunStand",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     -2.3163,
+     0.52,
+     -5.2875
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.22,
+     1.04,
+     0.22
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 64
+  },
+  {
+   "name": "Ladle0",
+   "primitive": "box",
+   "color": [
+    0.09,
+    0.09,
+    0.095
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     4.5327,
+     3.215,
+     -4.0256
+    ],
+    "rotation": [
+     90,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.8113776940828173,
+     0.21740799788611742,
+     0.75
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 65
+  },
+  {
+   "name": "Ladle1",
+   "primitive": "box",
+   "color": [
+    0.09,
+    0.09,
+    0.095
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     4.5327,
+     3.215,
+     -4.0256
+    ],
+    "rotation": [
+     90,
+     58.5232,
+     30
+    ],
+    "scale": [
+     0.8113776940828173,
+     0.21740799788611742,
+     0.75
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 66
+  },
+  {
+   "name": "Ladle2",
+   "primitive": "box",
+   "color": [
+    0.09,
+    0.09,
+    0.095
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     4.5327,
+     3.215,
+     -4.0256
+    ],
+    "rotation": [
+     90,
+     58.5232,
+     60
+    ],
+    "scale": [
+     0.8113776940828173,
+     0.21740799788611742,
+     0.75
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 67
+  },
+  {
+   "name": "Ladle3",
+   "primitive": "box",
+   "color": [
+    0.09,
+    0.09,
+    0.095
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     4.5327,
+     3.215,
+     -4.0256
+    ],
+    "rotation": [
+     90,
+     58.5232,
+     90
+    ],
+    "scale": [
+     0.8113776940828173,
+     0.21740799788611742,
+     0.75
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 68
+  },
+  {
+   "name": "Ladle4",
+   "primitive": "box",
+   "color": [
+    0.09,
+    0.09,
+    0.095
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     4.5327,
+     3.215,
+     -4.0256
+    ],
+    "rotation": [
+     90,
+     58.5232,
+     120
+    ],
+    "scale": [
+     0.8113776940828173,
+     0.21740799788611742,
+     0.75
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 69
+  },
+  {
+   "name": "Ladle5",
+   "primitive": "box",
+   "color": [
+    0.09,
+    0.09,
+    0.095
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     4.5327,
+     3.215,
+     -4.0256
+    ],
+    "rotation": [
+     90,
+     58.5232,
+     150
+    ],
+    "scale": [
+     0.8113776940828173,
+     0.21740799788611742,
+     0.75
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 70
+  },
+  {
+   "name": "LadleArm",
+   "primitive": "box",
+   "color": [
+    0.12,
+    0.11,
+    0.11
+   ],
+   "material": {
+    "metallic": 0.7,
+    "roughness": 0.55
+   },
+   "transform": {
+    "position": [
+     5.3002,
+     3.3,
+     -3.5557
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.2,
+     0.2,
+     1.6
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 71
+  },
+  {
+   "name": "LadlePost",
+   "primitive": "box",
+   "color": [
+    0.12,
+    0.11,
+    0.11
+   ],
+   "material": {
+    "metallic": 0.7,
+    "roughness": 0.55
+   },
+   "transform": {
+    "position": [
+     5.9825,
+     1.7,
+     -3.138
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.3,
+     3.4,
+     0.3
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 72
+  },
+  {
+   "name": "Rod0",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     6.898,
+     0.5,
+     -9.6127
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.16,
+     1.0,
+     0.16
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 73
+  },
+  {
+   "name": "Rod1",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     7.9667,
+     0.7,
+     -6.3788
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.3,
+     1.4,
+     0.3
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 74
+  },
+  {
+   "name": "Rod2",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     11.9699,
+     0.58,
+     -9.087
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.3,
+     1.16,
+     0.3
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 75
+  },
+  {
+   "name": "BeamTarget",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     6.8475,
+     1.4,
+     11.3449
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.7,
+     2.8,
+     2.2
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 76
+  },
+  {
+   "name": "BeamStand",
+   "primitive": "box",
+   "color": [
+    0.3,
+    0.29,
+    0.28
+   ],
+   "material": {
+    "metallic": 0,
+    "roughness": 0.8
+   },
+   "transform": {
+    "position": [
+     0.164,
+     0.5,
+     22.2614
+    ],
+    "rotation": [
+     0,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.5,
+     1.0,
+     0.5
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 77
+  },
+  {
+   "name": "FlareCan0",
+   "primitive": "box",
+   "color": [
+    0.45,
+    0.06,
+    0.05
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     19.2226,
+     0.085,
+     -8.8677
+    ],
+    "rotation": [
+     -90,
+     58.5232,
+     0
+    ],
+    "scale": [
+     0.20284442352070434,
+     0.054351999471529355,
+     0.17
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 78
+  },
+  {
+   "name": "FlareCan1",
+   "primitive": "box",
+   "color": [
+    0.45,
+    0.06,
+    0.05
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     19.2226,
+     0.085,
+     -8.8677
+    ],
+    "rotation": [
+     -90,
+     58.5232,
+     30
+    ],
+    "scale": [
+     0.20284442352070434,
+     0.054351999471529355,
+     0.17
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 79
+  },
+  {
+   "name": "FlareCan2",
+   "primitive": "box",
+   "color": [
+    0.45,
+    0.06,
+    0.05
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     19.2226,
+     0.085,
+     -8.8677
+    ],
+    "rotation": [
+     -90,
+     58.5232,
+     60
+    ],
+    "scale": [
+     0.20284442352070434,
+     0.054351999471529355,
+     0.17
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 80
+  },
+  {
+   "name": "FlareCan3",
+   "primitive": "box",
+   "color": [
+    0.45,
+    0.06,
+    0.05
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     19.2226,
+     0.085,
+     -8.8677
+    ],
+    "rotation": [
+     -90,
+     58.5232,
+     90
+    ],
+    "scale": [
+     0.20284442352070434,
+     0.054351999471529355,
+     0.17
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 81
+  },
+  {
+   "name": "FlareCan4",
+   "primitive": "box",
+   "color": [
+    0.45,
+    0.06,
+    0.05
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     19.2226,
+     0.085,
+     -8.8677
+    ],
+    "rotation": [
+     -90,
+     58.5232,
+     120
+    ],
+    "scale": [
+     0.20284442352070434,
+     0.054351999471529355,
+     0.17
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 82
+  },
+  {
+   "name": "FlareCan5",
+   "primitive": "box",
+   "color": [
+    0.45,
+    0.06,
+    0.05
+   ],
+   "material": {
+    "metallic": 0.6,
+    "roughness": 0.42
+   },
+   "transform": {
+    "position": [
+     19.2226,
+     0.085,
+     -8.8677
+    ],
+    "rotation": [
+     -90,
+     58.5232,
+     150
+    ],
+    "scale": [
+     0.20284442352070434,
+     0.054351999471529355,
+     0.17
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 83
+  },
+  {
+   "name": "Grid",
+   "gridPlane": {
+    "size": 20000.0
+   },
+   "transform": {
+    "position": [
+     0,
+     -50,
+     0
+    ],
+    "rotation": [
+     0,
+     0,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "parent": 29,
+   "siblingOrder": 84
+  },
+  {
+   "directionalLight": {
+    "ambient": 0.050000004,
+    "color": [
+     0.8079264,
+     0.91828305,
+     1.0
+    ],
+    "direction": [
+     0.25881904,
+     -0.7912401,
+     0.55403227
+    ],
+    "intensity": 0.16269061
+   },
+   "guid": "27493ef1f446e412",
+   "name": "DirectionalLight",
+   "sunDisk": {
+    "angularDiameterDeg": 0.5357,
+    "linkPenumbra": true
+   },
+   "transform": {
+    "position": [
+     0.0,
+     10.0,
+     0.0
+    ],
+    "rotation": [
+     38.0,
+     40.0,
+     0.0
+    ]
+   },
+   "siblingOrder": 85
+  },
+  {
+   "name": "MainCamera",
+   "camera": {
+    "fovDegrees": 45.0,
+    "isActive": true,
+    "nearClip": 0.1,
+    "farClip": 1000.0
+   },
+   "transform": {
+    "position": [
+     -14.7,
+     9.6,
+     -9.0
+    ],
+    "rotation": [
+     29.116237733738178,
+     58.5232,
+     0
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "luaScript": {
+    "scriptPath": "components/GalleryWalk.lua",
+    "enabled": true
+   },
+   "siblingOrder": 86
+  }
+ ]
+}

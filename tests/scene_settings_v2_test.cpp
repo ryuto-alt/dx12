@@ -122,7 +122,7 @@ int main()
         auto& pc = a.GetShadowPcssSettings();
         pc.epicDynamicCsm = true; pc.gatherFilterTaps = 16; pc.staticCacheMode = 1; pc.staticCacheRes = 2048; pc.receiverPlaneBias = false;
         auto& vf = a.GetVolumetricFogSettings();
-        vf.version = 2; vf.sliceCount = 96; vf.ambientMode = 2; vf.cloudShadow = true; vf.dropletDiameterUm = 12.5f; vf.particleFogMode = 2;
+        vf.version = 2; vf.sliceCount = 96; vf.ambientMode = 2; vf.cloudShadow = true; vf.dropletDiameterUm = 12.5f; vf.localLightRadius = 3.0f; vf.spatialFilter = true; vf.particleFogMode = 2;
         auto& cs = a.GetContactShadowSettings();
         cs.mode = 1; cs.ssSamples = 90; cs.shadowContrast = 6.0f; cs.ignoreEdgePixels = false;
         a.GetRtSettings().shadowDenoiseV2 = true;
@@ -134,7 +134,7 @@ int main()
         CHECK(b.GetShadingSettings().shadingRevision == 2 && b.GetShadingSettings().microShadowK == 0.5f && !b.GetShadingSettings().sunDisk);
         CHECK(b.GetShadowPcssSettings().epicDynamicCsm && b.GetShadowPcssSettings().gatherFilterTaps == 16u);
         CHECK(b.GetShadowPcssSettings().staticCacheMode == 1 && b.GetShadowPcssSettings().staticCacheRes == 2048 && !b.GetShadowPcssSettings().receiverPlaneBias);
-        CHECK(b.GetVolumetricFogSettings().version == 2 && b.GetVolumetricFogSettings().sliceCount == 96 && b.GetVolumetricFogSettings().dropletDiameterUm == 12.5f);
+        CHECK(b.GetVolumetricFogSettings().version == 2 && b.GetVolumetricFogSettings().sliceCount == 96 && b.GetVolumetricFogSettings().dropletDiameterUm == 12.5f && b.GetVolumetricFogSettings().localLightRadius == 3.0f && b.GetVolumetricFogSettings().spatialFilter);
         CHECK(b.GetContactShadowSettings().ssSamples == 90 && b.GetContactShadowSettings().shadowContrast == 6.0f);
         CHECK(SceneSettingsFingerprint(a) == SceneSettingsFingerprint(b));
         CHECK(Save(b) == text);

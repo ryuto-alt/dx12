@@ -1,0 +1,31 @@
+# UnoFX レイヤーの土台と見本（docs/VFX_LAYERS.md）。1 レイヤー = Fx<名前>_VS / Fx<名前>_PS の 2 本。
+uno_shader(NAME FxShockRing_VS FILE vfx/fx/FxShockRing.hlsl ENTRY VSMain PROFILE vs_6_6 NEW)
+uno_shader(NAME FxShockRing_PS FILE vfx/fx/FxShockRing.hlsl ENTRY PSMain PROFILE ps_6_6 NEW)
+uno_shader(NAME FxFogBall_VS FILE vfx/fx/FxFogBall.hlsl ENTRY VSMain PROFILE vs_6_6 NEW)
+uno_shader(NAME FxFogBall_PS FILE vfx/fx/FxFogBall.hlsl ENTRY PSMain PROFILE ps_6_6 NEW)
+# 濡れた床への映り込みの合成（.uvfx の floorMirror。レイヤーではない）
+uno_shader(NAME FxFloorMirror_VS FILE vfx/fx/FxFloorMirror.hlsl ENTRY VSMain PROFILE vs_6_6 NEW)
+uno_shader(NAME FxFloorMirror_PS FILE vfx/fx/FxFloorMirror.hlsl ENTRY PSMain PROFILE ps_6_6 NEW)
+uno_shader(NAME FxAirWave_VS FILE vfx/fx/FxAirWave.hlsl ENTRY VSMain PROFILE vs_6_6 NEW)
+uno_shader(NAME FxAirWave_PS FILE vfx/fx/FxAirWave.hlsl ENTRY PSMain PROFILE ps_6_6 NEW)
+uno_shader(NAME FxHeatHaze_VS FILE vfx/fx/FxHeatHaze.hlsl ENTRY VSMain PROFILE vs_6_6 NEW)
+uno_shader(NAME FxHeatHaze_PS FILE vfx/fx/FxHeatHaze.hlsl ENTRY PSMain PROFILE ps_6_6 NEW)
+# 画面の反応（.uvfx の screen[]）。VfxScreenPass.cpp が最終の絵へ掛ける
+uno_shader(NAME VfxScreen_VS FILE vfx/VfxScreen.hlsl ENTRY FSTriVS PROFILE vs_6_6 NEW)
+uno_shader(NAME VfxScreen_PS FILE vfx/VfxScreen.hlsl ENTRY ScreenPS PROFILE ps_6_6 NEW)
+# 光の格子（layers[].light）: 作る compute 6 本、床に落とす影、つなぎ方の見本
+uno_shader(NAME VfxLightDensity_CS FILE vfx/VfxLightGrid.hlsl ENTRY CSDensity PROFILE cs_6_6 NEW)
+uno_shader(NAME VfxLightDensity2_CS FILE vfx/VfxLightGrid.hlsl ENTRY CSDensity PROFILE cs_6_6 DEFINES FX_VOLUME2=1 NEW)
+uno_shader(NAME VfxLightMip_CS FILE vfx/VfxLightGrid.hlsl ENTRY CSMip PROFILE cs_6_6 NEW)
+uno_shader(NAME VfxLightSweep_CS FILE vfx/VfxLightGrid.hlsl ENTRY CSSweep PROFILE cs_6_6 NEW)
+uno_shader(NAME VfxLightCone_CS FILE vfx/VfxLightGrid.hlsl ENTRY CSCone PROFILE cs_6_6 NEW)
+uno_shader(NAME VfxLightAround_CS FILE vfx/VfxLightGrid.hlsl ENTRY CSAround PROFILE cs_6_6 NEW)
+uno_shader(NAME VfxLightFinal_CS FILE vfx/VfxLightGrid.hlsl ENTRY CSFinal PROFILE cs_6_6 NEW)
+uno_shader(NAME FxSmokeShadow_VS FILE vfx/fx/FxSmokeShadow.hlsl ENTRY VSMain PROFILE vs_6_6 NEW)
+uno_shader(NAME FxSmokeShadow_PS FILE vfx/fx/FxSmokeShadow.hlsl ENTRY PSMain PROFILE ps_6_6 NEW)
+uno_shader(NAME FxBlastFireLit_VS FILE vfx/fx/FxBlastFireLit.hlsl ENTRY VSMain PROFILE vs_6_6 NEW)
+uno_shader(NAME FxBlastFireLit_PS FILE vfx/fx/FxBlastFireLit.hlsl ENTRY PSMain PROFILE ps_6_6 NEW)
+uno_shader(NAME FxBlastFireLit_PS2 FILE vfx/fx/FxBlastFireLit.hlsl ENTRY PSMain PROFILE ps_6_6 DEFINES FX_VOLUME2=1 NEW)   # .uvol 版 2 を読む方
+uno_shader(NAME FxFireWall_VS FILE vfx/fx/FxFireWall.hlsl ENTRY VSMain PROFILE vs_6_6 NEW)
+uno_shader(NAME FxFireWall_PS FILE vfx/fx/FxFireWall.hlsl ENTRY PSMain PROFILE ps_6_6 NEW)
+uno_shader(NAME FxFireWall_PS2 FILE vfx/fx/FxFireWall.hlsl ENTRY PSMain PROFILE ps_6_6 DEFINES FX_VOLUME2=1 NEW)

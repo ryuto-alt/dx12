@@ -79,6 +79,7 @@ struct RenderDesc
     bool  flipAnchorBottom = true;
     float flipTempMin = 1000.0f, flipTempMax = 2800.0f, flipEmission = 3.0f;   // 炎族（K, K, 放射の倍率）
     float flipRootFade = 0.0f;     // 根元のフェード（枠の高さに対する割合 0..0.5）。空中で動く煙は 0.1〜0.2 にする（根元の行が硬く切れる）。0 = 無し
+    float flipRootFadeLit = -1.0f; // VfxComponent::lights が ON の置き方で rootFade の代わりに使う値（負 = 書いていない = rootFade のまま）。既存のシーンの絵を変えずに、新しく置く炎の根元を直すため
     float flipErodeStart = 0.35f, flipErodeWidth = 0.15f;                      // 浸食（寿命の割合の開始、縁の幅）
     bool  AnchorBottom() const { return flipAnchorSet ? flipAnchorBottom : flipChannels != "color" && stretch <= 0.0f; }
 };
@@ -93,12 +94,105 @@ struct EmitterDesc
     RenderDesc  render;
 };
 
+// ---- 形のあるレイヤー・放つ光・当たりのタイミング（書式は docs/VFX_LAYERS.md）----
+struct EnvPoint { float x = 0.0f, y = 0.0f; };   // x は 0..1（昇順）
+
+enum class LayerBlend : u8 { Add, Alpha, Solid, Distort };   // Add と Alpha は同じ premultiplied のブレンド（PSO も同じ）。Solid は不透明で深度を書く。Distort は背景の色をずらして読む（空気のゆがみ）
+
+// 焼いた立体の光の格子（"light"。docs/VFX_LAYERS.md）。res = 0 なら使わない
+struct LightGridDesc
+{
+    u32   res = 0;                       // 一番長い辺の格子の数 32〜128
+    float sigma = 12.0f;                 // 濃さ 1 の遮り（1/m）
+    float edge[2] = {0.02f, 0.30f};      // 焼いた濃さ → 0..1（smoothstep）
+    float fire[2] = {0.20f, 1.0f};       // 焼いた温度 → 火の強さ 0..1
+    float margin = 0.0f;                 // 箱を広げる割合（シェーダーが読む場所を曲げる分）
+    float fade = 0.0f;                   // 終わりの何秒で濃さを 0 にするか
+    float rise = 0.0f;                   // 出始めの何秒で濃さを 0 から上げるか（繰り返す素材で、まだ出ていない煙の影を見せない）
+    float shadow = 0.0f;                 // 床や物に落とす影の強さ 0..1（0 = 落とさない）
+    float stop[2] = {0.0f, 0.0f};        // 温度の欄が年齢の素材: 終わりの何秒前に噴くのをやめるか、年齢 1.0 が表す秒（0 = 使わない）。まだ出ていない煙と、もう出ない煙を影から除く
+};
+
+struct LayerDesc
+{
+    std::string name, shader;            // shader = "SlashArc" -> FxSlashArc_VS.cso / FxSlashArc_PS.cso
+    u32   gridU = 1, gridV = 1, instances = 1;
+    LayerBlend blend = LayerBlend::Add;
+    float start = 0.0f, duration = 0.0f;   // 秒。duration 0 = エフェクトの最後まで（loop なら常に）
+    float offset[3] = {0, 0, 0}, rotate[3] = {0, 0, 0}, scale[3] = {1, 1, 1};
+    float intensity = 1.0f;
+    std::vector<EnvPoint> envelope;      // 空 = 常に 1
+    float softDistance = 0.0f;
+    i32   order = 0;                     // 小さいほど先。kLayerOrderFront 以上は粒子の後に描く
+    Resolution resolution = Resolution::Full;   // Full / Half
+    u32   ownLights = 2;                 // 自分の lights を強い順にいくつ受けるか（2〜4。FxOwnLight / VlOwn）
+    float refine = 0.0f;                 // half のとき、縁の画素だけ原寸で描き直す。縁とみなす変化の大きさ（0 = しない。0.3 前後）
+    float bounds = 0.0f;                 // 画面外の判定の半径 m（レイヤーのローカル。0 = 判定しない）
+    float colorA[4] = {1, 1, 1, 1}, colorB[4] = {1, 1, 1, 1}, colorC[4] = {1, 1, 1, 1};
+    float params[8][4] = {};
+    LightGridDesc light;
+    std::string volume;                  // 焼いた立体 .uvol（assets 相対）。シェーダーは FxVolume で読む。空 = 使わない
+};
+
+inline constexpr float kLightSpecularDefault = 0.0f;
+struct LightDesc
+{
+    float offset[3] = {0, 0, 0};
+    float color[3] = {1, 1, 1};
+    float intensity = 1.0f, range = 5.0f;
+    float radius = 0.0f;   // 光源の大きさ m（0 = 点。specular 1 の鏡面と、物理単位の減衰だけが使う）
+    float specular = kLightSpecularDefault;   // 鏡面の強さ 0..1（エフェクトの光は球ではないので、既定は映さない）
+    float start = 0.0f, duration = 0.0f;
+    float rise = 0.0f;     // 置いてから（start から）この秒数でなめらかに点く。loop でも最初の 1 回だけ（0 = すぐ全開）
+    std::vector<EnvPoint> envelope;
+    float flickerAmount = 0.0f, flickerSpeed = 8.0f;
+    bool castShadow = false;   // 物の影を落とす。同時に持てる数は VfxLightShadow.h
+};
+
+struct EventDesc
+{
+    float t = 0.0f;
+    std::string name;
+    float offset[3] = {0, 0, 0};
+    float radius = 0.0f;
+};
+
+// 画面の反応（置く側の VfxComponent::screen が true のときだけ効く）。形と強さは VfxScreenMath.h
+enum class ScreenType : u8 { Shake, Flash, RadialBlur, Chroma, Darken, TimeScale };
+struct ScreenDesc
+{
+    ScreenType type = ScreenType::Shake;
+    float t = 0.0f, duration = 0.2f;   // 秒
+    float amount = 1.0f;
+    float radius = 0.0f;               // カメラとの距離で弱まり、ここで 0 になる（m）。0 = 距離で弱めない
+    std::vector<EnvPoint> envelope;    // 空 = 1 から 0 へなめらかに下がる
+    float offset[3] = {0, 0, 0};       // 距離を測る点と radialBlur / chroma の中心（エフェクトの中の位置 m）
+    float color[3] = {1, 1, 1};        // flash の色（表示の明るさ 0..1）
+    float speed = 22.0f;               // shake の速さ（1 秒に向きが変わる回数）
+};
+
+inline constexpr u32 kMaxLayersPerAsset = 24;
+inline constexpr u32 kMaxScreenPerAsset = 16;
+inline constexpr u32 kMaxLayerInstances = 1024;
+inline constexpr u32 kMaxLightsPerAsset = 8;
+inline constexpr u32 kMaxEventsPerAsset = 32;
+inline constexpr u32 kMaxEnvelopePoints = 16;
+inline constexpr u32 kMaxLayerCells     = 1u << 19;   // gridU * gridV * instances の上限
+inline constexpr i32 kLayerOrderFront   = 100;        // order がこれ以上のレイヤーは粒子の後（手前）に描く
+
 struct VfxAsset
 {
     std::string name;
     float       duration = 0.0f;   // 秒。0 以下は「終わりなし」
     bool        loop     = true;
-    std::vector<EmitterDesc> emitters;
+    std::vector<EmitterDesc> emitters;   // layers か lights か screen があれば空でもよい
+    std::vector<LayerDesc>   layers;
+    std::vector<LightDesc>   lights;
+    std::vector<EventDesc>   events;     // t の昇順
+    // 濡れた床への映り込み（"floorMirror"。省けば無し）。高さ height の水平面に、layers の鏡像を重ねる
+    float mirrorStrength = 0.0f, mirrorHeight = 0.0f;
+    std::vector<ScreenDesc>  screen;
+    bool HasExtras() const { return !layers.empty() || !lights.empty() || !events.empty() || !screen.empty(); }
 };
 
 struct ParseResult

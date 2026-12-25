@@ -441,10 +441,57 @@ void TimerLoopStopsWhenOwnerRemovedInsideFn()
     h.Step(1, /*dt=*/1.0f);          // 1 秒 = 間隔の 20 倍。所有者が消えたのに while が回れば n が増える
     CHECK_EQ_STR(N(h, "n"), "1", "fn の中で所有者が消えたらそのフレームのループも止まる");
 }
+
+// fx:spawn: 当たりは時刻に 1 回・位置と向きと大きさが掛かる・終わったら消える・所有者が消えたら呼ばない・Play の外では使えない
+void FxSpawnPlaysOnceAndHits()
+{
+    const char* kFx = R"({"uvfx":1,"name":"hit","duration":0.3,"loop":false,"layers":[{"shader":"ShockRing"}],
+        "events":[{"t":0,"name":"first"},{"t":0.1,"name":"hit","offset":[0,0,1],"radius":2}]})";
+    LuaGameHost h;
+    h.WriteAsset("vfx/t_hit.uvfx", kFx);
+    h.WriteAsset("vfx/t_loop.uvfx", R"({"uvfx":1,"name":"l","duration":0.1,"loop":true,"layers":[{"shader":"ShockRing"}],"events":[{"t":0.05,"name":"tick"}]})");
+    h.LoadGameLua("hits = { n = 0, first = 0, loop = 0, owned = 0, bad = 0 }\n");
+    CHECK_EQ_STR(h.Eval("return tostring(fx:spawn{ asset='t_hit' })"), "nil", "Play の前は nil");
+    Entity o = h.AddEntity("Owner");
+    h.Attach(o, "components/O.lua", "function OnStart(self) fx:spawn{ asset='t_hit', onEvent=function() hits.owned = hits.owned + 1 end } end\n");
+    h.Play();
+    h.Eval("e1 = fx:spawn{ asset='t_hit', name='Shot', x=5, y=1, z=0, yaw=90, scale=2, onEvent=function(ev)\n"
+           "  if ev.name == 'first' then hits.first = hits.first + 1 else hits.n = hits.n + 1; hits.p = string.format('%.2f,%.2f,%.2f,%.2f', ev.x, ev.y, math.abs(ev.z), ev.radius) end end }");
+    CHECK_EQ_STR(h.Eval("return tostring(e1:isValid())"), "true", "Entity が返る");
+    h.Eval("fx:spawn{ asset='t_loop', name='Loop', life=0.33, onEvent=function() hits.loop = hits.loop + 1 end }");
+    h.Eval("fx:spawn{ asset='t_hit', onEvent=function() hits.bad = hits.bad + 1; error('x') end }");
+    CHECK_EQ_STR(h.Eval("return tostring(fx:spawn{ asset='no_such' })"), "nil", "名前違いは nil");
+    CHECK_EQ_STR(h.Eval("return tostring(fx:spawn{ asset='../x.uvfx' })"), "nil", "assets の外は nil");
+    CHECK_EQ_STR(h.Eval("return tostring(fx:isReady())"), "true", "頼んでいなければ用意は終わっている");
+    CHECK_EQ_STR(h.Eval("return tostring(fx:preload{ 't_hit', 'vfx/t_loop.uvfx', 'no_such', '../x.uvfx' })"), "2", "ある物だけ受け付ける");
+    CHECK_EQ_STR(h.Eval("return tostring(fx:isReady())"), "false", "描画が用意し終わるまで false");
+    CHECK_EQ_STR(h.Eval("return tostring(fx:getScreenAmount())"), "1.0", "画面の反応の強さは Play の開始で 1");
+    CHECK_EQ_STR(h.Eval("fx:setScreenAmount(0.25); return tostring(fx:getScreenAmount())"), "0.25", "強さを変えられる");
+    CHECK_EQ_STR(h.Eval("fx:setScreenAmount(7); return tostring(fx:getScreenAmount())"), "1.0", "0..1 に収まる");
+    h.Step(2, 0.02f);   // Owner の OnStart で 1 つ出る（1 コマ目）。2 コマ目で first が届く
+    CHECK_EQ_STR(N(h, "first"), "1", "t=0 の当たりは最初のコマで 1 回");
+    CHECK_EQ_STR(N(h, "n"), "0", "0.04 秒ではまだ当たらない");
+    CHECK_EQ_STR(N(h, "owned"), "1", "コンポーネントから出したものも届く");
+    h.GetScene().Remove(o);
+    h.Step(8, 0.02f);
+    CHECK_EQ_STR(N(h, "n"), "1", "当たりは 1 回だけ");
+    CHECK_EQ_STR(N(h, "p"), "7.00,1.00,0.00,4.00", "位置（yaw 90 で +X、大きさ 2 倍）と半径");
+    CHECK_EQ_STR(N(h, "owned"), "1", "所有者が消えたら、残りの当たりは呼ばない");
+    CHECK_EQ_STR(N(h, "bad"), "2", "エラーが出ても次の当たりは来る");
+    CHECK_EQ_STR(h.Eval("return tostring(scene:findEntity('Shot'):isValid())"), "true", "0.2 秒ではまだある");
+    h.Step(8, 0.02f);
+    CHECK_EQ_STR(h.Eval("return tostring(scene:findEntity('Shot'):isValid())"), "false", "0.3 秒で消える");
+    CHECK_EQ_STR(h.Eval("return tostring(scene:findEntity('Loop'):isValid())"), "false", "life で消える");
+    CHECK_EQ_STR(N(h, "loop"), "3", "loop は 1 周に 1 回（0.05 / 0.15 / 0.25。0.33 で消える）");
+    h.Eval("fx:spawn{ asset='t_loop', name='Loop' }");
+    h.Engine().OnPlayStop();
+    CHECK_EQ_STR(h.Eval("return tostring(scene:findEntity('Loop'):isValid())"), "false", "停止で片づく");
+}
 } // namespace
 
 int main()
 {
+    FxSpawnPlaysOnceAndHits();
     GameLuaOnStartSubscriptionsSurvive();
     ComponentReloadDoesNotDuplicateSubscriptions();
     ErrorMessageContainsScriptPath();

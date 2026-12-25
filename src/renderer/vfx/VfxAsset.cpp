@@ -515,7 +515,7 @@ bool ParseRender(const json& in, RenderDesc& r, std::string& err, std::vector<st
         };
         if (!fnum("mvRange", r.flipMvRange, 0.0f, 8.0f) || !fnum("tempMin", r.flipTempMin, 500.0f, 20000.0f) ||
             !fnum("tempMax", r.flipTempMax, 500.0f, 20000.0f) || !fnum("emission", r.flipEmission, 0.0f, 1000.0f) ||
-            !fnum("erodeStart", r.flipErodeStart, 0.0f, 1.0f) || !fnum("rootFade", r.flipRootFade, 0.0f, 0.5f) || !fnum("erodeWidth", r.flipErodeWidth, 0.001f, 1.0f) ||
+            !fnum("erodeStart", r.flipErodeStart, 0.0f, 1.0f) || !fnum("rootFade", r.flipRootFade, 0.0f, 0.5f) || !fnum("rootFadeLit", r.flipRootFadeLit, 0.0f, 0.5f) || !fnum("erodeWidth", r.flipErodeWidth, 0.001f, 1.0f) ||
             !fstr("mv", r.flipMv) || !fstr("dbf", r.flipDbf) || !fstr("channels", r.flipChannels)) return false;
         if (r.flipChannels != "fire" && r.flipChannels != "smoke6way" && r.flipChannels != "color")
         { err = "render.flipbook.channels: '" + r.flipChannels + "' は使えない（fire | smoke6way | color）"; return false; }
@@ -530,7 +530,7 @@ bool ParseRender(const json& in, RenderDesc& r, std::string& err, std::vector<st
         }
         for (auto it = fb.begin(); it != fb.end(); ++it)
         {
-            static const char* fk[] = { "cols", "rows", "fps", "frames", "channels", "dbf", "mv", "mvRange", "anchor", "tempMin", "tempMax", "emission", "erodeStart", "erodeWidth", "rootFade" };
+            static const char* fk[] = { "cols", "rows", "fps", "frames", "channels", "dbf", "mv", "mvRange", "anchor", "tempMin", "tempMax", "emission", "erodeStart", "erodeWidth", "rootFade", "rootFadeLit" };
             bool ok = false;
             for (const char* k2 : fk) if (it.key() == k2) ok = true;
             if (!ok) warnings.push_back("render.flipbook: 未知のキー '" + it.key() + "' は無視した");
@@ -621,6 +621,251 @@ bool ParseEmitter(const json& in, EmitterDesc& e, std::string& err, std::vector<
     return true;
 }
 
+// ---- layers / lights / events（docs/VFX_LAYERS.md）----
+struct ObjReader
+{
+    const json& in;
+    std::string& err;
+    bool fail(const char* key, const std::string& m) { err = std::string(key) + ": " + m; return false; }
+    static std::string RangeText(float lo, float hi) { json a = lo, b = hi; return "範囲 " + a.dump() + "〜" + b.dump() + " の外"; }
+    bool num(const char* key, float& v, float lo, float hi)
+    {
+        if (!in.contains(key)) return true;
+        if (!in[key].is_number()) return fail(key, "数値が要る");
+        const float x = in[key].get<float>();
+        if (!FiniteIn(x, lo, hi)) return fail(key, RangeText(lo, hi));
+        v = x;
+        return true;
+    }
+    bool integer(const char* key, i32& v, i32 lo, i32 hi)
+    {
+        if (!in.contains(key)) return true;
+        if (!in[key].is_number_integer()) return fail(key, "整数が要る");
+        const i64 x = in[key].get<i64>();
+        if (x < lo || x > hi) return fail(key, "範囲 " + std::to_string(lo) + "〜" + std::to_string(hi) + " の外");
+        v = static_cast<i32>(x);
+        return true;
+    }
+    // minN..n 要素の数値の配列。足りないぶんは今の値のまま
+    bool vec(const char* key, float* v, size_t n, float lo, float hi, size_t minN = 0)
+    {
+        if (!in.contains(key)) return true;
+        const json& a = in[key];
+        if (minN == 0) minN = n;
+        if (!a.is_array() || a.size() < minN || a.size() > n) return fail(key, std::to_string(n) + " 要素の配列が要る");
+        for (size_t i = 0; i < a.size(); ++i)
+        {
+            if (!a[i].is_number()) return fail(key, "数値の配列が要る");
+            const float x = a[i].get<float>();
+            if (!FiniteIn(x, lo, hi)) return fail(key, RangeText(lo, hi));
+            v[i] = x;
+        }
+        return true;
+    }
+    bool str(const char* key, std::string& v)
+    {
+        if (!in.contains(key)) return true;
+        if (!in[key].is_string()) return fail(key, "文字列が要る");
+        v = in[key].get<std::string>();
+        return true;
+    }
+    bool envelope(const char* key, std::vector<EnvPoint>& v)
+    {
+        if (!in.contains(key)) return true;
+        const json& a = in[key];
+        if (!a.is_array() || a.size() > kMaxEnvelopePoints) return fail(key, "[[x, y], ...]（" + std::to_string(kMaxEnvelopePoints) + " 点まで）が要る");
+        for (const json& p : a)
+        {
+            if (!p.is_array() || p.size() != 2 || !p[0].is_number() || !p[1].is_number()) return fail(key, "点は [x, y]");
+            const EnvPoint e{ p[0].get<float>(), p[1].get<float>() };
+            if (!FiniteIn(e.x, 0.0f, 1.0f)) return fail(key, "x は 0〜1（start から duration までの割合）");
+            if (!FiniteIn(e.y, 0.0f, 1000.0f)) return fail(key, "y は 0〜1000");
+            if (!v.empty() && e.x < v.back().x) return fail(key, "x は小さい順に並べる");
+            v.push_back(e);
+        }
+        return true;
+    }
+    template <size_t N>
+    void unknown(const char* what, const char* const (&known)[N], std::vector<std::string>& warnings) const
+    {
+        for (auto it = in.begin(); it != in.end(); ++it)
+        {
+            bool ok = false;
+            for (const char* k : known) if (it.key() == k) ok = true;
+            if (!ok) warnings.push_back(std::string(what) + ": 未知のキー '" + it.key() + "' は無視した");
+        }
+    }
+};
+
+bool ParseLayer(const json& in, LayerDesc& l, std::string& err, std::vector<std::string>& warnings)
+{
+    if (!in.is_object()) { err = "レイヤーはオブジェクト"; return false; }
+    ObjReader r{in, err};
+    if (!r.str("name", l.name) || !r.str("shader", l.shader)) return false;
+    if (l.shader.empty()) return r.fail("shader", "名前が要る（shaders/vfx/fx/Fx<名前>.hlsl）");
+    if (l.shader.size() > 64 || !std::all_of(l.shader.begin(), l.shader.end(), [](char c)
+        { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'; }))
+        return r.fail("shader", "'" + l.shader + "' は使えない（英数字と _ だけ、64 文字まで。Fx と拡張子は付けない）");
+    if (in.contains("grid"))
+    {
+        const json& g = in["grid"];
+        if (!g.is_array() || g.size() != 2 || !g[0].is_number_integer() || !g[1].is_number_integer()) return r.fail("grid", "[u, v] の整数が要る");
+        const i64 u = g[0].get<i64>(), v = g[1].get<i64>();
+        if (u < 1 || u > 1024 || v < 1 || v > 1024) return r.fail("grid", "1〜1024");
+        l.gridU = static_cast<u32>(u); l.gridV = static_cast<u32>(v);
+    }
+    i32 inst = 1;
+    if (!r.integer("instances", inst, 1, static_cast<i32>(kMaxLayerInstances))) return false;
+    l.instances = static_cast<u32>(inst);
+    if (u64(l.gridU) * l.gridV * l.instances > kMaxLayerCells) return r.fail("grid", "u × v × instances は " + std::to_string(kMaxLayerCells) + " まで");
+    std::string s = "add";
+    if (!r.str("blend", s)) return false;
+    if (s == "add") l.blend = LayerBlend::Add; else if (s == "alpha") l.blend = LayerBlend::Alpha; else if (s == "solid") l.blend = LayerBlend::Solid;
+    else if (s == "distort") l.blend = LayerBlend::Distort;
+    else return r.fail("blend", "'" + s + "' は使えない（add | alpha | solid | distort）");
+    s = "full";
+    if (!r.str("resolution", s)) return false;
+    if (s == "full") l.resolution = Resolution::Full; else if (s == "half") l.resolution = Resolution::Half;
+    else return r.fail("resolution", "'" + s + "' は使えない（full | half）");
+    if (!r.num("refine", l.refine, 0.0f, 10.0f)) return false;
+    i32 own = 2;
+    if (!r.integer("ownLights", own, 2, 4)) return false;
+    l.ownLights = static_cast<u32>(own);
+    if (l.blend == LayerBlend::Solid && l.resolution == Resolution::Half) return r.fail("resolution", "blend: solid は full だけ");
+    if (l.blend == LayerBlend::Distort && l.resolution == Resolution::Half) return r.fail("resolution", "blend: distort は full だけ");
+    if (!r.num("start", l.start, 0.0f, 3600.0f) || !r.num("duration", l.duration, 0.0f, 3600.0f) ||
+        !r.vec("offset", l.offset, 3, -10000.0f, 10000.0f) || !r.vec("rotate", l.rotate, 3, -3600.0f, 3600.0f) || !r.vec("scale", l.scale, 3, -1000.0f, 1000.0f) ||
+        !r.num("intensity", l.intensity, 0.0f, 10000.0f) || !r.envelope("envelope", l.envelope) || !r.num("softDistance", l.softDistance, 0.0f, 1000.0f) ||
+        !r.integer("order", l.order, -1000, 1000) || !r.num("bounds", l.bounds, 0.0f, 10000.0f) ||
+        !r.vec("colorA", l.colorA, 4, 0.0f, 1000.0f, 3) || !r.vec("colorB", l.colorB, 4, 0.0f, 1000.0f, 3) || !r.vec("colorC", l.colorC, 4, 0.0f, 1000.0f, 3)) return false;
+    for (float v : l.scale) if (std::fabs(v) < 1.0e-4f) return r.fail("scale", "0 は使えない（逆行列が作れない）");
+    if (in.contains("params"))
+    {
+        const json& pj = in["params"];
+        if (!pj.is_object()) return r.fail("params", "{ \"p0\": [x, y, z, w], ... } が要る");
+        std::string perr;
+        ObjReader pr{pj, perr};
+        static const char* const kP[] = { "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7" };
+        for (size_t i = 0; i < 8; ++i)
+            if (!pr.vec(kP[i], l.params[i], 4, -kBig, kBig, 1)) { err = "params." + perr; return false; }
+        pr.unknown("layer.params", kP, warnings);
+    }
+    if (!r.str("volume", l.volume)) return false;
+    if (!l.volume.empty() && (l.volume.size() > 260 || l.volume.size() < 6 || l.volume.compare(l.volume.size() - 5, 5, ".uvol") != 0 || l.volume.find("..") != std::string::npos))
+        return r.fail("volume", "'" + l.volume.substr(0, 260) + "' は使えない（assets 相対の .uvol のパス）");
+    if (in.contains("light"))
+    {
+        const json& gj = in["light"];
+        if (!gj.is_object()) return r.fail("light", "{ \"res\", \"sigma\", \"edge\", \"fire\", \"margin\", \"fade\", \"rise\", \"shadow\", \"stop\" } が要る");
+        if (l.volume.empty()) return r.fail("light", "volume のあるレイヤーだけで使える");
+        std::string gerr;
+        ObjReader gr{gj, gerr};
+        i32 res = 96;
+        LightGridDesc& g = l.light;
+        if (!gr.integer("res", res, 32, 128) || !gr.num("sigma", g.sigma, 0.0f, 1000.0f) || !gr.vec("edge", g.edge, 2, -10.0f, 10.0f) || !gr.vec("fire", g.fire, 2, 0.0f, 100.0f) ||
+            !gr.num("margin", g.margin, 0.0f, 1.0f) || !gr.num("fade", g.fade, 0.0f, 3600.0f) || !gr.num("rise", g.rise, 0.0f, 3600.0f) || !gr.num("shadow", g.shadow, 0.0f, 1.0f) || !gr.vec("stop", g.stop, 2, 0.0f, 3600.0f)) { err = "light." + gerr; return false; }
+        if (g.edge[1] <= g.edge[0] || g.fire[1] <= g.fire[0]) return r.fail("light", "edge と fire は [小さい値, 大きい値]");
+        g.res = static_cast<u32>(res);
+        static const char* const kg[] = { "res", "sigma", "edge", "fire", "margin", "fade", "rise", "shadow", "stop" };
+        gr.unknown("layer.light", kg, warnings);
+    }
+    static const char* const known[] = { "name", "shader", "grid", "instances", "blend", "start", "duration", "offset", "rotate", "scale", "intensity", "envelope",
+                                         "softDistance", "order", "resolution", "bounds", "colorA", "colorB", "colorC", "params", "volume", "light", "refine", "ownLights" };
+    r.unknown("layer", known, warnings);
+    return true;
+}
+
+bool ParseLight(const json& in, LightDesc& l, std::string& err, std::vector<std::string>& warnings)
+{
+    if (!in.is_object()) { err = "光はオブジェクト"; return false; }
+    ObjReader r{in, err};
+    if (!r.vec("offset", l.offset, 3, -10000.0f, 10000.0f) || !r.vec("color", l.color, 3, 0.0f, 1000.0f) || !r.num("intensity", l.intensity, 0.0f, 100000.0f) ||
+        !r.num("range", l.range, 0.01f, 1000.0f) || !r.num("radius", l.radius, 0.0f, 100.0f) || !r.num("specular", l.specular, 0.0f, 1.0f) || !r.num("start", l.start, 0.0f, 3600.0f) || !r.num("duration", l.duration, 0.0f, 3600.0f) ||
+        !r.num("rise", l.rise, 0.0f, 60.0f) || !r.envelope("envelope", l.envelope)) return false;
+    if (in.contains("castShadow"))
+    {
+        if (!in["castShadow"].is_boolean()) return r.fail("castShadow", "true か false が要る");
+        l.castShadow = in["castShadow"].get<bool>();
+    }
+    if (in.contains("flicker"))
+    {
+        const json& f = in["flicker"];
+        if (!f.is_object()) return r.fail("flicker", "{ \"amount\", \"speed\" } が要る");
+        std::string ferr;
+        ObjReader fr{f, ferr};
+        if (!fr.num("amount", l.flickerAmount, 0.0f, 1.0f) || !fr.num("speed", l.flickerSpeed, 0.0f, 100.0f)) { err = "flicker." + ferr; return false; }
+        static const char* const fk[] = { "amount", "speed" };
+        fr.unknown("light.flicker", fk, warnings);
+    }
+    static const char* const known[] = { "offset", "color", "intensity", "range", "radius", "specular", "start", "duration", "rise", "envelope", "flicker", "castShadow" };
+    r.unknown("light", known, warnings);
+    return true;
+}
+
+bool ParseEvent(const json& in, EventDesc& e, std::string& err, std::vector<std::string>& warnings)
+{
+    if (!in.is_object()) { err = "イベントはオブジェクト"; return false; }
+    ObjReader r{in, err};
+    if (!in.contains("t")) return r.fail("t", "秒が要る");
+    if (!r.num("t", e.t, 0.0f, 3600.0f) || !r.str("name", e.name) || !r.vec("offset", e.offset, 3, -10000.0f, 10000.0f) || !r.num("radius", e.radius, 0.0f, 10000.0f)) return false;
+    if (e.name.empty()) return r.fail("name", "名前が要る（例 hit）");
+    static const char* const known[] = { "t", "name", "offset", "radius" };
+    r.unknown("event", known, warnings);
+    return true;
+}
+
+constexpr const char* kScreenTypes[] = { "shake", "flash", "radialBlur", "chroma", "darken", "timeScale" };
+
+bool ParseScreen(const json& in, ScreenDesc& s, std::string& err, std::vector<std::string>& warnings)
+{
+    if (!in.is_object()) { err = "画面の反応はオブジェクト"; return false; }
+    ObjReader r{in, err};
+    std::string type;
+    if (!r.str("type", type)) return false;
+    size_t k = 0;
+    while (k < std::size(kScreenTypes) && type != kScreenTypes[k]) ++k;
+    if (k == std::size(kScreenTypes)) return r.fail("type", "'" + type + "' は使えない（shake | flash | radialBlur | chroma | darken | timeScale）");
+    s.type = static_cast<ScreenType>(k);
+    if (!r.num("t", s.t, 0.0f, 3600.0f) || !r.num("duration", s.duration, 0.001f, 3600.0f) || !r.num("amount", s.amount, 0.0f, 10.0f) ||
+        !r.num("radius", s.radius, 0.0f, 10000.0f) || !r.envelope("envelope", s.envelope) || !r.vec("offset", s.offset, 3, -10000.0f, 10000.0f) ||
+        !r.vec("color", s.color, 3, 0.0f, 1.0f) || !r.num("speed", s.speed, 0.1f, 120.0f)) return false;
+    static const char* const known[] = { "type", "t", "duration", "amount", "radius", "envelope", "offset", "color", "speed" };
+    r.unknown("screen", known, warnings);
+    return true;
+}
+
+template <class T, class Fn>
+bool ParseList(const json& root, const char* key, u32 maxN, std::vector<T>& out, Fn parse, ParseResult& res)
+{
+    if (!root.contains(key)) return true;
+    const json& a = root[key];
+    if (!a.is_array()) { res.error = std::string(key) + " は配列"; return false; }
+    if (a.size() > maxN) { res.error = std::string(key) + " は " + std::to_string(maxN) + " 個まで"; return false; }
+    for (size_t i = 0; i < a.size(); ++i)
+    {
+        T v; std::string err;
+        const size_t w0 = res.warnings.size();
+        const std::string where = std::string(key) + "[" + std::to_string(i) + "]";
+        if (!parse(a[i], v, err, res.warnings)) { res.error = where + "." + err; return false; }
+        for (size_t w = w0; w < res.warnings.size(); ++w) res.warnings[w] = where + " " + res.warnings[w];
+        out.push_back(std::move(v));
+    }
+    return true;
+}
+
+json EnvJson(const std::vector<EnvPoint>& v)
+{
+    json a = json::array();
+    for (const EnvPoint& p : v) a.push_back(json::array({ p.x, p.y }));
+    return a;
+}
+json Arr(const float* v, size_t n)
+{
+    json a = json::array();
+    for (size_t i = 0; i < n; ++i) a.push_back(v[i]);
+    return a;
+}
+
 } // namespace
 
 const std::vector<std::string>& InitModuleNames()
@@ -654,7 +899,30 @@ ParseResult ParseUvfx(const std::string& text)
         if (!j["loop"].is_boolean()) { res.error = "loop は true / false"; return res; }
         a.loop = j["loop"].get<bool>();
     }
-    if (!j.contains("emitters") || !j["emitters"].is_array() || j["emitters"].empty()) { res.error = "emitters（1 個以上の配列）が要る"; return res; }
+    if (!ParseList(j, "layers", kMaxLayersPerAsset, a.layers, ParseLayer, res) || !ParseList(j, "lights", kMaxLightsPerAsset, a.lights, ParseLight, res) ||
+        !ParseList(j, "events", kMaxEventsPerAsset, a.events, ParseEvent, res) || !ParseList(j, "screen", kMaxScreenPerAsset, a.screen, ParseScreen, res)) return res;
+    if (j.contains("floorMirror"))
+    {
+        const json& m = j["floorMirror"];
+        if (!m.is_object()) { res.error = "floorMirror は { \"strength\": 0..4, \"height\": m }"; return res; }
+        const json s = m.value("strength", json(1.0f)), h = m.value("height", json(0.0f));
+        if (!s.is_number() || !FiniteIn(s.get<float>(), 0.0f, 4.0f)) { res.error = "floorMirror.strength は 0..4"; return res; }
+        if (!h.is_number() || !FiniteIn(h.get<float>(), -10000.0f, 10000.0f)) { res.error = "floorMirror.height は -10000..10000"; return res; }
+        a.mirrorStrength = s.get<float>();
+        a.mirrorHeight = h.get<float>();
+    }
+    std::stable_sort(a.events.begin(), a.events.end(), [](const EventDesc& x, const EventDesc& y) { return x.t < y.t; });
+    if (!a.loop && a.duration > 0.0f)
+        for (size_t i = 0; i < a.layers.size(); ++i)
+            if (a.layers[i].start + a.layers[i].duration > a.duration + 1.0e-4f)
+                res.warnings.push_back("layers[" + std::to_string(i) + "]: start + duration がエフェクトの duration を超えている（duration で切れる）");
+    for (const ScreenDesc& s : a.screen)   // 光に敏感な人のため、1 秒に 3 回を超えて光らせない
+        if (s.type == ScreenType::Flash &&
+            std::count_if(a.screen.begin(), a.screen.end(), [&](const ScreenDesc& o) { return o.type == ScreenType::Flash && o.t >= s.t && o.t < s.t + 1.0f; }) > 3)
+        { res.warnings.push_back("screen: flash が 1 秒に 3 回を超えている（光に敏感な人に危ない）"); break; }
+    const bool canOmitEmitters = !a.layers.empty() || !a.lights.empty() || !a.screen.empty();   // 粒子の無いエフェクト
+    if (!j.contains("emitters")) { if (!canOmitEmitters) { res.error = "emitters（1 個以上の配列）が要る"; return res; } j["emitters"] = json::array(); }
+    if (!j["emitters"].is_array() || (j["emitters"].empty() && !canOmitEmitters)) { res.error = "emitters（1 個以上の配列）が要る"; return res; }
     if (j["emitters"].size() > kMaxEmittersPerAsset) { res.error = "emitters は " + std::to_string(kMaxEmittersPerAsset) + " 個まで"; return res; }
     for (size_t i = 0; i < j["emitters"].size(); ++i)
     {
@@ -668,7 +936,7 @@ ParseResult ParseUvfx(const std::string& text)
     }
     for (auto it = j.begin(); it != j.end(); ++it)
     {
-        static const char* known[] = { "uvfx", "name", "duration", "loop", "emitters" };
+        static const char* known[] = { "uvfx", "name", "duration", "loop", "emitters", "layers", "lights", "events", "screen", "budget", "floorMirror" };   // budget は説明用（絵にも重さの上限にも使わない）
         bool ok = false;
         for (const char* k : known) if (it.key() == k) ok = true;
         if (!ok) res.warnings.push_back("未知のキー '" + it.key() + "' は無視した");
@@ -765,11 +1033,56 @@ std::string SerializeUvfx(const VfxAsset& a)
                 fb["tempMin"] = e.render.flipTempMin; fb["tempMax"] = e.render.flipTempMax; fb["emission"] = e.render.flipEmission;
                 fb["erodeStart"] = e.render.flipErodeStart; fb["erodeWidth"] = e.render.flipErodeWidth;
                 fb["rootFade"] = e.render.flipRootFade;
+                if (e.render.flipRootFadeLit >= 0.0f) fb["rootFadeLit"] = e.render.flipRootFadeLit;
             }
             r["flipbook"] = std::move(fb);
         }
         je["render"] = r;
         j["emitters"].push_back(std::move(je));
+    }
+    // 無いものはキーごと書かない（従来のファイルの正規形を変えない）
+    for (const LayerDesc& l : a.layers)
+    {
+        static const char* const kBlend[] = { "add", "alpha", "solid", "distort" };
+        json o = { {"name", l.name}, {"shader", l.shader}, {"grid", { l.gridU, l.gridV }}, {"instances", l.instances}, {"blend", kBlend[static_cast<int>(l.blend)]},
+                   {"start", l.start}, {"duration", l.duration}, {"offset", Arr(l.offset, 3)}, {"rotate", Arr(l.rotate, 3)}, {"scale", Arr(l.scale, 3)},
+                   {"intensity", l.intensity}, {"softDistance", l.softDistance}, {"order", l.order},
+                   {"resolution", l.resolution == Resolution::Half ? "half" : "full"}, {"bounds", l.bounds},
+                   {"colorA", Arr(l.colorA, 4)}, {"colorB", Arr(l.colorB, 4)}, {"colorC", Arr(l.colorC, 4)} };
+        if (!l.envelope.empty()) o["envelope"] = EnvJson(l.envelope);
+        json p = json::object();
+        for (int i = 0; i < 8; ++i)
+            if (std::any_of(l.params[i], l.params[i] + 4, [](float v) { return v != 0.0f; })) p["p" + std::to_string(i)] = Arr(l.params[i], 4);
+        o["params"] = std::move(p);
+        if (l.refine > 0.0f) o["refine"] = l.refine;
+        if (l.ownLights != 2) o["ownLights"] = l.ownLights;
+        if (!l.volume.empty()) o["volume"] = l.volume;
+        if (l.light.res > 0)
+            o["light"] = { {"res", l.light.res}, {"sigma", l.light.sigma}, {"edge", Arr(l.light.edge, 2)}, {"fire", Arr(l.light.fire, 2)}, {"margin", l.light.margin}, {"fade", l.light.fade}, {"rise", l.light.rise}, {"shadow", l.light.shadow} };
+            if (l.light.stop[1] > 0.0f) o["light"]["stop"] = Arr(l.light.stop, 2);
+        j["layers"].push_back(std::move(o));
+    }
+    for (const LightDesc& l : a.lights)
+    {
+        json o = { {"offset", Arr(l.offset, 3)}, {"color", Arr(l.color, 3)}, {"intensity", l.intensity}, {"range", l.range}, {"start", l.start}, {"duration", l.duration} };
+        if (!l.envelope.empty()) o["envelope"] = EnvJson(l.envelope);
+        if (l.rise != 0.0f) o["rise"] = l.rise;
+        if (l.radius != 0.0f) o["radius"] = l.radius;
+        if (l.specular != kLightSpecularDefault) o["specular"] = l.specular;
+        if (l.flickerAmount != 0.0f || l.flickerSpeed != 8.0f) o["flicker"] = { {"amount", l.flickerAmount}, {"speed", l.flickerSpeed} };
+        if (l.castShadow) o["castShadow"] = true;
+        j["lights"].push_back(std::move(o));
+    }
+    for (const EventDesc& e : a.events)
+        j["events"].push_back({ {"t", e.t}, {"name", e.name}, {"offset", Arr(e.offset, 3)}, {"radius", e.radius} });
+    if (a.mirrorStrength > 0.0f) j["floorMirror"] = { {"strength", a.mirrorStrength}, {"height", a.mirrorHeight} };
+    for (const ScreenDesc& s : a.screen)
+    {
+        json o = { {"type", kScreenTypes[static_cast<int>(s.type)]}, {"t", s.t}, {"duration", s.duration}, {"amount", s.amount}, {"radius", s.radius}, {"offset", Arr(s.offset, 3)} };
+        if (!s.envelope.empty()) o["envelope"] = EnvJson(s.envelope);
+        if (s.type == ScreenType::Flash) o["color"] = Arr(s.color, 3);
+        if (s.type == ScreenType::Shake) o["speed"] = s.speed;
+        j["screen"].push_back(std::move(o));
     }
     return j.dump(2);
 }

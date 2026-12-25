@@ -970,7 +970,7 @@ void Application::UpdateRenderResolution()
         m_offscreenWasActive = true;
         u32 ow = Sub<McpIoState>().finalShot.offW, oh = Sub<McpIoState>().finalShot.offH, opw = ow, oph = oh;
         if (DlssWanted() || AppAccess::TaauWanted(*this)) ComputeRenderSizes(Sub<McpIoState>().finalShot.offW, Sub<McpIoState>().finalShot.offH, ow, oh, opw, oph);
-        else if (m_renderScale < 1.0f)
+        else if (m_renderScale < 1.0f && Sub<McpIoState>().finalShot.AccumWanted() == false)
         {
             // 撮影も実プレイと同じ内部解像度（撮影解像度 × render_scale）で描く。uber パスが撮影解像度の出力へ拡大する。
             ComputeRenderSizes(Sub<McpIoState>().finalShot.offW, Sub<McpIoState>().finalShot.offH, ow, oh, opw, oph);

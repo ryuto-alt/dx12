@@ -20,7 +20,8 @@ namespace dx12e::vg::cook
 {
 
 // 1.1.0（2026-11-10）: LOD の誤差を幾何誤差（m）+ max の累積に変えた（errorMetric / errorAccum）。.vgeo のバイト配置は 1.0 と同じ。
-inline constexpr const char* kCookerVersion = "1.1.0";
+// 1.2.0（2026-12-25）: LOD の誤差に陰影の誤差（法線の向きの食い違い）を足した（errorMetric = 2）。薄い板の表裏が混ざった LOD を近くで選ばない。
+inline constexpr const char* kCookerVersion = "1.2.0";
 
 enum class Lod0Builder : u32
 {
@@ -52,9 +53,10 @@ struct CookOptions
     u32  permissive = 2;                   // meshopt_SimplifyPermissive（属性の不連続 = UV / 法線の継ぎ目・極の扇 をまたぐ縮約を許す）: 0 = 使わない / 1 = 常に / 2 = 自動（通常の簡略化が目標に届かないグループだけ）
     // ── LOD の誤差（ランタイムが画面 px へ射影して LOD を選ぶ値。CookGeomError.h）──
     //   errorMetric: 0 = meshopt の result_error（位置 + 属性の混合。cooker 1.0.x の挙動）/ 1 = 幾何誤差（入力 ⇄ 出力の面の距離、m）
+    //                2 = 幾何誤差と陰影の誤差（向きの合う面までの距離。CookGeomError.h の SimplifyShadeError）の大きいほう
     //   errorAccum : 0 = 親 = 子の最大 + 今回（和）/ 1 = 親 = max(子の最大, 今回)（UE の Nanite と同じく単調性だけを max で保つ）
     //   既定（1, 1）は 2026-11-10 の実測で決めた（docs/VIRTUAL_GEOMETRY_DESIGN.md §2.4.10）。
-    u32  errorMetric = 1;
+    u32  errorMetric = 2;
     u32  errorAccum  = 1;
     // ── 入力の前処理 ──
     bool dedupe = true;                    // 位置 + 法線 + UV が同一の頂点を融合する

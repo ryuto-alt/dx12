@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "core/Types.h"
+#include "renderer/vfx/VfxCapture.h"
+#include "renderer/vfx/VfxScreenState.h"
 
 namespace dx12e::vfx
 {
@@ -19,6 +21,7 @@ namespace dx12e::vfx
 struct QualityEx
 {
     bool halfRes = false;
+    bool physicalLights = false;   // 場面のライティング単位が「物理」（灯りの減衰の式が変わる）
 };
 
 struct Host
@@ -32,6 +35,15 @@ struct Host
     void            (*pollPending)(void* user) = nullptr;         // 保留中の配置（pendingVfxPlace）を消化する
     // assets 相対パスのファイルを読む（プロジェクトに無ければエンジン同梱の assets から。空なら見つからない）。null なら vfs だけ。
     std::vector<u8> (*readAsset)(void* user, const std::string& rel) = nullptr;
+    // 撮影・決定論の実行の最中か。true の間は、裏で作っているもの（PSO・立体・ノイズ）を待ってから描く（絵を欠けさせない）。null なら false
+    bool            (*mustWait)(void* user) = nullptr;
+};
+
+// 使う前に用意しておくエフェクト（assets 相対の .uvfx）
+struct PreloadRequest
+{
+    std::string asset;
+    bool        volumes = false;   // 焼いた立体も GPU に置いておく（false = PSO だけ）
 };
 
 struct SeekRequest
@@ -48,6 +60,15 @@ struct InstanceStat
     u32    cap = 0;
     u32    spawned = 0;       // 通し番号（これまでに放出した数）
     u32    alive = 0;         // GPU が数えた生存数（数フレーム遅れ。wave 集約のアトミック）
+    double time = 0.0;
+    bool   paused = false;
+    bool   finished = false;
+};
+
+// layers / lights / events を持つエフェクトの時計（エンティティごとに 1 つ）
+struct FxStat
+{
+    u32    entity = 0;
     double time = 0.0;
     bool   paused = false;
     bool   finished = false;
@@ -99,6 +120,13 @@ struct Stats
     bool   lowResFallback = false;
     u32    sortCapacity = 0;
     std::vector<InstanceStat> list;
+    float  volumeQuality = 1.0f; // 立体が多くて下げた画質（一番低いもの。1 = 下げていない）
+    bool   layersHalf = false;   // layers の半解像度の合成をした（主ビュー）
+    u32    layersDrawn = 0;   // 主ビューで直近に描いた layers の数
+    u32    layersActive = 0;  // 今フレームの時刻に見える layers の数（画面外も数える。反応マスクの要否に使う）
+    std::vector<FxStat> fx;
+    u32    psoPending = 0;     // 裏で作っている PSO の仕事の数（0 = 全部出来ている）
+    u32    layersWaiting = 0;  // 主ビューで直近に、準備が終わらず描かなかった layers の数
     std::string lastError;
 };
 
@@ -119,12 +147,29 @@ public:
     void BumpAssetGeneration() { ++m_assetGen; }
     u32  AssetGeneration() const { return m_assetGen; }
     // true なら保留中の配置はアプリが毎フレームの更新（VfxTick）で消化する。false の間は VfxSystem が従来どおり描画中に消化する
+    // 画面の反応（.uvfx の screen[]）。VfxSystem が主ビューの更新で書き、ポストの最後のパスと Application の dt が読む
+    void SetScreen(const ScreenState& s) { m_screen = s; }
+    const ScreenState& Screen() const { return m_screen; }
+    float ScreenTimeScale() const { return m_screen.timeScale; }
+    void SetScreenAmount(float a) { m_screenAmount = a >= 0.0f ? (a < 1.0f ? a : 1.0f) : 0.0f; }   // Lua の fx:setScreenAmount
+    float ScreenAmount() const { return m_screenAmount; }
+    void SetShot(const ShotSample& s) { m_shot = s; }   // 時間をかけて描く撮影の、今のフレームの値（Application が毎フレーム書く）
+    const ShotSample& Shot() const { return m_shot; }
     void SetTickDriven(bool v) { m_tickDriven = v; }
     bool TickDriven() const { return m_tickDriven; }
     // W2-D3: VFX の反応マスクの被覆（K8）の opt-in。既定 false（TAA v2 quality=1 にしても被覆は描かず、加算 / sort:none も従来の経路のまま）。
     //   set_taa_v2 vfxCoverage:true で ON。セッション限り（シーンへは保存しない）。残光 30% 削減が未達のため（MAIN 裁定）
     void SetReactiveCoverage(bool v) { m_reactiveCoverage = v; }
     bool ReactiveCoverage() const { return m_reactiveCoverage; }
+    // 先読み: 場面を読み込んだとき（使うエフェクトの一覧）と Lua の fx:preload が積み、VfxSystem が裏で用意する。PreloadBusy = まだ終わっていない
+    void RequestPreload(PreloadRequest r) { m_preload.push_back(std::move(r)); m_preloadBusy = true; }
+    bool HasPreload() const { return !m_preload.empty(); }
+    std::vector<PreloadRequest> TakePreload() { std::vector<PreloadRequest> v; v.swap(m_preload); return v; }
+    void SetPreloadBusy(bool v) { m_preloadBusy = v || !m_preload.empty(); }
+    bool PreloadBusy() const { return m_preloadBusy && !m_stats.gpuFailed; }
+    // このフレームは、裏で作っているものを待つ（seek と撮影と決定論の実行。VfxSystem が主ビューの更新で書く）
+    void SetWaitGpu(bool v) { m_waitGpu = v; }
+    bool WaitGpu() const { return m_waitGpu; }
     std::vector<SeekRequest> TakeSeeks() { std::vector<SeekRequest> v; v.swap(m_seeks); return v; }
 
     // vfx_probe: 要求（次の Update が、その時点のプールを読み戻しへ積む。数フレーム後に PublishProbe）
@@ -146,8 +191,13 @@ private:
     bool m_hasHost = false;
     bool m_tickDriven = false;
     bool m_reactiveCoverage = false;
+    ScreenState m_screen;
+    ShotSample m_shot;
+    float m_screenAmount = 1.0f;
     u32  m_assetGen = 0;
     std::vector<SeekRequest> m_seeks;
+    std::vector<PreloadRequest> m_preload;
+    bool m_preloadBusy = false, m_waitGpu = false;
     Stats m_stats;
     bool m_probeWanted = false;
     ProbeSnapshot m_probe;

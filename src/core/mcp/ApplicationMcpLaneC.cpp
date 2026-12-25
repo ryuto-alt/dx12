@@ -573,7 +573,7 @@ void AppAccess::AppendPerfStatsLaneC(Application& app, nlohmann::json& out)
 //   TaaPass が TAAU の解決を持つまでは TaauResolveCapable が false なので、TAAU を選んでも従来の TAA のまま（内部解像度も変わらない）。
 bool AppAccess::TaauWanted(const Application& app)
 {
-    if (!app.m_scene) return false;
+    if (!app.m_scene || app.Sub<McpIoState>().finalShot.AccumWanted()) return false;   // 時間をかけて描く撮影は、出力と同じ解像度で描いて平均する
     const TaaSettings& t = app.m_scene->GetTaaSettings();
     if (!t.enabled || (t.upscaler != static_cast<int>(upscale::Kind::Taau) && !DrsResolvesByTaau())) return false;   // 頼まれていない（動的解像度の間は TAAU で解く）
     if (!TaauResolveCapable(app)) return false;

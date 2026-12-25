@@ -714,16 +714,21 @@ void T_ModalBlocksSceneActions(ImGuiTestContext* ctx)
     IM_CHECK(sel != entt::null && app->GetScene()->GetRegistry().valid(sel));
     const size_t depth = ed->undoSystem.UndoDepth();
     IM_CHECK(ed->viewportW > 100.0f && ed->viewportH > 100.0f);
-    // ビューポートの左下（モーダルは画面中央・ビュー操作の帯は上端なので、何も重ならない空所）
+    // ビューポートの左下（モーダルは画面中央・ビュー操作の帯は上端なので、UI は何も重ならない）。シーンによってはここに Ground などが
+    // 写っているので、対照は「選択が外れる」ではなく「Box だけの選択が変わる」で見る（空所なら外れ、物があればそれに移る）。
     const ImVec2 spot(ed->viewportX + ed->viewportW * 0.08f, ed->viewportY + ed->viewportH * 0.85f);
 
-    LogStep(ctx, "対照: モーダルが無ければ、空所のクリックで選択が外れる");
+    const auto onlyBoxSelected = [&] { return ed->HasSelection() && ed->selectedEntity == sel && ed->selectedEntities.size() == 1; };
+    IM_CHECK(onlyBoxSelected());
+
+    LogStep(ctx, "対照: モーダルが無ければ、Box の外のクリックで選択が変わる");
     ctx->MouseMoveToPos(spot);
     ctx->MouseClick(0);
     ctx->Yield(4);
-    IM_CHECK(!ed->HasSelection());
+    IM_CHECK(!onlyBoxSelected());
     ed->Select(sel);
     ctx->Yield(2);
+    IM_CHECK(onlyBoxSelected());
 
     LogStep(ctx, "上書き確認のモーダルを開く");
     ed->saveAsOverwrite.path = (fs::path(PathResolver::AssetsDir()) / "scenes" / "_a16_modal_target.json").string();
@@ -732,11 +737,11 @@ void T_ModalBlocksSceneActions(ImGuiTestContext* ctx)
     const ImGuiID modal = FocusWindow(ctx, "//名前を付けて保存###SaveAsOverwritePopup");
     IM_CHECK(modal != 0);
 
-    LogStep(ctx, "空所のクリックで選択が外れない");
+    LogStep(ctx, "同じ所のクリックで選択が変わらない");
     ctx->MouseMoveToPos(spot);
     ctx->MouseClick(0);
     ctx->Yield(4);
-    IM_CHECK(ed->HasSelection() && ed->selectedEntity == sel);
+    IM_CHECK(onlyBoxSelected());
 
     LogStep(ctx, "Ctrl+Z で Box が消えない（Undo されない）");
     ctx->KeyPress(ImGuiKey_Z | ImGuiMod_Ctrl);

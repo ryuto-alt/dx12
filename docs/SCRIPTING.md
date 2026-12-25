@@ -440,6 +440,16 @@ fx:layers("Torch")                 -- レイヤー名の一覧 {"Flame","Smoke",
 
 ワンショット（`looping=false`）は置いただけでは鳴らない。**Trigger の PlayEffect か `fx:play`** で鳴らす。
 
+斬撃や爆発の `.uvfx` を好きな瞬間に出すのは `fx:spawn`。終わったら自動で消え、当たりの時刻に関数が呼ばれる（キーの一覧は `API_REFERENCE.md` §6）:
+
+```lua
+function Slash(self)
+  local p = self.transform.position
+  fx:spawn{ asset = "p_slash_arcane", x = p.x, y = p.y, z = p.z, yaw = self.yaw,
+            onEvent = function(hit) log(hit.name, hit.x, hit.y, hit.z, hit.radius) end }
+end
+```
+
 カスタムシェーダーは**割り当てただけでは全部 0**（波の高さ 0 の水面になる）。値を入れて動かす:
 
 ```lua

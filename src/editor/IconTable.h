@@ -141,7 +141,7 @@ inline constexpr NameRow kComponentNames[] = {
     { "Terrain", Id::Terrain }, { "WaterBody", Id::Water },
     { "DecalComponent", Id::Decal }, { "Decal", Id::Decal },
     { "Sprite2D", Id::Sprite }, { "SpriteAnimator", Id::Sprite },
-    { "ParticleEmitter", Id::Particle }, { "vfx", Id::Particle },
+    { "ParticleEmitter", Id::Particle }, { "vfx", Id::Particle }, { "エフェクト（UnoFX）", Id::Vfx },
     { "TrailRenderer", Id::Trail },
     // ライト・カメラ
     { "DirectionalLight", Id::Sun }, { "PointLight", Id::Light }, { "SpotLight", Id::Light },

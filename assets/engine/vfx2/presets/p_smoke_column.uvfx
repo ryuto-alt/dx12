@@ -3,30 +3,62 @@
   "name": "p_smoke_column",
   "duration": 0,
   "loop": true,
-  "budget": { "maxParticles": 1500, "epicMs": 0.30, "peakMs": 0.5, "vramMB": 0.3 },
-  "emitters": [
+  "budget": {
+    "maxParticles": 0,
+    "epicMs": 1.5,
+    "peakMs": 3.0,
+    "vramMB": 1
+  },
+  "emitters": [],
+  "layers": [
+    {
+      "name": "ground",
+      "shader": "GroundMark",
+      "grid": [1, 1],
+      "instances": 1,
+      "blend": "alpha",
+      "start": 0.0,
+      "duration": 0.0,
+      "offset": [0, 0, 0],
+      "intensity": 1.0,
+      "envelope": [[ 0, 1 ], [ 1, 1 ]],
+      "softDistance": 0.0,
+      "order": -10,
+      "resolution": "half",
+      "bounds": 7,
+      "colorA": [1.4, 0.22, 0.015, 1],
+      "colorB": [0.1, 0.08, 0.06, 1],
+      "colorC": [0.025, 0.023, 0.022, 1],
+      "params": {
+        "p0": [0.65, 0.6, 0.8, 0.5],
+        "p1": [0.1, 0, 0, 0],
+        "p2": [0.3, 6.0, 0.4, 1.5],
+        "p3": [0.55, 0.5, 0.5, 0]
+      }
+    },
     {
       "name": "column",
-      "maxParticles": 1500,
-      "spawn": { "rate": 100 },
-      "init": [
-        { "module": "shape", "kind": "disc", "radius": 0.25 },
-        { "module": "velocity", "mode": "direction", "direction": [0, 1, 0], "speed": [0.9, 1.5], "spread": 6 },
-        { "module": "lifetime", "range": [11.0, 14.0] },
-        { "module": "size", "start": [0.7, 0.95], "end": [1.8, 2.3] },
-        { "module": "color", "start": [0.56, 0.54, 0.52, 0.7], "end": [0.38, 0.37, 0.36, 0.0], "variation": 0.08 },
-        { "module": "rotation", "angle": [0, 0], "rate": [0, 0] }
-      ],
-      "update": [
-        { "module": "drag", "coefficient": 0.35 },
-        { "module": "curlNoise", "strength": 0.55, "scale": 0.5, "speed": 0.2 }
-      ],
-      "render": {
-        "kind": "flipbook", "blend": "alpha", "fade": "inout", "softDistance": 0.9, "softMode": "contrast", "softContrast": 2.0,
-        "sort": "auto", "intensity": 1.0,
-        "texture": "engine/vfx/smoke_column_6way_rlu.dds",
-        "flipbook": { "cols": 6, "rows": 6, "frames": 36, "fps": 12, "channels": "smoke6way", "dbf": "engine/vfx/smoke_column_6way_dbf.dds",
-                      "mv": "engine/vfx/smoke_column_mv.dds", "mvRange": 0.5, "anchor": "bottom", "rootFade": 0.15, "erodeStart": 0.5, "erodeWidth": 0.2 }
+      "shader": "Billow",
+      "grid": [1, 1],
+      "instances": 1,
+      "blend": "alpha",
+      "start": 0.0,
+      "duration": 0.0,
+      "offset": [0, 0, 0],
+      "intensity": 1.0,
+      "envelope": [[ 0, 1 ], [ 1, 1 ]],
+      "softDistance": 0.0,
+      "order": 0,
+      "resolution": "half",
+      "refine": 1.2,
+      "bounds": 7.0,
+      "colorB": [0.36, 0.345, 0.33, 1],
+      "colorC": [0.58, 0.57, 0.56, 1],
+      "params": {
+        "p0": [0.32, 0.165, 7.0, 1.5],
+        "p1": [16, 0.10, 0.52, 0.13],
+        "p2": [0.45, 0.8, 0.28, 3.6],
+        "p3": [0.46, 0.1, 0.3, 0]
       }
     }
   ]

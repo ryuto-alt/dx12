@@ -52,10 +52,11 @@ float4 MotionBlurPS(FSQuadVSOut i) : SV_TARGET
     {
         // 深度再構成方式（カメラの動きのみ）。空もここを通る。
         float2 ndc   = float2(i.uv.x * 2.0 - 1.0, 1.0 - i.uv.y * 2.0);
-        float4 world = mul(invViewProj, float4(ndc, depth, 1.0));
+        // ★行列は転置済みで届くので mul(行, M)。逆順だと、カメラを回したときの空（TAA 無効なら画面全体）が、中央はぶれず、端だけ放射状に大きくぶれる。
+        float4 world = mul(float4(ndc, depth, 1.0), invViewProj);
         // w は負にもなり得る（錐台外の再構成）。abs で守りつつ符号は保つこと。
         world /= (abs(world.w) > 1e-6 ? world.w : 1e-6);
-        float4 prevClip = mul(prevViewProj, world);
+        float4 prevClip = mul(world, prevViewProj);
         float2 prevNdc  = prevClip.xy / (abs(prevClip.w) > 1e-6 ? prevClip.w : 1e-6);
         float2 prevUv   = float2(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5);
         vel = (prevUv - i.uv) * params.x;

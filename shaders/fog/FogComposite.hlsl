@@ -32,7 +32,18 @@ float4 PSMain(FSQuadVSOut i) : SV_TARGET
     float vz = isSky ? (gFogFar * 1000.0) : LinearizeViewZ(d);
 
     float  w   = ViewZToFroxelW(vz);
-    float4 fog = g_integrated.SampleLevel(g_linClamp, float3(i.uv, min(w, 1.0)), 0);
+    float4 fog;
+    if (gDepthLin.z > 0.5)                                     // spatialFilter: 画面の向きを 2 次の B スプラインで読む（線形補間 4 回）
+    {
+        const float2 dim = float2(FROXEL_X, FROXEL_Y), st = i.uv * dim, c = floor(st) + 0.5, f = st - c;
+        const float2 w0 = 0.5 * (0.5 - f) * (0.5 - f), w1 = 0.75 - f * f, w2 = 0.5 * (0.5 + f) * (0.5 + f);
+        const float2 ga = w0 + 0.5 * w1, gb = w2 + 0.5 * w1;                           // 真ん中を半分ずつ左右に分ける
+        const float2 a = (c - w0 / ga) / dim, b = (c + w2 / gb) / dim;
+        const float  z = min(w, 1.0);
+        fog = (g_integrated.SampleLevel(g_linClamp, float3(a.x, a.y, z), 0) * ga.x + g_integrated.SampleLevel(g_linClamp, float3(b.x, a.y, z), 0) * gb.x) * ga.y
+            + (g_integrated.SampleLevel(g_linClamp, float3(a.x, b.y, z), 0) * ga.x + g_integrated.SampleLevel(g_linClamp, float3(b.x, b.y, z), 0) * gb.x) * gb.y;
+    }
+    else fog = g_integrated.SampleLevel(g_linClamp, float3(i.uv, min(w, 1.0)), 0);
 
     float3 inscatter     = FogSanitize(fog.rgb);
     float  transmittance = saturate(fog.a);

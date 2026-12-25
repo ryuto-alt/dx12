@@ -702,6 +702,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         sc.perFrameGpuVa = stagePfVa;
         sc.perFrameCpu   = stagePfCpu;   // const（読み取り専用）
         sc.descriptors   = m_srvHeap.get();
+        if (m_iblReady && m_iblBaker && m_iblBaker->HasEnvironment()) sc.skyIrradianceSrv = m_iblBaker->GetIrradianceSrv();
         sc.timer         = passCtx.timer;
         // コンタクトシャドウの差し込み口 / 今のフォワード PSO の選び方
         sc.contactShadow = &wiring.contactShadow;
@@ -761,6 +762,55 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         const bool foliageShadows = view.Has(kViewShadows) && m_scene && m_scene->GetShadowsEnabled() && !viewOrtho;
         FoliageBeginAndCull(nativeCmdList, view, frameIndex, totalTime, foliageShadows);
     }
+
+    // 点光源の影の中身の鍵（灯の位置・range と、範囲に入る描画物）。同じ間は影マップを描き直さない。dynamic = 範囲で何かが動いている
+    auto pointShadowKey = [this](const XMFLOAT3& pos, f32 range, bool& dynamic) -> u64
+    {
+        auto fnv = [](u64 h, const void* p, size_t n) {
+            const u8* b = static_cast<const u8*>(p);
+            for (size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ull; }
+            return h;
+        };
+        u64 h = 1469598103934665603ull;
+        h = fnv(h, &pos, sizeof(pos));
+        h = fnv(h, &range, sizeof(range));
+        u64 itemSum = 0;
+        const XMVECTOR lp = XMLoadFloat3(&pos);
+        for (const DrawItem& it : m_drawItems)
+        {
+            if (it.alphaClass == 2u) continue;
+            if (it.renderer && !it.renderer->castShadows) continue;   // 影に入らない物は動いても描き直さない
+            const f32 d = XMVectorGetX(XMVector3Length(XMVectorSubtract(XMLoadFloat3(&it.center), lp)));
+            if (d > range + it.radius) continue;
+            // ★描画リストの並び順に依存させない（1 個ずつのハッシュを足し合わせる）。並びは同点の
+            //   ソートで毎フレーム揺れることがあり、順に混ぜると鍵が毎フレーム変わって 16 灯 × 6 面を
+            //   全部描き直していた（UE 版の建築 3,472 体を入れたシーンで影の描画コール 5 万/フレーム）。
+            u64 hi = fnv(1469598103934665603ull, &it.guid, sizeof(it.guid));
+            hi = fnv(hi, &it.world, sizeof(it.world));
+            itemSum += hi * 0x9E3779B97F4A7C15ull + (hi >> 29);
+            if (it.skin || it.hasNodeAnim
+                || std::memcmp(&it.world, &it.prevWorld, sizeof(it.world)) != 0)
+                dynamic = true;
+        }
+        return fnv(h, &itemSum, sizeof(itemSum));
+    };
+    // 点光源の影の 6 面（D3D キューブ面順: +X,-X,+Y,-Y,+Z,-Z）
+    auto pointShadowSlices = [this](XMVECTOR pos, f32 range, u32 slot, ShadowMapPass::Slice* out)
+    {
+        static const XMFLOAT3 kFaceDir[6] = {
+            { 1,  0,  0}, {-1,  0,  0}, { 0,  1,  0}, { 0, -1,  0}, { 0,  0,  1}, { 0,  0, -1},
+        };
+        static const XMFLOAT3 kFaceUp[6] = {
+            {0, 1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0},
+        };
+        const XMMATRIX faceProj = XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, 0.1f, range);
+        for (u32 f = 0; f < 6; ++f)
+        {
+            const XMMATRIX faceView = XMMatrixLookToLH(pos, XMLoadFloat3(&kFaceDir[f]), XMLoadFloat3(&kFaceUp[f]));
+            out[f].dsv = m_pointShadowDsvHandles[slot * 6 + f];
+            XMStoreFloat4x4(&out[f].viewProj, faceView * faceProj);
+        }
+    };
 
     if (view.Has(kViewShadows))
     {
@@ -924,40 +974,14 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             }
 
             // 中身のハッシュ（FNV-1a 64）。範囲に入る描画物だけを見る（半透明 = alphaClass 2 は影に入らない）。
-            auto fnv = [](u64 h, const void* p, size_t n) {
-                const u8* b = static_cast<const u8*>(p);
-                for (size_t i = 0; i < n; ++i) { h ^= b[i]; h *= 1099511628211ull; }
-                return h;
-            };
             constexpr u32 kMaxDynamicPointPerFrame = 6;
             u32 dynamicBudget = kMaxDynamicPointPerFrame;
             for (size_t ci = 0; ci < candidates.size(); ++ci)   // 優先度順 = 動的の予算も近い灯から使う
             {
                 const auto& c = candidates[ci];
                 const u32 s = static_cast<u32>(slotOfCand[ci]);
-                u64 h = 1469598103934665603ull;
-                h = fnv(h, &c.pos, sizeof(c.pos));
-                h = fnv(h, &c.range, sizeof(c.range));
                 bool dynamic = false;
-                u64 itemSum = 0;
-                const XMVECTOR lp = XMLoadFloat3(&c.pos);
-                for (const DrawItem& it : m_drawItems)
-                {
-                    if (it.alphaClass == 2u) continue;
-                    if (it.renderer && !it.renderer->castShadows) continue;   // 影に入らない物は動いても描き直さない
-                    const f32 d = XMVectorGetX(XMVector3Length(XMVectorSubtract(XMLoadFloat3(&it.center), lp)));
-                    if (d > c.range + it.radius) continue;
-                    // ★描画リストの並び順に依存させない（1 個ずつのハッシュを足し合わせる）。並びは同点の
-                    //   ソートで毎フレーム揺れることがあり、順に混ぜると鍵が毎フレーム変わって 16 灯 × 6 面を
-                    //   全部描き直していた（UE 版の建築 3,472 体を入れたシーンで影の描画コール 5 万/フレーム）。
-                    u64 hi = fnv(1469598103934665603ull, &it.guid, sizeof(it.guid));
-                    hi = fnv(hi, &it.world, sizeof(it.world));
-                    itemSum += hi * 0x9E3779B97F4A7C15ull + (hi >> 29);
-                    if (it.skin || it.hasNodeAnim
-                        || std::memcmp(&it.world, &it.prevWorld, sizeof(it.world)) != 0)
-                        dynamic = true;
-                }
-                h = fnv(h, &itemSum, sizeof(itemSum));
+                const u64 h = pointShadowKey(c.pos, c.range, dynamic);
                 auto& cache = m_pointShadowCache[s];
                 if (!cache.valid || cache.key != h)
                     pointNeedsRender[s] = true;                    // 新顔・配置が変わった（静的でも 1 回は描く）
@@ -975,13 +999,6 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         // （ShadowMapPass はスライスごとにクリアするので、描かないスライスには触れない）。
         if (m_scene && m_scene->GetShadowsEnabled())
         {
-            static const XMFLOAT3 kFaceDir[6] = {
-                { 1,  0,  0}, {-1,  0,  0}, { 0,  1,  0}, { 0, -1,  0}, { 0,  0,  1}, { 0,  0, -1},
-            };
-            static const XMFLOAT3 kFaceUp[6] = {
-                {0, 1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {0, 1, 0}, {0, 1, 0},
-            };
-
             std::array<ShadowMapPass::Slice, kMaxShadowPoint * 6> slices{};
             u32 sliceCount = 0;
             auto& reg = m_scene->GetRegistry();
@@ -995,17 +1012,8 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
                 XMMATRIX world = (tf.parent != entt::null)
                     ? ComputeWorldMatrix(reg, e) : tf.GetWorldMatrix();
                 XMVECTOR pos = world.r[3];
-                f32 range = (std::max)(pl.range, 0.2f);
-                XMMATRIX faceProj = XMMatrixPerspectiveFovLH(XM_PIDIV2, 1.0f, 0.1f, range);
-
-                for (u32 f = 0; f < 6; ++f)
-                {
-                    XMMATRIX faceView = XMMatrixLookToLH(pos, XMLoadFloat3(&kFaceDir[f]), XMLoadFloat3(&kFaceUp[f]));
-                    const u32 slice = i * 6 + f;
-                    slices[sliceCount].dsv = m_pointShadowDsvHandles[slice];
-                    XMStoreFloat4x4(&slices[sliceCount].viewProj, faceView * faceProj);
-                    ++sliceCount;
-                }
+                pointShadowSlices(pos, (std::max)(pl.range, 0.2f), i, &slices[sliceCount]);
+                sliceCount += 6;
                 m_pointShadowCache[i].valid = true;
             }
             if (sliceCount > 0)
@@ -1225,10 +1233,19 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     // ★taaActive を必ず併記すること。SSR だけ ON のときに TAA が勝手に効いてしまう。
     // DLSS は主ビューだけ（PrepareFrame が m_dlssThisFrame を決める）。DLSS で解決するフレームは TAA の解決を走らせない。
     const bool dlssResolveActive = primary && m_dlssThisFrame && taaActive && velocityPrepass && m_upscaler != nullptr;
-    const bool taaResolveActive = taaActive && velocityPrepass && m_taaPass->IsResolveReady() && !dlssResolveActive;
+    const bool taaResolveActive = taaActive && velocityPrepass && m_taaPass->IsResolveReady() && !dlssResolveActive
+                               && !(primary && Sub<McpIoState>().finalShot.Accumulating());   // 撮影の平均の最中は、履歴を混ぜない
     // 走らないフレームでは履歴を捨てる。TAA を OFF→ON したり 2D ビューを往復したときに
     // 何十フレームも前の絵が半透明で残るのを防ぐ。★履歴は主ビューのものなので主ビューだけが触る。
     if (primary && !taaResolveActive && m_taaPass) m_taaPass->InvalidateHistory();
+    // 乱数・ディザを毎フレーム変えるための番号（影・AO・反射のレイの向き、影の円盤の回転）。
+    //   決定論キャプチャ中は 0 に固定してビット再現させる。
+    //   ただし時間をかけて描く撮影（accumulate）の平均の最中は、何枚目かを使う。0 のままだと全部の標本が同じ粒になり、
+    //   何枚平均しても粒が消えない。番号の並びは毎回同じなので「同じ設定なら同じ絵」は変わらない。
+    const bool accumNoise = primary && Sub<McpIoState>().finalShot.Accumulating();
+    const u32  noiseSeq   = accumNoise ? static_cast<u32>(Sub<McpIoState>().finalShot.accumIndex)
+                          : Sub<PlayState>().deterministicCapture ? 0u : static_cast<u32>(m_perfTotalFrames & 0xFFFFull);
+    const f32  noisePhase = (taaActive || accumNoise) ? std::fmod(static_cast<f32>(noiseSeq) * 0.61803398875f, 1.0f) : 0.0f;
     u32 aoSrv = m_ssaoWhiteSrvIndex;  // 既定 = 白（AO=1.0 素通し）
     u32 csSrv = m_ssaoWhiteSrvIndex;  // 既定 = 白（遮蔽なし素通し。SSAO と同じ 1x1 白を共用）
     u32 ssrSrv  = DescriptorHeap::kInvalidIndex;   // 無効 = 黒ダミー（RenderSceneMeshes が差し替える）
@@ -1372,7 +1389,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             si.zFar     = viewFar;
             si.width    = rW;
             si.height   = rH;
-            si.frameSeq = (taaActive && !Sub<PlayState>().deterministicCapture) ? static_cast<u32>(m_perfTotalFrames & 0xFFFFull) : 0u;
+            si.frameSeq = (taaActive || accumNoise) ? noiseSeq : 0u;
             SsaoGeneratePass ssaoPass(si);
             ssaoPass.Execute(passCtx);
             gpuEnd(GpuTimer::SsLighting);
@@ -1438,9 +1455,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             rd.frameIndex  = frameIndex;
             // 時間ディザは TAA が有効なときだけ回す（無効時に回すとチラつくだけ。PCSS と同じ方針）。
             //   決定論キャプチャ中は 0 に固定（DF-W1-R1B-03: 影デノイザの時間ディザが 2 回の撮影でずれていた）。
-            rd.frameJitter = (taaActive && !Sub<PlayState>().deterministicCapture)
-                ? std::fmod(static_cast<f32>(m_perfTotalFrames & 0xFFFFull) * 0.61803398875f, 1.0f)
-                : 0.0f;
+            rd.frameJitter = noisePhase;
             rd.debugRange  = m_renderDebugDepthRange;
             // G-Buffer（xy=oct 法線）。velocityPrepass が走ったフレームだけ中身が正しい。
             rd.gbufferSrv   = m_gbufferRT ? m_srvHeap->GetGpuHandle(m_gbufferRT->GetSrvIndex())
@@ -1449,8 +1464,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             // ★TAA の有無に関係なく必ず回す連番。frameJitter（TAA 有効時のみ非0）とは別物で、
             //   これが止まっているとレイ方向が毎フレーム同じになり、デノイザが収束しない。
             //   決定論キャプチャ中は 0 に固定してビット再現させる。
-            rd.denoiseFrame = Sub<PlayState>().deterministicCapture
-                            ? 0u : static_cast<u32>(m_perfTotalFrames & 0xFFFFull);
+            rd.denoiseFrame = noiseSeq;
             // GeometryInfo テーブル（Build() が毎フレーム詰め直す）。0 なら
             // ヒット点のバインドレス情報は使えない＝アルベド可視化は黒になる。
             rd.geometryInfo = m_rtScene->GetGeometryInfoAddress();
@@ -1614,6 +1628,71 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     if (wiring.contactShadow.Provided() != ContactShadowWriter::kNone)
         csSrv = wiring.contactShadow.Provided();
 
+    // ===== エフェクトの光の影（ClusterLight::shadow）=====
+    // エフェクトの時刻は AfterDepthPrepass で進むので、シーンの灯の影パスの後のここで描く（同じフレームの位置で落とす）。
+    // シーンの灯が使っていない枠だけを後ろから借りる。1 つも頼まれなければ、何も記録しない。
+    std::vector<i32> fxShadowSlot;   // wiring.lights と同じ並び。-1 = 影なし
+    if (primary && view.Has(kViewShadows) && m_scene && m_scene->GetShadowsEnabled() &&
+        std::any_of(wiring.lights.begin(), wiring.lights.end(), [](const ClusterLight& l) { return l.shadow > 0.0f; }))
+    {
+        fxShadowSlot.assign(wiring.lights.size(), -1);
+        std::array<bool, std::size(m_fxShadow)> used{};
+        std::array<ShadowMapPass::Slice, std::size(m_fxShadow) * 6> slices{};
+        u32 sliceCount = 0;
+        for (int pass = 0; pass < 2; ++pass)   // 0 = 前のフレームから続く光, 1 = 新しい光
+            for (size_t i = 0; i < wiring.lights.size(); ++i)
+            {
+                const ClusterLight& l = wiring.lights[i];
+                if (l.shadow <= 0.0f || fxShadowSlot[i] >= 0) continue;
+                size_t k = 0;
+                while (k < std::size(m_fxShadow) && (used[k] || (pass == 0 && m_fxShadow[k].id != l.shadowId))) ++k;
+                if (k == std::size(m_fxShadow)) continue;
+                FxShadowSlot& fs = m_fxShadow[k];
+                const bool keep = pass == 0 && fs.slot >= 0 && m_pointShadowCache[fs.slot].e == entt::null;
+                if (!keep)
+                {
+                    fs = {l.shadowId, -1, 0};
+                    for (i32 s = static_cast<i32>(kMaxShadowPoint) - 1; s >= 0 && fs.slot < 0; --s)
+                        if (m_pointShadowCache[s].e == entt::null &&
+                            std::none_of(std::begin(m_fxShadow), std::end(m_fxShadow), [&](const FxShadowSlot& o) { return &o != &fs && o.slot == s; }))
+                            fs.slot = s;
+                }
+                used[k] = true;
+                if (fs.slot < 0) continue;   // 空きが無い: 影なしで光る
+                fxShadowSlot[i] = fs.slot;
+                const f32 range = (std::max)(l.range, 0.2f);
+                bool dynamic = false;
+                const u64 key = pointShadowKey(l.position, range, dynamic);
+                if (keep && key == fs.key && !dynamic) continue;
+                fs.key = key;
+                pointShadowSlices(XMLoadFloat3(&l.position), range, static_cast<u32>(fs.slot), &slices[sliceCount]);
+                sliceCount += 6;
+            }
+        for (size_t k = 0; k < std::size(m_fxShadow); ++k)
+            if (!used[k]) m_fxShadow[k] = {};
+        if (sliceCount > 0)
+        {
+            ShadowMapPass::Inputs pi{};
+            pi.name       = "FxPointShadows";
+            pi.map        = m_pointShadowMap.Get();
+            pi.size       = kPointShadowMapSize;
+            pi.rootSig    = m_rootSignature.get();
+            pi.slices     = slices.data();
+            pi.sliceCount = sliceCount;
+            pi.drawDepth  = [&](const ShadowMapPass::Slice& s)
+            {
+                RenderDepthOnlyScene(XMLoadFloat4x4(&s.viewProj), *m_shadowPipelineState, *m_shadowSkinnedPipelineState, /*updateSkinning*/ false, frameIndex,
+                                     /*lodBias*/ 1, m_shadowPipelineStateInst.get(), /*prepass*/ nullptr, /*skipRtCovered*/ false, /*cascadeTexelWorld*/ s.texelWorld,
+                                     &shadowMaskPsos);
+            };
+            gpuBegin(GpuTimer::VfxShadow);
+            ShadowMapPass(std::move(pi)).Execute(passCtx);
+            gpuEnd(GpuTimer::VfxShadow);
+            m_pointShadowRenderedFaces += sliceCount;
+        }
+    }
+    else if (primary) for (FxShadowSlot& fs : m_fxShadow) fs = {};
+
     sceneRT->Transition(*m_commandList, D3D12_RESOURCE_STATE_RENDER_TARGET);
 
     // ★背景は黒。skybox を描かないシーン(屋内)では、ここがそのまま「空の色」になる。
@@ -1668,8 +1747,8 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         // ★太陽の PCSS が OFF でも位相は回す: ローカルライトの柔らかい影（Lighting.hlsli の
         //   SamplePoint/SpotShadowSoft）が同じ .z で円盤を回して TAA に均させる（2026-11-06）。
         //   太陽側は .x = 0 なら .z を読まないので、ここを緩めても太陽の絵は変わらない。
-        if (pcss.temporalDither && taaActive && !viewOrtho && !Sub<PlayState>().deterministicCapture)
-            phase = std::fmod(static_cast<f32>(m_perfTotalFrames & 0xFFFFull) * 0.61803398875f, 1.0f);
+        if (pcss.temporalDither && !viewOrtho)
+            phase = noisePhase;
         // W2-C9: 太陽に SunDisk（linkPenumbra）が付いていれば、半影の角度も同じ θs から作る（付いていない既存シーンの誇張した 0.05 は変えない）。
         f32 sunTan = pcss.lightTanAngle;
         if (const SunDisk* sd = FindSunDisk(m_scene->GetRegistry()); sd && sd->linkPenumbra)
@@ -1711,8 +1790,9 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
     // W05-25: 機能が AppendClusterLights で足した灯（ライト収集の後・灯数の確定の前に点光源として足す。上限を超えた分は捨てる）。
     if (primary && !wiring.lights.empty())
     {
-        for (const ClusterLight& l : wiring.lights)
+        for (size_t li = 0; li < wiring.lights.size(); ++li)
         {
+            const ClusterLight& l = wiring.lights[li];
             if (!lightbudget::IsLightEffective(l.color.x, l.color.y, l.color.z, l.intensity, l.range)) continue;
             if (Sub<LightingState>().clusterLights.size() >= ClusteredLightCulling::kMaxSceneLights) { ++m_lightsDroppedPoint; continue; }
             ClusteredLightCulling::LightGPU g{};
@@ -1723,8 +1803,25 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             g.direction = {0.0f, 0.0f, 1.0f};
             g.cosOuter = -1.0f;  g.cosInner = 1.0f;  g.sinOuter = 0.0f;
             g.shadowIndex = -1.0f;
+            g.sourceRadius = l.sourceRadius;
+            g.sinOuter = 1.0f - std::clamp(l.specular, 0.0f, 1.0f);   // 点光源では使わない枠。Lighting.hlsli の V2 が「鏡面を弱める量」として読む（0 = 普通の灯）
             g.cookieIndex = -1.0f; g.iesIndex = -1.0f; g.cookieStrength = 0.0f; g.contactChannel = -1.0f;
             g.cookieTanOuter = 0.0f; g.axisRight = {1.0f, 0.0f, 0.0f};
+            // 影つき。濃さが 1 未満（影の持ち主が入れ替わる途中）は、影のある光と無い光の 2 つに分ける
+            if (li < fxShadowSlot.size() && fxShadowSlot[li] >= 0)
+            {
+                const f32 s = std::clamp(l.shadow, 0.0f, 1.0f);
+                ClusteredLightCulling::LightGPU sh = g;
+                sh.shadowIndex = static_cast<f32>(fxShadowSlot[li]);
+                if (s < 0.999f && Sub<LightingState>().clusterLights.size() + 1 < ClusteredLightCulling::kMaxSceneLights)
+                {
+                    sh.color = {g.color.x * s, g.color.y * s, g.color.z * s};
+                    g.color  = {g.color.x * (1.0f - s), g.color.y * (1.0f - s), g.color.z * (1.0f - s)};
+                    Sub<LightingState>().clusterLights.push_back(sh);
+                    fc.numPointLights++;
+                }
+                else g = sh;
+            }
             Sub<LightingState>().clusterLights.push_back(g);
             fc.numPointLights++;
         }
@@ -1972,7 +2069,7 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
             rf.zNear       = viewNear;
             rf.vpLeft = 0; rf.vpTop = 0; rf.vpW = rW; rf.vpH = rH;
             rf.frameIndex  = frameIndex;
-            rf.seq         = Sub<PlayState>().deterministicCapture ? 0u : static_cast<u32>(m_perfTotalFrames & 0xFFFFull);
+            rf.seq         = noiseSeq;
             rf.gbufferValid = true;
             if (rf.ssrSrv != DescriptorHeap::kInvalidIndex)
             {
@@ -2238,8 +2335,10 @@ void Application::RenderView(const ViewDesc& view, RenderFrameContext& frame)
         rv.perFrameCB = frameCB->GetGpuAddress(frameIndex);
         XMStoreFloat4x4(&rv.viewProjJ, camVPJ);
         rv.aoSrv = aoSrv; rv.csSrv = csSrv; rv.ssrSrv = ssrSrv; rv.ssgiSrv = ssgiSrv;
+        gpuBegin(GpuTimer::VgResolve);
         if (!DrawVirtualGeometryResolve(nativeCmdList, rv))
             DrawVirtualGeometryDebug(nativeCmdList, frameIndex, /*VG_DBG_SHADE*/ 0u, sceneRT->GetRtv(), rW, rH, viewFar);
+        gpuEnd(GpuTimer::VgResolve);
     }
 
     runStage(Stage::BeforeForwardOpaque);
@@ -2812,9 +2911,14 @@ void Application::RenderViewportOverlays(RenderFrameContext& frame)
         if (m_scene)
         {
             auto& sreg = m_scene->GetRegistry();
+            // 非表示 / 無効は描画リスト（BuildDrawList）・DrawWorldSprites と同じ条件（親の印も効く）
+            const bool hideActive     = m_engineMode == EngineMode::Editor && !m_isGameMode && eflags::AnyOf<EditorHidden>(sreg);
+            const bool disabledActive = eflags::AnyOf<EntityDisabled>(sreg);
             for (auto [e, sp] : sreg.view<const Sprite2D>().each())
             {
                 if (sp.worldSpace || sp.texturePath.empty()) continue;
+                if (hideActive && eflags::IsHidden(sreg, e)) continue;
+                if (disabledActive && eflags::IsDisabled(sreg, e)) continue;
                 const std::string absPath = PathResolver::AssetsDir() + sp.texturePath;
                 std::wstring wpath = PathResolver::Utf8ToWide(absPath);
                 Texture* tex = m_resourceManager->GetOrLoadTexture(wpath, nativeCmdList);
